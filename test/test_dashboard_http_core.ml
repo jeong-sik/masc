@@ -3192,7 +3192,6 @@ let test_warm_dashboard_responses_follow_equipment_authority () =
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   with_test_env @@ fun ~env ~sw ~config ->
   let module Surface = Server_dashboard_http_execution_surfaces in
-  let module Mission = Server_dashboard_mission_observation in
   let module Portrait = Keeper_portrait_equipment in
   let ok show = function Ok value -> value | Error error -> fail (show error) in
   let base_path = config.Workspace.base_path in
@@ -3261,27 +3260,15 @@ beanie = 200
   let execution_seed = `Assoc ["cache_marker", `String "retained-metadata";
     "candle", candle_json;
     "keepers", `List [row]; "continuity_briefs", `List [row]] in
-  let mission_seed = `Assoc ["cache_marker", `String "retained-metadata";
-    "candle", candle_json;
-    "keeper_briefs", `List [row];
-    "operator_targets", `Assoc ["keepers", `List [row]]] in
   Surface.invalidate_execution_cache ();
   Eio_guard.protect ~finally:Surface.invalidate_execution_cache @@ fun () ->
   let state = Lib.Mcp_server_eio.For_testing.create_state ~base_path () in
   with_cached_surface_success (Surface.execution_cache ~state) execution_seed @@ fun () ->
-  let mission_owner = Mission.owner_for_scope ~state (Lib.Mcp_server.workspace_scope state) in
-  let mission_attempt = Mission.begin_attempt mission_owner ~origin:Default_request in
-  check bool "the fixture admits its retained Mission source observation" true
-    (Mission.publish_observation mission_attempt
-       {Dashboard_projection_read.json = mission_seed; next_deadline_unix = None; completeness = Complete});
-  let mission_source = (Server_dashboard_http_cache.snapshot (Mission.cache mission_owner)).json in
   let clock = Eio.Stdenv.clock env in
   let req = request_with_headers "/api/v1/dashboard/execution"
       ["accept-encoding", "identity"] in
   let context () = Surface.execution_http_request ~state req in
   let read_execution () = Surface.dashboard_execution_http_json ~state ~sw ~clock req in
-  let read_mission () = Server_dashboard_http_core.dashboard_briefing_for_request
-      ~sw ~clock (Server_dashboard_http_core.mission_http_request ~state (request "/api/v1/dashboard/briefing")) in
   let observations path json =
     let rows = List.fold_left (fun json key -> Yojson.Safe.Util.member key json) json path
       |> Yojson.Safe.Util.to_list in
@@ -3295,7 +3282,6 @@ beanie = 200
       | Some (Surface.Execution_json json) -> json
       | Some (Surface.Execution_payload payload) -> payload.json
       | None -> fail "prepared snapshot must return its current observation" in
-    let mission = read_mission () in
     (* The production proactive on_result uses this exact preparation function
        before broadcasting. Assert its payload, not a replacement test-only
        projection; no SSE socket delivery is claimed by this scenario. *)
@@ -3317,7 +3303,6 @@ beanie = 200
         | _ -> fail "cached surface lost or duplicated its Keeper") paths)
       ["HTTP execution", execution, [["keepers"]; ["continuity_briefs"]];
        "HTTP prepared observation", observed, [["keepers"]; ["continuity_briefs"]];
-       "HTTP briefing", mission, [["keeper_briefs"]; ["operator_targets"; "keepers"]];
        "SSE payload preparation", broadcast, [["keepers"]; ["continuity_briefs"]]] in
   (* Distinct whole-second reads must not invalidate encoded responses when
      authoritative public observations are identical (half-life is off here).
@@ -3360,8 +3345,6 @@ beanie = 200
     ~expected_balance:(Some "800");
   check bool "equipment refresh does not rebuild cached execution metadata" true
     ((Server_dashboard_http_cache.snapshot (Surface.execution_cache ~state)).json = execution_seed);
-  check bool "equipment refresh does not rebuild cached mission metadata" true
-    ((Server_dashboard_http_core.snapshot (Server_dashboard_http_core.mission_cache ~state)).json = mission_source);
   let ledger = Candle_ledger.path ~base_path in
   Test_file_fixture.append_bytes ledger "{partial";
   let corrupt = Fs_compat.load_file ledger in
@@ -7850,7 +7833,7 @@ let () =
             test_execution_default_response_reuses_prepared_bytes;
           test_case "execution first compute reuses prepared bytes" `Quick
             test_execution_first_compute_reuses_prepared_bytes;
-          test_case "warm execution and briefing follow equipped or unreadable authority" `Quick
+          test_case "warm execution follows equipped or unreadable authority" `Quick
             test_warm_dashboard_responses_follow_equipment_authority;
           test_case "Board current addresses follow effective config after cache" `Quick
             test_board_address_overlay_follows_effective_config_after_cache;

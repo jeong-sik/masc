@@ -293,33 +293,21 @@ let test_parameter_cache_is_bound_to_the_original_workspace () =
         (Server_observer_scope.instance_id replacement)
         Yojson.Safe.Util.(second |> member "observer_instance_id" |> to_string)))
 
-type partial_surface = Mission | Digest
 type expected_frame = Partial_frame | Ready_frame
 
-let test_actual_partial_retry_after_quiet_repair surface =
+let test_actual_partial_retry_after_quiet_repair () =
   with_runtime (fun ~env ~sw ~clock ~mock_clock ~state ~scope ->
-    let event_type, state_field, sequence_field, retry_interval = match surface with
-      | Mission -> "mission_snapshot", "mission_observation_state", "mission_publication_sequence", 120.0
-      | Digest -> "operator_digest", "digest_observation_state", "digest_publication_sequence",
-          Server_dashboard_http_core_operator.operator_refresh_interval_s in
+    let event_type, state_field, sequence_field, retry_interval =
+      "operator_digest", "digest_observation_state", "digest_publication_sequence",
+      Server_dashboard_http_core_operator.operator_refresh_interval_s in
     let read ?(private_actor = false) () =
       let suffix = if private_actor then "?agent_name=partial-reader" else "" in
-      match surface with
-      | Mission -> Server_dashboard_http_core_mission.json ~sw ~clock
-          (Server_dashboard_http_core_mission.request ~state
-            (Httpun.Request.create `GET ("/api/v1/dashboard/briefing" ^ suffix)))
-      | Digest -> match Server_dashboard_http_core_operator_digest_http.operator_digest_http_json
+      match Server_dashboard_http_core_operator_digest_http.operator_digest_http_json
           ~state ~sw ~clock (Httpun.Request.create `GET ("/api/v1/operator/digest" ^ suffix)) with
           | Ok json -> json | Error _ -> fail "partial Digest HTTP read failed" in
-    let start () = match surface with
-      | Mission -> Server_dashboard_http_core_mission.start ~state ~sw ~clock
-          ~mono_clock:(Eio.Stdenv.mono_clock env)
-      | Digest -> Server_dashboard_http_core_digest_refresh.start_operator_digest_refresh_loop
+    let start () = Server_dashboard_http_core_digest_refresh.start_operator_digest_refresh_loop
           ~state ~sw ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) in
-    let next_deadline () = match surface with
-      | Mission -> Server_dashboard_mission_observation.next_deadline_unix
-          (Server_dashboard_mission_observation.owner_for_scope ~state scope)
-      | Digest -> Owner.next_deadline_unix (Owner.owner_for_scope ~state scope) in
+    let next_deadline () = Owner.next_deadline_unix (Owner.owner_for_scope ~state scope) in
     let now = Eio.Time.now clock in
     let confidence = match Operator_judgment.Confidence.of_float 0.91 with
       | Some value -> value | None -> fail "invalid fixture confidence" in
@@ -400,46 +388,24 @@ let test_actual_partial_retry_after_quiet_repair surface =
     check bool "after repair and actual expiry no healthy timer remains" false
       (Eio_mock.Clock.try_advance mock_clock))
 
-let test_actual_no_result_error_keeps_default_http_quiet surface =
+let test_actual_no_result_error_keeps_default_http_quiet () =
   with_runtime (fun ~env ~sw ~clock ~mock_clock ~state ~scope ->
-    let event_type, state_field, sequence_field, retry_interval = match surface with
-      | Mission -> "mission_snapshot", "mission_observation_state", "mission_publication_sequence", 120.0
-      | Digest -> "operator_digest", "digest_observation_state", "digest_publication_sequence",
-          Server_dashboard_http_core_operator.operator_refresh_interval_s in
-    let no_observation () = match surface with
-      | Mission -> not (Server_dashboard_mission_observation.has_observation
-          (Server_dashboard_mission_observation.owner_for_scope ~state scope))
-      | Digest -> not (Owner.has_observation (Owner.owner_for_scope ~state scope)) in
-    let has_terminal_answer () = match surface with
-      | Mission -> Server_dashboard_mission_observation.has_terminal_answer
-          (Server_dashboard_mission_observation.owner_for_scope ~state scope)
-      | Digest -> Owner.has_terminal_answer (Owner.owner_for_scope ~state scope) in
-    let publication () = match surface with
-      | Mission -> (Server_dashboard_mission_observation.publication
-          (Server_dashboard_mission_observation.owner_for_scope ~state scope)).json
-      | Digest -> (Owner.publication (Owner.owner_for_scope ~state scope)).json in
-    let read () = match surface with
-      | Mission -> Server_dashboard_http_core_mission.json ~sw ~clock
-          (Server_dashboard_http_core_mission.request ~state
-            (Httpun.Request.create `GET "/api/v1/dashboard/briefing"))
-      | Digest -> match Server_dashboard_http_core_operator_digest_http.operator_digest_http_json
+    let event_type, state_field, sequence_field, retry_interval =
+      "operator_digest", "digest_observation_state", "digest_publication_sequence",
+      Server_dashboard_http_core_operator.operator_refresh_interval_s in
+    let no_observation () = not (Owner.has_observation (Owner.owner_for_scope ~state scope)) in
+    let has_terminal_answer () = Owner.has_terminal_answer (Owner.owner_for_scope ~state scope) in
+    let publication () = (Owner.publication (Owner.owner_for_scope ~state scope)).json in
+    let read () = match Server_dashboard_http_core_operator_digest_http.operator_digest_http_json
           ~state ~sw ~clock (Httpun.Request.create `GET "/api/v1/operator/digest") with
           | Ok json -> json | Error _ -> fail "default Digest HTTP read failed" in
-    let start () = match surface with
-      | Mission -> Server_dashboard_http_core_mission.start ~state ~sw ~clock
-          ~mono_clock:(Eio.Stdenv.mono_clock env)
-      | Digest -> Server_dashboard_http_core_digest_refresh.start_operator_digest_refresh_loop
+    let start () = Server_dashboard_http_core_digest_refresh.start_operator_digest_refresh_loop
           ~state ~sw ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) in
     check bool "a new scope still needs its initial read" false (has_terminal_answer ());
     let failed, mark_failed = Eio.Promise.create () in
     let marked = ref false in
     let failed_once () = if not !marked then (marked := true; Eio.Promise.resolve mark_failed ()) in
-    let unsubscribe = match surface with
-      | Mission -> Server_dashboard_mission_observation.subscribe_completed
-          (Server_dashboard_mission_observation.owner_for_scope ~state scope) (function
-            | Server_dashboard_mission_observation.Failed Source_read -> failed_once ()
-            | Failed Default_request | Installed _ | Invalidated -> ())
-      | Digest -> Owner.subscribe_completed (Owner.owner_for_scope ~state scope) (function
+    let unsubscribe = Owner.subscribe_completed (Owner.owner_for_scope ~state scope) (function
           | Owner.Failed Source_read -> failed_once ()
           | Failed Default_request | Installed _ | Invalidated -> ()) in
     Eio.Switch.on_release sw unsubscribe;
@@ -669,14 +635,10 @@ let () = run "Operator Digest observation owner" ["publication", [
   test_case "failure retains rows and callback outcome" `Quick test_failure_and_listener_isolation;
   test_case "actual cold read and source policy deadline" `Quick test_actual_cold_read_and_source_deadline;
   test_case "parameter cache stays in its captured workspace" `Quick test_parameter_cache_is_bound_to_the_original_workspace;
-  test_case "Mission actual partial read recovers after quiet raw repair" `Quick
-    (fun () -> test_actual_partial_retry_after_quiet_repair Mission);
   test_case "Digest actual partial read recovers after quiet raw repair" `Quick
-    (fun () -> test_actual_partial_retry_after_quiet_repair Digest);
-  test_case "Mission no-result error cannot be retried by each default GET" `Quick
-    (fun () -> test_actual_no_result_error_keeps_default_http_quiet Mission);
+    test_actual_partial_retry_after_quiet_repair;
   test_case "Digest no-result error cannot be retried by each default GET" `Quick
-    (fun () -> test_actual_no_result_error_keeps_default_http_quiet Digest);
+    test_actual_no_result_error_keeps_default_http_quiet;
   test_case "Execution actual partial read recovers after quiet raw repair" `Quick
     test_execution_partial_read_retries_after_quiet_repair;
   test_case "Execution lifecycle patch preserves typed Namespace outcome" `Quick

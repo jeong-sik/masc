@@ -36,10 +36,20 @@ let first_nonblank_line text =
       | trimmed -> Some trimmed)
     (String.split_on_char '\n' text)
 
+let key_file_problem (stats : Eio.File.Stat.t) =
+  match stats.kind with
+  | `Regular_file ->
+    if not (Int64.equal stats.uid (Int64.of_int (Unix.geteuid ()))) then Some "another user owns the file"
+    else if not (Int64.equal stats.nlink 1L) then Some "the file has more than one link"
+    else if stats.perm land 0o077 <> 0 then Some "the key is accessible to other users"
+    else None
+  | `Symbolic_link -> Some "a link, not the file itself"
+  | `Unknown | `Fifo | `Character_special | `Directory | `Block_device | `Socket -> Some "not a regular file"
+
 (* The key signs anyone in as the local operator, so it is read by the
    TUI's rules (read_local_auth_file through
    Fs_compat.load_owned_regular_file_with_snapshot): the path itself is a
-   regular file of this user with one link, not a link to one, and the
+   private regular file of this user with one link, and the
    file opened is the file looked at. The look comes before the open:
    opening a FIFO would wait for a writer. The TUI also checks the folders
    above the file (ownership_root); this app does not. *)
@@ -47,32 +57,33 @@ let read_key env ~workspace =
   let path = key_path ~workspace in
   let unreadable why = Error (Key_unreadable { path; why }) in
   let file = Eio.Path.(Eio.Stdenv.fs env / path) in
-  let read ~dev ~ino =
+  let read (named : Eio.File.Stat.t) =
     Eio.Path.with_open_in file (fun flow ->
         let opened = Eio.File.stat flow in
-        if Int64.equal opened.dev dev && Int64.equal opened.ino ino then
-          match Eio.Buf_read.take_all (Eio.Buf_read.of_flow flow ~max_size:key_max_bytes) with
-          | contents -> Ok contents
-          | exception Eio.Buf_read.Buffer_limit_exceeded -> Error "the file is larger than a key"
-        else Error "the file changed while it was opened")
+        if not (Int64.equal opened.dev named.dev && Int64.equal opened.ino named.ino) then
+          Error "the file changed while it was opened"
+        else
+          match key_file_problem opened with
+          | Some why -> Error why
+          | None -> (
+            match Eio.Buf_read.take_all (Eio.Buf_read.of_flow flow ~max_size:key_max_bytes) with
+            | contents -> Ok contents
+            | exception Eio.Buf_read.Buffer_limit_exceeded -> Error "the file is larger than a key"))
   in
   match Eio.Path.stat ~follow:false file with
   | exception Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) -> Error (Key_missing path)
   | exception (Eio.Io _ as error) -> unreadable (Printexc.to_string error)
-  | { kind = `Regular_file; uid; nlink; dev; ino; _ } -> (
-    if not (Int64.equal uid (Int64.of_int (Unix.geteuid ()))) then unreadable "another user owns the file"
-    else if not (Int64.equal nlink 1L) then unreadable "the file has more than one link"
-    else
-      match read ~dev ~ino with
+  | named -> (
+    match key_file_problem named with
+    | Some why -> unreadable why
+    | None -> (
+      match read named with
       | exception (Eio.Io _ as error) -> unreadable (Printexc.to_string error)
       | Error why -> unreadable why
       | Ok contents -> (
         match first_nonblank_line contents with
         | Some key -> Ok key
-        | None -> unreadable "the file is blank"))
-  | { kind = `Symbolic_link; _ } -> unreadable "a link, not the file itself"
-  | { kind = `Unknown | `Fifo | `Character_special | `Directory | `Block_device | `Socket; _ } ->
-    unreadable "not a regular file"
+        | None -> unreadable "the file is blank")))
 
 (* The value of the first [__Host-masc_session] cookie in the Set-Cookie
    fields: what comes before the first ";" of a field is its name=value. *)

@@ -123,6 +123,10 @@ let key_files () =
   let hard = new_workspace () in
   Unix.link elsewhere (L.key_path ~workspace:hard);
   Alcotest.(check string) "a second name of a file" "Key_unreadable: the file has more than one link" (sign_in hard);
+  let shared = workspace_with_key "k-1\n" in
+  Unix.chmod (L.key_path ~workspace:shared) 0o640;
+  Alcotest.(check string) "a key readable by the group" "Key_unreadable: the key is accessible to other users"
+    (sign_in shared);
   Alcotest.(check string) "larger than a key" "Key_unreadable: the file is larger than a key"
     (sign_in (workspace_with_key (String.make 5000 'k')));
   Alcotest.(check string) "a key, and nobody listening" "No_answer" (sign_in (workspace_with_key "k-1\n"))

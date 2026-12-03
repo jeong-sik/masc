@@ -230,7 +230,7 @@ let model_input_projection_for_capacity ~input_source
 
 (* A late usage report belongs to the credential selected at turn start. *)
 let record_usage_windows ~quota_scope report =
-  if not (Runtime_provider_usage_window.is_person_or_multi_account_scope quota_scope)
+  if not (Runtime_provider_usage_window.is_person_scope quota_scope)
   then Runtime_provider_usage_window.record
     ~scope:quota_scope ~observed_at:(Time_compat.now ()) report
 ;;

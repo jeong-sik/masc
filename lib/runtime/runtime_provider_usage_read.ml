@@ -701,8 +701,7 @@ let read_codex_after_spent_usage_refusal ~clock ~cwd ~scope ~account codex =
 ;;
 
 let http_read_of_runtime (rt : Runtime_instance.t) =
-  if Runtime_account_access.is_multi_account ()
-     || Runtime_execution.is_person_execution rt.execution
+  if Runtime_execution.is_person_execution rt.execution
   then None
   else
     match how_of_runtime rt with

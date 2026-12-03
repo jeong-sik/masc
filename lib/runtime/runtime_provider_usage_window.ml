@@ -1593,16 +1593,16 @@ let rest_scope ~scope ~coverage ~now held =
   | No_gating_window | Room_left -> ()
 ;;
 
-let is_person_or_multi_account_scope scope =
-  Runtime_account_access.is_multi_account ()
-  ||
-  match Runtime_quota_window.credential_path scope with
-  | Some path -> Runtime_account_access.is_person_home path
-  | None -> false
+let is_person_scope scope =
+  match Runtime_quota_window.owner scope with
+  | Person_api_key_of (_ : Authz_types.Provider_account_id.t) -> true
+  | Credential_at (Source_file path | Source_official_client_home { client = _; home = path }) ->
+    Runtime_account_access.is_person_home path
+  | Credential_at (Source_provider_row (_ : string) | Source_env (_ : string)) -> false
 ;;
 
 let record ~scope ~observed_at (report : report) =
-  if is_person_or_multi_account_scope scope then () else
+  if is_person_scope scope then () else
   let shape = report_shape report.source in
   match shape, report.windows with
   | Sparse_update, [] -> ()
@@ -1642,7 +1642,7 @@ let record ~scope ~observed_at (report : report) =
    rest runs from the moment of observation and the moment was before the
    restart. *)
 let restore ~scope ~now (reports : (float * report) list) =
-  if is_person_or_multi_account_scope scope then () else match reports with
+  if is_person_scope scope then () else match reports with
   | [] -> ()
   | _ :: _ ->
     let observations =

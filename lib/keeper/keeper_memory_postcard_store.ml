@@ -12,12 +12,24 @@ let empty = { selected_version_id = None; versions = [] }
 
 let dirname = "memory-postcards"
 
+let media_scope ~base_path ~keeper ~collection ~memory_id =
+  let root = Common.masc_dir_from_base_path ~base_path in
+  let directory = Filename.concat (Filename.concat root collection) keeper in
+  { root; directory; database = Filename.concat directory "editions.sqlite3"; memory_id }
+
 let scope ~base_path ~keeper ~memory_id =
   if Keeper_config.validate_name keeper && Keeper_memory_os_types.is_memory_id memory_id
-  then
-    let root = Common.masc_dir_from_base_path ~base_path in
-    let directory = Filename.concat (Filename.concat root dirname) keeper in
-    Ok { root; directory; database = Filename.concat directory "editions.sqlite3"; memory_id }
+  then Ok (media_scope ~base_path ~keeper ~collection:dirname ~memory_id)
+  else Error Invalid_id
+
+let is_scene_revision revision =
+  String.length revision = 64 &&
+  String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) revision
+
+let scene_scope ~base_path ~keeper ~revision =
+  if Keeper_config.validate_name keeper && is_scene_revision revision then
+    let scope = media_scope ~base_path ~keeper ~collection:"memory-scenes" ~memory_id:revision in
+    Ok (scope, Uuidm.(to_string (v5 ns_url revision)))
   else Error Invalid_id
 
 let is_version_id text =

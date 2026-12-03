@@ -93,7 +93,10 @@ let runtime_observation_of_candidates ~observation_id ~runtime_id
     reported_context_window;
   }
 
+type sample_turn = { run_id : string; sample_index : int; turn : int }
+
 type attempt_capture = {
+  sample_turn : sample_turn option;
   observation_id : string;
   runtime_id : string;
   keeper_name : string option;
@@ -124,10 +127,16 @@ let identity_fields stage ~observation_id ~runtime_id =
   ; "runtime_id", `String runtime_id
   ]
 
+let sample_fields (sample : sample_turn) =
+  [ "sample_run_id", `String sample.run_id
+  ; "sample_index", `Int sample.sample_index
+  ; "sample_turn", `Int sample.turn
+  ]
+
 let log_runtime_attempt_terminal (capture : attempt_capture)
     ~outcome (attempt : runtime_attempt) =
-  let details = `Assoc
-    (identity_fields Runtime_execution
+  let fields =
+    identity_fields Runtime_execution
        ~observation_id:capture.observation_id ~runtime_id:capture.runtime_id
      @ [ "attempt_index", `Int attempt.attempt_index
        ; "model_id", `String public_runtime_model_label
@@ -135,7 +144,10 @@ let log_runtime_attempt_terminal (capture : attempt_capture)
        ; "latency_ms", Json_util.int_opt_to_json attempt.latency_ms
        ; "outcome", `String outcome
        ; "error_message", Json_util.string_opt_to_json attempt.error
-       ]) in
+       ] in
+  let details = `Assoc (match capture.sample_turn with
+    | None -> fields
+    | Some sample -> sample_fields sample @ fields) in
   Log.Telemetry.emit Log.Info ?keeper_name:capture.keeper_name ?turn_id:capture.turn_id
     ~details
     (Printf.sprintf "runtime execution terminal: observation=%s attempt=%d outcome=%s"
@@ -203,6 +215,16 @@ let open_attempt capture =
     ; error = None
     }
     :: capture.attempts_rev;
+  (match capture.sample_turn with
+   | None -> ()
+   | Some sample ->
+     Log.Telemetry.emit_lazy Log.Info (fun () ->
+       "Runtime sample entered its provider transport",
+       `Assoc ([ "event", `String "runtime_sample_transport_started"
+               ; "observation_id", `String capture.observation_id
+               ; "runtime_id", `String capture.runtime_id
+               ; "attempt_index", `Int index ]
+               @ sample_fields sample)));
   { owner = capture; index }
 
 let host_acceptance_to_json = function
@@ -255,8 +277,12 @@ let capture_has_attempts (capture : attempt_capture) =
   | [] -> false
   | _ :: _ -> true
 
-let create_attempt_capture ~runtime_id ?keeper_name ?turn_id () =
-  { observation_id = Agent_core.Event_bus.fresh_id ()
+let capture_progress (capture : attempt_capture) =
+  capture.observation_id, capture.next_attempt_index
+
+let create_attempt_capture ~runtime_id ?keeper_name ?turn_id ?sample_turn () =
+  { sample_turn
+  ; observation_id = Agent_core.Event_bus.fresh_id ()
   ; runtime_id
   ; keeper_name
   ; turn_id

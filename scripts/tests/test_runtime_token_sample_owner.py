@@ -43,6 +43,7 @@ class WorkspaceSampling(unittest.TestCase):
     def test_two_cli_processes_share_the_servers_declared_slot(self):
         first = threading.Event()
         release = threading.Event()
+        refuse = threading.Event()
         lock = threading.Lock()
         starts = []
 
@@ -61,14 +62,20 @@ class WorkspaceSampling(unittest.TestCase):
                 if not release.wait(timeout=75):
                     self.send_error(503)
                     return
-                response = json.dumps({
-                    "id": "fixture-completion", "object": "chat.completion", "created": 1,
-                    "model": request["model"], "usage": {"prompt_tokens": 1, "completion_tokens": 1,
-                                                        "total_tokens": 2},
-                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "ready"},
-                                 "finish_reason": "stop"}],
-                }).encode()
-                self.send_response(200)
+                if refuse.is_set():
+                    status = 400
+                    payload = {"error": {"message": "controlled input refusal", "type": "invalid_request_error"}}
+                else:
+                    status = 200
+                    payload = {
+                        "id": "fixture-completion", "object": "chat.completion", "created": 1,
+                        "model": request["model"], "usage": {"prompt_tokens": 1, "completion_tokens": 1,
+                                                            "total_tokens": 2},
+                        "choices": [{"index": 0, "message": {"role": "assistant", "content": "ready"},
+                                     "finish_reason": "stop"}],
+                    }
+                response = json.dumps(payload).encode()
+                self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(response)))
                 self.end_headers()
@@ -196,7 +203,37 @@ class WorkspaceSampling(unittest.TestCase):
                 self.assertEqual(starts, [False])
             finally:
                 release.set()
+            def logged_attempts(run_id, event):
+                found = []
+                for path in (base / ".masc/logs").glob("system_log_*.jsonl"):
+                    with path.open() as log:
+                        for line in log:
+                            if line.endswith("\n"):
+                                details = json.loads(line).get("details")
+                                if (isinstance(details, dict) and details.get("sample_run_id") == run_id
+                                        and details.get("event") == event):
+                                    found.append(details)
+                return found
+
+            def check_turn(rows, result_status, logged_outcome):
+                start, = (row for row in rows if row.get("status") == "started")
+                result, = (row for row in rows if row.get("status") == result_status)
+                self.assertIsInstance(start["observation_id"], str)
+                self.assertEqual(result["observation_id"], start["observation_id"])
+                self.assertEqual(result["transport_attempt_count"], 1)
+                for event in ("runtime_sample_transport_started", "runtime_execution_terminal"):
+                    until(lambda: logged_attempts(start["run_id"], event))
+                    record, = logged_attempts(start["run_id"], event)
+                    self.assertEqual((record["observation_id"], record["sample_index"], record["sample_turn"],
+                                      record["runtime_id"], record["attempt_index"]),
+                                     (start["observation_id"], start["sample_index"], start["turn"],
+                                      start["runtime_id"], 0))
+                    if event == "runtime_execution_terminal":
+                        self.assertEqual(record["outcome"], logged_outcome)
+                return start["observation_id"]
+
             manifests = []
+            observations = set()
             for process in (one, two):
                 output, _ = process.communicate(timeout=60)
                 self.assertEqual(process.returncode, 0)
@@ -204,6 +241,8 @@ class WorkspaceSampling(unittest.TestCase):
                 self.assertEqual(rows[-1]["status"], "completed")
                 self.assertEqual(rows[0]["admission_owner"], "workspace_server")
                 manifests.append(rows[0])
+                observations.add(check_turn(rows, "response", "success"))
+            self.assertEqual(len(observations), 2)
             self.assertEqual(starts, [False, True])
             self.assertEqual(manifests[0]["runtime_instance_id"], manifests[1]["runtime_instance_id"])
             self.assertEqual(manifests[0]["run_id"], request_id)
@@ -222,6 +261,7 @@ class WorkspaceSampling(unittest.TestCase):
             interrupted = launch([*sample, "--request-id", lost_id], subprocess.DEVNULL)
             try:
                 self.assertTrue(first.wait(timeout=60))
+                until(lambda: logged_attempts(lost_id, "runtime_sample_transport_started"))
                 server.kill()
                 server.wait(timeout=30)
                 self.assertNotEqual(interrupted.wait(timeout=30), 0)
@@ -238,6 +278,13 @@ class WorkspaceSampling(unittest.TestCase):
             self.assertEqual(lost, {**admission, "request_id": lost_id})
             self.assertEqual(duplicate(lost_id), lost)
             self.assertEqual(starts, [False, True, False])
+
+            refuse.set()
+            refused_id = "019b0000-0000-7000-8000-000000000003"
+            rows = [json.loads(line) for line in cli([*sample, "--request-id", refused_id], 1).splitlines()]
+            check_turn(rows, "failed", "failure")
+            self.assertEqual(status(refused_id)["state"], "failed")
+            self.assertEqual(starts, [False, True, False, True])
 
 
 if __name__ == "__main__":

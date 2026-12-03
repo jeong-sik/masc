@@ -204,8 +204,12 @@ type execution_capture
     own handle so it can still read the attempts the run made. *)
 
 val execution_capture :
-  ?keeper_name:string -> ?turn_id:int -> config -> execution_capture
+  ?keeper_name:string -> ?turn_id:int -> ?sample_turn:Runtime_observation.sample_turn ->
+  config -> execution_capture
 (** A fresh capture bound to [config]'s runtime identity. Use one per run. *)
+
+val execution_progress : execution_capture -> string * int
+(** The capture's observation ID and number of transport attempts opened. *)
 
 type run_failure = private
   | Failed_before_dispatch of Agent_core.Error.t

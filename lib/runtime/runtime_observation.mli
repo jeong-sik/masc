@@ -91,6 +91,9 @@ type runtime_observation = {
 
 (** {1 Runtime attempt capture} *)
 
+type sample_turn = { run_id : string; sample_index : int; turn : int }
+(** The coordinates of a turn in the sampler's public output. *)
+
 type attempt_capture
 (** Mutable accumulator for one run's attempts. The runtime opens and closes
     attempts with the handles below, then materialises an observation. *)
@@ -143,14 +146,20 @@ val capture_has_attempts : attempt_capture -> bool
 (** [true] once [capture] holds an attempt, open or terminal. A provider
     request opened it; a capture without one never reached a provider. *)
 
+val capture_progress : attempt_capture -> string * int
+(** The original observation ID and number of entries into the wrapped
+    transport. The count includes interrupted attempts. *)
+
 val create_attempt_capture :
   runtime_id:string ->
   ?keeper_name:string ->
   ?turn_id:int ->
+  ?sample_turn:sample_turn ->
   unit ->
   attempt_capture
 (** Start a capture with a fresh observation identity and bind its runtime.
-    Specify a Keeper and turn when the caller owns those fields. *)
+    Specify a Keeper and turn when the caller owns those fields. For a
+    sample, transport entry and terminal events carry its coordinates. *)
 
 val runtime_observation_of_capture :
   selected_model:string option ->

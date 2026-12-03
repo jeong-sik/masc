@@ -200,9 +200,11 @@ let runtime_id_of_config (config : config) =
    transport can fail without a capture. *)
 type execution_capture = Runtime_observation.attempt_capture
 
-let execution_capture ?keeper_name ?turn_id (config : config) =
+let execution_capture ?keeper_name ?turn_id ?sample_turn (config : config) =
   Runtime_observation.create_attempt_capture
-    ~runtime_id:(runtime_id_of_config config) ?keeper_name ?turn_id ()
+    ~runtime_id:(runtime_id_of_config config) ?keeper_name ?turn_id ?sample_turn ()
+
+let execution_progress = Runtime_observation.capture_progress
 
 let transport_attempt_details_source = "runtime_agent_transport"
 

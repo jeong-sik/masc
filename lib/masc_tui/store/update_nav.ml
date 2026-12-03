@@ -6043,6 +6043,7 @@ let submit_inline_modal ~now (m : Model.t) =
                                 integration_id;
                                 key;
                                 source_revision = meta.source_revision;
+                                expected_scope_id = modal.setup_key_scope_id;
                               };
                         };
                     ] ))

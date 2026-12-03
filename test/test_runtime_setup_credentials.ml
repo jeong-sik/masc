@@ -104,8 +104,64 @@ default = "deepseek.chat"
     | Ok materialized -> check string "native request materializes saved key" "committed-fixture-key"
         (Llm_provider.Secret.header_value materialized.api_key))
 
+let test_provider_reassigned_since_account_selection () =
+  with_home (fun home ->
+    let path = Filename.concat home "runtime.toml" in
+    let current = {|[providers."deepseek"]
+display-name = "Fixture HTTP (deepseek)"
+protocol = "openai-compatible-http"
+endpoint = "https://fixture.invalid/v1"
+[providers."deepseek".credentials]
+type = "inline"
+value = "current-fixture-key"
+[models.chat]
+api-name = "deepseek-v4-pro"
+["deepseek".chat]
+[runtime]
+default = "deepseek.chat"
+|} in
+    Out_channel.with_open_bin path (fun out -> output_string out current);
+    let revision =
+      Runtime.config_source_revision_of_text current
+      |> Runtime.config_source_revision_to_string
+    in
+    let scope_id credential =
+      Runtime_quota_window.scope_of_credential ~provider_id:"deepseek" credential
+      |> Runtime_quota_window.scope_id
+    in
+    let selected_scope = scope_id (Some (Runtime_schema.Env "UNUSED_PREVIOUS_ACCOUNT")) in
+    let pending =
+      match Runtime_setup_credentials.save ~secret:"replacement-fixture-key" () with
+      | Ok pending -> pending
+      | Error error -> fail (Runtime_setup_credentials.error_message error)
+    in
+    (match Runtime_setup_credentials.apply_to_provider ~runtime_config_path:path
+             ~provider_id:"deepseek" ~expected_source_revision:revision
+             ~expected_scope_id:selected_scope pending with
+     | Error Account_scope_changed -> ()
+     | _ -> fail "the new revision alone must not authorize a different account");
+    check string "configuration is preserved" current
+      (In_channel.with_open_text path In_channel.input_all);
+    Runtime_setup_credentials.remove_uncommitted pending;
+    check bool "refused key is removed" false
+      (Sys.file_exists (Runtime_setup_credentials.reference_path pending));
+    let pending =
+      match Runtime_setup_credentials.save ~secret:"replacement-fixture-key" () with
+      | Ok pending -> pending
+      | Error error -> fail (Runtime_setup_credentials.error_message error)
+    in
+    (match Runtime_setup_credentials.apply_to_provider ~runtime_config_path:path
+             ~provider_id:"deepseek" ~expected_source_revision:revision
+             ~expected_scope_id:(scope_id None) pending with
+     | Ok _ -> ()
+     | Error error -> fail (Runtime_setup_credentials.error_message error));
+    Runtime_setup_credentials.remove_uncommitted pending;
+    check bool "a key for the selected current account is retained" true
+      (Sys.file_exists (Runtime_setup_credentials.reference_path pending)))
+
 let () = run "private setup credentials" ["storage", [
   test_case "applied provider retains its file" `Quick test_applied_key_is_retained;
   test_case "private pending and retained files" `Quick test_private_key_lifecycle;
   test_case "credential document rejected" `Quick test_document_rejected_without_storage;
-  test_case "stale provider configuration rejected" `Quick test_stale_connection_never_receives_key]]
+  test_case "stale provider configuration rejected" `Quick test_stale_connection_never_receives_key;
+  test_case "account selection survives revision refresh" `Quick test_provider_reassigned_since_account_selection]]

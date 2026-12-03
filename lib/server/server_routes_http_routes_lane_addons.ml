@@ -161,7 +161,7 @@ let package_catalog_payload state fields =
     | [] -> Ok ()
     | _ -> Error "package catalog takes no parameters" in
   let config = Mcp_server.workspace_config state in
-  let base_path = config.Workspace.workspace_path in
+  let base_path = config.Workspace.base_path in
   Eio_unix.run_in_systhread (fun () ->
     Lane_addon_catalog.discover ~base_path ~root:(Config_dir_resolver.packages_dir ~base_path)
       ~load_package:(fun ~path ->
@@ -177,10 +177,20 @@ let package_preview_payload state fields =
     | ["manifest_path",path] when String.trim path<>"" -> Ok path
     | _ -> Error "package preview requires one manifest_path" in
   let config = Mcp_server.workspace_config state in
-  (* Any read token reaches this API, so the path has to stay inside the
-     workspace for every caller. *)
+  (* Relative previews are rooted in the active checkout. A catalog row
+     carries an absolute path under the shared installed packages root. *)
+  let resolve () =
+    match Lane_addon_manifest.resolve_in_workspace ~workspace:config.Workspace.workspace_path path with
+    | Some _ as resolved -> resolved
+    | None when Filename.is_relative path -> None
+    | None ->
+      let base_path = config.Workspace.base_path in
+      let packages_root = Config_dir_resolver.packages_dir ~base_path in
+      let installed = Lane_addon_manifest.resolve_in_workspace ~workspace:base_path packages_root in
+      Option.bind installed (fun workspace -> Lane_addon_manifest.resolve_in_workspace ~workspace path)
+  in
   let* path =
-    Lane_addon_manifest.resolve_in_workspace ~workspace:config.Workspace.workspace_path path
+    Eio_unix.run_in_systhread resolve
     |> Option.to_result ~none:Lane_addon_manifest.outside_workspace in
   let* package = Eio_unix.run_in_systhread (fun () -> Lane_addon_manifest.load ~path)
       |> Result.map_error Lane_addon_manifest.error_to_string in

@@ -49,7 +49,8 @@ let discover ~base_path ~root ~load_package =
       | Error message -> Ok (Some (issue path message))
       | Ok (Some _) ->
           let* resolved = io (fun () -> Unix.realpath path) in
-          if not (within ~base resolved) then Ok (Some (issue path "Manifest points outside the workspace"))
+          if not (within ~base:root resolved) then
+            Ok (Some (issue path "Manifest points outside the packages folder"))
           else
             let* stat = io (fun () -> Unix.stat resolved) in
             if stat.Unix.st_kind <> Unix.S_REG then Ok (Some (issue path "Manifest must be a regular file"))
@@ -57,9 +58,8 @@ let discover ~base_path ~root ~load_package =
               match load_package ~path:resolved with
               | Ok metadata -> Ok (Some (Package {manifest_path=resolved; metadata}))
               | Error message -> Ok (Some (issue path message)) in
-    (* Only folders that carry a manifest are packages. Plain folders, plain
-       files and anything whose manifest resolves outside the workspace are not
-       rows: the catalog lists installed packages, it never walks the workspace. *)
+    (* Only folders carrying a manifest can appear as a package or an issue.
+       The catalog never walks the workspace. *)
     let found = List.filter_map (fun name ->
       let path = Filename.concat root name in
       match io (fun () -> Unix.stat path) with

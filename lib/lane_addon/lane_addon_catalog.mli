@@ -21,11 +21,10 @@ val discover :
 (** Lists the immediate children of [root], the workspace packages folder, and
     nothing else: a folder whose lane.toml loads is one Package row carrying the
     package id and revision; a folder whose manifest cannot be read or is refused
-    is one Issue row. Folders without a manifest, plain files and anything whose
-    manifest resolves outside the workspace are not rows, so the catalog never
-    enumerates workspace folders. A missing [root] is an empty catalog. Paths
-    are canonicalized and checked inside the workspace before calling the
-    loader. This is a path check, not an atomic filesystem sandbox: the loader
+    is one Issue row. The catalog never enumerates workspace folders. A missing
+    [root] is an empty catalog. The root must resolve inside the workspace, and
+    manifests must resolve inside that root before the loader is called. This
+    is a path check, not an atomic filesystem sandbox: the loader
     opens independently, so a concurrent writer can replace a checked manifest
     or ancestor before that open, as in the existing preview path.
     Unreadable/invalid manifests remain issues, not empty-success placeholders. *)

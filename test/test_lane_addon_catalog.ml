@@ -51,7 +51,7 @@ let real_manifests () =
     let package = Filename.concat root "independent-package" in
     Unix.mkdir package 0o700;
     let path = Filename.concat package "lane.toml" in
-    write ("ui_category = \"analysis\"\n" ^ manifest) path;
+    write path ("ui_category = \"analysis\"\n" ^ manifest);
     (* A sibling without a manifest and a plain file are not packages. *)
     Unix.mkdir (Filename.concat root "notes") 0o700;
     write (Filename.concat root "README.md") "not a package";
@@ -73,15 +73,15 @@ let real_manifests () =
         | Catalog.Package {manifest_path; _} -> Filename.dirname (Filename.dirname manifest_path) = resolved
         | Catalog.Issue {path; _} -> Filename.dirname (Filename.dirname path) = resolved) original.Catalog.entries);
     (match original.Catalog.entries with
-     | [Catalog.Package package; Catalog.Issue {path=broken_path; _}; Catalog.Issue {path=outside_path; message}] ->
+     | [Catalog.Package {metadata; _}; Catalog.Issue {path=broken_path; _}; Catalog.Issue {path=outside_path; message}] ->
          check string "refused manifest keeps its path" (Filename.concat resolved "broken/lane.toml") broken_path;
          check string "outside manifest path stays on the link" (Filename.concat resolved "outside-link/lane.toml") outside_path;
-         check bool "outside manifest is refused with a reason" true (message = "Manifest points outside the workspace");
-         check string "title comes from manifest" "A manifest-defined title" package.Catalog.metadata.Catalog.title;
-         check string "revision comes from manifest" "revision-2" package.Catalog.metadata.Catalog.revision;
-         check string "id comes from manifest" "independent-package" package.Catalog.metadata.Catalog.id;
+         check bool "outside manifest is refused with a reason" true (message = "Manifest points outside the packages folder");
+         check string "title comes from manifest" "A manifest-defined title" metadata.title;
+         check string "revision comes from manifest" "revision-2" metadata.revision;
+         check string "id comes from manifest" "independent-package" metadata.id;
          check bool "current category comes from the actual manifest" true
-           (package.Catalog.metadata.Catalog.ui_category=Some Masc.Lane_addon_category.Analysis)
+           (metadata.ui_category=Some Masc.Lane_addon_category.Analysis)
      | _ -> fail "valid manifest did not become a selectable package");
     check bool "catalog codec preserves typed category and original metadata" true
       (Catalog.of_json (Catalog.to_json original) |> ok = original);
@@ -96,21 +96,21 @@ let real_manifests () =
     check bool "a folder row is no longer a catalog entry" true
       (Result.is_error (Catalog.of_json (`Assoc ["root",`String root;
         "entries",`List [`Assoc ["kind",`String "folder";"path",`String "/"]]])));
-    write ("ui_category = \"voice_media\"\n" ^ manifest) path;
+    write path ("ui_category = \"voice_media\"\n" ^ manifest);
     (match (read ()).Catalog.entries with
-     | [Catalog.Package package; Catalog.Issue _; Catalog.Issue _] -> check bool "catalog observes a category edit without starting a worker" true
-         (package.Catalog.metadata.Catalog.ui_category=Some Masc.Lane_addon_category.Voice_and_media)
+     | [Catalog.Package {metadata; _}; Catalog.Issue _; Catalog.Issue _] -> check bool "catalog observes a category edit without starting a worker" true
+         (metadata.ui_category=Some Masc.Lane_addon_category.Voice_and_media)
      | _ -> fail "updated category disappeared from catalog");
-    write ("ui_category = \"unsupported\"\n" ^ manifest) path;
+    write path ("ui_category = \"unsupported\"\n" ^ manifest);
     check bool "unsupported manifest category remains a visible package issue" true
       (match (read ()).Catalog.entries with
        | [Catalog.Issue _; Catalog.Issue _; Catalog.Issue _] -> true | _ -> false);
-    write manifest path;
+    write path manifest;
     (match (read ()).Catalog.entries with
-     | [Catalog.Package package; Catalog.Issue _; Catalog.Issue _] -> check bool "omitted category alone means unclassified" true
-         (package.Catalog.metadata.Catalog.ui_category=None)
+     | [Catalog.Package {metadata; _}; Catalog.Issue _; Catalog.Issue _] -> check bool "omitted category alone means unclassified" true
+         (metadata.ui_category=None)
      | _ -> fail "unclassified manifest disappeared from catalog");
-    write "id = [" path;
+    write path "id = [";
     check bool "malformed manifest becomes an explicit issue" true (match (read ()).Catalog.entries with
       | [Catalog.Issue _; Catalog.Issue _; Catalog.Issue _] -> true | _ -> false);
     check bool "a workspace without a packages folder has an empty catalog" true

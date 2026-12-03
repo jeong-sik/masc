@@ -883,7 +883,6 @@ let prepare_linked_workspace root =
   let active = Filename.concat root "active-checkout" in
   git root ["worktree";"add";"-b";"active-fixture";active];
   write_file (Filename.concat active "lane.toml") (package_manifest "Active branch package");
-  (* Each checkout carries its own installed package with the same id. *)
   ignore (install_package ~base_path:root "linked" "Main checkout package");
   ignore (install_package ~base_path:active "linked" "Active branch package");
   active
@@ -895,14 +894,21 @@ let test_package_active_worktree_payloads () =
     check string "workspace config retains linked checkout" active (Unix.realpath config.workspace_path);
     check string "workspace config shares main state root" (Unix.realpath base_path) config.base_path;
     let catalog = Server_routes_http_routes_lane_addons.package_catalog_payload state [] |> Result.get_ok in
-    check string "catalog root is the active checkout's packages folder"
-      (Unix.realpath (Config_dir_resolver.packages_dir ~base_path:active))
+    let packages = Unix.realpath (Config_dir_resolver.packages_dir ~base_path) in
+    check string "catalog root is the shared installed packages folder" packages
       Yojson.Safe.Util.(member "root" catalog |> to_string);
-    check string "catalog lists the active checkout's package, not the main checkout's" "Active branch package"
-      Yojson.Safe.Util.(member "entries" catalog |> to_list |> List.hd |> member "title" |> to_string);
+    let installed = Yojson.Safe.Util.(member "entries" catalog |> to_list |> List.hd) in
+    check string "catalog lists the package carried by the Lane manager" "Main checkout package"
+      Yojson.Safe.Util.(member "title" installed |> to_string);
     check bool "a caller-chosen folder is refused before any read" true
       (Result.is_error (Server_routes_http_routes_lane_addons.package_catalog_payload state ["directory", base_path]));
     let preview fields = Server_routes_http_routes_lane_addons.package_preview_payload state fields in
+    let installed_manifest = Yojson.Safe.Util.(member "manifest_path" installed |> to_string) in
+    let installed_preview = preview ["manifest_path", installed_manifest] |> Result.get_ok in
+    check string "the catalog's shared package opens in preview" "Main checkout package"
+      Yojson.Safe.Util.(member "package" installed_preview |> member "title" |> to_string);
+    check bool "another absolute path in the main checkout is refused" true
+      (Result.is_error (preview ["manifest_path", Filename.concat base_path "lane.toml"]));
     let result = preview ["manifest_path","lane.toml"] |> Result.get_ok in
     check string "relative preview reads active branch metadata" "Active branch package"
       Yojson.Safe.Util.(member "package" result |> member "title" |> to_string);
@@ -918,8 +924,7 @@ let test_package_active_worktree_payloads () =
       (get_h2 ~clock ~handler ~token (query catalog_path "directory" base_path)).status;
     let response = get_h2 ~clock ~handler ~token catalog_path in
     check int "H2 serves linked worktree catalog" 200 response.status;
-    check string "H2 active packages folder equals H1 payload"
-      (Unix.realpath (Config_dir_resolver.packages_dir ~base_path:active))
+    check string "H2 installed packages folder equals H1 payload" packages
       Yojson.Safe.Util.(Yojson.Safe.from_string response.body |> member "root" |> to_string);
     let response = get_h2 ~clock ~handler ~token (query preview_path "manifest_path" "lane.toml") in
     check int "H2 accepts active-worktree preview" 200 response.status;

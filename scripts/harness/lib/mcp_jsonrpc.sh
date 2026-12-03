@@ -37,17 +37,23 @@ mcp_mktemp_file() {
 # broken bootstrap path. Prints nothing when there is no credential. Caller
 # must remove the file when done.
 _mcp_auth_header_file() {
-  local token="${1:-${MCP_TOKEN:-}}"
-  local f
+  local token="${1:-${MCP_TOKEN:-}}" endpoint="${2:-${MCP_URL:-}}"
+  local f origin
   if [[ -z "$token" && -z "${MCP_SESSION_HEADER_FILE:-}" ]]; then
     return 0
   fi
   f="$(mktemp "${TMPDIR:-/tmp}/mcp-auth-header.XXXXXX")" || return 1
   if [[ -n "$token" ]]; then
     printf 'Authorization: Bearer %s\n' "$token" > "$f"
-  elif ! cat "$MCP_SESSION_HEADER_FILE" > "$f"; then
-    rm -f "$f"
-    return 1
+  else
+    # Check the origin in the same copy curl will read. Session headers belong
+    # to one workspace even when the caller overrides the default MCP URL.
+    if ! cat "$MCP_SESSION_HEADER_FILE" > "$f" ||
+       ! origin="$(awk 'tolower($1) == "origin:" { n++; origin = $2 } END { if (n != 1 || !origin) exit 1; print origin }' "$f")" ||
+       [[ "$endpoint" != "$origin/"* ]]; then
+      rm -f "$f"
+      return 1
+    fi
   fi
   printf '%s\n' "$f"
 }
@@ -232,7 +238,7 @@ mcp_jsonrpc_call() {
   fi
 
   local auth_header_file
-  auth_header_file="$(_mcp_auth_header_file "$token")" || auth_header_file=""
+  auth_header_file="$(_mcp_auth_header_file "$token" "$endpoint")" || return 1
 
   while :; do
     local body_file stderr_file resp_file headers_file

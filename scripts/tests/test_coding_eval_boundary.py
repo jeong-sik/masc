@@ -36,6 +36,17 @@ DOCKER_IMAGE = None
 
 
 class CodingBoundary(unittest.TestCase):
+    def test_help_preserves_caller_session_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            header = Path(tmp) / "caller.headers"
+            header.write_text("fixture")
+            subprocess.run(
+                ["bash", str(ROOT / "scripts/harness_coding_eval.sh"), "--help"],
+                env={**os.environ, "MCP_SESSION_HEADER_FILE": str(header)},
+                check=True, capture_output=True,
+            )
+            self.assertEqual(header.read_text(), "fixture")
+
     def test_coverage_belongs_to_one_settled_episode(self):
         usage = {"input_tokens": 24, "output_tokens": 6, "cost_usd": 0.25}
         fixture = ROOT / "test/fixtures/coding_eval_operation_response.sh"

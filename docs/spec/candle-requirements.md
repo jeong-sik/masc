@@ -174,6 +174,8 @@ Candle 전용 정책 편집 화면, 환불·재판매·미귀속 판정 재개. 
 | CND-GIFT-05 | masc-candle-grant는 양의 금액·수신 Keeper·사유를 요구하며 Keeper+정규화 reason 재실행을 거절한다 | 구현 |
 | CND-GIFT-06 | operator grant와 Keeper gift를 구별한다. grant는 발행, money gift는 이전이다. grant의 현재 권한 경계는 로컬 실행/파일 접근이며 HTTP CanAdmin 검사가 아니다 | 구현. 버전 격리는 SEC-05 |
 
+아이템을 주고받은 두 Keeper에게는 같은 선물 기록의 **이어지는 창문** 엽서가 한 장씩 생긴다. Dashboard의 **Portrait & Candle**에서 보낸 쪽은 창가, 받은 쪽은 선물을 지닌 골목을 본다. 다른 Keeper의 엽서도 열 권한이 있으면 두 장을 맞춰 볼 수 있다. TUI의 Keeper 옷장에서는 `*`로 브라우저의 해당 갤러리를 연다. 엽서는 원장에 저장된 아이템을 사용하므로 나중에 옷을 갈아입어도 그 선물은 그림에 남는다.
+
 ### 3.9 API·인증·표시 계약
 
 | ID | 요구사항과 수용 조건 | 현재 상태 |

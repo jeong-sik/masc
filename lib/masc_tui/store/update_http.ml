@@ -8503,6 +8503,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                 | Cmd.Open_editor_escape_hatch _
                 | Cmd.Open_terminal_program _
                 | Cmd.Start_local_server
+                | Cmd.Open_keeper_gift_windows _
                 | Cmd.Set_bearer_token _
                 | Cmd.Reset_bearer_token_to_default
                 | Cmd.Restart_tui

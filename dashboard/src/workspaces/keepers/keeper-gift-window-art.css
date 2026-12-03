@@ -1,0 +1,116 @@
+.kp-gift-art {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  inline-size: min(100%, 30rem);
+  margin: 0;
+  background: #23171e;
+  border-radius: var(--radius-sm);
+}
+
+.kp-gift-panorama {
+  position: relative;
+  inline-size: 200%;
+  container-type: inline-size;
+}
+
+.kp-gift-art[data-view="recipient"] .kp-gift-panorama {
+  transform: translateX(-50%);
+}
+
+.kp-gift-art[data-view="joined"] {
+  inline-size: min(100%, 60rem);
+}
+
+.kp-gift-art[data-view="joined"] .kp-gift-panorama {
+  inline-size: 100%;
+}
+
+.kp-gift-setting {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  user-select: none;
+}
+
+.kp-gift-figure {
+  position: absolute;
+  inline-size: 19%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -100%);
+}
+
+/* The figure's ground contact is one image width below the top.
+   Position the contact on the sill or the pavement of the painting. */
+.kp-gift-figure[data-side="giver"] {
+  left: 30%;
+  top: 78%;
+}
+
+.kp-gift-figure[data-side="recipient"] {
+  left: 76%;
+  top: 81%;
+}
+
+.kp-gift-figure::before {
+  content: '';
+  position: absolute;
+  left: 34%;
+  bottom: -2%;
+  inline-size: 32%;
+  block-size: 4%;
+  background: radial-gradient(ellipse, rgb(36 19 21 / 75%), transparent 72%);
+}
+
+.kp-gift-figure img {
+  /* Transparent padding below the feet must not enlarge the square anchor. */
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  user-select: none;
+  filter: drop-shadow(1px 2px 2px rgb(34 17 24 / 42%));
+}
+
+.kp-gift-figure-retry {
+  position: absolute;
+  bottom: 0;
+  inset-inline: 0;
+  border: 1px solid #a88952;
+  border-radius: var(--radius-sm);
+  padding: 0.35em;
+  background: #261d23;
+  color: #f3d9a2;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* Each pane carries half the print of this receipt's stamp. */
+.kp-gift-postmark {
+  position: absolute;
+  left: 50%;
+  top: 89%;
+  display: grid;
+  place-items: center;
+  inline-size: 8.4%;
+  aspect-ratio: 1.6;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  color: #eac391;
+  opacity: 0.85;
+  pointer-events: none;
+  font: italic 600 1.3cqw / 1 Georgia, serif;
+  letter-spacing: 0.06em;
+  text-shadow: 0 1px 2px #3b2330;
+  box-shadow: 0 0 0 1px rgb(64 34 43 / 38%);
+}
+
+.kp-gift-postmark::before {
+  content: '';
+  position: absolute;
+  inset: 7%;
+  border: 1px dotted currentColor;
+  border-radius: inherit;
+}

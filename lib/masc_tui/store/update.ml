@@ -16,6 +16,7 @@ let has_explicit_sync_streams cmds =
       | Cmd.Http_put _
       | Cmd.Http_delete _
       | Cmd.Http_post_stream _
+      | Cmd.Open_keeper_gift_windows _
       | Cmd.Set_bearer_token _
       | Cmd.Reset_bearer_token_to_default
       | Cmd.Update_workspace_guard _

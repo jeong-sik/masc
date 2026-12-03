@@ -13,4 +13,5 @@ type t =
   | Ready of account
 
 val path : target -> string
+val gift_windows_dashboard_path : keeper:string -> string
 val decode : target -> Yojson.Safe.t -> (t, string) result

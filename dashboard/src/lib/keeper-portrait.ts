@@ -20,6 +20,17 @@ export function isPortraitSlot(value: unknown): value is PortraitSlot {
 export type KeeperEquipment = {
   readonly [Slot in keyof typeof EQUIPMENT_IDS]: typeof EQUIPMENT_IDS[Slot][number]
 }
+export const PORTRAIT_ITEM_LABELS: Record<KeeperEquipment[PortraitSlot], string> = {
+  bare_face: '없음', glasses: '안경', shades: '선글라스', eye_patch: '안대', plaster: '반창고',
+  freckles: '주근깨', beard: '수염', monocle: '외알안경',
+  bare_neck: '없음', scarf: '목도리', bow_tie: '나비넥타이', medal: '메달', pearl_collar: '진주 목걸이',
+  bare_head: '없음', bow: '리본', crown: '왕관', beanie: '비니', beret: '베레모', sprout: '새싹',
+  empty_hand: '없음', book: '책', mug: '머그잔', quill: '깃펜', lantern: '등불', hourglass: '모래시계',
+  no_dish: '없음', dish_gilt: '금빛 받침', dish_silver: '은빛 받침', dish_oak: '참나무 받침',
+  dish_jade: '옥 받침', dish_porcelain: '도자기 받침',
+  bare_back: '없음', leaf_wings: '나뭇잎 날개', moth_wings: '나방 날개', satchel: '어깨 가방',
+}
+
 export function isPortraitItem(slot: PortraitSlot, value: unknown): value is KeeperEquipment[PortraitSlot] {
   return value !== EQUIPMENT_IDS[slot][0] && member<string>(EQUIPMENT_IDS[slot], value)
 }

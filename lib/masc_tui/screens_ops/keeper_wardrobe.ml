@@ -74,12 +74,13 @@ let draw ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~scene ~freshne
     in
     let normal = Typography.primary ~bg theme in
     let muted = Typography.whisper ~bg theme in
+    let window_hint = say ~ko:"   * 선물 창문 ↗" ~en:"   * Gift windows ↗" in
     let draw_closed_shop label portrait =
       line muted label;
       match portrait with
       | Keeper_portrait_equipment.Ready equipment ->
           draw_portrait ~reserve:1 equipment;
-          line muted picture_controls
+          line muted (picture_controls ^ window_hint)
       | Keeper_portrait_equipment.Unavailable reason -> line normal reason
     in
     Card.draw_hairline ~pad_x:0 ~bg ~label:(say ~ko:"캔들 · 옷장" ~en:"Candle wardrobe")
@@ -125,6 +126,6 @@ let draw ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~scene ~freshne
             in
             if request_available then line normal (say ~ko:"R  요청 초안 작성" ~en:"R  Draft request in Chat");
             draw_portrait ~reserve:1 equipment;
-            line muted (picture_controls ^ say ~ko:"  <> 장신구" ~en:"  <> Items"));
+            line muted (picture_controls ^ say ~ko:"  <> 장신구" ~en:"  <> Items" ^ window_hint));
     !y - rect.y
   end

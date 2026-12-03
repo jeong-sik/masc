@@ -1207,6 +1207,7 @@ let rec is_cmd_allowed session = function
       allowed_of (decide_editor_target session target)
   | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ ->
       Rbac.is_allowed session Rbac.Member_read
+  | Cmd.Open_keeper_gift_windows _
   | Cmd.Fetch_inspector_image _
   | Cmd.Export_attachment _
   | Cmd.Play_media _ ->
@@ -1264,6 +1265,7 @@ let rec filter_cmd session = function
     | Cmd.Play_media _
     | Cmd.Stop_media_playback
     | Cmd.Voice_cmd _
+    | Cmd.Open_keeper_gift_windows _
     | Cmd.Set_bearer_token _
     | Cmd.Reset_bearer_token_to_default
     | Cmd.Update_workspace_guard _

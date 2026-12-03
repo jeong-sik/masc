@@ -1,15 +1,15 @@
-type phase = Direct_task_resolution | Autonomous_task_resolution | Executable_setup
+type phase = Direct_turn_capture | Autonomous_turn_capture | Executable_setup
 
 let phase_name = function
-  | Direct_task_resolution -> "direct_task_resolution"
-  | Autonomous_task_resolution -> "autonomous_task_resolution"
+  | Direct_turn_capture -> "direct_turn_capture"
+  | Autonomous_turn_capture -> "autonomous_turn_capture"
   | Executable_setup -> "executable_setup"
 ;;
 
-let with_turn_result ?preview ~config ~keeper_name ~turn_ref ~phase operation =
-  Keeper_turn_preview.with_preparation_result ~writer:preview ~turn_ref:(Some turn_ref)
+let with_turn ?preview ~config ~keeper_name ~turn_ref ~phase operation =
+  Keeper_turn_preview.with_preparation ~writer:preview ~turn_ref:(Some turn_ref)
     ~phase:Keeper_turn_preview.Skill_preparation (fun () ->
-  Keeper_skill_preparation_observation.capture_result operation ~on_report:(fun report ->
+  Keeper_skill_preparation_observation.capture operation ~on_report:(fun report ->
     let context : Keeper_runtime_manifest.turn_context =
       {manifest_keeper_name=keeper_name;manifest_trace_id=Ids.Turn_ref.trace_id turn_ref
       ;manifest_keeper_turn_id=Some (Ids.Turn_ref.absolute_turn turn_ref)} in

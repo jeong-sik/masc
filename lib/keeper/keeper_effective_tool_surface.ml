@@ -16,7 +16,6 @@ type tool_delivery =
 type skill_load_reason =
   | Catalog_default
   | Keeper_profile
-  | Task of { task_id : string }
 
 type projection_basis =
   | Computed_current
@@ -32,7 +31,6 @@ type t =
   ; skill_names : string list option
   ; tool_deny : string list
   ; unavailable_skill_names : Keeper_skill_catalog.configured_name_unavailable list
-  ; unavailable_task_skills : Keeper_task_skill_turn.unprojectable list
   ; current_task_id : string option
   ; skill_snapshot_revision : Skill_catalog_snapshot.snapshot_revision
   ; skill_resource_read_max_bytes : int option
@@ -68,11 +66,9 @@ type outcome =
   | Unavailable of unavailable
 
 type projection_error =
-  | Task_skill_error of Keeper_task_skill_turn.error
   | Tool_schema_error of Tool_bridge.schema_error
 
 let projection_error_to_string = function
-  | Task_skill_error error -> Keeper_task_skill_turn.error_to_string error
   | Tool_schema_error error -> Tool_bridge.schema_error_to_string error
 
 let rec collect_rows = function
@@ -124,12 +120,11 @@ let project
       ~sandbox_profile
       ~skill_names
       ~current_task_id
-      ~task_skill_references
-      ~(task_selection : Keeper_task_skill_turn.t option)
+      ~(tool_authority : Keeper_turn_tool_authority.t option)
       ~skill_snapshot
   =
-  let tool_descriptors = match Option.bind task_selection Keeper_task_skill_turn.descriptors with
-    | Some descriptors -> descriptors
+  let tool_descriptors = match tool_authority with
+    | Some authority -> authority.Keeper_turn_tool_authority.descriptors
     | None -> Keeper_tool_descriptor.all_descriptors ()
         @ List.map Keeper_lane_addon_descriptor.create lane_addon_exports in
   let skill_resource_read_max_bytes =
@@ -140,18 +135,10 @@ let project
         config.resource_read_max_bytes
     | Config_rejected _ | Config_unreadable _ -> None
   in
-  let bound =
-    match task_selection with
-    | Some selection ->
-      Keeper_task_skill_turn.bind_surface ~descriptors:tool_descriptors
-        ~snapshot:skill_snapshot selection
-    | None ->
-      Keeper_task_skill_turn.resolve_surface ~descriptors:tool_descriptors
-        ~snapshot:skill_snapshot task_skill_references
+  let preparation =
+    Keeper_turn_tool_authority.bind ~descriptors:tool_descriptors
+      ~snapshot:skill_snapshot tool_authority
   in
-  match bound with
-  | Error error -> Error (Task_skill_error error)
-  | Ok (task_selection, preparation) ->
     let global_skill_catalog = preparation.catalog in
     let projection_diagnostics = preparation.diagnostics in
     let capability_surface =
@@ -163,7 +150,6 @@ let project
         ~skill_names
         ~global_skill_catalog
         ~skill_inventory:preparation.inventory
-        ~task_skills:(Keeper_task_skill_turn.skills task_selection)
     in
     let descriptors = Keeper_capability_surface.descriptors capability_surface in
     let turn_skill_projection =
@@ -220,12 +206,6 @@ let project
     let skill_load_reasons =
       List.map
         (fun (profile : Keeper_skill_observability.profile) ->
-           let task_reasons =
-             Keeper_task_skill_turn.task_ids_for_reference
-               task_selection
-               profile.reference
-             |> List.map (fun task_id -> Task { task_id })
-           in
            let selection_reason =
              match skill_names with
              | Some _ -> [ Keeper_profile ]
@@ -234,7 +214,7 @@ let project
                then [ Catalog_default ]
                else []
            in
-           profile.reference, task_reasons @ selection_reason)
+           profile.reference, selection_reason)
         skill_profiles
     in
     let tool_surface_bytes =
@@ -293,7 +273,6 @@ let project
       ; tool_deny
       ; unavailable_skill_names =
           Keeper_skill_catalog.configured_names_unavailable turn_skill_projection
-      ; unavailable_task_skills = task_selection.unprojectable
       ; current_task_id
       ; skill_snapshot_revision =
           Skill_catalog_snapshot.snapshot_revision skill_snapshot
@@ -323,9 +302,6 @@ let project
           @ List.map
               Keeper_skill_catalog.turn_unavailable_to_string
               turn_skill_projection.unavailable
-          @ List.map
-              Keeper_task_skill_turn.unprojectable_to_string
-              task_selection.unprojectable
       ; tools
       ; tool_surface_sha256
       }
@@ -461,20 +437,6 @@ let resolve ~config ~keeper_name =
     (match published_skill_snapshot ~base_path:config.base_path with
      | Error error -> unavailable keeper_name error
      | Ok skill_snapshot ->
-       (match
-          Keeper_task_skill_turn.resolve_observations
-            ~snapshot:skill_snapshot
-            ~current_task:
-              (Keeper_world_observation_inputs.read_current_task ~config ~meta)
-            ~held_task_skills:
-              (Keeper_world_observation_inputs.read_held_task_skills ~config ~meta)
-        with
-        | Error error ->
-          unavailable
-            keeper_name
-            ( "task_skill_selection_unavailable"
-            , Keeper_task_skill_turn.error_to_string error )
-        | Ok task_selection ->
           (match resolve_runtime keeper_name with
            | Error error -> unavailable keeper_name error
            | Ok (runtime_id, runtime) ->
@@ -506,18 +468,13 @@ let resolve ~config ~keeper_name =
                      ~skill_names:profile_defaults.skill_names
                      ~current_task_id
                      ~skills_left_out:[]
-                     ~task_skill_references:[]
-                     ~task_selection:(Some task_selection)
+                     ~tool_authority:None
                      ~skill_snapshot
                  with
                  | Ok surface -> Available surface
-                 | Error (Task_skill_error error) ->
-                   unavailable keeper_name
-                     (Keeper_task_skill_turn.error_code error,
-                      Keeper_task_skill_turn.error_to_string error)
                  | Error (Tool_schema_error error) ->
                    unavailable keeper_name
-                     ("tool_schema_invalid", Tool_bridge.schema_error_to_string error))))))))
+                     ("tool_schema_invalid", Tool_bridge.schema_error_to_string error)))))))
 ;;
 
 let string_list values = `List (List.map (fun value -> `String value) values)
@@ -526,8 +483,6 @@ let reference_list values = Skill_reference.list_to_yojson values
 let skill_load_reason_to_yojson = function
   | Catalog_default -> `Assoc [ "kind", `String "catalog_default" ]
   | Keeper_profile -> `Assoc [ "kind", `String "keeper_profile" ]
-  | Task { task_id } ->
-    `Assoc [ "kind", `String "task"; "task_id", `String task_id ]
 ;;
 
 let skill_profile_to_yojson surface profile =
@@ -598,11 +553,6 @@ let to_yojson = function
             (List.map
                Keeper_skill_catalog.configured_name_unavailable_to_yojson
                surface.unavailable_skill_names) )
-      ; ( "unavailable_task_skills"
-        , `List
-            (List.map
-               Keeper_task_skill_turn.unprojectable_to_yojson
-               surface.unavailable_task_skills) )
       ; ( "current_task_id"
         , match surface.current_task_id with
           | None -> `Null

@@ -290,12 +290,6 @@ audience = "api.atlassian.com"
     .Keeper_identity_tools.offered
 ;;
 
-let snapshot_reference snapshot name =
-  match Skill_catalog_snapshot.find_effective_by_name snapshot name with
-  | Some entry -> Skill_catalog_snapshot.entry_reference entry
-  | None -> failf "exact snapshot reference %s missing" name
-;;
-
 let with_bundle_tools
       ?(agent_core = false)
       ?(deferred_compositions = false)
@@ -368,7 +362,6 @@ let with_bundle_tools
            ~skill_names:None
            ~global_skill_catalog:skill_catalog
            ~skill_inventory:(Keeper_skill_inventory.of_snapshot skill_snapshot)
-           ~task_skills:[]
        in
        let receipt_context = Keeper_context_core.agent_core_context_of_context ctx_snapshot in
        let load_receipts =
@@ -1187,12 +1180,6 @@ let test_bundle_matches_expected_projection () =
     |> List.iter (fun (profile : Keeper_skill_observability.profile) ->
       match profile.surface with
       | Keeper_skill_observability.Instruction_skill -> ());
-    let task_reference = snapshot_reference snapshot "gate-instruction" in
-    let task_selection =
-      match Keeper_task_skill_turn.resolve ~snapshot [ task_reference ] with
-      | Ok selection -> selection
-      | Error error -> fail (Keeper_task_skill_turn.error_to_string error)
-    in
     match
       Keeper_effective_tool_surface.For_testing.project
         ~keeper_name:"bundle-classifiable"
@@ -1205,9 +1192,8 @@ let test_bundle_matches_expected_projection () =
         ~sandbox_profile:Masc.Keeper_types_profile.Docker
         ~skill_names:None
         ~current_task_id:(Some "task-001")
-        ~task_skill_references:[ task_reference ]
+        ~tool_authority:None
         ~skill_snapshot:snapshot
-        ~task_selection:(Some task_selection)
     with
     | Error error -> fail (Keeper_effective_tool_surface.projection_error_to_string error)
     | Ok surface ->

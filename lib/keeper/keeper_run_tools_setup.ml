@@ -213,19 +213,6 @@ let deferred_names_absent_from ~declared_names ~actual_names =
   absent
 ;;
 
-(* The tools a run is offered: a held task skill's own set, or every
-   descriptor and lane add-on export. Nothing here depends on whether the run
-   serves a chat execution: the tool array is part of the request prefix a
-   provider caches, so a surface that followed the run kind rewrote it
-   whenever a chat turn and a self-woken turn took turns. A
-   [keeper_receipt_wait] call in a run with no chat execution is refused
-   ([Keeper_tool_receipt_wait.handle]). *)
-let offered_descriptors ~task_skill_descriptors ~lane_descriptors =
-  match task_skill_descriptors with
-  | Some descriptors -> descriptors
-  | None -> Keeper_tool_descriptor.all_descriptors () @ lane_descriptors ()
-;;
-
 let prepare_agent_setup
       ?preview
       ?observation_token
@@ -253,8 +240,7 @@ let prepare_agent_setup
       ~(runtime_config_path : string option)
       ~(skill_snapshot : Skill_catalog_snapshot.t)
       ~(skill_names : string list option)
-      ~(task_skill_selection :
-          (Keeper_task_skill_turn.t, Keeper_task_skill_turn.error) result)
+      ~(tool_authority : Keeper_turn_tool_authority.t)
       ~(trajectory_acc : Trajectory.accumulator option)
       ?dynamic_context_for_tools
       ?repetition_execution
@@ -320,9 +306,6 @@ let prepare_agent_setup
              "tool result arrived before the resolved runtime attempt owner was observed")
       on_tool_result_ready
   in
-  let* task_skill_selection =
-    Result.map_error Keeper_task_skill_turn.core_error task_skill_selection
-  in
   let ctx_snapshot = ctx_work in
   let gate_history, gate_history_omitted = gate_history_slice history_messages in
   let skill_turn_ref = Ids.Turn_ref.make
@@ -343,23 +326,24 @@ let prepare_agent_setup
            ~user_message
            ~dynamic_context)
   in
-  let tool_descriptors =
-    offered_descriptors
-      ~task_skill_descriptors:(Keeper_task_skill_turn.descriptors task_skill_selection)
-      ~lane_descriptors:(fun () ->
-        let snapshot = Keeper_lane_addon_runtime.snapshot ~config ~keeper_name:meta.name in
-        List.map Keeper_lane_addon_descriptor.create snapshot.exports) in
-  let* (task_skill_selection, preparation) =
-    Keeper_skill_preparation_runtime_observation.with_turn_result
+  (* The tools a run is offered are the ones its turn captured: every
+     descriptor and lane add-on export. Nothing here depends on whether the run
+     serves a chat execution: the tool array is part of the request prefix a
+     provider caches, so a surface that followed the run kind rewrote it
+     whenever a chat turn and a self-woken turn took turns. A
+     [keeper_receipt_wait] call in a run with no chat execution is refused
+     ([Keeper_tool_receipt_wait.handle]). *)
+  let tool_descriptors = tool_authority.Keeper_turn_tool_authority.descriptors in
+  let preparation =
+    Keeper_skill_preparation_runtime_observation.with_turn
       ?preview
       ~config ~keeper_name:meta.name
       ~turn_ref:(Ids.Turn_ref.make
         ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
         ~absolute_turn:keeper_turn_id)
       ~phase:Keeper_skill_preparation_runtime_observation.Executable_setup (fun () ->
-    Keeper_task_skill_turn.bind_surface
-      ~descriptors:tool_descriptors ~snapshot:skill_snapshot task_skill_selection
-      |> Result.map_error Keeper_task_skill_turn.core_error)
+    Keeper_turn_tool_authority.bind
+      ~descriptors:tool_descriptors ~snapshot:skill_snapshot (Some tool_authority))
   in
   let snapshot_rev =
     Skill_catalog_snapshot.snapshot_revision_to_string
@@ -375,17 +359,6 @@ let prepare_agent_setup
             (Skill_catalog_snapshot.identity_to_yojson diagnostic.identity))
          (Keeper_skill_catalog.error_to_string diagnostic.error))
     preparation.diagnostics;
-  List.iter
-    (fun (row : Keeper_task_skill_turn.unprojectable) ->
-       Log.Keeper.warn
-         "Task Skill unavailable this turn for keeper=%s snapshot_revision=%s reference=%s task_ids=%s reason=%s error=%s"
-         meta.name
-         snapshot_rev
-         (Skill_reference.to_yojson row.reference |> Yojson.Safe.to_string)
-         (String.concat "," row.task_ids)
-         (Keeper_task_skill_turn.unavailable_reason_code row.reason)
-         (Keeper_task_skill_turn.unavailable_reason_to_string row.reason))
-    task_skill_selection.unprojectable;
   let masc_enabled = Keeper_meta_contract.effective_masc_tools_enabled meta in
   let capability_surface =
     Keeper_capability_surface.create_with_descriptors_policy
@@ -396,7 +369,6 @@ let prepare_agent_setup
       ~skill_names
       ~global_skill_catalog:preparation.catalog
       ~skill_inventory:preparation.inventory
-      ~task_skills:(Keeper_task_skill_turn.skills task_skill_selection)
   in
   (* A deny entry that names nothing is refused where the profile is loaded
      ([Keeper_types_profile.unknown_deny_tools], kind [Unknown_deny_tool]), so
@@ -425,7 +397,7 @@ let prepare_agent_setup
   List.iter
     (fun unavailable ->
        Log.Keeper.warn
-         "Task Skill unavailable for keeper=%s snapshot_revision=%s error=%s"
+         "Keeper Skill unavailable for keeper=%s snapshot_revision=%s error=%s"
          meta.name
          snapshot_rev
          (Keeper_skill_catalog.turn_unavailable_to_string unavailable))

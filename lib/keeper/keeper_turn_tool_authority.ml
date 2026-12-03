@@ -26,7 +26,7 @@ let preparations_mutex = Stdlib.Mutex.create ()
 
 let of_projection projection =
   let snapshot = Keeper_skill_catalog.prepared_snapshot projection in
-  Keeper_skill_preparation_observation.cache_access Keeper_skill_preparation_observation.Task_product ~snapshot
+  Keeper_skill_preparation_observation.cache_access Keeper_skill_preparation_observation.Catalog_product ~snapshot
     ~descriptor_count:(fun () -> Keeper_skill_catalog.prepared_descriptor_count projection) @@ fun observation ->
   let slot = Stdlib.Mutex.protect preparations_mutex (fun () ->
     match Preparations.find_opt preparations projection with
@@ -68,4 +68,30 @@ let live_descriptors ~config ~keeper_name =
   let exports = (Keeper_lane_addon_runtime.snapshot ~config ~keeper_name).exports in
   Keeper_tool_descriptor.all_descriptors ()
   @ List.map Keeper_lane_addon_descriptor.create exports
+;;
+
+type t =
+  { descriptors : Keeper_tool_descriptor.t list
+  ; preparation : preparation
+  }
+
+let capture ~config ~keeper_name ~snapshot =
+  let descriptors = live_descriptors ~config ~keeper_name in
+  { descriptors; preparation = prepare ~snapshot ~descriptors }
+;;
+
+let same_descriptors first next =
+  first == next || (List.length first = List.length next && List.for_all2 ( == ) first next)
+;;
+
+let bind ~descriptors ~snapshot authority =
+  let preparation =
+    match authority with
+    | Some captured
+      when same_descriptors captured.descriptors descriptors
+           && Keeper_skill_catalog.prepared_matches captured.preparation.projection ~descriptors snapshot ->
+      captured.preparation
+    | Some _ | None -> prepare ~snapshot ~descriptors
+  in
+  retain ~snapshot ~descriptors preparation
 ;;

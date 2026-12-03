@@ -75,14 +75,6 @@ let keeper_observation_rejected_digest_unstated_input_row =
   "keeper.observation.rejected_digest_unstated_input_row"
 ;;
 
-let keeper_current_task_skills = "keeper.current_task.skills"
-let keeper_held_task_skills = "keeper.held_task.skills"
-let keeper_held_task_skills_heading = "keeper.held_task.skills_heading"
-
-(* One sentence, two render sites (current task and other held tasks): the
-   diagnostic attached to an [unavailable] Skill catalog row when the exact
-   executable projection cannot be produced. *)
-let keeper_skills_unavailable_diagnostic = "keeper.skills.unavailable_diagnostic"
 (* The question of the Memory writer's ask (RFC librarian-call-only-proposes
    §6.1): the first part of every question's text. *)
 let librarian_ask = "librarian.ask"

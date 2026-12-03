@@ -263,32 +263,6 @@ let keeper_config_json_once ~config_revision (config : Workspace.config) (name :
           let active_goal_summaries =
             Keeper_unified_prompt.active_goal_summaries ~config ~keeper_name:m.name
           in
-          (* The preview must advertise the same per-task Skill surfaces the
-             real turn computes; omitting them renders every Task Skill as
-             unavailable, the exact false signal the comment below promises
-             not to send. Same resolve + same projection as the turn — a
-             resolution failure previews as no surfaces, which is also what
-             the failing turn would advertise. *)
-          let task_skill_surfaces =
-            let skill_snapshot =
-              Keeper_agent_run.capture_skill_snapshot
-                ~base_path:config.base_path
-            in
-            match
-              Keeper_task_skill_turn.resolve_live_observations
-                ~config ~keeper_name:m.name
-                ~snapshot:skill_snapshot ~current_task
-                ~held_task_skills:observation.held_task_skills
-            with
-            | Error _ -> []
-            | Ok selection ->
-              Keeper_task_skill_turn.exact_task_surfaces
-                ~snapshot:skill_snapshot ~tool_deny:defaults.tool_deny
-                ~sandbox_profile:m.sandbox_profile
-                ~skill_names:defaults.skill_names
-                ~selection ~current_task
-                ~held_task_skills:observation.held_task_skills
-          in
           let workspace_memory = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
             Workspace_memory_ledger.observe ~base_path:config.base_path) in
           let wiki_contents = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
@@ -296,7 +270,7 @@ let keeper_config_json_once ~config_revision (config : Workspace.config) (name :
           let recent_work = Keeper_recent_work.collect ~config ~meta:m
             |> Keeper_recent_work.preview ~base_path:config.base_path in
           Keeper_unified_prompt.build_prompt_preview ~current_task ~active_goal_summaries
-            ~task_skill_surfaces ~workspace_memory ~wiki_contents ~recent_work
+            ~workspace_memory ~wiki_contents ~recent_work
             ~observation ()
         in
         ( parts.Keeper_unified_prompt.world_state,

@@ -2,8 +2,6 @@ open Alcotest
 
 module Reference = Skill_reference
 module Snapshot = Skill_catalog_snapshot
-module Selection = Masc.Keeper_task_skill_turn
-module Inputs = Masc.Keeper_world_observation_inputs
 
 (* What a row of the Available list carries. These tests read Skills through
    the tool and some check a row, so the rows keep their descriptions. *)
@@ -88,16 +86,14 @@ let exact_reference snapshot ~source_id ~package_id ~name =
   | None -> fail "fixture exact entry is absent"
 ;;
 
-let one_selected selection =
-  match selection.Selection.selected with
-  | [ selected ] -> selected
-  | selected -> failf "expected one selected Skill, got %d" (List.length selected)
-;;
-
-let resolve_one snapshot reference =
-  match Selection.resolve ~snapshot [ reference ] with
-  | Ok selection -> one_selected selection
-  | Error error -> fail (Selection.error_to_string error)
+let skill_of_reference snapshot reference =
+  match Snapshot.resolve_reference snapshot reference with
+  | Error _ -> fail "fixture exact reference does not resolve"
+  | Ok entry ->
+    (match Masc.Keeper_skill_catalog.project_entry_or_fallback snapshot entry with
+     | Masc.Keeper_skill_catalog.Projected skill -> skill
+     | Masc.Keeper_skill_catalog.Entry_unavailable error ->
+       fail (Masc.Keeper_skill_catalog.error_to_string error))
 ;;
 
 let instruction_skill reference (skill : Masc.Keeper_skill_catalog.skill) =
@@ -108,17 +104,7 @@ let instruction_skill reference (skill : Masc.Keeper_skill_catalog.skill) =
     ()
 ;;
 
-let parsed_skill name =
-  match
-    Masc.Keeper_skill_catalog.parse_skill
-      ~directory:name
-      (document ~name ~description:(name ^ " description") (name ^ " body"))
-  with
-  | Ok skill -> skill
-  | Error error -> fail (Masc.Keeper_skill_catalog.error_to_string error)
-;;
-
-let test_keeper_name_selection_filters_global_and_task_exactly () =
+let test_keeper_name_selection_filters_the_catalog_exactly () =
   let global, rejected =
     Masc.Keeper_skill_catalog.partition_documents
       [ "guide", document ~name:"guide" ~description:"guide" "GUIDE"
@@ -126,19 +112,14 @@ let test_keeper_name_selection_filters_global_and_task_exactly () =
       ]
   in
   check int "global fixture has no rejection" 0 (List.length rejected);
-  let task = [ parsed_skill "task-only" ] in
   let names projection =
     Masc.Keeper_skill_catalog.skills projection.Masc.Keeper_skill_catalog.catalog
     |> List.map (fun (skill : Masc.Keeper_skill_catalog.skill) -> skill.name)
   in
   let selected =
-    Masc.Keeper_skill_catalog.project_turn
-      ~names:(Some [ "guide"; "missing" ])
-      ~global
-      ~task
+    Masc.Keeper_skill_catalog.project_turn ~names:(Some [ "guide"; "missing" ]) ~global
   in
   check (list string) "exact global selection" [ "guide" ] (names selected);
-  check bool "Task cannot bypass Keeper selection" false (List.mem "task-only" (names selected));
   (match Masc.Keeper_skill_catalog.configured_names_unavailable selected with
    | [ unavailable ] ->
      let json = Masc.Keeper_skill_catalog.configured_name_unavailable_to_yojson unavailable in
@@ -148,374 +129,10 @@ let test_keeper_name_selection_filters_global_and_task_exactly () =
        "not_in_turn_skill_catalog"
        Yojson.Safe.Util.(member "reason" json |> to_string)
    | unavailable -> failf "expected one unavailable name, got %d" (List.length unavailable));
-  let task_selected =
-    Masc.Keeper_skill_catalog.project_turn ~names:(Some [ "task-only" ]) ~global ~task
-  in
-  check (list string) "Task Skill selected by the same name rule" [ "task-only" ] (names task_selected);
-  let none = Masc.Keeper_skill_catalog.project_turn ~names:(Some []) ~global ~task in
+  let none = Masc.Keeper_skill_catalog.project_turn ~names:(Some []) ~global in
   check (list string) "explicit empty selects none" [] (names none);
-  let all = Masc.Keeper_skill_catalog.project_turn ~names:None ~global ~task in
-  check (list string) "absent selection keeps Task-first all" [ "task-only"; "guide"; "review" ] (names all)
-;;
-
-let test_keeper_name_selection_filters_the_prompt_task_view () =
-  let config = config (source_row ~id:"only" ~path:"skills") in
-  let skill_snapshot =
-    snapshot
-      config
-      [ [ "guide", document ~name:"guide" ~description:"guide" "GUIDE"
-        ; ( "task-only"
-          , document ~name:"task-only" ~description:"task-only" "TASK" )
-        ]
-      ]
-  in
-  let source_id =
-    match config.sources with
-    | [ source ] -> source.id
-    | _ -> fail "expected one source"
-  in
-  let task_reference =
-    exact_reference
-      skill_snapshot
-      ~source_id
-      ~package_id:"task-only"
-      ~name:"task-only"
-  in
-  let selection =
-    match
-      Selection.resolve_for_task
-        ~snapshot:skill_snapshot
-        ~task_id:"task-held"
-        [ task_reference ]
-    with
-    | Ok selection -> selection
-    | Error error -> fail (Selection.error_to_string error)
-  in
-  match
-    Selection.exact_task_surfaces
-      ~snapshot:skill_snapshot
-      ~tool_deny:[]
-      ~sandbox_profile:Masc.Keeper_types_profile.Docker
-      ~skill_names:(Some [ "guide" ])
-      ~selection
-      ~current_task:Inputs.No_current_task
-      ~held_task_skills:
-        [ { Inputs.held_task_id = "task-held"
-          ; held_skills = [ task_reference ]
-          }
-        ]
-  with
-  | [ ( "task-held"
-      , [ { Masc.Keeper_skill_catalog.availability =
-              Masc.Keeper_skill_catalog.Exact_unavailable _
-          ; _
-          }
-        ] ) ] ->
-    ()
-  | surfaces ->
-    failf
-      "filtered prompt surface diverged: %s"
-      (Yojson.Safe.to_string
-         (`List
-            (List.concat_map
-               (fun (_, entries) ->
-                  List.map Masc.Keeper_skill_catalog.exact_surface_to_yojson entries)
-               surfaces)))
-;;
-
-(* A valid instruction body over 16 KiB is now selected and offered through
-   [keeper_skill] instead of being dropped as unavailable; a blank body still
-   projects as [Entry_unavailable] without failing the turn. *)
-let test_oversized_task_skill_is_unavailable_not_a_failed_turn () =
-  let config = config (source_row ~id:"only" ~path:"skills") in
-  let oversized_body = String.make (Common.max_tool_result_wire_bytes + 1) 'x' in
-  let skill_snapshot =
-    snapshot
-      config
-      [ [ "guide", document ~name:"guide" ~description:"guide" "GUIDE"
-        ; "huge", document ~name:"huge" ~description:"huge" oversized_body
-        ; "blank", document ~name:"blank" ~description:"blank" "   "
-        ]
-      ]
-  in
-  let source_id =
-    match config.sources with
-    | [ source ] -> source.id
-    | _ -> fail "expected one source"
-  in
-  let guide_reference =
-    exact_reference skill_snapshot ~source_id ~package_id:"guide" ~name:"guide"
-  in
-  let huge_reference =
-    exact_reference skill_snapshot ~source_id ~package_id:"huge" ~name:"huge"
-  in
-  let blank_reference =
-    exact_reference skill_snapshot ~source_id ~package_id:"blank" ~name:"blank"
-  in
-  let held_task_skills =
-    [ { Inputs.held_task_id = "task-held"
-      ; held_skills = [ huge_reference; guide_reference; blank_reference ]
-      }
-    ]
-  in
-  let selection =
-    match
-      Selection.resolve_observations
-        ~snapshot:skill_snapshot
-        ~current_task:Inputs.No_current_task
-        ~held_task_skills
-    with
-    | Ok selection -> selection
-    | Error error ->
-      failf
-        "a pinned Task Skill failed the turn's Task Skill resolution: %s"
-        (Selection.error_to_string error)
-  in
-  check
-    (list string)
-    "both guide and >16 KiB huge Task Skills stay selected"
-    [ "huge"; "guide" ]
-    (List.map
-       (fun (selected : Selection.selected) -> selected.skill.name)
-       selection.Selection.selected);
-  let reason =
-    match selection.Selection.unprojectable with
-    | [ { Selection.reference
-        ; reason =
-            (Selection.Catalog_entry_unprojectable
-               (Masc.Keeper_skill_catalog.Body_blank { skill }) as reason)
-        ; task_ids
-        }
-      ] ->
-      check bool "the unavailable row is the blank reference" true
-        (Reference.equal reference blank_reference);
-      check string "the blank refusal names the Skill" "blank" skill;
-      check (list string) "the row keeps the Task that pinned it" [ "task-held" ] task_ids;
-      Selection.unavailable_reason_to_string reason
-    | _ -> fail "the blank Task Skill was not kept as one typed unavailable row"
-  in
-  let surfaces =
-    match
-      Selection.exact_task_surfaces
-        ~snapshot:skill_snapshot
-        ~tool_deny:[]
-        ~sandbox_profile:Masc.Keeper_types_profile.Docker
-        ~skill_names:None
-        ~selection
-        ~current_task:Inputs.No_current_task
-        ~held_task_skills
-    with
-    | [ ("task-held", surfaces) ] -> surfaces
-    | tasks -> failf "expected one held Task surface, got %d" (List.length tasks)
-  in
-  let surface_of reference =
-    List.find_opt
-      (fun (surface : Masc.Keeper_skill_catalog.exact_surface) ->
-         Reference.equal surface.reference reference)
-      surfaces
-  in
-  check int "the Task lists all three pinned Skills" 3 (List.length surfaces);
-  (match surface_of guide_reference with
-   | Some { availability = Masc.Keeper_skill_catalog.Instruction_tool; _ } -> ()
-   | Some _ | None -> fail "the readable Task Skill is not offered through keeper_skill");
-  (match surface_of huge_reference with
-   | Some { availability = Masc.Keeper_skill_catalog.Instruction_tool; _ } -> ()
-   | Some _ | None -> fail "the >16 KiB Task Skill is not offered through keeper_skill");
-  match surface_of blank_reference with
-  | Some { availability = Masc.Keeper_skill_catalog.Exact_unavailable { diagnostic }; _ } ->
-    check string "the prompt row gives the blank refusal as the reason" reason diagnostic
-  | Some _ | None ->
-    failf
-      "the Task's prompt surface did not list the blank Skill as unavailable: %s"
-      (Yojson.Safe.to_string
-         (`List (List.map Masc.Keeper_skill_catalog.exact_surface_to_yojson surfaces)))
-;;
-
-let test_shadow_reference_selects_shadow_not_effective_winner () =
-  let config =
-    config
-      (source_row ~id:"first" ~path:"first"
-       ^ source_row ~id:"second" ~path:"second")
-  in
-  let snapshot =
-    snapshot
-      config
-      [ [ "review", document ~name:"review" ~description:"winner" "WINNER_BODY" ]
-      ; [ "review", document ~name:"review" ~description:"shadow" "SHADOW_BODY" ]
-      ]
-  in
-  let source_id =
-    match config.sources with
-    | [ _; second ] -> second.id
-    | _ -> fail "expected two sources"
-  in
-  let reference = exact_reference snapshot ~source_id ~package_id:"review" ~name:"review" in
-  let selected = resolve_one snapshot reference in
-  check string "shadow body" "SHADOW_BODY" selected.skill.body;
-  check bool "exact reference preserved" true (Reference.equal reference selected.reference)
-;;
-
-
-
-let test_shared_exact_reference_retains_every_task_id () =
-  let config = config (source_row ~id:"only" ~path:"skills") in
-  let skill_snapshot =
-    snapshot
-      config
-      [ [ "guide", document ~name:"guide" ~description:"shared" "BODY" ] ]
-  in
-  let source_id =
-    match config.sources with
-    | [ source ] -> source.id
-    | _ -> fail "expected one source"
-  in
-  let reference =
-    exact_reference
-      skill_snapshot
-      ~source_id
-      ~package_id:"guide"
-      ~name:"guide"
-  in
-  let merged = match Selection.resolve_observations ~snapshot:skill_snapshot
-      ~current_task:Inputs.No_current_task ~held_task_skills:
-        [{Inputs.held_task_id="task-a";held_skills=[reference;reference]};
-         {Inputs.held_task_id="task-b";held_skills=[reference]}] with
-    | Ok selection -> selection | Error error -> fail (Selection.error_to_string error) in
-  check int "one exact selection" 1 (List.length merged.selected);
-  check (list string) "all Task ids retained" [ "task-a"; "task-b" ]
-    (one_selected merged).task_ids
-;;
-
-let test_task_binding_reuses_only_exact_frozen_inputs () =
-  let skill_config = config (source_row ~id:"only" ~path:"skills") in
-  let first = snapshot skill_config
-      [["lane",document ~name:"lane" ~description:"exact lane" "ORIGINAL"]] in
-  let source_id = match skill_config.sources with
-    | [source] -> source.id | _ -> fail "one original Skill source" in
-  let reference = exact_reference first ~source_id ~package_id:"lane" ~name:"lane" in
-  let held_task_skills =
-    [{Inputs.held_task_id="task-a";held_skills=[reference]};
-     {Inputs.held_task_id="task-b";held_skills=[reference]}] in
-  let selection = match Selection.resolve_observations ~snapshot:first
-      ~current_task:Inputs.No_current_task ~held_task_skills with
-    | Ok selection -> selection | Error error -> fail (Selection.error_to_string error) in
-  let descriptors = Masc.Keeper_tool_descriptor.all_descriptors () in
-  let bind ~snapshot descriptors selection =
-    match Selection.bind_surface ~snapshot ~descriptors selection with
-    | Ok selection -> selection | Error error -> fail (Selection.error_to_string error) in
-  let bound,prepared = bind ~snapshot:first descriptors selection in
-  let interleaved = snapshot skill_config
-      [["other",document ~name:"other" ~description:"another workspace preparation" "OTHER"]] in
-  ignore (Masc.Keeper_skill_catalog.of_snapshot ~descriptors interleaved);
-  let reused,after_interleaving = bind ~snapshot:first (List.map Fun.id descriptors) bound in
-  check bool "the prompt and execution keep one immutable binding without reprojecting" true (bound == reused);
-  check bool "another preparation cannot evict the original turn's catalog and inventory" true
-    (prepared == after_interleaving);
-  check bool "the retained inventory still names the exact original Skill" true
-    (List.exists (function
-       | Masc.Keeper_skill_inventory.Valid valid -> Reference.equal reference valid.reference
-       | Invalid _ -> false) (Masc.Keeper_skill_inventory.items after_interleaving.inventory));
-  check (list string) "reuse keeps all exact Task provenance" ["task-a";"task-b"] (one_selected reused).task_ids;
-  let surfaces = Selection.exact_task_surfaces ~snapshot:first ~tool_deny:[]
-      ~sandbox_profile:Masc.Keeper_types_profile.Docker ~skill_names:None ~selection:reused
-      ~current_task:Inputs.No_current_task ~held_task_skills in
-  check (list string) "both original Task prompt surfaces survive reuse" ["task-a";"task-b"]
-    (List.map fst surfaces);
-  let independently_prepared = match Selection.resolve_for_task ~snapshot:first ~descriptors
-      ~task_id:"task-c" [reference] with
-    | Ok selection -> selection | Error error -> fail (Selection.error_to_string error) in
-  let mixed_preparations = Selection.merge [bound;independently_prepared] in
-  check bool "a later Task reuses the same owned source and actual Tool preparation" true
-    (match independently_prepared.preparation with
-     | Some next -> next == prepared
-     | None -> false);
-  check bool "merging Tasks with the same binding retains its shared preparation" true
-    (match mixed_preparations.preparation with
-     | Some next -> next == prepared
-     | None -> false);
-  let rebound_preparations,merged_preparation = bind ~snapshot:first descriptors mixed_preparations in
-  check (list string) "reprojection keeps every original Task while unifying the preparation"
-    ["task-a";"task-b";"task-c"] (one_selected rebound_preparations).task_ids;
-  check bool "merged Task binding returns the original shared catalog and inventory" true
-    (merged_preparation == prepared);
-  let without_lane = List.filter (fun (descriptor : Masc.Keeper_tool_descriptor.t) ->
-    not (List.mem "keeper_lane_status" (Masc.Keeper_tool_descriptor.keeper_model_names descriptor))) descriptors in
-  check bool "the fixture really changes Tool authority" true (List.length without_lane < List.length descriptors);
-  let changed_tools,changed_preparation = bind ~snapshot:first without_lane bound in
-  check bool "changed Tool authority derives another preparation" false
-    (changed_preparation == prepared);
-  check (list string) "rebinding to changed Tool authority keeps every Task owner"
-    ["task-a";"task-b"] (List.sort String.compare (one_selected changed_tools).task_ids);
-  let mixed_binding = Selection.merge [selection;changed_tools] in
-  check bool "bound and unbound projections cannot share a reuse proof" true
-    (Option.is_none mixed_binding.preparation);
-  let later = snapshot skill_config
-      [["lane",document ~name:"lane" ~description:"exact lane" "LATER"]] in
-  let changed_source,_ = bind ~snapshot:later descriptors bound in
-  check int "same Tool objects do not hide a changed frozen source" 0 (List.length changed_source.selected);
-  check int "the original pin becomes explicitly unavailable against the new source" 1
-    (List.length changed_source.unprojectable);
-  let later_reference = exact_reference later ~source_id ~package_id:"lane" ~name:"lane" in
-  let later_selection = match Selection.resolve_for_task ~snapshot:later ~task_id:"task-later" [later_reference] with
-    | Ok selection -> selection | Error error -> fail (Selection.error_to_string error) in
-  let later_preparation = Selection.prepare_surface ~snapshot:later ~descriptors later_selection in
-  check bool "observing another frozen source derives another preparation" false
-    (prepared == later_preparation);
-  check bool "a new observation does not overwrite the original turn preparation" true
-    (prepared == Selection.prepare_surface ~snapshot:first ~descriptors bound);
-  let original_again = match Selection.resolve_for_task ~snapshot:first ~descriptors
-      ~task_id:"task-original-again" [reference] with
-    | Ok selection -> selection | Error error -> fail (Selection.error_to_string error) in
-  let refused_again,_ = bind ~snapshot:later descriptors original_again in
-  let mixed = Selection.merge
-      [bound; later_selection; original_again; bound;
-       changed_source; refused_again; changed_source] in
-  let check_owners label expected actual =
-    check (list string) label (List.sort String.compare expected) (List.sort String.compare actual) in
-  let original_owners = ["task-a"; "task-b"; "task-original-again"] in
-  check int "different frozen revisions of one Skill stay distinct" 2 (List.length mixed.selected);
-  check_owners "all original owners stay on their original pinned revision" original_owners
-    (Selection.task_ids_for_reference mixed reference);
-  check_owners "the later Task owns only its later pin" ["task-later"]
-    (Selection.task_ids_for_reference mixed later_reference);
-  (match List.find_opt (fun (row : Selection.selected) -> Reference.equal row.reference reference)
-           mixed.selected with
-   | Some original ->
-     check bool "duplicate selection retains the first frozen Skill object" true
-       (original.skill == (one_selected bound).skill)
-   | None -> fail "the original pinned Skill disappeared while combining Task owners");
-  (match mixed.unprojectable with
-   | [row] ->
-     check bool "selected and refused evidence keep their own original pin" true
-       (Reference.equal row.reference reference);
-     check_owners "repeated refusals retain all exact original Task owners" original_owners row.task_ids
-   | rows -> failf "expected one original refusal, got %d" (List.length rows));
-  check bool "mixed source selections have no single reusable projection input" true
-    (Option.is_none mixed.preparation);
-  let restored,restored_preparation = bind ~snapshot:first descriptors mixed in
-  check int "mixed sources reproject instead of borrowing the first binding" 1 (List.length restored.selected);
-  check int "the later revision cannot be offered from the original snapshot" 1 (List.length restored.unprojectable);
-  check_owners "source repair does not drop owners from previously refused evidence" original_owners
-    (Selection.task_ids_for_reference restored reference);
-  (match restored.unprojectable with
-   | [row] ->
-     check bool "source repair cannot retarget the later Task to the original revision" true
-       (Reference.equal row.reference later_reference);
-     check_owners "only the later Task retains the later-pin refusal" ["task-later"] row.task_ids
-   | rows -> failf "expected one later-pin refusal after repair, got %d" (List.length rows));
-  check bool "restored exact pins share the original preparation without borrowing the later source" true
-    (restored_preparation == prepared);
-  let unreadable = Snapshot.config_unreadable ~detail:"source unavailable after the original selection" in
-  check bool "matching Tool authority cannot hide an unreadable replacement snapshot" true
-    (match Selection.bind_surface ~snapshot:unreadable ~descriptors bound with
-     | Error (Selection.Skill_config_unreadable _) -> true
-     | Error _ | Ok _ -> false);
-  check bool "a different Task without pins can still bind the unreadable observation without stale Skills" true
-    (match Selection.bind_surface ~snapshot:unreadable ~descriptors Selection.empty with
-     | Ok (unrelated,preparation) -> unrelated.selected=[] && unrelated.unprojectable=[]
-         && Masc.Keeper_skill_catalog.prepared_snapshot preparation.projection==unreadable
-         && Masc.Keeper_skill_catalog.skills preparation.catalog=[]
-     | Error _ -> false)
+  let all = Masc.Keeper_skill_catalog.project_turn ~names:None ~global in
+  check (list string) "absent selection keeps the whole catalog" [ "guide"; "review" ] (names all)
 ;;
 
 let run_skill_tool tool input =
@@ -553,18 +170,18 @@ let test_exact_reference_consumer_rejects_name_fallback () =
     | _ -> fail "expected one source"
   in
   let reference = exact_reference snapshot ~source_id ~package_id:"guide" ~name:"guide" in
-  let selected = resolve_one snapshot reference in
+  let selected = skill_of_reference snapshot reference in
   let tool =
     Masc.Keeper_instruction_skill.make_instruction_skill_tool
       ~config:(Masc.Workspace.default_config (Sys.getcwd ()))
       ~available_list
-      ~instruction_skills:[ instruction_skill reference selected.skill ]
+      ~instruction_skills:[ instruction_skill reference selected ]
       () |> Result.get_ok
   in
   let schema_tool =
     Masc.Keeper_instruction_skill.instruction_skill_schema_tool
       ~available_list
-      ~instruction_skills:[ instruction_skill reference selected.skill ] |> Result.get_ok
+      ~instruction_skills:[ instruction_skill reference selected ] |> Result.get_ok
   in
   check string
     "executable and effective-surface descriptions match"
@@ -721,24 +338,6 @@ let test_instruction_tool_reads_by_name_and_refuses_a_written_mismatch () =
     (reads_no_body (call [ "name", `String "solo"; "name", `String "solo" ]))
 ;;
 
-let test_resolved_body_stays_frozen_after_new_snapshot () =
-  let config = config (source_row ~id:"only" ~path:"skills") in
-  let original =
-    snapshot config [ [ "guide", document ~name:"guide" ~description:"guide" "FROZEN_BODY" ] ]
-  in
-  let source_id =
-    match config.sources with
-    | [ source ] -> source.id
-    | _ -> fail "expected one source"
-  in
-  let reference = exact_reference original ~source_id ~package_id:"guide" ~name:"guide" in
-  let selected = resolve_one original reference in
-  let _later =
-    snapshot config [ [ "guide", document ~name:"guide" ~description:"guide" "LATER_BODY" ] ]
-  in
-  check string "turn keeps captured body" "FROZEN_BODY" selected.skill.body
-;;
-
 let test_resource_is_read_only_when_exact_file_is_requested () =
   let source_root = Filename.temp_dir "keeper-skill-resource-" "" in
   let skill_root = Filename.concat source_root "guide" in
@@ -783,15 +382,15 @@ let test_resource_is_read_only_when_exact_file_is_requested () =
            ~package_id:"guide"
            ~name:"guide"
        in
-       let selected = resolve_one skill_snapshot reference in
+       let selected = skill_of_reference skill_snapshot reference in
        let instruction =
          Masc.Keeper_instruction_skill.instruction_skill
            ~resource_location:
              Masc.Keeper_instruction_skill.
                { source_root; directory = "guide"; resource_read_max_bytes }
            ~reference
-           ~description:selected.skill.description
-           ~body:selected.skill.body
+           ~description:selected.description
+           ~body:selected.body
            ()
        in
        let tool =
@@ -869,7 +468,7 @@ let test_resource_is_read_only_when_exact_file_is_requested () =
            ~package_id:"guide"
            ~name:"guide"
        in
-       let boundary_selected = resolve_one boundary_snapshot boundary_reference in
+       let boundary_selected = skill_of_reference boundary_snapshot boundary_reference in
        let boundary_read_max_bytes =
          match boundary_config.resource_read_max_bytes with
          | Some value -> value
@@ -884,8 +483,8 @@ let test_resource_is_read_only_when_exact_file_is_requested () =
                ; resource_read_max_bytes = boundary_read_max_bytes
                }
            ~reference:boundary_reference
-           ~description:boundary_selected.skill.description
-           ~body:boundary_selected.skill.body
+           ~description:boundary_selected.description
+           ~body:boundary_selected.body
            ()
        in
        let boundary_tool =
@@ -1046,339 +645,6 @@ let test_resource_over_inline_boundary_returns_a_handle () =
    Skill afterwards must not stop the turn: the pin is a known Skill that is
    unavailable this turn, shown as such, while the Task's other Skills and the
    Keeper's other Tasks keep working. *)
-let stale_revision =
-  match Reference.content_revision_of_string (String.make 64 'f') with
-  | Ok revision -> revision
-  | Error _ -> fail "stale revision fixture is invalid"
-;;
-
-let two_skill_snapshot () =
-  let config = config (source_row ~id:"only" ~path:"skills") in
-  let snapshot =
-    snapshot
-      config
-      [ [ "guide", document ~name:"guide" ~description:"guide" "BODY"
-        ; "other", document ~name:"other" ~description:"other" "OTHER"
-        ]
-      ]
-  in
-  let source_id =
-    match config.sources with
-    | [ source ] -> source.id
-    | _ -> fail "expected one source"
-  in
-  let reference name =
-    exact_reference snapshot ~source_id ~package_id:name ~name
-  in
-  snapshot, reference "guide", reference "other"
-;;
-
-let resolve_ok ~snapshot ~task_id references =
-  match Selection.resolve_for_task ~snapshot ~task_id references with
-  | Ok selection -> selection
-  | Error error ->
-    failf "a stale pin failed the turn's Task Skill resolution: %s"
-      (Selection.error_to_string error)
-;;
-
-let test_stale_revision_pin_does_not_stop_resolution () =
-  let snapshot, guide, other = two_skill_snapshot () in
-  let stale = Reference.make ~identity:guide.identity ~content_revision:stale_revision in
-  let selection = resolve_ok ~snapshot ~task_id:"task-1" [ stale; other ] in
-  check (list string) "the other pinned Skill stays selected" [ "other" ]
-    (List.map (fun (s : Selection.selected) -> s.skill.name) selection.Selection.selected);
-  match selection.Selection.unprojectable with
-  | [ row ] ->
-    check bool "the unavailable row is the stale pin" true
-      (Reference.equal row.Selection.reference stale);
-    check (list string) "the row keeps the Task that pinned it" [ "task-1" ]
-      row.Selection.task_ids;
-    (match row.Selection.reason with
-     | Selection.Pin_unresolved
-         (Snapshot.Content_revision_mismatch { requested; observed; _ }) ->
-       check bool "the row names the pinned revision" true
-         (Reference.equal_content_revision requested stale_revision);
-       check bool "the row names the current revision" true
-         (Reference.equal_content_revision observed guide.content_revision)
-     | Selection.Pin_unresolved (Snapshot.Identity_not_found _)
-     | Selection.Catalog_entry_unprojectable _ ->
-       fail "a stale revision pin was not a content revision mismatch");
-    check string "the wire code names the mismatch"
-      "task_skill_content_revision_mismatch"
-      (Selection.unavailable_reason_code row.Selection.reason)
-  | rows -> failf "expected one unavailable row, got %d" (List.length rows)
-;;
-
-let test_current_pin_still_projects () =
-  let snapshot, guide, _ = two_skill_snapshot () in
-  let selection = resolve_ok ~snapshot ~task_id:"task-1" [ guide ] in
-  check int "no unavailable row for a current pin" 0
-    (List.length selection.Selection.unprojectable);
-  check int "the current pin is selected" 1
-    (List.length selection.Selection.selected)
-;;
-
-let test_stale_pin_is_listed_unavailable_on_the_prompt_surface () =
-  let snapshot, guide, other = two_skill_snapshot () in
-  let stale = Reference.make ~identity:guide.identity ~content_revision:stale_revision in
-  let held_task_skills =
-    [ { Inputs.held_task_id = "task-held"; held_skills = [ stale; other ] }
-    ; { Inputs.held_task_id = "task-shared"; held_skills = [ other; stale ] }
-    ; { Inputs.held_task_id = "task-empty"; held_skills = [] }
-    ; { Inputs.held_task_id = "task-held"; held_skills = [] }
-    ]
-  in
-  let selection =
-    match
-      Selection.resolve_observations
-        ~snapshot
-        ~current_task:Inputs.No_current_task
-        ~held_task_skills
-    with
-    | Ok selection -> selection
-    | Error error ->
-      failf "a stale pin failed the turn's Task Skill resolution: %s"
-        (Selection.error_to_string error)
-  in
-  (* The frozen selection may outlive a different Task observation. Its extra
-     owner must not create a prompt Task, while shared pins retain every
-     actual owner and a late Task cannot borrow another Task's exact pin. *)
-  let selection = Selection.merge
-      [selection; resolve_ok ~snapshot ~task_id:"task-outside" [guide]] in
-  let project ~skill_names held_task_skills =
-    Selection.exact_task_surfaces
-        ~snapshot
-        ~tool_deny:[]
-        ~sandbox_profile:Masc.Keeper_types_profile.Docker
-        ~skill_names
-        ~selection
-        ~current_task:Inputs.No_current_task
-        ~held_task_skills
-  in
-  let tasks = project ~skill_names:None held_task_skills in
-  check int "repeated observations do not duplicate a Task owner" 3 (List.length tasks);
-  check bool "a frozen owner absent from observation cannot add a prompt Task" true
-    (Option.is_none (List.assoc_opt "task-outside" tasks));
-  let surfaces_for tasks task_id =
-    match List.assoc_opt task_id tasks with
-    | Some surfaces -> surfaces
-    | None -> failf "missing original Task %s" task_id
-  in
-  check int "an observed Task without pins cannot borrow a shared pin" 0
-    (List.length (surfaces_for tasks "task-empty"));
-  let availability_of surfaces reference =
-    List.find_map
-      (fun (surface : Masc.Keeper_skill_catalog.exact_surface) ->
-         if Reference.equal surface.reference reference
-         then Some surface.availability
-         else None)
-      surfaces
-  in
-  let check_shared_owner tasks task_id ~withheld =
-    let surfaces = surfaces_for tasks task_id in
-    check int "one exact pin and one stale pin belong to each original Task" 2
-      (List.length surfaces);
-    check bool "a different Task's readable pin is not inherited" true
-      (Option.is_none (availability_of surfaces guide));
-    (match availability_of surfaces other, withheld with
-     | Some Masc.Keeper_skill_catalog.Instruction_tool, false
-     | Some (Masc.Keeper_skill_catalog.Exact_unavailable _), true -> ()
-     | (Some _ | None), _ -> fail "shared pin ignored its executable turn policy");
-    match availability_of surfaces stale with
-    | Some (Masc.Keeper_skill_catalog.Exact_unavailable _) -> ()
-    | Some _ | None -> fail "an original Task lost its stale-pin refusal"
-  in
-  List.iter (fun task_id -> check_shared_owner tasks task_id ~withheld:false)
-    ["task-held"; "task-shared"];
-  let withheld = project ~skill_names:(Some []) held_task_skills in
-  List.iter (fun task_id -> check_shared_owner withheld task_id ~withheld:true)
-    ["task-held"; "task-shared"];
-  let later = project ~skill_names:None
-      [{Inputs.held_task_id="task-later"; held_skills=[other]}] in
-  check int "a later observation keeps only its own Task" 1 (List.length later);
-  check int "a late Task reference is not resolved by the frozen surface projection" 0
-    (List.length (surfaces_for later "task-later"))
-;;
-
-let test_deleted_skill_pin_does_not_stop_resolution () =
-  let _, guide, other = two_skill_snapshot () in
-  let config = config (source_row ~id:"only" ~path:"skills") in
-  let after_delete =
-    snapshot config [ [ "other", document ~name:"other" ~description:"other" "OTHER" ] ]
-  in
-  let selection = resolve_ok ~snapshot:after_delete ~task_id:"task-1" [ guide; other ] in
-  check int "the surviving Skill stays selected" 1
-    (List.length selection.Selection.selected);
-  match selection.Selection.unprojectable with
-  | [ { Selection.reason = Selection.Pin_unresolved (Snapshot.Identity_not_found _); _ } ] ->
-    ()
-  | _ -> fail "the deleted Skill is not one identity-not-found row"
-;;
-
-(* The same pin under a snapshot whose configuration is unreadable or
-   rejected is not a stale pin: that snapshot has no entries, so the pin would
-   read as deleted. Resolution fails, unlike the stale-revision case above. *)
-let test_unusable_skill_config_stops_resolution_unlike_a_stale_pin () =
-  let _, guide, _ = two_skill_snapshot () in
-  let expect_error ~label ~snapshot check_error =
-    match Selection.resolve_for_task ~snapshot ~task_id:"task-1" [ guide ] with
-    | Error error -> check_error error
-    | Ok selection ->
-      failf "%s: resolution kept going with %d unavailable row(s)" label
-        (List.length selection.Selection.unprojectable)
-  in
-  expect_error
-    ~label:"unreadable"
-    ~snapshot:(Snapshot.config_unreadable ~detail:"disk gone")
-    (function
-      | Selection.Skill_config_unreadable { detail } ->
-        check string "the unreadable detail is carried" "disk gone" detail
-      | Selection.Skill_config_rejected _
-      | Selection.Skill_source_unreadable _
-      | Selection.Skill_entry_unreadable _ ->
-        fail "unreadable configuration was not the unreadable error");
-  expect_error
-    ~label:"rejected"
-    ~snapshot:(Snapshot.config_rejected ~source_text:"not toml" ~diagnostics:[])
-    (function
-      | Selection.Skill_config_rejected _ -> ()
-      | Selection.Skill_config_unreadable _
-      | Selection.Skill_source_unreadable _
-      | Selection.Skill_entry_unreadable _ ->
-        fail "rejected configuration was not the rejected error");
-  (match
-     Selection.resolve_for_task
-       ~snapshot:(Snapshot.config_unreadable ~detail:"disk gone")
-       ~task_id:"task-1"
-       []
-   with
-   | Ok selection ->
-     check int "no pin, nothing to misreport" 0
-       (List.length selection.Selection.unprojectable)
-   | Error error ->
-     failf "a Task with no pin failed on an unreadable configuration: %s"
-       (Selection.error_to_string error))
-;;
-
-(* A configured snapshot whose scan of the pinned Skill's source failed holds
-   no entry for the pin, but the Skill may still exist there: resolving it as
-   deleted would run the turn without its procedure. *)
-let test_unreadable_source_stops_resolution_unlike_a_stale_pin () =
-  let config = config (source_row ~id:"only" ~path:"skills") in
-  let source =
-    match config.sources with
-    | [ source ] -> source
-    | _ -> fail "expected one source"
-  in
-  let resolved = Skill_source_config.resolve ~base_path:"/workspace" ~user_home:None source in
-  let snapshot =
-    match
-      Snapshot.configured ~config
-        [ { Snapshot.source = resolved
-          ; observation =
-              Snapshot.Source_unavailable
-                { resolved_path = "/workspace/skills"
-                ; operation = Snapshot.Read_source_directory
-                ; detail = "fixture"
-                }
-          ; candidates = []
-          }
-        ]
-    with
-    | Ok snapshot -> snapshot
-    | Error _ -> fail "fixture snapshot was rejected"
-  in
-  let identity =
-    Reference.make_identity ~source_id:source.id ~package_id:(package "guide") ~name:"guide"
-  in
-  let reference = Reference.make ~identity ~content_revision:stale_revision in
-  (match Selection.resolve_for_task ~snapshot ~task_id:"task-1" [ reference ] with
-   | Ok selection ->
-     failf "resolution kept going with %d unavailable row(s)"
-       (List.length selection.Selection.unprojectable)
-   | Error error ->
-     (match error with
-      | Selection.Skill_source_unreadable { source_id; observation = _ } ->
-        check string "the unreadable source is named" "only" source_id;
-        check string "the wire code names the unreadable source"
-          "task_skill_source_unreadable" (Selection.error_code error)
-      | Selection.Skill_config_rejected _
-      | Selection.Skill_config_unreadable _
-      | Selection.Skill_entry_unreadable _ ->
-        fail "an unreadable source was not the source-unreadable error"))
-;;
-
-(* The source scanned, but the pinned package's document could not be read:
-   same unknown, same typed failure, naming the pin rather than the source. *)
-let test_unreadable_candidate_stops_resolution_unlike_a_stale_pin () =
-  let config = config (source_row ~id:"only" ~path:"skills") in
-  let source =
-    match config.sources with
-    | [ source ] -> source
-    | _ -> fail "expected one source"
-  in
-  let resolved = Skill_source_config.resolve ~base_path:"/workspace" ~user_home:None source in
-  let resolved_path =
-    match resolved.resolution with
-    | Skill_source_config.Resolved path -> path
-    | _ -> fail "fixture source did not resolve"
-  in
-  let snapshot =
-    match
-      Snapshot.configured ~config
-        [ { Snapshot.source = resolved
-          ; observation = Snapshot.Source_ready { resolved_path; candidates = 1 }
-          ; candidates =
-              [ Snapshot.Candidate_unreadable
-                  { directory = "guide"; path = "guide/SKILL.md"; detail = "fixture" }
-              ]
-          }
-        ]
-    with
-    | Ok snapshot -> snapshot
-    | Error _ -> fail "fixture snapshot was rejected"
-  in
-  let identity =
-    Reference.make_identity ~source_id:source.id ~package_id:(package "guide") ~name:"guide"
-  in
-  let reference = Reference.make ~identity ~content_revision:stale_revision in
-  (match Selection.resolve_for_task ~snapshot ~task_id:"task-1" [ reference ] with
-   | Ok selection ->
-     failf "resolution kept going with %d unavailable row(s)"
-       (List.length selection.Selection.unprojectable)
-   | Error error ->
-     (match error with
-      | Selection.Skill_entry_unreadable { reference = failed; path; detail } ->
-        check bool "the unreadable pin is named" true (Reference.equal failed reference);
-        check string "the unreadable path is carried" "guide/SKILL.md" path;
-        check string "the unreadable detail is carried" "fixture" detail;
-        check string "the wire code names the unreadable entry"
-          "task_skill_entry_unreadable" (Selection.error_code error)
-      | Selection.Skill_config_rejected _
-      | Selection.Skill_config_unreadable _
-      | Selection.Skill_source_unreadable _ ->
-        fail "an unreadable candidate was not the entry-unreadable error"))
-;;
-
-(* A source unconfigured after the Task pinned it has no scan in the snapshot:
-   nothing can still hold the Skill, so the pin reads as deleted. *)
-let test_pin_into_unconfigured_source_reads_as_deleted () =
-  let snapshot, _, _ = two_skill_snapshot () in
-  let elsewhere =
-    match Skill_source_config.source_id_of_string "elsewhere" with
-    | Ok id -> id
-    | Error detail -> fail detail
-  in
-  let identity =
-    Reference.make_identity ~source_id:elsewhere ~package_id:(package "guide") ~name:"guide"
-  in
-  let reference = Reference.make ~identity ~content_revision:stale_revision in
-  let selection = resolve_ok ~snapshot ~task_id:"task-1" [ reference ] in
-  (match selection.Selection.unprojectable with
-   | [ { Selection.reason = Selection.Pin_unresolved (Snapshot.Identity_not_found _); _ } ] -> ()
-   | _ -> fail "a pin into an unconfigured source is not one identity-not-found row")
-;;
-
 let test_jev_unavailable_clock_sends_no_request_and_preserves_policy_precedence () =
   let open Masc in
   Eio_main.run @@ fun env ->
@@ -1450,7 +716,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
       [ [ "guide", document ~name:"guide" ~description:"exact" frozen_body ] ] in
   let source_id = (List.hd fixture_config.sources).id in
   let reference = exact_reference captured_snapshot ~source_id ~package_id:"guide" ~name:"guide" in
-  let selected = resolve_one captured_snapshot reference in
+  let selected = skill_of_reference captured_snapshot reference in
   let response ?(extra_answers = []) decision = Yojson.Safe.to_string (`Assoc
     [ "model", `String "fixture-jev"
     ; "answers", `Assoc ([ "applicability", `Assoc
@@ -1492,7 +758,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
         received_assessment := Some assessment; assessment)
       ~on_result:(fun ~input:_ result -> captured := Some result)
       ~available_list
-      ~instruction_skills:[ instruction_skill reference selected.skill ] () |> Result.get_ok in
+      ~instruction_skills:[ instruction_skill reference selected ] () |> Result.get_ok in
   let invoke expected =
     let output = run_skill_tool tool (Reference.to_yojson reference) in
     check bool "model still receives the frozen Skill body" true
@@ -1525,7 +791,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
       ~assess_applicability:(fun ~reference:_ ~body:_ -> retained_assessment)
       ~on_result:(fun ~input:_ result -> captured := Some result)
       ~available_list
-      ~instruction_skills:[instruction_skill reference selected.skill] () |> Result.get_ok in
+      ~instruction_skills:[instruction_skill reference selected] () |> Result.get_ok in
   Fun.protect ~finally:install_overrides (fun () ->
     Prompt_registry.set_override Prompt_names.skill_applicability_projection "{{advice}}" |> Result.get_ok;
     let output = run_skill_tool projection_tool (Reference.to_yojson reference) in
@@ -1559,7 +825,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
           ~context:None ~reference ~body ())
       ~on_result:(fun ~input:_ result -> captured := Some result)
       ~available_list
-      ~instruction_skills:[ instruction_skill reference selected.skill ] () |> Result.get_ok in
+      ~instruction_skills:[ instruction_skill reference selected ] () |> Result.get_ok in
   let unchanged_body = run_skill_tool no_context_tool (Reference.to_yojson reference) in
   check string "missing Context leaves the exact Skill body unchanged" frozen_body unchanged_body;
   check int "missing Context sends no request" sent (Exact_output_fixture.post_count server);
@@ -1611,7 +877,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
   let near_snapshot = snapshot fixture_config
       [ [ "guide", document ~name:"guide" ~description:"near limit" near_body ] ] in
   let near_reference = exact_reference near_snapshot ~source_id ~package_id:"guide" ~name:"guide" in
-  let near_selected = resolve_one near_snapshot near_reference in
+  let near_selected = skill_of_reference near_snapshot near_reference in
   let near_server = Exact_output_fixture.start_server ~sw ~net ~clock
       (Exact_output_fixture.Reply (response "applicable")) in
   Masc_test_deps.with_typesafeai_policy { policy with
@@ -1627,7 +893,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
             received_assessment := Some assessment; assessment)
           ~on_result:(fun ~input:_ result -> captured := Some result)
           ~available_list
-          ~instruction_skills:[ instruction_skill near_reference near_selected.skill ] () |> Result.get_ok in
+          ~instruction_skills:[ instruction_skill near_reference near_selected ] () |> Result.get_ok in
       let output = run_skill_tool near_tool (Reference.to_yojson near_reference) in
       check bool "advice + body above 16 KiB offloads to a structured handle instead of refusing"
         true (Tool_output.is_marker output);
@@ -1648,7 +914,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
           ~assess_applicability:(fun ~reference:_ ~body:_ -> retained_assessment)
           ~on_result:(fun ~input:_ result -> captured := Some result)
           ~available_list
-          ~instruction_skills:[ instruction_skill near_reference near_selected.skill ] () |> Result.get_ok in
+          ~instruction_skills:[ instruction_skill near_reference near_selected ] () |> Result.get_ok in
         let output = run_skill_tool cached_tool (Reference.to_yojson near_reference) in
         check string "missing advice policy leaves the frozen body unchanged" near_body output;
         let metadata = Tool_result.metadata (Option.get !captured) |> Option.get in
@@ -1686,9 +952,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
 ;;
 
 let preparation_for_cache_scenario ~snapshot ~descriptors =
-  match Selection.resolve_surface ~descriptors ~snapshot [] with
-  | Error error -> fail (Selection.error_to_string error)
-  | Ok (_, preparation) -> preparation
+  Masc.Keeper_turn_tool_authority.bind ~descriptors ~snapshot None
 ;;
 
 let cache_scenario_snapshot name =
@@ -1780,20 +1044,20 @@ let test_preparation_observes_actual_cold_and_reused_products () =
   let frozen = cache_scenario_snapshot "observed-products" in
   let descriptors = Masc.Keeper_tool_descriptor.all_descriptors () in
   let reports = ref [] in
-  let result = O.capture_result ~on_report:(fun report -> reports := report :: !reports) (fun () ->
+  let result = O.capture ~on_report:(fun report -> reports := report :: !reports) (fun () ->
     let first = preparation_for_cache_scenario ~snapshot:frozen ~descriptors in
     let again = preparation_for_cache_scenario ~snapshot:frozen ~descriptors:(List.map Fun.id descriptors) in
     check bool "measurement retains actual product sharing" true (first == again);
-    Ok ()) in
-  check bool "measurement retains the operation result" true (result = Ok ());
+    "operation value") in
+  check string "measurement retains the operation value" "operation value" result;
   let report = match !reports with [report] -> report | _ -> fail "one complete preparation report expected" in
   check bool "actual fiber coverage" true (report.coverage = O.Fiber_capture);
   let count component decision = List.filter (fun (sample : O.sample) ->
       sample.component = component && sample.decision = Some decision) report.samples |> List.length in
   check int "one actual projection construction" 1 (count O.Projection O.Constructed);
   check int "one actual projection reuse" 1 (count O.Projection O.Reused);
-  check int "one actual full product construction" 1 (count O.Task_product O.Constructed);
-  check int "one actual full product reuse" 1 (count O.Task_product O.Reused);
+  check int "one actual full product construction" 1 (count O.Catalog_product O.Constructed);
+  check int "one actual full product reuse" 1 (count O.Catalog_product O.Reused);
   check int "both retained surface uses are distinct from cache lookups" 2 (count O.Retained_turn_surface O.Reused);
   List.iter (fun (sample : O.sample) ->
     check bool "only this original source is sampled" true
@@ -1803,7 +1067,7 @@ let test_preparation_observes_actual_cold_and_reused_products () =
     match sample.component with
     | O.Retained_turn_surface ->
       check bool "retained handles do not invent a lock acquisition" true (Option.is_none sample.lock_acquired_ns)
-    | O.Projection | O.Task_product ->
+    | O.Projection | O.Catalog_product ->
       check bool "actual lookup and acquisition precede the decision" true
         (match sample.lookup_finished_ns,sample.lock_acquired_ns,sample.decision_ns with
          | Some lookup,Some acquired,Some decided -> sample.entered_ns <= lookup && lookup <= acquired && acquired <= decided
@@ -1816,16 +1080,15 @@ let test_preparation_capture_isolates_nested_work_and_preserves_cancellation () 
   let descriptors = Masc.Keeper_tool_descriptor.all_descriptors () in
   let outer = cache_scenario_snapshot "outer-observation" and inner = cache_scenario_snapshot "inner-observation" in
   let reports = ref [] in
-  let capture name operation = O.capture_result ~on_report:(fun report -> reports := (name,report)::!reports) operation in
+  let capture name operation = O.capture ~on_report:(fun report -> reports := (name,report)::!reports) operation in
   (try
     Eio.Cancel.sub (fun context ->
-      ignore (capture "outer" (fun () ->
+      capture "outer" (fun () ->
         ignore (preparation_for_cache_scenario ~snapshot:outer ~descriptors);
-        ignore (capture "inner" (fun () ->
-          ignore (preparation_for_cache_scenario ~snapshot:inner ~descriptors); Ok ()));
+        capture "inner" (fun () ->
+          ignore (preparation_for_cache_scenario ~snapshot:inner ~descriptors));
         Eio.Cancel.cancel context Exit;
-        Eio.Fiber.yield ();
-        Ok ()))
+        Eio.Fiber.yield ())
     );
     fail "caller cancellation was swallowed"
    with Eio.Cancel.Cancelled _ -> ());
@@ -1837,26 +1100,23 @@ let test_preparation_capture_isolates_nested_work_and_preserves_cancellation () 
   List.iter (fun (sample : O.sample) ->
     check bool "original samples survive cancellation without nested attribution" true
       (sample.snapshot_revision = Snapshot.snapshot_revision outer && sample.outcome = O.Returned)) outside.samples;
-  let unreadable = Snapshot.config_unreadable ~detail:"fixture unavailable" in
-  let failed = O.capture_result ~on_report:(fun report -> reports := ("error",report)::!reports)
-      (fun () -> Selection.resolve_surface ~descriptors ~snapshot:unreadable
-        [(match Snapshot.entries outer with entry::_ -> Snapshot.entry_reference entry | [] -> fail "missing fixture entry")]) in
-  check bool "a typed preparation error stays an error" true (Result.is_error failed);
+  (match O.capture ~on_report:(fun report -> reports := ("error",report)::!reports)
+      (fun () -> failwith "fixture failure before cache access") with
+   | () -> fail "the raised preparation failure was swallowed"
+   | exception Failure _ -> ());
   let error = List.assoc "error" !reports in
   check bool "failure before cache access is not an empty successful preparation" true
-    (error.outcome = O.Returned_error && error.samples = []);
+    (error.outcome = O.Raised && error.samples = []);
   let left_entered,enter_left = Eio.Promise.create () and right_entered,enter_right = Eio.Promise.create () in
   Eio.Fiber.both
-    (fun () -> ignore (capture "left" (fun () ->
+    (fun () -> capture "left" (fun () ->
       ignore (preparation_for_cache_scenario ~snapshot:outer ~descriptors);
       Eio.Promise.resolve enter_left ();
-      Eio.Promise.await right_entered;
-      Ok ())))
-    (fun () -> ignore (capture "right" (fun () ->
+      Eio.Promise.await right_entered))
+    (fun () -> capture "right" (fun () ->
       ignore (preparation_for_cache_scenario ~snapshot:inner ~descriptors);
       Eio.Promise.resolve enter_right ();
-      Eio.Promise.await left_entered;
-      Ok ())));
+      Eio.Promise.await left_entered));
   List.iter (fun (name,source) ->
     let report = List.assoc name !reports in
     check bool "overlapping original work retains its own settled capture" true
@@ -1884,18 +1144,17 @@ let test_preparation_manifest_retains_original_turn_and_private_boundaries () =
     Masc.Keeper_turn_preview.reset ~base_path:root ~keeper_name ~execution_scope:None ~turn_ref:(Some turn_ref)
       ~now:0. ~redaction:Masc.Keeper_secret_redaction.empty) in
   let frozen = cache_scenario_snapshot "persisted-observation" in
-  let descriptors = Masc.Keeper_tool_descriptor.all_descriptors () in
-  let selection = match R.with_turn_result ~preview ~config ~keeper_name ~turn_ref ~phase:R.Direct_task_resolution
+  let authority = R.with_turn ~preview ~config ~keeper_name ~turn_ref ~phase:R.Direct_turn_capture
       (fun () ->
-        check bool "actual resolution publishes its active owned Skill scope" true
+        check bool "the actual capture publishes its active owned Skill scope" true
           (match Masc.Keeper_turn_preview.current_for_turn ~base_path:root ~keeper_name ~interrupt_token:owner with
            | Some {preparation=Some {phase=Skill_preparation;state=Preparation_active;turn_ref=Some observed;_};_} ->
              Ids.Turn_ref.equal observed turn_ref
            | Some _ | None -> false);
-        Selection.resolve ~descriptors ~snapshot:frozen []) with
-    | Ok selection -> selection | Error error -> fail (Selection.error_to_string error) in
-  ignore (R.with_turn_result ~preview ~config ~keeper_name ~turn_ref ~phase:R.Executable_setup
-    (fun () -> Selection.bind_surface ~snapshot:frozen ~descriptors selection));
+        Masc.Keeper_turn_tool_authority.capture ~config ~keeper_name ~snapshot:frozen) in
+  ignore (R.with_turn ~preview ~config ~keeper_name ~turn_ref ~phase:R.Executable_setup
+    (fun () -> Masc.Keeper_turn_tool_authority.bind ~snapshot:frozen
+       ~descriptors:authority.Masc.Keeper_turn_tool_authority.descriptors (Some authority)));
   check bool "the carried writer retains the producer's original identity" true
     (Masc.Keeper_turn_preview.original_turn_ref preview = Some turn_ref);
   let path = M.path_for_trace config ~keeper_name ~trace_id:(Ids.Turn_ref.trace_id turn_ref) in
@@ -1903,7 +1162,7 @@ let test_preparation_manifest_retains_original_turn_and_private_boundaries () =
     match M.decode_persisted_row (Yojson.Safe.from_string line) with
     | Ok (M.Active_row row) -> row
     | Ok (M.Unsupported_row _) | Error _ -> fail "actual preparation row did not decode") in
-  check int "one record per actual resolution/setup boundary" 2 (List.length rows);
+  check int "one record per actual capture/setup boundary" 2 (List.length rows);
   List.iter (fun (row : M.t) ->
     check bool "original identity and event survive durable readback" true
       (row.event = M.Skill_preparation_observed && row.trace_id = Ids.Turn_ref.trace_id turn_ref && row.keeper_turn_id = Some 7);
@@ -1933,20 +1192,10 @@ let test_preparation_manifest_retains_original_turn_and_private_boundaries () =
 
 let () =
   run
-    "Keeper Task Skill frozen exact selection"
+    "Keeper Skill exact references and turn preparation"
     [ ( "selection"
-      , [ test_case "shadow exact ref selects shadow" `Quick
-            test_shadow_reference_selects_shadow_not_effective_winner
-        ; test_case "Keeper names filter global and Task Skills" `Quick
-            test_keeper_name_selection_filters_global_and_task_exactly
-        ; test_case "Keeper names filter the prompt Task view" `Quick
-            test_keeper_name_selection_filters_the_prompt_task_view
-        ; test_case "oversized Task Skill is unavailable, not a failed turn" `Quick
-            test_oversized_task_skill_is_unavailable_not_a_failed_turn
-        ; test_case "shared exact ref retains all Task ids" `Quick
-            test_shared_exact_reference_retains_every_task_id
-        ; test_case "Task binding reuses only exact frozen source and Tool authority" `Quick
-            test_task_binding_reuses_only_exact_frozen_inputs
+      , [ test_case "Keeper names filter the catalog exactly" `Quick
+            test_keeper_name_selection_filters_the_catalog_exactly
         ; test_case "interleaved preparation keeps each exact Tool binding" `Quick
             test_interleaved_preparation_keeps_each_exact_tool_binding
         ; test_case "simultaneous cold preparation is shared" `Quick
@@ -1963,8 +1212,6 @@ let () =
             test_exact_reference_consumer_rejects_name_fallback
         ; test_case "instruction tool reads by name and refuses a written mismatch" `Quick
             test_instruction_tool_reads_by_name_and_refuses_a_written_mismatch
-        ; test_case "resolved body remains frozen" `Quick
-            test_resolved_body_stays_frozen_after_new_snapshot
         ; test_case "resource read is exact and deferred" `Quick
             test_resource_is_read_only_when_exact_file_is_requested
         ; test_case "resource over the inline boundary returns a handle" `Quick
@@ -1973,23 +1220,6 @@ let () =
             test_jev_advice_reaches_the_model_without_selecting_or_authorizing
         ; test_case "unavailable JEV clock sends nothing and preserves policy" `Quick
             test_jev_unavailable_clock_sends_no_request_and_preserves_policy_precedence
-        ; test_case "stale revision pin does not stop resolution" `Quick
-            test_stale_revision_pin_does_not_stop_resolution
-        ; test_case "current pin still projects" `Quick
-            test_current_pin_still_projects
-        ; test_case "stale pin is listed unavailable on the prompt surface" `Quick
-            test_stale_pin_is_listed_unavailable_on_the_prompt_surface
-        ; test_case "deleted Skill pin does not stop resolution" `Quick
-            test_deleted_skill_pin_does_not_stop_resolution
-        ; test_case "unusable Skill configuration stops resolution, a stale pin does not" `Quick
-            test_unusable_skill_config_stops_resolution_unlike_a_stale_pin
-        ; test_case "unreadable source stops resolution, a stale pin does not" `Quick
-            test_unreadable_source_stops_resolution_unlike_a_stale_pin
-        ; test_case "unreadable candidate stops resolution, a stale pin does not" `Quick
-            test_unreadable_candidate_stops_resolution_unlike_a_stale_pin
-        ; test_case "pin into an unconfigured source reads as deleted" `Quick
-            test_pin_into_unconfigured_source_reads_as_deleted
-        
-] )
+        ] )
     ]
 ;;

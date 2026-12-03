@@ -105,8 +105,7 @@ type ctx =
   ; publication_recovery :
       Keeper_publication_recovery_availability.turn_context
   ; skill_snapshot : Skill_catalog_snapshot.t
-  ; task_skill_selection :
-      (Keeper_task_skill_turn.t, Keeper_task_skill_turn.error) result
+  ; tool_authority : Keeper_turn_tool_authority.t
   ; shared_context : Agent_core.Context.t option
   ; trajectory_acc : Trajectory.accumulator
   ; deferred_runtime_lane : Keeper_turn_driver.deferred_runtime_lane option
@@ -140,7 +139,7 @@ let run (ctx : ctx)
       ; profile_defaults
       ; publication_recovery
       ; skill_snapshot
-      ; task_skill_selection
+      ; tool_authority
       ; drain_turn_event_bus
       ; event_bus
       ; deferred_runtime_lane
@@ -266,7 +265,7 @@ let run (ctx : ctx)
                  ~wake_reason:ctx.wake
                  ~turn_kind:Turn_record.Autonomous
                  ~skill_snapshot
-                 ~task_skill_selection
+                 ~tool_authority
                  ~runtime_id:execution.runtime_id
                  ~world_observation:observation
                  ~answered_ask_inputs:(Keeper_unified_prompt.answered_ask_inputs observation)

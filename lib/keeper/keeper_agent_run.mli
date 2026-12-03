@@ -211,8 +211,7 @@ val run_turn
          not inferred from rendered prompts and does not change exact-grant
          authorization when this turn continues an approval. *)
   -> skill_snapshot:Skill_catalog_snapshot.t
-  -> task_skill_selection:
-       (Keeper_task_skill_turn.t, Keeper_task_skill_turn.error) result
+  -> tool_authority:Keeper_turn_tool_authority.t
   -> ?user_blocks:Agent_core.Types.content_block list
   -> runtime_id:string
   -> ?world_observation:Keeper_world_observation.world_observation

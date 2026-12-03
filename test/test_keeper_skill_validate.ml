@@ -142,7 +142,7 @@ let with_fixture ?(tool_deny = []) ?(damage_exports = false) f =
         ~tool_deny ~sandbox_profile:meta.sandbox_profile ~skill_names:None
         ~global_skill_catalog:Keeper_skill_catalog.empty
         ~skill_inventory:(Keeper_skill_inventory.of_snapshot skill_snapshot)
-        ~task_skills:[] in
+ in
       let context : Keeper_tool_runtime.context =
         { config; meta
         ; publication_recovery =

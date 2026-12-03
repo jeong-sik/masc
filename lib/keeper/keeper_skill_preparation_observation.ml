@@ -1,6 +1,6 @@
-type component = Projection | Task_product | Retained_turn_surface
+type component = Projection | Catalog_product | Retained_turn_surface
 type decision = Constructed | Reused
-type outcome = In_progress | Returned | Returned_error | Raised | Cancelled
+type outcome = In_progress | Returned | Raised | Cancelled
 type coverage = Fiber_capture | Non_eio_unobserved
 
 type sample =
@@ -78,7 +78,7 @@ let cache_access component ~snapshot ~descriptor_count operation =
     Printexc.raise_with_backtrace error backtrace
 ;;
 
-let capture_result ~on_report operation =
+let capture ~on_report operation =
   let capture = {started=Mtime_clock.now ();samples=Atomic.make (Open [])} in
   let coverage = match Fs_compat.execution_context () with
     | Fs_compat.Non_eio -> Non_eio_unobserved
@@ -103,7 +103,7 @@ let capture_result ~on_report operation =
     | Non_eio_unobserved -> operation ()
     | Fiber_capture -> Eio.Fiber.with_binding capture_key capture operation in
   match run () with
-  | result -> report (match result with Ok _ -> Returned | Error _ -> Returned_error); result
+  | value -> report Returned; value
   | exception error ->
     let backtrace = Printexc.get_raw_backtrace () in
     let emit () = report (match error with Eio.Cancel.Cancelled _ -> Cancelled | _ -> Raised) in
@@ -111,8 +111,8 @@ let capture_result ~on_report operation =
     Printexc.raise_with_backtrace error backtrace
 ;;
 
-let component_name = function Projection -> "projection" | Task_product -> "task_product" | Retained_turn_surface -> "retained_turn_surface"
-let outcome_to_string = function In_progress -> "in_progress" | Returned -> "returned" | Returned_error -> "returned_error" | Raised -> "raised" | Cancelled -> "cancelled"
+let component_name = function Projection -> "projection" | Catalog_product -> "catalog_product" | Retained_turn_surface -> "retained_turn_surface"
+let outcome_to_string = function In_progress -> "in_progress" | Returned -> "returned" | Raised -> "raised" | Cancelled -> "cancelled"
 let decision_json = function None -> `Null | Some Constructed -> `String "constructed" | Some Reused -> `String "reused"
 let ns value = `String (Int64.to_string value)
 let optional_ns = function None -> `Null | Some value -> ns value

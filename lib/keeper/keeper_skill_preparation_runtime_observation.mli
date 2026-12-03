@@ -1,11 +1,11 @@
 (** Persistence boundary for Skill preparation observations. Cache collection
     does not depend on the manifest writer or runtime orchestration. *)
-type phase = Direct_task_resolution | Autonomous_task_resolution | Executable_setup
+type phase = Direct_turn_capture | Autonomous_turn_capture | Executable_setup
 
-val with_turn_result :
+val with_turn :
   ?preview:Keeper_turn_preview.writer ->
   config:Workspace.config -> keeper_name:string -> turn_ref:Ids.Turn_ref.t -> phase:phase ->
-  (unit -> ('a, 'e) result) -> ('a, 'e) result
+  (unit -> 'a) -> 'a
 (** Append one best-effort manifest observation after this operation settles.
     The original turn reference is supplied by its owner. Sample clocks are
     offsets within this capture only, never inferred from publication age,

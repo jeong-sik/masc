@@ -5942,7 +5942,6 @@ let frozen_capability_surface
     ~skill_names:None
     ~global_skill_catalog:Masc.Keeper_skill_catalog.empty
     ~skill_inventory:(Masc.Keeper_skill_inventory.of_snapshot snapshot)
-    ~task_skills:[]
 ;;
 
 let test_frozen_surface_lists_and_searches_operator_only_tool () =
@@ -6068,7 +6067,6 @@ let test_masc_tools_disabled_rejects_dispatch () =
         (Masc.Keeper_skill_inventory.of_snapshot
            (Skill_catalog_snapshot.config_unreadable
               ~detail:"masc_enabled=false test snapshot"))
-      ~task_skills:[]
   in
   check bool "disabled surface reports masc_enabled = false" false
     (Masc.Keeper_capability_surface.masc_enabled disabled_surface);

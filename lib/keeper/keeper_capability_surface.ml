@@ -127,7 +127,6 @@ let create_with_descriptors_policy
       ~skill_names
       ~global_skill_catalog
       ~skill_inventory
-      ~task_skills
   =
   (* Two reasons take a model-visible tool off this turn: the profile's
      [tool_deny] names it, or the sandbox profile refuses what it does. Either
@@ -241,12 +240,10 @@ let create_with_descriptors_policy
   let effective_global_catalog =
     if masc_enabled then global_skill_catalog else Keeper_skill_catalog.empty
   in
-  let effective_task_skills = if masc_enabled then task_skills else [] in
   let skill_projection =
     Keeper_skill_catalog.project_turn
       ~names:effective_skill_names
       ~global:effective_global_catalog
-      ~task:effective_task_skills
   in
   let tool_capabilities =
     tool_descriptors
@@ -293,7 +290,6 @@ let create_with_descriptors
       ~skill_names
       ~global_skill_catalog
       ~skill_inventory
-      ~task_skills
   =
   create_with_descriptors_policy
     ~masc_enabled:true
@@ -303,7 +299,6 @@ let create_with_descriptors
     ~skill_names
     ~global_skill_catalog
     ~skill_inventory
-    ~task_skills
 ;;
 
 let masc_enabled surface = surface.masc_enabled
@@ -315,7 +310,6 @@ let create_with_policy
       ~skill_names
       ~global_skill_catalog
       ~skill_inventory
-      ~task_skills
   =
   create_with_descriptors_policy
     ~masc_enabled
@@ -325,11 +319,10 @@ let create_with_policy
     ~skill_names
     ~global_skill_catalog
     ~skill_inventory
-    ~task_skills
 ;;
 
 let create ~tool_deny ~sandbox_profile ~skill_names ~global_skill_catalog
-    ~skill_inventory ~task_skills =
+    ~skill_inventory =
   create_with_policy
     ~masc_enabled:true
     ~tool_deny
@@ -337,7 +330,6 @@ let create ~tool_deny ~sandbox_profile ~skill_names ~global_skill_catalog
     ~skill_names
     ~global_skill_catalog
     ~skill_inventory
-    ~task_skills
 
 let find_descriptor_by_id surface id =
   List.find_opt (fun (descriptor : Keeper_tool_descriptor.t) -> String.equal descriptor.id id)

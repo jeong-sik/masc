@@ -669,7 +669,7 @@ let run_keeper_invocation_turn_admitted_inner
               { task_id = Keeper_runtime_contract.current_task_id_opt meta; start_reasons = [] };
             Keeper_preparation_runtime_observation.with_turn ~config:ctx.config
               ~keeper_name:meta.name ~preview @@ fun () ->
-            let current_task,held_task_skills,skill_snapshot =
+            let current_task,skill_snapshot =
               Keeper_turn_preview.with_preparation ~writer:(Some preview) ~turn_ref:(Some turn_ref)
                 ~phase:Keeper_turn_preview.Task_preparation (fun () ->
             let current_task =
@@ -677,40 +677,19 @@ let run_keeper_invocation_turn_admitted_inner
                 ~config:ctx.config
                 ~meta
             in
-            let held_task_skills =
-              Keeper_world_observation_inputs.read_held_task_skills
-                ~config:ctx.config
-                ~meta
-            in
             let skill_snapshot =
               Keeper_agent_run.capture_skill_snapshot
                 ~base_path:ctx.config.base_path
             in
-            current_task,held_task_skills,skill_snapshot)
+            current_task,skill_snapshot)
             in
-            let task_skill_selection =
-              Keeper_skill_preparation_runtime_observation.with_turn_result
+            let tool_authority =
+              Keeper_skill_preparation_runtime_observation.with_turn
                 ~preview
                 ~config:ctx.config ~keeper_name:meta.name ~turn_ref
-                ~phase:Keeper_skill_preparation_runtime_observation.Direct_task_resolution @@ fun () ->
-              Keeper_task_skill_turn.resolve_live_observations
-                  ~config:ctx.config ~keeper_name:meta.name
-                ~snapshot:skill_snapshot ~current_task ~held_task_skills
-            in
-            let task_skill_surfaces =
-              match task_skill_selection with
-              | Error _ -> []
-              | Ok selection ->
-                Keeper_turn_preview.with_preparation ~writer:(Some preview) ~turn_ref:(Some turn_ref)
-                  ~phase:Keeper_turn_preview.Skill_preparation (fun () ->
-                Keeper_task_skill_turn.exact_task_surfaces
-                  ~snapshot:skill_snapshot
-                  ~tool_deny:profile_defaults.tool_deny
-                  ~sandbox_profile:meta.sandbox_profile
-                  ~skill_names:profile_defaults.skill_names
-                  ~selection
-                  ~current_task
-                  ~held_task_skills)
+                ~phase:Keeper_skill_preparation_runtime_observation.Direct_turn_capture @@ fun () ->
+              Keeper_turn_tool_authority.capture
+                ~config:ctx.config ~keeper_name:meta.name ~snapshot:skill_snapshot
             in
             (* Direct owner turns need the same fresh Gate authority as
                autonomous turns. Build it before the prompt callback so the
@@ -793,8 +772,6 @@ let run_keeper_invocation_turn_admitted_inner
                   ~direct_input_source
                   ~active_goal_summaries
                   ~current_task
-                  ~held_task_skills
-                  ~task_skill_surfaces
                   ~workspace_memory
                   ~wiki_contents
                   ~lane_updates
@@ -920,7 +897,7 @@ let run_keeper_invocation_turn_admitted_inner
 		                                ~turn_kind:Turn_record.Direct
                                 ~repetition_execution
 		                                ~skill_snapshot
-			                                ~task_skill_selection
+			                                ~tool_authority
 			                                ?user_blocks
 			                                ~runtime_id:initial_execution.runtime_id
 			                                ~world_observation

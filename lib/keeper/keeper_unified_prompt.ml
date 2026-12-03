@@ -81,30 +81,6 @@ let render_event_row key ~message_id vars =
   |> fragment_text key
 ;;
 
-(* The diagnostic attached to an [unavailable] Skill catalog row lives in
-   keeper.md (one slot, two render sites: the current task and the other held
-   tasks). A slot that does not render is logged, and the failure text
-   becomes the property value — the same contract [render_fragment] above
-   documents: the failure is placed in the row rather than dropped, because a
-   silently missing key reads as an absent condition rather than a broken
-   one. *)
-let skills_unavailable_diagnostic_property () =
-  match
-    Prompt_registry.render_prompt_template
-      Prompt_names.keeper_skills_unavailable_diagnostic
-      []
-  with
-  | Ok text -> [ "diagnostic", `String text ]
-  | Error detail ->
-    Log.Misc.error
-      "keeper skills-unavailable diagnostic prompt %s did not render: %s"
-      Prompt_names.keeper_skills_unavailable_diagnostic
-      detail;
-    [ ( "diagnostic"
-      , `String (Prompt_names.keeper_skills_unavailable_diagnostic ^ ": " ^ detail) )
-    ]
-;;
-
 let format_pending_messages_section
       (messages : Keeper_world_observation_message_scope.pending_message list)
   : Keeper_context_layers.prepared_content option
@@ -496,100 +472,11 @@ let format_goal_observations (summaries : goal_summary list) : string =
           String.concat "\n" (base :: review @ [ measurement ]))
        summaries)
 
-let format_task_skills ?surfaces skills =
-  let skill_surfaces =
-    (match surfaces with
-     | Some surfaces ->
-       `List (List.map Keeper_skill_catalog.exact_surface_to_yojson surfaces)
-     | None ->
-       `List
-         (List.map
-            (fun reference ->
-               `Assoc
-                 ([ "reference", Skill_reference.to_yojson reference
-                  ; "kind", `String "unavailable"
-                  ]
-                  @ skills_unavailable_diagnostic_property ()))
-            skills))
-    |> Yojson.Safe.to_string
-  in
-  match
-    Prompt_registry.render_prompt_template
-      Prompt_names.keeper_current_task_skills
-      [ "skill_surfaces", skill_surfaces ]
-  with
-  | Ok text -> String.trim text
-  | Error detail ->
-    Log.Misc.error
-      "keeper current-task skills prompt %s did not render, falling back to exact surfaces: %s"
-      Prompt_names.keeper_current_task_skills
-      detail;
-    "- skill_surfaces=" ^ skill_surfaces
-;;
-
-(* The other held tasks' skills, one line each, under their own heading. The
-   current task's block already names its skills; this covers a keeper that
-   holds more than one task, where the reconciler keeps the earlier one
-   current and the later claim's skills had no line at all (task-364).
-   Heading and lines are prompt templates; a template that does not render
-   is logged and falls back to the bare data, never to prose written here. *)
-let format_held_task_skills
-      ?(skill_surfaces_by_task = [])
-      (held : Keeper_world_observation_inputs.held_task_skills list)
-  : string option
-  =
-  match held with
-  | [] -> None
-  | held ->
-    let render key vars ~fallback =
-      match Prompt_registry.render_prompt_template key vars with
-      | Ok text -> String.trim text
-      | Error detail ->
-        Log.Misc.error
-          "keeper held-task skills prompt %s did not render, falling back to the bare data: %s"
-          key
-          detail;
-        fallback
-    in
-    let heading =
-      render Prompt_names.keeper_held_task_skills_heading [] ~fallback:""
-    in
-    let lines =
-      List.map
-        (fun (entry : Keeper_world_observation_inputs.held_task_skills) ->
-           let skill_surfaces =
-             let surfaces = List.assoc_opt entry.held_task_id skill_surfaces_by_task in
-             match surfaces with
-             | Some surfaces ->
-               `List
-                 (List.map Keeper_skill_catalog.exact_surface_to_yojson surfaces)
-               |> Yojson.Safe.to_string
-             | None ->
-               `List
-                 (List.map
-                    (fun reference ->
-                       `Assoc
-                         ([ "reference", Skill_reference.to_yojson reference
-                          ; "kind", `String "unavailable"
-                          ]
-                          @ skills_unavailable_diagnostic_property ()))
-                    entry.held_skills)
-               |> Yojson.Safe.to_string
-           in
-           render
-             Prompt_names.keeper_held_task_skills
-             [ "task_id", entry.held_task_id; "skill_surfaces", skill_surfaces ]
-             ~fallback:(entry.held_task_id ^ ": " ^ skill_surfaces))
-        held
-    in
-    Some (String.concat "\n" ((if String.equal heading "" then [] else [ heading ]) @ lines) ^ "\n\n")
-;;
-
 (** Render the keeper's own claimed task as standing context.
     The scheduled cycle always runs when proactive lifecycle is enabled, and
     the model must see the work it is holding: id, title, status, and the prior
     owner's handoff summary when one exists. *)
-let format_current_task_with_heading ?skill_surfaces ~heading
+let format_current_task_with_heading ~heading
       (task : Masc_domain.task) : string =
   let status_line =
     match task.Masc_domain.task_status with
@@ -690,29 +577,13 @@ let format_current_task_with_heading ?skill_surfaces ~heading
              [ "attribution", attribution; "refs", String.concat ", " refs ]
            ^ "\n"))
    | None -> ());
-  (* The task names its skills, so this block does not list what is available
-     and let the model match — there is nothing to choose between by the time
-     the turn starts.
-
-     Exact references, not the instruction itself. A skill body is written to
-     be read whole and some run to tens of kilobytes (the published
-     im-ai-copyeditor carries an 80 KB reference pack), which would land on
-     every turn of the task rather than the one turn that uses it. The keeper
-     already has [Read]; spending one call is cheaper than carrying the file.
-
-     A task that names none adds no line, so the assembled prompt for every
-     existing task is byte-identical to what it was before skills existed. *)
-  (match task.Masc_domain.skills with
-   | [] -> ()
-   | skills ->
-       Buffer.add_string buf (format_task_skills ?surfaces:skill_surfaces skills ^ "\n"));
   Buffer.add_string buf
     "\n";
   Buffer.contents buf
 
 (* A submitted Task waits for a verdict, so its heading says that instead of
    "held by you". The status is on the row underneath. *)
-let format_current_task ?skill_surfaces (task : Masc_domain.task) =
+let format_current_task (task : Masc_domain.task) =
   let heading =
     match task.Masc_domain.task_status with
     | Masc_domain.AwaitingVerification _ ->
@@ -724,7 +595,7 @@ let format_current_task ?skill_surfaces (task : Masc_domain.task) =
     | Masc_domain.Cancelled _ ->
       render_fragment Prompt_names.keeper_world_current_task_heading_held []
   in
-  format_current_task_with_heading ?skill_surfaces ~heading task
+  format_current_task_with_heading ~heading task
 
 (** Format one conversation endpoint presence line. *)
 let format_surface_presence (p : Gate_surface.surface_presence) : string =
@@ -775,14 +646,13 @@ let observation_prose key vars ~fallback =
     fallback
 ;;
 
-let format_current_task_observation ?skill_surfaces = function
+let format_current_task_observation = function
   | Keeper_world_observation_inputs.No_current_task -> None
   | Keeper_world_observation_inputs.Current_task task ->
-    Some (format_current_task ?skill_surfaces task)
+    Some (format_current_task task)
   | Keeper_world_observation_inputs.Recovered_current_task { task; recovery } ->
     Some
       (format_current_task_with_heading
-         ?skill_surfaces
          ~heading:
            (render_fragment Prompt_names.keeper_world_current_task_heading_recovery [])
          task
@@ -1767,8 +1637,6 @@ let format_recent_actions_section ~current_task_id own_recent_actions
 let prepare_prompt_internal
     ~(turn_decision : Keeper_world_observation.keeper_cycle_decision option)
     ~(current_task : Keeper_world_observation_inputs.current_task_observation)
-    ?(task_skill_surfaces :
-        (string * Keeper_skill_catalog.exact_surface list) list = [])
     ?(active_goal_summaries : (goal_summary list, Goal_store.unavailable) result option)
     ?(lane_updates = Ok (`List []))
     ?(workspace_memory = Workspace_memory_ledger.Missing)
@@ -1848,27 +1716,7 @@ let prepare_prompt_internal
     (* 1b. Current task — the claim that admitted this turn.
        Standing context: changes on claim/release, not per cycle. *)
     | Keeper_context_layers.Current_task ->
-      let current_task_skill_surfaces =
-        match current_task with
-        | Keeper_world_observation_inputs.Current_task task
-        | Recovered_current_task { task; _ } ->
-          List.assoc_opt task.id task_skill_surfaces
-        | No_current_task
-        | Current_task_missing _
-        | Current_task_unavailable _ ->
-          None
-      in
-      (match
-         ( format_current_task_observation
-             ?skill_surfaces:current_task_skill_surfaces
-             current_task
-         , format_held_task_skills
-             ~skill_surfaces_by_task:task_skill_surfaces
-             observation.held_task_skills )
-       with
-       | None, None -> None
-       | Some block, None | None, Some block -> Some block
-       | Some current, Some held -> Some (current ^ held))
+      format_current_task_observation current_task
     (* 1c. Current approval authority — a fresh typed Gate read on every turn.
        It is intentionally explicit when empty: omitting a readable zero lets
        a historical owner instruction keep an already-resolved approval alive
@@ -2281,8 +2129,7 @@ let emit_prompt_metrics
 let prepare_prompt
       ~turn_decision
       ~current_task
-      ?task_skill_surfaces
-      ?active_goal_summaries
+        ?active_goal_summaries
       ?workspace_memory
       ?wiki_contents
       ?lane_updates
@@ -2293,7 +2140,6 @@ let prepare_prompt
   prepare_prompt_internal
     ~turn_decision:(Some turn_decision)
     ~current_task
-    ?task_skill_surfaces
     ?active_goal_summaries
     ?workspace_memory
     ?wiki_contents
@@ -2303,19 +2149,18 @@ let prepare_prompt
     ()
 ;;
 
-let build_prompt ~turn_decision ~current_task ?task_skill_surfaces
+let build_prompt ~turn_decision ~current_task
     ?active_goal_summaries ?workspace_memory ?workspace_memory_access ?wiki_contents
     ?lane_updates ?scheduled_wake_prior_attempts ?recent_work ~observation () =
   let prepared = prepare_prompt ~turn_decision ~current_task
-    ?task_skill_surfaces ?active_goal_summaries ?workspace_memory ?wiki_contents
+    ?active_goal_summaries ?workspace_memory ?wiki_contents
     ?lane_updates ?scheduled_wake_prior_attempts ~observation () in
   project_prompt prepared ?workspace_memory_access ?recent_work ()
 ;;
 
 let build_prompt_preview
       ~current_task
-      ?task_skill_surfaces
-      ?active_goal_summaries
+        ?active_goal_summaries
       ?workspace_memory
       ?workspace_memory_access
       ?wiki_contents
@@ -2327,7 +2172,6 @@ let build_prompt_preview
   let prepared = prepare_prompt_internal
     ~turn_decision:None
     ~current_task
-    ?task_skill_surfaces
     ?active_goal_summaries
     ?workspace_memory
     ?wiki_contents

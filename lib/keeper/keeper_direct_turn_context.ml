@@ -19,29 +19,13 @@ let prepare_common fragments =
 
 let direct_turn_task_context
       ~(current_task : Keeper_world_observation_inputs.current_task_observation)
-      ~(held_task_skills : Keeper_world_observation_inputs.held_task_skills list)
-      ~(task_skill_surfaces : (string * Keeper_skill_catalog.exact_surface list) list)
   : string
   =
-  let current =
-    let skill_surfaces =
-      match current_task with
-      | Keeper_world_observation_inputs.Current_task task
-      | Recovered_current_task { task; _ } -> List.assoc_opt task.id task_skill_surfaces
-      | No_current_task | Current_task_missing _ | Current_task_unavailable _ -> None
-    in
-    match Keeper_unified_prompt.format_current_task_observation ?skill_surfaces current_task with
-    | Some rendered -> rendered
-    | None -> ""
-  in
-  let held =
-    match Keeper_unified_prompt.format_held_task_skills ~skill_surfaces_by_task:task_skill_surfaces held_task_skills with
-    | Some rendered -> rendered
-    | None -> ""
-  in
-  current ^ held
+  match Keeper_unified_prompt.format_current_task_observation current_task with
+  | Some rendered -> rendered
+  | None -> ""
 
-let prepare ~direct_input_source ~active_goal_summaries ~current_task ~held_task_skills ~task_skill_surfaces
+let prepare ~direct_input_source ~active_goal_summaries ~current_task
     ~workspace_memory ~wiki_contents ~lane_updates ~approval_authority_text
     ~recent_direct_conversation_text ~worktree_text ~telemetry_feedback_text
     ~turn_instructions_text () =
@@ -53,7 +37,7 @@ let prepare ~direct_input_source ~active_goal_summaries ~current_task ~held_task
   let goals_awaiting_proof =
     Keeper_unified_prompt.format_goals_awaiting_proof_summaries active_goal_summaries in
   let task_context = prepare_common
-      [direct_turn_task_context ~current_task ~held_task_skills ~task_skill_surfaces] in
+      [direct_turn_task_context ~current_task] in
   let remaining_context = prepare_common
       (Option.to_list (Lane_addon_subscription.render lane_updates)
        @ [approval_authority_text; recent_direct_conversation_text; worktree_text;

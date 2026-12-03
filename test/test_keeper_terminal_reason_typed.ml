@@ -88,7 +88,6 @@ let with_owner_inventory config f =
 
 module KIE = Keeper_internal_error
 module Http = Llm_provider.Http_client
-module Task_skill = Keeper_task_skill_resolution_error
 
 let masc error = Tr.Failed (KIE.core_error_of_masc_internal_error error)
 let api error = Tr.Failed (Agent_core.Error.Api error)
@@ -201,20 +200,6 @@ let corpus : (string * Tr.t) list =
            ; detail = "journal"
            }) )
   ; "internal_error", Tr.Failed (Agent_core.Error.Internal "unenveloped internal failure")
-    (* Task Skill pins that could not be resolved (#31131) *)
-  ; ( "task_skill_config_rejected"
-    , Tr.Failed (Task_skill.core_error (Task_skill.Skill_config_rejected { diagnostics = [] })) )
-  ; ( "task_skill_config_unreadable"
-    , Tr.Failed
-        (Task_skill.core_error
-           (Task_skill.Skill_config_unreadable { detail = "config.toml: permission denied" })) )
-  ; ( "task_skill_source_unreadable"
-    , Tr.Failed
-        (Task_skill.core_error
-           (Task_skill.Skill_source_unreadable
-              { source_id = "local"
-              ; observation = Skill_catalog_snapshot.Source_missing { resolved_path = "/skills" }
-              })) )
   ; ( "config_error"
     , Tr.Failed (Agent_core.Error.Config (Agent_core.Error.MissingEnvVar { var_name = "X" })) )
   ; ( "provider_error_invalid_config:multimodal_input"
@@ -379,11 +364,7 @@ let frozen_is_transient_provider_runtime_failure terminal_reason =
    spelling in either set reaches [Disp_operator_action_required]; the reason
    is what tells them apart. *)
 let frozen_is_config_invalid_wire = function
-  | "config_error"
-  | "task_skill_config_rejected"
-  | "task_skill_config_unreadable"
-  | "task_skill_source_unreadable"
-  | "task_skill_entry_unreadable" -> true
+  | "config_error" -> true
   | wire -> String.starts_with ~prefix:"provider_error_invalid_config:" wire
 ;;
 
@@ -588,9 +569,6 @@ let () =
          (String.equal (half (Tr.failure_class (failure_of wire))) expected))
     [ "config_error", "config"
     ; "provider_error_invalid_config:multimodal_input", "config"
-    ; "task_skill_config_rejected", "config"
-    ; "task_skill_config_unreadable", "config"
-    ; "task_skill_source_unreadable", "config"
     ; "api_error_auth", "authorization"
     ; "api_error_authorization", "authorization"
     ; "provider_error_auth", "authorization"
@@ -1719,7 +1697,6 @@ max-concurrent = 1
       ; active_goals = Ok []
       ; unclaimed_task_count = 0
       ; claimable_tasks = []
-      ; held_task_skills = []
       ; failed_task_count = 0
       ; scheduled_automation =
           Masc.Keeper_world_observation.empty_scheduled_automation_observation

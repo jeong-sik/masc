@@ -50,7 +50,6 @@ let prepare config =
     ~direct_input_source:None
     ~active_goal_summaries:(Prompt.active_goal_summaries ~config ~keeper_name:"direct-goal-wire")
     ~current_task:Keeper_world_observation_inputs.No_current_task
-    ~held_task_skills:[] ~task_skill_surfaces:[]
     ~workspace_memory:Workspace_memory_ledger.Missing
     ~wiki_contents:Keeper_wiki_contents.Off ~lane_updates:(Ok (`List []))
     ~approval_authority_text:""
@@ -257,7 +256,6 @@ let test_admitted_source_leaves_the_agent_core_system () =
       (Direct.prepare ~direct_input_source:source
          ~active_goal_summaries:(Prompt.active_goal_summaries ~config ~keeper_name:"admitted-source")
          ~current_task:Keeper_world_observation_inputs.No_current_task
-         ~held_task_skills:[] ~task_skill_surfaces:[]
          ~workspace_memory:Workspace_memory_ledger.Missing
          ~wiki_contents:Keeper_wiki_contents.Off ~lane_updates:(Ok (`List []))
          ~approval_authority_text:"" ~recent_direct_conversation_text:""
@@ -336,7 +334,6 @@ let test_anthropic_sends_the_first_end_context_again_in_place () =
       (Direct.prepare ~direct_input_source:(Some (peer_input_source ()))
          ~active_goal_summaries:(Prompt.active_goal_summaries ~config ~keeper_name:"anthropic-first-context")
          ~current_task:Keeper_world_observation_inputs.No_current_task
-         ~held_task_skills:[] ~task_skill_surfaces:[]
          ~workspace_memory:Workspace_memory_ledger.Missing
          ~wiki_contents:Keeper_wiki_contents.Off ~lane_updates:(Ok (`List []))
          ~approval_authority_text:"" ~recent_direct_conversation_text:""
@@ -455,8 +452,8 @@ let test_goal_survives_read_then_task_creation ~peer () =
   let prepared = Direct.prepare
       ~direct_input_source:(if peer then Some (peer_input_source ()) else None)
       ~active_goal_summaries:(Prompt.active_goal_summaries ~config ~keeper_name:"goal-loop-wire")
-      ~current_task:Keeper_world_observation_inputs.No_current_task ~held_task_skills:[]
-      ~task_skill_surfaces:[] ~workspace_memory:Workspace_memory_ledger.Missing
+      ~current_task:Keeper_world_observation_inputs.No_current_task
+      ~workspace_memory:Workspace_memory_ledger.Missing
       ~wiki_contents:Keeper_wiki_contents.Off ~lane_updates:(Ok (`List []))
       ~approval_authority_text:"INITIAL_GATE_SNAPSHOT"
       ~recent_direct_conversation_text:"INITIAL_OWNER_CONVERSATION"
@@ -674,7 +671,7 @@ let test_completion_observation_survives_tool_reply approved () =
     | Ok (Some event) -> event | Ok None | Error _ -> fail "authority event was not projected" in
   let observation : Keeper_world_observation.world_observation =
     {pending_messages=[];pending_board_events=[event];idle_seconds=0;active_goals=Ok [];
-     unclaimed_task_count=0;claimable_tasks=[];held_task_skills=[];failed_task_count=0;
+     unclaimed_task_count=0;claimable_tasks=[];failed_task_count=0;
      scheduled_automation=Keeper_world_observation.empty_scheduled_automation_observation;
      approval_authority={revision=1;state=Approval_authority_complete;pending=[]};
      backlog_revision=Some 1;running_keeper_fiber_count=0;connected_surfaces=[];

@@ -3022,9 +3022,7 @@ let test_skills_survive_the_backlog_round_trip () =
         (exact_skill_references_json task.Masc_domain.skills))
 ;;
 
-(* The ordinary case. Omitting the argument has to leave the field empty
-   rather than absent-but-different, because [format_task_skills] builds no
-   line at all for an empty list. *)
+(* The ordinary case. Omitting the argument leaves the field empty. *)
 let test_a_task_without_skills_reads_back_empty () =
   with_test_env (fun config ->
     match

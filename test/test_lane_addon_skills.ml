@@ -268,10 +268,10 @@ let test_declaration_catalog_and_resources () = with_fixture (fun clock fixture 
     ["scripts/summarize.py"; "references/observations.md"];
   let catalog, diagnostics = Catalog.of_snapshot published in
   check int "instruction projection is valid" 0 (List.length diagnostics);
-  let selected = Catalog.project_turn ~names:(Some ["ordinary-guide"]) ~global:catalog ~task:[] in
+  let selected = Catalog.project_turn ~names:(Some ["ordinary-guide"]) ~global:catalog in
   check (list string) "existing exact-name selection remains authoritative" ["ordinary-guide"]
     (Catalog.skills selected.catalog |> List.map (fun (s : Catalog.skill) -> s.name));
-  let none = Catalog.project_turn ~names:(Some []) ~global:catalog ~task:[] in
+  let none = Catalog.project_turn ~names:(Some []) ~global:catalog in
   check int "existing explicit empty selection still exposes none" 0 (List.length (Catalog.skills none.catalog));
   checked_read reader "ordinary-still-readable" (Skill_reference.to_yojson ordinary_reference) ordinary_body;
   ignore (refresh_base fixture);

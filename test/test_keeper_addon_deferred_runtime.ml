@@ -111,7 +111,7 @@ let with_bundle ~config ~meta ~net ~export ?(extra_exports=[]) ~deny f =
       :: List.map Keeper_lane_addon_descriptor.create extra_exports)
     ~tool_deny:deny ~sandbox_profile:Keeper_types_profile.Docker ~skill_names:None
     ~global_skill_catalog:Keeper_skill_catalog.empty
-    ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot) ~task_skills:[] in
+    ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot) in
   let context = Keeper_context_runtime.create ~eio:false ~system_prompt:"Actual deferred Addon fixture" in
   let receipt_context = Keeper_context_core.agent_core_context_of_context context in
   let receipts = Keeper_tool_load_receipts.restore ~source:receipt_context ~target:receipt_context

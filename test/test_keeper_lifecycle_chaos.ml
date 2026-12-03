@@ -63,10 +63,8 @@ let setup name =
   R.For_testing.clear ();
   ignore (R.For_testing.register ~base_path:bp name (make_meta name))
 
-(** Drives keeper from Running → Failing → Crashed via heartbeat failure + fiber death. *)
+(** Drives keeper from Running → Crashed via fiber death. *)
 let crash_keeper name =
-  let tr = dispatch name (KSM.Heartbeat_failed { consecutive = 5 }) in
-  check phase_t "failing" KSM.Failing tr.new_phase;
   let tr = dispatch name (KSM.Fiber_terminated { outcome = "crash" }) in
   check phase_t "crashed" KSM.Crashed tr.new_phase
 
@@ -75,25 +73,6 @@ let restart_keeper name ~attempt =
   check phase_t "restarting" KSM.Restarting tr.new_phase;
   let tr = dispatch name KSM.Fiber_started in
   check phase_t "running" KSM.Running tr.new_phase
-
-let test_heartbeat_failure_runtime () =
-  setup "hb-fail";
-  (* In the FSM, any heartbeat failure makes the keeper unhealthy immediately.
-     consecutive is carried only as an observation. *)
-  let tr = dispatch "hb-fail"
-    (KSM.Heartbeat_failed { consecutive = 1 }) in
-  check phase_t "1st failure → failing" KSM.Failing tr.new_phase;
-
-  let tr = dispatch "hb-fail" KSM.Heartbeat_ok in
-  check phase_t "recovery → running" KSM.Running tr.new_phase;
-
-  let tr = dispatch "hb-fail"
-    (KSM.Heartbeat_failed { consecutive = 1 }) in
-  check phase_t "2nd failure → failing" KSM.Failing tr.new_phase;
-
-  let tr = dispatch "hb-fail"
-    (KSM.Fiber_terminated { outcome = "heartbeat exceeded max" }) in
-  check phase_t "fiber death → crashed" KSM.Crashed tr.new_phase
 
 let test_supervisor_restart_cycle () =
   setup "sv-restart";
@@ -110,7 +89,7 @@ let test_graceful_shutdown () =
   let tr = dispatch "shutdown" KSM.Drain_complete in
   check phase_t "stopped" KSM.Stopped tr.new_phase;
 
-  dispatch_expect_rejected "shutdown" KSM.Heartbeat_ok;
+  dispatch_expect_rejected "shutdown" KSM.Operator_pause;
   dispatch_expect_rejected "shutdown" KSM.Fiber_started
 
 let test_pause_resume () =
@@ -124,12 +103,6 @@ let test_pause_resume () =
 
 let test_full_chaos_sequence () =
   setup "chaos";
-
-  let tr = dispatch "chaos"
-    (KSM.Heartbeat_failed { consecutive = 1 }) in
-  check phase_t "hb fail → failing" KSM.Failing tr.new_phase;
-  let tr = dispatch "chaos" KSM.Heartbeat_ok in
-  check phase_t "hb ok → running" KSM.Running tr.new_phase;
 
   let tr = dispatch "chaos"
     (KSM.Fiber_terminated { outcome = "provider unreachable" }) in
@@ -154,36 +127,43 @@ let test_fleet_chaos () =
     ignore (R.For_testing.register ~base_path:bp name (make_meta name))
   ) keepers;
 
-  ignore (dispatch "fleet-a" KSM.Heartbeat_ok);
   crash_keeper "fleet-b";
-  ignore (dispatch "fleet-c" (KSM.Turn_failed { consecutive = 1 }));
+  R.increment_turn_failures ~base_path:bp "fleet-c";
   ignore (dispatch "fleet-d" KSM.Operator_pause);
 
   check phase_t "A running" KSM.Running (get_phase "fleet-a");
   check phase_t "B crashed" KSM.Crashed (get_phase "fleet-b");
-  check phase_t "C failing" KSM.Failing (get_phase "fleet-c");
+  check phase_t "C failing stays running" KSM.Running (get_phase "fleet-c");
   check phase_t "D paused" KSM.Paused (get_phase "fleet-d");
-  check int "1 running" 1 (R.count_running ~base_path:bp ());
+  (* A failing keeper is Running, so the count holds A and C. *)
+  check int "2 running" 2 (R.count_running ~base_path:bp ());
 
   restart_keeper "fleet-b" ~attempt:1;
-  check int "2 running" 2 (R.count_running ~base_path:bp ())
+  check int "3 running" 3 (R.count_running ~base_path:bp ())
 
 let test_turn_failure_runtime () =
   setup "turn-fail";
 
-  (* Turn failures follow the same unhealthy-immediately rule as heartbeat failures. *)
-  let tr = dispatch "turn-fail"
-    (KSM.Turn_failed { consecutive = 3 }) in
-  check phase_t "turn fail → failing" KSM.Failing tr.new_phase;
+  (* A turn failure is an observation beside the phase, which stays Running. *)
+  let observed () =
+    match R.get ~base_path:bp "turn-fail" with
+    | None -> Alcotest.fail "keeper not found: turn-fail"
+    | Some e ->
+      (match R.failure_observation e with
+       | R.Failure_observed _ -> true
+       | R.No_failure_observed -> false)
+  in
+  R.increment_turn_failures ~base_path:bp "turn-fail";
+  check phase_t "turn fail stays running" KSM.Running (get_phase "turn-fail");
+  check bool "turn fail is observed" true (observed ());
 
-  let tr = dispatch "turn-fail" KSM.Turn_succeeded in
-  check phase_t "turn ok → running" KSM.Running tr.new_phase
+  R.reset_turn_failures ~base_path:bp "turn-fail";
+  check phase_t "turn ok stays running" KSM.Running (get_phase "turn-fail");
+  check bool "turn ok clears the observation" false (observed ())
 
 let () =
   run "Keeper lifecycle chaos"
-    [ ( "heartbeat"
-      , [ eio_test "failure runtime → crash" test_heartbeat_failure_runtime ] )
-    ; ( "supervisor"
+    [ ( "supervisor"
       , [ eio_test "restart cycle" test_supervisor_restart_cycle ] )
     ; ( "terminal"
       , [ eio_test "graceful shutdown → Stopped" test_graceful_shutdown ] )

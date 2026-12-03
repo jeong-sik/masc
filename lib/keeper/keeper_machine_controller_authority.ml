@@ -51,7 +51,7 @@ let credential_departure ~transaction ~(config : Workspace.config) ~now holder =
 let keeper_or_credential_left ~transaction ~(config : Workspace.config) ~now holder =
   match Keeper_registry.get_phase ~base_path:config.base_path holder with
   | Some (Paused | Stopped) -> Some Machine_controller_contract.Keeper_stopped
-  | Some (Running | Failing | Draining | Restarting | Crashed | Offline) -> None
+  | Some (Running | Draining | Restarting | Crashed | Offline) -> None
   | None ->
     (match Keeper_meta_store.read_meta config holder with
      | Ok (Some _) -> Some Machine_controller_contract.Keeper_stopped

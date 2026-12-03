@@ -9,7 +9,6 @@ module Laws = Keeper_state_machine_laws
 type phase = Keeper_state_machine_phase.phase =
   | Offline
   | Running
-  | Failing
   | Draining
   | Paused
   | Stopped
@@ -23,7 +22,6 @@ let all_phases = Keeper_state_machine_phase.all_phases
 let phase_to_laws : phase -> Laws.phase = function
   | Offline -> Laws.Offline
   | Running -> Laws.Running
-  | Failing -> Laws.Failing
   | Draining -> Laws.Draining
   | Paused -> Laws.Paused
   | Stopped -> Laws.Stopped
@@ -36,9 +34,6 @@ let phase_to_laws : phase -> Laws.phase = function
 type conditions =
   { launch_pending : bool
   ; fiber_alive : bool
-  ; heartbeat_healthy : bool
-  ; turn_healthy : bool
-  ; context_handoff_needed : bool
   ; operator_paused : bool
   ; stop_requested : bool
   ; restart_requested : bool
@@ -48,9 +43,6 @@ type conditions =
 let conditions_of_laws (c : Laws.conditions) : conditions =
   { launch_pending = c.Laws.launch_pending
   ; fiber_alive = c.Laws.fiber_alive
-  ; heartbeat_healthy = c.Laws.heartbeat_healthy
-  ; turn_healthy = c.Laws.turn_healthy
-  ; context_handoff_needed = c.Laws.context_handoff_needed
   ; operator_paused = c.Laws.operator_paused
   ; stop_requested = c.Laws.stop_requested
   ; restart_requested = c.Laws.restart_requested
@@ -62,21 +54,7 @@ let default_conditions = conditions_of_laws Laws.default_conditions
 
 (* ── Events ────────────────────────────────────────────── *)
 
-type context_actions = { handoff : bool }
-
 type event =
-  | Heartbeat_ok
-  | Heartbeat_failed of
-      { consecutive : int }
-  | Turn_succeeded
-  | Turn_failed of
-      { consecutive : int }
-  | Context_measured of
-      { context_ratio : float
-      ; message_count : int
-      ; token_count : int
-      ; context_actions : context_actions
-      }
   | Operator_pause
   | Operator_resume
   | Stop_requested
@@ -90,11 +68,6 @@ type event =
       }
 
 let event_to_string = function
-  | Heartbeat_ok -> "heartbeat_ok"
-  | Heartbeat_failed r -> Printf.sprintf "heartbeat_failed(%d)" r.consecutive
-  | Turn_succeeded -> "turn_succeeded"
-  | Turn_failed r -> Printf.sprintf "turn_failed(%d)" r.consecutive
-  | Context_measured r -> Printf.sprintf "context_measured(ratio=%.3f)" r.context_ratio
   | Operator_pause -> "operator_pause"
   | Operator_resume -> "operator_resume"
   | Stop_requested -> "stop_requested"

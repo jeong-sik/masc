@@ -13,7 +13,6 @@ open Keeper_state_machine
 let phase_to_mermaid_id = function
   | Offline -> "Offline"
   | Running -> "Running"
-  | Failing -> "Failing"
   | Draining -> "Draining"
   | Paused -> "Paused"
   | Stopped -> "Stopped"
@@ -30,15 +29,10 @@ let phase_to_mermaid ~(current : phase) : string =
   p "    Offline --> Running : Fiber_started\n";
   p "    Offline --> Draining : stop requested\n";
   p "    Offline --> Stopped : stop while not started\n";
-  p "    Running --> Failing : hb/turn fail\n";
   p "    Running --> Draining : stop requested\n";
   p "    Running --> Paused : operator pause\n";
   p "    Running --> Stopped : stop requested\n";
   p "    Running --> Crashed : fiber death\n";
-  p "    Failing --> Running : clean turn recovery\n";
-  p "    Failing --> Crashed : fiber death\n";
-  p "    Failing --> Draining : stop requested\n";
-  p "    Failing --> Paused : operator pause\n";
   p "    Draining --> Stopped : drain done\n";
   p "    Draining --> Crashed : fiber death\n";
   p "    Paused --> Running : operator resume\n";
@@ -59,7 +53,7 @@ let phase_to_mermaid ~(current : phase) : string =
   (match current with
    | Stopped ->
      p "    class %s terminal\n" (phase_to_mermaid_id current)
-   | Failing | Draining | Restarting | Crashed ->
+   | Draining | Restarting | Crashed ->
      p "    class %s buffer\n" (phase_to_mermaid_id current)
    | Running | Offline | Paused ->
      p "    class %s active\n" (phase_to_mermaid_id current));

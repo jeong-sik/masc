@@ -709,7 +709,7 @@ let provider_rest_of_failure ~now ~route ~assignment_id deferred =
 (* Short non-fault backoff when autonomous keepalive exhausts its final
    candidate on pure single-seat contention ([Account_busy]) after bounded FIFO
    admission timed out. Keeps healthy Keepers sharing one seat out of
-   [Failing]/[Crashed] crash streaks while letting them re-attempt promptly. *)
+   turn-failure and crash streaks while letting them re-attempt promptly. *)
 let seat_contention_backoff_sec = 10.0
 
 let seat_contention_rest_of_failure ~now ~error ~assignment_id deferred =

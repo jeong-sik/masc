@@ -102,8 +102,8 @@ let test_offline_health_is_stopped () =
 
 (* A failing keeper carries every activity signal a working one does, so read
    as live it would land in the healthy branch and say "정상 동작 중" beside a
-   Failing phase. It is not offline either: its keepalive runs, so its
-   lifecycle still follows its own activity. *)
+   failure the keeper still carries. It is not offline either: its keepalive
+   runs, so its lifecycle still follows its own activity. *)
 let test_failing_health_is_not_healthy () =
   let row =
     build_one

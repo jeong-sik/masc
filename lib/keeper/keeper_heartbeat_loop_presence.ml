@@ -69,9 +69,9 @@ let effective_keepalive_meta
 
 (** Preserve turn failure accounting when heartbeat recovers.
 
-    Heartbeat health and turn health are independent in the keeper FSM. A
-    successful heartbeat may recover [heartbeat_healthy], but it must not emit
-    [Turn_succeeded] or reset provider/tool failure counters. Otherwise a
+    The heartbeat failure and the turn failure streak are separate
+    observations. A successful heartbeat clears only the heartbeat one and
+    must not reset provider/tool failure counters. Otherwise a
     runtime_exhausted turn can be erased by the next keepalive heartbeat before
     diagnostics observe the failure streak. *)
 let note_turn_failures_preserved_after_heartbeat ~(ctx : _ context) ~(meta : keeper_meta)
@@ -86,19 +86,6 @@ let note_turn_failures_preserved_after_heartbeat ~(ctx : _ context) ~(meta : kee
        turn succeeds"
       meta.name
       turn_failures
-;;
-
-let dispatch_heartbeat_event_exact
-      (registry_entry : Keeper_registry.registry_entry)
-      event
-  =
-  match Keeper_registry.dispatch_event_exact registry_entry event with
-  | Ok _ -> ()
-  | Error error ->
-    Log.Keeper.warn
-      ~keeper_name:registry_entry.name
-      "heartbeat event retained newer lane: %s"
-      (Keeper_state_machine.transition_error_to_string error)
 ;;
 
 (* A heartbeat failure is current only until presence recovers. The turn
@@ -124,9 +111,6 @@ let sync_keeper_presence
   try
     let synced = meta_current in
     consecutive_failures := 0;
-    dispatch_heartbeat_event_exact
-      registry_entry
-      Keeper_state_machine.Heartbeat_ok;
     settle_recovered_heartbeat_failure ~registry_entry;
     Otel_metric_store.inc_counter
       Keeper_metrics.(to_string HeartbeatSuccesses)
@@ -146,10 +130,5 @@ let sync_keeper_presence
       "workspace heartbeat failed (consecutive=%d): %s"
       !consecutive_failures
       (Printexc.to_string exn);
-    (* Dispatch heartbeat failure *)
-    dispatch_heartbeat_event_exact
-      registry_entry
-      (Keeper_state_machine.Heartbeat_failed
-         { consecutive = !consecutive_failures });
     meta_current
 ;;

@@ -727,19 +727,6 @@ let run_keeper_cycle
                     | None -> meta)
                  | Error _ -> meta
                in
-               Keeper_registry.mark_turn_measurement
-                 ~observation_token:(Some observation_token)
-                 ~base_path:config.base_path
-                 meta.name;
-               (match Keeper_registry.get ~base_path:config.base_path meta.name with
-                | Some { current_turn_observation = Some { measurement = Some _; _ }; _ }
-                  ->
-                  Keeper_registry.set_turn_decision_stage
-                    ~observation_token:(Some observation_token)
-                    ~base_path:config.base_path
-                    meta.name
-                    Keeper_registry.Decision_active_guard_ok
-                | _ -> ());
                let (run_result, turn_state), latency_ms =
                  (* Unsubscribe from the runtime event bus at the end of the
                     runtime attempt. Finish the registry observation after

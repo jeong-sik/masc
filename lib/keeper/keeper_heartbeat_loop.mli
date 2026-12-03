@@ -114,8 +114,8 @@ val decide_keepalive_cycle_action :
     cycle whose turn ran, or that crashed, records a turn status: a succeeded
     or failed turn records and refreshes, a crashed cycle records the failure
     while preserving the existing lease. A cycle without a turn and a rested
-    cycle refresh the lease and dispatch neither [Turn_succeeded] nor
-    [Turn_failed], so the Keeper's phase and registry failure cause stay as
+    cycle refresh the lease and record neither a success nor a failure, so
+    the Keeper's failure observations and registry failure cause stay as
     they were. Lifecycle-blocked and Owner-rejected cycles record no turn
     status and do not refresh the lease, and neither do operator-interrupted
     cycles. Busy cycles retain their typed admission block without recording
@@ -300,15 +300,6 @@ val after_failure_of_cycle_outcome :
     at [now] from its route ({!Keeper_turn_driver.next_dispatch_after_failure}).
     A rested turn waits for the release its rest names, decided when the turn
     ended. Every other outcome keeps the plain cadence ([None]). *)
-
-(** Pure: post-turn status event derived from the registry
-    turn-failure counter. [turn_fail_count > 0] maps to [Turn_failed];
-    [0] maps to [Turn_succeeded]. *)
-val turn_status_event :
-  turn_fail_count:int -> cycle_turn_result -> Keeper_state_machine.event
-(** The status event for a turn that ran in this cycle. The cycle's result
-    chooses between [Turn_succeeded] and [Turn_failed]; [turn_fail_count] is
-    the stored streak and only fills [consecutive]. *)
 
 val failure_reason_after_turn_status :
   turn_fail_count:int ->

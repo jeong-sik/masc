@@ -17,7 +17,6 @@ module Laws = Keeper_state_machine_laws
 let phase_to_laws : phase -> Laws.phase = function
   | Offline -> Laws.Offline
   | Running -> Laws.Running
-  | Failing -> Laws.Failing
   | Draining -> Laws.Draining
   | Paused -> Laws.Paused
   | Stopped -> Laws.Stopped
@@ -28,7 +27,6 @@ let phase_to_laws : phase -> Laws.phase = function
 let phase_of_laws : Laws.phase -> phase = function
   | Laws.Offline -> Offline
   | Laws.Running -> Running
-  | Laws.Failing -> Failing
   | Laws.Draining -> Draining
   | Laws.Paused -> Paused
   | Laws.Stopped -> Stopped
@@ -39,9 +37,6 @@ let phase_of_laws : Laws.phase -> phase = function
 let conditions_to_laws (c : conditions) : Laws.conditions =
   { Laws.launch_pending = c.launch_pending
   ; fiber_alive = c.fiber_alive
-  ; heartbeat_healthy = c.heartbeat_healthy
-  ; turn_healthy = c.turn_healthy
-  ; context_handoff_needed = c.context_handoff_needed
   ; operator_paused = c.operator_paused
   ; stop_requested = c.stop_requested
   ; restart_requested = c.restart_requested
@@ -52,9 +47,6 @@ let conditions_to_laws (c : conditions) : Laws.conditions =
 let conditions_of_laws (c : Laws.conditions) : conditions =
   { launch_pending = c.Laws.launch_pending
   ; fiber_alive = c.Laws.fiber_alive
-  ; heartbeat_healthy = c.Laws.heartbeat_healthy
-  ; turn_healthy = c.Laws.turn_healthy
-  ; context_handoff_needed = c.Laws.context_handoff_needed
   ; operator_paused = c.Laws.operator_paused
   ; stop_requested = c.Laws.stop_requested
   ; restart_requested = c.Laws.restart_requested
@@ -67,12 +59,6 @@ let conditions_of_laws (c : Laws.conditions) : conditions =
    default behavior. Observational payloads are dropped at this boundary so
    [Keeper_state_machine_laws] structurally cannot branch on counts or text. *)
 let event_to_laws : event -> Laws.event = function
-  | Heartbeat_ok -> Laws.Heartbeat_ok
-  | Heartbeat_failed _ -> Laws.Heartbeat_failed
-  | Turn_succeeded -> Laws.Turn_succeeded
-  | Turn_failed _ -> Laws.Turn_failed
-  | Context_measured { context_actions; _ } ->
-    Laws.Context_measured context_actions.handoff
   | Operator_pause -> Laws.Operator_pause
   | Operator_resume -> Laws.Operator_resume
   | Stop_requested -> Laws.Stop_requested
@@ -92,11 +78,9 @@ let entry_action_of_laws
     match kind with
     | Laws.Lifecycle_draining -> "draining"
     | Laws.Lifecycle_stopped -> "stopped"
-    | Laws.Lifecycle_failing -> "failing"
     | Laws.Lifecycle_paused -> "paused"
     | Laws.Lifecycle_restarting -> "restarting"
     | Laws.Lifecycle_restarted -> "restarted"
-    | Laws.Lifecycle_recovered -> "recovered"
     | Laws.Lifecycle_resumed -> "resumed"
   in
   let detail =
@@ -106,7 +90,6 @@ let entry_action_of_laws
     | Laws.Detail_operator_request -> "operator request"
     | Laws.Detail_supervisor_restart_requested -> "supervisor restart requested"
     | Laws.Detail_fiber_launched -> "fiber launched"
-    | Laws.Detail_failure_counters_reset -> "failure counters reset"
     | Laws.Detail_fiber_recovered -> "fiber recovered"
     | Laws.Detail_event_name -> event_to_string event
   in

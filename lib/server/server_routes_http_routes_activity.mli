@@ -71,8 +71,8 @@ val wake_keepers_after_runtime_param_change :
   previous_interval_s:int ->
   new_interval_s:int ->
   Yojson.Safe.t option
-(** For the Keeper cadence parameter, signals exact admitted [Running] or
-    [Failing] sleepers only when the effective interval decreases. Lengthened,
+(** For the Keeper cadence parameter, signals exact admitted [Running]
+    sleepers only when the effective interval decreases. Lengthened,
     unchanged, in-flight, and inactive lanes remain explicit in the returned
     operator-visible summary. Other runtime parameters return [None]. *)
 

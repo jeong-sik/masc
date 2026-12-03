@@ -299,9 +299,10 @@ let enrich_keeper_with_diagnostic ~(config : Workspace.config) (keeper_json : Yo
                   match existing_diagnostic with
                   | Some diagnostic -> diagnostic
                   | None ->
-                    (* Health needs the phase itself, which the row's
-                       [keepalive_running] boolean cannot give back: Running and
-                       Failing both publish [true]. *)
+                    (* Health needs the phase and the failure observation,
+                       which the row's [keepalive_running] boolean cannot give
+                       back: a Running keeper publishes [true] whether or not
+                       its turns are failing. *)
                     Keeper_status_runtime.keeper_diagnostic_json
                       ~meta
                       ~lifecycle:(Keeper_status_bridge.runtime_lifecycle_reading config meta)

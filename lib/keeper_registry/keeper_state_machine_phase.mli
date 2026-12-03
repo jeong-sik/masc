@@ -3,7 +3,6 @@
 type phase =
   | Offline
   | Running
-  | Failing
   | Draining
   | Paused
   | Stopped

@@ -4,12 +4,10 @@ module KEC = Masc.Keeper_context_runtime
 module Keeper_meta_contract = Masc.Keeper_meta_contract
 module Keeper_meta_json = Masc.Keeper_meta_json
 module Keeper_meta_json_parse = Masc.Keeper_meta_json_parse
-module Keeper_types_profile = Masc.Keeper_types_profile
 module KT = Keeper_types
 module KR = Masc.Keeper_registry
 module Invocation = Masc.Keeper_invocation_contract
 module Turn = Masc.Keeper_turn
-module KHS = Masc.Keeper_keepalive_signal
 module KST = Keeper_state_machine
 module P = Masc.Otel_metric_store
 module Publication_scope = Masc.Keeper_publication_recovery_scope
@@ -119,10 +117,10 @@ let test_dispatch_keeper_phase_event_uses_workspace_base_path () =
       KEC.dispatch_keeper_phase_event
         ~config
         ~keeper_name:meta.name
-        (KST.Heartbeat_failed { consecutive = 1 });
+        KST.Operator_pause;
       match KR.get ~base_path:config.base_path meta.name with
       | Some entry ->
-          check string "phase event reaches registry" "failing"
+          check string "phase event reaches registry" "paused"
             (KST.phase_to_string entry.phase)
       | None -> fail "expected registered keeper after phase dispatch")
 
@@ -135,7 +133,7 @@ let test_dispatch_keeper_phase_event_rejection_increments_metric () =
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       let config = Masc.Workspace.default_config base_dir in
       let labels =
-        [ ("keeper", "missing-keeper"); ("event", "heartbeat_ok") ]
+        [ ("keeper", "missing-keeper"); ("event", "operator_pause") ]
       in
       let before =
         Masc.Otel_metric_store.get_metric_value
@@ -147,7 +145,7 @@ let test_dispatch_keeper_phase_event_rejection_increments_metric () =
          KEC.dispatch_keeper_phase_event_result
            ~config
            ~keeper_name:"missing-keeper"
-           KST.Heartbeat_ok
+           KST.Operator_pause
        with
        | Error (KEC.Transition_rejected _) -> ()
        | Ok () -> fail "missing keeper lifecycle dispatch unexpectedly succeeded");
@@ -158,53 +156,6 @@ let test_dispatch_keeper_phase_event_rejection_increments_metric () =
         |> Option.value ~default:0.0
       in
       check bool "rejection metric increments" true (after > before))
-
-let test_keepalive_dispatch_event_rejection_increments_metric () =
-  let base_dir = temp_dir "keeper_lifecycle_keepalive_rejection" in
-  Fun.protect
-    ~finally:(fun () ->
-      KR.For_testing.clear ();
-      cleanup_dir base_dir)
-    (fun () ->
-      Eio_main.run @@ fun env ->
-      Eio.Switch.run @@ fun sw ->
-      Fs_compat.set_fs (Eio.Stdenv.fs env);
-      KR.For_testing.clear ();
-      let config = Masc.Workspace.default_config base_dir in
-      let ctx : _ Keeper_types_profile.context =
-        {
-          config;
-          agent_name = "test-operator";
-          sw;
-          clock = Eio.Stdenv.clock env;
-          proc_mgr = Some (Eio.Stdenv.process_mgr env);
-          net = None;
-          publication_recovery_provider =
-            Publication_availability.constant
-              Publication_availability.Non_runtime;
-        }
-      in
-      let labels =
-        [ ("keeper", "missing-keeper"); ("reason", "invalid_transition") ]
-      in
-      let before =
-        Masc.Otel_metric_store.get_metric_value
-          Keeper_metrics.(to_string DispatchEventFailures)
-          ~labels ()
-        |> Option.value ~default:0.0
-      in
-      KHS.dispatch_keepalive_event
-        ~ctx
-        ~keeper_name:"missing-keeper"
-        KST.Heartbeat_ok;
-      let after =
-        Masc.Otel_metric_store.get_metric_value
-          Keeper_metrics.(to_string DispatchEventFailures)
-          ~labels ()
-        |> Option.value ~default:0.0
-      in
-      check bool "keepalive registry rejection metric increments" true
-        (after > before))
 
 let test_publication_recovery_turn_resolution_is_filesystem_idle () =
   let base_dir = temp_dir "keeper_publication_recovery_scope" in
@@ -368,8 +319,6 @@ let () =
             test_dispatch_keeper_phase_event_uses_workspace_base_path;
           test_case "phase event rejection increments metric" `Quick
             test_dispatch_keeper_phase_event_rejection_increments_metric;
-          test_case "keepalive event rejection increments metric" `Quick
-            test_keepalive_dispatch_event_rejection_increments_metric;
           test_case "publication recovery turn resolution is filesystem idle" `Quick
             test_publication_recovery_turn_resolution_is_filesystem_idle;
           test_case "publication recovery scope preserves typed lookup failures" `Quick

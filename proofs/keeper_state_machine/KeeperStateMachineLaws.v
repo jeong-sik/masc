@@ -5,6 +5,11 @@
     executable decision core to
     [lib/keeper_registry/keeper_state_machine_laws.{ml,mli}].
 
+    The lifecycle carries only operator intent (pause, resume, stop, clear)
+    and fiber life (started, terminated, restart). Turn and heartbeat failures
+    are observations the registry keeps outside this machine; they never move
+    a phase (docs/rfc/RFC-keeper-health-is-computed-not-stored.md).
+
     Outside the Rocq proof boundary (in
     [lib/keeper_registry/keeper_state_machine_types.ml] and
     [lib/keeper_registry/keeper_state_machine.ml]):
@@ -14,11 +19,10 @@
     - Wall-clock [timestamp : float] passthrough on [transition_result].
     - [Attribution.t] / [Yojson.Safe.t] envelope rendering
       ([attribution_of_transition]).
-    - Observational event payloads ([consecutive], [attempt], [context_ratio],
-      [message_count], [token_count], [outcome], [preserve_system], [reason]),
-      which are deliberately excluded from [event] below so the deterministic
-      core structurally obeys [docs/constitution.xml] (<forbidden id="magic_number">
-      and <forbidden id="budget_gate">).
+    - Observational event payloads ([outcome], [attempt], [preserve_system],
+      [reason]), which are deliberately excluded from [event] below so the
+      deterministic core structurally obeys [docs/constitution.xml]
+      (<forbidden id="magic_number"> and <forbidden id="budget_gate">).
     - [ExtrOcamlBasic] mapping Rocq [bool], [list], and [prod] to OCaml's
       built-in types. *)
 
@@ -30,7 +34,6 @@ Import ListNotations.
 Inductive phase : Type :=
 | Offline
 | Running
-| Failing
 | Draining
 | Paused
 | Stopped
@@ -38,7 +41,7 @@ Inductive phase : Type :=
 | Restarting.
 
 Definition all_phases : list phase :=
-  [ Offline; Running; Failing; Draining; Paused; Stopped; Crashed; Restarting ].
+  [ Offline; Running; Draining; Paused; Stopped; Crashed; Restarting ].
 
 Definition phase_eqb (a b : phase) : bool :=
   match a with
@@ -46,7 +49,6 @@ Definition phase_eqb (a b : phase) : bool :=
       match b with
       | Offline => true
       | Running => false
-      | Failing => false
       | Draining => false
       | Paused => false
       | Stopped => false
@@ -57,18 +59,6 @@ Definition phase_eqb (a b : phase) : bool :=
       match b with
       | Offline => false
       | Running => true
-      | Failing => false
-      | Draining => false
-      | Paused => false
-      | Stopped => false
-      | Crashed => false
-      | Restarting => false
-      end
-  | Failing =>
-      match b with
-      | Offline => false
-      | Running => false
-      | Failing => true
       | Draining => false
       | Paused => false
       | Stopped => false
@@ -79,7 +69,6 @@ Definition phase_eqb (a b : phase) : bool :=
       match b with
       | Offline => false
       | Running => false
-      | Failing => false
       | Draining => true
       | Paused => false
       | Stopped => false
@@ -90,7 +79,6 @@ Definition phase_eqb (a b : phase) : bool :=
       match b with
       | Offline => false
       | Running => false
-      | Failing => false
       | Draining => false
       | Paused => true
       | Stopped => false
@@ -101,7 +89,6 @@ Definition phase_eqb (a b : phase) : bool :=
       match b with
       | Offline => false
       | Running => false
-      | Failing => false
       | Draining => false
       | Paused => false
       | Stopped => true
@@ -112,7 +99,6 @@ Definition phase_eqb (a b : phase) : bool :=
       match b with
       | Offline => false
       | Running => false
-      | Failing => false
       | Draining => false
       | Paused => false
       | Stopped => false
@@ -123,7 +109,6 @@ Definition phase_eqb (a b : phase) : bool :=
       match b with
       | Offline => false
       | Running => false
-      | Failing => false
       | Draining => false
       | Paused => false
       | Stopped => false
@@ -137,7 +122,6 @@ Definition is_terminal (p : phase) : bool :=
   | Stopped => true
   | Offline => false
   | Running => false
-  | Failing => false
   | Draining => false
   | Paused => false
   | Crashed => false
@@ -147,7 +131,6 @@ Definition is_terminal (p : phase) : bool :=
 Definition can_execute_turn (p : phase) : bool :=
   match p with
   | Running => true
-  | Failing => true
   | Offline => false
   | Draining => false
   | Paused => false
@@ -165,31 +148,18 @@ Definition can_transition (from_phase to_phase : phase) : bool :=
       | Stopped => true
       | Draining => true
       | Offline => false
-      | Failing => false
       | Paused => false
       | Crashed => false
       | Restarting => false
       end
   | Running =>
       match to_phase with
-      | Failing => true
       | Draining => true
       | Paused => true
       | Stopped => true
       | Crashed => true
       | Offline => false
       | Running => false
-      | Restarting => false
-      end
-  | Failing =>
-      match to_phase with
-      | Running => true
-      | Crashed => true
-      | Draining => true
-      | Paused => true
-      | Offline => false
-      | Failing => false
-      | Stopped => false
       | Restarting => false
       end
   | Draining =>
@@ -198,7 +168,6 @@ Definition can_transition (from_phase to_phase : phase) : bool :=
       | Crashed => true
       | Offline => false
       | Running => false
-      | Failing => false
       | Draining => false
       | Paused => false
       | Restarting => false
@@ -206,7 +175,6 @@ Definition can_transition (from_phase to_phase : phase) : bool :=
   | Paused =>
       match to_phase with
       | Running => true
-      | Failing => true
       | Draining => true
       | Stopped => true
       | Crashed => true
@@ -219,7 +187,6 @@ Definition can_transition (from_phase to_phase : phase) : bool :=
       | Restarting => true
       | Offline => false
       | Running => false
-      | Failing => false
       | Draining => false
       | Paused => false
       | Stopped => false
@@ -232,7 +199,6 @@ Definition can_transition (from_phase to_phase : phase) : bool :=
       | Draining => true
       | Paused => true
       | Offline => false
-      | Failing => false
       | Stopped => false
       | Restarting => false
       end
@@ -243,9 +209,6 @@ Definition can_transition (from_phase to_phase : phase) : bool :=
 Record conditions : Type := mk_conditions {
   launch_pending : bool;
   fiber_alive : bool;
-  heartbeat_healthy : bool;
-  turn_healthy : bool;
-  context_handoff_needed : bool;
   operator_paused : bool;
   stop_requested : bool;
   restart_requested : bool;
@@ -253,7 +216,7 @@ Record conditions : Type := mk_conditions {
 }.
 
 Definition default_conditions : conditions :=
-  mk_conditions false false true true false false false false false.
+  mk_conditions false false false false false false.
 
 Definition derive_phase (c : conditions) : phase :=
   if (if c.(stop_requested) then c.(drain_complete) else false)
@@ -268,18 +231,11 @@ Definition derive_phase (c : conditions) : phase :=
   then Draining
   else if c.(operator_paused)
   then Paused
-  else if (if c.(heartbeat_healthy) then (if c.(turn_healthy) then false else true) else true)
-  then Failing
   else Running.
 
 (** * Typed lifecycle events and condition updates *)
 
 Inductive event : Type :=
-| Heartbeat_ok
-| Heartbeat_failed
-| Turn_succeeded
-| Turn_failed
-| Context_measured (handoff : bool)
 | Operator_pause
 | Operator_resume
 | Stop_requested
@@ -291,68 +247,10 @@ Inductive event : Type :=
 
 Definition update_conditions (c : conditions) (ev : event) : conditions :=
   match ev with
-  | Heartbeat_ok =>
-      mk_conditions
-        c.(launch_pending)
-        c.(fiber_alive)
-        true
-        c.(turn_healthy)
-        c.(context_handoff_needed)
-        c.(operator_paused)
-        c.(stop_requested)
-        c.(restart_requested)
-        c.(drain_complete)
-  | Heartbeat_failed =>
-      mk_conditions
-        c.(launch_pending)
-        c.(fiber_alive)
-        false
-        c.(turn_healthy)
-        c.(context_handoff_needed)
-        c.(operator_paused)
-        c.(stop_requested)
-        c.(restart_requested)
-        c.(drain_complete)
-  | Turn_succeeded =>
-      mk_conditions
-        c.(launch_pending)
-        c.(fiber_alive)
-        c.(heartbeat_healthy)
-        true
-        c.(context_handoff_needed)
-        c.(operator_paused)
-        c.(stop_requested)
-        c.(restart_requested)
-        c.(drain_complete)
-  | Turn_failed =>
-      mk_conditions
-        c.(launch_pending)
-        c.(fiber_alive)
-        c.(heartbeat_healthy)
-        false
-        c.(context_handoff_needed)
-        c.(operator_paused)
-        c.(stop_requested)
-        c.(restart_requested)
-        c.(drain_complete)
-  | Context_measured handoff =>
-      mk_conditions
-        c.(launch_pending)
-        c.(fiber_alive)
-        c.(heartbeat_healthy)
-        c.(turn_healthy)
-        handoff
-        c.(operator_paused)
-        c.(stop_requested)
-        c.(restart_requested)
-        c.(drain_complete)
   | Operator_pause =>
       mk_conditions
         c.(launch_pending)
         c.(fiber_alive)
-        c.(heartbeat_healthy)
-        c.(turn_healthy)
-        c.(context_handoff_needed)
         true
         c.(stop_requested)
         c.(restart_requested)
@@ -361,9 +259,6 @@ Definition update_conditions (c : conditions) (ev : event) : conditions :=
       mk_conditions
         c.(launch_pending)
         c.(fiber_alive)
-        c.(heartbeat_healthy)
-        c.(turn_healthy)
-        c.(context_handoff_needed)
         false
         c.(stop_requested)
         c.(restart_requested)
@@ -372,9 +267,6 @@ Definition update_conditions (c : conditions) (ev : event) : conditions :=
       mk_conditions
         c.(launch_pending)
         c.(fiber_alive)
-        c.(heartbeat_healthy)
-        c.(turn_healthy)
-        c.(context_handoff_needed)
         c.(operator_paused)
         true
         c.(restart_requested)
@@ -383,9 +275,6 @@ Definition update_conditions (c : conditions) (ev : event) : conditions :=
       mk_conditions
         c.(launch_pending)
         c.(fiber_alive)
-        c.(heartbeat_healthy)
-        c.(turn_healthy)
-        c.(context_handoff_needed)
         c.(operator_paused)
         c.(stop_requested)
         c.(restart_requested)
@@ -394,9 +283,6 @@ Definition update_conditions (c : conditions) (ev : event) : conditions :=
       mk_conditions
         false
         true
-        true
-        true
-        c.(context_handoff_needed)
         c.(operator_paused)
         false
         false
@@ -405,9 +291,6 @@ Definition update_conditions (c : conditions) (ev : event) : conditions :=
       mk_conditions
         c.(launch_pending)
         false
-        c.(heartbeat_healthy)
-        c.(turn_healthy)
-        c.(context_handoff_needed)
         c.(operator_paused)
         c.(stop_requested)
         c.(restart_requested)
@@ -416,9 +299,6 @@ Definition update_conditions (c : conditions) (ev : event) : conditions :=
       mk_conditions
         c.(launch_pending)
         c.(fiber_alive)
-        c.(heartbeat_healthy)
-        c.(turn_healthy)
-        c.(context_handoff_needed)
         c.(operator_paused)
         c.(stop_requested)
         true
@@ -431,11 +311,9 @@ Definition update_conditions (c : conditions) (ev : event) : conditions :=
 Inductive entry_event_kind : Type :=
 | Lifecycle_draining
 | Lifecycle_stopped
-| Lifecycle_failing
 | Lifecycle_paused
 | Lifecycle_restarting
 | Lifecycle_restarted
-| Lifecycle_recovered
 | Lifecycle_resumed.
 
 Inductive entry_detail_kind : Type :=
@@ -444,7 +322,6 @@ Inductive entry_detail_kind : Type :=
 | Detail_operator_request
 | Detail_supervisor_restart_requested
 | Detail_fiber_launched
-| Detail_failure_counters_reset
 | Detail_fiber_recovered
 | Detail_event_name.
 
@@ -456,11 +333,6 @@ Definition entry_actions_for
       let detail :=
         match ev with
         | Drain_complete => Detail_drain_complete
-        | Heartbeat_ok => Detail_event_name
-        | Heartbeat_failed => Detail_event_name
-        | Turn_succeeded => Detail_event_name
-        | Turn_failed => Detail_event_name
-        | Context_measured _ => Detail_event_name
         | Operator_pause => Detail_event_name
         | Operator_resume => Detail_event_name
         | Stop_requested => Detail_event_name
@@ -471,16 +343,10 @@ Definition entry_actions_for
         end
       in
       [ (Lifecycle_stopped, detail) ]
-  | Failing => [ (Lifecycle_failing, Detail_event_name) ]
   | Paused =>
       let detail :=
         match ev with
         | Operator_pause => Detail_operator_request
-        | Heartbeat_ok => Detail_event_name
-        | Heartbeat_failed => Detail_event_name
-        | Turn_succeeded => Detail_event_name
-        | Turn_failed => Detail_event_name
-        | Context_measured _ => Detail_event_name
         | Operator_resume => Detail_event_name
         | Stop_requested => Detail_event_name
         | Drain_complete => Detail_event_name
@@ -496,7 +362,6 @@ Definition entry_actions_for
       | Crashed => [ (Lifecycle_restarting, Detail_supervisor_restart_requested) ]
       | Offline => []
       | Running => []
-      | Failing => []
       | Draining => []
       | Paused => []
       | Stopped => []
@@ -505,17 +370,11 @@ Definition entry_actions_for
   | Running =>
       match prev_p with
       | Restarting => [ (Lifecycle_restarted, Detail_fiber_launched) ]
-      | Failing => [ (Lifecycle_recovered, Detail_failure_counters_reset) ]
       | Paused =>
           let detail :=
             match ev with
             | Operator_resume => Detail_operator_request
             | Fiber_terminated => Detail_fiber_recovered
-            | Heartbeat_ok => Detail_event_name
-            | Heartbeat_failed => Detail_event_name
-            | Turn_succeeded => Detail_event_name
-            | Turn_failed => Detail_event_name
-            | Context_measured _ => Detail_event_name
             | Operator_pause => Detail_event_name
             | Stop_requested => Detail_event_name
             | Drain_complete => Detail_event_name
@@ -570,14 +429,6 @@ Definition apply_event
       else if can_transition Running new_p
       then Ok_tr (mk_transition_step Running new_p c' (entry_actions_for Running new_p ev))
       else Err_tr (Invalid_transition_err Running new_p)
-  | Failing =>
-      let c' := update_conditions c ev in
-      let new_p := derive_phase c' in
-      if phase_eqb new_p Failing
-      then Ok_tr (mk_transition_step Failing new_p c' [])
-      else if can_transition Failing new_p
-      then Ok_tr (mk_transition_step Failing new_p c' (entry_actions_for Failing new_p ev))
-      else Err_tr (Invalid_transition_err Failing new_p)
   | Draining =>
       let c' := update_conditions c ev in
       let new_p := derive_phase c' in
@@ -626,13 +477,7 @@ Fixpoint apply_events
   end.
 
 Definition all_events : list event :=
-  [ Heartbeat_ok
-  ; Heartbeat_failed
-  ; Turn_succeeded
-  ; Turn_failed
-  ; Context_measured true
-  ; Context_measured false
-  ; Operator_pause
+  [ Operator_pause
   ; Operator_resume
   ; Stop_requested
   ; Drain_complete
@@ -642,30 +487,12 @@ Definition all_events : list event :=
   ; Operator_clear_requested
   ].
 
-Definition is_observation_event (ev : event) : bool :=
-  match ev with
-  | Heartbeat_ok => true
-  | Heartbeat_failed => true
-  | Turn_succeeded => true
-  | Turn_failed => true
-  | Context_measured _ => true
-  | Operator_clear_requested => true
-  | Operator_pause => false
-  | Operator_resume => false
-  | Stop_requested => false
-  | Drain_complete => false
-  | Fiber_started => false
-  | Fiber_terminated => false
-  | Supervisor_restart_attempt => false
-  end.
-
 Definition recovery_or_close_trace (c : conditions) : list event :=
   match derive_phase c with
   | Stopped => []
   | Running => []
-  | Failing => [ Heartbeat_ok; Turn_succeeded ]
   | Draining => [ Drain_complete ]
-  | Paused => [ Operator_resume; Heartbeat_ok; Turn_succeeded ]
+  | Paused => [ Operator_resume ]
   | Offline => [ Operator_resume; Fiber_started ]
   | Crashed => [ Supervisor_restart_attempt; Fiber_started; Operator_resume ]
   | Restarting => [ Fiber_started; Operator_resume ]
@@ -711,7 +538,7 @@ Proof.
   contradiction.
 Qed.
 
-(** * Mechanized Theorems (14/14 Qed, 0 Axioms) *)
+(** * Mechanized Theorems (13/13 Qed, 0 Axioms) *)
 
 (** Theorem 1: Stopped is the unique terminal phase, has zero outgoing matrix
     edges, rejects every event with [Terminal_state_err Stopped], [can_transition]
@@ -735,52 +562,34 @@ Proof.
       try discriminate; exact H.
 Qed.
 
-(** Theorem 2: Work-capable turn execution is strictly restricted to
-    [Running] and [Failing]. *)
-Theorem work_capable_iff_running_or_failing :
-  forall p, can_execute_turn p = true <-> (p = Running \/ p = Failing).
+(** Theorem 2: Turn execution is restricted to [Running]. *)
+Theorem work_capable_iff_running :
+  forall p, can_execute_turn p = true <-> p = Running.
 Proof.
-  intro p; destruct p; simpl; split; intro H.
-  - discriminate.
-  - destruct H; discriminate.
-  - left; reflexivity.
-  - reflexivity.
-  - right; reflexivity.
-  - reflexivity.
-  - discriminate.
-  - destruct H; discriminate.
-  - discriminate.
-  - destruct H; discriminate.
-  - discriminate.
-  - destruct H; discriminate.
-  - discriminate.
-  - destruct H; discriminate.
-  - discriminate.
-  - destruct H; discriminate.
+  intro p; destruct p; simpl; split; intro H; try discriminate; reflexivity.
 Qed.
 
-(** Theorem 3: Exact characterization of [Running] (implies [RunningRequiresFiber]
-    and absence of stop/pause/health faults). *)
+(** Theorem 3: Exact characterization of [Running] (implies
+    [RunningRequiresFiber] and the absence of stop and pause intent). No turn
+    or heartbeat observation takes part. *)
 Theorem derive_phase_running_iff :
   forall c,
     derive_phase c = Running <->
     (c.(fiber_alive) = true /\
      c.(stop_requested) = false /\
-     c.(operator_paused) = false /\
-     c.(heartbeat_healthy) = true /\
-     c.(turn_healthy) = true).
+     c.(operator_paused) = false).
 Proof.
-  intros [lp fa hb tn hn op st rs dr]; unfold derive_phase; simpl.
-  destruct st, dr, lp, fa, rs, op, hb, tn; simpl; split; intro H;
+  intros [lp fa op st rs dr]; unfold derive_phase; simpl.
+  destruct st, dr, lp, fa, rs, op; simpl; split; intro H;
     try discriminate;
     try (repeat split; reflexivity);
-    try (destruct H as [H1 [H2 [H3 [H4 H5]]]]; discriminate);
+    try (destruct H as [H1 [H2 H3]]; discriminate);
     reflexivity.
 Qed.
 
 (** Theorem 4: Exact priority & authority characterizations of [derive_phase]
-    across all 7 non-Running phases (Stopped, Paused, Draining, Failing,
-    Restarting, Offline, Crashed — completing all 8 phases with Theorem 3). *)
+    across all 6 non-Running phases (Stopped, Paused, Draining, Restarting,
+    Offline, Crashed — completing all 7 phases with Theorem 3). *)
 Theorem derive_phase_authority_invariants :
   forall c,
     (derive_phase c = Stopped <->
@@ -789,9 +598,6 @@ Theorem derive_phase_authority_invariants :
       c.(operator_paused) = true /\ c.(fiber_alive) = true /\ c.(stop_requested) = false) /\
     (derive_phase c = Draining <->
       c.(stop_requested) = true /\ c.(drain_complete) = false /\ c.(fiber_alive) = true) /\
-    (derive_phase c = Failing <->
-      c.(fiber_alive) = true /\ c.(stop_requested) = false /\ c.(operator_paused) = false /\
-      (c.(heartbeat_healthy) = false \/ c.(turn_healthy) = false)) /\
     (derive_phase c = Restarting <->
       c.(fiber_alive) = false /\ c.(restart_requested) = true /\ c.(launch_pending) = false /\
       (c.(stop_requested) = false \/ c.(drain_complete) = false)) /\
@@ -802,8 +608,8 @@ Theorem derive_phase_authority_invariants :
       c.(fiber_alive) = false /\ c.(restart_requested) = false /\ c.(launch_pending) = false /\
       (c.(stop_requested) = false \/ c.(drain_complete) = false)).
 Proof.
-  intros [lp fa hb tn hn op st rs dr]; unfold derive_phase; simpl.
-  destruct st, dr, lp, fa, rs, op, hb, tn; simpl;
+  intros [lp fa op st rs dr]; unfold derive_phase; simpl.
+  destruct st, dr, lp, fa, rs, op; simpl;
     repeat match goal with
     | |- _ /\ _ => split
     | |- _ <-> _ => split
@@ -885,140 +691,43 @@ Proof.
       repeat split; try reflexivity; assumption.
 Qed.
 
-(** Theorem 6: Health/context/clear observations never synthesize operator pause,
-    stop, crash, or restart intent; any finite trace of observation events from a
-    work-capable coherent state remains work-capable ([Running] or [Failing]). *)
-Lemma observation_event_preserves_authority_flags :
-  forall c ev,
-    is_observation_event ev = true ->
-    let c' := update_conditions c ev in
-    c'.(launch_pending) = c.(launch_pending) /\
-    c'.(fiber_alive) = c.(fiber_alive) /\
-    c'.(operator_paused) = c.(operator_paused) /\
-    c'.(stop_requested) = c.(stop_requested) /\
-    c'.(restart_requested) = c.(restart_requested) /\
-    c'.(drain_complete) = c.(drain_complete).
-Proof.
-  intros [lp fa hb tn hn op st rs dr] ev Hobs.
-  destruct ev; simpl in Hobs; try discriminate; simpl; repeat split; reflexivity.
-Qed.
-
-Lemma work_capable_derive_flags :
-  forall c,
-    can_execute_turn (derive_phase c) = true ->
-    c.(fiber_alive) = true /\ c.(stop_requested) = false /\ c.(operator_paused) = false.
-Proof.
-  intros [lp fa hb tn hn op st rs dr] H.
-  destruct st, dr, lp, fa, rs, op, hb, tn; simpl in H; try discriminate;
-    repeat split; reflexivity.
-Qed.
-
-Lemma flags_imply_work_capable :
-  forall c,
-    c.(fiber_alive) = true ->
-    c.(stop_requested) = false ->
-    c.(operator_paused) = false ->
-    can_execute_turn (derive_phase c) = true.
-Proof.
-  intros [lp fa hb tn hn op st rs dr] Hfa Hst Hop.
-  simpl in Hfa, Hst, Hop. subst.
-  destruct dr, lp, rs, hb, tn; reflexivity.
-Qed.
-
-Theorem failure_observations_never_pause_stop_or_kill :
-  (forall c ev,
-     is_observation_event ev = true ->
-     let c' := update_conditions c ev in
-     c'.(launch_pending) = c.(launch_pending) /\
-     c'.(fiber_alive) = c.(fiber_alive) /\
-     c'.(operator_paused) = c.(operator_paused) /\
-     c'.(stop_requested) = c.(stop_requested) /\
-     c'.(restart_requested) = c.(restart_requested) /\
-     c'.(drain_complete) = c.(drain_complete)) /\
-  (forall evs p c,
-     Forall (fun ev => is_observation_event ev = true) evs ->
-     derive_phase c = p ->
-     can_execute_turn p = true ->
-     exists p' c',
-       apply_events p c evs = Some (p', c') /\
-       derive_phase c' = p' /\
-       can_execute_turn p' = true).
-Proof.
-  split.
-  - exact observation_event_preserves_authority_flags.
-  - induction evs as [| ev rest IH]; intros p c Hall Hder Hwc.
-    + exists p, c. simpl. repeat split; assumption.
-    + inversion Hall as [| ? ? Hobs Hrest]; clear Hall.
-      assert (Hflags : c.(fiber_alive) = true /\ c.(stop_requested) = false /\ c.(operator_paused) = false).
-      { apply work_capable_derive_flags. rewrite Hder. assumption. }
-      destruct Hflags as [Hfa [Hst Hop]].
-      pose proof (observation_event_preserves_authority_flags c ev Hobs) as Hpres.
-      destruct Hpres as [_ [Hfa' [Hop' [Hst' _]]]].
-      set (c1 := update_conditions c ev).
-      assert (Hwc1 : can_execute_turn (derive_phase c1) = true).
-      { apply flags_imply_work_capable; unfold c1; congruence. }
-      assert (Hstep : apply_event p c ev =
-                        Ok_tr (mk_transition_step p (derive_phase c1) c1
-                                 (if phase_eqb (derive_phase c1) p then []
-                                  else entry_actions_for p (derive_phase c1) ev))).
-      { apply work_capable_iff_running_or_failing in Hwc.
-        apply work_capable_iff_running_or_failing in Hwc1.
-        destruct Hwc as [Hp | Hp]; rewrite Hp;
-          destruct Hwc1 as [Hp1 | Hp1];
-          simpl; fold c1; rewrite Hp1; reflexivity. }
-      simpl. rewrite Hstep. simpl.
-      apply IH; [ exact Hrest | reflexivity | exact Hwc1 ].
-Qed.
-
-(** Theorem 7: [Context_measured] and [Operator_clear_requested] never alter the
-    derived phase and succeed as no-op stutters from every non-Stopped coherent state. *)
-Theorem context_and_clear_preserve_phase :
-  (forall c h, derive_phase (update_conditions c (Context_measured h)) = derive_phase c) /\
+(** Theorem 6: [Operator_clear_requested] never alters conditions and succeeds
+    as a no-op stutter from every non-Stopped coherent state. *)
+Theorem clear_preserves_phase :
   (forall c, update_conditions c Operator_clear_requested = c) /\
-  (forall p c h,
+  (forall p c,
      p <> Stopped ->
      derive_phase c = p ->
-     apply_event p c (Context_measured h) =
-       Ok_tr (mk_transition_step p p (update_conditions c (Context_measured h)) []) /\
      apply_event p c Operator_clear_requested =
        Ok_tr (mk_transition_step p p c [])).
 Proof.
-  split; [| split].
-  - intros [lp fa hb tn hn op st rs dr] h; reflexivity.
-  - intros [lp fa hb tn hn op st rs dr]; reflexivity.
-  - intros p c h Hne Hder; split.
-    + rewrite apply_event_non_stopped_unfold by exact Hne.
-      cbv zeta.
-      assert (Hctx : derive_phase (update_conditions c (Context_measured h)) = p).
-      { destruct c; simpl; exact Hder. }
-      rewrite Hctx, phase_eqb_refl. reflexivity.
-    + rewrite apply_event_non_stopped_unfold by exact Hne.
-      cbv zeta.
-      simpl. rewrite Hder, phase_eqb_refl. reflexivity.
+  split.
+  - intros [lp fa op st rs dr]; reflexivity.
+  - intros p c Hne Hder.
+    rewrite apply_event_non_stopped_unfold by exact Hne.
+    cbv zeta.
+    simpl. rewrite Hder, phase_eqb_refl. reflexivity.
 Qed.
 
-(** Theorem 8: [Fiber_started] exhaustively resets all 7 per-fiber conditions
-    while preserving [operator_paused] and [context_handoff_needed], preventing
-    cross-life heartbeat, turn, backoff, or stop leakage. *)
+(** Theorem 7: [Fiber_started] resets every per-fiber condition while
+    preserving [operator_paused], preventing cross-life backoff or stop
+    leakage. *)
 Theorem fiber_started_resets_per_fiber_and_preserves_pause :
   forall c,
     let c' := update_conditions c Fiber_started in
     c'.(launch_pending) = false /\
     c'.(fiber_alive) = true /\
-    c'.(heartbeat_healthy) = true /\
-    c'.(turn_healthy) = true /\
     c'.(restart_requested) = false /\
     c'.(drain_complete) = false /\
     c'.(stop_requested) = false /\
     c'.(operator_paused) = c.(operator_paused) /\
-    c'.(context_handoff_needed) = c.(context_handoff_needed) /\
     derive_phase c' = (if c.(operator_paused) then Paused else Running).
 Proof.
-  intros [lp fa hb tn hn op st rs dr].
+  intros [lp fa op st rs dr].
   destruct op; simpl; repeat split; reflexivity.
 Qed.
 
-(** Theorem 9: [stop_requested] is monotonic within a fiber life — only
+(** Theorem 8: [stop_requested] is monotonic within a fiber life — only
     [Fiber_started] can clear it. *)
 Theorem stop_requested_monotonic_within_fiber_life :
   forall c ev,
@@ -1026,13 +735,13 @@ Theorem stop_requested_monotonic_within_fiber_life :
     ev <> Fiber_started ->
     (update_conditions c ev).(stop_requested) = true.
 Proof.
-  intros [lp fa hb tn hn op st rs dr] ev Hst Hne.
+  intros [lp fa op st rs dr] ev Hst Hne.
   simpl in Hst. subst st.
   destruct ev; simpl; try reflexivity.
   contradiction.
 Qed.
 
-(** Theorem 10: A [Crashed] keeper can never jump directly to [Running], [Paused],
+(** Theorem 9: A [Crashed] keeper can never jump directly to [Running], [Paused],
     [Draining], or [Stopped]; every accepted step from [Crashed] either stays
     [Crashed] or enters [Restarting]. *)
 Theorem crashed_must_traverse_restarting :
@@ -1048,7 +757,7 @@ Proof.
     right; reflexivity.
 Qed.
 
-(** Theorem 11: [Draining] can only stay [Draining], finish cleanly to [Stopped],
+(** Theorem 10: [Draining] can only stay [Draining], finish cleanly to [Stopped],
     or fail to [Crashed]; once [drain_complete = true], fiber exit yields [Stopped]
     rather than [Crashed], whereas mid-drain fiber exit yields [Crashed]. *)
 Theorem draining_exit_dichotomy :
@@ -1074,14 +783,14 @@ Proof.
     + destruct tr.(new_phase); simpl in Hct; try discriminate.
       * right; left; reflexivity.
       * right; right; reflexivity.
-  - intros [lp fa hb tn hn op st rs dr] Hst Hdr.
+  - intros [lp fa op st rs dr] Hst Hdr.
     simpl in *. subst. reflexivity.
-  - intros [lp fa hb tn hn op st rs dr] Hst Hdr Hlp Hrs.
+  - intros [lp fa op st rs dr] Hst Hdr Hlp Hrs.
     simpl in *. subst. reflexivity.
 Qed.
 
-(** Theorem 12: [Operator_resume] from [Paused] universally succeeds across all
-    512 condition states, clears [operator_paused], and exposes any latent blocker
+(** Theorem 11: [Operator_resume] from [Paused] universally succeeds across all
+    64 condition states, clears [operator_paused], and exposes any latent blocker
     phase rather than trapping the keeper in [Paused]. *)
 Theorem paused_resume_exposes_latent_blockers :
   forall c,
@@ -1091,10 +800,10 @@ Theorem paused_resume_exposes_latent_blockers :
       tr.(new_phase) = derive_phase tr.(updated_conditions) /\
       tr.(new_phase) <> Paused.
 Proof.
-  intros [lp fa hb tn hn op st rs dr].
-  set (c' := update_conditions (mk_conditions lp fa hb tn hn op st rs dr) Operator_resume).
+  intros [lp fa op st rs dr].
+  set (c' := update_conditions (mk_conditions lp fa op st rs dr) Operator_resume).
   assert (Hnot_paused : derive_phase c' <> Paused).
-  { destruct st, dr, lp, fa, rs, op, hb, tn; discriminate. }
+  { destruct st, dr, lp, fa, rs, op; discriminate. }
   assert (Hct : can_transition Paused (derive_phase c') = true).
   { destruct (derive_phase c') eqn:Hnp; try reflexivity; contradiction. }
   assert (Heqb : phase_eqb (derive_phase c') Paused = false).
@@ -1108,8 +817,8 @@ Proof.
   - exact Hnot_paused.
 Qed.
 
-(** Theorem 13: Universal set/clear completeness across all 9 boolean condition
-    fields and all 512 condition states — [all_events] covers every event
+(** Theorem 12: Universal set/clear completeness across all 6 boolean condition
+    fields and all 64 condition states — [all_events] covers every event
     constructor, every field has a universal clearer in [all_events], every
     runtime-settable field has a universal setter in [all_events], and
     [launch_pending = false] is invariant under all lifecycle events. *)
@@ -1117,17 +826,11 @@ Theorem set_clear_completeness :
   (forall ev, In ev all_events) /\
   (exists ev, In ev all_events /\ forall c, (update_conditions c ev).(launch_pending) = false) /\
   (exists ev, In ev all_events /\ forall c, (update_conditions c ev).(fiber_alive) = false) /\
-  (exists ev, In ev all_events /\ forall c, (update_conditions c ev).(heartbeat_healthy) = false) /\
-  (exists ev, In ev all_events /\ forall c, (update_conditions c ev).(turn_healthy) = false) /\
-  (exists ev, In ev all_events /\ forall c, (update_conditions c ev).(context_handoff_needed) = false) /\
   (exists ev, In ev all_events /\ forall c, (update_conditions c ev).(operator_paused) = false) /\
   (exists ev, In ev all_events /\ forall c, (update_conditions c ev).(stop_requested) = false) /\
   (exists ev, In ev all_events /\ forall c, (update_conditions c ev).(restart_requested) = false) /\
   (exists ev, In ev all_events /\ forall c, (update_conditions c ev).(drain_complete) = false) /\
   (exists ev, In ev all_events /\ forall c, (update_conditions c ev).(fiber_alive) = true) /\
-  (exists ev, In ev all_events /\ forall c, (update_conditions c ev).(heartbeat_healthy) = true) /\
-  (exists ev, In ev all_events /\ forall c, (update_conditions c ev).(turn_healthy) = true) /\
-  (exists ev, In ev all_events /\ forall c, (update_conditions c ev).(context_handoff_needed) = true) /\
   (exists ev, In ev all_events /\ forall c, (update_conditions c ev).(operator_paused) = true) /\
   (exists ev, In ev all_events /\ forall c, (update_conditions c ev).(stop_requested) = true) /\
   (exists ev, In ev all_events /\ forall c, (update_conditions c ev).(restart_requested) = true) /\
@@ -1135,30 +838,24 @@ Theorem set_clear_completeness :
   (forall c ev, c.(launch_pending) = false -> (update_conditions c ev).(launch_pending) = false).
 Proof.
   repeat split.
-  - intro ev; destruct ev as [| | | | [] | | | | | | | |]; unfold all_events; simpl; tauto.
+  - intro ev; destruct ev; unfold all_events; simpl; tauto.
   - exists Fiber_started; split; [ unfold all_events; simpl; tauto | intros []; reflexivity ].
   - exists Fiber_terminated; split; [ unfold all_events; simpl; tauto | intros []; reflexivity ].
-  - exists Heartbeat_failed; split; [ unfold all_events; simpl; tauto | intros []; reflexivity ].
-  - exists Turn_failed; split; [ unfold all_events; simpl; tauto | intros []; reflexivity ].
-  - exists (Context_measured false); split; [ unfold all_events; simpl; tauto | intros []; reflexivity ].
   - exists Operator_resume; split; [ unfold all_events; simpl; tauto | intros []; reflexivity ].
   - exists Fiber_started; split; [ unfold all_events; simpl; tauto | intros []; reflexivity ].
   - exists Fiber_started; split; [ unfold all_events; simpl; tauto | intros []; reflexivity ].
   - exists Fiber_started; split; [ unfold all_events; simpl; tauto | intros []; reflexivity ].
   - exists Fiber_started; split; [ unfold all_events; simpl; tauto | intros []; reflexivity ].
-  - exists Heartbeat_ok; split; [ unfold all_events; simpl; tauto | intros []; reflexivity ].
-  - exists Turn_succeeded; split; [ unfold all_events; simpl; tauto | intros []; reflexivity ].
-  - exists (Context_measured true); split; [ unfold all_events; simpl; tauto | intros []; reflexivity ].
   - exists Operator_pause; split; [ unfold all_events; simpl; tauto | intros []; reflexivity ].
   - exists Stop_requested; split; [ unfold all_events; simpl; tauto | intros []; reflexivity ].
   - exists Supervisor_restart_attempt; split; [ unfold all_events; simpl; tauto | intros []; reflexivity ].
   - exists Drain_complete; split; [ unfold all_events; simpl; tauto | intros []; reflexivity ].
-  - intros [lp fa hb tn hn op st rs dr] ev Hlp.
+  - intros [lp fa op st rs dr] ev Hlp.
     simpl in Hlp. subst lp. destruct ev; reflexivity.
 Qed.
 
-(** Theorem 14: Universal recovery-or-close reachability (INV-11, issue #25859) —
-    for every one of the 2^9 = 512 boolean condition states, the coherent state
+(** Theorem 13: Universal recovery-or-close reachability (INV-11, issue #25859) —
+    for every one of the 2^6 = 64 boolean condition states, the coherent state
     [(derive_phase c, c)] reaches [Running] or [Stopped] in at most 3 valid
     [apply_event] steps. *)
 Definition recovery_or_close_check (c : conditions) : bool :=
@@ -1172,7 +869,7 @@ Definition recovery_or_close_check (c : conditions) : bool :=
 Lemma recovery_or_close_check_all :
   forall c, recovery_or_close_check c = true.
 Proof.
-  intros [[] [] [] [] [] [] [] [] []]; reflexivity.
+  intros [[] [] [] [] [] []]; reflexivity.
 Qed.
 
 Theorem universal_recovery_or_close_reachability :

@@ -6059,8 +6059,8 @@ let test_a_fenced_failure_waits_for_the_rest_its_attempt_recorded () =
 
 (* A provider's dated quota refusal rests the Keeper; it is not a turn failure
    (MASC task-3264). On 2026-11-06, 26 of the 37 refused cycles after 03:00Z
-   had this shape, and each one added to the turn-failure streak and put the
-   Keeper in the Failing phase. [provider_rest_of_failure] answers [Some] only
+   had this shape, and each one added to the turn-failure streak that reads
+   the Keeper as failing. [provider_rest_of_failure] answers [Some] only
    for [Hard_quota] with a usable reset whose next dispatch waits, and the
    rest it names is that wait. *)
 let test_a_dated_quota_refusal_is_a_rest () =

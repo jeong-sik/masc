@@ -1,8 +1,6 @@
-(** Keeper_invariant_check — TLA+ safety invariant checker.
+(** Keeper_invariant_check — runtime safety invariant checker.
 
-    Pure, deterministic module. No I/O, no mutable state.
-    Maps directly to the INVARIANTS and PROPERTIES sections
-    of specs/keeper-state-machine/KeeperStateMachine.cfg. *)
+    Pure, deterministic module. No I/O, no mutable state. *)
 
 module SM = Keeper_state_machine
 

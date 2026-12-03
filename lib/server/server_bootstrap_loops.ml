@@ -40,7 +40,6 @@ let autoboot_proactive_warmup_sec ~base_warmup ~stagger_window_sec ~keeper_name 
 let keeper_agent_status_of_phase = function
   | Keeper_state_machine.Running -> Masc_domain.Active
   | Keeper_state_machine.Paused -> Masc_domain.Listening
-  | Keeper_state_machine.Failing
   | Keeper_state_machine.Draining
   | Keeper_state_machine.Restarting -> Masc_domain.Busy
   | Keeper_state_machine.Offline

@@ -188,7 +188,6 @@ let running_keeper_names ?base_path () =
        | Keeper_state_machine.Running ->
          if e.meta.paused then None else Some e.name
        | Keeper_state_machine.Offline
-       | Keeper_state_machine.Failing
        | Keeper_state_machine.Draining
        | Keeper_state_machine.Paused
        | Keeper_state_machine.Stopped
@@ -421,9 +420,9 @@ type keeper_phase_snapshot =
   ; official_client_recovery_required_names : string list
   }
 
-(* The fleet counts a Keeper the way its health reads: a phase that can run
-   turns is failing exactly while the registry holds a turn or heartbeat
-   failure observation, whichever lane's turn wrote it. *)
+(* The fleet counts a Keeper the way its health reads: a Running keeper is
+   failing exactly while the registry holds a turn or heartbeat failure
+   observation, whichever lane's turn wrote it. *)
 type keeper_fleet_health =
   | Fleet_health_running
   | Fleet_health_failing
@@ -431,12 +430,10 @@ type keeper_fleet_health =
 
 let keeper_fleet_health (entry : Keeper_registry.registry_entry) =
   match Keeper_registry.Lifecycle_reading.of_entry entry with
-  | { Keeper_registry.Lifecycle_reading.phase =
-        Keeper_state_machine.Running | Keeper_state_machine.Failing
+  | { Keeper_registry.Lifecycle_reading.phase = Keeper_state_machine.Running
     ; failure = Keeper_registry.Failure_observed _
     } -> Fleet_health_failing
-  | { Keeper_registry.Lifecycle_reading.phase =
-        Keeper_state_machine.Running | Keeper_state_machine.Failing
+  | { Keeper_registry.Lifecycle_reading.phase = Keeper_state_machine.Running
     ; failure = Keeper_registry.No_failure_observed
     } -> Fleet_health_running
   | { Keeper_registry.Lifecycle_reading.phase =
@@ -1255,7 +1252,7 @@ let keeper_fleet_safety_health_json
      auto-boots come up blocked -- and filters to the autoboot target set, so
      a configuration-blocked keeper outside it (manual activation, booted on
      request) is invisible there while still counting in failing. This pair
-     names every Failing keeper whose reason is Turn_configuration_error,
+     names every failing keeper whose reason is Turn_configuration_error,
      which with recovering and official-client session recovery partitions
      the failing count exactly. *)
   let turn_configuration_error_names =

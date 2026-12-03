@@ -18,7 +18,6 @@ type 'a decision_stage_witness =
 type packed_decision_stage = Packed : 'a decision_stage_witness -> packed_decision_stage
 
 type decision_stage_active =
-  | Decision_active_guard_ok
   | Decision_active_tool_policy_selected
 
 val decision_stage_active_to_packed

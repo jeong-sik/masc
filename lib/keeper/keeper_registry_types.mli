@@ -239,7 +239,6 @@ type packed_decision_stage = Packed : 'a decision_stage_witness -> packed_decisi
     transitions are unrepresentable through this type, replacing the prior
     runtime [invalid_arg] inside [set_turn_decision_stage]. *)
 type decision_stage_active =
-  | Decision_active_guard_ok
   | Decision_active_tool_policy_selected
 
 val decision_stage_active_to_packed
@@ -272,11 +271,6 @@ type wake_reason =
 
 val observe_turn_wake : wake_reason -> Keeper_transition_audit_types.turn_wake
 (** Keep the cause chosen at turn start. Retain stimulus kind labels only. *)
-
-type turn_measurement = {
-  tm_captured_at : float;
-  tm_context_actions : Keeper_state_machine.context_actions;
-}
 
 type done_resolution = [ `Stopped | `Crashed of string ]
 
@@ -374,10 +368,6 @@ type registry_entry = {
           keeper turn via [Event_bus.drain]. [None] until the first
           successful drain. Stable per session (= [meta.runtime.trace_id]
           as passed to AGENT_CORE). *)
-  pending_turn_measurement : turn_measurement option;
-      (** Fresh measurement captured by [Context_measured] and reserved
-          for the next [mark_turn_measurement] call. Hidden from idle
-          observers so the composite snapshot stays turn-scoped. *)
   current_turn_observation : turn_observation option;
       (** Live, turn-scoped observation record (issue #7122 Phase 1).
           [Some _] while a turn is actively executing. [None] outside
@@ -432,11 +422,6 @@ and turn_observation = {
           [0] outside any tool call. *)
   turn_phase : packed_turn_phase;
   decision_stage : packed_decision_stage;
-  measurement : turn_measurement option;
-  measurement_bind_count : int;
-      (** Number of [Context_measured] snapshots bound to this live turn.
-          The composite observer's [event_priority_monotone] invariant
-          requires this to stay <= 1. *)
   selected_runtime : selected_runtime option;
       (** The runtime that produced the turn's outcome. [None] until the turn
           ends, and when no candidate was dispatched or none of them left an
@@ -562,9 +547,3 @@ val registry_key_parts : string -> (Registry_base_path.t * string, string) resul
     Pure function, no state access. *)
 val completed_turn_outcome_of_observation :
   turn_observation -> Keeper_transition_audit.completed_turn_outcome
-
-(** Pure: derive the next [pending_turn_measurement] field after observing
-    [event] at wall-clock [now], preserving the prior value when the event
-    is not a [Context_measured]. *)
-val pending_measurement_after_event :
-  float -> registry_entry -> Keeper_state_machine.event -> turn_measurement option

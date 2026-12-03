@@ -16,13 +16,13 @@
 (** {1 Phase} *)
 
 (** Fine-grained keeper lifecycle phase.
-    Buffer states ([Failing], [Draining], [Restarting])
+    Buffer states ([Draining], [Restarting])
     are observable intermediaries between
-    stable states. *)
+    stable states. Turn and heartbeat failures are not phases: the registry
+    keeps them as failure observations and Keeper health reads those. *)
 type phase =
   | Offline       (** Registered but no heartbeat fiber started *)
-  | Running       (** Healthy heartbeat loop executing *)
-  | Failing       (** Any heartbeat/turn failure, probing recovery *)
+  | Running       (** Heartbeat fiber alive, not paused, no stop requested *)
   | Draining      (** Graceful shutdown: completing current turn *)
   | Paused        (** Explicitly operator-paused; fiber sleeping *)
   | Stopped       (** Clean exit, terminal *)
@@ -49,11 +49,6 @@ type conditions = Keeper_state_machine_types.conditions = {
   (** Fresh registration exists, but the keepalive fiber has not started yet. *)
   fiber_alive : bool;
   (** [done_p] unresolved AND [fiber_stop] not set *)
-  heartbeat_healthy : bool;
-  (** Result of the latest heartbeat observation. *)
-  turn_healthy : bool;
-  (** Result of the latest completed turn observation. *)
-  context_handoff_needed : bool;
   operator_paused : bool;
   (** [meta.paused = true] *)
   stop_requested : bool;
@@ -69,24 +64,11 @@ val default_conditions : conditions
 
 (** {1 Events (Det/NonDet Boundary Output)} *)
 
-(** Auto-rule evaluation summary, captured at the boundary. *)
-type context_actions = Keeper_state_machine_types.context_actions = { handoff : bool }
-
 (** Typed events that trigger condition re-evaluation.
     These are the ONLY inputs to the deterministic state machine.
     Non-deterministic measurements become typed events at the boundary. *)
 
 type event = Keeper_state_machine_types.event =
-  | Heartbeat_ok
-  | Heartbeat_failed of { consecutive : int }
-  | Turn_succeeded
-  | Turn_failed of { consecutive : int }
-  | Context_measured of {
-      context_ratio : float;
-      message_count : int;
-      token_count : int;
-      context_actions : context_actions;
-    }
   | Operator_pause
   | Operator_resume
   | Stop_requested
@@ -145,8 +127,7 @@ val transition_error_to_string : transition_error -> string
     5.  Crashed (~fiber_alive)
     6.  Draining (stop_requested) -- in-progress stop
     7.  Paused (operator_paused)
-    9.  Failing (~heartbeat_healthy or ~turn_healthy)
-    10. Running -- fiber_alive holds here because 4 and 5 took a dead fiber *)
+    8.  Running -- fiber_alive holds here because 4 and 5 took a dead fiber *)
 val derive_phase : conditions -> phase
 
 (** Pure condition updater: given current conditions and an event,
@@ -169,7 +150,7 @@ val can_transition : from_phase:phase -> to_phase:phase -> bool
 
 (** [true] when a keeper phase is allowed to execute a unified turn.
     Runtime contract:
-    - [Running] and [Failing] may execute turns.
+    - [Running] may execute turns.
     - All other phases must skip AGENT_CORE turn execution until the keeper
       re-enters an executable phase. *)
 val can_execute_turn : phase -> bool

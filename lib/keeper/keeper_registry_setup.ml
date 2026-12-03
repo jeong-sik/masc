@@ -591,7 +591,6 @@ let register_with_state_result
     ; transition_seq = 0
     ; waiting_for_inference = Atomic.make false
     ; last_event_bus_correlation = None
-    ; pending_turn_measurement = None
     ; current_turn_observation = None
     ; last_completed_turn = None
     ; last_skip_observation = None
@@ -909,7 +908,6 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
     ; transition_seq = 0
     ; waiting_for_inference = Atomic.make false
     ; last_event_bus_correlation = None
-    ; pending_turn_measurement = None
     ; current_turn_observation = None
     ; last_completed_turn = None
     ; last_skip_observation = None
@@ -1332,8 +1330,6 @@ let mark_turn_started ~observation_token ~base_path ~wake ~turn_id name =
         ; active_tool_count = 0
         ; turn_phase = Packed Turn_prompting
         ; decision_stage = Packed Decision_undecided
-        ; measurement = None
-        ; measurement_bind_count = 0
         ; selected_runtime = None
         ; wake
         }
@@ -1390,28 +1386,6 @@ let mark_agent_core_turn_started ~observation_token ~base_path name =
             }
           in
           { e with current_turn_observation = Some new_obs }, true))
-  in
-  if changed then broadcast_composite_changed ~base_path ~name ~ts_unix:now
-;;
-
-let mark_turn_measurement ~observation_token ~base_path name =
-  let now = Time_compat.now () in
-  let changed =
-    update_entry_if_registered ~base_path name (fun e ->
-      match e.current_turn_observation, e.pending_turn_measurement with
-      | Some obs, Some measurement when owns_turn_observation observation_token obs ->
-        { e with
-          current_turn_observation =
-            Some
-              { obs with
-                measurement = Some measurement
-              ; measurement_bind_count = obs.measurement_bind_count + 1
-              ; last_progress_at = now
-              ; last_progress_kind = Some "turn_measurement"
-              }
-        ; pending_turn_measurement = None
-        }, true
-      | _ -> e, false)
   in
   if changed then broadcast_composite_changed ~base_path ~name ~ts_unix:now
 ;;

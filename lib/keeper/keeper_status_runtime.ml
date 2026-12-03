@@ -88,9 +88,11 @@ let keeper_metric_producer_active ~base_path =
        Option.is_some entry.current_turn_observation
        ||
        match entry.phase with
-       | Keeper_state_machine.Failing -> Atomic.get entry.cadence_sleeping
+       | Keeper_state_machine.Running ->
+         (match Keeper_registry.failure_observation entry with
+          | Keeper_registry.Failure_observed _ -> Atomic.get entry.cadence_sleeping
+          | Keeper_registry.No_failure_observed -> false)
        | Keeper_state_machine.Offline
-       | Keeper_state_machine.Running
        | Keeper_state_machine.Draining
        | Keeper_state_machine.Paused
        | Keeper_state_machine.Stopped
@@ -236,13 +238,9 @@ let classify_keeper_quiet_reason ~(meta : Keeper_meta_contract.keeper_meta) ~kee
   else None
 
 (* "Is the keepalive running" is a liveness question, so it is answered by
-   the phases in which the keepalive fiber is alive and cycling: Running and
-   Failing. [Keeper_registry.is_running] is the operator-facing "is it in
-   the Running phase" and excludes Failing; read through it, a keeper with a
-   turn-failure streak that was still executing turns was projected as
-   KH_offline and the TUI header drew "offline" beside "failing"
-   (msx-retro-mania, 2026-09-14). A keeper with no registry entry has no
-   keepalive. *)
+   the phase in which the keepalive fiber is alive and cycling: Running,
+   whether or not its turns are failing. A keeper with no registry entry has
+   no keepalive. *)
 let keepalive_running_of_phase (phase : Keeper_state_machine.phase option) =
   match phase with
   | Some phase -> Keeper_state_machine.can_execute_turn phase
@@ -271,8 +269,7 @@ let keeper_health_state ~meta
   in
   match lifecycle with
   | Some
-      { Keeper_registry.Lifecycle_reading.phase =
-          Keeper_state_machine.Running | Keeper_state_machine.Failing
+      { Keeper_registry.Lifecycle_reading.phase = Keeper_state_machine.Running
       ; failure
       } ->
     (match failure with
@@ -379,7 +376,8 @@ let keeper_surface_status ~(diagnostic : Yojson.Safe.t) =
     match health_state with
     | KH_healthy -> Surface_active
     (* A failing keeper is still executing turns. The display word stays the
-       one for that; health and phase carry the failure. *)
+       one for that; health carries the failure, read from the failure
+       observations while the phase stays Running. *)
     | KH_failing -> Surface_active
     | KH_idle -> Surface_idle
     | KH_offline -> Surface_offline
@@ -455,7 +453,6 @@ let pipeline_stage_of_phase (phase : Keeper_state_machine.phase) : string =
   match phase with
   | Keeper_state_machine.Offline -> "offline"
   | Keeper_state_machine.Running -> "idle"
-  | Keeper_state_machine.Failing -> "failing"
   | Keeper_state_machine.Draining -> "draining"
   | Keeper_state_machine.Paused -> "paused"
   | Keeper_state_machine.Stopped -> "offline"
@@ -469,7 +466,6 @@ let pipeline_stage_detail_of_phase (phase : Keeper_state_machine.phase) : string
   match phase with
   | Keeper_state_machine.Offline -> "launch_pending_no_fiber"
   | Keeper_state_machine.Running -> "phase_running_idle"
-  | Keeper_state_machine.Failing -> "health_or_turn_failure_probe"
   | Keeper_state_machine.Draining -> "graceful_shutdown_draining"
   | Keeper_state_machine.Paused -> "operator_paused"
   | Keeper_state_machine.Stopped -> "clean_stop_terminal"

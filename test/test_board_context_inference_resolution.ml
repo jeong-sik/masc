@@ -248,8 +248,8 @@ let test_cadence_change_wakes_only_live_sleepers_when_shortened () =
       let second =
         Keeper_registry.For_testing.register ~base_path "second" (make_meta "second")
       in
-      let second = { second with phase = Keeper_state_machine.Failing } in
-      Keeper_registry.For_testing.unsafe_put_entry ~base_path "second" second;
+      (* A failing lane stays Running and carries a turn failure observation. *)
+      Keeper_registry.increment_turn_failures ~base_path "second";
       let in_flight =
         Keeper_registry.For_testing.register
           ~base_path
@@ -365,12 +365,13 @@ let test_keeper_metric_producer_tracks_turn_and_failed_sleep () =
       check bool "live turn is an active producer" true
         (Keeper_status_runtime.keeper_metric_producer_active ~base_path);
       Keeper_registry.mark_turn_finished ~observation_token ~base_path entry.name;
+      Keeper_registry.increment_turn_failures ~base_path entry.name;
       let failed =
         Keeper_registry.get ~base_path entry.name
         |> Option.value ~default:entry
       in
-      let failed = { failed with phase = Keeper_state_machine.Failing } in
-      Keeper_registry.For_testing.unsafe_put_entry ~base_path entry.name failed;
+      check bool "the failing lane stays Running" true
+        (failed.phase = Keeper_state_machine.Running);
       Atomic.set failed.cadence_sleeping true;
       check bool "failed inter-cycle sleep is still producing" true
         (Keeper_status_runtime.keeper_metric_producer_active ~base_path);

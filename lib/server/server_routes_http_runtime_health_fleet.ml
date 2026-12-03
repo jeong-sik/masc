@@ -587,7 +587,9 @@ let keeper_fleet_runtime_resolution_base_fields
     | None -> empty_keeper_execution_snapshot
   in
   let phase_counts = phase_snapshot.counts in
-  let keeper_fibers = phase_counts.running in
+  (* A failing keeper's fiber is alive and still runs turns, so it counts
+     here as it does in [Keeper_registry.count_running]. *)
+  let keeper_fibers = phase_counts.running + phase_counts.failing in
   let paused_scan, bootable_names, autoboot_scan =
     match fleet_reading with
     | Some (_, scan) -> scan.paused_scan, scan.bootable_names, scan.autoboot_scan

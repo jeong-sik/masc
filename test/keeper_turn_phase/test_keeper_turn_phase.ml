@@ -130,15 +130,9 @@ let test_decision_stage_enumerations_and_active_embedding () =
     | ( Dec.Decision_tool_policy_selected
       , (Dec.Decision_undecided | Dec.Decision_guard_ok) ) -> false
   in
-  let guard_packed = Dec.decision_stage_active_to_packed Dec.Decision_active_guard_ok in
   let policy_packed =
     Dec.decision_stage_active_to_packed Dec.Decision_active_tool_policy_selected
   in
-  check
-    bool
-    "Decision_active_guard_ok -> Packed Decision_guard_ok"
-    true
-    (packed_eq guard_packed (Dec.Packed Dec.Decision_guard_ok));
   check
     bool
     "Decision_active_tool_policy_selected -> Packed Decision_tool_policy_selected"
@@ -148,8 +142,7 @@ let test_decision_stage_enumerations_and_active_embedding () =
     bool
     "active decision targets never map to Decision_undecided"
     false
-    (packed_eq guard_packed (Dec.Packed Dec.Decision_undecided)
-     || packed_eq policy_packed (Dec.Packed Dec.Decision_undecided))
+    (packed_eq policy_packed (Dec.Packed Dec.Decision_undecided))
 ;;
 
 type expected_cell =

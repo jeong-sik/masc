@@ -2209,12 +2209,11 @@ instructions = "Missing sandbox profile"
             (Some true)
             (json_bool_field "keepalive_running" row))
 
-(* A turn-failure streak moves the registry phase to Failing, in which the
-   keepalive is alive and still executing turns. keepalive_running answers
-   liveness, so it stays true there, and the health must not fall to
-   "offline": the phase field already says "failing". Read through
-   [Keeper_registry.is_running] (Running only) the row said both. *)
-let test_keeper_list_row_in_failing_phase_is_not_offline () =
+(* A turn-failure streak leaves the registry phase Running, and the keepalive
+   is alive and still executing turns. keepalive_running answers liveness, so
+   it stays true there, and the health reads "failing" from the observation,
+   not "offline". *)
+let test_keeper_list_row_with_turn_failure_is_not_offline () =
   with_config_dir @@ fun ~base ~config_dir:_ ~keepers_dir ->
   let name = "failing-not-offline" in
   (* A declared sandbox profile, because this row has to be the ordinary one.
@@ -2231,14 +2230,9 @@ let test_keeper_list_row_in_failing_phase_is_not_offline () =
     ~finally:Masc.Keeper_registry.For_testing.clear
     (fun () ->
       Masc.Keeper_registry.increment_turn_failures ~base_path:config.base_path meta.name;
-      ignore
-        (Masc.Keeper_registry.dispatch_event
-           ~base_path:config.base_path
-           meta.name
-           (Keeper_state_machine.Turn_failed { consecutive = 1 }));
       (match Masc.Keeper_registry.get_phase ~base_path:config.base_path meta.name with
        | Some phase ->
-         Alcotest.(check string) "phase after the failure" "failing"
+         Alcotest.(check string) "phase after the failure" "running"
            (Keeper_state_machine.phase_to_string phase)
        | None -> Alcotest.fail "expected a registered phase");
       Alcotest.(check bool) "a failing keepalive is still running" true
@@ -2248,18 +2242,17 @@ let test_keeper_list_row_in_failing_phase_is_not_offline () =
       | Some row ->
           Alcotest.(check (option bool)) "row keepalive_running" (Some true)
             (json_bool_field "keepalive_running" row);
-          Alcotest.(check (option string)) "row phase" (Some "failing")
+          Alcotest.(check (option string)) "row phase" (Some "running")
             (json_string_field "phase" row);
-          Alcotest.(check bool) "row health is not offline" false
-            (json_string_field "health" row = Some "offline"))
+          Alcotest.(check (option string)) "row health reads the failure"
+            (Some "failing") (json_string_field "health" row))
 
-(* Health is computed from the turn observation, not the phase alone. An
-   autonomous failure advances the streak and moves the phase to Failing. A
-   chat turn that then succeeds clears the streak through the production
-   success reset and dispatches no phase event, so the phase stays Failing.
-   The row must read healthy: when health followed the phase, code-reviewer
-   read failing for 1h38m after such a success while last_failure was null
-   (2026-12-03). *)
+(* Health is computed from the turn observation, not the phase. An
+   autonomous failure advances the streak and the phase stays Running. A chat
+   turn that then succeeds clears the streak through the production success
+   reset. The row must read healthy: when health followed a stored phase,
+   code-reviewer read failing for 1h38m after such a success while
+   last_failure was null (2026-12-03). *)
 let test_chat_success_after_autonomous_failure_reads_healthy () =
   with_config_dir @@ fun ~base ~config_dir:_ ~keepers_dir ->
   let name = "chat-success-after-failure" in
@@ -2291,9 +2284,6 @@ let test_chat_success_after_autonomous_failure_reads_healthy () =
       in
       Masc.Keeper_registry.set_failure_reason ~base_path meta.name
         (Some (Masc.Keeper_registry.Turn_consecutive_failures count));
-      ignore
-        (Masc.Keeper_registry.dispatch_event ~base_path meta.name
-           (Keeper_state_machine.Turn_failed { consecutive = count }));
       let row () =
         match
           Keeper_tool_surface_ops.keeper_list_row_json ~runtime_class:"keeper" config name
@@ -2306,8 +2296,8 @@ let test_chat_success_after_autonomous_failure_reads_healthy () =
       Alcotest.(check bool) "the chat success reset commits" true
         (Masc.Keeper_turn_failure_streak.reset ~base_path ~keeper_name:meta.name);
       let after = row () in
-      Alcotest.(check (option string)) "the phase is still Failing"
-        (Some "failing") (json_string_field "phase" after);
+      Alcotest.(check (option string)) "the phase stays running"
+        (Some "running") (json_string_field "phase" after);
       Alcotest.(check (option string)) "health after the chat success"
         (Some "healthy") (json_string_field "health" after))
 
@@ -2465,8 +2455,8 @@ let () =
             "keeper list error row preserves keepalive state"
             `Quick test_keeper_list_error_row_preserves_keepalive_state;
           Alcotest.test_case
-            "keeper list row in failing phase is not offline"
-            `Quick test_keeper_list_row_in_failing_phase_is_not_offline;
+            "keeper list row with a turn failure is not offline"
+            `Quick test_keeper_list_row_with_turn_failure_is_not_offline;
           Alcotest.test_case
             "chat success after an autonomous failure reads healthy"
             `Quick test_chat_success_after_autonomous_failure_reads_healthy;

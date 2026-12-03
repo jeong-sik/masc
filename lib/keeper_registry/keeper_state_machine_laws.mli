@@ -2,7 +2,6 @@
 type phase =
 | Offline
 | Running
-| Failing
 | Draining
 | Paused
 | Stopped
@@ -20,21 +19,14 @@ val can_execute_turn : phase -> bool
 val can_transition : phase -> phase -> bool
 
 type conditions = { launch_pending : bool; fiber_alive : bool;
-                    heartbeat_healthy : bool; turn_healthy : bool;
-                    context_handoff_needed : bool; operator_paused : 
-                    bool; stop_requested : bool; restart_requested : 
-                    bool; drain_complete : bool }
+                    operator_paused : bool; stop_requested : bool;
+                    restart_requested : bool; drain_complete : bool }
 
 val default_conditions : conditions
 
 val derive_phase : conditions -> phase
 
 type event =
-| Heartbeat_ok
-| Heartbeat_failed
-| Turn_succeeded
-| Turn_failed
-| Context_measured of bool
 | Operator_pause
 | Operator_resume
 | Stop_requested
@@ -49,11 +41,9 @@ val update_conditions : conditions -> event -> conditions
 type entry_event_kind =
 | Lifecycle_draining
 | Lifecycle_stopped
-| Lifecycle_failing
 | Lifecycle_paused
 | Lifecycle_restarting
 | Lifecycle_restarted
-| Lifecycle_recovered
 | Lifecycle_resumed
 
 type entry_detail_kind =
@@ -62,7 +52,6 @@ type entry_detail_kind =
 | Detail_operator_request
 | Detail_supervisor_restart_requested
 | Detail_fiber_launched
-| Detail_failure_counters_reset
 | Detail_fiber_recovered
 | Detail_event_name
 

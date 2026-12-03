@@ -169,7 +169,8 @@ val make_health_json :
     [target_reaction_capacity_count]. Phase counts do not determine executable
     capacity. This builder supplies the registry phase snapshot. Current typed
     [Turn_configuration_error] and [Official_client_recovery_required] causes on
-    non-paused Failing entries also require operator action, including manual
+    non-paused Running entries with a failure observation also require operator
+    action, including manual
     Keepers outside the autoboot set. Existing blocked-health and blocker
     precedence rules still apply. [configuration_blocked_*] and
     [all_target_keepers_configuration_blocked] describe autoboot targets.

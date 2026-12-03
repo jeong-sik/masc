@@ -1347,25 +1347,10 @@ let with_running_keeper_metas ?(owner_inventory = true) config metas f =
         metas)
     (fun () -> if owner_inventory then with_owner_inventory config f else f ())
 
-let dispatch_keeper_event config (meta : Keeper_meta_contract.keeper_meta) event =
-  match
-    Keeper_registry.dispatch_event
-      ~base_path:config.Workspace.base_path
-      meta.name
-      event
-  with
-  | Ok _ -> ()
-  | Error err ->
-      Alcotest.fail
-        ("keeper phase transition failed: "
-        ^ Keeper_state_machine.transition_error_to_string err)
-
 (* A failed turn as production records it: the turn streak the health
-   projection reads, then the phase event. *)
+   projection reads. The phase stays Running. *)
 let mark_keeper_failing config (meta : Keeper_meta_contract.keeper_meta) =
-  Keeper_registry.increment_turn_failures ~base_path:config.Workspace.base_path meta.name;
-  dispatch_keeper_event config meta
-    (Keeper_state_machine.Turn_failed { consecutive = 1 })
+  Keeper_registry.increment_turn_failures ~base_path:config.Workspace.base_path meta.name
 
 let test_health_json_surfaces_durable_paused_keepers () =
   with_temp_dir "health-durable-paused-keepers" (fun dir ->
@@ -3330,11 +3315,10 @@ let test_fleet_official_client_recovery_clears_after_success reason () =
         (Result.is_ok
            (Session.plan_claim ~expected:(Some reopened)
               ~client_kind:Session.Codex ~runtime_id));
-      (* The production success reset and completion event feed a fresh fleet
-         projection after durable resolution; no provider or live loop runs. *)
+      (* The production success reset feeds a fresh fleet projection after
+         durable resolution; no provider or live loop runs. *)
       Alcotest.(check bool) "production success reset commits" true
         (Keeper_turn_failure_streak.reset ~base_path:dir ~keeper_name:meta.name);
-      dispatch_keeper_event config meta Keeper_state_machine.Turn_succeeded;
       let registry_entry =
         match Keeper_registry.get ~base_path:dir meta.name with
         | Some entry -> entry
@@ -3365,7 +3349,7 @@ let test_fleet_official_client_recovery_clears_after_success reason () =
         Alcotest.(check (list string)) "the stream clears session recovery names" []
           (Fleet_stream.Names.to_list fleet.fs_official_client_recovery_required_names)))
 
-let test_manual_keeper_failure_health ~paused ~phase ~reason
+let test_manual_keeper_failure_health ~paused ~failing ~reason
     ~expected_config_count ~expected_blocker () =
   with_temp_dir "manual-keeper-health" (fun dir ->
     let config = Workspace.default_config dir in
@@ -3375,10 +3359,7 @@ let test_manual_keeper_failure_health ~paused ~phase ~reason
     in
     with_running_keeper_metas ~owner_inventory:false config [ meta ] (fun () ->
       Keeper_registry.set_failure_reason ~base_path:dir meta.name (Some reason);
-      (match phase with
-       | Keeper_state_machine.Failing -> mark_keeper_failing config meta
-       | Keeper_state_machine.Running -> ()
-       | _ -> Alcotest.fail "fixture requires Running or Failing");
+      if failing then mark_keeper_failing config meta;
       let snapshot = Server_routes_http_runtime_fleet_scan.keeper_phase_snapshot ~base_path:dir () in
       let executable_names = if paused then [] else [ meta.name ] in
       let json = Server_routes_http_runtime_fleet_scan.keeper_fleet_safety_health_json ~meta_reading:None
@@ -7786,21 +7767,21 @@ let () =
         let configuration = Keeper_registry.Turn_configuration_error
             { code = "synthetic-config"; field = None; detail = "synthetic configuration error" } in
         [ Alcotest.test_case "active manual configuration failure needs action" `Quick
-            (test_manual_keeper_failure_health ~paused:false ~phase:Keeper_state_machine.Failing
+            (test_manual_keeper_failure_health ~paused:false ~failing:true
                ~reason:configuration ~expected_config_count:1
                ~expected_blocker:(Some "turn_configuration_error"))
         ; Alcotest.test_case "paused configuration failure is excluded" `Quick
-            (test_manual_keeper_failure_health ~paused:true ~phase:Keeper_state_machine.Failing
+            (test_manual_keeper_failure_health ~paused:true ~failing:true
                ~reason:configuration ~expected_config_count:0 ~expected_blocker:None)
         ; Alcotest.test_case "Running previous configuration cause is excluded" `Quick
-            (test_manual_keeper_failure_health ~paused:false ~phase:Keeper_state_machine.Running
+            (test_manual_keeper_failure_health ~paused:false ~failing:false
                ~reason:configuration ~expected_config_count:0 ~expected_blocker:None)
         ; Alcotest.test_case "ordinary manual retry does not need operator action" `Quick
-            (test_manual_keeper_failure_health ~paused:false ~phase:Keeper_state_machine.Failing
+            (test_manual_keeper_failure_health ~paused:false ~failing:true
                ~reason:(Keeper_registry.Turn_consecutive_failures 1)
                ~expected_config_count:0 ~expected_blocker:None)
         ; Alcotest.test_case "native recovery remains independently visible" `Quick
-            (test_manual_keeper_failure_health ~paused:false ~phase:Keeper_state_machine.Failing
+            (test_manual_keeper_failure_health ~paused:false ~failing:true
                ~reason:(Keeper_registry.Official_client_recovery_required
                   { runtime_id = "synthetic-runtime"; recovery_id = "synthetic-recovery"
                   ; reason = Keeper_internal_error.Effect_fenced })

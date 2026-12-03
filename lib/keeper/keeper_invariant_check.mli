@@ -1,11 +1,14 @@
-(** Keeper_invariant_check — TLA+ safety invariant checker.
+(** Keeper_invariant_check — runtime safety invariant checker.
 
     Shared module used by:
     - QCheck PBT (test_keeper_state_machine_pbt.ml)
     - the sweep in keeper_supervisor.ml, which logs a warning per
       [check_snapshot_invariants] violation
 
-    Checks the safety properties mirrored by KeeperStateMachine.tla. *)
+    Checks recorded registry states against the lifecycle laws proved in
+    [proofs/keeper_state_machine/KeeperStateMachineLaws.v]. The proofs cover
+    the transition functions; this checks the phase and conditions a
+    registry entry actually holds. *)
 
 type violation = {
   property : string;
@@ -16,7 +19,7 @@ type violation = {
     Returns list of violations (empty = all passed).
 
     Checks:
-    1.  TypeOK — phase is one of 11 valid phases
+    1.  TypeOK — phase is one of [Keeper_state_machine.all_phases]
     3.  StoppedIsForever — Stopped in prev implies Stopped in new
     4.  RestartCountMonotonic — restart_count never decreases
     6.  RunningRequiresFiber — Running implies fiber_alive

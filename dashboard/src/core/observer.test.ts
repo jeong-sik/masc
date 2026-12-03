@@ -541,3 +541,38 @@ describe('core/observer sub-frame multi-chunk SSE coalescing', () => {
     }
   })
 })
+
+describe('core/observer Lane Add-on dataset invalidation (#56892)', () => {
+  beforeEach(() => {
+    resetAuthStateForTests()
+    resourceCache.clearAll()
+    setMemberSession()
+  })
+
+  afterEach(() => {
+    resetAuthStateForTests()
+    resourceCache.clearAll()
+  })
+
+  it('refetches a fresh lane_addon entry after the server announces lane_addons', async () => {
+    const loader = vi.fn(async () => ok({ seq: loader.mock.calls.length }))
+    const read = () => resourceCache.fetch('lane-addon-observe-test', loader, {
+      ttlMs: 15_000,
+      topics: ['lane_addon'],
+      reason: 'sse',
+    })
+    await read()
+    await read()
+    expect(loader).toHaveBeenCalledTimes(1)
+
+    const frame: ObserverFrame = {
+      id: null,
+      event: 'message',
+      data: { type: 'dataset_invalidation', dataset: 'lane_addons', instance_id: 'instance-1' },
+      raw: '',
+    }
+    resourceCache.invalidateTopics(extractObserverTopics(frame))
+    await read()
+    expect(loader).toHaveBeenCalledTimes(2)
+  })
+})

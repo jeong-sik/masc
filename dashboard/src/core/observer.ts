@@ -145,6 +145,9 @@ const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
   // dataset comes only from the candle config routes.
   runtime_config_changed: ['runtime_config'],
   runtime_probe: ['runtime_probe', 'runtime'],
+  // The dataset an observation commit announces is plural; the Add-ons cache
+  // entries listen on `lane_addon`.
+  lane_addons: ['lane_addon'],
   lane_addon_asks_changed: ['lane_addon', 'lane_addon_asks'],
   lane_addon_exports_changed: ['lane_addon'],
   gate_connector_changed: ['connectors', 'gate'],

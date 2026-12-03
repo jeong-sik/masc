@@ -71,3 +71,47 @@ let valid_usage_counts span input output =
   | Counts_per_session, Some input, Some output -> input >= 0 && output >= 0
   | Counts_per_session, _, _ -> false
 ;;
+
+let decode_payload ~channel ~span fields =
+  let count key = Json_util.get_int fields key in
+  let input = count "inputTokens" in
+  let output = count "outputTokens" in
+  if not (valid_usage_counts span input output) then empty_usage
+  else
+    let nonnegative_or_zero n = nonneg (Option.value n ~default:0) in
+    let input_tokens = nonnegative_or_zero input in
+    let output_tokens = nonnegative_or_zero output in
+    let optional_count key = Option.map nonneg (count key) in
+    let cached_read_tokens = optional_count "cachedReadTokens" in
+    let write_key, thought_key =
+      match channel with
+      | Usage_over_acp | Usage_in_muse_session_journal -> "cachedWriteTokens", "thoughtTokens"
+      | Usage_in_grok_prompt_meta -> "cacheCreationTokens", "reasoningTokens"
+    in
+    let cached_write_tokens = optional_count write_key in
+    let thought_tokens = nonnegative_or_zero (count thought_key) in
+    let total_tokens =
+      match count "totalTokens" with
+      | Some total -> nonneg total
+      | None ->
+        let input_output = sat_add input_tokens output_tokens in
+        match channel with
+        | Usage_in_grok_prompt_meta -> input_output
+        | Usage_over_acp | Usage_in_muse_session_journal ->
+          let cached =
+            sat_add
+              (Option.value cached_read_tokens ~default:0)
+              (Option.value cached_write_tokens ~default:0)
+          in
+          sat_add (sat_add input_output cached) thought_tokens
+    in
+    { input_tokens
+    ; output_tokens
+    ; cached_read_tokens
+    ; cached_write_tokens
+    ; thought_tokens
+    ; total_tokens
+    ; context_used = None
+    ; context_size = None
+    }
+;;

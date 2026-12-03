@@ -52,10 +52,11 @@ describe('Music Studio library reads', () => {
     const chooser = vi.spyOn(input, 'click').mockImplementation(() => {})
     field('import').click()
     expect(chooser).toHaveBeenCalledOnce()
-    expect(command.mock.calls[1]![1]?.aborted).toBe(true)
+    expect(command.mock.calls[1]![1]?.aborted).toBe(false)
     const file = new File([Uint8Array.from(atob(wav), c => c.charCodeAt(0))], 'scratch.wav')
     Object.defineProperty(input, 'files', { value: [file], configurable: true })
     input.dispatchEvent(new Event('change'))
+    expect(command.mock.calls[1]![1]?.aborted).toBe(true)
     await vi.waitFor(() => expect(field('name').textContent).toBe('scratch'))
     expect(command.mock.calls.map(([request]) => request)).toContainEqual({ op: 'import', name: 'scratch.wav', data: wav })
     expect(field('audio').hidden).toBe(false)
@@ -70,15 +71,23 @@ describe('Music Studio library reads', () => {
     expect(field('recent').textContent).toBe('New reading')
   })
 
-  it('opens a remembered project during a list failure and cancels a retry on teardown', async () => {
+  it('preserves a remembered open when the native picker is cancelled, and isolates list errors and teardown', async () => {
     const firstList = deferred<{ projects: never[] }>(), retry = deferred<{ projects: never[] }>()
+    const remembered = deferred<ReturnType<typeof clip>>()
     const lists = [firstList, retry]
     const command = vi.fn((request: { op: string }, _signal?: AbortSignal) =>
-      request.op === 'list' ? lists.shift()!.promise : Promise.resolve(clip('remembered')))
+      request.op === 'list' ? lists.shift()!.promise : remembered.promise)
     const host = document.createElement('div')
     document.body.append(host)
     unmount = mountStudio(host, { command, lastProject: 'remembered', signal: new AbortController().signal,
       recall: () => undefined, remember: vi.fn() })
+    const input = host.querySelector<HTMLInputElement>('[data-el=file]')!
+    const chooser = vi.spyOn(input, 'click').mockImplementation(() => {})
+    host.querySelector<HTMLButtonElement>('[data-el=import]')!.click()
+    expect(chooser).toHaveBeenCalledOnce()
+    input.dispatchEvent(new Event('cancel', { bubbles: true }))
+    expect(command.mock.calls[1]![1]?.aborted).toBe(false)
+    remembered.resolve(clip('remembered'))
     await vi.waitFor(() => expect(host.querySelector('[data-el=name]')?.textContent).toBe('remembered'))
     firstList.reject(new Error('Offline'))
     await vi.waitFor(() => expect(host.querySelector('[data-el=libraryStatus]')?.textContent).toContain('Offline'))

@@ -917,7 +917,6 @@ export function mountStudio(host, bridge) {
     void newSong(ui.startTitle.value)
   }
   function pickFile() {
-    cancelInitialOpen()
     ui.file.click()
   }
   listen(ui.import, pickFile)

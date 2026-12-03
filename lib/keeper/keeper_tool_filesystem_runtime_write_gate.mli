@@ -28,6 +28,7 @@ val check_invariant_sandbox_isolation :
 type approved_write =
   { target : string
   ; mode : fs_write_mode
+  ; endpoint : string option
   ; carried : (string * Yojson.Safe.t) list
   }
 

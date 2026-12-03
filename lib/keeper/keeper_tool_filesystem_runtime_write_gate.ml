@@ -43,13 +43,16 @@ let fs_write_mode_of_gate_effect_operation raw =
 type approved_write =
   { target : string
   ; mode : fs_write_mode
+  ; endpoint : string option
   ; carried : (string * Yojson.Safe.t) list
   }
 
 (* Decode a recorded Gate input back into the write it approved. The Gate
    input carries the resolved target under [requested_target] and the mode
    inside the effect. Only fields the approval carried are kept, so a content
-   write cannot gain edit fields. *)
+   write cannot gain edit fields. A write under an endpoint's declared root
+   was approved for the endpoint its effect names
+   ([declared_root_write_gate_input]); a host write names none. *)
 let approved_write_of_gate_input input =
   let ( let* ) = Result.bind in
   match input with
@@ -61,35 +64,49 @@ let approved_write_of_gate_input input =
       | Some _ -> Error "approved Gate input has a non-string requested_target"
       | None -> Error "approved Gate input has no requested_target"
     in
-    let* mode =
+    let* effect_fields =
       match field "effect" with
-      | Some (`Assoc effect_fields) ->
-        (match List.assoc_opt "operation" effect_fields with
-         | Some (`String operation) ->
-           (match fs_write_mode_of_gate_effect_operation operation with
-            | Some mode -> Ok mode
-            | None ->
-              Error ("approved Gate effect is not replayable: " ^ operation))
-         | _ -> Error "approved Gate effect has no operation")
+      | Some (`Assoc effect_fields) -> Ok effect_fields
       | _ -> Error "approved Gate input has no effect"
+    in
+    let* mode =
+      match List.assoc_opt "operation" effect_fields with
+      | Some (`String operation) ->
+        (match fs_write_mode_of_gate_effect_operation operation with
+         | Some mode -> Ok mode
+         | None -> Error ("approved Gate effect is not replayable: " ^ operation))
+      | _ -> Error "approved Gate effect has no operation"
+    in
+    let* endpoint =
+      match List.assoc_opt "endpoint" effect_fields with
+      | None -> Ok None
+      | Some (`Assoc endpoint_fields) ->
+        (match List.assoc_opt "name" endpoint_fields with
+         | Some (`String name) -> Ok (Some name)
+         | _ -> Error "approved Gate effect names an endpoint without a name")
+      | Some _ -> Error "approved Gate effect has a malformed endpoint"
     in
     let carried =
       List.filter_map
         (fun name -> Option.map (fun value -> name, value) (field name))
         [ "content"; "content_artifact"; "old_string"; "new_string"; "replace_all"; "insert_before_line"; "insert_text" ]
     in
-    Ok { target; mode; carried }
+    Ok { target; mode; endpoint; carried }
   | _ -> Error "approved Gate input is not a JSON object"
 ;;
 
-(* Rebuild the write arguments the handler reads from the approved write. *)
+(* Rebuild the write arguments the handler reads from the approved write.
+   The replay names the endpoint the approval names, so the bytes go where
+   the decision was made for, whichever endpoint is the Keeper's own by
+   then. *)
 let replay_args_of_gate_input input =
   Result.map
-    (fun { target; mode; carried } ->
+    (fun { target; mode; endpoint; carried } ->
        `Assoc
          (("path", `String target)
           :: ("mode", `String (fs_write_mode_to_string mode))
-          :: carried))
+          :: (Option.to_list (Option.map (fun name -> "endpoint", `String name) endpoint)
+              @ carried)))
     (approved_write_of_gate_input input)
 ;;
 

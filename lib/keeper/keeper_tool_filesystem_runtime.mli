@@ -65,11 +65,15 @@ val replay_args_of_gate_input : Yojson.Safe.t -> (Yojson.Safe.t, string) result
 type approved_write =
   { target : string  (** the resolved path the approval names *)
   ; mode : Keeper_tool_write_mode.t
+  ; endpoint : string option
+        (** the SSH endpoint the approved effect names: set for a write under
+            an endpoint's declared root, absent for a host write *)
   ; carried : (string * Yojson.Safe.t) list
         (** the payload fields the approval carried, verbatim *)
   }
 (** A recorded write approval, decoded. {!replay_args_of_gate_input} is this
-    decode re-encoded for the write handler. *)
+    decode re-encoded for the write handler; it names [endpoint] to the
+    handler, so the replay writes where the approval was given for. *)
 
 val approved_write_of_gate_input : Yojson.Safe.t -> (approved_write, string) result
 (** Strict decode of a stored [filesystem_write] Gate input. An input with no

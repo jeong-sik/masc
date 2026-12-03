@@ -53,6 +53,12 @@ let read_script =
 let stub_main () =
   let frame_path = Sys.argv.(2) in
   let mode = Sys.argv.(3) in
+  (* Every invocation leaves its argv, so a test can say which host a call
+     was sent to. *)
+  Out_channel.with_open_gen [ Open_append; Open_creat; Open_binary ] 0o600
+    (frame_path ^ ".argv")
+    (fun channel ->
+       Out_channel.output_string channel (String.concat " " (Array.to_list Sys.argv) ^ "\n"));
   (* An OpenSSH endpoint probes the shim before its first request. *)
   if Array.exists (String.equal "masc-exec-shim --probe") Sys.argv
   then (
@@ -189,10 +195,10 @@ remote_endpoint = "build-box"
   { config; meta; endpoint; frame_path }
 ;;
 
-let handle f args =
+let handle ?named f args =
   Keeper_tool_filesystem_remote_write.handle_with_endpoint
     ~declared_root_writes:Keeper_tool_filesystem_remote_write.Refuse_declared_roots
-    ~endpoint:f.endpoint ~config:f.config ~meta:f.meta ~args:(`Assoc args)
+    ~named ~endpoint:f.endpoint ~config:f.config ~meta:f.meta ~args:(`Assoc args)
 ;;
 
 let write_frame f =
@@ -240,6 +246,28 @@ let test_overwrite_sends_content_on_stdin () =
     request.argv;
   check string "content travels on stdin" "hello\n" stdin;
   check string "runs from the keeper root" "/masc-work/keeper-a" request.cwd
+;;
+
+(* The endpoint a call named holds its own copy of the Keeper's tree. The
+   write lands there and carries its change evidence, and it names no file of
+   the Keeper's workspace; the same write on the Keeper's own endpoint does. *)
+let test_a_write_on_a_named_endpoint_names_no_workspace_file () =
+  with_eio @@ fun () ->
+  let write ?named () =
+    let f = fixture ~mode:"ok" in
+    let result =
+      handle ?named f
+        [ "path", `String "src/a.ml"; "mode", `String "overwrite"; "content", `String "hello\n" ]
+    in
+    check bool "completed" true (completed result);
+    check bool "the bytes were sent" true (Sys.file_exists (f.frame_path ^ ".write"));
+    check bool "evidence records the write" true (Option.is_some result.file_change_evidence);
+    result
+  in
+  check bool "a write on the Keeper's own endpoint names its file" true
+    (Option.is_some (write ()).file_target);
+  check bool "a write on a named endpoint names no workspace file" true
+    (Option.is_none (write ~named:"elsewhere" ()).file_target)
 ;;
 
 let test_append_uses_the_append_payload () =
@@ -434,7 +462,7 @@ let handle_declared f ~decision args =
     Keeper_tool_filesystem_remote_write.handle_with_endpoint
       ~declared_root_writes:
         (Keeper_tool_filesystem_remote_write.Authorize_declared_roots authorize)
-      ~endpoint:f.endpoint ~config:f.config ~meta:f.meta ~args:(`Assoc args)
+      ~named:None ~endpoint:f.endpoint ~config:f.config ~meta:f.meta ~args:(`Assoc args)
   in
   result, List.rev !asked
 ;;
@@ -818,7 +846,236 @@ let test_another_host_behind_the_name_is_another_gate_input () =
     check string "replays the endpoint path" "/app/out.txt"
       approved.Keeper_tool_filesystem_runtime.target;
     check bool "replays the mode" true
-      (approved.Keeper_tool_filesystem_runtime.mode = Keeper_tool_write_mode.Overwrite)
+      (approved.Keeper_tool_filesystem_runtime.mode = Keeper_tool_write_mode.Overwrite);
+    check (option string) "the approval names the endpoint it was given for" (Some "build-box")
+      approved.Keeper_tool_filesystem_runtime.endpoint;
+    (match
+       Keeper_tool_filesystem_runtime.replay_args_of_gate_input (input "host-a.invalid")
+     with
+     | Error error -> fail error
+     | Ok replay ->
+       check bool "the replay names that endpoint to the handler" true
+         (Yojson.Safe.Util.member "endpoint" replay = `String "build-box"))
+;;
+
+(* The Keeper's own endpoint is [build-box]. [far-root] is shared, lies under
+   another root and declares a path of its own; [solo] is a private account
+   that is not this Keeper's. The stub answers for every host and leaves the
+   ssh argv it was started with. *)
+let far_root = "/Users/builder/masc"
+
+let far_endpoint =
+  Exec_ssh_endpoint.
+    { (endpoint_config ~host:"far.invalid") with
+      name = "far-root"
+    ; identity_file = default_identity_file ~name:"far-root"
+    ; known_hosts_file = default_known_hosts_file ~name:"far-root"
+    ; remote_root = far_root
+    ; allowed_paths = [ "/opt/far-data" ]
+    }
+;;
+
+let with_env key value f =
+  let prior = Sys.getenv_opt key in
+  Unix.putenv key value;
+  Fun.protect f ~finally:(fun () -> Unix.putenv key (Option.value prior ~default:""))
+;;
+
+let with_registered_endpoints f =
+  with_eio @@ fun () ->
+  with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
+  let fx = fixture ~mode:"ok" in
+  let base = fx.config.Workspace.base_path in
+  (* One leaf table for each endpoint: [Exec_ssh_endpoint.to_toml] prints a
+     whole document, and two of those do not parse as one file. *)
+  let table (endpoint : Exec_ssh_endpoint.t) =
+    Printf.sprintf
+      "[exec.ssh.endpoints.%s]\nhost = %S\nuser = %S\nremote_root = %S\nprivate_home = %b\nallowed_paths = [%s]\n"
+      endpoint.Exec_ssh_endpoint.name endpoint.Exec_ssh_endpoint.host
+      endpoint.Exec_ssh_endpoint.user endpoint.Exec_ssh_endpoint.remote_root
+      endpoint.Exec_ssh_endpoint.private_home
+      (String.concat ", "
+         (List.map (Printf.sprintf "%S") endpoint.Exec_ssh_endpoint.allowed_paths))
+  in
+  save (Filename.concat base ".masc/config/runtime.toml")
+    (String.concat "\n"
+       (List.map table
+          [ endpoint_config ~host:"host-a.invalid"
+          ; far_endpoint
+          ; { (endpoint_config ~host:"solo.invalid") with
+              Exec_ssh_endpoint.name = "solo"
+            ; private_home = true
+            }
+          ]));
+  Keeper_sandbox_ssh.For_testing.set_ssh_bin_override (Some (Filename.concat base "cli-ok"));
+  Fun.protect
+    ~finally:(fun () -> Keeper_sandbox_ssh.For_testing.set_ssh_bin_override None)
+    (fun () -> f fx)
+;;
+
+(* What the stub was started with since this was last asked; an empty string
+   means no ssh process started. *)
+let take_argv fx =
+  let path = fx.frame_path ^ ".argv" in
+  if Sys.file_exists path
+  then (
+    let argv = read_file path in
+    Sys.remove path;
+    argv)
+  else ""
+;;
+
+let take_write fx =
+  let path = fx.frame_path ^ ".write" in
+  if Sys.file_exists path
+  then (
+    let request, stdin = write_frame fx in
+    Sys.remove path;
+    Some (request, stdin))
+  else None
+;;
+
+let infix affix text = Astring.String.is_infix ~affix text
+
+(* An Edit or Write that names an endpoint is sent to that endpoint and
+   writes in this Keeper's folder under that endpoint's root. A call that may
+   not name the endpoint is refused before ssh starts, and a call that names
+   nothing writes on the Keeper's own endpoint. *)
+let test_edit_and_write_reach_the_endpoint_the_call_names () =
+  with_registered_endpoints @@ fun fx ->
+  let call ?(meta = fx.meta) ?(declared = Keeper_tool_filesystem_remote_write.Refuse_declared_roots)
+        fields
+    =
+    Keeper_tool_filesystem_remote_write.handle ~declared_root_writes:declared
+      ~turn_sandbox_factory:None ~config:fx.config ~meta ~args:(`Assoc fields)
+  in
+  let overwrite = [ "path", `String "src/a.ml"; "mode", `String "overwrite"; "content", `String "x\n" ] in
+  let named name fields = ("endpoint", `String name) :: fields in
+  let keeper_file remote_root =
+    Filename.concat
+      (Keeper_sandbox_remote.keeper_root ~remote_root
+         ~keeper_name:fx.meta.Keeper_meta_contract.name)
+      "src/a.ml"
+  in
+  let check_sent label ~reached ~not_reached ~path (result : Keeper_tool_execution.t) =
+    check bool (label ^ " completed: " ^ result.raw_output) true (completed result);
+    check string (label ^ " names the file on the endpoint it wrote") path
+      (Yojson.Safe.Util.to_string (member "path" result));
+    let argv = take_argv fx in
+    check bool (label ^ " started ssh for " ^ reached) true (infix reached argv);
+    check bool (label ^ " started no ssh for " ^ not_reached) false (infix not_reached argv);
+    match take_write fx with
+    | None -> fail (label ^ " sent no write")
+    | Some (request, _stdin) ->
+      check bool (label ^ " wrote the file it names") true (List.mem path request.argv)
+  in
+  let far_write = call (named "far-root" overwrite) in
+  check_sent "Write on a named endpoint" ~reached:"far.invalid" ~not_reached:"host-a.invalid"
+    ~path:(keeper_file far_root) far_write;
+  check bool "a write on a named endpoint names no file of the Keeper workspace" true
+    (Option.is_none far_write.file_target);
+  save (fx.frame_path ^ ".source") "before\n";
+  check_sent "Edit on a named endpoint" ~reached:"far.invalid" ~not_reached:"host-a.invalid"
+    ~path:(keeper_file far_root)
+    (call
+       (named "far-root"
+          [ "path", `String "src/a.ml"; "mode", `String "patch"
+          ; "old_string", `String "before"; "new_string", `String "after" ]));
+  let own_write = call overwrite in
+  check_sent "a call that names nothing" ~reached:"host-a.invalid" ~not_reached:"far.invalid"
+    ~path:(keeper_file "/srv/masc/playground") own_write;
+  check bool "a write in the Keeper's own tree names that file" true
+    (Option.is_some own_write.file_target);
+  let check_refused label ~needle (result : Keeper_tool_execution.t) =
+    check bool (label ^ " is the caller's refusal: " ^ result.raw_output) true
+      (failed_as Tool_result.Policy_rejection result);
+    check bool (label ^ " says why: " ^ result.raw_output) true (infix needle result.raw_output);
+    check string (label ^ " started no ssh") "" (take_argv fx);
+    check bool (label ^ " wrote nothing") true (Option.is_none (take_write fx))
+  in
+  check_refused "naming an unregistered endpoint" ~needle:"remote_ssh_endpoint_unknown"
+    (call (named "nowhere" overwrite));
+  check_refused "naming a private account that is not the Keeper's"
+    ~needle:"remote_ssh_endpoint_private_home" (call (named "solo" overwrite));
+  check_refused "naming a blank endpoint" ~needle:"must name an endpoint"
+    (call (named "  " overwrite));
+  check_refused "a microVM Keeper naming an endpoint"
+    ~needle:"endpoint_requires_remote_ssh_sandbox"
+    (call
+       ~meta:
+         { fx.meta with
+           Keeper_meta_contract.sandbox_profile = Keeper_types_profile_sandbox.Micro_vm
+         }
+       (named "far-root" overwrite));
+  (* A path only [far-root] declares is decided by the Gate for [far-root],
+     and is no declared path of the Keeper's own endpoint. *)
+  let asked = ref [] in
+  let declared =
+    Keeper_tool_filesystem_remote_write.Authorize_declared_roots
+      (fun ~endpoint ~requested_target ~mode:_ ~content_source:_ ~content:_ ~patch:_ ->
+         asked :=
+           (endpoint.Exec_ssh_endpoint.name, endpoint.Exec_ssh_endpoint.host, requested_target)
+           :: !asked;
+         allow)
+  in
+  let far_data =
+    [ "path", `String "/opt/far-data/out.txt"; "mode", `String "overwrite"; "content", `String "x" ]
+  in
+  check_sent "a declared path of the named endpoint" ~reached:"far.invalid"
+    ~not_reached:"host-a.invalid" ~path:"/opt/far-data/out.txt"
+    (call ~declared (named "far-root" far_data));
+  check (list (triple string string string)) "the Gate was asked about the endpoint that was written"
+    [ "far-root", "far.invalid", "/opt/far-data/out.txt" ] !asked;
+  asked := [];
+  check bool "the Keeper's own endpoint does not declare that path" false
+    (completed (call ~declared far_data));
+  check bool "an undeclared path asks nobody" true (!asked = []);
+  check string "an undeclared path starts no ssh" "" (take_argv fx);
+  (* The approval of that write replays on the endpoint it names. *)
+  match
+    Keeper_tool_filesystem_runtime.replay_args_of_gate_input
+      (Keeper_tool_filesystem_runtime.declared_root_write_gate_input ~endpoint:far_endpoint
+         ~requested_target:"/opt/far-data/out.txt" ~mode:Keeper_tool_write_mode.Overwrite
+         ~content_source:(Keeper_write_content.Text "x") ~content:"x" ~patch:None)
+  with
+  | Error error -> fail error
+  | Ok (`Assoc replay) ->
+    check_sent "the replay of an approved write" ~reached:"far.invalid"
+      ~not_reached:"host-a.invalid" ~path:"/opt/far-data/out.txt" (call ~declared replay);
+    check (list (triple string string string)) "the replay asks about the approved endpoint"
+      [ "far-root", "far.invalid", "/opt/far-data/out.txt" ] !asked
+  | Ok _ -> fail "replay arguments are not an object"
+;;
+
+(* A Keeper on this host's shared tree reaches no endpoint: an Edit or Write
+   that names one is refused, and nothing is written on the host. *)
+let test_a_shared_tree_write_cannot_name_an_endpoint () =
+  with_registered_endpoints @@ fun fx ->
+  let meta =
+    { fx.meta with Keeper_meta_contract.sandbox_profile = Keeper_types_profile_sandbox.Docker }
+  in
+  let result =
+    Keeper_tool_filesystem_runtime.handle_file_write_with_outcome ~turn_sandbox_factory:None
+      ~config:fx.config ~meta
+      ~publication_recovery:
+        { Keeper_publication_recovery_availability.provider =
+            Keeper_publication_recovery_availability.non_runtime_provider
+        ; keeper_name = meta.Keeper_meta_contract.name
+        }
+      ~args:
+        (`Assoc
+            [ "path", `String "blocked.txt"; "mode", `String "overwrite"
+            ; "content", `String "x"; "endpoint", `String "far-root" ])
+      ()
+  in
+  check bool ("the call is refused as the caller's: " ^ result.raw_output) true
+    (failed_as Tool_result.Policy_rejection result);
+  check bool "the refusal says which sandbox may name one" true
+    (infix "endpoint_requires_remote_ssh_sandbox" result.raw_output);
+  check string "no ssh started" "" (take_argv fx);
+  check bool "nothing was written in the host tree" false
+    (Sys.file_exists
+       (Filename.concat (Keeper_sandbox.host_root_abs_of_meta ~config:fx.config meta) "blocked.txt"))
 ;;
 
 let () =
@@ -827,7 +1084,13 @@ let () =
   else
     run "keeper_tool_filesystem_remote_write"
       [ ( "remote write"
-        , [ test_case "overwrite sends content on stdin" `Quick
+        , [ test_case "Edit and Write reach the endpoint the call names" `Quick
+              test_edit_and_write_reach_the_endpoint_the_call_names
+          ; test_case "a shared tree write cannot name an endpoint" `Quick
+              test_a_shared_tree_write_cannot_name_an_endpoint
+          ; test_case "a write on a named endpoint names no workspace file" `Quick
+              test_a_write_on_a_named_endpoint_names_no_workspace_file
+          ; test_case "overwrite sends content on stdin" `Quick
               test_overwrite_sends_content_on_stdin
           ; test_case "append uses the append payload" `Quick
               test_append_uses_the_append_payload

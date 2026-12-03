@@ -20,7 +20,6 @@ type phase =
   | Health_dashboard_surface
   | Health_response
   | Json_serialize
-  | Mcp_http_auth
   | Mcp_identity
   | Mcp_dispatch
   | Custom of string
@@ -57,7 +56,6 @@ let phase_token = function
   | Health_dashboard_surface -> "health_dashboard_surface"
   | Health_response -> "health_response"
   | Json_serialize -> "json_serialize"
-  | Mcp_http_auth -> "mcp_http_auth"
   | Mcp_identity -> "mcp_identity"
   | Mcp_dispatch -> "mcp_dispatch"
   | Custom raw -> sanitize_token raw

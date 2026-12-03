@@ -2907,6 +2907,7 @@ let test_v25_data_pipeline_decoders () =
       (Wire_runtime.decode_models_metrics ~observed_at:t0
          (parse_json
             {|{
+              "window_minutes": 1440,
               "models": [
                 {
                   "model_id": "priced",
@@ -2948,6 +2949,7 @@ let test_v25_data_pipeline_decoders () =
       (Wire_runtime.decode_models_metrics ~observed_at:t0
          (parse_json
             {|{
+              "window_minutes": 1440,
               "models": [
                 {
                   "model_id": "priced",
@@ -2980,6 +2982,7 @@ let test_v25_data_pipeline_decoders () =
       (Wire_runtime.decode_models_metrics ~observed_at:t0
          (parse_json
             {|{
+              "window_minutes": 1440,
               "models": [
                 {
                   "model_id": "priced",

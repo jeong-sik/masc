@@ -88,77 +88,52 @@ let same_account (left : Exec_ssh_endpoint.t) (right : Exec_ssh_endpoint.t) =
   && String.equal left.user right.user
 ;;
 
-let private_account_owners ~base_path ~keeper_name ~runtime_config endpoint =
-  let unavailable detail =
-    Endpoint_unavailable ("remote_ssh_endpoint_ownership_unavailable: " ^ detail)
-  in
-  let* snapshot =
-    try Ok (Keeper_types_profile.read_keeper_profile_snapshot ~base_path) with
-    | Sys_error message -> Error (unavailable message)
-    | Unix.Unix_error (error, operation, path) ->
-      Error (unavailable (Printf.sprintf "%s %s: %s" operation path (Unix.error_message error)))
-  in
-  let names = Keeper_types_profile.snapshot_configured_keeper_names snapshot in
-  if not (List.mem keeper_name names)
-  then Error (unavailable "the caller's Keeper declaration is missing from the snapshot")
-  else
-    List.fold_left
-      (fun owners name ->
-        let* owners = owners in
-        let* defaults =
-          Keeper_types_profile.snapshot_profile_defaults snapshot name
-          |> Result.map_error (fun error ->
-            unavailable (Keeper_types_profile.keeper_toml_load_error_to_string error))
-        in
-        let home =
-          Option.bind defaults.remote_endpoint (fun home ->
-            Runtime_schema.exec_ssh_endpoint runtime_config (String.trim home))
-        in
-        if Option.exists (same_account endpoint) home then Ok (name :: owners) else Ok owners)
-      (Ok [])
-      names
-;;
-
-(* A shared alias must preserve the privacy of the account it names. The
-   declarations establish ownership by each Keeper's configured home, even
-   when several registry names refer to that account. *)
+(* A call that names an endpoint reaches no account the Keeper does not
+   already run on. An account is private when any registry name for it
+   declares [private_home = true], so another name for the same account does
+   not open it. The Keepers already there are the ones whose own endpoint is
+   that account. Only the caller's manifest and runtime.toml are read: a call
+   that names nothing resolves exactly as {!resolve_endpoint} does, and no
+   other Keeper's declaration decides either path. *)
 let resolve_call_endpoint ~base_path ~keeper_name ~requested =
   let unavailable result =
     Result.map_error (fun detail -> Endpoint_unavailable detail) result
   in
-  let* home = unavailable (home_endpoint_name ~base_path ~keeper_name) in
-  let name = Option.value requested ~default:home in
-  let* runtime_config =
-    unavailable (read_runtime_config ~base_path ~context:("endpoint " ^ name))
-  in
-  let* endpoint =
-    match Runtime_schema.exec_ssh_endpoint runtime_config name with
-    | Some endpoint -> Ok endpoint
-    | None ->
-      let detail =
-        Printf.sprintf
-          "remote_ssh_endpoint_unknown: endpoint %s is not declared in [exec.ssh.endpoints]"
-          name
-      in
-      Error (match requested with
-        | None -> Endpoint_unavailable detail
-        | Some _ -> Endpoint_refused detail)
-  in
-  if List.exists
-       (fun (candidate : Exec_ssh_endpoint.t) ->
-         candidate.private_home && same_account candidate endpoint)
-       runtime_config.Runtime_schema.exec_ssh_endpoints
-  then (
-    let* owners = private_account_owners ~base_path ~keeper_name ~runtime_config endpoint in
-    match owners with
-    | [ owner ] when String.equal owner keeper_name -> Ok endpoint
-    | _ ->
-      Error
-        (Endpoint_refused
-           (Printf.sprintf
-              "remote_ssh_endpoint_private_home: endpoint %s is only available to its uniquely declared Keeper"
-              name)))
-  else Ok endpoint
+  match requested with
+  | None -> unavailable (resolve_endpoint ~base_path ~keeper_name)
+  | Some requested ->
+    let* home = unavailable (home_endpoint_name ~base_path ~keeper_name) in
+    let* runtime_config =
+      unavailable (read_runtime_config ~base_path ~context:("endpoint " ^ requested))
+    in
+    (match Runtime_schema.exec_ssh_endpoint runtime_config requested with
+     | None ->
+       Error
+         (Endpoint_refused
+            (Printf.sprintf
+               "remote_ssh_endpoint_unknown: endpoint %s is not declared in [exec.ssh.endpoints]"
+               requested))
+     | Some endpoint ->
+       let account_is_private =
+         List.exists
+           (fun (candidate : Exec_ssh_endpoint.t) ->
+             candidate.private_home && same_account candidate endpoint)
+           runtime_config.Runtime_schema.exec_ssh_endpoints
+       in
+       let keeper_runs_there =
+         Runtime_schema.exec_ssh_endpoint runtime_config home
+         |> Option.exists (same_account endpoint)
+       in
+       if account_is_private && not keeper_runs_there
+       then
+         Error
+           (Endpoint_refused
+              (Printf.sprintf
+                 "remote_ssh_endpoint_private_home: endpoint %s is a private account, and keeper %s's own endpoint (%s) is not that account; a call may name another account only when it is shared"
+                 requested
+                 keeper_name
+                 home))
+       else Ok endpoint)
 ;;
 
 let ssh_bin_override : string option Atomic.t = Atomic.make None

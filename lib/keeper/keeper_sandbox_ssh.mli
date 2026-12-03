@@ -20,12 +20,13 @@ val resolve_endpoint :
 
 type call_endpoint_error =
   | Endpoint_unavailable of string
-      (** runtime.toml or the Keeper's own manifest could not be read, or the
-          Keeper's own endpoint is not declared, or private account ownership
-          could not be determined from the Keeper declarations. *)
+      (** runtime.toml or the Keeper's own manifest could not be read, or a
+          call that named nothing found the Keeper's own endpoint undeclared.
+          Nothing the caller wrote caused it. *)
   | Endpoint_refused of string
-      (** The call named an unknown endpoint or the selected private account
-          has no unique owner matching the caller. *)
+      (** The call named an endpoint it may not run on: a name the registry
+          does not declare, or a private account the Keeper's own endpoint
+          is not on. *)
 
 val resolve_call_endpoint :
   base_path:string ->
@@ -36,10 +37,11 @@ val resolve_call_endpoint :
     as {!resolve_endpoint} resolves it. [Some name] is a registered endpoint
     the call named; the name is used as given, so the caller trims it. An SSH
     account is private if any entry for the same configured host, port and
-    Unix user declares [private_home = true]. A private account resolves only
-    when exactly one Keeper declaration names that account as its home and
-    the caller is that Keeper. Reads runtime.toml once and contacts nothing:
-    a caller carries the result to path resolution, the Gate and dispatch. *)
+    Unix user declares [private_home = true]. A named private account
+    resolves only for a Keeper whose own endpoint is that account, so naming
+    opens no private account the Keeper does not already run on. Only the
+    caller's manifest and runtime.toml are read, and nothing is contacted: a
+    caller carries the result to path resolution, the Gate and dispatch. *)
 
 val openssh_configuration :
   ?ssh_bin:string ->

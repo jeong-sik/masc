@@ -192,7 +192,7 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 - 세션 budget 이 질문의 기한이다. 시작, `initialize`, 진단 기다림, 질문이 모두 그 안에 든다.
   - 요청 기한 `request_timeout_sec`(30초, `lsp_workspace_pool.ml:29`)도 그대로 둔다. `Io` 를 30초보다 크게 두면 요청 기한이 먼저 온다.
   - 어느 쪽이 먼저 오든 질문은 typed 실패로 끝난다. 실패는 네 경우로 나눈다.
-    - `Server_unavailable`: 서버 실행 파일이나 그 interpreter 가 sandbox 에 없다. 세션을 열기 전에 안다(D3 의 lease 전 명령이 `command -v <argv0>` 와 `#!` 줄의 interpreter 도 본다). 무엇이 없는지는 합타입으로 싣는다. 지금 pool 의 같은 이름 오류를 이어받는다. 그 오류는 「사고가 아니라 보통의 답」이다(`lib/lsp_client/lsp_workspace_pool.mli:16-32`).
+    - `Server_unavailable`: 서버 실행 파일이나 그 interpreter 가 sandbox 에 없다. 세션을 열기 전에 안다(D3 의 lease 전 명령이 `<argv0>` 와 `#!` 줄의 interpreter 도 본다). 무엇이 없는지는 합타입으로 싣는다. 지금 pool 의 같은 이름 오류를 이어받는다. 그 오류는 「사고가 아니라 보통의 답」이다(`lib/lsp_client/lsp_workspace_pool.mli:16-32`).
     - `Session_budget_expired`: shim trailer 의 `timed_out = true`(`exec_ssh_protocol.mli:270`) 또는 `Host_timeout`(`keeper_sandbox_remote_stdio.mli:9`).
     - `Request_timed_out`: 요청 기한이 먼저 왔다.
     - `Server_exited`: 서버가 budget 전에 stdout 을 닫았다.
@@ -221,19 +221,16 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 - 경로: Read 의 `resolve_read_file_target` 를 쓴다(`keeper_tool_filesystem_runtime_read.ml:151`). endpoint 쪽 이름 투영과 endpoint 가 선언한 root 를 Read 와 똑같이 받는다.
 - 파일 내용과 이름이 있는 줄: backend 로 읽는다(`Keeper_sandbox_read_backend.read_complete_file`, `lib/keeper/keeper_sandbox_read_backend.mli:232-233`).
 - 프로젝트 root 와 참조 색인: 마커 파일과 `.ocaml-index` 를 sandbox 안 명령 하나로 찾는다(`run_command_with_status`, `:186-196`). Read·Grep 과 같은 backend 다.
-  - 같은 명령이 서버 실행 파일이 있는지(`command -v <argv0>`)도 본다. backend 명령은 세션과 같은 빈 환경으로 돈다(`~env:[||]`, `lib/keeper/keeper_sandbox_read_backend.ml:246`). 없으면 세션을 열지 않고 `Server_unavailable` 로 끝난다(D2).
+  - 같은 명령이 서버 실행 파일이 있는지도 본다. project root 를 찾았을 때만 본다. 세션이 그 root 에서 돌고, root 가 없으면 세션을 열지 않는다. shim 이 찾는 규칙과 같다(`Exec_shim.resolve_program`). `<argv0>` 에 `/` 가 있으면 그 경로를(상대 경로면 project root 에서), 없으면 PATH 에서 처음 나오는 실행 가능한 일반 파일을 본다. backend 명령은 세션과 같은 빈 환경으로 돈다(`~env:[||]`, `lib/keeper/keeper_sandbox_read_backend.ml:246`). 그래서 PATH 는 세션의 서버가 받는 payload path 다. 없으면 세션을 열지 않고 `Server_unavailable` 로 끝난다(D2).
   - 찾은 파일의 첫 줄이 `#!` 이면 같은 명령이 그 interpreter 도 찾는다. 커널과 `env` 가 그 줄을 읽는 순서를 따른다(coreutils `env` 문서).
-    - `#!` 뒤의 첫 낱말이 interpreter 경로다. 그 이름이 `env` 가 아니면 그 경로를 `test -x` 로 본다. 그 뒤는 보지 않는다.
-    - `env` 면 줄의 나머지를 `env` 가 받는 대로 푼다. Linux 는 나머지를 인자 하나로 넘긴다. 그 인자가 `S` 가 든 짧은 옵션 묶음(`-S…`, `-vS…`)이나 `--split-string=` 으로 시작하면 `env` 가 그 문자열을 낱말로 나눈다. 따옴표와 `\` 규칙은 `env` 의 것이다. 아니면 나머지 전체가 낱말 하나다.
-    - 낱말은 coreutils `env` 의 옵션 표대로 읽는다(`src/env.c`). 짧은 옵션은 `-a`·`-C`·`-u`·`-S` 가 값을 받고, 값은 붙여 쓰거나 다음 낱말로 온다. 긴 옵션 가운데 값이 꼭 필요한 것(`--argv0`, `--chdir`, `--unset`, `--split-string`, `--env0-from`, `--quoting-style`)은 `=값` 이나 다음 낱말로 받는다. signal 옵션 셋은 `=값` 만 받는다.
-    - 옵션 다음의 `NAME=value` 꼴 환경 대입을 건너뛴다. 남은 첫 낱말이 명령이다.
-      - 예: `#!/usr/bin/env -S LSP_MODE=stdio /bin/sh` 의 명령은 `LSP_MODE=stdio` 가 아니라 `/bin/sh` 다.
-    - 명령에 `/` 가 있으면 `test -x` 로, 없으면 `command -v` 로 찾는다. `PATH=` 대입이 있으면 그 값으로 찾는다.
+    - `#!` 뒤의 첫 낱말이 interpreter 경로다. 그 경로가 실행 파일이 아니면 `Server_unavailable` 이다. 그 이름이 `env` 가 아니면 그 뒤는 보지 않는다.
+    - `env` 면 줄의 나머지가 `env` 가 받는 인자 하나다(Linux). 그 인자를 명령으로 보고 서버 실행 파일과 같은 규칙으로 찾는다.
     - 아래 줄은 추측하지 않는다. 결과를 「interpreter 를 확인하지 못함」으로 남기고 세션을 연다(D2).
-      - 모르는 옵션이 있다.
-      - `-S` 문자열 안에 `${NAME}` 확장이 있다.
-      - PATH 를 바꾸는 옵션(`-i`, 홀로 선 `-`, `--ignore-environment`, `-u PATH`·`--unset=PATH`, `--env0-from`)이 있는데 뒤에 `PATH=` 대입이 없다.
-      - `-C`·`--chdir` 가 있고 명령이 `/` 가 든 상대 경로다. `env` 는 디렉터리를 바꾼 뒤에 그 명령을 찾는다.
+      - `env` 의 인자가 옵션이다(`-` 로 시작한다). `-S` 도 여기에 든다.
+      - `env` 의 인자에 `=` 가 있다(환경 대입).
+      - `env` 의 인자에 공백이 있다. Linux 는 통째로 한 낱말로 넘기고 macOS 는 나눠서, endpoint 에 따라 답이 다르다.
+      - interpreter 경로가 `/` 로 시작하지 않는다.
+    - 옵션과 대입은 풀지 않는다. 지금 쓰는 서버는 실행 파일(`ocamllsp` 등)이거나 `#!/usr/bin/env node` 로 시작한다(D8). 옵션을 쓰는 서버가 생기면 coreutils `env` 의 옵션 표(`src/env.c`)대로 더한다.
     - npm 으로 까는 서버 다섯은 모두 `#!/usr/bin/env node` 로 시작한다(D8). 명령은 `node` 다.
     - interpreter 가 없으면 `Server_unavailable` 에 그 이름을 싣는다.
   - 같은 명령이 Keeper root 와 대상 파일의 `realpath` 도 돌려준다. 지금 코드가 양쪽을 `realpath` 로 맞추는 이유(`/var` 와 `/private/var`, `keeper_tool_code_query.ml:78-82`)는 endpoint 에서도 그대로다.
@@ -371,7 +368,7 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
       - 그때 guest shim 설정은 호스트에 하나였고 모든 guest 가 함께 붙였다. 그 설정의 `read_roots=` 는 이미지를 보지 않고 `/home/opam/.opam` 이었다.
       - shim 은 Effect 상자를 만들 때 `read_roots=` 의 디렉터리가 없으면 그 요청을 거절한다. 없는 시스템 읽기 root 는 넘기지만 `read_roots=` 는 넘기지 않는다(`lib/exec_shim/exec_shim.ml:1122-1126`, `:1138-1147`, `:1207`).
       - `base` 이미지는 `debian:bookworm-slim` 에서 시작하고 `/home/opam` 을 만들지 않는다(`sandbox-images/base/Dockerfile:12`).
-      - D3 의 lease 전 명령은 runner 기본값 `Effect` 로 돈다(`lib/keeper/keeper_sandbox_read_backend.ml:243-246`, `lib/keeper/keeper_sandbox_remote.ml:1477`, `:1758-1760`). 그래서 기본 설정의 `base` guest 에서는 `command -v` 가 돌기 전에 `read_roots entry 1 cannot be granted` 로 끝난다. 답은 `Server_unavailable` 이 아니라 sandbox 실패다.
+      - D3 의 lease 전 명령은 runner 기본값 `Effect` 로 돈다(`lib/keeper/keeper_sandbox_read_backend.ml:243-246`, `lib/keeper/keeper_sandbox_remote.ml:1477`, `:1758-1760`). 그래서 기본 설정의 `base` guest 에서는 서버를 찾기 전에 `read_roots entry 1 cannot be granted` 로 끝난다. 답은 `Server_unavailable` 이 아니라 sandbox 실패다.
       - 같은 backend 를 쓰는 Read·Grep 도 기본 설정의 `base` guest 에서 같은 이유로 거절된다. 이 RFC 와 상관없이 #55599(Effect 상자의 Landlock 허용 목록, 11-30 병합) 뒤의 일이다.
         - 운영 서버 프로세스의 환경에는 `MASC_KEEPER_MICROVM_` 로 시작하는 변수가 없다(2026-12-03 확인). 그래서 코드 기본값이 쓰인다.
         - 장부에서 `base` Keeper 의 Read 가 끝난 3건은 모두 11-27, #55599 전이다. 그 뒤로 끝난 Read 는 없다.

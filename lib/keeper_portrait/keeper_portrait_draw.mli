@@ -40,6 +40,12 @@ val render : ?style:Keeper_portrait_style.t -> Keeper_portrait_look.body -> Keep
 (** The portrait: {!render_posed} with {!still}. Deterministic: the same
     arguments always give the same bytes. The default illustration style is Classic. *)
 
+val render_character :
+  style:Keeper_portrait_style.t -> Keeper_portrait_look.body ->
+  Keeper_portrait_look.equipment -> size -> image * int
+(** The transparent, fully equipped figure and the row of its contact with
+    the ground. A saucer rests on its rim; a bare candle rests on its wax. *)
+
 val render_icon : ?style:Keeper_portrait_style.t -> Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> size -> image
 (** Face-centred identity thumbnail. Full outfit inspection uses [render]. *)
 

@@ -1276,7 +1276,7 @@ let shade c =
   let f v k = int_of_float (Float.round (float_of_int v *. k)) in
   rgb (f c.red kr) (f c.green kg) (f c.blue kb)
 
-let render_with ?(style = Style.Classic) ?frame ~cull ~frame_of (b : body) (e : equipment) (p : pose) (n : size) =
+let render_with ?(style = Style.Classic) ?(backdrop = true) ?frame ~cull ~frame_of (b : body) (e : equipment) (p : pose) (n : size) =
   let g = geometry_posed ~cull b e p in
   let frame = match frame with Some frame -> frame | None -> frame_for b g frame_of n in
   let supersample = supersample_for n in
@@ -1303,7 +1303,7 @@ let render_with ?(style = Style.Classic) ?frame ~cull ~frame_of (b : body) (e : 
   let outline = outline_pixels *. 2.0 *. frame.half /. float_of_int n in
   let pixel = cell *. float_of_int supersample in
   let wax_pigment = Art.wax style ~pixel:(pixel /. g.w) in
-  let backdrop_at = Art.backdrop style ~hue:b.backdrop_hue ~sky:(backdrop_colour b)
+  let backdrop_at = if not backdrop then (fun _ _ -> None) else Art.backdrop style ~hue:b.backdrop_hue ~sky:(backdrop_colour b)
       ~radius:(backdrop_share *. view_half) ~rim:(hls_to_rgb b.backdrop_hue 0.49 0.38)
       ~light:(hls_to_rgb b.backdrop_hue 0.77 0.43) ~pixel in
   let ink = style_ink style b in
@@ -1415,6 +1415,13 @@ let render_with ?(style = Style.Classic) ?frame ~cull ~frame_of (b : body) (e : 
 
 let render_posed ?style b e p n = render_with ?style ~cull:true ~frame_of:e b e p n
 let render ?style b e n = render_posed ?style b e still n
+
+let render_character ~style b (e : equipment) n =
+  let frame = frame_for b (geometry_posed ~cull:true b e still) e n in
+  let ground = match e.base with No_dish -> wax_bottom | Dish _ -> dish_bottom in
+  let row = float_of_int n *. (0.5 +. (ground -. frame.middle_y) /. (2.0 *. frame.half)) in
+  let sprite = render_with ~style ~backdrop:false ~frame ~cull:true ~frame_of:e b e still n in
+  sprite, int_of_float (Float.round row)
 
 let render_icon ?style b e n =
   let g = geometry b in

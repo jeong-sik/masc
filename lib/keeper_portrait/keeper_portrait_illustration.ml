@@ -21,20 +21,20 @@ let sq x = x *. x
 (* Choose the smallest source level that still covers the output diameter.
    Pixel centres align with texel centres. Linear sampling within that level
    keeps leadwork and etched contours legible down to terminal size. *)
-let plate_sample levels ~diameter =
-  let level = Array.fold_left (fun ((edge, _) as selected) ((n, _) as next) ->
-    if n < edge && float_of_int n >= diameter then next else selected) levels.(0) levels in
-  let edge, pixels = level in
-  let axis v =
+let plate_sample levels ~width =
+  let level = Array.fold_left (fun ((current_width, _, _) as selected) ((n, _, _) as next) ->
+    if n < current_width && float_of_int n >= width then next else selected) levels.(0) levels in
+  let columns, rows, pixels = level in
+  let axis edge v =
     let coord = Float.max 0.0 (Float.min (float_of_int (edge - 1))
         ((v +. 1.0) *. 0.5 *. float_of_int edge -. 0.5)) in
     let lower = int_of_float coord in
     lower, min (edge - 1) (lower + 1), coord -. float_of_int lower
   in
   fun u v ->
-    let x0, x1, fx = axis u and y0, y1, fy = axis v in
-    let a = 3 * (y0 * edge + x0) and b = 3 * (y0 * edge + x1) in
-    let c = 3 * (y1 * edge + x0) and d = 3 * (y1 * edge + x1) in
+    let x0, x1, fx = axis columns u and y0, y1, fy = axis rows v in
+    let a = 3 * (y0 * columns + x0) and b = 3 * (y0 * columns + x1) in
+    let c = 3 * (y1 * columns + x0) and d = 3 * (y1 * columns + x1) in
     let read i = float_of_int (Char.code pixels.[i]) in
     let channel i =
       let upper = (1.0 -. fx) *. read (a + i) +. fx *. read (b + i) in
@@ -59,7 +59,7 @@ let backdrop style ~hue ~sky ~rim ~light ~radius ~pixel =
       mix (mix night sky (0.82 -. 0.31 *. sq r)) rim (0.42 *. sq halo)
   in
   let painted levels rim_shadow rim_light =
-    let sample = plate_sample levels ~diameter:(2.0 *. radius /. pixel) in
+    let sample = plate_sample levels ~width:(2.0 *. radius /. pixel) in
     fun x y r ->
       if r > 0.978 then mix rim_shadow rim_light (clamp (0.48 -. y *. 0.60 -. x *. 0.27))
       else sample (x /. radius) (y /. radius)
@@ -106,7 +106,7 @@ let classic_wax ~base ~u ~v =
 
 let wax style ~pixel =
   let glazed levels =
-    let sample = plate_sample levels ~diameter:(2.0 /. pixel) in
+    let sample = plate_sample levels ~width:(2.0 /. pixel) in
     fun ~base ~u ~v ->
       let texel = sample u (2.0 *. v -. 1.0) in
       (* Dye the body with the Keeper's wax; relief highlights still reflect

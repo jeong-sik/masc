@@ -64,12 +64,14 @@ let answer ?(cache = Api.Cache.create ~byte_budget:roomy_budget) ?(build = a_bui
   let equipment = match equipment with
     | Some read -> read
     | None -> (fun () -> Ok (Keeper_portrait_look.equipment_of_name name)) in
-  Api.answer ~cache ~build ~name ~size ~style:None ~preview ~expected_equipment:(Option.map (fun value -> Ok value) expected_equipment) ~keeper_present ~equipment ~holds_tag
+  Api.answer ~cache ~build ~name ~size ~scene:None ~style:None ~preview ~expected_equipment:(Option.map (fun value -> Ok value) expected_equipment) ~keeper_present ~equipment ~holds_tag
 
 let describe = function
   | Api.Png _ -> "Png"
   | Api.Not_modified tag -> "Not_modified " ^ tag
   | Api.Invalid_name -> "Invalid_name"
+  | Api.Invalid_scene raw -> "Invalid_scene " ^ raw
+  | Api.Invalid_scene_width raw -> "Invalid_scene_width " ^ raw
   | Api.Invalid_style raw -> "Invalid_style " ^ raw
   | Api.Invalid_size raw -> "Invalid_size " ^ raw
   | Api.Invalid_preview raw -> "Invalid_preview " ^ raw
@@ -237,7 +239,7 @@ let test_expected_equipment_precedes_tags_and_cache () =
    | other -> fail ("preview bypassed equipment authority: " ^ describe other));
   check int "preview compares the unmodified current equipment" 2 !reads;
   check int "preview mismatch cached no PNG" 0 (Api.Cache.length cache);
-  (match Api.answer ~style:None ~preview:None ~cache ~build:a_build ~expected_equipment:(Some (Error "bad codec"))
+  (match Api.answer ~scene:None ~style:None ~preview:None ~cache ~build:a_build ~expected_equipment:(Some (Error "bad codec"))
       ~name:keeper ~size:None ~keeper_present:never_asked ~equipment ~holds_tag:holds_nothing with
    | Api.Invalid_equipment _ -> ()
    | other -> fail ("invalid expected equipment: " ^ describe other));
@@ -414,9 +416,11 @@ let header reply name =
   | Some value -> value
   | None -> fail ("missing header " ^ name)
 
-let path ?size ?style ?expected_equipment name =
+let path ?size ?style ?scene ?preview ?expected_equipment name =
   let query = (match size with None -> [] | Some value -> ["size", [value]])
     @ (match style with None -> [] | Some value -> ["style", [value]])
+    @ (match scene with None -> [] | Some value -> ["scene", [value]])
+    @ (match preview with None -> [] | Some value -> ["preview", [value]])
     @ (match expected_equipment with None -> [] | Some value -> ["expected_equipment", [value]]) in
   Uri.to_string (Uri.make ~path:("/api/v1/keepers/" ^ name ^ "/portrait.png") ~query ())
 
@@ -504,6 +508,47 @@ let test_router_art_styles () =
     check int "automatic and explicit style share a tag" 304
       (draw ~if_none_match:(header (draw ~style:automatic ()) "etag") ()).status;
     check int "unknown style refused" 400 (draw ~style:"unknown" ()).status)
+
+let test_router_landscapes () =
+  with_router (fun ~config ~fx router ->
+    let headers = Masc_test_rbac_fixture.admin_headers fx in
+    let request ?scene ?style ?preview ?expected_equipment ?if_none_match size =
+      get ~router ~headers ?if_none_match (path ?size ?scene ?style ?preview ?expected_equipment keeper) in
+    let size = Some "128" in
+    let portrait = request size in
+    let chapel = request ~scene:"chapel" ~if_none_match:(header portrait "etag") size in
+    let tag = header chapel "etag" in
+    check int "square tag does not identify the chapel" 200 chapel.status;
+    check int "chapel revalidates" 304 (request ~scene:"chapel" ~if_none_match:tag size).status;
+    let eclipse = request ~scene:"eclipse" ~if_none_match:tag size in
+    check int "eclipse has its own validator" 200 eclipse.status;
+    List.iter (fun png ->
+      let width, height, _, _ = ihdr png in
+      check (pair int int) "full composition" (128, 72) (width, height)) [chapel.body; eclipse.body];
+    check bool "different painted environments" true (chapel.body <> eclipse.body);
+    let gothic = request ~scene:"chapel" ~style:"gothic" size in
+    let gore = request ~scene:"chapel" ~style:"gore" size in
+    check bool "the foreground follows art style" true (gothic.body <> gore.body);
+    let equipment = require_ok Fun.id
+      (Candle_equipment.read_persisted ~now:Time_compat.now ~base_path:config.Workspace.base_path ~keeper) in
+    let item = List.find (fun item -> Keeper_portrait_item.preview item equipment <> equipment)
+        Keeper_portrait_item.all in
+    let preview = Keeper_portrait_item.id item in
+    let bound outfit = Yojson.Safe.to_string (Keeper_portrait_equipment.to_json outfit) in
+    let fitted = request ~scene:"chapel" ~preview ~if_none_match:tag
+      ~expected_equipment:(bound equipment) size in
+    check int "try-on has its own validator" 200 fitted.status;
+    check bool "try-on changes the rendered outfit" true (fitted.body <> chapel.body);
+    check int "preview never changed the worn outfit" 304 (request ~scene:"chapel" ~if_none_match:tag size).status;
+    check int "stale outfit is rejected before cached landscape" 409
+      (request ~scene:"chapel" ~if_none_match:tag
+         ~expected_equipment:(bound (Keeper_portrait_item.preview item equipment)) size).status;
+    check int "unknown scene is rejected" 400 (request ~scene:"unmapped" size).status;
+    List.iter (fun raw -> check int "invalid landscape width" 400
+      (request ~scene:"chapel" (Some raw)).status) ["63"; "961"; "0x80"];
+    let full = request ~scene:"eclipse" None in
+    let width, height, _, _ = ihdr full.body in
+    check (pair int int) "default scene is wallpaper resolution" (960, 540) (width, height))
 
 let test_router_refusals () =
   with_router (fun ~config:_ ~fx router ->
@@ -768,6 +813,10 @@ let test_router_strict_auth_needs_a_read_token () =
     check int "a reader's token" 200 read.status;
     check string "a PNG" "image/png" (header read "content-type");
     check int "a player's token" 403 (get ~router ~headers:player url).status;
+    let landscape = path ~scene:"chapel" ~size:"64" keeper in
+    check int "anonymous cannot read scenes" 401 (get ~router landscape).status;
+    check int "player cannot read scenes" 403 (get ~router ~headers:player landscape).status;
+    check int "a portrait reader can read scenes" 200 (get ~router ~headers:reader landscape).status;
     let items = item_path keeper in
     check int "Item account rejects anonymous" 401 (get ~router items).status;
     check int "Item account rejects worker on Operator Keeper (D4)" 403
@@ -1264,6 +1313,7 @@ let () =
     ; "router",
       [ test_case "preview preserves current equipment" `Quick test_router_preview_is_read_only
       ; test_case "style selects the PNG and its validator" `Quick test_router_art_styles
+      ; test_case "landscapes follow style, try-on and observed equipment" `Quick test_router_landscapes
       ; test_case "PNG with a strong tag and 304" `Quick test_router_serves_png_with_a_strong_tag
       ; test_case "400 and 404" `Quick test_router_refusals
       ; test_case "Gate operator revisions bypass shared metadata cache" `Quick test_gate_account_revision_uses_current_candle_reading

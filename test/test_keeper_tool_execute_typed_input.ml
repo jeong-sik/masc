@@ -13,7 +13,7 @@ let typed_ok input =
 ;;
 
 let mk_argv ?cwd ?timeout_sec argv : Execute_input.execute_input =
-  { source = Argv argv; cwd; timeout_sec; intent = Auto; background = false }
+  { source = Argv argv; cwd; timeout_sec; intent = Auto; background = false; endpoint = None }
 ;;
 
 let mk_exec executable argv = mk_argv (executable :: argv)
@@ -123,6 +123,7 @@ let cases : case list =
         ; timeout_sec = None
         ; intent = Auto
         ; background = false
+        ; endpoint = None
         }
     ; expect_typed = false
     ; rationale =
@@ -363,6 +364,57 @@ let test_of_json_run_in_background_is_a_boolean_defaulting_to_false () =
     false
     (Execute_input.requests_background
        (`Assoc [ "argv", argv; "run_in_background", `String "yes" ]))
+;;
+
+(* [endpoint] names where one call runs. The parser owns its shape only: a
+   name, or nothing. A blank name is refused rather than read as "the Keeper's
+   own", which would run the command somewhere the caller did not say. *)
+let test_endpoint_is_a_name_or_absent () =
+  let argv = `List [ `String "uname" ] in
+  let endpoint fields =
+    (parse_json_exn (`Assoc (("argv", argv) :: fields))).Execute_input.endpoint
+  in
+  Alcotest.(check (option string)) "omitted is the Keeper's own" None (endpoint []);
+  Alcotest.(check (option string))
+    "null is the Keeper's own"
+    None
+    (endpoint [ "endpoint", `Null ]);
+  Alcotest.(check (option string))
+    "a name is carried trimmed"
+    (Some "mac-builder")
+    (endpoint [ "endpoint", `String " mac-builder " ]);
+  let blank = parse_json_error (`Assoc [ "argv", argv; "endpoint", `String "  " ]) in
+  Alcotest.(check bool)
+    "a blank name is refused with the field's name"
+    true
+    (String_util.contains_substring_ci blank "$.endpoint must name an endpoint");
+  let number = parse_json_error (`Assoc [ "argv", argv; "endpoint", `Int 3 ]) in
+  Alcotest.(check bool)
+    "a number is refused with the field's name"
+    true
+    (String_util.contains_substring_ci number "endpoint");
+  (* The dispatcher reads this field before it parses the rest, so the two
+     readers have to agree, and the early one must not refuse what only the
+     full parser can judge. *)
+  let early json =
+    match Execute_input.requested_endpoint json with
+    | Ok endpoint -> endpoint
+    | Error message -> Alcotest.failf "requested_endpoint failed: %s" message
+  in
+  Alcotest.(check (option string))
+    "requested_endpoint reads the same field"
+    (Some "mac-builder")
+    (early (`Assoc [ "argv", argv; "endpoint", `String " mac-builder " ]));
+  Alcotest.(check (option string))
+    "requested_endpoint leaves an unknown field to of_json"
+    None
+    (early (`Assoc [ "cmd", `String "uname" ]));
+  Alcotest.(check bool)
+    "requested_endpoint refuses a blank name"
+    true
+    (Result.is_error
+       (Execute_input.requested_endpoint
+          (`Assoc [ "argv", argv; "endpoint", `String "" ])))
 ;;
 
 let test_of_json_accepts_single_argv_ssot () =
@@ -1290,6 +1342,10 @@ let suite =
           "of_json_run_in_background_is_a_boolean_defaulting_to_false"
           `Quick
           test_of_json_run_in_background_is_a_boolean_defaulting_to_false
+      ; Alcotest.test_case
+          "of_json_endpoint_is_a_name_or_absent"
+          `Quick
+          test_endpoint_is_a_name_or_absent
       ; Alcotest.test_case
           "of_json_accepts_single_argv_ssot"
           `Quick

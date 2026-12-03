@@ -4,7 +4,10 @@ Run one command inside the Keeper sandbox. Give exactly one of argv or \
 command: argv is one non-empty argv process vector run without a shell, tokens \
 verbatim, and command is one line handed to a real shell. cwd is a relative \
 path inside the path jail, and MASC never interprets program or subcommand \
-meaning. A call runs to completion or stops at timeout_sec, and a sleep loop holds \
+meaning. endpoint names another SSH endpoint the operator registered and runs \
+this one call there, in this Keeper's folder on that endpoint; files do not \
+follow between endpoints, and only a Keeper whose own sandbox is remote_ssh \
+can name one. A call runs to completion or stops at timeout_sec, and a sleep loop holds \
 the turn for the whole wait. With run_in_background true the call returns a \
 request_id at once and the result arrives later as a tool-result receipt \
 that wakes the Keeper; a server restart ends the run and the receipt says \
@@ -85,3 +88,9 @@ name = "run_in_background"
 type = "boolean"
 default = false
 description = "true returns a request_id at once and runs the command on the server until it exits or reaches timeout_sec. Defaults to false."
+
+[[params]]
+name = "endpoint"
+type = "string"
+min_length = 1
+description = "Name of a registered SSH endpoint that runs this one call. Omit to run in the Keeper's own sandbox. An unregistered name is refused before anything connects."

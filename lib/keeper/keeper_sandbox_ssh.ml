@@ -58,22 +58,65 @@ let resolve_endpoint_name ~base_path ~name:endpoint_name =
             endpoint_name)
 ;;
 
-let resolve_endpoint ~base_path ~keeper_name =
+let home_endpoint_name ~base_path ~keeper_name =
   let* defaults =
     Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
       ~base_path keeper_name
     |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string
   in
-  let* endpoint_name =
-    match defaults.remote_endpoint with
-    | Some name when String.trim name <> "" -> Ok (String.trim name)
-    | _ ->
-      Error
-        (Printf.sprintf
-           "remote_ssh_endpoint_missing: keeper %s has no remote_endpoint"
-           keeper_name)
-  in
+  match defaults.remote_endpoint with
+  | Some name when String.trim name <> "" -> Ok (String.trim name)
+  | Some _ | None ->
+    Error
+      (Printf.sprintf
+         "remote_ssh_endpoint_missing: keeper %s has no remote_endpoint"
+         keeper_name)
+;;
+
+let resolve_endpoint ~base_path ~keeper_name =
+  let* endpoint_name = home_endpoint_name ~base_path ~keeper_name in
   resolve_endpoint_name ~base_path ~name:endpoint_name
+;;
+
+type call_endpoint_error =
+  | Endpoint_unavailable of string
+  | Endpoint_refused of string
+
+(* An account declared [private_home = true] is one Keeper's alone: the
+   Observe box reads the whole account and answers without the judge
+   ({!Keeper_sandbox_shell_ir_target.observe_route_for_endpoint}). The
+   declaration carries no owner, so the only Keeper known to be that one is
+   the Keeper whose manifest names the endpoint as its own. *)
+let resolve_call_endpoint ~base_path ~keeper_name ~requested =
+  let unavailable result =
+    Result.map_error (fun detail -> Endpoint_unavailable detail) result
+  in
+  match requested with
+  | None -> unavailable (resolve_endpoint ~base_path ~keeper_name)
+  | Some requested ->
+    let* home = unavailable (home_endpoint_name ~base_path ~keeper_name) in
+    let* runtime_config =
+      unavailable (read_runtime_config ~base_path ~context:("endpoint " ^ requested))
+    in
+    (match Runtime_schema.exec_ssh_endpoint runtime_config requested with
+     | None ->
+       Error
+         (Endpoint_refused
+            (Printf.sprintf
+               "remote_ssh_endpoint_unknown: endpoint %s is not declared in [exec.ssh.endpoints]"
+               requested))
+     | Some endpoint ->
+       if endpoint.Exec_ssh_endpoint.private_home
+          && not (String.equal endpoint.Exec_ssh_endpoint.name home)
+       then
+         Error
+           (Endpoint_refused
+              (Printf.sprintf
+                 "remote_ssh_endpoint_private_home: endpoint %s declares private_home = true and is not keeper %s's own endpoint (%s); a call may name another endpoint only when its account is shared"
+                 requested
+                 keeper_name
+                 home))
+       else Ok endpoint)
 ;;
 
 let ssh_bin_override : string option Atomic.t = Atomic.make None

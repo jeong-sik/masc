@@ -212,6 +212,7 @@ let approved_execute_input =
     ~cwd:"/repo"
     ~sandbox_profile:"docker"
     ~sandbox_target:"docker:masc"
+    ~ssh_endpoint:None
     ~network_mode:Keeper_types_profile_sandbox.Network_none
 ;;
 
@@ -241,6 +242,7 @@ let test_execute_gate_input_round_trips () =
       ~cwd:"/approved"
       ~sandbox_profile:"docker"
       ~sandbox_target:"docker:masc"
+    ~ssh_endpoint:None
     ~network_mode:Keeper_types_profile_sandbox.Network_none
   in
   let submitted =
@@ -263,6 +265,90 @@ let test_execute_gate_input_round_trips () =
       "re-submitting the replayed arguments rebuilds the approved Gate input"
       submitted
       (producer replayed)
+;;
+
+(* An SSH route used to be named in the Gate input by its host alone. One
+   host carries several accounts, each declared as its own endpoint, and a
+   Keeper can now name any registered endpoint per call, so an approval for
+   one account must not match a request for another. The declaration is in
+   the input; a route that is not SSH adds nothing, so approvals stored for
+   those routes still match. *)
+let test_execute_gate_input_tells_ssh_endpoints_apart () =
+  let endpoint : Exec_ssh_endpoint.t =
+    { name = "build-box"
+    ; host = "build.example"
+    ; user = "masc"
+    ; port = 22
+    ; identity_file = ".masc/ssh/build-box.key"
+    ; known_hosts_file = ".masc/ssh/known_hosts.d/build-box"
+    ; remote_root = "/srv/masc/playground"
+    ; connect_timeout_sec = 10
+    ; max_concurrent_sessions = 8
+    ; env_allowlist = []
+    ; capabilities = []
+    ; private_home = false
+    ; allowed_paths = []
+    }
+  in
+  let producer ?(sandbox_profile = "remote_ssh") ?(sandbox_target = "ssh:build.example")
+      ssh_endpoint
+    =
+    Masc.Keeper_tool_execute_runtime.execute_gate_input
+      ~input:(`Assoc [ "argv", `List [ `String "make"; `String "install" ] ])
+      ~cwd:"/srv/masc/playground/keeper-a"
+      ~sandbox_profile
+      ~sandbox_target
+      ~ssh_endpoint
+      ~network_mode:Keeper_types_profile_sandbox.Network_none
+  in
+  let fingerprint = Keeper_approval_request_fingerprint.request_fingerprint in
+  let same_host_other_account = { endpoint with name = "build-box-admin"; user = "admin" } in
+  let approved = producer (Some endpoint) in
+  Alcotest.(check string)
+    "the same declaration is the same request"
+    (fingerprint approved)
+    (fingerprint (producer (Some endpoint)));
+  Alcotest.(check bool)
+    "another account on the same host is another request"
+    false
+    (String.equal
+       (fingerprint approved)
+       (fingerprint (producer (Some same_host_other_account))));
+  Alcotest.(check bool)
+    "a declaration edited after approval is another request"
+    false
+    (String.equal
+       (fingerprint approved)
+       (fingerprint (producer (Some { endpoint with remote_root = "/srv/replaced" }))));
+  (match approved with
+   | `Assoc fields ->
+     Alcotest.check
+       json
+       "the input names the endpoint and carries its declaration"
+       (`Assoc
+          [ "name", `String "build-box"
+          ; "config_toml", `String (Exec_ssh_endpoint.to_toml endpoint)
+          ])
+       (Option.value (List.assoc_opt "endpoint" fields) ~default:`Null)
+   | _ -> Alcotest.fail "Gate input is not an object");
+  (match producer ~sandbox_profile:"docker" ~sandbox_target:"docker:masc" None with
+   | `Assoc fields ->
+     Alcotest.(check (list string))
+       "a route that is not SSH keeps the input it had"
+       [ "schema"; "input"; "cwd"; "sandbox_profile"; "sandbox_target"; "network_mode" ]
+       (List.map fst fields)
+   | _ -> Alcotest.fail "Gate input is not an object");
+  match Masc.Keeper_tool_execute_runtime.replay_args_of_gate_input approved with
+  | Error detail -> Alcotest.fail detail
+  | Ok replayed ->
+    Alcotest.check
+      json
+      "the declaration is approval context, not a replayed argument"
+      (`Assoc
+         [ "cwd", `String "/srv/masc/playground/keeper-a"
+         ; "argv", `List [ `String "make"; `String "install" ]
+         ])
+      replayed
 ;;
 
 (* The approved [cwd] is part of the effect the operator authorized, so it
@@ -1013,6 +1099,7 @@ let test_execute_summary_is_the_first_command_line () =
       ~cwd:"/repo"
       ~sandbox_profile:"docker"
       ~sandbox_target:"docker:masc"
+    ~ssh_endpoint:None
     ~network_mode:Keeper_types_profile_sandbox.Network_none
   in
   Alcotest.check
@@ -1459,6 +1546,10 @@ let () =
             "producer round trip keeps the resolved cwd"
             `Quick
             test_execute_gate_input_round_trips
+        ; Alcotest.test_case
+            "an SSH approval names the endpoint and its declaration"
+            `Quick
+            test_execute_gate_input_tells_ssh_endpoints_apart
         ; Alcotest.test_case
             "approval-time envelope is not replayed"
             `Quick

@@ -110,7 +110,7 @@ let test_execute_network_change_does_not_spend_approval () =
     let make_input network_mode args =
       Masc.Keeper_tool_execute_runtime.execute_gate_input
         ~input:args ~cwd:"/repo" ~sandbox_profile:"docker"
-        ~sandbox_target:"docker:fixture" ~network_mode
+        ~sandbox_target:"docker:fixture" ~ssh_endpoint:None ~network_mode
     in
     let module Network = Keeper_types_profile_sandbox in
     let approved_input =

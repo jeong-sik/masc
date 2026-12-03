@@ -35,6 +35,7 @@ let gate_input ?(profile = "docker") ?(target = "docker:masc-keeper-sandbox:loca
     ~cwd:"/home/keeper/playground"
     ~sandbox_profile:profile
     ~sandbox_target:target
+    ~ssh_endpoint:None
     ~network_mode:Keeper_types_profile_sandbox.Network_none
 ;;
 
@@ -44,6 +45,7 @@ let command_gate_input ?(profile = "docker") ?(target = "docker:masc-keeper-sand
     ~cwd:"/home/keeper/playground"
     ~sandbox_profile:profile
     ~sandbox_target:target
+    ~ssh_endpoint:None
     ~network_mode:Keeper_types_profile_sandbox.Network_none
 ;;
 
@@ -52,7 +54,7 @@ let test_network_none_does_not_allow_mounted_writes () =
     Keeper_tool_execute_runtime.execute_gate_input
       ~input:(`Assoc [ "argv", `List [ `String "touch"; `String "mounted-file" ] ])
       ~cwd:"/home/keeper/playground"
-      ~sandbox_profile:"docker" ~sandbox_target:"docker:fixture" ~network_mode
+      ~sandbox_profile:"docker" ~sandbox_target:"docker:fixture" ~ssh_endpoint:None ~network_mode
   in
   List.iter (fun mode ->
     match Readonly.classify_request ~operation:"tool_execute"

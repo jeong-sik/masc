@@ -22,7 +22,7 @@ related: ["remote-ssh-readiness-is-checked-by-the-request-not-by-a-clock", "effe
 - 첫 층은 집이 `remote_ssh` 인 Keeper 만 다룬다. 집이 Docker 나 microVM 인 Keeper 는 턴 하나가 sandbox 종류 하나에 묶여 있어 고칠 곳이 더 많다. 따로 다룬다(§3.4).
 - 서버는 기기를 골라 주지 않는다. 목록을 보여 주고 Keeper 가 이름으로 고른다.
 
-운영자가 정할 것은 §6 의 D1~D4 다.
+운영자가 정할 것은 §6 의 D1~D3 이다.
 
 ## 1. 지금
 
@@ -54,6 +54,7 @@ Keeper 가 자기 sandbox 에 없는 것(다른 OS, 다른 도구, 남는 CPU)�
 - `Execute`·`Read`·`Write`·`Edit`·`Grep` 이 선택 인자 `endpoint` 를 받는다. 없으면 집에서 돈다.
 - 등록부에 있는 이름이면 그 기기로 간다. 등록부에 없는 이름은 SSH 연결을 열지 않고 거절한다.
 - `private_home = true` 인 기기는 그 기기가 집인 Keeper 만 부른다. 다른 Keeper 가 부르면 거절한다. 운영자가 이미 적어 둔 선언을 따르는 것이고, 새 설정은 없다.
+- 주인이 있는 기기를 다른 Keeper 도 쓰게 하려면 같은 기기에 계정을 하나 더 두고 endpoint 를 하나 더 선언한다. endpoint 는 기기가 아니라 기기의 계정 하나다. runbook §4 에 이미 있는 방법이다.
 - 호출의 경로는 그 기기의 `remote_root/<keeper>` 를 기준으로 읽는다. 집의 경로와 다른 기기의 경로는 서로 다른 파일이다.
 - 그 기기에 Keeper 의 작업 폴더가 없으면 호출은 지금 있는 `remote_ssh_keeper_root_missing` 으로 끝난다. 운영자가 그 기기에 bootstrap 을 돌려 폴더를 만든다.
 - 다섯 도구가 돈 기기 이름을 실행 증거에 남긴다.
@@ -92,7 +93,9 @@ note = "macOS, arm64. Xcode 와 iOS 시뮬레이터가 있다"
 - 그렇게 설치하지 않은 기기는 지금과 같다. 상자를 못 만들면 shim 이 요청을 거절한다. 서버 쪽 설정 한 줄로 Linux 기기의 상자가 꺼지는 일은 없다.
 - Gate 는 건드리지 않는다. 요청을 judge 가 볼지는 지금처럼 Gate 가 정한다. 이 기기에는 Observe 상자가 없으니 Auto Judge 에서는 앞선 규칙이 허락하지 않은 요청이 judge 로 간다. judge 없이 돌리려면 지금 있는 Always Allow 를 쓴다.
 - 그 계정이 읽고 쓸 수 있는 것은 그 기기를 부르는 Keeper 모두가 읽고 쓴다. 다른 Keeper 의 폴더와 토큰도 그렇다.
-- 그 계정에 `sudo` 가 있으면 Keeper 도 쓴다. 상자가 걸던 권한 상승 금지(`no_new_privs`)가 없기 때문이다. 지금 bootstrap 은 그 계정에 `sudo -n` 을 요구한다. 그래서 `whole_machine` 의 bootstrap 은 root 없이 돌게 한다(D3). shim 과 설정을 계정의 홈에 두고, Keeper 폴더는 첫 호출 때 계정이 직접 0700 으로 만든다.
+- Keeper 가 그 기기에서 `sudo` 를 쓸지는 운영자가 고른다(운영자 결정, 2026-12-03). 고르는 곳은 그 기기의 sudoers 하나다. 계정에 비밀번호 없는 `sudo` 를 주면 Keeper 도 쓰고, 안 주면 못 쓴다. 상자가 걸던 권한 상승 금지(`no_new_privs`)가 없으니 masc 가 따로 막지 않는다.
+- masc 는 어느 쪽도 요구하지 않는다. 지금 bootstrap 은 계정에 `sudo -n` 이 있어야 돈다. `whole_machine` 의 bootstrap 은 `sudo` 가 없어도 돌게 한다. 그때는 shim 과 설정을 계정의 홈에 두고, Keeper 폴더는 첫 호출 때 계정이 직접 0700 으로 만든다.
+- shim 은 그 계정이 `sudo -n` 을 쓸 수 있는지를 probe 로 알린다. Keeper 는 목록에서 그 기기에서 `sudo` 가 되는지 본다.
 - macOS 용 shim 빌드가 필요하다(§7).
 
 ### 3.4 하지 않는 것
@@ -121,7 +124,7 @@ L1 만으로는 Keeper 가 기기 이름을 알 길이 없다. L2 까지 병합�
 
 - L1: `scripts/keeper-first-turn-smoke.py --backend remote_ssh` 에 둘째 endpoint 를 더한다. 첫 턴이 집에 파일 하나, 다른 기기에 파일 하나를 쓴다. 증거의 기기 이름이 서로 다르고, 집에 쓴 파일이 다른 기기에 없으면 통과다.
 - L1 거절: 등록부에 없는 이름과 남의 `private_home` 기기를 부른다. 둘 다 거절이 오고 SSH 연결이 하나도 열리지 않으면 통과다.
-- L3: 같은 두 턴 시험을 macOS 기기에서 돌린다. 그 계정에 `sudo` 가 없는 채로 bootstrap 과 쓰기·읽기·고치기·실행이 끝나면 통과다.
+- L3: 같은 두 턴 시험을 macOS 기기에서 두 번 돌린다. 한 번은 계정에 `sudo` 가 없는 채로, 한 번은 비밀번호 없는 `sudo` 를 준 채로다. 둘 다 bootstrap 과 쓰기·읽기·고치기·실행이 끝나고, probe 가 알린 `sudo` 가능 여부가 실제와 같으면 통과다.
 - Keeper 가 스스로 고르는지는 도구 장부에서 본다. Keeper 별로 `endpoint` 를 적은 호출 수를 센다. 이 수는 관측이고 행동을 막는 데 쓰지 않는다.
 
 ## 6. 운영자가 정할 것
@@ -130,13 +133,12 @@ L1 만으로는 Keeper 가 기기 이름을 알 길이 없다. L2 까지 병합�
 |---|---|---|
 | D1 | 인자 이름. 등록부의 말을 따라 `endpoint` 로 적었다 | `endpoint` |
 | D2 | L1 에서 인자를 받는 도구 | 다섯 다. 다른 기기에서 일하려면 읽고 쓰는 도구도 그 기기로 가야 한다 |
-| D3 | `whole_machine` 기기의 bootstrap 이 root 를 쓸지. 쓰면 지금 bootstrap 을 거의 그대로 쓰지만 그 계정에 `sudo -n` 이 남아 Keeper 가 그 기기의 root 가 된다 | root 없이. sudoers 를 고칠 일도 없다 |
-| D4 | `private_home = true` 기기를 다른 Keeper 가 부를 수 있게 할지 | 못 부른다. 부르면 judge 없이 주인 Keeper 의 토큰을 읽는다 |
+| D3 | `private_home = true` 기기를 다른 Keeper 가 부를 수 있게 할지 | 못 부른다. 부르면 judge 없이 주인 Keeper 의 토큰을 읽는다. 운영자 의견(2026-12-03)도 "주인이 있으면 계정을 만들어 쓴다"다. 확정은 아니다 |
 
 ## 7. 확인하지 못한 것
 
 - shim 이 macOS 에서 도는지 모른다. `bin/dune` 은 `masc-exec-shim` 을 OS 조건 없이 빌드하고 C stub 에 Linux 가 아닌 갈래가 있어 빌드는 될 것으로 보인다. 빌드해 보지 않았다. 릴리스 자산은 Linux amd64 와 arm64 뿐이다.
-- shim 과 그 설정을 `/etc` 와 `/usr/local` 밖에 둘 수 있는지 읽지 않았다. D3 의 권장안이 여기에 달려 있다.
+- shim 과 그 설정을 `/etc` 와 `/usr/local` 밖에 둘 수 있는지 읽지 않았다. `sudo` 없는 계정에 설치하는 길이 여기에 달려 있다.
 - SSH 세션에서 Xcode 빌드, iOS 시뮬레이터, Safari 조작이 되는지 재지 않았다. 화면에 로그인한 세션이 필요할 수 있다. L3 전에 그 기기에서 직접 잰다.
 - 집이 아닌 기기에 Keeper 폴더가 얼마나 쌓이는지 모른다. 청소 스크립트가 macOS 에서 도는지도 읽지 않았다.
 - Dashboard 쪽 코드는 읽지 않았다.
@@ -157,6 +159,7 @@ GitHub Actions 의 self-hosted runner 와 모양이 닮았다. 기기를 이름�
 ## 9. 뒤따르는 것
 
 - 집이 Docker·microVM 인 Keeper 가 SSH 기기를 부르는 길. 턴의 sandbox 종류 고정을 호출 단위로 바꾼다.
+- bootstrap 이 기기에 계정을 만들어 주는 길. 계정을 Keeper 마다 따로 두면 Landlock 이 없는 OS 에서도 OS 권한으로 Keeper 를 가른다. 계정을 만들려면 그 기기의 관리자 권한이 필요하다.
 - Windows 기기.
 - 명령을 돌리지 않고 보고 누르는 기기(Android 폰, iOS 시뮬레이터). Lane Add-on 으로 붙이는 길을 본다.
 - Candle 로 기기와 저장 공간을 더 배정해 보는 실험.

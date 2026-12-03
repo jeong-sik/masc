@@ -34,6 +34,7 @@ type dataset_invalidation =
   | Dataset_wiki
   | Dataset_infra_sandboxes
   | Dataset_candle_ledger
+  | Dataset_candle_shop_receipts
   | Dataset_memory_diff
   | Dataset_logs
   | Dataset_health

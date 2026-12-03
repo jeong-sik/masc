@@ -1,5 +1,5 @@
 import { html } from 'htm/preact'
-import { useCallback, useEffect, useId, useRef, useState } from 'preact/hooks'
+import { useCallback, useEffect, useId, useState } from 'preact/hooks'
 import { authSession, sessionEpoch } from '../../core/auth'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { formatObserved } from '../../core/resource-cache'
@@ -13,7 +13,7 @@ import { readShopReceipts, type ShopReceipt } from './shopkeeper-receipts-api'
 import type { KeeperRosterItem } from './types'
 import './shopkeeper-receipts.css'
 
-type Buyer = Pick<KeeperRosterItem, 'name' | 'ownership' | 'candle_account_revision'>
+type Buyer = Pick<KeeperRosterItem, 'name' | 'ownership'>
 
 const REACTIONS = {
   head: '상인은 빈 정수리에 손을 얹었다.',
@@ -51,22 +51,15 @@ function ReceiptBook({ keeper }: { readonly keeper: Buyer }) {
   const name = keeper.name
   const [cursors, setCursors] = useState<readonly (number | null)[]>([null])
   const before = cursors.at(-1) ?? null
-  const previousRevision = useRef(keeper.candle_account_revision)
   const read = useKeeperRead(useCallback(
     (signal: AbortSignal) => readShopReceipts(name, before, signal), [name, before],
   ))
   const refresh = read.refresh
   const [selected, setSelected] = useState<number | null>(null)
   useEffect(() => {
-    if (previousRevision.current !== keeper.candle_account_revision) {
-      previousRevision.current = keeper.candle_account_revision
-      void refresh()
-    }
-  }, [keeper.candle_account_revision, refresh])
-  useEffect(() => {
     const reread = () => { void refresh() }
     const frames = subscribeObserverFrames(frame => {
-      if (extractObserverTopics(frame).includes('candle_ledger')) reread()
+      if (extractObserverTopics(frame).includes('candle_shop_receipts')) reread()
     })
     const reconnect = subscribeObserverReconnect(reread)
     const resync = subscribeObserverResync(reread)

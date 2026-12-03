@@ -42,6 +42,7 @@ type dataset_invalidation =
   | Dataset_wiki
   | Dataset_infra_sandboxes
   | Dataset_candle_ledger
+  | Dataset_candle_shop_receipts
   | Dataset_memory_diff
   | Dataset_logs
   | Dataset_health
@@ -198,6 +199,7 @@ let dataset_of_wire ~keeper name =
   | "scheduled_automation" -> Dataset_scheduled_automation
   | "wiki" -> Dataset_wiki
   | "infra_sandboxes" | "sandboxes" -> Dataset_infra_sandboxes
+  | "candle_shop_receipts" -> Dataset_candle_shop_receipts
   | "candle_ledger" | "candle" -> Dataset_candle_ledger
   | "memory_diff" -> Dataset_memory_diff
   | "logs" -> Dataset_logs

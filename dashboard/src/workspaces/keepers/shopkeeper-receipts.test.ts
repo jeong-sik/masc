@@ -1,6 +1,8 @@
 import { html } from 'htm/preact'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { observerHeaders } from '../../../fixtures/observer/headers'
+import { resetObserverStateForTests, startObserverStream, subscribeObserverFrames, viewProvenance } from '../../core/observer'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { ShopkeeperPortrait } from './shopkeeper-receipts'
@@ -14,9 +16,32 @@ const trigger = { name: /상점 주인.*영수증 서랍/ }
 const page = (keeper = lumen) => html`<${ShopkeeperPortrait} keeper=${keeper} />`
 const reply = (receipts: unknown[], keeper = lumen.name as string) => Response.json({ keeper, receipts, next_before_seq: null })
 
+async function openObserver() {
+  let writer!: ReadableStreamDefaultController<Uint8Array>
+  let sequence = 0
+  const stream = new ReadableStream<Uint8Array>({ start(controller) { writer = controller } })
+  void startObserverStream({
+    autoReconnect: false,
+    fetchImpl: async () => new Response(stream, { headers: observerHeaders }),
+  })
+  await waitFor(() => expect(viewProvenance.value).toBe('LIVE SSE'))
+  return async (dataset: string, count = 1) => {
+    const last = String(sequence + count)
+    const delivered = new Promise<void>(resolve => {
+      const unsubscribe = subscribeObserverFrames(frame => {
+        if (frame.id === last) { unsubscribe(); resolve() }
+      })
+    })
+    const wire = Array.from({ length: count }, () =>
+      `id: ${++sequence}\nevent: workspace_dataset_changed\ndata: ${JSON.stringify({ type: 'workspace_dataset_changed', dataset })}\n\n`).join('')
+    writer.enqueue(new TextEncoder().encode(wire))
+    await act(async () => { await delivered })
+  }
+}
+
 describe('shopkeeper receipt drawer', () => {
   beforeEach(() => { resetAuthStateForTests(); authSession.value = makeSignedInSession({ role: 'admin' }) })
-  afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetAuthStateForTests() })
+  afterEach(() => { cleanup(); resetObserverStateForTests(); vi.unstubAllGlobals(); resetAuthStateForTests() })
 
   it('reads only when opened and prints each historical purchase using its own item and price', async () => {
     const get = vi.fn(() => Promise.resolve(reply([lantern, another, crown])))
@@ -89,15 +114,43 @@ describe('shopkeeper receipt drawer', () => {
   })
 
   it('withholds a previously empty observation while its projection is rebuilding', async () => {
+    const announce = await openObserver()
     const get = vi.fn().mockResolvedValueOnce(reply([]))
       .mockResolvedValueOnce(Response.json({ error: 'candle_receipts_rebuilding' }, { status: 503 }))
+      .mockResolvedValueOnce(reply([crown]))
     vi.stubGlobal('fetch', get)
     const view = render(page())
     fireEvent.click(view.getByRole('button', trigger))
     await view.findByText('아직 이 Keeper의 구매 영수증이 없습니다.')
-    view.rerender(html`<${ShopkeeperPortrait} keeper=${{ ...lumen, candle_account_revision: '2' }} />`)
+    await announce('candle_shop_receipts')
     await view.findByRole('alert')
     expect(view.queryByText('아직 이 Keeper의 구매 영수증이 없습니다.')).toBeNull()
+    await announce('candle_ledger')
+    expect(get).toHaveBeenCalledTimes(2)
+    await announce('candle_shop_receipts')
+    await view.findByRole('article', { name: '영수증 7' })
+  })
+
+  it('ignores wallet grants and reads the open page when the receipt projection changes', async () => {
+    const announce = await openObserver()
+    const get = vi.fn()
+      .mockResolvedValueOnce(Response.json({ keeper: lumen.name, receipts: [lantern], next_before_seq: 18 }))
+      .mockResolvedValueOnce(reply([crown]))
+      .mockResolvedValueOnce(reply([crown]))
+    vi.stubGlobal('fetch', get)
+    const view = render(page())
+    fireEvent.click(view.getByRole('button', trigger))
+    await view.findByRole('article', { name: '영수증 18' })
+    await announce('candle_ledger', 100)
+    view.rerender(html`<${ShopkeeperPortrait} keeper=${{ ...lumen, candle_account_revision: '100' }} />`)
+    expect(get).toHaveBeenCalledTimes(1)
+    fireEvent.click(view.getByRole('button', { name: '이전 영수증' }))
+    await view.findByRole('article', { name: '영수증 7' })
+    await announce('candle_shop_receipts')
+    expect(get.mock.calls.map(([url]) => url)).toEqual([path, path + '?before_seq=18', path + '?before_seq=18'])
+    fireEvent.click(view.getByRole('button', trigger))
+    await announce('candle_shop_receipts')
+    expect(get).toHaveBeenCalledTimes(3)
   })
 
   it('leaves the drawer empty when the buyer has no purchase', async () => {
@@ -128,6 +181,7 @@ describe('shopkeeper receipt drawer', () => {
   })
 
   it('keeps the last receipt during a transient refresh failure and clears it when access is denied', async () => {
+    const announce = await openObserver()
     const receipts = vi.fn()
       .mockResolvedValueOnce(reply([crown]))
       .mockResolvedValueOnce(Response.json({ error: 'temporary failure' }, { status: 500 }))
@@ -138,7 +192,7 @@ describe('shopkeeper receipt drawer', () => {
     const view = render(page())
     fireEvent.click(view.getByRole('button', trigger))
     await view.findByRole('article', { name: '영수증 7' })
-    view.rerender(html`<${ShopkeeperPortrait} keeper=${{ ...lumen, candle_account_revision: '2' }} />`)
+    await announce('candle_shop_receipts')
     const alert = await view.findByRole('alert')
     expect(alert.textContent).toContain('마지막 조회 표시 중')
     expect(view.getByRole('article', { name: '영수증 7' })).toBeTruthy()

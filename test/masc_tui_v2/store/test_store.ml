@@ -11383,13 +11383,27 @@ let test_shop_receipts_follow_the_buyer () =
   let back, _ = press paged ">" in
   Alcotest.(check (option int)) "going newer still reaches the earlier page"
     (Some 3) (Option.map (fun (r : Wire_wardrobe.receipt) -> r.seq) (selected back));
-  let refresh (m : Model.t) =
-    Update.step ~now:t1 m (Msg.Sse_event { epoch = m.epoch; event = Msg.Sse_observer_delivery
-      { cursor = None; decoded = Wire_observer.Event
-          (Wire_observer.Dataset_changed Wire_observer.Dataset_candle_ledger) } }) in
+  let announce dataset (m : Model.t) =
+    let data = Yojson.Safe.to_string (`Assoc ["type", `String "workspace_dataset_changed"; "dataset", `String dataset]) in
+    let delivery = Wire_observer.decode_frame { id = None; data } in
+    Update.step ~now:t1 m (Msg.Sse_event { epoch = m.epoch; event = Msg.Sse_observer_delivery delivery })
+  in
+  let refresh = announce "candle_shop_receipts" in
   let asking = List.filter_map (function
     | Cmd.Http_get { req = Cmd.Get_shop_receipts { generation; _ }; _ } -> Some generation
     | _ -> None) in
+  let wallet, wallet_cmds = announce "candle_ledger" browsed in
+  let wallet_reads = Cmd.flatten wallet_cmds in
+  Alcotest.(check bool) "ledger event still reads wallet and ledger" true
+    (List.exists (function Cmd.Http_get { req = Cmd.Get_keeper_items _; _ } -> true | _ -> false) wallet_reads
+     && List.exists (function Cmd.Http_get { req = Cmd.Get_candle_ledger _; _ } -> true | _ -> false) wallet_reads);
+  let _, receipt_gets = List.fold_left (fun (m, gets) () ->
+      let next, cmds = announce "candle_ledger" m in
+      next, List.length (asking (Cmd.flatten cmds)) + gets)
+      (wallet, List.length (asking wallet_reads)) (List.init 99 (fun _ -> ())) in
+  Alcotest.(check int) "one hundred ordinary ledger events leave receipts alone" 0 receipt_gets;
+  let _, closed_cmds = refresh model in
+  Alcotest.(check int) "closed drawer does not read the projection" 0 (List.length (asking (Cmd.flatten closed_cmds)));
   let refresh_book model =
     let next, commands = refresh model in
     match asking (Cmd.flatten commands) with

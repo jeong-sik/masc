@@ -63,7 +63,7 @@ let test_edit_carries_both_sides () =
       check string "before" "let x = 1" before;
       check string "after" "let x = 2" after;
       check bool "replace_all defaults to one occurrence" false replace_all
-  | Change.Written _ | Change.Inserted _ | Change.Materialized _ -> fail "expected Edited"
+  | Change.Written _ | Change.Inserted _ | Change.Materialized _ | Change.Received_from_host -> fail "expected Edited"
 ;;
 
 let test_edit_reads_replace_all () =
@@ -72,7 +72,7 @@ let test_edit_reads_replace_all () =
   in
   match change.Change.kind with
   | Change.Edited { replace_all; _ } -> check bool "replace_all" true replace_all
-  | Change.Written _ | Change.Inserted _ | Change.Materialized _ -> fail "expected Edited"
+  | Change.Written _ | Change.Inserted _ | Change.Materialized _ | Change.Received_from_host -> fail "expected Edited"
 ;;
 
 let test_write_carries_content () =
@@ -83,7 +83,7 @@ let test_write_carries_content () =
   in
   match change.Change.kind with
   | Change.Written { content } -> check string "content" "whole body" content
-  | Change.Edited _ | Change.Inserted _ | Change.Materialized _ -> fail "expected Written"
+  | Change.Edited _ | Change.Inserted _ | Change.Materialized _ | Change.Received_from_host -> fail "expected Written"
 ;;
 
 let test_edit_carries_producer_line_evidence_through_redaction () =
@@ -609,7 +609,7 @@ let test_folding_in_batches_equals_reading_at_once () =
       (fun (c : Change.t) ->
         match c.Change.kind with
         | Change.Edited { before; _ } -> before
-        | Change.Written _ | Change.Inserted _ | Change.Materialized _ -> "")
+        | Change.Written _ | Change.Inserted _ | Change.Materialized _ | Change.Received_from_host -> "")
       tally.Change.changes
   in
   check (list string) "same changes in the same order"
@@ -642,7 +642,7 @@ let test_classify_all_preserves_order () =
       (fun (c : Change.t) ->
         match c.Change.kind with
         | Change.Edited { before; _ } -> before
-        | Change.Written _ | Change.Inserted _ | Change.Materialized _ -> "")
+        | Change.Written _ | Change.Inserted _ | Change.Materialized _ | Change.Received_from_host -> "")
       changes
   in
   check (list string) "order" [ "first"; "second" ] befores
@@ -706,7 +706,7 @@ let test_a_memo_projects_as_the_comment_line_the_file_received () =
   | Change.Inserted { line; text } ->
       check int "the line it went above" 3 line;
       check string "the comment as written" "(* masc(alpha) question: why three *)" text
-  | Change.Edited _ | Change.Written _ | Change.Materialized _ -> fail "expected Inserted"
+  | Change.Edited _ | Change.Written _ | Change.Materialized _ | Change.Received_from_host -> fail "expected Inserted"
 ;;
 
 (* [keeper_artifact_transfer] is one handler with two actions. [materialize]
@@ -728,6 +728,7 @@ let test_materialize_is_a_file_change () =
          (materialize_input ()))
   in
   match change.Change.kind with
+  | Change.Received_from_host -> fail "expected Materialized"
   | Change.Materialized { sha256 } -> check string "blob sha256" (String.make 64 'a') sha256
   | Change.Edited _ | Change.Written _ | Change.Inserted _ -> fail "expected Materialized"
 ;;

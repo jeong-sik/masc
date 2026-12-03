@@ -267,6 +267,9 @@ export function extractChangeBeforeAfter(change: unknown): { before: string; aft
         unified: `@@ -${startLine},0 +${startLine},${insertedLines.length} @@\n${hunkBody}`,
       }
     }
+    if (rec.kind === 'from_host') {
+      return { before: '', after: '[received from host]' }
+    }
     if (rec.kind === 'materialize') {
       const sha = typeof rec.sha256 === 'string' && rec.sha256.trim() ? rec.sha256.trim() : 'unknown'
       return {

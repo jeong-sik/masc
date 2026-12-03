@@ -133,18 +133,42 @@ let materialize ~base_path ~(artifact : Keeper_peer_artifact_ref.t) ~path ~fetch
 
 let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
   let fail class_ detail = Keeper_tool_execution.failure ~class_ detail in
+  (* A complete binary transfer reads one byte past the configured ceiling. *)
+  let ceiling = Env_config_keeper.KeeperPeerArtifact.max_bytes () in
+  let read_sandbox path = Keeper_tool_filesystem_runtime.read_sandbox_raw_prefix ?turn_sandbox_factory
+      ~config ~meta ~path ~max_bytes:(ceiling + 1) () in
+  let with_host run =
+    let result =
+      let* room = Keeper_host_exchange.prepare ~base_path:config.Workspace.base_path ~keeper:meta.Keeper_meta_contract.name in
+      run room in
+    match result with
+    | Ok execution -> execution
+    | Error reason -> fail Tool_result.Workflow_rejection (Keeper_host_exchange.error_message reason) in
+  let describe (entry : Keeper_host_exchange.entry) =
+    `Assoc ["name", `String entry.name; "bytes", `Int entry.bytes; "sha256", `String entry.sha256] in
   match Keeper_peer_artifact_request.of_json args with
   | Error detail -> fail Tool_result.Policy_rejection detail
+  | Ok Host_list -> with_host (fun room ->
+      let* entries, skipped = Keeper_host_exchange.incoming room ~max_bytes:ceiling in
+      Ok (Keeper_tool_execution.success_data (`Assoc [
+        "files", `List (List.map (fun (name, bytes) -> `Assoc ["name", `String name; "bytes", `Int bytes]) entries); "unavailable", `List (List.map (fun n -> `String n) skipped)])))
+  | Ok (To_host { path; name }) -> with_host (fun room ->
+      match read_sandbox path with
+      | Error (Keeper_sandbox_read_backend.Missing_file detail | Not_a_file detail | Read_refused detail) ->
+        Ok (fail Tool_result.Workflow_rejection detail)
+      | Error (Read_failed detail) -> Ok (fail Tool_result.Runtime_failure detail)
+      | Ok bytes when String.length bytes > ceiling -> Error Keeper_host_exchange.Too_large
+      | Ok content ->
+        let* entry = Keeper_host_exchange.send room ~name ~content in
+        Ok (Keeper_tool_execution.success_data (describe entry)))
+  | Ok (From_host { path; name; digest }) -> with_host (fun room ->
+      let* content = Keeper_host_exchange.receive room ~name ~max_bytes:ceiling in
+      let observed = Agent_core_sha256.(to_hex (digest_string content)) in
+      if Option.for_all (fun (digest : Keeper_peer_artifact_ref.t) -> String.equal observed (digest :> string)) digest then
+        Ok (write (`Assoc ["mode", `String "overwrite"; "path", `String path; "content", `String content]))
+      else Ok (fail Tool_result.Workflow_rejection "The host file does not match the supplied sha256."))
   | Ok (Keeper_peer_artifact_request.Export { path }) ->
-    (* The Keeper names the path, so the size is the Keeper's choice, and the
-       bytes end up durable in the blob store. Read one past the ceiling: at
-       exactly the ceiling a file that fits and a file that was cut look the
-       same, and the sha256 of cut bytes is as good an address as the whole
-       file's, so nothing after this point could tell them apart. So an
-       oversize file is refused, never shortened. *)
-    let ceiling = Env_config_keeper.KeeperPeerArtifact.max_bytes () in
-    (match Keeper_tool_filesystem_runtime.read_sandbox_raw_prefix ?turn_sandbox_factory
-        ~config ~meta ~path ~max_bytes:(ceiling + 1) () with
+    (match read_sandbox path with
      | Error (Keeper_sandbox_read_backend.Missing_file detail)
      | Error (Keeper_sandbox_read_backend.Not_a_file detail) ->
        fail Tool_result.Workflow_rejection detail

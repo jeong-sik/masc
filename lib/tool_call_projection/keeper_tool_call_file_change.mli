@@ -65,6 +65,7 @@ type kind =
           [text] is the comment line as the file received it, composed from
           the call's memo text, its kind and the keeper's name in the file's
           own comment syntax. *)
+  | Received_from_host
   | Materialized of { sha256 : string }
       (** A blob's bytes written into a file by [keeper_artifact_transfer]'s
           [materialize] action. The content is not in the call's input — the

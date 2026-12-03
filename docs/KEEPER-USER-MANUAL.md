@@ -579,6 +579,19 @@ Three facts about it keep diagnoses honest:
   `/home/keeper/repos/<repo>` or mounts host checkouts into the sandbox;
   the playground is the whole writable surface.
 
+### Exchange files with the host
+
+Run `masc keeper-files scout` on the server host to create or locate Scout’s private exchange directory in the selected workspace. Add `--base-path PATH` to select a different workspace. The host service account owns this directory. You can open it in Finder or a file manager.
+
+```sh
+exchange=$(masc keeper-files scout)
+cp "./reference.png" "$exchange/to-keeper/"
+```
+
+Scout calls `keeper_artifact_transfer` with `{"action":"host_list"}` and uses the returned file name in `{"action":"from_host","name":"reference.png","path":"references/reference.png"}`. To return a result, Scout calls `{"action":"to_host","path":"renders/result.png"}`. The host can then copy `"$exchange/from-keeper/result.png"` to its chosen destination. A new output name preserves an earlier result. The existing peer artifact transfer size setting applies in both directions.
+
+Each Keeper gets its own directories. The files travel through the selected sandbox’s file operations. A host file manager can copy an individual file to a mounted or synced drive using the host’s own account.
+
 ## Choose a Keeper sandbox
 
 Choose `sandbox_profile` for the Keeper's file operations and commands. Choose

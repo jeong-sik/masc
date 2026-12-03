@@ -21,6 +21,7 @@ type kind =
       line : int;
       text : string;
     }
+  | Received_from_host
   | Materialized of { sha256 : string }
 
 type t = {
@@ -163,14 +164,14 @@ let validate_line_evidence ~execution_id ~succeeded kind line_evidence =
   | Edited _, Some (Keeper_file_change_evidence.Edited _)
   | Inserted _, Some (Keeper_file_change_evidence.Edited _)
   | Written _, Some (Keeper_file_change_evidence.Written _)
-  | Materialized _, Some (Keeper_file_change_evidence.Written _) -> Ok ()
+  | (Received_from_host | Materialized _), Some (Keeper_file_change_evidence.Written _) -> Ok ()
   | Inserted _, Some (Keeper_file_change_evidence.Written _) ->
     Error (Malformed "insert input carries write file_change_evidence")
   | Edited _, Some (Keeper_file_change_evidence.Written _) ->
     Error (Malformed "edit input carries write file_change_evidence")
   | Written _, Some (Keeper_file_change_evidence.Edited _) ->
     Error (Malformed "write input carries edit file_change_evidence")
-  | Materialized _, Some (Keeper_file_change_evidence.Edited _) ->
+  | (Received_from_host | Materialized _), Some (Keeper_file_change_evidence.Edited _) ->
     Error (Malformed "materialize input carries edit file_change_evidence")
 
 (* Where the target sits. A relative target is read as the bundle-relative
@@ -273,13 +274,14 @@ let kind_of_row ~(handler : Keeper_tool_descriptor.runtime_handler) row =
       | Error detail, _, _ | _, Error detail, _ | _, _, Error detail -> Error detail)
   | Keeper_tool_descriptor.Tool_peer_artifact ->
     Result.bind (writing_input_and_keeper row) (fun (input, keeper) ->
-      (* One handler, two actions: [export] reads a file into the blob store
+      (* The peer handoff has two actions: [export] reads a file into the blob store
          and [materialize] writes a blob's bytes into a file. Only the second
          is a file change. The handler and projection share this typed parser,
          so a new action makes both exhaustive matches fail until classified. *)
       match Keeper_peer_artifact_request.of_json input with
       | Error detail -> Error (Malformed detail)
-      | Ok (Keeper_peer_artifact_request.Export _) -> Ok None
+      | Ok (Keeper_peer_artifact_request.Export _ | Host_list | To_host _) -> Ok None
+      | Ok (From_host _) -> Ok (Some (keeper, Received_from_host))
       | Ok (Keeper_peer_artifact_request.Materialize { artifact; _ }) ->
         Ok
           (Some
@@ -576,6 +578,7 @@ let kind_to_json = function
   | Written { content } -> `Assoc [ ("kind", `String "write"); ("content", `String content) ]
   | Inserted { line; text } ->
       `Assoc [ ("kind", `String "insert"); ("line", `Int line); ("text", `String text) ]
+  | Received_from_host -> `Assoc ["kind", `String "from_host"]
   | Materialized { sha256 } ->
       `Assoc [ ("kind", `String "materialize"); ("sha256", `String sha256) ]
 

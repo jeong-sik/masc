@@ -863,6 +863,7 @@ type change_kind =
       line : int;
       text : string;
     }
+  | Change_from_host
   | Change_materialize of { sha256 : string }
 
 type file_change = {
@@ -1006,6 +1007,7 @@ let decode_change_kind json =
       let* line = required_int_field change "line" in
       let* text = required_string_field change "text" in
       Ok (Change_insert { line; text })
+  | "from_host" -> Ok Change_from_host
   | "materialize" ->
       let* sha256 = required_nonblank_string change "sha256" in
       Ok (Change_materialize { sha256 })
@@ -1101,7 +1103,7 @@ let file_change_line_counts change =
         { added = Some 1; removed = Some 0 }
     | Change_edit _, (None | Some (Edit_ranges_omitted | Write_range _))
     | Change_write _, (None | Some (Edit_ranges _ | Edit_ranges_omitted))
-    | ( Change_materialize _,
+    | ( (Change_materialize _ | Change_from_host),
         (None | Some (Edit_ranges _ | Edit_ranges_omitted | Write_range _)) ) ->
         unreported_line_counts
 

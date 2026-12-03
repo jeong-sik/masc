@@ -1355,6 +1355,7 @@ let server_change_label (row : Change.t) =
         Printf.sprintf "edit %S -> %S replace_all=%b" before after replace_all
     | Change.Written { content } -> Printf.sprintf "write %S" content
     | Change.Inserted { line; text } -> Printf.sprintf "insert %d %S" line text
+    | Change.Received_from_host -> "from host"
     | Change.Materialized { sha256 } -> "materialize " ^ sha256
   in
   let path =
@@ -1374,6 +1375,7 @@ let tui_change_label (fc : Wire_infra.file_change) =
     | Wire_infra.Change_write { content } -> Printf.sprintf "write %S" content
     | Wire_infra.Change_insert { line; text } ->
         Printf.sprintf "insert %d %S" line text
+    | Wire_infra.Change_from_host -> "from host"
     | Wire_infra.Change_materialize { sha256 } -> "materialize " ^ sha256
   in
   Printf.sprintf "%s %s @%s ok=%b" fc.path kind fc.keeper fc.succeeded
@@ -1416,6 +1418,7 @@ let test_repository_activity_roundtrip () =
              (Patch.Insert_before_line { line = 2; text = "(* note *)" })
              "let a = 1\nlet q = 0\n")
         (Change.Inserted { line = 2; text = "(* note *)" });
+      change_row ~path:"assets/inbound.bin" Change.Received_from_host;
       change_row ~path:"assets/blob.bin"
         ~line_evidence:(Evidence.written "x\ny")
         (Change.Materialized { sha256 = String.make 64 'a' });
@@ -1446,6 +1449,7 @@ let test_repository_activity_roundtrip () =
           "lib/all.ml +4 -2";
           "docs/new.md +3 -?";
           "lib/memo.ml +1 -0";
+          "assets/inbound.bin +? -?";
           "assets/blob.bin +? -?";
           "lib/failed.ml +? -?";
           "lib/old.ml +? -?";

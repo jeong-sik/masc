@@ -479,6 +479,19 @@ Auto Judge에서는 `file`, `uniq`, `git ls-remote`, `git cat-file`,
   만들어 주거나 호스트 체크아웃을 sandbox 에 mount 하는 장치는 존재하지
   않는다. playground 가 쓰기 가능한 표면의 전부다.
 
+### 호스트와 파일 주고받기
+
+서버 호스트에서 `masc keeper-files scout`를 실행하면 현재 워크스페이스에 Scout 전용 교환 폴더를 만들고 위치를 출력합니다. 워크스페이스는 `--base-path PATH`로 선택할 수도 있습니다. 서버를 실행하는 사용자 계정으로 Finder나 파일 관리자에서 이 폴더를 여세요.
+
+```sh
+exchange=$(masc keeper-files scout)
+cp "./reference.png" "$exchange/to-keeper/"
+```
+
+Scout는 `keeper_artifact_transfer`에 `{"action":"host_list"}`를 보내 파일명을 확인합니다. 이어서 `{"action":"from_host","name":"reference.png","path":"references/reference.png"}`로 자기 샌드박스에 받습니다. 결과를 보낼 때는 `{"action":"to_host","path":"renders/result.png"}`를 사용합니다. 호스트는 `"$exchange/from-keeper/result.png"`를 원하는 위치에 복사할 수 있습니다. 같은 이름의 다른 결과가 있으면 새 이름을 지정하세요. 왕복 모두 기존 Keeper 파일 전송 크기 설정을 따릅니다.
+
+Keeper마다 독립된 교환 폴더가 생깁니다. 호스트에 연결된 드라이브나 클라우드 동기화 폴더에도 파일 관리자로 선택한 파일을 복사할 수 있습니다.
+
 ## 샌드박스 프로필 선택
 
 `sandbox_profile`은 Keeper가 파일을 다루고 명령을 실행하는 환경을 고릅니다.

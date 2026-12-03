@@ -1,6 +1,8 @@
 name = "keeper_artifact_transfer"
 description = """
-Pass a sandbox file to another Keeper by sha256, or write one you received.
+Exchange files with the host or pass a sandbox file to another Keeper.
+
+host_list lists files the host placed in your private to-keeper folder. from_host copies a listed name to your sandbox path. to_host copies your sandbox file to your private from-keeper folder. name defaults to the last part of path. A different file with the same host output name is preserved.
 
 export reads the file at path and returns {"artifact": "<sha256>"}. Put that string in masc_keeper_delegate artifacts or keeper_skill_validate artifact. materialize writes the bytes of artifact to path, replacing a different file there. The bytes never pass through the model."""
 additional_properties = false
@@ -11,14 +13,23 @@ defer_loading = true
 name = "action"
 type = "string"
 required = true
-enum = ["export", "materialize"]
+enum = ["export", "materialize", "host_list", "from_host", "to_host"]
 [[params]]
 name = "path"
 type = "string"
 role = "path"
-required = true
-description = "Absolute or sandbox-relative file path: the file to export, or where materialize writes."
+description = "Relative sandbox file path. Required for every action except host_list."
 [[params]]
 name = "artifact"
 type = "string"
 description = "Required for materialize: the artifact sha256 string from the export result."
+
+[[params]]
+name = "name"
+type = "string"
+description = "One host exchange filename, for to_host or from_host."
+
+[[params]]
+name = "sha256"
+type = "string"
+description = "Optional for from_host: require the host file to match this SHA-256."

@@ -7724,6 +7724,34 @@ let test_peer_artifact_materializes_exact_binary () =
     check bool "repeat receipt keeps the delegated artifact" true (Yojson.Safe.equal (member "artifact" repeat) exported_json);
     check string "recipient still has exact bytes" bytes (Fs_compat.load_file path);
     check bool "escape refused" true ((invoke "../outside.png").disposition <> Tool_result.Completed ());
+    let room name = match Masc.Keeper_host_exchange.prepare ~base_path:config.base_path ~keeper:name with
+      | Ok room -> Masc.Keeper_host_exchange.host_directory room
+      | Error why -> fail (Masc.Keeper_host_exchange.error_message why) in
+    let inbound name = Filename.concat (Filename.concat (room name) "to-keeper") "track.bin" in
+    let secret = "only the receiving keeper\000\255" in
+    Fs_compat.save_file (inbound sender.name) "another keeper's file";
+    Fs_compat.save_file (inbound peer.name) secret;
+    let call args = match Agent_core.Tool.execute
+        ~invocation:(composition_invocation ~completion:Agent_core.Tool_contract.Continue_after_success)
+        recipient_transfer args with
+      | Ok output -> structured_tool_output_exn ~base_path:config.base_path output.content
+      | Error error -> fail error.Agent_core.Types.message in
+    let listed = call (`Assoc ["action", `String "host_list"]) in
+    check (list string) "only this Keeper's incoming files" ["track.bin"]
+      (listed |> member "files" |> to_list |> List.map (fun entry -> entry |> member "name" |> to_string));
+    ignore (call (`Assoc ["action", `String "from_host"; "name", `String "track.bin";
+                         "path", `String "received-private.bin"]));
+    let received = Filename.concat peer_host_root "received-private.bin" in
+    check string "selected Keeper receives its own complete bytes" secret (Fs_compat.load_file received);
+    let deliver () = call (`Assoc ["action", `String "to_host"; "name", `String "answer.bin";
+                                  "path", `String "received-private.bin"]) in
+    ignore (deliver ()); ignore (deliver ());
+    let answer = Filename.concat (Filename.concat (room peer.name) "from-keeper") "answer.bin" in
+    check string "host can reopen the exact answer" secret (Fs_compat.load_file answer);
+    check bool "other Keeper's outgoing directory is independent" false
+      (Sys.file_exists (Filename.concat (Filename.concat (room sender.name) "from-keeper") "answer.bin"));
+    check bool "private file absent from peer blob store" true
+      (Tool_blob_store.fetch store ~sha256:Agent_core_sha256.(to_hex (digest_string secret)) = Ok None);
     let sha256 = (reference :> string) in
     let blob = Filename.concat (Filename.concat (Tool_blob_store.root_dir store) (String.sub sha256 0 2)) sha256 in
     Fs_compat.save_file blob "corrupted";

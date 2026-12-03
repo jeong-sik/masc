@@ -1,4 +1,7 @@
 type t =
+  | Host_list
+  | To_host of { path : string; name : string }
+  | From_host of { path : string; name : string; digest : Keeper_peer_artifact_ref.t option }
   | Export of { path : string }
   | Materialize of {
       path : string;

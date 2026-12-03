@@ -958,7 +958,7 @@ let test_admitted_cors_headers_reject_foreign_origin () =
            [ "vary", "Origin" ] (headers "https://attacker.invalid");
          let deps =
            Server_routes_http_common.mcp_transport_http_deps
-             ~admitted:Masc_test_deps.auth_off_principal ()
+             ~admitted:Masc_test_deps.operator_principal ()
          in
          let foreign_req =
            http1_request ~headers:[ "origin", "https://attacker.invalid" ] "/ag-ui/events"

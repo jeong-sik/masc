@@ -584,6 +584,7 @@ let assemble_hooks
               | Agent_core.Hooks.BeforeTurnParams
                   { turn; current_params; messages; last_tool_results; _ } ->
                 acc.issued_ordinary_digest <- None;
+                acc.issued_world_recall <- None;
                 (match !active_checkpoint_owner with
                  | None -> Agent_core.Hooks.HookFailed
                      { stage = Before_turn_params
@@ -693,6 +694,7 @@ let assemble_hooks
                   List.exists (fun (tool : Agent_core.Tool.t) ->
                     String.equal tool.schema.name name) offered_tools
                 in
+                let host_world_recall = ref None in
                 let host_recall ~context =
                     let purpose = `Assoc
                       ["current_input",`String user_message;
@@ -708,7 +710,10 @@ let assemble_hooks
                             ~config ~keeper_id:meta.name ~purpose in
                         host_memory := Some prepared;
                         prepared in
-                    Keeper_workspace_memory_host_recall.render_prepared prepared in
+                    let rendered =
+                      Keeper_workspace_memory_host_recall.render_prepared_with_evidence prepared in
+                    host_world_recall := Some rendered;
+                    rendered.text in
                 let recall_permitted =
                   Keeper_meta_contract.effective_masc_tools_enabled meta
                 in
@@ -1063,6 +1068,18 @@ let assemble_hooks
                                extra_system_context_assembly.blocks ->
                      Some (outside, proof)
                    | Some _, Some _ | None, _ | Some _, None -> None);
+                acc.issued_world_recall <-
+                  (match !host_world_recall, extra_system_context,
+                         extra_system_context_assembly.dynamic_context_partition with
+                   | Some { world_facts = (_ :: _ as facts); text }, Some system_text, Some partition
+                     when not carries_personal_memory && checkpoint_owner = Runtime_execution.Masc_agent_core ->
+                     let sections = Keeper_context_layers.sections partition
+                       |> List.filter (fun (section : Keeper_context_layers.section) ->
+                            section.section_source = Unattributed Host_workspace_recall) in
+                     (match sections with
+                      | [ section ] when String.equal section.section_text text -> Some (system_text, facts)
+                      | _ -> None)
+                   | _, _, _ -> None);
                 Agent_core.Hooks.AdjustParams
                   { current_params with
                     extra_system_context

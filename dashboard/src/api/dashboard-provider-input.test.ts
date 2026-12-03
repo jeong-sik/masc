@@ -136,6 +136,42 @@ describe('keeper provider input', () => {
     }))).toBeNull()
   })
 
+  it('decodes only ordered identity rows on a bound World recall input part', () => {
+    const reply_request = { node_id: 'request-3' }
+    const facts = [
+      { fact_id: 'wf_syn_' + 'f'.repeat(16), revision: 3, updated_seq: 89 },
+      { fact_id: 'wf-' + 'b'.repeat(24), revision: 5, updated_seq: 120 },
+    ]
+    const recall = { part_index: 1, facts }
+    expect(decodeProviderInputSnapshot(payload({ reply_request }))?.automaticWorldRecall).toBeNull()
+    expect(decodeProviderInputSnapshot(payload({ reply_request, automatic_world_recall: null }))?.automaticWorldRecall).toBeNull()
+    expect(decodeProviderInputSnapshot(payload({ reply_request, automatic_world_recall: recall }))?.automaticWorldRecall)
+      .toEqual({ partIndex: 1, facts: [
+        { factId: facts[0]?.fact_id, revision: 3, updatedSeq: 89 },
+        { factId: facts[1]?.fact_id, revision: 5, updatedSeq: 120 },
+      ] })
+    expect(decodeProviderInputSnapshot(payload({ automatic_world_recall: recall }))).toBeNull()
+    for (const malformed of [
+      { ...recall, part_index: 0 },
+      { ...recall, part_index: 2 },
+      { ...recall, facts: [] },
+      { ...recall, facts: [facts[0], { ...facts[0], revision: 4 }] },
+      { ...recall, facts: [{ ...facts[0], fact_id: 'private-identifier' }] },
+      { ...recall, facts: [{ ...facts[0], updated_seq: 0 }] },
+      { ...recall, facts: [{ ...facts[0], revision: 2.5 }] },
+      { ...recall, facts: [{ ...facts[0], claim: 'A historical claim does not belong in the manifest.' }] },
+    ]) {
+      expect(decodeProviderInputSnapshot(payload({ reply_request, automatic_world_recall: malformed }))).toBeNull()
+    }
+    expect(decodeProviderInputSnapshot(payload({
+      reply_request, automatic_world_recall: recall,
+      automatic_memory_digest: {
+        part_index: 1, snapshot_revision: 42,
+        facts: [{ memory_id: 'sha256:' + 'e'.repeat(64), fact_version: 'sha256:' + 'f'.repeat(64) }],
+      },
+    }))).toBeNull()
+  })
+
   it('rejects a parts list with a missing index or a part carrying text', () => {
     const parts = payload().parts
     expect(decodeProviderInputSnapshot(payload({ parts: [parts[0], parts[2]] }))).toBeNull()

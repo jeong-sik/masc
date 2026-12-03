@@ -8,6 +8,8 @@ val handle_get :
     owning assistant message. An [origin=automatic_digest] lookup reads the
     bound carrier and resolves its emitted facts together. An
     [origin=world_fact] lookup verifies a captured World Memory by-ID exchange
-    and returns the observed fact version from the captured result. Invalid
+    and returns the observed fact version from the captured result.
+    [origin=world_recall] reads the fresh bound System-context carrier and
+    returns its selected World fact versions with their captured text. Invalid
     coordinates answer 400, absent captures answer 404, and unreadable captures
     answer 503. Ordinary fact captures report retained formation coverage. *)

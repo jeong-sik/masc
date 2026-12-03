@@ -7,17 +7,32 @@ val render : config:Workspace.config -> keeper_id:string ->
     prevents publishing that selection; failures remain explicit. *)
 
 type prepared
+
+type delivered_fact =
+  { fact_id : string
+  ; revision : int
+  ; updated_seq : int
+  ; claim : string
+  }
+
+type rendered = { text : string; world_facts : delivered_fact list }
+
 val prepare : config:Workspace.config -> keeper_id:string -> purpose:Yojson.Safe.t -> prepared
-val render_prepared : prepared -> string
+val render_prepared_with_evidence : prepared -> rendered
 (** Revalidate selected source records before reusing the prepared projection.
     A change detected before publishing returns an explicit message without
-    selected records. This does not bind the result to later dispatch.
+    selected records. [world_facts] carries the public MVCC fact versions
+    rendered into that projection, in selection order and after any capacity
+    reduction. An unavailable or payload-free render has no fact evidence.
+    This does not bind the result to later dispatch.
 
     A [Sys_error] while the prompt registry renders this
     projection returns the existing unknown-availability message and logs the
     I/O detail. Other exceptions, including cancellation, propagate. This
     rendering boundary does not change source validation, retention or the
     proposed-projection receipt into evidence of dispatch. *)
+
+val render_prepared : prepared -> string
 val defer_for_capacity : prepared -> Keeper_memory_delivery_reprojection.t
 (** Called only after a runtime authorizes an effect-safe retry for an explicit
     input capacity refusal. Persist and remove whole selected records only when
@@ -46,4 +61,12 @@ module For_testing : sig
     is_excluded:(string -> bool) ->
     evaluate:Keeper_workspace_memory_selection.evaluate ->
     purpose:Yojson.Safe.t -> (Yojson.Safe.t, string) result
+  val prepare_from_store :
+    base_path:string ->
+    is_excluded:(string -> bool) ->
+    evaluate:Keeper_workspace_memory_selection.evaluate ->
+    purpose:Yojson.Safe.t ->
+    validate:(Yojson.Safe.t -> (unit, string) result) ->
+    retain:(reason:string -> payload:Yojson.Safe.t -> (unit, string) result) ->
+    (prepared, string) result
 end

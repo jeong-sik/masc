@@ -4,11 +4,42 @@ import type { ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboa
 import { fetchKeeperProviderInputPartApi } from './keepers-api'
 import { KeeperInputPartContent } from './keeper-input-part-content'
 import { KeeperAutomaticMemoryFormation } from './keeper-reply-memory-formation'
+import { KeeperAutomaticWorldRecall } from './keeper-reply-world-memory'
 
 type PartText =
   | { readonly kind: 'loading' }
   | { readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'failed'; readonly why: string }
+
+function PartReadStatus({ state, onRead }: { readonly state: PartText | undefined; readonly onRead: () => void }) {
+  if (state?.kind === 'loading') return html`<p class="kpt-note" role="status">불러오는 중…</p>`
+  if (state?.kind !== 'failed') return null
+  return html`
+    <div class="ap-error" role="alert">
+      읽지 못했어요: ${state.why}
+      <button class="btn-ghost" type="button" onClick=${onRead}>다시 시도</button>
+    </div>
+  `
+}
+
+function RawSystemContext({ state, onRead }: { readonly state: PartText | undefined; readonly onRead: () => void }) {
+  const [open, setOpen] = useState(false)
+  return html`
+    <div class="kpt-input-readable">
+      <details class="kpt-input-original" onToggle=${(event: Event) => {
+        const isOpen = (event.currentTarget as HTMLDetailsElement).open
+        setOpen(isOpen)
+        if (isOpen) onRead()
+      }}>
+        <summary>전체 시스템 컨텍스트</summary>
+        ${open && html`
+          <${PartReadStatus} state=${state} onRead=${onRead} />
+          ${state?.kind === 'text' && html`<pre class="mono kpt-pre">${state.text}</pre>`}
+        `}
+      </details>
+    </div>
+  `
+}
 
 function partLabel(part: ProviderInputPart): string {
   switch (part.kind) {
@@ -40,6 +71,7 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
     ? { keeper: snapshot.keeper, turnRef: snapshot.turnRef, onOpenSourceTurn }
     : undefined
   const automaticMemory = capturedReply ? snapshot.automaticMemoryDigest : null
+  const automaticWorld = capturedReply ? snapshot.automaticWorldRecall : null
   useEffect(() => () => {
     for (const controller of inFlight.current.values()) controller.abort()
   }, [])
@@ -62,7 +94,9 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
       ${snapshot.parts.map((part) => {
         const state = texts.get(part.index)
         const includesAutomaticMemory = automaticMemory?.partIndex === part.index
+        const includesAutomaticWorld = automaticWorld?.partIndex === part.index
         const openReply = openPartIndices.has(part.index) ? capturedReply : undefined
+        const readPart = () => void loadPart(part)
         return html`
           <li key=${part.index}>
             <details
@@ -78,33 +112,38 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
                     return next
                   })
                 }
-                if (open) void loadPart(part)
+                if (open && !includesAutomaticWorld) readPart()
               }}
             >
               <summary class="kpt-provider-part-summary">
                 <span class="tnum kpt-provider-part-index" aria-hidden="true">${String(part.index + 1).padStart(2, '0')}</span>
                 <span class="kpt-provider-part-label">
-                  ${includesAutomaticMemory ? '자동 기억이 포함된 컨텍스트' : partLabel(part)}
+                  ${includesAutomaticWorld ? '월드 메모리가 포함된 시스템 컨텍스트'
+                    : includesAutomaticMemory ? '자동 기억이 포함된 컨텍스트' : partLabel(part)}
+                  ${includesAutomaticWorld && html`
+                    <span class="kpt-provider-part-memory tnum">${automaticWorld.facts.length}개</span>
+                  `}
                   ${includesAutomaticMemory && html`
                     <span class="kpt-provider-part-memory tnum">${automaticMemory.facts.length}개 · 스냅샷 버전 ${automaticMemory.snapshotRevision}</span>
                   `}
                 </span>
                 <span class="tnum kpt-provider-part-size">${part.bytes.toLocaleString('en-US')} B</span>
               </summary>
-              ${state?.kind === 'loading' && html`<p class="kpt-note" role="status">불러오는 중…</p>`}
-              ${state?.kind === 'failed' && html`
-                <div class="ap-error" role="alert">
-                  읽지 못했어요: ${state.why}
-                  <button class="btn-ghost" type="button" onClick=${() => void loadPart(part)}>다시 시도</button>
+              ${includesAutomaticWorld ? openReply && html`
+                <div class="kpt-automatic-formation">
+                  <${KeeperAutomaticWorldRecall} keeper=${openReply.keeper} turnRef=${openReply.turnRef} recall=${automaticWorld} />
                 </div>
-              `}
-              ${state?.kind === 'text' && html`
-                ${includesAutomaticMemory && openReply && html`
-                  <div class="kpt-automatic-formation">
-                    <${KeeperAutomaticMemoryFormation} capturedReply=${openReply} digest=${automaticMemory} />
-                  </div>
+                <${RawSystemContext} state=${state} onRead=${readPart} />
+              ` : html`
+                <${PartReadStatus} state=${state} onRead=${readPart} />
+                ${state?.kind === 'text' && html`
+                  ${includesAutomaticMemory && openReply && html`
+                    <div class="kpt-automatic-formation">
+                      <${KeeperAutomaticMemoryFormation} capturedReply=${openReply} digest=${automaticMemory} />
+                    </div>
+                  `}
+                  <${KeeperInputPartContent} part=${part} text=${state.text} capturedReply=${openReply} />
                 `}
-                <${KeeperInputPartContent} part=${part} text=${state.text} capturedReply=${openReply} />
               `}
             </details>
           </li>

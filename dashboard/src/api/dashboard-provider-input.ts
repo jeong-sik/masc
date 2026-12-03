@@ -26,6 +26,17 @@ export type AutomaticMemoryDigest = {
   readonly facts: readonly { readonly memoryId: string; readonly factVersion: string }[]
 }
 
+export type CapturedWorldFactVersion = {
+  readonly factId: string
+  readonly revision: number
+  readonly updatedSeq: number
+}
+
+export type AutomaticWorldRecall = {
+  readonly partIndex: number
+  readonly facts: readonly CapturedWorldFactVersion[]
+}
+
 // The parts list carries no text. A part's text is read with
 // fetchKeeperProviderInputPart when a reader opens it.
 export type ProviderInputSnapshot = {
@@ -41,6 +52,7 @@ export type ProviderInputSnapshot = {
   replyRequest: { nodeId: string } | null
   // Null means the capture did not prove which automatic memories were used.
   automaticMemoryDigest: AutomaticMemoryDigest | null
+  automaticWorldRecall: AutomaticWorldRecall | null
 }
 
 function hasExactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
@@ -73,6 +85,35 @@ function sha256(value: unknown): string | null {
 
 function memoryDigestToken(value: unknown): value is string {
   return typeof value === 'string' && /^sha256:[0-9a-f]{64}$/.test(value)
+}
+
+const WORLD_FACT_ID = /^(?:wf-[0-9a-f]{24}|wf_syn_[0-9a-f]{16})$/
+
+export function decodeCapturedWorldFactVersion(raw: unknown): CapturedWorldFactVersion | null {
+  if (!isRecord(raw) || typeof raw.fact_id !== 'string' || !WORLD_FACT_ID.test(raw.fact_id)) return null
+  const revision = nonNegativeInteger(raw.revision)
+  const updatedSeq = nonNegativeInteger(raw.updated_seq)
+  return revision === null || revision === 0 || updatedSeq === null || updatedSeq === 0
+    ? null : { factId: raw.fact_id, revision, updatedSeq }
+}
+
+function decodeAutomaticWorldRecall(raw: unknown, parts: readonly ProviderInputPart[]): AutomaticWorldRecall | null {
+  if (!isRecord(raw) || !hasExactKeys(raw, ['part_index', 'facts'])
+    || !Array.isArray(raw.facts) || raw.facts.length === 0) return null
+  const partIndex = nonNegativeInteger(raw.part_index)
+  if (partIndex === null) return null
+  const part = parts[partIndex]
+  if (part?.kind !== 'message' || part.role !== 'user') return null
+  const facts: CapturedWorldFactVersion[] = []
+  const seen = new Set<string>()
+  for (const rawFact of raw.facts) {
+    if (!isRecord(rawFact) || !hasExactKeys(rawFact, ['fact_id', 'revision', 'updated_seq'])) return null
+    const fact = decodeCapturedWorldFactVersion(rawFact)
+    if (fact === null || seen.has(fact.factId)) return null
+    seen.add(fact.factId)
+    facts.push(fact)
+  }
+  return { partIndex, facts }
 }
 
 function decodeAutomaticMemoryDigest(raw: unknown, parts: readonly ProviderInputPart[]): AutomaticMemoryDigest | null {
@@ -189,6 +230,7 @@ export function decodeProviderInputSnapshot(raw: unknown): ProviderInputSnapshot
   if (!isRecord(raw)) return null
   const hasReplyRequest = Object.hasOwn(raw, 'reply_request')
   const hasAutomaticMemoryDigest = Object.hasOwn(raw, 'automatic_memory_digest')
+  const hasAutomaticWorldRecall = Object.hasOwn(raw, 'automatic_world_recall')
   if (!hasExactKeys(raw, [
     'dashboard_surface',
     'schema',
@@ -202,6 +244,7 @@ export function decodeProviderInputSnapshot(raw: unknown): ProviderInputSnapshot
     'parts',
     ...(hasReplyRequest ? ['reply_request'] : []),
     ...(hasAutomaticMemoryDigest ? ['automatic_memory_digest'] : []),
+    ...(hasAutomaticWorldRecall ? ['automatic_world_recall'] : []),
   ])) return null
   const request = raw.reply_request
   const nodeId = isRecord(request) && hasExactKeys(request, ['node_id']) ? nonEmptyString(request.node_id) : null
@@ -214,6 +257,7 @@ export function decodeProviderInputSnapshot(raw: unknown): ProviderInputSnapshot
   const wire = decodeWire(raw.wire)
   const parts = decodeParts(raw.parts)
   const automaticMemoryDigest = parts === null ? null : decodeAutomaticMemoryDigest(raw.automatic_memory_digest, parts)
+  const automaticWorldRecall = parts === null ? null : decodeAutomaticWorldRecall(raw.automatic_world_recall, parts)
   if (
     raw.dashboard_surface !== '/api/v1/keepers/:name/provider-input'
     || raw.schema !== 'masc.provider-input-manifest.v1'
@@ -229,6 +273,9 @@ export function decodeProviderInputSnapshot(raw: unknown): ProviderInputSnapshot
     || (hasReplyRequest && nodeId === null)
     || (hasAutomaticMemoryDigest && raw.automatic_memory_digest !== null
       && (nodeId === null || automaticMemoryDigest === null))
+    || (hasAutomaticWorldRecall && raw.automatic_world_recall !== null
+      && (nodeId === null || automaticWorldRecall === null))
+    || (automaticWorldRecall !== null && automaticWorldRecall.partIndex === automaticMemoryDigest?.partIndex)
   ) return null
   return {
     keeper,
@@ -241,6 +288,7 @@ export function decodeProviderInputSnapshot(raw: unknown): ProviderInputSnapshot
     parts,
     replyRequest: nodeId === null ? null : { nodeId },
     automaticMemoryDigest,
+    automaticWorldRecall,
   }
 }
 

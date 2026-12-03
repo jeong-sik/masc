@@ -38,16 +38,26 @@ let deferred_reason = function
   | Source_unavailable detail -> "source_unavailable",detail
   | Applicability_unresolved -> "applicability_unresolved","source scope remains unresolved"
 
+type delivered_fact =
+  { fact_id : string
+  ; revision : int
+  ; updated_seq : int
+  ; claim : string
+  }
+
+type rendered = { text : string; world_facts : delivered_fact list }
+
 type retrieval_phase =
   { summary : Yojson.Safe.t
   ; detail : id:string -> (Yojson.Safe.t, string) result
+  ; world_fact : id:string -> delivered_fact option
   }
 
 let read_curator_phase ~base_path () =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     let* snapshot = View.resolve_snapshot ~base_path in
     let* summary = View.summary_in_snapshot snapshot in
-    Ok { summary; detail = View.detail_in_snapshot snapshot })
+    Ok { summary; detail = View.detail_in_snapshot snapshot; world_fact = (fun ~id:_ -> None) })
 ;;
 
 let world_recall_record (fact : World_memory_types.world_fact) =
@@ -78,12 +88,12 @@ let read_world_phase ~base_path () =
     List.fold_left
       (fun records (fact : World_memory_types.world_fact) ->
          if World_memory_types.is_private_scope fact.scope then records
-         else String_map.add fact.fact_id (world_recall_record fact) records)
+         else String_map.add fact.fact_id (world_recall_record fact, fact) records)
       String_map.empty
       snapshot.facts
   in
   let claims =
-    String_map.bindings records |> List.map (fun (_, fields) -> `Assoc fields)
+    String_map.bindings records |> List.map (fun (_, (fields, _)) -> `Assoc fields)
   in
   (* Digest jobs have their own cadence. Bind recall to the content read in
      this transaction, including changes between two digest publications. *)
@@ -101,7 +111,7 @@ let read_world_phase ~base_path () =
   let detail ~id =
     match String_map.find_opt id records with
     | None -> Ok (`Assoc [ "found", `Bool false; "id", `String id ])
-    | Some fields ->
+    | Some (fields, _) ->
       Ok
         (`Assoc
            ([ "found", `Bool true
@@ -110,7 +120,16 @@ let read_world_phase ~base_path () =
             ; "semantic_verification", `String "not_performed"
             ] @ fields))
   in
-  Ok { summary; detail }
+  let world_fact ~id =
+    String_map.find_opt id records
+    |> Option.map (fun (_, (fact : World_memory_types.world_fact)) ->
+      { fact_id = fact.fact_id
+      ; revision = fact.revision
+      ; updated_seq = fact.updated_seq
+      ; claim = fact.claim
+      })
+  in
+  Ok { summary; detail; world_fact }
 ;;
 
 let phase_reader ~base_path =
@@ -121,7 +140,7 @@ let phase_reader ~base_path =
 let collect_with ~is_excluded ~initial ~read_phase ~evaluate ~purpose =
   let* snapshot = decode_summary ~is_excluded initial.summary in
   match snapshot with
-  | None -> Ok (`Assoc ["status",`String "missing"])
+  | None -> Ok (`Assoc ["status",`String "missing"], [])
   | Some (ledger_sha256,candidates,withheld) ->
     let resolve = bound_detail ~detail:initial.detail ~ledger_sha256 in
     let decisions = Selection.select_many ~evaluate ~resolve ~purpose candidates in
@@ -139,43 +158,60 @@ let collect_with ~is_excluded ~initial ~read_phase ~evaluate ~purpose =
       | Selection.Selected {candidate;use;source_detail} ->
         let* current_detail = resolve ~id:candidate.id in
         if current_detail <> source_detail then Error "shared memory sources changed before retrieval publication"
-        else Ok (`Assoc
-          ["id",`String candidate.id;
-           "use",`String (match use with For_current_decision -> "current_decision" | For_comparison -> "comparison");
-           "shared_interpretation",`String candidate.summary;
-           "sources",source_detail] :: rows)
+        else
+          let row = `Assoc
+            ["id",`String candidate.id;
+             "use",`String (match use with For_current_decision -> "current_decision" | For_comparison -> "comparison");
+             "shared_interpretation",`String candidate.summary;
+             "sources",source_detail] in
+          Ok ((row, final.world_fact ~id:candidate.id) :: rows)
       | Not_needed _ | Deferred _ -> Ok rows) (Ok []) decisions in
     let deferred = List.filter_map (function
       | Selection.Deferred {candidate;reason} ->
         let kind,detail = deferred_reason reason in
         Some (`Assoc ["id",`String candidate.id;"kind",`String kind;"detail",`String detail])
       | Selected _ | Not_needed _ -> None) decisions in
+    let selected_rows, selected_world_facts = List.split (List.rev selected) in
     Ok (`Assoc
       ["status",`String (if deferred=[] && withheld=[] then "selected" else "partially_unavailable");
        "ledger_sha256",`String ledger_sha256;
        "semantic_verification",`String "not_performed";
-       "selected",`List (List.rev selected);
+       "selected",`List selected_rows;
        "unresolved",`List deferred;
        "source_policy_withheld_count",`Int (List.length withheld);
        "not_needed_count",`Int (List.fold_left (fun count -> function
-         | Selection.Not_needed _ -> count+1 | Selected _ | Deferred _ -> count) 0 decisions)])
+         | Selection.Not_needed _ -> count+1 | Selected _ | Deferred _ -> count) 0 decisions)],
+       selected_world_facts)
 
-let render_payload payload =
-  let unavailable = "\n\nShared memory host retrieval could not be rendered; availability is unknown." in
+let without_evidence text = { text; world_facts = [] }
+
+let render_payload ~selected_world_facts payload =
+  let unavailable = without_evidence
+    "\n\nShared memory host retrieval could not be rendered; availability is unknown." in
   try
-    match Prompt_registry.render_prompt_template
+    match Prompt_registry.resolve_and_render_prompt_template
         Prompt_names.keeper_context_workspace_memory_host_selected
         ["payload",Yojson.Safe.to_string payload] with
-    | Ok text -> "\n\n" ^ text
+    | Ok (resolution, text) ->
+      let world_facts =
+        if Prompt_registry.resolution_references_variable resolution ~variable:"payload"
+        then List.filter_map Fun.id selected_world_facts
+        else []
+      in
+      { text = "\n\n" ^ text; world_facts }
     | Error _ -> unavailable
   with
   | Sys_error detail ->
     Log.Keeper.warn "workspace memory host recall prompt unavailable: %s" detail;
     unavailable
 
-(* A rendered projection belongs to its payload. Each observation retains
-   the exact pair it checked while validation and persistence can yield. *)
-type projection = { payload : Yojson.Safe.t; text : string }
+(* Each selected payload row and its optional World fact have the same index.
+   Retain that correspondence through capacity reduction. *)
+type projection =
+  { payload : Yojson.Safe.t
+  ; selected_world_facts : delivered_fact option list
+  ; rendered : rendered
+  }
 
 type prepared =
   { projection : projection Atomic.t
@@ -183,32 +219,38 @@ type prepared =
   ; retain : reason:string -> payload:Yojson.Safe.t -> (unit,string) result
   }
 
-let make_prepared ~payload ~validate ~retain =
-  {projection=Atomic.make {payload;text=render_payload payload};validate;retain}
+let project ~selected_world_facts payload =
+  { payload; selected_world_facts; rendered = render_payload ~selected_world_facts payload }
+
+let make_prepared ~payload ~selected_world_facts ~validate ~retain =
+  {projection=Atomic.make (project ~selected_world_facts payload);validate;retain}
 
 let unavailable_payload payload reason = `Assoc
   ["status",`String "unavailable";"reason",`String reason;
    "selection_id",Yojson.Safe.Util.member "selection_id" payload]
 
-let projection_changed_text =
-  "\n\nShared memory selection changed during revalidation; this host-selected projection is unavailable."
+let projection_changed =
+  without_evidence
+    "\n\nShared memory selection changed during revalidation; this host-selected projection is unavailable."
 
-let render_prepared prepared =
+let render_prepared_with_evidence prepared =
   let current = Atomic.get prepared.projection in
   match prepared.validate current.payload with
   | Ok () ->
-    if Atomic.get prepared.projection == current then current.text
-    else projection_changed_text
+    if Atomic.get prepared.projection == current then current.rendered
+    else projection_changed
   | Error reason ->
-    if Atomic.get prepared.projection != current then projection_changed_text
+    if Atomic.get prepared.projection != current then projection_changed
     else
       let payload = unavailable_payload current.payload reason in
       let payload = match prepared.retain ~reason:"source_revalidation_failed" ~payload with
         | Ok () -> payload
         | Error _ -> unavailable_payload payload "source revalidation and projection receipt unavailable" in
-      let projection = {payload;text=render_payload payload} in
-      if Atomic.compare_and_set prepared.projection current projection then projection.text
-      else projection_changed_text
+      let projection = project ~selected_world_facts:[] payload in
+      if Atomic.compare_and_set prepared.projection current projection then projection.rendered
+      else projection_changed
+
+let render_prepared prepared = (render_prepared_with_evidence prepared).text
 
 let defer_for_capacity prepared ~refusal =
   let open Keeper_memory_delivery_reprojection in
@@ -230,13 +272,14 @@ let defer_for_capacity prepared ~refusal =
             ["status",`String "capacity_deferred";
              "selected",`List kept;
              "capacity_deferred_count",`Int (previous_deferred + List.length rows - keep)]) in
-         let text = render_payload payload in
-         if String.length text < String.length current.text then (
+         let selected_world_facts = List.take keep current.selected_world_facts in
+         let projection = project ~selected_world_facts payload in
+         if String.length projection.rendered.text < String.length current.rendered.text then (
            if Atomic.get prepared.projection != current then Error changed
            else
              let* () = prepared.retain
                ~reason:(Agent_core.Error.to_string refusal) ~payload in
-             if Atomic.compare_and_set prepared.projection current {payload;text}
+             if Atomic.compare_and_set prepared.projection current projection
              then Ok Reprojected else Error changed)
          else if keep=0 then unchanged () else smaller (keep / 2) in
        smaller (List.length rows / 2)
@@ -253,13 +296,13 @@ let prepare_available ~config ~keeper_id ~purpose ~initial ~read_phase =
           ~is_excluded:(fun keeper_id -> Typesafeai_config.is_excluded ~keeper_id)
           ~initial ~read_phase
           ~evaluate:(IO.evaluate ~clock:(Eio_context.get_clock_opt ()) adapter) ~purpose in
-        let result = match IO.retain_result adapter ~purpose result with
+        let result = match IO.retain_result adapter ~purpose (Result.map fst result) with
           | Ok () -> result
           | Error detail -> Error ("selection result persistence failed: " ^ detail) in
         result, Some adapter in
   let identity = match adapter with None -> `Null | Some adapter -> `String (IO.selection_id adapter) in
-  let payload = match result with
-    | Ok (`Assoc fields) ->
+  let payload, selected_world_facts = match result with
+    | Ok (`Assoc fields, selected_world_facts) ->
       let unresolved = match List.assoc_opt "unresolved" fields with
         | Some (`List rows) -> rows | _ -> [] in
       let failures = List.fold_left (fun grouped row ->
@@ -269,10 +312,11 @@ let prepare_available ~config ~keeper_id ~purpose ~initial ~read_phase =
       `Assoc (List.filter (fun (name,_) -> name<>"unresolved") fields @
         ["selection_id",identity;
          "unresolved",`List (List.map (fun (kind,count) ->
-           `Assoc ["kind",kind;"count",`Int count]) failures)])
-    | Ok _ -> `Assoc ["status",`String "unavailable";"reason",`String "invalid retrieval result"]
+           `Assoc ["kind",kind;"count",`Int count]) failures)]),
+      selected_world_facts
+    | Ok _ -> `Assoc ["status",`String "unavailable";"reason",`String "invalid retrieval result"], []
     | Error detail -> `Assoc ["status",`String "unavailable";"reason",`String detail;
-                             "selection_id",identity] in
+                             "selection_id",identity], [] in
   let validate payload =
     match Yojson.Safe.Util.member "selected" payload with
     | `List (_ :: _ as rows) ->
@@ -296,10 +340,12 @@ let prepare_available ~config ~keeper_id ~purpose ~initial ~read_phase =
   let retain ~reason ~payload = match adapter with
     | Some adapter -> IO.retain_projection adapter ~reason ~payload
     | None -> Error "no durable selection adapter" in
-  make_prepared ~payload ~validate ~retain
+  make_prepared ~payload ~selected_world_facts ~validate ~retain
 
 let prepare ~config ~keeper_id ~purpose =
-  let empty text = {projection=Atomic.make {payload=`Null;text};validate=(fun _ -> Ok ());
+  let empty text =
+    let projection = { payload = `Null; selected_world_facts = []; rendered = without_evidence text } in
+    {projection=Atomic.make projection;validate=(fun _ -> Ok ());
     retain=(fun ~reason:_ ~payload:_ -> Error "no selected memory")} in
   let read_phase = phase_reader ~base_path:config.Workspace.base_path in
   match read_phase () with
@@ -316,15 +362,15 @@ let render ~config ~keeper_id ~purpose =
   render_prepared (prepare ~config ~keeper_id ~purpose)
 
 module For_testing = struct
-  let prepare_projection = make_prepared
+  let prepare_projection = make_prepared ~selected_world_facts:[]
 
   let collect_fixture ~is_excluded ~summary ~detail_snapshot ~evaluate ~purpose =
     let read_phase () =
       let* summary = summary () in
-      Ok { summary; detail = detail_snapshot () }
+      Ok { summary; detail = detail_snapshot (); world_fact = (fun ~id:_ -> None) }
     in
     let* initial = read_phase () in
-    collect_with ~is_excluded ~initial ~read_phase ~evaluate ~purpose
+    collect_with ~is_excluded ~initial ~read_phase ~evaluate ~purpose |> Result.map fst
 
   let collect_with_snapshots ~summary ~detail_snapshot ~evaluate ~purpose =
     collect_fixture ~is_excluded:(fun _ -> false) ~summary ~detail_snapshot ~evaluate ~purpose
@@ -332,8 +378,18 @@ module For_testing = struct
   let collect ?(is_excluded = fun _ -> false) ~summary ~detail ~evaluate ~purpose () =
     collect_fixture ~is_excluded ~summary ~detail_snapshot:(fun () -> detail) ~evaluate ~purpose
 
-  let collect_from_store ~base_path ~is_excluded ~evaluate ~purpose =
+  let collect_from_store_with_evidence ~base_path ~is_excluded ~evaluate ~purpose =
     let read_phase = phase_reader ~base_path in
     let* initial = read_phase () in
     collect_with ~is_excluded ~initial ~read_phase ~evaluate ~purpose
+
+  let collect_from_store ~base_path ~is_excluded ~evaluate ~purpose =
+    collect_from_store_with_evidence ~base_path ~is_excluded ~evaluate ~purpose
+    |> Result.map fst
+
+  let prepare_from_store ~base_path ~is_excluded ~evaluate ~purpose ~validate ~retain =
+    let+ payload, selected_world_facts =
+      collect_from_store_with_evidence ~base_path ~is_excluded ~evaluate ~purpose
+    in
+    make_prepared ~payload ~selected_world_facts ~validate ~retain
 end

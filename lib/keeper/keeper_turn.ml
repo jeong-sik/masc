@@ -627,14 +627,7 @@ let run_keeper_invocation_turn_admitted_inner
          Starting it here causes the heartbeat fiber to immediately grab LLM
          slots, starving the synchronous run_turn call (Issue #2610). *)
       (* === Harness: trajectory accumulator + eval gate config === *)
-      let masc_root = Workspace.masc_dir ctx.config in
-      let trajectory_acc =
-        Trajectory.create_accumulator
-          ~masc_root
-          ~keeper_name:meta.name
-          ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-          ()
-      in
+      let trajectory_acc = Keeper_turn_helpers.create_trajectory_acc ~config:ctx.config ~meta in
       Progress.Tracker.step turn_tracker ~message:"Building turn prompt" ();
       (match
          Keeper_unified_turn_pre_dispatch.build_runtime_execution

@@ -47,6 +47,13 @@ let report_keeper_cycle_side_effect_issue
   | `Error -> Log.Keeper.error "%s: %s" keeper_name message
 ;;
 
+let create_trajectory_acc ~config ~(meta : keeper_meta) =
+  Trajectory.create_accumulator
+    ~masc_root:(Workspace.masc_dir config)
+    ~keeper_name:meta.name ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+    ?task_id:(Option.map Keeper_id.Task_id.to_string meta.current_task_id) ()
+;;
+
 let finalize_trajectory_acc
       ~(config : Workspace.config)
       ~(keeper_name : string)
@@ -145,10 +152,7 @@ let record_pre_dispatch_terminal_observation
   let terminal_reason_code = Keeper_terminal_reason.to_wire terminal_reason in
   let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
   let started_at = now_iso () in
-  let masc_root = Workspace.masc_dir config in
-  let trajectory_acc =
-    Trajectory.create_accumulator ~masc_root ~keeper_name:meta.name ~trace_id ()
-  in
+  let trajectory_acc = create_trajectory_acc ~config ~meta in
   finalize_trajectory_acc ~config ~keeper_name:meta.name trajectory_acc trajectory_outcome;
   let ended_at = now_iso () in
   let receipt : Keeper_execution_receipt.t =

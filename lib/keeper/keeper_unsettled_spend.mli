@@ -17,7 +17,9 @@
     Each raw row carries the {!Keeper_spend_observation} its execution handed
     {!Keeper_turn_spend}. Those observations are handed to it again, attempt
     by attempt and in the order they were written, resolved, and written as
-    attempt readings of their own turn. A row without one is not settled.
+    attempt readings of their own turn with the Task binding each reading
+    observed. A row without an observation is not settled. Manual CLI entries
+    cannot close the search for a Keeper execution's spend.
 
     A conversation-cumulative report is not settled: it is read against the
     Keeper's committed cursor, so the next count of the same conversation

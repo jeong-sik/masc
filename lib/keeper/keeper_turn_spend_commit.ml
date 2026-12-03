@@ -62,7 +62,6 @@ let commit
       Keeper_turn_spend_ledger.write
         ~masc_root:(Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path)
         ~agent_name:before.name
-        ~task_id:(Option.map Keeper_id.Task_id.to_string before.current_task_id)
         ~trace_id:(Keeper_id.Trace_id.to_string before.runtime.trace_id)
         ~keeper_turn_id
         resolved

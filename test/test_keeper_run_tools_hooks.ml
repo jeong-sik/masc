@@ -1311,17 +1311,18 @@ let test_an_agent_core_reading_keeps_an_unreported_cache_write_unreported () =
   let config = Masc.Workspace.default_config base_path in
   let masc_root = Masc.Workspace.masc_dir config in
   let readings = ref [] in
+  let meta = { (make_meta "ledger-keeper") with
+    current_task_id = Some (Result.get_ok (Keeper_id.Task_id.of_string "task-042")) } in
+  let meta_ref = ref meta in
   let hooks = Masc.Keeper_hooks_agent_core.make_hooks
       ~config
-      ~meta_ref:(ref (make_meta "ledger-keeper"))
+      ~meta_ref
       ~turn_ctx_cell:(Masc.Keeper_tool_call_log.create_turn_ctx_cell ())
       ~trace_id:"ledger-trace" ~keeper_turn_id:7
       ~current_attempt_usage:(fun () -> Some Masc.Keeper_hooks_agent_core.Agent_core_attempt)
-      ~on_agent_core_response_usage:(fun ~response_id:_ ~ordinal:_ ~model:_ usage ->
-        readings := usage :: !readings)
-      ~trajectory_acc:
-        (Trajectory.create_accumulator
-           ~masc_root ~keeper_name:"ledger-keeper" ~trace_id:"ledger-trace" ())
+      ~on_agent_core_response_usage:(fun ~task_id ~response_id:_ ~ordinal:_ ~model:_ usage ->
+        readings := (task_id, usage) :: !readings)
+      ~trajectory_acc:(Masc.Keeper_turn_helpers.create_trajectory_acc ~config ~meta)
       () in
   let after_turn = match hooks.Agent_core.Hooks.after_turn with
     | Some hook -> hook | None -> fail "after_turn hook missing" in
@@ -1345,14 +1346,18 @@ let test_an_agent_core_reading_keeps_an_unreported_cache_write_unreported () =
   in
   let counts = option (pair (option int) (option int)) in
   (match !readings with
-   | [ usage ] ->
+   | [ task_id, usage ] ->
+     check (option string) "live spend has the execution's Task" (Some "task-042") task_id;
      check counts "the spend's reading" (Some (None, Some 800)) (Option.map cache_counts usage)
    | readings -> failf "expected one reading, got %d" (List.length readings));
-  match Dated_jsonl.read_recent (Cost_ledger.store_of_masc_root masc_root) 10 with
+  let store = Cost_ledger.store_of_masc_root masc_root in
+  (match Dated_jsonl.read_recent store 10 with
   | [ (`Assoc fields as row) ] ->
     let field name =
       Yojson.Safe.to_string (Option.value (List.assoc_opt name fields) ~default:`Null)
     in
+    check (option string) "the durable observation has the same Task" (Some "task-042")
+      (Result.get_ok (Cost_ledger.of_json row)).task_id;
     check (pair string string) "the raw row's cache write and read" ("null", "800")
       (field "cache_creation_tokens", field "cache_read_tokens");
     (match
@@ -1365,7 +1370,30 @@ let test_an_agent_core_reading_keeps_an_unreported_cache_write_unreported () =
        fail "an AGENT_CORE row recorded a client report"
      | Some (Error error) -> failf "spend observation: %s" error
      | None -> failf "the row has no spend observation: %s" (Yojson.Safe.to_string row))
-  | rows -> failf "expected one row, got %d" (List.length rows)
+  | rows -> failf "expected one row, got %d" (List.length rows));
+  (* The tool observer adopts the owner projection between provider rounds.
+     Earlier raw rows keep their original binding after a release and claim. *)
+  meta_ref := { meta with current_task_id = None };
+  ignore (after_turn (Agent_core.Hooks.AfterTurn
+    { turn = 1; response = { response with id = "resp-after-release" }; tool_source_map = None }));
+  let next_task = Result.get_ok (Keeper_id.Task_id.of_string "task-043") in
+  meta_ref := { meta with current_task_id = Some next_task };
+  ignore (after_turn (Agent_core.Hooks.AfterTurn
+    { turn = 2; response = { response with id = "resp-after-claim" }; tool_source_map = None }));
+  let expected = [ Some "task-042"; None; Some "task-043" ] in
+  check (list (option string)) "live readings follow the active turn's Task"
+    expected (List.rev_map fst !readings);
+  let durable =
+    Dated_jsonl.read_recent store 10
+    |> List.map (fun row ->
+      let row = Result.get_ok (Cost_ledger.of_json row) in
+      match row.source with
+      | Auto_trajectory identity -> identity.agent_core_turn_ordinal, row.task_id
+      | Manual_cli -> fail "a provider response wrote a manual ledger row")
+    |> List.sort compare
+    |> List.map snd
+  in
+  check (list (option string)) "durable rows retain each reading's original Task" expected durable
 ;;
 
 (* The one raw row [emit_client_usage_report] writes for [report]. *)
@@ -1377,6 +1405,7 @@ let client_report_row (report : Masc.Keeper_client_usage_report.t) =
   let masc_root =
     Masc.Workspace.masc_dir (Masc.Workspace.default_config base_path) in
   Masc.Keeper_hooks_agent_core.emit_client_usage_report
+    ~task_id:None
     ~trajectory_acc:
       (Some
          (Trajectory.create_accumulator

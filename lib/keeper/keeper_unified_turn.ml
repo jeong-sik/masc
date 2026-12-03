@@ -588,14 +588,7 @@ let run_keeper_cycle
                       base_dir
                       (Keeper_id.Trace_id.to_string meta.runtime.trace_id))
                in
-               let masc_root = Workspace.masc_dir config in
-               let trajectory_acc =
-                 Trajectory.create_accumulator
-                   ~masc_root
-                   ~keeper_name:meta.name
-                   ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-                   ()
-               in
+               let trajectory_acc = create_trajectory_acc ~config ~meta in
                (* One carrier per cycle. The pre-request hook
                   writes the effective turn policy here; the decision records
                   below read the same cell, so a concurrent run of this keeper

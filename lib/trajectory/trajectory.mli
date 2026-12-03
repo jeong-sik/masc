@@ -171,7 +171,7 @@ type accumulator = {
 }
 
 val create_accumulator :
-  ?on_flush_error:(exn -> unit) ->
+  ?on_flush_error:(exn -> unit) -> ?task_id:string ->
   masc_root:string -> keeper_name:string -> trace_id:string ->
   unit -> accumulator
 

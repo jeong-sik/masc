@@ -5113,6 +5113,7 @@ let dive_selected (m : Model.t) =
           active_file_path = Some path;
           right_mode = Infra_store.Code_file;
           file_scroll_offset = max 0 (line - 1);
+          file_cursor_line = max 0 (line - 1);
           pending_jump_line = Some (path, line);
         }
       in

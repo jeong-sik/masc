@@ -7497,6 +7497,18 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   let m_code_top, _ = step m_code_end (char_key "g") in
   Alcotest.(check int) "Infra_code [g] jumps to top (Vim Home)" 0
     m_code_top.infra.code.file_scroll_offset;
+  (* Down and Up move the file's cursor; the view moves only when the cursor
+     would leave it. *)
+  let m_code_down, _ = step m_code (mk_key Keymap.Input.Down) in
+  Alcotest.(check (pair int int)) "Infra_code Down moves the cursor, not the view"
+    (1, 0)
+    (m_code_down.infra.code.file_cursor_line, m_code_down.infra.code.file_scroll_offset);
+  Alcotest.(check int) "Infra_code End puts the cursor on the last line" 79
+    m_code_end.infra.code.file_cursor_line;
+  Alcotest.(check bool) "Infra_code End leaves the cursor inside the view" true
+    (m_code_end.infra.code.file_cursor_line >= m_code_end.infra.code.file_scroll_offset);
+  Alcotest.(check int) "Infra_code [g] puts the cursor on the first line" 0
+    m_code_top.infra.code.file_cursor_line;
   let m_code_git, _ = step m_code (char_key "v") in
   Alcotest.(check bool) "Infra_code [v] cycles File -> Git Status" true
     (Infra_store.equal_code_right_mode m_code_git.infra.code.right_mode
@@ -8441,6 +8453,8 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   in
   Alcotest.(check int) "Reply_workspace_file preserves jump line offset 34" 34
     m_file_loaded.infra.code.file_scroll_offset;
+  Alcotest.(check int) "Reply_workspace_file puts the cursor on the jump line" 34
+    m_file_loaded.infra.code.file_cursor_line;
   Alcotest.(check bool) "pending_jump_line cleared after apply" true
     (Option.is_none m_file_loaded.infra.code.pending_jump_line);
   let ten_lines =
@@ -8463,6 +8477,30 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   in
   Alcotest.(check int) "Reply_workspace_file clamps jump offset to file line count" 9
     m_file_clamped.infra.code.file_scroll_offset;
+  Alcotest.(check int) "Reply_workspace_file clamps the cursor to the last line" 9
+    m_file_clamped.infra.code.file_cursor_line;
+
+  let refresh_file (model : Model.t) ~content ~revision =
+    Update.step ~now:t0 model
+      (Msg.Http_reply
+         {
+           epoch = model.epoch;
+           reply =
+             Msg.Reply_workspace_file
+               {
+                 scope = Wire_infra.Ws_project;
+                 path = "lib/jump.ml";
+                 result = Ok { path = "lib/jump.ml"; content; revision };
+               };
+         })
+    |> fst
+  in
+  let shrunk = refresh_file m_file_loaded ~content:ten_lines ~revision:"r2" in
+  let grown = refresh_file shrunk ~content:sixty_lines ~revision:"r3" in
+  Alcotest.(check int) "same-file refresh keeps the clamped cursor" 9
+    grown.infra.code.file_cursor_line;
+  Alcotest.(check int) "same-file refresh never restores an offset past the cursor" 9
+    grown.infra.code.file_scroll_offset;
 
   (* 7g. Reply_workspace_search does NOT hijack pane_index on other screens/scopes *)
   let search_res : Wire_infra.workspace_search_result =

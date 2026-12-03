@@ -61,6 +61,7 @@ type code_state = {
     (Wire_infra.workspace_scope * string * Wire_infra.workspace_file_content)
     Observed.t;
   file_scroll_offset : int;
+  file_cursor_line : int;
   pending_jump_line : (string * int) option;
   files_catalog :
     (Wire_infra.workspace_scope * Wire_infra.workspace_files_catalog) Observed.t;
@@ -97,6 +98,7 @@ let empty_code_state =
     active_file_path = None;
     open_file = Observed.absent;
     file_scroll_offset = 0;
+    file_cursor_line = 0;
     pending_jump_line = None;
     files_catalog = Observed.unreported;
     search_result = Observed.absent;
@@ -1243,23 +1245,37 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
       else if pane_index = 1 then
         match t.code.right_mode with
         | Code_file ->
+            let lines =
+              match Observed.to_option t.code.open_file with
+              | Some (sc, _, fc)
+                when Wire_infra.equal_workspace_scope sc t.code.scope ->
+                  List.length (String.split_on_char '\n' fc.content)
+              | Some _ | None -> 0
+            in
             let max_scroll =
               match max_detail_scroll with
               | Some ms -> max 0 ms
-              | None -> (
-                  match Observed.to_option t.code.open_file with
-                  | Some (sc, _, fc)
-                    when Wire_infra.equal_workspace_scope sc t.code.scope ->
-                      let vis = max 1 (Option.value viewport_rows ~default:15) in
-                      max 0
-                        (List.length (String.split_on_char '\n' fc.content) - vis)
-                  | Some _ | None -> 0)
+              | None ->
+                  let vis = max 1 (Option.value viewport_rows ~default:15) in
+                  max 0 (lines - vis)
+            in
+            (* The cursor moves and the view follows it: the rows shown are
+               the file's lines less the rows the view cannot reach. *)
+            let file_cursor_line =
+              Store_scroll.clamp_scroll ~max_scroll:(max 0 (lines - 1))
+                (t.code.file_cursor_line + delta)
+            in
+            let shown = max 1 (lines - max_scroll) in
+            let followed =
+              if file_cursor_line < t.code.file_scroll_offset then file_cursor_line
+              else if file_cursor_line >= t.code.file_scroll_offset + shown then
+                file_cursor_line - shown + 1
+              else t.code.file_scroll_offset
             in
             let file_scroll_offset =
-              Store_scroll.clamp_scroll ~max_scroll
-                (t.code.file_scroll_offset + delta)
+              Store_scroll.clamp_scroll ~max_scroll followed
             in
-            { t with code = { t.code with file_scroll_offset } }
+            { t with code = { t.code with file_cursor_line; file_scroll_offset } }
         | Code_search_results ->
             let len =
               match Observed.to_option t.code.search_result with
@@ -1706,7 +1722,14 @@ let apply_workspace_search ~observed_at ~scope result t =
 let set_code_active_file active_file_path t =
   {
     t with
-    code = { t.code with active_file_path; file_scroll_offset = 0; pending_jump_line = None };
+    code =
+      {
+        t.code with
+        active_file_path;
+        file_scroll_offset = 0;
+        file_cursor_line = 0;
+        pending_jump_line = None;
+      };
   }
 
 let active_code_file_path t =
@@ -1733,21 +1756,23 @@ let apply_workspace_file ~observed_at ~scope ~path content t =
     || not (path_matches_active_code ~path t)
   then t
   else
-    let file_scroll_offset =
+    let last_line =
+      max 0
+        (List.length (String.split_on_char '\n' content.Wire_infra.content) - 1)
+    in
+    let file_scroll_offset, file_cursor_line =
       match t.code.pending_jump_line with
       | Some (target_path, line) when String.equal target_path path ->
-          let total_lines =
-            List.length (String.split_on_char '\n' content.Wire_infra.content)
-          in
-          let max_offset = max 0 (total_lines - 1) in
-          min max_offset (max 0 (line - 1))
+          let target = min last_line (max 0 (line - 1)) in
+          (target, target)
       | Some _ | None -> (
           match Observed.to_option t.code.open_file with
           | Some (previous_scope, previous_path, _)
             when Wire_infra.equal_workspace_scope previous_scope scope
                  && String.equal previous_path path ->
-              t.code.file_scroll_offset
-          | Some _ | None -> 0)
+              let cursor = min last_line t.code.file_cursor_line in
+              (min cursor t.code.file_scroll_offset, cursor)
+          | Some _ | None -> (0, 0))
     in
     {
       t with
@@ -1760,6 +1785,7 @@ let apply_workspace_file ~observed_at ~scope ~path content t =
               (Observed.answer ~observed_at (scope, path, content))
               t.code.open_file;
           file_scroll_offset;
+          file_cursor_line;
           pending_jump_line = None;
         };
     }

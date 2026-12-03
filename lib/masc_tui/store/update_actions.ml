@@ -19,6 +19,7 @@ let open_file_peek_in_code (m : Model.t) (peek : Nav.file_peek) =
       active_file_path = Some peek.path;
       right_mode = Infra_store.Code_file;
       file_scroll_offset = max 0 (peek.line - 1);
+      file_cursor_line = max 0 (peek.line - 1);
       pending_jump_line = Some (peek.path, peek.line);
     }
   in

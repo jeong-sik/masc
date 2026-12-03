@@ -398,8 +398,8 @@ function ReadablePartBlock({ block, capturedReply, index }: {
       return html`<pre class="mono kpt-pre">${block.text}</pre>`
     case 'world':
       return capturedReply !== undefined ? html`<${KeeperReplyWorldMemory}
-        key=${JSON.stringify([capturedReply.keeper, capturedReply.turnRef, index, block.fact])}
-        keeper=${capturedReply.keeper} turnRef=${capturedReply.turnRef} index=${index} expected=${block.fact}
+        key=${JSON.stringify([capturedReply.keeper, capturedReply.turnRef, capturedReply.replyId, index, block.fact])}
+        keeper=${capturedReply.keeper} turnRef=${capturedReply.turnRef} replyId=${capturedReply.replyId} index=${index} expected=${block.fact}
       />` : html`<pre class="mono kpt-pre">${block.text}</pre>`
     case 'memory': {
       const formation = capturedReply && block.retrievalId !== null

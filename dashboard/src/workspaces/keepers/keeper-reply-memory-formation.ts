@@ -7,6 +7,7 @@ import { apiGet } from '../../core/transport'
 export interface CapturedReply {
   readonly keeper: string
   readonly turnRef: string
+  readonly replyId?: string
   readonly onOpenSourceTurn?: (turnRef: string) => void
 }
 
@@ -18,7 +19,7 @@ type SearchIdentity = {
 }
 
 type FormationTarget = CapturedReply & SearchIdentity
-type FormationSource = Pick<CapturedReply, 'keeper' | 'turnRef'> & (
+type FormationSource = Pick<CapturedReply, 'keeper' | 'turnRef' | 'replyId'> & (
   | ({ readonly kind: 'search' } & SearchIdentity)
   | { readonly kind: 'automatic'; readonly digest: AutomaticMemoryDigest }
 )
@@ -74,7 +75,7 @@ export function decodeChronology(raw: Record<string, unknown>): Formation {
 }
 
 function decodeFormation(raw: unknown, source: FormationSource): FormationResult {
-  if (!isRecord(raw)) throw new Error('invalid memory formation response')
+  if (!isRecord(raw) || raw.reply_id !== source.replyId) throw new Error('invalid memory formation response')
   if (source.kind === 'search') {
     if (raw.schema !== 'masc.reply-memory-formation.v1'
       || raw.retrieval_id !== source.retrievalId
@@ -111,6 +112,7 @@ function decodeFormation(raw: unknown, source: FormationSource): FormationResult
 
 function formationPath(source: FormationSource): string {
   const query = new URLSearchParams({ turn_ref: source.turnRef })
+  if (source.replyId !== undefined) query.set('reply_id', source.replyId)
   if (source.kind === 'automatic') {
     query.set('origin', 'automatic_digest')
     query.set('index', String(source.digest.partIndex))
@@ -252,10 +254,10 @@ function FormationDisclosure({ source, onOpenSourceTurn }: {
 }
 
 export function KeeperReplyMemoryFormation({ target }: { readonly target: FormationTarget }) {
-  const { keeper, turnRef, index, retrievalId, memoryId, factVersion, onOpenSourceTurn } = target
+  const { keeper, turnRef, replyId, index, retrievalId, memoryId, factVersion, onOpenSourceTurn } = target
   const source = useMemo<FormationSource>(
-    () => ({ kind: 'search', keeper, turnRef, index, retrievalId, memoryId, factVersion }),
-    [keeper, turnRef, index, retrievalId, memoryId, factVersion],
+    () => ({ kind: 'search', keeper, turnRef, replyId, index, retrievalId, memoryId, factVersion }),
+    [keeper, turnRef, replyId, index, retrievalId, memoryId, factVersion],
   )
   return html`<${FormationDisclosure} source=${source} onOpenSourceTurn=${onOpenSourceTurn} />`
 }
@@ -264,10 +266,10 @@ export function KeeperAutomaticMemoryFormation({ capturedReply, digest }: {
   readonly capturedReply: CapturedReply
   readonly digest: AutomaticMemoryDigest
 }) {
-  const { keeper, turnRef, onOpenSourceTurn } = capturedReply
+  const { keeper, turnRef, replyId, onOpenSourceTurn } = capturedReply
   const source = useMemo<FormationSource>(
-    () => ({ kind: 'automatic', keeper, turnRef, digest }),
-    [keeper, turnRef, digest],
+    () => ({ kind: 'automatic', keeper, turnRef, replyId, digest }),
+    [keeper, turnRef, replyId, digest],
   )
   return html`<${FormationDisclosure} source=${source} onOpenSourceTurn=${onOpenSourceTurn} />`
 }

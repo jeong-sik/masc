@@ -5,13 +5,20 @@ import type { ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import { KeeperProviderInputParts } from './keeper-provider-input-parts'
 import { KeeperAutomaticMemoryFormation } from './keeper-reply-memory-formation'
 import { KeeperAutomaticWorldRecall } from './keeper-reply-world-memory'
-import { fetchKeeperProviderInputApi } from './keepers-api'
+import { fetchKeeperProviderInputApi, fetchKeeperReplyEvidenceApi } from './keepers-api'
 
 type EvidenceRead =
   | { readonly kind: 'loading' }
   | { readonly kind: 'unbound' }
   | { readonly kind: 'failed'; readonly message: string }
-  | { readonly kind: 'confirmed'; readonly snapshot: ProviderInputSnapshot }
+  | { readonly kind: 'unavailable'; readonly reason: keyof typeof UNAVAILABLE_LABELS }
+  | { readonly kind: 'confirmed'; readonly snapshot: ProviderInputSnapshot; readonly replyId?: string }
+
+const UNAVAILABLE_LABELS = {
+  unobserved: '이 답변의 생성 요청을 확인할 수 없어요.',
+  storage_failed: '이 답변의 요청 입력을 보관하지 못했어요.',
+  capture_unavailable: '이 답변과 연결된 요청 입력이 보관소에 없어요.',
+} as const
 
 const DATE_TIME = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'medium' })
 
@@ -22,6 +29,7 @@ function EvidenceTime({ instant }: { readonly instant: Date }) {
 
 interface RecordedReplyProps {
   readonly snapshot: ProviderInputSnapshot
+  readonly replyId?: string
   readonly onOpenSourceTurn?: (turnRef: string) => void
 }
 
@@ -37,7 +45,7 @@ function InputPosition({ index, context, onClick }: {
   </button>`
 }
 
-export function KeeperCapturedAutomaticMemory({ snapshot, onOpenSourceTurn, onOpenInput }: RecordedReplyProps & {
+export function KeeperCapturedAutomaticMemory({ snapshot, replyId, onOpenSourceTurn, onOpenInput }: RecordedReplyProps & {
   readonly onOpenInput?: (index: number) => void
 }) {
   const headingId = useId()
@@ -57,7 +65,7 @@ export function KeeperCapturedAutomaticMemory({ snapshot, onOpenSourceTurn, onOp
                 onClick=${() => onOpenInput(digest.partIndex)} />`}
             </span>
           </header>
-          <${KeeperAutomaticMemoryFormation} capturedReply=${{ keeper, turnRef, onOpenSourceTurn }} digest=${digest} />
+          <${KeeperAutomaticMemoryFormation} capturedReply=${{ keeper, turnRef, replyId, onOpenSourceTurn }} digest=${digest} />
         </article>
       `}
       ${recall && html`
@@ -70,14 +78,14 @@ export function KeeperCapturedAutomaticMemory({ snapshot, onOpenSourceTurn, onOp
                 onClick=${() => onOpenInput(recall.partIndex)} />`}
             </span>
           </header>
-          <${KeeperAutomaticWorldRecall} keeper=${keeper} turnRef=${turnRef} recall=${recall} />
+          <${KeeperAutomaticWorldRecall} keeper=${keeper} turnRef=${turnRef} replyId=${replyId} recall=${recall} />
         </article>
       `}
     </section>
   `
 }
 
-function RecordedModelInputs({ snapshot, onOpenSourceTurn, jump }: RecordedReplyProps & {
+function RecordedModelInputs({ snapshot, replyId, onOpenSourceTurn, jump }: RecordedReplyProps & {
   readonly jump: { readonly index: number } | null
 }) {
   const container = useRef<HTMLDetailsElement>(null)
@@ -104,13 +112,13 @@ function RecordedModelInputs({ snapshot, onOpenSourceTurn, jump }: RecordedReply
       setOpen((event.currentTarget as HTMLDetailsElement).open)
     }}>
       <summary>저장된 모델 입력 <span class="tnum">${snapshot.parts.length}개</span></summary>
-      ${open && html`<${KeeperProviderInputParts} snapshot=${snapshot} showReplyEvidence=${true}
+      ${open && html`<${KeeperProviderInputParts} snapshot=${snapshot} replyId=${replyId} showReplyEvidence=${true}
         onOpenSourceTurn=${onOpenSourceTurn} />`}
     </details>
   `
 }
 
-function RecordedReplyPath({ snapshot, onOpenSourceTurn }: RecordedReplyProps) {
+function RecordedReplyPath({ snapshot, replyId, onOpenSourceTurn }: RecordedReplyProps) {
   const headingId = useId()
   const [jump, setJump] = useState<{ readonly index: number } | null>(null)
   const openInput = (index: number) => setJump({ index })
@@ -119,10 +127,10 @@ function RecordedReplyPath({ snapshot, onOpenSourceTurn }: RecordedReplyProps) {
 
   return html`
     <section class="kp-reply-evidence-confirmed" aria-labelledby=${headingId} data-testid="keeper-reply-evidence-confirmed">
-      <h3 id=${headingId}>턴의 요청과 입력</h3>
+      <h3 id=${headingId}>${replyId === undefined ? '턴의 요청과 입력' : '이 답변의 요청과 입력'}</h3>
       <ol class="kp-reply-evidence-path" role="list">
         <li class="kp-reply-evidence-stop" data-stop="call">
-          <section class="kp-reply-evidence-call" aria-label="턴에서 관측한 생성 요청">
+          <section class="kp-reply-evidence-call" aria-label=${replyId === undefined ? '턴에서 관측한 생성 요청' : '이 답변을 생성한 요청'}>
             <div class="kp-reply-evidence-call-time">
               <h4>생성 호출</h4>
               <span>기록 시각 <${EvidenceTime} instant=${new Date(snapshot.capturedAt * 1000)} /></span>
@@ -147,7 +155,7 @@ function RecordedReplyPath({ snapshot, onOpenSourceTurn }: RecordedReplyProps) {
         </li>
         ${hasAutomaticMemory && html`
           <li class="kp-reply-evidence-stop" data-stop="memory">
-            <${KeeperCapturedAutomaticMemory} snapshot=${snapshot} onOpenSourceTurn=${onOpenSourceTurn} onOpenInput=${openInput} />
+            <${KeeperCapturedAutomaticMemory} snapshot=${snapshot} replyId=${replyId} onOpenSourceTurn=${onOpenSourceTurn} onOpenInput=${openInput} />
           </li>
         `}
         ${toolResults.length > 0 && html`
@@ -161,16 +169,45 @@ function RecordedReplyPath({ snapshot, onOpenSourceTurn }: RecordedReplyProps) {
           </li>
         `}
         <li class="kp-reply-evidence-stop" data-stop="inputs">
-          <${RecordedModelInputs} snapshot=${snapshot} onOpenSourceTurn=${onOpenSourceTurn} jump=${jump} />
+          <${RecordedModelInputs} snapshot=${snapshot} replyId=${replyId} onOpenSourceTurn=${onOpenSourceTurn} jump=${jump} />
         </li>
       </ol>
     </section>
   `
 }
 
+async function readReplyEvidence(
+  keeperName: string,
+  turnRef: string | null,
+  journalReplyId: string | undefined,
+  signal: AbortSignal,
+): Promise<EvidenceRead> {
+  if (journalReplyId !== undefined) {
+    const result = await fetchKeeperReplyEvidenceApi(keeperName, journalReplyId, signal)
+    if (!result.ok) return result.error.kind === 'not_found'
+      ? { kind: 'unbound' } : { kind: 'failed', message: result.error.message }
+    const evidence = result.value
+    if (evidence.turnRef !== null && turnRef !== null && evidence.turnRef !== turnRef) {
+      return { kind: 'failed', message: '선택한 답변의 턴과 요청 기록이 일치하지 않아요.' }
+    }
+    if (evidence.status === 'captured') {
+      return { kind: 'confirmed', snapshot: evidence.snapshot, replyId: journalReplyId }
+    }
+    if (evidence.status !== 'legacy') return { kind: 'unavailable', reason: evidence.status }
+    turnRef = evidence.turnRef
+  }
+  if (turnRef === null || signal.aborted) return { kind: 'unbound' }
+  const result = await fetchKeeperProviderInputApi(keeperName, turnRef, signal)
+  if (!result.ok) return result.error.kind === 'not_found'
+    ? { kind: 'unbound' } : { kind: 'failed', message: result.error.message }
+  return result.value.replyRequest === null
+    ? { kind: 'unbound' } : { kind: 'confirmed', snapshot: result.value }
+}
+
 export function KeeperReplyEvidence({
   id,
   keeperName,
+  journalReplyId,
   turnRef,
   replyPreview,
   replyTime,
@@ -179,6 +216,7 @@ export function KeeperReplyEvidence({
 }: {
   readonly id: string
   readonly keeperName: string
+  readonly journalReplyId?: string
   readonly turnRef: string | null
   readonly replyPreview: string
   readonly replyTime: Date | null
@@ -187,7 +225,7 @@ export function KeeperReplyEvidence({
 }) {
   const heading = useRef<HTMLHeadingElement>(null)
   const [retry, setRetry] = useState(0)
-  const [evidence, setEvidence] = useState<EvidenceRead>(() => turnRef === null
+  const [evidence, setEvidence] = useState<EvidenceRead>(() => turnRef === null && journalReplyId === undefined
     ? { kind: 'unbound' }
     : { kind: 'loading' })
 
@@ -196,23 +234,14 @@ export function KeeperReplyEvidence({
   }, [])
 
   useEffect(() => {
-    if (turnRef === null) return
+    if (turnRef === null && journalReplyId === undefined) return
     const controller = new AbortController()
     setEvidence({ kind: 'loading' })
-    void fetchKeeperProviderInputApi(keeperName, turnRef, controller.signal).then((result) => {
-      if (controller.signal.aborted) return
-      if (result.ok) {
-        setEvidence(result.value.replyRequest === null
-          ? { kind: 'unbound' }
-          : { kind: 'confirmed', snapshot: result.value })
-      } else if (result.error.kind === 'not_found') {
-        setEvidence({ kind: 'unbound' })
-      } else {
-        setEvidence({ kind: 'failed', message: result.error.message })
-      }
+    void readReplyEvidence(keeperName, turnRef, journalReplyId, controller.signal).then((result) => {
+      if (!controller.signal.aborted) setEvidence(result)
     })
     return () => controller.abort()
-  }, [keeperName, turnRef, retry])
+  }, [keeperName, turnRef, journalReplyId, retry])
 
   return html`
     <aside
@@ -239,18 +268,21 @@ export function KeeperReplyEvidence({
           </figcaption>
           <blockquote>${replyPreview}</blockquote>
         </figure>
-        ${evidence.kind === 'loading' && html`<p class="kp-reply-evidence-status" role="status">턴의 입력 기록을 확인하는 중…</p>`}
+        ${evidence.kind === 'loading' && html`<p class="kp-reply-evidence-status" role="status">${journalReplyId === undefined ? '턴의 입력 기록을 확인하는 중…' : '이 답변의 요청 기록을 확인하는 중…'}</p>`}
         ${evidence.kind === 'unbound' && html`
           <p class="kp-reply-evidence-status" role="status" data-testid="keeper-reply-evidence-unbound">
             이 턴에서 확인할 수 있는 생성 요청 기록이 없어요.
           </p>
+        `}
+        ${evidence.kind === 'unavailable' && html`
+          <p class="kp-reply-evidence-status" role="status">${UNAVAILABLE_LABELS[evidence.reason]}</p>
         `}
         ${evidence.kind === 'failed' && html`
           <p class="ap-error" role="alert">입력 기록을 읽지 못했어요. ${evidence.message}</p>
           <button type="button" class="btn-ghost kp-reply-evidence-retry" onClick=${() => setRetry((n) => n + 1)}>다시 시도</button>
         `}
         ${evidence.kind === 'confirmed' && html`
-          <${RecordedReplyPath} key=${evidence.snapshot.turnRef} snapshot=${evidence.snapshot} onOpenSourceTurn=${onOpenSourceTurn} />
+          <${RecordedReplyPath} key=${evidence.replyId ?? evidence.snapshot.turnRef} snapshot=${evidence.snapshot} replyId=${evidence.replyId} onOpenSourceTurn=${onOpenSourceTurn} />
         `}
       </div>
     </aside>

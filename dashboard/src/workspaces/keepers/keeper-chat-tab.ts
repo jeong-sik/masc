@@ -670,6 +670,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
     readonly keeperName: string
     readonly epoch: number
     readonly messageId: string
+    readonly journalReplyId?: string
     readonly turnRef: string | null
     readonly preview: string
     readonly time: Date | null
@@ -3991,6 +3992,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                                   keeperName: keeper.name,
                                   epoch: discordEpoch,
                                   messageId: msg.id,
+                                  journalReplyId: msg.deliveryProvenance?.transcript_slot.kind === 'terminal_result' ? msg.id : undefined,
                                   turnRef: msg.turnRef ?? null,
                                   preview: summarizeCompact(blocks.bodyText, 200),
                                   time: chatInstant(msg.ts),
@@ -4323,6 +4325,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
               key=${activeReplyEvidence.messageId}
               id=${replyEvidenceId}
               keeperName=${activeReplyEvidence.keeperName}
+              journalReplyId=${activeReplyEvidence.journalReplyId}
               turnRef=${activeReplyEvidence.turnRef}
               replyPreview=${activeReplyEvidence.preview}
               replyTime=${activeReplyEvidence.time}

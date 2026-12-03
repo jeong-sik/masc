@@ -79,7 +79,9 @@ let view ?(runtime = runtime_a) ~system messages : Outcome.snapshot_view =
   in
   let message_part (message : T.message) =
     let bytes, sha256 = sized (Snapshot.message_payload message) in
-    Snapshot.Message { role = T.role_to_string message.T.role }, bytes, sha256
+    Snapshot.Message { role = T.role_to_string message.T.role; origin = Some message.T.origin },
+    bytes,
+    sha256
   in
   { Outcome.runtime_profile = runtime
   ; parts =

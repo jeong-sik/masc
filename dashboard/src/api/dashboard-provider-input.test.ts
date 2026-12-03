@@ -101,6 +101,27 @@ describe('keeper provider input', () => {
     expect(decodeProviderInputSnapshot(payload({ reply_request: { node_id: 'request-3', guessed: true } }))).toBeNull()
   })
 
+  it('keeps recorded message origin separate from role and checks it on exact part read', () => {
+    const [prompt, legacyMessage, schema] = payload().parts
+    const runtimeMessage = { ...legacyMessage!, origin: 'system_context' }
+    const snapshot = decodeProviderInputSnapshot(payload({ parts: [prompt, runtimeMessage, schema] }))
+    expect(snapshot?.parts[1]).toMatchObject({ role: 'user', origin: 'system_context' })
+    expect(decodeProviderInputSnapshot(payload())?.parts[1]).not.toHaveProperty('origin')
+    expect(decodeProviderInputSnapshot(payload({
+      parts: [prompt, { ...runtimeMessage, origin: 'guessed' }, schema],
+    }))).toBeNull()
+    expect(decodeProviderInputSnapshot(payload({
+      parts: [{ ...prompt, origin: 'system_context' }, runtimeMessage, schema],
+    }))).toBeNull()
+
+    const part = snapshot!.parts[1]!
+    const text = 'a'.repeat(part.bytes)
+    const expected = { keeper: snapshot!.keeper, turnRef: snapshot!.turnRef, part }
+    expect(decodeProviderInputPart(partPayload({ part: runtimeMessage, text }), expected)).toBe(text)
+    expect(decodeProviderInputPart(partPayload({ part: legacyMessage, text }), expected)).toBeNull()
+    expect(decodeProviderInputPart(partPayload({ part: { ...runtimeMessage, origin: 'outside_context' }, text }), expected)).toBeNull()
+  })
+
   it('decodes bound automatic memory with exact identities and treats absent proof as unknown', () => {
     const reply_request = { node_id: 'request-3' }
     const memoryId = 'sha256:' + 'e'.repeat(64)

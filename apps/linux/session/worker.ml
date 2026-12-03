@@ -5,7 +5,6 @@ open Masc_desktop_store
 type command =
   | Load_settings
   | Connect of Settings.t
-  | Load_records
   | Read_roster of Http_exchange.server
   | Chat of { server : Http_exchange.server; keeper : string; request : Chat_screen.request }
   | Quit
@@ -13,9 +12,12 @@ type command =
 type answer =
   | Settings_loaded of (Settings.t, Settings.problem) result
   | Connected of (Settings.t, string) result
-  | Saved_records of (Operation_store.loaded, string) result
-  | Roster of { server : Http_exchange.server; roster : (Server_reads.roster, Server_reads.failure) result }
-  | Chat_reply of { server : Http_exchange.server; keeper : string; reply : Chat_screen.reply }
+  | Saved_records of {
+      destination : Settings.destination;
+      loaded : (Operation_store.loaded, string) result;
+    }
+  | Roster of { destination : Settings.destination; roster : (Server_reads.roster, Server_reads.failure) result }
+  | Chat_reply of { destination : Settings.destination; keeper : string; reply : Chat_screen.reply }
 
 let read_timeout_s = 30.0
 
@@ -32,9 +34,9 @@ let guarded ~on_error work () =
   | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
   | exception error -> on_error (Printexc.to_string error)
 
-let run_operation ~sw env store ~post ~server ~keeper (record : Chat_operation.record) start request =
+let run_operation ~sw env store ~post ~destination ~server ~keeper (record : Chat_operation.record) start request =
   let request_id = record.request_id in
-  let reply reply = post (Chat_reply { server; keeper; reply }) in
+  let reply reply = post (Chat_reply { destination; keeper; reply }) in
   let report_store_error = function
     | Ok () -> ()
     | Error problem -> reply (Store_failed { request_id; problem })
@@ -61,8 +63,8 @@ let run_operation ~sw env store ~post ~server ~keeper (record : Chat_operation.r
              reply (Event { request_id; event }))
            start))
 
-let chat ~sw env store ~post ~server ~keeper (request : Chat_screen.request) =
-  let reply reply = post (Chat_reply { server; keeper; reply }) in
+let chat ~sw env store ~post ~destination ~server ~keeper (request : Chat_screen.request) =
+  let reply reply = post (Chat_reply { destination; keeper; reply }) in
   match request with
   | Read_history read ->
     let cursor =
@@ -83,13 +85,19 @@ let chat ~sw env store ~post ~server ~keeper (request : Chat_screen.request) =
     | Error problem -> reply (Send_refused problem)
     | Ok () ->
       reply (Started { request_id; text });
-      run_operation ~sw env store ~post ~server ~keeper record (Chat_operation.submit record) request)
+      run_operation ~sw env store ~post ~destination ~server ~keeper record (Chat_operation.submit record) request)
   | Run { record; request; shown } ->
-    run_operation ~sw env store ~post ~server ~keeper record (Chat_operation.restore ?shown record) request
+    run_operation ~sw env store ~post ~destination ~server ~keeper record (Chat_operation.restore ?shown record) request
+
+let destination_of (server : Http_exchange.server) =
+  Settings.destination_of ~server:server.base_uri ~token:server.token
 
 let run env ~getenv ~config ~records ~commands ~answers =
-  let store = Operation_store.make records in
   let post answer = Mailbox.push answers answer in
+  let load_records settings =
+    let destination = Settings.destination settings in
+    post (Saved_records { destination; loaded = Operation_store.load (Operation_store.make records destination) })
+  in
   let exception Quit_requested in
   match
     Eio.Switch.run @@ fun sw ->
@@ -98,19 +106,22 @@ let run env ~getenv ~config ~records ~commands ~answers =
         let loaded = Settings.load ~getenv config in
         post (Settings_loaded loaded);
         match loaded with
-        | Ok _ -> post (Saved_records (Operation_store.load store))
+        | Ok settings -> load_records settings
         | Error _ -> ())
       | Connect settings -> (
         match Settings.save config settings with
         | Ok () ->
           post (Connected (Ok settings));
-          post (Saved_records (Operation_store.load store))
+          load_records settings
         | Error problem -> post (Connected (Error problem)))
-      | Load_records -> post (Saved_records (Operation_store.load store))
       | Read_roster server ->
+        let destination = destination_of server in
         Eio.Fiber.fork ~sw (fun () ->
-            post (Roster { server; roster = Server_reads.roster env ~timeout_s:read_timeout_s server }))
-      | Chat { server; keeper; request } -> chat ~sw env store ~post ~server ~keeper request
+            post (Roster { destination; roster = Server_reads.roster env ~timeout_s:read_timeout_s server }))
+      | Chat { server; keeper; request } ->
+        let destination = destination_of server in
+        let store = Operation_store.make records destination in
+        chat ~sw env store ~post ~destination ~server ~keeper request
       | Quit -> raise Quit_requested
     in
     let rec serve () =
@@ -122,4 +133,3 @@ let run env ~getenv ~config ~records ~commands ~answers =
   with
   | () -> ()
   | exception Quit_requested -> ()
-

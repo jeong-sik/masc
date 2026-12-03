@@ -2,7 +2,11 @@ open Masc_desktop_chat
 
 type t = { folder : Eio.Fs.dir_ty Eio.Path.t }
 
-let make folder = { folder }
+let make folder destination =
+  (* Old unscoped files remain at the root. There is no way to tell which
+     server or credential submitted them, so this store leaves them there. *)
+  { folder = Eio.Path.(folder / Settings.destination_key destination) }
+
 let extension = ".json"
 let record_perm = 0o600
 

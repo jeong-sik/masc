@@ -62,15 +62,15 @@ let () =
     | Keeper_selected keeper -> apply (App_screen.select !app keeper)
     | Draft_changed text -> (
       (* The entry already shows the text: the state takes it without a draw. *)
-      match !app.selected with
+      match App_screen.selected !app with
       | Some keeper -> step (App_screen.act !app keeper (fun chat -> (Chat_screen.edit_draft chat text, [])))
       | None -> ())
     | Send_clicked -> (
-      match !app.selected with
+      match App_screen.selected !app with
       | Some keeper -> apply (App_screen.act !app keeper Chat_screen.send)
       | None -> ())
     | Earlier_clicked -> (
-      match !app.selected with
+      match App_screen.selected !app with
       | Some keeper -> apply (App_screen.act !app keeper Chat_screen.load_earlier)
       | None -> ())
   in

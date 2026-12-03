@@ -10,7 +10,6 @@ open Masc_desktop_store
 type command =
   | Load_settings  (** [Settings_loaded], then [Saved_records] when they load. *)
   | Connect of Settings.t  (** Save the settings: [Connected], then [Saved_records]. *)
-  | Load_records  (** [Saved_records] again. *)
   | Read_roster of Masc_desktop_net.Http_exchange.server
   | Chat of { server : Masc_desktop_net.Http_exchange.server; keeper : string; request : Chat_screen.request }
   | Quit  (** Stop every read and run; saved records stay for the next start. *)
@@ -18,17 +17,22 @@ type command =
 type answer =
   | Settings_loaded of (Settings.t, Settings.problem) result
   | Connected of (Settings.t, string) result
-  | Saved_records of (Operation_store.loaded, string) result
+  | Saved_records of {
+      destination : Settings.destination;
+      loaded : (Operation_store.loaded, string) result;
+    }
   | Roster of {
-      server : Masc_desktop_net.Http_exchange.server;
+      destination : Settings.destination;
       roster : (Masc_desktop_net.Server_reads.roster, Masc_desktop_net.Server_reads.failure) result;
     }
-  | Chat_reply of { server : Masc_desktop_net.Http_exchange.server; keeper : string; reply : Chat_screen.reply }
-      (** A read's and a run's answers name the server and token they went
-          with, so the screen tells them from an older connection's. *)
+  | Chat_reply of { destination : Settings.destination; keeper : string; reply : Chat_screen.reply }
+      (** A read's and a run's answers carry their destination, so the screen
+          applies them only to the chat owned by that connection. *)
 
 val server_of : Settings.t -> Masc_desktop_net.Http_exchange.server
 (** The address and token a command goes with. *)
+
+val destination_of : Masc_desktop_net.Http_exchange.server -> Settings.destination
 
 val read_timeout_s : float
 (** 30 s for a roster or history read, as the lookup's. *)

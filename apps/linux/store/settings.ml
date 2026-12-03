@@ -31,6 +31,25 @@ type t = {
   token : string;
 }
 
+(* A connection is scoped to the destination used on the wire and the exact
+   configured Worker credential. A URL or a replacement credential alone
+   cannot establish that two connections share a workspace or owner. *)
+type destination = string
+
+let destination_of ~server ~token =
+  let scheme = Option.value ~default:"" (Uri.scheme server) in
+  let host = String.lowercase_ascii (Option.value ~default:"" (Uri.host server)) in
+  let port = Option.value ~default:(if scheme = "https" then 443 else 80) (Uri.port server) in
+  let prefix = Uri.path server in
+  let prefix =
+    if String.ends_with ~suffix:"/" prefix then String.sub prefix 0 (String.length prefix - 1) else prefix
+  in
+  let material = `List [ `String scheme; `String host; `Int port; `String prefix; `String token ] in
+  Digest.BLAKE256.to_hex (Digest.BLAKE256.string (Yojson.Safe.to_string material))
+
+let destination t = destination_of ~server:t.server ~token:t.token
+let destination_key destination = destination
+
 type problem =
   | No_server
   | Bad_server of string

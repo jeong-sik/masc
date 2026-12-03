@@ -13,6 +13,15 @@ bug-reports: "https://github.com/jeong-sik/masc/issues"
 depends: [
   "dune" {>= "3.22"}
   "lablgtk3" {= "3.1.5"}
+  "yojson" {>= "3.0" & < "4.0"}
+  "atdgen" {build & >= "4.2.0"}
+  "atdgen-runtime" {>= "4.2.0"}
+  "piaf" {= "0.2.0"}
+  "eio" {>= "1.0"}
+  "uri" {>= "4.4"}
+  "alcotest" {with-test & >= "1.6"}
+  "eio_main" {with-test & >= "1.0"}
+  "cstruct" {with-test & >= "6.3.0"}
   "odoc" {with-doc}
 ]
 build: [

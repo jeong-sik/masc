@@ -248,7 +248,9 @@ let read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id =
 
 let read_with_snapshot_sha256 ~keepers_dir ~keeper_id =
   read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id
-  |> Result.map (Option.map (fun (snapshot, digest) -> snapshot, (digest () :> string)))
+  |> Result.map
+       (Option.map (fun (snapshot, digest) ->
+          snapshot, (digest () : Agent_core.Checkpoint_objects.digest :> string)))
 ;;
 
 let keeper_id_of_filename filename = Filename.chop_suffix_opt ~suffix filename

@@ -694,7 +694,7 @@ let read_manifest ~config ~keeper ~turn_ref =
 
 (* Only a part this row lists is read. The blob store is shared by the whole
    workspace, so a digest alone must not open any blob in it. *)
-let read_snapshot_part ~config ~index snapshot =
+let read_snapshot_part ~(config : Workspace.config) ~index snapshot =
   match
     List.find_opt
       (fun (candidate, _, _) -> candidate = index)

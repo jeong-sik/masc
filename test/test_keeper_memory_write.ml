@@ -3635,7 +3635,9 @@ let test_search_versions_the_ordinary_fact_observed_by_each_call () =
          (Float.equal snapshot.updated_at observed.snapshot_updated_at);
        Alcotest.(check (option string)) "receipt records the SHA-256 of the captured stored snapshot"
          (Some (Current.snapshot_sha256 snapshot))
-         (Option.map (fun digest -> (digest :> string)) observed.snapshot_sha256);
+         (Option.map
+            (fun (digest : Agent_core.Checkpoint_objects.digest) -> (digest :> string))
+            observed.snapshot_sha256);
        Alcotest.(check string) "receipt binds the emitted ordinary fact"
          (string_field "memory_id" matched) memory_id;
        Alcotest.(check string) "receipt binds the emitted fact version"

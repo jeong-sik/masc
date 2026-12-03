@@ -1,7 +1,7 @@
 import './memory-graph-relations.css'
 import { html } from 'htm/preact'
 import type { ComponentChildren } from 'preact'
-import { useLayoutEffect, useMemo, useState } from 'preact/hooks'
+import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { GraphEdgePath, GraphNodeBox } from './memory-graph-model'
 
 const RELATIONS_PER_PAGE = 4
@@ -58,6 +58,15 @@ function RelationshipLane({ direction, relations, label, onFollow }: {
   readonly label: (edge: GraphEdgePath) => string
   readonly onFollow: (target: GraphNodeBox) => void
 }) {
+  const sectionRef = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const section = sectionRef.current
+    return () => {
+      if (section?.contains(document.activeElement)) {
+        section.closest('.mg-flow')?.querySelector<HTMLElement>('.mg-inspector-claim')?.focus({ preventScroll: true })
+      }
+    }
+  }, [])
   const [requested, setPage] = useState(0)
   const page = Math.min(requested, Math.max(0, Math.ceil(relations.length / RELATIONS_PER_PAGE) - 1))
   useLayoutEffect(() => {
@@ -66,7 +75,7 @@ function RelationshipLane({ direction, relations, label, onFollow }: {
   const start = page * RELATIONS_PER_PAGE
   const title = LANES[direction]
   return html`
-    <section class=${`mg-relations mg-flow-${direction}`} aria-label=${title}>
+    <section ref=${sectionRef} class=${`mg-relations mg-flow-${direction}`} aria-label=${title}>
       <h4>
         <span>${title} <small>${NUMBER.format(relations.length)}</small></span>
         <span class="mg-flow-arrow" aria-hidden="true">${direction === 'conflict' ? '↔' : html`

@@ -138,6 +138,13 @@ describe('MemoryGraphView', () => {
     relation(lane('선행 기억'), root)!.click()
     mount(root)
     expect(relation(lane('후속 기억'), 'next-0')).toBeDefined()
+
+    const focusedPage = lane('후속 기억').querySelector<HTMLButtonElement>('nav button:last-of-type')!
+    focusedPage.focus()
+    expect(document.activeElement).toBe(focusedPage)
+    mount(root, buildWorldSynthesisGraphLayout({ claims, edges: [], activeConflicts: [] }))
+    expect(lane('후속 기억')).toBeNull()
+    expect(document.activeElement === container.querySelector('[data-testid="mg-inspector"] .mg-inspector-claim')).toBe(true)
   })
 
   it('pages the Formation Tree while keeping selected claims and recorded relationships reachable', async () => {

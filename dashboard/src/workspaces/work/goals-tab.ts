@@ -4,7 +4,7 @@
  * - `MasterDetail` (42%/58%) + `VirtualList` for bounded DOM (<1,200 nodes).
  * - Strict closed-sum `goal_phase` badges (rejecting legacy `status` field).
  * - Strict `decodeGoalConfirmation()` reading `verification.completion.verdict` + `/health?full=1` `runtime_instance_id`.
- * - Role-gated under unified RBAC (`canAccessMemberWorkspace` for member actions, `canAccessAdmin` for verification confirmation & deletion).
+ * - Goal writes require both a matching RBAC role and a server that supports the operation.
  * - Per-effect `AbortController` guards detail confirmation fetches against selection races.
  * - Verification verdicts strictly scoped to the selected Goal's linked tasks (zero unrelated fallback).
  */
@@ -14,7 +14,10 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { GoalSourceUnavailableError, goalSourceUnavailable } from '../../api/dashboard-goals'
-import { activeWorkspaceId, authSession, canAccessAdmin, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import {
+  activeWorkspaceId, authSession, canAccessMemberWorkspace, canManageWorkspaceContent,
+  canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent, isSharedWorkspaceReadOnly,
+} from '../../core/auth'
 import { extractObserverTopics, markViewSynced, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
@@ -175,6 +178,7 @@ function refreshGoalList(reason: FetchReason) {
 }
 
 function refreshVerificationList(reason: FetchReason) {
+  if (isSharedWorkspaceReadOnly(authSession.peek())) return Promise.resolve()
   return resourceCache.fetch<VerificationListRead>(verificationListKey, (signal) =>
     apiGet('/api/v1/verification/requests?view=awaiting&limit=50&offset=0', { signal, decode: decodeVerificationList }),
   { ttlMs: 10_000, topics: verificationTopics, reason })
@@ -248,7 +252,10 @@ export function GoalsTab(props: WorkspaceViewProps) {
   const epoch = currentSessionEpoch()
   const session = authSession.value
   const canReadMember = canAccessMemberWorkspace(session)
-  const canAdminGoal = canAccessAdmin(session)
+  const sharedReadOnly = isSharedWorkspaceReadOnly(session)
+  const canWriteGoals = canWriteWorkspaceContent(session)
+  const canAdminGoal = canManageWorkspaceContent(session)
+  const canReadVerificationList = canReadMember && !sharedReadOnly
   const goalObservation = resourceCache.observe<GoalListRead>(goalListKey).value
   const verificationObservation = resourceCache.observe<VerificationListRead>(verificationListKey).value
   const goalsLate = useLateRead(goalObservation)
@@ -259,7 +266,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
   const verificationRows = verificationRead?.rows ?? emptyRows
   const goalsCurrent = goalObservation.kind === 'value' && !goalObservation.stale
   const goalCountsKnown = goalsCurrent && goalRead?.rejectedCount === 0
-  const verificationsCurrent = canReadMember && verificationObservation.kind === 'value'
+  const verificationsCurrent = canReadVerificationList && verificationObservation.kind === 'value'
     && !verificationObservation.stale && verificationObservation.data.recovery === null
   const [phaseFilter, setPhaseFilter] = useState<GoalPhase | 'ALL'>('ALL')
   const [query, setQuery] = useState('')
@@ -419,7 +426,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
       : '검증 증거'
 
   const loadConfirmation = useCallback(async (goalId: string, source: Observed<GoalListRead>) => {
-    if (!canAccessAdmin(authSession.peek()) || !isEpochCurrent(epoch) || source.kind !== 'value' || source.stale) return
+    if (!canManageWorkspaceContent(authSession.peek()) || !isEpochCurrent(epoch) || source.kind !== 'value' || source.stale) return
     confirmAbortRef.current?.abort()
     const controller = new AbortController()
     confirmAbortRef.current = controller
@@ -492,7 +499,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
 
   const handleCreateGoal = async (e: Event) => {
     e.preventDefault()
-    if (!canAccessMemberWorkspace(authSession.peek()) || !isEpochCurrent(epoch) || creating) return
+    if (!canWriteWorkspaceContent(authSession.peek()) || !isEpochCurrent(epoch) || creating) return
     setCreateError(null)
     const validated = validateNewGoalInput({
       title,
@@ -545,7 +552,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
   }
 
   const handleTransition = async (goal: GoalItem, action: GoalAction) => {
-    if (!canAccessMemberWorkspace(authSession.peek()) || !isEpochCurrent(epoch) || !goalsCurrent || actionBusy !== null) return
+    if (!canWriteWorkspaceContent(authSession.peek()) || !isEpochCurrent(epoch) || !goalsCurrent || actionBusy !== null) return
     setActionBusy(action)
     setActionFeedback(null)
     const wsRes = await readWorkspacePrecondition()
@@ -581,7 +588,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
   }
 
   const handleConfirmCompletion = async () => {
-    if (!canAccessAdmin(authSession.peek())) return
+    if (!canManageWorkspaceContent(authSession.peek())) return
     const confirmation = currentConfirmation
     if (!confirmation || !confirmationCurrent || !isEpochCurrent(epoch) || actionBusy !== null
         || resourceCache.peek(goalListKey) !== goalObservation
@@ -624,7 +631,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
     req: VerificationRequestItem,
     verdict: 'approve' | 'reject',
   ) => {
-    if (!canAccessAdmin(authSession.peek())) return
+    if (!canManageWorkspaceContent(authSession.peek())) return
     if (!isEpochCurrent(epoch) || !goalsCurrent || !verificationsCurrent || actionBusy !== null
         || resourceCache.peek(goalListKey) !== goalObservation
         || resourceCache.peek(verificationListKey) !== verificationObservation
@@ -684,7 +691,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
   }, [selectedGoal])
 
   const goalSyncPill = readSyncPill('목표 목록', goalObservation, goalsLate)
-  const verifSyncPill = canReadMember ? readSyncPill('검증 목록', verificationObservation, verificationsLate) : null
+  const verifSyncPill = canReadVerificationList ? readSyncPill('검증 목록', verificationObservation, verificationsLate) : null
   const confirmationSyncPill: SyncPillState | null = canReadMember && currentConfirmation !== null
     ? selectedConfirmationRead?.kind === 'loading'
       ? { tone: 'info', text: '증거 확인 중…' }
@@ -701,7 +708,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
           ${renderSyncPill(goalSyncPill)}
         </div>
         <div class="wk-actions">
-          ${canReadMember && html`
+          ${canWriteGoals && html`
             <button type="button" class="btn-primary" onClick=${() => setShowCreate((v) => !v)}>
               ${showCreate ? '닫기' : '+ 새 목표'}
             </button>
@@ -751,7 +758,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
         `}
       </div>
 
-      ${showCreate && html`
+      ${canWriteGoals && showCreate && html`
         <form class="wk-form wk-inset" onSubmit=${handleCreateGoal}>
           <div class="wk-section-title">새 목표 생성 (measure + procedure 필수)</div>
           <div class="wk-field">
@@ -1039,7 +1046,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
             `}
           </section>
 
-          ${canReadMember && html`<section class="wk-section" aria-label="목표 단계 전환">
+          ${canWriteGoals && html`<section class="wk-section" aria-label="목표 단계 전환">
             <h3 class="wk-section-title">Phase Transition (POST /api/v1/tools/masc_goal_transition)</h3>
             <input
               type="text"
@@ -1064,7 +1071,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
             </div>
           </section>`}
 
-          ${selectedGoal.phase === 'Awaiting_confirmation' && html`
+          ${!sharedReadOnly && selectedGoal.phase === 'Awaiting_confirmation' && html`
             <section class="wk-section" aria-label="목표 최종 완료 확인">
               <div class="wk-section-head">
                 <h3 class="wk-section-title">Goal Completion Confirmation</h3>
@@ -1211,12 +1218,14 @@ export function GoalsTab(props: WorkspaceViewProps) {
               <div class="wk-pane-status-slot">
                 ${renderSyncPill(verifSyncPill)}
               </div>
-              ${canReadMember && html`
+              ${canReadVerificationList && html`
                 <button type="button" class="btn-ghost" onClick=${() => void refreshVerificationList('manual')}>검증 다시 읽기</button>
               `}
             </div>
-            ${!canReadMember
-              ? html`<div class="wk-notice wk-notice--info">워크스페이스 구성원(Admin/Worker)만 검증 대기열을 조회할 수 있습니다.</div>`
+            ${!canReadVerificationList
+              ? html`<div class="wk-notice wk-notice--info">${sharedReadOnly
+                ? '이 서버는 검증 대기열을 제공하지 않습니다.'
+                : '워크스페이스 구성원(Admin/Worker)만 검증 대기열을 조회할 수 있습니다.'}</div>`
               : html`
                   ${showReadAlert('검증 목록', verificationObservation, verificationRead !== null)}
                   ${verificationRead?.recovery && html`

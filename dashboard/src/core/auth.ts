@@ -110,7 +110,7 @@ export function isSharedWorkspaceReadOnly(session: AuthSession): boolean {
   return session.kind === 'signed_in' && session.contentAccess === 'shared_read_only'
 }
 
-/** Board, Wiki, attachments and published artifacts may be served by a read-only relay. */
+/** For write operations absent from the shared account server's route table. */
 export function canWriteWorkspaceContent(session: AuthSession): boolean {
   return canAccessMemberWorkspace(session) && !isSharedWorkspaceReadOnly(session)
 }

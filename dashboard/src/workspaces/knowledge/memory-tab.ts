@@ -19,9 +19,10 @@ import { useCallback, useEffect, useMemo, useState } from 'preact/hooks'
 import type uPlot from 'uplot'
 import {
   authSession,
-  canAccessAdmin,
   canAccessMemberWorkspace,
+  canManageWorkspaceContent,
   isEpochCurrent,
+  isSharedWorkspaceReadOnly,
   sessionEpoch,
 } from '../../core/auth'
 import { markViewSynced, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
@@ -156,7 +157,8 @@ function loadMemoryDiff(win: TimeWindow, reason: 'mount' | 'manual' | 'sse') {
 export function MemoryTab(_props: WorkspaceViewProps) {
   const session = authSession.value
   const canReadMember = canAccessMemberWorkspace(session)
-  const canAdminRecovery = canAccessAdmin(session)
+  const canAdminRecovery = canManageWorkspaceContent(session)
+  const recoveryUnavailable = isSharedWorkspaceReadOnly(session)
   const activeWin: TimeWindow = timeWindow.value
   const epoch = sessionEpoch.value
   const worldObs = resourceCache.observe<WorldMemoryBundle>(WORLD_KEY).value
@@ -241,7 +243,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     kind: RecoveryActKind,
     override?: { observed?: string; turnLog?: string; line?: number; store?: string; at?: number; offset?: number },
   ) => {
-    if (!canAccessAdmin(authSession.peek())) return
+    if (!canManageWorkspaceContent(authSession.peek())) return
     if (!isEpochCurrent(epoch)) return
     const payloadRes = buildMemoryRecoveryPayload({
       action: kind,
@@ -527,9 +529,11 @@ export function MemoryTab(_props: WorkspaceViewProps) {
               </button>
             </div>
           `
-        : html`<span class="dtable-absent" data-testid="memory-recovery-admin-locked">관리자 전용</span>`,
+        : html`<span class="dtable-absent" data-testid="memory-recovery-admin-locked">
+            ${recoveryUnavailable ? '조회 전용' : '관리자 전용'}
+          </span>`,
     },
-  ], [actBusy, epoch, canAdminRecovery])
+  ], [actBusy, epoch, canAdminRecovery, recoveryUnavailable])
 
   const flowBucketSizeSec = useMemo(
     () => (diffData ? computeWorldFlowBucketSizeSec(diffData.revisions) : null),

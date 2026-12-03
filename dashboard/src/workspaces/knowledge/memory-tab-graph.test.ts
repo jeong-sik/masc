@@ -43,6 +43,37 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     vi.unstubAllGlobals()
   })
 
+  it('shows Librarian status without offering recovery on a shared-source server', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' })
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input), window.location.origin)
+      const data = url.pathname === '/api/v1/memory/world'
+        ? {
+            source: 'world_memory_db',
+            ledger_state: 'available',
+            inventory: { claims_count: 0 },
+            librarian_writers: { writers: 'running', error: 1, keepers: [{ keeper: 'atlas', state: 'stopped' }] },
+          }
+        : { range: { window: url.searchParams.get('window') }, added: [], updated: [], retracted: [] }
+      return jsonResponse({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_795_000_000, data })
+    })
+    globalThis.fetch = fetchMock
+
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const writersTab = () => [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      .find((button) => button.textContent?.includes('Librarian Writers'))
+    await vi.waitFor(() => expect(writersTab()).toBeDefined())
+    writersTab()!.click()
+
+    const writers = () => container.querySelector('section[aria-label="Librarian Writers 상태 및 복구"]')
+    await vi.waitFor(() => expect(writers()?.textContent).toContain('atlas'))
+    expect(writers()?.textContent).toContain('조회 전용')
+    expect([...writers()!.querySelectorAll('button')].some((button) => (
+      button.textContent?.trim() === 'resume' || button.textContent?.trim() === '고급 복구…'
+    ))).toBe(false)
+    expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith('/memory/act'))).toBe(false)
+  })
+
   it('keeps the chronology period controls available when the current map and a history window fail', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)

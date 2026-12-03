@@ -665,6 +665,59 @@ describe('workspaces/work', () => {
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/goals/confirmation'))).toBe(false)
   })
 
+  it.each(['admin', 'worker'] as const)(
+    'opens Goals and Tasks for a shared %s without calling unavailable routes',
+    async (role) => {
+      authSession.value = makeSignedInSession({ role, contentAccess: 'shared_read_only' })
+      const calls: { url: string; method: string }[] = []
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        calls.push({ url, method: init?.method ?? 'GET' })
+        if (url.startsWith('/api/v1/dashboard/goals')) {
+          return jsonResponse({
+            tree: [{
+              id: 'goal-relayed', title: 'Observed Goal',
+              phase: 'Awaiting_confirmation', priority: 1,
+              measure: { kind: 'done_when', condition: 'Complete the sample' },
+              procedure: 'Read the sample', linked_task_count: 0, tasks: [],
+            }],
+          })
+        }
+        if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ goals: [], tasks: [] })
+        if (url.startsWith('/api/v1/dashboard/execution')) {
+          return jsonResponse({ tasks: [{ id: 'task-observed', title: 'Observed Task', status: 'todo' }] })
+        }
+        if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
+          return jsonResponse({ entries: [], has_more: false, next_cursor: null })
+        }
+        if (url.startsWith('/api/v1/dashboard/scheduled-automation')) return jsonResponse({ status: 'ok', requests: [] })
+        return jsonResponse({ error: 'unsupported_route' }, 404)
+      }) as typeof fetch
+
+      render(html`<${WorkWorkspace} subroute="goals" entityId="goal-relayed" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      await flushUi()
+      expect(container.textContent).toContain('Observed Goal')
+      expect(container.textContent).not.toContain('+ 새 목표')
+      expect(container.textContent).not.toContain('검증 다시 읽기')
+      expect(container.querySelector('[aria-label="목표 단계 전환"]')).toBeNull()
+      expect(container.querySelector('[aria-label="목표 최종 완료 확인"]')).toBeNull()
+
+      render(null, container)
+      render(html`<${WorkWorkspace} subroute="tasks" entityId="task-observed" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      await flushUi()
+      expect(container.textContent).toContain('Observed Task')
+      expect(container.textContent).not.toContain('+ 새 태스크')
+      expect(container.querySelector('[aria-label="태스크 작업 제어"]')).not.toBeNull()
+      const buttonNames = Array.from(container.querySelectorAll('button'), (button) => button.textContent?.trim())
+      expect(buttonNames).not.toContain('Claim (담당 잡기)')
+      expect(buttonNames).not.toContain('Cancel Task')
+      expect(buttonNames).not.toContain('Delete Task')
+      expect(buttonNames).not.toContain('Goal 연결')
+      expect(calls.some(({ url }) => url.startsWith('/api/v1/verification/requests') || url.startsWith('/api/v1/goals/confirmation'))).toBe(false)
+      expect(calls.every(({ method }) => method === 'GET')).toBe(true)
+    },
+  )
+
   it('Tasks and Schedules publish each read independently and report unobserved counts', async () => {
     let finishPlanning!: (response: Response) => void
     const pendingPlanning = new Promise<Response>((resolve) => {
@@ -3083,6 +3136,9 @@ describe('workspaces/work', () => {
       const pruneBtn = container.querySelector<HTMLButtonElement>('[data-testid="prune-schedules-btn"]')
       expect(pruneBtn).not.toBeNull()
       expect(pruneBtn?.textContent?.trim()).toBe('완료된 일정 정리')
+      if (session.kind === 'signed_in' && session.contentAccess === 'shared_read_only') {
+        expect(container.textContent).not.toContain('+ 새 예약')
+      }
 
       const beforeScheduleFetches = scheduleFetches
       pruneBtn!.click()
@@ -3100,6 +3156,7 @@ describe('workspaces/work', () => {
     }
 
     await runAdminPruneCase(makeSignedInSession({ accountId: 'acc-admin', role: 'admin', csrfToken: 'csrf-admin' }))
+    await runAdminPruneCase(makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' }))
   })
 
   it('Scheduled Automation hides prune button and sends 0x /schedule/prune for non-admin sessions, and renders zero single-user jargon', async () => {

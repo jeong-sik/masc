@@ -337,6 +337,8 @@ run_one configured fixture "$case_dir" 3 "$request"
             self.assertFalse((destination / "bundle").exists())
             receipt = grading.grade(predictions, self.root, destination, 1)
             self.assertEqual(grading.grade(predictions, self.root, destination, 1), receipt)
+            with self.assertRaises(ValueError):
+                grading.grade(predictions, self.root, destination, 2)
         self.assertEqual(len(set(attempts)), 2)
         result = grading.report(self.out, receipt.parent)
         self.assertEqual((result["planned"], result["outcomes"]["resolved"], result["outcomes"]["empty_patch"]),
@@ -372,15 +374,26 @@ run_one configured fixture "$case_dir" 3 "$request"
 
     def test_dataset_projection_uses_the_requested_revision_and_order(self):
         library = MagicMock()
+        hub = MagicMock()
+        snapshot = self.root / "snapshots" / REVISION
+        snapshot.mkdir(parents=True)
+        (snapshot / "README.md").write_text("fixture split metadata")
+        hub.snapshot_download.return_value = str(snapshot)
         table = library.load_dataset.return_value
         table.__len__.return_value = 3
         table.__getitem__.return_value = ["one", "two", "three"]
         table.select.return_value.to_parquet.side_effect = lambda p: Path(p).write_bytes(b"fixture")
         binding = dict(instance_ids=["three", "one"], split="test", revision=REVISION)
         path = self.root / "selected.parquet"
-        with patch.dict(sys.modules, {"datasets": library}):
+        with patch.dict(sys.modules, {"datasets": library, "huggingface_hub": hub}):
             self.assertEqual(grading.pinned_dataset(binding, path), inputs.file_identity(path, path.name))
-        library.load_dataset.assert_called_once_with(bench.DATASET, split="test", revision=REVISION)
+            hub.snapshot_download.assert_called_once_with(repo_id=bench.DATASET, repo_type="dataset", revision=REVISION)
+            library.load_dataset.assert_called_once_with(str(snapshot.resolve()), name="default",
+                                                        split="test", verification_mode="basic_checks")
+            hub.snapshot_download.return_value = str(snapshot.parent / ("f" * 40))
+            with self.assertRaises(ValueError):
+                bench.load_pinned_table(REVISION)
+            self.assertEqual(library.load_dataset.call_count, 1)
         table.select.assert_called_once_with([2, 0])
 
     def test_grader_process_imports_the_archived_commit_and_receives_the_selection(self):

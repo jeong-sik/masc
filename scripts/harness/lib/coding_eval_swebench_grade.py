@@ -87,9 +87,7 @@ def official_outcomes(report, ids, empty):
 
 
 def pinned_dataset(binding, destination):
-    from datasets import load_dataset
-
-    dataset = load_dataset(bench.DATASET, split=binding["split"], revision=binding["revision"])
+    dataset = bench.load_pinned_table(binding["revision"])
     positions = {case: i for i, case in enumerate(dataset["instance_id"])}
     if len(positions) != len(dataset) or not set(binding["instance_ids"]) <= positions.keys():
         raise ValueError("selected instances do not occur uniquely in the pinned dataset")
@@ -177,7 +175,10 @@ def grade(predictions, checkout, directory, workers):
         config = dict(cohort=binding, grader_commit=GRADER_COMMIT, max_workers=workers)
         bench.publish(directory / "cohort.json", inputs.encode(config) + b"\n")
         if bundle.exists():
-            read_bundle(bundle, binding, empty, bench.read_json(bundle / "grade.json"))
+            receipt = bench.read_json(bundle / "grade.json")
+            if receipt["max_workers"] != workers:
+                raise ValueError("published bundle uses another grader worker count")
+            read_bundle(bundle, binding, empty, receipt)
         else:
             # Upstream caches by run/model/instance. A retry must see only its
             # own claims, including when an earlier process left partial logs.
@@ -202,9 +203,12 @@ def report(out, directory):
 
     values = {key: [] for key in ("duration_ms", "input_tokens", "output_tokens", "cost_usd")}
     digest = hashlib.sha256()
+    measurements = hashlib.sha256()
     label = bench.model_label(provider, model)
     for row in bench.cohort_episodes(out, frozen, study["case_ids"], provider, model, repeat):
         digest.update(bench.prediction_line(row, label))
+        observed = {key: row[key] for key in ("run_id", "operation_id", "status", "usage_scope", *values)}
+        measurements.update(inputs.encode(observed) + b"\n")
         usage = row["usage_scope"]
         if usage not in (None, "settled_keeper_turn"):
             raise ValueError("unrecognized public episode usage scope")
@@ -212,9 +216,9 @@ def report(out, directory):
             value = row[key]
             if value is None:
                 continue
-            if (key != "duration_ms" and usage is None
-                    or type(value) not in ((int, float) if key == "cost_usd" else (int,))
-                    or value < 0 or isinstance(value, float) and not math.isfinite(value)):
+            valid_type = type(value) in (int, float) if key == "cost_usd" else type(value) is int
+            if (not valid_type or value < 0 or isinstance(value, float) and not math.isfinite(value)
+                    or key != "duration_ms" and usage is None):
                 raise ValueError("invalid or unscoped episode measurement: " + key)
             known.append(value)
     if digest.hexdigest() != binding["predictions_sha256"]:
@@ -229,6 +233,7 @@ def report(out, directory):
         metrics[key] = dict(measured_episodes=len(known), known_subtotal=subtotal, total=total,
                             per_resolved=total / solved if total is not None and solved else None)
     return dict(cohort=binding, grader_commit=GRADER_COMMIT, max_workers=receipt["max_workers"],
+                episode_measurements_sha256=measurements.hexdigest(),
                 grading_data_sha256=receipt["grading_data"]["sha256"], results_sha256=receipt["results_sha256"],
                 planned=planned, outcomes={key: len(ids) for key, ids in groups.items()},
                 resolved_fraction=solved / planned, metrics=metrics)

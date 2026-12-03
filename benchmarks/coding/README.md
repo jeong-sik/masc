@@ -192,8 +192,9 @@ earlier run is not graded after a new admission failure.
 The same driver accepts issues from a pinned revision of the public Verified
 test split. Preparation reads the issue number, repository, base commit and
 problem statement. The dataset viewer must attest the exact revision and
-return complete worker fields. When it cannot, the preparation host uses the
-Hugging Face `datasets` package to load the pinned revision. The grader's
+return complete worker fields. When it cannot, the preparation host opens a
+Hugging Face Hub snapshot of the exact commit as a local dataset. The same
+snapshot loader supplies the grading data and checks the test split. The grader's
 reference patches, hints and test lists stay out of the prepared case.
 
 For one reproducible example, set `study` to an absolute experiment directory.
@@ -264,7 +265,8 @@ python3 scripts/harness/lib/coding_eval_swebench_grade.py report \
   --out "$study/run" --grade "${bundle:?}"
 ```
 
-The report verifies the prediction bytes against the original Keeper receipts.
+The report verifies the prediction bytes against the original Keeper receipts
+and records a digest of the ordered episode IDs, statuses and measurements.
 Its resolution rate uses every selected issue, including empty patches and
 grading errors. For elapsed milliseconds, scoped Keeper input/output tokens and
 USD, it sums all attempts and divides by the number the official grader

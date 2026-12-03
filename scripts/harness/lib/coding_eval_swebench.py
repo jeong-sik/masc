@@ -99,16 +99,26 @@ def viewer_rows(revision, offset, length):
     return data["num_rows_total"], rows
 
 
-@lru_cache(maxsize=1)
-def pinned_worker_table(revision):
-    # The viewer can expose only a newer revision or truncate a long issue.
-    # In that case read the named commit with the dataset publisher's client.
+def load_pinned_table(revision):
+    # The datasets Hub-name loader may use its latest cached version on a
+    # connection error. A full commit with the Hub snapshot client selects
+    # that commit both online and offline; datasets then opens a local tree.
+    if not full_commit(revision):
+        raise ValueError("expected a full dataset commit")
     try:
         from datasets import load_dataset
+        from huggingface_hub import snapshot_download
     except ImportError as error:
-        raise ValueError("the viewer could not serve the pinned rows; the preparation host needs "
-                         "the Hugging Face datasets package for revision-based loading") from error
-    return load_dataset(DATASET, split="test", revision=revision).select_columns(list(WORKER_FIELDS))
+        raise ValueError("loading a pinned dataset snapshot requires datasets and huggingface_hub") from error
+    snapshot = Path(snapshot_download(repo_id=DATASET, repo_type="dataset", revision=revision)).resolve()
+    if snapshot.name != revision or not (snapshot / "README.md").is_file():
+        raise ValueError("the requested dataset snapshot and its split metadata are unavailable")
+    return load_dataset(str(snapshot), name="default", split="test", verification_mode="basic_checks")
+
+
+@lru_cache(maxsize=1)
+def pinned_worker_table(revision):
+    return load_pinned_table(revision).select_columns(list(WORKER_FIELDS))
 
 
 def published_cases(revision, offset, durations):

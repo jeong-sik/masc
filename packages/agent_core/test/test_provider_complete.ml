@@ -676,6 +676,52 @@ let test_ollama_native_multimodal_request_body () =
   Alcotest.(check bool) "stream" false (json |> member "stream" |> to_bool)
 ;;
 
+let test_ollama_completion_marker () =
+  let module Wire = Llm_provider.Ollama_wire in
+  let frame markers =
+    {|{"model":"fixture","done_reason":"stop","message":{"content":"draft","tool_calls":[{"id":"c","function":{"name":"lookup","arguments":{}}}]}|}
+    ^ markers ^ "}"
+  in
+  let staging = frame {|,"done":false|} in
+  Alcotest.(check bool) "partial text and tools stay out of the sync response" true
+    (BOL.parse_ollama_response_result staging = Error BOL.Unfinished_response);
+  Alcotest.(check bool) "the public string-error parser also refuses a partial frame" true
+    (Result.is_error (BOL.parse_ollama_response staging));
+  (match Wire.parse_ollama_ndjson_chunk staging with
+   | Wire.Ollama_chunk chunk ->
+       Alcotest.(check bool) "delta is still open" false chunk.oll_is_done;
+       Alcotest.(check (option string)) "delta content" (Some "draft") chunk.oll_delta_content
+   | Wire.Ollama_provider_error _ | Wire.Ollama_parse_failed _ ->
+       Alcotest.fail "expected a streaming delta");
+  let malformed_markers =
+    [ "", "missing_done"
+    ; {|,"done":"true"|}, "done_not_boolean"
+    ; {|,"done":null|}, "done_not_boolean"
+    ; {|,"done":true,"done":false|}, "duplicate_done"
+    ; {|,"done":false,"done":true|}, "duplicate_done"
+    ; {|,"done":true,"done":true|}, "duplicate_done"
+    ]
+  in
+  List.iter (fun (markers, diagnostic) ->
+    let body = frame markers in
+    Alcotest.(check bool) diagnostic true
+      (BOL.parse_ollama_response_result body
+       = Error (BOL.Malformed_response ("malformed_ollama_response:" ^ diagnostic)));
+    match Wire.parse_ollama_ndjson_chunk body with
+    | Wire.Ollama_parse_failed _ -> ()
+    | Wire.Ollama_chunk _ | Wire.Ollama_provider_error _ ->
+        Alcotest.failf "malformed streaming marker accepted: %s" markers)
+    malformed_markers;
+  let finished = frame {|,"done":true|} in
+  (match BOL.parse_ollama_response_result finished with
+   | Ok { content = [ Text "draft"; ToolUse { id = "c"; name = "lookup"; _ } ]; stop_reason = StopToolUse; _ } -> ()
+   | Ok _ -> Alcotest.fail "expected the final text and tool call"
+   | Error error -> Alcotest.fail (BOL.response_error_message error));
+  match Wire.parse_ollama_ndjson_chunk finished with
+  | Wire.Ollama_chunk chunk -> Alcotest.(check bool) "final chunk" true chunk.oll_is_done
+  | Wire.Ollama_provider_error _ | Wire.Ollama_parse_failed _ -> Alcotest.fail "expected a final chunk"
+;;
+
 let test_ollama_parse_parallel_tool_calls_object_arguments () =
   let body =
     {|{"model":"qwen3:8b","done":true,"done_reason":"tool_calls",
@@ -2768,6 +2814,7 @@ let () =
             "ollama native multimodal request body"
             `Quick
             test_ollama_native_multimodal_request_body
+        ; test_case "ollama sync and stream completion markers" `Quick test_ollama_completion_marker
         ; test_case
             "ollama parse parallel tool calls object args"
             `Quick

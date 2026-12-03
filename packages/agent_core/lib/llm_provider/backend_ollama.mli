@@ -58,4 +58,16 @@ val build_request
   -> unit
   -> string
 
+type response_error =
+  | Unfinished_response
+  | Malformed_response of string
+  | Provider_error of { detail : string; error_type : string option }
+
+val response_error_message : response_error -> string
+val parse_ollama_response_result :
+  ?content_inline_reasoning:Capabilities.content_inline_reasoning -> string ->
+  (Types.api_response, response_error) result
+(** A synchronous data response is deliverable only after its unique [done]
+    field confirms completion. Provider error envelopes may omit this field. *)
+
 val parse_ollama_response : ?content_inline_reasoning:Capabilities.content_inline_reasoning -> string -> (Types.api_response, string) result

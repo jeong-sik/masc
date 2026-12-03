@@ -370,101 +370,131 @@ let parse_ollama_tool_calls = function
     Error "malformed_ollama_tool_calls:not_list"
 ;;
 
-let parse_ollama_response ?(content_inline_reasoning = Capabilities.No_content_inline_reasoning) json_str =
+type response_error =
+  | Unfinished_response
+  | Malformed_response of string
+  | Provider_error of { detail : string; error_type : string option }
+
+let response_error_message = function
+  | Unfinished_response -> "incomplete_ollama_response:done_false"
+  | Malformed_response detail | Provider_error { detail; _ } -> detail
+;;
+
+let parse_finished_response ~content_inline_reasoning json =
   let open Yojson.Safe.Util in
-  let* json = Json_util.from_string_bounded json_str in
+  let message = json |> member "message" in
+  let* text_content, tool_blocks, unreadable_tool_uses, thinking_blocks =
+    match message with
+    | `Assoc _ ->
+      let* txt =
+        match message |> member "content" with
+        | `String s -> Ok s
+        | `Null -> Ok ""
+        | `Assoc _ | `List _ | `Int _ | `Intlit _ | `Float _ | `Bool _ ->
+          Error "malformed_ollama_message:content_not_string"
+      in
+      let* tools, unreadable = parse_ollama_tool_calls (message |> member "tool_calls") in
+      if List.length tools > 1
+      then
+        Diag.debug
+          "backend_ollama"
+          "parsed %d Ollama tool_calls from one assistant response"
+          (List.length tools);
+      let* thinking =
+        match message |> member "thinking" with
+        | `String s when not (Api_common.string_is_blank s) ->
+          Ok [ Thinking { signature = None; content = s } ]
+        | `String _ | `Null -> Ok []
+        | `Assoc _ | `List _ | `Int _ | `Intlit _ | `Float _ | `Bool _ ->
+          Error "malformed_ollama_message:thinking_not_string"
+      in
+      Ok (txt, tools, unreadable, thinking)
+    | `Null -> Error "malformed_ollama_response:missing_message"
+    | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ ->
+      Error "malformed_ollama_response:message_not_object"
+  in
+  let* done_reason =
+    match json |> member "done_reason" |> to_string_option with
+    | Some done_reason -> Ok done_reason
+    | None -> Error "malformed_ollama_response:missing_done_reason"
+  in
+  let stop_reason =
+    Stop_reason_wire.of_finish
+      (Stop_reason_wire.wire_finish_of_string done_reason)
+      ~has_tool_blocks:(tool_blocks <> [] || unreadable_tool_uses <> [])
+  in
+  (* A call the length limit cut off is unfinished, not unreadable: telling
+     the model its arguments were not one JSON object would be false, so it
+     is dropped. The stop reason still says the response was cut. *)
+  let unreadable_tool_uses =
+    if stop_reason = MaxTokens then [] else unreadable_tool_uses
+  in
+  let usage, timings = Ollama_wire.response_measurements json in
+  let reported_cache_read = Option.bind timings (fun (t : Types.inference_timings) -> t.cache_n) in
+  let telemetry = Some { Types.default_inference_telemetry with timings } in
+  let model = Cli_common_json.member_str "model" json in
+  Ok
+    { id = json |> member "model" |> to_string_option |> Option.value ~default:"ollama"
+    ; model
+    ; unreadable_tool_uses
+    ; stop_reason
+    ; content =
+        thinking_blocks
+        @ (match content_inline_reasoning with
+           | Capabilities.No_content_inline_reasoning | Capabilities.Content_chunks ->
+               if Api_common.string_is_blank text_content then [] else [ Text text_content ]
+           | Capabilities.Think_tags | Capabilities.Think_tags_with_chat_replay ->
+               let split = Inline_reasoning_split.create () in
+               let head = Inline_reasoning_split.feed_segments split text_content in
+               let tail = Inline_reasoning_split.flush_segments split in
+               let pieces = head @ tail in
+               List.map (function
+                 | Inline_reasoning_split.Text text -> Text text
+                 | Inline_reasoning_split.Reasoning content -> Thinking { signature = None; content }) pieces)
+        @ tool_blocks
+    ; usage
+    ; telemetry =
+        Some
+          (Types.with_reported_cache_usage
+             ~cache_creation_input_tokens:None
+             ~cache_read_input_tokens:reported_cache_read
+             (Some (Types.with_reported_model ~model telemetry)))
+    }
+;;
+
+let parse_ollama_response_result
+      ?(content_inline_reasoning = Capabilities.No_content_inline_reasoning) body =
+  let open Yojson.Safe.Util in
+  let malformed detail = Malformed_response detail in
+  let* json = Json_util.from_string_bounded body |> Result.map_error malformed in
   try
     match json with
-    | `Assoc _ ->
-      (match json |> member "error" with
-       | `String s -> Error s
-       | `Assoc _ as err -> Error (Yojson.Safe.to_string err)
+    | `Assoc fields ->
+      (match member "error" json with
+       | `String detail -> Error (Provider_error { detail; error_type = None })
+       | `Assoc _ as error ->
+         let error_type =
+           match member "type" error with
+           | `String label -> Some label
+           | `Null | `Assoc _ | `List _ | `Int _ | `Intlit _ | `Float _ | `Bool _ -> None
+         in
+         Error (Provider_error { detail = Yojson.Safe.to_string error; error_type })
        | `List _ | `Int _ | `Intlit _ | `Float _ | `Bool _ ->
-         Error "malformed_ollama_error:not_string_or_object"
+         Error (malformed "malformed_ollama_error:not_string_or_object")
        | `Null ->
-    let message = json |> member "message" in
-    let* text_content, tool_blocks, unreadable_tool_uses, thinking_blocks =
-      match message with
-      | `Assoc _ ->
-        let* txt =
-          match message |> member "content" with
-          | `String s -> Ok s
-          | `Null -> Ok ""
-          | `Assoc _ | `List _ | `Int _ | `Intlit _ | `Float _ | `Bool _ ->
-            Error "malformed_ollama_message:content_not_string"
-        in
-        let* tools, unreadable = parse_ollama_tool_calls (message |> member "tool_calls") in
-        if List.length tools > 1
-        then
-          Diag.debug
-            "backend_ollama"
-            "parsed %d Ollama tool_calls from one assistant response"
-            (List.length tools);
-        let* thinking =
-          match message |> member "thinking" with
-          | `String s when not (Api_common.string_is_blank s) ->
-            Ok [ Thinking { signature = None; content = s } ]
-          | `String _ | `Null -> Ok []
-          | `Assoc _ | `List _ | `Int _ | `Intlit _ | `Float _ | `Bool _ ->
-            Error "malformed_ollama_message:thinking_not_string"
-        in
-        Ok (txt, tools, unreadable, thinking)
-      | `Null -> Error "malformed_ollama_response:missing_message"
-      | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ ->
-        Error "malformed_ollama_response:message_not_object"
-    in
-    let* done_reason =
-      match json |> member "done_reason" |> to_string_option with
-      | Some done_reason -> Ok done_reason
-      | None -> Error "malformed_ollama_response:missing_done_reason"
-    in
-    let stop_reason =
-      Stop_reason_wire.of_finish
-        (Stop_reason_wire.wire_finish_of_string done_reason)
-        ~has_tool_blocks:(tool_blocks <> [] || unreadable_tool_uses <> [])
-    in
-    (* A call the length limit cut off is unfinished, not unreadable: telling
-       the model its arguments were not one JSON object would be false, so it
-       is dropped. The stop reason still says the response was cut. *)
-    let unreadable_tool_uses =
-      if stop_reason = MaxTokens then [] else unreadable_tool_uses
-    in
-    let usage, timings = Ollama_wire.response_measurements json in
-    let reported_cache_read = Option.bind timings (fun (t : Types.inference_timings) -> t.cache_n) in
-    let telemetry = Some { Types.default_inference_telemetry with timings } in
-    let model = Cli_common_json.member_str "model" json in
-    Ok
-      { id = json |> member "model" |> to_string_option |> Option.value ~default:"ollama"
-      ; model
-      ; unreadable_tool_uses
-      ; stop_reason
-      ; content =
-          thinking_blocks
-          @ (match content_inline_reasoning with
-             | Capabilities.No_content_inline_reasoning | Capabilities.Content_chunks ->
-                 if Api_common.string_is_blank text_content then [] else [ Text text_content ]
-             | Capabilities.Think_tags | Capabilities.Think_tags_with_chat_replay ->
-                 let split = Inline_reasoning_split.create () in
-                 let head = Inline_reasoning_split.feed_segments split text_content in
-                 let tail = Inline_reasoning_split.flush_segments split in
-                 let pieces = head @ tail in
-                 List.map (function
-                   | Inline_reasoning_split.Text text -> Text text
-                   | Inline_reasoning_split.Reasoning content -> Thinking { signature = None; content }) pieces)
-          @ tool_blocks
-      ; usage
-      ; telemetry =
-          Some
-            (Types.with_reported_cache_usage
-               ~cache_creation_input_tokens:None
-               ~cache_read_input_tokens:reported_cache_read
-               (Some (Types.with_reported_model ~model telemetry)))
-      })
+         let* phase = Ollama_wire.generation_state fields |> Result.map_error malformed in
+         (match phase with
+          | Ollama_wire.Generating -> Error Unfinished_response
+          | Finished ->
+            parse_finished_response ~content_inline_reasoning json |> Result.map_error malformed))
     | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null ->
-      Error "malformed_ollama_response:not_object"
+      Error (malformed "malformed_ollama_response:not_object")
   with
-  | Yojson.Safe.Util.Type_error (msg, _) | Yojson.Safe.Util.Undefined (msg, _) ->
-    Error msg
+  | Type_error (detail, _) | Undefined (detail, _) -> Error (malformed detail)
+;;
+
+let parse_ollama_response ?content_inline_reasoning body =
+  parse_ollama_response_result ?content_inline_reasoning body |> Result.map_error response_error_message
 ;;
 
 (* ── Inline tests ────────────────────────────────── *)
@@ -952,13 +982,13 @@ let%test "parse_ollama_response rejects a missing done reason" =
 ;;
 
 let%test "parse_ollama_response rejects a non-object message" =
-  match parse_ollama_response {|{"message":"not-an-object"}|} with
+  match parse_ollama_response {|{"done":true,"message":"not-an-object"}|} with
   | Error "malformed_ollama_response:message_not_object" -> true
   | Error _ | Ok _ -> false
 ;;
 
 let%test "parse_ollama_response rejects malformed message content" =
-  match parse_ollama_response {|{"message":{"content":["not","text"]}}|} with
+  match parse_ollama_response {|{"done":true,"message":{"content":["not","text"]}}|} with
   | Error "malformed_ollama_message:content_not_string" -> true
   | Error _ | Ok _ -> false
 ;;
@@ -991,7 +1021,7 @@ let%test "parse_ollama_response extracts thinking block from message" =
 ;;
 
 let%test "Ollama sync keeps ordered inline channels only under declared framing" =
-  let wire = {|{"model":"fixture","done_reason":"stop","message":{"content":"A<think>B</think>C"}}|} in
+  let wire = {|{"model":"fixture","done":true,"done_reason":"stop","message":{"content":"A<think>B</think>C"}}|} in
   match parse_ollama_response ~content_inline_reasoning:Capabilities.Think_tags wire,
         parse_ollama_response wire with
   | Ok split, Ok plain ->
@@ -1001,7 +1031,7 @@ let%test "Ollama sync keeps ordered inline channels only under declared framing"
 ;;
 
 let%test "Ollama sync flush retains unfinished reasoning as reasoning" =
-  let wire = {|{"model":"fixture","done_reason":"stop","message":{"content":"<think>private</thi"}}|} in
+  let wire = {|{"model":"fixture","done":true,"done_reason":"stop","message":{"content":"<think>private</thi"}}|} in
   match parse_ollama_response ~content_inline_reasoning:Capabilities.Think_tags wire with
   | Ok response ->
       let thinking_text = function

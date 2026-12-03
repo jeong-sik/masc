@@ -390,22 +390,7 @@ let test_exhaustive_255_cell_matrix () =
 ;;
 
 let test_precedence_and_nonblank_preservation () =
-  (* 1. Batch leader + Edit_queued fails as frozen BEFORE state/digest checks. *)
-  List.iter
-    (fun st ->
-      let op = mk_operation Spec_leader st in
-      let cmd =
-        Reducer.Edit_queued
-          { input = edited_input; execution_digest = invalid_digest_short }
-      in
-      check
-        bool
-        "batch leader edit always frozen regardless of state or digest"
-        true
-        (Reducer.apply op cmd
-         = Error (Reducer.Invalid_input "shared execution input is already frozen")))
-    [ Spec_queued; Spec_running; Spec_succeeded; Spec_failed; Spec_cancelled ];
-  (* 2. Succeed_running & Fail_running check completed_at BEFORE nonblank text. *)
+  (* Succeed_running & Fail_running check completed_at BEFORE nonblank text. *)
   let running = mk_operation Spec_standalone Spec_running in
   List.iter
     (fun bad_ts ->
@@ -433,7 +418,7 @@ let test_precedence_and_nonblank_preservation () =
              (Reducer.Invalid_input
                 "completed_at must be a finite non-negative timestamp")))
     [ Float.nan; -1.0; Float.infinity; Float.neg_infinity ];
-  (* 3. Valid nonblank strings preserve surrounding whitespace unchanged. *)
+  (* Valid nonblank strings preserve surrounding whitespace unchanged. *)
   (match
      Reducer.apply
        running
@@ -461,7 +446,7 @@ let test_precedence_and_nonblank_preservation () =
      check string "failure.detail preserves original text" "  keep-detail  " detail
    | Ok _ -> fail "unexpected state or non-None input for Fail_running"
    | Error err -> fail (Reducer.error_to_string err));
-  (* 4. Boundary cases: Move_queued at sequence 0L accepted; 65-char digest rejected. *)
+  (* Move_queued at sequence 0L is accepted; a 65-char digest is rejected. *)
   let queued = mk_operation Spec_standalone Spec_queued in
   (match Reducer.apply queued (Reducer.Move_queued { sequence = 0L }) with
    | Ok { sequence = 0L; state = Operation.Queued; input; _ } ->

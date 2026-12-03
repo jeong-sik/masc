@@ -1316,27 +1316,23 @@ let test_a_stopped_holders_controller_is_let_go () =
     ]
 ;;
 
-(* A Keeper removed for good leaves no registry entry and no meta, only its
-   own credential, which has no expiry. The next move reads that like an agent
-   coming back, so the shutdown that removes it lets the controller go. *)
+(* A Keeper removed for good leaves no registry entry, no meta and no
+   account, so the next move sees that it left. The shutdown that removes it
+   lets the controller go as well. *)
 let test_a_removed_keeper_lets_its_controller_go () =
   with_attached_workspace (fun base_path ->
     let config = Workspace.default_config base_path in
     install_program ~base_path "hello.com" hello_com;
-    (match Auth.create_token base_path ~agent_name:"cao-cao" ~role:Masc_domain.Worker with
-     | Ok _ -> ()
-     | Error e -> fail (Masc_domain.masc_error_to_string e));
     with_holder ~base_path Not_a_keeper "cao-cao" (fun () ->
       boot ~agent:"cao-cao" ~base_path "hello.com";
       let departure =
         match Auth.with_credential_transaction base_path (fun transaction ->
-          Keeper_machine_controller_authority.holder_left ~transaction ~config
-            ~now:(Unix.gettimeofday ()) "cao-cao") with
+          Keeper_machine_controller_authority.holder_left ~transaction ~config "cao-cao") with
         | Ok departure -> departure
         | Error error -> fail (Masc_domain.masc_error_to_string error)
       in
-      check bool "the next move cannot see that a removed Keeper left" true
-        (Option.is_none departure);
+      check bool "the next move sees that a removed Keeper left" true
+        (departure = Some Machine_controller_contract.No_credential);
       check (result unit string) "removing a Keeper that holds nothing succeeds" (Ok ())
         (Keeper_dos_controller.release_retired ~config ~keeper_name:"liu-bei" ~by:"operator");
       check (option string) "leaves the holder" (Some "cao-cao") (current_controller ());
@@ -1346,100 +1342,111 @@ let test_a_removed_keeper_lets_its_controller_go () =
       check bool "and the next Keeper moves" true (keeper_press ~base_path "liu-bei" "a")))
 ;;
 
-(* Under enforced auth, a holder
-   whose credential ran out has left. A holder that is not a
-   Keeper has also left when no credential carries its name. Where requests
-   need no token a name may be self-declared, and it keeps the controller. *)
-let test_a_holder_departs_with_its_credential () =
-  with_workspace (fun base_path ->
-    let config = Workspace.default_config base_path in
-    let departure name at =
-      match Auth.with_credential_transaction base_path (fun transaction ->
-        Keeper_machine_controller_authority.holder_left ~transaction ~config ~now:at name) with
-      | Ok departure -> departure
-      | Error error -> fail (Masc_domain.masc_error_to_string error)
-    in
-    let reason = function
-      | None -> "still here"
-      | Some Machine_controller_contract.Keeper_stopped -> "keeper stopped"
-      | Some Machine_controller_contract.Credential_expired -> "credential expired"
-      | Some Machine_controller_contract.No_credential -> "no credential"
-      | Some Machine_controller_contract.Participant_departed -> "participant departed"
-    in
-    let token name role =
-      match Auth.create_token base_path ~agent_name:name ~role with
-      | Ok _ -> ()
-      | Error e -> fail (Masc_domain.masc_error_to_string e)
-    in
-    List.iter (fun (agent_name, role) ->
-      match Auth.create_token_expiring_in base_path ~agent_name ~role ~hours:1 with
-      | Ok _ -> ()
-      | Error e -> fail (Masc_domain.masc_error_to_string e))
-      [ "minsu", Masc_domain.Player; "visiting-operator", Masc_domain.Admin;
-        "running-operator", Masc_domain.Admin ];
-    token "operator" Masc_domain.Admin;
-    token "codex" Masc_domain.Worker;
-    let now = Unix.gettimeofday () and later = Unix.gettimeofday () +. (2. *. 3600.) in
-    check string "a live invite stays" "still here" (reason (departure "minsu" now));
-    check string "an invite past its time has left" "credential expired" (reason (departure "minsu" later));
-    check string "an operator whose credential expired has left" "credential expired"
-      (reason (departure "visiting-operator" later));
-    with_holder ~base_path Running "running-operator" (fun () ->
-      check string "a running Keeper retains ownership despite its expired external credential"
-        "still here" (reason (departure "running-operator" later)));
-    check string "an operator stays" "still here" (reason (departure "operator" later));
-    check string "an agent's credential stays" "still here" (reason (departure "codex" later));
-    check string "a name no credential carries has left" "no credential" (reason (departure "ghost" now));
-    Out_channel.with_open_bin (Auth.credential_file base_path "broken") (fun oc ->
-      output_string oc "{ not json");
-    check string "a credential file that cannot be read says nothing, so the holder stays"
-      "still here" (reason (departure "broken" now));
-    Auth.save_auth_config base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = false };
-    check string "where a request needs no token a name may be self-declared, so it stays"
-      "still here" (reason (departure "ghost" now));
-    check string "an expired operator can still act in self-declared mode" "still here"
-      (reason (departure "visiting-operator" later));
-    Auth.save_auth_config base_path { Masc_domain.default_auth_config with enabled = false };
-    check string "without auth it stays too" "still here" (reason (departure "ghost" now));
-    check string "without auth an expired bearer does not establish that the holder left"
-      "still here" (reason (departure "minsu" later));
-    Out_channel.with_open_bin
-      (Filename.concat (Filename.concat (Filename.concat base_path ".masc") "auth") "config.json")
-      (fun oc -> output_string oc "{ not json");
-    check string "an unreadable auth config says nothing, so the holder stays" "still here"
-      (reason (departure "ghost" now));
-    check string "expiry with unreadable auth config does not release the holder" "still here"
-      (reason (departure "visiting-operator" later));
-    let config = Workspace.default_config base_path in
-    (match Auth.with_credential_transaction base_path (fun transaction ->
-       Keeper_machine_controller_authority.pass_refusal ~transaction ~config ~target:(Ok (Some "operator"))) with
-     | Ok (Some (Keeper_machine_controller_authority.Seats_unknown _)) -> ()
-     | Ok (Some (Keeper_machine_controller_authority.Refused message)) ->
-         failf "an unreadable auth config is not the caller's fault: %s" message
-     | Ok None -> fail "handoff admission ignored unreadable auth"
-     | Error error -> fail (Masc_domain.masc_error_to_string error)))
+(* Issue an invite to [name] that expires at [expires_at_ms]. *)
+let issue_invite (fx : Masc_test_rbac_fixture.t) ~name ~expires_at_ms =
+  let player_name =
+    match Authz_types.Player_name.of_string name with
+    | Ok value -> value
+    | Error error -> fail (Authz_id.error_to_string error)
+  in
+  match
+    Authz_player_credential.issue fx.zone
+      ~author:(Authz_records.Author.Authenticated (Authz_types.Principal.Human fx.admin_user_id))
+      ~player_name ~expires_at_ms ~draw:(fun () -> String.make 64 'a')
+  with
+  | Ok (_ : Authz_credential_token.Player_credential.t) -> ()
+  | Error error -> fail (Authz_player_credential.error_to_string error)
 ;;
 
-(* A credential listing that fails is not an empty list: nobody can say who
-   sits at the machine, so a pass is refused as [Seats_unknown] and nothing
-   raises out of the gate. The listing is made to fail on one record, a
-   directory where a credential file belongs, so the credential transaction
-   itself still opens: a file in place of the whole agents directory is
-   refused earlier, by the transaction's own directory setup, and the gate is
-   never reached. *)
-let test_a_pass_is_refused_when_the_credentials_do_not_list () =
+let enforce_auth base_path =
+  Auth.save_auth_config base_path
+    { Masc_domain.default_auth_config with enabled = true; require_token = true }
+;;
+
+(* Under enforced auth, a holder that is not a Keeper is judged by the
+   authorization log: an invited player whose credential ran out has left, a
+   name the log does not know has left, and an active person stays, as a
+   running Keeper does. Where requests need no token a name may be
+   self-declared, and it keeps the controller. *)
+let test_a_holder_departs_with_its_account () =
   with_workspace (fun base_path ->
-    let record = Auth.credential_file base_path "minsu" in
-    Fs_compat.mkdir_p record;
-    match Auth.with_credential_transaction base_path (fun transaction ->
-      Keeper_machine_controller_authority.pass_refusal ~transaction
-        ~config:(Workspace.default_config base_path) ~target:(Ok (Some "minsu"))) with
-    | Ok (Some (Keeper_machine_controller_authority.Seats_unknown _)) -> ()
-    | Ok (Some (Keeper_machine_controller_authority.Refused message)) ->
-        failf "a listing that failed is not the caller's fault: %s" message
-    | Ok None -> fail "handoff admission ignored unreadable credentials"
-    | Error error -> fail (Masc_domain.masc_error_to_string error))
+    let clock_ms = ref Masc_test_rbac_fixture.default_now_ms in
+    Masc_test_rbac_fixture.with_fixture_eio ~base_path ~now_ms:(fun () -> !clock_ms) (fun fx ->
+      let config = Workspace.default_config base_path in
+      enforce_auth base_path;
+      let departure name =
+        match Auth.with_credential_transaction base_path (fun transaction ->
+          Keeper_machine_controller_authority.holder_left ~transaction ~config name) with
+        | Ok departure -> departure
+        | Error error -> fail (Masc_domain.masc_error_to_string error)
+      in
+      let reason = function
+        | None -> "still here"
+        | Some Machine_controller_contract.Keeper_stopped -> "keeper stopped"
+        | Some Machine_controller_contract.Credential_expired -> "credential expired"
+        | Some Machine_controller_contract.No_credential -> "no credential"
+        | Some Machine_controller_contract.Participant_departed -> "participant departed"
+      in
+      issue_invite fx ~name:"minsu" ~expires_at_ms:(!clock_ms + (60 * 60 * 1000));
+      let admin = Masc_test_rbac_fixture.admin_actor fx in
+      let member = Masc_test_rbac_fixture.worker_actor fx in
+      check string "a live invite stays" "still here" (reason (departure "minsu"));
+      clock_ms := !clock_ms + (2 * 60 * 60 * 1000);
+      check string "an invite past its time has left" "credential expired" (reason (departure "minsu"));
+      check string "an Admin stays" "still here" (reason (departure admin));
+      check string "a Member stays" "still here" (reason (departure member));
+      with_holder ~base_path Running "running-operator" (fun () ->
+        check string "a running Keeper retains ownership" "still here"
+          (reason (departure "running-operator")));
+      check string "a name the authorization log does not know has left" "no credential"
+        (reason (departure "ghost"));
+      Auth.save_auth_config base_path
+        { Masc_domain.default_auth_config with enabled = true; require_token = false };
+      check string "where a request needs no token a name may be self-declared, so it stays"
+        "still here" (reason (departure "ghost"));
+      check string "an expired invite can still act in self-declared mode" "still here"
+        (reason (departure "minsu"));
+      Auth.save_auth_config base_path { Masc_domain.default_auth_config with enabled = false };
+      check string "without auth it stays too" "still here" (reason (departure "ghost"));
+      check string "without auth an expired invite does not establish that the holder left"
+        "still here" (reason (departure "minsu"));
+      Out_channel.with_open_bin
+        (Filename.concat (Filename.concat (Filename.concat base_path ".masc") "auth") "config.json")
+        (fun oc -> output_string oc "{ not json");
+      check string "an unreadable auth config says nothing, so the holder stays" "still here"
+        (reason (departure "ghost"));
+      check string "expiry with unreadable auth config does not release the holder" "still here"
+        (reason (departure "minsu"));
+      (match Auth.with_credential_transaction base_path (fun transaction ->
+         Keeper_machine_controller_authority.pass_refusal ~transaction ~config
+           ~target:(Ok (Some admin))) with
+       | Ok (Some (Keeper_machine_controller_authority.Seats_unknown _)) -> ()
+       | Ok (Some (Keeper_machine_controller_authority.Refused message)) ->
+           failf "an unreadable auth config is not the caller's fault: %s" message
+       | Ok None -> fail "handoff admission ignored unreadable auth"
+       | Error error -> fail (Masc_domain.masc_error_to_string error))))
+;;
+
+(* A seat listing that fails is not an empty list: nobody can say who sits at
+   the machine, so a pass is refused as [Seats_unknown] and nothing raises out
+   of the gate. The listing is made to fail on one seat, a directory where
+   that invite's participation record belongs. *)
+let test_a_pass_is_refused_when_the_seats_do_not_list () =
+  with_workspace (fun base_path ->
+    Masc_test_rbac_fixture.with_fixture_eio ~base_path (fun fx ->
+      enforce_auth base_path;
+      issue_invite fx ~name:"minsu" ~expires_at_ms:(fx.now_ms () + (60 * 60 * 1000));
+      Fs_compat.mkdir_p
+        (Filename.concat (Filename.concat (Filename.concat base_path ".masc") "play")
+           "participation-minsu.state");
+      match Auth.with_credential_transaction base_path (fun transaction ->
+        Keeper_machine_controller_authority.pass_refusal ~transaction
+          ~config:(Workspace.default_config base_path) ~target:(Ok (Some "minsu"))) with
+      | Ok (Some (Keeper_machine_controller_authority.Seats_unknown _)) -> ()
+      | Ok (Some (Keeper_machine_controller_authority.Refused message)) ->
+          failf "a listing that failed is not the caller's fault: %s" message
+      | Ok None -> fail "handoff admission ignored an unreadable seat"
+      | Error error -> fail (Masc_domain.masc_error_to_string error)))
 ;;
 
 let keeper_pass ~base_path who target =
@@ -1466,15 +1473,11 @@ let test_a_keeper_passes_only_to_someone_at_the_machine () =
         check bool "a pass to a Keeper goes through" false
           (match passed.disposition with Tool_result.Failed _ -> true | _ -> false);
         check (option string) "the Keeper holds it" (Some "liu-bei") (current_controller ());
-        (match
-           Auth.create_token_expiring_in base_path ~agent_name:"minsu"
-             ~role:Masc_domain.Player ~hours:1
-         with
-         | Ok _ -> ()
-         | Error e -> fail (Masc_domain.masc_error_to_string e));
-        let to_invite = keeper_pass ~base_path "liu-bei" "minsu" in
-        check bool "a pass to an invite goes through" false
-          (match to_invite.disposition with Tool_result.Failed _ -> true | _ -> false);
+        Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+          issue_invite fx ~name:"minsu" ~expires_at_ms:(fx.now_ms () + (60 * 60 * 1000));
+          let to_invite = keeper_pass ~base_path "liu-bei" "minsu" in
+          check bool "a pass to an invite goes through" false
+            (match to_invite.disposition with Tool_result.Failed _ -> true | _ -> false));
         check (option string) "the invite holds it" (Some "minsu") (current_controller ());
         (* Without auth a name may be self-declared: there is no list, and the
            pass goes through as it did before. *)
@@ -2901,10 +2904,10 @@ let () =
             test_a_removed_keeper_lets_its_controller_go
         ; test_case "a Keeper passes only to someone at the machine" `Quick
             test_a_keeper_passes_only_to_someone_at_the_machine
-        ; test_case "a holder departs with its credential" `Quick
-            test_a_holder_departs_with_its_credential
-        ; test_case "a pass is refused when the credentials do not list" `Quick
-            test_a_pass_is_refused_when_the_credentials_do_not_list
+        ; test_case "a holder departs with its account" `Quick
+            test_a_holder_departs_with_its_account
+        ; test_case "a pass is refused when the seats do not list" `Quick
+            test_a_pass_is_refused_when_the_seats_do_not_list
         ; test_case "click takes the whole button mask" `Quick
             test_click_takes_the_whole_button_mask
         ; test_case "only an absent recipient frees the controller" `Quick

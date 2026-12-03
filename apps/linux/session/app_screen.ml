@@ -75,8 +75,8 @@ let act t keeper action =
 (* Only the reply that brings the refusal goes back to the form; the chat
    keeps its notice after a new connect. *)
 let refuses_token : Chat_screen.reply -> bool = function
-  | Event { event = Sign_in _; request_id = _ } | History { page = Error Token_refused; cursor = _ } -> true
-  | History { page = Ok _ | Error (No_answer _ | Refused _ | Unreadable _ | Raised _); cursor = _ }
+  | Event { event = Sign_in _; request_id = _ } | History { page = Error Token_refused; read = _ } -> true
+  | History { page = Ok _ | Error (No_answer _ | Refused _ | Unreadable _ | Raised _); read = _ }
   | Event { event = Show _ | Reload_history | Record_changed _ | Ended _ | Interrupted _; request_id = _ }
   | Started _ | Send_refused _ | Store_failed _ | Run_stopped _ ->
     false

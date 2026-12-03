@@ -474,11 +474,11 @@ let test_received_terminal_precedes_failing_observer () =
       try
         (match mode with
          | `Sync ->
-           ignore (Complete_sync.complete_http ~sw ~net ~clock ~config ~messages ~tools:None
+           ignore (Complete_sync.complete_http ~sw ~net ~clock ~config ~messages ~tools:[]
              ~on_http_status:(fun ~provider:_ ~model_id:_ ~status:_ -> observe ()) ())
          | `Stream ->
            ignore (Complete_stream.complete_stream_http ~sw ~net ~clock ~config ~messages
-             ~tools:None ~on_event:ignore
+             ~tools:[] ~on_event:ignore
              ~observe_wire_chunk:(fun ~provider:_ ~model:_ ~chunk:_ -> observe ()) ()));
         false
       with

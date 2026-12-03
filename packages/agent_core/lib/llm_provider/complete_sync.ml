@@ -816,9 +816,8 @@ let complete_http
                   request
                   ()
               in
-              let successful code = code >= 200 && code < 300 in
               let defer_status_for code =
-                (allow_cached_fallback && not (successful code))
+                (allow_cached_fallback && not (Http_client.is_success_status code))
                 || (allow_auth_retry && code = 401)
               in
               (* Body-level deadline (since 0.195.0): wraps the entire validated
@@ -840,7 +839,7 @@ let complete_http
                   | Body_completed transport_result ->
                     (match resolve_sync_transport transport_result with
                      | Sync_response response ->
-                       if not (successful response.status || defer_status_for response.status)
+                       if not (Http_client.is_success_status response.status || defer_status_for response.status)
                        then (
                          observe_wire_once ();
                          emit_status response.status);
@@ -864,7 +863,7 @@ let complete_http
                 | Ok response ->
                   let code = response.status in
                   let body = response.body in
-                  if successful code
+                  if Http_client.is_success_status code
                   then (
                     (* Same resolution as the streaming path: whether this model
                        embeds reasoning in its content channel is catalog data,

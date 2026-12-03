@@ -75,6 +75,7 @@ let request_fingerprint
                      ; previous_response_id
                      ; connect_timeout_s
                      ; max_concurrent_requests
+                     ; admission_account
                      ; admission_priority_run_limit
                      ; admission_class
                      ; repeat_penalty
@@ -84,7 +85,7 @@ let request_fingerprint
     config
   in
   (* Excluded, and why. These do not change what the provider is asked:
-     [connect_timeout_s], [max_concurrent_requests],
+     [connect_timeout_s], [max_concurrent_requests], [admission_account],
      [admission_priority_run_limit] and [admission_class] are transport
      limits and queueing enforced on this side;
      [return_progress] and [tool_stream] select how the answer is delivered,
@@ -104,6 +105,7 @@ let request_fingerprint
   ignore credential_source;
   ignore connect_timeout_s;
   ignore max_concurrent_requests;
+  ignore admission_account;
   ignore admission_priority_run_limit;
   ignore admission_class;
   ignore return_progress;

@@ -89,6 +89,26 @@ let test_fingerprint_separates_request_shaping_fields () =
     { base with PC.provider_ignore = [ "amazon-bedrock" ] }
 ;;
 
+let test_response_cache_key_respects_credentials_with_shared_admission () =
+  let account = match PC.Admission_account.of_string "capacity" with
+    | Ok account -> account
+    | Error detail -> Alcotest.fail detail
+  in
+  let original = { (make_config ()) with
+    api_key = Llm_provider.Secret.of_string "first-test-credential";
+    max_concurrent_requests = Some 1 } in
+  let named = { original with admission_account = Some account } in
+  let rotated = { named with api_key = Llm_provider.Secret.of_string "second-test-credential" } in
+  let key config =
+    Cache.http_request_fingerprint ~config ~messages:[ user_msg "hello" ]
+      ~http_codec:(Llm_provider.Provider_http_codec.of_config config) ~body:"{}" ()
+  in
+  Alcotest.(check string) "the same request keeps its key when assigned a queue"
+    (key original) (key named);
+  Alcotest.(check bool) "distinct credentials sharing capacity have distinct response keys"
+    false (String.equal (key named) (key rotated))
+;;
+
 let test_fingerprint_system_prompt_cache_prefix_normalization () =
   let msgs = [ user_msg "same" ] in
   let key config = Cache.request_fingerprint ~config ~messages:msgs () in
@@ -717,6 +737,8 @@ let () =
         ; Alcotest.test_case "different models" `Quick test_fingerprint_different_models
         ; Alcotest.test_case "request-shaping fields separate keys" `Quick
             test_fingerprint_separates_request_shaping_fields
+        ; Alcotest.test_case "shared admission keeps credential-specific response keys" `Quick
+            test_response_cache_key_respects_credentials_with_shared_admission
         ; Alcotest.test_case "system_prompt_cache_prefix normalization" `Quick
             test_fingerprint_system_prompt_cache_prefix_normalization
         ; Alcotest.test_case "with tools" `Quick test_fingerprint_with_tools

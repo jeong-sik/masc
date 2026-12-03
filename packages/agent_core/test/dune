@@ -97,7 +97,6 @@
   test_backend_gemini
   test_snapshot_provider_serialization
   test_thinking_control_dialects
-  test_body_timeout
   test_cache
   test_canonical_tool
   test_capabilities_wiring
@@ -215,7 +214,6 @@
   test_backend_gemini
   test_snapshot_provider_serialization
   test_thinking_control_dialects
-  test_body_timeout
   test_cache
   test_canonical_tool
   test_capabilities_wiring

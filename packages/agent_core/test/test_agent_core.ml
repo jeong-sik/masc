@@ -60,19 +60,27 @@ let test_agent_create () =
   in
   let st = Agent.state agent in
   Alcotest.(check int) "initial turn count" 0 st.turn_count;
-  Alcotest.(check int) "initial messages" 0 (List.length st.messages)
+  Alcotest.(check int) "initial messages" 0 (List.length st.messages);
+  Alcotest.(check (option (float 0.0))) "default body deadline" None
+    (Agent.options agent).body_timeout_s
 ;;
 
 let test_agent_accessors () =
   Eio_main.run
   @@ fun env ->
+  let options = { Agent.default_options with body_timeout_s = Some 180.0 } in
   let agent =
-    Agent.create ~media_store:(Agent_core.History.Memory_store.create ()) ~config:(Types.default_config ~model:"test-model") ~net:env#net ()
+    Agent.create ~media_store:(Agent_core.History.Memory_store.create ())
+      ~config:(Types.default_config ~model:"test-model") ~net:env#net ~options ()
   in
   Alcotest.(check int) "no tools" 0 (Tool_set.size (Agent.tools agent));
   Alcotest.(check bool) "no lifecycle" true (Option.is_none (Agent.lifecycle agent));
   let opts = Agent.options agent in
-  Alcotest.(check bool) "no provider config" true (Option.is_none opts.provider_config)
+  Alcotest.(check bool) "no provider config" true (Option.is_none opts.provider_config);
+  Alcotest.(check (option (float 0.0))) "configured body deadline" (Some 180.0)
+    opts.body_timeout_s;
+  Alcotest.(check (option (float 0.0))) "independent stream idle deadline" None
+    opts.stream_idle_timeout_s
 ;;
 
 (* A deferred tool surface hands the model an index and supplies the schema

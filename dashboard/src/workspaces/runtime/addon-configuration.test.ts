@@ -98,6 +98,18 @@ describe('configurationView', () => {
   it('lists an issue without an id as a refused file', () => {
     const shape = { ...liveShape(), issues: [{ source_path: `${dir}/broken.toml`, id: null, message: 'TOML parse error' }] }
     const view = configurationView(decodeLaneAddonConfiguration(shape, ctx)!)
-    expect(view.refusedFiles).toEqual([{ sourcePath: `${dir}/broken.toml`, id: null, reason: 'TOML parse error' }])
+    expect(view.refusedFiles).toEqual([{ sourcePath: `${dir}/broken.toml`, id: null, reasons: ['TOML parse error'] }])
+  })
+
+  it('counts one refused file when a duplicate declaration also has a load error', () => {
+    const sourcePath = `${dir}/broken.toml`
+    const shape = { ...liveShape(), issues: [
+      { source_path: sourcePath, id: 'duplicate', message: 'duplicate declaration id' },
+      { source_path: sourcePath, id: 'duplicate', message: 'package is unavailable' },
+      { source_path: `${dir}/other.toml`, id: 'duplicate', message: 'duplicate declaration id' },
+    ] }
+    const view = configurationView(decodeLaneAddonConfiguration(shape, ctx)!)
+    expect(view.refusedFiles.map((file) => file.sourcePath)).toEqual([sourcePath, `${dir}/other.toml`])
+    expect(view.refusedFiles[0]?.reasons).toEqual(['duplicate declaration id', 'package is unavailable'])
   })
 })

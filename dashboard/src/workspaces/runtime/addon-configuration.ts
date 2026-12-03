@@ -13,6 +13,7 @@
 import { html } from 'htm/preact'
 import {
   describeWireType,
+  expectOptionalRecordArrayField,
   expectOptionalStringField,
   expectRequiredArrayField,
   expectRequiredStringField,
@@ -24,6 +25,8 @@ import type {
   LaneAddonConfiguration,
   LaneAddonConfigurationIssue,
   LaneAddonDeclaration,
+  LaneAddonInstanceRow,
+  LaneAddonsPayload,
 } from './types'
 
 function expectBooleanField(record: Record<string, unknown>, field: string, context: string): boolean {
@@ -84,7 +87,7 @@ function decodeDeclaration(raw: unknown, context: string): LaneAddonDeclaration 
     enabled: expectBooleanField(record, 'enabled', context),
     instance_id: expectNullableStringField(record, 'instance_id', context),
     application: decodeApplication(record.application, `${context}.application`),
-    // The rail menu reads the same cached payload, so this field must survive decoding.
+    title: expectOptionalStringField(record, 'title', context),
     ui_category: expectOptionalStringField(record, 'ui_category', context),
   }
 }
@@ -104,6 +107,19 @@ export function decodeLaneAddonConfiguration(raw: unknown, context: string): Lan
   }
 }
 
+/** Both loaders of the shared Lane Add-ons resource use the same decoder. */
+export function decodeLaneAddonsPayload(raw: unknown): LaneAddonsPayload {
+  const ctx = 'GET /api/v1/lane-addons'
+  const rec = expectWireRecord(raw, ctx)
+  return {
+    ...(rec as unknown as LaneAddonsPayload),
+    configuration: decodeLaneAddonConfiguration(rec.configuration, ctx),
+    instances: expectOptionalRecordArrayField<LaneAddonInstanceRow>(rec, 'instances', ctx),
+    rows: expectOptionalRecordArrayField<Record<string, unknown>>(rec, 'rows', ctx),
+    coverage: expectOptionalRecordArrayField<Record<string, unknown>>(rec, 'coverage', ctx),
+  }
+}
+
 export interface DeclarationLine {
   readonly id: string
   readonly sourcePath: string
@@ -115,7 +131,7 @@ export interface DeclarationLine {
 export interface RefusedFileLine {
   readonly sourcePath: string
   readonly id: string | null
-  readonly reason: string
+  readonly reasons: readonly string[]
 }
 
 export interface ConfigurationView {
@@ -123,27 +139,37 @@ export interface ConfigurationView {
   readonly refusedFiles: readonly RefusedFileLine[]
 }
 
-/** Each declaration with every reason once; issues that name no loaded declaration are refused files. */
+/** A source file may carry several distinct issues, including a duplicate declaration ID. */
 export function configurationView(configuration: LaneAddonConfiguration): ConfigurationView {
-  const declared = new Set(configuration.declarations.map((declaration) => declaration.id))
+  const issuesByPath = new Map<string, { id: string | null; reasons: Set<string> }>()
+  for (const issue of configuration.issues) {
+    const existing = issuesByPath.get(issue.source_path)
+    if (existing === undefined) {
+      issuesByPath.set(issue.source_path, { id: issue.id, reasons: new Set([issue.message]) })
+    } else {
+      existing.id ??= issue.id
+      existing.reasons.add(issue.message)
+    }
+  }
   const declarations = configuration.declarations.map((declaration): DeclarationLine => {
     const application = declaration.application
     const applicationReasons =
       application.kind === 'failed' || application.kind === 'unknown' ? application.messages : []
-    const issueReasons = configuration.issues
-      .filter((issue) => issue.id === declaration.id && !applicationReasons.includes(issue.message))
-      .map((issue) => issue.message)
+    const issueReasons = issuesByPath.get(declaration.source_path)?.reasons ?? []
+    issuesByPath.delete(declaration.source_path)
     return {
       id: declaration.id,
       sourcePath: declaration.source_path,
       enabled: declaration.enabled,
       state: application.kind,
-      reasons: [...applicationReasons, ...issueReasons],
+      reasons: [...new Set([...applicationReasons, ...issueReasons])],
     }
   })
-  const refusedFiles = configuration.issues
-    .filter((issue) => issue.id === null || !declared.has(issue.id))
-    .map((issue): RefusedFileLine => ({ sourcePath: issue.source_path, id: issue.id, reason: issue.message }))
+  const refusedFiles = Array.from(issuesByPath, ([sourcePath, issue]): RefusedFileLine => ({
+    sourcePath,
+    id: issue.id,
+    reasons: [...issue.reasons],
+  }))
   return { declarations, refusedFiles }
 }
 
@@ -185,7 +211,7 @@ export function AddonConfigurationPanel({ configuration }: { configuration: Lane
       ${view.refusedFiles.map((line) => html`
         <div key=${`refused-${line.sourcePath}`} style=${rowStyle} data-testid="addon-configuration-refused" title=${line.sourcePath}>
           <span style=${{ fontSize: 'var(--fs-12)' }}>${fileName(line.sourcePath)} · 읽히지 않음</span>
-          <span style=${reasonStyle}>${line.reason}</span>
+          ${line.reasons.map((reason) => html`<span key=${reason} style=${reasonStyle}>${reason}</span>`)}
         </div>
       `)}
       ${view.declarations.map((line) => html`

@@ -37,7 +37,7 @@ import {
 } from '../../lib/wire-decode'
 import { pushShellToast } from '../../shell/shell-state'
 import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, type PackagePreview } from './addon-attach'
-import { AddonConfigurationPanel, decodeLaneAddonConfiguration } from './addon-configuration'
+import { AddonConfigurationPanel, decodeLaneAddonsPayload } from './addon-configuration'
 import { actionSchemaOf, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
 import { isActiveMusicLane, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
 import { MachineSpectator, machineStreamSources, type MachineStreamSource } from './machine-spectator'
@@ -51,18 +51,6 @@ import type {
   LaneAddonsPayload,
   WorkspaceViewProps,
 } from './types'
-
-function decodeLaneAddonsPayload(raw: unknown): LaneAddonsPayload {
-  const ctx = 'GET /api/v1/lane-addons'
-  const rec = expectWireRecord(raw, ctx)
-  return {
-    ...(rec as unknown as LaneAddonsPayload),
-    configuration: decodeLaneAddonConfiguration(rec.configuration, ctx),
-    instances: expectOptionalRecordArrayField<LaneAddonInstanceRow>(rec, 'instances', ctx),
-    rows: expectOptionalRecordArrayField<Record<string, unknown>>(rec, 'rows', ctx),
-    coverage: expectOptionalRecordArrayField<Record<string, unknown>>(rec, 'coverage', ctx),
-  }
-}
 
 function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse {
   const ctx = 'GET /api/v1/lane-addons/asks'

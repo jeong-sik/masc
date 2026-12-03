@@ -1160,9 +1160,9 @@ describe('Proposal A+ Shell components', () => {
           configuration: {
             directory: '/cfg/lane-addons', complete: true, issues: [],
             declarations: [
-              { id: 'librarian', source_path: '/cfg/lane-addons/librarian.toml', enabled: true, instance_id: 'worker-a', title: 'Librarian', ui_category: 'memory_judgment', application: { kind: 'valid' } },
-              { id: 'browser-lane', source_path: '/cfg/lane-addons/browser.toml', enabled: true, instance_id: 'worker-b', title: 'Browser Lane', ui_category: 'browser', application: { kind: 'valid' } },
-              { id: 'plain', source_path: '/cfg/lane-addons/plain.toml', enabled: true, instance_id: null, title: 'Plain', application: { kind: 'valid' } },
+              { id: 'librarian', source_path: '/cfg/lane-addons/librarian.toml', enabled: true, instance_id: 'worker-a', title: 'Librarian', ui_category: 'memory_judgment', application: { kind: 'applied', instance_id: 'worker-a' } },
+              { id: 'browser-lane', source_path: '/cfg/lane-addons/browser.toml', enabled: true, instance_id: 'worker-b', title: 'Browser Lane', ui_category: 'browser', application: { kind: 'applied', instance_id: 'worker-b' } },
+              { id: 'plain', source_path: '/cfg/lane-addons/plain.toml', enabled: true, instance_id: null, title: 'Plain', application: { kind: 'inactive' } },
             ],
           },
           instances: [],

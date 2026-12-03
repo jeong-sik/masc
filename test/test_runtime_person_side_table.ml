@@ -438,6 +438,80 @@ let test_person_side_table () =
               (List.exists
                  (Runtime_quota_window.scope_equal operator_scope)
                  (Runtime_provider_usage_window.recorded_scopes ()));
+            (* A restart reads the operator's stored reports back too. *)
+            let restored_scope = Runtime_quota_window.scope_of_credential ~provider_id:"metered" None in
+            Runtime_provider_usage_window.restore
+              ~scope:restored_scope
+              ~now:1_700_000_300.0
+              [ 1_700_000_250.0, report ];
+            Alcotest.(check bool)
+              "restore holds the operator's stored report"
+              true
+              (List.exists
+                 (Runtime_quota_window.scope_equal restored_scope)
+                 (Runtime_provider_usage_window.recorded_scopes ()));
+            (* An operator HTTP runtime keeps its usage read: the read still
+               asks [authorize_api] for the operator's key. *)
+            (match
+               Runtime_toml.parse_string
+                 {|
+[providers.metered]
+protocol = "openai-compatible-http"
+endpoint = "https://metered.invalid/v1"
+
+[providers.metered.usage-read]
+shape = "kimi-coding-usages"
+url = "https://metered.invalid/coding/v1/usages"
+
+[models.selected]
+api-name = "selected-model"
+max-context = 8192
+
+[metered.selected]
+
+[runtime]
+default = "metered.selected"
+|}
+             with
+             | Error (_ : Runtime_toml.parse_error list) -> Alcotest.fail "operator HTTP fixture must parse"
+             | Ok cfg ->
+               (match cfg.Runtime_schema.bindings with
+                | [ binding ] ->
+                  (match Runtime_instance.of_binding cfg binding with
+                   | Error reason ->
+                     Alcotest.failf "operator HTTP runtime: %s"
+                       (Runtime_config_error.string_of_drop_reason reason)
+                   | Ok operator_http ->
+                     Alcotest.(check bool)
+                       "an operator HTTP runtime keeps its usage read"
+                       true
+                       (Option.is_some (Runtime_provider_usage_read.http_read_of_runtime operator_http)))
+                | [] | _ :: _ :: _ -> Alcotest.fail "operator HTTP fixture holds one binding"));
+            (* The admin accounts read shows the operator's own credential
+               state and the usage recorded above. *)
+            let accounts =
+              Server_dashboard_runtime_resolved_json.build_accounts
+                ~generated_at_iso:"2026-12-03T00:00:00Z"
+              |> Yojson.Safe.Util.member "provider_usage_windows"
+              |> Yojson.Safe.Util.to_list
+            in
+            let field name row = Yojson.Safe.Util.(row |> member name |> to_string) in
+            let lists_runtime id row =
+              List.exists
+                (fun runtime_id -> String.equal (Yojson.Safe.Util.to_string runtime_id) id)
+                Yojson.Safe.Util.(row |> member "runtime_ids" |> to_list)
+            in
+            (match List.find_opt (lists_runtime "operator.first") accounts with
+             | None -> Alcotest.fail "the accounts read lists the operator runtime"
+             | Some row ->
+               Alcotest.(check string)
+                 "the operator's credential state is its own, not person_scoped"
+                 "client_managed"
+                 (field "credential_state" row));
+            Alcotest.(check bool)
+              "the accounts read shows the operator's recorded usage"
+              true
+              (List.exists (fun row -> String.equal (field "state" row) "reported") accounts);
             (* Stopped/uncertain authz zone must fail closed without falling back to cached entries. *)
             Out_channel.with_open_gen
               [ Open_append; Open_binary ]

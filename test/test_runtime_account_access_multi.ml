@@ -1506,8 +1506,26 @@ default = "claude_code.sonnet"
                | _ -> Alcotest.fail "expected Agent_core execution from HTTP of_person_binding");
               Alcotest.(check string) "HTTP binding keeps its template provider ID" "local" http_rt.provider.id;
               (* RFC operator-quota-under-accounts §4.1: a person's API key
-                 carries its own quota scope, never the template row's. *)
-              let person_scope = Runtime_instance.quota_scope_of_runtime http_rt in
+                 carries its own quota scope. A production person runtime
+                 comes from [of_person_template], which renames the template
+                 row to the account id; that row id told nothing about whose
+                 key it was, so [record] could not refuse it. *)
+              let person_http account =
+                match
+                  Runtime_account_runtime.of_person_template
+                    template_cfg
+                    ~template:"local"
+                    ~provider_account_id:account
+                    ~integration_id:claude_integration
+                    ~account_home:None
+                    ~binding:(Runtime_account_runtime.Model "sonnet")
+                with
+                | Ok rt -> Runtime_instance.quota_scope_of_runtime rt
+                | Error error ->
+                  Alcotest.failf "person HTTP runtime from the template: %s"
+                    (Runtime_account_runtime.error_to_string error)
+              in
+              let person_scope = person_http grace_key.account in
               (match Runtime_quota_window.owner person_scope with
                | Person_api_key_of account ->
                  Alcotest.(check string) "a person's API key scope names the person's account"
@@ -1517,27 +1535,19 @@ default = "claude_code.sonnet"
                  Alcotest.fail "a person's API key scope names a credential location");
               Alcotest.(check bool) "a person's API key is a person scope"
                 true (Runtime_provider_usage_window.is_person_scope person_scope);
-              Alcotest.(check bool) "a person's API key does not share the template row's scope"
+              Alcotest.(check bool) "a person's API key does not share an operator row's scope"
                 false
                 (Runtime_quota_window.scope_equal person_scope
-                   (Runtime_quota_window.scope_of_credential ~provider_id:"local" None));
-              let other_person = get (Provider_account_id.of_string "account-heidi-key") in
-              (match
-                 Runtime_instance.of_person_binding
-                   ~provider_account_id:other_person
-                   ~integration_id:claude_integration
-                   ~account_home:None
-                   template_cfg
-                   http_binding
-               with
-               | Error reason ->
-                 Alcotest.failf "second person's HTTP binding: %s"
-                   (Runtime_config_error.string_of_drop_reason reason)
-               | Ok other_rt ->
-                 Alcotest.(check bool) "two people on one template have different quota scopes"
-                   false
-                   (Runtime_quota_window.scope_equal person_scope
-                      (Runtime_instance.quota_scope_of_runtime other_rt)));
+                   (Runtime_quota_window.scope_of_credential
+                      ~provider_id:(Provider_account_id.to_string grace_key.account) None));
+              Alcotest.(check bool) "two people on one template have different quota scopes"
+                false
+                (Runtime_quota_window.scope_equal person_scope
+                   (person_http (get (Provider_account_id.of_string "account-heidi-key"))));
+              Alcotest.(check bool) "the runtime built directly from the binding gets the same scope"
+                true
+                (Runtime_quota_window.scope_equal person_scope
+                   (Runtime_instance.quota_scope_of_runtime http_rt));
               let report : Runtime_provider_usage_window.report =
                 { source = Runtime_provider_usage_window.Claude_code_rate_limit_event
                 ; windows =

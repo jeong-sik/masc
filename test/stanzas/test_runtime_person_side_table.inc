@@ -18,5 +18,6 @@
   masc.fs_compat
   masc.masc_core
   masc.runtime
+  masc.server
   unix
   yojson))

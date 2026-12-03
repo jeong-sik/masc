@@ -225,8 +225,6 @@ let mcp_transport_http_deps_with ?verified_principal ?handle_request_override ()
                     base_path = (Mcp_server.workspace_config state).base_path;
                     sw;
                     clock;
-                    tool_allowed_in_profile =
-                      Server_mcp_transport_http.tool_allowed_in_profile state;
                     handle_request;
                     clear_resource_subscriptions_for_session =
                       Mcp_server_eio.clear_resource_subscriptions_for_session;

@@ -1816,9 +1816,13 @@ export type RecoveredChatOperationState = 'Queued' | 'Running' | 'Succeeded' | '
 type RecoveredChatOperation = {
   readonly state: RecoveredChatOperationState
   readonly failureDetail: string | null
+  readonly turnRef: string | null
 }
 
-function decodeRecoveredChatOperation(raw: unknown, operationId: string): RecoveredChatOperation {
+function decodeRecoveredChatOperation(
+  raw: unknown,
+  operationId: string,
+): RecoveredChatOperation & { readonly executionId: string | null } {
   if (!isRecord(raw) || raw.schema !== 'masc.keeper_chat_operation.v1' || raw.operation_id !== operationId) {
     throw new Error('Expected the exact Keeper chat operation')
   }
@@ -1828,7 +1832,13 @@ function decodeRecoveredChatOperation(raw: unknown, operationId: string): Recove
     case 'Succeeded':
     case 'Failed':
     case 'Cancelled':
-      return { state: raw.state, failureDetail: asStr(raw.failure_detail) }
+      return {
+        state: raw.state,
+        failureDetail: asStr(raw.failure_detail),
+        // A successful Keeper operation records the turn of its committed reply.
+        turnRef: raw.state === 'Succeeded' ? asStr(raw.outcome_ref) : null,
+        executionId: asStr(raw.batch_execution_id),
+      }
     default:
       throw new Error('Unknown Keeper chat operation state')
   }
@@ -1912,6 +1922,7 @@ export async function recoverCutReplyFromJournal(
     ...reply,
     finished: journalComplete && reply.finished,
     ...operation.value,
+    executionId: operation.value.executionId ?? reply.executionId,
   })
 }
 

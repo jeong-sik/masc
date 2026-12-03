@@ -6249,13 +6249,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }
   })
 
-  it('binds an already open live reply to its unique stored answer after history arrives', async () => {
+  it.each(['streamed', 'recovered'] as const)('binds an already open %s reply to its unique stored answer', async (delivery) => {
     const keeper = makeRosterKeeper()
     const encoder = new TextEncoder()
     const turnRef = 'live-evidence#2'
     const batchOperationId = 'op-live-evidence-batch'
     const storedId = 'stored-live-evidence-answer'
     const answerText = 'The answer from this live request'
+    const savedAnswerText = 'The answer as recorded in the chat journal'
     const baseline = { id: 'prior', role: 'assistant', content: 'Previous stored answer', ts: 1 }
     const heldHistory: ((messages: object[]) => void)[] = []
     const evidenceReads: { path: string; replyId: string | null }[] = []
@@ -6279,21 +6280,36 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         return new Promise<Response>((resolve) => heldHistory.push((messages) => resolve(history(messages))))
       }
       if (url.pathname.endsWith('/chat/operations')) return Response.json(queuedOperations())
+      if (url.pathname.includes('/chat/operations/')) return Response.json({
+        schema: 'masc.keeper_chat_operation.v1', operation_id: memberOperationId,
+        state: 'Succeeded', outcome_ref: turnRef, batch_execution_id: batchOperationId,
+      })
+      if (url.pathname.endsWith('/chat/events')) return Response.json({
+        schema: 'masc.keeper_chat_events.v2', has_more: false,
+        events: [
+          { event: { type: 'TEXT_MESSAGE_CONTENT', delta: answerText, response: { content_generation: 0, stream_scope: 0 } } },
+          { event: { type: 'RUN_FINISHED' } },
+        ],
+      })
       if (url.pathname === '/api/v1/keepers/chat/stream') {
         const operationId: string = JSON.parse(String(init?.body)).request_id
         memberOperationId = operationId
         holdHistory = true
         return new Response(new ReadableStream({
           start(controller) {
-            controller.enqueue(frame({
-              type: 'CUSTOM', name: 'masc.KEEPER_CHAT_BATCH_BOUND',
-              value: { operation_id: operationId, execution_id: batchOperationId },
-            }))
-            controller.enqueue(frame({
-              type: 'CUSTOM', name: 'masc.KEEPER_REPLY_DETAILS',
-              value: { reply: answerText, turn_outcome: 'visible_reply', turn_ref: turnRef },
-            }))
-            controller.enqueue(frame(runFinished()))
+            if (delivery === 'recovered') {
+              controller.enqueue(frame({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Partial answer' }))
+            } else {
+              controller.enqueue(frame({
+                type: 'CUSTOM', name: 'masc.KEEPER_CHAT_BATCH_BOUND',
+                value: { operation_id: operationId, execution_id: batchOperationId },
+              }))
+              controller.enqueue(frame({
+                type: 'CUSTOM', name: 'masc.KEEPER_REPLY_DETAILS',
+                value: { reply: answerText, turn_outcome: 'visible_reply', turn_ref: turnRef },
+              }))
+              controller.enqueue(frame(runFinished()))
+            }
             controller.close()
           },
         }), { headers: { 'Content-Type': 'text/event-stream' } })
@@ -6329,6 +6345,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       fireEvent.input(input, { target: { value: 'Check the current answer' } })
       fireEvent.keyDown(input, { key: 'Enter' })
       await waitFor(() => expect(heldHistory).toHaveLength(1))
+      await chat.findByText(answerText, { selector: 'article .kp-msg-body p' })
       const trigger = (text: string) => within(chat.getByText(text, { selector: 'article .kp-msg-body p' }).closest('article')!)
         .getByTestId('chat-reply-evidence')
       const transient = trigger(answerText)
@@ -6347,7 +6364,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       await chat.findByText(previous.content)
       expect(evidenceReads).toEqual([])
 
-      const stored = settled(storedId, batchOperationId, turnRef, answerText)
+      const stored = settled(storedId, batchOperationId, turnRef, savedAnswerText)
       announceHistory()
       await waitFor(() => expect(heldHistory).toHaveLength(2))
       const duplicate = settled('duplicate-terminal-answer', batchOperationId, turnRef)
@@ -6361,13 +6378,27 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       await within(pane).findByText('model-for-stored-answer')
       expect(chat.getByTestId('keeper-reply-evidence')).toBe(pane)
       expect(document.activeElement).toBe(close)
+      expect(pane.querySelector('blockquote')?.textContent).toBe(savedAnswerText)
       expect(evidenceReads).toEqual([{ path: `/api/v1/keepers/${keeper.name}/reply-evidence`, replyId: storedId }])
-      const canonical = trigger(answerText)
+      const canonical = trigger(savedAnswerText)
       expect(canonical).not.toBe(transient)
       expect(canonical.getAttribute('aria-expanded')).toBe('true')
+
+      announceHistory()
+      await waitFor(() => expect(heldHistory).toHaveLength(4))
+      await act(async () => heldHistory[3]!([member, previous]))
+      await waitFor(() => expect(canonical.isConnected).toBe(false))
+      expect(within(pane).getByText('model-for-stored-answer')).toBeTruthy()
+      announceHistory()
+      await waitFor(() => expect(heldHistory).toHaveLength(5))
+      await act(async () => heldHistory[4]!([member, previous, stored]))
+      await chat.findByText(savedAnswerText, { selector: 'article .kp-msg-body p' })
+      const replacement = trigger(savedAnswerText)
+      expect(replacement.getAttribute('aria-expanded')).toBe('true')
+      expect(evidenceReads).toHaveLength(1)
       fireEvent.keyDown(close, { key: 'Escape' })
       expect(chat.queryByTestId('keeper-reply-evidence')).toBeNull()
-      expect(document.activeElement).toBe(canonical)
+      expect(document.activeElement).toBe(replacement)
     } finally {
       chat.unmount()
       observer?.close()

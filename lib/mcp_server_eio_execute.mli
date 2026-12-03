@@ -1,15 +1,12 @@
 val lane_access_for_caller :
-  config:Workspace_utils_backend_setup.config ->
   Mcp_server_eio_caller_identity.t -> Lane_addon_sources.access
-(** Resolve Lane authority from the verified runtime boundary or bearer role.
-    Internal runtime names must resolve to an existing Keeper; an unverified
-    runtime flag, caller name, or session binding never grants Keeper access. *)
+(** Resolve Lane authority from the admitted caller's credential role. A
+    Worker credential acts as a Keeper only when its owner is one; a caller
+    name or session binding never grants Keeper access. *)
 val browser_principal_for_caller :
-  config:Workspace_utils_backend_setup.config ->
   Mcp_server_eio_caller_identity.t -> Lane_addon_call_context.principal
-(** Browser attribution comes from the resolved internal Keeper or bearer
-    credential, never a name supplied in tool arguments. No credential means
-    anonymous browser authority even when shared tool discovery is enabled. *)
+(** Browser attribution comes from the admitted caller's credential, never a
+    name supplied in tool arguments. *)
 
 (** Mcp_server_eio_execute — inner [tools/call] dispatcher.
 
@@ -25,7 +22,6 @@ val browser_principal_for_caller :
 
     Internal helpers stay private at this boundary
     ([log_mcp_exn] re-export,
-    [silent_auth_token_error_kind],
     [direct_call_block_message]).  Caller-name origin classification
     now lives in {!Mcp_server_eio_caller_identity.minted_name_is_transient}
     (a total match over the carried origin).  The [execute_tool_eio]
@@ -50,7 +46,7 @@ val execute_tool_eio :
   ?profile:Mcp_server_eio_types.tool_profile ->
   ?mcp_session_id:string ->
   ?invocation_ref:Tool_invocation_ref.t ->
-  bearer:Mcp_server_eio_caller_identity.bearer ->
+  bearer:Auth.request_principal ->
   ?on_caller_resolved:(Mcp_server_eio_caller_identity.t -> unit) ->
   Mcp_server.server_state ->
   name:string ->
@@ -87,12 +83,9 @@ val execute_tool_eio :
     identity or replace token/role authorization. Protocol-level admission may
     reject earlier to preserve its JSON-RPC method-not-found envelope.
 
-    [profile] defaults to [Full]. [bearer] is what the call knows about its
-    bearer ({!Mcp_server_eio_caller_identity.bearer}). An [Admitted] bearer
-    answers caller identity, the per-tool lookups and, when the call names
-    the credential's owner, tool authorization without reading the token
-    again. An [Unread] one is read as before; its internal Keeper flag is
-    verified against the token and does not override profile membership. *)
+    [profile] defaults to [Full]. [bearer] is the caller [Auth_gate]
+    admitted. Its credential and role answer caller identity, the per-tool
+    lookups and tool authorization without reading a token again. *)
 
 (** {1 Runtime re-exports} *)
 

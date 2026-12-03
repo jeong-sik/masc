@@ -6,14 +6,15 @@ type searxng_container =
   | Searxng_paused
   | Searxng_restarting
   | Searxng_unusable of string
+type searxng_address = { host : Ipaddr.V4.t; port : int }
 type dependency = Sandbox of Sandbox_readiness.backend | Codex_cli | Claude_cli | Antigravity_cli | Vibe_cli | Kimi_cli
   | Pdf_tools | Presentation_tools of {base_path:string} | Whisper_cli
-  | Ego_browser | Searxng of { config_dir : string }
+  | Ego_browser | Searxng of { config_dir : string; url : string option }
 type action_effect = Open_official_installer of { url : string; argv : string list }
   | Run_commands of string list list
   | Install_official_cli of Runtime_official_cli_install.client
   | Build_without_rosetta of { user_config : string }
-  | Run_searxng of { config_dir : string }
+  | Run_searxng of { config_dir : string; address : searxng_address }
   | Start_existing_searxng
 type apple_builder = Builder_unchecked | Needs_missing_rosetta of { user_config : string option }
                    | Needs_default_kernel
@@ -107,7 +108,18 @@ let searxng_settings ~secret_key =
     ; Printf.sprintf "  secret_key: \"%s\"" secret_key
     ; "" ]
 
-let searxng_published_port = Masc_network_defaults.searxng_default_port
+(* The container serves plain HTTP on [searxng_container_port], at its root,
+   and Docker publishes it on this computer only. So a start serves one kind of
+   URL: http, on an IPv4 loopback address, with its port written out, which is
+   the port published, and no path. *)
+let searxng_address_of_url url =
+  let uri = Uri.of_string url in
+  match Option.map String.lowercase_ascii (Uri.scheme uri), Uri.host uri, Uri.port uri, Uri.path uri with
+  | Some "http", Some host, Some port, ("" | "/") ->
+    (match Ipaddr.V4.of_string host with
+     | Ok host when Ipaddr.V4.Prefix.mem host Ipaddr.V4.Prefix.loopback -> Some { host; port }
+     | Ok (_ : Ipaddr.V4.t) | Error (`Msg (_ : string)) -> None)
+  | (Some _ | None), (Some _ | None), (Some _ | None), (_ : string) -> None
 
 let searxng_pull = ["docker"; "pull"; searxng_image]
 (* [--cap-drop ALL --security-opt no-new-privileges]: the entrypoint chowns
@@ -115,13 +127,13 @@ let searxng_pull = ["docker"; "pull"; searxng_image]
    granian as the same uid, so no capability or privilege transition is
    needed. Measured 2026-10-17 on the pinned image: boots, /healthz 200,
    /search answers 20 results, with both flags. *)
-let searxng_run ~config_dir =
+let searxng_run ~config_dir ~address =
   ["docker"; "run"; "--detach"; "--name"; searxng_container_name;
    "--restart"; "unless-stopped";
    "--cap-drop"; "ALL";
    "--security-opt"; "no-new-privileges:true";
-   "--publish"; Printf.sprintf "%s:%d:%d" Masc_network_defaults.searxng_published_host
-                  searxng_published_port searxng_container_port;
+   "--publish"; Printf.sprintf "%s:%d:%d" (Ipaddr.V4.to_string address.host)
+                  address.port searxng_container_port;
    "--volume"; config_dir ^ ":/etc/searxng:ro"; searxng_image]
 let searxng_start = ["docker"; "start"; searxng_container_name]
 
@@ -130,7 +142,7 @@ let searxng_start = ["docker"; "start"; searxng_container_name]
    paused one is refused by [docker start], a restarting one is already
    running as far as Docker says, and an unusable one cannot be started: they
    have no effect, so none can be named. *)
-let searxng_run_steps ~config_dir = [searxng_pull; searxng_run ~config_dir]
+let searxng_run_steps ~config_dir ~address = [searxng_pull; searxng_run ~config_dir ~address]
 let searxng_start_steps = [searxng_start]
 
 let open_action ~host ~id ~label ~detail ~source_url url =
@@ -306,23 +318,29 @@ let rec catalog ?model_dir ?(apple_builder=Builder_unchecked)
      the same way, in a container the operator's Docker already provides; a
      host without Docker gets the start action and a failure that names the
      missing program, not a guess at how to install Docker. A container that
-     is already running has nothing left to start. *)
-  | Searxng {config_dir}, (Macos _ | Linux _) ->
-    (match searxng_container with
-     | Searxng_running | Searxng_paused | Searxng_restarting | Searxng_unusable _ -> []
-     | Searxng_stopped ->
+     is already running has nothing left to start. A container is started only
+     where web_search.searxng_url says SearXNG answers: with that key unset, or
+     naming an instance a container here cannot serve, there is nothing to
+     start. *)
+  | Searxng {config_dir; url}, (Macos _ | Linux _) ->
+    (match Option.bind url searxng_address_of_url, searxng_container with
+     | None, (Searxng_absent | Searxng_stopped | Searxng_running | Searxng_paused
+             | Searxng_restarting | Searxng_unusable _) -> []
+     | Some (_ : searxng_address),
+       (Searxng_running | Searxng_paused | Searxng_restarting | Searxng_unusable _) -> []
+     | Some (_ : searxng_address), Searxng_stopped ->
        [{id = "searxng_docker_start_existing"; label = "Start the SearXNG container";
          detail = Printf.sprintf "Starts the existing %s container as Docker created it: the address it is published on, the directory it mounts and the image it runs are the ones it already has, and nothing is written. Docker must be running." searxng_container_name;
          source_url = searxng_docker_source; requires_admin = false;
          action_effect = Start_existing_searxng;
          writes = None}]
-     | Searxng_absent ->
+     | Some address, Searxng_absent ->
        [{id = "searxng_docker_run"; label = "Run SearXNG in a Docker container";
          detail = Printf.sprintf "Writes %s if it is not there (JSON output on, a generated secret key, no request limiter), then pulls %s and starts a container named %s that Docker restarts whenever it starts, until it is stopped (--restart unless-stopped). The port is published on %s:%d only, and the settings directory is mounted read-only. The image also declares a cache volume, which Docker creates anonymously. Docker must be running."
                     (searxng_settings_path config_dir) searxng_image searxng_container_name
-                    Masc_network_defaults.searxng_published_host searxng_published_port;
+                    (Ipaddr.V4.to_string address.host) address.port;
          source_url = searxng_docker_source; requires_admin = false;
-         action_effect = Run_searxng {config_dir};
+         action_effect = Run_searxng {config_dir; address};
          writes = Some (searxng_settings_path config_dir)}])
   | Pdf_tools, Macos _ ->
     [commands ~id:"poppler_install" ~label:"Install PDF inspection tools with Homebrew"
@@ -406,10 +424,10 @@ let effect_json = function
       "argv_steps",`List (List.map (fun argv -> `List (List.map (fun s -> `String s) argv)) container_restart)]
   (* The secret key is generated when the action runs and is not part of what
      the catalog prints; the file it lands in is [writes]. *)
-  | Run_searxng {config_dir} -> `Assoc ["kind",`String "run_searxng";
+  | Run_searxng {config_dir; address} -> `Assoc ["kind",`String "run_searxng";
       "settings_file",`String (searxng_settings_path config_dir);
       "argv_steps",`List (List.map (fun argv -> `List (List.map (fun s -> `String s) argv))
-                            (searxng_run_steps ~config_dir))]
+                            (searxng_run_steps ~config_dir ~address))]
   | Start_existing_searxng -> `Assoc ["kind",`String "start_existing_searxng";
       "argv_steps",`List (List.map (fun argv -> `List (List.map (fun s -> `String s) argv))
                             searxng_start_steps)]
@@ -568,10 +586,10 @@ let execute ~run action =
     (match write_build_without_rosetta user_config with
      | Error reason -> Failed {step=1; reason}
      | Ok () -> commands Commands_completed_recheck_required 2 container_restart)
-  | Run_searxng {config_dir} ->
+  | Run_searxng {config_dir; address} ->
     (match write_searxng_settings config_dir with
      | Error reason -> Failed {step=1; reason}
-     | Ok () -> commands Commands_completed_recheck_required 2 (searxng_run_steps ~config_dir))
+     | Ok () -> commands Commands_completed_recheck_required 2 (searxng_run_steps ~config_dir ~address))
   | Start_existing_searxng ->
     (* No settings are written for a mount the container may not have, so its
        one step is numbered from 1. *)

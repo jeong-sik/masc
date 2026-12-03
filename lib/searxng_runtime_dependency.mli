@@ -1,6 +1,7 @@
-(** The local SearXNG container [masc prerequisite-actions searxng] starts.
-    Availability says the endpoint answers a JSON search; it is distinct from a
-    search finding anything, and from [runtime.toml] naming the instance. *)
+(** The SearXNG [masc prerequisite-actions searxng] starts, looked at where
+    the workspace's [web_search.searxng_url] says it answers. Availability says
+    that address answers a JSON search; it is distinct from a search finding
+    anything. With the key unset there is no address, and nothing is asked. *)
 
 type endpoint =
   | Answers
@@ -17,19 +18,19 @@ type endpoint =
           use to it. *)
   | Unreachable  (** Nothing answered, or the answer was not HTTP 200. *)
 
+type probe = { url : string; endpoint : endpoint }
+(** The address [web_search.searxng_url] names, and what answered a JSON
+    search there. *)
+
 type check = {
   docker : bool;  (** [docker info] succeeded: the engine is up. *)
   container : Sandbox_prerequisites.searxng_container;
       (** What [docker inspect] says about the named container. [Searxng_absent]
           when Docker is down: it cannot be asked. *)
-  endpoint : endpoint;
+  probe : probe option;
+      (** [None] when [web_search.searxng_url] is not set: there is no
+          address to ask. *)
 }
-
-val default_url : string
-(** The address the container is published on, [127.0.0.1] and not
-    [localhost]: a program listening on [::1] at the same port answers
-    [localhost] and the container does not. A caller that points masc at the
-    instance names this address. *)
 
 val probe_max_response_bytes : int
 (** Response cap for one endpoint look: 256 KiB, against a measured full
@@ -47,20 +48,20 @@ val container :
 val observe :
   ?run:(string list -> (string, unit) result) ->
   ?get:(string -> (int option * string, string) result) ->
-  ?url:string ->
+  url:string option ->
   unit ->
   check
 (** One look. [run] captures a command's standard output and is [Error ()] for
     a command that did not exit 0 or did not start; [get] is an HTTP GET with
     the status. Both default to the real ones, so a test answers them. [url]
-    defaults to {!default_url}. The endpoint is probed whether or not Docker
-    answers: an instance run some other way counts. Each look costs one real
-    upstream search against the endpoint, capped at
-    {!probe_max_response_bytes} bytes; a catalog print pays it once and a
-    post-start receipt pays it per look. *)
+    is the workspace's [web_search.searxng_url]; with [None], no HTTP request
+    is made. The endpoint is probed whether or not Docker answers: an instance
+    run some other way counts. Each look costs one real upstream search
+    against the endpoint, capped at {!probe_max_response_bytes} bytes; a
+    catalog print pays it once and a post-start receipt pays it per look. *)
 
 val available : check -> bool
-(** [endpoint = Answers]. *)
+(** The probe found [Answers]. Without an address, never. *)
 
 val wait_until_available :
   ?attempts:int ->
@@ -68,25 +69,20 @@ val wait_until_available :
   ?sleep:(float -> unit) ->
   ?run:(string list -> (string, unit) result) ->
   ?get:(string -> (int option * string, string) result) ->
-  ?url:string ->
+  url:string option ->
   unit ->
   check
 (** {!observe} until the endpoint answers or [attempts] looks were made,
     sleeping [pause_sec] between them. A container that was just started takes
     a few seconds to listen, and a receipt that looked once would call a
-    working start a failure. Returns the last look. *)
+    working start a failure. Returns the last look. Without an address there
+    is nothing to wait for, so it looks once. *)
 
-type workspace_configuration =
-  | Configured
-  | Needs_configuration
-  | Configuration_unavailable
-
-val to_json : ?workspace_configuration:workspace_configuration -> check -> Yojson.Safe.t
-(** [{schema = "masc.searxng_readiness.v1", status, docker, container,
-    docker_status, endpoint, url}]. [status] is ["ready"] or ["unavailable"].
-    [container] is one of ["absent"], ["stopped"], ["running"], ["paused"],
-    ["restarting"] and ["unusable"]; [docker_status] is Docker's own word for
-    ["unusable"] and null otherwise. [workspace_configuration], if supplied,
-    describes the workspace's address setting separately from the local probe.
-    [Configured] describes the file and makes no claim about a running server
-    or whether that address answers. *)
+val to_json : check -> Yojson.Safe.t
+(** [{schema = "masc.searxng_readiness.v2", status, docker, container,
+    docker_status, setting, url, endpoint}]. [status] is ["ready"] or
+    ["unavailable"]. [container] is one of ["absent"], ["stopped"],
+    ["running"], ["paused"], ["restarting"] and ["unusable"]; [docker_status]
+    is Docker's own word for ["unusable"] and null otherwise. [setting] names
+    the key the address is read from, [web_search.searxng_url]. [url] and
+    [endpoint] are null together, when that key is not set. *)

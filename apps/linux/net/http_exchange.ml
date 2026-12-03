@@ -96,9 +96,10 @@ let host_header uri =
   | Some host, Some _ -> [ ("host", authority host uri) ]
   | (Some _ | None), (Some _ | None) -> []
 
-(* masc admits a session cookie only from its own origin, which it reads
-   from the same authority as Host (lib/auth/login_routes.ml local_request
-   and the cookie transport), so the port follows the Host rule. *)
+(* masc refuses a session cookie from another origin, and a change made
+   with one and no origin (lib/auth/authz_browser_request.ml unsafe_needs).
+   It compares the origin with the same authority as Host, so the port
+   follows the Host rule. The app sends it on every session request. *)
 let origin_header uri =
   match (Uri.scheme uri, Uri.host uri) with
   | Some scheme, Some host -> [ ("origin", scheme ^ "://" ^ authority host uri) ]

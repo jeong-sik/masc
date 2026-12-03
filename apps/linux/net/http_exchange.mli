@@ -50,7 +50,8 @@ val host_header : Uri.t -> (string * string) list
 
 val origin_header : Uri.t -> (string * string) list
 (** [origin] for the address: its scheme, host and the port as {!host_header}
-    writes it. masc takes a session cookie only from its own origin. *)
+    writes it. masc refuses a session cookie from another origin, and a
+    change made with one and no origin. *)
 
 val headers : server -> exchange:exchange -> accept:string -> (string * string) list
 (** {!host_header}, the credential and [accept]. A [Bearer] goes in

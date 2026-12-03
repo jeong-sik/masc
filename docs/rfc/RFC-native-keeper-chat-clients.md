@@ -86,7 +86,7 @@ related: []
 - 2026-12-03(#56525·#56413)부터 서버는 여러 계정 모드로만 뜬다. Keeper 의 기록과 보내기는 역할 검사 뒤에 그 Keeper 의 주인을 한 번 더 본다(`lib/server/server_auth_context.ml` `check_keeper_access`).
   - `masc keeper-create` 로 만든 운영자 Keeper 는 PAT 가 아닌 Admin 세션만 연다. 서비스 자격(Worker)과 운영자 PAT 는 403 이다(2026-12-04 격리 masc 0.83.28 에서 쟀다).
   - 사람 Keeper 는 그 사람의 자격만 연다. PAT 로 보내려면 scope 에 `manage_own_keeper` 가 있어야 한다.
-- bearer 요청은 `Origin` 이 없어도 통과한다. 세션 쿠키 요청은 `Origin` 이 서버와 같아야 한다. 바꾸는 요청(POST 등)은 `x-masc-csrf-token` 도 있어야 하고, 없으면 403 이다. `Host` 는 bind 주소나 `MASC_HTTP_BASE_URL` 과 같아야 하고, 다르면 400 `request_authority_untrusted` 다(`lib/server/server_request_authority.mli`).
+- bearer 요청은 `Origin` 이 없어도 통과한다. 세션 쿠키 요청은 `Origin` 이 다르면 거절된다. 읽기는 `Origin` 이 없어도 되지만, 바꾸는 요청(POST 등)은 같은 `Origin` 과 `x-masc-csrf-token` 이 모두 있어야 한다(`lib/auth/authz_browser_request.ml` `unsafe_needs`). CSRF 가 없으면 403 이다(2026-12-04 격리 masc 0.83.28 에서 쟀다). `Host` 는 bind 주소나 `MASC_HTTP_BASE_URL` 과 같아야 하고, 다르면 400 `request_authority_untrusted` 다(`lib/server/server_request_authority.mli`).
 
 ### 1.2 응답 모양이 정해지는 곳
 

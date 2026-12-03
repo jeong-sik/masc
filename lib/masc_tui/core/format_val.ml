@@ -51,9 +51,23 @@ let format_ms v =
   else if abs_v >= 100. then Printf.sprintf "%s%.0fms" sign abs_v
   else Printf.sprintf "%s%.1fms" sign abs_v
 
+(* Below one cent a real charge keeps four significant digits instead of
+   reading as $0.00, the same amount the dashboard's formatUsd shows. *)
 let format_usd v =
-  if v < 0. then Printf.sprintf "-$%.2f" (Float.abs v)
-  else Printf.sprintf "$%.2f" v
+  let sign = if v < 0. then "-" else "" in
+  let abs_v = Float.abs v in
+  if Float.equal abs_v 0. || abs_v >= 0.01 || not (Float.is_finite abs_v) then
+    Printf.sprintf "%s$%.2f" sign abs_v
+  else
+    let fixed =
+      Printf.sprintf "%.*f" (3 - int_of_float (Float.floor (Float.log10 abs_v))) abs_v
+    in
+    let rec last_kept i =
+      if Char.equal fixed.[i] '0' then last_kept (i - 1)
+      else if Char.equal fixed.[i] '.' then i - 1
+      else i
+    in
+    Printf.sprintf "%s$%s" sign (String.sub fixed 0 (last_kept (String.length fixed - 1) + 1))
 
 let canonicalize_currency currency =
   let norm = String.uppercase_ascii (String.trim currency) in

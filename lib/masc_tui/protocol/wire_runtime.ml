@@ -1311,8 +1311,12 @@ let aggregate_model_buckets (rows : model_metrics_row list) :
           acc.b_success <- acc.b_success + b.success_count;
           acc.b_errors <- acc.b_errors + b.error_count;
           acc.b_model_buckets <- acc.b_model_buckets + 1;
+          (* A known cost counts whether or not the bucket had a success: the
+             producer's bucket total already includes failed calls, so a
+             failed-only bucket is spend like the failed part of a mixed one.
+             Only a successful bucket without a cost leaves the sum unknown. *)
           (match b.success_count > 0, b.total_cost_usd with
-          | true, Some c when Float.is_finite c && c >= 0.0 ->
+          | (true | false), Some c when Float.is_finite c && c >= 0.0 ->
               acc.b_cost_sum <- acc.b_cost_sum +. c;
               acc.b_cost_reported <- acc.b_cost_reported + 1
           | true, (Some _ | None) -> acc.b_cost_unknown <- acc.b_cost_unknown + 1
@@ -1405,8 +1409,11 @@ let summarize_metrics_rows ~observed_at (rows : model_metrics_row list)
       tot_cr := !tot_cr + Option.value ~default:0 r.total_cache_read_tokens;
       tot_cc := !tot_cc + Option.value ~default:0 r.total_cache_creation_tokens;
       tot_tools := !tot_tools + r.total_tool_calls;
+      (* Same rule as the hourly buckets: a known cost of a failed-only model
+         is spend; only a successful model without a cost makes the total
+         unknown. *)
       (match r.success_count > 0, r.total_cost_usd with
-      | true, Some c when Float.is_finite c && c >= 0.0 ->
+      | (true | false), Some c when Float.is_finite c && c >= 0.0 ->
           cost_seen := true;
           cost_sum := !cost_sum +. c
       | true, (Some _ | None) -> cost_complete := false

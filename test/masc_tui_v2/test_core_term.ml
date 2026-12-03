@@ -1035,6 +1035,16 @@ let test_observed_and_format_val () =
     (Format_val.format_cost Format_val.Unreported ~lang:Say.Lang_en);
   Alcotest.(check string) "Amount USD" "$40.95"
     (Format_val.format_cost (Format_val.Amount 40.95) ~lang:Say.Lang_en);
+  Alcotest.(check string) "Amount below a cent keeps its digits" "$0.00004"
+    (Format_val.format_cost (Format_val.Amount 0.00004) ~lang:Say.Lang_en);
+  Alcotest.(check string) "Usd below a cent" "$0.009"
+    (Format_val.format_value Format_val.Usd 0.009);
+  Alcotest.(check string) "Usd rounding up to a cent" "$0.01"
+    (Format_val.format_value Format_val.Usd 0.0099996);
+  Alcotest.(check string) "Usd zero stays two decimals" "$0.00"
+    (Format_val.format_value Format_val.Usd 0.0);
+  Alcotest.(check string) "Usd negative below a cent" "-$0.004"
+    (Format_val.format_value Format_val.Usd (-0.004));
   Alcotest.(check string) "Credit USD" "$25.50"
     (Format_val.format_credit_amount ~currency:"USD" 25.5);
   Alcotest.(check string) "Credit small positive USD" "$<0.01"

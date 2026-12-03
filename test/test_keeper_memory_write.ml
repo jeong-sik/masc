@@ -1708,9 +1708,7 @@ let test_unreadable_source_keeps_its_fact_marked_unverified () =
        ~config ~meta ~keepers_dir ~now:100.0 ~claim:"the value is set" ~source_path ()
    with
    | Ok _ -> ()
-   | Error (Source.Source_read_failed failure) ->
-     Alcotest.fail (Source.source_read_failure_to_string failure)
-   | Error (Source.Store_write_failed detail) -> Alcotest.fail detail);
+   | Error failure -> Alcotest.fail (Source.write_error_to_string failure));
   Unix.chmod host_path 0o000;
   let revalidated =
     Fun.protect
@@ -1757,9 +1755,7 @@ let test_one_unreadable_source_does_not_stop_the_pass () =
         ~source_path:path ()
     with
     | Ok _ -> ()
-    | Error (Source.Source_read_failed failure) ->
-      Alcotest.fail (Source.source_read_failure_to_string failure)
-    | Error (Source.Store_write_failed detail) -> Alcotest.fail detail
+    | Error failure -> Alcotest.fail (Source.write_error_to_string failure)
   in
   let unreadable = "unreadable.txt" in
   let changed = "changed.txt" in
@@ -1981,11 +1977,7 @@ let test_source_bound_rewrite_renews_first_seen () =
         ()
     with
     | Ok snapshot -> List.hd snapshot.facts
-    | Error (Masc.Keeper_memory_source_current.Source_read_failed failure) ->
-      Alcotest.fail
-        (Masc.Keeper_memory_source_current.source_read_failure_to_string failure)
-    | Error (Masc.Keeper_memory_source_current.Store_write_failed detail) ->
-      Alcotest.fail detail
+    | Error failure -> Alcotest.fail (Masc.Keeper_memory_source_current.write_error_to_string failure)
   in
   let first = write ~now:100.0 ~claim:"first wording" in
   let rewritten = write ~now:200.0 ~claim:"corrected wording" in
@@ -2750,10 +2742,7 @@ let test_all_ranks_complete_queries_before_fragments_across_stores () =
    | Ok _ -> ()
    | Error error ->
      let detail =
-       match error with
-       | Masc.Keeper_memory_source_current.Source_read_failed failure ->
-         Masc.Keeper_memory_source_current.source_read_failure_to_string failure
-       | Masc.Keeper_memory_source_current.Store_write_failed detail -> detail
+       Masc.Keeper_memory_source_current.write_error_to_string error
      in
      Alcotest.fail detail);
   let ctx_work =
@@ -2832,6 +2821,72 @@ let test_search_preserves_file_identity_when_contents_match () =
   write first "region = \"west\"\n";
   Alcotest.(check (list (pair string string))) "only the unchanged file still supports its claim"
     [second_id] (identities "current")
+;;
+
+let test_source_write_checks_observed_bytes_before_commit () =
+  let module Source = Masc.Keeper_memory_source_current in
+  let module Notifications = Masc.Keeper_memory_commit_notifications in
+  with_temp_dir @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "observed-source-write" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let source_path = "config/region.txt" in
+  let target = Filename.concat (Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta) source_path in
+  Fs_compat.mkdir_p (Filename.dirname target);
+  let set_bytes bytes =
+    match Fs_compat.save_file_atomic target bytes with
+    | Ok () -> () | Error detail -> Alcotest.fail detail in
+  let write fields = write_tool ~config ~meta ~args:(`Assoc fields) in
+  let claim text = "content", `String text in
+  let path = "source_path", `String source_path in
+  let sha value = "source_sha256", `String value in
+  let receipt result = Yojson.Safe.from_string result.Masc.Keeper_tool_execution.raw_output in
+  set_bytes "region=east\n";
+  let original = write [claim "region east"; path] |> receipt in
+  let old_digest = string_field "source_sha256" original in
+  let new_bytes = "region=west\n" in
+  set_bytes new_bytes;
+  let snapshot_path = Source.path_for_keepers_dir ~keepers_dir ~keeper_id:meta.name in
+  let snapshot_bytes () = Fs_compat.load_file snapshot_path in
+  let wakes = ref [] in
+  let unsubscribe = Notifications.subscribe (fun event ->
+    if event.Notifications.store = Source_bound && String.equal event.keeper_id meta.name then
+      wakes := event.revision :: !wakes) in
+  Fun.protect ~finally:unsubscribe (fun () ->
+    let reject ~kind ~class_ fields =
+      let before = snapshot_bytes () and previous_wakes = !wakes in
+      let result = write fields in
+      check_failure_class kind class_ result;
+      Alcotest.(check string) "typed refusal" kind (string_field "error_kind" (receipt result));
+      Alcotest.(check bool) "no domain effect" true
+        (result.failure_effect_disposition = Tool_result.Proven_pre_effect);
+      Alcotest.(check string) "persisted bytes and revision preserved" before (snapshot_bytes ());
+      Alcotest.(check (list int)) "no commit notification" previous_wakes !wakes in
+    let stale () = reject ~kind:"source_changed_since_read" ~class_:Tool_result.Workflow_rejection
+      [claim "region east"; path; sha old_digest] in
+    stale ();
+    List.iter (fun digests -> reject ~kind:"source_sha256_invalid" ~class_:Tool_result.Policy_rejection
+      (claim "region east" :: path :: digests))
+      [[sha "invalid"]; ["source_sha256", `Null]; [sha old_digest; sha old_digest]];
+    reject ~kind:"source_sha256_without_path" ~class_:Tool_result.Policy_rejection
+      [claim "region east"; sha old_digest];
+    let invalidated = match Source.revalidate ~config ~meta ~keepers_dir ~now:(Time_compat.now ()) () with
+      | Ok projection -> projection | Error detail -> Alcotest.fail detail in
+    Alcotest.(check (list string)) "change is awaiting a fresh observation" [source_path]
+      (List.map (fun (i : Source.invalidation) -> i.source_path) invalidated.invalidations);
+    stale ();
+    let current_digest = "sha256:" ^ Agent_core_sha256.(to_hex (digest_string new_bytes)) in
+    let current = write [claim "region west"; path; sha current_digest] |> receipt in
+    Alcotest.(check string) "receipt binds the new bytes" current_digest (string_field "source_sha256" current);
+    match Source.read_for_keepers_dir ~keepers_dir ~keeper_id:meta.name with
+    | Ok (Some snapshot) ->
+      Alcotest.(check (list string)) "only the new claim survives" ["region west"]
+        (List.map (fun (fact : Source.fact) -> fact.claim) snapshot.facts);
+      Alcotest.(check int) "successful recreation clears invalidation" 0 (List.length snapshot.invalidations);
+      Alcotest.(check (list int)) "only invalidation and recreation notify"
+        [snapshot.revision; snapshot.revision - 1] !wakes
+    | Ok None -> Alcotest.fail "source snapshot disappeared"
+    | Error detail -> Alcotest.fail detail)
 ;;
 
 let test_fragment_contract_is_whitespace_split_substring_matching () =
@@ -3457,8 +3512,7 @@ let test_source_snapshot_commit_notifications () =
   in
   let write () = match upsert ~ordinary_facts:(ordinary_facts_for ~keepers_dir ~keeper_id:meta.name) with
     | Ok _ -> ()
-    | Error (Source.Source_read_failed failure) -> Alcotest.fail (Source.source_read_failure_to_string failure)
-    | Error (Source.Store_write_failed detail) -> Alcotest.fail detail
+    | Error failure -> Alcotest.fail (Source.write_error_to_string failure)
   in
   let revalidate () = match Source.revalidate ~config ~meta ~keepers_dir ~now:200. () with
     | Ok projection -> projection | Error detail -> Alcotest.fail detail
@@ -3477,7 +3531,7 @@ let test_source_snapshot_commit_notifications () =
     (match upsert ~ordinary_facts:(fun () -> Error "ordinary facts unavailable") with
      | Error (Source.Store_write_failed detail) ->
        Alcotest.(check string) "rejected write" "ordinary facts unavailable" detail
-     | Ok _ | Error (Source.Source_read_failed _) -> Alcotest.fail "expected a rejected write");
+     | Ok _ | Error (Source.Source_read_failed _ | Source.Source_changed_since_read) -> Alcotest.fail "expected a rejected write");
     let cancelled = Eio.Cancel.Cancelled Exit in
     Alcotest.check_raises "interrupted write" cancelled (fun () ->
       ignore (upsert ~ordinary_facts:(fun () -> raise cancelled)));
@@ -3513,7 +3567,7 @@ let test_source_snapshot_commit_notifications () =
     (match Source.upsert_file_fact ~ordinary_facts:(ordinary_facts_for ~keepers_dir ~keeper_id:meta.name) ~config ~meta ~keepers_dir ~now:300.
       ~claim:"missing source" ~source_path () with
      | Error (Source.Source_read_failed _) -> ()
-     | Error (Source.Store_write_failed detail) -> Alcotest.fail detail
+     | Error failure -> Alcotest.fail (Source.write_error_to_string failure)
      | Ok _ -> Alcotest.fail "missing source unexpectedly committed");
     Alcotest.(check int) "only four snapshot commits notify" 4 (List.length !observed);
     List.rev !observed |> List.iteri (fun index (event, snapshot) ->
@@ -3678,9 +3732,7 @@ let test_source_commit_budget_counts_ordinary_facts () =
    | Ok snapshot ->
      Alcotest.(check int) "source fact committed without hard refusal" 1
        (List.length snapshot.facts)
-   | Error (Source.Store_write_failed detail) -> Alcotest.fail detail
-   | Error (Source.Source_read_failed failure) ->
-     Alcotest.fail (Source.source_read_failure_to_string failure));
+   | Error failure -> Alcotest.fail (Source.write_error_to_string failure));
   (match !signals with
    | [ (notified_keeper, budget) ] ->
      Alcotest.(check string) "molt notified for source keeper" meta.name notified_keeper;
@@ -3714,9 +3766,7 @@ let test_ordinary_commit_budget_counts_source_facts () =
        ~claim:(String.make 180 's') ~source_path ()
    with
    | Ok _ -> ()
-   | Error (Source.Store_write_failed detail) -> Alcotest.fail detail
-   | Error (Source.Source_read_failed failure) ->
-     Alcotest.fail (Source.source_read_failure_to_string failure));
+   | Error failure -> Alcotest.fail (Source.write_error_to_string failure));
   Alcotest.(check int) "initial source fact within threshold" 0 (List.length !signals);
   let source_lines =
     match Source.read_budget_lines ~keepers_dir ~keeper_id:meta.name with
@@ -3777,9 +3827,7 @@ let test_source_invalidation_committed_turn_retirement () =
         ~config ~meta ~keepers_dir ~now ~claim ~source_path ()
     with
     | Ok _ -> ()
-    | Error (Source.Store_write_failed detail) -> Alcotest.fail detail
-    | Error (Source.Source_read_failed failure) ->
-      Alcotest.fail (Source.source_read_failure_to_string failure)
+    | Error failure -> Alcotest.fail (Source.write_error_to_string failure)
   in
   let read_snapshot () =
     match Source.read_for_keepers_dir ~keepers_dir ~keeper_id:meta.name with
@@ -4010,6 +4058,8 @@ let () =
             test_search_revalidates_query_sources_only
         ; tool_case "equal file contents have distinct searchable source identities" `Quick
             test_search_preserves_file_identity_when_contents_match
+        ; tool_case "file claim is conditional on the observed whole-file digest" `Quick
+            test_source_write_checks_observed_bytes_before_commit
         ; tool_case "selected source replacement is not verified by an old query" `Quick
             test_selected_source_rebound_digest_stays_unverified
         ; tool_case

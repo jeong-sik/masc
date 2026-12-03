@@ -306,8 +306,7 @@ let test_source_freshness mode () =
       ~ordinary_facts:(fun () -> Ok (snapshot ~keepers_dir ~keeper_id).facts)
       ~config ~meta ~keepers_dir ~now:(Time_compat.now ()) ~claim ~source_path:"approval.txt" () with
     | Ok _ -> Ok ()
-    | Error (Source.Source_read_failed failure) -> Error (Source.source_read_failure_to_string failure)
-    | Error (Store_write_failed detail) -> Error detail in
+    | Error failure -> Error (Source.write_error_to_string failure) in
   write "Original file-bound approval statement" |> require;
   let mutation=ref (Ok ()) in
   reply:=(fun body ->
@@ -348,8 +347,7 @@ let test_source_read_failure () =
     ~ordinary_facts:(fun () -> Ok (snapshot ~keepers_dir ~keeper_id).facts)
     ~config ~meta ~keepers_dir ~now:(Time_compat.now ()) ~claim:"UNVERIFIABLE_SOURCE_CLAIM"
     ~source_path:"unreadable.txt" () with
-   | Ok _ -> () | Error (Source.Source_read_failed failure) -> fail (Source.source_read_failure_to_string failure)
-   | Error (Store_write_failed detail) -> fail detail);
+   | Ok _ -> () | Error failure -> fail (Source.write_error_to_string failure));
   Unix.chmod host_path 0o000;
   let output=Fun.protect ~finally:(fun () -> Unix.chmod host_path 0o600) (fun () -> dispatch ()) in
   check bool "unavailable source is not an empty successful search" true (member "incomplete" output=`Bool true);

@@ -63,6 +63,8 @@ val keeper_context_status_json
     - [source_path] — optional keeper-visible regular file. When present, the
       claim enters the source-bound current store and is revalidated before
       every recall instead of entering the ordinary Memory OS snapshot.
+    - [source_sha256] — optional digest from the read of [source_path]. When
+      supplied, the write requires those exact bytes.
     - [rule_id] and [premise_ids] — optional pair for an ordinary-current
       derived conclusion. Premises are exact ordinary Memory OS identities.
 
@@ -140,6 +142,9 @@ type memory_unwritable = Keeper_tool_memory_validation.memory_unwritable =
 type memory_write_error_kind = Keeper_tool_memory_validation.memory_write_error_kind =
   | Content_empty
   | Source_path_invalid
+  | Source_sha256_invalid
+  | Source_sha256_without_path
+  | Source_changed_since_read
   | Source_read_failed of Keeper_memory_source_current.source_read_failure
   | Derivation_incomplete of derivation_half
   | Derivation_invalid of derivation_rejection
@@ -197,7 +202,7 @@ val memory_write_error_effect_disposition
 type memory_write_validation =
   | Memory_write_ok of
       { body : string
-      ; source_path : string option
+      ; source : Keeper_tool_memory_validation.file_binding option
       ; basis : Keeper_memory_os_types.basis
       ; supersedes : string option
       }

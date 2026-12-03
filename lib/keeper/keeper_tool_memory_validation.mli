@@ -55,6 +55,9 @@ type memory_unwritable =
 type memory_write_error_kind =
   | Content_empty
   | Source_path_invalid
+  | Source_sha256_invalid
+  | Source_sha256_without_path
+  | Source_changed_since_read
   | Source_read_failed of Keeper_memory_source_current.source_read_failure
   | Derivation_incomplete of derivation_half
   | Derivation_invalid of derivation_rejection
@@ -74,10 +77,12 @@ type memory_write_error_kind =
   | Commit_receipt_inconsistent
   | No_memory_write_error
 
+type file_binding = { path : string; expected_sha256 : Keeper_memory_file.digest option }
+
 type memory_write_validation =
   | Memory_write_ok of
       { body : string
-      ; source_path : string option
+      ; source : file_binding option
       ; basis : Keeper_memory_os_types.basis
       ; supersedes : string option
       }

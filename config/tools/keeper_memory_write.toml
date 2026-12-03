@@ -32,6 +32,12 @@ role = "path"
 description = "Optional keeper-visible regular file that makes this claim source-bound."
 
 [[params]]
+name = "source_sha256"
+type = "string"
+pattern = "^sha256:[0-9a-f]{64}$"
+description = "Digest observed for source_path. If the file has changed, the claim is refused. Use the source_path and source_sha256 returned by a file observation or current-memory search."
+
+[[params]]
 name = "rule_id"
 type = "string"
 description = "Opaque rule identity for a derived conclusion. Must be paired with premise_ids."

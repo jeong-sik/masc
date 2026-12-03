@@ -118,7 +118,10 @@ val endpoint_source_read_of_outcome :
 
 type write_error =
   | Source_read_failed of source_read_failure
+  | Source_changed_since_read
   | Store_write_failed of string
+
+val write_error_to_string : write_error -> string
 
 val path_for_keepers_dir : keepers_dir:string -> keeper_id:string -> string
 
@@ -136,8 +139,9 @@ val list_keeper_ids_for_keepers_dir : keepers_dir:string -> string list
 val read_for_keepers_dir :
   keepers_dir:string -> keeper_id:string -> (t option, string) result
 
-(** Upsert the single current claim for [source_path]. The exact source bytes
-    are read inside this call; callers cannot supply their own digest. A
+(** Upsert the single current claim for [source_path]. Read and hash the
+    source under this Keeper's source-store lock. With [expected_sha256],
+    a mismatch returns [Source_changed_since_read] before changing memory. A
     successful replacement clears the pending invalidation for that path.
 
     [ordinary_facts] is read under the aggregate lock, then the proposed
@@ -146,6 +150,7 @@ val read_for_keepers_dir :
     reduction can commit so an already over-budget store can recover. *)
 val upsert_file_fact :
   ?clock:float Eio.Time.clock_ty Eio.Resource.t
+  -> ?expected_sha256:Keeper_memory_file.digest
   -> ordinary_facts:(unit -> (Keeper_memory_os_types.fact list, string) result)
   -> config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta

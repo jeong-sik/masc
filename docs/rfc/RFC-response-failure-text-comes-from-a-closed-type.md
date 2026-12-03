@@ -195,7 +195,7 @@ module Turns_refusal = Server_refusal.Private (Turns_failure)
 
 C 는 dashboard projection 이 실패를 보여 주는 필드다(`snapshot_error`, `last_error`, `repositories_error`, health 구성 요소의 `error`, runtime probe 의 `errors`). #51903 은 runtime probe `errors` 를 「운영자에게 일부러 보여 주는 값」이라 범위에서 뺐다.
 
-확인한 예: `server_repository_pulls.ml:750·830` 의 글은 `/api/v1/repositories/pulls`(`Public_read`)로 나간다. `tool_pull_requests.ml:298` 이 같은 필드를 도구 결과에도 싣는다. `Public_read` 는 기본 설정에서 인증 없이 열린다. 기본 bind 는 `127.0.0.1` 이다(`Masc_network_defaults.masc_http_default_host`).
+확인한 예: `server_repository_pulls.ml:750·830` 의 글은 `/api/v1/repositories/pulls`(`Public_read`)로 나간다. `tool_pull_requests.ml:298` 이 같은 필드를 도구 결과에도 싣는다. `Public_read` 는 기본 설정에서 인증 없이 열린다. 기본 bind 는 `127.0.0.1` 이다(`config/runtime.toml` 의 `[transport] host`).
 
 | | 안 1: 허용한다 | 안 2: 금지한다 |
 |---|---|---|

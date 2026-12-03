@@ -2,19 +2,21 @@ module Objects = Agent_core.Checkpoint_objects
 open Keeper_checkpoint_store_history_files
 open Keeper_checkpoint_store_decode
 open Keeper_checkpoint_store_summary
-open Keeper_checkpoint_store_lineage
+open Keeper_checkpoint_store_proofs
 open Keeper_checkpoint_store_session
 open Keeper_checkpoint_store_canonical
 
-(* Who a save keeps a lineage for. Only a Keeper's own saves do; a save by a
-   tool or a test writes the file and keeps nothing. *)
-type save_lineage =
+(* Who a save plans from and keeps a proof for. Only a Keeper's own saves
+   do; a save by a tool or a test plans from every message and keeps
+   nothing. *)
+type save_owner =
   | Save_for_keeper of string
-  | Save_without_lineage
+  | Save_unowned
 
-(* The summary and the lineage are kept under the identity of the head this
-   save wrote, from its own descriptor ([written_file]). A stat of the path
-   after the rename would name whatever file is there by then.
+(* The summary is kept under the identity of the head this save wrote, from
+   its own descriptor ([written_file]). A stat of the path after the rename
+   would name whatever file is there by then. The proof names the head
+   itself, so the Keeper's next save plans onto it.
 
    Rolling history snapshots are archived only when a turn closes
    ([Turn_closes]). Archiving on intermediate mid-turn saves ([Turn_continues])
@@ -22,15 +24,14 @@ type save_lineage =
    evicted earlier completed turns out of the retention window within one tool
    round. *)
 let save_outcome_after_write
-    ~session_dir ~canonical_path ~save_lineage ~memo ~written_file ~known
+    ~session_dir ~canonical_path ~save_owner ~written_file ~known
     ~history_retained ~boundary ~payload_writer ~(plan : Objects.plan) ckpt
   =
   let identity = canonical_identity_of_stats written_file in
   publish_summary ~canonical_path (summary_of_head ~identity ~objects:Objects_seen plan.head);
-  (match save_lineage with
-   | Save_for_keeper keeper_name ->
-     keep_lineage ~canonical_path ~identity ~memo ~keeper_name (Some plan.decoded)
-   | Save_without_lineage -> ());
+  (match save_owner with
+   | Save_for_keeper keeper_name -> keep_turn_proof ~canonical_path ~keeper_name plan.written
+   | Save_unowned -> ());
   (match boundary with
    | Objects.Turn_closes ->
      archive_agent_core_history_best_effort
@@ -47,45 +48,97 @@ let save_outcome_after_write
 let write_canonical_durably ~ownership_root path head_bytes =
   Keeper_fs.save_bytes_durable_atomic_stats ~ownership_root path head_bytes
 
+(* Why a save planned from every message instead of onto the stored head.
+   [No_stored_head]: the session has no head this binary reads, because the
+   trace's first save or a superseded version is being replaced.
+   [No_proof]: there is a head, but no proof of it is kept for this save. *)
+type full_plan_reason =
+  | No_stored_head
+  | No_proof
+  | Onto_refused of Objects.onto_refusal
+  | Onto_unencodable
+  | Onto_unreadable
+
+(* How a save was planned. A Keeper's saves are planned onto the stored head
+   from the proof of the turn's last load or save, so the counter of the
+   other route tells how often they encode the whole history again. *)
+type plan_route =
+  | Planned_onto_head
+  | Planned_in_full of full_plan_reason
+
+let plan_route_labels = function
+  | Planned_onto_head -> [ "route", "onto_head" ]
+  | Planned_in_full reason ->
+    [ "route", "full"
+    ; ( "reason"
+      , match reason with
+        | No_stored_head -> "no_stored_head"
+        | No_proof -> "no_proof"
+        | Onto_refused Objects.Onto_not_proven -> "not_proven"
+        | Onto_refused Objects.Onto_objects_absent -> "objects_absent"
+        | Onto_refused (Objects.Onto_rewrites_closed_turns _) -> "rewrites_closed_turns"
+        | Onto_unencodable -> "unencodable"
+        | Onto_unreadable -> "unreadable" )
+    ]
+;;
+
 (* Pure CPU phase of a save: transcript structural validation, save planning,
    and one drop-unencodable recovery retry run in a single Domain_pool job so
-   a save queues on the pool once instead of two or three times. *)
+   a save queues on the pool once instead of two or three times. A plan onto
+   the stored head reads at most the open messages and the last bundle in
+   that job. *)
 type validated_plan =
   | Plan_ready of
       { payload : Agent_core.Checkpoint.t
       ; plan : Objects.plan
       ; recovered_from : Agent_core.Error.t option
+      ; route : plan_route
       }
   | Plan_structurally_invalid of Keeper_transcript_unit.structural_error
   | Plan_unencodable of Agent_core.Error.t
 
 let validate_on_pool ckpt =
-  offload_checkpoint_cpu (fun () -> Keeper_transcript_unit.validate ckpt.Agent_core.Checkpoint.messages)
+  offload_checkpoint_save_cpu (fun () -> Keeper_transcript_unit.validate ckpt.Agent_core.Checkpoint.messages)
 
-let validate_and_plan_on_pool ~memo ~previous ~absent ~boundary ckpt =
-  offload_checkpoint_cpu (fun () ->
+let plan_in_full ~previous ~absent ~boundary ~route ckpt =
+  match Objects.plan_save (Objects.create_memo ()) ?previous ~absent boundary ckpt with
+  | Ok plan -> Plan_ready { payload = ckpt; plan; recovered_from = None; route }
+  (* #31677: a payload-encode refusal means the in-memory checkpoint
+     carries a json payload the contract cannot encode -- a
+     provider-authored duplicate key or non-finite float. Without
+     recovery the write refuses at this stage of every later turn,
+     which is what bricked keepers for hours on 2026-08-29. The
+     codec still rejects the original; this drop-and-retry-once
+     stores the recovered copy, so the keeper survives and the next
+     restart loads a clean checkpoint. A refusal with nothing
+     droppable keeps the original error. *)
+  | Error error ->
+    (match Agent_core.Checkpoint.drop_unencodable_json ckpt with
+     | None -> Plan_unencodable error
+     | Some recovered ->
+       (match Objects.plan_save (Objects.create_memo ()) ?previous ~absent boundary recovered with
+        | Error retry_error -> Plan_unencodable retry_error
+        | Ok plan -> Plan_ready { payload = recovered; plan; recovered_from = Some error; route }))
+
+let validate_and_plan_on_pool ~session_dir ~proof ~previous ~absent ~boundary ckpt =
+  offload_checkpoint_save_cpu (fun () ->
     match Keeper_transcript_unit.validate ckpt.Agent_core.Checkpoint.messages with
     | Error structural -> Plan_structurally_invalid structural
     | Ok () ->
-      (match Objects.plan_save memo ?previous ~absent boundary ckpt with
-       | Ok plan -> Plan_ready { payload = ckpt; plan; recovered_from = None }
-       (* #31677: a payload-encode refusal means the in-memory checkpoint
-          carries a json payload the contract cannot encode -- a
-          provider-authored duplicate key or non-finite float. Without
-          recovery the write refuses at this stage of every later turn,
-          which is what bricked keepers for hours on 2026-08-29. The
-          codec still rejects the original; this drop-and-retry-once
-          stores the recovered copy, so the keeper survives and the next
-          restart loads a clean checkpoint. A refusal with nothing
-          droppable keeps the original error. *)
-       | Error error ->
-         (match Agent_core.Checkpoint.drop_unencodable_json ckpt with
-          | None -> Plan_unencodable error
-          | Some recovered ->
-            (match Objects.plan_save memo ?previous ~absent boundary recovered with
-             | Error retry_error -> Plan_unencodable retry_error
-             | Ok plan ->
-               Plan_ready { payload = recovered; plan; recovered_from = Some error }))))
+      let in_full reason = plan_in_full ~previous ~absent ~boundary ~route:(Planned_in_full reason) ckpt in
+      (match previous, proof with
+       | Some onto, Some proof ->
+         (match
+            Objects.plan_onto
+              ~read_object:(Keeper_checkpoint_object_store.read ~session_dir)
+              ~onto ~absent proof boundary ckpt
+          with
+          | Ok plan -> Plan_ready { payload = ckpt; plan; recovered_from = None; route = Planned_onto_head }
+          | Error (Objects.Onto_refused refusal) -> in_full (Onto_refused refusal)
+          | Error (Objects.Onto_unencodable _) -> in_full Onto_unencodable
+          | Error (Objects.Onto_unreadable _) -> in_full Onto_unreadable)
+       | Some _, None -> in_full No_proof
+       | None, (Some _ | None) -> in_full No_stored_head))
 
 let save_agent_core_classified_typed
     ~(write_canonical :
@@ -93,7 +146,7 @@ let save_agent_core_classified_typed
        string ->
        string ->
        (Unix.stats, Keeper_fs.durable_write_error) result)
-    ~save_lineage ~payload_writer
+    ~save_owner ~payload_writer
     ~(session_dir : string)
     ~(history_retained : int)
     ~boundary
@@ -151,20 +204,22 @@ let save_agent_core_classified_typed
            let previous = Option.map (fun known -> known.known_head) existing in
            let absent = Option.fold ~none:[] ~some:(absent_objects ~session_dir) existing in
            let ownership_root = Filename.dirname session_dir in
-           let run_with_lineage f =
-             (* Pin in-flight save for BOTH [Save_for_keeper] and
-                [Save_without_lineage] so periodic object sweeps never race with
-                an un-tracked save writer. *)
-             with_active_lineage ~canonical_path (fun () ->
-               match save_lineage with
-               | Save_for_keeper _ -> f (lineage_memo ~canonical_path)
-               | Save_without_lineage -> f (Objects.create_memo ()))
+           let proof =
+             match save_owner with
+             | Save_for_keeper _ -> find_turn_proof ~canonical_path
+             | Save_unowned -> None
            in
-           run_with_lineage (fun memo ->
-             match validate_and_plan_on_pool ~memo ~previous ~absent ~boundary ckpt with
+           (* Every save marks its file as being saved, so the periodic object
+              sweep never removes the objects it writes before its head. *)
+           Keeper_checkpoint_save_in_flight.with_save ~canonical_path (fun () ->
+             match
+               validate_and_plan_on_pool ~session_dir ~proof ~previous ~absent ~boundary ckpt
+             with
              | Plan_structurally_invalid structural -> Error (Structurally_invalid structural)
              | Plan_unencodable error -> Error (Checkpoint_unencodable error)
-             | Plan_ready { payload; plan; recovered_from } ->
+             | Plan_ready { payload; plan; recovered_from; route } ->
+               Otel_metric_store.inc_counter Keeper_metrics.(to_string CheckpointSavePlans)
+                 ~labels:(plan_route_labels route) ();
                Option.iter
                  (fun (expected, got) ->
                    Log.Keeper.warn
@@ -192,7 +247,7 @@ let save_agent_core_classified_typed
                    | Error error -> Error (Canonical_write_failed error)
                    | Ok written_file ->
                      save_outcome_after_write
-                       ~session_dir ~canonical_path ~save_lineage ~memo ~written_file
+                       ~session_dir ~canonical_path ~save_owner ~written_file
                        ~known ~history_retained ~boundary ~payload_writer ~plan payload))))
      with
      | Ok (Stale_noop { incoming_turn_count; known_turn_count } as outcome) ->
@@ -225,7 +280,7 @@ let save_agent_core_classified
   : (save_agent_core_outcome, string) result =
   save_agent_core_classified_typed
     ~write_canonical:write_canonical_durably
-    ~save_lineage:Save_without_lineage ~payload_writer:Checkpoint_payload_writer.Unmeasured ~session_dir ~history_retained ~boundary ckpt
+    ~save_owner:Save_unowned ~payload_writer:Checkpoint_payload_writer.Unmeasured ~session_dir ~history_retained ~boundary ckpt
   |> Result.map_error save_agent_core_error_to_string
 
 let save_agent_core_for_keeper
@@ -233,5 +288,5 @@ let save_agent_core_for_keeper
   : (save_agent_core_outcome, string) result =
   save_agent_core_classified_typed
     ~write_canonical:write_canonical_durably
-    ~save_lineage:(Save_for_keeper keeper_name) ~payload_writer:Checkpoint_payload_writer.Unmeasured ~session_dir ~history_retained ~boundary ckpt
+    ~save_owner:(Save_for_keeper keeper_name) ~payload_writer:Checkpoint_payload_writer.Unmeasured ~session_dir ~history_retained ~boundary ckpt
   |> Result.map_error save_agent_core_error_to_string

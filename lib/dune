@@ -91,7 +91,8 @@
   keeper_checkpoint_store_history_files
   keeper_checkpoint_store_decode
   keeper_checkpoint_store_summary
-  keeper_checkpoint_store_lineage
+  keeper_checkpoint_store_proofs
+  keeper_checkpoint_save_in_flight
   keeper_checkpoint_store_load
   keeper_checkpoint_store_session
   keeper_checkpoint_store_canonical

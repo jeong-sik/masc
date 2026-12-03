@@ -1,9 +1,8 @@
 (** Loading the canonical AGENT_CORE checkpoint of a session.
 
-    [load_agent_core] reads the checkpoint, answering from the lineage's
-    written value while the file still has the identity it was kept under.
-    [load_agent_core_for_save] also keeps what it read as the lineage of the
-    Keeper that saves next. [turn_history_of_load] reads a load result as a
+    [load_agent_core] reads the checkpoint. [load_agent_core_for_save] also
+    keeps the proof of the head it read for the Keeper that saves next
+    ({!Keeper_checkpoint_store_proofs}). [turn_history_of_load] reads a load result as a
     [turn_history]: a missing checkpoint is [No_saved_history], a superseded
     version is [Saved_history_superseded], and every other failure stays an
     error. [canonical_message_count] answers from the cached summary or the

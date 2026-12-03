@@ -152,7 +152,7 @@ type checkpoint_load =
 
 (** Load the canonical AGENT_CORE checkpoint of [trace_id] and say which of the
     three it was. Every failure is logged and counted here. Turn execution
-    loads this way: the turn saves this lineage next, so the load is
+    loads this way: the turn saves this checkpoint next, so the load is
     {!Keeper_checkpoint_store.load_agent_core_for_save}. *)
 val load_context_from_checkpoint_classified :
   keeper_name:string ->

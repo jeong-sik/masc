@@ -71,7 +71,7 @@ val run : runtime_root:string -> memory_dir:string -> (report, error) result
 
     Unlike boot-only {!run}, this pass is safe while Keepers are running:
     - Sessions with an active in-flight checkpoint save
-      ({!Keeper_checkpoint_store_lineage.has_active_lineage_for_session}) are
+      ({!Keeper_checkpoint_save_in_flight.session_has_save}) are
       skipped untouched.
     - Unreached object files are only removed when their filesystem mtime
       predates the start of the sweep by at least [min_age_seconds], so newly

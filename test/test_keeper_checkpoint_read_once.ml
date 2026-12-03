@@ -185,29 +185,12 @@ let load_value ~session_dir label =
   | Ok checkpoint -> checkpoint
   | Error error -> failf "%s: %s" label (Store.checkpoint_load_error_to_string error)
 
-(* The exact snapshot of a file a Keeper wrote hands out the value the Keeper's
-   lineage holds for it, the one [load_agent_core] answers with, and reads only
-   the bytes it carries. A decode would make new message records. *)
-let test_a_keeper_snapshot_uses_the_kept_decode () = with_session (fun session_dir ->
-  save_for_keeper ~session_dir (make_checkpoint ~session_id:"session" ~turn_count:2 ~marker:several_reads_marker);
-  let kept = load_value ~session_dir "the kept value did not load" in
-  let snapshot = load_snapshot ~session_dir "the snapshot did not load" in
-  let on_disk = read_file (canonical_path session_dir) in
-  check bool "the snapshot's messages are the kept value's" true
-    (Store.exact_snapshot_messages snapshot == kept.messages);
-  check string "the reference is the head's content digest" (content_digest_of_head on_disk)
-    (Store.exact_snapshot_reference snapshot).sha256;
-  check int "the reference carries the kept turn" 2 (Store.exact_snapshot_reference snapshot).turn_count)
-
-(* A file replaced behind the Keeper's lineage is a new identity: the snapshot
-   decodes the bytes it read. *)
+(* Another writer replaces the file a Keeper wrote: the snapshot decodes the
+   bytes it read. *)
 let test_a_snapshot_behind_a_replaced_file_decodes_it () = with_session (fun session_dir ->
   save_for_keeper ~session_dir (make_checkpoint ~session_id:"session" ~turn_count:2 ~marker:"kept");
-  let kept = load_value ~session_dir "the kept value did not load" in
   save_plain ~session_dir (make_checkpoint ~session_id:"session" ~turn_count:3 ~marker:"replaced");
   let snapshot = load_snapshot ~session_dir "the snapshot did not load" in
-  check bool "the snapshot did not hand out the kept messages" true
-    (Store.exact_snapshot_messages snapshot != kept.messages);
   check int "the snapshot is the replacing file" 3 (Store.exact_snapshot_reference snapshot).turn_count;
   match List.rev (Store.exact_snapshot_messages snapshot) with
   | { Agent_core.Types.content = [ Agent_core.Types.Text text ]; _ } :: _ ->
@@ -259,9 +242,9 @@ let test_a_cold_count_keeps_only_the_same_head () = with_session (fun session_di
   count "a removed canonical is absent" None)
 
 (* A configured root re-pointed while the process runs. The save that follows
-   resolves the root afresh and lands under the new target; the lookups and
-   the forget through the configured spelling follow that save rather than
-   the target they resolved first. *)
+   resolves the root afresh and lands under the new target; the lookups
+   through the configured spelling follow that save rather than the target
+   they resolved first. *)
 let test_a_repointed_root_moves_lookups_with_the_save () = with_session (fun session_dir ->
   let scratch = Filename.dirname session_dir in
   let first_root = Filename.concat scratch "first-root" in
@@ -281,16 +264,10 @@ let test_a_repointed_root_moves_lookups_with_the_save () = with_session (fun ses
   check bool "the second save landed under the new target" true
     (Sys.file_exists (canonical_path (Filename.concat second_root "trace")));
   while_unreadable (canonical_path trace_dir) (fun () ->
-    (match Store.canonical_message_count ~session_dir:trace_dir ~session_id:"session" with
-     | Ok (Some 4) -> ()
-     | Ok _ -> fail "the count did not describe the second save"
-     | Error _ -> fail "the count read the file: its lookup did not follow the save");
-    check int "the load answers from the second save's value" 2
-      (load_value ~session_dir:trace_dir "the load read the file").turn_count;
-    Store.forget_written_lineages ~session_root:linked_root ~keeper_name:keeper;
-    match Store.load_agent_core ~session_dir:trace_dir ~session_id:"session" with
-    | Error _ -> ()
-    | Ok _ -> fail "the forget left the value kept under the new target"))
+    match Store.canonical_message_count ~session_dir:trace_dir ~session_id:"session" with
+    | Ok (Some 4) -> ()
+    | Ok _ -> fail "the count did not describe the second save"
+    | Error _ -> fail "the count read the file: its lookup did not follow the save"))
 
 let observed_load session_dir =
   match Observation.load ~session_dir ~session_id:"session" with
@@ -317,7 +294,7 @@ let bundle_path session_dir =
     | turn :: _ -> Keeper_checkpoint_object_store.path ~session_dir turn.bundle, turn.bundle
     | [] -> fail "fixture has no closed turn"
 
-let test_observation_reads_and_revalidates_without_retaining_a_lineage () = with_session (fun session_dir ->
+let test_observation_reads_and_revalidates_without_retaining_the_checkpoint () = with_session (fun session_dir ->
   save_plain ~session_dir (make_checkpoint ~session_id:"session" ~turn_count:1 ~marker:several_reads_marker);
   let loaded, witness = observed_load session_dir in
   check int "observed the complete checkpoint" 2 (List.length loaded.messages);
@@ -402,14 +379,14 @@ let test_observation_invalidates_every_named_object () =
     let rec close index previous messages =
       let turn = make_checkpoint ~session_id:"session" ~turn_count:index
         ~marker:(string_of_int index) in
-      let plan = install ?previous Objects.Turn_closes
-        { turn with messages = messages @ turn.messages } in
-      if index = (2 * Objects.turns_per_segment) + 1 then plan
-      else close (index + 1) (Some plan.head) plan.decoded.messages
+      let checkpoint = { turn with messages = messages @ turn.messages } in
+      let plan = install ?previous Objects.Turn_closes checkpoint in
+      if index = (2 * Objects.turns_per_segment) + 1 then plan, checkpoint
+      else close (index + 1) (Some plan.head) checkpoint.messages
     in
-    let closed = close 1 None [] in
+    let closed, closed_checkpoint = close 1 None [] in
     let continued = install ~previous:closed.head Objects.Turn_continues
-      { closed.decoded with messages = closed.decoded.messages @
+      { closed_checkpoint with messages = closed_checkpoint.messages @
           (make_checkpoint ~session_id:"session" ~turn_count:1 ~marker:"open").messages } in
     let head = continued.head in
     let segment = match head.history.segment with
@@ -552,17 +529,6 @@ let test_observation_uses_the_snapshot_of_the_bytes_actually_read () = with_sess
     check int "the value is the checkpoint actually read" 1 checkpoint.turn_count;
     expect_not_reusable "later bytes cannot inherit the earlier digest proof" witness)
 
-let test_observation_reuses_only_an_eligible_written_lineage () = with_session (fun session_dir ->
-  save_for_keeper ~session_dir (make_checkpoint ~session_id:"session" ~turn_count:1 ~marker:"kept");
-  let kept = load_value ~session_dir "kept value unavailable" in
-  let loaded, witness = observed_load session_dir in
-  check bool "observed reader keeps the existing fast path" true (loaded.messages == kept.messages);
-  expect_unchanged "eligible lineage" witness;
-  Store.forget_written_lineages ~session_root:(Filename.dirname session_dir) ~keeper_name:keeper;
-  expect_not_reusable "evicted lineage no longer grants reuse" witness;
-  let _checkpoint, cold = observed_load session_dir in
-  expect_unchanged "cold reread verified every object" cold)
-
 let () =
   run "keeper checkpoint read once"
     [ ( "locked read"
@@ -586,7 +552,7 @@ let () =
         ] )
     ; ( "read observation"
       , [ test_case "cold read and replacement revalidation" `Quick
-            test_observation_reads_and_revalidates_without_retaining_a_lineage
+            test_observation_reads_and_revalidates_without_retaining_the_checkpoint
         ; test_case "replacement and context-only CAS refresh only the header" `Quick
             test_observation_refreshes_only_a_fresh_header_over_the_same_graph
         ; test_case "every named object invalidates the witness" `Quick
@@ -601,13 +567,9 @@ let () =
             test_observation_uses_the_snapshot_of_the_bytes_actually_read
         ; test_case "header refresh preserves source-race and cancellation checks" `Quick
             test_observation_refresh_keeps_fresh_head_and_object_race_checks
-        ; test_case "lineage witness expires with its existing eligibility" `Quick
-            test_observation_reuses_only_an_eligible_written_lineage
         ] )
     ; ( "exact snapshot"
-      , [ test_case "a keeper snapshot uses the kept decode" `Quick
-            test_a_keeper_snapshot_uses_the_kept_decode
-        ; test_case "a snapshot behind a replaced file decodes it" `Quick
+      , [ test_case "a snapshot behind a replaced file decodes it" `Quick
             test_a_snapshot_behind_a_replaced_file_decodes_it
         ] )
     ]

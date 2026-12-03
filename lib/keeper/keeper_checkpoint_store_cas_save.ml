@@ -143,7 +143,7 @@ let install_plan_if_source
     let outcome =
       try
         `Returned
-          (Keeper_checkpoint_store_lineage.with_active_lineage
+          (Keeper_checkpoint_save_in_flight.with_save
              ~canonical_path:canonical_path_for_pin
              (fun () ->
                 with_checkpoint_cas_lock ~session_dir (fun session_dir ->

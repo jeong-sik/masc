@@ -2,11 +2,23 @@ module Objects = Agent_core.Checkpoint_objects
 open Keeper_checkpoint_store_history_files
 open Keeper_checkpoint_store_decode
 open Keeper_checkpoint_store_summary
-open Keeper_checkpoint_store_lineage
+open Keeper_checkpoint_store_proofs
 
 type read_use =
   | Read_only
-  | Read_for_save of string  (** the Keeper that saves this lineage next *)
+  | Read_for_save of string  (** the Keeper whose turn saves this file next *)
+
+(* A proof names the head the load parsed. It is kept only when the file had
+   the same identity before and after the read, as for the summary. A save
+   that renames the file after that check and keeps its proof first can still
+   have it replaced by this older one. The next save then reads a head the
+   kept proof does not name and plans in full ([not_proven]); the content
+   digest check in [plan_onto] keeps the written history right either way. *)
+let keep_read_proof ~canonical_path ~identity_before ~keeper_name proof =
+  match identity_before, canonical_identity_opt canonical_path with
+  | Some before, Some after when canonical_identity_equal before after ->
+    keep_turn_proof ~canonical_path ~keeper_name proof
+  | Some _, (Some _ | None) | None, (Some _ | None) -> ()
 
 let load_agent_core_as ~read_use ~(session_dir : string) ~(session_id : string) :
     (Agent_core.Checkpoint.t, checkpoint_load_error) result =
@@ -23,34 +35,33 @@ let load_agent_core_as ~read_use ~(session_dir : string) ~(session_id : string) 
   else
   let path = agent_core_checkpoint_path ~session_dir ~session_id in
   let identity_before = canonical_identity_opt path in
-  match
-    Option.bind identity_before (fun identity ->
-      reusable_written_value ~canonical_path:path ~identity)
+  try
+    match read_checkpoint_bytes ~session_dir path with
+    | Error e -> Error e
+    | Ok bytes ->
+      let decoded =
+        match read_use with
+        | Read_only ->
+          decode_head_read_only_off_scheduler ~session_dir bytes
+          |> Result.map (fun (head, ckpt) -> head, ckpt, None)
+        | Read_for_save keeper_name ->
+          decode_head_proven_off_scheduler ~session_dir bytes
+          |> Result.map (fun (head, ckpt, proof) -> head, ckpt, Some (keeper_name, proof))
+      in
+      (match decoded with
+       | Error e -> Error (classify_objects_error e)
+       | Ok (head, ckpt, proven) ->
+         publish_summary_after_parse ~canonical_path:path ~identity_before ~objects:Objects_seen head;
+         Option.iter
+           (fun (keeper_name, proof) ->
+              keep_read_proof ~canonical_path:path ~identity_before ~keeper_name proof)
+           proven;
+         Ok ckpt)
   with
-  | Some checkpoint -> Ok checkpoint
-  | None ->
-    try
-      match read_checkpoint_bytes ~session_dir path with
-      | Error e -> Error e
-      | Ok bytes ->
-        let memo = Objects.create_memo () in
-        let decoded = match read_use with
-          | Read_only -> decode_head_read_only_off_scheduler ~session_dir bytes
-          | Read_for_save _ -> decode_head_off_scheduler ~session_dir ~memo bytes in
-        (match decoded with
-         | Error e -> Error (classify_objects_error e)
-         | Ok (head, ckpt) ->
-           publish_summary_after_parse ~canonical_path:path ~identity_before ~objects:Objects_seen head;
-           (match read_use with
-            | Read_only -> Ok ckpt
-            | Read_for_save keeper_name ->
-              keep_read_lineage ~canonical_path:path ~identity_before ~memo ~keeper_name ckpt;
-              Ok (handed_out ckpt)))
-    with
-    | Eio.Cancel.Cancelled _ as e -> raise e
-    | Unix.Unix_error (errno, _, _) as exn ->
-      Error (Read_failed { cause = Os_error errno; detail = Printexc.to_string exn })
-    | exn -> Error (Read_failed { cause = Read_raised; detail = Printexc.to_string exn })
+  | Eio.Cancel.Cancelled _ as e -> raise e
+  | Unix.Unix_error (errno, _, _) as exn ->
+    Error (Read_failed { cause = Os_error errno; detail = Printexc.to_string exn })
+  | exn -> Error (Read_failed { cause = Read_raised; detail = Printexc.to_string exn })
 
 type turn_history =
   | Saved_history of Agent_core.Checkpoint.t

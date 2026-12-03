@@ -6,11 +6,7 @@
     every transitive object read by the complete checkpoint loader. No witness
     is returned unless that loader's digest, message, count and chain checks
     succeed. Revalidation uses the existing owned-file snapshot contract, not
-    just the canonical head's content digest.
-
-    A written-lineage hit retains only the canonical identity; it remains
-    reusable only while that same lineage is still eligible. This preserves
-    the store's existing written-value trust rule without retaining its value. *)
+    just the canonical head's content digest. *)
 
 type t
 
@@ -26,7 +22,7 @@ val load :
    Keeper_checkpoint_store_decode.checkpoint_load_error) result
 
 val revalidate : t -> revalidation
-(** For a cold-read witness, reopen the canonical and all witnessed objects
+(** Reopen the canonical and all witnessed objects
     through owned, zero-byte reads. A replaced canonical can return
     [Refreshed witness] only after freshly parsing its complete header,
     validating its actual header objects, comparing its exact session and
@@ -34,7 +30,6 @@ val revalidate : t -> revalidation
     newly read canonical again. The returned witness replaces the old one.
     It retains no header JSON or decoded context.
 
-    A written-lineage witness checks that lineage's continued eligibility.
     [Unchanged] and [Refreshed _] permit reusing a derived observation.
     On [Changed]
     or [Unavailable], discard that observation and perform a complete load to

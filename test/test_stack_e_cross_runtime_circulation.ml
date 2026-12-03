@@ -10,8 +10,7 @@
          capture_program_anchor, resume_program_anchor) never stall sibling Keepers!
    3. Bounded RAM & Object GC:
       -> transcript_caches O(1) LRU caps count and refuses oversized entries
-      -> provenance_index O(1) LRU caps retained indices
-      -> per-Keeper written_lineages isolation prevents one bloated Keeper from evicting sibling Keepers! *)
+      -> provenance_index O(1) LRU caps retained indices *)
 
 open Alcotest
 module Canonical = Masc.Keeper_canonical_turn_store
@@ -22,8 +21,6 @@ module Render = Masc.Keeper_memory_os_render
 module Lifecycle = Masc.Librarian_lifecycle
 module Transcript_rows = Masc.Keeper_chat_store_transcript_rows
 module Transcript_index = Masc.Keeper_chat_store_transcript_index
-module Checkpoint_store = Masc.Keeper_checkpoint_store
-module Llm_types = Agent_core.Llm_provider.Types
 
 let rec rm_rf path =
   if Sys.file_exists path
@@ -414,46 +411,9 @@ let test_memory_os_structural_molt_and_lock_free_reads () =
   | Error err -> fail (Tool_blob_maintenance.error_to_string err)
 ;;
 
-(* ── Test 3: Bounded RAM Caches & Per-Keeper Lineage Isolation ── *)
+(* ── Test 3: Bounded RAM Caches ── *)
 
-let make_checkpoint ~session_id ~turn_count ~payload : Agent_core.Checkpoint.t =
-  { Agent_core.Checkpoint.provider_binding = None
-  ; version = Agent_core.Checkpoint.checkpoint_version
-  ; session_id
-  ; agent_name = "test-agent"
-  ; model = "test-model"
-  ; system_prompt = Some "system"
-  ; messages =
-      [ { role = Agent_core.Types.User
-        ; content = [ Llm_types.Text payload ]
-        ; name = None
-        ; tool_call_id = None
-        ; metadata = []
-        ; origin = Llm_types.Conversation
-        }
-      ]
-  ; usage = Agent_core.Types.empty_usage
-  ; turn_count
-  ; created_at = 300.0
-  ; tools = []
-  ; tool_choice = None
-  ; disable_parallel_tool_use = false
-  ; temperature = None
-  ; top_p = None
-  ; top_k = None
-  ; min_p = None
-  ; reasoning_effort = None
-  ; enable_thinking = None
-  ; preserve_thinking = None
-  ; response_format = Agent_core.Types.Off
-  ; cache_system_prompt = false
-  ; context = Agent_core.Context.create_sync ()
-  ; pending_input = None
-  ; working_context = None
-  }
-;;
-
-let test_bounded_ram_caches_and_per_keeper_lineage_isolation () =
+let test_bounded_ram_caches () =
   with_temp_dir @@ fun root ->
   (* 1. transcript_caches O(1) LRU bounds entry count and rejects oversized entries. *)
   Transcript_rows.with_transcript_cache_limits
@@ -505,61 +465,7 @@ let test_bounded_ram_caches_and_per_keeper_lineage_isolation () =
                : (unit, Fs_compat.durable_append_error) Fs_compat.private_file_transaction_outcome))
          [ 1; 2; 3; 4 ];
        check bool "retained provenance indices strictly bounded <= 2" true
-         (Transcript_index.retained_index_count () <= 2));
-  (* 3. Per-Keeper lineage isolation: bloated Keeper A sheds its OWN cache
-     without evicting innocent sibling Keeper B! *)
-  Checkpoint_store.For_testing.with_per_keeper_lineage_limit
-    ~max_bytes_per_keeper:4096
-    ~max_bytes:65_536
-    (fun () ->
-       let dir_b = Filename.concat root "sess-b" in
-       let dir_a = Filename.concat root "sess-a" in
-       Fs_compat.mkdir_p dir_b;
-       Fs_compat.mkdir_p dir_a;
-       let count_disk_reads ~session_dir ~session_id =
-         let reads = ref 0 in
-         match
-           Checkpoint_store.Read_observation.For_testing.load_after_object_read
-             ~after_object_read:(fun _ -> incr reads)
-             ~session_dir
-             ~session_id
-         with
-         | Ok _ -> !reads
-         | Error err -> fail (Checkpoint_store.checkpoint_load_error_to_string err)
-       in
-       let ckpt_b = make_checkpoint ~session_id:"sess-b" ~turn_count:1 ~payload:"small-b" in
-       (match
-          Checkpoint_store.save_agent_core_for_keeper
-            ~keeper_name:"keeper-b"
-            ~session_dir:dir_b
-            ~history_retained:0
-            ~boundary:Agent_core.Checkpoint_objects.Turn_closes
-            ckpt_b
-        with
-        | Ok (Checkpoint_store.Saved _) -> ()
-        | Ok (Checkpoint_store.Stale_noop _) -> fail "unexpected stale noop for keeper-b"
-        | Error detail -> fail detail);
-       check int "keeper-b hits lineage cache (0 object disk reads)" 0
-         (count_disk_reads ~session_dir:dir_b ~session_id:"sess-b");
-       (* Now keeper-a saves an oversized checkpoint (> max_bytes_per_keeper=4096). *)
-       let ckpt_a =
-         make_checkpoint ~session_id:"sess-a" ~turn_count:1 ~payload:(String.make 16_384 'A')
-       in
-       (match
-          Checkpoint_store.save_agent_core_for_keeper
-            ~keeper_name:"keeper-a"
-            ~session_dir:dir_a
-            ~history_retained:0
-            ~boundary:Agent_core.Checkpoint_objects.Turn_closes
-            ckpt_a
-        with
-        | Ok (Checkpoint_store.Saved _) -> ()
-        | Ok (Checkpoint_store.Stale_noop _) -> fail "unexpected stale noop for keeper-a"
-        | Error detail -> fail detail);
-       check bool "bloated keeper-a shed its own lineage cache (re-reads objects from disk)" true
-         (count_disk_reads ~session_dir:dir_a ~session_id:"sess-a" > 0);
-       check int "innocent sibling keeper-b remained cached untouched (0 disk reads!)" 0
-         (count_disk_reads ~session_dir:dir_b ~session_id:"sess-b"))
+         (Transcript_index.retained_index_count () <= 2))
 ;;
 
 (* ── Test 4: Live Librarian_writers Molt, Asking-State Latch, Non-Spin & Wire Protocol ── *)
@@ -1249,9 +1155,9 @@ let () =
             `Quick
             test_memory_os_structural_molt_and_lock_free_reads
         ; test_case
-            "bounded transcript/provenance LRU caches + per-Keeper lineage isolation"
+            "bounded transcript/provenance LRU caches"
             `Quick
-            test_bounded_ram_caches_and_per_keeper_lineage_isolation
+            test_bounded_ram_caches
         ; test_case
             "live Librarian_writers growth molt, 101-burst coalescing latch, non-spin & wire protocol"
             `Quick

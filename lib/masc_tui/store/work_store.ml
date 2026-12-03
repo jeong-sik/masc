@@ -98,6 +98,7 @@ type t = {
   wardrobe_generation : int;
   preview_item : Keeper_portrait_item.t option;
   portrait_style : Keeper_portrait_style.t option;
+  wardrobe_scene : Keeper_portrait_scene.t option;
   candle_ledger : Wire_work.candle_ledger Observed.t;
   selected_index : int;
   scroll_offset : int;
@@ -167,6 +168,7 @@ let empty =
     wardrobe_generation = 0;
     preview_item = None;
     portrait_style = None;
+    wardrobe_scene = None;
     candle_ledger = Observed.unreported;
     selected_index = 0;
     scroll_offset = 0;
@@ -332,19 +334,33 @@ let wardrobe_for target t =
   | Some (held, obs) when held = target -> obs
   | Some _ | None -> Observed.unreported
 
-let cycle_wardrobe_style target t =
+let wardrobe_portrait_available target t =
   match Observed.to_option (wardrobe_for target t) with
   | Some (Wire_wardrobe.Ready _
          | Off (Keeper_portrait_equipment.Ready _)
-         | Disabled (_, Keeper_portrait_equipment.Ready _)) ->
-      let portrait_style = match t.portrait_style with
-        | None -> Some Keeper_portrait_style.Classic
-        | Some Classic -> Some Gothic
-        | Some Gothic -> Some Gore
-        | Some Gore -> None
-      in
-      { t with portrait_style }
-  | None | Some (Off (Unavailable _) | Disabled (_, Unavailable _)) -> t
+         | Disabled (_, Keeper_portrait_equipment.Ready _)) -> true
+  | None | Some (Off (Unavailable _) | Disabled (_, Unavailable _)) -> false
+
+let cycle_wardrobe_style target t =
+  if not (wardrobe_portrait_available target t) then t
+  else
+    let portrait_style = match t.portrait_style with
+      | None -> Some Keeper_portrait_style.Classic
+      | Some Classic -> Some Gothic
+      | Some Gothic -> Some Gore
+      | Some Gore -> None
+    in
+    { t with portrait_style }
+
+let cycle_wardrobe_scene target t =
+  if not (wardrobe_portrait_available target t) then t
+  else
+    let wardrobe_scene = match t.wardrobe_scene with
+      | None -> Some Keeper_portrait_scene.Chapel
+      | Some Chapel -> Some Eclipse
+      | Some Eclipse -> None
+    in
+    { t with wardrobe_scene }
 
 let step_wardrobe_preview target direction t =
   match wardrobe_for target t with
@@ -1664,6 +1680,7 @@ let mark_stale_all t =
     wardrobe = None;
     preview_item = None;
     portrait_style = None;
+    wardrobe_scene = None;
     candle_ledger = Observed.invalidate t.candle_ledger;
   }
 

@@ -7764,6 +7764,10 @@ and execute_action ~now (m : Model.t) action =
                 in
                 let next = { m with knowledge } in
                 (next, View_fetches.fetches_for_current_view next)
+            | Nav.Keepers when Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_work_sandbox ->
+                (match active_wardrobe_target m with
+                 | Some target -> { m with work = Work_store.cycle_wardrobe_scene target m.work }, []
+                 | None -> m, [])
             | Nav.Keepers
               when (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
                    && Nav.equal_keeper_tab m.fleet.keeper_dive_tab

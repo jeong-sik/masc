@@ -419,6 +419,90 @@ let apply_personal_retraction ~now (m : Model.t)
         (next, [])
   in
   (next, reads @ probes)
+
+let ack_closes_modal = function
+  | Msg.Ack_close_modal | Msg.Ack_close_modal_and_refresh -> true
+  | Msg.Ack_toast_only | Msg.Ack_refresh_view | Msg.Ack_editor_saved -> false
+
+(* Harness acknowledgements carry the edited notes hash. The add-on forms
+   keep the same instance when their title or list of actions changes. *)
+let ack_matches_modal ~for_modal (modal : Model.inline_modal_state) =
+  modal.submitting
+  &&
+  match for_modal, modal.kind with
+  | None, _ -> false
+  | Some (Nav.Harness_overrule acknowledged), Nav.Harness_overrule initial ->
+      let edited = String.trim (Model.modal_field_value ~key:"notes_hash" modal) in
+      let current = if String.equal edited "" then String.trim initial else edited in
+      String.equal current acknowledged
+  | Some (Nav.Addon_detach_confirm { instance_id = acknowledged; _ }),
+    Nav.Addon_detach_confirm { instance_id; _ }
+  | Some (Nav.Addon_invoke_action { instance_id = acknowledged; _ }),
+    Nav.Addon_invoke_action { instance_id; _ } ->
+      String.equal instance_id acknowledged
+  | Some (Nav.Harness_overrule _ | Nav.Addon_detach_confirm _ | Nav.Addon_invoke_action _), _ ->
+      false
+  | Some Nav.Board_new_post, Nav.Board_goal_proposal -> true
+  | Some
+      (( Nav.Btw_query
+       | Nav.Gate_reject _
+       | Nav.Verification_reject _
+       | Nav.Task_cancel _
+       | Nav.Goal_drop _
+       | Nav.Schedule_form
+       | Nav.Connector_form
+       | Nav.Repo_add_form
+       | Nav.Board_new_post
+       | Nav.Board_goal_proposal
+       | Nav.Goal_confirmation_proof
+       | Nav.Memory_act_form
+       | Nav.Wiki_edit_form
+       | Nav.Fusion_launch_form
+       | Nav.Runtime_assign_form
+       | Nav.Setup_account_key_form
+       | Nav.Setup_login_start_form
+       | Nav.Board_comment _
+       | Nav.Github_token_form _
+       | Nav.Code_finder_form
+       | Nav.Code_search_form
+       | Nav.Runtime_lane_create
+       | Nav.Runtime_lane_edit _
+       | Nav.Runtime_lane_delete _
+       | Nav.Task_create_form
+       | Nav.Task_transition_form _
+       | Nav.Task_link_goal _
+       | Nav.Goal_upsert_form _
+       | Nav.Board_delete_post _
+       | Nav.Keeper_lifecycle_form _
+       | Nav.Keeper_purge_confirm _
+       | Nav.Addon_attach_form
+       | Nav.Setup_login_input_form _
+       | Nav.Keeper_control_confirm _
+       | Nav.Keeper_clear_form _
+       | Nav.Keeper_operator_note_form _
+       | Nav.Discord_reply_form _
+       | Nav.Tool_execute_form _
+       | Nav.Skill_create_form
+       | Nav.Skill_edit_form _
+       | Nav.Skill_delete_confirm _
+       | Nav.Prompt_override_form _
+       | Nav.Preset_create_form
+       | Nav.Runtime_param_set_form _
+       | Nav.Default_route_edit
+       | Nav.Lane_rename_form _
+       | Nav.Addon_decl_form _
+       | Nav.Addon_act_form _
+       | Nav.Browser_interact_form _
+       | Nav.Ma_provider_login_form
+       | Nav.Ma_provider_key_add_form
+       | Nav.Ma_provider_key_replace_form _
+       | Nav.Ma_provider_key_remove_confirm _
+       | Nav.Ma_provider_verify_form _
+       | Nav.Ma_keeper_create_form
+       | Nav.Ma_keeper_assign_form _
+       | Nav.Ma_keeper_turn_form _ ) as expected), actual ->
+      Nav.equal_inline_action_kind actual expected
+
 let apply_http_reply ~now (m : Model.t) reply =
   (* The branches that wrote their failure straight into the slot. The
      failure still replaces a value (see [Observed.without_value]). *)
@@ -6551,12 +6635,6 @@ let apply_http_reply ~now (m : Model.t) reply =
           (Msg.http_error_summary err) next
       , cmds )
   | Msg.Reply_action_ack { label; ack_scope; for_modal; result = Ok () } ->
-      let closes_modal =
-        match ack_scope with
-        | Msg.Ack_close_modal | Msg.Ack_close_modal_and_refresh -> true
-        | Msg.Ack_toast_only | Msg.Ack_refresh_view | Msg.Ack_editor_saved ->
-            false
-      in
       let should_refresh =
         match ack_scope with
         | Msg.Ack_refresh_view
@@ -6565,276 +6643,9 @@ let apply_http_reply ~now (m : Model.t) reply =
             true
         | Msg.Ack_toast_only | Msg.Ack_close_modal -> false
       in
-      let ack_matches_modal (modal : Model.inline_modal_state) =
-        closes_modal
-        && modal.submitting
-        &&
-        match for_modal with
-        | None -> false
-        | Some (Nav.Harness_overrule ack_hash) -> (
-            match modal.kind with
-            | Nav.Harness_overrule modal_hash ->
-                let raw =
-                  String.trim (Model.modal_field_value ~key:"notes_hash" modal)
-                in
-                let effective =
-                  if String.equal raw "" then String.trim modal_hash else raw
-                in
-                String.equal effective ack_hash
-            | Nav.Btw_query
-            | Nav.Gate_reject _
-            | Nav.Verification_reject _
-            | Nav.Task_cancel _
-            | Nav.Goal_drop _
-            | Nav.Schedule_form
-            | Nav.Connector_form
-            | Nav.Repo_add_form
-            | Nav.Board_new_post
-            | Nav.Board_goal_proposal
-            | Nav.Goal_confirmation_proof
-            | Nav.Memory_act_form
-            | Nav.Wiki_edit_form
-            | Nav.Fusion_launch_form
-            | Nav.Runtime_assign_form
-            | Nav.Setup_account_key_form
-            | Nav.Setup_login_start_form
-            | Nav.Ma_provider_login_form
-            | Nav.Ma_provider_key_add_form
-            | Nav.Ma_provider_key_replace_form _
-            | Nav.Ma_provider_key_remove_confirm _
-            | Nav.Ma_provider_verify_form _
-            | Nav.Ma_keeper_create_form
-            | Nav.Ma_keeper_assign_form _
-            | Nav.Ma_keeper_turn_form _
-            | Nav.Board_comment _
-            | Nav.Github_token_form _
-            | Nav.Code_finder_form
-            | Nav.Code_search_form
-            | Nav.Keeper_control_confirm _
-            | Nav.Keeper_clear_form _
-            | Nav.Keeper_operator_note_form _
-            | Nav.Discord_reply_form _
-            | Nav.Tool_execute_form _
-            | Nav.Skill_create_form
-            | Nav.Skill_edit_form _
-            | Nav.Skill_delete_confirm _
-            | Nav.Prompt_override_form _
-            | Nav.Preset_create_form
-            | Nav.Runtime_param_set_form _
-            | Nav.Default_route_edit
-            | Nav.Lane_rename_form _
-            | Nav.Addon_decl_form _
-            | Nav.Addon_act_form _
-            | Nav.Browser_interact_form _
-            | Nav.Runtime_lane_create
-            | Nav.Runtime_lane_edit _
-            | Nav.Runtime_lane_delete _
-            | Nav.Task_create_form
-            | Nav.Task_transition_form _
-            | Nav.Task_link_goal _
-            | Nav.Goal_upsert_form _
-            | Nav.Board_delete_post _
-            | Nav.Keeper_lifecycle_form _
-            | Nav.Keeper_purge_confirm _
-            | Nav.Addon_attach_form
-            | Nav.Addon_detach_confirm _
-            | Nav.Addon_invoke_action _
-            | Nav.Setup_login_input_form _ ->
-                false)
-        | Some (Nav.Addon_detach_confirm { instance_id = ack_id; _ }) -> (
-            match modal.kind with
-            | Nav.Addon_detach_confirm { instance_id = mid; _ } ->
-                String.equal mid ack_id
-            | Nav.Btw_query
-            | Nav.Default_route_edit
-            | Nav.Lane_rename_form _
-            | Nav.Addon_decl_form _
-            | Nav.Addon_act_form _
-            | Nav.Browser_interact_form _
-            | Nav.Gate_reject _
-            | Nav.Verification_reject _
-            | Nav.Harness_overrule _
-            | Nav.Task_cancel _
-            | Nav.Goal_drop _
-            | Nav.Schedule_form
-            | Nav.Connector_form
-            | Nav.Repo_add_form
-            | Nav.Board_new_post
-            | Nav.Board_goal_proposal
-            | Nav.Goal_confirmation_proof
-            | Nav.Memory_act_form
-            | Nav.Wiki_edit_form
-            | Nav.Fusion_launch_form
-            | Nav.Runtime_assign_form
-            | Nav.Setup_account_key_form
-            | Nav.Setup_login_start_form
-            | Nav.Ma_provider_login_form
-            | Nav.Ma_provider_key_add_form
-            | Nav.Ma_provider_key_replace_form _
-            | Nav.Ma_provider_key_remove_confirm _
-            | Nav.Ma_provider_verify_form _
-            | Nav.Ma_keeper_create_form
-            | Nav.Ma_keeper_assign_form _
-            | Nav.Ma_keeper_turn_form _
-            | Nav.Board_comment _
-            | Nav.Github_token_form _
-            | Nav.Code_finder_form
-            | Nav.Skill_create_form
-            | Nav.Preset_create_form
-            | Nav.Skill_edit_form _
-            | Nav.Skill_delete_confirm _
-            | Nav.Prompt_override_form _
-            | Nav.Runtime_param_set_form _
-            | Nav.Tool_execute_form _
-            | Nav.Keeper_control_confirm _
-            | Nav.Keeper_clear_form _
-            | Nav.Keeper_operator_note_form _
-            | Nav.Discord_reply_form _
-            | Nav.Code_search_form
-            | Nav.Runtime_lane_create
-            | Nav.Runtime_lane_edit _
-            | Nav.Runtime_lane_delete _
-            | Nav.Task_create_form
-            | Nav.Task_transition_form _
-            | Nav.Task_link_goal _
-            | Nav.Goal_upsert_form _
-            | Nav.Board_delete_post _
-            | Nav.Keeper_lifecycle_form _
-            | Nav.Keeper_purge_confirm _
-            | Nav.Addon_attach_form
-            | Nav.Addon_invoke_action _
-            | Nav.Setup_login_input_form _ ->
-                false)
-        | Some (Nav.Addon_invoke_action { instance_id = ack_id; _ }) -> (
-            match modal.kind with
-            | Nav.Addon_invoke_action { instance_id = mid; _ } ->
-                String.equal mid ack_id
-            | Nav.Btw_query
-            | Nav.Default_route_edit
-            | Nav.Lane_rename_form _
-            | Nav.Addon_decl_form _
-            | Nav.Addon_act_form _
-            | Nav.Browser_interact_form _
-            | Nav.Gate_reject _
-            | Nav.Verification_reject _
-            | Nav.Harness_overrule _
-            | Nav.Task_cancel _
-            | Nav.Goal_drop _
-            | Nav.Schedule_form
-            | Nav.Connector_form
-            | Nav.Repo_add_form
-            | Nav.Board_new_post
-            | Nav.Board_goal_proposal
-            | Nav.Goal_confirmation_proof
-            | Nav.Memory_act_form
-            | Nav.Wiki_edit_form
-            | Nav.Fusion_launch_form
-            | Nav.Runtime_assign_form
-            | Nav.Setup_account_key_form
-            | Nav.Setup_login_start_form
-            | Nav.Ma_provider_login_form
-            | Nav.Ma_provider_key_add_form
-            | Nav.Ma_provider_key_replace_form _
-            | Nav.Ma_provider_key_remove_confirm _
-            | Nav.Ma_provider_verify_form _
-            | Nav.Ma_keeper_create_form
-            | Nav.Ma_keeper_assign_form _
-            | Nav.Ma_keeper_turn_form _
-            | Nav.Board_comment _
-            | Nav.Github_token_form _
-            | Nav.Code_finder_form
-            | Nav.Skill_create_form
-            | Nav.Preset_create_form
-            | Nav.Skill_edit_form _
-            | Nav.Skill_delete_confirm _
-            | Nav.Prompt_override_form _
-            | Nav.Runtime_param_set_form _
-            | Nav.Tool_execute_form _
-            | Nav.Keeper_control_confirm _
-            | Nav.Keeper_clear_form _
-            | Nav.Keeper_operator_note_form _
-            | Nav.Discord_reply_form _
-            | Nav.Code_search_form
-            | Nav.Runtime_lane_create
-            | Nav.Runtime_lane_edit _
-            | Nav.Runtime_lane_delete _
-            | Nav.Task_create_form
-            | Nav.Task_transition_form _
-            | Nav.Task_link_goal _
-            | Nav.Goal_upsert_form _
-            | Nav.Board_delete_post _
-            | Nav.Keeper_lifecycle_form _
-            | Nav.Keeper_purge_confirm _
-            | Nav.Addon_attach_form
-            | Nav.Addon_detach_confirm _
-            | Nav.Setup_login_input_form _ ->
-                false)
-        | Some
-            (( Nav.Btw_query
-             | Nav.Gate_reject _
-             | Nav.Verification_reject _
-             | Nav.Task_cancel _
-             | Nav.Goal_drop _
-             | Nav.Schedule_form
-             | Nav.Connector_form
-             | Nav.Repo_add_form
-             | Nav.Board_new_post
-             | Nav.Board_goal_proposal
-             | Nav.Goal_confirmation_proof
-             | Nav.Memory_act_form
-             | Nav.Wiki_edit_form
-             | Nav.Fusion_launch_form
-             | Nav.Runtime_assign_form
-             | Nav.Setup_account_key_form
-             | Nav.Setup_login_start_form
-             | Nav.Ma_provider_login_form
-             | Nav.Ma_provider_key_add_form
-             | Nav.Ma_provider_key_replace_form _
-             | Nav.Ma_provider_key_remove_confirm _
-             | Nav.Ma_provider_verify_form _
-            | Nav.Ma_keeper_create_form
-            | Nav.Ma_keeper_assign_form _
-            | Nav.Ma_keeper_turn_form _
-             | Nav.Board_comment _
-             | Nav.Github_token_form _
-             | Nav.Code_finder_form
-             | Nav.Code_search_form
-             | Nav.Keeper_control_confirm _
-             | Nav.Keeper_clear_form _
-             | Nav.Keeper_operator_note_form _
-             | Nav.Discord_reply_form _
-             | Nav.Tool_execute_form _
-             | Nav.Skill_create_form
-             | Nav.Skill_edit_form _
-             | Nav.Skill_delete_confirm _
-             | Nav.Prompt_override_form _
-             | Nav.Preset_create_form
-             | Nav.Runtime_param_set_form _
-             | Nav.Default_route_edit
-             | Nav.Lane_rename_form _
-             | Nav.Addon_decl_form _
-             | Nav.Addon_act_form _
-             | Nav.Browser_interact_form _
-             | Nav.Runtime_lane_create
-             | Nav.Runtime_lane_edit _
-             | Nav.Runtime_lane_delete _
-             | Nav.Task_create_form
-             | Nav.Task_transition_form _
-             | Nav.Task_link_goal _
-             | Nav.Goal_upsert_form _
-             | Nav.Board_delete_post _
-             | Nav.Keeper_lifecycle_form _
-             | Nav.Keeper_purge_confirm _
-             | Nav.Addon_attach_form
-             | Nav.Setup_login_input_form _ ) as kind) ->
-            Nav.equal_inline_action_kind modal.kind kind
-            || (Nav.equal_inline_action_kind kind Nav.Board_new_post
-                && Nav.equal_inline_action_kind modal.kind
-                     Nav.Board_goal_proposal)
-      in
       let close_inline_modal =
         match m.inline_modal with
-        | Some modal -> ack_matches_modal modal
+        | Some modal -> ack_closes_modal ack_scope && ack_matches_modal ~for_modal modal
         | None -> false
       in
       let nav, inline_modal =
@@ -6909,285 +6720,12 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       Model.with_toast ~now ~level:Model.Toast_error summary { m with inline_modal; incidents }, []
   | Msg.Reply_action_ack { label; ack_scope; for_modal; result = Error err } ->
-      let touches_modal =
-        match ack_scope with
-        | Msg.Ack_close_modal | Msg.Ack_close_modal_and_refresh -> true
-        | Msg.Ack_toast_only | Msg.Ack_refresh_view | Msg.Ack_editor_saved ->
-            false
-      in
-      let ack_matches_modal (modal : Model.inline_modal_state) =
-        touches_modal
-        && modal.submitting
-        &&
-        match for_modal with
-        | None -> false
-        | Some (Nav.Harness_overrule ack_hash) -> (
-            match modal.kind with
-            | Nav.Harness_overrule modal_hash ->
-                let raw =
-                  String.trim (Model.modal_field_value ~key:"notes_hash" modal)
-                in
-                let effective =
-                  if String.equal raw "" then String.trim modal_hash else raw
-                in
-                String.equal effective ack_hash
-            | Nav.Btw_query
-            | Nav.Gate_reject _
-            | Nav.Verification_reject _
-            | Nav.Task_cancel _
-            | Nav.Goal_drop _
-            | Nav.Schedule_form
-            | Nav.Connector_form
-            | Nav.Repo_add_form
-            | Nav.Board_new_post
-            | Nav.Board_goal_proposal
-            | Nav.Goal_confirmation_proof
-            | Nav.Memory_act_form
-            | Nav.Wiki_edit_form
-            | Nav.Fusion_launch_form
-            | Nav.Runtime_assign_form
-            | Nav.Setup_account_key_form
-            | Nav.Setup_login_start_form
-            | Nav.Ma_provider_login_form
-            | Nav.Ma_provider_key_add_form
-            | Nav.Ma_provider_key_replace_form _
-            | Nav.Ma_provider_key_remove_confirm _
-            | Nav.Ma_provider_verify_form _
-            | Nav.Ma_keeper_create_form
-            | Nav.Ma_keeper_assign_form _
-            | Nav.Ma_keeper_turn_form _
-            | Nav.Board_comment _
-            | Nav.Github_token_form _
-            | Nav.Code_finder_form
-            | Nav.Code_search_form
-            | Nav.Keeper_control_confirm _
-            | Nav.Keeper_clear_form _
-            | Nav.Keeper_operator_note_form _
-            | Nav.Discord_reply_form _
-            | Nav.Tool_execute_form _
-            | Nav.Skill_create_form
-            | Nav.Skill_edit_form _
-            | Nav.Skill_delete_confirm _
-            | Nav.Prompt_override_form _
-            | Nav.Preset_create_form
-            | Nav.Runtime_param_set_form _
-            | Nav.Default_route_edit
-            | Nav.Lane_rename_form _
-            | Nav.Addon_decl_form _
-            | Nav.Addon_act_form _
-            | Nav.Browser_interact_form _
-            | Nav.Runtime_lane_create
-            | Nav.Runtime_lane_edit _
-            | Nav.Runtime_lane_delete _
-            | Nav.Task_create_form
-            | Nav.Task_transition_form _
-            | Nav.Task_link_goal _
-            | Nav.Goal_upsert_form _
-            | Nav.Board_delete_post _
-            | Nav.Keeper_lifecycle_form _
-            | Nav.Keeper_purge_confirm _
-            | Nav.Addon_attach_form
-            | Nav.Addon_detach_confirm _
-            | Nav.Addon_invoke_action _
-            | Nav.Setup_login_input_form _ ->
-                false)
-        | Some (Nav.Addon_detach_confirm { instance_id = ack_id; _ }) -> (
-            match modal.kind with
-            | Nav.Addon_detach_confirm { instance_id = mid; _ } ->
-                String.equal mid ack_id
-            | Nav.Btw_query
-            | Nav.Default_route_edit
-            | Nav.Lane_rename_form _
-            | Nav.Addon_decl_form _
-            | Nav.Addon_act_form _
-            | Nav.Browser_interact_form _
-            | Nav.Gate_reject _
-            | Nav.Verification_reject _
-            | Nav.Harness_overrule _
-            | Nav.Task_cancel _
-            | Nav.Goal_drop _
-            | Nav.Schedule_form
-            | Nav.Connector_form
-            | Nav.Repo_add_form
-            | Nav.Board_new_post
-            | Nav.Board_goal_proposal
-            | Nav.Goal_confirmation_proof
-            | Nav.Memory_act_form
-            | Nav.Wiki_edit_form
-            | Nav.Fusion_launch_form
-            | Nav.Runtime_assign_form
-            | Nav.Setup_account_key_form
-            | Nav.Setup_login_start_form
-            | Nav.Ma_provider_login_form
-            | Nav.Ma_provider_key_add_form
-            | Nav.Ma_provider_key_replace_form _
-            | Nav.Ma_provider_key_remove_confirm _
-            | Nav.Ma_provider_verify_form _
-            | Nav.Ma_keeper_create_form
-            | Nav.Ma_keeper_assign_form _
-            | Nav.Ma_keeper_turn_form _
-            | Nav.Board_comment _
-            | Nav.Github_token_form _
-            | Nav.Code_finder_form
-            | Nav.Skill_create_form
-            | Nav.Preset_create_form
-            | Nav.Skill_edit_form _
-            | Nav.Skill_delete_confirm _
-            | Nav.Prompt_override_form _
-            | Nav.Runtime_param_set_form _
-            | Nav.Tool_execute_form _
-            | Nav.Keeper_control_confirm _
-            | Nav.Keeper_clear_form _
-            | Nav.Keeper_operator_note_form _
-            | Nav.Discord_reply_form _
-            | Nav.Code_search_form
-            | Nav.Runtime_lane_create
-            | Nav.Runtime_lane_edit _
-            | Nav.Runtime_lane_delete _
-            | Nav.Task_create_form
-            | Nav.Task_transition_form _
-            | Nav.Task_link_goal _
-            | Nav.Goal_upsert_form _
-            | Nav.Board_delete_post _
-            | Nav.Keeper_lifecycle_form _
-            | Nav.Keeper_purge_confirm _
-            | Nav.Addon_attach_form
-            | Nav.Addon_invoke_action _
-            | Nav.Setup_login_input_form _ ->
-                false)
-        | Some (Nav.Addon_invoke_action { instance_id = ack_id; _ }) -> (
-            match modal.kind with
-            | Nav.Addon_invoke_action { instance_id = mid; _ } ->
-                String.equal mid ack_id
-            | Nav.Btw_query
-            | Nav.Default_route_edit
-            | Nav.Lane_rename_form _
-            | Nav.Addon_decl_form _
-            | Nav.Addon_act_form _
-            | Nav.Browser_interact_form _
-            | Nav.Gate_reject _
-            | Nav.Verification_reject _
-            | Nav.Harness_overrule _
-            | Nav.Task_cancel _
-            | Nav.Goal_drop _
-            | Nav.Schedule_form
-            | Nav.Connector_form
-            | Nav.Repo_add_form
-            | Nav.Board_new_post
-            | Nav.Board_goal_proposal
-            | Nav.Goal_confirmation_proof
-            | Nav.Memory_act_form
-            | Nav.Wiki_edit_form
-            | Nav.Fusion_launch_form
-            | Nav.Runtime_assign_form
-            | Nav.Setup_account_key_form
-            | Nav.Setup_login_start_form
-            | Nav.Ma_provider_login_form
-            | Nav.Ma_provider_key_add_form
-            | Nav.Ma_provider_key_replace_form _
-            | Nav.Ma_provider_key_remove_confirm _
-            | Nav.Ma_provider_verify_form _
-            | Nav.Ma_keeper_create_form
-            | Nav.Ma_keeper_assign_form _
-            | Nav.Ma_keeper_turn_form _
-            | Nav.Board_comment _
-            | Nav.Github_token_form _
-            | Nav.Code_finder_form
-            | Nav.Skill_create_form
-            | Nav.Preset_create_form
-            | Nav.Skill_edit_form _
-            | Nav.Skill_delete_confirm _
-            | Nav.Prompt_override_form _
-            | Nav.Runtime_param_set_form _
-            | Nav.Tool_execute_form _
-            | Nav.Keeper_control_confirm _
-            | Nav.Keeper_clear_form _
-            | Nav.Keeper_operator_note_form _
-            | Nav.Discord_reply_form _
-            | Nav.Code_search_form
-            | Nav.Runtime_lane_create
-            | Nav.Runtime_lane_edit _
-            | Nav.Runtime_lane_delete _
-            | Nav.Task_create_form
-            | Nav.Task_transition_form _
-            | Nav.Task_link_goal _
-            | Nav.Goal_upsert_form _
-            | Nav.Board_delete_post _
-            | Nav.Keeper_lifecycle_form _
-            | Nav.Keeper_purge_confirm _
-            | Nav.Addon_attach_form
-            | Nav.Addon_detach_confirm _
-            | Nav.Setup_login_input_form _ ->
-                false)
-        | Some
-            (( Nav.Btw_query
-             | Nav.Gate_reject _
-             | Nav.Verification_reject _
-             | Nav.Task_cancel _
-             | Nav.Goal_drop _
-             | Nav.Schedule_form
-             | Nav.Connector_form
-             | Nav.Repo_add_form
-             | Nav.Board_new_post
-             | Nav.Board_goal_proposal
-             | Nav.Goal_confirmation_proof
-             | Nav.Memory_act_form
-             | Nav.Wiki_edit_form
-             | Nav.Fusion_launch_form
-             | Nav.Runtime_assign_form
-             | Nav.Setup_account_key_form
-             | Nav.Setup_login_start_form
-             | Nav.Ma_provider_login_form
-             | Nav.Ma_provider_key_add_form
-             | Nav.Ma_provider_key_replace_form _
-             | Nav.Ma_provider_key_remove_confirm _
-             | Nav.Ma_provider_verify_form _
-            | Nav.Ma_keeper_create_form
-            | Nav.Ma_keeper_assign_form _
-            | Nav.Ma_keeper_turn_form _
-             | Nav.Board_comment _
-             | Nav.Github_token_form _
-             | Nav.Code_finder_form
-             | Nav.Code_search_form
-             | Nav.Keeper_control_confirm _
-             | Nav.Keeper_clear_form _
-             | Nav.Keeper_operator_note_form _
-             | Nav.Discord_reply_form _
-             | Nav.Tool_execute_form _
-             | Nav.Skill_create_form
-             | Nav.Skill_edit_form _
-             | Nav.Skill_delete_confirm _
-             | Nav.Prompt_override_form _
-             | Nav.Preset_create_form
-             | Nav.Runtime_param_set_form _
-             | Nav.Default_route_edit
-             | Nav.Lane_rename_form _
-             | Nav.Addon_decl_form _
-             | Nav.Addon_act_form _
-             | Nav.Browser_interact_form _
-             | Nav.Runtime_lane_create
-             | Nav.Runtime_lane_edit _
-             | Nav.Runtime_lane_delete _
-             | Nav.Task_create_form
-             | Nav.Task_transition_form _
-             | Nav.Task_link_goal _
-             | Nav.Goal_upsert_form _
-             | Nav.Board_delete_post _
-             | Nav.Keeper_lifecycle_form _
-             | Nav.Keeper_purge_confirm _
-             | Nav.Addon_attach_form
-             | Nav.Setup_login_input_form _ ) as kind) ->
-            Nav.equal_inline_action_kind modal.kind kind
-            || (Nav.equal_inline_action_kind kind Nav.Board_new_post
-                && Nav.equal_inline_action_kind modal.kind
-                     Nav.Board_goal_proposal)
-      in
       let inline_modal =
-        if not touches_modal then m.inline_modal
+        if not (ack_closes_modal ack_scope) then m.inline_modal
         else
           Option.map
             (fun (modal : Model.inline_modal_state) ->
-              if ack_matches_modal modal then
+              if ack_matches_modal ~for_modal modal then
                 {
                   modal with
                   submitting = false;

@@ -48,7 +48,7 @@ related: []
 
 - TUI `decode_field_kind`(`lib/masc_tui/protocol/wire_config.ml:273`)는 위 여덟 이름에 더해 `"bool"`·`"int"`·`"table_array"`·`"secret_ref"` 도 받는다. 서버는 이 네 이름을 보내지 않는다.
 - TUI 는 모르는 이름이 하나라도 오면 설정 응답 전체를 거절한다(`decode_list`, 같은 파일 `:505`).
-- TUI 는 `Field_string` 을 한 줄 입력(`Form.Text_val`, `lib/masc_tui/screens_core/overlays.ml:594`)으로 연다. `Form.Multiline_val` 은 이미 있지만 설정 필드에는 쓰이지 않는다.
+- TUI 는 `Field_string` 을 한 줄 입력(`Form.Text_val`, `lib/masc_tui/screens_core/overlay_settings.ml` 의 `form_value_of_wire_field`)으로 연다. `Form.Multiline_val` 은 이미 있지만 설정 필드에는 쓰이지 않는다.
 - 대시보드는 `ConfigFieldSpec.type` 을 `string` 으로 둔다(`dashboard/src/api/config-schema.ts:11`). 모양이 틀린 필드는 말없이 건너뛴다(같은 파일 `:112` 의 `continue`).
 - 대시보드에서 종류 문자열을 비교하는 곳이 셋이다.
   - `patchOpForField`(`config-schema.ts:62`): 서버가 보내지 않는 `'bool'`·`'int'`·`'number'`·`'string_array'` 까지 비교한다.

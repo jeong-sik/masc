@@ -563,7 +563,7 @@ export function mountStudio(host, bridge) {
     ui.insert.disabled = busy || !writable()
   }
   function drawScore() {
-    if (view !== 'score' || !score || !song) return
+    if (inspecting || view !== 'score' || !score || !song) return
     const i = song.tracks.findIndex((t) => t.id === selectedTrack)
     const index = song.tracks[i]?.index
     if (score.tracks[index]) {
@@ -1144,9 +1144,12 @@ export function mountStudio(host, bridge) {
     waveEditor?.repaint()
     drawScore()
   }
-  const theme = new MutationObserver(repaintTheme)
+  // Applying unrelated Dashboard preferences can reassign the same theme attributes.
+  const theme = new MutationObserver(changes => {
+    if (changes.some(change => change.oldValue !== change.target.getAttribute(change.attributeName))) repaintTheme()
+  })
   theme.observe(document.documentElement, {
-    attributes: true, attributeFilter: ['data-theme', 'data-theme-preset', 'data-accent', 'data-contrast'],
+    attributeOldValue: true, attributeFilter: ['data-theme', 'data-theme-preset', 'data-accent', 'data-contrast'],
   })
   const contrast = window.matchMedia?.('(prefers-contrast: more)')
   contrast?.addEventListener('change', repaintTheme)

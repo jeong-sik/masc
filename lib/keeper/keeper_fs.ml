@@ -288,6 +288,17 @@ let cleanup_failed_write ~on_error ((primary, _) as failure) cleanup =
     else (on_error exn; failure)
 ;;
 
+let close_failed_write_channel oc =
+  match close_out oc with
+  | () -> ()
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    (* A failed flush leaves the channel open. The no-error close still
+       attempts the descriptor close when its own flush fails. *)
+    close_out_noerr oc;
+    Printexc.raise_with_backtrace exn backtrace
+;;
+
 let save_pieces_durable_atomic_core
       ~before_stage
       ?before_directory_fsync
@@ -380,7 +391,7 @@ let save_pieces_durable_atomic_core
     with exn ->
       let failure = exn, Printexc.get_raw_backtrace () in
       let failure = cleanup_failed_write failure ~on_error:ignore
-        (fun () -> Option.iter close_out !channel) in
+        (fun () -> Option.iter close_failed_write_channel !channel) in
       let cause, backtrace =
         match !temp_path with
         | Some temp when not !renamed ->

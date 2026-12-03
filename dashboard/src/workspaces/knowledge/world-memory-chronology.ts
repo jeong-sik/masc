@@ -1,14 +1,20 @@
 import './world-memory-chronology.css'
 import { html } from 'htm/preact'
-import { useMemo, useState } from 'preact/hooks'
+import { useMemo, useRef, useState } from 'preact/hooks'
 import { TIME_WINDOWS, type TimeWindow } from '../../core/time-window'
+import { labelForWorldEdgeKind } from './memory-graph-model'
 import {
   WORLD_MEMORY_CHANGE_LABELS as KIND_LABELS,
+  chronicleDisplayFactId,
+  sameChronicleRecord,
   type WorldMemoryChronicleEvent,
   type WorldMemoryChronology as WorldMemoryChronologyData,
 } from './world-memory-chronology-model'
-import { WorldMemoryKeeperLanes, WorldMemoryTimeSlices } from './world-memory-time-views'
-import type { WorldDiffViewModel } from './types'
+import {
+  WorldMemoryKeeperLanes, WorldMemoryTimeSlices,
+  type WorldMemoryKeeperLanePosition, type WorldMemoryTimeSlicePosition,
+} from './world-memory-time-views'
+import type { WorldClaimRow, WorldDiffViewModel } from './types'
 
 type ChronicleKind = WorldMemoryChronicleEvent['kind']
 export type WorldMemoryChronologyView = 'list' | 'lanes' | 'slices'
@@ -16,7 +22,10 @@ export type WorldMemoryChronologyView = 'list' | 'lanes' | 'slices'
 export interface WorldMemoryChronologySelection {
   readonly event: WorldMemoryChronicleEvent
   readonly snapshot: WorldDiffViewModel | null
+  readonly origin?: 'relation'
 }
+
+export type WorldMemoryRelationLookupStatus = 'loading' | 'unavailable' | 'failed'
 
 interface ChronologyProps {
   readonly chronology: WorldMemoryChronologyData | null
@@ -29,6 +38,7 @@ interface ChronologyProps {
   readonly onViewChange: (view: WorldMemoryChronologyView) => void
   readonly selectedChange: WorldMemoryChronologySelection | null
   readonly selectedClaimId: string | null
+  readonly relationLookup?: { readonly status: WorldMemoryRelationLookupStatus; readonly seq: number }
   readonly onSelectEvent: (event: WorldMemoryChronicleEvent) => void
 }
 
@@ -45,6 +55,7 @@ const DATE_MONTH = new Intl.DateTimeFormat('ko-KR', { month: 'long' })
 const DATE_CONTEXT = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', weekday: 'long' })
 const FULL_DATE = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'full' })
 const TIME = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+const RECORD_TIME = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
 const AXIS_TIME = new Intl.DateTimeFormat('ko-KR', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 })
@@ -78,6 +89,28 @@ function recordDate(timestampSec: number | null): Date | null {
   return Number.isFinite(date.getTime()) ? date : null
 }
 
+export function WorldMemorySelectionCaption({ claim, event }: {
+  readonly claim?: WorldClaimRow
+  readonly event?: WorldMemoryChronicleEvent
+}) {
+  const date = event ? recordDate(event.timestampSec) : null
+  const title = event
+    ? event.relation?.resultTitle ?? event.claimLabel ?? event.summary ?? chronicleDisplayFactId(event) ?? KIND_LABELS[event.kind]
+    : claim?.claim
+  return html`
+    <span class="mg-selection-point" aria-hidden="true"></span>
+    <div>
+      <strong title=${title} dir="auto">${title}</strong>
+      <div class="mg-selection-meta">
+        <span>${event ? KIND_LABELS[event.kind] : '기억'}</span>
+        ${event?.seq != null && html`<span class="mono">r${event.seq}</span>`}
+        ${date ? html`<time dateTime=${date.toISOString()}>${dayKey(date)} ${RECORD_TIME.format(date)}</time>`
+          : event && html`<span>시각 미상</span>`}
+      </div>
+    </div>
+  `
+}
+
 interface ChronicleDay {
   readonly key: string
   readonly date: Date | null
@@ -94,6 +127,12 @@ function groupDays(events: readonly WorldMemoryChronicleEvent[]): readonly Chron
     else days.set(key, { key, date, events: [event] })
   }
   return [...days.values()]
+}
+
+function axisTickPosition(timestamp: number, start: number, end: number): number {
+  const fraction = start === end ? 0.5 : (timestamp - start) / (end - start)
+  const x = AXIS_PADDING + fraction * (AXIS_WIDTH - AXIS_PADDING * 2)
+  return Math.round(x * 10) / 10
 }
 
 function buildAxis(chronology: WorldMemoryChronologyData, events: readonly WorldMemoryChronicleEvent[]) {
@@ -121,37 +160,52 @@ function buildAxis(chronology: WorldMemoryChronologyData, events: readonly World
   const endDate = recordDate(domainEnd)
   if (!startDate || !endDate) return null
 
-  const span = domainEnd - domainStart
   const lanes = KINDS.flatMap((kind) => {
     const timestamps = byKind.get(kind)
     if (!timestamps) return []
     const positions = new Set<number>()
     for (const timestamp of timestamps) {
-      const relative = span === 0 ? 0.5 : (timestamp - domainStart) / span
-      const x = AXIS_PADDING + relative * (AXIS_WIDTH - AXIS_PADDING * 2)
-      positions.add(Math.round(x * 10) / 10)
+      positions.add(axisTickPosition(timestamp, domainStart, domainEnd))
     }
     return [{
       kind,
       path: [...positions].map((x) => `M${x} 3v10`).join(''),
     }]
   })
-  return { start: startDate, end: endDate, lanes }
+  return { start: startDate, end: endDate, domainStart, domainEnd, lanes }
 }
 
-function ChronologyAxis({ axis }: { readonly axis: NonNullable<ReturnType<typeof buildAxis>> }) {
-  const { start, end, lanes } = axis
+function ChronologyAxis({ axis, selectedEvent }: {
+  readonly axis: NonNullable<ReturnType<typeof buildAxis>>
+  readonly selectedEvent?: WorldMemoryChronicleEvent
+}) {
+  const { start, end, domainStart, domainEnd, lanes } = axis
   const sameInstant = start.getTime() === end.getTime()
+  const selectedTime = selectedEvent?.timestampSec ?? null
+  const date = recordDate(selectedTime)
+  const selection = date && selectedTime !== null ? {
+    date,
+    position: axisTickPosition(selectedTime, domainStart, domainEnd),
+    label: `${FULL_DATE.format(date)} ${RECORD_TIME.format(date)}`,
+  } : null
   return html`
     <figure class="wc-axis" aria-label="기록 시각 분포">
       <figcaption class="wc-axis-title">기록 시각 <span>현지 시각</span></figcaption>
       ${lanes.map(({ kind, path }) => html`
         <div class="wc-axis-lane" key=${kind} data-kind=${kind}>
           <span>${KIND_LABELS[kind]}</span>
-          <svg aria-hidden="true" viewBox=${`0 0 ${AXIS_WIDTH} ${AXIS_HEIGHT}`} preserveAspectRatio="none">
-            <path class="wc-axis-baseline" d=${`M0 8H${AXIS_WIDTH}`} vector-effect="non-scaling-stroke" />
-            <path class="wc-axis-marks" d=${path} vector-effect="non-scaling-stroke" />
-          </svg>
+          <div class="wc-axis-track">
+            <svg aria-hidden="true" viewBox=${`0 0 ${AXIS_WIDTH} ${AXIS_HEIGHT}`} preserveAspectRatio="none">
+              <path class="wc-axis-baseline" d=${`M0 8H${AXIS_WIDTH}`} vector-effect="non-scaling-stroke" />
+              <path class="wc-axis-marks" d=${path} vector-effect="non-scaling-stroke" />
+            </svg>
+            ${selection && selectedEvent?.kind === kind && html`
+              <time class="wc-axis-selection" dateTime=${selection.date.toISOString()}
+                style=${{ left: `${selection.position / AXIS_WIDTH * 100}%` }} title=${selection.label}>
+                <span class="sr-only">선택한 변경 시각 ${selection.label}</span>
+              </time>
+            `}
+          </div>
         </div>
       `)}
       <div class="wc-axis-labels" data-single=${sameInstant}>
@@ -168,13 +222,14 @@ function ChronicleEntry({ event, onOpenEventClaim, selected = false, showDate = 
   readonly showDate?: boolean
   readonly onOpenEventClaim: (event: WorldMemoryChronicleEvent) => void
 }) {
-  const { kind, timestampSec, claimLabel, previousClaimText, summary, category, authorKeeper, seq, currentClaimId, factId } = event
+  const { kind, timestampSec, claimLabel, previousClaimText, summary, category, authorKeeper, seq, currentClaimId, relation } = event
   const date = recordDate(timestampSec)
-  const title = claimLabel ?? summary ?? KIND_LABELS[kind]
+  const factId = chronicleDisplayFactId(event)
+  const title = relation ? labelForWorldEdgeKind(relation.kind) : claimLabel ?? summary ?? KIND_LABELS[kind]
   return html`
     <li class="wc-entry" data-kind=${kind} aria-current=${selected ? 'true' : undefined}>
       ${date
-        ? html`<time class="wc-entry-time" dateTime=${date.toISOString()}>${TIME.format(date)}</time>`
+        ? html`<time class="wc-entry-time" dateTime=${date.toISOString()}>${(showDate ? RECORD_TIME : TIME).format(date)}</time>`
         : html`<span class="wc-entry-time">시각 미상</span>`}
       <div class="wc-entry-body">
         <div class="wc-entry-meta">
@@ -185,7 +240,13 @@ function ChronicleEntry({ event, onOpenEventClaim, selected = false, showDate = 
         </div>
         <h6 class="wc-entry-title">${title}</h6>
         ${summary && summary !== title && html`<p>${summary}</p>`}
-        ${!claimLabel && !summary && factId && html`<p class="wc-entry-id">${factId}</p>`}
+        ${relation ? html`
+          <dl class="wc-entry-relation" aria-label="현재 공개 기억">
+            <div><dt>${relation.kind === 'contradicts' ? '기억 1' : '출처 기억'}</dt><dd>${relation.sourceTitle}</dd></div>
+            <div><dt>${relation.kind === 'contradicts' ? '기억 2' : '결과 기억'}</dt><dd>${relation.resultTitle}</dd></div>
+          </dl>
+          ${relation.reason && html`<p>${relation.reason}</p>`}
+        ` : !claimLabel && !summary && factId && html`<p class="wc-entry-id">${factId}</p>`}
         ${previousClaimText && html`
           <details class="wc-entry-before">
             <summary>수정 전 기록</summary>
@@ -238,9 +299,11 @@ export function WorldMemoryHistoryCoverage({ coverage }: {
 
 export function WorldMemoryChronology({
   chronology, diff, window, onWindowChange, status, onOpenEventClaim, view, onViewChange,
-  selectedChange, selectedClaimId, onSelectEvent,
+  selectedChange, selectedClaimId, onSelectEvent, relationLookup,
 }: ChronologyProps) {
   const [draft, setDraft] = useState<{ readonly window: TimeWindow; readonly filter: Filter }>({ window, filter: EMPTY_FILTER })
+  const slicePosition = useRef<WorldMemoryTimeSlicePosition>({})
+  const lanePosition = useRef<WorldMemoryKeeperLanePosition>({})
   const filter = draft.window === window ? draft.filter : EMPTY_FILTER
   const events = chronology?.events ?? EMPTY_EVENTS
   const hasMissingEvidence = (diff?.historyCoverage?.missingEvidenceCount ?? 0) > 0
@@ -266,17 +329,30 @@ export function WorldMemoryChronology({
   const days = useMemo(() => view === 'list' ? groupDays(matches.slice(start, end)) : [], [matches, start, end, view])
   const axis = useMemo(() => chronology && view === 'list' ? buildAxis(chronology, matches) : null, [chronology, matches, view])
   const selectedRecord = selectedChange?.event
+  const pinnedRelation = selectedChange?.origin === 'relation' ? selectedChange.event : null
+  const pinnedTime = pinnedRelation?.timestampSec ?? null
+  const outsidePeriod = pinnedTime !== null && chronology !== null && (
+    (chronology.rangeStartSec !== null && pinnedTime < chronology.rangeStartSec)
+    || (chronology.rangeEndSec !== null && pinnedTime > chronology.rangeEndSec)
+  )
   // Row-index keys only identify records within the response that contained them.
   const exactEvent = selectedRecord && (selectedRecord.seq !== null || selectedChange?.snapshot === diff)
-    ? matches.find((event) => event.key === selectedRecord.key && event.factId === selectedRecord.factId
-      && event.timestampSec === selectedRecord.timestampSec)
+    ? matches.find((event) => sameChronicleRecord(event, selectedRecord))
     : undefined
-  const selectedEvent = selectedRecord || selectedClaimId === null ? exactEvent
+  const selectedEvent = selectedRecord || relationLookup || selectedClaimId === null ? exactEvent
     : matches.find((event) => event.currentClaimId === selectedClaimId && event.claimLabel !== null)
       ?? matches.find((event) => event.currentClaimId === selectedClaimId)
-  const showSelectedDetail = selectedEvent && (view !== 'list' || !days.some((day) => day.events.includes(selectedEvent)))
+  const showSelectedDetail = !pinnedRelation && selectedEvent && (view !== 'list' || !days.some((day) => day.events.includes(selectedEvent)))
   const detailTitle = selectedChange ? '선택한 변경' : '선택한 기억의 관련 변경'
   const filteredChronology = useMemo(() => chronology && { ...chronology, events: matches }, [chronology, matches])
+  const selectedDetail = showSelectedDetail && html`
+    <section class="wc-chosen" aria-label=${detailTitle}>
+      <h5>${detailTitle}</h5>
+      <ul class="wc-entries" role="list">
+        <${ChronicleEntry} event=${selectedEvent} onOpenEventClaim=${onOpenEventClaim} showDate=${true} />
+      </ul>
+    </section>
+  `
 
   const setFilter = (next: Filter) => setDraft({ window, filter: next })
   const changeWindow = (next: TimeWindow) => {
@@ -299,11 +375,26 @@ export function WorldMemoryChronology({
         <${WorldMemoryPeriodPicker} window=${window} onWindowChange=${changeWindow} />
       </header>
 
+      ${relationLookup && html`
+        <p class="wc-coverage" role="status">${relationLookup.status === 'loading'
+          ? `관계 기록 r${NUMBER.format(relationLookup.seq)}을 불러오는 중입니다.`
+          : relationLookup.status === 'failed'
+            ? `관계 기록 r${NUMBER.format(relationLookup.seq)}을 조회하지 못했습니다.`
+            : `관계 기록 r${NUMBER.format(relationLookup.seq)}의 날짜를 확인할 수 없습니다.`}</p>
+      `}
+      ${pinnedRelation && html`
+        <section class="wc-chosen" aria-label="선택한 관계 기록">
+          <h5>선택한 관계 기록${outsidePeriod ? ' · 조회 기간 밖' : ''}</h5>
+          <ul class="wc-entries" role="list">
+            <${ChronicleEntry} event=${pinnedRelation} onOpenEventClaim=${onOpenEventClaim} showDate=${true} selected=${true} />
+          </ul>
+        </section>
+      `}
       ${status === 'ready' && html`<${WorldMemoryHistoryCoverage} coverage=${diff?.historyCoverage} />`}
       ${status === 'loading' && html`<p class="wc-empty" role="status">변경 기록을 불러오는 중입니다.</p>`}
       ${status === 'failed' && html`<p class="wc-empty" role="status">변경 기록을 불러오지 못했습니다.</p>`}
       ${status === 'unavailable' && html`<p class="wc-empty" role="status">변경 기록을 확인할 수 없습니다.</p>`}
-      ${status === 'ready' && selectedRecord && !selectedEvent && html`
+      ${status === 'ready' && selectedRecord && !selectedEvent && !pinnedRelation && html`
         <p class="wc-coverage" role="status">선택한 변경${selectedRecord.seq === null ? '' : ` (r${NUMBER.format(selectedRecord.seq)})`}이 현재 조회 결과에 없습니다.</p>
       `}
       ${status === 'ready' && (events.length === 0
@@ -341,21 +432,19 @@ export function WorldMemoryChronology({
               `}
             </div>
           </div>
-          ${axis && html`<${ChronologyAxis} axis=${axis} />`}
-          ${view !== 'list' && filteredChronology && html`
-            <${view === 'lanes' ? WorldMemoryKeeperLanes : WorldMemoryTimeSlices}
-              chronology=${filteredChronology} window=${window}
-              selectedEventKey=${selectedEvent?.key ?? null} selectedClaimId=${selectedChange ? null : selectedClaimId} onSelectEvent=${onSelectEvent} />
+          ${axis && html`<${ChronologyAxis} axis=${axis} selectedEvent=${outsidePeriod ? undefined : exactEvent} />`}
+          ${view === 'lanes' && filteredChronology && html`
+            <${WorldMemoryKeeperLanes} chronology=${filteredChronology} window=${window}
+              selectedEventKey=${selectedEvent?.key ?? null} selectedClaimId=${selectedChange || relationLookup ? null : selectedClaimId}
+              onSelectEvent=${onSelectEvent} position=${lanePosition} />
           `}
-          ${showSelectedDetail && html`
-            <section class="wc-chosen" aria-label=${detailTitle}>
-              <h5>${detailTitle}</h5>
-              <ul class="wc-entries" role="list">
-                <${ChronicleEntry} event=${selectedEvent} onOpenEventClaim=${onOpenEventClaim} showDate=${true} />
-              </ul>
-            </section>
+          ${view === 'slices' && filteredChronology && html`
+            <${WorldMemoryTimeSlices} chronology=${filteredChronology} window=${window}
+              selectedEventKey=${selectedEvent?.key ?? null} selectedClaimId=${selectedChange || relationLookup ? null : selectedClaimId}
+              onSelectEvent=${onSelectEvent} selectedDetail=${selectedDetail} position=${slicePosition} />
           `}
-          ${!selectedChange && selectedClaimId !== null && !selectedEvent && html`
+          ${view !== 'slices' && selectedDetail}
+          ${!selectedChange && !relationLookup && selectedClaimId !== null && !selectedEvent && html`
             <p class="wc-coverage" role="status">이 조회 결과에 선택한 기억의 변경 기록이 없습니다.</p>
           `}
           ${view === 'list' && html`

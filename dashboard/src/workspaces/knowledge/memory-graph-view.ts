@@ -18,9 +18,18 @@ import { injectPeleThemeIntoSvg, isValidSvgDocument, resolvePeleThemeVars } from
 import { KeeperBadge } from '../../components/keeper-badge'
 import { formatBrushRangeLabel, type UPlotBrushRange } from '../../components/primitives/uplot-chart'
 import { layoutMemoryDependencies } from './memory-dependency-layout'
+import { buildAtlasTerritoryShapes } from './memory-atlas-contours'
 import { AtlasIndex } from './memory-atlas-index'
-import { AtlasTerritory, atlasOverviewPaths, atlasTerritoryLabelFits } from './memory-atlas-overview'
-import { indexMemoryGraphScene } from './memory-graph-scene'
+import { ATLAS_EDGE_LABEL_BASELINE, planAtlasEdgeLabels } from './memory-atlas-edge-labels'
+import {
+  AtlasTerritory,
+  atlasOverviewPaths,
+  atlasTerritoryLabelFits,
+  projectAtlasX,
+  singleTerritoryOverview,
+  viewportWithinTerritory,
+} from './memory-atlas-overview'
+import { prepareMemoryGraph } from './memory-graph-scene'
 import { GraphPageControls, MemoryRelationshipFlow } from './memory-graph-relations'
 import type { WorldMemoryScope } from './world-memory-scope'
 import {
@@ -57,12 +66,17 @@ export interface MemoryGraphViewProps {
   readonly worldScope?: WorldMemoryScope
   readonly scopeControls?: ComponentChildren
   readonly chronologyPane?: ComponentChildren
+  readonly chronologyRequest?: number
   readonly categoryPane?: ComponentChildren
   readonly matrixPane?: ComponentChildren
   readonly worldSelection?: {
     readonly claimId: string | null
     readonly onChange: (claimId: string | null) => void
     readonly onReveal: (claimId: string) => void
+    readonly context?: {
+      readonly content: ComponentChildren
+      readonly onClear: () => void
+    }
   }
   readonly pinnedClaimIds?: ReadonlySet<string>
   readonly onTogglePinnedClaim?: (id: string) => void
@@ -82,12 +96,48 @@ const STAGE_VIEW_W = 920
 const STAGE_VIEW_H = 460
 const READABLE_ZOOM = 0.85
 const CANVAS_OVERSCAN = 80
-const ATLAS_DETAIL_ZOOM = 0.58
+const ATLAS_DETAIL_ZOOM = 0.8
 const ATLAS_COMPACT_WIDTH = 650
 const ATLAS_LABEL_MIN_ZOOM = 0.24
-const ATLAS_EDGE_LABEL_BASELINE = -5
+const NO_NODES: ReadonlyMap<string, GraphNodeBox> = new Map()
+const NO_EDGES: readonly GraphEdgePath[] = []
 
 interface Pan { readonly x: number; readonly y: number }
+
+interface Camera { readonly zoom: number; readonly pan: Pan }
+
+type AtlasCameraTarget =
+  | { readonly kind: 'fit' }
+  | { readonly kind: 'territory'; readonly id: string }
+  | { readonly kind: 'memory'; readonly id: string; readonly scale: number }
+
+interface PinchMeasurement { readonly midpoint: Pan; readonly distance: number }
+
+interface AtlasPinch {
+  readonly ids: readonly [number, number]
+  readonly left: number
+  readonly top: number
+  readonly scaleX: number
+  readonly scaleY: number
+  origin: (PinchMeasurement & Camera) | null
+}
+
+interface MapFrame {
+  readonly layout: MemoryGraphLayout
+  readonly viewport: { readonly w: number; readonly h: number }
+  readonly selected: string | null
+  readonly visible: boolean
+  readonly scope: object
+  readonly compact: boolean
+}
+
+function boxCenter({ x, y, w, h }: { x: number; y: number; w: number; h: number }): Pan {
+  return { x: x + w / 2, y: y + h / 2 }
+}
+
+function boxIntersectsViewport({ x, y, w, h }: Pick<GraphNodeBox, 'x' | 'y' | 'w' | 'h'>, bounds: GraphBounds): boolean {
+  return x < bounds.right && x + w > bounds.left && y < bounds.bottom && y + h > bounds.top
+}
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v))
@@ -160,13 +210,6 @@ function relationLabel(edge: GraphEdgePath): string {
     case 'activity_unconfirmed': return '관계 미확인'
     default: return edge.kind
   }
-}
-
-function atlasEdgeLabelBounds({ labelX, labelY }: GraphEdgePath, text: string): GraphBounds {
-  // Reserve space for 10.5px glyphs and the text halo in world coordinates.
-  const halfWidth = text.length * 6 + 3
-  const baseline = labelY + ATLAS_EDGE_LABEL_BASELINE
-  return { left: labelX - halfWidth, top: baseline - 14, right: labelX + halfWidth, bottom: baseline + 5 }
 }
 
 function splitNodeTitleLines(text: string, maxChars = 34): readonly [string, string] {
@@ -728,6 +771,17 @@ function MemoryEvidence({ node, findClaim, onFollow }: {
 export function MemoryGraphView(props: MemoryGraphViewProps) {
   const hasMergeTab = props.mergeLayout !== undefined && props.mergeLayout !== null
   const [tab, setTab] = useState<MemoryGraphTab>(props.defaultTab ?? (props.chronologyPane ? 'chronology' : 'categories'))
+  const [chronologyVisited, setChronologyVisited] = useState(tab === 'chronology')
+  const chronologyTabRef = useRef<HTMLButtonElement>(null)
+  const lastChronologyRequest = useRef(props.chronologyRequest)
+  useLayoutEffect(() => {
+    const request = props.chronologyRequest
+    if (request === undefined || request === lastChronologyRequest.current) return
+    lastChronologyRequest.current = request
+    setChronologyVisited(true)
+    setTab('chronology')
+    chronologyTabRef.current?.focus()
+  }, [props.chronologyRequest])
   const [graphSource, setGraphSource] = useState<'categories' | 'merge'>(
     props.defaultTab === 'merge' && hasMergeTab ? 'merge' : 'categories',
   )
@@ -754,10 +808,13 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     vx: number
     vy: number
   } | null>(null)
+  const draggedAtlasPointer = useRef(false)
+  const atlasTouchPoints = useMemo(() => new Map<number, Pan>(), [])
+  const atlasPinch = useRef<AtlasPinch | null>(null)
   const minimapDraggingRef = useRef(false)
   const minimapDraggedRef = useRef(false)
   const dragFrame = useRef<number | null>(null)
-  const dragPan = useRef<Pan | null>(null)
+  const dragCamera = useRef<Camera | null>(null)
   const territoryFocus = useRef<string | null>(null)
   const shellRef = useRef<HTMLElement | null>(null)
   const stageRef = useRef<HTMLDivElement>(null)
@@ -771,15 +828,17 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const wheelIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const indexToggleRef = useRef<HTMLButtonElement>(null)
   const pendingAtlasFocus = useRef<'canvas' | 'search' | 'toggle' | null>(null)
+  const pendingAtlasCamera = useRef<AtlasCameraTarget | null>(null)
   const inspectorRef = useRef<HTMLElement>(null)
-  const claimRef = useRef<HTMLParagraphElement>(null)
-  const focusInspectorRef = useRef<'follow' | 'reveal' | null>(null)
+  const claimRef = useRef<HTMLElement>(null)
+  const focusInspectorRef = useRef(false)
   const overviewTab = tab === 'chronology' || tab === 'browse' || tab === 'matrix'
-  const primaryGraph = useMemo(
-    () => overviewTab ? props.primaryLayout : layoutMemoryDependencies(props.primaryLayout, compactAtlas),
-    [props.primaryLayout, compactAtlas, overviewTab],
-  )
+  const readPrimaryMap = useMemo(() => {
+    let map: MemoryGraphLayout | undefined
+    return () => map ??= layoutMemoryDependencies(props.primaryLayout, compactAtlas)
+  }, [props.primaryLayout, compactAtlas])
   const lastHandledFocusSeqRef = useRef<number | null>(null)
+  const lastMapFrame = useRef<MapFrame | null>(null)
 
   const cancelMotionRafs = () => {
     if (wheelIdleTimerRef.current !== null) {
@@ -800,11 +859,9 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
   const selectTab = (next: MemoryGraphTab) => {
     setTab(next)
+    if (next === 'chronology') setChronologyVisited(true)
     if (next === 'categories' || next === 'merge') {
       setGraphSource(next)
-    }
-    if (next === 'categories' && props.chronologyPane) {
-      setAtlasSurface((current) => current === 'index' ? 'map' : current)
     }
   }
 
@@ -814,15 +871,13 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const activeSourceLayout = activeSource === 'merge' && props.mergeLayout
     ? props.mergeLayout
     : props.primaryLayout
-  const activeGraphLayout = isDependencyMap ? primaryGraph : activeSourceLayout
+  const activeGraphLayout = !overviewTab && isDependencyMap ? readPrimaryMap() : activeSourceLayout
+  const preparedGraph = overviewTab ? null : prepareMemoryGraph(activeGraphLayout)
   const isAtlas = activeGraphLayout.mode === 'world'
   const sharedClaimId = props.worldSelection?.claimId ?? null
-  const hasWorldSelection = props.worldSelection !== undefined
-  const claimsByRawId = useMemo(() => hasWorldSelection && !overviewTab
-    ? new Map(activeGraphLayout.nodes.map((node) => [node.rawId, node.id]))
-    : null, [activeGraphLayout.nodes, overviewTab, hasWorldSelection])
+  const selectionContext = props.worldSelection?.context
   const selectedNodeId = props.worldSelection
-    ? (sharedClaimId === null ? null : claimsByRawId?.get(sharedClaimId) ?? null)
+    ? (sharedClaimId === null ? null : preparedGraph?.nodeIdsByRawId.get(sharedClaimId) ?? null)
     : localSelectedNodeId
   const selectNode = (node: GraphNodeBox | null) => {
     if (props.worldSelection) props.worldSelection.onChange(node?.rawId ?? null)
@@ -842,8 +897,9 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     ? () => setAtlasSurface(showAtlasIndex ? 'index' : 'map')
     : undefined
   const canvasVisible = graphVisible && !showAtlasIndex
+  const atlasTerritoryShapes = useMemo(() => canvasVisible && isAtlas ? buildAtlasTerritoryShapes(activeGraphLayout) : null,
+    [activeGraphLayout, canvasVisible, isAtlas])
   const atlasOverview = canvasVisible && isAtlas && zoom < ATLAS_DETAIL_ZOOM
-  const drawOverviewPaths = atlasOverview && zoom >= ATLAS_LABEL_MIN_ZOOM
   useLayoutEffect(() => {
     const target = pendingAtlasFocus.current
     if (!graphVisible || !target) return
@@ -930,9 +986,14 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   }
 
   const centerNode = (node: GraphNodeBox, scale: number) => {
+    if (isAtlas && !canvasVisible) {
+      pendingAtlasCamera.current = { kind: 'memory', id: node.id, scale }
+      return
+    }
+    const center = boxCenter(node)
     applyTransform(scale, {
-      x: viewport.w / 2 - (node.x + node.w / 2) * scale,
-      y: viewport.h / 2 - (node.y + node.h / 2) * scale,
+      x: viewport.w / 2 - center.x * scale,
+      y: viewport.h / 2 - center.y * scale,
     })
   }
 
@@ -953,8 +1014,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
   const showWholeMap = () => {
     pendingAtlasFocus.current = 'canvas'
+    pendingAtlasCamera.current = { kind: 'fit' }
     setAtlasSurface('map')
-    resetCamera()
   }
 
   const positionTerritory = (cluster: GraphClusterBox) => {
@@ -970,13 +1031,14 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const enterTerritory = (cluster: GraphClusterBox) => {
     if (!props.worldSelection && selectedNodeId && !cluster.nodeIds.includes(selectedNodeId)) selectNode(null)
     territoryFocus.current = cluster.id
-    positionTerritory(cluster)
-    setAtlasSurface('map')
     if (showAtlasIndex) {
+      pendingAtlasCamera.current = { kind: 'territory', id: cluster.id }
       pendingAtlasFocus.current = 'canvas'
     } else {
+      positionTerritory(cluster)
       canvasRef.current?.focus({ preventScroll: true })
     }
+    setAtlasSurface('map')
   }
 
   const rememberTerritory = (node: GraphNodeBox) => {
@@ -990,21 +1052,82 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     selectNode(selectedNodeId === node.id ? null : node)
   }
 
-  const nodeById = useMemo(
-    () => new Map<string, GraphNodeBox>(overviewTab ? [] : activeGraphLayout.nodes.map((n) => [n.id, n])),
-    [activeGraphLayout.nodes, overviewTab],
-  )
+  const nodeById = preparedGraph?.nodesById ?? NO_NODES
 
   const selectedNode = selectedNodeId ? nodeById.get(selectedNodeId) ?? null : null
+  const mapViewportReady = () => {
+    const stage = stageRef.current
+    if (!stage) return true
+    if (stage.clientWidth && stage.clientHeight
+      && (stage.clientWidth !== viewport.w || stage.clientHeight !== viewport.h)) return false
+    const shellWidth = shellRef.current?.clientWidth ?? 0
+    return !isAtlas || !shellWidth || compactAtlas === (shellWidth < ATLAS_COMPACT_WIDTH)
+  }
+
   useLayoutEffect(() => {
-    if (!graphVisible) return
-    const territory = territoryFocus.current && activeGraphLayout.clusters.find(({ id }) => id === territoryFocus.current)
+    const previous = lastMapFrame.current
+    if (!graphVisible) {
+      if (previous?.visible) {
+        lastMapFrame.current = { ...previous, visible: false }
+        cancelMotionRafs()
+      }
+      return
+    }
+    if (showAtlasIndex || !mapViewportReady()) return
+    const openedAnotherMemory = selectedNode !== null && previous?.visible === false && previous.selected !== selectedNodeId
+    lastMapFrame.current = {
+      layout: activeGraphLayout, viewport, selected: selectedNodeId, visible: true,
+      scope: treeScope, compact: compactAtlas,
+    }
+    const territoryId = territoryFocus.current
+    const territory = territoryId && activeGraphLayout.clusters.find(({ id }) => id === territoryId)
+    // The catalogue is wider than the docked map. Frame explicit requests
+    // after the map viewport has been measured, including its new track width.
+    const requestedCamera = pendingAtlasCamera.current
+    pendingAtlasCamera.current = null
+    if (requestedCamera?.kind === 'fit') {
+      resetCamera()
+      return
+    }
+    if (requestedCamera?.kind === 'territory') {
+      const cluster = activeGraphLayout.clusters.find(({ id }) => id === requestedCamera.id)
+      if (cluster) {
+        positionTerritory(cluster)
+        return
+      }
+    }
+    if (requestedCamera?.kind === 'memory' && selectedNode?.id === requestedCamera.id) {
+      centerNode(selectedNode, requestedCamera.scale)
+      return
+    }
+    const sameAtlasScope = isAtlas && previous?.layout.mode === 'world'
+      && previous.scope === treeScope && previous.compact === compactAtlas
+    if (previous && !openedAnotherMemory && (previous.layout === activeGraphLayout || sameAtlasScope)) {
+      const scale = zoomRef.current
+      let nextPan = {
+        x: panRef.current.x + (viewport.w - previous.viewport.w) / 2,
+        y: panRef.current.y + (viewport.h - previous.viewport.h) / 2,
+      }
+      if (previous.layout !== activeGraphLayout) {
+        // Keep the framing relative to the same memory or territory when its coordinates change.
+        const previousSelected = selectedNodeId !== null && previous.selected === selectedNodeId
+          ? prepareMemoryGraph(previous.layout).nodesById.get(selectedNodeId) : undefined
+        const before = previousSelected
+          ?? (territoryId && previous.layout.clusters.find(({ id }) => id === territoryId))
+        const after = previousSelected ? selectedNode : territory
+        if (before && after) {
+          const from = boxCenter(before)
+          const to = boxCenter(after)
+          nextPan = { x: nextPan.x + (from.x - to.x) * scale, y: nextPan.y + (from.y - to.y) * scale }
+        } else if (previous.layout.width !== activeGraphLayout.width || previous.layout.height !== activeGraphLayout.height) {
+          nextPan = clampPanToLayout(nextPan, scale, activeGraphLayout)
+        }
+      }
+      if (nextPan.x !== panRef.current.x || nextPan.y !== panRef.current.y) applyTransform(scale, nextPan)
+      return
+    }
     const firstTerritory = activeGraphLayout.clusters[0]
     if (isAtlas && props.chronologyPane && atlasSurface === 'auto') {
-      const stage = stageRef.current
-      const shellWidth = shellRef.current?.clientWidth ?? 0
-      if (stage?.clientWidth && stage.clientHeight && (stage.clientWidth !== viewport.w || stage.clientHeight !== viewport.h
-        || (shellWidth > 0 && compactAtlas !== (shellWidth < ATLAS_COMPACT_WIDTH)))) return
       setAtlasSurface('map')
       if (!selectedNode && !territory && firstTerritory && needsReadableOverview) {
         territoryFocus.current = firstTerritory.id
@@ -1015,12 +1138,11 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     if (selectedNode) centerNode(selectedNode, zoomRef.current)
     else if (territory) positionTerritory(territory)
     else fitToView(true)
-  }, [activeGraphLayout, viewport, graphVisible, compactAtlas])
+  }, [activeGraphLayout, viewport, graphVisible, compactAtlas, selectedNodeId, treeScope, showAtlasIndex])
 
-  useEffect(() => { setMatchCursor(null) }, [activeGraphLayout.nodes])
+  useEffect(() => { setMatchCursor(null) }, [activeSourceLayout, compactAtlas])
 
   const revealInspector = () => {
-    stageRef.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' })
     claimRef.current?.focus({ preventScroll: true })
     claimRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
   }
@@ -1033,7 +1155,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       selectTab('categories')
       return
     }
-    const match = primaryGraph.nodes.find((node) => node.rawId === focusRawId)
+    if (!mapViewportReady()) return
+    const match = activeGraphLayout.nodes.find((node) => node.rawId === focusRawId)
     lastHandledFocusSeqRef.current = focusSeq
     setNodeQuery('')
     setMatchCursor(null)
@@ -1043,32 +1166,19 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       rememberTerritory(match)
       if (isAtlas) {
         if (!showAtlasIndex && selectedNodeId === match.id) revealInspector()
-        else focusInspectorRef.current = 'reveal'
+        else focusInspectorRef.current = true
       }
       selectNode(match)
       centerNode(match, scale)
     }
-  }, [focusSeq, focusRawId, tab, primaryGraph])
+  }, [focusSeq, focusRawId, tab, activeGraphLayout, viewport, compactAtlas])
 
-  const edgesByNode = useMemo(() => {
-    const incident = new Map<string, GraphEdgePath[]>()
-    if (overviewTab) return incident
-    for (const edge of activeGraphLayout.edges) {
-      for (const id of new Set([edge.fromId, edge.toId])) {
-        const list = incident.get(id)
-        if (list) list.push(edge)
-        else incident.set(id, [edge])
-      }
-    }
-    return incident
-  }, [activeGraphLayout.edges, overviewTab])
-
-  const relatedEdges = selectedNode ? edgesByNode.get(selectedNode.id) ?? [] : []
+  const relatedEdges = selectedNode ? preparedGraph?.incidentEdges.get(selectedNode.id) ?? NO_EDGES : NO_EDGES
   const connectedIds = useMemo(() => selectedNode
     ? new Set([selectedNode.id, ...relatedEdges.flatMap((edge) => [edge.fromId, edge.toId])])
     : null, [selectedNode, relatedEdges])
   const followNode = (node: GraphNodeBox) => {
-    if (selectedNodeId !== node.id) focusInspectorRef.current = 'follow'
+    if (selectedNodeId !== node.id) focusInspectorRef.current = true
     rememberTerritory(node)
     selectNode(node)
     const scale = Math.max(zoomRef.current, READABLE_ZOOM)
@@ -1078,9 +1188,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     if (showAtlasIndex) return
     if (inspectorRef.current) inspectorRef.current.scrollTop = 0
     const focus = focusInspectorRef.current
-    focusInspectorRef.current = null
-    if (focus === 'reveal') revealInspector()
-    if (focus === 'follow') claimRef.current?.focus()
+    focusInspectorRef.current = false
+    if (focus) revealInspector()
   }, [selectedNodeId, showAtlasIndex])
 
   const mermaidSource = useMemo(
@@ -1181,6 +1290,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     }
 
     const onWheel = (e: WheelEvent) => {
+      if (atlasTouchPoints.size > 0) return
       const svgEl = canvasRef.current
       const rect = svgEl?.getBoundingClientRect() ?? wrap.getBoundingClientRect()
       if (rect.width <= 0 || rect.height <= 0) return
@@ -1273,46 +1383,141 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       wrap.removeEventListener('wheel', onWheel)
       cancelMotionRafs()
       dragOrigin.current = null
+      atlasPinch.current = null
+      atlasTouchPoints.clear()
       setPanning(false)
       minimapDraggingRef.current = false
       if (dragFrame.current !== null) cancelAnimationFrame(dragFrame.current)
       dragFrame.current = null
-      dragPan.current = null
+      dragCamera.current = null
     }
-  }, [canvasVisible, activeGraphLayout, minZoom, viewport])
+  }, [canvasVisible, activeGraphLayout, minZoom, viewport, atlasTouchPoints])
 
-  const handlePointerDown = (e: PointerEvent) => {
-    if (e.button !== 0 || dragOrigin.current) return
-    const target = e.target as Element | null
-    if (target?.closest('[data-mg-node="true"]')) return
-    cancelMotionRafs()
+  const startDrag = (id: number, { x, y }: Pan, moving = false) => {
     const rect = canvasRef.current?.getBoundingClientRect()
     dragOrigin.current = {
-      id: e.pointerId,
-      x: e.clientX,
-      y: e.clientY,
-      pan: isAtlas ? pan : panRef.current,
-      moving: false,
+      id, x, y,
+      pan: panRef.current,
+      moving,
       scaleX: rect && rect.width > 0 ? viewport.w / rect.width : 1,
       scaleY: rect && rect.height > 0 ? viewport.h / rect.height : 1,
-      lastX: e.clientX,
-      lastY: e.clientY,
+      lastX: x,
+      lastY: y,
       lastT: performance.now(),
       vx: 0,
       vy: 0,
     }
   }
 
-  const flushDragPan = () => {
+  const flushDragCamera = () => {
     if (dragFrame.current !== null) cancelAnimationFrame(dragFrame.current)
     dragFrame.current = null
-    if (!dragPan.current) return
-    panRef.current = dragPan.current
-    setPan(dragPan.current)
-    dragPan.current = null
+    const next = dragCamera.current
+    if (!next) return
+    dragCamera.current = null
+    panRef.current = next.pan
+    zoomRef.current = next.zoom
+    setPan(next.pan)
+    setZoom(next.zoom)
+  }
+
+  const queueDragCamera = (next: Camera) => {
+    dragCamera.current = next
+    if (dragFrame.current === null) dragFrame.current = requestAnimationFrame(flushDragCamera)
+  }
+
+  const measurePinch = (pinch: AtlasPinch): PinchMeasurement | null => {
+    const first = atlasTouchPoints.get(pinch.ids[0])
+    const second = atlasTouchPoints.get(pinch.ids[1])
+    if (!first || !second) return null
+    return {
+      midpoint: {
+        x: ((first.x + second.x) / 2 - pinch.left) * pinch.scaleX,
+        y: ((first.y + second.y) / 2 - pinch.top) * pinch.scaleY,
+      },
+      distance: Math.hypot((first.x - second.x) * pinch.scaleX, (first.y - second.y) * pinch.scaleY),
+    }
+  }
+
+  const captureTouch = (svg: SVGSVGElement, id: number) => {
+    try { svg.setPointerCapture?.(id) } catch { /* The contact can end before capture is applied. */ }
+  }
+
+  const startPinch = (svg: SVGSVGElement, ids: AtlasPinch['ids']) => {
+    const rect = svg.getBoundingClientRect()
+    const pinch: AtlasPinch = {
+      ids, left: rect.left, top: rect.top,
+      scaleX: rect.width > 0 ? viewport.w / rect.width : 1,
+      scaleY: rect.height > 0 ? viewport.h / rect.height : 1,
+      origin: null,
+    }
+    const measurement = measurePinch(pinch)
+    if (measurement && measurement.distance > 0) {
+      pinch.origin = { ...measurement, pan: panRef.current, zoom: zoomRef.current }
+    }
+    atlasPinch.current = pinch
+    dragOrigin.current = null
+    draggedAtlasPointer.current = true
+    territoryFocus.current = null
+    setPanning(true)
+    for (const id of ids) captureTouch(svg, id)
+  }
+
+  const movePinch = (pinch: AtlasPinch) => {
+    const current = measurePinch(pinch)
+    if (!current) return
+    const origin = pinch.origin
+    if (!origin) {
+      if (current.distance > 0) pinch.origin = { ...current, pan: panRef.current, zoom: zoomRef.current }
+      return
+    }
+    const zoom = clamp(origin.zoom * (current.distance / origin.distance), minZoom, MAX_ZOOM)
+    const scale = zoom / origin.zoom
+    queueDragCamera({
+      zoom,
+      pan: {
+        x: current.midpoint.x - (origin.midpoint.x - origin.pan.x) * scale,
+        y: current.midpoint.y - (origin.midpoint.y - origin.pan.y) * scale,
+      },
+    })
+  }
+
+  const handlePointerDown = (e: PointerEvent) => {
+    if (e.button !== 0) return
+    const point = { x: e.clientX, y: e.clientY }
+    const touches = atlasTouchPoints
+    const svg = e.currentTarget as SVGSVGElement
+    if (isAtlas && e.pointerType === 'touch') {
+      if (touches.size === 0 && dragOrigin.current) return
+      const first = touches.keys().next().value
+      touches.set(e.pointerId, point)
+      if (first !== undefined) {
+        if (atlasPinch.current) captureTouch(svg, e.pointerId)
+        else {
+          flushDragCamera()
+          startPinch(svg, [first, e.pointerId])
+        }
+        return
+      }
+    } else if (dragOrigin.current || touches.size > 0) return
+
+    draggedAtlasPointer.current = false
+    const target = e.target as Element | null
+    const atlasTouch = isAtlas && (e.pointerType === 'touch' || e.pointerType === 'pen')
+    if (!atlasTouch && target?.closest('[data-mg-node="true"]')) return
+    cancelMotionRafs()
+    startDrag(e.pointerId, point)
   }
 
   const handlePointerMove = (e: PointerEvent) => {
+    if (atlasTouchPoints.has(e.pointerId)) {
+      atlasTouchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const pinch = atlasPinch.current
+      if (pinch) {
+        if (pinch.ids.includes(e.pointerId)) movePinch(pinch)
+        return
+      }
+    }
     const origin = dragOrigin.current
     if (!origin || e.pointerId !== origin.id) return
     const dx = e.clientX - origin.x
@@ -1320,6 +1525,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     if (!origin.moving) {
       if (Math.hypot(dx, dy) < 3) return
       origin.moving = true
+      draggedAtlasPointer.current = isAtlas
       territoryFocus.current = null
       const svg = e.currentTarget as SVGSVGElement
       svg.setPointerCapture?.(e.pointerId)
@@ -1338,13 +1544,28 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       x: origin.pan.x + dx * origin.scaleX,
       y: origin.pan.y + dy * origin.scaleY,
     }
-    dragPan.current = isAtlas ? nextPan : clampPanToLayout(nextPan, zoomRef.current, activeGraphLayout)
-    if (dragFrame.current === null) dragFrame.current = requestAnimationFrame(flushDragPan)
+    const zoom = zoomRef.current
+    queueDragCamera({ zoom, pan: isAtlas ? nextPan : clampPanToLayout(nextPan, zoom, activeGraphLayout) })
   }
 
   const handlePointerEnd = (e: PointerEvent) => {
     // Taking capture from the touched territory sends it a bubbling loss event.
     if (e.type === 'lostpointercapture' && e.target !== e.currentTarget) return
+    const touches = atlasTouchPoints
+    const pinch = atlasPinch.current
+    if (touches.delete(e.pointerId) && pinch) {
+      if (!pinch.ids.includes(e.pointerId)) return
+      flushDragCamera()
+      atlasPinch.current = null
+      const [first, second] = touches
+      const svg = e.currentTarget as SVGSVGElement
+      if (first && second) startPinch(svg, [first[0], second[0]])
+      else if (first) {
+        startDrag(first[0], first[1], true)
+        captureTouch(svg, first[0])
+      } else setPanning(false)
+      return
+    }
     const origin = dragOrigin.current
     if (!origin || e.pointerId !== origin.id) return
     if (origin.moving && e.type === 'pointerup') {
@@ -1352,10 +1573,11 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         x: origin.pan.x + (e.clientX - origin.x) * origin.scaleX,
         y: origin.pan.y + (e.clientY - origin.y) * origin.scaleY,
       }
-      dragPan.current = isAtlas ? nextPan : clampPanToLayout(nextPan, zoomRef.current, activeGraphLayout)
+      const zoom = zoomRef.current
+      dragCamera.current = { zoom, pan: isAtlas ? nextPan : clampPanToLayout(nextPan, zoom, activeGraphLayout) }
     }
     dragOrigin.current = null
-    flushDragPan()
+    flushDragCamera()
     setPanning(false)
     if (!isAtlas && origin.moving && e.type === 'pointerup' && performance.now() - origin.lastT < 90) {
       startPanInertia(clamp(origin.vx, -28, 28), clamp(origin.vy, -28, 28))
@@ -1443,37 +1665,70 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     w: clamp((viewport.w - pan.x) / zoom, viewX, activeGraphLayout.width) - viewX,
     h: clamp((viewport.h - pan.y) / zoom, viewY, activeGraphLayout.height) - viewY,
   }
-  const sceneIndex = useMemo(
-    () => canvasVisible && isDependencyMap ? indexMemoryGraphScene(activeGraphLayout) : null,
-    [activeGraphLayout, canvasVisible, isDependencyMap],
+  const sceneIndex = canvasVisible && isDependencyMap ? preparedGraph?.spatialIndex : undefined
+  const visibleBounds = useMemo<GraphBounds>(() => ({
+    left: -pan.x / zoom,
+    top: -pan.y / zoom,
+    right: (viewport.w - pan.x) / zoom,
+    bottom: (viewport.h - pan.y) / zoom,
+  }), [pan, viewport, zoom])
+  const overviewProjection = useMemo(() => atlasOverview
+    ? singleTerritoryOverview(activeGraphLayout.clusters, viewport.w, zoom) : null,
+  [atlasOverview, activeGraphLayout.clusters, viewport.w, zoom])
+  const atlasBounds = useMemo(() => overviewProjection
+    ? viewportWithinTerritory(visibleBounds, overviewProjection) : visibleBounds, [overviewProjection, visibleBounds])
+  const selectedCenter = isAtlas && selectedNode ? boxCenter(selectedNode) : null
+  const selectedOutsideView = selectedCenter !== null && (
+    selectedCenter.x < atlasBounds.left || selectedCenter.x > atlasBounds.right
+    || selectedCenter.y < atlasBounds.top || selectedCenter.y > atlasBounds.bottom
   )
   const visibleScene = useMemo(() => {
     if (!sceneIndex) return activeGraphLayout
-    const bounds = {
-      left: (-pan.x - CANVAS_OVERSCAN) / zoom,
-      top: (-pan.y - CANVAS_OVERSCAN) / zoom,
-      right: (viewport.w - pan.x + CANVAS_OVERSCAN) / zoom,
-      bottom: (viewport.h - pan.y + CANVAS_OVERSCAN) / zoom,
+    const padding = CANVAS_OVERSCAN / zoom
+    const overscan = {
+      left: atlasBounds.left - padding,
+      top: atlasBounds.top - padding,
+      right: atlasBounds.right + padding,
+      bottom: atlasBounds.bottom + padding,
     }
-    return atlasOverview ? { clusters: sceneIndex.visibleClusters(bounds), nodes: [], edges: [] } : sceneIndex.visible(bounds)
-  }, [activeGraphLayout, atlasOverview, sceneIndex, pan, viewport, zoom])
+    return isAtlas ? sceneIndex.visibleWithEndpoints(atlasBounds, overscan) : sceneIndex.visible(overscan)
+  }, [activeGraphLayout, isAtlas, sceneIndex, atlasBounds, zoom])
+  const atlasRelationships = useMemo(() => {
+    if (!isAtlas || atlasOverview || !sceneIndex || selectedNode === null) return null
+    const background: GraphEdgePath[] = []
+    const direct: GraphEdgePath[] = []
+    for (const edge of visibleScene.edges) {
+      if (edge.fromId === selectedNode.id || edge.toId === selectedNode.id) direct.push(edge)
+      else background.push(edge)
+    }
+    // Keep a recorded conflict visible even when another kind shares its path.
+    direct.sort((a, b) => Number(a.kind === 'contradicts') - Number(b.kind === 'contradicts'))
+    return {
+      edges: background.concat(direct),
+      direct,
+      labels: planAtlasEdgeLabels(direct, visibleBounds, sceneIndex.visibleNodes),
+    }
+  }, [isAtlas, atlasOverview, sceneIndex, selectedNode, visibleScene.edges, visibleBounds])
   const overviewPaths = useMemo(
-    () => drawOverviewPaths ? atlasOverviewPaths(activeGraphLayout, props.highlightedClaimIds) : null,
-    [activeGraphLayout, drawOverviewPaths, props.highlightedClaimIds],
+    () => atlasOverview ? atlasOverviewPaths(visibleScene, zoom, props.highlightedClaimIds, overviewProjection) : null,
+    [atlasOverview, visibleScene, zoom, props.highlightedClaimIds, overviewProjection],
   )
-  const minimapNodes = useMemo(
-    () => canvasVisible && !atlasOverview
-      ? activeGraphLayout.nodes.map(({ x, y, w, h }) => `M${x},${y}h${w}v${h}h-${w}z`).join(' ')
-      : '',
-    [activeGraphLayout.nodes, atlasOverview, canvasVisible],
-  )
+  const overviewSelection = atlasOverview && selectedCenter && !selectedOutsideView
+    ? { x: projectAtlasX(selectedCenter.x, overviewProjection), y: selectedCenter.y }
+    : null
+  const minimapNodes = canvasVisible && !atlasOverview ? preparedGraph?.minimapPath ?? '' : ''
 
   const prefix = props.testIdPrefix ?? 'mg'
   const interactive = graphVisible && activeGraphLayout.nodes.length > 0
   const twoColumns = interactive && !showAtlasIndex && !isAtlas
+  const atlasContext = interactive && canvasVisible && isAtlas
   const focusedTerritory = isAtlas && territoryFocus.current
     ? activeGraphLayout.clusters.find(({ id }) => id === territoryFocus.current)
     : undefined
+  const overviewTerritoriesInView = atlasOverview
+    ? visibleScene.clusters.filter((cluster) => boxIntersectsViewport(cluster, atlasBounds)) : []
+  const namedTerritory = focusedTerritory
+    ?? (overviewTerritoriesInView.length === 1 ? overviewTerritoriesInView[0] : undefined)
   const rendererTabs = html`
     <button type="button" role="tab" class="mg-seg-btn" data-testid="mg-tab-mermaid"
       aria-selected=${tab === 'mermaid'} onClick=${() => selectTab('mermaid')}>Pele / Mermaid</button>
@@ -1488,12 +1743,21 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       <header class="mg-header">
         <div class="mg-heading">
           <h3 class="mg-title">${isAtlas ? props.chronologyPane ? '월드 메모리' : '월드 메모리 지도' : activeGraphLayout.title}</h3>
-          <span class="mg-subtitle mono">${activeGraphLayout.subtitle}</span>
+          ${selectionContext ? html`
+            <div class="mg-selection-context" role="group" aria-label="현재 선택">
+              ${selectionContext.content}
+              <button type="button" aria-label="선택한 기억 또는 변경 지우기"
+                onClick=${() => {
+                  selectionContext.onClear()
+                  shellRef.current?.querySelector<HTMLButtonElement>('.mg-header [role="tab"][aria-selected="true"]')
+                    ?.focus({ preventScroll: true })
+                }}>×</button>
+            </div>` : html`<span class="mg-subtitle mono">${activeGraphLayout.subtitle}</span>`}
         </div>
 
         <div class=${`mg-segmented${props.chronologyPane ? ' mg-segmented--world' : ''}${props.matrixPane ? ' mg-segmented--matrix' : ''}`} role="tablist" aria-label="메모리 시각화 모드">
           ${props.chronologyPane && html`
-            <button type="button" role="tab" class="mg-seg-btn" data-testid="mg-tab-chronology"
+            <button type="button" role="tab" class="mg-seg-btn" ref=${chronologyTabRef} data-testid="mg-tab-chronology"
               aria-selected=${tab === 'chronology'} onClick=${() => selectTab('chronology')}>연대기</button>
           `}
           ${props.categoryPane && html`
@@ -1533,7 +1797,9 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
       ${!overviewTab && props.scopeControls}
 
-      ${tab === 'chronology' && props.chronologyPane}
+      ${chronologyVisited && props.chronologyPane && html`
+        <div hidden=${tab !== 'chronology'}>${props.chronologyPane}</div>
+      `}
       ${tab === 'browse' && props.categoryPane}
       ${tab === 'matrix' && props.matrixPane}
       ${graphVisible && sharedClaimId !== null && selectedNodeId === null && html`
@@ -1545,7 +1811,13 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       ${props.chronologyPane && !overviewTab && html`
         <div class="mg-segmented mg-world-renderers" role="tablist" aria-label="관계도 렌더링">
           <button type="button" role="tab" class="mg-seg-btn" aria-selected=${tab === 'categories'}
-            onClick=${() => selectTab('categories')}>지도</button>
+            onClick=${() => {
+              selectTab('categories')
+              if (showAtlasIndex) {
+                pendingAtlasFocus.current = 'canvas'
+                setAtlasSurface('map')
+              }
+            }}>지도</button>
           ${rendererTabs}
         </div>
       `}
@@ -1564,12 +1836,20 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       `)}
 
       ${graphVisible && !showAtlasIndex && html`
-        <div class="mg-controls-row">
+        <div class=${isAtlas ? 'mg-controls-row mg-atlas-controls' : 'mg-controls-row'}>
           ${isAtlas ? html`<span class="mg-atlas-caption">
-            ${focusedTerritory ? html`<strong>${focusedTerritory.label}</strong>` : html`
+            ${namedTerritory ? html`<strong class="mg-atlas-caption-territory" title=${namedTerritory.label}>${namedTerritory.label}</strong>` : html`
               기억 묶음 <strong>${activeGraphLayout.clusters.length.toLocaleString()}</strong>`}
-            ${atlasOverview && !drawOverviewPaths && html`<span class="mg-atlas-zoom-hint">확대하면 관계선이 표시됩니다</span>`}
-          </span>` : html`
+          </span>
+          <div class="mg-zoom-bar mg-atlas-selection-actions" role="group" aria-label="선택한 기억 탐색"
+            onFocusIn=${keepFocusedAtlasSurface}>
+            <button type="button" class="mg-zoom-btn" disabled=${!selectedNode || !selectedOutsideView} onClick=${() => {
+              if (!selectedNode) return
+              centerNode(selectedNode, Math.max(zoomRef.current, READABLE_ZOOM))
+              canvasRef.current?.focus({ preventScroll: true })
+            }}>선택 위치로</button>
+            <button type="button" class="mg-zoom-btn" disabled=${!selectedNode} onClick=${revealInspector}>기억 상세</button>
+          </div>` : html`
           <div class="mg-cat-chips" role="group" aria-label="카테고리 필터">
             ${props.availableCategories && props.availableCategories.length > 0 && props.onCategoryFilterChange && tab === 'categories' && html`
               <button
@@ -1596,7 +1876,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
           </div>
           `}
 
-          <div class="mg-zoom-bar" role="group" aria-label="그래프 탐색 및 확대/축소" onFocusIn=${keepFocusedAtlasSurface}>
+          <div class=${isAtlas ? 'mg-zoom-bar mg-atlas-viewport-controls' : 'mg-zoom-bar'} role="group" aria-label="그래프 탐색 및 확대/축소"
+            onFocusIn=${keepFocusedAtlasSurface}>
             ${!isAtlas && html`<div class="mg-node-search">
               <input
                 type="search"
@@ -1644,13 +1925,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             <span class="mg-seg-count">${Math.round(zoom * 100)}%</span>
             <button type="button" class="mg-zoom-btn" aria-label="확대" onClick=${() => changeZoom(ZOOM_STEP)}>+</button>
             <button type="button" class="mg-zoom-btn" onClick=${resetCamera}>전체 맞춤</button>
-            ${isAtlas && selectedNode && !showAtlasIndex && html`
-              <button type="button" class="mg-zoom-btn" onClick=${revealInspector}>기억 상세</button>
-            `}
           </div>
         </div>
       `}
-      <div class=${twoColumns ? 'mg-content mg-content--interactive' : 'mg-content'}>
+      <div class=${`mg-content${twoColumns ? ' mg-content--interactive' : ''}${atlasContext ? ' mg-content--atlas-context' : ''}`}>
       ${graphVisible && html`
         ${activeGraphLayout.nodes.length === 0
           ? html`<div class="mg-empty" role="status">현재 조건에 해당하는 메모리 노드나 병합 이벤트가 없습니다.</div>`
@@ -1682,10 +1960,21 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   onPointerCancel=${handlePointerEnd}
                   onLostPointerCapture=${handlePointerEnd}
                   onPointerLeave=${(event: PointerEvent) => {
-                    if (!dragOrigin.current?.moving) handlePointerEnd(event)
+                    if (!atlasPinch.current && !dragOrigin.current?.moving) handlePointerEnd(event)
+                  }}
+                  onClickCapture=${(event: MouseEvent) => {
+                    // Pointer capture can still produce a click when a gesture ends.
+                    if (event.detail > 0 && draggedAtlasPointer.current) event.stopPropagation()
                   }}
                 >
                   <defs>
+                    ${isAtlas && html`
+                      <radialGradient id=${`mg-context-light-${prefix}`}>
+                        <stop offset="0%" class="mg-atlas-light-core" />
+                        <stop offset="48%" class="mg-atlas-light-mid" />
+                        <stop offset="100%" class="mg-atlas-light-edge" />
+                      </radialGradient>
+                    `}
                     ${(['ok', 'info', 'warn', 'err', 'brass', 'stalled'] as const).map((tone) => html`
                       <marker
                         key=${tone}
@@ -1708,6 +1997,9 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                     data-testid=${atlasOverview ? 'mg-atlas-overview' : undefined}>
                     ${visibleScene.clusters.map((cluster) => isAtlas ? html`
                       <${AtlasTerritory} key=${cluster.id} cluster=${cluster} overview=${atlasOverview}
+                        shape=${atlasTerritoryShapes?.get(cluster.id)} selected=${selectedNode?.clusterId === cluster.id}
+                        overviewWidth=${overviewProjection?.cluster === cluster ? overviewProjection.width : undefined}
+                        inTabOrder=${boxIntersectsViewport(cluster, atlasBounds)}
                         zoom=${zoom} onEnter=${enterTerritory} />
                     ` : html`
                       <g key=${cluster.id} data-testid="mg-cluster">
@@ -1724,42 +2016,64 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                       </g>
                     `)}
 
+                    ${isAtlas && !atlasOverview && selectedNode && boxIntersectsViewport(selectedNode, visibleBounds) && html`
+                      <ellipse aria-hidden="true" class="mg-atlas-context-light"
+                        cx=${selectedNode.x + selectedNode.w / 2} cy=${selectedNode.y + selectedNode.h / 2}
+                        rx=${selectedNode.w * 0.85} ry=${selectedNode.h * 1.8} fill=${`url(#mg-context-light-${prefix})`} />
+                    `}
                     ${overviewPaths && html`
                       <g class="mg-atlas-overview" aria-hidden="true">
-                        ${overviewPaths.edges.map(({ key, tone, path, dashed }) => html`
+                        ${overviewPaths.edges.map(({ key, tone, path, dashed, count, width }) => html`
                           <path key=${key} d=${path} class=${`mg-edge--${tone} mg-atlas-overview-links`}
-                            stroke-dasharray=${dashed ? '2 3' : undefined} />
+                            data-relations=${count} style=${{ strokeWidth: width }}
+                            stroke-dasharray=${dashed ? '3 3' : undefined} />
                         `)}
                         ${overviewPaths.nodes.map(({ key, tone, path, context }) => html`
                           <path key=${key} d=${path} class=${`mg-atlas-territory--${tone} mg-atlas-overview-marks ${context ? 'is-context' : ''}`} />
                         `)}
+                        ${overviewSelection && html`
+                          <g class="mg-atlas-overview-selection" transform=${`translate(${overviewSelection.x} ${overviewSelection.y}) scale(${1 / zoom})`}>
+                            <circle r="14" fill=${`url(#mg-context-light-${prefix})`} />
+                            <circle r="5.5" class="mg-atlas-overview-selection-ring" />
+                            <circle r="2.4" class="mg-atlas-overview-selection-pin" />
+                          </g>
+                        `}
                       </g>
                     `}
-                    ${!atlasOverview && visibleScene.edges.map((edge) => {
+                    ${!atlasOverview && (atlasRelationships?.edges ?? visibleScene.edges).map((edge) => {
                       const isActive = selectedNode !== null && (edge.fromId === selectedNode.id || edge.toId === selectedNode.id)
                       const isDimmed = selectedNode !== null && !isActive
                       const label = !isDependencyMap || isActive ? edge.label : ''
                       const displayLabel = label.length > 14 ? `${label.slice(0, 13)}…` : label
-                      const showLabel = displayLabel && (!isAtlas
-                        || !sceneIndex?.visibleNodes(atlasEdgeLabelBounds(edge, displayLabel)).length)
                       return html`
                         <g key=${edge.id} data-testid="mg-edge">
+                          ${isAtlas && isActive && html`
+                            <path aria-hidden="true" d=${edge.pathD} class=${`mg-atlas-link-light mg-edge--${edge.tone}`}
+                              stroke-dasharray=${edge.dashed ? '6 4' : undefined} />
+                          `}
                           <path
                             d=${edge.pathD}
                             class=${`mg-edge-path mg-edge--${edge.tone} ${isActive ? 'is-active' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
                             stroke-dasharray=${edge.dashed ? '6 4' : undefined}
                             marker-end=${edge.kind === 'contradicts' ? undefined : `url(#mg-arrow-${prefix}-${edge.tone})`}
                           />
-                          ${showLabel && html`
+                          ${!isAtlas && displayLabel && html`
                             <g transform=${`translate(${edge.labelX}, ${edge.labelY})`} opacity=${isDimmed ? 0.25 : 1}>
-                              ${!isAtlas && html`<rect x="-42" y="-10" width="84" height="18" rx="9" class="mg-edge-pill-bg" />`}
-                              <text x="0" y=${isAtlas ? ATLAS_EDGE_LABEL_BASELINE : 3} text-anchor="middle"
-                                class=${isAtlas ? 'mg-atlas-edge-label' : 'mg-edge-pill-text'}>
+                              <rect x="-42" y="-10" width="84" height="18" rx="9" class="mg-edge-pill-bg" />
+                              <text x="0" y="3" text-anchor="middle" class="mg-edge-pill-text">
                                 ${displayLabel}
                               </text>
                             </g>
                           `}
                         </g>
+                      `
+                    })}
+
+                    ${atlasRelationships?.direct.map((edge) => {
+                      const label = atlasRelationships.labels.get(edge.id)
+                      return label && html`
+                        <text key=${edge.id} x=${edge.labelX} y=${edge.labelY + ATLAS_EDGE_LABEL_BASELINE}
+                          text-anchor="middle" class="mg-atlas-edge-label">${label}</text>
                       `
                     })}
 
@@ -1769,7 +2083,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                       const isDimmed = (connectedIds !== null && !connectedIds.has(node.id))
                         || (searchMatchIds !== null && !isSearchMatch)
                       const scopeMatch = props.highlightedClaimIds?.has(node.rawId)
-                      const [titleLine1, titleLine2] = splitNodeTitleLines(node.fullClaim, isAtlas ? 23 : isDependencyMap ? 17 : 34)
+                      const canTabToNode = !isAtlas || boxIntersectsViewport(node, visibleBounds)
+                      const titleLines = isAtlas ? null : splitNodeTitleLines(node.fullClaim, isDependencyMap ? 17 : 34)
                       const nodeTone = isAtlas ? toneForCategory(node.category) : node.tone
                       const participantCount = props.worldParticipants?.get(node.rawId)?.size ?? new Set(node.keepers).size
                       const heatLabel = node.retrievedCount !== null && node.retrievedCount > 0 ? `×${node.retrievedCount}` : null
@@ -1780,8 +2095,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                           data-testid="mg-node"
                           data-scope-match=${scopeMatch === undefined ? undefined : scopeMatch ? 'direct' : 'context'}
                           role="button"
-                          tabindex="0"
-                          aria-label=${`${node.tag} ${node.category}: ${node.title}${isAtlas && participantCount > 1 ? ` · Keeper ${participantCount}명 공동 기여` : ''}${scopeMatch === undefined ? '' : scopeMatch ? ' · 직접 일치' : ' · 연결된 기억'}`}
+                          tabindex=${canTabToNode ? 0 : -1}
+                          aria-label=${`${node.tag} ${node.category}: ${isAtlas ? node.fullClaim : node.title}${isAtlas && participantCount > 1 ? ` · Keeper ${participantCount}명 공동 기여` : ''}${scopeMatch === undefined ? '' : scopeMatch ? ' · 직접 일치' : ' · 연결된 기억'}`}
                           aria-pressed=${isSelected}
                           class=${`mg-node ${isSelected ? 'is-selected' : ''} ${isSearchMatch ? 'is-matched' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
                           transform=${`translate(${node.x}, ${node.y})`}
@@ -1795,6 +2110,11 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                         >
                           <rect x="0" y="0" width=${node.w} height=${node.h} rx=${isAtlas ? 0 : 8} class="mg-node-rect" />
                           ${isAtlas ? html`
+                            ${isSelected && html`
+                              <path aria-hidden="true" class="mg-atlas-selection-corners"
+                                d=${`M0 9V0H9 M${node.w - 9} 0h9v9 M0 ${node.h - 9}v9h9 M${node.w - 9} ${node.h}h9v-9`} />
+                              <circle cx="14" cy="11.5" r="5.7" class="mg-atlas-selection-ring" aria-hidden="true" />
+                            `}
                             <circle cx="14" cy="11.5" r="2.75" class=${`mg-atlas-category-mark mg-atlas-territory--${nodeTone}`} aria-hidden="true" />
                             ${participantCount > 1 && html`
                               <g class="mg-atlas-contributors" aria-hidden="true" transform=${`translate(${node.w - 25}, 14)`}>
@@ -1806,8 +2126,15 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                             ${isAtlas ? node.category.replaceAll('_', ' ') : isDependencyMap ? node.category : `${node.tag} · ${node.category}`}
                           </text>
                           ${!isDependencyMap && html`<text x=${node.w - 10} y="20" text-anchor="end" class="mg-node-badge">${node.badge}</text>`}
-                          <text x="14" y=${isDependencyMap ? 33 : 44} class="mg-node-title">${titleLine1}</text>
-                          ${titleLine2 && html`<text x="14" y=${isDependencyMap ? 49 : 62} class="mg-node-title">${titleLine2}</text>`}
+                          ${titleLines ? html`
+                            <text x="14" y=${isDependencyMap ? 33 : 44} class="mg-node-title">${titleLines[0]}</text>
+                            ${titleLines[1] && html`<text x="14" y=${isDependencyMap ? 49 : 62} class="mg-node-title">${titleLines[1]}</text>`}
+                          ` : html`
+                            <foreignObject x="14" y="21" width=${node.w - 28} height=${node.h - 22}
+                              class="mg-atlas-node-title-box" aria-hidden="true">
+                              <div dir="auto" class="mg-atlas-node-title">${node.fullClaim}</div>
+                            </foreignObject>
+                          `}
                           ${!isDependencyMap && html`<text x="14" y="80" class="mg-node-sub">${node.subtitle}</text>`}
                           ${heatLabel && html`<text x=${node.w - 10} y=${isDependencyMap ? 15 : 80} text-anchor="end" class="mg-node-heat">${heatLabel}</text>`}
                         </g>
@@ -1816,7 +2143,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   </g>
                 </svg>
 
-                <span class="mg-gesture-hint" aria-hidden="true">스와이프 이동 · 핀치/⌘ 확대</span>
+                <span class="mg-gesture-hint" aria-hidden="true">${isAtlas ? '드래그 이동 · 핀치 또는 +/− 확대' : '드래그 이동 · +/− 확대'}</span>
 
                 ${!atlasOverview && html`<svg
                   class="mg-minimap"
@@ -1864,6 +2191,17 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--gold" /> 종합</span>
                   <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--conflict" /> 충돌</span>
                   <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--people" /> 여러 Keeper 기여</span>
+                  ${overviewPaths && activeGraphLayout.edges.length > 0 && html`
+                    <span class="mg-legend-item mg-atlas-visible-relations" data-testid="mg-overview-relations">
+                      화면 안 관계 ${overviewPaths.relationCount.toLocaleString('ko-KR')} / ${activeGraphLayout.edges.length.toLocaleString('ko-KR')}개
+                      ${overviewPaths.edges.length < overviewPaths.relationCount && ' · 여러 관계가 묶인 선은 굵게 표시'}
+                    </span>
+                  `}
+                  ${atlasRelationships && atlasRelationships.direct.length < relatedEdges.length && html`
+                    <span class="mg-legend-item mg-atlas-visible-relations" data-testid="mg-visible-relations">
+                      선택 관계 화면에 ${atlasRelationships.direct.length.toLocaleString('ko-KR')} / ${relatedEdges.length.toLocaleString('ko-KR')}개
+                    </span>
+                  `}
                 </div>
               ` : html`<div class="mg-legend">
                 <span class="mg-legend-item"><i class="mg-dot mg-dot--ok" /> 정본 · 관측</span>
@@ -1896,7 +2234,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       `}
 
       ${selectedNode && !overviewTab && !showAtlasIndex ? html`
-        <aside ref=${inspectorRef} class="mg-inspector" data-testid="mg-inspector" aria-label="선택한 메모리 노드 상세">
+        <aside ref=${inspectorRef} class=${atlasContext ? 'mg-inspector mg-atlas-record' : 'mg-inspector'}
+          data-testid="mg-inspector" aria-label="선택한 메모리 노드 상세">
           <div class="mg-inspector-head">
             <div class="mg-inspector-meta">
               <strong class="mono">${selectedNode.tag}</strong>
@@ -1923,13 +2262,18 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   철회 대상 선택
                 </button>
               `}
-              <button type="button" class="mg-zoom-btn" onClick=${() => selectNode(null)}>닫기</button>
+              <button type="button" class="mg-zoom-btn" onClick=${() => {
+                if (atlasContext) canvasRef.current?.focus()
+                selectNode(null)
+              }}>닫기</button>
             </div>
           </div>
 
           <${MemoryRelationshipFlow} key=${selectedNode.id} current=${selectedNode} edges=${relatedEdges}
-            nodeById=${nodeById} label=${relationLabel} onFollow=${followNode}>
-            <p class="mg-inspector-claim" ref=${claimRef} tabindex="-1">${selectedNode.fullClaim}</p>
+            nodeById=${nodeById} label=${relationLabel} onFollow=${followNode} readingOrder=${atlasContext}>
+            ${atlasContext
+              ? html`<h4 class="mg-inspector-claim" ref=${claimRef} tabindex="-1">${selectedNode.fullClaim}</h4>`
+              : html`<p class="mg-inspector-claim" ref=${claimRef} tabindex="-1">${selectedNode.fullClaim}</p>`}
 
             ${selectedNode.keepers.length > 0 && html`
               <div class="mg-cat-chips">
@@ -1939,6 +2283,11 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
             <${MemoryEvidence} node=${selectedNode} findClaim=${(id: string) => nodeById.get(`wc:${id}`)} onFollow=${followNode} />
           </${MemoryRelationshipFlow}>
+        </aside>
+      ` : atlasContext ? html`
+        <aside class="mg-inspector mg-atlas-record mg-atlas-record--empty" aria-label="기억 상세">
+          <h4>기억 상세</h4>
+          <p>지도에서 기억을 선택하면 원본 근거와 연결을 볼 수 있습니다.</p>
         </aside>
       ` : interactive && !isAtlas && html`
         <aside class="mg-inspector mg-inspector--empty">기억을 선택하면 연결과 원본 근거가 표시됩니다.</aside>

@@ -1,4 +1,5 @@
 .mg-shell--atlas {
+  --atlas-stage-height: clamp(430px, 62svh, 700px);
   --atlas-surface: color-mix(in oklch, var(--bg-1) 83%, var(--bg-2));
   --atlas-elevated: color-mix(in oklch, var(--fg-1) 3%, var(--atlas-surface));
   --atlas-ink: var(--fg-1);
@@ -40,18 +41,95 @@
   border-block-end: 1px solid var(--atlas-rule);
 }
 
-.mg-shell--world-explorer .mg-heading { padding-block-end: 0.65rem; }
+.mg-shell--world-explorer .mg-heading { flex: 1 1 20rem; padding-block-end: 0.65rem; }
 .mg-shell--world-explorer .mg-title {
   font-size: clamp(2rem, 5.1cqi, 4.3rem);
   font-weight: 695;
   line-height: 0.99;
   letter-spacing: -0.067em;
 }
-.mg-shell--world-explorer .mg-subtitle {
+.mg-shell--world-explorer .mg-heading > :is(.mg-subtitle, .mg-selection-context) {
   margin-block-start: 0.48rem;
+  /* Reserve two title lines and a dateline before selection, at the same scale as the caption. */
+  block-size: 3.3rem;
+}
+
+.mg-selection-context {
+  display: grid;
+  grid-template-columns: 0.9rem minmax(0, max-content) 1.75rem;
+  align-items: start;
+  gap: 0.52rem;
+  min-width: 0;
+}
+
+.mg-selection-point {
+  display: grid;
+  place-items: center;
+  inline-size: 0.85rem;
+  block-size: 0.85rem;
+  margin-block-start: 0.17rem;
+  border: 1px solid color-mix(in oklch, var(--atlas-blue) 72%, var(--atlas-surface));
+  border-radius: 50%;
+}
+
+.mg-selection-point::after {
+  content: '';
+  inline-size: 0.3rem;
+  block-size: 0.3rem;
+  border-radius: inherit;
+  background: var(--atlas-blue);
+  box-shadow: 0 0 0.48rem color-mix(in oklch, var(--atlas-blue) 70%, transparent);
+}
+
+.mg-selection-context strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  color: var(--atlas-ink);
+  font-size: 0.94rem;
+  font-weight: 640;
+  line-height: 1.06rem;
+}
+
+.mg-selection-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  margin-block-start: 0.16rem;
   color: var(--fg-2);
+  font-size: 0.7rem;
+  line-height: 1rem;
   font-variant-numeric: tabular-nums;
-  font-size: 0.78rem;
+}
+
+.mg-selection-context time { font-family: var(--font-mono); white-space: nowrap; }
+
+.mg-selection-context button {
+  display: grid;
+  place-items: center;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--fg-2);
+  cursor: pointer;
+  font-size: 1rem;
+}
+
+.mg-selection-context button:hover { color: var(--fg-1); }
+
+@container (max-width: 20rem) {
+  .mg-shell--world-explorer .mg-heading > :is(.mg-subtitle, .mg-selection-context) { block-size: 4.36rem; }
+  .mg-selection-context strong { -webkit-line-clamp: 3; }
+}
+
+@media (forced-colors: active) {
+  .mg-selection-point { border-color: Highlight; }
+  .mg-selection-point::after { forced-color-adjust: none; background: CanvasText; }
 }
 
 .mg-shell--world-explorer :is(.mg-segmented--world, .mg-world-renderers) {
@@ -126,6 +204,24 @@
 .mg-shell--atlas .mg-heading .mg-subtitle { font-family: inherit; }
 .mg-shell--atlas .mg-world-renderers { justify-self: end; }
 
+.mg-atlas-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content max-content;
+}
+
+.mg-atlas-controls .mg-zoom-btn { white-space: nowrap; }
+
+.mg-atlas-selection-actions .mg-zoom-btn:disabled {
+  border-color: var(--line-1);
+  color: var(--fg-3);
+  cursor: default;
+}
+
+.mg-atlas-viewport-controls .mg-seg-count {
+  min-inline-size: 4ch;
+  text-align: center;
+}
+
 .mg-atlas-caption {
   align-self: center;
   display: flex;
@@ -136,11 +232,15 @@
   color: var(--fg-2);
 }
 
-.mg-atlas-zoom-hint { margin-inline-start: 0.3rem; color: var(--fg-2); }
-
 .mg-atlas-caption strong {
   font: 650 0.93rem var(--font-mono);
   color: var(--fg-1);
+}
+
+.mg-atlas-caption .mg-atlas-caption-territory {
+  min-width: 0;
+  font-family: inherit;
+  overflow-wrap: anywhere;
 }
 
 .mg-shell--atlas .mg-world-scope {
@@ -158,7 +258,7 @@
 .mg-shell--atlas .mg-stage-wrap {
   border-color: var(--atlas-rule);
   border-radius: var(--r-md, 10px);
-  height: clamp(430px, 62svh, 700px);
+  height: var(--atlas-stage-height);
   background: var(--atlas-surface);
 }
 
@@ -170,24 +270,51 @@
 .mg-atlas-territory--err { --territory: var(--atlas-pink); }
 .mg-atlas-territory--stalled { --territory: var(--atlas-lilac); }
 
-.mg-atlas-territory-box {
-  fill: var(--atlas-elevated);
-  stroke: var(--atlas-rule);
-  stroke-width: 1;
+.mg-world-map {
+  background-image: radial-gradient(circle at 1px 1px, color-mix(in oklch, var(--atlas-ink) 11%, transparent) 0.7px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.mg-atlas-territory-land { pointer-events: none; }
+.mg-atlas-territory-hitbox { fill: transparent; pointer-events: none; }
+.mg-atlas-territory[role='button'] { cursor: zoom-in; }
+.mg-atlas-territory[role='button'] .mg-atlas-territory-hitbox { pointer-events: all; }
+
+.mg-atlas-territory-boundary,
+.mg-atlas-territory-contour {
+  stroke: var(--territory);
   vector-effect: non-scaling-stroke;
 }
 
-.mg-atlas-territory.is-compressed .mg-atlas-territory-box {
-  fill: color-mix(in oklch, var(--territory) 16%, var(--atlas-surface));
-  stroke: none;
+.mg-atlas-territory-boundary {
+  fill: var(--territory);
+  fill-opacity: 0.045;
+  stroke-opacity: 0.4;
+  stroke-width: 1.15;
 }
 
-.mg-atlas-territory[role='button'] { cursor: zoom-in; }
-.mg-atlas-territory[role='button']:hover .mg-atlas-territory-box,
-.mg-atlas-territory[role='button']:focus-visible .mg-atlas-territory-box {
-  fill: color-mix(in oklch, var(--territory) 10%, var(--atlas-surface));
-  stroke: var(--territory);
+.mg-atlas-territory-contour { fill: none; stroke-opacity: 0.16; stroke-width: 0.85; }
+.mg-atlas-territory-contour:last-child { stroke-opacity: 0.09; }
+.mg-atlas-territory.is-compressed .mg-atlas-territory-boundary { fill-opacity: 0.13; }
+
+.mg-atlas-territory.has-selection .mg-atlas-territory-boundary,
+.mg-atlas-territory[role='button']:hover .mg-atlas-territory-boundary {
+  fill-opacity: 0.085;
+  stroke-opacity: 0.8;
   stroke-width: 1.5;
+}
+
+.mg-atlas-territory[role='button']:focus-visible .mg-atlas-territory-boundary {
+  stroke: var(--atlas-ink);
+  stroke-opacity: 1;
+  stroke-width: 2;
+}
+
+.mg-atlas-territory[role='button']:focus-visible .mg-atlas-territory-hitbox {
+  stroke: var(--atlas-ink);
+  stroke-dasharray: 2 3;
+  stroke-opacity: 0.45;
+  vector-effect: non-scaling-stroke;
 }
 
 .mg-atlas-territory-title {
@@ -211,7 +338,6 @@
 .mg-atlas-overview { pointer-events: none; }
 .mg-atlas-overview-links {
   stroke: currentColor;
-  stroke-width: 0.5px;
   fill: none;
   opacity: 0.66;
   vector-effect: non-scaling-stroke;
@@ -228,7 +354,9 @@
 
 .mg-atlas-overview-marks.is-context { opacity: 0.39; stroke-width: 0.9px; }
 
-.mg-shell--atlas .mg-node-title { font-size: 14px; font-weight: 620; }
+.mg-atlas-overview-selection-ring { fill: var(--atlas-surface); fill-opacity: 0.8; stroke: var(--atlas-blue); }
+.mg-atlas-overview-selection-pin { fill: var(--atlas-ink); }
+
 .mg-shell--atlas .mg-node-tag { letter-spacing: 0.03em; }
 .mg-shell--atlas .mg-node.is-dimmed { opacity: 0.46; }
 .mg-shell--atlas .mg-node-rect {
@@ -247,6 +375,11 @@
 .mg-shell--atlas .mg-edge-path.is-active { opacity: 1; }
 .mg-shell--atlas .mg-edge-path.is-dimmed { opacity: 0.26; }
 .mg-shell--atlas .mg-stage-svg.is-panning :is(.mg-node, .mg-node-rect, .mg-edge-path) { transition: none; }
+
+.mg-atlas-visible-relations {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
 
 .mg-atlas-contributors {
   fill: none;
@@ -394,9 +527,49 @@
 .mg-atlas-index-range { margin-inline-end: auto; }
 .mg-atlas-index-empty { margin: 0; padding-block: 1rem; border-block: 1px solid var(--atlas-rule); }
 
-@container (min-width: 1050px) {
-  .mg-shell--atlas .mg-content--interactive > .mg-inspector {
-    max-height: clamp(430px, 62svh, 700px);
+.mg-content--atlas-context .mg-atlas-record {
+  min-width: 0;
+  gap: 1.05rem;
+  padding-block: 1rem;
+}
+
+.mg-atlas-record--empty { display: none; }
+.mg-atlas-record--empty :is(h4, p) { margin: 0; }
+.mg-atlas-record--empty p { max-width: 27ch; color: var(--fg-2); font-size: 0.9rem; line-height: 1.56; }
+
+.mg-atlas-record .mg-inspector-meta .mono { overflow-wrap: anywhere; }
+.mg-atlas-record .mg-flow .mg-inspector-claim {
+  color: var(--atlas-ink);
+  font-size: 1.42rem;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.035em;
+  text-wrap: pretty;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.mg-atlas-record .mg-flow-current > .mg-evidence { margin-block-end: 0.35rem; }
+.mg-atlas-record .mg-evidence .mg-link-btn { color: var(--atlas-blue); text-decoration: underline; text-underline-offset: 0.24em; }
+.mg-atlas-record .mg-flow-incoming .mg-flow-arrow,
+.mg-atlas-record .mg-flow-outgoing .mg-flow-arrow { display: none; }
+
+@container (min-width: 70rem) {
+  .mg-content--atlas-context {
+    grid-template-columns: minmax(0, 1fr) clamp(17.5rem, 27%, 21rem);
+    column-gap: clamp(1.25rem, 2cqi, 2rem);
+    align-items: start;
+  }
+
+  .mg-content--atlas-context > :is(.mg-stage-wrap, .mg-legend) { grid-column: 1; }
+
+  .mg-content--atlas-context > .mg-atlas-record {
+    grid-area: 1 / 2 / span 2;
+    display: flex;
+    max-height: var(--atlas-stage-height);
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scrollbar-gutter: stable;
   }
 }
 
@@ -417,6 +590,17 @@
   }
   .mg-segmented--matrix .mg-seg-btn { white-space: normal; }
   .mg-shell--atlas .mg-zoom-bar { flex-wrap: wrap; }
+  .mg-atlas-controls { grid-template-columns: minmax(0, 1fr) max-content; }
+  .mg-atlas-controls .mg-zoom-bar { flex-wrap: nowrap; }
+  .mg-atlas-controls .mg-zoom-btn { min-inline-size: 2rem; min-block-size: 2rem; }
+  .mg-atlas-viewport-controls { grid-column: 1 / -1; }
+  .mg-atlas-controls .mg-atlas-caption,
+  .mg-atlas-controls .mg-atlas-caption-territory {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .mg-atlas-index { justify-content: flex-start; }
   .mg-atlas-index-tools { width: 100%; }
   .mg-atlas-index-list { grid-template-columns: minmax(0, 1fr); }

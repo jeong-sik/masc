@@ -1,4 +1,4 @@
-import type { GraphBounds, MemoryGraphLayout } from './memory-graph-model'
+import type { GraphBounds, GraphEdgePath, GraphNodeBox, MemoryGraphLayout } from './memory-graph-model'
 
 interface Box {
   readonly bounds: GraphBounds
@@ -101,7 +101,7 @@ export function indexMemoryGraphScene(layout: MemoryGraphLayout) {
   const nodeBounds = new Map(layout.nodes.map((node) => [node.id, boundsOfRect(node)]))
   const findNodes = indexBoxes(layout.nodes, (node) => nodeBounds.get(node.id))
   const findClusters = indexBoxes(layout.clusters, boundsOfRect)
-  const findEdges = indexBoxes(layout.edges, (edge) => {
+  const buildIntersectingEdges = () => indexBoxes(layout.edges, (edge) => {
     const from = nodeBounds.get(edge.fromId)
     const to = nodeBounds.get(edge.toId)
     if (!from || !to) return undefined
@@ -109,11 +109,105 @@ export function indexMemoryGraphScene(layout: MemoryGraphLayout) {
     // without curve geometry keep the previous endpoint-box behavior.
     return edge.pathBounds ?? enclosingBounds([{ bounds: from }, { bounds: to }])
   })
+  type OrderedEdge = { readonly edge: GraphEdgePath; readonly order: number }
+  function buildEndpointPairs() {
+    const outgoing = new Map<string, Map<string, OrderedEdge[]>>()
+    layout.edges.forEach((edge, order) => {
+      let targets = outgoing.get(edge.fromId)
+      if (!targets) {
+        targets = new Map()
+        outgoing.set(edge.fromId, targets)
+      }
+      const pair = targets.get(edge.toId)
+      if (pair) pair.push({ edge, order })
+      else targets.set(edge.toId, [{ edge, order }])
+    })
+    return outgoing
+  }
+  let findIntersectingEdges: ReturnType<typeof buildIntersectingEdges> | undefined
+  let edgesByEndpoints: ReturnType<typeof buildEndpointPairs> | undefined
+
   return {
     visibleClusters: findClusters,
     visibleNodes: findNodes,
     visible(bounds: GraphBounds) {
+      const findEdges = findIntersectingEdges ??= buildIntersectingEdges()
       return { nodes: findNodes(bounds), edges: findEdges(bounds), clusters: findClusters(bounds) }
     },
+    visibleWithEndpoints(bounds: GraphBounds, overscan: GraphBounds) {
+      const endpoints = new Set(findNodes(bounds).map(({ id }) => id))
+      const outgoing = edgesByEndpoints ??= buildEndpointPairs()
+      const visibleEdges: OrderedEdge[] = []
+      for (const source of endpoints) {
+        const targets = outgoing.get(source)
+        if (!targets) continue
+        // Query only local endpoints when a hub has many offscreen targets.
+        const candidates = targets.size < endpoints.size ? targets.keys() : endpoints
+        for (const target of candidates) {
+          if (!endpoints.has(target)) continue
+          const links = targets.get(target)
+          if (!links) continue
+          for (const link of links) {
+            const pathBounds = link.edge.pathBounds
+            if (!pathBounds || intersects(pathBounds, bounds)) visibleEdges.push(link)
+          }
+        }
+      }
+      visibleEdges.sort((a, b) => a.order - b.order)
+      return {
+        nodes: findNodes(overscan),
+        edges: visibleEdges.map(({ edge }) => edge),
+        clusters: findClusters(overscan),
+      }
+    },
   }
+}
+
+function createPreparedGraph(layout: MemoryGraphLayout) {
+  let nodesById: ReadonlyMap<string, GraphNodeBox> | undefined
+  let nodeIdsByRawId: ReadonlyMap<string, string> | undefined
+  let incidentEdges: ReadonlyMap<string, readonly GraphEdgePath[]> | undefined
+  let spatialIndex: ReturnType<typeof indexMemoryGraphScene> | undefined
+  let minimapPath: string | undefined
+  return {
+    get nodesById() {
+      return nodesById ??= new Map(layout.nodes.map((node) => [node.id, node]))
+    },
+    get nodeIdsByRawId() {
+      return nodeIdsByRawId ??= new Map(layout.nodes.map((node) => [node.rawId, node.id]))
+    },
+    get incidentEdges() {
+      if (!incidentEdges) {
+        const byNode = new Map<string, GraphEdgePath[]>()
+        const append = (id: string, edge: GraphEdgePath) => {
+          const edges = byNode.get(id)
+          if (edges) edges.push(edge)
+          else byNode.set(id, [edge])
+        }
+        for (const edge of layout.edges) {
+          append(edge.fromId, edge)
+          if (edge.toId !== edge.fromId) append(edge.toId, edge)
+        }
+        incidentEdges = byNode
+      }
+      return incidentEdges
+    },
+    get spatialIndex() {
+      return spatialIndex ??= indexMemoryGraphScene(layout)
+    },
+    get minimapPath() {
+      return minimapPath ??= layout.nodes.map(({ x, y, w, h }) => `M${x},${y}h${w}v${h}h-${w}z`).join(' ')
+    },
+  }
+}
+
+const preparedGraphs = new WeakMap<MemoryGraphLayout, ReturnType<typeof createPreparedGraph>>()
+
+/** Keep immutable geometry and indexes available while alternate views are open. */
+export function prepareMemoryGraph(layout: MemoryGraphLayout) {
+  const cached = preparedGraphs.get(layout)
+  if (cached) return cached
+  const prepared = createPreparedGraph(layout)
+  preparedGraphs.set(layout, prepared)
+  return prepared
 }

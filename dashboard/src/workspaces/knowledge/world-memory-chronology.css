@@ -114,7 +114,9 @@
   font-weight: 650;
 }
 
-.wc-axis-lane svg {
+.wc-axis-track { position: relative; }
+
+.wc-axis-track svg {
   display: block;
   width: 100%;
   height: 1rem;
@@ -124,6 +126,34 @@
 
 .wc-axis-baseline { fill: none; stroke: var(--wc-rule); }
 .wc-axis-marks { fill: none; stroke: var(--wc-kind-ink); stroke-width: 1.5; stroke-linecap: round; }
+
+.wc-axis-selection {
+  position: absolute;
+  inset-block-start: 50%;
+  display: grid;
+  place-items: center;
+  inline-size: 0.7rem;
+  block-size: 0.7rem;
+  translate: -50% -50%;
+  color: var(--atlas-blue, var(--info-fg));
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: var(--atlas-surface, var(--bg-1));
+  box-shadow: 0 0 0.42rem color-mix(in oklch, currentColor 42%, transparent);
+}
+
+.wc-axis-selection::before {
+  content: '';
+  inline-size: 0.23rem;
+  block-size: 0.23rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+@media (forced-colors: active) {
+  .wc-axis-selection { color: Highlight; background: Canvas; }
+  .wc-axis-selection::before { forced-color-adjust: none; background: CanvasText; }
+}
 
 .wc-axis-labels {
   display: flex;
@@ -280,6 +310,22 @@
 
 .wc-entry .wc-entry-id { font-family: var(--font-mono); font-size: 0.74rem; }
 
+.wc-entry-relation {
+  display: grid;
+  gap: 0.32rem;
+  margin: 0.5rem 0 0;
+  font-size: 0.83rem;
+}
+
+.wc-entry-relation > div {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.55rem;
+}
+
+.wc-entry-relation dt { color: var(--fg-2); font-size: 0.76rem; }
+.wc-entry-relation dd { margin: 0; color: var(--fg-1); overflow-wrap: anywhere; }
+
 .wc-entry-before { margin-block-start: 0.42rem; }
 .wc-entry-before summary { width: fit-content; color: var(--info-fg); cursor: pointer; font-size: 0.79rem; }
 .wc-entry-before summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
@@ -335,6 +381,7 @@
     gap: 0.38rem 0.88rem;
   }
   .wc-entries { --wc-time-col: 3.45rem; }
+  .wc-chosen :is(.wc-entries, .wc-entry) { --wc-time-col: 4.2rem; }
   .wc-entry-actions {
     grid-column: 2;
     display: flex;

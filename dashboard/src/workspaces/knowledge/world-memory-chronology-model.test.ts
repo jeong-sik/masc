@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { decodeWorldDiff, type WorldClaimRow } from './types'
-import { buildWorldMemoryChronology } from './world-memory-chronology-model'
+import { buildWorldMemoryChronology, findDatedWorldMemoryRelation } from './world-memory-chronology-model'
 
 function decode(raw: unknown) {
   const decoded = decodeWorldDiff(raw)
@@ -102,5 +102,31 @@ describe('World Memory chronology', () => {
     expect(chronology.events.at(-1)).toMatchObject({
       claimLabel: 'Only the old wording was recorded', factId: null, currentClaimId: null, summary: null,
     })
+  })
+
+  it('joins relation details only to the exact typed revision and takes its timestamp from history', () => {
+    const diff = decode({
+      revisions: [
+        { rev: 20, fact_id: 'visible-fact', op: 'edge_added', recorded_at: '2026-12-02T14:00:00Z' },
+        { rev: 21, fact_id: 'source', op: 'edge_added', recorded_at: '2026-12-02T14:00:00Z' },
+        { rev: 22, fact_id: 'visible-fact', op: 'edge_added', recorded_at: 'bad-date' },
+      ],
+      updated: [{ seq: 20, fact_id: 'visible-fact', claim_text: 'A separate edit', recorded_at: '2026-12-02T17:00:00Z' }],
+    })
+    const currentEdge = {
+      fromFactId: 'visible-fact', toFactId: 'source', kind: 'refines' as const, reason: 'Recorded verification',
+      createdSeq: 20, createdAt: 42, actor: null,
+    }
+    const claims = [visibleClaim, { ...visibleClaim, claimId: 'source', claim: 'Source wording' }]
+    const chronology = buildWorldMemoryChronology(diff, claims,
+      [currentEdge, { ...currentEdge, createdSeq: 21 }, { ...currentEdge, createdSeq: 22 }])
+    expect(findDatedWorldMemoryRelation(chronology.events, { seq: 20, factId: 'visible-fact' })).toMatchObject({
+      kind: 'edge_added',
+      timestampSec: Date.parse('2026-12-02T14:00:00Z') / 1000,
+      relation: { kind: 'refines', sourceTitle: 'Source wording', resultTitle: 'Current wording', reason: 'Recorded verification' },
+    })
+    expect(chronology.events.find(({ seq }) => seq === 21)?.relation).toBeUndefined()
+    expect(findDatedWorldMemoryRelation(chronology.events, { seq: 21, factId: 'visible-fact' })).toBeUndefined()
+    expect(findDatedWorldMemoryRelation(chronology.events, { seq: 22, factId: 'visible-fact' })).toBeUndefined()
   })
 })

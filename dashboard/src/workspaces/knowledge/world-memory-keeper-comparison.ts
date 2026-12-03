@@ -1,10 +1,11 @@
 import './world-memory-keeper-comparison.css'
 import { html } from 'htm/preact'
-import { useMemo, useState } from 'preact/hooks'
+import { useMemo } from 'preact/hooks'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { labelForWorldEdgeKind, type WorldMemoryEdge } from './memory-graph-model'
 import { asNonEmptyString, type WorldClaimRow } from './types'
 import { projectWorldMemoryKeeperEvidence, type WorldMemoryKeeperRelation } from './world-memory-keeper-evidence'
+import type { WorldMemoryRelationRevisionRef } from './world-memory-chronology-model'
 import type { indexWorldMemoryParticipation } from './world-memory-participation'
 
 interface KeeperComparisonProps {
@@ -12,24 +13,36 @@ interface KeeperComparisonProps {
   readonly edges: readonly WorldMemoryEdge[]
   readonly participation: ReturnType<typeof indexWorldMemoryParticipation>
   readonly visibleClaimIds?: ReadonlySet<string>
-  readonly initialKeepers: ReadonlySet<string>
+  readonly selectedClaimId: string | null
+  readonly state: WorldMemoryKeeperComparisonState
+  readonly onChange: (update: (state: WorldMemoryKeeperComparisonState) => WorldMemoryKeeperComparisonState) => void
   readonly onOpenClaim: (claimId: string) => void
+  readonly onOpenRelation: (ref: WorldMemoryRelationRevisionRef) => void
 }
 
 type KeeperPair = readonly [first: string, second: string]
 type EvidenceView = 'shared' | 'relations'
+
+export interface WorldMemoryKeeperComparisonState {
+  readonly pair: KeeperPair
+  readonly evidenceView: EvidenceView | null
+  readonly page: number
+}
+
 const PAGE_SIZE = 12
 
-function ClaimCard({ claim, pair, onOpenClaim }: {
+function ClaimCard({ claim, pair, selectedClaimId, onOpenClaim }: {
   readonly claim: WorldClaimRow | undefined
   readonly pair: KeeperPair
+  readonly selectedClaimId: string | null
   readonly onOpenClaim: (claimId: string) => void
 }) {
   if (!claim) return null
   const proposer = claim.provenance?.kind === 'proposed_by' ? asNonEmptyString(claim.provenance.keeperId) : null
   const contributors = new Set(claim.supportingKeepers.map(asNonEmptyString))
   return html`
-    <button type="button" class="wk-comparison-claim" onClick=${() => onOpenClaim(claim.claimId)}>
+    <button type="button" class="wk-comparison-claim" aria-current=${claim.claimId === selectedClaimId ? 'true' : undefined}
+      onClick=${() => onOpenClaim(claim.claimId)}>
       <span class="wk-comparison-claim-category">${claim.category ?? 'fact'}</span>
       <strong>${claim.claim}</strong>
       <span class="wk-comparison-roles">
@@ -47,38 +60,42 @@ function ClaimCard({ claim, pair, onOpenClaim }: {
   `
 }
 
-function ClaimRelation({ record, claims, pair, onOpenClaim }: {
+function ClaimRelation({ record, claims, pair, selectedClaimId, onOpenClaim, onOpenRelation }: {
   readonly record: WorldMemoryKeeperRelation
   readonly claims: ReadonlyMap<string, WorldClaimRow>
   readonly pair: KeeperPair
+  readonly selectedClaimId: string | null
   readonly onOpenClaim: (claimId: string) => void
+  readonly onOpenRelation: (ref: WorldMemoryRelationRevisionRef) => void
 }) {
   const directed = record.kind === 'directed'
   const leftId = directed ? record.sourceClaimId : record.leftClaimId
   const rightId = directed ? record.resultClaimId : record.rightClaimId
   const kind = directed ? record.relation : 'contradicts'
+  const seq = record.createdSeq
   return html`
     <li class=${`wk-comparison-record wk-comparison-record--${kind}`}>
       <div class="wk-comparison-path">
-        <${ClaimCard} claim=${claims.get(leftId)} pair=${pair} onOpenClaim=${onOpenClaim} />
+        <${ClaimCard} claim=${claims.get(leftId)} pair=${pair} selectedClaimId=${selectedClaimId} onOpenClaim=${onOpenClaim} />
         <span class="wk-comparison-relation" aria-label=${directed ? `출처에서 결과로 ${labelForWorldEdgeKind(kind)}` : '두 주장 사이의 충돌'}>
           <b aria-hidden="true">${directed ? '→' : '↔'}</b> ${labelForWorldEdgeKind(kind)}
         </span>
-        <${ClaimCard} claim=${claims.get(rightId)} pair=${pair} onOpenClaim=${onOpenClaim} />
+        <${ClaimCard} claim=${claims.get(rightId)} pair=${pair} selectedClaimId=${selectedClaimId} onOpenClaim=${onOpenClaim} />
       </div>
       ${record.reason && html`<p class="wk-comparison-reason">${record.reason}</p>`}
+      ${seq !== null && Number.isSafeInteger(seq) && seq > 0 && html`
+        <button class="wk-comparison-revision" type="button"
+          onClick=${() => onOpenRelation({ seq, factId: record.recordedFactId })}>
+          관계 기록 r${seq} 보기 <span aria-hidden="true">↗</span>
+        </button>
+      `}
     </li>
   `
 }
 
 export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
-  const { participation, edges, visibleClaimIds, claims, onOpenClaim } = props
-  const [pair, setPair] = useState<KeeperPair>(() => {
-    const [first = '', second = ''] = props.initialKeepers
-    return [first, second]
-  })
-  const [evidenceView, setEvidenceView] = useState<EvidenceView | null>(null)
-  const [page, setPage] = useState(0)
+  const { participation, edges, visibleClaimIds, claims, selectedClaimId, onOpenClaim, onOpenRelation, onChange, state } = props
+  const { pair, evidenceView, page } = state
   const [first, second] = pair
   const firstAvailable = participation.byKeeper.has(first) ? first : ''
   const secondAvailable = participation.byKeeper.has(second) ? second : ''
@@ -96,14 +113,15 @@ export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
   const end = start + PAGE_SIZE
 
   const chooseView = (view: EvidenceView) => {
-    setPage(0)
-    setEvidenceView(view)
+    onChange((current) => ({ ...current, evidenceView: view, page: 0 }))
   }
 
   const chooseKeeper = (index: number, value: string) => {
-    setPage(0)
-    setEvidenceView(null)
-    setPair((current) => index === 0 ? [value, current[1]] : [current[0], value])
+    onChange(({ pair: [first, second] }) => ({
+      pair: index === 0 ? [value, second] : [first, value],
+      evidenceView: null,
+      page: 0,
+    }))
   }
 
   return html`
@@ -145,18 +163,21 @@ export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
             ${activeView === 'shared'
               ? evidence.sharedClaimIds.slice(start, end).map((claimId) => html`
                   <li key=${claimId} class="wk-comparison-record">
-                    <${ClaimCard} claim=${claimById.get(claimId)} pair=${pair} onOpenClaim=${onOpenClaim} />
+                    <${ClaimCard} claim=${claimById.get(claimId)} pair=${pair}
+                      selectedClaimId=${selectedClaimId} onOpenClaim=${onOpenClaim} />
                   </li>`)
-              : evidence.relations.slice(start, end).map((record, index) => html`
-                  <${ClaimRelation} key=${start + index} record=${record} claims=${claimById} pair=${pair} onOpenClaim=${onOpenClaim} />`)}
+              : evidence.relations.slice(start, end).map((record) => html`
+                  <${ClaimRelation} key=${record.createdSeq === null ? JSON.stringify(record) : JSON.stringify([record.recordedFactId, record.createdSeq])}
+                    record=${record} claims=${claimById} pair=${pair}
+                    selectedClaimId=${selectedClaimId} onOpenClaim=${onOpenClaim} onOpenRelation=${onOpenRelation} />`)}
           </ul>
           ${records > PAGE_SIZE && html`
             <div class="wk-comparison-pages" role="group" aria-label="관계 근거 페이지">
               <button type="button" class="mg-zoom-btn" aria-disabled=${currentPage === 0}
-                onClick=${() => { if (currentPage > 0) setPage(currentPage - 1) }}>이전</button>
+              onClick=${() => { if (currentPage > 0) onChange((current) => ({ ...current, page: currentPage - 1 })) }}>이전</button>
               <span aria-live="polite">${start + 1}–${Math.min(end, records)} / ${records.toLocaleString()}</span>
               <button type="button" class="mg-zoom-btn" aria-disabled=${end >= records}
-                onClick=${() => { if (end < records) setPage(currentPage + 1) }}>다음</button>
+              onClick=${() => { if (end < records) onChange((current) => ({ ...current, page: currentPage + 1 })) }}>다음</button>
             </div>`}
         `}
       `}

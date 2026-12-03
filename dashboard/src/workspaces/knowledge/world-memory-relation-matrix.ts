@@ -1,14 +1,27 @@
 import './world-memory-relation-matrix.css'
 import { html } from 'htm/preact'
 import { useMemo, useState } from 'preact/hooks'
+import type { TimeWindow } from '../../core/time-window'
 import type { GraphEdgePath, GraphNodeBox, MemoryGraphLayout } from './memory-graph-model'
 
 interface RelationMatrixProps {
   readonly layout: MemoryGraphLayout
   /** When set, both claims must have a recorded change in the selected period. */
   readonly changedClaimIds: ReadonlySet<string> | null
+  readonly window: TimeWindow
+  readonly position?: { current: WorldMemoryMatrixPosition | null }
   readonly selectedClaimId: string | null
   readonly onSelectClaim: (claimId: string) => void
+}
+
+export interface WorldMemoryMatrixPosition {
+  readonly window: TimeWindow
+  readonly claimId: string | null
+  readonly cellKey?: string
+  readonly rowPage?: number
+  readonly columnPage?: number
+  readonly evidencePage?: number
+  readonly relationId?: string
 }
 
 interface MatrixRelation {
@@ -69,12 +82,6 @@ function projectMatrix(layout: MemoryGraphLayout, changedClaimIds: ReadonlySet<s
   return { categories: [...categories].sort((a, b) => a.localeCompare(b)), cells, cellsByClaimId, defaultCell, maxCount }
 }
 
-interface AxisPages {
-  readonly period: ReadonlySet<string> | null
-  readonly row?: number
-  readonly column?: number
-}
-
 interface PagerProps {
   readonly label: string
   readonly page: number
@@ -98,15 +105,15 @@ function MatrixPager({ label, page, total, pageSize, onChange }: PagerProps) {
 }
 
 function MatrixEvidence({
-  cell, selectedClaimId, onSelectClaim,
+  cell, selectedClaimId, page, onPage, onSelectClaim,
 }: {
   readonly cell: RelationCell
   readonly selectedClaimId: string | null
-  readonly onSelectClaim: (claimId: string) => void
+  readonly page: number
+  readonly onPage: (page: number) => void
+  readonly onSelectClaim: (claimId: string, relationId: string) => void
 }) {
-  const [page, setPage] = useState(0)
-  const activePage = Math.min(page, Math.ceil(cell.relations.length / RELATION_PAGE_SIZE) - 1)
-  const start = activePage * RELATION_PAGE_SIZE
+  const start = page * RELATION_PAGE_SIZE
 
   return html`
     <section class="wm-matrix-evidence" aria-label="관계 근거">
@@ -118,38 +125,64 @@ function MatrixEvidence({
         ${cell.relations.slice(start, start + RELATION_PAGE_SIZE).map(({ edge, source, result }) => html`
           <li key=${edge.id}>
             <button class="wm-matrix-claim" type="button" aria-pressed=${source.rawId === selectedClaimId}
-              onClick=${() => onSelectClaim(source.rawId)} aria-label=${`출처 기억 · ${source.fullClaim}`}>
+              onClick=${() => onSelectClaim(source.rawId, edge.id)} aria-label=${`출처 기억 · ${source.fullClaim}`}>
               ${source.fullClaim}
             </button>
             <span class="wm-matrix-kind">${edge.label} <span aria-hidden="true">→</span></span>
             <button class="wm-matrix-claim" type="button" aria-pressed=${result.rawId === selectedClaimId}
-              onClick=${() => onSelectClaim(result.rawId)} aria-label=${`결과 기억 · ${result.fullClaim}`}>
+              onClick=${() => onSelectClaim(result.rawId, edge.id)} aria-label=${`결과 기억 · ${result.fullClaim}`}>
               ${result.fullClaim}
             </button>
             ${edge.reason && html`<p class="wm-matrix-reason">${edge.reason}</p>`}
           </li>
         `)}
       </ul>
-      <${MatrixPager} label="관계 목록" page=${activePage} total=${cell.relations.length}
-        pageSize=${RELATION_PAGE_SIZE} onChange=${setPage} />
+      <${MatrixPager} label="관계 목록" page=${page} total=${cell.relations.length}
+        pageSize=${RELATION_PAGE_SIZE} onChange=${onPage} />
     </section>
   `
 }
 
-export function WorldMemoryRelationMatrix({ layout, changedClaimIds, selectedClaimId, onSelectClaim }: RelationMatrixProps) {
+export function WorldMemoryRelationMatrix({
+  layout, changedClaimIds, window, position, selectedClaimId, onSelectClaim,
+}: RelationMatrixProps) {
   const matrix = useMemo(() => projectMatrix(layout, changedClaimIds), [layout, changedClaimIds])
-  const [chosenKey, setChosenKey] = useState<string | null>(null)
-  const [axisPages, setAxisPages] = useState<AxisPages | null>(null)
-  const manualPages = axisPages?.period === changedClaimIds ? axisPages : null
+  const [draft, setDraft] = useState(() => position?.current ?? null)
+  const manual = draft?.window === window && draft.claimId === selectedClaimId ? draft : null
+  const remember = (next: WorldMemoryMatrixPosition) => {
+    if (position) position.current = next
+    setDraft(next)
+  }
   const relatedCells = selectedClaimId ? matrix.cellsByClaimId.get(selectedClaimId) : undefined
-  const chosen = (chosenKey === null ? undefined : matrix.cells.get(chosenKey)) ?? relatedCells?.values().next().value
+  const manualCell = manual?.cellKey === undefined ? undefined : matrix.cells.get(manual.cellKey)
+  const relationId = manual?.relationId
+  const recorded = useMemo(() => {
+    if (relationId === undefined || !relatedCells) return undefined
+    for (const cell of relatedCells) {
+      const index = cell.relations.findIndex(({ edge }) => edge.id === relationId)
+      if (index >= 0) return { cell, index }
+    }
+    return undefined
+  }, [relatedCells, relationId])
+  const chosen = recorded?.cell
+    ?? (manualCell && (relationId === undefined || relatedCells?.has(manualCell)) ? manualCell : undefined)
+    ?? relatedCells?.values().next().value
     ?? matrix.defaultCell
+  const relatedEntry = useMemo(() => {
+    if (!chosen || selectedClaimId === null) return -1
+    return recorded?.index ?? chosen.relations.findIndex(({ source, result }) =>
+      source.rawId === selectedClaimId || result.rawId === selectedClaimId)
+  }, [chosen, selectedClaimId, recorded])
+  const linkedPage = Math.floor(Math.max(0, relatedEntry) / RELATION_PAGE_SIZE)
+  const manualEvidencePage = manual?.cellKey === chosen?.key ? manual?.evidencePage : undefined
+  const evidencePage = Math.min(manualEvidencePage ?? linkedPage,
+    Math.max(0, Math.ceil((chosen?.relations.length ?? 0) / RELATION_PAGE_SIZE) - 1))
   const pageContaining = (category: string | undefined) => category
     ? Math.floor(matrix.categories.indexOf(category) / AXIS_PAGE_SIZE)
     : 0
   const lastAxisPage = Math.max(0, Math.ceil(matrix.categories.length / AXIS_PAGE_SIZE) - 1)
-  const activeRow = Math.min(manualPages?.row ?? pageContaining(chosen?.sourceCategory), lastAxisPage)
-  const activeColumn = Math.min(manualPages?.column ?? pageContaining(chosen?.resultCategory), lastAxisPage)
+  const activeRow = Math.min(manual?.rowPage ?? pageContaining(chosen?.sourceCategory), lastAxisPage)
+  const activeColumn = Math.min(manual?.columnPage ?? pageContaining(chosen?.resultCategory), lastAxisPage)
   const axes = (page: number) => matrix.categories.slice(page * AXIS_PAGE_SIZE, (page + 1) * AXIS_PAGE_SIZE)
   const columns = axes(activeColumn)
 
@@ -161,6 +194,11 @@ export function WorldMemoryRelationMatrix({ layout, changedClaimIds, selectedCla
           ? '조회 기간에 변경 기록이 있는 기억 사이의 현재 관계입니다. 행에서 열 방향으로 읽습니다.'
           : '현재 공개 기억 사이의 관계입니다. 행에서 열 방향으로 읽습니다.'}</p>
       </header>
+      ${chosen && selectedClaimId !== null && !relatedCells && html`
+        <p class="wm-matrix-context" role="status">${changedClaimIds
+          ? '선택한 기억과 연결된 방향 관계가 이 조회 기간에 없습니다.'
+          : '선택한 기억과 연결된 공개 방향 관계가 없습니다.'}</p>
+      `}
       ${!chosen ? html`<p class="mg-empty" role="status">
         ${changedClaimIds ? '이 기간의 변경 기록에서 표시할 방향 관계가 없습니다.' : '현재 표시할 방향 관계가 없습니다.'}
       </p>` : html`
@@ -194,7 +232,8 @@ export function WorldMemoryRelationMatrix({ layout, changedClaimIds, selectedCla
                           aria-pressed=${cell.key === chosen?.key}
                           aria-label=${`${categoryName(sourceCategory)}에서 ${categoryName(resultCategory)}까지 ${NUMBER.format(count)}건`}
                           style=${{ '--wm-matrix-dot-scale': magnitude }}
-                          onClick=${() => setChosenKey(cell.key)}>
+                          onClick=${() => remember({ ...manual, window, claimId: selectedClaimId, cellKey: cell.key,
+                            evidencePage: undefined, relationId: undefined })}>
                           <span class="wm-matrix-dot" aria-hidden="true"></span>
                           <span class="wm-matrix-number">${NUMBER.format(count)}</span>
                         </button>
@@ -206,13 +245,19 @@ export function WorldMemoryRelationMatrix({ layout, changedClaimIds, selectedCla
             </div>
             <div class="wm-matrix-axes">
               <${MatrixPager} label="출처 카테고리" page=${activeRow} total=${matrix.categories.length}
-                pageSize=${AXIS_PAGE_SIZE} onChange=${(row: number) => setAxisPages({ ...manualPages, period: changedClaimIds, row })} />
+                pageSize=${AXIS_PAGE_SIZE} onChange=${(rowPage: number) => remember({ ...manual, window, claimId: selectedClaimId, rowPage })} />
               <${MatrixPager} label="결과 카테고리" page=${activeColumn} total=${matrix.categories.length}
-                pageSize=${AXIS_PAGE_SIZE} onChange=${(column: number) => setAxisPages({ ...manualPages, period: changedClaimIds, column })} />
+                pageSize=${AXIS_PAGE_SIZE} onChange=${(columnPage: number) => remember({ ...manual, window, claimId: selectedClaimId, columnPage })} />
             </div>
             <p class="wm-matrix-key">큰 점일수록 관계가 많습니다. ‘–’는 0건입니다.</p>
           </div>
-          <${MatrixEvidence} key=${chosen.key} cell=${chosen} selectedClaimId=${selectedClaimId} onSelectClaim=${onSelectClaim} />
+          <${MatrixEvidence} cell=${chosen} selectedClaimId=${selectedClaimId} page=${evidencePage}
+            onPage=${(evidencePage: number) => remember({ ...manual, window, claimId: selectedClaimId, cellKey: chosen.key,
+              evidencePage, relationId: undefined })}
+            onSelectClaim=${(claimId: string, relationId: string) => {
+              remember({ window, claimId, cellKey: chosen.key, relationId })
+              onSelectClaim(claimId)
+            }} />
         </div>
       `}
       <p class="wm-matrix-conflicts">충돌 기록은 하단의 충돌 검사에서 확인할 수 있습니다.</p>

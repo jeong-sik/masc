@@ -109,7 +109,10 @@ interface ScopePanelProps {
   readonly bundles: BundleIndex['bundles']
   readonly keepers: ParticipationIndex['keepers']
   readonly projection: ReturnType<typeof projectWorldMemoryScope>
-  readonly keeperComparison?: ComponentChildren
+  readonly keeperComparison?: {
+    readonly content: ComponentChildren
+    readonly onToggle: () => void
+  }
 }
 
 const GROUPS = [
@@ -120,8 +123,7 @@ const GROUPS = [
 
 export function WorldMemoryScopePanel(props: ScopePanelProps) {
   const [open, setOpen] = useState<ScopeChoice | null>(null)
-  const [compareKeepers, setCompareKeepers] = useState(false)
-  const { scope, onChange, projection } = props
+  const { scope, onChange, projection, keeperComparison } = props
   const options = open === 'categories'
     ? props.categories.map(({ category, count }) => ({ id: category, label: category, count }))
     : open === 'bundles'
@@ -154,9 +156,9 @@ export function WorldMemoryScopePanel(props: ScopePanelProps) {
           <button type="button" class="mg-zoom-btn" data-testid="world-scope-reset"
             onClick=${() => onChange(emptyWorldMemoryScope)}>선택 초기화</button>
         `}
-        ${props.keeperComparison && html`
-          <button type="button" class="mg-cat-chip" aria-expanded=${compareKeepers}
-            onClick=${() => setCompareKeepers((open) => !open)}>두 Keeper 비교</button>
+        ${keeperComparison && html`
+          <button type="button" class="mg-cat-chip" aria-expanded=${keeperComparison.content != null}
+            onClick=${keeperComparison.onToggle}>두 Keeper 비교</button>
         `}
       </div>
       ${open !== null && html`
@@ -188,7 +190,7 @@ export function WorldMemoryScopePanel(props: ScopePanelProps) {
           직접 일치 ${projection.matched.size}건 · 연결된 기억 ${projection.visible.size - projection.matched.size}건
         </p>
       `}
-      ${compareKeepers && props.keeperComparison}
+      ${keeperComparison?.content}
     </section>
   `
 }

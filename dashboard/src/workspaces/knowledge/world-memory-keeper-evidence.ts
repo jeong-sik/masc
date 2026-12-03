@@ -4,9 +4,10 @@ import type { indexWorldMemoryParticipation } from './world-memory-participation
 interface RelationEvidence {
   readonly reason: string
   readonly createdSeq: number | null
+  readonly recordedFactId: string
 }
 
-export type WorldMemoryKeeperRelation = RelationEvidence & (
+type KeeperRelation =
   | {
     readonly kind: 'directed'
     readonly relation: Exclude<WorldEdgeKind, 'contradicts'>
@@ -18,7 +19,8 @@ export type WorldMemoryKeeperRelation = RelationEvidence & (
     readonly leftClaimId: string
     readonly rightClaimId: string
   }
-)
+
+export type WorldMemoryKeeperRelation = RelationEvidence & KeeperRelation
 
 export interface WorldMemoryKeeperEvidence {
   readonly sharedClaimIds: readonly string[]
@@ -47,18 +49,19 @@ export function projectWorldMemoryKeeperEvidence(
       || (second.has(fromFactId) && first.has(toFactId))
     if (!connectsPair) continue
 
-    let record: WorldMemoryKeeperRelation
+    let relation: KeeperRelation
     if (kind === 'contradicts') {
       const [leftClaimId, rightClaimId] = fromFactId < toFactId ? [fromFactId, toFactId] : [toFactId, fromFactId]
-      record = { kind: 'conflict', leftClaimId, rightClaimId, reason, createdSeq }
+      relation = { kind: 'conflict', leftClaimId, rightClaimId }
     } else {
       // The wire points from the resulting claim to its recorded source.
-      record = { kind: 'directed', relation: kind, sourceClaimId: toFactId, resultClaimId: fromFactId, reason, createdSeq }
+      relation = { kind: 'directed', relation: kind, sourceClaimId: toFactId, resultClaimId: fromFactId }
     }
+    const record = { ...relation, reason, createdSeq }
     const key = JSON.stringify(record)
     if (seen.has(key)) continue
     seen.add(key)
-    relations.push(record)
+    relations.push({ ...record, recordedFactId: fromFactId })
   }
 
   return { sharedClaimIds, relations }

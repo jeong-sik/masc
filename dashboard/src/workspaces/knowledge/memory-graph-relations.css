@@ -1,7 +1,8 @@
 .mg-flow {
-  container: memory-flow / inline-size;
   min-width: 0;
 }
+
+.mg-flow:not(.mg-flow--reading) { container: memory-flow / inline-size; }
 
 .mg-flow-main,
 .mg-flow-current {

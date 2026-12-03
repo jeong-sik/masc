@@ -85,7 +85,6 @@ const providerProtocols = [
     transport: 'endpoint',
     semantics: 'http_provider',
     credential_policy: 'optional',
-    requires_non_interactive: false,
     provider_fields: [],
     required_provider_fields: [],
   },

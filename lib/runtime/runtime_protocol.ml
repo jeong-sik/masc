@@ -18,7 +18,6 @@ type editor_protocol =
   ; transport : editor_transport
   ; semantics : editor_semantics
   ; credential_policy : editor_credential_policy
-  ; requires_non_interactive : bool
   ; provider_fields : string list
   ; required_provider_fields : string list
   }
@@ -35,7 +34,6 @@ let http_editor protocol =
     ; transport = Endpoint
     ; semantics = Http_provider
     ; credential_policy = Credentials_optional
-    ; requires_non_interactive = false
     ; provider_fields = []
     ; required_provider_fields = []
     }
@@ -47,7 +45,6 @@ let official_client_editor protocol =
     ; transport = Command
     ; semantics = Official_client
     ; credential_policy = Credentials_forbidden
-    ; requires_non_interactive = true
     ; provider_fields = [ "account-home" ]
     ; required_provider_fields = []
     }
@@ -59,7 +56,6 @@ let antigravity_editor =
     ; transport = Command
     ; semantics = Official_client
     ; credential_policy = Credentials_file_required
-    ; requires_non_interactive = true
     ; provider_fields = [ "agent"; "effort"; "timeout-s" ]
     ; required_provider_fields = [ "timeout-s" ]
     }
@@ -71,7 +67,6 @@ let acp_editor =
     ; transport = Command
     ; semantics = Official_client
     ; credential_policy = Credentials_optional
-    ; requires_non_interactive = true
     ; provider_fields =
         [ "driver"
         ; "args"

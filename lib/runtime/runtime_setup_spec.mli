@@ -71,11 +71,11 @@ val same_selection : t -> t -> bool
 val for_provider : t -> Runtime_schema.provider -> t option
 (** Reuse a parsed, configured provider only when its protocol, transport,
     credential, request surface and account selection match this specification,
-    and it is enabled. CLI providers must also declare [is-non-interactive=true]. A new account
+    and it is enabled. A new account
     reference or changed connection returns [None]. This is not a JSON field. *)
 val resolve_provider : t -> Runtime_schema.provider list -> (t, error) result
 (** Bind to the matching enabled configured account before rendering. Refuse
-    disabled, interactive CLI or ambiguous accounts; never enable or overwrite
+    disabled or ambiguous accounts; never enable or overwrite
     a provider. A new named provider must match its exact catalog connection;
     a declaration that claims an existing provider cannot create one. *)
 val render : ?include_provider:bool -> ?wizard_default:bool -> t -> rendered

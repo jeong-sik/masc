@@ -9,13 +9,12 @@ let load_list_text ~config_path =
 
 
 let runtime_toml ?credential ?(transport = "command = \"claude\"")
-    ?(non_interactive = true) ?(max_context = 200000) () =
+    ?(max_context = 200000) () =
   let credential = Option.value credential ~default:"" in
   Printf.sprintf
     "[providers.claude_code]\n\
      protocol = \"claude-code\"\n\
      %s\n\
-     is-non-interactive = %b\n\
      %s\n\
      [models.claude-code-sonnet]\n\
      api-name = \"claude-sonnet-4-5\"\n\
@@ -26,7 +25,6 @@ let runtime_toml ?credential ?(transport = "command = \"claude\"")
      [runtime]\n\
      default = \"claude_code.claude-code-sonnet\"\n"
     transport
-    non_interactive
     credential
     max_context
 ;;
@@ -137,12 +135,6 @@ let test_http_transport_is_rejected () =
   | Ok _ -> fail "claude-code admitted an HTTP transport"
 ;;
 
-let test_interactive_provider_is_rejected () =
-  match load (runtime_toml ~non_interactive:false ()) with
-  | Error _ -> ()
-  | Ok _ -> fail "claude-code admitted an interactive provider declaration"
-;;
-
 let test_protocol_name_is_exact () =
   match Runtime_toml.api_format_of_protocol "claude_code" with
   | Error _ -> ()
@@ -232,10 +224,6 @@ let () =
             `Quick
             test_declared_credentials_are_rejected
         ; test_case "HTTP transport rejected" `Quick test_http_transport_is_rejected
-        ; test_case
-            "interactive provider rejected"
-            `Quick
-            test_interactive_provider_is_rejected
         ; test_case "protocol name exact" `Quick test_protocol_name_is_exact
         ; test_case
             "below-floor window (8192) rejects the whole file"

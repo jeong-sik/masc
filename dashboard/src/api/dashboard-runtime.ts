@@ -73,7 +73,6 @@ export interface DashboardRuntimeDeclaredProviderSpec {
   api_format?: string | null
   transport?: string | null
   auth_kind?: string | null
-  is_non_interactive?: boolean
   has_capabilities?: boolean
   behavior_capabilities?: DashboardRuntimeProviderBehaviorCapabilities | null
   custom_header_count?: number | null
@@ -531,7 +530,6 @@ function decodeRuntimeDeclaredProviderSpec(raw: unknown): DashboardRuntimeDeclar
     api_format: asNullableString(raw.api_format),
     transport: asNullableString(raw.transport),
     auth_kind: asNullableString(raw.auth_kind),
-    is_non_interactive: asBoolean(raw.is_non_interactive),
     has_capabilities: asBoolean(raw.has_capabilities),
     behavior_capabilities: decodeRuntimeProviderBehaviorCapabilities(raw.behavior_capabilities),
     custom_header_count: asNumber(raw.custom_header_count) ?? null,
@@ -1249,7 +1247,6 @@ export interface RuntimeTomlEditorProtocol {
   transport: RuntimeTomlEditorTransport
   semantics: RuntimeTomlEditorSemantics
   credential_policy: RuntimeTomlEditorCredentialPolicy
-  requires_non_interactive: boolean
   provider_fields: string[]
   required_provider_fields: string[]
 }
@@ -1259,7 +1256,6 @@ const RUNTIME_TOML_EDITOR_PROTOCOL_KEYS = [
   'protocol',
   'provider_fields',
   'required_provider_fields',
-  'requires_non_interactive',
   'semantics',
   'transport',
 ] as const
@@ -1304,7 +1300,6 @@ function parseRuntimeTomlEditorProtocols(raw: unknown): RuntimeTomlEditorProtoco
     const transport = entry.transport
     const semantics = entry.semantics
     const credentialPolicy = entry.credential_policy
-    const requiresNonInteractive = entry.requires_non_interactive
     const providerFields = entry.provider_fields
     const requiredProviderFields = entry.required_provider_fields
     if (
@@ -1316,7 +1311,6 @@ function parseRuntimeTomlEditorProtocols(raw: unknown): RuntimeTomlEditorProtoco
       || (credentialPolicy !== 'optional'
         && credentialPolicy !== 'forbidden'
         && credentialPolicy !== 'file_required')
-      || typeof requiresNonInteractive !== 'boolean'
       || !Array.isArray(providerFields)
       || providerFields.some(field => typeof field !== 'string' || field === '')
       || !Array.isArray(requiredProviderFields)
@@ -1327,12 +1321,10 @@ function parseRuntimeTomlEditorProtocols(raw: unknown): RuntimeTomlEditorProtoco
     }
     // The server can give an official client an optional credential, as ACP does.
     if (
-      (semantics === 'official_client'
-        && (transport !== 'command' || !requiresNonInteractive))
+      (semantics === 'official_client' && transport !== 'command')
       || (semantics === 'http_provider'
         && (transport !== 'endpoint'
           || credentialPolicy !== 'optional'
-          || requiresNonInteractive
           || providerFields.length > 0))
     ) {
       throw new Error('일관되지 않은 runtime provider protocol contract')
@@ -1343,7 +1335,6 @@ function parseRuntimeTomlEditorProtocols(raw: unknown): RuntimeTomlEditorProtoco
       transport,
       semantics,
       credential_policy: credentialPolicy,
-      requires_non_interactive: requiresNonInteractive,
       provider_fields: [...providerFields],
       required_provider_fields: [...requiredProviderFields],
     }

@@ -498,14 +498,18 @@ masc browser-lane-setup --mode ego --base-path "$HOME/masc-workspace"
 masc web-search-setup --base-path "$HOME/masc-workspace"
 # z.ai 줄: 웹 검색에서 z.ai 를 먼저 시도(서버 환경의 ZAI_API_KEY 를 읽음)
 masc web-search-setup --provider zai --base-path "$HOME/masc-workspace"
-# SearXNG 줄: 주소가 비어 있으면 채우고 저장된 주소에서 컨테이너를 시작(멈춘 컨테이너는 searxng_docker_start_existing)
+# SearXNG 줄은 비어 있는 주소를 채우고 저장된 주소에서 가능한 작업을 보여 줍니다.
 masc web-search-setup --searxng-url-if-unset http://127.0.0.1:8888 --base-path "$HOME/masc-workspace"
-masc prerequisite-actions searxng --execute searxng_docker_run --base-path "$HOME/masc-workspace"
+masc prerequisite-actions searxng --base-path "$HOME/masc-workspace"
 # GitHub 줄, 로그인이 있을 때: gh 에 이미 있는 로그인을 imp 에게 줌(토큰은 표준 입력)
 gh auth token | masc keeper-github set-token --keeper imp --base-path "$HOME/masc-workspace"
 # GitHub 줄, 로그인이 없을 때: 직접 승인하는 일회용 코드
 masc keeper-github login --keeper imp --base-path "$HOME/masc-workspace"
 ```
+
+MASC HTTP 포트를 따로 골랐다면 `web-search-setup`에 해당 포트를 `--port`로
+넘깁니다. 목록에 Docker 작업이 있으면 `prerequisite-actions searxng`에
+`--execute`와 작업의 `id`를 붙여 실행합니다.
 
 ## 이미지와 Linux/microVM의 경계
 

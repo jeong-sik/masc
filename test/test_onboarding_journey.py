@@ -2117,7 +2117,7 @@ def searxng_readiness(docker=True, container='absent', endpoint=None, url=None, 
     return value
 
 
-# A stopped container is started, an absent one is made; every other state has no action.
+# A stopped container on the saved address is started. An absent one is made.
 SEARXNG_ACTIONS = dict(absent='searxng_docker_run', stopped='searxng_docker_start_existing')
 
 
@@ -2132,7 +2132,8 @@ def searxng_catalog(**state):
     it on."""
     readiness = searxng_readiness(**state)
     startable = readiness['url'] is not None and STARTABLE_URL.fullmatch(readiness['url'])
-    action_id = SEARXNG_ACTIONS.get(readiness['container']) if startable else None
+    action_id = (SEARXNG_ACTIONS.get(readiness['container'])
+                 if startable and not readiness.get('container_binding_issue') else None)
     # What the binary prints: the run effect names its settings file, the start
     # of a stopped container writes nothing and names none.
     if action_id == 'searxng_docker_run':
@@ -2487,6 +2488,34 @@ class SearchChoices(unittest.TestCase):
         self.assertEqual([row.key for row in confirmed], ['searxng'])
         # Row lookup, the fresh look, the save, the look that names the start, the start.
         self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_LOOK, self.ARGV_URL, self.ARGV_LOOK, self.ARGV_START])
+
+    def test_the_selected_server_port_overrides_the_terminal_for_web_search(self):
+        absent = completed(searxng_catalog(docker=True, container='absent'))
+        started = completed(searxng_receipt('commands_completed', container='running', endpoint='answers'))
+        replies = [absent, completed(), absent, self.address_receipt(), completed(self.SAVED_ABSENT),
+                   started, completed()]
+        port = ['--port', '19003']
+        with patch.dict(os.environ, {'MASC_HTTP_PORT': '19001', SETUP.ZAI_KEY_VARIABLE: self.KEY}), \
+                patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
+                patch.object(SETUP, 'pick', side_effect=self.marking('z.ai', 'SearXNG in Docker', 'Web search')), \
+                contextlib.redirect_stderr(io.StringIO()):
+            confirmed = SETUP.select_imp_tools('/bin/masc', '/workspace', 19003)
+        self.assertEqual([call.args[0] for call in run.call_args_list],
+                         [self.ARGV_LOOK, self.ARGV_ZAI + port, self.ARGV_LOOK, self.ARGV_URL + port,
+                          self.ARGV_LOOK, self.ARGV_START,
+                          ['/bin/masc', 'web-search-setup', '--base-path', '/workspace'] + port])
+        self.assertEqual(shlex.split(confirmed[-1].command.split(' && ')[0])[1:],
+                         self.ARGV_URL[1:] + port)
+
+    def test_a_binding_mismatch_after_the_save_is_reported_without_starting(self):
+        stopped = completed(searxng_catalog(docker=True, container='stopped'))
+        issue = 'The container publishes 127.0.0.1:9191 but the saved address uses port 8888.'
+        mismatch = completed(searxng_catalog(docker=True, container='stopped', url=SETUP.SEARXNG_PROPOSED_URL,
+                                              container_binding_issue=issue))
+        _, argvs, printed = self.run_marked([stopped, stopped, self.address_receipt(), mismatch],
+                                            'SearXNG in Docker')
+        self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_LOOK, self.ARGV_URL, self.ARGV_LOOK])
+        self.assertIn(issue, printed)
 
     def test_a_failed_start_keeps_the_saved_address_and_says_how_to_remove_it(self):
         absent = completed(searxng_catalog(docker=True, container='absent'))

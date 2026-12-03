@@ -552,14 +552,18 @@ masc browser-lane-setup --mode ego --base-path "$HOME/masc-workspace"
 masc web-search-setup --base-path "$HOME/masc-workspace"
 # z.ai row: z.ai is tried first for web search (reads ZAI_API_KEY from the server's environment)
 masc web-search-setup --provider zai --base-path "$HOME/masc-workspace"
-# SearXNG row: fill the address if unset, then start the container there (searxng_docker_start_existing for a stopped one)
+# SearXNG row: fill the address if unset, then show the actions available at that address.
 masc web-search-setup --searxng-url-if-unset http://127.0.0.1:8888 --base-path "$HOME/masc-workspace"
-masc prerequisite-actions searxng --execute searxng_docker_run --base-path "$HOME/masc-workspace"
+masc prerequisite-actions searxng --base-path "$HOME/masc-workspace"
 # GitHub row, with a login: gives imp the login gh already has (token on standard input)
 gh auth token | masc keeper-github set-token --keeper imp --base-path "$HOME/masc-workspace"
 # GitHub row, without a login: a one-time code you approve
 masc keeper-github login --keeper imp --base-path "$HOME/masc-workspace"
 ```
+
+Pass the workspace server's `--port` to `web-search-setup` if you selected a
+different MASC HTTP port. If the SearXNG catalog offers a Docker action, repeat
+`prerequisite-actions searxng` with `--execute` and that action's `id`.
 
 ## Images and the Linux/microVM boundary
 

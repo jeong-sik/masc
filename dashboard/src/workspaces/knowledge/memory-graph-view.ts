@@ -110,6 +110,10 @@ function boxCenter({ x, y, w, h }: { x: number; y: number; w: number; h: number 
   return { x: x + w / 2, y: y + h / 2 }
 }
 
+function boxIntersectsViewport({ x, y, w, h }: Pick<GraphNodeBox, 'x' | 'y' | 'w' | 'h'>, bounds: GraphBounds): boolean {
+  return x < bounds.right && x + w > bounds.left && y < bounds.bottom && y + h > bounds.top
+}
+
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v))
 }
@@ -1504,18 +1508,19 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const overviewProjection = useMemo(() => atlasOverview
     ? singleTerritoryOverview(activeGraphLayout.clusters, viewport.w, zoom) : null,
   [atlasOverview, activeGraphLayout.clusters, viewport.w, zoom])
+  const atlasBounds = useMemo(() => overviewProjection
+    ? viewportWithinTerritory(visibleBounds, overviewProjection) : visibleBounds, [overviewProjection, visibleBounds])
   const visibleScene = useMemo(() => {
     if (!sceneIndex) return activeGraphLayout
-    const bounds = overviewProjection ? viewportWithinTerritory(visibleBounds, overviewProjection) : visibleBounds
     const padding = CANVAS_OVERSCAN / zoom
     const overscan = {
-      left: bounds.left - padding,
-      top: bounds.top - padding,
-      right: bounds.right + padding,
-      bottom: bounds.bottom + padding,
+      left: atlasBounds.left - padding,
+      top: atlasBounds.top - padding,
+      right: atlasBounds.right + padding,
+      bottom: atlasBounds.bottom + padding,
     }
-    return isAtlas ? sceneIndex.visibleWithEndpoints(bounds, overscan) : sceneIndex.visible(overscan)
-  }, [activeGraphLayout, isAtlas, sceneIndex, visibleBounds, zoom, overviewProjection])
+    return isAtlas ? sceneIndex.visibleWithEndpoints(atlasBounds, overscan) : sceneIndex.visible(overscan)
+  }, [activeGraphLayout, isAtlas, sceneIndex, atlasBounds, zoom])
   const atlasRelationships = useMemo(() => {
     if (!isAtlas || atlasOverview || !sceneIndex || selectedNode === null) return null
     const background: GraphEdgePath[] = []
@@ -1544,8 +1549,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const focusedTerritory = isAtlas && territoryFocus.current
     ? activeGraphLayout.clusters.find(({ id }) => id === territoryFocus.current)
     : undefined
+  const overviewTerritoriesInView = atlasOverview
+    ? visibleScene.clusters.filter((cluster) => boxIntersectsViewport(cluster, atlasBounds)) : []
   const namedTerritory = focusedTerritory
-    ?? (atlasOverview && visibleScene.clusters.length === 1 ? visibleScene.clusters[0] : undefined)
+    ?? (overviewTerritoriesInView.length === 1 ? overviewTerritoriesInView[0] : undefined)
   const rendererTabs = html`
     <button type="button" role="tab" class="mg-seg-btn" data-testid="mg-tab-mermaid"
       aria-selected=${tab === 'mermaid'} onClick=${() => selectTab('mermaid')}>Pele / Mermaid</button>
@@ -1794,6 +1801,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                     ${visibleScene.clusters.map((cluster) => isAtlas ? html`
                       <${AtlasTerritory} key=${cluster.id} cluster=${cluster} overview=${atlasOverview}
                         overviewWidth=${overviewProjection?.cluster === cluster ? overviewProjection.width : undefined}
+                        inTabOrder=${boxIntersectsViewport(cluster, atlasBounds)}
                         zoom=${zoom} onEnter=${enterTerritory} />
                     ` : html`
                       <g key=${cluster.id} data-testid="mg-cluster">
@@ -1861,10 +1869,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                       const isDimmed = (connectedIds !== null && !connectedIds.has(node.id))
                         || (searchMatchIds !== null && !isSearchMatch)
                       const scopeMatch = props.highlightedClaimIds?.has(node.rawId)
-                      const canTabToNode = !isAtlas || (
-                        node.x < visibleBounds.right && node.x + node.w > visibleBounds.left
-                        && node.y < visibleBounds.bottom && node.y + node.h > visibleBounds.top
-                      )
+                      const canTabToNode = !isAtlas || boxIntersectsViewport(node, visibleBounds)
                       const titleLines = isAtlas ? null : splitNodeTitleLines(node.fullClaim, isDependencyMap ? 17 : 34)
                       const nodeTone = isAtlas ? toneForCategory(node.category) : node.tone
                       const participantCount = props.worldParticipants?.get(node.rawId)?.size ?? new Set(node.keepers).size

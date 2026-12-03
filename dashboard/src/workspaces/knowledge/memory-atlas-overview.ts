@@ -187,10 +187,11 @@ export function atlasTerritoryLabelFits(cluster: GraphClusterBox, zoom: number):
   return cluster.w * zoom >= 105 && cluster.h * zoom >= 40
 }
 
-export function AtlasTerritory({ cluster, overview, overviewWidth, zoom, onEnter }: {
+export function AtlasTerritory({ cluster, overview, overviewWidth, inTabOrder, zoom, onEnter }: {
   readonly cluster: GraphClusterBox
   readonly overview: boolean
   readonly overviewWidth?: number
+  readonly inTabOrder: boolean
   readonly zoom: number
   readonly onEnter: (cluster: GraphClusterBox) => void
 }) {
@@ -200,12 +201,13 @@ export function AtlasTerritory({ cluster, overview, overviewWidth, zoom, onEnter
   const labelY = Math.max(34, labelUnits * 0.84 + 8)
   const maxLength = Math.max(3, Math.floor((w - Math.max(70, labelUnits * 3.5)) / (labelUnits * 0.8)))
   const title = label.length > maxLength ? `${label.slice(0, maxLength - 1)}…` : label
+  const tabIndex = inTabOrder ? 0 : -1
   return html`
     <g class=${`mg-atlas-territory mg-atlas-territory--${tone}${canShowTitle ? '' : ' is-compressed'}`}
       data-testid="mg-cluster"
       data-territory-id=${cluster.id}
       role=${overview ? 'button' : undefined}
-      tabindex=${overview ? 0 : undefined}
+      tabindex=${overview ? tabIndex : undefined}
       aria-label=${overview ? `${label}, ${subtitle}` : undefined}
       onClick=${overview ? () => onEnter(cluster) : undefined}
       onKeyDown=${overview ? (event: KeyboardEvent) => {

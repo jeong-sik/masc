@@ -6315,7 +6315,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           absolute_turn: Number(turnRef.split('#')[1]),
           turn_ref: turnRef,
           runtime_profile: 'local',
-          captured_at: 1_800_000_200,
+          captured_at: 1_800_000_175,
           wire: {
             phase: 'Pre_dispatch_serialization', capture_id: 'capture', provider: 'ollama',
             model: turnRef === 'trace#2' ? 'qwen3:8b' : 'unbound-old-model',
@@ -6404,9 +6404,27 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(confirmed.textContent).not.toContain(automaticMemoryId)
     expect(confirmed.textContent).not.toContain(automaticFactVersion)
     expect(within(confirmed).queryByRole('button', { name: '근거 대화' })).toBeNull()
+    const pane = chat.getByTestId('keeper-reply-evidence')
+    expect(pane.querySelector('blockquote')?.textContent).toBe('9121µs')
+    expect(Array.from(pane.querySelectorAll('time'), (element) => element.dateTime)).toEqual([
+      new Date(1_800_000_200 * 1000).toISOString(),
+      new Date(1_800_000_175 * 1000).toISOString(),
+    ])
     expect(observedTurns).toEqual(['trace#1', 'trace#0', 'trace#2'])
     expect(readParts).toEqual([])
-    const [details, automaticDetails, userDetails] = within(confirmed).getAllByTestId<HTMLDetailsElement>('keeper-prompt-part')
+    expect(readFormationOrigins).toEqual([])
+    expect(within(confirmed).queryByRole('list', { name: '저장된 입력 순서' })).toBeNull()
+    const memory = within(confirmed).getByRole('region', { name: '모델 입력에 포함된 기억' })
+    const automaticFormation = within(memory).getByRole('button', { name: '형성 기록' })
+    fireEvent.click(automaticFormation)
+    expect(await within(memory).findByRole('list', { name: '자동 기억의 형성 기록' })).toBeTruthy()
+    expect(within(memory).getByText('Retained automatic relay tolerance')).toBeTruthy()
+    expect(readFormationOrigins).toEqual(['automatic_digest'])
+    expect(readParts).toEqual([])
+    fireEvent.click(automaticFormation)
+
+    confirmed.querySelector<HTMLDetailsElement>('.kp-reply-evidence-inputs')!.open = true
+    const [details, automaticDetails, userDetails] = await within(confirmed).findAllByTestId<HTMLDetailsElement>('keeper-prompt-part')
     const automaticSummary = automaticDetails?.querySelector('summary')?.textContent
     expect(automaticSummary).toContain('자동 기억이 포함된 컨텍스트')
     expect(automaticSummary).toContain('1개 · 스냅샷 버전 23')
@@ -6419,13 +6437,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(details?.open).toBe(false)
     expect(userDetails?.open).toBe(false)
     expect(within(automaticDetails!).queryByRole('button', { name: '근거 대화' })).toBeNull()
-    expect(readFormationOrigins).toEqual([])
-    const automaticFormation = await within(automaticDetails!).findByRole('button', { name: '형성 기록' })
-    fireEvent.click(automaticFormation)
-    expect(await within(automaticDetails!).findByRole('list', { name: '자동 기억의 형성 기록' })).toBeTruthy()
-    expect(within(automaticDetails!).getByText('Retained automatic relay tolerance')).toBeTruthy()
+    expect(within(automaticDetails!).queryByRole('button', { name: '형성 기록' })).toBeNull()
     expect(readFormationOrigins).toEqual(['automatic_digest'])
-    fireEvent.click(automaticFormation)
     expect(details).toBeDefined()
     details!.open = true
     await within(details!).findByText('Current tolerance is 9121µs.')
@@ -6434,16 +6447,16 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(raw?.querySelector('pre')?.textContent).toBe(text)
     expect(readParts).toEqual([{ turnRef: 'trace#2', index: 1 }, { turnRef: 'trace#2', index: 0 }])
 
-    const pane = chat.getByTestId('keeper-reply-evidence')
     fireEvent.keyDown(pane.querySelector('h2')!, { key: 'Escape' })
     expect(chat.queryByTestId('keeper-reply-evidence')).toBeNull()
     expect(document.activeElement).toBe(latest)
     fireEvent.click(latest!)
     const reopened = await chat.findByTestId('keeper-reply-evidence-confirmed')
-    const [reopenedPart] = within(reopened).getAllByTestId<HTMLDetailsElement>('keeper-prompt-part')
+    reopened.querySelector<HTMLDetailsElement>('.kp-reply-evidence-inputs')!.open = true
+    const [reopenedPart] = await within(reopened).findAllByTestId<HTMLDetailsElement>('keeper-prompt-part')
     reopenedPart!.open = true
-    fireEvent.click(await within(reopened).findByRole('button', { name: '형성 기록' }))
-    fireEvent.click(await within(reopened).findByRole('button', { name: '근거 대화' }))
+    fireEvent.click(await within(reopenedPart!).findByRole('button', { name: '형성 기록' }))
+    fireEvent.click(await within(reopenedPart!).findByRole('button', { name: '근거 대화' }))
     expect(readFormationOrigins).toEqual(['automatic_digest', null])
     const context = await chat.findByRole('tab', { name: 'Context' })
     expect(context.getAttribute('aria-selected')).toBe('true')

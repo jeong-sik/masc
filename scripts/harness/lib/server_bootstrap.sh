@@ -213,28 +213,6 @@ harness_login_operator() {
   fi
 }
 
-# Writes the operator session's request headers to header_file (mode 600), one
-# per line for `curl -H @file`: the session cookie, the server's Origin, and
-# the CSRF token from GET /auth/session that an unsafe request must echo.
-# Run it once the server is ready.
-harness_write_operator_session_headers() {
-  local port="$1"
-  local base_path="$2"
-  local header_file="$3"
-  local origin="http://127.0.0.1:${port}"
-  local session csrf
-
-  session="$(<"$base_path/.masc/auth/local-operator.session")" || return 1
-  (umask 077 && printf 'Cookie: __Host-masc_session=%s\n' "$session" >"$header_file") || return 1
-  if ! csrf="$(curl -fsS --max-time 5 -H "@$header_file" "${origin}/auth/session" \
-      | jq -r '.csrf_token // empty')" || [[ -z "$csrf" ]]; then
-    echo "GET /auth/session gave no CSRF token on port $port" >&2
-    rm -f "$header_file"
-    return 1
-  fi
-  printf 'Origin: %s\nx-masc-csrf-token: %s\n' "$origin" "$csrf" >>"$header_file"
-}
-
 harness_start_server() {
   local server_exe="$1"
   local port="$2"

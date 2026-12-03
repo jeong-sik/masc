@@ -498,9 +498,11 @@ supports-image-input = true
       }
   in
   let postcard_claim = "I wrapped the brass lantern in cobalt-blue paper." in
-  let postcard ?(authority = Keeper_generate_image.Operator) ?(candidates = [endpoint_target]) generate_endpoint =
+  let read_claim () = Ok postcard_claim in
+  let postcard ?(authority = Keeper_generate_image.Operator) ?(candidates = [endpoint_target])
+      ?(read_claim = read_claim) generate_endpoint =
     Keeper_generate_image.render_postcard ~authority ~base_path:base_dir ~keeper:meta.name
-      ~claim:postcard_claim ~candidates ~generate_endpoint
+      ~read_claim ~candidates ~generate_endpoint
       ~clock:(Eio.Stdenv.clock env) ~net:(Eio.Stdenv.net env) ()
   in
   let png = match Rgb_png.encode ~width:1 ~height:1 ~rgb:"abc" with
@@ -540,6 +542,11 @@ supports-image-input = true
   check bool "personal action cannot borrow the operator provider" true
     (postcard ~authority:forged_authority unavailable = Error Keeper_generate_image.Generator_unavailable);
   check int "refused authority never invokes provider" 1 !postcard_calls;
+  let retracted () = Error Keeper_generate_image.Memory_not_found in
+  check bool "a retracted memory cannot reach the image endpoint" true
+    (postcard ~read_claim:retracted unavailable =
+       Error (Keeper_generate_image.Memory_read_refused Keeper_generate_image.Memory_not_found));
+  check int "retraction never invokes the endpoint" 1 !postcard_calls;
   let exec =
     Keeper_generate_image.handle_with_outcome
       ~base_path:base_dir
@@ -624,14 +631,24 @@ supports-image-input = true
          unreadable_tool_uses = []; stop_reason = Agent_core.Types.EndTurn;
          content = [ reply ]; usage = None; telemetry = None }
   in
-  (match Keeper_generate_image.render_postcard ~authority:Operator
-           ~candidates:[in_turn_target] ~complete_in_turn:postcard_in_turn
-           ~base_path:base_dir ~keeper:meta.name ~claim:postcard_claim
-           ~clock:(Eio.Stdenv.clock env) ~net:(Eio.Stdenv.net env) () with
+  let render_in_turn ~read_claim ~complete_in_turn =
+    Keeper_generate_image.render_postcard ~authority:Operator
+      ~candidates:[in_turn_target] ~complete_in_turn
+      ~base_path:base_dir ~keeper:meta.name ~read_claim
+      ~clock:(Eio.Stdenv.clock env) ~net:(Eio.Stdenv.net env) ()
+  in
+  (match render_in_turn ~read_claim ~complete_in_turn:postcard_in_turn with
    | Ok (mime, bytes) ->
      check string "in-turn postcard MIME" "image/png" mime;
      check string "in-turn postcard bytes" png bytes
    | Error _ -> fail "in-turn postcard generation failed");
+  let unavailable_memory () = Error Keeper_generate_image.Memory_unavailable in
+  let unexpected_send ~sw:_ ~net:_ ~clock:_ ~config:_ ~messages:_ ?tools:_ () =
+    fail "in-turn provider invoked after the memory read failed"
+  in
+  check bool "an unreadable memory cannot reach the in-turn provider" true
+    (render_in_turn ~read_claim:unavailable_memory ~complete_in_turn:unexpected_send =
+       Error (Keeper_generate_image.Memory_read_refused Keeper_generate_image.Memory_unavailable));
   let exec_in_turn =
     Keeper_generate_image.handle_with_outcome
       ~base_path:base_dir

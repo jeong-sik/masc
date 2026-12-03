@@ -454,15 +454,18 @@ let run_single_target
     ?complete_in_turn
     ?(account = Runtime_account_access.Operator_call)
     ?(portrait : Fusion_official_client.image_input option)
-    (req : request)
+    ~map_target_error
+    ~(read_request : unit -> (request, 'error) result)
     (target : Runtime_agent.image_generator_target)
-  : (Llm_provider.Image_gen.generation_result, target_error) result
   =
+  let provider_result result = Result.map_error map_target_error result in
+  let unseal runtime = provider_result (unseal_agent_core ~account runtime) in
   let target_label = Runtime_agent.image_generator_target_label target in
   let timeout_s = Keeper_runtime_resolved.provider_call_deadline_sec () in
   let call_endpoint ~config ~dialect =
+    let* req = read_request () in
     let unsupported = Llm_provider.Image_gen.unsupported_options ~dialect req in
-    let* () = check_negative_prompt_supported ~target_label ~unsupported in
+    let* () = provider_result (check_negative_prompt_supported ~target_label ~unsupported) in
     let fn =
       match generate_endpoint with
       | Some f -> f
@@ -484,14 +487,15 @@ let run_single_target
       in
       Ok { res with ignored_options }
     | Error err ->
-      Error { kind = classify_http_error err; detail = format_http_error err }
+      Error (map_target_error { kind = classify_http_error err; detail = format_http_error err })
   in
   let call_in_turn ~config ~contract =
+    let* req = read_request () in
     let ignored_options =
       Llm_provider.Image_gen.unsupported_options_for_contract ~contract req
     in
     let* () =
-      check_negative_prompt_supported ~target_label ~unsupported:ignored_options
+      provider_result (check_negative_prompt_supported ~target_label ~unsupported:ignored_options)
     in
     let config =
       { config with
@@ -520,46 +524,48 @@ let run_single_target
         ()
     with
     | Error err ->
-      Error { kind = classify_http_error err; detail = format_http_error err }
+      Error (map_target_error { kind = classify_http_error err; detail = format_http_error err })
     | Ok resp ->
       (match extracted_images_of_api_response resp with
        | Ok images -> Ok { Llm_provider.Image_gen.images; ignored_options }
        | Error detail ->
-         Error (terminal_error ~failure_class:Tool_result.Runtime_failure detail))
+         Error
+           (map_target_error (terminal_error ~failure_class:Tool_result.Runtime_failure detail)))
   in
   match target with
   | Runtime_agent.Runtime_images_endpoint { runtime; dialect } ->
-    let* config = unseal_agent_core ~account runtime in
+    let* config = unseal runtime in
     call_endpoint ~config ~dialect
   | Runtime_agent.Derived_sibling_images_endpoint
       { source_runtime; model_id; provider_id; request_path; dialect; _ } ->
-    let* base = unseal_agent_core ~account source_runtime in
+    let* base = unseal source_runtime in
     let config =
       sibling_provider_config base ~model_id ~provider_id ~request_path ()
     in
     call_endpoint ~config ~dialect
   | Runtime_agent.Derived_sibling_in_turn
       { source_runtime; model_id; provider_id; contract; _ } ->
-    let* base = unseal_agent_core ~account source_runtime in
+    let* base = unseal source_runtime in
     let config = sibling_provider_config base ~model_id ~provider_id () in
     call_in_turn ~config ~contract
   | Runtime_agent.Runtime_in_turn { runtime; contract } ->
     (match runtime.Runtime_instance.execution, contract with
      | _, Llm_provider.Capabilities.Endpoint_images_api dialect ->
-       let* config = unseal_agent_core ~account runtime in
+       let* config = unseal runtime in
        call_endpoint ~config ~dialect
      | _, Llm_provider.Capabilities.No_image_output ->
        Error
-         (terminal_error
-            ~failure_class:Tool_result.Policy_rejection
-            (Printf.sprintf "runtime %s does not support image generation" runtime.id))
+         (map_target_error
+            (terminal_error
+               ~failure_class:Tool_result.Policy_rejection
+               (Printf.sprintf "runtime %s does not support image generation" runtime.id)))
      | ( Runtime_execution.Agent_core _
        , ( Llm_provider.Capabilities.In_turn_gemini_modalities
          | Llm_provider.Capabilities.In_turn_openai_responses_tool
          | Llm_provider.Capabilities.In_turn_openai_chat_modalities
          | Llm_provider.Capabilities.In_turn_codex_item
          | Llm_provider.Capabilities.In_turn_acp_chunk ) ) ->
-       let* config = unseal_agent_core ~account runtime in
+       let* config = unseal runtime in
        call_in_turn ~config ~contract
      | ( ( Runtime_execution.Codex_app_server _
          | Runtime_execution.Acp _
@@ -570,11 +576,12 @@ let run_single_target
          | Llm_provider.Capabilities.In_turn_openai_responses_tool
          | Llm_provider.Capabilities.In_turn_openai_chat_modalities
          | Llm_provider.Capabilities.In_turn_gemini_modalities ) ) ->
+       let* req = read_request () in
        let ignored_options =
          Llm_provider.Image_gen.unsupported_options_for_contract ~contract req
        in
        let* () =
-         check_negative_prompt_supported ~target_label ~unsupported:ignored_options
+         provider_result (check_negative_prompt_supported ~target_label ~unsupported:ignored_options)
        in
        (match
           Fusion_official_client.run_with_images
@@ -589,16 +596,18 @@ let run_single_target
         with
         | Error failure ->
           Error
-            { kind = classify_official_failure failure
-            ; detail = Fusion_official_client.failure_detail ~runtime_id:runtime.id failure
-            }
+            (map_target_error
+               { kind = classify_official_failure failure
+               ; detail = Fusion_official_client.failure_detail ~runtime_id:runtime.id failure
+               })
         | Ok resp ->
           if resp.media_outputs = []
           then
             Error
-              (terminal_error
-                 ~failure_class:Tool_result.Runtime_failure
-                 (Printf.sprintf "runtime %s completed without generating an image" runtime.id))
+              (map_target_error
+                 (terminal_error
+                    ~failure_class:Tool_result.Runtime_failure
+                    (Printf.sprintf "runtime %s completed without generating an image" runtime.id)))
           else
             let images =
               List.map
@@ -769,7 +778,8 @@ let handle_with_outcome
                    ~clock
                    ?generate_endpoint
                    ?complete_in_turn
-                   req
+                   ~map_target_error:Fun.id
+                   ~read_request:(fun () -> Ok req)
                    target
                with
                | Error { kind = Pre_dispatch_failover; detail } ->
@@ -888,11 +898,14 @@ let handle_with_outcome
           in
           walk None target_list))
 
+type postcard_memory_error = Memory_not_found | Memory_unavailable
+
 type postcard_error =
   | Generator_unavailable
   | Generation_failed
   | Invalid_image
   | Equipment_unavailable
+  | Memory_read_refused of postcard_memory_error
 
 let complete_postcard_payload mime raw =
   match mime with
@@ -988,7 +1001,7 @@ let postcard_target ~keeper ~candidates = function
 (* The postcard caller owns private storage and does not receive provider
    error bodies, revised prompts, or public chat attachment references. *)
 let render_postcard ?candidates ?generate_endpoint ?complete_in_turn ?net ?clock
-    ~base_path ~keeper ~authority ~claim () =
+    ~base_path ~keeper ~authority ~read_claim () =
   let net = match net with Some _ -> net | None -> Eio_context.get_net_opt () in
   let clock = match clock with Some _ -> clock | None -> Eio_context.get_clock_opt () in
   match net, clock with
@@ -1002,8 +1015,6 @@ let render_postcard ?candidates ?generate_endpoint ?complete_in_turn ?net ?clock
         |> Result.map_error (fun _ -> Equipment_unavailable)
       in
       let body = Keeper_portrait_look.body_of_name keeper in
-      let prompt = Keeper_postcard_art.prompt ~body ~equipment ~claim in
-      let request = Llm_provider.Image_gen.make_request ~count:1 ~aspect_ratio:"3:2" prompt in
       let* reference = match target with
         | Runtime_agent.Runtime_in_turn { runtime; _ }
           when Runtime_agent.runtime_accepts_image_input ~runtime ->
@@ -1020,9 +1031,19 @@ let render_postcard ?candidates ?generate_endpoint ?complete_in_turn ?net ?clock
       in
       (* An explicit generate action sends this memory to one provider. *)
       Eio.Switch.run @@ fun sw ->
+      let map_target_error = function
+        | { kind = Pre_dispatch_failover; _ } -> Generator_unavailable
+        | { kind = Terminal_no_failover _; _ } -> Generation_failed
+      in
+      (* Resolve private source material after preparation and credential admission.
+         A refused read never reaches either provider transport. *)
+      let read_request () =
+        let* claim = read_claim () |> Result.map_error (fun reason -> Memory_read_refused reason) in
+        let prompt = Keeper_postcard_art.prompt ~body ~equipment ~claim in
+        Ok (Llm_provider.Image_gen.make_request ~count:1 ~aspect_ratio:"3:2" prompt)
+      in
       match run_single_target ~base_dir:base_path ~sw ~net ~clock ~account ?generate_endpoint
-              ?complete_in_turn ?portrait:reference request target with
-      | Error {kind = Pre_dispatch_failover; _} -> Error Generator_unavailable
-      | Error {kind = Terminal_no_failover _; _} -> Error Generation_failed
+              ?complete_in_turn ?portrait:reference ~map_target_error ~read_request target with
+      | Error reason -> Error reason
       | Ok {images = image :: _; _} -> postcard_bytes ~net ~clock image
       | Ok {images = []; _} -> Error Invalid_image

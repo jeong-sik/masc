@@ -64,11 +64,14 @@ val handle_with_outcome
   -> unit
   -> Keeper_tool_execution.t
 
+type postcard_memory_error = Memory_not_found | Memory_unavailable
+
 type postcard_error =
   | Generator_unavailable
   | Generation_failed
   | Invalid_image
   | Equipment_unavailable
+  | Memory_read_refused of postcard_memory_error
 
 type postcard_authority =
   | Operator
@@ -86,10 +89,10 @@ val render_postcard
   -> base_path:string
   -> keeper:string
   -> authority:postcard_authority
-  -> claim:string
+  -> read_claim:(unit -> (string, postcard_memory_error) result)
   -> unit
   -> (string * string, postcard_error) result
-(** Render one edition for an authorized, server-resolved claim, using the
-    Keeper's recorded outfit. General clients with machine-read tools are excluded.
+(** Render one edition using the Keeper's recorded outfit. Call [read_claim]
+    after provider preparation to obtain current authorized source material. General clients with machine-read tools are excluded.
     Returns (sniffed MIME type, original bytes)
     directly to the private caller. No chat attachment is created. *)

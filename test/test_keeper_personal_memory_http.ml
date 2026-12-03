@@ -476,18 +476,25 @@ let test_memory_postcards () =
   let png_b = Base64.decode_exn
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" in
   let mutate = request ~router ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx) in
-  let render ?(target = target) ?(claim = personal_claim) ?refuse_on id bytes during =
+  let render ?(target = target) ?(claim = personal_claim) ?refuse_on
+      ?(before_dispatch = Fun.id) ?(expect_send = true) id bytes during =
     let drawn = ref false in
-    let render ~authority ~base_path:base ~keeper ~claim:resolved_claim () =
+    let sent = ref false in
+    let render ~authority ~base_path:base ~keeper ~read_claim () =
       (match authority with
        | Keeper_generate_image.Operator -> ()
        | Keeper_generate_image.Personal _ -> fail "operator Keeper rendered on a personal runtime");
       check string "workspace" base_path base;
       check string "keeper" keeper_name keeper;
-      check string "selected memory" claim resolved_claim;
       drawn := true;
-      during ();
-      Ok ("image/png", bytes)
+      before_dispatch ();
+      match read_claim () with
+      | Error reason -> Error (Keeper_generate_image.Memory_read_refused reason)
+      | Ok resolved_claim ->
+        sent := true;
+        check string "selected memory" claim resolved_claim;
+        during ();
+        Ok ("image/png", bytes)
     in
     let result = exchange
         ~handler:(fun reqd ->
@@ -505,7 +512,9 @@ let test_memory_postcards () =
           in
           Cards.handle_post ~render ~reauthorize state reqd target (body id))
         ("POST " ^ path ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nContent-Length: 0\r\n\r\n") in
-    check bool "renderer called only after admission" (refuse_on = None || refuse_on = Some 3) !drawn;
+    let admitted = refuse_on = None || refuse_on = Some 3 in
+    check bool "renderer called only after admission" admitted !drawn;
+    check bool "provider called only with current memory" (admitted && expect_send) !sent;
     result
   in
   List.iter (fun refuse_on ->
@@ -572,15 +581,21 @@ let test_memory_postcards () =
     check int "owner can replay existing edition without provider" 200 (fst (owner_post ~body:(body first) "POST" person_path));
     check int "owner can select existing edition without provider" 200
       (fst (owner_post ~body:(body first) "POST" (person_path ^ "/selected"))));
-  let retract () =
+  let retract ~plan_id memory_id () =
     let reason = Option.get (Tui_wire.reason_of_input "removed while drawing") in
     let request : Tui_wire.retraction_request =
-      { keeper = keeper_name; plan_id = "retract-during-render"; memory_id; reason } in
+      { keeper = keeper_name; plan_id; memory_id; reason } in
     match post_retraction ~state ~actor:(Masc_test_rbac_fixture.admin_actor fx) request with
     | Tui_wire.Retracted _ -> ()
     | _ -> fail "fixture retraction was not applied"
   in
-  check int "removed while generating" 404 (fst (render third png_b retract));
+  let ordinary_id = Types.memory_id_of_claim ordinary_claim in
+  check int "removed during preparation is refused before sending" 404
+    (fst (render ~target:ordinary ~claim:ordinary_claim ~expect_send:false
+            ~before_dispatch:(retract ~plan_id:"retract-before-dispatch" ordinary_id)
+            third png_b Fun.id));
+  check int "removed while generating" 404
+    (fst (render third png_b (retract ~plan_id:"retract-during-render" memory_id)));
   check int "removed memory hides saved bytes" 404 (fst (get ~router ~headers:admin (image first)));
   let open Keeper_memory_postcard_store in
   let scoped base_path =

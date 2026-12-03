@@ -45,7 +45,7 @@ let inventory reqd = function
       (`Assoc [ "selected_version_id", Option.fold ~none:`Null ~some:(fun id -> `String id) gallery.selected_version_id
               ; "versions", `List (List.map version gallery.versions) ])
 
-let with_current ~keepers_dir reqd target use =
+let current_fact ~keepers_dir target =
   let keeper_id = target.keeper in
   let matches fact = String.equal target.memory_id (Types.memory_id fact) in
   let current =
@@ -60,9 +60,18 @@ let with_current ~keepers_dir reqd target use =
           List.find_opt (fun (fact, _) -> matches fact) row.personal_facts |> Option.map fst))
   in
   match current with
-  | Error _ -> error reqd `Internal_server_error "memory_unavailable"
-  | Ok None -> error reqd `Not_found "memory_not_found"
-  | Ok (Some fact) -> use fact
+  | Error _ -> Error Renderer.Memory_unavailable
+  | Ok None -> Error Renderer.Memory_not_found
+  | Ok (Some fact) -> Ok fact
+
+let memory_error reqd = function
+  | Renderer.Memory_unavailable -> error reqd `Internal_server_error "memory_unavailable"
+  | Renderer.Memory_not_found -> error reqd `Not_found "memory_not_found"
+
+let with_current ~keepers_dir reqd target use =
+  match current_fact ~keepers_dir target with
+  | Error reason -> memory_error reqd reason
+  | Ok fact -> use fact
 
 let with_store (config : Workspace.config) reqd target use =
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
@@ -82,7 +91,8 @@ let handle_get state reqd target =
         Http.Response.bytes ~status:`OK ~headers ~content_type:mime_type bytes reqd)
 
 type renderer =
-  authority:Keeper_generate_image.postcard_authority -> base_path:string -> keeper:string -> claim:string -> unit ->
+  authority:Keeper_generate_image.postcard_authority -> base_path:string -> keeper:string ->
+  read_claim:(unit -> (string, Renderer.postcard_memory_error) result) -> unit ->
   (string * string, Renderer.postcard_error) result
 
 (* Reserve only simultaneous requests for the same edition in this process.
@@ -111,9 +121,9 @@ let ( let* ) = Result.bind
 (* Resolve the credential only for a fresh draw, using the latest admission
    for the original request. Keep the person's account call locked while its
    credential is loaded and used, as for a direct turn of this Keeper. *)
-let render_for_owner ~render ~base_path ~keeper ~claim (caller : Auth_gate.authenticated) state =
+let render_for_owner ~render ~base_path ~keeper ~read_claim (caller : Auth_gate.authenticated) state =
   let render authority =
-    render ~authority ~base_path ~keeper ~claim () |> Result.map_error (fun e -> Render_failed e)
+    render ~authority ~base_path ~keeper ~read_claim () |> Result.map_error (fun e -> Render_failed e)
   in
   match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper, caller.principal with
   | Some Authz_keeper_state.Operator, _ when Server_auth_context.is_admin_session caller ->
@@ -148,8 +158,11 @@ let render_for_owner ~render ~base_path ~keeper ~claim (caller : Auth_gate.authe
   | _ -> Error Not_permitted
 
 let generate ~render ~reauthorize ~base_path ~keepers_dir reqd target store version_id =
-  let draw caller authz (fact : Types.fact) =
-    match render_for_owner ~render ~base_path ~keeper:target.keeper ~claim:fact.claim caller authz with
+  let read_claim () =
+    current_fact ~keepers_dir target |> Result.map (fun (fact : Types.fact) -> fact.claim)
+  in
+  let draw caller authz =
+    match render_for_owner ~render ~base_path ~keeper:target.keeper ~read_claim caller authz with
     | Error Not_permitted -> error reqd `Forbidden "generation_not_permitted"
     | Error Personal_generator_unavailable -> error reqd `Service_unavailable "personal_generator_unavailable"
     | Error Provider_account_busy -> error reqd `Conflict "provider_account_busy"
@@ -157,6 +170,7 @@ let generate ~render ~reauthorize ~base_path ~keepers_dir reqd target store vers
     | Error (Render_failed Renderer.Equipment_unavailable) -> error reqd `Service_unavailable "equipment_unavailable"
     | Error (Render_failed Renderer.Generation_failed) -> error reqd `Bad_gateway "generation_failed"
     | Error (Render_failed Renderer.Invalid_image) -> error reqd `Bad_gateway "invalid_generated_image"
+    | Error (Render_failed (Renderer.Memory_read_refused reason)) -> memory_error reqd reason
     | Ok (mime_type, bytes) ->
       reauthorize (fun _caller _state ->
         with_current ~keepers_dir reqd target (fun _ ->
@@ -166,10 +180,10 @@ let generate ~render ~reauthorize ~base_path ~keepers_dir reqd target store vers
     match Store.list store with
     | Error reason -> store_error reqd reason
     | Ok gallery ->
-      with_current ~keepers_dir reqd target (fun fact ->
+      with_current ~keepers_dir reqd target (fun _ ->
         reauthorize (fun caller authz ->
           if List.mem version_id gallery.versions then inventory reqd (Ok gallery)
-          else draw caller authz fact)))
+          else draw caller authz)))
 
 let handle_post ?render ~reauthorize state reqd target body =
   let config = Mcp_server.workspace_config state in
@@ -187,9 +201,9 @@ let handle_post ?render ~reauthorize state reqd target body =
         | Selected -> inventory reqd (Store.select store ~version_id)
         | Image _ -> error reqd `Method_not_allowed "method_not_allowed"
         | Gallery ->
-          let configured_renderer ~authority ~base_path ~keeper ~claim () =
+          let configured_renderer ~authority ~base_path ~keeper ~read_claim () =
             Renderer.render_postcard ?net:state.Mcp_server.net ?clock:state.clock
-              ~authority ~base_path ~keeper ~claim ()
+              ~authority ~base_path ~keeper ~read_claim ()
           in
           let render = Option.value render ~default:configured_renderer in
           generate ~render ~reauthorize ~base_path:config.base_path ~keepers_dir

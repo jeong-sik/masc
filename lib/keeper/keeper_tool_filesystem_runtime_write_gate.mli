@@ -37,6 +37,8 @@ val approved_write_of_gate_input : Yojson.Safe.t -> (approved_write, string) res
 val replay_args_of_gate_input : Yojson.Safe.t -> (Yojson.Safe.t, string) result
 
 val replay_input_matches : approved:Yojson.Safe.t -> Yojson.Safe.t -> bool
+val replay_endpoint_matches : approved:Yojson.Safe.t -> Exec_ssh_endpoint.t -> bool
+val patch_replay_source_matches : approved:Yojson.Safe.t -> Yojson.Safe.t -> bool
 
 val write_call_summary : requested_target:string -> string option
 

@@ -37,9 +37,16 @@ type declared_root_writes =
           [allowed_paths] declared the root. [Deferred] answers with the
           deferred receipt and writes nothing. Only an OpenSSH endpoint
           declares roots; a guest endpoint's refused path stays refused. *)
-  | Replay_declared_root of authorize_declared_root
+  | Replay_declared_root of
+      { endpoint_matches : Exec_ssh_endpoint.t -> bool
+      ; patch_source_matches :
+          endpoint:Exec_ssh_endpoint.t -> requested_target:string -> patch:patch_request -> bool
+      ; authorize : authorize_declared_root
+      }
       (** Execute only the approved declared-root effect. The Keeper-tree
-          route cannot satisfy a replay. An approval mismatch is [Error ()]. *)
+          route cannot satisfy a replay. Check the declaration before
+          preflight, and the approved Patch operands before opening the file.
+          An approval mismatch at the final write is [Error ()]. *)
 
 val handle :
   declared_root_writes:declared_root_writes ->

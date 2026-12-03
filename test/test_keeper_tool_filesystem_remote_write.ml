@@ -50,6 +50,13 @@ let read_script =
   | _ -> failwith "read_source_argv has no script"
 ;;
 
+let declared_read_script =
+  match Keeper_sandbox_read_backend.confined_read_argv
+          ~confined:{ path = "/app/example"; root = "/app" } Whole_file with
+  | _ :: _ :: script :: _ -> script
+  | _ -> failwith "confined_read_argv has no script"
+;;
+
 let stub_main () =
   let frame_path = Sys.argv.(2) in
   let mode = Sys.argv.(3) in
@@ -86,11 +93,13 @@ let stub_main () =
   | Ok (request, _stdin) ->
     let is_source_read =
       match request.argv with
-      | _ :: _ :: script :: _ -> String.equal script read_script
+      | _ :: _ :: script :: _ ->
+        String.equal script read_script || String.equal script declared_read_script
       | _ -> false
     in
     if is_source_read
     then (
+      save (frame_path ^ ".read") frame;
       let source = frame_path ^ ".source" in
       if Sys.file_exists source
       then (
@@ -561,6 +570,15 @@ let test_declared_root_patch_asks_with_the_patched_body () =
   check asked_testable "the Gate sees the patched file"
     [ ("host-a.invalid", "/app/conf.py"), ("patch", ("a = 2\nb = 1\n", true)) ]
     (asked_as_pairs asked);
+  let read_request, _ =
+    match Exec_ssh_protocol.decode_request (read_file (f.frame_path ^ ".read")) with
+    | Ok decoded -> decoded
+    | Error error -> fail error
+  in
+  check (list string) "the source read carries the declared root first"
+    (Keeper_sandbox_read_backend.confined_read_argv
+       ~confined:{ path = "/app/conf.py"; root = "/app" } Whole_file)
+    read_request.argv;
   let request, stdin = write_frame f in
   check (list string) "replaced at the endpoint path"
     (Keeper_tool_filesystem_remote_write.declared_root_write_argv ~mode:Replace_whole
@@ -864,6 +882,37 @@ let test_another_host_behind_the_name_is_another_gate_input () =
          (Yojson.Safe.Util.member "endpoint" replay = `String "build-box"))
 ;;
 
+let test_replay_binds_patch_source_before_read () =
+  let endpoint = endpoint_config ~host:"host-a.invalid" in
+  let requested_target = "/app/out.txt" in
+  let patch : Keeper_tool_filesystem_remote_write.patch_request =
+    { old_string = "before"; new_string = "after"; replace_all = false }
+  in
+  let input ?(endpoint = endpoint) ?(requested_target = requested_target)
+      ?(mode = Keeper_tool_write_mode.Patch) ?(patch = patch) content =
+    Keeper_tool_filesystem_runtime.declared_root_write_gate_input
+      ~endpoint ~requested_target ~mode ~content_source:Keeper_write_content.Patch_input
+      ~content ~patch:(Some patch)
+  in
+  let approved = input "after\n" in
+  let matches = Keeper_tool_filesystem_runtime.patch_replay_source_matches ~approved in
+  check bool "matching operands can read before result bytes are known" true (matches (input ""));
+  check bool "an unapproved endpoint cannot be contacted" false
+    (Keeper_tool_filesystem_runtime.replay_endpoint_matches ~approved
+       (endpoint_config ~host:"host-b.invalid"));
+  check bool "the approved endpoint can be contacted" true
+    (Keeper_tool_filesystem_runtime.replay_endpoint_matches ~approved endpoint);
+  check bool "host-only approval cannot select an endpoint" false
+    (Keeper_tool_filesystem_runtime.replay_endpoint_matches ~approved:(`Assoc []) endpoint);
+  check bool "different target" false (matches (input ~requested_target:"/app/other.txt" ""));
+  check bool "different mode" false (matches (input ~mode:Keeper_tool_write_mode.Overwrite ""));
+  check bool "different search text" false (matches (input ~patch:{ patch with old_string = "other" } ""));
+  check bool "different replacement" false (matches (input ~patch:{ patch with new_string = "other" } ""));
+  check bool "different repeat policy" false (matches (input ~patch:{ patch with replace_all = true } ""));
+  check bool "final comparison still binds the resulting file" false
+    (Keeper_tool_filesystem_runtime.replay_input_matches ~approved (input "different result\n"))
+;;
+
 (* The Keeper's own endpoint is [build-box]. [far-root] is shared, lies under
    another root and declares a path of its own; [solo] is a private account
    that is not this Keeper's. The stub answers for every host and leaves the
@@ -1114,6 +1163,8 @@ let () =
               test_refused_declared_roots_keep_the_playground_jail
           ; test_case "declared root patch asks with the patched body" `Quick
               test_declared_root_patch_asks_with_the_patched_body
+          ; test_case "replaying a patch binds its source before opening it" `Quick
+              test_replay_binds_patch_source_before_read
           ; test_case "a guest endpoint declares no roots" `Quick
               test_a_guest_endpoint_declares_no_roots
           ; test_case "another host behind the name is another Gate input" `Quick

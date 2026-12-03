@@ -62,6 +62,8 @@ val handle_owned_read_file_with_outcome :
     downgrading the approved semantics. *)
 val replay_args_of_gate_input : Yojson.Safe.t -> (Yojson.Safe.t, string) result
 val replay_input_matches : approved:Yojson.Safe.t -> Yojson.Safe.t -> bool
+val replay_endpoint_matches : approved:Yojson.Safe.t -> Exec_ssh_endpoint.t -> bool
+val patch_replay_source_matches : approved:Yojson.Safe.t -> Yojson.Safe.t -> bool
 
 type approved_write =
   { target : string  (** the resolved path the approval names *)

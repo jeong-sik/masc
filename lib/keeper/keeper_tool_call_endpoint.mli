@@ -64,6 +64,7 @@ type write_route =
 
 val write_route :
   ?turn_sandbox_factory:Keeper_sandbox_factory.t ->
+  ?approved_endpoint_matches:(Exec_ssh_endpoint.t -> bool) ->
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
   args:Yojson.Safe.t ->
@@ -74,7 +75,8 @@ val write_route :
     Keeper, which names no endpoint, writes to its guest: the turn factory
     finds it, as {!Keeper_sandbox_remote_lane.endpoint} does. An endpoint
     that cannot be reached or fails its preflight is
-    [Dependency_unavailable]. *)
+    [Dependency_unavailable]. A replay must match an approved SSH
+    declaration before the endpoint is created or checked. *)
 
 val host_tree_write :
   meta:Keeper_meta_contract.keeper_meta -> args:Yojson.Safe.t -> (unit, refusal) result

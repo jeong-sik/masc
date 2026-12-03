@@ -80,7 +80,8 @@ type write_route =
   ; named : string option
   }
 
-let write_route ?turn_sandbox_factory ~(config : Workspace.config) ~(meta : keeper_meta) ~args () =
+let write_route ?turn_sandbox_factory ?approved_endpoint_matches ~(config : Workspace.config)
+      ~(meta : keeper_meta) ~args () =
   let open Result.Syntax in
   let unavailable result =
     Result.map_error
@@ -89,6 +90,15 @@ let write_route ?turn_sandbox_factory ~(config : Workspace.config) ~(meta : keep
   in
   let* requested = requested_of_call args in
   let* declaration = resolve ~config ~meta ~requested in
+  let* () =
+    match approved_endpoint_matches, declaration with
+    | None, (Some _ | None) -> Ok ()
+    | Some matches, Some endpoint when matches endpoint -> Ok ()
+    | Some _, (Some _ | None) ->
+      Error { class_ = Tool_result.Policy_rejection
+            ; detail = "The current endpoint does not match the approved write."
+            }
+  in
   let* endpoint =
     match declaration with
     | Some declaration ->

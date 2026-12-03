@@ -136,11 +136,10 @@ val path_lane :
 (** The lane whose words a refused Keeper path is named in. A Docker keeper
     has no remote lane and gets the same refusal as {!endpoint_root}. *)
 
-val declared_path_of_endpoint : Exec_ssh_endpoint.t -> string -> string option
-(** [Some p] when [path] is absolute and under one of [endpoint]'s declared
-    roots ([allowed_paths], {!Exec_policy_paths.extra_root_path}); [p] is the
-    endpoint path, lexically normalized. The one judgment {!declared_endpoint_path}
-    and the remote Write lane both make. *)
+val declared_match_of_endpoint :
+  Exec_ssh_endpoint.t -> string -> Exec_policy_paths.extra_root_match option
+(** Validate the path lexically and keep the declared root that admitted it.
+    A backend read checks its opened file against that same root. *)
 
 val declared_endpoint_match :
   config:Workspace.config ->

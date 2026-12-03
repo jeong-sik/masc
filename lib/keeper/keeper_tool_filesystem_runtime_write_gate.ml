@@ -116,6 +116,19 @@ let replay_input_matches ~approved input =
     (Keeper_approval_request_fingerprint.request_fingerprint input)
 ;;
 
+let patch_replay_source_matches ~approved input =
+  let source_input = function
+    | `Assoc fields ->
+      (match List.assoc_opt "content" fields with
+       | Some (`String _) -> Some (`Assoc (List.remove_assoc "content" fields))
+       | _ -> None)
+    | _ -> None
+  in
+  match source_input approved, source_input input with
+  | Some approved, Some input -> replay_input_matches ~approved input
+  | (None, _) | (_, None) -> false
+;;
+
 (* What a write approval is about, in one line: the path it would write. The
    submitting handler states it from the target it resolved; replay states it
    from [approved_write_of_gate_input]. *)
@@ -203,6 +216,19 @@ let path_effect_operation_of_write_mode = function
   | Patch -> Keeper_alerting_path.Patch_then_atomic_replace_entry
 ;;
 
+let declared_endpoint_gate_identity (endpoint : Exec_ssh_endpoint.t) =
+  `Assoc
+    [ "name", `String endpoint.name
+    ; "config_toml", `String (Exec_ssh_endpoint.to_toml endpoint)
+    ]
+;;
+
+let replay_endpoint_matches ~approved endpoint =
+  match Yojson.Safe.Util.(approved |> member "effect" |> member "endpoint") with
+  | exception Yojson.Safe.Util.Type_error _ -> false
+  | declared -> replay_input_matches ~approved:declared (declared_endpoint_gate_identity endpoint)
+;;
+
 (* A write to a path under an endpoint's declared roots (#38593) is outside
    the keeper's tree, so it takes the Gate decision a host write outside the
    playground takes, with the same operation and the same input shape. The
@@ -225,11 +251,7 @@ let declared_root_write_gate_input
         , `String
             (Keeper_alerting_path.path_effect_operation_to_string
                (path_effect_operation_of_write_mode mode)) )
-      ; ( "endpoint"
-        , `Assoc
-            [ "name", `String endpoint.name
-            ; "config_toml", `String (Exec_ssh_endpoint.to_toml endpoint)
-            ] )
+      ; "endpoint", declared_endpoint_gate_identity endpoint
       ; "endpoint_path", `String requested_target
       ]
   in
@@ -262,7 +284,18 @@ let declared_root_writes ~config ~meta ?continuation_channel ?gate_context ?gate
   in
   match replay_gate_input with
   | None -> Keeper_tool_filesystem_remote_write.Authorize_declared_roots authorize
-  | Some _ -> Keeper_tool_filesystem_remote_write.Replay_declared_root authorize
+  | Some approved ->
+    let patch_source_matches ~endpoint ~requested_target ~patch =
+      (* The resulting bytes are checked again after the read and patch. *)
+      let input =
+        declared_root_write_gate_input ~endpoint ~requested_target
+          ~mode:Keeper_tool_write_mode.Patch ~content_source:Keeper_write_content.Patch_input
+          ~content:"" ~patch:(Some patch)
+      in
+      patch_replay_source_matches ~approved input
+    in
+    Keeper_tool_filesystem_remote_write.Replay_declared_root
+      { endpoint_matches = replay_endpoint_matches ~approved; patch_source_matches; authorize }
 ;;
 
 let confined_write_is_keeper_playground

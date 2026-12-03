@@ -214,7 +214,12 @@ type authorize_declared_root =
 type declared_root_writes =
   | Refuse_declared_roots
   | Authorize_declared_roots of authorize_declared_root
-  | Replay_declared_root of authorize_declared_root
+  | Replay_declared_root of
+      { endpoint_matches : Exec_ssh_endpoint.t -> bool
+      ; patch_source_matches :
+          endpoint:Exec_ssh_endpoint.t -> requested_target:string -> patch:patch_request -> bool
+      ; authorize : authorize_declared_root
+      }
 
 (* Where a remote write lands. A name in the keeper's tree is internal and
    needs no decision; an endpoint path under a declared root is outside the
@@ -228,6 +233,7 @@ type remote_target =
       }
   | Declared_root_target of
       { endpoint_path : string
+      ; admitting_root : string
       ; endpoint_config : Exec_ssh_endpoint.t
       ; authorize : authorize_declared_root
       }
@@ -251,8 +257,9 @@ let handle_content_with_endpoint
   =
   let content () = match content with Some bytes -> bytes | None -> invalid_arg "Patch has no replacement content" in
   let path = Safe_ops.json_string ~default:"" "path" args in
-  let failure ~class_ ~target message =
-    Keeper_tool_execution.failure ~class_ (error_json ~fields:[ "path", `String target ] message)
+  let failure ~class_ ?effect_disposition ~target message =
+    Keeper_tool_execution.failure ~class_ ?effect_disposition
+      (error_json ~fields:[ "path", `String target ] message)
   in
   if String.trim path = ""
   then
@@ -320,15 +327,15 @@ let handle_content_with_endpoint
         | (Ok _ as tree_target), _ -> tree_target
         | (Error _ as refused), Refuse_declared_roots -> refused
         | (Error _ as refused),
-          (Authorize_declared_roots authorize | Replay_declared_root authorize) ->
+          (Authorize_declared_roots authorize | Replay_declared_root { authorize; _ }) ->
           (* The endpoint this write runs on is the one whose roots decide it
              and whose configuration the Gate is shown, so the decision cannot
              name one host while the bytes go to another. *)
           (match Keeper_sandbox_remote.transport endpoint with
            | Keeper_sandbox_remote.Openssh { endpoint = endpoint_config; _ } ->
-             (match Keeper_sandbox_remote_lane.declared_path_of_endpoint endpoint_config path with
-              | Some endpoint_path ->
-                Ok (Declared_root_target { endpoint_path; endpoint_config; authorize })
+             (match Keeper_sandbox_remote_lane.declared_match_of_endpoint endpoint_config path with
+              | Some { Exec_policy_paths.path = endpoint_path; root = admitting_root } ->
+                Ok (Declared_root_target { endpoint_path; admitting_root; endpoint_config; authorize })
               | None -> refused)
            | Keeper_sandbox_remote.Microvm _ | Keeper_sandbox_remote.Docker_exec _ ->
              refused)
@@ -469,17 +476,42 @@ let handle_content_with_endpoint
                let old_string = Safe_ops.json_string ~default:"" "old_string" args in
                let new_string = Safe_ops.json_string ~default:"" "new_string" args in
                let replace_all = Safe_ops.json_bool ~default:false "replace_all" args in
-               if old_string = ""
+               let patch = { old_string; new_string; replace_all } in
+               let source_matches =
+                 match declared_root_writes, remote_target with
+                 | Replay_declared_root { patch_source_matches; _ },
+                   Declared_root_target { endpoint_config; _ } ->
+                   patch_source_matches ~endpoint:endpoint_config ~requested_target:target ~patch
+                 | _ -> true
+               in
+               if not source_matches then approval_input_drifted ~target
+               else if old_string = ""
                then
                  Keeper_tool_execution.failure
                    ~class_:Tool_result.Policy_rejection
+                   ~effect_disposition:Tool_result.Proven_pre_effect
                    (error_json
                       (Keeper_tool_filesystem_guidance.patch_requires_old_string_text ()))
                else
+                 let argv =
+                   match remote_target with
+                   | Keeper_tree_target _ -> read_source_argv ~remote_path
+                   | Declared_root_target { admitting_root; _ } ->
+                     Keeper_sandbox_read_backend.confined_read_argv
+                       ~confined:{ path = remote_path; root = admitting_root } Whole_file
+                 in
+                 let failure =
+                   failure ~target ~effect_disposition:Tool_result.Proven_pre_effect
+                 in
+                 let read_failure status stderr =
+                   failure ~class_:Tool_result.Runtime_failure
+                     (Printf.sprintf "remote read of the patch source failed (%s) on endpoint %s: %s"
+                        (describe_status status) (Keeper_sandbox_remote.name endpoint)
+                        (Exec_policy.truncate_for_log stderr))
+                 in
                  let status, current, stderr =
                    Masc_exec.Sandbox_target.status_tuple
-                     (run ~endpoint ~cwd:keeper_root
-                        ~argv:(read_source_argv ~remote_path) ~stdin:"")
+                     (run ~endpoint ~cwd:keeper_root ~argv ~stdin:"")
                  in
                  (match status with
                   | Unix.WEXITED 0 ->
@@ -487,7 +519,7 @@ let handle_content_with_endpoint
                        Keeper_tool_patch.apply_patch ~old_string ~new_string ~replace_all current
                      with
                      | Error message ->
-                       failure ~class_:Tool_result.Workflow_rejection ~target message
+                       failure ~class_:Tool_result.Workflow_rejection message
                      | Ok application when String.equal current application.updated ->
                        Keeper_tool_execution.success_data
                          (success_payload ~target:response_target ~meta
@@ -505,17 +537,26 @@ let handle_content_with_endpoint
                            ; "replace_all", `Bool replace_all
                            ]
                          ~evidence:(Some (Keeper_tool_patch.file_change_evidence application))
-                         ~patch:(Some { old_string; new_string; replace_all }))
-                  | Unix.WEXITED code when code = patch_source_missing_exit ->
-                    failure ~class_:Tool_result.Workflow_rejection ~target
-                      (Keeper_tool_filesystem_guidance.patch_target_missing_text ())
-                  | (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status ->
-                    failure ~class_:Tool_result.Runtime_failure ~target
-                      (Printf.sprintf
-                         "remote read of the patch source failed (%s) on endpoint %s: %s"
-                         (describe_status status)
-                         (Keeper_sandbox_remote.name endpoint)
-                         (Exec_policy.truncate_for_log stderr)))))
+                         ~patch:(Some patch))
+                  | Unix.WEXITED code ->
+                    let module Read = Keeper_sandbox_read_backend in
+                    let refused =
+                      match remote_target with
+                      | Declared_root_target _ -> Read.confined_open_refusal_of_exit code
+                      | Keeper_tree_target _ when code = patch_source_missing_exit -> Some Read.Path_missing
+                      | Keeper_tree_target _ -> None
+                    in
+                    (match refused with
+                     | Some (Read.Path_missing | Read.Not_a_regular_file) ->
+                       failure ~class_:Tool_result.Workflow_rejection
+                         (Keeper_tool_filesystem_guidance.patch_target_missing_text ())
+                     | Some (Read.Outside_root | Read.Root_moved as reason) ->
+                       failure ~class_:Tool_result.Policy_rejection
+                         (Read.read_error_of_refusal ~profile_label:"remote_ssh" ~visible_path:target reason
+                          |> Read.read_error_to_string)
+                     | Some (Read.Open_failed | Read.Opened_file_unresolved) | None ->
+                       read_failure status stderr)
+                  | (Unix.WSIGNALED _ | Unix.WSTOPPED _) -> read_failure status stderr)))
 ;;
 
 let handle_with_endpoint ~declared_root_writes ~named ~endpoint ~config ~meta ~args =
@@ -530,10 +571,17 @@ let handle_with_endpoint ~declared_root_writes ~named ~endpoint ~config ~meta ~a
 ;;
 
 let handle ~declared_root_writes ~turn_sandbox_factory ~(config : Workspace.config) ~(meta : keeper_meta) ~args =
-  match Keeper_tool_call_endpoint.write_route ?turn_sandbox_factory ~config ~meta ~args () with
+  let approved_endpoint_matches =
+    match declared_root_writes with
+    | Replay_declared_root { endpoint_matches; _ } -> Some endpoint_matches
+    | Refuse_declared_roots | Authorize_declared_roots _ -> None
+  in
+  match Keeper_tool_call_endpoint.write_route ?turn_sandbox_factory ?approved_endpoint_matches
+          ~config ~meta ~args () with
   | Error { Keeper_tool_call_endpoint.class_; detail } ->
     Keeper_tool_execution.failure
       ~class_
+      ~effect_disposition:Tool_result.Proven_pre_effect
       (error_json ~fields:[ "path", `String (Safe_ops.json_string ~default:"" "path" args) ] detail)
   | Ok { Keeper_tool_call_endpoint.endpoint; named } ->
     handle_with_endpoint ~declared_root_writes ~named ~endpoint ~config ~meta ~args

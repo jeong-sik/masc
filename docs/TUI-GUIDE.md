@@ -875,7 +875,7 @@ retry and data-retention policy.
 TUI v2.6 communicates with the MASC server over HTTP/SSE. It signs in with the
 first of these that is set:
 
-1. `--token <token>` (a PAT)
+1. `--token <token>` (a PAT, on `masc-tui`)
 2. the `MASC_TOKEN` environment variable (a PAT)
 3. `<base-path>/.masc/auth/local-operator.session`
 4. `<base-path>/.masc/auth/local-operator.pat`
@@ -884,6 +884,8 @@ It reads the two files only for a loopback host, and not for an explicit
 `--url` without `--base-path`. When the server refuses the saved session and
 offers local operator sign-in, the TUI signs in again with
 `.masc/auth/local-operator.key`.
+When you connect to a remote server with a PAT, the TUI reads snapshots
+within your permissions. Observer SSE requires a session cookie.
 [Signing in](guides/sign-in.md) covers the other clients.
 
 - **Auto-start**: when `/health` fails with connection refused on initial boot

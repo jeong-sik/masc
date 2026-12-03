@@ -7,7 +7,7 @@ status: reference
 ## Base
 - Base URL: `http://127.0.0.1:8935`
 - REST Base: `/api/v1`
-- SSE observer: `/mcp?sse_kind=observer`
+- Dashboard Observer SSE uses `GET /api/v1/auth/events` with a same-origin session cookie
 - MCP: `/mcp`
 
 ## Auth

@@ -48,13 +48,18 @@ masc dashboard
 `masc`(터미널에서 하위 명령 없이)와 `masc-tui`는 알아서 로그인합니다. 아래에서
 먼저 있는 것을 씁니다.
 
-1. `--token <token>`
+1. `masc-tui`의 `--token <token>`
 2. 환경 변수 `MASC_TOKEN`
 3. `.masc/auth/local-operator.session`
 4. `.masc/auth/local-operator.pat`
 
-서버가 저장된 세션을 거절하면 이 컴퓨터의 TUI가 `.masc/auth/local-operator.key`로
-다시 로그인합니다.
+TUI는 루프백 주소에서만 작업 공간의 파일을 읽습니다. `--url`로 주소를
+직접 지정했다면 `--base-path`도 지정합니다. 로컬 서버가 로그인을 지원하면
+거절된 저장 세션을 `.masc/auth/local-operator.key`로 다시 발급받을 수 있습니다.
+
+원격 서버에 연결하려면 그 서버의 대시보드에 로그인해 본인의 PAT를 발급받고
+`MASC_TOKEN`이나 `masc-tui --token`으로 넘깁니다. 관찰 이벤트에는 세션
+쿠키가 필요하므로 TUI에서는 PAT 권한으로 가능한 조회를 사용합니다.
 
 ## MCP 클라이언트
 
@@ -125,7 +130,8 @@ GitHub나 Google 로그인 클라이언트가 있어야 합니다.
 | 보이는 것 | 이유 | 할 일 |
 |---|---|---|
 | `401` `multi-account mode refuses a legacy bearer` | 옛 토큰입니다: `masc login --agent`, `admin.token` | 위의 길 중 하나를 씁니다. MCP 클라이언트는 `masc mcp-config`를 다시 실행합니다. |
-| `401` `multi-account mode reads no credential from a query string` | MCP나 이벤트 스트림 요청의 주소에 토큰을 넣었습니다(`?token=`) | PAT를 `Authorization` 헤더로 보냅니다. |
+| `/mcp`에서 `401` `multi-account mode reads no credential from a query string` | 주소에 토큰을 넣었습니다(`?token=`) | PAT를 `Authorization` 헤더로 보냅니다. |
+| `/api/v1/auth/events`에서 `?token=`으로 `401` 또는 PAT로 `403` | 관찰 이벤트에는 세션 쿠키가 필요합니다 | 같은 출처의 대시보드에 로그인하면 브라우저가 세션 쿠키를 보냅니다. |
 | 첫 화면 `/`에 「이 컴퓨터에서 로그인」 카드가 없다 | 이 컴퓨터에서 온 요청이 아니거나, 작업 공간에 `local-operator.key`가 없거나, 로컬 운영자가 꺼졌거나 Admin이 아닙니다 | 서버를 띄운 컴퓨터에서 `http://127.0.0.1:8935/`를 엽니다. 다른 곳에서는 초대로 들어옵니다. |
 | `masc dashboard`: `no local operator key is installed` 또는 `the server has no local operator sign-in` | 키 파일이 없습니다. 처음 띄울 때만 만들어집니다. | 다른 Admin의 초대로 로그인합니다. |
 | `masc dashboard`: `refused the local operator: it is disabled or no longer an Admin` | 로컬 운영자가 꺼졌거나 Admin이 아닙니다 | 다른 Admin이 Account → Members에서 켜거나 Admin을 다시 줍니다. |

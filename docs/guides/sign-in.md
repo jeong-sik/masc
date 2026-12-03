@@ -51,13 +51,19 @@ on this computer. After two minutes, run `masc dashboard` again.
 `masc` (in a terminal, with no subcommand) and `masc-tui` sign in by
 themselves. They use the first of these that is set:
 
-1. `--token <token>`
+1. `--token <token>` on `masc-tui`
 2. the `MASC_TOKEN` environment variable
 3. `.masc/auth/local-operator.session`
 4. `.masc/auth/local-operator.pat`
 
-When the server refuses the saved session, the TUI on this computer signs in
-again with `.masc/auth/local-operator.key`.
+The TUI reads the local files only for a loopback address. If you pass
+`--url` explicitly, also pass `--base-path` to use the workspace's files.
+When the local server offers sign-in, the TUI can renew a refused saved
+session with `.masc/auth/local-operator.key`.
+
+For a remote server, sign in to its dashboard and issue your own PAT. Pass
+it with `MASC_TOKEN` or `masc-tui --token`. Observer events require a
+session cookie, so the TUI uses the reads available to your PAT.
 
 ## MCP clients
 
@@ -128,7 +134,8 @@ belongs in Git or in a message.
 | You see | Why | Do this |
 |---|---|---|
 | `401` `multi-account mode refuses a legacy bearer` | An old token: `masc login --agent`, `admin.token` | Use one of the ways above. For an MCP client, run `masc mcp-config` again. |
-| `401` `multi-account mode reads no credential from a query string` | A token in the address of an MCP or event-stream request (`?token=`) | Send the PAT in the `Authorization` header. |
+| `401` `multi-account mode reads no credential from a query string` on `/mcp` | The address contains a token (`?token=`) | Send the PAT in the `Authorization` header. |
+| `401` for `?token=` or `403` for a PAT on `/api/v1/auth/events` | Observer events require a session cookie | Sign in to the dashboard on the same origin and let the browser send the session cookie. |
 | The home page `/` has no 「이 컴퓨터에서 로그인」 (sign in on this computer) card | The request did not come from this computer, the workspace has no `local-operator.key`, or the local operator is disabled or not an Admin | Open `http://127.0.0.1:8935/` on the computer that runs the server. Elsewhere, use an invitation. |
 | `masc dashboard`: `no local operator key is installed`, or `the server has no local operator sign-in` | The key file is gone. Only the first start writes it. | Sign in with an invitation from another Admin. |
 | `masc dashboard`: `refused the local operator: it is disabled or no longer an Admin` | The local operator is disabled or lost its Admin role | Another Admin enables it or grants Admin again under Account, Members. |

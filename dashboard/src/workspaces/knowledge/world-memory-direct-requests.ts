@@ -388,6 +388,14 @@ function DirectRequestHistory({ sender, receiver, refreshVersion }: {
     </div>`
 }
 
+function DirectionKeeper({ name }: { readonly name: string }) {
+  const segments = name.split(/(?<=[._-])/u)
+  const label = segments.map((segment, index) => index === 0 ? segment : [html`<wbr />`, segment])
+  return html`
+    <span><${KeeperBadge} id=${name} size="sm" variant="sigil" /><b>${label}</b></span>
+  `
+}
+
 export function WorldMemoryDirectRequests({ pair, access, refreshVersion }: {
   readonly pair: DirectRequestPair
   readonly access: DirectRequestAccess
@@ -407,9 +415,9 @@ export function WorldMemoryDirectRequests({ pair, access, refreshVersion }: {
             return html`
               <button key=${index} type="button" class="wk-direct-direction" aria-pressed=${index === direction}
                 aria-label=${`${from}에서 ${to}(으)로 보낸 요청`} onClick=${() => setDirection(index)}>
-                <span><${KeeperBadge} id=${from} size="sm" variant="sigil" /><b>${from}</b></span>
+                <${DirectionKeeper} name=${from} />
                 <span aria-hidden="true">→</span>
-                <span><${KeeperBadge} id=${to} size="sm" variant="sigil" /><b>${to}</b></span>
+                <${DirectionKeeper} name=${to} />
               </button>`
           })}
         </div>

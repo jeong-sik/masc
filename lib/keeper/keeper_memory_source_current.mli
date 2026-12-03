@@ -95,7 +95,11 @@ val install_commit_observer :
     unchanged writes and failures of the store operation. If a revision was
     committed, its notification must complete before the observer runs.
     Input validation and store setup failures before the operation do not
-    invoke the observer. Exceptions from the observer propagate to the caller. *)
+    invoke the observer. Exceptions from the observer propagate to the caller.
+
+    The most recently installed active observer receives the call. The
+    returned function removes just this registration, in any order, and can
+    be called repeatedly. A callback already selected can finish after removal. *)
 
 (** The command a source read runs on an endpoint-owned tree (microVM,
     remote): at most [max_bytes] of [confined.path], through

@@ -528,11 +528,14 @@ let update_locked ?clock ~keepers_dir ~keeper_id ~on_commit build =
     else Ok (next, outcome))
 ;;
 
-let health_commit_observer = ref (fun ~keepers_dir:_ ~keeper_id:_ -> ())
+type commit_observer = keepers_dir:string -> keeper_id:string -> unit
+
+let health_commit_observers : (unit ref * commit_observer) list Atomic.t = Atomic.make []
+
 let install_commit_observer observer =
-  let previous = !health_commit_observer in
-  health_commit_observer := observer;
-  fun () -> health_commit_observer := previous
+  let token = ref () in
+  Lockfree_atomic.update health_commit_observers (fun active -> (token, observer) :: active);
+  fun () -> Lockfree_atomic.update health_commit_observers (List.remove_assq token)
 
 let with_commit_notification ~keepers_dir ~keeper_id write =
   Fs_compat.mkdir_p keepers_dir;
@@ -542,7 +545,9 @@ let with_commit_notification ~keepers_dir ~keeper_id write =
     Option.iter (fun revision ->
       Keeper_memory_commit_notifications.notify_committed
         { keepers_dir = notification_keepers_dir; keeper_id; store = Source_bound; revision }) !committed;
-    !health_commit_observer ~keepers_dir:notification_keepers_dir ~keeper_id
+    match Atomic.get health_commit_observers with
+    | [] -> ()
+    | (_, observer) :: _ -> observer ~keepers_dir:notification_keepers_dir ~keeper_id
   in
   (* Mark the authoritative write inside the transaction; dispatch only after
      its locks unwind, including an exception raised by lock cleanup. *)

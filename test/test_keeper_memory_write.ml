@@ -3432,10 +3432,12 @@ let test_source_snapshot_commit_notifications () =
   let revalidate () = match Source.revalidate ~config ~meta ~keepers_dir ~now:200. () with
     | Ok projection -> projection | Error detail -> Alcotest.fail detail
   in
+  let for_this_keeper f ~keepers_dir ~keeper_id =
+    if String.equal keepers_dir physical_keepers_dir && String.equal keeper_id meta.name then f ()
+  in
   let observed_commits_at_attempt = ref [] in
-  let restore = Source.install_commit_observer (fun ~keepers_dir ~keeper_id ->
-    if String.equal keepers_dir physical_keepers_dir && String.equal keeper_id meta.name then
-      observed_commits_at_attempt := List.length !observed :: !observed_commits_at_attempt)
+  let restore = Source.install_commit_observer (for_this_keeper (fun () ->
+    observed_commits_at_attempt := List.length !observed :: !observed_commits_at_attempt))
   in
   Fun.protect ~finally:(fun () -> restore (); stop ()) (fun () ->
     ignore (revalidate ());
@@ -3453,10 +3455,26 @@ let test_source_snapshot_commit_notifications () =
     Alcotest.(check int) "unchanged revalidation emits nothing" 1 (List.length !observed);
     Alcotest.(check (list int)) "attempt observer sees the commits already announced"
       [0; 0; 0; 1; 1] (List.rev !observed_commits_at_attempt);
-    write_bytes "changed source\n";
-    let invalidated = revalidate () in
-    Alcotest.(check int) "source change persists invalidation" 1 (List.length invalidated.invalidations);
-    ignore (revalidate ());
+    let override_calls = ref 0 in
+    let release_from_callback = ref (fun () -> ()) in
+    let override = for_this_keeper (fun () -> incr override_calls; !release_from_callback ()) in
+    let release_older = Source.install_commit_observer override in
+    let release_newer = Source.install_commit_observer override in
+    release_from_callback := release_newer;
+    Fun.protect ~finally:(fun () -> release_newer (); release_older ()) (fun () ->
+      release_older ();
+      release_older ();
+      let previous_attempts = !observed_commits_at_attempt in
+      write_bytes "changed source\n";
+      let invalidated = revalidate () in
+      Alcotest.(check int) "source change persists invalidation" 1 (List.length invalidated.invalidations);
+      Alcotest.(check int) "newer registration of the same callback is still active" 1 !override_calls;
+      Alcotest.(check (list int)) "only the newest registration receives the attempt"
+        previous_attempts !observed_commits_at_attempt;
+      ignore (revalidate ());
+      Alcotest.(check int) "a released registration stays retired" 1 !override_calls;
+      Alcotest.(check (list int)) "the original observer resumes after the override"
+        (2 :: previous_attempts) !observed_commits_at_attempt);
     Alcotest.(check int) "pending invalidation recheck emits nothing" 2 (List.length !observed);
     write ();
     Sys.remove absolute;

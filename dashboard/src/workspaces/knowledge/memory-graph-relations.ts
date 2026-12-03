@@ -1,7 +1,7 @@
 import './memory-graph-relations.css'
 import { html } from 'htm/preact'
-import type { ComponentChildren } from 'preact'
-import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import type { ComponentChildren, RefObject } from 'preact'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { GraphEdgePath, GraphNodeBox } from './memory-graph-model'
 
 const RELATIONS_PER_PAGE = 4
@@ -51,6 +51,114 @@ const LANES = {
   outgoing: '후속 기억',
   conflict: '충돌',
 } satisfies Record<Direction, string>
+
+function relationDirection(edge: GraphEdgePath, currentId: string): Direction {
+  return edge.kind === 'contradicts' ? 'conflict' : edge.fromId === currentId ? 'outgoing' : 'incoming'
+}
+
+export function OffscreenMemoryRelations({ currentId, edges, visibleEdges, nodes, label, onFollow, canvas }: {
+  readonly currentId: string
+  readonly edges: readonly GraphEdgePath[]
+  readonly visibleEdges: readonly GraphEdgePath[]
+  readonly nodes: ReadonlyMap<string, GraphNodeBox>
+  readonly label: (edge: GraphEdgePath) => string
+  readonly onFollow: (target: GraphNodeBox) => void
+  readonly canvas: RefObject<SVGSVGElement>
+}) {
+  const panelId = useId()
+  const layerRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const focusedControl = useRef<HTMLElement | null>(null)
+  const [open, setOpen] = useState(false)
+  const [requestedPage, setPage] = useState(0)
+  const count = edges.length - visibleEdges.length
+  const page = Math.min(requestedPage, Math.max(0, Math.ceil(count / RELATIONS_PER_PAGE) - 1))
+  const rows = useMemo(() => {
+    if (!open) return []
+    const visible = new Set(visibleEdges)
+    const start = page * RELATIONS_PER_PAGE
+    let hiddenIndex = 0
+    const result: Relation[] = []
+    for (const edge of edges) {
+      if (visible.has(edge)) continue
+      hiddenIndex += 1
+      if (hiddenIndex <= start) continue
+      const target = nodes.get(edge.fromId === currentId ? edge.toId : edge.fromId)
+      if (target) result.push({ edge, target })
+      if (result.length === RELATIONS_PER_PAGE) break
+    }
+    return result
+  }, [open, edges, visibleEdges, nodes, currentId, page])
+  useLayoutEffect(() => {
+    if (requestedPage !== page) setPage(page)
+    const focused = focusedControl.current
+    if (focused && !focused.isConnected && document.activeElement === document.body) {
+      triggerRef.current?.focus({ preventScroll: true })
+    }
+  }, [rows, requestedPage, page])
+  useLayoutEffect(() => {
+    const layer = layerRef.current
+    return () => {
+      if (layer?.contains(document.activeElement)) canvas.current?.focus({ preventScroll: true })
+    }
+  }, [canvas])
+  useEffect(() => {
+    const layer = layerRef.current
+    if (!open || !layer) return
+    const doc = layer.ownerDocument
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !layer.contains(event.target)) {
+        focusedControl.current = null
+        setOpen(false)
+      }
+    }
+    doc.addEventListener('pointerdown', dismiss, true)
+    return () => doc.removeEventListener('pointerdown', dismiss, true)
+  }, [open])
+  return html`
+    <div class="mg-atlas-offscreen" ref=${layerRef}
+      onFocusIn=${(event: FocusEvent) => {
+        if (event.target instanceof HTMLElement) focusedControl.current = event.target
+      }}
+      onFocusOut=${(event: FocusEvent) => {
+        if (event.relatedTarget instanceof Node && !layerRef.current?.contains(event.relatedTarget)) {
+          focusedControl.current = null
+          setOpen(false)
+        }
+      }}
+      onKeyDown=${(event: KeyboardEvent) => {
+        if (!open || event.key !== 'Escape') return
+        event.preventDefault()
+        event.stopPropagation()
+        triggerRef.current?.focus({ preventScroll: true })
+        setOpen(false)
+      }}>
+      <button type="button" ref=${triggerRef} class="mg-atlas-offscreen-trigger"
+        aria-expanded=${open} aria-controls=${open ? panelId : undefined}
+        onClick=${() => setOpen(!open)}>
+        <i class="mg-selection-point" aria-hidden="true"></i>
+        화면 밖 연결 <span>${NUMBER.format(count)}개</span>
+      </button>
+      ${open && html`
+        <section id=${panelId} class="mg-atlas-offscreen-list" aria-label="화면 밖 연결">
+          <ul>${rows.map(({ edge, target }) => html`
+            <li key=${edge.id}>
+              <button type="button" class="mg-atlas-offscreen-item" onClick=${() => {
+                setOpen(false)
+                onFollow(target)
+              }}>
+                <small data-tone=${edge.tone}>${LANES[relationDirection(edge, currentId)]}${edge.kind !== 'contradicts' && html` · ${label(edge)}`}</small>
+                <strong dir="auto">${target.fullClaim}</strong>
+              </button>
+            </li>
+          `)}</ul>
+          <${GraphPageControls} label="화면 밖 연결 페이지" count=${count}
+            page=${page} pageSize=${RELATIONS_PER_PAGE} onPage=${setPage} />
+        </section>
+      `}
+    </div>
+  `
+}
 
 function RelationshipLane({ direction, relations, label, onFollow }: {
   readonly direction: Direction
@@ -113,8 +221,7 @@ export function MemoryRelationshipFlow({ current, edges, nodeById, label, onFoll
       const outgoing = edge.fromId === current.id
       const target = nodeById.get(outgoing ? edge.toId : edge.fromId)
       if (!target) continue
-      const direction = edge.kind === 'contradicts' ? 'conflict' : outgoing ? 'outgoing' : 'incoming'
-      grouped[direction].push({ edge, target })
+      grouped[relationDirection(edge, current.id)].push({ edge, target })
     }
     return grouped
   }, [current.id, edges, nodeById])

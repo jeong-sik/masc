@@ -30,7 +30,7 @@ import {
   viewportWithinTerritory,
 } from './memory-atlas-overview'
 import { prepareMemoryGraph } from './memory-graph-scene'
-import { GraphPageControls, MemoryRelationshipFlow } from './memory-graph-relations'
+import { GraphPageControls, MemoryRelationshipFlow, OffscreenMemoryRelations } from './memory-graph-relations'
 import type { WorldMemoryScope } from './world-memory-scope'
 import {
   generateMemoryMermaid,
@@ -1205,12 +1205,13 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const connectedIds = useMemo(() => selectedNode
     ? new Set([selectedNode.id, ...relatedEdges.flatMap((edge) => [edge.fromId, edge.toId])])
     : null, [selectedNode, relatedEdges])
-  const followNode = (node: GraphNodeBox) => {
-    if (selectedNodeId !== node.id) focusInspectorRef.current = true
+  const followNode = (node: GraphNodeBox, destination: 'inspector' | 'map' = 'inspector') => {
+    if (selectedNodeId !== node.id) focusInspectorRef.current = destination === 'inspector'
     rememberTerritory(node)
     selectNode(node)
     const scale = Math.max(zoomRef.current, READABLE_ZOOM)
     centerNode(node, scale)
+    if (destination === 'map') canvasRef.current?.focus({ preventScroll: true })
   }
   useLayoutEffect(() => {
     if (showAtlasIndex) return
@@ -1973,6 +1974,11 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                     <${AtlasIndex} clusters=${activeGraphLayout.clusters} onEnter=${enterTerritory} onShowMap=${showWholeMap} />
                   </div>
                 ` : html`
+                ${selectedNode && !selectedOutsideView && atlasRelationships && atlasRelationships.direct.length < relatedEdges.length && html`
+                  <${OffscreenMemoryRelations} key=${selectedNode.id} currentId=${selectedNode.id}
+                    edges=${relatedEdges} visibleEdges=${atlasRelationships.direct} nodes=${nodeById}
+                    label=${relationLabel} onFollow=${(node: GraphNodeBox) => followNode(node, 'map')} canvas=${canvasRef} />
+                `}
                 <svg
                   ref=${canvasRef}
                   class=${`mg-stage-svg${isAtlas ? ' mg-world-map' : ''}${panning ? ' is-panning' : ''}`}
@@ -2225,7 +2231,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                       ${overviewPaths.edges.length < overviewPaths.relationCount && ' · 여러 관계가 묶인 선은 굵게 표시'}
                     </span>
                   `}
-                  ${atlasRelationships && atlasRelationships.direct.length < relatedEdges.length && html`
+                  ${atlasRelationships && selectedOutsideView && atlasRelationships.direct.length < relatedEdges.length && html`
                     <span class="mg-legend-item mg-atlas-visible-relations" data-testid="mg-visible-relations">
                       선택 관계 화면에 ${atlasRelationships.direct.length.toLocaleString('ko-KR')} / ${relatedEdges.length.toLocaleString('ko-KR')}개
                     </span>

@@ -45,7 +45,29 @@ let unreadable_files () =
   write (Store.file_name ~request_id:"op-7" ^ ".tmp") "{";
   let loaded = loaded store in
   Alcotest.(check (list string)) "the good one" [ "op-1" ] (ids loaded);
-  Alcotest.(check (list string)) "the bad ones, left in place" (List.sort compare [ moved; broken ]) loaded.unreadable
+  let why (unreadable : Store.unreadable) =
+    match unreadable.problem with
+    | Under_another_name request_id -> (unreadable.name, "holds " ^ request_id)
+    | Not_a_record _ -> (unreadable.name, "not a record")
+    | Not_read _ -> (unreadable.name, "not read")
+  in
+  Alcotest.(check (list (pair string string))) "the bad ones, left in place, with why"
+    (List.sort compare [ (moved, "holds op-1"); (broken, "not a record") ])
+    (List.sort compare (List.map why loaded.unreadable))
+
+(* One file that does not read leaves the other records to load. *)
+let a_file_that_does_not_read () =
+  Scratch_folder.with_folder @@ fun _ base folder ->
+  let store = Store.make folder in
+  ok (Store.save store (record "op-1"));
+  let blocked = Store.file_name ~request_id:"op-2" in
+  Unix.mkdir (Filename.concat (Filename.concat base "app") blocked) 0o700;
+  let loaded = loaded store in
+  Alcotest.(check (list string)) "the others load" [ "op-1" ] (ids loaded);
+  match loaded.unreadable with
+  | [ { name; problem = Not_read _ } ] -> Alcotest.(check string) "named" blocked name
+  | [ { problem = Not_a_record _ | Under_another_name _; name = _ } ] | [] | _ :: _ :: _ ->
+    Alcotest.fail "the folder under a record's name is not listed as not read"
 
 let leftover_temporary () =
   Scratch_folder.with_folder @@ fun _ base folder ->
@@ -67,6 +89,7 @@ let () =
         [
           Alcotest.test_case "save, load, remove" `Quick save_load_remove;
           Alcotest.test_case "unreadable files" `Quick unreadable_files;
+          Alcotest.test_case "a file that does not read" `Quick a_file_that_does_not_read;
           Alcotest.test_case "leftover temporary" `Quick leftover_temporary;
         ] );
     ]

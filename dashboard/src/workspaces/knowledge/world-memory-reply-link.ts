@@ -1,4 +1,5 @@
 import { html } from 'htm/preact'
+import type { RefObject } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { apiGetV2 } from '../../core/transport'
 import type { WorldMemoryReplyLink } from '../../routes/world-memory-link'
@@ -25,17 +26,20 @@ function findLinkedChange(diff: WorldDiffViewModel | null, claims: readonly Worl
   return event && event.timestampSec !== null ? event : null
 }
 
-export function WorldMemoryLinkContext({ link, claim, diff, claims, onOpenClaim, onStartChange, onOpenChange, onClose }: {
+export function WorldMemoryLinkContext({ link, claim, railRef, showCurrentText, diff, claims, isWorldCurrent, onOpenClaim, onStartChange, onOpenChange, onClose }: {
   readonly link: WorldMemoryReplyLink
   readonly claim: WorldClaimRow | undefined
+  readonly railRef: RefObject<HTMLElement>
+  readonly showCurrentText: boolean
   readonly diff: WorldDiffViewModel | null
   readonly claims: readonly WorldClaimRow[]
+  readonly isWorldCurrent: () => boolean
   readonly onOpenClaim: () => void
   readonly onStartChange: () => void
   readonly onOpenChange: (event: WorldMemoryChronicleEvent) => void
   readonly onClose: () => void
 }) {
-  const [read, setRead] = useState<'idle' | 'loading' | 'missing' | 'failed'>('idle')
+  const [read, setRead] = useState<'idle' | 'loading' | 'missing' | 'failed' | 'retry'>('idle')
   const inFlight = useRef<AbortController | null>(null)
   useEffect(() => () => inFlight.current?.abort(), [])
   const openClaim = () => {
@@ -46,8 +50,12 @@ export function WorldMemoryLinkContext({ link, claim, diff, claims, onOpenClaim,
   }
   const openChange = async () => {
     if (!link.version || inFlight.current) return
+    if (!isWorldCurrent()) {
+      setRead('retry')
+      return
+    }
     onStartChange()
-    const inWindow = findLinkedChange(diff, claims, link)
+    const inWindow = read === 'retry' ? null : findLinkedChange(diff, claims, link)
     if (inWindow) {
       setRead('idle')
       onOpenChange(inWindow)
@@ -68,6 +76,10 @@ export function WorldMemoryLinkContext({ link, claim, diff, claims, onOpenClaim,
     })
     if (abort.signal.aborted) return
     inFlight.current = null
+    if (!isWorldCurrent()) {
+      setRead('retry')
+      return
+    }
     if (!result.ok || !result.value) {
       setRead(result.ok ? 'missing' : 'failed')
       return
@@ -77,23 +89,28 @@ export function WorldMemoryLinkContext({ link, claim, diff, claims, onOpenClaim,
   }
 
   return html`
-    <section class="wm-reply-link" aria-label="연결된 월드 메모리">
-      <div>
-        <h3>연결된 월드 메모리</h3>
-        <p>
-          ${link.version && html`<span>링크 버전 ${link.version.revision}</span>`}
-          ${claim ? html`<span>현재 지도${claim.revision === null ? '' : ` · 버전 ${claim.revision}`}</span>`
-            : html`<span role="status" data-testid="world-memory-link-unavailable">현재 공개 지도에서 이 기억을 확인할 수 없습니다.</span>`}
+    <section class="wm-reply-link" ref=${railRef} tabindex="-1" aria-label="연결된 월드 메모리">
+      <div class="wm-reply-link-content">
+        <h4>답변에 쓰인 기억</h4>
+        <p class="wm-reply-link-versions">
+          ${link.version && html`<span class="wm-reply-link-version wm-reply-link-version--reply">링크 버전 ${link.version.revision}</span>`}
+          ${claim && html`<span class="wm-reply-link-version">현재 지도${claim.revision === null ? '' : ` · 버전 ${claim.revision}`}</span>`}
         </p>
+        ${claim && showCurrentText && html`<p class="wm-reply-link-origin"><span>현재 원문</span> <strong>${claim.claim}</strong></p>`}
+        ${!claim && html`<p role="status" data-testid="world-memory-link-unavailable">현재 공개 지도에서 이 기억을 확인할 수 없습니다.</p>`}
         ${read === 'missing' && html`<p role="status">공개 변경 기록에서 이 버전을 확인할 수 없습니다.</p>`}
         ${read === 'failed' && html`<p role="status">이 버전의 변경 기록을 불러오지 못했습니다.</p>`}
+        ${read === 'retry' && html`<p role="status">지도가 갱신되었습니다. 연결된 변경을 다시 조회할 수 있습니다.</p>`}
       </div>
       <div class="wm-reply-link-actions">
         ${claim && html`<button type="button" class="btn-ghost" onClick=${openClaim}>현재 지도 열기</button>`}
         ${link.version && html`<button type="button" class="btn-ghost" disabled=${read === 'loading'} onClick=${openChange}>
-          ${read === 'loading' ? '변경 기록을 불러오는 중…' : '연결된 변경 열기'}
+          ${read === 'loading' ? '변경 기록을 불러오는 중…' : read === 'retry' ? '연결된 변경 다시 조회' : '연결된 변경 열기'}
         </button>`}
-        <button type="button" class="btn-ghost" aria-label="연결된 월드 메모리 닫기" onClick=${onClose}>닫기</button>
+        <button type="button" class="wm-reply-link-dismiss" aria-label="연결된 월드 메모리 닫기" onClick=${() => {
+          inFlight.current?.abort()
+          onClose()
+        }}>×</button>
       </div>
     </section>
   `

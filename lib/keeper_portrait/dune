@@ -23,4 +23,5 @@
   (with-stdout-to %{target}
    (run python3 %{dep:embed_plates.py} %{dep:art/gothic.ppm} %{dep:art/gore.ppm}
     %{dep:art/gothic_wax.ppm} %{dep:art/gore_wax.ppm}
-    %{dep:art/chapel_scene.ppm} %{dep:art/eclipse_scene.ppm}))))
+    %{dep:art/chapel_scene.ppm} %{dep:art/eclipse_scene.ppm}
+    %{dep:art/chapel_cloister.ppm} %{dep:art/eclipse_observatory.ppm}))))

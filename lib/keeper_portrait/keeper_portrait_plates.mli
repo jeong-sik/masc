@@ -6,3 +6,5 @@ val gothic_wax : (int * int * string) array
 val gore_wax : (int * int * string) array
 val chapel_scene : (int * int * string) array
 val eclipse_scene : (int * int * string) array
+val chapel_cloister : (int * int * string) array
+val eclipse_observatory : (int * int * string) array

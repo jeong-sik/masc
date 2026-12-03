@@ -16,13 +16,12 @@ let image ~name ~style ~scene equipment =
   match Domain.DLS.get last_portrait with
   | Some (held, pixels) when held = key -> pixels
   | Some _ | None ->
-      let body = Keeper_portrait_look.body_of_name name in
       let pixels : Png_decode.rgba_image = match scene with
         | None ->
             let size = match Draw.size_of_int 48 with
               | Some size -> size
               | None -> invalid_arg "Keeper wardrobe thumbnail outside portrait size range" in
-            let portrait = Draw.render ~style body equipment size in
+            let portrait = Draw.render ~style (Keeper_portrait_look.body_of_name name) equipment size in
             { width = portrait.edge; height = portrait.edge; rgba = Bytes.of_string portrait.rgba }
         | Some scene ->
             (* 128x72 samples a typical split pane before fitting the scene
@@ -30,7 +29,7 @@ let image ~name ~style ~scene equipment =
             let size = match Scene.size_of_width 128 with
               | Some size -> size
               | None -> invalid_arg "Keeper wardrobe scene thumbnail outside scene size range" in
-            let backdrop = Scene.render scene ~style body equipment size in
+            let backdrop = Scene.render scene ~style ~name equipment size in
             { width = backdrop.width; height = backdrop.height; rgba = Bytes.of_string backdrop.rgba }
       in
       Domain.DLS.set last_portrait (Some (key, pixels));

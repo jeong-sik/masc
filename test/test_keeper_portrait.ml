@@ -191,18 +191,15 @@ let test_styles_keep_the_outfit_and_pose () =
 let test_landscape_projection () =
   let module Scene = Keeper_portrait_scene in
   let module Style = Keeper_portrait_style in
-  let image scene style equipment width =
-    Scene.render scene ~style base_body equipment (Option.get (Scene.size_of_width width)) in
+  let name = "portrait-fixture-pin" in
+  let image ?(name = name) scene style equipment width =
+    Scene.render scene ~style ~name equipment (Option.get (Scene.size_of_width width)) in
   let opaque (img : Scene.image) =
     let rec loop i = i >= String.length img.rgba || (img.rgba.[i] = '\255' && loop (i + 4)) in
     loop 3 in
-  let left_half_equal (a : Scene.image) (b : Scene.image) =
-    let row y = 4 * y * a.width in
-    let rec loop y =
-      y = a.height ||
-      (String.sub a.rgba (row y) (2 * a.width) = String.sub b.rgba (row y) (2 * a.width)
-       && loop (y + 1)) in
-    loop 0 in
+  (* The sky and upper vault stay above the Keeper in every composition. *)
+  let background (img : Scene.image) =
+    String.sub img.rgba 0 (4 * img.width * (img.height / 8)) in
   List.iter (fun scene ->
     Alcotest.(check bool) "scene name roundtrip" true (Scene.of_string (Scene.to_string scene) = Some scene);
     List.iter (fun width ->
@@ -215,12 +212,19 @@ let test_landscape_projection () =
     let original = image scene Style.Gothic bare 128 in
     let restyled = image scene Style.Gore bare 128 in
     let equipped = image scene Style.Gothic { bare with back = Moth_wings } 128 in
+    let other_keeper = image ~name:"portrait-fixture-guest" scene Style.Gothic bare 128 in
+    Alcotest.(check bool) "different Keepers have different surroundings" false
+      (String.equal (background original) (background other_keeper));
+    Alcotest.(check bool) "returning to a Keeper restores the same picture" true
+      (String.equal original.rgba (image scene Style.Gothic bare 128).rgba);
     List.iter (fun other ->
       Alcotest.(check bool) "character changed" false (String.equal original.rgba other.Scene.rgba);
-      Alcotest.(check bool) "distant landscape preserved" true (left_half_equal original other))
+      Alcotest.(check bool) "surroundings stay with the Keeper" true
+        (String.equal (background original) (background other)))
       [restyled; equipped]) [Scene.Chapel; Scene.Eclipse];
   Alcotest.(check bool) "both paintings differ" false
-    (left_half_equal (image Scene.Chapel Style.Classic bare 128) (image Scene.Eclipse Style.Classic bare 128));
+    (String.equal (background (image Scene.Chapel Style.Classic bare 128))
+       (background (image Scene.Eclipse Style.Classic bare 128)));
   Alcotest.(check bool) "unknown scene" true (Scene.of_string "unknown" = None);
   List.iter (fun width ->
     Alcotest.(check bool) "rejected width" true (Scene.size_of_width width = None))

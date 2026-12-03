@@ -18,7 +18,9 @@ type image = private {
 }
 
 val render :
-  t -> style:Keeper_portrait_style.t -> Keeper_portrait_look.body ->
+  t -> style:Keeper_portrait_style.t -> name:string ->
   Keeper_portrait_look.equipment -> size -> image
-(** Height is the nearest integer to 9/16 of the requested width. The entire
+(** The public Keeper name determines its body, painted setting, framing and
+    light. Changing style or equipment only changes the figure and its shadow.
+    Height is the nearest integer to 9/16 of the requested width. The entire
     landscape is opaque; [rgba] contains row-major, straight RGBA8 pixels. *)

@@ -7,6 +7,7 @@ type t =
   { fingerprint : string
   ; raw_body_sha256 : string
   ; responses_lifecycle : Backend_openai_responses.lifecycle_observation option
+  ; usage : Types.api_usage option
   }
 
 type raw_response =
@@ -19,8 +20,10 @@ let equal left right =
   String.equal left.fingerprint right.fingerprint
   && String.equal left.raw_body_sha256 right.raw_body_sha256
   && Option.equal ( = ) left.responses_lifecycle right.responses_lifecycle
+  && Option.equal ( = ) left.usage right.usage
 let raw_body_sha256 trace = trace.raw_body_sha256
 let responses_lifecycle trace = trace.responses_lifecycle
+let usage trace = trace.usage
 
 let raw_response (evidence : Exec.raw_response_evidence) =
   { body = evidence.raw_body; body_sha256 = evidence.raw_body_sha256 }
@@ -64,5 +67,5 @@ let of_evidence ?response receipt (evidence : Exec.raw_response_evidence) =
     |> Agent_core_sha256.to_hex
   in
   { fingerprint; raw_body_sha256 = evidence.raw_body_sha256
-  ; responses_lifecycle = evidence.responses_lifecycle }
+  ; responses_lifecycle = evidence.responses_lifecycle; usage = evidence.usage }
 ;;

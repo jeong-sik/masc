@@ -640,6 +640,7 @@ let generation_receipt_snapshot_http_status = Generation_receipt.snapshot_http_s
 let generation_receipt_snapshot_response_family = Generation_receipt.snapshot_response_family
 let generation_receipt_snapshot_response_body_sha256 = Generation_receipt.snapshot_response_body_sha256
 let generation_receipt_snapshot_responses_lifecycle = Generation_receipt.snapshot_responses_lifecycle
+let generation_receipt_snapshot_usage = Generation_receipt.snapshot_usage
 let generation_receipt_snapshot_binding = Generation_receipt.snapshot_binding
 let generation_receipt_snapshot_execution_started_at = Generation_receipt.snapshot_execution_started_at
 let generation_receipt_snapshot_execution_finished_at = Generation_receipt.snapshot_execution_finished_at
@@ -1080,17 +1081,13 @@ let execute_once_with_publication ~publish ~net ~clock (attempt : attempt) =
     in
     record_provider_trace receipt provider_trace;
     publish ();
-    (* The wire's response parser already read the usage report when it
-       built [outcome.response], from the same parse that produced the
-       output; the body is not read a second time for it. *)
-    let usage = Types.usage_of_response outcome.response in
     Ok
       { call_id = receipt_call_id receipt
       ; receipt
       ; output = outcome.output.value
       ; provenance = ready.provenance
       ; raw_response = raw_response evidence
-      ; usage
+      ; usage = evidence.usage
       }
 ;;
 

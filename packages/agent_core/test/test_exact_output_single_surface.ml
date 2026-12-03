@@ -997,7 +997,7 @@ let test_success_carries_the_usage_the_wire_reported () =
 (* An execution reports the tokens the provider spent to the process-wide
    metrics sink, also when normalization then rejects the answer. *)
 let test_execution_reports_token_usage_to_the_metrics_sink () =
-  let run ~id ~content ~usage_field ~accepted expected_reports =
+  let run ~id ~content ~usage_field ~accepted ~expected_usage expected_reports =
     let reports = ref [] in
     let previous = Metrics.get_global () in
     Metrics.set_global
@@ -1035,6 +1035,12 @@ let test_execution_reports_token_usage_to_the_metrics_sink () =
     in
     check int (id ^ " completion posts") 1 completion_posts;
     check bool (id ^ " accepted") accepted (Result.is_ok result);
+    let receipt = match result with
+      | Ok (success : EO.success) -> success.receipt
+      | Error (error : EO.execution_error) -> error.receipt in
+    let usage = EO.generation_receipt_snapshot_usage (EO.receipt_snapshot receipt) in
+    check (option (pair int int)) (id ^ " original receipt usage") expected_usage
+      (Option.map (fun (u : Types.api_usage) -> u.input_tokens, u.output_tokens) usage);
     check (list string) (id ^ " reported usage") expected_reports (List.rev !reports)
   in
   let reported id =
@@ -1050,14 +1056,16 @@ let test_execution_reports_token_usage_to_the_metrics_sink () =
     ~content:answer
     ~usage_field
     ~accepted:true
+    ~expected_usage:(Some (20, 9))
     [ reported "meter-accepted" ];
   run
     ~id:"meter-rejected"
     ~content:"[]"
     ~usage_field
     ~accepted:false
+    ~expected_usage:(Some (20, 9))
     [ reported "meter-rejected" ];
-  run ~id:"meter-no-usage" ~content:answer ~usage_field:"" ~accepted:true []
+  run ~id:"meter-no-usage" ~content:answer ~usage_field:"" ~accepted:true ~expected_usage:None []
 ;;
 
 let test_provider_trace_fingerprint_anchors_normalized_headers_and_body () =

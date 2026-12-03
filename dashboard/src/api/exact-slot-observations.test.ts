@@ -3,6 +3,25 @@ import { parseSlotMatrix, parseSlotObservations } from './exact-slot-observation
 import { httpBinding, slotMatrix, slotObservation, slotState } from './fixtures/exact-slot-observations'
 
 describe('passive exact-slot observations', () => {
+  it('retains usage on the rejected attempt and distinguishes zero from an absent report', () => {
+    const usage = { input_tokens: 17, output_tokens: 4, cache_creation_input_tokens: 0, cache_read_input_tokens: 3 }
+    const state = parseSlotObservations({ state: 'available', observations: [
+      slotObservation({ outcome: ['Semantic_rejected'], usage }),
+      slotObservation({ slot_id: 'B', call_id: 'call-B', outcome: ['Accepted'],
+        usage: { ...usage, input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cost_usd: 0 } }),
+      slotObservation({ slot_id: 'C', call_id: 'call-C' }),
+    ] })
+    if (state.state !== 'available') throw new Error('expected the three recorded visits')
+    expect(state.observations.map(visit => visit.usage)).toEqual([
+      { inputTokens: 17, outputTokens: 4, cacheCreationInputTokens: 0, cacheReadInputTokens: 3 },
+      { inputTokens: 0, outputTokens: 0, cacheCreationInputTokens: 0, cacheReadInputTokens: 0, costUsd: 0 },
+      null,
+    ])
+    for (const bad of [{ usage: { ...usage, output_tokens: -1 } }, { generation_dispatched: false, usage }]) {
+      expect(parseSlotObservations({ state: 'available', observations: [slotObservation(bad)] }).state).toBe('unavailable')
+    }
+  })
+
   it('keeps predecessor refusal and successor acceptance with their original bindings and times', () => {
     const state = parseSlotMatrix(slotMatrix(), 0, 'board_attention_exact')
     expect(state.state).toBe('available')

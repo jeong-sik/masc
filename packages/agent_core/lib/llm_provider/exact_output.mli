@@ -793,6 +793,11 @@ val generation_receipt_snapshot_responses_lifecycle
     [None] may also be a temporary observation. This does not establish that the
     remote execution terminated. *)
 
+val generation_receipt_snapshot_usage : generation_receipt_snapshot -> Types.api_usage option
+(** Usage reported for this generation from the same immutable state as its
+    response digest. A decoded report survives output normalization and domain
+    rejection. [None] means no decoded usage was published for this attempt. *)
+
 val generation_receipt_snapshot_call_id : generation_receipt_snapshot -> call_id
 val generation_receipt_snapshot_plan_fingerprint : generation_receipt_snapshot -> string
 

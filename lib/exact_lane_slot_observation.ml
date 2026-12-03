@@ -18,7 +18,7 @@ type t =
   { slot_id:string; lane_key:string option; binding:binding; call_id:string option; flow_id:string option;
     visit_ordinal:int option; plan_fingerprint:string option; request_body_sha256:string option;
     catalog_generation:string option; catalog_evidence:string option; target_identity:string option;
-    phase:phase; generation_dispatched:bool;
+    phase:phase; generation_dispatched:bool; usage:Exact_lane_usage.t option [@default None];
     started_at:float option; finished_at:float option; outcome:outcome }
 [@@deriving yojson]
 
@@ -37,7 +37,13 @@ let of_yojson json =
     | Http_unobserved | Official_client -> true in
   let valid_owner = match value.lane_key with None -> true
     | Some key -> Option.is_some (Runtime_schema.exact_lane_owner_of_key key) in
-  if original=encoded && String.trim value.slot_id<>"" && valid_binding && valid_owner
+  let valid_usage = match value.usage, value.binding, value.phase with
+    | None, _, _ -> true
+    | Some _, Http _, (Response_received | Terminal) ->
+        value.generation_dispatched && Option.is_some value.call_id
+    | Some _, Http _, (Prepared | Before_dispatch | Dispatch_started)
+    | Some _, (Http_unobserved | Official_client), _ -> false in
+  if original=encoded && String.trim value.slot_id<>"" && valid_binding && valid_owner && valid_usage
      && valid_time value.started_at && valid_time value.finished_at
      && (value.finished_at=None || value.started_at<>None)
   then Ok value else Error "invalid exact slot observation"
@@ -99,7 +105,9 @@ let capture (evidence:Exact.flow_evidence) outcomes =
      catalog_generation=Some (Exact.catalog_generation_fingerprint identity.catalog_generation);
      catalog_evidence=Some (Exact.catalog_evidence_sha256 identity.catalog_evidence);
      target_identity=Some (Exact.target_identity_fingerprint identity.target_identity);
-     phase;generation_dispatched;started_at;finished_at;outcome}) evidence.admissions
+     phase;generation_dispatched;started_at;finished_at;outcome;
+     usage=Option.bind attempt (fun (a : Exact.flow_attempt_snapshot) ->
+       Exact.generation_receipt_snapshot_usage a.receipt)}) evidence.admissions
 
 let of_evidence evidence = capture evidence []
 let terminal_evidence = function
@@ -128,10 +136,10 @@ let cli ~slot_id ~started_at ~finished_at ~generation_dispatched ~outcome =
   {slot_id;lane_key=None;binding=Official_client;call_id=None;flow_id=None;visit_ordinal=None;
    plan_fingerprint=None;request_body_sha256=None;catalog_generation=None;catalog_evidence=None;
    target_identity=None;phase=(if generation_dispatched then Dispatch_started else Prepared);
-   generation_dispatched;started_at;finished_at;outcome}
+   generation_dispatched;started_at;finished_at;outcome;usage=None}
 
 let http_not_sent ~slot_id rejection =
   {slot_id;lane_key=None;binding=Http_unobserved;call_id=None;flow_id=None;visit_ordinal=None;
    plan_fingerprint=None;request_body_sha256=None;catalog_generation=None;catalog_evidence=None;
    target_identity=None;phase=Prepared;generation_dispatched=false;started_at=None;finished_at=None;
-   outcome=Admission_rejected rejection}
+   outcome=Admission_rejected rejection;usage=None}

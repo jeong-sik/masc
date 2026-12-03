@@ -1,4 +1,5 @@
 import { isRecord } from '../components/common/normalize'
+import { parseUsage, type ExactLaneUsage } from './exact-lane-wire'
 
 export interface SlotHttpBinding {
   providerId: string | null
@@ -26,6 +27,7 @@ export interface ExactSlotObservation {
   targetIdentity: string | null
   phase: 'Prepared' | 'Before_dispatch' | 'Dispatch_started' | 'Response_received' | 'Terminal'
   generationDispatched: boolean
+  usage: ExactLaneUsage | null
   startedAt: number | null
   finishedAt: number | null
   outcome: SlotOutcome
@@ -189,12 +191,17 @@ function observation(value: unknown): ExactSlotObservation {
   const startedAt = time(raw.started_at), finishedAt = time(raw.finished_at)
   if (finishedAt !== null && startedAt === null) invalid()
   const phase = nullary(raw.phase, ['Prepared', 'Before_dispatch', 'Dispatch_started', 'Response_received', 'Terminal'])
-  return { slotId: text(raw.slot_id), laneKey: nullableText(raw.lane_key), binding: observationBinding(raw.binding), callId: nullableText(raw.call_id),
+  const binding = observationBinding(raw.binding), callId = nullableText(raw.call_id)
+  const generationDispatched = bool(raw.generation_dispatched)
+  const usage = raw.usage === undefined ? null : parseUsage(raw.usage, 'slot.usage')
+  if (raw.usage !== undefined && (usage === null || binding.kind !== 'http' || callId === null ||
+    !generationDispatched || (phase !== 'Response_received' && phase !== 'Terminal'))) invalid()
+  return { slotId: text(raw.slot_id), laneKey: nullableText(raw.lane_key), binding, callId,
     flowId: nullableText(raw.flow_id), visitOrdinal: raw.visit_ordinal === null ? null : count(raw.visit_ordinal),
     planFingerprint: nullableText(raw.plan_fingerprint), requestBodySha256: nullableText(raw.request_body_sha256),
     catalogGeneration: nullableText(raw.catalog_generation), catalogEvidence: nullableText(raw.catalog_evidence),
     targetIdentity: nullableText(raw.target_identity), phase: phase as ExactSlotObservation['phase'],
-    generationDispatched: bool(raw.generation_dispatched), startedAt, finishedAt, outcome: outcome(raw.outcome) }
+    generationDispatched, usage, startedAt, finishedAt, outcome: outcome(raw.outcome) }
 }
 
 // This diagnostic is independent of original execution output and proof validity.

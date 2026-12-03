@@ -109,6 +109,18 @@ let test_response_cache_key_respects_credentials_with_shared_admission () =
     false (String.equal (key named) (key rotated))
 ;;
 
+let test_cache_binds_the_full_credential_to_the_request () =
+  let base = make_config () in
+  let key config = Cache.request_fingerprint ~config ~messages:[ user_msg "hello" ] () in
+  let credential = Llm_provider.Secret.of_string "cache-identity-fixture" in
+  match Agent_core_sha256.consistent_of_hex_opt (key base), Llm_provider.Secret.identity credential with
+  | Some request, Some identity ->
+    let expected = Llm_provider.Secret.scope_response_cache_digest identity request in
+    Alcotest.(check string) "request fingerprint binds the full credential"
+      (Agent_core_sha256.to_hex expected) (key { base with api_key = credential })
+  | _ -> Alcotest.fail "expected a request digest and a non-empty fixture credential"
+;;
+
 let test_fingerprint_system_prompt_cache_prefix_normalization () =
   let msgs = [ user_msg "same" ] in
   let key config = Cache.request_fingerprint ~config ~messages:msgs () in
@@ -208,10 +220,9 @@ let test_fingerprint_multiple_messages () =
 let test_fingerprint_hex_format () =
   let config = make_config () in
   let k = Cache.request_fingerprint ~config ~messages:[ user_msg "x" ] () in
-  (* MD5 hex output is always 32 chars *)
-  Alcotest.(check int) "hex length 32" 32 (String.length k);
-  let is_hex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') in
-  String.iter (fun c -> Alcotest.(check bool) "hex char" true (is_hex c)) k
+  match Agent_core_sha256.consistent_of_hex_opt k with
+  | Some digest -> Alcotest.(check string) "canonical SHA-256 key" k (Agent_core_sha256.to_hex digest)
+  | None -> Alcotest.fail "expected a SHA-256 cache key"
 ;;
 
 let test_fingerprint_message_roles () =
@@ -739,6 +750,8 @@ let () =
             test_fingerprint_separates_request_shaping_fields
         ; Alcotest.test_case "shared admission keeps credential-specific response keys" `Quick
             test_response_cache_key_respects_credentials_with_shared_admission
+        ; Alcotest.test_case "the request digest binds the full credential" `Quick
+            test_cache_binds_the_full_credential_to_the_request
         ; Alcotest.test_case "system_prompt_cache_prefix normalization" `Quick
             test_fingerprint_system_prompt_cache_prefix_normalization
         ; Alcotest.test_case "with tools" `Quick test_fingerprint_with_tools

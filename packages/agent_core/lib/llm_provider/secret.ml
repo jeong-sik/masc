@@ -58,6 +58,13 @@ let identity s = if is_empty s then None else Some (Identity (digest s))
 let equal_identity (Identity left) (Identity right) = String.equal left right
 let hash_identity (Identity digest) = Hashtbl.hash digest
 
+let scope_response_cache_digest (Identity credential_digest) request_digest =
+  Agent_core_sha256.digesti_string (fun feed ->
+    feed "agent-core/response-cache/credential/v1\000";
+    feed credential_digest;
+    feed (Agent_core_sha256.to_raw_string request_digest))
+;;
+
 let fingerprint s =
   s |> digest |> Identity_fingerprint.of_digest |> Identity_fingerprint.to_string
 ;;

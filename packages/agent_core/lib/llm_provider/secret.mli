@@ -39,6 +39,11 @@ val identity : t -> identity option
 
 val equal_identity : identity -> identity -> bool
 val hash_identity : identity -> int
+(** Hash-table bucket selection. Resolve collisions with {!equal_identity}. *)
+
+val scope_response_cache_digest : identity -> Agent_core_sha256.t -> Agent_core_sha256.t
+(** Bind the complete credential identity to a request digest. Only the
+    digest of the pair crosses the secret boundary. *)
 
 (** Canonical short redacted observation of an opaque secret identity. The
     parser and renderer share the same closed lowercase-hex grammar as the

@@ -128,7 +128,7 @@ let request_fingerprint
       ; "provider_id", opt_json (fun s -> `String s) provider_id
       ; "model_id", `String model_id
       ; "base_url", `String base_url
-        (* Which header carries the credential. The identity below says whose
+        (* Which header carries the credential. The scoped digest identifies whose
            credential it is, not how it is presented, and a provider that
            accepts one presentation and refuses the other would otherwise be
            answered from a response the other one earned. Over-separating costs
@@ -138,8 +138,6 @@ let request_fingerprint
             (match auth_scheme with
              | Provider_config.Provider_default -> "provider_default"
              | Provider_config.Bearer_token -> "bearer_token") )
-      ; ( "api_key_identity"
-        , opt_json (fun id -> `Int (Secret.hash_identity id)) (Secret.identity api_key) )
       ; ( "headers"
         , `List
             (headers
@@ -207,8 +205,12 @@ let request_fingerprint
       ; "tools", `List tools
       ]
   in
-  let canonical = Yojson.Safe.to_string json in
-  Digest.string canonical |> Digest.to_hex
+  let request_digest = Agent_core_sha256.digest_string (Yojson.Safe.to_string json) in
+  let scoped_digest = match Secret.identity api_key with
+    | None -> request_digest
+    | Some identity -> Secret.scope_response_cache_digest identity request_digest
+  in
+  Agent_core_sha256.to_hex scoped_digest
 ;;
 
 let http_request_fingerprint ~config ~messages ?(tools = []) ~http_codec ~body () =
@@ -220,7 +222,7 @@ let http_request_fingerprint ~config ~messages ?(tools = []) ~http_codec ~body (
       ]
     |> Yojson.Safe.to_string
   in
-  Digest.string canonical |> Digest.to_hex
+  Agent_core_sha256.(to_hex (digest_string canonical))
 ;;
 
 (* ── Serialization ──────────────────────────────────── *)

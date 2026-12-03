@@ -1493,13 +1493,23 @@ default = "cred_configured.m_http"
              check string "file HTTP scope" "configured" (sc_state "cred_file_http.m_http");
              check string "local Ollama scope" "not_required" (sc_state "ollama.m_local");
              check string "OAuth runtime scope is client managed" "client_managed" (sc_state "cred_oauth.m_oauth");
-             let shared = runtime_scope_label acc "cred_cli.m_cli" in
-             check string "CLI rows using the same home share a quota scope" shared
-               (runtime_scope_label acc "cred_cli_file_ok.m_cli");
-             check string "one configured runtime makes the shared CLI scope configured"
-               "configured" (sc_state "cred_cli.m_cli");
+             (* A Claude CLI row with a key file is charged to that key file
+                (#56432), so it shares the account of the HTTP row reading the
+                same file; the CLI row without one keeps its client home. *)
+             let cli_home = runtime_scope_label acc "cred_cli.m_cli" in
+             let key_file_account = runtime_scope_label acc "cred_file_http.m_http" in
+             check string "a CLI row with a key file shares the key file's account"
+               key_file_account (runtime_scope_label acc "cred_cli_file_ok.m_cli");
+             check string "the key file account names a file source" "file"
+               Yojson.Safe.Util.(
+                 usage_row acc key_file_account |> member "credential_source"
+                 |> member "kind" |> to_string);
+             check bool "the CLI row without a key file keeps its own account" false
+               (String.equal cli_home key_file_account);
+             check string "the CLI home account is client managed" "client_managed"
+               (sc_state "cred_cli.m_cli");
              check bool "the managed-only CLI has a separate account home" false
-               (String.equal shared (runtime_scope_label acc "cred_cli_only.m_cli"));
+               (String.equal cli_home (runtime_scope_label acc "cred_cli_only.m_cli"));
              check string "standalone CLI scope" "client_managed" (sc_state "cred_cli_only.m_cli"))))
 ;;
 

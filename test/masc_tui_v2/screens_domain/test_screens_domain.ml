@@ -3678,6 +3678,8 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
       let rt_exh_429 =
         m0.runtime
         |> Runtime_store.apply_runtime_resolved ~observed_at:now_mono resolved_exh_429
+        |> Runtime_store.apply_usage_windows ~observed_at:now_mono
+             { since_unix = now_unix -. 3600.0; accounts }
         |> Runtime_store.apply_runtime_probe ~observed_at:now_mono probe_exh_429
         |> Runtime_store.set_tab Nav.Runtime_failover_lanes
       in

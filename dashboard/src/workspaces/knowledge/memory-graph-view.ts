@@ -13,7 +13,7 @@ import './memory-graph-view.css'
 import './memory-atlas.css'
 import { html } from 'htm/preact'
 import type { ComponentChildren } from 'preact'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { injectPeleThemeIntoSvg, isValidSvgDocument, resolvePeleThemeVars } from '../../components/common/rich-code-preview'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { formatBrushRangeLabel, type UPlotBrushRange } from '../../components/primitives/uplot-chart'
@@ -554,10 +554,11 @@ function PeleMermaidPane({ source, filename }: { readonly source: string; readon
 
 const TREE_NODES_PER_PAGE = 24
 const TREE_RELATIONS_PER_PAGE = 12
-function FormationTreeRelations({ node, edges, nodeById }: {
+function FormationTreeRelations({ node, edges, nodeById, onFocusedPagerRemoved }: {
   readonly node: GraphNodeBox
   readonly edges: readonly GraphEdgePath[]
   readonly nodeById: ReadonlyMap<string, GraphNodeBox>
+  readonly onFocusedPagerRemoved: (nodeId: string) => void
 }) {
   const [requestedPage, setPage] = useState(0)
   const pagerHostRef = useRef<HTMLDivElement>(null)
@@ -565,10 +566,10 @@ function FormationTreeRelations({ node, edges, nodeById }: {
     const pagerHost = pagerHostRef.current
     return () => {
       if (pagerHost?.contains(pagerHost.ownerDocument.activeElement)) {
-        pagerHost.parentElement?.querySelector<HTMLButtonElement>('.mg-tree-item-head > button')?.focus({ preventScroll: true })
+        onFocusedPagerRemoved(node.id)
       }
     }
-  }, [])
+  }, [node.id, onFocusedPagerRemoved])
   const page = Math.min(requestedPage, Math.ceil(edges.length / TREE_RELATIONS_PER_PAGE) - 1)
   const start = page * TREE_RELATIONS_PER_PAGE
   return html`
@@ -639,6 +640,10 @@ function FormationTreePane({
   }
   const panelRef = useRef<HTMLDivElement>(null)
   const selectedRef = useRef<HTMLLIElement>(null)
+  const removedPagerNode = useRef<string | null>(null)
+  const rememberRemovedPager = useCallback((nodeId: string) => {
+    removedPagerNode.current = nodeId
+  }, [])
 
   useLayoutEffect(() => {
     if (pageRequest !== activeRequest) setPageRequest(null)
@@ -662,6 +667,17 @@ function FormationTreePane({
     }
   }, [selectedId, selectedRow, page, scope])
 
+  useLayoutEffect(() => {
+    const nodeId = removedPagerNode.current
+    removedPagerNode.current = null
+    const panel = panelRef.current
+    if (!nodeId || !panel || panel.ownerDocument.activeElement !== panel.ownerDocument.body) return
+    // A regrouped row is recreated under a different category.
+    const row = [...panel.querySelectorAll<HTMLLIElement>('[data-tree-node-id]')]
+      .find((item) => item.dataset.treeNodeId === nodeId)
+    row?.querySelector<HTMLButtonElement>('.mg-tree-item-head > button')?.focus({ preventScroll: true })
+  })
+
   if (rows.length === 0) {
     return html`<div class="mg-empty" role="status">표시할 포메이션 트리 항목이 없습니다.</div>`
   }
@@ -683,7 +699,7 @@ function FormationTreePane({
                 const selected = selectedId === node.id
                 const edges = outgoing.get(node.id)
                 return html`
-                  <li key=${node.id} ref=${selected ? selectedRef : undefined} class="mg-tree-item">
+                  <li key=${node.id} ref=${selected ? selectedRef : undefined} class="mg-tree-item" data-tree-node-id=${node.id}>
                     <div class="mg-tree-item-head">
                       <div class="mg-cat-chips">
                         <span class="mono">${node.tag}</span>
@@ -702,7 +718,8 @@ function FormationTreePane({
                       </button>
                     </div>
                     <p class="mg-inspector-claim">${node.fullClaim}</p>
-                    ${edges && html`<${FormationTreeRelations} node=${node} edges=${edges} nodeById=${nodeById} />`}
+                    ${edges && html`<${FormationTreeRelations} node=${node} edges=${edges} nodeById=${nodeById}
+                      onFocusedPagerRemoved=${rememberRemovedPager} />`}
                   </li>
                 `
               })}

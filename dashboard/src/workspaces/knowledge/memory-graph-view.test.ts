@@ -259,6 +259,19 @@ describe('MemoryGraphView', () => {
     expect(document.activeElement === focusedBeforeRefresh).toBe(true)
     mount('fact-0', refreshed)
 
+    const regrouped = buildWorldSynthesisGraphLayout({
+      claims: claims.map((claim) => claim.claimId === 'fact-0' ? { ...claim, category: 'decision' } : claim),
+      edges: [],
+      activeConflicts: [],
+    })
+    button(hub.querySelector('[aria-label="기억 fact-0의 관계 페이지"]')!, '마지막').focus()
+    mount('fact-0', regrouped)
+    const movedHub = treeRows()[0]!
+    expect(movedHub).not.toBe(hub)
+    expect(movedHub.querySelector('p')?.textContent).toBe('Recorded claim 0')
+    expect(document.activeElement === button(movedHub, '선택됨')).toBe(true)
+    mount('fact-0', refreshed)
+
     button(pager, '마지막').click()
     await vi.waitFor(() => expect(treeRows()).toHaveLength(12))
     const lastRow = treeRows().at(-1)!

@@ -32,6 +32,7 @@ let add_routes_with_transport ~port:_ ~host:_ ~sw ~transport_sw ~clock router =
   |> Server_routes_http_routes_play_guide.add_routes
   |> Server_routes_http_routes_play_pad.add_routes
   |> Server_routes_http_routes_play.add_routes
+  |> Server_routes_http_routes_music.add_routes
   |> Server_routes_http_routes_artifacts.add_routes
   |> Server_routes_http_routes_attachments.add_routes
   |> Server_routes_http_routes_published_artifacts.add_routes

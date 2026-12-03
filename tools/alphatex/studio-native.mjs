@@ -77,7 +77,11 @@ export async function nativeCommand(root, request, { readOwned, fork }) {
   const doc = JSON.parse(bytes), kind = boundedKind(doc)
   if (kind === 'phrase' && request.edits?.length) throw new Error('Edit the phrase tracks directly')
   const parts = request.parts === undefined ? kind === 'phrase' ? draftParts(doc) : [] : normalizeParts(request.parts)
-  const edited = kind === 'phrase' ? phraseWithParts(doc, parts) : applySourceEdits(kind, doc, request.edits ?? [])
+  // Opening a native phrase can include a large embedded SF2. boundedKind
+  // already validated its document; rebuild tracks only for an actual edit.
+  const edited = kind === 'midi'
+    ? applySourceEdits(kind, doc, request.edits ?? [])
+    : request.parts === undefined ? doc : phraseWithParts(doc, parts)
   const title = kind === 'phrase' ? edited.title : edited.name
   const source = kind === 'midi' ? { name: basename(doc.name), data: doc.original } : null
   const backing = kind === 'midi' ? describePerformance({ kind }, edited) : null

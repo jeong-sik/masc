@@ -69,11 +69,14 @@ export interface PaletteCommand extends CommandSearchItem {
   readonly run: () => unknown
 }
 
-export function buildPaletteCommands(session: AuthSession): readonly PaletteCommand[] {
+import { useMusicInstallation } from '../api/music'
+
+export function buildPaletteCommands(session: AuthSession, musicInstalled = false): readonly PaletteCommand[] {
   const cmds: PaletteCommand[] = []
 
   // 1. All A+ routes (excluding Account routes duplicated under explicit Account: namespace)
   for (const entry of ROUTE_MANIFEST) {
+    if (entry.id === 'work-music' && !musicInstalled) continue
     if (entry.workspace === 'account') continue
     const locked = isRouteLockedForSession(entry.access, session)
     cmds.push({
@@ -569,6 +572,7 @@ function renderHighlightedLabel(label: string, ranges: readonly [number, number]
 export function CommandPalette(): VNode | null {
   const open = commandPaletteOpen.value
   const session = authSession.value
+  const music = useMusicInstallation()
   const [query, setQuery] = useState('')
   const [selectedIdx, setSelectedIdx] = useState(0)
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -582,9 +586,9 @@ export function CommandPalette(): VNode | null {
   })
 
   const commands = useMemo(
-    () => buildPaletteCommands(session),
+    () => buildPaletteCommands(session, music === 'installed'),
     // Recompute on any AuthSession change or theme/contrast/userPrefs changes.
-    [session, activeTheme.value, activeContrast.value, userPrefs.value],
+    [session, music, activeTheme.value, activeContrast.value, userPrefs.value],
   )
   const searcher = useMemo(() => createCommandSearcher(commands), [commands])
   const results = useMemo(() => searcher.search(query, 30), [searcher, query])

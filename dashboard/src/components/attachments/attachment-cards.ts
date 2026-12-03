@@ -28,6 +28,7 @@ import {
   fetchAttachmentBlob,
   type AttachmentRef,
 } from '../../api/attachments'
+import { MusicOpenButton } from '../common/music-open'
 import { currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { MidiScorePlayer, formatPlaybackTime } from '../common/alphatab-score'
 import { copyToClipboard } from '../common/copyable-code'
@@ -171,7 +172,8 @@ export function MidiAttachmentCard({
   const epoch = sessionEpoch.value
   const currentWorkspace = workspaceEpoch === epoch
   const [hostRef, inView] = useInViewOnce<HTMLDivElement>()
-  const [bytes, setBytes] = useState<Uint8Array | null>(null)
+  const [loaded, setLoaded] = useState<{ data: Uint8Array; url: string; epoch: number } | null>(null)
+  const bytes = loaded?.url === attachment.url && loaded.epoch === epoch ? loaded.data : null
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [downloading, setDownloading] = useState(false)
@@ -192,7 +194,7 @@ export function MidiAttachmentCard({
         }
         const buf = await res.value.blob.arrayBuffer()
         if (ctrl.signal.aborted) return
-        setBytes(new Uint8Array(buf))
+        setLoaded({ data: new Uint8Array(buf), url: attachment.url, epoch })
       })
       .catch((err) => {
         if (ctrl.signal.aborted) return
@@ -202,7 +204,7 @@ export function MidiAttachmentCard({
         if (!ctrl.signal.aborted) setLoading(false)
       })
     return () => ctrl.abort()
-  }, [attachment.url, currentWorkspace, inView, attempt])
+  }, [attachment.url, currentWorkspace, inView, attempt, epoch])
 
   if (!currentWorkspace) return null
 
@@ -224,6 +226,7 @@ export function MidiAttachmentCard({
           <div class="att-card-meta mono">${meta}</div>
         </div>
         <div class="att-card-actions">
+          ${bytes && html`<${MusicOpenButton} name=${title} bytes=${() => bytes} epoch=${epoch} fallbackExtension=".mid" />`}
           ${error && html`
             <button type="button" class="btn-ghost btn-compact" onClick=${() => setAttempt((n) => n + 1)}>
               다시 불러오기
@@ -726,6 +729,12 @@ export function DocumentAttachmentCard({
           >
             ${downloading ? '다운로드 중…' : '다운로드'}
           </button>
+          ${attachment.filename && ['gp', 'gpx', 'gp3', 'gp4', 'gp5'].includes(fileExtensionOf(attachment.filename)) && html`
+            <${MusicOpenButton} name=${attachment.filename} epoch=${sessionEpoch.value} bytes=${async (signal: AbortSignal) => {
+              const res = await fetchAttachmentBlob(attachment.url, { signal })
+              if (!res.ok) throw new Error(res.error.message)
+              return new Uint8Array(await res.value.blob.arrayBuffer())
+            }} />`}
           <${DocumentAttachmentCopyButtons} attachment=${attachment} buttonClass="btn-ghost btn-compact" />
         </div>
       </div>

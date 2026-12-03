@@ -15,6 +15,8 @@ import { html } from 'htm/preact'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type * as AlphaTabNs from '@coderline/alphatab'
 import soundFontUrl from '@coderline/alphatab/soundfont/sonivox.sf2?url'
+import { MusicOpenButton } from './music-open'
+import { sessionEpoch } from '../../core/auth'
 import { ChatPreviewModal } from '../primitives/chat-preview-modal'
 import { copyToClipboard } from './copyable-code'
 import { sanitizeHtml } from '../../lib/dompurify'
@@ -274,6 +276,8 @@ export function renderScoreToSvgChunks(
   width: number,
   profile: ScoreProfileChoice,
   palette: AlphaTabThemePalette,
+  trackIndex = 0,
+  onBar?: (index: number, box: { x: number; y: number; w: number; h: number }) => void,
 ): readonly string[] {
   const settings = new alphaTab.Settings()
   settings.core.engine = 'svg'
@@ -308,7 +312,13 @@ export function renderScoreToSvgChunks(
   })
 
   try {
-    renderer.renderScore(score, score.tracks.length > 0 ? [0] : [])
+    renderer.renderScore(score, score.tracks.length > 0 ? [trackIndex] : [])
+    if (onBar && renderer.boundsLookup) {
+      for (const bar of score.masterBars) {
+        const bounds = renderer.boundsLookup.findMasterBarByIndex(bar.index)?.visualBounds
+        if (bounds) onBar(bar.index, bounds)
+      }
+    }
   } finally {
     renderer.destroy()
   }
@@ -421,6 +431,7 @@ export function parseSmfBytes(
   }
 
   let pos = 8 + headerLen
+  let endTick = 0
   let parsedTrackCount = 0
   let firstTempoBpm = 120
   let sawTempo = false
@@ -475,17 +486,16 @@ export function parseSmfBytes(
         if (metaType === 0x51 && metaEnd - metaStart >= 3) {
           const usPerQuarter = ((bytes[metaStart]! << 16) | (bytes[metaStart + 1]! << 8) | bytes[metaStart + 2]!)
           if (usPerQuarter > 0) {
-            const bpm = Math.max(20, Math.min(400, Math.round(60_000_000 / usPerQuarter)))
-            handler.addTempo(absTick, bpm)
+            const bpm = 60_000_000 / usPerQuarter
+            midiFile.addEvent(new alphaTab.midi.TempoChangeEvent(absTick, usPerQuarter))
             if (!sawTempo) {
               firstTempoBpm = bpm
               sawTempo = true
             }
           }
-        } else if (metaType === 0x58 && metaEnd - metaStart >= 2) {
+        } else if (metaType === 0x58 && metaEnd - metaStart === 4) {
           const num = bytes[metaStart]!
-          const den = 1 << Math.min(6, bytes[metaStart + 1]!)
-          handler.addTimeSignature(absTick, num, den)
+          midiFile.addEvent(new alphaTab.midi.TimeSignatureEvent(trackIdx, absTick, num, bytes[metaStart + 1]!, bytes[metaStart + 2]!, bytes[metaStart + 3]!))
         } else if (metaType === 0x03 && !firstTitle && metaEnd > metaStart) {
           const rawName = new TextDecoder('utf-8', { fatal: false })
             .decode(bytes.subarray(metaStart, metaEnd))
@@ -510,12 +520,15 @@ export function parseSmfBytes(
         if (cur + 1 >= chunkEnd) break
         const key = bytes[cur++]! & 0x7f
         const vel = bytes[cur++]! & 0x7f
+        // Play the original events: releases may be on a different track,
+        // and repeated attacks on the same key have no unique voice ID.
+        const Event = eventKind === 0x90 && vel > 0 ? alphaTab.midi.NoteOnEvent : alphaTab.midi.NoteOffEvent
+        midiFile.addEvent(new Event(trackIdx, absTick, channel, key, vel))
         const noteKey = `${channel}:${key}`
         if (eventKind === 0x90 && vel > 0) {
           const prev = activeNotes.get(noteKey)
           if (prev) {
             const dur = Math.max(1, absTick - prev.start)
-            handler.addNote(trackIdx, prev.start, dur, key, prev.velocity, channel)
             if (channel !== 9 && previewNotes.length < 96) {
               previewNotes.push({ start: prev.start, duration: dur, key })
             }
@@ -526,7 +539,6 @@ export function parseSmfBytes(
           if (started) {
             activeNotes.delete(noteKey)
             const dur = Math.max(1, absTick - started.start)
-            handler.addNote(trackIdx, started.start, dur, key, started.velocity, channel)
             if (channel !== 9 && previewNotes.length < 96) {
               previewNotes.push({ start: started.start, duration: dur, key })
             }
@@ -545,7 +557,7 @@ export function parseSmfBytes(
         if (cur + 1 >= chunkEnd) break
         const lsb = bytes[cur++]! & 0x7f
         const msb = bytes[cur++]! & 0x7f
-        handler.addBend(trackIdx, absTick, channel, ((msb << 7) | lsb) - 8192)
+        handler.addBend(trackIdx, absTick, channel, (msb << 7) | lsb)
       } else if (eventKind === 0xa0) {
         cur = Math.min(chunkEnd, cur + 2)
       } else if (eventKind === 0xd0) {
@@ -553,24 +565,24 @@ export function parseSmfBytes(
       }
     }
 
-    // Close any hanging notes at end of track
+    // Estimate preview notation for an unpaired attack on this track.
     for (const [noteKey, started] of activeNotes) {
       const [chStr, keyStr] = noteKey.split(':')
       const channel = Number(chStr)
       const key = Number(keyStr)
       const dur = Math.max(division / 4, absTick - started.start)
-      handler.addNote(trackIdx, started.start, dur, key, started.velocity, channel)
       if (channel !== 9 && previewNotes.length < 96) {
         previewNotes.push({ start: started.start, duration: dur, key })
       }
     }
 
-    handler.finishTrack(trackIdx, Math.max(absTick, division))
+    endTick = Math.max(absTick, endTick)
   }
 
   if (parsedTrackCount === 0) {
     throw new Error('MIDI 트랙(MTrk)을 찾지 못했습니다.')
   }
+  handler.finishTrack(0, endTick)
   if (!sawTempo) {
     handler.addTempo(0, firstTempoBpm)
   }
@@ -651,7 +663,7 @@ function resolveAudioContextCtor(): (new () => AudioContext) | null {
  * scheduling. Runs without external AudioWorklet/Worker script URLs so it works
  * cleanly under any Vite base path or CSP.
  */
-class WebAudioSynthOutput implements AlphaTabNs.synth.ISynthOutput {
+export class WebAudioSynthOutput implements AlphaTabNs.synth.ISynthOutput {
   readonly ready = new SimpleEmitter()
   readonly samplesPlayed = new SimpleEmitterOfT<number>()
   readonly sampleRequest = new SimpleEmitter()
@@ -1280,6 +1292,8 @@ export function AlphaTexScoreView({ source, showSourceToggle = true }: AlphaTexS
           ${score.title && html`<span class="rich-code-title">${score.title}</span>`}
         </div>
         <div class="rich-code-toolbar-right">
+          <${MusicOpenButton} label="편곡 사본 열기" name=${scoreTitle} fallbackExtension=".gp" epoch=${sessionEpoch.value}
+            bytes=${() => new alphaTab.exporter.Gp7Exporter().export(score, new alphaTab.Settings())} />
           <div class="rich-code-segmented" role="group" aria-label="악보 표시 형식">
             ${PROFILE_OPTIONS.map((opt) => html`
               <button

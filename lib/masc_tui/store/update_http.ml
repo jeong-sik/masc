@@ -1685,7 +1685,10 @@ let apply_http_reply ~now (m : Model.t) reply =
       if Option.fold ~none:false ~some:(fun stamp -> Clock.Mono.compare stamp requested_at > 0) previous
       then (m, [])
       else
-        let set read =
+        let store ~operations ~running_batch read drafts =
+          { m with drafts; fleet = Fleet_store.set_chat_queue ~keeper { operations; running_batch; read } m.fleet }
+        in
+        let store_received read =
           (* A later inventory can positively identify a submission whose exact
              lookup previously found no operation. Replayed rows from an older
              read cannot displace that newer absence observation. *)
@@ -1697,7 +1700,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                   Fleet_store.String_set.empty operations in
                 Drafts.recover_queued_operations ~now ~requested_at ~keeper
                   ~is_queued:(fun id -> Fleet_store.String_set.mem id recorded) m.drafts in
-          { m with drafts; fleet = Fleet_store.set_chat_queue ~keeper { operations; running_batch; read } m.fleet } in
+          store ~operations ~running_batch read drafts in
         (match result with
          | None ->
              (* A partial page: the read that began at [requested_at] is still
@@ -1707,10 +1710,9 @@ let apply_http_reply ~now (m : Model.t) reply =
                Observed.read ~epoch:m.epoch ~since_ns:requested_at
                  ~deadline_ns:next_page.deadline_ns
              in
-             (set (Observed.extend read (Fleet_store.queue_read_slot prior)), [])
+             (store_received (Observed.extend read (Fleet_store.queue_read_slot prior)), [])
          | Some (Ok ()) ->
-             let held = (Fleet_store.chat_queue_for ~keeper m.fleet).read in
-             ( set (Observed.settle (Observed.answer ~observed_at:requested_at ()) held),
+             ( store_received (Observed.settle (Observed.answer ~observed_at:requested_at ()) prior.read),
                [] )
          | Some (Error err) ->
              let read =
@@ -1720,19 +1722,19 @@ let apply_http_reply ~now (m : Model.t) reply =
                        ~at:requested_at err))
                  (Fleet_store.queue_read_slot prior)
              in
-             let operations, running_batch =
+             let next =
                match err with
-               | Msg.Workspace_mismatch _ | Msg.Http_error { status = (401 | 403); _ } -> ([], None)
+               | Msg.Workspace_mismatch _ | Msg.Http_error { status = (401 | 403); _ } ->
+                   store ~operations:[] ~running_batch:None read m.drafts
                | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
-                   (* The empty terminator proves an empty queue on success. On a
-                      failed read, no rows means the first page never arrived. *)
                    (match operations with
-                    | [] -> (prior.operations, prior.running_batch)
-                    | _ :: _ -> (operations, running_batch))
+                    | [] -> store ~operations:prior.operations ~running_batch:prior.running_batch read m.drafts
+                    (* The terminal snapshot can replace an undrained partial
+                       page. Its received rows still confirm those submissions. *)
+                    | _ :: _ -> store_received read)
              in
-             let fleet = Fleet_store.set_chat_queue ~keeper { operations; running_batch; read } m.fleet in
              record_http_incident ~now ~source:(Health.Source_keeper keeper)
-               ~context:(Say.make ~ko:"대기열 조회" ~en:"Chat queue read") err { m with fleet })
+               ~context:(Say.make ~ko:"대기열 조회" ~en:"Chat queue read") err next)
   | Msg.Reply_chat_absence { keeper; operation_id; requested_at } ->
       let drafts = Drafts.mark_operation_absent ~keeper ~operation_id ~now ~requested_at m.drafts in
       ({ m with drafts }, [])

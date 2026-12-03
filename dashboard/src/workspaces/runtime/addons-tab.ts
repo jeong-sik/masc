@@ -767,6 +767,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 <span style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
                   <span class="mono">${entry.id} @ ${entry.revision}</span>
                   <span style=${{ color: 'var(--fg-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${entry.title}</span>
+                  <span class="mono" style=${{ color: 'var(--fg-2)', overflowWrap: 'anywhere' }}>${entry.manifest_path}</span>
+                  ${preview?.manifest_path === entry.manifest_path && preview.execution.imageIssue && html`
+                    <span role="status" style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>
+                      이미지 확인 실패 · ${preview.execution.imageIssue}
+                    </span>
+                  `}
                 </span>
                 <button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => void handlePreviewManifest(entry.manifest_path)}>
                   미리보기

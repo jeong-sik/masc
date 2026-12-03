@@ -4,7 +4,7 @@
     reservations for image requests whose dispatch outcome is unknown. *)
 
 type t
-type error = Invalid_id | Missing_version | Store_failure
+type error = Invalid_id | Missing_version | Scene_retired | Store_failure
 
 type inventory =
   { selected_version_id : string option
@@ -17,7 +17,9 @@ val dirname : string
 val scope : base_path:string -> keeper:string -> memory_id:string -> (t, error) result
 val is_scene_revision : string -> bool
 val scene_scope : base_path:string -> keeper:string -> revision:string -> (t * string, error) result
-(** An isolated private edition of a semantic landscape revision. *)
+(** Private raster for one scene moment. Completed scene images share the
+    per-Keeper ephemeral media budget. [Scene_retired] preserves the dispatch
+    receipt after its pixels have been displaced by newer paintings. *)
 val is_version_id : string -> bool
 val list : t -> (inventory, error) result
 

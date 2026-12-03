@@ -527,7 +527,9 @@ supports-image-input = true
          ignored_options = [] }
   in
   let later_claim = "The flooded observatory reopened under a roof of blue glass." in
-  let paint scene claim =
+  let evening = "2026-12-03T23:59:59.750+09:00" and morning = "2026-12-04T08:15:11.231+09:00" in
+  let paint scene at memory =
+    let claim = Yojson.Safe.to_string (`Assoc ["local_time", `String at; "memories", `List [`String memory]]) in
     let check_inputs identity _equipment =
       check (list string) "provider model was bound before dispatch"
         [rt_openai.id; rt_openai.provider.id; rt_openai.model.api_name] identity;
@@ -536,11 +538,16 @@ supports-image-input = true
     | Ok (mime, image) -> check string "scene MIME" "image/png" mime; check string "scene bytes" png image
     | Error _ -> fail "scene dispatch failed"
   in
-  paint Keeper_portrait_scene.Chapel postcard_claim;
-  paint Keeper_portrait_scene.Chapel later_claim;
-  paint Keeper_portrait_scene.Eclipse later_claim;
+  paint Keeper_portrait_scene.Chapel evening postcard_claim;
+  paint Keeper_portrait_scene.Chapel morning postcard_claim;
+  paint Keeper_portrait_scene.Chapel morning later_claim;
+  paint Keeper_portrait_scene.Eclipse morning later_claim;
   (match !seen with
-   | [eclipse; later; first] ->
+   | [eclipse; later; next_day; first] ->
+     check bool "evening reaches the configured model" true (String_util.contains_substring first evening);
+     check bool "another day's interpretation uses its morning" true (String_util.contains_substring next_day morning);
+     check bool "the next day retains the same memory" true (String_util.contains_substring next_day postcard_claim);
+     check bool "the next day produces a different model request" false (String.equal next_day first);
      check bool "new memory entered the scene prompt" true (String_util.contains_substring later later_claim);
      check bool "original memory entered the first prompt" true (String_util.contains_substring first postcard_claim);
      check bool "previous memory no longer sent" false (String_util.contains_substring later postcard_claim);

@@ -22,8 +22,47 @@ let route path =
        | _ -> None)
     | _ -> None
 
+type moment = { millis : int; local_time : string; next_quarter : int }
+
+let quarter_minutes = 15
+let quarter_ms = quarter_minutes * 60 * 1000
+
+let millis_now now = int_of_float (Float.floor (now () *. 1000.))
+
+let moment_of_request ~now reqd =
+  let at = millis_now now in
+  let uri = Uri.of_string (Http_reqd.request reqd).Httpun.Request.target in
+  let pins = List.filter_map (fun (key, values) ->
+    if String.equal key "moment" then Some values else None) (Uri.query uri) in
+  let millis = match pins with
+    | [] -> Some at
+    | [[raw]] ->
+      Option.bind (int_of_string_opt raw) (fun n ->
+        if n >= 0 && n <= at && String.equal raw (string_of_int n) then Some n else None)
+    | _ -> None in
+  Option.bind millis (fun millis ->
+    let sec = millis / 1000 in
+    let tm = Unix.localtime (float_of_int sec) in
+    let civil = (tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday),
+                ((tm.tm_hour, tm.tm_min, tm.tm_sec), 0) in
+    (* Reinterpret the local wall time in UTC to obtain the offset at the
+       pinned instant, including historical daylight-saving transitions. *)
+    Option.map (fun as_utc ->
+      let tz_offset_s = int_of_float (Ptime.to_float_s as_utc) - sec in
+      let day_ms = 86_400_000 in
+      let instant = Ptime.v (millis / day_ms, Int64.mul (Int64.of_int (millis mod day_ms)) 1_000_000_000L) in
+      let local_time = Ptime.to_rfc3339 ~frac_s:3 ~tz_offset_s instant in
+      let until_quarter = ((quarter_minutes - tm.tm_min mod quarter_minutes) * 60 - tm.tm_sec) * 1000 - millis mod 1000 in
+      { millis; local_time; next_quarter = millis + until_quarter }) (Ptime.of_date_time civil))
+
+let with_moment ~now reqd run =
+  match moment_of_request ~now reqd with
+  | None -> Shared.error reqd `Bad_request "invalid_scene_moment"
+  | Some moment -> run moment
+
 type source =
   { revision : string
+  ; source_revision : string
   ; claim : string
   ; equipment : Keeper_portrait_look.equipment
   ; generator : string list option
@@ -36,7 +75,7 @@ let generator_identity ~base_path ~keeper (authz : Authz_state.t) =
   | Some (Person (owner, keeper_id)) ->
     Server_setup_account_login.person_image_identity ~base_path ~state:authz ~owner ~keeper_id
 
-let current ~config ~reauthorize target =
+let current ~config ~reauthorize ~moment target =
   let base_path = config.Workspace.base_path in
   let admit () = Result.map_error (fun e -> Shared.Keeper_access_refused e) (reauthorize ()) in
   let* _ = admit () in
@@ -57,13 +96,21 @@ let current ~config ~reauthorize target =
     let canonical = `List [`String "keeper-memory-scenes/v1"; `String target.keeper;
       `String (Scene.to_string target.scene); scene_claims; Keeper_portrait_equipment.to_json equipment;
       Option.fold ~none:`Null ~some:strings generator] in
-    let revision = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string canonical))) in
+    let digest json = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string json))) in
+    let source_revision = digest canonical in
+    let revision = digest (`List [`String "keeper-memory-moment/v1"; `String source_revision;
+                                  `String moment.local_time]) in
+    let claim = Yojson.Safe.to_string
+      (`Assoc ["local_time", `String moment.local_time; "memories", scene_claims]) in
     let* _ = admit () in
-    Ok (Some { revision; claim = Yojson.Safe.to_string scene_claims; equipment; generator })
+    Ok (Some { revision; source_revision; claim; equipment; generator })
 
-let descriptor reqd state revision =
-  let fields = match revision with None -> [] | Some r -> ["revision", `String r] in
-  Shared.respond reqd ~status:`OK (`Assoc (("state", `String state) :: fields))
+let descriptor ~now ~moment reqd state source =
+  let remaining_ms = Int.max 0 (Int.min quarter_ms (moment.next_quarter - millis_now now)) in
+  Shared.respond reqd ~status:`OK
+    (`Assoc ["state", `String state; "revision", `String source.revision;
+             "source_revision", `String source.source_revision; "moment", `Int moment.millis;
+             "refresh_after_ms", `Int remaining_ms])
 
 let with_source reqd read use =
   match read () with Ok value -> use value | Error e -> Shared.source_error reqd e
@@ -79,12 +126,13 @@ let with_store reqd ~base_path target revision use =
   | Error e -> Shared.store_error reqd e
   | Ok (store, version_id) -> use store version_id
 
-let handle_get ~reauthorize state reqd target =
+let handle_get ?(now = Time_compat.now) ~reauthorize state reqd target =
+  with_moment ~now reqd @@ fun moment ->
   let config = Mcp_server.workspace_config state in
-  let read () = current ~config ~reauthorize target in
+  let read () = current ~config ~reauthorize ~moment target in
   with_source reqd read (fun source ->
     match target.view, source with
-    | Scene, None -> descriptor reqd "empty" None
+    | Scene, None -> Shared.respond reqd ~status:`OK (`Assoc ["state", `String "empty"])
     | Image _, None -> Shared.source_error reqd Shared.Scene_changed
     | Image requested, Some { revision; _ } when not (String.equal requested revision) ->
       Shared.source_error reqd Shared.Scene_changed
@@ -105,13 +153,14 @@ let handle_get ~reauthorize state reqd target =
                     Shared.in_progress (config.base_path, target.keeper, revision, version_id) -> "in_progress"
                 | Store.Available () -> "missing"
                 | Store.Outcome_unknown -> "outcome_unknown" in
-              descriptor reqd state (Some revision))
+              descriptor ~now ~moment reqd state source)
         | Image _ ->
           match Store.image store ~version_id with
           | Error e -> with_current (fun () -> Shared.store_error reqd e)
           | Ok (mime_type, bytes) -> Keeper_scene_image_response.send ~with_current reqd ~mime_type ~bytes))
 
-let handle_post ?render ~reauthorize state reqd target body =
+let handle_post ?(now = Time_compat.now) ?render ~reauthorize state reqd target body =
+  with_moment ~now reqd @@ fun moment ->
   let config = Mcp_server.workspace_config state in
   match target.view with
   | Image _ -> Shared.error reqd `Method_not_allowed "method_not_allowed"
@@ -123,7 +172,7 @@ let handle_post ?render ~reauthorize state reqd target body =
       | Error Workspace.Invalid_workspace_precondition -> Shared.error reqd `Bad_request "invalid_workspace_precondition"
       | Error Workspace.Workspace_precondition_failed -> Shared.error reqd `Conflict "workspace_precondition_failed"
       | Ok (`Assoc ["revision", `String revision]) when Store.is_scene_revision revision ->
-        let read () = current ~config ~reauthorize target in
+        let read () = current ~config ~reauthorize ~moment target in
         let read_source = require_current read revision in
         with_source reqd read_source (fun source ->
           with_store reqd ~base_path:config.base_path target revision (fun store version_id ->
@@ -135,7 +184,7 @@ let handle_post ?render ~reauthorize state reqd target body =
                 ?clock:state.clock ~authority ~base_path ~keeper ~reserve_dispatch ~read_claim () in
             let current () = Result.map (fun s -> s.claim) (read_source ()) in
             let completed = function
-              | Ok _ -> descriptor reqd "ready" (Some revision)
+              | Ok _ -> descriptor ~now ~moment reqd "ready" source
               | Error e -> Shared.store_error reqd e in
             Shared.generate ~render:(Option.value render ~default:configured) ~reauthorize
               ~base_path:config.base_path ~keeper:target.keeper ~source_id:revision

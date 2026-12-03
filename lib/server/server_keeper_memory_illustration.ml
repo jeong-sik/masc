@@ -15,6 +15,7 @@ let error reqd status code = respond reqd ~status (`Assoc [ "error", `String cod
 let store_error reqd = function
   | Store.Invalid_id -> error reqd `Bad_request "invalid_id"
   | Store.Missing_version -> error reqd `Not_found "version_not_found"
+  | Store.Scene_retired -> error reqd `Gone "scene_moment_retired"
   | Store.Store_failure -> error reqd `Internal_server_error "postcard_store_unavailable"
 
 let memory_error reqd = function

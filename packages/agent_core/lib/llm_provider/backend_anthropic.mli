@@ -67,6 +67,7 @@ type cache_creation_breakdown =
   ; ephemeral_5m_input_tokens : int option
   ; ephemeral_1h_input_tokens : int option
   ; inferred_write_lifetime : Types.cache_write_lifetime option
+  ; cache_write_breakdown : Types.cache_write_breakdown option
   }
 
 val parse_cache_creation_usage : Yojson.Safe.t -> cache_creation_breakdown

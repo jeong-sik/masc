@@ -8,6 +8,12 @@ open Result_syntax
 
 type suggested_client = Claude_code | Codex
 
+type long_context_pricing =
+  { threshold_tokens : int
+  ; input_per_million : float
+  ; output_per_million : float
+  }
+
 type model_entry =
   { model_id : Model_identifiers.Model_id.t
   ; suggested_clients : suggested_client list
@@ -67,8 +73,10 @@ type model_entry =
   ; reasoning_replay : string option
   ; input_per_million : float option
   ; output_per_million : float option
+  ; long_context : long_context_pricing option
   ; cache_write_multiplier : float option
   ; cache_write_1h_multiplier : float option
+  ; cache_write_12h_multiplier : float option
   ; cache_read_multiplier : float option
   }
 
@@ -195,8 +203,10 @@ let with_model_overrides catalog declarations =
     ; reasoning_replay = entry.reasoning_replay
     ; input_per_million = (match previous with Some row -> row.input_per_million | None -> None)
     ; output_per_million = (match previous with Some row -> row.output_per_million | None -> None)
+    ; long_context = (match previous with Some row -> row.long_context | None -> None)
     ; cache_write_multiplier = (match previous with Some row -> row.cache_write_multiplier | None -> None)
     ; cache_write_1h_multiplier = (match previous with Some row -> row.cache_write_1h_multiplier | None -> None)
+    ; cache_write_12h_multiplier = (match previous with Some row -> row.cache_write_12h_multiplier | None -> None)
     ; cache_read_multiplier = (match previous with Some row -> row.cache_read_multiplier | None -> None)
     } in
   let seen, models = List.fold_left (fun (seen, models) (row : model_entry) ->
@@ -499,8 +509,12 @@ let known_entry_keys =
   ; "reasoning_replay"
   ; "input_per_million"
   ; "output_per_million"
+  ; "long_context_threshold_tokens"
+  ; "long_input_per_million"
+  ; "long_output_per_million"
   ; "cache_write_multiplier"
   ; "cache_write_1h_multiplier"
+  ; "cache_write_12h_multiplier"
   ; "cache_read_multiplier"
   ]
 ;;
@@ -777,11 +791,31 @@ let parse_entry entry_toml =
   let* output_per_million =
     float_field ~entry_id "output_per_million" entry_toml
   in
+  let* long_context_threshold_tokens =
+    int_field ~entry_id "long_context_threshold_tokens" entry_toml
+  in
+  let* long_input_per_million =
+    float_field ~entry_id "long_input_per_million" entry_toml
+  in
+  let* long_output_per_million =
+    float_field ~entry_id "long_output_per_million" entry_toml
+  in
+  let* long_context =
+    match long_context_threshold_tokens, long_input_per_million, long_output_per_million with
+    | Some threshold_tokens, Some input_per_million, Some output_per_million ->
+      Ok (Some { threshold_tokens; input_per_million; output_per_million })
+    | None, None, None -> Ok None
+    | Some _, _, _ | _, Some _, _ | _, _, Some _ ->
+      Error (Printf.sprintf "model entry %S has incomplete long-context pricing" entry_id)
+  in
   let* cache_write_multiplier =
     float_field ~entry_id "cache_write_multiplier" entry_toml
   in
   let* cache_write_1h_multiplier =
     float_field ~entry_id "cache_write_1h_multiplier" entry_toml
+  in
+  let* cache_write_12h_multiplier =
+    float_field ~entry_id "cache_write_12h_multiplier" entry_toml
   in
   let* cache_read_multiplier =
     float_field ~entry_id "cache_read_multiplier" entry_toml
@@ -839,8 +873,10 @@ let parse_entry entry_toml =
     ; reasoning_replay
     ; input_per_million
     ; output_per_million
+    ; long_context
     ; cache_write_multiplier
     ; cache_write_1h_multiplier
+    ; cache_write_12h_multiplier
     ; cache_read_multiplier
     }
 ;;

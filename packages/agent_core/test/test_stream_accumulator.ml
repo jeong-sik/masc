@@ -387,6 +387,7 @@ let test_accumulate_message_delta () =
              ; cost_usd = None
              ; reasoning_tokens = None
              ; cache_write_lifetime = None
+             ; cache_write_breakdown = None
              }
        });
   match Streaming.finalize_stream_acc acc with
@@ -421,6 +422,7 @@ let test_accumulate_message_delta_cache_update () =
              ; cost_usd = None
              ; reasoning_tokens = None
              ; cache_write_lifetime = None
+             ; cache_write_breakdown = None
              }
        });
   match Streaming.finalize_stream_acc acc with
@@ -504,6 +506,7 @@ let test_finalize_text_response () =
               ; cost_usd = None
               ; reasoning_tokens = None
               ; cache_write_lifetime = None
+             ; cache_write_breakdown = None
               }
         }
     ];
@@ -1466,6 +1469,7 @@ let empty_delta_usage : delta_usage =
   ; cost_usd = None
   ; reasoning_tokens = None
   ; cache_write_lifetime = None
+             ; cache_write_breakdown = None
   }
 ;;
 
@@ -1487,6 +1491,7 @@ let test_usage_explicit_zero_is_reported () =
     ; cost_usd = Some 0.0
     ; reasoning_tokens = None
     ; cache_write_lifetime = None
+             ; cache_write_breakdown = None
     }
   in
   match terminal_usage_of_events
@@ -1538,6 +1543,7 @@ let test_usage_replayed_prelude_keeps_newer_cumulative_fields () =
     ; cost_usd = Some 0.0
     ; reasoning_tokens = None
     ; cache_write_lifetime = None
+             ; cache_write_breakdown = None
     }
   in
   let last : delta_usage = { empty_delta_usage with output_tokens = Some 9 } in

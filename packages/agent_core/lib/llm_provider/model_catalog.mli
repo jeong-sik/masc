@@ -7,6 +7,12 @@ type suggested_client = Claude_code | Codex
 (** Presentation-only official-client suggestions. This is not provider
     ownership, capability admission or account entitlement. *)
 
+type long_context_pricing =
+  { threshold_tokens : int
+  ; input_per_million : float
+  ; output_per_million : float
+  }
+
 type model_entry =
   { model_id : Model_identifiers.Model_id.t
   ; suggested_clients : suggested_client list
@@ -90,12 +96,19 @@ type model_entry =
   ; reasoning_replay : string option
   ; input_per_million : float option
   ; output_per_million : float option
+  ; long_context : long_context_pricing option
+      (** Inclusive input above [threshold_tokens] uses these input/output
+          rates for the whole request. Cache multipliers apply to the selected
+          input rate, so cached input and writes scale with it too. *)
   ; cache_write_multiplier : float option
   ; cache_write_1h_multiplier : float option
       (** Price of a one-hour cache write, as a multiple of the base input
           price. [cache_write_multiplier] prices a write that names no
           lifetime (five minutes on Anthropic). [None] leaves a one-hour
           write unpriced. *)
+  ; cache_write_12h_multiplier : float option
+      (** Price of a 12-hour OpenAI Responses cache write, as a multiple of
+          the base input price. [None] leaves that write unpriced. *)
   ; cache_read_multiplier : float option
   }
 

@@ -12,11 +12,19 @@ type cache_write_lifetime = Types.cache_write_lifetime =
   | One_hour
       (** Its writes pay [cache_write_1h_multiplier]. *)
 
+type long_context_pricing = Model_catalog.long_context_pricing =
+  { threshold_tokens : int
+  ; input_per_million : float
+  ; output_per_million : float
+  }
+
 type pricing =
   { input_per_million : float
   ; output_per_million : float
+  ; long_context : long_context_pricing option
   ; cache_write_multiplier : float option
   ; cache_write_1h_multiplier : float option
+  ; cache_write_12h_multiplier : float option
   ; cache_read_multiplier : float option
   }
 
@@ -76,10 +84,13 @@ val pricing_for_model_opt
   : ?provider:Model_catalog.provider_reference -> string -> pricing option
 
 (** Estimate USD cost from an explicit pricing value and provider token usage.
-    [cache_writes] picks the multiplier that prices
-    [cache_creation_input_tokens]. This function never synthesizes a missing
-    cache multiplier: a one-hour write on a row without
-    [cache_write_1h_multiplier] is [Incomplete [Cache_creation]]. *)
+    [cache_writes] prices writes not covered by [cache_write_breakdown].
+    When present, the breakdown must be non-negative and sum exactly to
+    [cache_creation_input_tokens]; each lifetime then uses its own multiplier.
+    A contradiction or missing multiplier is [Incomplete [Cache_creation]].
+    This function never synthesizes a missing cache multiplier: a one-hour
+    write on a row without [cache_write_1h_multiplier] is
+    [Incomplete [Cache_creation]]. *)
 val estimate_cost
   :  pricing:pricing
   -> cache_writes:cache_write_lifetime
@@ -87,23 +98,27 @@ val estimate_cost
   -> output_tokens:int
   -> ?cache_creation_input_tokens:int
   -> ?cache_read_input_tokens:int
+  -> ?cache_write_breakdown:Types.cache_write_breakdown
   -> unit
   -> cost_estimate
 
 (** Fill [usage.cost_usd] only when catalog pricing is available and exact for
-    the observed usage, pricing cache writes at the lifetime [source] carries.
-    An absent or incomplete price remains absent. *)
+    the observed usage. [cache_write_breakdown] takes precedence over the
+    request lifetime [source] carries; without it, writes use that lifetime.
+    An absent, contradictory or incomplete price remains absent. *)
 val annotate_usage_cost
-  :  source:source
+  :  ?cache_write_breakdown:Types.cache_write_breakdown
+  -> source:source
   -> model_id:string
   -> Types.api_usage
   -> Types.api_usage
 
 (** Apply {!annotate_usage_cost} using the producer's typed reported-model
-    observation when available. An observed absence grants no estimate, even
-    when [response.model] contains a display fallback. An unavailable observation
-    also grants no estimate; raw custom producers can capture their observation
-    with [Types.with_reported_model]. Explicit charges always remain known. *)
+    observation and exact cache-write breakdown when available. An observed
+    absence grants no estimate, even when [response.model] contains a display
+    fallback. An unavailable observation also grants no estimate; raw custom
+    producers can capture their observation with [Types.with_reported_model].
+    Explicit charges always remain known. *)
 val annotate_response_cost
   :  source:source
   -> Types.api_response

@@ -519,6 +519,12 @@ let cache_and_window_tests =
             (CL.to_json
                (cost_row ~agent:"retired-keeper" ~turn:1 ~input_tokens:400
                   ~output_tokens:40 ~cost_usd:0.10 Resolved));
+          Dated_jsonl.append costs
+            (CL.to_json
+               ~extra_fields:
+                 [ "cost_status_reason", `String "agent_core_cost_unreported" ]
+               (cost_row ~agent:"retired-keeper" ~turn:2 ~input_tokens:400
+                  ~output_tokens:40 ~cost_usd:0.0 Resolved));
           let month = today_month () in
           let view = KE.read_month ~masc_root:root ~month |> Result.get_ok in
           let active_row = keeper_row view "active-keeper" |> Option.get in
@@ -528,6 +534,8 @@ let cache_and_window_tests =
             active_row.KE.cache_creation_tokens;
           (* Paired input is 1000 (not 1500), so cache_hit_pct = 75.0 *)
           near "active cache_hit_pct" 75.0 (Option.get active_row.KE.cache_hit_pct);
+          check int "active paired read" 750 active_row.KE.cache_paired_read_tokens;
+          check int "active paired input" 1000 active_row.KE.cache_paired_input_tokens;
           let retired_row = keeper_row view "retired-keeper" |> Option.get in
           check (option int) "retired cache_read_tokens stays None" None
             retired_row.KE.cache_read_tokens;
@@ -535,11 +543,16 @@ let cache_and_window_tests =
             retired_row.KE.cache_creation_tokens;
           check bool "retired cache_hit_pct stays None" true
             (Option.is_none retired_row.KE.cache_hit_pct);
+          check bool "active cost is complete" true active_row.KE.cost_complete;
+          check bool "retired cost is incomplete" false retired_row.KE.cost_complete;
+          check bool "unpriced row makes fleet cost incomplete" false view.KE.fleet.KE.cost_complete;
           let open Yojson.Safe.Util in
           (* Full JSON with registered_keepers *)
           let full_json =
             KE.month_view_to_json ~registered_keepers:[ "active-keeper" ] view
           in
+          check bool "fleet cost completeness is on the wire" false
+            (full_json |> member "fleet" |> member "cost_complete" |> to_bool);
           check string "window_kind" "month_mtd" (full_json |> member "window_kind" |> to_string);
           check string "window_start" (month ^ "-01T00:00:00Z")
             (full_json |> member "window_start" |> to_string);
@@ -557,6 +570,10 @@ let cache_and_window_tests =
             (find_json "retired-keeper" |> member "registered" |> to_bool);
           check bool "retired cache_hit_pct serialized as null" true
             (find_json "retired-keeper" |> member "cache_hit_pct" = `Null);
+          check int "active paired read in wire" 750
+            (find_json "active-keeper" |> member "cache_paired_read_tokens" |> to_int);
+          check int "active paired input in wire" 1000
+            (find_json "active-keeper" |> member "cache_paired_input_tokens" |> to_int);
           (* Filtered JSON with active_only=true *)
           let filtered_json =
             KE.month_view_to_json
@@ -571,7 +588,7 @@ let cache_and_window_tests =
             (filtered_json |> member "fleet" |> member "turns_total" |> to_int);
           near "fleet cache_hit_pct" 75.0
             (filtered_json |> member "fleet" |> member "cache_hit_pct" |> to_float)) )
-  ; ( "unpaired cache_read with zero input_tokens never inflates cache_hit_pct across cache reload"
+  ; ( "invalid cache_read pairs never inflate cache_hit_pct across cache reload"
     , `Quick
     , fun () ->
         with_masc_root (fun root ->
@@ -588,10 +605,16 @@ let cache_and_window_tests =
                ~extra_fields:[ "cache_read_tokens", `Int 800 ]
                (cost_row ~agent:"paired-keeper" ~turn:2 ~input_tokens:0
                   ~output_tokens:50 ~cost_usd:0.10 Resolved));
+          (* Turn 3: cache_read exceeding inclusive input is not a valid pair either. *)
+          Dated_jsonl.append costs
+            (CL.to_json
+               ~extra_fields:[ "cache_read_tokens", `Int 150 ]
+               (cost_row ~agent:"paired-keeper" ~turn:3 ~input_tokens:100
+                  ~output_tokens:50 ~cost_usd:0.10 Resolved));
           let month = today_month () in
           let check_view label view =
             let row = keeper_row view "paired-keeper" |> Option.get in
-            check (option int) (label ^ " total cache_read_tokens") (Some 1000)
+            check (option int) (label ^ " total cache_read_tokens") (Some 1150)
               row.KE.cache_read_tokens;
             check int (label ^ " cache_paired_read_tokens") 200
               row.KE.cache_paired_read_tokens;
@@ -607,6 +630,25 @@ let cache_and_window_tests =
           (* Second read exercises v3 boundary cache round-trip *)
           let view2 = KE.read_month ~masc_root:root ~month |> Result.get_ok in
           check_view "cached" view2) )
+  ; ( "resolved Usage_missing makes keeper and fleet cost incomplete"
+    , `Quick
+    , fun () ->
+        with_masc_root (fun root ->
+          let costs = costs_store root in
+          let missing =
+            { (cost_row ~agent:"missing-keeper" ~turn:1 ~input_tokens:0
+                 ~output_tokens:0 ~cost_usd:0.0 Resolved) with
+              CL.usage = CL.Usage_missing
+            }
+          in
+          Dated_jsonl.append costs
+            (CL.to_json
+               ~extra_fields:[ "cost_status_reason", `String "usage_missing" ]
+               missing);
+          let view = KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
+          let row = keeper_row view "missing-keeper" |> Option.get in
+          check bool "missing usage keeper cost is incomplete" false row.KE.cost_complete;
+          check bool "missing usage fleet cost is incomplete" false view.KE.fleet.KE.cost_complete) )
   ; ( "completed past month emits window_kind = month_complete while current month emits month_mtd"
     , `Quick
     , fun () ->
@@ -619,6 +661,7 @@ let cache_and_window_tests =
           ; output_tokens_per_turn = 0.0
           ; input_tokens_per_turn = 0.0
           ; cost_usd_per_turn = 0.0
+          ; cost_complete = true
           ; cache_hit_pct = None
           }
         in

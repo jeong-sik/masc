@@ -244,6 +244,7 @@ let test_acc_message_delta_with_usage () =
       ; cost_usd = None
       ; reasoning_tokens = None
       ; cache_write_lifetime = None
+              ; cache_write_breakdown = None
       }
   in
   Streaming.accumulate_event acc (MessageDelta { stop_reason = Some EndTurn; usage });
@@ -267,6 +268,7 @@ let test_acc_message_delta_with_zero_cache () =
       ; cost_usd = None
       ; reasoning_tokens = None
       ; cache_write_lifetime = None
+              ; cache_write_breakdown = None
       }
   in
   Streaming.accumulate_event acc (MessageDelta { stop_reason = Some EndTurn; usage });
@@ -578,6 +580,7 @@ let test_full_anthropic_sequence () =
               ; cost_usd = None
               ; reasoning_tokens = None
               ; cache_write_lifetime = None
+              ; cache_write_breakdown = None
               }
         }
     ; MessageStop
@@ -642,6 +645,7 @@ let test_full_tool_use_sequence () =
               ; cost_usd = None
               ; reasoning_tokens = None
               ; cache_write_lifetime = None
+              ; cache_write_breakdown = None
               }
         }
     ; MessageStop
@@ -772,6 +776,7 @@ let test_acc_message_delta_cache_update_nonzero () =
              ; cost_usd = None
              ; reasoning_tokens = None
              ; cache_write_lifetime = None
+              ; cache_write_breakdown = None
              }
        });
   let resp = finalize_ok acc in

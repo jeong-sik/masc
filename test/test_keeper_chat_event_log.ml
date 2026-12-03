@@ -30,6 +30,12 @@ let delta_usage_partial : Agent_core.Types.delta_usage =
   ; cost_usd = None
   ; reasoning_tokens = Some 42
   ; cache_write_lifetime = None
+  ; cache_write_breakdown =
+      Some
+        { provider_default_input_tokens = 30
+        ; one_hour_input_tokens = 60
+        ; twelve_hour_input_tokens = 90
+        }
   }
 
 let protocol_error_full : E.stream_protocol_error =

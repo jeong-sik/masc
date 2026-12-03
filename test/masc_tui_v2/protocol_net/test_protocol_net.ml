@@ -2864,8 +2864,8 @@ let test_v25_data_pipeline_decoders () =
             "total_cost_usd": 1.25,
             "total_tool_calls": 40,
             "buckets": [
-              { "ts_start": 1795250000.0, "entry_count": 10, "success_count": 10, "error_count": 0, "p95_latency_ms": 3000.0, "error_rate": 0.0, "total_cost_usd": 0.50, "cache_hit_ratio": 0.85 },
-              { "ts_start": 1795253600.0, "entry_count": 10, "success_count": 9, "error_count": 1, "p95_latency_ms": 4200.0, "error_rate": 0.1, "total_cost_usd": 0.75, "cache_hit_ratio": 0.95 }
+              { "ts_start": 1795250000.0, "entry_count": 10, "success_count": 10, "error_count": 0, "p95_latency_ms": 3000.0, "error_rate": 0.0, "total_cost_usd": 0.50, "cache_hit_ratio": 0.85, "cached_input": { "input_tokens": 1000, "cache_read_tokens": 850, "sample_count": 10 } },
+              { "ts_start": 1795253600.0, "entry_count": 10, "success_count": 9, "error_count": 1, "p95_latency_ms": 4200.0, "error_rate": 0.1, "total_cost_usd": 0.75, "cache_hit_ratio": 0.95, "cached_input": { "input_tokens": 1000, "cache_read_tokens": 950, "sample_count": 9 } }
             ]
           },
           {
@@ -2880,7 +2880,7 @@ let test_v25_data_pipeline_decoders () =
             "total_cost_usd": 0.25,
             "total_tool_calls": 10,
             "buckets": [
-              { "ts_start": 1795253600.0, "entry_count": 10, "success_count": 10, "error_count": 0, "p95_latency_ms": 2100.0, "error_rate": 0.0, "total_cost_usd": 0.25, "cache_hit_ratio": 0.75 }
+              { "ts_start": 1795253600.0, "entry_count": 10, "success_count": 10, "error_count": 0, "p95_latency_ms": 2100.0, "error_rate": 0.0, "total_cost_usd": 0.25, "cache_hit_ratio": 0.75, "cached_input": { "input_tokens": 3000, "cache_read_tokens": 2250, "sample_count": 10 } }
             ]
           }
         ]
@@ -2894,13 +2894,87 @@ let test_v25_data_pipeline_decoders () =
     (List.length mm.hourly_buckets);
   let b1 = List.nth mm.hourly_buckets 1 in
   Alcotest.(check int) "merged bucket entry_count = 20" 20 b1.entry_count;
-  Alcotest.(check (float 0.01)) "merged bucket cost = 1.0" 1.0 b1.total_cost_usd;
-  Alcotest.(check (option (float 0.1))) "weighted cache_hit_pct = 85.0"
-    (Some 85.0) b1.cache_hit_pct;
+  Alcotest.(check (option (float 0.01))) "merged complete bucket cost = 1.0"
+    (Some 1.0) b1.total_cost_usd;
+  Alcotest.(check (option (float 0.1))) "paired token cache_hit_pct = 80.0"
+    (Some 80.0) b1.cache_hit_pct;
   Alcotest.(check (option (float 0.01))) "fleet cost = 1.50" (Some 1.50)
     (Observed.to_option mm.fleet_cost_usd);
   Alcotest.(check (option (float 0.1))) "fleet cache hit = 90.0" (Some 90.0)
     (Observed.to_option mm.fleet_cache_hit_pct);
+  let partial_cost =
+    expect_ok "decode models metrics with an unpriced model"
+      (Wire_runtime.decode_models_metrics ~observed_at:t0
+         (parse_json
+            {|{
+              "models": [
+                {
+                  "model_id": "priced",
+                  "entry_count": 1,
+                  "success_count": 1,
+                  "total_cost_usd": 0.5,
+                  "buckets": [
+                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 1, "total_cost_usd": 0.5 }
+                  ]
+                },
+                {
+                  "model_id": "unpriced",
+                  "entry_count": 1,
+                  "success_count": 1,
+                  "total_cost_usd": null,
+                  "buckets": [
+                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 1, "total_cost_usd": null }
+                  ]
+                },
+                {
+                  "model_id": "error-only-unpriced",
+                  "entry_count": 1,
+                  "success_count": 0,
+                  "error_count": 1,
+                  "total_cost_usd": null,
+                  "buckets": [
+                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 0, "error_count": 1, "total_cost_usd": null }
+                  ]
+                }
+              ]
+            }|}))
+  in
+  Alcotest.(check (option (float 0.01))) "an unpriced model makes bucket cost unknown"
+    None (List.hd partial_cost.hourly_buckets).total_cost_usd;
+  Alcotest.(check bool) "an unpriced successful model makes fleet cost unknown" true
+    (Observed.to_option partial_cost.fleet_cost_usd = None);
+  let error_only_cost =
+    expect_ok "error-only unpriced model does not poison cost"
+      (Wire_runtime.decode_models_metrics ~observed_at:t0
+         (parse_json
+            {|{
+              "models": [
+                {
+                  "model_id": "priced",
+                  "entry_count": 1,
+                  "success_count": 1,
+                  "total_cost_usd": 0.5,
+                  "buckets": [
+                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 1, "total_cost_usd": 0.5 }
+                  ]
+                },
+                {
+                  "model_id": "error-only-unpriced",
+                  "entry_count": 1,
+                  "success_count": 0,
+                  "error_count": 1,
+                  "total_cost_usd": null,
+                  "buckets": [
+                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 0, "error_count": 1, "total_cost_usd": null }
+                  ]
+                }
+              ]
+            }|}))
+  in
+  Alcotest.(check (option (float 0.01))) "error-only unpriced model leaves complete bucket cost"
+    (Some 0.5) (List.hd error_only_cost.hourly_buckets).total_cost_usd;
+  Alcotest.(check (option (float 0.01))) "error-only unpriced model leaves complete fleet cost"
+    (Some 0.5) (Observed.to_option error_only_cost.fleet_cost_usd);
   let rm_unavail =
     expect_ok "decode_runtime_metrics unavailable"
       (Wire_runtime.decode_runtime_metrics ~observed_at:t0

@@ -112,6 +112,19 @@ let api_usage_of_json json =
   | Type_error (message, _) -> Error ("api_usage: " ^ message)
 ;;
 
+let cache_write_breakdown_of_json json : Agent_core.Types.cache_write_breakdown option =
+  match json with
+  | `Null -> None
+  | `Assoc _ ->
+    let open Yojson.Safe.Util in
+    Some
+      { provider_default_input_tokens = json |> member "provider_default_input_tokens" |> to_int
+      ; one_hour_input_tokens = json |> member "one_hour_input_tokens" |> to_int
+      ; twelve_hour_input_tokens = json |> member "twelve_hour_input_tokens" |> to_int
+      }
+  | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ -> None
+;;
+
 let delta_usage_of_json json : (Agent_core.Types.delta_usage, string) result =
   let open Yojson.Safe.Util in
   try
@@ -128,6 +141,7 @@ let delta_usage_of_json json : (Agent_core.Types.delta_usage, string) result =
           Option.bind
             (json |> member "cache_write_lifetime" |> to_string_option)
             Agent_core.Types.cache_write_lifetime_of_string
+      ; cache_write_breakdown = cache_write_breakdown_of_json (json |> member "cache_write_breakdown")
       }
   with
   | Type_error (message, _) -> Error ("delta_usage: " ^ message)

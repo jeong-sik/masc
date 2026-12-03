@@ -985,7 +985,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                     <span class="kp-pill mono" data-tone=${cacheHitChart.avgHitPct !== null ? turnCacheHitPillTone(cacheHitChart.avgHitPct) : 'muted'}>
                       ${cacheHitChart.avgHitPct !== null
                         ? cacheHitChart.scopeKind === 'mixed'
-                          ? `단순 평균 ${cacheHitChart.avgHitPct}% (${cacheHitChart.sampleCount}턴 · 혼합 범위)`
+                          ? `토큰 가중 평균 ${cacheHitChart.avgHitPct}% (${cacheHitChart.sampleCount}턴 · 혼합 범위)`
                           : cacheHitChart.scopeKind === 'turn_total'
                             ? `가중 평균 ${cacheHitChart.avgHitPct}% (${cacheHitChart.sampleCount}턴 · 턴 합산)`
                             : `가중 평균 ${cacheHitChart.avgHitPct}% (${cacheHitChart.sampleCount}턴 · 요청 기준)`

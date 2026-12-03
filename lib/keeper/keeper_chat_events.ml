@@ -513,6 +513,14 @@ let api_usage_to_json (usage : Agent_core.Types.api_usage) =
 (* Cumulative mid-stream counters and provider-reported charge: only fields
    the delta actually reported appear, so "not reported" remains distinct from 0.
    Non-finite charges are unavailable on live projections; never emit invalid JSON. *)
+let cache_write_breakdown_to_json (breakdown : Agent_core.Types.cache_write_breakdown) =
+  `Assoc
+    [ "provider_default_input_tokens", `Int breakdown.provider_default_input_tokens
+    ; "one_hour_input_tokens", `Int breakdown.one_hour_input_tokens
+    ; "twelve_hour_input_tokens", `Int breakdown.twelve_hour_input_tokens
+    ]
+;;
+
 let delta_usage_to_json (usage : Agent_core.Types.delta_usage) =
   `Assoc
     (json_opt "input_tokens" (Option.map (fun v -> `Int v) usage.input_tokens)
@@ -525,7 +533,9 @@ let delta_usage_to_json (usage : Agent_core.Types.delta_usage) =
         (Option.bind usage.cost_usd (fun amount ->
              if Float.is_finite amount then Some (`Float amount) else None))
     @ json_opt "reasoning_tokens"
-        (Option.map (fun v -> `Int v) usage.reasoning_tokens))
+        (Option.map (fun v -> `Int v) usage.reasoning_tokens)
+    @ json_opt "cache_write_breakdown"
+        (Option.map cache_write_breakdown_to_json usage.cache_write_breakdown))
 
 (* One owner for the stop-reason word. The journal and the AGUI projection
    both write [Agent_core.Types.stop_reason_to_string]; re-exporting it here

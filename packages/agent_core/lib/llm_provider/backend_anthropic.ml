@@ -117,6 +117,7 @@ type cache_creation_breakdown =
   ; ephemeral_5m_input_tokens : int option
   ; ephemeral_1h_input_tokens : int option
   ; inferred_write_lifetime : Types.cache_write_lifetime option
+  ; cache_write_breakdown : Types.cache_write_breakdown option
   }
 
 let parse_cache_creation_usage (u : Yojson.Safe.t) : cache_creation_breakdown =
@@ -127,6 +128,7 @@ let parse_cache_creation_usage (u : Yojson.Safe.t) : cache_creation_breakdown =
     ; ephemeral_5m_input_tokens = None
     ; ephemeral_1h_input_tokens = None
     ; inferred_write_lifetime = None
+    ; cache_write_breakdown = None
     }
   else (
     let flat_total = u |> member "cache_creation_input_tokens" |> to_int_option in
@@ -154,10 +156,21 @@ let parse_cache_creation_usage (u : Yojson.Safe.t) : cache_creation_breakdown =
       | _, Some m5 when m5 > 0 -> Some Types.Provider_default
       | (Some _ | None), (Some _ | None) -> None
     in
+    let cache_write_breakdown =
+      match ephemeral_5m_input_tokens, ephemeral_1h_input_tokens with
+      | None, None -> None
+      | Some _, _ | _, Some _ ->
+        Some
+          { Types.provider_default_input_tokens = Option.value ephemeral_5m_input_tokens ~default:0
+          ; one_hour_input_tokens = Option.value ephemeral_1h_input_tokens ~default:0
+          ; twelve_hour_input_tokens = 0
+          }
+    in
     { total_input_tokens
     ; ephemeral_5m_input_tokens
     ; ephemeral_1h_input_tokens
     ; inferred_write_lifetime
+    ; cache_write_breakdown
     })
 ;;
 
@@ -252,6 +265,7 @@ let parse_response json =
     in
     { base with
       Types.cache_write_lifetime = cache_breakdown.inferred_write_lifetime
+    ; cache_write_breakdown = cache_breakdown.cache_write_breakdown
     }
   in
   { id

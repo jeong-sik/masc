@@ -108,7 +108,8 @@ describe('turn-cache-hit', () => {
     expect(built.scopeKind).toBe('per_request')
 
     // Post-reset turns (lower absolute_turn with newer ts) stay chronologically ordered,
-    // duplicate timestamps are nudged strictly ascending, and mixed scopes use unweighted mean.
+    // duplicate timestamps are nudged strictly ascending, and every scope aggregates
+    // the cache-read and inclusive-input totals before dividing.
     const mixed = buildTurnCacheHitSeries([
       makeRecord({ absolute_turn: 99, ts: 1_800_000_100, usage_scope: 'per_request', input_tokens: 10_000, cache_read_input_tokens: 2_000, cache_creation_input_tokens: 0 }),
       makeRecord({ absolute_turn: 1, ts: 1_800_000_200, usage_scope: 'turn_total', input_tokens: 1_000_000, cache_read_input_tokens: 800_000, cache_creation_input_tokens: undefined }),
@@ -117,8 +118,17 @@ describe('turn-cache-hit', () => {
     expect(mixed.data[0]).toEqual([1_800_000_100, 1_800_000_200, 1_800_000_200.001])
     expect(mixed.data[1]).toEqual([20, 80, 80])
     expect(mixed.scopeKind).toBe('mixed')
-    // Unweighted mean of [20, 80, 80] = 60 (not distorted to ~80 by token-weighting)
-    expect(mixed.avgHitPct).toBe(60)
+    // (2,000 + 800,000 + 800,000) / (10,000 + 1,000,000 + 1,000,000)
+    // = 79.7015…%, rounded once after aggregation.
+    expect(mixed.avgHitPct).toBe(80)
+
+    const rounding = buildTurnCacheHitSeries([
+      makeRecord({ absolute_turn: 1, ts: 1_800_000_100, input_tokens: 1, cache_read_input_tokens: 1, cache_creation_input_tokens: 0 }),
+      makeRecord({ absolute_turn: 2, ts: 1_800_000_200, input_tokens: 8, cache_read_input_tokens: 1, cache_creation_input_tokens: 0 }),
+    ])
+    // round(2 / 9 * 100) = 22. Pre-rounding each row to 100% and 13%
+    // would incorrectly produce round((100 * 1 + 13 * 8) / 9) = 23.
+    expect(rounding.avgHitPct).toBe(22)
 
     expect(buildTurnCacheHitSeries([
       makeRecord({ usage_scope: 'conversation_cumulative' }),

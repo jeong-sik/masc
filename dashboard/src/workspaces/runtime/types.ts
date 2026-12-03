@@ -487,8 +487,11 @@ export interface KeeperEfficiencyRow {
   readonly input_tokens: number
   readonly output_tokens: number
   readonly cache_read_tokens?: number | null
+  readonly cache_paired_read_tokens?: number | null
+  readonly cache_paired_input_tokens?: number | null
   readonly cache_hit_pct?: number | null
   readonly cost_usd: number
+  readonly cost_complete?: boolean
   readonly calls: number
   readonly failed: number
   readonly deferred: number
@@ -507,6 +510,7 @@ export interface KeeperEfficiencyPayload {
     readonly output_tokens_per_turn: number
     readonly input_tokens_per_turn: number
     readonly cost_usd_per_turn: number
+    readonly cost_complete?: boolean
   }
 }
 
@@ -1052,7 +1056,10 @@ export function formatCompactNumber(val: number): string {
 export function formatUsd(val: number): string {
   if (!Number.isFinite(val)) return '없음'
   if (val === 0) return '$0.00'
-  if (Math.abs(val) < 0.01) return `$${val.toFixed(4)}`
+  if (Math.abs(val) < 0.01) {
+    const precise = val.toPrecision(4)
+    return `$${precise.includes('e') ? precise : precise.replace(/\.?0+$/, '')}`
+  }
   return `$${val.toFixed(2)}`
 }
 

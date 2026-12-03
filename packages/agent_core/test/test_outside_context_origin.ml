@@ -195,11 +195,38 @@ let test_anthropic_cache_creation_breakdown () =
      Alcotest.(check int) "derived cache_creation_input_tokens" 2048 u.cache_creation_input_tokens;
      Alcotest.(check int) "inclusive input_tokens" (12 + 2048 + 512) u.input_tokens
    | None -> Alcotest.fail "expected usage");
-  match resp.telemetry with
+  (match resp.telemetry with
   | Some t ->
     Alcotest.(check bool) "wire-reported 1h cache write lifetime" true
       (t.cache_write_lifetime = Some Types.One_hour)
-  | None -> Alcotest.fail "expected telemetry"
+  | None -> Alcotest.fail "expected telemetry");
+  let mixed =
+    Backend_anthropic.parse_response
+      (Yojson.Safe.from_string
+         {|{
+           "id":"msg_cache_mixed",
+           "model":"claude-opus-5",
+           "stop_reason":"end_turn",
+           "content":[{"type":"text","text":"ok"}],
+           "usage":{
+             "input_tokens":12,
+             "output_tokens":4,
+             "cache_creation_input_tokens":300,
+             "cache_creation":{
+               "ephemeral_5m_input_tokens":100,
+               "ephemeral_1h_input_tokens":200
+             },
+             "cache_read_input_tokens":512
+           }
+         }|})
+  in
+  match mixed.telemetry with
+  | Some { cache_write_breakdown = Some breakdown; _ } ->
+      Alcotest.(check int) "mixed 5m writes" 100 breakdown.provider_default_input_tokens;
+      Alcotest.(check int) "mixed 1h writes" 200 breakdown.one_hour_input_tokens;
+      Alcotest.(check int) "no 12h writes on Anthropic" 0 breakdown.twelve_hour_input_tokens
+  | Some { cache_write_breakdown = None; _ } | None ->
+      Alcotest.fail "expected mixed cache-write breakdown"
 ;;
 
 let test_pre_volatile_tail_breakpoint_with_system_and_outside_context () =
@@ -323,7 +350,7 @@ let test_anthropic_sse_stream_preserves_cache_write_lifetime () =
     |> List.iter (Complete_stream_acc.accumulate_event acc)
   in
   feed "message_start"
-    {|{"type":"message_start","message":{"id":"msg-sse-1h","model":"claude-sonnet-4-6","usage":{"input_tokens":10,"output_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":4096},"cache_read_input_tokens":256}}}|};
+    {|{"type":"message_start","message":{"id":"msg-sse-1h","model":"claude-sonnet-4-6","usage":{"input_tokens":10,"output_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":1024,"ephemeral_1h_input_tokens":4096},"cache_read_input_tokens":256}}}|};
   feed "content_block_start"
     {|{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}|};
   feed "content_block_delta"
@@ -341,7 +368,12 @@ let test_anthropic_sse_stream_preserves_cache_write_lifetime () =
        Alcotest.(check bool)
          "Anthropic SSE stream preserves wire-reported 1h cache_write_lifetime"
          true
-         (t.cache_write_lifetime = Some Types.One_hour)
+         (t.cache_write_lifetime = Some Types.One_hour);
+       (match t.cache_write_breakdown with
+        | Some breakdown ->
+          Alcotest.(check int) "Anthropic SSE 5m writes" 1024 breakdown.provider_default_input_tokens;
+          Alcotest.(check int) "Anthropic SSE 1h writes" 4096 breakdown.one_hour_input_tokens
+        | None -> Alcotest.fail "expected Anthropic SSE cache-write breakdown")
      | None -> Alcotest.fail "expected telemetry on finalized SSE response")
 ;;
 

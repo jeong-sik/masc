@@ -51,7 +51,7 @@ type usability_partition = {
 
 type velocity_series_kind =
   | Velocity_tokens of (float * float * float) list
-  | Velocity_calls_and_spend of (float * float * float) list
+  | Velocity_calls_and_spend of (float * float * float option) list
   | Velocity_tool_calls_and_p95 of (float * float * float) list
   | Velocity_empty
 
@@ -62,8 +62,11 @@ type keeper_spend_row = {
   turns : int;
   input_tokens : int;
   output_tokens : int;
+  cache_paired_read_tokens : int option;
+  cache_paired_input_tokens : int option;
   cache_hit_pct : float Observed.t;
   cost_usd : float;
+  cost_complete : bool;
   cost_per_turn_usd : float option;
 }
 
@@ -73,11 +76,13 @@ type company_spend_row = {
   calls : int;
   turns : int;
   cost_usd : float;
+  cost_complete : bool;
 }
 
 type company_spend_group = {
   company : string;
   total_cost_usd : float;
+  cost_complete : bool;
   members : keeper_spend_row list;
 }
 
@@ -2260,8 +2265,11 @@ let keeper_spend_rows t : keeper_spend_row list =
               turns = k.turns;
               input_tokens = k.input_tokens;
               output_tokens = k.output_tokens;
+              cache_paired_read_tokens = k.cache_paired_read_tokens;
+              cache_paired_input_tokens = k.cache_paired_input_tokens;
               cache_hit_pct = k.cache_hit_pct;
               cost_usd = k.cost_usd;
+              cost_complete = k.cost_complete;
               cost_per_turn_usd =
                 (if k.turns > 0 then Some (k.cost_usd /. Float.of_int k.turns)
                 else None);
@@ -2287,8 +2295,13 @@ let keeper_spend_rows t : keeper_spend_row list =
                   turns = r.sample_count;
                   input_tokens = tok;
                   output_tokens = 0;
+                  cache_paired_read_tokens = None;
+                  cache_paired_input_tokens = None;
                   cache_hit_pct = Observed.unreported;
                   cost_usd;
+                  cost_complete =
+                    Option.is_some (Observed.to_option r.total_cost_usd)
+                    && r.cost_missing_samples = 0;
                   cost_per_turn_usd =
                     (if r.sample_count > 0 then
                        Some (cost_usd /. Float.of_int r.sample_count)
@@ -2304,6 +2317,24 @@ let keeper_spend_rows t : keeper_spend_row list =
       (fun (r : keeper_spend_row) ->
         contains_ci ~needle:q r.keeper || contains_ci ~needle:q r.company)
       raw
+
+let cache_hit_pct_of_spend_rows rows =
+  let paired_input, paired_read, paired_count =
+    List.fold_left
+      (fun (input_total, read_total, count) (row : keeper_spend_row) ->
+        match row.cache_paired_input_tokens, row.cache_paired_read_tokens with
+        | Some input, Some read when input > 0 && read >= 0 && read <= input ->
+            (input_total + input, read_total + read, count + 1)
+        | Some _, Some _ | Some _, None | None, Some _ | None, None ->
+            (input_total, read_total, count))
+      (0, 0, 0) rows
+  in
+  if paired_count > 0 then
+    Some (100.0 *. Float.of_int paired_read /. Float.of_int paired_input)
+  else
+    match rows with
+    | [ row ] -> Observed.to_option row.cache_hit_pct
+    | [] | _ :: _ :: _ -> None
 
 let grouped_keeper_spend_rows t : company_spend_group list =
   let rows = keeper_spend_rows t in
@@ -2323,7 +2354,8 @@ let grouped_keeper_spend_rows t : company_spend_group list =
           (fun s (m : keeper_spend_row) -> s +. m.cost_usd)
           0.0 members
       in
-      { company; total_cost_usd; members } :: acc)
+      let cost_complete = List.for_all (fun (m : keeper_spend_row) -> m.cost_complete) members in
+      { company; total_cost_usd; cost_complete; members } :: acc)
     comp_tbl []
   |> List.sort (fun (a : company_spend_group) (b : company_spend_group) ->
          let c = Float.compare b.total_cost_usd a.total_cost_usd in
@@ -2340,20 +2372,21 @@ let selected_keeper_spend_row t =
 
 let company_spend_rollups t =
   let rows = keeper_spend_rows t in
-  let tbl : (string, int * int * int * float) Hashtbl.t = Hashtbl.create 8 in
+  let tbl : (string, int * int * int * float * bool) Hashtbl.t = Hashtbl.create 8 in
   List.iter
     (fun (r : keeper_spend_row) ->
-      let kc, calls, turns, cost =
+      let kc, calls, turns, cost, complete =
         match Hashtbl.find_opt tbl r.company with
         | Some v -> v
-        | None -> (0, 0, 0, 0.0)
+        | None -> (0, 0, 0, 0.0, true)
       in
       Hashtbl.replace tbl r.company
-        (kc + 1, calls + r.calls, turns + r.turns, cost +. r.cost_usd))
+        (kc + 1, calls + r.calls, turns + r.turns, cost +. r.cost_usd,
+         complete && r.cost_complete))
     rows;
   Hashtbl.fold
-    (fun company (keeper_count, calls, turns, cost_usd) acc ->
-      { company; keeper_count; calls; turns; cost_usd } :: acc)
+    (fun company (keeper_count, calls, turns, cost_usd, cost_complete) acc ->
+      { company; keeper_count; calls; turns; cost_usd; cost_complete } :: acc)
     tbl []
   |> List.sort (fun a b ->
          let c = Float.compare b.cost_usd a.cost_usd in

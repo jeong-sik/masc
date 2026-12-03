@@ -46,6 +46,7 @@ type keeper_month = {
   cache_paired_input_tokens : int;
   cache_hit_pct : float option;
   cost_usd : float;
+  cost_complete : bool;
   calls : int;
   failed : int;
   deferred : int;
@@ -55,7 +56,11 @@ type keeper_month = {
     reported input total (cache-inclusive, as the runtime reported it);
     [cache_read_tokens], [cache_creation_tokens], and [cache_hit_pct] stay
     [None] (serialized as [null]) whenever no resolved row reported cache
-    telemetry; [cost_usd] is 0 for lanes that do not report money. *)
+    telemetry. The JSON projection also carries the paired read/input totals
+    used by [cache_hit_pct], so consumers aggregate those totals rather than
+    averaging percentages. [cost_usd] sums reported amounts, and
+    [cost_complete] is false when any resolved row lacks an authoritative
+    cost observation; partial or unpriced spend is not a complete total. *)
 
 type fleet = {
   turns_total : int;
@@ -64,6 +69,7 @@ type fleet = {
   output_tokens_per_turn : float;
   input_tokens_per_turn : float;
   cost_usd_per_turn : float;
+  cost_complete : bool;
   cache_hit_pct : float option;
 }
 (** Run-weighted fleet row: totals divided by the fleet's total turns.

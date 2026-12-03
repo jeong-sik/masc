@@ -11,6 +11,7 @@ type keeper_month = {
   cache_paired_input_tokens : int;
   cache_hit_pct : float option;
   cost_usd : float;
+  cost_complete : bool;
   calls : int;
   failed : int;
   deferred : int;
@@ -24,6 +25,7 @@ type fleet = {
   output_tokens_per_turn : float;
   input_tokens_per_turn : float;
   cost_usd_per_turn : float;
+  cost_complete : bool;
   cache_hit_pct : float option;
 }
 
@@ -35,7 +37,7 @@ type month_view = {
   fleet : fleet;
 }
 
-let cache_schema = "masc.keeper-efficiency-cache/v3"
+let cache_schema = "masc.keeper-efficiency-cache/v5"
 let view_schema = "masc.keeper-efficiency/v1"
 let cache_dirname = "keeper-efficiency"
 
@@ -113,6 +115,7 @@ let zero_keeper name =
   ; cache_paired_input_tokens = 0
   ; cache_hit_pct = None
   ; cost_usd = 0.0
+  ; cost_complete = true
   ; calls = 0
   ; failed = 0
   ; deferred = 0
@@ -179,6 +182,32 @@ let raw_non_neg_int_opt json name =
   | _ -> None
 ;;
 
+type cost_reporting =
+  | Cost_complete
+  | Cost_incomplete
+
+let cost_reporting_of_json json =
+  let field name =
+    match json with
+    | `Assoc fields -> List.assoc_opt name fields
+    | _ -> None
+  in
+  match field "cost_usd_source" with
+  | Some (`String "computed") -> Cost_complete
+  | Some _ | None ->
+    (match field "cost_status_reason" with
+     | Some (`String
+         ( "agent_core_reported_cost"
+         | "known_structurally_unmetered_or_zero_price"
+         | "no_billable_tokens" )) -> Cost_complete
+     | Some _ -> Cost_incomplete
+     | None ->
+       (match field "cost_usd" with
+        | Some (`Float amount) when amount <> 0.0 -> Cost_complete
+        | Some (`Int amount) when amount <> 0 -> Cost_complete
+        | Some _ | None -> Cost_incomplete))
+;;
+
 let fold_cost_row acc json =
   match Cost_ledger.of_json json with
   | Error _ -> acc  (* malformed rows are skipped, as ledger reads skip them *)
@@ -205,16 +234,26 @@ let fold_cost_row acc json =
     | Cost_ledger.Resolved_delta
     | Cost_ledger.Resolved_attempt_delta _ ->
       (match row.Cost_ledger.usage with
-       | Cost_ledger.Usage_missing -> acc
+       | Cost_ledger.Usage_missing ->
+         (match cost_reporting_of_json json with
+          | Cost_complete -> acc
+          | Cost_incomplete ->
+            update_keeper acc agent (fun k -> { k with cost_complete = false });
+            acc)
        | Cost_ledger.Usage_reported reported ->
          let input_tokens = non_negative_int reported.input_tokens in
          let output_tokens = non_negative_int reported.output_tokens in
          let cost_usd = non_negative_finite_float reported.cost_usd in
+         let row_cost_complete =
+           match cost_reporting_of_json json with
+           | Cost_complete -> true
+           | Cost_incomplete -> false
+         in
          let row_cache_read = raw_non_neg_int_opt json "cache_read_tokens" in
          let row_cache_creation = raw_non_neg_int_opt json "cache_creation_tokens" in
          let row_paired_read, row_paired_input =
            match row_cache_read with
-           | Some read when input_tokens > 0 -> read, input_tokens
+           | Some read when input_tokens > 0 && read <= input_tokens -> read, input_tokens
            | Some _ | None -> 0, 0
          in
          update_keeper acc agent (fun k ->
@@ -240,6 +279,7 @@ let fold_cost_row acc json =
                    ~paired_read_tokens:cache_paired_read_tokens
                    ~paired_input_tokens:cache_paired_input_tokens
              ; cost_usd = saturating_add_float k.cost_usd cost_usd
+             ; cost_complete = k.cost_complete && row_cost_complete
              });
          acc)
 ;;
@@ -262,6 +302,12 @@ let non_neg_int_member fields name =
   match int_member fields name with
   | Some value when value >= 0 -> Some value
   | _ -> None
+;;
+
+let bool_member fields name =
+  match List.assoc_opt name fields with
+  | Some (`Bool value) -> Some value
+  | Some _ | None -> None
 ;;
 
 let float_member fields name =
@@ -451,6 +497,7 @@ let keeper_of_json = function
           | Some (`Int v) when v >= 0 -> Some v
           | Some _ -> None)
        , non_neg_finite_float_member fields "cost_usd"
+       , bool_member fields "cost_complete"
        , non_neg_int_member fields "calls"
        , non_neg_int_member fields "failed"
        , non_neg_int_member fields "deferred"
@@ -465,11 +512,12 @@ let keeper_of_json = function
        , Some cache_paired_read_tokens
        , Some cache_paired_input_tokens
        , Some cost_usd
+       , Some cost_complete
        , Some calls
        , Some failed
        , Some deferred
        , Some tool_ms )
-       when keeper <> "" ->
+       when keeper <> "" && cache_paired_read_tokens <= cache_paired_input_tokens ->
        Some
          { keeper
          ; turns
@@ -484,6 +532,7 @@ let keeper_of_json = function
                ~paired_read_tokens:cache_paired_read_tokens
                ~paired_input_tokens:cache_paired_input_tokens
          ; cost_usd
+         ; cost_complete
          ; calls
          ; failed
          ; deferred
@@ -506,6 +555,7 @@ let keeper_has_cost_state (k : keeper_month) =
   || k.cache_paired_read_tokens > 0
   || k.cache_paired_input_tokens > 0
   || k.cost_usd > 0.0
+  || not k.cost_complete
   || (k.calls = 0 && k.failed = 0 && k.deferred = 0 && k.tool_ms = 0.0)
 ;;
 
@@ -634,6 +684,7 @@ let section_to_json section =
                   ; ("cache_paired_read_tokens", `Int k.cache_paired_read_tokens)
                   ; ("cache_paired_input_tokens", `Int k.cache_paired_input_tokens)
                   ; ("cost_usd", `Float k.cost_usd)
+                  ; ("cost_complete", `Bool k.cost_complete)
                   ; ("calls", `Int k.calls)
                   ; ("failed", `Int k.failed)
                   ; ("deferred", `Int k.deferred)
@@ -915,6 +966,7 @@ let add_keeper_months (a : keeper_month) (b : keeper_month) : keeper_month =
         ~paired_read_tokens:cache_paired_read_tokens
         ~paired_input_tokens:cache_paired_input_tokens
   ; cost_usd = saturating_add_float a.cost_usd b.cost_usd
+  ; cost_complete = a.cost_complete && b.cost_complete
   ; calls = saturating_add_int a.calls b.calls
   ; failed = saturating_add_int a.failed b.failed
   ; deferred = saturating_add_int a.deferred b.deferred
@@ -940,6 +992,7 @@ let fleet_of keepers =
   ; output_tokens_per_turn = per_turn (float_of_int totals.output_tokens)
   ; input_tokens_per_turn = per_turn (float_of_int totals.input_tokens)
   ; cost_usd_per_turn = per_turn totals.cost_usd
+  ; cost_complete = totals.cost_complete
   ; cache_hit_pct =
       compute_cache_hit_pct
         ~paired_read_tokens:totals.cache_paired_read_tokens
@@ -1033,9 +1086,12 @@ let month_view_to_json ?registered_keepers ?(active_only = false) (view : month_
       ; ("input_tokens", `Int k.input_tokens)
       ; ("output_tokens", `Int k.output_tokens)
       ; ("cache_read_tokens", int_opt_to_json k.cache_read_tokens)
+      ; ("cache_paired_read_tokens", `Int k.cache_paired_read_tokens)
+      ; ("cache_paired_input_tokens", `Int k.cache_paired_input_tokens)
       ; ("cache_creation_tokens", int_opt_to_json k.cache_creation_tokens)
       ; ("cache_hit_pct", float_opt_to_json k.cache_hit_pct)
       ; ("cost_usd", `Float k.cost_usd)
+      ; ("cost_complete", `Bool k.cost_complete)
       ; ("calls", `Int k.calls)
       ; ("failed", `Int k.failed)
       ; ("deferred", `Int k.deferred)
@@ -1059,6 +1115,7 @@ let month_view_to_json ?registered_keepers ?(active_only = false) (view : month_
           ; ("output_tokens_per_turn", `Float fleet.output_tokens_per_turn)
           ; ("input_tokens_per_turn", `Float fleet.input_tokens_per_turn)
           ; ("cost_usd_per_turn", `Float fleet.cost_usd_per_turn)
+          ; ("cost_complete", `Bool fleet.cost_complete)
           ; ("cache_hit_pct", float_opt_to_json fleet.cache_hit_pct)
           ] )
     ; ("keepers", `List (List.map keeper_json keepers))

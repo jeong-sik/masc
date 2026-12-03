@@ -1038,6 +1038,30 @@ let usage_of_response_json json =
     None
 ;;
 
+let cache_write_breakdown_of_usage_fields fields =
+  match List.assoc_opt "input_tokens_details" fields with
+  | Some (`Assoc detail_fields) ->
+    (match List.assoc_opt "cache_write_tokens_details" detail_fields with
+     | Some (`Assoc ttl_fields) ->
+       let count key =
+         opt_bind (List.assoc_opt key ttl_fields) json_int_opt
+         |> Option.map Json_util.clamp_non_negative
+       in
+       let default_tokens, extended_tokens = count "ttl_30m_tokens", count "ttl_12h_tokens" in
+       (match default_tokens, extended_tokens with
+        | None, None -> None
+        | Some _, _ | _, Some _ ->
+          Some
+            { Types.provider_default_input_tokens = Option.value default_tokens ~default:0
+            ; one_hour_input_tokens = 0
+            ; twelve_hour_input_tokens = Option.value extended_tokens ~default:0
+            })
+     | Some (`List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null)
+     | None -> None)
+  | Some (`List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null)
+  | None -> None
+;;
+
 let telemetry_of_response_json json =
   match Json_util.assoc_member_opt "usage" json with
   | Some (`Assoc fields) ->
@@ -1063,7 +1087,11 @@ let telemetry_of_response_json json =
       (Types.with_reported_cache_usage
          ~cache_creation_input_tokens
          ~cache_read_input_tokens
-         (Some { Types.default_inference_telemetry with reasoning_tokens }))
+         (Some
+            { Types.default_inference_telemetry with
+              reasoning_tokens
+            ; cache_write_breakdown = cache_write_breakdown_of_usage_fields fields
+            }))
   | Some (`List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) | None ->
     None
 ;;

@@ -901,6 +901,13 @@ let cache_write_lifetime_of_string : string -> cache_write_lifetime option = fun
   | _ -> None
 ;;
 
+type cache_write_breakdown =
+  { provider_default_input_tokens : int
+  ; one_hour_input_tokens : int
+  ; twelve_hour_input_tokens : int
+  }
+[@@deriving show, yojson]
+
 (** API usage from a single response *)
 (* delta_usage is declared before api_usage and inference_telemetry on purpose:
    the records share field labels, and OCaml resolves an unqualified label to
@@ -919,6 +926,7 @@ type delta_usage =
     (** Optional provider-reported reasoning/thinking output tokens. *)
   ; cache_write_lifetime : cache_write_lifetime option [@default None]
     (** Optional provider-reported cache write TTL inferred from wire fields. *)
+  ; cache_write_breakdown : cache_write_breakdown option [@default None]
   }
 [@@deriving show, yojson]
 
@@ -939,6 +947,7 @@ let delta_usage_of_api_usage (u : api_usage) : delta_usage =
   ; cost_usd = u.cost_usd
   ; reasoning_tokens = None
   ; cache_write_lifetime = None
+  ; cache_write_breakdown = None
   }
 ;;
 
@@ -1271,6 +1280,7 @@ type inference_telemetry =
   ; response_replay : Response_replay.t option [@default None]
   ; effective_context_window : int option
   ; cache_write_lifetime : cache_write_lifetime option [@default None]
+  ; cache_write_breakdown : cache_write_breakdown option [@default None]
   ; provider_internal_action_count : int option
   ; ttfrc_ms : float option
   ; prefill_ms : float option
@@ -1305,6 +1315,7 @@ let default_inference_telemetry : inference_telemetry =
   ; response_replay = None
   ; effective_context_window = None
   ; cache_write_lifetime = None
+  ; cache_write_breakdown = None
   ; provider_internal_action_count = None
   ; ttfrc_ms = None
   ; prefill_ms = None

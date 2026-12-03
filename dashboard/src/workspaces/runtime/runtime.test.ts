@@ -42,6 +42,7 @@ import {
   decodeModelsMetricsPayload,
   formatIsoTime,
   formatResetCountdown,
+  formatUsd,
   localUtcOffsetMin,
   maxUtilizationPct,
   openViewSseStream,
@@ -250,6 +251,17 @@ describe('Runtime Efficiency coverage aggregation', () => {
       unknownSuccessModels: 1,
       hasReported: false,
     })
+  })
+})
+
+describe('Runtime USD formatting', () => {
+  it('keeps small non-zero charges visible instead of rounding them to zero', () => {
+    expect(formatUsd(0)).toBe('$0.00')
+    expect(formatUsd(0.00004)).toBe('$0.00004')
+    expect(formatUsd(0.00000123)).toBe('$0.00000123')
+    expect(formatUsd(1e-7)).toBe('$1.000e-7')
+    expect(formatUsd(0.009)).toBe('$0.009')
+    expect(formatUsd(0.012)).toBe('$0.01')
   })
 })
 

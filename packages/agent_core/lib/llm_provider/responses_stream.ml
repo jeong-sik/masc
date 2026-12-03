@@ -43,6 +43,23 @@ let responses_usage_of_response response =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 ;;
 
+let cache_write_breakdown_of_usage usage =
+  let open Yojson.Safe.Util in
+  match usage |> member "input_tokens_details" |> member "cache_write_tokens_details" with
+  | `Assoc _ as details ->
+    let default_tokens = responses_member_int_opt "ttl_30m_tokens" details in
+    let extended_tokens = responses_member_int_opt "ttl_12h_tokens" details in
+    (match default_tokens, extended_tokens with
+     | None, None -> None
+     | Some _, _ | _, Some _ ->
+       Some
+         { Types.provider_default_input_tokens = Option.value default_tokens ~default:0
+         ; one_hour_input_tokens = 0
+         ; twelve_hour_input_tokens = Option.value extended_tokens ~default:0
+         })
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
+;;
+
 let responses_delta_usage_of_response response : Types.delta_usage option =
   let open Yojson.Safe.Util in
   match response |> member "usage" with
@@ -69,6 +86,7 @@ let responses_delta_usage_of_response response : Types.delta_usage option =
       ; cost_usd = None
       ; reasoning_tokens
       ; cache_write_lifetime = None
+      ; cache_write_breakdown = cache_write_breakdown_of_usage usage
       }
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 ;;

@@ -504,7 +504,9 @@ let test_pricing_metrics_and_agent_turn_clamp_negatives_and_overflow () =
     { input_per_million = 10.0
     ; output_per_million = 30.0
     ; cache_write_multiplier = Some 1.25
+    ; long_context = None
     ; cache_write_1h_multiplier = Some 2.0
+    ; cache_write_12h_multiplier = Some 2.5
     ; cache_read_multiplier = Some 0.1
     }
   in

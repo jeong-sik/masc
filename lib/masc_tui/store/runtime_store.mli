@@ -60,8 +60,9 @@ type usability_partition = {
 type velocity_series_kind =
   | Velocity_tokens of (float * float * float) list
       (** [(ts_start, input_plus_cache_tok, output_tok)] chronological buckets *)
-  | Velocity_calls_and_spend of (float * float * float) list
-      (** [(ts_start, entry_count, total_cost_usd)] chronological buckets *)
+  | Velocity_calls_and_spend of (float * float * float option) list
+      (** [(ts_start, entry_count, total_cost_usd)] chronological buckets.
+          Missing cost is [None]; the bucket and call count remain present. *)
   | Velocity_tool_calls_and_p95 of (float * float * float) list
       (** [(ts_start, call_count, p95_ms)] chronological buckets *)
   | Velocity_empty
@@ -73,8 +74,11 @@ type keeper_spend_row = {
   turns : int;
   input_tokens : int;
   output_tokens : int;
+  cache_paired_read_tokens : int option;
+  cache_paired_input_tokens : int option;
   cache_hit_pct : float Observed.t;
   cost_usd : float;
+  cost_complete : bool;
   cost_per_turn_usd : float option;
 }
 
@@ -84,11 +88,13 @@ type company_spend_row = {
   calls : int;
   turns : int;
   cost_usd : float;
+  cost_complete : bool;
 }
 
 type company_spend_group = {
   company : string;
   total_cost_usd : float;
+  cost_complete : bool;
   members : keeper_spend_row list;
 }
 
@@ -508,6 +514,11 @@ val keeper_spend_rows : t -> keeper_spend_row list
 (** Ranked per-keeper cost & efficiency table rows (combining [efficiency] MTD
     and [keeper_costs] 24h so the table is populated on both live and isolated
     servers). *)
+
+val cache_hit_pct_of_spend_rows : keeper_spend_row list -> float option
+(** Sum paired cache-read and inclusive-input tokens before dividing. One
+    legacy row may use its own reported ratio; multiple rows without any
+    paired totals return [None] rather than an unweighted mean. *)
 
 val grouped_keeper_spend_rows : t -> company_spend_group list
 (** Canonical SSOT company-grouped Efficiency & Spend rows: companies sorted by

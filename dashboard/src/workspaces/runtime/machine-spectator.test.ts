@@ -155,14 +155,18 @@ it('closes a frame that finishes decoding after the stream disconnects', async (
   expect(view.getByRole('status').textContent).toContain('다시 연결하는 중')
 })
 
-it('cancels a silent stream and keeps the last frame until the new stream publishes', async () => {
+it('retains the last frame but only sends keys after the new stream publishes', async () => {
   vi.useFakeTimers()
   const idleTimeoutMs = 30
   const machine = machineStreamSources[0]
   const first = machineStream({ idleTimeoutMs })
-  const next = machineStream({ idleTimeoutMs })
+  const next = machineStream()
   first.push('machine_frame', frame(machine, red, 1))
-  const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(first.response).mockResolvedValueOnce(next.response)
+  const fetchMock = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(first.response)
+    .mockResolvedValueOnce(Response.json({}))
+    .mockResolvedValueOnce(next.response)
+    .mockResolvedValueOnce(Response.json({}))
   vi.stubGlobal('fetch', fetchMock)
   const drawImage = capturePixels()
 
@@ -185,16 +189,37 @@ it('cancels a silent stream and keeps the last frame until the new stream publis
   expect(fetchMock).toHaveBeenCalledTimes(1)
   expect(status()).toContain('다시 연결하는 중')
   expect(canvas.hidden).toBe(false)
+  const enter = view.getByRole('button', { name: 'Enter' }) as HTMLButtonElement
+  fireEvent.keyDown(canvas, { key: 'ArrowUp' })
+  fireEvent.click(enter)
+  await advance(0)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(enter.disabled).toBe(true)
+
+  fireEvent.click(view.getByRole('button', { name: '컨트롤러 놓기' }))
+  await advance(0)
+  expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/v1/dos/pass', expect.objectContaining({ method: 'POST' }))
 
   await advance(1_000)
-  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(fetchMock).toHaveBeenCalledTimes(3)
   expect(fetchMock.mock.calls[0]?.[1]?.headers).not.toHaveProperty(OBSERVER_INSTANCE_HEADER)
-  expect(fetchMock.mock.calls[1]?.[1]?.headers).toHaveProperty([OBSERVER_INSTANCE_HEADER], fixtureInstance)
+  expect(fetchMock.mock.calls[2]?.[1]?.headers).toHaveProperty([OBSERVER_INSTANCE_HEADER], fixtureInstance)
   expect(drawImage).toHaveBeenCalledTimes(1)
+  fireEvent.keyDown(canvas, { key: 'ArrowUp' })
+  await advance(0)
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+  expect(enter.disabled).toBe(true)
+
   next.push('machine_frame', frame(machine, green, 3))
   await advance(0)
   expect(drawImage).toHaveBeenCalledTimes(2)
   expect(status()).toBe('실시간 관전')
+  expect(enter.disabled).toBe(false)
+  fireEvent.keyDown(canvas, { key: 'ArrowUp' })
+  await advance(0)
+  expect(fetchMock).toHaveBeenNthCalledWith(4, '/api/v1/dos/press', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ keys: ['up'] }),
+  }))
 })
 
 it('cancels a late response after switching sources and rejects a foreign frame', async () => {

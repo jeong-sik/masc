@@ -4,6 +4,7 @@ import { useMemo } from 'preact/hooks'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { labelForWorldEdgeKind, type WorldMemoryEdge } from './memory-graph-model'
 import { asNonEmptyString, type WorldClaimRow } from './types'
+import { WorldMemoryDirectRequests, type DirectRequestAccess } from './world-memory-direct-requests'
 import { projectWorldMemoryKeeperEvidence, type WorldMemoryKeeperRelation } from './world-memory-keeper-evidence'
 import type { WorldMemoryRelationRevisionRef } from './world-memory-chronology-model'
 import type { indexWorldMemoryParticipation } from './world-memory-participation'
@@ -13,6 +14,7 @@ interface KeeperComparisonProps {
   readonly edges: readonly WorldMemoryEdge[]
   readonly participation: ReturnType<typeof indexWorldMemoryParticipation>
   readonly visibleClaimIds?: ReadonlySet<string>
+  readonly directRequestAccess: DirectRequestAccess
   readonly selectedClaimId: string | null
   readonly state: WorldMemoryKeeperComparisonState
   readonly onChange: (update: (state: WorldMemoryKeeperComparisonState) => WorldMemoryKeeperComparisonState) => void
@@ -21,7 +23,7 @@ interface KeeperComparisonProps {
 }
 
 type KeeperPair = readonly [first: string, second: string]
-type EvidenceView = 'shared' | 'relations'
+type EvidenceView = 'shared' | 'relations' | 'direct'
 
 export interface WorldMemoryKeeperComparisonState {
   readonly pair: KeeperPair
@@ -125,10 +127,10 @@ export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
   }
 
   return html`
-    <section class="wk-comparison" aria-label="두 Keeper의 공개 기억 비교">
+    <section class="wk-comparison" aria-label="두 Keeper 비교">
       <div class="wk-comparison-head">
         <div>
-          <h3>두 Keeper의 공개 기억</h3>
+          <h3>두 Keeper 비교</h3>
           <p>현재 지도 범위에서 공동 기여와 기록된 기억 관계를 비교합니다.</p>
         </div>
         <div class="wk-comparison-pair">
@@ -154,8 +156,11 @@ export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
           <button type="button" class="mg-cat-chip" aria-pressed=${activeView === 'relations'} onClick=${() => chooseView('relations')}>
             기억 관계 <strong>${evidence.relations.length.toLocaleString()}</strong>
           </button>
+          <button type="button" class="mg-cat-chip" aria-pressed=${activeView === 'direct'} onClick=${() => chooseView('direct')}>직접 요청</button>
         </div>
-        ${records === 0 ? html`<p class="wk-comparison-empty" role="status">
+        ${activeView === 'direct' ? html`
+          <${WorldMemoryDirectRequests} key=${JSON.stringify(pair)} pair=${pair} access=${props.directRequestAccess} />
+        ` : records === 0 ? html`<p class="wk-comparison-empty" role="status">
           ${activeView === 'shared' ? '이 범위에서 두 Keeper가 함께 기여한 기억이 없습니다.' : '이 범위에서 두 Keeper의 기억 사이에 기록된 관계가 없습니다.'}
         </p>` : html`
           <ul key=${JSON.stringify([firstAvailable, secondAvailable, activeView, currentPage])}

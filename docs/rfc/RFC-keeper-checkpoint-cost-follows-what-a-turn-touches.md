@@ -1,0 +1,164 @@
+---
+rfc: "keeper-checkpoint-cost-follows-what-a-turn-touches"
+title: "턴 하나의 체크포인트 비용은 그 턴이 만지는 양을 따른다"
+status: Draft
+created: 2026-12-03
+updated: 2026-12-03
+author: claude
+related: ["main-domain-scheduler-latency"]
+---
+
+# 턴 하나의 체크포인트 비용은 그 턴이 만지는 양을 따른다 (keeper-checkpoint-cost-follows-what-a-turn-touches)
+
+- 근거는 main `775689934cef` 의 코드와 운영 서버(0.83.28, 2026-12-03 15:11 KST 재시작)에 보낸 읽기 요청이다.
+- 읽은 것은 `/health` 의 `scheduler`, `/api/v1/diagnostics/memprof`, `sample`, 디스크의 체크포인트 파일이다.
+
+## 0. 요약
+
+Keeper 턴은 체크포인트를 읽을 때 Keeper 가 살아온 이력 전체를 펼친다. 저장할 때는 그 전체를 다시 encode 하고 검증한다. 이 일을 줄이던 lineage 캐시는 #52454 로 한도가 생겼다. 지금 이력은 그 한도보다 커서 캐시가 큰 Keeper 를 잡지 못한다. 그래서 턴 비용이 평생 이력 크기를 따라 자라고, 서버는 오래 돌수록 느려진다.
+
+이 RFC 는 저장소를 전체 기록 그대로 두고, 턴이 읽고 쓰는 경로만 좁힌다. 저장은 새로 쓴 메시지만큼, 읽기는 요청이 실제로 쓰는 꼬리만큼 비용을 낸다. 첫 단계(S1)는 저장이다.
+
+## 1. 본 것
+
+| 무엇 | 값 | 어떻게 잰 것 |
+|---|---|---|
+| 기동 → ready | 약 13분 | 프로세스 시작 15:11, `/health/ready` 200 은 15:25 |
+| main 도메인 지연 | 40분째 p95 5.9초·p99 24.2초, 1시간째 p99 1.1초 | `/health` `scheduler.lag`(60초 창) |
+| shared pool 실행 합 | 7분 창에 2,337초(도메인 8개 중 5.3개분) | `scheduler.pool_wait.background` 두 번 읽은 차(16:07→16:14) |
+| 그중 체크포인트 | `offload_checkpoint_cpu` 802초, 26회, 평균 31초 | 같은 차분. 이 이름 아래 로드 decode 와 저장 검증·계획(`keeper_checkpoint_store_save.ml:63,66`)이 같이 돈다 |
+| live 힙 | 9.1 → 10.0 GB(4분) | memprof 두 번 읽기 |
+| 그중 체크포인트 | 약 3.4 GB | 로드 decode(`Checkpoint_objects.decode_message` 경유) 1.4 GB, 저장 쪽 재encode·검증(`validated_message_encoding` 경유) 약 2.0 GB |
+| canonical 체크포인트 크기 | 33개 중 최대 205 MB, 합 1,639 MB, 17개가 32 MB 초과 | head 에서 64자 hex 참조를 따라 닿는 객체 파일 크기 합 |
+
+canonical 크기는 상한이다. bundle 과 메시지 객체가 같은 바이트를 두 번 담을 수 있다. 절반으로 잡아도 12개 이상이 32 MB 를 넘고, 합은 820 MB 이상이다.
+
+## 2. 왜 이렇게 되는가
+
+### 2.1 턴이 평생 이력을 펼친다
+
+- history 는 64턴씩 묶은 segment 의 연결 목록이다. 각 segment 가 앞 segment 를 가리킨다(`packages/agent_core/lib/checkpoint_objects.mli:1-17`).
+- `load_with`(`checkpoint_objects.ml:1139-1210`)는 첫 segment 까지 거슬러 모든 bundle 을 읽는다. bundle 을 hash 하고, 메시지 조각을 다시 hash 하고, decode 하고, chain 을 한 걸음씩 센다.
+- 결과는 `Checkpoint.t.messages` 라는 보통 리스트다.
+
+### 2.2 저장이 전체를 다시 encode 한다
+
+- `plan_save`(`checkpoint_objects.ml:563-648`)는 모든 위치의 digest 와 chain 을 만든다(`entries_and_chains`, `ml:455-476`).
+- 공유된 앞부분은 memo 의 decode 값과 `==` 로 맞춘다(`ml:431-450`). memo 가 없으면 모든 메시지를 `validated_message_encoding` 으로 다시 encode·검증·decode 한다.
+- 저장은 옛 segment 를 읽지 않는다. 하지만 메시지 전체 목록을 받는다.
+
+### 2.3 memo 를 들던 캐시는 큰 Keeper 를 못 잡는다
+
+- 2026-10-17 의 P4b 2단계(RFC-main-domain-scheduler-latency)가 canonical 파일마다 lineage 를 두었다. lineage 는 memo 와 decode 값을 들었고, 처음엔 한도가 없었다. 하네스에서 파일 크기의 2.28배를 들었다.
+- #52454 는 이 상주가 RSS 를 수 GB 로 키운다고 적었다. #52497(11-16)이 전체 128 MiB 로, #54390(11-22)이 Keeper 당 32 MiB 로 묶었다(`keeper_checkpoint_store_lineage.ml:38-39`).
+- Keeper 당 한도를 넘는 lineage 는 로그 없이 버린다(`shed_overweight_keepers`, `lineage.ml:125-132`). 나머지는 전체 한도 안에서 서로 밀어낸다.
+- 그래서 지금 이력 크기에서는 거의 모든 턴이 전체 decode 와 전체 재encode 를 한다.
+
+### 2.4 이력은 줄지 않는다
+
+- `Keeper_compaction` 은 provider 한도에서만 돌고, 모델 입력만 자른다. 밀려난 메시지는 `<id>.compaction.db` 에 따로 둔다. 체크포인트는 쓰지 않는다.
+- trace 는 Keeper 를 만들 때만 생긴다(`keeper_input_birth.ml:31`). 몇 턴이나 몇 바이트에서 새 canonical 로 넘어가는 규칙은 없다.
+- 문서도 체크포인트를 전체 기록으로 둔다. RFC-compaction-anchor-names-a-turn-atom 은 "checkpoint 기록은 앞에서 잘리지 않는다"고 적었다.
+
+## 3. 결정
+
+- 저장소는 전체 기록으로 둔다. 좁히는 것은 턴이 읽고 쓰는 경로다.
+- lineage 한도를 올리지 않는다. 한도를 올리면 #52454 가 거절한 「decode 한 이력 전체를 상주시키는 설계」로 돌아간다.
+- 저장은 디스크 head 와 「로드한 값의 증명」으로 계획한다. 증명은 로드한 목록과 `==` 로 같은 앞부분이 디스크 바이트와 같다는 것을 보증한다.
+  - `packages/agent_core/lib/llm_provider/types.ml` 의 메시지 타입에는 mutable 필드가 없다.
+  - 각 digest 는 그 값을 decode 한 바이트나 encode 한 바이트의 digest 다.
+  - memo 가 이미 같은 근거(`==`)로 앞부분을 맞춘다.
+
+## 4. 단계
+
+각 단계는 운영 서버에서 1절과 같은 방법으로 전후를 잰다. 판정 기준에 못 미치면 원인을 적고 다음 단계로 넘어가지 않는다.
+
+### S1. 저장은 디스크 head 위에 새 메시지만 얹는다
+
+agent_core:
+
+- `load` 는 값과 함께 증명을 낸다.
+  - 증명은 private 타입이다. 로드한 head 의 content digest 와 메시지 개수를 든다.
+  - 증명은 load 와 save 만 만든다.
+- `plan_onto ~read_object ~onto proof boundary cp` 를 더한다.
+  - n 은 로드한 목록과 `==` 로 같은 앞부분의 길이다.
+  - `head_content_digest onto`(`ml:163-168`)가 증명의 digest 와 같아야 한다. 다르면 typed error 를 낸다.
+  - 배치는 증명의 head 가 아니라, 세션 잠금 아래에서 읽은 디스크 head 위에 한다.
+    - 주기 sweep 은 지금 루트가 가리키지 않는 객체를 지운다(`keeper_checkpoint_object_sweep.mli`).
+    - `close_open_turn` 은 content digest 를 바꾸지 않고 배치만 바꾼다.
+  - 갈라진 지점이 열린 turn 이나 마지막 닫힌 turn 안이면, 그 부분만 다시 쓴다. 마지막 닫힌 turn 의 bundle 헤더 하나를 읽는다.
+  - 갈라진 지점이 그보다 아래면 typed `Rewrite_below_closed_turns` 를 돌려준다. 호출자는 전체 경로로 가고, 그 횟수를 센다.
+  - 돌려주는 decode 값은 새 메시지의 것만이다.
+- 재사용하는 것:
+  - `head_content_digest`
+  - `close_open_turn`(`ml:1242-1270`)의 head 기반 계획
+  - `find_last` 의 bundle 헤더 읽기
+
+keeper:
+
+- 턴의 for-save 로드는 증명을 돌려준다.
+- 증명은 working context 에 메시지와 함께 산다. 전역에 두지 않는다. 전역에 두면 `ToolResult.json` 을 붙잡는다.
+- 턴 저장은 `plan_onto` 를 쓴다. 저장 검증(`Keeper_transcript_unit.validate`)은 새 메시지와 그것이 닫는 도구 묶음에만 한다.
+- `keeper_checkpoint_store_lineage.ml` 은 같은 변경에서 지운다.
+  - lineage 의 무게는 head 크기와 memo encode 바이트의 합이다(`lineage.ml:216-217`). decode 값은 세지 않는다.
+  - S1 뒤 memo 가 비면 무게가 0 에 가까워진다. 그러면 한도가 걸리지 않고, decode 한 이력 전체가 모든 Keeper 에 상주한다. 2.3절에서 거절한 설계가 조용히 돌아온다.
+  - 진행 중인 쓰기를 sweep 에서 지키는 고정(`has_active_lineage_for_session`)은 sweep 이 쓴다. 이 고정은 자기 모듈로 옮긴다.
+- pool job 이름을 로드와 저장으로 나눈다. 판정은 이 이름으로 읽는다.
+
+판정:
+
+- 저장 job 의 7분 창 실행 합이 새 메시지 양을 따라간다. 이력 크기를 따라가지 않는다.
+- memprof live 에서 `validated_message_encoding` 경유가 약 2.0 GB 에서 0.2 GB 아래로 내려간다.
+- live 힙 합이 1절의 10 GB 보다 늘지 않는다.
+
+### S1b. CAS 저장과 참조
+
+- `save_agent_core_if_source` 경로는 저장마다 새 memo 를 만든다(`keeper_checkpoint_store_cas_save.ml:106`). 그래서 문서 전체를 다시 encode 한다. 이 경로도 증명과 `plan_onto` 를 쓴다. encode 는 잠금 밖에서, 배치는 잠금 안에서 한다.
+- `exact_snapshot_of_value` 는 값을 새 memo 로 다시 hash 해서 참조를 만든다(`keeper_checkpoint_store_exact_snapshot.ml:44-47`). 참조는 저장이 돌려준 content digest 나 증명에서 얻는다.
+- direct continuation 의 앞부분 비교(`List_util.is_prefix ~equal:( = )`)는 그 위치의 chain 값 비교로 바꾼다.
+
+### S2. 꼬리만 읽는다
+
+- agent_core 에 `load_tail ~read_object ~boundary head` 를 더한다.
+  - 최신 쪽부터 읽는다.
+  - 경계 turn 에서 멈추고, header, base(메시지 개수, chain), 꼬리 메시지를 돌려준다.
+  - base 는 digest 로 이어진 segment 객체에서 얻는다.
+  - 읽은 객체의 SHA-256 검사와 strict decode 는 그대로 한다.
+  - chain 은 base 부터 걸어서 꼬리의 turn 마다, 그리고 head 와 맞춘다.
+- 경계는 새 숫자로 정하지 않는다. 요청의 범위 선택이 이미 계산하는 시작점을 쓴다.
+  - 순서: Librarian covered point(닫힌 메시지 개수라 head 로 찾는다) → seed → `Turn_start`.
+  - 그 시작점 이하에서 가장 최근의 닫힌 turn 을 고른다. 그 turn 은 atom 을 열고, 모든 도구 묶음을 닫아야 한다.
+  - 시작점이 풀리지 않으면 typed `Full_required` 로 전체를 읽는다.
+- 보내는 창(K턴)과 compaction anchor 는 경계로 쓰지 않는다. K 는 숫자이고, 창의 바이트는 로드 뒤에 고르는 lane 에 달려 있다. anchor 는 overflow 뒤에만 있다.
+- 꼬리 로드는 경계 아래 객체가 있는지 증명하지 않는다. 전체 로드를 하는 소비자와 sweep 의 도달 검사가 그 일을 맡는다.
+
+### S3. 턴 경로를 꼬리 위에서 돌린다
+
+- 턴 경로의 history 는 `Full` 과 `Tail` 의 닫힌 합이다. history clear, purge, approval 중복 검사는 `Full` 을 명시한다.
+- 지금 seed 와 ledger 는 절대 atom 위치를 저장한다(`keeper_carried_front.mli:69-75`). pinned 메시지는 atom 이 아니고, Tool 은 Assistant atom 에 붙는다(`runtime_model_input_tail_window.ml:199`). 그래서 「base 개수 + 꼬리 안 위치」로는 atom 위치를 만들 수 없다.
+  - 위치는 닫힌 메시지 개수나 turn atom 이름으로 부른다. 앞의 것은 `Keeper_covered_point` 가 하는 방식이고, 뒤의 것은 RFC-compaction-anchor-names-a-turn-atom 의 선례다.
+  - turn 기록은 hard cut 한다.
+- v1 anchor 를 전체 메시지에서 찾는 읽기(`runtime_model_input_tail_window.ml:58-59`)는 hard cut 한다.
+- 아무 위치에 있는 pinned 메시지:
+  - 저장된 carrier 는 보통 atom 인 `Historical_system_context` 다.
+  - working state 와 v2 anchor 는 요청마다 만들고 저장하지 않는다.
+  - 남는 것은 System 역할의 non-historical 메시지다. 운영 체크포인트를 한 번 훑어 확인한 뒤, `Turn_closes` 가 그런 메시지를 typed error 로 거절한다.
+  - head 에 pinned 색인을 두지 않는다. 그 색인은 purge 와 clear 가 같이 맞춰야 하는 두 번째 정본이 된다.
+- demotion 계획(`keeper_model_input_demotion.ml:526-620`)은 꼬리를 자른 뒤에 돈다. 지금은 평생의 오래된 ToolResult 를 모두 잰 뒤에 자른다.
+
+## 5. 하지 않는 것
+
+- lineage 한도나 캐시 크기를 조정하지 않는다(3절).
+- 읽기 풀 줄막힘(#52361)은 이 RFC 에 넣지 않는다. 지금은 CPU 경합이 모든 job 의 실행 시간을 부풀린다. S1 뒤 다시 잰 값으로 따로 정한다.
+- 체크포인트를 자르거나 trace 를 돌리지 않는다. 전체 기록은 Librarian, purge, 재생이 읽는다.
+
+## 6. 위험과 시험
+
+| 위험 | 막는 방법 | 시험 |
+|---|---|---|
+| 증명이 다른 값과 짝지어진다 | private 타입, load·save 만 만든다, working context 에만 산다 | 낡은 증명이 typed error 를 낸다 |
+| `plan_onto` 결과가 지금과 다르다 | — | 무작위 append·열린 turn 자르기·위치 p 편집·`close_open_turn` 에서 `plan_onto` 와 새 memo `plan_save` 의 content digest 가 같다. 결과를 `load` 하면 메시지가 같다 |
+| head 가 쓰지 않은 객체를 가리킨다 | 잠금 아래 읽은 디스크 head 위에만 배치한다 | 새 head 가 가리키는 객체는 이번에 썼거나 디스크 head 가 이미 가리킨 것이다 |
+| lineage 삭제 뒤 sweep 이 쓰는 중인 세션을 지운다 | 쓰기 고정을 자기 모듈로 옮긴다 | sweep 이 진행 중 저장 세션을 건너뛴다 |
+| S2 꼬리가 전체의 끝과 다르다 | base 를 segment 객체에서 얻고 chain 을 맞춘다 | `load_tail` 결과가 `load` 결과의 끝과 같다. 손상된 꼬리 객체와 base·head 불일치는 error |
+| S3 에서 꼬리와 전체의 결과가 다르다 | — | 같은 체크포인트에서 꼬리와 전체의 projection·forecast·validate 결과가 같다 |

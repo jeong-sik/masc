@@ -7,10 +7,11 @@
 
 완료하면 다음을 확인할 수 있습니다.
 
-- Dashboard **Monitoring → Lane Add-ons**에 `first-addon`과 `output-statistics`가 보입니다.
-- `first-addon`의 **Check observation**에 `hello` 행이 보입니다.
+- Dashboard **Runtime → Add-ons**(`#/runtime/addons`)의 인스턴스 목록에
+  `first-addon`과 `output-statistics`가 보입니다.
+- `first-addon`을 **관측**한 뒤 `hello` 행의 `fields.message`를 확인합니다.
 - `output-statistics`에는 `first-addon`의 `hello` 출력을 읽은
-  `observed_row_count = 1` 행이 보입니다.
+  `observed_row_count = 1` 필드가 보입니다.
 
 이 과정은 Keeper나 게임, 브라우저의 소유권을 바꾸지 않습니다. 관측과 출력
 구독만으로는 쓰기 권한도 생기지 않습니다.
@@ -120,8 +121,9 @@ for line in sys.stdin:
 `rows`는 실제 관측 결과이고, `coverage`는 각 입력을 어디까지 읽었는지를
 뜻합니다. `complete = false`와 `detail`은 실패·누락을 숨기지 않고 남깁니다.
 빈 성공 결과와 읽기 실패를 같은 모양으로 반환하지 마세요. 행의 `id`,
-`lane_id`, `kind`, `observed_at`, `subject_id`, `clock`, `actor`, `fields`,
-`evidence`, `related_ids`는 모두 필수입니다.
+`lane_id`, `kind`, `title`, `observed_at`, `subject_id`, `clock`, `actor`,
+`fields`, `evidence`, `related_ids`는 모두 필수이며 `kind`는 `event`,
+`value`, `relation` 중 하나입니다.
 
 `lane.toml`을 만듭니다.
 
@@ -222,18 +224,24 @@ host process manifest를 쓰는 경우에만 운영자가 다음 줄도 추가�
 operator_authority = true
 ```
 
-Dashboard에서는 **Monitoring → Lane Add-ons → Install package**에서 manifest와
-필드를 입력하고 **Save TOML**로 같은 선언을 만들 수 있습니다.
-**Prepare TOML draft**는 로컬 초안만 만듭니다. 저장되었다는 사실과 worker가
-실제 적용되었다는 사실을 구분하세요.
+선언 파일을 저장한 뒤 **Runtime → Add-ons**(`#/runtime/addons`)를 열고
+새로고침합니다. `Lane-Addons 인스턴스` 목록에서 instance ID, `live`/phase,
+`observation_seq`, 행 수를 확인합니다. Dashboard의 **패키지 탐색 → 미리보기 →
+Attach**는 파일 선언을 만드는 절차가 아니라 패키지를 즉시 붙이는 별도
+경로이므로, 이 안내서의 선언 적용 증거로 대신하지 않습니다.
 
-선언 감시 주기는 기본 60초입니다. **Read current activity**로 파일과 현재
-상태를 다시 읽고 **File and revisions**에서 desired/applied revision을
-대조합니다. `applied`와 instance ID를 확인한 뒤 **Check observation**을
-누륩니다. worker가 붙었다는 표시만으로 관측이 성공한 것은 아닙니다.
+읽기 자격으로 `GET /api/v1/lane-addons`를 호출하면 더 자세한 상태를 확인할 수
+있습니다. `configuration.declarations`에서 각 선언의 `desired_revision`,
+`applied_revision`, `instance_id`, `application`을 대조합니다. 적용된
+`first-addon`을 목록에서 선택하고 **관측**을 누릅니다. worker가 붙었다는
+표시만으로 관측이 성공한 것은 아니므로, 반환된 행도 `GET
+/api/v1/lane-addons/slice?run_id=first-addon-demo&lane_id=hello`의 `rows`에서
+확인합니다. `fields.message`가 `hello from an empty repository`인 행과 그
+coverage를 대조하세요.
 
-거절 사유는 **Lane Add-ons**의 설치 목록과 **TOML configuration**의
-`configuration.issues`에 표시됩니다. 목록이 불완전하면 성공으로 추정하지
+거절 사유는 `GET /api/v1/lane-addons` 응답의
+`configuration.issues`에 표시됩니다. `configuration.complete = false`이면 목록이
+불완전하므로 성공으로 추정하지
 마세요. 흔한 원인은 이미지 부재, manifest 경로, host process의
 `operator_authority` 또는 launcher 부재, output port와 실제 `lane_id`
 불일치입니다.
@@ -273,8 +281,9 @@ revision과 완료된 observation sequence를 함께 캡처하므로 임의의 �
 instance를 지정하지 않습니다. 다른 run, 없는 생산자, 없는 출력 이름은
 전체 출력으로 대체하지 않고 incomplete coverage가 됩니다.
 
-`output-statistics`의 **Check observation**에서
-`observed_row_count = 1`, `observed_by_kind.value = 1`을 확인합니다.
+`output-statistics` 인스턴스를 선택하고 **관측**을 누른 뒤, `GET
+/api/v1/lane-addons/slice?run_id=first-addon-demo&lane_id=outputs/first-addon/statistics`의
+`rows`에서 `observed_row_count = 1`, `observed_by_kind.value = 1`을 확인합니다.
 `input_complete = true`도 생산자와 소비자 coverage가 모두 완전할 때만
 기대합니다. 같은 출력을 다시 읽어도 누적 세기가 늘어나지는 않습니다.
 반환되는 값은 `first-addon`이 이번 완료 출력에 실제로 공급한 행 수이며

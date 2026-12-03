@@ -153,6 +153,7 @@
 - Check a saved SearXNG address with `masc web-search-setup --check-searxng` independently of Docker. (#56991)
 - Connect SearXNG by HTTP(S) in setup and check saved addresses through the selected MASC workspace. Setup consults Docker only when you choose local provisioning. (#56993)
 - Use the selected MASC port for the setup wizard's web search commands. Report SearXNG address conflicts when provisioning a local container. (#56993)
+- A Keeper Task now links to the admitted operation that ran its direct request. Requests on the same Keeper session can be distinguished, and autonomous turns record only the session (#57002).
 
 ### Internal
 
@@ -448,6 +449,7 @@
 - The `masc_silent_auth_token_resolve_error_total` metric is gone; nothing
   produced it once every MCP caller arrived through `Auth_gate` (#56956).
 - The `bing_api` web search provider, its `[web_search] bing_url` address, and the `BING_SEARCH_API_KEY` and `AZURE_BING_SEARCH_API_KEY` credentials. Microsoft retired the public Bing Search API on 2025-08-11. `bing` and `bing_api` in `provider`, `provider_order` or `fallbacks` now name no provider and are skipped (#56983).
+- `MASC_DASHBOARD_MISSION_TIMEOUT_SEC` is no longer read; the mission projection it bounded is gone (#57006).
 
 ### Performance
 

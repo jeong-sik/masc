@@ -46,7 +46,7 @@ related: ["remote-ssh-readiness-is-checked-by-the-request-not-by-a-clock", "effe
 
 Keeper 가 자기 sandbox 에 없는 것(다른 OS, 다른 도구, 남는 CPU)이 필요할 때, 운영자가 Keeper 를 옮기지 않아도 그 호출만 다른 기기에서 돌게 한다.
 
-쓰임 예는 이렇다. Linux 기기가 집인 Keeper 가 iOS 앱을 빌드해야 한다. 목록에서 macOS 기기를 보고 `Execute` 에 그 이름을 적는다. 빌드는 그 기기에서 돌고, 다음 호출은 다시 집에서 돈다.
+Linux 기기가 집인 Keeper 가 iOS 앱을 빌드해야 한다. 목록에서 자기 전용 macOS 계정을 보고 `Execute` 에 그 등록 이름을 적는다. 빌드는 그 계정에서 돌고, 다음 호출은 다시 집에서 돈다.
 
 ## 3. 설계
 
@@ -55,7 +55,7 @@ Keeper 가 자기 sandbox 에 없는 것(다른 OS, 다른 도구, 남는 CPU)�
 - `Execute`·`Read`·`Write`·`Edit`·`Grep` 이 선택 인자 `endpoint` 를 받는다. 없으면 집에서 돈다.
 - 등록부에 있는 이름이면 그 기기로 간다. 등록부에 없는 이름은 SSH 연결을 열지 않고 거절한다.
 - `private_home = true` 인 계정은 운영자가 지정한 단일 Keeper 만 부른다. 서버는 실제 기기의 계정에 운영자가 부여한 식별자와 소유권을 함께 확인한다. 같은 계정을 가리키는 등록 이름과 Keeper 의 홈 선언 전체에 이 소유권을 적용한다. `private_home` 값이나 일치하는 등록 이름만으로는 소유권을 확인할 수 없다. 소유자가 없거나 선언이 충돌하면 SSH 연결 전에 거절한다.
-- 주인이 있는 기기를 다른 Keeper 도 쓰게 하려면 같은 기기에 계정을 하나 더 두고 endpoint 를 하나 더 선언한다. endpoint 는 기기가 아니라 기기의 계정 하나다. runbook §4 에 이미 있는 방법이다.
+- OS 권한으로 범위를 나눌 수 있는 기기는 Keeper 마다 계정과 endpoint 를 따로 둔다. endpoint 하나는 계정 하나를 가리킨다. runbook §4 에 계정을 나누는 방법이 있다.
 - 호출의 경로는 그 기기의 `remote_root/<keeper>` 를 기준으로 읽는다. 집의 경로와 다른 기기의 경로는 서로 다른 파일이다.
 - 상자로 격리하는 기기에 Keeper 의 작업 폴더가 없으면 호출은 지금 있는 `remote_ssh_keeper_root_missing` 으로 끝난다. 운영자가 그 기기에 bootstrap 을 돌려 폴더를 만든다. `whole_machine` 계정의 폴더는 §3.3 에서 다룬다.
 - 다섯 도구가 돈 기기 이름을 실행 증거에 남긴다.
@@ -79,11 +79,11 @@ lane 상태, 폴더 청소, GitHub 로그인, 검증 도구의 4곳은 집을 �
 ### 3.2 Keeper 가 목록을 읽는다
 
 ```toml
-[exec.ssh.endpoints.mac-builder]
-host = "mac-builder.example.net"
+[exec.ssh.endpoints.linux-builder]
+host = "linux-builder.example.net"
 user = "masc-exec"
-remote_root = "/Users/masc-exec/masc"
-note = "macOS, arm64. Xcode 와 iOS 시뮬레이터가 있다"
+remote_root = "/home/masc-exec/masc"
+note = "Linux, arm64. 컨테이너 이미지를 빌드할 수 있다"
 ```
 
 - `note` 는 Keeper 에게 그대로 보여 주는 글이다. 없어도 된다. OS, CPU 구조, 깔린 도구처럼 Keeper 가 고를 때 볼 것을 운영자가 적는다.
@@ -115,7 +115,7 @@ note = "macOS, arm64. Xcode 와 iOS 시뮬레이터가 있다"
 | 부른 기기가 실패하면 다른 기기로 넘긴다 | SSH lane 은 실패하면 멈춘다(runbook 첫 문단). 조용히 다른 곳에서 돌면 결과가 어디 있는지 알 수 없다 |
 | 집과 기기 사이에 파일을 맞춘다 | Keeper 가 git 이나 artifact 참조로 옮긴다. 기기 사이 저장소는 따로 RFC 로 다룬다(§9) |
 | 기기에 붙어 있는 세션(붙기·떼기) | 호출마다 이름을 적는 것으로 기능이 돈다. 호출이 끝난 뒤에도 살아 있어야 하는 프로세스(개발 서버 등)가 실제로 필요해지면 그때 더한다 |
-| SSH 기기를 한 Keeper 가 잡아 두고 넘겨준다 | 명령 실행은 Keeper 마다 폴더가 따로라 같이 돌 수 있다. 동시에 받는 요청 수는 `max_concurrent_sessions` 가 이미 줄을 세운다. 한 번에 한 Keeper 만 다룰 수 있는 것(화면, 시뮬레이터, 폰)은 §9 의 기기 lane 에서 다룬다 |
+| SSH 기기를 한 Keeper 가 잡아 두고 넘겨준다 | 상자로 격리하는 공유 계정은 Keeper 마다 작업 범위가 있고 `max_concurrent_sessions` 가 동시 요청을 제한한다. 전용 계정은 등록된 Keeper 가 쓴다. 한 번에 한 Keeper 만 다룰 수 있는 것(화면, 시뮬레이터, 폰)은 §9 의 기기 lane 에서 다룬다 |
 | 집이 아닌 기기의 폴더 청소와 GitHub 로그인 | 둘 다 지금은 집 기기에서만 돈다. 다른 기기의 GitHub 로그인은 운영자가 bootstrap 으로 넣는다. 폴더는 쌓인다. 쌓이는 양을 재고 나서 정한다 |
 
 ## 4. 층
@@ -162,7 +162,7 @@ GitHub Actions 의 self-hosted runner 와 모양이 닮았다. 기기를 이름�
 |---|---|---|
 | 연결 방향 | runner 가 GitHub 로 먼저 접속한다("Self-hosted runners connect to GitHub to receive job assignments") | 서버가 SSH 로 기기에 들어간다. 지금 있는 길을 쓴다 |
 | 고르는 쪽 | GitHub 이 `runs-on` 라벨과 그룹이 맞는 runner 를 찾는다 | Keeper 가 목록을 보고 이름을 적는다 |
-| 일 사이 상태 | 일마다 깨끗한 기기가 아니어도 된다("Don't need to have a clean instance for every job execution") | `whole_machine` 이 같은 뜻이다. Keeper 폴더는 호출 사이에 남는다 |
+| 일 사이 상태 | 일마다 깨끗한 기기가 아니어도 된다("Don't need to have a clean instance for every job execution") | 전용 `whole_machine` 계정의 Keeper 폴더는 호출 사이에 남는다 |
 | OS | Linux, Windows, macOS | Linux(지금), macOS(L3), Windows(뒤) |
 
 출처: <https://docs.github.com/en/actions/reference/runners/self-hosted-runners>, <https://docs.github.com/en/actions/concepts/runners/self-hosted-runners>. 2026-12-03 확인. 하위 에이전트가 두 쪽을 읽고 문장을 옮겼고, 원문을 직접 대조하지는 않았다. 신뢰도 Medium.
@@ -170,7 +170,7 @@ GitHub Actions 의 self-hosted runner 와 모양이 닮았다. 기기를 이름�
 ## 9. 뒤따르는 것
 
 - 집이 Docker·microVM 인 Keeper 가 SSH 기기를 부르는 길. 턴의 sandbox 종류 고정을 호출 단위로 바꾼다.
-- bootstrap 이 기기에 계정을 만들어 주는 길. 계정을 Keeper 마다 따로 두면 Landlock 이 없는 OS 에서도 OS 권한으로 Keeper 를 가른다. 계정을 만들려면 그 기기의 관리자 권한이 필요하다.
+- bootstrap 이 기기에 전용 계정을 만들어 주는 길. Landlock 이 없는 OS 에서도 계정마다 Keeper 하나를 등록하고 OS 권한으로 범위를 가른다. 계정을 만들려면 그 기기의 관리자 권한이 필요하다.
 - Windows 기기.
 - 명령을 돌리지 않고 보고 누르는 기기(Android 폰, iOS 시뮬레이터). Lane Add-on 으로 붙인다. 한 번에 한 Keeper 만 다루는 것은 DOS 기계(Lane Add-on)의 controller 를 쓴다.
   - 잡은 Keeper 만 조작하고 읽기는 누구나 한다. `pass` 로 다음 Keeper 에게 넘기거나 내려놓는다(`lib/dos_lane/dos_lane.mli`).

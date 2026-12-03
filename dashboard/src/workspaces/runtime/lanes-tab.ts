@@ -47,6 +47,7 @@ import {
 } from '../../api/dashboard-runtime'
 import { parseFusionRunsResponse, type DashboardFusionRunsResponse, type FusionRunRecord } from '../../api/dashboard-fusion'
 import type { LaneRunKind, LaneRunsResponse, LaneRunSummary } from '../../api/dashboard-exact-lane-runs'
+import { exactRunTokenLines } from './exact-run-usage'
 import { DataTable, StructuredPayloadView, VirtualList, type DataTableColumn } from '../../components/primitives'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -1101,6 +1102,8 @@ export function LanesTab(props: WorkspaceViewProps) {
           ${exact && html`
             <div class="wka-card">
               <h4 style=${{ margin: '0 0 var(--sp-1)', fontSize: 'var(--fs-12)' }}>슬롯 관측 (Slot Observations)</h4>
+              ${exactRunTokenLines(exact.slotObservations, exact.usage, exact.selectedSlot).map(line =>
+                html`<div key=${line} class="tnum" style=${{ fontSize: 'var(--fs-12)' }}>${line}</div>`)}
               <${StructuredPayloadView}
                 value=${exact.slotObservations ?? { state: 'unobserved' }}
                 defaultCollapsed=${false}

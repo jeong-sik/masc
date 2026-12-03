@@ -11,7 +11,7 @@
 import { html } from 'htm/preact'
 import { Component, type ComponentChildren, type VNode } from 'preact'
 import { lazy, Suspense } from 'preact/compat'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import {
   authSession,
   bootstrapAuthSession,
@@ -33,7 +33,7 @@ import {
   isRouteLockedForSession,
   navigate,
 } from './routes/router'
-import { getWorkspaceComponent, preloadWorkspace, WorkspaceLoadError } from './workspaces/registry'
+import { getWorkspaceComponent, preloadEntrySubroute, preloadWorkspace, WorkspaceLoadError } from './workspaces/registry'
 import { ShellIcon } from './shell/icons'
 import { MobileNav } from './shell/mobile-nav'
 import { NavRail } from './shell/nav-rail'
@@ -311,6 +311,10 @@ function WorkspaceHost(): VNode {
   const route = currentRoute.value
   const session = authSession.value
   const decision = evaluateRouteAccess(route.access, session)
+  const mayPreload = decision.allowed || (decision.reason === 'probing' && route.access === 'member')
+  useLayoutEffect(() => {
+    if (mayPreload) preloadEntrySubroute(route.workspace, route.subroute)
+  }, [mayPreload, route.workspace, route.subroute])
 
   if (!decision.allowed) {
     if (decision.reason === 'probing') {

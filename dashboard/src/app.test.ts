@@ -45,7 +45,10 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     vi.restoreAllMocks()
   })
 
-  it('capability-gates boot: never probes protected routes when signed out', async () => {
+  it.each(['/pulse', '/work/tasks'])('gates protected reads while booting signed out on %s', async (path) => {
+    window.location.hash = '#' + path
+    resetRouterForTests(path)
+    const preload = vi.spyOn(WORKSPACE_LOADERS.work, 'preloadSubroute')
     const requestedUrls: string[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -69,6 +72,11 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     await waitFor(() => {
       expect(container.querySelector('[data-testid="route-gate-auth-required"]')).not.toBeNull()
     })
+    if (path === '/work/tasks') {
+      expect(preload).toHaveBeenCalledWith('tasks')
+      await preload.mock.results[0]?.value
+      expect(requestedUrls.some(url => url.startsWith('/api/v1/dashboard/'))).toBe(false)
+    }
     expect(requestedUrls).toContain('/health')
     expect(requestedUrls).not.toContain('/api/v1/keepers/tool-approvals')
     expect(requestedUrls).not.toContain('/api/v1/dashboard/nav-event')

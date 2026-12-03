@@ -8,6 +8,7 @@
  */
 
 import { lazy } from 'preact/compat'
+import { preloadWorkSubroute } from './work/subroutes'
 import type {
   WorkspaceComponent,
   WorkspaceId,
@@ -36,6 +37,7 @@ export const WORKSPACE_LOADERS: Readonly<Record<WorkspaceId, WorkspaceLoaderEntr
   work: {
     id: 'work',
     title: '2 Work',
+    preloadSubroute: preloadWorkSubroute,
     load: async () => {
       const mod = await import('./work/index')
       return { default: mod.WorkWorkspace }
@@ -102,7 +104,12 @@ export function registerSubroutePreloader(
   subroutePreloaders.set(id, preloader)
 }
 
+export function preloadEntrySubroute(id: WorkspaceId, subroute: string): void {
+  void WORKSPACE_LOADERS[id].preloadSubroute?.(subroute).catch(() => {})
+}
+
 export function preloadWorkspaceSubroute(id: WorkspaceId, subroute: string): void {
+  preloadEntrySubroute(id, subroute)
   subroutePreloaders.get(id)?.(subroute)
 }
 

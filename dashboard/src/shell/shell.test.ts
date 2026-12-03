@@ -22,10 +22,10 @@ import {
 } from '../core/observer'
 import { resourceCache } from '../core/resource-cache'
 import { resetTimeWindowForTests, timeWindow } from '../core/time-window'
-import { apiMutate } from '../core/transport'
+import { apiGet, apiMutate } from '../core/transport'
 import { initUserPrefs, resetUserPrefs } from '../lib/user-prefs'
 import { WORKSPACE_NAV, currentRoute, navigate, resetRouterForTests } from '../routes/router'
-import { resetLaneAddonMenuForTests } from './lane-addon-menu'
+import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../workspaces/runtime/types'
 import { App, ShellToastHost } from '../app'
 import { CommandPalette, buildPaletteCommands } from './command-palette'
 import { FastApprovalStrip } from './fast-approval-strip'
@@ -100,6 +100,21 @@ const EMPTY_ACTIVE_SCHEDULES = {
 
 function hitlJson(payload: object, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } })
+}
+
+/** Counts `GET /api/v1/lane-addons` calls on the mocked fetch. */
+function laneAddonReads(): number {
+  return vi.mocked(globalThis.fetch).mock.calls
+    .filter(([input]) => String(input).startsWith('/api/v1/lane-addons')).length
+}
+
+/** The read the Add-ons tab sends. TopBar sends none for the Lane Add-on menu. */
+function readAsTheAddonsTab() {
+  return resourceCache.fetch<LaneAddonsPayload>(
+    LANE_ADDONS_CACHE_KEY,
+    (signal) => apiGet<LaneAddonsPayload>('/api/v1/lane-addons', { signal }),
+    { reason: 'mount' },
+  )
 }
 
 describe('Proposal A+ Shell components', () => {
@@ -1148,7 +1163,6 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('lists attached Lane Add-ons under Runtime → Add-ons by ui_category and links each to its instance address', async () => {
-    resetLaneAddonMenuForTests()
     sessionEpoch.value += 1
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'admin' })
@@ -1177,6 +1191,12 @@ describe('Proposal A+ Shell components', () => {
     await act(async () => {
       render(h(TopBar, {}), container)
     })
+    // TopBar alone sends no Add-ons read; the Add-ons tab does.
+    expect(laneAddonReads()).toBe(0)
+    await act(async () => {
+      await readAsTheAddonsTab()
+    })
+    expect(laneAddonReads()).toBe(1)
     await waitFor(() => {
       expect(container.querySelector('[data-testid="addon-instance-menu"]')).not.toBeNull()
     })
@@ -1204,7 +1224,6 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('renders no Lane Add-on menu on other subtabs or while none is declared', async () => {
-    resetLaneAddonMenuForTests()
     sessionEpoch.value += 1
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'admin' })
@@ -1220,12 +1239,53 @@ describe('Proposal A+ Shell components', () => {
     await act(async () => {
       render(h(TopBar, {}), container)
     })
-    await waitFor(() => {
-      expect(globalThis.fetch).toHaveBeenCalled()
+    await act(async () => {
+      await readAsTheAddonsTab()
     })
+    expect(laneAddonReads()).toBe(1)
     expect(container.querySelector('[data-testid="addon-instance-menu"]')).toBeNull()
     navigate('/runtime/quotas')
     expect(container.querySelector('[data-testid="addon-instance-menu"]')).toBeNull()
+  })
+
+  it('follows same-epoch session access for the Lane Add-on menu (#56660)', async () => {
+    sessionEpoch.value += 1
+    resourceCache.clearAll()
+    authSession.value = { kind: 'probing' }
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({
+      configuration: {
+        directory: '/cfg/lane-addons', complete: true, issues: [],
+        declarations: [
+          { id: 'librarian', source_path: '/cfg/lane-addons/librarian.toml', enabled: true, instance_id: 'worker-a', title: 'Librarian', ui_category: 'memory_judgment', application: { kind: 'applied', instance_id: 'worker-a' } },
+        ],
+      },
+      instances: [], rows: [], coverage: [],
+    }), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch
+    navigate('/runtime/addons')
+    // The top bar first renders while the session check is still probing.
+    await act(async () => {
+      render(h(TopBar, {}), container)
+    })
+    const epoch = sessionEpoch.value
+    await act(async () => {
+      authSession.value = makeSignedInSession({ role: 'admin' })
+    })
+    expect(sessionEpoch.value).toBe(epoch)
+    await act(async () => {
+      await readAsTheAddonsTab()
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-subtab="addon:librarian"]')).not.toBeNull()
+    })
+
+    await act(async () => {
+      await bootstrapAuthSession({ fetchImpl: async () => new Response(null, { status: 503 }) })
+    })
+    expect(authSession.value.kind).toBe('unavailable')
+    expect(sessionEpoch.value).toBe(epoch)
+    expect(resourceCache.peek(LANE_ADDONS_CACHE_KEY)?.kind).toBe('value')
+    expect(container.querySelector('[data-testid="addon-instance-menu"]')).toBeNull()
+    expect(laneAddonReads()).toBe(1)
   })
 
   it('renders scrollable .ap-mobile-subtabs and compact PopoverMenu time-window picker on mobile (<768px)', async () => {

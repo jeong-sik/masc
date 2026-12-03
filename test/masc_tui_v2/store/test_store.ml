@@ -2106,7 +2106,7 @@ let test_verifier_regressions () =
   Alcotest.(check string) "Post_board_create path"
     "/api/v1/tools/masc_board_post"
     (Cmd.post_request_path
-       (Cmd.Post_board_create { title = "t"; body = "b"; hearth = None; attachment_ids = [] }));
+       (Cmd.Post_board_create { modal_submission_id = 42; title = "t"; body = "b"; hearth = None; attachment_ids = [] }));
   Alcotest.(check string) "Post_task_cancel path"
     "/api/v1/dashboard/tasks/cancel"
     (Cmd.post_request_path

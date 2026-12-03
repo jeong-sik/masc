@@ -5674,14 +5674,15 @@ let submit_inline_modal ~now (m : Model.t) =
                     (fun (a : Wire_attachment.t) -> a.attachment_id)
                     m.drafts.board_attachments
                 in
-                ( mark_submitting m
+                let modal_submission_id, submitting = Model.modal_mark_submitting_with_id modal m in
+                ( submitting
                 , [
                     Cmd.Http_post
                       {
                         epoch = m.epoch;
                         req =
                           Cmd.Post_board_create
-                            { title; body; hearth; attachment_ids };
+                            { modal_submission_id; title; body; hearth; attachment_ids };
                       };
                   ] )
           | Nav.Board_goal_proposal -> (
@@ -5714,7 +5715,8 @@ let submit_inline_modal ~now (m : Model.t) =
                         "Priority: P%d\nMeasure: %s\nProcedure: %s" prio measure
                         proc
                   in
-                  ( mark_submitting m
+                  let modal_submission_id, submitting = Model.modal_mark_submitting_with_id modal m in
+                  ( submitting
                   , [
                       Cmd.Http_post
                         {
@@ -5722,6 +5724,7 @@ let submit_inline_modal ~now (m : Model.t) =
                           req =
                             Cmd.Post_board_create
                               {
+                                modal_submission_id;
                                 title = "[Goal Proposal] " ^ title;
                                 body;
                                 hearth = Some "goals";

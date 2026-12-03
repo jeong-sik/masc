@@ -3427,16 +3427,9 @@ let execute_post t ~epoch req =
               (Msg.Http_reply
                  { epoch; reply = Msg.Reply_turn_interrupt { keeper; target; result } });
             None
-        | Cmd.Post_board_create _ ->
+        | Cmd.Post_board_create { modal_submission_id; _ } ->
             let result = post_ack t ~path ~body in
-            Some
-              (Msg.Reply_action_ack
-                 {
-                   label = Say.make ~ko:"게시글 작성 완료" ~en:"Board post created";
-                   ack_scope = Msg.Ack_close_modal_and_refresh;
-                   for_modal = Some Nav.Board_new_post;
-                   result;
-                 })
+            Some (Msg.Reply_board_create { modal_submission_id; result })
         | Cmd.Post_board_comment { post_id; _ } ->
             let result = post_ack t ~path ~body in
             Some (Msg.Reply_board_comment { post_id; result })

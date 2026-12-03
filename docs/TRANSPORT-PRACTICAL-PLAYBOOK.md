@@ -53,9 +53,9 @@ Use that output as the regression proof before and after transport truth fixes.
 
 ## Recipes
 
-인증을 켠 서버의 MCP 요청과 단일 사용자 observer 구독에는 발급받은 bearer를
-`-H "Authorization: Bearer ${MASC_TOKEN}"`으로 전달한다. 토큰 발급 방법은
-[Dashboard 인증 안내](LOCAL-DASHBOARD-AUTH-RUNBOOK.md)에 있다.
+MCP 요청에는 `masc mcp-config`가 발급한 PAT를
+`-H "Authorization: Bearer ${MASC_TOKEN}"`으로 보낸다. 발급 방법은
+[로그인하기](guides/sign-in.ko.md)에 있다.
 
 ### 1. Streamable HTTP POST
 

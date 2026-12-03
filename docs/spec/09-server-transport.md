@@ -507,10 +507,7 @@ Admin 전용 HTTP 경로는 `with_token_permission_auth ~permission:CanAdmin`으
 토큰 발급을 시도한다. 미설정은 인증 비활성화를 뜻하지 않는다. 동기화·발급
 실패는 시작 로그에 남는다 (`Server_runtime_startup_credentials.sync_admin_token_env`).
 
-운영자 bearer 발급과 클라이언트 연결은
-[Local Dashboard Auth Runbook](../LOCAL-DASHBOARD-AUTH-RUNBOOK.md)을 따른다.
-`login --client-env VAR`는 발급된 토큰을 클라이언트가 읽을 환경변수 이름을
-선택하며, 서버의 요청 인증 방식을 변경하지 않는다.
+운영자 로그인과 클라이언트 연결은 [로그인하기](../guides/sign-in.ko.md)를 따른다.
 
 ### 7.6 CORS
 

@@ -17,7 +17,7 @@ export type MachineStreamSource = typeof machineStreamSources[number]
 
 type Frame =
   | { readonly kind: 'no_machine' }
-  | { readonly kind: 'changed'; readonly width: number; readonly height: number; readonly png: string }
+  | { readonly kind: 'changed'; readonly png: string }
 
 function decodeFrame(value: unknown, source: MachineStreamSource): Frame {
   if (isJsonRecord(value) && value.source_kind === source.captureKind) {
@@ -25,10 +25,8 @@ function decodeFrame(value: unknown, source: MachineStreamSource): Frame {
     const { state, change_count: count, incarnation, screen } = value
     if (state === 'changed' && typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
       && typeof incarnation === 'string' && incarnation.length > 0 && isJsonRecord(screen)
-      && screen.format === 'png' && typeof screen.png_base64 === 'string'
-      && typeof screen.width === 'number' && Number.isSafeInteger(screen.width) && screen.width > 0
-      && typeof screen.height === 'number' && Number.isSafeInteger(screen.height) && screen.height > 0) {
-      return { kind: state, width: screen.width, height: screen.height, png: screen.png_base64 }
+      && screen.format === 'png' && typeof screen.png_base64 === 'string') {
+      return { kind: state, png: screen.png_base64 }
     }
   }
   throw new Error('머신 화면 응답을 읽을 수 없습니다.')
@@ -41,9 +39,8 @@ async function decodePng(frame: Extract<Frame, { kind: 'changed' }>): Promise<Im
   return createImageBitmap(new Blob([bytes], { type: 'image/png' }))
 }
 
-function drawFrame(canvas: HTMLCanvasElement, frame: Extract<Frame, { kind: 'changed' }>, bitmap: ImageBitmap) {
-  const { width, height } = frame
-  if (bitmap.width !== width || bitmap.height !== height) throw new Error('화면 크기와 픽셀 수가 일치하지 않습니다.')
+function drawFrame(canvas: HTMLCanvasElement, bitmap: ImageBitmap) {
+  const { width, height } = bitmap
   const context = canvas.getContext('2d')
   if (!context) throw new Error('화면을 그릴 수 없습니다.')
   if (canvas.width !== width) canvas.width = width
@@ -71,24 +68,36 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   const [hasFrame, setHasFrame] = useState(false)
   const [inputStatus, setInputStatus] = useState('')
   const [sending, setSending] = useState(false)
-  const inFlight = useRef(false)
+  const inFlight = useRef<string | null>(null)
+  const unsent = useRef<string[]>([])
+  const reportInput = (line: string) => setInputStatus(unsent.current.length === 0
+    ? line
+    : line + ' · 앞 입력 처리 중이라 보내지 않음: ' + unsent.current.join(' '))
 
   // One input at a time: a machine call runs until the guest waits for the next key.
+  // An input made meanwhile is not queued, because it would reach a screen the
+  // person has not seen; it is named in the status line instead.
   const sendInput = async (path: string, body: unknown, sent: string) => {
-    if (inFlight.current || !isEpochCurrent(epoch)) return
-    inFlight.current = true
+    if (!isEpochCurrent(epoch)) return
+    if (inFlight.current !== null) {
+      unsent.current.push(sent)
+      reportInput(inFlight.current + ' 보내는 중…')
+      return
+    }
+    inFlight.current = sent
+    unsent.current = []
     setSending(true)
-    setInputStatus(sent + ' 보내는 중…')
+    reportInput(sent + ' 보내는 중…')
     try {
       const result = await apiMutate('POST', path, body, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
       if (!isEpochCurrent(epoch)) return
-      setInputStatus(result.ok ? sent + ' 전달됨' : sent + ' 실패: ' + result.error.message)
+      reportInput(result.ok ? sent + ' 전달됨' : sent + ' 실패: ' + result.error.message)
     } catch (error) {
       if (isEpochCurrent(epoch)) {
-        setInputStatus(sent + ' 실패: ' + (error instanceof Error ? error.message : String(error)))
+        reportInput(sent + ' 실패: ' + (error instanceof Error ? error.message : String(error)))
       }
     } finally {
-      inFlight.current = false
+      inFlight.current = null
       setSending(false)
     }
   }
@@ -181,7 +190,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
             void decodePng(frame).then((bitmap) => {
               try {
                 if (!newest() || !canvas.current) return
-                drawFrame(canvas.current, frame, bitmap)
+                drawFrame(canvas.current, bitmap)
                 setHasFrame(true)
                 setStatus('실시간 관전')
               } finally {

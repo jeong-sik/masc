@@ -28,15 +28,12 @@ type publication =
 
 let decode_pixels screen =
   let member name = Yojson.Safe.Util.member name screen in
-  match member "width", member "height", member "format", member "png_base64" with
-  | `Int width, `Int height, `String "png", `String encoded
-    when width > 0 && height > 0 && height <= Png_decode.default_max_pixels / width ->
+  match member "format", member "png_base64" with
+  | `String "png", `String encoded ->
       (match Base64.decode encoded with
-      | Ok png when Png_decode.image_dimensions png = Some (width, height) ->
-          Png_decode.decode_rgba png
-      | Ok _ -> Error "machine raster length does not match its dimensions"
+      | Ok png -> Png_decode.decode_rgba png
       | Error _ -> Error "machine raster is not base64")
-  | _ -> Error "machine raster is not a bounded PNG image"
+  | _ -> Error "machine raster is not a PNG image"
 
 let decode_frame ~source = function
   | `Assoc _ as json ->

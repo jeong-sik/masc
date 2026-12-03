@@ -6570,110 +6570,64 @@ let test_gemini_explicit_cache_timeout_budget_deduction () =
 ;;
 
 let test_ollama_kv_cache_telemetry_sync_and_stream () =
-  let sync_cases =
-    [ ( "prompt_eval_cached_count"
-      , {|{"model":"qwen3:8b","done":true,"done_reason":"stop","message":{"role":"assistant","content":"ok"},"prompt_eval_count":40,"prompt_eval_cached_count":200,"prompt_eval_duration":400000000,"eval_count":15,"eval_duration":300000000}|}
-      , 240
-      , 200 )
-    ; ( "negative prompt_eval_count full KV hit"
-      , {|{"model":"qwen3:8b","done":true,"done_reason":"stop","message":{"role":"assistant","content":"ok"},"prompt_eval_count":-1,"prompt_eval_cached_count":200,"eval_count":15}|}
-      , 200
-      , 200 )
-    ; ( "timings.cache_n"
-      , {|{"model":"qwen3:8b","done":true,"done_reason":"stop","message":{"role":"assistant","content":"ok"},"prompt_eval_count":50,"eval_count":10,"timings":{"cache_n":120}}|}
-      , 170
-      , 120 )
-    ; ( "prompt_tokens_details.cached_tokens"
-      , {|{"model":"qwen3:8b","done":true,"done_reason":"stop","message":{"role":"assistant","content":"ok"},"prompt_eval_count":100,"eval_count":10,"prompt_tokens_details":{"cached_tokens":60}}|}
-      , 100
-      , 60 )
-    ]
-  in
-  List.iter
-    (fun (label, response_body, expected_input, expected_cached) ->
-       Eio_main.run (fun env ->
-         try
-           Eio.Switch.run (fun sw ->
-             let endpoint = start_mock_server ~sw ~net:env#net response_body in
-             let config =
-               Provider_config.make
-                 ~kind:Provider_config.Ollama
-                 ~model_id:"qwen3:8b"
-                 ~base_url:endpoint
-                 ()
-             in
-             let outcome = Complete.complete ~sw ~net:env#net ~config ~messages () in
-             (match outcome.Llm_provider.Completion_outcome.result with
-              | Error _ -> failf "ollama sync %s failed" label
-              | Ok resp ->
-                (match resp.Types.usage with
-                 | Some u ->
-                   check int (label ^ " input_tokens") expected_input u.input_tokens;
-                   check int (label ^ " cache_read_input_tokens") expected_cached
-                     u.cache_read_input_tokens
-                 | None -> fail (label ^ " expected usage"));
-                check (option int) (label ^ " reported_cache_read_input_tokens")
-                  (Some expected_cached)
-                  (Types.reported_cache_read_input_tokens resp);
-                let cache_n =
-                  Option.bind resp.Types.telemetry (fun t ->
-                    Option.bind t.Types.timings (fun tm -> tm.Types.cache_n))
-                in
-                check (option int) (label ^ " timings.cache_n")
-                  (Some expected_cached) cache_n);
-             Eio.Switch.fail sw Exit)
-         with Exit -> ()))
-    sync_cases;
-  (* Streaming NDJSON path preserves KV cache telemetry end-to-end *)
-  Eio_main.run (fun env ->
-    try
-      Eio.Switch.run (fun sw ->
-        let ndjson =
-          {|{"model":"qwen3:8b","message":{"role":"assistant","content":"ok"},"done":false}|}
-          ^ "\n"
-          ^ {|{"model":"qwen3:8b","message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","prompt_eval_count":40,"prompt_eval_cached_count":200,"prompt_eval_duration":400000000,"eval_count":15,"eval_duration":300000000}|}
-          ^ "\n"
-        in
-        let endpoint = start_mock_server ~sw ~net:env#net ndjson in
-        let config =
-          Provider_config.make
-            ~kind:Provider_config.Ollama
-            ~model_id:"qwen3:8b"
-            ~base_url:endpoint
-            ()
-        in
-        let delta_cached = ref None in
+  let cases =
+    [ "native prefix hit", 11, ["prompt_eval_cached_count", `Int 8], 11, Some 8, 3
+    ; "native full hit", 11, ["prompt_eval_cached_count", `Int 11], 11, Some 11, 0
+    ; "reported zero", 11, ["prompt_eval_cached_count", `Int 0], 11, Some 0, 11
+    ; "unreported cache", 11, [], 11, None, 11
+    ; "negative count on a full hit", -1, ["prompt_eval_cached_count", `Int 200], 200, Some 200, 0
+    ; "llama.cpp timings", 50, ["timings", `Assoc ["cache_n", `Int 120]], 170, Some 120, 50
+    ; "compatible inclusive count", 100, ["prompt_tokens_details", `Assoc ["cached_tokens", `Int 60]], 100, Some 60, 40
+    ] in
+  let exercise stream (label, wire_count, cache_fields, total, cached, evaluated) =
+    Eio_main.run (fun env ->
+      try Eio.Switch.run (fun sw ->
+        let terminal = Yojson.Safe.to_string (`Assoc
+          ([ "model", `String "qwen3:8b"; "done", `Bool true; "done_reason", `String "stop"
+           ; "message", `Assoc ["role", `String "assistant"; "content", `String "ok"]
+           ; "prompt_eval_count", `Int wire_count; "prompt_eval_duration", `Int 400_000_000
+           ; "eval_count", `Int 15; "eval_duration", `Int 300_000_000 ] @ cache_fields)) in
+        let body =
+          if stream then
+            {|{"model":"qwen3:8b","message":{"role":"assistant","content":"hi"},"done":false}|}
+            ^ "\n" ^ terminal ^ "\n"
+          else terminal in
+        let endpoint = start_mock_server ~sw ~net:env#net body in
+        let config = Provider_config.make ~kind:Provider_config.Ollama ~model_id:"qwen3:8b" ~base_url:endpoint () in
+        let delta = ref None and prefill = ref None in
         let outcome =
-          Complete.complete_stream
-            ~sw
-            ~net:env#net
-            ~config
-            ~messages
-            ~on_event:(function
-              | Types.MessageDelta { usage = Some u; _ } ->
-                delta_cached := u.cache_read_input_tokens
-              | _ -> ())
-            ()
-        in
+          if stream then
+            Complete.complete_stream ~sw ~net:env#net ~config ~messages
+              ~on_telemetry:(function
+                | Telemetry_event.Prefill_complete { prompt_eval_tokens; cache_hit; _ } ->
+                  prefill := Some (prompt_eval_tokens, cache_hit)
+                | _ -> ())
+              ~on_event:(function
+                | Types.MessageDelta { usage = Some u; _ } -> delta := Some (u.input_tokens, u.cache_read_input_tokens)
+                | _ -> ()) ()
+          else Complete.complete ~sw ~net:env#net ~config ~messages () in
         (match outcome.Llm_provider.Completion_outcome.result with
-         | Error _ -> fail "ollama stream failed"
+         | Error _ -> failf "ollama %s failed" label
          | Ok resp ->
-           check (option int) "stream MessageDelta carries cache_read_input_tokens"
-             (Some 200) !delta_cached;
-           (match resp.Types.usage with
-            | Some u ->
-              check int "stream input_tokens" 240 u.input_tokens;
-              check int "stream cache_read_input_tokens" 200 u.cache_read_input_tokens
-            | None -> fail "expected stream usage");
-           check (option int) "stream reported_cache_read_input_tokens"
-             (Some 200) (Types.reported_cache_read_input_tokens resp);
-           let cache_n =
-             Option.bind resp.Types.telemetry (fun t ->
-               Option.bind t.Types.timings (fun tm -> tm.Types.cache_n))
-           in
-           check (option int) "stream timings.cache_n" (Some 200) cache_n);
+           let usage = match resp.Types.usage with Some u -> u | None -> fail (label ^ " missing usage") in
+           check int (label ^ " total input") total usage.input_tokens;
+           check int (label ^ " cached input") (Option.value ~default:0 cached) usage.cache_read_input_tokens;
+           check int (label ^ " output") 15 usage.output_tokens;
+           check (option int) (label ^ " reported cache") cached (Types.reported_cache_read_input_tokens resp);
+           let timings = match Option.bind resp.Types.telemetry (fun t -> t.Types.timings) with
+             | Some t -> t | None -> fail (label ^ " missing timings") in
+           check (option int) (label ^ " fresh prefill tokens") (Some evaluated) timings.prompt_n;
+           check (option int) (label ^ " cache timing") cached timings.cache_n;
+           check (option (float 0.000001)) (label ^ " prefill tokens per second")
+             (Some (float_of_int evaluated /. 0.4)) timings.prompt_per_second;
+           if stream then (
+             check (option (pair (option int) (option int))) (label ^ " usage delta")
+               (Some (Some total, cached)) !delta;
+             check (option (pair int bool)) (label ^ " prefill event")
+               (Some (evaluated, Option.value ~default:0 cached > 0)) !prefill));
         Eio.Switch.fail sw Exit)
-    with Exit -> ())
+      with Exit -> ()) in
+  List.iter (fun case -> exercise false case; exercise true case) cases
 ;;
 
 let () =

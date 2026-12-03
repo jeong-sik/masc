@@ -429,74 +429,9 @@ let parse_ollama_response ?(content_inline_reasoning = Capabilities.No_content_i
     let unreadable_tool_uses =
       if stop_reason = MaxTokens then [] else unreadable_tool_uses
     in
-    let prompt_n = Ollama_wire.optional_non_negative_int_member "prompt_eval_count" json in
-    let prompt_eval_count = Option.value ~default:0 prompt_n in
-    let kv_cache_read = Ollama_wire.extract_kv_cache_read json in
-    let input_tokens, cache_read_input_tokens, reported_cache_read =
-      Ollama_wire.resolve_prompt_tokens ~prompt_eval_count ~kv_cache_read
-    in
-    let predicted_n = Ollama_wire.optional_non_negative_int_member "eval_count" json in
-    let output_tokens = Option.value ~default:0 predicted_n in
-    let usage =
-      if input_tokens = 0 && output_tokens = 0
-      then None
-      else
-        Some
-          { input_tokens
-          ; output_tokens
-          ; cache_creation_input_tokens = 0
-          ; cache_read_input_tokens
-          ; cost_usd = None
-          }
-    in
-    let telemetry =
-      let system_fingerprint = None in
-      (* Ollama reports durations in nanoseconds. Surface them as
-       inference_timings so downstream can distinguish hardware
-       decode rate from wall-clock tok/s. *)
-      let timings =
-        let prompt_ns =
-          Ollama_wire.optional_non_negative_int_member "prompt_eval_duration" json
-        in
-        let predicted_ns =
-          Ollama_wire.optional_non_negative_int_member "eval_duration" json
-        in
-        let cache_n = reported_cache_read in
-        let any_set =
-          Option.is_some prompt_n
-          || Option.is_some prompt_ns
-          || Option.is_some predicted_n
-          || Option.is_some predicted_ns
-          || Option.is_some cache_n
-        in
-        if not any_set
-        then None
-        else (
-          let ms_of_ns ns_opt = Option.map (fun ns -> float_of_int ns /. 1e6) ns_opt in
-          let per_second n_opt ns_opt =
-            match n_opt, ns_opt with
-            | Some n, Some ns when n >= 0 && ns > 0 ->
-              Some (float_of_int n /. (float_of_int ns /. 1e9))
-            | Some _, Some _ | Some _, None | None, Some _ | None, None -> None
-          in
-          Some
-            { Types.prompt_n
-            ; prompt_ms = ms_of_ns prompt_ns
-            ; prompt_per_second = per_second prompt_n prompt_ns
-            ; predicted_n
-            ; predicted_ms = ms_of_ns predicted_ns
-            ; predicted_per_second = per_second predicted_n predicted_ns
-            ; cache_n
-            })
-      in
-      let reasoning_tokens = None in
-      Some
-        { Types.default_inference_telemetry with
-          system_fingerprint
-        ; timings
-        ; reasoning_tokens
-        }
-    in
+    let usage, timings = Ollama_wire.response_measurements json in
+    let reported_cache_read = Option.bind timings (fun (t : Types.inference_timings) -> t.cache_n) in
+    let telemetry = Some { Types.default_inference_telemetry with timings } in
     let model = Cli_common_json.member_str "model" json in
     Ok
       { id = json |> member "model" |> to_string_option |> Option.value ~default:"ollama"

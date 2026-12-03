@@ -176,8 +176,14 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
       })
       if (!current() || controller.signal.aborted || currentRevision !== frame.revision) return
       pendingDraw = null
-      if (!result.ok && (result.error.kind === 'network' || result.error.kind === 'timeout')) {
-        // The server may have accepted this draw. Recheck the pinned moment.
+      if (result.ok && result.value.state === 'ready' && result.value.revision === frame.revision
+        && result.value.moment === frame.moment && result.value.source_revision === frame.source_revision) {
+        if (!document.hidden) showPainting(result.value)
+        return
+      }
+      if (result.ok || result.error.kind === 'network' || result.error.kind === 'timeout'
+        || result.error.kind === 'decode') {
+        // A lost body or a receipt for a different frame leaves this draw unconfirmed.
         attempt = { revision: frame.revision, state: 'uncertain' }
         void refresh()
         return
@@ -185,21 +191,14 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
       // A hidden tab keeps the attempt: the pinned read on return settles the
       // outcome, and a same-edition miss then waits for the viewer's Retry.
       if (document.hidden) return
-      if (result.ok && result.value.state === 'ready' && result.value.revision === frame.revision
-        && result.value.moment === frame.moment && result.value.source_revision === frame.source_revision) {
-        showPainting(result.value)
-      } else if (result.ok) {
-        clearPainting({ kind: 'error', message: '요청한 기억 장면의 판본을 확인할 수 없습니다.' })
-      } else {
-        const reason = result.error.code ?? result.error.message
-        if (reason === 'scene_moment_retired') recoverRetiredMoment()
-        else if (reason === 'scene_changed') {
-          clearPainting({ kind: 'loading' })
-          void refresh()
-        } else if (reason === 'generation_in_progress') later()
-        else if (reason === 'generation_outcome_unknown') clearPainting({ kind: 'unknown' })
-        else clearPainting(failure(result.error))
-      }
+      const reason = result.error.code ?? result.error.message
+      if (reason === 'scene_moment_retired') recoverRetiredMoment()
+      else if (reason === 'scene_changed') {
+        clearPainting({ kind: 'loading' })
+        void refresh()
+      } else if (reason === 'generation_in_progress') later()
+      else if (reason === 'generation_outcome_unknown') clearPainting({ kind: 'unknown' })
+      else clearPainting(failure(result.error))
     }
     async function refresh(newMoment = false) {
       if (!current() || document.hidden) return

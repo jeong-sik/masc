@@ -924,7 +924,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }
   })
 
-  it.each(['ready', 'missing'] as const)('checks the pinned draw after its response is lost and metadata is %s', async state => {
+  it.each([
+    ['network failure', 'ready'], ['network failure', 'missing'],
+    ['truncated body', 'ready'], ['truncated body', 'missing'],
+    ['wrong moment', 'ready'], ['wrong moment', 'missing'],
+  ] as const)('checks the pinned draw after %s when metadata is %s', async (receipt, state) => {
     const keeper = makeRosterKeeper()
     const path = `/api/v1/keepers/${keeper.name}/memory-scenes/chapel`
     const revision = 'a'.repeat(64)
@@ -937,6 +941,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const pin = url.searchParams.get('moment')
       if (init?.method === 'POST') {
         writes.push(pin)
+        if (receipt === 'truncated body') {
+          return new Response('{"state":', { status: 200, headers: { 'Content-Type': 'application/json' } })
+        }
+        if (receipt === 'wrong moment') {
+          return Response.json({ state: 'ready', revision, source_revision: revision, moment: moment + 1, refresh_after_ms: 900000 })
+        }
         throw new TypeError('The draw response was lost')
       }
       reads.push(pin)

@@ -95,7 +95,6 @@ let with_fixture env ?(ready = fun () -> true) fn =
         { base_path = workspace
         ; sw
         ; clock = Eio.Stdenv.clock env
-        ; tool_allowed_in_profile = (fun _ _ -> true)
         ; handle_request =
             (fun ?profile:_ ?mcp_session_id:_ ?otel_mcp_protocol_version:_
                  ?otel_transport_context:_ ~principal:_ ?auth_token:_ ?internal_keeper_runtime:_ _ -> `Null)

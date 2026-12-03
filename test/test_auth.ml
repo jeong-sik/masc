@@ -1280,7 +1280,6 @@ let test_resolved_bearer_role_matches_resolve_role () =
           (match Auth.find_token_credential dir ~token:raw_token with
            | Ok (Auth.Static_bearer _ as credential) ->
                raw_token, Auth.token_credential_bearer credential
-           | Ok (Auth.Oauth_access _) -> fail "a static bearer resolved as an OAuth record"
            | Error error -> fail (Masc_domain.masc_error_to_string error))
     in
     let internal_bearer () =

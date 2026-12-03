@@ -131,26 +131,6 @@ let test_refused_hosts () =
       ])
 ;;
 
-let test_document_fetch_refuses_before_connecting () =
-  with_net (fun env ->
-    let url =
-      match Auth_oauth_client_metadata.classify_client_id "https://10.0.0.7/meta.json" with
-      | Ok (Auth_oauth_client_metadata.Document url) -> url
-      | Ok (Auth_oauth_client_metadata.Registered _) | Error _ ->
-        fail "fixture must be a document URL"
-    in
-    match
-      Server_oauth_client_metadata_fetch.fetch
-        ~clock:(Eio.Stdenv.clock env)
-        ~net:(Eio.Stdenv.net env)
-        url
-    with
-    | Error reason ->
-      check string "refused by the address check"
-        "resolved address is not allowed: private-network address" reason
-    | Ok _ -> fail "a private address was fetched")
-;;
-
 module Rebinding_net = struct
   type tag = [ `Generic | `Unix ]
   type t = {
@@ -168,7 +148,7 @@ module Rebinding_net = struct
       t.attempted := ip :: !(t.attempted);
       (* Observe the destination without sending any packet. *)
       raise (Unix.Unix_error (Unix.ECONNREFUSED, "fixture TCP boundary", ""))
-    | `Unix _ -> fail "metadata fetch attempted a Unix socket"
+    | `Unix _ -> fail "the fetch attempted a Unix socket"
   let getnameinfo t = Eio.Net.getnameinfo t.net
   let listen t ~reuse_addr ~reuse_port ~backlog ~sw address =
     Eio.Net.listen t.net ~reuse_addr ~reuse_port ~backlog ~sw address
@@ -176,7 +156,9 @@ module Rebinding_net = struct
     Eio.Net.datagram_socket t.net ~reuse_addr ~reuse_port ~sw address
 end
 
-let test_document_fetch_binds_approved_dns_answer () =
+(* The link preview and image fetches resolve a host once, check the answer,
+   and connect only to it; a second lookup must not move the request. *)
+let test_fetch_binds_approved_dns_answer () =
   Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
     let lookups = ref 0 and attempted = ref [] in
     let net = Eio.Resource.T
@@ -197,11 +179,13 @@ let test_document_fetch_binds_approved_dns_answer () =
       method debug = env#debug
       method backend_id = env#backend_id
     end in
-    let url = match Auth_oauth_client_metadata.classify_client_id "https://provider.test/meta.json" with
-      | Ok (Auth_oauth_client_metadata.Document url) -> url
-      | _ -> fail "fixture must be a metadata document URL" in
+    let url = "https://provider.test/meta.json" in
     let result = Masc_http_client.with_scoped_pool ~sw ~env:routed (fun () ->
-      Server_oauth_client_metadata_fetch.fetch ~clock:env#clock ~net url) in
+      match Masc.Outbound_address.resolve_allowed_host ~net (Uri.of_string url) with
+      | Error _ -> fail "the fixture's first answer is a public address"
+      | Ok resolved_addresses ->
+        Masc_http_client.get_response_sync ~resolved_addresses ~clock:env#clock
+          ~timeout_sec:5.0 ~max_body_bytes:65_536 ~url ~headers:[] ()) in
     check bool "fixture refuses TCP" true (Result.is_error result);
     check int "only the admitted lookup occurs" 1 !lookups;
     check (list string) "only the admitted address reaches TCP"
@@ -220,12 +204,8 @@ let () =
         ; test_case "pinned request keeps curl on admitted addresses" `Quick
             test_pinned_request_keeps_curl_on_admitted_addresses
         ; test_case "refused hosts" `Quick test_refused_hosts
-        ; test_case
-            "document fetch refuses before connecting"
-            `Quick
-            test_document_fetch_refuses_before_connecting
-        ; test_case "document fetch binds the approved DNS answer" `Quick
-            test_document_fetch_binds_approved_dns_answer
+        ; test_case "fetch binds the approved DNS answer" `Quick
+            test_fetch_binds_approved_dns_answer
         ] )
     ]
 ;;

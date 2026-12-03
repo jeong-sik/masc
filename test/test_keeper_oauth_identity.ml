@@ -261,7 +261,7 @@ let test_authorize_url_proves_the_verifier () =
   (* The challenge has to be this verifier's, or the provider will refuse the
      redemption with nothing on our side saying why. *)
   check str "challenge is the verifier's"
-    (Auth_oauth.pkce_s256 pending.Keeper_oauth_flow.verifier)
+    (Pkce.s256 pending.Keeper_oauth_flow.verifier)
     (param query "code_challenge");
   check str "state is echoed back to us" pending.Keeper_oauth_flow.state
     (param query "state");

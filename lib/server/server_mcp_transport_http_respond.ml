@@ -29,7 +29,7 @@ let error_body ?(id = `Null) ?data ~(code : Mcp_error_code.t) msg :
     ]
 
 let respond_mcp_error ?(extra_headers = []) ?data ?id
-    ~(deps : Server_mcp_transport_http_types.deps) ~request_authority request reqd
+    ~(deps : Server_mcp_transport_http_types.deps) request reqd
     ~session_id ~protocol_version ~(code : Mcp_error_code.t) msg =
   let origin = deps.get_origin request in
   let id_for_body = Option.value ~default:`Null id in
@@ -39,8 +39,7 @@ let respond_mcp_error ?(extra_headers = []) ?data ?id
   let per_code_headers : (string * string) list =
     match code with
     | Mcp_error_code.Auth_error ->
-      [ ( "www-authenticate"
-        , Server_oauth_metadata.challenge_for_authority request_authority ) ]
+      [ ("www-authenticate", "Bearer") ]
     | Mcp_error_code.Not_ready -> [ ("retry-after", "2") ]
     | Mcp_error_code.Backpressure_shed -> [ ("retry-after", "1") ]
     | Mcp_error_code.Parse_error | Mcp_error_code.Invalid_request | Mcp_error_code.Method_not_found
@@ -110,7 +109,7 @@ let record_mcp_auth_reject ~endpoint ~claimed_agent ~token_presented
     ~reason:(mcp_auth_reject_reason_label failure)
 
 let respond_mcp_auth_error ~(deps : Server_mcp_transport_http_types.deps)
-    ~request_authority ~endpoint request reqd ~session_id ~protocol_version
+    ~endpoint request reqd ~session_id ~protocol_version
     (failure : Server_mcp_transport_http_types.auth_failure) =
   record_mcp_auth_reject ~endpoint
     ~claimed_agent:(Server_auth.agent_from_request request)
@@ -121,7 +120,7 @@ let respond_mcp_auth_error ~(deps : Server_mcp_transport_http_types.deps)
       (Option.map
          (fun code -> `Assoc [ ("auth_error_code", `String code) ])
          failure.auth_error_code)
-    ~code:Mcp_error_code.Auth_error ~deps ~request_authority request reqd
+    ~code:Mcp_error_code.Auth_error ~deps request reqd
     ~session_id ~protocol_version failure.message
 
 (* [respond_not_ready] is intentionally retained outside

@@ -1,4 +1,4 @@
-(** The 5 sub-tabs of [[2] Work]:
+(** Sub-tabs of [[2] Work]:
     1. [render_pipeline]: Goals Master-Detail with closed-sum [Goal_phase] badge,
        measure ratio gauge, unlinked-task/unattributed-Candle callout, rich
        Markdown measure & procedure (OSC 8 links, zero raw [board:p-...]),
@@ -12,11 +12,7 @@
     4. [render_inbox]: Rapid-fire triage split (Held Tool Calls -> Keeper Asks
        -> Goal Confirmations) with Markdown preview,
        structured tool args via [Json_tree], instant [a..d] choices, and clean
-       empty-state 24h Recent Decisions Audit + Approval/Sandbox Policy Summary.
-    5. [render_candle_scorecard]: Decaying balances + half-life decay curve
-       ([Chart.Time_series]), append-only [candle-ledger.jsonl] event table,
-       root-cause banner for [unattributed]/[backlog_fenced] Goals, contract
-       note (portrait accessories only), and Company/Keeper Leaderboard. *)
+       empty-state 24h Recent Decisions Audit + Approval/Sandbox Policy Summary. *)
 
 open Masc_tui_core
 open Masc_tui_term
@@ -78,13 +74,6 @@ val render_schedules :
   unit
 
 val render_inbox :
-  model:Model.t ->
-  cache:Card.Cache.t ->
-  rect:Rect.t ->
-  Cell_grid.t ->
-  unit
-
-val render_candle_scorecard :
   model:Model.t ->
   cache:Card.Cache.t ->
   rect:Rect.t ->

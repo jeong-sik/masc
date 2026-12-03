@@ -56,6 +56,13 @@ type atomic_replace_failure =
 
 val atomic_replace_failure_to_string : atomic_replace_failure -> string
 
+val save_file_atomic_staged
+  :  save_file:(string -> string -> unit)
+  -> string
+  -> string
+  -> (unit, atomic_replace_failure) Result.t
+(** {!save_file_atomic} with the original failure, backtrace and rename stage. *)
+
 val save_file_atomic_rename_only_staged
   :  save_file:(string -> string -> unit)
   -> string

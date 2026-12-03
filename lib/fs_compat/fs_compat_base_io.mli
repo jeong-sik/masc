@@ -135,6 +135,9 @@ type atomic_replace_failure =
 
 val atomic_replace_failure_to_string : atomic_replace_failure -> string
 
+val save_file_atomic_staged :
+  string -> string -> (unit, atomic_replace_failure) result
+
 val save_file_atomic_rename_only_staged :
   string -> string -> (unit, atomic_replace_failure) result
 

@@ -1,4 +1,5 @@
-; The Linux Keeper chat app (docs/rfc/RFC-native-keeper-chat-clients.md D6).
+; The Linux Keeper chat app (docs/rfc/RFC-native-keeper-chat-clients.md D6):
+; the GTK window over masc_desktop_session.
 ; It needs GTK through lablgtk3, which no other build installs, so it builds
 ; only when MASC_DESKTOP=on; opam sets it (masc-desktop.opam.template).
 ; Measured with dune 3.24.2: a missing library still fails @check for an
@@ -10,4 +11,13 @@
  (package masc-desktop)
  (enabled_if
   (= %{env:MASC_DESKTOP=off} on))
- (libraries lablgtk3))
+ (libraries
+  lablgtk3
+  masc_desktop_session
+  masc_desktop_store
+  masc_desktop_chat
+  eio
+  eio.unix
+  eio_main
+  unix
+  uri))

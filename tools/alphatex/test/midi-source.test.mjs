@@ -25,6 +25,16 @@ const expressive = [0,255,3,4,66,97,115,115, 0,0xb0,0,4, 0,0xc0,33,
   0x83,0x60,0x90,60,0, 0,64,0, 0,67,0,
   0,255,0x7f,4,0xff,0xfe,0xfd,0xfc, ...end]
 
+test('fallback track names keep source event bytes and existing names', () => {
+  const notes = [0, 0x90, 60, 90, 12, 60, 0, ...end] // running-status note release
+  const existing = [0, 0xff, 3, 4, ...Buffer.from('Lead'), ...notes]
+  const extra = [chunk('Xtra', Buffer.from('keep'))]
+  const source = importMidiSource(smf([notes, existing], { extra }))
+  const actual = exportMidiSource(source, { fallbackTrackNames: ['Bass', 'Other'] })
+  const labeled = [0, 0xff, 3, 4, ...Buffer.from('Bass'), ...notes]
+  assert.deepEqual(Buffer.from(actual), smf([labeled, existing], { extra }))
+})
+
 test('import, JSON save/reopen, harmony and note edits retain an expressive performance and opaque data', () => {
   const bytes = smf([conductor, expressive], { extra: [chunk('Xtra', Buffer.from([0,255,7]))] })
   const source = importMidiSource(bytes, { name: 'Performance experiment' })

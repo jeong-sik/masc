@@ -15,30 +15,47 @@ async function setup(t) {
   return { root, run: request => studioCommand(root, request) }
 }
 const lead = { id: 'lead', name: 'Lead', channel: 8, program: 12, notes: [{ tick: 0, duration: 240, pitch: 60, velocity: 70 }] }
+const trackNames = performance => performance.events
+  .filter(event => event.kind === 'meta' && event.type === 3)
+  .map(event => [event.track, event.tick, Buffer.from(event.data).toString('utf8')])
 const source = () => Buffer.from(exportMidiSource(midiSourceFromEvents([
+  { kind: 'meta', tick: 0, type: 3, data: [...Buffer.from('Named source')] },
   { kind: 'channel', tick: 0, bytes: [0x90, 67, 100] },
   { kind: 'channel', tick: 240, bytes: [0x80, 67, 12] },
   { kind: 'meta', tick: 240, type: 0x2f, data: [] },
 ], { ppq: 480 })))
 
 test('GP7 import retains the score and adds a playable part without changing the original', async t => {
-  const { run } = await setup(t)
+  const { root, run } = await setup(t)
   const { score } = readScore(String.raw`\title "Band"
-\tempo 80 \track "Guitar" \ro :4 0.6 r r r | \tempo 120 \rc 2 0.6 r r r |
+\tempo 80 \track "리듬 기타" \ro :4 0.6 r r r | \tempo 120 \rc 2 0.6 r r r |
 \track "Bass" :4 3.3 r r r | 5.3 r r r`)
   const data = Buffer.from(new alphaTab.exporter.Gp7Exporter().export(score)).toString('base64')
   const work = await run({ op: 'import', data, name: 'bass.gp' })
   assert.equal(work.tracks.length, score.tracks.length)
   assert.deepEqual(work.bars.map(bar => bar.index), [0, 1, 0, 1])
-  assert.deepEqual(work.tracks.map(track => track.name), ['Guitar', 'Bass'])
+  assert.deepEqual(work.tracks.map(track => track.name), ['리듬 기타', 'Bass'])
   assert.ok(work.tempos.some(event => event.bpm === 120) && work.tempos.some(event => event.bpm === 80))
   assert.ok(work.tracks[0].notes.length)
   const update = await run({ op: 'save', id: work.id, revision: work.revision, parts: [lead] })
   const reopen = await run({ op: 'open', id: work.id })
   assert.deepEqual(reopen.parts, update.parts)
   assert.equal((await run({ op: 'export', id: work.id, format: 'original' })).data, data)
+  // Export leaves the stored backing unchanged, including projects whose names live in score metadata.
+  const backingPath = join(root, 'studio-' + work.id, 'backing.mid')
+  const backingBytes = await readFile(backingPath)
+  const backing = midiSourcePattern(importMidiSource(backingBytes))
+  const names = [[0, 0, '리듬 기타'], [1, 0, 'Bass'], [2, 0, 'Lead']]
+  const full = await run({ op: 'export', id: reopen.id, format: 'midi' })
+  const mix = midiSourcePattern(importMidiSource(Buffer.from(full.data, 'base64')))
+  assert.deepEqual(trackNames(mix), names)
+  const noteEvents = notes => notes.map(n => [n.track, n.start, n.duration, n.channel, n.pitch, n.velocity])
+  assert.deepEqual(noteEvents(mix.notes.filter(n => n.track < 2)), noteEvents(backing.notes))
+  assert.deepEqual(noteEvents(mix.notes.filter(n => n.track === 2)), [[2, 0, 240, 8, 60, 70]])
+  assert.deepEqual(await readFile(backingPath), backingBytes)
   const solo = await run({ op: 'export', id: work.id, format: 'midi', audibleTracks: [lead.id] })
   const performance = midiSourcePattern(importMidiSource(Buffer.from(solo.data, 'base64')))
+  assert.deepEqual(trackNames(performance), names)
   assert.deepEqual(performance.notes.map(note => [note.pitch, note.start, note.duration]), [[60, 0, 240]])
   assert.ok(performance.events.some(event => event.type === 0x58))
 })
@@ -47,6 +64,8 @@ test('MIDI edits, stale save, historical save-as and independent source bytes', 
   const { run } = await setup(t)
   const data = source().toString('base64')
   const work = await run({ op: 'import', name: 'test.mid', data })
+  assert.equal(work.tracks[0].name, 'Named source')
+  assert.equal((await run({ op: 'export', id: work.id, format: 'midi' })).data, data)
   const id = work.tracks[0].notes[0].id
   const insert = { kind: 'insert', track: 0, channel: 0, tick: 245, duration: 60, pitch: 72, velocity: 42 }
   const preview = await run({ op: 'open', id: work.id, revision: work.revision, edits: [insert] })
@@ -62,6 +81,7 @@ test('MIDI edits, stale save, historical save-as and independent source bytes', 
   assert.notEqual(fork.id, work.id)
   const result = await run({ op: 'export', id: work.id, format: 'midi' })
   const perf = midiSourcePattern(importMidiSource(Buffer.from(result.data, 'base64')))
+  assert.deepEqual(trackNames(perf), [[0, 0, 'Named source'], [1, 0, 'Lead']])
   assert.deepEqual(perf.notes.map(note => note.pitch).sort(), [60,68])
   assert.equal((await run({ op: 'export', id: work.id, format: 'original' })).data, data)
 })

@@ -164,7 +164,11 @@ function partEvents(part) {
 
 export async function performanceMidi(doc, source, parts, audibleTracks) {
   if (audibleTracks === undefined && parts.some(part => part.solo)) audibleTracks = parts.filter(part => part.solo && !part.muted).map(part => part.id)
-  if (audibleTracks === undefined) return Buffer.from(exportMidiSource(source, { additionalTracks: parts.filter(part => !part.muted).map(partEvents) }))
+  // Existing GP projects store score track names separately from their generated backing.mid.
+  const fallbackTrackNames = doc.kind === 'gp' ? doc.trackNames : undefined
+  if (audibleTracks === undefined) {
+    return Buffer.from(exportMidiSource(source, { fallbackTrackNames, additionalTracks: parts.filter(part => !part.muted).map(partEvents) }))
+  }
   if (audibleTracks !== undefined && (!Array.isArray(audibleTracks) || audibleTracks.some(id => typeof id !== 'string'))) {
     throw new Error('Expected a list of audible track IDs')
   }
@@ -194,5 +198,5 @@ export async function performanceMidi(doc, source, parts, audibleTracks) {
     if (audible.has(part.id)) tracks.push(partEvents(part))
   }
   if (horizon > performance.ticks) tracks[0][tracks[0].length - 1] = endTrack(horizon)
-  return encodeMidiFile({ division: info.timing.ppq, tracks })
+  return encodeMidiFile({ division: info.timing.ppq, tracks, fallbackTrackNames })
 }

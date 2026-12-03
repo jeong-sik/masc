@@ -297,6 +297,12 @@ function* encodedEvents(events) {
   }
 }
 function encodeTrack(events) { return chunk('MTrk', Buffer.concat(Array.from(encodedEvents(events)))) }
+function fallbackTrackNamePrefix(events, name) {
+  if (typeof name !== 'string' || !name || events.some(event => event.kind === 'meta' && event.type === 3)) return null
+  const label = { kind: 'meta', tick: 0, type: 3, data: Buffer.from(name) }
+  return Buffer.concat(Array.from(encodedEvents([label])))
+}
+
 export function midiSourceFromEvents(events, { ppq, ...options } = {}) {
   return midiSourceFromTracks([events], { ppq, ...options })
 }
@@ -326,30 +332,34 @@ export function midiSourceFromTracks(tracks, { ppq, ...options } = {}) {
 
 // New SMF documents share the provenance editor's raw-event encoder. It emits
 // explicit statuses across metadata/SysEx and retains F7 escape packet bytes.
-export async function encodeMidiFile({ division, tracks, extraChunks = [] }, { checkpoint } = {}) {
+export async function encodeMidiFile({ division, tracks, extraChunks = [], fallbackTrackNames }, { checkpoint } = {}) {
   integer(division, 'MIDI PPQ division', 1, 0x7fff)
   integer(tracks.length, 'MIDI track count', 1, 0xffff)
   const header = Buffer.alloc(6)
   header.writeUInt16BE(1); header.writeUInt16BE(tracks.length, 2); header.writeUInt16BE(division, 4)
   const parts = [chunk('MThd', header)]
-  for (const events of tracks) {
-    const bytes = []
+  for (const [index, events] of tracks.entries()) {
+    const prefix = fallbackTrackNamePrefix(events, fallbackTrackNames?.[index])
+    const bytes = prefix ? [prefix] : []
     for (const event of encodedEvents(events)) { await checkpoint?.(); bytes.push(event) }
     parts.push(chunk('MTrk', Buffer.concat(bytes)))
   }
   return Buffer.concat([...parts, ...extraChunks.map(value => chunk(value.type, value.data))])
 }
-export function exportMidiSource(source, { additionalTracks = [] } = {}) {
+export function exportMidiSource(source, { additionalTracks = [], fallbackTrackNames } = {}) {
   const parsed = materialize(source)
-  if (!additionalTracks.length && !source.changes.length && !source.insertions.length && !source.orders?.length) return Uint8Array.from(parsed.bytes)
+  if (!fallbackTrackNames?.length && !additionalTracks.length && !source.changes.length && !source.insertions.length && !source.orders?.length) return Uint8Array.from(parsed.bytes)
   const touched = new Set([...source.insertions.map(event => event.track), ...(source.orders ?? []).map(order => order.track)])
   for (const patch of source.changes) touched.add(Number(patch.id.split(':')[0]))
   let index = 0
   const parts = parsed.parts.map(part => {
     if (part.type !== 'MTrk') return part.bytes
     const track = index++
-    if (!touched.has(track)) return part.bytes
-    return encodeTrack(parsed.tracks[track])
+    const events = parsed.tracks[track]
+    const prefix = fallbackTrackNamePrefix(events, fallbackTrackNames?.[track])
+    if (!touched.has(track) && !prefix) return part.bytes
+    const data = touched.has(track) ? Buffer.concat(Array.from(encodedEvents(events))) : part.data
+    return chunk('MTrk', prefix ? Buffer.concat([prefix, data]) : data)
   })
   if (additionalTracks.length) {
     if (parsed.format === 2 && parsed.tracks.length > 1) throw new Error('Choose a single performance before adding parts')

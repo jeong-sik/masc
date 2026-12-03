@@ -87,6 +87,7 @@
 - Keep unavailable Task durations distinct from measured zero milliseconds in approval and cancellation telemetry. (#56857)
 - A late Board post or goal proposal response leaves newer drafts and submissions intact. A failed submission keeps its original attachments for retry. (#56863)
 - Closing a Board draft retires its file and clipboard uploads. Late or duplicate completions leave subsequent drafts and their pending uploads intact. (#56864)
+- Under multi-account access a DOS controller holder with no legacy credential file (an Admin under its User_id, an invited player under its Player credential name) is no longer read as departed, so a caller out of turn can no longer take the controller. The authorization log decides: an active person or Player credential keeps it, an ended credential is `credential_expired`, an unknown name is `no_credential`, and an unreadable zone keeps the holder. `test_lane_addon_live_route` faults on LOADALL instead of `lea ax, ax`, which the 80286 core now handles as INT 6. (#56848)
 
 ### Internal
 
@@ -130,6 +131,7 @@
   The host callers read the host file once; a sandbox session is given the
   endpoint's project root and document (#56788).
 - The server startup phase is one type: `Server_startup_state.phase` is `Server_state_product.phase`, so its four values, its derivation and its wire string exist once. (#56833)
+- Remove the mission read owner and its HTTP core (`Server_dashboard_mission_observation`, `Server_dashboard_http_core_mission`), the mission entries of the `Server_dashboard_http_core` facade (also reachable through `Server_dashboard_http`) and `dashboard_briefing_timeout_s`. Nothing called them after the briefing routes and the refresh loop were removed; the `masc.server` library interface no longer has them (#56867).
 
 ### Changed
 
@@ -200,6 +202,8 @@
 - Source-backed Keeper memory uses a shared dispatch path for write notifications. A committed revision's notification completes before the write-attempt observer runs. (#56847)
 - Use one form-ownership check for successful and failed TUI action acknowledgements, including Harness notes hashes and add-on instance IDs. (#56852)
 - Move generic TUI action acknowledgements into a dedicated reducer that settles the form, applies view refreshes and records HTTP failures. (#56853)
+- Music Studio follows the Dashboard and TUI themes for tracks, waveforms, selections and on-screen scores. Printed scores keep their paper colors. (#56770).
+- Keeper Runtime Trace now renders the visible JSON page and avoids formatting rows outside the terminal when scrolling (#56858).
 
 ### Added
 
@@ -236,6 +240,10 @@
 - Render private Candle postcard editions from a current Keeper memory with its authorized image provider, and preserve the chosen image across redraws. (#56798)
 - Retrying the same postcard version reopens a saved edition. If an interrupted image request may already have reached the provider, retrying that version reports an unknown outcome without submitting it again. (#56798)
 - Choose a memory, draw and compare postcards in the dashboard. Open a selected personal memory’s gallery from the TUI with `o`. (#56799)
+- Edit a WAV recording's frame range, gain and fades in a revisioned Music Studio project, with separate exports for the edited audio and original file. (#56726).
+- Open a WAV in the Music Studio Lane from the terminal or Dashboard, select a region on its waveform, audition gain and fades, and export the edited recording. (#56737).
+- Enter dotted, double-dotted and triplet rhythms in the Music Studio piano roll, step over rests and tie adjacent notes into a single MIDI attack in the Dashboard and TUI (#56809).
+- Recover hosted runtime token samples by request ID after a disconnect or restart and read their recorded verdict without repeating the provider call. (#56843)
 
 ### Removed
 

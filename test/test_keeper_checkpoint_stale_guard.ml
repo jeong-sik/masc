@@ -179,7 +179,10 @@ let test_measured_save_counts_noop_and_fallback () =
       (decode_head_files ~session_dir canonical).turn_count;
     check bool "the archive propagates the complete interruption" true propagated;
     check bool "an interrupted link creates no fallback copy" false (Sys.file_exists (archive interrupted));
-    check bool "an interrupted link leaves the preceding archive in place" true (Sys.file_exists history))
+    let archived = decode_head_files ~session_dir history in
+    check (testable Yojson.Safe.pp Yojson.Safe.equal)
+      "the preceding archive still restores its original checkpoint"
+      (Agent_core.Checkpoint.to_json next) (Agent_core.Checkpoint.to_json archived))
 
 let test_retained_payload_counts_nested_files_once () =
   let session_dir = temp_dir () in

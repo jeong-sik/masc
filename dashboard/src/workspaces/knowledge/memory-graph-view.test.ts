@@ -653,6 +653,7 @@ describe('MemoryGraphView', () => {
       target.dispatchEvent(event)
     }
 
+    await vi.waitFor(() => expect(pan().x).toBeGreaterThan(0))
     const start = pan()
     touch(territory, 'pointerdown', 10, 10)
     touch(territory, 'pointermove', 17, 14)
@@ -687,6 +688,7 @@ describe('MemoryGraphView', () => {
       Object.defineProperties(event, { pointerId: { value: id }, pointerType: { value: 'touch' } })
       target.dispatchEvent(event)
     }
+    await vi.waitFor(() => expect(pose().x).toBeGreaterThan(0))
     const before = pose()
     act(() => {
       touch(node, 'pointerdown', 1, 400, 200)

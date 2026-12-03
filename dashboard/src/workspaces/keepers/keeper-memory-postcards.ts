@@ -81,6 +81,12 @@ export function KeeperMemoryPostcards({ keeper, fact, onClose, onAccessLost }: {
           case 'generator_unavailable':
             setError('이미지 생성 런타임을 사용할 수 없습니다. 런타임 설정을 확인한 뒤 다시 시도하세요.')
             break
+          case 'personal_generator_unavailable':
+            setError('이 Keeper에 연결된 개인 계정에서 이미지를 생성할 수 없습니다. 할당된 런타임의 이미지 출력을 확인하세요.')
+            break
+          case 'provider_account_busy':
+            setError('연결된 이미지 생성 계정이 사용 중입니다. 잠시 뒤 같은 요청을 다시 시도하세요.')
+            break
           case 'equipment_unavailable':
             setError('Keeper의 장비를 읽을 수 없습니다. 장비를 확인한 뒤 다시 시도하세요.')
             break

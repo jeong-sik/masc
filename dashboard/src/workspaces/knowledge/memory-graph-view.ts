@@ -847,6 +847,15 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const territoryFocus = useRef<string | null>(null)
   const shellRef = useRef<HTMLElement | null>(null)
   const stageRef = useRef<HTMLDivElement>(null)
+  const atlasTabRef = useRef<HTMLButtonElement>(null)
+  const restoreEmptyMapFocus = useRef(false)
+  const attachStage = useCallback((element: HTMLDivElement | null) => {
+    const previous = stageRef.current
+    stageRef.current = element
+    if (!element && restoreEmptyMapFocus.current && previous?.contains(previous.ownerDocument.activeElement)) {
+      atlasTabRef.current?.focus({ preventScroll: true })
+    }
+  }, [])
   const canvasRef = useRef<SVGSVGElement>(null)
   const zoomRef = useRef(zoom)
   zoomRef.current = zoom
@@ -903,6 +912,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const activeGraphLayout = !overviewTab && isDependencyMap ? readPrimaryMap() : activeSourceLayout
   const preparedGraph = overviewTab ? null : prepareMemoryGraph(activeGraphLayout)
   const isAtlas = activeGraphLayout.mode === 'world'
+  restoreEmptyMapFocus.current = isAtlas && tab === 'categories' && activeGraphLayout.nodes.length === 0
   const sharedClaimId = props.worldSelection?.claimId ?? null
   const selectionContext = props.worldSelection?.context
   const selectedNodeId = props.worldSelection
@@ -1798,6 +1808,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             type="button"
             role="tab"
             class="mg-seg-btn"
+            ref=${atlasTabRef}
             data-testid="mg-tab-categories"
             aria-selected=${tab === 'categories' || Boolean(props.chronologyPane && (tab === 'mermaid' || tab === 'tree'))}
             onClick=${() => selectTab('categories')}
@@ -1963,7 +1974,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         ${activeGraphLayout.nodes.length === 0
           ? html`<div class="mg-empty" role="status">현재 조건에 해당하는 메모리 노드나 병합 이벤트가 없습니다.</div>`
           : html`
-              <div class=${showAtlasIndex ? 'mg-stage-wrap mg-stage-wrap--index' : 'mg-stage-wrap'} ref=${stageRef}
+              <div class=${showAtlasIndex ? 'mg-stage-wrap mg-stage-wrap--index' : 'mg-stage-wrap'} ref=${attachStage}
                 onFocusIn=${keepFocusedAtlasSurface}>
                 ${showAtlasIndex ? html`
                   <div class="mg-atlas-index-wrap" onKeyDown=${(event: KeyboardEvent) => {

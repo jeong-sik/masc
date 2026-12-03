@@ -9,7 +9,7 @@
 
 (** {1 Types} *)
 
-type phase =
+type phase = Server_state_product.phase =
   | Blocking    (** Bootstrapping — HTTP not serving yet *)
   | Lazy        (** Serving, but some background tasks still pending *)
   | Ready       (** Fully ready *)

@@ -135,12 +135,12 @@ let test_apply_lazy_event () =
   in
   check (of_pp S.Lazy_task_queue.pp) "complete" Complete state.lazy_tasks
 
-(* ── Derived Flat Phase ─────────────────────────────────── *)
+(* ── Phase ──────────────────────────────────────────────── *)
 
-let test_derive_flat_phase () =
+let test_derive_phase () =
   let check_phase expected state =
-    check (of_pp S.pp_flat_phase) (S.flat_phase_to_string expected) expected
-      (S.derive_flat_phase state)
+    check (of_pp S.pp_phase) (S.phase_to_string expected) expected
+      (S.derive_phase state)
   in
   check_phase Blocking { S.initial with lifecycle = Booting };
   check_phase Degraded
@@ -167,6 +167,14 @@ let test_derive_flat_phase () =
     { S.initial with lifecycle = Draining; readiness = Ready };
   check_phase Blocking
     { S.initial with lifecycle = Draining; readiness = NotReady }
+
+(* The startup state's phase is the product's phase, not a second type with the
+   same four names: the annotation does not compile if they differ, and the
+   product's wire string is the one the startup state reports. *)
+let test_startup_state_reuses_the_phase () =
+  let phase : S.phase = Masc.Server_startup_state.Degraded in
+  check string "one wire string for the phase" (S.phase_to_string phase)
+    (Masc.Server_startup_state.phase_to_string phase)
 
 (* ── JSON Serialization ─────────────────────────────────── *)
 
@@ -259,8 +267,9 @@ let () =
        [ test_case "lifecycle_chain" `Quick test_apply_lifecycle_event;
          test_case "lazy_events" `Quick test_apply_lazy_event;
        ]);
-      ("derive_flat_phase",
-       [ test_case "mappings" `Quick test_derive_flat_phase;
+      ("derive_phase",
+       [ test_case "mappings" `Quick test_derive_phase;
+         test_case "startup state reuses it" `Quick test_startup_state_reuses_the_phase;
        ]);
       ("json",
        [ test_case "product_to_json" `Quick test_product_to_json;

@@ -99,17 +99,22 @@ val apply_lazy_event :
 val apply_readiness_event :
   product -> Readiness.event -> (product, string) result
 
-(** {7 Derived Flat Phase} *)
+(** {7 Phase} *)
 
-type flat_phase =
-  | Blocking
-  | Lazy
-  | Ready
-  | Degraded
+(** The server's startup phase, derived from the product state.
+    [Server_startup_state.phase] is this type. *)
+type phase =
+  | Blocking    (** Bootstrapping — HTTP not serving yet *)
+  | Lazy        (** Serving, but some background tasks still pending *)
+  | Ready       (** Fully ready *)
+  | Degraded    (** A lazy task failed; serving with [last_error] set *)
 
-val derive_flat_phase : product -> flat_phase
-val flat_phase_to_string : flat_phase -> string
-val pp_flat_phase : Format.formatter -> flat_phase -> unit
+val derive_phase : product -> phase
+
+(** Wire string: ["blocking" | "lazy" | "ready" | "degraded"]. *)
+val phase_to_string : phase -> string
+
+val pp_phase : Format.formatter -> phase -> unit
 
 (** {8 Serialization} *)
 

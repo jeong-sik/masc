@@ -1,4 +1,4 @@
-type phase =
+type phase = Server_state_product.phase =
   | Blocking
   | Lazy
   | Ready
@@ -37,14 +37,6 @@ let to_product (current : t) : Server_state_product.product =
     readiness;
     last_error = current.last_error;
   }
-
-let derive_phase (product : Server_state_product.product) : phase =
-  let open Server_state_product in
-  match derive_flat_phase product with
-  | Blocking -> Blocking
-  | Lazy -> Lazy
-  | Ready -> Ready
-  | Degraded -> Degraded
 
 let of_product (product : Server_state_product.product) (started_at : float)
     (path_diagnostics : Yojson.Safe.t option)
@@ -86,11 +78,7 @@ let update f = Atomic_util.update state f
    wall-clock sampling is confined to this observation boundary. *)
 let wall_clock_now = Unix.gettimeofday
 
-let phase_to_string = function
-  | Blocking -> "blocking"
-  | Lazy -> "lazy"
-  | Ready -> "ready"
-  | Degraded -> "degraded"
+let phase_to_string = Server_state_product.phase_to_string
 
 (* ── Observation ────────────────────────────────────────── *)
 

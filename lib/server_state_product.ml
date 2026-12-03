@@ -194,15 +194,16 @@ let apply_readiness_event state event =
   | Ok () -> Ok new_state
   | Error reason -> Error reason
 
-(* ── Derived Flat Phase (backward compatibility) ────────── *)
+(* ── Phase ──────────────────────────────────────────────── *)
 
-type flat_phase =
+(* The server's one startup phase. [Server_startup_state.phase] is this type. *)
+type phase =
   | Blocking
   | Lazy
   | Ready
   | Degraded
 
-let derive_flat_phase (state : product) : flat_phase =
+let derive_phase (state : product) : phase =
   match state.lifecycle, state.last_error, state.lazy_tasks, state.readiness with
   | Lifecycle.Booting, _, _, _ -> Blocking
   | Lifecycle.Serving, Some _, _, Readiness.Ready -> Degraded
@@ -213,13 +214,13 @@ let derive_flat_phase (state : product) : flat_phase =
   | Lifecycle.Stopped, _, _, _ -> Blocking
   | Lifecycle.Serving, _, _, Readiness.NotReady -> Blocking
 
-let flat_phase_to_string = function
+let phase_to_string = function
   | Blocking -> "blocking"
   | Lazy -> "lazy"
   | Ready -> "ready"
   | Degraded -> "degraded"
 
-let pp_flat_phase fmt p = Format.fprintf fmt "%s" (flat_phase_to_string p)
+let pp_phase fmt p = Format.fprintf fmt "%s" (phase_to_string p)
 
 (* ── Serialization ──────────────────────────────────────── *)
 
@@ -233,10 +234,5 @@ let product_to_json state =
        `Assoc [("pending", `List (List.map (fun t -> `String t) tasks))]);
     ("readiness", `String (Readiness.phase_to_string state.readiness));
     ("last_error", Json_util.string_opt_to_json state.last_error);
-    ("flat_phase",
-     `String (match derive_flat_phase state with
-       | Blocking -> "blocking"
-       | Lazy -> "lazy"
-       | Ready -> "ready"
-       | Degraded -> "degraded"));
+    ("flat_phase", `String (phase_to_string (derive_phase state)));
   ]

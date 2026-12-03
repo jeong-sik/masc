@@ -463,9 +463,8 @@ let test_memory_scenes () =
   Fun.protect ~finally:(fun () ->
     Runtime.For_testing.restore previous_runtime;
     Runtime_startup_state.set previous_startup) @@ fun () ->
-  let configure ~image_output =
+  let install_model ~image_output api_name =
     let config_path = Filename.concat base_path "scene-runtime.toml" in
-    let api_name = if image_output then "gpt-image-1" else "fixture-vision-reader" in
     Fs_compat.save_file config_path (Printf.sprintf {|
 [runtime]
 default = "fixture.scene"
@@ -481,6 +480,9 @@ supports-image-output = %b
 [fixture.scene]
 |} api_name image_output);
     Runtime.init_default ~config_path |> require_ok Fun.id
+  in
+  let configure ~image_output =
+    install_model ~image_output (if image_output then "gpt-image-1" else "fixture-vision-reader")
   in
   let state = Option.get (Server_auth.For_testing.snapshot_server_state ()) in
   let room keeper = "/api/v1/keepers/" ^ keeper ^ "/memory-scenes/chapel" in
@@ -698,29 +700,42 @@ supports-image-output = %b
   check bool "the crown was committed" true
     (Keeper_portrait_item.in_slot equipped (Keeper_portrait_item.slot crown) = Some crown);
   record [Candle_event.Equipped { keeper = keeper_name; slot = Keeper_portrait_item.slot crown; choice = Default }];
-  let equipment_reads = ref 0 in
-  let read_equipment ~base_path ~keeper =
-    let equipment = Candle_equipment.read_persisted ~now:Time_compat.now ~base_path ~keeper in
-    incr equipment_reads;
-    (* The first read locates the edition. Pause the last check, after the
-       private bytes have been loaded but before the response can use them. *)
-    if !equipment_reads <> 2 then equipment else
-      let withdrawn, signal = Eio.Promise.create () in
-      fst (Eio.Fiber.pair
-        (fun () -> Eio.Promise.await withdrawn; equipment)
-        (fun () ->
-          let request : Tui_wire.retraction_request =
-            { keeper; plan_id = "retract-during-scene-equipment"
-            ; memory_id = Types.memory_id_of_claim ordinary_claim
-            ; reason = Option.get (Tui_wire.reason_of_input "withdrawn during equipment read") } in
-          (match post_retraction ~state ~actor:(Masc_test_rbac_fixture.admin_actor fx) request with
-           | Tui_wire.Retracted _ -> ()
-           | _ -> fail "fixture memory was not withdrawn");
-          Eio.Promise.resolve signal ()))
+  let status, raw = during_final_memory (fun () ->
+    install_model ~image_output:true "fixture-second-painter") in
+  check int "replacing the painter during the last memory read blocks the loaded raster" 409 status;
+  check string "the old painter is refused" "scene_changed" (field (json_body raw) "error");
+  configure ~image_output:true;
+  let image_during change =
+    let equipment_reads = ref 0 in
+    let read_equipment ~base_path ~keeper =
+      let equipment = Candle_equipment.read_persisted ~now:Time_compat.now ~base_path ~keeper in
+      incr equipment_reads;
+      (* The first read locates the edition. Pause the last check, after the
+         private bytes have been loaded but before the response can use them. *)
+      if !equipment_reads <> 2 then equipment else
+        let changed, signal = Eio.Promise.create () in
+        fst (Eio.Fiber.pair
+          (fun () -> Eio.Promise.await changed; equipment)
+          (fun () -> change (); Eio.Promise.resolve signal ()))
+    in
+    exchange ~handler:(fun raw ->
+      Scenes.handle_get ~read_equipment ~reauthorize state (Http_reqd.of_httpun raw) target)
+      ("GET " ^ image_path ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n\r\n")
   in
-  let status, raw = exchange ~handler:(fun raw ->
-    Scenes.handle_get ~read_equipment ~reauthorize state (Http_reqd.of_httpun raw) target)
-      ("GET " ^ image_path ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n\r\n") in
+  unavailable "generator_unavailable" (image_during (fun () -> configure ~image_output:false));
+  configure ~image_output:true;
+  let status, raw = image_during (fun () -> install_model ~image_output:true "fixture-second-painter") in
+  check int "replacing the generator during the final equipment read blocks the loaded raster" 409 status;
+  check string "the image belongs to the previous generator" "scene_changed" (field (json_body raw) "error");
+  configure ~image_output:true;
+  let status, raw = image_during (fun () ->
+    let request : Tui_wire.retraction_request =
+      { keeper = keeper_name; plan_id = "retract-during-scene-equipment"
+      ; memory_id = Types.memory_id_of_claim ordinary_claim
+      ; reason = Option.get (Tui_wire.reason_of_input "withdrawn during equipment read") } in
+    match post_retraction ~state ~actor:(Masc_test_rbac_fixture.admin_actor fx) request with
+    | Tui_wire.Retracted _ -> ()
+    | _ -> fail "fixture memory was not withdrawn") in
   check int "withdrawal during the final equipment read blocks the loaded raster" 409 status;
   check string "the withdrawn image has no current source" "scene_changed" (field (json_body raw) "error");
   remember keeper_name ordinary_claim;

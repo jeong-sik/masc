@@ -129,6 +129,7 @@ let current ?(read_equipment = Candle_equipment.read_persisted ~now:Time_compat.
       (Candle_ledger.path ~base_path) in
     let* equipment = read_equipment ~base_path ~keeper:target.keeper
       |> Result.map_error (fun _ -> Shared.Scene_equipment_unavailable) in
+    let* _ = admit () in
     with_memories @@ fun authz snapshot ->
       let* () = equipment_unchanged () in
       let* generator = generator_identity ~person_config ~keeper:target.keeper authz in

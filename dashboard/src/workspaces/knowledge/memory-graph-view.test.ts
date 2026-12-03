@@ -122,6 +122,41 @@ describe('MemoryGraphView', () => {
     expect(camera()).not.toBe(manual)
   })
 
+  it('returns focus from a removed World map to its active tab and preserves focus outside the map', async () => {
+    const populated = buildWorldSynthesisGraphLayout({
+      claims: [{
+        claimId: 'anchor', claim: 'Recorded memory', stage: 'canonical', category: 'fact',
+        scope: 'workspace', supportingKeepers: [], supportCount: 1, hasSourceBound: false,
+        facets: [], revision: 1,
+      }],
+      edges: [],
+      activeConflicts: [],
+    })
+    const empty = buildWorldSynthesisGraphLayout({ claims: [], edges: [], activeConflicts: [] })
+    const mount = (layout: typeof populated) => render(html`
+      <${MemoryGraphView} primaryLayout=${layout} defaultTab="categories"
+        chronologyPane=${html`<p>Recorded time</p>`} />`, container)
+    const canvas = () => container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')
+    const mapTab = () => container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-categories"]')!
+
+    mount(populated)
+    await vi.waitFor(() => expect(canvas()).not.toBeNull())
+    const previousCanvas = canvas()!
+    previousCanvas.focus()
+    expect(document.activeElement).toBe(previousCanvas)
+
+    mount(empty)
+    expect(canvas()).toBeNull()
+    expect(document.activeElement).toBe(mapTab())
+
+    mount(populated)
+    await vi.waitFor(() => expect(canvas()).not.toBeNull())
+    const chronology = container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-chronology"]')!
+    chronology.focus()
+    mount(empty)
+    expect(document.activeElement).toBe(chronology)
+  })
+
   it('keeps distant directed relationships and their recorded reasons reachable from a selected hub', async () => {
     const root = 'root'
     const prior = Array.from({ length: 10 }, (_, index) => `prior-${index}`)
@@ -973,6 +1008,49 @@ describe('MemoryGraphView', () => {
         .find((el) => (el.getAttribute('aria-label') ?? '').includes('Use gh stack rebase'))!
       expect(focusedNode.classList.contains('is-dimmed')).toBe(false)
     })
+  })
+
+  it('leaves wheel scrolling to the offscreen relation list without changing canvas panning', async () => {
+    const root = 'root'
+    const neighbors = Array.from({ length: 40 }, (_, index) => `memory-${index}`)
+    const layout = buildWorldSynthesisGraphLayout({
+      claims: [root, ...neighbors].map((claimId) => ({
+        claimId, claim: `Recorded ${claimId}`, stage: 'canonical', category: 'fact', scope: 'workspace',
+        supportingKeepers: [], supportCount: 1, hasSourceBound: false, facets: [], revision: 1,
+      })),
+      edges: neighbors.map((fromFactId, index) => ({
+        fromFactId, toFactId: root, kind: 'refines',
+        reason: 'Recorded relationship', createdSeq: index + 1, createdAt: null, actor: null,
+      })),
+      activeConflicts: [],
+    })
+    const focus = { rawId: root, seq: 1 }
+    render(html`<${MemoryGraphView} primaryLayout=${layout} defaultTab="categories" focusRequest=${focus}
+      chronologyPane=${html`<p>Chronology</p>`} />`, container)
+    const trigger = await vi.waitFor(() => {
+      const button = container.querySelector<HTMLButtonElement>('.mg-atlas-offscreen-trigger')
+      expect(button).not.toBeNull()
+      return button!
+    })
+    const canvas = container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')!
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 840, bottom: 280, width: 840, height: 280,
+      toJSON: () => ({}),
+    })
+    trigger.click()
+    const item = await vi.waitFor(() => {
+      const button = container.querySelector<HTMLButtonElement>('.mg-atlas-offscreen-item')
+      expect(button).not.toBeNull()
+      return button!
+    })
+    const wheel = () => new WheelEvent('wheel', { deltaY: 80, bubbles: true, cancelable: true })
+    const listWheel = wheel()
+    item.dispatchEvent(listWheel)
+    expect(listWheel.defaultPrevented).toBe(false)
+
+    const canvasWheel = wheel()
+    canvas.dispatchEvent(canvasWheel)
+    expect(canvasWheel.defaultPrevented).toBe(true)
   })
 
   it('lets normal vertical page wheel scroll pass through when graph fits vertically', () => {

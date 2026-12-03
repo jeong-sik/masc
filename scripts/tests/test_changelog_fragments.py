@@ -884,7 +884,7 @@ class ReleaseCoverageTests(unittest.TestCase):
         self._git("commit", "-m", subject)
         return self._git("rev-parse", "HEAD").strip()
 
-    def _run_coverage(self, *extra: str) -> subprocess.CompletedProcess[str]:
+    def _run_coverage(self, *extra: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [
                 sys.executable,
@@ -892,17 +892,45 @@ class ReleaseCoverageTests(unittest.TestCase):
                 "release-coverage",
                 "--version",
                 "0.81.0",
-                "--changelog",
-                str(self.root / "CHANGELOG.md"),
-                "--dir",
-                str(self.root / "changelog.d"),
                 *extra,
             ],
-            cwd=self.root,
+            cwd=cwd or self.root,
             env=self.env,
             text=True,
             capture_output=True,
         )
+
+    def test_release_verdict_follows_the_selected_commit(self) -> None:
+        self._write("lib/a.ml", "let a = 1\n")
+        self._commit("fix: first change (#54530)")
+        self._write("lib/b.ml", "let b = 2\n")
+        self._commit("fix: second change (#54531)")
+        self._write("lib/c.ml", "let c = 3\n")
+        incomplete = self._commit("chore: third change (#54532)")
+
+        log = self.root / "CHANGELOG.md"
+        log.write_text(log.read_text().replace(
+            "Initial 0.81.0 fix (#54436).", "Fixes (#54436) and (#54530)."))
+        self._write("changelog.d/54531.md", "### Exempt\n\n- Test only (#54531).\n")
+        self._write("scripts/changelog-fragments-exempt.txt", "54532\n")
+        repaired = self._commit("record both changes")
+        old = self._run_coverage("--head", incomplete)
+        self.assertEqual(old.returncode, 1, old.stdout + old.stderr)
+        self.assertIn("#54530", old.stderr)
+        self.assertIn("#54531", old.stderr)
+        self.assertIn("#54532", old.stderr)
+        self.assertIn("no fragment", old.stderr)
+
+        (self.root / "changelog.d/54531.md").unlink()
+        preview = self._run_coverage("--head", repaired, "--dir", str(self.root / "changelog.d"))
+        self.assertEqual(preview.returncode, 1, preview.stdout + preview.stderr)
+        self.assertIn("release-coverage preview FAILED", preview.stderr)
+        self.assertIn("#54531", preview.stderr)
+        self._git("restore", "changelog.d/54531.md")
+
+        self._git("checkout", "--detach", incomplete)
+        new = self._run_coverage("--head", repaired, cwd=self.root / "lib")
+        self.assertEqual(new.returncode, 0, new.stdout + new.stderr)
 
     def test_fails_on_unrecorded_post_cut_pr_then_passes_after_fold(self) -> None:
         # Late PR #54500 lands after cut with an unfolded fragment (not in ## [0.81.0]).

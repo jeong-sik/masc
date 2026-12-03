@@ -76,6 +76,7 @@ import sys
 
 FRAGMENT_DIR = "changelog.d"
 CHANGELOG = "CHANGELOG.md"
+LEGACY_EXEMPT = "scripts/changelog-fragments-exempt.txt"
 UNRELEASED = "## [Unreleased]"
 
 # The headings CHANGELOG.md releases already use, in the order a release
@@ -531,7 +532,7 @@ def find_version_cut(version: str, head: str = "HEAD") -> str:
             f"dune-project at {head} has version {head_ver!r}, expected {version!r}"
         )
     log = subprocess.run(
-        ["git", "log", "--first-parent", "--format=%H", head, "--", "dune-project"],
+        ["git", "log", "--first-parent", "--format=%H", head, "--", ":(top,literal)dune-project"],
         text=True, capture_output=True, check=True,
     ).stdout
     cut: str | None = None
@@ -550,9 +551,9 @@ def find_version_cut(version: str, head: str = "HEAD") -> str:
     return cut
 
 
-def section_cited_prs(changelog: pathlib.Path, version: str) -> set[int]:
+def section_cited_prs(changelog: str, version: str) -> set[int]:
     """Return all PR numbers cited inside CHANGELOG.md's `## [<version>]` section."""
-    lines = changelog.read_text(encoding="utf-8").splitlines(keepends=True)
+    lines = changelog.splitlines(keepends=True)
     _before, body, _after = split_section(lines, version)
     cited: set[int] = set()
     for line in body:
@@ -662,30 +663,30 @@ def shallow_truncation_reason(cut: str, head: str) -> str | None:
     return None
 
 
-def unfolded_fragments_in_tree(head: str) -> list[str]:
-    """changelog.d files in `head`'s own tree that a release must not carry.
-
-    README.md and valid `### Exempt` fragments stay: an exempt fragment adds
-    nothing to CHANGELOG.md, and a pull request that folds or re-cuts a release
-    after the version cut carries one. The commit's tree is read, not the
-    working directory, because the tag names a commit.
-    """
+def release_tree_fragments(head: str) -> tuple[list[str], set[int], set[int]]:
+    """Return unfolded paths, per-PR exemptions and the historical exemption list."""
     listing = subprocess.run(
         ["git", "ls-tree", "--full-tree", "--name-only", "-z", head, "--",
-         f"{FRAGMENT_DIR}/"],
+         f"{FRAGMENT_DIR}/", LEGACY_EXEMPT],
         text=True, capture_output=True, check=False)
     if listing.returncode != 0:
         raise FragmentError(
             f"cannot list {FRAGMENT_DIR} at {head}: {listing.stderr.strip()}")
     left: list[str] = []
+    exempt: set[int] = set()
+    legacy_exempt: set[int] = set()
     for rel in listing.stdout.split("\0"):
         if not rel or rel == f"{FRAGMENT_DIR}/README.md":
             continue
-        match = FRAGMENT_NAME.match(pathlib.PurePosixPath(rel).name)
-        if match is not None and _commit_has_exempt_fragment(head, int(match.group(1))):
+        if rel == LEGACY_EXEMPT:
+            legacy_exempt = parse_exempt_numbers(git_show(head, rel))
             continue
-        left.append(rel)
-    return sorted(left)
+        match = FRAGMENT_NAME.fullmatch(pathlib.PurePosixPath(rel).name)
+        if match is not None and _commit_has_exempt_fragment(head, int(match.group(1))):
+            exempt.add(int(match.group(1)))
+        else:
+            left.append(rel)
+    return sorted(left), exempt, legacy_exempt
 
 
 def _refold_guidance(version: str) -> str:
@@ -710,8 +711,8 @@ def release_coverage(
     version: str,
     base: str | None,
     head: str,
-    changelog: pathlib.Path,
-    directory: pathlib.Path,
+    changelog: pathlib.Path | None,
+    directory: pathlib.Path | None,
 ) -> int:
     """Verify `head` is ready to be tagged as `version`.
 
@@ -730,6 +731,13 @@ def release_coverage(
       actually cited in `CHANGELOG.md`'s `## [<version>]` section, catching
       both late unfolded fragments and unfragmented post-cut merges.
     """
+    # A checkout, or the ref supplied as --head, can move between Git reads.
+    resolved = subprocess.run(
+        ["git", "rev-parse", "--verify", "--end-of-options", f"{head}^{{commit}}"],
+        text=True, capture_output=True)
+    if resolved.returncode:
+        raise FragmentError(f"cannot resolve release commit {head}: {resolved.stderr.strip()}")
+    head = resolved.stdout.strip()
     cut = base if base is not None else find_version_cut(version, head)
     truncation = shallow_truncation_reason(cut, head)
     if truncation is not None:
@@ -742,30 +750,30 @@ def release_coverage(
         )
         return 1
     merged = merged_squashes_with_sha(cut, head)
-    cited = section_cited_prs(changelog, version)
-    legacy_exempt = _exempt_numbers()
+    report = "release-coverage" if changelog is None and directory is None else "release-coverage preview"
+    changelog_text = (changelog.read_text(encoding="utf-8") if changelog is not None
+                      else git_show(head, CHANGELOG))
+    cited = section_cited_prs(changelog_text, version)
+    left, tree_exempt, legacy_exempt = release_tree_fragments(head)
     missing_prs: list[tuple[int, str, str]] = []
     for number, sha, subject in merged:
         if number in cited:
             continue
-        if (
-            number in legacy_exempt
-            or _disk_has_exempt_fragment(directory, number)
-            or _commit_has_exempt_fragment(sha, number)
-        ):
+        fragment_exempt = (number in tree_exempt if directory is None
+                           else _disk_has_exempt_fragment(directory, number))
+        if number in legacy_exempt or fragment_exempt or _commit_has_exempt_fragment(sha, number):
             continue
         missing_prs.append((number, sha, subject))
-    left = unfolded_fragments_in_tree(head)
     if not missing_prs and not left:
         print(
-            f"release-coverage OK: all {len(merged)} post-cut pull request(s) in "
+            f"{report} OK: all {len(merged)} post-cut pull request(s) in "
             f"{cut[:12]}..{head} are recorded in ## [{version}] (or exempt), "
             f"and its {FRAGMENT_DIR} keeps no unfolded fragment"
         )
         return 0
     if left:
         print(
-            f"release-coverage FAILED: {len(left)} unfolded file(s) remain in "
+            f"{report} FAILED: {len(left)} unfolded file(s) remain in "
             f"{FRAGMENT_DIR} at {head}:",
             file=sys.stderr,
         )
@@ -776,15 +784,16 @@ def release_coverage(
         return 1
     missing_prs.sort(key=lambda item: item[0])
     print(
-        f"release-coverage FAILED: {len(missing_prs)} post-cut pull request(s) "
-        f"merged in {cut[:12]}..{head} are missing from {changelog} section ## [{version}]:",
+        f"{report} FAILED: {len(missing_prs)} post-cut pull request(s) "
+        f"merged in {cut[:12]}..{head} are missing from {changelog or CHANGELOG} section ## [{version}]:",
         file=sys.stderr,
     )
     for number, _sha, subject in missing_prs:
-        frag_path = directory / f"{number}.md"
+        frag_path = (directory or pathlib.Path(FRAGMENT_DIR)) / f"{number}.md"
+        present = frag_path.is_file() if directory is not None else str(frag_path) in left
         detail = (
             f"unfolded fragment: {frag_path}"
-            if frag_path.is_file()
+            if present
             else "no fragment"
         )
         print(f"  #{number} {subject}  [{detail}]", file=sys.stderr)
@@ -803,8 +812,12 @@ def _exempt_numbers() -> set[int]:
     path = pathlib.Path(__file__).resolve().parent / "changelog-fragments-exempt.txt"
     if not path.exists():
         return set()
+    return parse_exempt_numbers(path.read_text())
+
+
+def parse_exempt_numbers(text: str) -> set[int]:
     out: set[int] = set()
-    for line in path.read_text().splitlines():
+    for line in text.splitlines():
         head = line.split("#", 1)[0].strip()
         if head.isdigit():
             out.add(int(head))
@@ -1060,8 +1073,8 @@ def main() -> int:
     cov.add_argument("--base", default=None,
                      help="version-cut commit SHA/ref (default: auto-detected from dune-project)")
     cov.add_argument("--head", default="HEAD")
-    cov.add_argument("--changelog", default=CHANGELOG)
-    cov.add_argument("--dir", default=FRAGMENT_DIR)
+    cov.add_argument("--changelog", type=pathlib.Path, help="preview with a changelog on disk")
+    cov.add_argument("--dir", type=pathlib.Path, help="preview using per-PR exemptions from this directory")
     args = parser.parse_args()
     try:
         if args.mode == "check":
@@ -1093,8 +1106,8 @@ def main() -> int:
                 version=args.version,
                 base=args.base,
                 head=args.head,
-                changelog=pathlib.Path(args.changelog),
-                directory=pathlib.Path(args.dir),
+                changelog=args.changelog,
+                directory=args.dir,
             )
         return pr_guard(args.base, args.head)
     except FragmentError as err:

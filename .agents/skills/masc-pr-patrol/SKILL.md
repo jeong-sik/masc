@@ -97,3 +97,16 @@ gh api repos/OWNER/REPO/stacks/STACK_NUMBER
 
 로그를 읽을 때 source review, 실행 결과, 병합, 배포, 실제 동작을 구분한다.
 CI를 확인하는 동안 피처 개발을 멈추지 않는다. CI 자체 개선은 별도 스택에서 진행한다.
+
+릴리스 노트를 모은 PR이 병합되면 GitHub의 `mergeCommit.oid`를 읽고, 해당
+커밋을 가져와 `python3 scripts/changelog-fragments.py release-coverage --version VERSION --head MERGE_SHA`를
+실행한다. VERSION은 그 커밋의 `dune-project`에서 읽는다. 리뷰 중 main에 추가된 PR은
+병합 전 검사에 잡히지 않을 수 있다. 누락이 나오면 그 SHA와 PR 번호를 기존 릴리스
+담당 작업에 연결한다. 후속 수정이 병합되면 새 병합 SHA로 같은 검사를 다시 실행하고
+결과를 같은 작업에 남긴다.
+
+## 반복된 리뷰 지적의 후속 작업
+
+같은 수동 수정이 반복되면, 다음 순찰에서 어느 입력으로 재현하고 어느 기존 도구에서
+바로잡을 수 있는지 확인한다. 같은 원인의 이슈·Task가 열려 있으면 그곳에 재현 근거를
+보탠다. 검사기나 라우팅을 고친 경우에는 처음 놓친 사례를 다시 실행한 결과까지 연결한다.

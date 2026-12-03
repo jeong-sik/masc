@@ -1790,6 +1790,26 @@ let test_masc_board_close_requires_summary () =
    | Ok () -> Alcotest.fail "storage boundary must refuse a blank summary"
    | Error (Board.Validation_error _) -> ()
    | Error e -> Alcotest.fail (Board.show_board_error e));
+  List.iter
+    (fun (label, successor_id) ->
+      let ok, _ =
+        dispatch
+          "masc_board_close"
+          (make_args
+             [ "post_id", `String post_id
+             ; "closed_by", `String "post-author"
+             ; "summary", `String "done"
+             ; "successor_id", successor_id
+             ])
+      in
+      Alcotest.(check bool) ("close rejects " ^ label) false ok;
+      match Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id with
+      | Ok post -> Alcotest.(check bool) "post remains open" true (Option.is_none post.closed)
+      | Error e -> Alcotest.fail (Board.show_board_error e))
+    [ "an empty successor_id", `String ""
+    ; "a null successor_id", `Null
+    ; "a numeric successor_id", `Int 42
+    ];
   let ok, _ =
     dispatch
       "masc_board_close"
@@ -4862,7 +4882,7 @@ let () =
           Alcotest.test_case "configured moderator can close and reopen" `Quick
             test_masc_board_configured_moderator_can_close_and_reopen;
           Alcotest.test_case
-            "masc_board_close requires a summary and a successor decision"
+            "masc_board_close requires a summary and validates a supplied successor"
             `Quick
             test_masc_board_close_requires_summary;
           Alcotest.test_case "masc_board_reopen checks author permission" `Quick

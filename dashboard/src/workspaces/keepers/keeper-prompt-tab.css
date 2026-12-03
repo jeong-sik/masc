@@ -789,6 +789,31 @@
   font-variant-numeric: tabular-nums;
 }
 
+.kpt-search-page-track {
+  display: grid;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--line-2);
+}
+
+.kpt-search-page-track > :nth-child(2) {
+  background: var(--info);
+}
+
+.kpt-search-page-labels {
+  display: flex;
+  justify-content: space-between;
+  margin: var(--sp-1) 0 0;
+  color: var(--fg-2);
+  font-size: var(--fs-11);
+}
+
+.kpt-search-exclusions {
+  padding-bottom: var(--sp-2);
+  border-bottom: 1px solid var(--line-1);
+}
+
 .kpt-input-memory-reference {
   margin-top: var(--sp-2);
 }

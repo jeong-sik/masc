@@ -71,6 +71,18 @@ type fact_identity =
       }
   | File_source of Keeper_memory_source_current.file_source
 
+(* Why a fact is in the answer, from the tier {!Query_match} put it in. An
+   empty query admits every fact unfiltered. A fragment-tier fact holds query
+   terms: the index ranked it, its file path matched, or a literal scan found
+   a term when the index could not answer. *)
+type lexical_match = Unfiltered | Whole_query | Query_terms
+
+let lexical_match_to_string = function
+  | Unfiltered -> "unfiltered"
+  | Whole_query -> "whole_query"
+  | Query_terms -> "query_terms"
+;;
+
 (* [first_seen] is the stored insertion time. Every current fact has one, so
    it is a field of the match, not of an identity. *)
 type fact_match =
@@ -80,6 +92,7 @@ type fact_match =
   ; basis : Keeper_memory_os_types.basis
   ; store : fact_store
   ; first_seen : float
+  ; lexical_match : lexical_match
   }
 
 (* The durable stores a search reads. Either failing is the store, not the
@@ -135,10 +148,16 @@ type current_answer =
   ; total : int
   ; coverage : Query_match.coverage
   ; verification : Keeper_memory_search_verification.t
+  ; changed_sources : int
+    (** Query-selected source rows left out because their source changed when
+        it was read again. *)
+  ; duplicates_removed : int
+    (** Ordinary matches left out because an earlier tier already named the
+        same memory. *)
   ; corpus_revision : unit -> string
   }
 
-let ordinary_match (fact : Keeper_memory_os_types.fact) : fact_match =
+let ordinary_match lexical_match (fact : Keeper_memory_os_types.fact) : fact_match =
   { claim = fact.claim
   ; identity =
       Ordinary_memory_id
@@ -150,6 +169,7 @@ let ordinary_match (fact : Keeper_memory_os_types.fact) : fact_match =
   ; basis = fact.basis
   ; store = Ordinary_current
   ; first_seen = fact.first_seen
+  ; lexical_match
   }
 ;;
 
@@ -220,28 +240,42 @@ let search_durable_facts
         | Some current when current.source = fact.source && StringSet.mem fact.source.path unverified_paths ->
           Some fact.source
         | Some _ | None -> None) (source_whole @ source_fragments) in
+  (* A selected row that is neither current nor waiting on verification was
+     changed or removed when its source was read again. *)
+  let changed_sources =
+    List.length
+      (List.filter
+         (fun (fact : Keeper_memory_source_current.fact) ->
+            not (still_current fact) && not (StringSet.mem fact.source.path unverified_paths))
+         (source_whole @ source_fragments))
+  in
   let source_whole = List.filter still_current source_whole in
   let source_fragments = List.filter still_current source_fragments in
-  let source_match (fact : Keeper_memory_source_current.fact) : fact_match =
+  let source_match lexical_match (fact : Keeper_memory_source_current.fact) : fact_match =
     { identity = File_source fact.source
     ; claim = fact.claim
     ; category = "fact"
     ; basis = Keeper_memory_os_types.Observed Keeper_memory_os_types.Transcript
     ; store = Source_bound_current
     ; first_seen = fact.first_seen
+    ; lexical_match
     }
   in
-  let deduplicate_targets matches =
-    let _, reversed = List.fold_left (fun (seen, kept) (matched : fact_match) ->
+  let whole_match = if String.equal query "" then Unfiltered else Whole_query in
+  let _, reversed, duplicates_removed =
+    List.fold_left (fun (seen, kept, duplicates) (matched : fact_match) ->
       match matched.identity with
-      | File_source _ -> seen, matched :: kept
+      | File_source _ -> seen, matched :: kept, duplicates
       | Ordinary_memory_id {memory_id; _} ->
-        if StringSet.mem memory_id seen then seen, kept
-        else StringSet.add memory_id seen, matched :: kept) (StringSet.empty, []) matches in
-    List.rev reversed in
-  let matches = deduplicate_targets
-      (List.map ordinary_match ordinary.whole @ List.map source_match source_whole
-       @ List.map ordinary_match ordinary.fragments @ List.map source_match source_fragments) in
+        if StringSet.mem memory_id seen then seen, kept, duplicates + 1
+        else StringSet.add memory_id seen, matched :: kept, duplicates)
+      (StringSet.empty, [], 0)
+      (List.map (ordinary_match whole_match) ordinary.whole
+       @ List.map (source_match whole_match) source_whole
+       @ List.map (ordinary_match Query_terms) ordinary.fragments
+       @ List.map (source_match Query_terms) source_fragments)
+  in
+  let matches = List.rev reversed in
   Ok
     { facts
     ; matches = (match limit with None -> matches | Some limit -> take limit matches)
@@ -251,6 +285,8 @@ let search_durable_facts
         { Keeper_memory_search_verification.deferred = deferred_sources
         ; invalidated = source_projection.invalidated_sources
         }
+    ; changed_sources
+    ; duplicates_removed
     (* Only paged current search needs a corpus revision. Capture this read's
        immutable values; combined all-store search never serializes or hashes
        the corpus merely to discard its revision. *)
@@ -780,7 +816,8 @@ let keeper_memory_search_with_outcome
     let current_stores cursor =
       match search_current ~config ~keepers_dir ~meta ~query ~limit:None with
       | Error _ as error -> error
-      | Ok (snapshot, { matches; total = fact_total; verification; coverage; corpus_revision; _ }) ->
+      | Ok (snapshot, { matches; total = fact_total; verification; coverage; corpus_revision
+                     ; changed_sources; duplicates_removed; _ }) ->
         (* Rank the complete current answer before slicing. The per-page bound
            must not discard the facts later pages need. *)
         let revision = current_page_revision ~corpus:(corpus_revision ()) ~keeper:meta.name
@@ -793,8 +830,20 @@ let keeper_memory_search_with_outcome
            let facts, observations = List.map emitted_fact fact_matches |> List.split in
            let next_offset = offset + List.length fact_matches in
            let truncated = next_offset < List.length matches in
+           let selection_evidence =
+             `Assoc
+               [ "eligible_matches", `Int (List.length matches)
+               ; "page_offset", `Int offset
+               ; "source_unverified", `Int (List.length verification.deferred)
+               ; "source_changed", `Int changed_sources
+               ; "duplicate_matches_removed", `Int duplicates_removed
+               ; "match_reasons", `List (List.map (fun (matched : fact_match) ->
+                 `String (lexical_match_to_string matched.lexical_match)) fact_matches)
+               ]
+           in
            let page_fields =
-             [ "truncated", `Bool truncated; "revision", `String revision ]
+             [ "truncated", `Bool truncated; "revision", `String revision
+             ; "selection_evidence", selection_evidence ]
              @ (if truncated then
                   [ "next_cursor", `String (current_page_cursor ~revision ~offset:next_offset) ]
                 else []) in

@@ -9,6 +9,7 @@
 - `GET /api/v1/runtime/resolved` no longer carries `provider_usage_windows`, `provider_usage_windows_since` or a runtime's `quota_scope`. A client that read account usage there reads `GET /api/v1/runtime/accounts` with an admin token, and joins an account to its runtimes by `runtime_ids` (#56666).
 - A `[providers.<id>.healthcheck]` table that declares both `path` and `url`, any other key, or a `url` that is not an absolute `https://` URL without whitespace is refused at load. Earlier releases ignored every key except `path` (#56702).
 - Run `scripts/install.sh` from the same release as the `masc` binary it installs. The provider wizard catalog now carries each provider's full healthcheck URL instead of a path, so an installer from an earlier release stops with `provider <id> healthcheck.path must start with /` (#56702).
+- `GET /api/v1/providers` and `GET /api/v1/dashboard/runtime-probe` send `auth_kind` as `env`, `file`, `inline` or `none`. They no longer name the environment variable or the key file path; an admin reads those as `credential_source` on `GET /api/v1/runtime/accounts` (#56704).
 
 ### Fixed
 
@@ -41,6 +42,28 @@
 - Pause Dashboard machine key input during reconnect until a fresh screen is drawn (#56778).
 - The dashboard Machine spectator names in its status line the keys it did not send because an earlier input was still pending; before, they were dropped silently (#56785).
 - masc start prints MASC MCP Server listening on http://... again, once the account server HTTP and HTTPS listeners are bound and its port is recorded. #56530 removed the only call of the startup banner, so release smoke never saw the line (RC 47061093588, #56794).
+- The TUI shows a sub-cent cost with four significant digits instead of `$0.00`, hourly and fleet cost totals include the known cost of calls that only failed, and the exact-output catalog evidence covers the long-context tier and 12-hour cache-write prices (#56690, follow-up to #56680).
+- `masc keeper-create` selects the target port from `--port`, `MASC_HTTP_PORT`, the selected workspace's `connection.toml`, or the default port, in that order. It used to skip the saved port, so a workspace served on another port did not receive it automatically (#56700, #56516).
+- A TUI session that loses admin no longer keeps drawing the operator's account usage on Pulse and Failover lanes (#56704).
+- The TUI and the dashboard no longer re-read the operator accounts on every provider standing change; they re-read them on a usage report or a runtime config change (#56704).
+- TUI Failover lanes and probe health join accounts to runtimes by `runtime_ids`, so one spent account no longer rests every runtime of its provider (#56704).
+- The dashboard keeps the last operator accounts answer through a passing error and says it is old. A 403 to an admin session shows as a failed read instead of the admin-only line (#56704).
+- A microVM Keeper on the `base` image runs Execute, Read and Grep again. Its
+  guest's shim config no longer names `/home/opam/.opam` as a read root, which
+  the `base` image does not have, so the shim builds the Effect box instead of
+  refusing every request with `read_roots entry 1 cannot be granted` (#56706).
+- Complete pasted tab-separated slash arguments when the user presses Tab in the TUI chat composer. (#56720)
+- Keep the Keeper chat queue writable when an admission or batch selector raises. An interrupted admission leaves its request ID and queue position available for retry (#56722).
+- Choose known Discord servers when binding a Keeper from TUI and enter an ID directly when needed. #56742
+- Keep Discord channel and server choices separate and read Runtime Config from the selected workspace. #56743
+- Restored Dashboard sign-in for servers that serve shared read-only content. The Dashboard keeps available reads and hides unsupported editing, upload, recovery, and task controls (#56763).
+- On a server that serves several accounts, the operator's own usage windows are recorded again, restored after a restart, and read over HTTP, so the admin's Quotas view in the TUI and the dashboard fills. Only a person's scope is refused (#56771).
+- Operator runtimes show their real `credential_state` (`configured`, `missing`, `client_managed`, `not_required`) on such a server instead of `person_scoped`, in `/api/v1/runtime/resolved` and `/api/v1/runtime/accounts` (#56771).
+- A Keeper checks and renders one version of its shared prompt when the operator edits it. Concurrent empty reads issue the warning once. (#56786)
+- A negative Mistral Vibe stream count no longer resets a Keeper's cumulative spend cursor. (#56811)
+- SSH Keeper file operations and local commands continue during a GitHub
+  outage when the SSH workspace is ready. Keeper Up verifies provisioned
+  endpoint logins during admission (#56821).
 
 ### Internal
 
@@ -72,6 +95,11 @@
 - Remove the `post_rows` and `comment_rows` tables from `Board_types.store`; nothing has filled them since #55079, and #56662 removed the module that used them (#56677).
 - The dashboard dev server (`vite serve`) forwards `/auth` to `MASC_DASHBOARD_PROXY_TARGET` as it already did `/api`, so the dev dashboard reads the signed-in session and can sign out instead of failing `GET /auth/session` with 404 (#56667).
 - Drops the ppx_tla preprocessor dependency from lib/turn_fsm in favor of Rocq-extracted Turn_fsm_laws (#56685).
+- A workspace with no connection.toml of its own takes its HTTP port from config/connection.toml, which ships inside the binary, instead of a constant in Masc_network_defaults. The port stays 8935, and the shipped file is never copied into a workspace (#56689, #56516).
+- The HTTP listener config, the OpenAPI document and the engine's full-health refresh take the port the server binds instead of reading MASC_HTTP_PORT, whose fallback was the 8935 in Masc_network_defaults. `Http_server_eio.default_config` becomes `make_config ~port ~host`, and `generate_openapi_document` requires its host and port (#56694, #56516).
+- Share the SQLite transaction lifecycle between Keeper chat store initialization and writes so both release failed transactions consistently (#56729).
+- Remove five duplicate Keeper chat reducer checks already exercised by the exhaustive state and command matrix (#56736).
+- Removes 34 dashboard TypeScript declarations that nothing imports (the mission briefing and operator digest types and their helpers) and renames `types/dashboard-mission.ts` to `types/operator-action.ts`. Nothing changes on screen (#56756).
 
 ### Changed
 
@@ -94,6 +122,23 @@
 - The machine spectator stream (`/api/v1/machines/stream`) sends each `machine_frame` screen as a PNG (`screen.format = "png"`, `png_base64`) instead of base64 RGB, and the dashboard and TUI read that form. `/api/v1/lane-addons/live` still answers `rgb8` (#56748).
 - Share Keeper stimulus types and admission identity across the event queue and its projections. (#56755)
 - Keep the Keeper event queue's persistent format separate from its FIFO and check queue ordering across a snapshot in the existing test suite. (#56758)
+- Each image in the shipped `config/sandbox-images.toml` states `path` and
+  `read_roots`, both required. The host's `sandbox-image-builds.toml` refuses
+  those keys: it records builds only (#56706).
+- Compute Keeper and model completion ranks once per candidate in the TUI. (#56713)
+- Add `Checkpoint_objects.load_proven` and `plan_onto`, which plan a checkpoint save onto the stored head from a proof of what was loaded or saved, so only the messages after the proven ones are encoded. (#56751)
+- A request the server cannot take yet answers 503 with the typed `server_booting` code and the boot step, in place of the bare `engine_starting` word (#56764).
+- The TUI names the boot step in its server-starting notice when the server refuses a read with `server_booting` (#56766).
+- Check process timeout and distributed lock counters under the names used in monitoring queries. (#56768)
+- A person's HTTP API key runtime has its own quota scope that names the person's provider account. A cooldown or a refused key on it no longer lands on an operator provider row with the same id, and the operator usage table refuses it by the scope alone (#56771).
+- Run ten Board parser, formatter, argument and catalog checks without starting a Board store. (#56775)
+- TUI account input and stream updates now use the same session transition module as HTTP replies. (#56776)
+- SSE and HTTP share incident recording and workspace recovery without making the stream handler depend on every HTTP reply. (#56779)
+- Rendering a captured prompt now scans its template variables once. (#56783)
+- Keeper checkpoint saves are planned onto the stored head from the proof of the turn's last load or save, so a save encodes only the messages after the proven ones. The lineage cache that kept each Keeper's encoding memo and decoded history is removed; `masc_keeper_checkpoint_save_plans_total` counts saves by plan route, and a save's validation and plan run as the `offload_checkpoint_save_cpu` pool job. (#56787)
+- The ACP runtime keeps token normalization and cumulative-count admission in one private accounting module. (#56803)
+- The dashboard's Lane Add-on menu uses the Add-ons tab's cached `GET /api/v1/lane-addons` read. The menu is hidden while the read is loading or has failed, or while the session cannot access the Add-ons route (#56805).
+- Decode ACP usage from one result envelope while preserving each driver's count and cache conventions. (#56806)
 
 ### Added
 
@@ -116,12 +161,18 @@
 - Swift and Kotlin clients can decode the operation and execution IDs from Keeper chat batch binding events using the generated wire types. (#56731)
 - The dashboard Machine spectator sends keys to the shared DOS or MSX machine from its screen and buttons, with a button that frees the DOS controller (#56748).
 - DOS press, type, step and pass (including `/play/pad`) and MSX press write a `machine input:` system-log line; typed text is recorded by length only (#56748).
+- Open connector bindings and edit live runtime parameters from Dashboard settings. #56743
+- The Dashboard shows the server start: a top-bar pill and a gate card that name the boot step, and the gate tries again as soon as the server serves (#56765).
 
 ### Removed
 
 - `Board_votes.list_hearths`, which nothing called; `Board_dispatch.list_hearths` remains the hearth count (#55663).
 - The Keeper composite snapshot no longer carries `measurement`, `invariants.event_priority_monotone`, or the `heartbeat_healthy`, `turn_healthy` and `context_handoff_needed` keys of `phase_diagnosis.conditions`. Nothing produced the measurement, and the three conditions left the state machine (#56628).
 - `share` is no longer a reserved top-level table name in `runtime.toml`. The `[share]` table has had no reader since #56529, and a provider may now be named `share` (#56649).
+- `MASC_KEEPER_MICROVM_PAYLOAD_PATH` and `MASC_KEEPER_MICROVM_SHIM_READ_ROOTS`
+  are gone, with their code defaults. A guest's PATH and read roots are its
+  image's `path` and `read_roots` in `config/sandbox-images.toml`; a host that
+  set either variable now gets the shipped values (#56706).
 
 ### Performance
 
@@ -131,6 +182,25 @@
 
 - Document unified local operator login and scoped external MCP credentials (#56676).
 - Add a first Lane Add-on guide covering a minimal worker, runtime selection, installation, and `lane_output` composition. (#56663)
+- New RFC-macos-app-hosts-server: the macOS app uses the CLI to find its
+  workspace server and proposes a detached start for vacant workspaces. The
+  operator configures the model and signs in after startup (#56613).
+- Add an RFC that makes a Keeper turn's checkpoint cost follow what the turn touches instead of the whole lifetime history, and remove the lineage-cache subsection from RFC-main-domain-scheduler-latency. (#56734)
+- Explain SSH workspace checks and GitHub admission errors in the English and
+  Korean Keeper manuals and the SSH endpoint runbook (#56822).
+
+### Fresh state required
+
+- The microVM guest shim config moves out of the shim directory. The server
+  writes one config per shipped image at
+  `<base>/.masc/microvm/shim-config/<image>/masc-exec-shim.conf`, and a guest
+  mounts only its own image's directory, read-only, at
+  `/opt/masc-exec-shim-config`. A guest booted by an older server has no such
+  mount, so its Keeper's next turn replaces it. Once those guests are gone,
+  delete the old shared `<base>/.masc/microvm/shim/masc-exec-shim.conf`;
+  nothing reads it. Each image's file also recovers in its own lane, so the
+  old lane `<base>/.masc/microvm-shim-recovery/fs-publication-recovery/lanes/microvm-shim-config`
+  is no longer read either: delete it with the old file (#56706).
 
 ## [0.83.27] - 2026-12-03
 

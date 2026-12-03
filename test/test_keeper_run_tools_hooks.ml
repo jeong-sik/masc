@@ -2135,7 +2135,9 @@ let test_canonical_fact_precedes_stalled_observer () =
               ~meta_ref:(ref (make_meta keeper_name))
               ~turn_ctx_cell:(Masc.Keeper_tool_call_log.create_turn_ctx_cell ())
               ~trace_id:(keeper_name ^ "-trace") ~keeper_turn_id:19
-              ~attribute_tool_input:(fun _ -> incr attributions; !current_attribution)
+              ~attribute_tool_input:(fun ~tool_name:_ _ ->
+                incr attributions;
+                !current_attribution)
               ~on_tool_executed:(fun ~tool_name:_ ~input:_ ~output_text:_
                   ~execution_evidence:_ ~observation ~success:_ ~duration_ms:_
                   ~provider:_ ~typed_outcome:_ ->
@@ -2178,6 +2180,68 @@ let test_canonical_fact_precedes_stalled_observer () =
              |> List.sort_uniq String.compare |> List.length);
           Eio.Promise.resolve release_resolver ();
           Eio.Promise.await finished))))
+;;
+
+let test_named_endpoint_survives_the_production_tool_log () =
+  with_temp_base_path (fun base_path ->
+    Fun.protect ~finally:Masc.Keeper_tool_call_log.reset_for_testing (fun () ->
+      Eio_main.run (fun env ->
+        Fs_compat.set_fs (Eio.Stdenv.fs env);
+        Fun.protect ~finally:Fs_compat.clear_fs (fun () ->
+          let module Change = Masc.Keeper_tool_call_file_change in
+          let keeper_name = "endpoint-log-fixture" in
+          Masc.Keeper_tool_call_log.init ~base_path ();
+          let hooks =
+            Masc.Keeper_hooks_agent_core.make_hooks
+              ~config:(Masc.Workspace.default_config base_path)
+              ~meta_ref:(ref (make_meta keeper_name))
+              ~turn_ctx_cell:(Masc.Keeper_tool_call_log.create_turn_ctx_cell ())
+              ~trace_id:"endpoint-log-fixture" ~keeper_turn_id:1
+              ~attribute_tool_input:(fun ~tool_name:_ _ -> Agent_observation.Pathless)
+              ()
+          in
+          let post = match hooks.Agent_core.Hooks.post_tool_use with
+            | Some post -> post
+            | None -> fail "actual production post-tool owner absent" in
+          let path = "repos/masc/fixture.ml" in
+          let record ~turn ?endpoint content =
+            let invocation = Agent_core.Tool_contract.Invocation.create
+                ~tool_use_id:(string_of_int turn) ~turn
+                ~completion:Agent_core.Tool_contract.Continue_after_success
+                ~schedule:{ planned_index = 0; batch_index = 0; batch_size = 1;
+                            execution_mode = Agent_core.Tool_contract.Serial } in
+            let input = `Assoc
+                ([ "path", `String path; "content", `String content ]
+                 @ Option.to_list (Option.map (fun name -> "endpoint", `String name) endpoint)) in
+            ignore (post (Agent_core.Hooks.PostToolUse
+              { invocation; tool_name = "Write"; input;
+                output = Ok Agent_core.Types.{content = "ok"; content_blocks = None; _meta = None};
+                result_bytes = 2; duration_ms = 1. }));
+            match Masc.Keeper_tool_call_log.read_recent ~keeper_name ~n:1 () with
+            | Ok [ row ] -> row
+            | Ok _ -> fail "expected one durable tool row"
+            | Error (Masc.Keeper_tool_call_log.Index_unavailable detail) -> fail detail
+          in
+          let endpoint_of row =
+            Yojson.Safe.Util.(row |> member "action_radius" |> to_assoc)
+            |> List.assoc_opt "endpoint"
+          in
+          let local = record ~turn:1 "small" in
+          check bool "unnamed call persists explicit null" true (endpoint_of local = Some `Null);
+          let named = record ~turn:2 ~endpoint:"build-box" "small" in
+          let location = Change.On_endpoint { endpoint = "build-box"; path } in
+          check bool "the actual row projects the named call off the local repository" true
+            (match (Change.classify_all [ named ]).changes with
+             | [ change ] -> change.location = location
+             | [] | _ :: _ :: _ -> false);
+          let large = record ~turn:3 ~endpoint:"build-box" (String.make 8_000 'x') in
+          check bool "the endpoint survives the input budget in the actual row" true
+            (endpoint_of large = Some (`String "build-box"));
+          check bool "a redacted input preview leaves the endpoint path in the tally" true
+            (match (Change.classify_all [ large ]).unreadable_rows with
+             | [ row ] -> row.ur_location = Some location
+                          && row.ur_reason = Change.Input_exceeded_log_budget
+             | [] | _ :: _ :: _ -> false)))))
 ;;
 
 let message role content : Agent_core.Types.message =
@@ -2469,6 +2533,8 @@ let () =
             test_production_post_tool_hook_cancellation_releases_next_completion
         ; test_case "canonical fact precedes a stalled observer" `Quick
             test_canonical_fact_precedes_stalled_observer
+        ; test_case "the actual tool log retains a named endpoint and path" `Quick
+            test_named_endpoint_survives_the_production_tool_log
         ] )
     ; ( "retained browser observation"
       , [ test_case "production hook retains roots until durable commit" `Quick

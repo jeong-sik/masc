@@ -873,20 +873,23 @@ let blob_aware_output_json (output : string) : Yojson.Safe.t =
   | Tool_output.Not_marker | Tool_output.Invalid_marker _ -> `String output
 ;;
 
-let input_to_json (input : Yojson.Safe.t) : Yojson.Safe.t =
+let preview_input_strings (input : Yojson.Safe.t) : Yojson.Safe.t =
   (* Per-leaf marker-aware truncation. Previously
      [String.sub (Yojson.Safe.to_string input) 0 (max - suffix)] chopped
      through a [masc:blob ...] marker embedded in a nested JSON string
      value and stranded sha256/bytes/mime halfway, corrupting the
      content-addressed reference. *)
-  let input = Observability_redact.preview_json_strings ~max_len:max_output_len input in
+  Observability_redact.preview_json_strings ~max_len:max_output_len input
+;;
+
+let bound_input_json (input : Yojson.Safe.t) : Yojson.Safe.t =
   let s = Yojson.Safe.to_string input in
   if String.length s > max_output_len
   then `String (Observability_redact.redact_preview ~max_len:max_output_len s)
   else input
 ;;
 
-(* Decided on the raw input. [input_to_json] turns an oversized object into a
+(* Decided on the raw input. [bound_input_json] turns an oversized object into a
    preview string, after which a reserved [_blob] key beside large fields can
    no longer be read off the row. *)
 type input_form =
@@ -947,6 +950,7 @@ let log_call
       ?disposition
       ?file_change_evidence
       ?file_target
+      ?endpoint
       ?board_action_evidence
       ?execution_evidence
       ?(artifact_refs = [])
@@ -1235,7 +1239,8 @@ let log_call
       in
       let execution_evidence_field =
         match redacted_execution_evidence with
-        | Some evidence -> [ "execution_evidence", input_to_json evidence ]
+        | Some evidence ->
+          [ "execution_evidence", bound_input_json (preview_input_strings evidence) ]
         | None -> []
       in
       let composition_fields =
@@ -1290,7 +1295,10 @@ let log_call
         | Some value -> [ "network_mode", `String value ]
         | None -> []
       in
-      let safe_input = input_to_json (Observability_redact.redact_json_value input) in
+      let input_fields =
+        input |> Observability_redact.redact_json_value |> preview_input_strings
+      in
+      let safe_input = bound_input_json input_fields in
       let safe_output =
         Observability_redact.truncate_json_document
           ~max_len:max_output_len output_text
@@ -1327,13 +1335,18 @@ let log_call
         | None -> []
         | Some success ->
           let error = if success then None else Some safe_output in
+          (* A named endpoint needs its path even when the arguments are too
+             large to retain as a JSON object. The fields are redacted and
+             bounded before selecting the action radius. *)
+          let radius_input = if Option.is_some endpoint then input_fields else safe_input in
           [ ( "action_radius"
             , Keeper_runtime_contract.action_radius_json
                 ~tool_name
-                ~input:safe_input
+                ~input:radius_input
                 ~duration_ms
                 ?error
                 ?sandbox_target:sandbox_profile
+                ?endpoint
                 () )
           ]
       in

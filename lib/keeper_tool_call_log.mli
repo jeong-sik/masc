@@ -363,6 +363,7 @@ val log_call :
     (unit, unit, Tool_result.tool_failure_class) Tool_result.disposition ->
   ?file_change_evidence:Keeper_file_change_evidence.t ->
   ?file_target:Keeper_file_target.t ->
+  ?endpoint:string ->
   ?board_action_evidence:(Board_tool_evidence.t, string) result ->
   ?execution_evidence:Yojson.Safe.t ->
   ?artifact_refs:Tool_output.artifact_ref list ->
@@ -442,6 +443,8 @@ val log_call :
     persisted independently of the truncated opaque [output] preview.
     [file_target] is the producer-resolved file of a filesystem tool call,
     persisted as [file_target]; a row without it names no file.
+    [endpoint] is the call's named endpoint after observability redaction.
+    It is retained with the path in [action_radius] even for oversized input.
     [execution_evidence] is a completed Execute's audit object from
     {!execution_evidence_of_metadata}, recorded as [execution_evidence] after
     the same secret redaction and per-leaf bound as [input]; route evidence

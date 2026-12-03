@@ -886,6 +886,10 @@ let make_hooks
            the log_call row and the trajectory entry below share the value
            so downstream views can join the two stores on a single key. *)
         let execution_id = Keeper_tool_call_log.invocation_execution_id ~invocation in
+        let endpoint =
+          Keeper_tool_call_endpoint.named_by_logged_call ~tool_name input
+          |> Option.map Observability_redact.redact_preview
+        in
         let tool_observation =
           Option.map
             (fun attribute ->
@@ -966,6 +970,7 @@ let make_hooks
            Keeper_tool_call_log.log_call
              ~keeper_name:(!meta_ref).name
              ~tool_name ~input ~output_text
+             ?endpoint
              ~wire_outcome:outcome
              (* The wire outcome is what AGENT_CORE's result can say. The typed
                 value crossed from the masc dispatch boundary; without it the
@@ -1061,7 +1066,7 @@ let make_hooks
                ~input:safe_input
                ~duration_ms
                ?error:(if outcome = Tool_result.Ok then None else Some safe_output)
-               ?endpoint:(Keeper_tool_call_endpoint.named_by_logged_call ~tool_name input)
+               ?endpoint
                ()
            in
            let now = Time_compat.now () in

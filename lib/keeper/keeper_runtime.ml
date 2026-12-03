@@ -868,33 +868,29 @@ let start_supervisor_sweep ctx =
               else
               (* Enumerate every phase so the compiler flags any new
                  variant added to [Keeper_state_machine.phase]. TOML
-                 hot-reload reconciles a Running keeper with no failure
-                 observation; the other phases skip (a Stopped/Crashed
+                 hot-reload reconciles every Running keeper, including one
+                 whose turns or heartbeats are failing: a failing keeper
+                 keeps running turns, and the TOML edit may be the fix for
+                 the failure. The other phases skip (a Stopped/Crashed
                  keeper has no in-memory meta to update; Offline / Paused /
                  Draining / Restarting are all transient or paused states).
-                 A Running keeper whose turns or heartbeats are failing
-                 skips too (RFC keeper-health-is-computed-not-stored 3.4;
-                 its open question 3 asks whether this skip should stay).
                  A future phase (e.g. Migrating, Healing) would
                  silently skip reconcile under [_ -> ()] without a review
                  point. Same FSM Sparse Match anti-pattern as PR #14857. *)
               match entry.phase with
               | Keeper_state_machine.Running ->
-                (match Keeper_registry.failure_observation entry with
-                 | Keeper_registry.Failure_observed _ -> ()
-                 | Keeper_registry.No_failure_observed ->
-                  (match
-                     remember_boot_meta_result
-                       ctx
+                (match
+                   remember_boot_meta_result
+                     ctx
+                     entry.name
+                     (ensure_keeper_meta_with_cause ctx.config entry.name)
+                 with
+                 | Ok _ -> ()
+                 | Error e ->
+                     Log.Keeper.warn
+                       "TOML reconcile failed for %s: %s"
                        entry.name
-                       (ensure_keeper_meta_with_cause ctx.config entry.name)
-                   with
-                   | Ok _ -> ()
-                   | Error e ->
-                       Log.Keeper.warn
-                         "TOML reconcile failed for %s: %s"
-                         entry.name
-                         e))
+                       e)
               | Keeper_state_machine.Offline
               | Keeper_state_machine.Draining
               | Keeper_state_machine.Paused

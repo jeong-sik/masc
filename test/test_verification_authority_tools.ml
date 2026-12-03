@@ -380,6 +380,20 @@ let test_schemas_are_the_descriptor_schemas () =
                 "artifact reader requires no member"
                 true
                 (schema.input_schema |> member "required" = `Null)
+            | "tool_read_file" | "tool_search_files" ->
+              (* A Keeper's call may name another endpoint. A review reads on
+                 the authority captured for its producer, so it is offered
+                 every other argument and not that one. *)
+              let open Yojson.Safe.Util in
+              let keeper = descriptor.Descriptor.input_schema |> member "properties" |> keys in
+              Alcotest.(check bool)
+                (schema.name ^ ": the Keeper's schema names endpoint")
+                true
+                (List.mem "endpoint" keeper);
+              Alcotest.(check (list string))
+                (schema.name ^ " offers the Keeper's arguments without endpoint")
+                (List.filter (fun key -> not (String.equal key "endpoint")) keeper)
+                (schema.input_schema |> member "properties" |> keys)
             | _ ->
               Alcotest.(check bool)
                 (schema.name ^ " input schema is the descriptor's")
@@ -391,6 +405,31 @@ let test_schemas_are_the_descriptor_schemas () =
              schema.name
              (List.length found))
       offered)
+;;
+
+(* A review reads on the authority captured for its producer: neither lookup
+   takes an endpoint. The name sent is the producer's own registered
+   endpoint, so a review that followed the argument would resolve it; what
+   comes back is the refusal of the argument itself. *)
+let test_a_review_cannot_name_an_endpoint () =
+  let check ?sandbox_profile ~grep_refusal () =
+    with_surface ?sandbox_profile (fun _config surface ->
+      List.iter
+        (fun (name, fields, needle) ->
+           match
+             dispatch_text surface ~name
+               ~args:(`Assoc (("endpoint", `String ssh_fixture_endpoint) :: fields))
+           with
+           | Ok text -> Alcotest.failf "%s took an endpoint: %s" name text
+           | Error message ->
+             Alcotest.(check bool) (name ^ " refuses the argument itself: " ^ message) true
+               (Astring.String.is_infix ~affix:needle message))
+        [ "tool_read_file", [ "file_path", `String "notes.txt" ], "unsupported field"
+        ; "tool_search_files", [ "pattern", `String "notes" ], grep_refusal
+        ])
+  in
+  check ~grep_refusal:"endpoint_fixed_for_this_read" ();
+  check ~sandbox_profile:"docker" ~grep_refusal:"endpoint_requires_remote_ssh_sandbox" ()
 ;;
 
 (* A successful read proves descriptor translation reaches the runtime handler;
@@ -1867,6 +1906,8 @@ let () =
     [ ( "surface"
       , [ Alcotest.test_case "schemas are the descriptor schemas" `Quick
             test_schemas_are_the_descriptor_schemas
+        ; Alcotest.test_case "a review cannot name an endpoint" `Quick
+            test_a_review_cannot_name_an_endpoint
         ; Alcotest.test_case
             "read translates the advertised argument and refuses a malformed one"
             `Quick

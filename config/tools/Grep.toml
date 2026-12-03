@@ -33,3 +33,9 @@ description = "Ripgrep file-type filter, e.g. 'ml', 'py'."
 name = "-i"
 type = "boolean"
 description = "Case-insensitive search."
+
+[[params]]
+name = "endpoint"
+type = "string"
+min_length = 1
+description = "Name of a registered SSH endpoint to search on for this one call: the search runs in this Keeper's folder there. Omit to search in the Keeper's own sandbox. An unregistered name is refused before anything connects, and only a Keeper whose own sandbox is remote_ssh can name one."

@@ -1794,22 +1794,25 @@ let test_public_name_projection_uses_descriptor_resolution () =
        [ "tool_execute"; "tool_search_files" ])
 ;;
 
-let test_file_endpoints_are_rejected_before_dispatch () =
+(* Execute, Read and Grep settle the endpoint of their own call, so the
+   argument reaches their handlers as written. Edit and Write cannot route
+   one yet and refuse it before any effect. *)
+let test_endpoint_selection_reaches_only_the_tools_that_route_it () =
   let file_path = "file_path", `String "notes.txt" in
+  let descriptor_of name =
+    match Descriptor.find_public name with
+    | Some descriptor -> descriptor
+    | None -> Alcotest.failf "missing %s descriptor" name
+  in
+  let prepare name fields =
+    Resolution.prepare_model_input_for_descriptor ~tool_name:name (descriptor_of name)
+      ~input:(`Assoc fields)
+  in
+  let named fields = ("endpoint", `String "build-box") :: fields in
   List.iter
     (fun (name, fields) ->
-       let descriptor =
-         match Descriptor.find_public name with
-         | Some descriptor -> descriptor
-         | None -> Alcotest.failf "missing %s descriptor" name
-       in
-       let prepare fields =
-         Resolution.prepare_model_input_for_descriptor ~tool_name:name descriptor
-           ~input:(`Assoc fields)
-       in
        Alcotest.(check bool) (name ^ " accepts no endpoint") true
-         (Result.is_ok (prepare fields));
-       let input = ("endpoint", `String "build-box") :: fields in
+         (Result.is_ok (prepare name fields));
        let check_rejected : type value. (value, Tool_result.result) result -> unit = function
          | Error (Tool_result.Failed failure) ->
            Alcotest.(check bool) (name ^ " rejects the route before any effect") true
@@ -1818,13 +1821,26 @@ let test_file_endpoints_are_rejected_before_dispatch () =
            Alcotest.failf "%s did not return a rejected tool result" name
          | Ok _ -> Alcotest.failf "%s accepted an endpoint" name
        in
-       check_rejected (prepare input);
-       check_rejected (Resolution.validate_file_endpoint descriptor (`Assoc input)))
-    [ "Read", [ file_path ]
-    ; "Write", [ file_path; "content", `String "body" ]
+       check_rejected (prepare name (named fields));
+       check_rejected
+         (Resolution.validate_file_endpoint (descriptor_of name) (`Assoc (named fields))))
+    [ "Write", [ file_path; "content", `String "body" ]
     ; "Edit", [ file_path; "old_string", `String "old"; "new_string", `String "new" ]
-    ; "Grep", [ "pattern", `String "body" ]
-    ]
+    ];
+  List.iter
+    (fun (name, fields) ->
+       Alcotest.(check bool) (name ^ " accepts no endpoint") true
+         (Result.is_ok (prepare name fields));
+       (match prepare name (named fields) with
+        | Ok prepared ->
+          Alcotest.(check bool) (name ^ " carries the endpoint to its handler") true
+            (Yojson.Safe.Util.member "endpoint" prepared = `String "build-box")
+        | Error rejection ->
+          Alcotest.failf "%s refused an endpoint: %s" name (Tool_result.message rejection));
+       Alcotest.(check bool) (name ^ " is not refused before dispatch") true
+         (Result.is_ok
+            (Resolution.validate_file_endpoint (descriptor_of name) (`Assoc (named fields)))))
+    [ "Read", [ file_path ]; "Grep", [ "pattern", `String "body" ] ]
 ;;
 
 (* Verify keeper descriptors project from name → descriptor
@@ -2448,9 +2464,9 @@ let () =
             `Quick
             test_public_name_projection_uses_descriptor_resolution
         ; test_case
-            "file tools reject unsupported endpoint selection"
+            "endpoint selection reaches only the tools that route it"
             `Quick
-            test_file_endpoints_are_rejected_before_dispatch
+            test_endpoint_selection_reaches_only_the_tools_that_route_it
 
         ; test_case
             "ollama probe schema declares the bounds it enforces"

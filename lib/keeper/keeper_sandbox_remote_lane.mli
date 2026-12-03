@@ -12,6 +12,15 @@ val capture_read_authority :
     guest use must go through {!with_read_authority_endpoint}. Other MicroVMs
     capture the attached endpoint without booting it. *)
 
+val ssh_read_authority :
+  config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> Exec_ssh_endpoint.t ->
+  (read_authority, string) result
+(** The read authority of a [remote_ssh] Keeper on one SSH declaration: its
+    own, or the one a call named. The declaration is taken as given, so the
+    caller has already decided the Keeper may run there
+    ({!Keeper_sandbox_ssh.resolve_call_endpoint}). Runs the read preflight
+    when preflight is enabled. *)
+
 val with_read_authority_endpoint :
   ?timeout_sec:float -> read_authority -> config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta ->
   (Keeper_sandbox_remote.t -> ('a, string) result) -> ('a, string) result

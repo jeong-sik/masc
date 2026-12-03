@@ -124,13 +124,12 @@ let try_handle_with_authority
       ~op
       ~raw_path
   =
-  let authority = match read_authority, meta.sandbox_profile with
-    | Some _, _ | None, (Docker | Micro_vm) -> Ok read_authority
-    | None, Remote_ssh -> Keeper_sandbox_remote_lane.capture_read_authority ~config ~meta () in
-  match authority with
-  | Error detail -> Some (Keeper_tool_execution.failure
-      ~class_:Tool_result.Dependency_unavailable (error_json detail))
-  | Ok read_authority ->
+  (* The endpoint this search reaches is settled here, once: the call's own
+     [endpoint] argument, or the authority its caller captured. *)
+  match Keeper_tool_call_endpoint.read_route ~config ~meta ~args read_authority with
+  | Error { Keeper_tool_call_endpoint.class_; detail } ->
+    Some (Keeper_tool_execution.failure ~class_ (error_json detail))
+  | Ok { Keeper_tool_call_endpoint.authority = read_authority; named = _ } ->
   let args = match read_authority with
     | None -> args
     | Some authority -> Keeper_workspace_namespace.project_file_args

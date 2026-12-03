@@ -95,8 +95,7 @@ let validate_descriptor_input ~tool_name
 
 let validate_file_endpoint (descriptor : Keeper_tool_descriptor.t) input =
   let file_tool =
-    List.mem descriptor.runtime_handler
-      [ Tool_read_file; Tool_edit_file; Tool_write_file; Tool_search_files ]
+    List.mem descriptor.runtime_handler [ Tool_edit_file; Tool_write_file ]
   in
   match input with
   | `Assoc fields when file_tool && List.mem_assoc "endpoint" fields ->

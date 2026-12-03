@@ -301,6 +301,8 @@ let test_partition_resolution_uses_project_root_for_masc_base_path () =
    argument belongs to the tools that route by it: another tool's [endpoint]
    key leaves its path where it was. *)
 let test_a_call_on_a_named_endpoint_names_no_workspace_document () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
   with_partition_fixture (fun ~config ~meta ->
     let fields = [ "cwd", `String "repos/masc"; "path", `String "lib/foo.ml" ] in
     let named = ("endpoint", `String "build-box") :: fields in
@@ -318,7 +320,23 @@ let test_a_call_on_a_named_endpoint_names_no_workspace_document () =
               (addressed_or_fail (resolve_attribution ~tool_name ~config ~meta fields))))
       [ "the same call without an endpoint keeps its document", "Edit", fields
       ; "another tool's endpoint key is not this argument", "not_a_keeper_file_tool", named
-      ])
+      ];
+    (* The Keeper's own endpoint, spelled out, is where a call that names
+       nothing runs. *)
+    let manifest =
+      Keeper_sandbox_config.keeper_toml_path ~base_path:config.base_path
+        ~agent_name:"tester"
+    in
+    mkdir_partition_path (Filename.dirname manifest);
+    Out_channel.with_open_text manifest (fun channel ->
+      output_string channel
+        "[keeper]\ninstructions = \"fixture\"\nsandbox_profile = \"remote_ssh\"\nremote_endpoint = \"home-box\"\n");
+    check string "a call that spells out the Keeper's own endpoint keeps its document"
+      "lib/foo.ml"
+      (Agent_observation.Code_address.path
+         (addressed_or_fail
+            (resolve_attribution ~tool_name:"Edit" ~config ~meta
+               (("endpoint", `String "home-box") :: fields)))))
 ;;
 
 let test_partition_unregistered_playground_origin_stays_unaddressed () =

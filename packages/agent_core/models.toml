@@ -357,11 +357,9 @@ cache_read_multiplier = 0.1
 # Forced tool_choice is accepted, so the tool-choice flags keep the base values.
 # The API rejects any top_k, and any temperature or top_p other than its
 # default, so none of the three is sent and top_k is not offered.
-# No base price is stated. Haiku 5.5 is priced by prompt length -- $0.10/$0.50 up to
-# 100K prompt tokens and $0.50/$2.50 above, with cache writes and reads
-# following the same split -- and a row holds one rate, so either pair would
-# misprice every request on the other side of the 100K line. Its base cost stays
-# unknown until the pricer reads a prompt-length tier; its cache multipliers are
+# Haiku 5.5 is priced by inclusive prompt length: $0.10/$0.50 through 100K,
+# $0.50/$2.50 above 100K, with cache writes and reads following the same split.
+# The pricer selects long_context for the whole request; cache multipliers are
 # identical across both tiers (1.25x 5m write, 2.0x 1h write, 0.1x read).
 [[models]]
 model_id = "claude-haiku-5-5"
@@ -377,6 +375,11 @@ max_context_tokens = 1000000
 max_output_tokens = 128000
 supports_top_k = false
 ignored_sampling_parameters = ["temperature", "top_p", "top_k"]
+input_per_million = 0.1
+output_per_million = 0.5
+long_context_threshold_tokens = 100000
+long_input_per_million = 0.5
+long_output_per_million = 2.5
 cache_write_multiplier = 1.25
 cache_write_1h_multiplier = 2.0
 cache_read_multiplier = 0.1
@@ -454,6 +457,7 @@ accepted_reasoning_efforts = ["none", "minimal", "low", "medium", "high", "xhigh
 input_per_million = 4.0
 output_per_million = 20.0
 cache_write_multiplier = 1.25
+cache_write_12h_multiplier = 2.5
 cache_read_multiplier = 0.1
 
 [[models]]
@@ -466,6 +470,7 @@ accepted_reasoning_efforts = ["none", "minimal", "low", "medium", "high", "xhigh
 input_per_million = 2.0
 output_per_million = 12.0
 cache_write_multiplier = 1.25
+cache_write_12h_multiplier = 2.5
 cache_read_multiplier = 0.1
 
 # Codex model/list snapshot, refreshed 2026-10-27: GPT-6.1 Sol advertises
@@ -510,6 +515,7 @@ accepted_reasoning_efforts = ["none", "low", "medium", "high", "xhigh", "max", "
 input_per_million = 2.0
 output_per_million = 10.0
 cache_write_multiplier = 1.25
+cache_write_12h_multiplier = 2.5
 cache_read_multiplier = 0.1
 
 [[models]]
@@ -522,6 +528,7 @@ accepted_reasoning_efforts = ["none", "low", "medium", "high", "xhigh", "max"]
 input_per_million = 0.1
 output_per_million = 0.5
 cache_write_multiplier = 1.25
+cache_write_12h_multiplier = 2.5
 cache_read_multiplier = 0.1
 
 # gpt-5.5 had no row and fell to "gpt-5", whose ladder stops at high, so a
@@ -2677,6 +2684,7 @@ supports_native_streaming = true
 input_per_million = 0.2
 output_per_million = 1.2
 cache_write_multiplier = 1.25
+cache_write_12h_multiplier = 2.5
 cache_read_multiplier = 0.1
 
 # gpt-5.6-sol and -terra, callable on this key since 2026-09-07 (both answer
@@ -2706,6 +2714,7 @@ supports_native_streaming = true
 input_per_million = 4.0
 output_per_million = 20.0
 cache_write_multiplier = 1.25
+cache_write_12h_multiplier = 2.5
 cache_read_multiplier = 0.1
 
 [[models]]
@@ -2730,6 +2739,7 @@ supports_native_streaming = true
 input_per_million = 2.0
 output_per_million = 12.0
 cache_write_multiplier = 1.25
+cache_write_12h_multiplier = 2.5
 cache_read_multiplier = 0.1
 
 # Responses supports none through max for GPT-6 Sol. Keep this endpoint's
@@ -2749,6 +2759,7 @@ accepted_reasoning_efforts = ["none", "low", "medium", "high", "xhigh", "max"]
 input_per_million = 2.0
 output_per_million = 10.0
 cache_write_multiplier = 1.25
+cache_write_12h_multiplier = 2.5
 cache_read_multiplier = 0.1
 
 [[models]]
@@ -2777,13 +2788,14 @@ supports_native_streaming = true
 input_per_million = 10.0
 output_per_million = 50.0
 cache_write_multiplier = 1.25
+cache_write_12h_multiplier = 2.5
 cache_read_multiplier = 0.1
 
 # GPT-6.2 Sol·Astra(2026-11-18 확인). 창·출력·가격은 모델 문서가 정한다
 # (developers.openai.com/api/docs/models/gpt-6.2-sol 과 -astra): 창 1,050,000,
 # 최대 입력 922,000, 출력 128,000, sol $2/$10, astra $8/$40. 캐시는 읽기 1/20,
-# 쓰기 1.25배(문서의 $0.1/$2, $0.4/$8, $2.5/$2, $10/$8). 272K 초과 입력은 단가가
-# 배가되는데 요금 티어는 catalog 가 모델하지 않는다.
+# 쓰기 1.25배(문서의 $0.1/$2, $0.4/$8, $2.5/$2, $10/$8). 272K 초과 입력과
+# 캐시는 단가가 2배, 출력은 1.5배가 되며 pricer 가 long_context 로 선택한다.
 # 라이브 프로브(OPENAI_API_KEY_MAIN, /v1/responses, 2026-11-18). 파라미터 검사가
 # 접근 검사보다 앞이라 이 키의 프로젝트가 6.2 호출을 model_not_found 로 거부하는
 # 상태에서도 실측이 성립한다:
@@ -2820,7 +2832,11 @@ supports_parallel_tool_calls = true
 supports_native_streaming = true
 input_per_million = 2.0
 output_per_million = 10.0
+long_context_threshold_tokens = 272000
+long_input_per_million = 4.0
+long_output_per_million = 15.0
 cache_write_multiplier = 1.25
+cache_write_12h_multiplier = 2.5
 cache_read_multiplier = 0.05
 
 [[models]]
@@ -2845,7 +2861,11 @@ supports_parallel_tool_calls = true
 supports_native_streaming = true
 input_per_million = 8.0
 output_per_million = 40.0
+long_context_threshold_tokens = 272000
+long_input_per_million = 16.0
+long_output_per_million = 60.0
 cache_write_multiplier = 1.25
+cache_write_12h_multiplier = 2.5
 cache_read_multiplier = 0.05
 
 

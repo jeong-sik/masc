@@ -2676,9 +2676,25 @@ let test_responses_lifecycle_is_distinct_from_stop_reason () =
     ]
 ;;
 
+let test_sync_openai_cache_write_breakdown () =
+  let body =
+    {|{"id":"chat_cache_mixed","model":"gpt-5.6-sol","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"done"}}],"usage":{"prompt_tokens":12000,"completion_tokens":0,"prompt_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000,"cache_write_tokens_details":{"ttl_30m_tokens":3000,"ttl_12h_tokens":4000}}}}|}
+  in
+  match Parse.parse_openai_response_result body with
+  | Ok { telemetry = Some tel; _ } ->
+    (match tel.cache_write_breakdown with
+     | Some breakdown ->
+       check_int "sync OpenAI 30m writes" 3000 breakdown.provider_default_input_tokens;
+       check_int "sync OpenAI 1h writes" 0 breakdown.one_hour_input_tokens;
+       check_int "sync OpenAI 12h writes" 4000 breakdown.twelve_hour_input_tokens
+     | None -> Alcotest.fail "expected sync OpenAI cache-write breakdown")
+  | Ok { telemetry = None; _ } -> Alcotest.fail "expected sync OpenAI telemetry"
+  | Error error -> Alcotest.fail (Parse.parse_error_to_string error)
+;;
+
 let test_responses_parse_cache_write_and_reasoning_tokens () =
   let body =
-    {|{"id":"resp_cache_1","model":"gpt-5.6-sol","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}],"usage":{"input_tokens":2000,"output_tokens":180,"input_tokens_details":{"cached_tokens":1200,"cache_write_tokens":500},"output_tokens_details":{"reasoning_tokens":95}}}|}
+    {|{"id":"resp_cache_1","model":"gpt-5.6-sol","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}],"usage":{"input_tokens":2000,"output_tokens":180,"input_tokens_details":{"cached_tokens":1200,"cache_write_tokens":500,"cache_write_tokens_details":{"ttl_30m_tokens":300,"ttl_12h_tokens":200}},"output_tokens_details":{"reasoning_tokens":95}}}|}
   in
   (match Responses.parse_response_result body with
    | Ok parsed ->
@@ -2695,7 +2711,13 @@ let test_responses_parse_cache_write_and_reasoning_tokens () =
         Alcotest.(check (option string))
           "responses has no upstream_provider"
           None
-          tel.upstream_provider
+          tel.upstream_provider;
+        (match tel.cache_write_breakdown with
+         | Some breakdown ->
+           check_int "responses 30m writes" 300 breakdown.provider_default_input_tokens;
+           check_int "responses 1h writes" 0 breakdown.one_hour_input_tokens;
+           check_int "responses 12h writes" 200 breakdown.twelve_hour_input_tokens
+         | None -> Alcotest.fail "expected responses cache-write breakdown")
       | None -> Alcotest.fail "expected responses telemetry")
    | Error { detail; _ } -> Alcotest.fail ("unexpected parse error: " ^ detail));
   (* Pre-5.6 Responses payload without cache_write_tokens parses cleanly with 0. *)
@@ -5226,6 +5248,10 @@ let () =
             "original lifecycle survives stop reason projection"
             `Quick
             test_responses_lifecycle_is_distinct_from_stop_reason
+        ; Alcotest.test_case
+            "sync OpenAI cache write breakdown"
+            `Quick
+            test_sync_openai_cache_write_breakdown
         ; Alcotest.test_case
             "parse cache_write_tokens and reasoning_tokens"
             `Quick

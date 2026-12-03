@@ -2752,7 +2752,15 @@ let render_efficiency_spend ~(model : Model.t) ~cache ~(rect : Rect.t)
           } )
     | Runtime_store.Velocity_calls_and_spend pts ->
         let up = Array.of_list (List.map (fun (_, u, _) -> float_to_sample u) pts) in
-        let dn_raw = Array.of_list (List.map (fun (_, _, l) -> float_to_sample l) pts) in
+        let dn_raw =
+          Array.of_list
+            (List.map
+               (fun (_, _, cost) ->
+                 match cost with
+                 | Some value -> float_to_sample value
+                 | None -> Chart.Series.Absent)
+               pts)
+        in
         let uc, upk, uavg = series_stats up in
         let lc, lpk, lavg = series_stats dn_raw in
         let max_u = max_sample_value up in
@@ -3001,6 +3009,9 @@ let render_efficiency_spend ~(model : Model.t) ~cache ~(rect : Rect.t)
           (fun acc (r : Runtime_store.keeper_spend_row) -> acc +. r.cost_usd)
           0.0 display_rows
       in
+      let all_cost_complete =
+        List.for_all (fun (r : Runtime_store.keeper_spend_row) -> r.cost_complete) display_rows
+      in
       let columns : Table.column list =
         [
           {
@@ -3056,23 +3067,15 @@ let render_efficiency_spend ~(model : Model.t) ~cache ~(rect : Rect.t)
             let comp = grp.company in
             let tot_usd = grp.total_cost_usd in
             let members = grp.members in
-            let tot_calls, tot_turns, cache_sum, cache_w =
+            let tot_calls, tot_turns =
               List.fold_left
-                (fun (calls, turns, cs, cw)
-                     (m : Runtime_store.keeper_spend_row) ->
-                  let cs', cw' =
-                    match Observed.to_option m.cache_hit_pct with
-                    | Some pct when Float.is_finite pct ->
-                        let w = Int.max 1 m.calls in
-                        (cs +. (pct *. float_of_int w), cw + w)
-                    | Some _ | None -> (cs, cw)
-                  in
-                  (calls + m.calls, turns + m.turns, cs', cw'))
-                (0, 0, 0.0, 0) members
+                (fun (calls, turns) (m : Runtime_store.keeper_spend_row) ->
+                  (calls + m.calls, turns + m.turns))
+                (0, 0) members
             in
             let comp_cache_cell =
-              if cache_w > 0 then
-                let pct = cache_sum /. float_of_int cache_w in
+              match Runtime_store.cache_hit_pct_of_spend_rows members with
+              | Some pct when Float.is_finite pct ->
                 let tone =
                   if pct >= 70.0 then Theme.Status_ok
                   else if pct >= 40.0 then Theme.Status_attention
@@ -3081,18 +3084,18 @@ let render_efficiency_spend ~(model : Model.t) ~cache ~(rect : Rect.t)
                 Table.text_cell
                   ~fg:(Color.of_rgb (Theme.status_color theme tone))
                   (Format_val.format_value Format_val.Percent pct)
-              else
+              | Some _ | None ->
                 Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
                   ~attrs:Attr.italic
                   (Glyph.to_utf8 Glyph.Missing_absent)
             in
             let share_ratio =
-              if total_spend_all > 0.0 then
+              if all_cost_complete && total_spend_all > 0.0 then
                 Float.max 0.0 (Float.min 1.0 (tot_usd /. total_spend_all))
               else 0.0
             in
             let comp_per_call =
-              if tot_calls > 0 then
+              if grp.cost_complete && tot_calls > 0 then
                 Format_val.format_value Format_val.Usd
                   (tot_usd /. float_of_int tot_calls)
               else Glyph.to_utf8 Glyph.Missing_absent
@@ -3111,7 +3114,9 @@ let render_efficiency_spend ~(model : Model.t) ~cache ~(rect : Rect.t)
                     ( "spend"
                     , Table.text_cell ~fg:(Color.of_rgb theme.text_bright)
                         ~attrs:Attr.bold
-                        (Format_val.format_value Format_val.Usd tot_usd) );
+                        (if grp.cost_complete then
+                           Format_val.format_value Format_val.Usd tot_usd
+                         else Glyph.to_utf8 Glyph.Missing_absent) );
                     ( "calls"
                     , Table.text_cell
                         (Printf.sprintf "%s / %dt"
@@ -3120,12 +3125,17 @@ let render_efficiency_spend ~(model : Model.t) ~cache ~(rect : Rect.t)
                            tot_turns) );
                     ("cache", comp_cache_cell);
                     ( "efficiency"
-                    , Table.Gauge
-                        {
-                          ratio = share_ratio;
-                          gradient = Chart.Gradient.Thermal;
-                          label = Some comp_per_call;
-                        } );
+                    , if all_cost_complete then
+                        Table.Gauge
+                          {
+                            ratio = share_ratio;
+                            gradient = Chart.Gradient.Thermal;
+                            label = Some comp_per_call;
+                          }
+                      else
+                        Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
+                          ~attrs:Attr.italic
+                          (Glyph.to_utf8 Glyph.Missing_absent) );
                   ];
               }
             in
@@ -3149,18 +3159,20 @@ let render_efficiency_spend ~(model : Model.t) ~cache ~(rect : Rect.t)
                           (Glyph.to_utf8 Glyph.Missing_absent)
                   in
                   let m_share =
-                    if total_spend_all > 0.0 then
+                    if all_cost_complete && total_spend_all > 0.0 then
                       Float.max 0.0 (Float.min 1.0 (m.cost_usd /. total_spend_all))
                     else 0.0
                   in
                   let per_lbl =
-                    match m.cost_per_turn_usd with
-                    | Some c -> Format_val.format_value Format_val.Usd c
-                    | None ->
-                        if m.calls > 0 then
-                          Format_val.format_value Format_val.Usd
-                            (m.cost_usd /. float_of_int m.calls)
-                        else Glyph.to_utf8 Glyph.Missing_absent
+                    if not m.cost_complete then Glyph.to_utf8 Glyph.Missing_absent
+                    else
+                      match m.cost_per_turn_usd with
+                      | Some c -> Format_val.format_value Format_val.Usd c
+                      | None ->
+                          if m.calls > 0 then
+                            Format_val.format_value Format_val.Usd
+                              (m.cost_usd /. float_of_int m.calls)
+                          else Glyph.to_utf8 Glyph.Missing_absent
                   in
                   let is_retired =
                     active_roster_loaded
@@ -3182,7 +3194,9 @@ let render_efficiency_spend ~(model : Model.t) ~cache ~(rect : Rect.t)
                         ("entity", entity_cell);
                         ( "spend"
                         , Table.text_cell
-                            (Format_val.format_value Format_val.Usd m.cost_usd) );
+                            (if m.cost_complete then
+                               Format_val.format_value Format_val.Usd m.cost_usd
+                             else Glyph.to_utf8 Glyph.Missing_absent) );
                         ( "calls"
                         , Table.text_cell
                             (Printf.sprintf "%s / %dt"
@@ -3191,12 +3205,17 @@ let render_efficiency_spend ~(model : Model.t) ~cache ~(rect : Rect.t)
                                m.turns) );
                         ("cache", cache_cell);
                         ( "efficiency"
-                        , Table.Gauge
-                            {
-                              ratio = m_share;
-                              gradient = Chart.Gradient.Thermal;
-                              label = Some per_lbl;
-                            } );
+                        , if all_cost_complete then
+                            Table.Gauge
+                              {
+                                ratio = m_share;
+                                gradient = Chart.Gradient.Thermal;
+                                label = Some per_lbl;
+                              }
+                          else
+                            Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
+                              ~attrs:Attr.italic
+                              (Glyph.to_utf8 Glyph.Missing_absent) );
                       ];
                   })
                 members

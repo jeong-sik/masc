@@ -373,6 +373,28 @@ let delta_usage_of_openai_json json : Types.delta_usage option =
         member_int_fallback details [ "cache_write_tokens" ])
       |> clamp_opt
     in
+    let cache_write_breakdown =
+      match prompt_details with
+      | Some details ->
+        (match details |> member "cache_write_tokens_details" with
+         | `Assoc _ as ttl_details ->
+           let default_tokens =
+             member_int_fallback ttl_details [ "ttl_30m_tokens" ] |> clamp_opt
+           in
+           let extended_tokens =
+             member_int_fallback ttl_details [ "ttl_12h_tokens" ] |> clamp_opt
+           in
+           (match default_tokens, extended_tokens with
+            | None, None -> None
+            | Some _, _ | _, Some _ ->
+              Some
+                { Types.provider_default_input_tokens = Option.value default_tokens ~default:0
+                ; one_hour_input_tokens = 0
+                ; twelve_hour_input_tokens = Option.value extended_tokens ~default:0
+                })
+         | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None)
+      | None -> None
+    in
     let reasoning_tokens =
       match usage |> member "completion_tokens_details" with
       | `Assoc _ as details ->
@@ -421,6 +443,7 @@ let delta_usage_of_openai_json json : Types.delta_usage option =
       ; cost_usd
       ; reasoning_tokens
       ; cache_write_lifetime = None
+      ; cache_write_breakdown
       }
 ;;
 
@@ -506,6 +529,10 @@ let telemetry_of_openai_json json =
       then None
       else details |> member "reasoning_tokens" |> to_int_option)
   in
+  let cache_write_breakdown =
+    Option.bind (delta_usage_of_openai_json json) (fun (usage : Types.delta_usage) ->
+      usage.cache_write_breakdown)
+  in
   let peak_memory_gb =
     first_some
       (member_float_fallback json [ "peak_memory"; "peak_memory_gb" ])
@@ -518,6 +545,7 @@ let telemetry_of_openai_json json =
     ; reasoning_tokens
     ; peak_memory_gb
     ; upstream_provider
+    ; cache_write_breakdown
     }
 ;;
 

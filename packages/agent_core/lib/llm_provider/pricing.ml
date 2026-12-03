@@ -8,11 +8,19 @@ type cache_write_lifetime = Types.cache_write_lifetime =
   | Provider_default
   | One_hour
 
+type long_context_pricing = Model_catalog.long_context_pricing =
+  { threshold_tokens : int
+  ; input_per_million : float
+  ; output_per_million : float
+  }
+
 type pricing =
   { input_per_million : float
   ; output_per_million : float
+  ; long_context : long_context_pricing option
   ; cache_write_multiplier : float option
   ; cache_write_1h_multiplier : float option
+  ; cache_write_12h_multiplier : float option
   ; cache_read_multiplier : float option
   }
 
@@ -50,8 +58,10 @@ let pricing_of_catalog_entry (entry : Model_catalog.model_entry) =
     Some
       { input_per_million
       ; output_per_million
+      ; long_context = entry.long_context
       ; cache_write_multiplier = entry.cache_write_multiplier
       ; cache_write_1h_multiplier = entry.cache_write_1h_multiplier
+      ; cache_write_12h_multiplier = entry.cache_write_12h_multiplier
       ; cache_read_multiplier = entry.cache_read_multiplier
       }
   | None, _ | _, None -> None
@@ -88,10 +98,17 @@ let estimate_cost
       ~output_tokens
       ?(cache_creation_input_tokens = 0)
       ?(cache_read_input_tokens = 0)
+      ?(cache_write_breakdown : Types.cache_write_breakdown option)
       ()
   =
   let input_tokens = Json_util.clamp_non_negative input_tokens in
   let output_tokens = Json_util.clamp_non_negative output_tokens in
+  let input_per_million, output_per_million =
+    match pricing.long_context with
+    | Some tier when input_tokens > tier.threshold_tokens ->
+      tier.input_per_million, tier.output_per_million
+    | Some _ | None -> pricing.input_per_million, pricing.output_per_million
+  in
   let cache_creation_input_tokens =
     Json_util.clamp_non_negative cache_creation_input_tokens
   in
@@ -102,45 +119,82 @@ let estimate_cost
       cache_read_input_tokens
   in
   let regular_input = max 0 (input_tokens - cached_total) in
-  let cache_write_multiplier =
+  let default_multiplier =
     match cache_writes with
     | Provider_default -> pricing.cache_write_multiplier
     | One_hour -> pricing.cache_write_1h_multiplier
   in
+  let default_tokens, one_hour_tokens, twelve_hour_tokens, breakdown_valid =
+    match cache_write_breakdown with
+    | None ->
+      (match cache_writes with
+       | Provider_default -> cache_creation_input_tokens, 0, 0, true
+       | One_hour -> 0, cache_creation_input_tokens, 0, true)
+    | Some breakdown ->
+      let open Types in
+      let non_negative =
+        breakdown.provider_default_input_tokens >= 0
+        && breakdown.one_hour_input_tokens >= 0
+        && breakdown.twelve_hour_input_tokens >= 0
+      in
+      let total =
+        Json_util.saturating_add_non_negative
+          breakdown.provider_default_input_tokens
+          (Json_util.saturating_add_non_negative
+             breakdown.one_hour_input_tokens
+             breakdown.twelve_hour_input_tokens)
+      in
+      ( breakdown.provider_default_input_tokens
+      , breakdown.one_hour_input_tokens
+      , breakdown.twelve_hour_input_tokens
+      , non_negative && total = cache_creation_input_tokens )
+  in
+  let missing_creation =
+    not breakdown_valid
+    || (default_tokens > 0
+        && Option.is_none
+             (if Option.is_some cache_write_breakdown
+              then pricing.cache_write_multiplier
+              else default_multiplier))
+    || (one_hour_tokens > 0 && Option.is_none pricing.cache_write_1h_multiplier)
+    || (twelve_hour_tokens > 0 && Option.is_none pricing.cache_write_12h_multiplier)
+  in
   let missing_cache_components =
-    let creation =
-      if cache_creation_input_tokens > 0 && Option.is_none cache_write_multiplier
-      then [ Cache_creation ]
-      else []
-    in
-    let read =
-      if cache_read_input_tokens > 0 && Option.is_none pricing.cache_read_multiplier
+    (if missing_creation then [ Cache_creation ] else [])
+    @ if cache_read_input_tokens > 0 && Option.is_none pricing.cache_read_multiplier
       then [ Cache_read ]
       else []
-    in
-    creation @ read
   in
   match missing_cache_components with
   | _ :: _ as missing -> Incomplete missing
   | [] ->
-    let rate = pricing.input_per_million /. 1_000_000.0 in
+    let rate = input_per_million /. 1_000_000.0 in
     let input_cost = Float.of_int regular_input *. rate in
     let cache_cost token_count = function
       | Some multiplier -> Float.of_int token_count *. rate *. multiplier
       | None -> 0.0
     in
-    let cache_write_cost = cache_cost cache_creation_input_tokens cache_write_multiplier in
+    let default_write_multiplier =
+      if Option.is_some cache_write_breakdown
+      then pricing.cache_write_multiplier
+      else default_multiplier
+    in
+    let cache_write_cost =
+      cache_cost default_tokens default_write_multiplier
+      +. cache_cost one_hour_tokens pricing.cache_write_1h_multiplier
+      +. cache_cost twelve_hour_tokens pricing.cache_write_12h_multiplier
+    in
     let cache_read_cost =
       cache_cost cache_read_input_tokens pricing.cache_read_multiplier
     in
     let output_cost =
-      Float.of_int output_tokens *. pricing.output_per_million /. 1_000_000.0
+      Float.of_int output_tokens *. output_per_million /. 1_000_000.0
     in
     let total = input_cost +. cache_write_cost +. cache_read_cost +. output_cost in
     Estimated (if Float.is_finite total then Float.max 0.0 total else 0.0)
 ;;
 
-let annotate_usage_cost ~source ~model_id (usage : Types.api_usage) =
+let annotate_usage_cost ?cache_write_breakdown ~source ~model_id (usage : Types.api_usage) =
   match usage.cost_usd with
   | Some _ -> usage
   | None ->
@@ -155,6 +209,7 @@ let annotate_usage_cost ~source ~model_id (usage : Types.api_usage) =
             ~output_tokens:usage.output_tokens
             ~cache_creation_input_tokens:usage.cache_creation_input_tokens
             ~cache_read_input_tokens:usage.cache_read_input_tokens
+            ?cache_write_breakdown
             ()
         with
         | Estimated cost_usd -> { usage with cost_usd = Some cost_usd }
@@ -169,7 +224,13 @@ let annotate_response_cost ~source (response : Types.api_response) =
       | Some (Types.Provider_reported_model model) -> Some model
       | Some Types.Provider_model_not_reported | None -> None in
     let usage = match model_id with
-      | Some model_id -> annotate_usage_cost ~source ~model_id usage
+      | Some model_id ->
+        annotate_usage_cost
+          ?cache_write_breakdown:
+            (Option.bind response.telemetry (fun telemetry -> telemetry.Types.cache_write_breakdown))
+          ~source
+          ~model_id
+          usage
       | None -> usage in
     { response with
       usage = Some usage
@@ -272,7 +333,9 @@ let%test "catalog pricing preserves absent cache multipliers" =
            { input_per_million = 1.0
            ; output_per_million = 2.0
            ; cache_write_multiplier = None
+           ; long_context = None
            ; cache_write_1h_multiplier = None
+           ; cache_write_12h_multiplier = None
            ; cache_read_multiplier = None
            } -> true
        | Some _ | None -> false)
@@ -353,7 +416,9 @@ let%test "estimate_cost uses declared rates" =
     { input_per_million = 3.0
     ; output_per_million = 15.0
     ; cache_write_multiplier = Some 1.25
+    ; long_context = None
     ; cache_write_1h_multiplier = Some 2.0
+    ; cache_write_12h_multiplier = Some 2.5
     ; cache_read_multiplier = Some 0.1
     }
   in
@@ -370,7 +435,9 @@ let%test "absent cache prices do not block a non-cache estimate" =
     { input_per_million = 3.0
     ; output_per_million = 15.0
     ; cache_write_multiplier = None
+    ; long_context = None
     ; cache_write_1h_multiplier = None
+    ; cache_write_12h_multiplier = None
     ; cache_read_multiplier = None
     }
   in
@@ -389,7 +456,9 @@ let%test "a cache write pays the price of the lifetime it asked for" =
     { input_per_million = 3.0
     ; output_per_million = 15.0
     ; cache_write_multiplier = Some 1.25
+    ; long_context = None
     ; cache_write_1h_multiplier = Some 2.0
+    ; cache_write_12h_multiplier = Some 2.5
     ; cache_read_multiplier = Some 0.1
     }
   in
@@ -403,12 +472,152 @@ let%test "a cache write pays the price of the lifetime it asked for" =
   | (Estimated _ | Incomplete _), (Estimated _ | Incomplete _) -> false
 ;;
 
+let%test "cache write lifetimes are priced from their non-overlapping token breakdown" =
+  let pricing =
+    { input_per_million = 1.0
+    ; output_per_million = 0.0
+    ; cache_write_multiplier = Some 1.25
+    ; long_context = None
+    ; cache_write_1h_multiplier = Some 2.0
+    ; cache_write_12h_multiplier = Some 2.5
+    ; cache_read_multiplier = Some 0.1
+    }
+  in
+  let cache_write_breakdown : Types.cache_write_breakdown =
+    { provider_default_input_tokens = 3000
+    ; one_hour_input_tokens = 0
+    ; twelve_hour_input_tokens = 4000
+    }
+  in
+  match
+    estimate_cost
+      ~pricing
+      ~cache_writes:Provider_default
+      ~input_tokens:12_000
+      ~output_tokens:0
+      ~cache_creation_input_tokens:7000
+      ~cache_read_input_tokens:4000
+      ~cache_write_breakdown
+      ()
+  with
+  | Estimated cost -> close_enough cost 0.01515
+  | Incomplete _ -> false
+;;
+
+let%test "Anthropic 5m and 1h writes in one response are priced separately" =
+  let pricing =
+    { input_per_million = 3.0
+    ; output_per_million = 15.0
+    ; cache_write_multiplier = Some 1.25
+    ; long_context = None
+    ; cache_write_1h_multiplier = Some 2.0
+    ; cache_write_12h_multiplier = None
+    ; cache_read_multiplier = Some 0.1
+    }
+  in
+  let cache_write_breakdown : Types.cache_write_breakdown =
+    { provider_default_input_tokens = 100
+    ; one_hour_input_tokens = 100
+    ; twelve_hour_input_tokens = 0
+    }
+  in
+  match
+    estimate_cost
+      ~pricing
+      ~cache_writes:One_hour
+      ~input_tokens:1000
+      ~output_tokens:0
+      ~cache_creation_input_tokens:200
+      ~cache_read_input_tokens:300
+      ~cache_write_breakdown
+      ()
+  with
+  | Estimated cost -> close_enough cost 0.002565
+  | Incomplete _ -> false
+;;
+
+let%test "a contradictory cache-write breakdown stays unpriced" =
+  let pricing =
+    { input_per_million = 1.0
+    ; output_per_million = 0.0
+    ; cache_write_multiplier = Some 1.25
+    ; long_context = None
+    ; cache_write_1h_multiplier = Some 2.0
+    ; cache_write_12h_multiplier = Some 2.5
+    ; cache_read_multiplier = Some 0.1
+    }
+  in
+  let cache_write_breakdown : Types.cache_write_breakdown =
+    { provider_default_input_tokens = 100
+    ; one_hour_input_tokens = 100
+    ; twelve_hour_input_tokens = 100
+    }
+  in
+  match
+    estimate_cost
+      ~pricing
+      ~cache_writes:Provider_default
+      ~input_tokens:1000
+      ~output_tokens:0
+      ~cache_creation_input_tokens:200
+      ~cache_read_input_tokens:0
+      ~cache_write_breakdown
+      ()
+  with
+  | Incomplete components -> components = [ Cache_creation ]
+  | Estimated _ -> false
+;;
+
+let%test "long-context rates apply to the whole request and cache components" =
+  let pricing =
+    { input_per_million = 2.0
+    ; output_per_million = 10.0
+    ; long_context =
+        Some
+          { threshold_tokens = 272_000
+          ; input_per_million = 4.0
+          ; output_per_million = 15.0
+          }
+    ; cache_write_multiplier = Some 1.25
+    ; cache_write_1h_multiplier = Some 2.0
+    ; cache_write_12h_multiplier = Some 2.5
+    ; cache_read_multiplier = Some 0.1
+    }
+  in
+  let cache_write_breakdown : Types.cache_write_breakdown =
+    { provider_default_input_tokens = 50_000
+    ; one_hour_input_tokens = 0
+    ; twelve_hour_input_tokens = 0
+    }
+  in
+  let estimate input_tokens output_tokens =
+    estimate_cost
+      ~pricing
+      ~cache_writes:Provider_default
+      ~input_tokens
+      ~output_tokens
+      ~cache_creation_input_tokens:50_000
+      ~cache_read_input_tokens:100_000
+      ~cache_write_breakdown
+      ()
+  in
+  (match estimate 272_000 1_000 with
+   | Estimated cost -> close_enough cost 0.399
+   | Incomplete _ -> false)
+  &&
+  match estimate 300_000 1_000 with
+  | Estimated cost -> close_enough cost 0.905
+  | Incomplete _ -> false
+;;
+
 let%test "a one-hour write on a row without its price stays unpriced" =
   let pricing =
     { input_per_million = 3.0
     ; output_per_million = 15.0
     ; cache_write_multiplier = Some 1.25
+    ; long_context = None
     ; cache_write_1h_multiplier = None
+    ; cache_write_12h_multiplier = None
     ; cache_read_multiplier = Some 0.1
     }
   in
@@ -454,7 +663,9 @@ let%test "observed cache tokens expose every missing cache price" =
     { input_per_million = 3.0
     ; output_per_million = 15.0
     ; cache_write_multiplier = None
+    ; long_context = None
     ; cache_write_1h_multiplier = None
+    ; cache_write_12h_multiplier = None
     ; cache_read_multiplier = None
     }
   in

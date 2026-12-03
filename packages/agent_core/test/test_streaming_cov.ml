@@ -347,6 +347,7 @@ let test_finalize_with_usage () =
              ; cost_usd = None
              ; reasoning_tokens = None
              ; cache_write_lifetime = None
+             ; cache_write_breakdown = None
              }
        });
   let resp = finalize_ok acc in

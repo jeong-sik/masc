@@ -626,6 +626,7 @@ let populated_model ~cols ~rows ~lang =
             output_tokens = 48_000;
             cache_hit_pct = obs 95.7;
             cost_usd = 21.4;
+            cost_complete = true;
             calls = 11_420;
             failed = 120;
             deferred = 5;
@@ -640,6 +641,7 @@ let populated_model ~cols ~rows ~lang =
           output_tokens_per_turn = 620.0;
           input_tokens_per_turn = 14_000.0;
           cost_usd_per_turn = 0.08;
+          cost_complete = true;
           fleet_cache_hit_pct = obs 95.7;
         };
       velocity =

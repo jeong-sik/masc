@@ -483,6 +483,64 @@ let test_anthropic_rows_price_cache_tokens () =
     anthropic_cache_pricing_rows
 ;;
 
+let test_openai_rows_price_12h_cache_writes () =
+  let catalog =
+    Model_catalog_test_support.load_repo_model_catalog ~suite:"OpenAI 12h cache pricing"
+  in
+  let check provider model_id =
+    let entry =
+      match provider with
+      | Some provider ->
+        Model_catalog.lookup_for_provider_reference catalog
+          ~provider:(Model_catalog.Declared_provider provider)
+          ~model_id:(Llm_provider.Model_identifiers.Model_id.of_string_exn model_id)
+      | None ->
+        Model_catalog.lookup catalog
+          (Llm_provider.Model_identifiers.Model_id.of_string_exn model_id)
+    in
+    match entry with
+    | None -> failf "%s resolves to no catalog row" model_id
+    | Some (entry : Model_catalog.model_entry) ->
+      check (option (float 0.0001)) (model_id ^ " prices 12h writes")
+        (Some 2.5) entry.cache_write_12h_multiplier
+  in
+  List.iter (fun (provider, model_id) -> check provider model_id)
+    [ None, "gpt-5.6-sol"
+    ; None, "gpt-6-sol"
+    ; Some "openai-responses", "gpt-5.6-luna"
+    ; Some "openai-responses", "gpt-6-astra"
+    ; Some "openai-responses", "gpt-6.2-sol"
+    ; Some "openai-responses", "gpt-6.2-astra"
+    ];
+  List.iter
+    (fun (model_id, expected_input, expected_output) ->
+      match
+        Model_catalog.lookup_for_provider_reference catalog
+          ~provider:(Model_catalog.Declared_provider "openai-responses")
+          ~model_id:(Llm_provider.Model_identifiers.Model_id.of_string_exn model_id)
+      with
+      | None -> failf "%s has no long-context declaration" model_id
+      | Some (entry : Model_catalog.model_entry) ->
+        (match entry.long_context with
+         | Some tier ->
+           check int (model_id ^ " long threshold") 272_000 tier.threshold_tokens;
+           check (float 0.0001) (model_id ^ " long input") expected_input tier.input_per_million;
+           check (float 0.0001) (model_id ^ " long output") expected_output tier.output_per_million
+         | None -> failf "%s has no long-context tier" model_id))
+    [ "gpt-6.2-sol", 4.0, 15.0
+    ; "gpt-6.2-astra", 16.0, 60.0
+    ];
+  match
+    Model_catalog.lookup_for_provider_reference catalog
+      ~provider:(Model_catalog.Declared_provider "openrouter")
+      ~model_id:(Llm_provider.Model_identifiers.Model_id.of_string_exn "openai/gpt-5.6-sol")
+  with
+  | None -> fail "openrouter gpt-5.6-sol resolves to no catalog row"
+  | Some (entry : Model_catalog.model_entry) ->
+    check (option (float 0.0001)) "OpenRouter 12h support is not invented"
+      None entry.cache_write_12h_multiplier
+;;
+
 (* The cache outcome projection judges an expiry only against a declared
    lifetime. The claude provider declares the documented five minutes
    (checked 2026-11-20). The field takes only a positive number of seconds. *)
@@ -509,7 +567,9 @@ let test_gemini_3_8_flash_prices_cached_turn () =
          { input_per_million
          ; output_per_million
          ; cache_write_multiplier = entry.cache_write_multiplier
+         ; long_context = None
          ; cache_write_1h_multiplier = entry.cache_write_1h_multiplier
+         ; cache_write_12h_multiplier = entry.cache_write_12h_multiplier
          ; cache_read_multiplier = entry.cache_read_multiplier
          }
        in
@@ -1358,8 +1418,14 @@ let test_openrouter_and_haiku_5_5_cache_multipliers () =
   with
   | None -> Alcotest.fail "claude-haiku-5-5 resolves to no catalog row"
   | Some entry ->
-    check (option (float 0.0001)) "haiku-5-5 base input stays unset" None entry.input_per_million;
-    check (option (float 0.0001)) "haiku-5-5 base output stays unset" None entry.output_per_million;
+    check (option (float 0.0001)) "haiku-5-5 short input" (Some 0.1) entry.input_per_million;
+    check (option (float 0.0001)) "haiku-5-5 short output" (Some 0.5) entry.output_per_million;
+    (match entry.long_context with
+     | Some tier ->
+       check int "haiku-5-5 long threshold" 100_000 tier.threshold_tokens;
+       check (option (float 0.0001)) "haiku-5-5 long input" (Some 0.5) (Some tier.input_per_million);
+       check (option (float 0.0001)) "haiku-5-5 long output" (Some 2.5) (Some tier.output_per_million)
+     | None -> fail "haiku-5-5 declares no long-context tier");
     check (option (float 0.0001)) "haiku-5-5 write" (Some 1.25) entry.cache_write_multiplier;
     check (option (float 0.0001)) "haiku-5-5 1h write" (Some 2.0) entry.cache_write_1h_multiplier;
     check (option (float 0.0001)) "haiku-5-5 read" (Some 0.1) entry.cache_read_multiplier
@@ -1787,6 +1853,10 @@ let () =
             "anthropic rows price cache tokens"
             `Quick
             test_anthropic_rows_price_cache_tokens
+        ; test_case
+            "OpenAI rows price 12h cache writes"
+            `Quick
+            test_openai_rows_price_12h_cache_writes
         ; test_case
             "gemini 3.8 flash prices a cached turn"
             `Quick

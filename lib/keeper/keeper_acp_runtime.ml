@@ -1100,6 +1100,7 @@ let delta_usage_of_api_usage (u : Agent_core.Types.api_usage) : Agent_core.Types
   ; cost_usd = u.cost_usd
   ; reasoning_tokens = None
   ; cache_write_lifetime = None
+  ; cache_write_breakdown = None
   }
 ;;
 

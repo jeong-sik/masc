@@ -676,6 +676,16 @@ val cache_write_lifetime_of_string : string -> cache_write_lifetime option
 (** Reads a {!cache_write_lifetime_to_string} label back. Any other text is
     [None]. *)
 
+type cache_write_breakdown =
+  { provider_default_input_tokens : int
+  ; one_hour_input_tokens : int
+  ; twelve_hour_input_tokens : int
+  }
+[@@deriving show, yojson]
+(** Non-overlapping cache-write token counts by billed lifetime. The default
+    is five minutes on Anthropic and 30 minutes on OpenAI Responses. A response
+    may mix lifetimes; its components sum to [cache_creation_input_tokens]. *)
+
 (** Usage counts carried by a mid-stream event ([MessageDelta]). The wire
     contract is cumulative — a reported value is the latest running total
     for the whole message, never an increment — so accumulators replace the
@@ -697,6 +707,9 @@ type delta_usage =
     (** Optional provider-reported cache write TTL inferred from wire fields
         (e.g. Anthropic [cache_creation.ephemeral_5m_input_tokens] /
         [ephemeral_1h_input_tokens]). *)
+  ; cache_write_breakdown : cache_write_breakdown option [@default None]
+    (** Exact billed write counts when the wire reports them. [None] means
+        absent, never zero-filled or redistributed across lifetimes. *)
   }
 [@@deriving show, yojson]
 
@@ -828,6 +841,9 @@ type inference_telemetry =
         [Provider_config.cache_write_lifetime] reports it for the request
         config. [None] means no stamp: a raw parser result the inference
         pipeline has not patched. *)
+  ; cache_write_breakdown : cache_write_breakdown option [@default None]
+    (** Exact per-lifetime write counts reported by the provider. Pricing uses
+        this instead of assigning every write to one lifetime. *)
   ; provider_internal_action_count : int option
     (** Telemetry-only count of provider-native actions that are not surfaced as AGENT_CORE tool calls. *)
   ; ttfrc_ms : float option
@@ -1370,6 +1386,8 @@ val zero_api_usage : api_usage
     report usage. *)
 val usage_of_response : api_response -> api_usage option
 
-(** Billable token total: [input_tokens + output_tokens]. Cache tokens are
-    excluded — this counts the metered request/response pair, not full context. *)
+(** Total processed tokens: [input_tokens + output_tokens]. The inclusive
+    input already contains cache reads and writes, and producers fold reported
+    reasoning output into [output_tokens]. This is a usage count, not a price;
+    ordinary, cached and write tokens have different rates. *)
 val total_tokens : api_usage -> int

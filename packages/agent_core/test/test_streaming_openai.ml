@@ -1497,7 +1497,7 @@ let test_responses_stream_cache_write_and_reasoning_tokens () =
   ;
   feed
     "response.completed"
-    {|{"type":"response.completed","response":{"id":"resp_sse_1","model":"gpt-5.6-sol","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1600,"output_tokens":200,"input_tokens_details":{"cached_tokens":1000,"cache_write_tokens":320},"output_tokens_details":{"reasoning_tokens":64}}}}|}
+    {|{"type":"response.completed","response":{"id":"resp_sse_1","model":"gpt-5.6-sol","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1600,"output_tokens":200,"input_tokens_details":{"cached_tokens":1000,"cache_write_tokens":320,"cache_write_tokens_details":{"ttl_30m_tokens":120,"ttl_12h_tokens":200}},"output_tokens_details":{"reasoning_tokens":64}}}}|}
   ;
   (match Acc.finalize_stream_acc acc with
    | Ok { usage = Some u; telemetry = Some tel; _ } ->
@@ -1505,7 +1505,13 @@ let test_responses_stream_cache_write_and_reasoning_tokens () =
      Alcotest.(check int) "responses sse output" 200 u.output_tokens;
      Alcotest.(check int) "responses sse cache_read" 1000 u.cache_read_input_tokens;
      Alcotest.(check int) "responses sse cache_write" 320 u.cache_creation_input_tokens;
-     Alcotest.(check (option int)) "responses sse reasoning_tokens" (Some 64) tel.reasoning_tokens
+     Alcotest.(check (option int)) "responses sse reasoning_tokens" (Some 64) tel.reasoning_tokens;
+     (match tel.cache_write_breakdown with
+      | Some breakdown ->
+        Alcotest.(check int) "responses sse 30m writes" 120 breakdown.provider_default_input_tokens;
+        Alcotest.(check int) "responses sse 1h writes" 0 breakdown.one_hour_input_tokens;
+        Alcotest.(check int) "responses sse 12h writes" 200 breakdown.twelve_hour_input_tokens
+      | None -> Alcotest.fail "expected responses sse cache-write breakdown")
    | Ok _ -> Alcotest.fail "expected finalized responses usage and telemetry"
    | Error _ -> Alcotest.fail "responses stream with usage details must finalize");
   (* Non-int detail values degrade to None without failing the terminal SSE frame. *)

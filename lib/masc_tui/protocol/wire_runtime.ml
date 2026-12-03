@@ -788,10 +788,13 @@ type keeper_efficiency_row = {
   turns : int;
   input_tokens : int;
   cache_read_tokens : int Observed.t;
+  cache_paired_read_tokens : int option;
+  cache_paired_input_tokens : int option;
   cache_creation_tokens : int Observed.t;
   output_tokens : int;
   cache_hit_pct : float Observed.t;
   cost_usd : float;
+  cost_complete : bool;
   calls : int;
   failed : int;
   deferred : int;
@@ -805,6 +808,7 @@ type fleet_efficiency = {
   output_tokens_per_turn : float;
   input_tokens_per_turn : float;
   cost_usd_per_turn : float;
+  cost_complete : bool;
   fleet_cache_hit_pct : float Observed.t;
 }
 
@@ -846,11 +850,24 @@ let compute_cache_hit_pct ~input_tokens ~cache_read_tokens =
     in
     Some (Float.min 100.0 (Float.max 0.0 pct))
 
+let optional_nonnegative_int_opt json key =
+  match optional_int_field json key with
+  | Error _ as err -> err
+  | Ok None -> Ok None
+  | Ok (Some n) when n >= 0 -> Ok (Some n)
+  | Ok (Some n) -> Error (Printf.sprintf "field %S must be >= 0, got %d" key n)
+
 let decode_keeper_efficiency_row ~observed_at json =
   let* keeper = required_nonblank_string json "keeper" in
   let* turns = required_nonnegative_int_field json "turns" in
   let* input_tokens = required_nonnegative_int_field json "input_tokens" in
   let* cache_read_tokens = observed_int ~observed_at json "cache_read_tokens" in
+  let* cache_paired_read_tokens =
+    optional_nonnegative_int_opt json "cache_paired_read_tokens"
+  in
+  let* cache_paired_input_tokens =
+    optional_nonnegative_int_opt json "cache_paired_input_tokens"
+  in
   let* cache_creation_tokens =
     observed_int ~observed_at json "cache_creation_tokens"
   in
@@ -870,6 +887,7 @@ let decode_keeper_efficiency_row ~observed_at json =
         explicit_cache_pct
   in
   let* cost_usd = required_nonnegative_float json "cost_usd" in
+  let* cost_complete = decode_bool_field_or json "cost_complete" ~default:false in
   let* calls = required_nonnegative_int_field json "calls" in
   let* failed = required_nonnegative_int_field json "failed" in
   let* deferred = required_nonnegative_int_field json "deferred" in
@@ -880,10 +898,13 @@ let decode_keeper_efficiency_row ~observed_at json =
       turns;
       input_tokens;
       cache_read_tokens;
+      cache_paired_read_tokens;
+      cache_paired_input_tokens;
       cache_creation_tokens;
       output_tokens;
       cache_hit_pct;
       cost_usd;
+      cost_complete;
       calls;
       failed;
       deferred;
@@ -933,6 +954,7 @@ let decode_efficiency_month ~observed_at json =
   let* cost_usd_per_turn =
     required_nonnegative_float fleet_obj "cost_usd_per_turn"
   in
+  let* cost_complete = decode_bool_field_or fleet_obj "cost_complete" ~default:false in
   let* fleet_cache_hit_pct_raw =
     observed_float ~observed_at fleet_obj "cache_hit_pct"
   in
@@ -976,6 +998,7 @@ let decode_efficiency_month ~observed_at json =
           output_tokens_per_turn;
           input_tokens_per_turn;
           cost_usd_per_turn;
+          cost_complete;
           fleet_cache_hit_pct;
         };
       velocity;
@@ -997,6 +1020,7 @@ type model_metrics_bucket = {
   error_rate : float;
   total_cost_usd : float option;
   cache_hit_ratio : float option;
+  cached_input : paired_cached_input option;
   input_tokens : int option;
   output_tokens : int option;
   cache_read_tokens : int option;
@@ -1025,7 +1049,7 @@ type aggregated_metrics_bucket = {
   entry_count : int;
   success_count : int;
   error_count : int;
-  total_cost_usd : float;
+  total_cost_usd : float option;
   p95_latency_ms : float option;
   cache_hit_pct : float option;
   input_tokens : int option;
@@ -1071,13 +1095,6 @@ type runtime_metrics_snapshot = {
   fleet_tool_calls : int;
 }
 
-let optional_nonnegative_int_opt json key =
-  match optional_int_field json key with
-  | Error _ as err -> err
-  | Ok None -> Ok None
-  | Ok (Some n) when n >= 0 -> Ok (Some n)
-  | Ok (Some n) -> Error (Printf.sprintf "field %S must be >= 0, got %d" key n)
-
 let decode_paired_cached_input json =
   match optional_object_field json "cached_input" with
   | Error _ as err -> err
@@ -1088,7 +1105,10 @@ let decode_paired_cached_input json =
         required_nonnegative_int_field ci "cache_read_tokens"
       in
       let* sample_count = required_nonnegative_int_field ci "sample_count" in
-      Ok (Some { input_tokens; cache_read_tokens; sample_count })
+      if input_tokens <= 0 || cache_read_tokens > input_tokens || sample_count <= 0 then
+        Error "cached_input needs positive samples, input, and cache reads within input"
+      else
+        Ok (Some { input_tokens; cache_read_tokens; sample_count })
 
 let decode_model_metrics_bucket json =
   let* ts_start = required_finite_float json "ts_start" in
@@ -1109,6 +1129,7 @@ let decode_model_metrics_bucket json =
   in
   let* total_cost_usd = optional_finite_float json "total_cost_usd" in
   let* cache_hit_ratio = optional_finite_float json "cache_hit_ratio" in
+  let* cached_input = decode_paired_cached_input json in
   let* input_tokens = optional_nonnegative_int_opt json "input_tokens" in
   let* output_tokens = optional_nonnegative_int_opt json "output_tokens" in
   let* cache_read_tokens = optional_nonnegative_int_opt json "cache_read_tokens" in
@@ -1123,6 +1144,7 @@ let decode_model_metrics_bucket json =
       error_rate;
       total_cost_usd;
       cache_hit_ratio;
+      cached_input;
       input_tokens;
       output_tokens;
       cache_read_tokens;
@@ -1178,10 +1200,14 @@ type bucket_accum = {
   mutable b_entries : int;
   mutable b_success : int;
   mutable b_errors : int;
-  mutable b_cost : float;
+  mutable b_cost_sum : float;
+  mutable b_cost_reported : int;
+  mutable b_cost_unknown : int;
   mutable b_p95 : float option;
-  mutable b_cache_w_sum : float;
-  mutable b_cache_weight : int;
+  mutable b_paired_input_tokens : int;
+  mutable b_paired_read_tokens : int;
+  mutable b_legacy_cache_ratio : float option;
+  mutable b_model_buckets : int;
   mutable b_in_tok : int option;
   mutable b_out_tok : int option;
   mutable b_cr_tok : int option;
@@ -1208,10 +1234,14 @@ let aggregate_model_buckets (rows : model_metrics_row list) :
                     b_entries = 0;
                     b_success = 0;
                     b_errors = 0;
-                    b_cost = 0.0;
+                    b_cost_sum = 0.0;
+                    b_cost_reported = 0;
+                    b_cost_unknown = 0;
                     b_p95 = None;
-                    b_cache_w_sum = 0.0;
-                    b_cache_weight = 0;
+                    b_paired_input_tokens = 0;
+                    b_paired_read_tokens = 0;
+                    b_legacy_cache_ratio = None;
+                    b_model_buckets = 0;
                     b_in_tok = None;
                     b_out_tok = None;
                     b_cr_tok = None;
@@ -1223,21 +1253,27 @@ let aggregate_model_buckets (rows : model_metrics_row list) :
           acc.b_entries <- acc.b_entries + b.entry_count;
           acc.b_success <- acc.b_success + b.success_count;
           acc.b_errors <- acc.b_errors + b.error_count;
+          acc.b_model_buckets <- acc.b_model_buckets + 1;
           (match b.total_cost_usd with
-          | Some c when c >= 0.0 -> acc.b_cost <- acc.b_cost +. c
-          | Some _ | None -> ());
+          | Some c when Float.is_finite c && c >= 0.0 ->
+              acc.b_cost_sum <- acc.b_cost_sum +. c;
+              acc.b_cost_reported <- acc.b_cost_reported + 1
+          | Some _ | None -> acc.b_cost_unknown <- acc.b_cost_unknown + 1);
           (match b.p95_latency_ms with
           | Some p when p >= 0.0 -> (
               match acc.b_p95 with
               | None -> acc.b_p95 <- Some p
               | Some prev -> acc.b_p95 <- Some (Float.max prev p))
           | Some _ | None -> ());
+          (match b.cached_input with
+          | Some ci ->
+              acc.b_paired_input_tokens <- acc.b_paired_input_tokens + ci.input_tokens;
+              acc.b_paired_read_tokens <- acc.b_paired_read_tokens + ci.cache_read_tokens
+          | None -> ());
           (match b.cache_hit_ratio with
           | Some r when Float.is_finite r && r >= 0.0 ->
-              let w = max 1 b.entry_count in
-              let pct = Float.min 100.0 (Float.max 0.0 (r *. 100.0)) in
-              acc.b_cache_w_sum <- acc.b_cache_w_sum +. (pct *. Float.of_int w);
-              acc.b_cache_weight <- acc.b_cache_weight + w
+              acc.b_legacy_cache_ratio <-
+                Some (Float.min 100.0 (Float.max 0.0 (r *. 100.0)))
           | Some _ | None -> ());
           acc.b_in_tok <- add_opt_int acc.b_in_tok b.input_tokens;
           acc.b_out_tok <- add_opt_int acc.b_out_tok b.output_tokens;
@@ -1247,20 +1283,27 @@ let aggregate_model_buckets (rows : model_metrics_row list) :
   Hashtbl.fold
     (fun _ (ts_start, acc) out ->
       let cache_hit_pct =
-        if acc.b_cache_weight > 0 then
-          Some (acc.b_cache_w_sum /. Float.of_int acc.b_cache_weight)
+        match
+          compute_cache_hit_pct
+            ~input_tokens:acc.b_paired_input_tokens
+            ~cache_read_tokens:acc.b_paired_read_tokens
+        with
+        | Some _ as paired -> paired
+        | None when acc.b_model_buckets = 1 -> acc.b_legacy_cache_ratio
+        | None -> None
+      in
+      let total_cost_usd =
+        if acc.b_cost_reported > 0 && acc.b_cost_unknown = 0 then
+          Some acc.b_cost_sum
         else
-          match (acc.b_in_tok, acc.b_cr_tok) with
-          | Some inp, Some cr ->
-              compute_cache_hit_pct ~input_tokens:inp ~cache_read_tokens:cr
-          | Some _, None | None, Some _ | None, None -> None
+          None
       in
       {
         ts_start;
         entry_count = acc.b_entries;
         success_count = acc.b_success;
         error_count = acc.b_errors;
-        total_cost_usd = acc.b_cost;
+        total_cost_usd;
         p95_latency_ms = acc.b_p95;
         cache_hit_pct;
         input_tokens = acc.b_in_tok;
@@ -1285,6 +1328,7 @@ let summarize_metrics_rows ~observed_at (rows : model_metrics_row list)
   let tot_tools = ref 0 in
   let cost_sum = ref 0.0 in
   let cost_seen = ref false in
+  let cost_complete = ref true in
   let p95_max = ref None in
   List.iter
     (fun (r : model_metrics_row) ->
@@ -1303,11 +1347,12 @@ let summarize_metrics_rows ~observed_at (rows : model_metrics_row list)
       tot_cr := !tot_cr + Option.value ~default:0 r.total_cache_read_tokens;
       tot_cc := !tot_cc + Option.value ~default:0 r.total_cache_creation_tokens;
       tot_tools := !tot_tools + r.total_tool_calls;
-      (match r.total_cost_usd with
-      | Some c when Float.is_finite c && c >= 0.0 ->
+      (match r.success_count > 0, r.total_cost_usd with
+      | true, Some c when Float.is_finite c && c >= 0.0 ->
           cost_seen := true;
           cost_sum := !cost_sum +. c
-      | Some _ | None -> ());
+      | true, (Some _ | None) -> cost_complete := false
+      | false, (Some _ | None) -> ());
       match r.p95_latency_ms with
       | Some p when Float.is_finite p && p >= 0.0 -> (
           match !p95_max with
@@ -1319,27 +1364,19 @@ let summarize_metrics_rows ~observed_at (rows : model_metrics_row list)
     match compute_cache_hit_pct ~input_tokens:!ci_in ~cache_read_tokens:!ci_cr with
     | Some pct -> Observed.known ~observed_at pct
     | None -> (
-        match
-          compute_cache_hit_pct ~input_tokens:!pair_in ~cache_read_tokens:!pair_cr
-        with
-        | Some pct -> Observed.known ~observed_at pct
-        | None ->
-            let w_sum, w_tot =
-              List.fold_left
-                (fun (ws, wt) (b : aggregated_metrics_bucket) ->
-                  match b.cache_hit_pct with
-                  | Some pct ->
-                      let w = max 1 b.entry_count in
-                      (ws +. (pct *. Float.of_int w), wt + w)
-                  | None -> (ws, wt))
-                (0.0, 0) hourly_buckets
-            in
-            if w_tot > 0 then
-              Observed.known ~observed_at (w_sum /. Float.of_int w_tot)
-            else Observed.unreported)
+        match List.length rows, !pair_in, !pair_cr, hourly_buckets with
+        | 1, input_tokens, cache_read_tokens, _ ->
+            (match compute_cache_hit_pct ~input_tokens ~cache_read_tokens with
+            | Some pct -> Observed.known ~observed_at pct
+            | None -> Observed.unreported)
+        | _, _, _, [ bucket ] ->
+            (match bucket.cache_hit_pct with
+            | Some pct -> Observed.known ~observed_at pct
+            | None -> Observed.unreported)
+        | _, _, _, ([] | _ :: _ :: _) -> Observed.unreported)
   in
   let fleet_cost_usd =
-    if !cost_seen then Observed.known ~observed_at !cost_sum
+    if !cost_seen && !cost_complete then Observed.known ~observed_at !cost_sum
     else Observed.unreported
   in
   ( fleet_cache_hit_pct

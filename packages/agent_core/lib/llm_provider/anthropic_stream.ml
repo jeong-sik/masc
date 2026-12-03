@@ -18,9 +18,10 @@ let event_type_of_payload event_type json : (string, string) result =
 type frame =
   { event : sse_event
   ; cache_write_lifetime : cache_write_lifetime option
+  ; cache_write_breakdown : Types.cache_write_breakdown option
   }
 
-let single event = { event; cache_write_lifetime = None }
+let single event = { event; cache_write_lifetime = None; cache_write_breakdown = None }
 
 let parse_frame event_type data_str =
   let open Yojson.Safe.Util in
@@ -34,10 +35,10 @@ let parse_frame event_type data_str =
          let msg = json |> member "message" in
          let id = msg |> member "id" |> to_string in
          let model = msg |> member "model" |> to_string in
-         let usage, cache_write_lifetime =
+         let usage, cache_write_lifetime, cache_write_breakdown =
            let u = msg |> member "usage" in
            if u = `Null
-           then None, None
+           then None, None, None
            else (
              let input_tokens =
                u |> member "input_tokens" |> to_int |> Json_util.clamp_non_negative
@@ -75,9 +76,10 @@ let parse_frame event_type data_str =
                ; cost_usd = None
                }
              in
-             Some usage, cache_breakdown.inferred_write_lifetime)
+             Some usage, cache_breakdown.inferred_write_lifetime,
+             cache_breakdown.cache_write_breakdown)
          in
-         { event = MessageStart { id; model; usage }; cache_write_lifetime }
+         { event = MessageStart { id; model; usage }; cache_write_lifetime; cache_write_breakdown }
        | "content_block_start" ->
          let index = json |> member "index" |> to_int in
          let cb = json |> member "content_block" in
@@ -188,6 +190,7 @@ let parse_frame event_type data_str =
                ; cost_usd = None
                ; reasoning_tokens = None
                ; cache_write_lifetime = cache_breakdown.inferred_write_lifetime
+               ; cache_write_breakdown = cache_breakdown.cache_write_breakdown
                })
          in
          single (MessageDelta { stop_reason; usage })
@@ -221,9 +224,9 @@ let parse_event event_type raw = (parse_frame event_type raw).event
 
 let parse_events event_type raw =
   let frame = parse_frame event_type raw in
-  match frame.cache_write_lifetime with
-  | None -> [ frame.event ]
-  | Some lifetime ->
+  match frame.cache_write_lifetime, frame.cache_write_breakdown with
+  | None, None -> [ frame.event ]
+  | _ ->
     [ frame.event
     ; MessageDelta
         { stop_reason = None
@@ -235,7 +238,8 @@ let parse_events event_type raw =
               ; cache_read_input_tokens = None
               ; cost_usd = None
               ; reasoning_tokens = None
-              ; cache_write_lifetime = Some lifetime
+              ; cache_write_lifetime = frame.cache_write_lifetime
+              ; cache_write_breakdown = frame.cache_write_breakdown
               }
         }
     ]

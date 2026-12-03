@@ -3172,7 +3172,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
             entry_count = 40;
             success_count = 39;
             error_count = 1;
-            total_cost_usd = 2.40;
+            total_cost_usd = Some 2.40;
             p95_latency_ms = Some 950.0;
             cache_hit_pct = Some 94.5;
             input_tokens = Some 50000;
@@ -3217,6 +3217,30 @@ let test_v25_data_pipeline_and_settings_2pane () =
     | Runtime_store.Velocity_tool_calls_and_p95 _
     | Runtime_store.Velocity_empty ->
         false);
+  let unpriced_mm =
+    { mm with
+      hourly_buckets =
+        [ { (List.hd mm.hourly_buckets) with
+            total_cost_usd = None
+          ; input_tokens = None
+          ; output_tokens = None
+          }
+        ]
+    }
+  in
+  let m8, _ =
+    Update.step ~now:t1 m6
+      (Msg.Http_reply
+         { epoch = m6.epoch; reply = Msg.Reply_models_metrics (Ok unpriced_mm) })
+  in
+  Alcotest.(check bool) "unpriced cost keeps the call bucket and timestamp" true
+    (match Runtime_store.velocity_series_24h m8.runtime with
+    | Runtime_store.Velocity_calls_and_spend [ (ts, calls, None) ] ->
+        ts = 1795250000.0 && calls = 40.0
+    | Runtime_store.Velocity_calls_and_spend _
+    | Runtime_store.Velocity_tokens _
+    | Runtime_store.Velocity_tool_calls_and_p95 _
+    | Runtime_store.Velocity_empty -> false);
   (* 4. Quotas & Credits partition + unreported collapse + 'u' toggle *)
   let mk_acc scope_id cost_state state : Wire_runtime.account_usage =
     {
@@ -5541,10 +5565,13 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
       turns = 10;
       input_tokens = 10000;
       cache_read_tokens = Observed.known ~observed_at:t0 8000;
+      cache_paired_read_tokens = Some 8000;
+      cache_paired_input_tokens = Some 10000;
       cache_creation_tokens = Observed.known ~observed_at:t0 0;
       output_tokens = 500;
       cache_hit_pct = Observed.known ~observed_at:t0 80.0;
       cost_usd;
+      cost_complete = true;
       calls;
       failed = 0;
       deferred = 0;
@@ -5578,6 +5605,7 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
           output_tokens_per_turn = 50.0;
           input_tokens_per_turn = 1000.0;
           cost_usd_per_turn = 0.52;
+          cost_complete = true;
           fleet_cache_hit_pct = Observed.known ~observed_at:t0 80.0;
         };
       velocity = [];
@@ -5631,6 +5659,48 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
     "Down on Runtime Efficiency steps monotonically through company-grouped rows"
     [ Some "high-1"; Some "high-2"; Some "mid-1"; Some "mid-2"; Some "tie-1" ]
     trace
+
+let test_company_cache_hit_uses_paired_tokens () =
+  let mk name calls paired_input paired_read : Runtime_store.keeper_spend_row =
+    let cache_hit_pct =
+      match paired_input, paired_read with
+      | Some input, Some read when input > 0 ->
+          Observed.known ~observed_at:t0 (100.0 *. Float.of_int read /. Float.of_int input)
+      | Some _, Some _ | Some _, None | None, Some _ | None, None ->
+          Observed.unreported
+    in
+    {
+      keeper = name;
+      company = "core";
+      calls;
+      turns = calls;
+      input_tokens = 10_000;
+      output_tokens = 100;
+      cache_paired_input_tokens = paired_input;
+      cache_paired_read_tokens = paired_read;
+      cache_hit_pct;
+      cost_usd = 0.0;
+      cost_complete = true;
+      cost_per_turn_usd = None;
+    }
+  in
+  let rows =
+    [ mk "small" 1 (Some 100) (Some 50)
+    ; mk "large" 1 (Some 900) (Some 810)
+    ]
+  in
+  Alcotest.(check (option (float 0.001))) "sum paired tokens before dividing"
+    (Some 86.0) (Runtime_store.cache_hit_pct_of_spend_rows rows);
+  let one =
+    { (mk "one" 1 None None) with cache_hit_pct = Observed.known ~observed_at:t0 50.0 }
+  in
+  let two =
+    { (mk "two" 1 None None) with cache_hit_pct = Observed.known ~observed_at:t0 90.0 }
+  in
+  Alcotest.(check (option (float 0.001))) "single legacy ratio remains usable"
+    (Some 50.0) (Runtime_store.cache_hit_pct_of_spend_rows [ one ]);
+  Alcotest.(check (option (float 0.001))) "no unweighted legacy average"
+    None (Runtime_store.cache_hit_pct_of_spend_rows [ one; two ])
 
 let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
   let mk_post ?chain id title ts : Wire_knowledge.board_post =
@@ -7362,10 +7432,13 @@ let test_p2_grouped_top_header_row0_restoration () =
       turns = 10;
       input_tokens = 1000;
       cache_read_tokens = Observed.known ~observed_at:t0 500;
+      cache_paired_read_tokens = Some 500;
+      cache_paired_input_tokens = Some 1000;
       cache_creation_tokens = Observed.known ~observed_at:t0 0;
       output_tokens = 100;
       cache_hit_pct = Observed.known ~observed_at:t0 50.0;
       cost_usd = float_of_int (20 - i);
+      cost_complete = true;
       calls = 10;
       failed = 0;
       deferred = 0;
@@ -7387,6 +7460,7 @@ let test_p2_grouped_top_header_row0_restoration () =
           output_tokens_per_turn = 100.0;
           input_tokens_per_turn = 1000.0;
           cost_usd_per_turn = 1.0;
+          cost_complete = true;
           fleet_cache_hit_pct = Observed.known ~observed_at:t0 50.0;
         };
       velocity = [];
@@ -29571,6 +29645,8 @@ let () =
             `Quick test_nav_fix2_pulse_company_row_stepping;
           Alcotest.test_case "Fix 3: Runtime Efficiency SSOT company-grouped display order"
             `Quick test_nav_fix3_runtime_efficiency_company_grouped_display_order;
+          Alcotest.test_case "company cache hit uses paired token totals"
+            `Quick test_company_cache_hit_uses_paired_tokens;
           Alcotest.test_case "Fix 4: Knowledge Board succession chains & language-neutral Wiki clusters"
             `Quick test_nav_fix4_knowledge_board_chains_and_wiki_clusters;
           Alcotest.test_case "Fix 5: Keeper Dive Chat Up/Down/Wheel/Home/End scroll direction & tight bound"

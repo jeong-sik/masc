@@ -307,6 +307,7 @@ let overlay_delta_usage current (delta : Types.delta_usage) =
     && Option.is_none delta.cost_usd
     && Option.is_none delta.reasoning_tokens
     && Option.is_none delta.cache_write_lifetime
+    && Option.is_none delta.cache_write_breakdown
   then current
   else
     match current with
@@ -328,6 +329,8 @@ let overlay_delta_usage current (delta : Types.delta_usage) =
             reported_or_previous delta.reasoning_tokens previous.reasoning_tokens
         ; cache_write_lifetime =
             reported_or_previous delta.cache_write_lifetime previous.cache_write_lifetime
+        ; cache_write_breakdown =
+            reported_or_previous delta.cache_write_breakdown previous.cache_write_breakdown
         }
       in
       Some merged
@@ -1474,6 +1477,10 @@ let finalize_completed state stop_reason =
     Option.bind state.usage (fun (u : Types.delta_usage) ->
       u.cache_write_lifetime)
   in
+  let cache_write_breakdown =
+    Option.bind state.usage (fun (u : Types.delta_usage) ->
+      u.cache_write_breakdown)
+  in
   Ok
     { Types.id = state.id
     ; model = state.model
@@ -1488,8 +1495,8 @@ let finalize_completed state stop_reason =
              ~cache_read_input_tokens
              (Some
                 (Types.with_reported_model ~model:state.model
-                   (match response_replay, inline_content_replay, reasoning_tokens, cache_write_lifetime with
-                    | None, None, None, None -> None
+                   (match response_replay, inline_content_replay, reasoning_tokens, cache_write_lifetime, cache_write_breakdown with
+                    | None, None, None, None, None -> None
                     | _ ->
                       Some
                         { Types.default_inference_telemetry with
@@ -1497,6 +1504,7 @@ let finalize_completed state stop_reason =
                         ; inline_content_replay
                         ; reasoning_tokens
                         ; cache_write_lifetime
+                        ; cache_write_breakdown
                         }))))
     }
 ;;

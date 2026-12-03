@@ -584,6 +584,12 @@ let test_usage_and_inference_telemetry_yojson_roundtrip () =
   ; response_replay = None
     ; effective_context_window = Some 8192
     ; cache_write_lifetime = Some One_hour
+    ; cache_write_breakdown =
+        Some
+          { provider_default_input_tokens = 30
+          ; one_hour_input_tokens = 60
+          ; twelve_hour_input_tokens = 90
+          }
     ; provider_internal_action_count = Some 2
     ; ttfrc_ms = Some 10.0
     ; prefill_ms = Some 11.0
@@ -605,6 +611,13 @@ let test_usage_and_inference_telemetry_yojson_roundtrip () =
        (decoded.reported_model = Some (Provider_reported_model "wire-gpt"));
      Alcotest.(check bool) "requested cache lifetime survives serialization" true
        (decoded.cache_write_lifetime = Some One_hour);
+     Alcotest.(check bool) "cache write breakdown survives serialization" true
+       (decoded.cache_write_breakdown =
+          Some
+            { provider_default_input_tokens = 30
+            ; one_hour_input_tokens = 60
+            ; twelve_hour_input_tokens = 90
+            });
      Alcotest.(check bool)
        "telemetry show"
        true

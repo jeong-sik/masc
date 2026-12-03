@@ -117,9 +117,9 @@ export function indexTurnCacheHitsByRef(rows: readonly TurnRecordRow[]): Readonl
 /**
  * Builds 60-turn `uPlot.AlignedData` for Per-Turn Cache Hit % (`0..100`).
  * Orders chronologically by timestamp (post-reset safe) and enforces strictly
- * ascending x values for uPlot. When all valid samples share one scope,
- * `avgHitPct` is token-weighted; when `per_request` and `turn_total` are mixed,
- * `avgHitPct` is an unweighted per-turn mean and `scopeKind` is `'mixed'`.
+ * ascending x values for uPlot. `avgHitPct` always sums cache-read and
+ * inclusive-input tokens before dividing, including mixed request/turn scopes.
+ * `scopeKind` still records whether the source scopes were mixed.
  */
 export function buildTurnCacheHitSeries(records: readonly TurnRecordEntry[]): {
   readonly data: uPlot.AlignedData
@@ -136,7 +136,6 @@ export function buildTurnCacheHitSeries(records: readonly TurnRecordEntry[]): {
   const ys: (number | null)[] = []
   let weightedRead = 0
   let weightedInput = 0
-  let sumHitPct = 0
   let sampleCount = 0
   let hasPerRequest = false
   let hasTurnTotal = false
@@ -151,7 +150,6 @@ export function buildTurnCacheHitSeries(records: readonly TurnRecordEntry[]): {
     if (hit) {
       weightedRead += hit.cacheRead
       weightedInput += hit.inputTokens
-      sumHitPct += hit.hitPct
       sampleCount += 1
       if (hit.scope === 'per_request') hasPerRequest = true
       else hasTurnTotal = true
@@ -167,11 +165,8 @@ export function buildTurnCacheHitSeries(records: readonly TurnRecordEntry[]): {
       : hasPerRequest
         ? 'per_request'
         : 'turn_total'
-  const avgHitPct =
-    scopeKind === 'mixed'
-      ? Math.min(100, Math.max(0, Math.round(sumHitPct / sampleCount)))
-      : weightedInput > 0
-        ? Math.min(100, Math.max(0, Math.round((weightedRead / weightedInput) * 100)))
-        : null
+  const avgHitPct = weightedInput > 0
+    ? Math.min(100, Math.max(0, Math.round((weightedRead / weightedInput) * 100)))
+    : null
   return { data: [xs, ys], avgHitPct, sampleCount, scopeKind }
 }

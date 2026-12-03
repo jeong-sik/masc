@@ -264,10 +264,13 @@ type keeper_efficiency_row = {
   turns : int;
   input_tokens : int;
   cache_read_tokens : int Observed.t;
+  cache_paired_read_tokens : int option;
+  cache_paired_input_tokens : int option;
   cache_creation_tokens : int Observed.t;
   output_tokens : int;
   cache_hit_pct : float Observed.t;
   cost_usd : float;
+  cost_complete : bool;
   calls : int;
   failed : int;
   deferred : int;
@@ -281,6 +284,7 @@ type fleet_efficiency = {
   output_tokens_per_turn : float;
   input_tokens_per_turn : float;
   cost_usd_per_turn : float;
+  cost_complete : bool;
   fleet_cache_hit_pct : float Observed.t;
 }
 
@@ -332,6 +336,7 @@ type model_metrics_bucket = {
   error_rate : float;
   total_cost_usd : float option;
   cache_hit_ratio : float option;
+  cached_input : paired_cached_input option;
   input_tokens : int option;
   output_tokens : int option;
   cache_read_tokens : int option;
@@ -360,7 +365,7 @@ type aggregated_metrics_bucket = {
   entry_count : int;
   success_count : int;
   error_count : int;
-  total_cost_usd : float;
+  total_cost_usd : float option;
   p95_latency_ms : float option;
   cache_hit_pct : float option;
   input_tokens : int option;

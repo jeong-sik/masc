@@ -236,7 +236,9 @@ let test_cost_estimation_non_negative =
          { Llm_provider.Pricing.input_per_million = rate
          ; output_per_million = rate
          ; cache_write_multiplier = Some 1.25
+         ; long_context = None
          ; cache_write_1h_multiplier = Some 2.0
+         ; cache_write_12h_multiplier = Some 2.5
          ; cache_read_multiplier = Some 0.1
          }
        in
@@ -260,7 +262,9 @@ let test_cost_scales_with_tokens =
          { Llm_provider.Pricing.input_per_million = 3.0
          ; output_per_million = 15.0
          ; cache_write_multiplier = Some 1.25
+         ; long_context = None
          ; cache_write_1h_multiplier = Some 2.0
+         ; cache_write_12h_multiplier = Some 2.5
          ; cache_read_multiplier = Some 0.1
          }
        in

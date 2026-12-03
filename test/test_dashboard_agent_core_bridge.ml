@@ -73,6 +73,7 @@ let make_telemetry ?timings ?(request_latency_ms = 0) ?ttfrc_ms ?prefill_ms ()
   ; response_replay = None
   ; effective_context_window = None
   ; cache_write_lifetime = None
+  ; cache_write_breakdown = None
   ; provider_internal_action_count = None
   ; ttfrc_ms
   ; prefill_ms

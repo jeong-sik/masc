@@ -73,7 +73,6 @@ let observations = function
   | Dataset (Provider_usage | Provider_standing | Account_emails) ->
       workspace [`Runtime_resolved]
   | Dataset (Runtime_metrics | Keeper_costs) -> workspace [`Model_metrics; `Telemetry]
-  | Dataset Workspace_health -> workspace [`Health]
   | Dataset Clients -> workspace [`Ide_presence]
   | Dataset Repositories -> workspace [`Ide_presence; `Ide_events]
   | Dataset Connectors -> workspace [`Gate]

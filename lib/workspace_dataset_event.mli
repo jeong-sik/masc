@@ -7,8 +7,9 @@
     the observers and carries no dataset rows: a reader that shows the named
     dataset reads it again from its own path.
 
-    The server announces and the TUI decodes through this one type, so a
-    dataset added here is a match arm both sides must handle. *)
+    The server announces through this type. The TUI does not use it:
+    [Masc_tui_protocol.Wire_observer] decodes the dataset name with its own
+    table of names, where a name the table lacks becomes [Dataset_other]. *)
 
 type browser_view =
   | Read
@@ -102,11 +103,6 @@ type dataset =
       (** What [GET /api/v1/dashboard/keeper-costs] answers for its default
           window: a Keeper metrics row other than a heartbeat was written, or
           a kept row or day file left the window. *)
-  | Workspace_health
-      (** The Home Health line, [GET /api/v1/dashboard/health-line]: a
-          recomputation of the mission briefing moved the workspace health,
-          the Keeper listing or the count of Keepers whose state no one can
-          read. *)
   | Runtime_probe
       (** The server's runtime probe landed, [GET /api/v1/dashboard/runtime-probe]:
           a probe a forced read asked for, or a periodic one whose findings
@@ -168,7 +164,6 @@ module Kind : sig
     | Provider_usage
     | Provider_standing
     | Keeper_costs
-    | Workspace_health
     | Runtime_probe
     | Runtime_metrics
     | Lanes

@@ -17,7 +17,7 @@ let affects_trust = function
   | Store (Schedule | Pending_confirms | Goals | Skill_catalog | Lane_addon_exports)
   | Dataset (Repositories | Candle_ledger | Backlog | Verification_requests | Harness_verdicts | Goals
       | Keeper_metrics _ | Skill_activations _ | Skill_catalog | Clients
-      | Account_emails | Provider_usage | Keeper_costs | Workspace_health
+      | Account_emails | Provider_usage | Keeper_costs
       | Lanes | Machine_live _ | Play_room _ | Lane_addons _
       | Browser_observation _ | Keeper_oauth_attempts _ | Memory_health _
       | World_memory | Play_seats | Dashboard_observation _)
@@ -45,7 +45,7 @@ let affects_execution input =
   | Telemetry_gap {source = Some Execution_receipt; _} -> true
   | Keeper {change = (Memory_journal | Async_requests); _}
   | Dataset (Repositories | Candle_ledger | Backlog | Harness_verdicts | Account_emails | Provider_usage
-      | Workspace_health | Lanes | Machine_live _ | Play_room _ | Lane_addons _
+      | Lanes | Machine_live _ | Play_room _ | Lane_addons _
       | Browser_observation _ | Keeper_oauth_attempts _ | Memory_health _
       | World_memory | Play_seats | Dashboard_observation _)
   | Telemetry_gap {source = None; _}

@@ -161,12 +161,22 @@ let handle_event t ~request_id (event : Operation_runner.event) =
     ({ t with activity = Reloading_after_end; notice }, [ Read_history After_end ])
   | Interrupted why -> ({ t with notice = Some (Interrupted why) }, [])
 
+let clear_read_failure t =
+  match t.notice with Some (Read_failed _) -> { t with notice = None } | _ -> t
+
 let with_latest t = function
   | Ok (page : Keeper_chat_wire_t.keeper_chat_history_page) ->
-    { t with rows = page.messages; has_more = page.has_more; next_cursor = page.next_cursor }
+    clear_read_failure { t with rows = page.messages; has_more = page.has_more; next_cursor = page.next_cursor }
   | Error failure -> { t with notice = Some (Read_failed failure) }
 
 let handle t = function
+  | History { read; page = Error Token_refused } ->
+    let current = match read with
+      | Latest -> true
+      | After_end -> t.activity = Reloading_after_end
+      | Earlier cursor -> t.reading_earlier && t.next_cursor = Some cursor
+    in
+    if current then ({ t with notice = Some (Read_failed Token_refused) }, [ Read_history read ]) else (t, [])
   | History { read = Latest; page } -> (with_latest t page, [])
   | History { read = After_end; page } -> (
     let t = with_latest t page in
@@ -188,7 +198,7 @@ let handle t = function
       (* A newer latest page may have replaced the rows the cursor was
          before; the page then belongs to nothing shown. *)
       if t.next_cursor = Some cursor then
-        ({ t with rows = page.messages @ t.rows; has_more = page.has_more; next_cursor = page.next_cursor }, [])
+        (clear_read_failure { t with rows = page.messages @ t.rows; has_more = page.has_more; next_cursor = page.next_cursor }, [])
       else (t, []))
   | Started { request_id; text } ->
     (* The worker saved the record and runs it. *)

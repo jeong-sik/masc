@@ -406,6 +406,39 @@ let saved_remote_workspace () =
   Alcotest.(check (option string)) "says why" (Some (Notice_text.sign_in_failure Not_loopback)) (problem t);
   Alcotest.(check (option string)) "with the saved address" (Some "http://masc.example:8935/") (form_address t)
 
+let history_refused_signs_in_again () =
+  let verify read t =
+    let first = session "c-1" and second = session "c-2" in
+    let t, commands =
+      A.answer t (reply ~connection:first "imp" (History { read; page = Error Token_refused }))
+    in
+    Alcotest.(check (list string)) "only re-identifies with the stale credential" ["identify"] (command_names commands);
+    let t, commands = A.answer t (Identified { settings = workspace; result = Ok second }) in
+    Alcotest.(check (list string)) "reloads the exact history request for this scope"
+      ["roster"; "history imp"; "load records"] (command_names commands);
+    let paired =
+      List.exists (function
+        | Worker.Chat { request = Read_history retried; connection; _ } ->
+          retried = read && Http_exchange.same connection.server second.server
+        | _ -> false) commands
+    in
+    Alcotest.(check bool) "same read, renewed cookie" true paired;
+    let page =
+      Keeper_chat_wire_j.keeper_chat_history_page_of_string
+        {|{"schema":"masc.keeper_chat_history.page.v2","messages":[],"has_more":false,"next_cursor":null}|}
+    in
+    let t, _ = A.answer t (reply ~connection:second "imp" (History { read; page = Ok page })) in
+    Alcotest.(check bool) "recovered history clears its notice" true
+      (match A.chat t "imp" with Some { notice = None; activity = Idle; _ } -> true | _ -> false)
+  in
+  let initial, _ = A.start () in
+  let connected = signed_in initial "c-1" in
+  let opened, _ = A.select connected "imp" in
+  verify Latest opened;
+  let streaming = streaming connected "imp" "op-1" in
+  let after_end, _ = A.answer streaming (event ~connection:(session "c-1") "imp" "op-1" (Ended Finished)) in
+  verify After_end after_end
+
 let not_connected () =
   let t, _ = A.start () in
   check "no chat before connecting" [] (A.select t "imp");
@@ -429,6 +462,7 @@ let () =
           Alcotest.test_case "roster refused" `Quick roster_refused;
           Alcotest.test_case "not connected" `Quick not_connected;
           Alcotest.test_case "a session refused signs in again" `Quick session_refused_signs_in_again;
+          Alcotest.test_case "history refused signs in and reads again" `Quick history_refused_signs_in_again;
           Alcotest.test_case "session identify failures" `Quick session_identify_failures;
           Alcotest.test_case "a session expires again" `Quick session_expires_again;
           Alcotest.test_case "a saved remote workspace" `Quick saved_remote_workspace;

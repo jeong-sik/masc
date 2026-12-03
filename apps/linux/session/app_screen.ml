@@ -232,26 +232,19 @@ let chat_reply t (connection : Worker.connection) keeper reply =
   let desk = desk_of t connection.scope in
   if not (List.mem_assoc keeper desk.chats) then (t, [])
   else
+    (* Re-identify before routing a retry so the desk can hold its read
+       until this scope has working credentials again. *)
+    let t, recovery =
+      match refusal reply with
+      | Run_progress id when is_current t connection.server && t.renewed_run = Some (keeper, id) ->
+        (proven { t with renewed_run = None }, [])
+      | Run_refused id when is_current t connection.server -> refused ~run:(keeper, id) t
+      | Read_refused when is_current t connection.server -> refused t
+      | Run_refused _ when is_shown t connection.scope -> (t, [ Worker.Load_records connection.scope ])
+      | Not_refused | Read_refused | Run_refused _ | Run_progress _ -> (t, [])
+    in
     let desk, commands = with_chat t desk keeper (fun chat -> Chat_screen.handle chat reply) in
-    let t = set_desk t desk in
-    (* Only a refusal of the credential the window uses counts (refused);
-       the chat keeps its notice after a new connect. A run an older
-       credential of the scope shown started, and the server stopped for
-       sign-in, resumes with the credential the window has now. One of a
-       scope not shown waits for that scope's next connect, which reads
-       its records again. *)
-    match refusal reply with
-    | Not_refused -> (t, commands)
-    | Run_progress id when is_current t connection.server && t.renewed_run = Some (keeper, id) ->
-      (proven { t with renewed_run = None }, commands)
-    | Run_refused id when is_current t connection.server ->
-      let t, more = refused ~run:(keeper, id) t in
-      (t, commands @ more)
-    | Read_refused when is_current t connection.server ->
-      let t, more = refused t in
-      (t, commands @ more)
-    | Run_refused _ when is_shown t connection.scope -> (t, commands @ [ Worker.Load_records connection.scope ])
-    | Read_refused | Run_refused _ | Run_progress _ -> (t, commands)
+    (set_desk t desk, recovery @ commands)
 
 let answer t (answer : Worker.answer) =
   match answer with

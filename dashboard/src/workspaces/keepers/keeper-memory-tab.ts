@@ -10,6 +10,7 @@ import { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
  * - `/keepers/:k/memory/personal` per-account facts, read when opened (keeper-personal-memory.ts)
  */
 
+import { signal } from '@preact/signals'
 import { html } from 'htm/preact'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { InlineSpinner } from '../../components/common/inline-spinner'
@@ -19,6 +20,7 @@ import { RefreshButton } from '../../components/primitives/refresh-button'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { UPlotChart, type UPlotBrushRange, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { activeWorkspaceId, authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { currentRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import { canAccessKeeperPrivateContent, isOperatorKeeper, isPersonKeeper } from './keeper-access'
 import {
@@ -41,6 +43,9 @@ import {
   sourceBoundFactKey,
   withToggled,
 } from './keeper-memory-fact-cells'
+import { KeeperMemoryPostcards } from './keeper-memory-postcards'
+import { ordinaryMemoryIdPattern } from './keeper-memory-postcards-api'
+import { personalMemoryIdPattern } from './keeper-personal-memory-api'
 import { KeeperPersonalMemory } from './keeper-personal-memory'
 import {
   fetchKeeperMemoryFactsGraph,
@@ -118,7 +123,12 @@ export function KeeperMemoryTab(props: KeeperMemoryTabProps) {
       </section>
     `
   }
-  return html`<${KeeperMemoryView} key=${JSON.stringify([sessionEpoch.value, props.keeperName])} ...${props} />`
+  const route = currentRoute.value
+  const id = route.query.postcard
+  const postcardId = route.workspace === 'keepers' && route.entityId === props.keeperName
+    && route.entityTab === 'memory' && id && (ordinaryMemoryIdPattern.test(id) || personalMemoryIdPattern.test(id)) ? id : undefined
+  return html`<${KeeperMemoryView} key=${JSON.stringify([sessionEpoch.value, props.keeperName])}
+    ...${props} postcardId=${postcardId} />`
 }
 
 type MemoryActionState =
@@ -134,8 +144,10 @@ function MemoryActionNotice({ state, pending }: {
   return null
 }
 
-function KeeperMemoryView(props: KeeperMemoryTabProps) {
-  const { keeperName } = props
+function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: string }) {
+  const { keeperName, postcardId } = props
+  const personalLink = postcardId && personalMemoryIdPattern.test(postcardId) ? postcardId : undefined
+  const postcardSelection = useMemo(() => signal<string | null>(postcardId ?? null), [postcardId])
   const factsRead = useKeeperRead(useCallback(
     (signal: AbortSignal) => fetchKeeperMemoryFactsGraph(keeperName, signal), [keeperName],
   ))
@@ -260,6 +272,19 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
     })
   }, [facts, search, categoryFilter])
 
+  const eligiblePostcards = useMemo(() => filteredOrdinary.filter(f =>
+    ordinaryMemoryIdPattern.test(f.memory_id) && f.claim.trim().length > 0), [filteredOrdinary])
+  const pickedId = postcardSelection.value
+  const ordinaryId = pickedId && ordinaryMemoryIdPattern.test(pickedId) ? pickedId : null
+  const ordinaryCard = factsRead.received && facts?.ordinary.state === 'present'
+    ? facts.ordinary.facts.find(f => f.memory_id === ordinaryId)
+    : undefined
+  const closeOrdinary = useCallback(() => { postcardSelection.value = null }, [postcardSelection])
+  const onOrdinaryAccessLost = useCallback(() => {
+    closeOrdinary()
+    void refreshFacts()
+  }, [closeOrdinary, refreshFacts])
+
   const filteredSourceBound = useMemo<readonly SourceBoundMemoryFact[]>(() => {
     if (!facts || facts.source_bound.state !== 'present') return []
     const q = search.trim().toLowerCase()
@@ -319,7 +344,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
     { id: 'memory_id', header: 'ID', width: '6rem', cell: (r) => html`<${FactDigest} digest=${r.memory_id} />` },
     {
       id: 'act',
-      header: 'Cleanup',
+      header: '작업',
       width: '8rem',
       cell: (r) => html`
         <button
@@ -329,9 +354,13 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
         >
           Retract 선택
         </button>
+        ${ordinaryMemoryIdPattern.test(r.memory_id) && r.claim.trim() && html`
+          <button type="button" class="btn-ghost btn-compact" disabled=${!factsRead.received}
+            onClick=${() => { postcardSelection.value = r.memory_id }}>엽서</button>
+        `}
       `,
     },
-  ], [selectFactForRetract, openClaims, toggleClaim])
+  ], [selectFactForRetract, openClaims, toggleClaim, factsRead.received, postcardSelection])
 
   const sourceBoundColumns = useMemo<readonly DataTableColumn<SourceBoundMemoryFact>[]>(() => [
     { id: 'path', header: 'Source Path', width: '18rem', accessor: (r) => r.path, sortable: true },
@@ -628,6 +657,14 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
       <section class="kp-card" aria-label="Ordinary Memory Facts">
         <div class="kp-card-head">
           <h3>Ordinary Facts</h3>
+          ${factsRead.received && eligiblePostcards.length > 0 && html`
+            <button type="button" class="btn-ghost btn-compact" onClick=${() => {
+              const choices = eligiblePostcards.length > 1
+                ? eligiblePostcards.filter(f => f.memory_id !== ordinaryId) : eligiblePostcards
+              const picked = choices[Math.floor(Math.random() * choices.length)]
+              if (picked) postcardSelection.value = picked.memory_id
+            }}>기억 하나 골라 보기</button>
+          `}
           ${factsRead.received && facts?.ordinary.state === 'present' && html`
             <span class="kp-pill" data-tone="ok">
               rev ${facts.ordinary.revision} · ${facts.ordinary.facts.length} facts
@@ -651,6 +688,8 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
                     emptyLabel="Ordinary fact 없음"
                     caption="Keeper Ordinary Memory Facts"
                   />
+                  ${ordinaryCard && html`<${KeeperMemoryPostcards} key=${ordinaryCard.memory_id}
+                    keeper=${keeperName} fact=${ordinaryCard} onClose=${closeOrdinary} onAccessLost=${onOrdinaryAccessLost} />`}
                   ${facts.ordinary.support_invalidations.length > 0 && html`
                     <div class="ap-error sev-warn">
                       Support Invalidations: ${facts.ordinary.support_invalidations.length}건
@@ -658,6 +697,10 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
                   `}
                 `)}
       </section>
+
+      ${factsRead.received && ordinaryId && !ordinaryCard && facts?.ordinary.state !== 'read_error' && html`
+        <p role="status">이 엽서에 연결된 기억을 현재 목록에서 찾을 수 없습니다.</p>
+      `}
 
       <!-- Source-Bound Memory Facts (3-way discriminated) -->
       <section class="kp-card" aria-label="Source-Bound Memory Facts">
@@ -693,7 +736,8 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
       </section>
 
       <!-- Personal facts of each Discord account, read only when opened -->
-      <${KeeperPersonalMemory} keeperName=${keeperName} ownership=${props.ownership} onRetracted=${loadAll} />
+      <${KeeperPersonalMemory} key=${postcardId ?? ''} keeperName=${keeperName} postcardSelection=${postcardSelection}
+        ownership=${props.ownership} initialPostcardId=${personalLink} onRetracted=${loadAll} />
 
       <!-- Memory Recovery (memory/act) & Retraction Cleanup (memory/retractions) -->
       <details

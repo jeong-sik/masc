@@ -159,7 +159,7 @@ describe('Keeper memory fact tables', () => {
     const row = cells(table, 'Claim').find((cell) => cell.textContent?.includes('picked'))?.closest('tr')
     expect(row?.getAttribute('data-selected')).toBeNull()
 
-    fireEvent.click(row!.querySelector('td[data-label="Cleanup"] button')!)
+    fireEvent.click(row!.querySelector('td[data-label="작업"] button')!)
 
     await waitFor(() => expect(row?.getAttribute('data-selected')).toBe('true'))
     expect(table.querySelectorAll('tbody tr[data-selected="true"]')).toHaveLength(1)

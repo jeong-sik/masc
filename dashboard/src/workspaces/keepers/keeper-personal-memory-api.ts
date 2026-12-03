@@ -13,8 +13,10 @@ import { Schema } from '../../lib/wire-schema'
 
 const SnowflakeSchema = Schema.String.pipe(Schema.pattern(/^[1-9][0-9]*$/))
 
+export const personalMemoryIdPattern = /^sha256-personal:[0-9a-f]{64}$/
+
 const PersonalFactSchema = Schema.Struct({
-  memory_id: Schema.String.pipe(Schema.pattern(/^sha256-personal:[0-9a-f]{64}$/)),
+  memory_id: Schema.String.pipe(Schema.pattern(personalMemoryIdPattern)),
   account: Schema.Struct({
     kind: Schema.Literal('discord_user'),
     version: Schema.Literal(1),

@@ -175,6 +175,7 @@ let parse_rows ~path bytes =
 type snapshot_outcome =
   | Snapshot_read of Fs_compat.private_jsonl_snapshot
   | Snapshot_locked
+  | Snapshot_changed of string
   | Snapshot_failed of string
 
 let snapshot_outcome ~path result =
@@ -182,7 +183,8 @@ let snapshot_outcome ~path result =
   | Error error ->
     (match contention error with
      | Lock_held_by_another_process -> Snapshot_locked
-     | Appended_meanwhile | Other_failure -> Snapshot_failed (store_error error))
+     | Appended_meanwhile -> Snapshot_changed (store_error error)
+     | Other_failure -> Snapshot_failed (store_error error))
   | Ok { Fs_compat.value; settlement_error } ->
     Option.iter (observe_settlement ~path) settlement_error;
     Snapshot_read value
@@ -221,7 +223,7 @@ let view_of_snapshot ~path (snapshot : Fs_compat.private_jsonl_snapshot) =
 let view_of_outcome ~path = function
   | Snapshot_read snapshot -> view_of_snapshot ~path snapshot
   | Snapshot_locked -> Error (Locked { path })
-  | Snapshot_failed detail -> Error (Store_failed { path; detail })
+  | Snapshot_changed detail | Snapshot_failed detail -> Error (Store_failed { path; detail })
 ;;
 
 let read_outcome ~path =
@@ -312,18 +314,16 @@ let read_chunk ~base_path state =
       Fs_compat.read_private_jsonl_durable_locked_chunk_result
         path ~after:state.position ~max_bytes:reader_chunk_bytes)
   in
-  match raw with
-  | Error (Fs_compat.Cursor_mismatch _) -> Ok Source_changed
-  | result ->
-    (match snapshot_outcome ~path result with
-     | Snapshot_locked -> Error (Locked { path })
-     | Snapshot_failed detail -> Error (Store_failed { path; detail })
-     | Snapshot_read snapshot ->
-       let position = Some snapshot.cursor in
-       let at_tip = String.length snapshot.bytes < reader_chunk_bytes in
-       stream_lines ~path { state with position } snapshot.bytes
-       |> Result.map (fun (state, rows) ->
-         if at_tip then At_tip (state, rows) else More (state, rows)))
+  match snapshot_outcome ~path raw with
+  | Snapshot_changed _ -> Ok Source_changed
+  | Snapshot_locked -> Error (Locked { path })
+  | Snapshot_failed detail -> Error (Store_failed { path; detail })
+  | Snapshot_read snapshot ->
+    let position = Some snapshot.cursor in
+    let at_tip = String.length snapshot.bytes < reader_chunk_bytes in
+    stream_lines ~path { state with position } snapshot.bytes
+    |> Result.map (fun (state, rows) ->
+      if at_tip then At_tip (state, rows) else More (state, rows))
 ;;
 
 type append_outcome =

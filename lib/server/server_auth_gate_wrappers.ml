@@ -50,8 +50,18 @@ let gate_request ?(forbid_query_token = false) ~request_authority (request : Htt
   }
 ;;
 
+(* The body is the typed [server_booting] refusal, so a client branches on
+   [code]. [step] is the boot step the readiness probe reports too: one of the
+   fixed words of [Startup_progress.step_to_string]. *)
 let respond_engine_starting reqd =
-  let body = Yojson.Safe.to_string (`Assoc [ "error", `String "engine_starting" ]) in
+  let step = Startup_progress.step_to_string (Startup_progress.current_step ()) in
+  let body =
+    Yojson.Safe.to_string
+      (Server_refusal.json
+         ~code:Server_refusal.Code.(Workspace Server_booting)
+         ~fields:[ "step", `String step ]
+         "the server is still starting")
+  in
   let headers =
     Httpun.Headers.of_list
       [ "content-type", "application/json; charset=utf-8"

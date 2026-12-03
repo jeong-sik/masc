@@ -216,11 +216,16 @@ def report(out, directory):
     prediction_digest = hashlib.sha256()
     evidence_digest = hashlib.sha256()
     measurements = hashlib.sha256()
+    partials = []
     label = bench.model_label(provider, model)
     for row in bench.cohort_episodes(out, frozen, study["case_ids"], provider, model, repeat):
         prediction_digest.update(bench.prediction_line(row, label))
         evidence_digest.update(bench.episode_evidence_line(row))
         observed = {key: row[key] for key in ("run_id", "operation_id", "status", "usage_scope", *values)}
+        partial = row.get("observed_response_usage")
+        if partial is not None:
+            partials.append(partial)
+            observed["observed_response_usage"] = partial
         measurements.update(inputs.encode(observed) + b"\n")
         usage = row["usage_scope"]
         if usage not in (None, "settled_keeper_turn"):
@@ -247,6 +252,13 @@ def report(out, directory):
         total = subtotal if len(known) == planned else None
         metrics[key] = dict(measured_episodes=len(known), known_subtotal=subtotal, total=total,
                             per_resolved=total / solved if total is not None and solved else None)
+    if partials:
+        for key in ("input_tokens", "output_tokens"):
+            partial_subtotal = sum(p[key] for p in partials)
+            metrics[key]["partial_subtotal"] = partial_subtotal
+            metrics[key]["known_subtotal"] += partial_subtotal
+            metrics[key]["partial_episodes"] = len(partials)
+            metrics[key]["partial_responses"] = sum(p["responses"] for p in partials)
     return dict(cohort=binding, grader_commit=GRADER_COMMIT, max_workers=receipt["max_workers"],
                 episode_measurements_sha256=measurements.hexdigest(),
                 grading_data_sha256=receipt["grading_data"]["sha256"], results_sha256=receipt["results_sha256"],

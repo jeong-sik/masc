@@ -755,7 +755,9 @@ TOML
   local build_exit_json="null" edited_source_json="null" edited_target_json="null"
   local operation_id_json="null" operation_settled=false
   local tool_calls_json='[]' input_tokens_json="null" output_tokens_json="null"
-  local cost_usd_json="null" usage_scope_json="null"
+  local cost_usd_json="null" usage_scope_json="null" partial_usage_json="null"
+  local usage_cursor_json='{}'
+  local usage_reader="${ROOT_DIR}/scripts/harness/lib/coding_eval_usage.py"
   local -a worker_check_tool=(python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_worker_check.py")
   local -a worker_check_args=(--case "${case_dir}" --workspace "${workspace}" --run "${run_dir}"
     --keeper "${keeper_name}" --traces "${TARGET_DIR}/.masc/keepers/${keeper_name}/raw-traces")
@@ -887,6 +889,9 @@ ${worker_check}"
       if [[ "${BENCHMARK}" == swebench-verified ]]; then
         printf '%s' "${message_args}" > "${run_dir}/msg-request.json" || return 1
       fi
+      # A cursor skips earlier episodes in this shared evaluation workspace.
+      # The admitted operation ID on each cost row owns the observation.
+      usage_cursor_json="$(python3 "${usage_reader}" cursor "${TARGET_DIR}/.masc/costs")" || usage_cursor_json='{}'
       if ! call_mcp_tool 4100 "masc_keeper_msg" "${message_args}" 30; then
         finish_status="transport_error"
         error_text="keeper_msg: $(tool_error_text)"
@@ -1080,6 +1085,11 @@ ${worker_check}"
   read -r end_ns recorded_at <<< "${clock_reading}"
   duration_ms=$(( (end_ns - start_ns) / 1000000 ))
 
+  if [[ "${usage_scope_json}" == null && "${operation_id_json}" != null ]]; then
+    partial_usage_json="$(python3 "${usage_reader}" read "${TARGET_DIR}/.masc/costs" "${run_dir}" \
+      <<< "${usage_cursor_json}")" || partial_usage_json=null
+  fi
+
   local row
   row="$(evidence_row \
     "${case_id}" "${repeat_index}" "${run_id}" "${provider}" "${model}" \
@@ -1088,7 +1098,7 @@ ${worker_check}"
     "${cost_usd_json}" "$(json_string_or_null "${error_text}")" \
     "${regression_exit_json}" "${edited_source_json}" "${edited_target_json}" \
     "${build_exit_json}" "${operation_id_json}" "${EXPERIMENT_DIGEST}" "${MEMORY_MODE}" \
-    "${usage_scope_json}" "${worker_check_json}" "${started_at}")"
+    "${usage_scope_json}" "${worker_check_json}" "${started_at}" "${partial_usage_json}")"
   if [[ "${BENCHMARK}" == swebench-verified ]]; then
     local capture_status=0
     python3 "${SWEBENCH_TOOL}" finish "${run_dir}" "${workspace%/*}" <<< "${row}" || capture_status=$?

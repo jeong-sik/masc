@@ -178,7 +178,7 @@ def experiment(args, original_runtime=None):
         "scripts/harness_coding_eval.sh",
         "scripts/harness/lib/coding_eval_evidence.sh",
         "scripts/harness/lib/coding_eval_inputs.py", "scripts/harness/lib/coding_eval_memory.py",
-        "scripts/harness/lib/coding_eval_worker_check.py",
+        "scripts/harness/lib/coding_eval_worker_check.py", "scripts/harness/lib/coding_eval_usage.py",
         "scripts/harness/lib/coding_eval_sandbox.py",
         "scripts/harness/lib/server_bootstrap.sh",
         "scripts/harness/lib/local_operator_transport.sh",

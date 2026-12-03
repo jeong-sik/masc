@@ -129,13 +129,23 @@ Each cohort reports measured Keeper input and output tokens per solved episode.
 The denominator counts successful coding episodes under the case oracle,
 including the regression check when the case declares one. The numerator
 includes failed episodes. A missing
-measurement or zero solves leaves the ratio unknown. The run's dedicated
+measurement or zero solves leaves the ratio unknown. For whole-episode usage, the run's dedicated
 manual Keeper must have settled its admitted operation and committed a single
 turn with accounted usage. Its tokens can be known even if the provider
 omits the price or reports a cumulative price whose earlier value is missing.
 An explicit null usage scope requires null token and USD fields. Earlier
 receipts without a usage scope form their own `unscoped_keeper_snapshot`
 cohorts. Their reported prices are preserved in `unscoped_snapshot_prices`.
+
+An episode with incomplete usage can carry `observed_response_usage`. It counts
+completed Agent Core responses whose per-request ledger rows name the admitted
+operation and Keeper. A repeated reading of the same routing attempt and
+response ordinal contributes once. The corpus report includes these tokens
+in `known_input_tokens` and `known_output_tokens`. Its `partial_episodes`,
+`partial_responses`, `partial_input_tokens` and `partial_output_tokens` show
+how much came from incomplete episodes. A missing operation binding leaves
+the partial measurement unknown.
+
 The suite's episode cost and cost-per-solve metrics exclude those prices and
 remain unknown wherever an episode lacks scoped spending. External system
 calls are outside the Keeper measurement.
@@ -284,6 +294,8 @@ Its resolution rate uses every selected issue, including empty patches and
 grading errors. For elapsed milliseconds, scoped Keeper input/output tokens and
 USD, it sums all attempts and divides by the number the official grader
 resolved. Each measure includes its known subtotal and measured-episode count.
+For input and output tokens, `partial_subtotal` shows the part supplied by
+completed responses from episodes with incomplete usage, when one was observed.
 Partial coverage leaves its total and per-resolved value unknown. Zero solves
 also leaves per-resolved values unknown. Elapsed time sums Keeper episode
 durations. Grader compute and calls outside the Keeper episode have separate

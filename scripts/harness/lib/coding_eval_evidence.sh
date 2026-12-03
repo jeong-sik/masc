@@ -39,6 +39,7 @@ evidence_row() {
     --arg memory_mode "${21}" \
     --argjson worker_check "${23:-null}" \
     --argjson usage_scope "${22:-null}" \
+    --argjson partial "${25:-null}" \
     '{
       case_id: $case_id,
       run_index: $run_index,
@@ -65,5 +66,6 @@ evidence_row() {
       worker_check: $worker_check,
       cost_usd: $cost_usd,
       error: $error
-    } + (if $started_at == null then {} else {started_at: $started_at} end)'
+    } + (if $started_at == null then {} else {started_at: $started_at} end)
+      + (if $partial == null then {} else {observed_response_usage: $partial} end)'
 }

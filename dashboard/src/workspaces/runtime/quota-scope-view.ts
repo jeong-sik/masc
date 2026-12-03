@@ -10,6 +10,7 @@ import {
   maxUtilizationPct,
   windowKindLabel,
   type ProviderUsageHistoryPoint,
+  type ProviderCredentialSource,
   type ProviderUsageHistoryResponse,
   type ProviderUsageScope,
   type ProviderUsageWindow,
@@ -107,6 +108,22 @@ export function unusableReasonLabel(reason: UnusableReason): string {
   }
 }
 
+/** Where an account's credential lives, in the words an operator searches
+ *  for: the environment variable, the key file, the client login home, or the
+ *  runtime.toml provider row. Never the credential itself. */
+export function credentialSourceLabel(source: ProviderCredentialSource): string {
+  switch (source.kind) {
+    case 'env':
+      return `환경 변수 ${source.name}`
+    case 'file':
+      return `키 파일 ${source.path}`
+    case 'official_client_home':
+      return `${source.client} 로그인 ${source.home}`
+    case 'provider_row':
+      return `runtime.toml [providers.${source.provider}]`
+  }
+}
+
 export interface RuntimeCallMetricRow {
   readonly runtime_id: string
   readonly entry_count: number
@@ -188,7 +205,8 @@ export interface EnrichedQuotaScope {
   readonly group: QuotaGroupKey
   readonly usability: ScopeUsability
   readonly isUsable: boolean
-  readonly credentialState: RuntimeCredentialState | null
+  readonly credentialState: RuntimeCredentialState
+  readonly credentialSourceLabel: string
   readonly creditBalances: readonly ScopeCreditBalance[]
   readonly creditFlags: readonly string[]
   readonly creditHighlights: readonly string[]
@@ -374,53 +392,6 @@ function sumOptionalNumbers(values: readonly (number | null)[]): number | null {
   return seen ? sum : null
 }
 
-/**
- * Match a resolved runtime to a quota scope by its server-emitted `quota_scope`
- * label when present (preventing healthy runtimes in one scope from masking a
- * blocked scope of the same `provider_id`), falling back to `provider_id` only
- * when a legacy runtime has no `quota_scope` and its provider identifies the scope.
- */
-function runtimeMatchesQuotaScope(
-  rt: RuntimeResolution,
-  scope: ProviderUsageScope,
-  providerIds: ReadonlySet<string>,
-): boolean {
-  const rtScope = rt.quota_scope?.trim() ?? ''
-  if (rtScope !== '') {
-    return rtScope === scope.scope
-  }
-  return providerIds.has(rt.provider_id)
-}
-
-function providersUniqueToScope(
-  scope: ProviderUsageScope,
-  resolvedRuntimes: readonly RuntimeResolution[],
-  allScopes: readonly ProviderUsageScope[] | undefined,
-): ReadonlySet<string> {
-  // Provider IDs can identify a scope for runtimes without a label only
-  // while no sibling scope or labeled runtime shares that provider.
-  const exclusiveProviderIds = new Set<string>()
-  for (const { id: pid } of scope.providers) {
-    const sharedByOtherScope = allScopes !== undefined && allScopes.some(
-      (other) =>
-        other !== scope
-        && (other.scope_id && scope.scope_id
-          ? other.scope_id !== scope.scope_id
-          : other.scope !== scope.scope)
-        && other.providers.some((p) => p.id === pid),
-    )
-    if (sharedByOtherScope) continue
-    const sharedByOtherRuntime = resolvedRuntimes.some((rt) => {
-      if (rt.provider_id !== pid) return false
-      const rtScope = rt.quota_scope?.trim() ?? ''
-      return rtScope !== '' && rtScope !== scope.scope
-    })
-    if (sharedByOtherRuntime) continue
-    exclusiveProviderIds.add(pid)
-  }
-  return exclusiveProviderIds
-}
-
 /** Decision records carry the executed runtime ID. Its account binding can change. */
 export function summarizeRuntimeCalls(
   metrics: RuntimeMetrics24hSnapshot | null,
@@ -445,7 +416,7 @@ export function summarizeScopeHistory(
   scope: ProviderUsageScope,
   history: ProviderUsageHistoryResponse | null,
 ): ScopeHistorySummary | null {
-  if (!history || history.state !== 'ready' || !scope.scope_id) return null
+  if (!history || history.state !== 'ready') return null
   const points = history.points
     .filter((pt) => pt.scope_id === scope.scope_id)
     .sort((a, b) => b.observed_at - a.observed_at)
@@ -473,17 +444,14 @@ export function summarizeScopeHistory(
   }
 }
 
+/** The lanes and Keepers that reach this account through the runtimes the
+ *  accounts read lists for it. */
 export function computeScopeImpact(
   scope: ProviderUsageScope,
-  runtimes: readonly RuntimeResolution[],
   lanes: readonly RuntimeLaneSnapshot[],
   assignments: readonly RuntimeAssignment[],
 ): ScopeImpactSummary {
-  const providerIds = new Set(scope.providers.map((p) => p.id))
-  const runtimeIds = runtimes
-    .filter((rt) => runtimeMatchesQuotaScope(rt, scope, providerIds))
-    .map((rt) => rt.id)
-    .sort((a, b) => a.localeCompare(b))
+  const runtimeIds = [...scope.runtime_ids].sort((a, b) => a.localeCompare(b))
   const runtimeIdSet = new Set(runtimeIds)
 
   const laneIds = lanes
@@ -524,39 +492,6 @@ export function runtimeBlockReason(rt: RuntimeResolution, nowUnix: number): Unus
   return null
 }
 
-function credentialStateRank(state: RuntimeCredentialState): number {
-  switch (state) {
-    case 'configured':
-      return 0
-    case 'not_required':
-      return 1
-    case 'client_managed':
-      return 2
-    case 'person_scoped':
-      return 3
-    case 'missing':
-      return 4
-    case 'unconfigured':
-      return 5
-  }
-}
-
-function resolveScopeCredentialState(
-  scope: ProviderUsageScope,
-  scopeRuntimes: readonly RuntimeResolution[],
-): RuntimeCredentialState | null {
-  if (scope.credential_state !== undefined) return scope.credential_state
-  let best: RuntimeCredentialState | null = null
-  for (const rt of scopeRuntimes) {
-    const cs = rt.credential_state
-    if (cs === undefined) continue
-    if (best === null || credentialStateRank(cs) < credentialStateRank(best)) {
-      best = cs
-    }
-  }
-  return best
-}
-
 function extractScopeCreditBalances(
   scope: ProviderUsageScope,
   nowUnix: number,
@@ -595,13 +530,12 @@ function extractCreditFlags(scope: ProviderUsageScope): readonly string[] {
 }
 
 function computeScopeUsability(params: {
-  readonly credentialState: RuntimeCredentialState | null
+  readonly credentialState: RuntimeCredentialState
   readonly classification: ReturnType<typeof classifyQuotaScope>
   readonly scopeRuntimes: readonly RuntimeResolution[]
-  readonly isResting: boolean
   readonly nowUnix: number
 }): ScopeUsability {
-  const { credentialState, classification, scopeRuntimes, isResting, nowUnix } = params
+  const { credentialState, classification, scopeRuntimes, nowUnix } = params
 
   if (credentialState === 'missing') {
     return { kind: 'unusable', reason: 'missing_credential' }
@@ -621,8 +555,6 @@ function computeScopeUsability(params: {
       }
       return { kind: 'unusable', reason: 'exhausted_resting' }
     }
-  } else if (isResting) {
-    return { kind: 'unusable', reason: 'exhausted_resting' }
   }
 
   if (classification.kind === 'exhausted_zero') {
@@ -643,7 +575,7 @@ function computeScopeUsability(params: {
 function resolveApiUnreportedKind(params: {
   readonly usability: ScopeUsability
   readonly classification: ReturnType<typeof classifyQuotaScope>
-  readonly credentialState: RuntimeCredentialState | null
+  readonly credentialState: RuntimeCredentialState
   readonly isLocalOnly: boolean
 }): ApiUnreportedKind | null {
   const { usability, classification, credentialState, isLocalOnly } = params
@@ -699,9 +631,11 @@ export function summarizeCreditBalancesByCurrency(
   return summarizeCreditBalanceEntries(items).map((entry) => entry.formatted)
 }
 
+/** Joins each account to the runtimes the accounts read lists for it
+ *  (`runtime_ids`). A listed id the runtime document does not hold (the two
+ *  documents are two reads) joins nothing. */
 export function enrichQuotaScopes(params: {
   readonly scopes: readonly ProviderUsageScope[]
-  readonly restingProviders: ReadonlySet<string>
   readonly accountEmails: ReadonlyMap<string, SetupAccountEmail>
   readonly runtimes: readonly RuntimeResolution[]
   readonly lanes: readonly RuntimeLaneSnapshot[]
@@ -711,7 +645,6 @@ export function enrichQuotaScopes(params: {
 }): readonly EnrichedQuotaScope[] {
   const {
     scopes,
-    restingProviders,
     accountEmails,
     runtimes,
     lanes,
@@ -720,20 +653,18 @@ export function enrichQuotaScopes(params: {
     nowUnix,
   } = params
 
-  return scopes.map((scope, idx) => {
-    const exclusiveProviderIds = providersUniqueToScope(scope, runtimes, scopes)
-    const scopeRuntimes = runtimes.filter((rt) => runtimeMatchesQuotaScope(rt, scope, exclusiveProviderIds))
+  return scopes.map((scope) => {
+    const runtimeIds = new Set(scope.runtime_ids)
+    const scopeRuntimes = runtimes.filter((rt) => runtimeIds.has(rt.id))
     const classification = classifyQuotaScope(scope, nowUnix)
-    const isResting = scopeRuntimes.length > 0
-      ? scopeRuntimes.some((rt) => runtimeBlockReason(rt, nowUnix) !== null)
-      : [...exclusiveProviderIds].some((pid) => restingProviders.has(pid))
+    const isResting = scopeRuntimes.some((rt) => runtimeBlockReason(rt, nowUnix) !== null)
     const maxPct = maxUtilizationPct(scope, nowUnix)
-    const credentialState = resolveScopeCredentialState(scope, scopeRuntimes)
+    const credentialState = scope.credential_state
+    const sourceLabel = credentialSourceLabel(scope.credential_source)
     const usability = computeScopeUsability({
       credentialState,
       classification,
       scopeRuntimes,
-      isResting,
       nowUnix,
     })
     const isUsable = isScopeUsable(usability)
@@ -753,8 +684,8 @@ export function enrichQuotaScopes(params: {
 
     const displayName = scope.providers.length > 0
       ? scope.providers.map((p) => p.display_name || p.id).join(' · ')
-      : (scope.scope_id || scope.scope)
-    const primaryProviderId = scope.providers[0]?.id ?? scope.scope_id ?? scope.scope
+      : sourceLabel
+    const primaryProviderId = scope.providers[0]?.id ?? scope.scope_id
     const accountLines = scope.providers
       .map((p) => formatAccountEmailEntry(accountEmails.get(p.id)))
       .filter((line): line is string => line !== null)
@@ -766,13 +697,16 @@ export function enrichQuotaScopes(params: {
 
     return {
       scope,
-      key: `${scope.scope}-${idx}`,
+      // `scope` is renumbered per response; `scope_id` names the same account
+      // in every response.
+      key: scope.scope_id,
       displayName,
       primaryProviderId,
       group,
       usability,
       isUsable,
       credentialState,
+      credentialSourceLabel: sourceLabel,
       creditBalances,
       creditFlags,
       creditHighlights,
@@ -787,7 +721,7 @@ export function enrichQuotaScopes(params: {
       primaryCutoffBurn,
       history: summarizeScopeHistory(scope, history),
       scopeRuntimes,
-      impact: computeScopeImpact(scope, scopeRuntimes, lanes, assignments),
+      impact: computeScopeImpact(scope, lanes, assignments),
     }
   })
 }
@@ -897,6 +831,7 @@ export function filterAndSortQuotaScopes(
       const haystacks = [
         item.displayName,
         item.scope.scope,
+        item.credentialSourceLabel,
         ...item.scope.providers.map((p) => p.id),
         ...item.scope.providers.map((p) => p.display_name),
         ...item.accountLines,

@@ -4,6 +4,7 @@ import {
   analyzeWindowBurn,
   computeScopeImpact,
   countQuotaFilters,
+  credentialSourceLabel,
   decodeRuntimeMetrics24h,
   enrichQuotaScopes,
   filterAndSortQuotaScopes,
@@ -40,6 +41,9 @@ function makeScope(overrides: Partial<ProviderUsageScope> = {}): ProviderUsageSc
   return {
     scope: 'provider:claude_a',
     scope_id: 'scope-claude-a',
+    credential_source: { kind: 'provider_row', provider: 'claude_a' },
+    runtime_ids: [],
+    credential_state: 'configured',
     providers: [{ id: 'claude_a', display_name: 'Claude · A' }],
     state: 'reported',
     windows: [makeWindow()],
@@ -220,12 +224,15 @@ describe('quota-scope-view', () => {
       makeScope({
         scope: 'provider:claude_exhausted',
         scope_id: 's1',
+        runtime_ids: ['claude_exhausted.opus'],
         providers: [{ id: 'claude_exhausted', display_name: 'Claude · Exhausted' }],
         windows: [makeWindow({ utilization: { unit: 'fraction', value: 1.0 }, resets_at: NOW + 7200 })],
       }),
       makeScope({
         scope: 'provider:codex_b',
         scope_id: 's2',
+        credential_source: { kind: 'env', name: 'CODEX_B_API_KEY' },
+        runtime_ids: ['codex_b.gpt'],
         providers: [{ id: 'codex_b', display_name: 'Codex · B' }],
         windows: [makeWindow({ utilization: { unit: 'percent', value: 25 }, resets_at: NOW + 1800 })],
       }),
@@ -262,6 +269,18 @@ describe('quota-scope-view', () => {
         is_default: false,
         quota_rest: null,
       },
+      {
+        id: 'claude_exhausted.opus',
+        provider: 'Claude · Exhausted',
+        provider_id: 'claude_exhausted',
+        model: 'opus',
+        effective_max_context: 200_000,
+        max_context_source: 'capability',
+        max_output_tokens: null,
+        is_local: false,
+        is_default: false,
+        quota_rest: { cause: 'usage_read', reset_stated: true, until: NOW + 7200 },
+      },
     ]
     const accountEmails = new Map<string, SetupAccountEmail>([
       ['codex_b', { integration_id: 'codex_b', state: 'read', email: 'ops-b@example.com', plan: ['plus'] }],
@@ -269,7 +288,6 @@ describe('quota-scope-view', () => {
 
     const enriched = enrichQuotaScopes({
       scopes,
-      restingProviders: new Set(['claude_exhausted']),
       accountEmails,
       runtimes,
       lanes,
@@ -310,9 +328,13 @@ describe('quota-scope-view', () => {
     expect(
       filterAndSortQuotaScopes(enriched, { filter: 'all', sort: 'default', query: 'wkbl-data' }).map((i) => i.primaryProviderId),
     ).toEqual(['codex_b'])
+    // Search matches where the credential lives
+    expect(
+      filterAndSortQuotaScopes(enriched, { filter: 'all', sort: 'default', query: 'CODEX_B_API_KEY' }).map((i) => i.primaryProviderId),
+    ).toEqual(['codex_b'])
 
     // Impact mapping
-    const impact = computeScopeImpact(scopes[1]!, runtimes, lanes, assignments)
+    const impact = computeScopeImpact(scopes[1]!, lanes, assignments)
     expect(impact).toEqual({
       runtimeIds: ['codex_b.gpt'],
       laneIds: ['pool-a'],
@@ -432,7 +454,6 @@ describe('quota-scope-view', () => {
 
     const enriched = enrichQuotaScopes({
       scopes,
-      restingProviders: new Set(),
       accountEmails: new Map(),
       runtimes: [],
       lanes: [],
@@ -684,6 +705,7 @@ describe('quota-scope-view', () => {
       makeScope({
         scope: 'provider:local_token',
         scope_id: 'local_token',
+        runtime_ids: ['local_token.qwen'],
         credential_state: 'configured',
         providers: [{ id: 'local_token', display_name: 'Local Token Ollama' }],
         state: 'not_reported_since_start',
@@ -705,9 +727,12 @@ describe('quota-scope-view', () => {
         state: 'not_reported_since_start',
         windows: [],
       }),
+      // The server sends the best state of the account's runtimes (missing over unconfigured).
       makeScope({
         scope: 'provider:mixed_bad',
         scope_id: 'mixed_bad',
+        runtime_ids: ['mixed_bad.a', 'mixed_bad.b'],
+        credential_state: 'missing',
         providers: [{ id: 'mixed_bad', display_name: 'Mixed Bad' }],
         state: 'not_reported_since_start',
         windows: [],
@@ -715,6 +740,7 @@ describe('quota-scope-view', () => {
       makeScope({
         scope: 'provider:auth_refused',
         scope_id: 'auth_refused',
+        runtime_ids: ['auth_refused.m'],
         credential_state: 'configured',
         providers: [{ id: 'auth_refused', display_name: 'Auth Refused' }],
         state: 'not_reported_since_start',
@@ -723,6 +749,7 @@ describe('quota-scope-view', () => {
       makeScope({
         scope: 'provider:expired_rest',
         scope_id: 'expired_rest',
+        runtime_ids: ['expired_rest.m'],
         credential_state: 'configured',
         providers: [{ id: 'expired_rest', display_name: 'Expired Rest' }],
         state: 'not_reported_since_start',
@@ -751,7 +778,6 @@ describe('quota-scope-view', () => {
 
     const enriched = enrichQuotaScopes({
       scopes,
-      restingProviders: new Set(['auth_refused']),
       accountEmails: new Map(),
       runtimes,
       lanes: [],
@@ -780,91 +806,120 @@ describe('quota-scope-view', () => {
     expect(summarizeCreditBalancesByCurrency([byId.get('ds_rmb')!])).toEqual(['CNY 50.00'])
   })
 
-  it('keeps a blocked scope unavailable when a healthy same-provider runtime has no quota scope', () => {
+  it('joins each account to the runtimes the accounts read lists, not to every runtime of its provider', () => {
+    const openai = (id: string, quota_rest: RuntimeResolution['quota_rest']): RuntimeResolution => ({
+      id,
+      provider: 'OpenAI',
+      provider_id: 'openai',
+      model: 'gpt-5',
+      effective_max_context: 200_000,
+      max_context_source: 'capability',
+      max_output_tokens: null,
+      is_local: false,
+      is_default: false,
+      credential_state: 'configured',
+      quota_rest,
+    })
     const runtimes: RuntimeResolution[] = [
-      {
-        id: 'openai.gpt5_team_a',
-        provider: 'OpenAI',
-        provider_id: 'openai',
-        model: 'gpt-5',
-        effective_max_context: 200_000,
-        max_context_source: 'capability',
-        max_output_tokens: null,
-        is_local: false,
-        is_default: false,
-        credential_state: 'configured',
-        quota_rest: null,
-        quota_scope: 'openai:team-a',
-      },
-      {
-        id: 'openai.gpt5_team_b',
-        provider: 'OpenAI',
-        provider_id: 'openai',
-        model: 'gpt-5',
-        effective_max_context: 200_000,
-        max_context_source: 'capability',
-        max_output_tokens: null,
-        is_local: false,
-        is_default: false,
-        credential_state: 'configured',
-        quota_rest: { cause: 'payment_refused', reset_stated: false, until: NOW + 3600 },
-        quota_scope: 'openai:team-b',
-      },
+      openai('openai.gpt5_team_a', null),
+      openai('openai.gpt5_team_b', { cause: 'payment_refused', reset_stated: false, until: NOW + 3600 }),
+      openai('openai.unlisted_healthy', null),
     ]
-    runtimes.push({ ...runtimes[0]!, id: 'openai.unscoped_healthy', quota_scope: undefined })
+    const lanes: RuntimeLaneSnapshot[] = [
+      { id: 'team-b-lane', declared: true, runtime_ids: ['openai.gpt5_team_b'] },
+    ]
+    const assignments: RuntimeAssignment[] = [
+      { keeper: 'billing-keeper', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'team-b-lane' } },
+    ]
 
     const scopes: ProviderUsageScope[] = [
       makeScope({
-        scope: 'openai:team-a',
+        scope: 'account:1',
         scope_id: 'scope-team-a',
-        credential_state: 'configured',
+        credential_source: { kind: 'env', name: 'OPENAI_TEAM_A_KEY' },
+        runtime_ids: ['openai.gpt5_team_a'],
         providers: [{ id: 'openai', display_name: 'OpenAI' }],
         state: 'not_reported_since_start',
         windows: [],
       }),
       makeScope({
-        scope: 'openai:team-b',
+        scope: 'account:2',
         scope_id: 'scope-team-b',
-        credential_state: 'configured',
+        credential_source: { kind: 'file', path: '/srv/keys/openai-team-b' },
+        runtime_ids: ['openai.gpt5_team_b'],
         providers: [{ id: 'openai', display_name: 'OpenAI' }],
         state: 'not_reported_since_start',
         windows: [],
       }),
+      // A runtime id the runtime document does not hold (the two documents are two reads) joins nothing.
       makeScope({
-        scope: 'openai:team-c',
+        scope: 'account:3',
         scope_id: 'scope-team-c',
-        credential_state: 'configured',
+        credential_source: { kind: 'official_client_home', client: 'codex', home: '/home/op/.codex-c' },
+        runtime_ids: ['openai.retired'],
         providers: [{ id: 'openai', display_name: 'OpenAI' }],
         state: 'not_reported_since_start',
         windows: [],
       }),
     ]
 
-
     const enriched = enrichQuotaScopes({
       scopes,
-      restingProviders: new Set(['openai']),
       accountEmails: new Map(),
       runtimes,
+      lanes,
+      assignments,
+      history: null,
+      nowUnix: NOW,
+    })
+    const [teamA, teamB, teamC] = enriched
+
+    expect(teamA?.usability).toEqual({ kind: 'usable_api_unreported' })
+    expect(teamA?.scopeRuntimes.map((rt) => rt.id)).toEqual(['openai.gpt5_team_a'])
+    expect(teamA?.credentialSourceLabel).toBe('환경 변수 OPENAI_TEAM_A_KEY')
+
+    expect(teamB?.usability).toEqual({ kind: 'unusable', reason: 'payment_refused' })
+    expect(teamB?.isResting).toBe(true)
+    expect(teamB?.impact).toEqual({
+      runtimeIds: ['openai.gpt5_team_b'],
+      laneIds: ['team-b-lane'],
+      keepers: ['billing-keeper'],
+    })
+
+    expect(teamC?.scopeRuntimes).toEqual([])
+    expect(teamC?.isResting).toBe(false)
+    expect(teamC?.impact.runtimeIds).toEqual(['openai.retired'])
+    expect(teamC?.usability).toEqual({ kind: 'usable_api_unreported' })
+    expect(enriched.map((item) => item.key)).toEqual(['scope-team-a', 'scope-team-b', 'scope-team-c'])
+  })
+
+  it('names where each credential lives without the credential', () => {
+    expect(credentialSourceLabel({ kind: 'env', name: 'ZAI_API_KEY' })).toBe('환경 변수 ZAI_API_KEY')
+    expect(credentialSourceLabel({ kind: 'file', path: '/srv/keys/openrouter' })).toBe('키 파일 /srv/keys/openrouter')
+    expect(credentialSourceLabel({ kind: 'official_client_home', client: 'claude_code', home: '/home/op/.claude-b' }))
+      .toBe('claude_code 로그인 /home/op/.claude-b')
+    expect(credentialSourceLabel({ kind: 'provider_row', provider: 'glm-coding' })).toBe('runtime.toml [providers.glm-coding]')
+
+    // An account a report named that no runtime uses has no provider: its source names it.
+    const [orphan] = enrichQuotaScopes({
+      scopes: [makeScope({
+        scope: 'account:9',
+        scope_id: 'scope-orphan',
+        credential_source: { kind: 'file', path: '/srv/keys/old' },
+        credential_state: 'unconfigured',
+        providers: [],
+        state: 'reported_no_windows',
+        windows: [],
+      })],
+      accountEmails: new Map(),
+      runtimes: [],
       lanes: [],
       assignments: [],
       history: null,
       nowUnix: NOW,
     })
-    const teamA = enriched.find((s) => s.scope.scope === 'openai:team-a')!
-    const teamB = enriched.find((s) => s.scope.scope === 'openai:team-b')!
-    const teamC = enriched.find((s) => s.scope.scope === 'openai:team-c')!
-
-    expect(teamA.isUsable).toBe(true)
-    expect(teamA.usability).toEqual({ kind: 'usable_api_unreported' })
-    expect(teamA.impact.runtimeIds).toEqual(['openai.gpt5_team_a'])
-
-    expect(teamB.isUsable).toBe(false)
-    expect(teamB.usability).toEqual({ kind: 'unusable', reason: 'payment_refused' })
-    expect(teamB.impact.runtimeIds).toEqual(['openai.gpt5_team_b'])
-    expect(teamC.scopeRuntimes).toEqual([])
-    expect(teamC.isResting).toBe(false)
-    expect(teamC.usability).toEqual({ kind: 'usable_api_unreported' })
+    expect(orphan?.displayName).toBe('키 파일 /srv/keys/old')
+    expect(orphan?.usability).toEqual({ kind: 'unusable', reason: 'unconfigured' })
   })
 
   it('retains runtime totals once after an account rebind, including retired runtimes', () => {
@@ -881,7 +936,6 @@ describe('quota-scope-view', () => {
         is_default: false,
         credential_state: 'configured',
         quota_rest: null,
-        quota_scope: 'account:1',
       },
       {
         id: 'openai.gpt5_b',
@@ -895,16 +949,17 @@ describe('quota-scope-view', () => {
         is_default: false,
         credential_state: 'configured',
         quota_rest: null,
-        quota_scope: 'account:2',
       },
     ]
-    runtimes.push({ ...runtimes[0]!, id: 'openai.unscoped', quota_scope: undefined })
+    runtimes.push({ ...runtimes[0]!, id: 'openai.unscoped' })
 
     const scopes: ProviderUsageScope[] = [
+      // After the rebind no runtime uses account 1 and account 2 holds both.
       makeScope({
         scope: 'account:1',
         scope_id: 'scope-openai-1',
         credential_state: 'configured',
+        runtime_ids: [],
         providers: [{ id: 'openai', display_name: 'OpenAI A' }],
         state: 'not_reported_since_start',
         windows: [],
@@ -913,6 +968,7 @@ describe('quota-scope-view', () => {
         scope: 'account:2',
         scope_id: 'scope-openai-2',
         credential_state: 'configured',
+        runtime_ids: ['openai.gpt5_a', 'openai.gpt5_b'],
         providers: [{ id: 'openai', display_name: 'OpenAI B' }],
         state: 'not_reported_since_start',
         windows: [],
@@ -979,9 +1035,8 @@ describe('quota-scope-view', () => {
 
     const rebound = enrichQuotaScopes({
       scopes,
-      restingProviders: new Set(),
       accountEmails: new Map(),
-      runtimes: runtimes.map((rt) => rt.id === 'openai.gpt5_a' ? { ...rt, quota_scope: 'account:2' } : rt),
+      runtimes,
       lanes: [],
       assignments: [],
       history: null,

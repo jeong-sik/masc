@@ -7,7 +7,8 @@
  *   2. Token Velocity vs Spend (dual series; live SSE via acquireViewStream('runtime-efficiency')
  *      ONLY when timeWindow === '24h'; snapshot on 7d | 30d per #26 SRE #3!)
  *   3. 429 / Quota Cooldown Pressure (debounced ResourceCache snapshot invalidated by Observer SSE —
- *      NEVER opens a 2nd concurrent view-scoped SSE!)
+ *      NEVER opens a 2nd concurrent view-scoped SSE!). The operator accounts' usage history is
+ *      an Admin read (operator-accounts-read.ts); other sessions see one line in the panel.
  *   4. Tool Error Rate & Exact-Output Pass % (linked 1-click to /runtime/tools & /runtime/lanes)
  * - Virtualized DataTable of Keeper Spend & Prompt Cache Outcomes (/api/v1/dashboard/keeper-costs
  *   joined with /api/v1/keeper-efficiency).
@@ -48,6 +49,13 @@ import {
   buildUsageHistoryChartData,
 } from './quotas-tab'
 import {
+  canReadOperatorAccounts,
+  loadProviderUsageHistory,
+  OPERATOR_ACCOUNTS_ADMIN_ONLY,
+  readProviderUsageHistory,
+  refusedAsNotAdmin,
+} from './operator-accounts-read'
+import {
   decodeKeeperCostsPayload,
   decodeKeeperEfficiencyPayload,
   decodeModelsMetricsPayload,
@@ -57,7 +65,6 @@ import {
   formatPercent,
   formatUsd,
   loadLaneRunsPage,
-  loadProviderUsageHistory,
   localUtcOffsetMin,
   openViewSseStream,
   snapshotUnavailableReason,
@@ -66,7 +73,6 @@ import {
   type KeeperCostsPayload,
   type KeeperEfficiencyPayload,
   type ModelsMetricsPayload,
-  type ProviderUsageHistoryResponse,
   type ToolMetricsSeriesPayload,
   type WorkspaceViewProps,
 } from './types'
@@ -131,7 +137,6 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
 
   const modelsKey = `runtime:models-metrics:${win}`
   const cacheStatsKey = 'runtime:cache-stats'
-  const historyKey = `runtime:provider-usage-history:${providerDays}`
   const toolSeriesKey = `runtime:tool-series-snap:${win}`
   const exactRunsKey = 'runtime:exact-runs-snap'
   const costsKey = 'runtime:keeper-costs:24h'
@@ -139,7 +144,8 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
 
   const modelsObs = resourceCache.observe<ModelsMetricsPayload>(modelsKey).value
   const cacheObs = resourceCache.observe<CacheStatsPayload>(cacheStatsKey).value
-  const historyObs = resourceCache.observe<ProviderUsageHistoryResponse>(historyKey).value
+  const historyObs = readProviderUsageHistory(providerDays)
+  const historyAdminOnly = !canReadOperatorAccounts(session) || refusedAsNotAdmin(historyObs)
   const toolSeriesObs = resourceCache.observe<ToolMetricsSeriesPayload>(toolSeriesKey).value
   const exactObs = resourceCache.observe<LaneRunsResponse>(exactRunsKey).value
   const costsObs = resourceCache.observe<KeeperCostsPayload>(costsKey).value
@@ -163,11 +169,6 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
           { signal, decode: decodeModelsMetricsPayload },
         ),
         { ttlMs: 20_000, topics: ['model_metrics', 'telemetry'], reason },
-      ),
-      resourceCache.fetch<ProviderUsageHistoryResponse>(
-        historyKey,
-        (signal) => loadProviderUsageHistory(providerDays, signal),
-        { ttlMs: 30_000, topics: ['provider_usage', 'runtime_resolved'], reason },
       ),
       resourceCache.fetch<ToolMetricsSeriesPayload>(
         toolSeriesKey,
@@ -197,6 +198,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     ]
     if (canAccessAdmin(curSession)) {
       jobs.push(
+        loadProviderUsageHistory(providerDays, reason),
         resourceCache.fetch<LaneRunsResponse>(
           exactRunsKey,
           (signal) => loadLaneRunsPage({ limit: 50 }, signal),
@@ -637,13 +639,15 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
           series=${COOLDOWN_SERIES}
           height=${190}
           syncCrosshair=${true}
-          emptyLabel=${historyObs.kind === 'failed'
-            ? `사용량 이력 조회 실패: ${historyObs.error.message}`
-            : historyObs.kind === 'loading'
-              ? '사용량 이력 불러오는 중…'
-              : historyObs.kind === 'value' && historyObs.data.state === 'unavailable'
-                ? `사용량 이력 불가: ${historyObs.data.reason}`
-                : '일시 중지 이력 없음'}
+          emptyLabel=${historyAdminOnly
+            ? OPERATOR_ACCOUNTS_ADMIN_ONLY
+            : historyObs.kind === 'failed'
+              ? `사용량 이력 조회 실패: ${historyObs.error.message}`
+              : historyObs.kind === 'loading'
+                ? '사용량 이력 불러오는 중…'
+                : historyObs.kind === 'value' && historyObs.data.state === 'unavailable'
+                  ? `사용량 이력 불가: ${historyObs.data.reason}`
+                  : '일시 중지 이력 없음'}
         />
 
         <!-- Panel 4: Tool Error Rate & Call Volume -->

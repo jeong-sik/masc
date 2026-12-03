@@ -323,6 +323,22 @@ let read_goal_task_links_observed_r config =
         prepared.link_ambiguity
 ;;
 
+let task_membership_for_goal_r config ~goal_id =
+  let ( let* ) = Result.bind in
+  let* registry = read_authoritative_link_registry config in
+  match registry with
+  | None -> Ok ([], [])
+  | Some registry ->
+    let* ambiguity = registry.link_ambiguity in
+    if ambiguity.has_padded_key then
+      Error "goal_task_links contains padded identifiers; exact Goal membership is unavailable"
+    else
+      let linked = Option.value (List.assoc_opt goal_id registry.links) ~default:[] in
+      Ok (List.partition (fun task_id ->
+        Task_id_map.find_opt task_id registry.goals_by_task_id = Some [goal_id])
+        linked)
+;;
+
 let read_goal_task_links_r config =
   match read_link_registry_typed config (goal_task_links_path config) with
   | Ok (Some links) -> Ok links

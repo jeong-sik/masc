@@ -338,29 +338,40 @@ let run () =
   let action = ref Report in
   let agent = ref "" in
   let task_id = ref "" in
+  let goal_id = ref None in
   let model = ref "" in
   let input_tokens = ref 0 in
   let output_tokens = ref 0 in
   let cost_usd = ref 0.0 in
-  let period = ref "daily" in
+  let period = ref None in
   let json_output = ref false in
   let specs =
     [ "--log", Arg.Unit (fun () -> action := Log), "Log a cost entry"
     ; "--report", Arg.Unit (fun () -> action := Report), "Show cost report"
     ; "--agent", Arg.Set_string agent, "Agent name"
     ; "--task", Arg.Set_string task_id, "Task ID"
+    ; "--goal", Arg.String (fun id -> goal_id := Some id),
+        "Show confirmation time and settled usage for a Goal's currently exclusive Task IDs"
     ; "--model", Arg.Set_string model, "Model name"
     ; "--input-tokens", Arg.Set_int input_tokens, "Input tokens"
     ; "--output-tokens", Arg.Set_int output_tokens, "Output tokens"
     ; "--tokens", Arg.Int (fun value -> input_tokens := value), "Input tokens (shorthand)"
     ; "--cost", Arg.Set_float cost_usd, "Cost in USD"
-    ; "--period", Arg.Set_string period, "Report period: hourly|daily|weekly|monthly|all"
+    ; "--period", Arg.String (fun value -> period := Some value),
+        "Report period: hourly|daily|weekly|monthly|all (default: daily)"
     ; "--json", Arg.Set json_output, "Output as JSON"
     ]
   in
   Arg.parse specs (fun _ -> ()) "masc-cost: Track multi-agent costs\n";
-  match !action with
-  | Log ->
+  match !action, !goal_id with
+  | Log, Some _ -> fatal "--goal is a report option"
+  | Report, Some id ->
+    if !period <> None || !task_id <> "" || !agent <> "" then
+      fatal "--goal uses its own confirmation window and Task membership. Omit --period, --task and --agent.";
+    (match Masc_cost_goal.print ~goal_id:id ~json:!json_output with
+     | Ok () -> ()
+     | Error message -> fatal message)
+  | Log, None ->
     (match
        validate_log_input
          ~agent:!agent
@@ -383,8 +394,8 @@ let run () =
         with
         | Ok () -> ()
         | Error message -> fatal message))
-  | Report ->
-    (match period_of_string !period with
+  | Report, None ->
+    (match period_of_string (Option.value !period ~default:"daily") with
      | Error message -> fatal message
      | Ok period ->
        let result =

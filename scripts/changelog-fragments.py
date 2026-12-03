@@ -76,6 +76,7 @@ import sys
 
 FRAGMENT_DIR = "changelog.d"
 CHANGELOG = "CHANGELOG.md"
+LEGACY_EXEMPT = "scripts/changelog-fragments-exempt.txt"
 UNRELEASED = "## [Unreleased]"
 
 # The headings CHANGELOG.md releases already use, in the order a release
@@ -111,11 +112,12 @@ SECTION_HEADING = "## [{}]"
 # (English entries end "(#N).", Korean ones "(#N)"). A number named inside
 # another entry's text ("fixes #N") is a passing mention, not ownership.
 OWNER_CITE = re.compile(r"\(#([1-9][0-9]*)(?:, [^)]*)?\)\s*[.!]?\s*$")
-SECTION_PR_CITE = re.compile(r"(?<![A-Za-z0-9_])#([1-9][0-9]*)\b")
 
 
 # {section heading: [bullet text]}; a bullet keeps its continuation lines.
 Sections = dict[str, list[str]]
+EntryLocation = tuple[int, str]  # 1-based line and release heading
+ReleaseEntries = dict[tuple[str, str], EntryLocation]
 
 
 class FragmentError(Exception):
@@ -300,8 +302,20 @@ def parse_body(body: list[str]) -> tuple[list[str], list[tuple[str, list[str]]]]
     return preamble, [(name, ["\n".join(b) for b in bullets]) for name, bullets in sections]
 
 
-def normalize(text: str) -> str:
-    return " ".join(text.split())
+def entries_to_fold(path: pathlib.Path, sections: Sections,
+                    already_written: set[tuple[str, str]]) -> Sections:
+    # Older fragments may cite their owner anywhere in a bullet. Preserve
+    # its identity after removing the file, and keep earlier folds deduplicated.
+    result: Sections = {}
+    for heading, bullets in sections.items():
+        result[heading] = []
+        for bullet in bullets:
+            owner = OWNER_CITE.search(bullet)
+            if ((owner is None or owner.group(1) != path.stem)
+                    and (heading, bullet) not in already_written):
+                bullet = f"{bullet} (#{path.stem})"
+            result[heading].append(bullet)
+    return result
 
 
 def assemble(directory: pathlib.Path, changelog: pathlib.Path,
@@ -334,7 +348,11 @@ def assemble(directory: pathlib.Path, changelog: pathlib.Path,
                 f"after '{UNRELEASED}' - refusing to fold"
             )
         moved_preamble, moved = parse_body(unrel_body)
-    release_fragments = [(path, sections) for path, sections in fragments if not is_exempt(sections)]
+    preamble, existing = parse_body(body)
+    already_written = {(heading, bullet)
+                       for heading, bullets in existing + moved for bullet in bullets}
+    release_fragments = [entries_to_fold(path, sections, already_written)
+                         for path, sections in fragments if not is_exempt(sections)]
     exempt_fragments = [path for path, sections in fragments if is_exempt(sections)]
     moved_count = sum(len(bullets) for _, bullets in moved)
     if not release_fragments and not moved_count:
@@ -345,24 +363,21 @@ def assemble(directory: pathlib.Path, changelog: pathlib.Path,
             f"{changelog} unchanged"
         )
         return 0
-    preamble, existing = parse_body(body)
-
     if into is None:
         merged: Sections = {}
         order: list[str] = []
         seen: dict[str, set[str]] = {}
         # A heading repeated in [Unreleased] merges into its first occurrence.
         sources: list[Sections] = [{name: bullets} for name, bullets in existing]
-        sources += [sections for _, sections in release_fragments]
+        sources += release_fragments
         for sections in sources:
             for name, bullets in sections.items():
                 if name not in merged:
                     merged[name], seen[name] = [], set()
                     order.append(name)
                 for bullet in bullets:
-                    key = normalize(bullet)
-                    if key not in seen[name]:
-                        seen[name].add(key)
+                    if bullet not in seen[name]:
+                        seen[name].add(bullet)
                         merged[name].append(bullet)
 
         # Headings follow the vocabulary order; a heading outside it keeps its
@@ -385,19 +400,18 @@ def assemble(directory: pathlib.Path, changelog: pathlib.Path,
         # only while nothing real arrives.
         merged = {name: list(bullets) for name, bullets in existing}
         order = [name for name, _ in existing]
-        seen = {name: {normalize(b) for b in bullets} for name, bullets in existing}
+        seen = {name: set(bullets) for name, bullets in existing}
         new_order: list[str] = []
         sources = [{name: bullets} for name, bullets in moved]
-        sources += [sections for _, sections in release_fragments]
+        sources += release_fragments
         for sections in sources:
             for name, bullets in sections.items():
                 if name not in merged:
                     merged[name], seen[name] = [], set()
                     new_order.append(name)
                 for bullet in bullets:
-                    key = normalize(bullet)
-                    if key not in seen[name]:
-                        seen[name].add(key)
+                    if bullet not in seen[name]:
+                        seen[name].add(bullet)
                         merged[name].append(bullet)
         rank = {name: i for i, name in enumerate(SECTIONS)}
         new_order.sort(key=lambda name: rank.get(name, len(rank)))
@@ -523,15 +537,22 @@ def merged_squashes(base: str, head: str) -> list[tuple[int, str]]:
     return [(num, subj) for num, _sha, subj in merged_squashes_with_sha(base, head)]
 
 
-def find_version_cut(version: str, head: str = "HEAD") -> str:
-    """Return the earliest contiguous commit on `head` whose dune-project carries `version`."""
-    head_ver = package_version(head)
-    if head_ver != version:
+def resolve_release_commit(ref: str) -> str:
+    resolved = subprocess.run(
+        ["git", "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"],
+        text=True, capture_output=True)
+    if resolved.returncode:
+        detail = " (a shallow boundary may hide it)" if _git_is_shallow() else ""
         raise FragmentError(
-            f"dune-project at {head} has version {head_ver!r}, expected {version!r}"
-        )
+            f"release-coverage REFUSED: cannot resolve release commit {ref}{detail}: "
+            f"{resolved.stderr.strip()}")
+    return resolved.stdout.strip()
+
+
+def find_version_cut(version: str, head: str) -> str:
+    """Return the earliest contiguous commit on `head` whose dune-project carries `version`."""
     log = subprocess.run(
-        ["git", "log", "--first-parent", "--format=%H", head, "--", "dune-project"],
+        ["git", "log", "--first-parent", "--format=%H", head, "--", ":(top,literal)dune-project"],
         text=True, capture_output=True, check=True,
     ).stdout
     cut: str | None = None
@@ -550,27 +571,29 @@ def find_version_cut(version: str, head: str = "HEAD") -> str:
     return cut
 
 
-def section_cited_prs(changelog: pathlib.Path, version: str) -> set[int]:
-    """Return all PR numbers cited inside CHANGELOG.md's `## [<version>]` section."""
-    lines = changelog.read_text(encoding="utf-8").splitlines(keepends=True)
-    _before, body, _after = split_section(lines, version)
-    cited: set[int] = set()
-    for line in body:
-        for match in SECTION_PR_CITE.finditer(line):
-            cited.add(int(match.group(1)))
-    return cited
-
-
-def _commit_has_exempt_fragment(sha: str, number: int) -> bool:
-    """Return True when `sha` carries a valid `### Exempt` fragment for `number`."""
+def commit_fragment(sha: str, number: int) -> Sections | None:
     rel = f"{FRAGMENT_DIR}/{number}.md"
     try:
-        raw = git_show(sha, rel)
-        if not raw:
-            return False
-        return is_exempt(parse_fragment_text(pathlib.Path(rel), raw))
+        return parse_fragment_text(pathlib.Path(rel), git_show(sha, rel))
     except FragmentError:
+        return None
+
+
+def copied_fragment_location(fragment: Sections, releases: list[ReleaseEntries]) -> EntryLocation | None:
+    """Locate a complete verbatim fold under its headings in one release."""
+    keys = [(heading, bullet)
+            for heading, bullets in fragment.items() for bullet in bullets]
+    for entries in releases:
+        if all(key in entries for key in keys):
+            return entries[keys[0]]
+    return None
+
+
+def recorded_merge_fragment(sha: str, number: int, releases: list[ReleaseEntries]) -> bool:
+    fragment = commit_fragment(sha, number)
+    if fragment is None:
         return False
+    return is_exempt(fragment) or copied_fragment_location(fragment, releases) is not None
 
 
 def _disk_has_exempt_fragment(directory: pathlib.Path, number: int) -> bool:
@@ -591,7 +614,12 @@ def _git_is_shallow() -> bool:
         capture_output=True,
         check=False,
     )
-    return probe.returncode == 0 and probe.stdout.strip() == "true"
+    value = probe.stdout.strip()
+    if probe.returncode or value not in ("true", "false"):
+        raise FragmentError(
+            f"release-coverage REFUSED: cannot determine whether history is shallow: "
+            f"{probe.stderr.strip() or value!r}")
+    return value == "true"
 
 
 def _git_is_ancestor(old: str, new: str) -> bool | None:
@@ -615,17 +643,17 @@ def _git_is_ancestor(old: str, new: str) -> bool | None:
     return None
 
 
-def shallow_truncation_reason(cut: str, head: str) -> str | None:
-    """Why a shallow clone makes `cut..head` incomplete, or None when complete.
+def verify_range_history(cut: str, head: str) -> str | None:
+    """Refuse a truncated range; return a warning if only the cut is uncertain.
 
     `merged_squashes_with_sha` walks local history only. A shallow clone
     grafts away everything below its boundary commits, so when a boundary
     lies strictly inside `cut..head` the walk stops there and post-cut
     squashes between `cut` and the boundary silently vanish from the count
     (2026-11-25: a shallow release lane reported 3 missing post-cut pull
-    requests where main carried 11). A boundary at `cut` itself is complete:
-    the walk then stops exactly at the intended range start. Fail closed —
-    an ancestor probe that cannot resolve counts as truncation.
+    requests where main carried 11). A boundary at the supplied cut allows
+    inspecting the suffix for missing entries. If its parents are hidden,
+    that suffix alone cannot prove coverage of the whole release.
     """
     if not _git_is_shallow():
         return None
@@ -641,68 +669,75 @@ def shallow_truncation_reason(cut: str, head: str) -> str | None:
     if not shallow_file.is_file():
         # A repository git calls shallow but that lost its graft file cannot
         # prove the range complete — fail closed like any other probe error.
-        return (
-            f"shallow repository metadata is missing: {shallow_file} does not "
-            f"exist, so {cut[:12]}..{head} completeness cannot be verified"
+        raise FragmentError(
+            f"release-coverage REFUSED: missing shallow metadata at {shallow_file}; "
+            f"verify {cut[:12]}..{head} from a complete clone"
         )
+    cut_warning = None
     for boundary in shallow_file.read_text(encoding="utf-8").split():
         if not boundary:
             continue
         in_head = _git_is_ancestor(boundary, head)
         if in_head is None:
-            return (
-                f"shallow boundary {boundary[:12]} cannot be resolved "
-                f"against {head[:12]}"
+            raise FragmentError(
+                f"release-coverage REFUSED: shallow boundary {boundary[:12]} cannot be "
+                f"resolved against {head[:12]}; fetch the complete history and retry"
             )
         if not in_head:
             continue
+        if boundary == cut:
+            # A shallow graft masks parents in git log, even with a path
+            # filter. The commit object's header still records its parents.
+            header = subprocess.run(
+                ["git", "cat-file", "commit", cut], capture_output=True, check=True
+            ).stdout.partition(b"\n\n")[0]
+            if any(line.startswith(b"parent ") for line in header.splitlines()):
+                cut_warning = (
+                    f"shallow boundary {boundary[:12]} hides the parent of the proposed version "
+                    "cut. Fetch history through the version change and retry, or use a complete clone."
+                )
         in_cut = _git_is_ancestor(boundary, cut)
         if in_cut is not True:
-            return f"shallow boundary {boundary[:12]} lies inside {cut[:12]}..{head}"
-    return None
+            raise FragmentError(
+                f"release-coverage REFUSED: shallow boundary {boundary[:12]} lies inside "
+                f"{cut[:12]}..{head}; fetch the complete history and retry")
+    return cut_warning
 
 
-def unfolded_fragments_in_tree(head: str) -> list[str]:
-    """changelog.d files in `head`'s own tree that a release must not carry.
-
-    README.md and valid `### Exempt` fragments stay: an exempt fragment adds
-    nothing to CHANGELOG.md, and a pull request that folds or re-cuts a release
-    after the version cut carries one. The commit's tree is read, not the
-    working directory, because the tag names a commit.
-    """
+def release_tree_fragments(head: str) -> tuple[list[str], set[int], set[int]]:
+    """Return unfolded paths, per-PR exemptions and the historical exemption list."""
     listing = subprocess.run(
         ["git", "ls-tree", "--full-tree", "--name-only", "-z", head, "--",
-         f"{FRAGMENT_DIR}/"],
+         f"{FRAGMENT_DIR}/", LEGACY_EXEMPT],
         text=True, capture_output=True, check=False)
     if listing.returncode != 0:
         raise FragmentError(
             f"cannot list {FRAGMENT_DIR} at {head}: {listing.stderr.strip()}")
     left: list[str] = []
+    exempt: set[int] = set()
+    legacy_exempt: set[int] = set()
     for rel in listing.stdout.split("\0"):
         if not rel or rel == f"{FRAGMENT_DIR}/README.md":
             continue
-        match = FRAGMENT_NAME.match(pathlib.PurePosixPath(rel).name)
-        if match is not None and _commit_has_exempt_fragment(head, int(match.group(1))):
+        if rel == LEGACY_EXEMPT:
+            legacy_exempt = parse_exempt_numbers(git_show(head, rel))
             continue
-        left.append(rel)
-    return sorted(left)
+        match = FRAGMENT_NAME.fullmatch(pathlib.PurePosixPath(rel).name)
+        fragment = commit_fragment(head, int(match.group(1))) if match else None
+        if fragment and is_exempt(fragment):
+            exempt.add(int(match.group(1)))
+        else:
+            left.append(rel)
+    return sorted(left), exempt, legacy_exempt
 
 
 def _refold_guidance(version: str) -> str:
-    """What to do when `release-coverage` fails: the tag is already there."""
     return (
-        f"The v{version} tag already exists at this point. Re-fold: rebase the "
-        f"release branch onto the main tip, run `bash scripts/bump-version.sh "
-        f"{version}` again, set the `## [{version}]` heading date to the UTC day "
-        f"of the new commit, give the pull request a `### Exempt` fragment, "
-        f"force-push and merge it, then move the tag to the new merge commit. A "
-        f"pull request listed with no fragment needs one before the bump; the "
-        f"bump removes a `### Exempt` file, so restore it afterwards. Move the "
-        f"tag only while v{version} is unpublished. If v{version} will not be "
-        f"re-released, the failure ends with the next version instead: fold "
-        f"the leftover fragments in the next version's release pull request "
-        f"(or land a dedicated folding pull request before it), and "
-        f"release-coverage passes from that release on."
+        f"Record these findings against the checked v{version} candidate. "
+        "If they block this release, fold its missing entries, land the fix and "
+        "verify the replacement candidate SHA. Later main commits belong to the "
+        "next release unless the release owner includes them in a new cut. "
+        "See docs/guides/RELEASE-FREEZE.md."
     )
 
 
@@ -710,8 +745,8 @@ def release_coverage(
     version: str,
     base: str | None,
     head: str,
-    changelog: pathlib.Path,
-    directory: pathlib.Path,
+    changelog: pathlib.Path | None,
+    directory: pathlib.Path | None,
 ) -> int:
     """Verify `head` is ready to be tagged as `version`.
 
@@ -730,42 +765,57 @@ def release_coverage(
       actually cited in `CHANGELOG.md`'s `## [<version>]` section, catching
       both late unfolded fragments and unfragmented post-cut merges.
     """
-    cut = base if base is not None else find_version_cut(version, head)
-    truncation = shallow_truncation_reason(cut, head)
-    if truncation is not None:
-        print(
-            f"release-coverage REFUSED: {truncation} — a shallow clone would "
-            f"silently undercount the post-cut pull requests. Fetch the history "
-            f"between {cut[:12]} and {head}, or run from a complete clone, and "
-            f"retry; refusing to report a partial count.",
-            file=sys.stderr,
-        )
-        return 1
+    head = resolve_release_commit(head)
+    head_version = package_version(head)
+    if head_version != version:
+        raise FragmentError(
+            f"dune-project at {head} has version {head_version!r}, expected {version!r}")
+    cut = resolve_release_commit(base) if base is not None else find_version_cut(version, head)
+    cut_warning = verify_range_history(cut, head)
+    if cut_warning and base is None:
+        raise FragmentError(f"release-coverage REFUSED: {cut_warning}")
+    if base is not None:
+        if _git_is_ancestor(cut, head) is not True:
+            raise FragmentError(f"release-coverage REFUSED: base {cut} must be an ancestor of {head}")
+        cut_version = package_version(cut)
+        if cut_version != version:
+            raise FragmentError(
+                f"dune-project at base {cut} has version {cut_version!r}, expected {version!r}")
+        visible_cut = find_version_cut(version, head)
+        if cut != visible_cut:
+            raise FragmentError(
+                f"release-coverage REFUSED: base {cut} differs from the "
+                f"version cut {visible_cut} for {version}")
     merged = merged_squashes_with_sha(cut, head)
-    cited = section_cited_prs(changelog, version)
-    legacy_exempt = _exempt_numbers()
+    report = "release-coverage" if changelog is None and directory is None else "release-coverage preview"
+    changelog_text = (changelog.read_text(encoding="utf-8") if changelog is not None
+                      else git_show(head, CHANGELOG))
+    before, release_lines, _ = split_section(changelog_text.splitlines(), version)
+    cited, entries = index_entries([before[-1], *release_lines])
+    left, tree_exempt, legacy_exempt = release_tree_fragments(head)
     missing_prs: list[tuple[int, str, str]] = []
     for number, sha, subject in merged:
         if number in cited:
             continue
-        if (
-            number in legacy_exempt
-            or _disk_has_exempt_fragment(directory, number)
-            or _commit_has_exempt_fragment(sha, number)
-        ):
+        fragment_exempt = (number in tree_exempt if directory is None
+                           else _disk_has_exempt_fragment(directory, number))
+        if number in legacy_exempt or fragment_exempt or recorded_merge_fragment(sha, number, entries):
             continue
         missing_prs.append((number, sha, subject))
-    left = unfolded_fragments_in_tree(head)
     if not missing_prs and not left:
+        if cut_warning:
+            raise FragmentError(f"{report} REFUSED: {cut_warning}")
         print(
-            f"release-coverage OK: all {len(merged)} post-cut pull request(s) in "
+            f"{report} OK: all {len(merged)} post-cut pull request(s) in "
             f"{cut[:12]}..{head} are recorded in ## [{version}] (or exempt), "
             f"and its {FRAGMENT_DIR} keeps no unfolded fragment"
         )
         return 0
+    if cut_warning:
+        print(f"{report} checked the visible range only: {cut_warning}", file=sys.stderr)
     if left:
         print(
-            f"release-coverage FAILED: {len(left)} unfolded file(s) remain in "
+            f"{report} FAILED: {len(left)} unfolded file(s) remain in "
             f"{FRAGMENT_DIR} at {head}:",
             file=sys.stderr,
         )
@@ -776,15 +826,16 @@ def release_coverage(
         return 1
     missing_prs.sort(key=lambda item: item[0])
     print(
-        f"release-coverage FAILED: {len(missing_prs)} post-cut pull request(s) "
-        f"merged in {cut[:12]}..{head} are missing from {changelog} section ## [{version}]:",
+        f"{report} FAILED: {len(missing_prs)} post-cut pull request(s) "
+        f"merged in {cut[:12]}..{head} are missing from {changelog or CHANGELOG} section ## [{version}]:",
         file=sys.stderr,
     )
     for number, _sha, subject in missing_prs:
-        frag_path = directory / f"{number}.md"
+        frag_path = (directory or pathlib.Path(FRAGMENT_DIR)) / f"{number}.md"
+        present = frag_path.is_file() if directory is not None else str(frag_path) in left
         detail = (
             f"unfolded fragment: {frag_path}"
-            if frag_path.is_file()
+            if present
             else "no fragment"
         )
         print(f"  #{number} {subject}  [{detail}]", file=sys.stderr)
@@ -803,8 +854,12 @@ def _exempt_numbers() -> set[int]:
     path = pathlib.Path(__file__).resolve().parent / "changelog-fragments-exempt.txt"
     if not path.exists():
         return set()
+    return parse_exempt_numbers(path.read_text())
+
+
+def parse_exempt_numbers(text: str) -> set[int]:
     out: set[int] = set()
-    for line in path.read_text().splitlines():
+    for line in text.splitlines():
         head = line.split("#", 1)[0].strip()
         if head.isdigit():
             out.add(int(head))
@@ -842,20 +897,21 @@ def missing(
         match = FRAGMENT_NAME.match(path.name)
         if match is not None:
             have.add(int(match.group(1)))
-    if changelog is not None:
-        if not changelog.is_file():
-            raise FragmentError(f"changelog not found: {changelog}")
-        owners = entry_owners(changelog)
-    else:
+    if changelog is None:
         sibling = directory.parent / CHANGELOG
-        changelog_path = sibling if sibling.is_file() else pathlib.Path(CHANGELOG)
-        owners = entry_owners(changelog_path) if changelog_path.is_file() else {}
+        changelog = sibling if sibling.is_file() else pathlib.Path(CHANGELOG)
+        lines = changelog.read_text(encoding="utf-8").splitlines() if changelog.is_file() else []
+    elif changelog.is_file():
+        lines = changelog.read_text(encoding="utf-8").splitlines()
+    else:
+        raise FragmentError(f"changelog not found: {changelog}")
+    owners, entries = index_entries(lines)
     unfragmented: list[tuple[int, str]] = []
     for number, sha, subject in merged_squashes_with_sha(base, head):
         if (
             number in have
             or number in owners
-            or _commit_has_exempt_fragment(sha, number)
+            or recorded_merge_fragment(sha, number, entries)
         ):
             continue
         unfragmented.append((number, subject))
@@ -884,24 +940,36 @@ def missing(
     return 0
 
 
-def entry_owners(changelog: pathlib.Path) -> dict[int, tuple[int, str]]:
-    """{PR number: (1-based line, section heading)} of each CHANGELOG entry.
-
-    An entry line ends with a terminal citation whose first number is the
-    entry's owner; a number named inside another entry's text ("fixes #N")
-    is a passing mention and owns nothing."""
+def index_entries(lines: list[str]) -> tuple[dict[int, EntryLocation], list[ReleaseEntries]]:
+    """Index terminal owner citations and the full text of release entries."""
     section = "(top)"
+    heading = ""
     owners: dict[int, tuple[int, str]] = {}
-    for lineno, raw in enumerate(changelog.read_text(encoding="utf-8").splitlines(), 1):
-        line = raw.rstrip()
-        if line.startswith("## "):
-            section = line.strip()
-        match = OWNER_CITE.search(line)
-        if match is not None:
-            number = int(match.group(1))
-            if number not in owners:
-                owners[number] = (lineno, section)
-    return owners
+    releases: list[ReleaseEntries] = []
+    entries: ReleaseEntries | None = None
+    bullet: list[str] = []
+    for lineno, line in enumerate([*lines, ""], 1):
+        line = line.rstrip()
+        starts_bullet = line.startswith("- ")
+        if not line or starts_bullet or line.startswith("#"):
+            if bullet:
+                match = OWNER_CITE.search(bullet[-1])
+                if match:
+                    owners.setdefault(int(match.group(1)), (lineno - 1, section))
+                if entries is not None:
+                    entries.setdefault((heading, "\n".join(bullet)), (lineno - 1, section))
+                bullet = []
+            if line.startswith("## "):
+                section, heading = line, ""
+                entries = None
+                if line.startswith("## ["):
+                    entries = {}
+                    releases.append(entries)
+            elif line.startswith("### "):
+                heading = line[4:]
+        if starts_bullet or bullet:
+            bullet.append(line)
+    return owners, releases
 
 
 def folded(directory: pathlib.Path, changelog: pathlib.Path,
@@ -912,8 +980,9 @@ def folded(directory: pathlib.Path, changelog: pathlib.Path,
     squash leaves main's fragment files behind: their entries are already in
     CHANGELOG.md, so folding the fragments again would duplicate them. A
     fragment counts as folded when its number owns a CHANGELOG entry — a
-    terminal "(#N)" citation — which a passing mention never is."""
-    owners = entry_owners(changelog)
+    terminal "(#N)" citation — or when its complete entries were copied into
+    the corresponding headings of one release."""
+    owners, releases = index_entries(changelog.read_text(encoding="utf-8").splitlines())
     stale: list[tuple[pathlib.Path, int, int, str]] = []
     kept = 0
     for path in fragment_paths(directory):
@@ -921,6 +990,13 @@ def folded(directory: pathlib.Path, changelog: pathlib.Path,
         if match is None:
             continue  # `check` is the mode that refuses a misnamed file
         owner = owners.get(int(match.group(1)))
+        if owner is None:
+            try:
+                fragment = parse_fragment(path)
+            except FragmentError:
+                fragment = None  # check reports invalid input; keep this file.
+            if fragment is not None and not is_exempt(fragment):
+                owner = copied_fragment_location(fragment, releases)
         if owner is None:
             kept += 1
             continue
@@ -1060,8 +1136,8 @@ def main() -> int:
     cov.add_argument("--base", default=None,
                      help="version-cut commit SHA/ref (default: auto-detected from dune-project)")
     cov.add_argument("--head", default="HEAD")
-    cov.add_argument("--changelog", default=CHANGELOG)
-    cov.add_argument("--dir", default=FRAGMENT_DIR)
+    cov.add_argument("--changelog", type=pathlib.Path, help="preview with a changelog on disk")
+    cov.add_argument("--dir", type=pathlib.Path, help="preview using per-PR exemptions from this directory")
     args = parser.parse_args()
     try:
         if args.mode == "check":
@@ -1093,8 +1169,8 @@ def main() -> int:
                 version=args.version,
                 base=args.base,
                 head=args.head,
-                changelog=pathlib.Path(args.changelog),
-                directory=pathlib.Path(args.dir),
+                changelog=args.changelog,
+                directory=args.dir,
             )
         return pr_guard(args.base, args.head)
     except FragmentError as err:

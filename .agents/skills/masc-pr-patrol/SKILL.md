@@ -11,7 +11,7 @@ description: "MASC 스택 PR의 현재 head를 읽고 기능·논리·코드 청
 ## 현재 변경 읽기
 
 직접 요청과 맡은 Task의 PR을 먼저 보고, 그다음 인증된 계정이 `requested_reviewers`에 있는 열린 Ready PR,
-그다음 나머지 열린 PR을 오래된 순으로 본다. 병합되거나 닫힌 PR은 끝난 것으로 두고 다음 PR로 간다.
+그다음 나머지 열린 PR을 오래된 순으로 본다. 병합되거나 닫힌 PR의 코드 리뷰는 마친다. 맡은 릴리스 작업에 후보 검증이 남아 있으면 아래 Release/Tag 절차를 따른다.
 GitHub 사용자·팀의 기존 리뷰 요청을 보존하고, 요청·실행·리뷰·승인을 별개로 기록한다.
 전체 미리뷰 PR 배분은 `python3 scripts/review/review-worklist.py --repo OWNER/REPO --reviewer LOGIN`으로 계획한다.
 `--reviewer`를 반복해 독립 계정 풀을 지정하며, 누락된 요청 게시에는 `--request`를 명시한다.
@@ -97,3 +97,17 @@ gh api repos/OWNER/REPO/stacks/STACK_NUMBER
 
 로그를 읽을 때 source review, 실행 결과, 병합, 배포, 실제 동작을 구분한다.
 CI를 확인하는 동안 피처 개발을 멈추지 않는다. CI 자체 개선은 별도 스택에서 진행한다.
+
+[릴리스 후보 규약](../../../docs/guides/RELEASE-FREEZE.md)에 따라 릴리스 담당 작업에서
+선택한 버전과 후보 SHA를 먼저 확인한다. 변경 이력 PR의 병합 결과를 후보로 제안했다면
+GitHub의 `mergeCommit.oid`로 그 결과를 검사하고, 이미 후보가 정해져 있으면 그 SHA를 검사한다.
+전체 이력을 가진 저장소에서 후보의 `dune-project` 버전을 읽고
+`python3 scripts/changelog-fragments.py release-coverage --version VERSION --head CANDIDATE_SHA`를 실행한다.
+누락은 검사한 SHA와 함께 기존 릴리스 작업에 기록한다. 후보 이후의 병합은 다음 버전 작업으로 둔다.
+릴리스 담당자가 차단 사유와 포함 범위를 기록하고 후보를 교체하면 새 SHA에서 다시 검증한다.
+
+## 반복된 리뷰 지적의 후속 작업
+
+같은 수동 수정이 반복되면, 다음 순찰에서 어느 입력으로 재현하고 어느 기존 도구에서
+바로잡을 수 있는지 확인한다. 같은 원인의 이슈·Task가 열려 있으면 그곳에 재현 근거를
+보탠다. 검사기나 라우팅을 고친 경우에는 처음 놓친 사례를 다시 실행한 결과까지 연결한다.

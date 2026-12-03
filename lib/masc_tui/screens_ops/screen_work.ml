@@ -20,7 +20,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         | Nav.Work_schedules ->
             Work_views.render_schedules ~model ~cache ~rect grid
         | Nav.Work_inbox ->
-            Work_views.render_inbox ~model ~cache ~rect grid
+            Work_inbox_view.render_inbox ~model ~cache ~rect grid
         | Nav.Work_candle_scorecard ->
             Work_candle_view.render_candle_scorecard ~model ~cache ~rect grid
         | Nav.Work_harness ->

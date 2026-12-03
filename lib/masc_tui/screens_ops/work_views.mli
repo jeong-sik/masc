@@ -8,11 +8,7 @@
        ([started_at], verification evidence, goal link status, [[x]] cancel,
        [[h]] harness overrule).
     3. [render_schedules]: Dedicated Schedules table with last wake disposition,
-       output summary, detail inspector, and [[n]] creation on host runtimes.
-    4. [render_inbox]: Rapid-fire triage split (Held Tool Calls -> Keeper Asks
-       -> Goal Confirmations) with Markdown preview,
-       structured tool args via [Json_tree], instant [a..d] choices, and clean
-       empty-state 24h Recent Decisions Audit + Approval/Sandbox Policy Summary. *)
+       output summary, detail inspector, and [[n]] creation on host runtimes. *)
 
 open Masc_tui_core
 open Masc_tui_term
@@ -52,6 +48,10 @@ val render_opt_in_json_tree :
   unit
 (** Render the opt-in [[Space]] scrubbed [Json_tree] inspector card. *)
 
+val verification_notice : Model.t -> Say.t option
+(** The first notice of [Work_store.verification_read_notices], if any.
+    Exported for [Work_inbox_view]. *)
+
 val render_pipeline :
   model:Model.t ->
   cache:Card.Cache.t ->
@@ -67,13 +67,6 @@ val render_tasks :
   unit
 
 val render_schedules :
-  model:Model.t ->
-  cache:Card.Cache.t ->
-  rect:Rect.t ->
-  Cell_grid.t ->
-  unit
-
-val render_inbox :
   model:Model.t ->
   cache:Card.Cache.t ->
   rect:Rect.t ->

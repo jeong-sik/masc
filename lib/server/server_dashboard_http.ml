@@ -835,23 +835,39 @@ let goal_tree_scope_current state (scope : Mcp_server.workspace_scope) =
 let goals_tree_filled = High_water_marks.create ()
 
 let goal_cache_namespace = "goal_projection:"
+let indirect_goal_cache_prefix = goal_cache_namespace ^ "indirect:"
 
 (* Cache keys can reach HTTP timeout diagnostics. An aliased task directory
    can be outside the workspace whose path the reader already knows. *)
 let goal_cache_prefix tasks_dir = goal_cache_namespace ^ Auth.sha256_hash tasks_dir ^ ":"
 
 let invalidate_task_linked_goals ~base_path:_ ~committed_tasks_dir =
-  let prefix = match committed_tasks_dir with
-    | Some dir -> goal_cache_prefix ("resolved:" ^ dir)
-    | None -> goal_cache_namespace in
-  Dashboard_cache.invalidate_prefix prefix
+  match committed_tasks_dir with
+  | None -> Dashboard_cache.invalidate_prefix goal_cache_namespace
+  | Some dir ->
+    Dashboard_cache.invalidate_prefix (goal_cache_prefix ("resolved:" ^ dir));
+    Dashboard_cache.invalidate_prefix indirect_goal_cache_prefix
 
 let goal_source_path path =
   try "resolved:" ^ Unix.realpath path
   with Unix.Unix_error _ -> "unresolved:" ^ path
 
+let indirect_backlog_file path =
+  match Unix.lstat path with
+  | stats -> stats.st_kind <> Unix.S_REG
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false
+  | exception Unix.Unix_error _ -> true
+
 let goal_cache_scope ~(config : Workspace.config) =
-  let tasks = goal_cache_prefix (goal_source_path (Workspace.tasks_dir config)) in
+  (* A backlog can also be read through a symlink at the primary or recovery
+     filename. Its writer can live outside this reader's task directory. *)
+  let primary = Workspace_backlog.backlog_path config in
+  let recovery = Workspace_backlog.backlog_recovery_path config in
+  let tasks =
+    if indirect_backlog_file primary || indirect_backlog_file recovery then
+      let paths = Printf.sprintf "%S:%S" (goal_source_path primary) (goal_source_path recovery) in
+      indirect_goal_cache_prefix ^ Auth.sha256_hash paths ^ ":"
+    else goal_cache_prefix (goal_source_path (Workspace.tasks_dir config)) in
   Printf.sprintf "%s%S:%S" tasks config.base_path (goal_source_path (Workspace.masc_dir config))
 
 let goal_detail_cache_key ~config ~goal_id =

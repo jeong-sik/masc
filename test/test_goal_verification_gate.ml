@@ -1741,6 +1741,18 @@ let test_goal_cache_scope_tracks_the_resolved_store () =
       Unix.mkdir shared_root 0o755;
       Unix.symlink first_tasks (Filename.concat shared_root "tasks");
       let shared_key = detail_key { config with base_path = shared } in
+      let leaf_key name select_file =
+        let base_path = Filename.concat base name in
+        let local = {config with base_path} in
+        Unix.mkdir base_path 0o755;
+        Unix.mkdir (Workspace.masc_dir local) 0o755;
+        Unix.mkdir (Workspace.tasks_dir local) 0o755;
+        let target = select_file config in
+        Out_channel.with_open_bin target (fun out -> output_string out "{}");
+        Unix.symlink (Unix.realpath target) (select_file local);
+        detail_key local in
+      let primary_alias = leaf_key "primary-leaf" Workspace_backlog.backlog_path in
+      let recovery_alias = leaf_key "recovery-leaf" Workspace_backlog.backlog_recovery_path in
       check bool "distinct Goal stores keep distinct response keys" false (old_key = shared_key);
       check bool "diagnostic key does not disclose the shared Task directory" false
         (String_util.contains_substring shared_key (Unix.realpath first_tasks));
@@ -1750,13 +1762,14 @@ let test_goal_cache_scope_tracks_the_resolved_store () =
       check bool "changing the store root changes the cache scope" false (String.equal old_scope new_scope);
       let new_key = detail_key config in
       let unrelated = "cache-scope-control:" ^ base in
-      let keys = [old_key; alias_key; shared_key; new_key; unrelated] in
+      let affected = [old_key; alias_key; shared_key; primary_alias; recovery_alias] in
+      let keys = new_key :: unrelated :: affected in
       Fun.protect ~finally:(fun () -> List.iter Dashboard_cache.invalidate keys) (fun () ->
         List.iter (fun key -> Dashboard_cache.seed_stale_if_missing key ~stale_for:60.0 (`String "page")) keys;
         Server_dashboard_http.invalidate_task_linked_goals ~base_path:alias
           ~committed_tasks_dir:(Some (Unix.realpath first_tasks));
-        check bool "commit expires all readers of the same task directory" true
-          (List.for_all (fun key -> Option.is_none (Dashboard_cache.peek key)) [old_key; alias_key; shared_key]);
+        check bool "commit expires all directory and file aliases" true
+          (List.for_all (fun key -> Option.is_none (Dashboard_cache.peek key)) affected);
         check bool "retargeted workspace retains its page" true (Option.is_some (Dashboard_cache.peek new_key));
         Server_dashboard_http.invalidate_task_linked_goals ~base_path:alias ~committed_tasks_dir:None;
         check bool "unverified commit expires other possible Goal pages" true (Option.is_none (Dashboard_cache.peek new_key));

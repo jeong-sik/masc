@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-03
 updated: 2026-12-03
 author: claude
-related: ["accounts-read-a-running-installation", "a-person-reads-their-own-and-the-shared"]
+related: []
 ---
 
 # 첫 초대 전에, 바깥 사람은 운영자가 고른 것만 읽게 한다 (before-the-first-invite-an-outsider-reads-only-what-was-chosen)
@@ -13,10 +13,6 @@ related: ["accounts-read-a-running-installation", "a-person-reads-their-own-and-
 - 통합 RBAC(#56520~#56530, 2026-12-02 병합) 뒤에 사람이 읽을 수 있는 범위를 재서 적고, 「고른 것만 읽기」를 어디에 둘지 정한다.
 - 이 RFC 는 코드를 바꾸지 않는다. 사람을 `~/me` 서버에 들이기 전에 무엇이 서 있어야 하는지를 적는다.
 - 사용자가 2026-12-03 에 정했다. 「일단 좁은 읽기는 rfc 로 하고」, 「일단 열어두고 차차 올바르게 계정하고 마이그레이션 하는걸로」.
-- `docs/rfc/` 에 Draft RFC 둘이 있다. 단일 사용자 서버와 계정 서버가 따로 있던 때 쓴 글이다.
-  - `accounts-read-a-running-installation` 이 만든 `Reader` 역할과 `/api/v1/shared/*` 는 #56525·#56529 가 지웠다.
-  - `a-person-reads-their-own-and-the-shared` §3.2 는 작업 폴더·저장소·language server 를 호스트의 것으로 보고 구성원에게 닫는다고 적는다. 통합 RBAC 는 다르게 정했다(§3).
-  - 이 RFC 는 두 RFC 의 규칙을 쓰지 않는다. 둘을 지우는 일은 이 PR 의 범위 밖이다. 지울 때 이 RFC 의 `related` 도 같은 변경에서 고친다.
 
 ## 읽기 전에 — 말의 뜻
 

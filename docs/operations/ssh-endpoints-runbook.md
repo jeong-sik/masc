@@ -117,9 +117,8 @@ masc-exec-ssh-bootstrap \
 Repeat `--keeper` for each Keeper. This creates its private directory without
 removing existing work. The endpoint root, workspace, and their directory
 ancestors must be actual directories: bootstrap refuses symbolic links before
-changing their permissions or owner. GitHub login is optional for commands and file tools;
-preflight skips identity validation only when the endpoint confirms that the
-Keeper has no `hosts.yml`. An unavailable probe remains a failure.
+changing their permissions or owner. A Keeper that only works locally can
+use this setup without a GitHub login.
 
 For a Keeper that needs GitHub, store its token in a temporary local 0600
 file and use the same command with `--github-token-file` instead:
@@ -344,20 +343,27 @@ Set the profile, endpoint, and network mode together:
 }
 ```
 
-With preflight enabled, `masc_keeper_up` checks the endpoint live before
-saving. When moving from a microVM with a declared backend, include
+With preflight enabled, `masc_keeper_up` and dashboard profile changes check
+the SSH workspace and any provisioned GitHub login before saving. Admission
+can skip GitHub validation when the endpoint confirms the Keeper has no
+`hosts.yml` login. When moving from a microVM with a declared backend, include
 `"microvm_backend": null` in the same call. To move away from the SSH lane,
 select the new profile and pass `"remote_endpoint": null` in the same call.
 Each profile uses its own work root. Copy any files you need into the new root
 before resuming work there.
 
-A preflight pass is reused between calls. A read-only call that the pass let
-through (Read, Grep, a read authority, an Execute with `intent=auto`) reuses it
-for `MASC_KEEPER_SSH_PREFLIGHT_READ_TTL_SEC` seconds, default 300. A refusal
+Tool dispatch checks SSH workspace readiness. During a GitHub outage, local
+commands and file operations still work if the workspace checks pass.
+Commands that use GitHub depend on the endpoint's network and the Keeper's
+own login.
+
+A workspace preflight pass is reused between calls. Read, Grep, a read authority
+and Execute with `intent=auto` reuse a successful result for
+`MASC_KEEPER_SSH_PREFLIGHT_READ_TTL_SEC` seconds, default 300. A refusal
 and every call that may write reuse it for `MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC`
-seconds, default 60, so a freed disk or a restored login is noticed within that
-time. A pass opens one SSH connection per step, up to eight, because the
-transport does not reuse connections.
+seconds, default 60, so a freed disk or a repaired workspace is noticed within
+that time. A cold workspace check uses up to six SSH connections. Admission
+checks the login live after workspace readiness passes.
 
 The Dashboard's Keeper sandbox settings select from the current runtime
 endpoint registry and display the server's last shim/dispatch observations.
@@ -511,8 +517,8 @@ sentence saying so is not.
 | `remote_ssh_keeper_root_missing` | `remote_root/<keeper>` is absent. | Bootstrap that keeper identity/root. |
 | `remote_ssh_disk_probe_failed` | `df -Pk` failed or returned an unknown shape. Refuses the same calls as `remote_ssh_disk_low`. | Fix remote coreutils/permissions and rerun preflight. |
 | `remote_ssh_disk_low` | Available KiB is below the configured floor (`MASC_KEEPER_SSH_PREFLIGHT_DISK_FREE_MIN_KIB`). Only a call declared as writing is refused: Write, Edit, a checkout, an Execute with `intent=request_effect`, and `keeper up`. Read, Grep, a read authority and an Execute with `intent=auto` still run, including an `auto` command the Gate judges and approves as an effect. | Free/expand disk or deliberately change the floor. |
-| `remote_github_identity_missing` | Keeper-scoped `gh auth status` failed while `api.github.com` answered the endpoint. | Re-provision that keeper's token/config; never send a token per tool call. |
-| `remote_github_unreachable` | `gh auth status` failed and `api.github.com` did not answer the endpoint; the token is not proven bad. | Fix the endpoint network first (microvm: `network_mode` in the keeper TOML, DNS via the sandbox profile); re-check the token only after the API answers. |
+| `remote_github_identity_missing` | During SSH admission, the Keeper's `gh auth status` failed and the connectivity probe did not establish an API outage. | Check the Keeper's endpoint login with `masc keeper-github status` before re-provisioning it. |
+| `remote_github_unreachable` | During SSH admission, `gh auth status` failed and the endpoint could not reach `api.github.com`. | Repair the SSH endpoint's network and DNS, then re-check auth. |
 | `remote_ssh_env_invalid` | A typed env entry is malformed. | Correct the caller input; every entry must be `NAME=value`. |
 | `remote_ssh_env_not_allowlisted` | Typed env is not in the endpoint allowlist. | Remove it or explicitly review and add the non-secret name. |
 | `remote_ssh_path_jail_violation` | cwd/path escapes the keeper's remote root. | Correct the logical keeper path; do not weaken the jail. |

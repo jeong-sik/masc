@@ -694,12 +694,17 @@ Keeper와 더 확실히 떼어 놓아야 하면 endpoint와 Unix 계정을 따�
 
 ### 자격증명을 바꾸기 전에 샌드박스 오류를 구분하세요
 
+Keeper Up과 대시보드의 프로필 적용은 SSH endpoint에 설정된 GitHub 로그인을
+확인합니다. 이미 실행 중인 SSH Keeper는 GitHub에 장애가 있어도 SSH 작업 공간
+점검을 통과하면 파일을 읽고 수정하거나 로컬 명령을 실행할 수 있습니다. GitHub를
+쓰는 명령은 endpoint의 네트워크와 Keeper 자신의 자격증명을 사용합니다.
+
 | 신호 | 뜻 | 먼저 할 일 |
 |---|---|---|
 | `sandbox_guest_unavailable` (`microvm_work_volume_probe_unverified`가 들어 있는 경우 포함) | 게스트를 띄우거나, 떠 있는 게스트를 이어받거나, 교체하는 단계가 실패했습니다. 명령을 게스트로 보내는 연결(transport)이 실패한 경우도 같습니다. GitHub가 토큰을 거부했다는 증거는 아직 없습니다. | 게스트와 transport부터 확인하세요. 다시 로그인하거나 `gh auth status`를 반복하면, 이미 문제가 있는 게스트에 요청만 더 쌓입니다. |
 | `github_identity_snapshot_unavailable` | 이 Keeper의 GitHub 로그인 정보에서 문제가 생겼습니다. 로그인 정보를 갱신하거나, 스냅샷을 만들거나, revision을 검사하는 단계가 실패한 경우입니다. 게스트나 컨테이너를 띄우다가 로그인 정보가 올바르지 않아 멈춘 경우도 같습니다. | `masc keeper-github status`나 GitHub 탭에서 이 Keeper의 GitHub 계정을 확인하세요. |
-| `remote_github_unreachable` | 이 Keeper의 인증이 실패했고 GitHub API도 응답하지 않아서, 토큰이 유효한지 알 수 없습니다. | endpoint의 네트워크와 DNS부터 고친 뒤 인증을 다시 확인하세요. |
-| `remote_github_identity_missing` | API는 응답했지만 이 Keeper 전용 인증이 실패했습니다. | 이 Keeper의 GitHub 계정을 다시 설정하세요. 도구를 부를 때마다 토큰을 붙여 넣지 마세요. |
+| `remote_github_unreachable` | SSH Keeper를 올리는 중 GitHub API에 연결할 수 없어 로그인을 확인하지 못했습니다. | endpoint의 네트워크와 DNS부터 고친 뒤 인증을 다시 확인하세요. |
+| `remote_github_identity_missing` | SSH Keeper를 올리는 중 endpoint에 설정된 로그인을 확인하지 못했습니다. | 로그인 정보를 다시 설정하기 전에 `masc keeper-github status`로 확인하세요. |
 
 2026-10-28부터 29일까지 이어진 Apple 장애
 [#46602](https://github.com/jeong-sik/masc/issues/46602)가 첫 번째 경우입니다.

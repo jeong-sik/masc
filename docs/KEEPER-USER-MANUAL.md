@@ -792,12 +792,18 @@ configuration choice, not an automatic placement or per-Keeper cgroup budget.
 
 ### Read sandbox failures before changing credentials
 
+Keeper Up and dashboard profile changes check a provisioned SSH endpoint
+login during admission. Existing SSH Keepers can keep reading and editing
+their workspaces and running local commands during a GitHub outage, subject
+to the usual SSH workspace checks. Commands that use GitHub still rely on the
+endpoint's network and the Keeper's own credentials.
+
 | Signal | What it means | First action |
 |---|---|---|
 | `sandbox_guest_unavailable`, including `microvm_work_volume_probe_unverified` | Guest start, adoption, replacement, or its execution transport failed. The command did not establish that its GitHub token was rejected. | Inspect the guest and transport. Do not re-login or repeatedly run `gh auth status`; that adds more exec requests to an already unhealthy lane. |
 | `github_identity_snapshot_unavailable` | The Keeper's GitHub identity is what failed: a direct refresh, snapshot, or revision check, or a guest or container start that refused the identity. | Inspect this Keeper's GitHub identity with `masc keeper-github status` or the dashboard Keeper Identity panel. |
-| `remote_github_unreachable` | Keeper-scoped auth failed and the API did not answer; token validity is unproven. | Repair endpoint networking/DNS first, then re-check auth. |
-| `remote_github_identity_missing` | The API answered but this Keeper's scoped auth failed. | Re-provision that Keeper's identity; do not send tokens per tool call. |
+| `remote_github_unreachable` | SSH admission could not confirm the Keeper's login because the GitHub API was unreachable. | Repair endpoint networking and DNS, then re-check auth. |
+| `remote_github_identity_missing` | SSH admission could not verify the Keeper's provisioned login. | Check this Keeper's endpoint login with `masc keeper-github status` before re-provisioning it. |
 
 The Apple incident of 2026-10-28 to 2026-10-29,
 [#46602](https://github.com/jeong-sik/masc/issues/46602), is an example of the

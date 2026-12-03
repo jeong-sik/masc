@@ -1,4 +1,4 @@
-; Dashboard mission/shell/render compute-timeout SSOT
+; Dashboard shell/render compute-timeout SSOT
 
 (test
  (name test_env_config_dashboard_compute_timeouts)

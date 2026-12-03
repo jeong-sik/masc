@@ -581,6 +581,36 @@ let test_memory_scenes () =
   check bool "private raster bypasses shared caches" true (contains ~needle:"cache-control: no-store" (String.lowercase_ascii raw));
   check string "original model pixels" png (body_text raw);
   check int "other user cannot read the pixels" 403 (fst (get ~router ~headers:worker (image revision)));
+  let image_path = image revision in
+  let target = Option.get (Scenes.route (Uri.path (Uri.of_string image_path))) in
+  let image_request = Httpun.Request.create ~headers:(Httpun.Headers.of_list admin) `GET image_path in
+  let reauthorize () = Server_auth_gate_wrappers.decide_keeper_subpath
+    ~scope:Server_auth_context.Private_read ~keeper:keeper_name image_request in
+  let equipment_reads = ref 0 in
+  let read_equipment ~base_path ~keeper =
+    let equipment = Candle_equipment.read_persisted ~now:Time_compat.now ~base_path ~keeper in
+    incr equipment_reads;
+    (* The first read locates the edition. Pause the last check, after the
+       private bytes have been loaded but before the response can use them. *)
+    if !equipment_reads <> 2 then equipment else
+      let withdrawn, signal = Eio.Promise.create () in
+      fst (Eio.Fiber.pair
+        (fun () -> Eio.Promise.await withdrawn; equipment)
+        (fun () ->
+          let request : Tui_wire.retraction_request =
+            { keeper; plan_id = "retract-during-scene-equipment"
+            ; memory_id = Types.memory_id_of_claim ordinary_claim
+            ; reason = Option.get (Tui_wire.reason_of_input "withdrawn during equipment read") } in
+          (match post_retraction ~state ~actor:(Masc_test_rbac_fixture.admin_actor fx) request with
+           | Tui_wire.Retracted _ -> ()
+           | _ -> fail "fixture memory was not withdrawn");
+          Eio.Promise.resolve signal ()))
+  in
+  let status, raw = exchange ~handler:(fun raw ->
+    Scenes.handle_get ~read_equipment ~reauthorize state (Http_reqd.of_httpun raw) target)
+      ("GET " ^ image_path ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n\r\n") in
+  check int "withdrawal during the final equipment read blocks the loaded raster" 409 status;
+  check string "the withdrawn image has no current source" "scene_changed" (field (json_body raw) "error");
   let remember claim =
     let writers = Option.get (Keeper_memory_writers.find ~base_path) in
     match Librarian_writers.write writers keeper_name ~by:Librarian_effects.Keeper ~trace:"scene"
@@ -588,6 +618,7 @@ let test_memory_scenes () =
     | Written _ -> ()
     | _ -> fail "expected a new ordinary memory"
   in
+  remember ordinary_claim;
   remember "a brass bell in the courtyard";
   let changed = metadata () in
   check string "new memory needs a new painting" "missing" (field changed "state");

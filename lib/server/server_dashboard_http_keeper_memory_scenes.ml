@@ -75,35 +75,40 @@ let generator_identity ~base_path ~keeper (authz : Authz_state.t) =
   | Some (Person (owner, keeper_id)) ->
     Server_setup_account_login.person_image_identity ~base_path ~state:authz ~owner ~keeper_id
 
-let current ~config ~reauthorize ~moment target =
+let current ?(read_equipment = Candle_equipment.read_persisted ~now:Time_compat.now) ~config ~reauthorize ~moment target =
   let base_path = config.Workspace.base_path in
   let admit () = Result.map_error (fun e -> Shared.Keeper_access_refused e) (reauthorize ()) in
   let* _ = admit () in
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  let snapshot = Current.read_for_keepers_dir ~keepers_dir ~keeper_id:target.keeper in
-  let* _, authz = admit () in
-  let* snapshot = Result.map_error (fun _ -> Shared.Current_memory_refused Renderer.Memory_unavailable) snapshot in
-  match snapshot with
-  | None | Some { facts = []; _ } -> Ok None
-  | Some snapshot ->
-    let claims = List.map (fun (fact : Keeper_memory_os_types.fact) -> fact.claim) snapshot.facts
-      |> List.sort_uniq String.compare in
-    let* equipment = Candle_equipment.read_persisted ~now:Time_compat.now ~base_path ~keeper:target.keeper
+  let with_memories use =
+    let snapshot = Current.read_for_keepers_dir ~keepers_dir ~keeper_id:target.keeper in
+    let* _, authz = admit () in
+    let* snapshot = Result.map_error (fun _ -> Shared.Current_memory_refused Renderer.Memory_unavailable) snapshot in
+    match snapshot with
+    | None | Some { facts = []; _ } -> Ok None
+    | Some snapshot -> use authz snapshot
+  in
+  with_memories @@ fun authz _ ->
+    let* equipment = read_equipment ~base_path ~keeper:target.keeper
       |> Result.map_error (fun _ -> Shared.Scene_equipment_unavailable) in
     let generator = generator_identity ~base_path ~keeper:target.keeper authz in
-    let strings xs = `List (List.map (fun s -> `String s) xs) in
-    let scene_claims = strings claims in
-    let canonical = `List [`String "keeper-memory-scenes/v1"; `String target.keeper;
-      `String (Scene.to_string target.scene); scene_claims; Keeper_portrait_equipment.to_json equipment;
-      Option.fold ~none:`Null ~some:strings generator] in
-    let digest json = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string json))) in
-    let source_revision = digest canonical in
-    let revision = digest (`List [`String "keeper-memory-moment/v1"; `String source_revision;
-                                  `String moment.local_time]) in
-    let claim = Yojson.Safe.to_string
-      (`Assoc ["local_time", `String moment.local_time; "memories", scene_claims]) in
-    let* _ = admit () in
-    Ok (Some { revision; source_revision; claim; equipment; generator })
+    (* Equipment and runtime lookup can yield. Only the ordinary facts observed
+       after those reads can authorize disclosure of a claim or its raster. *)
+    with_memories @@ fun _ snapshot ->
+      let claims = List.map (fun (fact : Keeper_memory_os_types.fact) -> fact.claim) snapshot.facts
+        |> List.sort_uniq String.compare in
+      let strings xs = `List (List.map (fun s -> `String s) xs) in
+      let scene_claims = strings claims in
+      let canonical = `List [`String "keeper-memory-scenes/v1"; `String target.keeper;
+        `String (Scene.to_string target.scene); scene_claims; Keeper_portrait_equipment.to_json equipment;
+        Option.fold ~none:`Null ~some:strings generator] in
+      let digest json = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string json))) in
+      let source_revision = digest canonical in
+      let revision = digest (`List [`String "keeper-memory-moment/v1"; `String source_revision;
+                                    `String moment.local_time]) in
+      let claim = Yojson.Safe.to_string
+        (`Assoc ["local_time", `String moment.local_time; "memories", scene_claims]) in
+      Ok (Some { revision; source_revision; claim; equipment; generator })
 
 let descriptor ~now ~moment reqd state source =
   let remaining_ms = Int.max 0 (Int.min quarter_ms (moment.next_quarter - millis_now now)) in
@@ -126,10 +131,10 @@ let with_store reqd ~base_path target revision use =
   | Error e -> Shared.store_error reqd e
   | Ok (store, version_id) -> use store version_id
 
-let handle_get ?(now = Time_compat.now) ~reauthorize state reqd target =
+let handle_get ?(now = Time_compat.now) ?read_equipment ~reauthorize state reqd target =
   with_moment ~now reqd @@ fun moment ->
   let config = Mcp_server.workspace_config state in
-  let read () = current ~config ~reauthorize ~moment target in
+  let read () = current ?read_equipment ~config ~reauthorize ~moment target in
   with_source reqd read (fun source ->
     match target.view, source with
     | Scene, None -> Shared.respond reqd ~status:`OK (`Assoc ["state", `String "empty"])

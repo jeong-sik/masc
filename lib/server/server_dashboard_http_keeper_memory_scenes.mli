@@ -5,7 +5,9 @@
 type target
 val route : string -> target option
 val keeper : target -> string
-val handle_get : ?now:(unit -> float) -> reauthorize:Server_keeper_memory_illustration.reauthorize ->
+val handle_get : ?now:(unit -> float) ->
+  ?read_equipment:(base_path:string -> keeper:string -> (Keeper_portrait_look.equipment, string) result) ->
+  reauthorize:Server_keeper_memory_illustration.reauthorize ->
   Mcp_server.server_state -> Http_reqd.t -> target -> unit
 val handle_post : ?now:(unit -> float) -> ?render:Server_keeper_memory_illustration.renderer ->
   reauthorize:Server_keeper_memory_illustration.reauthorize ->

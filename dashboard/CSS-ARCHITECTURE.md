@@ -9,6 +9,7 @@ order.
 | `base.css` | Document defaults |
 | `primitives.css` | Shared controls and primitives |
 | `shell.css` | App shell and navigation |
+| `server-boot.css` | Top-bar pill and gate card shown while the server starts |
 | `charts.css` | Charts and metric displays |
 | `chat.css` | Conversation and composer |
 | `surfaces.css` | Workspace styles |

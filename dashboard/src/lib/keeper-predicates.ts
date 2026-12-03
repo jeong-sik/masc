@@ -91,8 +91,8 @@ export function isCrashedPhase(phase: string | null | undefined): boolean {
 
 /** Structural subset of `Keeper` accepted by `isKeeperOffline`.
  *  The predicate only reads `phase` and `status`, so callers that
- *  receive narrower snapshot shapes (e.g. `OperatorKeeperSnapshot`,
- *  which has no `phase` field) can pass them in directly. When
+ *  receive narrower snapshot shapes (for example one with no `phase`
+ *  field) can pass them in directly. When
  *  `phase` is absent the switch falls through to the status-token
  *  check — the more conservative answer than only matching the
  *  literal `'offline'` token.

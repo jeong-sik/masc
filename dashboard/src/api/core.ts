@@ -1,11 +1,7 @@
 // MASC Dashboard — HTTP infrastructure, auth, and generic fetchers
 // All fetch calls go through this module for consistent auth and typing
 
-import type {
-  OperatorActionRequest,
-  OperatorActionResult,
-  OperatorDigest,
-} from '../types'
+import type { OperatorActionRequest, OperatorActionResult } from '../types'
 import { sanitizeDashboardActorName } from '../lib/dashboard-actor'
 import { credentiallessRequest, noteRefusal, replayedRefusal } from './credentialless-refusal'
 import { isAbortError } from '../lib/async-state'
@@ -61,10 +57,6 @@ export function isLoopbackHostname(hostname: string): boolean {
   const second = Number(`0x${words[1]}`)
   return Number.isInteger(first) && first >= 0x7f00 && first <= 0x7fff
     && Number.isInteger(second) && second >= 0 && second <= 0xffff
-}
-
-export function isRemoteAccess(): boolean {
-  return !isLoopbackHostname(window.location.hostname)
 }
 
 export function currentDashboardActor(): string {
@@ -1312,20 +1304,3 @@ export async function runOperatorAction(
   return parseOperatorActionResult(raw)
 }
 
-export function fetchOperatorDigest(options: {
-  targetType?: 'workspace'
-  targetId?: string
-  includeWorkers?: boolean
-  signal?: AbortSignal
-} = {}): Promise<OperatorDigest> {
-  const params = new URLSearchParams()
-  if (options.targetType) params.set('target_type', options.targetType)
-  if (options.targetId) params.set('target_id', options.targetId)
-  if (options.includeWorkers != null) params.set('include_workers', options.includeWorkers ? 'true' : 'false')
-  const query = params.toString()
-  return get(`/api/v1/operator/digest${query ? `?${query}` : ''}`, {
-    includeActorHeader: false,
-    signal: options.signal,
-    consumeWithinTimeout: true,
-  })
-}

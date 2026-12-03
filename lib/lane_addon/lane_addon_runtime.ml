@@ -924,6 +924,27 @@ let check_release ~instance_id ~authority ~resource release =
        | None | Some (Lifecycle.Container_authority _ | Lifecycle.Native_admission _) -> refused ())
 (* A cleanup that does not confirm the release is an event an operator needs
    in the server log, not only in the resource event stream. *)
+let installation_field (configuration : configuration_owner option) = match configuration with
+  | Some owner -> `String owner.id
+  | None -> `Null
+
+(* One LaneAddon line when an instance's release is confirmed, whatever asked
+   for the Detach: a removed or disabled declaration, the operator, or server
+   shutdown. A cleanup that is not confirmed is [log_cleanup_failure]. *)
+let log_detached ~(configuration : configuration_owner option) ~package_id ~run_id ~instance_id =
+  Log.LaneAddon.emit Log.Info
+    ~details:(`Assoc [
+      "event", `String "detach";
+      "outcome", `String "detached";
+      "installation_id", installation_field configuration;
+      "instance_id", `String instance_id;
+      "package_id", `String package_id;
+      "run_id", `String run_id ])
+    (Printf.sprintf "detached %s instance %s%s" package_id instance_id
+       (match configuration with
+        | Some owner -> " for installation " ^ owner.id
+        | None -> " attached by manual Attach"))
+
 let log_cleanup_failure instance_id package_id resource failure =
   Log.Misc.warn "Lane Add-on cleanup was not confirmed for instance %s (package %s, resource %s): %s"
     instance_id package_id (Option.fold ~none:"none" ~some:Lifecycle.resource_to_string resource) (Lifecycle.failure_to_string failure)
@@ -966,9 +987,11 @@ let rec stop_entry ~sw ~backend m e =
                         Option.iter (fun cancel -> cancel ()) e.cancel_worker;
                         (* start-hang can run stop twice; the release is announced
                            once, at the transition into Detached. *)
-                        if not already_detached then
+                        if not already_detached then (
+                          log_detached ~configuration:e.configuration ~package_id:e.package.id
+                            ~run_id:e.run_id ~instance_id:e.instance_id;
                           publish_resource Lane_addon_resource_events.Release_confirmed e
-                            resource None
+                            resource None)
                     | Error failure ->
                         e.state <- fail_state e failure;
                         log_cleanup_failure e.instance_id e.package.id resource failure;
@@ -3173,7 +3196,7 @@ let historical_detach ~sw ?(wait = false) m fields =
          (* A log call that raises is a publication failure like the rest of
             this block: the obligation is kept and the next beat retries it. *)
          (match result with
-          | Ok _ -> ()
+          | Ok _ -> log_detached ~configuration ~package_id ~run_id ~instance_id:id
           | Error failure -> log_cleanup_failure id package_id resource failure);
          Lane_addon_resource_events.publish
            (match result with
@@ -3763,10 +3786,6 @@ let change_declaration_file ~access (authority : Lane_addon_config.authority) =
    Attach has no declaration, so it names no installation; a declared one
    names its installation. A declared Attach that fails is not logged here:
    it is retried every beat and already shows as the declaration's issue. *)
-let installation_field (configuration : configuration_owner option) = match configuration with
-  | Some owner -> `String owner.id
-  | None -> `Null
-
 let log_attached ~configuration ~(package : package) ~run_id ~instance_id =
   Log.LaneAddon.emit Log.Info
     ~details:(`Assoc [

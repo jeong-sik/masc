@@ -135,8 +135,8 @@ val create_memo : unit -> memo
 val memo_encoded_bytes : memo -> int
 
 (** What a load or a save knows about the head it read or wrote: that head's
-    content digest and, one per position, the messages the caller holds for
-    it. {!load_proven} makes one for the messages it returns, and a plan for
+    content digest, the chain over its messages and, one per position, the
+    messages the caller holds for it. {!load_proven} makes one for the messages it returns, and a plan for
     the checkpoint it was given ([written]). Nothing else makes one, so
     a proof's messages are the decode of the bytes the head names or the
     source of those bytes.
@@ -187,6 +187,27 @@ val plan_save
 (** The content digest of a value, hashing only the messages after those
     [memo] holds. [memo] is left as it was. Fails as {!plan_save} does. *)
 val content_digest : memo -> Checkpoint_types.t -> (digest, Error.t) result
+
+type digest_onto_error =
+  | Digest_prefix_not_proven
+      (** The checkpoint does not begin with every message the proof holds,
+          by identity ([==]): it is shorter, or a message at a proven
+          position is another value. *)
+  | Digest_unencodable of Error.t
+      (** A message after the proven ones or the fields around the messages
+          do not pass the checkpoint codec's checks, as for {!plan_save}. *)
+
+val digest_onto_error_to_string : digest_onto_error -> string
+
+(** [content_digest_onto proof checkpoint] is {!content_digest} of
+    [checkpoint] when [checkpoint] begins with every message [proof] holds.
+    The proof's chain covers those messages, so only the messages after them
+    are encoded; nothing is read. A refusal stops at the first message that is
+    not the proof's and allocates nothing, so a caller can try several proofs. *)
+val content_digest_onto
+  :  proof
+  -> Checkpoint_types.t
+  -> (digest, digest_onto_error) result
 
 (** {1 Loading} *)
 

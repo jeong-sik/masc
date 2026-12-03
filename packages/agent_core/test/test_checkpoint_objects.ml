@@ -1405,6 +1405,99 @@ let test_onto_reads_only_the_open_turn_or_the_last_bundle () =
     (reads O.Turn_continues (replace_at 5 (assistant "changed") loaded.messages))
 ;;
 
+let digest_ok label (cp : Checkpoint.t) =
+  match O.content_digest (O.create_memo ()) cp with
+  | Ok digest -> (digest :> string)
+  | Error error -> Alcotest.fail (label ^ ": " ^ Error.to_string error)
+;;
+
+let digest_onto_ok label proof (cp : Checkpoint.t) =
+  match O.content_digest_onto proof cp with
+  | Ok digest -> (digest :> string)
+  | Error error -> Alcotest.fail (label ^ ": " ^ O.digest_onto_error_to_string error)
+;;
+
+(* Over the same heads as the saves onto them: a checkpoint that begins with
+   every message a load or a plan proves has, from that proof, the content
+   digest a fresh memo gives it. *)
+let test_digest_onto_is_the_content_digest () =
+  List.iter
+    (fun (closed, open_count) ->
+       let store = store () in
+       let open_messages = List.init open_count (fun index -> user (Printf.sprintf "open %d" index)) in
+       let onto = stored_head ~store ~closed ~open_messages in
+       let loaded, proof = load_proven_ok store onto in
+       let label what = Printf.sprintf "%d closed, %d open: %s" closed open_count what in
+       List.iter
+         (fun (what, messages) ->
+            let cp = checkpoint messages in
+            Alcotest.(check string) (label what) (digest_ok (label what) cp)
+              (digest_onto_ok (label what) proof cp))
+         [ "the loaded messages", loaded.messages
+         ; "two more", loaded.messages @ [ user "new ask"; assistant "new answer" ]
+         ];
+       let saved = checkpoint (loaded.messages @ [ user "saved ask" ]) in
+       let plan = plan_ok ~previous:onto (O.create_memo ()) O.Turn_closes saved in
+       Alcotest.(check string) (label "the plan's own proof") (plan.content :> string)
+         (digest_onto_ok (label "the plan's own proof") plan.written saved);
+       let next = checkpoint (saved.messages @ [ assistant "saved answer" ]) in
+       Alcotest.(check string) (label "after the plan") (digest_ok (label "after the plan") next)
+         (digest_onto_ok (label "after the plan") plan.written next))
+    [ 0, 0
+    ; 0, 2
+    ; 2, 0
+    ; 2, 3
+    ; O.turns_per_segment - 1, 1
+    ; O.turns_per_segment, 0
+    ; O.turns_per_segment + 2, 3
+    ]
+;;
+
+(* A checkpoint shorter than the proof, or holding another value at a proven
+   position, even one with the same text, has no digest from that proof. *)
+let test_digest_onto_refuses_what_its_proof_does_not_hold () =
+  let store = store () in
+  let onto = stored_head ~store ~closed:2 ~open_messages:[ user "open" ] in
+  let loaded, proof = load_proven_ok store onto in
+  let refused label messages =
+    match O.content_digest_onto proof (checkpoint messages) with
+    | Error O.Digest_prefix_not_proven -> ()
+    | Error (O.Digest_unencodable error) -> Alcotest.fail (label ^ ": " ^ Error.to_string error)
+    | Ok (_ : O.digest) -> Alcotest.fail (label ^ ": digested")
+  in
+  refused "one message short" (first_n (List.length loaded.messages - 1) loaded.messages);
+  refused "another value with the same text at a proven position"
+    (replace_at 1 (assistant "answer 0") loaded.messages)
+;;
+
+(* The proven messages are not encoded: a digest onto a loaded proof of a
+   large history and one new message allocates a small part of the history,
+   where a fresh memo encodes all of it. *)
+let most_bytes_a_digest_onto_a_proof_may_allocate_per_document_byte = 0.25
+
+let test_digest_onto_encodes_only_the_new_messages () =
+  let store = store () in
+  let history =
+    List.init 200 (fun index ->
+      if index mod 2 = 0
+      then user (Printf.sprintf "%d %s" index (String.make 20_000 'q'))
+      else assistant (Printf.sprintf "%d %s" index (String.make 20_000 'a')))
+  in
+  let plan = plan_ok (O.create_memo ()) O.Turn_closes (checkpoint history) in
+  write store plan;
+  let loaded, proof = load_proven_ok store (head_of plan) in
+  let next = checkpoint (loaded.messages @ [ user "one more" ]) in
+  let document_bytes = float_of_int (String.length (Checkpoint.to_string next)) in
+  let before = Gc.allocated_bytes () in
+  let onto = digest_onto_ok "onto the proof" proof next in
+  let allocated = Gc.allocated_bytes () -. before in
+  Alcotest.(check string) "the same digest as a fresh memo" (digest_ok "fresh memo" next) onto;
+  Alcotest.(check bool)
+    (Printf.sprintf "allocated %.3f bytes per document byte" (allocated /. document_bytes))
+    true
+    (allocated /. document_bytes < most_bytes_a_digest_onto_a_proof_may_allocate_per_document_byte)
+;;
+
 let test_a_proof_keeps_no_message_alive () =
   let store = store () in
   let onto = stored_head ~store ~closed:1 ~open_messages:[ user (String.make 4096 'h') ] in
@@ -1476,6 +1569,13 @@ let () =
             test_onto_reads_only_the_open_turn_or_the_last_bundle
         ; Alcotest.test_case "a proof keeps no message alive" `Quick
             test_a_proof_keeps_no_message_alive
+        ] )
+    ; ( "digesting onto a proof"
+      , [ Alcotest.test_case "it is the content digest" `Quick test_digest_onto_is_the_content_digest
+        ; Alcotest.test_case "it refuses what its proof does not hold" `Quick
+            test_digest_onto_refuses_what_its_proof_does_not_hold
+        ; Alcotest.test_case "it encodes only the new messages" `Quick
+            test_digest_onto_encodes_only_the_new_messages
         ] )
     ; ( "refusals"
       , [ Alcotest.test_case "a load refuses what it cannot prove" `Quick

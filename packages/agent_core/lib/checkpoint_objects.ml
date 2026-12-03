@@ -406,13 +406,14 @@ type boundary =
    cleared cell only ends the proven prefix there. *)
 type proof =
   { proof_content : digest
+  ; proof_chain : chain  (** over every message the proven head holds *)
   ; proof_messages : Types.message Weak.t
   }
 
-let proof_of ~content (messages : Types.message array) =
+let proof_of ~content ~chain (messages : Types.message array) =
   let held = Weak.create (Array.length messages) in
   Array.iteri (fun index message -> Weak.set held index (Some message)) messages;
-  { proof_content = content; proof_messages = held }
+  { proof_content = content; proof_chain = chain; proof_messages = held }
 ;;
 
 let proof_message_count proof = Weak.length proof.proof_messages
@@ -647,7 +648,7 @@ let plan_save memo ?previous ?(absent = []) boundary (cp : Checkpoint_types.t) =
     ; head_bytes = Yojson.Safe.to_string (head_json head)
     ; head
     ; content
-    ; written = proof_of ~content messages
+    ; written = proof_of ~content ~chain:chains.(length) messages
     }
 ;;
 
@@ -1239,7 +1240,9 @@ let load_read_only ~read_object head =
    head's content digest names what it returns. *)
 let load_proven ~read_object head =
   let+ checkpoint = load_read_only ~read_object head in
-  checkpoint, proof_of ~content:(head_content_digest head) (Array.of_list checkpoint.messages)
+  checkpoint,
+  proof_of ~content:(head_content_digest head) ~chain:(history_chain head.history)
+    (Array.of_list checkpoint.messages)
 ;;
 
 (* ── Closing the open turn ──────────────────────────────── *)
@@ -1327,6 +1330,62 @@ let proven_prefix proof (messages : Types.message array) =
     else index
   in
   count 0
+;;
+
+type digest_onto_error =
+  | Digest_prefix_not_proven
+  | Digest_unencodable of Error.t
+
+let digest_onto_error_to_string = function
+  | Digest_prefix_not_proven ->
+    "the checkpoint's first messages are not every message the proof holds"
+  | Digest_unencodable error -> Error.to_string error
+;;
+
+(* The proof's chain covers its messages, so a checkpoint that begins with
+   all of them continues that chain over the messages after them. Only those
+   are encoded. A shorter proven prefix would need the chain at a position
+   inside the proof, which the proof does not hold. The walk stops at the
+   first message that is not the proof's and allocates nothing until the
+   prefix is proven, so a caller can try several proofs. *)
+let content_digest_onto proof (cp : Checkpoint_types.t) =
+  let held = proof_message_count proof in
+  let rec after_proven index messages =
+    if index = held
+    then Some messages
+    else
+      match messages with
+      | [] -> None
+      | message :: rest ->
+        (match Weak.get proof.proof_messages index with
+         | Some proven when proven == message -> after_proven (index + 1) rest
+         | Some _ | None -> None)
+  in
+  match after_proven 0 cp.messages with
+  | None -> Error Digest_prefix_not_proven
+  | Some newer ->
+    let digest =
+      let* (before_messages, after_messages), _decoded_header =
+        Checkpoint_codec.validated_fields_around_messages cp
+      in
+      let* header_json, system_prompt_json, tools_json =
+        split_header ~before_messages ~after_messages
+      in
+      let rec chain_over chain = function
+        | [] -> Ok chain
+        | message :: rest ->
+          let* entry = encoded_entry message in
+          chain_over (chain_step chain entry.digest) rest
+      in
+      let* chain = chain_over proof.proof_chain newer in
+      let header_objects =
+        { system_prompt = fst (object_of_json system_prompt_json)
+        ; tools = fst (object_of_json tools_json)
+        }
+      in
+      Ok (content_digest_of ~header_bytes:(content_header_bytes ~header_json ~header_objects) ~chain)
+    in
+    Result.map_error (fun error -> Digest_unencodable error) digest
 ;;
 
 (* A closed turn's messages as their digests and written bytes, read from
@@ -1486,6 +1545,6 @@ let plan_onto ~read_object ~onto ?(absent = []) proof boundary (cp : Checkpoint_
         ; head_bytes = Yojson.Safe.to_string (head_json head)
         ; head
         ; content
-        ; written = proof_of ~content messages
+        ; written = proof_of ~content ~chain messages
         })
 ;;

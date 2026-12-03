@@ -221,6 +221,7 @@ class WorkspaceSampling(unittest.TestCase):
                 self.assertIsInstance(start["observation_id"], str)
                 self.assertEqual(result["observation_id"], start["observation_id"])
                 self.assertEqual(result["transport_attempt_count"], 1)
+                self.assertEqual(result["native_http"], {"dispatched": 1, "response_headers_received": 1})
                 for event in ("runtime_sample_transport_started", "runtime_execution_terminal"):
                     until(lambda: logged_attempts(start["run_id"], event))
                     record, = logged_attempts(start["run_id"], event)
@@ -229,6 +230,7 @@ class WorkspaceSampling(unittest.TestCase):
                                      (start["observation_id"], start["sample_index"], start["turn"],
                                       start["runtime_id"], 0))
                     if event == "runtime_execution_terminal":
+                        self.assertEqual(record["native_http"], result["native_http"])
                         self.assertEqual(record["outcome"], logged_outcome)
                 return start["observation_id"]
 

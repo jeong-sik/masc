@@ -609,6 +609,12 @@ let sequential_requests_close_their_own_attempts () =
     check string "run kept its capture" observation_id runtime_observation.observation_id;
     let rows = terminal_rows ~since_seq observation_id in
     List.iter check_sample rows;
+    let zero = Llm_provider.Http_request_observer.Dispatch_counts.zero in
+    check bool "two injected transport attempts did not enter native HTTP" true
+      (Runtime_agent.sample_http_counts capture = Some zero);
+    List.iter (fun row ->
+      check bool "each terminal keeps its own HTTP counts" true
+        (row_field "native_http" row = Runtime_observation.http_counts_to_json zero)) rows;
     check bool "one terminal per request, in request order" true
       (List.map (fun row -> row_field "attempt_index" row, row_field "outcome" row) rows
        = [ `Int 0, `String "cancelled"; `Int 1, `String "success" ])

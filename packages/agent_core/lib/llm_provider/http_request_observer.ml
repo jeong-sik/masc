@@ -32,7 +32,32 @@ type t =
   ; next_id : int Atomic.t
   ; delivery_failures : int Atomic.t
   }
-type call = { owner : t; id : int }
+module Dispatch_counts = struct
+  type snapshot = { dispatched : int; response_headers_received : int }
+  type t = snapshot Atomic.t
+
+  let zero = { dispatched = 0; response_headers_received = 0 }
+  let create () = Atomic.make zero
+  let snapshot = Atomic.get
+
+  let key : t list Eio.Fiber.key = Eio.Fiber.create_key ()
+  let current () = Option.value (Eio.Fiber.get key) ~default:[]
+  let with_counter counter run =
+    let enclosing = current () in
+    if List.exists (( == ) counter) enclosing then run ()
+    else Eio.Fiber.with_binding key (counter :: enclosing) run
+
+  let rec update counter f =
+    let before = Atomic.get counter in
+    if not (Atomic.compare_and_set counter before (f before)) then update counter f
+
+  let dispatched counter = update counter (fun s -> { s with dispatched = s.dispatched + 1 })
+  let received counter = update counter (fun s ->
+    { s with response_headers_received = s.response_headers_received + 1 })
+end
+
+type diagnostic_call = { owner : t; id : int }
+type call = { diagnostic : diagnostic_call option; counters : Dispatch_counts.t list }
 type metadata_binding = { body_sha256 : string; metadata : request_metadata }
 
 let observer_key : t Eio.Fiber.key = Eio.Fiber.create_key ()
@@ -51,9 +76,13 @@ let with_request_metadata ~body ~metadata run =
     let binding = {body_sha256=Agent_core_sha256.(digest_string body |> to_hex);metadata} in
     Eio.Fiber.with_binding metadata_key binding run
 let capture run =
-  match Eio.Fiber.get observer_key with
-  | None -> run
-  | Some observer -> fun () -> with_observer observer run
+  let run = match Eio.Fiber.get observer_key with
+    | None -> run
+    | Some observer -> fun () -> with_observer observer run
+  in
+  match Dispatch_counts.current () with
+  | [] -> run
+  | counters -> fun () -> Eio.Fiber.with_binding Dispatch_counts.key counters run
 let delivery_failure_count observer = Atomic.get observer.delivery_failures
 
 let emit call phase =
@@ -66,16 +95,22 @@ let emit call phase =
 
 let dispatch_entered = function
   | None -> ()
-  | Some call -> emit call Dispatch_entered
+  | Some { diagnostic; counters } ->
+    Option.iter (fun call -> emit call Dispatch_entered) diagnostic;
+    List.iter Dispatch_counts.dispatched counters
 
 let response_headers_received call ~status =
   match call with
   | None -> ()
-  | Some call -> emit call (Response_headers_received { status })
+  | Some { diagnostic; counters } ->
+    List.iter Dispatch_counts.received counters;
+    Option.iter (fun call -> emit call (Response_headers_received { status })) diagnostic
 
 let with_call ~mode ~body run =
+  let counters = Dispatch_counts.current () in
   match Eio.Fiber.get observer_key with
-  | None -> run None
+  | None ->
+    (match counters with [] -> run None | _ -> run (Some { diagnostic = None; counters }))
   | Some owner ->
     let call = { owner; id = Atomic.fetch_and_add owner.next_id 1 } in
     let body_sha256 = Agent_core_sha256.(digest_string body |> to_hex) in
@@ -85,7 +120,7 @@ let with_call ~mode ~body run =
       | Some _ | None -> None, None in
     emit call (Client_entered
       { mode; body_bytes = String.length body; body_sha256; tool_inventory; request_components });
-    match run (Some call) with
+    match run (Some { diagnostic = Some call; counters }) with
     | (Ok _ as result) -> emit call (Client_finished Returned_ok); result
     | (Error _ as result) -> emit call (Client_finished Returned_error); result
     | exception exn ->

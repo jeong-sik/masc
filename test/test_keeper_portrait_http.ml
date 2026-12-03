@@ -800,6 +800,71 @@ let test_gate_account_revision_uses_current_candle_reading () =
     Sys.remove policy;
     ignore (assert_revision (read ())))
 
+let test_gift_windows () =
+  let module E = Candle_event in
+  with_router (fun ~config ~fx router ->
+    let other = "window-recipient" in
+    Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+      ~keeper_id:"recipient" ~engine_name:other;
+    let outsider = "unrelated-window-keeper" in
+    Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+      ~keeper_id:"unrelated" ~engine_name:outsider;
+    let base_path = config.Workspace.base_path in
+    let item = Option.get (Keeper_portrait_item.of_id "crown") in
+    let at = require_ok Fun.id (Candle_time.of_rfc3339 "2026-10-01T12:00:00Z") in
+    let spend = E.Purchased { keeper; item; amount_milli = 10; equipped = false } in
+    let transfer from_keeper to_keeper = E.Gifted_item { from_keeper; to_keeper; item } in
+    let append bodies =
+      let events = List.map (fun body -> { E.at; body }) bodies in
+      require_ok (Candle_ledger.update_error_to_string Fun.id)
+        (Candle_ledger.update ~base_path (fun _ -> Ok (events, ())))
+    in
+    append [ E.Half_life_set Candle_decay.Off
+           ; E.Granted { keeper; amount_milli = 100; reason = "seed" }; spend
+           ; transfer keeper other; transfer other keeper; transfer keeper other
+           ; E.Gifted { from_keeper = keeper; to_keeper = other; amount_milli = 1; reason = "thanks" } ];
+    let path name = "/api/v1/keepers/" ^ name ^ "/gift-windows" in
+    let figure name seq = path name ^ "/" ^ string_of_int seq ^ "/figure.png" in
+    let operator = Masc_test_rbac_fixture.admin_headers fx in
+    let person = Masc_test_rbac_fixture.worker_headers fx in
+    let gifts headers url =
+      let reply = get ~router ~headers url in
+      check int "private collection" 200 reply.status;
+      check string "uncached" "no-store" (header reply "cache-control");
+      Yojson.Safe.Util.(Yojson.Safe.from_string reply.body |> member "gifts" |> to_list)
+    in
+    let rows headers name = gifts headers (path name) |> List.map (fun row ->
+      let open Yojson.Safe.Util in
+      (row |> member "seq" |> to_int, row |> member "role" |> to_string))
+    in
+    check (list (pair int string)) "every gift, newest first"
+      [6,"giver"; 5,"recipient"; 4,"giver"] (rows operator keeper);
+    check (list (pair int string)) "opposite side of the same events"
+      [6,"recipient"; 5,"giver"; 4,"recipient"] (rows person other);
+    check bool "nonparticipant sees no gifts" true (rows person outsider = []);
+    let expected = `Assoc ["seq",`Int 6; "role",`String "recipient"; "from_keeper",`String keeper;
+                          "to_keeper",`String other; "item",`String "crown"; "at",Candle_time.to_yojson at] in
+    check bool "exact transfer query" true (gifts person (path other ^ "?seq=6") = [expected]);
+    check int "invalid sequence" 400 (get ~router ~headers:operator (path keeper ^ "?seq=0")).status;
+    check int "unrelated keeper cannot fetch a known gift figure" 404
+      (get ~router ~headers:person (figure outsider 6)).status;
+    check int "money has no gift window" 404 (get ~router ~headers:person (figure other 7)).status;
+    check int "operator cannot open person's gift half" 403
+      (get ~router ~headers:operator (figure other 6)).status;
+    check int "person cannot open operator collection" 403 (get ~router ~headers:person (path keeper)).status;
+    let left = get ~router ~headers:operator (figure keeper 6) in
+    let right = get ~router ~headers:person (figure other 6) in
+    List.iter (fun reply ->
+      check int "authorized gift figure" 200 reply.status;
+      check string "gift image MIME" "image/png" (header reply "content-type");
+      check bool "PNG body" true (String.starts_with ~prefix:png_signature reply.body);
+      check string "private image cache policy" "no-store" (header reply "cache-control")) [left; right];
+    check bool "reopening preserves bytes" true
+      ((get ~router ~headers:person (figure other 6)).body = right.body);
+    append [ transfer keeper other ];
+    check int "invalid historical ownership remains an error" 503
+      (get ~router ~headers:person (path other)).status)
+
 let test_router_strict_auth_needs_a_read_token () =
   with_router (fun ~config ~fx router ->
     let operator = Masc_test_rbac_fixture.admin_headers fx in
@@ -1323,6 +1388,7 @@ let () =
           test_gate_named_roster_reads_one_keeper_with_auth
       ; test_case "fresh Gate roster keeps cache, auth and workspace boundaries" `Quick
           test_gate_fresh_roster_bypasses_cache_with_auth_and_workspace
+      ; test_case "joined gift window receipts and access" `Quick test_gift_windows
       ; test_case "strict auth needs a read token" `Quick test_router_strict_auth_needs_a_read_token
       ; test_case "GET leaves keeper metadata untouched" `Quick test_router_leaves_keeper_metadata_untouched
       ; test_case "directives bind full workspace before effects" `Quick test_directives_bind_full_workspace_before_effects ]

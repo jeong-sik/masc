@@ -236,6 +236,20 @@ let flatten ?max_depth ?collapsed ?expanded ?(redact_secrets = true) json =
       rows := line :: !rows);
   List.rev !rows
 
+let line_count ~max_depth json =
+  let rec count depth total (node : Yojson.Safe.t) =
+    let total = total + 1 in
+    if depth <= 0 then total
+    else
+      let child_depth = depth - 1 in
+      match node with
+      | `Assoc fields ->
+          List.fold_left (fun n (_, child) -> count child_depth n child) total fields
+      | `List items -> List.fold_left (count child_depth) total items
+      | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> total
+  in
+  count max_depth 0 json
+
 let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?(scroll = 0) ?selected
     (lines : line list) =
   let total = List.length lines in

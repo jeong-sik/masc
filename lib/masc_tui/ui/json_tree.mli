@@ -61,6 +61,10 @@ val flatten :
     Nodes in [collapsed], or at depth [>= max_depth] unless listed in
     [expanded], render as compact summaries ([{N keys}] / [[N items]]). *)
 
+val line_count : max_depth:int -> Yojson.Safe.t -> int
+(** Number of rows produced by [flatten ~max_depth] with the default folds.
+    Only the document structure is needed to find the scroll bound. *)
+
 val draw :
   Cell_grid.t ->
   rect:Rect.t ->

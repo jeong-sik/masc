@@ -327,15 +327,14 @@ val start_engine
 (** {1 Main Entry Point} *)
 
 (** What one boot decided about a base path before anything that belongs to
-    one kind of server ran: the auth settings of the environment, and the
-    account mode with the base path it was read from
-    ({!Authz_boot_mode_read.boot}). Only {!judge} makes one and {!run} takes
+    one kind of server ran: the account mode with the base path it was read
+    from ({!Authz_boot_mode_read.boot}), judged under the auth settings of the
+    environment. Only {!judge} makes one and {!run} takes
     one, so a boot that skips the judgment does not compile. It keeps the
     lease the judgment was made under: what runs on the base path works under
     that lease. *)
 type judged = private
-  { auth_config : Server_auth_config.t
-  ; booted : Authz_boot_mode_read.multi_account
+  { booted : Authz_boot_mode_read.multi_account
   ; lease : Server_startup_takeover.base_path_lease
   }
 
@@ -366,7 +365,10 @@ val report_port_announcement_refusal :
 
 (** Runs the unified multi-account server ({!Server_accounts.run}) and starts
     its engine ({!start_engine}) on [address] and [port] under the lease of
-    [judged]. Announces its HTTP port under [<lease>.account-server] and raises
+    [judged]. Reads the auth settings ({!Server_auth_config.read_env}) and the
+    OpenTelemetry settings ({!Otel_config.load}) right after it applies
+    runtime.toml, so the workspace's keys for them are read. Announces its
+    HTTP port under [<lease>.account-server] and raises
     [Env_config_core.Config_error] if startup is refused. *)
 val run :
   sw:Eio.Switch.t ->

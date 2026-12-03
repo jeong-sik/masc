@@ -1,0 +1,12 @@
+; masc_desktop_chat's tests. They read the server's SSE fixtures under
+; apps/fixtures/keeper_chat, the bytes the Swift client's tests read too.
+
+(tests
+ (names test_sse test_received_frame test_live_reply test_chat_operation
+  test_http_answer test_operation_runner)
+ (package masc-desktop)
+ (modules :standard)
+ (deps
+  ../../../fixtures/keeper_chat/agui_frames.sse
+  (glob_files ../../../fixtures/keeper_chat/agui_responses/*.sse))
+ (libraries masc_desktop_chat atdgen-runtime alcotest))

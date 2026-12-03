@@ -7,10 +7,11 @@
    JSON shape: a frame is one flat object whose "type" names the kind
    (Atdgen_runtime.Json_adapter.Type_field). Field names are the wire names.
 
-   <native open> is read by tools/atd-native-gen only. It adds an
-   unrecognized case to the Swift and Kotlin types, so a client older than
-   the server still decodes a frame kind or CUSTOM name it does not know.
-   atdgen ignores the annotation; the server only writes these types. *)
+   <native open> is read by tools/atd-native-gen only; atdgen ignores it.
+   The generator adds an unrecognized case to the Swift and Kotlin types and
+   lists the names it knows for the Linux client, which reads with atdgen's
+   closed types. Each client older than the server then decodes, or skips,
+   a frame kind or CUSTOM name it does not know. *)
 
 type json <ocaml module="Yojson.Safe" t="t"> = abstract
 

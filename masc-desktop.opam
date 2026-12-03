@@ -13,8 +13,23 @@ bug-reports: "https://github.com/jeong-sik/masc/issues"
 depends: [
   "dune" {>= "3.22"}
   "lablgtk3" {= "3.1.5"}
+  "yojson" {>= "3.0" & < "4.0"}
+  "atdgen" {build & >= "4.2.0"}
+  "atdgen-runtime" {>= "4.2.0"}
+  "atd" {build & >= "4.2.0"}
+  "piaf" {= "0.2.0"}
+  "eio" {>= "1.0"}
+  "uri" {>= "4.4"}
+  "alcotest" {with-test & >= "1.6"}
+  "eio_main" {with-test & >= "1.0"}
+  "cstruct" {with-test & >= "6.3.0"}
   "odoc" {with-doc}
 ]
+dev-repo: "git+https://github.com/jeong-sik/masc.git"
+x-maintenance-intent: ["(latest)"]
+# Only apps/linux's tests run with-test: dune -p keeps stanzas that name no
+# package, and the repository's other tests, which name none, need masc's
+# libraries that -p masc-desktop hides ("Library ... not found").
 build: [
   ["dune" "subst"] {dev}
   [
@@ -25,12 +40,10 @@ build: [
     "-j"
     jobs
     "@install"
-    "@runtest" {with-test}
+    "@apps/linux/runtest" {with-test}
     "@doc" {with-doc}
   ]
 ]
-dev-repo: "git+https://github.com/jeong-sik/masc.git"
-x-maintenance-intent: ["(latest)"]
 # apps/linux builds only with MASC_DESKTOP=on (see apps/linux/dune).
 build-env: [[MASC_DESKTOP = "on"]]
 # Every lablgtk3 on opam declares dune < 3.24. The fork's masc-dune-3.24

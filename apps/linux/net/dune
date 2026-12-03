@@ -1,0 +1,8 @@
+; The Linux app's network side: chat/stream and the operation lookup over
+; HTTP with piaf, the client the TUI streams chat with
+; (lib/masc_http_client). It hands masc_desktop_chat's runner a transport.
+
+(library
+ (name masc_desktop_net)
+ (package masc-desktop)
+ (libraries masc_desktop_chat eio eio.unix piaf uri))

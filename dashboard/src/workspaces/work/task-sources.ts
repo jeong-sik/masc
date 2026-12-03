@@ -70,14 +70,19 @@ function decodeExecutionTasks(raw: unknown): ExecutionTasks {
   return { tasks, omitted, retained: diagnostics?.cache_state === 'stale' }
 }
 
-export function loadTaskSources(reason: FetchReason) {
+export function loadTaskSources(reason: FetchReason, selection: 'all' | 'retryable-failures' = 'all') {
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve([])
   const options = { ttlMs: 10_000, topics: taskTopics, reason }
+  function read<T>(key: string, url: string, decode: (raw: unknown) => T) {
+    if (selection === 'retryable-failures') {
+      const previous = resourceCache.peek<T>(key)
+      if (previous?.kind !== 'failed' || !previous.retryable) return
+    }
+    return resourceCache.fetch(key, signal => apiGet(url, { signal, decode }), options)
+  }
   return Promise.all([
-    resourceCache.fetch(planningKey, (signal) =>
-      apiGet('/api/v1/dashboard/planning', { signal, decode: decodePlanningTasks }), options),
-    resourceCache.fetch(executionKey, (signal) =>
-      apiGet('/api/v1/dashboard/execution?light=true&view=tasks', { signal, decode: decodeExecutionTasks }), options),
+    read(planningKey, '/api/v1/dashboard/planning', decodePlanningTasks),
+    read(executionKey, '/api/v1/dashboard/execution?light=true&view=tasks', decodeExecutionTasks),
   ])
 }
 

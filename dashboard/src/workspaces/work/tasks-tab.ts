@@ -20,7 +20,7 @@ import './schedule.css'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { formatRelativeTime } from '../../lib/format-time'
 import { WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   authSession, canAccessAdmin, canAccessMemberWorkspace, canManageWorkspaceContent, canWriteWorkspaceContent,
   isEpochCurrent, isSharedWorkspaceReadOnly, sessionEpoch,
@@ -326,6 +326,10 @@ export function TasksTab(props: TasksTabProps) {
   const loadSchedulesRef = useRef(loadSchedules)
   loadSchedulesRef.current = loadSchedules
   useWorkTaskSources(!props.readsOwnedByWorkspace)
+  useLayoutEffect(() => {
+    // The tab can arrive after a transient failure in the earlier workspace read.
+    if (props.readsOwnedByWorkspace) void loadTaskSources('mount', 'retryable-failures')
+  }, [props.readsOwnedByWorkspace, epoch])
   useEffect(() => {
     if (!canReadMember) return
     void loadSchedules('mount')

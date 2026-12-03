@@ -9,6 +9,7 @@ import { resourceCache } from '../../core/resource-cache'
 import { resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { WorkWorkspace } from './index'
+import { executionKey, loadTaskSources, planningKey } from './task-sources'
 
 const tab = vi.hoisted(() => {
   let open!: () => void
@@ -65,4 +66,56 @@ it('loads the selected Task rows before the tab, and never adopts a retired sess
   expect(view.container.textContent).not.toContain('Retired workspace row')
   expect(calls).toHaveLength(2)
   expect(calls.map(call => call.url)).toEqual(Array(2).fill('/api/v1/dashboard/execution?light=true&view=tasks'))
+})
+
+it.each([
+  { planning: 503, execution: 400, onRetry: 200, expected: [2, 1], final: ['value', 'failed'] },
+  { planning: 403, execution: 503, onRetry: 200, expected: [1, 2], final: ['failed', 'value'] },
+  { planning: 200, execution: 200, onRetry: 200, expected: [1, 1], final: ['value', 'value'] },
+  { planning: 200, execution: 503, onRetry: 503, expected: [1, 2], final: ['value', 'failed'] },
+])('retries each earlier read only when its failure was retryable ($planning, $execution)', async ({ planning, execution, onRetry, expected, final }) => {
+  authSession.value = makeSignedInSession({ role: 'worker' })
+  resetRouterForTests('/work/tasks')
+  tab.open()
+  const { TasksTab } = await import('./tasks-tab')
+  const reads: [number, number] = [0, 0]
+  const initial: [number, number] = [planning, execution]
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    const index = url === '/api/v1/dashboard/planning' ? 0 : url.startsWith('/api/v1/dashboard/execution?') ? 1 : null
+    if (index === null) return Response.json({ items: [], schedules: [] })
+    reads[index]++
+    const status = reads[index] === 1 ? initial[index] : onRetry
+    return Response.json(status === 200 ? { tasks: [], goals: [] } : { error: 'Fixture failure' }, { status })
+  }))
+  await loadTaskSources('mount')
+  expect(reads).toEqual([1, 1])
+  render(h(TasksTab, { subroute: 'tasks', onNavigate: vi.fn(), onInspect: vi.fn(), readsOwnedByWorkspace: true }))
+  await waitFor(() => expect([resourceCache.peek(planningKey)?.kind, resourceCache.peek(executionKey)?.kind]).toEqual(final))
+  expect(reads).toEqual(expected)
+})
+
+it('keeps a read still running when the tab opens and leaves a later failure visible', async () => {
+  authSession.value = makeSignedInSession({ role: 'worker' })
+  resetRouterForTests('/work/tasks')
+  tab.open()
+  const { TasksTab } = await import('./tasks-tab')
+  let finish!: (response: Response) => void
+  let reads = 0
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input).startsWith('/api/v1/dashboard/execution?')) {
+      reads++
+      return new Promise<Response>(resolve => { finish = resolve })
+    }
+    return Response.json({ tasks: [], goals: [], items: [], schedules: [] })
+  }))
+  const earlier = loadTaskSources('mount')
+  await waitFor(() => expect(reads).toBe(1))
+  const view = render(h(TasksTab, { subroute: 'tasks', onNavigate: vi.fn(), onInspect: vi.fn(), readsOwnedByWorkspace: true }))
+  await act(async () => {
+    finish(Response.json({ error: 'Failure after mount' }, { status: 503 }))
+    await earlier
+  })
+  await waitFor(() => expect(view.container.textContent).toContain('Failure after mount'))
+  expect(reads).toBe(1)
 })

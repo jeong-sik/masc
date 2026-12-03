@@ -343,6 +343,7 @@ Native Stack 하나로 만들어요. 맨 위 PR 하나로 같이 병합해요.
 3. 다섯 곳(3.4)의 구분이 정말 필요한가요? 이 RFC 는 동작을 그대로 옮기기만 해요.
    - TOML 재적용을 예로 들어요. 설정 오류로 실패하는 Keeper 는 고친 TOML 을 받아야 회복할 수 있어요.
    - 그런데 지금은 실패 중이라는 이유로 재적용을 건너뛰어요.
+   - TOML 재적용은 8절에서 건너뛰지 않기로 정했어요. 나머지 네 곳은 남은 질문이에요.
 
 ## 8. 구현에서 정한 것
 
@@ -356,6 +357,9 @@ Native Stack 하나로 만들어요. 맨 위 PR 하나로 같이 병합해요.
 | 재시작 뒤 이어받은 실패 수 | store 에 남은 실패 수가 있으면 turn 이 한 번 성공할 때까지 `failing` 이에요. 시작 시각은 `None` 이에요. | 전에는 `healthy` 이면서 `last_failure` 에 실패 수가 보였어요. 같은 사실을 두 값이 다르게 말했어요. |
 | Running → Stopped | 예전에 `Failing` 이던 상태에서 drain 이 끝나고 stop 을 받으면 이제 Stopped 로 가요. | 예전 전이 규칙은 `Failing → Stopped` 를 막았어요. 운영자 stop 을 따르는 쪽으로 바뀌어요. |
 | composite snapshot | `measurement`, `invariants.event_priority_monotone`, `phase_diagnosis.conditions` 의 세 키를 지워요. 대시보드 schema 도 같은 stack 에서 맞춰요. | 값을 만드는 곳이 없어요(1.6). 세 조건은 상태 머신에서 사라져요. |
+| TOML 재적용 | 실패 관측과 상관없이 모든 Running 에 재적용해요. 열린 질문 3 의 첫 사례를 이렇게 정했어요. | 3.4 대로 건너뛰면 채팅 실패나 재시작 뒤 이어받은 실패 수만으로도 건너뛰어요. 그러면 설정 오류로 실패하는 Keeper 가 고친 TOML 을 받지 못해 손으로 재시작할 때까지 실패해요(#56628 리뷰). |
+| `keeper_fibers` | runtime health 의 `keeper_fibers` 가 실패 중인 Keeper 도 세요. | `count_running` 이 모든 Running 을 세게 되면서 두 fiber 수가 달라졌어요. 실패 중인 Keeper 의 fiber 도 살아 있어요. |
+| `Decision_active_guard_ok` | 지워요. | 이것을 적던 유일한 곳은 turn measurement 를 기다렸는데, 그 값을 만드는 event 가 없었어요. `Decision_guard_ok` 단계 자체는 `[@@deriving tla]` 와 묶여 있어 남겨요. |
 | `Precondition_violation` | 남겨요. | `keeper_supervisor_launch.ml:215` 의 `supervisor_lane_fork` 가 아직 만들어요. |
 | `KeeperStateMachine_TTrace_*` | 저장소에는 없었어요. ignore 규칙만 지워요. | TLC 가 로컬에 남긴 파일이라 git 이 추적하지 않았어요. |
 | `keeper_invariant_check` | 남겨요. 지운 조건과 event 만 뺐어요. | 열린 질문 2 예요. |

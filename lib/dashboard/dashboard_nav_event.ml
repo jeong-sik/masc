@@ -5,7 +5,7 @@ type event =
   ; section : string option
   }
 
-(* Mirror of dashboard/src/types/sse.ts:VALID_TABS. *)
+(* Surface names this endpoint accepts. *)
 let valid_surfaces =
   [ "overview"
   ; "monitoring"
@@ -25,9 +25,7 @@ let valid_surfaces =
   ]
 ;;
 
-(* Mirror of dashboard/src/config/navigation.ts:DASHBOARD_SECTION_ITEMS.
-   Hidden support sections remain directly reachable and continue to fire
-   telemetry. *)
+(* Section names this endpoint accepts for each surface. *)
 let valid_sections =
   [ ( "monitoring"
     , [ "observatory"

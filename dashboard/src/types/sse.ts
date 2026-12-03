@@ -329,27 +329,3 @@ export interface JournalEntry {
 // --- Sort modes ---
 
 export type BoardSortMode = 'hot' | 'trending' | 'recent' | 'updated' | 'discussed'
-
-// --- Route state ---
-
-export interface RouteState {
-  tab: TabId
-  params: Record<string, string>
-  postId: string | null
-}
-
-export const VALID_TABS = [
-  'overview',
-  'monitoring',
-  'keepers',
-  'board',
-  'schedule',
-  'fusion',
-  'connectors',
-  'workspace',
-  'logs',
-  'settings',
-  'approvals',
-] as const
-
-export type TabId = typeof VALID_TABS[number]

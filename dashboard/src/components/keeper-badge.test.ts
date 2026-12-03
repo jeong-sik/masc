@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { h, render } from 'preact'
+import { batch } from '@preact/signals'
 import { fireEvent, waitFor } from '@testing-library/preact'
 import {
   authSession,
@@ -63,6 +64,14 @@ describe('kSigil', () => {
 describe('KeeperBadge & authenticated portrait cache', () => {
   let container: HTMLDivElement
   const origFetch = globalThis.fetch
+
+  function pendingTransport() {
+    const requests: Array<{ signal: AbortSignal; respond: (response: Response) => void }> = []
+    const fetch: typeof globalThis.fetch = (_url, init) => new Promise(resolve => {
+      requests.push({ signal: init!.signal!, respond: resolve })
+    })
+    return { requests, fetch }
+  }
 
   beforeEach(() => {
     resetAuthStateForTests()
@@ -131,6 +140,154 @@ describe('KeeperBadge & authenticated portrait cache', () => {
     // Session epoch bump revokes cached blob URLs
     bumpSessionEpoch()
     expect(revokeObjSpy).toHaveBeenCalledWith('blob:keeper-portrait-1')
+  })
+
+  it('cancels a shared portrait when its last badge leaves and keeps a replacement request alive', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:current')
+    const { requests, fetch } = pendingTransport()
+    globalThis.fetch = fetch
+    const badge = (key: string) => h(KeeperBadge, { key, id: 'shared', portrait: true })
+    render(h('div', null, badge('first'), badge('second')), container)
+    await waitFor(() => expect(requests).toHaveLength(1))
+    render(h('div', null, badge('second')), container)
+    expect(requests[0]!.signal.aborted).toBe(false)
+    render(null, container)
+    expect(requests[0]!.signal.aborted).toBe(true)
+
+    render(badge('returning'), container)
+    await waitFor(() => expect(requests).toHaveLength(2))
+    // A transport can complete after cancellation, even after a new visit starts.
+    requests[0]!.respond(new Response(new Blob(['old'], { type: 'image/png' })))
+    const url = keeperPortraitUrl('shared')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(create).not.toHaveBeenCalled()
+    const samePortrait = loadAuthenticatedPortrait(url)
+    expect(requests).toHaveLength(2)
+    requests[1]!.respond(new Response(new Blob(['current'], { type: 'image/png' })))
+    expect(await samePortrait).toBe('blob:current')
+    await waitFor(() => expect(container.querySelector('img')?.src).toBe('blob:current'))
+    expect(create).toHaveBeenCalledTimes(1)
+  })
+
+  it('aborts an in-flight body read when the session changes', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    let finishBody!: () => void
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1]))
+        finishBody = () => controller.close()
+      },
+    })
+    let signal: AbortSignal | null | undefined
+    const create = vi.spyOn(URL, 'createObjectURL')
+    const loading = loadAuthenticatedPortrait(keeperPortraitUrl('old-session'), async (_url, init) => {
+      signal = init?.signal
+      return new Response(body, { headers: { 'Content-Type': 'image/png' } })
+    })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    bumpSessionEpoch()
+    expect(signal?.aborted).toBe(true)
+    finishBody()
+    expect(await loading).toBeNull()
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('keeps a new epoch request started before batched session notifications run', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:next-epoch')
+    const { requests, fetch } = pendingTransport()
+    const url = keeperPortraitUrl('batched')
+    const old = loadAuthenticatedPortrait(url, fetch)
+    const current = batch(() => {
+      bumpSessionEpoch()
+      return loadAuthenticatedPortrait(url, fetch)
+    })
+    expect(requests.map(r => r.signal.aborted)).toEqual([true, false])
+    requests[0]!.respond(new Response(null, { status: 404 }))
+    requests[1]!.respond(new Response(new Blob(['current'], { type: 'image/png' })))
+    expect(await old).toBeNull()
+    expect(await current).toBe('blob:next-epoch')
+    expect(await loadAuthenticatedPortrait(url, fetch)).toBe('blob:next-epoch')
+    expect(requests).toHaveLength(2)
+  })
+
+  it('keeps a replacement started by an abort listener on the old worker', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:replacement')
+    const { requests, fetch } = pendingTransport()
+    const url = keeperPortraitUrl('reentrant')
+    const old = loadAuthenticatedPortrait(url, fetch)
+    let replacement: Promise<string | null> | undefined
+    requests[0]!.signal.addEventListener('abort', () => {
+      replacement = loadAuthenticatedPortrait(url, fetch)
+    })
+    bumpSessionEpoch()
+    const joined = loadAuthenticatedPortrait(url, fetch)
+    expect(requests.map(r => r.signal.aborted)).toEqual([true, false])
+    requests[0]!.respond(new Response(null, { status: 404 }))
+    requests[1]!.respond(new Response(new Blob(['current'], { type: 'image/png' })))
+    expect(await Promise.all([old, replacement, joined])).toEqual([null, 'blob:replacement', 'blob:replacement'])
+  })
+
+  it('keeps a new reader opened while revoking a previous epoch blob URL', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:old').mockReturnValueOnce('blob:new')
+    const { requests, fetch } = pendingTransport()
+    const url = keeperPortraitUrl('revoked')
+    const previous = loadAuthenticatedPortrait(url, fetch)
+    requests[0]!.respond(new Response(new Blob(['old'], { type: 'image/png' })))
+    expect(await previous).toBe('blob:old')
+    let replacement: Promise<string | null> | undefined
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {
+      replacement = loadAuthenticatedPortrait(url, fetch)
+    })
+    bumpSessionEpoch()
+    const joined = loadAuthenticatedPortrait(url, fetch)
+    expect(revoke.mock.calls).toEqual([['blob:old']])
+    expect(requests).toHaveLength(2)
+    expect(requests[1]!.signal.aborted).toBe(false)
+    requests[1]!.respond(new Response(new Blob(['new'], { type: 'image/png' })))
+    expect(await Promise.all([replacement, joined])).toEqual(['blob:new', 'blob:new'])
+  })
+
+  it('shares the worker with a direct reader that joins inside the first fetch', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:shared')
+    const { requests, fetch } = pendingTransport()
+    const reader = new AbortController()
+    const url = keeperPortraitUrl('joined')
+    let direct: Promise<string | null> | undefined
+    const first = loadAuthenticatedPortrait(url, (input, init) => {
+      const response = fetch(input, init)
+      direct = loadAuthenticatedPortrait(url, fetch)
+      reader.abort()
+      return response
+    }, reader.signal)
+    expect(requests.map(r => r.signal.aborted)).toEqual([false])
+    requests[0]!.respond(new Response(new Blob(['shared'], { type: 'image/png' })))
+    expect(await Promise.all([first, direct])).toEqual([null, 'blob:shared'])
+  })
+
+  it.each(['last reader', 'session'] as const)('registers the worker before transport cancels the %s', async reason => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:retry')
+    const { requests, fetch } = pendingTransport()
+    const reader = new AbortController()
+    const url = keeperPortraitUrl('synchronous-cancel')
+    const old = loadAuthenticatedPortrait(url, (input, init) => {
+      const result = fetch(input, init)
+      if (reason === 'last reader') reader.abort()
+      else bumpSessionEpoch()
+      return result
+    }, reader.signal)
+    const workerAborted = requests[0]!.signal.aborted
+    requests[0]!.respond(new Response(null, { status: 404 }))
+    expect(await old).toBeNull()
+    const retryFetch = vi.fn(async () => new Response(new Blob(['retry'], { type: 'image/png' })))
+    const retried = await loadAuthenticatedPortrait(url, retryFetch)
+    expect({ workerAborted, fetches: retryFetch.mock.calls.length, retried })
+      .toEqual({ workerAborted: true, fetches: 1, retried: 'blob:retry' })
   })
 
   it('does not request portraits for player or signed-out sessions', async () => {

@@ -663,7 +663,7 @@ let select_effective_model ~requested_model loaded_models =
   | None ->
     (match loaded_models with
      | model :: _ -> loaded_model_name model
-     | [] -> String_util.trim_nonempty Env_config_runtime.Ollama.default_model)
+     | [] -> String_util.trim_nonempty Tool_local_runtime_ollama.default_model)
 
 let model_is_loaded model_id loaded_models =
   List.exists
@@ -895,7 +895,7 @@ let runtime_ollama_probe_json ~server_url ?model ?prompt ?(probe_runs = 2)
       ("server_url", `String server_url);
       ("ps_endpoint", `String (ollama_ps_url server_url));
       ("generate_endpoint", `String (ollama_generate_url server_url));
-      ("configured_default_model", Json_util.string_opt_to_json (String_util.trim_nonempty Env_config_runtime.Ollama.default_model));
+      ("configured_default_model", Json_util.string_opt_to_json (String_util.trim_nonempty Tool_local_runtime_ollama.default_model));
       ("requested_model", Json_util.string_opt_to_json (Option.bind model String_util.trim_nonempty));
       ("effective_model", Json_util.string_opt_to_json effective_model);
       ("probe_runs_requested", `Int probe_runs);

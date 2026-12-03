@@ -266,7 +266,7 @@ val runtime_ollama_probe_json :
   unit ->
   Yojson.Safe.t
 (** Top-level probe orchestrator for the Ollama at [server_url]; the tool
-    resolves that address ({!Runtime_ollama_address.local}) when the caller
+    resolves that address ({!Tool_local_runtime_ollama.local}) when the caller
     names none.  Defaults: [probe_runs=2] (accepted in
     [\[1, 4\]]), [max_tokens=16] (accepted in [\[1, 128\]]),
     [think_mode=Think_auto], [timeout_sec=6] (every positive value accepted),

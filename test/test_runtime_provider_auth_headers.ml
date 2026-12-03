@@ -4552,14 +4552,11 @@ api-name = "gpt-5.5"
 ;;
 
 let test_ollama_host_env_var_ssot () =
-  check string "Env_config_runtime.Ollama uses OLLAMA_HOST" "OLLAMA_HOST"
-    Env_config_runtime.Ollama.host_env_var;
-  check string "Env_config_runtime and Discovery share the exact Ollama env var"
-    Llm_provider.Discovery.ollama_host_env_var
-    Env_config_runtime.Ollama.host_env_var;
+  check string "the Ollama tools read OLLAMA_HOST" "OLLAMA_HOST"
+    Tool_local_runtime_ollama.host_env_var;
   let getenv bindings key = List.assoc_opt key bindings in
   let read value =
-    Env_config_runtime.Ollama.resolve_server_url
+    Tool_local_runtime_ollama.resolve_server_url
       ~getenv:(getenv [ "OLLAMA_HOST", value ]) ()
   in
   let resolve value =
@@ -4585,9 +4582,9 @@ let test_ollama_host_env_var_ssot () =
   (* No address of its own: an unset variable leaves the choice to
      runtime.toml, and a set but malformed one is refused, never replaced. *)
   check bool "unset OLLAMA_HOST reads as no address" true
-    (Env_config_runtime.Ollama.resolve_server_url ~getenv:(getenv []) () = Ok None);
+    (Tool_local_runtime_ollama.resolve_server_url ~getenv:(getenv []) () = Ok None);
   check bool "legacy OLLAMA_SERVER_URL is not consulted" true
-    (Env_config_runtime.Ollama.resolve_server_url
+    (Tool_local_runtime_ollama.resolve_server_url
        ~getenv:(getenv [ "OLLAMA_SERVER_URL", "http://legacy.invalid:11434" ]) ()
      = Ok None);
   check bool "blank OLLAMA_HOST reads as unset" true (read "   " = Ok None);

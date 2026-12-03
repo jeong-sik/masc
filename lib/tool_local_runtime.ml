@@ -219,7 +219,7 @@ let run_runtime_ollama_probe (probe : ollama_probe_args) : Core.tool_result =
   let server_url =
     match Option.bind probe.server_url String_util.trim_nonempty with
     | Some named -> Ok named
-    | None -> Runtime_ollama_address.local (Runtime.source_config ())
+    | None -> Tool_local_runtime_ollama.local (Runtime.source_config ())
   in
   match server_url with
   | Error message ->

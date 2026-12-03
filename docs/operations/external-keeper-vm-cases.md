@@ -149,6 +149,9 @@ when building the template. The setup command receives the first sandbox ID
 and a path for its endpoint TOML. It prepares SSH with a test identity and
 reads the guest's ED25519 host public key through the CubeSandbox control
 session. Write the address MASC will dial and pin that key at the address.
+The endpoint TOML must explicitly set `identity_file` and
+`known_hosts_file` to existing files using absolute paths on the machine
+running the smoke test. The smoke test checks both before starting MASC.
 
 CubeSandbox can allocate a different host-port mapping on resume. Traffic
 to the host-port mapping enters through the node's network ingress. When

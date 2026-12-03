@@ -48,10 +48,11 @@ def copy_regular(source, destination, *, source_dir=None, observation=None, rela
         if observation is not None:
             observation[relative] = [after.st_dev, after.st_ino, after.st_ctime_ns,
                                      hashlib.sha256(data).hexdigest()]
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.unlink(missing_ok=True)
-        destination.write_bytes(data)
-        destination.chmod(0o444)
+        if destination is not None:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.unlink(missing_ok=True)
+            destination.write_bytes(data)
+            destination.chmod(0o444)
     finally:
         os.close(fd)
 
@@ -66,14 +67,16 @@ def copy_tree(source, destination, *, source_dir=None, observation=None, relativ
     fd = os.open(source, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=source_dir)
     try:
         before = os.fstat(fd)
-        destination.mkdir(parents=True, exist_ok=True)
+        if destination is not None:
+            destination.mkdir(parents=True, exist_ok=True)
         for name in sorted(os.listdir(fd)):
             child = f"{relative}/{name}" if relative else name
+            target = None if destination is None else destination / name
             mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
             if stat.S_ISDIR(mode):
-                copy_tree(name, destination / name, source_dir=fd, observation=observation, relative=child)
+                copy_tree(name, target, source_dir=fd, observation=observation, relative=child)
             elif stat.S_ISREG(mode):
-                copy_regular(name, destination / name, source_dir=fd, observation=observation, relative=child)
+                copy_regular(name, target, source_dir=fd, observation=observation, relative=child)
             else:
                 raise InputRefused("grading input file kind refused: " + name)
         after = os.fstat(fd)
@@ -126,9 +129,8 @@ def prepare_snapshot(case_dir, workspace, snapshot, *, worker_workspace=None):
             protected_unchanged = protected_unchanged and len(original) == 4 and (
                 original[3] == hashlib.sha256(destination.read_bytes()).hexdigest())
     if observed is not None:
-        with tempfile.TemporaryDirectory(prefix="masc-check-pristine-") as tmp:
-            pristine = {}
-            copy_tree(case_dir / "workspace", Path(tmp) / "workspace", observation=pristine)
+        pristine = {}
+        copy_tree(case_dir / "workspace", None, observation=pristine)
         protected = {str(path) for path in protected_files(case)}
         def source_digests(rows):
             return {path: item[3] for path, item in rows.items() if len(item) == 4 and path not in protected}

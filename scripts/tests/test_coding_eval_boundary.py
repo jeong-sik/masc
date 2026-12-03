@@ -30,12 +30,90 @@ def load(name):
 
 
 sandbox = load("coding_eval_sandbox")
+sys.modules.setdefault("coding_eval_sandbox", sandbox)
+worker_check = load("coding_eval_worker_check")
 inputs = load("coding_eval_inputs")
 memory = load("coding_eval_memory")
 DOCKER_IMAGE = None
 
 
 class CodingBoundary(unittest.TestCase):
+    def test_post_edit_check_requires_the_workers_workspace_and_typed_exit(self):
+        case_dir = ROOT / "benchmarks/coding/cases/l1-context-state-resolution"
+        case = json.loads((case_dir / "case.json").read_text())
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run = root / "run-one"
+            keeper = "coding-eval-" + run.name
+            workspace = root / keeper / "workspace"
+            shutil.copytree(case_dir / "workspace", workspace)
+            run.mkdir()
+            traces = root / "keepers" / keeper / "raw-traces"
+            traces.mkdir(parents=True)
+            path = traces / "worker.jsonl"
+            session = "fixture-trace"
+            sandbox.write_receipt(run / "msg-submit.json", {"operation_id": "admitted"})
+            sandbox.write_receipt(run / "operation-final.json", {"operation_id": "admitted", "outcome_ref": session + "#3"})
+            sandbox.write_receipt(run / "worker-turn.json", {"trace_id":session, "turn_ref":session + "#3", "keeper":keeper})
+            events = []
+            def event(kind, **fields):
+                events.append(dict(trace_version=4, session_id=session, worker_run_id="worker",
+                                   seq=len(events) + 1, record_type=kind, **fields))
+                path.write_text("".join(json.dumps(item) + "\n" for item in events))
+            def tool(name, call, args, result):
+                event("tool_execution_started", tool_name=name, tool_use_id=call, tool_input=args)
+                event("tool_execution_finished", tool_name=name, tool_use_id=call,
+                      tool_error=False, tool_result=json.dumps(result))
+            def grade():
+                info = {}
+                with tempfile.TemporaryDirectory() as destination:
+                    sandbox.prepare_snapshot(case_dir, workspace, Path(destination), worker_workspace=info)
+                sandbox.write_receipt(run / "verify-receipt.json", {"inputs":{"worker_workspace":info}})
+            def score():
+                return worker_check.classify(case, traces, run, keeper)
+            event("run_started")
+            shutil.copyfile(case_dir / "solution/current_region.txt", workspace / "current_region.txt")
+            tool("Edit", "edit", {}, {})
+            event("run_finished")
+            self.assertEqual(score()["state"], "not_run")
+            events.pop()
+            path.write_text("".join(json.dumps(item) + "\n" for item in events))
+            worker_check.observe(workspace, traces, run)
+            code = subprocess.run(["bash", "check.sh"], cwd=workspace, capture_output=True).returncode
+            self.assertEqual(code, 0)
+            loc = {"scope":"playground_subpath", "playground_root":str(workspace.parent),
+                   "relative_cwd":"workspace", "cwd":str(workspace)}
+            body = {"typed":True, "ok":True, "status":{"kind":"exit","code":code}, "execution_location":loc}
+            args = {"argv":["bash","check.sh"]}
+            prefix = events.copy()
+            for arguments, result, expected in [
+                (args, body, "ran"),
+                ({"command":"bash check.sh"}, body, "ran"),
+                (args, dict(body, ok=False, status={"kind":"exit","code":1}), "ran"),
+                ({"argv":["pwd"]}, body, "unreported"),
+                (args, dict(body, execution_location=dict(loc, relative_cwd="elsewhere")), "unreported")
+            ]:
+                events[:] = prefix
+                tool("Execute", "check", arguments, result)
+                event("run_finished")
+                grade()
+                with self.subTest(arguments=arguments, result=result):
+                    actual = score()
+                    self.assertEqual(actual["state"], expected)
+                    if expected == "ran":
+                        self.assertEqual(actual["exit_code"], result["status"]["code"])
+            events[:] = prefix
+            tool("Execute", "check", args, body)
+            with (workspace / "current_region.txt").open("a") as out:
+                out.write("later version\n")
+            event("run_finished")
+            grade()
+            self.assertEqual(score()["state"], "unreported")
+            observation = run / "worker-turn.json"
+            sandbox.write_receipt(observation, {"trace_id":"different", "turn_ref":session + "#3", "keeper":keeper})
+            with self.assertRaises(ValueError):
+                score()
+
     def test_coverage_belongs_to_one_settled_episode(self):
         usage = {"input_tokens": 24, "output_tokens": 6, "cost_usd": 0.25}
         fixture = ROOT / "test/fixtures/coding_eval_operation_response.sh"

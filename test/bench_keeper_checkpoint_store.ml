@@ -10,9 +10,8 @@
       after the assistant tool call, save after its result, save once more for
       the context injection stage. Rolling history snapshots are archived on
       [Turn_closes] saves rather than mid-turn [Turn_continues] saves;
-    - reads the exact snapshot while the store still holds what it wrote
-      (Librarian's case during a Keeper's run), and again after dropping it;
-    - drops what the store keeps and loads the history through
+    - reads the exact snapshot (Librarian's case during a Keeper's run);
+    - drops the Keeper's proof and loads the history through
       [load_agent_core_for_save], the first turn after a restart.
 
     [write_B] counts the average successful logical payload bytes a round
@@ -190,19 +189,17 @@ let run_case ~history_retained spec =
     |> Result.map_error Store.checkpoint_ref_load_error_to_string
     |> get "exact snapshot"
   in
-  let (_ : Store.exact_checkpoint_snapshot), exact_held_ms = timed exact in
-  Store.forget_written_lineages ~session_root:root ~keeper_name;
-  let (_ : Store.exact_checkpoint_snapshot), exact_cold_ms = timed exact in
-  Store.forget_written_lineages ~session_root:root ~keeper_name;
+  let (_ : Store.exact_checkpoint_snapshot), exact_ms = timed exact in
+  Store.forget_turn_proofs ~session_root:root ~keeper_name;
   let (_ : Agent_core.Checkpoint.t), cold_load_ms =
     timed (fun () ->
       Store.load_agent_core_for_save ~keeper_name ~session_dir ~session_id
       |> Result.map_error (fun (_ : Store.checkpoint_load_error) -> "cold load failed")
       |> get "load")
   in
-  Printf.printf "%-10s %8d %7d %8.1f %9.1f %9.1f %14.1f %8.1f %9.1f %9.1f %8.1f\n%!" spec
+  Printf.printf "%-10s %8d %7d %8.1f %9.1f %9.1f %14.1f %8.1f %9.1f %8.1f\n%!" spec
     (List.length initial) images (mb file_after_first) first_save_ms (median round_ms)
-    (float_of_int round_written /. float_of_int rounds) (mb disk) exact_held_ms exact_cold_ms cold_load_ms
+    (float_of_int round_written /. float_of_int rounds) (mb disk) exact_ms cold_load_ms
 
 let () =
   let cases =
@@ -215,6 +212,6 @@ let () =
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let history_retained = Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained in
-  Printf.printf "%-10s %8s %7s %8s %9s %9s %14s %8s %9s %9s %8s\n" "case" "messages" "images"
-    "file_MiB" "save_ms" "round_ms" "write_B" "disk_MiB" "exact_ms" "exact_cold" "cold_ms";
+  Printf.printf "%-10s %8s %7s %8s %9s %9s %14s %8s %9s %8s\n" "case" "messages" "images"
+    "file_MiB" "save_ms" "round_ms" "write_B" "disk_MiB" "exact_ms" "cold_ms";
   List.iter (run_case ~history_retained) cases

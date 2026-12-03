@@ -87,7 +87,7 @@ let save_turns ?system_prompt ~root ~session_id ~marker turns =
     (match Object_store.write ~session_dir plan.objects with
      | Ok (_ : int) -> ()
      | Error error -> fail (Object_store.write_error_to_string error));
-    if index = turns then plan else save (index + 1) (Some plan.head) plan.decoded.messages
+    if index = turns then plan else save (index + 1) (Some plan.head) messages
   in
   save 1 None []
 
@@ -121,16 +121,19 @@ let object_files root session_id =
     |> List.concat_map (fun prefix -> Sys.readdir (Filename.concat objects prefix) |> Array.to_list)
     |> List.sort String.compare
 
-(* The head loads back whole from what the session holds. *)
-let loads root session_id (plan : O.plan) =
+(* What a load of the plan's head gives from what the session holds. *)
+let loaded root session_id (plan : O.plan) =
   match O.head_of_string plan.head_bytes with
   | Error error -> fail (O.load_error_to_string error)
   | Ok head ->
-    (match O.load (O.create_memo ()) ~read_object:(Object_store.read ~session_dir:(session_dir root session_id)) head with
-     | Ok checkpoint ->
-       check int "the head loads every message" (List.length plan.decoded.messages)
-         (List.length checkpoint.messages)
+    (match O.load_read_only ~read_object:(Object_store.read ~session_dir:(session_dir root session_id)) head with
+     | Ok checkpoint -> checkpoint
      | Error error -> fail (O.load_error_to_string error))
+
+(* The head loads back whole from what the session holds. *)
+let loads root session_id (plan : O.plan) =
+  check int "the head loads every message" (O.message_count plan.head.history)
+    (List.length (loaded root session_id plan).messages)
 
 let register root keeper_name =
   write
@@ -281,17 +284,17 @@ let test_every_root_keeps_what_it_reaches () = with_root (fun root ->
   let archived = save_turns ~root ~session_id:main ~marker:"archived" 2 in
   write
     (Filename.concat (session_dir root main)
-       (Checkpoint.agent_core_history_snapshot_id_of_checkpoint archived.decoded))
+       (Checkpoint.agent_core_history_snapshot_id_of_checkpoint (loaded root main archived)))
     archived.head_bytes;
   (* The store links a history archive to the canonical it copies. *)
   Unix.link (canonical root main)
     (Filename.concat (session_dir root main)
        (Checkpoint.agent_core_history_snapshot_id_of_checkpoint
-          { current.decoded with Agent_core.Checkpoint.created_at = 2000.0 }));
+          { (loaded root main current) with Agent_core.Checkpoint.created_at = 2000.0 }));
   (* A retained checkpoint an earlier binary wrote as a whole document. *)
   write
     (List.fold_left Filename.concat (session_dir root main) [ Checkpoint.retained_dirname; "earlier.json" ])
-    (earlier_document archived.decoded);
+    (earlier_document (loaded root main archived));
   let accepted = save_turns ~root ~session_id:main ~marker:"accepted" 2 in
   write
     (List.fold_left Filename.concat (session_dir root main)
@@ -549,11 +552,50 @@ let test_periodic_sweep_respects_min_age_and_removes_old_orphans () = with_root 
     loads root session_id current
   | Error error -> fail (Sweep.error_to_string error))
 
+(* A save writes its objects before the head that names them. A periodic
+   sweep that runs while a Keeper's save is writing leaves that session
+   alone, even an object it would otherwise remove; once the save has
+   finished the next sweep removes it. *)
+let test_periodic_sweep_skips_a_session_a_save_is_writing () = with_root (fun root ->
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let session_id = "trace-in-flight" in
+  let orphan = save_turns ~root ~session_id ~marker:"orphan" 1 in
+  let orphan_bundle = object_path root session_id (only_bundle orphan) in
+  let aged = Unix.gettimeofday () -. 7200.0 in
+  Unix.utimes orphan_bundle aged aged;
+  let periodic () =
+    match Sweep.run_periodic ~min_age_seconds:3600.0 ~runtime_root:root ~memory_dir:(memory_dir root) with
+    | Ok (_ : Sweep.report) -> ()
+    | Error error -> fail (Sweep.error_to_string error)
+  in
+  let swept_during_the_save = ref false in
+  (match
+     Checkpoint.For_testing.save_agent_core_for_keeper_with_before_stage
+       ~before_stage:(function
+         | Masc.Keeper_fs.Payload_fsync when not !swept_during_the_save ->
+           swept_during_the_save := true;
+           periodic ();
+           check bool "the sweep during the save left the session's objects" true
+             (Sys.file_exists orphan_bundle)
+         | _ -> ())
+       ~keeper_name:"in-flight-keeper" ~session_dir:(session_dir root session_id) ~history_retained:0
+       ~boundary:O.Turn_closes
+       (checkpoint ~session_id [ message Agent_core.Types.User "saved while swept" ])
+   with
+   | Ok _ -> ()
+   | Error detail -> fail ("save: " ^ detail));
+  check bool "a sweep ran while the save was writing" true !swept_during_the_save;
+  periodic ();
+  check bool "the sweep after the save removed the aged object" false (Sys.file_exists orphan_bundle))
+
 let () =
   run "keeper_checkpoint_object_sweep"
     [ ( "sweep"
       , [ test_case "every root keeps what it reaches" `Quick test_every_root_keeps_what_it_reaches
         ; test_case "a linked session root is swept" `Quick test_a_linked_session_root_is_swept
+        ; test_case "a periodic sweep skips a session a save is writing" `Quick
+            test_periodic_sweep_skips_a_session_a_save_is_writing
         ; test_case "an earlier version is not a root" `Quick test_an_earlier_version_is_not_a_root
         ; test_case "a head it cannot read removes nothing" `Quick
             test_a_head_it_cannot_read_removes_nothing

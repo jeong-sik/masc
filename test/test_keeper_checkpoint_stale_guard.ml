@@ -90,15 +90,14 @@ let content_digest_of_head bytes =
   | Ok head -> (Agent_core.Checkpoint_objects.head_content_digest head :> string)
   | Error error -> fail (Agent_core.Checkpoint_objects.load_error_to_string error)
 
-(* What the head and its objects hold, read back through the store. A save
-   without a lineage keeps no value, so the load reads the files. *)
+(* What the head and its objects hold, read back through the store. *)
 let stored_value ~session_dir ~session_id =
   match Keeper_checkpoint_store.load_agent_core ~session_dir ~session_id with
   | Ok checkpoint -> checkpoint
   | Error error -> fail (Keeper_checkpoint_store.checkpoint_load_error_to_string error)
 
 (* The value the head at [path] and its objects hold, decoded here without
-   the store, so no kept value can answer for them. *)
+   the store. *)
 let decode_head_files ~session_dir path =
   match Agent_core.Checkpoint_objects.head_of_string (Fs_compat.load_file path) with
   | Error error -> fail (Agent_core.Checkpoint_objects.load_error_to_string error)
@@ -247,7 +246,7 @@ let test_transcript_is_validated_on_the_pool () =
   Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
   let session_dir = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
-  let suffix = "offload_checkpoint_cpu" in
+  let suffix = "offload_checkpoint_save_cpu" in
   let jobs_before = pool_jobs_named suffix in
   (match
      Keeper_checkpoint_store.save_agent_core_classified ~boundary:Agent_core.Checkpoint_objects.Turn_closes
@@ -271,7 +270,7 @@ let test_valid_save_runs_a_single_pool_job () =
   Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
   let sid = "single-pool-job-save" in
   let keeper_name = "single-pool-job-keeper" in
-  let cpu_suffix = "offload_checkpoint_cpu" in
+  let cpu_suffix = "offload_checkpoint_save_cpu" in
   let head_encode_suffix = "save_encoded_durable_atomic_from_with" in
   let history_list_suffix = "list_agent_core_history_files" in
   let save ~turn_count ~created_at ~marker =
@@ -2671,50 +2670,10 @@ let test_checkpoint_read_refuses_a_symlinked_canonical_file () =
       (Keeper_checkpoint_store.checkpoint_load_error_to_string error)
   | Ok _ -> fail "symlinked canonical file was followed"
 
-(* RFC main-domain-scheduler-latency §8 P4b step 2. After a save, a load
-   answers from the decode of the bytes that save wrote and does not read the
-   file. The answer is the file's decode, not the value that was saved: the
-   wire does not carry [ToolResult.json]. *)
-let checkpoint_with_parsed_tool_result ~session_id ~turn_count =
-  let open Agent_core.Types in
-  let message role content = { origin = Llm_provider.Types.Conversation;  role; content; name = None; tool_call_id = None; metadata = [] } in
-  { (make_checkpoint ~session_id ~turn_count ~marker:"done") with
-    Agent_core.Checkpoint.messages =
-      [ message User [ Text "count the rows" ]
-      ; message Assistant [ ToolUse { id = "t1"; name = "search"; input = `Assoc [] } ]
-      ; message
-          Tool
-          [ ToolResult
-              { tool_use_id = "t1"
-              ; content = "{\"rows\":3}"
-              ; outcome = Tool_succeeded
-              ; json = Some (`Assoc [ "rows", `Int 3 ])
-              ; content_blocks = None
-              }
-          ]
-      ; message Assistant [ Text "three rows" ]
-      ]
-  }
-;;
-
-let parsed_tool_result_json (cp : Agent_core.Checkpoint.t) =
-  List.find_map
-    (fun (m : Agent_core.Types.message) ->
-       List.find_map
-         (function
-           | Agent_core.Types.ToolResult { json; _ } -> Some json
-           | Agent_core.Types.Text _ | Agent_core.Types.Thinking _
-           | Agent_core.Types.RedactedThinking _ | Agent_core.Types.ToolUse _
-           | Agent_core.Types.Image _ | Agent_core.Types.Document _
-           | Agent_core.Types.ToolReference _ | Agent_core.Types.Audio _ | Agent_core.Types.ReasoningDetails _ -> None)
-         m.content)
-    cp.messages
-;;
-
 (* A Keeper turn's checkpoint names the runtime the turn ran on, and Keepers on
    one runtime share that name. The store learns the Keeper from the save. *)
 let shared_runtime_agent_name = "agent_core-test-runtime"
-let kept_keeper = "lineage-test-keeper"
+let kept_keeper = "proof-test-keeper"
 
 let save_kept_ok ~keeper_name ~session_dir (ckpt : Agent_core.Checkpoint.t) label =
   match
@@ -2722,7 +2681,8 @@ let save_kept_ok ~keeper_name ~session_dir (ckpt : Agent_core.Checkpoint.t) labe
       ~history_retained:(history_retained ()) ~session_dir
       { ckpt with agent_name = shared_runtime_agent_name }
   with
-  | Ok _ -> ()
+  | Ok (Keeper_checkpoint_store.Saved _) -> ()
+  | Ok (Keeper_checkpoint_store.Stale_noop _) -> fail (label ^ " was a stale noop")
   | Error e -> fail (label ^ " unexpectedly failed: " ^ e)
 ;;
 
@@ -2733,59 +2693,11 @@ let load_or_fail ~session_dir ~session_id label =
     failf "%s: %s" label (Keeper_checkpoint_store.checkpoint_load_error_to_string error)
 ;;
 
-let test_load_after_a_save_answers_from_the_written_bytes () =
-  Eio_main.run @@ fun env ->
-  ensure_fs env;
-  Eio.Switch.run @@ fun _sw ->
-  let session_dir = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
-  let sid = "written-value" in
-  let saved = checkpoint_with_parsed_tool_result ~session_id:sid ~turn_count:1 in
-  save_kept_ok ~keeper_name:kept_keeper ~session_dir saved "save turn 1";
-  let path = Keeper_checkpoint_store.agent_core_checkpoint_path ~session_dir ~session_id:sid in
-  let decoded_file = decode_head_files ~session_dir path in
-  Unix.chmod path 0o000;
-  let first, second =
-    Fun.protect ~finally:(fun () -> Unix.chmod path 0o644) @@ fun () ->
-    ( load_or_fail ~session_dir ~session_id:sid "first load of an unreadable file"
-    , load_or_fail ~session_dir ~session_id:sid "second load of an unreadable file" )
-  in
-  check bool "the saved value carried the parsed json" true
-    (parsed_tool_result_json saved = Some (Some (`Assoc [ "rows", `Int 3 ])));
-  check bool "the load gives the file's decode, json dropped" true
-    (parsed_tool_result_json first = Some None);
-  check bool "its messages equal the file's decode" true
-    (first.messages = decoded_file.messages);
-  check string "it encodes as the files' decode does" (Agent_core.Checkpoint.to_string decoded_file)
-    (Agent_core.Checkpoint.to_string first);
-  check bool "both loads hand out the same records" true (first.messages == second.messages);
-  check bool "each load gets its own context" true (first.context != second.context)
-;;
-
-(* Another writer replaces the file with the same bytes: a new inode. The kept
-   value no longer names the file, so the load reads it again. *)
-let test_load_reads_a_file_replaced_behind_the_written_value () =
-  Eio_main.run @@ fun env ->
-  ensure_fs env;
-  Eio.Switch.run @@ fun _sw ->
-  let session_dir = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
-  let sid = "written-value-replaced" in
-  save_kept_ok ~keeper_name:kept_keeper ~session_dir (checkpoint_with_parsed_tool_result ~session_id:sid ~turn_count:1)
-    "save turn 1";
-  let path = Keeper_checkpoint_store.agent_core_checkpoint_path ~session_dir ~session_id:sid in
-  let kept = load_or_fail ~session_dir ~session_id:sid "load the kept value" in
-  (match Fs_compat.save_file_atomic path (Fs_compat.load_file path) with
-   | Ok () -> ()
-   | Error detail -> fail ("replace the file: " ^ detail));
-  let reread = load_or_fail ~session_dir ~session_id:sid "load the replaced file" in
-  check bool "the replaced file was decoded again" true (reread.messages != kept.messages);
-  check bool "to the same value" true (reread.messages = kept.messages);
-  Unix.chmod path 0o000;
-  Fun.protect ~finally:(fun () -> Unix.chmod path 0o644) @@ fun () ->
-  match Keeper_checkpoint_store.load_agent_core ~session_dir ~session_id:sid with
-  | Ok _ -> fail "a value was kept for a file this process did not write"
-  | Error _ -> ()
+let load_for_save_or_fail ~keeper_name ~session_dir ~session_id label =
+  match Keeper_checkpoint_store.load_agent_core_for_save ~keeper_name ~session_dir ~session_id with
+  | Ok checkpoint -> checkpoint
+  | Error error ->
+    failf "%s: %s" label (Keeper_checkpoint_store.checkpoint_load_error_to_string error)
 ;;
 
 (* A workspace keeps every trace under one session root, as
@@ -2796,129 +2708,239 @@ let sibling_session_dir session_dir name =
   dir
 ;;
 
-(* A keeper that moves to a new trace saves a new canonical file. Its value
-   for the old file is dropped, so one agent holds one history in memory. *)
-let test_a_save_under_a_new_trace_drops_the_older_written_value () =
+(* A history big enough that encoding all of it again shows in the bytes a
+   save allocates, next to the one message a turn adds. *)
+let messages_in_the_reuse_fixture = 200
+let bytes_per_reuse_fixture_message = 20_000
+
+let fixture_text role body : Agent_core.Types.message =
+  { origin = Llm_provider.Types.Conversation
+  ; role
+  ; content = [ Agent_core.Types.Text body ]
+  ; name = None
+  ; tool_call_id = None
+  ; metadata = []
+  }
+;;
+
+let fixture_checkpoint ~session_id ~turn_count messages =
+  { (make_checkpoint ~session_id ~turn_count ~marker:"m") with
+    Agent_core.Checkpoint.messages }
+;;
+
+let fixture_history () =
+  List.init messages_in_the_reuse_fixture (fun index ->
+    fixture_text
+      (if index mod 2 = 0 then Agent_core.Types.User else Agent_core.Types.Assistant)
+      (String.make bytes_per_reuse_fixture_message 'x' ^ string_of_int index))
+;;
+
+(* How a Keeper's save was planned, read from the counter the save adds to.
+   The labels are the ones the store writes. *)
+type save_route =
+  | Onto_head
+  | In_full of string  (** why: the counter's [reason] label *)
+
+let save_route_to_string = function
+  | Onto_head -> "onto the stored head"
+  | In_full reason -> "in full (" ^ reason ^ ")"
+;;
+
+let save_route = Alcotest.testable (Fmt.of_to_string save_route_to_string) ( = )
+
+let save_route_labels = function
+  | Onto_head -> [ "route", "onto_head" ]
+  | In_full reason -> [ "route", "full"; "reason", reason ]
+;;
+
+let save_routes =
+  Onto_head
+  :: List.map
+       (fun reason -> In_full reason)
+       [ "no_proof"; "not_proven"; "objects_absent"; "rewrites_closed_turns"; "unencodable"; "unreadable" ]
+;;
+
+let save_plans route =
+  Masc.Otel_metric_store.get_metric_value
+    Keeper_metrics.(to_string CheckpointSavePlans)
+    ~labels:(save_route_labels route) ()
+  |> Option.value ~default:0.0
+;;
+
+(* A save of [next] for [keeper_name]: the route it was planned by, and the
+   bytes it allocated per byte of the document a whole-history save writes.
+   The files must hold [next] afterwards whatever the route. *)
+let save_and_measure ~keeper_name ~session_dir (next : Agent_core.Checkpoint.t) label =
+  let document_bytes = float_of_int (String.length (Agent_core.Checkpoint.to_string next)) in
+  let counted = List.map (fun route -> route, save_plans route) save_routes in
+  let before = Gc.allocated_bytes () in
+  save_kept_ok ~keeper_name ~session_dir next label;
+  let allocated = Gc.allocated_bytes () -. before in
+  let path =
+    Keeper_checkpoint_store.agent_core_checkpoint_path ~session_dir ~session_id:next.session_id
+  in
+  check string (label ^ ": the files hold what to_string writes")
+    (Agent_core.Checkpoint.to_string next)
+    (Agent_core.Checkpoint.to_string (decode_head_files ~session_dir path));
+  match List.filter (fun (route, count) -> save_plans route > count) counted with
+  | [ (route, _) ] -> route, allocated /. document_bytes
+  | [] | _ :: _ :: _ -> failf "%s: the save did not count exactly one plan route" label
+;;
+
+let save_route_of ~keeper_name ~session_dir next label =
+  fst (save_and_measure ~keeper_name ~session_dir next label)
+;;
+
+(* A save planned onto the stored head of records that a load gave encodes
+   the new message only, under a quarter of the document. A full plan of
+   those records encodes each of them again. *)
+let most_bytes_a_save_onto_the_head_may_allocate_per_document_byte = 0.25
+
+let append (cp : Agent_core.Checkpoint.t) ~turn_count body =
+  { cp with
+    Agent_core.Checkpoint.turn_count
+  ; messages = cp.messages @ [ fixture_text Agent_core.Types.User body ]
+  }
+;;
+
+(* A Keeper's save keeps the proof of the head it wrote, so its next save of
+   the same records and one more encodes that one. *)
+let test_a_save_after_its_own_save_encodes_only_the_new_messages () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun _sw ->
+  let session_dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
+  let first = fixture_checkpoint ~session_id:"after-own-save" ~turn_count:1 (fixture_history ()) in
+  save_kept_ok ~keeper_name:kept_keeper ~session_dir first "save turn 1";
+  let second = append first ~turn_count:2 "turn two" in
+  check save_route "the second save" Onto_head
+    (save_route_of ~keeper_name:kept_keeper ~session_dir second "save turn 2");
+  check save_route "the third save" Onto_head
+    (save_route_of ~keeper_name:kept_keeper ~session_dir (append second ~turn_count:3 "turn three")
+       "save turn 3")
+;;
+
+(* After a restart the turn loads the file for its save, and that load keeps
+   the proof of the head it read. [forget_turn_proofs] stands in for the
+   restart. *)
+let test_a_save_after_a_load_for_save_encodes_only_the_new_messages () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun _sw ->
+  let session_dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
+  let sid = "after-load-for-save" in
+  save_kept_ok ~keeper_name:kept_keeper ~session_dir
+    (fixture_checkpoint ~session_id:sid ~turn_count:1 (fixture_history ())) "save turn 1";
+  Keeper_checkpoint_store.forget_turn_proofs
+    ~session_root:(Filename.dirname session_dir) ~keeper_name:kept_keeper;
+  let loaded = load_for_save_or_fail ~keeper_name:kept_keeper ~session_dir ~session_id:sid "load" in
+  let route, bytes_per_document_byte =
+    save_and_measure ~keeper_name:kept_keeper ~session_dir (append loaded ~turn_count:2 "turn two")
+      "save turn 2"
+  in
+  check save_route "the save after the load" Onto_head route;
+  check bool
+    (Printf.sprintf "the save allocated %.2f bytes per document byte" bytes_per_document_byte)
+    true
+    (bytes_per_document_byte < most_bytes_a_save_onto_the_head_may_allocate_per_document_byte)
+;;
+
+(* A read-only load keeps no proof, so a save of its records plans in full. *)
+let test_a_read_only_load_keeps_no_proof () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun _sw ->
+  let session_dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
+  let sid = "read-only-load" in
+  save_kept_ok ~keeper_name:kept_keeper ~session_dir
+    (fixture_checkpoint ~session_id:sid ~turn_count:1 (fixture_history ())) "save turn 1";
+  Keeper_checkpoint_store.forget_turn_proofs
+    ~session_root:(Filename.dirname session_dir) ~keeper_name:kept_keeper;
+  let loaded = load_or_fail ~session_dir ~session_id:sid "read-only load" in
+  check save_route "the save after a read-only load" (In_full "no_proof")
+    (save_route_of ~keeper_name:kept_keeper ~session_dir (append loaded ~turn_count:2 "turn two")
+       "save turn 2")
+;;
+
+(* Another writer saves between two of the Keeper's saves. The Keeper's proof
+   names a head that is gone, so its next save plans in full onto the head
+   the other writer left, and the files hold the Keeper's history. *)
+let test_a_save_after_another_writer_plans_in_full () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun _sw ->
+  let session_dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
+  let first = fixture_checkpoint ~session_id:"another-writer" ~turn_count:1 (fixture_history ()) in
+  save_kept_ok ~keeper_name:kept_keeper ~session_dir first "save turn 1";
+  save_ok ~session_dir (append first ~turn_count:2 "the other writer's turn") "the other writer";
+  check save_route "the Keeper's save after the other writer" (In_full "not_proven")
+    (save_route_of ~keeper_name:kept_keeper ~session_dir (append first ~turn_count:3 "turn three")
+       "save turn 3")
+;;
+
+(* A Keeper keeps one proof. A save under a new trace drops the proof of the
+   older file. *)
+let test_a_save_under_a_new_trace_drops_the_older_proof () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
   Eio.Switch.run @@ fun _sw ->
   let old_dir = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir old_dir) @@ fun () ->
   let new_dir = sibling_session_dir old_dir "new-session" in
-  save_kept_ok ~keeper_name:kept_keeper ~session_dir:old_dir
-    (make_checkpoint ~session_id:"old-trace" ~turn_count:1 ~marker:"old") "save old trace";
-  let kept = load_or_fail ~session_dir:old_dir ~session_id:"old-trace" "load old trace" in
+  let old_trace = fixture_checkpoint ~session_id:"old-trace" ~turn_count:1 (fixture_history ()) in
+  save_kept_ok ~keeper_name:kept_keeper ~session_dir:old_dir old_trace "save old trace";
   save_kept_ok ~keeper_name:kept_keeper ~session_dir:new_dir
     (make_checkpoint ~session_id:"new-trace" ~turn_count:1 ~marker:"new") "save new trace";
-  let reread = load_or_fail ~session_dir:old_dir ~session_id:"old-trace" "load old trace again" in
-  check bool "the old trace is read from disk again" true (reread.messages != kept.messages);
-  check bool "the new trace answers from its written value" true
-    (let first = load_or_fail ~session_dir:new_dir ~session_id:"new-trace" "load new trace" in
-     let second = load_or_fail ~session_dir:new_dir ~session_id:"new-trace" "load new trace again" in
-     first.messages == second.messages)
+  check save_route "the old trace's next save" (In_full "no_proof")
+    (save_route_of ~keeper_name:kept_keeper ~session_dir:old_dir
+       (append old_trace ~turn_count:2 "turn two") "save old trace again")
 ;;
 
-(* The next turn starts from the loaded value and appends. Its records are the
-   ones the store's memo already encoded, so the save encodes only the new
-   message: no second document of allocation. *)
-let messages_in_the_reuse_fixture = 200
-let bytes_per_reuse_fixture_message = 20_000
-let document_bytes_per_byte_a_reusing_save_may_allocate = 4.0
-
-let test_a_save_after_a_load_encodes_only_the_new_messages () =
-  Eio_main.run @@ fun env ->
-  ensure_fs env;
-  Eio.Switch.run @@ fun _sw ->
-  let session_dir = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
-  let sid = "written-value-reuse" in
-  let text role body : Agent_core.Types.message =
-    { origin = Llm_provider.Types.Conversation;  role; content = [ Agent_core.Types.Text body ]; name = None; tool_call_id = None; metadata = [] }
-  in
-  let history =
-    List.init messages_in_the_reuse_fixture (fun index ->
-      text
-        (if index mod 2 = 0 then Agent_core.Types.User else Agent_core.Types.Assistant)
-        (String.make bytes_per_reuse_fixture_message 'x' ^ string_of_int index))
-  in
-  save_kept_ok ~keeper_name:kept_keeper ~session_dir
-    { (make_checkpoint ~session_id:sid ~turn_count:1 ~marker:"m") with
-      Agent_core.Checkpoint.messages = history }
-    "save turn 1";
-  let path = Keeper_checkpoint_store.agent_core_checkpoint_path ~session_dir ~session_id:sid in
-  let loaded = load_or_fail ~session_dir ~session_id:sid "load turn 1" in
-  (* The document a whole-history save would write. *)
-  let document_bytes = String.length (Agent_core.Checkpoint.to_string loaded) in
-  let next =
-    { loaded with
-      Agent_core.Checkpoint.turn_count = 2
-    ; messages = loaded.messages @ [ text Agent_core.Types.User "turn two" ]
-    }
-  in
-  let before = Gc.allocated_bytes () in
-  save_kept_ok ~keeper_name:kept_keeper ~session_dir next "save turn 2";
-  let allocated = Gc.allocated_bytes () -. before in
-  check string "the files hold what to_string writes" (Agent_core.Checkpoint.to_string next)
-    (Agent_core.Checkpoint.to_string (decode_head_files ~session_dir path));
-  check bool
-    (Printf.sprintf "the save allocated %.0f bytes for a %d byte document" allocated document_bytes)
-    true
-    (allocated *. document_bytes_per_byte_a_reusing_save_may_allocate
-     < float_of_int document_bytes)
-;;
-
-(* Two Keepers of one workspace each keep their own value: a save of one does
-   not drop the other's. *)
-let test_two_keepers_keep_their_written_values_side_by_side () =
+(* Two Keepers of one workspace each keep their own proof. *)
+let test_two_keepers_keep_their_proofs_side_by_side () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
   Eio.Switch.run @@ fun _sw ->
   let first_dir = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir first_dir) @@ fun () ->
   let second_dir = sibling_session_dir first_dir "second-keeper" in
-  save_kept_ok ~keeper_name:"first-keeper" ~session_dir:first_dir
-    (make_checkpoint ~session_id:"first-trace" ~turn_count:1 ~marker:"first") "save first keeper";
-  let kept = load_or_fail ~session_dir:first_dir ~session_id:"first-trace" "load first keeper" in
+  let first = fixture_checkpoint ~session_id:"first-trace" ~turn_count:1 (fixture_history ()) in
+  save_kept_ok ~keeper_name:"first-keeper" ~session_dir:first_dir first "save first keeper";
   save_kept_ok ~keeper_name:"second-keeper" ~session_dir:second_dir
     (make_checkpoint ~session_id:"second-trace" ~turn_count:1 ~marker:"second")
     "save second keeper";
-  let again = load_or_fail ~session_dir:first_dir ~session_id:"first-trace" "load first keeper again" in
-  check bool "the first keeper still answers from its value" true (again.messages == kept.messages)
+  check save_route "the first keeper's next save" Onto_head
+    (save_route_of ~keeper_name:"first-keeper" ~session_dir:first_dir
+       (append first ~turn_count:2 "turn two") "save first keeper again")
 ;;
 
-(* A writer that rewrites the file in place keeps its inode, and here its
-   size; the mtime it leaves is what names the change. *)
-let test_a_file_rewritten_in_place_is_read_again () =
+(* One Keeper name in two workspaces is two Keepers. *)
+let test_one_keeper_name_in_two_workspaces_keeps_both_proofs () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
   Eio.Switch.run @@ fun _sw ->
-  let session_dir = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
-  let sid = "rewritten-in-place" in
-  save_kept_ok ~keeper_name:kept_keeper ~session_dir (make_checkpoint ~session_id:sid ~turn_count:1 ~marker:"in place") "save";
-  let path = Keeper_checkpoint_store.agent_core_checkpoint_path ~session_dir ~session_id:sid in
-  let kept = load_or_fail ~session_dir ~session_id:sid "load the kept value" in
-  let before = Unix.stat path in
-  let bytes = Fs_compat.load_file path in
-  let fd = Unix.openfile path [ Unix.O_WRONLY ] 0 in
-  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
-    let rec write_from offset =
-      if offset < String.length bytes
-      then write_from (offset + Unix.write_substring fd bytes offset (String.length bytes - offset))
-    in
-    write_from 0);
-  Unix.utimes path before.Unix.st_atime (before.Unix.st_mtime +. 2.0);
-  let after = Unix.stat path in
-  check bool "the rewrite kept the inode and the size" true
-    (after.Unix.st_ino = before.Unix.st_ino && after.Unix.st_size = before.Unix.st_size);
-  let reread = load_or_fail ~session_dir ~session_id:sid "load the rewritten file" in
-  check bool "the rewritten file was decoded again" true (reread.messages != kept.messages)
+  let first_dir = temp_dir () in
+  let second_dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir first_dir; cleanup_dir second_dir) @@ fun () ->
+  let first =
+    fixture_checkpoint ~session_id:"first-workspace-trace" ~turn_count:1 (fixture_history ())
+  in
+  save_kept_ok ~keeper_name:kept_keeper ~session_dir:first_dir first "save first";
+  save_kept_ok ~keeper_name:kept_keeper ~session_dir:second_dir
+    (make_checkpoint ~session_id:"second-workspace-trace" ~turn_count:1 ~marker:"second")
+    "save second";
+  check save_route "the first workspace's next save" Onto_head
+    (save_route_of ~keeper_name:kept_keeper ~session_dir:first_dir
+       (append first ~turn_count:2 "turn two") "save first again")
 ;;
 
 (* Another writer renames its own checkpoint over the canonical right after
-   this save's rename, before the save has finished. The save keeps its value
-   under the identity of the file it wrote, so the next load does not match
-   the other writer's file and reads it. *)
+   this save's rename, before the save has finished. The next load reads the
+   other writer's file. *)
 let test_a_file_renamed_over_a_save_right_after_its_rename_is_read () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
@@ -2957,7 +2979,7 @@ let test_a_file_renamed_over_a_save_right_after_its_rename_is_read () =
 ;;
 
 (* The saving side keeps changing its context after the save. A load must give
-   what the file holds, not that table. *)
+   what the file holds. *)
 let test_a_load_does_not_see_context_changes_made_after_the_save () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
@@ -2974,74 +2996,6 @@ let test_a_load_does_not_see_context_changes_made_after_the_save () =
     (Agent_core.Context.get loaded.context "turn_note" = Some (`String "at save"))
 ;;
 
-let unreadable_load_refused ~session_dir ~session_id ~path label =
-  Unix.chmod path 0o000;
-  Fun.protect ~finally:(fun () -> Unix.chmod path 0o644) @@ fun () ->
-  match Keeper_checkpoint_store.load_agent_core ~session_dir ~session_id with
-  | Ok _ -> fail label
-  | Error _ -> ()
-;;
-
-(* After a restart the turn reads the file. Its load keeps what it read, so
-   the next load answers without a read and the turn's save encodes only the
-   new message. A read-only load keeps nothing. [forget_written_lineages]
-   stands in for the restart. *)
-let test_a_load_for_save_keeps_what_it_read () =
-  Eio_main.run @@ fun env ->
-  ensure_fs env;
-  Eio.Switch.run @@ fun _sw ->
-  let session_dir = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
-  let sid = "read-for-save" in
-  let text role body : Agent_core.Types.message =
-    { origin = Llm_provider.Types.Conversation;  role; content = [ Agent_core.Types.Text body ]; name = None; tool_call_id = None; metadata = [] }
-  in
-  let history =
-    List.init messages_in_the_reuse_fixture (fun index ->
-      text
-        (if index mod 2 = 0 then Agent_core.Types.User else Agent_core.Types.Assistant)
-        (String.make bytes_per_reuse_fixture_message 'x' ^ string_of_int index))
-  in
-  save_kept_ok ~keeper_name:kept_keeper ~session_dir
-    { (make_checkpoint ~session_id:sid ~turn_count:1 ~marker:"m") with
-      Agent_core.Checkpoint.messages = history }
-    "save turn 1";
-  Keeper_checkpoint_store.forget_written_lineages
-    ~session_root:(Filename.dirname session_dir) ~keeper_name:kept_keeper;
-  let path = Keeper_checkpoint_store.agent_core_checkpoint_path ~session_dir ~session_id:sid in
-  ignore (load_or_fail ~session_dir ~session_id:sid "read-only load" : Agent_core.Checkpoint.t);
-  unreadable_load_refused ~session_dir ~session_id:sid ~path
-    "a read-only load kept what it read";
-  let read =
-    match Keeper_checkpoint_store.load_agent_core_for_save ~keeper_name:kept_keeper ~session_dir ~session_id:sid with
-    | Ok checkpoint -> checkpoint
-    | Error error -> fail (Keeper_checkpoint_store.checkpoint_load_error_to_string error)
-  in
-  Unix.chmod path 0o000;
-  let again =
-    Fun.protect ~finally:(fun () -> Unix.chmod path 0o644) @@ fun () ->
-    load_or_fail ~session_dir ~session_id:sid "load of an unreadable file after a load for save"
-  in
-  check bool "the next load answers from what was read" true (again.messages == read.messages);
-  let document_bytes = String.length (Agent_core.Checkpoint.to_string read) in
-  let next =
-    { read with
-      Agent_core.Checkpoint.turn_count = 2
-    ; messages = read.messages @ [ text Agent_core.Types.User "turn two" ]
-    }
-  in
-  let before = Gc.allocated_bytes () in
-  save_kept_ok ~keeper_name:kept_keeper ~session_dir next "save turn 2";
-  let allocated = Gc.allocated_bytes () -. before in
-  check string "the files hold what to_string writes" (Agent_core.Checkpoint.to_string next)
-    (Agent_core.Checkpoint.to_string (decode_head_files ~session_dir path));
-  check bool
-    (Printf.sprintf "the save allocated %.0f bytes for a %d byte document" allocated document_bytes)
-    true
-    (allocated *. document_bytes_per_byte_a_reusing_save_may_allocate
-     < float_of_int document_bytes)
-;;
-
 let keeper_meta_fixture keeper_name =
   match
     Masc_test_deps.meta_of_json_fixture
@@ -3051,47 +3005,44 @@ let keeper_meta_fixture keeper_name =
   | Error detail -> fail ("keeper meta fixture failed: " ^ detail)
 ;;
 
-(* The registry's unregistration drops the Keeper's kept value. *)
-let test_unregistering_a_keeper_drops_its_written_value () =
+let unregister_or_fail entry =
+  match Keeper_registry.unregister_exact entry with
+  | Keeper_registry.Exact_unregistered -> ()
+  | Keeper_registry.Exact_entry_missing | Keeper_registry.Exact_entry_replaced
+  | Keeper_registry.Exact_unregister_lifecycle_reserved _ -> fail "unregistration refused"
+;;
+
+let register_or_fail ~base_path name =
+  match Keeper_registry.register_offline_if_admitted ~base_path name (keeper_meta_fixture name) with
+  | Ok entry -> entry
+  | Error (_ : Keeper_registry.registration_error) -> fail "registration refused"
+;;
+
+(* The registry's unregistration drops the Keeper's proof. *)
+let test_unregistering_a_keeper_drops_its_proof () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
   Eio.Switch.run @@ fun _sw ->
   let scratch = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir scratch) @@ fun () ->
   let base_path = Unix.realpath scratch in
-  let name = "lineage-keeper" in
-  let trace = "lineage-trace" in
+  let name = "proof-keeper" in
+  let trace = "proof-trace" in
   let session_dir =
     Filename.concat (Keeper_fs.session_store_path_for_base_path base_path) trace
   in
-  save_kept_ok ~keeper_name:name ~session_dir
-    (make_checkpoint ~session_id:trace ~turn_count:1 ~marker:"registered")
-    "save";
-  let entry =
-    match Keeper_registry.register_offline_if_admitted ~base_path name (keeper_meta_fixture name) with
-    | Ok entry -> entry
-    | Error (_ : Keeper_registry.registration_error) -> fail "registration refused"
-  in
-  let path = Keeper_checkpoint_store.agent_core_checkpoint_path ~session_dir ~session_id:trace in
-  Unix.chmod path 0o000;
-  let registered =
-    Fun.protect ~finally:(fun () -> Unix.chmod path 0o644) @@ fun () ->
-    Keeper_checkpoint_store.load_agent_core ~session_dir ~session_id:trace
-  in
-  check bool "a registered keeper's value answers without a read" true (Result.is_ok registered);
-  (match Keeper_registry.unregister_exact entry with
-   | Keeper_registry.Exact_unregistered -> ()
-   | Keeper_registry.Exact_entry_missing | Keeper_registry.Exact_entry_replaced
-   | Keeper_registry.Exact_unregister_lifecycle_reserved _ -> fail "unregistration refused");
-  unreadable_load_refused ~session_dir ~session_id:trace ~path
-    "the unregistered keeper's value was still kept"
+  let first = fixture_checkpoint ~session_id:trace ~turn_count:1 (fixture_history ()) in
+  save_kept_ok ~keeper_name:name ~session_dir first "save";
+  unregister_or_fail (register_or_fail ~base_path name);
+  check save_route "the save after the unregistration" (In_full "no_proof")
+    (save_route_of ~keeper_name:name ~session_dir (append first ~turn_count:2 "turn two")
+       "save again")
 ;;
 
 (* A session store that does not resolve at the unregistration still loses the
-   Keeper's kept value. The store is moved away for the unregistration and
-   back after it; a rename keeps the file's identity, so a value left behind
-   would answer the load. *)
-let test_unregistering_a_keeper_whose_session_store_moved_drops_its_written_value () =
+   Keeper's proof. The store is moved away for the unregistration and back
+   after it. *)
+let test_unregistering_a_keeper_whose_session_store_moved_drops_its_proof () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
   Eio.Switch.run @@ fun _sw ->
@@ -3102,229 +3053,16 @@ let test_unregistering_a_keeper_whose_session_store_moved_drops_its_written_valu
   let trace = "moved-store-trace" in
   let session_store = Keeper_fs.session_store_path_for_base_path base_path in
   let session_dir = Filename.concat session_store trace in
-  save_kept_ok ~keeper_name:name ~session_dir
-    (make_checkpoint ~session_id:trace ~turn_count:1 ~marker:"registered")
-    "save";
-  let entry =
-    match Keeper_registry.register_offline_if_admitted ~base_path name (keeper_meta_fixture name) with
-    | Ok entry -> entry
-    | Error (_ : Keeper_registry.registration_error) -> fail "registration refused"
-  in
+  let first = fixture_checkpoint ~session_id:trace ~turn_count:1 (fixture_history ()) in
+  save_kept_ok ~keeper_name:name ~session_dir first "save";
+  let entry = register_or_fail ~base_path name in
   let moved = session_store ^ ".moved" in
   Unix.rename session_store moved;
-  (match Keeper_registry.unregister_exact entry with
-   | Keeper_registry.Exact_unregistered -> ()
-   | Keeper_registry.Exact_entry_missing | Keeper_registry.Exact_entry_replaced
-   | Keeper_registry.Exact_unregister_lifecycle_reserved _ -> fail "unregistration refused");
+  unregister_or_fail entry;
   Unix.rename moved session_store;
-  let path = Keeper_checkpoint_store.agent_core_checkpoint_path ~session_dir ~session_id:trace in
-  unreadable_load_refused ~session_dir ~session_id:trace ~path
-    "the unregistered keeper's value was still kept"
-;;
-
-(* A save by a tool or a test keeps nothing: the next load reads the file. *)
-let test_a_plain_save_keeps_no_written_value () =
-  Eio_main.run @@ fun env ->
-  ensure_fs env;
-  Eio.Switch.run @@ fun _sw ->
-  let session_dir = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
-  let sid = "plain-save" in
-  save_ok ~session_dir (make_checkpoint ~session_id:sid ~turn_count:1 ~marker:"plain") "save";
-  let path = Keeper_checkpoint_store.agent_core_checkpoint_path ~session_dir ~session_id:sid in
-  unreadable_load_refused ~session_dir ~session_id:sid ~path "a plain save kept its value"
-;;
-
-(* One Keeper name in two workspaces is two Keepers. *)
-let test_one_keeper_name_in_two_workspaces_keeps_both_values () =
-  Eio_main.run @@ fun env ->
-  ensure_fs env;
-  Eio.Switch.run @@ fun _sw ->
-  let first_dir = temp_dir () in
-  let second_dir = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir first_dir; cleanup_dir second_dir) @@ fun () ->
-  save_kept_ok ~keeper_name:kept_keeper ~session_dir:first_dir
-    (make_checkpoint ~session_id:"first-workspace-trace" ~turn_count:1 ~marker:"first") "save first";
-  let kept =
-    load_or_fail ~session_dir:first_dir ~session_id:"first-workspace-trace" "load first"
-  in
-  save_kept_ok ~keeper_name:kept_keeper ~session_dir:second_dir
-    (make_checkpoint ~session_id:"second-workspace-trace" ~turn_count:1 ~marker:"second")
-    "save second";
-  let again =
-    load_or_fail ~session_dir:first_dir ~session_id:"first-workspace-trace" "load first again"
-  in
-  check bool "the first workspace's keeper still answers from its value" true
-    (again.messages == kept.messages)
-;;
-
-let test_written_lineages_evict_least_recently_used_keeper () =
-  Eio_main.run @@ fun env ->
-  ensure_fs env;
-  Eio.Switch.run @@ fun _sw ->
-  let first_dir = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir first_dir) @@ fun () ->
-  let max_entries = 4 in
-  Keeper_checkpoint_store.For_testing.with_written_lineage_limits
-    ~max_entries
-    ~max_bytes:Keeper_checkpoint_store.For_testing.default_max_retained_lineage_bytes
-  @@ fun () ->
-  let total = max_entries + 1 in
-  let keepers =
-    List.init total (fun index ->
-      let dir =
-        if index = 0 then first_dir
-        else sibling_session_dir first_dir (Printf.sprintf "lru-keeper-%d" index)
-      in
-      let name = Printf.sprintf "lru-keeper-%d" index in
-      let sid = Printf.sprintf "lru-trace-%d" index in
-      dir, name, sid)
-  in
-  List.iteri
-    (fun index (dir, name, sid) ->
-       if index < max_entries
-       then
-         save_kept_ok ~keeper_name:name ~session_dir:dir
-           (make_checkpoint ~session_id:sid ~turn_count:1 ~marker:name)
-           ("save " ^ name))
-    keepers;
-  (* Touch index 0 so index 1 becomes the least recently used entry. *)
-  let dir0, _name0, sid0 = List.hd keepers in
-  ignore (load_or_fail ~session_dir:dir0 ~session_id:sid0 "touch first keeper" : Agent_core.Checkpoint.t);
-  let last_dir, last_name, last_sid = List.nth keepers max_entries in
-  save_kept_ok ~keeper_name:last_name ~session_dir:last_dir
-    (make_checkpoint ~session_id:last_sid ~turn_count:1 ~marker:last_name)
-    ("save " ^ last_name);
-  List.iteri
-    (fun index (dir, name, sid) ->
-       let path = Keeper_checkpoint_store.agent_core_checkpoint_path ~session_dir:dir ~session_id:sid in
-       if index = 1
-       then
-         unreadable_load_refused ~session_dir:dir ~session_id:sid ~path
-           (name ^ " should have been evicted as LRU")
-       else (
-         Unix.chmod path 0o000;
-         Fun.protect ~finally:(fun () -> Unix.chmod path 0o644) @@ fun () ->
-         ignore (load_or_fail ~session_dir:dir ~session_id:sid ("kept " ^ name) : Agent_core.Checkpoint.t)))
-    keepers
-;;
-
-let test_default_written_lineages_keep_small_active_fleet () =
-  Eio_main.run @@ fun env ->
-  ensure_fs env;
-  Eio.Switch.run @@ fun _sw ->
-  let first_dir = temp_dir () in
-  let keepers = ref [] in
-  Fun.protect
-    ~finally:(fun () ->
-      List.iter
-        (fun (_, name, _, _) ->
-          Keeper_checkpoint_store.forget_written_lineages
-            ~session_root:(Filename.dirname first_dir) ~keeper_name:name)
-        !keepers;
-      cleanup_dir first_dir)
-  @@ fun () ->
-  (* The review's fleet workload: no test override of the production policy.
-     Small histories fit the byte budget, so a turn must not decode them just
-     because another Keeper saved after them. *)
-  keepers := List.init 300 (fun index ->
-    let name = Printf.sprintf "small-fleet-%d" index in
-    let sid = Printf.sprintf "small-fleet-trace-%d" index in
-    let dir = if index = 0 then first_dir else sibling_session_dir first_dir name in
-    save_kept_ok ~keeper_name:name ~session_dir:dir
-      (make_checkpoint ~session_id:sid ~turn_count:1 ~marker:name) ("save " ^ name);
-    let first = load_or_fail ~session_dir:dir ~session_id:sid ("observe " ^ name) in
-    dir, name, sid, first.messages);
-  List.iter
-    (fun (dir, name, sid, messages) ->
-      let again = load_or_fail ~session_dir:dir ~session_id:sid ("reuse " ^ name) in
-      check bool (name ^ " reuses its decoded history") true (again.messages == messages))
-    !keepers
-;;
-
-let test_written_lineages_evict_when_byte_budget_exceeded () =
-  Eio_main.run @@ fun env ->
-  ensure_fs env;
-  Eio.Switch.run @@ fun _sw ->
-  let first_dir = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir first_dir) @@ fun () ->
-  let second_dir = sibling_session_dir first_dir "byte-budget-second" in
-  Keeper_checkpoint_store.For_testing.with_written_lineage_limits
-    ~max_entries:8
-    ~max_bytes:256
-    (fun () ->
-       save_kept_ok ~keeper_name:"byte-first" ~session_dir:first_dir
-         (make_checkpoint ~session_id:"byte-first-trace" ~turn_count:1 ~marker:"first-payload")
-         "save byte-first";
-       save_kept_ok ~keeper_name:"byte-second" ~session_dir:second_dir
-         (make_checkpoint ~session_id:"byte-second-trace" ~turn_count:1 ~marker:"second-payload")
-         "save byte-second";
-       let first_path =
-         Keeper_checkpoint_store.agent_core_checkpoint_path
-           ~session_dir:first_dir ~session_id:"byte-first-trace"
-       in
-       let second_path =
-         Keeper_checkpoint_store.agent_core_checkpoint_path
-           ~session_dir:second_dir ~session_id:"byte-second-trace"
-       in
-       unreadable_load_refused ~session_dir:first_dir ~session_id:"byte-first-trace"
-         ~path:first_path "older lineage exceeded byte budget";
-       Unix.chmod second_path 0o000;
-       Fun.protect ~finally:(fun () -> Unix.chmod second_path 0o644) @@ fun () ->
-       ignore
-         (load_or_fail ~session_dir:second_dir ~session_id:"byte-second-trace"
-            "newest lineage stays within single-active allowance"
-          : Agent_core.Checkpoint.t))
-;;
-
-let test_in_flight_save_pins_lineage_against_concurrent_eviction () =
-  Eio_main.run @@ fun env ->
-  ensure_fs env;
-  Eio.Switch.run @@ fun _sw ->
-  let first_dir = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir first_dir) @@ fun () ->
-  let second_dir = sibling_session_dir first_dir "pinned-other-1" in
-  let third_dir = sibling_session_dir first_dir "pinned-other-2" in
-  Keeper_checkpoint_store.For_testing.with_written_lineage_limits
-    ~max_entries:2
-    ~max_bytes:Keeper_checkpoint_store.For_testing.default_max_retained_lineage_bytes
-    (fun () ->
-       save_kept_ok ~keeper_name:"pinned-keeper" ~session_dir:first_dir
-         (make_checkpoint ~session_id:"pinned-trace" ~turn_count:1 ~marker:"turn1")
-         "seed pinned-keeper";
-       let competed = ref false in
-       (match
-          Keeper_checkpoint_store.For_testing.save_agent_core_for_keeper_with_before_stage
-            ~boundary:Agent_core.Checkpoint_objects.Turn_closes
-            ~before_stage:(function
-              | Keeper_fs.Payload_fsync when not !competed ->
-                competed := true;
-                save_kept_ok ~keeper_name:"other-1" ~session_dir:second_dir
-                  (make_checkpoint ~session_id:"other-trace-1" ~turn_count:1 ~marker:"o1")
-                  "save other-1";
-                save_kept_ok ~keeper_name:"other-2" ~session_dir:third_dir
-                  (make_checkpoint ~session_id:"other-trace-2" ~turn_count:1 ~marker:"o2")
-                  "save other-2"
-              | _ -> ())
-            ~keeper_name:"pinned-keeper"
-            ~history_retained:(history_retained ())
-            ~session_dir:first_dir
-            { (make_checkpoint ~session_id:"pinned-trace" ~turn_count:2 ~marker:"turn2") with
-              agent_name = shared_runtime_agent_name }
-        with
-        | Ok _ -> ()
-        | Error err -> fail ("pinned save failed: " ^ err));
-       let pinned_path =
-         Keeper_checkpoint_store.agent_core_checkpoint_path
-           ~session_dir:first_dir ~session_id:"pinned-trace"
-       in
-       Unix.chmod pinned_path 0o000;
-       Fun.protect ~finally:(fun () -> Unix.chmod pinned_path 0o644) @@ fun () ->
-       let loaded =
-         load_or_fail ~session_dir:first_dir ~session_id:"pinned-trace"
-           "pinned keeper remains cached after write settles"
-       in
-       check int "pinned save turn count" 2 loaded.turn_count)
+  check save_route "the save after the unregistration" (In_full "no_proof")
+    (save_route_of ~keeper_name:name ~session_dir (append first ~turn_count:2 "turn two")
+       "save again")
 ;;
 
 let test_summary_follows_a_checkpoint_replaced_behind_it () =
@@ -4019,30 +3757,27 @@ let () =
             test_summary_follows_a_checkpoint_replaced_behind_it;
           test_case "canonical read refuses a symlinked file" `Quick
             test_checkpoint_read_refuses_a_symlinked_canonical_file;
-          test_case "a load after a save answers from the written bytes" `Quick
-            test_load_after_a_save_answers_from_the_written_bytes;
-          test_case "a load reads a file replaced behind the written value" `Quick
-            test_load_reads_a_file_replaced_behind_the_written_value;
-          test_case "a save under a new trace drops the older written value" `Quick
-            test_a_save_under_a_new_trace_drops_the_older_written_value;
-          test_case "a save after a load encodes only the new messages" `Quick
-            test_a_save_after_a_load_encodes_only_the_new_messages;
-          test_case "two keepers keep their written values side by side" `Quick
-            test_two_keepers_keep_their_written_values_side_by_side;
-          test_case "a file rewritten in place is read again" `Quick
-            test_a_file_rewritten_in_place_is_read_again;
+          test_case "a save after its own save encodes only the new messages" `Quick
+            test_a_save_after_its_own_save_encodes_only_the_new_messages;
+          test_case "a save after a load for save encodes only the new messages" `Quick
+            test_a_save_after_a_load_for_save_encodes_only_the_new_messages;
+          test_case "a read-only load keeps no proof" `Quick test_a_read_only_load_keeps_no_proof;
+          test_case "a save after another writer plans in full" `Quick
+            test_a_save_after_another_writer_plans_in_full;
+          test_case "a save under a new trace drops the older proof" `Quick
+            test_a_save_under_a_new_trace_drops_the_older_proof;
+          test_case "two keepers keep their proofs side by side" `Quick
+            test_two_keepers_keep_their_proofs_side_by_side;
+          test_case "one keeper name in two workspaces keeps both proofs" `Quick
+            test_one_keeper_name_in_two_workspaces_keeps_both_proofs;
           test_case "a file renamed over a save right after its rename is read" `Quick
             test_a_file_renamed_over_a_save_right_after_its_rename_is_read;
           test_case "a load does not see context changes made after the save" `Quick
             test_a_load_does_not_see_context_changes_made_after_the_save;
-          test_case "a load for save keeps what it read" `Quick
-            test_a_load_for_save_keeps_what_it_read;
-          test_case "unregistering a keeper drops its written value" `Quick
-            test_unregistering_a_keeper_drops_its_written_value;
-          test_case "unregistering after its session store moved drops its value" `Quick
-            test_unregistering_a_keeper_whose_session_store_moved_drops_its_written_value;
-          test_case "a plain save keeps no written value" `Quick
-            test_a_plain_save_keeps_no_written_value;
+          test_case "unregistering a keeper drops its proof" `Quick
+            test_unregistering_a_keeper_drops_its_proof;
+          test_case "unregistering after its session store moved drops its proof" `Quick
+            test_unregistering_a_keeper_whose_session_store_moved_drops_its_proof;
           test_case "a save writes back an object a parsed head lost" `Quick
             test_a_save_writes_back_an_object_a_parsed_head_lost;
           test_case "an in-place rewrite is not the source" `Quick
@@ -4056,16 +3791,6 @@ let () =
           test_case "a backup holds the segments" `Quick test_a_backup_holds_the_segments;
           test_case "a bundle lost behind a segment is written again" `Quick
             test_a_bundle_lost_behind_a_segment_is_written_again;
-          test_case "one keeper name in two workspaces keeps both values" `Quick
-            test_one_keeper_name_in_two_workspaces_keeps_both_values;
-          test_case "written lineages evict least recently used keeper" `Quick
-            test_written_lineages_evict_least_recently_used_keeper;
-          test_case "default lineage budget retains a small active fleet" `Quick
-            test_default_written_lineages_keep_small_active_fleet;
-          test_case "written lineages evict when byte budget exceeded" `Quick
-            test_written_lineages_evict_when_byte_budget_exceeded;
-          test_case "in-flight save pins lineage against concurrent eviction" `Quick
-            test_in_flight_save_pins_lineage_against_concurrent_eviction;
           test_case "a message count without a summary reads no object" `Quick
             test_a_message_count_without_a_summary_reads_no_object;
           test_case "a message count refuses an overflowing head" `Quick

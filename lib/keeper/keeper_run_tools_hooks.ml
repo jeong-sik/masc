@@ -421,7 +421,7 @@ let assemble_hooks
        stream; the completion hook reads it to leave its row to the stream. *)
     let observe_official_client_usage_report report =
       client_reported_in_attempt := true;
-      let task_id = Keeper_hooks_agent_core.task_for_usage ~meta:!meta_ref ~trajectory_acc in
+      let task_id = Keeper_hooks_agent_core.task_for_usage ~meta:!meta_ref in
       record_spend "an official client report" (Keeper_turn_spend.observe_client_report ?task_id !spend report);
       Keeper_hooks_agent_core.emit_client_usage_report
         ~trajectory_acc

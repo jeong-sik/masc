@@ -177,7 +177,6 @@ val create_accumulator :
 
 val set_task_id : accumulator -> string -> unit
 val clear_task_id : accumulator -> unit
-val current_task_id : accumulator -> string option
 val increment_turn : accumulator -> unit
 
 val set_turn : accumulator -> int -> unit

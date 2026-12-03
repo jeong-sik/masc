@@ -675,9 +675,6 @@ let set_task_id (acc : accumulator) (id : string) : unit =
 let clear_task_id (acc : accumulator) : unit =
   Stdlib.Mutex.protect acc.mu (fun () -> acc.task_id <- None)
 
-let current_task_id (acc : accumulator) =
-  Stdlib.Mutex.protect acc.mu (fun () -> acc.task_id)
-
 let increment_turn (acc : accumulator) : unit =
   Stdlib.Mutex.protect acc.mu (fun () -> acc.turn <- acc.turn + 1)
 

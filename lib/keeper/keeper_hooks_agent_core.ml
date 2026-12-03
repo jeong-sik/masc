@@ -201,10 +201,8 @@ let raw_row_written = function
    It is written when the report arrives, so a turn that later fails keeps
    what the client already reported. Without a trajectory accumulator no row
    is written, the same rule [AfterTurn] follows. *)
-let task_for_usage ~(meta : Keeper_meta_contract.keeper_meta) ~trajectory_acc =
-  match trajectory_acc with
-  | Some acc -> Trajectory.current_task_id acc
-  | None -> Option.map Keeper_id.Task_id.to_string meta.current_task_id
+let task_for_usage ~(meta : Keeper_meta_contract.keeper_meta) =
+  Option.map Keeper_id.Task_id.to_string meta.current_task_id
 ;;
 
 let emit_client_usage_report
@@ -429,7 +427,7 @@ let make_hooks
            ~now:(Unix.gettimeofday ())
            visible_text);
         let meta = !meta_ref in
-        let task_id = task_for_usage ~meta ~trajectory_acc in
+        let task_id = task_for_usage ~meta in
         let model = resolve_after_turn_model ~keeper_name:meta.name ~response in
         let usage_trust =
           classify_usage_trust ?usage:response.usage ()

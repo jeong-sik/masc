@@ -154,9 +154,9 @@ type attempt_usage =
 (** How the dispatched attempt's usage becomes visible, read by [AfterTurn]
     to decide whether its response still needs a raw row. *)
 
-val task_for_usage :
-  meta:Keeper_meta_contract.keeper_meta -> trajectory_acc:Trajectory.accumulator option -> string option
-(** Capture the binding once for both the in-memory reading and its durable row. *)
+val task_for_usage : meta:Keeper_meta_contract.keeper_meta -> string option
+(** Capture the active turn's current Task for both the in-memory reading and
+    its durable row. [None] means the turn has no current Task. *)
 
 val emit_client_usage_report :
   trajectory_acc:Trajectory.accumulator option ->

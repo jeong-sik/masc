@@ -656,6 +656,11 @@ run_one() {
   local operation_id_json="null" operation_settled=false
   local tool_calls_json='[]' input_tokens_json="null" output_tokens_json="null"
   local cost_usd_json="null" usage_scope_json="null"
+  local worker_check_declared
+  worker_check_declared="$(jq -r 'has("worker_check")' "${case_dir}/case.json")"
+  local -a worker_check_tool=(python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_worker_check.py")
+  local -a worker_check_args=(--case "${case_dir}" --workspace "${workspace}" --run "${run_dir}"
+    --keeper "${keeper_name}" --traces "${TARGET_DIR}/.masc/keepers/${keeper_name}/raw-traces")
   local memory_seeded=0
 
   local create_args
@@ -782,6 +787,9 @@ run_one() {
                 mv "${run_dir}/.source-observation" "${run_dir}/memory-source-invalidated.json"
               fi
             fi
+            if [[ "${worker_check_declared}" == "true" ]]; then
+              "${worker_check_tool[@]}" observe "${worker_check_args[@]}"
+            fi
             if call_mcp_tool 4200 "masc_keeper_delegate_status" \
               "$(jq -cn --arg name "${keeper_name}" --arg op "${operation_id}" \
                 '{target:$name, operation_id:$op}')" 20; then
@@ -903,6 +911,10 @@ run_one() {
     usage_scope_json='"settled_keeper_turn"'
   fi
 
+  local worker_check_json
+  worker_check_json="$("${worker_check_tool[@]}" score "${worker_check_args[@]}")" || return 1
+  printf '%s\n' "${worker_check_json}" > "${run_dir}/worker-check.json"
+
   stop_keeper_best_effort "${keeper_name}"
 
   end_epoch="$(date +%s)"
@@ -917,7 +929,7 @@ run_one() {
     "${cost_usd_json}" "$(json_string_or_null "${error_text}")" \
     "${regression_exit_json}" "${edited_source_json}" "${edited_target_json}" \
     "${build_exit_json}" "${operation_id_json}" "${EXPERIMENT_DIGEST}" "${MEMORY_MODE}" \
-    "${usage_scope_json}")"
+    "${usage_scope_json}" "${worker_check_json}")"
   append_row "${row}" "${evidence_path}"
   echo "[coding-eval] ${run_id}: status=${finish_status} verify_exit=${verify_exit_json} regression_exit=${regression_exit_json} edited_target=${edited_target_json} build=${build_exit_json}" >&2
 }

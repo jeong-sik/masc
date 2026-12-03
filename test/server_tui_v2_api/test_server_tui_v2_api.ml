@@ -2802,7 +2802,7 @@ let test_track_a_scorecard_and_capabilities () =
       ()
   in
   Alcotest.(check bool)
-    "unauthenticated public health_json stays strictly 7 keys with account_mode=Multi_account and dev_token=false"
+    "unauthenticated public health_json stays strictly 7 keys with account_mode=Multi_account"
     true
     (match pub_health with
      | `Assoc fs ->
@@ -2814,7 +2814,6 @@ let test_track_a_scorecard_and_capabilities () =
                    [ ("google", `Bool false)
                    ; ("github", `Bool false)
                    ; ("local_operator", `Bool false)
-                   ; ("dev_token", `Bool false)
                    ])
              -> true
            | _ -> false)
@@ -2825,7 +2824,6 @@ let test_track_a_scorecard_and_capabilities () =
         { Server_health_public.google = false
         ; github = false
         ; local_operator = true
-        ; dev_token = false
         }
       ~ready:true
       ~phase:Masc.Server_startup_state.Ready
@@ -2843,7 +2841,6 @@ let test_track_a_scorecard_and_capabilities () =
                    [ ("google", `Bool false)
                    ; ("github", `Bool false)
                    ; ("local_operator", `Bool true)
-                   ; ("dev_token", `Bool false)
                    ])
              -> true
            | _ -> false)

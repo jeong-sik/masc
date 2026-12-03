@@ -107,8 +107,12 @@ export function KeeperMemoryPostcards({ keeper, fact, onClose, onAccessLost }: {
           setError('Keeper의 장비를 읽을 수 없습니다. 장비를 확인한 뒤 다시 시도하세요.')
           break
         case 'generation_failed':
-        case 'invalid_generated_image':
           setError('이미지 생성 런타임에서 엽서 그림을 받지 못했습니다. 다시 시도하세요.')
+          break
+        case 'invalid_generated_image':
+        case 'generation_outcome_unknown':
+          if (action === 'draw' && unansweredDraws.get(path) === id) unansweredDraws.delete(path)
+          setError('이 요청의 엽서를 확인할 수 없습니다. 다시 그리기를 누르면 새 요청을 보냅니다.')
           break
         case 'generation_in_progress':
           setError('이 판본을 그리고 있습니다. 잠시 뒤 같은 요청을 다시 확인하세요.')

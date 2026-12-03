@@ -1884,10 +1884,21 @@ let test_read_and_grep_reach_the_endpoint_the_call_names () =
   check_host "Read" ~reached:"far.invalid" ~not_reached:"fixture.invalid";
   Alcotest.(check bool) "a file read on a named endpoint is not a file of the Keeper workspace"
     true (Option.is_none named_read.file_target);
+  let named_grep = grep ~meta (named "far-root") in
   Alcotest.(check string) "Grep names this Keeper's folder on the named endpoint"
     (keeper_root far_root)
-    (path_of "Grep" (grep ~meta (named "far-root")));
+    (path_of "Grep" named_grep);
   check_host "Grep" ~reached:"far.invalid" ~not_reached:"fixture.invalid";
+  (* The result of a call on another endpoint says which one. A call that
+     ran in the Keeper's own sandbox answers as it always did. *)
+  let result_endpoint (result : Masc.Keeper_tool_execution.t) =
+    Yojson.Safe.Util.member Masc.Keeper_tool_call_endpoint.result_field
+      (Yojson.Safe.from_string result.raw_output)
+  in
+  Alcotest.(check bool) "the Read result names the endpoint it read on" true
+    (result_endpoint named_read = `String "far-root");
+  Alcotest.(check bool) "the Grep result names the endpoint it searched on" true
+    (result_endpoint named_grep = `String "far-root");
   Alcotest.(check string) "a path the named endpoint declares is read there as itself"
     "/opt/far-data/x.txt"
     (path_of "Read of a declared path"
@@ -1904,6 +1915,8 @@ let test_read_and_grep_reach_the_endpoint_the_call_names () =
     ~not_reached:"far.invalid";
   Alcotest.(check bool) "a file read on the Keeper's own endpoint by name names that file" true
     (Option.is_some own_by_name.file_target);
+  Alcotest.(check bool) "its result names no other endpoint" true
+    (result_endpoint own_by_name = `Null);
   let unnamed = read ~meta [] in
   Alcotest.(check string) "a call that names nothing reads the Keeper's own folder"
     (Filename.concat own_root "read-target.txt")
@@ -1911,6 +1924,8 @@ let test_read_and_grep_reach_the_endpoint_the_call_names () =
   check_host "a call that names nothing" ~reached:"fixture.invalid" ~not_reached:"far.invalid";
   Alcotest.(check bool) "a file read in the Keeper's own tree names that file" true
     (Option.is_some unnamed.file_target);
+  Alcotest.(check bool) "the result of a call that names nothing has no endpoint field" true
+    (result_endpoint unnamed = `Null);
   let check_refused label ~needle (result : Masc.Keeper_tool_execution.t) =
     Alcotest.(check bool) (label ^ " is the caller's refusal: " ^ result.raw_output) true
       (result.disposition = Tool_result.Failed Tool_result.Policy_rejection);

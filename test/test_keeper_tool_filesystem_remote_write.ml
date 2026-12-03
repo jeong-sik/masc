@@ -1029,18 +1029,28 @@ let test_edit_and_write_reach_the_endpoint_the_call_names () =
     ~path:(keeper_file far_root) far_write;
   check bool "a write on a named endpoint names no file of the Keeper workspace" true
     (Option.is_none far_write.file_target);
+  (* The result of a write on another endpoint says which one. *)
+  let result_endpoint = member Keeper_tool_call_endpoint.result_field in
+  check bool "the Write result names the endpoint it wrote on" true
+    (result_endpoint far_write = `String "far-root");
   save (fx.frame_path ^ ".source") "before\n";
+  let far_edit =
+    call
+      (named "far-root"
+         [ "path", `String "src/a.ml"; "mode", `String "patch"
+         ; "old_string", `String "before"; "new_string", `String "after" ])
+  in
   check_sent "Edit on a named endpoint" ~reached:"far.invalid" ~not_reached:"host-a.invalid"
-    ~path:(keeper_file far_root)
-    (call
-       (named "far-root"
-          [ "path", `String "src/a.ml"; "mode", `String "patch"
-          ; "old_string", `String "before"; "new_string", `String "after" ]));
+    ~path:(keeper_file far_root) far_edit;
+  check bool "the Edit result names the endpoint it wrote on" true
+    (result_endpoint far_edit = `String "far-root");
   let own_write = call overwrite in
   check_sent "a call that names nothing" ~reached:"host-a.invalid" ~not_reached:"far.invalid"
     ~path:(keeper_file "/srv/masc/playground") own_write;
   check bool "a write in the Keeper's own tree names that file" true
     (Option.is_some own_write.file_target);
+  check bool "the result of a write that names nothing has no endpoint field" true
+    (result_endpoint own_write = `Null);
   let check_refused label ~needle (result : Keeper_tool_execution.t) =
     check bool (label ^ " is the caller's refusal: " ^ result.raw_output) true
       (failed_as Tool_result.Policy_rejection result);

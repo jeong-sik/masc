@@ -5,6 +5,8 @@
  (public_name masc.keeper_chat_operations)
  (wrapped false)
  (private_modules
+  keeper_chat_operation_schema
+  keeper_chat_operation_statement
   keeper_chat_operation_store_error
   keeper_chat_operation_stored_row
   keeper_chat_operation_transaction)
@@ -13,6 +15,8 @@
   keeper_chat_operation_read
   keeper_chat_operation_reducer
   keeper_chat_operation_reducer_laws
+  keeper_chat_operation_schema
+  keeper_chat_operation_statement
   keeper_chat_operation_store
   keeper_chat_operation_store_error
   keeper_chat_operation_stored_row

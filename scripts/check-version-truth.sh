@@ -34,7 +34,10 @@ cd "$repo_root"
 # and can turn a valid long changelog into SIGPIPE under pipefail.
 package_version="$(sed -n 's/^(version \([^)]*\)).*/\1/p' dune-project | sed -n '1p')"
 changelog_latest_release="$(sed -n 's/^## \[\([0-9][^]]*\)\].*/\1/p' CHANGELOG.md | sed -n '1p')"
-opam_file="$(find . -maxdepth 1 -name '*.opam' -print | sed 's#^\./##' | sort | sed -n '1p')"
+# masc.opam by name: masc-desktop.opam (the Linux app, its own version)
+# sits beside it and sorts first, so the first *.opam is the wrong file.
+opam_file="masc.opam"
+[[ -f "$opam_file" ]] || opam_file=""
 
 fail() {
   printf 'version truth check failed: %s\n' "$1" >&2

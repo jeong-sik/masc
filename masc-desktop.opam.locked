@@ -1,0 +1,56 @@
+opam-version: "2.0"
+name: "masc-desktop"
+version: "0.1.0"
+synopsis: "Linux desktop app for chatting with masc Keepers (GTK3)"
+description:
+  "A GTK3 window for a masc server's Keeper chat. It builds only with MASC_DESKTOP=on, which its opam file sets."
+maintainer: "Jeongsik Yun"
+authors: "Jeongsik Yun"
+license: "MIT"
+homepage: "https://github.com/jeong-sik/masc"
+doc: "https://github.com/jeong-sik/masc"
+bug-reports: "https://github.com/jeong-sik/masc/issues"
+depends: [
+  "base-bigarray" {= "base"}
+  "base-domains" {= "base"}
+  "base-effects" {= "base"}
+  "base-nnp" {= "base"}
+  "base-threads" {= "base"}
+  "base-unix" {= "base"}
+  "cairo2" {= "0.6.5"}
+  "camlp-streams" {= "5.0.1"}
+  "conf-cairo" {= "1"}
+  "conf-gtk3" {= "18"}
+  "conf-pkg-config" {= "4"}
+  "csexp" {= "1.5.2"}
+  "dune" {= "3.24.1"}
+  "dune-configurator" {= "3.22.2"}
+  "lablgtk3" {= "3.1.5"}
+  "ocaml" {= "5.5.2"}
+  "ocaml-base-compiler" {= "5.5.2"}
+  "ocaml-compiler" {= "5.5.2"}
+  "ocaml-options-vanilla" {= "1"}
+]
+build: [
+  ["dune" "subst"] {dev}
+  [
+    "dune"
+    "build"
+    "-p"
+    name
+    "-j"
+    jobs
+    "@install"
+    "@runtest" {with-test}
+    "@doc" {with-doc}
+  ]
+]
+build-env: MASC_DESKTOP = "on"
+dev-repo: "git+https://github.com/jeong-sik/masc.git"
+pin-depends: [
+  [
+    "lablgtk3.3.1.5"
+    "git+https://github.com/jeong-sik/lablgtk.git#9a85ede2c4fd67afc46d0b7f446c8b30b9c0ddc1"
+  ]
+]
+x-maintenance-intent: ["(latest)"]

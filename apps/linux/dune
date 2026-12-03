@@ -1,0 +1,13 @@
+; The Linux Keeper chat app (docs/rfc/RFC-native-keeper-chat-clients.md D6).
+; It needs GTK through lablgtk3, which no other build installs, so it builds
+; only when MASC_DESKTOP=on; opam sets it (masc-desktop.opam.template).
+; Measured with dune 3.24.2: a missing library still fails @check for an
+; executable marked (optional), and an executable's enabled_if cannot read
+; %{lib-available:...}, so neither can keep CI free of GTK.
+(executable
+ (name masc_desktop)
+ (public_name masc-desktop)
+ (package masc-desktop)
+ (enabled_if
+  (= %{env:MASC_DESKTOP=off} on))
+ (libraries lablgtk3))

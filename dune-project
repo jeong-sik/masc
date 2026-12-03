@@ -214,3 +214,20 @@
   (crunch (and :build (>= 4.0)))))
  
 ; Formatting
+
+; The Linux Keeper chat app (docs/rfc/RFC-native-keeper-chat-clients.md D6).
+; Only this package needs GTK. lablgtk3 comes from the jeong-sik/lablgtk fork
+; that masc-desktop.opam.template pins, and apps/linux builds only with
+; MASC_DESKTOP=on, which the template sets for opam. Every other build skips
+; it, so (allow_empty) keeps its empty .install valid. Its version is its own
+; (the Apple app is 0.1.0 too), so scripts/bump-version.sh, which rewrites
+; masc.opam on a release, leaves masc-desktop.opam alone.
+(package
+ (name masc-desktop)
+ (synopsis "Linux desktop app for chatting with masc Keepers (GTK3)")
+ (description
+  "A GTK3 window for a masc server's Keeper chat. It builds only with MASC_DESKTOP=on, which its opam file sets.")
+ (allow_empty)
+ (version 0.1.0)
+ (depends
+  (lablgtk3 (= 3.1.5))))

@@ -25,17 +25,16 @@
 # against that snapshot — a stale checked-in file shows up as a diff. It then
 # leaves the regenerated file in place (that is the fix a failing PR needs to
 # commit), so the worktree is dirty exactly when the gate is red.
+#
+# Which files: the opam file of every package dune-project declares, except
+# the ones git ignores. masc.opam is one; masc-desktop.opam (the Linux app,
+# apps/linux) is another, and it drifts the same way. ocaml-msx.opam is
+# generated too but gitignored, so it is not a shipped file. A declared
+# package whose opam file is missing or untracked fails the check.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
-
-committed_opam="$repo_root/masc.opam"
-
-if [[ ! -f "$committed_opam" ]]; then
-  printf 'FAIL: no checked-in masc.opam at repo root\n' >&2
-  exit 1
-fi
 
 if ! grep -Fq '(generate_opam_files true)' dune-project; then
   printf 'FAIL: dune-project no longer declares (generate_opam_files true)\n' >&2
@@ -43,21 +42,53 @@ if ! grep -Fq '(generate_opam_files true)' dune-project; then
   exit 1
 fi
 
+# A package stanza names its package on a line of its own, one space in:
+# `(package` then ` (name masc)`. The project's own `(name masc)` starts the
+# line, so it does not match.
+packages="$(sed -n 's/^ (name \([^)]*\))$/\1/p' dune-project)"
+opam_files=()
+while IFS= read -r package; do
+  file="$package.opam"
+  ignored=0
+  git check-ignore -q -- "$file" || ignored=$?
+  case "$ignored" in
+    0) continue ;;
+    1) ;;
+    *)
+      printf 'FAIL: git check-ignore %s exited %s; this check needs a git checkout\n' "$file" "$ignored" >&2
+      exit 1
+      ;;
+  esac
+  if ! git ls-files --error-unmatch -- "$file" >/dev/null 2>&1 || [[ ! -f "$file" ]]; then
+    printf 'FAIL: dune-project declares package %s, and %s is not a checked-in file\n' "$package" "$file" >&2
+    printf '  Fix: run `dune build %s` and commit it.\n' "$file" >&2
+    exit 1
+  fi
+  opam_files+=("$file")
+done <<<"$packages"
+
+if [[ " ${opam_files[*]-} " != *" masc.opam "* ]]; then
+  printf 'FAIL: dune-project declares no masc package with a checked-in masc.opam\n' >&2
+  exit 1
+fi
+
 # Snapshot the committed bytes BEFORE regenerating: dune writes the
-# regenerated file over the checked-in one, so this copy is the only
+# regenerated files over the checked-in ones, so these copies are the only
 # record of what the PR actually ships.
-snapshot="$(mktemp)"
+snapshot_dir="$(mktemp -d)"
 regeneration_log="$(mktemp)"
-trap 'rm -f "$snapshot" "$regeneration_log"' EXIT
-cp "$committed_opam" "$snapshot"
+trap 'rm -rf "$snapshot_dir" "$regeneration_log"' EXIT
+for file in "${opam_files[@]}"; do
+  cp "$file" "$snapshot_dir/$file"
+done
 
 # Regenerate. The local wrapper serializes concurrent dune runs and injects
 # --root; the two skips keep the check independent of the local switch's
 # exact compiler and of optional pins, which is what CI needs.
 if ! MASC_SKIP_OCAML_VERSION_CHECK=1 MASC_SKIP_DEPS_CHECK=1 \
-       scripts/dune-local.sh build masc.opam >"$regeneration_log" 2>&1; then
-  printf 'FAIL: regenerating masc.opam failed\n' >&2
-  printf '  ran: MASC_SKIP_OCAML_VERSION_CHECK=1 MASC_SKIP_DEPS_CHECK=1 scripts/dune-local.sh build masc.opam\n' >&2
+       scripts/dune-local.sh build "${opam_files[@]}" >"$regeneration_log" 2>&1; then
+  printf 'FAIL: regenerating %s failed\n' "${opam_files[*]}" >&2
+  printf '  ran: MASC_SKIP_OCAML_VERSION_CHECK=1 MASC_SKIP_DEPS_CHECK=1 scripts/dune-local.sh build %s\n' "${opam_files[*]}" >&2
   printf '\n' >&2
   # Without this the only thing a red CI run says is that regeneration
   # failed, and the dune error that says why is gone.
@@ -66,22 +97,26 @@ if ! MASC_SKIP_OCAML_VERSION_CHECK=1 MASC_SKIP_DEPS_CHECK=1 \
   exit 1
 fi
 
-if [[ ! -f "$committed_opam" ]]; then
-  printf 'FAIL: regeneration removed masc.opam from the source tree\n' >&2
-  exit 1
-fi
+stale=0
+for file in "${opam_files[@]}"; do
+  if [[ ! -f "$file" ]]; then
+    printf 'FAIL: regeneration removed %s from the source tree\n' "$file" >&2
+    stale=1
+    continue
+  fi
+  if ! cmp -s "$file" "$snapshot_dir/$file"; then
+    printf 'FAIL: %s was stale — dune-project and the committed %s had drifted\n' "$file" "$file" >&2
+    printf '  dune-project was edited without regenerating the opam file that\n' >&2
+    printf '  opam solve actually reads (the #36410 failure mode).\n' >&2
+    printf '  Fix: commit the regenerated %s that this check just wrote\n' "$file" >&2
+    printf '  (it is already in the worktree), or run `dune build %s` again\n' "$file" >&2
+    printf '  after fixing dune-project.\n' >&2
+    printf '\n' >&2
+    printf '  Diff (regenerated vs previously committed):\n' >&2
+    diff "$file" "$snapshot_dir/$file" | sed -n '1,40p' >&2 || true
+    stale=1
+  fi
+done
+[[ "$stale" -eq 0 ]] || exit 1
 
-if ! cmp -s "$committed_opam" "$snapshot"; then
-  printf 'FAIL: masc.opam was stale — dune-project and the committed masc.opam had drifted\n' >&2
-  printf '  dune-project was edited without regenerating the opam file that\n' >&2
-  printf '  opam solve actually reads (the #36410 failure mode).\n' >&2
-  printf '  Fix: commit the regenerated masc.opam that this check just wrote\n' >&2
-  printf '  (it is already in the worktree), or run `dune build masc.opam` again\n' >&2
-  printf '  after fixing dune-project.\n' >&2
-  printf '\n' >&2
-  printf '  Diff (regenerated vs previously committed):\n' >&2
-  diff "$committed_opam" "$snapshot" | sed -n '1,40p' >&2 || true
-  exit 1
-fi
-
-printf 'OK: masc.opam matches dune-project regeneration\n'
+printf 'OK: %s match dune-project regeneration\n' "${opam_files[*]}"

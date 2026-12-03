@@ -1,0 +1,19 @@
+From MascTurnPhase Require Import TurnPhaseLaws.
+
+Set Printing All.
+
+Print Assumptions all_enumerations_complete_and_nodup.
+Print Assumptions turn_phase_classification_partition_iff.
+Print Assumptions decision_stage_classification_and_active_embedding_iff.
+Print Assumptions idempotent_diagonal_iff.
+Print Assumptions edge_soundness_completeness_and_bijection_iff.
+Print Assumptions violation_soundness_completeness_and_bijection_iff.
+Print Assumptions idle_entry_and_exit_gate_iff.
+Print Assumptions finalizing_entry_requires_prompting_or_executing_iff.
+Print Assumptions non_idle_outgoing_transitions_iff.
+Print Assumptions exhausted_reentry_and_tla_terminal_boundary.
+Print Assumptions tla_turn_cycle_and_decision_pipeline_safety.
+Print Assumptions bug_executing_without_tool_policy_refuted.
+Print Assumptions bug_select_without_measurement_refuted.
+Print Assumptions forbidden_gadt_shortcuts_rejected.
+Print Assumptions ktc_exact_8_reachable_states_iff_and_1step_finish.

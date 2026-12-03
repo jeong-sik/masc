@@ -64,6 +64,7 @@ SUITES=(
   "proofs/turn_fsm|MascTurnFsm|TurnFsmLaws.v|turn_fsm_laws|lib/turn_fsm|15"
   "proofs/receipt_wait_state|MascReceiptWaitState|ReceiptWaitStateLaws.v|keeper_receipt_wait_state_laws|lib/keeper_chat_operations|15"
   "proofs/keeper_state_machine|MascKeeperStateMachine|KeeperStateMachineLaws.v|keeper_state_machine_laws|lib/keeper_registry|14"
+  "proofs/turn_phase|MascTurnPhase|TurnPhaseLaws.v|keeper_turn_phase_laws|lib/keeper_registry|15"
 )
 
 WORK="$(mktemp -d)"

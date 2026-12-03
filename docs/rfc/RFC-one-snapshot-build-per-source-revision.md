@@ -17,7 +17,7 @@ related: ["keeper-row-facts-are-kept-in-memory-by-their-writers"]
 ## 1. 정할 것 (운영자)
 
 1. **설정 시험(코드 없음).** `MASC_OPERATOR_REFRESH_INTERVAL_S` 를 운영값 30 s 에서 코드 기본값 60 s 로 돌릴 것인가. 제안은 예이고, 이 RFC 의 구현보다 먼저 한다. operator 빌드가 4시간에 최대 240번(§2.1 의 776번 중 31%) 줄고, 빌드 수가 느림의 원인인지 같은 서버에서 가를 수 있다(§6).
-2. **1단계.** execution 루프와 mission 루프가 snapshot 을 따로 짓지 않고, operator 루프가 깔아 둔 것을 받아 쓰게 할 것인가(§4). 제안은 조건부 예이다. 1 의 시험에서 빌드 수가 줄었는데 창 안의 값싼 도구 호출이 그대로면 접는다(§6).
+2. **1단계.** execution 루프와 mission 루프가 snapshot 을 따로 짓지 않고, operator 루프가 깔아 둔 것을 받아 쓰게 할 것인가(§4). 제안은 조건부 예이다. 1 의 시험에서 빌드 수가 줄었는데 창 안의 값싼 도구 호출이 그대로면 접는다(§6). 빌드 하나를 싸게 하는 일(§7)의 측정을 먼저 한다. 빌드 하나가 싸지면 1단계가 아끼는 시간도 같이 준다.
 3. **2단계.** actor 가 있거나 `full=true` 인 execution 요청도 같은 결과를 받아 쓰게 할 것인가(§4.5). 1단계 뒤 Owner 밖 빌드가 많을 때만 한다.
 
 ## 2. 무슨 일이 있었나
@@ -98,7 +98,7 @@ related: ["keeper-row-facts-are-kept-in-memory-by-their-writers"]
 | 12-01 | 2 | 100% | 11~12 s | 9 ms |
 | 12-02 | 17 | 55~100%, 중앙값 92% | 10~36 s | 860 ms |
 
-같은 경합이 다른 갱신 루프에서는 시간 초과로 나온다. 12-02 의 `refresh_timeout` 실패 줄이다(12-01 은 괄호). 연속 실패의 첫 번째, 임계값에 닿을 때, 그 뒤 2의 거듭제곱 번째에만 WARN 이 남아서(`proactive_refresh.ml:88-93`) 줄 수는 실패 수가 아니다.
+같은 시간대에 다른 갱신 루프의 시간 초과도 나온다. 같은 원인인지는 가르지 못했다. 12-02 의 `refresh_timeout` 실패 줄이다(12-01 은 괄호). 연속 실패의 첫 번째, 임계값에 닿을 때, 그 뒤 2의 거듭제곱 번째에만 WARN 이 남아서(`proactive_refresh.ml:88-93`) 줄 수는 실패 수가 아니다.
 
 | 갱신 루프 | 실패 줄 |
 |---|---|
@@ -141,7 +141,7 @@ related: ["keeper-row-facts-are-kept-in-memory-by-their-writers"]
 - 변경으로 깬 읽기 사이에 간격이 있다(`change_read_spacing_s` = 각 루프의 간격, `proactive_refresh.ml:168-184`). 처음 읽기와 마감·재시도로 깬 읽기는 간격을 열지 않는다. 루프 하나 안에서는 겹치지 않는다. 루프 사이에는 겹침을 막는 곳이 없다.
 - 행의 `last_turn_ago_s` 같은 값은 짓는 시각에 계산한다(`operator_control_snapshot.ml:311`).
 
-**깨우는 입력.** `server_observation_refresh.ml` 에서 `affects_snapshot` 은 `affects_execution` 이 참인 입력에서 `Keeper` 의 `Turn_preview`, `Board`, `Transport_state` 를 뺀 것이다. execution 만 깨우는 입력은 `Turn_preview` 와 `Board` 이고, mission 은 snapshot 입력에 `Operator_judgment Command_namespace` 와 `Tool_host_attention` 을 더한 것이다.
+**깨우는 입력.** `server_observation_refresh.ml` 에서 `affects_snapshot` 은 `affects_execution` 이 참인 입력에서 `Keeper` 의 `Turn_preview` 와 `Board` 를 뺀 것이다(코드는 `Transport_state` 도 거짓 갈래에 적지만 `affects_execution` 에서 이미 거짓이다). execution 만 깨우는 입력은 `Turn_preview` 와 `Board` 이고, mission 은 snapshot 입력에 `Operator_judgment Command_namespace` 와 `Tool_host_attention` 을 더한 것이다.
 
 **Owner.** `Server_dashboard_operator_snapshot_observation`(이하 Owner)은 `source_revision`, `admitted_revision`, 시도(`attempt`), 완료 알림(`Installed`, `Failed`, `Source_changed`, `Invalidated`)을 가진다. 입력이 오면 `source_revision` 이 하나 오른다. 관측을 설치하면 JSON 본문과 다음 마감 시각, 완료 상태를 들고, 그때 `admitted_revision` 을 현재 `source_revision` 으로 맞춘다(`…_observation.ml:160-167`). `attempt` 는 시작할 때의 revision 을 들지 않는다(`begin_attempt`, `:151-154`). 입력 전에 시작한 읽기가 입력 뒤에 설치되면 현재 revision 으로 깔린다. 설치된 관측을 `Dashboard_projection_read.observation` 으로 꺼내는 읽기 함수는 없다.
 
@@ -188,10 +188,12 @@ execution 과 briefing 관측은 쓴 snapshot 의 revision(`snapshot_revision`)�
 
 **4.3 실패와 시간 제한.** operator 빌드가 실패하거나 일부만 읽으면 Owner 본문이 `unavailable` 자리표시로 바뀌거나 일부 읽기로 남고(`…_observation.ml:193-207`), 세 화면이 같이 그 상태를 낸다. 다시 읽는 것은 operator 루프가 자기 간격과 실패 재시도 간격에 맞춰 한다.
 
+execution 과 mission 갱신 루프의 `on_result` 는 일부 읽기(`Partial`)에서 `Incomplete_read` 를 내서 자기 재시도를 돌린다(`server_dashboard_http_execution_surfaces.ml:1665-1666`, `server_dashboard_http_core_mission.ml:98-99`). Owner 의 일부 읽기를 그대로 받으면 재시도마다 같은 관측으로 다시 조립한다. snapshot 빌드는 아니지만 조립과 실패 줄이 되풀이된다. 이 재시도를 Owner 의 다음 읽기에 맞출지는 구현 PR 이 정한다.
+
 시간 제한도 operator 것 하나가 세 화면에 적용된다. 운영값은 24 s(= 0.8 × 30 s)이고, 지금 execution 은 48 s, mission 은 60 s 를 쓴다. 24~48 s 걸리는 빌드는 execution·mission 에서도 실패로 바뀐다. 12-02 에 24 s 를 넘은 빌드는 4번이고(12-01 은 1번) 48 s 를 넘은 것은 없다(최대 36.2 s).
 
 **4.4 바뀌는 약속.**
-- 신선도. 입력이 쉬지 않고 들어올 때 execution 발행까지 걸리는 최악 시간이 늘 수 있다. 지금은 execution 간격 60 s 와 빌드 p50 2.7 s 를 더한 약 63 s 다. 바뀐 뒤에는 operator 읽기를 기다리는 시간(운영 30 s)과 빌드, execution 간격(60 s)을 더한 약 93 s 다. §1.1 의 60 s 를 고르면 약 123 s 다. 평균도 지금 약 33 s 에서 약 48 s 로 는다(operator 대기 평균 15 s + 빌드 2.7 s + execution 대기 평균 30 s). 간격을 열면 줄지만 조립 비용을 모른다(§4.2).
+- 신선도. 입력이 쉬지 않고 들어올 때 execution 발행까지 걸리는 최악 시간이 늘 수 있다. 지금은 execution 간격 60 s 와 빌드 p50 2.7 s 를 더한 약 63 s 다. 바뀐 뒤에는 operator 읽기를 기다리는 시간(운영 30 s)과 빌드, execution 간격(60 s)을 더한 약 93 s 다. §1.1 의 60 s 를 고르면 약 123 s 다. 평균도 지금 약 33 s 에서 약 48 s 로 는다(operator 대기 평균 15 s + 빌드 2.7 s + execution 대기 평균 30 s). 간격을 열면 줄지만 조립 비용을 모른다(§4.2). mission 도 같은 식으로 최악이 약 123 s(mission 간격 120 s + 빌드)에서 약 153 s(operator 대기 30 s + 빌드 + mission 간격 120 s)로 는다(빌드는 snapshot 빌드 p50 2.7 s 기준).
 - 나이 값. 행의 `last_turn_ago_s` 같은 값은 짓는 시각에 계산된다(§3). `Turn_preview`·`Board` 로 깬 execution 읽기는 지금 snapshot 을 새로 지어 이 값이 새로 계산된다. 바뀐 뒤에는 Owner 의 snapshot 을 쓰므로 최대 operator 간격과 빌드 시간(운영 약 33 s)만큼 묵은 값이 나온다.
 - 실패와 시간 제한. operator 빌드가 실패하면 세 화면이 같이 실패한다. 지금은 셋이 따로 실패한다. 시간 제한은 24 s 하나다(§4.3).
 - mission 읽기 간격 120 s 와 digest 읽기 횟수는 그대로다. mission 은 `Installed` 로 깨도 자기 간격을 쓴다(§4.2).
@@ -203,7 +205,7 @@ execution 과 briefing 관측은 쓴 snapshot 의 revision(`snapshot_revision`)�
 **4.6 시험.**
 1. 입력 하나에 operator 빌드가 정확히 한 번 일어나고, execution 과 mission 이 그 revision(`snapshot_revision` 이 같다)의 결과를 낸다.
 2. 빌드 중 들어온 입력은 빌드를 한 번 더 일으킨다. 입력 전에 시작한 읽기가 설치한 관측은 시작할 때의 revision 으로 깔리고 현재 revision 이 되지 않는다.
-3. 실패와 일부 읽기는 세 화면에 같이 가고, 다시 읽기는 한 번이다.
+3. 실패와 일부 읽기는 세 화면에 같이 가고, snapshot 빌드는 한 번이다. execution 이나 mission 의 재시도가 같은 관측으로 다시 조립해도 빌드는 늘지 않는다.
 4. 같은 fixture 에서 새 조립 함수가 낸 execution·briefing 결과가 지금 함수(자기 snapshot 을 짓는 쪽)의 결과와 같다. `with_current_keeper_observations` 를 거친 값이 같은지도 본다. 시각과 `trace_id` 처럼 호출마다 달라지는 값은 뺀다.
 5. Owner 에 쓸 만한 관측이 없을 때 두 루프는 조립하지 않고, 첫 `Installed` 뒤 한 번 조립한다.
 6. 요청 읽기가 깐 관측을 더 낮은 `snapshot_revision` 의 조립이 덮지 못한다.
@@ -269,5 +271,8 @@ execution 과 briefing 관측은 쓴 snapshot 의 revision(`snapshot_revision`)�
 - 승인 audit 는 행마다가 아니라 빌드당 한 번 읽는다(`fleet_summary_reader` 의 `Eio.Lazy`, `keeper_runtime_trust_snapshot.ml:852-856`). 그런데도 `audit` 합이 666 s, p90 131 ms 로 0 이 아니다.
 - 승인 대기 저장소는 12-03 에 비어 있다(`~/me/.masc/gate/` 에 `pending.json` 이 없다). 12-02 창에서도 비어 있었는지는 모른다.
 - `trust` 안의 단계별 시간은 로그에 없다. 어느 읽기가 607 ms 의 대부분인지, 607 ms 가 일한 시간인지 기다린 시간인지 모른다. `trust` 합이 빌드 시간 합의 4.6배라서 행들이 겹쳐 돈다는 것만 확실하다. 행 하나를 혼자 읽을 때 걸리는 시간은 못 쟀다(MCP 완료 줄에 소요 시간이 없다).
-- 다음 단계는 `trust` 의 하위 읽기 시간을 `sub-op` 줄에 더해 어느 읽기가 큰지 재는 것이다. 이 RFC 의 구현과 따로 한다.
+- 승인 대기 읽기(`list_pending_dashboard_json_for_workspace`)는 프로세스 안의 맵을 `pending_store_mutex` 아래에서 읽고 파일을 읽지 않는다(`keeper_approval_queue_query.ml` 의 `pending_entries_snapshot_for_workspace`). runtime blocker 는 registry 항목을 읽는다(`keeper_status_bridge.ml` 의 `runtime_blocker_observation_opt`).
+- 결정 기록 읽기(`latest_decision_json`)는 `Keeper_row_facts.newest_decision` 이 메모리 값(`Held`)이나 파일 끝부분 읽기(`Read_and_kept`·`Read_not_kept`)로 답한다(`keeper_runtime_trust_snapshot.ml:371-380`). 사실을 보관하지 않는 프로세스나 저장소는 호출마다 파일을 읽는다(`dated_jsonl.ml` 의 `read_fact`). 서버는 writer lease 를 쥐면 보관을 선언하고 못 쥐면 「store facts are read from the files each time」 경고를 남기는데(`bin/main_eio.ml:525-530`), 11·12월 시스템 로그 8개에 그 경고가 없다. 저장소별로 어느 쪽으로 답했는지는 OTel 카운터 `masc_dated_jsonl_fact_reads_total` 의 `store`·`fact`·`outcome`(`held`, `read_and_kept`, `read_not_kept`, `read_failed`) 라벨이 센다. 12-02 의 값은 못 봤다. `read_not_kept` 나 `read_failed` 가 많으면 `trust` 607 ms 의 후보다.
+- 다음 단계는 위 카운터를 먼저 본다(코드 없음). 그다음 `trust` 의 하위 읽기 시간을 `sub-op` 줄에 더해 어느 읽기가 큰지 재는 것이다. 둘 다 이 RFC 의 구현과 따로 한다.
+- 1단계보다 이 측정이 먼저다. 1단계는 비용을 그대로 치른다. 세 화면이 같이 실패하고(§4.3), execution 최악 신선도가 약 63 s 에서 약 93 s 로, mission 이 약 123 s 에서 약 153 s 로 늘며(§4.4), Owner 읽기 함수와 `attempt` 변경이 든다(§4.1). 빌드 하나가 싸지면 1단계가 아끼는 시간이 줄어 이 비용을 치를 값이 안 될 수 있다. `trust` 가 안 풀려도 1단계는 중복 빌드를 줄이는 값만 남는다.
 - 행을 하나씩 읽는 다른 경로(health-line, gate/keepers 요청)는 이 RFC 가 바꾸지 않는다. 행 사실 RFC 가 다루는 몫이다.

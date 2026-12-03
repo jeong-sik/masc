@@ -77,7 +77,7 @@ let loopback_authority authority =
   | Configured_bind ->
     (* One answer to "is this loopback" (#27576). *)
     Server_request_authority.listener_is_loopback authority
-    && Masc_network_defaults.is_loopback_host
+    && Host_address.is_loopback_host
          (Server_request_authority.host authority)
 ;;
 

@@ -437,13 +437,13 @@ module Rest = struct
          which a client is equally free to send as "0.0.0.0:8935". [scheme]
          is the listener's: the document the TLS listener serves points its
          reader at https (#50025). *)
-      let advertised = Masc_network_defaults.normalize_advertised_host host in
+      let advertised = Host_address.normalize_advertised_host host in
       if advertised = "" || port <= 0 then "/"
       else
         Printf.sprintf
           "%s://%s:%d"
           scheme
-          Masc_network_defaults.(url_host_to_string (url_host_of_string advertised))
+          Host_address.(url_host_to_string (url_host_of_string advertised))
           port
     in
     `Assoc

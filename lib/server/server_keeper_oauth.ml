@@ -82,7 +82,7 @@ let redirect_uri () =
     let use_loopback =
       match Env_config_core.masc_host_opt () with
       | None -> true
-      | Some host -> Masc_network_defaults.is_unspecified_host host
+      | Some host -> Host_address.is_unspecified_host host
     in
     let resolved =
       if use_loopback then loopback_redirect_uri ()

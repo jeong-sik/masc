@@ -93,7 +93,7 @@ let validate_ps_timeout_sec =
     ~max_value:ps_timeout_sec_max
 
 let normalize_ollama_server_url raw =
-  String.trim raw |> Masc_network_defaults.trim_trailing_slashes
+  String.trim raw |> Host_address.trim_trailing_slashes
 
 let ipv4_link_local_prefix = Ipaddr.V4.Prefix.of_string_exn "169.254.0.0/16"
 let ipv6_link_local_prefix = Ipaddr.V6.Prefix.of_string_exn "fe80::/10"

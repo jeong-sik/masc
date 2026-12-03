@@ -79,7 +79,7 @@ let mint ~base_path ~host ~port ~agent_name ~role ~token_env_var
              can be dialed (#30506). Only the URLs use it; the credential is
              decided by base_path, agent_name, and role. *)
           let advertised_host =
-            Masc_network_defaults.normalize_advertised_host host
+            Host_address.normalize_advertised_host host
           in
           let dashboard_url =
             Uri.make ~scheme:"http" ~host:advertised_host ~port ~path:"/dashboard"

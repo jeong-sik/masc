@@ -11,7 +11,7 @@ type listener_scope =
   | Network_listener
 
 let listener_scope_of_host host =
-  if Masc_network_defaults.is_loopback_host host
+  if Host_address.is_loopback_host host
   then Loopback_listener
   else Network_listener
 ;;
@@ -186,7 +186,7 @@ let parse_h2 raw =
 ;;
 
 let rendered_host host =
-  Masc_network_defaults.(url_host_to_string (url_host_of_string host))
+  Host_address.(url_host_to_string (url_host_of_string host))
 ;;
 
 let host_port_of_parts ~host ~port =
@@ -227,8 +227,8 @@ let trusted_host_port_matches ~scheme (trusted : host_port)
     (effective_host_port ~scheme trusted)
     (effective_host_port ~scheme candidate)
   && (String.equal trusted.host candidate.host
-      || (Masc_network_defaults.is_loopback_host trusted.host
-          && Masc_network_defaults.is_loopback_host candidate.host))
+      || (Host_address.is_loopback_host trusted.host
+          && Host_address.is_loopback_host candidate.host))
 ;;
 
 let host_is_unspecified host =
@@ -249,8 +249,8 @@ let configured_identity_matches (configured : trusted_identity) request_authorit
   not (host_is_unspecified configured.authority.host)
   && same_port
   && (String.equal configured.authority.host request_authority.host
-      || (Masc_network_defaults.is_loopback_host configured.authority.host
-          && Masc_network_defaults.is_loopback_host request_authority.host))
+      || (Host_address.is_loopback_host configured.authority.host
+          && Host_address.is_loopback_host request_authority.host))
 ;;
 
 let explicit_identity_of_base_url raw =
@@ -284,7 +284,7 @@ let make_trust_policy ~bind_host ~bind_port ~https_port ~explicit_base_url :
      also configured by folding it through the shared advertised-host rule.
      The TLS listener shares the host and has its own port. *)
   let listener_scope = listener_scope_of_host bind_host in
-  let configured_host = Masc_network_defaults.normalize_advertised_host bind_host in
+  let configured_host = Host_address.normalize_advertised_host bind_host in
   let configured_identity ~scheme ~port ~error =
     match host_port_of_parts ~host:configured_host ~port:(Some port) with
     | None -> Error error

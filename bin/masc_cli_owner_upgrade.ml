@@ -52,7 +52,7 @@ let is_loopback_origin origin =
   let uri = Uri.of_string origin in
   Option.equal String.equal (Uri.scheme uri) (Some "http")
   && Option.is_none (Uri.userinfo uri)
-  && Masc_network_defaults.is_loopback_host_opt (Uri.host uri)
+  && Host_address.is_loopback_host_opt (Uri.host uri)
   && (let path = Uri.path uri in String.equal path "" || String.equal path "/")
   && Uri.query uri = []
   && Option.is_none (Uri.fragment uri)
@@ -130,7 +130,7 @@ let ensure_local_operator_session ~clock ~origin ~base_path =
     | Error _ -> exchange_local_operator_session ~clock ~origin ~base_path
 
 let ensure_local_operator_login ~clock ~base_path ~port =
-  let origin = Masc_network_defaults.masc_http_loopback_origin ~port in
+  let origin = Host_address.loopback_origin ~port in
   let result =
     match Authz_local_operator.read_key ~base_path with
     | Ok (_ : string) -> exchange_local_operator_session ~clock ~origin ~base_path
@@ -173,7 +173,7 @@ let owner_unread ~base_path reason =
 let compact_answer ~clock ~port ~decode =
   match Masc_http_client.get_sync ~clock
     ~timeout_sec:Masc_http_client.default_request_timeout_sec ~headers:[]
-    ~url:(Masc_network_defaults.masc_http_loopback_origin ~port ^ Server_health_paths.health) () with
+    ~url:(Host_address.loopback_origin ~port ^ Server_health_paths.health) () with
   | Ok (200, body) -> Answers (decode body)
   | Ok _ | Error _ -> No_answer
 

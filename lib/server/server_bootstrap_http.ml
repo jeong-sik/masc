@@ -25,8 +25,8 @@ let bind_address_error_to_string = function
 ;;
 
 let advertised_base_url ~address ~port =
-  Masc_network_defaults.http_origin
-    ~address:(Masc_network_defaults.advertised_bind_address address)
+  Host_address.http_origin
+    ~address:(Host_address.advertised_bind_address address)
     ~port
 ;;
 
@@ -100,7 +100,7 @@ let print_startup_banner
   =
   Printf.printf
     "MASC MCP Server listening on http://%s:%d\n%!"
-    Masc_network_defaults.(url_host_to_string (url_host_of_string config.host))
+    Host_address.(url_host_to_string (url_host_of_string config.host))
     config.port;
   Printf.printf "   Base path: %s\n%!" resolved_base;
   if resolved_base <> base_path

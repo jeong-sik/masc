@@ -246,7 +246,7 @@ let normalize_base_url value =
 
    It used to read MASC_HOST here. That is the server's bind address -- its
    documented non-default values are the wildcards 0.0.0.0 and ::, which
-   [Masc_network_defaults.is_unspecified_host] names as "every interface"
+   [Host_address.is_unspecified_host] names as "every interface"
    rather than a reachable peer -- so setting it the way the server's own help
    recommends built "http://0.0.0.0:<port>" and called it a base URL. A port
    has no such wildcard, so it is still read from the listener.
@@ -260,7 +260,7 @@ let default_session_base_url () =
   | None ->
     Printf.sprintf
       "http://%s:%s"
-      Masc_network_defaults.masc_http_loopback_peer
+      Host_address.loopback_peer
       (Env_config_core.masc_http_port ())
 ;;
 

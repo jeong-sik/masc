@@ -14,7 +14,7 @@
 
 open Alcotest
 
-let url = Masc_network_defaults.trim_trailing_slashes
+let url = Host_address.trim_trailing_slashes
 let path = Env_config_core.strip_path_trailing_slashes
 
 (* Every input the two rules can disagree on, plus the ordinary ones. *)
@@ -68,7 +68,7 @@ let test_loopback_covers_rfc1122 () =
   List.iter
     (fun host ->
       check bool (Printf.sprintf "%S is loopback" host) true
-        (Masc_network_defaults.is_loopback_host host))
+        (Host_address.is_loopback_host host))
     [ "127.0.0.1"
     ; "127.0.0.2"
     ; "127.0.0.53"
@@ -86,7 +86,7 @@ let test_loopback_stops_at_the_prefix () =
   List.iter
     (fun host ->
       check bool (Printf.sprintf "%S is not loopback" host) false
-        (Masc_network_defaults.is_loopback_host host))
+        (Host_address.is_loopback_host host))
     [ "126.255.255.255"
     ; "128.0.0.1"
     ; "10.0.0.1"
@@ -109,7 +109,7 @@ let test_advertised_host_folds_what_cannot_be_dialled () =
       check string
         (Printf.sprintf "%S is dialled as loopback" host)
         Masc_network_defaults.masc_http_default_host
-        (Masc_network_defaults.normalize_advertised_host host))
+        (Host_address.normalize_advertised_host host))
     [ "0.0.0.0"; "::"; "  0.0.0.0  "; "localhost"; "LocalHost"; "::1" ]
 ;;
 
@@ -119,29 +119,29 @@ let test_advertised_host_keeps_the_rest_of_the_range () =
       check bool
         (Printf.sprintf "%S is loopback" host)
         true
-        (Masc_network_defaults.is_loopback_host host);
+        (Host_address.is_loopback_host host);
       check string
         (Printf.sprintf "%S is still dialled as written" host)
         host
-        (Masc_network_defaults.normalize_advertised_host host))
+        (Host_address.normalize_advertised_host host))
     [ "127.0.1.1"; "127.255.255.254"; "::ffff:127.0.0.1" ]
 ;;
 
 let test_advertised_host_leaves_a_remote_name_alone () =
   check string "a remote host is not rewritten" "masc.crying.pictures"
-    (Masc_network_defaults.normalize_advertised_host "  masc.crying.pictures  ")
+    (Host_address.normalize_advertised_host "  masc.crying.pictures  ")
 ;;
 
 let test_base_url_folds_a_wildcard_authority () =
   check string "a URL naming every interface is not one to dial"
     "http://127.0.0.1:4318"
-    (Masc_network_defaults.normalize_loopback_base_url "http://0.0.0.0:4318/")
+    (Host_address.normalize_loopback_base_url "http://0.0.0.0:4318/")
 ;;
 
 let test_base_url_leaves_a_dialable_url_untouched () =
   check string "no rewrite means no re-serialization"
     "http://127.0.1.1:8935/api"
-    (Masc_network_defaults.normalize_loopback_base_url
+    (Host_address.normalize_loopback_base_url
        "http://127.0.1.1:8935/api/")
 ;;
 

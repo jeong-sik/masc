@@ -320,7 +320,7 @@ let prepare_server ~base_path ~port ~owned =
                   when Upgrade.listener_pid server = expected ->
                   (match Masc_http_client.get_sync ~clock
                            ~timeout_sec:Masc_http_client.default_request_timeout_sec ~headers:[]
-                           ~url:(Masc_network_defaults.masc_http_loopback_origin ~port
+                           ~url:(Host_address.loopback_origin ~port
                                  ^ Server_health_paths.readiness) () with
                    | Ok (200, (_ : string)) -> Ok server
                    | Ok (503, (_ : string)) | Error (_ : string) -> again ()
@@ -453,7 +453,7 @@ let run_with_selection ~network_mode ~base_path ~port ~initialize ~prepare_image
           (* Explicit headless setup keeps its server running for the caller. *)
           owned := None;
           Printf.printf "Server remains on %s. Open masc --base-path %s --port %d\n%!"
-            (Masc_network_defaults.masc_http_loopback_origin ~port)
+            (Host_address.loopback_origin ~port)
             (Filename.quote base_path) port);
         0
       with

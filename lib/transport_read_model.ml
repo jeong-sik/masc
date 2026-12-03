@@ -1,5 +1,5 @@
-let trim_trailing_slashes = Masc_network_defaults.trim_trailing_slashes
-let normalize_advertised_host = Masc_network_defaults.normalize_advertised_host
+let trim_trailing_slashes = Host_address.trim_trailing_slashes
+let normalize_advertised_host = Host_address.normalize_advertised_host
 
 (* Rebuild through [Uri] even when the host is unchanged. [Uri.of_string]
    reads the leading dotted quad of "127.0.0.1.example.com" as an IPv4 literal

@@ -107,7 +107,7 @@ module Ollama = struct
   let parse_port_only raw =
     let port_str =
       String.sub raw 1 (String.length raw - 1)
-      |> Masc_network_defaults.trim_trailing_slashes
+      |> Host_address.trim_trailing_slashes
     in
     match int_of_string_opt port_str with
     | Some port
@@ -139,7 +139,7 @@ module Ollama = struct
           if has_http_scheme
           then trimmed
           else (
-            let bare = Masc_network_defaults.trim_trailing_slashes trimmed in
+            let bare = Host_address.trim_trailing_slashes trimmed in
             if bare = "" then "" else "http://" ^ bare)
         in
         if candidate = ""
@@ -161,13 +161,13 @@ module Ollama = struct
                   (Uri.port (Uri.of_string Masc_network_defaults.ollama_default_url))
               else uri
             in
-            let normalized_host = Masc_network_defaults.normalize_advertised_host host in
+            let normalized_host = Host_address.normalize_advertised_host host in
             let uri =
               if String.equal normalized_host host
               then uri
               else Uri.with_host uri (Some normalized_host)
             in
-            Some (Uri.to_string uri |> Masc_network_defaults.trim_trailing_slashes))))
+            Some (Uri.to_string uri |> Host_address.trim_trailing_slashes))))
   ;;
 
   let resolve_server_url ?(getenv = Sys.getenv_opt) () =

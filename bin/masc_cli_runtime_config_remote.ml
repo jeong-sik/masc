@@ -42,7 +42,7 @@ let find ~clock ~base_path ~port ~agent =
       (Printf.sprintf "The owner of %s could not be checked (%s). Nothing was saved." base_path
          (Server_startup_takeover.owner_capture_error_to_string unread))
   | Ok (Upgrade.Server_here owner) ->
-    let origin = Masc_network_defaults.masc_http_loopback_origin ~port:(Upgrade.listener_port owner) in
+    let origin = Host_address.loopback_origin ~port:(Upgrade.listener_port owner) in
     (match
        Masc_http_client.get_sync ~clock ~timeout_sec:Masc_http_client.default_request_timeout_sec
          ~url:(origin ^ Server_health_paths.readiness) ~headers:[] ()

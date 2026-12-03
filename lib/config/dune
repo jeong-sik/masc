@@ -26,6 +26,7 @@
   keeper_runtime_setting_registry
   keeper_sandbox_config
   masc_network_defaults
+  host_address
   masc_time_constants
   nickname_words
   playground_paths

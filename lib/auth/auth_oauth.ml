@@ -138,7 +138,7 @@ let validate_loopback_redirect_uri value =
     (* One answer to "is this loopback" (#27576). This used to carry its own
        octet test, which agreed with 127.0.0.0/8 but not with the SSOT, and
        neither recognised an IPv4-mapped address. *)
-    let host_ok = Masc_network_defaults.is_loopback_host_opt (Uri.host uri) in
+    let host_ok = Host_address.is_loopback_host_opt (Uri.host uri) in
     if
       Auth_oauth_client_metadata.is_plain_url_text value
       && scheme_ok

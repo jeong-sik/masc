@@ -35,7 +35,7 @@ type look =
 let readiness_poll_interval_s = 0.25
 let failure_log_lines = 20
 
-let loopback_url port path = Masc_network_defaults.masc_http_loopback_origin ~port ^ path
+let loopback_url port path = Host_address.loopback_origin ~port ^ path
 let answer_timeout_s = Masc_http_client.default_request_timeout_sec
 
 let get ~clock ~port path =

@@ -98,8 +98,8 @@ let ipaddr_of_eio ip =
     ip
 
 let is_loopback_or_unspecified_host host =
-  Masc_network_defaults.is_loopback_host host
-  || Masc_network_defaults.is_unspecified_host host
+  Host_address.is_loopback_host host
+  || Host_address.is_unspecified_host host
 
 let port_of_uri uri =
   match Uri.port uri with

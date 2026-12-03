@@ -2159,7 +2159,7 @@ let unreached_label = function
    process of another user shares at the port. *)
 let test_only_a_listener_the_loopback_origin_reaches_is_announced () =
   Alcotest.(check string) "the address the origin dials is the one accepted"
-    Masc_network_defaults.masc_http_loopback_peer
+    Host_address.loopback_peer
     (Ipaddr.V4.to_string Ipaddr.V4.localhost);
   let reach address port =
     unreached_label

@@ -527,7 +527,7 @@ let is_local_provider (provider : provider) =
   match provider.transport, provider.credentials with
   | Cli _, _ -> true
   | Http endpoint, None ->
-    Uri.of_string endpoint |> Uri.host |> Masc_network_defaults.is_loopback_host_opt
+    Uri.of_string endpoint |> Uri.host |> Host_address.is_loopback_host_opt
   | Http _, Some _ -> false
 ;;
 

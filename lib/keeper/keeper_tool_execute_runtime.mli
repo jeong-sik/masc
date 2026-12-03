@@ -26,8 +26,8 @@ val handle_tool_execute :
         it runs as a host program named [masc], which is not the effect the
         caller asked for (#32730).  A lane with no turn to look a tool up in
         passes {!Keeper_shell_tool_command.refuse_reserved_command}, which
-        answers rather than omits.  A closure rather than a module reference,
-        so this runtime never names the module that supplies it. *)
+        answers rather than omits. A named SSH endpoint refuses a standalone
+        reserved command before reaching the caller's rewrite. *)
   result_projection:Tool_output.model_projection ->
     (** The projection this call's result crosses on its way to the model,
         resolved for the lane running it
@@ -107,8 +107,8 @@ val handle_tool_execute_with_outcome :
         it runs as a host program named [masc], which is not the effect the
         caller asked for (#32730).  A lane with no turn to look a tool up in
         passes {!Keeper_shell_tool_command.refuse_reserved_command}, which
-        answers rather than omits.  A closure rather than a module reference,
-        so this runtime never names the module that supplies it. *)
+        answers rather than omits. A named SSH endpoint refuses a standalone
+        reserved command before reaching the caller's rewrite. *)
   result_projection:Tool_output.model_projection ->
     (** The projection this call's result crosses on its way to the model,
         resolved for the lane running it

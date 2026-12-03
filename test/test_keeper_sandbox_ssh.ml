@@ -504,6 +504,63 @@ let resolved_call_endpoint ~base_path ~keeper_name ~requested =
     | Keeper_sandbox_ssh.Endpoint_refused detail -> "refused: " ^ detail)
 ;;
 
+let test_named_endpoint_refuses_delegation_before_preflight () =
+  with_eio @@ fun ~clock:_ ->
+  let base_path = call_endpoint_fixture () in
+  let config = Workspace.default_config base_path in
+  let meta =
+    match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "keeper-a" ]) with
+    | Error detail -> fail detail
+    | Ok meta ->
+      { meta with
+        Keeper_meta_contract.sandbox_profile = Keeper_types_profile_sandbox.Remote_ssh
+      }
+  in
+  let ssh_bin = Filename.concat base_path "fake-ssh" in
+  let started = Filename.concat base_path "fake-ssh-started" in
+  save ssh_bin (Printf.sprintf "#!/bin/sh\ntouch %s\nexit 1\n" (shell_quote started));
+  Unix.chmod ssh_bin 0o700;
+  Keeper_sandbox_ssh.For_testing.set_ssh_bin_override (Some ssh_bin);
+  Fun.protect
+    ~finally:(fun () -> Keeper_sandbox_ssh.For_testing.set_ssh_bin_override None)
+    (fun () ->
+      let rewrites = ref 0 in
+      let shell_ir_rewrite _ =
+        incr rewrites;
+        Error "the current turn's rewrite was reached"
+      in
+      let queued = ref false in
+      let defer _ =
+        queued := true;
+        Keeper_tool_execution.deferred_data `Null
+      in
+      let run ?defer fields =
+        let argv = `List [ `String "masc"; `String "lane"; `String "status" ] in
+        Keeper_tool_execute_runtime.handle_tool_execute_with_outcome
+          ~turn_sandbox_factory:None ~config ~meta ?defer ~shell_ir_rewrite
+          ~result_projection:Tool_output.default_model_projection
+          ~args:(`Assoc (("argv", argv) :: fields)) ()
+      in
+      let named = [ "endpoint", `String "mac-builder" ] in
+      let check_named result =
+        check bool "policy rejection before any effect" true
+          (result.Keeper_tool_execution.disposition = Tool_result.Failed Tool_result.Policy_rejection
+           && result.failure_effect_disposition = Tool_result.Proven_pre_effect);
+        let payload = Yojson.Safe.from_string result.raw_output in
+        check (option string) "explicit route refusal"
+          (Some "endpoint_does_not_support_delegated_tool")
+          (Json_util.get_string payload "code")
+      in
+      with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "true" (fun () ->
+        check_named (run named);
+        check_named (run ~defer (("run_in_background", `Bool true) :: named)));
+      check bool "no SSH preflight process started" false (Sys.file_exists started);
+      check bool "no background job queued" false !queued;
+      check int "the named calls skipped the current turn's rewrite" 0 !rewrites;
+      with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" (fun () -> ignore (run []));
+      check int "the unqualified call still reaches the current turn's rewrite" 1 !rewrites)
+;;
+
 let test_a_call_names_another_registered_endpoint () =
   let base_path = call_endpoint_fixture () in
   let resolved = result (pair string string) string in
@@ -768,6 +825,8 @@ let () =
               test_a_call_names_another_registered_endpoint
           ; test_case "a call cannot name an unknown or private endpoint" `Quick
               test_a_call_cannot_name_an_unknown_or_private_endpoint
+          ; test_case "a named endpoint refuses delegated tools before preflight" `Quick
+              test_named_endpoint_refuses_delegation_before_preflight
           ; test_case "unsafe typed destination rejected before side effects"
               `Quick test_destination_validation_before_side_effects
           ; test_case "registry reading is not execution readiness" `Quick

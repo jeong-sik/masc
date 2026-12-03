@@ -501,6 +501,16 @@ let handle_tool_execute_typed
              ~class_:Tool_result.Policy_rejection
              ~effect_disposition:Tool_result.Proven_pre_effect
              (error_json ~fields (typed_validation_error_text e))
+         | Ok () when Keeper_shell_tool_command.requests_named_endpoint_delegation input ->
+           Keeper_tool_execution.failure
+             ~class_:Tool_result.Policy_rejection
+             ~effect_disposition:Tool_result.Proven_pre_effect
+             (error_json
+                ~fields:
+                  ([ "typed", `Bool true
+                   ; "code", `String "endpoint_does_not_support_delegated_tool"
+                   ] @ model_location_fields)
+                "A named SSH endpoint runs a process. Call the Keeper tool directly.")
          | Ok () ->
         (* Everything above ran on the caller's turn: the endpoint, the cwd
            jail and the typed input are checked before a deferred call is

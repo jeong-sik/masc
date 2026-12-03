@@ -361,6 +361,7 @@ L0 이 Draft 인 동안 L1 부터 같은 native stack 으로 묶는다(헌법 `w
 |---|---|
 | `lib/dashboard/dashboard_goals.ml:17` | `snapshot_error` |
 | `lib/dashboard/dashboard_http_keeper.ml:172`·`294` | keeper 행을 만들지 못했을 때 대신 내는 행의 오류 글 |
+| `lib/dashboard/dashboard_briefing_sections.ml:259` | `last_error` |
 | `lib/server/server_dashboard_json_cache.ml:70` | `Cache_state.Warming { last_error }` |
 | `lib/server/server_dashboard_http_cache.ml:74` | cached surface 의 `last_error` |
 | `lib/server/server_repository_pulls.ml:750`·`830` | `repositories_error`. `GET /api/v1/repositories/pulls`(`Public_read`), `tool_pull_requests.ml:298` |

@@ -44,6 +44,10 @@ type t =
   ; runtime_profile : string
   ; captured_at : float
   ; wire : Llm_provider.Request_wire_observer.observation
+  ; reply_request_node_id : string option
+    (** [Some] binds this capture to the native journal request that generated
+        the Keeper's finalized visible reply for [turn_ref]. [None] leaves
+        this row as a serialization observation only. *)
   ; system_prompt : artifact option
   ; messages : message list
   ; tool_schemas : tool_schema list
@@ -105,6 +109,7 @@ val write_best_effort :
   absolute_turn:int ->
   runtime_profile:string ->
   wire:Llm_provider.Request_wire_observer.observation ->
+  reply_request_node_id:string option ->
   system_prompt:string ->
   messages:Agent_core.Types.message list ->
   tools:Agent_core.Tool.t list ->
@@ -146,7 +151,9 @@ val of_json : Yojson.Safe.t -> (t, string) result
 
 val manifest_schema : string
 val part_schema : string
-val manifest_to_json : manifest -> Yojson.Safe.t
+val manifest_to_json : ?include_reply_evidence:bool -> manifest -> Yojson.Safe.t
+(** The existing manifest shape is the default. Clients that understand exact
+    reply input may opt into the additional [reply_request] field. *)
 val part_content_to_json : part_content -> Yojson.Safe.t
 
 (** {1 Payloads} *)

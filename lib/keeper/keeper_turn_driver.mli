@@ -432,6 +432,11 @@ type runtime_attempt =
     messages are serializer input, not provider-specific wire bytes or proof
     of delivery. [None] means no matching projection was observed.
 
+    [on_reply_request] reports the exact native request whose response the
+    host accepted as a completion. It uses that invocation's journal and does
+    not run for a cached or unobserved response. Reply delivery is settled
+    separately by the caller.
+
     This is not a nested Agent-call entry point. *)
 val run_named :
   runtime_id:string ->
@@ -501,6 +506,13 @@ val run_named :
      body_bytes:int ->
      serialized:Llm_provider.Request_wire_observer.observation option ->
      projected_messages:Agent_core.Types.message list option ->
+     unit) ->
+  ?on_reply_request:
+    (runtime_id:string ->
+     attempt:int ->
+     node_id:string ->
+     provider_turn:int ->
+     wire:Llm_provider.Request_wire_observer.observation ->
      unit) ->
   ?on_request_attribution:
     (runtime_id:string ->

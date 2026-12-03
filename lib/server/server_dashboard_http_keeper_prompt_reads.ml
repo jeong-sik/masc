@@ -456,6 +456,7 @@ let handle_provider_input_part_get state req reqd name =
 ;;
 
 let handle_provider_input_manifest_get state req reqd name =
+  let include_reply_evidence = Server_utils.query_param req "reply_evidence" = Some "1" in
   handle_provider_input_get
     state
     req
@@ -466,6 +467,9 @@ let handle_provider_input_manifest_get state req reqd name =
       Ok
         (fun () ->
           let key = turn_cache_key ~config ~keeper ~turn_ref in
+          (* A client using the strict original manifest must not receive an
+             enriched response cached for a client that opted in. *)
+          let key = if include_reply_evidence then key ^ "\000reply_evidence" else key in
           let store = Keeper_types_support.keeper_provider_input_store config keeper in
           let stamp_opt = latest_store_file_stamp store in
           match Option.bind stamp_opt (fun stamp ->
@@ -479,7 +483,8 @@ let handle_provider_input_manifest_get state req reqd name =
                  ~turn_ref
              with
              | Ok manifest ->
-               let json = Keeper_provider_input_snapshot.manifest_to_json manifest in
+               let json =
+                 Keeper_provider_input_snapshot.manifest_to_json ~include_reply_evidence manifest in
                (match stamp_opt, latest_store_file_stamp store with
                 | Some before, Some after when String.equal before after ->
                   Bounded_turn_cache.set provider_input_manifest_cache ~key ~stamp:before json

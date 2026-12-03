@@ -470,6 +470,11 @@ type try_provider_ctx =
        projected_messages:Agent_core.Types.message list option ->
        unit)
         option
+  ; on_reply_request :
+      (node_id:string ->
+       provider_turn:int ->
+       wire:Llm_provider.Request_wire_observer.observation ->
+       unit) option
   ; on_model_input_window_observation :
       (measurement:Turn_record.model_input_measurement
        -> Runtime_model_input_tail_window.window_observation

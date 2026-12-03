@@ -1718,13 +1718,14 @@ let file_change_badge (fc : Wire_infra.file_change) =
     | Wire_infra.Change_edit _ -> ("~", Theme.Status_active)
     | Wire_infra.Change_write _ -> ("=", Theme.Status_attention)
     | Wire_infra.Change_insert _ -> ("+", Theme.Status_ok)
-    | Wire_infra.Change_materialize _ -> ("*", Theme.Status_historical)
+    | Wire_infra.Change_from_host | Wire_infra.Change_materialize _ -> ("*", Theme.Status_historical)
 
 let change_kind_label = function
   | Wire_infra.Change_edit { replace_all = true; _ } -> "edit replace_all"
   | Wire_infra.Change_edit { replace_all = false; _ } -> "edit"
   | Wire_infra.Change_write _ -> "write"
   | Wire_infra.Change_insert _ -> "insert"
+  | Wire_infra.Change_from_host -> "from host"
   | Wire_infra.Change_materialize _ -> "materialize"
 
 let line_counts_text (counts : Wire_infra.line_counts) =
@@ -1795,6 +1796,8 @@ let draw_changes_empty_state ~grid ~rect ~theme ~lang (inf : Infra_store.t) =
 
 let empty_preview_text ~lang (fc : Wire_infra.file_change) =
   match fc.change with
+  | Wire_infra.Change_from_host ->
+      Say.resolve lang (Say.make ~ko:"호스트에서 받은 파일" ~en:"Received from host")
   | Wire_infra.Change_materialize { sha256 } ->
       Say.resolve lang
         (Say.make

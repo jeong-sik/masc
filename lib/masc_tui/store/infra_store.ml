@@ -1009,7 +1009,7 @@ let change_preview_rows (fc : Wire_infra.file_change) =
   | Wire_infra.Change_insert { line; text } ->
       Diff.number ~old_start:line ~new_start:(Some line)
         (Diff.rows ~before:"" ~after:text)
-  | Wire_infra.Change_materialize _ -> []
+  | Wire_infra.Change_from_host | Wire_infra.Change_materialize _ -> []
 
 let selected_timeline_entry t =
   let vis = visible_timeline t in

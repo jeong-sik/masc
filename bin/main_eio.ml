@@ -3486,6 +3486,15 @@ let prerequisite_actions_cmd =
         ~dependency ~action)
       $ run_base_path $ dependency $ action)
 
+let keeper_files_cmd =
+  let keeper = Arg.(required & pos 0 (some string) None & info [] ~docv:"KEEPER" ~doc:"Keeper name.") in
+  let run base_path keeper =
+    match Masc.Keeper_host_exchange.prepare ~base_path ~keeper with
+    | Ok room -> print_endline (Masc.Keeper_host_exchange.host_directory room); 0
+    | Error reason -> prerr_endline (Masc.Keeper_host_exchange.error_message reason); 1 in
+  Cmd.v (Cmd.info "keeper-files" ~doc:"Print the Keeper's private host exchange directory. Put files in to-keeper and collect them from from-keeper.")
+    Term.(const run $ base_path $ keeper)
+
 let inspect_file_cmd =
   let path = Arg.(required & pos 0 (some string) None & info [] ~docv:"FILE"
     ~doc:"Original PDF, PPTX or MP4 to inspect completely without modifying the file.") in
@@ -3518,6 +3527,7 @@ let cmd =
       Term.(const front_door_cmd_exit $ host $ port_argument $ run_base_path $ accept_store_quarantine $ build_provenance_path $ build_provenance_sha256 $ build_provenance_device $ build_provenance_inode $ record_default_arg)
     info
     [ Masc_cli_init.init_cmd ~base_path
+    ; keeper_files_cmd
     ; inspect_file_cmd
     ; inspect_checkpoint_cmd
     ; Masc_cli_init.skills_refresh_cmd ~base_path

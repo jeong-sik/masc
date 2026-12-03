@@ -325,6 +325,7 @@ type change_kind =
       line : int;  (** The line the text went above. *)
       text : string;
     }
+  | Change_from_host
   | Change_materialize of { sha256 : string }
       (** A blob written into the file; the row names the blob, not its
           text. *)

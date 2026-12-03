@@ -134,16 +134,34 @@ val create_memo : unit -> memo
     empty. *)
 val memo_encoded_bytes : memo -> int
 
+(** What a load or a save knows about the head it read or wrote: that head's
+    content digest and, one per position, the messages the caller holds for
+    it. {!load_proven} makes one for the messages it returns, and a plan for
+    the checkpoint it was given ([written]). Nothing else makes one, so
+    a proof's messages are the decode of the bytes the head names or the
+    source of those bytes.
+
+    A proof holds its messages weakly. It keeps none of them, or the fields
+    a writer drops from them, alive: it costs a word per message. *)
+type proof
+
+(** The number of messages the proven head holds. *)
+val proof_message_count : proof -> int
+
 (** What a save writes: [objects] first, in order, each named by its digest,
     then [head_bytes] in place of the head. [content] is the checkpoint's
     content digest. [decoded] is what a load of the written head and objects
-    gives. *)
+    gives; for {!plan_onto}, the messages before the first one it encodes are
+    the checkpoint's own. [written] proves the written head for the
+    checkpoint's messages, so the next save of those messages and more can
+    be planned onto it ({!plan_onto}). *)
 type plan =
   { objects : (digest * string) list
   ; head_bytes : string
   ; head : head
   ; content : digest
   ; decoded : Checkpoint_types.t
+  ; written : proof
   }
 
 (** [plan_save memo ?previous boundary checkpoint]. The segments and turns of
@@ -253,6 +271,14 @@ val load_read_only
   -> head
   -> (Checkpoint_types.t, load_error) result
 
+(** {!load_read_only}, with the proof of [head] for the messages it returns,
+    so a save of those messages and more can be planned onto [head]
+    ({!plan_onto}). *)
+val load_proven
+  :  read_object:(digest -> (string option, string) result)
+  -> head
+  -> (Checkpoint_types.t * proof, load_error) result
+
 (** Validate the complete header with its actual system-prompt and tools
     objects, reading and digest-checking those two objects in that order.
     The head has already passed {!head_of_string}'s version, shape and
@@ -312,3 +338,71 @@ val close_open_turn
   :  read_object:(digest -> (string option, string) result)
   -> head
   -> (closing option, load_error) result
+
+(** {1 Saving onto the stored head} *)
+
+(** Why {!plan_onto} does not plan a save, so the caller plans it with
+    {!plan_save} instead. *)
+type onto_refusal =
+  | Onto_not_proven
+      (** [onto] has another content digest or message count than the proof
+          names: another writer saved since, or the proof is of another
+          head. *)
+  | Onto_objects_absent
+      (** The caller found objects [onto] names missing from the store. *)
+  | Onto_rewrites_closed_turns of
+      { diverges_at : int
+      ; rewritable_from : int
+      }
+      (** The checkpoint's messages leave the proven ones at [diverges_at],
+          before [rewritable_from], where the last closed turn [onto] names
+          itself begins. *)
+
+type onto_error =
+  | Onto_refused of onto_refusal
+  | Onto_unencodable of Error.t
+      (** A new message or the fields around the messages do not pass the
+          checkpoint codec's checks, as for {!plan_save}. *)
+  | Onto_unreadable of load_error
+      (** An open message or the last bundle it reads is missing, unreadable
+          or not what [onto] names. *)
+
+val onto_error_to_string : onto_error -> string
+
+(** [plan_onto ~read_object ~onto ?absent proof boundary checkpoint] plans
+    what {!plan_save} plans for [checkpoint] over [onto], from [onto] and
+    [proof] instead of every message's encoding. [onto] is the head the
+    store holds now, and [absent] the objects of [onto] the store lacks, as
+    for {!plan_save}.
+
+    The messages of [checkpoint] that are, position by position, the
+    messages [proof] holds ([==]) are the ones [onto] names, since [proof]
+    names [onto]'s content digest and message count. Only the messages after
+    them are encoded. The rest of [onto] is kept as it names it: its
+    segments, its closed turns up to where the messages differ, and its open
+    messages up to there. Closing a nonempty turn includes its bundle in the
+    write list even if an earlier turn names the same digest.
+    When the messages differ inside the last closed turn [onto] names
+    itself, that turn's bundle is read and the turn written again from its
+    bytes; when the turn closes, the open messages it keeps are read. Their
+    bytes are checked against their digests and nothing read is decoded.
+    Message encoding starts at the first unproven message. Object reads for
+    the turn depend on the bundle or open messages described above. Finding
+    the proven prefix still compares message identities from the start.
+    Building the message array and the new weak proof each takes time and
+    space proportional to the total number of messages.
+
+    The plan names the content digest a {!plan_save} of [checkpoint] names,
+    and its head loads back [checkpoint]'s messages. When [checkpoint] holds
+    the proven messages and more, its head bytes are a {!plan_save}'s too.
+    Refused when [proof] does not name [onto], when [absent] is not empty,
+    and when the messages leave the proven ones before the last closed turn
+    [onto] names itself. *)
+val plan_onto
+  :  read_object:(digest -> (string option, string) result)
+  -> onto:head
+  -> ?absent:digest list
+  -> proof
+  -> boundary
+  -> Checkpoint_types.t
+  -> (plan, onto_error) result

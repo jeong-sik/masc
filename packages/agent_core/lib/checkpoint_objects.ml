@@ -150,14 +150,16 @@ let content_header_bytes ~header_json ~header_objects =
     (`Assoc [ "checkpoint", header_json; "header_objects", header_objects_json header_objects ])
 ;;
 
+(* The chain where the closed turns of [segment] and [turns] end. *)
+let closed_chain (segment : segment_ref option) turns =
+  match List.rev turns, segment with
+  | (last : turn) :: _, (Some _ | None) -> last.chain
+  | [], Some segment -> segment.segment_chain
+  | [], None -> chain_start
+;;
+
 let history_chain history =
-  let closed =
-    match List.rev history.turns, history.segment with
-    | (last : turn) :: _, (Some _ | None) -> last.chain
-    | [], Some segment -> segment.segment_chain
-    | [], None -> chain_start
-  in
-  List.fold_left chain_step closed history.open_messages
+  List.fold_left chain_step (closed_chain history.segment history.turns) history.open_messages
 ;;
 
 let head_content_digest head =
@@ -415,12 +417,32 @@ type boundary =
   | Turn_continues
   | Turn_closes
 
+(* What a load or a save knows about the head it read or wrote: that head's
+   content digest, and the messages the caller holds for it, one per
+   position. The messages are held weakly. A proof keeps no message alive,
+   so it costs a word per message, not the history it names. A message a
+   caller no longer holds cannot begin a checkpoint the caller saves, so a
+   cleared cell only ends the proven prefix there. *)
+type proof =
+  { proof_content : digest
+  ; proof_messages : Types.message Weak.t
+  }
+
+let proof_of ~content (messages : Types.message array) =
+  let held = Weak.create (Array.length messages) in
+  Array.iteri (fun index message -> Weak.set held index (Some message)) messages;
+  { proof_content = content; proof_messages = held }
+;;
+
+let proof_message_count proof = Weak.length proof.proof_messages
+
 type plan =
   { objects : (digest * string) list
   ; head_bytes : string
   ; head : head
   ; content : digest
   ; decoded : Checkpoint_types.t
+  ; written : proof
   }
 
 
@@ -499,15 +521,17 @@ let kept_turns ~absent ~from (entries : entry array) (chains : chain array) prev
   keep [] [] from previous_turns
 ;;
 
-let unwritten_open_objects ~previous_open entries =
+(* The open message objects to write: each digest once, and none the
+   previous head's open messages already name. *)
+let unwritten_open_objects ~previous_open (objects : (digest * string) list) =
   let rec collect written rev_objects = function
     | [] -> List.rev rev_objects
-    | entry :: rest ->
-      if Digest_set.mem entry.digest written
+    | ((digest, _) as written_object) :: rest ->
+      if Digest_set.mem digest written
       then collect written rev_objects rest
-      else collect (Digest_set.add entry.digest written) ((entry.digest, entry.bytes) :: rev_objects) rest
+      else collect (Digest_set.add digest written) (written_object :: rev_objects) rest
   in
-  collect (Digest_set.of_list previous_open) [] entries
+  collect (Digest_set.of_list previous_open) [] objects
 ;;
 
 (* After a plan, the memo holds its entries and chain values for the next
@@ -617,7 +641,8 @@ let plan_save memo ?previous ?(absent = []) boundary (cp : Checkpoint_types.t) =
     | Turn_continues, open_entries ->
       ( kept
       , List.map (fun entry -> entry.digest) open_entries
-      , unwritten_open_objects ~previous_open open_entries )
+      , unwritten_open_objects ~previous_open
+          (List.map (fun entry -> entry.digest, entry.bytes) open_entries) )
   in
   let segment, turns, segments = pack kept_segment closed [] in
   remember_plan memo entries chains;
@@ -632,18 +657,21 @@ let plan_save memo ?previous ?(absent = []) boundary (cp : Checkpoint_types.t) =
     ; history = { segment; turns; open_messages }
     }
   in
+  let content =
+    content_digest_of
+      ~header_bytes:(content_header_bytes ~header_json ~header_objects)
+      ~chain:chains.(length)
+  in
   Ok
     { objects = header_writes @ restored @ segments @ written
     ; head_bytes = Yojson.Safe.to_string (head_json head)
     ; head
-    ; content =
-        content_digest_of
-          ~header_bytes:(content_header_bytes ~header_json ~header_objects)
-          ~chain:chains.(length)
+    ; content
     ; decoded =
         { decoded_header with
           messages = Array.to_list (Array.map (fun (entry : entry) -> entry.decoded) entries)
         }
+    ; written = proof_of ~content messages
     }
 ;;
 
@@ -1231,6 +1259,13 @@ let load_read_only ~read_object head =
     ~entry_digest:fst ~finish_loaded:(List.rev_map (fun ((_, message), _) -> message))
 ;;
 
+(* The load checked every message against the chain the head names, so the
+   head's content digest names what it returns. *)
+let load_proven ~read_object head =
+  let+ checkpoint = load_read_only ~read_object head in
+  checkpoint, proof_of ~content:(head_content_digest head) (Array.of_list checkpoint.messages)
+;;
+
 (* ── Closing the open turn ──────────────────────────────── *)
 
 type closing =
@@ -1239,6 +1274,20 @@ type closing =
   ; closing_head : head
   }
 
+(* Open message objects with their bytes, in order, each checked against its
+   digest. *)
+let open_objects ~read_object digests =
+  let+ rev_objects =
+    List.fold_left
+      (fun acc digest ->
+         let* rev_objects = acc in
+         let+ bytes = read_checked ~read_object digest in
+         (digest, bytes) :: rev_objects)
+      (Ok []) digests
+  in
+  List.rev rev_objects
+;;
+
 (* A bundle holds each message's written bytes, and an open message's object
    is those bytes, so the open turn closes from its objects alone. The chain
    through the messages stays, so the content digest does too. *)
@@ -1246,15 +1295,8 @@ let close_open_turn ~read_object head =
   match head.history.open_messages with
   | [] -> Ok None
   | open_messages ->
-    let* rev_objects =
-      List.fold_left
-        (fun acc digest ->
-           let* rev_objects = acc in
-           let+ bytes = read_checked ~read_object digest in
-           (digest, bytes) :: rev_objects)
-        (Ok []) open_messages
-    in
-    let bytes = bundle_bytes_of_objects (List.rev rev_objects) in
+    let* objects = open_objects ~read_object open_messages in
+    let bytes = bundle_bytes_of_objects objects in
     let bundle = digest_of_bytes bytes in
     let closed =
       { bundle; messages = List.length open_messages; chain = history_chain head.history }
@@ -1267,4 +1309,213 @@ let close_open_turn ~read_object head =
          ; closing_head_bytes = Yojson.Safe.to_string (head_json head)
          ; closing_head = head
          })
+;;
+
+(* ── Saving onto the stored head ────────────────────────── *)
+
+type onto_refusal =
+  | Onto_not_proven
+  | Onto_objects_absent
+  | Onto_rewrites_closed_turns of
+      { diverges_at : int
+      ; rewritable_from : int
+      }
+
+type onto_error =
+  | Onto_refused of onto_refusal
+  | Onto_unencodable of Error.t
+  | Onto_unreadable of load_error
+
+let onto_error_to_string = function
+  | Onto_refused Onto_not_proven -> "the stored head is not the head the proof names"
+  | Onto_refused Onto_objects_absent -> "the stored head names an object the store does not hold"
+  | Onto_refused (Onto_rewrites_closed_turns { diverges_at; rewritable_from }) ->
+    Printf.sprintf
+      "the messages leave the proven ones at %d, before %d, where the last closed turn the \
+       head names begins"
+      diverges_at rewritable_from
+  | Onto_unencodable error -> Error.to_string error
+  | Onto_unreadable error -> load_error_to_string error
+;;
+
+(* How many of [messages] are, position by position, the messages [proof]
+   holds. *)
+let proven_prefix proof (messages : Types.message array) =
+  let limit = min (proof_message_count proof) (Array.length messages) in
+  let rec count index =
+    if index < limit
+       && (match Weak.get proof.proof_messages index with
+           | Some message -> message == messages.(index)
+           | None -> false)
+    then count (index + 1)
+    else index
+  in
+  count 0
+;;
+
+(* A closed turn's messages as their digests and written bytes, read from
+   its bundle. Each slice is checked against the bundle's header, and the
+   slices against the turn's message count and its chain from [before].
+   Nothing is decoded. *)
+let turn_objects ~read_object ~before (turn : turn) =
+  let* bytes = read_checked ~read_object turn.bundle in
+  let* objects =
+    bundle_entries_with ~bundle:turn.bundle bytes ~decode_slice:(fun ~digest bytes ~off ~len ->
+      Ok (digest, String.sub bytes off len))
+  in
+  let held = List.length objects in
+  if held <> turn.messages
+  then
+    Error
+      (Turn_mismatch
+         { bundle = turn.bundle
+         ; detail = Printf.sprintf "it holds %d messages, the turn names %d" held turn.messages
+         })
+  else if
+    not
+      (String.equal
+         (List.fold_left (fun chain (digest, _) -> chain_step chain digest) before objects)
+         turn.chain)
+  then Error (Turn_mismatch { bundle = turn.bundle; detail = "its messages give another chain" })
+  else Ok objects
+;;
+
+(* Where a save onto a head starts to differ from it: after the head's
+   closed turns, keeping the first of its open messages, or inside the last
+   closed turn the head names itself, keeping the first [kept] of its
+   messages and writing that turn again. *)
+type onto_start =
+  | After_closed_turns of digest list
+  | Inside_last_turn of
+      { earlier : turn list
+      ; last : turn
+      ; kept : int
+      }
+
+let find_onto_start (history : history) ~count ~proven =
+  let closed_end = count - List.length history.open_messages in
+  if proven >= closed_end
+  then Ok (After_closed_turns (take (proven - closed_end) history.open_messages))
+  else (
+    match List.rev history.turns with
+    | last :: earlier when proven >= closed_end - last.messages ->
+      Ok
+        (Inside_last_turn
+           { earlier = List.rev earlier; last; kept = proven - (closed_end - last.messages) })
+    | last :: (_ : turn list) ->
+      Error
+        (Onto_rewrites_closed_turns
+           { diverges_at = proven; rewritable_from = closed_end - last.messages })
+    | [] ->
+      Error (Onto_rewrites_closed_turns { diverges_at = proven; rewritable_from = closed_end }))
+;;
+
+let plan_onto ~read_object ~onto ?(absent = []) proof boundary (cp : Checkpoint_types.t) =
+  let refused refusal = Error (Onto_refused refusal) in
+  let history = onto.history in
+  let count = message_count history in
+  if count <> proof_message_count proof
+     || not (String.equal (head_content_digest onto) proof.proof_content)
+  then refused Onto_not_proven
+  else if not (List.is_empty absent)
+  then refused Onto_objects_absent
+  else (
+    let messages = Array.of_list cp.messages in
+    let length = Array.length messages in
+    let proven = proven_prefix proof messages in
+    match find_onto_start history ~count ~proven with
+    | Error refusal -> refused refusal
+    | Ok start ->
+      let unencodable result = Result.map_error (fun error -> Onto_unencodable error) result in
+      let unreadable result = Result.map_error (fun error -> Onto_unreadable error) result in
+      let* (before_messages, after_messages), decoded_header =
+        unencodable (Checkpoint_codec.validated_fields_around_messages cp)
+      in
+      let* header_json, system_prompt_json, tools_json =
+        unencodable (split_header ~before_messages ~after_messages)
+      in
+      (* The closed turns kept as the head names them, the chain where they
+         end, and the proven messages after them: their digests, and the
+         objects this plan writes or bundles for them. An open message the
+         head names is already stored, so a continuing turn writes nothing
+         for it. *)
+      let* kept_turns, kept_chain, carried_digests, carried_objects =
+        match start, boundary with
+        | After_closed_turns kept_open, Turn_continues ->
+          Ok (history.turns, closed_chain history.segment history.turns, kept_open, [])
+        | After_closed_turns kept_open, Turn_closes ->
+          let+ objects = unreadable (open_objects ~read_object kept_open) in
+          history.turns, closed_chain history.segment history.turns, kept_open, objects
+        | Inside_last_turn { earlier; last; kept }, (Turn_continues | Turn_closes) ->
+          let before = closed_chain history.segment earlier in
+          let+ objects = unreadable (turn_objects ~read_object ~before last) in
+          let objects = take kept objects in
+          earlier, before, List.map fst objects, objects
+      in
+      let carried_chain = List.fold_left chain_step kept_chain carried_digests in
+      let rec encode chain rev_entries index =
+        if index = length
+        then Ok (chain, List.rev rev_entries)
+        else
+          let* entry = unencodable (encoded_entry messages.(index)) in
+          encode (chain_step chain entry.digest) (entry :: rev_entries) (index + 1)
+      in
+      let* chain, entries = encode carried_chain [] proven in
+      let new_objects = List.map (fun (entry : entry) -> entry.digest, entry.bytes) entries in
+      let ((system_prompt, _) as system_prompt_object) = object_of_json system_prompt_json in
+      let ((tools, _) as tools_object) = object_of_json tools_json in
+      let header_objects = { system_prompt; tools } in
+      let header_writes =
+        List.filter_map
+          (fun (((digest, _) as written), named) ->
+             if String.equal (named onto.header_objects) digest then None else Some written)
+          [ system_prompt_object, (fun (objects : header_objects) -> objects.system_prompt)
+          ; tools_object, (fun (objects : header_objects) -> objects.tools)
+          ]
+      in
+      let closed, open_messages, written =
+        match boundary with
+        | Turn_closes ->
+          (match carried_objects @ new_objects with
+           | [] -> kept_turns, [], []
+           | closing ->
+             let bytes = bundle_bytes_of_objects closing in
+             let bundle = digest_of_bytes bytes in
+             ( kept_turns @ [ { bundle; messages = List.length closing; chain } ]
+             , []
+             , [ bundle, bytes ] ))
+        | Turn_continues ->
+          ( kept_turns
+          , carried_digests @ List.map fst new_objects
+          , unwritten_open_objects ~previous_open:history.open_messages
+              (carried_objects @ new_objects) )
+      in
+      let segment, turns, segments = pack history.segment closed [] in
+      let head =
+        { header =
+            { session_id = decoded_header.session_id
+            ; turn_count = decoded_header.turn_count
+            ; created_at = decoded_header.created_at
+            }
+        ; header_json
+        ; header_objects
+        ; history = { segment; turns; open_messages }
+        }
+      in
+      let content =
+        content_digest_of ~header_bytes:(content_header_bytes ~header_json ~header_objects) ~chain
+      in
+      Ok
+        { objects = header_writes @ segments @ written
+        ; head_bytes = Yojson.Safe.to_string (head_json head)
+        ; head
+        ; content
+        ; decoded =
+            { decoded_header with
+              messages =
+                Array.to_list (Array.sub messages 0 proven)
+                @ List.map (fun (entry : entry) -> entry.decoded) entries
+            }
+        ; written = proof_of ~content messages
+        })
 ;;

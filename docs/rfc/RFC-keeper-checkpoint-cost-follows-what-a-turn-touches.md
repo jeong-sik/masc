@@ -3,7 +3,7 @@ rfc: "keeper-checkpoint-cost-follows-what-a-turn-touches"
 title: "턴 하나의 체크포인트 비용은 그 턴이 만지는 양을 따른다"
 status: Draft
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-04
 author: claude
 related: ["main-domain-scheduler-latency"]
 ---
@@ -120,6 +120,23 @@ keeper:
 - `plan=full:` 저장은 trace 의 첫 저장(`full:no_stored_head`)과 다른 쓰는 쪽이 끼어든 저장(`full:not_proven`)만큼만 나온다. 재시작 뒤에도 턴은 for-save 로드로 증명을 얻으므로 `plan=onto_head` 로 간다. `full:no_proof` 나 `full:rewrites_closed_turns` 가 꾸준히 나오면 원인을 적는다.
 - memprof live 에서 `validated_message_encoding` 경유가 약 2.0 GB 에서 0.2 GB 아래로 내려간다.
 - live 힙 합이 1절의 10 GB 보다 늘지 않는다.
+
+결과(2026-12-03, main `977570c04b2f` 빌드, 23:06 KST 재시작. 1절과 같은 가동 시간에 같은 방법으로 읽었다):
+
+| 판정 | 전(1절) | 후 | 결과 |
+|---|---|---|---|
+| 저장 job | 로드와 섞인 `offload_checkpoint_cpu` 802초, 26회 | `offload_checkpoint_save_cpu` 7분 창 5.7초, 607회, 가장 긴 것 0.10초 | 통과 |
+| `plan=full:` 비율 | — | 이 빌드에는 `plan=` 필드가 없다. #56894 가 그 뒤에 병합됐다 | 재지 않음 |
+| `validated_message_encoding` 경유 live | 2.0~3.1 GB(69·73분째) | 0.24~0.40 GB(43·73분째) | 못 미침 |
+| live 합 | 9.1~10.0 GB | 7.0~7.4 GB | 통과 |
+
+- 같은 가동 시간의 pool 7분 창 실행 합은 2,337초(56→63분)에서 1,034초(62→69분)로 줄었다. 60분째 main 지연 p99 는 1.1초에서 0.22초가 됐다(62분째 0.78초, 69분째 0.38초).
+- `checkpoint_save` 로그의 저장 시간은 10분 묶음 p50 이 옛 빌드가 가장 한가할 때 151~209 ms, 새 빌드에서 20~46 ms 다.
+- 남은 `validated_message_encoding` 경유 live 는 73분째 `content_digest` 215 MB 와 `exact_snapshot_of_value` 186 MB 다(43분째에는 CAS 저장의 `plan_save` 112 MB 도 있었다). 모두 S1b 의 대상이다. 그래서 S2 전에 S1b 를 한다.
+- 로드 decode 경유 live 는 1.4 GB 에서 2.1~3.1 GB 로 늘었다. lineage 가 작은 Keeper 에게 건네던 decode 값이 없어서 모든 로드가 새로 decode 한다. S2 가 이 몫을 줄인다.
+- memprof 는 이 서버에서 표본을 버렸다(`dropped_samples` 1,168,017. 1절의 읽기는 0). 재시작 뒤 39분 동안 아무도 보고서를 읽지 않아서, 읽을 때만 비는 이벤트 스택(`max_pending_events` 1,000,000)이 찼다. `alloc_profile.mli` 는 프로파일이 도는 동안 몇 분마다 읽으라고 적는다. 버린 블록은 끝까지 추적되지 않아서 live 가 작게 나온다. 같은 가동 시간의 두 읽기 중 앞 읽기는 live 가 1 GB 남짓으로 크게 작아서, 위 표의 후 값은 뒤 읽기에서 땄다.
+- 다음 측정은 재시작 직후부터 몇 분마다 memprof 를 읽어 스택을 비운다.
+- 이제 7분 창에서 큰 비용은 모델 입력 만들기(`offload_model_input_cpu`, 434초·761회)와 로드 decode(`offload_checkpoint_cpu`, 221초·88회, 평균 2.5초)다. S3 와 S2 의 대상이다.
 
 ### S1b. CAS 저장과 참조
 

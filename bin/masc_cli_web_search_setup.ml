@@ -227,7 +227,15 @@ let initialize_searxng_locally ~refuse ~runtime_config_path url =
     match Web_search_setup.apply ~runtime_config_path ~expected_revision [ change ] with
     | Ok (_ : string) -> Ok Stored
     | Error Web_search_setup.Configuration_changed -> Ok Revision_changed
-    | Error error -> Error (Web_search_setup.error_message error)
+    | Error
+        (( Web_search_setup.Configuration_unavailable _
+         | Web_search_setup.Conflicting_changes _
+         | Web_search_setup.Section_invalid _
+         | Web_search_setup.Table_not_reachable
+         | Web_search_setup.Not_read_back _
+         | Web_search_setup.Configuration_rejected _
+         | Web_search_setup.Value_left_open _ ) as error) ->
+      Error (Web_search_setup.error_message error)
   in
   initialize_searxng ~refuse ~observe ~store url
 
@@ -252,7 +260,8 @@ let initialize_searxng_through_server ~clock ~refuse server url =
       Ok Stored
     | Ok Remote.Unchanged -> Error "The SearXNG address edit made no change."
     | Error Remote.Changed_on_server -> Ok Revision_changed
-    | Error error -> Error (Remote.store_error_message error)
+    | Error ((Remote.Not_stored _ | Remote.Unanswered _) as error) ->
+      Error (Remote.store_error_message error)
   in
   initialize_searxng ~refuse ~observe ~store url
 

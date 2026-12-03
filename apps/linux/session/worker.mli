@@ -10,6 +10,7 @@ open Masc_desktop_store
 type command =
   | Load_settings  (** [Settings_loaded], then [Saved_records] when they load. *)
   | Connect of Settings.t  (** Save the settings: [Connected], then [Saved_records]. *)
+  | Load_records  (** [Saved_records] again. *)
   | Read_roster of Masc_desktop_net.Http_exchange.server
   | Chat of { server : Masc_desktop_net.Http_exchange.server; keeper : string; request : Chat_screen.request }
   | Quit  (** Stop every read and run; saved records stay for the next start. *)
@@ -18,8 +19,13 @@ type answer =
   | Settings_loaded of (Settings.t, Settings.problem) result
   | Connected of (Settings.t, string) result
   | Saved_records of (Operation_store.loaded, string) result
-  | Roster of (Masc_desktop_net.Server_reads.roster, Masc_desktop_net.Server_reads.failure) result
-  | Chat_reply of { keeper : string; reply : Chat_screen.reply }
+  | Roster of {
+      server : Masc_desktop_net.Http_exchange.server;
+      roster : (Masc_desktop_net.Server_reads.roster, Masc_desktop_net.Server_reads.failure) result;
+    }
+  | Chat_reply of { server : Masc_desktop_net.Http_exchange.server; keeper : string; reply : Chat_screen.reply }
+      (** A read's and a run's answers name the server and token they went
+          with, so the screen tells them from an older connection's. *)
 
 val server_of : Settings.t -> Masc_desktop_net.Http_exchange.server
 (** The address and token a command goes with. *)

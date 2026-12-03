@@ -175,12 +175,14 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
             const turn = ++publication
             const newest = () => current() && turn === publication
             void decodePng(frame).then((bitmap) => {
-              if (newest() && canvas.current) {
+              try {
+                if (!newest() || !canvas.current) return
                 drawFrame(canvas.current, frame, bitmap)
                 setHasFrame(true)
                 setStatus('실시간 관전')
+              } finally {
+                bitmap.close()
               }
-              bitmap.close()
             }).catch(() => {
               if (!newest()) return
               clearFrame()
@@ -192,6 +194,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
         if (!current()) return
       }
       if (!current()) return
+      publication += 1
       setStatus('관전 연결이 끊겼습니다. 다시 연결하는 중…')
       retry = scheduleSseRetry(retryAttempt, null, () => { void connect(retryAttempt) })
     }

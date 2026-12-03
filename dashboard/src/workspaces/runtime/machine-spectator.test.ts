@@ -120,6 +120,45 @@ it.each(machineStreamSources)('draws successive $id frames from one request and 
   expect(stream.cancel).toHaveBeenCalledTimes(1)
 })
 
+it('closes the decoded bitmap when a frame cannot be drawn', async () => {
+  const machine = machineStreamSources[0]
+  const stream = machineStream()
+  const close = vi.fn()
+  setObserverSseInstanceId(fixtureInstance)
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(stream.response))
+  const drawImage = capturePixels()
+  drawImage.mockImplementationOnce(() => { throw new Error('draw failed') })
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close }))
+  const view = render(html`<${MachineSpectator} source=${machine} epoch=${1} />`)
+  stream.push('machine_frame', frame(machine, red, 1))
+
+  await waitFor(() => expect(view.getByRole('status').textContent).toBe('화면을 읽지 못했습니다.'))
+  expect(close).toHaveBeenCalledTimes(1)
+})
+
+it('closes a frame that finishes decoding after the stream disconnects', async () => {
+  const machine = machineStreamSources[0]
+  const stream = machineStream()
+  const close = vi.fn()
+  const bitmap = { width: 1, height: 1, close }
+  let finishDecode!: (value: typeof bitmap) => void
+  setObserverSseInstanceId(fixtureInstance)
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(stream.response))
+  const drawImage = capturePixels()
+  const decode = vi.fn(() => new Promise<typeof bitmap>(resolve => { finishDecode = resolve }))
+  vi.stubGlobal('createImageBitmap', decode)
+  const view = render(html`<${MachineSpectator} source=${machine} epoch=${1} />`)
+  stream.push('machine_frame', frame(machine, red, 1))
+  await waitFor(() => expect(decode).toHaveBeenCalledTimes(1))
+
+  stream.close()
+  await waitFor(() => expect(view.getByRole('status').textContent).toContain('다시 연결하는 중'))
+  await act(async () => finishDecode(bitmap))
+  expect(drawImage).not.toHaveBeenCalled()
+  expect(close).toHaveBeenCalledTimes(1)
+  expect(view.getByRole('status').textContent).toContain('다시 연결하는 중')
+})
+
 it('cancels a silent stream and keeps the last frame until the new stream publishes', async () => {
   vi.useFakeTimers()
   const idleTimeoutMs = 30

@@ -730,7 +730,7 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.startsWith('/api/v1/dashboard/planning')) return (await planning).clone()
-      if (url.startsWith('/api/v1/dashboard/execution')) return execution.clone()
+      if (url === '/api/v1/dashboard/execution?light=true&view=tasks') return execution.clone()
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
         return jsonResponse({
           schedule_store_known: true,

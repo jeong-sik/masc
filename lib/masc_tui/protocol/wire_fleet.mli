@@ -558,7 +558,7 @@ val decode_execution_keeper_enrichments :
   Yojson.Safe.t ->
   (execution_keeper_enrichment list * candle_observation option, string) result
 (** Decode per-keeper [sandbox_profile] / turn count and the top-level
-    [candle] observation from [GET /api/v1/dashboard/execution?light=true]. *)
+    [candle] observation from the execution planning view. *)
 
 (** {1 Keeper Turn Records ([GET /api/v1/keepers/:name/turn-records])} *)
 

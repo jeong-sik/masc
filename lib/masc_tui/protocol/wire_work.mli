@@ -299,7 +299,7 @@ val decode_planning_backlog_counts :
     counts on servers omitting [counts.tasks_done_24h]). *)
 
 val decode_execution_tasks : Yojson.Safe.t -> (task list, string) result
-(** Decode the [tasks] array from [GET /api/v1/dashboard/execution?light=true]. *)
+(** Decode the [tasks] array from the execution planning view. *)
 
 val enrich_planning_with_tasks :
   observed_at:Clock.Mono.t ->

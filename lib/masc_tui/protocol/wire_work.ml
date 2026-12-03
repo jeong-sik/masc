@@ -5,7 +5,7 @@ open Wire_common
 let ( let* ) = Result.bind
 
 let planning_path = "/api/v1/dashboard/planning"
-let execution_tasks_path = "/api/v1/dashboard/execution?light=true"
+let execution_tasks_path = "/api/v1/dashboard/execution?light=true&view=planning"
 let goals_path = "/api/v1/dashboard/goals"
 let goal_confirmation_path = "/api/v1/goals/confirmation"
 
@@ -1098,7 +1098,7 @@ let decode_planning_snapshot ~observed_at json =
       | `Assoc _ | `Null ->
           (* Live /api/v1/dashboard/planning returns task_backlog as a counts
              summary object ({todo, claimed, in_progress, ...}). Individual
-             task rows come from /api/v1/dashboard/execution?light=true. *)
+             task rows come from the execution planning view. *)
           Ok []
       | bad ->
           field_type_error "task_backlog"

@@ -890,7 +890,7 @@ let make_hooks
           Option.map
             (fun attribute ->
                Tool_observation.
-                 { attribution = attribute input
+                 { attribution = attribute ~tool_name input
                  ; turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:keeper_turn_id
                  ; declared_progress = Option.map
                      (function
@@ -1061,6 +1061,7 @@ let make_hooks
                ~input:safe_input
                ~duration_ms
                ?error:(if outcome = Tool_result.Ok then None else Some safe_output)
+               ?endpoint:(Keeper_tool_call_endpoint.named_by_logged_call ~tool_name input)
                ()
            in
            let now = Time_compat.now () in

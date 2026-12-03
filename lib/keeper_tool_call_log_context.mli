@@ -106,5 +106,6 @@ val action_radius_json_for_call :
   input:Yojson.Safe.t ->
   duration_ms:float ->
   ?error:string ->
+  ?endpoint:string ->
   unit ->
   Yojson.Safe.t

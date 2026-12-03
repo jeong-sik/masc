@@ -2,7 +2,7 @@
 ; the mailbox between domains.
 
 (tests
- (names test_chat_screen test_mailbox test_request_id test_stall_watch)
+ (names test_chat_screen test_request_id test_mailbox test_stall_watch test_app_screen)
  (package masc-desktop)
  (modules :standard)
  (libraries masc_desktop_session masc_desktop_chat masc_desktop_net masc_desktop_store atdgen-runtime eio eio_main unix uri alcotest))

@@ -62,7 +62,7 @@ let to_traceparent ~(trace_id : OT.Trace_id.t) ~(parent_id : OT.Span_id.t)
 (** Capture the current ambient trace context as a traceparent string.
     Returns [None] when OTel is disabled or no active span exists. *)
 let from_ambient () : string option =
-  if not Otel_config.enabled then None
+  if not (Otel_config.enabled ()) then None
   else
     match OT.Scope.get_ambient_scope () with
     | Some scope ->

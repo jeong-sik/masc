@@ -102,7 +102,7 @@ let rec remove path =
       Unix.rmdir path
   | _ -> Unix.unlink path
 
-let with_workspace ~response_kind f =
+let with_workspace ?(private_home = false) ~response_kind f =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -134,7 +134,7 @@ let with_workspace ~response_kind f =
       ; known_hosts_file = default_known_hosts_file ~name:"fixture"
       ; remote_root = "/srv/masc/playground"; connect_timeout_sec = 1
       ; max_concurrent_sessions = 1; env_allowlist = []; capabilities = []
-      ; private_home = false
+      ; private_home
       ; allowed_paths = [] });
   (match Keeper_approval_queue.install_persistence ~base_path with
    | Ok _ -> () | Error error -> fail (Masc.Keeper_approval_queue_result.install_error_to_string error));
@@ -233,7 +233,7 @@ let test_each_owner_call_retains_only_its_own_receipt () =
     (List.map (text "mode") (requests ()))
 
 let test_observe_result_is_reused_by_actual_owner () =
-  with_workspace ~response_kind:"recorded" @@ fun execute requests _run _base_path ->
+  with_workspace ~private_home:true ~response_kind:"recorded" @@ fun execute requests _run _base_path ->
   let (payload, evidence) as result = execute ~always_allow:false ["git"; "status"] in
   assert_payload ~ordinal:1 ~exit_code:0 result;
   let receipt = single_receipt evidence |> field "receipt" in
@@ -273,7 +273,7 @@ let with_stream_end f =
     (fun () -> f recorded)
 
 let test_box_observation_stream_hides_unapproved_content () =
-  with_workspace ~response_kind:"recorded" @@ fun execute _requests _run _base_path ->
+  with_workspace ~private_home:true ~response_kind:"recorded" @@ fun execute _requests _run _base_path ->
   let events = ref [] in
   Keeper_keepalive_signal.register_record_execute_stream_start
     (fun ~keeper_name:_ ~stream_id ~task_id:_ ~command ->
@@ -310,7 +310,7 @@ let test_box_observation_stream_hides_unapproved_content () =
       | _ -> fail "observation did not open and close separately before authorization")
 
 let test_cancelled_box_observation_closes_unknown () =
-  with_workspace ~response_kind:"recorded" @@ fun _execute _requests run _base_path ->
+  with_workspace ~private_home:true ~response_kind:"recorded" @@ fun _execute _requests run _base_path ->
   with_stream_end @@ fun recorded ->
   let command = ref None in
   Fun.protect

@@ -4,7 +4,7 @@
 //
 // The route is read-authenticated: what a connector learned about its people
 // and places stays out of the public connector status. `mappings` is one page
-// of id → name pairs; `has_more` says whether the page ended the list.
+// of id → name pairs. Follow `next_after_id` when `has_more` is true.
 // Fields the route adds later are dropped on decode.
 
 import { Schema } from '../../lib/wire-schema'
@@ -17,6 +17,8 @@ const NameMappingSchema = Schema.Struct({
 const ConnectorNamesSchema = Schema.Struct({
   connector_id: Schema.NonEmptyString,
   kind: Schema.Literal('channel', 'person', 'server'),
+  after_id: Schema.Union(Schema.NonEmptyString, Schema.Null),
+  next_after_id: Schema.Union(Schema.NonEmptyString, Schema.Null),
   has_more: Schema.Boolean,
   mappings: Schema.Array(NameMappingSchema),
 })

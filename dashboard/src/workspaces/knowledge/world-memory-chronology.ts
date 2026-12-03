@@ -2,6 +2,7 @@ import './world-memory-chronology.css'
 import { html } from 'htm/preact'
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { TIME_WINDOWS, type TimeWindow } from '../../core/time-window'
+import { currentUiLang, type UiLang } from '../../lib/copy'
 import { labelForWorldEdgeKind } from './memory-graph-model'
 import { useChronicleActionFocus, type ChronicleActionFocus } from './world-memory-chronology-focus'
 import {
@@ -51,16 +52,21 @@ const CHRONOLOGY_VIEWS = [
   ['slices', '3D 시간 단면'],
 ] as const
 const WINDOW_LABELS = { '24h': '24시간', '7d': '7일', '30d': '30일' } satisfies Record<TimeWindow, string>
-const NUMBER = new Intl.NumberFormat('ko-KR')
-const DATE_DAY = new Intl.NumberFormat('ko-KR', { minimumIntegerDigits: 2 })
-const DATE_MONTH = new Intl.DateTimeFormat('ko-KR', { month: 'long' })
-const DATE_CONTEXT = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', weekday: 'long' })
-const FULL_DATE = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'full' })
-const TIME = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-const RECORD_TIME = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
-const AXIS_TIME = new Intl.DateTimeFormat('ko-KR', {
-  month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-})
+function chronologyFormats(locale: UiLang) {
+  return {
+    number: new Intl.NumberFormat(locale),
+    day: new Intl.NumberFormat(locale, { minimumIntegerDigits: 2 }),
+    month: new Intl.DateTimeFormat(locale, { month: 'long' }),
+    dateContext: new Intl.DateTimeFormat(locale, { year: 'numeric', weekday: 'long' }),
+    fullDate: new Intl.DateTimeFormat(locale, { dateStyle: 'full' }),
+    time: new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
+    recordTime: new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }),
+    axisTime: new Intl.DateTimeFormat(locale, {
+      month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }),
+  }
+}
+const chronologyFormatsByLanguage = { ko: chronologyFormats('ko'), en: chronologyFormats('en') }
 const AXIS_WIDTH = 1000
 const AXIS_HEIGHT = 16
 const AXIS_PADDING = 3
@@ -101,6 +107,7 @@ export function WorldMemoryClaimDates({ claimId, chronology, status, window, sel
   readonly partialCoverage: boolean
   readonly onOpen: (event: WorldMemoryChronicleEvent) => void
 }) {
+  const formats = chronologyFormatsByLanguage[currentUiLang()]
   const heading = useRef<HTMLHeadingElement>(null)
   const focusedDate = useRef<HTMLButtonElement | null>(null)
   const snapshotIndex = useRef(0)
@@ -146,7 +153,7 @@ export function WorldMemoryClaimDates({ claimId, chronology, status, window, sel
           ${[...changesByDate].map(([day, { date, event }]) => html`
             <li key=${JSON.stringify([event.key, event.factId, event.timestampSec, event.seq === null ? snapshotKey : null])}>
               <button type="button" class="wc-claim-date" aria-current=${selectedEvent && sameChronicleRecord(event, selectedEvent) ? 'date' : undefined}
-                aria-label=${`${FULL_DATE.format(date)} ${RECORD_TIME.format(date)} ${KIND_LABELS[event.kind]}${event.seq === null ? '' : ` 리비전 ${NUMBER.format(event.seq)}`} 연대기에서 보기`}
+                aria-label=${`${formats.fullDate.format(date)} ${formats.recordTime.format(date)} ${KIND_LABELS[event.kind]}${event.seq === null ? '' : ` 리비전 ${formats.number.format(event.seq)}`} 연대기에서 보기`}
                 onFocus=${(e: FocusEvent) => { focusedDate.current = e.currentTarget as HTMLButtonElement }}
                 onBlur=${(e: FocusEvent) => {
                   const button = e.currentTarget as HTMLButtonElement
@@ -163,7 +170,7 @@ export function WorldMemoryClaimDates({ claimId, chronology, status, window, sel
                 onClick=${() => onOpen(event)}>
                 <span class="wc-claim-date-point" aria-hidden="true"></span>
                 <time dateTime=${date.toISOString()}>${day}</time>
-                <span>${KIND_LABELS[event.kind]} · ${RECORD_TIME.format(date)}</span>
+                <span>${KIND_LABELS[event.kind]} · ${formats.recordTime.format(date)}</span>
               </button>
             </li>
           `)}
@@ -178,6 +185,7 @@ export function WorldMemorySelectionCaption({ claim, event }: {
   readonly claim?: WorldClaimRow
   readonly event?: WorldMemoryChronicleEvent
 }) {
+  const { recordTime } = chronologyFormatsByLanguage[currentUiLang()]
   const date = event ? recordDate(event.timestampSec) : null
   const title = event
     ? event.relation?.resultTitle ?? event.claimLabel ?? event.summary ?? chronicleDisplayFactId(event) ?? KIND_LABELS[event.kind]
@@ -189,7 +197,7 @@ export function WorldMemorySelectionCaption({ claim, event }: {
       <div class="mg-selection-meta">
         <span>${event ? KIND_LABELS[event.kind] : '기억'}</span>
         ${event?.seq != null && html`<span class="mono">r${event.seq}</span>`}
-        ${date ? html`<time dateTime=${date.toISOString()}>${dayKey(date)} ${RECORD_TIME.format(date)}</time>`
+        ${date ? html`<time dateTime=${date.toISOString()}>${dayKey(date)} ${recordTime.format(date)}</time>`
           : event && html`<span>시각 미상</span>`}
       </div>
     </div>
@@ -264,6 +272,7 @@ function ChronologyAxis({ axis, selectedEvent }: {
   readonly axis: NonNullable<ReturnType<typeof buildAxis>>
   readonly selectedEvent?: WorldMemoryChronicleEvent
 }) {
+  const formats = chronologyFormatsByLanguage[currentUiLang()]
   const { start, end, domainStart, domainEnd, lanes } = axis
   const sameInstant = start.getTime() === end.getTime()
   const selectedTime = selectedEvent?.timestampSec ?? null
@@ -271,7 +280,7 @@ function ChronologyAxis({ axis, selectedEvent }: {
   const selection = date && selectedTime !== null ? {
     date,
     position: axisTickPosition(selectedTime, domainStart, domainEnd),
-    label: `${FULL_DATE.format(date)} ${RECORD_TIME.format(date)}`,
+    label: `${formats.fullDate.format(date)} ${formats.recordTime.format(date)}`,
   } : null
   return html`
     <figure class="wc-axis" aria-label="기록 시각 분포">
@@ -294,8 +303,8 @@ function ChronologyAxis({ axis, selectedEvent }: {
         </div>
       `)}
       <div class="wc-axis-labels" data-single=${sameInstant}>
-        <time dateTime=${start.toISOString()}>${AXIS_TIME.format(start)}</time>
-        ${!sameInstant && html`<time dateTime=${end.toISOString()}>${AXIS_TIME.format(end)}</time>`}
+        <time dateTime=${start.toISOString()}>${formats.axisTime.format(start)}</time>
+        ${!sameInstant && html`<time dateTime=${end.toISOString()}>${formats.axisTime.format(end)}</time>`}
       </div>
     </figure>
   `
@@ -308,6 +317,7 @@ function ChronicleEntry({ event, onOpenEventClaim, focusAction, selected = false
   readonly onOpenEventClaim: (event: WorldMemoryChronicleEvent) => void
   readonly focusAction: ChronicleActionFocus
 }) {
+  const formats = chronologyFormatsByLanguage[currentUiLang()]
   const { kind, timestampSec, claimLabel, previousClaimText, summary, category, authorKeeper, seq, currentClaimId, relation } = event
   const date = recordDate(timestampSec)
   const factId = chronicleDisplayFactId(event)
@@ -315,14 +325,14 @@ function ChronicleEntry({ event, onOpenEventClaim, focusAction, selected = false
   return html`
     <li class="wc-entry" data-kind=${kind} aria-current=${selected ? 'true' : undefined}>
       ${date
-        ? html`<time class="wc-entry-time" dateTime=${date.toISOString()}>${(showDate ? RECORD_TIME : TIME).format(date)}</time>`
+        ? html`<time class="wc-entry-time" dateTime=${date.toISOString()}>${(showDate ? formats.recordTime : formats.time).format(date)}</time>`
         : html`<span class="wc-entry-time">시각 미상</span>`}
       <div class="wc-entry-body">
         <div class="wc-entry-meta">
           <span class="wc-entry-kind">${KIND_LABELS[kind]}</span>
           ${category && html`<span title="현재 기억의 카테고리">${categoryLabel(category)}</span>`}
           ${authorKeeper && html`<span>${authorKeeper}</span>`}
-          ${showDate && date && html`<time dateTime=${dayKey(date)}>${FULL_DATE.format(date)}</time>`}
+          ${showDate && date && html`<time dateTime=${dayKey(date)}>${formats.fullDate.format(date)}</time>`}
         </div>
         <h6 class="wc-entry-title">${title}</h6>
         ${summary && summary !== title && html`<p>${summary}</p>`}
@@ -341,7 +351,7 @@ function ChronicleEntry({ event, onOpenEventClaim, focusAction, selected = false
         `}
       </div>
       <div class="wc-entry-actions">
-        ${seq !== null && html`<span class="wc-revision" aria-label=${`리비전 ${NUMBER.format(seq)}`}>r${NUMBER.format(seq)}</span>`}
+        ${seq !== null && html`<span class="wc-revision" aria-label=${`리비전 ${formats.number.format(seq)}`}>r${formats.number.format(seq)}</span>`}
         ${currentClaimId && html`
           <button type="button" class="wc-link" ...${focusAction(event)} onClick=${() => onOpenEventClaim(event)}>
             현재 기억을 지도에서 보기 <span aria-hidden="true">↗</span>
@@ -370,6 +380,7 @@ export function WorldMemoryPeriodPicker({ window, onWindowChange }: {
 export function WorldMemoryHistoryCoverage({ coverage }: {
   readonly coverage: WorldDiffViewModel['historyCoverage']
 }) {
+  const { number } = chronologyFormatsByLanguage[currentUiLang()]
   if (!coverage) return null
   const { retainedFromSequence, missingEvidenceCount } = coverage
   const retained = retainedFromSequence !== null && retainedFromSequence > 1
@@ -377,8 +388,8 @@ export function WorldMemoryHistoryCoverage({ coverage }: {
   if (!retained && !missing) return null
   return html`
     <p class="wc-coverage">
-      ${retained && html`보존 로그 시작 r${NUMBER.format(retainedFromSequence)}. `}
-      ${missing && html`이 기간에 원문 근거가 없는 변경 ${NUMBER.format(missingEvidenceCount)}건.`}
+      ${retained && html`보존 로그 시작 r${number.format(retainedFromSequence)}. `}
+      ${missing && html`이 기간에 원문 근거가 없는 변경 ${number.format(missingEvidenceCount)}건.`}
     </p>
   `
 }
@@ -387,6 +398,7 @@ export function WorldMemoryChronology({
   chronology, diff, window, onWindowChange, status, onOpenEventClaim, view, onViewChange,
   selectedChange, selectedClaimId, onSelectEvent, relationLookup, revealRequest,
 }: ChronologyProps) {
+  const formats = chronologyFormatsByLanguage[currentUiLang()]
   const [draft, setDraft] = useState<{ readonly window: TimeWindow; readonly filter: Filter }>({ window, filter: EMPTY_FILTER })
   const heading = useRef<HTMLHeadingElement>(null)
   const focusAction = useChronicleActionFocus(diff, heading)
@@ -461,7 +473,7 @@ export function WorldMemoryChronology({
           <h4 class="wc-title" ref=${heading} tabIndex=${-1}>기억의 연대기</h4>
           ${status === 'ready' && events.length > 0 && html`
             <p class="wc-header-detail">
-              최근 ${WINDOW_LABELS[window]}의 ${hasMissingEvidence ? '확인 가능한 변경 기록' : '변경 기록'} <strong>${NUMBER.format(events.length)}건</strong>
+              최근 ${WINDOW_LABELS[window]}의 ${hasMissingEvidence ? '확인 가능한 변경 기록' : '변경 기록'} <strong>${formats.number.format(events.length)}건</strong>
             </p>
           `}
         </div>
@@ -470,10 +482,10 @@ export function WorldMemoryChronology({
 
       ${relationLookup && html`
         <p class="wc-coverage" role="status">${relationLookup.status === 'loading'
-          ? `관계 기록 r${NUMBER.format(relationLookup.seq)}을 불러오는 중입니다.`
+          ? `관계 기록 r${formats.number.format(relationLookup.seq)}을 불러오는 중입니다.`
           : relationLookup.status === 'failed'
-            ? `관계 기록 r${NUMBER.format(relationLookup.seq)}을 조회하지 못했습니다.`
-            : `관계 기록 r${NUMBER.format(relationLookup.seq)}의 날짜를 확인할 수 없습니다.`}</p>
+            ? `관계 기록 r${formats.number.format(relationLookup.seq)}을 조회하지 못했습니다.`
+            : `관계 기록 r${formats.number.format(relationLookup.seq)}의 날짜를 확인할 수 없습니다.`}</p>
       `}
       ${pinnedRelation && html`
         <section class="wc-chosen" aria-label="선택한 관계 기록">
@@ -490,7 +502,7 @@ export function WorldMemoryChronology({
       ${status === 'unavailable' && html`<p class="wc-empty" role="status">변경 기록을 확인할 수 없습니다.</p>`}
       ${status === 'ready' && filteredDate && detail(filteredDate, true)}
       ${status === 'ready' && selectedRecord && !selectedEvent && !pinnedRelation && !filteredDate && html`
-        <p class="wc-coverage" role="status">선택한 변경${selectedRecord.seq === null ? '' : ` (r${NUMBER.format(selectedRecord.seq)})`}이 현재 조회 결과에 없습니다.</p>
+        <p class="wc-coverage" role="status">선택한 변경${selectedRecord.seq === null ? '' : ` (r${formats.number.format(selectedRecord.seq)})`}이 현재 조회 결과에 없습니다.</p>
       `}
       ${status === 'ready' && (events.length === 0
         ? html`<p class="wc-empty" role="status">${hasMissingEvidence
@@ -504,7 +516,7 @@ export function WorldMemoryChronology({
               `)}
             </div>
             <div class="wc-filters">
-              <span class=${kind || category ? "wc-filter-count" : "sr-only"} role="status">${NUMBER.format(matches.length)}건</span>
+              <span class=${kind || category ? "wc-filter-count" : "sr-only"} role="status">${formats.number.format(matches.length)}건</span>
               <label class="sr-only" for="wc-chronology-kind">변경 유형</label>
               <select id="wc-chronology-kind" value=${kind} onChange=${(event: Event) => {
                 const selected = (event.currentTarget as HTMLSelectElement).value
@@ -550,9 +562,9 @@ export function WorldMemoryChronology({
                 ${days.map(({ key, date, events: dayEvents }) => html`
                   <section class="wc-day" key=${key}>
                     <h5 class="wc-day-heading">
-                      ${date ? html`<time dateTime=${key} aria-label=${FULL_DATE.format(date)}>
-                        <span class="wc-date-numeral"><strong>${DATE_DAY.format(date.getDate())}</strong><span>${DATE_MONTH.format(date)}</span></span>
-                        <span class="wc-date-context">${DATE_CONTEXT.format(date)}</span>
+                      ${date ? html`<time dateTime=${key} aria-label=${formats.fullDate.format(date)}>
+                        <span class="wc-date-numeral"><strong>${formats.day.format(date.getDate())}</strong><span>${formats.month.format(date)}</span></span>
+                        <span class="wc-date-context">${formats.dateContext.format(date)}</span>
                       </time>` : html`<strong>날짜 미상</strong>`}
                     </h5>
                     <ol class="wc-entries" role="list">
@@ -565,7 +577,7 @@ export function WorldMemoryChronology({
             `}
             ${totalPages > 1 && html`
               <div class="wc-pagination" role="group" aria-label="연대기 페이지">
-                <span role="status">${NUMBER.format(start + 1)}–${NUMBER.format(end)} / ${NUMBER.format(matches.length)}</span>
+                <span role="status">${formats.number.format(start + 1)}–${formats.number.format(end)} / ${formats.number.format(matches.length)}</span>
                 <button type="button" aria-label="이전 기록 페이지" aria-disabled=${page === 0} onClick=${() => {
                   if (page > 0) setFilter({ kind, category, page: page - 1 })
                 }}>이전</button>

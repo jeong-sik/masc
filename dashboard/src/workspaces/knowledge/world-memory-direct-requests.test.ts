@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, within } from '@testing-library/preact'
+import { act, fireEvent, render, within } from '@testing-library/preact'
 import { html } from 'htm/preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
+import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { WorldMemoryDirectRequests, type DirectRequestAccess } from './world-memory-direct-requests'
 
@@ -40,6 +41,31 @@ describe('World Memory Keeper-to-Keeper direct requests', () => {
     vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it('updates direct request dates when the UI language changes without reading the requests again', async () => {
+    const previous = userPrefs.peek().language
+    const disposePrefs = initUserPrefs()
+    const iso = '2026-12-02T18:00:00.000Z'
+    const label = (language: string) => new Intl.DateTimeFormat(language, {
+      year: 'numeric', month: 'short', day: 'numeric', weekday: 'short',
+    }).format(new Date(iso))
+    const fetchMock = vi.fn<typeof fetch>(async () => response('bert', 'atlas', [request('one', 'Succeeded', iso)]))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      updateUserPrefs({ language: 'ko' })
+      const view = render(history())
+      const list = await view.findByRole('list', { name: '직접 요청 기록' })
+      const heading = within(list).getByRole('heading', { name: label('ko') })
+      const reads = fetchMock.mock.calls.length
+      await act(() => { updateUserPrefs({ language: 'en' }) })
+      expect(within(list).getByRole('heading', { name: label('en') })).toBe(heading)
+      expect(list.querySelector('time')?.dateTime).toBe(iso)
+      expect(fetchMock).toHaveBeenCalledTimes(reads)
+    } finally {
+      updateUserPrefs({ language: previous })
+      disposePrefs()
+    }
   })
 
   it('pages the active direction with the opaque cursor, keeps server order and renders only state and dates', async () => {

@@ -3,9 +3,11 @@
 // each row has a stance; every other connector binds one channel id.
 
 import { html } from 'htm/preact'
-import type { GateConnectorNameMapping, GateConnectorNames } from '../../api/schemas/gate-connector-names'
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { parseGateConnectorNamesResponse, type GateConnectorNameMapping } from '../../api/schemas/gate-connector-names'
 import type { GateConnectorBinding, GateConnectorRow, GateConnectorTarget } from '../../api/schemas/gate-connectors'
-import type { Observed } from '../../core/resource-cache'
+import { authSession, canAccessAdmin, isEpochCurrent } from '../../core/auth'
+import { apiGet } from '../../core/transport'
 
 export type TargetKind = GateConnectorTarget['target_kind']
 export type Unmentioned = GateConnectorTarget['unmentioned']
@@ -97,34 +99,6 @@ export function bindRequestBody(form: BindForm): Record<string, string> {
   return body
 }
 
-// What the server picker offers. `truncated` is the route saying that its page
-// did not reach the end of the list.
-export type TargetChoices =
-  | { readonly kind: 'loading' }
-  | { readonly kind: 'read'; readonly mappings: readonly GateConnectorNameMapping[]; readonly truncated: boolean }
-  | { readonly kind: 'unreadable'; readonly error: string }
-
-// The largest page the route gives (`min 500` in handle_gate_connector_names).
-const TARGET_LIST_LIMIT = 500
-
-export function connectorTargetNamesPath(connectorId: string, targetKind: TargetKind): string {
-  return `/api/v1/gate/connector/names?name=${encodeURIComponent(connectorId)}&scope=${targetKind}&limit=${TARGET_LIST_LIMIT}`
-}
-
-export function targetChoicesOf(observed: Observed<GateConnectorNames>): TargetChoices {
-  switch (observed.kind) {
-    case 'loading':
-    case 'unreported':
-      return { kind: 'loading' }
-    case 'value':
-      return { kind: 'read', mappings: observed.data.mappings, truncated: observed.data.has_more }
-    case 'failed':
-      return { kind: 'unreadable', error: observed.error.message }
-    case 'absent':
-      return { kind: 'unreadable', error: observed.reason ?? '대상 목록 응답이 없음' }
-  }
-}
-
 // The keeper shown on the row goes along, so the server refuses (409) when the
 // row has been bound to someone else since the list was read.
 export function unbindRequestBody(row: GateConnectorBinding | GateConnectorTarget): Record<string, string> {
@@ -149,24 +123,101 @@ const INPUT_STYLE = {
   borderRadius: 'var(--radius-sm)',
 }
 
-function TargetListNote({ choices, label }: { readonly choices: TargetChoices; readonly label: string }) {
-  const style = { flexBasis: '100%', fontSize: 'var(--fs-11)' }
-  switch (choices.kind) {
-    case 'loading':
-      return html`<span role="status" style=${{ ...style, color: 'var(--fg-muted)' }}>${label} 목록을 읽는 중입니다. ID를 직접 입력할 수 있습니다.</span>`
-    case 'unreadable':
-      return html`<span class="ap-error" role="alert" style=${style}>${label} 목록을 읽지 못했습니다. ${choices.error} ID를 직접 입력할 수 있습니다.</span>`
-    case 'read':
-      if (choices.mappings.length === 0) return html`<span style=${{ ...style, color: 'var(--fg-muted)' }}>기록된 ${label} 이름이 없습니다. ID를 직접 입력하세요.</span>`
-      if (choices.truncated) return html`<span style=${{ ...style, color: 'var(--fg-muted)' }}>목록에 없으면 ID를 직접 입력하세요.</span>`
-      return null
-  }
+interface TargetNames {
+  readonly mappings: readonly GateConnectorNameMapping[]
+  readonly next: string | null
+}
+
+type TargetNamesRead =
+  | { readonly kind: 'loading'; readonly page: TargetNames | null }
+  | { readonly kind: 'failed'; readonly page: TargetNames | null; readonly error: string }
+  | { readonly kind: 'ready'; readonly page: TargetNames }
+
+function ConnectorTargetPicker({ connectorId, targetKind, targetId, epoch, label, onSelect }: {
+  readonly connectorId: string
+  readonly targetKind: TargetKind
+  readonly targetId: string
+  readonly epoch: number
+  readonly label: string
+  readonly onSelect: (id: string) => void
+}) {
+  const [choices, setChoices] = useState<TargetNamesRead>({ kind: 'loading', page: null })
+  const request = useRef<AbortController | null>(null)
+  const read = useCallback(async (previous: TargetNames | null) => {
+    if (request.current || !isEpochCurrent(epoch) || !canAccessAdmin(authSession.peek())) return
+    const controller = new AbortController()
+    request.current = controller
+    setChoices({ kind: 'loading', page: previous })
+    const after = previous?.next ?? null
+    const query = new URLSearchParams({ name: connectorId, scope: targetKind })
+    if (after !== null) query.set('after_id', after)
+    const result = await apiGet(`/api/v1/gate/connector/names?${query}`, {
+      signal: controller.signal,
+      cache: 'no-store',
+      decode: (raw): TargetNames => {
+        const page = parseGateConnectorNamesResponse(raw)
+        if (page.connector_id !== connectorId || page.kind !== targetKind || page.after_id !== after) {
+          throw new Error('서버가 요청한 범위의 대상 목록을 반환하지 않았습니다.')
+        }
+        // The directory orders Discord IDs lexically and uses an exclusive after_id.
+        let lastId = after
+        for (const { id } of page.mappings) {
+          if (lastId !== null && id <= lastId) throw new Error('대상 목록의 ID 순서가 올바르지 않습니다.')
+          lastId = id
+        }
+        const next = page.has_more ? page.next_after_id : null
+        if (page.has_more && (next === null || next !== page.mappings.at(-1)?.id)) {
+          throw new Error('대상 목록의 다음 페이지를 확인할 수 없습니다.')
+        }
+        return { mappings: [...(previous?.mappings ?? []), ...page.mappings], next }
+      },
+    })
+    if (request.current !== controller || controller.signal.aborted) return
+    request.current = null
+    if (!isEpochCurrent(epoch) || !canAccessAdmin(authSession.peek())) return
+    setChoices(result.ok
+      ? { kind: 'ready', page: result.value }
+      : { kind: 'failed', page: previous, error: result.error.message })
+  }, [connectorId, targetKind, epoch])
+
+  useEffect(() => {
+    void read(null)
+    return () => {
+      request.current?.abort()
+      request.current = null
+    }
+  }, [read])
+
+  const mappings = choices.page?.mappings ?? []
+  return html`
+    ${mappings.length > 0 && html`
+      <select aria-label=${`${label} 선택`} value=${mappings.some((target) => target.id === targetId.trim()) ? targetId.trim() : ''}
+        onChange=${(event: Event) => {
+          const id = (event.currentTarget as HTMLSelectElement).value
+          if (id !== '') onSelect(id)
+        }} style=${INPUT_STYLE}>
+        <option value="">${label} 고르기…</option>
+        ${mappings.map((target) => html`<option key=${target.id} value=${target.id}>${target.name} (${target.id})</option>`)}
+      </select>
+    `}
+    ${choices.kind === 'loading' && html`<span role="status" class="ap-muted">${label} 목록을 읽는 중입니다.</span>`}
+    ${choices.kind === 'ready' && choices.page.next !== null && html`
+      <button type="button" class="btn-ghost" onClick=${() => void read(choices.page)}>${label} 더 불러오기</button>
+    `}
+    ${choices.kind === 'ready' && mappings.length === 0 && html`
+      <span class="ap-muted">기록된 ${label} 이름이 없습니다. ID를 직접 입력하세요.</span>
+    `}
+    ${choices.kind === 'failed' && html`
+      <span role="alert" class="ap-error">${label} 목록을 읽지 못했습니다. ${choices.error}</span>
+      <button type="button" class="btn-ghost" onClick=${() => void read(choices.page)}>${label} 다시 불러오기</button>
+    `}
+  `
 }
 
 export function ConnectorBindForm(
-  { form, choices, submitting, onChange, onSubmit, onCancel }: {
+  { form, epoch, submitting, onChange, onSubmit, onCancel }: {
     readonly form: BindForm
-    readonly choices: TargetChoices | null
+    readonly epoch: number
     readonly submitting: boolean
     readonly onChange: (next: BindForm) => void
     readonly onSubmit: (ev: Event) => void
@@ -204,19 +255,10 @@ export function ConnectorBindForm(
           <option value="server">서버 전체</option>
         </select>
       `}
-      ${choices?.kind === 'read' && choices.mappings.length > 0 && html`
-        <select
-          aria-label=${`${label} 선택`}
-          value=${choices.mappings.find((target) => target.id === form.targetId.trim())?.id ?? ''}
-          onChange=${(e: Event) => {
-            const id = (e.target as HTMLSelectElement).value
-            if (id !== '') onChange({ ...form, targetId: id })
-          }}
-          style=${INPUT_STYLE}
-        >
-          <option value="">${label} 고르기…</option>
-          ${choices.mappings.map((target) => html`<option key=${target.id} value=${target.id}>${target.name} (${target.id})</option>`)}
-        </select>
+      ${form.withTargets && html`
+        <${ConnectorTargetPicker} key=${JSON.stringify([epoch, form.connectorId, form.targetKind])}
+          connectorId=${form.connectorId} targetKind=${form.targetKind} targetId=${form.targetId} epoch=${epoch}
+          label=${label} onSelect=${(targetId: string) => onChange({ ...form, targetId })} />
       `}
       ${text(form.targetId, form.targetKind === 'server' ? 'server(guild) id' : 'channel_id', `${label} ID`, (targetId) => ({ ...form, targetId }))}
       ${text(form.keeperName, 'keeper_name', '연결할 Keeper', (keeperName) => ({ ...form, keeperName }))}
@@ -246,7 +288,6 @@ export function ConnectorBindForm(
         ${submitting ? '바인딩 중…' : '바인딩'}
       </button>
       <button type="button" class="btn-ghost" onClick=${onCancel}>취소</button>
-      ${choices && html`<${TargetListNote} choices=${choices} label=${label} />`}
     </form>
   `
 }

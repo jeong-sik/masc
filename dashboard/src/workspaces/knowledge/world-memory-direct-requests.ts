@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'preact/hooks'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { apiGet, type ApiError } from '../../core/transport'
+import { currentUiLang, type UiLang } from '../../lib/copy'
 import { isRecord } from '../../lib/type-guards'
 
 const STATUS_LABELS = {
@@ -48,16 +49,17 @@ interface PageAddress {
   readonly hasPaged: boolean
 }
 
-const DAY = new Intl.DateTimeFormat('ko-KR', {
-  year: 'numeric', month: 'short', day: 'numeric', weekday: 'short',
-})
-const TIME = new Intl.DateTimeFormat('ko-KR', {
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-})
-const ABSOLUTE_TIME = new Intl.DateTimeFormat('ko-KR', {
-  year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
-  second: '2-digit', hourCycle: 'h23', timeZoneName: 'short',
-})
+function requestDateFormats(locale: UiLang) {
+  return {
+    day: new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric', weekday: 'short' }),
+    time: new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }),
+    absoluteTime: new Intl.DateTimeFormat(locale, {
+      year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+      second: '2-digit', hourCycle: 'h23', timeZoneName: 'short',
+    }),
+  }
+}
+const requestDateFormatsByLanguage = { ko: requestDateFormats('ko'), en: requestDateFormats('en') }
 
 function dateFromSeconds(value: unknown): Date {
   if (typeof value !== 'number') throw new Error('Direct request timestamp must be Unix seconds')
@@ -118,7 +120,8 @@ function visiblePage(result: PageResult | null): RequestPage | null {
 
 function Timestamp({ date, absolute = false }: { readonly date: Date; readonly absolute?: boolean }) {
   const iso = date.toISOString()
-  return html`<time dateTime=${iso} title=${iso}>${(absolute ? ABSOLUTE_TIME : TIME).format(date)}</time>`
+  const formats = requestDateFormatsByLanguage[currentUiLang()]
+  return html`<time dateTime=${iso} title=${iso}>${(absolute ? formats.absoluteTime : formats.time).format(date)}</time>`
 }
 
 function RequestRecords({ requests, sender, receiver }: {
@@ -127,16 +130,17 @@ function RequestRecords({ requests, sender, receiver }: {
   readonly receiver: string
 }) {
   const groupId = useId()
+  const { day } = requestDateFormatsByLanguage[currentUiLang()]
   let currentDay = ''
   return html`
     <ol class="wk-direct-list" aria-label="직접 요청 기록">
       ${requests.map((request) => {
-        const day = DAY.format(request.createdAt)
-        const startsDay = currentDay !== day
-        currentDay = day
+        const dateLabel = day.format(request.createdAt)
+        const startsDay = currentDay !== dateLabel
+        currentDay = dateLabel
         return html`
           <li key=${request.operationId} class="wk-direct-record" data-request-id=${request.operationId}>
-            ${startsDay && html`<h4>${day}</h4>`}
+            ${startsDay && html`<h4>${dateLabel}</h4>`}
             <details name=${groupId} class="wk-direct-request">
               <summary class="wk-direct-entry">
                 <span class="wk-direct-time"><${Timestamp} date=${request.createdAt} /></span>

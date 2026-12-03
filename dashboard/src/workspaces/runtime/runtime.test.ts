@@ -1287,18 +1287,27 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => expect(container.textContent).toContain('바인딩 해제 실패'))
   })
 
-  it('reads the target scopes separately and discards the previous scope’s target', async () => {
+  it('aborts the outstanding target page when the binding scope changes', async () => {
     const nameReads: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    let finishChannelPage = () => {}
+    const channelPage = new Promise<void>((resolve) => { finishChannelPage = resolve })
+    let channelSignal: AbortSignal | null | undefined
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.startsWith('/api/v1/gate/connector/names?')) {
         nameReads.push(url)
-        const scope = new URLSearchParams(url.split('?')[1]).get('scope')
+        const params = new URLSearchParams(url.split('?')[1])
+        const scope = params.get('scope')
+        const after = params.get('after_id')
+        if (after !== null) {
+          channelSignal = init?.signal
+          await channelPage
+        }
+        const id = scope === 'server' ? '2002' : after === null ? '1001' : '1002'
         return jsonResponse({
-          connector_id: 'discord', kind: scope, has_more: false,
-          mappings: scope === 'channel'
-            ? [{ id: '1001', name: 'luna channel' }]
-            : [{ id: '2002', name: 'luna server' }],
+          connector_id: 'discord', kind: scope, after_id: after,
+          has_more: scope === 'channel' && after === null, next_after_id: id,
+          mappings: [{ id, name: `luna ${scope}` }],
         })
       }
       if (url.startsWith('/api/v1/gate/connectors')) {
@@ -1346,18 +1355,87 @@ describe('workspaces/runtime', () => {
       channelPicker.dispatchEvent(new Event('change', { bubbles: true }))
     })
     expect(container.querySelector<HTMLInputElement>('input[aria-label="채널 ID"]')?.value).toBe('1001')
-    const channelPath = '/api/v1/gate/connector/names?name=discord&scope=channel&limit=500'
+    const channelPath = '/api/v1/gate/connector/names?name=discord&scope=channel'
     expect(nameReads).toEqual([channelPath])
+    const more = await findButton('채널 더 불러오기')
+    await act(() => more.click())
+    await vi.waitFor(() => expect(channelSignal).toBeDefined())
     await selectServer()
     await vi.waitFor(() => expect(serverOption()).not.toBeNull())
     expect(container.querySelector<HTMLInputElement>('input[aria-label="서버 ID"]')?.value).toBe('')
-    const expected = [channelPath, '/api/v1/gate/connector/names?name=discord&scope=server&limit=500']
-    expect(nameReads).toEqual(expected)
+    expect(channelSignal?.aborted).toBe(true)
+    await act(() => finishChannelPage())
+    expect(container.querySelector('option[value="1002"]')).toBeNull()
+    expect(nameReads).toEqual([channelPath, channelPath + '&after_id=1001', '/api/v1/gate/connector/names?name=discord&scope=server'])
+  })
 
-    await act(() => bind.click())
-    await selectServer()
-    expect(serverOption()).not.toBeNull()
-    expect(nameReads).toEqual(expected)
+  it('keeps available connector targets and the manual ID while a later page is retried', async () => {
+    const nameReads: Array<string | null> = []
+    const cursor = 'channel/id & one'
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), location.origin)
+      if (url.pathname === '/api/v1/gate/connector/names') {
+        expect(url.searchParams.get('name')).toBe('discord')
+        expect(url.searchParams.get('scope')).toBe('channel')
+        expect(url.searchParams.has('limit')).toBe(false)
+        const after = url.searchParams.get('after_id')
+        nameReads.push(after)
+        if (nameReads.length === 2) return jsonResponse({ error: 'directory unavailable' }, 503)
+        const id = after === null ? cursor : nameReads.length === 4 ? '0 earlier id' : 'next channel'
+        const loops = nameReads.length === 3
+        return jsonResponse({
+          connector_id: 'discord', kind: 'channel', after_id: after,
+          has_more: after === null || loops, next_after_id: loops ? cursor : id,
+          mappings: [{ id, name: after === null ? 'first choice' : 'second choice' }],
+        })
+      }
+      if (url.pathname === '/api/v1/gate/connectors') {
+        return jsonResponse({ connectors: [{ connector_id: 'discord', display_name: 'Discord', channel: 'discord',
+          status: 'connected', connected: true, error: '', binding_store_read_ok: true,
+          configured_bindings: [], configured_targets: [] }] })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const click = async (label: string) => {
+      const button = await vi.waitFor(() => {
+        const found = Array.from(container.querySelectorAll('button')).find((item) => item.textContent?.trim() === label)
+        expect(found).toBeDefined()
+        return found!
+      })
+      await act(() => button.click())
+    }
+    const picker = () => container.querySelector<HTMLSelectElement>('select[aria-label="채널 선택"]')!
+    const options = () => Array.from(picker()?.options ?? [], (item) => item.value)
+    const manualId = () => container.querySelector<HTMLInputElement>('input[aria-label="채널 ID"]')!
+    await click('Gate 커넥터')
+    await click('+ 채널·서버 바인딩')
+    await vi.waitFor(() => expect(options()).toEqual(['', cursor]))
+    await act(() => {
+      manualId().value = 'manually-entered'
+      manualId().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await click('채널 더 불러오기')
+    await vi.waitFor(() => expect(container.textContent).toContain('채널 목록을 읽지 못했습니다.'))
+    expect(options()).toEqual(['', cursor])
+    expect(manualId().value).toBe('manually-entered')
+    await click('채널 다시 불러오기')
+    await vi.waitFor(() => expect(container.textContent).toContain('대상 목록의 다음 페이지를 확인할 수 없습니다.'))
+    expect(options()).toEqual(['', cursor])
+    await click('채널 다시 불러오기')
+    await vi.waitFor(() => expect(container.textContent).toContain('대상 목록의 ID 순서가 올바르지 않습니다.'))
+    expect(manualId().value).toBe('manually-entered')
+    await act(() => {
+      picker().value = cursor
+      picker().dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await click('채널 다시 불러오기')
+    await vi.waitFor(() => expect(options()).toEqual(['', cursor, 'next channel']))
+    expect(picker().value).toBe(cursor)
+    expect(manualId().value).toBe(cursor)
+    expect(nameReads).toEqual([null, cursor, cursor, cursor, cursor])
+    expect([...container.querySelectorAll('button')].some((item) => item.textContent?.trim() === '채널 더 불러오기')).toBe(false)
   })
 
   it('reconciles a pending runtime param write after tabs change and the workspace view remounts', async () => {

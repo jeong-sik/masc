@@ -3,6 +3,7 @@ import { html } from 'htm/preact'
 import type { ComponentChildren } from 'preact'
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { TimeWindow } from '../../core/time-window'
+import { currentUiLang, type UiLang } from '../../lib/copy'
 import type { ChronicleActionFocus } from './world-memory-chronology-focus'
 import {
   WORLD_MEMORY_CHANGE_LABELS as CHANGE_LABELS,
@@ -25,19 +26,23 @@ interface TimeViewProps {
 type DatedChange = Change & { readonly timestampSec: number }
 type ChangeKind = Change['kind']
 const CHANGE_KINDS = Object.keys(CHANGE_LABELS) as ChangeKind[]
-const DATE_LOCALE = 'ko-KR'
-const KEEPER_ORDER = new Intl.Collator(DATE_LOCALE)
+const KEEPER_ORDER = new Intl.Collator('ko')
 const LOCAL_TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
-const AXIS_TIME = new Intl.DateTimeFormat(DATE_LOCALE, {
-  month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-})
-const TICK_DATE = new Intl.DateTimeFormat('en-US', { month: 'numeric', day: 'numeric' })
-const TICK_TIME = new Intl.DateTimeFormat(DATE_LOCALE, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-const EXACT_TIME = new Intl.DateTimeFormat(DATE_LOCALE, {
-  year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
-  second: '2-digit', hourCycle: 'h23', timeZoneName: 'short',
-})
-const NUMBER = new Intl.NumberFormat(DATE_LOCALE)
+function timeViewFormats(locale: UiLang) {
+  return {
+    axisTime: new Intl.DateTimeFormat(locale, {
+      month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }),
+    tickDate: new Intl.DateTimeFormat(locale, { month: 'numeric', day: 'numeric' }),
+    tickTime: new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
+    exactTime: new Intl.DateTimeFormat(locale, {
+      year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+      second: '2-digit', hourCycle: 'h23', timeZoneName: 'short',
+    }),
+    number: new Intl.NumberFormat(locale),
+  }
+}
+const timeViewFormatsByLanguage = { ko: timeViewFormats('ko'), en: timeViewFormats('en') }
 const MIN_MARK_SPACING = 1 / 19
 const PAGE_SIZE = 12
 const DEFAULT_ANGLE = -24
@@ -115,10 +120,11 @@ function PageControls({ page, total, label, onPage }: {
   readonly label: string
   readonly onPage: (page: number) => void
 }) {
+  const { number } = timeViewFormatsByLanguage[currentUiLang()]
   return total > 1 && html`
     <nav class="wt-pagination" aria-label=${label}>
       <button type="button" disabled=${page === 0} onClick=${() => onPage(page - 1)}>이전</button>
-      <span>${NUMBER.format(page + 1)} / ${NUMBER.format(total)}</span>
+      <span>${number.format(page + 1)} / ${number.format(total)}</span>
       <button type="button" disabled=${page + 1 === total} onClick=${() => onPage(page + 1)}>다음</button>
     </nav>
   `
@@ -129,6 +135,7 @@ function ChangeList({ title, events, props }: {
   readonly events: readonly Change[]
   readonly props: TimeViewProps
 }) {
+  const formats = timeViewFormatsByLanguage[currentUiLang()]
   const selectedIndex = events.findIndex((event) => changeSelected(event, props))
   const anchor = events[selectedIndex]?.key
   const revealRequest = anchor !== undefined && props.selectedEventKey !== null ? props.revealRequest : undefined
@@ -139,7 +146,7 @@ function ChangeList({ title, events, props }: {
   const page = Math.min(index, Math.max(0, total - 1))
   return html`
     <section class="wt-evidence" aria-label=${title}>
-      <h6>${title} <span>${NUMBER.format(events.length)}건</span></h6>
+      <h6>${title} <span>${formats.number.format(events.length)}건</span></h6>
       ${events.length === 0 ? html`<p class="wt-hint">이 구간에서 확인할 수 있는 변경 기록이 없습니다.</p>` : html`
         <ul class="wt-changes" role="list">
           ${events.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((event) => {
@@ -150,7 +157,7 @@ function ChangeList({ title, events, props }: {
                   ...${props.focusAction?.(event)} onClick=${() => props.onSelectEvent(event)}>
                   <span class="wt-kind">${CHANGE_LABELS[event.kind]}</span> <strong>${changeTitle(event)}</strong>
                   <span class="wt-change-meta">
-                    ${date ? html`<time dateTime=${date.toISOString()}>${EXACT_TIME.format(date)}</time>` : '시각 미상'}
+                    ${date ? html`<time dateTime=${date.toISOString()}>${formats.exactTime.format(date)}</time>` : '시각 미상'}
                     <span>${keeperLabel(event.authorKeeper)}</span>
                   </span>
                 </button>
@@ -208,7 +215,7 @@ function groupByKeeper(dated: readonly DatedChange[]): KeeperRow[] {
   }).map(([keeper, changes]) => ({ keeper, changes }))
 }
 
-function buildLaneMarks({ keeper, changes }: KeeperRow, domain: DateDomain) {
+function buildLaneMarks({ keeper, changes }: KeeperRow, domain: DateDomain, formats: ReturnType<typeof timeViewFormats>) {
   const marks: LaneMark[] = []
   for (const event of changes) {
     const position = relativeTime(event.timestampSec, domain)
@@ -218,9 +225,9 @@ function buildLaneMarks({ keeper, changes }: KeeperRow, domain: DateDomain) {
   }
   return marks.reverse().map((mark) => {
     const { first, changes: samples } = mark
-    const count = samples.length > 1 ? NUMBER.format(samples.length) : null
+    const count = samples.length > 1 ? formats.number.format(samples.length) : null
     const label = count === null
-      ? `${EXACT_TIME.format(first.timestampSec * 1000)} ${CHANGE_LABELS[first.kind]} ${changeTitle(first)}`
+      ? `${formats.exactTime.format(first.timestampSec * 1000)} ${CHANGE_LABELS[first.kind]} ${changeTitle(first)}`
       : `${keeperLabel(keeper)}, 인접 변경 ${count}건`
     return { mark, count, label }
   })
@@ -237,6 +244,7 @@ function sameLaneMark(current: LaneMark, opened: LaneMark): boolean {
 }
 
 function TimeTicks({ domain }: { readonly domain: DateDomain }) {
+  const formats = timeViewFormatsByLanguage[currentUiLang()]
   const ticks = domain.start === domain.end ? [0.5] : [0, 0.25, 0.5, 0.75, 1]
   return html`
     <div class="wt-lane-ticks">
@@ -244,8 +252,8 @@ function TimeTicks({ domain }: { readonly domain: DateDomain }) {
         const date = new Date((domain.start + fraction * (domain.end - domain.start)) * 1000)
         return html`<time key=${fraction} style=${{ '--position': `${fraction * 100}%` }}
           data-align=${fraction === 0 ? 'start' : fraction === 1 ? 'end' : 'center'}
-          dateTime=${date.toISOString()} title=${AXIS_TIME.format(date)}>
-          <strong>${TICK_DATE.format(date)}</strong> <span>${TICK_TIME.format(date)}</span>
+          dateTime=${date.toISOString()} title=${formats.axisTime.format(date)}>
+          <strong>${formats.tickDate.format(date)}</strong> <span>${formats.tickTime.format(date)}</span>
         </time>`
       })}
     </div>
@@ -253,6 +261,7 @@ function TimeTicks({ domain }: { readonly domain: DateDomain }) {
 }
 
 export function WorldMemoryKeeperLanes(props: KeeperLanesProps) {
+  const formats = timeViewFormatsByLanguage[currentUiLang()]
   const { dated, domain, undated } = useTimeData(props.chronology)
   const lanes = useMemo(() => groupByKeeper(dated), [dated])
   const laneScroll = useRef<HTMLDivElement>(null)
@@ -280,11 +289,11 @@ export function WorldMemoryKeeperLanes(props: KeeperLanesProps) {
     const index = lanes.findIndex(({ keeper }) => keeper === activeMark.first.authorKeeper)
     const lane = lanes[index]
     if (!lane) return null
-    const marks = buildLaneMarks(lane, domain)
+    const marks = buildLaneMarks(lane, domain, formats)
     return marks.some(({ mark }) => sameLaneMark(mark, activeMark))
       ? { lane, marks, page: Math.floor(index / PAGE_SIZE) }
       : null
-  }, [activeMark, browsing?.events, props.chronology.events, domain, lanes])
+  }, [activeMark, browsing?.events, props.chronology.events, domain, lanes, formats])
   const total = Math.ceil(lanes.length / PAGE_SIZE)
   const targetPage = Math.floor(Math.max(0, selectedLaneIndex) / PAGE_SIZE)
   const page = Math.min(restoredLane?.page ?? browsing?.page ?? targetPage, Math.max(0, total - 1))
@@ -297,8 +306,8 @@ export function WorldMemoryKeeperLanes(props: KeeperLanesProps) {
   const visibleLanes = useMemo(() => domain === null ? [] : lanes
     .slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
     .map((lane) => ({
-      lane, marks: restoredLane?.lane === lane ? restoredLane.marks : buildLaneMarks(lane, domain),
-    })), [lanes, domain, page, restoredLane])
+      lane, marks: restoredLane?.lane === lane ? restoredLane.marks : buildLaneMarks(lane, domain, formats),
+    })), [lanes, domain, page, restoredLane, formats])
   useLayoutEffect(() => {
     const focused = focusedMark.current
     if (!focused || focused.button.ownerDocument.activeElement !== focused.button) return
@@ -340,7 +349,7 @@ export function WorldMemoryKeeperLanes(props: KeeperLanesProps) {
             ${visibleLanes.map(({ lane: { keeper: laneKeeper, changes }, marks }) => html`
               <div class="wt-lane-row" key=${laneKeeper === null ? 'unknown' : `keeper:${laneKeeper}`}>
                 <div class="wt-keeper" data-active=${laneKeeper === keeper?.lane.keeper}>
-                  <strong>${keeperLabel(laneKeeper)}</strong><span>${NUMBER.format(changes.length)}건</span>
+                  <strong>${keeperLabel(laneKeeper)}</strong><span>${formats.number.format(changes.length)}건</span>
                 </div>
                 <div class="wt-lane-track">
                   ${marks.map(({ mark, count, label }) => {
@@ -424,9 +433,9 @@ function buildSlices(dated: readonly DatedChange[], domain: DateDomain | null, w
 
 type Point = readonly [x: number, y: number]
 
-function sliceLabel({ start, end }: TimeSlice): string {
-  return start === end ? AXIS_TIME.format(start * 1000)
-    : `${AXIS_TIME.format(start * 1000)} – ${AXIS_TIME.format(end * 1000)}`
+function sliceLabel({ start, end }: TimeSlice, format: Intl.DateTimeFormat): string {
+  return start === end ? format.format(start * 1000)
+    : `${format.format(start * 1000)} – ${format.format(end * 1000)}`
 }
 
 function sliceMark(kind: ChangeKind, [x, y]: Point): string {
@@ -497,11 +506,12 @@ function TimeSlicePlot({ slices, active, focus, daily, initialAngle, onAngleChan
   readonly onAngleChange?: (angle: number) => void
   readonly onSlice: (index: number) => void
 }) {
+  const { tickTime, tickDate } = timeViewFormatsByLanguage[currentUiLang()]
   const [angle, setAngle] = useState(initialAngle ?? DEFAULT_ANGLE)
   const glowId = useId()
   const marks = useMemo(() => slices.map(buildSliceMarks), [slices])
-  const railLabels = useMemo(() => slices.map(({ start }) => (daily ? TICK_TIME : TICK_DATE).format(start * 1000)),
-    [slices, daily])
+  const railLabels = useMemo(() => slices.map(({ start }) => (daily ? tickTime : tickDate).format(start * 1000)),
+    [slices, daily, tickTime, tickDate])
   if (slices.length === 0) return null
   const width = 620
   const height = 290
@@ -577,6 +587,7 @@ function TimeSlicePlot({ slices, active, focus, daily, initialAngle, onAngleChan
 }
 
 export function WorldMemoryTimeSlices(props: TimeSlicesProps) {
+  const formats = timeViewFormatsByLanguage[currentUiLang()]
   const { dated, domain, undated } = useTimeData(props.chronology)
   const slices = useMemo(() => buildSlices(dated, domain, props.window), [dated, domain, props.window])
   const [draft, setDraft] = useState<SliceBrowse | null>(props.position?.current.period ?? null)
@@ -638,7 +649,7 @@ export function WorldMemoryTimeSlices(props: TimeSlicesProps) {
             <div class="wt-slice-periods" role="group" aria-label="단면 시간 구간">
               ${slices.map((slice, index) => html`
                 <button type="button" key=${index} aria-pressed=${index === active} onClick=${() => choose(index)}>
-                  <span>${sliceLabel(slice)}</span><small>${NUMBER.format(slice.changes.length)}건</small>
+                  <span>${sliceLabel(slice, formats.axisTime)}</span><small>${formats.number.format(slice.changes.length)}건</small>
                 </button>
               `)}
             </div>

@@ -1,16 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  observedAbsent,
-  observedFailed,
-  observedLoading,
-  observedValue,
-} from '../../core/resource-cache'
-import {
   bindRequestBody,
   canSubmitBind,
-  connectorTargetNamesPath,
   emptyBindForm,
-  targetChoicesOf,
   stanceLabel,
   targetLabel,
   unbindRequestBody,
@@ -72,33 +64,6 @@ describe('canSubmitBind', () => {
     expect(canSubmitBind(discordForm)).toBe(false)
     expect(canSubmitBind({ ...discordForm, targetId: '1001' })).toBe(true)
     expect(canSubmitBind({ ...discordForm, targetId: '  ', keeperName: 'luna' })).toBe(false)
-  })
-})
-
-describe('the target list', () => {
-  const names = (has_more: boolean) => ({
-    connector_id: 'discord',
-    kind: 'server' as const,
-    has_more,
-    mappings: [{ id: '2002', name: 'luna server' }],
-  })
-
-  it('asks only for names in the chosen connector and scope', () => {
-    expect(connectorTargetNamesPath('discord', 'server')).toBe('/api/v1/gate/connector/names?name=discord&scope=server&limit=500')
-    expect(connectorTargetNamesPath('a b', 'channel')).toBe('/api/v1/gate/connector/names?name=a%20b&scope=channel&limit=500')
-  })
-
-  it('offers what the server sent and says when the page did not end the list', () => {
-    expect(targetChoicesOf(observedValue(names(false)))).toEqual({ kind: 'read', mappings: names(false).mappings, truncated: false })
-    expect(targetChoicesOf(observedValue(names(true)))).toEqual({ kind: 'read', mappings: names(true).mappings, truncated: true })
-  })
-
-  it('keeps a list that could not be read apart from one that is still coming and from an empty one', () => {
-    const failure = { kind: 'server' as const, status: 500, code: null, message: 'boom', retryable: false }
-    expect(targetChoicesOf(observedLoading())).toEqual({ kind: 'loading' })
-    expect(targetChoicesOf(observedFailed(failure))).toEqual({ kind: 'unreadable', error: 'boom' })
-    expect(targetChoicesOf(observedAbsent('no names yet'))).toEqual({ kind: 'unreadable', error: 'no names yet' })
-    expect(targetChoicesOf(observedValue({ ...names(false), mappings: [] }))).toEqual({ kind: 'read', mappings: [], truncated: false })
   })
 })
 

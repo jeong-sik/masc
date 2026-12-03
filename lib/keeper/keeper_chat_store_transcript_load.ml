@@ -111,22 +111,9 @@ let load_all_or_read_error ~base_dir ~keeper_name =
   |> Result.map Keeper_chat_observation_index.messages
 ;;
 
-let load_all_using ~base_dir ~keeper_name ~parse_rows =
-  let path = chat_path ~base_dir ~keeper_name in
-  let redaction = redaction_for ~base_dir ~keeper_name in
-  (* The [load_all] cache is permissive: malformed rows are omitted. A strict
-     caller must parse the durable file so it cannot advance past such a row. *)
-  match Fs_compat.read_private_jsonl_rows_locked_result path with
-  | Private_file_succeeded Fs_compat.Private_jsonl_rows.Rows_missing
-  | Private_file_succeeded_with_cleanup_failure
-      { value = Fs_compat.Private_jsonl_rows.Rows_missing; _ } -> Ok []
-  | Private_file_succeeded
-      (Fs_compat.Private_jsonl_rows.Rows_present { rows; rows_end; end_offset })
-  | Private_file_succeeded_with_cleanup_failure
-      { value =
-          Fs_compat.Private_jsonl_rows.Rows_present { rows; rows_end; end_offset }
-      ; _
-      } ->
+let parse_complete_rows ~path ~redaction ~parse_rows = function
+  | Fs_compat.Private_jsonl_rows.Rows_missing -> Ok []
+  | Rows_present { rows; rows_end; end_offset } ->
     if rows_end < end_offset
     then
       Error
@@ -140,6 +127,16 @@ let load_all_using ~base_dir ~keeper_name ~parse_rows =
                  end_offset)
         }
     else parse_rows ~path ~redaction rows
+
+let load_all_using ~base_dir ~keeper_name ~parse_rows =
+  let path = chat_path ~base_dir ~keeper_name in
+  let redaction = redaction_for ~base_dir ~keeper_name in
+  (* The [load_all] cache is permissive: malformed rows are omitted. A strict
+     caller must parse the durable file so it cannot advance past such a row. *)
+  match Fs_compat.read_private_jsonl_rows_locked_result path with
+  | Private_file_succeeded rows
+  | Private_file_succeeded_with_cleanup_failure { value = rows; _ } ->
+    parse_complete_rows ~path ~redaction ~parse_rows rows
   | Private_file_failed error
   | Private_file_failed_with_cleanup_failure { error; cleanup_failure = _ } ->
     Error
@@ -150,6 +147,27 @@ let load_all_using ~base_dir ~keeper_name ~parse_rows =
 
 let load_captured_result ~select ~base_dir ~keeper_name =
   load_all_using ~base_dir ~keeper_name ~parse_rows:(parse_transcript_captures_result ~select)
+
+let load_captured_with_source_result ~select ~base_dir ~keeper_name =
+  let open Result.Syntax in
+  let path = chat_path ~base_dir ~keeper_name in
+  let redaction = redaction_for ~base_dir ~keeper_name in
+  match Fs_compat.read_private_jsonl_rows_with_source_locked_result path with
+  | Private_file_succeeded (rows, source)
+  | Private_file_succeeded_with_cleanup_failure { value = rows, source; _ } ->
+    let+ captured =
+      parse_complete_rows ~path ~redaction ~parse_rows:(parse_transcript_captures_result ~select) rows
+    in
+    captured, Option.map Keeper_chat_history_page.source_of_stats source
+  | Private_file_failed error
+  | Private_file_failed_with_cleanup_failure { error; _ } ->
+    let detail =
+      match error with
+      | Fs_compat.Private_jsonl_fold.Read_error cause ->
+        Fs_compat.Private_jsonl_rows.error_to_string cause
+      | Snapshot_changed -> "chat source changed while reading its rows"
+    in
+    Error { location = path; cause = Unreadable_file detail }
 
 let load_all_result ~base_dir ~keeper_name =
   load_all_using ~base_dir ~keeper_name ~parse_rows:parse_transcript_rows_result

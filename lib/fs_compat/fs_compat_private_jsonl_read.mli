@@ -61,6 +61,12 @@ module Private_jsonl_fold :
     type error = Read_error of Private_jsonl_rows.error | Snapshot_changed
   end
 
+val read_private_jsonl_rows_with_source_locked_result :
+  string ->
+  ( (Private_jsonl_rows.t * Unix.stats option)
+  , Private_jsonl_fold.error )
+  private_file_transaction_outcome
+
 val fold_private_jsonl_locked_result :
   string ->
   init:'a ->

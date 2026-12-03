@@ -6,7 +6,11 @@ const Envelope = Schema.Struct({
   keeper: Schema.String,
   receipts: Schema.Array(Schema.Struct({
     seq: Schema.NonNegativeInt,
-    at: Schema.String,
+    at: Schema.String.pipe(Schema.filter((at: string) => {
+      const time = Date.parse(at)
+      return at.length === 20 && Number.isFinite(time)
+        && new Date(time).toISOString().replace('.000Z', 'Z') === at
+    }, { description: 'Expected a UTC ledger timestamp at whole-second precision' })),
     item: Schema.String,
     amount_milli: Schema.String.pipe(Schema.pattern(/^(0|[1-9][0-9]*)$/)),
   })),
@@ -33,8 +37,7 @@ export function readShopReceipts(keeper: string, signal: AbortSignal) {
       return inventory.receipts.map(row => {
         const slot = PORTRAIT_SLOTS.find(candidate => isPortraitItem(candidate, row.item))
         if (!slot || !isPortraitItem(slot, row.item)
-          || !Number.isSafeInteger(row.seq) || row.seq < 1 || row.seq >= previous
-          || !Number.isFinite(Date.parse(row.at))) {
+          || !Number.isSafeInteger(row.seq) || row.seq < 1 || row.seq >= previous) {
           throw new Error('구매 영수증을 확인할 수 없습니다.')
         }
         previous = row.seq

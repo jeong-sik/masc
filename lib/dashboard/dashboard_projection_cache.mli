@@ -11,7 +11,7 @@ val normalize_actor_name : string option -> string
 val with_current_keeper_observations :
   config:Workspace_utils.config -> Yojson.Safe.t -> Yojson.Safe.t
 (** Refresh current effective Board addresses, Keeper equipment, wallet balances, Item-account revisions and currency supply together in
-    an operator/execution/briefing envelope.
+    an operator/execution envelope.
     Call after outer HTTP caches as well as the metadata snapshot cache.
     [candle_observation_sequence] orders the combined fresh observations,
     including address changes, independently of cached metadata generations.

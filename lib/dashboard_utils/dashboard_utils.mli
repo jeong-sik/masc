@@ -1,6 +1,6 @@
 (** Dashboard utility primitives — small string/JSON helpers, severity
     ranking, and two ADTs (health level, tone) that replace ad-hoc string
-    matching across the dashboard, briefing, and operator modules. *)
+    matching across the dashboard and operator modules. *)
 
 (** {1 Time} *)
 

@@ -60,7 +60,7 @@ let string_of_health_level = Health_status.to_string
 let severity_rank_of_health_level = Health_status.rank
 
 (** Status/health classification predicates — single source of truth.
-    Used across dashboard, briefing, and operator modules. *)
+    Used across dashboard and operator modules. *)
 
 let is_health_critical = Health_status.requires_operator_action
 

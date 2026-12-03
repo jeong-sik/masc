@@ -434,15 +434,13 @@ let keepers_json
                            )
                          ; "status", `String status
                            (* [status] is folded from this diagnostic, and the
-                              readers that rank or classify health
-                              (dashboard briefing, execution continuity) read
-                              [diagnostic.health_state]. Without it on the row
-                              the briefing published health null for every
-                              keeper, and the execution render rebuilt it from
-                              a second registry read. That render now reuses
-                              this one, so its health follows the cached
-                              snapshot (up to ten seconds old) and agrees with
-                              [status] on the same row. *)
+                              execution continuity rows read
+                              [diagnostic.health_state] to rank or classify
+                              health. The execution render reuses this
+                              diagnostic instead of a second registry read, so
+                              its health follows the cached snapshot (up to
+                              ten seconds old) and agrees with [status] on the
+                              same row. *)
                          ; "diagnostic", diagnostic
                          ; "paused", `Bool meta.paused
                          ; "pause_state", `String (if meta.paused then "paused" else "active")
@@ -524,8 +522,8 @@ let keepers_json
       outcomes
   in
   (* A Keeper whose row could not be built is still a Keeper: its name was
-     listed. Leaving it out of [items] alone made it vanish from the briefing
-     and the TUI with nothing saying so (#38090), so it is reported beside the
+     listed. Leaving it out of [items] alone makes it vanish from every reader
+     of the rows with nothing saying so (#38090), so it is reported beside the
      rows. A name whose metadata is gone ([Keeper_gone]) was removed, not
      unread. *)
   let unread =

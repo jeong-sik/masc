@@ -283,6 +283,7 @@ type provider =
         (Missing_deadline). This does not replace [connect_timeout_s] or
         ordinary Keeper per-call body deadlines. *)
   ; admission_account : Llm_provider.Provider_config.Admission_account.t option
+  ; shared_dispatch : Runtime_generation_dispatch.config option
   ; admission_priority_run_limit : int option
     (** [admission-priority-run-limit]: how many admission permits in a row
         this provider account may hand to [Priority] requests (the judgment

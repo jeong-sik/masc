@@ -225,6 +225,109 @@ let refused_witness_write () = workspace @@ fun root ->
     (S.inspect ~root ~authority ~sender:operator ~call_id:c.call_id = Error S.Call_not_found);
   outstanding (fresh (ok (claim ())))
 
+module Worker = Runtime_generation_dispatch
+module Gate = Llm_provider.Generation_dispatch
+
+(* The only substituted boundary is HTTPS. Each worker and the authority open
+   separate durable stores and exchange the public claim/settlement JSON. *)
+let workers f =
+  workspace @@ fun coordinator -> workspace @@ fun left -> workspace @@ fun right ->
+  let authority = ok (S.provision ~root:coordinator) and account = account "shared" in
+  let capacity _ = Some 1 in
+  ok (S.set_delegation ~root:coordinator ~authority ~capacity ~account ~service:service_id ~permitted:true);
+  let read json name = Yojson.Safe.Util.(json |> member name |> to_string) in
+  let hex s = Option.get (S.Digest.consistent_of_hex_opt s) in
+  let json (r:S.receipt) =
+    let phase = match r.state with S.Outstanding -> ["state",`String "outstanding"]
+      | Confirmed d -> ["state",`String "confirmed"; "terminal_sha256",`String (S.Digest.to_hex d)] in
+    `Assoc (["authority_id",`String (S.id_to_string authority); "call_id",`String (S.id_to_string r.call_id);
+             "account",`String (S.Account.to_string r.account); "request_sha256",`String (S.Digest.to_hex r.request_sha256)] @ phase) in
+  let post op body =
+    check string "pinned authority on every operation" (S.id_to_string authority) (read body "authority_id");
+    let call_id = parsed (S.id_of_string (read body "call_id")) in
+    match op with
+    | Worker.Claim ->
+      let binding:S.binding = {call_id;account=parsed (S.Account.of_string (read body "account"));
+        request_sha256=hex (read body "request_sha256"); key_sha256=hex (read body "key_sha256")} in
+      (match ok (S.claim ~root:coordinator ~authority ~sender:service ~capacity binding) with
+       | S.Send_once r -> Ok (201,`Assoc ["disposition",`String "send_once";"receipt",json r])
+       | Existing r -> Ok (200,`Assoc ["disposition",`String "existing";"receipt",json r])
+       | At_capacity -> Ok (429,`Assoc ["error",`String "at_capacity"]))
+    | Worker.Settle ->
+      let key = parsed (S.settlement_key_of_string (read body "settlement_key")) in
+      let r = ok (S.settle ~root:coordinator ~authority ~sender:service ~call_id ~key
+        ~terminal:(hex (read body "terminal_sha256"))) in
+      Ok (200,json r)
+  in
+  let attempt dir ~post =
+    let config = parsed (Worker.config ~origin:"https://coordinator.invalid" ~authority_id:(S.id_to_string authority)
+      ~token_file:(Filename.concat dir "test-token") ~state_dir:dir ~timeout_s:2.) in
+    let gate = Worker.For_testing.bind ~post config ~account in
+    Option.get (Gate.prepare (Some gate) ~url:"https://provider.invalid/api/chat"
+      ~headers:["content-type","application/json"] ~body_sha256:(S.Digest.to_hex (digest "{}")))
+  in
+  let outstanding () = List.length (ok (S.outstanding ~root:coordinator ~authority ~account)) in
+  let left_rows () =
+    let db = Sqlite3.db_open ~mode:`READONLY (Filename.concat left "generation-dispatch.sqlite3") in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) @@ fun () ->
+    let count = Sqlite3.prepare db "SELECT count(*) FROM dispatch_calls" in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.finalize count : Sqlite3.Rc.t)) @@ fun () ->
+    check bool "read worker journal" true (Sqlite3.step count = Sqlite3.Rc.ROW);
+    Sqlite3.column_int count 0
+  in
+  f ~left:(attempt left) ~right:(attempt right) ~post ~outstanding ~left_rows
+
+let worker_recovery () = workers @@ fun ~left ~right ~post ~outstanding ~left_rows ->
+  let deliveries = ref 0 and settlements = ref 0 in
+  let uncertain op body = match op with
+    | Worker.Settle -> incr settlements; Error "connection lost before acknowledgement"
+    | Claim -> post op body in
+  let send attempt = match Gate.claim attempt with
+    | Ok () -> incr deliveries; Ok ()
+    | Error _ as denied -> denied in
+  let first = left ~post:uncertain in
+  ignore (ok (send first) : unit);
+  check bool "same physical request cannot send twice" true (Result.is_error (send first));
+  check bool "second worker cannot use occupied account" true
+    (send (right ~post) = Error Gate.At_capacity);
+  check int "transport loss / EOF alone did not settle" 1 (outstanding ());
+  Gate.terminal (Some first) ~evidence:{|{"done":true,"done_reason":"stop"}|};
+  check int "terminal is durable while acknowledgement is unavailable" 1 !settlements;
+  check int "lost settlement retains the worker row for recovery" 1 (left_rows ());
+  check int "unsettled authority remains full" 1 (outstanding ());
+  let replayed = ref 0 in
+  let recovered op body = (match op with Worker.Settle -> incr replayed | Claim -> ()); post op body in
+  let next = left ~post:recovered in
+  ignore (ok (send next) : unit);
+  check int "reopened worker delivered only the prior settlement" 1 !replayed;
+  Gate.terminal (Some next) ~evidence:{|{"done":true,"done_reason":"stop"}|};
+  check int "both terminals confirmed" 0 (outstanding ());
+  check int "confirmed terminals leave no worker rows" 0 (left_rows ());
+  check int "one physical send per fresh call" 2 !deliveries
+
+let worker_ambiguous_claims () =
+  List.iter (fun alter -> workers @@ fun ~left ~right ~post ~outstanding ~left_rows ->
+    let altered op body = match post op body with
+      | Ok (201,answer) -> alter answer
+      | other -> other in
+    let attempt = left ~post:altered in
+    check bool "lost or mismatched claim cannot dispatch" true (Result.is_error (Gate.claim attempt));
+    Gate.terminal (Some attempt) ~evidence:"no upstream call was authorized";
+    check bool "reopened sender cannot resend an ambiguous call" true
+      (Gate.claim (left ~post) = Error Gate.At_capacity);
+    check bool "independent worker sees the same hold" true
+      (Gate.claim (right ~post) = Error Gate.At_capacity);
+    check int "authority retains the outstanding grant" 1 (outstanding ());
+    check int "unsent calls retain no local keys" 0 (left_rows ()))
+    [ (fun _ -> Error "lost claim acknowledgement")
+    ; (fun answer -> Ok (200,answer))
+    ; (fun answer -> Ok (201,`Assoc (("disposition",`String "send_once") :: Yojson.Safe.Util.to_assoc answer)))
+    ; (fun answer ->
+        let receipt = Yojson.Safe.Util.(answer |> member "receipt" |> to_assoc) in
+        Ok (201,`Assoc ["disposition",`String "send_once";
+          "receipt",`Assoc (("request_sha256",`String (String.make 64 '0')) :: List.remove_assoc "request_sha256" receipt)]))
+    ]
+
 let () =
   match Array.to_list Sys.argv with
   | [_; "--claim-child"; root; authority; call_id; name; request; commitment] ->
@@ -234,4 +337,6 @@ let () =
      test_case "lost responses, delegated settlement and cap shrink" `Quick retirement_and_recovery;
      test_case "missing and replaced ledger" `Quick ledger_identity;
      test_case "same authority stale grant, settlement or delegation" `Quick restore_same_authority;
-     test_case "witness failure rolls back the grant" `Quick refused_witness_write]]
+     test_case "witness failure rolls back the grant" `Quick refused_witness_write];
+     "workers", [test_case "two worker roots and terminal recovery" `Quick worker_recovery;
+                 test_case "ambiguous or mismatched grant stays occupied" `Quick worker_ambiguous_claims]]

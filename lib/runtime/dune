@@ -65,6 +65,8 @@
   masc.keeper_registry
   masc.auth
   masc.fs_compat
+  masc.sqlite_file
+  masc.http_client
   masc.fd_accountant
   masc.types_boundary
   ; Runtime_agent asks Document_format which documents a provider document

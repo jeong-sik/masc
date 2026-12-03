@@ -736,13 +736,44 @@ let positive_int_opt_field ~(path : string) ~(key : string) (tbl : Otoml.t)
 (* This is the provider table's field contract. Nested tables retain their
    own decoders; arbitrary HTTP header names are not provider keys. Model-set
    is consumed later when bindings are materialized and still belongs here. *)
+let shared_dispatch_key = "shared-dispatch"
+
+let parse_shared_dispatch ~home ~path ~api_format ~account tbl =
+  let path = path ^ "." ^ shared_dispatch_key in
+  match Otoml.find_opt tbl Fun.id [shared_dispatch_key] with
+  | None -> Ok None
+  | Some ((Otoml.TomlTable entries | Otoml.TomlInlineTable entries) as settings) ->
+    let expected = ["origin"; "authority-id"; "service-token-file"; "state-dir"; "timeout-s"] in
+    let open Result.Syntax in
+    let* () = match unknown_table_keys ~path ~expected entries with
+      | [] -> Ok () | errors -> Error errors in
+    let* () =
+      if api_format = Runtime_schema.Ollama_api && Option.is_some account then Ok ()
+      else Error (error path "shared-dispatch requires native Ollama and an admission-account") in
+    let str key = required_non_empty_string ~trim_result:true settings ~path ~key
+      ~message:("shared-dispatch requires " ^ key) in
+    let* origin = str "origin" in
+    let* authority_id = str "authority-id" in
+    let* token_file = str "service-token-file" in
+    let* state_dir = str "state-dir" in
+    let* timeout = strict_float_find path settings "timeout-s" in
+    let* timeout_s = Option.to_result ~none:(error path "shared-dispatch requires timeout-s") timeout in
+    let expand = Env_config_core.expand_home_prefix_under ~home in
+    Runtime_generation_dispatch.config ~origin ~authority_id ~token_file:(expand token_file)
+      ~state_dir:(expand state_dir) ~timeout_s
+    |> Result.map Option.some |> Result.map_error (error path)
+  | Some (Otoml.TomlString _ | TomlInteger _ | TomlFloat _ | TomlBoolean _
+         | TomlOffsetDateTime _ | TomlLocalDateTime _ | TomlLocalDate _ | TomlLocalTime _
+         | TomlArray _ | TomlTableArray _) -> Error (error path "shared-dispatch must be a TOML table")
+;;
+
 let provider_keys =
   [ "enabled"; "display-name"; "provider-name"; "protocol"; "endpoint"; "command"
   ; "credentials"; "capabilities"; "healthcheck"; "headers"
   ; "kind"; "max-context"; "account-home"; "request-path"; "model-set"; usage_read_key
   ; Runtime_schema.catalog_provider_key
   ; Runtime_schema.connect_timeout_s_key; Runtime_schema.exact_body_timeout_s_key
-  ; Runtime_schema.admission_account_key; Runtime_schema.admission_priority_run_limit_key
+  ; Runtime_schema.admission_account_key; Runtime_schema.admission_priority_run_limit_key; shared_dispatch_key
   ; Runtime_schema.store_key; Runtime_schema.truncation_key
   ; Runtime_schema.explicit_context_cache_ttl_s_key
   ] @ antigravity_cli_option_keys @ antigravity_forbidden_option_keys
@@ -953,6 +984,7 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
             |> Result.map Option.some
             |> Result.map_error (error (path ^ "." ^ account_key))
         in
+        let* shared_dispatch = parse_shared_dispatch ~home ~path ~api_format ~account:admission_account tbl in
         let* admission_priority_run_limit =
           positive_int_opt_field ~path ~key:Runtime_schema.admission_priority_run_limit_key tbl
         in
@@ -994,6 +1026,7 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
             ; connect_timeout_s
             ; exact_body_timeout_s
             ; admission_account
+            ; shared_dispatch
             ; admission_priority_run_limit
             ; antigravity_cli
             ; acp
@@ -1002,6 +1035,24 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
             ; truncation
             ; explicit_context_cache_ttl_s
             }))
+;;
+
+let check_shared_accounts providers =
+  let rec check seen = function
+    | [] -> Ok providers
+    | (provider : Runtime_schema.provider) :: rest ->
+      match provider.enabled, provider.admission_account with
+      | false, _ | true, None -> check seen rest
+      | true, Some account ->
+        let name = Llm_provider.Provider_config.Admission_account.to_string account in
+        let pin = Option.map (fun (c : Runtime_generation_dispatch.config) -> c.origin, c.authority_id)
+            provider.shared_dispatch in
+        match List.assoc_opt name seen with
+        | None -> check ((name,pin) :: seen) rest
+        | Some old when old = pin -> check seen rest
+        | Some _ -> Error (error (Ns.(path Providers) provider.id)
+          "Every enabled alias of this admission-account must use the same dispatch authority")
+  in check [] providers
 ;;
 
 let parse_providers ~home (toml : Otoml.t)
@@ -1019,6 +1070,7 @@ let parse_providers ~home (toml : Otoml.t)
             | Error _ as error -> error
             | Ok () -> parse_provider ~home id tbl)
          entries)
+    |> (fun result -> Result.bind result check_shared_accounts)
   | Some
       ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
       | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _

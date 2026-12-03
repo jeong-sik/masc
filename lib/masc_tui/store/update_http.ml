@@ -341,24 +341,6 @@ let finish_fleet_sandboxes infra (m : Model.t) =
   in
   (next, cmds)
 
-(* A write changed what the view reads, and the ack does not say which answers
-   it changed. Each Work slot the forced refresh re-reads turns stale before the
-   GET goes out: the same slots [Update]'s step reserves for these GETs. *)
-let invalidate_reread_work_slot (work : Work_store.t) (cmd : Cmd.t) =
-  (match cmd with
-   | Cmd.Http_get { req = Cmd.Get_asks { keeper = None; include_resolved = false }; _ } ->
-       { work with asks = Observed.invalidate work.asks }
-   | Cmd.Http_get { req = Cmd.Get_tool_approvals; _ } ->
-       { work with tool_approvals = Observed.invalidate work.tool_approvals }
-   | Cmd.Http_get { req = Cmd.Get_gate_pending; _ } -> Work_store.invalidate_gate work
-   | Cmd.Http_get { req = Cmd.Get_planning; _ } -> Work_store.invalidate_planning work
-   | Cmd.Http_get { req = Cmd.Get_candle_ledger _; _ } ->
-       { work with candle_ledger = Observed.invalidate work.candle_ledger }
-   | Cmd.Http_get { req = Cmd.Get_verifications _; _ } ->
-       { work with verifications = Observed.invalidate work.verifications }
-   | _ -> work)
-  [@warning "-4"]
-
 type read_settlement = { settle_failed_read : 'a. 'a Observed.t -> 'a Observed.t }
 
 (* A retraction's toast names neither the account nor the fact: it can be
@@ -419,89 +401,6 @@ let apply_personal_retraction ~now (m : Model.t)
         (next, [])
   in
   (next, reads @ probes)
-
-let ack_closes_modal = function
-  | Msg.Ack_close_modal | Msg.Ack_close_modal_and_refresh -> true
-  | Msg.Ack_toast_only | Msg.Ack_refresh_view | Msg.Ack_editor_saved -> false
-
-(* Harness acknowledgements carry the edited notes hash. The add-on forms
-   keep the same instance when their title or list of actions changes. *)
-let ack_matches_modal ~for_modal (modal : Model.inline_modal_state) =
-  modal.submitting
-  &&
-  match for_modal, modal.kind with
-  | None, _ -> false
-  | Some (Nav.Harness_overrule acknowledged), Nav.Harness_overrule initial ->
-      let edited = String.trim (Model.modal_field_value ~key:"notes_hash" modal) in
-      let current = if String.equal edited "" then String.trim initial else edited in
-      String.equal current acknowledged
-  | Some (Nav.Addon_detach_confirm { instance_id = acknowledged; _ }),
-    Nav.Addon_detach_confirm { instance_id; _ }
-  | Some (Nav.Addon_invoke_action { instance_id = acknowledged; _ }),
-    Nav.Addon_invoke_action { instance_id; _ } ->
-      String.equal instance_id acknowledged
-  | Some (Nav.Harness_overrule _ | Nav.Addon_detach_confirm _ | Nav.Addon_invoke_action _), _ ->
-      false
-  | Some Nav.Board_new_post, Nav.Board_goal_proposal -> true
-  | Some
-      (( Nav.Btw_query
-       | Nav.Gate_reject _
-       | Nav.Verification_reject _
-       | Nav.Task_cancel _
-       | Nav.Goal_drop _
-       | Nav.Schedule_form
-       | Nav.Connector_form
-       | Nav.Repo_add_form
-       | Nav.Board_new_post
-       | Nav.Board_goal_proposal
-       | Nav.Goal_confirmation_proof
-       | Nav.Memory_act_form
-       | Nav.Wiki_edit_form
-       | Nav.Fusion_launch_form
-       | Nav.Runtime_assign_form
-       | Nav.Setup_account_key_form
-       | Nav.Setup_login_start_form
-       | Nav.Board_comment _
-       | Nav.Github_token_form _
-       | Nav.Code_finder_form
-       | Nav.Code_search_form
-       | Nav.Runtime_lane_create
-       | Nav.Runtime_lane_edit _
-       | Nav.Runtime_lane_delete _
-       | Nav.Task_create_form
-       | Nav.Task_transition_form _
-       | Nav.Task_link_goal _
-       | Nav.Goal_upsert_form _
-       | Nav.Board_delete_post _
-       | Nav.Keeper_lifecycle_form _
-       | Nav.Keeper_purge_confirm _
-       | Nav.Addon_attach_form
-       | Nav.Setup_login_input_form _
-       | Nav.Keeper_control_confirm _
-       | Nav.Keeper_clear_form _
-       | Nav.Keeper_operator_note_form _
-       | Nav.Discord_reply_form _
-       | Nav.Tool_execute_form _
-       | Nav.Skill_create_form
-       | Nav.Skill_edit_form _
-       | Nav.Skill_delete_confirm _
-       | Nav.Prompt_override_form _
-       | Nav.Preset_create_form
-       | Nav.Runtime_param_set_form _
-       | Nav.Default_route_edit
-       | Nav.Lane_rename_form _
-       | Nav.Addon_decl_form _
-       | Nav.Addon_act_form _
-       | Nav.Browser_interact_form _
-       | Nav.Ma_provider_login_form
-       | Nav.Ma_provider_key_add_form
-       | Nav.Ma_provider_key_replace_form _
-       | Nav.Ma_provider_key_remove_confirm _
-       | Nav.Ma_provider_verify_form _
-       | Nav.Ma_keeper_create_form
-       | Nav.Ma_keeper_assign_form _
-       | Nav.Ma_keeper_turn_form _ ) as expected), actual ->
-      Nav.equal_inline_action_kind actual expected
 
 let apply_http_reply ~now (m : Model.t) reply =
   (* The branches that wrote their failure straight into the slot. The
@@ -6634,78 +6533,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) next
       , cmds )
-  | Msg.Reply_action_ack { label; ack_scope; for_modal; result = Ok () } ->
-      let should_refresh =
-        match ack_scope with
-        | Msg.Ack_refresh_view
-        | Msg.Ack_close_modal_and_refresh
-        | Msg.Ack_editor_saved ->
-            true
-        | Msg.Ack_toast_only | Msg.Ack_close_modal -> false
-      in
-      let close_inline_modal =
-        match m.inline_modal with
-        | Some modal -> ack_closes_modal ack_scope && ack_matches_modal ~for_modal modal
-        | None -> false
-      in
-      let nav, inline_modal =
-        if not close_inline_modal then (m.nav, m.inline_modal)
-        else
-          let nav' =
-            match m.nav.overlay with
-            | Some (Nav.Inline_action _) ->
-                { m.nav with overlay = m.nav.return_overlay; return_overlay = None }
-            | Some
-                ( Nav.Palette
-                | Nav.Account
-                | Nav.Settings _
-                | Nav.Incidents
-                | Nav.Queue_context _
-                | Nav.Ask_answer
-                | Nav.Help
-                | Nav.System_gate _ )
-            | None ->
-                m.nav
-          in
-          (nav', None)
-      in
-      let config =
-        match ack_scope with
-        | Msg.Ack_editor_saved -> Config_store.clear_dirty m.config
-        | Msg.Ack_toast_only
-        | Msg.Ack_close_modal
-        | Msg.Ack_refresh_view
-        | Msg.Ack_close_modal_and_refresh ->
-            m.config
-      in
-      let clear_board_atts =
-        Option.equal Nav.equal_inline_action_kind for_modal
-          (Some Nav.Board_new_post)
-        &&
-        match m.inline_modal with
-        | Some modal
-          when Nav.equal_inline_action_kind modal.kind Nav.Board_goal_proposal
-          ->
-            false
-        | Some _ | None -> true
-      in
-      let drafts =
-        if clear_board_atts then Drafts.clear_board_attachments m.drafts
-        else m.drafts
-      in
-      let next =
-        Model.with_toast ~now ~level:Model.Toast_success label
-          { m with nav; inline_modal; config; drafts }
-      in
-      let cmds =
-        if should_refresh then
-          View_fetches.fetches_for_current_view ~force:true next
-        else []
-      in
-      let work =
-        List.fold_left invalidate_reread_work_slot next.work (Cmd.flatten cmds)
-      in
-      ({ next with work }, cmds)
+  | Msg.Reply_action_ack { label; ack_scope; for_modal; result } ->
+      Update_action_ack.apply ~now ~label ~ack_scope ~for_modal result m
   | Msg.Reply_mcp_action_refused { modal; reason } ->
       let detail = Chat_transcript.scrub_secrets_in_text reason |> Text_util.sanitize_single_line in
       let short = Masc_tui_term.Grapheme.truncate_to_width ~max_width:200 ~ellipsis:"..." detail in
@@ -6719,41 +6548,6 @@ let apply_http_reply ~now (m : Model.t) reply =
           ~summary ~detail ~status:Health.Resolved m.incidents
       in
       Model.with_toast ~now ~level:Model.Toast_error summary { m with inline_modal; incidents }, []
-  | Msg.Reply_action_ack { label; ack_scope; for_modal; result = Error err } ->
-      let inline_modal =
-        if not (ack_closes_modal ack_scope) then m.inline_modal
-        else
-          Option.map
-            (fun (modal : Model.inline_modal_state) ->
-              if ack_matches_modal ~for_modal modal then
-                {
-                  modal with
-                  submitting = false;
-                  error = Some (Msg.http_error_detail err);
-                }
-              else modal)
-            m.inline_modal
-      in
-      let next, cmds =
-        record_http_incident ~now ~source:Health.Source_client_http
-          ~context:label err { m with inline_modal }
-      in
-      let toast_msg =
-        match err with
-        | Msg.Transport (Health.Other_io _) -> label
-        | Msg.Transport
-            ( Health.Connect_refused
-            | Health.Timeout
-            | Health.Timeout_detail _
-            | Health.Http_status _
-            | Health.Stream_eof
-            | Health.Protocol_error _ )
-        | Msg.Workspace_mismatch _
-        | Msg.Http_error _
-        | Msg.Decode_error _ ->
-            Msg.http_error_summary err
-      in
-      (Model.with_toast ~now ~level:Model.Toast_error toast_msg next, cmds)
   (* --- Wave 3 Replies --- *)
   | Msg.Reply_fusion_runs_snapshot (Ok snap) ->
       let runtime =

@@ -156,10 +156,46 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const addonsObs = resourceCache.observe<LaneAddonsPayload>('runtime:lane-addons').value
   const asksObs = resourceCache.observe<LaneAddonAsksResponse>('runtime:lane-addons-asks').value
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  // A new instance address clears an earlier click choice so the address wins.
+  useEffect(() => {
+    setSelectedId(null)
+  }, [props.entityId])
   const [catalog, setCatalog] = useState<PackageCatalogPayload | null>(null)
   const [preview, setPreview] = useState<PackagePreviewPayload | null>(null)
   const [attachRunId, setAttachRunId] = useState('default')
-  const [showPast, setShowPast] = useState(false)
+  // `showPast` is derived on every render: a user toggle is an override that
+  // lasts only while the same installation address stays open. The address
+  // itself is re-read from the current `value` each time, so an instance that
+  // turns retained (or a declaration whose `instance_id` becomes null after a
+  // detach) moves the list without waiting for `kind` to change.
+  const [pastOverride, setPastOverride] = useState<boolean | null>(null)
+  useEffect(() => {
+    setPastOverride(null)
+  }, [props.entityId])
+  // `#/runtime/addons/<installation_id>` names a declaration, not a worker
+  // instance (#56660). Resolve it through `configuration.declarations[]`. After
+  // a detach the declaration keeps `instance_id: null` while the worker's
+  // record stays in `instances[]` as retained under the same `addon_id`, so the
+  // address still reaches that record.
+  const addressedInstanceId = (() => {
+    const installationId = props.entityId
+    if (!installationId || addonsObs.kind !== 'value') return undefined
+    const declared = addonsObs.data?.configuration?.declarations?.find((d) => d.id === installationId)?.instance_id
+    if (declared) return declared
+    return addonsObs.data?.instances?.find((i) => i.addon_id === installationId)?.instance_id
+  })()
+  const addressedDeclared = props.entityId !== undefined && addonsObs.kind === 'value'
+    ? addonsObs.data?.configuration?.declarations?.some((d) => d.id === props.entityId) ?? false
+    : false
+  const addressedRows = (() => {
+    if (addressedInstanceId === undefined || addonsObs.kind !== 'value') return []
+    return addonsObs.data?.instances?.filter((i) => i.instance_id === addressedInstanceId) ?? []
+  })()
+  // A retained installation named by the address is only listed under past
+  // records, so open that list for it; an attached one returns to the live list.
+  const addressedRetained = addressedRows.length > 0 ? addressedRows.every((i) => i.runtime_presence !== 'live') : undefined
+  const showPast = pastOverride ?? addressedRetained ?? false
+  const setShowPast = (next: boolean) => setPastOverride(next)
   const askPromptId = useId()
   const [askAnswersByKey, setAskAnswersByKey] = useState<Readonly<Record<string, string>>>({})
   const [banner, setBanner] = useState<{ kind: 'err'; text: string } | null>(null)
@@ -326,7 +362,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const attached = instances.filter((i) => i.runtime_presence === 'live')
   const past = instances.filter((i) => i.runtime_presence !== 'live')
   const listed = showPast ? past : attached
-  const selectedInstance = listed.find((i) => i.instance_id === selectedId) ?? listed[0] ?? null
+  // An explicit click wins; otherwise the address names the instance (#56660).
+  const selectedInstance =
+    listed.find((i) => i.instance_id === selectedId)
+    ?? listed.find((i) => i.instance_id === addressedInstanceId)
+    ?? listed[0]
+    ?? null
   const selectedAttached = selectedInstance?.runtime_presence === 'live'
   const selectedSchema = selectedAttached ? actionSchemaOf(selectedInstance?.action_schema) : null
   const rows = addonsObs.kind === 'value' ? addonsObs.data.rows ?? [] : []
@@ -548,6 +589,16 @@ export function AddonsTab(props: WorkspaceViewProps) {
         <button type="button" class="btn-ghost" aria-pressed=${showPast} onClick=${() => setShowPast(true)}>지난 기록 (${past.length})</button>
       </div>
 
+      ${props.entityId && addonsObs.kind === 'value' && html`
+        ${!addressedDeclared
+          ? html`<div class="ap-error" role="alert" data-testid="addon-address-missing">
+            주소의 Add-on 설치 <span class="mono">${props.entityId}</span> 를 찾을 수 없습니다. 떨어져 나갔거나 이 워크스페이스의 설치가 아닐 수 있어요.
+          </div>`
+          : html`<div class="dtable-absent" data-testid="addon-address-opened">
+            주소로 연 설치 <span class="mono">${props.entityId}</span>
+          </div>`}
+      `}
+
       ${addonsObs.kind === 'failed'
         ? html`<div class="ap-error" role="alert">Lane-Addons 조회 실패: ${addonsObs.error.message}</div>`
         : listed.length === 0
@@ -564,6 +615,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 return html`
                   <button
                     type="button"
+                    data-instance-id=${inst.instance_id}
+                    aria-pressed=${isSel}
                     onClick=${() => setSelectedId(inst.instance_id)}
                     style=${{
                       width: '100%',

@@ -264,6 +264,44 @@
   opacity: 0.72;
 }
 
+/* Attached Lane Add-on groups under the Runtime → Add-ons subtab (#56660). */
+.ap-addon-menu {
+  flex: 0 1 auto;
+  gap: var(--sp-2);
+}
+
+.ap-addon-group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding-inline-end: var(--sp-2);
+  border-inline-end: 1px solid var(--line-1);
+}
+
+.ap-addon-group:last-child {
+  border-inline-end: none;
+  padding-inline-end: 0;
+}
+
+.ap-addon-group-label {
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+  white-space: nowrap;
+}
+
+.ap-addon-link {
+  color: var(--fg-2);
+}
+
+.ap-addon-presence {
+  font-size: var(--fs-10);
+  line-height: 1;
+}
+
+.ap-addon-presence.is-live {
+  color: var(--ok-fg);
+}
+
 .ap-subtab-badge {
   min-width: 18px;
   text-align: center;

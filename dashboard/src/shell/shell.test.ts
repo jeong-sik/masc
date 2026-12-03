@@ -25,6 +25,7 @@ import { resetTimeWindowForTests, timeWindow } from '../core/time-window'
 import { apiMutate } from '../core/transport'
 import { initUserPrefs, resetUserPrefs } from '../lib/user-prefs'
 import { WORKSPACE_NAV, currentRoute, navigate, resetRouterForTests } from '../routes/router'
+import { resetLaneAddonMenuForTests } from './lane-addon-menu'
 import { App, ShellToastHost } from '../app'
 import { CommandPalette, buildPaletteCommands } from './command-palette'
 import { FastApprovalStrip } from './fast-approval-strip'
@@ -1144,6 +1145,87 @@ describe('Proposal A+ Shell components', () => {
     expect(container.querySelector('[data-testid="subtab-inbox-badge"]')).toBeNull()
     expect(container.querySelector('[data-nav-id="work"] .ap-rail-badge')).toBeNull()
     expect(container.querySelector('[data-mobile-nav-id="work"] .ap-mobile-badge')).toBeNull()
+  })
+
+  it('lists attached Lane Add-ons under Runtime → Add-ons by ui_category and links each to its instance address', async () => {
+    resetLaneAddonMenuForTests()
+    sessionEpoch.value += 1
+    resourceCache.clearAll()
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons')) {
+        return json({
+          configuration: {
+            directory: '/cfg/lane-addons', complete: true, issues: [],
+            declarations: [
+              { id: 'librarian', source_path: '/cfg/lane-addons/librarian.toml', enabled: true, instance_id: 'worker-a', title: 'Librarian', ui_category: 'memory_judgment', application: { kind: 'valid' } },
+              { id: 'browser-lane', source_path: '/cfg/lane-addons/browser.toml', enabled: true, instance_id: 'worker-b', title: 'Browser Lane', ui_category: 'browser', application: { kind: 'valid' } },
+              { id: 'plain', source_path: '/cfg/lane-addons/plain.toml', enabled: true, instance_id: null, title: 'Plain', application: { kind: 'valid' } },
+            ],
+          },
+          instances: [],
+          rows: [],
+          coverage: [],
+        })
+      }
+      return json({})
+    }) as typeof fetch
+    navigate('/runtime/addons')
+
+    await act(async () => {
+      render(h(TopBar, {}), container)
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="addon-instance-menu"]')).not.toBeNull()
+    })
+    const menu = container.querySelector('[data-testid="addon-instance-menu"]')!
+    // Category order follows the server enum (memory_judgment, browser, …); unclassified packages come last.
+    expect(Array.from(menu.querySelectorAll('[data-addon-category]')).map((g) => g.getAttribute('data-addon-category')))
+      .toEqual(['memory_judgment', 'browser', 'uncategorized'])
+    expect(menu.querySelector('[data-addon-category="memory_judgment"] .ap-addon-group-label')?.textContent).toBe('기억 · 판정')
+    const librarian = menu.querySelector('[data-subtab="addon:librarian"]') as HTMLAnchorElement
+    expect(librarian.getAttribute('href')).toBe('#/runtime/addons/librarian')
+    expect(librarian.getAttribute('data-addon-instance')).toBe('worker-a')
+    expect(librarian.querySelector('.is-live')).not.toBeNull()
+    const plain = menu.querySelector('[data-subtab="addon:plain"]') as HTMLAnchorElement
+    expect(plain.querySelector('.is-live')).toBeNull()
+    // No entry is current until an installation address is open.
+    expect(menu.querySelector('[aria-current="page"]')).toBeNull()
+
+    // Opening the address marks that entry current and keeps the others available.
+    navigate('/runtime/addons/librarian')
+    await waitFor(() => {
+      expect(container.querySelector('[data-subtab="addon:librarian"]')?.getAttribute('aria-current')).toBe('page')
+    })
+    // The model-failover subtab is labelled distinctly from Lane Add-ons.
+    expect(container.querySelector('[data-subtab="lanes"]')?.textContent).toContain('Model Lanes')
+  })
+
+  it('renders no Lane Add-on menu on other subtabs or while none is declared', async () => {
+    resetLaneAddonMenuForTests()
+    sessionEpoch.value += 1
+    resourceCache.clearAll()
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons')) {
+        return json({ configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      return json({})
+    }) as typeof fetch
+    navigate('/runtime/addons')
+    await act(async () => {
+      render(h(TopBar, {}), container)
+    })
+    await waitFor(() => {
+      expect(globalThis.fetch).toHaveBeenCalled()
+    })
+    expect(container.querySelector('[data-testid="addon-instance-menu"]')).toBeNull()
+    navigate('/runtime/quotas')
+    expect(container.querySelector('[data-testid="addon-instance-menu"]')).toBeNull()
   })
 
   it('renders scrollable .ap-mobile-subtabs and compact PopoverMenu time-window picker on mobile (<768px)', async () => {

@@ -178,7 +178,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     subtabs: [
       { id: 'quotas', label: 'Quotas', path: '/runtime/quotas', access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
       { id: 'efficiency', label: 'Efficiency', path: '/runtime/efficiency', access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
-      { id: 'lanes', label: 'Lanes', path: '/runtime/lanes', access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+      { id: 'lanes', label: 'Model Lanes', path: '/runtime/lanes', access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
       { id: 'config', label: 'Config', path: '/runtime/config', access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
       { id: 'tools', label: 'Tools', path: '/runtime/tools', access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
       { id: 'prompts', label: 'Prompts', path: '/runtime/prompts', access: 'member', defaultProvenance: 'SYNCED' },
@@ -259,7 +259,7 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'keepers-fleet', workspace: 'keepers', subroute: 'fleet', path: '/keepers', label: '4 Keepers → Fleet Wall', keywords: ['keeper', 'agent', 'fleet', 'chat', '키퍼'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
   { id: 'runtime-quotas', workspace: 'runtime', subroute: 'quotas', path: '/runtime/quotas', label: '5 Runtime → Provider Quotas & Rate Limits', keywords: ['provider', 'quota', 'rate limit', '429', 'api key', '프로바이더', '할당량'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'runtime-efficiency', workspace: 'runtime', subroute: 'efficiency', path: '/runtime/efficiency', label: '5 Runtime → Efficiency & Prompt Cache', keywords: ['cache', 'cost', 'spend', 'velocity', '캐시', '효율'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
-  { id: 'runtime-lanes', workspace: 'runtime', subroute: 'lanes', path: '/runtime/lanes', label: '5 Runtime → Lanes, Exact Output & Fusion', keywords: ['lane', 'failover', 'exact', 'fusion', 'model', '레인'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+  { id: 'runtime-lanes', workspace: 'runtime', subroute: 'lanes', path: '/runtime/lanes', label: '5 Runtime → Model Lanes, Exact Output & Fusion', keywords: ['lane', 'model lane', 'failover', 'exact', 'fusion', 'model', '레인', '모델 레인'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'runtime-config', workspace: 'runtime', subroute: 'config', path: '/runtime/config', label: '5 Runtime → Add or Edit Runtimes', keywords: ['provider', 'model', 'config', 'toml', '런타임', '설정'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'runtime-tools', workspace: 'runtime', subroute: 'tools', path: '/runtime/tools', label: '5 Runtime → Tools, Skills & Connectors', keywords: ['tool', 'skill', 'connector', 'discord', 'slack', '도구'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
   { id: 'runtime-prompts', workspace: 'runtime', subroute: 'prompts', path: '/runtime/prompts', label: '5 Runtime → Prompts, World & Presets', keywords: ['prompt', 'world', 'worldview', 'preset', 'override', '프롬프트', '세계관', '프리셋'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
@@ -428,10 +428,15 @@ export function resolveRoute(rawInput: string): ResolvedRoute {
     const valid = WORKSPACE_NAV_BY_ID.runtime.subtabs
     const requested = (segments[1] ?? 'quotas').toLowerCase()
     const tab = valid.find((t) => t.id === requested) ?? valid[0]!
+    // An attached Lane Add-on opens at its own address: `#/runtime/addons/<installation_id>`
+    // (see docs/guides/lane-addon-interface.md). Only the Add-ons tab owns an
+    // entity segment; a stray id under another subtab falls back to that tab.
+    const entityId = tab.id === 'addons' && segments[2] ? decodeURIComponent(segments[2]) : undefined
     return {
-      path: tab.path,
+      path: entityId ? `/runtime/addons/${encodeURIComponent(entityId)}` : tab.path,
       workspace: 'runtime',
       subroute: tab.id,
+      entityId,
       query,
       access: tab.access,
       supportsTimeWindow: tab.supportsTimeWindow ?? false,

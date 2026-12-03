@@ -34,7 +34,31 @@ declarations and on original instances; its typed TUI decoder preserves both.
 An invalid, absent or unobserved declaration stays in that original state,
 even when its previous worker has a category.
 
-This metadata contract does not itself implement TUI or Dashboard grouping.
+### Dashboard menu and instance address
+
+The Dashboard reads the category to build navigation groups. Under
+Runtime → Add-ons the top bar lists every declaration that has a live
+`instance_id`, grouped by `ui_category` in the order above, with unclassified
+packages in a trailing `기타` group. Each entry is a link to that installation's
+address:
+
+```
+#/runtime/addons/<installation_id>
+```
+
+`<installation_id>` is the declaration `id` (the `lane.toml` `[installation]`
+id), not the worker `instance_id`, so the address survives a restart that
+re-creates the worker. The Add-ons tab resolves the address through
+`configuration.declarations[]`: an attached instance is selected on the
+`붙어 있음` list and a retained one opens the `지난 기록` list for it, following
+the instance between the two lists as the cached reading changes. After a detach
+the declaration keeps `instance_id: null`; the address then reaches the worker's
+retained record through its `addon_id`, and a re-attach selects the new worker.
+A declaration that is absent shows an address-missing notice instead of silently
+opening the first instance. A category is still display metadata only: the menu
+grants nothing, and authority, attach/detach and live state remain on the
+Add-ons tab. The Runtime → Model Lanes subtab (model failover and Exact Output)
+is distinct from these Add-on entries.
 
 ## Input and reading contracts
 

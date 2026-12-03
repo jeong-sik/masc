@@ -44,6 +44,7 @@ import {
 } from '../routes/router'
 import { PopoverMenu } from '../components/primitives/popover-menu'
 import { preloadWorkspaceSubroute } from '../workspaces/registry'
+import { laneAddonMenu, startLaneAddonMenu } from './lane-addon-menu'
 import { ShellIcon } from './icons'
 import {
   activeOverlay,
@@ -530,6 +531,14 @@ export function TopBar(): VNode {
   }
   const onSubtabKeyDown = (event: KeyboardEvent) => focusNavigationControl(event, 'a[data-subtab]', 'horizontal')
 
+  // Attached Lane Add-ons grouped by `ui_category` (#56660). Each entry is an
+  // instance address, so the menu opens the Add-on directly instead of only
+  // landing on the Add-ons tab. Entries are display metadata; the tab still
+  // judges authority and live state.
+  const showAddonMenu = route.workspace === 'runtime' && route.subroute === 'addons' && !mobile
+  if (showAddonMenu) startLaneAddonMenu()
+  const addonMenu = laneAddonMenu.value
+
   return html`
     <${Fragment}>
       <header class="ap-topbar" role="banner">
@@ -543,6 +552,40 @@ export function TopBar(): VNode {
           onKeyDown=${onSubtabKeyDown}
           data-keeper-detail-nav=${route.workspace === 'keepers' && route.entityId ? '' : undefined}>
           ${subtabs.map(renderSubtabLink)}
+        </nav>
+      `}
+      ${showAddonMenu && addonMenu.groups.length > 0 && html`
+        <nav class="ap-subtabs ap-addon-menu" aria-label="붙은 Lane Add-on" data-testid="addon-instance-menu">
+          ${addonMenu.groups.map((group) => html`
+            <div class="ap-addon-group" data-addon-category=${group.category} role="group" aria-label=${`Add-on 묶음: ${group.label}`}>
+              <span class="ap-addon-group-label" aria-hidden="true">${group.label}</span>
+              ${group.entries.map((entry) => {
+                const path = `/runtime/addons/${encodeURIComponent(entry.installationId)}`
+                const active = route.entityId === entry.installationId
+                return html`
+                  <a
+                    key=${entry.installationId}
+                    href=${`#${path}`}
+                    class=${`ap-subtab ap-addon-link${active ? ' is-active' : ''}`}
+                    aria-current=${active ? 'page' : undefined}
+                    data-subtab=${`addon:${entry.installationId}`}
+                    data-addon-instance=${entry.instanceId ?? undefined}
+                    title=${`${entry.title} — ${entry.instanceId ?? '미부착'}`}
+                    onClick=${(event: MouseEvent) => {
+                      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+                      event.preventDefault()
+                      navigate(path)
+                    }}
+                  >
+                    <span>${entry.title}</span>
+                    ${entry.live
+                      ? html`<span class="ap-addon-presence is-live" title="live">●</span>`
+                      : html`<span class="ap-addon-presence" title="retained">○</span>`}
+                  </a>
+                `
+              })}
+            </div>
+          `)}
         </nav>
       `}
 

@@ -234,8 +234,10 @@ assert_experiment_inputs() { :; }
             server = root / "server"
             server.write_text('''#!/bin/sh
 if [ "$1" = login ]; then
+  [ "$2" = --base-path ] && [ "$4" = --port ] && [ "$6" = --json ] && [ "$#" = 6 ] || exit 2
   mkdir -p "$3/.masc/auth"
-  printf '%s\\n' fixture > "$3/.masc/auth/local-operator.session"
+  printf 'fixture-session\\n' > "$3/.masc/auth/local-operator.session"
+  printf '{"session_file":"%s/.masc/auth/local-operator.session"}\\n' "$3"
   exit 0
 fi
 printf '%s\\n' "$0" "$@" "$MASC_BASE_PATH" "$MASC_CONFIG_DIR" "$MASC_KEEPER_AUTONOMOUS_ENABLED" \
@@ -252,8 +254,19 @@ harness_wait_for_health() {
   for _ in 1 2 3 4 5; do [[ -s "$TARGET_DIR/launched" ]] && return 0; sleep 0.1; done
   return 1
 }
-harness_write_operator_session_headers() { :; }
-initialize_mcp_session() { :; }
+export TMPDIR="$2"
+curl() {
+  case "${!#}" in
+    */auth/session) printf '%s' '{"csrf_token":"fixture-csrf"}' ;;
+    *) return 1 ;;
+  esac
+}
+initialize_mcp_session() {
+  mcp_workspace_session_matches "$MCP_URL" || return 1
+  if mcp_workspace_session_matches "http://127.0.0.1:1/mcp"; then return 1; fi
+  [[ -s "$MCP_WORKSPACE_SESSION_HEADERS" ]] || return 1
+  [[ "$(sed -n '3p' "$MCP_WORKSPACE_SESSION_HEADERS")" = 'x-masc-csrf-token: fixture-csrf' ]] || return 1
+}
 start_live_server
 printf '%s' "$PORT"
 ''')
@@ -370,9 +383,8 @@ admitted = [(sys.argv[i + 1], sys.argv[i + 2]) for i in range(4, len(sys.argv), 
 assert inputs.runtime_identity(live, admitted) == inputs.runtime_identity(original, [])
 PY
 }
-call_mcp_tool() {
-  [[ "$2" == masc_keeper_up ]] || return 99
-  LAST_TOOL_RAW="$(python3 - "$CONFIG_DIR/runtime.toml" "$MODE_FILE" "$1" "$3" <<'PY'
+coding_keeper_up() {
+  python3 - "$CONFIG_DIR/runtime.toml" "$MODE_FILE" "$1" "$2" > "$3" <<'PY'
 import hashlib
 import json
 from pathlib import Path
@@ -380,12 +392,12 @@ import sys
 
 path, mode_file = map(Path, sys.argv[1:3])
 mode = mode_file.read_text()
-request_id, args = int(sys.argv[3]), json.loads(sys.argv[4])
+keeper, args = sys.argv[3], json.loads(sys.argv[4])
 data = path.read_bytes()
 if mode != "before_commit":
     line = f"{args['name']} = {json.dumps(args['runtime_id'])}\\n".encode()
     path.write_bytes(data.replace(b"\\n\\n", b"\\n" + line + b"\\n", 1))
-response = {"jsonrpc": "2.0", "id": request_id, "result": {"isError": True}}
+response = {"ok": False, "action":"up", "name":keeper, "error":"fixture publication error"}
 if mode == "unknown" or mode == "before_commit":
     print(json.dumps({"_harness_error": {"message": "fixture transport unavailable"}}))
 else:
@@ -396,13 +408,11 @@ else:
         "assignment": {"state": "assigned", "runtime_id":
                        "other.model" if mode == "other_runtime" else args["runtime_id"]},
     }}}
-    response["result"]["_meta"] = {"com.github.yousleepwhen.masc/call": {
-        "tool": "masc_keeper_up", "metadata": {"keeper_config_write": write}}}
+    response["keeper_config_write"] = write
     if mode == "other_request":
-        response["id"] = request_id + 1
+        response["name"] = "another-keeper"
     print(json.dumps(response))
 PY
-)"
   return 1
 }
 tool_error_text() { printf '%s' 'fixture publication error'; }

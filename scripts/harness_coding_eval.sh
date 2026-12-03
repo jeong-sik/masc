@@ -37,6 +37,8 @@ MCP_SESSION_HEADER_FILE=""
 SERVER_PID=""
 LIVE_RUN_DIR=""
 TARGET_DIR=""
+MCP_SESSION_HEADER_FILE=""
+export MCP_SESSION_HEADER_FILE
 CONFIG_DIR=""
 SERVER_LOG=""
 GRADER_IMAGE_ID=""
@@ -71,8 +73,8 @@ source "${ROOT_DIR}/scripts/harness/lib/mcp_call.sh"
 source "${ROOT_DIR}/scripts/harness/lib/coding_eval_evidence.sh"
 
 cleanup() {
+  [[ -z "$MCP_SESSION_HEADER_FILE" ]] || rm -f -- "$MCP_SESSION_HEADER_FILE"
   harness_stop_server "${SERVER_PID}" 10
-  [[ -z "${MCP_SESSION_HEADER_FILE:-}" ]] || rm -f "${MCP_SESSION_HEADER_FILE}"
 }
 trap cleanup EXIT
 
@@ -286,14 +288,8 @@ start_live_server() {
     echo "coding eval failed: port ${PORT} already has a listener" >&2
     return 1
   fi
-  # Sign the local operator in before the server starts: `masc login` then
-  # bootstraps the workspace offline, and the server reads that auth store at
-  # boot. masc_keeper_up and the tool-approval-mode route need Admin, which
-  # the operator session holds and a PAT never does.
-  if ! harness_login_operator "${SERVER_EXE}" "${PORT}" "${TARGET_DIR}"; then
-    echo "coding eval failed: could not sign in as the local operator" >&2
-    exit 1
-  fi
+  # Keep the eval within the identity of its own private workspace.
+  unset MCP_TOKEN MCP_AUTH_TOKEN MASC_ADMIN_TOKEN MASC_TOKEN
 
   # Launch the executable recorded in experiment.json. run-local builds again
   # and may replace that binary after the experiment inputs have been frozen.
@@ -313,14 +309,26 @@ start_live_server() {
     echo "coding eval failed: server did not become healthy on port ${PORT}" >&2
     exit 1
   fi
-  unset MCP_TOKEN
-  MCP_SESSION_HEADER_FILE="$(harness_mktemp_file "masc-coding-eval-operator" ".headers")"
-  export MCP_SESSION_HEADER_FILE
-  if ! harness_write_operator_session_headers "${PORT}" "${TARGET_DIR}" "${MCP_SESSION_HEADER_FILE}"; then
-    harness_print_log_tail "${SERVER_LOG}" 120
-    echo "coding eval failed: the operator session was refused on port ${PORT}" >&2
-    exit 1
+
+  local origin="http://127.0.0.1:${PORT}" session_file cookie csrf
+  if ! session_file="$(MASC_CONFIG_DIR="${CONFIG_DIR}" "${SERVER_EXE}" login --base-path "${TARGET_DIR}" \
+        --port "${PORT}" --json | jq -er '.session_file | strings | select(length > 0)')"; then
+    echo "coding eval failed: could not sign in to the workspace server" >&2
+    return 1
   fi
+  if [[ "$session_file" != "${TARGET_DIR}/.masc/auth/local-operator.session" ]] \
+      || ! IFS= read -r cookie < "$session_file" || [[ -z "$cookie" ]]; then
+    echo "coding eval failed: the workspace login provided no local operator session" >&2
+    return 1
+  fi
+  MCP_SESSION_HEADER_FILE="$(mktemp "${TMPDIR:-/tmp}/masc-coding-session.XXXXXXXX")" || return 1
+  printf 'Origin: %s\nCookie: __Host-masc_session=%s\n' "$origin" "$cookie" > "$MCP_SESSION_HEADER_FILE"
+  if ! csrf="$(curl -fsS -m 20 -H "@$MCP_SESSION_HEADER_FILE" "$origin/auth/session" \
+        | jq -er '.csrf_token | strings | select(length > 0)')"; then
+    echo "coding eval failed: the workspace server could not verify the session" >&2
+    return 1
+  fi
+  printf 'x-masc-csrf-token: %s\n' "$csrf" >> "$MCP_SESSION_HEADER_FILE"
 
   MCP_URL="http://127.0.0.1:${PORT}/mcp"
   export MCP_URL
@@ -603,6 +611,17 @@ count_edited_source_files() {
   printf '%s' "${count}"
 }
 
+# Operator creation registers ownership and starts the Keeper in one request.
+coding_keeper_up() {
+  local name="$1" args="$2" response="$3" status
+  : > "$response"
+  status="$(curl -sS -m 45 -X POST -H "@${MCP_SESSION_HEADER_FILE}" \
+    -H 'Content-Type: application/json' --data-binary "$args" -o "$response" -w '%{http_code}' \
+    "http://127.0.0.1:${PORT}/api/v1/keepers/${name}/up")" || return 1
+  [[ "$status" == 200 ]] && jq -e --arg name "$name" \
+    '.ok == true and .action == "up" and .name == $name' "$response" >/dev/null
+}
+
 run_one() {
   local provider="$1"
   local model="$2"
@@ -670,12 +689,14 @@ run_one() {
   local create_args
   create_args="$(jq -cn \
     --arg name "${keeper_name}" \
+    --arg base "${TARGET_DIR}" \
     --arg instructions "$(coding_keeper_instructions)" \
     --arg runtime_id "${runtime_id}" \
     '{
       name: $name,
       instructions: $instructions,
       runtime_id: $runtime_id,
+      expected_workspace: {base_path:$base, masc_root:($base + "/.masc")},
       activation_mode: "manual"
     }')"
 
@@ -704,17 +725,19 @@ run_one() {
     fi
   fi
 
-  local keeper_up_request_id=4000
+  local keeper_up_response="${run_dir}/keeper-up.json"
   if [[ "${finish_status}" != "ok" ]]; then
     : # A failed preparation has no Keeper or operation to grade.
-  elif ! call_mcp_tool "${keeper_up_request_id}" "masc_keeper_up" "${create_args}" 45; then
+  elif ! coding_keeper_up "${keeper_name}" "${create_args}" "${keeper_up_response}"; then
     finish_status="transport_error"
-    error_text="keeper_up: $(tool_error_text)"
+    local detail
+    detail="$(jq -er '.error | strings | select(length > 0)' "${keeper_up_response}" 2>/dev/null)" || detail="workspace server did not confirm Keeper creation"
+    error_text="keeper_up: ${detail}"
     # Keeper creation can commit its config before a later publication error.
     # Keep the episode failed, but admit the exact assignment the server attested.
-    if printf '%s' "${LAST_TOOL_RAW}" | python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_inputs.py" \
-        verify-keeper-commit --request-id "${keeper_up_request_id}" --runtime-id "${runtime_id}" \
-        --runtime-config "${CONFIG_DIR}/runtime.toml" >/dev/null 2>&1; then
+    if [[ -s "${keeper_up_response}" ]] && python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_inputs.py" \
+        verify-keeper-commit --keeper "${keeper_name}" --runtime-id "${runtime_id}" \
+        --runtime-config "${CONFIG_DIR}/runtime.toml" < "${keeper_up_response}" >/dev/null 2>&1; then
       REGISTERED_ASSIGNMENTS+=(--keeper-assignment "${keeper_name}" "${runtime_id}")
       assert_experiment_inputs >/dev/null || return 1
     fi
@@ -921,7 +944,7 @@ run_one() {
     local outcome
     if outcome="$(jq -er '.outcome_ref' "${run_dir}/operation-final.json")"; then
       if curl -fsS -m 20 --get --data-urlencode "turn_ref=${outcome}" \
-          -H "Authorization: Bearer ${MCP_TOKEN}" \
+          -H "@${MCP_SESSION_HEADER_FILE}" \
           "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/prompt-capture" \
           | jq -e '{keeper, turn_ref, trace_id}' > "${run_dir}/.worker-turn"; then
         mv "${run_dir}/.worker-turn" "${run_dir}/worker-turn.json"

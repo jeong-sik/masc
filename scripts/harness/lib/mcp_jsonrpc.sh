@@ -28,32 +28,44 @@ mcp_mktemp_file() {
   printf '%s\n' "$path"
 }
 
+# A session header file belongs to exactly one MCP endpoint. The writer may
+# place Origin before or after Cookie; reject missing or duplicate origins.
+mcp_workspace_session_matches() {
+  local endpoint="$1" header_file="${2:-${MCP_SESSION_HEADER_FILE:-}}"
+  local line origin=""
+  [[ "$endpoint" == */mcp && -n "$header_file" && -r "$header_file" ]] || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      [Oo][Rr][Ii][Gg][Ii][Nn]:*)
+        [[ -z "$origin" ]] || return 1
+        origin="$line"
+        ;;
+    esac
+  done < "$header_file"
+  [[ "$origin" == "Origin: ${endpoint%/mcp}" ]]
+}
+
 # Writes the request's credential headers to a fresh temp file and prints its
 # path, so curl reads them with -H @file instead of argv. The token argument,
 # or else MCP_TOKEN, goes out as a bearer. Without either, the lines of
 # MCP_SESSION_HEADER_FILE (the operator session's Cookie, Origin and CSRF
-# token) are copied. Never both: the server refuses two credentials. Do not
+# token) are copied only for their matching endpoint. Never both. Do not
 # fall back to MASC_TOKEN: it can belong to a different base path and mask a
 # broken bootstrap path. Prints nothing when there is no credential. Caller
 # must remove the file when done.
 _mcp_auth_header_file() {
-  local token="${1:-${MCP_TOKEN:-}}" endpoint="${2:-${MCP_URL:-}}"
-  local f origin
+  local endpoint="$1" token="${2:-${MCP_TOKEN:-}}"
+  local f
   if [[ -z "$token" && -z "${MCP_SESSION_HEADER_FILE:-}" ]]; then
     return 0
   fi
   f="$(mktemp "${TMPDIR:-/tmp}/mcp-auth-header.XXXXXX")" || return 1
   if [[ -n "$token" ]]; then
     printf 'Authorization: Bearer %s\n' "$token" > "$f"
-  else
-    # Check the origin in the same copy curl will read. Session headers belong
-    # to one workspace even when the caller overrides the default MCP URL.
-    if ! cat "$MCP_SESSION_HEADER_FILE" > "$f" ||
-       ! origin="$(awk 'tolower($1) == "origin:" { n++; origin = $2 } END { if (n != 1 || !origin) exit 1; print origin }' "$f")" ||
-       [[ "$endpoint" != "$origin/"* ]]; then
-      rm -f "$f"
-      return 1
-    fi
+  elif ! cat "$MCP_SESSION_HEADER_FILE" > "$f" ||
+       ! mcp_workspace_session_matches "$endpoint" "$f"; then
+    rm -f "$f"
+    return 1
   fi
   printf '%s\n' "$f"
 }
@@ -238,7 +250,10 @@ mcp_jsonrpc_call() {
   fi
 
   local auth_header_file
-  auth_header_file="$(_mcp_auth_header_file "$token" "$endpoint")" || return 1
+  if ! auth_header_file="$(_mcp_auth_header_file "$endpoint" "$token")"; then
+    _mcp_build_transport_error "request credential unavailable for this endpoint" "$endpoint" local "" "$timeout_sec"
+    return 0
+  fi
 
   while :; do
     local body_file stderr_file resp_file headers_file

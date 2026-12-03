@@ -76,7 +76,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-AUTH_HEADER_FILE="$(_mcp_auth_header_file)"
+AUTH_HEADER_FILE="$(_mcp_auth_header_file "$MCP_URL")"
 
 # The projection has its own route; it used to be a nested field of
 # /api/v1/dashboard/tools, so this harness pulled the whole tool inventory to

@@ -8,7 +8,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../lib/mcp_jsonrpc.sh"
 
 tmpdir="$(mktemp -d)"
-AUTH_HEADER_FILE="$(_mcp_auth_header_file)"
+AUTH_HEADER_FILE="$(_mcp_auth_header_file "$MCP_URL")"
 cleanup() {
   rm -rf "$tmpdir"
   rm -f "$AUTH_HEADER_FILE"

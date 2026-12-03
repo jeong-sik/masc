@@ -31,7 +31,7 @@ initialize_mcp_session() {
   # caller's next function return, expanding locals that no longer exist —
   # an unbound-variable abort under set -u.
   trap 'rm -f "${headers_file:-}" "${body_file:-}" "${auth_header_file:-}"; trap - RETURN' RETURN
-  auth_header_file="$(_mcp_auth_header_file)" || return 1
+  auth_header_file="$(_mcp_auth_header_file "$MCP_URL")" || return 1
   local -a init_headers=(
     -H 'Content-Type: application/json'
     -H 'Accept: application/json, text/event-stream'

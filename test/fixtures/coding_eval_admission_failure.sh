@@ -26,8 +26,7 @@ if [[ "$3" == stale ]]; then
   fixture_run_id="$(run_id_of fixture model l1-calc-add 1)"
   mkdir -p "${TARGET_DIR}/.masc/playground/docker/coding-eval-${fixture_run_id}/workspace"
 fi
-call_mcp_tool() { return 1; }
-tool_error_text() { printf '%s' 'controlled admission failure'; }
+coding_keeper_up() { printf '%s' '{"ok":false,"error":"controlled admission failure"}' > "$3"; return 1; }
 keeper_tool_call_names() { printf '[]'; }
 stop_keeper_best_effort() { :; }
 run_one fixture model "${case_dir}" 1

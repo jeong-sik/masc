@@ -29,6 +29,7 @@ cat > "${case_dir}/verify.sh" <<'VERIFY'
 #!/usr/bin/env bash
 test -f "$1/value.txt"
 VERIFY
+coding_keeper_up() { jq -cn --arg name "$1" '{ok:true,action:"up",name:$name}' > "$3"; }
 call_tool() {
   local payload
   case "$2" in

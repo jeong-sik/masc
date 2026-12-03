@@ -1,4 +1,4 @@
-(** Mission and shell defaults preserve their compute timeouts. The light
+(** Shell defaults preserve their compute timeouts. The light
     shell has a strictly shorter timeout than the full shell. *)
 
 open Alcotest
@@ -8,11 +8,6 @@ module D = Env_config_runtime.Dashboard
 let approx = float 0.001
 
 (* --- 1. Defaults pin the pre-extraction literals --- *)
-
-let test_default_mission () =
-  check approx
-    "briefing_timeout_sec default (was inline 25.0)"
-    25.0 D.briefing_timeout_sec
 
 let test_default_shell () =
   check approx
@@ -36,7 +31,6 @@ let () =
     [
       ( "defaults preserve pre-extraction literals",
         [
-          test_case "mission = 25.0" `Quick test_default_mission;
           test_case "shell = 16.0" `Quick test_default_shell;
           test_case "shell_light = 8.0" `Quick test_default_shell_light;
         ] );

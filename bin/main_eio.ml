@@ -23,7 +23,6 @@ module Keeper_github_login_lane = Masc.Keeper_github_login_lane
 module Tool_operator = Masc.Tool_operator
 module Operator_control = Operator_control
 module Dashboard_execution = Dashboard_execution
-module Dashboard_briefing = Dashboard_briefing
 module Build_identity = Masc.Build_identity
 module Server_scheduler_eintr = Masc.Server_scheduler_eintr
 module Server_startup_state = Masc.Server_startup_state

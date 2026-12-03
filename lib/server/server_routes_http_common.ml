@@ -14,7 +14,6 @@ module Ag_ui = Ag_ui
 module Tool_operator = Tool_operator
 module Operator_control = Operator_control
 module Dashboard_execution = Dashboard_execution
-module Dashboard_briefing = Dashboard_briefing
 module Build_identity = Build_identity
 module Graphql_api = Graphql_api
 module Tempo = Tempo

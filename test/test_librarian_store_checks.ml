@@ -204,6 +204,8 @@ let test_formation_uses_only_the_captured_generation () =
   in
   let claim = "deployment requires a 20 ms timeout" in
   let updated_claim = "deployment requires a 30 ms timeout" in
+  let release_claim = "release requires two reviewers" in
+  let store = direct 110. store (remember release_claim) in
   let store = direct 120. store (remember claim) in
   let initial_id = Types.memory_id_of_claim claim in
   let at = 130. in
@@ -239,24 +241,34 @@ let test_formation_uses_only_the_captured_generation () =
   in
   let store = Store.commit_read store ~at ~question ~slot:"fixture.librarian" plan |> committed in
   let memory_id = Types.memory_id_of_claim updated_claim in
+  let version_pair (facts : Types.fact list) id =
+    match List.find_opt (fun fact -> String.equal (Types.memory_id fact) id) facts with
+    | None -> fail "expected the captured fact"
+    | Some fact ->
+      (match Masc.Keeper_tool_memory_runtime.ordinary_fact_version fact with
+       | Some version -> id, version
+       | None -> fail "expected an ordinary fact version")
+  in
   let captured store =
     let snapshot = Store.memory store in
-    let fact =
-      match List.find_opt (fun fact -> String.equal (Types.memory_id fact) memory_id) snapshot.facts with
-      | Some fact -> fact
-      | None -> fail "expected the revised fact"
-    in
-    let fact_version =
-      match Masc.Keeper_tool_memory_runtime.ordinary_fact_version fact with
-      | Some version -> version
-      | None -> fail "expected an ordinary fact version"
-    in
+    let _, fact_version = version_pair snapshot.facts memory_id in
     let snapshot_sha256 = Digest.digest_of_bytes (file_bytes (snapshot_path place)) in
     fun () ->
       Formation.resolve ~keepers_dir:place.memory_dir ~turns_dir:place.turns_dir ~keeper_id
         ~memory_id ~fact_version ~snapshot_sha256 ~snapshot_revision:snapshot.revision
   in
+  let captured_batch store ~extra =
+    let snapshot = Store.memory store in
+    let snapshot_sha256 = Digest.digest_of_bytes (file_bytes (snapshot_path place)) in
+    let release = version_pair snapshot.facts (Types.memory_id_of_claim release_claim) in
+    let updated = version_pair snapshot.facts memory_id in
+    let inputs = release :: updated :: extra (release, updated) in
+    fun () ->
+      Formation.resolve_many ~keepers_dir:place.memory_dir ~turns_dir:place.turns_dir ~keeper_id
+        ~facts:inputs ~snapshot_sha256 ~snapshot_revision:snapshot.revision
+  in
   let older = captured store in
+  let older_batch = captured_batch store ~extra:(fun ((_, other_version), (id, _)) -> [ id, other_version ]) in
   let older_bytes = file_bytes (snapshot_path place) in
   let store = direct 140. store (remember updated_claim) in
   let formation capture =
@@ -275,10 +287,24 @@ let test_formation_uses_only_the_captured_generation () =
   let original = formation older in
   check bool "the historical capture only links its cited first unit" true
     (original.coverage = Formation.Retained && original.events = [ revised ]);
+  let released =
+    { Formation.kind = Materialized; at = 110.; cause = Direct; slot = None; units = [] }
+  in
+  let original_batch =
+    [ Some release_claim, Ok { Formation.coverage = Retained; events = [ released ] }
+    ; Some updated_claim, Ok original
+    ; None, Error Formation.Fact_version_unproved
+    ]
+  in
+  check bool "a batch preserves fact order and rejects only the mismatched version" true
+    (older_batch () = original_batch);
   check bool "the later capture adds the actual reobservation" true
     ((formation (captured store)).events = [ revised; reobserved ]);
   let predecessor = "deployment also uses a 30 ms deadline" in
   let store = direct 141. store (remember predecessor) in
+  let predecessor_version =
+    version_pair (Store.memory store).facts (Types.memory_id_of_claim predecessor)
+  in
   let merge_id =
     Masc.Librarian_question_id.of_digests
       ~front:(Agent_core_sha256.digest_string "with precedent")
@@ -321,22 +347,34 @@ let test_formation_uses_only_the_captured_generation () =
   in
   check bool "an existing target keeps its history and the merge's source" true
     ((formation (captured store)).events = [ revised; reobserved; merged ]);
+  check bool "an existing merge target and removed predecessor resolve independently" true
+    (captured_batch store ~extra:(fun _ -> [ predecessor_version ]) ()
+     = [ Some release_claim, Ok { Formation.coverage = Retained; events = [ released ] }
+       ; Some updated_claim, Ok { Formation.coverage = Retained; events = [ revised; reobserved; merged ] }
+       ; None, Error Formation.Fact_version_unproved
+       ]);
   let journal_path = log_path place in
   let complete_journal = file_bytes journal_path in
   append_raw journal_path {|{"line":"committed","cause":|};
   check bool "an unterminated fragment is outside the committed history" true
     ((formation older).events = [ revised ]);
+  check bool "a partial tail leaves the entire earlier batch anchored" true
+    (older_batch () = original_batch);
   append_raw journal_path "\n";
   (match older () with
    | Error Journal_unreadable -> ()
    | Ok _ | Error (Snapshot_not_retained | Snapshot_ambiguous | Fact_version_unproved) ->
      fail "an unreadable complete row after the anchor can hide an adoption");
+  check bool "a complete malformed row invalidates every result in the batch" true
+    (older_batch () = List.map (fun _ -> None, Error Formation.Journal_unreadable) original_batch);
   Fs_compat.save_file journal_path complete_journal;
   Fs_compat.save_file (snapshot_path place) older_bytes;
   (match Store.adopt ~memory_dir:place.memory_dir ~turns_dir:place.turns_dir ~keeper_id ~at:150.
            ~by:"fixture.operator" ~observed:(Digest.digest_of_bytes older_bytes) with
    | Ok _ -> ()
    | Error _ -> fail "fixture did not adopt its old bytes");
+  check bool "a repeated captured generation invalidates every result in the batch" true
+    (older_batch () = List.map (fun _ -> None, Error Formation.Snapshot_ambiguous) original_batch);
   match older () with
   | Error Snapshot_ambiguous -> ()
   | Ok _ | Error (Snapshot_not_retained | Journal_unreadable | Fact_version_unproved) ->

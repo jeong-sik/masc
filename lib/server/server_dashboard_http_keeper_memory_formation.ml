@@ -14,11 +14,18 @@ type lookup =
   ; fact_version : string
   }
 
+type request_lookup =
+  | Tool_retrieval of lookup
+  | Automatic_digest of { turn_ref : Ids.Turn_ref.t; index : int }
+
 let parse_lookup req =
   let parameters = Uri.query (Uri.of_string req.Httpun.Request.target) in
+  let values_for name =
+    List.filter_map (fun (key, values) -> if String.equal key name then Some values else None)
+      parameters
+  in
   let exactly_one name =
-    match List.filter_map (fun (key, values) -> if String.equal key name then Some values else None)
-            parameters with
+    match values_for name with
     | [ [ value ] ] -> Ok value
     | [] | _ :: _ -> Error (name ^ " must occur exactly once with one value")
   in
@@ -33,14 +40,25 @@ let parse_lookup req =
     match int_of_string_opt value with
     | Some n when n >= 0 -> Some n
     | Some _ | None -> None) in
-  let* retrieval_id = parse "retrieval_id" (fun value ->
-    Result.to_option (Random_id.parse_uuid_v7 value)) in
-  let ordinary_id value =
-    if Keeper_memory_os_types.is_ordinary_memory_id value then Some value else None
-  in
-  let* memory_id = parse "memory_id" ordinary_id in
-  let* fact_version = parse "fact_version" ordinary_id in
-  Ok { turn_ref; index; retrieval_id; memory_id; fact_version }
+  match values_for "origin" with
+  | [] ->
+    let* retrieval_id = parse "retrieval_id" (fun value ->
+      Result.to_option (Random_id.parse_uuid_v7 value)) in
+    let ordinary_id value =
+      if Keeper_memory_os_types.is_ordinary_memory_id value then Some value else None
+    in
+    let* memory_id = parse "memory_id" ordinary_id in
+    let* fact_version = parse "fact_version" ordinary_id in
+    Ok (Tool_retrieval { turn_ref; index; retrieval_id; memory_id; fact_version })
+  | [ [ "automatic_digest" ] ] ->
+    let supplied_coordinates =
+      [ "retrieval_id"; "memory_id"; "fact_version"; "snapshot_sha256"; "snapshot_revision" ]
+    in
+    if List.exists (fun name -> List.mem_assoc name parameters) supplied_coordinates
+    then Error "automatic digest accepts only captured turn and part coordinates"
+    else Ok (Automatic_digest { turn_ref; index })
+  | [ [ _ ] ] -> Error "invalid origin"
+  | _ -> Error "origin must occur exactly once with one value"
 ;;
 
 type read_error =
@@ -222,7 +240,7 @@ let response_json lookup ~status events =
     ]
 ;;
 
-let read ~(config : Workspace.config) ~keeper lookup =
+let read_retrieval ~(config : Workspace.config) ~keeper lookup =
   let* () = verify_capture ~config ~keeper lookup in
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
   let* event =
@@ -248,6 +266,66 @@ let read ~(config : Workspace.config) ~keeper lookup =
      | Error (Formation.Snapshot_not_retained | Formation.Fact_version_unproved) ->
        Ok (response_json lookup ~status:"unavailable" [])
      | Error (Formation.Snapshot_ambiguous | Formation.Journal_unreadable) -> Error Unavailable)
+;;
+
+let verify_automatic_capture ~config ~keeper ~turn_ref ~index =
+  let* manifest = Snapshot.read_manifest ~config ~keeper ~turn_ref
+                 |> Result.map_error snapshot_error in
+  let snapshot = manifest.mf_snapshot in
+  match snapshot.reply_request_node_id, snapshot.automatic_memory_digest with
+  | Some _, Some digest ->
+    let message_offset = if Option.is_some snapshot.system_prompt then 1 else 0 in
+    if index <> message_offset + digest.captured_message_index then Error Not_found
+    else
+      let* message = read_captured_message ~config ~keeper ~turn_ref ~index manifest in
+      (match message with
+       | { role = User; origin = Outside_context; name = None; tool_call_id = None
+         ; metadata = []; content = [ Text _ ] } -> Ok digest
+       | _ -> Error Not_found)
+  | None, _ | Some _, None -> Error Not_found
+;;
+
+let automatic_fact_json (memory_id, fact_version) (claim, formation) =
+  let status, events =
+    match formation with
+    | Ok formation -> formation_status formation, List.map formation_event_json formation.events
+    | Error _ -> "unavailable", []
+  in
+  `Assoc
+    [ "memory_id", `String memory_id
+    ; "fact_version", `String fact_version
+    ; "claim", (match claim with Some text -> `String text | None -> `Null)
+    ; "status", `String status
+    ; "events", `List events
+    ]
+;;
+
+let read_automatic ~(config : Workspace.config) ~keeper ~turn_ref ~index =
+  let* digest = verify_automatic_capture ~config ~keeper ~turn_ref ~index in
+  let facts =
+    List.map (fun (fact : Keeper_memory_os_recall.ordinary_fact) ->
+      fact.memory_id, fact.fact_version) digest.facts
+  in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
+  let turns_dir = Workspace.keepers_runtime_dir config in
+  let resolved =
+    Formation.resolve_many ~keepers_dir ~turns_dir ~keeper_id:keeper ~facts
+      ~snapshot_sha256:digest.snapshot_sha256 ~snapshot_revision:digest.snapshot_revision
+  in
+  if List.length facts <> List.length resolved then Error Unavailable
+  else
+    Ok (`Assoc
+      [ "schema", `String "masc.reply-automatic-memory-formation.v1"
+      ; "turn_ref", Ids.Turn_ref.to_yojson turn_ref
+      ; "part_index", `Int index
+      ; "snapshot_revision", `Int digest.snapshot_revision
+      ; "facts", `List (List.map2 automatic_fact_json facts resolved)
+      ])
+;;
+
+let read ~config ~keeper = function
+  | Tool_retrieval lookup -> read_retrieval ~config ~keeper lookup
+  | Automatic_digest { turn_ref; index } -> read_automatic ~config ~keeper ~turn_ref ~index
 ;;
 
 let handle_get state req reqd keeper =

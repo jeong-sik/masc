@@ -129,24 +129,26 @@ let observation () =
   | None -> fail "invalid personal observation fixture"
 ;;
 
-(* One ordinary and one personal fact, written by the Keeper's Memory writer. *)
-let seed ?(name = keeper_name) (config : Workspace.config) =
+let remember_memory (config : Workspace.config) ~name ~claim ~basis =
   let writers =
     match Keeper_memory_writers.find ~base_path:config.base_path with
     | Some writers -> writers
     | None -> fail "the workspace has no Memory writers"
   in
-  let remember claim basis =
-    match
-      Librarian_writers.write writers name ~by:Librarian_effects.Keeper ~trace:"turn-1"
-        (Remember { claim; category = Types.Preference; basis })
-    with
-    | Written (_ : Librarian_log.commit) -> ()
-    | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _
-    | Unavailable _ -> fail ("the fixture was not written: " ^ claim)
-  in
-  remember ordinary_claim (Types.Observed Types.Transcript);
-  remember personal_claim (Types.Observed (Types.Personal (observation ())))
+  match
+    Librarian_writers.write writers name ~by:Librarian_effects.Keeper ~trace:"turn-1"
+      (Remember { claim; category = Types.Preference; basis })
+  with
+  | Written (_ : Librarian_log.commit) -> ()
+  | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _
+  | Unavailable _ -> fail ("the fixture was not written: " ^ claim)
+;;
+
+(* One ordinary and one personal fact, written by the Keeper's Memory writer. *)
+let seed ?(name = keeper_name) config =
+  remember_memory config ~name ~claim:ordinary_claim ~basis:(Types.Observed Types.Transcript);
+  remember_memory config ~name ~claim:personal_claim
+    ~basis:(Types.Observed (Types.Personal (observation ())))
 ;;
 
 let with_fixture f =
@@ -837,6 +839,138 @@ let test_reply_memory_formation () =
   ignore (expect "ambiguous receipt" admin (path 1) 503 : string)
 ;;
 
+let test_automatic_reply_memory_formation () =
+  with_fixture @@ fun ~base_path ~router ~fx:_ ~admin ~worker ->
+  let module Message = Agent_core.Types in
+  let module Recall = Keeper_memory_os_recall in
+  let module Snapshot = Keeper_provider_input_snapshot in
+  let config = Workspace.default_config base_path in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let remember claim =
+    remember_memory config ~name:keeper_name ~claim ~basis:(Types.Observed Types.Transcript)
+  in
+  remember "the deployment opens at noon";
+  let current () =
+    match require_ok Fun.id
+            (Keeper_memory_os_current.read_for_keepers_dir ~keepers_dir ~keeper_id:keeper_name) with
+    | Some snapshot -> snapshot
+    | None -> fail "ordinary memory snapshot is missing"
+  in
+  let snapshot = current () in
+  let observed = Keeper_recall_artifact.observe_current ~config ~keeper_id:keeper_name ~kind:Memory_os in
+  let rendered = Recall.render_demand_notice ~memory_select_route:Unavailable
+      ~memory_search_available:true ~config ~keepers_dir ~keeper_id:keeper_name ~observed in
+  let proof =
+    match rendered.ordinary_digest with
+    | Some proof -> proof
+    | None -> fail "the automatic digest had no evidence"
+  in
+  let user = Message.user_msg rendered.text in
+  let messages = [ user; { user with origin = Outside_context } ] in
+  let bind proof =
+    match Snapshot.bind_ordinary_digest ~outside_text:rendered.text proof messages with
+    | Some digest -> Some digest
+    | None -> fail "the automatic digest did not bind to its carrier"
+  in
+  let trace_id = "automatic-reply-formation-fixture" in
+  let wire : Llm_provider.Request_wire_observer.observation =
+    { phase = Pre_dispatch_serialization
+    ; capture_id = Some "automatic-reply-formation-capture"
+    ; provider = "openai-compatible"
+    ; model = "fixture"
+    ; http_codec = "responses"
+    ; stream = true
+    ; body_bytes = 1024
+    ; body_sha256 = String.make 64 'a'
+    }
+  in
+  let store turn ~automatic_memory_digest ~reply_request_node_id ~system_prompt =
+    Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id ~absolute_turn:turn
+      ~runtime_profile:"local" ~wire ~reply_request_node_id ~automatic_memory_digest
+      ~system_prompt ~messages ~tools:[]
+  in
+  let reply = Some "native-automatic-reply-node" in
+  let system_prompt = "fixture system prompt" in
+  let digest = bind proof in
+  store 1 ~automatic_memory_digest:digest ~reply_request_node_id:reply ~system_prompt;
+  store 2 ~automatic_memory_digest:digest ~reply_request_node_id:None ~system_prompt;
+  store 3 ~automatic_memory_digest:None ~reply_request_node_id:reply ~system_prompt;
+  store 4 ~automatic_memory_digest:digest ~reply_request_node_id:reply ~system_prompt:"";
+  let wrong_version = "sha256:" ^ String.make 64 'f' in
+  let wrong_proof =
+    match proof.facts with
+    | first :: rest -> { proof with facts = { first with fact_version = wrong_version } :: rest }
+    | [] -> fail "automatic digest has no facts"
+  in
+  store 5 ~automatic_memory_digest:(bind wrong_proof) ~reply_request_node_id:reply ~system_prompt;
+  remember "a newer unrelated fact";
+  check bool "the current snapshot advanced beyond the captured one" true
+    ((current ()).revision > snapshot.revision);
+  let turn_ref turn = Ids.Turn_ref.make ~trace_id ~absolute_turn:turn in
+  let path ?(index = "2") turn =
+    Uri.with_query'
+      (Uri.of_string ("/api/v1/keepers/" ^ keeper_name ^ "/provider-input/memory-formation"))
+      [ "origin", "automatic_digest"; "turn_ref", Ids.Turn_ref.to_string (turn_ref turn)
+      ; "index", index ]
+    |> Uri.to_string
+  in
+  let expect label headers path expected =
+    let status, raw = get ~router ~headers path in
+    check int label expected status;
+    raw
+  in
+  ignore (expect "anonymous" [] (path 1) 401 : string);
+  ignore (expect "ordinary worker" worker (path 1) 403 : string);
+  List.iter
+    (fun extra -> ignore (expect extra admin (path 1 ^ extra) 400 : string))
+    [ "&origin=automatic_digest"; "&index=2"; "&retrieval_id=anything"; "&memory_id=anything"
+    ; "&fact_version=anything"; "&snapshot_sha256=anything" ];
+  ignore (expect "same user text is not the bound carrier" admin (path ~index:"1" 1) 404 : string);
+  ignore (expect "serialized request did not generate the reply" admin (path 2) 404 : string);
+  ignore (expect "older capture without automatic digest evidence" admin (path 3) 404 : string);
+  let memories = List.sort (fun a b -> String.compare (Types.memory_id a) (Types.memory_id b)) snapshot.facts in
+  check int "two ordinary facts were captured" 2 (List.length memories);
+  let exact_fact (fact : Types.fact) =
+    let version =
+      match Keeper_tool_memory_runtime.ordinary_fact_version fact with
+      | Some version -> version
+      | None -> fail "ordinary memory has no version"
+    in
+    `Assoc
+      [ "memory_id", `String (Types.memory_id fact); "fact_version", `String version
+      ; "claim", `String fact.claim; "status", `String "complete"
+      ; "events", `List [ `Assoc
+          [ "kind", `String "recorded"; "at_unix", `Float fact.first_seen; "turn_refs", `List [] ] ]
+      ]
+  in
+  let facts = List.map exact_fact memories in
+  let expected turn index facts =
+    `Assoc
+      [ "schema", `String "masc.reply-automatic-memory-formation.v1"
+      ; "turn_ref", Ids.Turn_ref.to_yojson (turn_ref turn)
+      ; "part_index", `Int index; "snapshot_revision", `Int snapshot.revision
+      ; "facts", `List facts ]
+  in
+  let raw = expect "exact automatic capture" admin (path 1) 200 in
+  check bool "private response cannot be cached" true
+    (contains ~needle:"cache-control: no-store" (String.lowercase_ascii raw));
+  check bool "only captured ordinary facts and sanitized formation are returned" true
+    (Yojson.Safe.equal (expected 1 2 facts) (json_body raw));
+  let raw = expect "the bound part has no system prompt offset" admin (path ~index:"1" 4) 200 in
+  check bool "the exposed part index matches the manifest" true
+    (Yojson.Safe.equal (expected 4 1 facts) (json_body raw));
+  let raw = expect "one fact version could not be proved" admin (path 5) 200 in
+  match memories, facts with
+  | first :: _, _ :: rest ->
+    let unproved = `Assoc
+        [ "memory_id", `String (Types.memory_id first); "fact_version", `String wrong_version
+        ; "claim", `Null; "status", `String "unavailable"; "events", `List [] ]
+    in
+    check bool "the other fact still resolves and the unproved claim stays absent" true
+      (Yojson.Safe.equal (expected 5 2 (unproved :: rest)) (json_body raw))
+  | [], _ | _, [] -> fail "automatic digest has no expected first fact"
+;;
+
 let () =
   run "Keeper personal memory read"
     [ ( "route"
@@ -847,6 +981,7 @@ let () =
         ; test_case "another workspace is refused" `Quick
             test_another_workspace_is_refused
         ; test_case "exact reply memory formation" `Quick test_reply_memory_formation
+        ; test_case "exact automatic reply memory formation" `Quick test_automatic_reply_memory_formation
         ; test_case "a row carries account, destination and evidence" `Quick
             test_the_row_carries_account_destination_and_evidence
         ; test_case "memory postcard versions, privacy and retraction" `Quick test_memory_postcards

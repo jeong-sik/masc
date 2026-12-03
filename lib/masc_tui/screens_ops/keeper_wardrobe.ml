@@ -11,31 +11,22 @@ module Scene = Keeper_portrait_scene
 (* Downsampling the full thumbnail lets its flame and ink highlights share a
    terminal cell. Resize and balance refresh reuse the same styled outfit. *)
 let last_portrait = Domain.DLS.new_key (fun () -> None)
-let image ~name ~style ~scene equipment =
-  let key = name, style, scene, equipment in
+let image ~name ~style equipment =
+  let key = name, style, equipment in
   match Domain.DLS.get last_portrait with
   | Some (held, pixels) when held = key -> pixels
   | Some _ | None ->
-      let pixels : Png_decode.rgba_image = match scene with
-        | None ->
-            let size = match Draw.size_of_int 48 with
-              | Some size -> size
-              | None -> invalid_arg "Keeper wardrobe thumbnail outside portrait size range" in
-            let portrait = Draw.render ~style (Keeper_portrait_look.body_of_name name) equipment size in
-            { width = portrait.edge; height = portrait.edge; rgba = Bytes.of_string portrait.rgba }
-        | Some scene ->
-            (* 128x72 samples a typical split pane before fitting the scene
-               to its half-block cells; resizing can reuse the same pixels. *)
-            let size = match Scene.size_of_width 128 with
-              | Some size -> size
-              | None -> invalid_arg "Keeper wardrobe scene thumbnail outside scene size range" in
-            let backdrop = Scene.render scene ~style ~name equipment size in
-            { width = backdrop.width; height = backdrop.height; rgba = Bytes.of_string backdrop.rgba }
-      in
+      let body = Keeper_portrait_look.body_of_name name in
+      let size = match Draw.size_of_int 48 with
+        | Some size -> size
+        | None -> invalid_arg "Keeper wardrobe thumbnail outside portrait size range" in
+      let portrait = Draw.render ~style body equipment size in
+      let pixels : Png_decode.rgba_image =
+        { width = portrait.edge; height = portrait.edge; rgba = Bytes.of_string portrait.rgba } in
       Domain.DLS.set last_portrait (Some (key, pixels));
       pixels
 
-let draw ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~scene ~freshness ~request_available grid ~(rect : Rect.t) account_read =
+let draw ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~scene ~memory_scene ~freshness ~request_available grid ~(rect : Rect.t) account_read =
   if Rect.is_empty rect then 0 else begin
     let bg = Color.of_rgb theme.surface_1 in
     let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
@@ -67,7 +58,7 @@ let draw ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~scene ~freshne
       let h = Rect.bottom rect - !y - reserve in
       if h > 1 then begin
         Halfblock.draw_rgba grid ~bg_rgb:theme.surface_1 ~rect:{ rect with y = !y; h }
-          (image ~name ~style ~scene equipment);
+          (image ~name ~style equipment);
         y := !y + h
       end
     in
@@ -85,7 +76,27 @@ let draw ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~scene ~freshne
     Card.draw_hairline ~pad_x:0 ~bg ~label:(say ~ko:"캔들 · 옷장" ~en:"Candle wardrobe")
       grid ~rect ~y:!y ~theme;
     incr y;
-    (match account_read with
+    (match scene with
+     | Some _ ->
+         let open Masc_tui_store.Work_store in
+         line normal scene_hint;
+         (match memory_scene with
+          | Some (Painted_scene (_, pixels) | Revalidating_scene (_, pixels)) ->
+              let h = Rect.bottom rect - !y - 1 in
+              if h > 1 then begin
+                Halfblock.draw_rgba grid ~bg_rgb:theme.surface_1 ~rect:{rect with y = !y; h} pixels;
+                y := !y + h
+              end
+          | Some (Loading_scene (Drawing _)) | Some (Other_painter _) ->
+              line muted (say ~ko:"현재 기억으로 그리는 중…" ~en:"Painting the current memories…")
+          | Some Empty_scene -> line muted (say ~ko:"아직 그릴 기억이 없습니다." ~en:"No memories to paint yet.")
+          | Some Uncertain_scene -> line muted (say ~ko:"그림 생성 결과 미확인" ~en:"Painting outcome unconfirmed")
+          | Some (Scene_error reason) -> line muted (Say.resolve lang reason)
+          | Some (Loading_scene (Checking | Rechecking _ | Fetching_image _)) | None ->
+              line muted (say ~ko:"기억 풍경 불러오는 중…" ~en:"Loading the memory scene…"));
+         line muted (say ~ko:"w 다음 장면   S·<> 옷장" ~en:"w Next scene   S/<> Wardrobe")
+     | None ->
+      match account_read with
         | Wire_wardrobe.Off portrait ->
             draw_closed_shop (say ~ko:"Candle 꺼짐" ~en:"Candle is off") portrait
         | Wire_wardrobe.Disabled (reason, portrait) ->

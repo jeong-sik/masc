@@ -2377,6 +2377,8 @@ let apply_http_reply ~now (m : Model.t) reply =
                { x with tool_approvals = settle_failed_read x.tool_approvals })))
         ~source:Health.Source_client_http ~ko:"도구 승인 대기 조회"
         ~en:"Tool approvals fetch" err
+  | Msg.Reply_memory_scene (request, result) -> Memory_scene_view.metadata ~now m request result
+  | Msg.Reply_memory_scene_image (request, revision, result) -> Memory_scene_view.image m request revision result
   | Msg.Reply_keeper_items { target; generation; result } ->
       (match m.work.wardrobe with
        | Some (held, obs) when target = held && generation = m.work.wardrobe_generation

@@ -1235,6 +1235,8 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
      them under single-flight dedup. *)
   | Cmd.Get_chat_queue _ | Cmd.Get_chat_status _ ->
       None, Key_read (epoch, path, requested_at)
+  | Cmd.Get_memory_scene request | Cmd.Get_memory_scene_image (request, _) ->
+      scoped (Printf.sprintf "#scene=%d" request.generation)
   | Cmd.Get_keeper_items { generation; _ } -> scoped (Printf.sprintf "#wardrobe=%d" generation)
   | Cmd.Get_board_quarantines { generation; _ } ->
       Some (Printf.sprintf "%s#quarantines=%d" base generation),
@@ -1765,6 +1767,18 @@ let rec execute_get t ~epoch req =
                    ~decode:Wire_work.decode_gate_snapshot)
             in
             Msg.Http_reply { epoch; reply }
+        | Cmd.Get_memory_scene request ->
+            let result = fetch_and_decode_get t ~path ~decode:Wire_wardrobe.decode_scene in
+            Msg.Http_reply {epoch; reply = Msg.Reply_memory_scene (request, result)}
+        | Cmd.Get_memory_scene_image (request, revision) ->
+            let result =
+              Http_client.get_attachment_bytes ~io:t.io ~clock:t.clock (current_endpoint t) ~path
+              |> Result.map_error msg_error_of_http
+            in
+            let result = Result.bind result (fun bytes ->
+              Eio_unix.run_in_systhread (fun () -> Png_decode.decode_rgba ~max_pixels:(320 * 320) bytes)
+              |> Result.map_error (fun reason -> Msg.Decode_error reason)) in
+            Msg.Http_reply {epoch; reply = Msg.Reply_memory_scene_image (request, revision, result)}
         | Cmd.Get_keeper_items { target; generation } ->
             let result = fetch_and_decode_get t ~path ~decode:(Wire_wardrobe.decode target) in
             Msg.Http_reply { epoch; reply = Msg.Reply_keeper_items { target; generation; result } }
@@ -3235,6 +3249,9 @@ let execute_post t ~epoch req =
                    keeper = None;
                    result;
                  })
+        | Cmd.Post_memory_scene (request, _) ->
+            Some (Msg.Reply_memory_scene
+              (request, post_and_decode t ~path ~body ~decode:Wire_wardrobe.decode_scene))
         | Cmd.Post_keeper_personal_memory_retraction request ->
             let answer =
               personal_memory_retraction ~timeout_sec t ~path ~body request

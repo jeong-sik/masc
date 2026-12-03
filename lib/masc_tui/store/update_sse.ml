@@ -176,7 +176,7 @@ let reread_runtime_resolved (m : Model.t) =
   in
   ({ m with runtime }, cmds)
 
-let apply_dataset_invalidation (m : Model.t) ds =
+let apply_dataset_invalidation_raw (m : Model.t) ds =
   let e = m.epoch in
   let ws = m.nav.workspace in
   let reload_verifications work =
@@ -548,6 +548,20 @@ let apply_dataset_invalidation (m : Model.t) ds =
 (* efficiency and runtime_metrics keep the rule every metrics notice had: RFC
    tui-rereads-what-the-notice-names did not measure which notices change
    them. *)
+let refresh_scene (m, reads) =
+  let next, scene_reads = Memory_scene_view.refresh m in
+  next, reads @ scene_reads
+
+let apply_dataset_invalidation m dataset =
+  let changed = apply_dataset_invalidation_raw m dataset in
+  (* Only datasets whose authoritative values feed the painting invalidate it. *)
+  (match dataset with
+  | Wire_observer.Dataset_candle_ledger | Dataset_memory_diff | Dataset_runtime_config
+  | Dataset_memory_health None -> refresh_scene changed
+  | Dataset_memory_health (Some keeper) when Model.selected_keeper_name m = Some keeper ->
+      refresh_scene changed
+  | _ -> changed) [@warning "-4"]
+
 let invalidate_efficiency_and_runtime_metrics (rt : Runtime_store.t) =
   {
     rt with
@@ -1302,7 +1316,11 @@ let apply_observer_event ~now (m : Model.t) = function
                 get_cmd e (Cmd.Get_keeper_memory_health { keeper = None });
               ]
       in
-      ({ m with knowledge }, cmds)
+      let next = { m with knowledge } in
+      let next, scene = match Model.selected_keeper_name next with
+        | Some name when String.equal name keeper -> Memory_scene_view.refresh next
+        | _ -> next, [] in
+      (next, cmds @ scene)
   | Wire_observer.Board_changed _ ->
       apply_dataset_invalidation m Wire_observer.Dataset_board
   | Wire_observer.Approval_changed ev -> (
@@ -1449,7 +1467,7 @@ let apply_sse_event ~now (m : Model.t) = function
             then Rbac_policy.filter_cmds next.auth_session [ get_cmd next.epoch Cmd.Get_fusion_runs ]
             else []
           in
-          ({ next with runtime }, cmds @ oauth_reads)
+          refresh_scene ({ next with runtime }, cmds @ oauth_reads)
         else (next, oauth_reads)
   | Msg.Sse_observer_delivery delivery -> (
       let freshness =

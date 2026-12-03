@@ -1,0 +1,9 @@
+(** The selected wardrobe's private, revision-bound memory painting. *)
+val reconcile : before:Model.t -> Model.t -> Model.t * Cmd.t list
+val refresh : Model.t -> Model.t * Cmd.t list
+val tick : now:Masc_tui_core.Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
+val metadata : now:Masc_tui_core.Clock.Mono.t -> Model.t ->
+  Masc_tui_protocol.Wire_wardrobe.scene_request ->
+  (Masc_tui_protocol.Wire_wardrobe.scene_status, Msg.http_error) result -> Model.t * Cmd.t list
+val image : Model.t -> Masc_tui_protocol.Wire_wardrobe.scene_request -> string ->
+  (Masc_tui_term.Png_decode.rgba_image, Msg.http_error) result -> Model.t * Cmd.t list

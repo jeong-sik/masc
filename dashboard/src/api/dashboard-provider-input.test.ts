@@ -100,6 +100,42 @@ describe('keeper provider input', () => {
     expect(decodeProviderInputSnapshot(payload({ reply_request: { node_id: 'request-3', guessed: true } }))).toBeNull()
   })
 
+  it('decodes bound automatic memory with exact identities and treats absent proof as unknown', () => {
+    const reply_request = { node_id: 'request-3' }
+    const memoryId = 'sha256:' + 'e'.repeat(64)
+    const factVersion = 'sha256:' + 'f'.repeat(64)
+    const digest = { part_index: 1, snapshot_revision: 42, facts: [{ memory_id: memoryId, fact_version: factVersion }] }
+
+    expect(decodeProviderInputSnapshot(payload({ reply_request }))?.automaticMemoryDigest).toBeNull()
+    expect(decodeProviderInputSnapshot(payload({ reply_request, automatic_memory_digest: null }))?.automaticMemoryDigest).toBeNull()
+    expect(decodeProviderInputSnapshot(payload({ reply_request, automatic_memory_digest: digest }))?.automaticMemoryDigest)
+      .toEqual({ partIndex: 1, snapshotRevision: 42, facts: [{ memoryId, factVersion }] })
+    expect(decodeProviderInputSnapshot(payload({ automatic_memory_digest: digest }))).toBeNull()
+    for (const malformed of [
+      { ...digest, snapshot_revision: -1 },
+      { ...digest, part_index: -1 },
+      { ...digest, part_index: 0 },
+      { ...digest, part_index: 1.5 },
+      { ...digest, part_index: 2 },
+      { ...digest, part_index: 3 },
+      { ...digest, facts: [] },
+      { ...digest, facts: [{ memory_id: memoryId, fact_version: 'unknown' }] },
+      { ...digest, facts: [{ memory_id: memoryId, fact_version: factVersion, turn_ref: 'fabricated#2' }] },
+    ]) {
+      expect(decodeProviderInputSnapshot(payload({ reply_request, automatic_memory_digest: malformed }))).toBeNull()
+    }
+    const parts = payload().parts
+    expect(decodeProviderInputSnapshot(payload({
+      reply_request,
+      automatic_memory_digest: digest,
+      parts: [parts[0], { ...parts[1], role: 'assistant' }, parts[2]],
+    }))).toBeNull()
+    expect(decodeProviderInputSnapshot(payload({
+      reply_request,
+      automatic_memory_digest: { snapshot_revision: 42, facts: digest.facts },
+    }))).toBeNull()
+  })
+
   it('rejects a parts list with a missing index or a part carrying text', () => {
     const parts = payload().parts
     expect(decodeProviderInputSnapshot(payload({ parts: [parts[0], parts[2]] }))).toBeNull()

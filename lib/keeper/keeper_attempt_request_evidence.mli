@@ -37,6 +37,7 @@ type wire_evidence =
   ; serialized_observation :
       Llm_provider.Request_wire_observer.observation option
   ; wire_projected_messages : Agent_core.Types.message list option
+  ; wire_ordinary_digest : Keeper_provider_input_snapshot.pending_ordinary_digest option
   ; wire_system_prompt : string option
   ; wire_tools : Agent_core.Tool.t list
   }

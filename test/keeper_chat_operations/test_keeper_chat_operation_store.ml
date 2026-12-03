@@ -106,7 +106,15 @@ let test_schema_identity_and_budget () =
          int64
          "application id"
          Store.For_testing.database_application_id
-         (Int64.of_string (text "SELECT application_id FROM pragma_application_id")))
+         (Int64.of_string (text "SELECT application_id FROM pragma_application_id")));
+  let writer = Sqlite3.db_open ~mode:`NO_CREATE path in
+  Fun.protect ~finally:(fun () -> ignore (close_database writer : bool)) (fun () ->
+    let other_id = Int64.succ Store.For_testing.database_application_id in
+    Sqlite3.Rc.check (Sqlite3.exec writer (Printf.sprintf "PRAGMA application_id=%Ld" other_id)));
+  match Store.inspect_pending_inputs ~path with
+  | Error (Store.Integrity_error _) -> ()
+  | Error error -> fail (Store.error_to_string error)
+  | Ok _ -> fail "inspection accepted a valid chat schema bearing a foreign application id"
 ;;
 
 let test_exact_idempotency_and_terminal_dedupe () =

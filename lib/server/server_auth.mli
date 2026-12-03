@@ -131,23 +131,6 @@ val dashboard_actor_for_request :
     credentials may use a request actor hint. This is actor attribution, not
     endpoint authorization. *)
 
-val is_verified_internal_keeper_request :
-  base_path:string -> Httpun.Request.t -> bool
-(** [true] when the request carries a verified internal-keeper token. *)
-
-val dashboard_actor_of_principal :
-  base_path:string -> Httpun.Request.t -> Auth.request_principal -> string option
-(** The actor of a request a [/mcp] door admitted as [principal]: a
-    [Bearer]'s agent, the request's actor hint for [Anonymous], and
-    {!dashboard_actor_for_request} for [Auth_off]. Only [Auth_off] reads the
-    auth store. *)
-
-val is_internal_keeper_principal :
-  base_path:string -> Httpun.Request.t -> Auth.request_principal -> bool
-(** [true] for a [Bearer] the internal Keeper token answered for; the door
-    already required the [x-masc-keeper-name] header for it. [Auth_off]
-    asks {!is_verified_internal_keeper_request}, which reads the auth store. *)
-
 val sanitized_dashboard_actor_for_request :
   base_path:string -> Httpun.Request.t -> string option
 (** [dashboard_actor_for_request] piped through

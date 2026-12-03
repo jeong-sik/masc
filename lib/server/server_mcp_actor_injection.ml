@@ -89,11 +89,3 @@ let inject_agent_name_into_body ?(rewrite_existing = false) ~agent_name body_str
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | _ -> body_str
-
-let reduce ~actor ~auth_token body_str =
-  match actor with
-  | None -> body_str
-  | Some agent ->
-      inject_agent_name_into_body
-        ~rewrite_existing:(Option.is_some auth_token)
-        ~agent_name:agent body_str

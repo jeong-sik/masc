@@ -10,6 +10,14 @@ if ! SERVER_EXE="$(harness_find_server_exe "$ROOT_DIR" "${SERVER_EXE_HINT}")"; t
   SERVER_EXE=""
 fi
 PORT="${PORT:-$(harness_pick_free_port)}"
+# The operator session below is minted for the server this script starts, so
+# the contracts reach only that server. Another MCP_URL would carry the
+# session's cookie and CSRF header elsewhere; refuse it before creating files.
+LOCAL_MCP_URL="http://127.0.0.1:${PORT}/mcp"
+if [[ -n "${MCP_URL:-}" && "${MCP_URL}" != "${LOCAL_MCP_URL}" ]]; then
+  echo "FAIL: MCP_URL=${MCP_URL} is not the server this harness starts (${LOCAL_MCP_URL})" >&2
+  exit 2
+fi
 BASE_PATH="${BASE_PATH:-$(harness_mktemp_dir "masc-contract-workspace")}"
 LOG_FILE="${LOG_FILE:-$(harness_mktemp_file "masc-contract-server" ".log")}"
 # The contracts call Init and Admin tools (masc_start), which a PAT never
@@ -20,7 +28,7 @@ KEEP_BASE_PATH="${KEEP_BASE_PATH:-0}"
 KEEP_LOG_FILE="${KEEP_LOG_FILE:-0}"
 STOP_WAIT_SEC="${STOP_WAIT_SEC:-10}"
 
-export MCP_URL="${MCP_URL:-http://127.0.0.1:${PORT}/mcp}"
+export MCP_URL="${LOCAL_MCP_URL}"
 export CURL_RETRY_COUNT="${CURL_RETRY_COUNT:-12}"
 export CURL_RETRY_DELAY_SEC="${CURL_RETRY_DELAY_SEC:-1}"
 export CURL_TIMEOUT_SEC="${CURL_TIMEOUT_SEC:-80}"

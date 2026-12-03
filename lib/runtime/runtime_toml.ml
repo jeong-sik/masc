@@ -1028,10 +1028,17 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
         ~label:"exact_output_lanes"
         exact_output_lanes_result
     in
-    let exec_ssh_endpoints =
+    let declared_exec_ssh_endpoints =
       extract_after_all_errors_guard
         ~label:"exec_ssh_endpoints"
         exec_ssh_endpoints_result
+    in
+    let exec_ssh_endpoints = List.map fst declared_exec_ssh_endpoints in
+    let exec_ssh_endpoint_notes =
+      List.filter_map
+        (fun ((endpoint : Exec_ssh_endpoint.t), note) ->
+           Option.map (fun note -> endpoint.name, note) note)
+        declared_exec_ssh_endpoints
     in
     let egress_allowlists =
       extract_after_all_errors_guard ~label:"egress_allowlists" egress_allowlists_result
@@ -1053,6 +1060,7 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
       ; lane_decls
       ; exact_output_lane_decls
       ; exec_ssh_endpoints
+      ; exec_ssh_endpoint_notes
       ; egress_allowlists
       ; lsp_servers
       ; typesafeai

@@ -475,32 +475,36 @@ let call_endpoint_fixture () =
   (* [Exec_ssh_endpoint.to_toml] renders one endpoint with its parent
      tables, and a file that repeats [exec] does not parse, so these
      endpoints in one file are written as leaf tables. *)
-  let table (endpoint : Exec_ssh_endpoint.t) =
+  let table ?note (endpoint : Exec_ssh_endpoint.t) =
     Printf.sprintf
-      "[exec.ssh.endpoints.%s]\nhost = %S\nuser = %S\nport = %d\nremote_root = %S\nprivate_home = %b\n"
+      "[exec.ssh.endpoints.%s]\nhost = %S\nuser = %S\nport = %d\nremote_root = %S\nprivate_home = %b\n%s"
       endpoint.name
       endpoint.host
       endpoint.user
       endpoint.port
       endpoint.remote_root
       endpoint.private_home
+      (match note with
+       | None -> ""
+       | Some note -> Printf.sprintf "note = %S\n" note)
   in
   save
     (Filename.concat base_path ".masc/config/runtime.toml")
     (String.concat
        "\n"
-       (List.map
-          table
-          [ endpoint
-          ; { endpoint with name = "mac-builder"; host = "mac.example"; user = "builder" }
-          ; { endpoint with name = "solo-box"; host = "solo.example"; private_home = true }
-          ; { endpoint with name = "solo-alias"; host = "SOLO.EXAMPLE" }
-          ; { endpoint with
-              name = "other-port"
-            ; host = "solo.example"
-            ; port = endpoint.port + 1
-            }
-          ]));
+       [ table endpoint
+       ; table
+           ~note:"macOS, arm64"
+           { endpoint with name = "mac-builder"; host = "mac.example"; user = "builder" }
+       ; table { endpoint with name = "solo-box"; host = "solo.example"; private_home = true }
+       ; table { endpoint with name = "solo-alias"; host = "SOLO.EXAMPLE" }
+       ; table
+           { endpoint with
+             name = "other-port"
+           ; host = "solo.example"
+           ; port = endpoint.port + 1
+           }
+       ]);
   base_path
 ;;
 
@@ -738,6 +742,109 @@ let test_a_private_account_stays_private_under_another_name () =
     (resolve ~keeper_name:"keeper-b" ~requested:(Some "mac-builder"))
 ;;
 
+(* The list a Keeper reads is its own endpoint and the endpoints a call of
+   its may name, in the order the registry declares them, each with the note
+   the operator wrote. A name the call rule refuses is not listed, so the
+   list and the call agree. *)
+let test_a_keeper_lists_its_own_endpoint_and_the_ones_it_can_name () =
+  let base_path = call_endpoint_fixture () in
+  let listed keeper_name =
+    match Keeper_sandbox_ssh.endpoints_for_keeper ~base_path ~keeper_name with
+    | Error detail -> fail detail
+    | Ok listed ->
+      List.map
+        (fun (item : Keeper_sandbox_ssh.listed_endpoint) ->
+          item.endpoint.Exec_ssh_endpoint.name, item.home, item.note)
+        listed
+  in
+  let rows = list (triple string bool (option string)) in
+  check rows "another Keeper's private account is listed under neither name"
+    [ "build-box", true, None
+    ; "mac-builder", false, Some "macOS, arm64"
+    ; "other-port", false, None
+    ]
+    (listed "keeper-a");
+  check rows "the Keeper on a private account sees both names for it"
+    [ "build-box", false, None
+    ; "mac-builder", false, Some "macOS, arm64"
+    ; "solo-box", true, None
+    ; "solo-alias", false, None
+    ; "other-port", false, None
+    ]
+    (listed "keeper-b");
+  (* A Keeper whose own endpoint is not registered has no home in the list.
+     The names a call of its may still give are the shared ones. *)
+  save_call_endpoint_home ~base_path "keeper-d" "gone";
+  check rows "an unregistered own endpoint leaves the shared names, none of them home"
+    [ "build-box", false, None
+    ; "mac-builder", false, Some "macOS, arm64"
+    ; "other-port", false, None
+    ]
+    (listed "keeper-d");
+  save
+    (Filename.concat base_path ".masc/config/keepers/keeper-c.toml")
+    "[keeper]\ninstructions = \"remote test keeper\"\nsandbox_profile = \"remote_ssh\"\n";
+  match Keeper_sandbox_ssh.endpoints_for_keeper ~base_path ~keeper_name:"keeper-c" with
+  | Ok _ -> fail "a Keeper with no endpoint of its own has no list"
+  | Error detail ->
+    check bool "the missing endpoint is the reason" true
+      (String.starts_with ~prefix:"remote_ssh_endpoint_missing: " detail)
+;;
+
+(* [keeper_lane_status] carries that list for a remote_ssh Keeper. Reading it
+   probes nothing, so every endpoint reads [not_asked] in a process that has
+   dispatched nowhere. The view of every Keeper's own lane does not carry
+   it. *)
+let test_lane_status_lists_endpoints_with_their_notes () =
+  with_eio @@ fun ~clock:_ ->
+  let base_path = call_endpoint_fixture () in
+  let config = Workspace.default_config base_path in
+  let meta_for name =
+    match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String name ]) with
+    | Error detail -> fail detail
+    | Ok meta ->
+      { meta with
+        Keeper_meta_contract.sandbox_profile = Keeper_types_profile_sandbox.Remote_ssh
+      }
+  in
+  let meta = meta_for "keeper-a" in
+  let member = Yojson.Safe.Util.member in
+  let status = Keeper_tool_lane_status.handle ~config ~meta ~args:(`Assoc []) in
+  let endpoints =
+    match member "endpoints" status with
+    | `List items -> items
+    | _ -> fail "endpoints is not a list"
+  in
+  let json = testable Yojson.Safe.pp Yojson.Safe.equal in
+  check (list json) "names in registry order"
+    [ `String "build-box"; `String "mac-builder"; `String "other-port" ]
+    (List.map (member "name") endpoints);
+  check (list json) "the Keeper's own endpoint is marked"
+    [ `Bool true; `Bool false; `Bool false ]
+    (List.map (member "home") endpoints);
+  check (list json) "the operator's note is shown as written, or null"
+    [ `Null; `String "macOS, arm64"; `Null ]
+    (List.map (member "note") endpoints);
+  check (list json) "reading the list probes nothing"
+    [ `String "not_asked"; `String "not_asked"; `String "not_asked" ]
+    (List.map (fun item -> member "state" (member "probe" item)) endpoints);
+  check json "the own-lane view carries no list" `Null
+    (member "endpoints" (Keeper_tool_lane_status.own_lane ~config ~meta));
+  (* A Keeper with no endpoint of its own is told why it has no list. *)
+  save
+    (Filename.concat base_path ".masc/config/keepers/keeper-c.toml")
+    "[keeper]\ninstructions = \"remote test keeper\"\nsandbox_profile = \"remote_ssh\"\n";
+  let unlisted =
+    Keeper_tool_lane_status.handle ~config ~meta:(meta_for "keeper-c") ~args:(`Assoc [])
+  in
+  check json "no list without an endpoint of its own" `Null (member "endpoints" unlisted);
+  match member "endpoints_unavailable" unlisted with
+  | `String detail ->
+    check bool "the missing endpoint is the reason" true
+      (String.starts_with ~prefix:"remote_ssh_endpoint_missing: " detail)
+  | _ -> fail "endpoints_unavailable is not a string"
+;;
+
 (* Unchanged bytes are parsed once: the second read answers with the list
    the first one built. An edit is read by the next call, and so is a return
    to the earlier bytes. *)
@@ -961,6 +1068,10 @@ let () =
               test_a_private_account_stays_private_under_another_name
           ; test_case "a named endpoint refuses delegated tools before preflight" `Quick
               test_named_endpoint_refuses_delegation_before_preflight
+          ; test_case "a Keeper lists its own endpoint and the ones it can name" `Quick
+              test_a_keeper_lists_its_own_endpoint_and_the_ones_it_can_name
+          ; test_case "lane status lists endpoints with their notes" `Quick
+              test_lane_status_lists_endpoints_with_their_notes
           ; test_case "unsafe typed destination rejected before side effects"
               `Quick test_destination_validation_before_side_effects
           ; test_case "registry reading is not execution readiness" `Quick

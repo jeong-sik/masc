@@ -68,7 +68,7 @@ let unreported_shim_release_action =
    release. This is the probe's observation at observed_at_unix."
 ;;
 
-let json_of_report (r : Keeper_sandbox_remote.lane_report) : Yojson.Safe.t =
+let report_fields (r : Keeper_sandbox_remote.lane_report) : (string * Yojson.Safe.t) list =
   let probe, probe_action =
     match r.probe with
     | Keeper_sandbox_remote.Probe_not_asked ->
@@ -141,13 +141,16 @@ let json_of_report (r : Keeper_sandbox_remote.lane_report) : Yojson.Safe.t =
       | None, None -> None in
     match action with Some action -> `String action | None -> `Null
   in
-  `Assoc
-    [ "lane", `String r.lane
-    ; "endpoint", `String r.endpoint
-    ; "probe", probe
-    ; "last_dispatch", last_dispatch
-    ; "operator_action", operator_action
-    ]
+  [ "lane", `String r.lane
+  ; "endpoint", `String r.endpoint
+  ; "probe", probe
+  ; "last_dispatch", last_dispatch
+  ; "operator_action", operator_action
+  ]
+;;
+
+let json_of_report (r : Keeper_sandbox_remote.lane_report) : Yojson.Safe.t =
+  `Assoc (report_fields r)
 ;;
 
 let with_profile ~(meta : keeper_meta) fields =
@@ -194,20 +197,16 @@ let unreachable_fields = function
     ]
 ;;
 
-let with_remote_report ~(meta : keeper_meta) = function
-  | Ok report ->
-    (match json_of_report report with
-     | `Assoc fields -> with_profile ~meta fields
-     | other -> other)
+let remote_report_fields = function
+  | Ok report -> report_fields report
   | Error (detail, unreachable) ->
-    with_profile ~meta
-      ([ "lane", `Null
-       ; "endpoint", `Null
-       ; "probe", `Null
-       ; "last_dispatch", `Null
-       ; "unreachable", `String detail
-       ]
-       @ unreachable_fields unreachable)
+    [ "lane", `Null
+    ; "endpoint", `Null
+    ; "probe", `Null
+    ; "last_dispatch", `Null
+    ; "unreachable", `String detail
+    ]
+    @ unreachable_fields unreachable
 ;;
 
 (* The attach failure is a string, so whether starting the guest is the
@@ -218,21 +217,20 @@ let microvm_unreachable ~config ~meta =
   | None -> Guest_unattached
 ;;
 
-let handle ~(config : Workspace.config) ~(meta : keeper_meta) ~args:_ : Yojson.Safe.t =
+let own_lane_fields ~(config : Workspace.config) ~(meta : keeper_meta) =
   match meta.sandbox_profile with
   | Keeper_types_profile_sandbox.Docker ->
-    with_profile ~meta
-      [ "lane", `Null
-      ; "endpoint", `Null
-      ; "probe", `Null
-      ; "last_dispatch", `Null
-      ; "operator_action", `Null
-      ; ( "note"
-        , `String
-            "a docker keeper's tree is a shared mount on this host: there is no shim \
-             and no remote lane, so an Execute failure is the container's or the \
-             payload's" )
-      ]
+    [ "lane", `Null
+    ; "endpoint", `Null
+    ; "probe", `Null
+    ; "last_dispatch", `Null
+    ; "operator_action", `Null
+    ; ( "note"
+      , `String
+          "a docker keeper's tree is a shared mount on this host: there is no shim \
+           and no remote lane, so an Execute failure is the container's or the \
+           payload's" )
+    ]
   | Keeper_types_profile_sandbox.Remote_ssh ->
     Keeper_sandbox_ssh.resolve_endpoint
       ~base_path:config.base_path ~keeper_name:meta.name
@@ -242,10 +240,61 @@ let handle ~(config : Workspace.config) ~(meta : keeper_meta) ~args:_ : Yojson.S
            ~scope:(Keeper_sandbox_remote.Keeper_dispatch meta.name)
            ~base_path:config.base_path)
     |> Result.map_error (fun detail -> detail, Declared_endpoint)
-    |> with_remote_report ~meta
+    |> remote_report_fields
   | Keeper_types_profile_sandbox.Micro_vm ->
     Keeper_turn_sandbox_runtime.microvm_attached_endpoint ~config ~meta ()
     |> Result.map Keeper_sandbox_remote.report
     |> Result.map_error (fun detail -> detail, microvm_unreachable ~config ~meta)
-    |> with_remote_report ~meta
+    |> remote_report_fields
+;;
+
+let own_lane ~(config : Workspace.config) ~(meta : keeper_meta) : Yojson.Safe.t =
+  with_profile ~meta (own_lane_fields ~config ~meta)
+;;
+
+(* The endpoints one of this Keeper's calls can run on: its own and every
+   registered endpoint a call may name. Each carries the operator's note and
+   what this process has observed there for this Keeper. Reading the list
+   probes nothing, so an endpoint nobody has dispatched to says [not_asked]. *)
+let endpoint_list_fields ~(config : Workspace.config) ~(meta : keeper_meta) =
+  match
+    Keeper_sandbox_ssh.endpoints_for_keeper
+      ~base_path:config.base_path
+      ~keeper_name:meta.name
+  with
+  | Error detail -> [ "endpoints", `Null; "endpoints_unavailable", `String detail ]
+  | Ok listed ->
+    [ ( "endpoints"
+      , `List
+          (List.map
+             (fun (item : Keeper_sandbox_ssh.listed_endpoint) ->
+               let report =
+                 Keeper_sandbox_ssh.openssh_configuration
+                   ~base_path:config.base_path
+                   ~endpoint:item.endpoint
+                   ()
+                 |> Keeper_sandbox_remote.report_openssh
+                      ~scope:(Keeper_sandbox_remote.Keeper_dispatch meta.name)
+                      ~base_path:config.base_path
+               in
+               `Assoc
+                 ([ "name", `String item.endpoint.Exec_ssh_endpoint.name
+                  ; "home", `Bool item.home
+                  ; ( "note"
+                    , match item.note with
+                      | Some note -> `String note
+                      | None -> `Null )
+                  ]
+                  @ report_fields report))
+             listed) )
+    ]
+;;
+
+let handle ~(config : Workspace.config) ~(meta : keeper_meta) ~args:_ : Yojson.Safe.t =
+  let listed =
+    match meta.sandbox_profile with
+    | Keeper_types_profile_sandbox.Remote_ssh -> endpoint_list_fields ~config ~meta
+    | Keeper_types_profile_sandbox.Docker | Keeper_types_profile_sandbox.Micro_vm -> []
+  in
+  with_profile ~meta (own_lane_fields ~config ~meta @ listed)
 ;;

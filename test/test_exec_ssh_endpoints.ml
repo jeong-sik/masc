@@ -205,6 +205,42 @@ let test_unknown_capability_warn_and_ignore () =
     check (list string) "unknown capability dropped" [ "kvm" ]
       endpoint.Exec_ssh_endpoint.capabilities
 
+(* [note] is the operator's words for whoever picks an endpoint. It is read
+   as written and kept beside the endpoint, so the declaration that
+   identifies the endpoint is the same with and without one. *)
+let test_note_is_read_beside_the_endpoint () =
+  let parsed extra =
+    match parse_cfg (endpoint_toml "dev" extra) with
+    | Error errors -> fail (render_errors errors)
+    | Ok cfg -> cfg
+  in
+  let bare = parsed "" in
+  check (option string) "absent is no note" None
+    (Runtime_schema.exec_ssh_endpoint_note bare "dev");
+  let noted = parsed {|note = "macOS, arm64. Xcode is installed"|} in
+  check (option string) "read as written"
+    (Some "macOS, arm64. Xcode is installed")
+    (Runtime_schema.exec_ssh_endpoint_note noted "dev");
+  check bool "a note does not change the endpoint's declaration" true
+    (Exec_ssh_endpoint.equal (endpoint_exn bare "dev") (endpoint_exn noted "dev"));
+  check string "the rendered declaration is the same with a note"
+    (Exec_ssh_endpoint.to_toml (endpoint_exn bare "dev"))
+    (Exec_ssh_endpoint.to_toml (endpoint_exn noted "dev"));
+  (match parse_cfg (endpoint_toml "dev" "note = 3") with
+   | Ok _ -> fail "a number is not a note"
+   | Error errors ->
+     check bool "names the key" true
+       (contains "exec.ssh.endpoints.dev.note" (render_errors errors)));
+  (* A table wrong in both ways reports both: the note's error does not hide
+     the endpoint's, nor the other way round. *)
+  match parse_cfg "[exec.ssh.endpoints.dev]\nhost = \"builder.local\"\nnote = 3\n" with
+  | Ok _ -> fail "a table missing required keys with a numeric note must be rejected"
+  | Error errors ->
+    let rendered = render_errors errors in
+    check bool "names the note" true (contains "exec.ssh.endpoints.dev.note" rendered);
+    check bool "names a missing required key" true (contains "remote_root" rendered)
+;;
+
 let test_unknown_key_rejected () =
   match parse_cfg (endpoint_toml "dev" "bogus_key = 1") with
   | Ok _ -> fail "unknown endpoint key must be rejected"
@@ -410,6 +446,8 @@ let () =
         ; test_case "spec defaults roundtrip" `Quick test_roundtrip_defaults
         ; test_case "private_home is declared or false" `Quick
             test_private_home_is_declared_or_false
+        ; test_case "note is read beside the endpoint" `Quick
+            test_note_is_read_beside_the_endpoint
         ; test_case "no stray name field" `Quick test_roundtrip_no_stray_name_field
         ]
       )

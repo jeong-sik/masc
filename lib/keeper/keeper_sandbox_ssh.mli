@@ -75,6 +75,22 @@ val sandbox_endpoint :
     Keeper's root on the endpoint, {!Keeper_sandbox_remote.workspace_root}
     of the runtime built for it. *)
 
+type listed_endpoint =
+  { endpoint : Exec_ssh_endpoint.t
+  ; note : string option  (** The operator's [note] on the declaration. *)
+  ; home : bool  (** The Keeper's own [remote_endpoint]. *)
+  }
+
+val endpoints_for_keeper :
+  base_path:string -> keeper_name:string -> (listed_endpoint list, string) result
+(** The Keeper's own endpoint and every registered endpoint one of its calls
+    may name, in registry order. A name {!resolve_call_endpoint} refuses is
+    left out, and both are decided by one function, so the list and the call
+    agree. A Keeper whose own endpoint is not registered gets the names it
+    may still give, with none marked [home]. A manifest or registry that
+    cannot be read is the error of the whole list. Reads the Keeper's
+    manifest and runtime.toml once each: nothing is probed or contacted. *)
+
 module For_testing : sig
   val set_ssh_bin_override : string option -> unit
 end

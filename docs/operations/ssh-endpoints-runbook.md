@@ -43,7 +43,15 @@ capabilities = []
 # observation_run = "guest_local" 은 이 선언이 있는 엔드포인트에서만 상자를
 # 만들고, 없으면 그 요청은 judge 로 간다.
 private_home = false
+# Keeper 가 기기를 고를 때 읽는 글. 없어도 된다.
+note = "Linux, x86_64. Docker 가 있다"
 ```
+
+`note` is shown as written to a Keeper whose own sandbox is `remote_ssh`:
+`keeper_lane_status` lists the endpoints that Keeper can run on, each with its
+note. An empty note is shown empty. MASC does not interpret it, and
+editing it does not reset the endpoint's probe observations, its session limit
+or pending approvals.
 
 Omitted path defaults resolve against the MASC base path:
 

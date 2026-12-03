@@ -423,6 +423,38 @@ let user_of t browser =
   | _ -> Alcotest.failf "no user_id in %S" reply.body
 ;;
 
+(* The list of a person's Keepers as the route writes it, with the engine
+   name the log drew for each Keeper. *)
+let listed_keepers t user_id rows =
+  let engine_names =
+    match Authz_zone.read t.routes.R.zone with
+    | Error (_ : Authz_zone.uncertain) -> Alcotest.fail "the zone is unreadable"
+    | Ok trusted ->
+      Authz_keeper_state.owned_by
+        (trusted :> Authz_zone.snapshot).Authz_zone.state.Authz_state.keepers
+        user_id
+  in
+  let row (keeper, runtime) =
+    match
+      List.find_opt
+        (fun (keeper_id, (_ : Authz_keeper_state.keeper)) ->
+           String.equal (Keeper_id.to_string keeper_id) keeper)
+        engine_names
+    with
+    | None -> Alcotest.failf "the person owns no Keeper %s" keeper
+    | Some (_, found) ->
+      `Assoc
+        [ "keeper_id", `String keeper
+        ; "engine_name", `String (Engine_name.to_string found.Authz_keeper_state.engine_name)
+        ; ( "runtime_id"
+          , match runtime with
+            | None -> `Null
+            | Some runtime -> `String runtime )
+        ]
+  in
+  Yojson.Safe.to_string (`Assoc [ "keepers", `List (List.map row rows) ])
+;;
+
 let check_owner_bound_read ~router ~browser ~user_id ~path ~rows_field =
   let get ?(headers = []) () = send ~headers browser router ~meth:"GET" ~path in
   let header value = "X-MASC-Expected-User-Id", value in
@@ -1023,7 +1055,7 @@ let the_preview_follows_a_login () =
       (keeper_post assign {|{"keeper_id":"keeper-1","runtime_id":"account-1.claude-sonnet-5-5"}|});
     check_reply
       "the Keeper on its Runtime"
-      (200, {|{"keepers":[{"keeper_id":"keeper-1","runtime_id":"account-1.claude-sonnet-5-5"}]}|})
+      (200, listed_keepers t user_id [ "keeper-1", Some "account-1.claude-sonnet-5-5" ])
       (keepers ());
     check_owner_bound_read ~router ~browser:admin ~user_id ~path:made ~rows_field:"keepers";
     (* Plan D2-8: a turn is judged as [Manage_own_keeper] with the person's
@@ -1583,7 +1615,9 @@ let a_person_keeps_keepers_over_mcp () =
          owner
          "masc_my_keeper_assign"
          ~arguments:(`Assoc [ "runtime_id", `String "account-1.claude-sonnet-5-5"; "keeper_id", `String "keeper-1" ]));
-    let listed = {|{"keepers":[{"keeper_id":"keeper-1","runtime_id":"account-1.claude-sonnet-5-5"}]}|} in
+    let listed =
+      listed_keepers t (user_of t admin) [ "keeper-1", Some "account-1.claude-sonnet-5-5" ]
+    in
     check "the Keeper on its Runtime" ("false", listed) (result owner "masc_my_keepers");
     Alcotest.(check string)
       "the page of the person lists the same"
@@ -1609,7 +1643,7 @@ let a_person_keeps_keepers_over_mcp () =
       (result theirs "masc_my_keeper_create" ~arguments:(keeper "keeper-1"));
     check
       "which is theirs, with no Runtime"
-      ("false", {|{"keepers":[{"keeper_id":"keeper-1","runtime_id":null}]}|})
+      ("false", listed_keepers t (user_of t other) [ "keeper-1", None ])
       (result theirs "masc_my_keepers");
     check
       "a Runtime of the first person is not theirs to give it"

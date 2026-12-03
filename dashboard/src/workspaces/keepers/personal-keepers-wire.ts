@@ -57,6 +57,8 @@ const OCAML_BLANK_RE = /^[ \t\n\f\r]*$/
 
 export interface PersonalKeeper {
   readonly keeper_id: string
+  /** The `name` this Keeper's events carry on `GET /api/v1/auth/events`. */
+  readonly engine_name: string
   readonly runtime_id: string | null
 }
 
@@ -196,9 +198,10 @@ export type MaKeeperObserverEventType = (typeof MA_KEEPER_OBSERVER_EVENTS)[numbe
 
 const MA_KEEPER_OBSERVER_EVENT_SET: ReadonlySet<string> = new Set(MA_KEEPER_OBSERVER_EVENTS)
 
+/** An event of one of the signed-in person's own Keepers. */
 export interface PersonalKeeperObserverSignal {
   readonly eventType: MaKeeperObserverEventType
-  readonly keeper: string | null
+  readonly keeperId: string
   readonly summary: string
   readonly textTail: string | null
   readonly activity: string | null
@@ -365,17 +368,24 @@ export function decodePersonalKeepersList(raw: unknown): readonly PersonalKeeper
   const rawKeepers = expectRequiredArrayField<unknown>(rec, 'keepers', ctx)
   const rows = expectRecordElements<Record<string, unknown>>(rawKeepers, 'keepers', ctx)
   const seen = new Set<string>()
+  const seenEngineNames = new Set<string>()
   const out: PersonalKeeper[] = []
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i]!
     const rowCtx = `${ctx} keepers[${i}]`
     const keeperId = expectNonEmptyStringField(row, 'keeper_id', rowCtx)
+    const engineName = expectNonEmptyStringField(row, 'engine_name', rowCtx)
     const runtimeId = expectNullableNonEmptyStringField(row, 'runtime_id', rowCtx)
     if (seen.has(keeperId)) {
       throw new Error(`${ctx}: 중복된 keeper_id "${keeperId}"가 응답에 포함되었습니다.`)
     }
+    // Events name the Keeper by this; two Keepers sharing one could not be told apart.
+    if (seenEngineNames.has(engineName)) {
+      throw new Error(`${ctx}: 중복된 engine_name "${engineName}"이 응답에 포함되었습니다.`)
+    }
     seen.add(keeperId)
-    out.push({ keeper_id: keeperId, runtime_id: runtimeId })
+    seenEngineNames.add(engineName)
+    out.push({ keeper_id: keeperId, engine_name: engineName, runtime_id: runtimeId })
   }
   return out
 }
@@ -676,12 +686,16 @@ function trimOrNull(value: unknown): string | null {
 }
 
 /**
- * Decodes an owned-keeper event delivered on `GET /api/v1/auth/events`
- * (`server_account_dashboard_bridge.ml:194-206`). Returns `null` for non-keeper
- * or malformed frames so unrelated workspace frames are ignored cleanly.
+ * Decodes a Keeper event delivered on `GET /api/v1/auth/events`
+ * (`server_account_dashboard_bridge.ml`, `observer_event_visible_to`) when it
+ * names one of the person's own Keepers. `keeperIdOfEngine` maps each own
+ * Keeper's `engine_name` to its `keeper_id`. The stream also carries the
+ * Keepers an Admin operates, so a frame of any other name, or of none, is
+ * `null`, as are non-keeper and malformed frames.
  */
 export function decodePersonalKeeperObserverFrame(
   frame: ObserverFrame,
+  keeperIdOfEngine: ReadonlyMap<string, string>,
 ): PersonalKeeperObserverSignal | null {
   if (!isJsonRecord(frame.data)) return null
   const data = frame.data
@@ -695,13 +709,15 @@ export function decodePersonalKeeperObserverFrame(
   if (!rawType || !MA_KEEPER_OBSERVER_EVENT_SET.has(rawType)) return null
   const eventType = rawType as MaKeeperObserverEventType
 
-  const keeper =
+  const engineName =
     trimOrNull(payload.name)
     ?? trimOrNull(payload.keeper)
     ?? trimOrNull(payload.keeper_name)
     ?? trimOrNull(data.name)
     ?? trimOrNull(data.keeper)
     ?? trimOrNull(data.keeper_name)
+  const keeperId = engineName === null ? undefined : keeperIdOfEngine.get(engineName)
+  if (keeperId === undefined) return null
 
   const observation = isJsonRecord(payload.observation) ? payload.observation : null
   const preview = observation && isJsonRecord(observation.preview)
@@ -727,7 +743,7 @@ export function decodePersonalKeeperObserverFrame(
 
   return {
     eventType,
-    keeper,
+    keeperId,
     summary,
     textTail,
     activity,

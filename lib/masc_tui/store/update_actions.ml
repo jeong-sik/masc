@@ -1844,6 +1844,11 @@ let active_wardrobe_target (m : Model.t) =
       else Model.wardrobe_target ~keeper m)
   else None
 
+let open_wardrobe_gift_windows (m : Model.t) =
+  match active_wardrobe_target m with
+  | Some target -> (m, [ Cmd.Open_keeper_gift_windows target.keeper ])
+  | None -> (m, [])
+
 let board_recovery_keeper (m : Model.t) =
   Option.bind (board_work_keeper m) (fun keeper ->
     if Board_recovery.shown ~keeper m.knowledge.board_recovery then Some keeper else None)
@@ -3308,6 +3313,7 @@ let rec execute_slash ~now (m : Model.t) cmd =
                 | Cmd.Open_editor_escape_hatch _
                 | Cmd.Open_terminal_program _
                 | Cmd.Start_local_server
+                | Cmd.Open_keeper_gift_windows _
                 | Cmd.Set_bearer_token _
                 | Cmd.Reset_bearer_token_to_default
                 | Cmd.Restart_tui
@@ -6413,6 +6419,7 @@ and execute_action ~now (m : Model.t) action =
                   | Cmd.Open_editor_escape_hatch _
                   | Cmd.Open_terminal_program _
                   | Cmd.Start_local_server
+                  | Cmd.Open_keeper_gift_windows _
                   | Cmd.Set_bearer_token _
                   | Cmd.Reset_bearer_token_to_default
                   | Cmd.Restart_tui

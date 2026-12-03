@@ -20,6 +20,9 @@ let path target =
   "/api/v1/keepers/" ^ percent_encode target.keeper ^ "/items?expected_workspace="
   ^ percent_encode target.workspace
 
+let gift_windows_dashboard_path ~keeper =
+  "/dashboard#/keepers/" ^ percent_encode keeper ^ "/portrait-candle?gift-windows=1"
+
 let item id =
   Option.to_result ~none:("unknown portrait item: " ^ id) (Keeper_portrait_item.of_id id)
 

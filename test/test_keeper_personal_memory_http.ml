@@ -297,7 +297,7 @@ let test_the_ordinary_read_does_not_carry_it () =
 let test_searches_join_the_turn_that_returned_each_fact () =
   with_fixture @@ fun ~base_path ~router ~fx:_ ~admin ~worker ->
   let config = Workspace.default_config base_path in
-  let path = Keeper_types_support.keeper_decision_log_path config keeper_name in
+  let decision_path = Keeper_types_support.keeper_decision_log_path config keeper_name in
   let id = Types.memory_id_of_claim ordinary_claim in
   let other = Types.memory_id_of_claim "another memory" in
   let query = "private query from a connector" in
@@ -308,7 +308,7 @@ let test_searches_join_the_turn_that_returned_each_fact () =
             @ Option.to_list (Option.map (fun ref -> "turn_ref", `String ref) turn) @ owner)
     |> Yojson.Safe.to_string
   in
-  let write bytes = require_ok Fun.id (Fs_compat.save_file_atomic_strict path bytes) in
+  let write bytes = require_ok Fun.id (Fs_compat.save_file_atomic_strict decision_path bytes) in
   let read () =
     let status, raw = get ~router ~headers:admin facts_path in
     check int "facts with search history" 200 status;
@@ -343,11 +343,11 @@ let test_searches_join_the_turn_that_returned_each_fact () =
   let coverage, turns = read () in
   check string "omitted prefix is visible" "partial" (coverage |> member "status" |> to_string);
   check (list (pair string int)) "complete matching row inside the tail" [turn_b, 1] turns;
-  Unix.unlink path;
+  Unix.unlink decision_path;
   let missing, turns = read () in
   check string "absent log" "absent" (missing |> member "status" |> to_string);
   check (list (pair string int)) "absent log has no address" [] turns;
-  Unix.mkdir path 0o700;
+  Unix.mkdir decision_path 0o700;
   let unavailable, _ = read () in
   check string "unreadable log preserves current fact" "unavailable" (unavailable |> member "status" |> to_string)
 ;;

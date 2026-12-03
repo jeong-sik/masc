@@ -7,8 +7,9 @@
     the observers and carries no dataset rows: a reader that shows the named
     dataset reads it again from its own path.
 
-    The server announces and the TUI decodes through this one type, so a
-    dataset added here is a match arm both sides must handle. *)
+    The server announces through this type. The TUI does not use it:
+    [Masc_tui_protocol.Wire_observer] decodes the dataset name with its own
+    table of names, where a name the table lacks becomes [Dataset_other]. *)
 
 type browser_view =
   | Read

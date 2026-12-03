@@ -2,7 +2,7 @@
 
 Every MASC server is a multi-account server. Each kind of client has one way
 in, and the server refuses anything else with `401`: a token from an old
-`masc login --agent`, an `admin.token` file or a `?token=` URL.
+`masc login --agent` or an `admin.token` file.
 
 [한국어](sign-in.ko.md)
 
@@ -56,8 +56,8 @@ themselves. They use the first of these that is set:
 3. `.masc/auth/local-operator.session`
 4. `.masc/auth/local-operator.pat`
 
-When the server refuses the saved session, the TUI signs in again with
-`.masc/auth/local-operator.key`.
+When the server refuses the saved session, the TUI on this computer signs in
+again with `.masc/auth/local-operator.key`.
 
 ## MCP clients
 
@@ -91,7 +91,7 @@ the `Origin` of the server and the CSRF token of the session:
 ```bash
 MASC=http://127.0.0.1:8935
 BASE=/path/to/workspace
-masc login --base-path "$BASE"   # signs in again and saves a fresh session
+masc login --base-path "$BASE"   # with the server running: signs in with the key, saves a fresh session
 COOKIE="__Host-masc_session=$(cat "$BASE/.masc/auth/local-operator.session")"
 CSRF=$(curl -fsS -H "Cookie: $COOKIE" "$MASC/auth/session" | jq -er .csrf_token)
 admin_curl() {
@@ -128,9 +128,9 @@ belongs in Git or in a message.
 | You see | Why | Do this |
 |---|---|---|
 | `401` `multi-account mode refuses a legacy bearer` | An old token: `masc login --agent`, `admin.token` | Use one of the ways above. For an MCP client, run `masc mcp-config` again. |
-| `401` `multi-account mode reads no credential from a query string` | A token in the URL (`?token=`) | Send the PAT in the `Authorization` header. |
-| The home page `/` has no 「이 컴퓨터에서 로그인」 (sign in on this computer) card | The request did not come from this computer, or the workspace has no `local-operator.key` | Open `http://127.0.0.1:8935/` on the computer that runs the server. Elsewhere, use an invitation. |
-| `masc dashboard`: `… local-operator.key is missing` | The key file is gone. Only the first start writes it. | Sign in with an invitation from another Admin. |
+| `401` `multi-account mode reads no credential from a query string` | A token in the address of an MCP or event-stream request (`?token=`) | Send the PAT in the `Authorization` header. |
+| The home page `/` has no 「이 컴퓨터에서 로그인」 (sign in on this computer) card | The request did not come from this computer, the workspace has no `local-operator.key`, or the local operator is disabled or not an Admin | Open `http://127.0.0.1:8935/` on the computer that runs the server. Elsewhere, use an invitation. |
+| `masc dashboard`: `no local operator key is installed`, or `the server has no local operator sign-in` | The key file is gone. Only the first start writes it. | Sign in with an invitation from another Admin. |
 | `masc dashboard`: `refused the local operator: it is disabled or no longer an Admin` | The local operator is disabled or lost its Admin role | Another Admin enables it or grants Admin again under Account, Members. |
 | `masc dashboard` ends with `Nothing was sent.` | The kernel names no server of this workspace on that port | Start the server, or pass the `--base-path` and `--port` it runs with. |
 | The link page: the link expired or was already used | A link works once, for two minutes | Run `masc dashboard` again. |

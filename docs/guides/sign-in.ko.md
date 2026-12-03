@@ -1,8 +1,8 @@
 # 로그인하기
 
 MASC 서버는 모두 다계정 서버입니다. 클라이언트마다 들어오는 길이 하나씩 있습니다.
-그 밖의 자격은 서버가 `401`로 거절합니다. 옛 `masc login --agent`가 만든 토큰,
-`admin.token` 파일, `?token=` 주소가 그렇습니다.
+그 밖의 자격은 서버가 `401`로 거절합니다. 옛 `masc login --agent`가 만든 토큰과
+`admin.token` 파일이 그렇습니다.
 
 [English](sign-in.md)
 
@@ -53,8 +53,8 @@ masc dashboard
 3. `.masc/auth/local-operator.session`
 4. `.masc/auth/local-operator.pat`
 
-서버가 저장된 세션을 거절하면 TUI가 `.masc/auth/local-operator.key`로 다시
-로그인합니다.
+서버가 저장된 세션을 거절하면 이 컴퓨터의 TUI가 `.masc/auth/local-operator.key`로
+다시 로그인합니다.
 
 ## MCP 클라이언트
 
@@ -88,7 +88,7 @@ CSRF 토큰을 같이 보냅니다.
 ```bash
 MASC=http://127.0.0.1:8935
 BASE=/path/to/workspace
-masc login --base-path "$BASE"   # 다시 로그인해 새 세션을 저장합니다
+masc login --base-path "$BASE"   # 서버가 떠 있으면 key 로 로그인해 새 세션을 저장합니다
 COOKIE="__Host-masc_session=$(cat "$BASE/.masc/auth/local-operator.session")"
 CSRF=$(curl -fsS -H "Cookie: $COOKIE" "$MASC/auth/session" | jq -er .csrf_token)
 admin_curl() {
@@ -125,9 +125,9 @@ GitHub나 Google 로그인 클라이언트가 있어야 합니다.
 | 보이는 것 | 이유 | 할 일 |
 |---|---|---|
 | `401` `multi-account mode refuses a legacy bearer` | 옛 토큰입니다: `masc login --agent`, `admin.token` | 위의 길 중 하나를 씁니다. MCP 클라이언트는 `masc mcp-config`를 다시 실행합니다. |
-| `401` `multi-account mode reads no credential from a query string` | 주소에 토큰을 넣었습니다(`?token=`) | PAT를 `Authorization` 헤더로 보냅니다. |
-| 첫 화면 `/`에 「이 컴퓨터에서 로그인」 카드가 없다 | 이 컴퓨터에서 온 요청이 아니거나, 작업 공간에 `local-operator.key`가 없습니다 | 서버를 띄운 컴퓨터에서 `http://127.0.0.1:8935/`를 엽니다. 다른 곳에서는 초대로 들어옵니다. |
-| `masc dashboard`: `… local-operator.key is missing` | 키 파일이 없습니다. 처음 띄울 때만 만들어집니다. | 다른 Admin의 초대로 로그인합니다. |
+| `401` `multi-account mode reads no credential from a query string` | MCP나 이벤트 스트림 요청의 주소에 토큰을 넣었습니다(`?token=`) | PAT를 `Authorization` 헤더로 보냅니다. |
+| 첫 화면 `/`에 「이 컴퓨터에서 로그인」 카드가 없다 | 이 컴퓨터에서 온 요청이 아니거나, 작업 공간에 `local-operator.key`가 없거나, 로컬 운영자가 꺼졌거나 Admin이 아닙니다 | 서버를 띄운 컴퓨터에서 `http://127.0.0.1:8935/`를 엽니다. 다른 곳에서는 초대로 들어옵니다. |
+| `masc dashboard`: `no local operator key is installed` 또는 `the server has no local operator sign-in` | 키 파일이 없습니다. 처음 띄울 때만 만들어집니다. | 다른 Admin의 초대로 로그인합니다. |
 | `masc dashboard`: `refused the local operator: it is disabled or no longer an Admin` | 로컬 운영자가 꺼졌거나 Admin이 아닙니다 | 다른 Admin이 Account → Members에서 켜거나 Admin을 다시 줍니다. |
 | `masc dashboard`가 `Nothing was sent.`로 끝난다 | 커널이 그 포트에서 이 작업 공간의 서버를 찾지 못했습니다 | 서버를 띄우거나, 서버가 쓰는 `--base-path`와 `--port`를 넘깁니다. |
 | 링크 페이지: 링크가 만료됐거나 이미 쓰였다 | 링크는 한 번만, 2분 안에 씁니다 | `masc dashboard`를 다시 실행합니다. |

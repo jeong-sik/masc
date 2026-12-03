@@ -66,23 +66,11 @@ type dataset =
           server attempted a runtime.toml commit, or a server-run account
           login rewrote a credential file whose email it lists. A CLI or a
           hand edit is not announced. *)
-  | Connectors
-      (** What [GET /api/v1/gate/connectors] and the connector name pages
-          project: gateway and poll states, ready records, startup errors,
-          directories, bindings, learned names and trigger policies. *)
   | Keeper_oauth_attempts of { keeper : string }
       (** The OAuth login attempts {!Keeper_oauth_pending} holds for
           [keeper], which [GET /api/v1/keepers/oauth/attempt-status] reads.
           The event names the Keeper only: no provider, attempt id, state,
           code or consent URL. *)
-  | Skill_activations of { keeper : string }
-      (** A Skill activation ledger row written in one of [keeper]'s turns:
-          an activation, a delivery, an action or a rejected transition, which
-          the Tools Skill record ([GET /dashboard/tools?keeper=]) and the Skill
-          usage counts ([GET /api/v1/skills]) read. *)
-  | Skill_catalog
-      (** A new Skill catalog snapshot was published, which
-          [GET /api/v1/skills] and the Tools call scope read. *)
   | Clients
       (** What [GET /api/v1/dashboard/clients] lists from the workspace: an
           agent record's row ({!Workspace_agent_record}) or a purge. Keeper
@@ -158,10 +146,7 @@ module Kind : sig
     | Harness_verdicts
     | Goals
     | Runtime_config
-    | Connectors
     | Keeper_oauth_attempts
-    | Skill_activations
-    | Skill_catalog
     | Clients
     | Account_emails
     | Provider_usage

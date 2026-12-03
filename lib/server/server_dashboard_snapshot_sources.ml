@@ -29,7 +29,7 @@ let components_of_input input =
     | Keeper {change = Turn | Turn_preview | Chat
         | Native_tasks | Child_content | Memory_journal | Async_requests; _}
     | Dataset (Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests | Harness_verdicts | Goals
-        | Connectors | Keeper_metrics _ | Skill_activations _ | Skill_catalog
+        | Keeper_metrics _
         | Clients | Account_emails | Provider_usage | Provider_standing
         | Keeper_costs | Runtime_probe | Runtime_metrics
         | Lanes | Machine_live _ | Play_room _ | Lane_addons _

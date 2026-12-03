@@ -61,21 +61,16 @@ let observations = function
   | Dataset (Keeper_metrics { keeper = name }) ->
       keeper name [`Keeper_turns]
       @ workspace [`Model_metrics; `Telemetry]
-  | Dataset (Skill_activations { keeper = name }) ->
-      keeper name [`Skill_activations]
-      @ workspace [`Skill_usage]
   | Dataset (Memory_health { keeper = name }) ->
       keeper name [`Keeper_memory_health]
   | Dataset Verification_requests -> workspace [`Verification_requests]
   | Dataset Runtime_probe -> workspace [`Runtime_probe]
   | Dataset Runtime_config -> workspace [`Runtime_resolved; `Tools; `Skills]
-  | Dataset Skill_catalog -> workspace [`Tools; `Skills; `Skill_usage; `Tool_metrics]
   | Dataset (Provider_usage | Provider_standing | Account_emails) ->
       workspace [`Runtime_resolved]
   | Dataset (Runtime_metrics | Keeper_costs) -> workspace [`Model_metrics; `Telemetry]
   | Dataset Clients -> workspace [`Ide_presence]
   | Dataset Repositories -> workspace [`Ide_presence; `Ide_events]
-  | Dataset Connectors -> workspace [`Gate]
   | Dataset (Candle_ledger | Candle_shop_receipts | Backlog | Goals | Harness_verdicts | Lanes | Machine_live _ | Play_room _
       | Lane_addons _ | Browser_observation _ | Keeper_oauth_attempts _
       | World_memory | Play_seats | Dashboard_observation _) -> []

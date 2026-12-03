@@ -1550,7 +1550,7 @@ let apply_sse_freshness ~now ~stream ~freshness (m : Model.t) =
   | Health.Workspace_mismatch { expected_instance; observed_instance } ->
       (* The current epoch's rejection applies to the workspace even when the
          operator has already left the tab that detected it. *)
-      Update_http.handle_workspace_mismatch ~now
+      Update_incident.handle_workspace_mismatch ~now
         ~expected:(Some expected_instance) ~observed:(Some observed_instance)
         ~message:"SSE stream reported 409 workspace_mismatch" local
   | Health.Reconnecting { reason = Health.Http_status 401; _ }
@@ -1864,7 +1864,7 @@ let apply_chat_stream_done ~now ~keeper ~request_id ~is_btw ~result (m : Model.t
         let drafts =
           Drafts.fail_btw ~request_id ~reason:(Msg.http_error_detail err) m.drafts
         in
-        Update_http.record_http_incident ~now
+        Update_incident.record_http_incident ~now
           ~source:(Health.Source_keeper keeper)
           ~context:(Say.make ~ko:"/btw 질의" ~en:"/btw query")
           err { m with drafts }
@@ -1905,7 +1905,7 @@ let apply_chat_stream_done ~now ~keeper ~request_id ~is_btw ~result (m : Model.t
             ({ m with fleet; drafts }, reads m.epoch))
     | Error err when Option.equal Drafts.equal_tx_state tx_state_opt (Some Drafts.No_operation_record) ->
         let fleet = Fleet_store.finish_chat_stream ~keeper ~request_id ~error:None m.fleet in
-        Update_http.record_http_incident ~now ~source:(Health.Source_keeper keeper) ~context err { m with fleet }
+        Update_incident.record_http_incident ~now ~source:(Health.Source_keeper keeper) ~context err { m with fleet }
     | Error err
       when refused_by_another_instance err && accepted
       ->
@@ -1914,7 +1914,7 @@ let apply_chat_stream_done ~now ~keeper ~request_id ~is_btw ~result (m : Model.t
            and sends the request to [Confirming_delivery], where the next
            epoch's history settles it. Marking it failed here would keep a
            failure row beside a reply the history delivers. *)
-        Update_http.record_http_incident ~now
+        Update_incident.record_http_incident ~now
           ~source:(Health.Source_keeper keeper) ~context err m
     | Error err ->
         let refusal =
@@ -1930,7 +1930,7 @@ let apply_chat_stream_done ~now ~keeper ~request_id ~is_btw ~result (m : Model.t
         let drafts =
           if rejected then Drafts.mark_failed_retryable ~now ~request_id ~reason:detail m.drafts
           else Drafts.mark_confirming ~now ~request_id m.drafts in
-        let next, inc_cmds = Update_http.record_http_incident ~now
+        let next, inc_cmds = Update_incident.record_http_incident ~now
             ~source:(Health.Source_keeper keeper) ~context err { m with fleet; drafts } in
         (next, inc_cmds @ (if rejected then [hist_cmd next.epoch] else reads next.epoch))
 

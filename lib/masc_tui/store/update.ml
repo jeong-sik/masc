@@ -252,7 +252,7 @@ let apply_server_health ~now (m : Model.t)
       let probe_cmd = Cmd.Http_get { epoch = next.epoch; req = auth_probe_req } in
       (next, [ guard_cmd; sync_cmd; probe_cmd ])
   | Error (Msg.Workspace_mismatch { expected_instance; observed_instance; message; _ }) ->
-      Update_http.handle_workspace_mismatch ~now ~expected:expected_instance
+      Update_incident.handle_workspace_mismatch ~now ~expected:expected_instance
         ~observed:observed_instance ~message m
   | Error (Msg.Transport Health.Connect_refused as err) ->
       let freshness = { m.freshness with server_offline = true } in
@@ -264,7 +264,7 @@ let apply_server_health ~now (m : Model.t)
         }
       in
       let m1, _ =
-        Update_http.record_http_incident ~now ~source:Health.Source_client_http
+        Update_incident.record_http_incident ~now ~source:Health.Source_client_http
           ~context:(Say.make ~ko:"서버 헬스 확인" ~en:"Server health check")
           err { m with freshness; nav; inline_modal = None; ask_modal = None }
       in
@@ -300,7 +300,7 @@ let apply_server_health ~now (m : Model.t)
            | Health.Other_io _ )
        | Msg.Http_error _
        | Msg.Decode_error _ ) as err) ->
-      Update_http.record_http_incident ~now ~source:Health.Source_client_http
+      Update_incident.record_http_incident ~now ~source:Health.Source_client_http
         ~context:(Say.make ~ko:"서버 헬스 확인" ~en:"Server health check")
         err m
 

@@ -1,0 +1,20 @@
+(** The proof verification script counts one "Closed under the global context"
+    line per theorem below: none of them may depend on any axiom. *)
+
+From MascChatOperationReducer Require Import ChatOperationReducerLaws.
+
+Print Assumptions all_enumerations_complete_and_nodup.
+Print Assumptions is_terminal_characterization_iff.
+Print Assumptions classify_batch_role_characterization_iff.
+Print Assumptions batch_member_universal_refusal_iff.
+Print Assumptions batch_leader_edit_frozen_precedence_iff.
+Print Assumptions terminal_states_absorb_all_commands_iff.
+Print Assumptions effect_next_state_and_terminal_input_scrubbing_iff.
+Print Assumptions queued_commands_exact_outcome_iff.
+Print Assumptions running_commands_and_validation_precedence_iff.
+Print Assumptions error_not_queued_and_not_running_iff.
+Print Assumptions symbolic_record_invariants_preserved.
+Print Assumptions tla_owner_operation_safety_invariants.
+Print Assumptions bug_start_uses_stale_prepared_input_refuted.
+Print Assumptions bug_fifo_inversion_and_double_start_refuted.
+Print Assumptions koo_composite_reachability_guards.

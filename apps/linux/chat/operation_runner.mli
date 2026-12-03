@@ -20,9 +20,9 @@ type event =
   | Show of Keeper_chat_wire_t.frame
   | Reload_history
   | Record_changed of Chat_operation.record  (** Save the record: the server took the request. *)
-  | Sign_in of Chat_operation.shown
-      (** The token was refused; the record stays on disk for after sign-in.
-          A screen that stays up passes what it showed to [Chat_operation.restore]. *)
+  | Sign_in of Chat_operation.after_sign_in
+      (** Keep the record, stop and sign in again. A screen that stays up
+          passes the previous attempt's result to [Chat_operation.restore]. *)
   | Ended of Chat_operation.ending  (** Delete the record and mark the message. *)
   | Interrupted of Chat_operation.interruption
       (** A POST or the lookup brought no answer, and why; the operation

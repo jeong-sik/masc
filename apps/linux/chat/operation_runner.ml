@@ -10,7 +10,7 @@ type event =
   | Show of Keeper_chat_wire_t.frame
   | Reload_history
   | Record_changed of C.record
-  | Sign_in of C.shown
+  | Sign_in of C.after_sign_in
   | Ended of C.ending
   | Interrupted of C.interruption
 
@@ -21,11 +21,11 @@ type next =
   | Look_up of { after_ms : int }
   | Stop
 
-let carry_out ~on_event (operation : C.t) commands =
+let carry_out ~on_event commands =
   List.fold_left
     (fun next (command : C.command) ->
       match (next, command) with
-      | Stop, (Show _ | Reload_history | Post _ | Look_up _ | Sign_in | End _) ->
+      | Stop, (Show _ | Reload_history | Post _ | Look_up _ | Sign_in _ | End _) ->
         (* The operation ended or asked for sign-in; it sends nothing after. *)
         Stop
       | (Keep_reading | Post _ | Look_up _), Show frame ->
@@ -36,8 +36,8 @@ let carry_out ~on_event (operation : C.t) commands =
         next
       | (Keep_reading | Post _ | Look_up _), Post { since_seq; after_ms } -> Post { since_seq; after_ms }
       | (Keep_reading | Post _ | Look_up _), Look_up { after_ms } -> Look_up { after_ms }
-      | (Keep_reading | Post _ | Look_up _), Sign_in ->
-        on_event (Sign_in operation.shown);
+      | (Keep_reading | Post _ | Look_up _), Sign_in after_sign_in ->
+        on_event (Sign_in after_sign_in);
         Stop
       | (Keep_reading | Post _ | Look_up _), End ending ->
         on_event (Ended ending);
@@ -53,7 +53,7 @@ let run transport ~body ~on_event (operation, commands) =
        ());
     let after, commands = C.handle operation input in
     if after.record <> operation.record then on_event (Record_changed after.record);
-    (after, carry_out ~on_event after commands)
+    (after, carry_out ~on_event commands)
   in
   let rec read pull operation =
     let input =
@@ -86,4 +86,4 @@ let run transport ~body ~on_event (operation, commands) =
       let operation, next = handle operation (Looked_up answer) in
       loop operation next
   in
-  loop operation (carry_out ~on_event operation commands)
+  loop operation (carry_out ~on_event commands)

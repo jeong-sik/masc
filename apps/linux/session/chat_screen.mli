@@ -34,8 +34,8 @@ type request =
   | Send of { text : string }
       (** Make the request, save its record, then run it: [Started] or
           [Send_refused] comes back. *)
-  | Run of { record : Chat_operation.record; request : Stream_request.t; shown : Chat_operation.shown option }
-      (** Resume a saved record: [Chat_operation.restore ?shown]. *)
+  | Run of { record : Chat_operation.record; request : Stream_request.t; after_sign_in : Chat_operation.after_sign_in option }
+      (** Resume a saved record: [Chat_operation.restore ?after_sign_in]. *)
 
 (** What the worker answers. *)
 type reply =
@@ -76,9 +76,8 @@ type t = {
   activity : activity;
   saved : (Chat_operation.record * Stream_request.t) list;
       (** Saved messages waiting for the one running to end, oldest first. *)
-  shown_at_sign_in : (string * Chat_operation.shown) list;
-      (** What the screen showed of a run the token refusal stopped, by
-          request id, so it resumes after sign-in where it was. *)
+  after_sign_in : (string * Chat_operation.after_sign_in) list;
+      (** How to resume each request that stopped for sign-in. *)
 }
 
 val create : keeper:string -> t * request list

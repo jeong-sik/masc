@@ -33,7 +33,7 @@ let requests =
           | S.Read_history After_end -> Format.pp_print_string ppf "Read_history After_end"
           | S.Read_history (Earlier cursor) -> Format.fprintf ppf "Read_history (Earlier %S)" cursor
           | Send { text } -> Format.fprintf ppf "Send %S" text
-          | Run { record; shown; request = _ } -> Format.fprintf ppf "Run %s shown=%b" record.request_id (Option.is_some shown))
+          | Run { record; after_sign_in; request = _ } -> Format.fprintf ppf "Run %s after_sign_in=%b" record.request_id (Option.is_some after_sign_in))
         ppf requests)
     (fun a b ->
       List.equal
@@ -41,7 +41,7 @@ let requests =
           match (x, y) with
           | S.Read_history a, S.Read_history b -> a = b
           | Send a, Send b -> a.text = b.text
-          | Run a, Run b -> a.record = b.record && Option.is_some a.shown = Option.is_some b.shown
+          | Run a, Run b -> a.record = b.record && a.after_sign_in = b.after_sign_in
           | (Read_history _ | Send _ | Run _), _ -> false)
         a b)
 
@@ -54,7 +54,7 @@ let check_requests name expected (_, actual) = Alcotest.check requests name expe
 let run_ids requests =
   List.filter_map
     (function
-      | S.Run { record; shown = _; request = _ } -> Some record.request_id
+      | S.Run { record; after_sign_in = _; request = _ } -> Some record.request_id
       | Read_history _ | Send _ -> None)
     requests
 
@@ -142,13 +142,13 @@ let sign_in_and_resume () =
   let t, _ = send t "hi" in
   let t, _ = S.handle t (Started { request_id = "op-1"; text = "hi" }) in
   let t, _ = S.handle t (event "op-1" (Show (text_frame "half"))) in
-  let t, _ = S.handle t (event "op-1" (Sign_in Chat_operation.nothing_shown)) in
+  let t, _ = S.handle t (event "op-1" (Sign_in (Replay_after_lookup Chat_operation.nothing_shown))) in
   Alcotest.(check bool) "sign in" true (t.notice = Some Token_refused);
   Alcotest.(check bool) "idle" true (idle t);
   let body = Stream_request.body (Stream_request.make ~keeper:"imp" ~request_id:"op-1" ~message:"hi") ~since_seq:None in
   let saved = record ~body "op-1" in
   let t, run = S.resume t saved in
-  Alcotest.check requests "resumes with what it showed" [ Run { record = saved; request = Stream_request.make ~keeper:"imp" ~request_id:"op-1" ~message:"hi"; shown = Some Chat_operation.nothing_shown } ] run;
+  Alcotest.check requests "resumes with what it showed" [ Run { record = saved; request = Stream_request.make ~keeper:"imp" ~request_id:"op-1" ~message:"hi"; after_sign_in = Some (Replay_after_lookup Chat_operation.nothing_shown) } ] run;
   Alcotest.(check (option string)) "the live reply goes on" (Some "half") (live_text t);
   Alcotest.(check bool) "the refusal is old news" true (t.notice = None);
   check_requests "a record already running is ignored" [] (S.resume t saved)

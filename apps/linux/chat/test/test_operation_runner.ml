@@ -136,7 +136,9 @@ let refused_token () =
   let script = { (new_script ()) with posts = [ as_inputs (take 3 response) @ [ Some C.Unauthorized ] ] } in
   let events = run script (C.submit (record ())) in
   (match last events with
-   | R.Sign_in shown -> Alcotest.(check bool) "hands back what was shown" true (not (C.Position_set.is_empty shown.received))
+   | R.Sign_in (Replay_after_lookup shown) ->
+     Alcotest.(check bool) "hands back what was shown" true (not (C.Position_set.is_empty shown.received))
+   | Sign_in First_post_refused -> Alcotest.fail "a turn with frames might have been admitted"
    | Show _ | Reload_history | Record_changed _ | Ended _ | Interrupted _ -> Alcotest.fail "no sign-in");
   Alcotest.(check int) "one POST only" 1 (List.length script.bodies)
 

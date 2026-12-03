@@ -18,7 +18,7 @@ type history_read =
 type request =
   | Read_history of history_read
   | Send of { text : string }
-  | Run of { record : Chat_operation.record; request : Stream_request.t; shown : Chat_operation.shown option }
+  | Run of { record : Chat_operation.record; request : Stream_request.t; after_sign_in : Chat_operation.after_sign_in option }
 
 type reply =
   | History of {
@@ -49,7 +49,7 @@ type t = {
   notice : notice option;
   activity : activity;
   saved : (Chat_operation.record * Stream_request.t) list;
-  shown_at_sign_in : (string * Chat_operation.shown) list;
+  after_sign_in : (string * Chat_operation.after_sign_in) list;
 }
 
 let create ~keeper =
@@ -65,7 +65,7 @@ let create ~keeper =
       notice = None;
       activity = Idle;
       saved = [];
-      shown_at_sign_in = [];
+      after_sign_in = [];
     },
     [ Read_history Latest ] )
 
@@ -94,8 +94,8 @@ let load_earlier t =
 let run_next_saved t =
   match (t.activity, t.saved) with
   | Idle, ((record : Chat_operation.record), request) :: rest ->
-    let shown = List.assoc_opt record.request_id t.shown_at_sign_in in
-    let live = match shown with Some _ -> t.live | None -> Some Live_reply.empty in
+    let after_sign_in = List.assoc_opt record.request_id t.after_sign_in in
+    let live = match after_sign_in with Some _ -> t.live | None -> Some Live_reply.empty in
     let notice =
       match t.notice with
       | Some Token_refused -> None
@@ -106,13 +106,13 @@ let run_next_saved t =
     ( {
         t with
         saved = rest;
-        shown_at_sign_in = List.remove_assoc record.request_id t.shown_at_sign_in;
+        after_sign_in = List.remove_assoc record.request_id t.after_sign_in;
         sent_text = request.message;
         live;
         notice;
         activity = Running record.request_id;
       },
-      [ Run { record; request; shown } ] )
+      [ Run { record; request; after_sign_in } ] )
   | Idle, [] -> (t, [])
   | (Saving _ | Running _ | Reloading_after_end), _ -> (t, [])
 
@@ -144,11 +144,11 @@ let handle_event t ~request_id (event : Operation_runner.event) =
       [] )
   | Reload_history -> (t, [ Read_history Latest ])
   | Record_changed _ -> (t, [])
-  | Sign_in shown ->
+  | Sign_in resume ->
     ( {
         t with
         activity = Idle;
-        shown_at_sign_in = (request_id, shown) :: List.remove_assoc request_id t.shown_at_sign_in;
+        after_sign_in = (request_id, resume) :: List.remove_assoc request_id t.after_sign_in;
         notice = Some Token_refused;
       },
       [] )

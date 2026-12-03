@@ -54,6 +54,10 @@ type shown = {
 
 let nothing_shown = { received = Position_set.empty; ended = Ended_set.empty }
 
+type after_sign_in =
+  | First_post_refused
+  | Replay_after_lookup of shown
+
 type ending =
   | Finished
   | Not_sent
@@ -101,7 +105,7 @@ type command =
   | Look_up of { after_ms : int }
   | Show of W.frame
   | Reload_history
-  | Sign_in
+  | Sign_in of after_sign_in
   | End of ending
 
 type t = {
@@ -122,8 +126,12 @@ let submit record =
   ( { record; shown = nothing_shown; phase = Streaming first_attempt },
     [ Post { since_seq = None; after_ms = 0 } ] )
 
-let restore ?(shown = nothing_shown) record =
-  ({ record; shown; phase = Looking_up { failures = 0 } }, [ Look_up { after_ms = 0 } ])
+let restore ?(after_sign_in = Replay_after_lookup nothing_shown) record =
+  let look_up shown = ({ record; shown; phase = Looking_up { failures = 0 } }, [ Look_up { after_ms = 0 } ]) in
+  match after_sign_in with
+  | First_post_refused when not record.accepted -> submit record
+  | First_post_refused -> look_up nothing_shown
+  | Replay_after_lookup shown -> look_up shown
 
 let resume_seq t =
   match Position_set.max_elt_opt t.shown.received with
@@ -243,7 +251,11 @@ let handle t input =
        starts again. *)
     let failures = if attempt.journal_frame_arrived then 0 else attempt.failures + 1 in
     resume t ~failures ~after_ms:(retry_delay_ms ~failures)
-  | Streaming _, Unauthorized -> ({ t with phase = Signed_out }, [ Sign_in ])
+  | Streaming { since_seq = None; started = false; journal_frame_arrived = false; _ }, Unauthorized
+    when not t.record.accepted ->
+    (* The HTTP authentication gate answered before the first admission. *)
+    ({ t with phase = Signed_out }, [ Sign_in First_post_refused ])
+  | Streaming _, Unauthorized -> ({ t with phase = Signed_out }, [ Sign_in (Replay_after_lookup t.shown) ])
   | Streaming attempt, Refused -> (
     match attempt.since_seq with
     | None ->
@@ -265,7 +277,7 @@ let handle t input =
   | Looking_up { failures }, Looked_up (No_answer _) ->
     let failures = failures + 1 in
     ({ t with phase = Looking_up { failures } }, [ Look_up { after_ms = retry_delay_ms ~failures } ])
-  | Looking_up _, Looked_up Token_refused -> ({ t with phase = Signed_out }, [ Sign_in ])
+  | Looking_up _, Looked_up Token_refused -> ({ t with phase = Signed_out }, [ Sign_in (Replay_after_lookup t.shown) ])
   | Looking_up _, Looked_up Lookup_refused ->
     (* The server will not say, so neither sending again nor 「보내지 않음」 is safe. *)
     finish t Unconfirmed ~after:[ Reload_history ]

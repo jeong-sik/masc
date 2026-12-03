@@ -114,8 +114,13 @@ let chat ~sw env store ~post ~connection ~keeper (request : Chat_screen.request)
     | Ok () ->
       reply (Started { request_id; text });
       run_operation ~sw env store ~post ~connection ~keeper record (Chat_operation.submit record) request)
-  | Run { record; request; shown } ->
-    run_operation ~sw env store ~post ~connection ~keeper record (Chat_operation.restore ?shown record) request
+  | Run { record; request; after_sign_in } ->
+    let after_sign_in =
+      match (connection.server.credential, after_sign_in) with
+      | Bearer _, Some Chat_operation.First_post_refused -> None
+      | Bearer _, (Some (Replay_after_lookup _) | None) | Session _, _ -> after_sign_in
+    in
+    run_operation ~sw env store ~post ~connection ~keeper record (Chat_operation.restore ?after_sign_in record) request
 
 let run env ~getenv ~config ~records ~commands ~answers =
   let post answer = Mailbox.push answers answer in

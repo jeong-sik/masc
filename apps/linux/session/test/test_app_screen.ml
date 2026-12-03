@@ -211,9 +211,9 @@ let ended_while_disconnected () =
    connect. *)
 let two_refusals () =
   let t = streaming (streaming (connected ()) "imp" "op-1") "elf" "op-2" in
-  let t, _ = A.answer t (event "imp" "op-1" (Sign_in Chat_operation.nothing_shown)) in
+  let t, _ = A.answer t (event "imp" "op-1" (Sign_in (Replay_after_lookup Chat_operation.nothing_shown))) in
   Alcotest.(check bool) "back to the form" true (is_form t);
-  let t, _ = A.answer t (event "elf" "op-2" (Sign_in Chat_operation.nothing_shown)) in
+  let t, _ = A.answer t (event "elf" "op-2" (Sign_in (Replay_after_lookup Chat_operation.nothing_shown))) in
   let t, _ = connect_as t "u-1" in
   Alcotest.(check string) "the second chat stopped too" "idle" (activity t "elf");
   let _, resumed = A.answer t (records mine.scope [ record "imp" "op-1"; record "elf" "op-2" ]) in
@@ -228,13 +228,13 @@ let old_token_refused () =
   let newer : Settings.t = { settings with credential = Token "t-2" } in
   let t, _ = connect_as ~settings:newer t "u-1" in
   Alcotest.(check string) "the same account's chat" "running op-1" (activity t "imp");
-  let t, again = A.answer t (event "imp" "op-1" (Sign_in Chat_operation.nothing_shown)) in
+  let t, again = A.answer t (event "imp" "op-1" (Sign_in (Replay_after_lookup Chat_operation.nothing_shown))) in
   Alcotest.(check bool) "still connected" false (is_form t);
   Alcotest.(check (list string)) "reads the records again" [ "load records" ] (command_names again);
   let t, _ = A.answer t (Roster { connection = mine; roster = Error Token_refused }) in
   Alcotest.(check bool) "an old list read does not either" false (is_form t);
   let now : Worker.connection = { mine with server = server_of newer } in
-  let t, _ = A.answer t (event ~connection:now "imp" "op-1" (Sign_in Chat_operation.nothing_shown)) in
+  let t, _ = A.answer t (event ~connection:now "imp" "op-1" (Sign_in (Replay_after_lookup Chat_operation.nothing_shown))) in
   Alcotest.(check bool) "the token in use does" true (is_form t)
 
 (* Review P2 of #56877: another server with a Keeper of the same name
@@ -274,7 +274,7 @@ let another_account () =
   let theirs : Settings.t = { settings with credential = Token "t-other" } in
   let t, _ = connect_as ~settings:theirs t "u-2" in
   Alcotest.(check string) "no chat of the first account" "no chat" (activity t "imp");
-  let t, none = A.answer t (event "imp" "op-1" (Sign_in Chat_operation.nothing_shown)) in
+  let t, none = A.answer t (event "imp" "op-1" (Sign_in (Replay_after_lookup Chat_operation.nothing_shown))) in
   Alcotest.(check bool) "still connected" false (is_form t);
   Alcotest.(check (list string)) "nothing read for it" [] (command_names none)
 
@@ -292,7 +292,7 @@ let saved_records_resume () =
 
 let token_refused_once () =
   let t = streaming (connected ()) "imp" "op-1" in
-  let t, _ = A.answer t (event "imp" "op-1" (Sign_in Chat_operation.nothing_shown)) in
+  let t, _ = A.answer t (event "imp" "op-1" (Sign_in (Replay_after_lookup Chat_operation.nothing_shown))) in
   Alcotest.(check bool) "back to the form" true (is_form t);
   let t, _ = connect_as t "u-1" in
   let t, _ = A.answer t (reply "imp" (History { read = Latest; page = Error (No_answer Chat_operation.Went_quiet) })) in
@@ -327,14 +327,17 @@ let session_refused_signs_in_again () =
   let t, _ = A.start () in
   let first = session "c-1" and second = session "c-2" in
   let t = streaming (signed_in t "c-1") "imp" "op-1" in
-  let t, again = A.answer t (event ~connection:first "imp" "op-1" (Sign_in Chat_operation.nothing_shown)) in
+  let t, again = A.answer t (event ~connection:first "imp" "op-1" (Sign_in First_post_refused)) in
   Alcotest.(check string) "signs in again, not the form" "identifying" (state t);
   Alcotest.(check (list string)) "asks the worker" [ "identify" ] (command_names again);
   let t, read = A.answer t (Identified { settings = workspace; result = Ok second }) in
   Alcotest.(check (list string)) "the same scope reads its records again" [ "roster"; "load records" ] (command_names read);
-  let t, resumed = A.answer t (records second.scope [ record "imp" "op-1" ]) in
+  let t, resumed = A.answer t (records second.scope [ { (record "imp" "op-1") with accepted = false } ]) in
   Alcotest.(check (list string)) "the stopped run resumes" [ "run imp op-1" ] (command_names resumed);
   Alcotest.(check (list string)) "with the new session" [ "c-2" ] (chat_tokens resumed);
+  (match resumed with
+   | [ Worker.Chat { request = Run { after_sign_in = Some First_post_refused; _ }; _ } ] -> ()
+   | _ -> Alcotest.fail "the renewed session lost the first POST refusal");
   let t, none = A.answer t (Roster { connection = first; roster = Error Token_refused }) in
   Alcotest.(check (list string)) "the old session's refusal changes nothing" [] (command_names none);
   Alcotest.(check string) "still connected" "connected" (state t);

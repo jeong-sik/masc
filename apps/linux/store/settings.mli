@@ -23,6 +23,14 @@ type t = {
   token : string;
 }
 
+type destination
+(** The connection's HTTP destination and exact Worker credential. *)
+
+val destination_of : server:Uri.t -> token:string -> destination
+val destination : t -> destination
+val destination_key : destination -> string
+(** An opaque digest for local storage keys. *)
+
 type problem =
   | No_server  (** No [server] file, or a blank one. *)
   | Bad_server of string  (** The address is not an absolute http or https URL. *)

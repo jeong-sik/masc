@@ -148,7 +148,7 @@ let set_label (label : GMisc.label) = function
    their status in place, which keeps it too. *)
 let draw_roster t (app : App_screen.t) =
   let rows =
-    match app.roster with
+    match App_screen.roster app with
     | Some (Ok roster) ->
       List.map (fun (row : Keeper_chat_wire_t.keeper_roster_row) -> (row.name, row.status)) roster.rows
       @ List.map
@@ -207,7 +207,7 @@ let set_draft t text =
   end
 
 let draw_chat t (app : App_screen.t) =
-  match Option.bind app.selected (App_screen.chat app) with
+  match Option.bind (App_screen.selected app) (App_screen.chat app) with
   | None ->
     t.transcript#set_text "";
     set_label t.chat_notice None;
@@ -229,17 +229,17 @@ let draw_chat t (app : App_screen.t) =
    window's own notice. *)
 let window_notice (app : App_screen.t) =
   let roster =
-    match app.roster with
+    match App_screen.roster app with
     | Some (Error failure) -> Some ("Keeper 목록: " ^ Notice_text.read_failure failure)
     | Some (Ok _) | None -> None
   in
-  match List.filter_map Fun.id [ app.notice; roster ] with
+  match List.filter_map Fun.id [ App_screen.notice app; roster ] with
   | [] -> None
   | lines -> Some (String.concat "\n" lines)
 
 let draw t (app : App_screen.t) =
   set_label t.notice (window_notice app);
-  match app.connection with
+  match App_screen.connection app with
   | Loading ->
     show_only t ~connect:true;
     t.connect_box#misc#set_sensitive false

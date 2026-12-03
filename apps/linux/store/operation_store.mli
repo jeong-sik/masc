@@ -1,14 +1,15 @@
 (** The records of the operations not ended yet, one JSON file each in a
     folder the app owns (RFC-native-keeper-chat-clients D3). The app saves
     a record before its first POST and when the runner says it changed, and
-    removes it when the operation ends. On start it loads them all and
+    removes it when the operation ends. On start it loads records for the configured destination and
     restores each ([Chat_operation.restore]). A port of the Swift client's
     OperationStore. *)
 
 type t
 
-val make : Eio.Fs.dir_ty Eio.Path.t -> t
-(** The store in this folder; the first save makes it, mode 0700. *)
+val make : Eio.Fs.dir_ty Eio.Path.t -> Settings.destination -> t
+(** The destination's private subdirectory. The first save makes it, mode
+    0700. Unscoped files left at the root are not loaded or removed. *)
 
 val file_name : request_id:string -> string
 (** The file a record goes to: the BLAKE2b-256 hex of its request id and

@@ -127,6 +127,15 @@
 - A Lane Add-on instance that is detached, including by removing its declaration file, now leaves a LaneAddon line naming its instance and installation in the server log and system log (#56929).
 - Coding evaluations now request shutdown for their dedicated Keeper on early failures and retain its server acknowledgement before closing the operator session (#56930).
 - Dashboard Add-ons 카탈로그에서 설치 매니페스트 경로로 이름과 버전이 같은 패키지를 구별하고, 미리보기에서 컨테이너 이미지 확인에 실패하면 해당 패키지 행에 사유를 표시합니다. (#56934)
+- Keep World Memory keyboard focus aligned with its original chronology record during refresh. If that action disappears or changes target, focus returns to the chronology heading. When a Formation Tree row loses all its relationships, focus returns from its relation pager to the surviving memory row (#56859).
+- Restore keyboard focus to a visible World Memory formation row when its category changes during refresh (#56859).
+- Keep keyboard focus on the World Memory map tab when a refresh empties a map that held focus (#56860).
+- Release coverage checks the selected candidate’s history, changelog entries and exemptions independently of the checkout, and reports when shallow history cannot establish the release range (#56933).
+- Before a version bump, the changelog check also recognizes an older fragment when all its entries are already present under their original headings in one release (#56933).
+- The Add-ons instance card now updates after an observation completes without a manual refresh, and each accepted Observe command leaves a LaneAddon log line naming its instance (#56935).
+- The TUI Runtime screen answers `R` again: it refreshes the skill catalog and renames a lane. A wardrobe request on `R` had taken the key on every screen. (#56946)
+- The `url` and `revision_url` returned when an artifact is published open the artifact detail instead of Pulse, and the Artifacts tab opens the revision named by `?revision=` (#56947).
+- Validate development mutation Origins during runtime settings preview, save, and deployment preflight using the same rules as server boot. (#56955)
 
 ### Internal
 
@@ -175,6 +184,8 @@
 - With `MASC_HTTP_PORT` unset, the port masc names for voice sessions, the Keeper OAuth loopback redirect and the derived base URL comes from `[server] http_port` in the `config/connection.toml` this masc build carries, the file a workspace without its own connection.toml already starts from. It was a constant in code; the value is still 8935. The env snapshot shows the same port (#56878, #56516).
 - The connection.toml parser moved from `Workspace_connection` to `Connection_toml` in masc.config. `Masc_network_defaults.masc_http_default_port`, `masc_http_default_port_s` and the unused `Env_config_core.masc_http_port_int` are gone (#56878, #56516).
 - `Masc_network_defaults` no longer holds the Vite dev-server origins or the OpenTelemetry values (#56845, #56516).
+- The TUI Work screen's Inbox sub-tab renderer moves from `work_views.ml` into the new `work_inbox_view.ml` (ten items, 1,551 lines; two calls now name `Work_views.`). `work_views.ml` goes from 5,083 to 3,532 lines and nothing changes on screen (#56939).
+- Remove `Server_workspace_health_line` and the `Mission` surface of `Server_observation_refresh`. Nothing called the module after the mission read code was removed and nothing started a refresh for the surface; the `masc.server` library interface no longer has them. The Operator Digest keeps the same input rule under its own name (#56952).
 
 ### Changed
 
@@ -293,6 +304,9 @@
 - `Edit` and `Write` no longer answer `file_tool_endpoint_unsupported`. A Keeper whose sandbox is Docker or a microVM is refused with `endpoint_requires_remote_ssh_sandbox` when it names an endpoint (#56899).
 - A write that named an endpoint carries no file target: that endpoint holds its own copy of the Keeper's folder, so the TUI does not open the file of the same name in the Keeper's workspace (#56899).
 - Keepers now return to their own chapel and eclipse views in the Dashboard and TUI. Their name determines the painting, viewpoint and light while their outfit changes. (#56924)
+- Make World Memory map filters faster by reusing recorded relationships and recalculating only the paths for visible memories. (#56923)
+- Keepers compare recurring reports with prior cases, link evidence to the existing owner, and verify the original failure after a shared fix (#56936).
+- Speed up the first render of Dashboard Markdown by checking block grammar before running Marked's tokenizer rules. (#56937)
 
 ### Added
 
@@ -353,6 +367,10 @@
 - `Edit` and `Write` take an optional `endpoint`: a Keeper whose own sandbox is `remote_ssh` writes, for that one call, in its own folder on another SSH endpoint registered in `[exec.ssh.endpoints]`. The rule `Execute`, `Read` and `Grep` use decides the endpoint, so an unregistered name and a `private_home` account the Keeper does not run on are refused before anything connects. A file in the Keeper's folder there is written without approval, as on its own endpoint, and a path under that endpoint's `allowed_paths` asks the Gate about that endpoint (#56899).
 - Musicians can invite a Keeper to a saved Music Studio project. The Keeper can read score tracks, add MIDI phrases and edit WAV clips from the same project in the Music Lane (#56920).
 - Look for the pattern of your Keeper’s chapel candles among the stars in its eclipse sky. (#56925)
+- Follow offscreen relationships directly from a selected World Memory on the map. The shortcut shows the recorded direction and relation type, then centers the chosen memory while preserving page scroll (#56860).
+- The Linux app's chat library reads chat/stream, builds the live reply by
+  the TUI's rules and resumes a sent message over piaf, all without GTK
+  (#56875).
 
 ### Removed
 
@@ -385,6 +403,7 @@
 - The TUI can display a refreshed Keeper row sooner after a background frame wrote nothing to the terminal (#56753).
 - Repeated TUI planning reads reuse the prepared response and its ETag for the same execution observation (#56774).
 - The operator's Keeper roster reuses recent tool names when it reads the same metrics window again (#56910).
+- The operator's Keeper roster shares its workspace profile read with the persistent-agent scan, reducing time spent opening configuration files (#56948).
 
 ### Documentation
 

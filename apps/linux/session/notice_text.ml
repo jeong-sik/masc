@@ -8,7 +8,7 @@ let interruption : Chat_operation.interruption -> string = function
 
 let read_failure : Masc_desktop_net.Server_reads.failure -> string = function
   | Token_refused -> "토큰이 거절됐어요. 다시 연결해 주세요."
-  | No_answer why -> Printf.sprintf "기록을 읽지 못했어요. %s." (interruption why)
+  | No_answer why -> Printf.sprintf "서버에서 읽지 못했어요. %s." (interruption why)
   | Refused status -> Printf.sprintf "서버가 읽기를 거절했어요(HTTP %d)." status
   | Unreadable message -> Printf.sprintf "서버 답을 읽지 못했어요: %s" message
 

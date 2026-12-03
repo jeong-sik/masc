@@ -783,6 +783,9 @@ let complete_stream_http
       in
       let shared_attempt = Generation_dispatch.prepare config.generation_authority
         ~url ~headers ~body_sha256:serialized.body_sha256 in
+      let on_responses_terminal =
+        Option.map (fun grant evidence -> Generation_dispatch.terminal (Some grant) ~evidence)
+          shared_attempt in
       match
         try
           with_request_metadata ~body:body_with_stream (fun () ->
@@ -1127,7 +1130,6 @@ let complete_stream_http
                           | None -> ()
                           | Some evt -> dispatch ([ evt ], None)))
                        ~on_data:(fun ~event_type data ->
-                         observe_wire_chunk data;
                          let () =
                            let events =
                              match http_codec with
@@ -1167,6 +1169,7 @@ let complete_stream_http
                                   , None ))
                              | Provider_http_codec.Openai_responses ->
                                Streaming.responses_sse_to_events
+                                 ?on_terminal:on_responses_terminal
                                  (get_state ())
                                  event_type
                                  data
@@ -1267,6 +1270,7 @@ let complete_stream_http
                              | Provider_http_codec.Ollama_chat ->
                                [], None (* unreachable: handled above *)
                            in
+                           observe_wire_chunk data;
                            dispatch events
                          in
                          continue_unless_failed ())

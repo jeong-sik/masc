@@ -616,6 +616,9 @@ val validate_output_schema_request : t -> (unit, string) result
     format rather than Chat Completions. *)
 val request_path_targets_responses_api : string -> bool
 
+(** Whether the physical HTTP sender recognizes this protocol's terminal evidence. *)
+val supports_shared_generation_dispatch : kind:provider_kind -> request_path:string -> bool
+
 (** Validate that [request_path] names a wire format implemented by this
     provider kind. OpenAI Responses API paths require [OpenAI_compat] and use a
     Responses-specific sync serializer/parser. *)

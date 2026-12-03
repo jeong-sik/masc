@@ -86,7 +86,7 @@ let provider_parse_failure ?parser message =
     [content_inline_reasoning] is the caller-resolved catalog contract for
     reasoning embedded in the content channel; it reaches the
     OpenAI-compatible and GLM chat codecs, whose sync parser can split it. *)
-let parse_sync_response_projected ~project
+let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 200)
       ?(content_inline_reasoning = Capabilities.No_content_inline_reasoning)
       ~http_codec
       ~provider_kind
@@ -105,7 +105,9 @@ let parse_sync_response_projected ~project
     | Provider_http_codec.Ollama_chat ->
       without_observation
         (match Backend_ollama.parse_ollama_response_with_json ~content_inline_reasoning body with
-         | Ok (json, response) -> Ok (project json response)
+         | Ok (json, response) ->
+           Generation_dispatch.terminal generation_dispatch ~evidence:body;
+           Ok (project json response)
          | Error (Backend_ollama.Provider_error { detail; error_type }) ->
            Error
              (Http_client.ProviderFailure
@@ -113,7 +115,13 @@ let parse_sync_response_projected ~project
          | Error ((Unfinished_response | Malformed_response _) as error) ->
            provider_parse_failure ~parser:"ollama" (Backend_ollama.response_error_message error))
     | Provider_http_codec.Openai_responses ->
-      (match Backend_openai_responses.parse_response_with_json body with
+      let on_terminal =
+        if http_status = 200 then
+          Option.map (fun grant () -> Generation_dispatch.terminal (Some grant) ~evidence:body)
+            generation_dispatch
+        else None
+      in
+      (match Backend_openai_responses.parse_response_with_json ?on_terminal body with
        | Ok (json, { response; lifecycle }) -> Ok (project json response, Some lifecycle)
        | Error { detail = message; lifecycle } ->
          Error
@@ -259,13 +267,30 @@ let parse_sync_response_projected ~project
          }))
 ;;
 
-let parse_sync_response_observed ?content_inline_reasoning ~http_codec ~provider_kind body =
-  parse_sync_response_projected ~project:(fun _ response -> response)
-    ?content_inline_reasoning ~http_codec ~provider_kind body
+let foreground_response ~http_codec ~http_status json response =
+  match http_codec with
+  | Provider_http_codec.Openai_responses ->
+    (match Responses_lifecycle.response json with
+     | Ok { status = Completed | Incomplete; _ } when http_status <> 202 && http_status <> 206 ->
+       Ok response
+     | Ok { status = Completed | Incomplete | Queued | In_progress | Failed | Cancelled | Other _; _ }
+     | Error _ ->
+       Error (Http_client.ProviderFailure
+         { kind = Http_client.Provider_interrupted
+         ; message = "Responses API did not return a completed foreground response" }))
+  | Anthropic_messages | Openai_chat | Ollama_chat | Gemini_generate_content | Glm_chat -> Ok response
 ;;
 
-let parse_sync_response ?content_inline_reasoning ~http_codec ~provider_kind body =
-  match parse_sync_response_observed ?content_inline_reasoning ~http_codec ~provider_kind body with
+let parse_sync_response_observed ?generation_dispatch ?(http_status = 200) ?content_inline_reasoning
+    ~http_codec ~provider_kind body =
+  match parse_sync_response_projected ~project:(foreground_response ~http_codec ~http_status)
+          ?generation_dispatch ~http_status ?content_inline_reasoning ~http_codec ~provider_kind body with
+  | Ok (Ok response, observation) -> Ok (response, observation)
+  | Ok (Error error, observation) | Error (error, observation) -> Error (error, observation)
+;;
+
+let parse_sync_response ?generation_dispatch ?http_status ?content_inline_reasoning ~http_codec ~provider_kind body =
+  match parse_sync_response_observed ?generation_dispatch ?http_status ?content_inline_reasoning ~http_codec ~provider_kind body with
   | Ok (response, _) -> Ok response
   | Error (error, _) -> Error error
 ;;
@@ -874,9 +899,8 @@ let complete_http
                       | Some caps -> caps.Capabilities.content_inline_reasoning
                       | None -> Capabilities.No_content_inline_reasoning
                     in
-                    let result = parse_sync_response ~content_inline_reasoning
+                    let result = parse_sync_response ?generation_dispatch:dispatch ~http_status:code ~content_inline_reasoning
                       ~http_codec ~provider_kind:config.kind body in
-                    Result.iter (fun _ -> Generation_dispatch.terminal dispatch ~evidence:body) result;
                     observe_wire_once ();
                     emit_status code;
                     `Done result)

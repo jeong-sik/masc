@@ -1153,10 +1153,14 @@ let stop_reason_of_response_json ~has_tool_calls json =
   | None -> Error "malformed_openai_responses:missing_status"
 ;;
 
-let parse_response_with_json json_str =
+let parse_response_with_json ?on_terminal json_str =
   try
     let json = Json_util.from_string_bounded_exn json_str in
     let lifecycle = lifecycle_observation json in
+    Option.iter (fun observe ->
+      match Responses_lifecycle.response json with
+      | Ok envelope when Responses_lifecycle.terminal envelope -> observe ()
+      | Ok _ | Error _ -> ()) on_terminal;
     let parsed = match Json_util.assoc_member_opt "error" json with
     | Some (`Assoc fields) ->
       let message =

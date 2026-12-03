@@ -738,7 +738,7 @@ let positive_int_opt_field ~(path : string) ~(key : string) (tbl : Otoml.t)
    is consumed later when bindings are materialized and still belongs here. *)
 let shared_dispatch_key = "shared-dispatch"
 
-let parse_shared_dispatch ~home ~path ~api_format ~account tbl =
+let parse_shared_dispatch ~home ~path ~api_format ~request_path ~account tbl =
   let path = path ^ "." ^ shared_dispatch_key in
   match Otoml.find_opt tbl Fun.id [shared_dispatch_key] with
   | None -> Ok None
@@ -748,8 +748,17 @@ let parse_shared_dispatch ~home ~path ~api_format ~account tbl =
     let* () = match unknown_table_keys ~path ~expected entries with
       | [] -> Ok () | errors -> Error errors in
     let* () =
-      if api_format = Runtime_schema.Ollama_api && Option.is_some account then Ok ()
-      else Error (error path "shared-dispatch requires native Ollama and an admission-account") in
+      let supported = match api_format with
+        | Runtime_schema.Ollama_api -> true
+        | Chat_completions_api ->
+          (* An omitted path is resolved from the catalog at materialization. *)
+          Option.fold ~none:true ~some:Llm_provider.Provider_config.request_path_targets_responses_api
+            request_path
+        | Messages_api | Gemini_api | Vertex_gemini_api | Codex_app_server_runtime
+        | Antigravity_cli_runtime | Claude_code_runtime | Acp_runtime -> false
+      in
+      if supported && Option.is_some account then Ok ()
+      else Error (error path "shared-dispatch requires an admission-account on native Ollama or OpenAI Responses") in
     let str key = required_non_empty_string ~trim_result:true settings ~path ~key
       ~message:("shared-dispatch requires " ^ key) in
     let* origin = str "origin" in
@@ -984,7 +993,9 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
             |> Result.map Option.some
             |> Result.map_error (error (path ^ "." ^ account_key))
         in
-        let* shared_dispatch = parse_shared_dispatch ~home ~path ~api_format ~account:admission_account tbl in
+        let* request_path = request_path_result in
+        let* shared_dispatch =
+          parse_shared_dispatch ~home ~path ~api_format ~request_path ~account:admission_account tbl in
         let* admission_priority_run_limit =
           positive_int_opt_field ~path ~key:Runtime_schema.admission_priority_run_limit_key tbl
         in
@@ -1002,7 +1013,6 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
         let* connect_timeout_s = connect_timeout_result in
         let* exact_body_timeout_s = exact_body_timeout_result in
         let* wire_kind = wire_kind_result in
-        let* request_path = request_path_result in
         let* catalog_provider = catalog_provider_result in
         let* account_home = account_home_result in
         let* usage_read = usage_read_result in

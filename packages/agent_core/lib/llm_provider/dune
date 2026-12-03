@@ -15,6 +15,7 @@
   ollama_stream
   gemini_stream
   responses_stream
+  responses_lifecycle
   openai_stream
   model_catalog_embedded
   vendor_error_catalog_embedded

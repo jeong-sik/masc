@@ -91,6 +91,10 @@ type parse_error = private
     Nonblank encrypted reasoning preserves the complete opaque item instead.
     Function call items become
     {!Types.ToolUse} with [ToolUse.id = call_id], so existing tool execution can
-    correlate outputs via [function_call_output.call_id]. *)
-val parse_response_with_json : string -> (Yojson.Safe.t * parsed_response, parse_error) result
+    correlate outputs via [function_call_output.call_id].
+
+    [on_terminal] receives a uniquely identified native terminal before output
+    materialization, including when the output itself cannot be decoded. *)
+val parse_response_with_json : ?on_terminal:(unit -> unit) -> string ->
+  (Yojson.Safe.t * parsed_response, parse_error) result
 val parse_response_result : string -> (parsed_response, parse_error) result

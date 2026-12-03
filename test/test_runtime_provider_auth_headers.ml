@@ -4232,16 +4232,8 @@ let test_dashboard_probe_preserves_unrequired_selection ~auth () =
       ~credential_required:false ~auth_present:false ~authorization:None
       (snapshot_auth_runtime ()))
 
-let test_openai_responses_cache_retention_store_and_truncation () =
-  let parse_ok toml =
-    match Runtime_toml.parse_string toml with
-    | Ok cfg -> cfg
-    | Error errors ->
-      failf "expected TOML to parse: %s"
-        (String.concat "; "
-           (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors))
-  in
-  let responses_toml ?(model_id = "gpt-5.5") ?(provider_extra = "") ?(binding_extra = "") () =
+let responses_toml ?(model_id = "gpt-5.5") ?(provider_extra = "") ?(binding_extra = "")
+    ?(request_path = Some "/responses") () =
     Printf.sprintf
       {|[runtime]
 default = "openai-responses.probe"
@@ -4249,7 +4241,7 @@ default = "openai-responses.probe"
 [providers.openai-responses]
 protocol = "openai-compatible-http"
 endpoint = "https://api.openai.com/v1"
-request-path = "/responses"
+%s
 %s
 
 [providers.openai-responses.credentials]
@@ -4264,7 +4256,40 @@ streaming = true
 [openai-responses.probe]
 %s
 |}
+      (Option.fold ~none:"" ~some:(Printf.sprintf "request-path = %S") request_path)
       provider_extra model_id binding_extra
+;;
+
+let test_responses_shared_dispatch_materialization () =
+  let shared = {|
+[providers.openai-responses.shared-dispatch]
+origin = "https://coordinator.invalid"
+authority-id = "019b0000-0000-7000-8000-000000000001"
+service-token-file = "/private/worker/credential"
+state-dir = "/private/worker/state"
+timeout-s = 2.0
+|} in
+  let config request_path =
+    Runtime_toml.parse_string (responses_toml ~request_path ~provider_extra:"admission-account = \"team\"" () ^ shared) in
+  List.iter (fun path ->
+    let cfg = Result.get_ok (config path) in
+    let binding = Result.get_ok (provider_config_for_binding cfg (List.hd cfg.bindings)) in
+    check bool "resolved Responses wire" true
+      (Llm_provider.Provider_config.request_path_targets_responses_api binding.request_path);
+    check bool "bound shared dispatcher" true (Option.is_some binding.generation_authority))
+    [Some "/responses"; None];
+  check bool "explicit Chat Completions cannot claim shared capacity" true
+    (Result.is_error (config (Some "/chat/completions")))
+;;
+
+let test_openai_responses_cache_retention_store_and_truncation () =
+  let parse_ok toml =
+    match Runtime_toml.parse_string toml with
+    | Ok cfg -> cfg
+    | Error errors ->
+      failf "expected TOML to parse: %s"
+        (String.concat "; "
+           (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors))
   in
   (* Pre-5.6 Responses model (gpt-5.5) accepts prompt_cache_retention + store + truncation. *)
   List.iter
@@ -4705,6 +4730,8 @@ let () =
             `Quick test_cache_retention_requires_a_provider_contract
         ; test_case "OpenAI Responses cache retention, store, and truncation"
             `Quick test_openai_responses_cache_retention_store_and_truncation
+        ; test_case "explicit and catalog Responses paths bind shared dispatch"
+            `Quick test_responses_shared_dispatch_materialization
         ; test_case "Gemini explicit-context-cache-ttl-s wiring and Gemini 4 guard"
             `Quick test_gemini_explicit_context_cache_ttl_wiring
         ; test_case "Ollama host env var SSOT and bare host:port normalization"

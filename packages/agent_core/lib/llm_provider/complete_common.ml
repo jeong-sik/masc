@@ -613,8 +613,10 @@ let validate_admission_declaration (config : Provider_config.t) =
   let open Result.Syntax in
   let* () =
     if Option.is_some config.generation_authority
-       && (config.kind <> Provider_config.Ollama || Option.is_none config.admission_account)
-    then Error "shared generation admission requires native Ollama and a named admission account"
+       && (Option.is_none config.admission_account
+           || not (Provider_config.supports_shared_generation_dispatch
+                     ~kind:config.kind ~request_path:config.request_path))
+    then Error "shared generation admission requires a named account using native Ollama or OpenAI Responses"
     else Ok ()
   in
   let* () =

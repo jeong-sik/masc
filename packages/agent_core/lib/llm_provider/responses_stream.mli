@@ -20,7 +20,8 @@ open Types
 
 (** Documented on {!Streaming.responses_sse_to_events}. *)
 val responses_sse_to_events
-  :  Openai_stream_state.openai_stream_state
+  :  ?on_terminal:(string -> unit)
+  -> Openai_stream_state.openai_stream_state
   -> string option
   -> string
   -> sse_event list * Telemetry_event.t option

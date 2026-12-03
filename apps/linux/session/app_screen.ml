@@ -76,7 +76,7 @@ let act t keeper action =
    keeps its notice after a new connect. *)
 let refuses_token : Chat_screen.reply -> bool = function
   | Event { event = Sign_in _; request_id = _ } | History { page = Error Token_refused; cursor = _ } -> true
-  | History { page = Ok _ | Error (No_answer _ | Refused _ | Unreadable _); cursor = _ }
+  | History { page = Ok _ | Error (No_answer _ | Refused _ | Unreadable _ | Raised _); cursor = _ }
   | Event { event = Show _ | Reload_history | Record_changed _ | Ended _ | Interrupted _; request_id = _ }
   | Started _ | Send_refused _ | Store_failed _ | Run_stopped _ ->
     false
@@ -131,7 +131,7 @@ let answer t (answer : Worker.answer) =
   | Saved_records (Error message) ->
     ({ t with notice = Some (Printf.sprintf "저장된 메시지 기록을 읽지 못했어요: %s" message) }, [])
   | Roster (Error Token_refused) -> (disconnected ~problem:token_refused_problem { t with roster = None }, [])
-  | Roster ((Ok _ | Error (No_answer _ | Refused _ | Unreadable _)) as roster) -> ({ t with roster = Some roster }, [])
+  | Roster ((Ok _ | Error (No_answer _ | Refused _ | Unreadable _ | Raised _)) as roster) -> ({ t with roster = Some roster }, [])
   | Chat_reply { keeper; reply } -> (
     match chat t keeper with
     | None -> (t, [])

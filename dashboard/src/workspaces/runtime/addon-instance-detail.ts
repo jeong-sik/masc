@@ -1,0 +1,302 @@
+/**
+ * Package-declared surfaces of one selected Lane Add-on instance:
+ * `[interface].presentation` readings and an input form built from the
+ * advertised `action_schema`. Display metadata grants no action authority;
+ * the server validates every action against the same schema.
+ */
+
+import { html } from 'htm/preact'
+import { useState } from 'preact/hooks'
+import type { LaneAddonInstanceRow, LaneAddonReadingSpec } from './types'
+
+const ROWS_PER_LANE = 5
+
+type Json = Record<string, unknown>
+
+function isRecord(value: unknown): value is Json {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+export type ReadingValue =
+  | { readonly kind: 'value'; readonly text: string }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
+function unavailable(reason: string): ReadingValue {
+  return { kind: 'unavailable', reason }
+}
+
+/** A JSON integer outside JavaScript's exact range would be shown rounded. */
+function hasUnsafeNumber(value: unknown): boolean {
+  const pending: unknown[] = [value]
+  while (pending.length > 0) {
+    const current = pending.pop()
+    if (typeof current === 'number') {
+      if (!Number.isFinite(current) || (Number.isInteger(current) && !Number.isSafeInteger(current))) return true
+    } else if (Array.isArray(current)) {
+      for (const child of current) pending.push(child)
+    } else if (isRecord(current)) {
+      for (const child of Object.values(current)) pending.push(child)
+    }
+  }
+  return false
+}
+
+export function readingValue(reading: LaneAddonReadingSpec, fields: unknown): ReadingValue {
+  let value: unknown = fields
+  for (const key of reading.path) {
+    if (!isRecord(value)) return unavailable('경로가 객체를 가리키지 않음')
+    if (!Object.prototype.hasOwnProperty.call(value, key)) return unavailable('필드 없음')
+    value = value[key]
+  }
+  const mismatch = unavailable('선언한 형식과 다름')
+  switch (reading.format) {
+    case 'text':
+      return typeof value === 'string' ? { kind: 'value', text: value } : mismatch
+    case 'boolean':
+      return typeof value === 'boolean' ? { kind: 'value', text: String(value) } : mismatch
+    case 'number':
+      if (typeof value !== 'number') return mismatch
+      return hasUnsafeNumber(value)
+        ? unavailable('정확히 표시할 수 없는 정수')
+        : { kind: 'value', text: String(value) }
+    case 'json':
+      return hasUnsafeNumber(value)
+        ? unavailable('정확히 표시할 수 없는 정수')
+        : { kind: 'value', text: JSON.stringify(value) }
+    default:
+      return mismatch
+  }
+}
+
+export function LaneAddonReadings({ instance, rows }: {
+  readonly instance: LaneAddonInstanceRow
+  readonly rows: readonly Json[]
+}) {
+  const presentation = instance.package?.presentation
+  const readings = presentation?.readings ?? []
+  const description = presentation?.description ?? null
+  // Declared order of readings also orders the lanes (lane-addon-interface.md).
+  const laneIds = [...new Set(readings.map((reading) => reading.lane_id))]
+
+  return html`
+    <section data-testid="addon-readings" aria-label="패키지 readings" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', fontSize: 'var(--fs-12)' }}>
+      ${description && html`<p style=${{ margin: 0, color: 'var(--fg-2)' }}>${description}</p>`}
+      ${instance.runtime_presence !== 'live'
+        ? html`<div class="dtable-absent">지난 기록이라 현재 관측 행이 없습니다.</div>`
+        : readings.length === 0
+          ? html`<div class="dtable-absent">이 패키지는 readings 를 선언하지 않았습니다.</div>`
+          : laneIds.map((laneId) => {
+              const laneRows = rows.filter((row) => row.lane_id === `${instance.instance_id}/${laneId}`)
+              const shown = laneRows.slice(0, ROWS_PER_LANE)
+              return html`
+                <div key=${laneId}>
+                  <div class="mono" style=${{ color: 'var(--fg-3)', fontSize: 'var(--fs-11)' }}>
+                    ${laneId}${laneRows.length > shown.length ? ` · ${laneRows.length}행 중 ${shown.length}행` : ''}
+                  </div>
+                  ${laneRows.length === 0
+                    ? html`<div class="dtable-absent">관측 행 없음</div>`
+                    : shown.map((row, rowIndex) => html`
+                        <div key=${String(row.id ?? rowIndex)} style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-1)' }}>
+                          ${typeof row.title === 'string' && html`<div style=${{ fontWeight: 600 }}>${row.title}</div>`}
+                          <dl style=${{ margin: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 2fr)', gap: 'var(--sp-1)' }}>
+                            ${readings.filter((reading) => reading.lane_id === laneId).map((reading) => {
+                              const value = readingValue(reading, row.fields)
+                              return html`
+                                <dt key=${`t-${reading.path.join('.')}`} style=${{ color: 'var(--fg-3)' }}>${reading.label}</dt>
+                                <dd key=${`d-${reading.path.join('.')}`} style=${{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+                                  ${value.kind === 'value'
+                                    ? `${value.text}${reading.unit ? ` ${reading.unit}` : ''}`
+                                    : `표시 불가 · ${value.reason}`}
+                                </dd>
+                              `
+                            })}
+                          </dl>
+                        </div>
+                      `)}
+                </div>
+              `
+            })}
+    </section>
+  `
+}
+
+/** The advertised schema is the tool input; the operator fills only `action`. */
+export function actionSchemaOf(schema: Json | null | undefined): Json | null {
+  if (!isRecord(schema)) return null
+  const properties = schema.properties
+  return isRecord(properties) && isRecord(properties.action) ? properties.action : schema
+}
+
+/** Form alternatives, or null when the schema needs the raw JSON editor. */
+export function actionVariants(schema: Json): readonly Json[] | null {
+  if (Array.isArray(schema.oneOf)) {
+    if (isRecord(schema.properties)) return null
+    const branches = schema.oneOf.filter(isRecord)
+    return branches.length === schema.oneOf.length && branches.every((b) => isRecord(b.properties) && !b.oneOf)
+      ? branches
+      : null
+  }
+  return isRecord(schema.properties) ? [schema] : null
+}
+
+function variantLabel(variant: Json, index: number): string {
+  if (typeof variant.title === 'string') return variant.title
+  for (const property of Object.values(variant.properties as Json)) {
+    if (!isRecord(property)) continue
+    if (typeof property.const === 'string') return property.const
+    if (Array.isArray(property.enum) && property.enum.length === 1) return String(property.enum[0])
+  }
+  return `형식 ${index + 1}`
+}
+
+/** Fixed choices of one member, or null when the operator types the value. */
+function choicesOf(property: Json): readonly unknown[] | null {
+  if ('const' in property) return [property.const]
+  if (Array.isArray(property.enum)) return property.enum
+  return property.type === 'boolean' ? [true, false] : null
+}
+
+function requiredNames(variant: Json): readonly string[] {
+  return Array.isArray(variant.required) ? variant.required.map(String) : []
+}
+
+/**
+ * Draft strings → action object. A blank optional member is left out; a
+ * required member with a single allowed value is filled without asking.
+ */
+export function buildAction(variant: Json, draft: Readonly<Record<string, string>>): Json {
+  const required = requiredNames(variant)
+  const action: [string, unknown][] = []
+  for (const [name, raw] of Object.entries(variant.properties as Json)) {
+    const property = isRecord(raw) ? raw : {}
+    const choices = choicesOf(property)
+    const text = draft[name] ?? ''
+    if (choices) {
+      if (text !== '') action.push([name, choices[Number(text)]])
+      else if (required.includes(name)) {
+        if (choices.length !== 1) throw new Error(`${name}: 값을 골라야 합니다.`)
+        action.push([name, choices[0]])
+      }
+      continue
+    }
+    if (text === '') {
+      // An empty string is a value only where the schema requires the member.
+      if (!required.includes(name)) continue
+      if (property.type !== 'string') throw new Error(`${name}: 값을 입력해야 합니다.`)
+    }
+    if (property.type === 'string') {
+      action.push([name, text])
+    } else if (property.type === 'integer' || property.type === 'number') {
+      const value = text.trim() === '' ? Number.NaN : Number(text)
+      const ok = property.type === 'integer' ? Number.isSafeInteger(value) : Number.isFinite(value)
+      if (!ok) throw new Error(`${name}: ${property.type === 'integer' ? '정수' : '숫자'}가 아닙니다.`)
+      action.push([name, value])
+    } else {
+      try {
+        action.push([name, JSON.parse(text) as unknown])
+      } catch {
+        throw new Error(`${name}: JSON 이 아닙니다.`)
+      }
+    }
+  }
+  return Object.fromEntries(action)
+}
+
+const inputStyle = {
+  padding: 'var(--sp-1) var(--sp-2)',
+  background: 'var(--input-bg)',
+  border: '1px solid var(--input-border)',
+  borderRadius: 'var(--radius-sm)',
+}
+
+/** Mount with a key per worker incarnation so a draft never crosses instances. */
+export function LaneAddonActionForm({ schema, onSubmit, onInvalid }: {
+  readonly schema: Json
+  readonly onSubmit: (action: Json) => void
+  readonly onInvalid: (message: string) => void
+}) {
+  const variants = actionVariants(schema)
+  const [variantIndex, setVariantIndex] = useState(0)
+  const [draft, setDraft] = useState<Readonly<Record<string, string>>>({})
+  const [rawMode, setRawMode] = useState(false)
+  const [rawJson, setRawJson] = useState('{}')
+  const variant = variants?.[variantIndex] ?? variants?.[0] ?? null
+  const showRaw = rawMode || variant === null
+
+  const submit = () => {
+    try {
+      if (!showRaw) {
+        onSubmit(buildAction(variant!, draft))
+        return
+      }
+      const value: unknown = JSON.parse(rawJson)
+      if (!isRecord(value)) throw new Error('JSON 객체가 필요합니다.')
+      onSubmit(value)
+    } catch (err) {
+      onInvalid(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const field = (name: string, raw: unknown) => {
+    const property = isRecord(raw) ? raw : {}
+    const choices = choicesOf(property)
+    const value = draft[name] ?? ''
+    const onInput = (e: Event) => {
+      const next = (e.target as HTMLInputElement).value
+      setDraft((prev) => ({ ...prev, [name]: next }))
+    }
+    const required = requiredNames(variant!).includes(name)
+    const control = choices
+      ? required && choices.length === 1
+        ? html`<input name=${name} class="mono" readOnly value=${String(choices[0])} style=${inputStyle} />`
+        : html`
+            <select name=${name} value=${value} onChange=${onInput} style=${inputStyle}>
+              <option value="">${required ? '선택…' : '(보내지 않음)'}</option>
+              ${choices.map((choice, i) => html`<option key=${i} value=${String(i)}>${String(choice)}</option>`)}
+            </select>
+          `
+      : property.type === 'string' || property.type === 'integer' || property.type === 'number'
+        ? html`<input name=${name} type="text" inputMode=${property.type === 'string' ? 'text' : 'decimal'} value=${value} onInput=${onInput} style=${inputStyle} />`
+        : html`<textarea name=${name} rows=${2} class="mono" placeholder="JSON" value=${value} onInput=${onInput} style=${inputStyle} />`
+    return html`
+      <label key=${`${variantIndex}-${name}`} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
+        <span><span class="mono">${name}</span>${required ? ' *' : ''}</span>
+        ${typeof property.description === 'string' && html`<span style=${{ color: 'var(--fg-3)' }}>${property.description}</span>`}
+        ${control}
+      </label>
+    `
+  }
+
+  return html`
+    <div data-testid="addon-action-form" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', fontSize: 'var(--fs-12)' }}>
+      ${!showRaw && variants!.length > 1 && html`
+        <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
+          <span>액션 형식</span>
+          <select data-testid="addon-action-variant" value=${String(variantIndex)} style=${inputStyle}
+            onChange=${(e: Event) => { setVariantIndex(Number((e.target as HTMLSelectElement).value)); setDraft({}) }}>
+            ${variants!.map((v, i) => html`<option key=${i} value=${String(i)}>${variantLabel(v, i)}</option>`)}
+          </select>
+        </label>
+      `}
+      ${showRaw
+        ? html`
+            <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
+              <span>액션 호출 (JSON)</span>
+              <textarea rows=${3} class="mono" value=${rawJson} style=${inputStyle}
+                onInput=${(e: Event) => setRawJson((e.target as HTMLTextAreaElement).value)} />
+            </label>
+          `
+        : Object.entries(variant!.properties as Json).map(([name, property]) => field(name, property))}
+      <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+        <button type="button" class="btn-primary" onClick=${submit}>액션 실행</button>
+        ${variant !== null && html`
+          <button type="button" class="btn-ghost" aria-pressed=${rawMode} onClick=${() => setRawMode(!rawMode)}>JSON 직접 입력</button>
+        `}
+      </div>
+      <details>
+        <summary>광고된 action schema</summary>
+        <pre class="mono" style=${{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: 'var(--fs-11)' }}>${JSON.stringify(schema, null, 2)}</pre>
+      </details>
+    </div>
+  `
+}

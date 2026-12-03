@@ -15,6 +15,7 @@ related: ["a-restarted-server-reads-the-stored-usage-reports", "#53911", "#56432
 - 12-03 09:48 KST 에 운영 서버를 0.83.26(`58ee59ca`)으로 다시 켰다. 그 뒤 TUI 와 대시보드의 Quotas 가 비었다. 31개 계정이 모두 `not_reported_since_start` 이고 window 가 0개다.
 - 원인은 `Runtime_account_access.is_multi_account ()` 조건이다. #53911 은 다계정 설치에서 한도 기록과 읽기를 통째로 껐다. 사람 계정의 사용량이 운영자 장부에 섞이지 않게 하려던 것이다.
 - #56530 이 단일 사용자 서버를 지운 뒤로 모든 서버가 다계정이다. 그래서 운영자 계정 한도도 버린다.
+- 전제: 모든 서버는 다계정이고, 그 안에서 operator fleet 과 사람 Keeper 가 같이 돈다(§2.5). §8 은 이 전제로 다시 볼 자리 28곳을 나눈다.
 - 고침: 세 자리의 질문을 "다계정 설치인가"에서 "이 계정의 주인이 사람인가"로 바꾼다. 사람 계정을 가르는 함수는 이미 있다.
 - 보이기: 운영자 계정 이름과 한도는 admin 에게만 준다. 공개 읽기 문서 `/api/v1/runtime/resolved` 에는 넣지 않는다.
 - 계정 화면(`@`)은 지금 로그인한 사람의 provider 계정만 보여 준다. admin 에게는 운영자 계정도 보여 준다. 바꾸기는 runtime.toml 을 쓰는 기존 admin 경로로 한다.
@@ -77,6 +78,15 @@ Claude Code 의 `rate_limit_event` 도 `record` 를 지나므로 같이 버려�
 `K`(키 추가)와 `l`(로그인)은 열린다. 하지만 거기서 만드는 것은 사람 계정이다. Keeper 가 쓰는 운영자 계정이 아니다.
 
 Quotas 줄 이름은 `account:1`~`account:31` 이다(`server_dashboard_runtime_resolved_json.ml:526`). 공개 읽기 문서라서 계정 home 과 key 파일 경로를 숨긴 것이다. 그래서 admin 도 어느 줄이 어느 계정인지 모른다.
+
+### 2.5 전제: 모든 서버는 다계정이고 operator fleet 이 같이 돈다
+
+이 RFC 와 뒤따르는 설계는 이 전제에서 시작한다.
+
+- 서버는 늘 다계정이다. 다계정은 특별한 설치가 아니다.
+- 그 안에서 운영자 Keeper(operator fleet)와 사람 Keeper 가 같이 돈다. 둘 중 하나만 도는 서버를 따로 두지 않는다.
+- 그래서 서버 코드가 "다계정인가"를 물으면 답은 늘 같다. 다른 답을 가정한 분기는 운영 서버에서 돌지 않는다.
+- 남는 질문은 "이 계정·Keeper·home 의 주인이 운영자인가 사람인가"와 "이 호출자의 role 이 무엇인가"다.
 
 ## 3. 목표와 비목표
 
@@ -171,14 +181,26 @@ Quotas 줄 이름은 `account:1`~`account:31` 이다(`server_dashboard_runtime_r
 - 2층은 시작할 때 디스크 기록을 복원한다. 12-03 09:48 까지의 관측이 돌아온다. 오래된 window 는 `observed_at` 으로 나이를 보인다.
 - 1층은 공개 문서의 모양을 바꾼다. 공개 문서의 `provider_usage_windows` 를 읽는 곳이 TUI 와 대시보드뿐인지 1층에서 다시 센다.
 
-## 8. 같은 조건이 끈 다른 기능 (범위 밖)
+## 8. §2.5 전제로 다시 볼 자리
 
-같은 `is_multi_account ()` 조건이 아래 둘도 끈다. 둘 다 09:48 부터 모든 서버에서 돌지 않는다. 실제로 무엇이 깨졌는지는 아직 재지 않았다(확인 필요).
+TUI 밖에서 `is_multi_account ()`·`current_multi_account_zone ()` 를 부르는 곳은 16개 파일, 28곳이다(`origin/main` `0a1195800b4c6`). 전제에 따라 셋으로 나눈다.
 
-- Keeper build 정리: `server_bootstrap_maintenance.ml:466-470`, `server_keeper_build_maintenance.ml:167`. `docs/design/multi-account-host-maintenance.md` 는 다른 사람 home 을 돌지 않으려고 껐다고 적는다.
+| 무리 | 곳 | 지금 | 할 일 |
+|---|---|---|---|
+| 계정 주인을 설치 모드로 물음 | `runtime_provider_usage_window.ml` 1, `runtime_provider_usage_read.ml` 1, `server_dashboard_runtime_resolved_json.ml` 4 | 운영자 계정도 사람 계정처럼 다룬다 | 이 RFC 2층 |
+| operator fleet 유지보수를 끔 | `server_bootstrap_maintenance.ml` 2, `server_keeper_build_maintenance.ml` 1 | 09:48 부터 운영자 Keeper 에서도 돌지 않는다 | 따로 잰 뒤 이슈 |
+| RBAC·신원 | 나머지 11개 파일, 19곳 | 다계정 쪽 분기가 맞게 돈다. 반대쪽 분기는 운영 서버에서 돌지 않는다 | 반대쪽 분기는 `Test_operator` 시험만 지난다. 지울지 따로 본다 |
+
+operator fleet 유지보수 두 가지:
+
+- Keeper build 정리: `server_bootstrap_maintenance.ml:466-470`, `server_keeper_build_maintenance.ml:167`.
+  - `docs/design/multi-account-host-maintenance.md` 는 다른 사람 home 을 돌지 않으려고 껐다고 적는다.
+  - 운영자 Keeper 의 build 결과도 같이 정리되지 않는다. 운영자 Keeper 만 도는 정리로 나눌 수 있다.
 - Librarian Memory writer pulse: `server_bootstrap_maintenance.ml:872`.
+  - writer 는 turn 이 끝날 때도 만들어진다(`librarian_writers.ml:216` `turn_closed`). 그래서 Memory 쓰기가 다 멈추지는 않는다.
+  - 멈추는 것은 주기 pulse 와, registry 를 떠난 Keeper 의 writer 정리다.
 
-재 보고 깨졌으면 따로 이슈로 연다.
+두 가지 모두 실제로 무엇이 깨졌는지는 아직 재지 않았다(확인 필요). 재 보고 깨졌으면 따로 이슈로 연다.
 
 ## 9. 열린 질문
 

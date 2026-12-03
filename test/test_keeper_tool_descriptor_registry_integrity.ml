@@ -1810,9 +1810,12 @@ let test_file_endpoints_are_rejected_before_dispatch () =
        Alcotest.(check bool) (name ^ " accepts no endpoint") true
          (Result.is_ok (prepare fields));
        let input = ("endpoint", `String "build-box") :: fields in
-       let check_rejected = function
-         | Error (Tool_result.Failed { class_ = Policy_rejection; effect_disposition = Proven_pre_effect; _ }) -> ()
-         | Error _ -> Alcotest.failf "%s rejected without a pre-effect policy decision" name
+       let check_rejected : type value. (value, Tool_result.result) result -> unit = function
+         | Error (Tool_result.Failed failure) ->
+           Alcotest.(check bool) (name ^ " rejects the route before any effect") true
+             (failure.class_ = Policy_rejection && failure.effect_disposition = Proven_pre_effect)
+         | Error (Tool_result.Completed _ | Tool_result.Deferred _) ->
+           Alcotest.failf "%s did not return a rejected tool result" name
          | Ok _ -> Alcotest.failf "%s accepted an endpoint" name
        in
        check_rejected (prepare input);

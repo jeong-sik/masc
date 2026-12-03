@@ -497,8 +497,10 @@ status: reference
 
 **닫힌 quota 창 (Shut Quota Window)**
 : provider 계정이나 자격 증명 하나가 사용 한도에 걸려 요청을 받지 않는 상태. 런타임
-  카탈로그(`/api/v1/runtime/resolved`)는 런타임마다 `quota_exhausted`·`quota_resets_at`·
-  `quota_scope` 를 싣는다. Usage는 서로 다른 scope를 합치지 않고, provider가 보고한
+  카탈로그(`/api/v1/runtime/resolved`)는 런타임마다 `quota_exhausted`·`quota_resets_at`
+  을 싣는다. 계정별 사용률은 admin 만 읽는 `/api/v1/runtime/accounts` 가 싣는다. 계정마다
+  자격 증명이 있는 곳(`credential_source`)과 그 계정을 쓰는 런타임(`runtime_ids`)을 같이
+  준다. Usage는 서로 다른 scope를 합치지 않고, provider가 보고한
   사용률·관측 시각·재개 시각을 그대로 표시한다. 보고가 없으면 사용률을 추정하지 않는다.
   → [Runtime_quota_window](../../lib/runtime/runtime_quota_window.ml)
 

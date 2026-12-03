@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resourceCache, sessionEpoch } from '../core'
-import { authSession } from '../core/auth'
+import { authSession, bootstrapAuthSession } from '../core/auth'
 import { makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
 import {
   LANE_ADDON_CATEGORIES,
@@ -141,5 +141,33 @@ describe('startLaneAddonMenu', () => {
     startLaneAddonMenu()
     expect(spy).not.toHaveBeenCalled()
     expect(laneAddonMenu.value).toEqual({ kind: 'value', groups: [] })
+  })
+
+  it('keeps the menu empty when a member read finishes after the session becomes unavailable', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const epoch = sessionEpoch.value
+    let finishRead!: (response: Response) => void
+    const response = new Promise<Response>((resolve) => { finishRead = resolve })
+    const fetchAddons = vi.spyOn(globalThis, 'fetch').mockReturnValue(response)
+    startLaneAddonMenu()
+    expect(fetchAddons).toHaveBeenCalledTimes(1)
+
+    await bootstrapAuthSession({ fetchImpl: vi.fn().mockResolvedValue(new Response(null, { status: 503 })) })
+    expect(authSession.value.kind).toBe('unavailable')
+    expect(sessionEpoch.value).toBe(epoch)
+    startLaneAddonMenu()
+
+    finishRead(new Response(
+      JSON.stringify({
+        configuration: { declarations: [declaration({ id: 'memory', ui_category: 'memory_judgment' })] },
+        instances: [],
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ))
+    await vi.waitFor(() => {
+      expect(resourceCache.peek('runtime:lane-addons')?.kind).toBe('value')
+    })
+    expect(laneAddonMenu.value).toEqual({ kind: 'value', groups: [] })
+    expect(fetchAddons).toHaveBeenCalledTimes(1)
   })
 })

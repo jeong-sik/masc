@@ -1,6 +1,6 @@
 import './world-memory-chronology.css'
 import { html } from 'htm/preact'
-import { useMemo, useRef, useState } from 'preact/hooks'
+import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { TIME_WINDOWS, type TimeWindow } from '../../core/time-window'
 import { labelForWorldEdgeKind } from './memory-graph-model'
 import {
@@ -22,7 +22,7 @@ export type WorldMemoryChronologyView = 'list' | 'lanes' | 'slices'
 export interface WorldMemoryChronologySelection {
   readonly event: WorldMemoryChronicleEvent
   readonly snapshot: WorldDiffViewModel | null
-  readonly origin?: 'relation'
+  readonly origin?: 'relation' | 'claim-date'
 }
 
 export type WorldMemoryRelationLookupStatus = 'loading' | 'unavailable' | 'failed'
@@ -87,6 +87,89 @@ function recordDate(timestampSec: number | null): Date | null {
   if (timestampSec === null) return null
   const date = new Date(timestampSec * 1000)
   return Number.isFinite(date.getTime()) ? date : null
+}
+
+export function WorldMemoryClaimDates({ claimId, chronology, status, window, selectedChange, snapshot, partialCoverage, onOpen }: {
+  readonly claimId: string
+  readonly chronology: WorldMemoryChronologyData | null
+  readonly status: ChronologyProps['status']
+  readonly window: TimeWindow
+  readonly selectedChange: WorldMemoryChronologySelection | null
+  readonly snapshot: WorldDiffViewModel | null
+  readonly partialCoverage: boolean
+  readonly onOpen: (event: WorldMemoryChronicleEvent) => void
+}) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  const focusedDate = useRef<HTMLButtonElement | null>(null)
+  const snapshotIndex = useRef(0)
+  const snapshotKey = useMemo(() => ++snapshotIndex.current, [snapshot])
+  const selectedEvent = selectedChange && (selectedChange.event.seq !== null || selectedChange.snapshot === snapshot)
+    ? selectedChange.event : null
+  useLayoutEffect(() => {
+    const button = focusedDate.current
+    const title = heading.current
+    if (!button || !title || title.ownerDocument.activeElement === button) return
+    focusedDate.current = null
+    if (!button.isConnected && title.ownerDocument.activeElement === title.ownerDocument.body) {
+      title.focus({ preventScroll: true })
+    }
+  })
+
+  const changesByDate = useMemo(() => {
+    const days = new Map<string, { readonly date: Date; readonly event: WorldMemoryChronicleEvent }>()
+    if (!chronology || status !== 'ready') return days
+    for (const event of chronology.events) {
+      if (event.currentClaimId !== claimId || event.timestampSec === null
+        || (event.kind !== 'added' && event.kind !== 'updated' && event.kind !== 'retracted')
+        || (chronology.rangeStartSec !== null && event.timestampSec < chronology.rangeStartSec)
+        || (chronology.rangeEndSec !== null && event.timestampSec > chronology.rangeEndSec)) continue
+      const date = recordDate(event.timestampSec)
+      if (!date) continue
+      const day = dayKey(date)
+      if (days.has(day)) continue
+      days.set(day, { date, event })
+      if (days.size === 3) break
+    }
+    return days
+  }, [claimId, chronology, status])
+
+  return html`
+    <section class="wc-claim-dates" aria-label="선택한 기억의 변경일">
+      <div class="wc-claim-dates-head">
+        <h5 ref=${heading} tabIndex="-1">기억의 변경일</h5>
+        <span>최근 ${WINDOW_LABELS[window]} · ${partialCoverage ? '날짜별 마지막 확인 기록 · 일부 기록' : '날짜별 마지막 변경'}</span>
+      </div>
+      ${changesByDate.size > 0 ? html`
+        <ol>
+          ${[...changesByDate].map(([day, { date, event }]) => html`
+            <li key=${JSON.stringify([event.key, event.factId, event.timestampSec, event.seq === null ? snapshotKey : null])}>
+              <button type="button" class="wc-claim-date" aria-current=${selectedEvent && sameChronicleRecord(event, selectedEvent) ? 'date' : undefined}
+                aria-label=${`${FULL_DATE.format(date)} ${RECORD_TIME.format(date)} ${KIND_LABELS[event.kind]}${event.seq === null ? '' : ` 리비전 ${NUMBER.format(event.seq)}`} 연대기에서 보기`}
+                onFocus=${(e: FocusEvent) => { focusedDate.current = e.currentTarget as HTMLButtonElement }}
+                onBlur=${(e: FocusEvent) => {
+                  const button = e.currentTarget as HTMLButtonElement
+                  if (e.relatedTarget) {
+                    focusedDate.current = null
+                    return
+                  }
+                  queueMicrotask(() => {
+                    if (button.isConnected && focusedDate.current === button && button.ownerDocument.activeElement !== button) {
+                      focusedDate.current = null
+                    }
+                  })
+                }}
+                onClick=${() => onOpen(event)}>
+                <span class="wc-claim-date-point" aria-hidden="true"></span>
+                <time dateTime=${date.toISOString()}>${day}</time>
+                <span>${KIND_LABELS[event.kind]} · ${RECORD_TIME.format(date)}</span>
+              </button>
+            </li>
+          `)}
+        </ol>
+      ` : html`<p class="wc-claim-dates-note" role="status">${status === 'loading' ? '변경 기록을 불러오는 중입니다.'
+        : status === 'ready' ? '이 기간에서 확인된 변경 날짜가 없습니다.' : '변경 기록을 확인할 수 없습니다.'}</p>`}
+    </section>
+  `
 }
 
 export function WorldMemorySelectionCaption({ claim, event }: {
@@ -336,8 +419,12 @@ export function WorldMemoryChronology({
     || (chronology.rangeEndSec !== null && pinnedTime > chronology.rangeEndSec)
   )
   // Row-index keys only identify records within the response that contained them.
-  const exactEvent = selectedRecord && (selectedRecord.seq !== null || selectedChange?.snapshot === diff)
+  const verifiedSelection = selectedRecord && (selectedRecord.seq !== null || selectedChange?.snapshot === diff)
+  const exactEvent = verifiedSelection
     ? matches.find((event) => sameChronicleRecord(event, selectedRecord))
+    : undefined
+  const filteredDate = selectedChange?.origin === 'claim-date' && !exactEvent && verifiedSelection
+    ? events.find((event) => event.currentClaimId === selectedClaimId && sameChronicleRecord(event, selectedRecord))
     : undefined
   const selectedEvent = selectedRecord || relationLookup || selectedClaimId === null ? exactEvent
     : matches.find((event) => event.currentClaimId === selectedClaimId && event.claimLabel !== null)
@@ -394,7 +481,15 @@ export function WorldMemoryChronology({
       ${status === 'loading' && html`<p class="wc-empty" role="status">변경 기록을 불러오는 중입니다.</p>`}
       ${status === 'failed' && html`<p class="wc-empty" role="status">변경 기록을 불러오지 못했습니다.</p>`}
       ${status === 'unavailable' && html`<p class="wc-empty" role="status">변경 기록을 확인할 수 없습니다.</p>`}
-      ${status === 'ready' && selectedRecord && !selectedEvent && !pinnedRelation && html`
+      ${status === 'ready' && filteredDate && html`
+        <section class="wc-chosen" aria-label="선택한 변경">
+          <h5>선택한 변경 · 현재 필터 밖</h5>
+          <ul class="wc-entries" role="list">
+            <${ChronicleEntry} event=${filteredDate} onOpenEventClaim=${onOpenEventClaim} showDate=${true} selected=${true} />
+          </ul>
+        </section>
+      `}
+      ${status === 'ready' && selectedRecord && !selectedEvent && !pinnedRelation && !filteredDate && html`
         <p class="wc-coverage" role="status">선택한 변경${selectedRecord.seq === null ? '' : ` (r${NUMBER.format(selectedRecord.seq)})`}이 현재 조회 결과에 없습니다.</p>
       `}
       ${status === 'ready' && (events.length === 0

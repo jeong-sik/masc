@@ -73,6 +73,7 @@ export interface MemoryGraphViewProps {
     readonly claimId: string | null
     readonly onChange: (claimId: string | null) => void
     readonly onReveal: (claimId: string) => void
+    readonly inspectorDates?: ComponentChildren
     readonly context?: {
       readonly content: ComponentChildren
       readonly onClear: () => void
@@ -2281,6 +2282,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
               </div>
             `}
 
+            ${atlasContext && props.worldSelection?.inspectorDates}
             <${MemoryEvidence} node=${selectedNode} findClaim=${(id: string) => nodeById.get(`wc:${id}`)} onFollow=${followNode} />
           </${MemoryRelationshipFlow}>
         </aside>

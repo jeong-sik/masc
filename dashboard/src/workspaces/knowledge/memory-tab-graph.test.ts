@@ -241,6 +241,64 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(document.activeElement).toBe(container.querySelector('[data-testid="mg-tab-chronology"]'))
   })
 
+  it('opens the exact latest change of a recorded claim date while retaining the chronology scope', async () => {
+    stubWorldFlowCanvas()
+    const claim = '관측을 바탕으로 전환 시점을 정했다'
+    const added = { fact_id: 'source-claim', seq: 1, recorded_at: '2026-12-02T05:00:00Z', claim_text: claim }
+    const updated = [
+      { ...added, seq: 10, recorded_at: '2026-12-02T09:30:00Z', claim_text: '정확한 수정 기록' },
+      { ...added, seq: 9, recorded_at: '2026-12-02T08:30:00Z' },
+      { ...added, seq: 8, recorded_at: '2026-12-01T09:30:00Z' },
+      { ...added, seq: 7, recorded_at: '2026-11-30T09:30:00Z' },
+      { ...added, seq: 6, recorded_at: '2026-11-29T09:30:00Z' },
+      { ...added, seq: 66, recorded_at: undefined },
+      { ...added, fact_id: 'same-name', seq: 99, recorded_at: '2026-12-02T09:30:00Z', claim_text: '정확한 수정 기록' },
+    ]
+    const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_796_200_000 }
+    globalThis.fetch = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
+      if (url.pathname === '/api/v1/memory/world') {
+        return jsonResponse({ ...envelope, data: {
+          source: 'world_memory_db', ledger_state: 'available',
+          claims: ['source-claim', 'same-name'].map((claim_id) => ({ claim_id, claim, category: 'fact', stage: 'canonical' })),
+          edges: [], active_conflicts: [],
+        } })
+      }
+      if (url.pathname === '/api/v1/memory/diff') {
+        return jsonResponse({ ...envelope, data: {
+          range: { window: url.searchParams.get('window') }, added: [added], updated, retracted: [], history: { missing_evidence: 2 },
+        } })
+      }
+      return jsonResponse({ error: 'unexpected memory request' }, 404)
+    })
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const world = within(container)
+    const chronology = () => within(world.getByRole('region', { name: '월드 메모리 연대기' }))
+    await vi.waitFor(() => expect(chronology().getByText(/최근 24시간/)).toBeDefined())
+    fireEvent.click(chronology().getByRole('button', { name: '7일' }))
+    await vi.waitFor(() => expect(chronology().getByText(/최근 7일/)).toBeDefined())
+    const kind = chronology().getByRole('combobox', { name: '변경 유형' }) as HTMLSelectElement
+    kind.value = 'added'
+    kind.dispatchEvent(new Event('change', { bubbles: true }))
+    const openMap = await vi.waitFor(() => chronology().getByRole('button', { name: /현재 기억을 지도에서 보기/ }))
+    fireEvent.click(openMap)
+    const strip = within(await world.findByRole('region', { name: '선택한 기억의 변경일' }))
+    expect(strip.getByText(/최근 7일.*일부 기록/)).toBeDefined()
+    expect(strip.getAllByRole('button').map((button) => button.querySelector('time')?.dateTime)).toEqual([
+      '2026-12-02T09:30:00.000Z', '2026-12-01T09:30:00.000Z', '2026-11-30T09:30:00.000Z',
+    ])
+    fireEvent.click(strip.getByRole('button', { name: /리비전 10 연대기에서 보기/ }))
+    const exact = within(await vi.waitFor(() => chronology().getByRole('region', { name: '선택한 변경' })))
+    expect(exact.getByText('선택한 변경 · 현재 필터 밖')).toBeDefined()
+    expect(exact.getByText('r10')).toBeDefined()
+    expect(exact.queryByText('r99')).toBeNull()
+    expect(kind.value).toBe('added')
+    expect(chronology().getByRole('button', { name: '7일' }).getAttribute('aria-pressed')).toBe('true')
+    expect(document.activeElement).toBe(world.getByRole('tab', { name: '연대기' }))
+    fireEvent.click(world.getByRole('button', { name: '선택한 기억 또는 변경 지우기' }))
+    await vi.waitFor(() => expect(chronology().queryByRole('region', { name: '선택한 변경' })).toBeNull())
+  })
+
   it('returns from the map to the same filtered chronology page', async () => {
     const facts = [
       { claim_id: 'wf-fact', claim: 'Observed fact', category: 'fact' },

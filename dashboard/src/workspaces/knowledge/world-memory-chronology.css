@@ -404,6 +404,58 @@
 }
 .wc-chosen { margin-top: 1.15rem; border-block-start: 1px solid var(--wc-rule); }
 .wc-chosen h5 { margin: 0.65rem 0 0; color: var(--fg-2); font-size: 0.8rem; }
+
+.wc-claim-dates { padding-block: 0.65rem 0.4rem; border-block-start: 1px solid var(--line-1); }
+.wc-claim-dates-head { display: grid; gap: 0.25rem; }
+.wc-claim-dates-head h5 { margin: 0; color: var(--fg-1); font-size: 0.8rem; }
+.wc-claim-dates-head span, .wc-claim-dates-note { color: var(--fg-2); font-size: 0.72rem; }
+.wc-claim-dates-note { margin: 0.5rem 0 0; }
+.wc-claim-dates ol { list-style: none; margin: 0.45rem 0 0; padding: 0; }
+.wc-claim-dates li { position: relative; }
+.wc-claim-dates li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: calc(0.75rem - 0.5px);
+  block-size: 100%;
+  inline-size: 1px;
+  background: var(--line-2);
+  pointer-events: none;
+}
+.wc-claim-date {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr) auto;
+  align-items: center;
+  min-block-size: 2rem;
+  inline-size: 100%;
+  padding: 0 0.4rem 0 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  text-align: start;
+  color: var(--fg-1);
+  cursor: pointer;
+}
+.wc-claim-date time { font-family: var(--font-mono); font-size: 0.77rem; }
+.wc-claim-date > span:last-child { color: var(--fg-2); font-size: 0.72rem; }
+.wc-claim-date:hover, .wc-claim-date[aria-current='date'] {
+  background: color-mix(in oklch, var(--info-fg) 10%, transparent);
+}
+.wc-claim-date-point {
+  justify-self: center;
+  inline-size: 0.42rem;
+  block-size: 0.42rem;
+  border: 1px solid var(--info-fg);
+  border-radius: 50%;
+  background: var(--bg-1);
+}
+.wc-claim-date[aria-current='date'] .wc-claim-date-point {
+  background: var(--info-fg);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--info-fg) 25%, transparent);
+}
+@media (pointer: coarse) { .wc-claim-date { min-block-size: 2.75rem; } }
 .wc-entry[aria-current="true"] .wc-entry-title { color: var(--atlas-blue, var(--info-fg)); }
 .wc-entry[aria-current="true"]::before { outline: 1px solid var(--wc-kind-ink); outline-offset: 3px; }
 .wc-entry[data-kind='updated']::before { border-radius: 0; rotate: 45deg; }

@@ -50,7 +50,7 @@ import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-vi
 import { indexWorldMemoryBundles } from './world-memory-bundles'
 import { WorldMemoryCategoryExplorer, type WorldMemoryCategoryPosition } from './world-memory-category-explorer'
 import {
-  WorldMemoryChronology, WorldMemoryHistoryCoverage, WorldMemoryPeriodPicker, WorldMemorySelectionCaption,
+  WorldMemoryClaimDates, WorldMemoryChronology, WorldMemoryHistoryCoverage, WorldMemoryPeriodPicker, WorldMemorySelectionCaption,
   type WorldMemoryChronologySelection, type WorldMemoryChronologyView, type WorldMemoryRelationLookupStatus,
 } from './world-memory-chronology'
 import {
@@ -364,11 +364,12 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const selectWorldClaim = useCallback((claimId: string | null) => {
     setMemorySelection((selection) => selection.claimId === claimId ? selection : { claimId, dated: null })
   }, [])
-  const selectWorldEvent = (event: WorldMemoryChronicleEvent) => {
+  const selectWorldEvent = (event: WorldMemoryChronicleEvent, origin?: WorldMemoryChronologySelection['origin']) => {
     setMemorySelection((current) => {
-      if (current.dated?.origin === 'relation' && sameChronicleRecord(event, current.dated.event)) return current
+      if (current.dated?.origin && (event.seq !== null || current.dated.snapshot === diffData)
+        && sameChronicleRecord(event, current.dated.event)) return current
       const recorded = event.relation ? { ...event, relation: undefined } : event
-      return { claimId: event.currentClaimId, dated: { event: recorded, snapshot: event.seq === null ? diffData : null } }
+      return { claimId: event.currentClaimId, dated: { event: recorded, snapshot: event.seq === null ? diffData : null, origin } }
     })
   }
   const focusGraphClaim = useCallback((claimId: string) => {
@@ -450,6 +451,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const datedSelection = useMemo(() => {
     const selection = memorySelection.dated ?? (periodRelation ? rememberRelationRevision(periodRelation) : null)
     if (!selection) return null
+    if (selection.origin === 'claim-date' && !selectedClaim) return null
     const { event, snapshot } = selection
     const inWindow = event.seq !== null || snapshot === diffData
       ? chronology?.events.find((current) => sameChronicleRecord(event, current))
@@ -469,7 +471,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
         category: current?.category ?? null,
       },
     }
-  }, [memorySelection.dated, periodRelation, chronology, diffData, world, worldEdges])
+  }, [memorySelection.dated, periodRelation, chronology, diffData, selectedClaim, world, worldEdges])
   const selectedDatedEvent = datedSelection?.event
   const selectionContext = selectedClaim || selectedDatedEvent ? {
     content: html`<${WorldMemorySelectionCaption} claim=${selectedClaim} event=${selectedDatedEvent} />`,
@@ -478,6 +480,14 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const chronologyStatus = diffObs.kind === 'value' ? 'ready'
     : diffObs.kind === 'failed' ? 'failed'
       : diffObs.kind === 'absent' || diffObs.kind === 'unreported' ? 'unavailable' : 'loading'
+  const claimDates = selectedClaim && html`<${WorldMemoryClaimDates} claimId=${selectedClaim.claimId}
+    chronology=${chronology} status=${chronologyStatus} window=${activeWin} selectedChange=${datedSelection}
+    snapshot=${diffData} partialCoverage=${(diffData?.historyCoverage?.missingEvidenceCount ?? 0) > 0}
+    onOpen=${(event: WorldMemoryChronicleEvent) => {
+      if (event.currentClaimId !== selectedClaim.claimId) return
+      selectWorldEvent(event, 'claim-date')
+      setChronologyRequest((request) => request + 1)
+    }} />`
   const chronologyPane = html`
     <${WorldMemoryChronology}
       key=${epoch}
@@ -723,7 +733,8 @@ export function MemoryTab(_props: WorkspaceViewProps) {
           primaryLayout=${worldGraphLayout}
           chronologyPane=${chronologyPane}
           chronologyRequest=${chronologyRequest}
-          worldSelection=${{ claimId: selectedClaimId, onChange: selectWorldClaim, onReveal: openGraphClaim, context: selectionContext }}
+          worldSelection=${{ claimId: selectedClaimId, onChange: selectWorldClaim, onReveal: openGraphClaim,
+            context: selectionContext, inspectorDates: claimDates }}
           matrixPane=${fullWorldGraph && html`
             <div class="wc-matrix-period">
               <${WorldMemoryHistoryCoverage} coverage=${diffData?.historyCoverage} />

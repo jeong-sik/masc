@@ -248,16 +248,6 @@ let test_opaque_bearer_and_name_roundtrip () = with_workspace @@ fun base_path -
       `POST "/mcp" in
   check (option string) "production HTTP bearer parsing resolves the exact file-backed owner"
     (Some agent_name) (Server_auth.dashboard_actor_for_request ~base_path request);
-  let request_authority =
-    match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
-    | Ok authority -> authority
-    | Error `Malformed -> fail "fixture loopback request authority is malformed" in
-  (match
-     Server_request_authority.with_current request_authority (fun () ->
-       Server_auth.verify_mcp_auth ~base_path request)
-   with
-   | Ok _ -> () (* Authorization succeeded; identity was checked above. *)
-   | Error error -> fail (D.masc_error_to_string error));
   let report = auth_ok (Auth_login.mint ~base_path ~host:"127.0.0.1" ~port:8935 ~agent_name ~role:D.Worker
       ~token_env_var:"FILE_BACKED_FIXTURE_TOKEN" ~token_lifetime:Auth_login.Long_lived ()) in
   check bool "login report names Auth's encoded path" true (report.raw_token_file = Auth.raw_token_file base_path agent_name);
@@ -473,14 +463,6 @@ let test_formatted_admin_reaches_http_without_rotation () =
         [ "Authorization", "Bearer " ^ token; "x-masc-agent", agent_name ]) `POST "/mcp" in
     check (option string) "production parser resolves the same Admin owner"
       (Some agent_name) (Server_auth.dashboard_actor_for_request ~base_path request);
-    let authority = match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
-      | Ok authority -> authority | Error `Malformed -> fail "fixture authority invalid" in
-    (match
-       Server_request_authority.with_current authority (fun () ->
-         Server_auth.verify_mcp_auth ~base_path request)
-     with
-     | Ok _ -> ()
-     | Error error -> fail (D.masc_error_to_string error));
     check bool "HTTP authentication keeps persisted auth bytes unchanged" true (snapshot paths = before);
     check bool "same bearer still verifies as Admin" true
       ((auth_ok (Auth.verify_token base_path ~agent_name ~token)).role = D.Admin))

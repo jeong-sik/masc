@@ -46,6 +46,10 @@ val identity_call_gate_operation : string
 val voice_speak_gate_operation : string
 val media_read_gate_operation : string
 (** Identity for a retained media-reader intent and its exact host replay. *)
+val code_query_gate_operation : string
+(** A Keeper's language-server question: the server runs in the Keeper's
+    sandbox, in the box an Execute effect gets, so the question is judged as
+    one. *)
 
 type replayable =
   | Replay_write
@@ -57,6 +61,7 @@ type replayable =
   | Replay_identity
   | Replay_voice_speak
   | Replay_media_read
+  | Replay_code_query
 
 val replayable_operation : string -> replayable option
 (** Whether an approved operation is executed by the host replay engine

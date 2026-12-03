@@ -46,6 +46,11 @@ let voice_speak_gate_operation = "keeper_voice_speak"
 
 let media_read_gate_operation = "media_read"
 
+(* The tool's own name (config/tools/keeper_code_query.toml), as RFC
+   keeper-lsp-runs-inside-the-sandbox D7 fixes it. Kept a literal here for
+   the reason the voice literal is: the tool sits above the Gate. *)
+let code_query_gate_operation = "keeper_code_query"
+
 type replayable =
   | Replay_write
   | Replay_execute
@@ -56,6 +61,7 @@ type replayable =
   | Replay_identity
   | Replay_voice_speak
   | Replay_media_read
+  | Replay_code_query
 
 let replayable_operation operation =
   if String.equal operation filesystem_write_gate_operation
@@ -76,6 +82,8 @@ let replayable_operation operation =
   then Some Replay_voice_speak
   else if String.equal operation media_read_gate_operation
   then Some Replay_media_read
+  else if String.equal operation code_query_gate_operation
+  then Some Replay_code_query
   else None
 ;;
 

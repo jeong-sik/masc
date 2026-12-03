@@ -97,6 +97,19 @@ const NO_EDGES: readonly GraphEdgePath[] = []
 
 interface Pan { readonly x: number; readonly y: number }
 
+interface Camera { readonly zoom: number; readonly pan: Pan }
+
+interface PinchMeasurement { readonly midpoint: Pan; readonly distance: number }
+
+interface AtlasPinch {
+  readonly ids: readonly [number, number]
+  readonly left: number
+  readonly top: number
+  readonly scaleX: number
+  readonly scaleY: number
+  origin: (PinchMeasurement & Camera) | null
+}
+
 interface MapFrame {
   readonly layout: MemoryGraphLayout
   readonly viewport: { readonly w: number; readonly h: number }
@@ -774,10 +787,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     vy: number
   } | null>(null)
   const draggedAtlasPointer = useRef(false)
+  const atlasTouchPoints = useMemo(() => new Map<number, Pan>(), [])
+  const atlasPinch = useRef<AtlasPinch | null>(null)
   const minimapDraggingRef = useRef(false)
   const minimapDraggedRef = useRef(false)
   const dragFrame = useRef<number | null>(null)
-  const dragPan = useRef<Pan | null>(null)
+  const dragCamera = useRef<Camera | null>(null)
   const territoryFocus = useRef<string | null>(null)
   const shellRef = useRef<HTMLElement | null>(null)
   const stageRef = useRef<HTMLDivElement>(null)
@@ -1227,6 +1242,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     }
 
     const onWheel = (e: WheelEvent) => {
+      if (atlasTouchPoints.size > 0) return
       const svgEl = canvasRef.current
       const rect = svgEl?.getBoundingClientRect() ?? wrap.getBoundingClientRect()
       if (rect.width <= 0 || rect.height <= 0) return
@@ -1319,48 +1335,143 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       wrap.removeEventListener('wheel', onWheel)
       cancelMotionRafs()
       dragOrigin.current = null
+      atlasPinch.current = null
+      atlasTouchPoints.clear()
       setPanning(false)
       minimapDraggingRef.current = false
       if (dragFrame.current !== null) cancelAnimationFrame(dragFrame.current)
       dragFrame.current = null
-      dragPan.current = null
+      dragCamera.current = null
     }
-  }, [canvasVisible, activeGraphLayout, minZoom, viewport])
+  }, [canvasVisible, activeGraphLayout, minZoom, viewport, atlasTouchPoints])
 
-  const handlePointerDown = (e: PointerEvent) => {
-    if (e.button !== 0 || dragOrigin.current) return
-    draggedAtlasPointer.current = false
-    const target = e.target as Element | null
-    const atlasTouch = isAtlas && (e.pointerType === 'touch' || e.pointerType === 'pen')
-    if (!atlasTouch && target?.closest('[data-mg-node="true"]')) return
-    cancelMotionRafs()
+  const startDrag = (id: number, { x, y }: Pan, moving = false) => {
     const rect = canvasRef.current?.getBoundingClientRect()
     dragOrigin.current = {
-      id: e.pointerId,
-      x: e.clientX,
-      y: e.clientY,
-      pan: isAtlas ? pan : panRef.current,
-      moving: false,
+      id, x, y,
+      pan: panRef.current,
+      moving,
       scaleX: rect && rect.width > 0 ? viewport.w / rect.width : 1,
       scaleY: rect && rect.height > 0 ? viewport.h / rect.height : 1,
-      lastX: e.clientX,
-      lastY: e.clientY,
+      lastX: x,
+      lastY: y,
       lastT: performance.now(),
       vx: 0,
       vy: 0,
     }
   }
 
-  const flushDragPan = () => {
+  const flushDragCamera = () => {
     if (dragFrame.current !== null) cancelAnimationFrame(dragFrame.current)
     dragFrame.current = null
-    if (!dragPan.current) return
-    panRef.current = dragPan.current
-    setPan(dragPan.current)
-    dragPan.current = null
+    const next = dragCamera.current
+    if (!next) return
+    dragCamera.current = null
+    panRef.current = next.pan
+    zoomRef.current = next.zoom
+    setPan(next.pan)
+    setZoom(next.zoom)
+  }
+
+  const queueDragCamera = (next: Camera) => {
+    dragCamera.current = next
+    if (dragFrame.current === null) dragFrame.current = requestAnimationFrame(flushDragCamera)
+  }
+
+  const measurePinch = (pinch: AtlasPinch): PinchMeasurement | null => {
+    const first = atlasTouchPoints.get(pinch.ids[0])
+    const second = atlasTouchPoints.get(pinch.ids[1])
+    if (!first || !second) return null
+    return {
+      midpoint: {
+        x: ((first.x + second.x) / 2 - pinch.left) * pinch.scaleX,
+        y: ((first.y + second.y) / 2 - pinch.top) * pinch.scaleY,
+      },
+      distance: Math.hypot((first.x - second.x) * pinch.scaleX, (first.y - second.y) * pinch.scaleY),
+    }
+  }
+
+  const captureTouch = (svg: SVGSVGElement, id: number) => {
+    try { svg.setPointerCapture?.(id) } catch { /* The contact can end before capture is applied. */ }
+  }
+
+  const startPinch = (svg: SVGSVGElement, ids: AtlasPinch['ids']) => {
+    const rect = svg.getBoundingClientRect()
+    const pinch: AtlasPinch = {
+      ids, left: rect.left, top: rect.top,
+      scaleX: rect.width > 0 ? viewport.w / rect.width : 1,
+      scaleY: rect.height > 0 ? viewport.h / rect.height : 1,
+      origin: null,
+    }
+    const measurement = measurePinch(pinch)
+    if (measurement && measurement.distance > 0) {
+      pinch.origin = { ...measurement, pan: panRef.current, zoom: zoomRef.current }
+    }
+    atlasPinch.current = pinch
+    dragOrigin.current = null
+    draggedAtlasPointer.current = true
+    territoryFocus.current = null
+    setPanning(true)
+    for (const id of ids) captureTouch(svg, id)
+  }
+
+  const movePinch = (pinch: AtlasPinch) => {
+    const current = measurePinch(pinch)
+    if (!current) return
+    const origin = pinch.origin
+    if (!origin) {
+      if (current.distance > 0) pinch.origin = { ...current, pan: panRef.current, zoom: zoomRef.current }
+      return
+    }
+    const next = computeCursorCenteredTransform({
+      curZoom: origin.zoom, curPan: origin.pan, factor: current.distance / origin.distance,
+      anchorX: origin.midpoint.x, anchorY: origin.midpoint.y, minZoom, maxZoom: MAX_ZOOM,
+    })
+    queueDragCamera({
+      zoom: next.zoom,
+      pan: {
+        x: next.pan.x + current.midpoint.x - origin.midpoint.x,
+        y: next.pan.y + current.midpoint.y - origin.midpoint.y,
+      },
+    })
+  }
+
+  const handlePointerDown = (e: PointerEvent) => {
+    if (e.button !== 0) return
+    const point = { x: e.clientX, y: e.clientY }
+    const touches = atlasTouchPoints
+    const svg = e.currentTarget as SVGSVGElement
+    if (isAtlas && e.pointerType === 'touch') {
+      if (touches.size === 0 && dragOrigin.current) return
+      const first = touches.keys().next().value
+      touches.set(e.pointerId, point)
+      if (first !== undefined) {
+        if (atlasPinch.current) captureTouch(svg, e.pointerId)
+        else {
+          flushDragCamera()
+          startPinch(svg, [first, e.pointerId])
+        }
+        return
+      }
+    } else if (dragOrigin.current || touches.size > 0) return
+
+    draggedAtlasPointer.current = false
+    const target = e.target as Element | null
+    const atlasTouch = isAtlas && (e.pointerType === 'touch' || e.pointerType === 'pen')
+    if (!atlasTouch && target?.closest('[data-mg-node="true"]')) return
+    cancelMotionRafs()
+    startDrag(e.pointerId, point)
   }
 
   const handlePointerMove = (e: PointerEvent) => {
+    if (atlasTouchPoints.has(e.pointerId)) {
+      atlasTouchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const pinch = atlasPinch.current
+      if (pinch) {
+        if (pinch.ids.includes(e.pointerId)) movePinch(pinch)
+        return
+      }
+    }
     const origin = dragOrigin.current
     if (!origin || e.pointerId !== origin.id) return
     const dx = e.clientX - origin.x
@@ -1387,13 +1498,28 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       x: origin.pan.x + dx * origin.scaleX,
       y: origin.pan.y + dy * origin.scaleY,
     }
-    dragPan.current = isAtlas ? nextPan : clampPanToLayout(nextPan, zoomRef.current, activeGraphLayout)
-    if (dragFrame.current === null) dragFrame.current = requestAnimationFrame(flushDragPan)
+    const zoom = zoomRef.current
+    queueDragCamera({ zoom, pan: isAtlas ? nextPan : clampPanToLayout(nextPan, zoom, activeGraphLayout) })
   }
 
   const handlePointerEnd = (e: PointerEvent) => {
     // Taking capture from the touched territory sends it a bubbling loss event.
     if (e.type === 'lostpointercapture' && e.target !== e.currentTarget) return
+    const touches = atlasTouchPoints
+    const pinch = atlasPinch.current
+    if (touches.delete(e.pointerId) && pinch) {
+      if (!pinch.ids.includes(e.pointerId)) return
+      flushDragCamera()
+      atlasPinch.current = null
+      const [first, second] = touches
+      const svg = e.currentTarget as SVGSVGElement
+      if (first && second) startPinch(svg, [first[0], second[0]])
+      else if (first) {
+        startDrag(first[0], first[1], true)
+        captureTouch(svg, first[0])
+      } else setPanning(false)
+      return
+    }
     const origin = dragOrigin.current
     if (!origin || e.pointerId !== origin.id) return
     if (origin.moving && e.type === 'pointerup') {
@@ -1401,10 +1527,11 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         x: origin.pan.x + (e.clientX - origin.x) * origin.scaleX,
         y: origin.pan.y + (e.clientY - origin.y) * origin.scaleY,
       }
-      dragPan.current = isAtlas ? nextPan : clampPanToLayout(nextPan, zoomRef.current, activeGraphLayout)
+      const zoom = zoomRef.current
+      dragCamera.current = { zoom, pan: isAtlas ? nextPan : clampPanToLayout(nextPan, zoom, activeGraphLayout) }
     }
     dragOrigin.current = null
-    flushDragPan()
+    flushDragCamera()
     setPanning(false)
     if (!isAtlas && origin.moving && e.type === 'pointerup' && performance.now() - origin.lastT < 90) {
       startPanInertia(clamp(origin.vx, -28, 28), clamp(origin.vy, -28, 28))
@@ -1774,10 +1901,21 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   onPointerCancel=${handlePointerEnd}
                   onLostPointerCapture=${handlePointerEnd}
                   onPointerLeave=${(event: PointerEvent) => {
-                    if (!dragOrigin.current?.moving) handlePointerEnd(event)
+                    if (!atlasPinch.current && !dragOrigin.current?.moving) handlePointerEnd(event)
+                  }}
+                  onClickCapture=${(event: MouseEvent) => {
+                    // Pointer capture can still produce a click when a gesture ends.
+                    if (event.detail > 0 && draggedAtlasPointer.current) event.stopPropagation()
                   }}
                 >
                   <defs>
+                    ${isAtlas && html`
+                      <radialGradient id=${`mg-context-light-${prefix}`}>
+                        <stop offset="0%" class="mg-atlas-light-core" />
+                        <stop offset="48%" class="mg-atlas-light-mid" />
+                        <stop offset="100%" class="mg-atlas-light-edge" />
+                      </radialGradient>
+                    `}
                     ${(['ok', 'info', 'warn', 'err', 'brass', 'stalled'] as const).map((tone) => html`
                       <marker
                         key=${tone}
@@ -1818,6 +1956,11 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                       </g>
                     `)}
 
+                    ${isAtlas && !atlasOverview && selectedNode && boxIntersectsViewport(selectedNode, visibleBounds) && html`
+                      <ellipse aria-hidden="true" class="mg-atlas-context-light"
+                        cx=${selectedNode.x + selectedNode.w / 2} cy=${selectedNode.y + selectedNode.h / 2}
+                        rx=${selectedNode.w * 0.85} ry=${selectedNode.h * 1.8} fill=${`url(#mg-context-light-${prefix})`} />
+                    `}
                     ${overviewPaths && html`
                       <g class="mg-atlas-overview" aria-hidden="true">
                         ${overviewPaths.edges.map(({ key, tone, path, dashed, count, width }) => html`
@@ -1837,6 +1980,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                       const displayLabel = label.length > 14 ? `${label.slice(0, 13)}…` : label
                       return html`
                         <g key=${edge.id} data-testid="mg-edge">
+                          ${isAtlas && isActive && html`
+                            <path aria-hidden="true" d=${edge.pathD} class=${`mg-atlas-link-light mg-edge--${edge.tone}`}
+                              stroke-dasharray=${edge.dashed ? '6 4' : undefined} />
+                          `}
                           <path
                             d=${edge.pathD}
                             class=${`mg-edge-path mg-edge--${edge.tone} ${isActive ? 'is-active' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
@@ -1886,10 +2033,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                           aria-pressed=${isSelected}
                           class=${`mg-node ${isSelected ? 'is-selected' : ''} ${isSearchMatch ? 'is-matched' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
                           transform=${`translate(${node.x}, ${node.y})`}
-                          onClick=${(ev: MouseEvent) => {
-                            // A release after panning can still produce a pointer click.
-                            if (ev.detail === 0 || !draggedAtlasPointer.current) toggleNode(node)
-                          }}
+                          onClick=${() => toggleNode(node)}
                           onKeyDown=${(ev: KeyboardEvent) => {
                             if (ev.key === 'Enter' || ev.key === ' ') {
                               ev.preventDefault()
@@ -1927,7 +2071,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   </g>
                 </svg>
 
-                <span class="mg-gesture-hint" aria-hidden="true">드래그 이동 · +/− 확대</span>
+                <span class="mg-gesture-hint" aria-hidden="true">${isAtlas ? '드래그 이동 · 핀치 또는 +/− 확대' : '드래그 이동 · +/− 확대'}</span>
 
                 ${!atlasOverview && html`<svg
                   class="mg-minimap"

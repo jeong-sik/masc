@@ -980,6 +980,30 @@
   font-weight: 700;
 }
 
+.mg-atlas-context-light,
+.mg-atlas-link-light {
+  pointer-events: none;
+}
+
+.mg-atlas-light-core,
+.mg-atlas-light-mid,
+.mg-atlas-light-edge {
+  stop-color: var(--atlas-blue);
+}
+
+.mg-atlas-light-core { stop-opacity: 0.32; }
+.mg-atlas-light-mid { stop-opacity: 0.15; }
+.mg-atlas-light-edge { stop-opacity: 0; }
+
+.mg-atlas-link-light {
+  fill: none;
+  opacity: 0.18;
+  stroke: currentColor;
+  stroke-width: 6px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
 .mg-shell--atlas .mg-world-map .mg-edge-path {
   stroke-width: 1.1;
   opacity: 0.63;

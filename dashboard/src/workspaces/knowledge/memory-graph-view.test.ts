@@ -663,6 +663,56 @@ describe('MemoryGraphView', () => {
     await vi.waitFor(() => expect(pan()).toEqual({ x: start.x + 70, y: start.y + 40 }))
   })
 
+  it('keeps the pinch midpoint anchored and lets the remaining contact pan without jumping', async () => {
+    const primaryLayout = buildWorldSynthesisGraphLayout({
+      claims: [{
+        claimId: 'wf-pinch', claim: 'Pinch target', category: 'fact', supportingKeepers: ['atlas'],
+        stage: 'canonical', supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [], revision: 1,
+      }],
+      edges: [],
+      activeConflicts: [],
+    })
+    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, container)
+    const canvas = container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')!
+    const node = canvas.querySelector('[data-testid="mg-node"]')!
+    const capture = vi.fn()
+    canvas.setPointerCapture = capture
+    const pose = () => {
+      const transform = canvas.querySelector(':scope > g')?.getAttribute('transform') ?? ''
+      const match = /^translate\(([^,]+), ([^)]+)\) scale\(([^)]+)\)$/.exec(transform)!
+      return { x: Number(match[1]), y: Number(match[2]), zoom: Number(match[3]) }
+    }
+    const touch = (target: Element, type: string, id: number, clientX: number, clientY: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX, clientY })
+      Object.defineProperties(event, { pointerId: { value: id }, pointerType: { value: 'touch' } })
+      target.dispatchEvent(event)
+    }
+    const before = pose()
+    act(() => {
+      touch(node, 'pointerdown', 1, 400, 200)
+      touch(canvas, 'pointerdown', 2, 500, 200)
+      touch(canvas, 'pointermove', 1, 395, 220)
+      touch(canvas, 'pointermove', 2, 545, 220)
+    })
+    expect(capture.mock.calls.slice(0, 2)).toEqual([[1], [2]])
+    await vi.waitFor(() => {
+      const current = pose()
+      expect(current.zoom).toBeCloseTo(1.5)
+      expect((470 - current.x) / current.zoom).toBeCloseTo((450 - before.x) / before.zoom)
+      expect((220 - current.y) / current.zoom).toBeCloseTo((200 - before.y) / before.zoom)
+    })
+    const spread = pose()
+    act(() => touch(canvas, 'pointerup', 2, 545, 220))
+    expect(pose()).toEqual(spread)
+    act(() => {
+      touch(canvas, 'pointermove', 1, 415, 210)
+      touch(canvas, 'pointerup', 1, 415, 210)
+    })
+    expect(pose()).toEqual({ x: spread.x + 20, y: spread.y - 10, zoom: spread.zoom })
+    node.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    expect(container.querySelector('[data-testid="mg-inspector"]')).toBeNull()
+  })
+
   it('shows the brush filter banner ONLY when the active graph source is filtered and hides retract button on consumed facts', async () => {
     const primaryLayout = buildKeeperCategoryGraphLayout({
       keeper: 'atlas',

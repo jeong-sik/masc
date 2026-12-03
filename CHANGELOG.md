@@ -136,6 +136,10 @@
 - The TUI Runtime screen answers `R` again: it refreshes the skill catalog and renames a lane. A wardrobe request on `R` had taken the key on every screen. (#56946)
 - The `url` and `revision_url` returned when an artifact is published open the artifact detail instead of Pulse, and the Artifacts tab opens the revision named by `?revision=` (#56947).
 - Validate development mutation Origins during runtime settings preview, save, and deployment preflight using the same rules as server boot. (#56955)
+- Durable Keeper writes propagate interruptions across filesystem stages. A waiting writer can take over directory preparation when its owner is interrupted. (#56915)
+- A Keeper now propagates interruptions during checkpoint session lookup, deferred writes and history linking. An interrupted history link preserves the canonical checkpoint already written. (#56916)
+- Refresh the Dashboard Schedule and Inbox after scheduled Keeper work changes its recorded outcome (#56953).
+- Opening Work or Tasks while the TUI is loading its task list now reuses the pending read. A refresh or a backlog change still reads it again (#56967).
 
 ### Internal
 
@@ -186,6 +190,7 @@
 - `Masc_network_defaults` no longer holds the Vite dev-server origins or the OpenTelemetry values (#56845, #56516).
 - The TUI Work screen's Inbox sub-tab renderer moves from `work_views.ml` into the new `work_inbox_view.ml` (ten items, 1,551 lines; two calls now name `Work_views.`). `work_views.ml` goes from 5,083 to 3,532 lines and nothing changes on screen (#56939).
 - Remove `Server_workspace_health_line` and the `Mission` surface of `Server_observation_refresh`. Nothing called the module after the mission read code was removed and nothing started a refresh for the surface; the `masc.server` library interface no longer has them. The Operator Digest keeps the same input rule under its own name (#56952).
+- Remove the `workspace_health` dataset kind of `workspace_dataset_changed`. No code announces it, and an event that names it is now an unknown dataset to the server. The TUI still lists the name in its own table (#56966).
 
 ### Changed
 
@@ -371,6 +376,7 @@
 - The Linux app's chat library reads chat/stream, builds the live reply by
   the TUI's rules and resumes a sent message over piaf, all without GTK
   (#56875).
+- Token samples now identify each turn's transport attempts in CLI output and runtime telemetry, including failures and interrupted calls (#56965).
 
 ### Removed
 

@@ -1525,7 +1525,7 @@ let test_cost_totals_require_complete_coverage () =
           | field -> field) fields)
       | other -> other
     in
-    let without_cost_failed = function
+    let failed = function
       | `Assoc fields ->
         let fields =
           List.map (function
@@ -1534,7 +1534,7 @@ let test_cost_totals_require_complete_coverage () =
                 (List.map (function
                    | "outcome", _ -> "outcome", `String "error"
                    | field -> field)
-                   (List.remove_assoc "cost_usd" telemetry))
+                   telemetry)
             | field -> field) fields
         in
         `Assoc
@@ -1560,12 +1560,27 @@ let test_cost_totals_require_complete_coverage () =
     check (option (float 0.001)) "bucket partial cost is unknown" None (bucket ()).b_total_cost_usd;
     write [
       success_entry ~model:"coverage (runtime)" ~ts:now ~cost_usd:0.03 ();
-      success_entry ~model:"coverage (runtime)" ~ts:(now -. 1.) () |> without_cost_failed;
+      success_entry ~model:"coverage (runtime)" ~ts:(now -. 1.) () |> without_cost |> failed;
     ];
-    check (option (float 0.001)) "model total covers successful rows only" (Some 0.03)
+    check (option (float 0.001)) "unreported failed cost does not erase known model cost" (Some 0.03)
       (stats ()).total_cost_usd;
     check (option (float 0.001)) "bucket is incomplete when failed cost is unreported" None
       (bucket ()).b_total_cost_usd;
+    let charged_failure =
+      success_entry ~model:"coverage (runtime)" ~ts:(now -. 1.) ~cost_usd:0.02 () |> failed
+    in
+    write [success_entry ~model:"coverage (runtime)" ~ts:now ~cost_usd:0.03 (); charged_failure];
+    check (option (float 0.001)) "the mixed model includes the failed charge" (Some 0.05)
+      (stats ()).total_cost_usd;
+    write [charged_failure];
+    let aggregate = compute ~base_path:dir ~window_minutes:60 in
+    let failed_stats = List.hd aggregate.models in
+    check int "the charged failed-only model has no successes" 0 failed_stats.success_count;
+    check (option (float 0.001)) "the failed-only model reports the charge" (Some 0.02)
+      failed_stats.total_cost_usd;
+    let model_json = Yojson.Safe.Util.(M.to_json aggregate |> member "models" |> to_list |> List.hd) in
+    check (float 0.001) "the metrics response carries the charge" 0.02
+      Yojson.Safe.Util.(member "total_cost_usd" model_json |> to_float);
     write [
       success_entry ~model:"coverage" ~ts:now ~cost_usd:0.01 ();
       success_entry ~model:"coverage" ~ts:(now -. 1.) ~cost_usd:0.02 ();

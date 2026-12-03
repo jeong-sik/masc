@@ -164,7 +164,13 @@ let aggregate_by_model (entries : raw_entry list) : model_stats list =
          ; coverage_reason_counts
          ; success_count
          ; error_count
-         ; total_cost_usd = complete_sum ( +. ) (fun e -> e.cost_usd) success_entries
+         ; total_cost_usd =
+             (* A failed call can still incur a reported charge. Failed calls
+                without reported cost did not contribute to the model total
+                before; successful calls still need complete cost coverage. *)
+             entries
+             |> List.filter (fun e -> Option.is_some e.cost_usd || not (is_error_entry e))
+             |> complete_sum ( +. ) (fun e -> e.cost_usd)
          ; total_tool_calls
          ; avg_tool_calls_per_turn =
              (if n = 0 then 0.0 else Float.of_int total_tool_calls /. Float.of_int n)

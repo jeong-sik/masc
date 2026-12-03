@@ -4,6 +4,10 @@ open Masc_tui_protocol
 
 module String_map = Map.Make (String)
 module String_set = Set.Make (String)
+module Connector_names_map = Map.Make (struct
+  type t = string * Wire_runtime.connector_name_scope
+  let compare = Stdlib.compare
+end)
 
 type fusion_draft = {
   keeper : string option;
@@ -218,7 +222,7 @@ type t = {
   tools_catalog_selected_index : int;
   tools_catalog_scroll_offset : int;
   connectors : Wire_runtime.connector_row list Observed.t;
-  connector_names : Wire_runtime.connector_name_mapping list String_map.t;
+  connector_names : Wire_runtime.connector_names_page Observed.t Connector_names_map.t;
   browser_lane : Wire_runtime.browser_lane_status Observed.t;
   browser_tabs : Wire_runtime.browser_tabs_response Observed.t String_map.t;
   lane_addons : Wire_runtime.lane_addons_snapshot Observed.t;
@@ -432,7 +436,7 @@ let empty =
     tools_catalog_selected_index = 0;
     tools_catalog_scroll_offset = 0;
     connectors = Observed.unreported;
-    connector_names = String_map.empty;
+    connector_names = Connector_names_map.empty;
     browser_lane = Observed.unreported;
     browser_tabs = String_map.empty;
     lane_addons = Observed.unreported;
@@ -2616,10 +2620,21 @@ let filtered_mcp_clients t =
         || List.exists (contains_ci ~needle:q) c.capabilities)
       items
 
-let connector_channel_names ~connector_id t =
-  match String_map.find_opt connector_id t.connector_names with
-  | Some xs -> xs
-  | None -> []
+let connector_name_page ~connector_id ~scope t =
+  Connector_names_map.find_opt (connector_id, scope) t.connector_names
+  |> Option.value ~default:Observed.unreported
+
+let update_connector_name_page ~connector_id ~scope update t =
+  let page = update (connector_name_page ~connector_id ~scope t) in
+  { t with
+    connector_names = Connector_names_map.add (connector_id, scope) page t.connector_names }
+
+let connector_target_names ~connector_id ~scope t =
+  Observed.to_option (connector_name_page ~connector_id ~scope t)
+  |> Option.fold ~none:[] ~some:(fun (page : Wire_runtime.connector_names_page) -> page.mappings)
+
+let connector_channel_names ~connector_id =
+  connector_target_names ~connector_id ~scope:Wire_runtime.Channel_names
 
 let connector_channel_name ~connector_id ~channel_id t =
   List.find_map
@@ -3697,12 +3712,6 @@ let addon_preview_for ~manifest_path t =
   match Observed.to_option t.addon_package_preview with
   | Some (p, prev) when String.equal p manifest_path -> Some prev
   | Some _ | None -> None
-
-let apply_connector_names ~connector_id mappings t =
-  {
-    t with
-    connector_names = String_map.add connector_id mappings t.connector_names;
-  }
 
 let apply_tool_quality ~observed_at tq t =
   {

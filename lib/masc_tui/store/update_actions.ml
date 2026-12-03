@@ -1467,14 +1467,9 @@ let open_connector_form_populated (m : Model.t) =
         | [] -> "")
   in
   let channel_default =
-    if String.equal connector_default "" then ""
-    else
-      match
-        Runtime_store.connector_channel_names ~connector_id:connector_default
-          m.runtime
-      with
-      | first :: _ -> first.id
-      | [] -> ""
+    match Runtime_store.connector_channel_names ~connector_id:connector_default m.runtime with
+    | first :: _ -> first.id
+    | [] -> ""
   in
   let keeper_default =
     Option.value (Update_nav.resolve_target_keeper m) ~default:""
@@ -1484,9 +1479,8 @@ let open_connector_form_populated (m : Model.t) =
     List.map
       (fun (f : Model.modal_form_field) ->
         if String.equal f.key "connector" then { f with value = connector_default }
-        else if String.equal f.key "channel" || String.equal f.key "channel_id" then
-          { f with value = channel_default }
-        else if String.equal f.key "keeper" || String.equal f.key "keeper_name" then
+        else if String.equal f.key "channel" then { f with value = channel_default }
+        else if String.equal f.key "keeper" then
           { f with value = keeper_default }
         else f)
       modal0.fields
@@ -1506,25 +1500,7 @@ let open_connector_form_populated (m : Model.t) =
     m.drafts |> Drafts.set_focus false |> Update_nav.clear_btw_if_leaving m
   in
   let config = Config_store.cancel_edit_field m.config in
-  let cmds =
-    if
-      (not (String.equal connector_default ""))
-      && not
-           (Runtime_store.String_map.mem connector_default
-              m.runtime.connector_names)
-    then
-      [
-        Cmd.Http_get
-          {
-            epoch = m.epoch;
-            req =
-              Cmd.Get_connector_names
-                { connector = connector_default; scope = "channel" };
-          };
-      ]
-    else []
-  in
-  ({ m with nav; drafts; config; inline_modal = Some modal }, cmds)
+  ({ m with nav; drafts; config; inline_modal = Some modal }, [])
 
 let active_keeper_for_tab target_tab (m : Model.t) =
   if Option.is_some m.nav.overlay then None

@@ -73,7 +73,9 @@ val runtime_params_path : string
 val runtime_param_set_path : string
 val runtime_param_clear_path : string
 val connector_unbind_path : connector:string -> string
-val connector_names_path : connector:string -> ?scope:string -> ?limit:int -> unit -> string
+type connector_name_scope = Channel_names | Server_names | Person_names
+
+val connector_names_path : connector:string -> scope:connector_name_scope -> string
 val fusion_runs_path : string
 val fusion_run_detail_path : run_id:string -> string
 val fusion_config_path : string
@@ -1521,7 +1523,7 @@ type connector_name_mapping = {
 
 type connector_names_page = {
   connector_id : string;
-  kind : string;
+  kind : connector_name_scope;
   total : int;
   has_more : bool;
   mappings : connector_name_mapping list;

@@ -650,6 +650,7 @@ type http_reply =
     }
   | Reply_connector_names of {
       connector : string;
+      scope : Wire_runtime.connector_name_scope;
       result : (Wire_runtime.connector_names_page, http_error) result;
     }
   (* Wave 4 Layer 2: HITL Gate Snapshot, Tool Quality, Waiting Inventory & MCP Executor *)

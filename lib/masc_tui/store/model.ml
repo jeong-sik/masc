@@ -2976,6 +2976,15 @@ let inline_modal_for kind =
             secret = false;
           };
           {
+            key = "kind";
+            label =
+              Say.make ~ko:"대상 종류 (서버 전체는 Discord)"
+                ~en:"Target kind (servers on Discord)";
+            value = "channel";
+            required = false;
+            secret = false;
+          };
+          {
             key = "channel";
             label = Say.make ~ko:"채널/서버 ID" ~en:"Channel or server ID";
             value = "";
@@ -2987,15 +2996,6 @@ let inline_modal_for kind =
             label = Say.make ~ko:"연결할 키퍼" ~en:"Keeper to bind";
             value = "";
             required = true;
-            secret = false;
-          };
-          {
-            key = "kind";
-            label =
-              Say.make ~ko:"대상 종류 (channel 또는 server, 비우면 channel)"
-                ~en:"Target kind (channel or server, blank is channel)";
-            value = "";
-            required = false;
             secret = false;
           };
           {
@@ -4154,6 +4154,21 @@ let modal_field_help ~key =
 
 let modal_field_value ~key modal = String.trim (modal_field_raw_value ~key modal)
 
+let connector_form_allows_server modal =
+  String.equal (modal_field_value ~key:"connector" modal) "discord"
+
+let connector_form_requested_scope modal =
+  match String.lowercase_ascii (modal_field_value ~key:"kind" modal) with
+  | "" | "channel" -> Some Wire_runtime.Channel_names
+  | "server" -> Some Wire_runtime.Server_names
+  | _ -> None
+
+let connector_form_names_scope modal =
+  match connector_form_requested_scope modal with
+  | Some Wire_runtime.Server_names as scope ->
+      if connector_form_allows_server modal then scope else None
+  | (Some (Wire_runtime.Channel_names | Wire_runtime.Person_names) | None) as scope -> scope
+
 let modal_update_active_field f modal =
   let fields =
     List.mapi
@@ -4162,7 +4177,14 @@ let modal_update_active_field f modal =
         else fld)
       modal.fields
   in
-  { modal with fields; note_prefill_id = None; error = None }
+  let next = { modal with fields; note_prefill_id = None; error = None } in
+  if Nav.equal_inline_action_kind modal.kind Nav.Connector_form
+     && connector_form_requested_scope modal <> connector_form_requested_scope next then
+    { next with fields = List.map
+        (fun (fld : modal_form_field) ->
+          if String.equal fld.key "channel" then { fld with value = "" } else fld)
+        fields }
+  else next
 
 let modal_cycle_field ~delta modal =
   let len = List.length modal.fields in

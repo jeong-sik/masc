@@ -5334,16 +5334,20 @@ let parse_schedule_repeat raw =
         (Printf.sprintf "\"%s\" is not a repeat such as once or every 1h"
            raw)
 
-(* A blank kind is a channel, the only target a connector without servers has. *)
-let parse_bind_target ~id raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "" | "channel" -> Ok (Wire_runtime.Channel_target id)
-  | "server" -> Ok (Wire_runtime.Server_target id)
-  | _ ->
-      Error
-        (Say.make
-           ~ko:(Printf.sprintf "대상 종류 \"%s\" 를 읽을 수 없습니다. channel 또는 server" raw)
-           ~en:(Printf.sprintf "\"%s\" is not a target kind: use channel or server" raw))
+let parse_bind_target ~id modal =
+  match Model.connector_form_names_scope modal with
+  | Some Wire_runtime.Channel_names -> Ok (Wire_runtime.Channel_target id)
+  | Some Wire_runtime.Server_names -> Ok (Wire_runtime.Server_target id)
+  | Some Wire_runtime.Person_names | None ->
+      let raw = Model.modal_field_value ~key:"kind" modal in
+      if String.equal (String.lowercase_ascii raw) "server" then
+        Error (Say.make ~ko:"서버 전체 연결은 Discord에서 지원합니다."
+                 ~en:"Server binding is available for Discord.")
+      else
+        Error
+          (Say.make
+             ~ko:(Printf.sprintf "대상 종류 \"%s\" 를 읽을 수 없습니다. channel 또는 server" raw)
+             ~en:(Printf.sprintf "\"%s\" is not a target kind: use channel or server" raw))
 
 let parse_bind_unmentioned raw =
   match String.lowercase_ascii (String.trim raw) with
@@ -5583,21 +5587,10 @@ let submit_inline_modal ~now (m : Model.t) =
                     ] ))
           | Nav.Connector_form -> (
               let connector = Model.modal_field_value ~key:"connector" modal in
-              let target_id =
-                let cid = Model.modal_field_value ~key:"channel_id" modal in
-                if String.equal cid "" then
-                  Model.modal_field_value ~key:"channel" modal
-                else cid
-              in
-              let keeper_name =
-                let kn = Model.modal_field_value ~key:"keeper_name" modal in
-                if String.equal kn "" then
-                  Model.modal_field_value ~key:"keeper" modal
-                else kn
-              in
+              let target_id = Model.modal_field_value ~key:"channel" modal in
+              let keeper_name = Model.modal_field_value ~key:"keeper" modal in
               match
-                ( parse_bind_target ~id:target_id
-                    (Model.modal_field_value ~key:"kind" modal),
+                ( parse_bind_target ~id:target_id modal,
                   parse_bind_unmentioned
                     (Model.modal_field_value ~key:"unmentioned" modal) )
               with
@@ -15539,25 +15532,15 @@ let apply_move (m : Model.t) dir =
                       then
                         match Runtime_store.selected_connector next_rt with
                         | Some conn
-                          when (not
-                                  (Option.equal String.equal prev_connector_id
-                                     (Some conn.connector_id)))
-                               && not
-                                    (Runtime_store.String_map.mem
-                                       conn.connector_id next_rt.connector_names)
-                          ->
-                            [
-                              Cmd.Http_get
-                                {
-                                  epoch = m.epoch;
-                                  req =
-                                    Cmd.Get_connector_names
-                                      {
-                                        connector = conn.connector_id;
-                                        scope = "channel";
-                                      };
-                                };
-                            ]
+                          when not (Option.equal String.equal prev_connector_id
+                                      (Some conn.connector_id)) ->
+                            let scope = Wire_runtime.Channel_names in
+                            (match Runtime_store.connector_name_page
+                                     ~connector_id:conn.connector_id ~scope next_rt with
+                            | Observed.Unreported | Observed.Absent | Observed.Failed _ ->
+                                [ Cmd.Http_get { epoch = m.epoch;
+                                    req = Cmd.Get_connector_names { connector = conn.connector_id; scope } } ]
+                            | Observed.Loading _ | Observed.Value _ -> [])
                         | Some _ | None -> []
                       else []
                     in

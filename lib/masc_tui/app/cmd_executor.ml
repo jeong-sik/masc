@@ -2692,14 +2692,20 @@ let rec execute_get t ~epoch req =
                 }
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_connector_names { connector; _ } ->
+        | Cmd.Get_connector_names { connector; scope } ->
+            let decode json =
+              Result.bind (Wire_runtime.decode_connector_names_page json)
+                (fun page ->
+                  if String.equal page.connector_id connector && page.kind = scope then
+                    Ok page
+                  else Error "connector name response does not match the requested connector and scope")
+            in
             let reply =
               Msg.Reply_connector_names
                 {
                   connector;
-                  result =
-                    fetch_and_decode_get t ~path
-                      ~decode:Wire_runtime.decode_connector_names_page;
+                  scope;
+                  result = fetch_and_decode_get t ~path ~decode;
                 }
             in
             Msg.Http_reply { epoch; reply }

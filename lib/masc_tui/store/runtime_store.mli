@@ -12,6 +12,7 @@ open Masc_tui_protocol
 
 module String_map : Map.S with type key = string
 module String_set : Set.S with type elt = string
+module Connector_names_map : Map.S with type key = string * Wire_runtime.connector_name_scope
 
 type fusion_draft = {
   keeper : string option;
@@ -230,7 +231,7 @@ type t = {
   tools_catalog_selected_index : int;
   tools_catalog_scroll_offset : int;
   connectors : Wire_runtime.connector_row list Observed.t;
-  connector_names : Wire_runtime.connector_name_mapping list String_map.t;
+  connector_names : Wire_runtime.connector_names_page Observed.t Connector_names_map.t;
   browser_lane : Wire_runtime.browser_lane_status Observed.t;
   browser_tabs : Wire_runtime.browser_tabs_response Observed.t String_map.t;
   lane_addons : Wire_runtime.lane_addons_snapshot Observed.t;
@@ -630,8 +631,16 @@ val filtered_addon_catalog_entries : t -> Wire_runtime.addon_catalog_entry list
 val selected_addon_catalog_entry : t -> Wire_runtime.addon_catalog_entry option
 val addon_preview_for :
   manifest_path:string -> t -> Wire_runtime.addon_package_preview option
-val apply_connector_names :
-  connector_id:string -> Wire_runtime.connector_name_mapping list -> t -> t
+val connector_name_page :
+  connector_id:string -> scope:Wire_runtime.connector_name_scope ->
+  t -> Wire_runtime.connector_names_page Observed.t
+val update_connector_name_page :
+  connector_id:string -> scope:Wire_runtime.connector_name_scope ->
+  (Wire_runtime.connector_names_page Observed.t -> Wire_runtime.connector_names_page Observed.t) ->
+  t -> t
+val connector_target_names :
+  connector_id:string -> scope:Wire_runtime.connector_name_scope ->
+  t -> Wire_runtime.connector_name_mapping list
 val connector_channel_names :
   connector_id:string -> t -> Wire_runtime.connector_name_mapping list
 

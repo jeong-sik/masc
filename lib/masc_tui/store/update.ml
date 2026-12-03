@@ -61,6 +61,50 @@ let reconcile_memory_diagram ~(before : Model.t) ~(after : Model.t) cmds =
   | Some _, None -> cmds @ [ Cmd.Cancel_memory_diagram ]
   | (Some _ | None), Some _ | None, None -> cmds
 
+let connector_picker_selection (m : Model.t) =
+  if not (Option.equal Nav.equal_overlay m.nav.overlay
+            (Some (Nav.Inline_action Nav.Connector_form))) then None
+  else
+    Option.bind m.inline_modal (fun modal ->
+        let connector = Model.modal_field_value ~key:"connector" modal in
+        let known =
+          Observed.to_option m.runtime.connectors
+          |> Option.fold ~none:false ~some:(List.exists (fun (row : Wire_runtime.connector_row) ->
+                 String.equal row.connector_id connector))
+        in
+        if known then
+          Option.map (fun scope -> connector, scope) (Model.connector_form_names_scope modal)
+        else None)
+
+let reconcile_connector_picker ~(before : Model.t) ~(after : Model.t) cmds =
+  if before.inline_modal == after.inline_modal
+     && before.runtime.connectors == after.runtime.connectors then cmds
+  else
+    match connector_picker_selection after with
+    | Some (connector, scope) as selection
+      when selection <> connector_picker_selection before ->
+        (match Runtime_store.connector_name_page ~connector_id:connector ~scope after.runtime with
+        | Observed.Value { freshness = Observed.Fresh; _ }
+          when scope <> Wire_runtime.Server_names -> cmds
+        | Observed.Loading read
+        | Observed.Value { reading = Observed.Reading read; _ }
+          when Epoch.equal read.epoch after.epoch -> cmds
+        | Observed.Value
+            { freshness = (Observed.Fresh | Observed.Stale);
+              reading = (Observed.Idle | Observed.Reading _ | Observed.Read_failed _); _ }
+        | Observed.Loading _ | Observed.Absent | Observed.Failed _ | Observed.Unreported ->
+            let already_requested =
+              (function
+                | Cmd.Http_get { req = Cmd.Get_connector_names requested; _ } ->
+                    String.equal connector requested.connector
+                    && scope = requested.scope
+                | _ -> false) [@warning "-4"]
+            in
+            if List.exists already_requested (Cmd.flatten cmds) then cmds
+            else cmds @ [ Cmd.Http_get { epoch = after.epoch;
+                                         req = Cmd.Get_connector_names { connector; scope } } ])
+    | Some _ | None -> cmds
+
 let apply_resize ~now (m : Model.t) ~cols ~rows =
   let viewport = { Model.cols = max 0 cols; rows = max 0 rows } in
   let breakpoint = Model.classify_viewport viewport in
@@ -1090,6 +1134,12 @@ let reserve_first_reads ~now (m : Model.t) flat_cmds =
            when Config_store.equal_config_target target m.config.target ->
              wait m.config.schema (fun schema ->
                  { m with config = { m.config with schema } })
+         | Cmd.Get_connector_names { connector; scope } ->
+             let runtime =
+               Runtime_store.update_connector_name_page ~connector_id:connector ~scope
+                 (Observed.reserve read) m.runtime
+             in
+             { m with runtime }
          | Cmd.Get_chat_history { keeper; cursor = None; _ } ->
              let history =
                match Fleet_store.String_map.find_opt keeper m.fleet.chat_histories with
@@ -1252,6 +1302,7 @@ let step_unguarded ~now m msg =
       cmds
       |> reconcile_streams ~before:m ~after:next
       |> reconcile_memory_diagram ~before:m ~after:next
+      |> reconcile_connector_picker ~before:m ~after:next
   in
   let final_cmds =
     match raw_final_cmds with

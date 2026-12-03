@@ -5087,18 +5087,16 @@ let lane_addon_package_preview_path ~manifest_path =
   "/api/v1/lane-addons/package-preview?manifest_path="
   ^ percent_encode manifest_path
 
-let connector_names_path ~connector ?(scope = "channel") ?limit () =
-  let params =
-    [
-      "name=" ^ percent_encode connector;
-      "scope=" ^ percent_encode scope;
-    ]
-    @
-    match limit with
-    | Some n -> [ Printf.sprintf "limit=%d" (max 1 n) ]
-    | None -> []
+type connector_name_scope = Channel_names | Server_names | Person_names
+
+let connector_names_path ~connector ~scope =
+  let kind =
+    match scope with
+    | Channel_names -> "channel"
+    | Server_names -> "server"
+    | Person_names -> "person"
   in
-  "/api/v1/gate/connector/names?" ^ String.concat "&" params
+  "/api/v1/gate/connector/names?name=" ^ percent_encode connector ^ "&scope=" ^ kind
 
 type fusion_replay_status =
   | Replay_not_replayed
@@ -5862,7 +5860,7 @@ type connector_name_mapping = {
 
 type connector_names_page = {
   connector_id : string;
-  kind : string;
+  kind : connector_name_scope;
   total : int;
   has_more : bool;
   mappings : connector_name_mapping list;
@@ -5876,11 +5874,13 @@ let decode_connector_name_mapping json =
 let decode_connector_names_page json =
   let* _, body = unwrap_v2_or_raw json in
   let* connector_id = required_nonblank_string body "connector_id" in
+  let* kind_wire = required_nonblank_string body "kind" in
   let* kind =
-    match optional_nonblank_string body "kind" with
-    | Ok (Some k) -> Ok k
-    | Ok None -> Ok "channel"
-    | Error _ as err -> err
+    match kind_wire with
+    | "channel" -> Ok Channel_names
+    | "server" -> Ok Server_names
+    | "person" -> Ok Person_names
+    | _ -> Error ("unknown connector name kind: " ^ kind_wire)
   in
   let total = int_or_zero body "total" in
   let has_more =

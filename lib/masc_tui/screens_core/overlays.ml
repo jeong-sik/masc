@@ -4878,25 +4878,40 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                                 (prefix ^ path))))
                     matches
             | Nav.Connector_form ->
-                let cid = Model.modal_field_value ~key:"connector" modal in
-                let names =
-                  Runtime_store.connector_channel_names ~connector_id:cid
-                    model.runtime
-                in
+                let connector_id = Model.modal_field_value ~key:"connector" modal in
                 let hint =
-                  if names = [] then
-                    Say.resolve lang
-                      (Say.make ~ko:"[←→] 커넥터/채널 순환"
-                         ~en:"[←→] Cycle connector/channel")
-                  else
-                    let sample =
-                      names
-                      |> List.filteri (fun i _ -> i < 4)
-                      |> List.map (fun (m : Wire_runtime.connector_name_mapping) ->
-                             Printf.sprintf "%s(%s)" m.name m.id)
-                      |> String.concat ", "
-                    in
-                    "[←→] Channels: " ^ sample
+                  match Model.connector_form_names_scope modal with
+                  | None ->
+                      Say.resolve lang (Say.make ~ko:"대상 종류를 선택하세요" ~en:"Choose the target kind")
+                  | Some scope ->
+                      let manual = Say.resolve lang
+                        (Say.make ~ko:"ID 직접 입력 가능" ~en:"You can enter an ID") in
+                      (match Runtime_store.connector_name_page ~connector_id ~scope model.runtime with
+                      | Observed.Loading _ ->
+                          Say.resolve lang
+                            (Say.make ~ko:"목록 읽는 중" ~en:"Loading names") ^ " · " ^ manual
+                      | Observed.Failed _ | Observed.Value { reading = Observed.Read_failed _; _ } ->
+                          Say.resolve lang
+                            (Say.make ~ko:"목록을 읽지 못함" ~en:"Names unavailable") ^ " · " ^ manual
+                      | Observed.Absent | Observed.Unreported
+                      | Observed.Value
+                          { data = { mappings = []; _ };
+                            reading = (Observed.Idle | Observed.Reading _); _ } -> manual
+                      | Observed.Value
+                          { data = page; reading = (Observed.Idle | Observed.Reading _); _ } ->
+                          let id = Model.modal_field_value ~key:"channel" modal in
+                          let shown =
+                            match List.find_opt (fun (name : Wire_runtime.connector_name_mapping) ->
+                                    String.equal name.id id) page.mappings with
+                            | Some name -> Printf.sprintf "%s (%s)" name.name name.id
+                            | None ->
+                                page.mappings |> List.map (fun (name : Wire_runtime.connector_name_mapping) -> name.name)
+                                |> List.take 3 |> String.concat ", "
+                          in
+                          let cycle = Say.resolve lang
+                            (Say.make ~ko:"[←→] 대상 선택" ~en:"[←→] Choose target") in
+                          if page.has_more then cycle ^ " · " ^ shown ^ " · " ^ manual
+                          else cycle ^ " · " ^ shown)
                 in
                 ignore
                   (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y

@@ -738,6 +738,8 @@ val open_wiki_edit_modal_for_detail :
 (** Open the inline Wiki edit modal seeded with [detail], recording [detail]
     as [knowledge.wiki_edit_base] and clearing any pending wiki edit slug. *)
 val modal_field_value : key:string -> inline_modal_state -> string
+val connector_form_allows_server : inline_modal_state -> bool
+val connector_form_names_scope : inline_modal_state -> Wire_runtime.connector_name_scope option
 val modal_active_field_value : inline_modal_state -> string
 val modal_field_multiline : modal_form_field -> bool
 (** The inline form's body fields accept literal line breaks. *)

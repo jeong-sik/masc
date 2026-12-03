@@ -515,7 +515,10 @@ val exact_snapshot_reference :
 val exact_snapshot_messages : exact_checkpoint_snapshot -> Agent_core.Types.message list
 
 (** Capture a producer-returned checkpoint once: its reference is the content
-    digest of the value, which the checkpoint codec's encoding gives. *)
+    digest of the value, which the checkpoint codec's encoding gives. A value
+    that begins with every message of a kept proof (the head a Keeper's turn
+    loaded for its saves or last saved) is digested from that proof, so only
+    the messages after the proven ones are encoded. *)
 val exact_snapshot_of_value :
   expected_session_id:Keeper_id.Trace_id.t -> Agent_core.Checkpoint.t ->
   (exact_checkpoint_snapshot, checkpoint_ref_load_error) result

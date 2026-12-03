@@ -13,10 +13,6 @@ type self_authenticated_reason =
       (** [/mcp] and its profiles, and the observer streams [/ag-ui/events] and
           [/events/presence]: the transport answers 401 with a
           [WWW-Authenticate] challenge. *)
-  | Oauth_protocol
-      (** Legacy single-user MCP OAuth server endpoints and discovery documents
-          ([/.well-known/oauth-*], [/oauth/*]), not served in multi-account
-          mode. *)
   | External_oauth_callback
       (** Third-party external OAuth client callbacks
           ([/api/v1/keepers/oauth/callback], [/addons/oauth/callback]):
@@ -47,12 +43,6 @@ type self_authenticated_reason =
           authorization zone (Read_auth for workspace reads, Admin permission
           with CSRF for admin operations, same-origin browser session with no
           query-string token for observer SSE). *)
-  | Loopback_dev_token
-      (** [/api/v1/dashboard/dev-token]: the handler answers 404 unless the bind
-          is loopback and strict auth is off. Past that it runs [with_public_read]
-          itself (503 before the server is ready, 400 or 409 for a workspace
-          precondition that fails) and hands out the dashboard token without a
-          credential (#46560). *)
   | Subpath_dispatch
       (** A prefix route whose handler picks the authentication by the part of
           the path after the prefix ([/api/v1/keepers/]). The kinds of its

@@ -28,75 +28,9 @@ let rec remove_tree path =
     -> Sys.remove path
 ;;
 
-(* ---- what the table may hold ---- *)
+(* ---- the table ---- *)
 
-let nothing _request _reqd = ()
-let nothing_with_state _state _request _reqd = ()
 let answered (_ : Httpun.Request.t) reqd = Http_server_eio.Response.json_value (`Assoc []) reqd
-
-let kind_label register =
-  match Server_account_table.checked register with
-  | Ok (_ : Server_account_table.t) -> "served"
-  | Error { Server_account_table.path; access } ->
-    Printf.sprintf "%s is %s" path (Yojson.Safe.to_string (Route_access.to_json access))
-;;
-
-(* A public route, as the probes of the account server are registered. That
-   the table of the server itself is taken is the boot of the case below. *)
-let public router =
-  Server_route.get Server_route.Always_public Server_health_paths.health nothing router
-;;
-
-let test_table_kinds () =
-  Alcotest.(check string) "a public route" "served" (kind_label public);
-  Alcotest.(check string)
-    "a route that authenticates a browser session itself"
-    "served"
-    (kind_label (fun router ->
-       public router
-       |> Server_route.post
-            (Server_route.Self_authenticated Route_access.Browser_session)
-            "/auth/logout"
-            nothing));
-  Alcotest.(check string)
-    "the MCP endpoint of a person, which judges every request itself"
-    "served"
-    (kind_label (fun router ->
-       public router
-       |> Server_route.post (Server_route.Self_authenticated Route_access.Person_mcp) Server_person_mcp.path nothing));
-  Alcotest.(check string)
-    "the multi-account dashboard bridge, which judges every request via Auth_gate"
-    "served"
-    (kind_label (fun router ->
-       public router
-       |> Server_route.get
-            (Server_route.Self_authenticated Route_access.Multi_account_dashboard)
-            Server_account_dashboard_bridge.observer_events_path
-            nothing));
-  Alcotest.(check string)
-    "a unified Auth_gate route on the account server"
-    "served"
-    (kind_label (fun router ->
-       public router |> Server_route.get Server_route.Read_auth "/api/v1/status" nothing_with_state));
-  Alcotest.(check string)
-    "the legacy OAuth server protocol route is refused"
-    {|/oauth/token is {"kind":"self_authenticated","reason":"oauth_protocol"}|}
-    (kind_label (fun router ->
-       public router
-       |> Server_route.post
-            (Server_route.Self_authenticated Route_access.Oauth_protocol)
-            "/oauth/token"
-            nothing));
-  Alcotest.(check string)
-    "the dev-token route of the single-user server"
-    {|/api/v1/dashboard/dev-token is {"kind":"self_authenticated","reason":"loopback_dev_token"}|}
-    (kind_label (fun router ->
-       public router
-       |> Server_route.get
-            (Server_route.Self_authenticated Route_access.Loopback_dev_token)
-            "/api/v1/dashboard/dev-token"
-            nothing))
-;;
 
 (* One raw request through an httpun connection that dispatches on the
    table: the status of the answer. *)
@@ -139,22 +73,17 @@ let refused (_ : Httpun.Request.t) reqd = Http_server_eio.Response.method_not_al
 
 (* A router is one shared table that a registration changes in place, and the
    registration function can keep the router it was given. The table is a copy
-   that the check made: a route that is registered afterwards is not in it,
-   whatever its kind. Every method of its path is the 404 of a table that
-   never held it, and a route of the table that it would replace answers as
-   before. *)
-let test_a_route_added_after_the_check () =
+   made from it: a route that is registered afterwards is not in it. Every
+   method of its path is the 404 of a table that never held it, and a route of
+   the table that it would replace answers as before. *)
+let test_a_route_added_after_the_table_is_made () =
   let kept = ref None in
   let table =
-    match
-      Server_account_table.checked (fun router ->
-        kept := Some router;
-        Server_route.get Server_route.Always_public Server_health_paths.health answered router)
-    with
-    | Ok table -> table
-    | Error refusal -> Alcotest.fail (Server_account_table.refusal_to_string refusal)
+    Server_account_table.make (fun router ->
+      kept := Some router;
+      Server_route.get Server_route.Always_public Server_health_paths.health answered router)
   in
-  let late = "/api/v1/dashboard/dev-token" in
+  let late = "/late" in
   Alcotest.(check (option int))
     "a route of the table"
     (Some 200)
@@ -164,18 +93,12 @@ let test_a_route_added_after_the_check () =
    | Some router ->
      let (_ : Http_server_eio.Router.t) =
        router
-       |> Server_route.get
-            (Server_route.Self_authenticated Route_access.Loopback_dev_token)
-            late
-            answered
-       |> Server_route.get
-            (Server_route.Self_authenticated Route_access.Loopback_dev_token)
-            Server_health_paths.health
-            refused
+       |> Server_route.get Server_route.Always_public late answered
+       |> Server_route.get Server_route.Always_public Server_health_paths.health refused
      in
      ());
   Alcotest.(check (option int))
-    "a route that was registered after the check"
+    "a route that was registered after the table was made"
     (Some 404)
     (status_from_table table ~meth:"GET" ~path:late);
   (* A router that holds the path answers another method of it with a 405. *)
@@ -414,7 +337,6 @@ let refusal_label : Server_accounts.refusal -> string = function
   | Server_accounts.Login_client_refused
       (Server_account_login.Redirect_not_read { provider = Login_routes.Google; redirect_uri }) ->
     Printf.sprintf "google redirect not read: %S" redirect_uri
-  | Server_accounts.Route_of_another_kind _ -> "route of another kind"
   | Server_accounts.Https_listener_refused _ -> "HTTPS listener refused"
   | Server_accounts.Listener_not_bound { host; port = _; reason = _ } ->
     "listener not bound on " ^ host
@@ -1404,7 +1326,7 @@ let test_serves_its_table_alone () =
            [ "account_mode"; "auth_methods"; "server"; "version" ]
            (List.sort String.compare (List.map fst fields));
          Alcotest.(check bool)
-           "auth_methods reports configured OAuth providers and dev_token=false"
+           "auth_methods reports configured OAuth providers"
            true
            (match List.assoc_opt "auth_methods" fields with
             | Some
@@ -1412,7 +1334,6 @@ let test_serves_its_table_alone () =
                     [ ("google", `Bool false)
                     ; ("github", `Bool true)
                     ; ("local_operator", `Bool false)
-                    ; ("dev_token", `Bool false)
                     ])
               -> true
             | _ -> false);
@@ -1465,12 +1386,8 @@ let test_serves_its_table_alone () =
         Server_health_paths.readiness
         200
         {|{"ready":true}|};
-      (* The deleted dev-token route is 404; unified workspace routes require
-         authentication via Auth_gate and return 401 without a credential. *)
-      Alcotest.(check int)
-        "GET /api/v1/dashboard/dev-token"
-        404
-        (fst (request ~net ~port ~meth:"GET" "/api/v1/dashboard/dev-token"));
+      (* Workspace routes are judged by Auth_gate and answer 401 without a
+         credential. *)
       List.iter
         (fun (meth, path) ->
           Alcotest.(check int) (meth ^ " " ^ path) 401 (fst (request ~net ~port ~meth path)))
@@ -1984,8 +1901,10 @@ let () =
   Alcotest.run
     "server_accounts"
     [ ( "account server"
-      , [ Alcotest.test_case "the kinds its table may hold" `Quick test_table_kinds
-        ; Alcotest.test_case "a route added after the check" `Quick test_a_route_added_after_the_check
+      , [ Alcotest.test_case
+            "a route added after the table is made"
+            `Quick
+            test_a_route_added_after_the_table_is_made
         ; Alcotest.test_case
             "the boot stops on an HTTP mode outside its vocabulary"
             `Quick

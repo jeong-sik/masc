@@ -41,7 +41,6 @@ type reason =
       ; effect_ : Effect.t
       }
   | Unregistered_tool of string
-  | Not_served_in_multi_account of Route_access.self_authenticated_reason
   | Service_owns_no_provider of Service_id.t
   | Player_owns_no_provider
   | Pat_scope_lacks_own_provider
@@ -64,25 +63,12 @@ let is_unauthenticated = function
   | Pat_admin_permission _
   | Pat_scope_lacks _
   | Unregistered_tool _
-  | Not_served_in_multi_account _
   | Service_owns_no_provider _
   | Player_owns_no_provider
   | Pat_scope_lacks_own_provider
   | Service_owns_no_keeper _
   | Player_owns_no_keeper
   | Pat_scope_lacks_own_keeper -> false
-;;
-
-let served_reason_label = function
-  | Route_access.Oauth_protocol -> "the OAuth routes"
-  | Route_access.External_oauth_callback -> "an external OAuth callback"
-  | Route_access.Loopback_dev_token -> "the loopback dev token"
-  | Route_access.Mcp_transport -> "the MCP transport"
-  | Route_access.Websocket_upgrade -> "a WebSocket upgrade"
-  | Route_access.Browser_session -> "a browser login route"
-  | Route_access.Person_mcp -> "the MCP endpoint of a person"
-  | Route_access.Multi_account_dashboard -> "the multi-account dashboard"
-  | Route_access.Subpath_dispatch -> "a sub-path route"
 ;;
 
 let reason_to_string = function
@@ -106,8 +92,6 @@ let reason_to_string = function
       (Effect.to_string effect_)
       (Masc_domain.permission_to_string permission)
   | Unregistered_tool tool_name -> "no tool is registered as " ^ tool_name
-  | Not_served_in_multi_account reason ->
-    served_reason_label reason ^ " is not served in multi-account mode"
   | Service_owns_no_provider service_id ->
     Printf.sprintf
       "the service %s manages no provider account: a person links their own"
@@ -136,7 +120,6 @@ type need =
   | Nothing_needed
   | Holds of Masc_domain.permission
   | Judged_by_its_route
-  | Not_served of Route_access.self_authenticated_reason
   | Own_provider
   | Own_keeper
 
@@ -165,9 +148,6 @@ let need_of : Route_access.t -> (need, reason) result = function
       | Route_access.Person_mcp
       | Route_access.Multi_account_dashboard
       | Route_access.External_oauth_callback ) -> Ok Judged_by_its_route
-  | Route_access.Self_authenticated
-      ((Route_access.Oauth_protocol | Route_access.Loopback_dev_token) as reason) ->
-    Ok (Not_served reason)
   | Route_access.Self_authenticated
       (Route_access.Mcp_transport | Route_access.Websocket_upgrade | Route_access.Subpath_dispatch)
     -> Ok (Holds Masc_domain.CanReadState)
@@ -334,7 +314,6 @@ let decide trusted ~now_ms access request =
   let* need = need_of access in
   match need with
   | Judged_by_its_route -> Ok Judged_by_route
-  | Not_served reason -> Error (Not_served_in_multi_account reason)
   | Nothing_needed ->
     let* who = authenticate trusted ~now_ms request in
     (match who with

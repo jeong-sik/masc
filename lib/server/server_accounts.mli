@@ -22,15 +22,10 @@
     the HTTPS port, the base URL).
 
     {b The table.} The routes this module registers are everything the
-    server answers. A route is
-    [Always_public], or it authenticates the request in its own code against
-    the authorization zone ([Self_authenticated Browser_session],
-    [Self_authenticated Person_mcp] for the MCP endpoint of a person, and
-    [Self_authenticated Multi_account_dashboard] for the operational dashboard
-    and cookie-authenticated observer SSE bridge).
-    {!run} makes the table with {!Server_account_table.checked} before it
-    listens ({!Route_of_another_kind}), so a registration of another kind
-    stops the boot and is not served.
+    server answers. Every route is judged by [Auth_gate.decide], through
+    [Server_auth_gate_wrappers] or in its own self-authenticated handler.
+    {!run} makes the table with {!Server_account_table.make} before it
+    listens.
 
     The table holds the three health probes, the login routes
     ({!Server_login_http.add_routes}): the start and the callback of a
@@ -70,8 +65,7 @@
     Host is an identity of the server ({!Server_http_ingress.serve_table}),
     and say nothing of the host or of the process.
     - [GET /health]: the server name, the release version, the account
-      mode, and [auth_methods] ([google], [github], [local_operator],
-      [dev_token = false]).
+      mode, and [auth_methods] ([google], [github], [local_operator]).
     - [GET /health/live]: [{"live": true}] once the listener answers.
     - [GET /health/ready]: [{"ready": true}] once the engine is ready and
       while a decision can rest on the authorization zone
@@ -137,10 +131,6 @@ type refusal =
       (** A login client that [config.json] names was refused. The refusal
           names the provider and what was refused
           ({!Server_account_login.refusal}). *)
-  | Route_of_another_kind of Server_account_table.refusal
-      (** The table holds a route that is neither [Always_public] nor
-          [Self_authenticated] with [Browser_session], [Person_mcp], or
-          [Multi_account_dashboard]. *)
   | Https_listener_refused of string
       (** {!Server_bootstrap_http.https_listener_of_env} refused. *)
   | Listener_not_bound of

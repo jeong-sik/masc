@@ -1,12 +1,10 @@
 type self_authenticated_reason =
   | Mcp_transport
-  | Oauth_protocol
   | External_oauth_callback
   | Websocket_upgrade
   | Browser_session
   | Person_mcp
   | Multi_account_dashboard
-  | Loopback_dev_token
   | Subpath_dispatch
 
 type strict_reading =
@@ -29,13 +27,11 @@ type t =
 
 let reason_to_string = function
   | Mcp_transport -> "mcp_transport"
-  | Oauth_protocol -> "oauth_protocol"
   | External_oauth_callback -> "external_oauth_callback"
   | Websocket_upgrade -> "websocket_upgrade"
   | Browser_session -> "browser_session"
   | Person_mcp -> "person_mcp"
   | Multi_account_dashboard -> "multi_account_dashboard"
-  | Loopback_dev_token -> "loopback_dev_token"
   | Subpath_dispatch -> "subpath_dispatch"
 ;;
 

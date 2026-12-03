@@ -565,6 +565,50 @@ let test_failed_chat_turn_counts_one_turn_failure () =
 (* Exercise the failure producer, the production heartbeat cause refresh and
    public blocker surface, including a later failure and successful reset.
    The live loop's event dispatch and late-event filtering are not run here. *)
+(* A resumed official-client Gate whose run failed ends its operation. When
+   the Gate layer cannot read the session record, the ending still carries the
+   run's own error, so the chat lane records the turn failure on that ending
+   too. Before, that ending dropped the error and the failed turn left health
+   unchanged. *)
+let test_gate_ending_keeps_the_run_error_when_the_session_is_unreadable () =
+  let run_error = tls_handshake_internal_error () in
+  let failed : (unit, Agent_core.Error.t) result = Error run_error in
+  let cause = (Keeper_request_failure.of_core_error run_error).cause in
+  let calls = ref 0 in
+  let failed_run_end answer ~run_error:seen () =
+    incr calls;
+    Alcotest.(check bool) "the Gate layer reads the run's own error" true
+      (seen == run_error);
+    answer
+  in
+  let ending answer ~gate_resume ~run_result =
+    Keeper_turn.For_testing.gate_ending ~failed_run_end:(failed_run_end answer)
+      ~gate_resume ~run_result
+  in
+  (match ending (Error "session store unreadable") ~gate_resume:(Some ()) ~run_result:failed with
+   | Keeper_turn.Gate_ended { run_error = kept; ending = Error "session store unreadable" } ->
+     Alcotest.(check bool) "an unreadable session keeps the run's error" true (kept == run_error)
+   | Keeper_turn.Gate_ended _ | Keeper_turn.Gate_continues ->
+     Alcotest.fail "an unreadable session record lost the ended Gate or its detail");
+  (match ending (Ok (Some cause)) ~gate_resume:(Some ()) ~run_result:failed with
+   | Keeper_turn.Gate_ended { run_error = kept; ending = Ok named } ->
+     Alcotest.(check bool) "a named cause keeps the run's error" true (kept == run_error);
+     Alcotest.(check bool) "the operation ends with the named cause" true (named == cause)
+   | Keeper_turn.Gate_ended _ | Keeper_turn.Gate_continues ->
+     Alcotest.fail "a named Gate cause did not end the operation");
+  (match ending (Ok None) ~gate_resume:(Some ()) ~run_result:failed with
+   | Keeper_turn.Gate_continues -> ()
+   | Keeper_turn.Gate_ended _ -> Alcotest.fail "an Agent Core Gate ended instead of suspending");
+  Alcotest.(check int) "each failed resumed run asks the Gate layer once" 3 !calls;
+  (match ending (Error "unused") ~gate_resume:None ~run_result:failed with
+   | Keeper_turn.Gate_continues -> ()
+   | Keeper_turn.Gate_ended _ -> Alcotest.fail "a turn without a Gate ended as a Gate");
+  (match ending (Error "unused") ~gate_resume:(Some ()) ~run_result:(Ok ()) with
+   | Keeper_turn.Gate_continues -> ()
+   | Keeper_turn.Gate_ended _ -> Alcotest.fail "a successful resumed run ended as failed");
+  Alcotest.(check int) "a turn without a failed resumed run does not ask the Gate layer" 3
+    !calls
+
 let record_failed_turn ~config ~meta err =
   let error_text = Agent_core.Error.to_string err in
   let terminal_reason = Keeper_turn_terminal.of_failure ~raw_error:error_text err in
@@ -767,5 +811,8 @@ let () =
         Alcotest.test_case
           "a failed chat turn counts one turn failure" `Quick
           test_failed_chat_turn_counts_one_turn_failure;
+        Alcotest.test_case
+          "an unreadable Gate session keeps the run's error" `Quick
+          test_gate_ending_keeps_the_run_error_when_the_session_is_unreadable;
       ] );
   ]

@@ -186,7 +186,30 @@ let resolve_direct_turn_runtime_id ~meta ~resume_lane ~gate_resume =
     | None -> resolve_turn_runtime_id meta
     | Some lane -> Ok (Keeper_turn_driver.resumed_head lane)
 
+(* A failed official-client Gate continuation cannot be suspended again: its
+   lane returns no checkpoint and its session is no longer settled. It ends
+   the operation with the cause the Gate layer names, or with the detail of
+   the session record the Gate layer could not read. Both endings carry the
+   run's own error: the run failed either way, so its turn failure is
+   recorded either way. *)
+type gate_ending =
+  | Gate_continues
+  | Gate_ended of
+      { run_error : Agent_core.Error.t
+      ; ending : (Keeper_request_failure.cause, string) result
+      }
+
+let gate_ending ~failed_run_end ~gate_resume ~run_result =
+  match gate_resume, run_result with
+  | Some admission, Error run_error ->
+    (match failed_run_end ~run_error admission with
+     | Ok None -> Gate_continues
+     | Ok (Some cause) -> Gate_ended { run_error; ending = Ok cause }
+     | Error detail -> Gate_ended { run_error; ending = Error detail })
+  | Some _, Ok _ | None, (Ok _ | Error _) -> Gate_continues
+
 module For_testing = struct
+  let gate_ending = gate_ending
   let resolve_direct_turn_runtime_id = resolve_direct_turn_runtime_id
   let direct_owner_conversation_context = direct_owner_conversation_context
   let surface_context_to_instructions = surface_context_to_instructions
@@ -953,42 +976,44 @@ let run_keeper_invocation_turn_admitted_inner
                 let record_turn_failure err =
                   Keeper_unified_turn_failure.record_chat_turn_failure
                     ~config:ctx.config ~meta ~deferred_runtime_lane:!deferred_lane err in
-                (* A failed official-client Gate continuation cannot be
-                   suspended again: its lane returns no checkpoint and its
-                   session is no longer settled. The operation fails with the
-                   cause the Gate layer names (the full session, or the run's
-                   own failure), and the session record lets the next ordinary
-                   turn start fresh. *)
-                let gate_failed_end = match gate_resume, run_result with
-                  | Some admission, Error err ->
-                    Keeper_direct_gate_continuation.failed_run_end ~config:ctx.config
-                      ~keeper_name:meta.name ~run_failure:(run_failure_cause err) admission
-                    |> Result.map (Option.map (fun cause -> cause, err))
-                  | Some _, Ok _ | None, (Ok _ | Error _) -> Ok None in
-                match gate_failed_end with
-                | Error detail ->
+                (* An ended Gate continuation records its run's failure once,
+                   after the turn's own commit, whichever way it ends. The
+                   session record lets the next ordinary turn start fresh. *)
+                let gate_ending =
+                  gate_ending
+                    ~failed_run_end:(fun ~run_error admission ->
+                      Keeper_direct_gate_continuation.failed_run_end ~config:ctx.config
+                        ~keeper_name:meta.name ~run_failure:(run_failure_cause run_error)
+                        admission)
+                    ~gate_resume ~run_result in
+                match gate_ending with
+                | Gate_ended { run_error; ending } ->
+                  (match ending with
+                   | Ok cause ->
+                     let summary = Keeper_request_failure.summary { Keeper_request_failure.cause } in
+                     Log.Keeper.warn "direct Gate continuation ended: %s" summary;
+                     Keeper_turn_helpers.finalize_trajectory_acc
+                       ~config:ctx.config ~keeper_name:meta.name trajectory_acc
+                       (Trajectory.Failed summary)
+                   | Error (_ : string) -> ());
                   commit_ended_turn ();
-                  Progress.stop_tracking turn_task_id;
-                  dispatch_failed
-                    ~class_:Tool_result.Runtime_failure
-                    ~turn_ref:(Some turn_ref)
-                    (Keeper_request_failure.Turn_continuation_unpersisted
-                       { stage = Keeper_request_failure.Gate_suspend; detail })
-                | Ok (Some (cause, err)) ->
-                  let summary = Keeper_request_failure.summary { Keeper_request_failure.cause } in
-                  Log.Keeper.warn "direct Gate continuation ended: %s" summary;
-                  Keeper_turn_helpers.finalize_trajectory_acc
-                    ~config:ctx.config ~keeper_name:meta.name trajectory_acc
-                    (Trajectory.Failed summary);
-                  commit_ended_turn ();
-                  record_turn_failure err;
-                  restart_keepalive_after_message_turn ctx meta;
-                  Progress.stop_tracking turn_task_id;
-                  dispatch_failed
-                    ~class_:Tool_result.Runtime_failure
-                    ~turn_ref:(Some turn_ref)
-                    cause
-                | Ok None ->
+                  record_turn_failure run_error;
+                  (match ending with
+                   | Ok cause ->
+                     restart_keepalive_after_message_turn ctx meta;
+                     Progress.stop_tracking turn_task_id;
+                     dispatch_failed
+                       ~class_:Tool_result.Runtime_failure
+                       ~turn_ref:(Some turn_ref)
+                       cause
+                   | Error detail ->
+                     Progress.stop_tracking turn_task_id;
+                     dispatch_failed
+                       ~class_:Tool_result.Runtime_failure
+                       ~turn_ref:(Some turn_ref)
+                       (Keeper_request_failure.Turn_continuation_unpersisted
+                          { stage = Keeper_request_failure.Gate_suspend; detail }))
+                | Gate_continues ->
                 let source = match run_result with
                   | Ok {Keeper_agent_run.checkpoint=Some checkpoint; _} ->
                     Ok (Keeper_direct_gate_continuation.Returned_agent_core checkpoint)

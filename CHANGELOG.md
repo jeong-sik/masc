@@ -250,6 +250,8 @@
   `interpreter_unchecked` and the question is asked (#56870).
 - A Keeper `checkpoint_save` log line names how the save was planned: `plan=onto_head`, or `plan=full:<reason>` when it encoded every message, from the route the save now returns in its outcome. The `masc_keeper_checkpoint_save_plans_total` counter added in #56787 is removed; no endpoint served it. (#56894)
 - `skill_preparation_observed` manifest rows name the turn's capture phases `direct_turn_capture` and `autonomous_turn_capture` (were `direct_task_resolution` and `autonomous_task_resolution`) and the catalog component `catalog_product` (was `task_product`); the `returned_error` outcome is gone because the capture cannot fail (#56796).
+- The TUI identity gate names the server boot step while the server is starting and asks again until it serves, instead of staying on `HTTP 503 [server_booting]` (#56815).
+- Improve the readability of 3D World Memory dates and enlarge the touch controls for periods, rotation, and recorded evidence. (#56913)
 
 ### Added
 
@@ -299,6 +301,7 @@
 - Show the time to operator confirmation and measured usage of currently linked Task IDs with `masc-cost --goal`. (#56876)
 - Show how long a Goal took to reach proof and operator confirmation in Work and in the confirmed Goal cost report. (#56882)
 - Run pinned SWE-bench Verified issues through Docker Keepers and export their patches and episode receipts for the official grader (#56903).
+- Open a selected World Memory claim’s recent recorded changes from the map, with direct links to the exact chronology entries. (#56909)
 
 ### Removed
 
@@ -330,6 +333,7 @@
 - Work Tasks and Keeper task panels request their own task rows. TUI planning requests task rows, Keeper enrichments and Candle together (#56728).
 - The TUI can display a refreshed Keeper row sooner after a background frame wrote nothing to the terminal (#56753).
 - Repeated TUI planning reads reuse the prepared response and its ETag for the same execution observation (#56774).
+- The operator's Keeper roster reuses recent tool names when it reads the same metrics window again (#56910).
 
 ### Documentation
 

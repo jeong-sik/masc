@@ -18,6 +18,11 @@ type render_frame =
     (e.g. wiring [masc_tui_screens]) so [masc_tui_app] stays decoupled from
     screen implementations. *)
 
+val mark_updated_frame :
+  before:Model.t -> after:Model.t -> Msg.t -> Frame_scheduler.t -> Frame_scheduler.t
+(** Schedule a changed model. A settled Keepers row must have been applied by
+    this transition. *)
+
 val drain_budget_ns : int64
 (** Per-frame UI bus batch-drain cap: [3_000_000L] ns (3 ms). *)
 

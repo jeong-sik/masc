@@ -347,6 +347,9 @@ val require_roster_read : since:Clock.Mono.t -> t -> t
 val roster_refresh_required : t -> bool
 val current_roster_read : started_at:Clock.Mono.t -> t -> bool
 val current_keeper_row_read : keeper:string -> started_at:Clock.Mono.t -> t -> bool
+val applied_keeper_row : keeper:string -> started_at:Clock.Mono.t -> before:t -> t -> bool
+(** This transition installed the named read, including a fresh observation of
+    the same value. A rejected read or a required full roster has no receipt. *)
 val observe_roster : observer_instance_id:string option -> started_at:Clock.Mono.t -> observed_at:Clock.Mono.t ->
   Wire_fleet.keepers_roster -> Wire_fleet.keeper_roster_extras option -> t -> t
 val observe_keeper_row : keeper:string -> started_at:Clock.Mono.t ->

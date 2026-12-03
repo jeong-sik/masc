@@ -1364,6 +1364,18 @@ let current_keeper_row_read ~keeper ~started_at t =
   current_roster_read ~started_at t &&
   started_after ~started_at (Option.map fst (String_map.find_opt keeper t.roster_read_order.named))
 
+let applied_keeper_row ~keeper ~started_at ~before t =
+  let named = t.roster_read_order.named in
+  before.roster_read_order.named != named &&
+  match String_map.find_opt keeper named with
+  | Some ((at, _) as receipt) ->
+      (* Each applied reply installs its own (start, row) binding, even when
+         its value and timestamp match. Unrelated reads keep this binding. *)
+      Clock.Mono.equal started_at at &&
+      not (Option.exists (fun previous -> previous == receipt)
+        (String_map.find_opt keeper before.roster_read_order.named))
+  | None -> false
+
 (* A known member can move between the readable and unreadable lists. *)
 let replace_roster_member name_of keeper replacement rows =
   let matches row = String.equal (name_of row) keeper in

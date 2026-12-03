@@ -552,6 +552,15 @@ let msg_pace = function
   | Msg.Setup_login_input_ready _ ->
       Frame_scheduler.Pace_animation
 
+let mark_updated_frame ~(before : Model.t) ~(after : Model.t) msg scheduler =
+  (match msg with
+   | Msg.Http_reply { reply = Msg.Reply_keeper_row { keeper; started_at; result = Ok _; _ }; _ }
+     when Nav.equal_workspace after.nav.workspace Nav.Keepers
+          && Fleet_store.applied_keeper_row ~keeper ~started_at ~before:before.fleet after.fleet ->
+       Frame_scheduler.mark_observation scheduler
+   | _ -> Frame_scheduler.mark_dirty ~pace:(msg_pace msg) scheduler)
+  [@warning "-4"]
+
 let earliest_opt a b =
   match a, b with
   | None, x | x, None -> x
@@ -1549,8 +1558,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
             let prev_model = !model in
             model := next_model;
             if next_model != prev_model then
-              scheduler :=
-                Frame_scheduler.mark_dirty ~pace:(msg_pace msg) !scheduler;
+              scheduler := mark_updated_frame ~before:prev_model ~after:next_model msg !scheduler;
             if cmds <> [] then Cmd_executor.execute_all executor cmds
           end
         in

@@ -57,6 +57,11 @@ val mark_dirty : ?pace:pace -> t -> t
     dirty at {!Pace_interactive}, marking with {!Pace_animation} preserves the
     faster interactive pace for the current frame. *)
 
+val mark_observation : t -> t
+(** Mark a settled observation for display. An empty background diff leaves
+    this update paced by the last actual output. An observation that also
+    emits nothing restores ordinary pacing until the screen changes. *)
+
 val set_extra_deadline : int64 option -> t -> t
 (** Register an optional future monotonic wakeup (e.g. toast expiry or active
     voice recording timer). Pass [None] when idle so {!next_deadline} returns
@@ -77,8 +82,8 @@ val record_rendered :
   bytes_emitted:int ->
   t ->
   t
-(** Record a completed frame presentation, clearing the dirty bit and updating
-    rolling telemetry. *)
+(** Clear the dirty bit and record the render and diff costs. Any terminal
+    output, including a cursor change, paces subsequent frames. *)
 
 val record_skipped_backpressure : now_ns:int64 -> t -> t
 (** Record a frame skipped due to stdout backpressure while keeping the dirty

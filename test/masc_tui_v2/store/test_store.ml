@@ -11440,7 +11440,7 @@ let test_shop_receipts_follow_the_buyer () =
        | Some { receipts = Observed.Failed _; selected_receipt = None; _ } -> true
        | Some _ | None -> false)) [401; 403];
   let demoted, _ = Update.step ~now:t1 refreshing
-    (Msg.Http_reply { epoch = refreshing.epoch; reply = Msg.Reply_auth_whoami (Error (http_error 403)) }) in
+    (Msg.Http_reply { epoch = refreshing.epoch; reply = Msg.Reply_auth_whoami (Error (Msg.startup_probe_error (http_error 403))) }) in
   Alcotest.(check bool) "demotion withdraws the book and discards the old request's success" true
     (book demoted = None &&
      book (http_reply demoted ~epoch:refreshing.epoch refresh_generation (Ok new_purchases)) = None);

@@ -1,0 +1,95 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+// @ts-expect-error The separately installed browser ES module has no TypeScript declarations.
+import { mountStudio } from '../../../../tools/alphatex/studio-web/studio.mjs'
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((ok, fail) => { resolve = ok; reject = fail })
+  return { promise, resolve, reject }
+}
+
+const clip = (id: string) => ({
+  id, title: id, kind: 'audio', revision: 'r1', source: { name: id + '.wav' },
+  audio: { sampleRate: 8000, channels: 1, frames: 2, peaks: [[0, 0], [0, 0]],
+    edit: { startFrame: 0, endFrame: 2, gainDb: 0, fadeInFrames: 0, fadeOutFrames: 0 } },
+})
+
+describe('Music Studio library reads', () => {
+  let unmount: (() => void) | undefined
+  beforeEach(() => {
+    // happy-dom provides HTMLOptionElement but does not expose the Option constructor.
+    if (typeof Option === 'undefined') vi.stubGlobal('Option', function (text: string, value: string) {
+      const option = document.createElement('option')
+      option.text = text
+      option.value = value
+      return option
+    })
+  })
+  afterEach(() => { unmount?.(); unmount = undefined; vi.unstubAllGlobals(); document.body.replaceChildren() })
+
+  it('lets a local file supersede the initial open and a newer list supersede a pending list', async () => {
+    const firstList = deferred<{ projects: { id: string; title: string }[] }>()
+    const updatedList = deferred<{ projects: { id: string; title: string }[] }>()
+    const firstOpen = deferred<ReturnType<typeof clip>>()
+    const lists = [firstList, updatedList]
+    const command = vi.fn((request: { op: string }, _signal?: AbortSignal) => {
+      if (request.op === 'list') return lists.shift()!.promise
+      if (request.op === 'open') return firstOpen.promise
+      if (request.op === 'import') return Promise.resolve(clip('scratch'))
+      throw new Error('Unexpected command')
+    })
+    const host = document.createElement('div')
+    document.body.append(host)
+    const wav = 'UklGRigAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQQAAAAAAAAA'
+    unmount = mountStudio(host, { command, signal: new AbortController().signal, project: 'linked',
+      recall: () => undefined, remember: vi.fn(), encode: (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)) })
+    const field = <T extends HTMLElement>(key: string) => host.querySelector<T>('[data-el=' + key + ']')!
+    expect(command.mock.calls.map(([request]) => request.op)).toEqual(['list', 'open'])
+    expect(field<HTMLButtonElement>('import').disabled).toBe(false)
+    expect(field('recentStatus').hidden).toBe(false)
+    const input = field<HTMLInputElement>('file')
+    const chooser = vi.spyOn(input, 'click').mockImplementation(() => {})
+    field('import').click()
+    expect(chooser).toHaveBeenCalledOnce()
+    expect(command.mock.calls[1]![1]?.aborted).toBe(true)
+    const file = new File([Uint8Array.from(atob(wav), c => c.charCodeAt(0))], 'scratch.wav')
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    input.dispatchEvent(new Event('change'))
+    await vi.waitFor(() => expect(field('name').textContent).toBe('scratch'))
+    expect(command.mock.calls.map(([request]) => request)).toContainEqual({ op: 'import', name: 'scratch.wav', data: wav })
+    expect(field('audio').hidden).toBe(false)
+    expect(field<HTMLButtonElement>('import').disabled).toBe(false)
+    expect(command.mock.calls[0]![1]?.aborted).toBe(true)
+    updatedList.resolve({ projects: [{id: 'scratch', title: 'New reading'}] })
+    await vi.waitFor(() => expect(field('recent').textContent).toBe('New reading'))
+    firstList.resolve({ projects: [{id: 'old', title: 'Stale reading'}] })
+    firstOpen.resolve(clip('linked'))
+    await Promise.resolve()
+    expect(field('name').textContent).toBe('scratch')
+    expect(field('recent').textContent).toBe('New reading')
+  })
+
+  it('opens a remembered project during a list failure and cancels a retry on teardown', async () => {
+    const firstList = deferred<{ projects: never[] }>(), retry = deferred<{ projects: never[] }>()
+    const lists = [firstList, retry]
+    const command = vi.fn((request: { op: string }, _signal?: AbortSignal) =>
+      request.op === 'list' ? lists.shift()!.promise : Promise.resolve(clip('remembered')))
+    const host = document.createElement('div')
+    document.body.append(host)
+    unmount = mountStudio(host, { command, lastProject: 'remembered', signal: new AbortController().signal,
+      recall: () => undefined, remember: vi.fn() })
+    await vi.waitFor(() => expect(host.querySelector('[data-el=name]')?.textContent).toBe('remembered'))
+    firstList.reject(new Error('Offline'))
+    await vi.waitFor(() => expect(host.querySelector('[data-el=libraryStatus]')?.textContent).toContain('Offline'))
+    expect(host.querySelector<HTMLButtonElement>('[data-el=import]')?.disabled).toBe(false)
+    expect(host.querySelector('[data-el=message]')?.textContent).toBe('')
+    host.querySelector<HTMLButtonElement>('[data-el=refreshLibrary]')!.click()
+    unmount!()
+    unmount = undefined
+    expect(command.mock.calls.at(-1)?.[1]?.aborted).toBe(true)
+    retry.resolve({ projects: [] })
+    await Promise.resolve()
+    expect(host.childElementCount).toBe(0)
+  })
+})

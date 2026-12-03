@@ -142,6 +142,8 @@
 - Opening Work or Tasks while the TUI is loading its task list now reuses the pending read. A refresh or a backlog change still reads it again (#56967).
 - Keep a SearXNG address saved by another process while the first-run wizard is open. (#56954)
 - A hosted token sample whose final response is lost now reports the matching workspace receipt alongside any output already received (#56958).
+- Count native Ollama cache hits once in input usage and measure prompt throughput from newly evaluated tokens in both streamed and non-streamed responses (#56972).
+- An interruption during Keeper checkpoint history deletion stops the batch and preserves the remaining archives. (#56976)
 
 ### Internal
 
@@ -196,6 +198,10 @@
 - `Lsp_turn_pool`, `Lsp_questions.reference_index_ready` and
   `Lsp_position.project_root_of` are removed with the host-side handler
   (#56931).
+- The MCP dispatcher and executor take the principal `Auth_gate` admitted.
+  The `Auth_off`, `Anonymous` and internal Keeper principals, the
+  `Unadmitted` sender, the `Unread` bearer and `Auth.admit_request` are
+  deleted; no request reached them (#56956).
 
 ### Changed
 
@@ -324,6 +330,7 @@
   Docker Keeper, are refused with 503; the guest is not started. The answer
   keeps `ok` and `data`, and `data` is the tool's answer: locations say
   `in_workspace` and paths are relative to the Keeper root (#56931).
+- A remote write's `WRITE_AUDIT … via=remote` log line ends with `endpoint=<name>`, so a write on another endpoint can be told from a write on the Keeper's own (#56962).
 
 ### Added
 
@@ -389,6 +396,7 @@
   the TUI's rules and resumes a sent message over piaf, all without GTK
   (#56875).
 - Token samples now identify each turn's transport attempts in CLI output and runtime telemetry, including failures and interrupted calls (#56965).
+- The result of a `Read`, `Grep`, `Edit` or `Write` that named another endpoint carries `remote_endpoint` with that name, the key an `Execute` result already uses. A call that names nothing, or spells out the Keeper's own endpoint, answers as before (#56962).
 
 ### Removed
 
@@ -410,6 +418,8 @@
 - `Server_auth` checks no route called after RBAC: `verify_mcp_auth`, `verify_seat_mcp_auth`, `verify_mcp_observer_stream_auth`, `verify_operator_mcp_auth`, `authorize_read_request`, `authorize_tool_request`, `authorize_tool_request_with_actor`, `authorize_optional_token_bound_permission_request`, `ensure_same_origin_browser_request`, `ensure_same_origin_if_browser_request`, `http_auth_bind_is_loopback` and `ensure_strict_http_token_auth` (#56831).
 - A Keeper turn no longer resolves the Skills its current and held Tasks pin. The Task Skill prompt blocks (`keeper.current_task.skills`, `keeper.held_task.skills_heading`, `keeper.held_task.skills`, `keeper.skills.unavailable_diagnostic`), the dashboard surface's `unavailable_task_skills`, and the `task_skill_config_rejected`, `task_skill_config_unreadable`, `task_skill_source_unreadable` and `task_skill_entry_unreadable` terminal reasons are gone; the Keeper catalog alone decides which Skills a turn offers. A saved prompt override for one of the removed keys is kept but no longer applied (#56796).
 - `masc_add_task` no longer takes a `skills` argument, its result no longer echoes `skills`, and a Task no longer stores Skill references; a call that still passes `skills` is refused as an unknown argument. A stored Task that carries a `skills` key loads as before and the next backlog write drops the key (#56810).
+- The `masc_silent_auth_token_resolve_error_total` metric is gone; nothing
+  produced it once every MCP caller arrived through `Auth_gate` (#56956).
 
 ### Performance
 

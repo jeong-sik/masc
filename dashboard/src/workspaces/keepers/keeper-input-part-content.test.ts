@@ -210,7 +210,7 @@ describe('captured World Memory input evidence', () => {
     expect(request).not.toHaveBeenCalled()
   })
 
-  it('reads the exact captured claim on demand and links only its identity to the current map', async () => {
+  it('reads the exact captured claim on demand and links its coordinates to World Memory', async () => {
     const request = vi.fn<(input: string) => Promise<Response>>().mockImplementation(async () => worldProof())
     vi.stubGlobal('fetch', request)
     const view = render(html`<${KeeperInputPartContent} ...${capturedWorld()} capturedReply=${capturedReply} />`)
@@ -223,7 +223,7 @@ describe('captured World Memory input evidence', () => {
     expect(within(evidence).getByText('버전 3')).toBeTruthy()
     expect(evidence.querySelector('time')).toBeNull()
     expect(evidence.textContent).not.toContain(String(worldFact.updated_seq))
-    expect(link.getAttribute('href')).toBe(`#/knowledge/memory?claim=${worldFact.fact_id}`)
+    expect(link.getAttribute('href')).toBe(`#/knowledge/memory?claim=${worldFact.fact_id}&claim_revision=${worldFact.revision}&claim_seq=${worldFact.updated_seq}`)
     expect(request).toHaveBeenCalledTimes(1)
     const url = new URL(request.mock.calls[0]![0], 'http://localhost')
     expect(url.pathname).toBe('/api/v1/keepers/test-keeper/provider-input/memory-formation')
@@ -278,7 +278,8 @@ describe('captured World Memory input evidence', () => {
     fireEvent.click(toggle)
     expect(view.queryByRole('list', { name: '월드 메모리 형성 연대기' })).toBeNull()
     expect(document.activeElement).toBe(toggle)
-    expect(view.getByRole('link', { name: currentWorldLink }).getAttribute('href')).toBe(`#/knowledge/memory?claim=${worldFact.fact_id}`)
+    expect(view.getByRole('link', { name: currentWorldLink }).getAttribute('href'))
+      .toBe(`#/knowledge/memory?claim=${worldFact.fact_id}&claim_revision=${worldFact.revision}&claim_seq=${worldFact.updated_seq}`)
   })
 
   it.each([
@@ -532,8 +533,8 @@ describe('automatic World Memory recall in a captured reply', () => {
     expect(within(second!).getByText('버전 1')).toBeTruthy()
     const firstLink = within(batch).getByRole('link', { name: currentWorldLink, description: worldFact.claim })
     const secondLink = within(batch).getByRole('link', { name: currentWorldLink, description: secondWorldFact.claim })
-    expect(firstLink.getAttribute('href')).toBe(`#/knowledge/memory?claim=${worldFact.fact_id}`)
-    expect(secondLink.getAttribute('href')).toBe(`#/knowledge/memory?claim=${secondWorldFact.fact_id}`)
+    expect(firstLink.getAttribute('href')).toBe(`#/knowledge/memory?claim=${worldFact.fact_id}&claim_revision=${worldFact.revision}&claim_seq=${worldFact.updated_seq}`)
+    expect(secondLink.getAttribute('href')).toBe(`#/knowledge/memory?claim=${secondWorldFact.fact_id}&claim_revision=${secondWorldFact.revision}&claim_seq=${secondWorldFact.updated_seq}`)
     expect(batch.textContent).not.toContain(worldFact.fact_id)
     expect(request).toHaveBeenCalledTimes(1)
     const url = new URL(request.mock.calls[0]![0], 'http://localhost')

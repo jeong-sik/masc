@@ -16,14 +16,16 @@ let to_json (receipt : Candle_shop_receipts.t) =
          ; "amount_milli", `String (string_of_int receipt.amount_milli) ]
 
 let before_seq (request : Httpun.Request.t) =
-  let query = Uri.of_string request.target in
-  match Uri.get_query_param' query "before_seq" with
-  | None -> Ok None
-  | Some [ raw ] ->
-    (match int_of_string_opt raw with
-     | Some seq when seq > 0 -> Ok (Some seq)
-     | Some _ | None -> Error ())
-  | Some ([] | _ :: _ :: _) -> Error ()
+  let cursors =
+    Uri.query (Uri.of_string request.target)
+    |> List.filter_map (fun (name, values) ->
+      if String.equal name "before_seq" then Some values else None)
+  in
+  match cursors with
+  | [] -> Ok None
+  | [ [ raw ] ] when String.for_all (function '0' .. '9' -> true | _ -> false) raw ->
+    (match int_of_string_opt raw with Some seq when seq > 0 -> Ok (Some seq) | _ -> Error ())
+  | _ -> Error ()
 ;;
 
 let handle_get state request reqd name =

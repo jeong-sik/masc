@@ -1045,6 +1045,8 @@ let test_shop_receipt_history () =
     check bool "last page has no cursor" true (second |> member "next_before_seq" = `Null);
     check int "invalid cursor is refused before a ledger read" 400
       (get ~router ~headers:operator (path keeper ^ "?before_seq=0")).status;
+    check int "ambiguous continuation is refused" 400
+      (get ~router ~headers:operator (path keeper ^ "?before_seq=9&before_seq=7")).status;
     append [ purchase keeper crown 1 ];
     check int "impossible duplicate ownership is not a receipt" 503
       (Candle_shop_receipts.For_testing.with_refreshed ~base_path

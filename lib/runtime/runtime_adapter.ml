@@ -101,10 +101,16 @@ let strip_leading_version request_path =
   else request_path
 ;;
 
+(* The OpenAI chat-completions path under a base URL that already carries its
+   version (https://ollama.com/v1, .../paas/v4), the shape of runtime.toml's
+   OpenAI-compatible endpoints and of the catalog's OpenAI-compatible rows.
+   The protocol names it; it is not an operator setting. *)
+let chat_completions_path_under_versioned_base = "/chat/completions"
+
 let normalize_openai_compat_request_path ~base_url ~request_path =
   let request_path =
     match String.trim request_path with
-    | "" -> Masc_network_defaults.openai_chat_completions_path
+    | "" -> Llm_provider.Provider_kind.request_path_default Llm_provider.Provider_config.OpenAI_compat
     | path -> path
   in
   let base_path = Uri.path (Uri.of_string base_url) |> trim_trailing_slash in
@@ -352,7 +358,7 @@ let normalize_http_request_path ~kind ~base_url ~request_path =
 
 let default_http_request_path ~kind ~base_url =
   let request_path = match kind with
-    | Llm_provider.Provider_config.OpenAI_compat -> Masc_network_defaults.chat_completions_path
+    | Llm_provider.Provider_config.OpenAI_compat -> chat_completions_path_under_versioned_base
     | Llm_provider.Provider_kind.Anthropic
     | Llm_provider.Provider_kind.Kimi
     | Llm_provider.Provider_kind.Ollama
@@ -397,7 +403,7 @@ let request_path_for_http_provider ~(provider : Runtime_schema.provider) ~declar
     | _ ->
       (match provider.api_format, kind with
        | Runtime_schema.Chat_completions_api, Llm_provider.Provider_config.OpenAI_compat ->
-         Masc_network_defaults.chat_completions_path
+         chat_completions_path_under_versioned_base
        | Runtime_schema.Chat_completions_api,
          ( Llm_provider.Provider_kind.Anthropic
          | Llm_provider.Provider_kind.Kimi

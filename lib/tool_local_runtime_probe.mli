@@ -111,14 +111,12 @@ module For_testing : sig
 end
 
 val ollama_ps_url : string -> string
-(** [ollama_ps_url server_url] is
-    [normalize_ollama_server_url server_url ^
-    Masc_network_defaults.ollama_api_ps_path]. *)
+(** [ollama_ps_url server_url] is [normalize_ollama_server_url server_url]
+    followed by Ollama's [/api/ps]. *)
 
 val ollama_generate_url : string -> string
-(** [ollama_generate_url server_url] is
-    [normalize_ollama_server_url server_url ^
-    Masc_network_defaults.ollama_api_generate_path]. *)
+(** [ollama_generate_url server_url] is [normalize_ollama_server_url server_url]
+    followed by Ollama's [/api/generate]. *)
 
 val ollama_http_error : string -> int option -> string
 (** [ollama_http_error operation http_status] returns a pinned
@@ -254,7 +252,7 @@ val validate_ps_timeout_sec : int -> (int, string) result
     following #24851 for [timeout_sec]). *)
 
 val runtime_ollama_probe_json :
-  ?server_url:string ->
+  server_url:string ->
   ?model:string ->
   ?prompt:string ->
   ?probe_runs:int ->
@@ -267,7 +265,9 @@ val runtime_ollama_probe_json :
   ?run_generate:bool ->
   unit ->
   Yojson.Safe.t
-(** Top-level probe orchestrator.  Defaults: [probe_runs=2] (accepted in
+(** Top-level probe orchestrator for the Ollama at [server_url]; the tool
+    resolves that address ({!Runtime_ollama_address.local}) when the caller
+    names none.  Defaults: [probe_runs=2] (accepted in
     [\[1, 4\]]), [max_tokens=16] (accepted in [\[1, 128\]]),
     [think_mode=Think_auto], [timeout_sec=6] (every positive value accepted),
     [ps_timeout_sec=2] (accepted in [\[1, 30\]]),

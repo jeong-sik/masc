@@ -216,19 +216,27 @@ let runtime_ollama_probe_args args : (ollama_probe_args, string) result =
 let run_runtime_ollama_probe (probe : ollama_probe_args) : Core.tool_result =
   let tool_name = Tool_schemas_local_runtime.tool_name Ollama_probe in
   let start_time = Tool_timing.start () in
-  ok_response
-    ~tool_name
-    ~start_time
-    [
-      ( "result",
-        Tool_local_runtime_probe.runtime_ollama_probe_json
-          ?server_url:probe.server_url ?model:probe.model ?prompt:probe.prompt
-          ?keep_alive:probe.keep_alive ~probe_runs:probe.probe_runs
-          ~max_tokens:probe.max_tokens ~think_mode:probe.think_mode
-          ?timeout_sec:probe.timeout_sec ~ps_timeout_sec:probe.ps_timeout_sec
-          ~generate_when_unloaded:probe.generate_when_unloaded
-          ~run_generate:probe.run_generate () );
-    ]
+  let server_url =
+    match Option.bind probe.server_url String_util.trim_nonempty with
+    | Some named -> Ok named
+    | None -> Runtime_ollama_address.local (Runtime.source_config ())
+  in
+  match server_url with
+  | Error message ->
+      err_response ~tool_name ~start_time
+        ~class_:Tool_result.Dependency_unavailable message
+  | Ok server_url ->
+      ok_response ~tool_name ~start_time
+        [
+          ( "result",
+            Tool_local_runtime_probe.runtime_ollama_probe_json
+              ~server_url ?model:probe.model ?prompt:probe.prompt
+              ?keep_alive:probe.keep_alive ~probe_runs:probe.probe_runs
+              ~max_tokens:probe.max_tokens ~think_mode:probe.think_mode
+              ?timeout_sec:probe.timeout_sec ~ps_timeout_sec:probe.ps_timeout_sec
+              ~generate_when_unloaded:probe.generate_when_unloaded
+              ~run_generate:probe.run_generate () );
+        ]
 
 let handle_runtime_ollama_probe (ctx : Core.context) args : Core.tool_result =
   match runtime_ollama_probe_args args with

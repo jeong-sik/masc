@@ -5,41 +5,6 @@
 
     @since 2.241.0 *)
 
-(** Default port for Ollama (OpenAI-compatible at /v1). *)
-let ollama_default_port = 11434
-
-(** OpenAI-compatible API path suffixes.  Shared by every local-runtime
-    client/verifier/benchmark that concatenates [base_url] with a
-    well-known endpoint — anchoring the path in one place avoids drift
-    if the provider ever versions the API (e.g. [/v2/...]). *)
-let openai_chat_completions_path = "/v1/chat/completions"
-
-(** Version-free chat completions path for [Provider_config.t] construction.
-
-    When [base_url] already carries a version segment (e.g. [/v1], [/v4]),
-    the request path should not repeat it — the concatenation [base_url ^
-    request_path] must produce exactly one version prefix.  This constant
-    matches what the Agent Core's own [api_openai.ml] uses internally. *)
-let chat_completions_path = "/chat/completions"
-
-(** Default URL for Ollama. *)
-let ollama_default_url =
-  Printf.sprintf "http://127.0.0.1:%d" ollama_default_port
-
-(** Ollama native API path for the running-models ("process status")
-    endpoint.  Used by {!Tool_local_runtime_probe} (tool-level KV
-    assessment). *)
-let ollama_api_ps_path = "/api/ps"
-
-(** Ollama native API path for text generation.  Used by the
-    tool-level probe path that exercises a model end-to-end. *)
-let ollama_api_generate_path = "/api/generate"
-
-(** Ollama path for structured decisions (/v1/systemone: choice, noul and
-    score questions answered with probabilities). Ollama Cloud serves the
-    same path under https://ollama.com. *)
-let ollama_systemone_path = "/v1/systemone"
-
 (** Default port for the MASC HTTP server. *)
 let masc_http_default_port = 8935
 

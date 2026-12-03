@@ -2,6 +2,21 @@
 
 open Dashboard_goals_types_accessor
 
+type goal_links = {
+  linked_tasks : Masc_domain.task list;
+  linked_approvals : Yojson.Safe.t list;
+  linked_keepers : string list;
+}
+
+val select_goal_links :
+  tasks:Masc_domain.task list ->
+  pending_approvals:Yojson.Safe.t list ->
+  keeper_metas:Keeper_meta_contract.keeper_meta list ->
+  goal_task_index:(string, string list) Hashtbl.t ->
+  Goal_store.goal -> goal_links
+(** Index the workspace inputs once, then select each Goal's direct Tasks,
+    approvals and registered Keeper performers. *)
+
 type build_context = {
   now_ts : float;
   all_tasks : Masc_domain.task list;

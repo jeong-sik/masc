@@ -128,6 +128,19 @@ val tree_node_to_json :
 
 (** {1 Dashboard envelope} *)
 
+type tree_view = Full_tree | Pulse_summary
+
+val dashboard_goals_tree_for_view : config:Workspace.config -> tree_view -> Yojson.Safe.t
+(** Both representations use the same Goal, Task link, and approval reads.
+    Pulse reads counts and attribution without loading detail ledgers. *)
+
+val dashboard_goals_tree_for_view_with_activity_readers :
+  read_receipts:(Workspace.config -> string list -> (string * Yojson.Safe.t) list) ->
+  read_trust:(config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> Yojson.Safe.t) ->
+  config:Workspace.config -> tree_view -> Yojson.Safe.t
+(** {!dashboard_goals_tree_for_view} with the full tree's Keeper activity
+    sources supplied by the caller. Pulse does not read either source. *)
+
 val dashboard_goals_tree_json :
   config:Workspace.config -> Yojson.Safe.t
 (** Returns the full goals dashboard envelope: forest +

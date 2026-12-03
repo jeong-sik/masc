@@ -726,6 +726,18 @@ let test_goal_tree_bound_read_bypasses_stale_cache () =
       let routes = match !captured_routes with Some routes -> routes | None -> fail "missing H1 routes" in
       let authority = match Server_request_authority.of_host_port ~host:"localhost" ~port:8935 with
         | Ok authority -> authority | Error `Malformed -> fail "invalid fixture authority" in
+      let check_view path ~has_history =
+        let code, _, body = request_with_headers ~token:reader ~meth:`GET client path in
+        check int "Goal view accepted" 200 code;
+        let fields = Yojson.Safe.from_string body |> Yojson.Safe.Util.to_assoc in
+        check bool "Goal view keeps its own representation" has_history (List.mem_assoc "goal_history" fields)
+      in
+      check_view "/api/v1/dashboard/goals?view=pulse" ~has_history:false;
+      check_view "/api/v1/dashboard/goals" ~has_history:true;
+      check_view (target base ^ "&view=pulse") ~has_history:false;
+      let foreign, _, _ = request_with_headers ~token:reader ~meth:`GET client
+        (target (base ^ "-elsewhere") ^ "&view=pulse") in
+      check int "summary refuses a foreign workspace" 409 foreign;
       let h1_read ?(accept_encoding = "") path =
         let response = Buffer.create 1024 in
         let conn = Httpun.Server_connection.create (fun reqd ->

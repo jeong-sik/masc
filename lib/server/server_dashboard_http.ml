@@ -786,16 +786,21 @@ let dashboard_goals_tree_http_json ~(config : Workspace.config) : Yojson.Safe.t 
   Dashboard_goals.dashboard_goals_tree_json ~config
 ;;
 
+let goals_view_scope scope = function
+  | Dashboard_goals.Full_tree -> scope
+  | Pulse_summary -> "pulse:" ^ scope
+;;
+
 let direct_goals_tree_reads = Dashboard_fresh_read.create ()
 
-let direct_goals_tree_payload ~(scope : Mcp_server.workspace_scope) ~accept_encoding =
+let direct_goals_view_payload ~(scope : Mcp_server.workspace_scope) ~accept_encoding view =
   let encoding = match Http_response_payload.negotiate_encoding accept_encoding with
     | Http_response_payload.Prefer_zstd -> "zstd"
     | Http_response_payload.Prefer_gzip -> "gzip"
     | Http_response_payload.Identity_only -> "identity" in
-  let key = "goals_tree_direct:" ^ Mcp_server.Workspace_scope_epoch.to_string scope.epoch ^ ":" ^ encoding in
+  let key = "goals_tree_direct:" ^ goals_view_scope (Mcp_server.Workspace_scope_epoch.to_string scope.epoch) view ^ ":" ^ encoding in
   let work = Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-    let json = dashboard_goals_tree_http_json ~config:scope.config in
+    let json = Dashboard_goals.dashboard_goals_tree_for_view ~config:scope.config view in
     let body, headers = Http_response_payload.compress_body ~accept_encoding (Yojson.Safe.to_string json) in
     json, body, headers) in
   match Dashboard_cache.within_default_compute_window ~key (fun () ->
@@ -803,6 +808,9 @@ let direct_goals_tree_payload ~(scope : Mcp_server.workspace_scope) ~accept_enco
   | Ok payload -> Ok payload
   | Error json -> Error json
 ;;
+
+let direct_goals_tree_payload ~scope ~accept_encoding = direct_goals_view_payload ~scope ~accept_encoding Full_tree
+let direct_pulse_goals_payload ~scope ~accept_encoding = direct_goals_view_payload ~scope ~accept_encoding Pulse_summary
 
 let goal_tree_scope_current state (scope : Mcp_server.workspace_scope) =
   Mcp_server.Workspace_scope_epoch.equal scope.epoch (Mcp_server.workspace_scope state).epoch
@@ -832,8 +840,8 @@ let goal_cache_scope ~(config : Workspace.config) =
 
 let goals_tree_key ~scope generation = Printf.sprintf "goals_tree:%s:%d" scope generation
 
-let cached_goals_tree_payload ~(config : Workspace.config) =
-  let scope = goal_cache_scope ~config in
+let cached_goals_view_payload ~(config : Workspace.config) view =
+  let scope = goals_view_scope (goal_cache_scope ~config) view in
   let generation = Goal_projection_generation.current () in
   let key = goals_tree_key ~scope generation in
   (match High_water_marks.find goals_tree_filled scope with
@@ -847,10 +855,13 @@ let cached_goals_tree_payload ~(config : Workspace.config) =
     key
     ~ttl:Server_dashboard_http_core_cache.standard_cache_ttl_s
     (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-       let json = dashboard_goals_tree_http_json ~config in
+       let json = Dashboard_goals.dashboard_goals_tree_for_view ~config view in
        High_water_marks.raise_to goals_tree_filled scope generation;
        json))
 ;;
+
+let cached_goals_tree_payload ~config = cached_goals_view_payload ~config Full_tree
+let cached_pulse_goals_payload ~config = cached_goals_view_payload ~config Pulse_summary
 
 (* Composite keeper JSON, goal collect_* helpers, and error taxonomy are
    extracted to [Server_dashboard_http_composite_enrich] (godfile decomp). *)

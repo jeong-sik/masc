@@ -10,6 +10,8 @@ include Dashboard_goals_types
 module String_map = Map.Make (String)
 module String_set = Set.Make (String)
 
+let ( let* ) = Result.bind
+
 let keeper_runtime_trust_snapshot_json ~config ~(meta : Keeper_meta_contract.keeper_meta) =
   try Keeper_runtime_trust_snapshot.snapshot_json ~config ~meta with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -27,14 +29,8 @@ let keeper_runtime_trust_snapshot_json ~config ~(meta : Keeper_meta_contract.kee
 
 
 
-let build_forest_with_trust_reader
-    ~(read_trust :
-       config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> Yojson.Safe.t)
-    ~(config : Workspace.config) ~goals ~tasks
-    ~(pending_approvals : Yojson.Safe.t list) =
-  match Workspace_goal_index.read_goal_task_links_authoritative_r config with
-  | Error detail -> Error detail
-  | Ok goal_task_links ->
+let read_forest_sources ~(config : Workspace.config) =
+  let* goal_task_links = Workspace_goal_index.read_goal_task_links_authoritative_r config in
   let keeper_metas =
     (match Keeper_meta_store.keeper_names_result config with
      | Ok names -> names
@@ -46,6 +42,11 @@ let build_forest_with_trust_reader
            | Ok (Some meta) -> Some meta
            | Ok None | Error _ -> None)
   in
+  Ok (Workspace_goal_index.build_task_goal_index ~goal_task_links (), keeper_metas)
+
+let build_forest_with_activity_readers ~read_receipts ~read_trust
+    ~(config : Workspace.config) ~goals ~tasks ~pending_approvals =
+  let* goal_task_index, keeper_metas = read_forest_sources ~config in
   let keeper_metas_by_name =
     List.fold_left
       (fun acc (meta : Keeper_meta_contract.keeper_meta) ->
@@ -70,9 +71,8 @@ let build_forest_with_trust_reader
     |> String_set.elements
   in
   let latest_receipts =
-    Keeper_execution_receipt.latest_json_by_keeper config assigned_keeper_names
+    read_receipts config assigned_keeper_names
   in
-  let goal_task_index = Workspace_goal_index.build_task_goal_index ~goal_task_links () in
   (* A goal reads the runtime trust of the Keepers its tasks are assigned to,
      and nothing else. Computing every Keeper's snapshot up front cost the
      whole tree: on 2026-10-28 the 40 snapshots took 7.3 s of a 7.5 s tree,
@@ -104,6 +104,9 @@ let build_forest_with_trust_reader
     }
   in
   Ok (goals |> List.map (build_tree context))
+
+let build_forest_with_trust_reader =
+  build_forest_with_activity_readers ~read_receipts:Keeper_execution_receipt.latest_json_by_keeper
 
 let build_forest =
   build_forest_with_trust_reader ~read_trust:keeper_runtime_trust_snapshot_json
@@ -559,12 +562,21 @@ let goal_detail_json ~(config : Workspace.config) ~goal_id =
       Keeper_approval_queue.list_pending_dashboard_json_for_workspace
     ~config ~goal_id
 
-let dashboard_goals_tree_json_ready ~(config : Workspace.config)
-    ~(pending_approvals : Yojson.Safe.t list) : Yojson.Safe.t =
-  match Goal_store.list_goals_result config () with
-  | Error detail -> Goal_unavailable_envelope.to_yojson detail
-  | Ok goals ->
-  let tasks = Workspace.get_tasks_safe config in
+type tree_view = Full_tree | Pulse_summary
+
+let pulse_goal_node_json (goal : Goal_store.goal) links =
+  `Assoc
+    [ "id", `String goal.id
+    ; "title", `String goal.title
+    ; "phase", `String (Goal_phase.to_string goal.phase)
+    ; "task_summary", task_summary_to_json links.linked_tasks
+    ; "pending_approval_count", `Int (List.length links.linked_approvals)
+    ; "linked_keeper_names", `List (List.map (fun name -> `String name) links.linked_keepers)
+    ; "updated_at", `String goal.updated_at
+    ; "children", `List []
+    ]
+
+let full_goals_tree_renderer ~config ~goals ~pending_approvals =
   (* Both views belong to this read: a second load could include later appends
      only in the unlisted history, as well as parsing the whole log twice. *)
   let goal_events, malformed_lines = read_goal_events ~config in
@@ -572,9 +584,7 @@ let dashboard_goals_tree_json_ready ~(config : Workspace.config)
   let verification_for_goal = verification_projection ~config in
   let measurement_for_goal = measurement_projection ~config in
   let criterion_review_for_goal = criterion_review_projection ~config in
-  match build_forest ~config ~goals ~tasks ~pending_approvals with
-  | Error detail -> goal_task_links_unavailable_json detail
-  | Ok forest ->
+  fun forest ->
   let all_nodes = flatten_tree [] forest in
   let total_goals = List.length goals in
   let total_tasks =
@@ -631,14 +641,41 @@ let dashboard_goals_tree_json_ready ~(config : Workspace.config)
           ~rows:goal_events ~malformed_lines );
     ]
 
-let dashboard_goals_tree_json_with_pending_reader
+let pulse_goals_tree_json ~config ~goals ~tasks ~pending_approvals =
+  let* goal_task_index, keeper_metas = read_forest_sources ~config in
+  let links_for = select_goal_links ~tasks ~pending_approvals ~keeper_metas ~goal_task_index in
+  Ok (`Assoc
+    [ "generated_at", `String (Masc_domain.now_iso ())
+    ; "approval_queue_state", Keeper_approval_queue_result.approval_queue_ready_state_json
+    ; "tree", `List (List.map (fun goal -> pulse_goal_node_json goal (links_for goal)) goals)
+    ; "summary", `Assoc [ "pending_approvals", `Int (List.length pending_approvals) ]
+    ])
+
+let dashboard_goals_tree_json_ready ~build_full_forest ~(config : Workspace.config)
+    ~(pending_approvals : Yojson.Safe.t list) view : Yojson.Safe.t =
+  match Goal_store.list_goals_result config () with
+  | Error detail -> Goal_unavailable_envelope.to_yojson detail
+  | Ok goals ->
+    let tasks = Workspace.get_tasks_safe config in
+    let projected =
+      match view with
+      | Full_tree ->
+        let render = full_goals_tree_renderer ~config ~goals ~pending_approvals in
+        Result.map render (build_full_forest ~config ~goals ~tasks ~pending_approvals)
+      | Pulse_summary -> pulse_goals_tree_json ~config ~goals ~tasks ~pending_approvals
+    in
+    match projected with
+    | Error detail -> goal_task_links_unavailable_json detail
+    | Ok json -> json
+
+let dashboard_goals_tree_json_with_pending_reader ~build_full_forest
     ~(read_pending :
        base_path:string ->
        (Yojson.Safe.t list, Keeper_approval_queue_result.storage_error) result)
-    ~(config : Workspace.config) =
+    ~(config : Workspace.config) view =
   match read_pending ~base_path:config.base_path with
   | Ok pending_approvals ->
-      dashboard_goals_tree_json_ready ~config ~pending_approvals
+      dashboard_goals_tree_json_ready ~build_full_forest ~config ~pending_approvals view
   | Error error ->
       `Assoc
         [
@@ -649,8 +686,17 @@ let dashboard_goals_tree_json_with_pending_reader
           ("summary", `Null);
         ]
 
-let dashboard_goals_tree_json ~(config : Workspace.config) =
+let dashboard_goals_tree_for_view_with_activity_readers
+    ~read_receipts ~read_trust ~(config : Workspace.config) view =
   dashboard_goals_tree_json_with_pending_reader
+    ~build_full_forest:(build_forest_with_activity_readers ~read_receipts ~read_trust)
     ~read_pending:
       Keeper_approval_queue.list_pending_dashboard_json_for_workspace
-    ~config
+    ~config view
+
+let dashboard_goals_tree_for_view =
+  dashboard_goals_tree_for_view_with_activity_readers
+    ~read_receipts:Keeper_execution_receipt.latest_json_by_keeper
+    ~read_trust:keeper_runtime_trust_snapshot_json
+
+let dashboard_goals_tree_json ~config = dashboard_goals_tree_for_view ~config Full_tree

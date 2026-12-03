@@ -1254,11 +1254,12 @@ let aggregate_model_buckets (rows : model_metrics_row list) :
           acc.b_success <- acc.b_success + b.success_count;
           acc.b_errors <- acc.b_errors + b.error_count;
           acc.b_model_buckets <- acc.b_model_buckets + 1;
-          (match b.total_cost_usd with
-          | Some c when Float.is_finite c && c >= 0.0 ->
+          (match b.success_count > 0, b.total_cost_usd with
+          | true, Some c when Float.is_finite c && c >= 0.0 ->
               acc.b_cost_sum <- acc.b_cost_sum +. c;
               acc.b_cost_reported <- acc.b_cost_reported + 1
-          | Some _ | None -> acc.b_cost_unknown <- acc.b_cost_unknown + 1);
+          | true, (Some _ | None) -> acc.b_cost_unknown <- acc.b_cost_unknown + 1
+          | false, (Some _ | None) -> ());
           (match b.p95_latency_ms with
           | Some p when p >= 0.0 -> (
               match acc.b_p95 with

@@ -2922,6 +2922,16 @@ let test_v25_data_pipeline_decoders () =
                   "buckets": [
                     { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 1, "total_cost_usd": null }
                   ]
+                },
+                {
+                  "model_id": "error-only-unpriced",
+                  "entry_count": 1,
+                  "success_count": 0,
+                  "error_count": 1,
+                  "total_cost_usd": null,
+                  "buckets": [
+                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 0, "error_count": 1, "total_cost_usd": null }
+                  ]
                 }
               ]
             }|}))
@@ -2930,6 +2940,38 @@ let test_v25_data_pipeline_decoders () =
     None (List.hd partial_cost.hourly_buckets).total_cost_usd;
   Alcotest.(check bool) "an unpriced successful model makes fleet cost unknown" true
     (Observed.to_option partial_cost.fleet_cost_usd = None);
+  let error_only_cost =
+    expect_ok "error-only unpriced model does not poison cost"
+      (Wire_runtime.decode_models_metrics ~observed_at:t0
+         (parse_json
+            {|{
+              "models": [
+                {
+                  "model_id": "priced",
+                  "entry_count": 1,
+                  "success_count": 1,
+                  "total_cost_usd": 0.5,
+                  "buckets": [
+                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 1, "total_cost_usd": 0.5 }
+                  ]
+                },
+                {
+                  "model_id": "error-only-unpriced",
+                  "entry_count": 1,
+                  "success_count": 0,
+                  "error_count": 1,
+                  "total_cost_usd": null,
+                  "buckets": [
+                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 0, "error_count": 1, "total_cost_usd": null }
+                  ]
+                }
+              ]
+            }|}))
+  in
+  Alcotest.(check (option (float 0.01))) "error-only unpriced model leaves complete bucket cost"
+    (Some 0.5) (List.hd error_only_cost.hourly_buckets).total_cost_usd;
+  Alcotest.(check (option (float 0.01))) "error-only unpriced model leaves complete fleet cost"
+    (Some 0.5) (Observed.to_option error_only_cost.fleet_cost_usd);
   let rm_unavail =
     expect_ok "decode_runtime_metrics unavailable"
       (Wire_runtime.decode_runtime_metrics ~observed_at:t0

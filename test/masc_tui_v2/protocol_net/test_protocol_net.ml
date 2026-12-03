@@ -107,7 +107,7 @@ let test_wire_common () =
         "version": "0.78.0",
         "live": true,
         "ready": true,
-        "auth_methods": { "google": false, "github": true, "dev_token": false, "local_operator": true }
+        "auth_methods": { "google": false, "github": true, "local_operator": true }
       }|}
   in
   let absent_health =
@@ -128,7 +128,7 @@ let test_wire_common () =
         "live": true,
         "ready": true,
         "account_mode": "Multi_account",
-        "auth_methods": { "google": true, "github": false, "dev_token": false, "local_operator": true }
+        "auth_methods": { "google": true, "github": false, "local_operator": true }
       }|}
   in
   let ma_health =
@@ -139,7 +139,6 @@ let test_wire_common () =
     (ma_health.identity_api = Wire_common.Account_whoami);
   Alcotest.(check bool) "health auth_methods.google" true ma_health.auth_methods.google;
   Alcotest.(check bool) "health auth_methods.github" false ma_health.auth_methods.github;
-  Alcotest.(check bool) "health auth_methods.dev_token" false ma_health.auth_methods.dev_token;
   Alcotest.(check bool) "health auth_methods.local_operator" true ma_health.auth_methods.local_operator;
   let bad_methods =
     parse_json

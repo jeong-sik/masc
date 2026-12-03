@@ -46,6 +46,19 @@ https_port = 8938
 # in the environment comes before it. Unset, the server uses the address it
 # binds.
 # http_base_url = "https://masc.example.com"
+# Origins of local development servers, such as the dashboard's Vite server,
+# that may send writes to this server: comma-separated scheme://host:port.
+# Blank allows none. MASC_HTTP_DEV_MUTATION_ORIGINS in the environment comes
+# before it.
+dev_mutation_origins = "http://127.0.0.1:5173,http://localhost:5173,http://[::1]:5173"
+
+# OpenTelemetry export. No collector ships with masc, so export starts off.
+# endpoint is the OTLP/HTTP collector's base address; the exporter appends
+# /v1/traces, /v1/metrics and /v1/logs. MASC_OTEL_ENABLED and
+# OTEL_EXPORTER_OTLP_ENDPOINT in the environment come before these keys.
+[otel]
+enabled = false
+endpoint = "http://127.0.0.1:4318"
 
 [lane_addons]
 # Seconds each control command against a Lane Add-on's container engine may

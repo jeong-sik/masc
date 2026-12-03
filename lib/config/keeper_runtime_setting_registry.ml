@@ -770,7 +770,19 @@ let all =
         ]
       ~category:Transport
       "Public http(s) origin people open for this workspace; unset, the address the listener binds"
-  ; (* The workspace default for a microVM guest's size. A keeper's own
+  ; (* The origins are parsed where they are enforced, by
+       [Server_auth_config.resolve], so a malformed entry refuses the boot
+       there and names the entry. *)
+    setting
+      ~effective:(Reader Env_config_runtime.Transport.dev_mutation_origins)
+      ~env_name:Env_config_runtime.Transport.dev_mutation_origins_env
+      ~exposure:(Toml_and_env Env_config_runtime.Transport.dev_mutation_origins_toml_key)
+      ~value_kind:String
+      ~default:"(none)"
+      ~consumers:[ "Server_auth_config.read_env" ]
+      ~category:Transport
+      "Comma-separated origins of local dev servers, such as the dashboard's Vite server, that may send writes; blank allows none"
+  ;(* The workspace default for a microVM guest's size. A keeper's own
        [microvm_memory] / [microvm_cpus] wins per dimension. runtime.toml is
        the only input and the process environment is not read: [masc restart]
        hands the server the environment of whichever shell ran it, and a shell
@@ -974,13 +986,26 @@ let all =
       "Web-search result cache TTL in seconds"
   ; setting
       ~effective:(Reader (fun () -> display_bool (Env_config_runtime.Otel.enabled ())))
-      ~env_name:"MASC_OTEL_ENABLED"
-      ~exposure:(Toml_and_env "otel.enabled")
+      ~env_name:Env_config_runtime.Otel.enabled_env
+      ~exposure:(Toml_and_env Env_config_runtime.Otel.enabled_toml_key)
       ~value_kind:Boolean
-      ~default:(display_bool Masc_network_defaults.otel_default_enabled)
-      ~consumers:[ "Otel_config.enabled"; "Otel_spans" ]
+      ~default:"(none)"
+      ~consumers:[ "Otel_config.load"; "Otel_spans" ]
       ~category:Otel
       "Export OpenTelemetry spans and metrics to the OTLP endpoint"
+  ; setting
+      ~meaning:(fun text ->
+        Result.map
+          (fun (_ : string option) -> ())
+          (Env_config_runtime.Otel.endpoint_configured text))
+      ~effective:(Reader Env_config_runtime.Otel.endpoint)
+      ~env_name:Env_config_runtime.Otel.endpoint_env
+      ~exposure:(Toml_and_env Env_config_runtime.Otel.endpoint_toml_key)
+      ~value_kind:String
+      ~default:"(none)"
+      ~consumers:[ "Otel_config.load"; "Otel_spans.setup_exporter" ]
+      ~category:Otel
+      "OTLP/HTTP collector base address; the exporter appends /v1/traces, /v1/metrics and /v1/logs"
   ; setting
       ~range:(float_range ~min:1.0 ())
       ~effective:

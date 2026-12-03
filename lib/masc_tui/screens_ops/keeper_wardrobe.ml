@@ -6,26 +6,37 @@ open Masc_tui_ui
 module Item = Keeper_portrait_item
 module Draw = Keeper_portrait_draw
 module Art = Keeper_portrait_style
+module Scene = Keeper_portrait_scene
 
 (* Downsampling the full thumbnail lets its flame and ink highlights share a
    terminal cell. Resize and balance refresh reuse the same styled outfit. *)
 let last_portrait = Domain.DLS.new_key (fun () -> None)
-let image ~name ~style equipment =
+let image ~name ~style ~scene equipment =
+  let key = name, style, scene, equipment in
   match Domain.DLS.get last_portrait with
-  | Some (last_name, last_style, last_equipment, pixels)
-    when String.equal name last_name && style = last_style
-      && equipment = last_equipment -> pixels
+  | Some (held, pixels) when held = key -> pixels
   | Some _ | None ->
-      let size = match Draw.size_of_int 48 with
-        | Some size -> size
-        | None -> invalid_arg "Keeper wardrobe thumbnail outside portrait size range" in
-      let rendered = Draw.render ~style (Keeper_portrait_look.body_of_name name) equipment size in
-      let pixels : Png_decode.rgba_image =
-        { width = rendered.edge; height = rendered.edge; rgba = Bytes.of_string rendered.rgba } in
-      Domain.DLS.set last_portrait (Some (name, style, equipment, pixels));
+      let body = Keeper_portrait_look.body_of_name name in
+      let pixels : Png_decode.rgba_image = match scene with
+        | None ->
+            let size = match Draw.size_of_int 48 with
+              | Some size -> size
+              | None -> invalid_arg "Keeper wardrobe thumbnail outside portrait size range" in
+            let portrait = Draw.render ~style body equipment size in
+            { width = portrait.edge; height = portrait.edge; rgba = Bytes.of_string portrait.rgba }
+        | Some scene ->
+            (* 128x72 samples a typical split pane before fitting the scene
+               to its half-block cells; resizing can reuse the same pixels. *)
+            let size = match Scene.size_of_width 128 with
+              | Some size -> size
+              | None -> invalid_arg "Keeper wardrobe scene thumbnail outside scene size range" in
+            let backdrop = Scene.render scene ~style body equipment size in
+            { width = backdrop.width; height = backdrop.height; rgba = Bytes.of_string backdrop.rgba }
+      in
+      Domain.DLS.set last_portrait (Some (key, pixels));
       pixels
 
-let draw ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~freshness grid ~(rect : Rect.t) account_read =
+let draw ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~scene ~freshness grid ~(rect : Rect.t) account_read =
   if Rect.is_empty rect then 0 else begin
     let bg = Color.of_rgb theme.surface_1 in
     let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
@@ -47,11 +58,17 @@ let draw ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~freshness grid
       | Some _ -> style_name
       | None -> (say ~ko:"자동" ~en:"Auto") ^ " (" ^ style_name ^ ")")
     in
+    let scene_hint = "w " ^ (match scene with
+      | None -> say ~ko:"초상화" ~en:"Portrait"
+      | Some Scene.Chapel -> say ~ko:"예배당" ~en:"Chapel"
+      | Some Scene.Eclipse -> say ~ko:"일식" ~en:"Eclipse")
+    in
+    let picture_controls = scene_hint ^ "  " ^ style_hint in
     let draw_portrait ~reserve equipment =
       let h = Rect.bottom rect - !y - reserve in
       if h > 1 then begin
         Halfblock.draw_rgba grid ~bg_rgb:theme.surface_1 ~rect:{ rect with y = !y; h }
-          (image ~name ~style equipment);
+          (image ~name ~style ~scene equipment);
         y := !y + h
       end
     in
@@ -62,7 +79,7 @@ let draw ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~freshness grid
       match portrait with
       | Keeper_portrait_equipment.Ready equipment ->
           draw_portrait ~reserve:1 equipment;
-          line muted style_hint
+          line muted picture_controls
       | Keeper_portrait_equipment.Unavailable reason -> line normal reason
     in
     Card.draw_hairline ~pad_x:0 ~bg ~label:(say ~ko:"캔들 · 옷장" ~en:"Candle wardrobe")
@@ -107,6 +124,6 @@ let draw ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~freshness grid
                   Item.preview entry.item account.equipment
             in
             draw_portrait ~reserve:1 equipment;
-            line muted (style_hint ^ say ~ko:"   < > 장신구" ~en:"   < > Items"));
+            line muted (picture_controls ^ say ~ko:"  <> 장신구" ~en:"  <> Items"));
     !y - rect.y
   end

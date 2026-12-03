@@ -10,7 +10,7 @@ import {
 } from '../../core/auth'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { formatObserved } from '../../core/resource-cache'
-import { EQUIPMENT_IDS, PORTRAIT_SLOTS, isPortraitSlot, type KeeperEquipment, type KeeperPortraitStyle } from '../../lib/keeper-portrait'
+import { EQUIPMENT_IDS, PORTRAIT_SLOTS, isPortraitSlot, type KeeperEquipment, type KeeperPortraitStyle, type KeeperScene } from '../../lib/keeper-portrait'
 import { canFetchPortraitForSession, useAuthenticatedPortrait } from '../../lib/portrait-cache'
 import { kSigil } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
@@ -33,6 +33,12 @@ export interface KeeperPortraitCandleTabProps {
   readonly keeper: KeeperRosterItem
   readonly onMutated: () => void
 }
+
+const SCENE_OPTIONS = [
+  { scene: null, label: '초상화' },
+  { scene: 'chapel', label: '예배당' },
+  { scene: 'eclipse', label: '일식' },
+] as const satisfies readonly { scene: KeeperScene | null; label: string }[]
 
 const PORTRAIT_STYLES = [
   { style: null, label: '자동' },
@@ -67,6 +73,7 @@ function Wardrobe({ keeper }: { keeper: KeeperRosterItem }) {
   const [ledger, setLedger] = useState<KeeperCandleLedgerData | null>(null)
   const [items, setItems] = useState<KeeperItemsData | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [scene, setScene] = useState<KeeperScene | null>(null)
   const [portraitStyle, setPortraitStyle] = useState<KeeperPortraitStyle | null>(null)
   const [previewItemId, setPreviewItemId] = useState<KeeperEquipment[PortraitSlot] | null>(null)
   const [loading, setLoading] = useState(true)
@@ -168,7 +175,9 @@ function Wardrobe({ keeper }: { keeper: KeeperRosterItem }) {
     return `${preview.id} 장신구를 최대 ${preview.price_milli} milli-Candle에 구매하고 착용해 줘.`
   }
   const requestText = chatRequest()
-  const portraitUrl = buildPortraitPreviewUrl(keeper.name, 256, previewItemId, equipped, portraitStyle)
+  const canPreview = equipped !== null && canFetchPortraitForSession(authSession.value)
+  const portraitUrl = buildPortraitPreviewUrl(keeper.name, scene ? 960 : 256, previewItemId, equipped, portraitStyle, scene)
+  const imageLabel = `${keeper.name} · ${SCENE_OPTIONS.find(option => option.scene === scene)!.label}`
   const authenticatedPortraitSrc = useAuthenticatedPortrait(equipped === null ? null : portraitUrl)
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
 
@@ -195,16 +204,28 @@ function Wardrobe({ keeper }: { keeper: KeeperRosterItem }) {
         장신구를 골라 미리 입혀 보세요. 실제 구매와 착용은 Keeper가 자신의 지갑에서 결정합니다.
       </div>
 
-      <div class="kp-grid-2">
-        <section class="kp-card" aria-label="초상화와 착용 장신구">
-          <div class="kp-portrait-stage">
+      <div class="kp-grid-2 kp-wardrobe-grid" data-landscape=${scene !== null}>
+        <section class="kp-portrait-stage" aria-label="Keeper 미리보기">
+            ${canPreview && html`
+              <fieldset class="kp-portrait-styles kp-scene-selector">
+                <legend>배경 보기</legend>
+                <div class="kp-modes">
+                  ${SCENE_OPTIONS.map(option => html`
+                    <button key=${option.label} type="button" class="kp-mode-btn"
+                      aria-pressed=${scene === option.scene} onClick=${() => setScene(option.scene)}>
+                      ${option.label}
+                    </button>
+                  `)}
+                </div>
+              </fieldset>
+            `}
             ${authenticatedPortraitSrc !== null && failedSrc !== authenticatedPortraitSrc
               ? html`
                   <img
                     class="kp-portrait-preview"
                     src=${authenticatedPortraitSrc}
                     data-portrait-url=${portraitUrl}
-                    alt=${`${keeper.name} portrait preview`}
+                    alt=${imageLabel}
                     onError=${() => setFailedSrc(authenticatedPortraitSrc)}
                   />
                 `
@@ -213,12 +234,12 @@ function Wardrobe({ keeper }: { keeper: KeeperRosterItem }) {
                     class="kp-portrait-preview kp-hero-portrait-sigil"
                     data-portrait-url=${portraitUrl}
                     role="img"
-                    aria-label=${`${keeper.name} portrait preview`}
+                    aria-label=${imageLabel}
                   >
                     ${kSigil(keeper.name)}
                   </div>
                 `}
-            ${equipped && canFetchPortraitForSession(authSession.value) && html`
+            ${canPreview && html`
               <fieldset class="kp-portrait-styles">
                 <legend>화풍 미리보기</legend>
                 <div class="kp-modes">
@@ -245,7 +266,14 @@ function Wardrobe({ keeper }: { keeper: KeeperRosterItem }) {
                 </button>
               `}
             </div>
-          </div>
+            ${scene && authenticatedPortraitSrc && authenticatedPortraitSrc !== failedSrc && html`
+              <a class="kp-scene-download" href=${authenticatedPortraitSrc}
+                download=${`${keeper.name}-${scene}-${portraitStyle ?? 'auto'}${previewItemId ? '-' + previewItemId : ''}.png`}>
+                장면 PNG 저장
+              </a>
+            `}
+        </section>
+        <section class="kp-card kp-wardrobe-outfit" aria-label="착용 장신구">
 
           ${closedPortrait?.state === 'unavailable' && html`<p role="status">${closedPortrait.reason}</p>`}
           ${requestText && html`
@@ -283,7 +311,7 @@ function Wardrobe({ keeper }: { keeper: KeeperRosterItem }) {
         </section>
 
         <!-- Candle Balance, Policy & Ornament Catalog -->
-        <section class="kp-card" aria-label="Candle 상점 및 원장 정책">
+        <section class="kp-card kp-wardrobe-shop" aria-label="Candle 상점 및 원장 정책">
           <div class="kp-card-head">
             <h3>Candle 상점</h3>
             <span class="kp-pill" data-tone=${loadError ? 'bad' : ledger?.policy_configuration === 'enabled' ? 'brass' : 'default'}>

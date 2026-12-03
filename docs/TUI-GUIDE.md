@@ -485,8 +485,9 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
    outfit. Each preview shows the slot, observed price, ownership and any
    Candle shortfall. The terminal draws from the selected Keeper’s Items
    response. Press `S` to cycle Auto, Classic, Gothic and Gore. Auto picks the
-   Keeper’s name-derived style. Changing styles keeps the current outfit or
-   try-on and sends no wallet request.
+   Keeper’s name-derived style. Press `w` to switch from the portrait to the
+   chapel or eclipse scene. Each scene shows the Keeper wearing the current
+   outfit or try-on in the selected style. Both controls operate locally.
 5. **Config** (`Keeper_config`): in-place editor of Keeper TOML fields (`↑`/`↓`, `←`/`→`,
    `Enter`, `d` dry-run diff, `Ctrl+S` save, `Delete`/`Ctrl+D` remove, `/`
    filter, `e` full Settings). Works identically in both Keeper Dive and the

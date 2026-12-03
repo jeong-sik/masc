@@ -2230,6 +2230,28 @@ details[open] > .kp-sub-summary::before {
 }
 
 /* Portrait Wardrobe */
+.kp-wardrobe-grid {
+  grid-template-areas: "stage shop" "outfit shop";
+  grid-template-rows: auto 1fr;
+  align-items: start;
+}
+
+.kp-wardrobe-grid[data-landscape="true"] {
+  grid-template-areas: "stage stage" "outfit shop";
+}
+
+.kp-wardrobe-outfit { grid-area: outfit; }
+.kp-wardrobe-shop { grid-area: shop; }
+.kp-wardrobe-grid .kp-portrait-stage { grid-area: stage; }
+
+@media (max-width: 1024px) {
+  .kp-wardrobe-grid,
+  .kp-wardrobe-grid[data-landscape="true"] {
+    grid-template-areas: "stage" "outfit" "shop";
+    grid-template-rows: auto;
+  }
+}
+
 .kp-portrait-stage {
   display: flex;
   flex-direction: column;
@@ -2269,6 +2291,22 @@ details[open] > .kp-sub-summary::before {
 
 .kp-portrait-styles .kp-modes {
   grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.kp-portrait-styles.kp-scene-selector .kp-modes {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.kp-wardrobe-grid[data-landscape="true"] .kp-portrait-preview {
+  width: min(100%, 960px);
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--line-1);
+  box-shadow: none;
+}
+
+.kp-scene-download {
+  color: var(--fg-1);
+  text-underline-offset: 0.2em;
 }
 
 .kp-outfit {

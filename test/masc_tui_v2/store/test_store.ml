@@ -11131,9 +11131,11 @@ let test_shop_receipts_follow_the_buyer () =
     match gets with [generation] -> opened, generation | _ -> Alcotest.fail "open must request this buyer exactly once"
   in
   let opened, generation = open_book model in
-  let reply (m : Model.t) generation result = fst (Update.step ~now:t1 m
-    (Msg.Http_reply { epoch = m.epoch; reply = Msg.Reply_shop_receipts { target; generation; result }})) in
-  let selected (m : Model.t) = Option.bind (Work_store.receipt_book_for target m.work) Work_store.selected_receipt in
+  let http_reply (m : Model.t) ~epoch generation result = fst (Update.step ~now:t1 m
+    (Msg.Http_reply { epoch; reply = Msg.Reply_shop_receipts { target; generation; result }})) in
+  let reply (m : Model.t) generation = http_reply m ~epoch:m.epoch generation in
+  let book (m : Model.t) = Work_store.receipt_book_for target m.work in
+  let selected m = Option.bind (book m) Work_store.selected_receipt in
   let loaded = reply opened generation (Ok purchases) in
   Alcotest.(check bool) "original price, item and newest transaction" true
     (match selected loaded with Some r -> r.item = item && r.amount_milli = 0 && r.seq = 8 | None -> false);
@@ -11148,18 +11150,49 @@ let test_shop_receipts_follow_the_buyer () =
     Update.step ~now:t1 m (Msg.Sse_event { epoch = m.epoch; event = Msg.Sse_observer_delivery
       { cursor = None; decoded = Wire_observer.Event
           (Wire_observer.Dataset_changed Wire_observer.Dataset_candle_ledger) } }) in
-  let refreshing, commands = refresh browsed in
   let asking = List.filter_map (function
     | Cmd.Http_get { req = Cmd.Get_shop_receipts { generation; _ }; _ } -> Some generation
     | _ -> None) in
-  let refresh_generation = match asking (Cmd.flatten commands) with
-    | [generation] -> generation | _ -> Alcotest.fail "Candle change refreshes open receipt book once" in
+  let refresh_book model =
+    let next, commands = refresh model in
+    match asking (Cmd.flatten commands) with
+    | [generation] -> next, generation
+    | _ -> Alcotest.fail "Candle change refreshes open receipt book once"
+  in
+  let refreshing, refresh_generation = refresh_book browsed in
   let _, concurrent = refresh refreshing in
   Alcotest.(check bool) "same-buyer refresh keeps the selected receipt visible without a second read" true
     (selected refreshing = selected browsed && asking (Cmd.flatten concurrent) = []);
-  let denied = reply refreshing refresh_generation
-      (Error (Msg.Http_error { status = 403; body = ""; api_error = None })) in
-  Alcotest.(check bool) "private receipt revoked on denial" true (selected denied = None);
+  let http_error status = Msg.Http_error { status; body = ""; api_error = None } in
+  let failed = reply refreshing refresh_generation (Error (http_error 500)) in
+  Alcotest.(check bool) "HTTP 500 keeps the selected receipt and a stale observation" true
+    (selected failed = selected browsed &&
+     match book failed with
+     | Some { receipts = Observed.Value { data; freshness = Stale; reading = Read_failed _; _ }; _ } ->
+         data = purchases
+     | Some _ | None -> false);
+  let retrying, retry_generation = refresh_book failed in
+  let new_purchases = Result.get_ok (decode target.keeper [row 9 "crown" "0"; free; paid]) in
+  let recovered = reply retrying retry_generation (Ok new_purchases) in
+  Alcotest.(check bool) "success replaces the stale data and retains receipt identity" true
+    (selected recovered = selected browsed &&
+     match book recovered with
+     | Some { receipts = Observed.Value { data; freshness = Fresh; reading = Idle; _ }; _ } ->
+         data = new_purchases
+     | Some _ | None -> false);
+  let refreshing, refresh_generation = refresh_book recovered in
+  List.iter (fun status ->
+    let denied = reply refreshing refresh_generation (Error (http_error status)) in
+    Alcotest.(check bool) "authority refusal clears private receipts and selection" true
+      (selected denied = None &&
+       match book denied with
+       | Some { receipts = Observed.Failed _; selected_receipt = None; _ } -> true
+       | Some _ | None -> false)) [401; 403];
+  let demoted, _ = Update.step ~now:t1 refreshing
+    (Msg.Http_reply { epoch = refreshing.epoch; reply = Msg.Reply_auth_whoami (Error (http_error 403)) }) in
+  Alcotest.(check bool) "demotion withdraws the book and discards the old request's success" true
+    (book demoted = None &&
+     book (http_reply demoted ~epoch:refreshing.epoch refresh_generation (Ok new_purchases)) = None);
   let closed, _ = press browsed "%" in
   let reopened, next_generation = open_book closed in
   Alcotest.(check bool) "reopen reads again, late reply cannot resurrect old purchases" true

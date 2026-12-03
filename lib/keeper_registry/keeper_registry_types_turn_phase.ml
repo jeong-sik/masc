@@ -19,10 +19,52 @@ type turn_phase =
   | Turn_exhausted [@tla.terminal]
 [@@deriving tla]
 
+let ppx_all_states = all_states
+let ppx_is_idle = is_idle
+let ppx_is_active = is_active
+let ppx_is_terminal = is_terminal
+
+module Laws = Keeper_turn_phase_laws
+
+let phase_to_laws = function
+  | Turn_idle -> Laws.Tp_idle
+  | Turn_prompting -> Laws.Tp_prompting
+  | Turn_routing -> Laws.Tp_routing
+  | Turn_executing -> Laws.Tp_executing
+  | Turn_finalizing -> Laws.Tp_finalizing
+  | Turn_exhausted -> Laws.Tp_exhausted
+;;
+
+let phase_of_laws = function
+  | Laws.Tp_idle -> Turn_idle
+  | Laws.Tp_prompting -> Turn_prompting
+  | Laws.Tp_routing -> Turn_routing
+  | Laws.Tp_executing -> Turn_executing
+  | Laws.Tp_finalizing -> Turn_finalizing
+  | Laws.Tp_exhausted -> Turn_exhausted
+;;
+
+let all_states = List.map phase_of_laws Laws.all_turn_phases
+let is_idle phase = Laws.is_turn_idle (phase_to_laws phase)
+let is_active phase = Laws.is_turn_active (phase_to_laws phase)
+let is_terminal phase = Laws.is_turn_terminal (phase_to_laws phase)
+
+(* Verify once at module load that [ppx_tla]'s generated [all_states] and
+   [@tla.idle]/[@tla.active]/[@tla.terminal] predicates match the proved
+   [Keeper_turn_phase_laws] classification across every constructor. *)
+let () =
+  assert (all_states = ppx_all_states);
+  List.iter
+    (fun phase ->
+      assert (phase_of_laws (phase_to_laws phase) = phase);
+      assert (Bool.equal (is_idle phase) (ppx_is_idle phase));
+      assert (Bool.equal (is_active phase) (ppx_is_active phase));
+      assert (Bool.equal (is_terminal phase) (ppx_is_terminal phase)))
+    all_states
+;;
+
 (* Phantom witness types for turn_phase GADT (Tier B5 pattern).
-   Covers all 7 phases of [turn_phase]. Turn_routing and Turn_exhausted
-   were added to the normal variant on main while this PR was in flight;
-   the GADT tracks them too so the transition matrix below stays
+   Covers all 6 phases of [turn_phase], keeping the transition matrix below
    compile-time exhaustive. *)
 type turn_idle = |
 type turn_prompting = |
@@ -41,6 +83,15 @@ type 'a turn_phase_witness =
 
 type packed_turn_phase = Packed : 'a turn_phase_witness -> packed_turn_phase
 
+let packed_to_laws : packed_turn_phase -> Laws.turn_phase = function
+  | Packed Turn_idle -> Laws.Tp_idle
+  | Packed Turn_prompting -> Laws.Tp_prompting
+  | Packed Turn_routing -> Laws.Tp_routing
+  | Packed Turn_executing -> Laws.Tp_executing
+  | Packed Turn_finalizing -> Laws.Tp_finalizing
+  | Packed Turn_exhausted -> Laws.Tp_exhausted
+;;
+
 (* Diagnostic label for invalid-transition error messages.  Must stay in
    sync with the [turn_phase] variant — adding a constructor will fail
    compilation here, which forces the operator to extend
@@ -57,14 +108,14 @@ let packed_turn_phase_label : packed_turn_phase -> string = function
 (* GADT-encoded turn_phase transitions.  Idempotent
    self-loops are NOT represented (they are mutator-boundary no-ops; the
    resolver returns [Resolved_turn_idempotent] for them).  This module
-   enumerates the 23 valid cross-state transitions of the 7-variant
-   [turn_phase] FSM.  The 19
+   enumerates the 19 valid cross-state transitions of the 6-variant
+   [turn_phase] FSM.  The 11
    forbidden pairs have no constructor and are therefore
    type-unrepresentable.  Adding a new [turn_phase] variant will trigger
-   Warning 8 in [to_tag] and in [resolve_turn_phase_transition]. *)
+   Warning 8 in [to_tag] and in [Keeper_turn_phase_laws] boundary converters. *)
 module Turn_phase_transition = struct
   type ('from, 'to_) t =
-    (* Boot dispatch. *)
+    (* Boot dispatch (1). *)
     | Idle_to_prompting : (turn_idle, turn_prompting) t
     (* From Prompting (4): routing / executing / finalizing / exhausted. *)
     | Prompting_to_routing : (turn_prompting, turn_routing) t
@@ -75,7 +126,7 @@ module Turn_phase_transition = struct
     | Routing_to_prompting : (turn_routing, turn_prompting) t
     | Routing_to_executing : (turn_routing, turn_executing) t
     | Routing_to_exhausted : (turn_routing, turn_exhausted) t
-    (* From Executing (5): retry-back / re-entry / completion. *)
+    (* From Executing (4): retry-back / re-entry / completion / exhausted. *)
     | Executing_to_prompting : (turn_executing, turn_prompting) t
     | Executing_to_routing : (turn_executing, turn_routing) t
     | Executing_to_finalizing : (turn_executing, turn_finalizing) t
@@ -119,7 +170,7 @@ module Turn_phase_transition = struct
 end
 
 (* Typed error for turn_phase transition spec violations.
-   Each of the 19 forbidden pairs has its own constructor. *)
+   Each of the 11 forbidden pairs has its own constructor. *)
 type turn_phase_transition_spec_violation =
   | Idle_to_routing
   | Idle_to_executing
@@ -181,94 +232,80 @@ let () =
     | _ -> None)
 ;;
 
-(* Resolver for turn_phase transitions. *)
+(* Resolver for turn_phase transitions, delegated to the Rocq-proved 6x6 matrix
+   in [proofs/turn_phase/TurnPhaseLaws.v] via [Keeper_turn_phase_laws]. *)
 type turn_phase_resolve_outcome =
   | Resolved_turn_transition of Turn_phase_transition.packed
   | Resolved_turn_idempotent
   | Resolved_turn_violation of turn_phase_transition_spec_violation
+
+let edge_to_packed : Laws.turn_phase_edge -> Turn_phase_transition.packed = function
+  | Laws.Edge_idle_to_prompting ->
+    Turn_phase_transition.Packed_transition Idle_to_prompting
+  | Laws.Edge_prompting_to_routing ->
+    Turn_phase_transition.Packed_transition Prompting_to_routing
+  | Laws.Edge_prompting_to_executing ->
+    Turn_phase_transition.Packed_transition Prompting_to_executing
+  | Laws.Edge_prompting_to_finalizing ->
+    Turn_phase_transition.Packed_transition Prompting_to_finalizing
+  | Laws.Edge_prompting_to_exhausted ->
+    Turn_phase_transition.Packed_transition Prompting_to_exhausted
+  | Laws.Edge_routing_to_prompting ->
+    Turn_phase_transition.Packed_transition Routing_to_prompting
+  | Laws.Edge_routing_to_executing ->
+    Turn_phase_transition.Packed_transition Routing_to_executing
+  | Laws.Edge_routing_to_exhausted ->
+    Turn_phase_transition.Packed_transition Routing_to_exhausted
+  | Laws.Edge_executing_to_prompting ->
+    Turn_phase_transition.Packed_transition Executing_to_prompting
+  | Laws.Edge_executing_to_routing ->
+    Turn_phase_transition.Packed_transition Executing_to_routing
+  | Laws.Edge_executing_to_finalizing ->
+    Turn_phase_transition.Packed_transition Executing_to_finalizing
+  | Laws.Edge_executing_to_exhausted ->
+    Turn_phase_transition.Packed_transition Executing_to_exhausted
+  | Laws.Edge_finalizing_to_prompting ->
+    Turn_phase_transition.Packed_transition Finalizing_to_prompting
+  | Laws.Edge_finalizing_to_routing ->
+    Turn_phase_transition.Packed_transition Finalizing_to_routing
+  | Laws.Edge_finalizing_to_executing ->
+    Turn_phase_transition.Packed_transition Finalizing_to_executing
+  | Laws.Edge_finalizing_to_exhausted ->
+    Turn_phase_transition.Packed_transition Finalizing_to_exhausted
+  | Laws.Edge_exhausted_to_prompting ->
+    Turn_phase_transition.Packed_transition Exhausted_to_prompting
+  | Laws.Edge_exhausted_to_routing ->
+    Turn_phase_transition.Packed_transition Exhausted_to_routing
+  | Laws.Edge_exhausted_to_executing ->
+    Turn_phase_transition.Packed_transition Exhausted_to_executing
+;;
+
+let violation_of_laws : Laws.turn_phase_violation -> turn_phase_transition_spec_violation =
+  function
+  | Laws.Viol_idle_to_routing -> Idle_to_routing
+  | Laws.Viol_idle_to_executing -> Idle_to_executing
+  | Laws.Viol_idle_to_finalizing -> Idle_to_finalizing
+  | Laws.Viol_idle_to_exhausted -> Idle_to_exhausted
+  | Laws.Viol_prompting_to_idle -> Prompting_to_idle
+  | Laws.Viol_routing_to_idle -> Routing_to_idle
+  | Laws.Viol_routing_to_finalizing -> Routing_to_finalizing
+  | Laws.Viol_executing_to_idle -> Executing_to_idle
+  | Laws.Viol_finalizing_to_idle -> Finalizing_to_idle
+  | Laws.Viol_exhausted_to_idle -> Exhausted_to_idle
+  | Laws.Viol_exhausted_to_finalizing -> Exhausted_to_finalizing
+;;
+
+let outcome_of_laws = function
+  | Laws.Out_transition edge -> Resolved_turn_transition (edge_to_packed edge)
+  | Laws.Out_idempotent -> Resolved_turn_idempotent
+  | Laws.Out_violation violation -> Resolved_turn_violation (violation_of_laws violation)
+;;
 
 let resolve_turn_phase_transition
       ~(from : packed_turn_phase)
       ~(target : packed_turn_phase)
   : turn_phase_resolve_outcome
   =
-  match from, target with
-  (* Idempotent self-loops (6). *)
-  | Packed Turn_idle, Packed Turn_idle
-  | Packed Turn_prompting, Packed Turn_prompting
-  | Packed Turn_routing, Packed Turn_routing
-  | Packed Turn_executing, Packed Turn_executing
-  | Packed Turn_finalizing, Packed Turn_finalizing
-  | Packed Turn_exhausted, Packed Turn_exhausted -> Resolved_turn_idempotent
-  (* Valid cross-state transitions (23). *)
-  | Packed Turn_idle, Packed Turn_prompting ->
-    Resolved_turn_transition (Turn_phase_transition.Packed_transition Idle_to_prompting)
-  | Packed Turn_prompting, Packed Turn_routing ->
-    Resolved_turn_transition
-      (Turn_phase_transition.Packed_transition Prompting_to_routing)
-  | Packed Turn_prompting, Packed Turn_executing ->
-    Resolved_turn_transition
-      (Turn_phase_transition.Packed_transition Prompting_to_executing)
-  | Packed Turn_prompting, Packed Turn_finalizing ->
-    Resolved_turn_transition
-      (Turn_phase_transition.Packed_transition Prompting_to_finalizing)
-  | Packed Turn_prompting, Packed Turn_exhausted ->
-    Resolved_turn_transition
-      (Turn_phase_transition.Packed_transition Prompting_to_exhausted)
-  | Packed Turn_routing, Packed Turn_prompting ->
-    Resolved_turn_transition
-      (Turn_phase_transition.Packed_transition Routing_to_prompting)
-  | Packed Turn_routing, Packed Turn_executing ->
-    Resolved_turn_transition
-      (Turn_phase_transition.Packed_transition Routing_to_executing)
-  | Packed Turn_routing, Packed Turn_exhausted ->
-    Resolved_turn_transition
-      (Turn_phase_transition.Packed_transition Routing_to_exhausted)
-  | Packed Turn_executing, Packed Turn_prompting ->
-    Resolved_turn_transition
-      (Turn_phase_transition.Packed_transition Executing_to_prompting)
-  | Packed Turn_executing, Packed Turn_routing ->
-    Resolved_turn_transition
-      (Turn_phase_transition.Packed_transition Executing_to_routing)
-  | Packed Turn_executing, Packed Turn_finalizing ->
-    Resolved_turn_transition
-      (Turn_phase_transition.Packed_transition Executing_to_finalizing)
-  | Packed Turn_executing, Packed Turn_exhausted ->
-    Resolved_turn_transition
-      (Turn_phase_transition.Packed_transition Executing_to_exhausted)
-  | Packed Turn_finalizing, Packed Turn_prompting ->
-    Resolved_turn_transition
-      (Turn_phase_transition.Packed_transition Finalizing_to_prompting)
-  | Packed Turn_finalizing, Packed Turn_routing ->
-    Resolved_turn_transition
-      (Turn_phase_transition.Packed_transition Finalizing_to_routing)
-  | Packed Turn_finalizing, Packed Turn_executing ->
-    Resolved_turn_transition
-      (Turn_phase_transition.Packed_transition Finalizing_to_executing)
-  | Packed Turn_finalizing, Packed Turn_exhausted ->
-    Resolved_turn_transition
-      (Turn_phase_transition.Packed_transition Finalizing_to_exhausted)
-  | Packed Turn_exhausted, Packed Turn_prompting ->
-    Resolved_turn_transition
-      (Turn_phase_transition.Packed_transition Exhausted_to_prompting)
-  | Packed Turn_exhausted, Packed Turn_routing ->
-    Resolved_turn_transition
-      (Turn_phase_transition.Packed_transition Exhausted_to_routing)
-  | Packed Turn_exhausted, Packed Turn_executing ->
-    Resolved_turn_transition
-      (Turn_phase_transition.Packed_transition Exhausted_to_executing)
-  (* Spec violations (19). *)
-  | Packed Turn_idle, Packed Turn_routing -> Resolved_turn_violation Idle_to_routing
-  | Packed Turn_idle, Packed Turn_executing -> Resolved_turn_violation Idle_to_executing
-  | Packed Turn_idle, Packed Turn_finalizing -> Resolved_turn_violation Idle_to_finalizing
-  | Packed Turn_idle, Packed Turn_exhausted -> Resolved_turn_violation Idle_to_exhausted
-  | Packed Turn_prompting, Packed Turn_idle -> Resolved_turn_violation Prompting_to_idle
-  | Packed Turn_routing, Packed Turn_idle -> Resolved_turn_violation Routing_to_idle
-  | Packed Turn_routing, Packed Turn_finalizing ->
-    Resolved_turn_violation Routing_to_finalizing
-  | Packed Turn_executing, Packed Turn_idle -> Resolved_turn_violation Executing_to_idle
-  | Packed Turn_finalizing, Packed Turn_idle -> Resolved_turn_violation Finalizing_to_idle
-  | Packed Turn_exhausted, Packed Turn_idle -> Resolved_turn_violation Exhausted_to_idle
-  | Packed Turn_exhausted, Packed Turn_finalizing ->
-    Resolved_turn_violation Exhausted_to_finalizing
+  Laws.resolve_turn_phase_transition (packed_to_laws from) (packed_to_laws target)
+  |> outcome_of_laws
 ;;

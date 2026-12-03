@@ -1,0 +1,7 @@
+; Standalone alcotest for the Rocq-delegated Keeper turn_phase and
+; decision_stage FSMs ([Keeper_registry_types_turn_phase],
+; [Keeper_registry_types_decision]).
+
+(test
+ (name test_keeper_turn_phase)
+ (libraries alcotest masc.keeper_registry))

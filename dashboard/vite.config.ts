@@ -252,6 +252,8 @@ export default defineConfig(({ command }) => {
           proxy: {
             '/health': proxyTarget,
             '/api': proxyTarget,
+            // core/auth.ts reads /auth/session and logs out through /auth/logout.
+            '/auth': proxyTarget,
             '/mcp': { target: proxyTarget, changeOrigin: true },
           },
         }

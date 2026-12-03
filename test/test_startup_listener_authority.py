@@ -212,7 +212,7 @@ class StartupListenerAuthority(unittest.TestCase):
                     if path == '/health':
                         self.assertEqual(decoded['account_mode'], 'Multi_account')
                         self.assertIs(decoded['auth_methods']['local_operator'], True)
-                        self.assertIs(decoded['auth_methods']['dev_token'], False)
+                        self.assertNotIn('dev_token', decoded['auth_methods'])
                 status, body = self.get(port, '/health?full=1')
                 self.assertEqual(status, 401, '/health?full=1 requires Admin')
                 self.assertNotIn(str(base).encode(), body)

@@ -1189,7 +1189,13 @@ let reserve_account_reads ~now (m : Model.t) flat_cmds =
       let account = List.fold_left reserve m.account flat_cmds in
       if account == m.account then m else { m with account }
 
-let step_unguarded ~now m msg =
+let step_unguarded ~now (m : Model.t) msg =
+  (* A key after an idle interval must plan reads against its own time. *)
+  let last_mono = Clock.Mono.max m.freshness.last_mono now in
+  let m =
+    if Clock.Mono.equal last_mono m.freshness.last_mono then m
+    else { m with freshness = { m.freshness with last_mono } }
+  in
   let next0, cmds = step_raw ~now m msg in
   let unchanged = next0 == m in
   let next0 = if unchanged then next0 else leave_old_epoch ~now ~before:m next0 in
@@ -1261,7 +1267,7 @@ let step_unguarded ~now m msg =
           }
     | None -> next0
   in
-  let next1 =
+  let next =
     if next0 == m || Option.is_none next0.freshness.view_stream then next0
     else
       let view_stream_changed =
@@ -1274,13 +1280,8 @@ let step_unguarded ~now m msg =
         { next0 with freshness = { next0.freshness with view_stream = None } }
       else next0
   in
-  let last_mono = Clock.Mono.max next1.freshness.last_mono now in
-  let next =
-    if Clock.Mono.equal last_mono next1.freshness.last_mono then next1
-    else { next1 with freshness = { next1.freshness with last_mono } }
-  in
   let raw_final_cmds =
-    if next1 == m then cmds
+    if next == m then cmds
     else
       cmds
       |> reconcile_streams ~before:m ~after:next

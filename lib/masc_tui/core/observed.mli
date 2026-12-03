@@ -166,3 +166,7 @@ val observed_at : 'a t -> Clock.Mono.t option
 (** [Some observed_at] for [Value _]; [None] for all other states. *)
 
 val equal : ('a -> 'a -> bool) -> 'a t -> 'a t -> bool
+
+val read_is_current : epoch:Epoch.t -> now:Clock.Mono.t -> read -> bool
+(** The read belongs to this epoch and its call has time left. An invalidation
+    is a separate fact: the call can still return an answer that is stale. *)

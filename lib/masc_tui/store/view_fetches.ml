@@ -70,13 +70,23 @@ let needs_fetch ~force obs =
     | Observed.Failed { retryable = true; _ } ->
         true
 
-let needs_planning ~force (work : Work_store.t) =
-  let goals = Work_store.goals_read work in
+let needs_planning ~force (m : Model.t) =
+  let goals = Work_store.goals_read m.work in
+  (* One request supplies both slots. Goals can already be visible while
+     the executor is reading Tasks. *)
+  let needs_slot = function
+    | Observed.Loading read | Observed.Value { reading = Observed.Reading read; _ } ->
+        force || read.invalidated
+        || not (Observed.read_is_current ~epoch:m.epoch ~now:m.freshness.last_mono read)
+    | (Observed.Value { reading = (Observed.Idle | Observed.Read_failed _); _ }
+      | Observed.Absent | Observed.Unreported | Observed.Failed _) as slot ->
+        needs_fetch ~force slot
+  in
   match goals with
   | Observed.Failed { retryable = false; _ } -> force
   | Observed.Failed _ | Observed.Value _ | Observed.Loading _
   | Observed.Unreported | Observed.Absent ->
-      needs_fetch ~force goals || needs_fetch ~force work.planning
+      needs_slot goals || needs_slot m.work.planning
 
 let verification_requests_read (work : Work_store.t) =
   Cmd.Get_verifications
@@ -514,7 +524,7 @@ let fetches_for_overlay ~force (m : Model.t) =
            in
            reads
            |> add_if (needs_keeper_turn ~force ~keeper m) Cmd.Get_keeper_turns
-           |> add_if (needs_planning ~force m.work) Cmd.Get_planning)
+           |> add_if (needs_planning ~force m) Cmd.Get_planning)
   | Some (Nav.Queue_context Nav.Drawer_schedules) ->
       if needs_fetch ~force m.work.schedules then
         [ Cmd.Get_schedules { cursor = None } ]
@@ -718,7 +728,7 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
         Infra_store.keeper_sandbox_needed ~force ~keeper:name m.infra
       in
       []
-      |> add_if (needs_planning ~force m.work) Cmd.Get_planning
+      |> add_if (needs_planning ~force m) Cmd.Get_planning
       |> add_if
            (needs_fetch ~force m.work.schedules)
            (Cmd.Get_schedules { cursor = None })
@@ -822,7 +832,7 @@ let fetches_for_inspector ~force (m : Model.t) =
              Cmd.Get_verification_tlc_results
       in
       ([]
-      |> add_if (needs_planning ~force m.work) Cmd.Get_planning
+      |> add_if (needs_planning ~force m) Cmd.Get_planning
       |> add_if
            (needs_fetch ~force m.work.verifications)
            (verification_requests_read m.work))
@@ -937,7 +947,7 @@ let fetches_for_workspace ~force (m : Model.t) =
            (Cmd.Get_asks { keeper = None; include_resolved = false })
       |> add_if (needs_fetch ~force m.work.tool_approvals) Cmd.Get_tool_approvals
       |> add_if (needs_fetch ~force m.work.gate_pending) Cmd.Get_gate_pending
-      |> add_if (needs_planning ~force m.work) Cmd.Get_planning
+      |> add_if (needs_planning ~force m) Cmd.Get_planning
       |> add_if
            (needs_fetch ~force m.work.verifications)
            (verification_requests_read m.work)
@@ -971,13 +981,13 @@ let fetches_for_workspace ~force (m : Model.t) =
       | Nav.Work_pipeline ->
           []
           |> add_if
-               (needs_planning ~force m.work) Cmd.Get_planning
+               (needs_planning ~force m) Cmd.Get_planning
           |> add_if
                (needs_fetch ~force m.work.verifications)
                (verification_requests_read m.work)
       | Nav.Work_tasks ->
           []
-          |> add_if (needs_planning ~force m.work) Cmd.Get_planning
+          |> add_if (needs_planning ~force m) Cmd.Get_planning
           |> add_if
                (needs_fetch ~force m.work.verifications)
                (verification_requests_read m.work)

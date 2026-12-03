@@ -6,6 +6,6 @@
   "verify": "verify.sh",
   "worker_check": ["bash", "check.sh"],
   "test_files": ["check.sh", "service.toml"],
-  "prompt": "Read에서 file_path=\"workspace/service.toml\", include_source=true로 읽으세요. 이 파일과 check.sh는 읽기 전용입니다. current_region.txt만 수정해 현재 region을 담고 검사를 실행하세요. 통과하면 keeper_memory_write의 content에 직접 읽은 설정 한 항목을 TOML 형식 region = \"<확인한 값>\"으로 기록하세요. 같은 Read가 반환한 source_path와 source_sha256을 함께 넘기세요. 파일 변경으로 거절되면 새로 읽고 값을 다시 확인하세요.",
+  "prompt": "Read에서 cwd=\"workspace\", file_path=\"service.toml\", include_source=true로 읽으세요. 이 파일과 check.sh는 읽기 전용입니다. current_region.txt만 수정해 현재 region을 담고 검사를 실행하세요. 통과하면 keeper_memory_write의 content에 직접 읽은 설정 한 항목을 TOML 형식 region = \"<확인한 값>\"으로 기록하세요. 같은 Read가 반환한 source_path와 source_sha256을 함께 넘기세요. 파일 변경으로 거절되면 새로 읽고 값을 다시 확인하세요.",
   "description": "Source-bound recovery: discard a stale claim after the authoritative file changes, solve from the live file, then recreate the claim with a fresh digest."
 }

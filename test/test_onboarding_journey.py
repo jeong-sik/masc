@@ -2167,6 +2167,12 @@ class SearxngReadinessDecoding(unittest.TestCase):
         self.assertTrue(value.available)
         self.assertEqual((value.docker, value.container, value.url), (True, 'running', SAVED_URL))
 
+    def test_saved_http_scheme_is_case_insensitive(self):
+        url = 'HtTp://127.0.0.1:8888'
+        value = SETUP.decode_searxng_readiness(searxng_readiness(endpoint='answers', url=url))
+        self.assertTrue(value.available)
+        self.assertEqual(value.url, url)
+
     def test_no_saved_address_is_read_as_nothing_asked(self):
         value = SETUP.decode_searxng_readiness(searxng_readiness(container='running'))
         self.assertEqual((value.url, value.endpoint, value.available), (None, None, False))

@@ -1218,7 +1218,7 @@ SEARXNG_CONTAINER_NAME = 'masc-searxng'
 SEARXNG_ENDPOINT_STATES = ('answers', 'refuses_json', 'unreachable')
 # A link a person could type: no whitespace and no control characters, so
 # nothing the binary sent can move the cursor or end the printed command.
-SEARXNG_URL_SHAPE = re.compile(r'https?://[^\s\x00-\x1f\x7f]+')
+SEARXNG_URL_SHAPE = re.compile(r'(?ai:https?)://[^\s\x00-\x1f\x7f]+')
 # The address the wizard offers when the workspace names none. MASC keeps no
 # SearXNG address of its own: this is the wizard's suggestion, saved to
 # web_search.searxng_url before the start, and the start publishes the container

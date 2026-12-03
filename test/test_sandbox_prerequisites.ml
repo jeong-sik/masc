@@ -755,6 +755,8 @@ let test_a_searxng_address_is_http_on_this_computer_with_a_port () =
     ; "a name, which may resolve to ::1 first", "http://localhost:8888"
     ; "another computer", "http://192.168.0.10:8888"
     ; "no port written out", "http://127.0.0.1"
+    ; "port zero cannot publish to the requested address", "http://127.0.0.1:0"
+    ; "a port above the TCP range", "http://127.0.0.1:65536"
     ; "IPv6, which this start does not publish on", "http://[::1]:8888"
     ; "a path, which the container does not serve under", "http://127.0.0.1:8888/searxng"
     ; "not a URL", "127.0.0.1:8888" ]

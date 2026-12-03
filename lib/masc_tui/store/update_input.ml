@@ -123,9 +123,10 @@ let settings_dry_run_max_scroll (m : Model.t) =
         if body_w <= 0 || body_h <= 0 then 0
         else
           let insp_h0 = if body_w >= 72 then body_h else max 0 (body_h - 1) in
-          (* Pane Focus Header Bar (overlays.ml:1547) *)
+          (* Pane Focus Header Bar, as drawn by
+             [render_settings_inspector_pane] in overlay_settings.ml *)
           let insp_h1 = if insp_h0 >= 4 then insp_h0 - 1 else insp_h0 in
-          (* Optional New Keeper Name banner (overlays.ml:1585) *)
+          (* Optional New Keeper Name banner (same function) *)
           let insp_h =
             match m.config.target with
             | Wire_config.Target_keeper_create when insp_h1 >= 5 -> insp_h1 - 1

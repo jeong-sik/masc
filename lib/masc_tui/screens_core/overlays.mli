@@ -17,11 +17,6 @@ val palette_modal_rect :
 (** Compute the centered [Ctrl+K] Palette modal rectangle ([min 74 cols] when
     viewport allows, [max 22 rows]). *)
 
-val settings_form_of_model : Masc_tui_store.Model.t -> Masc_tui_ui.Form.state
-(** Project the active 7-tab Settings category/search view into a typed
-    {!Masc_tui_ui.Form.state} with secret masking, provenance, and reload-scope
-    badges. *)
-
 val render :
   model:Masc_tui_store.Model.t ->
   cache:Masc_tui_ui.Card.Cache.t ->

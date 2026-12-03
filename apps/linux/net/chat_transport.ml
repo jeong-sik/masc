@@ -13,6 +13,12 @@ type timeouts = {
 
 let default_timeouts = { idle_s = 60.0; read_s = 30.0 }
 
+(* HTTP/1.1 at most. piaf asks for HTTP/2 over TLS by default, and then
+   writes the bare host to :authority beside the Host header below, which
+   names the port; RFC 9113 §8.3.1 calls a request whose two disagree
+   malformed. masc serves chat/stream and the reads over HTTP/1.1. *)
+let client_config = { Piaf.Config.default with max_http_version = Piaf.Versions.HTTP.HTTP_1_1 }
+
 let is_unreserved byte =
   (byte >= 'A' && byte <= 'Z')
   || (byte >= 'a' && byte <= 'z')
@@ -38,8 +44,30 @@ let target server segments =
   let base = if String.ends_with ~suffix:"/" base then String.sub base 0 (String.length base - 1) else base in
   String.concat "/" (base :: List.map encode_segment segments)
 
+(* piaf 0.2.0 writes its own Host header with the bare host name, never
+   the port. masc reads a portless Host as the scheme's default port and
+   answers 400 when it serves another (seen from this app against a masc on
+   port 65308, 2026-12-03; lib/masc_http_client/pool.ml ensure_host_header
+   found the same). So the header carries the port when the address names
+   one other than the scheme's default, as pool.ml does, and piaf keeps a
+   Host it is given. The request is HTTP/1.1 (client_config), so the header
+   never meets HTTP/2's :authority. The schemes are the two Settings
+   takes. *)
+let default_port uri =
+  match Uri.scheme uri with
+  | Some "http" -> Some 80
+  | Some "https" -> Some 443
+  | Some _ | None -> None
+
+let host_header uri =
+  match (Uri.host uri, Uri.port uri) with
+  | Some host, Some port when Some port <> default_port uri ->
+    let host = if String.contains host ':' && not (String.starts_with ~prefix:"[" host) then "[" ^ host ^ "]" else host in
+    [ ("host", Printf.sprintf "%s:%d" host port) ]
+  | (Some _ | None), (Some _ | None) -> []
+
 let headers server ~accept =
-  [ ("authorization", "Bearer " ^ server.token); ("accept", accept) ]
+  host_header server.base_uri @ [ ("authorization", "Bearer " ^ server.token); ("accept", accept) ]
 
 (* The inputs of an event-stream body, pulled one at a time. *)
 let event_inputs clock ~idle_s body =
@@ -111,7 +139,7 @@ let with_connection (type answer) env server ~timeout_s request
     Eio.Switch.run @@ fun sw ->
     let reached =
       Eio.Time.with_timeout clock timeout_s (fun () ->
-          match Piaf.Client.create ~sw env server.base_uri with
+          match Piaf.Client.create ~config:client_config ~sw env server.base_uri with
           | Error error -> Ok (Error (Chat_operation.Unreachable (Piaf.Error.to_string error)))
           | Ok client -> Ok (request client))
     in

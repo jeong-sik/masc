@@ -22,6 +22,7 @@ let runtime_specification_json (runtime : Runtime_instance.t) =
     "binding_context", Json_util.int_opt_to_json runtime.binding.max_context ]
 
 exception Provider_usage_history_unavailable of string
+exception Keeper_cost_inventory_unavailable of string
 
 let is_standard_keeper_costs_window = function
   | 30 | 60 | 360 | 1440 -> true
@@ -31,9 +32,9 @@ let compute_keeper_costs_json ~config ~window =
   let keeper_names =
     match Keeper_meta_store.keeper_names_result config with
     | Ok names -> names
-    | Error detail ->
-      Log.Keeper.warn "dashboard keeper feed: keeper names unread: %s" detail;
-      []
+    | Error detail -> raise (Keeper_cost_inventory_unavailable detail)
+    | exception ((Eio.Io _ | Unix.Unix_error _ | Sys_error _) as exn) ->
+        raise (Keeper_cost_inventory_unavailable (Printexc.to_string exn))
   in
   (* Only Keepers whose meta reads have a row. A Keeper whose meta
      is there but does not read is reported once, by the operator
@@ -53,6 +54,26 @@ let compute_keeper_costs_json ~config ~window =
   (* NDT-OK: request-time clock for a cost window; a dashboard read endpoint, not durable output. *)
   Dashboard_http_keeper.keeper_cost_aggregates_json ~config
     ~keepers ~window_minutes:window ~now_ts:(Unix.gettimeofday ())
+
+let serve_keeper_costs ~(config : Workspace.config) ~window req reqd =
+  let compute () = compute_keeper_costs_json ~config ~window in
+  try
+    if is_standard_keeper_costs_window window then
+      let key = Printf.sprintf "keeper_costs:%s:%d" config.base_path window in
+      let payload = Dashboard_cache.get_or_compute_payload
+        ~preparation:Dashboard_cache.Http_encodings
+        key ~ttl:Server_dashboard_http_core_cache.realtime_cache_ttl_s
+        (Pool_work.io ~name:__FUNCTION__ compute) in
+      Server_cached_read_http.respond ~request:req reqd payload
+    else
+      let prepared = Executor_pool_ref.submit_or_inline ~name:__FUNCTION__
+        (fun () -> Server_cached_read_http.prepare_json (compute ())) in
+      Server_cached_read_http.respond_prepared ~request:req reqd prepared
+  with Keeper_cost_inventory_unavailable detail ->
+    Log.Keeper.warn "dashboard keeper costs: inventory unread: %s" detail;
+    Http.Response.json_value ~status:`Service_unavailable ~compress:false
+      ~extra_headers:[ "cache-control", "no-store" ] ~request:req
+      (`Assoc [ "ok", `Bool false; "error", `String "Keeper inventory is unavailable" ]) reqd
 
 module Sample = Runtime_token_sample
 module Receipt = Runtime_sample_receipt
@@ -207,25 +228,7 @@ let add_routes ~sw router =
                (`Assoc [ ("ok", `Bool false); ("error", `String message) ])
                reqd
          | Ok window ->
-         let config = Mcp_server.workspace_config state in
-         if is_standard_keeper_costs_window window then
-           let key = Printf.sprintf "keeper_costs:%s:%d" config.base_path window in
-           let payload =
-             Dashboard_cache.get_or_compute_payload
-               ~preparation:Dashboard_cache.Http_encodings
-               key ~ttl:Server_dashboard_http_core_cache.realtime_cache_ttl_s
-               (Pool_work.io ~name:__FUNCTION__ (fun () ->
-                  compute_keeper_costs_json ~config ~window))
-           in
-           Server_cached_read_http.respond ~request:req reqd payload
-         else
-           let prepared =
-             Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
-               Server_cached_read_http.prepare_json
-                 (compute_keeper_costs_json ~config ~window))
-           in
-           Server_cached_read_http.respond_prepared ~request:req reqd prepared
-       )
+             serve_keeper_costs ~config:(Mcp_server.workspace_config state) ~window req reqd)
   (* Usage history of the operator's accounts: admin only, like the account
      read it joins by [scope_id] (RFC operator-quota-under-accounts §4.2). *)
   |> Server_route.get (Server_route.Token_permission Server_provider_usage_history.read_permission) "/api/v1/dashboard/provider-usage-history" (fun state _agent_name req reqd ->

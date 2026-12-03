@@ -26,7 +26,9 @@ type t = {
 type problem =
   | No_server  (** No [server] file, or a blank one. *)
   | Bad_server of string  (** The address is not an absolute http or https URL. *)
-  | No_token  (** No [MASC_TOKEN], and no [worker.token] file or a blank one. *)
+  | No_token of Uri.t
+      (** No [MASC_TOKEN], and no [worker.token] file or a blank one. The
+          saved address comes with it, for the form to show. *)
   | Unreadable of string  (** A file could not be read, with Eio's words. *)
 
 val load : getenv:(string -> string option) -> Eio.Fs.dir_ty Eio.Path.t -> (t, problem) result

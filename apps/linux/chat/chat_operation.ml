@@ -74,10 +74,16 @@ type phase =
   | Signed_out
   | Ended of ending
 
+type interruption =
+  | Stream_ended
+  | Went_quiet
+  | Unavailable of int
+  | Unreachable of string
+
 type lookup =
   | Known
   | Unknown
-  | No_answer
+  | No_answer of interruption
   | Token_refused
   | Lookup_refused
 
@@ -85,7 +91,7 @@ type input =
   | Frame of Received_frame.t
   | Unrecognized_frame of Received_frame.unrecognized
   | Malformed_event of Received_frame.stream_error
-  | Disconnected
+  | Disconnected of interruption
   | Unauthorized
   | Refused
   | Looked_up of lookup
@@ -232,7 +238,7 @@ let handle t input =
   | Streaming attempt, Frame received -> receive t received attempt
   | Streaming attempt, Unrecognized_frame unrecognized -> skip t unrecognized attempt
   | Streaming _, Malformed_event error -> finish t (Malformed error) ~after:[ Reload_history ]
-  | Streaming attempt, Disconnected ->
+  | Streaming attempt, Disconnected _ ->
     (* A stream that brought a journal frame made progress, so the count
        starts again. *)
     let failures = if attempt.journal_frame_arrived then 0 else attempt.failures + 1 in
@@ -256,21 +262,21 @@ let handle t input =
   | Looking_up _, Looked_up Unknown ->
     (* Sending again would start a new turn: the same words twice. *)
     if t.record.accepted then finish t Unconfirmed ~after:[ Reload_history ] else finish t Not_sent ~after:[]
-  | Looking_up { failures }, Looked_up No_answer ->
+  | Looking_up { failures }, Looked_up (No_answer _) ->
     let failures = failures + 1 in
     ({ t with phase = Looking_up { failures } }, [ Look_up { after_ms = retry_delay_ms ~failures } ])
   | Looking_up _, Looked_up Token_refused -> ({ t with phase = Signed_out }, [ Sign_in ])
   | Looking_up _, Looked_up Lookup_refused ->
     (* The server will not say, so neither sending again nor 「보내지 않음」 is safe. *)
     finish t Unconfirmed ~after:[ Reload_history ]
-  | Looking_up _, (Frame _ | Unrecognized_frame _ | Malformed_event _ | Disconnected | Unauthorized | Refused) ->
+  | Looking_up _, (Frame _ | Unrecognized_frame _ | Malformed_event _ | Disconnected _ | Unauthorized | Refused) ->
     (* No POST is open while looking up. *)
     (t, [])
   (* Waiting for sign-in; the app restores the record after it. *)
   | Signed_out,
-    (Frame _ | Unrecognized_frame _ | Malformed_event _ | Disconnected | Unauthorized | Refused | Looked_up _) ->
+    (Frame _ | Unrecognized_frame _ | Malformed_event _ | Disconnected _ | Unauthorized | Refused | Looked_up _) ->
     (t, [])
   (* Over; the record is gone. *)
   | Ended _,
-    (Frame _ | Unrecognized_frame _ | Malformed_event _ | Disconnected | Unauthorized | Refused | Looked_up _) ->
+    (Frame _ | Unrecognized_frame _ | Malformed_event _ | Disconnected _ | Unauthorized | Refused | Looked_up _) ->
     (t, [])

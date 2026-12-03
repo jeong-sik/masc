@@ -91,9 +91,11 @@ val suffix : string
 
 val install_commit_observer :
   (keepers_dir:string -> keeper_id:string -> unit) -> (unit -> unit)
-(** Observe a source-store write attempt after its locks unwind and any
-    committed revision has been announced. An unchanged or failed attempt
-    also invokes the observer. Input validation precedes the store attempt. *)
+(** Observe a source-store write attempt after its locks unwind, including
+    unchanged writes and failures of the store operation. If a revision was
+    committed, its notification must complete before the observer runs.
+    Input validation and store setup failures before the operation do not
+    invoke the observer. Exceptions from the observer propagate to the caller. *)
 
 (** The command a source read runs on an endpoint-owned tree (microVM,
     remote): at most [max_bytes] of [confined.path], through

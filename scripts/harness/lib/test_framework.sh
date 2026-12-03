@@ -28,7 +28,7 @@ initialize_mcp_session() {
   body_file="$(mcp_mktemp_file "masc-init-body")"
   local auth_token
   auth_token="$(mcp_default_auth_token)"
-  if [ -n "$auth_token" ]; then
+  if [ -n "$auth_token" ] && [[ -z "${MCP_WORKSPACE_SESSION_HEADERS:-}" ]]; then
     auth_header_file="$(_mcp_auth_header_file "$auth_token")" || auth_header_file=""
   fi
   # Self-clearing, same idiom as mcp_jsonrpc.sh: a RETURN trap set in a
@@ -40,8 +40,13 @@ initialize_mcp_session() {
     -H 'Content-Type: application/json'
     -H 'Accept: application/json, text/event-stream'
   )
-  if [ -n "$auth_header_file" ]; then
-    init_headers+=( -H "@$auth_header_file" )
+  if [[ -n "${MCP_WORKSPACE_SESSION_HEADERS:-}" ]]; then
+    mcp_workspace_session_matches "$MCP_URL" || return 1
+  fi
+  local request_auth="${MCP_WORKSPACE_SESSION_HEADERS:-$auth_header_file}"
+  if [[ -n "$request_auth" ]]; then
+    [[ -r "$request_auth" && -s "$request_auth" ]] || return 1
+    init_headers+=( -H "@$request_auth" )
   fi
 
   if curl -sS -m "$CURL_TIMEOUT_SEC" -D "$headers_file" -o "$body_file" -X POST "$MCP_URL" \
@@ -65,8 +70,8 @@ initialize_mcp_session() {
         -H 'Accept: application/json, text/event-stream'
         -H "mcp-session-id: $MCP_SESSION_ID"
       )
-      if [ -n "$auth_header_file" ]; then
-        initialized_headers+=( -H "@$auth_header_file" )
+      if [ -n "$request_auth" ]; then
+        initialized_headers+=( -H "@$request_auth" )
       fi
       curl -sS -m "$CURL_TIMEOUT_SEC" -X POST "$MCP_URL" \
         "${initialized_headers[@]}" \

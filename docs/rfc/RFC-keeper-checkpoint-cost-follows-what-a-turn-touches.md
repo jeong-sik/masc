@@ -77,37 +77,46 @@ canonical 크기는 상한이다. bundle 과 메시지 객체가 같은 바이�
 
 agent_core:
 
-- `load` 는 값과 함께 증명을 낸다.
-  - 증명은 private 타입이다. 검증한 head 의 content digest, 메시지 개수, 그 head 에서 디코드한 불변 메시지 목록의 참조를 함께 든다.
-  - 증명은 load 와 save 만 만든다. save 는 설치한 head 의 canonical 값에 증명을 묶는다.
-- `plan_onto ~read_object ~onto proof boundary cp` 를 더한다.
-  - 계획기가 증명에 묶인 목록과 `cp.messages` 를 같은 위치끼리 `==` 로 비교해 앞부분의 길이 n 을 구한다. 처음 다른 위치부터 다시 계획한다. 이 비교는 메시지를 다시 encode 하지 않는다.
+- `load_proven` 은 값과 함께 증명을 낸다.
+  - 증명은 abstract 타입이다. 검증한 head 의 content digest 와 그 head 에서 디코드한 불변 메시지의 약한 참조를 위치별로 든다.
+  - 메시지 하나에 한 word 를 쓰고, 메시지를 살려 두지 않는다.
+  - 증명은 load 와 save 만 만든다. 저장 계획은 쓴 head 의 digest 와 그 바이트를 만든 메시지를 묶은 증명(`plan.written`)을 든다.
+- `plan_onto ~read_object ~onto ?absent proof boundary cp` 를 더한다.
+  - 계획기가 증명에 묶인 메시지와 `cp.messages` 를 같은 위치끼리 `==` 로 비교해 앞부분의 길이 n 을 구한다. 처음 다른 위치부터 다시 계획한다. 이 비교는 메시지를 다시 encode 하지 않는다.
   - `head_content_digest onto`(`ml:163-168`)가 증명의 digest 와 같아야 한다. 다르면 typed error 를 낸다.
   - 배치는 증명의 head 가 아니라, 세션 잠금 아래에서 읽은 디스크 head 위에 한다.
     - 주기 sweep 은 지금 루트가 가리키지 않는 객체를 지운다(`keeper_checkpoint_object_sweep.mli`).
     - `close_open_turn` 은 content digest 를 바꾸지 않고 배치만 바꾼다.
-  - 갈라진 지점이 열린 turn 이나 마지막 닫힌 turn 안이면, 그 부분만 다시 쓴다. 닫힌 turn 에서는 마지막 bundle 하나만 필요하다. 헤더만 읽는 경로는 헤더와 재사용할 바이트가 디스크 head 의 bundle digest 에 결합됐음을 검증할 수 있을 때 쓴다. 그 근거가 없으면 bundle 전체의 SHA-256 을 검사한다.
-  - 갈라진 지점이 그보다 아래면 typed `Rewrite_below_closed_turns` 를 돌려준다. 호출자는 전체 경로로 가고, 그 횟수를 센다.
-  - 돌려주는 decode 값은 새 메시지의 것만이다.
+  - 갈라진 지점이 열린 turn 이나 마지막 닫힌 turn 안이면, 그 부분만 다시 쓴다. 마지막 닫힌 turn 을 다시 쓸 때는 bundle 하나의 전체 SHA-256 과 메시지 개수 및 체인을 확인한다. 헤더만 읽는 최적화에는 헤더와 재사용할 바이트가 디스크 head 의 bundle digest 에 결합됐음을 검증할 근거가 필요하다.
+  - 갈라진 지점이 그보다 아래면 `Onto_rewrites_closed_turns` 로 거절한다. head 가 가리킨 객체가 빠졌으면 `Onto_objects_absent` 로 거절한다. 호출자는 전체 경로로 가고, 그 횟수를 센다.
+- 계획은 decode 값을 들지 않는다. lineage 만 읽던 `plan.decoded` 와, 그 값을 찾던 전역 encode 표의 decoded 색인은 같이 지운다.
 - 재사용하는 것:
   - `head_content_digest`
   - `close_open_turn`(`ml:1242-1270`)의 head 기반 계획
-  - `find_last` 의 최신 turn 탐색 순서. 현재 구현은 bundle 전체의 SHA-256 을 검사하고 메시지를 모두 디코드한다(`ml:1094-1133`). 헤더만 읽는 경로는 S1 의 새 작업이다.
+  - `find_last` 의 최신 turn 탐색 순서. `find_last` 는 bundle 전체의 SHA-256 을 검사하고 메시지를 모두 디코드한다. `plan_onto` 는 `turn_objects` 에서 마지막 bundle 의 바이트를 검증해 재사용한다.
 
 keeper:
 
-- 턴의 for-save 로드는 증명을 돌려준다.
-- 증명은 working context 에 메시지와 함께 산다. 전역에 두지 않는다. 전역에 두면 `ToolResult.json` 을 붙잡는다.
-- 턴 저장은 `plan_onto` 를 쓴다. 저장 검증(`Keeper_transcript_unit.validate`)은 새 메시지와 그것이 닫는 도구 묶음에만 한다.
+- 턴의 for-save 로드(`load_agent_core_for_save`)는 읽은 head 의 증명을 store 에 남긴다.
+- 증명은 store 의 표(`keeper_checkpoint_store_proofs.ml`)에 산다. canonical 파일마다 하나, Keeper 마다 하나다.
+  - 증명은 메시지를 약하게 들어서 `ToolResult.json` 을 붙잡지 않는다.
+  - working context 로 넘기지 않는다. 그러면 저장 호출처 네 곳과 그 사이의 함수가 모두 바뀐다.
+  - 낡은 증명의 값은 그 저장 한 번의 전체 계획이다. 저장은 잠금 아래 읽은 head 의 content digest 와 증명을 대조한다.
+  - Keeper 등록을 지우면 그 Keeper 의 증명도 지운다.
+- Keeper 저장(`save_agent_core_for_keeper`)은 `plan_onto` 를 먼저 쓰고, 거절되면 새 memo 의 `plan_save` 로 간다.
+- 저장 검증(`Keeper_transcript_unit.validate`)은 이력 전체에 그대로 한다. 구조만 훑고 encode 하지 않는다. S1 뒤 저장 job 시간이 이력 크기를 따라가면 그때 줄인다.
+- 다음 요청 예측(`keeper_next_request_forecast.ml`)은 읽기 전용 로드로 바꾼다. 예측은 저장하지 않는다. for-save 로드면 턴의 증명을 예측 사본의 증명으로 바꿔, 턴의 다음 저장이 전체 계획으로 간다.
 - `keeper_checkpoint_store_lineage.ml` 은 같은 변경에서 지운다.
   - lineage 의 무게는 head 크기와 memo encode 바이트의 합이다(`lineage.ml:216-217`). decode 값은 세지 않는다.
   - S1 뒤 memo 가 비면 무게가 0 에 가까워진다. 그러면 한도가 걸리지 않고, decode 한 이력 전체가 모든 Keeper 에 상주한다. 2.3절에서 거절한 설계가 조용히 돌아온다.
-  - 진행 중인 쓰기를 sweep 에서 지키는 고정(`has_active_lineage_for_session`)은 sweep 이 쓴다. 이 고정은 자기 모듈로 옮긴다.
-- pool job 이름을 로드와 저장으로 나눈다. 판정은 이 이름으로 읽는다.
+  - 진행 중인 쓰기를 sweep 에서 지키는 고정(`has_active_lineage_for_session`)은 sweep 이 쓴다. 이 고정은 자기 모듈(`keeper_checkpoint_save_in_flight.ml`)로 옮긴다.
+- pool job 이름을 로드와 저장으로 나눈다. 로드 decode 는 `offload_checkpoint_cpu`, 저장의 검증·계획은 `offload_checkpoint_save_cpu` 다. 판정은 이 이름으로 읽는다.
+- 저장이 어느 길로 계획됐는지는 `masc_keeper_checkpoint_save_plans_total{route, reason}` 이 센다.
 
 판정:
 
 - 저장 job 의 7분 창 실행 합이 새 메시지 양을 따라간다. 이력 크기를 따라가지 않는다.
+- `route=full` 저장은 재시작 뒤 첫 저장과 다른 쓰는 쪽이 끼어든 저장만큼만 오른다. `reason=rewrites_closed_turns` 가 꾸준히 오르면 원인을 적는다.
 - memprof live 에서 `validated_message_encoding` 경유가 약 2.0 GB 에서 0.2 GB 아래로 내려간다.
 - live 힙 합이 1절의 10 GB 보다 늘지 않는다.
 
@@ -156,8 +165,9 @@ keeper:
 
 | 위험 | 막는 방법 | 시험 |
 |---|---|---|
-| 디스크 head 가 증명 뒤에 바뀐다 | 디스크 head 와 증명의 content digest 를 맞춘다 | 낡은 증명이 typed error 를 낸다 |
-| 현재 head 의 증명에 앞부분을 바꾼 값을 짝짓는다 | 계획기가 증명에 묶인 메시지와 같은 위치의 동일성을 확인한다 | 디스크 head 를 그대로 두고 마지막 닫힌 turn 보다 앞선 메시지를 교체한다. `plan_onto` 는 `Rewrite_below_closed_turns` 를 내고, 전체 경로로 저장한 결과를 다시 읽으면 교체한 메시지가 남는다 |
+| 디스크 head 가 증명 뒤에 바뀐다 | 디스크 head 와 증명의 content digest 를 맞춘다 | 낡은 증명이 typed error 를 낸다. 다른 쓰는 쪽 뒤의 Keeper 저장은 전체 계획으로 간다 |
+| 현재 head 의 증명에 앞부분을 바꾼 값을 짝짓는다 | 계획기가 증명에 묶인 메시지와 같은 위치의 동일성을 확인한다 | 디스크 head 를 그대로 두고 마지막 닫힌 turn 보다 앞선 메시지를 교체한다. `plan_onto` 는 `Onto_rewrites_closed_turns` 를 내고, 전체 경로로 저장한 결과를 다시 읽으면 교체한 메시지가 남는다 |
+| 증명이 이력을 붙잡는다 | 메시지를 약하게 든다. Keeper 마다 하나만 둔다 | full major GC 뒤 증명의 메시지가 비어 있다 |
 | `plan_onto` 결과가 지금과 다르다 | — | 무작위 append·열린 turn 자르기·위치 p 편집·`close_open_turn` 에서 `plan_onto` 와 새 memo `plan_save` 의 content digest 가 같다. 결과를 `load` 하면 메시지가 같다 |
 | head 가 쓰지 않은 객체를 가리킨다 | 잠금 아래 읽은 디스크 head 위에만 배치한다 | 새 head 가 가리키는 객체는 이번에 썼거나 디스크 head 가 이미 가리킨 것이다 |
 | lineage 삭제 뒤 sweep 이 쓰는 중인 세션을 지운다 | 쓰기 고정을 자기 모듈로 옮긴다 | sweep 이 진행 중 저장 세션을 건너뛴다 |

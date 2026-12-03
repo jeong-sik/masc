@@ -63,13 +63,13 @@ val address_env_name : t -> string
 
 val configured_address : t -> (string option, string) result
 (** What {!address_key} holds, without trailing slashes. Unset or blank is
-    [Ok None]. A value that is not an http or https URL with a host, or that
-    carries userinfo, is [Error] naming the key. {!Searxng} answers through
-    {!Env_config_runtime.Tools.searxng_base_url}. *)
+    [Ok None]. Hosted providers require an HTTP(S) URL with a host and allow
+    a path prefix. Userinfo, queries, and fragments are [Error] naming the
+    key. {!Searxng} answers through {!Env_config_runtime.Tools.searxng_base_url}. *)
 
 val address : t -> (string, string) result
-(** The base address the provider's API answers on: scheme, host and any
-    port, without trailing slashes. The caller adds the API path. An address
+(** The base address the provider's API answers on, without trailing slashes.
+    The caller adds the API path. An address
     {!configured_address} finds unset is [Error] naming the key: no address is
     written in code. Only a call needs it, so a provider no search reaches
     needs no key. *)

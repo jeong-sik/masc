@@ -310,7 +310,7 @@ module Tools = struct
 
   (* Blank is unset; anything else must be an http(s) URL with a host and no
      userinfo. *)
-  let http_url_configured raw =
+  let parse_configured_http_url raw =
     let url = raw |> String.trim |> strip_trailing_slashes in
     if String.equal url ""
     then Ok None
@@ -326,11 +326,25 @@ module Tools = struct
         , has_userinfo )
       with
       | Some ("http" | "https"), Some host, false when not (String.equal host "") ->
-        Ok (Some url)
+        Ok (Some (url, uri))
       | Some ("http" | "https"), Some host, true when not (String.equal host "") ->
         Error (Printf.sprintf "must not contain userinfo credentials (got: %s)" redacted)
       | (Some _ | None), _, _ ->
         Error (Printf.sprintf "must use http or https scheme (got: %s)" redacted))
+  ;;
+
+  let http_url_configured raw =
+    Result.map (Option.map fst) (parse_configured_http_url raw)
+  ;;
+
+  let hosted_web_search_url_configured raw =
+    match parse_configured_http_url raw with
+    | Ok (Some (url, uri)) ->
+      if Option.is_some (Uri.verbatim_query uri) || Option.is_some (Uri.fragment uri)
+      then Error "must not contain a query or fragment"
+      else Ok (Some url)
+    | Ok None -> Ok None
+    | Error detail -> Error detail
   ;;
 
   let searxng_url_configured = http_url_configured

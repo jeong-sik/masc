@@ -81,7 +81,7 @@ let configured_address provider =
     (match Env_config_core.raw_value_opt (address_env_name provider) with
      | None -> Ok None
      | Some raw ->
-       Env_config_runtime.Tools.http_url_configured raw
+       Env_config_runtime.Tools.hosted_web_search_url_configured raw
        |> Result.map_error (fun detail ->
          Printf.sprintf "%s in runtime.toml %s" (address_key provider) detail))
 ;;

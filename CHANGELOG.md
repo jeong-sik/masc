@@ -144,6 +144,7 @@
 - A hosted token sample whose final response is lost now reports the matching workspace receipt alongside any output already received (#56958).
 - Count native Ollama cache hits once in input usage and measure prompt throughput from newly evaluated tokens in both streamed and non-streamed responses (#56972).
 - An interruption during Keeper checkpoint history deletion stops the batch and preserves the remaining archives. (#56976)
+- The TUI shows a submission as queued when a received queue page confirms it, even if the following page fails before the screen updates. (#56978)
 
 ### Internal
 
@@ -433,6 +434,7 @@
 - The operator's Keeper roster reuses recent tool names when it reads the same metrics window again (#56910).
 - The operator's Keeper roster shares its workspace profile read with the persistent-agent scan, reducing time spent opening configuration files (#56948).
 - Reuse recent activity from an unchanged metrics window when reading the operator Keeper roster, so repeated reads can skip JSON parsing while the garbage collector can reclaim the rows (#56970).
+- The TUI reconciles recovered chat queue entries in one update of the draft list, keeping each queued request with its Keeper. (#56977)
 
 ### Documentation
 

@@ -5,8 +5,7 @@
 val sqlite_error : Sqlite3.db -> string -> Sqlite3.Rc.t -> string
 
 val exec :
-  Sqlite3.db -> operation:string -> error:(string -> 'error) -> string ->
-  (unit, 'error) result
+  Sqlite3.db -> operation:string -> string -> (unit, Store_error.t) result
 
 val with_immediate :
   Sqlite3.db -> begin_operation:string -> error:(string -> 'error) ->

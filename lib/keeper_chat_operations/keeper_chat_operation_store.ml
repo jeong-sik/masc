@@ -1,10 +1,11 @@
 module Operation = Keeper_chat_operation
-module Transaction = Keeper_chat_operation_transaction
 module Reducer = Keeper_chat_operation_reducer
 module Id = Operation.Operation_id
 module Semantic = Keeper_semantic_execution
 module Receipt_wait_state = Keeper_receipt_wait_state
 module Scope_set = Set.Make (Keeper_execution_scope_id)
+module Transaction = Keeper_chat_sqlite.Transaction
+open Transaction
 
 let semantic_is_running = function
   | Semantic.Running | Semantic.Preparing_checkpoint _ | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _ -> true
@@ -30,7 +31,7 @@ type t =
   ; released : Keeper_checkpoint_ref.t list Atomic.t
   }
 
-type error =
+type error = Keeper_chat_sqlite.Store_error.t =
   | Invalid_input of string
   | Unknown_operation of Id.t
   | Not_queued of Id.t
@@ -39,6 +40,8 @@ type error =
   | Store_unavailable of string
   | Integrity_error of string
   | Native_call_unsettled
+
+let error_to_string = Keeper_chat_sqlite.Store_error.to_string
 
 type admission =
   | Accepted of Operation.t
@@ -179,30 +182,7 @@ let table_column_counts =
 let next_runtime_retry_read_fault = Atomic.make false
 let next_preparation_retry_read_fault = Atomic.make false
 
-let error_to_string = function
-  | Invalid_input detail -> "invalid Keeper chat operation: " ^ detail
-  | Unknown_operation operation_id ->
-    "unknown Keeper chat operation: " ^ Id.to_string operation_id
-  | Not_queued operation_id ->
-    "Keeper chat operation is not queued: " ^ Id.to_string operation_id
-  | Not_running operation_id ->
-    "Keeper chat operation is not running: " ^ Id.to_string operation_id
-  | Idempotency_conflict operation_id ->
-    "Keeper chat operation idempotency conflict: " ^ Id.to_string operation_id
-  | Store_unavailable detail -> "Keeper chat operation store unavailable: " ^ detail
-  | Integrity_error detail -> "Keeper chat operation store integrity error: " ^ detail
-  | Native_call_unsettled ->
-    "Keeper chat operation native call blocks this change: it is active without a terminal disposition or holds an unknown-effect receipt"
-;;
-
 let path store = store.path
-
-let sqlite_error = Transaction.sqlite_error
-let unavailable detail = Store_unavailable detail
-
-let exec db ~operation sql =
-  Transaction.exec db ~operation ~error:unavailable sql
-;;
 
 let close_db db =
   let closed = Sqlite3.db_close db in
@@ -871,7 +851,7 @@ let open_or_create ~path =
     let* () = validate_open_candidate db in
     let* () = configure db in
     Transaction.with_immediate db ~begin_operation:"begin operation schema transaction"
-      ~error:unavailable (fun () ->
+      ~error:(fun detail -> Store_unavailable detail) (fun () ->
       (* Recheck after acquiring the writer lock; another opener may already
          have initialized the candidate observed above. *)
       let* () = validate_open_candidate db in

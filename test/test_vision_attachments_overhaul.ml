@@ -630,7 +630,7 @@ supports-image-input = true
       | _ -> fail "postcard needs a single user message"
     in
     let reference = List.find_map (function
-      | Llm_provider.Types.Image {media_type; source = Base64 payload} ->
+      | Llm_provider.Types.Image {media_type; source = Llm_provider.Types.Base64 payload} ->
         check string "portrait reference MIME" "image/png" media_type;
         Some (Base64.decode_exn payload)
       | _ -> None) body

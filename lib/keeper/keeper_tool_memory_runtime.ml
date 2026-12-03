@@ -69,7 +69,7 @@ type fact_identity =
       ; origin : Keeper_memory_os_types.origin_kind
       ; last_seen : float
       }
-  | Source_sha256 of string
+  | File_source of Keeper_memory_source_current.file_source
 
 (* [first_seen] is the stored insertion time. Every current fact has one, so
    it is a field of the match, not of an identity. *)
@@ -271,7 +271,7 @@ let search_durable_facts
     }
   in
   let source_match (fact : Keeper_memory_source_current.fact) : fact_match =
-    { identity = Source_sha256 fact.source.sha256
+    { identity = File_source fact.source
     ; claim = fact.claim
     ; category = "fact"
     ; basis = Keeper_memory_os_types.Observed Keeper_memory_os_types.Transcript
@@ -282,7 +282,7 @@ let search_durable_facts
   let deduplicate_targets matches =
     let _, reversed = List.fold_left (fun (seen, kept) (matched : fact_match) ->
       match matched.identity with
-      | Source_sha256 _ -> seen, matched :: kept
+      | File_source _ -> seen, matched :: kept
       | Ordinary_memory_id {memory_id; _} ->
         if StringSet.mem memory_id seen then seen, kept
         else StringSet.add memory_id seen, matched :: kept) (StringSet.empty, []) matches in
@@ -337,7 +337,8 @@ let fact_match_to_json (m : fact_match) : Yojson.Safe.t =
        ; "origin", `String (Keeper_memory_os_types.origin_kind_to_string origin)
        ; "last_seen", `String (Masc_domain.iso8601_of_unix_seconds last_seen)
        ]
-     | Source_sha256 sha256 -> [ "source_sha256", `String sha256 ])
+     | File_source source ->
+       [ "source_path", `String source.path; "source_sha256", `String source.sha256 ])
 ;;
 
 (* --- The Memory writer beside a search (RFC librarian-call-only-proposes §11.5) --- *)
@@ -562,7 +563,7 @@ let all_search_match_to_json = function
 
 let ordinary_memory_id_of_all_match = function
   | All_fact { identity = Ordinary_memory_id { memory_id; _ }; _ } -> Some memory_id
-  | All_fact { identity = Source_sha256 _; _ }
+  | All_fact { identity = File_source _; _ }
   | All_absorbed _
   | All_dropped _
   | All_history _ -> None
@@ -800,7 +801,7 @@ let keeper_memory_search_with_outcome
                    (fun (matched : fact_match) ->
                       match matched.identity with
                       | Ordinary_memory_id { memory_id; _ } -> Some memory_id
-                      | Source_sha256 _ -> None)
+                      | File_source _ -> None)
                    fact_matches
              })
     in
@@ -831,7 +832,7 @@ let keeper_memory_search_with_outcome
                     when String_util.contains_query_term_ci (fact_match_lookup_text m) query
                          || String_util.contains_all_query_terms_ci (fact_match_lookup_text m) query ->
                     StringSet.add memory_id ids
-                  | Ordinary_memory_id _ | Source_sha256 _ -> ids)
+                  | Ordinary_memory_id _ | File_source _ -> ids)
                StringSet.empty
                fact_matches
            in

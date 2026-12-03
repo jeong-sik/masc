@@ -2803,6 +2803,37 @@ let test_all_ranks_complete_queries_before_fragments_across_stores () =
     (search ~source:"current" 4)
 ;;
 
+let test_search_preserves_file_identity_when_contents_match () =
+  with_temp_dir @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "matching-file-contents" in
+  let root = Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta in
+  let first = "sources/first.toml" and second = "sources/second.toml" in
+  let bytes = "region = \"east\"\n" and claim = "The deployment region is east." in
+  Fs_compat.mkdir_p (Filename.concat root "sources");
+  let write path bytes =
+    match Fs_compat.save_file_atomic (Filename.concat root path) bytes with
+    | Ok () -> () | Error detail -> Alcotest.fail detail in
+  let bind source_path =
+    write source_path bytes;
+    let result = write_tool ~config ~meta ~args:(make_source_args ~title:"" ~content:claim ~source_path) in
+    let receipt = Yojson.Safe.from_string result.Masc.Keeper_tool_execution.raw_output in
+    string_field "source_path" receipt, string_field "source_sha256" receipt in
+  let first_id = bind first in
+  let second_id = bind second in
+  Alcotest.(check string) "equal source bytes" (snd first_id) (snd second_id);
+  let identities source =
+    Runtime.keeper_memory_search_json ~config ~meta ~ctx_work:(empty_ctx ())
+      ~args:(`Assoc ["query", `String claim; "source", `String source])
+    |> Yojson.Safe.from_string |> json_field "matches" |> Yojson.Safe.Util.to_list
+    |> List.map (fun row -> string_field "source_path" row, string_field "source_sha256" row) in
+  List.iter (fun scope -> Alcotest.(check (list (pair string string))) scope
+    [first_id; second_id] (identities scope)) ["current"; "all"];
+  write first "region = \"west\"\n";
+  Alcotest.(check (list (pair string string))) "only the unchanged file still supports its claim"
+    [second_id] (identities "current")
+;;
+
 let test_fragment_contract_is_whitespace_split_substring_matching () =
   with_temp_dir
   @@ fun base_path ->
@@ -3977,6 +4008,8 @@ let () =
             test_same_count_replacement_updates_notice_and_demand_search
         ; tool_case "source search validates query candidates only" `Quick
             test_search_revalidates_query_sources_only
+        ; tool_case "equal file contents have distinct searchable source identities" `Quick
+            test_search_preserves_file_identity_when_contents_match
         ; tool_case "selected source replacement is not verified by an old query" `Quick
             test_selected_source_rebound_digest_stays_unverified
         ; tool_case

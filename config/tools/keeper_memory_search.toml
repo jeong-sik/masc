@@ -19,8 +19,8 @@ corpus or query rejects the cursor; restart without it. Historical scopes \
 do not accept cursors. Fact results name their store and \
 original basis. Ordinary current facts include exact memory_id, category, \
 origin and last_seen (latest re-observation, UTC ISO 8601). Use that ID to supersede an \
-ordinary current claim regardless of its origin. Source-bound facts carry \
-their file identity. Current facts carry first_seen in UTC ISO 8601. \
+ordinary current claim regardless of its origin. File-bound facts return both \
+source_path and source_sha256. Current facts carry first_seen in UTC ISO 8601. \
 Use a memory_id as a derived \
 conclusion's premise_id only for store='current_memory_snapshot'. \
 source='absorbed' finds facts that left for another fact (how: merged, revised \

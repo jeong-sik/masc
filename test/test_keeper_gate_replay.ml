@@ -301,7 +301,7 @@ let test_execute_gate_input_tells_ssh_endpoints_apart () =
       ~ssh_endpoint
       ~network_mode:Keeper_types_profile_sandbox.Network_none
   in
-  let fingerprint = Keeper_approval_request_fingerprint.request_fingerprint in
+  let fingerprint = Masc.Keeper_approval_request_fingerprint.request_fingerprint in
   let same_host_other_account = { endpoint with name = "build-box-admin"; user = "admin" } in
   let approved = producer (Some endpoint) in
   Alcotest.(check string)

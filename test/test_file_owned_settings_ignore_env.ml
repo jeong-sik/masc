@@ -81,13 +81,17 @@ let file_owned_keys =
   ; "web_search.fallbacks"
   ; "web_search.timeout_sec"
   ; "web_search.cache_ttl_sec"
+  ; "lane_addons.control_command_timeout_sec"
   ]
 ;;
 
-(* These two readers take the boot store directly, never the environment, so
-   no environment value can move them. *)
+(* These readers take the boot store directly, never the environment, so no
+   environment value can move them. *)
 let store_only_names =
-  [ "MASC_KEEPER_MICROVM_MEMORY"; "MASC_KEEPER_MICROVM_CPUS" ]
+  [ "MASC_KEEPER_MICROVM_MEMORY"
+  ; "MASC_KEEPER_MICROVM_CPUS"
+  ; Env_config_runtime.Lane_addon_control.store_name
+  ]
 ;;
 
 let declare () =
@@ -508,6 +512,41 @@ let test_the_load_refuses_a_file_owned_value_past_its_range () =
   Config_boot_overrides.reset_for_tests ()
 ;;
 
+module Lane_addon_control = Env_config_runtime.Lane_addon_control
+
+(* The Lane Add-on engine deadline has no value in code. With nothing in the
+   store the reader answers with the runtime.toml the binary carries, a value
+   the row's own check accepts; a workspace runtime.toml value applied at boot
+   answers instead. A value in the environment under the store name moves
+   neither. *)
+let test_the_lane_addon_control_deadline_comes_from_the_file () =
+  Config_boot_overrides.reset_for_tests ();
+  let key = Lane_addon_control.toml_key in
+  let shipped =
+    match Lane_addon_control.shipped_command_timeout_sec with
+    | Ok seconds -> seconds
+    | Error detail -> fail detail
+  in
+  (match
+     Keeper_runtime_config.validate_source_text
+       (runtime_toml_setting key (float_literal shipped))
+   with
+   | Error detail -> failf "the shipped %s did not parse: %s" key detail
+   | Ok report ->
+     check bool "the shipped value passes the row's check" true
+       (Keeper_runtime_config.validation_report_is_valid report));
+  with_env Lane_addon_control.store_name (Some "7.5") (fun () ->
+    check (float 0.) "an empty store answers with the shipped value" shipped
+      (Lane_addon_control.command_timeout_sec ());
+    with_runtime_toml (runtime_toml_setting key "2.5") (fun base_path ->
+      (match Keeper_runtime_config.load_and_apply ~base_path with
+       | Ok count -> check int "the key is applied" 1 count
+       | Error failure -> fail (Keeper_runtime_config.load_failure_to_string failure));
+      check (float 0.) "the file's 2.5 answers, not the environment's 7.5" 2.5
+        (Lane_addon_control.command_timeout_sec ())));
+  Config_boot_overrides.reset_for_tests ()
+;;
+
 let test_a_declared_name_answers_from_the_file_only () =
   match file_owned_rows with
   | [] -> fail "the registry has no file-owned row"
@@ -565,6 +604,8 @@ let () =
             test_the_load_refuses_a_turn_admission_bound_outside_its_range
         ; test_case "the load refuses a file-owned value past its range" `Quick
             test_the_load_refuses_a_file_owned_value_past_its_range
+        ; test_case "the Lane Add-on control deadline comes from the file" `Quick
+            test_the_lane_addon_control_deadline_comes_from_the_file
         ; test_case "a declared name answers from the file only" `Quick
             test_a_declared_name_answers_from_the_file_only
         ; test_case "a name that is not declared still reads the environment" `Quick

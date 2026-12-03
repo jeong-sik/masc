@@ -171,7 +171,6 @@ module Float_knob = struct
   type t =
     | Sse_reconnect_min_interval_s
     | Sse_connect_window_s
-    | Sidecar_control_timeout_sec
     | Full_health_refresh_timeout_sec
     | Repo_sync_interval_sec
   [@@deriving enumerate]
@@ -189,11 +188,6 @@ module Float_knob = struct
       , "runtime"
       , "Sliding window over which SSE reconnects are counted; <= 0 disables \
          the window limit" )
-    | Sidecar_control_timeout_sec ->
-      ( "MASC_SIDECAR_CONTROL_TIMEOUT_SEC"
-      , 5.0
-      , "runtime"
-      , "Subprocess timeout for sidecar control commands; floored at 1s" )
     | Full_health_refresh_timeout_sec ->
       ( "MASC_FULL_HEALTH_REFRESH_TIMEOUT_SEC"
       , 20.0

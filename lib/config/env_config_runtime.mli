@@ -190,8 +190,23 @@ end
 
 (** {1 Lane add-on process control} *)
 
-module Sidecar : sig
-  val control_command_timeout_sec : float
+module Lane_addon_control : sig
+  val toml_key : string
+  (** ["lane_addons.control_command_timeout_sec"] in runtime.toml. *)
+
+  val store_name : string
+  (** The name the boot load stores the runtime.toml value under. *)
+
+  val shipped_command_timeout_sec : (float, string) result
+  (** The value in the runtime.toml the server binary carries. *)
+
+  val command_timeout_sec : unit -> float
+  (** Seconds one control command against a Lane Add-on's container engine
+      may take: the workspace runtime.toml value applied at boot, else
+      {!shipped_command_timeout_sec}. The process environment is not read.
+      Raises [Env_config_core.Config_error] when the boot store holds
+      something other than a number for {!store_name}, or when neither the
+      store nor the binary's runtime.toml has a number. *)
 end
 
 (** {1 Workspace file endpoint limits} *)

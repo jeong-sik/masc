@@ -201,7 +201,7 @@ let package_preview_payload state fields =
           | None, _ -> Error "Server process manager unavailable; image inspection was not performed"
           | Some _, Error message -> Error message
           | Some mgr, Ok clock -> Lane_addon_worker.inspect_image
-              ~clock ~control_timeout_sec:Env_config_runtime.Sidecar.control_command_timeout_sec
+              ~clock ~control_timeout_sec:(Env_config_runtime.Lane_addon_control.command_timeout_sec ())
               ~mgr ~package () |> Result.map_error Lane_addon_worker.error_to_string in
         let image = match inspection with
           | Ok image -> `Assoc ["state",`String "available";

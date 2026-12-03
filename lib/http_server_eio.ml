@@ -15,12 +15,9 @@ type config = {
   listen_backlog: int;
 }
 
-let default_config = {
-  port = Env_config_core.masc_http_port_int ();
-  host =
-    Env_config_core.get_string
-      ~default:Masc_network_defaults.masc_http_default_host
-      "MASC_HTTP_HOST";
+let make_config ~port ~host = {
+  port;
+  host;
   max_connections =
     Env_config_core.get_int
       ~default:Masc_network_defaults.masc_http_default_max_connections

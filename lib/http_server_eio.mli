@@ -29,14 +29,11 @@ type config =
   ; listen_backlog : int
   }
 
-(** [default_config] is
-    [{ port = Env_config_core.masc_http_port_int ();
-       host = MASC_HTTP_HOST or default;
-       max_connections = MASC_HTTP_MAX_CONNECTIONS or 512;
-       listen_backlog = MASC_TCP_LISTEN_BACKLOG or 128 }].
-    Reads env at module load time — restart required for env
-    changes to take effect. *)
-val default_config : config
+(** [make_config ~port ~host] is the listener on [host]:[port]. The caller
+    names the address it binds, so neither is read here.
+    [max_connections] is MASC_HTTP_MAX_CONNECTIONS or 512 and
+    [listen_backlog] is MASC_TCP_LISTEN_BACKLOG or 128, read on each call. *)
+val make_config : port:int -> host:string -> config
 
 (** {1 Request handler type} *)
 

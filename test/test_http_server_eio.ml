@@ -375,10 +375,13 @@ let test_frontend_canonical_root_dashboard_location_localhost () =
 
 (* ===== Unit Tests for Config ===== *)
 
-let test_default_config () =
-  Alcotest.(check int) "default port" 8935 default_config.port;
-  Alcotest.(check string) "default host" "127.0.0.1" default_config.host;
-  Alcotest.(check int) "default max_connections" 512 default_config.max_connections
+(* The listener takes the address its caller binds; nothing here supplies a
+   port or a host of its own. *)
+let test_make_config () =
+  let config = make_config ~port:9000 ~host:"0.0.0.0" in
+  Alcotest.(check int) "the named port" 9000 config.port;
+  Alcotest.(check string) "the named host" "0.0.0.0" config.host;
+  Alcotest.(check int) "default max_connections" 512 config.max_connections
 ;;
 
 let test_custom_config () =
@@ -508,7 +511,7 @@ let router_tests =
 ;;
 
 let config_tests =
-  [ "default config", `Quick, test_default_config
+  [ "make config", `Quick, test_make_config
   ; "custom config", `Quick, test_custom_config
   ]
 ;;

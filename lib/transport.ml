@@ -333,11 +333,7 @@ module Rest = struct
                 @ auth_response_entries auth_mode) )
          :: request_fields ))
 
-  let generate_openapi_document
-      ~scheme
-      ?(host = Env_config_core.masc_host ())
-      ?(port = Env_config_core.masc_http_port_int ()) () :
-      Yojson.Safe.t =
+  let generate_openapi_document ~scheme ~host ~port () : Yojson.Safe.t =
     let mcp_auth_mode = auth_mode_of_mcp_path () in
     let operation_entries =
       Agent_core_tool_contract.core_remote_operation_names

@@ -31,7 +31,7 @@ let advertised_base_url ~address ~port =
 ;;
 
 let make_http_config ~address ~port : Http.config =
-  let config = { Http.default_config with port; host = Ipaddr.to_string address } in
+  let config = Http.make_config ~port ~host:(Ipaddr.to_string address) in
   let base_url = advertised_base_url ~address ~port in
   Unix.putenv Env_config_core.host_env_key config.host;
   Unix.putenv Env_config_core.http_port_env_key (string_of_int config.port);

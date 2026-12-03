@@ -1413,8 +1413,7 @@ export interface Keeper {
   runtime_class?: 'keeper'
   paused?: boolean
   /** Autoboot exclusion reason mirrored from `Keeper_runtime`.
-   *  null when bootable. Surfaced from execution `keepers` and briefing
-   *  `keeper_briefs`. */
+   *  null when bootable. Surfaced from execution `keepers`. */
   exclusion_reason?: KeeperAutobootExclusionReason | null
   registered?: boolean
   emoji?: string

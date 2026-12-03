@@ -4,7 +4,7 @@ open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
 
-(* --- Sub-Tab 3: Schedules (1st-class tab — always reachable even when empty) --- *)
+(* --- Schedules (1st-class tab — always reachable even when empty) --- *)
 
 let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
   if Rect.is_empty rect then ()

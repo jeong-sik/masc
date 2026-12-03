@@ -137,6 +137,8 @@ let document_refusal ~(meta : Keeper_meta_contract.keeper_meta) ~raw_path = func
       | Keeper_sandbox_read_backend.Read_failed _ -> Tool_result.Runtime_failure
     in
     { class_; message = Keeper_sandbox_read_backend.read_error_to_string error }
+  | Document.Document_too_large { limit_bytes } ->
+    caller (Printf.sprintf "%s exceeds the LSP document limit of %d bytes" raw_path limit_bytes)
   | Document.Read_failed detail ->
     sandbox (Printf.sprintf "%s could not be read in the sandbox: %s" raw_path detail)
 ;;
@@ -171,7 +173,7 @@ let prepare ~endpoint ~(config : Workspace.config) ~(meta : Keeper_meta_contract
   in
   let runner =
     Keeper_sandbox_remote.runner
-      ~stdout_mode:Keeper_sandbox_remote.Binary_bytes
+      ~stdout_mode:Keeper_sandbox_remote.Text_capture
       ~timeout_sec:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Read ())
       endpoint
   in

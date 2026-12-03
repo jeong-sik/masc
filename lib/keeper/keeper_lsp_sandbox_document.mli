@@ -33,6 +33,8 @@ type t = private
 type error =
   | Refused of Keeper_sandbox_read_backend.confined_open_refusal
       (** What Read would refuse for the same path, for the same reason. *)
+  | Document_too_large of { limit_bytes : int }
+      (** A document larger than the LSP source admission limit. *)
   | Read_failed of string
       (** The command did not run, ended with a status this module does not
           give, or printed what it does not print. The text says which. *)
@@ -44,8 +46,10 @@ val read :
   language:Lsp_process_manager.language ->
   question:Lsp_questions.question ->
   (t, error) result
-(** [keeper_root] and [path] are the endpoint's. The runner keeps every
-    stdout byte; the command prints the whole file. *)
+(** [keeper_root] and [path] are the endpoint's. The runner must stream
+    exact stdout chunks with bounded transport capture. The command reads
+    at most one byte beyond the document limit and the capture is bounded
+    on the caller as well. Success always contains the complete document. *)
 
 val realpaths :
   runner:Masc_exec.Sandbox_target.runner ->

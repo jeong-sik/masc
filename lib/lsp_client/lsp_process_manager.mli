@@ -204,6 +204,10 @@ val read_until_released : lsp_process -> (unit -> unit) -> unit
     No router table lock or other process's write lock is held. *)
 val write_message : lsp_process -> string -> unit
 
+val max_lsp_message_bytes : int
+(** Maximum incoming LSP message body, in bytes. Keeper sandbox document
+    reads also use this as the upper bound for raw source bytes. *)
+
 (** Read one complete LSP message from stdout. Returns the JSON payload string. *)
 val read_message : _ Eio.Flow.source -> string
 

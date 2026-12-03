@@ -180,6 +180,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const canReadMember = canAccessMemberWorkspace(session)
   const canAdminRecovery = canManageWorkspaceContent(session)
   const recoveryUnavailable = isSharedWorkspaceReadOnly(session)
+  const directRequestAccess = recoveryUnavailable ? 'shared' : canReadMember ? 'available' : 'unavailable'
   const activeWin: TimeWindow = timeWindow.value
   const epoch = sessionEpoch.value
   const worldObs = resourceCache.observe<WorldMemoryBundle>(WORLD_KEY).value
@@ -195,6 +196,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const [brushRange, setBrushRange] = useState<UPlotBrushRange | null>(null)
   const [graphScope, setGraphScope] = useState(emptyWorldMemoryScope)
   const [keeperComparison, setKeeperComparison] = useState<WorldMemoryKeeperComparisonState | null>(null)
+  const [directRequestRefreshVersion, setDirectRequestRefreshVersion] = useState(0)
   const [focusClaimReq, setFocusClaimReq] = useState<MemoryGraphFocusRequest | null>(null)
   const graphFocusSequence = useRef(0)
   const [chronologyView, setChronologyView] = useState<WorldMemoryChronologyView>('list')
@@ -265,7 +267,10 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     if (!canAdminRecovery) setActKeeper(null)
   }, [canAdminRecovery])
 
-  const refresh = () => Promise.all([loadWorld('manual'), loadMemoryDiff(timeWindow.peek(), 'manual')])
+  const refresh = () => {
+    setDirectRequestRefreshVersion((version) => version + 1)
+    return Promise.all([loadWorld('manual'), loadMemoryDiff(timeWindow.peek(), 'manual')])
+  }
 
   const executeRecoveryAct = async (
     keeper: string,
@@ -768,7 +773,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
               bundles=${worldBundles.bundles}
               keepers=${worldParticipation.keepers}
               projection=${graphProjection}
-              keeperComparison=${world && worldParticipation.keepers.length > 1 ? {
+              keeperComparison=${world && (worldParticipation.keepers.length > 1 || directRequestAccess === 'available') ? {
                 onToggle: () => setKeeperComparison((current) => {
                   if (current) return null
                   const [first = '', second = ''] = graphScope.keepers
@@ -776,10 +781,13 @@ export function MemoryTab(_props: WorkspaceViewProps) {
                 }),
                 content: keeperComparison && html`
                   <${WorldMemoryKeeperComparison}
+                    key=${epoch}
                     claims=${world.claims}
                     edges=${worldEdges}
                     participation=${worldParticipation}
                     visibleClaimIds=${graphProjection?.visible}
+                    directRequestAccess=${directRequestAccess}
+                    directRequestRefreshVersion=${directRequestRefreshVersion}
                     selectedClaimId=${selectedClaimId}
                     state=${keeperComparison}
                     onChange=${(update: (state: WorldMemoryKeeperComparisonState) => WorldMemoryKeeperComparisonState) => {

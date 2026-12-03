@@ -61,7 +61,8 @@ export interface ApiRequestOptions<T> {
   readonly headers?: Record<string, string>
   readonly signal?: AbortSignal
   readonly fetchImpl?: typeof fetch
-  readonly decode?: (raw: unknown) => T
+  /** Decode the body using the HTTP status associated with the payload. */
+  readonly decode?: (raw: unknown, status: number) => T
   readonly envelope?: 'flat' | 'v2' | 'ok_data'
   /** Optional per-attempt total deadline (headers + body). Disabled (0) by default. */
   readonly timeoutMs?: number
@@ -299,7 +300,7 @@ function decodeWirePayload<T>(
 
   if (opts.decode) {
     try {
-      return ok(opts.decode(payload))
+      return ok(opts.decode(payload, status))
     } catch (cause) {
       return err({
         kind: 'decode',

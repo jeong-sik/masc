@@ -43,6 +43,63 @@ function stubWorldFlowCanvas() {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => blankCtx())
 }
 
+const DIRECT_PEERS_PATH = '/api/v1/keeper-relationships/direct-request-peers'
+const PRIVATE_COMPARE = '두 Keeper의 비공개 직접 요청'
+
+function stubDirectPicker(
+  publicKeepers: readonly string[],
+  peers: () => readonly string[] | Promise<readonly string[]>,
+  readRequest: () => { state: 'Running' | 'Succeeded'; settled_at: number | null } =
+    () => ({ state: 'Running', settled_at: null }),
+) {
+  const roster = vi.fn(peers)
+  const requests = vi.fn()
+  const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_796_200_000 }
+  const claims = publicKeepers.map((keeper) => ({
+    claim_id: keeper, claim: `Public claim from ${keeper}`, category: 'fact',
+    stage: 'canonical', supporting_keepers: [keeper],
+  }))
+  globalThis.fetch = vi.fn<typeof fetch>(async (input) => {
+    const url = new URL(String(input), window.location.origin)
+    if (url.pathname === DIRECT_PEERS_PATH) {
+      return jsonResponse({ schema: 'masc.keeper_direct_request_peers.v1', keepers: await roster() })
+    }
+    const receiver = url.pathname.match(/^\/api\/v1\/keepers\/([^/]+)\/chat\/direct-requests$/u)?.[1]
+    if (receiver) {
+      const peer = url.searchParams.get('peer')
+      requests(receiver, peer)
+      return jsonResponse({
+        schema: 'masc.keeper_direct_requests.v1', receiver, peer, next_cursor: null,
+        requests: [{ operation_id: `from-${peer}-to-${receiver}`, created_at: 1_796_200_000, ...readRequest() }],
+      })
+    }
+    if (url.pathname === '/api/v1/memory/world') {
+      return jsonResponse({ ...envelope, data: { source: 'world_memory_db', ledger_state: 'available', claims } })
+    }
+    return jsonResponse({ ...envelope, data: { range: { window: url.searchParams.get('window') }, revisions: [] } })
+  })
+  return { requests, roster }
+}
+
+async function openKeeperComparison(container: HTMLDivElement) {
+  const view = within(container)
+  fireEvent.click(await view.findByRole('tab', { name: '관계도' }))
+  fireEvent.click(await view.findByRole('button', { name: '두 Keeper 비교' }))
+  return within(await view.findByRole('region', { name: '두 Keeper 비교' }))
+}
+
+function chooseComparisonKeeper(view: ReturnType<typeof within>, label: string, name: string) {
+  const select = view.getByRole('combobox', { name: label }) as HTMLSelectElement
+  select.value = name
+  select.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+function keeperOptionValues(view: ReturnType<typeof within>, label = '첫 번째 Keeper') {
+  const select = view.getByRole('combobox', { name: label }) as HTMLSelectElement
+  return [...select.options]
+    .map(({ value }) => value).filter(Boolean)
+}
+
 describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   let container: HTMLDivElement
   const origFetch = globalThis.fetch
@@ -395,6 +452,113 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     })
   })
 
+  it('opens the private roster lazily and refreshes the selected record before reading the reverse direction', async () => {
+    stubWorldFlowCanvas()
+    authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-member' })
+    let settled = false
+    const { roster, requests } = stubDirectPicker([], () => ['own-birch', 'own-cedar'], () =>
+      settled ? { state: 'Succeeded', settled_at: 1_796_200_020 } : { state: 'Running', settled_at: null })
+
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const comparison = await openKeeperComparison(container)
+    expect(roster).not.toHaveBeenCalled()
+    fireEvent.click(await comparison.findByRole('button', { name: '직접 요청' }))
+    const privateView = within(await comparison.findByRole('region', { name: PRIVATE_COMPARE }))
+    await vi.waitFor(() => expect(keeperOptionValues(privateView)).toEqual(['own-birch', 'own-cedar']))
+    expect(roster).toHaveBeenCalledTimes(1)
+    expect(requests).not.toHaveBeenCalled()
+    chooseComparisonKeeper(privateView, '첫 번째 Keeper', 'own-birch')
+    await vi.waitFor(() => expect((privateView.getByRole('combobox', { name: '두 번째 Keeper' }) as HTMLSelectElement)
+      .querySelector('option[value="own-birch"]')).toHaveProperty('disabled', true))
+    chooseComparisonKeeper(privateView, '두 번째 Keeper', 'own-cedar')
+    const history = await privateView.findByRole('list', { name: '직접 요청 기록' })
+    const record = history.querySelector('details')!
+    const summary = record.querySelector('summary')!
+    summary.focus()
+    fireEvent.click(summary)
+    expect(record.open).toBe(true)
+    expect(record.querySelector('code')?.textContent).toBe('from-own-birch-to-own-cedar')
+    expect(requests).toHaveBeenCalledExactlyOnceWith('own-cedar', 'own-birch')
+
+    settled = true
+    fireEvent.click(within(container).getByRole('button', { name: '새로고침' }))
+    await privateView.findByText('완료')
+    expect(roster).toHaveBeenCalledTimes(2)
+    expect(requests.mock.calls).toEqual([['own-cedar', 'own-birch'], ['own-cedar', 'own-birch']])
+    expect(record.isConnected && record.open).toBe(true)
+    expect(record.querySelectorAll('time')[2]?.dateTime).toBe(new Date(1_796_200_020_000).toISOString())
+    expect(document.activeElement).toBe(summary)
+
+    fireEvent.click(privateView.getByRole('button', { name: 'own-cedar에서 own-birch(으)로 보낸 요청' }))
+    await vi.waitFor(() => expect(requests.mock.calls).toEqual([
+      ['own-cedar', 'own-birch'], ['own-cedar', 'own-birch'], ['own-birch', 'own-cedar'],
+    ]))
+  })
+
+  it('seeds only authorized public choices and leaves public comparison independent of the private picker', async () => {
+    stubWorldFlowCanvas()
+    authSession.value = makeSignedInSession({ role: 'admin', accountId: 'acct-admin' })
+    const { roster, requests } = stubDirectPicker(['own-first', 'public-other'], () => ['operator-other', 'own-first'])
+
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const comparison = await openKeeperComparison(container)
+    chooseComparisonKeeper(comparison, '첫 번째 Keeper', 'own-first')
+    chooseComparisonKeeper(comparison, '두 번째 Keeper', 'public-other')
+    expect(roster).not.toHaveBeenCalled()
+    fireEvent.click(await comparison.findByRole('button', { name: '직접 요청' }))
+    const privateView = within(await comparison.findByRole('region', { name: PRIVATE_COMPARE }))
+    await vi.waitFor(() => expect(keeperOptionValues(privateView).sort()).toEqual(['operator-other', 'own-first']))
+    expect(privateView.getByRole('combobox', { name: '첫 번째 Keeper' })).toHaveProperty('value', 'own-first')
+    expect(privateView.getByRole('combobox', { name: '두 번째 Keeper' })).toHaveProperty('value', '')
+    expect(requests).not.toHaveBeenCalled()
+    chooseComparisonKeeper(privateView, '두 번째 Keeper', 'operator-other')
+    await privateView.findByRole('list', { name: '직접 요청 기록' })
+    expect(requests).toHaveBeenCalledExactlyOnceWith('operator-other', 'own-first')
+    fireEvent.click(comparison.getByRole('button', { name: /기억 관계/ }))
+    await vi.waitFor(() => expect(comparison.queryByRole('region', { name: PRIVATE_COMPARE })).toBeNull())
+    expect(comparison.getByRole('combobox', { name: '두 번째 Keeper' })).toHaveProperty('value', 'public-other')
+  })
+
+  it('offers no private reads in a shared session even after opening the request view', async () => {
+    stubWorldFlowCanvas()
+    authSession.value = makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' })
+    const { roster, requests } = stubDirectPicker(['public-first', 'public-second'], () => ['private-unexpected'])
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const comparison = await openKeeperComparison(container)
+    fireEvent.click(await comparison.findByRole('button', { name: '직접 요청' }))
+    const direct = within(await comparison.findByRole('region', { name: PRIVATE_COMPARE }))
+    await direct.findByText(/공유 조회 세션/)
+    expect(direct.queryByRole('combobox')).toBeNull()
+    expect(roster).not.toHaveBeenCalled()
+    expect(requests).not.toHaveBeenCalled()
+  })
+
+  it('discards a pending private roster and selection at a session epoch change', async () => {
+    stubWorldFlowCanvas()
+    let release!: (names: readonly string[]) => void
+    const previous = new Promise<readonly string[]>((resolve) => { release = resolve })
+    let active = previous
+    const { roster, requests } = stubDirectPicker([], () => active)
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const comparison = await openKeeperComparison(container)
+    fireEvent.click(await comparison.findByRole('button', { name: '직접 요청' }))
+    await vi.waitFor(() => expect(roster).toHaveBeenCalledTimes(1))
+    authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-replacement' })
+    active = Promise.resolve(['replacement-birch', 'replacement-elm'])
+    bumpSessionEpoch()
+    const view = within(container)
+    await vi.waitFor(() => expect(view.queryByRole('region', { name: PRIVATE_COMPARE })).toBeNull())
+    const reopened = await openKeeperComparison(container)
+    fireEvent.click(await reopened.findByRole('button', { name: '직접 요청' }))
+    const next = within(await reopened.findByRole('region', { name: PRIVATE_COMPARE }))
+    await vi.waitFor(() => expect(keeperOptionValues(next).sort()).toEqual(['replacement-birch', 'replacement-elm']))
+    release(['former-owner'])
+    await previous
+    expect(next.queryByRole('option', { name: 'former-owner' })).toBeNull()
+    expect(next.getByRole('combobox', { name: '첫 번째 Keeper' })).toHaveProperty('value', '')
+    expect(requests).not.toHaveBeenCalled()
+  })
+
   it('recovers a selected relation from dated history and follows current public visibility during refresh', async () => {
     stubWorldFlowCanvas()
     const claims = [
@@ -440,7 +604,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       const view = within(container)
       fireEvent.click(await view.findByRole('tab', { name: '관계도' }))
       fireEvent.click(await view.findByRole('button', { name: '두 Keeper 비교' }))
-      const comparison = within(await view.findByRole('region', { name: '두 Keeper의 공개 기억 비교' }))
+      const comparison = within(await view.findByRole('region', { name: '두 Keeper 비교' }))
       const chooseKeeper = (name: string, id: string) => {
         const select = comparison.getByRole<HTMLSelectElement>('combobox', { name })
         select.value = id
@@ -676,7 +840,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const openComparison = [...container.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.trim() === '두 Keeper 비교')!
     openComparison.click()
-    const comparison = () => container.querySelector('[aria-label="두 Keeper의 공개 기억 비교"]')
+    const comparison = () => container.querySelector('section[aria-label="두 Keeper 비교"]')
     await vi.waitFor(() => expect(comparison()).not.toBeNull())
     const choose = (index: number, value: string) => {
       const select = comparison()!.querySelectorAll<HTMLSelectElement>('select')[index]!

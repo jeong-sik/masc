@@ -40,9 +40,9 @@ related: []
 - ego lane 을 setup 이 쓰는 빈 `sources` 로 이은 서버에서는 `Worker` 자격이 lane 공간의 탭을 읽고 옮긴다(§1.6). 그 탭은 운영자의 ego 프로필 쿠키로 열린다. scratch 서버에서 읽어 본 페이지는 빈 탭과 `/health` 뿐이다. `masc_browser_act` 에는 프로필 전체의 쿠키를 바꾸는 동작이 있다(소스, 부르지 않았다).
 - 살아 있는 Admin 세션 쿠키가 lane 탭에 실리면 `Worker` 가 Admin 전용 읽기까지 닿을 수 있다. 재지 않았다(§1.8).
 - 기억 큐레이터는 Keeper 들의 기억을 읽어 분류하는 작업이다. 서버는 시작할 때 workspace 기억 큐레이터를 켜고, 이 큐레이터는 주인을 가리지 않고 모든 Keeper 의 기억을 읽는다(소스, §1.8). 큐레이터용 runtime 표가 있어야 분류한다.
-- 분류한 결과는 Dashboard GET 하나(`/api/v1/dashboard/workspace-memory-ledger`, `CanReadState`)를 부르면 온다(소스). `/mcp` 로는 World Memory resource 가 `Worker` 에게 열려 있다(실측, §1.7). 구성원의 Keeper 가 읽는 길은 읽지 않았다.
+- 분류한 결과는 Dashboard GET 하나(`/api/v1/dashboard/workspace-memory-ledger`, `CanReadState`)를 부르면 온다(소스). 구성원의 Keeper 가 읽는 길은 읽지 않았다.
 - 바깥에서 닿는 길은 지금 `/mcp` 와 그 하위 경로뿐이다. 터널이 나머지 경로를 404 로 막는다(§1.7). E 와 D 를 쓰려면 터널 설정을 먼저 바꿔야 한다.
-- 그 `/mcp` 에서 `Worker`(Service 자격으로 쟀다)는 `status`·`tasks`·`who`·`messages`·`events`·wiki·World Memory resource 를 읽고, `masc_wiki_*` 도구로 wiki 를 읽고 쓴다. `tools/list` 의 62개는 호출 범위가 아니다(실측, §1.7).
+- scratch 서버의 `/mcp` 에서 `Worker`(Service 자격)는 `status`·`tasks`·`who`·`messages`·`events`·wiki resource 와 World Memory resource(변경 이력은 뺀다)를 읽었고, `masc_wiki_*` 도구로 wiki 를 읽고 썼다. 이 World Memory resource 는 원장이 아니라 World Memory 저장소를 읽는다(소스). `tools/list` 의 62개는 호출 범위가 아니다(실측, §1.7).
 - 사용자가 정할 것은 §6 에 넷이다. 1번은 2026-12-03 에 정해졌다(필요가 보일 때 연다).
 
 ## 1. 지금
@@ -50,7 +50,7 @@ related: []
 2026-12-03 에 main `997c288d9f51` 의 소스와 `~/me` 서버(0.83.26, 127.0.0.1:8935)로 쟀다.
 역할 표는 `permissions_for_role` 에서 읽었다. 경로 표는 `Server_route` 등록 호출 411곳(파일 53개)을 읽는 스크립트로 만들었다. 서버는 `curl` 로 불러 상태 코드만 봤다. 스크립트와 결과는 PR 본문에 있다.
 코드를 읽은 값은 먼저 main `a406ec48061b` 에서 읽었다. 그 뒤 main 이 23 commit 움직여서, 이름을 적은 `.ml`·`.mli` 20개가 바뀌었는지 `git diff` 로 확인했다. 바뀐 것은 `lib/server/server_ide_lsp_proxy.ml` 하나이고, 언어 서버 요청 실패를 문자열 대신 타입으로 나눈 줄이라 이 RFC 의 주장과 닿지 않는다. 같은 구간에 등록 3행이 더해졌다(`/api/v1/music/*`).
-§1.6 과 §1.7 은 이 RFC 를 병합한 뒤(main `b2ac3bc6814f`) 같은 날 더 쟀다. §1.6~§1.8 과 §6 의 4 가 이름을 적은 소스 파일은 main `30f433a6fcb6` 에서 읽었다. 그 가운데 `lib/` 아래 24개는 고정점과 이 main 사이에서 바뀌지 않았다(`git diff --name-status`). 고정점 뒤에 #56669 가 더한 파일은 `bin/masc_cli_dashboard.ml`, `lib/auth/local_login_link.ml` 이고, 고친 파일은 `lib/auth/login_routes.ml` 이다.
+§1.6 과 §1.7 은 이 RFC 를 병합한 뒤(main `b2ac3bc6814f`) 같은 날 더 쟀다. §1.6~§1.8 과 §6 의 4 가 경로로 적은 소스 파일은 main `30f433a6fcb6` 에서 읽었다. 그 가운데 `lib/` 아래 28개는 고정점과 이 main 사이에서 바뀌지 않았다(`git diff --name-status`). 고정점 뒤에 #56669 가 더한 파일은 `bin/masc_cli_dashboard.ml`, `lib/auth/local_login_link.ml` 이고, 고친 파일은 `lib/auth/login_routes.ml` 이다.
 
 ### 1.1 역할과 로그인
 
@@ -172,21 +172,23 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
 
 바깥에서 닿는 길은 지금 `/mcp` 와 그 하위 경로뿐이다. Dashboard 로그인(OAuth callback), artifact 공유 링크(`/api/v1/published-artifacts/`), HTTP 로 읽는 경로는 모두 바깥에서 404 다. 404 는 설정에서 읽었다. 직접 부른 GET 은 `/health`, `/`, `/api/v1/workspace/tree`(§1.5) 셋이다.
 
-그 길 위에서 `Worker` 가 읽는 것도 쟀다. 격리한 scratch 서버(지금 설치된 `masc` 0.83.28, 빈 작업 폴더, 127.0.0.1:18951)에서 Service 자격으로 `/mcp` 를 불렀다(2026-12-03, 서버 시작 15:48 KST, 실측). 운영 서버가 아니라서 내용은 비어 있고, 무엇이 열리는지만 말한다.
+그 길 위에서 `Worker` 가 읽는 것도 쟀다. 격리한 scratch 서버(지금 설치된 `masc` 0.83.28, 빈 작업 폴더, 127.0.0.1:18951)에서 Service 자격으로 `/mcp` 를 불렀다(2026-12-03 15:47~15:54 KST, 실측). 운영 서버가 아니라서 내용은 비어 있고, 무엇이 열리는지만 말한다.
 
 - `resources/list` 가 138개, `resources/templates/list` 가 11개를 돌려준다.
 - 읽혔다: `masc://status`, `status.json`, `tasks`, `tasks.json`, `who`, `who.json`, `messages`, `messages.json`, `events`, `events.json`, `tool-help-index`, `world-memory/claims`·`digest`·`index`, `wiki`, `wiki.json`. `status.json` 의 최상위 키는 `backlog`·`base_path`·`connected_agents`·`state`·`state_read` 이고, `base_path` 는 작업 폴더의 절대 경로다.
-- 거절됐다: `world-memory/log` 는 Admin 이 필요하다. `keepers/<이름>/memory` 와 `memory/health` 는 Admin 이거나 같은 이름의 Keeper 여야 한다(셋 다 -32007, 이름은 `none` 으로 불렀다).
-- wiki: `masc_wiki_*` 도구는 `tools/list` 의 62개에 없다. 그런데 `masc_wiki_list`·`masc_wiki_read`·`masc_wiki_search` 가 성공했다. `masc_wiki_create` 는 페이지 한 장을 썼고(글쓴이 칸에 자격 이름이 들어갔다) 그 페이지가 `masc://wiki/<페이지>` 로 되읽혔다. 도구의 권한은 `read_state_tool` 과 `broadcast_tool` 이다(`lib/tool/tool_catalog.ml`, 소스).
-- `tools/list` 는 권한 경계가 아니다. 목록에 없는 쓰기 도구 `masc_wiki_create` 가 실행됐고, 목록에 있는 Admin 도구 `masc_keeper_down` 은 `[AuthError] Forbidden` 으로 거절됐다. 목록에 없는 `masc_board_cleanup`·`masc_gc` 도 `Forbidden` 이다. `masc_prompt_override` 는 이 MCP endpoint 에서 쓸 수 없다고 답했다(-32601). 경계는 호출할 때의 `required_permission` 이다(§1.8).
-- World Memory 저장소 파일(`.masc/world_memory.db`)은 서버를 시작하고 4초 뒤에 생겼다.
+- 거절됐다: `world-memory/log` 는 Admin 이 필요하다. `keepers/<이름>/memory` 와 `memory/health` 는 Admin 이거나 호출자 이름이 그 Keeper 이름과 같아야 한다(셋 다 -32007, 이름은 `none` 으로 불렀다). 코드는 Keeper 인지 보지 않고 이름만 비교한다(`authorize_keeper_memory_caller`, `lib/mcp_server_eio_resource.ml`, 소스). Service·Member 이름이 Keeper 이름과 겹칠 수 있는지는 읽지 않았다.
+- wiki: `masc_wiki_*` 도구는 `tools/list` 의 62개에 없다(쪽 크기 기본값이 512 라서 62개는 한 쪽에 든 전체다, `lib/config/env_config_runtime.ml`, 소스). 그런데 `masc_wiki_list`·`masc_wiki_read`·`masc_wiki_search` 가 성공했다. `masc_wiki_create` 는 페이지 한 장을 썼고(글쓴이 칸에 자격 이름이 들어갔다) 그 페이지가 `masc://wiki/<페이지>` 로 되읽혔다. 도구 여섯 가운데 `masc_wiki_update`·`masc_wiki_lint` 는 부르지 않았다. 도구의 권한은 `read_state_tool`(list·read·search·lint)과 `broadcast_tool`(create·update)이다(`lib/tool/tool_catalog.ml`, 소스).
+- `tools/list` 는 권한 경계가 아니다. 목록에 없는 쓰기 도구 `masc_wiki_create` 가 실행됐고, 목록에 있는 Admin 도구 `masc_keeper_down` 은 `[AuthError] Forbidden` 으로 거절됐다. 목록에 없는 `masc_board_cleanup`·`masc_gc` 도 `Forbidden` 이다. `masc_prompt_override` 는 이 MCP endpoint 에서 쓸 수 없다고 답했다(-32601).
+- 호출은 두 번 거른다. 먼저 이 endpoint 의 도구인지 본다(`tool_allowed_in_profile`, 아니면 -32601, `lib/mcp_server_eio_tool_profile.ml`, `lib/mcp_server_eio_protocol.ml`). 그다음 `required_permission` 을 본다(`authorize_tool_for_principal`, `lib/mcp_server_eio_execute.ml`, §1.8). `masc_prompt_override` 는 `config/tools/` 에 정의 파일이 없어서 첫 거름에서 떨어진다. `masc_board_cleanup`·`masc_gc` 는 정의 파일이 있어서 첫 거름을 지나고 둘째 거름에서 `Forbidden` 이다(소스).
+- `tools/list` 는 같은 후보에 공개 목록(`is_public_mcp`)을 하나 더 건다. 그 목록(`public_mcp_surface_tools`, `lib/tool_catalog_surfaces/tool_catalog_surfaces.ml`)에 `masc_keeper_down` 은 들고 `masc_wiki_*` 는 들지 않는다. 요청 인자 `include_hidden` 은 호출자 권한을 따로 보지 않고 받는다(`lib/mcp_server_eio_protocol.ml`, 소스, 재지 않았다). 그 인자를 켜면 공개 목록 거름이 빠져서 첫 거름을 지나는 도구 전체가 나온다.
+- World Memory 저장소 파일(`.masc/world_memory.db`)은 서버가 `started_at`(15:48:05)을 적은 4초 뒤에 생겼다. 서버 프로세스를 띄운 때(15:47:26)부터는 43초다.
 
 ### 1.8 못 본 것
 
 - 로그인한 사람(Member)이 읽는 것은 실행해 보지 않았다. OAuth 가 없어서 Member 를 만들 수 없었다. Service 자격과 Member 는 둘 다 `Worker` 역할이다. `Public_read` 경로는 역할이 아니라 `CanReadState` 만 본다(`role_of`, `need_of`, 소스).
 - 그래서 이 측정은 구성원이 읽는 범위의 하한이다. 작업 폴더 핸들러는 호출자를 읽지 않아서(`server_routes_http_routes_workspace.ml` 코드에 `Server_auth_context`·`Principal.Human` 이 없다, `rg`) 구성원도 같은 11경로를 읽는다. 사람 전용 핸들러(구성원 artifact, Dashboard 의 `Member_read`, `with_human_member`)는 Service 자격을 거절해서 이 측정으로 보지 못했다. 구성원은 그 경로도 읽는다. PAT 로 들어오면 scope 에 `Read_state` 가 있어야 한다(`lib/auth_gate.ml` `holds`).
 - 경로 표는 `Server_route.<등록 함수>` 호출만 센다. 파일은 lib 와 bin 에서 `rg` 로 모았고, 등록 함수를 감싸는 별칭은 찾지 못했다. 경로를 상수로 풀지 못한 행이 42개다(`<이름>` 으로 표시하고, 구성원이 부르는 GET 7개를 포함한다). 시험이 `Http.Router.routes`(`lib/http_server_eio.mli`)로 등록 표를 직접 읽으면 이 한계가 없어진다.
-- MCP 도구는 하나씩 부르지 않았다. `/mcp` 는 `Read_auth` 로 들어오고 도구마다 `Tool_catalog` 의 `required_permission` 으로 판정한다. 읽기 도구는 기본이 `CanReadState` 라서(`readonly_tool`) 구성원이 부른다(`lib/tool/tool_catalog.ml`, 소스). Service 자격으로 `tools/list` 를 불렀더니 62개가 나왔다(서버 로그는 도구 178개 등록, 실측). 그 목록은 권한 경계가 아니다(§1.7). 브라우저 도구 여섯은 §1.6 에, wiki 도구와 MCP resource 는 §1.7 에 적었다. 나머지 도구가 구성원에게 무엇을 읽어 주는지는 이 하한에 들어 있지 않다.
+- MCP 도구는 하나씩 부르지 않았다. `/mcp` 는 `Read_auth` 로 들어오고 도구마다 `Tool_catalog` 의 `required_permission` 으로 판정한다(그 앞에 이 endpoint 의 도구인지 보는 거름이 하나 더 있다, §1.7). 읽기 도구는 기본이 `CanReadState` 라서(`readonly_tool`) 구성원이 부른다(`lib/tool/tool_catalog.ml`, 소스). Service 자격으로 `tools/list` 를 불렀더니 62개가 나왔다(서버 로그는 도구 178개 등록, 실측). 그 목록은 권한 경계가 아니다(§1.7). 브라우저 도구 여섯은 §1.6 에, wiki 도구와 MCP resource 는 §1.7 에 적었다. 나머지 도구가 구성원에게 무엇을 읽어 주는지는 이 하한에 들어 있지 않다.
 - `GET /api/v1/ide/lsp`(websocket)는 핸들러가 `CanBroadcast` 를 요구해서 구성원이 연다(§1.2). language server 의 루트는 작업 폴더 안으로 막지만(`fpath_within`), 이 파일에서 비밀 이름 거부 목록을 찾지 못했다(`rg`). language server 가 파일 내용을 어디까지 돌려주는지는 실행해 보지 않았다.
 - 운영 서버에 대고 `masc auth service-credential list` 를 돌리지 않았다. Service 자격이 이미 있는지 모른다.
 - 재지 않은 가능성: lane 탭에 살아 있는 Admin 세션 쿠키가 실리면 `Worker` 가 §1.2 의 Admin 전용 GET 40개를 읽을 수 있다. 쿠키가 살아 있는 Admin 세션인지는 보지 않았다. 보려면 그 프로필 주인의 세션으로 운영 서버를 불러야 해서 재지 않았다. `act`·`interact` 로 그 화면을 조작하는 길은 읽지 않았다. 이 가능성의 근거는 넷이다.
@@ -203,10 +205,10 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
   - `GET /api/v1/dashboard/workspace-memory-ledger`(`CanReadState`)는 원장의 claim 글·충돌 설명과, 사실마다 `keeper_id` 와 현재 글(`current_claim`)을 돌려준다(`lib/server/server_routes_http_routes_dashboard.ml`, `Workspace_memory_ledger_view.read`, 소스). 구성원이 부르는 GET 147개 가운데 `/api/v1/dashboard` 47개(§1.2)에 이 경로가 든다. 바깥에는 `/mcp` 만 닿는다(§1.7). 그래서 구성원이 HTTP 로 들어오는 길이 생긴 뒤에 해당한다. 위의 재지 않은 가능성처럼 lane 탭에 살아 있는 Admin 쿠키가 실리면 `/mcp` 로 들어온 `Worker` 도 이 loopback GET 에 닿을 수 있다.
   - World Memory 큐레이터(`World_memory.start_workspace_curator`)는 같은 조건에서 시작한다.
     - 시작하는 함수(`start_memory_writers`)가 색인 동기화도 건다(`lib/server/server_runtime_bootstrap.ml`, `lib/world_memory/world_memory_curator.ml`, 소스).
-    - 동기화가 폴더를 만들고 DB 를 열면 저장소 파일이 생긴다. 폴더나 DB 를 여는 데서 실패하면 파일이 생기지 않는다(`open_db`, `lib/world_memory/world_memory_store.ml`, 소스). scratch 서버에서는 시작하고 4초 뒤에 파일이 생겼다(실측, §1.7).
+    - 동기화가 폴더를 만들고 DB 를 열면 저장소 파일이 생긴다. 폴더나 DB 를 여는 데서 실패하면 파일이 생기지 않는다(`open_db`, `lib/world_memory/world_memory_store.ml`, 소스). scratch 서버에서는 `started_at` 4초 뒤에 파일이 생겼다(실측, §1.7).
     - Keeper 도구 `keeper_workspace_memory_read`(`CanReadState`)는 그 저장소가 있으면 그 저장소를 읽고, 없을 때만 원장을 읽는다(`lib/keeper/keeper_workspace_memory_read.ml`, 소스). 이름이 `keeper:`·`private:` 으로 시작하는 scope 는 거른다(`lib/world_memory/world_memory_types.ml`, 소스).
   - `/mcp` 로 지금 닿는 길도 있다. MCP resource `masc://world-memory/` 아래 `claims`·`digest`·`index` 와 사실 하나를 읽는 `fact` 는 `require_admin:false` 라서 인증된 호출자가 통과한다. 변경 이력(`log`)만 Admin 이 필요하다. 비공개 scope 는 이름이 주인과 같은 호출자와 Admin 에게만 보인다(`world_scope_visible_to_caller`, `lib/mcp_server_eio_resource.ml`, 소스). Service 자격으로 scratch 서버에서 쟀다(§1.7).
-  - 읽지 않은 것: 구성원의 Keeper 기억이 같은 `keepers` 폴더에 있는지, `keeper_workspace_memory_read` 가 구성원의 Keeper 에게 열리는지, 다른 Keeper 의 사실이 World Memory 의 공유 범위로 올라가는 길, 운영 서버의 resource 가 돌려주는 내용(scratch 는 비어 있었다).
+  - 읽지 않은 것: 구성원의 Keeper 기억이 같은 `keepers` 폴더에 있는지, `keeper_workspace_memory_read` 가 구성원의 Keeper 에게 열리는지, 다른 Keeper 의 사실이 World Memory 의 공유 범위로 올라가는 길, 운영 서버의 resource 가 돌려주는 내용(scratch 는 비어 있었다), `/mcp` 의 하위 경로(`/mcp/operator`·`/mcp/managed`·`/mcp/play`)에서 부른 도구와 resource(`/mcp` 만 불렀다).
 
 ## 2. 문제
 
@@ -343,4 +345,4 @@ S1 의 크기는 재지 않았다. 비교할 값으로, `Player` 와 `Local_oper
 - 2026-12-03: 사용자가 §6 의 1 을 「필요가 보일 때 연다」로 정했다.
 - 2026-12-03: 고정점을 main `997c288d9f51` 로 옮겼다. 경로 표에 `/api/v1/music/*` 3행이 더해졌다(자격 없음 GET 1, Admin GET 1·POST 1).
 - 2026-12-03: 병합 뒤 터널(§1.7)과 브라우저 lane(§1.6)을 쟀다. §1.5 의 「확인 필요」를 풀고 §6 에 4번을 더했다.
-- 2026-12-03: `/mcp` 위에서 `Worker` 가 읽는 resource 와 wiki 도구를 쟀다(§1.7). 독립 검토의 지적 다섯을 고쳤다.
+- 2026-12-03: `/mcp` 위에서 `Worker` 가 읽는 resource 와 wiki 도구를 쟀다(§1.7). 독립 검토 5차·6차의 지적을 고쳤다.

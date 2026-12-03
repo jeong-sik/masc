@@ -117,6 +117,51 @@ let test_future_cursor_cannot_claim_resume () =
     check bool "live events are still delivered" true ((take stream).payload = payload))
 ;;
 
+(* [Account_observers] reaches the account observer stream alone: its
+   publication input live and its replay, never a registered session or an
+   external subscriber. *)
+let test_account_observers_reach_no_session () =
+  with_observer (fun ~session_id ~connect ->
+    let _, _, stream = connect ~instance_id:"instance-a" ~headers:[] ~last_event_id:None in
+    let inputs = ref [] and external_events = ref [] in
+    let external_id = "account-observers-external-" ^ string_of_int (Random.bits ()) in
+    let unsubscribe =
+      Sse.subscribe_publication_inputs ~observer_instance_id:"instance-a"
+        (fun (event : Sse.external_event) -> inputs := event.ext_payload :: !inputs)
+    in
+    Fun.protect
+      ~finally:(fun () -> unsubscribe (); Sse.unsubscribe_external external_id)
+      (fun () ->
+        Sse.subscribe_external ~observer_instance_id:"instance-a" ~id:external_id
+          ~callback:(fun (event : Sse.external_event) ->
+            external_events := event.ext_payload :: !external_events)
+          ();
+        let before = Sse.current_id () in
+        let private_row = tool_result "a person's private row" in
+        Sse.broadcast_to Sse.Account_observers private_row;
+        let shared = tool_result "a shared row" in
+        Sse.broadcast_to Sse.Observers shared;
+        check bool "the session receives the Observers event" true ((take stream).payload = shared);
+        check bool "and nothing else" true (Option.is_none (Sse.take_delivery_nonblocking stream));
+        check bool "the publication input receives both, in order" true
+          (List.rev !inputs = [ private_row; shared ]);
+        check bool "the external subscriber receives only the Observers event" true
+          (!external_events = [ shared ]);
+        let payloads (replay : Sse.replay) =
+          List.map (fun (delivery : Sse.delivery) -> delivery.payload) replay.Sse.deliveries
+        in
+        check bool "the session's replay leaves the private row out" true
+          (payloads (Sse.replay_after_for_session ~session_id ~kind:Sse.Observer before)
+           = [ shared ]);
+        check bool "the account observer replay has both" true
+          (payloads (Sse.replay_after_for_account_observer ~observer_instance_id:"instance-a" before)
+           = [ private_row; shared ]);
+        Sse.broadcast_to (Sse.Instance_observers "instance-b") (tool_result "another instance");
+        check bool "another instance's event is not replayed to this one" true
+          (payloads (Sse.replay_after_for_account_observer ~observer_instance_id:"instance-a" before)
+           = [ private_row; shared ])))
+;;
+
 let delivery ~event_id ~emitted_at =
   let payload = tool_result ("event " ^ string_of_int event_id) in
   { Sse.event_id
@@ -274,6 +319,8 @@ let () =
           test_missing_or_malformed_response
       ; test_case "identity receipt rejects ambiguous headers" `Quick
           test_identity_receipt_rejects_ambiguous_headers
+      ; test_case "account observer events reach no session" `Quick
+          test_account_observers_reach_no_session
       ]
     ; "replay gap",
       [ test_case "an event dropped by count is a gap" `Quick test_count_eviction_is_a_gap

@@ -3615,6 +3615,11 @@ let account_observer_retires_with_workspace () =
       let marker = "account-observer-resumed-event" in
       Masc.Sse.broadcast_to (Masc.Sse.Instance_observers first.instance_id)
         (`Assoc [ "type", `String "workspace_dataset_changed"; "dataset", `String marker ]);
+      (* No hub session receives this one; the account observer replays it
+         and judges it for its caller. *)
+      let unsessioned = "private-row-replayed-to-the-account-observer" in
+      Masc.Sse.broadcast_to Masc.Sse.Account_observers
+        (`Assoc [ "type", `String "workspace_dataset_changed"; "dataset", `String unsessioned ]);
       let headers = Sse_wire.observer_cursor_headers (Some cursor) in
       let resumed, output, close_resumed = open_observer ~headers in
       Alcotest.(check bool) "matching cursor resumes" true (resumed.replay = Sse_wire.Resumed);
@@ -3628,6 +3633,7 @@ let account_observer_retires_with_workspace () =
           wait ())
       in
       await_frame output close_resumed marker;
+      await_frame output close_resumed unsessioned;
       let unscoped, reset_output, close_unscoped =
         open_observer ~headers:[ "Last-Event-ID", string_of_int cursor.event_id ]
       in
@@ -3635,7 +3641,8 @@ let account_observer_retires_with_workspace () =
         (unscoped.replay = Sse_wire.Reset Sse_wire.Unscoped_cursor);
       await_frame reset_output close_unscoped "observer_resync_required";
       Alcotest.(check bool) "no unscoped replay" false
-        (contains ~sub:marker (Buffer.contents reset_output));
+        (contains ~sub:marker (Buffer.contents reset_output)
+         || contains ~sub:unsessioned (Buffer.contents reset_output));
       replace_workspace ();
       await_close close_first;
       await_close close_resumed;

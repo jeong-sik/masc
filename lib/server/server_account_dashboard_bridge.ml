@@ -313,9 +313,7 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                  Option.map
                    (fun last_event_id ->
                      let replay =
-                       Sse.replay_after_for_session ~observer_instance_id
-                         ~session_id:("ma-observer-" ^ string_of_int (Sse.fresh_client_id ()))
-                         ~kind:Sse.Observer last_event_id
+                       Sse.replay_after_for_account_observer ~observer_instance_id last_event_id
                      in
                      last_event_id, replay)
                    cursor

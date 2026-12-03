@@ -902,6 +902,7 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
         [ (* A payout that could not be prepared (a Task or the links did not
              read) is tried again on this tick. *)
           "candle_payout", Candle_payout_worker.pulse
+        ; "candle_receipts", Candle_shop_receipts.wake
         ; ( "curator_pending_observations"
           , fun () ->
               Server_workspace_memory_curator.retry_pending_observations

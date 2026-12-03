@@ -286,7 +286,7 @@ let purge_private_jsonl_durable_locked_at_snapshot_with_io_for_testing =
   purge_private_jsonl_durable_locked_at_snapshot_with_io
 ;;
 
-let read_private_jsonl_snapshot_locked ~io path ~after =
+let read_private_jsonl_window_locked ~io path ~after ~max_bytes =
   let success snapshot = Snapshot_succeeded snapshot in
   match private_jsonl_open_existing ~close_fd:io.close_fd path [ Unix.O_RDONLY ] with
   | Error _ as error -> error
@@ -332,17 +332,34 @@ let read_private_jsonl_snapshot_locked ~io path ~after =
                  (match from with
                   | Error _ as error -> error
                   | Ok from ->
-                    private_jsonl_read_exact
-                      fd
-                      ~from
-                      ~end_offset:stats.Unix.st_size
-                    |> Result.map (fun bytes -> { bytes; cursor = actual })))))
+                    let available = stats.Unix.st_size - from in
+                    let length =
+                      match max_bytes with
+                      | None -> available
+                      | Some limit -> min limit available
+                    in
+                    let end_offset = from + length in
+                    let cursor =
+                      if length = available then Ok actual
+                      else private_jsonl_cursor_of_stats { stats with Unix.st_size = end_offset }
+                    in
+                    Result.bind cursor (fun cursor ->
+                      private_jsonl_read_exact fd ~from ~end_offset
+                      |> Result.map (fun bytes -> { bytes; cursor }))))))
+;;
+
+let read_private_jsonl_snapshot_locked ~io path ~after =
+  read_private_jsonl_window_locked ~io path ~after ~max_bytes:None
+;;
+
+let read_private_jsonl_durable_window_with_io ~io path ~after ~max_bytes =
+  let success snapshot = Snapshot_succeeded snapshot in
+  with_private_jsonl_stable_lock ~io ~success path @@ fun ~dir:_ ~path ->
+  read_private_jsonl_window_locked ~io path ~after ~max_bytes
 ;;
 
 let read_private_jsonl_durable_locked_with_io ~io path ~after =
-  let success snapshot = Snapshot_succeeded snapshot in
-  with_private_jsonl_stable_lock ~io ~success path @@ fun ~dir:_ ~path ->
-  read_private_jsonl_snapshot_locked ~io path ~after
+  read_private_jsonl_durable_window_with_io ~io path ~after ~max_bytes:None
 ;;
 
 let verify_private_jsonl_snapshot_locked ~io path ~(expected : private_jsonl_snapshot) =
@@ -395,6 +412,12 @@ let read_private_jsonl_durable_locked_result path ~after =
     ~io:private_jsonl_transaction_unix_io
     path
     ~after
+;;
+
+let read_private_jsonl_durable_locked_chunk_result path ~after ~max_bytes =
+  if max_bytes <= 0 then invalid_arg "private JSONL chunk size must be positive";
+  read_private_jsonl_durable_window_with_io
+    ~io:private_jsonl_transaction_unix_io path ~after ~max_bytes:(Some max_bytes)
 ;;
 
 let private_jsonl_last_complete_row_length bytes =

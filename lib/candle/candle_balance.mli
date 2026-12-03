@@ -144,6 +144,10 @@ val of_events : at:Candle_time.t -> Candle_event.t list -> (t, error) result
     and policy records, including equal-policy records, must not move the
     observation clock backwards, even before any wallet has been credited. *)
 
+val replay_from : t -> Candle_event.t list -> (t, error) result
+(** Apply the same file-order validation to a committed suffix of a previously
+    replayed ledger. *)
+
 val replay : Candle_event.t list -> (t, error) result
 (** The same fold through the last event, with no decay after it.
     {!of_events} is [replay], then each balance decayed from its last balance

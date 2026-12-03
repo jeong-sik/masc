@@ -979,14 +979,26 @@ let test_shop_receipt_history () =
     let path name = "/api/v1/keepers/" ^ name ^ "/shop-receipts" in
     let operator = Masc_test_rbac_fixture.admin_headers fx in
     let person = Masc_test_rbac_fixture.worker_headers fx in
-    let receipts headers name =
-      let response = get ~router ~headers (path name) in
+    let receipt_page ?before headers name =
+      let query =
+        match before with
+        | None -> path name
+        | Some seq -> path name ^ "?before_seq=" ^ string_of_int seq
+      in
+      let response = Candle_shop_receipts.For_testing.with_refreshed ~base_path
+          (fun () -> get ~router ~headers query) in
       check int "authorized historical read" 200 response.status;
       check string "private receipt cache policy" "no-store" (header response "cache-control");
       let open Yojson.Safe.Util in
       let payload = Yojson.Safe.from_string response.body in
       check string "buyer" name (payload |> member "keeper" |> to_string);
-      payload |> member "receipts" |> to_list in
+      payload in
+    let receipts headers name =
+      Yojson.Safe.Util.(receipt_page headers name |> member "receipts" |> to_list) in
+    let cold = get ~router ~headers:operator (path keeper) in
+    check int "cold projection is unavailable" 503 cold.status;
+    check string "cold cannot look like an empty history" "candle_receipts_preparing"
+      Yojson.Safe.Util.(Yojson.Safe.from_string cold.body |> member "error" |> to_string);
     check bool "no ledger means no purchases" true (receipts operator keeper = []);
     append ([ E.Half_life_set Candle_decay.Off
             ; E.Granted { keeper; amount_milli = 100; reason = "receipt fixture" }
@@ -1010,9 +1022,27 @@ let test_shop_receipt_history () =
     check int "precondition rejects another workspace" 409
       (get ~router ~headers:operator
          (path keeper ^ "?expected_base_path=/elsewhere&expected_masc_root=/elsewhere/.masc")).status;
+    append
+      (List.init 45 (fun i ->
+         [ E.Gifted_item { from_keeper = keeper; to_keeper = "gift-" ^ string_of_int i; item = crown }
+         ; purchase keeper crown 0 ])
+       |> List.concat);
+    let open Yojson.Safe.Util in
+    let list page = page |> member "receipts" |> to_list in
+    let seq row = row |> member "seq" |> to_int in
+    let first = receipt_page operator keeper in
+    let cursor = first |> member "next_before_seq" |> to_int in
+    let second = receipt_page ~before:cursor operator keeper in
+    check int "first page is bounded" 40 (List.length (list first));
+    check (list int) "the exclusive cursor returns the seven older purchases"
+      [518; 516; 514; 512; 510; 5; 3] (List.map seq (list second));
+    check bool "last page has no cursor" true (second |> member "next_before_seq" = `Null);
+    check int "invalid cursor is refused before a ledger read" 400
+      (get ~router ~headers:operator (path keeper ^ "?before_seq=0")).status;
     append [ purchase keeper crown 1 ];
     check int "impossible duplicate ownership is not a receipt" 503
-      (get ~router ~headers:operator (path keeper)).status)
+      (Candle_shop_receipts.For_testing.with_refreshed ~base_path
+         (fun () -> get ~router ~headers:operator (path keeper))).status)
 ;;
 
 let test_router_leaves_keeper_metadata_untouched () =
@@ -1279,7 +1309,11 @@ beanie = %d
     ignore (require_ok Candle_shop.error_to_string
       (Candle_shop.purchase ~now:(fun () -> 1790640000.) ~base_path ~keeper:owner ~item));
     let receipts_path = "/api/v1/keepers/" ^ keeper ^ "/shop-receipts" in
-    let first_receipts = get ~router ~headers:operator receipts_path in
+    let fetch_receipts () =
+      Candle_shop_receipts.For_testing.with_refreshed ~base_path
+        (fun () -> get ~router ~headers:operator receipts_path)
+    in
+    let first_receipts = fetch_receipts () in
     check int "bought receipt available" 200 first_receipts.status;
     check bool "exactly one charge in confirmed history" true
       (Yojson.Safe.Util.(Yojson.Safe.from_string first_receipts.body |> member "receipts" |> to_list)
@@ -1287,7 +1321,7 @@ beanie = %d
     check bool "a repeated purchase is refused" true
       (Result.is_error (Candle_shop.purchase ~now:(fun () -> 1790640000.) ~base_path ~keeper:owner ~item));
     check string "failed retry leaves receipt bytes unchanged" first_receipts.body
-      (get ~router ~headers:operator receipts_path).body;
+      (fetch_receipts ()).body;
     check string "purchase alone does not equip" before.body (get ~router ~headers:reader (path ~size:"160" keeper)).body;
     (let purchased_json = item_account (get ~router ~headers:operator (item_path keeper)) in
      let open Yojson.Safe.Util in

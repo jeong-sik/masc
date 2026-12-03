@@ -77,8 +77,8 @@ let invite_token base_path =
   | Error _ -> fail "invite issue failed"
 
 (* [For_testing.create_state] turns workspace auth off. With [~auth:true] it is
-   turned back on and every request carries an invite's Player token unless
-   the caller passes another. *)
+   turned back on and every request comes from the Player an invite's token
+   names; otherwise from an operator. *)
 let with_state ?(auth = false) f =
   with_dir "mcp-seat-" (fun base_path ->
     Eio_main.run (fun env ->
@@ -112,11 +112,11 @@ default = "local.sample"
                   { Masc_domain.default_auth_config with enabled = true; require_token = true };
                 Some (invite_token base_path)
               end else None in
-              let handle ?(profile = Mcp_eio.Seat) ?auth_token body =
-                let auth_token = match auth_token with Some token -> Some token | None -> player in
-                Mcp_eio.handle_request ~clock ~sw ~profile
-                  ~sender:(Masc_test_deps.door_sender ~base_path auth_token)
-                  ?auth_token state body in
+              let sender = match player with
+                | Some token -> Masc_test_deps.principal_of_issued_token ~base_path token
+                | None -> Masc_test_deps.operator_principal in
+              let handle ?(profile = Mcp_eio.Seat) body =
+                Mcp_eio.handle_request ~clock ~sw ~profile ~sender state body in
               let check_unattached label =
                 check (list string) label room_tools
                   (tool_names (handle (request "tools/list")));
@@ -230,10 +230,9 @@ let test_the_seat_refuses_a_tool_it_does_not_list () =
          "not available on this MCP endpoint"))
 
 let invalid_params = Masc.Mcp_error_code.to_wire_code Masc.Mcp_error_code.Invalid_params
-let auth_error = Masc.Mcp_error_code.to_wire_code Masc.Mcp_error_code.Auth_error
 
-let call_tool ?auth_token handle name =
-  handle ?profile:None ?auth_token
+let call_tool handle name =
+  handle ?profile:None
     (request ~params:(`Assoc [ "name", `String name; "arguments", `Assoc [] ]) "tools/call")
 
 (* The protocol cases above run with auth off; this one runs as an invitee,
@@ -243,8 +242,6 @@ let test_an_invite_plays_through_the_seat_with_auth_on () =
   with_state ~auth:true (fun ~base_path:_ handle ->
     check (list string) "an invite lists the play tools" seat_tools
       (tool_names (handle (request "tools/list")));
-    check (option int) "a made-up bearer is refused" (Some auth_error)
-      (error_code (handle ~auth_token:"nope" (request "tools/list")));
     check (option int) "usage telemetry is not shown on the seat" (Some invalid_params)
       (error_code
          (handle (request ~params:(`Assoc [ "include_usage", `Bool true ]) "tools/list")));
@@ -278,12 +275,10 @@ let test_an_invite_chats_through_the_seat_with_auth_on () =
       ; "machine", `String "dos"; "message_id", `String "first"
       ; "text", `String "같이 봅니다" ] in
     let arguments = `Assoc fields in
-    let call ?auth_token arguments =
-      handle ?auth_token
+    let call arguments =
+      handle
         (request ~params:(`Assoc
           [ "name", `String "masc_play_room"; "arguments", arguments ]) "tools/call") in
-    check (option int) "a fabricated bearer cannot send to the room" (Some auth_error)
-      (error_code (call ~auth_token:"not-an-invite" arguments));
     let response = call arguments in
     check (option int) "the room call reaches dispatch" None (error_code response);
     let result = match member "result" response with
@@ -363,15 +358,11 @@ let test_an_invite_recovers_only_a_stopped_keepers_controller () =
                   ~announce:(fun () -> ()) with
                  | Ok _ -> ()
                  | Error error -> fail (Lane.error_to_string error));
-                let call ?auth_token () =
-                  handle ?auth_token
+                let call () =
+                  handle
                     (request ~params:(`Assoc [ "name", `String name; "arguments", arguments ])
                        "tools/call")
                 in
-                check (option int) "invalid token is refused before recovery" (Some auth_error)
-                  (error_code (call ~auth_token:"not-an-invite" ()));
-                check (option string) "unauthorized move leaves the controller" (Some holder)
-                  (controller ());
                 ignore (call_tool handle "masc_dos_screen" : Yojson.Safe.t);
                 check (option string) "watching leaves the controller" (Some holder)
                   (controller ());

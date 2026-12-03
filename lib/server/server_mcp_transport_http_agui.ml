@@ -19,12 +19,7 @@ let presence_session_id raw_session_id = "presence:" ^ raw_session_id
 
 let verified_credential_of_principal principal =
   if Runtime_account_access.is_multi_account () then
-    match principal with
-    | Auth.Bearer { resolved = Auth.Token_credential tc; _ } ->
-      Some (Auth.token_credential_agent_credential tc)
-    | Auth.Bearer { resolved = Auth.Internal_keeper_bearer; _ }
-    | Auth.Anonymous
-    | Auth.Auth_off -> None
+    Some principal.Auth.credential
   else None
 
 let handle_ag_ui_events ~deps request reqd =

@@ -190,7 +190,7 @@ let test_invalid_call_params_do_not_reach_dispatch_handler () =
     List.iter
       (fun params ->
          let response =
-           Masc.Mcp_server_eio_protocol.handle_request ~sender:Masc.Mcp_server_eio_types.Unadmitted
+           Masc.Mcp_server_eio_protocol.handle_request ~sender:Masc_test_deps.operator_principal
              ~handle_call_tool_eio
              ~handle_read_resource_eio:(fun ?caller:_ _state _id _params -> `Assoc [])
              ~clock:(Eio.Stdenv.clock env)
@@ -214,7 +214,7 @@ let test_invalid_call_params_do_not_reach_dispatch_handler () =
     List.iter
       (fun (key, value) ->
          let response =
-           Masc.Mcp_server_eio_protocol.handle_request ~sender:Masc.Mcp_server_eio_types.Unadmitted
+           Masc.Mcp_server_eio_protocol.handle_request ~sender:Masc_test_deps.operator_principal
              ~handle_call_tool_eio
              ~handle_read_resource_eio:(fun ?caller:_ _state _id _params -> `Assoc [])
              ~clock:(Eio.Stdenv.clock env) ~sw state
@@ -228,7 +228,7 @@ let test_invalid_call_params_do_not_reach_dispatch_handler () =
     check int "modern continuations never reach dispatch" 0 !handler_calls;
     List.iter
       (fun (key, value) ->
-         ignore (Masc.Mcp_server_eio_protocol.handle_request ~sender:Masc.Mcp_server_eio_types.Unadmitted
+         ignore (Masc.Mcp_server_eio_protocol.handle_request ~sender:Masc_test_deps.operator_principal
            ~handle_call_tool_eio
            ~handle_read_resource_eio:(fun ?caller:_ _state _id _params -> `Assoc [])
            ~clock:(Eio.Stdenv.clock env) ~sw state
@@ -256,7 +256,7 @@ let call_with_result ?mcp_session_id ?observe_invocation ?protocol ?wire_result 
         result)
     ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ())
     ~broadcast_tools_list_changed:(fun () -> ()) ?protocol ?wire_result
-    ~bearer:Masc_test_deps.no_bearer ~sw
+    ~bearer:Masc_test_deps.operator_principal ~sw
     ~clock:(Eio.Stdenv.clock env)
     ?mcp_session_id
     state
@@ -565,7 +565,7 @@ let test_admitted_protocol_selects_structured_content () =
              | Some value -> [ "_meta", value ])
       in
       Masc.Mcp_server_eio_protocol.handle_request
-        ~sender:Masc.Mcp_server_eio_types.Unadmitted
+        ~sender:Masc_test_deps.operator_principal
         ~handle_call_tool_eio
         ~handle_read_resource_eio:(fun ?caller:_ _state _id _params -> `Assoc [])
         ~clock:(Eio.Stdenv.clock env)
@@ -631,7 +631,7 @@ let test_handle_call_executes_transient_failure_once () =
                 ~start_time:(Tool_timing.start ())
                 "transient failure")
           ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ())
-          ~broadcast_tools_list_changed:(fun () -> ()) ~bearer:Masc_test_deps.no_bearer
+          ~broadcast_tools_list_changed:(fun () -> ()) ~bearer:Masc_test_deps.operator_principal
           ~sw
           ~clock:(Eio.Stdenv.clock env)
           state
@@ -705,7 +705,7 @@ let test_call_captures_admission_scope_across_workspace_switch () =
                 ~data:(`String "workspace switched")
                 ())
           ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ())
-          ~broadcast_tools_list_changed:(fun () -> ()) ~bearer:Masc_test_deps.no_bearer
+          ~broadcast_tools_list_changed:(fun () -> ()) ~bearer:Masc_test_deps.operator_principal
           ~sw
           ~clock:(Eio.Stdenv.clock env)
           state
@@ -1200,8 +1200,8 @@ let with_runtime_mcp_board_call
           Option.iter (fun notify ->
             incr caller_notifications;
             notify { Masc.Mcp_server_eio_caller_identity.agent_name = keeper_name
-                   ; agent_name_is_ephemeral = false; bearer = Masc_test_deps.no_bearer
-                   ; has_explicit_agent_name = true; verified_internal_keeper_runtime = true
+                   ; agent_name_is_ephemeral = false; bearer = Masc_test_deps.operator_principal
+                   ; has_explicit_agent_name = true
                    ; owner_keeper_identity = Some (keeper_name, None); mode_gate_error = None })
             on_caller_resolved;
         incr dispatches;
@@ -1227,7 +1227,7 @@ let with_runtime_mcp_board_call
              raise (Board_trace_post_commit_failure "/private/recording-fixture/secret")));
         result)
       ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ())
-      ~broadcast_tools_list_changed:(fun () -> ()) ~bearer:Masc_test_deps.no_bearer
+      ~broadcast_tools_list_changed:(fun () -> ()) ~bearer:Masc_test_deps.operator_principal
       ~sw ~clock:(Eio.Stdenv.clock env) state (`Int 7)
       (admit_call (`Assoc ["name", `String requested_name; "arguments", arguments])) in
     let original = match !produced with

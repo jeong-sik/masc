@@ -50,11 +50,6 @@ type token_credential = private Static_bearer of agent_credential
 
 val token_credential_agent_credential : token_credential -> agent_credential
 
-val static_bearer_of_verified : agent_credential -> token_credential
-(** Wrap a credential already verified by {!Auth_gate.decide} in multi-account
-    mode so downstream MCP dispatch sees a verified {!token_credential} without
-    consulting legacy disk token files. *)
-
 val find_token_credential :
   string -> token:string -> (token_credential, masc_error) result
 (** {!find_credential_by_token}, wrapped as a verified {!token_credential}. *)

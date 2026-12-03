@@ -25,7 +25,6 @@ type runtime = {
     ?otel_transport_context:Otel_dispatch_hook.transport_context ->
     principal:Auth.request_principal ->
     ?auth_token:string ->
-    ?internal_keeper_runtime:bool ->
     string ->
     Yojson.Safe.t;
   clear_resource_subscriptions_for_session : string -> unit;

@@ -297,30 +297,6 @@ let dashboard_actor_for_request ~base_path request =
   | Anonymous_actor_hint actor_hint -> actor_hint
   | Rejected_credential _ -> None
 
-let is_verified_internal_keeper_request ~base_path request =
-  match auth_token_from_request request with
-  | Some token when Auth.verify_internal_keeper_token base_path ~token ->
-      Option.is_some (internal_keeper_agent_from_request request)
-  | _ -> false
-
-(* The actor and the internal Keeper answer of a
-   request a /mcp door admitted, read from its principal (RFC
-   a-request-reads-its-bearer-once-at-the-door, D4). The door resolved the
-   bearer and checked the [x-masc-keeper-name] header, so neither answer
-   reads the auth store again. With auth off the door read nothing, and the
-   request's credential answers as it did before the principal existed. *)
-let dashboard_actor_of_principal ~base_path request :
-    Auth.request_principal -> string option = function
-  | Auth.Bearer { agent_name; _ } -> Some agent_name
-  | Auth.Anonymous -> request_actor_hint request
-  | Auth.Auth_off -> dashboard_actor_for_request ~base_path request
-
-let is_internal_keeper_principal ~base_path request :
-    Auth.request_principal -> bool = function
-  | Auth.Bearer { resolved = Auth.Internal_keeper_bearer; _ } -> true
-  | Auth.Bearer { resolved = Auth.Token_credential _; _ } | Auth.Anonymous -> false
-  | Auth.Auth_off -> is_verified_internal_keeper_request ~base_path request
-
 let sanitized_dashboard_actor_for_request ~base_path request =
   match dashboard_actor_for_request ~base_path request with
   | Some raw ->

@@ -187,12 +187,11 @@ let mcp_transport_http_deps ~admitted ?handle_request_override ()
                     ?mcp_session_id
                     ?otel_mcp_protocol_version
                     ?otel_transport_context
-                    ~principal ?auth_token ?internal_keeper_runtime body_str =
+                    ~principal ?auth_token body_str =
                   Mcp_server_eio.handle_request ~clock ~sw ~profile
                     ?mcp_session_id ?otel_mcp_protocol_version
                     ?otel_transport_context
-                    ~sender:(Mcp_server_eio.Admitted principal) ?auth_token
-                    ?internal_keeper_runtime state body_str
+                    ~sender:principal ?auth_token state body_str
                 in
                 let handle_request =
                   match handle_request_override with
@@ -202,13 +201,13 @@ let mcp_transport_http_deps ~admitted ?handle_request_override ()
                         ?mcp_session_id
                         ?otel_mcp_protocol_version
                         ?otel_transport_context
-                        ~principal ?auth_token ?internal_keeper_runtime body_str ->
+                        ~principal ?auth_token body_str ->
                       wrap
                         ~profile
                         ~default:(fun body ->
                           default_handle ~profile ?mcp_session_id
                             ?otel_mcp_protocol_version ?otel_transport_context
-                            ~principal ?auth_token ?internal_keeper_runtime body)
+                            ~principal ?auth_token body)
                         body_str
                 in
                 Ok

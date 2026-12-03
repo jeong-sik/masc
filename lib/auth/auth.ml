@@ -232,39 +232,6 @@ let internal_keeper_bearer config ~token =
 
 let token_credential_bearer credential = Token_credential credential
 
-(* The role [resolve_role_with_auth_config] gives a
-   bearer that was already resolved, without resolving it again.
-
-   The caller has read the auth store once to learn whether [token] is the
-   internal Keeper token, and if not, which credential holds it.
-   [resolve_role_with_auth_config] read the same files again for the same
-   answers. Each read is a round trip through a system thread and the owner
-   domain; on 2026-11-16, with the host's load average near 500, one MCP
-   [initialize] spent 31.5 s authenticating its bearer and Claude Code gave
-   up after 10 s.
-
-   The checks run in the same order. Auth off and the workspace secret are
-   asked here, as before. The internal-token answer stands in for the second
-   hash read. A static bearer's credential was matched against its owner's
-   current file field by field, role and expiry included, which is the file
-   [verify_token] would read again. As with the reads before, nothing locks the files between this answer and its
-   use. A credential that is replaced, edited, or reaches its expiry after
-   the lookup read it is judged by the next request: the second read used
-   to catch a change that landed between the two reads, a window as long as
-   the reads themselves. *)
-let resolve_role_of_resolved_bearer config ~auth_cfg ~token resolved
-  : (agent_role, masc_error) result
-  =
-  if not auth_cfg.enabled
-  then Ok Admin
-  else if verify_workspace_secret config ~cached_hash:auth_cfg.workspace_secret_hash token
-  then Ok Admin
-  else (
-    match resolved with
-    | Internal_keeper_bearer -> Ok Worker
-    | Token_credential (Static_bearer credential) -> Ok credential.role)
-;;
-
 let authorize_permission_for_role ~agent_name ~role ~permission
   : (unit, masc_error) result
   =
@@ -283,34 +250,18 @@ let check_permission config ~agent_name ~token ~permission : (unit, masc_error) 
   | Ok role -> authorize_permission_for_role ~agent_name ~role ~permission
 ;;
 
-(* Who a request is, decided once at the door.
-
-   [admit_request] reads a bearer the way the HTTP door has: the internal
-   Keeper token with the Keeper name its header gives, or else the
-   credential that holds the token, and then the role
-   [resolve_role_of_resolved_bearer] gives it. The answer is a value, so a
-   later layer can take it instead of reading the token again
-   (RFC-a-request-reads-its-bearer-once-at-the-door).
-
-   #51752 cut the door's old ['a option] answer to [unit] because it
-   promised a [Some] that never came, and asked for a closed variant once a
-   caller needed to tell "a credential was checked" from "none was needed".
-   [request_principal] is that variant. It is private, so a value always
-   stands for an admission that ran. *)
+(* Who a request is: the caller [Auth_gate] admitted, as the MCP transport
+   and the dispatcher read it (RFC-a-request-reads-its-bearer-once-at-the-door).
+   The type is private, so a value always stands for an admission the gate
+   made. [credential] is the agent credential the gate's verdict names.
+   [token] stays empty: the gate does not hand the raw bearer on. *)
 type request_principal =
-  | Auth_off
-  | Anonymous
-  | Bearer of
-      { agent_name : string
-      ; role : agent_role
-      ; pat_binding : Authz_types.Pat_binding.t
-      ; resolved : resolved_bearer
-      ; token : string
-      }
-
-type admission_refusal =
-  | Token_required
-  | Bearer_refused of masc_error
+  { agent_name : string
+  ; role : agent_role
+  ; pat_binding : Authz_types.Pat_binding.t
+  ; credential : agent_credential
+  ; token : string
+  }
 
 let request_principal_of_auth_gate
     ~agent_name
@@ -327,13 +278,7 @@ let request_principal_of_auth_gate
     ; expires_at = None
     }
   in
-  Bearer
-    { agent_name
-    ; role
-    ; pat_binding
-    ; resolved = Token_credential (Auth_credential_token.static_bearer_of_verified credential)
-    ; token = ""
-    }
+  { agent_name; role; pat_binding; credential; token = "" }
 ;;
 
 let identify_bearer config ~token ~internal_keeper_agent
@@ -356,31 +301,6 @@ let identify_bearer config ~token ~internal_keeper_agent
         ( (token_credential_agent_credential credential).agent_name
         , token_credential_bearer credential ))
       (find_token_credential config ~token)
-;;
-
-let admit_request config ~auth_cfg ~token ~internal_keeper_agent
-  : (request_principal, admission_refusal) result
-  =
-  if not auth_cfg.enabled
-  then Ok Auth_off
-  else (
-    match token with
-    | None -> if auth_cfg.require_token then Error Token_required else Ok Anonymous
-    | Some token ->
-      (match identify_bearer config ~token ~internal_keeper_agent with
-       | Error error -> Error (Bearer_refused error)
-       | Ok (agent_name, resolved) ->
-         (match resolve_role_of_resolved_bearer config ~auth_cfg ~token resolved with
-          | Error error -> Error (Bearer_refused error)
-          | Ok role ->
-            Ok
-              (Bearer
-                 { agent_name
-                 ; role
-                 ; pat_binding = Authz_types.Pat_binding.Not_pat
-                 ; resolved
-                 ; token
-                 }))))
 ;;
 
 let pat_effect_of_permission : permission -> Authz_types.Effect.t option = function

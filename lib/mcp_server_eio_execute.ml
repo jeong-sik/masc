@@ -14,53 +14,26 @@ let resolve_bind_state ~workspace_initialized ~bind_required ~agent_name ~check_
   && check_join agent_name
 ;;
 
-(* The credential that holds the caller's bearer: the one the door found, or
-   a lookup of a token no door read; [None] without a bearer
-   (RFC a-request-reads-its-bearer-once-at-the-door, D5). *)
-let bearer_credential ~(config : Workspace_utils_backend_setup.config)
-    (caller : Mcp_server_eio_caller_identity.t) =
-  match caller.bearer with
-  | Mcp_server_eio_caller_identity.Admitted { credential; _ } -> Some (Ok credential)
-  | Mcp_server_eio_caller_identity.Unread { token = None; _ } -> None
-  | Mcp_server_eio_caller_identity.Unread { token = Some raw; _ } ->
-    Some (Auth.find_credential_by_token config.base_path ~token:raw)
+(* The Lane authority of the caller [Auth_gate] admitted
+   (RFC a-request-reads-its-bearer-once-at-the-door, D5): an Admin credential
+   configures, and a Worker credential whose owner is a Keeper acts as that
+   Keeper. *)
+let lane_access_for_caller (caller : Mcp_server_eio_caller_identity.t) =
+  match caller.bearer.Auth.credential.Masc_domain.role with
+  | Masc_domain.Admin -> Lane_addon_sources.Operator_configuration
+  | Masc_domain.Worker ->
+    (match caller.owner_keeper_identity with
+     | Some (keeper_name, _) -> Lane_addon_sources.Keeper keeper_name
+     | None -> Lane_addon_sources.Unauthenticated)
+  | Masc_domain.Player -> Lane_addon_sources.Unauthenticated
 ;;
 
-let lane_access_for_caller ~config
-    (caller : Mcp_server_eio_caller_identity.t) =
-  if caller.verified_internal_keeper_runtime then
-    match Keeper_meta_store.read_meta_resolved config caller.agent_name with
-    | Ok (Some (keeper_name, _)) -> Lane_addon_sources.Keeper keeper_name
-    | Ok None | Error _ -> Lane_addon_sources.Unauthenticated
-  else
-    let owner_keeper_identity = caller.owner_keeper_identity in
-    match bearer_credential ~config caller with
-    | None -> Lane_addon_sources.Unauthenticated
-    | Some (Ok { Masc_domain.role = Masc_domain.Admin; _ }) ->
-      Lane_addon_sources.Operator_configuration
-    | Some (Ok { Masc_domain.role = Masc_domain.Worker; _ }) ->
-      (match owner_keeper_identity with
-       | Some (keeper_name, _) -> Lane_addon_sources.Keeper keeper_name
-       | None -> Lane_addon_sources.Unauthenticated)
-    | Some (Ok { Masc_domain.role = Masc_domain.Player; _ })
-    | Some (Error _) ->
-      Lane_addon_sources.Unauthenticated
-
-;;
-
-let browser_principal_for_caller ~config (caller:Mcp_server_eio_caller_identity.t) =
-  let access=lane_access_for_caller ~config caller in
-  if caller.verified_internal_keeper_runtime then
-    match access with
-    | Lane_addon_sources.Keeper name -> Lane_addon_call_context.Keeper name
-    | Operator_configuration|Unauthenticated -> Lane_addon_call_context.Anonymous
-  else match bearer_credential ~config caller with
-    | None | Some (Error _) -> Lane_addon_call_context.Anonymous
-    | Some (Ok credential) ->
-        match access with
-        | Lane_addon_sources.Keeper name -> Lane_addon_call_context.Keeper name
-        | Operator_configuration|Unauthenticated ->
-            Lane_addon_call_context.Authenticated_agent credential.agent_name
+let browser_principal_for_caller (caller : Mcp_server_eio_caller_identity.t) =
+  match lane_access_for_caller caller with
+  | Lane_addon_sources.Keeper name -> Lane_addon_call_context.Keeper name
+  | Operator_configuration | Unauthenticated ->
+    Lane_addon_call_context.Authenticated_agent
+      caller.bearer.Auth.credential.Masc_domain.agent_name
 ;;
 
 let board_reader_for_caller ~config (caller : Mcp_server_eio_caller_identity.t) =
@@ -69,25 +42,18 @@ let board_reader_for_caller ~config (caller : Mcp_server_eio_caller_identity.t) 
     | Ok (Keeper_meta_store.Meta_present meta) -> Keeper_board_audience.reader_for_keeper meta
     | Ok (Keeper_meta_store.Meta_absent | Keeper_meta_store.Meta_not_current _) | Error _ -> Masc_board_handlers.Board_access.Anonymous
   in
-  if caller.verified_internal_keeper_runtime then keeper_reader caller.agent_name
-  else match bearer_credential ~config caller with
-    | Some (Ok credential) ->
-      (match credential.Masc_domain.role with
-       (* An Admin credential reads what is addressed to that person, not every
-          Keeper's Direct posts (design D1); the branch used to answer
-          [Operator]. *)
-       | Masc_domain.Admin ->
-         Masc_board_handlers.Board_access.Workspace_member
-           { actor_id = credential.agent_name; owned_keeper_ids = [] }
-       | Masc_domain.Worker | Masc_domain.Player ->
-         (match caller.owner_keeper_identity with
-          | Some (name, _) -> keeper_reader name
-          | None -> Masc_board_handlers.Board_access.named credential.agent_name))
-    | Some (Error _) -> Masc_board_handlers.Board_access.Anonymous
-    | None ->
-      let auth = Auth.load_auth_config config.base_path in
-      if auth.Masc_domain.enabled && auth.require_token then Masc_board_handlers.Board_access.Anonymous
-      else Masc_board_handlers.Board_access.Operator
+  let credential = caller.bearer.Auth.credential in
+  match credential.Masc_domain.role with
+  (* An Admin credential reads what is addressed to that person, not every
+     Keeper's Direct posts (design D1); the branch used to answer
+     [Operator]. *)
+  | Masc_domain.Admin ->
+    Masc_board_handlers.Board_access.Workspace_member
+      { actor_id = credential.agent_name; owned_keeper_ids = [] }
+  | Masc_domain.Worker | Masc_domain.Player ->
+    (match caller.owner_keeper_identity with
+     | Some (name, _) -> keeper_reader name
+     | None -> Masc_board_handlers.Board_access.named credential.agent_name)
 ;;
 
 let execute_tool_eio
@@ -237,21 +203,16 @@ let execute_tool_eio
   | Some msg -> with_non_public_tool_audit ~agent_name (runtime_error_result msg)
   | None ->
     (* Tool authorization
-       (RFC a-request-reads-its-bearer-once-at-the-door, D5). When the call
-       names the owner of the credential the door found, the role the door
-       gave it answers, with no read: [Auth.authorize_tool] would resolve the
-       same role from the same owner file, and the door ran with auth on.
-       Any other name is paired with the token as before, since alias rules
-       decide whether that name may use this credential.
+       (RFC a-request-reads-its-bearer-once-at-the-door, D5). The role the
+       gate gave the caller answers, with no read: [Auth_gate] admitted the
+       caller before the request reached the dispatcher.
 
-       The owner's call reads nothing between the door and here. Whatever
-       changes in that window is judged by the next request, not this one:
-       the credential replaced or revoked, its OAuth family revoked, auth
-       turned off, or the auth config or store becoming unreadable. So this
-       call no longer fails with [Auth.Auth_config_error], an I/O error or
-       [Invalid_grant] that a read in the window would have raised; a lower
-       role is still refused after auth is turned off (RFC §3.3). *)
-    let authorize_role ~role ~pat_binding =
+       The call reads nothing between the gate and here. Whatever changes in
+       that window is judged by the next request, not this one: the
+       credential replaced or revoked, or the authorization record becoming
+       unreadable. *)
+    let auth_result =
+      let { Auth.role; pat_binding; _ } = caller_identity.bearer in
       match profile with
       | Mcp_server_eio_tool_profile.Operator_remote ->
         Result.bind
@@ -268,33 +229,6 @@ let execute_tool_eio
          every other tool uses; the profile already refused anything else. *)
       | Full | Managed_agent | Seat ->
         Auth.authorize_tool_for_principal ~agent_name ~role ~pat_binding ~tool_name:name
-    in
-    let authorize_token token =
-      if Auth.is_auth_enabled config.base_path
-      then (
-        match profile with
-        | Mcp_server_eio_tool_profile.Operator_remote ->
-          Auth.check_permission
-            config.base_path
-            ~agent_name
-            ~token
-            ~permission:Masc_domain.CanAdmin
-        | Full | Managed_agent | Seat ->
-          Auth.authorize_tool
-            config.base_path
-            ~agent_name
-            ~token
-            ~tool_name:name)
-      else Ok ()
-    in
-    let auth_result =
-      match caller_identity.bearer with
-      | Mcp_server_eio_caller_identity.Admitted { credential; role; pat_binding; token } ->
-        if String.equal credential.Masc_domain.agent_name agent_name
-           || String.equal token ""
-        then authorize_role ~role ~pat_binding
-        else authorize_token (Some token)
-      | Mcp_server_eio_caller_identity.Unread { token; _ } -> authorize_token token
     in
     (match auth_result with
      | Error err ->
@@ -514,7 +448,7 @@ let execute_tool_eio
                      ~name
                      ~args:coerced_args
                  | Mod_misc ->
-                   let lane_access = lane_access_for_caller ~config caller_identity in
+                   let lane_access = lane_access_for_caller caller_identity in
                    let candle operation =
                      match owner_keeper_identity with
                      | Some (keeper_name, _) ->
@@ -527,7 +461,7 @@ let execute_tool_eio
                          "Candle tools require an authenticated Keeper; a supplied caller name is not a wallet identity") in
                    let dispatch () =
                      Tool_misc.dispatch
-                       ~browser_principal:(browser_principal_for_caller ~config caller_identity)
+                       ~browser_principal:(browser_principal_for_caller caller_identity)
                        ~lane_access
                        { Tool_misc.config
                        ; agent_name
@@ -663,12 +597,8 @@ let execute_tool_eio
                            wait_for_message_eio ~clock registry ~agent_name ~timeout)
                      }
                    in
-                   let broadcast_sender_origin =
-                     if caller_identity.verified_internal_keeper_runtime
-                     then Masc_domain.Keeper_runtime
-                     else Masc_domain.External_request
-                   in
-                   Mcp_tool_runtime.dispatch mcp_runtime_ctx ~name ~broadcast_sender_origin)
+                   Mcp_tool_runtime.dispatch mcp_runtime_ctx ~name
+                     ~broadcast_sender_origin:Masc_domain.External_request)
             in
             (* Primary dispatch: mint token and resolve module tag in a single
                routing snapshot lookup at the I/O boundary (Parse, Don't

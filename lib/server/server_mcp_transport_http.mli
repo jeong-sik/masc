@@ -15,7 +15,6 @@ type runtime = Server_mcp_transport_http_types.runtime = {
     ?otel_transport_context:Otel_dispatch_hook.transport_context ->
     principal:Auth.request_principal ->
     ?auth_token:string ->
-    ?internal_keeper_runtime:bool ->
     string ->
     Yojson.Safe.t;
   clear_resource_subscriptions_for_session : string -> unit;
@@ -68,10 +67,8 @@ val validate_mcp_session_delete_profile :
   profile:tool_profile -> string -> (unit, string) result
 val method_from_body : string -> string option
 val body_with_canonical_http_actor :
-  base_path:string ->
   auth_token:string option ->
   principal:Auth.request_principal ->
-  Httpun.Request.t ->
   string ->
   string
 val validate_session_requirement :

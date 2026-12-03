@@ -12,8 +12,7 @@ val is_dictionary_generated_nickname : string -> bool
 (** [is_dictionary_generated_nickname name] returns true only when the trailing
     components match the [adjectives]/[animals] word lists. Use on auth paths
     that must distinguish real generated nicknames from structured operator
-    names like [keeper-<id>-agent] (avoids the [silent:auth_token_resolve_error]
-    storm produced by misclassifying them as transient aliases). *)
+    names like [keeper-<id>-agent]. *)
 
 val generate_unique : string -> string
 (** [generate_unique agent_type] returns a nickname with a random hex suffix. *)

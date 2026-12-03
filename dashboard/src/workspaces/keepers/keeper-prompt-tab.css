@@ -833,6 +833,12 @@
   font-size: var(--fs-12);
 }
 
+.kpt-world-evidence > a {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+}
+
 .kpt-automatic-formation {
   margin-inline: var(--sp-2);
 }
@@ -855,7 +861,8 @@
 
 @media (max-width: 767px) {
   .kpt-automatic-formation .kpt-formation-trigger,
-  .kpt-automatic-formation .kpt-formation-source {
+  .kpt-automatic-formation .kpt-formation-source,
+  .kpt-world-evidence-disclosure .kpt-formation-trigger {
     min-height: var(--mobile-touch-target-min, 44px);
   }
 }

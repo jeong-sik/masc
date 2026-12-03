@@ -14,6 +14,38 @@ const factVersion = 'sha256:' + 'a'.repeat(64)
 const memoryId = 'sha256:' + 'f'.repeat(64)
 const retrievalId = '019abc01-e34a-7500-b8d9-94de1ca1c79a'
 const capturedReply = { keeper: 'test-keeper', turnRef: 'trace#48' }
+const worldFact = {
+  fact_id: 'wf-' + 'a'.repeat(24),
+  claim: '답변 당시 공유 공차는 8397µs였습니다.',
+  revision: 3,
+  updated_seq: 217,
+}
+const worldLabel = '답변 당시 월드 메모리'
+const currentWorldLink = '현재 월드 메모리에서 같은 기록 보기'
+
+function worldLookup(fact: typeof worldFact & { scope?: string; lifecycle?: string } = worldFact) {
+  return {
+    ok: true, backend: 'sqlite_wal_mvcc',
+    workspace_memory: { found: true, fact: { scope: 'workspace', lifecycle: 'working', ...fact }, edges: [] },
+  }
+}
+
+function worldToolBlock(overrides: Record<string, unknown> = {}) {
+  return {
+    type: 'tool_result', tool_use_id: 'actual-by-id-call', is_error: false,
+    content: JSON.stringify(worldLookup()), ...overrides,
+  }
+}
+
+function capturedWorld(blocks = [worldToolBlock()], role = 'tool', call = 'actual-by-id-call') {
+  const text = JSON.stringify({ role, tool_call_id: call, content_blocks: blocks })
+  const part: ProviderInputPart = { kind: 'message', role, index: 8, bytes: new TextEncoder().encode(text).length, sha256: 'a'.repeat(64) }
+  return { part, text }
+}
+
+function worldProof(overrides: Record<string, unknown> = {}) {
+  return Response.json({ schema: 'masc.reply-world-fact.v1', turn_ref: capturedReply.turnRef, index: 8, fact: worldFact, ...overrides })
+}
 
 function currentMemory(overrides: Record<string, unknown> = {}) {
   return {
@@ -87,6 +119,101 @@ function automaticFormationPayload() {
 }
 
 afterEach(() => vi.unstubAllGlobals())
+
+describe('captured World Memory input evidence', () => {
+  it('offers evidence only for a single plausible by-ID result in the final captured tool message', () => {
+    const request = vi.fn()
+    vi.stubGlobal('fetch', request)
+    const fixture = capturedWorld()
+    const view = render(html`<${KeeperInputPartContent} ...${fixture} />`)
+    expect(view.queryByRole('button', { name: worldLabel })).toBeNull()
+    const unsupported = [
+      capturedWorld([worldToolBlock()], 'assistant'),
+      capturedWorld([worldToolBlock()], 'tool', 'different-tool-call'),
+      capturedWorld([worldToolBlock({ is_error: true })]),
+      capturedWorld([worldToolBlock({ tool_use_id: '' })]),
+      capturedWorld([worldToolBlock({ content: JSON.stringify({ fact: worldFact }) })]),
+      capturedWorld([worldToolBlock({ content: JSON.stringify({ ok: true, workspace_memory: { found: true, fact: worldFact } }) })]),
+      capturedWorld([worldToolBlock({ content: 'plain result', tool_result_json: worldLookup() })]),
+      capturedWorld([worldToolBlock({ tool_result_json: worldLookup({ ...worldFact, revision: 4 }) })]),
+      capturedWorld([worldToolBlock({ content: JSON.stringify(worldLookup({ ...worldFact, scope: 'keeper:shadow' })) })]),
+      capturedWorld([worldToolBlock({ content: JSON.stringify(worldLookup({ ...worldFact, lifecycle: 'molted' })) })]),
+      capturedWorld([worldToolBlock(), worldToolBlock({ tool_use_id: 'another-world-call' })]),
+    ]
+    for (const capture of unsupported) {
+      view.rerender(html`<${KeeperInputPartContent} ...${capture} capturedReply=${capturedReply} />`)
+      expect(view.queryByRole('button', { name: worldLabel })).toBeNull()
+    }
+    view.rerender(html`<${KeeperInputPartContent} ...${fixture} capturedReply=${capturedReply} />`)
+    expect(view.getByRole('button', { name: worldLabel }).getAttribute('aria-expanded')).toBe('false')
+    expect(view.queryByRole('link', { name: currentWorldLink })).toBeNull()
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('reads the exact captured claim on demand and links only its identity to the current map', async () => {
+    const request = vi.fn<(input: string) => Promise<Response>>().mockImplementation(async () => worldProof())
+    vi.stubGlobal('fetch', request)
+    const view = render(html`<${KeeperInputPartContent} ...${capturedWorld()} capturedReply=${capturedReply} />`)
+    expect(request).not.toHaveBeenCalled()
+    const toggle = view.getByRole('button', { name: worldLabel })
+    fireEvent.click(toggle)
+    const evidence = await view.findByRole('region', { name: worldLabel })
+    const link = await within(evidence).findByRole('link', { name: currentWorldLink })
+    expect(within(evidence).getByText(worldFact.claim)).toBeTruthy()
+    expect(within(evidence).getByText('버전 3')).toBeTruthy()
+    expect(evidence.querySelector('time')).toBeNull()
+    expect(evidence.textContent).not.toContain(String(worldFact.updated_seq))
+    expect(link.getAttribute('href')).toBe(`#/knowledge/memory?claim=${worldFact.fact_id}`)
+    expect(request).toHaveBeenCalledTimes(1)
+    const url = new URL(request.mock.calls[0]![0], 'http://localhost')
+    expect(url.pathname).toBe('/api/v1/keepers/test-keeper/provider-input/memory-formation')
+    expect(Object.fromEntries(url.searchParams)).toEqual({ origin: 'world_fact', turn_ref: capturedReply.turnRef, index: '8' })
+    fireEvent.click(toggle)
+    expect(view.queryByRole('link', { name: currentWorldLink })).toBeNull()
+  })
+
+  it.each([
+    { fact: { ...worldFact, fact_id: 'wf-' + 'c'.repeat(24) } },
+    { fact: { ...worldFact, claim: '현재의 다른 문장' } },
+    { fact: { ...worldFact, revision: 4 } },
+    { fact: { ...worldFact, updated_seq: 218 } },
+    { turn_ref: 'trace#55' },
+    { index: 7 },
+  ])('rejects a mismatched proof %j without offering a current link', async (response) => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => worldProof(response)))
+    const view = render(html`<${KeeperInputPartContent} ...${capturedWorld()} capturedReply=${capturedReply} />`)
+    fireEvent.click(view.getByRole('button', { name: worldLabel }))
+    expect(await view.findByText('답변 당시 기록을 확인할 수 없어요.')).toBeTruthy()
+    expect(view.queryByRole('link', { name: currentWorldLink })).toBeNull()
+  })
+
+  it('aborts on close or when the reply changes and ignores late success', async () => {
+    const attempts: { signal: AbortSignal; resolve: (response: Response) => void }[] = []
+    vi.stubGlobal('fetch', vi.fn((_input: string, init: RequestInit) => new Promise<Response>((resolve) => {
+      attempts.push({ signal: init.signal!, resolve })
+    })))
+    const capture = capturedWorld()
+    const view = render(html`<${KeeperInputPartContent} ...${capture} capturedReply=${capturedReply} />`)
+    const disclosure = () => view.getByRole('button', { name: worldLabel })
+    fireEvent.click(disclosure())
+    await waitFor(() => expect(attempts).toHaveLength(1))
+    fireEvent.click(disclosure())
+    expect(attempts[0]?.signal.aborted).toBe(true)
+    fireEvent.click(disclosure())
+    await waitFor(() => expect(attempts).toHaveLength(2))
+    const nextReply = { ...capturedReply, turnRef: 'trace#59' }
+    view.rerender(html`<${KeeperInputPartContent} ...${capture} capturedReply=${nextReply} />`)
+    expect(attempts[1]?.signal.aborted).toBe(true)
+    expect(disclosure().getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(disclosure())
+    await waitFor(() => expect(attempts).toHaveLength(3))
+    attempts[0]?.resolve(worldProof())
+    attempts[1]?.resolve(worldProof())
+    attempts[2]?.resolve(new Response(null, { status: 404 }))
+    expect(await view.findByText('답변 당시 기록을 확인할 수 없어요.')).toBeTruthy()
+    expect(view.queryByRole('link', { name: currentWorldLink })).toBeNull()
+  })
+})
 
 describe('captured memory input evidence', () => {
   it('reads dates and versions from each captured row and keeps mixed results and the exact original', () => {

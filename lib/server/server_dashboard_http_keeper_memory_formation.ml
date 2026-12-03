@@ -17,6 +17,7 @@ type lookup =
 type request_lookup =
   | Tool_retrieval of lookup
   | Automatic_digest of { turn_ref : Ids.Turn_ref.t; index : int }
+  | World_fact of { turn_ref : Ids.Turn_ref.t; index : int }
 
 let parse_lookup req =
   let parameters = Uri.query (Uri.of_string req.Httpun.Request.target) in
@@ -57,6 +58,11 @@ let parse_lookup req =
     if List.exists (fun name -> List.mem_assoc name parameters) supplied_coordinates
     then Error "automatic digest accepts only captured turn and part coordinates"
     else Ok (Automatic_digest { turn_ref; index })
+  | [ [ "world_fact" ] ] ->
+    let allowed = [ "origin"; "turn_ref"; "index"; "expected_base_path"; "expected_masc_root" ] in
+    if List.for_all (fun (name, _) -> List.mem name allowed) parameters
+    then Ok (World_fact { turn_ref; index })
+    else Error "world fact accepts only captured turn and part coordinates"
   | [ [ _ ] ] -> Error "invalid origin"
   | _ -> Error "origin must occur exactly once with one value"
 ;;
@@ -125,15 +131,26 @@ let matches_payload lookup (json : Yojson.Safe.t) =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
 ;;
 
-let read_captured_message ~config ~keeper ~turn_ref ~index manifest =
+let rec unique_json_fields (json : Yojson.Safe.t) =
+  match json with
+  | `Assoc fields ->
+    List.length (List.sort_uniq String.compare (List.map fst fields)) = List.length fields
+    && List.for_all (fun (_, value) -> unique_json_fields value) fields
+  | `List values -> List.for_all unique_json_fields values
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ -> true
+;;
+
+let read_captured_message ?(reject_duplicate_fields = false) ~config ~keeper ~turn_ref ~index manifest =
   let* part =
     Snapshot.read_manifest_part ~config ~keeper ~turn_ref ~index manifest
     |> Result.map_error snapshot_error
   in
   match
-    Keeper_context_core_message_json.message_of_json (Yojson.Safe.from_string part.pc_text)
+    let json = Yojson.Safe.from_string part.pc_text in
+    if reject_duplicate_fields && not (unique_json_fields json) then Error Unavailable
+    else Ok (Keeper_context_core_message_json.message_of_json json)
   with
-  | message -> Ok message
+  | outcome -> outcome
   | exception (Yojson.Json_error _ | Invalid_argument _) -> Error Unavailable
 ;;
 
@@ -162,21 +179,25 @@ let captured_search_id lookup (message : Message.message) =
     | [] | _ :: _ -> None
 ;;
 
-let from_memory_search tool_use_id (message : Message.message) =
-  message.role = Message.Assistant
-  && (let names =
-        List.filter_map (function
-          | Message.ToolUse { id; name; _ } when String.equal id tool_use_id -> Some name
-          | Message.ToolUse _ | Message.ToolResult _
-          | Message.Text _ | Message.Thinking _ | Message.ReasoningDetails _
-          | Message.RedactedThinking _ | Message.ToolReference _
-          | Message.Image _ | Message.Document _ | Message.Audio _ -> None)
-          message.content
-      in
-      match names, Keeper_tool_descriptor.find_id "keeper.memory.search" with
-      | [ name ], Some descriptor ->
-        List.exists (String.equal name) (Keeper_tool_descriptor.keeper_model_names descriptor)
-      | _, _ -> false)
+let captured_tool_input ~descriptor_id tool_use_id (message : Message.message) =
+  if message.role <> Message.Assistant then None
+  else
+    let calls =
+      List.filter_map (function
+        | Message.ToolUse { id; name; input } when String.equal id tool_use_id ->
+          Some (name, input)
+        | Message.ToolUse _ | Message.ToolResult _
+        | Message.Text _ | Message.Thinking _ | Message.ReasoningDetails _
+        | Message.RedactedThinking _ | Message.ToolReference _
+        | Message.Image _ | Message.Document _ | Message.Audio _ -> None)
+        message.content
+    in
+    match calls, Keeper_tool_descriptor.find_id descriptor_id with
+    | [ name, input ], Some descriptor ->
+      if List.exists (String.equal name) (Keeper_tool_descriptor.keeper_model_names descriptor)
+      then Some input
+      else None
+    | _, _ -> None
 ;;
 
 let verify_capture ~config ~keeper lookup =
@@ -190,7 +211,96 @@ let verify_capture ~config ~keeper lookup =
      | None -> Error Not_found
      | Some tool_use_id ->
        let* assistant = read_captured_message ~config ~keeper ~turn_ref ~index:assistant_index manifest in
-       if from_memory_search tool_use_id assistant then Ok () else Error Not_found)
+       if Option.is_some (captured_tool_input ~descriptor_id:"keeper.memory.search" tool_use_id assistant)
+       then Ok ()
+       else Error Not_found)
+  | None, _ | Some _, None -> Error Not_found
+;;
+
+type captured_world_fact =
+  { fact_id : string
+  ; claim : string
+  ; revision : int
+  ; updated_seq : int
+  }
+
+let world_fact_of_payload (json : Yojson.Safe.t) =
+  let open Option.Syntax in
+  let fields = function
+    | `Assoc fields -> Some fields
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
+  in
+  let* payload = fields json in
+  let* memory = Option.bind (single_field "workspace_memory" payload) fields in
+  if single_field "ok" payload <> Some (`Bool true)
+     || single_field "backend" payload <> Some (`String "sqlite_wal_mvcc")
+     || single_field "found" memory <> Some (`Bool true)
+  then None
+  else
+    let* fact = Option.bind (single_field "fact" memory) fields in
+    match single_field "fact_id" fact, single_field "claim" fact,
+          single_field "revision" fact, single_field "updated_seq" fact,
+          single_field "scope" fact, single_field "lifecycle" fact,
+          single_field "edges" memory with
+    | Some (`String fact_id), Some (`String claim), Some (`Int revision),
+      Some (`Int updated_seq), Some (`String scope), Some (`String lifecycle), Some (`List _)
+      when World_memory_types.is_world_fact_id fact_id
+           && not (World_memory_types.is_private_scope scope)
+           && Option.exists World_memory_types.is_active_lifecycle
+                (World_memory_types.lifecycle_of_string lifecycle)
+           && revision > 0 && updated_seq > 0 ->
+      Some { fact_id; claim; revision; updated_seq }
+    | _, _, _, _, _, _, _ -> None
+;;
+
+let captured_world_fact (message : Message.message) =
+  if message.role <> Message.Tool then None
+  else
+    match message.content with
+    | [ Message.ToolResult { tool_use_id; content; outcome; json; content_blocks } ] ->
+      if tool_use_id = "" || message.tool_call_id <> Some tool_use_id
+         || Option.is_some content_blocks || Message.tool_result_outcome_is_error outcome
+      then None
+      else
+        (match Yojson.Safe.from_string content with
+         | payload ->
+           if unique_json_fields payload && Option.fold ~none:true ~some:(Yojson.Safe.equal payload) json
+           then Option.map (fun fact -> tool_use_id, fact) (world_fact_of_payload payload)
+           else None
+         | exception Yojson.Json_error _ -> None)
+    | [] | _ :: _ :: _
+    | [ (Message.Text _ | Message.Thinking _ | Message.ReasoningDetails _
+        | Message.RedactedThinking _ | Message.ToolUse _ | Message.ToolReference _
+        | Message.Image _ | Message.Document _ | Message.Audio _) ] -> None
+;;
+
+let read_world_fact ~config ~keeper ~turn_ref ~index =
+  let* manifest = Snapshot.read_manifest ~config ~keeper ~turn_ref
+                 |> Result.map_error snapshot_error in
+  match manifest.mf_snapshot.reply_request_node_id, assistant_index_for_result index manifest with
+  | Some _, Some assistant_index ->
+    let read_message ~index =
+      read_captured_message ~reject_duplicate_fields:true ~config ~keeper ~turn_ref ~index manifest
+    in
+    let* result = read_message ~index in
+    (match captured_world_fact result with
+     | None -> Error Not_found
+     | Some (tool_use_id, fact) ->
+       let* assistant = read_message ~index:assistant_index in
+       let input = captured_tool_input ~descriptor_id:"keeper.workspace.memory.read" tool_use_id assistant in
+       if input <> Some (`Assoc [ "id", `String fact.fact_id ]) then Error Not_found
+       else
+         Ok (`Assoc
+           [ "schema", `String "masc.reply-world-fact.v1"
+           ; "turn_ref", Ids.Turn_ref.to_yojson turn_ref
+           ; "index", `Int index
+           ; "fact", `Assoc
+               [ "fact_id", `String fact.fact_id
+               ; "claim", `String fact.claim
+               ; "revision", `Int fact.revision
+               ; "updated_seq", `Int fact.updated_seq
+               ]
+           ]))
   | None, _ | Some _, None -> Error Not_found
 ;;
 
@@ -334,6 +444,7 @@ let read_automatic ~(config : Workspace.config) ~keeper ~turn_ref ~index =
 let read ~config ~keeper = function
   | Tool_retrieval lookup -> read_retrieval ~config ~keeper lookup
   | Automatic_digest { turn_ref; index } -> read_automatic ~config ~keeper ~turn_ref ~index
+  | World_fact { turn_ref; index } -> read_world_fact ~config ~keeper ~turn_ref ~index
 ;;
 
 let handle_get state req reqd keeper =

@@ -4,6 +4,10 @@ type rgb = { red : int; green : int; blue : int }
 
 val mix : rgb -> rgb -> float -> rgb
 
+val plate_sample : (int * int * string) array -> width:float -> float -> float -> rgb
+(** Sample the embedded mip level fitted to the target pixel width.
+    Both coordinates range from -1 to 1, with (-1, -1) at top left. *)
+
 val backdrop :
   Keeper_portrait_style.t -> hue:float -> sky:rgb -> rim:rgb -> light:rgb ->
   radius:float -> pixel:float -> float -> float -> rgb option

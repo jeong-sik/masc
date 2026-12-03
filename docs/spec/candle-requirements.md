@@ -195,7 +195,7 @@ Candle 전용 정책 편집 화면, 환불·재판매·미귀속 판정 재개. 
 | keeper_candle_equip | slot=face/neck/head/hand/base/back, item=id 또는 default | 현재 equipment와 changed. 소유권 구매는 하지 않음 |
 | keeper_candle_gift | to + (amount_milli와 reason 또는 item); item에는 reason 불가 | 송수신자·이전 내역·양쪽 잔액. 두 이전 종류를 한 요청에 섞지 않음 |
 | GET /api/v1/keepers/{name}/items | 선택적 expected_workspace, CanReadState | ready/off/disabled 계정 또는 오류. ready는 account_revision/balance_milli/equipment/owned_items/catalog |
-| GET /api/v1/keepers/{name}/portrait.png | size(16–512, 기본160), style(classic/gothic/gore, 생략하면 Keeper 이름으로 결정), preview, expected_equipment와 서버 read 정책 | PNG/ETag/304 또는 refusal. Item API와 파라미터·fallback 계약이 다름 |
+| GET /api/v1/keepers/{name}/portrait.png | 정사각 초상화 size(16–512, 기본 160). scene=chapel 또는 eclipse는 16:9 전경이며 size는 너비(64–960, 기본 960). style(classic/gothic/gore, 생략하면 Keeper 이름으로 결정), preview, expected_equipment와 서버 read 정책 | PNG/ETag/304 또는 refusal. Item API와 파라미터·fallback 계약이 다름 |
 | masc-candle-grant | --keeper, --amount-milli, --reason, 선택적 --base DIR | 로컬 grant와 stdout 영수증. 다른 CLI의 --base-path가 아닌 --base 사용 |
 
 `masc-candle-grant`는 `bin/dune`의 별도 public executable이다. 현재 기본 binary installer의
@@ -211,7 +211,7 @@ Candle 전용 정책 편집 화면, 환불·재판매·미귀속 판정 재개. 
 | CND-UI-02 | Items는 잔액·가격·소유·착용·카탈로그와 미리보기를 제공한다. 미리보기는 돈·소유·착용을 변경하지 않는다 | 구현. 이번 화면 실측 미검증 |
 | CND-UI-03 | Items는 로딩·실패·Off·Disabled를 구별하고, 읽기 실패 시 옛 잔액을 현재값으로 남기지 않는다 | 구현 |
 | CND-UI-04 | workspace/token/계정 revision 변경과 오래된 요청 응답을 구별한다. 무료 구매·가격 변경도 계정 갱신을 유발한다 | Items 구현. 모든 portrait 부모 수명 경계까지의 보장은 추가 추적 필요 |
-| CND-UI-05 | 서버 PNG 캐시/ETag는 실행 바이너리·이름·크기·장비에 결속한다. Dashboard는 이전 object URL을 폐기하고 변경 장비의 이미지를 표시한다 | 구현 |
+| CND-UI-05 | 서버 PNG 캐시/ETag는 실행 바이너리·이름·장면·크기·화풍·장비에 결속한다. Dashboard는 이전 object URL을 폐기하고 변경 장비의 이미지를 표시한다 | 구현 |
 | CND-UI-06 | 표시 잔액의 관측 시각/갱신 계약을 정한다. Fixed 정책의 시간 감쇠만으로는 account_revision이 바뀌지 않는다 | 부분/신선도 기준 결정 필요. 수동 새로고침은 있음 |
 | CND-UI-07 | 원격 TUI는 서버가 보고한 장비를 받아 로컬 렌더하고 terminal 출력·장비 캐시를 구별한다. 서버 PNG 다운로드 경로로 잘못 설명하지 않는다 | Keeper의 Work & Sandbox에서 지갑과 장비를 한 번에 읽고, 공용 렌더러로 현재 착용과 미리보기를 터미널에 그린다 |
 | CND-UI-08 | Items에서 operator 구매·착용·선물·grant 버튼과 전용 정책 편집을 제공할지 결정한다 | 현재 없음/확장 후보. 현 계약은 Keeper 도구가 변경 수행 |

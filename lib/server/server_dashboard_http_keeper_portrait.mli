@@ -1,7 +1,9 @@
-(** [GET /api/v1/keepers/:name/portrait.png?size=N&preview=ITEM&style=STYLE]: a Keeper's candle-imp
+(** [GET /api/v1/keepers/:name/portrait.png?size=N&preview=ITEM&style=STYLE&scene=SCENE]: a Keeper's candle-imp
     portrait (lib/keeper_portrait) as a PNG with straight alpha.
     [style] accepts [classic], [gothic] or [gore]. An omitted style is
     resolved from the Keeper name. Style previews are local to the request.
+    [scene=chapel] and [scene=eclipse] frame the same Keeper and outfit in a
+    16:9 landscape. [size] is its width (64–960 pixels, default 960).
     Optional [expected_equipment] is the existing strict equipment JSON codec.
     A malformed expectation is 400; a current equipment mismatch is 409 even
     for a held ETag. Dashboard requests always bind their observed equipment.
@@ -14,7 +16,7 @@
     types. HTTP/1.1 only, like the Keeper's other GET routes: the HTTP/2
     gateway serves none of them.
 
-    The picture depends on nothing but the running binary, the name, size, effective style and equipment, so its strong entity tag is made from those inputs before anything
+    The picture depends on nothing but the running binary, the name, framing, size, effective style and equipment, so its strong entity tag is made from those inputs before anything
     is drawn: a request that already holds the tag gets [304 Not Modified]
     without a drawing. [Cache-Control: no-cache] makes the browser keep the
     file and revalidate it. A new binary gives new tags, so a change to the
@@ -41,7 +43,7 @@ val current_build : unit -> build
 (** This process's {!build}, from {!Build_identity.current}, which hashes the
     executable once and keeps the digest. *)
 
-(** PNG bytes already drawn, by name, edge length, effective style and equipment. Bounded by the total
+(** PNG bytes already drawn, by name, framing, width, effective style and equipment. Bounded by the total
     size of the bytes it holds; the oldest entries go first. *)
 module Cache : sig
   type t
@@ -57,6 +59,8 @@ type answer =
   | Invalid_size of string
       (** [size] is not a whole number of pixels in the renderer's range: 400.
           Out-of-range sizes are refused, not clamped. *)
+  | Invalid_scene of string (** Unknown landscape: 400. *)
+  | Invalid_scene_width of string (** Invalid landscape width: 400. *)
   | Invalid_style of string (** Unknown art style: 400. *)
   | Invalid_preview of string (** Unknown accessory id: 400. *)
   | Invalid_equipment of string (** Malformed expected equipment: 400. *)
@@ -74,6 +78,7 @@ val answer :
   build:build ->
   name:string ->
   size:string option ->
+  scene:string option ->
   style:string option ->
   preview:string option ->
   expected_equipment:(Keeper_portrait_look.equipment, string) result option ->
@@ -84,7 +89,7 @@ val answer :
 (** [None] asks for current equipment without binding to a prior observation.
     [Some expected] requires the existing strict equipment codec's result.
     A mismatch is refused before ETag, cache or PNG publication.
-    Decides the response. Checks run in this order: name syntax, size, style, preview id, expected equipment syntax,
+    Decides the response. Checks run in this order: name syntax, scene, size, style, preview id, expected equipment syntax,
     Keeper presence, current equipment, the request's tag, drawing. [keeper_present] runs only
     for a well-formed request; with an {!Executable} build, a request whose
     [holds_tag] accepts the tag is answered before any drawing or cache read. *)

@@ -2,6 +2,7 @@ module Http = Http_server_eio
 module Look = Keeper_portrait_look
 module Draw = Keeper_portrait_draw
 module Style = Keeper_portrait_style
+module Scene = Keeper_portrait_scene
 
 let prefix = Server_dashboard_http_keeper_api_types.keeper_api_prefix
 let file_name = "portrait.png"
@@ -39,8 +40,10 @@ let current_build () =
   | Some digest -> Executable digest
   | None -> Unscoped
 
+type framing = Portrait of Draw.size | Landscape of Scene.t * Scene.size
+
 module Cache = struct
-  type key = string * int * Style.t * string
+  type key = string * framing * Style.t * string
 
   type t =
     { byte_budget : int
@@ -87,6 +90,8 @@ let process_cache = Cache.create ~byte_budget:cache_byte_budget
 type answer =
   | Invalid_name
   | Invalid_size of string
+  | Invalid_scene of string
+  | Invalid_scene_width of string
   | Invalid_style of string
   | Invalid_preview of string
   | Invalid_equipment of string
@@ -97,51 +102,63 @@ type answer =
   | Not_modified of string
   | Png of { etag : string; png : string }
 
-(* Digits only: [int_of_string] would also take "0x40", "1_6" and "+64". The
-   length bound keeps the conversion from overflowing before the range check. *)
-let parse_size raw =
-  let digits = String.length (string_of_int Draw.max_size) in
-  let is_digit c = c >= '0' && c <= '9' in
-  if String.length raw = 0 || String.length raw > digits || not (String.for_all is_digit raw)
-  then None
-  else Draw.size_of_int (int_of_string raw)
+(* The HTTP parameter is a decimal width. Each renderer checks its own range. *)
+let requested_width ~default ~maximum = function
+  | None -> Some default
+  | Some raw when String.length raw > 0
+               && String.length raw <= String.length (string_of_int maximum)
+               && String.for_all (fun c -> c >= '0' && c <= '9') raw ->
+    int_of_string_opt raw
+  | Some _ -> None
 
-(* A constant outside the renderer's range is a build mistake, so it stops the
-   module from loading rather than turning every plain request into a 400. *)
-let default_draw_size =
-  match Draw.size_of_int default_size with
-  | Some size -> size
-  | None -> invalid_arg "keeper portrait default_size is outside the renderer's range"
+let framing_of_request ~scene ~size =
+  let raw = Option.value size ~default:"" in
+  match scene with
+  | None ->
+    Option.bind (requested_width ~default:default_size ~maximum:Draw.max_size size) Draw.size_of_int
+    |> Option.map (fun edge -> Portrait edge)
+    |> Option.to_result ~none:(Invalid_size raw)
+  | Some id ->
+    match Scene.of_string id with
+    | None -> Error (Invalid_scene id)
+    | Some scene ->
+      Option.bind (requested_width ~default:Scene.max_width ~maximum:Scene.max_width size) Scene.size_of_width
+      |> Option.map (fun width -> Landscape (scene, width))
+      |> Option.to_result ~none:(Invalid_scene_width raw)
 
-let size_of_request = function
-  | None -> Ok default_draw_size
-  | Some raw -> Option.to_result ~none:raw (parse_size raw)
+let draw ~style ~name ~equipment framing =
+  let body = Look.body_of_name name in
+  match framing with
+  | Portrait size ->
+    let image = Draw.render ~style body equipment size in
+    Rgb_png.encode_rgba ~width:image.edge ~height:image.edge ~rgba:image.rgba
+  | Landscape (scene, width) ->
+    let image = Scene.render scene ~style body equipment width in
+    Rgb_png.encode_rgba ~width:image.width ~height:image.height ~rgba:image.rgba
 
-let draw ~style ~name ~equipment size =
-  let image = Draw.render ~style (Look.body_of_name name) equipment size in
-  Rgb_png.encode_rgba ~width:image.edge ~height:image.edge ~rgba:image.rgba
-
-(* The cached bytes, or a drawing that is then kept. *)
-let png_of cache ~name ~style ~equipment size =
-  let edge = Draw.int_of_size size in
-  let key = name, edge, style, Keeper_portrait_equipment.key equipment in
+let png_of cache ~name ~style ~equipment framing =
+  let key = name, framing, style, Keeper_portrait_equipment.key equipment in
   match Cache.find cache key with
   | Some png -> Ok png
   | None ->
-    match Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () -> draw ~style ~name ~equipment size) with
+    match Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () -> draw ~style ~name ~equipment framing) with
     | Ok png -> Cache.add cache key png; Ok png
     | Error _ as refused -> refused
 
-let build_tag digest ~name ~style ~equipment size =
+let build_tag digest ~name ~style ~equipment framing =
+  let layout, width = match framing with
+    | Portrait edge -> "portrait", Draw.int_of_size edge
+    | Landscape (scene, size) -> Scene.to_string scene, Scene.width_of_size size in
   Http.Response.etag_of_body
-    (String.concat "\000" [ digest; name; Style.to_string style; string_of_int (Draw.int_of_size size); Keeper_portrait_equipment.key equipment ])
+    (String.concat "\000" [ digest; name; layout; Style.to_string style;
+       string_of_int width; Keeper_portrait_equipment.key equipment ])
 
-let answer ~cache ~build ~name ~size ~style ~preview ~expected_equipment ~keeper_present ~equipment ~holds_tag =
+let answer ~cache ~build ~name ~size ~scene ~style ~preview ~expected_equipment ~keeper_present ~equipment ~holds_tag =
   if not (Keeper_config.validate_name name) then Invalid_name
   else
-    match size_of_request size with
-    | Error raw -> Invalid_size raw
-    | Ok size ->
+    match framing_of_request ~scene ~size with
+    | Error refusal -> refusal
+    | Ok framing ->
       let style = match style with
         | None -> Ok (Style.of_name name)
         | Some raw -> Option.to_result ~none:raw (Style.of_string raw) in
@@ -173,14 +190,14 @@ let answer ~cache ~build ~name ~size ~style ~preview ~expected_equipment ~keeper
           | Some item -> Keeper_portrait_item.preview item equipment in
         match build with
         | Executable digest ->
-          let etag = build_tag digest ~name ~style ~equipment size in
+          let etag = build_tag digest ~name ~style ~equipment framing in
           if holds_tag etag then Not_modified etag
           else (
-            match png_of cache ~name ~style ~equipment size with
+            match png_of cache ~name ~style ~equipment framing with
             | Ok png -> Png { etag; png }
             | Error message -> Encode_failed message)
         | Unscoped ->
-          match png_of cache ~name ~style ~equipment size with
+          match png_of cache ~name ~style ~equipment framing with
           | Error message -> Encode_failed message
           | Ok png ->
             let etag = Http.Response.etag_of_body png in
@@ -220,6 +237,7 @@ let handle_get state request reqd name =
   match
     answer ~expected_equipment ~cache:process_cache ~build:(current_build ()) ~name
       ~size:(Server_utils.query_param request "size")
+      ~scene:(Server_utils.query_param request "scene")
       ~preview:(Server_utils.query_param request "preview")
       ~style:(Server_utils.query_param request "style")
       ~keeper_present:(keeper_present config name)
@@ -231,6 +249,10 @@ let handle_get state request reqd name =
     refuse `Bad_request
       (Printf.sprintf "size must be a whole number of pixels from %d to %d, not %S"
          Draw.min_size Draw.max_size raw)
+  | Invalid_scene raw -> refuse `Bad_request (Printf.sprintf "unknown Keeper scene: %S" raw)
+  | Invalid_scene_width raw -> refuse `Bad_request
+      (Printf.sprintf "scene width must be a whole number of pixels from %d to %d, got %S"
+         Scene.min_width Scene.max_width raw)
   | Invalid_equipment detail -> refuse `Bad_request ("invalid expected equipment: " ^ detail)
   | Equipment_changed -> refuse `Conflict "Keeper equipment changed; refresh the Keeper observation before reading its portrait"
   | Unknown_keeper -> refuse `Not_found (Printf.sprintf "keeper %S not found" name)

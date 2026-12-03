@@ -67,14 +67,14 @@ let decode_receipts ?before_seq target json =
       | [] | [_] -> true
       | a :: (b :: _ as rest) -> a.seq > b.seq && ordered rest
     in
-    let* next_before_seq =
-      match assoc_member_opt "next_before_seq" json with
-      | Some `Null -> Ok None
-      | Some (`Int seq) when seq > 0 ->
+    let* next_before_seq = required_nullable_int_field json "next_before_seq" in
+    let* () =
+      match next_before_seq with
+      | None -> Ok ()
+      | Some seq ->
         (match List.rev rows with
-         | last :: _ when last.seq = seq -> Ok (Some seq)
+         | last :: _ when last.seq = seq -> Ok ()
          | _ -> Error "purchase cursor must match the final purchase")
-      | None | Some _ -> Error "invalid purchase cursor"
     in
     let within_cursor =
       match before_seq, rows with

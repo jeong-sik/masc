@@ -310,7 +310,8 @@ type t =
   ; admission_account : Admission_account.t option
     (** Public name of the upstream capacity shared by this binding. *)
   ; generation_authority : Generation_dispatch.authority option
-    (** Optional caller-owned authority for native Ollama generation POSTs. *)
+    (** Optional caller-owned authority for generation POSTs on a named
+        admission account. See {!supports_shared_generation_dispatch}. *)
   ; admission_priority_run_limit : int option
     (** How many permits in a row this endpoint identity may hand to
       [Priority] requests while a [Standard] request waits (see

@@ -39,12 +39,5 @@ type deps = {
   get_runtime_result : unit -> (runtime, string) result;
   get_base_path : unit -> string;
   get_server_state : unit -> Mcp_server.server_state option;
-  verify_mcp_auth :
-    base_path:string -> Httpun.Request.t -> (Auth.request_principal, auth_failure) result;
-  verify_mcp_observer_stream_auth :
-    base_path:string -> Httpun.Request.t -> (Auth.request_principal, auth_failure) result;
-  verify_operator_mcp_auth :
-    base_path:string -> Httpun.Request.t -> (Auth.request_principal, auth_failure) result;
-  verify_seat_mcp_auth :
-    base_path:string -> Httpun.Request.t -> (Auth.request_principal, auth_failure) result;
+  principal : Auth.request_principal;
 }

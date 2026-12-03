@@ -1,0 +1,9 @@
+; Chat_transport against a local HTTP server that answers with scripted
+; bytes: the server's recorded responses, cut ones, and error answers.
+
+(test
+ (name test_chat_transport)
+ (package masc-desktop)
+ (deps
+  (glob_files ../../../fixtures/keeper_chat/agui_responses/*.sse))
+ (libraries masc_desktop_net masc_desktop_chat eio eio.unix eio_main cstruct uri alcotest))

@@ -37,9 +37,14 @@ Existing files can be published by passing their body through the same API or
 tool. Runtime directories and private conversations are not recursively indexed.
 The report producer chooses which output is a standalone artifact.
 
-The November 24 Proposal A+ retired the Dashboard's browser draft editor and
-Office document converters. Keepers and API clients publish through the
-existing publication endpoints.
+On the Dashboard, users with workspace content management access can open a
+Markdown artifact in the shared draft editor or import a supported document
+as a draft. Publishing a draft creates a revision in Knowledge → Artifacts.
+
+To pass a file between Keeper sandboxes, the sender calls
+`keeper_artifact_transfer` with `export` and supplies the returned hash in the
+`artifacts` of a delegation. The receiving Keeper calls `materialize` with
+that hash and a destination path.
 
 ## Storage and authority
 

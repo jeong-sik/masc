@@ -46,18 +46,31 @@ let save_and_load () =
 
 let problems () =
   Scratch_folder.with_folder @@ fun _ base folder ->
-  let write name contents =
-    Out_channel.with_open_bin (Filename.concat (Filename.concat base "app") name) (fun out -> output_string out contents)
+  let app = Filename.concat base "app" in
+  let write contents =
+    Out_channel.with_open_bin (Filename.concat app Settings.connection_file) (fun out -> output_string out contents)
   in
-  Unix.mkdir (Filename.concat base "app") 0o700;
-  write Settings.server_file "ftp://x/\n";
-  Alcotest.(check (result (pair string string) problem)) "not http" (Error (Bad_server "ftp://x/")) (loaded folder);
-  write Settings.server_file "http://127.0.0.1:8935/\n";
-  let saved = Uri.of_string "http://127.0.0.1:8935/" in
-  Alcotest.(check (result (pair string string) problem)) "no token, with the saved address" (Error (No_token saved))
+  let check = Alcotest.(check (result (pair string string) problem)) in
+  let unreadable name =
+    Alcotest.(check bool) name true
+      (match loaded folder with
+       | Error (Unreadable _) -> true
+       | Ok _ | Error (No_server | Bad_server _ | No_token _) -> false)
+  in
+  Unix.mkdir app 0o700;
+  write {|{"server":"ftp://x/","token":"t-1"}|};
+  check "not http" (Error (Bad_server "ftp://x/")) (loaded folder);
+  write {|{"server":" ","token":"t-1"}|};
+  check "a blank address" (Error No_server) (loaded folder);
+  write {|{"token":" ","server":"http://127.0.0.1:8935/"}|};
+  check "a blank token, with the saved address" (Error (No_token (Uri.of_string "http://127.0.0.1:8935/")))
     (loaded folder);
-  write Settings.token_file "\n";
-  Alcotest.(check (result (pair string string) problem)) "a blank token" (Error (No_token saved)) (loaded folder)
+  write "";
+  unreadable "an empty file";
+  write {|{"server":"http://127.0.0.1:8935/","token":"t-1","agent":"x"}|};
+  unreadable "a key besides the two";
+  write {|{"server":"http://127.0.0.1:8935/"}|};
+  unreadable "no token key"
 
 (* A folder the group or others can enter is not used for the token. *)
 let shared_folder () =
@@ -71,31 +84,21 @@ let shared_folder () =
   Alcotest.(check bool) "no connection written" false (Sys.file_exists (Filename.concat app Settings.connection_file));
   Alcotest.(check int) "the folder is left as it was" 0o750 (Scratch_folder.mode app)
 
-let switch_is_paired () =
+let saved_as_a_pair () =
   Scratch_folder.with_folder @@ fun _ base folder ->
   let app = Filename.concat base "app" in
-  let write name contents =
-    Out_channel.with_open_bin (Filename.concat app name) (fun out -> output_string out contents)
-  in
-  let first_url = "http://127.0.0.1:8935/" in
-  let next_url = "http://127.0.0.1:8936/" in
-  let next : Settings.t = { server = Uri.of_string next_url; token = "t-2" } in
-  Unix.mkdir app 0o700;
-  write Settings.server_file (first_url ^ "\n");
-  write Settings.token_file "t-1\n";
   let check = Alcotest.(check (result (pair string string) problem)) in
-  check "legacy pair loads" (Ok (first_url, "t-1")) (loaded folder);
-  Unix.mkdir (Filename.concat app Settings.connection_file) 0o700;
-  Alcotest.(check bool) "failed replacement" true (Result.is_error (Settings.save folder next));
-  Unix.rmdir (Filename.concat app Settings.connection_file);
-  check "failed replacement leaves the complete legacy pair" (Ok (first_url, "t-1")) (loaded folder);
-  (match Settings.save folder next with Ok () -> () | Error message -> Alcotest.fail message);
-  check "new pair takes effect together" (Ok (next_url, "t-2")) (loaded folder);
-  Alcotest.(check bool) "legacy files remain" true
-    (List.for_all (fun name -> Sys.file_exists (Filename.concat app name)) [ Settings.server_file; Settings.token_file ]);
-  write Settings.connection_file "";
-  Alcotest.(check bool) "damaged new settings do not revive legacy credentials" true
-    (match loaded folder with Error (Unreadable _) -> true | _ -> false)
+  let save address token = Settings.save folder { server = Uri.of_string address; token } in
+  let first = "http://127.0.0.1:8935/" and next = "http://127.0.0.1:8936/" in
+  (match save first "t-1" with Ok () -> () | Error message -> Alcotest.fail message);
+  Unix.chmod app 0o750;
+  Alcotest.(check bool) "a refused save" true (Result.is_error (save next "t-2"));
+  Unix.chmod app 0o700;
+  check "a refused save leaves the saved pair" (Ok (first, "t-1")) (loaded folder);
+  (match save next "t-2" with Ok () -> () | Error message -> Alcotest.fail message);
+  check "the new pair takes effect together" (Ok (next, "t-2")) (loaded folder);
+  Alcotest.(check (list string)) "one file, no temporary" [ Settings.connection_file ]
+    (List.sort String.compare (Array.to_list (Sys.readdir app)))
 
 let simultaneous_saves () =
   Scratch_folder.with_folder @@ fun _ _ folder ->
@@ -117,7 +120,7 @@ let () =
           Alcotest.test_case "save and load" `Quick save_and_load;
           Alcotest.test_case "problems" `Quick problems;
           Alcotest.test_case "shared folder" `Quick shared_folder;
-          Alcotest.test_case "switch preserves the address and token pair" `Quick switch_is_paired;
+          Alcotest.test_case "saved as a pair" `Quick saved_as_a_pair;
           Alcotest.test_case "simultaneous saves retain one whole pair" `Quick simultaneous_saves;
         ] );
     ]

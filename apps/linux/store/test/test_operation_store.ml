@@ -80,7 +80,12 @@ let leftover_temporary () =
   ok (Store.save store (record "op-2"));
   Alcotest.(check int) "the new record is 0600 all the same" 0o600
     (Scratch_folder.mode (Filename.concat app (Store.file_name ~request_id:"op-2")));
-  Alcotest.(check bool) "no temporary left" false (Sys.file_exists temporary)
+  (* Each save writes a temporary of its own name, so one a crash left
+     behind is never reused; loading reads record names only. *)
+  let loaded = loaded store in
+  Alcotest.(check (list string)) "loading skips the temporary" [ "op-1"; "op-2" ]
+    (List.sort String.compare (ids loaded));
+  Alcotest.(check int) "and lists it nowhere" 0 (List.length loaded.unreadable)
 
 let () =
   Alcotest.run "operation_store"

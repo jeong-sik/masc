@@ -112,8 +112,8 @@ use the link printed in your terminal. It works once and expires after two minut
 If setup stops, run `masc doctor --base-path /path/to/your/workspace` to check
 the workspace and its first Keeper. To check the server alone, run
 `curl -i http://127.0.0.1:8935/health/ready` (use your configured port).
-HTTP 200 with `"ready":true` means the server can serve requests. HTTP 503
-with `"ready":false` means it cannot serve them yet. If the response includes
+HTTP 200 with `"ready":true` means the workspace is ready. HTTP 503
+with `"ready":false` means the server reports it is not ready. If the response includes
 a `step`, it names the current startup step.
 If a Keeper is waiting for your answer or approval, check the TUI
 [approval queue](docs/TUI-GUIDE.md#approvals). For upgrades, model-check errors,

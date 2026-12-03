@@ -1,6 +1,7 @@
 import { html } from 'htm/preact'
 import type { ProviderInputPart } from '../../api/dashboard-provider-input'
 import { isRecord } from '../../components/common/normalize'
+import { parseUniqueJson } from '../../lib/json-unique'
 import { KeeperReplyMemoryFormation, type CapturedReply } from './keeper-reply-memory-formation'
 import { capturedWorldFact, KeeperReplyWorldMemory, type CapturedWorldFact } from './keeper-reply-world-memory'
 
@@ -28,6 +29,22 @@ type MemoryMatch =
   | { readonly kind: 'history'; readonly text: string }
   | { readonly kind: 'unknown'; readonly text: string }
 
+const SEARCH_SCOPES = {
+  current: '현재 기억',
+  absorbed: '흡수된 기억',
+  dropped: '현재 목록에서 빠진 기억',
+  history: '대화 기록',
+  all: '기억과 대화 전체',
+} as const
+
+type SearchEvidence = {
+  readonly query: string
+  readonly scope: keyof typeof SEARCH_SCOPES
+  readonly matchCount: number
+  readonly truncated: boolean
+  readonly sourceIncomplete: boolean
+}
+
 type ReadableBlock =
   | { readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'json'; readonly text: string }
@@ -35,6 +52,7 @@ type ReadableBlock =
   | {
       readonly kind: 'memory'
       readonly matches: readonly MemoryMatch[]
+      readonly search: SearchEvidence | null
       readonly retrievalId: string | null
       readonly toolTextMatches: readonly unknown[]
     }
@@ -85,7 +103,36 @@ function readMemoryMatch(row: unknown, searchSource: string): MemoryMatch | null
   }
 }
 
-function readMemoryBlock(payload: unknown, toolTextPayload: unknown): Extract<ReadableBlock, { kind: 'memory' }> | null {
+function isSearchScope(value: unknown): value is keyof typeof SEARCH_SCOPES {
+  return typeof value === 'string' && Object.hasOwn(SEARCH_SCOPES, value)
+}
+
+function capturedMemorySearch(block: Record<string, unknown>, visible: unknown, toolCallId: string | null): SearchEvidence | null {
+  if (!toolCallId?.trim() || block.tool_use_id !== toolCallId || block.is_error !== false
+    || typeof block.content !== 'string' || !isRecord(visible) || typeof visible.query !== 'string'
+    || !isSearchScope(visible.source) || !Array.isArray(visible.matches) || visible.match_count !== visible.matches.length
+    || (visible.truncated !== undefined && typeof visible.truncated !== 'boolean')) return null
+
+  const verification = visible.source_verification
+  if (verification !== undefined && (!isRecord(verification) || verification.status !== 'incomplete'
+    || !Array.isArray(verification.deferred_sources) || verification.deferred_sources.length === 0)) return null
+  try {
+    const captured = parseUniqueJson(block.content)
+    if (block.tool_result_json != null && JSON.stringify(captured) !== JSON.stringify(block.tool_result_json)) return null
+  } catch {
+    return null
+  }
+
+  return {
+    query: visible.query,
+    scope: visible.source,
+    matchCount: visible.matches.length,
+    truncated: visible.truncated === true,
+    sourceIncomplete: verification !== undefined,
+  }
+}
+
+function readMemoryBlock(payload: unknown, toolTextPayload: unknown, search: SearchEvidence | null): Extract<ReadableBlock, { kind: 'memory' }> | null {
   if (!isRecord(payload)
     || typeof payload.query !== 'string'
     || typeof payload.source !== 'string'
@@ -102,7 +149,7 @@ function readMemoryBlock(payload: unknown, toolTextPayload: unknown): Extract<Re
       matches.push({ kind: 'unknown', text: JSON.stringify(row, null, 2) })
     }
   }
-  if (!hasReadableMatch) return null
+  if (!hasReadableMatch && search?.matchCount !== 0) return null
   const retrievalId = typeof payload.retrieval_id === 'string' && payload.retrieval_id.trim()
     ? payload.retrieval_id
     : null
@@ -112,7 +159,7 @@ function readMemoryBlock(payload: unknown, toolTextPayload: unknown): Extract<Re
     && Array.isArray(toolTextPayload.matches)
     ? toolTextPayload.matches
     : []
-  return { kind: 'memory', matches, retrievalId, toolTextMatches }
+  return { kind: 'memory', matches, search, retrievalId, toolTextMatches }
 }
 
 function readContentBlock(block: unknown, soleToolCallId: string | null): ReadableBlock | null {
@@ -127,7 +174,8 @@ function readContentBlock(block: unknown, soleToolCallId: string | null): Readab
   const payload = block.tool_result_json ?? textPayload
   const world = soleToolCallId === null ? null : capturedWorldFact(block, textPayload, soleToolCallId)
   if (world !== null) return { kind: 'world', fact: world, text: JSON.stringify(payload, null, 2) }
-  const memory = readMemoryBlock(payload, block.tool_result_json === null ? undefined : textPayload)
+  const memory = readMemoryBlock(payload, block.tool_result_json === null ? undefined : textPayload,
+    capturedMemorySearch(block, textPayload, soleToolCallId))
   if (memory !== null) return memory
   if (isRecord(payload) || Array.isArray(payload)) {
     return { kind: 'json', text: JSON.stringify(payload, null, 2) }
@@ -226,6 +274,27 @@ function hasSingleVersionInCapture(match: MemoryMatch, block: Extract<ReadableBl
     && isRecord(version) && version.text === match.text
 }
 
+function CapturedSearchDetails({ search }: { readonly search: SearchEvidence }) {
+  return html`
+    <dl class="kpt-input-memory-dates">
+      <div>
+        <dt>검색어</dt>
+        <dd class="kpt-input-excerpt">${search.query || '검색어 없이 조회'}</dd>
+      </div>
+      <div>
+        <dt>검색 범위</dt>
+        <dd>${SEARCH_SCOPES[search.scope]}</dd>
+      </div>
+      <div>
+        <dt>이 요청의 반환 건수</dt>
+        <dd>${search.matchCount}건</dd>
+      </div>
+    </dl>
+    ${search.truncated && html`<p class="kpt-formation-note">다음 페이지에 검색 결과가 더 있습니다.</p>`}
+    ${search.sourceIncomplete && html`<p class="kpt-formation-note">일부 원자료를 확인할 수 없어 관련 결과를 반환하지 못했습니다.</p>`}
+  `
+}
+
 function ReadablePartBlock({ block, capturedReply, index }: {
   readonly block: ReadableBlock
   readonly capturedReply?: CapturedReply
@@ -248,14 +317,15 @@ function ReadablePartBlock({ block, capturedReply, index }: {
       return html`
         <div class="kpt-input-memory">
           <span class="kpt-input-memory-label">기억 검색 결과</span>
-          <ul class="kpt-input-memory-matches">
+          ${block.search !== null && html`<${CapturedSearchDetails} search=${block.search} />`}
+          ${block.matches.length > 0 && html`<ol class="kpt-input-memory-matches" role="list" aria-label="기억 검색 반환 순서">
             ${block.matches.map((match, index) => html`
               <li key=${index}><${MemorySearchMatch}
                 match=${match}
                 formation=${formation && hasSingleVersionInCapture(match, block) ? formation : null}
               /></li>
             `)}
-          </ul>
+          </ol>`}
         </div>
       `
     }

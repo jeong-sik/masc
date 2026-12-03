@@ -9298,6 +9298,26 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   let accepted model reply = fst (Update.step ~now:t0 model
     (Msg.Http_reply { epoch = model.epoch; reply })) in
   let m_scene = accepted m_loaded (Msg.Reply_keeper_memory_facts {keeper = "alpha"; result = Ok scoped}) in
+  let enter model = Update.step ~now:t0 model
+    (Msg.Key_event { Keymap.Input.key = Keymap.Input.Enter; mods = Keymap.Input.no_mods }) in
+  (* A fact can be opened before the capture index has arrived. The index
+     then changes the list order while the detail retains its own identity. *)
+  let early, _ = enter m_scene in
+  let index_for_both = {index with pci_entries =
+    List.map (fun (e : Wire_keeper_context.prompt_index_entry) -> if e.pie_absolute_turn = 8
+      then {e with pie_ordinary_memory_ids = Some ["f-rec"]} else e) index.pci_entries} in
+  let captures model keeper idx = Update.step ~now:t0 model
+    (Msg.Http_reply {epoch = model.Model.epoch; reply = Msg.Reply_keeper_prompt_captures {keeper; result = Ok idx}}) in
+  let wrong, wrong_cmds = captures early "beta" {index_for_both with pci_keeper = "beta"} in
+  Alcotest.(check bool) "another keeper's captures never start a transcript" false
+    (has_path (Wire_keeper_context.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#8") (get_paths wrong_cmds));
+  let late_data, late_cmds = captures wrong "alpha" index_for_both in
+  Alcotest.(check bool) "late captures request the opened fact's original turn" true
+    (has_path (Wire_keeper_context.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#8") (get_paths late_cmds));
+  let diagram, _ = Update.step ~now:t0 late_data (Msg.Key_event (char_key ".")) in
+  Alcotest.(check bool) "relationship dive stays on the open fact after the list reorders" true
+    (match diagram.knowledge.memory_diagram with
+     | Some {source = Knowledge_store.Diagram_source_category_graph (Some "f-rec"); _} -> true | _ -> false);
   let m_scene = accepted m_scene (Msg.Reply_keeper_prompt_captures {keeper = "alpha"; result = Ok index}) in
   let opened, requests = Update.step ~now:t0 m_scene
     (Msg.Key_event { Keymap.Input.key = Keymap.Input.Enter; mods = Keymap.Input.no_mods }) in
@@ -9312,6 +9332,12 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   let later, requests = Update.step ~now:t0 opened (Msg.Key_event (char_key "t")) in
   Alcotest.(check bool) "cycling requests the search turn"
     true (has_path (Wire_keeper_context.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#6") (get_paths requests));
+  let retained, repeats = captures later "alpha" index_for_both in
+  Alcotest.(check bool) "a refreshed list preserves the selected full turn reference" true
+    (match Option.bind retained.knowledge.memory_reading Knowledge_store.reading_turn with
+     | Some ("alpha", turn) -> String.equal turn.turn_ref "trace#6" | _ -> false);
+  Alcotest.(check bool) "preserving a selected turn avoids a duplicate transcript request" false
+    (has_path (Wire_keeper_context.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#6") (get_paths repeats));
   let reply ref_ : Wire_keeper_context.turn_transcript =
     {keeper = "alpha"; turn_ref = ref_; found = true; user = [];
      assistant = [{role = "assistant"; ts_unix = 1.; content = "original answer"}]} in
@@ -9348,6 +9374,15 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     ["newer",1,1; "withdrawn",2,2] (world_claims world);
   Alcotest.(check (list (triple string int int))) "changing memories retain their latest event"
     ["withdrawn",2,2; "newer",1,1] (world_claims (Knowledge_store.cycle_world_order world));
+  let current id supporters : Wire_knowledge.world_claim = {claim_id = id; claim = "current " ^ id; stage = "canonical";
+    supporting_keepers = supporters; support_count = List.length supporters; has_source_bound = false;
+    category = None; scope = None} in
+  let participants = Knowledge_store.apply_world_memory ~observed_at:t0
+    {wm with claims = [current "A" ["now"]; current "Z" ["five"; "four"; "three"; "two"; "one"]]} world
+    |> Knowledge_store.cycle_world_order |> Knowledge_store.cycle_world_order in
+  Alcotest.(check (list string)) "current support ranks ahead of period writers and excludes retired claims"
+    ["current Z"; "current A"] (List.map (fun (story : Knowledge_store.world_story) -> story.claim)
+       (Knowledge_store.world_stories participants));
   (* The default opens a fact. The Evolution shortcut owns its own cursor. *)
   let m_loaded, _ = Update.step ~now:t0 m_loaded (Msg.Key_event (char_key "e")) in
 

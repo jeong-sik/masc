@@ -1703,6 +1703,11 @@ let test_knowledge_all_tabs_and_dives () =
                      render_into ~cols ~rows (fun ~cache ~rect g ->
                          Screen_knowledge.render ~model:m_wd ~cache ~rect g)
                    in
+                   if cols >= 140 then begin
+                     let status = match lang with Say.Lang_ko -> "철회" | Say.Lang_en -> "Retracted" in
+                     Alcotest.(check bool) (lbl ^ " marks the withdrawn statement in the reading list") true
+                       (contains_sub ~needle:(status ^ " · Retracted stale claim") ~haystack:(grid_all_text g_wd))
+                   end;
                    assert_grid_invariants ~label:(lbl ^ "/WorldDiff") g_wd))
             tabs;
           (* Zoomed Knowledge surfaces (Board Post/Comments, Wiki 66/34 Links+Lint, Artifacts) *)

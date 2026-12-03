@@ -3192,16 +3192,10 @@ let apply_http_reply ~now (m : Model.t) reply =
       (* Facts land on the keeper they were asked about. An answer that names
          another keeper is not stored. *)
       if String.equal facts.keeper keeper then
-        ( {
-            m with
-            knowledge =
-              Knowledge_store.set_keeper_memory_facts ~keeper
-                (Observed.settle
-                   (Observed.answer ~observed_at:now facts)
-                   (Knowledge_store.keeper_memory_facts_for ~keeper m.knowledge))
-                m.knowledge;
-          }
-        , [] )
+        let knowledge = Knowledge_store.set_keeper_memory_facts ~keeper
+          (Observed.settle (Observed.answer ~observed_at:now facts)
+             (Knowledge_store.keeper_memory_facts_for ~keeper m.knowledge)) m.knowledge in
+        View_fetches.refresh_memory_reading ~keeper {m with knowledge}
       else (m, [])
   | Msg.Reply_keeper_memory_facts { keeper; result = Error err } -> (
       match err with
@@ -3538,30 +3532,20 @@ let apply_http_reply ~now (m : Model.t) reply =
             ~source:(Health.Source_keeper keeper) ~ko:"다음 요청 예측 조회"
             ~en:"Next request forecast fetch" err)
   | Msg.Reply_keeper_prompt_captures { keeper; result = Ok idx } ->
-      let keeper_context =
-        Keeper_context_store.apply_prompt_captures ~observed_at:now ~keeper idx
-          m.keeper_context
-      in
-      let next = { m with keeper_context } in
-      (next, View_fetches.fetches_for_current_view next)
+      if not (String.equal keeper idx.pci_keeper) then m, []
+      else
+        let keeper_context = Keeper_context_store.apply_prompt_captures ~observed_at:now ~keeper idx m.keeper_context in
+        let next, transcript = View_fetches.refresh_memory_reading ~keeper {m with keeper_context} in
+        next, transcript @ View_fetches.fetches_for_current_view next
   | Msg.Reply_keeper_prompt_captures { keeper; result = Error err } -> (
       match err with
       | Msg.Http_error { status = 401 | 403; _ } ->
-          ( {
-              m with
-              keeper_context =
-                Keeper_context_store.mark_prompt_capture_denied ~at:now ~keeper
-                  ~reason:(Msg.http_error_detail err) m.keeper_context;
-            }
-          , [] )
+          let keeper_context = Keeper_context_store.mark_prompt_capture_denied ~at:now ~keeper
+            ~reason:(Msg.http_error_detail err) m.keeper_context in
+          View_fetches.refresh_memory_reading ~keeper {m with keeper_context}
       | Msg.Http_error { status = 404; _ } ->
-          ( {
-              m with
-              keeper_context =
-                Keeper_context_store.mark_prompt_captures_absent ~keeper
-                  m.keeper_context;
-            }
-          , [] )
+          let keeper_context = Keeper_context_store.mark_prompt_captures_absent ~keeper m.keeper_context in
+          View_fetches.refresh_memory_reading ~keeper {m with keeper_context}
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
           read_err_reply

@@ -43,6 +43,32 @@ let read_memory_transcript (m : Model.t) =
           (Knowledge_store.Turn_failed reason) m.knowledge in
         {m with knowledge}, []
 
+let refresh_memory_reading ~keeper (m : Model.t) =
+  match m.knowledge.memory_reading, Knowledge_store.memory_facts_for_keeper ~keeper m.knowledge with
+  | Some (Knowledge_store.Reading_ordinary_fact row), Some facts
+    when String.equal keeper row.keeper && Model.has_active_memory_reading m ->
+      let current = match facts.ordinary with
+        | Wire_knowledge.Memory_store_present store ->
+            List.find_map (fun (fact : Wire_knowledge.keeper_ordinary_fact) ->
+              if String.equal row.fact.memory_id fact.memory_id then Some (store.revision, fact) else None)
+              store.facts
+        | Memory_store_absent | Memory_store_read_error _ -> None in
+      (match current with
+       | None -> {m with knowledge = Knowledge_store.close_memory_reading m.knowledge}, []
+       | Some (revision, fact) ->
+           let captures = Observed.to_option (Model.memory_prompt_captures ~keeper m) in
+           let turns = Memory_turns.of_fact
+             (Memory_turns.index ~keeper m.knowledge.memory_turn_window captures) fact in
+           let previous = List.nth_opt row.turns row.turn_index in
+           let preserved = Option.bind previous (fun selected ->
+             List.find_index (fun (turn : Memory_turns.t) -> String.equal turn.turn_ref selected.turn_ref) turns) in
+           let entry = Knowledge_store.Reading_ordinary_fact {row with fact; revision; turns;
+             turn_index = Option.value ~default:0 preserved;
+             transcript = if Option.is_some preserved then row.transcript else Turn_loading} in
+           let next = {m with knowledge = {m.knowledge with memory_reading = Some entry}} in
+           if Option.is_some preserved || turns = [] then next, [] else read_memory_transcript next)
+  | _ -> m, []
+
 let open_personal_memory ~keeper (m : Model.t) =
   (* The view takes the tab's body, and a diagram left open would be drawn
      over it. *)

@@ -3779,7 +3779,14 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
             | None -> Nav.equal_workspace m.nav.workspace Nav.Keepers
           in
           let target_opt, explicit_reject, empty_toast =
-            if is_keeper_surface then
+            match m.knowledge.memory_reading with
+            | Some (Knowledge_store.Reading_ordinary_fact row) when String.equal row.keeper keeper ->
+                let target = ordinary_fact_by_id ~keeper ~memory_id:row.fact.memory_id m.knowledge
+                  |> Option.map (fun (facts, _) -> Launch_category_graph
+                     {facts; internals = effective_internals_for ~keeper m.knowledge;
+                      focus_id = Some row.fact.memory_id}) in
+                target, true, Say.make ~ko:"이 기억의 관계를 확인할 수 없습니다" ~en:"Relations for this memory are unavailable"
+            | _ when is_keeper_surface -> (
               match m.knowledge.keeper_memory_subview with
               | Knowledge_store.Kmem_diff_flow -> resolve_diff_flow ()
               | Knowledge_store.Kmem_facts_tree -> (
@@ -3800,7 +3807,8 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
                   , Say.make ~ko:"다이어그램을 열 기억 변천 이벤트가 없습니다"
                       ~en:"No memory evolution event available for diagram"
                   )
-            else
+              )
+            | _ ->
               match m.knowledge.memory_subview with
               | Knowledge_store.Mem_diff_flow -> resolve_diff_flow ()
               | Knowledge_store.Mem_health_ledger | Knowledge_store.Mem_context

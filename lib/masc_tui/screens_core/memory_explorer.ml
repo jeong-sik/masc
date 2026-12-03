@@ -834,7 +834,12 @@ let render_facts_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
           let sort = match k.memory_facts_sort with
             | Knowledge_store.Sort_recency -> say lang ~ko:"최근" ~en:"Recent"
             | Knowledge_store.Sort_retrieved -> say lang ~ko:"자주 찾음" ~en:"Most retrieved" in
-          let scope = Printf.sprintf (match lang with Say.Lang_ko -> "최근 %d개 턴 캡처" | Say.Lang_en -> "Last %d captured turns") limit in
+          let scope = match captures with
+            | Some page when String.equal page.pci_keeper keeper ->
+                let retained = Int.min limit (List.length page.pci_entries) in
+                Printf.sprintf (match lang with Say.Lang_ko -> "최근 %d턴 · 캡처 %d개" | Say.Lang_en -> "Last %d turns · %d captures") limit retained
+            | Some _ | None ->
+                Printf.sprintf (match lang with Say.Lang_ko -> "최근 %d턴" | Say.Lang_en -> "Last %d turns") limit in
           let notice text =
             if !y < bottom then begin
               ignore (put_clipped ~grid ~clip:rect ~x:rect.x ~y:!y ~max_w:rect.w
@@ -1559,7 +1564,7 @@ let draw_world_stories ~grid ~(rect : Rect.t) ~theme ~lang ~bg ~(k : Knowledge_s
   let order = match k.world_order with
     | Knowledge_store.World_recent -> say lang ~ko:"최근 변화" ~en:"Latest changes"
     | World_changes -> say lang ~ko:"자주 바뀐 기억" ~en:"Frequently changed"
-    | World_contributors -> say lang ~ko:"여러 키퍼가 다룬 기억" ~en:"Most contributors" in
+    | World_contributors -> say lang ~ko:"현재 참여 키퍼순" ~en:"Most current participants" in
   notice (order ^ " [s] · [Enter] " ^ say lang ~ko:"기록 · [.] 관계" ~en:"Record · [.] Relations");
   let coverage = function
     | Observed.Failed {reason; _} -> notice reason
@@ -1591,18 +1596,28 @@ let draw_world_stories ~grid ~(rect : Rect.t) ~theme ~lang ~bg ~(k : Knowledge_s
       let br = Color.of_rgb row_bg in
       if chosen then paint_selected_row ~grid ~clip:rect
         ~row_rect:(Rect.make ~x:rect.x ~y:!y ~w:rect.w ~h:row_h) ~theme ();
+      let kind = match story.latest with
+        | Knowledge_store.World_current _ -> say lang ~ko:"현재 공유" ~en:"Currently shared"
+        | World_added _ -> say lang ~ko:"추가" ~en:"Added"
+        | World_updated _ -> say lang ~ko:"수정" ~en:"Updated"
+        | World_retracted _ -> say lang ~ko:"철회" ~en:"Retracted"
+        | Keeper_added _ | Keeper_updated _ | Keeper_retracted _ | Keeper_invalidated _ -> "" in
       ignore (put_clipped ~grid ~clip:rect ~x:(rect.x + 2) ~y:!y ~max_w:(rect.w - 2)
         ~style:(if chosen then Typography.anchor ~bg:br theme else Typography.primary ~bg:br theme)
-        (sanitize_single_line story.claim));
+        (sanitize_single_line (kind ^ " · " ^ story.claim)));
       incr y;
       if row_h = 2 then begin
-        let meta = match story.latest with
-          | Knowledge_store.World_current c ->
-              String.concat " · " (say lang ~ko:"현재 공유" ~en:"Currently shared" :: c.supporting_keepers)
-          | World_added _ | World_updated _ | World_retracted _ ->
-              let n = Printf.sprintf (match lang with Say.Lang_ko -> "변화 %d건" | Say.Lang_en -> "%d changes") story.changes in
-              String.concat " · " (n :: Knowledge_store.String_set.elements story.authors @ Option.to_list story.recorded_at)
-          | Keeper_added _ | Keeper_updated _ | Keeper_retracted _ | Keeper_invalidated _ -> "" in
+        let participants = match story.current_claim with
+          | Some c ->
+              let names = c.supporting_keepers in
+              [Printf.sprintf (match lang with Say.Lang_ko -> "현재 참여 %d명" | Say.Lang_en -> "%d current participants")
+                (List.length names) ^ (if names = [] then "" else " " ^ String.concat ", " names)]
+          | None -> [] in
+        let changes = if story.changes = 0 then [] else
+          [Printf.sprintf (match lang with Say.Lang_ko -> "기간 내 변화 %d건" | Say.Lang_en -> "%d changes in period") story.changes] in
+        let authors = if Knowledge_store.String_set.is_empty story.authors then [] else
+          [say lang ~ko:"기록 작성 " ~en:"Recorded by " ^ String.concat ", " (Knowledge_store.String_set.elements story.authors)] in
+        let meta = String.concat " · " (participants @ changes @ authors @ Option.to_list story.recorded_at) in
         ignore (put_clipped ~grid ~clip:rect ~x:(rect.x + 2) ~y:!y ~max_w:(rect.w - 2)
           ~style:(Typography.structure ~bg:br theme) (sanitize_single_line meta));
         incr y

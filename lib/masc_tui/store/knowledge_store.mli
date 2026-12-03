@@ -62,6 +62,7 @@ type memory_diff_item =
 type world_memory_order = World_recent | World_changes | World_contributors
 
 type world_story = {
+  current_claim : Wire_knowledge.world_claim option;
   latest : memory_diff_item;
   seq : int option;
   claim : string;

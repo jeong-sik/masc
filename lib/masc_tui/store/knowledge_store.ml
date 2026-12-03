@@ -76,6 +76,7 @@ type memory_diff_item =
 type world_memory_order = World_recent | World_changes | World_contributors
 
 type world_story = {
+  current_claim : Wire_knowledge.world_claim option;
   latest : memory_diff_item;
   seq : int option;
   claim : string;
@@ -3425,7 +3426,7 @@ let world_stories t =
       | Some {seq = Some old; _} as prev when old > seq ->
           Option.map (fun s -> {s with changes; authors}) prev
       | None | Some _ ->
-          Some {latest = item; seq = Some seq; claim; recorded_at = Some recorded_at; changes; authors}) map in
+          Some {current_claim = None; latest = item; seq = Some seq; claim; recorded_at = Some recorded_at; changes; authors}) map in
   let change to_item map (e : Wire_knowledge.world_change_entry) =
     record map (to_item e) e.claim_id e.fact_id e.seq e.recorded_at e.claim_text e.summary e.author_keeper in
   let changes = match Observed.to_option (memory_diff_for ~keeper:None ~window:t.memory_diff_window t) with
@@ -3440,20 +3441,28 @@ let world_stories t =
     | None -> changes
     | Some world ->
         List.fold_left (fun map (c : Wire_knowledge.world_claim) ->
-          if String_map.mem c.claim_id map then map
-          else String_map.add c.claim_id
-            { latest = World_current c; seq = None; claim = c.claim; recorded_at = None;
-              changes = 0; authors = String_set.empty } map) changes world.claims in
-  String_map.bindings map |> List.filter_map (fun (id, s) ->
-    let names = match s.latest with World_current c -> c.supporting_keepers
-                     | World_added _ | World_updated _ | World_retracted _ | Keeper_added _ | Keeper_updated _
-                     | Keeper_retracted _ | Keeper_invalidated _ -> String_set.elements s.authors in
-    if memory_diff_matches_filter t (String.concat " " (id :: s.claim :: names)) then Some s else None)
+          let c = {c with supporting_keepers = List.sort_uniq String.compare c.supporting_keepers} in
+          String_map.update c.claim_id (function
+            | Some story -> Some {story with current_claim = Some c}
+            | None -> Some {current_claim = Some c; latest = World_current c; seq = None; claim = c.claim;
+                            recorded_at = None; changes = 0; authors = String_set.empty}) map)
+          changes world.claims in
+  let participants story =
+    Option.fold ~none:[] ~some:(fun (c : Wire_knowledge.world_claim) ->
+      c.supporting_keepers) story.current_claim in
+  String_map.bindings map |> List.filter_map (fun (id, story) ->
+    let shown = match t.world_order, story.current_claim with
+      | World_contributors, Some c -> Some {story with claim = c.claim; latest = World_current c}
+      | World_contributors, None -> None
+      | (World_recent | World_changes), _ -> Some story in
+    Option.bind shown (fun s ->
+      let names = participants s @ String_set.elements s.authors in
+      if memory_diff_matches_filter t (String.concat " " (id :: s.claim :: names)) then Some s else None))
   |> List.stable_sort (fun a b ->
        let first = match t.world_order with
          | World_recent -> 0
          | World_changes -> Int.compare b.changes a.changes
-         | World_contributors -> Int.compare (String_set.cardinal b.authors) (String_set.cardinal a.authors) in
+         | World_contributors -> Int.compare (List.length (participants b)) (List.length (participants a)) in
        if first = 0 then Option.compare Int.compare b.seq a.seq else first)
 
 let filtered_memory_diff_items_for ~keeper_opt t =

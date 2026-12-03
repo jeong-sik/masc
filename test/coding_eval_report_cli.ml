@@ -61,6 +61,10 @@ let () =
     | Error reason -> prerr_endline ("coding eval memory fixture: " ^ reason); exit 1
   in
   match Array.to_list Sys.argv with
+  | [_; "worker-request"; dir] ->
+    (match Coding_eval_case.load_case ~dir with
+     | Ok case -> print_endline (Yojson.Safe.to_string (Coding_eval_case.worker_request_json case))
+     | Error reason -> prerr_endline ("coding eval worker request: " ^ reason); exit 1)
   | [_; "memory-snapshot"; trace; timestamp] -> seed trace timestamp None
   | [_; "memory-snapshot"; trace; timestamp; previous] -> seed trace timestamp (Some previous)
   | _ -> report ()

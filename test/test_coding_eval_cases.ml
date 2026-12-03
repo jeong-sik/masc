@@ -291,6 +291,36 @@ let test_report_decodes_real_harness_rows () =
     check (float 0.0001) "one passing coding evaluation" (1.0 /. 6.0) cohort.suite.overall_pass_rate
 ;;
 
+let test_worker_receives_declared_check () =
+  let root = source_root () in
+  let case =
+    loaded_cases ()
+    |> List.find (fun (case : Coding_eval_case.t) -> case.id = "l2-context-policy-adaptation")
+  in
+  let proof = temp_dir "coding_eval_worker_request_" in
+  let request = Filename.concat proof "request.json" in
+  Yojson.Safe.to_file request (Coding_eval_case.worker_request_json case);
+  let fixture = Filename.concat root "test/fixtures/coding_eval_operation_response.sh" in
+  let terminal = {|{"operation_id":"kmsg-accepted","state":"Failed"}|} in
+  let argv = [ "bash"; fixture; root; proof; terminal; "text"; request ] in
+  check int "episode delivered the worker request" 0
+    (Sys.command (String.concat " " (List.map Filename.quote argv)));
+  let open Yojson.Safe.Util in
+  let message =
+    Yojson.Safe.from_file (Filename.concat proof "submitted-message.json")
+    |> member "message" |> to_string
+  in
+  check bool "user's original instructions reached the worker" true
+    (string_contains message case.prompt);
+  let args = String.split_on_char '\n' message |> List.rev |> List.hd |> Yojson.Safe.from_string in
+  check (list string) "public check argv" [ "python3"; "check.py" ]
+    (args |> member "argv" |> to_list |> List.map to_string);
+  check string "check runs alongside the edited files" "workspace" (args |> member "cwd" |> to_string);
+  check bool "check returns its exit to the worker" false (args |> member "run_in_background" |> to_bool);
+  check bool "undeclared check stays absent" true
+    (Coding_eval_case.worker_request_json {case with worker_check = None} |> member "worker_check" = `Null)
+;;
+
 let test_failed_admission_is_recorded_without_grading () =
   let root = source_root () in
   let fixture = Filename.concat root "test/fixtures/coding_eval_admission_failure.sh" in
@@ -909,6 +939,7 @@ let () =
             `Quick
             test_case_json_accepts_regression
         ; test_case "case.json accepts a build probe" `Quick test_case_json_accepts_build
+        ; test_case "episode delivers the declared worker check" `Quick test_worker_receives_declared_check
         ] )
     ; ( "report"
       , [ test_case "counts requested worker checks independently of artifact pass" `Quick test_post_edit_check_acceptance

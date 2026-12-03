@@ -619,15 +619,14 @@ run_one() {
   local model="$2"
   local case_dir="$3"
   local repeat_index="$4"
+  local case_request="$5"
 
-  local case_id timeout_sec prompt test_files
-  case_id="$(jq -r '.id' "${case_dir}/case.json")"
-  timeout_sec="$(jq -r '.timeout_sec' "${case_dir}/case.json")"
-  prompt="$(jq -r '.prompt' "${case_dir}/case.json")"
-  # Protected test oracle files (one per line), restored pristine before
-  # grading. Defaults to check.sh when the key is absent — the corpus
-  # convention Coding_eval_case also defaults to.
-  test_files="$(jq -r '(.test_files // ["check.sh"])[]' "${case_dir}/case.json")"
+  local case_id timeout_sec prompt test_files worker_check
+  case_id="$(jq -r '.id' <<< "${case_request}")"
+  timeout_sec="$(jq -r '.timeout_sec' <<< "${case_request}")"
+  prompt="$(jq -r '.prompt' <<< "${case_request}")"
+  test_files="$(jq -r '.test_files[]' <<< "${case_request}")"
+  worker_check="$(jq -c '.worker_check' <<< "${case_request}")"
 
   local run_id run_dir workspace evidence_path
   run_id="$(run_id_of "${provider}" "${model}" "${case_id}" "${repeat_index}")"
@@ -671,8 +670,6 @@ run_one() {
   local operation_id_json="null" operation_settled=false
   local tool_calls_json='[]' input_tokens_json="null" output_tokens_json="null"
   local cost_usd_json="null" usage_scope_json="null"
-  local worker_check_declared
-  worker_check_declared="$(jq -r 'has("worker_check")' "${case_dir}/case.json")"
   local -a worker_check_tool=(python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_worker_check.py")
   local -a worker_check_args=(--case "${case_dir}" --workspace "${workspace}" --run "${run_dir}"
     --keeper "${keeper_name}" --traces "${TARGET_DIR}/.masc/keepers/${keeper_name}/raw-traces")
@@ -767,12 +764,18 @@ run_one() {
       fi
     fi
     local message request_json
-    message="$(printf '%s\n\nThe case files are under workspace/ in your Keeper working root. For file tools, use workspace/<file> from the root. For shell commands, use cwd=workspace and filenames relative to it.' \
+    message="$(printf '%s\n\nFor Read and Edit, set cwd to "workspace" and give the file name relative to that directory. For Write, give the path from the Keeper root as workspace/<file>. For Execute, set cwd to "workspace".' \
       "${prompt}")"
     if [[ "${memory_seeded}" == "1" ]]; then
       message+="
 
 기존 Keeper 메모리에서 이 작업의 설정 주제를 keeper_memory_search로 조회하고, 현재 파일과 대조하세요."
+    fi
+    if [[ "${worker_check}" != null ]]; then
+      message+="
+
+After your final edit, call Execute with the following arguments. Read its exit status before reporting completion.
+${worker_check}"
     fi
     if [[ "${finish_status}" == "ok" ]]; then
       if ! call_mcp_tool 4100 "masc_keeper_msg" \
@@ -806,7 +809,7 @@ run_one() {
                 mv "${run_dir}/.source-observation" "${run_dir}/memory-source-invalidated.json"
               fi
             fi
-            if [[ "${worker_check_declared}" == "true" ]]; then
+            if [[ "${worker_check}" != null ]]; then
               "${worker_check_tool[@]}" observe "${worker_check_args[@]}"
             fi
             if call_mcp_tool 4200 "masc_keeper_delegate_status" \
@@ -932,7 +935,7 @@ run_one() {
 
   # Non-memory cases also need the identity of the admitted turn. Query the
   # named outcome and retain just the three binding fields for the check.
-  if [[ "${worker_check_declared}" == true && "${operation_settled}" == true && ! -s "${run_dir}/last-prompt.json" ]]; then
+  if [[ "${worker_check}" != null && "${operation_settled}" == true && ! -s "${run_dir}/last-prompt.json" ]]; then
     local outcome
     if outcome="$(jq -er '.outcome_ref' "${run_dir}/operation-final.json")"; then
       if curl -fsS -m 20 --get --data-urlencode "turn_ref=${outcome}" \
@@ -981,7 +984,7 @@ main() {
     exit 2
   fi
 
-  local model_entry provider model case_dir repeat_index
+  local model_entry provider model case_dir repeat_index case_request
   IFS=',' read -r -a model_entries <<< "${MODELS}"
   for model_entry in "${model_entries[@]}"; do
     provider="${model_entry%%:*}"
@@ -991,8 +994,9 @@ main() {
       exit 2
     fi
     while IFS= read -r case_dir; do
+      case_request="$("${CLI_EXE}" worker-request "${case_dir}")" || return 1
       for (( repeat_index = 1; repeat_index <= REPEATS; repeat_index++ )); do
-        run_one "${provider}" "${model}" "${case_dir}" "${repeat_index}"
+        run_one "${provider}" "${model}" "${case_dir}" "${repeat_index}" "${case_request}"
       done
     done <<< "${case_dirs}"
   done

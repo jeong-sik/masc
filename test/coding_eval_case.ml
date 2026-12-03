@@ -55,6 +55,28 @@ type t = {
 
 let default_test_files = [ "check.sh" ]
 
+(* The worker and grader share the case's declared interpreter and protected
+   file. Grader scripts and reference solutions stay out of the request. *)
+let worker_request_json case =
+  let check =
+    match case.worker_check with
+    | None -> `Null
+    | Some (program, file) ->
+      `Assoc
+        [ "argv", `List [ `String program; `String file ]
+        ; "cwd", `String "workspace"
+        ; "run_in_background", `Bool false
+        ]
+  in
+  `Assoc
+    [ "id", `String case.id
+    ; "timeout_sec", `Int case.timeout_sec
+    ; "prompt", `String case.prompt
+    ; "test_files", `List (List.map (fun file -> `String file) case.test_files)
+    ; "worker_check", check
+    ]
+;;
+
 let declared_keys =
   [ "id"
   ; "level"

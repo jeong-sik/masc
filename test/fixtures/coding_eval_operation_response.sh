@@ -21,20 +21,29 @@ assert_experiment_inputs() { :; }
 grade_case_stages() {
   printf '%s\n' '{"verify":0,"regression":null,"build":null}' > "$3/grading.json"
 }
-case_dir="${proof_dir}/case"
-mkdir -p "${case_dir}/workspace" "${case_dir}/solution" "${CONFIG_DIR}"
-printf '%s' '{"id":"l1-calc-add","timeout_sec":60,"verify":"verify.sh","prompt":"controlled operation response"}' > "${case_dir}/case.json"
-printf '%s' 'controlled artifact' > "${case_dir}/workspace/value.txt"
-cat > "${case_dir}/verify.sh" <<'VERIFY'
+mkdir -p "${CONFIG_DIR}"
+if [[ -n "${5:-}" ]]; then
+  case_request="$(cat "$5")"
+  case_dir="${repo}/benchmarks/coding/cases/$(jq -r '.id' <<< "${case_request}")"
+else
+  case_dir="${proof_dir}/case"
+  mkdir -p "${case_dir}/workspace" "${case_dir}/solution"
+  printf '%s' '{"id":"l1-calc-add","timeout_sec":60,"verify":"verify.sh","prompt":"controlled operation response"}' > "${case_dir}/case.json"
+  case_request="$(jq -c '. + {test_files:[],worker_check:null}' "${case_dir}/case.json")"
+  printf '%s' 'controlled artifact' > "${case_dir}/workspace/value.txt"
+  cat > "${case_dir}/verify.sh" <<'VERIFY'
 #!/usr/bin/env bash
 test -f "$1/value.txt"
 VERIFY
+fi
 coding_keeper_up() { jq -cn --arg name "$1" '{ok:true,action:"up",name:$name}' > "$3"; }
 call_tool() {
   local payload
   case "$2" in
     masc_keeper_up) payload='{}' ;;
-    masc_keeper_msg) payload='{"operation_id":"kmsg-accepted","state":"Queued"}' ;;
+    masc_keeper_msg)
+      printf '%s' "$3" > "${proof_dir}/submitted-message.json"
+      payload='{"operation_id":"kmsg-accepted","state":"Queued"}' ;;
     masc_keeper_delegate_status)
       printf '%s' "$3" > "${proof_dir}/status-request.json"
       payload="${response}"
@@ -54,4 +63,4 @@ call_tool() {
 }
 keeper_tool_call_names() { printf '[]'; }
 stop_keeper_best_effort() { :; }
-run_one fixture model "${case_dir}" 1
+run_one fixture model "${case_dir}" 1 "${case_request}"

@@ -217,7 +217,8 @@ let add_routes ~sw ~clock router =
        match Keeper_chat_operations.get_route path with
        | Some route ->
          let handle state _agent_name req reqd =
-           Keeper_chat_operations.handle_get ~direct_request_index state req reqd route
+           Keeper_chat_operations.handle_get ~direct_request_index ~credential_request:request
+             state req reqd route
          in
          (match keeper_name_of_subpath path with
           | Some keeper ->

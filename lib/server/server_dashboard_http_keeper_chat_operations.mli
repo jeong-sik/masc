@@ -7,7 +7,8 @@ type get_route =
           Requires private read access to both Keepers. Returns admitted request
           IDs, creation times and current states, without request or reply
           content. An absent [cursor] starts at the newest request. Accepted
-          indexing responses have their own schema and no page data. *)
+          indexing responses have their own schema and no page data. The
+          caller and both grants are checked again before publishing. *)
   | Operation_exact of
       { keeper_name : string
       ; raw_operation_id : string
@@ -111,6 +112,7 @@ val mutation_route : string -> mutation_route option
 
 val handle_get
   :  direct_request_index:Server_keeper_direct_request_index.t
+  -> credential_request:Httpun.Request.t
   -> Mcp_server.server_state
   -> Httpun.Request.t
   -> Http_reqd.t
@@ -129,6 +131,7 @@ module For_testing : sig
   val direct_requests_page_of_request
     :  receiver:string
     -> can_read:(string -> bool)
+    -> can_publish:(receiver:string -> peer:string -> bool)
     -> read:(sender:Keeper_identity.Keeper_id.t
              -> before:Keeper_direct_request_history.cursor option
              -> limit:int
@@ -136,7 +139,9 @@ module For_testing : sig
     -> Httpun.Request.t
     -> (Httpun.Status.t * Yojson.Safe.t, Httpun.Status.t * string) result
   (** The permission, query and response logic used by the HTTP handler.
-      [read] is called only after both Keepers pass the supplied access check. *)
+      [read] is called only after both Keepers pass the admission check.
+      [can_publish] is called after the read, including for an accepted
+      indexing response, and before responding with any per-pair result. *)
 
   val public_operation_json :
     redaction:Keeper_secret_redaction.t -> Keeper_owner.Chat_operation.t -> Yojson.Safe.t

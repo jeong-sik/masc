@@ -145,6 +145,8 @@ let direct_requests_request query =
   Httpun.Request.create `GET ("/api/v1/keepers/receiver/chat/direct-requests?" ^ query)
 ;;
 
+let allow_direct_request_response ~receiver:_ ~peer:_ = true
+
 let direct_requests_body = function
   | Ok (`OK, body) -> body
   | Ok (status, _) -> failf "unexpected direct request HTTP status %d" (Httpun.Status.to_code status)
@@ -165,10 +167,11 @@ let check_direct_requests_indexing ~peer = function
 
 let test_direct_request_history_checks_both_keepers_before_reading () =
   let no_read ~sender:_ ~before:_ ~limit:_ = fail "unauthorized history opened the store" in
+  let can_publish ~receiver:_ ~peer:_ = fail "a refused request reached the response check" in
   List.iter
     (fun can_read ->
       match
-        Api.For_testing.direct_requests_page_of_request ~receiver:"receiver" ~can_read ~read:no_read
+        Api.For_testing.direct_requests_page_of_request ~receiver:"receiver" ~can_read ~can_publish ~read:no_read
           (direct_requests_request "peer=sender")
       with
       | Error (`Forbidden, "operation_forbidden") -> ()
@@ -177,7 +180,7 @@ let test_direct_request_history_checks_both_keepers_before_reading () =
     [String.equal "receiver"; String.equal "sender"; (fun _ -> false)];
   match
     Api.For_testing.direct_requests_page_of_request ~receiver:"receiver" ~can_read:(fun _ -> true)
-      ~read:no_read (direct_requests_request "peer=..%2Fother")
+      ~can_publish ~read:no_read (direct_requests_request "peer=..%2Fother")
   with
   | Error (`Bad_request, "invalid_input") -> ()
   | Error (_, code) -> fail ("unexpected public error: " ^ code)
@@ -207,7 +210,8 @@ let test_direct_request_history_publishes_bounded_metadata_and_pair_cursor () =
       Ok (Index.Page { entries = []; next_cursor = None })
   in
   let serve ?(receiver = "receiver") ~read query =
-    Api.For_testing.direct_requests_page_of_request ~receiver ~can_read:(fun _ -> true) ~read
+    Api.For_testing.direct_requests_page_of_request ~receiver ~can_read:(fun _ -> true)
+      ~can_publish:allow_direct_request_response ~read
       (direct_requests_request query)
   in
   let first = serve ~read "peer=sender" |> direct_requests_body in
@@ -245,6 +249,38 @@ let test_direct_request_history_publishes_bounded_metadata_and_pair_cursor () =
     ; "other", "peer=sender&cursor=" ^ token
     ; "receiver", "peer=sender&cursor=!"
     ]
+;;
+
+let test_direct_request_history_rechecks_authority_after_the_read () =
+  let module Index = Server_keeper_direct_request_index in
+  let run_with_revocation label result revoked =
+    let revoked_after_admission = ref None in
+    let can_read keeper = !revoked_after_admission <> Some keeper in
+    let can_publish ~receiver ~peer =
+      check string "response checks the original receiver" "receiver" receiver;
+      check string "response checks the original peer" "sender" peer;
+      check bool "response check follows the pending read" true (Option.is_some !revoked_after_admission);
+      can_read receiver && can_read peer
+    in
+    let read ~sender:_ ~before:_ ~limit:_ =
+      revoked_after_admission := Some revoked;
+      result
+    in
+    match
+      Api.For_testing.direct_requests_page_of_request ~receiver:"receiver" ~can_read ~can_publish ~read
+        (direct_requests_request "peer=sender")
+    with
+    | Error (`Forbidden, "operation_forbidden") -> ()
+    | Error (_, code) -> failf "%s returned %s after revocation" label code
+    | Ok _ -> failf "%s was disclosed after revocation" label
+  in
+  let ready = Index.Page { entries = []; next_cursor = None } in
+  List.iter
+    (fun revoked ->
+      run_with_revocation "ready page" (Ok ready) revoked;
+      run_with_revocation "indexing response" (Ok Index.Indexing) revoked;
+      run_with_revocation "store error" (Error (Keeper_chat_operation_store.Store_unavailable "fixture")) revoked)
+    ["receiver"; "sender"]
 ;;
 
 let seqs body =
@@ -843,7 +879,8 @@ let test_direct_request_index_reads_durable_history () =
           let index = Index.create ~sw in
           let read ~sender ~before ~limit = Index.read index ~state ~scope ~receiver ~sender ~before ~limit in
           let serve ?(can_read = fun _ -> true) query =
-            Api.For_testing.direct_requests_page_of_request ~receiver ~can_read ~read
+            Api.For_testing.direct_requests_page_of_request ~receiver ~can_read
+              ~can_publish:allow_direct_request_response ~read
               (direct_requests_request query)
           in
           let initial = serve "peer=sender" |> direct_requests_body in
@@ -1361,6 +1398,8 @@ let () =
             test_direct_request_history_checks_both_keepers_before_reading
         ; test_case "direct requests expose metadata and a pair-scoped cursor" `Quick
             test_direct_request_history_publishes_bounded_metadata_and_pair_cursor
+        ; test_case "direct requests recheck private access before publication" `Quick
+            test_direct_request_history_rechecks_authority_after_the_read
         ; test_case "direct request indexing serves typed durable history after catch-up" `Quick
             test_direct_request_index_reads_durable_history
         ; test_case "unknown routes do not match" `Quick test_unknown_routes_do_not_match

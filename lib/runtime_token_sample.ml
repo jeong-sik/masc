@@ -129,6 +129,11 @@ let request ~(observation : Runtime.config_observation) ~scenario_source ~runtim
     make_request ~source_path ~source_revision:(Runtime.config_source_revision_to_string observation.source_revision)
       ~scenario_source ~runtime_ids)
 
+type owner = Standalone | Workspace_server
+type dispatch = { request : request; catalogue_revision : int; owner : owner }
+
+let standalone request = { request; catalogue_revision = Runtime.catalogue_revision (); owner = Standalone }
+
 let check_published_source req =
   let ( let* ) = Result.bind in
   let revision = Runtime.catalogue_revision () in
@@ -143,7 +148,8 @@ let check_published_source req =
         Error "The selected runtime.toml changed before the workspace server accepted the sample."
       else
         (match Runtime_toml.parse_string observed.source_text with
-         | Ok current when Runtime_schema.equal_config published current && Runtime.catalogue_revision () = revision -> Ok revision
+         | Ok current when Runtime_schema.equal_config published current && Runtime.catalogue_revision () = revision ->
+           Ok { request = req; catalogue_revision = revision; owner = Workspace_server }
          | Ok _ | Error _ -> Error "The workspace server has not published the selected runtime.toml.")
   | None, _ | Some _, None -> Error "The workspace server has no published runtime.toml."
 
@@ -169,17 +175,12 @@ let of_json = function
      | _ -> Error "Expected the sample source, runtime ids and runtime.toml identity.")
   | _ -> Error "Expected the sample source, runtime ids and runtime.toml identity."
 
-type owner = Standalone of Runtime.config_source_revision | Workspace_server of int
-
-let run ~sw ~net ~emit ~owner { scenario_source; scenario; runtime_ids; source_revision; source_path = _ } =
+let run ~sw ~net ~emit { request; catalogue_revision; owner } =
+  let { scenario_source; scenario; runtime_ids; source_revision; source_path = _ } = request in
   let identity = Build_identity.current () in
-  let run_id, config_revision, catalogue_revision, admission_owner, started_at =
-    match owner with
-    | Standalone revision ->
-      identity.runtime_instance_id, Runtime.config_source_revision_to_string revision,
-      Runtime.catalogue_revision (), "standalone", identity.started_at
-    | Workspace_server revision ->
-      Random_id.uuid_v7 (), source_revision, revision, "workspace_server", Types_core.now_iso ()
+  let run_id, admission_owner, started_at = match owner with
+    | Standalone -> identity.runtime_instance_id, "standalone", identity.started_at
+    | Workspace_server -> Random_id.uuid_v7 (), "workspace_server", Types_core.now_iso ()
   in
   emit (`Assoc
     [ "kind", `String "manifest"
@@ -191,7 +192,7 @@ let run ~sw ~net ~emit ~owner { scenario_source; scenario; runtime_ids; source_r
     ; "started_at", `String started_at
     ; "scenario_source_sha256", `String Agent_core_sha256.(to_hex (digest_string scenario_source))
     ; "schema_version", `Int 1
-    ; "config_revision", `String config_revision
+    ; "config_revision", `String source_revision
     ; "catalogue_revision", `Int catalogue_revision
     ; "admission_owner", `String admission_owner
     ; "runtime_instance_id", `String identity.runtime_instance_id

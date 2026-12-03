@@ -77,7 +77,7 @@ let token_sample ~sw req reqd =
       | Ok input ->
         match Runtime_token_sample.check_published_source input with
         | Error detail -> error `Conflict detail
-        | Ok revision ->
+        | Ok dispatch ->
         let headers = Httpun.Headers.of_list
           (Http.Response.scoped_headers () @ Server_sse_headers.stream Private_no_store) in
         let response = Server_sse_response.respond ~sw ~clock ~flush_headers_immediately:true
@@ -93,7 +93,7 @@ let token_sample ~sw req reqd =
           try
             Eio.Switch.run (fun sample_sw ->
               let success = Runtime_token_sample.run ~sw:sample_sw ~net
-                ~emit:(send "sample") ~owner:(Workspace_server revision) input in
+                ~emit:(send "sample") dispatch in
               send "finished" (`Bool success))
           with Disconnected -> ()))
 

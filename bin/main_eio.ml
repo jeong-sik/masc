@@ -2318,7 +2318,7 @@ let runtime_token_sample_cmd =
       ~scenario_path ~runtime_ids
   in
   Cmd.v (Cmd.info "runtime-token-sample"
-           ~doc:"Record configured Agent Core conversation usage as JSONL.")
+           ~doc:"Record configured Agent Core conversation usage as JSONL. A running workspace server shares its provider permits across clients. Without a server, this process owns its permits.")
     Term.(const run $ base_path $ port $ scenario_path $ runtime_ids)
 
 let schedule_prune_cmd_exit base_path =

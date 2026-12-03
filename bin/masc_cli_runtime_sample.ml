@@ -34,7 +34,7 @@ let run ~base_path ~port ~config_path ~scenario_path ~runtime_ids =
             |> Result.map_error (fun (message, rest) -> String.concat "; " (message :: rest)) in
           let* _ = Runtime.init_default_degraded_observation observation
             |> Result.map_error Runtime.strict_init_error_to_string in
-          Ok (Sample.run ~sw ~net ~emit ~owner:(Standalone observation.source_revision) request)))) in
+          Ok (Sample.run ~sw ~net ~emit (Sample.standalone request))))) in
   match result with
   | Ok true -> 0
   | Ok false -> 1

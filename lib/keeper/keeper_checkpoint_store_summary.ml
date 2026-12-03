@@ -76,10 +76,8 @@ let summarize_agent_core_history_file ~session_dir ~snapshot_id ~latest =
    value a writer installed. Measured 2026-09-05: the save watermark alone
    re-read and re-parsed the canonical file on every turn, 5.2 GB allocated
    per 4 minutes across the fleet, and every heartbeat did the same for one
-   integer. The whole value of a file this process wrote is kept under the
-   same identity rule as [written_lineages] below, so a false match hands out
-   a stale history, not one integer. A save therefore takes the identity from
-   the file it wrote, never from the path afterwards. A writer that rewrites
+   integer. A save therefore takes the identity from the file it wrote, never
+   from the path afterwards. A writer that rewrites
    the file in place and keeps its size and mtime (touch -r, rsync -t) would
    still fool the rule (#43575). *)
 type canonical_identity =
@@ -149,7 +147,7 @@ let canonical_identity_opt path =
    thread and took 399 of 2,112 samples of it on 2026-10-20. Every locked
    transaction resolves its root afresh ([canonical_session_location]) and
    records that answer for the spelling it was given, so a root re-pointed
-   while the server runs moves the lookups and [forget_written_lineages]
+   while the server runs moves the lookups and [forget_turn_proofs]
    with the saves. A root that does not resolve is not remembered, so a
    lookup resolves it again once it exists, and until then a path under it
    has no key. *)

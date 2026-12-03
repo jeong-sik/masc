@@ -3962,11 +3962,15 @@ let test_complete_body_timeout_fires () =
        check bool "fires under server delay" true (elapsed < 1.5);
        check
          bool
-         "message identifies body deadline"
+         "message identifies the configured body deadline"
          true
-         (let prefix = "body_timeout_s deadline exceeded" in
-          String.length message >= String.length prefix
-          && String.equal (String.sub message 0 (String.length prefix)) prefix)
+         (String.starts_with ~prefix:"body_timeout_s deadline exceeded after 0.3s" message);
+       check
+         bool
+         "message identifies the non-streaming request"
+         true
+         (Agent_core_strings.contains_substring
+            ~needle:"Complete.complete non-streaming path" ~haystack:message)
      | Error _ ->
        fail "unexpected error variant (expected TimeoutError{phase=Non_streaming_body})");
     Eio.Switch.fail sw Exit

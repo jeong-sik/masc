@@ -628,8 +628,9 @@ let test_the_route_refuses_a_malformed_query_before_the_guest () =
   (match Keeper_meta_store.replace_snapshot fixture.config fixture.meta with
    | Ok () -> ()
    | Error error -> fail error);
-  (* The route reads the Keeper through its declaration. It names no
-     [remote_endpoint], so the SSH guest lookup fails and the guest is
+  (* The route reads the Keeper through its declaration. A remote_ssh Keeper
+     must name a [remote_endpoint]; this one is not declared in
+     [exec.ssh.endpoints], so the SSH guest lookup fails and the guest is
      unreachable. *)
   let rec mkdir_p dir =
     if not (Sys.file_exists dir) then (mkdir_p (Filename.dirname dir); Unix.mkdir dir 0o700)
@@ -639,6 +640,7 @@ let test_the_route_refuses_a_malformed_query_before_the_guest () =
   save (Filename.concat keepers_dir (keeper_name ^ ".toml"))
     {|[keeper]
 sandbox_profile = "remote_ssh"
+remote_endpoint = "code-query-undeclared"
 instructions = "Answer the operator's language server questions."
 |};
   let state = Mcp_server.For_testing.create_state ~base_path:fixture.config.base_path in

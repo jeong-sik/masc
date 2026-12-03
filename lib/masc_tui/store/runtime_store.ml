@@ -150,6 +150,10 @@ type t = {
   setup_login_device_code : string option;
   setup_login_input_ready : bool;
   setup_login_output_lines : string list;
+  setup_login_attempt : int;
+      (* The number of the latest login start this TUI sent. A login stream's
+         receipts, output and input acks count only while they carry it, so a
+         stream the user left behind cannot rewrite the login now shown. *)
   runtime_probe : Wire_runtime.runtime_probe_snapshot Observed.t;
   exact_lane_runs : Wire_runtime.exact_lane_run list Observed.t;
   lanes_inventory : Wire_runtime.lane_inventory_snapshot Observed.t;
@@ -367,6 +371,7 @@ let empty =
     setup_login_device_code = None;
     setup_login_input_ready = false;
     setup_login_output_lines = [];
+    setup_login_attempt = 0;
     runtime_probe = Observed.unreported;
     exact_lane_runs = Observed.unreported;
     lanes_inventory = Observed.unreported;
@@ -786,6 +791,12 @@ let apply_setup_login_receipt ~owner (receipt : Wire_runtime.setup_login_receipt
     setup_login_output_lines =
       if same_session then t.setup_login_output_lines else [];
   }
+
+let begin_setup_login t =
+  let attempt = t.setup_login_attempt + 1 in
+  (attempt, { t with setup_login_attempt = attempt })
+
+let is_current_setup_login_attempt ~attempt t = Int.equal attempt t.setup_login_attempt
 
 let active_setup_login t =
   match t.setup_login with

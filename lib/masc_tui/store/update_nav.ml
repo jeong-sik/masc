@@ -7284,12 +7284,13 @@ let submit_inline_modal ~now (m : Model.t) =
                 set_modal_error
                   "Leave the account reference blank for own-provider login"
               else
+                let attempt, runtime = Runtime_store.begin_setup_login m.runtime in
                 ( close_with_inflight_toast
                     ~msg:
                       (Say.make
                          ~ko:("계정 로그인 시작 요청 중: " ^ integration_id)
                          ~en:("Starting official CLI login for " ^ integration_id))
-                    m
+                    { m with runtime }
                 , [
                     Cmd.Http_post
                       {
@@ -7298,6 +7299,7 @@ let submit_inline_modal ~now (m : Model.t) =
                           Cmd.Post_setup_login_start
                             {
                               owner = Wire_runtime.Setup_login_person;
+                              attempt;
                               integration_id;
                               account_ref;
                               terminal_size =
@@ -7314,12 +7316,13 @@ let submit_inline_modal ~now (m : Model.t) =
               if String.equal integration_id "" then
                 set_modal_error "Integration ID is required"
               else
+                let attempt, runtime = Runtime_store.begin_setup_login m.runtime in
                 ( close_with_inflight_toast
                     ~msg:
                       (Say.make
                          ~ko:("다중 계정 CLI 로그인 시작 중: " ^ integration_id)
                          ~en:("Starting Multi-Account CLI login for " ^ integration_id))
-                    m
+                    { m with runtime }
                 , [
                     Cmd.Http_post
                       {
@@ -7328,6 +7331,7 @@ let submit_inline_modal ~now (m : Model.t) =
                           Cmd.Post_setup_login_start
                             {
                               owner = Wire_runtime.Setup_login_person;
+                              attempt;
                               integration_id;
                               account_ref = None;
                               terminal_size =

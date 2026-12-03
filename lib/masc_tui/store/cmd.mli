@@ -331,6 +331,9 @@ type post_request =
     }
   | Post_setup_login_start of {
       owner : Wire_runtime.setup_login_owner;
+      attempt : int;
+          (** this start's number from {!Runtime_store.begin_setup_login};
+              its stream's messages carry it back *)
       integration_id : string;
       account_ref : string option;
       terminal_size : (int * int) option;

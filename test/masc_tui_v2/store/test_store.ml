@@ -8050,6 +8050,7 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
                  (Cmd.Post_setup_login_start
                    {
                      owner = Wire_runtime.Setup_login_person;
+                     attempt = _;
                      integration_id = "vibe_acp";
                      account_ref = None;
                      terminal_size = Some (36, 136);
@@ -8080,6 +8081,7 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
                  (Cmd.Post_setup_login_start
                    {
                      owner = Wire_runtime.Setup_login_person;
+                     attempt = _;
                      integration_id = "vibe_acp";
                      account_ref = None;
                      terminal_size = Some (r, c);
@@ -8115,6 +8117,7 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
                  (Cmd.Post_setup_login_start
                    {
                      owner = Wire_runtime.Setup_login_person;
+                     attempt = _;
                      integration_id = "vibe_acp";
                      account_ref = None;
                      terminal_size = Some (256, 256);
@@ -8144,6 +8147,7 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
              Msg.Reply_setup_login_receipt
                {
                  owner = Wire_runtime.Setup_login_person;
+                 origin = Msg.Login_stream { attempt = m_after_login.runtime.setup_login_attempt };
                  result =
                    Ok
                   {
@@ -23272,6 +23276,7 @@ let test_oauth_auto_open_input_and_event_reads () =
        (Cmd.Post_setup_login_start
           {
             owner = Wire_runtime.Setup_login_person;
+            attempt = 1;
             integration_id = "codex_cli";
             account_ref = None;
             terminal_size = None;
@@ -23308,6 +23313,7 @@ let test_oauth_auto_open_input_and_event_reads () =
       (Msg.Setup_login_output
          {
            epoch = m0.epoch;
+           attempt = m0.runtime.setup_login_attempt;
            text = "Visit https://auth.example.com/device Code: WXYZ-4321";
            auth_url = Some "https://auth.example.com/device";
            device_code = Some "WXYZ-4321";
@@ -23328,6 +23334,7 @@ let test_oauth_auto_open_input_and_event_reads () =
       (Msg.Setup_login_output
          {
            epoch = m1.epoch;
+           attempt = m1.runtime.setup_login_attempt;
            text = "Repeated https://auth.example.com/other";
            auth_url = Some "https://auth.example.com/other";
            device_code = None;
@@ -23350,6 +23357,7 @@ let test_oauth_auto_open_input_and_event_reads () =
              Msg.Reply_setup_login_receipt
                {
                  owner = Wire_runtime.Setup_login_person;
+                 origin = Msg.Login_stream { attempt = m1.runtime.setup_login_attempt };
                  result =
                    Ok
                   {
@@ -23366,7 +23374,8 @@ let test_oauth_auto_open_input_and_event_reads () =
   let m_ack_ready, ack_ready_cmds =
     Update.step ~now:t0 m_running
       (Msg.Setup_login_input_ready
-         { epoch = m_running.epoch; login_id = Some "login-9" })
+         { epoch = m_running.epoch; attempt = m_running.runtime.setup_login_attempt;
+           login_id = Some "login-9" })
   in
   Alcotest.(check bool) "setup_login_input_ready marked true without auto-opening modal"
     true
@@ -23447,6 +23456,7 @@ let test_oauth_auto_open_input_and_event_reads () =
              Msg.Reply_setup_login_receipt
                {
                  owner = Wire_runtime.Setup_login_person;
+                 origin = Msg.Login_stream { attempt = m_in_open.runtime.setup_login_attempt };
                  result =
                    Ok
                   {
@@ -23476,6 +23486,7 @@ let test_oauth_auto_open_input_and_event_reads () =
              Msg.Reply_setup_login_receipt
                {
                  owner = Wire_runtime.Setup_login_person;
+                 origin = Msg.Login_stream { attempt = m_in_open.runtime.setup_login_attempt };
                  result =
                    Ok
                   {

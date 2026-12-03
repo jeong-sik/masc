@@ -3549,10 +3549,12 @@ let test_setup_login_interruption_closes_owned_input () =
   let frames = ref [] in
   let interrupted ~login_id error =
     frames := (login_id, error) :: !frames;
-    reply (Msg.Reply_setup_login_interrupted { login_id; error })
+    reply (Msg.Reply_setup_login_interrupted
+             { attempt = !model.runtime.setup_login_attempt; login_id; error })
   in
   let on_input_ready ~login_id =
-    send (Msg.Setup_login_input_ready { epoch = !model.epoch; login_id })
+    send (Msg.Setup_login_input_ready
+            { epoch = !model.epoch; attempt = !model.runtime.setup_login_attempt; login_id })
   in
   let input_is_open id =
     Option.equal Nav.equal_overlay !model.nav.overlay
@@ -3564,7 +3566,9 @@ let test_setup_login_interruption_closes_owned_input () =
     ~publish:(fun result ->
       reply
         (Msg.Reply_setup_login_receipt
-           { owner = Masc_tui_protocol.Wire_runtime.Setup_login_person; result }))
+           { owner = Masc_tui_protocol.Wire_runtime.Setup_login_person;
+             origin = Msg.Login_stream { attempt = !model.runtime.setup_login_attempt };
+             result }))
     ~stream:(fun ~on_chunk ->
       on_chunk (event "started" {|{"login_id":"one","integration_id":"codex_cli","status":"running"}|});
       on_chunk "event: input_";

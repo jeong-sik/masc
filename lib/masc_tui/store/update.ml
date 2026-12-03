@@ -601,8 +601,12 @@ let step_raw ~now (m : Model.t) = function
             Cmd.Http_get
               { epoch = m.epoch; req = Cmd.Get_github_identity { keeper } };
           ] )
-  | Msg.Setup_login_output { epoch; text; auth_url; device_code } ->
-      if not (Epoch.is_current ~current:m.epoch ~reply:epoch) then (m, [])
+  | Msg.Setup_login_output { epoch; attempt; text; auth_url; device_code } ->
+      if
+        not
+          (Epoch.is_current ~current:m.epoch ~reply:epoch
+          && Runtime_store.is_current_setup_login_attempt ~attempt m.runtime)
+      then (m, [])
       else
         let prev_url = m.runtime.setup_login_auth_url in
         let runtime =
@@ -625,13 +629,17 @@ let step_raw ~now (m : Model.t) = function
             ( Model.with_toast ~now ~level:Model.Toast_info toast m1
             , [ Cmd.Open_external_url url ] )
         | Some _, (Some _ | None) | None, None -> (m1, []))
-  | Msg.Setup_login_input_ready { epoch; login_id = _ } ->
+  | Msg.Setup_login_input_ready { epoch; attempt; login_id = _ } ->
       (* Server emits [input_ready] as a post-write ack after consuming a
          submitted [/input] write (not as an initial CLI prompt signal), so
          record readiness without re-opening the input modal in a loop.
          Operators open [Setup_login_input_form] explicitly via [e] during an
          active login session. *)
-      if not (Epoch.is_current ~current:m.epoch ~reply:epoch) then (m, [])
+      if
+        not
+          (Epoch.is_current ~current:m.epoch ~reply:epoch
+          && Runtime_store.is_current_setup_login_attempt ~attempt m.runtime)
+      then (m, [])
       else
         let runtime =
           Runtime_store.mark_setup_login_input_ready true m.runtime

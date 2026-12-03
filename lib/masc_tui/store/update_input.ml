@@ -1006,10 +1006,12 @@ let dispatch_account_overlay_key ~now (m : Model.t)
             ~inventory:(Observed.to_option m.runtime.setup_inventory) acct
         with
         | Operator_accounts.Login_integration integration_id -> (
+            let attempt, runtime = Runtime_store.begin_setup_login m.runtime in
             let req =
               Cmd.Post_setup_login_start
                 {
                   owner = Wire_runtime.Setup_login_operator;
+                  attempt;
                   integration_id;
                   account_ref = None;
                   terminal_size =
@@ -1027,7 +1029,7 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                     (Say.make
                        ~ko:("운영자 로그인 시작 요청 중: " ^ integration_id)
                        ~en:("Starting operator login for " ^ integration_id))
-                    m
+                    { m with runtime }
                 , [ Cmd.Http_post { epoch = m.epoch; req } ] ))
         | Operator_accounts.Login_by_key ->
             warn ~ko:"API 키 계정은 로그인하지 않습니다 ([u] 운영자 키)"

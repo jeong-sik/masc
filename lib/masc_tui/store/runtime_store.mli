@@ -159,6 +159,10 @@ type t = {
   setup_login_device_code : string option;
   setup_login_input_ready : bool;
   setup_login_output_lines : string list;
+  setup_login_attempt : int;
+      (** The number of the latest login start this TUI sent. A login stream's
+         receipts, output and input acks count only while they carry it, so a
+         stream the user left behind cannot rewrite the login now shown. *)
   runtime_probe : Wire_runtime.runtime_probe_snapshot Observed.t;
   exact_lane_runs : Wire_runtime.exact_lane_run list Observed.t;
   lanes_inventory : Wire_runtime.lane_inventory_snapshot Observed.t;
@@ -334,6 +338,14 @@ val apply_setup_login_output :
   t ->
   t
 val mark_setup_login_input_ready : bool -> t -> t
+
+val begin_setup_login : t -> int * t
+(** Number the next login start: its [Cmd.Post_setup_login_start] carries the
+    number and every message of its stream carries it back. *)
+
+val is_current_setup_login_attempt : attempt:int -> t -> bool
+(** Whether [attempt] numbers the latest login start. *)
+
 val active_setup_login :
   t -> (Wire_runtime.setup_login_owner * string) option
 (** [Some (owner, login_id)] when the latest setup login receipt is

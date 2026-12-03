@@ -12,6 +12,17 @@ let personal_setup_login_forbidden ~owner session (err : Msg.http_error) =
      | Msg.Http_error { status; _ } -> Int.equal status 403
      | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ -> false
 
+(* A setup-login receipt counts only for the login it was read for. A status
+   read must name the login now shown, with the same owner; a stream must
+   belong to the latest start. Logins change within one epoch, so a reply for
+   a login the user has since left would otherwise replace the current one. *)
+let setup_login_reply_is_current ~owner (origin : Msg.setup_login_origin) runtime =
+  match origin with
+  | Msg.Login_stream { attempt } -> Runtime_store.is_current_setup_login_attempt ~attempt runtime
+  | Msg.Login_status { login_id } ->
+      Option.exists (Wire_runtime.equal_setup_login_owner owner)
+        (Runtime_store.setup_login_owner ~login_id runtime)
+
 (* A decision POST that failed leaves its attention item actionable again,
    records an incident, and toasts the failure. *)
 let api_error_other_code = function
@@ -5196,7 +5207,10 @@ let apply_http_reply ~now (m : Model.t) reply =
                    { x with setup_inventory = settle_failed_read x.setup_inventory })))
             ~source:(Health.Source_runtime "setup_inventory")
             ~ko:"셋업 인벤토리 조회" ~en:"Setup inventory fetch" err)
-  | Msg.Reply_setup_login_receipt { owner; result = Ok receipt } ->
+  | Msg.Reply_setup_login_receipt { owner; origin; _ }
+    when not (setup_login_reply_is_current ~owner origin m.runtime) ->
+      (m, [])
+  | Msg.Reply_setup_login_receipt { owner; origin = _; result = Ok receipt } ->
       let runtime =
         Runtime_store.apply_setup_login_receipt ~owner receipt m.runtime
       in
@@ -5257,7 +5271,10 @@ let apply_http_reply ~now (m : Model.t) reply =
         else []
       in
       (next, refresh_cmds)
-  | Msg.Reply_setup_login_interrupted { login_id; error } ->
+  | Msg.Reply_setup_login_interrupted { attempt; _ }
+    when not (Runtime_store.is_current_setup_login_attempt ~attempt m.runtime) ->
+      (m, [])
+  | Msg.Reply_setup_login_interrupted { attempt = _; login_id; error } ->
       let next = close_setup_login_input ~login_id m in
       let owns_receipt =
         Option.fold ~none:false
@@ -5277,7 +5294,7 @@ let apply_http_reply ~now (m : Model.t) reply =
             (Say.concat ~sep:": " [context; Msg.http_error_summary error]) next, cmds )
   (* A person's own login refused with 403 means they may not manage their
      own provider accounts; an operator login's 403 says nothing about that. *)
-  | Msg.Reply_setup_login_receipt { owner; result = Error err }
+  | Msg.Reply_setup_login_receipt { owner; origin = _; result = Error err }
     when personal_setup_login_forbidden ~owner m.auth_session err ->
       let detail = Msg.http_error_detail err in
       let context = Say.make ~ko:"계정 로그인" ~en:"Account login" in

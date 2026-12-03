@@ -317,6 +317,9 @@ type post_request =
     }
   | Post_setup_login_start of {
       owner : Wire_runtime.setup_login_owner;
+      attempt : int;
+          (** this start's number from {!Runtime_store.begin_setup_login};
+              its stream's messages carry it back *)
       integration_id : string;
       account_ref : string option;
       terminal_size : (int * int) option;
@@ -1275,7 +1278,8 @@ let post_request_body = function
   | Post_setup_account_verify { provider_account_id; model } ->
       Wire_account.encode_account_verify ~provider_account_id ~model
   | Post_setup_login_start
-      { owner = (_ : Wire_runtime.setup_login_owner); integration_id; account_ref; terminal_size } ->
+      { owner = (_ : Wire_runtime.setup_login_owner); attempt = _; integration_id; account_ref;
+        terminal_size } ->
       Wire_runtime.encode_setup_account_login_start ~integration_id ?account_ref
         ?terminal_size ()
   | Post_setup_login_input

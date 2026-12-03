@@ -1290,7 +1290,7 @@ let test_fleet_pending_uses_one_workspace_observation () =
   let module Queue = Masc.Keeper_approval_queue in
   let module Entry = Keeper_approval_queue_rules_types in
   let module Names = Set_util.StringMap in
-  let module Read = Dashboard_projection_read in
+  let module Read = Masc.Dashboard_projection_read in
   let module Status = Masc.Keeper_status_bridge in
   let meta = make_meta "pending-fleet" in
   let install base_path rows =
@@ -1298,7 +1298,7 @@ let test_fleet_pending_uses_one_workspace_observation () =
       let input = `Assoc ["argument", `String id] in
       let entry : Entry.pending_approval =
         { id; keeper_name = meta.name; tool_name = "tool-" ^ id; input
-        ; input_hash = Keeper_approval_request_fingerprint.request_fingerprint input
+        ; input_hash = Masc.Keeper_approval_request_fingerprint.request_fingerprint input
         ; sequence; requested_at; task_id = Some ("task-" ^ id); turn_id = None; goal_id = None
         ; origin = Keeper_approval_origin.unavailable; request_context = None; observation = None
         ; continuation_channel = Keeper_continuation_channel.unrouted id; audit_base_path = base_path
@@ -1345,7 +1345,7 @@ let test_fleet_pending_uses_one_workspace_observation () =
     Alcotest.(check bool) "first request retains every compact field" true
       (first = `Assoc ["id", `String "z-first"; "tool_name", `String "tool-z-first";
                        "task_id", `String "task-z-first"; "blocker_class", `Null]);
-    let reuse () = Masc.Operator_control_snapshot_trust.fleet_readers
+    let reuse () = Operator_control_snapshot_trust.fleet_readers
         ~read_policy:Reuse ~profile_snapshot:profiles ~config in
     let cached, _ = reuse () in
     let original = (cached ~meta).json in

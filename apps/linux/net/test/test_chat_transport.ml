@@ -155,6 +155,12 @@ let a_whole_response () =
     Alcotest.(check string) "path" "POST /base/api/v1/keepers/chat/stream HTTP/1.1" request.line;
     Alcotest.(check (option string)) "bearer" (Some "Bearer worker-token") (List.assoc_opt "authorization" request.headers);
     Alcotest.(check (option string)) "accept" (Some "text/event-stream") (List.assoc_opt "accept" request.headers);
+    (* The server listens on a port of its own; piaf alone writes the bare
+       host, which masc reads as port 80 and refuses with 400. *)
+    Alcotest.(check bool) "host names the port" true
+      (match List.assoc_opt "host" request.headers with
+       | Some host -> String.starts_with ~prefix:"127.0.0.1:" host
+       | None -> false);
     Alcotest.(check string) "body" {|{"message":"hi"}|} request.body
   | requests -> Alcotest.failf "%d requests" (List.length requests)
 

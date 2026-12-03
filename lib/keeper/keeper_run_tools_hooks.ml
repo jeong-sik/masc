@@ -929,11 +929,13 @@ let assemble_hooks
                    (Keeper_registry.Packed Keeper_registry.Turn_routing);
                  (* [mark_turn_provider_attempt_started] writes the
                    decision stage and then the executing phase
-                   (KeeperTurnCycle: SelectToolPolicy, EnterExecuting).
+                   ([proofs/turn_phase/TurnPhaseLaws.v]:
+                   Ktc_select_tool_policy, Ktc_enter_executing).
                    The stage and the routing phase are also written
                    above, so a reader between the two calls sees
-                   routing with the policy already selected.  The spec
-                   does not model the routing phase. *)
+                   routing with the policy already selected.  The
+                   [tla_ktc_step] composite sub-model does not model
+                   transitions through the routing phase. *)
                  Keeper_registry.mark_turn_provider_attempt_started
                    ~observation_token
                    ~base_path:config.base_path

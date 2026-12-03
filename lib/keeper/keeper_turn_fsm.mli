@@ -5,7 +5,7 @@
     keeper-coupled tail: [emit_transition] (telemetry / audit / metrics).
     Dependency direction is Keeper -> Turn.
 
-    Formal contract for the pure core: [specs/keeper-turn-fsm/KeeperTurnFSM.tla]. *)
+    Formal contract for the pure core: [proofs/turn_fsm/TurnFsmLaws.v]. *)
 
 include module type of Turn_fsm
 

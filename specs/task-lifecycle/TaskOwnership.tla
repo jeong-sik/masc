@@ -1,8 +1,10 @@
 ---------------------------- MODULE TaskOwnership ----------------------------
 \* Task lifecycle over several Tasks and several agents.
 \*
-\* TaskLifecycle.tla models one Task and no agent, so it cannot state what this
-\* module is about: who holds what, and what a verdict is allowed to change.
+\* Single-task lifecycle and single-task ownership laws live in
+\* proofs/task_lifecycle/TaskLifecycleLaws.v (Rocq), which models one Task at a
+\* time; this module covers multi-Task / multi-agent concurrency (OneTaskPerAgent
+\* and cross-task interleavings): who holds what, and what a verdict is allowed to change.
 \* Three facts are kept apart and each has its own writers. Names follow the
 \* code: created_by, holder ("already holds"), producer, approved / rejected.
 \*
@@ -343,7 +345,8 @@ BugRejectedForgetsProducer(t) ==
     /\ UNCHANGED <<created_by, outcome, holder, judgeable, sub, cancelled_by,
                    claimed_by>>
 
-\* Carried over from TaskLifecycle.tla (BugSkipClaim): work is submitted by an
+\* Multi-agent counterpart of submit_from_todo_requires_claim
+\* (proofs/task_lifecycle/TaskLifecycleLaws.v): work is submitted by an
 \* agent that never held the Task.
 BugSubmitWithoutHold(t, a) ==
     /\ outcome[t] = "Open"
@@ -359,7 +362,8 @@ BugSubmitWithoutHold(t, a) ==
     /\ verdict_for' = [verdict_for EXCEPT ![t] = 0]
     /\ UNCHANGED <<created_by, outcome, holder, cancelled_by, stalled, returned, claimed_by>>
 
-\* Carried over from TaskLifecycle.tla.
+\* Multi-agent counterpart of done_only_via_approved_verdict
+\* (proofs/task_lifecycle/TaskLifecycleLaws.v).
 BugDoneWithoutVerdict(t, a) ==
     /\ holder[t] = a
     /\ outcome' = [outcome EXCEPT ![t] = "Done"]

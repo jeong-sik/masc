@@ -1,8 +1,8 @@
 (** Receipt-append safety escalation, extracted from
     [keeper_agent_run.run_turn].
 
-    Cycle 5 [EveryTurnHasTerminalReceipt] safety invariant
-    (KeeperTurnFSM spec): a turn whose
+    Cycle 5 [every_turn_has_terminal_receipt] safety invariant
+    ([proofs/turn_fsm/TurnFsmLaws.v]): a turn whose
     authoritative receipt is silently dropped cannot be reported as
     Ok.  Pre-Cycle 5 the catch arm logged a WARN, recorded a
     coverage-gap and let [turn_result] fall through unchanged.  This

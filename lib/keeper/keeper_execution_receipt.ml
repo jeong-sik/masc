@@ -158,10 +158,11 @@ let operator_disposition (receipt : t)
 
        Cancelled is split out from the binary outcome so dashboards and replay
        decoders can distinguish a user-initiated cancellation from a true
-       failure. Skipped corresponds to the TLA+ [PhaseGateSkip] action: a turn
+       failure. Skipped corresponds to [Turn_fsm.PhaseGateSkip]
+       ([Act_phase_gate_skip] in [proofs/turn_fsm/TurnFsmLaws.v]): a turn
        that intentionally never dispatched, so runtime never engaged. It is a
-       successful no-op rather than a failure or an unmapped state. Spec parity
-       with [ReceiptOutcomeSet] in [specs/keeper-turn-fsm/KeeperTurnFSM.tla]. *)
+       successful no-op rather than a failure or an unmapped state, refining
+       Rocq's [Ro_done] receipt outcome on the OCaml side. *)
     else (
       match receipt.outcome with
       | `Cancelled -> Disp_user_cancelled, Reason_cancelled

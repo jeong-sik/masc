@@ -3,12 +3,13 @@
    JSON helpers. Extracted from keeper_execution_receipt.ml during
    godfile decomposition. *)
 
-(* Receipt outcome classification. Mirrors the TLA+ spec
-   [ReceiptOutcomeSet] (see [specs/keeper-turn-fsm/KeeperTurnFSM.tla]).
-   [`Skipped] corresponds to TLA+ "receipt_skipped" produced by the
-   [PhaseGateSkip] action: the turn reached terminal [Done] without
+(* Receipt outcome classification. Refines [receipt_outcome]
+   ([Ro_unset | Ro_done | Ro_failed | Ro_cancelled]) in
+   [proofs/turn_fsm/TurnFsmLaws.v]: Rocq maps [Act_phase_gate_skip] to
+   [Ro_done], while OCaml splits it into [`Skipped] ("receipt_skipped")
+   for [Turn_fsm.PhaseGateSkip] (reached terminal [Done] without
    dispatching, so it is a successful no-op rather than a failure or
-   cancellation. JSON projection goes through the typed helpers so that
+   cancellation). JSON projection goes through the typed helpers so that
    Skipped/Cancelled/Error are not silently folded into one another. *)
 type outcome_kind = Keeper_execution_receipt_outcome_kind.outcome_kind
 

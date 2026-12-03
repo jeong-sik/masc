@@ -250,7 +250,7 @@ val observe :
 
 val turn_phase_to_string : Keeper_registry.packed_turn_phase -> string
 
-(** Stringify [decision_stage]. Mirrors KeeperDecisionPipeline.tla. *)
+(** Stringify [decision_stage]. Mirrors [proofs/turn_phase/TurnPhaseLaws.v]. *)
 (** Stringify the runtime-state compatibility field. *)
 
 (** Serialise a snapshot as the [/api/v1/keepers/:name/composite] payload. *)

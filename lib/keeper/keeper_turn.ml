@@ -353,7 +353,7 @@ let run_direct_turn_with_fsm ~(keeper_name : string) ~(turn_id : int) f =
   | Eio.Cancel.Cancelled _ as e ->
     (* Cooperative cancellation must be preserved and reflected as a
        terminal [Cancelled] state, not swallowed as a successful completion.
-       See [KeeperTurnFSM.tla] [HonorStopSignal] and the audit finding #5. *)
+       See [proofs/turn_fsm/TurnFsmLaws.v] ([Act_honor_stop_signal]) and the audit finding #5. *)
     Keeper_turn_fsm.emit_transition
       ~keeper_name
       ~turn_id

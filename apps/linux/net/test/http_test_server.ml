@@ -53,7 +53,7 @@ let wait_for_client_close flow =
    connection past the script fails the test at once, instead of leaving
    the client to wait for its idle limit. *)
 let with_server script test =
-  Eio_main.run @@ fun env ->
+  Eio_posix.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let socket =
     Eio.Net.listen ~sw ~backlog:8 ~reuse_addr:true (Eio.Stdenv.net env) (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))

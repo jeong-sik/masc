@@ -168,7 +168,7 @@ let closed_port env =
   | `Unix _ -> Alcotest.fail "not a TCP socket"
 
 let connection_refused () =
-  Eio_main.run @@ fun env ->
+  Eio_posix.run @@ fun env ->
   let server : Masc_desktop_net.Chat_transport.server =
     { base_uri = Uri.of_string (Printf.sprintf "http://127.0.0.1:%d/" (closed_port env)); token = "t" }
   in

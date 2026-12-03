@@ -280,6 +280,12 @@ data class ToolCallArgsReplaced(
 )
 
 @Serializable
+data class ChatBatchBound(
+    @SerialName("operation_id") val operationId: String,
+    @SerialName("execution_id") val executionId: String,
+)
+
+@Serializable
 data class ToolCallEnd(
     @SerialName("timestamp") val timestamp: Long,
     @SerialName("toolCallId") val toolCallId: String,

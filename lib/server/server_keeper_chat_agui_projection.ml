@@ -461,9 +461,13 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
       state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_reply_details
                      (reply_details_to_json event) ]
   | Batch_bound {operation_id; execution_id} ->
+      let value : Keeper_chat_wire_t.chat_batch_bound =
+        { operation_id = Keeper_chat_operation.Operation_id.to_string operation_id
+        ; execution_id = Keeper_chat_operation.Operation_id.to_string execution_id
+        }
+      in
       state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_chat_batch_bound
-        (`Assoc ["operation_id", `String (Keeper_chat_operation.Operation_id.to_string operation_id);
-          "execution_id", `String (Keeper_chat_operation.Operation_id.to_string execution_id)]) ]
+        (Yojson.Safe.from_string (Keeper_chat_wire.Keeper_chat_wire_j.string_of_chat_batch_bound value)) ]
   | Continuation_checkpoint event ->
       state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_continuation_checkpoint
                      (continuation_checkpoint_to_json event) ]

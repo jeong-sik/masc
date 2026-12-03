@@ -2135,7 +2135,7 @@ let test_canonical_fact_precedes_stalled_observer () =
               ~meta_ref:(ref (make_meta keeper_name))
               ~turn_ctx_cell:(Masc.Keeper_tool_call_log.create_turn_ctx_cell ())
               ~trace_id:(keeper_name ^ "-trace") ~keeper_turn_id:19
-              ~attribute_tool_input:(fun _ -> incr attributions; !current_attribution)
+              ~attribute_tool_input:(fun ~tool_name:_ _ -> incr attributions; !current_attribution)
               ~on_tool_executed:(fun ~tool_name:_ ~input:_ ~output_text:_
                   ~execution_evidence:_ ~observation ~success:_ ~duration_ms:_
                   ~provider:_ ~typed_outcome:_ ->

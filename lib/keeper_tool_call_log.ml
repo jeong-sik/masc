@@ -962,6 +962,7 @@ let log_call
       ?keeper_turn_id
       ?task_id
       ?sandbox_profile
+      ?endpoint
       ?sandbox_root
       ?sandbox_roots
       ?network_mode
@@ -1334,6 +1335,7 @@ let log_call
                 ~duration_ms
                 ?error
                 ?sandbox_target:sandbox_profile
+                ?endpoint
                 () )
           ]
       in

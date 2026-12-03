@@ -378,6 +378,7 @@ val log_call :
   ?keeper_turn_id:int ->
   ?task_id:string ->
   ?sandbox_profile:string ->
+  ?endpoint:string ->
   ?sandbox_root:string ->
   ?sandbox_roots:string list ->
   ?network_mode:string ->

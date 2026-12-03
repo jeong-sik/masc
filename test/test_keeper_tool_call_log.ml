@@ -282,6 +282,57 @@ let test_read_window_keeps_the_keepers_rows_in_order () =
    what this checks — a keeper's rows are not file changes in this fixture, so
    [rows_counted] is where they land, and it is the field the endpoint reports
    as "of m calls". *)
+(* The stored row is where the file-change projection reads the endpoint
+   from. An Edit that named one is placed on that endpoint; the same call
+   that named none is a change in the keeper's own tree. *)
+let test_a_logged_call_states_the_endpoint_it_named () =
+  with_tmp_log (fun () ->
+    let module Change = Keeper_tool_call_file_change in
+    let log ?endpoint keeper =
+      Keeper_tool_call_log.log_call
+        ~keeper_name:keeper ~tool_name:"Edit"
+        ~input:
+          (`Assoc
+              [ "file_path", `String "notes.md"
+              ; "old_string", `String "a"
+              ; "new_string", `String "b"
+              ])
+        ~output_text:"out" ~wire_outcome:Tool_result.Ok ~duration_ms:1.0 ?endpoint ()
+    in
+    log ~endpoint:"build-box" "alice";
+    log "bob";
+    let row keeper =
+      match Keeper_tool_call_log.read_window ~keeper_name:keeper ~window_hours:1.0 () with
+      | [ row ] -> row
+      | rows -> Alcotest.failf "expected one row for %s, got %d" keeper (List.length rows)
+    in
+    let radius_endpoint keeper =
+      Yojson.Safe.Util.(row keeper |> member "action_radius" |> member "endpoint")
+    in
+    Alcotest.(check bool) "the row of a call that named an endpoint states it" true
+      (radius_endpoint "alice" = `String "build-box");
+    Alcotest.(check bool) "the row of a call that named none states none" true
+      (radius_endpoint "bob" = `Null);
+    let location keeper =
+      match Change.classify (row keeper) with
+      | Change.File_change change -> change.Change.location
+      | Change.Not_a_file_change -> Alcotest.failf "%s's Edit row is not a file change" keeper
+      | Change.Unreadable _ -> Alcotest.failf "%s's Edit row is unreadable" keeper
+    in
+    (match location "alice" with
+     | Change.On_endpoint { endpoint; path } ->
+       Alcotest.(check string) "the projection places it on that endpoint" "build-box" endpoint;
+       Alcotest.(check string) "with the path the call gave" "notes.md" path
+     | Change.In_repo _ | Change.In_bundle _ | Change.At_absolute_path _ ->
+       Alcotest.fail "a call that named an endpoint was placed in the keeper's own tree");
+    match location "bob" with
+    | Change.In_bundle { bundle_path } ->
+      Alcotest.(check string) "the call that named none stays in the keeper's tree" "notes.md"
+        bundle_path
+    | Change.In_repo _ | Change.At_absolute_path _ | Change.On_endpoint _ ->
+      Alcotest.fail "a call that named no endpoint left the keeper's own tree")
+;;
+
 let test_file_change_tally_matches_a_whole_read () =
   with_tmp_log (fun () ->
     let module Change = Keeper_tool_call_file_change in
@@ -3711,7 +3762,9 @@ let () =
             test_abandoned_file_change_evidence_is_released_with_invocation
         ] )
     ; ( "file_change_tally",
-        [ eio_test "matches a whole read and sees appends"
+        [ eio_test "a logged call states the endpoint it named"
+            test_a_logged_call_states_the_endpoint_it_named
+        ; eio_test "matches a whole read and sees appends"
             test_file_change_tally_matches_a_whole_read
         ; eio_test "carried tally does not recount rotated rows"
             test_file_change_tally_does_not_recount_rotated_rows

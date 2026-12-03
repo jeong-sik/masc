@@ -41,6 +41,21 @@ type key_target =
 
 val key_target : Wire_runtime.account_usage -> key_target
 
+(** What [o] signs in for an operator account, through the admin host login
+    route. *)
+type login_target =
+  | Login_integration of string
+      (** the first setup integration that configures one of its runtimes *)
+  | Login_by_key  (** the account holds an API key, which [u] changes *)
+  | Login_inventory_not_loaded  (** the setup inventory is not read yet *)
+  | Login_without_integration
+      (** no setup integration configures its runtimes *)
+
+val login_target :
+  inventory:Wire_runtime.setup_inventory option ->
+  Wire_runtime.account_usage ->
+  login_target
+
 val keepers_of :
   keepers:Wire_fleet.keeper_summary list ->
   lanes:Wire_runtime.failover_lane list ->

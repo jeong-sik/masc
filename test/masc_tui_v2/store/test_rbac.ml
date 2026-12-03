@@ -1514,6 +1514,140 @@ let test_operator_account_key_in_account_overlay () =
   Alcotest.(check bool) "a worker's [u] opens no setup key form" false
     (form_open m_worker_u)
 
+let test_operator_account_login_in_account_overlay () =
+  let operator = Wire_runtime.Setup_login_operator in
+  let m_admin, _ =
+    Update.step ~now:t0
+      (Model.initial ~auth_session:Rbac.admin_session ())
+      (Msg.Key_event (char_key "@"))
+  in
+  let login =
+    {
+      (operator_account ~scope_id:"client:claude" ~runtime_ids:[ "rt-c" ]) with
+      credential_source =
+        Wire_runtime.Source_official_client_home
+          { client = "claude"; home = "/operator/claude" };
+      credential_state = Some Wire_runtime.Credential_client_managed;
+    }
+  in
+  let keyed = operator_account ~scope_id:"env:FIRST" ~runtime_ids:[ "rt-a" ] in
+  let inventory : Wire_runtime.setup_inventory =
+    {
+      default_runtime_id = None;
+      integrations =
+        [
+          setup_integration ~id:"codex" ~configured_runtime_ids:[ "rt-x" ];
+          setup_integration ~id:"claude" ~configured_runtime_ids:[ "rt-c" ];
+        ];
+      account_emails = [];
+    }
+  in
+  let m =
+    {
+      m_admin with
+      runtime =
+        m_admin.runtime
+        |> Runtime_store.apply_usage_windows ~observed_at:t0
+             { since_unix = 0.0; accounts = [ login; keyed ] }
+        |> Runtime_store.apply_setup_inventory ~observed_at:t0 inventory;
+    }
+  in
+  let is_operator = Wire_runtime.equal_setup_login_owner operator in
+  (* [o] on a login account starts the operator's login for the integration
+     that configures its runtime, through the admin host route. *)
+  let _, start_cmds = Update.step ~now:t0 m (Msg.Key_event (char_key "o")) in
+  let started =
+    List.filter_map
+      (function
+        | Cmd.Http_post { req = (Cmd.Post_setup_login_start { owner; integration_id; account_ref = None; _ } as req); _ }
+          when is_operator owner ->
+            Some (integration_id, Cmd.post_request_path req)
+        | _ -> None)
+      (Cmd.flatten start_cmds)
+  in
+  Alcotest.(check (list (pair string string)))
+    "[o] starts the operator login for the configuring integration"
+    [ ("claude", "/api/v1/setup/host-accounts/login?auth_hints=1") ]
+    started;
+  (* The receipt keeps its owner, so the poll and the cancel use its route. *)
+  let receipt status : Wire_runtime.setup_login_receipt =
+    {
+      login_id = "op-1";
+      integration_id = "claude";
+      status;
+      account = None;
+      account_ref = None;
+      authentication = None;
+    }
+  in
+  let m_running, _ =
+    Update.step ~now:t0 m
+      (Msg.Http_reply
+         {
+           epoch = m.epoch;
+           reply =
+             Msg.Reply_setup_login_receipt
+               { owner = operator; result = Ok (receipt "running") };
+         })
+  in
+  Alcotest.(check bool) "the live login is the operator's" true
+    (match Runtime_store.active_setup_login m_running.runtime with
+    | Some (owner, "op-1") -> is_operator owner
+    | Some _ | None -> false);
+  let _, poll_cmds =
+    Update.step ~now:t0 m_running (Msg.Key_event (char_key "L"))
+  in
+  Alcotest.(check (list string)) "[L] polls the operator login's route"
+    [ "/api/v1/setup/host-accounts/login/op-1" ]
+    (List.filter_map
+       (function
+         | Cmd.Http_get { req = (Cmd.Get_setup_login_status { owner; _ } as req); _ }
+           when is_operator owner ->
+             Some (Cmd.get_request_path req)
+         | _ -> None)
+       (Cmd.flatten poll_cmds));
+  let _, cancel_cmds =
+    Update.step ~now:t0 m_running (Msg.Key_event (char_key "x"))
+  in
+  Alcotest.(check (list string)) "[x] cancels on the operator login's route"
+    [ "/api/v1/setup/host-accounts/login/op-1/cancel" ]
+    (List.filter_map
+       (function
+         | Cmd.Http_post { req = (Cmd.Post_setup_login_cancel { owner; _ } as req); _ }
+           when is_operator owner ->
+             Some (Cmd.post_request_path req)
+         | _ -> None)
+       (Cmd.flatten cancel_cmds));
+  (* A finished operator login rereads the operator accounts. *)
+  let _, done_cmds =
+    Update.step ~now:t0 m_running
+      (Msg.Http_reply
+         {
+           epoch = m_running.epoch;
+           reply =
+             Msg.Reply_setup_login_receipt
+               { owner = operator; result = Ok (receipt "complete") };
+         })
+  in
+  Alcotest.(check bool) "a finished operator login rereads the accounts" true
+    (has_get_req (function Cmd.Get_runtime_accounts -> true | _ -> false) done_cmds);
+  (* An API key account has no login. *)
+  let m_keyed, _ = Update.step ~now:t0 m (Msg.Key_event (char_key "j")) in
+  let _, keyed_cmds = Update.step ~now:t0 m_keyed (Msg.Key_event (char_key "o")) in
+  Alcotest.(check bool) "[o] on a key account starts no login" false
+    (has_cmd
+       (function Cmd.Http_post { req = Cmd.Post_setup_login_start _; _ } -> true | _ -> false)
+       keyed_cmds);
+  (* Only an admin may start the operator's login. *)
+  let operator_start =
+    Cmd.Post_setup_login_start
+      { owner = operator; integration_id = "claude"; account_ref = None; terminal_size = None }
+  in
+  Alcotest.(check bool) "a worker may not start an operator login" false
+    (Rbac_policy.can_post Rbac.worker_session operator_start);
+  Alcotest.(check bool) "an admin may start an operator login" true
+    (Rbac_policy.can_post Rbac.admin_session operator_start)
+
 let () =
   Alcotest.run "masc_tui_v2_rbac"
     [
@@ -1546,5 +1680,7 @@ let () =
             test_operator_account_dropped_by_a_refresh;
           Alcotest.test_case "operator account key from the account overlay" `Quick
             test_operator_account_key_in_account_overlay;
+          Alcotest.test_case "operator account login from the account overlay" `Quick
+            test_operator_account_login_in_account_overlay;
         ] );
     ]

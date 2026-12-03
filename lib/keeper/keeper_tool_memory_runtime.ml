@@ -1312,15 +1312,16 @@ let keeper_memory_write_with_outcome
   match validate_memory_write_args args with
   | Memory_write_invalid { error_kind; extras } ->
     respond ~ok:false ~error_kind extras
-  | Memory_write_ok { body; source_path; basis; supersedes } ->
+  | Memory_write_ok { body; source; basis; supersedes } ->
     let keepers_dir =
       Config_dir_resolver.keepers_dir_for_base_path
         ~base_path:config.Workspace.base_path
     in
-    (match source_path, basis, supersedes with
-     | Some source_path, _, _ ->
+    (match source, basis, supersedes with
+     | Some { path = source_path; expected_sha256 }, _, _ ->
        (match
           Keeper_memory_source_current.upsert_file_fact
+            ?expected_sha256
             ~ordinary_facts:(fun () ->
               match
                 Keeper_memory_os_current.read_for_keepers_dir
@@ -1383,6 +1384,9 @@ let keeper_memory_write_with_outcome
             [ Write_receipt_key.detail
             , `String (Keeper_memory_source_current.source_read_failure_to_string failure)
             ]
+        | Error Keeper_memory_source_current.Source_changed_since_read ->
+          respond ~ok:false ~error_kind:Source_changed_since_read
+            [ Write_receipt_key.source_path, `String source_path ]
         | Error (Keeper_memory_source_current.Store_write_failed detail) ->
           Log.Keeper.warn
             "explicit source-bound memory write failed keeper=%s: %s"

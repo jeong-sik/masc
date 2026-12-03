@@ -53,6 +53,9 @@ type memory_unwritable =
 type memory_write_error_kind =
   | Content_empty
   | Source_path_invalid
+  | Source_sha256_invalid
+  | Source_sha256_without_path
+  | Source_changed_since_read
   | Source_read_failed of Keeper_memory_source_current.source_read_failure
   | Derivation_incomplete of derivation_half
   | Derivation_invalid of derivation_rejection
@@ -75,6 +78,9 @@ type memory_write_error_kind =
 let memory_write_error_kind_to_string = function
   | Content_empty -> "content_empty"
   | Source_path_invalid -> "source_path_invalid"
+  | Source_sha256_invalid -> "source_sha256_invalid"
+  | Source_sha256_without_path -> "source_sha256_without_path"
+  | Source_changed_since_read -> "source_changed_since_read"
   | Source_read_failed _ -> "source_read_failed"
   | Derivation_incomplete _ -> "derivation_incomplete"
   | Derivation_invalid _ -> "derivation_invalid"
@@ -131,6 +137,8 @@ let class_of_memory_unwritable = function
 let class_of_memory_write_error_kind = function
   | Content_empty
   | Source_path_invalid
+  | Source_sha256_invalid
+  | Source_sha256_without_path
   | Derivation_incomplete _
   | Derivation_invalid _
   | Derived_source_path_unsupported
@@ -152,7 +160,7 @@ let class_of_memory_write_error_kind = function
     Tool_result.Policy_rejection
   (* Like a retraction of an absent fact: the store moved on since the id was
      read, which a fresh search answers. *)
-  | Supersedes_not_current -> Tool_result.Workflow_rejection
+  | Supersedes_not_current | Source_changed_since_read -> Tool_result.Workflow_rejection
   | Source_read_failed
       ( Keeper_memory_source_current.Source_io_failed _
       | Keeper_memory_source_current.Source_endpoint_unanswered _ )
@@ -181,6 +189,9 @@ let class_of_memory_write_error_kind = function
 let memory_write_failure_effect = function
   | Content_empty
   | Source_path_invalid
+  | Source_sha256_invalid
+  | Source_sha256_without_path
+  | Source_changed_since_read
   | Source_read_failed _
   | Derivation_incomplete _
   | Derivation_invalid _
@@ -254,6 +265,12 @@ let memory_write_rejection_fields error_kind =
     at (Printf.sprintf "premise_ids[%d]" index) expected
   in
   match error_kind with
+  | Source_sha256_invalid ->
+    at "source_sha256" "Pass the observed sha256: digest with exactly 64 lowercase hexadecimal digits."
+  | Source_sha256_without_path ->
+    at "source_path" "Pass the source_path belonging to the observed source_sha256."
+  | Source_changed_since_read ->
+    at "source_sha256" "Read this file again and base the claim on the newly observed bytes."
   | Derivation_incomplete Rule_id_without_premise_ids ->
     at
       "premise_ids"
@@ -347,10 +364,12 @@ let memory_write_error_effect_disposition error_kind =
   fst (memory_write_failure_effect error_kind)
 ;;
 
+type file_binding = { path : string; expected_sha256 : Keeper_memory_file.digest option }
+
 type memory_write_validation =
   | Memory_write_ok of
       { body : string
-      ; source_path : string option
+      ; source : file_binding option
       ; basis : Keeper_memory_os_types.basis
       ; supersedes : string option
       }
@@ -362,17 +381,23 @@ type memory_write_validation =
 let validate_memory_write_args (args : Yojson.Safe.t) : memory_write_validation =
   let title = Safe_ops.json_string ~default:"" "title" args |> String.trim in
   let content = Safe_ops.json_string ~default:"" "content" args |> String.trim in
-  let source_path =
-    match Safe_ops.safe_member "source_path" args with
-    | `Null -> Ok None
-    | `String raw ->
+  let source =
+    let fields = match args with `Assoc fields -> fields | _ -> [] in
+    let values key = List.filter_map
+      (fun (name, value) -> if String.equal name key then Some value else None) fields in
+    match values "source_path", values "source_sha256" with
+    | ([] | [`Null]), [] -> Ok None
+    | ([] | [`Null]), _ :: _ -> Error Source_sha256_without_path
+    | [`String raw], digests ->
       let path = String.trim raw in
-      if
-        String.equal path ""
-        || String.contains path '\n'
-        || String.contains path '\r'
-      then Error Source_path_invalid
-      else Ok (Some path)
+      if path = "" || String.contains path '\n' || String.contains path '\r' then Error Source_path_invalid
+      else (match digests with
+        | [] -> Ok (Some { path; expected_sha256 = None })
+        | [`String value] ->
+          (match Keeper_memory_file.digest_of_wire value with
+           | Some digest -> Ok (Some { path; expected_sha256 = Some digest })
+           | None -> Error Source_sha256_invalid)
+        | _ -> Error Source_sha256_invalid)
     | _ -> Error Source_path_invalid
   in
   (* A Board reference is an observation source: the claim was read from a
@@ -449,19 +474,19 @@ let validate_memory_write_args (args : Yojson.Safe.t) : memory_write_validation 
       Ok (Some memory_id)
     | _ -> Error Supersedes_invalid
   in
-  match source_path, derivation, board_ref, supersedes with
+  match source, derivation, board_ref, supersedes with
   | Error error_kind, _, _, _
   | _, Error error_kind, _, _
   | _, _, Error error_kind, _
   | _, _, _, Error error_kind ->
     Memory_write_invalid { error_kind; extras = [] }
-  | Ok source_path, Ok basis, Ok board_ref, Ok supersedes ->
-    if Option.is_some supersedes && Option.is_some source_path
+  | Ok source, Ok basis, Ok board_ref, Ok supersedes ->
+    if Option.is_some supersedes && Option.is_some source
     then
       Memory_write_invalid
         { error_kind = Supersedes_with_source_path_unsupported; extras = [] }
     else if
-      Option.is_some source_path
+      Option.is_some source
       && (match basis with
           | Keeper_memory_os_types.Observed _ -> false
           | Keeper_memory_os_types.Derived _ -> true)
@@ -476,7 +501,7 @@ let validate_memory_write_args (args : Yojson.Safe.t) : memory_write_validation 
     then
       Memory_write_invalid
         { error_kind = Board_ref_with_derivation_unsupported; extras = [] }
-    else if Option.is_some board_ref && Option.is_some source_path
+    else if Option.is_some board_ref && Option.is_some source
     then
       Memory_write_invalid
         { error_kind = Board_ref_with_source_path_unsupported; extras = [] }
@@ -486,7 +511,7 @@ let validate_memory_write_args (args : Yojson.Safe.t) : memory_write_validation 
       let body =
         if title = "" then content else Printf.sprintf "**%s** %s" title content
       in
-      Memory_write_ok { body; source_path; basis; supersedes }
+      Memory_write_ok { body; source; basis; supersedes }
 ;;
 
 (* The observed arms echo the stored wire shape; the derived arm reports a

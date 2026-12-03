@@ -3,7 +3,7 @@
 open Result.Syntax
 
 let suffix = ".memory-source-current.json"
-let max_source_bytes = 1_048_576
+let max_source_bytes = Keeper_memory_file.max_bytes
 
 type file_source =
   { path : string
@@ -83,7 +83,14 @@ let source_read_failure_to_string = function
 
 type write_error =
   | Source_read_failed of source_read_failure
+  | Source_changed_since_read
   | Store_write_failed of string
+
+let write_error_to_string = function
+  | Source_read_failed failure -> source_read_failure_to_string failure
+  | Source_changed_since_read -> "source file changed since it was read"
+  | Store_write_failed detail -> detail
+;;
 
 let path_for_keepers_dir ~keepers_dir ~keeper_id =
   Filename.concat keepers_dir (keeper_id ^ suffix)
@@ -120,17 +127,11 @@ let valid_source_path value =
   && not (String.contains value '\r')
 ;;
 
-let valid_sha256 value =
-  String.length value = 71
-  && String.starts_with ~prefix:"sha256:" value
-  && String_util.is_lowercase_sha256_hex (String.sub value 7 64)
-;;
+let valid_sha256 value = Option.is_some (Keeper_memory_file.digest_of_wire value)
 
 let finite_nonnegative value = Float.is_finite value && value >= 0.0
 
-let sha256 content =
-  "sha256:" ^ Agent_core_sha256.(digest_string content |> to_hex)
-;;
+let sha256 content = Keeper_memory_file.(digest_to_wire (digest content))
 
 let render_fact ?(verified = true) fact =
   Printf.sprintf
@@ -509,7 +510,7 @@ let save_snapshot path snapshot =
 
 let trace_id meta = Keeper_id.Trace_id.to_string meta.Keeper_meta_contract.runtime.trace_id
 
-let update_locked ?clock ~keepers_dir ~keeper_id ~on_commit build =
+let update_locked ?clock ~store_error ~keepers_dir ~keeper_id ~on_commit build =
   Fs_compat.mkdir_p keepers_dir;
   let path = path_for_keepers_dir ~keepers_dir ~keeper_id in
   File_lock_eio.with_lock ?clock path (fun () ->
@@ -517,12 +518,12 @@ let update_locked ?clock ~keepers_dir ~keeper_id ~on_commit build =
       match Fs_compat.load_file_opt path with
       | None -> Ok None
       | Some content ->
-        let+ snapshot = parse path content in
+        let+ snapshot = Result.map_error store_error (parse path content) in
         Some snapshot
     in
     let* next, changed, outcome = build previous in
     if changed then (
-      let+ snapshot = save_snapshot path next in
+      let+ snapshot = Result.map_error store_error (save_snapshot path next) in
       on_commit snapshot;
       snapshot, outcome)
     else Ok (next, outcome))
@@ -563,6 +564,7 @@ let with_commit_notification ~keepers_dir ~keeper_id write =
 
 let upsert_file_fact
       ?clock
+      ?expected_sha256
       ~ordinary_facts
       ~config
       ~meta
@@ -584,20 +586,8 @@ let upsert_file_fact
       (Store_write_failed
          "source-bound memory timestamp must be finite and non-negative")
   else
-    match read_source ~config ~meta ~source_path with
-    | Error failure -> Error (Source_read_failed failure)
-    | Ok content ->
-      let incoming_source = { path = source_path; sha256 = sha256 content } in
       let molt_outcome = ref None in
-      let result =
-        with_commit_notification
-          ~keepers_dir ~keeper_id:meta.Keeper_meta_contract.name (fun on_commit ->
-             update_locked
-               ?clock
-               ~keepers_dir
-               ~keeper_id:meta.Keeper_meta_contract.name
-               ~on_commit
-               (fun previous ->
+      let propose incoming_source previous =
         let previous_facts, previous_invalidations, revision, first_seen =
           match previous with
           | None -> [], [], 1, now
@@ -663,9 +653,22 @@ let upsert_file_fact
             ; invalidations
             }
           , true
-          , () )))
-        |> Result.map fst
-        |> Result.map_error (fun detail -> Store_write_failed detail)
+          , () )
+      in
+      let store_error detail = Store_write_failed detail in
+      let build previous =
+        let* content = read_source ~config ~meta ~source_path
+          |> Result.map_error (fun failure -> Source_read_failed failure) in
+        let observed = Keeper_memory_file.digest content in
+        match expected_sha256 with
+        | Some expected when expected <> observed -> Error Source_changed_since_read
+        | Some _ | None ->
+          let source = { path = source_path; sha256 = Keeper_memory_file.digest_to_wire observed } in
+          Result.map_error store_error (propose source previous)
+      in
+      let result = with_commit_notification ~keepers_dir ~keeper_id:meta.Keeper_meta_contract.name
+        (fun on_commit -> update_locked ?clock ~store_error ~keepers_dir
+            ~keeper_id:meta.name ~on_commit build) |> Result.map fst
       in
       (match result, !molt_outcome with
        | Ok _, Some outcome ->
@@ -716,7 +719,7 @@ let revalidate ?(scope = All_sources) ?clock ~config ~meta ~keepers_dir ~now () 
     let+ snapshot, unverified_paths =
       with_commit_notification
         ~keepers_dir ~keeper_id:meta.Keeper_meta_contract.name (fun on_commit ->
-      update_locked
+      update_locked ~store_error:Fun.id
         ?clock
         ~keepers_dir
         ~keeper_id:meta.Keeper_meta_contract.name
@@ -870,7 +873,7 @@ let retire_delivered_invalidations ?clock ~keepers_dir ~keeper_id ~delivered () 
   | _ :: _ ->
     let+ _snapshot, retired_count =
       with_commit_notification ~keepers_dir ~keeper_id (fun on_commit ->
-        update_locked
+        update_locked ~store_error:Fun.id
           ?clock
           ~keepers_dir
           ~keeper_id

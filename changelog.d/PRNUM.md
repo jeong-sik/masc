@@ -7,3 +7,7 @@
   workers no longer write into the server's own log file, which the next
   server start empties. The entries survive a restart through the daily
   system-log file (#PRNUM).
+- An Attach now leaves a `LaneAddon` system-log line: `attached` with its
+  instance (and installation, for a declared one), or, for a manual Attach,
+  `rejected` or `failed` with the manifest path, run and reason. Before, a
+  refused manual Attach left no trace in any log (#PRNUM).

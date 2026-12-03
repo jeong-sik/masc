@@ -280,6 +280,15 @@ val dashboard_execution_http_response :
     Invalidated/superseded reads, forced refreshes and cache-generated timeout
     envelopes retain their JSON response. *)
 
+val dashboard_execution_task_source :
+  sw:Eio.Switch.t ->
+  clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  Server_execution_task_view.t -> execution_http_request -> Yojson.Safe.t
+(** Select the same actor, workspace, generation and failure state as execution.
+    Task-only reads do not refresh Keeper overlays. Planning reads refresh them
+    for the TUI's Candle and Keeper observations. The route projects and encodes
+    the selected rows on the response worker. *)
+
 val dashboard_execution_wire_response :
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->

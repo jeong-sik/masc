@@ -617,6 +617,16 @@ let add_routes ~sw ~clock router =
             select bytes and validate the identity ETag without recompression. *)
          let timing = Server_timing.create () in
          let context = execution_http_request ~state req in
+         match Server_execution_task_view.of_query
+             ~view:(Server_utils.query_param req "view")
+             ~assignee:(Server_utils.query_param req "assignee") with
+         | Some view ->
+           let source = Server_timing.measure timing Server_timing.Cache_lookup (fun () ->
+             dashboard_execution_task_source ~sw ~clock view context) in
+           Http.Response.json_value_from_cpu ~name:__FUNCTION__ ~compress:true ~request:req
+             ~extra_headers:(Server_timing.extra_header timing)
+             (fun () -> `OK, Server_execution_task_view.project view source) reqd
+         | None ->
          let response = dashboard_execution_wire_response ~sw ~clock ~timing context in
          (match response with
             | Execution_json json ->

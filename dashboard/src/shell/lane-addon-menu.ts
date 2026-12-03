@@ -13,10 +13,13 @@
  * only — selection, authority and state stay on the Add-ons tab.
  */
 
-import { signal, type ReadonlySignal } from '@preact/signals'
-import { apiGet, authSession, canAccessMemberWorkspace, resourceCache, sessionEpoch } from '../core'
-import { expectWireRecord } from '../lib/wire-decode'
-import { decodeLaneAddonsPayload } from '../workspaces/runtime/addon-configuration'
+import { computed, type ReadonlySignal } from '@preact/signals'
+import { resourceCache } from '../core'
+import {
+  LANE_ADDONS_CACHE_KEY,
+  type LaneAddonConfiguration,
+  type LaneAddonsPayload,
+} from '../workspaces/runtime/types'
 
 /** Mirrors `Lane_addon_category.t` on the server; the wire form is the string. */
 export const LANE_ADDON_CATEGORIES = [
@@ -59,51 +62,29 @@ export interface LaneAddonMenuGroup {
   readonly entries: readonly LaneAddonMenuEntry[]
 }
 
-function readText(rec: Record<string, unknown>, key: string): string | null {
-  const value = rec[key]
-  return typeof value === 'string' && value.trim() !== '' ? value : null
-}
-
-function readCategory(value: unknown): LaneAddonCategory | typeof LANE_ADDON_UNCATEGORIZED {
-  if (typeof value !== 'string') return LANE_ADDON_UNCATEGORIZED
+function readCategory(value: string | null): LaneAddonCategory | typeof LANE_ADDON_UNCATEGORIZED {
+  if (value === null) return LANE_ADDON_UNCATEGORIZED
   return (LANE_ADDON_CATEGORIES as readonly string[]).includes(value)
     ? (value as LaneAddonCategory)
     : LANE_ADDON_UNCATEGORIZED
 }
 
 /**
- * Reads `configuration.declarations[]` of `GET /api/v1/lane-addons`.
- * An absent or `null` configuration yields no entries; a malformed declaration
- * row is skipped rather than failing the whole menu.
+ * One entry per declaration of the decoded `configuration` of
+ * `GET /api/v1/lane-addons`, in server order. A null configuration, which the
+ * server reports before it has read the folder, yields no entries. A missing
+ * or blank title shows the declaration id.
  */
-export function laneAddonMenuEntriesFromInspect(raw: unknown): LaneAddonMenuEntry[] {
-  const ctx = 'GET /api/v1/lane-addons configuration'
-  if (raw === null || raw === undefined) return []
-  const rec = expectWireRecord(raw, ctx)
-  const declarations = rec.declarations
-  if (!Array.isArray(declarations)) return []
-  const entries: LaneAddonMenuEntry[] = []
-  for (const [idx, rawDeclaration] of declarations.entries()) {
-    if (rawDeclaration === null || typeof rawDeclaration !== 'object') continue
-    let declaration: Record<string, unknown>
-    try {
-      declaration = expectWireRecord(rawDeclaration, `${ctx} declarations[${idx}]`)
-    } catch {
-      continue
-    }
-    const installationId = readText(declaration, 'id')
-    if (installationId === null) continue
-    const instanceId = readText(declaration, 'instance_id')
-    entries.push({
-      installationId,
-      instanceId,
-      title: readText(declaration, 'title') ?? installationId,
-      uiCategory: readCategory(declaration.ui_category),
-      enabled: declaration.enabled === true,
-      live: instanceId !== null,
-    })
-  }
-  return entries
+export function laneAddonMenuEntries(configuration: LaneAddonConfiguration | null): LaneAddonMenuEntry[] {
+  if (configuration === null) return []
+  return configuration.declarations.map((declaration) => ({
+    installationId: declaration.id,
+    instanceId: declaration.instance_id,
+    title: declaration.title === null || declaration.title.trim() === '' ? declaration.id : declaration.title,
+    uiCategory: readCategory(declaration.ui_category),
+    enabled: declaration.enabled,
+    live: declaration.instance_id !== null,
+  }))
 }
 
 /**
@@ -138,92 +119,26 @@ export function groupLaneAddonMenuEntries(
   return groups
 }
 
-export interface LaneAddonMenuState {
-  readonly kind: 'loading' | 'value' | 'failed'
-  readonly groups: readonly LaneAddonMenuGroup[]
-  readonly error?: string
-}
-
-const LOADING: LaneAddonMenuState = Object.freeze({ kind: 'loading', groups: [] })
-
-const menuSignal = signal<LaneAddonMenuState>(LOADING)
-/** Menu groups for attached Lane Add-ons; `groups` is empty while loading or signed out. */
-export const laneAddonMenu: ReadonlySignal<LaneAddonMenuState> = menuSignal
-
-function publish(state: LaneAddonMenuState): void {
-  menuSignal.value = state
-}
-
-function readMenu(payload: unknown): LaneAddonMenuState {
-  const observed = expectWireRecord(payload, 'GET /api/v1/lane-addons')
-  const configuration = observed.configuration
-  return {
-    kind: 'value',
-    groups: groupLaneAddonMenuEntries(laneAddonMenuEntriesFromInspect(configuration)),
-  }
-}
+const NO_GROUPS: readonly LaneAddonMenuGroup[] = Object.freeze([])
 
 /**
- * What the last start saw. Member access is part of it because the top bar
- * first renders while the session check is still `probing`, and that check
- * ends in `signed_in` without a new epoch.
+ * Menu groups of the Add-ons tab's `GET /api/v1/lane-addons` read in the
+ * resource cache. The tab sends the request and decodes the answer, the route
+ * gate and the server decide who may read it, and the cache drops the read
+ * when the session epoch changes. The menu sends no request and checks no
+ * access of its own, so it lists groups only while that read holds a value.
  */
-let started: { readonly epoch: number; readonly member: boolean } | null = null
-let stopObserving: (() => void) | null = null
-
-/**
- * Starts following the Add-on menu for the current session epoch. The read is
- * the same cached `/api/v1/lane-addons` resource the Add-ons tab observes, so
- * the rail adds no request of its own once that tab has loaded. Safe to call
- * on every render; it only (re)subscribes when the epoch or the session's
- * member access changes.
- */
-export function startLaneAddonMenu(): void {
-  const epoch = sessionEpoch.value
-  const member = canAccessMemberWorkspace(authSession.value)
-  if (started !== null && started.epoch === epoch && started.member === member) return
-  stopObserving?.()
-  stopObserving = null
-  started = { epoch, member }
-  publish(LOADING)
-  if (!member) {
-    publish({ kind: 'value', groups: [] })
-    return
-  }
-  const observed = resourceCache.observe<unknown>('runtime:lane-addons')
-  stopObserving = observed.subscribe((current) => {
-    // The cache signal outlives this session observation. The route may
-    // be hidden when the session changes, so check before publishing.
-    if (sessionEpoch.peek() !== epoch || !canAccessMemberWorkspace(authSession.peek())) return
-    if (current.kind === 'value') {
-      try {
-        publish(readMenu(current.data))
-      } catch (error) {
-        publish({ kind: 'failed', groups: [], error: error instanceof Error ? error.message : String(error) })
-      }
-    } else if (current.kind === 'failed') {
-      publish({ kind: 'failed', groups: [], error: current.error.message })
-    } else {
-      publish(LOADING)
+export const laneAddonMenu: ReadonlySignal<readonly LaneAddonMenuGroup[]> = computed(
+  (): readonly LaneAddonMenuGroup[] => {
+    const observed = resourceCache.observe<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
+    switch (observed.kind) {
+      case 'value':
+        return groupLaneAddonMenuEntries(laneAddonMenuEntries(observed.data.configuration))
+      case 'loading':
+      case 'absent':
+      case 'unreported':
+      case 'failed':
+        return NO_GROUPS
     }
-  })
-  // Same key, TTL and topics as the Add-ons tab so the two reads coalesce into
-  // one request and both follow `lane_addon` invalidations.
-  void resourceCache
-    .fetch<unknown>(
-      'runtime:lane-addons',
-      (signal) => apiGet('/api/v1/lane-addons', { signal, decode: decodeLaneAddonsPayload }),
-      { ttlMs: 15_000, topics: ['lane_addon', 'lane_addon_exports_changed'], reason: 'mount' },
-    )
-    .catch(() => {
-      /* the observed failure state is already published above */
-    })
-}
-
-/** Test seam: forget the followed epoch so the next start re-reads. */
-export function resetLaneAddonMenuForTests(): void {
-  stopObserving?.()
-  stopObserving = null
-  started = null
-  publish(LOADING)
-}
+  },
+)

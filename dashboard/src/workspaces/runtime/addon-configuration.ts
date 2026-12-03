@@ -107,7 +107,7 @@ export function decodeLaneAddonConfiguration(raw: unknown, context: string): Lan
   }
 }
 
-/** Both loaders of the shared Lane Add-ons resource use the same decoder. */
+/** The Add-ons tab reads the shared Lane Add-ons resource with this decoder; the shell's Add-on menu reads the same cache entry. */
 export function decodeLaneAddonsPayload(raw: unknown): LaneAddonsPayload {
   const ctx = 'GET /api/v1/lane-addons'
   const rec = expectWireRecord(raw, ctx)

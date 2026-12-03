@@ -205,7 +205,7 @@ export function AtlasTerritory({ cluster, overview, overviewWidth, zoom, onEnter
       data-testid="mg-cluster"
       data-territory-id=${cluster.id}
       role=${overview ? 'button' : undefined}
-      tabIndex=${overview ? 0 : undefined}
+      tabindex=${overview ? 0 : undefined}
       aria-label=${overview ? `${label}, ${subtitle}` : undefined}
       onClick=${overview ? () => onEnter(cluster) : undefined}
       onKeyDown=${overview ? (event: KeyboardEvent) => {

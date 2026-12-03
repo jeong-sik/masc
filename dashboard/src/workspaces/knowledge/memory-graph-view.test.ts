@@ -602,6 +602,30 @@ describe('MemoryGraphView', () => {
     }
   })
 
+  it('opens a territory from keyboard focus in the World Memory overview', async () => {
+    const primaryLayout = buildWorldSynthesisGraphLayout({
+      claims: [{
+        claimId: 'wf-focus', claim: 'Keyboard-accessible memory', category: 'fact', supportingKeepers: ['atlas'],
+        stage: 'canonical', supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [], revision: 1,
+      }],
+      edges: [],
+      activeConflicts: [],
+    })
+    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, container)
+    const canvas = container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')!
+    act(() => {
+      for (let step = 0; step < 2; step++)
+        canvas.dispatchEvent(new KeyboardEvent('keydown', { key: '-', bubbles: true }))
+    })
+    const territory = canvas.querySelector<SVGGElement>('[data-territory-id][role="button"]')!
+    expect(territory.tabIndex).toBe(0)
+    territory.focus()
+    expect(document.activeElement).toBe(territory)
+    act(() => territory.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    expect(document.activeElement).toBe(canvas)
+    expect(canvas.querySelector('[data-testid="mg-node"][aria-label*="Keyboard-accessible memory"]')).not.toBeNull()
+  })
+
   it('continues a touch drag after transferring capture from a territory to the canvas', async () => {
     const primaryLayout = buildWorldSynthesisGraphLayout({
       claims: [{

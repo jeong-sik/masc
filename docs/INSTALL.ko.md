@@ -508,8 +508,9 @@ masc keeper-github login --keeper imp --base-path "$HOME/masc-workspace"
 ```
 
 MASC HTTP 포트를 따로 골랐다면 `web-search-setup`에 해당 포트를 `--port`로
-넘깁니다. 목록에 Docker 작업이 있으면 `prerequisite-actions searxng`에
-`--execute`와 작업의 `id`를 붙여 실행합니다.
+넘깁니다. MASC가 SearXNG 추천 포트를 쓰는 경우 `web-search-setup --searxng-url`로
+다른 포트의 주소를 저장합니다. 목록에 Docker 작업이 있으면
+`prerequisite-actions searxng`에 `--execute`와 작업의 `id`를 붙여 실행합니다.
 
 ## 이미지와 Linux/microVM의 경계
 

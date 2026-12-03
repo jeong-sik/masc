@@ -2517,6 +2517,16 @@ class SearchChoices(unittest.TestCase):
         self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_LOOK, self.ARGV_URL, self.ARGV_LOOK])
         self.assertIn(issue, printed)
 
+    def test_the_suggested_address_does_not_take_the_selected_server_port(self):
+        absent = completed(searxng_catalog(docker=True, container='absent'))
+        port = SETUP.urlsplit(SETUP.SEARXNG_PROPOSED_URL).port
+        with patch.object(SETUP.subprocess, 'run', side_effect=[absent, absent]) as run, \
+                contextlib.redirect_stderr(io.StringIO()) as printed:
+            self.assertIsNone(SETUP.searxng_row('/bin/masc', '/workspace', port))
+            SETUP.start_searxng('/bin/masc', '/workspace', port)
+        self.assertEqual([call.args[0] for call in run.call_args_list], [self.ARGV_LOOK, self.ARGV_LOOK])
+        self.assertIn('save an address on a separate port', printed.getvalue())
+
     def test_a_failed_start_keeps_the_saved_address_and_says_how_to_remove_it(self):
         absent = completed(searxng_catalog(docker=True, container='absent'))
         failed = dict(schema='masc.prerequisite_action_result.v1', status='failed', readiness='unavailable',

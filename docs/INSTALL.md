@@ -562,8 +562,10 @@ masc keeper-github login --keeper imp --base-path "$HOME/masc-workspace"
 ```
 
 Pass the workspace server's `--port` to `web-search-setup` if you selected a
-different MASC HTTP port. If the SearXNG catalog offers a Docker action, repeat
-`prerequisite-actions searxng` with `--execute` and that action's `id`.
+different MASC HTTP port. If MASC uses the suggested SearXNG port, supply a
+separate address with `web-search-setup --searxng-url`. If the SearXNG catalog
+offers a Docker action, repeat `prerequisite-actions searxng` with `--execute`
+and that action's `id`.
 
 ## Images and the Linux/microVM boundary
 

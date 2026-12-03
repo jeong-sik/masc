@@ -3027,6 +3027,14 @@ def searxng_effort(container):
     return 'uses the running ' + SEARXNG_CONTAINER_NAME + ' container'
 
 
+def searxng_proposal_fits(port):
+    if port != urlsplit(SEARXNG_PROPOSED_URL).port:
+        return True
+    print(f'This setup selected port {port} for MASC. To run SearXNG, save an address on a separate port '
+          'with masc web-search-setup --searxng-url.', file=sys.stderr)
+    return False
+
+
 def searxng_row(binary, base, port=None):
     """The SearXNG row, or None. Docker is the reader's to have: a computer
     where it is not running gets no row and no advice to install it here.
@@ -3038,7 +3046,7 @@ def searxng_row(binary, base, port=None):
     """
     readiness, action_id = searxng_plan(binary, base)
     if readiness.url is None:
-        if not readiness.docker:
+        if not readiness.docker or not searxng_proposal_fits(port):
             return None
         if readiness.container not in ('absent', 'stopped', 'running'):
             say_container_state(readiness)
@@ -3245,6 +3253,8 @@ def start_searxng(binary, base, port=None):
     try:
         readiness, action_id = searxng_plan(binary, base)
         if readiness.url is None and readiness.docker:
+            if not searxng_proposal_fits(port):
+                return
             initial = initialize_searxng_url(binary, base, port)
             if initial is None:
                 print('The SearXNG address could not be confirmed, so nothing was started. Run '

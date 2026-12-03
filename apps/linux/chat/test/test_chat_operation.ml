@@ -386,6 +386,21 @@ let malformed_event () =
   check_commands "ends" [ Close_stream; Reload_history; End (Malformed error) ]
     (snd (C.handle operation (Malformed_event error)))
 
+(* A frame a newer server added draws nothing, yet moves the journal on:
+   the resume starts after it, and its replay adds nothing. *)
+let unrecognized_frame () =
+  let head = take 3 (frames_of "one_turn.sse") in
+  let operation, _ = feed (fst (C.submit (new_record ()))) head in
+  let seq = max_seq head + 1 in
+  let unknown : Received_frame.unrecognized = { position = Some { seq; ordinal = 0 }; name = Kind "STEP_STARTED" } in
+  let operation, sent = C.handle operation (Unrecognized_frame unknown) in
+  check_commands "draws nothing" [] sent;
+  Alcotest.(check int) "the resume starts at it" seq (C.resume_seq operation);
+  let operation, again = C.handle operation (Unrecognized_frame unknown) in
+  check_commands "its replay adds nothing" [] again;
+  check_commands "resumes from it" [ Post { since_seq = Some seq; after_ms = first_retry } ]
+    (snd (C.handle operation Disconnected))
+
 let () =
   Alcotest.run "chat_operation"
     [
@@ -416,5 +431,6 @@ let () =
           Alcotest.test_case "refused token" `Quick refused_token;
           Alcotest.test_case "other operation" `Quick other_operation;
           Alcotest.test_case "malformed event" `Quick malformed_event;
+          Alcotest.test_case "unrecognized frame" `Quick unrecognized_frame;
         ] );
     ]

@@ -51,7 +51,8 @@ let event_inputs clock ~idle_s body =
       (fun event ->
         if not !finished then
           match Received_frame.of_event event with
-          | Ok received -> Queue.push (Chat_operation.Frame received) pending
+          | Ok (Frame received) -> Queue.push (Chat_operation.Frame received) pending
+          | Ok (Unrecognized unrecognized) -> Queue.push (Chat_operation.Unrecognized_frame unrecognized) pending
           | Error error ->
             Queue.push (Chat_operation.Malformed_event error) pending;
             finished := true)

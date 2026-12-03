@@ -38,6 +38,8 @@ let frames ~name bytes =
   Sse.feed (Sse.create ()) bytes
   |> List.mapi (fun index event ->
          match Received_frame.of_event event with
-         | Ok received -> received
+         | Ok (Frame received) -> received
+         | Ok (Unrecognized { name = Kind unknown | Custom_name unknown; _ }) ->
+           Alcotest.failf "%s event %d: unrecognized %s" name index unknown
          | Error error ->
            Alcotest.failf "%s event %d: %s" name index (stream_error_message error))

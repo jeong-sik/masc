@@ -995,6 +995,20 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                 (Rbac.deny_reason_say reason) m
             , [] )
       in
+      (* The live login's input, cancel and status need what its owner's
+         route needs: a person their own provider access, the operator
+         admin. *)
+      let require_login_owner owner f =
+        match owner with
+        | Wire_runtime.Setup_login_person -> require_ma_own_provider f
+        | Wire_runtime.Setup_login_operator -> (
+            match Rbac.decide m.auth_session Rbac.Admin_only with
+            | Rbac.Allowed -> f ()
+            | Rbac.Denied reason ->
+                ( Model.with_toast ~now ~level:Model.Toast_warning
+                    (Rbac.deny_reason_say reason) m
+                , [] ))
+      in
       match norm.key with
       | Keymap.Input.Char "t" when is_printable_key norm ->
           Some
@@ -1142,12 +1156,13 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                    , [] )))
     | Keymap.Input.Char "e" when is_printable_key norm ->
         Some
-          (require_ma_own_provider (fun () ->
-               match Runtime_store.active_setup_login_id m.runtime with
-               | Some login_id ->
+          (match Runtime_store.active_setup_login m.runtime with
+           | Some (owner, login_id) ->
+               require_login_owner owner (fun () ->
                    Update_nav.open_inline_modal m
-                     (Nav.Setup_login_input_form { login_id })
-               | None ->
+                     (Nav.Setup_login_input_form { login_id }))
+           | None ->
+               require_ma_own_provider (fun () ->
                    ( Model.with_toast ~now ~level:Model.Toast_info
                        (Say.make ~ko:"진행 중인 CLI 로그인 세션이 없습니다"
                           ~en:"No active CLI login session")
@@ -1155,9 +1170,9 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                    , [] )))
     | Keymap.Input.Char "x" when is_printable_key norm ->
         Some
-          (require_ma_own_provider (fun () ->
-               match Runtime_store.active_setup_login_id m.runtime with
-               | Some login_id ->
+          (match Runtime_store.active_setup_login m.runtime with
+           | Some (owner, login_id) ->
+               require_login_owner owner (fun () ->
                    ( Model.with_toast ~now ~level:Model.Toast_info
                        (Say.make
                           ~ko:("CLI 로그인 취소 중: " ^ login_id)
@@ -1167,10 +1182,11 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                        Cmd.Http_post
                          {
                            epoch = m.epoch;
-                           req = Cmd.Post_setup_login_cancel { login_id };
+                           req = Cmd.Post_setup_login_cancel { owner; login_id };
                          };
-                     ] )
-               | None ->
+                     ] ))
+           | None ->
+               require_ma_own_provider (fun () ->
                    ( Model.with_toast ~now ~level:Model.Toast_info
                        (Say.make ~ko:"취소할 진행 중인 CLI 로그인이 없습니다"
                           ~en:"No active CLI login session to cancel")
@@ -1178,9 +1194,9 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                    , [] )))
     | Keymap.Input.Char "L" when is_printable_key norm ->
         Some
-          (require_ma_own_provider (fun () ->
-               match Runtime_store.active_setup_login_id m.runtime with
-               | Some login_id ->
+          (match Runtime_store.active_setup_login m.runtime with
+           | Some (owner, login_id) ->
+               require_login_owner owner (fun () ->
                    ( Model.with_toast ~now ~level:Model.Toast_info
                        (Say.make
                           ~ko:("로그인 상태 조회 중: " ^ login_id)
@@ -1190,10 +1206,11 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                        Cmd.Http_get
                          {
                            epoch = m.epoch;
-                           req = Cmd.Get_setup_login_status { login_id };
+                           req = Cmd.Get_setup_login_status { owner; login_id };
                          };
-                     ] )
-               | None ->
+                     ] ))
+           | None ->
+               require_ma_own_provider (fun () ->
                    ( Model.with_toast ~now ~level:Model.Toast_info
                        (Say.make ~ko:"조회할 진행 중인 CLI 로그인이 없습니다"
                           ~en:"No active CLI login session to poll")

@@ -570,8 +570,11 @@ type http_reply =
       (Wire_runtime.runtime_config_raw_meta, http_error) result
   | Reply_setup_inventory of (Wire_runtime.setup_inventory, http_error) result
   | Reply_setup_login_interrupted of { login_id : string; error : http_error }
-  | Reply_setup_login_receipt of
-      (Wire_runtime.setup_login_receipt, http_error) result
+  | Reply_setup_login_receipt of {
+      owner : Wire_runtime.setup_login_owner;
+          (** the owner of the request that read the receipt *)
+      result : (Wire_runtime.setup_login_receipt, http_error) result;
+    }
   | Reply_runtime_assignment of {
       keeper_name : string;
       runtime_id : string option;

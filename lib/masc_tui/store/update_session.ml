@@ -146,7 +146,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
     else
       {
         r2 with
-        setup_login_receipt = None;
+        setup_login = None;
         setup_login_auth_url = None;
         setup_login_device_code = None;
         setup_login_input_ready = false;

@@ -118,7 +118,10 @@ type get_request =
   | Get_runtime_accounts
   | Get_runtime_config_raw
   | Get_setup_inventory
-  | Get_setup_login_status of { login_id : string }
+  | Get_setup_login_status of {
+      owner : Wire_runtime.setup_login_owner;
+      login_id : string;
+    }
   | Get_runtime_probe of { force : bool }
   | Get_exact_lane_runs of { lane : string option; limit : int option }
   | Get_fusion_runs
@@ -313,15 +316,20 @@ type post_request =
       model : string;
     }
   | Post_setup_login_start of {
+      owner : Wire_runtime.setup_login_owner;
       integration_id : string;
       account_ref : string option;
       terminal_size : (int * int) option;
     }
   | Post_setup_login_input of {
+      owner : Wire_runtime.setup_login_owner;
       login_id : string;
       input : Wire_runtime.setup_login_input;
     }
-  | Post_setup_login_cancel of { login_id : string }
+  | Post_setup_login_cancel of {
+      owner : Wire_runtime.setup_login_owner;
+      login_id : string;
+    }
   | Post_auth_keeper_create of { keeper_id : string }
   | Post_auth_keeper_assign of {
       keeper_id : string;
@@ -865,8 +873,8 @@ let get_request_path = function
   | Get_runtime_accounts -> Wire_runtime.runtime_accounts_path
   | Get_runtime_config_raw -> Wire_runtime.runtime_config_raw_path
   | Get_setup_inventory -> Wire_runtime.setup_inventory_path
-  | Get_setup_login_status { login_id } ->
-      Wire_runtime.setup_accounts_login_status_path ~login_id
+  | Get_setup_login_status { owner; login_id } ->
+      Wire_runtime.setup_login_status_path owner ~login_id
   | Get_runtime_probe { force } -> Wire_runtime.runtime_probe_path ~force ()
   | Get_exact_lane_runs { lane; limit } ->
       Wire_runtime.exact_lane_runs_path ?lane ?limit ()
@@ -1005,11 +1013,11 @@ let post_request_path = function
   | Post_setup_account_key _ -> Wire_runtime.setup_credential_path
   | Post_ma_setup_account_key _ -> Wire_account.setup_accounts_key_path
   | Post_setup_account_verify _ -> Wire_account.setup_accounts_verify_path
-  | Post_setup_login_start _ -> Wire_runtime.setup_accounts_login_path
-  | Post_setup_login_input { login_id; _ } ->
-      Wire_runtime.setup_accounts_login_input_path ~login_id
-  | Post_setup_login_cancel { login_id } ->
-      Wire_account.setup_accounts_login_cancel_path ~login_id
+  | Post_setup_login_start { owner; _ } -> Wire_runtime.setup_login_start_path owner
+  | Post_setup_login_input { owner; login_id; _ } ->
+      Wire_runtime.setup_login_input_path owner ~login_id
+  | Post_setup_login_cancel { owner; login_id } ->
+      Wire_runtime.setup_login_cancel_path owner ~login_id
   | Post_auth_keeper_create _ -> Wire_personal_keepers.keepers_path
   | Post_auth_keeper_assign _ -> Wire_personal_keepers.assign_path
   | Post_auth_keeper_conversation_start _ ->
@@ -1264,10 +1272,12 @@ let post_request_body = function
       Wire_account.encode_key_register ~integration_id ~key
   | Post_setup_account_verify { provider_account_id; model } ->
       Wire_account.encode_account_verify ~provider_account_id ~model
-  | Post_setup_login_start { integration_id; account_ref; terminal_size } ->
+  | Post_setup_login_start
+      { owner = (_ : Wire_runtime.setup_login_owner); integration_id; account_ref; terminal_size } ->
       Wire_runtime.encode_setup_account_login_start ~integration_id ?account_ref
         ?terminal_size ()
-  | Post_setup_login_input { login_id = _; input } ->
+  | Post_setup_login_input
+      { owner = (_ : Wire_runtime.setup_login_owner); login_id = _; input } ->
       Wire_runtime.encode_setup_login_input input
   | Post_setup_login_cancel _ -> Wire_account.encode_login_cancel ()
   | Post_auth_keeper_create { keeper_id } ->

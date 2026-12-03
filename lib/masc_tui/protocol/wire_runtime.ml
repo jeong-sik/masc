@@ -11,13 +11,31 @@ let runtime_assignment_path = "/api/v1/runtime/config/assignment"
 let runtime_routing_path = "/api/v1/runtime/config/routing"
 let setup_inventory_path = "/api/v1/setup/inventory"
 let setup_credential_path = "/api/v1/setup/credential"
-let setup_accounts_login_path = "/api/v1/setup/accounts/login?auth_hints=1"
+type setup_login_owner = Setup_login_person | Setup_login_operator
 
-let setup_accounts_login_status_path ~login_id =
-  "/api/v1/setup/accounts/login/" ^ percent_encode login_id
+let equal_setup_login_owner a b =
+  match (a, b) with
+  | Setup_login_person, Setup_login_person
+  | Setup_login_operator, Setup_login_operator ->
+      true
+  | Setup_login_person, Setup_login_operator
+  | Setup_login_operator, Setup_login_person ->
+      false
 
-let setup_accounts_login_input_path ~login_id =
-  "/api/v1/setup/accounts/login/" ^ percent_encode login_id ^ "/input"
+let setup_login_base_path = function
+  | Setup_login_person -> "/api/v1/setup/accounts/login"
+  | Setup_login_operator -> "/api/v1/setup/host-accounts/login"
+
+let setup_login_start_path owner = setup_login_base_path owner ^ "?auth_hints=1"
+
+let setup_login_status_path owner ~login_id =
+  setup_login_base_path owner ^ "/" ^ percent_encode login_id
+
+let setup_login_input_path owner ~login_id =
+  setup_login_status_path owner ~login_id ^ "/input"
+
+let setup_login_cancel_path owner ~login_id =
+  setup_login_status_path owner ~login_id ^ "/cancel"
 
 let runtime_probe_path ?(force = false) () =
   Printf.sprintf "/api/v1/dashboard/runtime-probe?force=%b" force

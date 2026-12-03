@@ -2186,11 +2186,15 @@ let rec execute_get t ~epoch req =
                    ~decode:Wire_runtime.decode_setup_inventory)
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_setup_login_status _ ->
+        | Cmd.Get_setup_login_status { owner; _ } ->
             let reply =
               Msg.Reply_setup_login_receipt
-                (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_setup_login_receipt)
+                {
+                  owner;
+                  result =
+                    fetch_and_decode_get t ~path
+                      ~decode:Wire_runtime.decode_setup_login_receipt;
+                }
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_runtime_probe _ ->
@@ -3310,7 +3314,7 @@ let execute_post t ~epoch req =
             in
             Some
               (Msg.Reply_setup_account_verify { provider_account_id; result })
-        | Cmd.Post_setup_login_cancel { login_id } ->
+        | Cmd.Post_setup_login_cancel { login_id; _ } ->
             let result = post_ack t ~path ~body in
             Some (Msg.Reply_setup_login_cancel { login_id; result })
         | Cmd.Post_auth_keeper_create { keeper_id } ->
@@ -3348,13 +3352,13 @@ let execute_post t ~epoch req =
                      ~expected_keeper_id:keeper_id)
             in
             Some (Msg.Reply_auth_keeper_turn { keeper_id; message; result })
-        | Cmd.Post_setup_login_start _ ->
+        | Cmd.Post_setup_login_start { owner; _ } ->
             let ep = Atomic.get t.endpoint in
             let body_str = Yojson.Safe.to_string body in
-            let publish res =
+            let publish result =
               Ui_bus.publish_stream_receipt t.bus
                 (Msg.Http_reply
-                   { epoch; reply = Msg.Reply_setup_login_receipt res })
+                   { epoch; reply = Msg.Reply_setup_login_receipt { owner; result } })
             in
             let on_output ~text ~auth_url ~device_code =
               Ui_bus.publish_stream t.bus

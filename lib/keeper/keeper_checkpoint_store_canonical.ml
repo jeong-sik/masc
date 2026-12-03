@@ -6,7 +6,7 @@ open Keeper_checkpoint_store_session
 
 (* The bytes go into one allocation of the size the descriptor reports, and
    the identity returned is the descriptor's, so it names the file the bytes
-   came from: the lineage reuse in [load_ref_locked] relies on that. The bytes
+   came from: the summary [load_ref_locked] publishes relies on that. The bytes
    are refused as changed while read when the descriptor is not the regular
    file [lstat] saw at the path, or when the file ends early, or when its
    identity moved during the read: the file was replaced or rewritten in

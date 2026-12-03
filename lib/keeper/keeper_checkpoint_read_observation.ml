@@ -2,7 +2,6 @@ module Objects = Agent_core.Checkpoint_objects
 module Files = Keeper_checkpoint_store_history_files
 module Decode = Keeper_checkpoint_store_decode
 module Summary = Keeper_checkpoint_store_summary
-module Lineage = Keeper_checkpoint_store_lineage
 module Object_store = Keeper_checkpoint_object_store
 module Digests = Map.Make (String)
 open Decode
@@ -17,12 +16,7 @@ type observed_files =
   ; objects : (Objects.digest * Fs_compat.owned_regular_file_snapshot) list
   }
 
-type t =
-  | Written_lineage of
-      { canonical_path : string
-      ; identity : Summary.canonical_identity
-      }
-  | Read_files of observed_files
+type t = observed_files
 
 type revalidation =
   | Unchanged
@@ -42,48 +36,41 @@ let load_with ~after_object_read ~session_dir ~session_id =
   then Error (Store_error "session_id is not a real path segment")
   else
     let canonical_path = Files.agent_core_checkpoint_path ~session_dir ~session_id in
-    let identity = Summary.canonical_identity_opt canonical_path in
-    match Option.bind identity (fun identity ->
-      Option.map (fun checkpoint -> checkpoint, identity)
-        (Lineage.reusable_written_value ~canonical_path ~identity)) with
-    | Some (checkpoint, identity) ->
-      Ok (checkpoint, Written_lineage { canonical_path; identity })
-    | None ->
-      protect_read (fun () ->
-        let ownership_root = Filename.dirname session_dir in
-        match Fs_compat.load_owned_regular_file_with_snapshot ~ownership_root canonical_path with
-        | Error error -> Error (classify_owned_read_error error)
-        | Ok None -> Error Not_found
-        | Ok (Some observed) ->
-          let decoded = offload_checkpoint_cpu (fun () ->
-            let open Result.Syntax in
-            let* head = Objects.head_of_string observed.content in
-            let files = ref Digests.empty in
-            let read_object digest =
-              let path = Object_store.path ~session_dir digest in
-              match Fs_compat.load_owned_regular_file_with_snapshot ~ownership_root path with
-              | Error error -> Error (Fs_compat.owned_regular_file_read_error_to_string error)
-              | Ok None -> Ok None
-              | Ok (Some object_file) ->
-                files := Digests.add (digest :> string) (digest, object_file.snapshot) !files;
-                after_object_read digest;
-                Ok (Some object_file.content)
-            in
-            let+ checkpoint = Objects.load_read_only ~read_object head in
-            head, checkpoint, List.map snd (Digests.bindings !files)) in
-          match decoded with
-          | Error error -> Error (classify_objects_error error)
-          | Ok (head, checkpoint, objects) ->
-            let snapshot = observed.snapshot in
-            let identity_before : Summary.canonical_identity =
-              { device = snapshot.device; inode = snapshot.inode
-              ; size = snapshot.file_size; mtime = snapshot.modified_at } in
-            Summary.publish_summary_after_parse ~canonical_path
-              ~identity_before:(Some identity_before) ~objects:Summary.Objects_seen head;
-            Ok (checkpoint, Read_files
-              { session_dir; canonical_path; canonical = snapshot; objects
-              ; session_id = head.header.session_id
-              ; header_objects = head.header_objects; history = head.history }))
+    protect_read (fun () ->
+      let ownership_root = Filename.dirname session_dir in
+      match Fs_compat.load_owned_regular_file_with_snapshot ~ownership_root canonical_path with
+      | Error error -> Error (classify_owned_read_error error)
+      | Ok None -> Error Not_found
+      | Ok (Some observed) ->
+        let decoded = offload_checkpoint_cpu (fun () ->
+          let open Result.Syntax in
+          let* head = Objects.head_of_string observed.content in
+          let files = ref Digests.empty in
+          let read_object digest =
+            let path = Object_store.path ~session_dir digest in
+            match Fs_compat.load_owned_regular_file_with_snapshot ~ownership_root path with
+            | Error error -> Error (Fs_compat.owned_regular_file_read_error_to_string error)
+            | Ok None -> Ok None
+            | Ok (Some object_file) ->
+              files := Digests.add (digest :> string) (digest, object_file.snapshot) !files;
+              after_object_read digest;
+              Ok (Some object_file.content)
+          in
+          let+ checkpoint = Objects.load_read_only ~read_object head in
+          head, checkpoint, List.map snd (Digests.bindings !files)) in
+        match decoded with
+        | Error error -> Error (classify_objects_error error)
+        | Ok (head, checkpoint, objects) ->
+          let snapshot = observed.snapshot in
+          let identity_before : Summary.canonical_identity =
+            { device = snapshot.device; inode = snapshot.inode
+            ; size = snapshot.file_size; mtime = snapshot.modified_at } in
+          Summary.publish_summary_after_parse ~canonical_path
+            ~identity_before:(Some identity_before) ~objects:Summary.Objects_seen head;
+          Ok (checkpoint,
+            { session_dir; canonical_path; canonical = snapshot; objects
+            ; session_id = head.header.session_id
+            ; header_objects = head.header_objects; history = head.history }))
 
 let load = load_with ~after_object_read:(fun _digest -> ())
 
@@ -153,20 +140,12 @@ let revalidate_files ~after_object_read files =
        | Ok false -> Changed
        | Ok true ->
          match check_objects observed.snapshot with
-         | Ok true -> Refreshed (Read_files { files with canonical = observed.snapshot })
+         | Ok true -> Refreshed { files with canonical = observed.snapshot }
          | Ok false -> Changed
          | Error error -> Unavailable error)
 
 let revalidate_with ~after_object_read witness =
-  match protect_read (fun () ->
-    Ok (match witness with
-      | Written_lineage { canonical_path; identity } ->
-        (match Summary.canonical_identity_opt canonical_path with
-         | Some current when Summary.canonical_identity_equal current identity ->
-           if Lineage.written_lineage_is_reusable ~canonical_path ~identity
-           then Unchanged else Changed
-         | Some _ | None -> Changed)
-      | Read_files files -> revalidate_files ~after_object_read files)) with
+  match protect_read (fun () -> Ok (revalidate_files ~after_object_read witness)) with
   | Ok state -> state
   | Error error -> Unavailable error
 

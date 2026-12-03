@@ -2,7 +2,6 @@ module Objects = Agent_core.Checkpoint_objects
 open Keeper_checkpoint_store_history_files
 open Keeper_checkpoint_store_decode
 open Keeper_checkpoint_store_summary
-open Keeper_checkpoint_store_lineage
 open Keeper_checkpoint_store_session
 open Keeper_checkpoint_store_canonical
 open Keeper_checkpoint_store_ref_errors
@@ -66,23 +65,9 @@ let load_ref_and_head_locked ~session_dir ~expected_session_id =
   | Error error -> Error (Ref_read_failed error)
   | Ok None -> Error Ref_not_found
   | Ok (Some (identity_before, head_bytes)) ->
-    (* A Keeper's lineage holds what a load gives for the head it wrote or
-       read, under that file's identity, so the objects of a head of that
-       identity are not read again. The head is read: the reference is its
-       content digest. *)
-    let decoded =
-      match reusable_written_value ~canonical_path ~identity:identity_before with
-      | Some checkpoint ->
-        Result.map (fun head -> head, checkpoint) (head_of_bytes_off_scheduler head_bytes)
-      | None -> decode_head_read_only_off_scheduler ~session_dir head_bytes
-    in
-    (match decoded with
+    (match decode_head_read_only_off_scheduler ~session_dir head_bytes with
      | Error error -> Error (Ref_read_failed (classify_objects_error error))
      | Ok (head, checkpoint) ->
-       (* Published from the lineage's value too. The save or load that kept
-          it published this identity's summary, but an unlocked reader that
-          parsed the file before it can have replaced that summary since, and
-          the next save's watermark reads it. *)
        publish_summary_after_parse
          ~canonical_path
          ~identity_before:(Some identity_before)

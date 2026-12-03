@@ -626,6 +626,11 @@ type atomic_replace_failure =
 
 val atomic_replace_failure_to_string : atomic_replace_failure -> string
 
+val save_file_atomic_staged : string -> string -> (unit, atomic_replace_failure) result
+(** Uses the same file sync and best-effort parent sync as {!save_file_atomic}.
+    The caller can inspect the original exception and its backtrace before
+    converting an ordinary failure to a message. *)
+
 val save_file_atomic_rename_only_staged
   :  string
   -> string

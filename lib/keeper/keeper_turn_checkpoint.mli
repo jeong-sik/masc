@@ -35,4 +35,6 @@ val with_dispatch :
   t -> (unit -> ('a, Agent_core.Error.t) result) -> ('a, Agent_core.Error.t) result
 (** A failed input capture refuses dispatch. On leaving the dispatch scope,
     attempt to persist its latest deferred checkpoint. A successful yield may
-    still carry tool results that the separate closing write has yet to record. *)
+    still carry tool results that the separate closing write has yet to record.
+    An ordinary save failure is logged. An interruption propagates through
+    the dispatch scope. *)

@@ -233,7 +233,7 @@ let string_error_result = function
      | _ -> Error (atomic_replace_failure_to_string failure))
 ;;
 
-let save_file_atomic ~save_file path content =
+let save_file_atomic_staged ~save_file path content =
   write_file_atomic_with_parent_sync
     ~sync_file:fsync_path
     ~sync_parent:(fun dir ->
@@ -241,6 +241,10 @@ let save_file_atomic ~save_file path content =
       | Unix.Unix_error _ -> ())
     ~write_temp:(fun tmp -> save_file tmp content)
     path
+;;
+
+let save_file_atomic ~save_file path content =
+  save_file_atomic_staged ~save_file path content
   |> string_error_result
 ;;
 

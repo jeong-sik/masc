@@ -130,6 +130,8 @@ let test_measured_save_counts_noop_and_fallback () =
       | Ok value -> value
       | Error error -> fail error in
     let canonical = Keeper_checkpoint_store.agent_core_checkpoint_path ~session_dir ~session_id in
+    let archive ckpt = Keeper_checkpoint_store.agent_core_history_path ~session_dir
+      ~snapshot_id:(Keeper_checkpoint_store.agent_core_history_snapshot_id_of_checkpoint ckpt) in
     (* The messages are written as objects before the head. *)
     let object_bytes () =
       let directory = Filename.concat session_dir Masc.Keeper_checkpoint_object_store.dirname in
@@ -151,8 +153,7 @@ let test_measured_save_counts_noop_and_fallback () =
     let objects_before = object_bytes () in
     let fallback = Keeper_checkpoint_store.For_testing.with_before_history_link
       (fun () -> failwith "force history copy") (fun () -> save next) in
-    let history = Keeper_checkpoint_store.agent_core_history_path ~session_dir
-        ~snapshot_id:(Keeper_checkpoint_store.agent_core_history_snapshot_id_of_checkpoint next) in
+    let history = archive next in
     (match fallback with
     | Keeper_checkpoint_store.Saved _, Some bytes ->
       check int "fallback counts new objects, the head and the actual history copy"
@@ -161,13 +162,27 @@ let test_measured_save_counts_noop_and_fallback () =
     | Keeper_checkpoint_store.Saved _, None | Keeper_checkpoint_store.Stale_noop _, _ ->
       fail "fallback write lacked an exact receipt");
     let blocked = { (checkpoint 4) with Agent_core.Checkpoint.created_at = 1002.0 } in
-    let blocked_history = Keeper_checkpoint_store.agent_core_history_path ~session_dir
-        ~snapshot_id:(Keeper_checkpoint_store.agent_core_history_snapshot_id_of_checkpoint blocked) in
+    let blocked_history = archive blocked in
     Unix.mkdir blocked_history 0o700;
     (match save blocked with
      | Keeper_checkpoint_store.Saved _, None -> ()
      | Keeper_checkpoint_store.Saved _, Some _ -> fail "failed fallback reported an exact byte count"
-     | Keeper_checkpoint_store.Stale_noop _, _ -> fail "newer blocked save became a stale no-op"))
+     | Keeper_checkpoint_store.Stale_noop _, _ -> fail "newer blocked save became a stale no-op");
+    let interrupted = { (checkpoint 5) with Agent_core.Checkpoint.created_at = 1003.0 } in
+    let frames = Printexc.get_callstack 8 in
+    let cause, _ = Eio.Exn.combine
+      (Fun.Finally_raised (Eio.Cancel.Cancelled Exit), frames) (Failure "archive cleanup", frames) in
+    let propagated = match Keeper_checkpoint_store.For_testing.with_before_history_link
+      (fun () -> raise cause) (fun () -> save interrupted) with
+      | _ -> false | exception exn -> exn == cause in
+    check int "canonical turn reached disk before the history link" interrupted.turn_count
+      (decode_head_files ~session_dir canonical).turn_count;
+    check bool "the archive propagates the complete interruption" true propagated;
+    check bool "an interrupted link creates no fallback copy" false (Sys.file_exists (archive interrupted));
+    let archived = decode_head_files ~session_dir history in
+    check (testable Yojson.Safe.pp Yojson.Safe.equal)
+      "the preceding archive still restores its original checkpoint"
+      (Agent_core.Checkpoint.to_json next) (Agent_core.Checkpoint.to_json archived))
 
 let test_retained_payload_counts_nested_files_once () =
   let session_dir = temp_dir () in

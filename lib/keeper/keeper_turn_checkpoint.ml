@@ -150,8 +150,8 @@ let flush_deferred t =
              Log.Keeper.warn ~keeper_name:t.keeper_name ~turn_id:t.turn_id
                "failed to flush deferred mid-turn checkpoint (%s): %s" stage_label detail
        with
-       | Eio.Cancel.Cancelled _ as exn -> raise exn
        | exn ->
+           Llm_provider.Reserved_exn.reraise_if_reserved exn;
            Log.Keeper.warn ~keeper_name:t.keeper_name ~turn_id:t.turn_id
              "deferred mid-turn checkpoint flush raised (%s): %s"
              stage_label (Printexc.to_string exn))

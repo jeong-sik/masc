@@ -76,6 +76,7 @@ let file_owned_keys =
   ; "sandbox.microvm_memory"
   ; "sandbox.microvm_cpus"
   ; "sandbox.microvm_dns"
+  ; "web_search.searxng_url"
   ; "web_search.brave_url"
   ; "web_search.tavily_url"
   ; "web_search.exa_url"

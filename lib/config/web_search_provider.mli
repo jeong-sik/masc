@@ -1,5 +1,6 @@
 (** Web_search_provider — the web-search providers, the label runtime.toml
-    spells for each, and the environment variables whose presence admits it.
+    spells for each, what admits each one into the default order, and where
+    its API is.
 
     One definition for the two questions a provider asks about its credential:
     is it there, and what is it. {!Tool_misc_web_search} selects and calls
@@ -38,19 +39,35 @@ val of_label : string -> t option
     A writer therefore refuses on [None] instead of carrying the string
     through. *)
 
-val credential_env_names : t -> string list
-(** The variables that admit the provider, in the order a call reads them. One
-    of them being present is enough. For {!Searxng} the variable carries the
-    instance URL, not a secret. *)
+(** What admits a provider into the default order. *)
+type admission =
+  | Api_key of string list
+      (** One of these variables holds the provider's key, in the order a call
+          reads them, and one being set admits it. They are read from the
+          environment of the process that starts the server: runtime.toml is
+          committed, so it holds no key. *)
+  | Address_set
+      (** The provider takes no key. Its address ({!address_key}) being set
+          admits it. *)
+
+val admission : t -> admission
+(** {!Address_set} for {!Searxng}, {!Api_key} for every other provider. *)
+
+val admission_names : t -> string list
+(** What an operator sets to admit the provider: its {!Api_key} variables, or
+    the {!address_key} of an {!Address_set} provider. Messages name these. *)
 
 val credential : t -> string option
-(** The first non-blank value among {!credential_env_names}, trimmed. Read where
-    the server reads: the process environment, then the boot overrides
-    runtime.toml seeds into {!Env_config_core.raw_value_opt}. *)
+(** The key a call sends: the first non-blank {!Api_key} variable, trimmed.
+    Read where the server reads: the process environment, then the boot
+    overrides runtime.toml seeds into {!Env_config_core.raw_value_opt}.
+    [None] for an {!Address_set} provider. *)
 
-val has_credentials : t -> bool
-(** [credential] is [Some _]. This is what admits a provider into the default
-    order; whether a call needs it is {!needs_credential_to_call}. *)
+val admitted : t -> bool
+(** Whether the provider joins the default order: one of its key variables is
+    set, or for an {!Address_set} provider its address is. A set address that
+    {!parse_address} refuses still admits it, so each search says why. A
+    provider list the operator writes is called as written, admitted or not. *)
 
 val address_key : t -> string
 (** The runtime.toml key naming where the provider's API is. Brave's web
@@ -58,14 +75,19 @@ val address_key : t -> string
 
 val address_env_name : t -> string
 (** The name the boot load stores {!address_key}'s value under. The process
-    environment is not read for the hosted providers; for {!Searxng} it is
-    [MASC_SEARXNG_URL], which the environment may also set. *)
+    environment is not read for it. *)
+
+val parse_address : string -> (string option, string) result
+(** What an address value names, without trailing slashes. Blank is
+    [Ok None]. An http or https URL with a host, and optionally a port and a
+    path prefix, is [Ok (Some url)]. Userinfo, a query or a fragment is
+    [Error], saying why without naming the key: the caller appends the API
+    path. runtime.toml validation and {!configured_address} both decide by
+    this. *)
 
 val configured_address : t -> (string option, string) result
-(** What {!address_key} holds, without trailing slashes. Unset or blank is
-    [Ok None]. Hosted providers require an HTTP(S) URL with a host and allow
-    a path prefix. Userinfo, queries, and fragments are [Error] naming the
-    key. {!Searxng} answers through {!Env_config_runtime.Tools.searxng_base_url}. *)
+(** {!parse_address} of what {!address_key} holds, with the key named in an
+    [Error]. Unset is [Ok None]. *)
 
 val address : t -> (string, string) result
 (** The base address the provider's API answers on, without trailing slashes.
@@ -73,14 +95,6 @@ val address : t -> (string, string) result
     {!configured_address} finds unset is [Error] naming the key: no address is
     written in code. Only a call needs it, so a provider no search reaches
     needs no key. *)
-
-val needs_credential_to_call : t -> bool
-(** Whether a call to the provider fails without its credential. [false] for
-    {!Searxng} only: the reader falls back to the default instance address
-    ({!Masc_network_defaults.searxng_default_url}) when the variable is unset
-    or blank, so SearXNG is absent from the default order but still searches
-    when a provider list names it. Every other provider reports
-    ["missing <variable>"] on each call. *)
 
 val in_default_order : t -> bool
 (** Whether the provider joins the chain when nothing configures one.

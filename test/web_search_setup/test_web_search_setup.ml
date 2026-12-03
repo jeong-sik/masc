@@ -279,6 +279,8 @@ let test_a_searxng_url_the_reader_would_refuse_is_not_written () =
     ; "ftp://search.example"
     ; "http://"
     ; "https://user:SECRETPASS6@search.example"
+    ; "http://search.example:8888?format=json"
+    ; "http://search.example:8888#results"
     ];
   with_config with_section (fun path ->
     match apply path [ Web_search_setup.Set_searxng_url "https://user:SECRETPASS6@search.example" ] with
@@ -303,27 +305,61 @@ let with_env name value f =
     ~finally:(fun () -> Unix.putenv name (Option.value previous ~default:""))
     f
 
-let test_searxng_base_url_refusal_redacts_userinfo () =
-  with_env "MASC_SEARXNG_URL" "user:SECRETPASS6@search.example:8888" (fun () ->
-    match Env_config_runtime.Tools.searxng_base_url () with
+(* The SearXNG address as the boot load leaves it: runtime.toml seeds the
+   store and the environment is not read. [None] leaves it unset. *)
+let with_searxng_address value f =
+  let name = Web_search_provider.address_env_name Web_search_provider.Searxng in
+  Config_boot_overrides.reset_for_tests ();
+  Config_boot_overrides.declare_file_owned [ name ];
+  Option.iter (Config_boot_overrides.set name) value;
+  Fun.protect ~finally:Config_boot_overrides.reset_for_tests f
+
+let searxng_address () = Web_search_provider.configured_address Web_search_provider.Searxng
+
+let test_a_refused_searxng_address_redacts_userinfo () =
+  with_searxng_address (Some "user:SECRETPASS6@search.example:8888") (fun () ->
+    match searxng_address () with
     | Error msg ->
       Alcotest.(check bool)
-        "scheme-less env error redacts password"
+        "scheme-less error redacts password"
         false
         (contains msg "SECRETPASS6");
       Alcotest.(check bool)
-        "scheme-less env error shows redacted authority"
+        "scheme-less error shows redacted authority"
         true
-        (contains msg "[REDACTED]@search.example:8888")
-    | Ok url -> Alcotest.failf "expected scheme refusal, got Ok %S" url);
-  with_env "MASC_SEARXNG_URL" "http:user:SECRETPASS6@search.example" (fun () ->
-    match Env_config_runtime.Tools.searxng_base_url () with
+        (contains msg "[REDACTED]@search.example:8888");
+      Alcotest.(check bool) "the error names the key" true
+        (contains msg "web_search.searxng_url")
+    | Ok (_ : string option) -> Alcotest.fail "expected a scheme refusal");
+  with_searxng_address (Some "http:user:SECRETPASS6@search.example") (fun () ->
+    match searxng_address () with
     | Error msg ->
       Alcotest.(check bool)
-        "missing-// http env error redacts password"
+        "missing-// http error redacts password"
         false
         (contains msg "SECRETPASS6")
-    | Ok url -> Alcotest.failf "expected missing-// refusal, got Ok %S" url)
+    | Ok (_ : string option) -> Alcotest.fail "expected a missing-// refusal")
+
+(* SearXNG has no address in code: unset, nothing admits it and a call that
+   names it fails with the key. Set, it is admitted and the call goes there. *)
+let test_only_its_address_admits_searxng () =
+  let searxng = Web_search_provider.Searxng in
+  List.iter
+    (fun (label, value) ->
+       with_searxng_address value (fun () ->
+         Alcotest.(check bool) (label ^ " does not admit it") false
+           (Web_search_provider.admitted searxng);
+         match Web_search_provider.address searxng with
+         | Ok url -> Alcotest.failf "%s gave the address %s" label url
+         | Error msg ->
+           Alcotest.(check bool) (label ^ ": the error names the key") true
+             (contains msg "web_search.searxng_url")))
+    [ "unset", None; "blank", Some "  " ];
+  with_searxng_address (Some "http://127.0.0.1:8888/") (fun () ->
+    Alcotest.(check bool) "a set address admits it" true
+      (Web_search_provider.admitted searxng);
+    Alcotest.(check (result string string)) "and is where a call goes"
+      (Ok "http://127.0.0.1:8888") (Web_search_provider.address searxng))
 
 let test_a_searxng_url_is_written_as_given () =
   with_config runtime_base (fun path ->
@@ -433,7 +469,7 @@ let test_every_key_is_a_row_the_registry_owns () =
 
 (* The registry lists these variables again as documentation rows. Nothing
    derives one from the other, so this is what notices a provider added to one. *)
-let test_every_credential_variable_is_a_registry_row () =
+let test_what_admits_each_provider_is_a_registry_row () =
   let rows =
     List.map
       (fun (row : Keeper_runtime_setting_registry.setting) ->
@@ -442,25 +478,35 @@ let test_every_credential_variable_is_a_registry_row () =
   in
   List.iter
     (fun provider ->
-       List.iter
-         (fun name ->
-            Alcotest.(check bool)
-              (Printf.sprintf "%s (%s) is a registry row" name
-                 (Web_search_provider.label provider))
-              true
-              (List.mem name rows))
-         (Web_search_provider.credential_env_names provider))
+       let label = Web_search_provider.label provider in
+       match Web_search_provider.admission provider with
+       | Web_search_provider.Api_key names ->
+         List.iter
+           (fun name ->
+              Alcotest.(check bool)
+                (Printf.sprintf "%s (%s) is a registry row" name label)
+                true
+                (List.mem name rows))
+           names
+       | Web_search_provider.Address_set ->
+         let key = Web_search_provider.address_key provider in
+         Alcotest.(check bool)
+           (Printf.sprintf "%s (%s) is a registry row" key label)
+           true
+           (Option.is_some (Keeper_runtime_setting_registry.find_by_toml_key key)))
     Web_search_provider.all
 
-(* SearXNG is the one provider a call reaches without its variable: the reader
-   falls back to the default address. The command's warning leans on this. *)
-let test_only_searxng_is_called_without_its_credential () =
+(* SearXNG is the one provider without a key: its address admits it, and a
+   process that sends nothing with the host's keys still asks it. *)
+let test_only_searxng_takes_no_key () =
   List.iter
     (fun provider ->
        Alcotest.(check bool)
          (Web_search_provider.label provider)
-         (provider <> Web_search_provider.Searxng)
-         (Web_search_provider.needs_credential_to_call provider))
+         (provider = Web_search_provider.Searxng)
+         (match Web_search_provider.admission provider with
+          | Web_search_provider.Address_set -> true
+          | Web_search_provider.Api_key _ -> false))
     Web_search_provider.all
 
 let test_labels_round_trip () =
@@ -498,7 +544,7 @@ let test_a_blank_credential_is_absent_and_a_set_one_is_read_trimmed () =
   with_env "TAVILY_API_KEY" "   " (fun () ->
     Alcotest.(check bool)
       "blanks do not admit the provider" false
-      (Web_search_provider.has_credentials Web_search_provider.Tavily);
+      (Web_search_provider.admitted Web_search_provider.Tavily);
     Unix.putenv "TAVILY_API_KEY" "  tvly-fixture  ";
     Alcotest.(check (option string))
       "the value is what a fetcher sends" (Some "tvly-fixture")
@@ -548,8 +594,8 @@ let () =
         ; Alcotest.test_case "the refusal names the key" `Quick test_the_refusal_names_the_key
         ; Alcotest.test_case "a searxng url the reader would refuse" `Quick
             test_a_searxng_url_the_reader_would_refuse_is_not_written
-        ; Alcotest.test_case "searxng_base_url refusal redacts userinfo" `Quick
-            test_searxng_base_url_refusal_redacts_userinfo
+        ; Alcotest.test_case "a refused searxng address redacts userinfo" `Quick
+            test_a_refused_searxng_address_redacts_userinfo
         ; Alcotest.test_case "two changes to one key" `Quick
             test_two_changes_to_one_key_are_refused
         ; Alcotest.test_case "a stale revision" `Quick test_a_stale_revision_writes_nothing
@@ -563,10 +609,12 @@ let () =
     ; ( "the shared provider table"
       , [ Alcotest.test_case "every key is a registry row" `Quick
             test_every_key_is_a_row_the_registry_owns
-        ; Alcotest.test_case "every credential variable is a registry row" `Quick
-            test_every_credential_variable_is_a_registry_row
-        ; Alcotest.test_case "only searxng is called without its credential" `Quick
-            test_only_searxng_is_called_without_its_credential
+        ; Alcotest.test_case "what admits each provider is a registry row" `Quick
+            test_what_admits_each_provider_is_a_registry_row
+        ; Alcotest.test_case "only searxng takes no key" `Quick
+            test_only_searxng_takes_no_key
+        ; Alcotest.test_case "only its address admits searxng" `Quick
+            test_only_its_address_admits_searxng
         ; Alcotest.test_case "labels round trip" `Quick test_labels_round_trip
         ; Alcotest.test_case "aliases and names that are no provider" `Quick
             test_aliases_and_the_names_that_are_no_provider

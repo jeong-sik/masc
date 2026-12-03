@@ -657,6 +657,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
           `}
           highlightedClaimIds=${graphProjection?.matched}
           worldParticipants=${worldParticipation.byClaim}
+          worldScope=${graphScope}
           pinnedClaimIds=${graphScope.pinned}
           onTogglePinnedClaim=${(id: string) => setGraphScope((current) => {
             const pinned = toggleWorldMemorySelection(current.pinned, id)

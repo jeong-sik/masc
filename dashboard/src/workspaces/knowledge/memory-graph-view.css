@@ -644,6 +644,23 @@
 }
 
 /* Formation Tree panel with scroll-shadows */
+.mg-tree-pages {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.6rem;
+  padding-block: 0.2rem 0.5rem;
+  color: var(--fg-2);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.mg-tree-pages .mg-zoom-btn[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .mg-tree-panel {
   display: flex;
   flex-direction: column;

@@ -65,10 +65,6 @@ type answer =
 
 type error =
   | Server of Lsp_workspace_pool.error
-  | Unreadable_file of
-      { path : string
-      ; reason : string
-      }
   | Unparsed_answer of
       { method_ : string
       ; reason : string
@@ -76,7 +72,6 @@ type error =
 
 let pp_error fmt = function
   | Server err -> Lsp_workspace_pool.pp_error fmt err
-  | Unreadable_file { path; reason } -> Fmt.pf fmt "cannot read %s: %s" path reason
   | Unparsed_answer { method_; reason } ->
     Fmt.pf fmt "unreadable answer to %s: %s" method_ reason
 ;;
@@ -186,9 +181,14 @@ let answer_of_json question json =
   | Hover -> Result.map (fun text -> Hover_text text) (hover_of_json json)
 ;;
 
-let read_file path =
-  try Ok (In_channel.with_open_bin path In_channel.input_all) with
-  | Sys_error reason -> Error reason
+type document =
+  { path : string
+  ; text : string
+  }
+
+let host_document ~path =
+  try Ok { path; text = In_channel.with_open_bin path In_channel.input_all } with
+  | Sys_error reason -> Error (Printf.sprintf "cannot read %s: %s" path reason)
 ;;
 
 let text_document_id uri = `Assoc [ "uri", `String uri ]
@@ -208,23 +208,20 @@ let position_params ~uri ~line ~character ~question =
   | Definition | Hover -> `Assoc base
 ;;
 
-let ask pool ~language ~workspace_root ~path ~line ~character ~question =
-  match read_file path with
-  | Error reason -> Error (Unreadable_file { path; reason })
-  | Ok text ->
-    let uri = Lsp_uri.file_uri_of_path path in
-    let method_ = method_of_question question in
-    let readiness=match question,language with
-      | References,Lsp_process_manager.Python -> Lsp_workspace_pool.Versioned_diagnostics
-      | (Definition | Hover),_
-      | References,(Ocaml | Typescript | Javascript | Rust | Go | C | Cpp | Swift
-          | Java | Kotlin | Ruby | Php | Lua | Bash | Json | Yaml | Zig | Haskell
-          | Elixir | Dart | Scala | Csharp | Markdown) -> Lsp_workspace_pool.Open_notification in
-    (match Lsp_workspace_pool.ask_document pool ~language ~workspace_root ~uri ~text
-        ~readiness ~method_ ~params:(position_params ~uri ~line ~character ~question) with
-     | Error err -> Error (Server err)
-     | Ok json ->
-       match answer_of_json question json with
-       | Ok answer -> Ok answer
-       | Error reason -> Error (Unparsed_answer {method_;reason}))
+let ask pool ~language ~workspace_root ~document ~line ~character ~question =
+  let uri = Lsp_uri.file_uri_of_path document.path in
+  let method_ = method_of_question question in
+  let readiness=match question,language with
+    | References,Lsp_process_manager.Python -> Lsp_workspace_pool.Versioned_diagnostics
+    | (Definition | Hover),_
+    | References,(Ocaml | Typescript | Javascript | Rust | Go | C | Cpp | Swift
+        | Java | Kotlin | Ruby | Php | Lua | Bash | Json | Yaml | Zig | Haskell
+        | Elixir | Dart | Scala | Csharp | Markdown) -> Lsp_workspace_pool.Open_notification in
+  match Lsp_workspace_pool.ask_document pool ~language ~workspace_root ~uri ~text:document.text
+      ~readiness ~method_ ~params:(position_params ~uri ~line ~character ~question) with
+  | Error err -> Error (Server err)
+  | Ok json ->
+    match answer_of_json question json with
+    | Ok answer -> Ok answer
+    | Error reason -> Error (Unparsed_answer {method_;reason})
 ;;

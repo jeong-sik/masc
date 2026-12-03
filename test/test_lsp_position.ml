@@ -39,7 +39,9 @@ let test_column_of_picks_the_occurrence () =
       check str "the error quotes the line"
         "\"zz\" is not on line 2, which reads: let a = 1" message
 
-let test_line_of_file_reads_the_file () =
+(* The line comes from the bytes the server is given, wherever they were
+   read; the host reader is one of the places they come from. *)
+let test_the_line_comes_from_the_document_the_server_is_given () =
   let path = Filename.temp_file "lsp-position" ".ml" in
   Fun.protect
     ~finally:(fun () -> try Sys.remove path with _ -> ())
@@ -47,14 +49,26 @@ let test_line_of_file_reads_the_file () =
       let oc = open_out path in
       output_string oc "first\nsecond\n";
       close_out oc;
-      (match Lsp_position.line_of_file ~path ~line_index:1 with
+      let document =
+        match Lsp_questions.host_document ~path with
+        | Ok document -> document
+        | Error e -> Alcotest.fail e
+      in
+      check str "the host reader keeps the bytes" "first\nsecond\n" document.text;
+      (match Lsp_position.line_of_document document ~line_index:1 with
        | Ok line -> check str "the second line" "second" line
        | Error e -> Alcotest.fail e);
-      match Lsp_position.line_of_file ~path ~line_index:9 with
-      | Ok _ -> Alcotest.fail "a line past the end answered"
+      (match Lsp_position.line_of_document document ~line_index:9 with
+       | Ok _ -> Alcotest.fail "a line past the end answered"
+       | Error message ->
+           check str "the error names the document and the line"
+             (path ^ " has 3 lines, so line 10 is past its end") message);
+      Sys.remove path;
+      match Lsp_questions.host_document ~path with
+      | Ok _ -> Alcotest.fail "a missing file was read"
       | Error message ->
-          check Alcotest.bool "the error says the line is past the end" true
-            (String.ends_with ~suffix:"line 10 is past its end" message))
+          check Alcotest.bool "the error names the file it could not read" true
+            (String.starts_with ~prefix:("cannot read " ^ path ^ ": ") message))
 
 let test_unicode_columns_use_protocol_units () =
   List.iter
@@ -89,8 +103,8 @@ let () =
             test_columns_finds_every_start;
           Alcotest.test_case "column_of picks the occurrence" `Quick
             test_column_of_picks_the_occurrence;
-          Alcotest.test_case "line_of_file reads the file" `Quick
-            test_line_of_file_reads_the_file;
+          Alcotest.test_case "the line comes from the document" `Quick
+            test_the_line_comes_from_the_document_the_server_is_given;
           Alcotest.test_case "Unicode columns use protocol units" `Quick
             test_unicode_columns_use_protocol_units;
           Alcotest.test_case "invalid Unicode is not a request position" `Quick

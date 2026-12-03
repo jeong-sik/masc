@@ -66,7 +66,7 @@ let reference_index_ready = Lsp_questions.reference_index_ready
 (* The position arithmetic lives in [Lsp_position] — one owner for this
    tool and the REST question route, so the two surfaces cannot disagree
    about where a name sits. *)
-let line_of_file = Lsp_position.line_of_file
+let line_of_document = Lsp_position.line_of_document
 let column_of = Lsp_position.column_of
 let language_of = Lsp_position.language_of
 let project_root_of = Lsp_position.project_root_of
@@ -143,17 +143,18 @@ let handle ~config ~meta ~start_time ~args =
      | Ok path ->
        let prepared =
          let* language = language_of ~path in
-         let* line = line_of_file ~path ~line_index in
+         let* document = Lsp_questions.host_document ~path in
+         let* line = line_of_document document ~line_index in
          let* character =
            column_of ~line ~symbol ~occurrence ~line_number:(line_index + 1)
          in
          let* workspace_root = project_root_of ~language ~path ~boundary in
          let* () = reference_index_ready ~question ~language ~project_root:workspace_root in
-         Ok (language, workspace_root, character)
+         Ok (language, workspace_root, document, character)
        in
        (match prepared with
         | Error message -> refusal ~start_time message
-        | Ok (language, workspace_root, character) ->
+        | Ok (language, workspace_root, document, character) ->
           (match Lsp_turn_pool.get_opt () with
            | None ->
              refusal
@@ -165,7 +166,7 @@ let handle ~config ~meta ~start_time ~args =
                   pool
                   ~language
                   ~workspace_root
-                  ~path
+                  ~document
                   ~line:line_index
                   ~character
                   ~question

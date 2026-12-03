@@ -53,10 +53,6 @@ type answer =
 
 type error =
   | Server of Lsp_workspace_pool.error
-  | Unreadable_file of
-      { path : string
-      ; reason : string
-      }
   | Unparsed_answer of
       { method_ : string
       ; reason : string
@@ -73,8 +69,22 @@ val pp_error : Format.formatter -> error -> unit
     be markup, a bare string, or a list. *)
 val answer_of_json : question -> Yojson.Safe.t -> (answer, string) result
 
-(** [ask pool ~language ~workspace_root ~path ~line ~character ~question]
-    opens the document, asks, and closes it again.
+(** A file as a language server is shown it: the path the server knows it
+    by, which its answers' locations are spelled against, and the bytes it is
+    given. A host pool knows a host path; a sandbox session knows the
+    endpoint's. The caller reads the file where the server runs, so this
+    module never opens one. *)
+type document =
+  { path : string
+  ; text : string
+  }
+
+(** The file at [path] on this host, for a server that runs on this host.
+    The error names the path and why it could not be read. *)
+val host_document : path:string -> (document, string) result
+
+(** [ask pool ~language ~workspace_root ~document ~line ~character ~question]
+    opens [document], asks, and closes it again.
 
     Opening every time rather than tracking which documents a server holds:
     the file on disk is the truth here — nothing edits a buffer in memory —
@@ -86,7 +96,7 @@ val ask
   :  Lsp_workspace_pool.t
   -> language:Lsp_process_manager.language
   -> workspace_root:string
-  -> path:string
+  -> document:document
   -> line:int
   -> character:int
   -> question:question

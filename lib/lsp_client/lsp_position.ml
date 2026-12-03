@@ -3,21 +3,17 @@
    drift, and the drift would show as two surfaces disagreeing about where a
    name sits. *)
 
-let line_of_file ~path ~line_index =
-  match In_channel.with_open_bin path In_channel.input_all with
-  | exception Sys_error reason ->
-    Error (Printf.sprintf "cannot read %s: %s" path reason)
-  | contents ->
-    let lines = String.split_on_char '\n' contents in
-    (match List.nth_opt lines line_index with
-     | Some line -> Ok line
-     | None ->
-       Error
-         (Printf.sprintf
-            "%s has %d lines, so line %d is past its end"
-            path
-            (List.length lines)
-            (line_index + 1)))
+let line_of_document (document : Lsp_questions.document) ~line_index =
+  let lines = String.split_on_char '\n' document.text in
+  match List.nth_opt lines line_index with
+  | Some line -> Ok line
+  | None ->
+    Error
+      (Printf.sprintf
+         "%s has %d lines, so line %d is past its end"
+         document.path
+         (List.length lines)
+         (line_index + 1))
 ;;
 
 (* Finding which column a name sits in is not parsing — the language server

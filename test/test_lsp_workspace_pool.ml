@@ -429,8 +429,11 @@ let release_analysis pool root =
     ~workspace_root:root ~method_:"proof/analyzed" ~params:(`Assoc []) |> pool_result
 ;;
 let reference_query pool root path =
-  Lsp_questions.ask pool ~language:Lsp_process_manager.Python ~workspace_root:root
-    ~path ~line:1 ~character:6 ~question:Lsp_questions.References
+  match Lsp_questions.host_document ~path with
+  | Error reason -> fail reason
+  | Ok document ->
+    Lsp_questions.ask pool ~language:Lsp_process_manager.Python ~workspace_root:root
+      ~document ~line:1 ~character:6 ~question:Lsp_questions.References
 ;;
 let reference_answer promise = match Eio.Promise.await promise with
   | Ok (Ok (Lsp_questions.Locations locations)) -> locations
@@ -489,7 +492,7 @@ let test_analysis_process_exit () = with_analysis_server (fun sw pool root path 
          { failure = Lsp_workspace_pool.(Server_not_started _ | Request_timed_out _
                                     | Server_write_failed _ | Server_disconnected _ | Server_answered_error _); _ }
                  | Lsp_workspace_pool.Server_unavailable _)
-                 | Unreadable_file _ | Unparsed_answer _) | Ok _)
+                 | Unparsed_answer _) | Ok _)
      | Error _ -> false))
 ;;
 
@@ -676,7 +679,7 @@ let test_other_process_exit_preserves_request () = with_analysis_server (fun sw 
        { failure = Lsp_workspace_pool.(Server_not_started _ | Request_timed_out _
                                     | Server_write_failed _ | Server_disconnected _ | Server_answered_error _); _ }
                | Lsp_workspace_pool.Server_unavailable _)
-               | Unreadable_file _ | Unparsed_answer _) | Ok _)
+               | Unparsed_answer _) | Ok _)
    | Error _ -> fail "peer exit must fail its own analysis read as its output ending");
   ignore (analysis_control pool root "proof/state");
   control_notification pool root "proof/releaseReferences";

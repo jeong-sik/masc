@@ -185,10 +185,14 @@ while True:
         send(dict(id=msg["id"], result=None))
 |}
 
-let source_file fixture =
+(* The caller reads the document on the endpoint's side; here the endpoint
+   is a local directory, so the file is saved where the server would find it
+   and the same bytes are handed over. *)
+let source_document fixture =
   let path = Filename.concat fixture.root "a.py" in
-  save path "import os\n\ndef run():\n    return os.getcwd()\n\nrun()\n";
-  path
+  let text = "import os\n\ndef run():\n    return os.getcwd()\n\nrun()\n" in
+  save path text;
+  { Lsp_questions.path; text }
 
 let describe = function
   | Session.Not_prepared _ -> "the endpoint refused the session"
@@ -202,10 +206,10 @@ let describe = function
   | Session.Question_failed error -> Fmt.str "%a" Lsp_questions.pp_error error
 
 let ask ?(timeout_sec = 15.0) fixture clock ~mode ~question =
-  let path = source_file fixture in
+  let document = source_document fixture in
   Session.ask ~endpoint:fixture.endpoint ~timeout_sec ~clock
     ~servers:(fun _language -> "python3", ["python3"; "-c"; server; mode])
-    ~language:Lsp_process_manager.Python ~workspace_root:fixture.root ~path
+    ~language:Lsp_process_manager.Python ~workspace_root:fixture.root ~document
     ~line:2 ~character:4 ~question ~on_dispatch:(fun () -> Ok ())
 
 let assert_server_gone fixture =

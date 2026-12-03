@@ -47,7 +47,6 @@ let classify (error : Lsp_questions.error) (completion : Request.completion) =
                | Server_answered_error _ ))
          })
   | Lsp_questions.Server (Lsp_workspace_pool.Server_unavailable _)
-  | Lsp_questions.Unreadable_file _
   | Lsp_questions.Unparsed_answer _ -> Question_failed error
 ;;
 
@@ -58,7 +57,7 @@ let ask
       ~servers
       ~language
       ~workspace_root
-      ~path
+      ~document
       ~line
       ~character
       ~question
@@ -80,7 +79,7 @@ let ask
       match
         Lsp_workspace_pool.with_borrowed ~clock ~language ~workspace_root
           ~to_server:output ~from_server:input (fun pool ->
-          Lsp_questions.ask pool ~language ~workspace_root ~path ~line ~character ~question)
+          Lsp_questions.ask pool ~language ~workspace_root ~document ~line ~character ~question)
       with
       | Ok answered -> answered
       | Error pool_error -> Error (Lsp_questions.Server pool_error)

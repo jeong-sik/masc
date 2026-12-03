@@ -1916,7 +1916,8 @@ let handle_lsp_question_get
     let path = file.lexical_path in
     let line_index = line_number - 1 in
     let* language = Lsp_position.language_of ~path in
-    let* line = Lsp_position.line_of_file ~path ~line_index in
+    let* document = Lsp_questions.host_document ~path in
+    let* line = Lsp_position.line_of_document document ~line_index in
     let* character =
       Lsp_position.column_of ~line ~symbol ~occurrence ~line_number
     in
@@ -1933,12 +1934,12 @@ let handle_lsp_question_get
         ~language
         ~project_root:workspace_root
     in
-    `Ask (question, language, workspace_root, path, line_index,
+    `Ask (question, language, workspace_root, document, line_index,
           character)
   in
   match outcome with
   | `Failed message -> bad message
-  | `Ask (question, language, workspace_root, path, line_index,
+  | `Ask (question, language, workspace_root, document, line_index,
           character) ->
     Lsp_turn_pool.with_turn_pool ~servers:(Runtime.lsp_servers ()) (fun () ->
       match Lsp_turn_pool.get_opt () with
@@ -1948,7 +1949,7 @@ let handle_lsp_question_get
              "no Eio environment for a language-server pool here")
       | Some pool ->
         (match
-           Lsp_questions.ask pool ~language ~workspace_root ~path
+           Lsp_questions.ask pool ~language ~workspace_root ~document
              ~line:line_index ~character ~question
          with
          | Error error ->

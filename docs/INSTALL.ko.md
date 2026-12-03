@@ -372,6 +372,11 @@ Task 완료는 별도 절차입니다. Web fetch는 검색 API 키가 필요 없
 하단 승인 스트립(`Y`/`N`, 입력 중에는 `Alt+Y`/`Alt+N`)에서 해당 요청을 확인하세요.
 승인 대기나 HTTP 서버 응답만으로 모델 응답·도구 실행 성공을 판단하지 마세요.
 
+같은 컴퓨터의 브라우저로 대시보드를 열려면
+`masc dashboard --base-path "$HOME/masc-workspace"`를 실행하세요. 로그인된
+대시보드가 열립니다. 다른 로그인 방법과 자주 보는 오류는
+[로그인하기](guides/sign-in.ko.md)에 있습니다.
+
 ### 목소리로 `imp`와 대화하기 (macOS)
 
 setup 여정은 모델 연결과 샌드박스 사이에서 **3 · Give imp a voice (optional)** 를 묻습니다.

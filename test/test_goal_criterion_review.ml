@@ -249,13 +249,22 @@ let test_observed_reply_survives_one_retention_failure () = with_workspace (fun 
 
 let test_unreadable_ledger_is_not_unchecked () = with_workspace (fun config _ ->
   let goal_id = create config in
-  Out_channel.with_open_bin (R.path config) (fun out -> output_string out "{broken");
+  Alcotest.(check string) "original assessment is readable" "pending" (state config goal_id);
+  let file = R.path config in
+  let stat = Unix.stat file in
+  let original = In_channel.with_open_bin file In_channel.input_all in
+  (* An in-place edit can preserve the inode, size and recorded time. *)
+  let broken = "!" ^ String.sub original 1 (String.length original - 1) in
+  Out_channel.with_open_bin file (fun out -> output_string out broken);
+  Unix.utimes file stat.st_atime stat.st_mtime;
   (match Agent.For_testing.process config ~goal_id with
    | Error (R.Store_unavailable _) -> ()
    | Ok () | Error (R.Goal_unavailable _ | R.Conflict _) -> Alcotest.fail "corrupt ledger granted authority");
   Alcotest.(check string) "unreadable assessment is visible" "unavailable" (state config goal_id);
-  Alcotest.(check string) "broken bytes preserved" "{broken"
-    (In_channel.with_open_bin (R.path config) In_channel.input_all))
+  Alcotest.(check string) "broken bytes preserved" broken
+    (In_channel.with_open_bin file In_channel.input_all);
+  Out_channel.with_open_bin file (fun out -> output_string out original);
+  Alcotest.(check string) "restored ledger is readable again" "pending" (state config goal_id))
 
 let test_missing_primary_cannot_replay_a_dispatched_original () = with_workspace (fun config _ ->
   let goal_id = create config in

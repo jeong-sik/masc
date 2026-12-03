@@ -167,6 +167,24 @@ let records_of_json json =
     Ok (Ids.add record.request_id ids, Criteria.add key record heads))
     (Ok (Ids.empty, Criteria.empty)) records in
   Ok records
+
+(* Every read still checks the workspace and reads the primary file. Keep one
+   validated ledger so repeat reads can compare its bytes before decoding the
+   tool observations and checking retry lineage again. *)
+type parsed_ledger = { file : string; contents : string; records : record list }
+let last_parsed_ledger : parsed_ledger option Atomic.t = Atomic.make None
+
+let read_records file =
+  let* contents = Safe_ops.read_file_safe file in
+  match Atomic.get last_parsed_ledger with
+  | Some cached when String.equal cached.file file && String.equal cached.contents contents ->
+    Ok cached.records
+  | Some _ | None ->
+    let* json = Safe_ops.parse_json_off_fiber ~context:file contents in
+    let* records = records_of_json json in
+    Atomic.set last_parsed_ledger (Some {file; contents; records});
+    Ok records
+
 let entry_kind file = Eio_guard.run_in_systhread ~label:"goal-criterion-presence" (fun () ->
   try Ok (Some (Unix.lstat file).Unix.st_kind) with
   | Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
@@ -182,16 +200,15 @@ let load config =
       if String.equal backend_root (Unix.realpath (Workspace_utils.masc_dir config)) then Ok ()
       else unavailable "Criterion review backend and workspace roots differ"
     with Unix.Unix_error (error, _, _) -> unavailable (Unix.error_message error)) in
-  let* primary = entry_kind (path config) in
+  let file = path config in
+  let* primary = entry_kind file in
   match primary with
   | None ->
-    let* mirror = entry_kind (path config ^ ".last-good") in
+    let* mirror = entry_kind (file ^ ".last-good") in
     (match mirror with None -> Ok []
      | Some _ -> unavailable "Criterion review primary is missing while its recovery mirror exists")
   | Some Unix.S_REG ->
-    let* json = Workspace_utils.read_json_local_result (path config)
-      |> Result.map_error (fun detail -> Store_unavailable detail) in
-    records_of_json json |> Result.map_error (fun detail -> Store_unavailable detail)
+    read_records file |> Result.map_error (fun detail -> Store_unavailable detail)
   | Some (Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
     unavailable "Criterion review primary is not a regular file"
 let transaction config change =

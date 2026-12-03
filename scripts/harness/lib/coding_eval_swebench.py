@@ -275,8 +275,10 @@ def partial_usage_for(run, episode):
         raise ValueError("episode mixes settled and partial usage")
     request = read_json(run / "msg-request.json")
     admission = read_json(run / "msg-submit.json")
-    if (request["name"] != "coding-eval-" + run.name or not request.get("message")
-            or admission["operation_id"] != partial["operation_id"]):
+    if (not isinstance(request, dict) or not isinstance(admission, dict)
+            or request.get("name") != "coding-eval-" + run.name
+            or not isinstance(request.get("message"), str) or not request["message"]
+            or admission.get("operation_id") != partial["operation_id"]):
         raise ValueError("response subtotal lacks matching Keeper admission")
     return partial
 

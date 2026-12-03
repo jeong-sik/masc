@@ -76,10 +76,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-auth_token="$(mcp_default_auth_token)"
-if [[ -n "$auth_token" ]]; then
-  AUTH_HEADER_FILE="$(_mcp_auth_header_file "$auth_token")"
-fi
+AUTH_HEADER_FILE="$(_mcp_auth_header_file)"
 
 # The projection has its own route; it used to be a nested field of
 # /api/v1/dashboard/tools, so this harness pulled the whole tool inventory to

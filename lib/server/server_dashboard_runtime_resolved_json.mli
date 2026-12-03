@@ -19,6 +19,13 @@ val build : generated_at_iso:string -> config:Workspace.config -> Yojson.Safe.t
     list (bug #14: an assignments-only listing misses keepers riding
     [\[runtime\].default] with no explicit [\[runtime.assignments\]] entry). *)
 
+val build_accounts : generated_at_iso:string -> Yojson.Safe.t
+(** The admin account read [GET /api/v1/runtime/accounts] (RFC
+    operator-quota-under-accounts §4.2): one row per quota scope with the
+    provider-reported usage windows, where its credential lives
+    ([credential_source], a reference and never the secret) and the ids of the
+    runtimes that use it. [/api/v1/runtime/resolved] carries none of this. *)
+
 val standing : now:float -> config:Workspace.config -> Yojson.Safe.t
 (** Project comparable standing, excluding read timestamps and admission
     counters. *)

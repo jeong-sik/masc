@@ -10,6 +10,8 @@ let store config =
        (Workspace_utils.dated_store_root config)
        Dated_jsonl.Store.Root.Provider_usage_history)
 
+let read_permission = Masc_domain.CanAdmin
+
 let scope_id = Runtime_quota_window.scope_id
 
 let write_gen = Atomic.make 0

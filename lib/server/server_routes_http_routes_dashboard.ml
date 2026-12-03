@@ -492,6 +492,16 @@ let add_routes ~sw ~clock router =
              ~config:(Mcp_server.workspace_config state)
          in
          Http.Response.json_value ~compress:true ~request:req json reqd)
+  (* The operator's accounts: where each credential lives and the usage
+     windows its provider reported. Admin only (RFC
+     operator-quota-under-accounts §4.2); the public document above names no
+     account. *)
+  |> Server_route.get (Server_route.Token_permission Server_provider_usage_history.read_permission) "/api/v1/runtime/accounts" (fun _state _agent_name req reqd ->
+         let json =
+           Server_dashboard_runtime_resolved_json.build_accounts
+             ~generated_at_iso:(Masc_domain.now_iso ())
+         in
+         Http.Response.json_value ~compress:true ~request:req json reqd)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/runtime/sessions/official-client" (fun state _agent_name req reqd ->
            let keeper_name =
              Option.value

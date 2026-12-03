@@ -129,7 +129,9 @@ let add_routes ~sw:_ router =
            in
            Server_cached_read_http.respond_prepared ~request:req reqd prepared
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/provider-usage-history" (fun state req reqd ->
+  (* Usage history of the operator's accounts: admin only, like the account
+     read it joins by [scope_id] (RFC operator-quota-under-accounts §4.2). *)
+  |> Server_route.get (Server_route.Token_permission Server_provider_usage_history.read_permission) "/api/v1/dashboard/provider-usage-history" (fun state _agent_name req reqd ->
          (* The window is parsed here, once; [read] takes the variant and has
             no count of its own to check. *)
          let window =

@@ -2675,15 +2675,21 @@ let test_checkpoint_read_refuses_a_symlinked_canonical_file () =
 let shared_runtime_agent_name = "agent_core-test-runtime"
 let kept_keeper = "proof-test-keeper"
 
-let save_kept_ok ~keeper_name ~session_dir (ckpt : Agent_core.Checkpoint.t) label =
+(* A Keeper's save that must write: the route the save says it was planned
+   by. *)
+let save_kept_route ~keeper_name ~session_dir (ckpt : Agent_core.Checkpoint.t) label =
   match
     Keeper_checkpoint_store.save_agent_core_for_keeper ~boundary:Agent_core.Checkpoint_objects.Turn_closes ~keeper_name
       ~history_retained:(history_retained ()) ~session_dir
       { ckpt with agent_name = shared_runtime_agent_name }
   with
-  | Ok (Keeper_checkpoint_store.Saved _) -> ()
+  | Ok (Keeper_checkpoint_store.Saved { plan_route; _ }) -> plan_route
   | Ok (Keeper_checkpoint_store.Stale_noop _) -> fail (label ^ " was a stale noop")
   | Error e -> fail (label ^ " unexpectedly failed: " ^ e)
+;;
+
+let save_kept_ok ~keeper_name ~session_dir ckpt label =
+  ignore (save_kept_route ~keeper_name ~session_dir ckpt label : Keeper_checkpoint_store.plan_route)
 ;;
 
 let load_or_fail ~session_dir ~session_id label =
@@ -2735,11 +2741,10 @@ let fixture_history () =
       (String.make bytes_per_reuse_fixture_message 'x' ^ string_of_int index))
 ;;
 
-(* How a Keeper's save was planned, read from the counter the save adds to.
-   The labels are the ones the store writes. *)
+(* How a Keeper's save was planned, as the save's outcome names it. *)
 type save_route =
   | Onto_head
-  | In_full of string  (** why: the counter's [reason] label *)
+  | In_full of string  (** why: {!Keeper_checkpoint_store.full_plan_reason_label} *)
 
 let save_route_to_string = function
   | Onto_head -> "onto the stored head"
@@ -2748,30 +2753,10 @@ let save_route_to_string = function
 
 let save_route = Alcotest.testable (Fmt.of_to_string save_route_to_string) ( = )
 
-let save_route_labels = function
-  | Onto_head -> [ "route", "onto_head" ]
-  | In_full reason -> [ "route", "full"; "reason", reason ]
-;;
-
-let save_routes =
-  Onto_head
-  :: List.map
-       (fun reason -> In_full reason)
-       [ "no_stored_head"
-       ; "no_proof"
-       ; "not_proven"
-       ; "objects_absent"
-       ; "rewrites_closed_turns"
-       ; "unencodable"
-       ; "unreadable"
-       ]
-;;
-
-let save_plans route =
-  Masc.Otel_metric_store.get_metric_value
-    Keeper_metrics.(to_string CheckpointSavePlans)
-    ~labels:(save_route_labels route) ()
-  |> Option.value ~default:0.0
+let save_route_of_plan : Keeper_checkpoint_store.plan_route -> save_route = function
+  | Keeper_checkpoint_store.Planned_onto_head -> Onto_head
+  | Keeper_checkpoint_store.Planned_in_full reason ->
+    In_full (Keeper_checkpoint_store.full_plan_reason_label reason)
 ;;
 
 (* A save of [next] for [keeper_name]: the route it was planned by, and the
@@ -2779,9 +2764,8 @@ let save_plans route =
    The files must hold [next] afterwards whatever the route. *)
 let save_and_measure ~keeper_name ~session_dir (next : Agent_core.Checkpoint.t) label =
   let document_bytes = float_of_int (String.length (Agent_core.Checkpoint.to_string next)) in
-  let counted = List.map (fun route -> route, save_plans route) save_routes in
   let before = Gc.allocated_bytes () in
-  save_kept_ok ~keeper_name ~session_dir next label;
+  let plan_route = save_kept_route ~keeper_name ~session_dir next label in
   let allocated = Gc.allocated_bytes () -. before in
   let path =
     Keeper_checkpoint_store.agent_core_checkpoint_path ~session_dir ~session_id:next.session_id
@@ -2789,9 +2773,7 @@ let save_and_measure ~keeper_name ~session_dir (next : Agent_core.Checkpoint.t) 
   check string (label ^ ": the files hold what to_string writes")
     (Agent_core.Checkpoint.to_string next)
     (Agent_core.Checkpoint.to_string (decode_head_files ~session_dir path));
-  match List.filter (fun (route, count) -> save_plans route > count) counted with
-  | [ (route, _) ] -> route, allocated /. document_bytes
-  | [] | _ :: _ :: _ -> failf "%s: the save did not count exactly one plan route" label
+  save_route_of_plan plan_route, allocated /. document_bytes
 ;;
 
 let save_route_of ~keeper_name ~session_dir next label =
@@ -2812,7 +2794,7 @@ let append (cp : Agent_core.Checkpoint.t) ~turn_count body =
 
 (* A Keeper's save keeps the proof of the head it wrote, so its next save of
    the same records and one more encodes that one. The trace's first save has
-   no head to plan onto, and the counter says so apart from a missing proof. *)
+   no head to plan onto, and its outcome says so apart from a missing proof. *)
 let test_a_save_after_its_own_save_encodes_only_the_new_messages () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
@@ -2828,6 +2810,43 @@ let test_a_save_after_its_own_save_encodes_only_the_new_messages () =
   check save_route "the third save" Onto_head
     (save_route_of ~keeper_name:kept_keeper ~session_dir (append second ~turn_count:3 "turn three")
        "save turn 3")
+;;
+
+(* The [checkpoint_save] log line is where an operator reads a save's route:
+   its fields name the bytes written, the route and the outcome, and a save
+   that wrote nothing names no route. *)
+let test_the_save_log_line_names_the_plan_route () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun _sw ->
+  let session_dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
+  let save (ckpt : Agent_core.Checkpoint.t) =
+    Keeper_checkpoint_store.save_agent_core_for_keeper ~boundary:Agent_core.Checkpoint_objects.Turn_closes
+      ~keeper_name:kept_keeper ~history_retained:(history_retained ()) ~session_dir
+      { ckpt with agent_name = shared_runtime_agent_name }
+  in
+  let fields_of label result =
+    match result with
+    | Ok (Keeper_checkpoint_store.Saved { canonical_bytes; _ }) as saved ->
+      canonical_bytes, Keeper_checkpoint_store.save_result_log_fields saved
+    | Ok (Keeper_checkpoint_store.Stale_noop _) -> failf "%s was a stale noop" label
+    | Error detail -> failf "%s failed: %s" label detail
+  in
+  let first = fixture_checkpoint ~session_id:"log-fields" ~turn_count:1 [ fixture_text Agent_core.Types.User "one" ] in
+  let bytes, fields = fields_of "first save" (save first) in
+  check string "the first save's fields"
+    (Printf.sprintf "canonical_bytes=%d plan=full:no_stored_head outcome=saved" bytes) fields;
+  let bytes, fields = fields_of "second save" (save (append first ~turn_count:2 "two")) in
+  check string "the second save's fields"
+    (Printf.sprintf "canonical_bytes=%d plan=onto_head outcome=saved" bytes) fields;
+  check string "a stale save's fields" "canonical_bytes=unknown plan=none outcome=stale_noop"
+    (Keeper_checkpoint_store.save_result_log_fields
+       (Ok (Keeper_checkpoint_store.Stale_noop { incoming_turn_count = 1; known_turn_count = 2 })
+         : (Keeper_checkpoint_store.save_agent_core_outcome, string) result));
+  check string "a failed save's fields" "canonical_bytes=unknown plan=none outcome=error"
+    (Keeper_checkpoint_store.save_result_log_fields
+       (Error "refused" : (Keeper_checkpoint_store.save_agent_core_outcome, string) result))
 ;;
 
 (* After a restart the turn loads the file for its save, and that load keeps
@@ -3771,6 +3790,8 @@ let () =
             test_checkpoint_read_refuses_a_symlinked_canonical_file;
           test_case "a save after its own save encodes only the new messages" `Quick
             test_a_save_after_its_own_save_encodes_only_the_new_messages;
+          test_case "the save log line names the plan route" `Quick
+            test_the_save_log_line_names_the_plan_route;
           test_case "a save after a load for save encodes only the new messages" `Quick
             test_a_save_after_a_load_for_save_encodes_only_the_new_messages;
           test_case "a read-only load keeps no proof" `Quick test_a_read_only_load_keeps_no_proof;

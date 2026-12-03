@@ -111,12 +111,13 @@ keeper:
   - S1 뒤 memo 가 비면 무게가 0 에 가까워진다. 그러면 한도가 걸리지 않고, decode 한 이력 전체가 모든 Keeper 에 상주한다. 2.3절에서 거절한 설계가 조용히 돌아온다.
   - 진행 중인 쓰기를 sweep 에서 지키는 고정(`has_active_lineage_for_session`)은 sweep 이 쓴다. 이 고정은 자기 모듈(`keeper_checkpoint_save_in_flight.ml`)로 옮긴다.
 - pool job 이름을 로드와 저장으로 나눈다. 로드 decode 는 `offload_checkpoint_cpu`, 저장의 검증·계획은 `offload_checkpoint_save_cpu` 다. 판정은 이 이름으로 읽는다.
-- 저장이 어느 길로 계획됐는지는 `masc_keeper_checkpoint_save_plans_total{route, reason}` 이 센다.
+- 저장 결과(`Saved`)가 어느 길로 계획됐는지(`plan_route`)를 든다. 턴의 `checkpoint_save` 로그 줄은 그것을 `plan=onto_head` 나 `plan=full:<이유>` 로 남긴다.
+  - 처음엔 counter 로 셌다. 이 저장소의 counter 는 프로세스 메모리에만 있어서 운영에서 읽을 수 없었다. 그래서 저장 결과와 로그 줄로 옮겼다.
 
 판정:
 
 - 저장 job 의 7분 창 실행 합이 새 메시지 양을 따라간다. 이력 크기를 따라가지 않는다.
-- `route=full` 은 trace 의 첫 저장(`reason=no_stored_head`)과 다른 쓰는 쪽이 끼어든 저장(`reason=not_proven`)만큼만 오른다. 재시작 뒤에도 턴은 for-save 로드로 증명을 얻으므로 `route=onto_head` 로 간다. `reason=no_proof` 나 `reason=rewrites_closed_turns` 가 꾸준히 오르면 원인을 적는다.
+- `plan=full:` 저장은 trace 의 첫 저장(`full:no_stored_head`)과 다른 쓰는 쪽이 끼어든 저장(`full:not_proven`)만큼만 나온다. 재시작 뒤에도 턴은 for-save 로드로 증명을 얻으므로 `plan=onto_head` 로 간다. `full:no_proof` 나 `full:rewrites_closed_turns` 가 꾸준히 나오면 원인을 적는다.
 - memprof live 에서 `validated_message_encoding` 경유가 약 2.0 GB 에서 0.2 GB 아래로 내려간다.
 - live 힙 합이 1절의 10 GB 보다 늘지 않는다.
 

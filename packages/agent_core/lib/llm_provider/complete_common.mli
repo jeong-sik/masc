@@ -128,6 +128,9 @@ val retained_prefix_reasoning_indices
   -> Types.message list
   -> (int list option, Reasoning_history_projection.error) result
 
+val generation_before_send :
+  Generation_dispatch.attempt option -> (unit -> (unit, Http_client.http_error) result) option
+
 (** A single backend-built generation artifact. The output-token decision is
     extracted from the same opaque backend artifact as [body], never recomputed
     from config. Stream-field injection preserves that decision. This proves

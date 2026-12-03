@@ -672,6 +672,7 @@ type post_sync_once_error =
     request decoding has succeeded. *)
 val dispatch_sync_request
   :  ?cache:cache
+  -> ?before_send:(unit -> (unit, http_error) result)
   -> ?clock:_ Eio.Time.clock
   -> ?connect_timeout_s:float
   -> ?body_timeout_s:float
@@ -727,6 +728,11 @@ val post_sync_once_with_evidence
   -> body:string
   -> unit
   -> (sync_transport_receipt, post_sync_once_error) result
+
+(** Run a caller's observation inside the body reader of {!with_post_stream}.
+    The transport closes the connection and propagates the observer's
+    exception and backtrace even after EOF or when it raises a timeout. *)
+val run_stream_observer : (unit -> unit) -> unit
 
 (** POST a JSON body and read the SSE/NDJSON response under a managed
     connection lifetime. [f] receives the reader; when [f] returns the
@@ -784,6 +790,7 @@ val post_sync_once_with_evidence
     closed regardless of [f]'s return value. *)
 val with_post_stream
   :  ?cache:cache
+  -> ?before_send:(unit -> (unit, http_error) result)
   -> ?clock:_ Eio.Time.clock
   -> ?connect_timeout_s:float
   -> ?first_event_timeout_s:float

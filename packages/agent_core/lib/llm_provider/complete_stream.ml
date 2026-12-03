@@ -775,10 +775,19 @@ let complete_stream_http
         | None, Some body_s -> Some body_s
         | None, None -> None
       in
+      let effective = Provider_config.effective_request_headers config in
+      let headers =
+        (match config.kind with
+         | Provider_config.Anthropic -> Backend_anthropic.request_headers ~body:body_with_stream effective
+         | Kimi | OpenAI_compat | Ollama | Gemini | Glm -> effective) @ auth_headers
+      in
+      let shared_attempt = Generation_dispatch.prepare config.generation_authority
+        ~url ~headers ~body_sha256:serialized.body_sha256 in
       match
         try
           with_request_metadata ~body:body_with_stream (fun () ->
           Http_client.with_post_stream
+            ?before_send:(Complete_common.generation_before_send shared_attempt)
             ?cache:connection_cache
             ?clock
             ?connect_timeout_s:config.connect_timeout_s
@@ -786,13 +795,7 @@ let complete_stream_http
             ~on_response_status
             ~net
             ~url
-            ~headers:
-              (let effective_headers = Provider_config.effective_request_headers config in
-               (match config.kind with
-                | Provider_config.Anthropic ->
-                  Backend_anthropic.request_headers ~body:body_with_stream effective_headers
-                | Kimi | OpenAI_compat | Ollama | Gemini | Glm -> effective_headers)
-               @ auth_headers)
+            ~headers
             ~body:body_with_stream
             ~f:(fun ~pre_header_elapsed_s reader ->
             (* The first-event and body budgets both start when the request is
@@ -817,7 +820,7 @@ let complete_stream_http
             let observe_wire_chunk chunk =
               match observe_wire_chunk with
               | None -> ()
-              | Some observe -> observe ~provider ~model ~chunk
+              | Some observe -> Http_client.run_stream_observer (fun () -> observe ~provider ~model ~chunk)
             in
               let body_logic () =
               let acc = Complete_stream_acc.create_stream_acc () in
@@ -1064,9 +1067,19 @@ let complete_stream_http
                        ?body_timeout:body_timeout_s
                        ~reader
                        ~on_line:(fun line ->
+                         let parsed = Ollama_wire.parse_ollama_ndjson_chunk line in
+                         (match parsed with
+                          | Ollama_wire.Ollama_chunk chunk
+                            when chunk.oll_is_done
+                                 && Option.fold ~none:false
+                                      ~some:(fun reason -> not (Api_common.string_is_blank reason))
+                                      chunk.oll_done_reason ->
+                            Generation_dispatch.terminal shared_attempt ~evidence:line
+                          | Ollama_wire.Ollama_chunk _ | Ollama_wire.Ollama_parse_failed _
+                          | Ollama_wire.Ollama_provider_error _ -> ());
                          observe_wire_chunk line;
                          let () =
-                           match Ollama_wire.parse_ollama_ndjson_chunk line with
+                           match parsed with
                            | Ollama_wire.Ollama_parse_failed { raw; reason } ->
                              dispatch ([ Types.NDJSONParseFailed { raw; reason } ], None)
                            | Ollama_wire.Ollama_provider_error

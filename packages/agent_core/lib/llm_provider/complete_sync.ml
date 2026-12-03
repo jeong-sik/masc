@@ -802,9 +802,12 @@ let complete_http
                 then Api_common.max_image_response_body
                 else Api_common.max_response_body
               in
+              let dispatch = Generation_dispatch.prepare config.generation_authority
+                ~url ~headers:request_headers ~body_sha256:serialized.body_sha256 in
               let post_sync_call () =
                 with_request_metadata ~body:body_str @@ fun () ->
                 Http_client.dispatch_sync_request
+                  ?before_send:(generation_before_send dispatch)
                   ?cache:connection_cache
                   ?clock
                   ?connect_timeout_s:config.connect_timeout_s
@@ -814,7 +817,7 @@ let complete_http
                   ()
               in
               let defer_status_for code =
-                (allow_cached_fallback && not (code >= 200 && code < 300))
+                (allow_cached_fallback && not (Http_client.is_success_status code))
                 || (allow_auth_retry && code = 401)
               in
               (* Body-level deadline (since 0.195.0): wraps the entire validated
@@ -836,7 +839,7 @@ let complete_http
                   | Body_completed transport_result ->
                     (match resolve_sync_transport transport_result with
                      | Sync_response response ->
-                       if not (defer_status_for response.status)
+                       if not (Http_client.is_success_status response.status || defer_status_for response.status)
                        then (
                          observe_wire_once ();
                          emit_status response.status);
@@ -860,7 +863,7 @@ let complete_http
                 | Ok response ->
                   let code = response.status in
                   let body = response.body in
-                  if code >= 200 && code < 300
+                  if Http_client.is_success_status code
                   then (
                     (* Same resolution as the streaming path: whether this model
                        embeds reasoning in its content channel is catalog data,
@@ -871,12 +874,12 @@ let complete_http
                       | Some caps -> caps.Capabilities.content_inline_reasoning
                       | None -> Capabilities.No_content_inline_reasoning
                     in
-                    `Done
-                      (parse_sync_response
-                         ~content_inline_reasoning
-                         ~http_codec
-                         ~provider_kind:config.kind
-                         body))
+                    let result = parse_sync_response ~content_inline_reasoning
+                      ~http_codec ~provider_kind:config.kind body in
+                    Result.iter (fun _ -> Generation_dispatch.terminal dispatch ~evidence:body) result;
+                    observe_wire_once ();
+                    emit_status code;
+                    `Done result)
                   else if code = 401
                           && allow_auth_retry
                           && Provider_config.invalidate_credential config

@@ -1891,6 +1891,7 @@ let%test "post_sync_once_receipt: NetworkError after dispatch started stays a re
 
 let post_sync_once_after_validation
       ?cache
+      ?before_send
       ~connect_deadline
       ~body_deadline
       ?(max_response_bytes = Api_common.max_response_body)
@@ -2001,6 +2002,7 @@ let post_sync_once_after_validation
         let* conn = open_connection cache ~sw ~net ~origin in
         connection := Some conn;
         let client = tracked_client ~wire (held_flow conn) in
+        let* () = match before_send with None -> Ok () | Some claim -> claim () in
         phase := Dispatch_started;
         Http_client_phase_observer.observe Http_client_phase_observer.Dispatch_started;
         Http_request_observer.dispatch_entered observation;
@@ -2113,6 +2115,7 @@ let post_sync_once_after_validation
 
 let dispatch_sync_request
       ?cache
+      ?before_send
       ?clock
       ?connect_timeout_s
       ?body_timeout_s
@@ -2145,6 +2148,7 @@ let dispatch_sync_request
         | Ok body_deadline ->
           post_sync_once_after_validation
             ?cache
+            ?before_send
             ~connect_deadline
             ~body_deadline
             ~max_response_bytes
@@ -2266,8 +2270,20 @@ let%test "pre-header phase: nothing declared stays unbounded" =
   | (Unbounded, First_event_budget) | (Bounded (_, _), _) -> false
 ;;
 
+exception Stream_observer_failed of exn * Printexc.raw_backtrace
+
+let run_stream_observer observe =
+  match observe () with
+  | () -> ()
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    Reserved_exn.reraise_if_reserved exn;
+    raise (Stream_observer_failed (exn, backtrace))
+;;
+
 let with_post_stream
       ?cache
+      ?before_send
       ?clock
       ?connect_timeout_s
       ?first_event_timeout_s
@@ -2366,6 +2382,12 @@ let with_post_stream
             connection := Some conn;
             let transport_eof_seen = Request_wire.eof_seen wire in
             let client = tracked_client ~wire (held_flow conn) in
+            let* () = match before_send with
+              | None -> Ok ()
+              | Some claim ->
+                (match claim () with
+                 | Ok () -> Ok ()
+                 | Error _ as denied -> close_connection (); denied) in
             Http_request_observer.dispatch_entered observation;
             match
               Cohttp_eio.Client.post
@@ -2559,6 +2581,9 @@ let with_post_stream
   in
   let body_result =
     try Ok (f ~pre_header_elapsed_s reader) with
+    | Stream_observer_failed (exn, backtrace) ->
+      Eio.Cancel.protect (fun () -> end_connection conn (Close Request_failed));
+      Printexc.raise_with_backtrace exn backtrace
     | Eio.Time.Timeout ->
       (* Body-phase timeout. Stream-state-aware callers ([Complete_stream])
            catch this inside [f] and emit the precise [First_token] /

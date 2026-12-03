@@ -309,6 +309,8 @@ type t =
       @since 0.216.0 *)
   ; admission_account : Admission_account.t option
     (** Public name of the upstream capacity shared by this binding. *)
+  ; generation_authority : Generation_dispatch.authority option
+    (** Optional caller-owned authority for native Ollama generation POSTs. *)
   ; admission_priority_run_limit : int option
     (** How many permits in a row this endpoint identity may hand to
       [Priority] requests while a [Standard] request waits (see
@@ -375,6 +377,7 @@ val make
   -> ?connect_timeout_s:float
   -> ?max_concurrent_requests:int
   -> ?admission_account:Admission_account.t
+  -> ?generation_authority:Generation_dispatch.authority
   -> ?admission_priority_run_limit:int
   -> ?admission_class:Admission_class.t
   -> unit

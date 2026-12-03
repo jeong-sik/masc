@@ -76,6 +76,7 @@ let request_fingerprint
                      ; connect_timeout_s
                      ; max_concurrent_requests
                      ; admission_account
+                     ; generation_authority
                      ; admission_priority_run_limit
                      ; admission_class
                      ; repeat_penalty
@@ -86,7 +87,7 @@ let request_fingerprint
   in
   (* Excluded, and why. These do not change what the provider is asked:
      [connect_timeout_s], [max_concurrent_requests], [admission_account],
-     [admission_priority_run_limit] and [admission_class] are transport
+     [generation_authority], [admission_priority_run_limit] and [admission_class] are transport
      limits and queueing enforced on this side;
      [return_progress] and [tool_stream] select how the answer is delivered,
      not what is asked; [internal_model_rotation_count] is a local attempt
@@ -106,6 +107,7 @@ let request_fingerprint
   ignore connect_timeout_s;
   ignore max_concurrent_requests;
   ignore admission_account;
+  ignore generation_authority;
   ignore admission_priority_run_limit;
   ignore admission_class;
   ignore return_progress;

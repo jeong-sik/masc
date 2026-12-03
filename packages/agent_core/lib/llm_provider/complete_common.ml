@@ -612,6 +612,12 @@ let validate_thinking_control_request
 let validate_admission_declaration (config : Provider_config.t) =
   let open Result.Syntax in
   let* () =
+    if Option.is_some config.generation_authority
+       && (config.kind <> Provider_config.Ollama || Option.is_none config.admission_account)
+    then Error "shared generation admission requires native Ollama and a named admission account"
+    else Ok ()
+  in
+  let* () =
     match config.explicit_context_cache_ttl_s with
     | Some ttl_s when ttl_s <= 0 ->
       Error
@@ -727,6 +733,20 @@ let retained_prefix_reasoning_indices ~(config : Provider_config.t) ~tools messa
   | Provider_http_codec.Ollama_chat | Provider_http_codec.Openai_responses
   | Provider_http_codec.Gemini_generate_content | Provider_http_codec.Openai_chat
   | Provider_http_codec.Glm_chat -> Ok None
+;;
+
+let generation_before_send attempt =
+  Option.map (fun attempt () ->
+    Generation_dispatch.claim attempt |> Result.map_error (function
+      | Generation_dispatch.At_capacity ->
+        Http_client.ProviderFailure
+          { kind = Http_client.Capacity_exhausted
+              { scope = Http_client.Failure_scope_account; retry_after = None; model = None }
+          ; message = "Shared provider account is at capacity" }
+      | Denied reason -> Http_client.AcceptRejected { reason }
+      | Unavailable message ->
+        Http_client.ProviderFailure
+          { kind = Http_client.Unknown_provider_failure { reason = None }; message })) attempt
 ;;
 
 type serialized_http_request =

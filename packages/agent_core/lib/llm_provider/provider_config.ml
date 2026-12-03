@@ -284,6 +284,7 @@ type t =
   ; connect_timeout_s : float option
   ; max_concurrent_requests : int option
   ; admission_account : Admission_account.t option
+  ; generation_authority : Generation_dispatch.authority option
   ; admission_priority_run_limit : int option
   ; admission_class : Admission_class.t
   }
@@ -337,6 +338,7 @@ let make
       ?connect_timeout_s
       ?max_concurrent_requests
       ?admission_account
+      ?generation_authority
       ?admission_priority_run_limit
       ?(admission_class = Admission_class.Standard)
       ()
@@ -409,6 +411,7 @@ let make
   ; connect_timeout_s
   ; max_concurrent_requests
   ; admission_account
+  ; generation_authority
   ; admission_priority_run_limit
   ; admission_class
   }

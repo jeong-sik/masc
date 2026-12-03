@@ -80,7 +80,8 @@ type output_normalization_error =
   | Invalid_json of string
 
 type frozen_wire_request =
-  { response_codec : Provider_http_codec.t
+  { generation_authority : Generation_dispatch.authority option
+  ; response_codec : Provider_http_codec.t
   ; provider_kind : Provider_config.provider_kind
   ; url : string
   ; headers : (string * string) list
@@ -595,6 +596,7 @@ let preflight
                   | Ok dispatch_request ->
                     let wire =
                       { response_codec
+                      ; generation_authority = config.generation_authority
                       ; provider_kind = config.kind
                       ; url
                       ; headers
@@ -682,6 +684,10 @@ let finalize_measured preflight admitted =
 let fingerprint (plan : t) = plan.fingerprint
 let response_format (plan : t) = plan.response_format
 let request_body_sha256 (plan : t) = plan.wire.body_sha256
+let generation_dispatch (plan : t) =
+  Generation_dispatch.prepare plan.wire.generation_authority ~url:plan.wire.url
+    ~headers:plan.wire.headers ~body_sha256:plan.wire.body_sha256
+;;
 let dispatch_request (plan : t) = plan.dispatch_request
 let request_body (plan : t) = plan.wire.body
 let response_codec (plan : t) = plan.wire.response_codec
@@ -869,6 +875,7 @@ let%test "canonical fingerprint is sensitive to the frozen response codec" =
   in
   let wire response_codec =
     { response_codec
+    ; generation_authority = None
     ; provider_kind = Provider_config.Anthropic
     ; url = "https://example.test/v1/messages"
     ; headers = [ "Content-Length", "2" ]

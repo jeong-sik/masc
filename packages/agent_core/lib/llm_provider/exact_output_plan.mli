@@ -169,6 +169,7 @@ val request_body_sha256 : t -> string
 (** The request parsed when the plan was frozen. A binding whose URL or
     headers cannot be sent is refused as [Provider_request_rejected] before it
     becomes a plan. *)
+val generation_dispatch : t -> Generation_dispatch.attempt option
 val dispatch_request : t -> Http_client.validated_sync_request
 (** The frozen body bytes, whose digest is {!request_body_sha256}. Dispatch
     sends {!dispatch_request}; this is what a reader inspects. *)

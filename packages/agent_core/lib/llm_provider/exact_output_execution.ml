@@ -111,8 +111,10 @@ let execute_once_with_evidence ~net ~clock ?on_phase plan =
     | Http_client.Response_received_error { status; error = provider_error } ->
       response_received_receipt status, provider_error
   in
+  let dispatch = Exact_output_plan.generation_dispatch plan in
   let post_once () =
     Http_client.dispatch_sync_request
+      ?before_send:(Complete_common.generation_before_send dispatch)
       ~clock
       ?connect_timeout_s:(Exact_output_plan.connect_timeout_s plan)
       ?body_timeout_s:(Exact_output_plan.body_timeout_s plan)
@@ -229,9 +231,8 @@ let execute_once_with_evidence ~net ~clock ?on_phase plan =
           (response_received_receipt raw.status)
           (Provider_error provider_error)
       | Ok ((response, usage), responses_lifecycle) ->
-        let raw_response =
-          { raw_response with responses_lifecycle; usage }
-        in
+        Generation_dispatch.terminal dispatch ~evidence:raw.body;
+        let raw_response = { raw_response with responses_lifecycle; usage } in
         (* Before normalization: the provider spent these tokens even when the
            answer is then rejected. The provider label is the kind's name, as
            [Provider_registry.provider_name_of_config] gives it elsewhere. *)

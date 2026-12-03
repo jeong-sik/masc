@@ -375,7 +375,7 @@ let at_anchor (coverage, facts) (memory_id, fact_version) =
   | Absent | Inconsistent -> None, Error Fact_version_unproved
   | Unknown -> None, Ok (coverage, [])
   | Held (fact, pending) ->
-    (match Keeper_tool_memory_runtime.ordinary_fact_version fact with
+    (match Keeper_memory_os_fact_version.of_fact fact with
      | Some actual when String.equal actual fact_version -> Some fact.claim, Ok (Retained, pending)
      | Some _ | None -> None, Error Fact_version_unproved)
 ;;

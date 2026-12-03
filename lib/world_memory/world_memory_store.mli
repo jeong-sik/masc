@@ -151,6 +151,7 @@ type fact_history_event =
   ; action : fact_history_action
   ; actor : string
   ; writer : fact_history_writer option
+  ; promotion_source_recorded : bool
   }
 
 type fact_history =
@@ -169,7 +170,20 @@ val read_fact_histories_for_reply
     latest demonstrable public events. [complete] requires every revision from
     inception to the current version to be represented. An absent, unproved,
     or restricted anchor returns [None]. Only explicitly recorded Keeper
-    promotions have a [writer]. *)
+    promotions have a [writer]. [promotion_source_recorded] only indicates
+    that a receipt exists in the World ledger; it carries no local source
+    coordinates and must be filtered by the caller's access to the writer. *)
+
+val read_promotion_source_for_reply
+  :  base_path:string
+  -> captured_fact_version
+  -> event_seq:int
+  -> can_read_source:(string -> bool)
+  -> ((string * Librarian_lifecycle.world_promotion_receipt) option, store_error) result
+(** Reprove the captured version and select one public promotion event of
+    that same fact, within a single SQLite read transaction. The receipt is
+    read only after [can_read_source] authorizes the recorded contributor.
+    Absent, unproved, or restricted evidence returns [None]. *)
 
 (** {1 Atomic Off-Domain Writes} *)
 

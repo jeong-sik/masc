@@ -4551,12 +4551,12 @@ let internal_history =
 (* Where the fixture's turns keep their sessions, one directory for a trace. *)
 let production_fixture_session_base ~base_path = Filename.concat base_path "keeper-sessions"
 
-let run_production_keeper_turn_as ~keeper_turn_id
+let run_production_keeper_turn_as ?on_produced_checkpoint ?(with_turn = fun run -> run ()) ~keeper_turn_id
     ~history:(history_user_source, history_assistant_source)
     ~input_speaker ~turn_kind ~write_cost_ledger ~after_turn
     ~dynamic_context_for_tools
     ~http_fixture ~base_path ~trace_id
-    ~user_message ~cli_path ~model ~turn_instructions =
+    ~user_message ~cli_path ~model ~turn_instructions () =
   Masc_test_deps.declare_fixture_keeper
     ~base_path ~sandbox_profile:None "codex-production-fixture";
   let runtime_snapshot = Runtime.For_testing.snapshot () in
@@ -4675,6 +4675,7 @@ candidates = [%s]
                               in
                               let run () = Keeper_agent_run.run_turn ~keeper_turn_id
                                 ~history_user_source ~history_assistant_source
+                                ?on_produced_checkpoint
                                 ~approval_admission:Keeper_approval_origin.Unavailable
                                 ?trajectory_acc
                                 ~config
@@ -4706,7 +4707,7 @@ candidates = [%s]
                                 ~runtime_id
                                 () in
                               let settlement = match Keeper_owner_registry.run_autonomous_turn
-                                  ~base_path ~keeper_name:meta.name run with
+                                  ~base_path ~keeper_name:meta.name (fun () -> with_turn run) with
                                 | Ok (`Ran settlement) -> settlement
                                 | Ok (`Busy block) -> fail (Keeper_owner.autonomous_block_to_string block)
                                 | Ok `Interrupted -> fail "production fixture Owner child was interrupted"
@@ -4725,7 +4726,7 @@ let run_production_keeper_turn_with_projection ~write_cost_ledger ~after_turn
     ~turn_kind:Turn_record.Direct
     ~write_cost_ledger ~after_turn ~dynamic_context_for_tools
     ~http_fixture:(Option.map projection_http_fixture http_requests)
-    ~base_path ~trace_id ~user_message ~cli_path ~model ~turn_instructions
+    ~base_path ~trace_id ~user_message ~cli_path ~model ~turn_instructions ()
 ;;
 
 let run_production_keeper_turn_with_predecessor ~http_requests ~base_path ~trace_id
@@ -4763,7 +4764,87 @@ let run_production_keeper_turn_numbered ~keeper_turn_id ~history ~base_path ~tra
     ~input_speaker:(Keeper_input_speaker.Person Keeper_input_speaker.Owner)
     ~turn_kind:Turn_record.Direct ~write_cost_ledger:false ~after_turn:ignore
     ~dynamic_context_for_tools:None ~http_fixture:None ~base_path ~trace_id ~user_message
-    ~cli_path ~model:"gpt-fixture" ~turn_instructions:None
+    ~cli_path ~model:"gpt-fixture" ~turn_instructions:None ()
+;;
+
+let with_projection_models names use =
+  let model name = Printf.sprintf {|
+[[models]]
+model_id = %S
+provider_name = "projection"
+base = "openai_chat"
+max_context_tokens = 400000
+max_output_tokens = 128
+supports_tools = true
+supports_native_streaming = false
+|} name in
+  let saved = Llm_provider.Catalog_snapshot.current () in
+  let source = String.concat "\n" (List.map model names) in
+  match Llm_provider.Model_catalog.of_toml_string ~source:"production HTTP fixture" source with
+  | Error detail -> fail detail
+  | Ok models ->
+    Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish saved) (fun () ->
+      Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some models) ~providers:None);
+      use ())
+;;
+
+let test_production_tool_result_durable_at_handoff () =
+  let base_path = temp_workspace "masc-checkpoint-handoff-" in
+  let trace_id = "checkpoint-handoff" in
+  Fun.protect ~finally:(fun () -> cleanup_tree base_path) @@ fun () ->
+  let with_interval run =
+    let interval = Runtime_settings.keeper_checkpoint_save_min_interval_sec in
+    let previous = Runtime_params.registry () |> List.find_map (fun (key, _, _, set, _) ->
+      if set && key = Runtime_params.key interval then Some (Runtime_params.get interval) else None) in
+    let set_interval value = match Runtime_params.set ~base_path interval value with
+      | Ok () -> () | Error detail -> fail detail in
+    Fun.protect ~finally:(fun () -> match previous with
+      | Some seconds -> set_interval seconds | None -> Runtime_params.clear ~base_path interval) @@ fun () ->
+    set_interval 600.;
+    run ()
+  in
+  with_projection_models ["projection-http-fixture"] @@ fun () ->
+  let requests = ref 0 in
+  let call id name args =
+    `OK, Printf.sprintf
+      {|{"id":"handoff","model":"projection-http-fixture","choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":%S,"type":"function","function":{"name":%S,"arguments":%S}}]},"finish_reason":"tool_calls"}]}|}
+      id name args
+  in
+  let respond _ =
+    incr requests;
+    match !requests with
+    | 1 -> call "load" "keeper_tool_search" {|{"names":["keeper_surface_post"]}|}
+    | 2 -> call "post" "keeper_surface_post" {|{"surface":"dashboard","content":"Handoff received."}|}
+    | _ -> `Bad_request, {|{"error":{"message":"unexpected request after dashboard delivery"}}|}
+  in
+  let successful_results (checkpoint : Agent_core.Checkpoint.t) =
+    List.concat_map (fun (message : Agent_core.Types.message) ->
+      List.filter_map (function
+        | Agent_core.Types.ToolResult { tool_use_id; outcome = Tool_succeeded; _ } -> Some tool_use_id
+        | _ -> None) message.content) checkpoint.messages
+  in
+  let handoff = ref None in
+  let on_produced_checkpoint ~runtime_id:_ ~attempt:_ produced =
+    let session_dir = Filename.concat (production_fixture_session_base ~base_path) trace_id in
+    match Keeper_checkpoint_store.load_agent_core ~session_dir ~session_id:trace_id with
+    | Error e -> fail (Keeper_checkpoint_store.checkpoint_load_error_to_string e)
+    | Ok stored -> handoff := Some (successful_results produced, successful_results stored)
+  in
+  let result = run_production_keeper_turn_as ~on_produced_checkpoint ~with_turn:with_interval ~keeper_turn_id:1
+    ~history:direct_history ~input_speaker:(Keeper_input_speaker.Person Keeper_input_speaker.Owner)
+    ~turn_kind:Turn_record.Direct ~write_cost_ledger:false ~after_turn:ignore
+    ~dynamic_context_for_tools:None ~http_fixture:(Some { candidates = ["projection.http"]; respond })
+    ~base_path ~trace_id ~user_message:"Post the result to the dashboard."
+    ~cli_path:Sys.executable_name ~model:"gpt-fixture" ~turn_instructions:None () in
+  (match result with
+   | Error e -> fail (Agent_core.Error.to_string e)
+   | Ok turn -> check bool "the local dashboard delivery ended the turn" true
+       (turn.terminal_effect_receipt = Some (Surface_post_completed To_dashboard)));
+  check int "the loader and the post each ran one model round" 2 !requests;
+  let results = ["load"; "post"] in
+  check (option (pair (list string) (list string)))
+    "the produced and canonical checkpoints both contain the two results before finalization"
+    (Some (results, results)) !handoff
 ;;
 
 (* #37963: enter the actual production collector/finalizer and read its
@@ -4774,26 +4855,8 @@ let test_production_runtime_walk_receipt ~recover () =
   let module Fault=Llm_provider.Candidate_fault in
   let base_path=temp_workspace "masc-production-runtime-walk-" in
   let trace_id="production-runtime-walk" in
-  let catalog_snapshot = Llm_provider.Catalog_snapshot.current () in
-  Fun.protect ~finally:(fun () ->
-    (Llm_provider.Catalog_snapshot.publish catalog_snapshot);
-    cleanup_tree base_path) (fun () ->
-    let catalog_path=Filename.concat base_path "walk-models.toml" in
-    let model prefix=Printf.sprintf {|
-[[models]]
-model_id = %S
-provider_name = "projection"
-base = "openai_chat"
-max_context_tokens = 400000
-max_output_tokens = 128
-supports_tools = true
-supports_native_streaming = false
-|} prefix in
-    write_fixture_file catalog_path
-      (model "projection-http-fixture" ^ model "projection-last-fixture");
-    (match Llm_provider.Model_catalog.load_file catalog_path with
-     | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)))
-     | Error detail -> fail detail);
+  Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
+    with_projection_models ["projection-http-fixture"; "projection-last-fixture"] @@ fun () ->
     let requests=ref [] in
     let receipt_seen=ref false in
     let http_fixture=
@@ -4871,7 +4934,7 @@ supports_native_streaming = false
           ~turn_kind:Turn_record.Direct ~write_cost_ledger:false ~after_turn
           ~dynamic_context_for_tools:None ~http_fixture:(Some http_fixture)
           ~base_path ~trace_id ~user_message:"Reply without tools."
-          ~cli_path ~model:"gpt-fixture" ~turn_instructions:None in
+          ~cli_path ~model:"gpt-fixture" ~turn_instructions:None () in
         check bool "production result matches scenario" recover (Result.is_ok result);
         check bool "the actual stored receipt was inspected" true !receipt_seen;
         match List.rev !requests with
@@ -10051,6 +10114,8 @@ let () =
             (test_production_runtime_walk_receipt ~recover:false)
         ; test_case "successful fallback retains the earlier Unknown400" `Quick
             (test_production_runtime_walk_receipt ~recover:true)
+        ; test_case "terminal tool result is durable at the produced-checkpoint handoff" `Quick
+            test_production_tool_result_durable_at_handoff
         ] )
     ; ( "response delivery"
       , [ test_case "ordinary response writes once" `Quick

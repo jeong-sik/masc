@@ -45,7 +45,7 @@ related: []
 - scratch 서버의 `/mcp` 에서 `Worker`(Service 자격)는 `status`·`tasks`·`who`·`messages`·`events`·wiki resource 와 World Memory resource(변경 이력은 뺀다)를 읽었고, `masc_wiki_*` 도구로 wiki 를 읽고 썼다. `claims` resource 는 World Memory 저장소 파일이 있으면 저장소를, 없으면 원장을 읽는다(소스). 원장을 읽을 때 `Worker` 는 claim 글과 충돌 설명, 뒷받침한 Keeper 이름을 받는다(§1.8). scratch 서버는 저장소가 생긴 뒤에 쟀고 저장소 쪽을 읽었다(`backend` 가 `sqlite_wal_mvcc`, 실측). `tools/list` 의 62개는 호출 범위가 아니다(실측, §1.7).
 - 같은 설치 바이너리로 띄운 두 번째 scratch 서버에서 `Worker` 는 Board 도 `/mcp` 로 읽고 썼다. 글쓴이는 인자가 아니라 자격 이름으로 기록됐고, 투표는 인자 `voter` 를 바꿔도 한 번만 셌다. `masc_board_delete` 는 거절됐다(실측, §1.7). `keeper_artifact_publish`·`keeper_artifact_read`·`keeper_artifact_draft` 는 `/mcp` 에서 거절된다(실측, §1.7).
 - 설치 바이너리로 띄운 셋째 scratch 서버(새 작업 폴더, 127.0.0.1:18953)에서는 계정 둘이 한 작업 폴더를 쓰는 모습을 쟀다. 새 작업 폴더의 첫 부팅이 로컬 operator 를 만들었다. 그 operator 로 로그인한 세션(이하 운영자 세션)과 Service 자격(`Worker`)이 Board 글과 wiki 페이지를 서로 읽었다(실측, §1.9).
-- artifact 는 운영자가 올려 공유를 켜면 자격 없는 GET 이 200 이고, 끄면 다시 401 이다. Service 자격은 공유된 것도 403 이라서, 링크를 읽는 쪽이 Service 자격을 붙이면 안 된다(실측, §1.9). publish 응답의 `url` 은 API 경로가 아니라 dashboard 주소이고, 바깥 사람이 그 주소로 보는지는 재지 않았다(§1.9).
+- artifact 는 운영자가 올려 공유를 켜면 자격 없는 GET 이 200 이고, 끄면 다시 401 이다. Service 자격은 공유된 것도 403 이라서, 링크를 읽는 쪽이 Service 자격을 붙이면 안 된다(실측, §1.9). publish 응답의 `url` 은 dashboard 주소다. 현재 dashboard 는 그 주소를 `/pulse` 로 해석한다(소스, §1.9).
 - 사용자가 정할 것은 §6 에 넷이다. 1번은 2026-12-03 에 정해졌다(필요가 보일 때 연다).
 
 ## 1. 지금
@@ -242,7 +242,7 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
 - 공유한 artifact 에 자격 없이 `?revision=1` 은 200, `?revision=2` 는 404 다. 형식은 맞지만 없는 id 는 비공개 artifact 와 같은 401 이라서 있는지 없는지가 드러나지 않는다. 형식이 틀린 id 는 400 이다.
 - 목록 `GET /api/v1/published-artifacts` 는 자격 없음 401, Service 자격 403(`member access requires an active workspace member`), 운영자 200 이다.
 - `GET /api/v1/artifacts/<id>` 와 `/api/v1/artifact-bytes/<id>` 는 없는 id 로 불렀을 때 Service 자격이 403(`the principal does not hold CanAdmin`), 자격 없음이 401 이다.
-- 링크의 모양: publish 응답의 `url` 과 `revision_url` 은 API 경로가 아니라 dashboard 주소다. `/dashboard/#/workspace?section=artifacts&artifact=artifact-<32 hex>` 이고 리비전은 `&revision=1` 을 붙인다(`lib/published_artifact.ml` `url`, 실측). 위 표의 자격 없는 읽기는 API 경로 `/api/v1/published-artifacts/<id>` 를 불렀고, 응답은 화면이 아니라 JSON 이다(키는 `artifact`·`content`·`media_refs`·`revisions`·`share_version`·`shared`, 실측). 계정 서버는 `/dashboard`, `/dashboard/assets/`, `/dashboard/` 를 `Always_public` 으로 등록한다(`lib/server/server_account_console.ml` `add_routes`, 소스). 이 등록은 `Server_routes_http` 의 라우트 뒤에 오고, 같은 경로에는 나중에 등록한 것이 쓰인다(`lib/server/server_accounts.ml`, `lib/http_server_eio.mli` `effective_routes`, 소스). 그래서 dashboard 의 화면 파일은 자격 없이 열린다. 바깥 사람이 dashboard 주소로 공유된 artifact 를 보는지는 재지 않았다.
+- 링크의 모양: publish 응답의 `url` 과 `revision_url` 은 API 경로가 아니라 dashboard 주소다. `/dashboard/#/workspace?section=artifacts&artifact=artifact-<32 hex>` 이고 리비전은 `&revision=1` 을 붙인다(`lib/published_artifact.ml` `url`, 실측). 위 표의 자격 없는 읽기는 API 경로 `/api/v1/published-artifacts/<id>` 를 불렀고, 응답은 화면이 아니라 JSON 이다(키는 `artifact`·`content`·`media_refs`·`revisions`·`share_version`·`shared`, 실측). 계정 서버는 `/dashboard`, `/dashboard/assets/`, `/dashboard/` 를 `Always_public` 으로 등록한다(`lib/server/server_account_console.ml` `add_routes`, 소스). 이 등록은 `Server_routes_http` 의 라우트 뒤에 오고, 같은 경로에는 나중에 등록한 것이 쓰인다(`lib/server/server_accounts.ml`, `lib/http_server_eio.mli` `effective_routes`, 소스). 그래서 dashboard 의 화면 파일은 자격 없이 열린다. 앱의 라우터는 기존 `#/workspace` 주소를 `/pulse` 로 해석한다. 세션이 없으면 로그인 필요 안내가 뜬다. 현재 artifact 상세 경로인 `#/knowledge/artifacts/<id>` 도 구성원 전용이다(`dashboard/src/routes/router.ts`, `dashboard/src/app.ts`, 소스). 브라우저로는 재지 않았다.
 - 링크로 읽는 쪽이 Service 자격을 같이 보내면 공유된 것도 403 이다(실측). Player 역할의 사람 자격도 같다(`service and player credentials do not read member artifacts`, 소스). 운영자 세션은 같은 요청에 200 이다(표).
 - 이 서버는 터널 뒤가 아니다. 터널이 이 경로를 바깥에 여는지는 §1.7 에서 설정으로 읽은 값이고 터널을 지난 값은 재지 않았다.
 
@@ -258,7 +258,7 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
 
 | 안 | 바깥 사람 | 고르는 방식 | 새 읽기 경로가 생기면 | 비용 |
 |---|---|---|---|---|
-| E. artifact 공유 | 계정 없이 링크로 | artifact 마다 공유 표시 | 해당 없음 | 이미 있다. 터널이 `/api/v1/published-artifacts/` 를 바깥에 열지 않는다(§1.7). HTTP 로 올리고 공유를 켜고 끄는 길은 scratch 서버에서 쟀다(§1.9). 올린 뒤 받는 링크는 dashboard 주소이고, 화면 파일은 자격 없이 열리는 경로다(소스). 그 화면이 공유된 artifact 를 보여 주는지는 재지 않았다(§1.9). CLI 와 artifacts 탭의 공유 화면은 읽지 않았다 |
+| E. artifact 공유 | 계정 없이 API 링크로 | artifact 마다 공유 표시 | 해당 없음 | 이미 있다. 터널이 `/api/v1/published-artifacts/` 를 바깥에 열지 않는다(§1.7). HTTP 로 올리고 공유를 켜고 끄는 길은 scratch 서버에서 쟀다(§1.9). API 는 JSON 을 돌려준다. publish 응답의 dashboard 주소는 `/pulse` 로 연결된다(소스, §1.9). CLI 와 artifacts 탭의 공유 화면은 읽지 않았다 |
 | D. 별도 workspace | 그 workspace 의 구성원 | 그 workspace 에 넣은 것 | 해당 없음 | 코드 0. 사람이 로그인하려면 그 workspace 에 OAuth 클라이언트와 바깥에서 닿는 주소가 필요하다(§4.2). 터널은 지금 `/mcp` 와 하위 경로만 연다(§1.7). 복사는 손으로 한다 |
 | C. 읽기 손님 | 만료되는 토큰 | 종류마다 고른 값 | 닫혀 있다 | §4.3 |
 | A. 작업 폴더·git 11경로를 Admin 전용으로 | - | - | 열려 있다 | 작다. #56525 가 그대로 둔 `Workspace_read` 와 반대다. 팀 workspace 의 구성원이 파일과 diff 를 못 본다 |
@@ -283,7 +283,7 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
 
 바깥 사람에게 보여 줄 것이 생기면 순서대로 본다.
 
-1. 한 artifact 면 E 를 쓴다. 계정이 필요 없다. 서버가 바깥에서 닿아야 한다. 터널이 `/api/v1/published-artifacts/` 를 열어야 한다(§1.7). 공유한 artifact 는 자격 없이 200 으로 읽히고 공유를 끄면 401 로 돌아온다. 링크를 읽는 쪽이 Service 자격을 같이 보내면 거절된다(§1.9). publish 응답이 돌려주는 `url` 은 dashboard 주소다. API 경로를 건네면 받는 쪽은 JSON 을 받는다. dashboard 주소를 건네면 터널이 `/dashboard` 와 그 하위 경로(`/dashboard/assets/` 포함)도 열어야 하고, 그 화면이 자격 없이 artifact 를 보여 주는지는 재지 않았다(§1.9).
+1. 한 artifact 면 E 를 쓴다. 계정이 필요 없다. 서버가 바깥에서 닿아야 한다. 터널이 `/api/v1/published-artifacts/` 를 열어야 한다(§1.7). 공유한 artifact 는 자격 없이 200 으로 읽히고 공유를 끄면 401 로 돌아온다. 링크를 읽는 쪽이 Service 자격을 같이 보내면 거절된다(§1.9). 받는 사람에게 API 경로를 건네면 JSON 을 받는다. publish 응답의 dashboard 주소는 `/pulse` 로 연결된다(소스, §1.9).
 2. 여러 개거나 계정이 필요하면 D 를 쓴다. workspace 를 따로 띄우고 거기에만 사람을 들인다. `~/me` 에는 들이지 않는다. 사람이 로그인하려면 그 workspace 에 OAuth 클라이언트와 바깥에서 닿는 주소가 필요하다. 터널에 그 호스트의 경로를 더해야 한다(§1.7). `local_operator` 로그인은 loopback 에서만 된다(`local_login`, 소스). Service 자격을 나눠 주면 `CanReadState` 경로는 읽지만 사람 전용 핸들러가 거절한다(구성원 artifact, `Member_read`, `with_human_member`).
 3. 1 과 2 로 안 되고 `~/me` 안의 일부만 토큰을 가진 바깥 사람이 읽어야 하면 C 를 만든다. C 는 #56529 가 지운 `Reader`·`CanReadShared` 와 뜻이 같다. 그래서 사용자 결정이 필요하다. §6 의 1 은 2026-12-03 에 「필요가 보일 때 연다」로 정해졌다.
 

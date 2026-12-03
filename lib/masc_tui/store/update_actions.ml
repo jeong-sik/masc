@@ -4183,17 +4183,15 @@ let rec execute_slash ~now (m : Model.t) cmd =
               [ Cmd.Open_terminal_program (Cmd.Score_view { sources; index }) ]
             ))
 
+and submit_parsed_slash ~now (m : Model.t) parsed =
+  let drafts =
+    m.drafts |> Drafts.clear_current_draft_text |> Drafts.set_focus false
+  in
+  execute_slash ~now { m with drafts } parsed
+
 and submit_slash_text ~now (m : Model.t) trimmed =
   match Slash.parse trimmed with
-  | Ok parsed ->
-      let m_cleared =
-        {
-          m with
-          drafts =
-            m.drafts |> Drafts.clear_current_draft_text |> Drafts.set_focus false;
-        }
-      in
-      execute_slash ~now m_cleared parsed
+  | Ok parsed -> submit_parsed_slash ~now m parsed
   | Error err ->
       let msg =
         match err with
@@ -4240,14 +4238,12 @@ and submit_composer ~now ~mode (m : Model.t) =
                     Drafts.set_current_text (spec.name ^ " " ^ args) m.drafts;
                 }
               , [] )
-          | Composer_popup.Use_choice ->
-              if Composer_popup.slash_spec_requires_arg spec then
-                ( {
-                    m with
-                    drafts = Drafts.set_current_text (spec.name ^ " ") m.drafts;
-                  }
-                , [] )
-              else submit_slash_text ~now m spec.name)
+          | Composer_popup.Use_choice -> (
+              match Slash.parse spec.name with
+              | Ok parsed -> submit_parsed_slash ~now m parsed
+              | Error _ ->
+                  let drafts = Drafts.set_current_text (spec.name ^ " ") m.drafts in
+                  ({ m with drafts }, [])))
       | Some { kind = Composer_popup.Popup_slash_arg { full_text; _ }; _ } ->
           let target_text =
             Composer_popup.argument_popup_enter menu ~trimmed ~full_text

@@ -91,48 +91,6 @@ let argument_popup_enter (menu : menu) ~trimmed ~full_text =
           in
           if List.exists exact menu.items then trimmed else full_text
 
-let slash_spec_requires_arg (spec : Slash.spec) =
-  match spec.id with
-  | Slash.Cmd_btw | Slash.Cmd_attach | Slash.Cmd_page | Slash.Cmd_ctl | Slash.Cmd_gate
-  | Slash.Cmd_exec | Slash.Cmd_skill | Slash.Cmd_prompt | Slash.Cmd_lane
-  | Slash.Cmd_addon | Slash.Cmd_browser ->
-      true
-  | Slash.Cmd_pulse
-  | Slash.Cmd_work
-  | Slash.Cmd_knowledge
-  | Slash.Cmd_keepers
-  | Slash.Cmd_runtime
-  | Slash.Cmd_infra
-  | Slash.Cmd_keeper
-  | Slash.Cmd_model
-  | Slash.Cmd_config
-  | Slash.Cmd_account
-  | Slash.Cmd_incidents
-  | Slash.Cmd_jump
-  | Slash.Cmd_voice
-  | Slash.Cmd_detach
-  | Slash.Cmd_paste_image
-  | Slash.Cmd_play
-  | Slash.Cmd_stop
-  | Slash.Cmd_music
-  | Slash.Cmd_wake
-  | Slash.Cmd_up
-  | Slash.Cmd_resume
-  | Slash.Cmd_pause
-  | Slash.Cmd_down
-  | Slash.Cmd_queue
-  | Slash.Cmd_context
-  | Slash.Cmd_preset
-  | Slash.Cmd_tools
-  | Slash.Cmd_clear
-  | Slash.Cmd_theme
-  | Slash.Cmd_lang
-  | Slash.Cmd_help
-  | Slash.Cmd_restart
-  | Slash.Cmd_discord_reply
-  | Slash.Cmd_quit ->
-      false
-
 let order_name_matches ?preferred ~query ~name rows =
   match String.lowercase_ascii (String.trim query), preferred with
   | "", None -> rows

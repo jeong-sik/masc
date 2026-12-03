@@ -290,11 +290,16 @@ let http_port_env_key = "MASC_HTTP_PORT"
 let masc_http_port () =
   match raw_value_opt http_port_env_key |> trim_opt with
   | Some port -> port
-  | None -> Masc_network_defaults.masc_http_default_port_s
-
-let masc_http_port_int () =
-  Safe_ops.int_of_string_with_default
-    ~default:Masc_network_defaults.masc_http_default_port (masc_http_port ())
+  | None ->
+    (match Connection_toml.shipped_http_port () with
+     | Some port -> string_of_int (port :> int)
+     | None ->
+       raise
+         (Config_error
+            (Printf.sprintf
+               "This masc build ships no valid [server] http_port in config/%s. Set %s."
+               Common.workspace_connection_file
+               http_port_env_key)))
 
 let masc_host_opt () =
   raw_value_opt host_env_key |> trim_opt

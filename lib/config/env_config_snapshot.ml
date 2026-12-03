@@ -34,9 +34,18 @@ let registry_entries section =
     entry ~default:row.default_display row.env_name row.description)
 ;;
 
+(* The port [Env_config_core.masc_http_port] reads when MASC_HTTP_PORT is
+   unset: the one config/connection.toml in this build names. A build whose
+   copy names none shows "(none)", and that reader refuses. *)
+let shipped_http_port =
+  match Connection_toml.shipped_http_port () with
+  | Some port -> string_of_int (port :> int)
+  | None -> "(none)"
+;;
+
 let server_entries =
   [
-    entry ~default:Masc_network_defaults.masc_http_default_port_s Env_config_core.http_port_env_key "HTTP server port";
+    entry ~default:shipped_http_port Env_config_core.http_port_env_key "HTTP server port";
     entry ~default:Env_config_core.default_host Env_config_core.host_env_key "Server bind host";
     entry ~default:"(derived)" Env_config_core.mcp_url_env_key
       "MASC MCP endpoint URL (derived from base URL when unset)";

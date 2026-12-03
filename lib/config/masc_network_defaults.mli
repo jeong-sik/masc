@@ -7,11 +7,6 @@
 
 (** {1 MASC HTTP server} *)
 
-val masc_http_default_port : int
-
-(** String form of {!masc_http_default_port} for env-config fallback. *)
-val masc_http_default_port_s : string
-
 val masc_http_default_host : string
 (** Where the MASC HTTP server binds by default. *)
 

@@ -22,6 +22,9 @@ type server =
           not read: an [env] option or assignment, a blank inside [env]'s
           argument, or a relative interpreter. The session opens; a server
           that then ends with 127 is a server that exited. *)
+  | Interpreter_header_incomplete
+      (** The server's interpreter line could not be read in a bounded prefix.
+          The session can still try the program. *)
 
 type project =
   | Project of

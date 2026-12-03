@@ -5,6 +5,7 @@ module Backend = Keeper_sandbox_read_backend
 type server =
   | Found
   | Interpreter_unchecked of { first_line : string }
+  | Interpreter_header_incomplete
 
 type project =
   | Project of
@@ -33,6 +34,7 @@ type error =
   | Read_failed of string
 
 let document_limit = Lsp_process_manager.max_lsp_message_bytes
+let interpreter_header_limit = 4096
 
 (* The metadata fields have their own allowance. The transport's head/tail
    preview is bounded separately and is never parsed as a document. *)
@@ -42,7 +44,8 @@ let capture_limit = document_limit + Common.max_process_capture_head_bytes + 1
    what the endpoint resolved it to. [$1] is the Keeper root, [$3] is [1]
    when the reference index is asked for, [$4] the index directory under a
    project root, [$5] the index artifact's suffix, [$6] the document limit
-   plus one sentinel byte, [$7] the server's program, and every operand
+   plus one sentinel byte, [$7] the server's program, [$8] the interpreter
+   header limit in bytes, and every operand
    after those a root marker.
 
    Any marker makes a directory the root, nearest first, and the walk stops
@@ -51,7 +54,7 @@ let capture_limit = document_limit + Common.max_process_capture_head_bytes + 1
    follow links below it, as on a host. Eight fields end in NUL, then at
    most [$6] of the opened file's bytes. *)
 let walk_and_print =
-  {|keeper=$1; ask_index=$3; index_dir=$4; index_suffix=$5; byte_count=$6; program=$7; shift 7; dir=${o%/*}; [ -n "$dir" ] || dir=/; state=none; found=; d=$dir; while :; do for m do if [ -e "$d/$m" ]; then found=$d; state=root; break 2; fi; done; [ "$d" = "$keeper" ] && break; p=${d%/*}; [ -n "$p" ] || p=/; [ "$p" = "$d" ] && break; d=$p; done; index=unasked; if [ "$ask_index" = 1 ] && [ "$state" = root ]; then index=missing; s=$found/$index_dir; if [ -d "$s" ] && [ ! -h "$s" ] && [ -n "$(find "$s" -name "*$index_suffix" 2>/dev/null | head -n 1)" ]; then index=present; fi; fi; |}
+  {|keeper=$1; ask_index=$3; index_dir=$4; index_suffix=$5; byte_count=$6; program=$7; header_limit=$8; shift 8; dir=${o%/*}; [ -n "$dir" ] || dir=/; state=none; found=; d=$dir; while :; do for m do if [ -e "$d/$m" ]; then found=$d; state=root; break 2; fi; done; [ "$d" = "$keeper" ] && break; p=${d%/*}; [ -n "$p" ] || p=/; [ "$p" = "$d" ] && break; d=$p; done; index=unasked; if [ "$ask_index" = 1 ] && [ "$state" = root ]; then index=missing; s=$found/$index_dir; if [ -d "$s" ] && [ ! -h "$s" ] && [ -n "$(find "$s" -name "*$index_suffix" 2>/dev/null | head -n 1)" ]; then index=present; fi; fi; |}
 ;;
 
 (* Whether the session could start the server (D3), asked only when the
@@ -69,10 +72,66 @@ let walk_and_print =
    line is the one argument Linux hands it, looked up the same way. A line
    this does not read -- an [env] option or assignment, a blank inside the
    argument (macOS splits there and Linux does not), a relative interpreter
-   -- is left unchecked rather than guessed. The command still opens only
-   the document on stdin; the program file is read by name. *)
+   -- is left unchecked. The probe reads only a bounded executable prefix
+   and treats a header without a newline in that prefix as incomplete. The
+   pipeline leaves the opened document on the parent shell's stdin. *)
 let check_server =
-  {|tab=$(printf '\t'); on_path() { hit=; case $1 in /*) cand=$1;; */*) cand=$found/$1;; *) ifs0=$IFS; IFS=:; set -f; for pdir in $PATH; do if [ -n "$pdir" ] && [ -f "$pdir/$1" ] && [ -x "$pdir/$1" ]; then hit=$pdir/$1; break; fi; done; IFS=$ifs0; set +f; return 0;; esac; if [ -f "$cand" ] && [ -x "$cand" ]; then hit=$cand; fi; }; server=unasked; exe=; missing=; line=; if [ "$state" = root ]; then on_path "$program"; exe=$hit; server=found; if [ -z "$exe" ]; then server=no_program; elif [ "$(head -c 2 -- "$exe" 2>/dev/null)" = '#!' ]; then IFS= read -r line < "$exe" || :; rest=${line#??}; rest=${rest#"${rest%%[! $tab]*}"}; interp=${rest%%[ $tab]*}; arg=${rest#"$interp"}; arg=${arg#"${arg%%[! $tab]*}"}; arg=${arg%"${arg##*[! $tab]}"}; case $interp in /*) if [ ! -f "$interp" ] || [ ! -x "$interp" ]; then server=no_interpreter; missing=$interp; elif [ "${interp##*/}" = env ]; then case $arg in ''|-*|*=*|*" "*|*"$tab"*) server=unchecked;; *) on_path "$arg"; if [ -z "$hit" ]; then server=no_interpreter; missing=$arg; fi;; esac; fi;; *) server=unchecked;; esac; fi; fi; printf '%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "$o" "$state" "$found" "$index" "$server" "$exe" "$missing" "$line" && exec head -c "$byte_count"|}
+  {|
+tab=$(printf '\t')
+on_path() {
+  hit=
+  case $1 in
+    /*) cand=$1;;
+    */*) cand=$found/$1;;
+    *)
+      ifs0=$IFS; IFS=:; set -f
+      for pdir in $PATH; do
+        if [ -n "$pdir" ] && [ -f "$pdir/$1" ] && [ -x "$pdir/$1" ]; then
+          hit=$pdir/$1; break
+        fi
+      done
+      IFS=$ifs0; set +f
+      return 0;;
+  esac
+  if [ -f "$cand" ] && [ -x "$cand" ]; then hit=$cand; fi
+}
+check_interpreter() {
+  if ! line=$(head -c "$header_limit" -- "$exe" 2>/dev/null |
+      { IFS= read -r first && printf '%s' "$first"; }); then
+    server=header_incomplete
+    return
+  fi
+  rest=${line#??}
+  rest=${rest#"${rest%%[! $tab]*}"}
+  interp=${rest%%[ $tab]*}
+  arg=${rest#"$interp"}
+  arg=${arg#"${arg%%[! $tab]*}"}
+  arg=${arg%"${arg##*[! $tab]}"}
+  case $interp in
+    /*)
+      if [ ! -f "$interp" ] || [ ! -x "$interp" ]; then
+        server=no_interpreter; missing=$interp
+      elif [ "${interp##*/}" = env ]; then
+        case $arg in
+          ''|-*|*=*|*" "*|*"$tab"*) server=unchecked;;
+          *) on_path "$arg"
+             if [ -z "$hit" ]; then server=no_interpreter; missing=$arg; fi;;
+        esac
+      fi;;
+    *) server=unchecked;;
+  esac
+}
+server=unasked; exe=; missing=; line=
+if [ "$state" = root ]; then
+  on_path "$program"; exe=$hit; server=found
+  if [ -z "$exe" ]; then
+    server=no_program
+  elif [ "$(head -c 2 -- "$exe" 2>/dev/null)" = '#!' ]; then
+    check_interpreter
+  fi
+fi
+if [ "$server" != unchecked ]; then line=; fi
+printf '%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "$o" "$state" "$found" "$index" "$server" "$exe" "$missing" "$line" && exec head -c "$byte_count"|}
 ;;
 
 (* Each operand that names a regular file is opened the way the prelude
@@ -147,6 +206,8 @@ let server_of ~program ~server ~executable ~missing ~first_line =
   | "found" when executable <> "" -> Ok (Some Found)
   | "unchecked" when executable <> "" && first_line <> "" ->
     Ok (Some (Interpreter_unchecked { first_line }))
+  | "header_incomplete" when executable <> "" && first_line = "" ->
+    Ok (Some Interpreter_header_incomplete)
   | "no_program" when executable = "" -> Error (Server_missing (Program { program }))
   | "no_interpreter" when executable <> "" && missing <> "" ->
     Error (Server_missing (Interpreter { executable; interpreter = missing }))
@@ -175,7 +236,7 @@ let read ~runner ~keeper_root ~path ~language ~question ~program =
     ; path
     ]
     @ index_operands
-    @ [ string_of_int (document_limit + 1); program ]
+    @ [ string_of_int (document_limit + 1); program; string_of_int interpreter_header_limit ]
     @ markers
   in
   let output = Buffer.create 4096 in

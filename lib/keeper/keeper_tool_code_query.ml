@@ -456,6 +456,8 @@ let answered ~start_time ~endpoint ~keeper_root ~question ~timing = function
 let server_note = function
   | Document.Found -> []
   | Document.Interpreter_unchecked { first_line } -> [ "interpreter_unchecked", `String first_line ]
+  | Document.Interpreter_header_incomplete ->
+    [ "interpreter_unchecked", `String "The preflight could not read a complete interpreter line." ]
 ;;
 
 let ask ~start_time ~endpoint ~clock ~servers ~config ~meta ~(authorize : authorize) ~args request =

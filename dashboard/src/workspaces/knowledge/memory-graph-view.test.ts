@@ -81,6 +81,72 @@ describe('MemoryGraphView', () => {
     container.remove()
   })
 
+  it('keeps distant directed relationships and their recorded reasons reachable from a selected hub', async () => {
+    const root = 'root'
+    const prior = Array.from({ length: 10 }, (_, index) => `prior-${index}`)
+    const next = Array.from({ length: 10 }, (_, index) => `next-${index}`)
+    const claims = [root, ...prior, ...next, 'counterclaim'].map((claimId) => ({
+      claimId, claim: `Claim ${claimId}`, stage: 'canonical', category: 'fact', scope: 'workspace',
+      supportingKeepers: [], supportCount: 1, hasSourceBound: false, facets: [], revision: 1,
+    }))
+    const edge = (fromFactId: string, toFactId: string, kind: WorldMemoryEdge['kind']): WorldMemoryEdge => ({
+      fromFactId, toFactId, kind, reason: `Recorded reason for ${fromFactId} and ${toFactId}`,
+      createdSeq: null, createdAt: null, actor: null,
+    })
+    const edges = [
+      ...prior.map((id) => edge(root, id, 'synthesizes_from')),
+      ...next.map((id) => edge(id, root, 'synthesizes_from')),
+      edge('counterclaim', root, 'contradicts'),
+    ]
+    const layout = buildWorldSynthesisGraphLayout({ claims, edges, activeConflicts: [] })
+    const onChange = vi.fn()
+    const mount = (claimId: string, snapshot = layout) => render(html`
+      <${MemoryGraphView} primaryLayout=${snapshot} defaultTab="tree"
+        worldSelection=${{ claimId, onChange, onReveal: vi.fn() }} />`, container)
+    const lane = (name: string) => container.querySelector(`[data-testid="mg-inspector"] section[aria-label="${name}"]`)!
+    const relation = (scope: Element, id: string) => [...scope.querySelectorAll<HTMLButtonElement>('.mg-relation')]
+      .find((button) => button.textContent?.includes(`Claim ${id}`))
+
+    mount(root)
+    const incoming = lane('선행 기억')
+    const outgoing = lane('후속 기억')
+    expect(incoming.querySelectorAll('.mg-relation')).toHaveLength(4)
+    expect(outgoing.querySelectorAll('.mg-relation')).toHaveLength(4)
+    expect(relation(incoming, 'prior-0')).toBeDefined()
+    expect(relation(outgoing, 'next-0')).toBeDefined()
+    expect(relation(lane('충돌'), 'counterclaim')).toBeDefined()
+    expect(relation(outgoing, 'next-9')).toBeUndefined()
+
+    const firstOutgoing = relation(outgoing, 'next-0')
+    firstOutgoing?.focus()
+    const refreshed = buildWorldSynthesisGraphLayout({
+      claims, edges: [...edges.slice(0, 10), edges[11]!, edges[10]!, ...edges.slice(12)], activeConflicts: [],
+    })
+    mount(root, refreshed)
+    expect(relation(outgoing, 'next-0')).toBe(firstOutgoing)
+    expect(document.activeElement).toBe(firstOutgoing)
+
+    const last = [...outgoing.querySelectorAll<HTMLButtonElement>('nav button')].find((button) => button.textContent === '마지막')!
+    last.click()
+    await vi.waitFor(() => expect(relation(outgoing, 'next-9')).toBeDefined())
+    expect(outgoing.textContent).toContain('Recorded reason for next-9 and root')
+    expect(incoming.textContent).toContain('Claim prior-0')
+    relation(outgoing, 'next-9')!.click()
+    expect(onChange).toHaveBeenLastCalledWith('next-9')
+    mount('next-9')
+    expect(document.activeElement?.textContent).toBe('Claim next-9')
+    relation(lane('선행 기억'), root)!.click()
+    mount(root)
+    expect(relation(lane('후속 기억'), 'next-0')).toBeDefined()
+
+    const focusedPage = lane('후속 기억').querySelector<HTMLButtonElement>('nav button:last-of-type')!
+    focusedPage.focus()
+    expect(document.activeElement).toBe(focusedPage)
+    mount(root, buildWorldSynthesisGraphLayout({ claims, edges: [], activeConflicts: [] }))
+    expect(lane('후속 기억')).toBeNull()
+    expect(document.activeElement === container.querySelector('[data-testid="mg-inspector"] .mg-inspector-claim')).toBe(true)
+  })
+
   it('pages the Formation Tree while keeping selected claims and recorded relationships reachable', async () => {
     const claims = Array.from({ length: 60 }, (_, index) => ({
       claimId: `fact-${index}`,
@@ -168,6 +234,17 @@ describe('MemoryGraphView', () => {
       expect(row?.querySelector('[aria-pressed="true"]')).toBeTruthy()
       expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain('Recorded claim 28')
     })
+
+    const last = button(pager, '마지막')
+    last.focus()
+    const singlePage = buildWorldSynthesisGraphLayout({ claims: claims.slice(0, 20), edges: [], activeConflicts: [] })
+    mount('fact-0', singlePage)
+    expect(document.activeElement).toBe(last)
+    expect(last.getAttribute('aria-disabled')).toBe('true')
+    const details = button(treeRows()[1]!, '상세')
+    details.focus()
+    await vi.waitFor(() => expect(pager.isConnected).toBe(false))
+    expect(document.activeElement).toBe(details)
   })
 
   it('renders interactive SVG nodes, minimap, inspector, merge pipeline, Pele/Mermaid, and Formation Tree', async () => {

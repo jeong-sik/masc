@@ -21,6 +21,7 @@ import { layoutMemoryDependencies } from './memory-dependency-layout'
 import { AtlasIndex } from './memory-atlas-index'
 import { AtlasTerritory, atlasOverviewPaths, atlasTerritoryLabelFits } from './memory-atlas-overview'
 import { indexMemoryGraphScene } from './memory-graph-scene'
+import { GraphPageControls, MemoryRelationshipFlow } from './memory-graph-relations'
 import type { WorldMemoryScope } from './world-memory-scope'
 import {
   generateMemoryMermaid,
@@ -509,35 +510,6 @@ function PeleMermaidPane({ source, filename }: { readonly source: string; readon
 
 const TREE_NODES_PER_PAGE = 24
 const TREE_RELATIONS_PER_PAGE = 12
-const TREE_NUMBER = new Intl.NumberFormat('ko-KR')
-
-function TreePageControls({ label, count, page, pageSize, onPage }: {
-  readonly label: string
-  readonly count: number
-  readonly page: number
-  readonly pageSize: number
-  readonly onPage: (page: number) => void
-}) {
-  const lastPage = Math.ceil(count / pageSize) - 1
-  if (lastPage < 1) return null
-
-  const pageButton = (text: string, target: number) => {
-    const disabled = target === page || target < 0 || target > lastPage
-    return html`<button type="button" class="mg-zoom-btn" aria-disabled=${disabled} onClick=${() => {
-      if (!disabled) onPage(target)
-    }}>${text}</button>`
-  }
-  const start = page * pageSize + 1
-  const end = Math.min((page + 1) * pageSize, count)
-  return html`
-    <nav class="mg-tree-pages" aria-label=${label}>
-      <span>${pageButton('처음', 0)} ${pageButton('이전', page - 1)}</span>
-      <span role="status">${TREE_NUMBER.format(start)}–${TREE_NUMBER.format(end)} / ${TREE_NUMBER.format(count)}</span>
-      <span>${pageButton('다음', page + 1)} ${pageButton('마지막', lastPage)}</span>
-    </nav>
-  `
-}
-
 function FormationTreeRelations({ node, edges, nodeById }: {
   readonly node: GraphNodeBox
   readonly edges: readonly GraphEdgePath[]
@@ -556,7 +528,7 @@ function FormationTreeRelations({ node, edges, nodeById }: {
         </div>
       `
     })}
-    <${TreePageControls} label=${`기억 ${node.rawId}의 관계 페이지`} count=${edges.length}
+    <${GraphPageControls} label=${`기억 ${node.rawId}의 관계 페이지`} count=${edges.length}
       page=${page} pageSize=${TREE_RELATIONS_PER_PAGE} onPage=${setPage} />
   `
 }
@@ -641,7 +613,7 @@ function FormationTreePane({
 
   return html`
     <div>
-      <${TreePageControls} label="포메이션 트리 페이지" count=${rows.length}
+      <${GraphPageControls} label="포메이션 트리 페이지" count=${rows.length}
         page=${page} pageSize=${TREE_NODES_PER_PAGE}
         onPage=${(page: number) => setPageRequest({ scope, selectedId, page })} />
       <div ref=${panelRef} class="mg-tree-panel" data-testid="mg-tree-pane" role="region" aria-label="Memory Formation Tree">
@@ -1108,7 +1080,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     const focus = focusInspectorRef.current
     focusInspectorRef.current = null
     if (focus === 'reveal') revealInspector()
-    if (focus === 'follow') claimRef.current?.focus({ preventScroll: true })
+    if (focus === 'follow') claimRef.current?.focus()
   }, [selectedNodeId, showAtlasIndex])
 
   const mermaidSource = useMemo(
@@ -1498,7 +1470,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
   const prefix = props.testIdPrefix ?? 'mg'
   const interactive = graphVisible && activeGraphLayout.nodes.length > 0
-  const twoColumns = interactive && !showAtlasIndex && (!isAtlas || selectedNode !== null)
+  const twoColumns = interactive && !showAtlasIndex && !isAtlas
   const focusedTerritory = isAtlas && territoryFocus.current
     ? activeGraphLayout.clusters.find(({ id }) => id === territoryFocus.current)
     : undefined
@@ -1672,6 +1644,9 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             <span class="mg-seg-count">${Math.round(zoom * 100)}%</span>
             <button type="button" class="mg-zoom-btn" aria-label="확대" onClick=${() => changeZoom(ZOOM_STEP)}>+</button>
             <button type="button" class="mg-zoom-btn" onClick=${resetCamera}>전체 맞춤</button>
+            ${isAtlas && selectedNode && !showAtlasIndex && html`
+              <button type="button" class="mg-zoom-btn" onClick=${revealInspector}>기억 상세</button>
+            `}
           </div>
         </div>
       `}
@@ -1952,39 +1927,18 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             </div>
           </div>
 
-          <p class="mg-inspector-claim" ref=${claimRef} tabindex="-1">${selectedNode.fullClaim}</p>
+          <${MemoryRelationshipFlow} key=${selectedNode.id} current=${selectedNode} edges=${relatedEdges}
+            nodeById=${nodeById} label=${relationLabel} onFollow=${followNode}>
+            <p class="mg-inspector-claim" ref=${claimRef} tabindex="-1">${selectedNode.fullClaim}</p>
 
-          ${selectedNode.keepers.length > 0 && html`
-            <div class="mg-cat-chips">
-              ${selectedNode.keepers.map((k) => html`<${KeeperBadge} key=${k} id=${k} size="sm" />`)}
-            </div>
-          `}
+            ${selectedNode.keepers.length > 0 && html`
+              <div class="mg-cat-chips">
+                ${selectedNode.keepers.map((k) => html`<${KeeperBadge} key=${k} id=${k} size="sm" />`)}
+              </div>
+            `}
 
-          <${MemoryEvidence} node=${selectedNode} findClaim=${(id: string) => nodeById.get(`wc:${id}`)} onFollow=${followNode} />
-
-          ${([
-            { title: '선행 기억', direction: '←', edges: relatedEdges.filter((edge) => edge.kind !== 'contradicts' && edge.toId === selectedNode.id) },
-            { title: '후속 기억', direction: '→', edges: relatedEdges.filter((edge) => edge.kind !== 'contradicts' && edge.fromId === selectedNode.id) },
-            { title: '충돌', direction: '↔', edges: relatedEdges.filter((edge) => edge.kind === 'contradicts') },
-          ]).map(({ title, direction, edges }) => edges.length > 0 && html`
-            <section key=${title} class="mg-relations" aria-label=${title}>
-              <h4>${title}</h4>
-              <ul>${edges.map((edge) => {
-                const otherId = edge.fromId === selectedNode.id ? edge.toId : edge.fromId
-                const target = nodeById.get(otherId)
-                if (!target) return null
-                return html`
-                  <li key=${edge.id}>
-                    <button type="button" class="mg-link-btn mg-relation" onClick=${() => followNode(target)}>
-                      <span class="mg-relation-kind"><span aria-hidden="true">${direction}</span> ${relationLabel(edge)}</span>
-                      <span>${target.fullClaim}</span>
-                    </button>
-                    ${edge.reason && html`<p class="mg-relation-reason">${edge.reason}</p>`}
-                  </li>
-                `
-              })}</ul>
-            </section>
-          `)}
+            <${MemoryEvidence} node=${selectedNode} findClaim=${(id: string) => nodeById.get(`wc:${id}`)} onFollow=${followNode} />
+          </${MemoryRelationshipFlow}>
         </aside>
       ` : interactive && !isAtlas && html`
         <aside class="mg-inspector mg-inspector--empty">기억을 선택하면 연결과 원본 근거가 표시됩니다.</aside>

@@ -71,8 +71,8 @@ end
 (** Per-handler authentication classification.  The
     {!handle_request} dispatcher is the single enforcement
     point; every method routes through it before invoking
-    its handler. It decides from the request's
-    {!Mcp_server_eio_types.sender}, not by reading the bearer again. *)
+    its handler. It decides from the principal [Auth_gate]
+    admitted, not by reading the bearer again. *)
 
 (** {1 Session-bound resource subscription cleanup} *)
 
@@ -112,7 +112,7 @@ val handle_request :
      profile:tool_profile ->
      protocol:Mcp_transport_protocol.request_protocol ->
      ?mcp_session_id:string ->
-     bearer:Mcp_server_eio_caller_identity.bearer ->
+     bearer:Auth.request_principal ->
      Mcp_server.server_state ->
      Yojson.Safe.t ->
      Mcp_server_eio_call_request.t ->
@@ -129,16 +129,15 @@ val handle_request :
   ?mcp_session_id:string ->
   ?otel_mcp_protocol_version:string ->
   ?otel_transport_context:Otel_dispatch_hook.transport_context ->
-  sender:Mcp_server_eio_types.sender ->
+  sender:Auth.request_principal ->
   ?auth_token:string ->
-  ?internal_keeper_runtime:bool ->
   Mcp_server.server_state ->
   string ->
   Yojson.Safe.t
 (** [handle_request ~handle_call_tool_eio
     ~handle_read_resource_eio ~clock ~sw ?profile
     ?mcp_session_id ?otel_mcp_protocol_version ?otel_transport_context
-    ~sender ?auth_token ?internal_keeper_runtime
+    ~sender ?auth_token
     state request_str] parses [request_str] as JSON-RPC,
     routes the [method] to the matching internal handler
     (server/discover / initialize / tools/list / tools/call
@@ -148,9 +147,7 @@ val handle_request :
 
     Parse failures return a [-32700] Parse error envelope
     with the original error string in [data].
-    [profile] defaults to [Full]; [internal_keeper_runtime]
-    defaults to [false] (the keeper runtime overrides the
-    tool whitelist when set).
+    [profile] defaults to [Full].
 
     [handle_call_tool_eio] and [handle_read_resource_eio]
     are passed in to break the cyclic dep between this

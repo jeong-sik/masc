@@ -7,46 +7,6 @@ type direct_call_authority =
     operator or seat profile membership gate.  It does not weaken
     authentication. *)
 
-(** What a [tools/call] knows about its bearer when it reaches the executor
-    (RFC a-request-reads-its-bearer-once-at-the-door, D5).
-
-    [Admitted] is a bearer a door resolved to a
-    credential. It carries the credential the door's lookup found and the
-    role the door gave the bearer, and the executor takes them instead of
-    reading the token again. [token] stays for a call whose name is not the
-    credential's owner: that check still pairs the name with the token.
-
-    [Unread] is a token no door answer stands in for, and the executor reads
-    it as it did before a door answered. Auth was off at the door, no door
-    ran (a direct caller), or the bearer is
-    the internal Keeper token, which dispatch still looks up (D3).
-
-    The type is private, so [Admitted] comes only from a door's principal. *)
-type bearer = private
-  | Admitted of {
-      token : string;
-      credential : Masc_domain.agent_credential;
-      role : Masc_domain.agent_role;
-      pat_binding : Authz_types.Pat_binding.t;
-    }
-  | Unread of {
-      token : string option;
-      internal_keeper_runtime : bool;
-    }
-
-val of_sender :
-  Mcp_server_eio_types.sender ->
-  auth_token:string option ->
-  internal_keeper_runtime:bool ->
-  bearer
-(** The bearer of a request the dispatcher received from this sender.
-    [auth_token] and [internal_keeper_runtime] are read only when no door
-    answer stands in for them. *)
-
-val unread : string option -> internal_keeper_runtime:bool -> bearer
-(** A token no door read: a caller that reaches the executor without a
-    door. *)
-
 (** A resolved caller name tagged with the origin decided at mint time.
 
     Replaces the [Client_name_kind] string classifier: the
@@ -66,18 +26,17 @@ val minted_name_is_transient : minted_name -> bool
     [Ephemeral -> true], [Resolved_external _ -> false]. *)
 
 val alias_may_rewrite_identity :
-  credential_owner:string option -> agent_name:string -> bool
+  credential_owner:string -> agent_name:string -> bool
 (** Whether the workspace display alias ([Workspace.resolve_agent_name], a
     prefix scan over [agents_dir]) may replace this caller name.
 
-    The resolved name becomes the subject of [Auth.authorize_tool], which
-    checks the presented token against that subject's credential. A prefix
-    match onto an unrelated record therefore turns a valid credential into
-    [InvalidToken "Token mismatch"]. Answers [false] exactly when the
-    presented credential already owns [agent_name]. *)
+    The resolved name becomes the agent the call acts as, so a prefix match
+    onto an unrelated record would make the caller act as another agent.
+    Answers [false] exactly when the admitted credential already owns
+    [agent_name]. *)
 
 val resolve_identity_alias :
-  credential_owner:string option ->
+  credential_owner:string ->
   resolve_alias:(string -> string) ->
   string ->
   string
@@ -90,9 +49,10 @@ type t = {
   agent_name_is_ephemeral : bool;
       (** Ephemerality of [agent_name] from the carried origin, for the
           resolved-name cache (no substring re-probe on read). *)
-  bearer : bearer;
+  bearer : Auth.request_principal;
+      (** The caller [Auth_gate] admitted
+          (RFC a-request-reads-its-bearer-once-at-the-door, D5). *)
   has_explicit_agent_name : bool;
-  verified_internal_keeper_runtime : bool;
   owner_keeper_identity : owner_keeper_identity option;
   mode_gate_error : string option;
 }
@@ -112,7 +72,7 @@ val resolve :
   arguments:Yojson.Safe.t ->
   identity:Client_identity.t ->
   cached_resolved_agent:(string * bool) option ->
-  bearer:bearer ->
+  bearer:Auth.request_principal ->
   direct_call_authority:direct_call_authority ->
   workspace_initialized:(unit -> bool) ->
   log_mcp_exn:(label:string -> exn -> unit) ->

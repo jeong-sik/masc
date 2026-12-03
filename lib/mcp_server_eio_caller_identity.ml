@@ -4,49 +4,6 @@ type direct_call_authority =
   | Catalog_policy
   | Restricted_profile
 
-(* What a [tools/call] knows about its bearer when it
-   reaches the executor (RFC a-request-reads-its-bearer-once-at-the-door,
-   D5). [Admitted] carries the credential a door's lookup found and the role
-   the door gave it, so the executor does not read the token again for them.
-   [Unread] is a token no door answer stands in for; the executor reads it
-   as it did before a door answered. *)
-type bearer =
-  | Admitted of {
-      token : string;
-      credential : Masc_domain.agent_credential;
-      role : Masc_domain.agent_role;
-      pat_binding : Authz_types.Pat_binding.t;
-    }
-  | Unread of {
-      token : string option;
-      internal_keeper_runtime : bool;
-    }
-
-(* Only a bearer the door resolved to a credential answers from the door.
-   Auth off: the door read nothing. Internal Keeper token: dispatch still
-   looks it up (D3), and the executor does as before. Anonymous: no token.
-   Unadmitted: no door ran. *)
-let of_sender (sender : Mcp_server_eio_types.sender) ~auth_token
-    ~internal_keeper_runtime =
-  match sender with
-  | Mcp_server_eio_types.Admitted
-      (Auth.Bearer
-         { resolved = Auth.Token_credential credential; role; pat_binding; token; _ }) ->
-      Admitted
-        { token
-        ; credential = Auth.token_credential_agent_credential credential
-        ; role
-        ; pat_binding
-        }
-  | Mcp_server_eio_types.Admitted
-      ( Auth.Bearer { resolved = Auth.Internal_keeper_bearer; _ }
-      | Auth.Anonymous
-      | Auth.Auth_off )
-  | Mcp_server_eio_types.Unadmitted ->
-      Unread { token = auth_token; internal_keeper_runtime }
-
-let unread token ~internal_keeper_runtime = Unread { token; internal_keeper_runtime }
-
 type t = {
   agent_name : string;
   agent_name_is_ephemeral : bool;
@@ -57,15 +14,15 @@ type t = {
           which only rewrites [Stable] (explicit) names — those carry
           [false], and a [false] bit re-derives correctly on read-back,
           so the pre-alias computation stays behavior-exact. *)
-  bearer : bearer;
+  bearer : Auth.request_principal;
+      (** The caller [Auth_gate] admitted
+          (RFC a-request-reads-its-bearer-once-at-the-door, D5). The
+          executor takes its credential and role instead of reading a
+          token again. *)
   has_explicit_agent_name : bool;
-  verified_internal_keeper_runtime : bool;
   owner_keeper_identity : owner_keeper_identity option;
   mode_gate_error : string option;
 }
-
-let silent_auth_token_error_kind err =
-  Auth_error_kind.to_string (Auth_error_kind.classify err)
 
 (* The HTTP transport writes the caller under this key into every
    [tools/call] argument object (Server_mcp_actor_injection). *)
@@ -186,43 +143,20 @@ let minted_name_is_transient = function
 | Ephemeral _ -> true
 | Resolved_external _ -> false
 
-(** Apply the silent auth-token fallback, returning a re-tagged
-    [minted_name].
+(** Apply the auth fallback, returning a re-tagged [minted_name].
 
-    [owner] is who holds the bearer: the door's credential, or one lookup of
-    an unread token, [None] without a bearer. {!resolve} reads it once for
-    this fallback, the keeper-owner projection and the alias guard, so the
-    three cannot disagree; the fallback used to look the token up a second
-    time.
+    [owner] is who holds the bearer: the owner of the credential the gate's
+    verdict names. {!resolve} reads it once for this fallback, the
+    keeper-owner projection and the alias guard, so the three cannot
+    disagree.
 
-    When the bearer has an owner the result re-tags to
-    [Resolved_external resolved] — NOT the stale pre-resolution
-    [Ephemeral]. This is load-bearing for the cache bit: the
-    ephemerality cached at the write site is
-    [minted_name_is_transient] of THIS result, so a system placeholder
-    that token-resolve replaces with a real credential name caches the
-    new name's transience, not the placeholder's. Every branch returns
-    a [minted_name] (failure and no-fire return the input unchanged). *)
+    A transient name re-tags to [Resolved_external owner], NOT the stale
+    [Ephemeral]. This is load-bearing for the cache bit: the ephemerality
+    cached at the write site is [minted_name_is_transient] of THIS result,
+    so a system placeholder the owner replaces caches the owner's
+    transience, not the placeholder's. Any other name returns unchanged. *)
 let resolve_auth_fallback_agent_name ~owner (minted : minted_name) : minted_name =
-  if not (minted_name_is_transient minted) then minted
-  else
-    match owner with
-    | None -> minted
-    | Some (Ok resolved) -> Resolved_external resolved
-    | Some (Error err) ->
-        let agent_name = minted_name_to_string minted in
-        let error_kind = silent_auth_token_error_kind err in
-        Log.Auth.warn
-          "[silent:auth_token_resolve_error] agent=%s error_kind=%s - token resolve \
-           failed, keeping caller alias"
-          agent_name error_kind;
-        Otel_metric_store.inc_counter
-          Otel_metric_store.metric_silent_auth_token_resolve_error
-          ~labels:[ "error_kind", error_kind; "agent", agent_name ]
-          ();
-        (* Token resolve failed: keep the caller alias unchanged,
-           preserving its origin tag. *)
-        minted
+  if minted_name_is_transient minted then Resolved_external owner else minted
 
 (** May the workspace display alias rewrite this caller name?
 
@@ -233,19 +167,16 @@ let resolve_auth_fallback_agent_name ~owner (minted : minted_name) : minted_name
     record that merely shares the prefix — with no [dashboard.json] record
     present, ["dashboard"] resolves to ["dashboard-admin-deft-cobra"].
 
-    The resolved name is then the subject of [Auth.authorize_tool], which
-    verifies the presented token against *that subject's* credential. So a
-    caller holding the dashboard's own valid credential was authorized as a
-    different agent and rejected with [InvalidToken "Token mismatch"] — the
-    token was never the problem, and no token refresh could fix it.
+    The resolved name is then the agent the call acts as. When it fed a
+    token check, a caller holding the dashboard's own valid credential was
+    authorized as a different agent and rejected with
+    [InvalidToken "Token mismatch"].
 
-    The bearer credential is the authority on who the caller is. The display
-    alias may only rewrite a name the presented credential does not already
+    The admitted credential is the authority on who the caller is. The
+    display alias may only rewrite a name that credential does not already
     own. *)
 let alias_may_rewrite_identity ~credential_owner ~agent_name =
-  match credential_owner with
-  | Some owner -> not (String.equal owner agent_name)
-  | None -> true
+  not (String.equal credential_owner agent_name)
 
 (** The authorization subject for this call: [agent_name], put through the
     display alias only where {!alias_may_rewrite_identity} allows it.
@@ -295,38 +226,12 @@ let resolve ~(config : Workspace_utils_backend_setup.config) ~tool_name ~argumen
   let minted_name =
     resolve_initial_agent_name ~identity ~cached_resolved_agent ~explicit_agent_name
   in
-  let verified_internal_keeper_runtime =
-    match bearer with
-    (* The door resolved this bearer to a credential, so it is not the
-       internal Keeper token, and the transport passed [false] for it. *)
-    | Admitted _ -> false
-    | Unread { token = Some raw; internal_keeper_runtime = true } ->
-        Auth.verify_internal_keeper_token config.base_path ~token:raw
-    | Unread { token = None; internal_keeper_runtime = _ }
-    | Unread { token = Some _; internal_keeper_runtime = false } -> false
-  in
-  (* Who holds the presented bearer: the credential the door found, or one
-     lookup of a token no door read. It answers the keeper-owner projection,
-     the alias guard and the auth fallback below. *)
-  let owner =
-    match bearer with
-    | Admitted { credential; _ } -> Some (Ok credential.Masc_domain.agent_name)
-    | Unread { token = None; _ } -> None
-    | Unread { token = Some raw; _ } ->
-        Some (Auth.resolve_agent_from_token config.base_path ~token:raw)
-  in
-  let credential_owner =
-    match owner with
-    | None -> None
-    | Some (Ok owner_name) -> Some owner_name
-    | Some (Error msg) ->
-        Log.Auth.routine
-          "caller identity: bearer token resolve failed: %s"
-          (Masc_domain.masc_error_to_string msg);
-        None
-  in
+  (* Who holds the bearer: the owner of the credential the gate's verdict
+     names. It answers the keeper-owner projection, the alias guard and the
+     auth fallback below. *)
+  let credential_owner = bearer.Auth.credential.Masc_domain.agent_name in
   let owner_keeper_identity =
-    Option.bind credential_owner (resolve_owner_keeper_identity config)
+    resolve_owner_keeper_identity config credential_owner
   in
   let mode_gate_error =
     if
@@ -339,7 +244,7 @@ let resolve ~(config : Workspace_utils_backend_setup.config) ~tool_name ~argumen
       None
   in
   let resolved_minted =
-    resolve_auth_fallback_agent_name ~owner minted_name
+    resolve_auth_fallback_agent_name ~owner:credential_owner minted_name
   in
   (* Ephemerality is decided here, from the carried/re-tagged origin —
      not re-derived from the string later. [resolve_explicit_bound_alias]
@@ -362,7 +267,6 @@ let resolve ~(config : Workspace_utils_backend_setup.config) ~tool_name ~argumen
     agent_name_is_ephemeral;
     bearer;
     has_explicit_agent_name;
-    verified_internal_keeper_runtime;
     owner_keeper_identity;
     mode_gate_error;
   }

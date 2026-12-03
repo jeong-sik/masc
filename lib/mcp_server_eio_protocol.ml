@@ -43,110 +43,31 @@ module Auth_requirement = struct
     | Requires_auth
 end
 
-type auth_rejection_reason =
-  | Missing_token
-  | Invalid_token
-  | Token_expired of string
-
-let auth_rejection_message = function
-  | Missing_token -> "Unauthorized: bearer token required"
-  | Invalid_token -> "Unauthorized: invalid bearer token"
-  | Token_expired agent -> Printf.sprintf "Unauthorized: bearer token expired for %s" agent
+(* The dispatcher's gate (RFC a-request-reads-its-bearer-once-at-the-door, D3).
+   [Auth_gate] admitted the caller before the request reached the
+   dispatcher, so every method passes: a public method with the request's
+   own token, and a method that requires auth with the principal's token and
+   the credential the gate's verdict names. *)
+let require_auth ~requirement ~(sender : Auth.request_principal) ?auth_token () =
+  match requirement with
+  | Auth_requirement.Public -> auth_token, None
+  | Auth_requirement.Requires_auth -> Some sender.Auth.token, Some sender.Auth.credential
 ;;
 
-let make_auth_error ~id reason =
-  make_error_typed ~id Mcp_error_code.Auth_error (auth_rejection_message reason)
-;;
-
-(* The credential store's answer for [token] at a method that requires auth. *)
-let find_required_credential ~base_path ~id token =
-  match Auth_credential_token.find_credential_by_token base_path ~token with
-  | Error (Masc_domain.Auth (Masc_domain.Auth_error.TokenExpired agent)) ->
-    Error (make_auth_error ~id (Token_expired agent))
-  | Error (Masc_domain.Auth (Masc_domain.Auth_error.InvalidToken _)) ->
-    Error (make_auth_error ~id Invalid_token)
-  | Error
-      (( Masc_domain.Task _
-       | Masc_domain.Agent _
-       | Masc_domain.System _
-       | Masc_domain.Auth
-           ( Masc_domain.Auth_error.Unauthorized _
-           | Masc_domain.Auth_error.Forbidden _
-           | Masc_domain.Auth_error.SameOriginBlocked ) ) as err) ->
-    let cause = Masc_domain.masc_error_to_string err in
-    Log.Auth.error
-      "MCP credential-store lookup failed for request %s: %s"
-      (Yojson.Safe.to_string id)
-      cause;
-    Error
-      (make_error_typed
-         ~id
-         Mcp_error_code.Internal_error
-         "Internal credential-store error")
-  | Ok cred -> Ok (Some token, Some cred)
-;;
-
-(* The dispatcher's gate (RFC
-   a-request-reads-its-bearer-once-at-the-door, D3). A door already read the
-   bearer of an [Admitted] request, so the gate answers from the principal:
-
-   - [Auth_off]: every method passes, as the workspace runs without auth.
-   - [Anonymous]: public methods pass; the others answer [Missing_token].
-   - a bearer a credential holds: every method passes, with that credential,
-     except for a Reader, which holds no MCP right and passes the public
-     methods only.
-   - the internal Keeper bearer: the store holds no credential for the
-     internal Keeper token unless one also holds it, so a method that
-     requires auth asks the store, as it did before the door named it.
-
-   An [Unadmitted] request carries no bearer and is answered as a request
-   without one, reading whether auth is on as before. *)
-let require_auth ~base_path ~requirement ~id ~sender ?auth_token () =
-  let module T = Mcp_server_eio_types in
-  match sender, requirement with
-  | T.Admitted Auth.Auth_off, (Auth_requirement.Public | Auth_requirement.Requires_auth) ->
-    Ok (auth_token, None)
-  | T.Admitted (Auth.Anonymous | Auth.Bearer _), Auth_requirement.Public ->
-    Ok (auth_token, None)
-  | T.Admitted Auth.Anonymous, Auth_requirement.Requires_auth -> Error (make_auth_error ~id Missing_token)
-  | T.Admitted (Auth.Bearer { resolved = Auth.Token_credential credential; token; _ }),
-    Auth_requirement.Requires_auth ->
-    let agent_credential = Auth.token_credential_agent_credential credential in
-    Ok (Some token, Some agent_credential)
-  | T.Admitted (Auth.Bearer { resolved = Auth.Internal_keeper_bearer; token; _ }),
-    Auth_requirement.Requires_auth ->
-    find_required_credential ~base_path ~id token
-  | T.Unadmitted, Auth_requirement.Public -> Ok (auth_token, None)
-  | T.Unadmitted, Auth_requirement.Requires_auth ->
-    if Auth.is_auth_enabled base_path
-    then Error (make_auth_error ~id Missing_token)
-    else Ok (auth_token, None)
-;;
-
-(* A protocol task belongs to the workspace and the agent the door admitted;
+(* A protocol task belongs to the workspace and the agent the gate admitted;
    another bearer's poll answers as if the id was never issued. *)
-let mcp_task_owner ~base_path (sender : Mcp_server_eio_types.sender) =
-  let agent_name =
-    match sender with
-    | Mcp_server_eio_types.Admitted (Auth.Bearer { agent_name; _ }) -> agent_name
-    | Mcp_server_eio_types.Admitted (Auth.Auth_off | Auth.Anonymous)
-    | Mcp_server_eio_types.Unadmitted -> "unauthenticated"
-  in
-  { Mcp_task_store.workspace = base_path; agent_name }
+let mcp_task_owner ~base_path (sender : Auth.request_principal) =
+  { Mcp_task_store.workspace = base_path; agent_name = sender.Auth.agent_name }
 
-let with_required_auth ~base_path ~id ~requirement ~sender ?auth_token f =
-  match require_auth ~base_path ~requirement ~id ~sender ?auth_token () with
-  | Error e -> e
-  | Ok (auth_token, _cred) -> f auth_token
+let with_required_auth ~requirement ~sender ?auth_token f =
+  f (fst (require_auth ~requirement ~sender ?auth_token ()))
 ;;
 
-(* The credential the gate verified, [None] when the workspace runs without
-   auth. A handler that needs the caller's name reads it here; the bearer is a
-   secret and never names anyone. *)
-let with_required_credential ~base_path ~id ~requirement ~sender ?auth_token f =
-  match require_auth ~base_path ~requirement ~id ~sender ?auth_token () with
-  | Error e -> e
-  | Ok (_auth_token, credential) -> f credential
+(* The credential the gate verified, [None] for a public method. A handler
+   that needs the caller's name reads it here; the bearer is a secret and
+   never names anyone. *)
+let with_required_credential ~requirement ~sender ?auth_token f =
+  f (snd (require_auth ~requirement ~sender ?auth_token ()))
 ;;
 
 let unavailable_tool_message name =
@@ -423,11 +344,10 @@ let handle_server_discover_eio ?(profile = Full) id =
 let public_tool_help_schemas () = Config.visible_tool_schemas ()
 
 (* Which Add-on tools this caller may see and call
-   (RFC a-request-reads-its-bearer-once-at-the-door, step 3b). A bearer the
-   door resolved brings its credential and role, so the listing reads
-   neither again. A token no door read is looked up as before. *)
-let addon_exports_for_request ~profile ~(bearer : Mcp_server_eio_caller_identity.bearer)
-    state =
+   (RFC a-request-reads-its-bearer-once-at-the-door, step 3b). The caller
+   [Auth_gate] admitted brings its credential and role, so the listing reads
+   neither again. *)
+let addon_exports_for_request ~profile ~(bearer : Auth.request_principal) state =
   let config = Mcp_server.workspace_config state in
   let reserved = List.map (fun (schema : Masc_domain.tool_schema) -> schema.name)
       Config.raw_all_tool_schemas in
@@ -435,9 +355,7 @@ let addon_exports_for_request ~profile ~(bearer : Mcp_server_eio_caller_identity
       let reading = Lane_addon_runtime.tool_export_snapshot ~config ~access ~reserved in
       (* One role answers every name below. [Auth.authorize_tool] resolved it
          again for each name, reading the auth store once per exported tool;
-         under a congested owner domain each read costs seconds. [role] is
-         lazy so a listing with no Add-on tools reads nothing, as before. Only
-         this call forces it, from one fiber, so Stdlib.Lazy needs no lock. *)
+         under a congested owner domain each read costs seconds. *)
       (* Retained tool metadata owns known permissions even when execution is
          supplied by an Add-on. Unknown package tools use the generic Lane
          action permission; package-provided annotations grant no role. *)
@@ -450,12 +368,9 @@ let addon_exports_for_request ~profile ~(bearer : Mcp_server_eio_caller_identity
           | Seat -> TP.is_seat_tool name
           | Managed_agent | Operator_remote -> false in
         profile_permits
-        && (match Lazy.force role with
-            | Ok role ->
-                Result.is_ok
-                  (Auth.authorize_tool_for_principal
-                     ~agent_name ~role ~pat_binding ~tool_name:permission_tool)
-            | Error _ -> false) in
+        && Result.is_ok
+             (Auth.authorize_tool_for_principal
+                ~agent_name ~role ~pat_binding ~tool_name:permission_tool) in
       let exports = List.filter (fun (export : Lane_addon_runtime.tool_export) ->
         permits export.tool.name) reading.exports in
       (* An installation that cannot serve keeps only the tools this caller
@@ -468,14 +383,7 @@ let addon_exports_for_request ~profile ~(bearer : Mcp_server_eio_caller_identity
         permits conflict.name) reading.conflicts in
       access, principal, reserved,
       ({ exports; conflicts; unready } : Lane_addon_runtime.export_snapshot) in
-  (* The role a token resolves to, read only when an Add-on tool asks. *)
-  let token_role ~agent_name token =
-    lazy (Auth.resolve_role config.base_path ~agent_name ~token) in
-  let anonymous token =
-    permitted ~agent_name:"anonymous" ~principal:Lane_addon_call_context.Anonymous
-      ~role:(token_role ~agent_name:"anonymous" token) Lane_addon_sources.Unauthenticated in
-  let credentialed (credential : Masc_domain.agent_credential) ~role
-      ?(pat_binding = Authz_types.Pat_binding.Not_pat) () =
+  let credentialed (credential : Masc_domain.agent_credential) ~role ~pat_binding =
     let access = match credential.role with
       | Masc_domain.Admin -> Lane_addon_sources.Operator_configuration
       | Masc_domain.Worker ->
@@ -490,23 +398,11 @@ let addon_exports_for_request ~profile ~(bearer : Mcp_server_eio_caller_identity
     permitted ~agent_name:credential.agent_name ~principal ~role ~pat_binding access in
   match profile with
   | Managed_agent | Operator_remote ->
-      Ok (Lane_addon_sources.Unauthenticated, Lane_addon_call_context.Anonymous, reserved,
+      (Lane_addon_sources.Unauthenticated, Lane_addon_call_context.Anonymous, reserved,
         ({ exports = []; conflicts = []; unready = [] } : Lane_addon_runtime.export_snapshot))
   | Full | Seat ->
-      match bearer with
-      (* The door resolved the role the same way [Auth.resolve_role] would
-         for this credential's owner and this token. *)
-      | Mcp_server_eio_caller_identity.Admitted { credential; role; pat_binding; token = _ } ->
-          Ok (credentialed credential ~role:(Lazy.from_val (Ok role)) ~pat_binding ())
-      | Mcp_server_eio_caller_identity.Unread { token = None; _ } -> Ok (anonymous None)
-      | Mcp_server_eio_caller_identity.Unread { token = Some token as auth_token; _ } ->
-          match Auth.find_credential_by_token config.base_path ~token with
-          | Error _ when not (Auth.is_auth_enabled config.base_path) ->
-              Ok (anonymous auth_token)
-          | Error error -> Error (Masc_domain.masc_error_to_string error)
-          | Ok credential ->
-              Ok (credentialed credential
-                    ~role:(token_role ~agent_name:credential.agent_name auth_token) ())
+      let { Auth.credential; role; pat_binding; _ } = bearer in
+      credentialed credential ~role ~pat_binding
 ;;
 
 (* The worker SDK still models 2025 tool execution hints and a legacy [icon].
@@ -542,9 +438,9 @@ let handle_list_tools_eio
            (Mcp_server.workspace_config state))
     else None
   in
-  match addon_exports_for_request ~profile ~bearer state with
-  | Error detail -> make_error_typed ~id Mcp_error_code.Invalid_request detail
-  | Ok (_, _, _, (reading : Lane_addon_runtime.export_snapshot)) ->
+  let (_, _, _, (reading : Lane_addon_runtime.export_snapshot)) =
+    addon_exports_for_request ~profile ~bearer state
+  in
   let tools =
     (TP.tool_schemas_for_profile ~include_hidden state profile
       |> List.map (fun (schema : Masc_domain.tool_schema) ->
@@ -829,37 +725,17 @@ let mcp_tool_call_log_details ?outcome ~phase ~profile ~tool_name ~id ?mcp_sessi
      | None -> [])
 ;;
 
-let resource_caller_for ~base_path ~(sender : Mcp_server_eio_types.sender)
-      (credential : Masc_domain.agent_credential option)
+(* Who reads a resource: the caller [Auth_gate] admitted, by its role. *)
+let resource_caller_for (sender : Auth.request_principal)
   : Mcp_server_eio_resource.resource_caller
   =
-  match credential with
-  | Some cred ->
-    (match cred.Masc_domain.role with
-     | Masc_domain.Admin -> Mcp_server_eio_resource.Operator_admin
-     | Masc_domain.Worker | Masc_domain.Player ->
-       Mcp_server_eio_resource.Authenticated_reader
-         { agent_name = cred.agent_name
-         ; board_reader = Masc_board_handlers.Board_access.named cred.agent_name
-         })
-  | None ->
-    (match sender with
-     | Mcp_server_eio_types.Admitted Auth.Auth_off ->
-       Mcp_server_eio_resource.Operator_admin
-     | Mcp_server_eio_types.Unadmitted ->
-       if Auth.is_auth_enabled base_path
-       then Mcp_server_eio_resource.Anonymous_reader
-       else Mcp_server_eio_resource.Operator_admin
-     | Mcp_server_eio_types.Admitted Auth.Anonymous ->
-       Mcp_server_eio_resource.Anonymous_reader
-     | Mcp_server_eio_types.Admitted (Auth.Bearer { agent_name; role; _ }) ->
-       (match role with
-        | Masc_domain.Admin -> Mcp_server_eio_resource.Operator_admin
-        | Masc_domain.Worker | Masc_domain.Player ->
-          Mcp_server_eio_resource.Authenticated_reader
-            { agent_name
-            ; board_reader = Masc_board_handlers.Board_access.named agent_name
-            }))
+  match sender.Auth.role with
+  | Masc_domain.Admin -> Mcp_server_eio_resource.Operator_admin
+  | Masc_domain.Worker | Masc_domain.Player ->
+    Mcp_server_eio_resource.Authenticated_reader
+      { agent_name = sender.Auth.agent_name
+      ; board_reader = Masc_board_handlers.Board_access.named sender.Auth.agent_name
+      }
 ;;
 
 let request_protocol_error_response = Mcp_request_admission.protocol_error
@@ -876,7 +752,6 @@ let handle_request
       ?otel_transport_context
       ~sender
       ?auth_token
-      ?(internal_keeper_runtime = false)
       state
       request_str
   =
@@ -899,22 +774,16 @@ let handle_request
               match req.method_ with
               | "server/discover" ->
                 with_required_auth
-                  ~base_path
-                  ~id
                   ~requirement:Auth_requirement.Public
                   ?auth_token
                   (fun _auth_token -> handle_server_discover_eio ~profile id)
               | "initialize" ->
                 with_required_auth
-                  ~base_path
-                  ~id
                   ~requirement:Auth_requirement.Public
                   ?auth_token
                   (fun _auth_token -> handle_initialize_eio ~profile id req.params)
               | "ping" ->
                 with_required_auth
-                  ~base_path
-                  ~id
                   ~requirement:Auth_requirement.Public
                   ?auth_token
                   (fun _auth_token ->
@@ -943,15 +812,11 @@ let handle_request
                         "Ping params or progress metadata are invalid")
               | "notifications/initialized" ->
                 with_required_auth
-                  ~base_path
-                  ~id
                   ~requirement:Auth_requirement.Public
                   ?auth_token
                   (fun _auth_token -> make_response ~id `Null)
               | "resources/list" ->
                 with_required_auth
-                  ~base_path
-                  ~id
                   ~requirement:Auth_requirement.Requires_auth
                   ?auth_token
                   (fun _auth_token ->
@@ -960,18 +825,14 @@ let handle_request
                      | Ok { cursor } ->
                        handle_list_resources_eio ~base_path id cursor)
               | "resources/read" ->
-                with_required_credential
-                  ~base_path
-                  ~id
+                with_required_auth
                   ~requirement:Auth_requirement.Requires_auth
                   ?auth_token
-                  (fun credential ->
-                     let caller = resource_caller_for ~base_path ~sender credential in
+                  (fun _auth_token ->
+                     let caller = resource_caller_for sender in
                      handle_read_resource_eio ?caller:(Some caller) state id req.params)
               | "resources/templates/list" ->
                 with_required_auth
-                  ~base_path
-                  ~id
                   ~requirement:Auth_requirement.Requires_auth
                   ?auth_token
                   (fun _auth_token ->
@@ -980,8 +841,6 @@ let handle_request
                      | Ok { cursor } -> handle_list_resource_templates_eio id cursor)
               | "subscriptions/listen" ->
                 with_required_auth
-                  ~base_path
-                  ~id
                   ~requirement:Auth_requirement.Requires_auth
                   ?auth_token
                   (fun _auth_token ->
@@ -1003,24 +862,18 @@ let handle_request
                            ]))
               | "resources/subscribe" ->
                 with_required_auth
-                  ~base_path
-                  ~id
                   ~requirement:Auth_requirement.Requires_auth
                   ?auth_token
                   (fun _auth_token ->
                      handle_resources_subscribe_eio id ?mcp_session_id req.params)
               | "resources/unsubscribe" ->
                 with_required_auth
-                  ~base_path
-                  ~id
                   ~requirement:Auth_requirement.Requires_auth
                   ?auth_token
                   (fun _auth_token ->
                      handle_resources_unsubscribe_eio id ?mcp_session_id req.params)
               | "prompts/list" ->
                 with_required_auth
-                  ~base_path
-                  ~id
                   ~requirement:Auth_requirement.Requires_auth
                   ?auth_token
                   (fun _auth_token ->
@@ -1029,15 +882,11 @@ let handle_request
                      | Ok { cursor } -> handle_list_prompts_eio id cursor)
               | "prompts/get" ->
                 with_required_auth
-                  ~base_path
-                  ~id
                   ~requirement:Auth_requirement.Requires_auth
                   ?auth_token
                   (fun _auth_token -> handle_get_prompt_eio state id req.params)
               | "tools/list" ->
                 with_required_credential
-                  ~base_path
-                  ~id
                   ~requirement:Auth_requirement.Requires_auth
                   ?auth_token
                   (fun credential ->
@@ -1059,9 +908,7 @@ let handle_request
                        in
                        handle_list_tools_eio
                          ~profile:list_profile
-                         ~bearer:
-                           (Mcp_server_eio_caller_identity.of_sender sender
-                              ~auth_token ~internal_keeper_runtime)
+                         ~bearer:sender
                          ?names
                          ~include_hidden
                          ~include_usage
@@ -1078,12 +925,8 @@ let handle_request
               | "tools/call" ->
                 let handle_tools_call ~sw auth_token =
                   let operation_start_time = Eio.Time.now clock in
-                  (* What the executor knows about the bearer: the door's
-                     answer when it resolved one, the token otherwise. *)
-                  let bearer =
-                    Mcp_server_eio_caller_identity.of_sender sender ~auth_token
-                      ~internal_keeper_runtime
-                  in
+                  (* The executor takes the caller the gate admitted. *)
+                  let bearer = sender in
                 let otel_context =
                   otel_tool_request_context
                     ~id
@@ -1128,25 +971,25 @@ let handle_request
                         | Full -> Full
                       in
                       let addon =
-                        if Config.is_raw_tool_name name then Ok (None, None)
-                        else addon_exports_for_request ~profile:call_profile ~bearer state
-                          |> Result.map (fun (access, principal, reserved, (reading : Lane_addon_runtime.export_snapshot)) ->
-                              Option.map (fun export -> access, principal, reserved, export)
-                                (List.find_opt (fun (export : Lane_addon_runtime.tool_export) ->
-                                  String.equal export.tool.name name) reading.exports),
-                              (match List.find_opt (fun (conflict : Lane_addon_tool_export.conflict) ->
-                                 String.equal conflict.name name) reading.conflicts with
-                               | Some conflict -> Some (Lane_addon_tool_export.conflict_to_string conflict)
-                               | None -> Lane_addon_unready.summary (Lane_addon_unready.declaring ~name reading.unready))) in
+                        if Config.is_raw_tool_name name then None, None
+                        else
+                          let access, principal, reserved, (reading : Lane_addon_runtime.export_snapshot) =
+                            addon_exports_for_request ~profile:call_profile ~bearer state in
+                          Option.map (fun export -> access, principal, reserved, export)
+                            (List.find_opt (fun (export : Lane_addon_runtime.tool_export) ->
+                              String.equal export.tool.name name) reading.exports),
+                          (match List.find_opt (fun (conflict : Lane_addon_tool_export.conflict) ->
+                             String.equal conflict.name name) reading.conflicts with
+                           | Some conflict -> Some (Lane_addon_tool_export.conflict_to_string conflict)
+                           | None -> Lane_addon_unready.summary (Lane_addon_unready.declaring ~name reading.unready)) in
                       match addon with
-                      | Error detail -> failed_tool_call_error ~tool_name:name Mcp_error_code.Invalid_request detail
-                      | Ok (None, Some reason) ->
+                      | None, Some reason ->
                           (* Like tools/list, the endpoint has no callable tool
                              of this name; a name claimed twice names its
                              claimants, and an installation that declares it
                              and cannot serve now is named with why. *)
                           failed_tool_call_error ~tool_name:name Mcp_error_code.Method_not_found reason
-                      | Ok (Some (access, principal, reserved, export), _) ->
+                      | Some (access, principal, reserved, export), _ ->
                           let wire_result = ref None in
                           let execute ~sw:_ ~clock:_ ~workspace_scope ?profile:_ ?mcp_session_id
                               ?invocation_ref:_ ~bearer ?on_caller_resolved state ~name ~arguments =
@@ -1193,7 +1036,7 @@ let handle_request
                             ~broadcast_tools_list_changed ~wire_result:(fun () -> !wire_result)
                             ~protocol ~sw ~clock ~profile:call_profile ?mcp_session_id ~bearer
                             state id call
-                      | Ok (None, None) ->
+                      | None, None ->
                       if
                         not
                           (TP.tool_allowed_in_profile state
@@ -1210,24 +1053,15 @@ let handle_request
                           | Mcp_transport_protocol.Stateless_protocol _ -> true
                           | Mcp_transport_protocol.Legacy_protocol -> false
                         in
-                        let elicitation_owner, audit_agent =
-                          match sender with
-                          | Mcp_server_eio_types.Admitted
-                              (Auth.Bearer { agent_name; token; resolved = Auth.Token_credential _; _ }) ->
-                            let owner =
-                              if stateless && Mcp_elicitation.needs_confirmation name
-                              then
-                                Some (Mcp_elicitation.owner
-                                  ~workspace:base_path
-                                  ~profile:(Mcp_server_eio_types.tool_profile_to_string call_profile)
-                                  ~agent_name ~credential:token)
-                              else None
-                            in
-                            owner, agent_name
-                          | Mcp_server_eio_types.Admitted
-                              (Auth.Bearer { resolved = Auth.Internal_keeper_bearer; _ }
-                              | Auth.Auth_off | Auth.Anonymous)
-                          | Mcp_server_eio_types.Unadmitted -> None, "unauthenticated"
+                        let { Auth.agent_name = audit_agent; token; _ } = sender in
+                        let elicitation_owner =
+                          if stateless && Mcp_elicitation.needs_confirmation name
+                          then
+                            Some (Mcp_elicitation.owner
+                              ~workspace:base_path
+                              ~profile:(Mcp_server_eio_types.tool_profile_to_string call_profile)
+                              ~agent_name:audit_agent ~credential:token)
+                          else None
                         in
                         let elicitation_outcome =
                           Mcp_elicitation.evaluate
@@ -1440,15 +1274,11 @@ let handle_request
                          (fun task_sw -> handle_tools_call ~sw:task_sw auth_token))
                 in
                 with_required_auth
-                  ~base_path
-                  ~id
                   ~requirement:Auth_requirement.Requires_auth
                   ?auth_token
                   handle_tools_call_or_task
               | method_ when Mcp_sdk_adapter_masc.handles_method method_ ->
                 with_required_auth
-                  ~base_path
-                  ~id
                   ~requirement:Auth_requirement.Requires_auth
                   ?auth_token
                   (fun _auth_token ->
@@ -1466,8 +1296,6 @@ let handle_request
                      | None -> `Null)
               | ("tasks/get" | "tasks/result" | "tasks/cancel" | "tasks/list") as method_name ->
                 with_required_auth
-                  ~base_path
-                  ~id
                   ~requirement:Auth_requirement.Requires_auth
                   ?auth_token
                   (fun _auth_token ->
@@ -1487,8 +1315,6 @@ let handle_request
                          req.params)
               | ("skills/list" | "skills/get") as method_name ->
                 with_required_auth
-                  ~base_path
-                  ~id
                   ~requirement:Auth_requirement.Requires_auth
                   ?auth_token
                   (fun _auth_token ->
@@ -1501,8 +1327,6 @@ let handle_request
                          req.params)
               | method_ ->
                 with_required_auth
-                  ~base_path
-                  ~id
                   ~requirement:Auth_requirement.Public
                   ?auth_token
                   (fun _auth_token ->

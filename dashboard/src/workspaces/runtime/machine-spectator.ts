@@ -1,3 +1,4 @@
+import { useSignal } from '@preact/signals'
 import { html } from 'htm/preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
@@ -15,9 +16,11 @@ export const machineStreamSources = [
 
 export type MachineStreamSource = typeof machineStreamSources[number]
 
+type DisplayedFrame = 'empty' | 'live' | 'retained'
+
 type Frame =
   | { readonly kind: 'no_machine' }
-  | { readonly kind: 'changed'; readonly width: number; readonly height: number; readonly png: string }
+  | { readonly kind: 'changed'; readonly png: string }
 
 function decodeFrame(value: unknown, source: MachineStreamSource): Frame {
   if (isJsonRecord(value) && value.source_kind === source.captureKind) {
@@ -25,10 +28,8 @@ function decodeFrame(value: unknown, source: MachineStreamSource): Frame {
     const { state, change_count: count, incarnation, screen } = value
     if (state === 'changed' && typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
       && typeof incarnation === 'string' && incarnation.length > 0 && isJsonRecord(screen)
-      && screen.format === 'png' && typeof screen.png_base64 === 'string'
-      && typeof screen.width === 'number' && Number.isSafeInteger(screen.width) && screen.width > 0
-      && typeof screen.height === 'number' && Number.isSafeInteger(screen.height) && screen.height > 0) {
-      return { kind: state, width: screen.width, height: screen.height, png: screen.png_base64 }
+      && screen.format === 'png' && typeof screen.png_base64 === 'string') {
+      return { kind: state, png: screen.png_base64 }
     }
   }
   throw new Error('머신 화면 응답을 읽을 수 없습니다.')
@@ -41,9 +42,8 @@ async function decodePng(frame: Extract<Frame, { kind: 'changed' }>): Promise<Im
   return createImageBitmap(new Blob([bytes], { type: 'image/png' }))
 }
 
-function drawFrame(canvas: HTMLCanvasElement, frame: Extract<Frame, { kind: 'changed' }>, bitmap: ImageBitmap) {
-  const { width, height } = frame
-  if (bitmap.width !== width || bitmap.height !== height) throw new Error('화면 크기와 픽셀 수가 일치하지 않습니다.')
+function drawFrame(canvas: HTMLCanvasElement, bitmap: ImageBitmap) {
+  const { width, height } = bitmap
   const context = canvas.getContext('2d')
   if (!context) throw new Error('화면을 그릴 수 없습니다.')
   if (canvas.width !== width) canvas.width = width
@@ -68,31 +68,50 @@ export function machineKey(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaK
 export function MachineSpectator({ source, epoch }: { source: MachineStreamSource; epoch: number }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [status, setStatus] = useState('화면 연결 중…')
-  const [hasFrame, setHasFrame] = useState(false)
+  const displayedFrame = useSignal<DisplayedFrame>('empty')
   const [inputStatus, setInputStatus] = useState('')
   const [sending, setSending] = useState(false)
-  const inFlight = useRef(false)
+  const inFlight = useRef<string | null>(null)
+  const unsent = useRef<string[]>([])
+  const reportInput = (line: string) => setInputStatus(unsent.current.length === 0
+    ? line
+    : line + ' · 앞 입력 처리 중이라 보내지 않음: ' + unsent.current.join(' '))
 
   // One input at a time: a machine call runs until the guest waits for the next key.
+  // An input made meanwhile is not queued, because it would reach a screen the
+  // person has not seen; it is named in the status line instead.
   const sendInput = async (path: string, body: unknown, sent: string) => {
-    if (inFlight.current || !isEpochCurrent(epoch)) return
-    inFlight.current = true
+    if (!isEpochCurrent(epoch)) return
+    if (inFlight.current !== null) {
+      unsent.current.push(sent)
+      reportInput(inFlight.current + ' 보내는 중…')
+      return
+    }
+    inFlight.current = sent
+    unsent.current = []
     setSending(true)
-    setInputStatus(sent + ' 보내는 중…')
+    reportInput(sent + ' 보내는 중…')
     try {
       const result = await apiMutate('POST', path, body, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
       if (!isEpochCurrent(epoch)) return
-      setInputStatus(result.ok ? sent + ' 전달됨' : sent + ' 실패: ' + result.error.message)
+      reportInput(result.ok ? sent + ' 전달됨' : sent + ' 실패: ' + result.error.message)
     } catch (error) {
       if (isEpochCurrent(epoch)) {
-        setInputStatus(sent + ' 실패: ' + (error instanceof Error ? error.message : String(error)))
+        reportInput(sent + ' 실패: ' + (error instanceof Error ? error.message : String(error)))
       }
     } finally {
-      inFlight.current = false
+      inFlight.current = null
       setSending(false)
     }
   }
-  const press = (key: string) => void sendInput('/api/v1/' + source.id + '/press', { keys: [key] }, key)
+  const press = (key: string) => {
+    if (displayedFrame.peek() !== 'live') return
+    void sendInput('/api/v1/' + source.id + '/press', { keys: [key] }, key)
+  }
+
+  const releaseController = () => {
+    if (displayedFrame.peek() !== 'empty') void sendInput('/api/v1/dos/pass', {}, '컨트롤러 놓기')
+  }
 
   useEffect(() => {
     if (!canAccessMemberWorkspace(authSession.peek())) {
@@ -115,7 +134,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
         const { ownerDocument } = screen
         if (ownerDocument.fullscreenElement === screen) void ownerDocument.exitFullscreen?.().catch(() => {})
       }
-      setHasFrame(false)
+      displayedFrame.value = 'empty'
     }
     const stopForScopeChange = () => {
       clearFrame()
@@ -181,8 +200,8 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
             void decodePng(frame).then((bitmap) => {
               try {
                 if (!newest() || !canvas.current) return
-                drawFrame(canvas.current, frame, bitmap)
-                setHasFrame(true)
+                drawFrame(canvas.current, bitmap)
+                displayedFrame.value = 'live'
                 setStatus('실시간 관전')
               } finally {
                 bitmap.close()
@@ -199,6 +218,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       }
       if (!current()) return
       publication += 1
+      if (displayedFrame.peek() === 'live') displayedFrame.value = 'retained'
       setStatus('관전 연결이 끊겼습니다. 다시 연결하는 중…')
       retry = scheduleSseRetry(retryAttempt, null, () => { void connect(retryAttempt) })
     }
@@ -207,6 +227,8 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     return () => { unsubscribe(); controller.abort(); retry?.() }
   }, [source, epoch])
 
+  const hasFrame = displayedFrame.value !== 'empty'
+  const canPress = displayedFrame.value === 'live'
   return html`
     <div>
       <div class="wka-h">
@@ -222,6 +244,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       <canvas ref=${canvas} hidden=${!hasFrame} tabIndex=${0}
         aria-label=${source.label + ' 실시간 화면'}
         onKeyDown=${(event: KeyboardEvent) => {
+          if (displayedFrame.peek() !== 'live') return
           const key = machineKey(event)
           if (key === null) return
           event.preventDefault()
@@ -231,14 +254,16 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       ${hasFrame && html`
         <div role="group" aria-label=${source.label + ' 키 입력'} style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
           ${padKeys.map(([label, key]) => html`
-            <button key=${key} type="button" class="btn-ghost" disabled=${sending} onClick=${() => press(key)}>${label}</button>
+            <button key=${key} type="button" class="btn-ghost" disabled=${sending || !canPress} onClick=${() => press(key)}>${label}</button>
           `)}
           ${source.id === 'dos' && html`<button type="button" class="btn-ghost" disabled=${sending}
-            onClick=${() => void sendInput('/api/v1/dos/pass', {}, '컨트롤러 놓기')}>컨트롤러 놓기</button>`}
+            onClick=${releaseController}>컨트롤러 놓기</button>`}
         </div>
-        <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-          화면을 클릭하면 키보드로도 입력합니다.${source.id === 'dos' ? ' 누르면 DOS 컨트롤러를 쥐게 됩니다.' : ''}
-        </div>
+        ${canPress && html`
+          <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
+            화면을 클릭하면 키보드로도 입력합니다.${source.id === 'dos' ? ' 누르면 DOS 컨트롤러를 쥐게 됩니다.' : ''}
+          </div>
+        `}
       `}
       <div aria-live="polite" style=${{ fontSize: 'var(--fs-12)' }}>${inputStatus}</div>
     </div>

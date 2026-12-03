@@ -331,6 +331,37 @@ it.each(machineStreamSources)('sends $id input to the workspace showing the stre
   }
 })
 
+it('names the keys it did not send while an input is still pending', async () => {
+  const machine = machineStreamSources[0]
+  const stream = machineStream()
+  setObserverSseInstanceId(fixtureInstance)
+  stream.push('machine_frame', frame(machine, red, 1))
+  let answer!: (response: Response) => void
+  const fetchMock = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(stream.response)
+    .mockReturnValueOnce(new Promise<Response>((resolve) => { answer = resolve }))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+  vi.stubGlobal('fetch', fetchMock)
+  const drawImage = capturePixels()
+  const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
+  await waitFor(() => expect(drawImage).toHaveBeenCalledTimes(1))
+  const canvas = view.getByLabelText(machine.label + ' 실시간 화면')
+
+  fireEvent.keyDown(canvas, { key: 'ArrowUp' })
+  fireEvent.keyDown(canvas, { key: 'y' })
+  fireEvent.keyDown(canvas, { key: 'Enter' })
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  await waitFor(() => expect(view.container.textContent)
+    .toContain('up 보내는 중… · 앞 입력 처리 중이라 보내지 않음: y return'))
+  answer(Response.json({ ok: true }))
+  await waitFor(() => expect(view.container.textContent)
+    .toContain('up 전달됨 · 앞 입력 처리 중이라 보내지 않음: y return'))
+
+  fireEvent.keyDown(canvas, { key: 'y' })
+  await waitFor(() => expect(view.container.textContent).toContain('y 전달됨'))
+  expect(view.container.textContent).not.toContain('보내지 않음')
+})
+
 it('leaves browser shortcuts and unknown keys alone', () => {
   const plain = { ctrlKey: false, metaKey: false, altKey: false }
   expect(machineKey({ ...plain, key: 'y' })).toBe('y')

@@ -1,0 +1,116 @@
+(* Server_reads against the server's frozen answers
+   (apps/fixtures/keeper_chat/api_wire.json) and a local HTTP server. *)
+
+open Masc_desktop_chat
+open Http_test_server
+module Reads = Masc_desktop_net.Server_reads
+
+let api_wire =
+  In_channel.with_open_bin "../../../fixtures/keeper_chat/api_wire.json" In_channel.input_all |> Yojson.Safe.from_string
+
+let member name = function
+  | `Assoc fields -> (
+    match List.assoc_opt name fields with Some value -> value | None -> Alcotest.failf "no %s" name)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Alcotest.failf "%s of a non-object" name
+
+let fixture path = List.fold_left (fun json name -> member name json) api_wire path |> Yojson.Safe.to_string
+
+let ok = function
+  | Ok value -> value
+  | Error message -> Alcotest.failf "refused: %s" message
+
+let roster_names (roster : Reads.roster) =
+  ( List.map (fun (row : Keeper_chat_wire_t.keeper_roster_row) -> row.name) roster.rows,
+    List.map (fun (row : Keeper_chat_wire_t.keeper_roster_unreadable_row) -> row.name) roster.unreadable )
+
+let roster_items () =
+  let roster = ok (Reads.roster_of_body (Printf.sprintf {|{"count":2,"items":%s}|} (fixture [ "keeper_roster_mixed_items" ]))) in
+  Alcotest.(check (pair (list string) (list string)))
+    "each item by its own decoder" ([ "wire-fixture" ], [ "wire-broken" ]) (roster_names roster);
+  let serving = fixture [ "keeper_roster_rows"; "serving" ] and resting = fixture [ "keeper_roster_rows"; "resting" ] in
+  let roster = ok (Reads.roster_of_body (Printf.sprintf {|{"items":[%s,%s]}|} serving resting)) in
+  Alcotest.(check (list (option (float 0.))))
+    "a resting path keeps its release time" [ None; Some 4102444800.0 ]
+    (List.map (fun (row : Keeper_chat_wire_t.keeper_roster_row) -> row.runtime_path_rest.release_at) roster.rows)
+
+let roster_refusals () =
+  let refused body = match Reads.roster_of_body body with Ok _ -> false | Error _ -> true in
+  Alcotest.(check bool) "no items" true (refused {|{"count":0}|});
+  Alcotest.(check bool) "items twice" true (refused {|{"items":[],"items":[]}|});
+  Alcotest.(check bool) "an item not an object" true (refused {|{"items":[1]}|});
+  Alcotest.(check bool) "a row without health" true (refused {|{"items":[{"name":"a","status":"s","phase":"p"}]}|});
+  Alcotest.(check bool) "junk after the value" true (refused {|{"items":[]} x|})
+
+let history_pages () =
+  let page name = ok (Reads.history_page_of_body (fixture [ "history_pages"; name ])) in
+  let with_more = page "with_more" and terminal = page "terminal" in
+  Alcotest.(check (option string)) "a continuation" (Some "opaque-cursor") with_more.next_cursor;
+  Alcotest.(check bool) "has more" true with_more.has_more;
+  Alcotest.(check (option string)) "a terminal page writes null" None terminal.next_cursor;
+  Alcotest.(check int) "rows" 2 (List.length terminal.messages);
+  Alcotest.(check int) "message details" 3 (List.length (page "message_details").messages)
+
+let failure =
+  Alcotest.testable
+    (fun ppf -> function
+      | Reads.Token_refused -> Format.pp_print_string ppf "Token_refused"
+      | No_answer _ -> Format.pp_print_string ppf "No_answer"
+      | Refused status -> Format.fprintf ppf "Refused %d" status
+      | Unreadable message -> Format.fprintf ppf "Unreadable %S" message)
+    (fun a b ->
+      match (a, b) with
+      | Reads.Unreadable _, Reads.Unreadable _ -> true
+      | (Token_refused | No_answer _ | Refused _ | Unreadable _), _ -> a = b)
+
+let roster_over_http () =
+  let body = Printf.sprintf {|{"items":%s}|} (fixture [ "keeper_roster_mixed_items" ]) in
+  with_server [ Close (answer "200 OK" body) ] @@ fun env server requests _ ->
+  let roster = Reads.roster env ~timeout_s:5. server in
+  (match roster with
+   | Ok roster ->
+     Alcotest.(check (pair (list string) (list string))) "read" ([ "wire-fixture" ], [ "wire-broken" ]) (roster_names roster)
+   | Error _ -> Alcotest.fail "no roster");
+  match requests () with
+  | [ request ] ->
+    Alcotest.(check string) "request line" "GET /base/api/v1/gate/keepers?detailed=false HTTP/1.1" request.line;
+    Alcotest.(check (option string)) "bearer" (Some "Bearer worker-token") (List.assoc_opt "authorization" request.headers)
+  | requests -> Alcotest.failf "%d requests" (List.length requests)
+
+let history_over_http () =
+  with_server [ Close (answer "200 OK" (fixture [ "history_pages"; "terminal" ])) ] @@ fun env server requests _ ->
+  (match Reads.history_page env ~timeout_s:5. server ~keeper:"a/b" ~cursor:(Some "c/1=") with
+   | Ok page -> Alcotest.(check int) "rows" 2 (List.length page.messages)
+   | Error _ -> Alcotest.fail "no page");
+  match requests () with
+  | [ request ] ->
+    Alcotest.(check string) "request line"
+      "GET /base/api/v1/keepers/a%2Fb/chat/history/page?limit=40&cursor=c%2F1%3D HTTP/1.1" request.line
+  | requests -> Alcotest.failf "%d requests" (List.length requests)
+
+let read_failures () =
+  with_server
+    [ Close (answer "401 Unauthorized" "{}"); Close (answer "503 Service Unavailable" "");
+      Close (answer "403 Forbidden" ""); Close (answer "200 OK" "not json") ]
+  @@ fun env server _ _ ->
+  let read () = Result.map (fun _ -> ()) (Reads.roster env ~timeout_s:5. server) in
+  Alcotest.(check (result unit failure)) "401" (Error Token_refused) (read ());
+  Alcotest.(check (result unit failure)) "503" (Error (No_answer (Unavailable 503))) (read ());
+  Alcotest.(check (result unit failure)) "403" (Error (Refused 403)) (read ());
+  Alcotest.(check (result unit failure)) "not the shape" (Error (Unreadable "")) (read ())
+
+let () =
+  Alcotest.run "server_reads"
+    [
+      ( "bodies",
+        [
+          Alcotest.test_case "roster items" `Quick roster_items;
+          Alcotest.test_case "roster refusals" `Quick roster_refusals;
+          Alcotest.test_case "history pages" `Quick history_pages;
+        ] );
+      ( "http",
+        [
+          Alcotest.test_case "roster" `Quick roster_over_http;
+          Alcotest.test_case "history" `Quick history_over_http;
+          Alcotest.test_case "failures" `Quick read_failures;
+        ] );
+    ]

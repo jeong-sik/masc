@@ -1779,6 +1779,119 @@ sandbox_profile = "microvm"
     check_results ~config ~meta ~expected:"microvm"
       ~root:(Masc.Keeper_sandbox_microvm.keeper_work_root ~keeper_name:meta.name))
 
+(* A Read or Grep call that names an endpoint reaches that endpoint: ssh is
+   started for the named host, and the result names this Keeper's folder
+   under that endpoint's root. A call that may not name the endpoint is
+   refused before ssh starts, and a read on an authority its caller already
+   captured cannot name another. *)
+let test_read_and_grep_reach_the_endpoint_the_call_names () =
+  with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
+  let base, config, meta = remote_reader_at ~base:(agent_temp_dir ()) ~allowed_paths:(fun _ -> []) in
+  Fun.protect ~finally:(fun () -> cleanup_fixture_dir base) @@ fun () ->
+  let far_root = "/Users/builder/masc" in
+  let table ?(private_home = false) ~name ~host ~remote_root () =
+    Printf.sprintf
+      "[exec.ssh.endpoints.%s]\nhost = %S\nuser = \"masc\"\nremote_root = %S\nprivate_home = %b\n"
+      name host remote_root private_home
+  in
+  write_file
+    (Filename.concat base ".masc/config/runtime.toml")
+    (String.concat "\n"
+       [ table ~name:"fixture" ~host:"fixture.invalid" ~remote_root:"/srv/masc/playground" ()
+       ; table ~name:"far-root" ~host:"far.invalid" ~remote_root:far_root ()
+       ; table ~private_home:true ~name:"solo" ~host:"solo.invalid"
+           ~remote_root:"/srv/masc/playground" ()
+       ]);
+  (* The wrapper keeps every ssh argv, then hands the call to the shim fixture. *)
+  let ssh_log = Filename.concat base "ssh-argv.log" in
+  let shim = Filename.concat base "fake-shim" in
+  write_file shim fake_ssh_success_script;
+  Unix.chmod shim 0o755;
+  let wrapper =
+    Printf.sprintf "#!/bin/sh\nprintf '%%s\\n' \"$*\" >> %s\nexec %s \"$@\"\n"
+      (Filename.quote ssh_log) (Filename.quote shim)
+  in
+  let ssh_argv () =
+    if Sys.file_exists ssh_log
+    then In_channel.with_open_bin ssh_log In_channel.input_all
+    else ""
+  in
+  let read ?read_authority ~meta fields =
+    let args = `Assoc (("path", `String "read-target.txt") :: fields) in
+    match read_authority with
+    | None ->
+      Masc.Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+        ~turn_sandbox_factory:None ~config ~meta ~args
+    | Some read_authority ->
+      Masc.Keeper_tool_filesystem_runtime.handle_read_file_with_authority
+        ~read_authority ~turn_sandbox_factory:None ~config ~meta ~args
+  in
+  let grep ~meta fields =
+    match
+      Masc.Keeper_workspace_read_ops.try_handle_with_outcome
+        ~turn_sandbox_factory:None ~config ~meta ~op:"rg" ~raw_path:"."
+        ~args:(`Assoc ([ "path", `String "."; "pattern", `String "remote" ] @ fields))
+    with
+    | None -> Alcotest.fail "Grep was not dispatched"
+    | Some result -> result
+  in
+  let named name = [ "endpoint", `String name ] in
+  with_fake_ssh wrapper @@ fun () ->
+  let check_reached tool expected_path (result : Masc.Keeper_tool_execution.t) =
+    let json = Yojson.Safe.from_string result.raw_output in
+    (match Yojson.Safe.Util.member "ok" json with
+     | `Bool true -> ()
+     | _ -> Alcotest.failf "%s on a named endpoint did not succeed: %s" tool result.raw_output);
+    Alcotest.(check string) (tool ^ " names this Keeper's folder on the named endpoint")
+      expected_path
+      Yojson.Safe.Util.(member "path" json |> to_string);
+    let argv = ssh_argv () in
+    Alcotest.(check bool) (tool ^ " started ssh for the named host") true
+      (String_util.contains_substring argv "far.invalid");
+    Alcotest.(check bool) (tool ^ " started no ssh for the Keeper's own host") false
+      (String_util.contains_substring argv "fixture.invalid");
+    Sys.remove ssh_log
+  in
+  let far_keeper_root =
+    Keeper_sandbox_remote.keeper_root ~remote_root:far_root ~keeper_name:meta.name
+  in
+  check_reached "Read" (Filename.concat far_keeper_root "read-target.txt")
+    (read ~meta (named "far-root"));
+  check_reached "Grep" far_keeper_root (grep ~meta (named "far-root"));
+  let check_refused label ~needle (result : Masc.Keeper_tool_execution.t) =
+    Alcotest.(check bool) (label ^ " is the caller's refusal: " ^ result.raw_output) true
+      (result.disposition = Tool_result.Failed Tool_result.Policy_rejection);
+    Alcotest.(check bool) (label ^ " says why: " ^ result.raw_output) true
+      (String_util.contains_substring result.raw_output needle);
+    Alcotest.(check bool) (label ^ " started no ssh") false (Sys.file_exists ssh_log)
+  in
+  List.iter
+    (fun (tool, call) ->
+       check_refused (tool ^ " naming an unregistered endpoint")
+         ~needle:"remote_ssh_endpoint_unknown" (call ~meta (named "nowhere"));
+       check_refused (tool ^ " naming a private account that is not its own")
+         ~needle:"remote_ssh_endpoint_private_home" (call ~meta (named "solo"));
+       check_refused (tool ^ " naming a blank endpoint")
+         ~needle:"must name an endpoint" (call ~meta (named "  "));
+       List.iter
+         (fun sandbox_profile ->
+            check_refused (tool ^ " naming an endpoint from a Keeper that is not remote_ssh")
+              ~needle:"endpoint_requires_remote_ssh_sandbox"
+              (call ~meta:{ meta with sandbox_profile } (named "far-root")))
+         [ Keeper_types_profile_sandbox.Docker; Keeper_types_profile_sandbox.Micro_vm ])
+    [ "Read", (fun ~meta fields -> read ~meta fields); "Grep", grep ];
+  (match Keeper_sandbox_remote_lane.capture_read_authority ~config ~meta () with
+   | Error detail -> Alcotest.fail detail
+   | Ok None -> Alcotest.fail "a remote_ssh Keeper captured no read authority"
+   | Ok (Some read_authority) ->
+     check_refused "a read on a captured authority naming an endpoint"
+       ~needle:"endpoint_fixed_for_this_read"
+       (read ~read_authority ~meta (named "far-root")));
+  ignore (read ~meta []);
+  Alcotest.(check bool) "a call that names nothing reaches the Keeper's own host" true
+    (String_util.contains_substring (ssh_argv ()) "fixture.invalid")
+
+
 let test_read_of_a_declared_path_asks_the_endpoint_for_that_path () =
   let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> [ "/app" ]) in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
@@ -4119,6 +4232,8 @@ let run_tests ~clock ~fs ~net () =
             test_own_tree_translates_even_under_a_declared_root;
           Alcotest.test_case "Read and Grep report the endpoint profile" `Quick
             (test_read_and_grep_report_the_endpoint_profile ~fs ~net);
+          Alcotest.test_case "Read and Grep reach the endpoint the call names" `Quick
+            test_read_and_grep_reach_the_endpoint_the_call_names;
           Alcotest.test_case "read of a declared path asks the endpoint for that path"
             `Quick test_read_of_a_declared_path_asks_the_endpoint_for_that_path;
           Alcotest.test_case "Grep preserves regex bytes through remote dispatch"

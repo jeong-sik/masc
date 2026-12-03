@@ -380,6 +380,20 @@ let test_schemas_are_the_descriptor_schemas () =
                 "artifact reader requires no member"
                 true
                 (schema.input_schema |> member "required" = `Null)
+            | "tool_read_file" | "tool_search_files" ->
+              (* A Keeper's call may name another endpoint. A review reads on
+                 the authority captured for its producer, so it is offered
+                 every other argument and not that one. *)
+              let open Yojson.Safe.Util in
+              let keeper = descriptor.Descriptor.input_schema |> member "properties" |> keys in
+              Alcotest.(check bool)
+                (schema.name ^ ": the Keeper's schema names endpoint")
+                true
+                (List.mem "endpoint" keeper);
+              Alcotest.(check (list string))
+                (schema.name ^ " offers the Keeper's arguments without endpoint")
+                (List.filter (fun key -> not (String.equal key "endpoint")) keeper)
+                (schema.input_schema |> member "properties" |> keys)
             | _ ->
               Alcotest.(check bool)
                 (schema.name ^ " input schema is the descriptor's")
@@ -391,6 +405,25 @@ let test_schemas_are_the_descriptor_schemas () =
              schema.name
              (List.length found))
       offered)
+;;
+
+(* A review reads on the authority captured for its producer: neither lookup
+   takes an endpoint, and the refusal names the argument. *)
+let test_a_review_cannot_name_an_endpoint () =
+  with_surface (fun _config surface ->
+    List.iter
+      (fun (name, fields) ->
+         match
+           dispatch_text surface ~name
+             ~args:(`Assoc (("endpoint", `String "elsewhere") :: fields))
+         with
+         | Ok text -> Alcotest.failf "%s took an endpoint: %s" name text
+         | Error message ->
+           Alcotest.(check bool) (name ^ " names the refused argument: " ^ message) true
+             (Astring.String.is_infix ~affix:"endpoint" message))
+      [ "tool_read_file", [ "file_path", `String "notes.txt" ]
+      ; "tool_search_files", [ "pattern", `String "notes" ]
+      ])
 ;;
 
 (* A successful read proves descriptor translation reaches the runtime handler;
@@ -1867,6 +1900,8 @@ let () =
     [ ( "surface"
       , [ Alcotest.test_case "schemas are the descriptor schemas" `Quick
             test_schemas_are_the_descriptor_schemas
+        ; Alcotest.test_case "a review cannot name an endpoint" `Quick
+            test_a_review_cannot_name_an_endpoint
         ; Alcotest.test_case
             "read translates the advertised argument and refuses a malformed one"
             `Quick

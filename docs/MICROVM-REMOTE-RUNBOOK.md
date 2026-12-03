@@ -137,7 +137,8 @@ WARN 은 서버를 다시 띄운 뒤에야 새 shim 을 반영한다.
 
 게스트가 마운트하는 것: 설정 디렉터리(읽기 전용, `/tmp/masc-runtime/.masc/config`),
 GitHub identity 스냅샷, 작업 볼륨(`masc-keeper-work-<keeper>` →
-`/masc-work`), shim 디렉터리(읽기 전용, `/opt/masc-exec-shim`), 그리고
+`/masc-work`), shim 디렉터리(읽기 전용, `/opt/masc-exec-shim`), 자기 이미지의
+shim 설정 디렉터리(읽기 전용, `/opt/masc-exec-shim-config`), 그리고
 메모리 파일시스템 `/tmp`(`--tmpfs /tmp`). 마지막 것은 관측 상자가
 쓰는 스크래치 자리다. 루트는 읽기 전용이라 이게 없으면 상자 안의 명령은 아무
 데도 쓸 수 없다. 크기는 커널 기본값(게스트 메모리의 절반, 기본 게스트에서

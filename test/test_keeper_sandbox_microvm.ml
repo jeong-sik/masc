@@ -4828,6 +4828,19 @@ let test_the_shim_sidecar_decides_the_boot () =
   | Ok _ -> Alcotest.fail "a sidecar without a digest passed"
 ;;
 
+(* A layout as the shipped catalog states one: only the catalog's readers
+   make a layout. *)
+let layout ~path ~read_roots =
+  let list entries = "[" ^ String.concat ", " (List.map (Printf.sprintf "%S") entries) ^ "]" in
+  let shipped =
+    Printf.sprintf "[images.fixture]\npath = %s\nread_roots = %s\n" (list path) (list read_roots)
+  in
+  match Masc.Keeper_sandbox_image_catalog.shipped_layouts ~shipped with
+  | Ok [ (_, layout) ] -> layout
+  | Ok _ -> Alcotest.fail "the fixture catalog holds one image"
+  | Error e -> Alcotest.fail (Masc.Keeper_sandbox_image_catalog.load_error_to_string e)
+;;
+
 let test_shim_travels_read_only_with_its_config () =
   let args =
     M.shim_mount_args ~host_dir:"/host/.masc/microvm/shim"
@@ -4851,8 +4864,9 @@ let test_shim_travels_read_only_with_its_config () =
      host. *)
   let content =
     M.shim_config_content
-      ~path:[ "/home/opam/.opam/5.5/bin"; "/usr/local/bin"; "/usr/bin"; "/bin" ]
-      ~read_roots:[ "/home/opam/.opam" ]
+      (layout
+         ~path:[ "/home/opam/.opam/5.5/bin"; "/usr/local/bin"; "/usr/bin"; "/bin" ]
+         ~read_roots:[ "/home/opam/.opam" ])
   in
   Alcotest.(check string) "the whole config for the ocaml layout"
     "remote_root=/masc-work\n\
@@ -4866,7 +4880,7 @@ let test_shim_travels_read_only_with_its_config () =
     (List.exists (fun line -> String.starts_with ~prefix:"scratch_root=" line) (lines content));
   Alcotest.(check bool) "a layout with no read root writes no read_roots line" false
     (List.exists (fun line -> String.starts_with ~prefix:"read_roots=" line)
-       (lines (M.shim_config_content ~path:[ "/usr/bin"; "/bin" ] ~read_roots:[])));
+       (lines (M.shim_config_content (layout ~path:[ "/usr/bin"; "/bin" ] ~read_roots:[]))));
   (* The boot mounts the scratch at the shim's default scratch root: the
      same constant on both sides, so the box the shim builds has a place to
      write on the guest this argv boots. *)

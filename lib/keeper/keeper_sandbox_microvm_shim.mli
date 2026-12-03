@@ -52,9 +52,9 @@ val shim_mount_args : host_dir:string -> config_host_dir:string -> string list
 (** The shim directory at {!shim_guest_dir} and the image's config directory
     at {!shim_config_guest_dir}, both read-only. *)
 
-val shim_config_content : path:string list -> read_roots:string list -> string
-(** The config for a guest whose image keeps its toolchain on [path] and in
-    [read_roots] (its shipped catalog layout). *)
+val shim_config_content : Keeper_sandbox_image_catalog.layout -> string
+(** The config for a guest whose image has this layout. Only the catalog's
+    readers make a layout, so its entries fit on the config's lines. *)
 
 val shim_write_roots : string list
 (** The roots besides the request root and [read_roots] that the guest's

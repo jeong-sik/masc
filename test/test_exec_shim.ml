@@ -283,6 +283,18 @@ let test_parse_config_path_ok () =
       [ "/home/opam/.opam/5.5/bin"; "/usr/local/bin"; "/usr/bin"; "/bin" ]
       c.Exec_shim.payload_path
 
+(* A layout as the shipped catalog states one: only the catalog's readers
+   make a layout. *)
+let layout ~path ~read_roots =
+  let list entries = "[" ^ String.concat ", " (List.map (Printf.sprintf "%S") entries) ^ "]" in
+  let shipped =
+    Printf.sprintf "[images.fixture]\npath = %s\nread_roots = %s\n" (list path) (list read_roots)
+  in
+  match Masc.Keeper_sandbox_image_catalog.shipped_layouts ~shipped with
+  | Ok [ (_, layout) ] -> layout
+  | Ok _ -> fail "the fixture catalog holds one image"
+  | Error e -> fail (Masc.Keeper_sandbox_image_catalog.load_error_to_string e)
+
 (* The host writes a microVM guest's config itself (RFC
    effect-mode-stays-inside-the-keeper-root, D6), one per image from the
    shipped catalog (RFC guest-shim-config-follows-its-image D2). A guest runs
@@ -302,7 +314,7 @@ let test_each_shipped_image_config_is_accepted () =
     check (list string) "the shipped images" [ "base"; "ocaml" ] (List.map fst images);
     List.iter
       (fun (image, (layout : Catalog.layout)) ->
-         let content = Host.shim_config_content ~path:layout.path ~read_roots:layout.read_roots in
+         let content = Host.shim_config_content layout in
          match Exec_shim.parse_config content with
          | Error e ->
            fail (image ^ ": the shim refused its guest config: " ^ Exec_shim.Error.to_string e)
@@ -327,7 +339,7 @@ let test_the_guest_config_follows_the_image_layout () =
   let module Host = Masc.Keeper_sandbox_microvm_shim in
   List.iter
     (fun (label, path, read_roots) ->
-       let config = Host.shim_config_content ~path ~read_roots in
+       let config = Host.shim_config_content (layout ~path ~read_roots) in
        let roots_line =
          match read_roots with
          | [] -> ""
@@ -357,7 +369,7 @@ let test_the_guest_config_follows_the_image_layout () =
        shim names the entry it cannot run. *)
     let config =
       Host.shim_config_content
-        ~path:[ "/home/opam/.opam/5.5/bin"; "/usr/bin" ] ~read_roots:[ "/opt/sdk" ]
+        (layout ~path:[ "/home/opam/.opam/5.5/bin"; "/usr/bin" ] ~read_roots:[ "/opt/sdk" ])
     in
     match Exec_shim.parse_config config with
     | Ok _ -> fail "read roots that do not cover the PATH were accepted"

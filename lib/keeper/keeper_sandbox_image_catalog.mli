@@ -67,9 +67,9 @@ type layout = private
             all under the system roots. *)
   }
 (** Where an image's Dockerfile puts its toolchain. Only the shipped catalog
-    states it, and only {!shipped_layouts} and {!load} make one, so every entry
-    is absolute and holds no [':'] and no control character: the guest shim's
-    config joins entries with [':'] on one line. *)
+    states it, and only this module's readers make one, so every entry is
+    absolute, holds no [':'] and no control character, and does not end with
+    a space: the guest shim's config joins entries with [':'] on one line. *)
 
 type builds = (store * pinned) list
 
@@ -111,6 +111,7 @@ and layout_problem =
   | Not_absolute
   | Contains_colon
   | Contains_control_character
+  | Ends_with_space
 
 val parse_error_to_string : parse_error -> string
 

@@ -154,13 +154,13 @@ let roots_line key roots =
   | _ -> [ key ^ "=" ^ String.concat ":" roots ]
 ;;
 
-let shim_config_content ~path ~read_roots =
+let shim_config_content (layout : Keeper_sandbox_image_catalog.layout) =
   String.concat "\n"
     ( [ "remote_root=" ^ work_volume_guest_root
-      ; "path=" ^ String.concat ":" path
+      ; "path=" ^ String.concat ":" layout.path
       ; "env_allowlist=" ^ String.concat "," shim_env_allowlist
       ]
-    @ roots_line "read_roots" read_roots
+    @ roots_line "read_roots" layout.read_roots
     @ roots_line "write_roots" shim_write_roots
     @ [ "" ] )
 ;;

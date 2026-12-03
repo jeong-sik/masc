@@ -159,7 +159,15 @@ and config_failure_message = function
   | Recovery_lane_release_failed {primary; release_failure} ->
     "microvm_shim_config_recovery_lane_release_failed: "
     ^ Fs_compat.Publication_recovery.safe_lane_release_failure release_failure
-    ^ (match primary with None -> "" | Some error -> "; primary=" ^ error_message error)
+    ^ (match primary with
+       | None -> ""
+       (* The lane body fails only with its own image's config, which the
+          outer message names. *)
+       | Some (Config_unavailable {image = _; failure}) -> "; primary=" ^ config_failure_message failure
+       | Some
+           (( Invalid_base_path _ | Not_initialized | Initialization_conflict
+            | Initialization_failed _ | Verification_failed _ | Verification_invalidated
+            | Recovery_context_unavailable ) as error) -> "; primary=" ^ error_message error)
   | Recovery_io_failed error ->
     "microvm_shim_config_recovery_io_failed: " ^ safe_exception error
   | Recovery_registry_failed error ->
@@ -229,8 +237,13 @@ let check_startup_binary ~base =
 let recovery_namespace = "microvm-shim-recovery"
 
 (* Startup replacement and missing-file creation use the same durable owner.
-   A fresh registry is opened for each attempted publication: a cached ready
-   registry cannot discover an obligation created by a failed attempt. *)
+   Each image's file has its own owner, so a record one image's publication
+   left unresolved blocks only that image, and the refusal names it (RFC
+   guest-shim-config-follows-its-image D3). A fresh registry is opened for
+   each attempted publication: a cached ready registry cannot discover an
+   obligation created by a failed attempt. *)
+let lane_owner config = "microvm-shim-config-" ^ config.image
+
 let with_config_lane ~fs ~base config f =
   let dir = config_dir ~base config in
   let registry_root = Config_dir_resolver.masc_root ~base_path:base in
@@ -246,7 +259,7 @@ let with_config_lane ~fs ~base config f =
       let* registry = Fs_compat.Publication_recovery.open_namespaced_registry ~sw ~fs
           ~registry_root:Eio.Path.(fs / registry_root) ~namespace:recovery_namespace
         |> Result.map_error (fun error -> unavailable config (Recovery_registry_failed error)) in
-      match Fs_compat.Publication_recovery.with_lane ~registry ~owner:"microvm-shim-config"
+      match Fs_compat.Publication_recovery.with_lane ~registry ~owner:(lane_owner config)
           (fun recovery -> f ~sw ~parent ~target ~recovery) with
       | Error error -> Error (unavailable config (Recovery_lane_failed error))
       | Ok (Fs_compat.Publication_recovery.Lane_released result) -> result
@@ -359,16 +372,22 @@ let ensure_config_locked entry ~fs ~base =
        ensure_image_config_locked ~fs ~base config)
     (Ok ()) entry.images
 
+(* Every image's file is written even when an earlier one fails. Recovery
+   only creates a missing file and never replaces one, so a file this start
+   skipped would keep a previous release's bytes and refuse every guest until
+   the next start. The first failure is the answer. *)
 let initialize_files ~fs ~base images =
   let* () = check_startup_binary ~base in
+  let write config =
+    let* () = with_config_lane ~fs ~base config (fun ~sw:_ ~parent ~target ~recovery ->
+        Fs_compat.replace_capability_file ~recovery ~parent ~target config.content
+        |> Result.map_error (fun error -> unavailable config (Recovery_publication_failed error))) in
+    config.recovery_required := false;
+    Ok () in
   List.fold_left
-    (fun written config ->
-       let* () = written in
-       let* () = with_config_lane ~fs ~base config (fun ~sw:_ ~parent ~target ~recovery ->
-           Fs_compat.replace_capability_file ~recovery ~parent ~target config.content
-           |> Result.map_error (fun error -> unavailable config (Recovery_publication_failed error))) in
-       config.recovery_required := false;
-       Ok ())
+    (fun first config ->
+       let written = write config in
+       match first with Error _ -> first | Ok () -> written)
     (Ok ()) images
 
 (* Hold [config_lock] without Eio.Mutex poisoning while keeping the critical
@@ -414,8 +433,7 @@ let recover_initialization entry ~fs ~base =
 let initialize ~fs ~base_path ~images =
   Eio_guard.check_if_ready ();
   let* base = base_key ~base_path in
-  let configs = List.map (fun (image, (layout : Keeper_sandbox_image_catalog.layout)) ->
-      image, Shim.shim_config_content ~path:layout.path ~read_roots:layout.read_roots) images in
+  let configs = List.map (fun (image, layout) -> image, Shim.shim_config_content layout) images in
   let candidate = new_initialization ~fs ~base ~configs in
   let rec select () =
     let observed = Atomic.get initializations in

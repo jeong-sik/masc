@@ -20,9 +20,7 @@ path = ["/fixture/opam/bin", "/usr/bin", "/bin"]
 read_roots = ["/fixture/opam"]
 |}
 
-let expected_for images image =
-  let (layout : Catalog.layout) = List.assoc image images in
-  Shim.shim_config_content ~path:layout.path ~read_roots:layout.read_roots
+let expected_for images image = Shim.shim_config_content (List.assoc image images)
 
 let expected image = expected_for images image
 let guest_name = "masc-keeper-vm-fixture-none-12345678"
@@ -45,9 +43,9 @@ let config_of base image =
 let config base = config_of base "base"
 let recovery_root base =
   Filename.concat (Config_dir_resolver.masc_root ~base_path:base) "microvm-shim-recovery"
-let recovery_area base area =
+let recovery_area ?(image = "base") base area =
   Filename.concat (recovery_root base)
-    (Filename.concat "fs-publication-recovery/lanes/microvm-shim-config" area)
+    (Filename.concat ("fs-publication-recovery/lanes/microvm-shim-config-" ^ image) area)
 
 (* The bytes exactly as given: a shim built from any source. *)
 let install_built base bytes =
@@ -268,6 +266,47 @@ let test_corrupt_recovery_record_blocks_admission () = with_fixture (fun ~fs bas
     "corrupt recovery record\n" (read record);
   Alcotest.(check string) "config was preserved"
     (expected "base") (read (config base)))
+
+(* RFC guest-shim-config-follows-its-image D3: each image's file has its own
+   recovery lane, so a record one image left unresolved blocks only that image
+   and the refusal names it. A failed image does not stop a later image's
+   write: recovery never replaces a file, so a skipped one would keep a
+   previous release's bytes until the next start. *)
+let test_each_image_recovers_in_its_own_lane () = with_fixture (fun ~fs base ->
+  install base "fixture shim";
+  let fault = Recovery_test.parent_sync_dispatch_fault
+      ~exception_:(Unix.Unix_error (Unix.EIO, "fsync", "fixture")) in
+  (match Recovery_test.with_replace_dispatch_fault fault (fun () -> initialize fs base) with
+   | Error (Ready.Config_unavailable {image = "base"; failure = Ready.Recovery_publication_failed _}) -> ()
+   | Error error -> Alcotest.fail (Ready.error_message error)
+   | Ok () -> Alcotest.fail "uncertain publication was admitted");
+  Alcotest.(check string) "the image after the failed one was still written"
+    (expected "ocaml") (read (config_of base "ocaml"));
+  List.iter (fun image ->
+      Alcotest.(check int) (image ^ " keeps its record in its own lane") 1
+        (Array.length (Sys.readdir (recovery_area ~image base "owned"))))
+    [ "base"; "ocaml" ];
+  let owned = recovery_area ~image:"ocaml" base "owned" in
+  write (Filename.concat owned (Sys.readdir owned).(0)) "corrupt recovery record\n";
+  (match verify fs base with
+   | Error (Ready.Config_unavailable {image = "ocaml"; failure = Ready.Recovery_lane_failed _}) -> ()
+   | Error error -> Alcotest.fail (Ready.error_message error)
+   | Ok () -> Alcotest.fail "a corrupt record in the ocaml lane was accepted");
+  Alcotest.(check int) "base's record was settled in its own lane" 0
+    (Array.length (Sys.readdir (recovery_area base "owned"))))
+
+(* A first start that cannot make an image's config directory refuses every
+   guest and names that image. *)
+let test_an_unwritable_microvm_directory_names_the_image () = with_fixture (fun ~fs base ->
+  if Unix.geteuid () = 0 then Alcotest.skip ();
+  install base "fixture shim";
+  let microvm = Filename.dirname (shim_dir base) in
+  Unix.chmod microvm 0o555;
+  Fun.protect ~finally:(fun () -> Unix.chmod microvm 0o700) (fun () ->
+    match initialize fs base with
+    | Error (Ready.Config_unavailable {image = "base"; failure = Ready.Recovery_io_failed _}) -> ()
+    | Error error -> Alcotest.fail (Ready.error_message error)
+    | Ok () -> Alcotest.fail "a config directory that could not be made was accepted"))
 
 let test_missing_config_recovers_after_cached_verification () = with_fixture (fun ~fs base ->
   install base "fixture verified bytes";
@@ -524,6 +563,8 @@ let () = Alcotest.run "microvm startup and endpoint shim readiness"
     Alcotest.test_case "recovery registry stays outside guest mount" `Quick test_recovery_registry_is_outside_guest_mount;
     Alcotest.test_case "recovery namespace refuses symlinks" `Quick test_recovery_refuses_namespace_symlink;
     Alcotest.test_case "corrupt recovery record blocks admission" `Quick test_corrupt_recovery_record_blocks_admission;
+    Alcotest.test_case "each image recovers in its own lane" `Quick test_each_image_recovers_in_its_own_lane;
+    Alcotest.test_case "unwritable microvm directory names the image" `Quick test_an_unwritable_microvm_directory_names_the_image;
     Alcotest.test_case "cached endpoint repairs missing config" `Quick test_missing_config_recovers_after_cached_verification;
     Alcotest.test_case "changed or writable config is preserved" `Quick test_existing_config_is_not_overwritten_by_recovery;
     Alcotest.test_case "symlink config is preserved" `Quick test_config_symlink_is_preserved;

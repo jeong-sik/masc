@@ -57,11 +57,13 @@ and layout_problem =
   | Not_absolute
   | Contains_colon
   | Contains_control_character
+  | Ends_with_space
 
 let layout_problem_to_string = function
   | Not_absolute -> "is not an absolute path"
   | Contains_colon -> "contains ':', which separates entries in the guest shim's config"
   | Contains_control_character -> "contains a control character"
+  | Ends_with_space -> "ends with a space, which the guest shim drops from a line's last entry"
 
 let dotted = function [] -> "the catalog" | path -> String.concat "." path
 
@@ -192,13 +194,15 @@ let read_roots_key = "read_roots"
 (* The guest shim's config joins a list's entries with ':' on one line
    ([Keeper_sandbox_microvm_shim.shim_config_content]). An entry holding ':'
    would read back as two entries, and one holding a newline would add a line
-   of its own, such as another key. *)
+   of its own, such as another key. The shim trims each line's value, so a
+   space at the end of the last entry would be dropped without a word. *)
 let layout_entry ~path ~field value =
   let problem =
     if String.length value = 0 || value.[0] <> '/' then Some Not_absolute
     else if String.contains value ':' then Some Contains_colon
     else if String.exists (fun c -> Char.code c < 0x20 || Char.code c = 0x7f) value
     then Some Contains_control_character
+    else if value.[String.length value - 1] = ' ' then Some Ends_with_space
     else None
   in
   match problem with

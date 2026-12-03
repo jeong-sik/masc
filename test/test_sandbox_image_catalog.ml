@@ -554,6 +554,7 @@ let test_a_layout_entry_is_one_absolute_path () =
     ; ("an empty read root", "read_roots", "", Not_absolute)
     ; ("a ':' in a PATH entry", "path", "/opt/a:/opt/b", Contains_colon)
     ; ("a newline in a read root", "read_roots", "/opt/sdk\nenv_file=/x", Contains_control_character)
+    ; ("a space after the last PATH entry", "path", "/opt/sdk/bin ", Ends_with_space)
     ]
 
 (* A host file holds builds only: the layout is what the shipped Dockerfile

@@ -356,8 +356,8 @@ val logs_tail_argv_for :
     [kern.maxvnodes] of 263,168; measured writing 20,000 files on container
     1.3.1: ext4 volume 26 -> 26 host descriptors, virtiofs 26 -> 20,027.
     See the implementation for the panics this prevents. The static
-    [masc-exec-shim] and its config travel in one host directory mounted
-    read-only at {!shim_guest_dir}. *)
+    [masc-exec-shim] is mounted read-only at {!shim_guest_dir}, and the
+    config of the guest's image at {!shim_config_guest_dir}. *)
 
 val work_volume_guest_root : string
 
@@ -557,8 +557,8 @@ val shim_mount_args : host_dir:string -> config_host_dir:string -> string list
 (** The shim directory at {!shim_guest_dir} and the image's config directory
     at {!shim_config_guest_dir}, both read-only. *)
 
-val shim_config_content : path:string list -> read_roots:string list -> string
-(** [remote_root=<work root>], [path=] the image's [path] joined with [':'],
+val shim_config_content : Keeper_sandbox_image_catalog.layout -> string
+(** [remote_root=<work root>], [path=] the layout's [path] joined with [':'],
     [env_allowlist=<config env names + GIT_CONFIG_GLOBAL>], and the two roots
     of the guest's Effect box, [read_roots=] and [write_roots=] (RFC
     effect-mode-stays-inside-the-keeper-root D6; see the module that holds

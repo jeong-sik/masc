@@ -8,6 +8,7 @@
   keeper_operator_interrupt
   keeper_registry_types_decision
   keeper_registry_types_turn_phase
+  keeper_turn_phase_laws
   keeper_id
   keeper_runtime_manifest_types
   keeper_lifecycle_events

@@ -96,31 +96,7 @@ type digest_observation = Dashboard_projection_read.observation = {
     transition, including typed storage completeness. Display-only age growth
     is not a refresh deadline. *)
 
-type operator_digest_observer = {
-  observe_digest : 'a.
-    ?actor:string ->
-    ?target_type:string ->
-    ?target_id:string ->
-    ?include_workers:bool ->
-    'a Tool_operator.context ->
-    (digest_observation, string) result;
-}
-
 val register_operator_snapshot_json : operator_snapshot_fn -> unit
-
-val register_operator_digest_observer : operator_digest_observer -> unit
-
-val operator_snapshot_json :
-  ?read_policy:Dashboard_projection_read.t ->
-  ?actor:string ->
-  ?view:string ->
-  ?include_messages:bool ->
-  ?include_keepers:bool ->
-  ?include_summary_fields:bool ->
-  ?lightweight_summary:bool ->
-  'a Tool_operator.context ->
-  Yojson.Safe.t
-(** Product JSON facade over the registered request/Current reader. *)
 
 val operator_snapshot_observation :
   ?actor:string ->
@@ -132,22 +108,6 @@ val operator_snapshot_observation :
   'a Tool_operator.context -> Dashboard_projection_read.observation
 (** Always requests Current and requires [Observed]. The returned rows,
     read completeness and semantic deadline belong to that same read. *)
-
-val operator_digest_observation :
-  ?actor:string ->
-  ?target_type:string ->
-  ?target_id:string ->
-  ?include_workers:bool ->
-  'a Tool_operator.context ->
-  (digest_observation, string) result
-
-val operator_digest_json :
-  ?actor:string ->
-  ?target_type:string ->
-  ?target_id:string ->
-  ?include_workers:bool ->
-  'a Tool_operator.context ->
-  (Yojson.Safe.t, string) result
 
 module For_test : sig
   val with_current_keeper_observations :

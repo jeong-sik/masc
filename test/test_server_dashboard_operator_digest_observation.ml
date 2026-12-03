@@ -18,8 +18,7 @@ let announced_execution ~state payload =
   | `Null | `Bool true | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _ -> payload
 
 let () =
-  Dashboard_projection_cache.register_operator_snapshot_json {snapshot = Operator_control.snapshot_read};
-  Dashboard_projection_cache.register_operator_digest_observer {observe_digest = Operator_control.observe}
+  Dashboard_projection_cache.register_operator_snapshot_json {snapshot = Operator_control.snapshot_read}
 
 let with_owner f = Eio_main.run (fun env ->
   let previous_fs = Fs_compat.get_fs_opt () in

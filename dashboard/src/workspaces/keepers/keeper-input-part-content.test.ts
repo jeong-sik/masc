@@ -15,6 +15,7 @@ const mergedAt = '2026-12-03T12:34:50Z'
 const factVersion = 'sha256:' + 'a'.repeat(64)
 const memoryId = 'sha256:' + 'f'.repeat(64)
 const retrievalId = '019abc01-e34a-7500-b8d9-94de1ca1c79a'
+const searchToolUseId = 'captured-search-call'
 const capturedReply = { keeper: 'test-keeper', turnRef: 'trace#48' }
 const worldFact = {
   fact_id: 'wf-' + 'a'.repeat(24),
@@ -120,11 +121,10 @@ function capturedSearch(
   overrides: { readonly result?: Record<string, unknown>; readonly block?: Record<string, unknown> } = {},
 ) {
   const payload = { query: '공차', source: 'all', matches, match_count: matches.length, retrieval_id: receipt, ...overrides.result }
-  const toolCallId = 'captured-search-call'
   const text = JSON.stringify({
-    role: 'tool', tool_call_id: toolCallId,
+    role: 'tool', tool_call_id: searchToolUseId,
     content_blocks: [{
-      type: 'tool_result', tool_use_id: toolCallId, is_error: false,
+      type: 'tool_result', tool_use_id: searchToolUseId, is_error: false,
       ...(contentMatches === null ? {} : { content: JSON.stringify({ ...payload, matches: contentMatches }) }),
       tool_result_json: payload, ...overrides.block,
     }],
@@ -626,7 +626,8 @@ describe('captured memory input evidence', () => {
       } },
       block: { tool_result_json: undefined },
     })
-    const view = render(html`<${KeeperInputPartContent} part=${capture.part} text=${capture.text} capturedReply=${capturedReply} />`)
+    const view = render(html`<${KeeperInputPartContent} ...${capture} capturedReply=${capturedReply}
+      memorySearchToolUseId=${searchToolUseId} />`)
     expect(view.getByText('검색어').nextElementSibling?.textContent).toBe('공차')
     expect(view.getByText('검색 범위').nextElementSibling?.textContent).toBe('현재 기억')
     expect(view.getByText('이 요청의 반환 건수').nextElementSibling?.textContent).toBe('2건')
@@ -640,7 +641,8 @@ describe('captured memory input evidence', () => {
 
   it('shows a captured query that returned no hits', () => {
     const capture = capturedSearch([], undefined, [], { result: { source: 'history', no_match: true } })
-    const view = render(html`<${KeeperInputPartContent} part=${capture.part} text=${capture.text} />`)
+    const view = render(html`<${KeeperInputPartContent} ...${capture} capturedReply=${capturedReply}
+      memorySearchToolUseId=${searchToolUseId} />`)
     expect(view.getByText('검색 범위').nextElementSibling?.textContent).toBe('대화 기록')
     expect(view.getByText('이 요청의 반환 건수').nextElementSibling?.textContent).toBe('0건')
     expect(view.queryByRole('list', { name: '기억 검색 반환 순서' })).toBeNull()
@@ -648,17 +650,24 @@ describe('captured memory input evidence', () => {
 
   it('keeps readable memory text without describing searches from a missing or disagreeing capture', () => {
     const matches = [currentMemory()]
+    const genuineShape = capturedSearch(matches, retrievalId)
     const mirrorOnly = capturedSearch(matches, retrievalId, null)
     const wrongToolCall = capturedSearch(matches, retrievalId, matches, { block: { tool_use_id: 'other-call' } })
+    const structured = capturedSearch(matches, retrievalId, matches, { block: { content_blocks: [] } })
     const divergent = capturedSearch(matches, retrievalId, [currentMemory({ text: '다른 공차 기록' })])
     const wrongCount = capturedSearch(matches, retrievalId, matches, { result: { match_count: 3 } })
     const unknownScope = capturedSearch(matches, retrievalId, matches, { result: { source: 'unsupported' } })
     const duplicateQuery = capturedSearch(matches, retrievalId, matches, { block: {
       content: `{"query":"오래된 문구","query":"공차","source":"all","matches":${JSON.stringify(matches)},"match_count":1}`,
     } })
-    const view = render(html`<${KeeperInputPartContent} ...${mirrorOnly} capturedReply=${capturedReply} />`)
-    for (const capture of [mirrorOnly, wrongToolCall, divergent, wrongCount, unknownScope, duplicateQuery]) {
-      view.rerender(html`<${KeeperInputPartContent} ...${capture} capturedReply=${capturedReply} />`)
+    const view = render(html`<${KeeperInputPartContent} ...${genuineShape} capturedReply=${capturedReply} />`)
+    expect(view.queryByText('검색어')).toBeNull()
+    view.rerender(html`<${KeeperInputPartContent} ...${genuineShape} capturedReply=${capturedReply}
+      memorySearchToolUseId="verified-other-tool" />`)
+    expect(view.queryByText('검색어')).toBeNull()
+    for (const capture of [mirrorOnly, wrongToolCall, structured, divergent, wrongCount, unknownScope, duplicateQuery]) {
+      view.rerender(html`<${KeeperInputPartContent} ...${capture} capturedReply=${capturedReply}
+        memorySearchToolUseId=${searchToolUseId} />`)
       expect(view.queryByText('검색어')).toBeNull()
       expect(view.queryByText('이 요청의 반환 건수')).toBeNull()
       expect(view.getByText('정정한 공차는 9121µs입니다.')).toBeTruthy()
@@ -739,7 +748,7 @@ describe('captured memory input evidence', () => {
     expect(view.queryByRole('alert')).toBeNull()
   })
 
-  it('cancels the formation read when the captured input part closes', async () => {
+  it('reads verified search details in the existing part request and cancels formation on close', async () => {
     const capture = capturedSearch([currentMemory()], retrievalId)
     const snapshot: ProviderInputSnapshot = {
       ...capturedReply, traceId: 'trace', absoluteTurn: 48, runtimeProfile: 'local', capturedAt: 1800000200,
@@ -750,7 +759,7 @@ describe('captured memory input evidence', () => {
       parts: [capture.part], replyRequest: { nodeId: 'provider-48' }, automaticMemoryDigest: null, automaticWorldRecall: null,
     }
     let formationSignal: AbortSignal | null = null
-    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+    const request = vi.fn(async (input: string, init?: RequestInit) => {
       if (input.includes('/memory-formation?')) {
         formationSignal = init?.signal ?? null
         return new Promise<Response>((_resolve, reject) => {
@@ -764,11 +773,16 @@ describe('captured memory input evidence', () => {
         turn_ref: capturedReply.turnRef,
         part: capture.part,
         text: capture.text,
+        memory_search_tool_use_id: searchToolUseId,
       })
-    }))
+    })
+    vi.stubGlobal('fetch', request)
     const view = render(html`<${KeeperProviderInputParts} snapshot=${snapshot} showReplyEvidence=${true} />`)
     const part = view.getByTestId('keeper-prompt-part') as HTMLDetailsElement
     part.open = true
+    expect((await view.findByText('검색어')).nextElementSibling?.textContent).toBe('공차')
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls[0]?.[0]).toContain('&index=4&reply_evidence=1')
     fireEvent.click(await view.findByRole('button', { name: '형성 기록' }))
     await waitFor(() => expect(formationSignal).not.toBeNull())
     part.open = false

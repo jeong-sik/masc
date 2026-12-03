@@ -431,6 +431,7 @@ let handle_prompt_diff_get state req reqd name =
 ;;
 
 let handle_provider_input_part_get state req reqd name =
+  let include_reply_evidence = Server_utils.query_param req "reply_evidence" = Some "1" in
   handle_provider_input_get
     state
     req
@@ -445,12 +446,18 @@ let handle_provider_input_part_get state req reqd name =
          | Some index when index >= 0 ->
            Ok
              (fun () ->
-               Keeper_provider_input_snapshot.read_part
-                 ~config
-                 ~keeper
-                 ~turn_ref
-                 ~index
-               |> Result.map Keeper_provider_input_snapshot.part_content_to_json)
+               let module Snapshot = Keeper_provider_input_snapshot in
+               if include_reply_evidence then
+                 let open Result.Syntax in
+                 let* manifest = Snapshot.read_manifest ~config ~keeper ~turn_ref in
+                 let+ part = Snapshot.read_manifest_part ~config ~keeper ~turn_ref ~index manifest in
+                 let memory_search_tool_use_id =
+                   Server_dashboard_http_keeper_memory_formation.captured_search_tool_use_id ~config manifest part
+                 in
+                 Snapshot.part_content_to_json ?memory_search_tool_use_id part
+               else
+                 Snapshot.read_part ~config ~keeper ~turn_ref ~index
+                 |> Result.map (fun part -> Snapshot.part_content_to_json part))
          | Some _ | None ->
            Error (Printf.sprintf "invalid index: %s" raw_index)))
 ;;

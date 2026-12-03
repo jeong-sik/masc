@@ -768,12 +768,16 @@ let test_reply_memory_formation () =
   in
   let payload =
     `Assoc
-      [ "retrieval_id", `String retrieval_id
+      [ "query", `String "ordinary port"
+      ; "source", `String "current"
+      ; "match_count", `Int 1
+      ; "retrieval_id", `String retrieval_id
       ; "matches", `List
           [ `Assoc
               [ "store", `String "current_memory_snapshot"
               ; "memory_id", `String memory_id
               ; "fact_version", `String fact_version
+              ; "text", `String ordinary_claim
               ] ]
       ]
   in
@@ -784,7 +788,11 @@ let test_reply_memory_formation () =
   let store_capture turn ~result ~name ~reply_request_node_id =
     let assistant =
       Message.make_message ~role:Assistant
-        [ ToolUse { id = tool_use_id; name; input = `Assoc [] } ]
+        [ ToolUse
+            { id = tool_use_id; name
+            ; input = `Assoc [ "query", `String "ordinary port"; "source", `String "current" ]
+            }
+        ]
     in
     Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id
       ~absolute_turn:turn ~runtime_profile:"local" ~wire ~reply_request_node_id
@@ -802,6 +810,13 @@ let test_reply_memory_formation () =
     Message.tool_result_msg ~tool_use_id ~content:"text on the wire" ~json:payload ()
   in
   store_capture 5 ~result:json_only ~name:memory_tool_name ~reply_request_node_id:exact_reply;
+  let structured_result =
+    match tool_result.content with
+    | [ ToolResult result ] ->
+      { tool_result with content = [ ToolResult { result with content_blocks = Some [ Text payload_text ] } ] }
+    | _ -> fail "expected one tool result in the fixture"
+  in
+  store_capture 6 ~result:structured_result ~name:memory_tool_name ~reply_request_node_id:exact_reply;
   let path ?(index = "2") ?(version = fact_version) turn =
     let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:turn in
     Uri.with_query'
@@ -819,6 +834,39 @@ let test_reply_memory_formation () =
     check int label expected status;
     raw
   in
+  let part_path ?(reply_evidence = false) turn =
+    let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:turn in
+    let query = [ "turn_ref", Ids.Turn_ref.to_string turn_ref; "index", "2" ] in
+    let query = if reply_evidence then ("reply_evidence", "1") :: query else query in
+    Uri.with_query' (Uri.of_string ("/api/v1/keepers/" ^ keeper_name ^ "/provider-input/part")) query
+    |> Uri.to_string
+  in
+  let read_part ?reply_evidence turn message =
+    let fields =
+      expect "captured raw result is readable" admin (part_path ?reply_evidence turn) 200
+      |> json_body |> Yojson.Safe.Util.to_assoc
+    in
+    check bool "raw result text remains byte-for-byte intact" true
+      (List.assoc_opt "text" fields = Some (`String (Snapshot.payload_bytes (Snapshot.message_payload message))));
+    fields
+  in
+  let evidence_field = "memory_search_tool_use_id" in
+  let bare_fields = read_part 1 tool_result in
+  let evidence_fields = read_part ~reply_evidence:true 1 tool_result in
+  check bool "the generic part has no reply evidence" false (List.mem_assoc evidence_field bare_fields);
+  check (option string) "the evidence names the captured memory-search call"
+    (Some tool_use_id)
+    (List.assoc_opt evidence_field evidence_fields |> Option.map Yojson.Safe.Util.to_string);
+  check bool "opt-in preserves all other part response fields" true
+    (Yojson.Safe.equal (`Assoc bare_fields) (`Assoc (List.remove_assoc evidence_field evidence_fields)));
+  List.iter (fun (turn, message, label) ->
+    let fields = read_part ~reply_evidence:true turn message in
+    check bool label false (List.mem_assoc evidence_field fields))
+    [ 2, tool_result, "an unbound reply has no search-call evidence"
+    ; 3, tool_result, "another tool emitting the same bytes has no search-call evidence"
+    ; 6, structured_result, "a structured tool result has no plain-search evidence"
+    ];
+  ignore (expect "reply evidence preserves private part access" worker (part_path ~reply_evidence:true 1) 403 : string);
   ignore (expect "anonymous" [] (path 1) 401 : string);
   ignore (expect "ordinary worker" worker (path 1) 403 : string);
   ignore (expect "wrong workspace" admin

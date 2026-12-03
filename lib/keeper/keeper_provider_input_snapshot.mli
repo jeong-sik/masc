@@ -209,7 +209,7 @@ val part_schema : string
 val manifest_to_json : ?include_reply_evidence:bool -> manifest -> Yojson.Safe.t
 (** The existing manifest shape is the default. Clients that understand exact
     reply input may opt into the additional [reply_request] field. *)
-val part_content_to_json : part_content -> Yojson.Safe.t
+val part_content_to_json : ?memory_search_tool_use_id:string -> part_content -> Yojson.Safe.t
 
 (** {1 Payloads} *)
 

@@ -107,8 +107,11 @@ function isSearchScope(value: unknown): value is keyof typeof SEARCH_SCOPES {
   return typeof value === 'string' && Object.hasOwn(SEARCH_SCOPES, value)
 }
 
-function capturedMemorySearch(block: Record<string, unknown>, visible: unknown, toolCallId: string | null): SearchEvidence | null {
-  if (!toolCallId?.trim() || block.tool_use_id !== toolCallId || block.is_error !== false
+function capturedMemorySearch(
+  block: Record<string, unknown>, visible: unknown, toolCallId: string,
+): SearchEvidence | null {
+  if (!toolCallId.trim() || block.tool_use_id !== toolCallId || block.is_error !== false
+    || block.content_blocks != null
     || typeof block.content !== 'string' || !isRecord(visible) || typeof visible.query !== 'string'
     || !isSearchScope(visible.source) || !Array.isArray(visible.matches) || visible.match_count !== visible.matches.length
     || (visible.truncated !== undefined && typeof visible.truncated !== 'boolean')) return null
@@ -162,7 +165,9 @@ function readMemoryBlock(payload: unknown, toolTextPayload: unknown, search: Sea
   return { kind: 'memory', matches, search, retrievalId, toolTextMatches }
 }
 
-function readContentBlock(block: unknown, soleToolCallId: string | null): ReadableBlock | null {
+function readContentBlock(
+  block: unknown, soleToolCallId: string | null, memorySearchToolUseId: string | null,
+): ReadableBlock | null {
   if (!isRecord(block)) return null
   if (block.type === 'text' && typeof block.text === 'string') {
     return { kind: 'text', text: block.text }
@@ -174,8 +179,9 @@ function readContentBlock(block: unknown, soleToolCallId: string | null): Readab
   const payload = block.tool_result_json ?? textPayload
   const world = soleToolCallId === null ? null : capturedWorldFact(block, textPayload, soleToolCallId)
   if (world !== null) return { kind: 'world', fact: world, text: JSON.stringify(payload, null, 2) }
-  const memory = readMemoryBlock(payload, block.tool_result_json === null ? undefined : textPayload,
-    capturedMemorySearch(block, textPayload, soleToolCallId))
+  const search = soleToolCallId !== null && soleToolCallId === memorySearchToolUseId
+    ? capturedMemorySearch(block, textPayload, soleToolCallId) : null
+  const memory = readMemoryBlock(payload, block.tool_result_json === null ? undefined : textPayload, search)
   if (memory !== null) return memory
   if (isRecord(payload) || Array.isArray(payload)) {
     return { kind: 'json', text: JSON.stringify(payload, null, 2) }
@@ -183,7 +189,7 @@ function readContentBlock(block: unknown, soleToolCallId: string | null): Readab
   return typeof text === 'string' ? { kind: 'text', text } : null
 }
 
-function readMessage(part: ProviderInputPart, text: string): readonly ReadableBlock[] {
+function readMessage(part: ProviderInputPart, text: string, memorySearchToolUseId: string | null): readonly ReadableBlock[] {
   if (part.kind !== 'message') return []
   const message = parseJson(text)
   if (!isRecord(message) || message.role !== part.role || !Array.isArray(message.content_blocks)) return []
@@ -191,7 +197,7 @@ function readMessage(part: ProviderInputPart, text: string): readonly ReadableBl
     ? message.tool_call_id : null
   const blocks: ReadableBlock[] = []
   for (const block of message.content_blocks) {
-    const readable = readContentBlock(block, soleToolCallId)
+    const readable = readContentBlock(block, soleToolCallId, memorySearchToolUseId)
     if (readable !== null) blocks.push(readable)
   }
   return blocks
@@ -332,14 +338,15 @@ function ReadablePartBlock({ block, capturedReply, index }: {
   }
 }
 
-export function KeeperInputPartContent({ part, text, capturedReply }: {
+export function KeeperInputPartContent({ part, text, capturedReply, memorySearchToolUseId = null }: {
   readonly part: ProviderInputPart
   readonly text: string
   readonly capturedReply?: CapturedReply
+  readonly memorySearchToolUseId?: string | null
 }) {
-  const blocks = readMessage(part, text)
-  if (blocks.length === 0) return html`<pre class="mono kpt-pre">${text}</pre>`
   const replyToolResult = part.kind === 'message' && part.role === 'tool' ? capturedReply : undefined
+  const blocks = readMessage(part, text, replyToolResult ? memorySearchToolUseId : null)
+  if (blocks.length === 0) return html`<pre class="mono kpt-pre">${text}</pre>`
 
   return html`
     <div class="kpt-input-readable">

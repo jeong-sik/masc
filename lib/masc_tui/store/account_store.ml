@@ -54,6 +54,7 @@ type t = {
   last_verification : (string * Wire_account.account_verify_response) option;
   cursor : cursor option;
   scroll_offset : int;
+  operator_removal_sequence : int;
   operator_removal : operator_removal option;
 }
 
@@ -68,6 +69,7 @@ let empty =
     last_verification = None;
     cursor = None;
     scroll_offset = 0;
+    operator_removal_sequence = 0;
     operator_removal = None;
   }
 
@@ -306,6 +308,10 @@ let move_selection ~rows ~delta t =
     | Some row -> { t with cursor = Some (On_row row); scroll_offset = 0 }
     | None -> { t with cursor = None }
 
+let keep_sent_removal = function
+  | Some { removal_phase = Removal_removing _; _ } as pending -> pending
+  | Some { removal_phase = (Removal_reading | Removal_read _); _ } | None -> None
+
 let open_operator_detail ~rows t =
   match effective_cursor ~rows t with
   | Some (Operator_detail _) -> Some t
@@ -315,7 +321,7 @@ let open_operator_detail ~rows t =
           t with
           cursor = Some (Operator_detail scope_id);
           scroll_offset = 0;
-          operator_removal = None;
+          operator_removal = keep_sent_removal t.operator_removal;
         }
   | Some (On_row (Own_account _)) | None -> None
 
@@ -327,7 +333,7 @@ let close_operator_detail ~rows t =
           t with
           cursor = Some (On_row (Operator_account scope_id));
           scroll_offset = 0;
-          operator_removal = None;
+          operator_removal = keep_sent_removal t.operator_removal;
         }
   | Some (On_row _) | None -> None
 

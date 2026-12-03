@@ -316,10 +316,12 @@ type post_request =
       model : string;
     }
   | Post_setup_account_removal_preview of {
+      request_id : int;
       scope_id : string;  (** the operator account the preview is for *)
       integration_id : string;
     }
   | Post_setup_account_remove of {
+      request_id : int;
       scope_id : string;
       integration_id : string;
       revision : string;  (** the revision its preview answered with *)
@@ -1290,9 +1292,9 @@ let post_request_body = function
       Wire_account.encode_key_register ~integration_id ~key
   | Post_setup_account_verify { provider_account_id; model } ->
       Wire_account.encode_account_verify ~provider_account_id ~model
-  | Post_setup_account_removal_preview { scope_id = _; integration_id } ->
+  | Post_setup_account_removal_preview { integration_id; _ } ->
       Wire_runtime.encode_account_removal_preview ~integration_id
-  | Post_setup_account_remove { scope_id = _; integration_id; revision } ->
+  | Post_setup_account_remove { integration_id; revision; _ } ->
       Wire_runtime.encode_account_remove ~integration_id ~revision
   | Post_setup_login_start
       { owner = (_ : Wire_runtime.setup_login_owner); attempt = _; integration_id; account_ref;

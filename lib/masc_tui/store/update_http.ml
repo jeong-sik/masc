@@ -5669,96 +5669,75 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) next
       , cmds )
-  | Msg.Reply_setup_account_removal_preview { scope_id; result } -> (
-      (* Only the preview the detail still waits for is shown; Esc or another
-         detail drops a late answer. *)
-      let waiting =
-        match m.account.operator_removal with
-        | Some { Account_store.removal_scope_id; removal_phase = Account_store.Removal_reading } ->
-            String.equal removal_scope_id scope_id
-        | Some
-            {
-              removal_phase = (Account_store.Removal_read _ | Account_store.Removal_removing _);
-              _;
-            }
-        | None ->
-            false
-      in
-      match result with
-      | Ok preview ->
-          if waiting then
-            ( {
-                m with
-                account =
-                  {
-                    m.account with
-                    operator_removal =
-                      Some
-                        {
-                          Account_store.removal_scope_id = scope_id;
-                          removal_phase = Account_store.Removal_read preview;
-                        };
-                    scroll_offset = 0;
-                  };
-              }
-            , [] )
-          else (m, [])
-      | Error err ->
-          let m =
-            if waiting then { m with account = { m.account with operator_removal = None } }
-            else m
-          in
-          let next, cmds =
-            record_http_incident ~now ~source:(Health.Source_runtime "account_removal")
-              ~context:(Say.make ~ko:"운영자 계정 삭제 미리 보기" ~en:"Operator account removal preview")
-              err m
-          in
-          ( Model.with_toast ~now ~level:Model.Toast_error
-              (Msg.http_error_summary err) next
-          , cmds ))
-  | Msg.Reply_setup_account_remove { scope_id; result } -> (
-      let account =
-        match m.account.operator_removal with
-        | Some { Account_store.removal_scope_id; _ } when String.equal removal_scope_id scope_id ->
-            { m.account with operator_removal = None }
-        | Some _ | None -> m.account
-      in
-      let m = { m with account } in
-      match result with
-      | Ok () ->
-          (* The removed account's detail closes; its row leaves the list when
-             the accounts are read again. *)
-          let rows = Operator_accounts.visible_rows m in
-          let account =
-            match Account_store.operator_detail ~rows m.account with
-            | Some open_scope when String.equal open_scope scope_id ->
-                Option.value ~default:m.account
-                  (Account_store.close_operator_detail ~rows m.account)
-            | Some _ | None -> m.account
-          in
-          let accounts =
-            if Rbac_policy.can_fetch_get m.auth_session Cmd.Get_runtime_accounts then
-              [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_accounts } ]
-            else []
-          in
-          ( Model.with_toast ~now ~level:Model.Toast_success
-              (Say.make ~ko:"운영자 계정을 지웠습니다" ~en:"Operator account removed")
-              { m with account }
-          , [
-              Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_setup_inventory };
-              Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
-              Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_config_raw };
-            ]
-            @ accounts )
-      | Error err ->
-          let next, cmds =
-            record_http_incident ~now ~source:(Health.Source_runtime "account_removal")
-              ~context:(Say.make ~ko:"운영자 계정 삭제" ~en:"Remove operator account")
-              err m
-          in
-          ( Model.with_toast ~now ~level:Model.Toast_error
-              (Msg.http_error_summary err) next
-          , cmds ))
+  | Msg.Reply_setup_account_removal_preview { request_id; scope_id; result } -> (
+      match m.account.operator_removal with
+      | Some ({ Account_store.removal_scope_id; removal_phase = Account_store.Removal_reading } as removal)
+        when m.account.operator_removal_sequence = request_id
+             && String.equal removal_scope_id scope_id -> (
+          match result with
+          | Ok preview ->
+              let operator_removal =
+                Some { removal with removal_phase = Account_store.Removal_read preview }
+              in
+              ( { m with account = { m.account with operator_removal; scroll_offset = 0 } }
+              , [] )
+          | Error err ->
+              let m = { m with account = { m.account with operator_removal = None } } in
+              let next, cmds =
+                record_http_incident ~now ~source:(Health.Source_runtime "account_removal")
+                  ~context:(Say.make ~ko:"운영자 계정 삭제 미리 보기" ~en:"Operator account removal preview")
+                  err m
+              in
+              ( Model.with_toast ~now ~level:Model.Toast_error
+                  (Msg.http_error_summary err) next
+              , cmds ))
+      | Some { removal_phase = (Account_store.Removal_reading | Removal_read _ | Removal_removing _); _ }
+      | None ->
+          (m, []))
+  | Msg.Reply_setup_account_remove { request_id; scope_id; result } -> (
+      match m.account.operator_removal with
+      | Some { Account_store.removal_scope_id; removal_phase = Account_store.Removal_removing _ }
+        when m.account.operator_removal_sequence = request_id
+             && String.equal removal_scope_id scope_id -> (
+          let m = { m with account = { m.account with operator_removal = None } } in
+          match result with
+          | Ok () ->
+              (* The removed account's detail closes; its row leaves the list when
+                 the accounts are read again. *)
+              let rows = Operator_accounts.visible_rows m in
+              let account =
+                match Account_store.operator_detail ~rows m.account with
+                | Some open_scope when String.equal open_scope scope_id ->
+                    Option.value ~default:m.account
+                      (Account_store.close_operator_detail ~rows m.account)
+                | Some _ | None -> m.account
+              in
+              let accounts =
+                if Rbac_policy.can_fetch_get m.auth_session Cmd.Get_runtime_accounts then
+                  [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_accounts } ]
+                else []
+              in
+              ( Model.with_toast ~now ~level:Model.Toast_success
+                  (Say.make ~ko:"운영자 계정을 지웠습니다" ~en:"Operator account removed")
+                  { m with account }
+              , [
+                  Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_setup_inventory };
+                  Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
+                  Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_config_raw };
+                ]
+                @ accounts )
+          | Error err ->
+              let next, cmds =
+                record_http_incident ~now ~source:(Health.Source_runtime "account_removal")
+                  ~context:(Say.make ~ko:"운영자 계정 삭제" ~en:"Remove operator account")
+                  err m
+              in
+              ( Model.with_toast ~now ~level:Model.Toast_error
+                  (Msg.http_error_summary err) next
+              , cmds ))
+      | Some { removal_phase = (Account_store.Removal_reading | Removal_read _ | Removal_removing _); _ }
+      | None ->
+          (m, []))
   | Msg.Reply_runtime_probe (Ok probe) ->
       ( {
           m with

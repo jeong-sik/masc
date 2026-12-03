@@ -437,10 +437,12 @@ type http_reply =
       result : (unit, http_error) result;
     }
   | Reply_setup_account_removal_preview of {
+      request_id : int;
       scope_id : string;
       result : (Wire_runtime.account_removal_preview, http_error) result;
     }
   | Reply_setup_account_remove of {
+      request_id : int;
       scope_id : string;
       result : (unit, http_error) result;
     }

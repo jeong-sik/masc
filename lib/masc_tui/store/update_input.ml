@@ -1050,7 +1050,7 @@ let dispatch_account_overlay_key ~now (m : Model.t)
         let warn ~ko ~en =
           (Model.with_toast ~now ~level:Model.Toast_warning (Say.make ~ko ~en) m, [])
         in
-        let send req removal_phase =
+        let send ~request_id req removal_phase =
           match Rbac_policy.decide_post m.auth_session req with
           | Rbac.Denied reason ->
               ( Model.with_toast ~now ~level:Model.Toast_warning
@@ -1067,6 +1067,7 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                   account =
                     {
                       account with
+                      operator_removal_sequence = request_id;
                       operator_removal =
                         Some
                           { Account_store.removal_scope_id = acct.scope_id; removal_phase };
@@ -1075,13 +1076,15 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                 }
               , [ Cmd.Http_post { epoch = m.epoch; req } ] )
         in
-        match Operator_accounts.removal_of m acct with
-        | None -> (
+        match m.account.operator_removal, Operator_accounts.removal_of m acct with
+        | Some { removal_phase = Account_store.Removal_removing _; _ }, _ -> (m, [])
+        | _, None -> (
             match Operator_accounts.removal_target acct with
             | Operator_accounts.Remove_provider integration_id ->
-                send
+                let request_id = m.account.operator_removal_sequence + 1 in
+                send ~request_id
                   (Cmd.Post_setup_account_removal_preview
-                     { scope_id = acct.scope_id; integration_id })
+                     { request_id; scope_id = acct.scope_id; integration_id })
                   Account_store.Removal_reading
             | Operator_accounts.Remove_by_key ->
                 warn ~ko:"API 키 계정은 여기서 지우지 않습니다 ([u] 운영자 키)"
@@ -1094,19 +1097,21 @@ let dispatch_account_overlay_key ~now (m : Model.t)
             | Operator_accounts.Remove_without_provider ->
                 warn ~ko:"이 계정에는 지울 provider 가 없습니다"
                   ~en:"This account has no provider to remove")
-        | Some
+        | _, Some
             (Account_store.Removal_read
                ({ Wire_runtime.removal_state = Wire_runtime.Removal_removable _; _ } as
                 preview)) ->
-            send
+            let request_id = m.account.operator_removal_sequence in
+            send ~request_id
               (Cmd.Post_setup_account_remove
                  {
+                   request_id;
                    scope_id = acct.scope_id;
                    integration_id = preview.Wire_runtime.removal_integration_id;
                    revision = preview.Wire_runtime.removal_revision;
                  })
               (Account_store.Removal_removing preview)
-        | Some
+        | _, Some
             ( Account_store.Removal_reading
             | Account_store.Removal_removing _
             | Account_store.Removal_read
@@ -1357,7 +1362,9 @@ let dispatch_account_overlay_key ~now (m : Model.t)
         match
           Option.bind (Operator_accounts.detail_account m) (Operator_accounts.removal_of m)
         with
-        | Some _ -> Some ({ m with account = { m.account with operator_removal = None } }, [])
+        | Some (Account_store.Removal_removing _) -> Some (m, [])
+        | Some (Account_store.Removal_reading | Account_store.Removal_read _) ->
+            Some ({ m with account = { m.account with operator_removal = None } }, [])
         | None ->
             Option.map
               (fun account -> ({ m with account }, []))

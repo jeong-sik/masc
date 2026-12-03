@@ -330,10 +330,12 @@ type post_request =
       model : string;
     }
   | Post_setup_account_removal_preview of {
+      request_id : int;
       scope_id : string;  (** the operator account the preview is for *)
       integration_id : string;
     }
   | Post_setup_account_remove of {
+      request_id : int;
       scope_id : string;
       integration_id : string;
       revision : string;  (** the revision its preview answered with *)

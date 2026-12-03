@@ -60,8 +60,11 @@ type t = {
       (** [None] is the first visible row. A row that is gone from the list
           also reads as the first visible row. *)
   scroll_offset : int;
+  operator_removal_sequence : int;
+      (** Latest local preview occurrence in this session. The confirmation reuses it. *)
   operator_removal : operator_removal option;
-      (** Cleared when an operator account's detail opens or closes. *)
+      (** Opening or closing a detail clears previews. An already-sent removal
+          remains pending until its reply or a session reset. *)
 }
 
 val empty : t

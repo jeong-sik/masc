@@ -425,9 +425,10 @@ let footer_hint (m : Model.t) =
             Some
               (Say.make ~ko:"[d] 삭제 확인 · [j/k] 스크롤 · [Esc] 취소"
                  ~en:"[d] Confirm removal · [j/k] Scroll · [Esc] Cancel")
+        | Some (Account_store.Removal_removing _) ->
+            Some (Say.make ~ko:"[j/k] 스크롤" ~en:"[j/k] Scroll")
         | Some
             ( Account_store.Removal_reading
-            | Account_store.Removal_removing _
             | Account_store.Removal_read
                 { Wire_runtime.removal_state = Wire_runtime.Removal_refused _; _ } ) ->
             Some (Say.make ~ko:"[j/k] 스크롤 · [Esc] 닫기" ~en:"[j/k] Scroll · [Esc] Close"))

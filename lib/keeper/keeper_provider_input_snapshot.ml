@@ -910,9 +910,17 @@ let find_snapshot ?id ~config ~keeper turn_ref =
     let store = Keeper_types_support.keeper_provider_input_store config keeper in
     let wanted_trace = Ids.Turn_ref.trace_id turn_ref in
     let wanted_turn = Ids.Turn_ref.absolute_turn turn_ref in
+    let wanted_capture = Option.map Keeper_reply_capture.id_to_json id in
+    let may_match entry =
+      match wanted_capture, entry with
+      | Some capture, Dated_jsonl.Parsed (`Assoc fields) ->
+        List.exists (fun (key, value) -> String.equal key "reply_capture_id" && value = capture) fields
+      | None, _ | Some _, _ -> true
+    in
     match
       Dated_jsonl.find_latest_entry_result store (fun entry ->
-        match snapshot_of_recent_entry entry with
+        if not (may_match entry) then None
+        else match snapshot_of_recent_entry entry with
         | Error error -> Some (Error error)
         | Ok snapshot
           when Ids.Turn_ref.equal snapshot.turn_ref turn_ref

@@ -44,4 +44,3 @@ let resolve ~(config : Workspace.config) ~keeper ~reply_id ~expected_turn =
                  | Part_not_found _ | Invalid_artifact_reference _ | Artifact_read_failed _
                  | Artifact_missing _ | Artifact_length_mismatch _) -> Error Unavailable)
 ;;
-

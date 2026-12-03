@@ -794,11 +794,11 @@ let test_reply_memory_formation () =
             }
         ]
     in
-    ignore (Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id
+    Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id
       ~absolute_turn:turn ~runtime_profile:"local" ~wire ~reply_request_node_id
       ~automatic_memory_digest:None
       ~automatic_world_recall:None
-      ~system_prompt:"fixture system prompt" ~messages:[ assistant; result ] ~tools:[])
+      ~system_prompt:"fixture system prompt" ~messages:[ assistant; result ] ~tools:[]
   in
   let exact_reply = Some "native-request-node" in
   ignore (store_capture 1 ~result:tool_result ~name:memory_tool_name ~reply_request_node_id:exact_reply);

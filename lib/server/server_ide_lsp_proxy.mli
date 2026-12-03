@@ -1,5 +1,10 @@
 (** Server IDE LSP Proxy — WebSocket bridge for Language Server Protocol. *)
 
+val upgrade_permission : Masc_domain.permission
+(** What the upgrade needs: [CanAdmin], the operator's. A language server's
+    answers carry a Keeper's files, and every connection starts servers in
+    that Keeper's sandbox (RFC keeper-lsp-runs-inside-the-sandbox D5). *)
+
 (** Add LSP proxy routes to the router.
     Exposes [/api/v1/ide/lsp] WebSocket endpoint for LSP traffic.
 

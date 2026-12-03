@@ -109,23 +109,17 @@ let ide_lsp_upgrade_path = "/api/v1/ide/lsp"
    the link's fragment and sends it on every data request. *)
 let play_page_path = Play_invite.play_path
 
-(* The IDE language-server socket is opened by a browser WebSocket, which
-   cannot set request headers, so its upgrade GET carries the bearer in the
-   token query parameter, the same admission the observer streams above
-   use. A credential header still wins, and only that exact path reads the
-   query. *)
+(* A token in the query of the IDE language-server upgrade GET. No path
+   admits it: the gate refuses a query credential. It is still detected, so
+   a client that puts its bearer in the URL is told why it is refused
+   instead of getting a bare 401 (RFC keeper-lsp-runs-inside-the-sandbox
+   D5). *)
 let ide_lsp_query_token request =
   match request.Httpun.Request.meth with
   | `GET
     when String.equal (Http_server_eio.Request.path request) ide_lsp_upgrade_path ->
       query_param request "token"
   | _ -> None
-
-let token_bound_auth_token_from_request request =
-  match request_auth_credential_from_request request with
-  | Parsed_credential token -> Some token
-  | Malformed_credential _ -> None
-  | Absent_credential -> trim_opt (ide_lsp_query_token request)
 
 (* The two places the server reads a credential from a query string. A token
    that is there counts even when it is empty, as an empty header does. *)
@@ -813,7 +807,7 @@ let authorize_token_bound_permission_request ~base_path ~permission request :
             ; message = "HTTP mutation requires bearer token auth (require_token=true)."
             }))
   else
-    match token_bound_auth_token_from_request request with
+    match auth_token_from_request request with
     | None ->
         Error
           (Masc_domain.Auth

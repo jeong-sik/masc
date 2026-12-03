@@ -17,7 +17,6 @@ type runtime = Server_mcp_transport_http_types.runtime = {
     ?otel_transport_context:Otel_dispatch_hook.transport_context ->
     principal:Auth.request_principal ->
     ?auth_token:string ->
-    ?internal_keeper_runtime:bool ->
     string ->
     Yojson.Safe.t;
   clear_resource_subscriptions_for_session : string -> unit;
@@ -207,11 +206,13 @@ let should_stream_post_tools_call request body_str accept_mode =
       | None -> false)
   | _ -> false
 
-let body_with_canonical_http_actor ~base_path ~auth_token ~principal request body_str =
+let body_with_canonical_http_actor ~auth_token ~(principal : Auth.request_principal)
+    body_str =
   match body_jsonrpc_method body_str with
   | Some ("tools/call", _) ->
-      let actor = Server_auth.dashboard_actor_of_principal ~base_path request principal in
-      Server_mcp_actor_injection.reduce ~actor ~auth_token body_str
+      Server_mcp_actor_injection.inject_agent_name_into_body
+        ~rewrite_existing:(Option.is_some auth_token)
+        ~agent_name:principal.Auth.agent_name body_str
   | _ ->
       (* Only tool arguments carry a caller identity. HTTP admission and
          protocol authorization still run for every request. *)
@@ -271,7 +272,6 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
   let auth_token = context.auth_token in
   let protocol_version = context.protocol_version in
   let origin = context.origin in
-  let base_path = context.base_path in
   let principal = deps.principal in
   let open Result.Syntax in
   ignore (
@@ -430,17 +430,10 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                                 in
                                 inline_sse := Some response);
                               let response_json =
-                                let body_with_agent, internal_keeper_runtime =
+                                let body_with_agent =
                                   Server_timing.measure timing Mcp_identity (fun () ->
-                                    let body_with_agent =
-                                      body_with_canonical_http_actor ~base_path
-                                        ~auth_token ~principal request body_str
-                                    in
-                                    let internal_keeper_runtime =
-                                      Server_auth.is_internal_keeper_principal
-                                        ~base_path request principal
-                                    in
-                                    body_with_agent, internal_keeper_runtime)
+                                    body_with_canonical_http_actor
+                                      ~auth_token ~principal body_str)
                                 in
                                 Server_timing.measure timing Mcp_dispatch (fun () ->
                                   runtime.handle_request ~principal ?auth_token ~profile
@@ -449,7 +442,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                                        else Some session_id)
                                     ~otel_mcp_protocol_version:protocol_version
                                     ~otel_transport_context
-                                    ~internal_keeper_runtime body_with_agent)
+                                    body_with_agent)
                               in
                               remember_protocol_version_if_initialize_succeeded
                                 ~otel_transport_context
@@ -681,13 +674,8 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller request reqd =
             failure
       | Ok principal ->
           let verified_credential =
-            if Runtime_account_access.is_multi_account () then
-              match principal with
-              | Auth.Bearer { resolved = Auth.Token_credential tc; _ } ->
-                Some (Auth.token_credential_agent_credential tc)
-              | Auth.Bearer { resolved = Auth.Internal_keeper_bearer; _ }
-              | Auth.Anonymous
-              | Auth.Auth_off -> None
+            if Runtime_account_access.is_multi_account ()
+            then Some principal.Auth.credential
             else None
           in
           (match last_event_id with
@@ -1087,33 +1075,17 @@ let verify_delete_session_owner ~(principal : Auth.request_principal) ~session_i
   | None -> Ok ()
   | Some { agent_name = None; _ } -> Ok ()
   | Some { agent_name = Some owner_agent; _ } ->
-    (match principal with
-     | Auth.Auth_off -> Ok ()
-     | Auth.Anonymous ->
-       Error
-         (Masc_domain.Auth
-            (Masc_domain.Auth_error.Forbidden
-               { agent = "anonymous"
-               ; action =
-                   "delete authenticated MCP session owned by " ^ owner_agent
-               }))
-     | Auth.Bearer { agent_name = caller_agent; role; resolved; _ } ->
-       let is_internal =
-         match resolved with
-         | Auth.Internal_keeper_bearer -> true
-         | Auth.Token_credential _ -> false
-       in
-       if String.equal caller_agent owner_agent
-          || ((not is_internal)
-              && Masc_domain.has_permission role Masc_domain.CanAdmin)
-       then Ok ()
-       else
-         Error
-           (Masc_domain.Auth
-              (Masc_domain.Auth_error.Forbidden
-                 { agent = caller_agent
-                 ; action = "delete MCP session owned by " ^ owner_agent
-                 })))
+    let { Auth.agent_name = caller_agent; role; _ } = principal in
+    if String.equal caller_agent owner_agent
+       || Masc_domain.has_permission role Masc_domain.CanAdmin
+    then Ok ()
+    else
+      Error
+        (Masc_domain.Auth
+           (Masc_domain.Auth_error.Forbidden
+              { agent = caller_agent
+              ; action = "delete MCP session owned by " ^ owner_agent
+              }))
 
 let handle_delete_mcp ~deps ?(profile = Full) request reqd =
   if not (deps.is_ready ()) then

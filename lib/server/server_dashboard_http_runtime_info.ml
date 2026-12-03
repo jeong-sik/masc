@@ -733,13 +733,6 @@ let dashboard_runtime_http_url_valid url =
   | _ -> false
 ;;
 
-let dashboard_runtime_provider_auth_kind = function
-  | None -> "none"
-  | Some (Runtime_schema.Env key) -> "env:" ^ key
-  | Some (Runtime_schema.File path) -> "file:" ^ path
-  | Some (Runtime_schema.Inline _) -> "inline"
-;;
-
 let dashboard_runtime_probe_headers
     ~(provider_config : Llm_provider.Provider_config.t)
     (runtime : Runtime_instance.t)
@@ -831,7 +824,7 @@ let dashboard_runtime_provider_probe_json
     (rt : Runtime_instance.t)
   =
   let runtime_kind = dashboard_runtime_probe_transport_kind rt.provider.transport in
-  let auth_kind = dashboard_runtime_provider_auth_kind rt.provider.credentials in
+  let auth_kind = runtime_auth_kind_of_credential rt.provider.credentials in
   let credential_required = dashboard_runtime_credential_required rt in
   let endpoint_url =
     match rt.provider.transport with

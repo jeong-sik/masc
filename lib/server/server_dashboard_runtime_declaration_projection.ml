@@ -5,10 +5,14 @@ let runtime_transport_string = function
   | Runtime_schema.Cli _ -> "cli"
 ;;
 
+(* Members read the runtime inventory and the probe rows, so they get the
+   kind of credential and never where it lives: the variable name and the key
+   file path are an admin read, [credential_source] on
+   /api/v1/runtime/accounts (RFC operator-quota-under-accounts §4.2). *)
 let runtime_auth_kind_of_credential = function
   | None -> "none"
-  | Some (Runtime_schema.Env key) -> "env:" ^ key
-  | Some (Runtime_schema.File path) -> "file:" ^ path
+  | Some (Runtime_schema.Env (_ : string)) -> "env"
+  | Some (Runtime_schema.File (_ : string)) -> "file"
   | Some (Runtime_schema.Inline _) -> "inline"
 ;;
 

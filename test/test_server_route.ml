@@ -633,6 +633,29 @@ let test_memprof_query_identity_refusals () =
   check bool "reset rejects reused registry" true (D.counters_json ~query:identity=Error D.Profile_changed)
 ;;
 
+(* RFC operator-quota-under-accounts §4.2: the operator's account usage and
+   its history are admin reads, pinned at the registered routes rather than
+   at the permission constant they share. *)
+let test_operator_account_usage_routes_are_admin_only () =
+  with_authentication @@ fun ~base_path:_ ~fx ~clock ->
+  let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+  let admin = Masc_test_rbac_fixture.admin_headers fx in
+  Eio.Switch.run @@ fun sw ->
+  let router =
+    Router.create ()
+    |> Server_routes_http_routes_dashboard.add_routes ~sw ~clock
+    |> Server_routes_http_routes_provider_runs.add_routes ~sw
+  in
+  List.iter (fun path ->
+    check int "no token" 401 (dispatch router path).status;
+    check int "a worker cannot read the operator accounts" 403
+      (dispatch ~headers:worker router path).status;
+    let admin_status = (dispatch ~headers:admin router path).status in
+    check bool "an admin passes the permission" true
+      (admin_status <> 401 && admin_status <> 403))
+    [ "/api/v1/runtime/accounts"; "/api/v1/dashboard/provider-usage-history?days=1" ]
+;;
+
 let test_memprof_numeric_routes_preserve_operator_read_authority () =
   with_authentication @@ fun ~base_path ~fx ~clock:_ ->
   let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
@@ -1197,6 +1220,8 @@ let () =
             "multi-account RBAC: each kind answers like its wrapper by hand"
             `Quick
             test_typed_routes_answer_like_the_wrapper_by_hand
+        ; test_case "operator account usage routes are admin only" `Quick
+            test_operator_account_usage_routes_are_admin_only
         ; test_case "numeric memprof routes preserve operator read authority" `Quick
             test_memprof_numeric_routes_preserve_operator_read_authority
         ; test_case "numeric memprof wire and selective stacks" `Quick test_memprof_counter_wire_and_selective_stacks

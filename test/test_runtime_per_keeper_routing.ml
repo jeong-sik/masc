@@ -500,6 +500,56 @@ let test_runtime_inventory_reports_transport_kind () =
       [ "runpod_mtp.qwen"; "openai.gpt" ])
 ;;
 
+(* /api/v1/providers is a member read, so a provider row says which kind of
+   credential it has and never where it lives (RFC
+   operator-quota-under-accounts §4.2): the variable name and the key file
+   path are on the admin route only. *)
+let test_runtime_inventory_hides_where_credentials_live () =
+  let env_key = "MASC_TEST_INVENTORY_HIDDEN_ENV_5E1C" in
+  Masc_test_deps.with_process_env env_key (Some "fixture-inventory-key") @@ fun () ->
+  with_temp_dir "runtime-inventory-hidden-key" @@ fun key_dir ->
+  let key_file = Filename.concat (Unix.realpath key_dir) "inventory-hidden.key" in
+  write_file key_file "fixture-file-key";
+  Unix.chmod key_file 0o600;
+  with_runtime_file (fun path ->
+    (match
+       Runtime.save_config_text ~runtime_config_path:path
+         (runtime_config
+          ^ Printf.sprintf
+              {|
+
+[providers.openai.credentials]
+type = "env"
+key = %S
+
+[providers.runpod_mtp.credentials]
+type = "file"
+path = %S
+|}
+              env_key key_file)
+     with
+     | Ok _ -> ()
+     | Error msg -> Alcotest.failf "credential fixture reload failed: %s" msg);
+    let json = Server_dashboard_http_runtime_info.runtime_inventory_json () in
+    let providers = json |> J.member "providers" |> J.to_list in
+    let auth_kind runtime_id =
+      providers
+      |> List.find (fun p ->
+           String.equal runtime_id (p |> J.member "runtime_id" |> J.to_string))
+      |> J.member "auth_kind"
+      |> J.to_string
+    in
+    Alcotest.(check string) "an env credential is named by kind" "env"
+      (auth_kind "openai.gpt");
+    Alcotest.(check string) "a file credential is named by kind" "file"
+      (auth_kind "runpod_mtp.qwen");
+    let text = Yojson.Safe.to_string json in
+    Alcotest.(check bool) "the variable name stays off the member read" false
+      (string_contains text env_key);
+    Alcotest.(check bool) "the key file path stays off the member read" false
+      (string_contains text key_file))
+;;
+
 let test_runtime_inventory_surfaces_assignment_status () =
   with_runtime_initialized (fun () ->
     let json = Server_dashboard_http_runtime_info.runtime_inventory_json () in
@@ -4693,6 +4743,10 @@ let () =
             "dashboard runtime inventory reports transport kind"
             `Quick
             test_runtime_inventory_reports_transport_kind
+        ; Alcotest.test_case
+            "dashboard runtime inventory hides where credentials live"
+            `Quick
+            test_runtime_inventory_hides_where_credentials_live
         ; Alcotest.test_case
             "unknown assignment is rejected before runtime.toml write"
             `Quick

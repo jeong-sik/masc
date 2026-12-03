@@ -50,34 +50,24 @@ val host_producer :
   base_path:string -> keeper_name:string -> runtime_label:string -> turn_count:int ->
   (host_producer, string) result
 (** One host-owned dynamic-tool projection with fixed workspace/Keeper
-    authority, a fresh source identity and an existing private lease inode.
-    This standalone producer is inactive; real runtime projections use
-    [start_host_producer].
+    authority and a fresh source identity. This standalone producer is never
+    live, so {!load} offers its results as soon as they are written; real
+    runtime projections use [start_host_producer].
     Its label and claim ordinal describe the host; neither impersonates vendor
     session/turn coordinates or authorizes tool replay. *)
 
 val start_host_producer :
   sw:Eio.Switch.t -> base_path:string -> keeper_name:string ->
   runtime_label:string -> turn_count:int -> (host_producer, string) result
-(** Bind this producer to its real runtime switch. An existing private lease
-    inode stays held through child/worker drain and is closed by the switch
-    release hook.
-    [load] skips its results while that exact kernel lease is held, including
-    from another process. Crash/exit releases the lease without PID guessing,
-    TTL or replay. Lease files are never enumerated as results: on switch
-    release the lease file is unlinked if no pending receipt of this producer
-    remains in the outbox, and once the last pending receipt of an inactive
-    producer is retired by {!acknowledge} its lease file is removed too.
+(** Bind this producer to its real runtime switch. The producer is live from
+    this call until [sw]'s release hooks run, after every child and protected
+    worker of [sw] has drained. While it is live, {!load} leaves its results
+    out, so the turn that produced them is not shown them again as new
+    arrivals; when [sw] is released, its unacknowledged results are offered to
+    the next turn. Liveness is kept in this process: producers and every
+    {!load} caller run only in the process that holds the workspace's writer
+    lease, and a crash ends every producer with it.
     Prevalidation must not start a producer. *)
-
-val prune_stale_leases :
-  base_path:string -> keeper_name:string -> (int, string) result
-(** Remove stale, unlocked producer lease files in the Keeper's lease directory
-    whose producer identity is not referenced by any pending receipt in the
-    outbox. Fails closed (removes nothing and returns [Error]) if the outbox
-    cannot be listed or any pending receipt fails validation, and never removes
-    a lease whose kernel lock is held elsewhere. Returns the number of lease
-    files removed. *)
 
 type host_delivery
 val retain_host_result_with_delivery :
@@ -165,9 +155,8 @@ val codex_response :
 
 val load : base_path:string -> keeper_name:string -> viewer:viewer -> (snapshot, string) result
 (** Read exact committed pending results only; consumed originals are never
-    delivered by this loader. Exclude host producers whose kernel lease
-    is still held. Vendor receipts remain independent. An unavailable/missing
-    host lease is a failure, never an inactive owner or permission to ACK.
+    delivered by this loader. Exclude results of host producers that are still
+    live ({!start_host_producer}). Vendor receipts remain independent.
     Loading is independent of the active producer's frozen delivery frontier.
 
     Receipts [viewer] may not read are left out of the snapshot, so
@@ -181,8 +170,8 @@ val inspect_committed :
 (** Each committed receipt file of the Keeper's outbox, in the order {!load}
     reads them, with what the read and validation {!load} applies to that file
     say of it. {!load} stops at the first [Error]; this reads every file, so a
-    check before a start can count them. It takes no producer lease, reads no
-    receipt owner, and creates, writes and removes nothing. The outer [Error]
+    check before a start can count them. It does not ask whether a producer is
+    live, reads no receipt owner, and creates, writes and removes nothing. The outer [Error]
     is an outbox that cannot be listed; a missing outbox is [Ok []]. *)
 
 val receipt_ids : snapshot -> string list

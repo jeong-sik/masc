@@ -71,7 +71,8 @@ let test_ack_preserves_original_media () =
   let keeper_name = "retained-media-owner" in
   (* Payloads test byte ownership, not PDF/WAV interpretation. No reader or
      external tool is called. The real producer performs Base64 decoding and
-     durable blob writes. Its inactive lease models an ended producer. *)
+     durable blob writes. A standalone producer is never live, so it models an
+     ended producer. *)
   let document = "%PDF-1.4\nretained document bytes\n" in
   let audio = "RIFF retained audio bytes" in
   let originals = [ document; audio ] in

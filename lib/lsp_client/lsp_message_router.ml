@@ -195,7 +195,7 @@ let start_response_reader
     Eio.Fiber.fork_promise ~sw (fun () ->
       try
         while true do
-          let raw = Lsp_process_manager.read_message proc.stdout_r in
+          let raw = Lsp_process_manager.read_message proc.from_server in
           let json = Yojson.Safe.from_string raw in
           match Lsp_jsonrpc.parse json with
           | Ok (Lsp_jsonrpc.Response { id; outcome }) ->

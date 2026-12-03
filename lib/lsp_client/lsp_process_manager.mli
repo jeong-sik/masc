@@ -7,23 +7,25 @@
 type transport_state = Open | Closed
 exception Closed_transport
 
-(** What runs the language server behind a process's stdin and stdout, and
-    so what ending it means. A server started on this host is a child process
-    with its stderr drained here. The router and the pool read and write only
-    [stdin_w] and [stdout_r], so another kind of session (RFC
-    keeper-lsp-runs-inside-the-sandbox, A2) is a variant here, not a change
-    to them. *)
+(** What runs the language server, and what {!shutdown} must end. A server
+    started on this host is a child process whose three pipes this module
+    opened, so ending it signals the child and closes them. Another kind of
+    session (RFC keeper-lsp-runs-inside-the-sandbox, A2) is a variant here:
+    the router and the pool only read and write {!lsp_process.to_server} and
+    {!lsp_process.from_server}, and never close them. *)
 type session =
   | Host_process of
       { proc : Eio_unix.Process.ty Eio.Std.r
+      ; stdin_w : [ Eio.Flow.sink_ty | Eio.Resource.close_ty ] Eio.Std.r
+      ; stdout_r : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r
       ; stderr_r : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r
       }
 
 type lsp_process = {
   lang_id : string;
   session : session;
-  stdin_w : [ Eio.Flow.sink_ty | Eio.Resource.close_ty ] Eio.Std.r;
-  stdout_r : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r;
+  to_server : Eio.Flow.sink_ty Eio.Std.r;  (** the server's stdin *)
+  from_server : Eio.Flow.source_ty Eio.Std.r;  (** the server's stdout *)
   write_mutex : Eio.Mutex.t;
   transport_state : transport_state Atomic.t;
 }
@@ -163,7 +165,7 @@ val lang_of_path : string -> string
 val write_message : lsp_process -> string -> unit
 
 (** Read one complete LSP message from stdout. Returns the JSON payload string. *)
-val read_message : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r -> string
+val read_message : _ Eio.Flow.source -> string
 
 (** Spawn an LSP server process for the given language.
 
@@ -178,9 +180,8 @@ val spawn :
   (lsp_process, spawn_error) result
 
 (** Tear down a spawned LSP process whose [initialize] failed or that is being
-    evicted: ends the session (a [Host_process] child is signalled) and closes
-    every FD it holds ([stdin_w], [stdout_r], and a [Host_process]'s
-    [stderr_r]). The stderr-drain and response-reader fibers exit on
+    evicted: ends the session. A [Host_process] child is signalled and its
+    three pipes ([stdin_w], [stdout_r], [stderr_r]) are closed. The stderr-drain and response-reader fibers exit on
     the resulting close. Non-blocking — safe to call while holding the spawn
     mutex. Without it, a proc bound to the server-lifetime switch leaks until
     shutdown (#21546). *)

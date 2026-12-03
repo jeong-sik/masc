@@ -12,14 +12,16 @@ exception Closed_transport
 type session =
   | Host_process of
       { proc : Eio_unix.Process.ty Eio.Std.r
+      ; stdin_w : [ Eio.Flow.sink_ty | Eio.Resource.close_ty ] Eio.Std.r
+      ; stdout_r : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r
       ; stderr_r : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r
       }
 
 type lsp_process =
   { lang_id : string
   ; session : session
-  ; stdin_w : [ Eio.Flow.sink_ty | Eio.Resource.close_ty ] Eio.Std.r
-  ; stdout_r : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r
+  ; to_server : Eio.Flow.sink_ty Eio.Std.r
+  ; from_server : Eio.Flow.source_ty Eio.Std.r
   ; write_mutex : Eio.Mutex.t
   ; transport_state : transport_state Atomic.t
   }
@@ -427,8 +429,8 @@ let write_message (proc : lsp_process) (json : string) =
     | Closed -> raise Closed_transport
     | Open ->
       try
-        Eio.Flow.copy_string header proc.stdin_w;
-        Eio.Flow.copy_string json proc.stdin_w
+        Eio.Flow.copy_string header proc.to_server;
+        Eio.Flow.copy_string json proc.to_server
       with
       | Invalid_argument _ as exn ->
         (* A concurrent owned shutdown can close the FD after the check.
@@ -454,7 +456,7 @@ let close_quiet flow =
 ;;
 
 (** Read exactly [n] bytes from a flow into a string. *)
-let read_exact (flow : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r) n =
+let read_exact (flow : _ Eio.Flow.source) n =
   if n < 0 || n > max_lsp_message_bytes
   then
     failwith
@@ -469,7 +471,7 @@ let read_exact (flow : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r)
 
 (** Read a single header line (terminated by [\r\n]) from the flow.
     Returns the line content without the trailing [\r\n]. *)
-let read_header_line (flow : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r) =
+let read_header_line (flow : _ Eio.Flow.source) =
   let buf = Buffer.create 64 in
   let ch = Cstruct.create 1 in
   let rec loop prev =
@@ -524,7 +526,7 @@ let parse_content_length line =
 
     Reads headers until empty line, then reads [Content-Length] bytes.
     Returns the JSON payload string. *)
-let read_message (flow : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r) =
+let read_message (flow : _ Eio.Flow.source) =
   let rec read_headers header_count content_length =
     if header_count > max_lsp_header_count
     then failwith "LSP response exceeded maximum header count";
@@ -679,7 +681,9 @@ let spawn
            (try Eio.Process.signal proc Sys.sigterm with
             | Unix.Unix_error _ | Eio.Io _ | Sys_error _ -> ());
            Printexc.raise_with_backtrace exn bt);
-        Ok { lang_id; session = Host_process { proc; stderr_r }; stdin_w; stdout_r;
+        Ok { lang_id; session = Host_process { proc; stdin_w; stdout_r; stderr_r };
+          to_server = (stdin_w :> Eio.Flow.sink_ty Eio.Std.r);
+          from_server = (stdout_r :> Eio.Flow.source_ty Eio.Std.r);
           write_mutex=Eio.Mutex.create (); transport_state=Atomic.make Open }
       with
       | Eio.Cancel.Cancelled _ as e -> raise e
@@ -688,7 +692,8 @@ let spawn
 
 (** Tear down a spawned LSP process whose initialization failed or that is
     being evicted. [spawn] binds the child, its 3 pipe FDs ([stdin_w],
-    [stdout_r], and the session's [stderr_r]), the stderr-drain fiber, and (via
+    [stdout_r], [stderr_r], all held by the [Host_process] session), the
+    stderr-drain fiber, and (via
     [Lsp_message_router.start_response_reader]) the response-reader fiber to the
     caller's [~sw] — which [Lsp_workspace_pool] scopes to the SERVER lifetime. Without
     this teardown a failed [initialize] orphans the proc + 3 pipe FDs + 2 reader
@@ -717,12 +722,10 @@ let shutdown (proc : lsp_process) =
         what
         (Printexc.to_string exn)
   in
-  (match proc.session with
-   | Host_process { proc = child; stderr_r = _ } ->
-     quietly "signal" (fun () -> Eio.Process.signal child Sys.sigterm));
-  quietly "stdin_w close" (fun () -> Eio.Flow.close proc.stdin_w);
-  quietly "stdout_r close" (fun () -> Eio.Flow.close proc.stdout_r);
   match proc.session with
-  | Host_process { proc = _; stderr_r } ->
+  | Host_process { proc = child; stdin_w; stdout_r; stderr_r } ->
+    quietly "signal" (fun () -> Eio.Process.signal child Sys.sigterm);
+    quietly "stdin_w close" (fun () -> Eio.Flow.close stdin_w);
+    quietly "stdout_r close" (fun () -> Eio.Flow.close stdout_r);
     quietly "stderr_r close" (fun () -> Eio.Flow.close stderr_r)
 ;;

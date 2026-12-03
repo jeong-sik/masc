@@ -585,7 +585,7 @@ let test_cancel_queued_writer_preserves_active_frame () = with_analysis_server (
    | Error (Eio.Cancel.Cancelled _) -> ()
    | Ok _ | Error _ -> fail "queued write cancellation must propagate");
   (match proc.Lsp_process_manager.session with
-   | Lsp_process_manager.Host_process { proc = child; stderr_r = _ } ->
+   | Lsp_process_manager.Host_process { proc = child; _ } ->
      Eio.Process.signal child Sys.sigusr1);
   check bool "cancelling an unstarted writer cannot retire the active frame owner" true
     (match Eio.Promise.await active with Ok (Ok _) -> true | Ok (Error _) | Error _ -> false))

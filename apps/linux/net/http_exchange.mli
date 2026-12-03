@@ -14,7 +14,9 @@ val target : server -> ?query:(string * string) list -> string list -> string
     own query is dropped. *)
 
 val headers : server -> accept:string -> (string * string) list
-(** The bearer and [accept]. *)
+(** The bearer and [accept], and [host] with the port when the address
+    names a port other than its scheme's default: piaf's own Host header
+    drops the port, and masc refuses that with 400. *)
 
 val with_connection :
   Eio_unix.Stdenv.base ->

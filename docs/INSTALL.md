@@ -483,31 +483,17 @@ that shows numbers, type `0`).
   it decides the order and the choice changes nothing. Each search spends the
   search allowance of that GLM Coding Plan. The key is not stored: the server
   reads it from its environment.
-- **SearXNG (not marked).** It needs no key. SearXNG asks other search engines
-  for its results, and they can refuse a server's requests, so it can answer
-  with few or no results. On the arm64 Mac it was measured on (2026-10-14), one
-  engine answered and two refused. masc starts SearXNG at the address
-  `web_search.searxng_url` names, and keeps no address of its own. The row is
-  shown only while Docker answers:
-  - *The workspace names no address:* setup offers `http://127.0.0.1:8888`.
-    Confirming the row saves it as `web_search.searxng_url` first. Then setup
-    starts SearXNG there. If no `masc-searxng` container exists, setup pulls
-    a pinned image (about 380 MB on disk), writes the settings under
-    `~/.local/share/masc-searxng/` (under `$XDG_DATA_HOME` when that is set),
-    and starts the container with `--restart unless-stopped`. If the container
-    is stopped, setup runs `docker start` and writes nothing. If the container
-    is running, setup uses it. Setup waits until a JSON search is answered. If
-    the start fails, the address stays saved, and setup prints the command
-    that removes it.
-  - *The workspace names an address on this computer:* the row starts the
-    container there and changes no setting. The address must be `http` on a
-    `127.0.0.0/8` address with its port written out and no path, for example
-    `http://127.0.0.1:9191`. The container is published on that address and
-    port. An address that already answers needs no row.
+- **SearXNG (not marked).** Choose **Use an HTTP(S) URL** to save the base URL
+  of an instance that serves JSON searches. Press Enter with an empty field
+  to check the saved address. Setup verifies the endpoint with an HTTP search.
+  SearXNG uses no API key.
 
-  A container keeps the address it was created with. After you save another
-  address, remove the old container with `docker rm -f masc-searxng`, and the
-  row then offers a fresh one there.
+  Choose **Start a local Docker instance** when you want setup to provision
+  one. Setup uses the workspace's saved address or proposes
+  `http://127.0.0.1:8888` if the key is unset. It verifies the JSON endpoint
+  after startup. See the
+  [local Docker actions](ENV-CONTRACT.md#4-websearch-provider-selection-boot_static-seed-request-time-read)
+  for supported addresses and container behavior.
 
   With its address saved, SearXNG is tried before the providers that need a
   key, and behind a provider named in `web_search.provider`. An explicit
@@ -552,14 +538,20 @@ masc browser-lane-setup --mode ego --base-path "$HOME/masc-workspace"
 masc web-search-setup --base-path "$HOME/masc-workspace"
 # z.ai row: z.ai is tried first for web search (reads ZAI_API_KEY from the server's environment)
 masc web-search-setup --provider zai --base-path "$HOME/masc-workspace"
-# SearXNG row: fill the address if unset, then start the container there (searxng_docker_start_existing for a stopped one)
-masc web-search-setup --searxng-url-if-unset http://127.0.0.1:8888 --base-path "$HOME/masc-workspace"
-masc prerequisite-actions searxng --execute searxng_docker_run --base-path "$HOME/masc-workspace"
+# Connect and check an existing SearXNG endpoint
+masc web-search-setup --searxng-url https://search.example.com --base-path "$HOME/masc-workspace"
+masc web-search-setup --check-searxng --base-path "$HOME/masc-workspace"
 # GitHub row, with a login: gives imp the login gh already has (token on standard input)
 gh auth token | masc keeper-github set-token --keeper imp --base-path "$HOME/masc-workspace"
 # GitHub row, without a login: a one-time code you approve
 masc keeper-github login --keeper imp --base-path "$HOME/masc-workspace"
 ```
+
+Pass the workspace server's `--port` to `web-search-setup` if you selected a
+different MASC HTTP port. If MASC uses the suggested SearXNG port, supply a
+separate address with `web-search-setup --searxng-url`. To provision through
+Docker, run `masc prerequisite-actions searxng --base-path <workspace>`, then
+repeat the command with `--execute` and an offered action's `id`.
 
 ## Images and the Linux/microVM boundary
 

@@ -666,12 +666,18 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
                  the data dropped, a client could tell that retryable
                  rejection from a permanent one only by matching the
                  sentence. *)
+              let up_fields =
+                match action with
+                | Lifecycle_up ->
+                  let receipt = Option.bind (Tool_result.metadata result)
+                    (Json_util.assoc_member_opt "keeper_config_write") in
+                  [ "action", `String action_wire; "name", `String name ]
+                  @ Option.to_list (Option.map (fun value -> "keeper_config_write", value) receipt)
+                | Lifecycle_boot | Lifecycle_shutdown | Lifecycle_reset | Lifecycle_clear -> []
+              in
               Http.Response.json_value ~status:`Bad_request ~request:req
-                (`Assoc
-                   [ ("ok", `Bool false)
-                   ; ("error", `String body)
-                   ; ("detail", Tool_result.data result)
-                   ])
+                (`Assoc ([ "ok", `Bool false; "error", `String body;
+                           "detail", Tool_result.data result ] @ up_fields))
                 reqd
             | None ->
               log_lifecycle_result Dispatch_none;

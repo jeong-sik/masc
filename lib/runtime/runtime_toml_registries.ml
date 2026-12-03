@@ -17,6 +17,7 @@ let exec_ssh_endpoint_keys =
   ; "capabilities"
   ; "private_home"
   ; "allowed_paths"
+  ; "note"
   ]
 ;;
 
@@ -496,8 +497,31 @@ let parse_egress_allowlists (toml : Otoml.t)
         | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ -> Error (error (Ns.(path Egress) "keepers") "expected a table")))
 ;;
 
+(* [note] is the operator's words for whoever picks an endpoint. It is shown
+   as written and nothing branches on it. It stays out of
+   {!Exec_ssh_endpoint.t}: that record identifies the endpoint to probe
+   records, session limits and approval inputs, and rewording a note must not
+   restart any of them. A table that is not a table is the endpoint parser's
+   error to report, so it reads as no note here. *)
+let parse_exec_ssh_endpoint_note ~(name : string) (tbl : Otoml.t)
+  : (string option, parse_error list) result
+  =
+  match tbl with
+  | Otoml.TomlTable _ | Otoml.TomlInlineTable _ ->
+    typed_find
+      "a string"
+      (Ns.(path Exec) ("ssh.endpoints." ^ name))
+      tbl
+      "note"
+      Otoml.get_string
+  | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
+  | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
+  | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlArray _
+  | Otoml.TomlTableArray _ -> Ok None
+;;
+
 let parse_exec_endpoints (toml : Otoml.t)
-  : (Exec_ssh_endpoint.t list, parse_error list) result
+  : ((Exec_ssh_endpoint.t * string option) list, parse_error list) result
   =
   match Otoml.find_opt toml Fun.id [ Ns.(key Exec) ] with
   | None -> Ok []
@@ -523,7 +547,15 @@ let parse_exec_endpoints (toml : Otoml.t)
                          name
                      with
                      | Error _ as error -> error
-                     | Ok () -> parse_exec_ssh_endpoint ~name tbl)
+                     | Ok () ->
+                       (match
+                          ( parse_exec_ssh_endpoint ~name tbl
+                          , parse_exec_ssh_endpoint_note ~name tbl )
+                        with
+                        | Ok endpoint, Ok note -> Ok (endpoint, note)
+                        | Error errors, Ok _ | Ok _, Error errors -> Error errors
+                        | Error endpoint_errors, Error note_errors ->
+                          Error (endpoint_errors @ note_errors)))
                   entries)
            | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
            | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _

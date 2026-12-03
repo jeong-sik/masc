@@ -318,7 +318,7 @@ let fanout_runtimes () =
     ; media = Runtime_schema.empty_media_overrides
     ; lane_decls = []
     ; exact_output_lane_decls = []
-    ; exec_ssh_endpoints = []; browser = Browser_configuration.none; machines = Machine_configuration.default; media_readers = []; typesafeai = Runtime_schema.default_typesafeai
+    ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; media_readers = []; typesafeai = Runtime_schema.default_typesafeai
     ; egress_allowlists = []
     ; lsp_servers = []
     }

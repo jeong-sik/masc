@@ -747,6 +747,10 @@ type config =
         registry (Phase 1 SSH lane, spec §4.2). Keeper TOML [remote_endpoint]
         names resolve against this list at keeper load/dispatch; an unknown
         name is a config-load error. *)
+  ; exec_ssh_endpoint_notes : (string * string) list
+    (** [note] of [\[exec.ssh.endpoints.<name>\]] by endpoint name, for the
+        endpoints that carry one. The operator's words for whoever picks an
+        endpoint: shown as written, never interpreted. *)
   ; lsp_servers : (string * (string * string list)) list
     (** [\[lsp.servers\]] — the command that starts a language's server, by
         the language's wire id: [python = \["pyright-langserver", "--stdio"\]].
@@ -782,6 +786,10 @@ let exec_ssh_endpoint (cfg : config) (name : string) : Exec_ssh_endpoint.t optio
   List.find_opt
     (fun (endpoint : Exec_ssh_endpoint.t) -> String.equal endpoint.name name)
     cfg.exec_ssh_endpoints
+;;
+
+let exec_ssh_endpoint_note (cfg : config) (name : string) : string option =
+  List.assoc_opt name cfg.exec_ssh_endpoint_notes
 ;;
 
 (** Runtime id derived from a binding: ["provider.model"]. Single source of id

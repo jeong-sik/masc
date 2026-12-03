@@ -1,6 +1,6 @@
 (* Lsp_jsonrpc.parse, which the router reads every server message with: a
    response's error carries ocamllsp's [data.exn] beside the bare message, and
-   stays as it was without it. *)
+   stays as it was without it. Then the router's own reader stop. *)
 
 let check_string = Alcotest.(check string)
 
@@ -37,6 +37,48 @@ let test_data_without_exn_adds_nothing () =
   | _ -> Alcotest.fail "expected an error for id 4"
 ;;
 
+(* The reader records its stop before it rejects what it owned, under the
+   lock a new request registers under. A request that comes after the stop
+   is refused at once and never written: nothing would read its answer, and
+   it used to wait out the caller's whole deadline. *)
+let test_a_request_after_the_reader_stopped_is_not_written () =
+  Eio_main.run @@ fun env ->
+  let mgr = Eio.Stdenv.process_mgr env in
+  Eio.Switch.run @@ fun sw ->
+  let stdin_r, stdin_w = Eio.Process.pipe ~sw mgr in
+  let stdout_r, stdout_w = Eio.Process.pipe ~sw mgr in
+  Eio.Flow.close stdout_w;
+  let proc =
+    Lsp_process_manager.borrowed ~lang_id:"python"
+      ~to_server:(stdin_w :> Eio.Flow.sink_ty Eio.Std.r)
+      ~from_server:(stdout_r :> Eio.Flow.source_ty Eio.Std.r)
+  in
+  let router = Lsp_message_router.create () in
+  let stopped, record_stop = Eio.Promise.create () in
+  Lsp_message_router.start_response_reader ~sw router proc
+    ~on_exit:(Some (fun ~stop -> Eio.Promise.resolve record_stop stop))
+    ~on_notification:(fun ~client_id:_ ~method_:_ _ -> ());
+  (match Eio.Promise.await stopped with
+   | Lsp_message_router.Output_ended -> ()
+   | Lsp_message_router.Reader_failed reason ->
+     Alcotest.failf "the reader stopped on %s, not on the end of output" reason);
+  let promise, _cleanup =
+    Lsp_message_router.send_request_cancellable router proc
+      ~method_:"textDocument/definition" ~params:(`Assoc []) ~client_id:1
+  in
+  (match Eio.Promise.peek promise with
+   | Some (Error (Lsp_message_router.Disconnected
+                    { lang_id = _; stop = Lsp_message_router.Output_ended })) -> ()
+   | Some (Error (Lsp_message_router.Disconnected
+                    { lang_id = _; stop = Lsp_message_router.Reader_failed _ }
+                 | Lsp_message_router.Answered_error _))
+   | Some (Ok _) | None ->
+     Alcotest.fail "a request after the reader stopped must already be rejected with that stop");
+  Eio.Flow.close stdin_w;
+  check_string "nothing was written for it" ""
+    (Eio.Buf_read.parse_exn ~max_size:4096 Eio.Buf_read.take_all stdin_r)
+;;
+
 let () =
   Alcotest.run
     "lsp-message-router"
@@ -47,6 +89,10 @@ let () =
             test_an_error_without_data_keeps_the_message
         ; Alcotest.test_case "data without exn adds nothing" `Quick
             test_data_without_exn_adds_nothing
+        ] )
+    ; ( "reader stop"
+      , [ Alcotest.test_case "a request after the reader stopped is not written" `Quick
+            test_a_request_after_the_reader_stopped_is_not_written
         ] )
     ]
 ;;

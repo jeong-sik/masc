@@ -7,11 +7,28 @@
 type transport_state = Open | Closed
 exception Closed_transport
 
-(** What runs the language server, and what {!shutdown} must end. A server
-    started on this host is a child process whose three pipes this module
-    opened, so ending it signals the child and closes them. Another kind of
-    session (RFC keeper-lsp-runs-inside-the-sandbox, A2) is a variant here:
-    the router and the pool only read and write {!lsp_process.to_server} and
+(** Why a process's response reader stopped. *)
+type reader_stop =
+  | Output_ended
+      (** The server's stdout reached end of file: the server exited, or
+          closed it. *)
+  | Reader_failed of string
+      (** Anything else: output it could not read, a released session,
+          cancellation. The text is the exception's. *)
+
+(** Whether a response reader still reads this process's output. The router
+    sets [Stopped] once, under its pending-table lock, before it rejects the
+    requests it held: a request registered after that would wait for an
+    answer nothing reads. *)
+type reader_state =
+  | Reading
+  | Stopped of reader_stop
+
+(** A lent session's release handle. Only {!shutdown} resolves it. *)
+type borrowed
+
+(** What runs the language server, and what {!shutdown} must end. The router
+    and the pool only read and write {!lsp_process.to_server} and
     {!lsp_process.from_server}, and never close them. *)
 type session =
   | Host_process of
@@ -20,6 +37,13 @@ type session =
       ; stdout_r : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r
       ; stderr_r : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r
       }
+      (** A child on this host whose three pipes this module opened. Ending
+          it signals the child and closes them. *)
+  | Borrowed of borrowed
+      (** A server that runs elsewhere, whose stdin and stdout someone else
+          lends for a while (a sandbox stdio session). Nothing here may close
+          them. Ending it stops the reader that {!read_until_released} runs;
+          the lender then closes the flows. *)
 
 type lsp_process = {
   lang_id : string;
@@ -28,6 +52,7 @@ type lsp_process = {
   from_server : Eio.Flow.source_ty Eio.Std.r;  (** the server's stdout *)
   write_mutex : Eio.Mutex.t;
   transport_state : transport_state Atomic.t;
+  reader_state : reader_state Atomic.t;
 }
 
 type spawn_error =
@@ -160,6 +185,23 @@ val command_for_lang : string -> (string * string list) option
     ["unknown"] for a file no server here covers. *)
 val lang_of_path : string -> string
 
+(** A process over lent flows: [to_server] is the server's stdin and
+    [from_server] its stdout. Its session is a fresh {!Borrowed}. *)
+val borrowed :
+  lang_id:string ->
+  to_server:Eio.Flow.sink_ty Eio.Std.r ->
+  from_server:Eio.Flow.source_ty Eio.Std.r ->
+  lsp_process
+
+(** Raised by {!read_until_released} when a [Borrowed] session is ended. *)
+exception Session_released
+
+(** [read_until_released proc read_loop] runs [read_loop]. For a [Borrowed]
+    session it also waits for {!shutdown}; when that comes first, [read_loop]
+    is cancelled and {!Session_released} is raised. A [Host_process] reader
+    ends instead when {!shutdown} closes its pipe. *)
+val read_until_released : lsp_process -> (unit -> unit) -> unit
+
 (** Write a complete Content-Length frame under this process's write mutex.
     No router table lock or other process's write lock is held. *)
 val write_message : lsp_process -> string -> unit
@@ -181,7 +223,8 @@ val spawn :
 
 (** Tear down a spawned LSP process whose [initialize] failed or that is being
     evicted: ends the session. A [Host_process] child is signalled and its
-    three pipes ([stdin_w], [stdout_r], [stderr_r]) are closed. The stderr-drain and response-reader fibers exit on
+    three pipes ([stdin_w], [stdout_r], [stderr_r]) are closed. A [Borrowed]
+    session's [release] is resolved, and no flow is closed. The stderr-drain and response-reader fibers exit on
     the resulting close. Non-blocking — safe to call while holding the spawn
     mutex. Without it, a proc bound to the server-lifetime switch leaks until
     shutdown (#21546). *)

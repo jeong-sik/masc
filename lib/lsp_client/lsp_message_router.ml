@@ -4,17 +4,31 @@
     Maintains ID mapping between client request IDs and server-side sequential
     IDs, and resolves [Eio.Promise.t] values when responses arrive. *)
 
+type reader_stop = Lsp_process_manager.reader_stop =
+  | Output_ended
+  | Reader_failed of string
+
+let reader_stop_of_exn = function
+  | End_of_file -> Output_ended
+  | exn -> Reader_failed (Printexc.to_string exn)
+;;
+
+let reader_stop_to_string = function
+  | Output_ended -> Printexc.to_string End_of_file
+  | Reader_failed reason -> reason
+;;
+
 type request_failure =
   | Answered_error of string
   | Disconnected of
       { lang_id : string
-      ; reason : string
+      ; stop : reader_stop
       }
 
 let request_failure_to_string = function
   | Answered_error message -> message
-  | Disconnected { lang_id; reason } ->
-    Printf.sprintf "LSP process %s disconnected: %s" lang_id reason
+  | Disconnected { lang_id; stop } ->
+    Printf.sprintf "LSP process %s disconnected: %s" lang_id (reader_stop_to_string stop)
 ;;
 
 type pending_request =
@@ -29,7 +43,7 @@ type t =
   { next_server_id : int Atomic.t
   ; pending : (int, pending_request) Hashtbl.t
   ; mutex : Eio.Mutex.t
-    (** Guards [pending]. [send_request], [resolve_pending], and [reject_for_process]
+    (** Guards [pending]. [send_request], [resolve_pending], and [stop_reading]
         may run on different Eio fibers, so every access to the hash table must
         be serialized. *)
   }
@@ -82,17 +96,31 @@ let send_request_cancellable
       Eio.Mutex.use_rw ~protect:true router.mutex (fun () ->
         Hashtbl.remove router.pending server_id))
   in
-  Eio.Mutex.use_rw ~protect:true router.mutex (fun () ->
-    Hashtbl.add router.pending server_id { process=proc; client_id; method_; promise; resolver });
-  (try Lsp_process_manager.write_message proc payload with
-   | exn -> (* cancel-guard-ok: retire a possibly partial frame, then re-raise *)
-     remove_pending ();
-     Eio.Cancel.protect (fun () ->
-       match Atomic.get proc.transport_state with
-       | Closed -> Lsp_process_manager.shutdown proc
-       | Open -> ());
-     raise exn);
-  promise, remove_pending
+  (* Checked under the lock the reader holds while it records its stop and
+     rejects what it owned, so a request is either rejected by the reader or
+     refused here; none waits for an answer nothing reads. *)
+  let registered =
+    Eio.Mutex.use_rw ~protect:true router.mutex (fun () ->
+      match Atomic.get proc.reader_state with
+      | Lsp_process_manager.Stopped stop -> Error stop
+      | Lsp_process_manager.Reading ->
+        Hashtbl.add router.pending server_id { process=proc; client_id; method_; promise; resolver };
+        Ok ())
+  in
+  match registered with
+  | Error stop ->
+    Eio.Promise.resolve resolver (Error (Disconnected { lang_id = proc.lang_id; stop }));
+    promise, (fun () -> ())
+  | Ok () ->
+    (try Lsp_process_manager.write_message proc payload with
+     | exn -> (* cancel-guard-ok: retire a possibly partial frame, then re-raise *)
+       remove_pending ();
+       Eio.Cancel.protect (fun () ->
+         match Atomic.get proc.transport_state with
+         | Closed -> Lsp_process_manager.shutdown proc
+         | Open -> ());
+       raise exn);
+    promise, remove_pending
 ;;
 
 (** Send a JSON-RPC request to the LSP server process.
@@ -137,9 +165,12 @@ let resolve_pending
   | None | Some _ -> Log.Server.warn "LSP router: response for unowned server_id %d" server_id
 ;;
 
-(** A disconnected process cannot reject another workspace's requests. *)
-let reject_for_process (router : t) ~proc (failure : request_failure) =
+(** Record that [proc]'s reader stopped and reject the requests it owned. A
+    disconnected process cannot reject another workspace's requests. *)
+let stop_reading (router : t) ~(proc : Lsp_process_manager.lsp_process) stop =
   Eio.Mutex.use_rw ~protect:true router.mutex @@ fun () ->
+  Atomic.set proc.reader_state (Lsp_process_manager.Stopped stop);
+  let failure = Disconnected { lang_id = proc.lang_id; stop } in
   let owned=Hashtbl.fold (fun id req acc ->
     if req.process == proc then (id,req)::acc else acc) router.pending [] in
   List.iter
@@ -194,6 +225,7 @@ let start_response_reader
   let fiber_promise =
     Eio.Fiber.fork_promise ~sw (fun () ->
       try
+        Lsp_process_manager.read_until_released proc @@ fun () ->
         while true do
           let raw = Lsp_process_manager.read_message proc.from_server in
           let json = Yojson.Safe.from_string raw in
@@ -210,17 +242,14 @@ let start_response_reader
         done
       with
       | exn -> (* cancel-guard-ok: the loop exits and the fiber ends here; cleanup runs under Cancel.protect so contended mutex locks never skip teardown *)
-        let reason = Printexc.to_string exn in
+        let stop = reader_stop_of_exn exn in
         Log.Server.debug
           "LSP router: response reader for %s ended: %s"
           proc.lang_id
-          reason;
+          (reader_stop_to_string stop);
         Eio.Cancel.protect (fun () ->
-          reject_for_process
-            router
-            ~proc
-            (Disconnected { lang_id = proc.lang_id; reason });
-          Option.iter (fun f -> f ~reason) on_exit))
+          stop_reading router ~proc stop;
+          Option.iter (fun f -> f ~stop) on_exit))
   in
   Eio.Fiber.fork ~sw (fun () ->
     match Eio.Promise.await fiber_promise with

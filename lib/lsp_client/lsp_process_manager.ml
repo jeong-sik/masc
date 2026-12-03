@@ -9,6 +9,19 @@
 type transport_state = Open | Closed
 exception Closed_transport
 
+type reader_stop =
+  | Output_ended
+  | Reader_failed of string
+
+type reader_state =
+  | Reading
+  | Stopped of reader_stop
+
+type borrowed =
+  { released : unit Eio.Promise.t
+  ; release : unit Eio.Promise.u
+  }
+
 type session =
   | Host_process of
       { proc : Eio_unix.Process.ty Eio.Std.r
@@ -16,6 +29,7 @@ type session =
       ; stdout_r : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r
       ; stderr_r : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r
       }
+  | Borrowed of borrowed
 
 type lsp_process =
   { lang_id : string
@@ -24,7 +38,31 @@ type lsp_process =
   ; from_server : Eio.Flow.source_ty Eio.Std.r
   ; write_mutex : Eio.Mutex.t
   ; transport_state : transport_state Atomic.t
+  ; reader_state : reader_state Atomic.t
   }
+
+exception Session_released
+
+let borrowed ~lang_id ~to_server ~from_server =
+  let released, release = Eio.Promise.create () in
+  { lang_id
+  ; session = Borrowed { released; release }
+  ; to_server
+  ; from_server
+  ; write_mutex = Eio.Mutex.create ()
+  ; transport_state = Atomic.make Open
+  ; reader_state = Atomic.make Reading
+  }
+;;
+
+let read_until_released (proc : lsp_process) read_loop =
+  match proc.session with
+  | Host_process _ -> read_loop ()
+  | Borrowed { released; release = _ } ->
+    Eio.Fiber.first read_loop (fun () ->
+      Eio.Promise.await released;
+      raise Session_released)
+;;
 
 type spawn_error =
   | Command_not_found of string
@@ -684,7 +722,8 @@ let spawn
         Ok { lang_id; session = Host_process { proc; stdin_w; stdout_r; stderr_r };
           to_server = (stdin_w :> Eio.Flow.sink_ty Eio.Std.r);
           from_server = (stdout_r :> Eio.Flow.source_ty Eio.Std.r);
-          write_mutex=Eio.Mutex.create (); transport_state=Atomic.make Open }
+          write_mutex=Eio.Mutex.create (); transport_state=Atomic.make Open;
+          reader_state=Atomic.make Reading }
       with
       | Eio.Cancel.Cancelled _ as e -> raise e
       | exn -> Error (Process_error (Printexc.to_string exn)))
@@ -728,4 +767,8 @@ let shutdown (proc : lsp_process) =
     quietly "stdin_w close" (fun () -> Eio.Flow.close stdin_w);
     quietly "stdout_r close" (fun () -> Eio.Flow.close stdout_r);
     quietly "stderr_r close" (fun () -> Eio.Flow.close stderr_r)
+  | Borrowed { released = _; release } ->
+    (* The lender closes the flows when its callback returns; ending here
+       only stops this side's reader. A second shutdown finds it resolved. *)
+    ignore (Eio.Promise.try_resolve release () : bool)
 ;;

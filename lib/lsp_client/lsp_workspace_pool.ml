@@ -14,6 +14,8 @@ type failure =
       ; stage : stage
       ; after_sec : float
       }
+  | Server_output_ended
+  | Server_write_failed of { reason : string }
   | Server_disconnected of { reason : string }
   | Server_answered_error of { message : string }
 
@@ -33,6 +35,8 @@ let pp_failure fmt = function
     Fmt.pf fmt "%s write timed out after %.0fs" what after_sec
   | Request_timed_out { what; stage = Awaiting_answer; after_sec } ->
     Fmt.pf fmt "%s timed out after %.0fs" what after_sec
+  | Server_output_ended -> Fmt.string fmt "the server's output ended"
+  | Server_write_failed { reason } -> Fmt.pf fmt "writing to the server failed: %s" reason
   | Server_disconnected { reason } -> Fmt.string fmt reason
   | Server_answered_error { message } -> Fmt.string fmt message
 ;;
@@ -44,9 +48,17 @@ let pp_error fmt = function
     Fmt.pf fmt "language server %s: %a" lang_id pp_failure failure
 ;;
 
+let failure_of_stop = function
+  | Lsp_message_router.Output_ended -> Server_output_ended
+  | Lsp_message_router.Reader_failed reason -> Server_disconnected { reason }
+;;
+
 let failure_of_request = function
   | Lsp_message_router.Answered_error message -> Server_answered_error { message }
-  | Lsp_message_router.Disconnected _ as failure ->
+  | Lsp_message_router.Disconnected { lang_id = _; stop = Lsp_message_router.Output_ended } ->
+    Server_output_ended
+  | Lsp_message_router.Disconnected { lang_id = _; stop = Lsp_message_router.Reader_failed _ }
+    as failure ->
     Server_disconnected { reason = Lsp_message_router.request_failure_to_string failure }
 ;;
 
@@ -73,26 +85,38 @@ type analysis_waiter = {
   resolver : (unit, failure) result Eio.Promise.u;
 }
 
+(* Where the pool's servers come from. A pool that spawns starts one per
+   (language, root) on first use. A pool over a borrowed session holds the one
+   process [with_borrowed] installed and starts nothing: the server runs where
+   the lender put it, and a missing entry means that session has ended. *)
+type source =
+  | Spawns of
+      { proc_mgr : Eio_unix.Process.mgr_ty Eio.Resource.t
+      ; commands : Lsp_process_manager.servers (* which command starts each language *)
+      }
+  | Holds_borrowed of
+      { key : Lsp_process_manager.language * string
+      ; proc : Lsp_process_manager.lsp_process
+      }
+
 type t =
   { sw : Eio.Switch.t
   ; clock : float Eio.Time.clock_ty Eio.Resource.t
-  ; proc_mgr : Eio_unix.Process.mgr_ty Eio.Resource.t
+  ; source : source
   ; router : Lsp_message_router.t
   ; table_mutex : Eio.Mutex.t (* guards [servers] and [spawn_locks] *)
   ; servers : (key, Lsp_process_manager.lsp_process) Hashtbl.t
   ; spawn_locks : (key, Eio.Mutex.t) Hashtbl.t
-  ; commands : Lsp_process_manager.servers (* which command starts each language *)
   ; document_versions : int Atomic.t
   ; document_locks : (key * string, Eio.Mutex.t) Hashtbl.t
   ; analysis_locks : (key, Eio.Mutex.t) Hashtbl.t
   ; mutable analysis_waiters : analysis_waiter list
   }
 
-let create ~sw ~clock ~proc_mgr ~servers =
+let create ~sw ~clock ~source =
   { sw
   ; clock
-  ; proc_mgr
-  ; commands = servers
+  ; source
   ; router = Lsp_message_router.create ()
   ; table_mutex = Eio.Mutex.create ()
   ; servers = Hashtbl.create 8
@@ -109,25 +133,30 @@ let create ~sw ~clock ~proc_mgr ~servers =
    [spawn_locked]. *)
 let with_table t f = Eio.Mutex.use_rw ~protect:true t.table_mutex f
 let find t key = with_table t (fun () -> Hashtbl.find_opt t.servers key)
-let install t key proc = with_table t (fun () -> Hashtbl.replace t.servers key proc)
+(* Under the table lock, which [forget] also takes after the reader records
+   its stop: a process is either refused here or forgotten after. *)
+let install t key (proc : Lsp_process_manager.lsp_process) =
+  with_table t (fun () ->
+    match Atomic.get proc.reader_state with
+    | Lsp_process_manager.Stopped stop -> Error stop
+    | Lsp_process_manager.Reading -> Ok (Hashtbl.replace t.servers key proc))
 
 (* The response reader calls this when the server's stdout ends. Without it a
    dead server stays in the table and every later question waits out
    [request_timeout_sec] against a process that will never answer. *)
-let forget t ((language, workspace_root) as key) ~proc ~reason =
+let forget t ((language, workspace_root) as key) ~proc ~failure =
   with_table t (fun () ->
     (match Hashtbl.find_opt t.servers key with
      | Some current when current == proc -> Hashtbl.remove t.servers key
      | None | Some _ -> ());
     let failed,remaining=List.partition (fun waiter -> waiter.process == proc) t.analysis_waiters in
     t.analysis_waiters <- remaining;
-    List.iter (fun waiter -> Eio.Promise.resolve waiter.resolver
-      (Error (Server_disconnected { reason }))) failed);
+    List.iter (fun waiter -> Eio.Promise.resolve waiter.resolver (Error failure)) failed);
   Log.Server.info
     "LSP pool dropped %s for %s: %s"
     (Lsp_process_manager.lang_id_of_language language)
     workspace_root
-    reason
+    (Fmt.str "%a" pp_failure failure)
 ;;
 
 let spawn_lock_for t key =
@@ -214,21 +243,30 @@ let transmit t proc ~timeout ~what f =
   | Eio.Time.Timeout ->
     Lsp_process_manager.shutdown proc;
     Error (Request_timed_out { what; stage = Writing; after_sec = timeout })
-  | Eio.Io _ as exn -> Error (Server_disconnected { reason = Printexc.to_string exn })
-  | End_of_file -> Error (Server_disconnected { reason = "Language server closed its input" })
+  | Eio.Io _ as exn -> Error (Server_write_failed { reason = Printexc.to_string exn })
+  | End_of_file -> Error (Server_write_failed { reason = "the server closed its input" })
   | Lsp_process_manager.Closed_transport ->
     Error (Server_disconnected { reason = "Language server transport is closed" })
 ;;
 
-let initialize_params ~workspace_root =
+(* NDT-OK: the pid is what it is for — LSP has the server watch this process
+   and exit when it goes, which is the only teardown left if masc dies before
+   [close] or the switch runs. Nothing branches on the value; it leaves for
+   the server and never comes back. A borrowed session's server runs where
+   this pid does not exist, so it gets [null]; its stdin closing when the
+   lender's session ends is its teardown (RFC keeper-lsp-runs-inside-the-
+   sandbox D2). *)
+let process_id_of (proc : Lsp_process_manager.lsp_process) =
+  match proc.session with
+  | Lsp_process_manager.Host_process _ -> `Int (Unix.getpid ())
+  | Lsp_process_manager.Borrowed _ -> `Null
+;;
+
+let initialize_params ~workspace_root proc =
   `Assoc
     [ "rootUri", `String (Lsp_uri.file_uri_of_path workspace_root)
     ; "rootPath", `String workspace_root
-      (* NDT-OK: the pid is what it is for — LSP has the server watch this
-         process and exit when it goes, which is the only teardown left if
-         masc dies before [close] or the switch runs. Nothing branches on the
-         value; it leaves for the server and never comes back. *)
-    ; "processId", `Int (Unix.getpid ())
+    ; "processId", process_id_of proc
     ; "capabilities", `Assoc ["textDocument",`Assoc ["publishDiagnostics",`Assoc
         ["versionSupport",`Bool true]]]
     ]
@@ -251,51 +289,58 @@ let discard_unless_installed proc installed =
         (Printexc.to_string exn))
 ;;
 
-let start_locked t ~key ~language ~workspace_root =
-  let lang_id = Lsp_process_manager.lang_id_of_language language in
-  match
-    Lsp_process_manager.spawn ~sw:t.sw ~servers:t.commands ~lang_id ~workspace_root t.proc_mgr
-  with
-  | Error err -> Error (Server_failed { lang_id; failure = Server_not_started err })
-  | Ok proc ->
-    let installed = ref false in
-    Fun.protect
-      ~finally:(fun () -> discard_unless_installed proc installed)
-      (fun () ->
-        Lsp_message_router.start_response_reader
-          ~sw:t.sw
+(* Reads the process's output, runs [initialize] → [initialized], and installs
+   it under [key]. Whatever does not end installed is shut down. *)
+let initialize_and_install t ~key ~lang_id ~workspace_root proc =
+  let installed = ref false in
+  Fun.protect
+    ~finally:(fun () -> discard_unless_installed proc installed)
+    (fun () ->
+      Lsp_message_router.start_response_reader
+        ~sw:t.sw
+        t.router
+        proc
+        ~on_exit:(Some (fun ~stop -> forget t key ~proc ~failure:(failure_of_stop stop)))
+        ~on_notification:(fun ~client_id:_ ~method_ params ->
+          observe_analysis t proc ~method_ params);
+      let sent = transmit t proc ~timeout:initialize_timeout_sec ~what:"initialize" (fun () ->
+        Lsp_message_router.send_request_cancellable
           t.router
           proc
-          ~on_exit:(Some (fun ~reason -> forget t key ~proc ~reason))
-          ~on_notification:(fun ~client_id:_ ~method_ params ->
-            observe_analysis t proc ~method_ params);
-        let sent = transmit t proc ~timeout:initialize_timeout_sec ~what:"initialize" (fun () ->
-          Lsp_message_router.send_request_cancellable
-            t.router
-            proc
-            ~method_:"initialize"
-            ~params:(initialize_params ~workspace_root)
-            ~client_id:pool_client_id)
-        in
-        let initialized=Result.bind sent (fun req ->
-          await_request ~clock:t.clock ~timeout:initialize_timeout_sec ~what:"initialize" req) in
-        match initialized
-        with
-        | Error failure -> Error (Server_failed { lang_id; failure })
-        | Ok _capabilities ->
-          let sent=transmit t proc ~timeout:initialize_timeout_sec ~what:"initialized" (fun () ->
-            Lsp_message_router.send_notification
-            t.router
-            proc
-            ~method_:"initialized"
-            ~params:(`Assoc [])) in
-          match sent with
-          | Error failure -> Error (Server_failed {lang_id;failure})
-          | Ok () ->
-          install t key proc;
-          installed := true;
-          Log.Server.info "LSP pool started %s for %s" lang_id workspace_root;
-          Ok proc)
+          ~method_:"initialize"
+          ~params:(initialize_params ~workspace_root proc)
+          ~client_id:pool_client_id)
+      in
+      let initialized=Result.bind sent (fun req ->
+        await_request ~clock:t.clock ~timeout:initialize_timeout_sec ~what:"initialize" req) in
+      match initialized
+      with
+      | Error failure -> Error (Server_failed { lang_id; failure })
+      | Ok _capabilities ->
+        let sent=transmit t proc ~timeout:initialize_timeout_sec ~what:"initialized" (fun () ->
+          Lsp_message_router.send_notification
+          t.router
+          proc
+          ~method_:"initialized"
+          ~params:(`Assoc [])) in
+        match sent with
+        | Error failure -> Error (Server_failed {lang_id;failure})
+        | Ok () ->
+        match install t key proc with
+        | Error stop -> Error (Server_failed { lang_id; failure = failure_of_stop stop })
+        | Ok () ->
+        installed := true;
+        Log.Server.info "LSP pool started %s for %s" lang_id workspace_root;
+        Ok proc)
+;;
+
+let start_locked t ~key ~language ~workspace_root ~proc_mgr ~commands =
+  let lang_id = Lsp_process_manager.lang_id_of_language language in
+  match
+    Lsp_process_manager.spawn ~sw:t.sw ~servers:commands ~lang_id ~workspace_root proc_mgr
+  with
+  | Error err -> Error (Server_failed { lang_id; failure = Server_not_started err })
+  | Ok proc -> initialize_and_install t ~key ~lang_id ~workspace_root proc
 ;;
 
 let ensure t ~language ~workspace_root =
@@ -305,25 +350,41 @@ let ensure t ~language ~workspace_root =
      question — [language] is a variant — and answers the second here, so a
      caller never has to read a string to learn which happened. *)
   let lang_id = Lsp_process_manager.lang_id_of_language language in
-  let command, _argv = t.commands language in
-  if not (Executable_path.path_has_executable command)
-  then Error (Server_unavailable { lang_id; command })
-  else (
-    let key = language, workspace_root in
-    match find t key with
-    | Some proc -> Ok proc
-    | None ->
-      (* [~protect:true]: [initialize] can take seconds, and cancellation used
-         to be delivered mid-initialize under [~protect:false], leaving this
-         spawn lock locked forever — every later [ensure] for the workspace
-         hung. Deferring cancellation lets the cancelled caller finish the
-         initialize it started, so the ready server is installed and the next
-         caller reuses it instead of paying the seconds again. [await_answer]
-         bounds the wait with [initialize_timeout_sec]. *)
-      Eio.Mutex.use_rw ~protect:true (spawn_lock_for t key) (fun () ->
-        match find t key with
-        | Some proc -> Ok proc (* another caller won the race *)
-        | None -> start_locked t ~key ~language ~workspace_root))
+  let key = language, workspace_root in
+  match t.source with
+  | Holds_borrowed { key = lent_key; proc = lent } ->
+    (match find t key with
+     | Some proc -> Ok proc
+     | None ->
+       (* The lent server was installed and then forgotten: say why its
+          reader stopped rather than that nothing is here. *)
+       let failure =
+         match Atomic.get lent.Lsp_process_manager.reader_state with
+         | Lsp_process_manager.Stopped stop when lent_key = key -> failure_of_stop stop
+         | Lsp_process_manager.Stopped _ | Lsp_process_manager.Reading ->
+           Server_disconnected
+             { reason = "the borrowed session holds no live server for this language and root" }
+       in
+       Error (Server_failed { lang_id; failure }))
+  | Spawns { proc_mgr; commands } ->
+    let command, _argv = commands language in
+    if not (Executable_path.path_has_executable command)
+    then Error (Server_unavailable { lang_id; command })
+    else (
+      match find t key with
+      | Some proc -> Ok proc
+      | None ->
+        (* [~protect:true]: [initialize] can take seconds, and cancellation used
+           to be delivered mid-initialize under [~protect:false], leaving this
+           spawn lock locked forever — every later [ensure] for the workspace
+           hung. Deferring cancellation lets the cancelled caller finish the
+           initialize it started, so the ready server is installed and the next
+           caller reuses it instead of paying the seconds again. [await_answer]
+           bounds the wait with [initialize_timeout_sec]. *)
+        Eio.Mutex.use_rw ~protect:true (spawn_lock_for t key) (fun () ->
+          match find t key with
+          | Some proc -> Ok proc (* another caller won the race *)
+          | None -> start_locked t ~key ~language ~workspace_root ~proc_mgr ~commands))
 ;;
 
 let ask t ~language ~workspace_root ~method_ ~params =
@@ -382,7 +443,8 @@ let ask_document t ~language ~workspace_root ~uri ~text ~readiness ~method_ ~par
             Lsp_message_router.send_notification t.router proc
               ~method_:"textDocument/didClose" ~params:(`Assoc ["textDocument",`Assoc ["uri",`String uri]]))
           with exn -> (* cancel-guard-ok: release-only teardown; no work resumes *)
-            forget t (language,workspace_root) ~proc ~reason:(Printexc.to_string exn);
+            forget t (language,workspace_root) ~proc
+              ~failure:(Server_disconnected { reason = Printexc.to_string exn });
             Lsp_process_manager.shutdown proc;
             Log.Server.debug "LSP document close for %s failed: %s" lang_id (Printexc.to_string exn));
         let opened=transmit t proc ~timeout:request_timeout_sec ~what:"textDocument/didOpen" (fun () ->
@@ -441,10 +503,24 @@ let close t =
 
 let with_pool ~clock ~proc_mgr ~servers f =
   Eio.Switch.run (fun sw ->
-    let t = create ~sw ~clock ~proc_mgr ~servers in
+    let t = create ~sw ~clock ~source:(Spawns { proc_mgr; commands = servers }) in
     Fun.protect
       ~finally:(fun () -> Eio.Cancel.protect (fun () -> close t))
       (fun () -> f t))
+;;
+
+let with_borrowed ~clock ~language ~workspace_root ~to_server ~from_server f =
+  let lang_id = Lsp_process_manager.lang_id_of_language language in
+  let key = language, workspace_root in
+  let proc = Lsp_process_manager.borrowed ~lang_id ~to_server ~from_server in
+  Eio.Switch.run (fun sw ->
+    let t = create ~sw ~clock ~source:(Holds_borrowed { key; proc }) in
+    Fun.protect
+      ~finally:(fun () -> Eio.Cancel.protect (fun () -> close t))
+      (fun () ->
+        match initialize_and_install t ~key ~lang_id ~workspace_root proc with
+        | Error error -> Error error
+        | Ok _installed -> Ok (f t)))
 ;;
 
 module For_testing = struct

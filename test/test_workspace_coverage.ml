@@ -3180,6 +3180,43 @@ let test_link_execution_artifacts_does_not_create_a_contract () =
         (task.contract = None))
 ;;
 
+let test_keeper_task_links_follow_admitted_execution () =
+  with_test_env (fun config ->
+    let task_id =
+      match Workspace.add_task_with_result config ~title:"Task execution owner"
+              ~priority:2 ~description:"" with
+      | Ok created -> created.task_id
+      | Error err -> Alcotest.fail (Workspace.add_task_error_to_string err)
+    in
+    let trace = "trace-reused-across-operations" in
+    let record scope =
+      Keeper_agent_run_phase5_task_link.run ~config ~keeper_name:"producer"
+        ~trace_id:(Result.get_ok (Keeper_id.Trace_id.of_string trace))
+        ~task_id:(Some (Result.get_ok (Keeper_id.Task_id.of_string task_id)))
+        ~execution_scope:scope
+    in
+    let direct id =
+      Keeper_execution_scope_id.direct_operation (Result.get_ok (Keeper_operation_id.of_string id))
+    in
+    let check label expected =
+      let links = (task_of config task_id).execution_links in
+      Alcotest.(check (option string)) "session trace" (Some trace) links.session_id;
+      Alcotest.(check (option string)) label expected links.operation_id
+    in
+    record None;
+    check "unscoped turn links only its session" None;
+    record (Some (Keeper_execution_scope_id.autonomous_admission Uuidm.nil));
+    check "autonomous admission is not a direct request" None;
+    record (Some (direct "batch-owner"));
+    check "batch carries its admitted execution owner" (Some "batch-owner");
+    record (Some (direct "next-operation"));
+    check "a later request on the same trace is distinguishable" (Some "next-operation");
+    record None;
+    check "session-only work preserves the last observed direct owner" (Some "next-operation");
+    record (Some (direct "batch-owner"));
+    check "resuming an earlier operation records it again" (Some "batch-owner"))
+;;
+
 let test_execution_links_codec_omits_empty () =
   let task = gc_make_task ~id:"task-l1" ~created_at:gc_ancient_ts ~status:Masc_domain.Todo in
   let keys =
@@ -3630,6 +3667,8 @@ let () =
             "linking does not create a contract"
             `Quick
             test_link_execution_artifacts_does_not_create_a_contract
+        ; Alcotest.test_case "Keeper Task links follow the admitted execution"
+            `Quick test_keeper_task_links_follow_admitted_execution
         ; Alcotest.test_case
             "execution_links codec omits the empty value"
             `Quick

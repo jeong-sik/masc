@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from 'preact/hooks'
 import { decodeCapturedWorldFactVersion, type CapturedWorldFactVersion } from '../../api/dashboard-provider-input'
 import { isRecord } from '../../components/common/normalize'
 import { apiGet } from '../../core/transport'
+import { WorldPromotionSource } from './keeper-reply-world-promotion-source'
 
 const LABEL = '형성 기록'
 const ACTION_LABELS = { recorded: '최초 기록', revised: '변경', retracted: '철회' } as const
@@ -18,6 +19,7 @@ interface HistoryEvent {
   readonly action: keyof typeof ACTION_LABELS
   readonly keeperId: string | null
   readonly claim: string | null
+  readonly sourceAvailable: boolean
 }
 
 interface FactHistory {
@@ -49,6 +51,7 @@ function decodeHistory(raw: unknown, { turnRef, index, fact }: HistorySource): F
   for (const event of raw.events) {
     if (!isRecord(event)) throw mismatch()
     const { seq, revision, at_unix: atUnix, action, lifecycle, actor, keeper_id: keeperId, claim } = event
+    const sourceAvailable = event.source_available
     if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq <= previousSeq
       || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision <= previousRevision
       || (status === 'complete' && revision !== previousRevision + 1)
@@ -57,6 +60,8 @@ function decodeHistory(raw: unknown, { turnRef, index, fact }: HistorySource): F
       || (lifecycle !== 'working' && lifecycle !== 'consolidated' && lifecycle !== 'canonical'
         && lifecycle !== 'superseded' && lifecycle !== 'molted')
       || typeof actor !== 'string' || (keeperId !== null && (typeof keeperId !== 'string' || !keeperId.trim()))
+      || (sourceAvailable !== undefined && typeof sourceAvailable !== 'boolean')
+      || (sourceAvailable === true && (keeperId === null || action === 'retracted'))
       || (claim !== null && (typeof claim !== 'string' || !claim.trim() || claim === fact.claim))) throw mismatch()
     const instant = new Date(atUnix * 1000)
     if (!Number.isFinite(instant.getTime())) throw mismatch()
@@ -66,7 +71,7 @@ function decodeHistory(raw: unknown, { turnRef, index, fact }: HistorySource): F
     }
     previousSeq = seq
     previousRevision = revision
-    events.push({ seq, revision, instant, action, keeperId, claim })
+    events.push({ seq, revision, instant, action, keeperId, claim, sourceAvailable: sourceAvailable === true })
   }
   if (!answerVersionFound) throw mismatch()
   return { status, events }
@@ -114,7 +119,7 @@ function WorldHistoryReadout({ source }: { readonly source: HistorySource }) {
       && html`<p class="kpt-formation-note" role="status">확인된 기록만 표시합니다.</p>`}
     <ol class="kpt-formation-timeline" role="list" aria-label="월드 메모리 형성 연대기">
       ${read.history.events.map(event => {
-        const { seq, revision, instant, action, keeperId, claim } = event
+        const { seq, revision, instant, action, keeperId, claim, sourceAvailable } = event
         const day = DAY.format(instant)
         const dayChanged = day !== previousDay
         const time = TIME.format(instant)
@@ -138,6 +143,9 @@ function WorldHistoryReadout({ source }: { readonly source: HistorySource }) {
               ${keeperId !== null && html`<span class="kpt-world-history-keeper">Keeper ${keeperId}</span>`}
               ${wording !== null && html`<p class="kpt-world-history-claim">${wording}</p>`}
             </div>
+            ${sourceAvailable && keeperId !== null && html`
+              <${WorldPromotionSource} endpoint=${endpoint} turnRef=${turnRef} index=${index}
+                fact=${fact} eventSeq=${seq} keeper=${keeperId} />`}
           </li>
         `
       })}

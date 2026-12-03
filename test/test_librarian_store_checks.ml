@@ -217,6 +217,7 @@ let test_formation_uses_only_the_captured_generation () =
   let question : Masc.Librarian_read_result.question =
     { id
     ; shown = Plan.Range { memory = [ "prior", initial_id ]; units = [ "a", first.line; "b", last.line ] }
+    ; shown_memory = None
     ; personal_sources = []
     ; basis = Masc.Librarian_log.snapshot_after (Store.tail store)
     ; reach = { line = last.line; within = Whole
@@ -353,6 +354,37 @@ let test_formation_uses_only_the_captured_generation () =
        ; Some updated_claim, Ok { Formation.coverage = Retained; events = [ revised; reobserved; merged ] }
        ; None, Error Formation.Fact_version_unproved
        ]);
+  let lane : Masc.Librarian_memory_lane.question_side =
+    { prompt = "fixture"
+    ; answer_schemas = { range = `Null; item_alone = `Null; room = `Null }
+    ; max_output_tokens = 1024
+    ; thinking = None
+    }
+  in
+  let memory = Store.memory store in
+  let room = Masc.Librarian_question.make_room ~lane ~from:(Store.tail store) ~memory ~trace () in
+  let ref_ = fst (List.find (fun (_, id) -> String.equal memory_id id) room.question.memory) in
+  let at = 146. in
+  let plan = Plan.of_answer ~shown:(Room { memory = room.question.memory })
+    ~facts:memory.facts ~removed_since:[] ~at ~trace_id:trace
+    { question = room.question.id
+    ; ops = [ Promote_to_world
+        { refs = [ ref_ ]; claim = updated_claim; category = Types.Constraint
+        ; facets = [ "deployment" ]; scope = "workspace" } ]
+    ; working_state = Keep
+    }
+  in
+  (match Store.commit_room store ~at ~question:room.question ~slot:"fixture.librarian" plan with
+    | Store.Committed { line; _ } ->
+      (match line.effects.promotions with
+       | [ { receipt = Some { sources = [ source ]; _ }; _ } ] ->
+         check (list string) "the receipt keeps only the exact contributing turns in order"
+           (List.map (fun absolute_turn -> Ids.Turn_ref.make ~trace_id:trace ~absolute_turn
+               |> Ids.Turn_ref.to_string) [ 1; 3 ])
+           (List.map Ids.Turn_ref.to_string source.turn_refs)
+       | [] | [ _ ] | _ :: _ :: _ -> fail "expected the promotion's original source proof")
+    | Store.Committed_without_snapshot _ | Store.Stopped _ | Store.Not_a_snapshot _ ->
+      fail "the fixture promotion did not commit");
   let journal_path = log_path place in
   let complete_journal = file_bytes journal_path in
   append_raw journal_path {|{"line":"committed","cause":|};

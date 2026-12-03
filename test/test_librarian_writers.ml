@@ -434,6 +434,7 @@ let test_world_promotions_dispatch_once_across_compact_and_subsequent_events () 
       let question : Masc.Librarian_room_result.question =
         { id = question_id
         ; memory
+        ; shown_memory = None
         ; basis = Masc.Librarian_log.snapshot_after line
         ; trace = input.asked.trace
         }

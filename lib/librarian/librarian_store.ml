@@ -18,8 +18,15 @@ type stop =
 
 and raised = { detail : string }
 
+type location =
+  { memory_dir : string
+  ; turns_dir : string
+  ; keeper_id : string
+  }
+
 type t =
-  { log_path : string
+  { location : location
+  ; log_path : string
   ; snapshot_path : string
   ; log_end : int
   ; tail : Log.line
@@ -112,7 +119,7 @@ let started ~at ~(start : Turn_store.start) ~(memory : Current.t) ~digest =
     }
 ;;
 
-let first_boot ~log_path ~snapshot_path ~turn_log_path ~at =
+let first_boot ~location ~log_path ~snapshot_path ~turn_log_path ~at =
   let ( let* ) = Result.bind in
   let* start = turn_log_start turn_log_path in
   let* memory, digest =
@@ -130,7 +137,8 @@ let first_boot ~log_path ~snapshot_path ~turn_log_path ~at =
   match Log_store.append ~path:log_path ~at_end:0 line with
   | Ok { new_end; at = (_ : int) } ->
     Ok
-      { log_path
+      { location
+      ; log_path
       ; snapshot_path
       ; log_end = new_end
       ; tail = line
@@ -147,7 +155,7 @@ let promotions_of_tail = function
   | Log.Started _ | Log.Committed { effects = { promotions = []; _ }; _ } -> None
 ;;
 
-let recover ~log_path ~snapshot_path ~log_end ~(tail : Log.line) =
+let recover ~location ~log_path ~snapshot_path ~log_end ~(tail : Log.line) =
   match read_snapshot snapshot_path with
   | Error fault -> Error (stop_of_snapshot_fault fault)
   | Ok (memory, observed) ->
@@ -157,7 +165,8 @@ let recover ~log_path ~snapshot_path ~log_end ~(tail : Log.line) =
     if same observed expected
     then
       Ok
-        { log_path
+        { location
+        ; log_path
         ; snapshot_path
         ; log_end
         ; tail
@@ -182,7 +191,8 @@ let recover ~log_path ~snapshot_path ~log_end ~(tail : Log.line) =
              match write_snapshot snapshot_path bytes with
              | Ok () ->
                Ok
-                 { log_path
+                 { location
+                 ; log_path
                  ; snapshot_path
                  ; log_end
                  ; tail
@@ -194,6 +204,7 @@ let recover ~log_path ~snapshot_path ~log_end ~(tail : Log.line) =
 ;;
 
 let boot ~memory_dir ~turns_dir ~keeper_id ~at =
+  let location = { memory_dir; turns_dir; keeper_id } in
   let log_path = Log_store.path_for_keepers_dir ~keepers_dir:memory_dir ~keeper_id in
   let snapshot_path =
     Keeper_memory_os_current_layout.path_for_keepers_dir ~keepers_dir:memory_dir ~keeper_id
@@ -203,9 +214,9 @@ let boot ~memory_dir ~turns_dir ~keeper_id ~at =
   | Error (Read_failed _ | Moved_while_reading) -> Error Store_unwritable
   | Ok Nothing_written ->
     let turn_log_path = Turn_store.path_for_keepers_dir ~keepers_dir:turns_dir ~keeper_id in
-    first_boot ~log_path ~snapshot_path ~turn_log_path ~at
+    first_boot ~location ~log_path ~snapshot_path ~turn_log_path ~at
   | Ok (Written { rows_end; last; last_at = (_ : int) }) ->
-    recover ~log_path ~snapshot_path ~log_end:rows_end ~tail:last
+    recover ~location ~log_path ~snapshot_path ~log_end:rows_end ~tail:last
 ;;
 
 type committed =
@@ -317,10 +328,99 @@ let snapshot_held t =
     else Error (Log_diverged { expected = t.digest; observed })
 ;;
 
+type promotion_question =
+  { question_id : Librarian_question_id.t
+  ; snapshot_sha256 : Digest.digest
+  ; shown : Librarian_read_result.shown_memory
+  }
+
+let promotion_question ~id ~basis =
+  Option.map (fun shown -> { question_id = id; snapshot_sha256 = basis; shown })
+;;
+
+let promotion_turns location ~snapshot_sha256 ~snapshot_revision facts =
+  let turns = Hashtbl.create (List.length facts) in
+  let proven =
+    Keeper_memory_formation.resolve_many
+      ~keepers_dir:location.memory_dir ~turns_dir:location.turns_dir
+      ~keeper_id:location.keeper_id ~facts ~snapshot_sha256 ~snapshot_revision
+  in
+  let add fact = function
+    | Some _, Ok (formation : Keeper_memory_formation.t) ->
+      let seen = Hashtbl.create 8 in
+      let turn_refs =
+        List.concat_map (fun (event : Keeper_memory_formation.event) ->
+          List.filter_map (function
+            | Keeper_memory_formation.Turn turn_ref ->
+              let id = Ids.Turn_ref.to_string turn_ref in
+              if Hashtbl.mem seen id then None
+              else (Hashtbl.add seen id (); Some turn_ref)
+            | Reset _ | Unit_unavailable -> None) event.units) formation.events
+      in
+      Hashtbl.add turns fact turn_refs
+    | None, _ | Some _, Error _ -> ()
+  in
+  List.iter2 add facts proven;
+  turns
+;;
+
+let stamp_promotions location question (line : Log.commit) =
+  match line.effects.promotions with
+  | [] -> line
+  | promotions ->
+    let promotions =
+      match question with
+      | None ->
+        List.map (fun (promotion : Librarian_lifecycle.world_promotion) ->
+          { promotion with receipt = None }) promotions
+      | Some { question_id; snapshot_sha256; shown } ->
+        let by_id = Hashtbl.create (List.length shown.facts) in
+        List.iter (fun fact ->
+          let id = Keeper_memory_os_types.memory_id fact in
+          let fact = if Hashtbl.mem by_id id then None else Some fact in
+          Hashtbl.replace by_id id fact) shown.facts;
+        let find_sources ids =
+          let open Option.Syntax in
+          List.fold_right (fun memory_id rest ->
+            let* sources = rest in
+            let* fact = Option.join (Hashtbl.find_opt by_id memory_id) in
+            let+ fact_version = Keeper_memory_os_fact_version.of_fact fact in
+            (memory_id, fact_version) :: sources)
+            ids (Some [])
+        in
+        let selected = List.map (fun (promotion : Librarian_lifecycle.world_promotion) ->
+          promotion, find_sources promotion.source_fact_ids) promotions in
+        let facts = List.concat_map (fun (_, sources) -> Option.value ~default:[] sources) selected
+          |> List.sort_uniq Stdlib.compare in
+        let turns = promotion_turns location ~snapshot_sha256 ~snapshot_revision:shown.snapshot_revision facts in
+        List.mapi (fun effect_index ((promotion : Librarian_lifecycle.world_promotion), proven) ->
+          let receipt =
+            match proven with
+            | Some (_ :: _ as proven) ->
+              let sources = List.map (fun ((memory_id, fact_version) as fact) ->
+                let turn_refs = Option.value ~default:[] (Hashtbl.find_opt turns fact) in
+                ({ memory_id; fact_version; turn_refs } : Librarian_lifecycle.world_promotion_source)) proven in
+              Some
+                ({ question_id
+                 ; snapshot_sha256
+                 ; snapshot_revision = shown.snapshot_revision
+                 ; journal_seq = line.seq
+                 ; journal_basis = line.basis
+                 ; journal_after = line.after
+                 ; effect_index
+                 ; sources
+                 } : Librarian_lifecycle.world_promotion_receipt)
+            | Some [] | None -> None
+          in
+          { promotion with receipt }) selected
+    in
+    { line with effects = { line.effects with promotions } }
+;;
+
 (* Steps 2 to 5 of §8.2: the file holds the snapshot the last line names,
    the line follows that one, it is appended and synced, and the snapshot is
    written when the line changes it. *)
-let commit t ~at ~cause ~effects ~reading =
+let commit ?promotion t ~at ~cause ~effects ~reading =
   match snapshot_held t with
   | Error stop -> Stopped stop
   | Ok () ->
@@ -334,6 +434,7 @@ let commit t ~at ~cause ~effects ~reading =
        in
        let line =
          line_after t.tail ~at ~basis:t.digest ~after ~revision ~cause ~effects ~reading
+         |> stamp_promotions t.location promotion
        in
        (match append t line with
         | Error stop -> Stopped stop
@@ -374,13 +475,19 @@ let commit_read t ~at ~(question : Librarian_read_result.question) ~slot (plan :
       ; missing = question.missing
       }
   in
-  commit t ~at ~cause ~effects:plan.effects
+  let promotion =
+    match question.shown with
+    | Range _ -> promotion_question ~id:question.id ~basis:question.basis question.shown_memory
+    | Item_alone _ -> None
+  in
+  commit ?promotion t ~at ~cause ~effects:plan.effects
     ~reading:(Moves { reach = question.reach; working_state = plan.working_state })
 ;;
 
 (* §7.4 「자리 내기」 and §8.4: the line does not move reading. *)
 let commit_room t ~at ~(question : Librarian_room_result.question) ~slot (plan : Librarian_plan.t) =
-  commit t ~at
+  let promotion = promotion_question ~id:question.id ~basis:question.basis question.shown_memory in
+  commit ?promotion t ~at
     ~cause:(Log.Make_room { question = question.id; slot; trace = question.trace })
     ~effects:plan.effects ~reading:(Stays_with plan.working_state)
 ;;
@@ -393,7 +500,8 @@ let commit_molt
       ~trigger
       (plan : Librarian_plan.t)
   =
-  commit t ~at
+  let promotion = promotion_question ~id:question.id ~basis:question.basis question.shown_memory in
+  commit ?promotion t ~at
     ~cause:(Log.Molt_and_synthesize { question = question.id; slot; trace = question.trace; trigger })
     ~effects:plan.effects ~reading:(Stays_with plan.working_state)
 ;;
@@ -412,8 +520,8 @@ let compact_log t ~at =
          (match Librarian_archive.write_history ~archive_path history with
           | Error (_ : string) -> Error Store_unwritable
           | Ok () ->
-            (* Preserve unannounced [Promote_to_world] proposals from the
-               previous tail onto the Checkpoint line so a crash between
+            (* Keep each promotion's original committed receipt on the
+               Checkpoint line so a crash between
                [compact_log] and [Librarian_writer.announce] still recovers
                those promotions on reboot via [promotions_of_tail]. *)
             let carried_promotions =
@@ -538,7 +646,8 @@ let adopt ~memory_dir ~turns_dir ~keeper_id ~at ~by ~observed =
   match Log_store.append ~path:log_path ~at_end:log_end line with
   | Ok { new_end; at = (_ : int) } ->
     Ok
-      { log_path
+      { location = { memory_dir; turns_dir; keeper_id }
+      ; log_path
       ; snapshot_path
       ; log_end = new_end
       ; tail = line

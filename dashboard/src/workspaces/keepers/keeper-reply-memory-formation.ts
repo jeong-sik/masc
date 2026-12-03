@@ -52,7 +52,7 @@ function isEventKind(value: unknown): value is FormationEvent['kind'] {
   return typeof value === 'string' && Object.hasOwn(EVENT_LABELS, value)
 }
 
-function decodeChronology(raw: Record<string, unknown>): Formation {
+export function decodeChronology(raw: Record<string, unknown>): Formation {
   if ((raw.status !== 'complete' && raw.status !== 'partial' && raw.status !== 'unavailable') || !Array.isArray(raw.events)) {
     throw new Error('invalid memory formation chronology')
   }
@@ -128,7 +128,7 @@ const TIME = new Intl.DateTimeFormat('ko-KR', {
   hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 })
 
-function FormationChronology({ formation, onOpenSourceTurn }: {
+export function FormationChronology({ formation, onOpenSourceTurn }: {
   readonly formation: Formation
   readonly onOpenSourceTurn?: CapturedReply['onOpenSourceTurn']
 }) {

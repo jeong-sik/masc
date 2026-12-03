@@ -461,7 +461,8 @@ let memory_and_working_state ~from (memory : Current.t) =
   ( table
   , [ json_line label_memory (`List (List.mapi (fact_json names) facts))
     ; json_line label_working_state (text_or_null (working_state from))
-    ] )
+    ]
+  , ({ snapshot_revision = memory.revision; facts } : Librarian_read_result.shown_memory) )
 ;;
 
 let text ~(lane : Librarian_memory_lane.question_side) (id : Librarian_question_id.t) body =
@@ -490,12 +491,13 @@ let make ?world_index ~(lane : Librarian_memory_lane.question_side) ~from ~shows
        provided for a [With_memory] question, it rides beside working_state
        so Keepers avoid duplicate world assertions. *)
     let world_lines = world_index_lines world_index in
-    let schema, memory_lines, (shown : Librarian_plan.read) =
+    let schema, memory_lines, (shown : Librarian_plan.read), shown_memory =
       match shows with
-      | Item_alone -> lane.answer_schemas.item_alone, [], Item_alone { units = names }
+      | Item_alone -> lane.answer_schemas.item_alone, [], Item_alone { units = names }, None
       | With_memory memory ->
-        let table, lines = memory_and_working_state ~from memory in
-        lane.answer_schemas.range, lines @ world_lines, Range { memory = table; units = names }
+        let table, lines, witness = memory_and_working_state ~from memory in
+        lane.answer_schemas.range, lines @ world_lines,
+        Range { memory = table; units = names }, Some witness
     in
     let id =
       Librarian_question_id.of_digests
@@ -504,7 +506,7 @@ let make ?world_index ~(lane : Librarian_memory_lane.question_side) ~from ~shows
     in
     Made
       { question =
-          { id; shown; personal_sources; basis = Librarian_log.snapshot_after from
+          { id; shown; shown_memory; personal_sources; basis = Librarian_log.snapshot_after from
           ; reach; trace; missing; offered }
       ; text = text ~lane id (memory_lines @ [ units_line ])
       ; schema
@@ -541,7 +543,7 @@ let make_room
             memory.Current.facts
       }
   in
-  let table, base_memory_lines = memory_and_working_state ~from filtered_memory in
+  let table, base_memory_lines, shown_memory = memory_and_working_state ~from filtered_memory in
   let world_lines = world_index_lines world_index in
   let memory_lines = base_memory_lines @ world_lines in
   let directive_line =
@@ -555,7 +557,9 @@ let make_room
       ~front:(front ~lane ~schema memory_lines)
       ~back:(digest [ directive_line ])
   in
-  { question = { id; memory = table; basis = Librarian_log.snapshot_after from; trace }
+  { question =
+      { id; memory = table; shown_memory = Some shown_memory
+      ; basis = Librarian_log.snapshot_after from; trace }
   ; text = text ~lane id (memory_lines @ [ directive_line ])
   ; schema
   }

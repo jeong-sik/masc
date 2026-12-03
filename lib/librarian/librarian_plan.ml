@@ -348,7 +348,7 @@ let screen
       then Error Effects.Promotion_refused
       else (
         let raw_promo : Lifecycle.world_promotion =
-          { source_fact_ids = readonly_named; claim; category; facets; scope }
+          { source_fact_ids = readonly_named; claim; category; facets; scope; receipt = None }
         in
         let* promo = validate_and_redact_promotion ~redact raw_promo in
         Ok (None, Some promo))

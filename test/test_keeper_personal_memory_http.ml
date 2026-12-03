@@ -1110,6 +1110,7 @@ let test_world_fact_reply_evidence () =
       [ "seq", `Int fact.updated_seq; "revision", `Int fact.revision; "at_unix", `Float at_unix
       ; "lifecycle", `String (World.lifecycle_to_string fact.lifecycle)
       ; "action", `String action; "actor", `String actor; "keeper_id", `Null
+      ; "source_available", `Bool false
       ; "claim", claim
       ]
   in
@@ -1134,7 +1135,8 @@ let test_world_fact_reply_evidence () =
 ;;
 
 let test_automatic_world_recall () =
-  with_fixture @@ fun ~base_path ~router ~fx:_ ~admin ~worker ->
+  with_fixture @@ fun ~base_path ~router ~fx ~admin ~worker ->
+  Eio.Switch.run @@ fun sw ->
   let module Snapshot = Keeper_provider_input_snapshot in
   let module Store = World_memory_store in
   let config = Workspace.default_config base_path in
@@ -1198,9 +1200,42 @@ let test_automatic_world_recall () =
   check bool "a captured claim does not imply an available ledger history" true
     (Yojson.Safe.equal expected (json_body raw));
   let scope = "workspace" in
-  let promotion : Librarian_lifecycle.world_promotion =
-    { source_fact_ids = []; claim; category = Types.Fact; facets = []; scope }
+  let module Digest = Agent_core.Checkpoint_objects in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let contributor = "operator-world-source" in
+  let source_claim = "rotor inspection confirmed the calibration" in
+  Masc_test_rbac_fixture.register_operator_keeper fx contributor;
+  Masc_test_deps.ensure_memory_writer ~sw ~config contributor;
+  remember_memory config ~name:contributor ~claim:source_claim ~basis:(Types.Observed Types.Transcript);
+  let snapshot, snapshot_sha256 =
+    match require_ok Fun.id
+      (Keeper_memory_os_current.read_with_snapshot_sha256 ~keepers_dir ~keeper_id:contributor) with
+    | Some (snapshot, sha256) -> snapshot, require_ok Fun.id (Digest.digest_of_hex sha256)
+    | None -> fail "ordinary memory snapshot is missing"
   in
+  let ordinary = List.find (fun (fact : Types.fact) -> String.equal fact.claim source_claim) snapshot.facts in
+  let memory_id = Types.memory_id ordinary in
+  let fact_version = match Keeper_memory_os_fact_version.of_fact ordinary with
+    | Some version -> version
+    | None -> fail "ordinary source version is missing" in
+  let pinned_ref = Ids.Turn_ref.make ~trace_id:"original-contributor-chat" ~absolute_turn:1 in
+  let question_id =
+    match Librarian_question_id.of_halves ~front:(String.make 32 'c') ~back:(String.make 32 'd') with
+    | Some id -> id
+    | None -> fail "invalid question ID fixture" in
+  let receipt : Librarian_lifecycle.world_promotion_receipt =
+    { question_id; snapshot_sha256; snapshot_revision = snapshot.revision
+    ; journal_seq = 3; journal_basis = Digest.digest_of_bytes "basis"
+    ; journal_after = Digest.digest_of_bytes "after"; effect_index = 0
+    ; sources = [{ memory_id; fact_version; turn_refs = [pinned_ref] }] }
+  in
+  let promotion : Librarian_lifecycle.world_promotion =
+    { source_fact_ids = [memory_id]; claim; category = Types.Fact; facets = []; scope
+    ; receipt = Some receipt }
+  in
+  let person = "person-world-source" in
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    ~keeper_id:"person-world-source-id" ~engine_name:person;
   let promote keeper_id now =
     let facts, _, _, _, _ =
       require_ok Store.error_to_string
@@ -1210,8 +1245,8 @@ let test_automatic_world_recall () =
     | [ world ] -> world
     | [] | _ :: _ :: _ -> fail "expected one version from the promotion"
   in
-  let first = promote "field-origin" 103. in
-  let second = promote "field-review" 104. in
+  let first = promote contributor 103. in
+  let second = promote person 104. in
   let exact = { fact with revision = second.revision; updated_seq = second.updated_seq } in
   write 9 exact (Some "native-world-recall-exact-reply");
   write 10 { exact with updated_seq = first.updated_seq } (Some "native-world-recall-wrong-tuple");
@@ -1229,8 +1264,47 @@ let test_automatic_world_recall () =
     [ first.updated_seq; second.updated_seq ]
     (List.map (fun event -> event |> member "seq" |> to_int) events);
   check (list string) "each promotion names only the Keeper who made that write"
-    [ "field-origin"; "field-review" ]
+    [ contributor; person ]
     (List.map (fun event -> event |> member "keeper_id" |> to_string) events);
+  check (list bool) "the answer's operator cannot open the other Keeper's private source"
+    [true; false] (List.map (fun event -> event |> member "source_available" |> to_bool) events);
+  let source turn id seq =
+    Printf.sprintf "%s&view=source&fact_id=%s&event_seq=%d" (endpoint turn) id seq in
+  check_status "source requires a positive event sequence" admin (source 9 fact.fact_id 0) 400;
+  let owner = Masc_test_rbac_fixture.worker_headers fx in
+  check_status "the other Keeper's owner can read that Keeper privately" owner
+    ("/api/v1/keepers/" ^ person ^ "/memory-facts") 200;
+  check_status "a caller with source-only permissions cannot read the answer" owner
+    (source 9 fact.fact_id second.updated_seq) 403;
+  check_status "a different captured fact cannot reveal the source" admin
+    (source 9 other_id first.updated_seq) 404;
+  check_status "a different captured version cannot reveal the source" admin
+    (source 10 fact.fact_id first.updated_seq) 404;
+  let denied_status, denied = get ~router ~headers:admin (source 9 fact.fact_id second.updated_seq) in
+  let missing_status, missing = get ~router ~headers:admin (source 9 fact.fact_id (second.updated_seq + 1)) in
+  check int "another Keeper's private source is unavailable" 404 denied_status;
+  check int "an event outside this history is unavailable" 404 missing_status;
+  check bool "permission failure does not reveal whether the promotion has a source" true
+    (Yojson.Safe.equal (json_body missing) (json_body denied));
+  let status, raw = get ~router ~headers:admin (source 9 fact.fact_id first.updated_seq) in
+  check int "operator can open the retained source of this World version" 200 status;
+  let payload = json_body raw in
+  check string "promotion source schema" "masc.reply-world-promotion-source.v1"
+    (payload |> member "schema" |> to_string);
+  check string "the selected version identifies the originating Keeper" contributor
+    (payload |> member "keeper_id" |> to_string);
+  check int "the private source response carries the exact history event" first.updated_seq
+    (payload |> member "event_seq" |> to_int);
+  let resolved = match payload |> member "facts" |> to_list with
+    | [resolved] -> resolved
+    | [] | _ :: _ :: _ -> fail "expected one private source fact" in
+  check string "the exact source memory version is retained" fact_version
+    (resolved |> member "fact_version" |> to_string);
+  check string "the source claim comes from replay of the exact local version" source_claim
+    (resolved |> member "claim" |> to_string);
+  check (list string) "exact turn references pinned at promotion remain available"
+    [Ids.Turn_ref.to_string pinned_ref]
+    (resolved |> member "source_turn_refs" |> to_list |> List.map to_string);
   let mismatched = read_history 10 in
   check string "the sequence of a different revision cannot supply the timeline" "unavailable"
     (mismatched |> member "status" |> to_string);

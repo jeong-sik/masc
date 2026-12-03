@@ -26,7 +26,9 @@ related: ["host-and-shim-share-one-build-identity", "effect-mode-stays-inside-th
 - 수명을 늘리거나 SSH 연결을 재사용하는 길은 고르지 않는다(§2, §8).
 - 마이그레이션은 없다. 지우는 것과 운영자가 할 일은 §6 표에 있다.
 
-운영자가 정할 것은 §9 표의 D1~D6 이다. D3(로그인 확인을 호출 경로에서 뺄지)은 안전 태도를 바꾸는 결정이라 값을 §4.3 에 따로 적었다.
+D3은 (b)로 적용한다([#56821](https://github.com/jeong-sik/masc/pull/56821)).
+GitHub 로그인은 Keeper Up과 대시보드의 SSH 프로필 적용에서 확인한다. 위 7~8개
+연결은 변경 전 기준이다. 나머지 결정은 §9에 남아 있다.
 
 ## 1. 지금
 

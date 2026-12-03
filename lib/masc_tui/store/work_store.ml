@@ -63,6 +63,7 @@ type receipt_book = {
   buyer : Wire_wardrobe.target;
   receipts : Wire_wardrobe.receipt list Observed.t;
   selected_receipt : int option;
+  next_before_seq : int option;
 }
 
 type t = {
@@ -356,6 +357,43 @@ let selected_receipt book =
       match book.selected_receipt with
       | None -> Some first
       | Some seq -> List.find_opt (fun (r : Wire_wardrobe.receipt) -> r.seq = seq) lines
+
+let older_receipt_cursor book =
+  match book.receipts with
+  | Observed.Value { reading = (Idle | Read_failed _); _ } ->
+    (match selected_receipt book, book.next_before_seq with
+     | Some row, Some seq when row.seq = seq -> Some seq
+     | (Some _ | None), (Some _ | None) -> None)
+  | Observed.Value { reading = Reading _; _ }
+  | Loading _ | Absent | Unreported | Failed _ -> None
+
+let settle_receipt_page ~observed_at ~before_seq (page : Wire_wardrobe.receipt_page) book =
+  let previous = Option.value (Observed.to_option book.receipts) ~default:[] in
+  let rows, next_before_seq, selected_receipt =
+    match before_seq with
+    | Some before ->
+      let selected =
+        match selected_receipt book, page.rows with
+        | Some chosen, (row : Wire_wardrobe.receipt) :: _ when chosen.seq = before -> Some row.seq
+        | _ -> book.selected_receipt
+      in
+      previous @ page.rows, page.next_before_seq, selected
+    | None ->
+      let older =
+        match List.rev page.rows with
+        | (last : Wire_wardrobe.receipt) :: _
+          when List.mem last previous ->
+          List.filter (fun (row : Wire_wardrobe.receipt) -> row.seq < last.seq) previous
+        | _ -> []
+      in
+      let next_before_seq = if older = [] then page.next_before_seq else book.next_before_seq in
+      page.rows @ older, next_before_seq, book.selected_receipt
+  in
+  { book with
+    receipts = Observed.settle (Observed.answer ~observed_at rows) book.receipts;
+    selected_receipt;
+    next_before_seq;
+  }
 
 let step_receipt direction book =
   match Observed.to_option book.receipts with

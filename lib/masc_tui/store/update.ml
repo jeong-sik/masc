@@ -963,7 +963,7 @@ let reserve_work_reads ~now (m : Model.t) flat_cmds =
                  { work with
                    gate_pending = start work.gate_pending;
                    gate_snapshot = start work.gate_snapshot }
-             | Cmd.Get_shop_receipts { target; generation } ->
+             | Cmd.Get_shop_receipts { target; generation; _ } ->
                  (match Work_store.receipt_book_for target work with
                   | None -> work
                   | Some book ->

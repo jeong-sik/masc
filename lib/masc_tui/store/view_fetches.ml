@@ -733,7 +733,7 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
                     needs_fetch ~force receipts
               in
               add_if due
-                (Cmd.Get_shop_receipts { target = book.buyer; generation = m.work.receipt_generation + 1 }) requests
+                (Cmd.Get_shop_receipts { target = book.buyer; generation = m.work.receipt_generation + 1; before_seq = None }) requests
           | None | Some _ -> requests)
       |> (fun requests -> match Model.wardrobe_target ~keeper:name m with
           | None -> requests

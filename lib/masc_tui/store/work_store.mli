@@ -70,6 +70,7 @@ type receipt_book = {
   buyer : Wire_wardrobe.target;
   receipts : Wire_wardrobe.receipt list Observed.t;
   selected_receipt : int option;
+  next_before_seq : int option;
 }
 
 type t = {
@@ -191,6 +192,16 @@ val wardrobe_for : Wire_wardrobe.target -> t -> Wire_wardrobe.t Observed.t
 val cycle_wardrobe_scene : Wire_wardrobe.target -> t -> t
 val wardrobe_request : Wire_wardrobe.target -> t -> Say.t option
 val cycle_wardrobe_style : Wire_wardrobe.target -> t -> t
+val older_receipt_cursor : receipt_book -> int option
+(** Older page to request when browsing from the oldest loaded receipt. *)
+
+val settle_receipt_page :
+  observed_at:Clock.Mono.t ->
+  before_seq:int option ->
+  Wire_wardrobe.receipt_page ->
+  receipt_book ->
+  receipt_book
+
 val step_wardrobe_preview : Wire_wardrobe.target -> Keymap.cycle_dir -> t -> t
 
 val apply_candle_ledger :

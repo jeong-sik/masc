@@ -7,6 +7,8 @@ type receipt = {
   amount_milli : int;
 }
 
+type receipt_page = { rows : receipt list; next_before_seq : int option }
+
 type entry = { item : Keeper_portrait_item.t; price_milli : int option }
 type account = {
   balance_milli : int;
@@ -36,10 +38,13 @@ let milli json field =
   | Some n when n >= 0 && String.equal (string_of_int n) raw -> Ok n
   | Some _ | None -> Error (field ^ " must be nonnegative decimal milli-Candles")
 
-let receipts_path target =
-  "/api/v1/keepers/" ^ percent_encode target.keeper ^ "/shop-receipts"
+let receipts_path ?before_seq target =
+  let path = "/api/v1/keepers/" ^ percent_encode target.keeper ^ "/shop-receipts" in
+  match before_seq with
+  | None -> path
+  | Some seq -> path ^ "?before_seq=" ^ string_of_int seq
 
-let decode_receipts target json =
+let decode_receipts ?before_seq target json =
   let* buyer = required_nonblank_string json "keeper" in
   if not (String.equal buyer target.keeper) then Error "receipt book belongs to another Keeper"
   else
@@ -59,7 +64,22 @@ let decode_receipts target json =
       | [] | [_] -> true
       | a :: (b :: _ as rest) -> a.seq > b.seq && ordered rest
     in
-    if ordered rows then Ok rows else Error "purchase sequences must descend uniquely"
+    let* next_before_seq =
+      match assoc_member_opt "next_before_seq" json with
+      | None | Some `Null -> Ok None
+      | Some (`Int seq) when seq > 0 ->
+        (match List.rev rows with
+         | last :: _ when last.seq = seq -> Ok (Some seq)
+         | _ -> Error "purchase cursor must match the final purchase")
+      | Some _ -> Error "invalid purchase cursor"
+    in
+    let within_cursor =
+      match before_seq, rows with
+      | Some seq, first :: _ -> first.seq < seq
+      | Some _, [] | None, _ -> true
+    in
+    if ordered rows && within_cursor then Ok { rows; next_before_seq }
+    else Error "purchase sequences must descend uniquely before the requested cursor"
 
 let catalog_entry json =
   let* id = required_string_field json "id" in

@@ -49,9 +49,11 @@ function ReceiptDrawer({ keeper }: { readonly keeper: Buyer }) {
 
 function ReceiptBook({ keeper }: { readonly keeper: Buyer }) {
   const name = keeper.name
+  const [cursors, setCursors] = useState<readonly (number | null)[]>([null])
+  const before = cursors.at(-1) ?? null
   const previousRevision = useRef(keeper.candle_account_revision)
   const read = useKeeperRead(useCallback(
-    (signal: AbortSignal) => readShopReceipts(name, signal), [name],
+    (signal: AbortSignal) => readShopReceipts(name, before, signal), [name, before],
   ))
   const refresh = read.refresh
   const [selected, setSelected] = useState<number | null>(null)
@@ -71,7 +73,8 @@ function ReceiptBook({ keeper }: { readonly keeper: Buyer }) {
     return () => { frames(); reconnect(); resync() }
   }, [refresh])
 
-  const entries = read.data
+  const entries = read.data?.rows
+  const next = read.data?.before === before ? read.data?.next ?? null : null
   const receipt = entries?.find(row => row.seq === selected) ?? entries?.[0]
   return html`<section class="kp-shop-receipt-book" aria-label="구매 영수증">
     <${KeeperReadNotice} read=${read} label="구매 영수증" />
@@ -85,6 +88,15 @@ function ReceiptBook({ keeper }: { readonly keeper: Buyer }) {
       </select>
     </label>`}
     ${receipt && html`<${PrintedReceipt} keeper=${name} receipt=${receipt} />`}
+    ${(cursors.length > 1 || next !== null) && html`
+      <div class="kp-lifecycle-bar" aria-label="영수증 페이지">
+        ${cursors.length > 1 && html`
+          <button type="button" class="btn-ghost" disabled=${read.loading}
+            onClick=${() => { setSelected(null); setCursors(current => current.slice(0, -1)) }}>최근 영수증</button>`}
+        ${next !== null && html`
+          <button type="button" class="btn-ghost" disabled=${read.loading}
+            onClick=${() => { setSelected(null); setCursors(current => [...current, next]) }}>이전 영수증</button>`}
+      </div>`}
   </section>`
 }
 

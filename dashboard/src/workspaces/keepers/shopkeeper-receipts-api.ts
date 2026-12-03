@@ -4,6 +4,7 @@ import { Schema } from '../../lib/wire-schema'
 
 const Envelope = Schema.Struct({
   keeper: Schema.String,
+  next_before_seq: Schema.optional(Schema.NullOr(Schema.NonNegativeInt)),
   receipts: Schema.Array(Schema.Struct({
     seq: Schema.NonNegativeInt,
     at: Schema.String.pipe(Schema.filter((at: string) => {
@@ -26,15 +27,22 @@ export interface ShopReceipt {
   readonly amount_milli: string
 }
 
-export function readShopReceipts(keeper: string, signal: AbortSignal) {
-  return apiGet(`/api/v1/keepers/${encodeURIComponent(keeper)}/shop-receipts`, {
+export interface ShopReceiptPage {
+  readonly rows: readonly ShopReceipt[]
+  readonly before: number | null
+  readonly next: number | null
+}
+
+export function readShopReceipts(keeper: string, before: number | null, signal: AbortSignal) {
+  const cursor = before === null ? '' : `?before_seq=${before}`
+  return apiGet(`/api/v1/keepers/${encodeURIComponent(keeper)}/shop-receipts${cursor}`, {
     signal,
     cache: 'no-store',
-    decode(raw): ShopReceipt[] {
+    decode(raw): ShopReceiptPage {
       const inventory = decode(raw)
       if (inventory.keeper !== keeper) throw new Error('다른 Keeper의 구매 영수증입니다.')
-      let previous = Infinity
-      return inventory.receipts.map(row => {
+      let previous = before ?? Infinity
+      const rows = inventory.receipts.map(row => {
         const slot = PORTRAIT_SLOTS.find(candidate => isPortraitItem(candidate, row.item))
         if (!slot || !isPortraitItem(slot, row.item)
           || !Number.isSafeInteger(row.seq) || row.seq < 1 || row.seq >= previous) {
@@ -43,6 +51,11 @@ export function readShopReceipts(keeper: string, signal: AbortSignal) {
         previous = row.seq
         return { ...row, slot, item: row.item }
       })
+      const next = inventory.next_before_seq ?? null
+      if (next !== null && (next < 1 || next !== rows.at(-1)?.seq)) {
+        throw new Error('구매 영수증의 다음 페이지를 확인할 수 없습니다.')
+      }
+      return { rows, before, next }
     },
   })
 }

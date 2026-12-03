@@ -55,9 +55,14 @@ let run_operation ~sw env store ~post ~server ~keeper (record : Chat_operation.r
 let chat ~sw env store ~post ~server ~keeper (request : Chat_screen.request) =
   let reply reply = post (Chat_reply { keeper; reply }) in
   match request with
-  | Read_history { cursor } ->
+  | Read_history read ->
+    let cursor =
+      match read with
+      | Latest | After_end -> None
+      | Earlier cursor -> Some cursor
+    in
     Eio.Fiber.fork ~sw (fun () ->
-        reply (History { cursor; page = Server_reads.history_page env ~timeout_s:read_timeout_s server ~keeper ~cursor }))
+        reply (History { read; page = Server_reads.history_page env ~timeout_s:read_timeout_s server ~keeper ~cursor }))
   | Send { text } -> (
     let request_id = Request_id.make (Eio.Stdenv.secure_random env) in
     let request = Stream_request.make ~keeper ~request_id ~message:text in

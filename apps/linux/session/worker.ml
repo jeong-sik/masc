@@ -5,6 +5,7 @@ open Masc_desktop_store
 type command =
   | Load_settings
   | Connect of Settings.t
+  | Load_records
   | Read_roster of Http_exchange.server
   | Chat of { server : Http_exchange.server; keeper : string; request : Chat_screen.request }
   | Quit
@@ -13,8 +14,8 @@ type answer =
   | Settings_loaded of (Settings.t, Settings.problem) result
   | Connected of (Settings.t, string) result
   | Saved_records of (Operation_store.loaded, string) result
-  | Roster of (Server_reads.roster, Server_reads.failure) result
-  | Chat_reply of { keeper : string; reply : Chat_screen.reply }
+  | Roster of { server : Http_exchange.server; roster : (Server_reads.roster, Server_reads.failure) result }
+  | Chat_reply of { server : Http_exchange.server; keeper : string; reply : Chat_screen.reply }
 
 let read_timeout_s = 30.0
 
@@ -33,27 +34,35 @@ let guarded ~on_error work () =
 
 let run_operation ~sw env store ~post ~server ~keeper (record : Chat_operation.record) start request =
   let request_id = record.request_id in
-  let reply reply = post (Chat_reply { keeper; reply }) in
+  let reply reply = post (Chat_reply { server; keeper; reply }) in
   let report_store_error = function
     | Ok () -> ()
     | Error problem -> reply (Store_failed { request_id; problem })
   in
+  (* After Ended the message's outcome stands and its record is gone, so a
+     later exception (closing the connection) is not the screen's: it would
+     say the record resumes. *)
+  let ended = ref false in
   Eio.Fiber.fork ~sw
     (guarded
-       ~on_error:(fun problem -> reply (Run_stopped { request_id; problem }))
+       ~on_error:(fun problem ->
+         if !ended then Printf.eprintf "masc-desktop: run %s raised after it ended: %s\n%!" request_id problem
+         else reply (Run_stopped { request_id; problem }))
        (fun () ->
          Operation_runner.run (Chat_transport.make env server)
            ~body:(fun since_seq -> Stream_request.body request ~since_seq)
            ~on_event:(fun (event : Operation_runner.event) ->
              (match event with
               | Record_changed changed -> report_store_error (Operation_store.save store changed)
-              | Ended _ -> report_store_error (Operation_store.remove store ~request_id)
+              | Ended _ ->
+                ended := true;
+                report_store_error (Operation_store.remove store ~request_id)
               | Show _ | Reload_history | Sign_in _ | Interrupted _ -> ());
              reply (Event { request_id; event }))
            start))
 
 let chat ~sw env store ~post ~server ~keeper (request : Chat_screen.request) =
-  let reply reply = post (Chat_reply { keeper; reply }) in
+  let reply reply = post (Chat_reply { server; keeper; reply }) in
   match request with
   | Read_history read ->
     let cursor =
@@ -97,8 +106,10 @@ let run env ~getenv ~config ~records ~commands ~answers =
           post (Connected (Ok settings));
           post (Saved_records (Operation_store.load store))
         | Error problem -> post (Connected (Error problem)))
+      | Load_records -> post (Saved_records (Operation_store.load store))
       | Read_roster server ->
-        Eio.Fiber.fork ~sw (fun () -> post (Roster (Server_reads.roster env ~timeout_s:read_timeout_s server)))
+        Eio.Fiber.fork ~sw (fun () ->
+            post (Roster { server; roster = Server_reads.roster env ~timeout_s:read_timeout_s server }))
       | Chat { server; keeper; request } -> chat ~sw env store ~post ~server ~keeper request
       | Quit -> raise Quit_requested
     in

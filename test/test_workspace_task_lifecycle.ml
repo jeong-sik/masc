@@ -274,6 +274,10 @@ let test_backwards_clock_has_no_duration () =
   | None -> failwith "fixture timestamp must parse"
   | Some started_at ->
     let status = D.InProgress { assignee = owner; started_at = now } in
+    List.iter (fun now ->
+      if Option.is_some (Workspace_task_classify.task_duration_ms_since ~now status)
+      then failwith "unrepresentable milliseconds must have no duration")
+      [Float.infinity; Float.max_float];
     (match Workspace_task_classify.task_duration_ms_since ~now:(started_at -. 1.0) status with
      | None -> ()
      | Some ms -> failwith (Printf.sprintf "a start after now must have no duration, got %dms" ms));

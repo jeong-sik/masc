@@ -39,10 +39,12 @@ type event =
   | Task_started of { task_id : string; agent_id : string }
   | Task_completed of {
       task_id : string;
-      duration_ms : int;
+      duration_ms : int option [@default None];
+      (** Observed milliseconds. A recorded zero is an observation, and an
+          unavailable duration leaves the terminal outcome intact. *)
       success : bool;
-      (** Task lifecycle approval/cancellation, not external acceptance or
-          Goal confirmation. Existing persisted event format is unchanged. *)
+      (** Task lifecycle approval or cancellation. External acceptance and
+          Goal confirmation have separate authorities. *)
     }
   | Error_occurred of {
       code : string;
@@ -137,9 +139,9 @@ val track_task_started :
 
 val track_task_completed :
   ?fs:'a ->
+  ?duration_ms:int ->
   config ->
   task_id:string ->
-  duration_ms:int ->
   terminal:Task_outcome_measurement.terminal ->
   unit
 

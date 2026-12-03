@@ -153,16 +153,20 @@ let observe_task_transition_event
        ();
      if Env_config_core.telemetry_enabled ()
      then (
+       let record_completion terminal =
+         let duration_ms = match Json_util.assoc_int_opt "duration_ms" details with
+           | Some ms when ms >= 0 -> Some ms
+           | Some _ | None -> None in
+         Telemetry_eio.track_task_completed ?duration_ms config ~task_id ~terminal
+       in
        match transition with
        | Masc_domain.Claim | Masc_domain.Start ->
          Telemetry_eio.track_task_started config ~task_id ~agent_id:agent_name
        | Masc_domain.Done_action ->
-         let duration_ms = Safe_ops.json_int ~default:0 "duration_ms" details in
-         Telemetry_eio.track_task_completed config ~task_id ~duration_ms ~terminal:Task_outcome_measurement.Approved;
+         record_completion Task_outcome_measurement.Approved;
          Otel_metric_store.record_task_completed ()
        | Masc_domain.Cancel ->
-         let duration_ms = Safe_ops.json_int ~default:0 "duration_ms" details in
-         Telemetry_eio.track_task_completed config ~task_id ~duration_ms ~terminal:Task_outcome_measurement.Cancelled;
+         record_completion Task_outcome_measurement.Cancelled;
          Otel_metric_store.record_task_failed ()
        | Masc_domain.Release | Masc_domain.Submit_for_verification -> ())
    with

@@ -52,6 +52,28 @@ val has_credentials : t -> bool
 (** [credential] is [Some _]. This is what admits a provider into the default
     order; whether a call needs it is {!needs_credential_to_call}. *)
 
+val address_key : t -> string
+(** The runtime.toml key naming where the provider's API is. Brave's web
+    search and its LLM context share [web_search.brave_url]. *)
+
+val address_env_name : t -> string
+(** The name the boot load stores {!address_key}'s value under. The process
+    environment is not read for the hosted providers; for {!Searxng} it is
+    [MASC_SEARXNG_URL], which the environment may also set. *)
+
+val configured_address : t -> (string option, string) result
+(** What {!address_key} holds, without trailing slashes. Unset or blank is
+    [Ok None]. Hosted providers require an HTTP(S) URL with a host and allow
+    a path prefix. Userinfo, queries, and fragments are [Error] naming the
+    key. {!Searxng} answers through {!Env_config_runtime.Tools.searxng_base_url}. *)
+
+val address : t -> (string, string) result
+(** The base address the provider's API answers on, without trailing slashes.
+    The caller adds the API path. An address
+    {!configured_address} finds unset is [Error] naming the key: no address is
+    written in code. Only a call needs it, so a provider no search reaches
+    needs no key. *)
+
 val needs_credential_to_call : t -> bool
 (** Whether a call to the provider fails without its credential. [false] for
     {!Searxng} only: the reader falls back to the default instance address

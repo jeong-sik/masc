@@ -174,7 +174,16 @@ API key: those stay in the environment of the process that starts the server.
 Precedence:
 
 1. `[web_search]` value from `runtime.toml` (for `MASC_SEARXNG_URL`, a process env var comes first)
-2. Built-in default
+2. Built-in default, except for the provider addresses below
+
+Each hosted provider's API address is a `[web_search]` key read from
+`runtime.toml` alone, with no built-in default. Use an HTTP(S) base with an
+optional port and path prefix. Leave out queries and fragments so masc can
+append the API path.
+An unset address fails that provider only when a search reaches it, and the
+failure names the key. `masc init` writes the shipped addresses into a new
+workspace. A workspace whose `runtime.toml` was written before these keys
+existed needs them added.
 
 | Key or variable | Default | Effect |
 | --- | --- | --- |
@@ -184,6 +193,12 @@ Precedence:
 | `[web_search] fallbacks` | built-in fallback order | Sets the fallback providers after the primary provider fails. |
 | `[web_search] timeout_sec` | `15` | Per-provider request timeout. |
 | `[web_search] cache_ttl_sec` | `900.0` | In-process WebSearch cache TTL. |
+| `[web_search] brave_url` | `(none)` | Base address of the Brave Search API, for `brave` and `brave_llm_context`. The shipped `runtime.toml` sets `https://api.search.brave.com`. |
+| `[web_search] tavily_url` | `(none)` | Base address of the Tavily API. Shipped: `https://api.tavily.com`. |
+| `[web_search] exa_url` | `(none)` | Base address of the Exa API. Shipped: `https://api.exa.ai`. |
+| `[web_search] bing_url` | `(none)` | Base address of the Bing Web Search API. Shipped: `https://api.bing.microsoft.com`. |
+| `[web_search] ollama_url` | `(none)` | Base address of Ollama's hosted web search API, not a local Ollama. Shipped: `https://ollama.com`. |
+| `[web_search] zai_url` | `(none)` | Base address of the z.ai Web Search MCP server. Shipped: `https://api.z.ai`. |
 | `BRAVE_SEARCH_API_KEY` | `(none)` | Env-only credential; presence admits the `brave` and `brave_llm_context` providers. |
 | `TAVILY_API_KEY` | `(none)` | Env-only credential; presence admits the `tavily` provider. |
 | `EXA_API_KEY` | `(none)` | Env-only credential; presence admits the `exa` provider. |
@@ -216,11 +231,18 @@ provider_order = "searxng,brave,tavily,exa,bing_api"
 fallbacks = "tavily,exa"
 timeout_sec = 15
 cache_ttl_sec = 900.0
+brave_url = "https://api.search.brave.com"
+tavily_url = "https://api.tavily.com"
+exa_url = "https://api.exa.ai"
+bing_url = "https://api.bing.microsoft.com"
+ollama_url = "https://ollama.com"
+zai_url = "https://api.z.ai"
 ```
 
 Representative code paths:
 
 - [`tool_misc_web_search.ml`](../lib/tool_misc_web_search.ml)
+- [`web_search_provider.ml`](../lib/config/web_search_provider.ml)
 - [`env_config_runtime.ml`](../lib/config/env_config_runtime.ml)
 - [`keeper_runtime_config.ml`](../lib/keeper_runtime/keeper_runtime_config.ml)
 - [`masc_network_defaults.ml`](../lib/config/masc_network_defaults.ml)

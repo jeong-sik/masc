@@ -56,6 +56,19 @@ https_port = 8938
 # carries. Read at boot.
 control_command_timeout_sec = 5.0
 
+[web_search]
+# Use an HTTP(S) base with an optional port and path prefix. Omit queries and
+# fragments so masc can append the API path. A missing address fails only
+# when a search reaches it, with the key it lacks in the error. Point one at a
+# proxy by changing its address. Brave's web search and LLM context share
+# brave_url.
+brave_url = "https://api.search.brave.com"
+tavily_url = "https://api.tavily.com"
+exa_url = "https://api.exa.ai"
+bing_url = "https://api.bing.microsoft.com"
+ollama_url = "https://ollama.com"
+zai_url = "https://api.z.ai"
+
 [skills]
 # The Skill resource read bound is not configured here: it is the Skill file
 # cap (1 MiB, Skill_source_config.skill_file_max_bytes). keeper_skill returns

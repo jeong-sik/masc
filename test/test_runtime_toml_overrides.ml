@@ -283,6 +283,125 @@ let with_env name value f =
       | None -> unsetenv name)
     f
 
+(* ---- web search provider addresses (#56516) ---- *)
+
+(* Every provider but SearXNG answers on a vendor's API whose address
+   runtime.toml names under [web_search]. SearXNG's address has its own
+   reader. *)
+let answers_on_a_hosted_api (provider : Web_search_provider.t) =
+  match provider with
+  | Web_search_provider.Searxng -> false
+  | Web_search_provider.(Brave | Brave_llm_context | Tavily | Exa | Bing_api | Ollama | Zai) ->
+    true
+
+let hosted_search_providers =
+  List.filter answers_on_a_hosted_api Web_search_provider.all
+
+let load_or_fail base_path =
+  match Keeper_runtime_config.load_and_apply ~base_path with
+  | Ok (_ : int) -> ()
+  | Error failure -> fail (Keeper_runtime_config.load_failure_to_string failure)
+
+(* What [masc init] writes into a fresh workspace is what the binary ships, so
+   a fresh workspace finds every hosted provider's address. *)
+let test_the_shipped_runtime_toml_names_every_hosted_search_address () =
+  with_clean_boot_overrides @@ fun () ->
+  with_base_path @@ fun base_path ->
+  (match Embedded_config.read Config_dir_resolver.runtime_toml_filename with
+   | Some shipped -> write_toml base_path shipped
+   | None -> fail "the binary ships no runtime.toml");
+  load_or_fail base_path;
+  List.iter
+    (fun provider ->
+       let label = Web_search_provider.label provider in
+       match Web_search_provider.address provider with
+       | Ok address ->
+         check bool (label ^ " is reached over https") true
+           (String.starts_with ~prefix:"https://" address)
+       | Error detail -> failf "%s: %s" label detail)
+    hosted_search_providers
+
+(* The loader runs every setting reader before the file is read. A reader that
+   refused an unset address would refuse every boot of a workspace whose
+   runtime.toml predates these keys; only a search that reaches the provider
+   needs one. *)
+let test_a_file_without_search_addresses_still_loads () =
+  with_clean_boot_overrides @@ fun () ->
+  with_base_path @@ fun base_path ->
+  write_toml base_path "[turn]\nstream_idle_timeout_sec = 42\n";
+  load_or_fail base_path;
+  List.iter
+    (fun provider ->
+       let key = Web_search_provider.address_key provider in
+       (match Keeper_runtime_setting_registry.find_by_toml_key key with
+        | Some row ->
+          check string (key ^ " reads as unset") "(none)"
+            (Keeper_runtime_setting_registry.effective_value row)
+        | None -> failf "%s is not a registry row" key);
+       match Web_search_provider.address provider with
+       | Ok address -> failf "%s gave %s with nothing configured" key address
+       | Error detail ->
+         check bool (key ^ " is named") true (String_util.contains_substring detail key))
+    hosted_search_providers
+
+let test_a_search_address_drops_trailing_slashes_and_refuses_a_bad_url () =
+  let tavily = Web_search_provider.Tavily in
+  let key = Web_search_provider.address_key tavily in
+  let configured value =
+    Masc_test_deps.with_file_owned_values
+      [ Web_search_provider.address_env_name tavily, value ]
+      (fun () -> Web_search_provider.configured_address tavily)
+  in
+  let names_the_key label = function
+    | Ok (_ : string option) -> failf "%s was accepted" label
+    | Error detail -> check bool (label ^ " names " ^ key) true (String_util.contains_substring detail key)
+  in
+  check (result (option string) string) "port and path prefix survive normalization"
+    (Ok (Some "https://proxy.example:8443/tavily"))
+    (configured "https://proxy.example:8443/tavily//");
+  check (result (option string) string) "blank is unset" (Ok None) (configured "  ");
+  names_the_key "a non-http scheme" (configured "ftp://proxy.example");
+  let proxy_base = "https://proxy.example:8443/tavily" in
+  let validate_setting =
+    match Keeper_runtime_setting_registry.find_by_toml_key key with
+    | Some { value_meaning = Some validate; _ } -> validate
+    | Some _ | None -> failf "%s is missing its URL validator" key
+  in
+  check (result unit string) "TOML validation accepts a port and path prefix"
+    (Ok ()) (validate_setting proxy_base);
+  List.iter
+    (fun suffix ->
+       let base = proxy_base ^ suffix in
+       names_the_key "a query or fragment" (configured base);
+       check (result unit string) "TOML validation refuses a query or fragment"
+         (Error "must not contain a query or fragment") (validate_setting base);
+       check (result (option string) string) "SearXNG retains its URL rules"
+         (Ok (Some base)) (Env_config_runtime.Tools.searxng_url_configured base))
+    [ "?region=eu"; "#search"; "?"; "#" ];
+  let with_userinfo = configured "https://operator:hunter2@proxy.example" in
+  names_the_key "userinfo" with_userinfo;
+  match with_userinfo with
+  | Ok (_ : string option) -> ()
+  | Error detail ->
+    check bool "the refusal keeps the password out" false
+      (String_util.contains_substring detail "hunter2")
+
+(* A missing address fails the provider that needs it, in the chain, before
+   any request; the failure says which key to add. *)
+let test_a_search_without_its_provider_address_names_the_key () =
+  Masc_test_deps.with_file_owned_values [ "MASC_WEB_SEARCH_PROVIDER_ORDER", "tavily" ]
+  @@ fun () ->
+  with_env "TAVILY_API_KEY" (Some "fixture-key") @@ fun () ->
+  match
+    Tool_misc_web_search.addon_search_runner
+      ~query:"an address the runtime file does not name" ~limit:None
+  with
+  | Ok _ -> fail "tavily answered without its address"
+  | Error message ->
+    check bool "the failure names web_search.tavily_url" true
+      (String_util.contains_substring message
+         "tavily: config: web_search.tavily_url is not set in runtime.toml")
+
 let test_explicit_config_dir_wins_over_base_path () =
   with_clean_boot_overrides @@ fun () ->
   with_base_path @@ fun base_path ->
@@ -1383,5 +1502,13 @@ let () =
             test_wake_prompt_is_readable_in_the_settings_projection
         ; test_case "wiki contents switch turns the wiki paragraph off" `Quick
             test_wiki_contents_switch_turns_the_wiki_paragraph_off
+        ; test_case "the shipped runtime.toml names every hosted search address" `Quick
+            test_the_shipped_runtime_toml_names_every_hosted_search_address
+        ; test_case "a file without search addresses still loads" `Quick
+            test_a_file_without_search_addresses_still_loads
+        ; test_case "a search address drops trailing slashes and refuses a bad url" `Quick
+            test_a_search_address_drops_trailing_slashes_and_refuses_a_bad_url
+        ; test_case "a search without its provider address names the key" `Quick
+            test_a_search_without_its_provider_address_names_the_key
         ] )
     ]

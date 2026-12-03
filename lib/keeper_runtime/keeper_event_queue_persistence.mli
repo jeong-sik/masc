@@ -28,11 +28,14 @@ val snapshot_filename : string
 val transition_wal_filename : string
 
 val install_state_change_observer :
+  ?on_scheduled_change:(base_path:string -> unit) ->
   (base_path:string -> keeper_name:string -> unit) -> unit
 (** Install the process-wide non-yielding observer invoked after each durable
     event-queue snapshot or transition-WAL commit, with the workspace and the
-    Keeper whose queue changed. It runs under that queue's owner lock. Observer
-    failures are logged and never change the already committed queue result. *)
+    Keeper whose queue changed. [on_scheduled_change], when supplied, runs
+    after that observer on a scheduled wake's transition commit, outbox
+    retirement or transfer admission. Both run under the queue's owner lock.
+    Observer failures are logged and never change the committed queue result. *)
 
 type owner_identity
 type owner_identity_error

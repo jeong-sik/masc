@@ -38,11 +38,13 @@ let test_the_hooks_name_the_workspace_and_keeper () =
   let heard = ref [] in
   let record ~base_path ~keeper_name = heard := (base_path, keeper_name) :: !heard in
   Keeper_event_queue_persistence.install_state_change_observer record;
-  Keeper_reaction_ledger.install_state_change_observer record;
+  Keeper_reaction_ledger.install_state_change_observer
+    (fun ~base_path ~keeper_name _ -> record ~base_path ~keeper_name);
   Fun.protect
     ~finally:(fun () ->
       Keeper_event_queue_persistence.install_state_change_observer ignore_writes;
-      Keeper_reaction_ledger.install_state_change_observer ignore_writes)
+      Keeper_reaction_ledger.install_state_change_observer
+        (fun ~base_path ~keeper_name _ -> ignore_writes ~base_path ~keeper_name))
     (fun () ->
       enqueue ~base_path ~keeper_name:"alpha" "queue-hook";
       check bool "a queue write names its workspace and Keeper" true
@@ -64,7 +66,8 @@ let test_each_changed_keeper_is_announced () =
   Fun.protect
     ~finally:(fun () ->
       Keeper_event_queue_persistence.install_state_change_observer ignore_writes;
-      Keeper_reaction_ledger.install_state_change_observer ignore_writes)
+      Keeper_reaction_ledger.install_state_change_observer
+        (fun ~base_path ~keeper_name _ -> ignore_writes ~base_path ~keeper_name))
     (fun () ->
       ignore (Workspace.init (Workspace.default_config base_path) ~agent_name:None);
       let heard = Eio.Stream.create max_int in

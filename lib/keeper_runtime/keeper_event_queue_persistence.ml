@@ -2,20 +2,35 @@ module Owner_lock = Keeper_event_queue_owner_lock
 module State = Keeper_event_queue_state
 module Quarantine = Keeper_event_queue_quarantine
 
-let state_change_observer : (base_path:string -> keeper_name:string -> unit) Atomic.t =
-  Atomic.make (fun ~base_path:_ ~keeper_name:_ -> ())
-let install_state_change_observer observer = Atomic.set state_change_observer observer
+let state_change_observer :
+  (base_path:string -> keeper_name:string -> schedule_changed:bool -> unit) Atomic.t =
+  Atomic.make (fun ~base_path:_ ~keeper_name:_ ~schedule_changed:_ -> ())
 
-let notify_state_change_observer owner =
+let install_state_change_observer
+      ?(on_scheduled_change = fun ~base_path:_ -> ()) observer =
+  Atomic.set state_change_observer (fun ~base_path ~keeper_name ~schedule_changed ->
+    observer ~base_path ~keeper_name;
+    if schedule_changed then on_scheduled_change ~base_path)
+;;
+
+let notify_state_change_observer ?(schedule_changed = false) owner =
   let base_path = Owner_lock.base_path owner in
   let keeper_name = Owner_lock.keeper_name owner |> Keeper_id.Keeper_name.to_string in
-  try (Atomic.get state_change_observer) ~base_path ~keeper_name with
+  try (Atomic.get state_change_observer) ~base_path ~keeper_name ~schedule_changed with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
     Log.Keeper.warn
       "event queue state-change observer failed keeper=%s: %s"
       keeper_name
       (Printexc.to_string exn)
+;;
+
+let is_scheduled_source stimulus =
+  Option.is_some (Keeper_event_queue.scheduled_wake stimulus)
+;;
+
+let is_scheduled_transition (receipt : State.transition_receipt) =
+  is_scheduled_source (State.transition_source receipt.transition)
 ;;
 
 type owner_identity = Owner_lock.t
@@ -1317,6 +1332,7 @@ let commit_transform_unlocked
       ?(before_snapshot_write = fun () -> ())
       ?(confirm_snapshot = save_snapshot_atomic_strict)
       ?(strict_snapshot_durability = false)
+      ?(schedule_changed = false)
       owner
       ~after_commit
       transform
@@ -1365,13 +1381,13 @@ let commit_transform_unlocked
              (match compact_transition_wals_unlocked owner with
               | Error _ as error -> error
               | Ok () when strict_snapshot_durability ->
-                notify_state_change_observer owner;
+                notify_state_change_observer ~schedule_changed owner;
                 let confirmation = sample_durable_confirmation owner next in
                 after_commit (State.pending next);
                 keep_durable_confirmation owner confirmation;
                 Ok value
               | Ok () ->
-                notify_state_change_observer owner;
+                notify_state_change_observer ~schedule_changed owner;
                 after_commit (State.pending next);
                 Ok value))))
 ;;
@@ -1380,6 +1396,7 @@ let commit_transform_for_owner
       ?before_snapshot_write
       ?confirm_snapshot
       ?(strict_snapshot_durability = false)
+      ?schedule_changed
       owner
       ~after_commit
       transform
@@ -1390,6 +1407,7 @@ let commit_transform_for_owner
            ?before_snapshot_write
            ?confirm_snapshot
            ~strict_snapshot_durability
+           ?schedule_changed
            owner
            ~after_commit
            transform)
@@ -1405,10 +1423,10 @@ let commit_transform_for_owner
 ;;
 
 let commit_transform ?before_snapshot_write ?confirm_snapshot
-    ?strict_snapshot_durability ~base_path ~keeper_name ~after_commit transform =
+    ?strict_snapshot_durability ?schedule_changed ~base_path ~keeper_name ~after_commit transform =
   Result.bind (resolve_owner ~base_path ~keeper_name) (fun owner ->
     commit_transform_for_owner ?before_snapshot_write ?confirm_snapshot
-      ?strict_snapshot_durability owner ~after_commit transform)
+      ?strict_snapshot_durability ?schedule_changed owner ~after_commit transform)
 ;;
 
 let update_checked_for_owner owner ~after_commit f =
@@ -1573,7 +1591,8 @@ let project_accepted_transfer_guarded_result
   if not (String.equal transfer.to_keeper keeper_name)
   then Error "target transfer projection owner does not match the durable queue owner"
   else
-    commit_transform ~base_path ~keeper_name ~after_commit (fun state ->
+    commit_transform ~schedule_changed:(is_scheduled_source transfer.source)
+      ~base_path ~keeper_name ~after_commit (fun state ->
       match State.project_accepted_transfer ~admitted_at:(Unix.gettimeofday ()) transfer state with
       | Error _ as error -> error
       | Ok (next, result) when next == state ->
@@ -1709,7 +1728,7 @@ let commit_transition_unlocked_with
                    , pending )))
        in
        let continue_after_wal_commit () =
-         notify_state_change_observer owner;
+         notify_state_change_observer ~schedule_changed:(is_scheduled_transition receipt) owner;
          continue_after_commit ()
        in
        before_wal_write ();
@@ -1961,7 +1980,7 @@ let project_selected_outbox_entry_unlocked
     let* projected = bump_revision projected in
     let* () = save_state_unlocked ~notify:false owner projected in
     let* () = compact_transition_wals_unlocked owner in
-    notify_state_change_observer owner;
+    notify_state_change_observer ~schedule_changed:(is_scheduled_transition entry.receipt) owner;
     Ok ()
 ;;
 

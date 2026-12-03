@@ -9,6 +9,7 @@ import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests, timeWindow } from '../../core/time-window'
 import { navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import * as memoryDependencyLayout from './memory-dependency-layout'
 import { MemoryTab } from './memory-tab'
 
 vi.mock('pele/lazy', () => ({
@@ -307,6 +308,41 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(view.queryByRole('region', { name: '연결된 월드 메모리' })).toBeNull()
     expect(inspector().getByRole('heading', { name: neighbor.claim })).toBeDefined()
     expect(document.activeElement).toBe(view.getByRole('tab', { name: '관계도', selected: true }))
+  })
+
+  it('draws the map only when opened and reuses it across unchanged linked views', async () => {
+    stubWorldFlowCanvas()
+    const drawMap = vi.spyOn(memoryDependencyLayout, 'layoutMemoryDependencies')
+    const claims = [
+      { claim_id: 'wf-source', claim: 'Measured calibration', stage: 'canonical' },
+      { claim_id: 'wf-result', claim: 'Recorded adjustment', stage: 'canonical' },
+    ]
+    const envelope = { schema_version: 1, instance_id: 'world-demand', generated_at_unix: 1_796_200_000 }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), window.location.origin)
+      return jsonResponse({ ...envelope, data: url.pathname.endsWith('/world') ? {
+        source: 'world_memory_db', ledger_state: 'available', claims,
+        edges: [{ from_fact_id: 'wf-result', to_fact_id: 'wf-source', kind: 'refines', created_seq: 42 }],
+      } : { source: 'world_memory_db', range: { window: url.searchParams.get('window') } } })
+    })
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const view = within(container)
+    const openTab = async (name: string) => fireEvent.click(await view.findByRole('tab', { name, exact: true }))
+    expect(await view.findByRole('tab', { name: '연대기', selected: true })).toBeDefined()
+    await openTab('카테고리')
+    await view.findByRole('button', { name: /Measured calibration · 관계도에서 보기/ })
+    await openTab('관계 행렬')
+    await view.findByRole('region', { name: '관계 행렬' })
+    expect(drawMap).not.toHaveBeenCalled()
+
+    await openTab('관계도')
+    await view.findByTestId('mg-edge')
+    const firstMapCalls = drawMap.mock.calls.length
+    expect(firstMapCalls).toBeGreaterThan(0)
+    await openTab('연대기')
+    await openTab('관계도')
+    await view.findByTestId('mg-edge')
+    expect(drawMap).toHaveBeenCalledTimes(firstMapCalls)
   })
 
   it('shows Librarian status without offering recovery on a shared-source server', async () => {

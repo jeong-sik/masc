@@ -1,4 +1,4 @@
-import { makeEdgePath, toneForCategory, type GraphClusterBox, type GraphNodeBox, type GraphTone, type MemoryGraphLayout } from './memory-graph-model'
+import { makeEdgePath, toneForCategory, type GraphClusterBox, type GraphNode, type GraphNodeBox, type GraphTone, type MemoryGraphLayout, type WorldMemoryTopology } from './memory-graph-model'
 import { indexWorldMemoryBundles } from './world-memory-bundles'
 
 const PADDING = 18
@@ -15,85 +15,105 @@ const TERRITORY_COLUMN_GAP = 26
 const COLUMN_PITCH = CARD_W + COLUMN_GAP
 const ROW_PITCH = CARD_H + ROW_GAP
 
-function rankDependencies(layout: MemoryGraphLayout, orderedNodes: readonly GraphNodeBox[]) {
-  const nodeIds = new Set(layout.nodes.map((node) => node.id))
-  const relatedIds = new Set<string>()
-  const successors = new Map<string, string[]>()
+interface RankedNode {
+  readonly id: string
+  successors?: RankedNode[]
+  nextSuccessor: number
+  connected: boolean
+  discovered: boolean
+  ranked: boolean
+  rank: number
+}
+
+function rankDependencies(layout: MemoryGraphLayout | WorldMemoryTopology, orderedNodes: readonly GraphNode[]) {
+  const nodes = new Map<string, RankedNode>()
+  for (const { id } of orderedNodes) {
+    nodes.set(id, { id, nextSuccessor: 0, connected: false, discovered: false, ranked: false, rank: 0 })
+  }
   for (const edge of layout.edges) {
-    if (!nodeIds.has(edge.fromId) || !nodeIds.has(edge.toId)) continue
-    relatedIds.add(edge.fromId)
-    relatedIds.add(edge.toId)
-    if (edge.kind === 'contradicts') continue
-    const outgoing = successors.get(edge.fromId)
-    if (outgoing) outgoing.push(edge.toId)
-    else successors.set(edge.fromId, [edge.toId])
+    const from = nodes.get(edge.fromId)
+    const to = nodes.get(edge.toId)
+    if (!from || !to) continue
+    from.connected = true
+    to.connected = true
+    if (edge.kind !== 'contradicts') (from.successors ??= []).push(to)
   }
   if (layout.mode === 'world') {
-    for (const targets of successors.values()) targets.sort()
+    for (const { successors } of nodes.values()) {
+      // Match the default string sort used for successor IDs.
+      successors?.sort((left, right) => {
+        if (left.id === right.id) return 0
+        return left.id < right.id ? -1 : 1
+      })
+    }
   }
 
   // Reverse postorder keeps dependencies in order. A cycle's return edge is
   // still drawn in its recorded direction and does not raise an earlier column.
-  const postorder: string[] = []
-  const discovered = new Set<string>()
-  for (const { id } of orderedNodes) {
-    if (!relatedIds.has(id) || discovered.has(id)) continue
-    discovered.add(id)
-    const stack = [{ id, outgoing: (successors.get(id) ?? []).values() }]
+  const postorder: RankedNode[] = []
+  const stack: RankedNode[] = []
+  for (const node of nodes.values()) {
+    if (!node.connected || node.discovered) continue
+    node.discovered = true
+    stack.push(node)
     while (stack.length > 0) {
       const frame = stack[stack.length - 1]!
-      const next = frame.outgoing.next()
-      if (next.done) {
-        postorder.push(frame.id)
+      const next = frame.successors?.[frame.nextSuccessor++]
+      if (!next) {
+        postorder.push(frame)
         stack.pop()
-      } else if (!discovered.has(next.value)) {
-        discovered.add(next.value)
-        stack.push({ id: next.value, outgoing: (successors.get(next.value) ?? []).values() })
+      } else if (!next.discovered) {
+        next.discovered = true
+        stack.push(next)
       }
     }
   }
 
-  const ranks = new Map<string, number>()
-  const ranked = new Set<string>()
-  for (const id of postorder.reverse()) {
-    ranked.add(id)
-    const nextRank = (ranks.get(id) ?? 0) + 1
-    for (const target of successors.get(id) ?? []) {
-      if (!ranked.has(target)) ranks.set(target, Math.max(ranks.get(target) ?? 0, nextRank))
+  for (const node of postorder.reverse()) {
+    node.ranked = true
+    const nextRank = node.rank + 1
+    for (const target of node.successors ?? []) {
+      if (!target.ranked) target.rank = Math.max(target.rank, nextRank)
     }
   }
-  return { relatedIds, ranks }
+  return nodes
 }
 
-function routeDependencies(layout: MemoryGraphLayout, nodes: readonly GraphNodeBox[]) {
+function routeDependencies(layout: MemoryGraphLayout | WorldMemoryTopology, nodes: readonly GraphNodeBox[]) {
   const nodeById = new Map(nodes.map((node) => [node.id, node]))
-  return layout.edges.flatMap((edge) => {
+  const paths = []
+  for (const edge of layout.edges) {
     const from = nodeById.get(edge.fromId)
     const to = nodeById.get(edge.toId)
-    return from && to ? [{ ...edge, ...makeEdgePath(from, to, true) }] : []
-  })
+    if (from && to) paths.push({ ...edge, ...makeEdgePath(from, to, true) })
+  }
+  return paths
 }
 
-function layoutWorldTerritories(layout: MemoryGraphLayout, compact: boolean): MemoryGraphLayout {
+function layoutWorldTerritories(layout: MemoryGraphLayout | WorldMemoryTopology, compact: boolean): MemoryGraphLayout {
   const orderedNodes = [...layout.nodes].sort((a, b) => a.id.localeCompare(b.id))
-  const { relatedIds, ranks } = rankDependencies(layout, orderedNodes)
+  const ranks = rankDependencies(layout, orderedNodes)
   const { bundles, bundleByClaim } = indexWorldMemoryBundles(layout)
-  const columnsByBundle = new Map<string, GraphNodeBox[][]>()
-  const isolated: GraphNodeBox[] = []
+  const columnsByBundle = new Map<string, GraphNode[][]>()
+  const isolated: GraphNode[] = []
   for (const node of orderedNodes) {
-    if (!relatedIds.has(node.id)) {
+    const ranked = ranks.get(node.id)
+    if (!ranked?.connected) {
       isolated.push(node)
       continue
     }
     const bundleId = bundleByClaim.get(node.rawId)!
-    const columns = columnsByBundle.get(bundleId) ?? []
-    const column = columns[ranks.get(node.id) ?? 0] ??= []
+    let columns = columnsByBundle.get(bundleId)
+    if (!columns) {
+      columns = []
+      columnsByBundle.set(bundleId, columns)
+    }
+    const column = columns[ranked.rank] ??= []
     column.push(node)
-    columnsByBundle.set(bundleId, columns)
   }
 
-  const territories: { id: string; label: string; count: number; columns: GraphNodeBox[][]; w: number; h: number; tone: GraphTone }[] = []
-  const addTerritory = (id: string, label: string, count: number, columns: GraphNodeBox[][], tone: GraphTone) => {
+  const territories: { id: string; label: string; count: number; columns: GraphNode[][]; w: number; h: number; tone: GraphTone }[] = []
+  const addTerritory = (id: string, label: string, count: number, columns: GraphNode[][], tone: GraphTone) => {
     const rowCount = columns.reduce((last, column) => Math.max(last, column.length), 0)
     const w = (columns.length - 1) * COLUMN_PITCH + CARD_W + 2 * TERRITORY_PAD
     const h = TERRITORY_HEADER + (rowCount - 1) * ROW_PITCH + CARD_H + TERRITORY_PAD
@@ -107,7 +127,7 @@ function layoutWorldTerritories(layout: MemoryGraphLayout, compact: boolean): Me
   }
   if (isolated.length > 0) {
     const columnCount = Math.min(ISOLATED_COLUMNS, Math.ceil(Math.sqrt(isolated.length)))
-    const columns = Array.from({ length: columnCount }, (): GraphNodeBox[] => [])
+    const columns = Array.from({ length: columnCount }, (): GraphNode[] => [])
     for (const [index, node] of isolated.entries()) columns[index % columnCount]!.push(node)
     addTerritory('territory:isolated', '연결 없는 기억', isolated.length, columns, 'stalled')
   }
@@ -153,27 +173,28 @@ function layoutWorldTerritories(layout: MemoryGraphLayout, compact: boolean): Me
     width = Math.max(width, x + w)
   }
   return {
-    ...layout, nodes, edges: routeDependencies(layout, nodes), clusters,
+    mode: 'world', title: layout.title, subtitle: layout.subtitle, notes: layout.notes,
+    nodes, edges: routeDependencies(layout, nodes), clusters,
     width: width + PADDING, height: top + rowHeight + PADDING,
     stats: { ...layout.stats, clusters: clusters.length },
   }
 }
 
-export function layoutMemoryDependencies(layout: MemoryGraphLayout, compact = false): MemoryGraphLayout {
+export function layoutMemoryDependencies(layout: MemoryGraphLayout | WorldMemoryTopology, compact = false): MemoryGraphLayout {
+  if (layout.mode === 'world') return layout.nodes.length === 0 ? { ...layout, nodes: [], edges: [] } : layoutWorldTerritories(layout, compact)
   if (layout.mode === 'merge' || layout.nodes.length === 0) return layout
-  if (layout.mode === 'world') return layoutWorldTerritories(layout, compact)
 
-  const { relatedIds, ranks } = rankDependencies(layout, layout.nodes)
+  const ranks = rankDependencies(layout, layout.nodes)
 
   const columns: GraphNodeBox[][] = []
   const disconnected: GraphNodeBox[] = []
   for (const node of layout.nodes) {
-    if (!relatedIds.has(node.id)) {
+    const ranked = ranks.get(node.id)
+    if (!ranked?.connected) {
       disconnected.push(node)
       continue
     }
-    const rank = ranks.get(node.id) ?? 0
-    const column = columns[rank] ??= []
+    const column = columns[ranked.rank] ??= []
     column.push(node)
   }
 

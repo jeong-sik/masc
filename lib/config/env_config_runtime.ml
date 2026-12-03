@@ -251,6 +251,17 @@ module Transport = struct
   let startup_stall_sec () =
     let v = get_float ~default:240.0 "MASC_STARTUP_STALL_SEC" in
     Float.max 30.0 (Float.min 600.0 v)
+
+  let dev_mutation_origins_env = "MASC_HTTP_DEV_MUTATION_ORIGINS"
+  let dev_mutation_origins_toml_key = "transport.dev_mutation_origins"
+
+  (* Blank is kept: it names no origin, which is how a workspace allows
+     none. *)
+  let dev_mutation_origins () =
+    match raw_value_opt dev_mutation_origins_env with
+    | Some origins -> origins
+    | None -> Shipped_runtime_toml.string dev_mutation_origins_toml_key
+  ;;
 end
 
 (** {1 Board Configuration} *)
@@ -355,8 +366,87 @@ module Tools = struct
 (** {1 OpenTelemetry Configuration} *)
 
 module Otel = struct
+  let enabled_env = "MASC_OTEL_ENABLED"
+  let enabled_toml_key = "otel.enabled"
+  let endpoint_env = "OTEL_EXPORTER_OTLP_ENDPOINT"
+  let endpoint_toml_key = "otel.endpoint"
+
   let enabled () =
-    get_bool ~default:Masc_network_defaults.otel_default_enabled "MASC_OTEL_ENABLED"
+    match get_bool_opt enabled_env with
+    | Some enabled -> enabled
+    | None -> Shipped_runtime_toml.bool enabled_toml_key
+  ;;
+
+  (* The exporter appends /v1/traces, /v1/metrics and /v1/logs to this
+     address, so a query or a fragment would sit in the middle of every
+     export address. Userinfo would put a credential in runtime.toml and in
+     the log line that names the endpoint. *)
+  let endpoint_configured raw =
+    let url = raw |> String.trim |> strip_trailing_slashes in
+    if String.equal url ""
+    then Ok None
+    else (
+      let uri = Uri.of_string url in
+      let redacted = Url_userinfo.redact url in
+      let has_userinfo =
+        Option.is_some (Uri.userinfo uri) || not (String.equal url redacted)
+      in
+      match
+        ( Uri.scheme uri |> Option.map String.lowercase_ascii
+        , Uri.host uri
+        , has_userinfo
+        , Uri.query uri
+        , Uri.fragment uri )
+      with
+      | Some ("http" | "https"), Some host, false, [], None
+        when not (String.equal host "") ->
+        Ok (Some (Host_address.normalize_loopback_base_url url))
+      | ( (Some _ | None)
+        , (Some _ | None)
+        , (true | false)
+        , (_ : (string * string list) list)
+        , (Some _ | None) ) ->
+        Error
+          (Printf.sprintf
+             "must be an http or https address with a host and no userinfo, query \
+              or fragment (got: %s)"
+             redacted))
+  ;;
+
+  (* Blank counts as unset, as it does for [enabled]. *)
+  let endpoint () =
+    let shipped () =
+      match endpoint_configured (Shipped_runtime_toml.string endpoint_toml_key) with
+      | Ok (Some url) -> url
+      | Ok None ->
+        raise
+          (Config_error
+             (Printf.sprintf
+                "config/runtime.toml in this masc build leaves %s blank"
+                endpoint_toml_key))
+      | Error detail ->
+        raise
+          (Config_error
+             (Printf.sprintf
+                "%s in this masc build's config/runtime.toml %s"
+                endpoint_toml_key
+                detail))
+    in
+    match raw_value_opt endpoint_env with
+    | None -> shipped ()
+    | Some raw ->
+      (match endpoint_configured raw with
+       | Ok (Some url) -> url
+       | Ok None -> shipped ()
+       | Error detail ->
+         raise
+           (Config_error
+              (Printf.sprintf
+                 "%s (%s in the environment) %s"
+                 endpoint_toml_key
+                 endpoint_env
+                 detail)))
+  ;;
 end
 
 (** {1 Rate Limit Bucket Configuration} *)

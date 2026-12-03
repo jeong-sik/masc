@@ -19,7 +19,7 @@ let memory_health_keeper (payload : Yojson.Safe.t) =
            ( Repositories | Candle_ledger | Backlog | Verification_requests | Harness_verdicts | Goals
            | Runtime_config | Connectors | Keeper_metrics _ | Skill_activations _
            | Skill_catalog | Clients | Account_emails | Provider_usage | Provider_standing
-           | Keeper_costs | Workspace_health | Runtime_probe | Runtime_metrics | Lanes
+           | Keeper_costs | Runtime_probe | Runtime_metrics | Lanes
            | Machine_live _ | Play_room _ | Lane_addons _ | Browser_observation _
            | Keeper_oauth_attempts _ | Memory_health _ | World_memory | Play_seats
            | Dashboard_observation _ ))
@@ -218,7 +218,7 @@ let test_world_writes_invalidate_before_announcing () =
            ( Repositories | Candle_ledger | Backlog | Verification_requests | Harness_verdicts | Goals
            | Runtime_config | Connectors | Keeper_metrics _ | Skill_activations _
            | Skill_catalog | Clients | Account_emails | Provider_usage | Provider_standing
-           | Keeper_costs | Workspace_health | Runtime_probe | Runtime_metrics | Lanes
+           | Keeper_costs | Runtime_probe | Runtime_metrics | Lanes
            | Machine_live _ | Play_room _ | Lane_addons _ | Browser_observation _
            | Keeper_oauth_attempts _ | Memory_health _ | Play_seats | Dashboard_observation _ ))
        | Error _ -> false)

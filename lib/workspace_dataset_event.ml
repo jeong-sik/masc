@@ -32,7 +32,6 @@ type dataset =
   | Provider_usage
   | Provider_standing
   | Keeper_costs
-  | Workspace_health
   | Runtime_probe
   | Runtime_metrics
   | Lanes
@@ -64,7 +63,6 @@ module Kind = struct
     | Provider_usage
     | Provider_standing
     | Keeper_costs
-    | Workspace_health
     | Runtime_probe
     | Runtime_metrics
     | Lanes
@@ -96,7 +94,6 @@ module Kind = struct
     | Provider_usage -> "provider_usage"
     | Provider_standing -> "provider_standing"
     | Keeper_costs -> "keeper_costs"
-    | Workspace_health -> "workspace_health"
     | Runtime_probe -> "runtime_probe"
     | Runtime_metrics -> "runtime_metrics"
     | Lanes -> "lanes"
@@ -132,7 +129,6 @@ let kind = function
   | Provider_usage -> Kind.Provider_usage
   | Provider_standing -> Kind.Provider_standing
   | Keeper_costs -> Kind.Keeper_costs
-  | Workspace_health -> Kind.Workspace_health
   | Runtime_probe -> Kind.Runtime_probe
   | Runtime_metrics -> Kind.Runtime_metrics
   | Lanes -> Kind.Lanes
@@ -256,7 +252,7 @@ let browser_observation_of_fields fields =
 let keeper_field = function
   | Repositories | Candle_ledger | Backlog | Verification_requests | Harness_verdicts | Goals | Runtime_config | Connectors
   | Skill_catalog | Clients | Account_emails | Provider_usage | Provider_standing | Keeper_costs
-  | Workspace_health | Runtime_probe | Runtime_metrics | Lanes | World_memory | Play_seats -> []
+  | Runtime_probe | Runtime_metrics | Lanes | World_memory | Play_seats -> []
   | Machine_live { machine } | Play_room { machine } ->
       [ "machine", `String (Machine_lane.to_wire machine) ]
   | Lane_addons { instance_id } -> [ "instance_id", `String instance_id ]
@@ -312,7 +308,6 @@ let of_fields fields =
      | Some Kind.Provider_usage -> Ok Provider_usage
      | Some Kind.Provider_standing -> Ok Provider_standing
      | Some Kind.Keeper_costs -> Ok Keeper_costs
-     | Some Kind.Workspace_health -> Ok Workspace_health
      | Some Kind.Runtime_probe -> Ok Runtime_probe
      | Some Kind.Runtime_metrics -> Ok Runtime_metrics
      | Some Kind.Lanes -> Ok Lanes

@@ -102,11 +102,6 @@ type dataset =
       (** What [GET /api/v1/dashboard/keeper-costs] answers for its default
           window: a Keeper metrics row other than a heartbeat was written, or
           a kept row or day file left the window. *)
-  | Workspace_health
-      (** The Home Health line, [GET /api/v1/dashboard/health-line]: a
-          recomputation of the mission briefing moved the workspace health,
-          the Keeper listing or the count of Keepers whose state no one can
-          read. *)
   | Runtime_probe
       (** The server's runtime probe landed, [GET /api/v1/dashboard/runtime-probe]:
           a probe a forced read asked for, or a periodic one whose findings
@@ -168,7 +163,6 @@ module Kind : sig
     | Provider_usage
     | Provider_standing
     | Keeper_costs
-    | Workspace_health
     | Runtime_probe
     | Runtime_metrics
     | Lanes

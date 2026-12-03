@@ -166,6 +166,24 @@ let owner ~base_path ~port =
 let owner_unread ~base_path reason =
   Printf.sprintf "The owner of %s could not be checked (%s). No server was changed." base_path reason
 
+let confirmed_origin ~base_path ~port =
+  let root = (Host_config.host ()).base_path_lease_root in
+  match Upgrade.owner_without_making root ~base_path ~port with
+  | Error unread ->
+    Error
+      (Printf.sprintf
+         "The owner of %s could not be checked (%s). Nothing was sent."
+         base_path
+         (Server_startup_takeover.owner_capture_error_to_string unread))
+  | Ok (Upgrade.Server_here listener) ->
+    (match Upgrade.confirm listener with
+     | Ok () -> Ok (Host_address.loopback_origin ~port:(Upgrade.listener_port listener))
+     | Error departure -> Error (Upgrade.departure_sentence listener departure ^ " Nothing was sent."))
+  | Ok ((Upgrade.Unowned | Upgrade.Server_elsewhere _ | Upgrade.Owner_unannounced _) as other) ->
+    Error
+      (Upgrade.owner_sentence ~lease_dir:(Upgrade.lease_directory root ~base_path) ~base_path ~port other
+       ^ " Nothing was sent.")
+
 (* The kernel names the server and the port it announces. The answer of that
    port only says whether it serves and which version, read without
    credentials inside a window, since a stopped server accepts and says

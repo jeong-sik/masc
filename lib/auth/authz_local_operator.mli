@@ -57,6 +57,14 @@ val write_pat
   -> Authz_credential_token.Pat.t
   -> (string, write_error) result
 
+(** Atomically writes [local-operator-link.html] with mode [0600], a page
+    that sends the browser on to [url]. [masc dashboard] opens this file
+    rather than [url], so the one-time code in [url] never appears in the
+    arguments of a process, which every account of the computer can read.
+    The next run replaces the file; the code in it is dead once used or two
+    minutes old. *)
+val write_link_page : base_path:string -> url:string -> (string, write_error) result
+
 type verify_error =
   | Key_absent
   | Key_unreadable of string

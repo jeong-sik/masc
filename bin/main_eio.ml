@@ -3274,6 +3274,19 @@ let sandbox_catalog_cmd =
   Cmd.v (Cmd.info "sandbox-catalog" ~doc:"Inspect sandbox choices and host prerequisites without changing settings.")
     Term.(const inspect $ run_base_path)
 
+let dashboard_cmd =
+  let doc = "Open this computer's dashboard in a browser, signed in as the local operator." in
+  let man =
+    [ `S Manpage.s_description
+    ; `P
+        "Turns the workspace's local operator key into a sign-in link that works once, for two \
+         minutes, prints it and opens it. The server of the workspace must be running on this \
+         computer. People on other computers sign in with an invitation instead."
+    ]
+  in
+  Cmd.v (Cmd.info "dashboard" ~doc ~man)
+    Term.(const (fun base_path port -> Masc_cli_dashboard.run ~base_path ~port) $ base_path $ port)
+
 let doctor_cmd =
   let json = Arg.(value & flag & info ["json"]
     ~doc:"Print the shared read-only onboarding state as JSON.") in
@@ -3547,6 +3560,7 @@ let cmd =
     ; setup_server_cmd
     ; setup_stop_owner_cmd
     ; restart_cmd
+    ; dashboard_cmd
     ; doctor_cmd
     ; sandbox_catalog_cmd
     ; runtime_client_path_cmd

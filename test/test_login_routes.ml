@@ -813,6 +813,7 @@ let local_login_exchanges_key_for_httponly_cookie_only_on_loopback () =
         let key =
           String.trim (In_channel.with_open_bin bootstrapped.Authz_activation.key_path In_channel.input_all)
         in
+        let links = Local_login_link.create () in
         let valid_body = Printf.sprintf {|{"key":%S}|} key in
         let json_ct = Some "application/json; charset=utf-8" in
         Alcotest.(check bool)
@@ -826,6 +827,7 @@ let local_login_exchanges_key_for_httponly_cookie_only_on_loopback () =
           (code
              (R.local_login
                 routes
+                ~links
                 ~base_path:base
                 ~is_loopback_peer:false
                 ~origin:Q.No_origin
@@ -839,6 +841,7 @@ let local_login_exchanges_key_for_httponly_cookie_only_on_loopback () =
           (code
              (R.local_login
                 routes
+                ~links
                 ~base_path:base
                 ~is_loopback_peer:true
                 ~origin:Q.Other_origin
@@ -852,6 +855,7 @@ let local_login_exchanges_key_for_httponly_cookie_only_on_loopback () =
           (code
              (R.local_login
                 routes
+                ~links
                 ~base_path:base
                 ~is_loopback_peer:true
                 ~origin:Q.Same_origin
@@ -865,6 +869,7 @@ let local_login_exchanges_key_for_httponly_cookie_only_on_loopback () =
           (code
              (R.local_login
                 routes
+                ~links
                 ~base_path:base
                 ~is_loopback_peer:true
                 ~origin:Q.Same_origin
@@ -875,6 +880,7 @@ let local_login_exchanges_key_for_httponly_cookie_only_on_loopback () =
         let ok =
           R.local_login
             routes
+            ~links
             ~base_path:base
             ~is_loopback_peer:true
             ~origin:Q.Same_origin
@@ -915,6 +921,88 @@ let local_login_exchanges_key_for_httponly_cookie_only_on_loopback () =
           (Authz_principal_state.is_admin
              (Z.snapshot zone).Z.state.Authz_state.principals
              bootstrapped.Authz_activation.user_id);
+        (* A one-time link: the key gives a code, and the code gives a session once. *)
+        let link_of (answer : R.answer) =
+          match Yojson.Safe.from_string answer.R.body with
+          | `Assoc fields ->
+            (match List.assoc_opt "code" fields with
+             | Some (`String code) -> code
+             | Some _ | None -> Alcotest.failf "no code in %S" answer.R.body)
+          | _ -> Alcotest.failf "the link answer is not a JSON object: %S" answer.R.body
+        in
+        let issue_link ~is_loopback_peer ~origin body =
+          R.local_login_link
+            routes
+            ~links
+            ~base_path:base
+            ~is_loopback_peer
+            ~origin
+            ~content_type:json_ct
+            ~body
+        in
+        let sign_in_with ?(is_loopback_peer = true) ?(session_cookie = Q.No_cookie) code =
+          R.local_login
+            routes
+            ~links
+            ~base_path:base
+            ~is_loopback_peer
+            ~origin:Q.Same_origin
+            ~content_type:json_ct
+            ~session_cookie
+            ~body:(Printf.sprintf {|{"link":%S}|} code)
+        in
+        Alcotest.(check int)
+          "no link off loopback"
+          403
+          (code (issue_link ~is_loopback_peer:false ~origin:Q.No_origin valid_body));
+        Alcotest.(check int)
+          "no link for a page of another origin"
+          403
+          (code (issue_link ~is_loopback_peer:true ~origin:Q.Other_origin valid_body));
+        Alcotest.(check int)
+          "no link for a wrong key"
+          401
+          (code
+             (issue_link
+                ~is_loopback_peer:true
+                ~origin:Q.No_origin
+                (Printf.sprintf {|{"key":%S}|} (String.make 64 '0'))));
+        let issued = issue_link ~is_loopback_peer:true ~origin:Q.No_origin valid_body in
+        Alcotest.(check int) "the key gives a link" 200 (code issued);
+        let link = link_of issued in
+        Alcotest.(check int)
+          "a link is not taken off loopback"
+          403
+          (code (sign_in_with ~is_loopback_peer:false link));
+        Alcotest.(check int)
+          "several session cookies are refused"
+          401
+          (code (sign_in_with ~session_cookie:Q.Several_cookies link));
+        (* The refusal did not spend the link. *)
+        let by_link = sign_in_with link in
+        Alcotest.(check int) "the link signs the browser in" 200 (code by_link);
+        (match cookie_set ~name:Q.session_cookie by_link with
+         | Some value when value <> "" -> ()
+         | Some _ | None -> Alcotest.fail "the link gave no session cookie");
+        Alcotest.(check int) "the same link again" 401 (code (sign_in_with link));
+        Alcotest.(check int) "a link never issued" 401 (code (sign_in_with (String.make 64 'f')));
+        let late = link_of (issue_link ~is_loopback_peer:true ~origin:Q.No_origin valid_body) in
+        let spare = link_of (issue_link ~is_loopback_peer:true ~origin:Q.No_origin valid_body) in
+        clock := !clock + Local_login_link.lifetime_ms;
+        Alcotest.(check int) "a link past its lifetime" 401 (code (sign_in_with late));
+        Alcotest.(check int)
+          "a body that is neither a key nor a link"
+          400
+          (code
+             (R.local_login
+                routes
+                ~links
+                ~base_path:base
+                ~is_loopback_peer:true
+                ~origin:Q.Same_origin
+                ~content_type:json_ct
+                ~session_cookie:Q.No_cookie
+                ~body:{|{"code":"x"}|}));
         (* Removing local-operator.key disables local_login with 404 and flips discovery to false. *)
         Sys.remove bootstrapped.Authz_activation.key_path;
         Alcotest.(check bool)
@@ -927,12 +1015,14 @@ let local_login_exchanges_key_for_httponly_cookie_only_on_loopback () =
           (code
              (R.local_login
                 routes
+                ~links
                 ~base_path:base
                 ~is_loopback_peer:true
                 ~origin:Q.No_origin
                 ~content_type:json_ct
                 ~session_cookie:Q.No_cookie
-                ~body:valid_body))))
+                ~body:valid_body));
+        Alcotest.(check int) "a link without the key" 404 (code (sign_in_with spare))))
 ;;
 
 let () =
@@ -943,7 +1033,7 @@ let () =
         ; Alcotest.test_case "a new sign-in" `Quick a_new_sign_in_ends_the_session_of_the_browser
         ; Alcotest.test_case "the page escapes its path" `Quick the_page_escapes_its_path
         ; Alcotest.test_case
-            "local-login exchanges key for HttpOnly cookie only on loopback"
+            "local-login takes the key or a one-time link, only on loopback"
             `Quick
             local_login_exchanges_key_for_httponly_cookie_only_on_loopback
         ] )

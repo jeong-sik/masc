@@ -7,6 +7,13 @@ val is_loopback_origin : string -> bool
     path, query, or fragment. Local-operator keys and session cookies are never
     read or sent for non-loopback origins. *)
 
+val confirmed_origin : base_path:string -> port:int -> (string, string) result
+(** The loopback origin of the server that the kernel names, twice, as lease
+    owner of [base_path] and announcer of [port]. A command sends the local
+    operator's key or session only there, so a process that took the port
+    while the server was down receives nothing. [Error] says who holds the
+    workspace instead, or why the kernel could not be read. *)
+
 val session_headers :
   origin:string -> Authz_browser_session.Cookie.t -> (string * string) list
 (** Cookie, Origin, X-Masc-Csrf-Token, and Content-Type headers for a

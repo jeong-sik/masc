@@ -324,9 +324,50 @@ show();|}
     Authz_browser_request.csrf_header
 ;;
 
+(* The person who started the server, on its computer, signs in with the
+   key of the installation, which a browser cannot read: the command turns it
+   into a link (RFC sign-in-after-rbac 3.2). *)
+let local_operator_card =
+  [ "<div class=\"card\">"
+  ; "<h1>이 컴퓨터에서 로그인</h1>"
+  ; "<p>이 서버를 띄운 사람이라면 터미널에서 아래 명령을 실행해 주세요. 로그인된 대시보드가 브라우저에 열려요.</p>"
+  ; "<pre><code>masc dashboard</code></pre>"
+  ; Printf.sprintf
+      "<p class=\"hint\">명령을 쓸 수 없으면 <a href=\"%s\">대시보드의 계정 화면</a>에 작업 공간의 <code>.masc/auth/local-operator.key</code> 파일 내용을 붙여 넣어도 돼요.</p>"
+      dashboard_account_path
+  ; "</div>"
+  ]
+;;
+
+(* The script reads where a session goes from this field, which the GitHub
+   form carries when the page has one. *)
+let return_to_input return_to =
+  Printf.sprintf
+    "<input type=\"hidden\" id=\"return-to\" name=\"return_to\" value=\"%s\">"
+    (escape_html return_to)
+;;
+
 let home_page ?return_to ?(cookie_transport = Authz_browser_request.Https_secure_cookies)
-    ~google ~nonce ~github () =
+    ~local_operator ~google ~nonce ~github () =
   let return_to = resolve_return_to return_to in
+  (* A server with no login client of its own still has the local operator:
+     the page then offers that path alone, and does not send the person to
+     an operator who is the person. *)
+  let people_sign_in = github || google || not local_operator in
+  let people_card =
+    if not people_sign_in
+    then [ return_to_input return_to ]
+    else
+      [ "<div class=\"card\">"
+      ; "<h1>로그인</h1>"
+      ; "<p>초대받은 계정으로 로그인하면 내 구독을 연결하고 내 Keeper를 만들 수 있어요.</p>"
+      ; start_form ~invite:false ~github ~return_to ~label:"GitHub로 계속하기"
+      ]
+      @ (if google
+         then [ google_start_form ~invite:false ~google ~return_to ~label:"Google로 계속하기" ]
+         else [])
+      @ [ "</div>" ]
+  in
   page
     ~google
     ~nonce
@@ -334,20 +375,15 @@ let home_page ?return_to ?(cookie_transport = Authz_browser_request.Https_secure
     ~body:
       (String.concat
          "\n"
-         ([ "<div id=\"signin\" class=\"narrow\">"
-          ; "<div class=\"card\">"
-          ; "<h1>로그인</h1>"
-          ; "<p>초대받은 계정으로 로그인하면 내 구독을 연결하고 내 Keeper를 만들 수 있어요.</p>"
-          ; start_form ~invite:false ~github ~return_to ~label:"GitHub로 계속하기"
-          ]
-          @ (if google
-             then
-               [ google_start_form ~invite:false ~google ~return_to ~label:"Google로 계속하기" ]
-             else [])
+         ([ "<div id=\"signin\" class=\"narrow\">" ]
+          @ (if local_operator then local_operator_card else [])
+          @ people_card
           @ transport_callout cookie_transport
+          @ (if people_sign_in
+             then
+               [ "<p class=\"hint center\">초대 링크를 받았다면 그 링크를 먼저 열어 주세요. 초대는 이 서버를 운영하는 사람에게 요청할 수 있어요.</p>" ]
+             else [])
           @ [ "</div>"
-            ; "<p class=\"hint center\">초대 링크를 받았다면 그 링크를 먼저 열어 주세요. 초대는 이 서버를 운영하는 사람에게 요청할 수 있어요.</p>"
-            ; "</div>"
               (* The two views below are shown in place of the sign-in, so each
                  is an alert: a screen reader says it as it appears. This one is
                  for session routes that did not say whether a session is
@@ -373,6 +409,75 @@ let home_page ?return_to ?(cookie_transport = Authz_browser_request.Https_secure
             ; "</div>"
             ]))
     ~script:home_script
+    ()
+;;
+
+(* [/auth/local#<code>]: the page of the link that [masc dashboard] opens
+   (RFC sign-in-after-rbac 3.1). The code stays in the fragment, which the
+   browser does not send, and leaves the address before the page sends it to
+   the sign-in. A signed-in browser goes on to the dashboard. *)
+let dashboard_path = "/dashboard"
+
+let local_link_script =
+  Printf.sprintf
+    {|const code = location.hash.slice(1);
+history.replaceState(null, "", location.pathname);
+function fail(text) {
+  document.title = "로그인하지 못했어요";
+  document.getElementById("title").textContent = document.title;
+  document.getElementById("note").textContent = text;
+  document.getElementById("again").hidden = false;
+}
+const rerun = "터미널에서 masc dashboard 를 다시 실행해 주세요.";
+if (code === "") {
+  fail("주소에 로그인 코드가 없어요. " + rerun);
+} else {
+  fetch("%s", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ link: code }),
+  }).then((answer) => {
+    if (answer.status === 200) {
+      fetch("/auth/session").then((session) => {
+        if (session.status === 200) {
+          location.replace("%s");
+        } else {
+          fail("로그인은 됐지만 브라우저가 로그인 쿠키를 저장하지 않았어요. Safari 는 http 주소에서 이 쿠키를 버려요. 링크를 Chrome 이나 Firefox 로 열고 " + rerun);
+        }
+      }, () => fail("서버에 닿지 못했어요. " + rerun));
+    } else if (answer.status === 401) {
+      fail("링크가 만료됐거나 이미 쓰였어요. 링크는 한 번만, 2분 안에 쓸 수 있어요. " + rerun);
+    } else if (answer.status === 403) {
+      fail("서버가 이 로그인을 거절했어요. 링크는 서버를 띄운 컴퓨터의 브라우저에서 127.0.0.1 이나 localhost 주소로만 열려요. 그 컴퓨터에서 열었다면 로컬 운영자 계정이 꺼져 있거나 더 이상 Admin 이 아니에요.");
+    } else if (answer.status === 404) {
+      fail("이 서버에는 로컬 운영자 로그인이 꺼져 있어요. 작업 공간의 .masc/auth/local-operator.key 가 있는지 확인해 주세요.");
+    } else {
+      fail("서버가 지금 로그인을 받지 못했어요. 잠시 뒤에 " + rerun);
+    }
+  }, () => fail("서버에 닿지 못했어요. 서버가 켜져 있는지 확인하고 " + rerun));
+}|}
+    Login_routes.local_login_path
+    dashboard_path
+;;
+
+let local_link_page ?(cookie_transport = Authz_browser_request.Https_secure_cookies) ~nonce () =
+  page
+    ~nonce
+    ~title:"MASC 로그인"
+    ~body:
+      (String.concat
+         "\n"
+         ([ "<div class=\"narrow\">"
+          ; "<div class=\"card\">"
+          ; "<h1 id=\"title\">로그인하고 있어요</h1>"
+          ; "<p id=\"note\" role=\"status\">잠시만 기다려 주세요. 로그인되면 대시보드가 열려요.</p>"
+          ]
+          @ transport_callout cookie_transport
+          @ [ "</div>"
+            ; "<p id=\"again\" class=\"hint center\" hidden><a href=\"/\">로그인 화면으로</a></p>"
+            ; "</div>"
+            ]))
+    ~script:local_link_script
     ()
 ;;
 

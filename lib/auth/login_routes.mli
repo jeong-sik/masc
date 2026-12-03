@@ -132,29 +132,66 @@ val session : t -> reads_shared_source:bool -> Authz_browser_request.request -> 
 (** ["/api/v1/auth/local-login"]. *)
 val local_login_path : string
 
+(** ["/api/v1/auth/local-login-links"]. *)
+val local_login_links_path : string
+
+(** ["/auth/local"], the page a code of {!local_login_link} opens as
+    [/auth/local#<code>]. *)
+val local_link_page_path : string
+
 (** Whether loopback local-operator login is currently enabled for [base_path]:
     [local-operator.key] is present and the [Local_operator] principal is an
     active Admin with no pending revocation in the current zone snapshot. *)
 val local_operator_available : t -> base_path:string -> bool
 
-(** [POST /api/v1/auth/local-login]. Loopback-only session exchange backed by
-    owner-checked [0600] [<base_path>/.masc/auth/local-operator.key].
+(** [POST /api/v1/auth/local-login]. Loopback-only sign-in of the
+    [Local_operator] principal.
 
     Requires [is_loopback_peer = true], [origin <> Other_origin],
-    [Content-Type: application/json], JSON body [{"key": "<64 lowercase hex>"}],
-    constant-time key verification via {!Authz_local_operator.verify_key}, and
-    an active Admin [Local_operator] principal with no pending revocation in
-    {!Authz_zone.read}.
+    [Content-Type: application/json], and a body that is one of
+    - [{"key": "<64 lowercase hex>"}]: the owner-checked [0600]
+      [<base_path>/.masc/auth/local-operator.key], verified in constant time
+      ({!Authz_local_operator.verify_key});
+    - [{"link": "<code>"}]: a code of {!local_login_link}, taken out of
+      [links] ({!Local_login_link.redeem}). An unknown, used or expired code
+      is a 401; without [local-operator.key] the answer is the 404 of a key
+      that is absent.
+
+    Either way the [Local_operator] principal must be an active Admin with no
+    pending revocation in {!Authz_zone.read}, and the request carries at most
+    one session cookie. A code is taken out of [links] only after those two
+    checks pass, so a request they refuse leaves its code for the next one;
+    a session that fails to be written after that has spent it.
 
     Emits the raw session cookie ONLY in the [HttpOnly] [Set-Cookie] header,
     NEVER in the JSON body ([{"user_id", "expires_at_ms", "csrf_token"}]). *)
 val local_login
   :  t
+  -> links:Local_login_link.t
   -> base_path:string
   -> is_loopback_peer:bool
   -> origin:Authz_browser_request.origin
   -> content_type:string option
   -> session_cookie:Authz_browser_request.session_cookies
+  -> body:string
+  -> answer
+
+(** [POST /api/v1/auth/local-login-links]. The terminal of the local operator
+    turns [local-operator.key] into a one-time code that a browser opens as
+    [/auth/local#<code>] (RFC sign-in-after-rbac 3.1).
+
+    Takes the requests and the [{"key": ...}] body that {!local_login} takes,
+    with the same refusals. The answer is a 200
+    [{"code": ..., "expires_at_ms": ...}]: a code drawn with [t.draw], kept in
+    [links] for {!Local_login_link.lifetime_ms}. The code acts only through
+    {!local_login}, once, so it gives no right that the key does not. *)
+val local_login_link
+  :  t
+  -> links:Local_login_link.t
+  -> base_path:string
+  -> is_loopback_peer:bool
+  -> origin:Authz_browser_request.origin
+  -> content_type:string option
   -> body:string
   -> answer
 

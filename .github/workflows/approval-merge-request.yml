@@ -1,7 +1,14 @@
 name: Approval merge request
 
-# This stage has no write token and never checks out a PR. Reviews from forks
-# can therefore wake the trusted default-branch worker as well.
+# This stage has no write token, never checks out a PR and records only the
+# PR number, so it runs on the unprivileged pull_request event. GitHub blocks
+# pull_request_target in public repositories by default since 2026-12-02, and
+# every run of this workflow ended in startup_failure from that day. A fork's
+# pull request runs its own copy of this file, so the worker treats the
+# recorded number as untrusted: it accepts only a positive id and re-reads
+# that pull request's state before it acts. pull_request does not run while a
+# pull request has a merge conflict; such a pull request cannot merge, and the
+# push that resolves the conflict runs this again.
 #
 # Every run here starts a worker run, and both share the Actions token's
 # hourly API budget. In a sample of 60 worker runs on 2026-11-12, 48 held
@@ -15,7 +22,7 @@ on:
   # account and reviewed commit, so an edit cannot change its verdict.
   pull_request_review:
     types: [submitted, dismissed]
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited, closed]
 
 permissions: {}
@@ -53,8 +60,7 @@ concurrency:
     || (github.event.action == 'converted_to_draft'
     || (github.event.pull_request.draft == false
     && github.event.pull_request.state == 'open'
-    && (github.event_name != 'pull_request_target'
-    || github.event.action != 'edited'
+    && (github.event.action != 'edited'
     || github.event.changes.base != null)))
     && format('{0}-live', github.event.pull_request.stack.number
     && format('stack-{0}', github.event.pull_request.stack.number)
@@ -77,8 +83,7 @@ jobs:
       (github.event.pull_request.draft == false &&
        (github.event.pull_request.state == 'open' ||
         (github.event.action == 'closed' && github.event.pull_request.merged == true)) &&
-       (github.event_name != 'pull_request_target' || github.event.action != 'edited' ||
-        github.event.changes.base != null))
+       (github.event.action != 'edited' || github.event.changes.base != null))
     runs-on: ubuntu-24.04
     steps:
       - name: Record the PR number as data

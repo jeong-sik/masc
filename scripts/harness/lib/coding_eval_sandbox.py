@@ -31,7 +31,7 @@ def relative_path(value):
     return path
 
 
-def copy_regular(source, destination, *, source_dir=None):
+def copy_regular(source, destination, *, source_dir=None, observation=None, relative=""):
     """Capture bytes through a no-follow fd, refusing a changed source."""
     fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=source_dir)
     try:
@@ -45,15 +45,19 @@ def copy_regular(source, destination, *, source_dir=None):
             after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns
         ):
             raise InputRefused("grading input changed while captured: " + str(source))
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.unlink(missing_ok=True)
-        destination.write_bytes(data)
-        destination.chmod(0o444)
+        if observation is not None:
+            observation[relative] = [after.st_dev, after.st_ino, after.st_ctime_ns,
+                                     hashlib.sha256(data).hexdigest()]
+        if destination is not None:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.unlink(missing_ok=True)
+            destination.write_bytes(data)
+            destination.chmod(0o444)
     finally:
         os.close(fd)
 
 
-def copy_tree(source, destination, *, source_dir=None):
+def copy_tree(source, destination, *, source_dir=None, observation=None, relative=""):
     """Only regular files/directories enter this corpus's grading snapshot.
 
     In particular an agent-created symlink must never redirect a host-side
@@ -63,18 +67,23 @@ def copy_tree(source, destination, *, source_dir=None):
     fd = os.open(source, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=source_dir)
     try:
         before = os.fstat(fd)
-        destination.mkdir(parents=True, exist_ok=True)
+        if destination is not None:
+            destination.mkdir(parents=True, exist_ok=True)
         for name in sorted(os.listdir(fd)):
+            child = f"{relative}/{name}" if relative else name
+            target = None if destination is None else destination / name
             mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
             if stat.S_ISDIR(mode):
-                copy_tree(name, destination / name, source_dir=fd)
+                copy_tree(name, target, source_dir=fd, observation=observation, relative=child)
             elif stat.S_ISREG(mode):
-                copy_regular(name, destination / name, source_dir=fd)
+                copy_regular(name, target, source_dir=fd, observation=observation, relative=child)
             else:
                 raise InputRefused("grading input file kind refused: " + name)
         after = os.fstat(fd)
         if (before.st_mtime_ns, before.st_ctime_ns) != (after.st_mtime_ns, after.st_ctime_ns):
             raise InputRefused("grading input directory changed during capture")
+        if observation is not None:
+            observation[relative] = [after.st_dev, after.st_ino, after.st_ctime_ns]
     finally:
         os.close(fd)
 
@@ -89,9 +98,15 @@ def protected_files(case):
     return paths
 
 
-def prepare_snapshot(case_dir, workspace, snapshot):
+def workspace_version(observation):
+    encoded = json.dumps(observation, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def prepare_snapshot(case_dir, workspace, snapshot, *, worker_workspace=None):
     case = json.loads((case_dir / "case.json").read_text())
-    copy_tree(workspace, snapshot / "workspace")
+    observed = {} if worker_workspace is not None and "worker_check" in case else None
+    copy_tree(workspace, snapshot / "workspace", observation=observed)
     # Scripts and their support files are trusted corpus inputs. The reference
     # solution is deliberately absent from the grader's input surface.
     (snapshot / "case").mkdir()
@@ -102,12 +117,25 @@ def prepare_snapshot(case_dir, workspace, snapshot):
             copy_tree(entry, snapshot / "case" / entry.name)
         else:
             copy_regular(entry, snapshot / "case" / entry.name)
+    protected_unchanged = True
     for relative in protected_files(case):
         source = case_dir / "workspace" / relative
         destination = snapshot / "workspace" / relative
         # Every destination ancestor was created by copy_tree, which refuses
         # links. Replacement happens only in our private snapshot.
         copy_regular(source, destination)
+        if observed is not None:
+            original = observed.get(str(relative), [])
+            protected_unchanged = protected_unchanged and len(original) == 4 and (
+                original[3] == hashlib.sha256(destination.read_bytes()).hexdigest())
+    if observed is not None:
+        pristine = {}
+        copy_tree(case_dir / "workspace", None, observation=pristine)
+        protected = {str(path) for path in protected_files(case)}
+        def source_digests(rows):
+            return {path: item[3] for path, item in rows.items() if len(item) == 4 and path not in protected}
+        worker_workspace.update(version=workspace_version(observed), protected_unchanged=protected_unchanged,
+                                changed=source_digests(observed) != source_digests(pristine))
     for directory, _, _ in os.walk(snapshot):
         Path(directory).chmod(0o555)
     return case
@@ -369,8 +397,11 @@ def grade_stages(case_dir, workspace, image, output):
     validate_image(image)
     with tempfile.TemporaryDirectory(prefix="masc-coding-grade-") as temporary:
         snapshot = Path(temporary)
-        case = prepare_snapshot(case_dir, workspace, snapshot)
+        worker_workspace = {}
+        case = prepare_snapshot(case_dir, workspace, snapshot, worker_workspace=worker_workspace)
         captured_inputs = snapshot_identity(snapshot)
+        if worker_workspace:
+            captured_inputs["worker_workspace"] = worker_workspace
         exits = {"verify": None, "regression": None, "build": None}
         for stage in exits:
             if stage != "verify" and not case.get(stage):

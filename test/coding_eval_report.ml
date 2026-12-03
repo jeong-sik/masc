@@ -57,6 +57,37 @@ type receipt_usage =
   | No_settled_measurement
   | Accounted of { tokens : token_counts; cost_usd : float option }
 
+(** The external grader and the worker's check have different producers. An
+    older row can prove an artifact passed while leaving the check unknown. *)
+type worker_check =
+  | No_check_receipt
+  | Not_required
+  | Not_run
+  | Check_unreported
+  | Ran of { exit_code : int; tool_use_id : string; workspace_version : string }
+
+let sha256_hex value =
+  String.length value = 64
+  && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) value
+;;
+
+let worker_check_of_json = function
+  | None | Some `Null -> Ok No_check_receipt
+  | Some (`Assoc fields) ->
+    (match List.sort (fun (a, _) (b, _) -> String.compare a b) fields with
+     | [ "state", `String "not_required" ] -> Ok Not_required
+     | [ "state", `String "not_run" ] -> Ok Not_run
+     | [ "state", `String "unreported" ]
+     | [ "reason", `String _; "state", `String "unreported" ] -> Ok Check_unreported
+     | [ "exit_code", `Int exit_code; "state", `String "ran";
+         "tool_use_id", `String tool_use_id; "workspace_version", `String workspace_version ]
+       when exit_code >= 0 && exit_code <= 255 && String.trim tool_use_id <> ""
+            && sha256_hex workspace_version ->
+       Ok (Ran { exit_code; tool_use_id; workspace_version })
+     | _ -> Error "worker_check has an unknown state or invalid evidence")
+  | Some _ -> Error "worker_check must be a receipt object or null"
+;;
+
 type row = {
   case_id : string;
   run_index : int;
@@ -83,6 +114,7 @@ type row = {
   edited_target_files : int option;
   build_exit : int option;
   passed : bool;
+  worker_check : worker_check;
   duration_ms : int;
   recorded_at : float;
   tool_calls : string list;
@@ -105,6 +137,7 @@ let row_keys =
   ; "edited_source_files"
   ; "edited_target_files"
   ; "build_exit"
+  ; "worker_check"
   ; "passed"
   ; "duration_ms"
   ; "recorded_at"
@@ -184,10 +217,7 @@ let row_of_json json =
     let* model = str "model" in
     let* experiment_digest = str "experiment_digest" in
     let* () =
-      if String.length experiment_digest = 64
-         && String.for_all
-              (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false)
-              experiment_digest
+      if sha256_hex experiment_digest
       then Ok ()
       else Error "experiment_digest must be a lowercase SHA256 hex digest"
     in
@@ -209,6 +239,7 @@ let row_of_json json =
     let* edited_source_files = opt_int "edited_source_files" in
     let* edited_target_files = opt_int "edited_target_files" in
     let* build_exit = opt_int "build_exit" in
+    let* worker_check = worker_check_of_json (List.assoc_opt "worker_check" fields) in
     let* passed =
       match List.assoc_opt "passed" fields with
       | Some (`Bool value) -> Ok value
@@ -305,6 +336,7 @@ let row_of_json json =
       ; edited_target_files
       ; build_exit
       ; passed
+      ; worker_check
       ; duration_ms
       ; recorded_at
       ; tool_calls
@@ -504,6 +536,37 @@ type token_summary = {
   known_tokens : token_counts;
 }
 
+type acceptance = Accepted | Incomplete | Unreported
+
+let acceptance (case : Coding_eval_case.t) (row : row) =
+  match case.worker_check, row.worker_check with
+  | Some _, Not_required -> Error ("required worker check marked not_required in " ^ row.run_id)
+  | None, (Not_run | Check_unreported | Ran _) ->
+    Error ("worker check receipt for an undeclared check in " ^ row.run_id)
+  | None, (No_check_receipt | Not_required) ->
+    Ok (if row.passed then Accepted else Incomplete)
+  | Some _, (No_check_receipt | Check_unreported) ->
+    Ok (if row.passed then Unreported else Incomplete)
+  | Some _, Not_run -> Ok Incomplete
+  | Some _, Ran {exit_code; _} ->
+    Ok (if row.passed && exit_code = 0 then Accepted else Incomplete)
+;;
+
+type acceptance_counts = { accepted : int; incomplete : int; unreported : int }
+
+let zero_acceptance = { accepted = 0; incomplete = 0; unreported = 0 }
+
+let add_acceptance a b =
+  { accepted = a.accepted + b.accepted; incomplete = a.incomplete + b.incomplete;
+    unreported = a.unreported + b.unreported }
+;;
+
+let count_acceptance counts = function
+  | Accepted -> { counts with accepted = counts.accepted + 1 }
+  | Incomplete -> { counts with incomplete = counts.incomplete + 1 }
+  | Unreported -> { counts with unreported = counts.unreported + 1 }
+;;
+
 type cohort_report = {
   cohort : cohort;
   prices : cohort_prices;
@@ -511,6 +574,7 @@ type cohort_report = {
   bucket_counts : (bucket * int) list;
   unrun_case_ids : string list;
   tokens : token_summary;
+  acceptance : acceptance_counts;
 }
 
 type suite_report = {
@@ -580,6 +644,15 @@ let tokens_per_solved tokens count =
 ;;
 
 let build_cohort ~cases ~rows ~k (cohort, usage_basis) =
+  let open Result.Syntax in
+  let* acceptance =
+    List.fold_left (fun counts (row : row) ->
+      let* counts = counts in
+      match List.find_opt (fun (case : Coding_eval_case.t) -> case.id = row.case_id) cases with
+      | None -> Error ("unknown case " ^ row.case_id)
+      | Some case -> Result.map (count_acceptance counts) (acceptance case row))
+      (Ok zero_acceptance) rows
+  in
   let results =
     cases
     |> List.filter_map (fun (case : Coding_eval_case.t) ->
@@ -625,7 +698,6 @@ let build_cohort ~cases ~rows ~k (cohort, usage_basis) =
          bucket, List.length (List.filter (fun row -> bucket_of_row row = bucket) rows))
       all_buckets
   in
-  let open Result.Syntax in
   let* tokens = summarize_tokens rows ~solved_episodes:passed_runs in
   let* prices = match usage_basis with
     | Settled_episode -> Ok Settled_episode_prices
@@ -639,7 +711,7 @@ let build_cohort ~cases ~rows ~k (cohort, usage_basis) =
         Ok (Earlier_snapshot_prices {reported_episodes; reported_usd_subtotal})
       else Error "earlier Keeper snapshot price subtotal is not finite"
   in
-  Ok { cohort; prices; suite; bucket_counts; unrun_case_ids; tokens }
+  Ok { cohort; prices; suite; bucket_counts; unrun_case_ids; tokens; acceptance }
 ;;
 
 let build_suite ~(cases : Coding_eval_case.t list) ~(rows : row list) ~k =
@@ -715,6 +787,10 @@ let render_report (report : suite_report) =
             "\nCost coverage: %d observed / %d unreported episodes. Known subtotal: USD %.6f. Full total: %s. Cost per solved acceptance: %s.\n"
             costs.observed_runs costs.unreported_runs costs.known_cost_usd
             (cost_to_string costs.total_cost_usd) (cost_to_string costs.cost_per_solved_task_usd));
+       let accepted = report.acceptance in
+       Buffer.add_string buffer (Printf.sprintf
+         "\nArtifact and requested post-edit check together yielded %d accepted, %d incomplete and %d unreported episodes.\n"
+         accepted.accepted accepted.incomplete accepted.unreported);
        let tokens = report.tokens in
        let per_solved count =
          match tokens_per_solved tokens count with
@@ -757,6 +833,11 @@ let cost_summary_json summary =
                | None -> `Null) ])
 ;;
 
+let acceptance_fields counts =
+  [ "accepted", `Int counts.accepted; "incomplete", `Int counts.incomplete;
+    "unreported", `Int counts.unreported ]
+;;
+
 let report_json (report : suite_report) : Yojson.Safe.t =
   let result_json (result : Eval_harness.eval_result) =
     `Assoc
@@ -789,6 +870,19 @@ let report_json (report : suite_report) : Yojson.Safe.t =
             `Assoc ["reported_episodes", `Int reported_episodes;
                     "reported_usd_subtotal", `Float reported_usd_subtotal])
       ; "total_runs", `Int report.suite.total_runs
+      ; "acceptance_with_worker_check",
+        (let counts = report.acceptance in
+         let per_accepted value =
+           if counts.unreported = 0 && counts.accepted > 0
+           then Option.fold ~none:`Null
+               ~some:(fun n -> `Float (n /. float_of_int counts.accepted)) value
+           else `Null in
+         let count n = if tokens.unreported_episodes = 0 then Some (float_of_int n) else None in
+         let costs = summarize_costs (runs_of_cohort report) in
+         `Assoc (acceptance_fields counts @
+           [ "input_tokens_per_accepted_episode", per_accepted (count tokens.known_tokens.input);
+             "output_tokens_per_accepted_episode", per_accepted (count tokens.known_tokens.output);
+             "cost_usd_per_accepted_episode", per_accepted costs.total_cost_usd ]))
       ; "overall_pass_rate", `Float report.suite.overall_pass_rate
       ; "cost", cost_summary_json (summarize_costs (runs_of_cohort report))
       ; "keeper_tokens", `Assoc
@@ -813,6 +907,9 @@ let report_json (report : suite_report) : Yojson.Safe.t =
     ; "total_runs", `Int (List.length runs)
     ; "passed_runs", `Int (List.length (List.filter (fun (run : Eval_harness.eval_run) -> run.passed) runs))
     ; "cost", `Assoc (cost_accounting_fields (summarize_costs runs))
+    ; "acceptance_with_worker_check", `Assoc (acceptance_fields
+        (List.fold_left (fun acc (cohort : cohort_report) -> add_acceptance acc cohort.acceptance)
+           zero_acceptance report.cohorts))
     ; "corpus_case_ids", `List (List.map (fun id -> `String id) report.case_ids)
     ; "cohorts", `List (List.map cohort_json report.cohorts)
     ]

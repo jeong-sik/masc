@@ -32,6 +32,7 @@ evidence_row() {
     --argjson operation_id "${19}" \
     --arg experiment_digest "${20}" \
     --arg memory_mode "${21}" \
+    --argjson worker_check "${23:-null}" \
     --argjson usage_scope "${22:-null}" \
     '{
       case_id: $case_id,
@@ -56,6 +57,7 @@ evidence_row() {
       input_tokens: $input_tokens,
       output_tokens: $output_tokens,
       usage_scope: $usage_scope,
+      worker_check: $worker_check,
       cost_usd: $cost_usd,
       error: $error
     }'

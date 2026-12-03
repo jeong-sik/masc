@@ -8,4 +8,4 @@
  (name bridge_check)
  (enabled_if
   (= %{env:MASC_DESKTOP=off} on))
- (libraries lablgtk3 masc_desktop_session masc_desktop_chat atdgen-runtime eio eio_main unix))
+ (libraries lablgtk3 masc_desktop_session masc_desktop_chat atdgen-runtime eio eio_posix unix))

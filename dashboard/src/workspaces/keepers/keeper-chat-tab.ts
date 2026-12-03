@@ -2866,23 +2866,29 @@ function KeeperChatView(props: KeeperChatTabProps) {
 
   const handleVoiceFile = async (e: Event) => {
     const input = e.currentTarget as HTMLInputElement
-    if (!canAccessAdmin(authSession.peek())) {
+    // The draft can outlive this Chat view, but this voice input belongs to the view.
+    const ownsVoiceDraft = () => {
+      const session = authSession.peek()
+      return voiceInputRef.current === input && activeKeeperRef.current === keeper.name &&
+        composerScope !== null && composerScope === keeperChatDraftScope(keeper, session, currentSessionEpoch()) &&
+        canAccessAdmin(session)
+    }
+    if (!ownsVoiceDraft()) {
       input.value = ''
       return
     }
     const file = input.files?.[0]
     if (!file) return
-    const startEpoch = currentSessionEpoch()
     setVoiceBusy(true)
     try {
       const buf = await file.arrayBuffer()
-      if (!isEpochCurrent(startEpoch)) return
+      if (!ownsVoiceDraft()) return
       const res = await transcribeVoiceAudio(buf, file.type || 'audio/webm')
-      if (isEpochCurrent(startEpoch) && res.ok && res.value.trim()) {
+      if (ownsVoiceDraft() && res.ok && res.value.trim()) {
         setDraft((cur) => (cur.trim() ? `${cur.trim()} ${res.value.trim()}` : res.value.trim()))
       }
     } finally {
-      setVoiceBusy(false)
+      if (voiceInputRef.current === input) setVoiceBusy(false)
       input.value = ''
     }
   }

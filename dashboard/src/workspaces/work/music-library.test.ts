@@ -28,6 +28,51 @@ describe('Music Studio workspace', () => {
   })
   afterEach(() => { unmount?.(); unmount = undefined; vi.unstubAllGlobals(); document.body.replaceChildren() })
 
+  it('grants and revokes access on the selected song and discards a late list from another song', async () => {
+    const a = clip('take-a'), b = clip('take-b')
+    const stale = deferred<{ items: string[]; next_offset: null }>()
+    const names = new Set(['existing-keeper'])
+    const set = vi.fn(async (_id: string, name: string, enabled: boolean) => {
+      if (enabled) names.add(name)
+      else names.delete(name)
+    })
+    const list = vi.fn(async (id: string, _offset: number, _signal: AbortSignal) =>
+      id === a.id ? stale.promise : { items: [...names], next_offset: null })
+    const command = async (req: { op: string; id?: string }) =>
+      req.op === 'list' ? { projects: [a, b] } : req.id === a.id ? a : b
+    const host = document.createElement('div')
+    document.body.append(host)
+    unmount = mountStudio(host, { command, project: a.id, signal: new AbortController().signal,
+      keeperAccess: { list, set }, recall: () => undefined, remember: vi.fn() })
+    const menu = host.querySelector<HTMLDetailsElement>('[data-el=keeperMenu]')!
+    const openMenu = () => {
+      menu.open = true
+      menu.dispatchEvent(new Event('toggle'))
+    }
+    await vi.waitFor(() => expect(menu.hidden).toBe(false))
+    openMenu()
+    await vi.waitFor(() => expect(list).toHaveBeenCalledWith(a.id, 0, expect.anything()))
+    const library = host.querySelector<HTMLSelectElement>('[data-el=library]')!
+    library.value = b.id
+    library.dispatchEvent(new Event('change'))
+    await vi.waitFor(() => expect(host.querySelector('[data-el=name]')?.textContent).toBe(b.title))
+    expect(list.mock.calls[0]?.[2].aborted).toBe(true)
+    openMenu()
+    await vi.waitFor(() => expect(menu.querySelector('li')?.dataset.keeper).toBe('existing-keeper'))
+    stale.resolve({ items: ['private-to-a'], next_offset: null })
+    await Promise.resolve()
+    const input = menu.querySelector('input')!
+    input.value = 'music-sensei'
+    menu.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+    await vi.waitFor(() => expect(menu.querySelector('[aria-label="music-sensei 권한 회수"]')).toBeTruthy())
+    expect(set).toHaveBeenCalledWith(b.id, 'music-sensei', true)
+    menu.querySelector<HTMLButtonElement>('[aria-label="music-sensei 권한 회수"]')!.click()
+    await vi.waitFor(() => expect(menu.querySelector('[aria-label="music-sensei 권한 회수"]')).toBeNull())
+    expect(set).toHaveBeenCalledWith(b.id, 'music-sensei', false)
+    expect(menu.querySelector('li')?.dataset.keeper).toBe('existing-keeper')
+    expect(menu.textContent).not.toContain('private-to-a')
+  })
+
   it('projects a paused WAV playhead onto the visible source frame range', async () => {
     let currentTime = 0
     vi.stubGlobal('AudioContext', class {

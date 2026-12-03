@@ -29,14 +29,6 @@ val trim_opt : string option -> string option
 val is_loopback_host : string -> bool
 val is_unspecified_host : string -> bool
 
-val http_auth_bind_is_loopback : unit -> bool
-(** [true] when [http_auth_bind_host] is loopback. *)
-
-val ensure_strict_http_token_auth :
-  endpoint:string -> Masc_domain.auth_config -> (Masc_domain.auth_config, string) result
-(** Validate [auth_config] for [endpoint]: when the endpoint is
-    non-loopback it must carry a strict token configuration. *)
-
 (** {1 Token / agent extraction from requests} *)
 
 val auth_token_from_request : Httpun.Request.t -> string option
@@ -77,42 +69,6 @@ val play_page_path : string
 
 val agent_from_request : Httpun.Request.t -> string option
 (** Caller-declared agent name from the request (header / query). *)
-
-(** {1 MCP / observer / operator verification}
-
-    Each verdict is the admitted request's
-    {!Auth.request_principal} or a refusal. The principal tells apart a
-    workspace with auth off ([Auth_off]), a request without a token where
-    none is required ([Anonymous]) and a resolved bearer ([Bearer]), which a
-    [unit] verdict could not (#51752). It is private to [Auth]: the door
-    makes it, a caller only reads it. *)
-
-val verify_mcp_auth :
-  base_path:string ->
-  Httpun.Request.t ->
-  (Auth.request_principal, Masc_domain.masc_error) result
-(** Bearer token check for the [/mcp] endpoint. *)
-
-val verify_seat_mcp_auth :
-  base_path:string ->
-  Httpun.Request.t ->
-  (Auth.request_principal, Masc_domain.masc_error) result
-(** Bearer token check for the seat door [/mcp/play]: the same as
-    {!verify_mcp_auth} but asking [CanPlayMachine], which an invite's
-    [Player] credential holds. *)
-
-val verify_mcp_observer_stream_auth :
-  base_path:string ->
-  Httpun.Request.t ->
-  (Auth.request_principal, Masc_domain.masc_error) result
-(** Variant for the observer SSE stream (allows query token). *)
-
-val verify_operator_mcp_auth :
-  base_path:string ->
-  Httpun.Request.t ->
-  (Auth.request_principal, Masc_domain.masc_error) result
-(** Variant for [/mcp/operator] (admin-tier). The principal is always a
-    [Bearer]: the door refuses unless auth is on and requires a token. *)
 
 (** {1 Dashboard actor identification} *)
 
@@ -231,20 +187,6 @@ val classify_request_origin :
 (** Classify the full case-insensitive [Origin] field set.  Exactly one field
     is parsed as one complete HTTP(S) serialized origin; repeated fields and
     partially consumed values are distinct fail-closed outcomes. *)
-
-val ensure_same_origin_browser_request :
-  request_authority:Server_request_authority.authority ->
-  Httpun.Request.t ->
-  (unit, Masc_domain.masc_error) result
-(** Reject mutations from off-origin browsers; allows the loopback dev
-    allowlist. *)
-
-val ensure_same_origin_if_browser_request :
-  request_authority:Server_request_authority.authority ->
-  Httpun.Request.t ->
-  (unit, Masc_domain.masc_error) result
-(** Reject an explicit cross-origin browser request while allowing native
-    clients that do not send browser provenance headers. *)
 
 (** {1 Auth-error wire format} *)
 
@@ -397,28 +339,6 @@ val agent_rl_key_of_request : Httpun.Request.t -> string option
     a structured auth error via [respond_auth_error].  All combinators
     apply per-agent rate limiting after successful auth. *)
 
-val authorize_read_request :
-  base_path:string -> Httpun.Request.t -> (unit, Masc_domain.masc_error) result
-(** Check read-tier auth. *)
-
-val authorize_tool_request :
-  base_path:string ->
-  tool_name:string ->
-  request_authority:Server_request_authority.authority ->
-  Httpun.Request.t -> (unit, Masc_domain.masc_error) result
-(** Check that the request is allowed to call [tool_name]. *)
-
-val authorize_tool_request_with_actor :
-  base_path:string ->
-  tool_name:string ->
-  request_authority:Server_request_authority.authority ->
-  Httpun.Request.t -> (string, Masc_domain.masc_error) result
-(** Check [tool_name] authority and return the exact principal used for that
-    decision. Ordinary bearer credentials resolve to their owner. An admitted
-    token-less same-origin request uses its supplied header/query attribution,
-    or ["dashboard"] when it supplies no name. The returned name alone does
-    not distinguish credential identity from local attribution. *)
-
 (** Route error for credential-standing failures: a bad request detail, or
     a credential store that could not be read (answer 503 so the client
     retries). Shared by the schedule and lane routes so the two mappings
@@ -427,8 +347,7 @@ type request_error =
   | Bad_request_detail of string
   | Credential_store_unreadable
 
-(** What the request's credential says about who is calling, beyond the name
-    {!authorize_tool_request_with_actor} returns. *)
+(** What the request's credential says about who is calling. *)
 type request_credential_standing =
   | Operator_credential
       (** A bearer whose stored credential has the [Admin] role, the one
@@ -463,15 +382,6 @@ val authorize_token_bound_permission_request :
   Httpun.Request.t -> (string, Masc_domain.masc_error) result
 (** Check that the request carries [permission] and return the credential's
     canonical agent name, for operations that must be bound to an actor. *)
-
-val authorize_optional_token_bound_permission_request :
-  base_path:string ->
-  permission:Masc_domain.permission ->
-  Httpun.Request.t -> (string option, Masc_domain.masc_error) result
-(** Return [Ok None] only when the request carries no supported credential
-    header. If a header is present, validate its credential and permission and
-    return its canonical agent name. Malformed, empty, invalid, or
-    underprivileged credentials are errors rather than anonymous fallbacks. *)
 
 val board_access_for_request :
   base_path:string -> Httpun.Request.t ->

@@ -61,8 +61,8 @@ val get_or_compute_payload :
     [Http_encodings] also prepares gzip/zstd inside that worker before publication.
     Preparation policy must be consistent for all producers of a cache key.
     Seeds and uncached timeout envelopes retain identity bytes only.
-    A key first filled by a JSON-only reader retains that identity-only policy:
-    its first payload reader prepares bytes once on the executor without rerunning
+    A key first filled by a JSON reader retains its declared preparation
+    policy (identity by default). Its first payload reader prepares bytes once without rerunning
     [work]. Concurrent Eio readers share the preparation; raw native threads may
     encode concurrently, but every reader adopts the same published payload.
     JSON readers keep accessing the AST. Invalidation cannot republish the
@@ -127,9 +127,12 @@ val is_timeout_envelope : Yojson.Safe.t -> bool
     moving it out of band and giving it its own HTTP status. *)
 
 val get_or_compute_with_timeout :
+  ?payload_preparation:payload_preparation ->
   string -> ttl:float -> clock:_ Eio.Time.clock -> timeout_sec:float ->
   Yojson.Safe.t Pool_work.t -> Yojson.Safe.t
-(** Like [get_or_compute] but runs the work under an Eio timeout.
+(** Like [get_or_compute] but runs the work under an Eio timeout. On a JSON
+    fill, [payload_preparation] selects what a later payload reader prepares.
+    The JSON reader itself prepares no bytes.
     On timeout in the stale-while-revalidate path, the stale value is
     preserved (not overwritten by error JSON), unless that value is a seed
     ({!seed_stale_if_missing}).  On timeout with no stale

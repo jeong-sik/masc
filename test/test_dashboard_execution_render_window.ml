@@ -90,7 +90,7 @@ let test_startup_boundary_stays_owed_when_assembly_crossed_it () =
 
 exception Current_source_read_failed
 
-let test_current_observation_bypasses_actor_ttl_and_keeps_failure () =
+let test_current_observation_reads_current_and_keeps_failure () =
   Eio_main.run (fun env ->
     let previous_fs = Fs_compat.get_fs_opt () in
     Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -98,15 +98,10 @@ let test_current_observation_bypasses_actor_ttl_and_keeps_failure () =
     Fun.protect ~finally:(fun () ->
       Dashboard_projection_cache.register_operator_snapshot_json
         {snapshot = Operator_control.snapshot_read};
-      Dashboard_projection_cache.invalidate_snapshot_json
-        ~config:(Workspace.default_config base_path);
       Masc_test_deps.cleanup_test_workspace base_path;
       match previous_fs with Some fs -> Fs_compat.set_fs fs | None -> Fs_compat.clear_fs ())
       (fun () -> Eio.Switch.run (fun sw ->
         let config = Workspace.default_config base_path in
-        let cached = `Assoc ["old_actor_metadata", `Bool true] in
-        ignore (Dashboard_projection_cache.get_or_compute_snapshot_json
-          ~config ~actor:None (fun _ -> Pool_work.cpu ~name:__FUNCTION__ (fun () -> cached)));
         let observed = ref None in
         Dashboard_projection_cache.register_operator_snapshot_json {
           snapshot = (fun ?read_policy ?actor:_ ?view:_ ?include_messages:_
@@ -115,7 +110,7 @@ let test_current_observation_bypasses_actor_ttl_and_keeps_failure () =
             raise Current_source_read_failed) };
         (match Execution.observe_current ~config ~sw ~clock:(Eio.Stdenv.clock env)
             ~proc_mgr:None () with
-         | _ -> fail "current metadata was silently replaced by the old actor snapshot"
+         | _ -> fail "the failed current read was silently replaced"
          | exception Current_source_read_failed -> ());
         check bool "current reaches the nested metadata reader" true
           (!observed = Some Dashboard_projection_read.Current))))
@@ -134,7 +129,7 @@ let () =
           test_agent_quiet_deadline_changes_the_visible_brief;
         test_case "startup edge crossed during assembly stays owed" `Quick
           test_startup_boundary_stays_owed_when_assembly_crossed_it;
-        test_case "current metadata bypasses TTL and preserves read failure" `Quick
-          test_current_observation_bypasses_actor_ttl_and_keeps_failure ]
+        test_case "current metadata reads Current and preserves read failure" `Quick
+          test_current_observation_reads_current_and_keeps_failure ]
     ]
 ;;

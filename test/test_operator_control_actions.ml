@@ -194,18 +194,12 @@ let test_pending_confirmation_mutations_invalidate_snapshot_views () =
             ; "decision", `String decision
             ])
       in
-      let projection_computes = ref 0 in
-      let projection () =
-        Dashboard_projection_cache.get_or_compute_snapshot_json ~config
-          ~actor:(Some "operator") (fun _ -> Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-            incr projection_computes;
-            `Int !projection_computes))
-      in
       Alcotest.(check int) "prewarmed queue is empty" 0
         (List.length (pending (snapshot ())));
-      ignore (projection ());
-      Alcotest.(check int) "projection prewarmed once" 1 !projection_computes;
 
+      let generation_before_preview =
+        Dashboard_projection_cache.snapshot_invalidation_generation ()
+      in
       let valid =
         action
           (`Assoc
@@ -213,17 +207,20 @@ let test_pending_confirmation_mutations_invalidate_snapshot_views () =
             ; "description", `String "created by operator"
             ])
       in
+      Alcotest.(check bool) "preview invalidates dashboard projection" true
+        (Dashboard_projection_cache.snapshot_invalidation_generation ()
+         > generation_before_preview);
       Alcotest.(check int) "preview appears after cached empty snapshot" 1
         (List.length (pending (snapshot ())));
-      ignore (projection ());
-      Alcotest.(check int) "preview invalidates dashboard projection" 2
-        !projection_computes;
+      let generation_before_deny =
+        Dashboard_projection_cache.snapshot_invalidation_generation ()
+      in
       ignore (confirm (token valid) "deny" |> Result.get_ok);
+      Alcotest.(check bool) "deny invalidates dashboard projection" true
+        (Dashboard_projection_cache.snapshot_invalidation_generation ()
+         > generation_before_deny);
       Alcotest.(check int) "denied preview disappears immediately" 0
         (List.length (pending (snapshot ())));
-      ignore (projection ());
-      Alcotest.(check int) "deny invalidates dashboard projection" 3
-        !projection_computes;
 
       let invalid = action (`Assoc []) in
       Alcotest.(check int) "invalid action preview is cached" 1

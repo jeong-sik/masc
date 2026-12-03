@@ -1208,12 +1208,9 @@ beanie = %d
        (account_json |> member "catalog" |> to_list |> List.length);
      check int "Item view starts without purchases" 0
        (account_json |> member "owned_items" |> to_list |> List.length));
-    let snapshot_computations = ref 0 in
     let dashboard_portrait () =
-      let snapshot = Dashboard_projection_cache.get_or_compute_snapshot_json
-        ~config ~actor:(Some "portrait-fixture") (fun _ -> Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-          incr snapshot_computations;
-          `Assoc ["keepers", `Assoc ["items", `List [`Assoc ["name", `String keeper]]]])) in
+      let snapshot = Dashboard_projection_cache.with_current_keeper_observations ~config
+        (`Assoc ["keepers", `Assoc ["items", `List [`Assoc ["name", `String keeper]]]]) in
       let rows = Yojson.Safe.Util.(snapshot |> member "keepers" |> member "items" |> to_list) in
       match rows with
       | [row] -> require_ok Fun.id (Keeper_portrait_equipment.reading_of_json
@@ -1242,9 +1239,8 @@ beanie = %d
     check string "wrong-slot refusal does not append" purchased (ledger_bytes ());
     let equipped = accepted (call id) in
     check bool "first choice changed" true Yojson.Safe.Util.(equipped |> member "changed" |> to_bool);
-    check bool "cached operator metadata exposes fresh equipped portrait" true
+    check bool "operator metadata exposes fresh equipped portrait" true
       (dashboard_portrait () = Keeper_portrait_equipment.Ready expected);
-    check int "equipment refresh did not recompute metadata" 1 !snapshot_computations;
     let after = get ~router ~headers:reader ~if_none_match:(header before "etag") (path ~size:"160" keeper) in
     check int "old tag does not conceal equipped item" 200 after.status;
     check bool "actual HTTP PNG changed" false (before.body = after.body);

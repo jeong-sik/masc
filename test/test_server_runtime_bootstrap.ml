@@ -4712,34 +4712,17 @@ let test_retention_failure_does_not_fail_owner () =
 let test_keeper_lifecycle_refresh_invalidates_projection_snapshot () =
   with_temp_dir "keeper-lifecycle-projection" (fun dir ->
     let config = Workspace.default_config dir in
-    let compute_count = ref 0 in
-    let read_snapshot () =
-      Dashboard_projection_cache.get_or_compute_snapshot_json
-        ~config
-        ~actor:(Some "lifecycle-test")
-        (fun _ -> Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-           incr compute_count;
-           `Assoc [ "revision", `Int !compute_count ]))
+    let generation_before =
+      Dashboard_projection_cache.snapshot_invalidation_generation ()
     in
-    let revision =
-      Yojson.Safe.Util.(read_snapshot () |> member "revision" |> to_int)
-    in
-    Alcotest.(check int) "initial revision" 1 revision;
-    let cached_revision =
-      Yojson.Safe.Util.(read_snapshot () |> member "revision" |> to_int)
-    in
-    Alcotest.(check int) "snapshot is cached" 1 cached_revision;
-    Alcotest.(check int) "compute before lifecycle" 1 !compute_count;
     Server_bootstrap_loops.For_testing.refresh_dashboard_for_keeper_lifecycle
       ~config
       ~keeper_name:"purged-keeper"
       (Keeper_lifecycle_events.Custom_event
          { verb = Keeper_lifecycle_events.Purged; phase = None });
-    let refreshed_revision =
-      Yojson.Safe.Util.(read_snapshot () |> member "revision" |> to_int)
-    in
-    Alcotest.(check int) "purge invalidates snapshot" 2 refreshed_revision;
-    Alcotest.(check int) "compute after lifecycle" 2 !compute_count)
+    Alcotest.(check bool) "purge invalidates snapshot" true
+      (Dashboard_projection_cache.snapshot_invalidation_generation ()
+       > generation_before))
 
 (* The lifecycle listener's batch, fed by the real publisher through a
    subscription shaped like the listener's. [refresh] and [invalidate_all]

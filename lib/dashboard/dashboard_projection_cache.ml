@@ -1,16 +1,9 @@
-(** Shared actor-scoped projection caching for dashboard surfaces.
+(** Keeper observations and the snapshot publication generation for dashboard
+    surfaces.
 
-    Execution and mission both derive top-level summaries from the same
-    operator snapshot. Reuse short-lived actor-scoped cache entries so warm
-    refresh loops and repeated navigation do not recompute identical reads. *)
-
-(* Same partition the server-side dashboard cache uses: the directory the
-   cached state lives in, not a constant (#24504). *)
-let cache_partition_segment (config : Workspace_utils.config) =
-  Workspace_utils.masc_dir config
-
-let actor_cache_key (config : Workspace_utils.config) prefix actor_name =
-  Printf.sprintf "%s:%s:%s" prefix (cache_partition_segment config) actor_name
+    Projects the current Keeper observations into operator and execution
+    envelopes, owns the process-local snapshot invalidation generation, and
+    holds the registered Operator Snapshot reader. *)
 
 let normalize_actor_name = function
   | Some value ->
@@ -18,8 +11,6 @@ let normalize_actor_name = function
       if trimmed <> "" then trimmed else "dashboard"
   | None -> "dashboard"
 
-let snapshot_cache_ttl_s = 10.0
-let digest_cache_ttl_s = 10.0
 let snapshot_publication_mu = Stdlib.Mutex.create ()
 let snapshot_invalidation_generation_ref = Atomic.make 0
 let snapshot_generation_observer : (int -> unit) option Atomic.t = Atomic.make None
@@ -364,19 +355,9 @@ module For_test = struct
   let with_current_keeper_observations = with_current_keeper_observations_using
 end
 
-let get_or_compute_snapshot_json ~config ~actor work =
-  let actor_name = normalize_actor_name actor in
-  Dashboard_cache.get_or_compute
-    (actor_cache_key config "snapshot" actor_name)
-    ~ttl:snapshot_cache_ttl_s (work actor_name)
-  |> with_current_keeper_observations ~config
-
-let invalidate_snapshot_json ~config =
+let invalidate_snapshot_json ~config:_ =
   let generation =
     Stdlib.Mutex.protect snapshot_publication_mu (fun () ->
-      Dashboard_cache.invalidate_prefix (actor_cache_key config "snapshot" "");
-      Dashboard_cache.invalidate_prefix (actor_cache_key config "digest" "");
-      Dashboard_cache.invalidate_prefix "operator_snapshot:";
       Atomic.fetch_and_add snapshot_invalidation_generation_ref 1 + 1)
   in
   (* The callback intentionally runs after the generation lock is released.
@@ -394,12 +375,6 @@ let invalidate_snapshot_json ~config =
          generation
          (Printexc.to_string exn))
 ;;
-
-let get_or_compute_digest_json ~config ~actor work =
-  let actor_name = normalize_actor_name actor in
-  Dashboard_cache.get_or_compute
-    (actor_cache_key config "digest" actor_name)
-    ~ttl:digest_cache_ttl_s (work actor_name)
 
 type snapshot_read = Cached_json of Yojson.Safe.t | Observed of Dashboard_projection_read.observation
 

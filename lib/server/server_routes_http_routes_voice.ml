@@ -235,12 +235,12 @@ let handle_voice_catalogue request reqd body =
 
 let add_routes router =
   router
-  |> Server_route.prefix_get Server_route.Public_read_open_when_strict Masc_network_defaults.voice_audio_path_prefix
+  |> Server_route.prefix_get Server_route.Public_read_open_when_strict Voice_bridge_core.voice_audio_path_prefix
        (fun _state request reqd ->
            let path = Http.Request.path request in
            match
              extract_path_param
-               ~prefix:Masc_network_defaults.voice_audio_path_prefix path
+               ~prefix:Voice_bridge_core.voice_audio_path_prefix path
            with
            | None ->
                respond_public_read_json_value ~status:`Bad_request request reqd
@@ -257,10 +257,10 @@ let add_routes router =
      Delegates to [Attachment_store] first (accepting [att_<64hex>] or bare
      [<64hex>]) and falls back to legacy [Keeper_chat_media_store] only when
      absent. *)
-  |> Server_route.prefix_get (Server_route.Permission Masc_domain.CanReadState) Masc_network_defaults.media_path_prefix (fun state request reqd ->
+  |> Server_route.prefix_get (Server_route.Permission Masc_domain.CanReadState) Media_ref_scan.media_path_prefix (fun state request reqd ->
            let base_path = (Mcp_server.workspace_config state).base_path in
            let path = Http.Request.path request in
-           match extract_path_param ~prefix:Masc_network_defaults.media_path_prefix path with
+           match extract_path_param ~prefix:Media_ref_scan.media_path_prefix path with
            | None ->
                respond_json_value_with_cors ~status:`Bad_request request reqd
                  (`Assoc [ ("error", `String "token path parameter required") ])

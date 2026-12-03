@@ -44,7 +44,7 @@ let audio_clip_of_synthesized_file ~audio_file ~message_text ~device_id =
   | Some (token, format) ->
     Some
       { token
-      ; audio_url = Some (Masc_network_defaults.voice_audio_path token)
+      ; audio_url = Some (Voice_bridge_core.voice_audio_path token)
       ; mime = Voice_bridge_core.clip_content_type format
       ; duration_sec = Voice_bridge_core.audio_duration_seconds ~audio_file
       ; message_text

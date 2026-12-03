@@ -62,25 +62,6 @@ let masc_http_default_max_connections = 512
 (** String form of {!masc_http_default_max_connections} for the env snapshot. *)
 let masc_http_default_max_connections_s = string_of_int masc_http_default_max_connections
 
-(* The prefix of the route that serves a synthesized voice clip.
-
-   Named because two of the places that spell it have to agree, and they live
-   in different files: [Server_routes_http_routes_voice] registers the route
-   under this prefix, and [Server_auth] lists the same prefix as publicly
-   readable. A browser's <audio> element cannot put a bearer token in its
-   request headers, so the unguessable filename token is the capability. If
-   the two spellings drift, one direction breaks playback under strict auth
-   and the other opens a path nobody meant to expose. Five more places build
-   a URL from it. *)
-let voice_audio_path_prefix = "/api/v1/voice/audio/"
-
-(* The server-relative path a client fetches for the clip named by [token]. *)
-let voice_audio_path token = voice_audio_path_prefix ^ token
-
-let media_path_prefix = "/api/v1/media/"
-
-let media_path token = media_path_prefix ^ token
-
 (** Default port for the dashboard's Vite dev server.  The request-authority
     boundary uses the corresponding origins below for explicit local
     cross-port development. *)

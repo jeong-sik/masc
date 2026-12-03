@@ -1,4 +1,6 @@
 let obsidian_media_scheme = "media"
+let media_path_prefix = "/api/v1/media/"
+let media_path token = media_path_prefix ^ token
 let is_valid_media_token token = Attachment_store.is_valid_sha256 token
 
 type reference =
@@ -225,7 +227,7 @@ let extract_url_media_references text acc =
       acc
   in
   scan_prefixed_url_refs
-    ~prefix:Masc_network_defaults.media_path_prefix
+    ~prefix:media_path_prefix
     ~parse_token:parse_media_reference
     ~token_lengths:[ att_id_len; 64 ]
     text
@@ -434,7 +436,7 @@ let extract_bare_media_digests text =
   in
   let url_digests =
     fold_after
-      Masc_network_defaults.media_path_prefix
+      media_path_prefix
       text
       (fun after acc -> add (digest_at text after) acc)
       []

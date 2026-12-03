@@ -300,7 +300,7 @@ let voice_loop_json =
           [ "tool", `String "keeper_voice_speak"
           ; "delivery", `String "tts_audio_clip"
           ; ( "browser_route"
-            , `String ("GET " ^ Masc_network_defaults.voice_audio_path "<token>") )
+            , `String ("GET " ^ Voice_bridge_core.voice_audio_path "<token>") )
           ] )
     ]
 

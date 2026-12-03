@@ -539,6 +539,9 @@ let clip_of_path path =
       | Some _ | None -> None)
     clip_formats
 
+let voice_audio_path_prefix = "/api/v1/voice/audio/"
+let voice_audio_path token = voice_audio_path_prefix ^ token
+
 let provider_metadata_keys =
   [ "provider_name"; "provider_kind"; "provider_family"; "provider_auth"; "endpoint_id"; "endpoint_url" ]
 

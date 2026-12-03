@@ -149,7 +149,7 @@ let public_voice_audio_url ?base_url token =
     | None -> Env_config_core.masc_http_base_url ()
   in
   Host_address.normalize_loopback_base_url base
-  ^ Masc_network_defaults.voice_audio_path token
+  ^ Voice_bridge_core.voice_audio_path token
 
 let audio_block_content ~base_url ~audio_token ~message_text ~duration_sec =
   let url = public_voice_audio_url ?base_url audio_token in

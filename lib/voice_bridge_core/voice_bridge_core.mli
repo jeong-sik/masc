@@ -164,6 +164,20 @@ val clip_of_path : string -> (string * clip_format) option
     answer. Handing back the token alone left that to a guess, and the guess
     was wrong for every [say] clip. *)
 
+val voice_audio_path_prefix : string
+(** ["/api/v1/voice/audio/"] — the prefix of the route serving a synthesized
+    clip by its token, the name {!clip_of_path} reads back.
+
+    The server registers the route under this prefix as a public read: a
+    browser's [<audio>] element cannot send a bearer token, so the
+    unguessable token is the capability. The route and every clip URL handed
+    out read this one value. *)
+
+val voice_audio_path : string -> string
+(** [voice_audio_path token] is the server-relative path for one clip:
+    {!voice_audio_path_prefix} followed by [token]. Callers that hand out an
+    absolute URL prepend their own base. *)
+
 (** {1 Structured logging helpers} *)
 
 val log_info : string -> unit

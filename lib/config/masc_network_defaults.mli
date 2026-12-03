@@ -54,29 +54,6 @@ val masc_http_default_max_connections : int
 (** String form of {!masc_http_default_max_connections} for the env snapshot. *)
 val masc_http_default_max_connections_s : string
 
-val voice_audio_path_prefix : string
-(** ["/api/v1/voice/audio/"] — the prefix of the route serving a synthesized
-    voice clip.
-
-    Two callers have to agree on it from different files:
-    {!Server_routes_http_routes_voice} registers the route under this prefix,
-    and {!Server_auth} lists the same prefix as publicly readable. A browser's
-    [<audio>] element cannot send a bearer token, so the unguessable filename
-    token is the capability. Drift in one direction breaks playback under
-    strict auth; drift in the other exposes a path nobody meant to serve. *)
-
-val voice_audio_path : string -> string
-(** [voice_audio_path token] is the server-relative path for one clip:
-    {!voice_audio_path_prefix} followed by [token]. Callers that hand out an
-    absolute URL prepend their own base. *)
-
-val media_path_prefix : string
-(** ["/api/v1/media/"] — the prefix of the authenticated route serving
-    model-generated retained media by SHA-256 content token. *)
-
-val media_path : string -> string
-(** [media_path token] is {!media_path_prefix} followed by [token]. *)
-
 (** {1 Vite dev frontend} *)
 
 (** Ordered [127.0.0.1 → localhost → [::1]] on {!vite_dev_default_port};

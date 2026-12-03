@@ -54,7 +54,7 @@ type fact_store = Keeper_tool_memory_validation.fact_store =
   | Source_bound_current
 
 let fact_store_to_string = function
-  | Ordinary_current -> "current_memory_snapshot"
+  | Ordinary_current -> Keeper_memory_os_fact_version.store_wire_name
   | Source_bound_current -> "source_bound_current_memory"
 ;;
 
@@ -335,20 +335,18 @@ let search_current ~config ~keepers_dir ~(meta : keeper_meta) ~query ~limit =
    [Temporal] line the keeper compares them with. A relative age would be
    wrong in every later turn that rereads this result from history. *)
 let fact_match_fields (m : fact_match) =
-  [ "text", `String m.claim
-  ; "category", `String m.category
-  ; "basis", Keeper_memory_os_types.basis_to_json m.basis
-  ; "store", `String (fact_store_to_string m.store)
-  ; "first_seen", `String (Masc_domain.iso8601_of_unix_seconds m.first_seen)
-  ]
-  @
   match m.identity with
   | Ordinary_memory_id { memory_id; origin; last_seen } ->
-    [ "memory_id", `String memory_id
-    ; "origin", `String (Keeper_memory_os_types.origin_kind_to_string origin)
-    ; "last_seen", `String (Masc_domain.iso8601_of_unix_seconds last_seen)
+    Keeper_memory_os_fact_version.fields ~claim:m.claim ~category:m.category ~basis:m.basis
+      ~first_seen:m.first_seen ~memory_id ~origin ~last_seen
+  | Source_sha256 sha256 ->
+    [ "text", `String m.claim
+    ; "category", `String m.category
+    ; "basis", Keeper_memory_os_types.basis_to_json m.basis
+    ; "store", `String (fact_store_to_string m.store)
+    ; "first_seen", `String (Masc_domain.iso8601_of_unix_seconds m.first_seen)
+    ; "source_sha256", `String sha256
     ]
-  | Source_sha256 sha256 -> [ "source_sha256", `String sha256 ]
 ;;
 
 let fact_match_to_json matched = `Assoc (fact_match_fields matched)
@@ -359,26 +357,7 @@ type retrieved_memory =
   ; fact_version : string
   }
 
-(* The display rounds dates to seconds. Hash the precise observation and
-   the returned fact together. Ranking and cursor construction skip this. *)
-let version_of_fact_fields ~first_seen ~last_seen fields =
-  Snapshot_protocol.revision_of_json
-    ~namespace:"sha256"
-    (`Assoc
-       [ "schema", `String "masc.ordinary-memory-fact-version.v1"
-       ; "fact", `Assoc fields
-       ; "first_seen_unix", `Float first_seen
-       ; "last_seen_unix", `Float last_seen
-       ])
-;;
-
-let ordinary_fact_version (fact : Keeper_memory_os_types.fact) =
-  if Keeper_memory_os_types.is_ordinary fact
-  then
-    let fields = fact_match_fields (ordinary_match fact) in
-    Some (version_of_fact_fields ~first_seen:fact.first_seen ~last_seen:fact.last_seen fields)
-  else None
-;;
+let ordinary_fact_version = Keeper_memory_os_fact_version.of_fact
 
 let emitted_fact (matched : fact_match) =
   let fields = fact_match_fields matched in
@@ -386,7 +365,7 @@ let emitted_fact (matched : fact_match) =
   | Source_sha256 _ -> `Assoc fields, None
   | Ordinary_memory_id { memory_id; last_seen; _ } ->
     let fact_version =
-      version_of_fact_fields ~first_seen:matched.first_seen ~last_seen fields
+      Keeper_memory_os_fact_version.of_fields ~first_seen:matched.first_seen ~last_seen fields
     in
     `Assoc (("fact_version", `String fact_version) :: fields),
     Some { memory_id; fact_version }

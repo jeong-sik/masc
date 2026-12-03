@@ -54,10 +54,9 @@ val memory : t -> Current.t
 (** The last line. What was read, and what the Keeper was doing, are in it. *)
 val tail : t -> Librarian_log.line
 
-(** The most recent non-empty [Promote_to_world] batch committed in this store
-    together with its originating commit [seq]. Preserved across {!compact_log}
-    so post-molt log compaction never hides pending world promotions from the
-    writer's announcer. *)
+(** The most recent non-empty [Promote_to_world] batch and its notification
+    sequence. On recovery these can be read from a checkpoint. Each promotion
+    receipt continues to name its original commit across {!compact_log}. *)
 val last_promotions : t -> (int * Librarian_lifecycle.world_promotion list) option
 
 (** [memory_dir] holds the snapshot and the commit log, [turns_dir] the turn

@@ -539,50 +539,64 @@ let test_memory_diff_through_compaction () =
 
 let test_compact_log_preserves_promotions_across_reboot_and_archive_read () =
   let place = started_place () in
-  let state = after_two_removals place in
-  let store =
+  let temporary = "an equivalent responsibility to merge" in
+  let state = write place (after_two_removals place) ~at:206.0
+    (Direct.Remember { claim = temporary; category = Types.Lesson; basis = transcript }) in
+  let idle_store (state : Machine.t) =
     match state.state with
     | Idle { store; _ } -> store
     | Asking _ | Resting _ | Refused_at_bottom _ | Stopped _ ->
       fail "expected idle store"
   in
-  let held_fact = List.hd (Store.memory store).facts in
-  let promo : Masc.Librarian_lifecycle.world_promotion =
-    { source_fact_ids = [ Types.memory_id held_fact ]
-    ; claim = "shared platform invariant"
-    ; category = Types.Validated_approach
-    ; facets = [ "platform" ]
-    ; scope = "workspace"
+  let store = idle_store state in
+  let shown = Store.memory store in
+  let held_fact = List.find (fun (fact : Types.fact) -> fact.claim = new_owner) shown.facts in
+  let memory_id = Types.memory_id held_fact in
+  let lane : Masc.Librarian_memory_lane.question_side =
+    { prompt = "fixture"
+    ; answer_schemas = { range = `Null; item_alone = `Null; room = `Null }
+    ; max_output_tokens = 1024
+    ; thinking = None
     }
   in
-  let qid =
+  let trigger = Masc.Librarian_lifecycle.Compaction_epoch_advanced { epoch_id = 1 } in
+  let room = Masc.Librarian_question.make_room ~lane ~from:(Store.tail store) ~memory:shown
+    ~trace:"molt-promo-test" ~molt_trigger:trigger ~category_filter:Types.Constraint () in
+  let question = room.question in
+  check (list (pair string string)) "the rendered category admits only its source"
+    ["m1", memory_id] question.memory;
+  let state = write place state ~at:207.0
+    (Direct.Supersede
+       { old = id_of_claim temporary; claim = held_fact.claim; category = held_fact.category; basis = transcript })
+  in
+  let store = idle_store state in
+  let current = Store.memory store in
+  let current_fact = List.find (fun fact -> Types.memory_id fact = memory_id) current.facts in
+  let module Version = Masc.Keeper_memory_os_fact_version in
+  let shown_version =
+    match Version.of_fact held_fact with
+    | Some version -> version
+    | None -> fail "the shown ordinary fact has no version"
+  in
+  check bool "the same ID now has another version" true
+    (Some shown_version <> Version.of_fact current_fact);
+  let plan =
+    Masc.Librarian_plan.of_answer ~shown:(Molt { memory = question.memory; trigger })
+      ~facts:current.facts ~removed_since:[] ~at:210.0 ~trace_id:question.trace
+      { question = question.id
+      ; ops =
+          [ Promote_to_world
+              { refs = ["m1"]; claim = "shared platform invariant"; category = Types.Validated_approach
+              ; facets = ["platform"]; scope = "workspace"
+              } ]
+      ; working_state = Keep
+      }
+  in
+  let store_with_promo, line =
     match
-      Masc.Librarian_question_id.of_halves
-        ~front:(String.make 32 '1')
-        ~back:(String.make 32 '2')
+      Store.commit_molt store ~at:210.0 ~question ~slot:"slot-1" ~trigger plan
     with
-    | Some q -> q
-    | None -> fail "bad qid"
-  in
-  let room_q : Masc.Librarian_room_result.question =
-    { id = qid
-    ; memory = [ "m1", Types.memory_id held_fact ]
-    ; basis = Masc.Librarian_log.snapshot_after (Store.tail store)
-    ; trace = "molt-promo-test"
-    }
-  in
-  let plan : Masc.Librarian_plan.t =
-    { facts = (Store.memory store).facts
-    ; effects = { Effects.empty with promotions = [ promo ] }
-    ; working_state = Masc.Librarian_plan.Kept
-    }
-  in
-  let store_with_promo =
-    match
-      Store.commit_molt store ~at:210.0 ~question:room_q ~slot:"slot-1"
-        ~trigger:(Masc.Librarian_lifecycle.Compaction_epoch_advanced { epoch_id = 1 }) plan
-    with
-    | Store.Committed { store; _ } -> store
+    | Store.Committed { store; line } -> store, line
     | Store.Committed_without_snapshot _ | Store.Stopped _ | Store.Not_a_snapshot _ ->
       fail "expected committed molt with promotion"
   in
@@ -602,15 +616,38 @@ let test_compact_log_preserves_promotions_across_reboot_and_archive_read () =
     | Error _ -> fail "reboot after compact_log failed"
   in
   (match Store.last_promotions rebooted with
-   | Some (_seq, [ recovered ]) ->
+   | Some (checkpoint_seq, [ recovered ]) ->
      check string "recovered promotion claim after compact_log reboot"
-       "shared platform invariant" recovered.claim
+       "shared platform invariant" recovered.claim;
+     (match recovered.receipt with
+      | Some receipt ->
+        check (list (pair string string)) "receipt uses the question's version rather than the refreshed fact"
+          [memory_id, shown_version]
+          (List.map (fun (source : Masc.Librarian_lifecycle.world_promotion_source) ->
+             source.memory_id, source.fact_version) receipt.sources);
+        check bool "the direct source has no inferred conversation links" true
+          (List.for_all (fun (source : Masc.Librarian_lifecycle.world_promotion_source) ->
+             source.turn_refs = []) receipt.sources);
+        (match receipt.sources with
+         | [{ formation = Some proof; _ }] ->
+           check string "the checkpoint retained the actual shown claim" held_fact.claim proof.claim;
+           check bool "formation predates the changed version and has no inferred source" true
+             (List.map (fun (event : Masc.Keeper_memory_formation_proof.event) ->
+                event.kind, event.at, event.turn_refs) proof.events = [Revised, 205., []])
+         | [] | _ :: _ -> fail "checkpoint dropped the verified promotion formation");
+        check bool "the original commit identity survives the checkpoint" true
+          (checkpoint_seq > receipt.journal_seq && receipt.journal_seq = line.seq
+           && receipt.journal_basis = line.basis && receipt.journal_after = line.after
+           && receipt.effect_index = 0);
+        check bool "the question has a distinct earlier snapshot" true
+          (receipt.question_id = question.id && receipt.snapshot_sha256 = question.basis
+           && receipt.snapshot_revision = shown.revision && receipt.snapshot_sha256 <> receipt.journal_basis)
+      | None -> fail "compaction dropped the promotion receipt")
    | Some (_, promos) ->
      failf "expected 1 recovered promotion, got %d" (List.length promos)
    | None -> fail "compact_log dropped unannounced Promote_to_world across reboot!");
-  (* Cold archive + live-first Archive.read still returns all 3 removed facts. *)
-  check (pair (list string) int) "archive read preserves all removals after compact_log"
-    (all_three, 0)
+  check (pair (list string) int) "archive read also preserves the facts that left"
+    (all_three @ [temporary ^ " -> superseded by " ^ memory_id], 0)
     (archive_text place ~current:(Store.memory rebooted).facts)
 ;;
 

@@ -11,9 +11,15 @@ type asked =
   | Read_range of Librarian_width.width
   | Read_item_alone
 
+type shown_memory =
+  { snapshot_revision : int
+  ; facts : Keeper_memory_os_types.fact list
+  }
+
 type question =
   { id : Librarian_question_id.t
   ; shown : Librarian_plan.read
+  ; shown_memory : shown_memory option
   ; personal_sources : Librarian_plan.personal_source list
   ; basis : Digest.digest
   ; reach : reach

@@ -9,6 +9,7 @@ type asked =
 type question =
   { id : Librarian_question_id.t
   ; memory : (string * string) list
+  ; shown_memory : Librarian_read_result.shown_memory option
   ; basis : Digest.digest
   ; trace : string
   }

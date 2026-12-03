@@ -12,8 +12,12 @@ val handle_get :
     [origin=world_recall] reads the fresh bound System-context carrier and
     returns its selected World fact versions with their captured text. Either
     World origin accepts [view=history&fact_id=...] to read the dated ledger
-    for one verified captured version. Current and event-time visibility
-    apply to ledger rows. An unproved ledger anchor returns unavailable
-    coverage without rows. Invalid coordinates answer 400, absent captures
-    answer 404, and unreadable captures answer 503. Ordinary fact captures
-    report retained formation coverage. *)
+    for one verified captured version and
+    [view=source&fact_id=...&event_seq=...] to resolve the event's retained
+    promotion sources. Current and event-time visibility apply to ledger
+    rows. Independently verified private read access to the contributor is
+    required before reading the receipt or the local Keeper history. An
+    unproved ledger anchor returns unavailable coverage without rows.
+    Invalid coordinates answer 400, absent captures or unavailable source
+    receipts answer 404, and unreadable captures answer 503. Ordinary fact
+    captures report retained formation coverage. *)

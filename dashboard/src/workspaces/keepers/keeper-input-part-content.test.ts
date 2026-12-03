@@ -80,6 +80,26 @@ function worldHistoryProof(overrides: Record<string, unknown> = {}) {
   })
 }
 
+const promotionTurn = 'observed#7'
+const visiblePromotionEvents = [
+  { ...worldHistoryEvents[0]!, source_available: true },
+  { ...worldPromotion, source_available: false },
+  ...worldHistoryEvents.slice(1),
+]
+
+function worldPromotionProof(overrides: Record<string, unknown> = {}) {
+  return Response.json({
+    schema: 'masc.reply-world-promotion-source.v1', turn_ref: capturedReply.turnRef, index: 8,
+    fact_id: worldFact.fact_id, revision: worldFact.revision, updated_seq: worldFact.updated_seq,
+    event_seq: worldHistoryEvents[0]!.seq, keeper_id: 'ember',
+    facts: [{
+      memory_id: memoryId, fact_version: factVersion, claim: null, status: 'unavailable',
+      events: [], source_turn_refs: [promotionTurn],
+    }],
+    ...overrides,
+  })
+}
+
 function currentMemory(overrides: Record<string, unknown> = {}) {
   return {
     store: 'current_memory_snapshot',
@@ -263,6 +283,62 @@ describe('captured World Memory input evidence', () => {
     expect(view.queryByRole('list', { name: '월드 메모리 형성 연대기' })).toBeNull()
     expect(within(view.getByRole('region', { name: worldLabel })).getByText(worldFact.claim)).toBeTruthy()
   })
+
+  it('requests only the authorized promotion and opens its pinned source turn on the contributing Keeper', async () => {
+    const request = vi.fn(async (input: string) => {
+      if (input.includes('view=history')) return worldHistoryProof({ events: visiblePromotionEvents })
+      if (input.includes('view=source')) return worldPromotionProof()
+      if (input.includes('/turn-transcript')) {
+        return Response.json({
+          schema: 'masc.keeper.turn-transcript.v2', keeper: 'ember', turn_ref: promotionTurn,
+          source: 'keeper_chat_store', found: true,
+          user: [{ role: 'user', ts: 200, content: '원자료의 현장 수치는 8197µs입니다.' }],
+          assistant: [{ role: 'assistant', ts: 201, content: '현장 수치를 확인했습니다.' }],
+        })
+      }
+      return worldProof()
+    })
+    vi.stubGlobal('fetch', request)
+    const view = render(html`<${KeeperInputPartContent} ...${capturedWorld()} capturedReply=${capturedReply} />`)
+    fireEvent.click(view.getByRole('button', { name: worldLabel }))
+    fireEvent.click(await view.findByRole('button', { name: '형성 기록' }))
+    const promotion = await view.findByRole('button', { name: '승격 근거' })
+    expect(view.getAllByRole('button', { name: '승격 근거' })).toHaveLength(1)
+    expect(request).toHaveBeenCalledTimes(2)
+    fireEvent.click(promotion)
+    const sourceTurn = await view.findByRole('button', { name: '보존된 원자료 대화' })
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(Object.fromEntries(new URL(request.mock.calls[2]![0], 'http://localhost').searchParams)).toEqual({
+      origin: 'world_fact', turn_ref: capturedReply.turnRef, index: '8', view: 'source',
+      fact_id: worldFact.fact_id, event_seq: String(worldHistoryEvents[0]!.seq),
+    })
+    fireEvent.click(sourceTurn)
+    const transcript = await view.findByRole('region', { name: '원자료 대화 · ember' })
+    expect(await within(transcript).findByText('원자료의 현장 수치는 8197µs입니다.')).toBeTruthy()
+    expect(request.mock.calls[3]![0]).toBe('/api/v1/keepers/ember/turn-transcript?turn_ref=observed%237')
+    fireEvent.click(within(transcript).getByRole('button', { name: '대화 닫기' }))
+    expect(view.queryByRole('region', { name: '원자료 대화 · ember' })).toBeNull()
+    expect(view.getByText(worldFact.claim)).toBeTruthy()
+  })
+
+  it.each([{ keeper_id: 'other' }, { event_seq: 190 }, { updated_seq: 218 }])(
+    'does not open a source payload disconnected from its promotion %j',
+    async (overrides) => {
+      const request = vi.fn(async (input: string) => {
+        if (input.includes('view=history')) return worldHistoryProof({ events: visiblePromotionEvents })
+        if (input.includes('view=source')) return worldPromotionProof(overrides)
+        return worldProof()
+      })
+      vi.stubGlobal('fetch', request)
+      const view = render(html`<${KeeperInputPartContent} ...${capturedWorld()} capturedReply=${capturedReply} />`)
+      fireEvent.click(view.getByRole('button', { name: worldLabel }))
+      fireEvent.click(await view.findByRole('button', { name: '형성 기록' }))
+      fireEvent.click(await view.findByRole('button', { name: '승격 근거' }))
+      expect(await view.findByText('승격 근거를 열 수 없어요.')).toBeTruthy()
+      expect(view.queryByRole('button', { name: '보존된 원자료 대화' })).toBeNull()
+      expect(request).toHaveBeenCalledTimes(3)
+    },
+  )
 
   it('keeps an exact captured fact readable when the ledger explicitly has no available history', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: string) => input.includes('view=history')

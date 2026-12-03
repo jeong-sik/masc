@@ -25,6 +25,7 @@ type fact_history_event =
   ; action : fact_history_action
   ; actor : string
   ; writer : fact_history_writer option
+  ; promotion_source_recorded : bool
   }
 
 type fact_history =
@@ -218,7 +219,8 @@ let retained_fact_history_row stmt =
          let lifecycle = current.version_lifecycle in
          let action = history_action ~created:(Option.is_none previous) lifecycle in
          let event = { seq; revision = current.version_revision; claim = current.version_text;
-                       at_unix; lifecycle; action; actor; writer = None } in
+                       at_unix; lifecycle; action; actor; writer = None;
+                       promotion_source_recorded = false } in
          Ok (Some { target; scope = current.version_scope; previous_scope; event })
      | Ok (Fact_written _),
        (None | Some (Fact_upserted | Fact_lifecycle_changed | Edge_added | Index_upserted | Digest_committed))
@@ -275,6 +277,23 @@ let ensure_fact_history_in_tx db =
       insert_fact_history_row db row) (Ok ()) (unique_retained_revisions retained))
 ;;
 
+let fact_promotion_sources_present db =
+  schema_table_present db "world_fact_promotion_sources"
+;;
+
+let ensure_fact_history_storage_in_tx db =
+  let* () = ensure_fact_history_in_tx db in
+  exec_ok db "create world fact promotion sources"
+    {|CREATE TABLE IF NOT EXISTS world_fact_promotion_sources (
+        fact_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        receipt TEXT NOT NULL,
+        PRIMARY KEY(fact_id, seq),
+        FOREIGN KEY(fact_id, seq) REFERENCES world_fact_history(fact_id, seq)
+          ON DELETE CASCADE
+      ) WITHOUT ROWID;|}
+;;
+
 let with_write_tx db f =
   let* () = exec_ok db "begin immediate" "BEGIN IMMEDIATE;" in
   match f db with
@@ -318,7 +337,9 @@ let init_schema db =
   then (
     let* () = ensure_change_evidence_table db in
     let* has_history = schema_table_present db "world_fact_history" in
-    if has_history then Ok () else with_write_tx db ensure_fact_history_in_tx)
+    let* has_sources = fact_promotion_sources_present db in
+    if has_history && has_sources then Ok ()
+    else with_write_tx db ensure_fact_history_storage_in_tx)
   else (
     let* () =
       Sqlite_file.set_journal db sqlite_journal
@@ -404,7 +425,7 @@ let init_schema db =
            );"
       in
       let* () = ensure_change_evidence_table db in
-      let* () = ensure_fact_history_in_tx db in
+      let* () = ensure_fact_history_storage_in_tx db in
       exec_ok db "create world_memory_fts"
         "CREATE VIRTUAL TABLE IF NOT EXISTS world_memory_fts USING \
          fts5(entry_type UNINDEXED, target_id UNINDEXED, title, body, facets, tokenize='trigram');"))
@@ -505,12 +526,31 @@ let log_change_in_tx ?evidence db ~seq ~kind ~target_id ~summary ~actor ~now =
   else Ok ()
 ;;
 
-let record_fact_change_in_tx ?writer db ~kind ~previous ~(fact : world_fact) ~summary ~actor ~now =
+let insert_promotion_receipt db (fact : world_fact) receipt =
+  let json = Yojson.Safe.to_string (Librarian_lifecycle.world_promotion_receipt_to_json receipt) in
+  with_stmt db
+    "INSERT INTO world_fact_promotion_sources(fact_id, seq, receipt) VALUES (?1, ?2, ?3)"
+    (fun stmt ->
+       let* () = check db "bind world promotion source"
+         (Sqlite3.bind_values stmt Sqlite3.Data.
+            [ TEXT fact.fact_id; INT (Int64.of_int fact.updated_seq); TEXT json ]) in
+       step_done db "insert world promotion source" stmt)
+;;
+
+let record_fact_change_in_tx ?promotion db ~kind ~previous ~(fact : world_fact) ~summary ~actor ~now =
   let previous_scope = Option.map (fun (previous : world_fact) -> previous.scope) previous in
   let action = history_action ~created:(Option.is_none previous) fact.lifecycle in
+  let writer = Option.map (fun (keeper_id, _) -> Librarian_promotion { keeper_id }) promotion in
+  let receipt =
+    if event_is_public ~scope:fact.scope ~previous_scope then Option.bind promotion snd else None
+  in
   let event = { seq = fact.updated_seq; revision = fact.revision; claim = fact.claim;
-                at_unix = now; lifecycle = fact.lifecycle; action; actor; writer } in
+                at_unix = now; lifecycle = fact.lifecycle; action; actor; writer;
+                promotion_source_recorded = Option.is_some receipt } in
   let* () = insert_fact_history_row db { target = fact.fact_id; scope = fact.scope; previous_scope; event } in
+  let* () = match receipt with
+    | None -> Ok ()
+    | Some receipt -> insert_promotion_receipt db fact receipt in
   let evidence = Fact_written { previous = Option.map fact_version previous; current = fact_version fact } in
   log_change_in_tx ~evidence db ~seq:fact.updated_seq ~kind ~target_id:fact.fact_id ~summary ~actor ~now
 ;;
@@ -1447,9 +1487,17 @@ let optional_history_text stmt column =
     Error (Invalid_state "invalid optional fact history text")
 ;;
 
-let archived_fact_history_rows db (capture : captured_fact_version) =
+let archived_fact_history_rows db ~has_sources (capture : captured_fact_version) =
+  let source_recorded =
+    if has_sources then
+      {|EXISTS (
+          SELECT 1 FROM world_fact_promotion_sources s
+          WHERE s.fact_id = world_fact_history.fact_id AND s.seq = world_fact_history.seq
+        )|}
+    else "0"
+  in
   select_history_rows db
-    {|WITH
+    ({|WITH
         earlier AS (
           SELECT seq FROM world_fact_history
           WHERE fact_id = ?1 AND seq < ?2
@@ -1471,14 +1519,15 @@ let archived_fact_history_rows db (capture : captured_fact_version) =
           ORDER BY seq DESC LIMIT 1
         )
       SELECT seq, revision, claim, scope, previous_scope, lifecycle, action,
-             actor, recorded_at, writer_keeper_id
+             actor, recorded_at, writer_keeper_id, |} ^ source_recorded ^
+     {|
       FROM world_fact_history
       WHERE fact_id = ?1
         AND seq IN (
           SELECT ?2 UNION SELECT seq FROM earlier UNION SELECT seq FROM later
           UNION SELECT seq FROM earliest UNION SELECT seq FROM latest
         )
-      ORDER BY seq|}
+      ORDER BY seq|})
     Sqlite3.Data.[TEXT capture.fact_id; INT (Int64.of_int capture.updated_seq);
                   INT (Int64.of_int nearby_fact_history_rows)]
     (fun stmt ->
@@ -1505,7 +1554,9 @@ let archived_fact_history_rows db (capture : captured_fact_version) =
         then Ok None
         else
           let writer = Option.map (fun keeper_id -> Librarian_promotion { keeper_id }) writer in
-          Ok (Some { seq; revision; claim; at_unix; lifecycle; action; actor; writer }))
+          let promotion_source_recorded = Sqlite3.column_int stmt 10 = 1 in
+          Ok (Some { seq; revision; claim; at_unix; lifecycle; action; actor; writer;
+                     promotion_source_recorded }))
 ;;
 
 let retained_fact_history_rows db ~has_archive ~fact_id =
@@ -1548,37 +1599,106 @@ let project_fact_history ~(current : world_fact) (capture : captured_fact_versio
     (List.find_opt matches_capture events)
 ;;
 
+type fact_history_tables =
+  { has_archive : bool
+  ; has_evidence : bool
+  ; has_sources : bool
+  }
+
+let with_fact_history_read ~base_path ~name f =
+  Domain_pool_ref.submit_io_or_inline ~name (fun () ->
+    open_db ~create_if_missing:false ~base_path (fun db ->
+      with_read_tx db (fun db ->
+        let* has_archive = schema_table_present db "world_fact_history" in
+        let* has_evidence = schema_table_present db "world_change_evidence" in
+        let* has_sources = fact_promotion_sources_present db in
+        f db { has_archive; has_evidence; has_sources })))
+;;
+
+let read_fact_history_on_db db tables (capture : captured_fact_version) =
+  let* current = get_fact_on_db db ~fact_id:capture.fact_id in
+  match current with
+  | Some current when not (is_private_scope current.scope) ->
+    let* archive =
+      if tables.has_archive then archived_fact_history_rows db ~has_sources:tables.has_sources capture
+      else Ok [] in
+    let* retained =
+      if tables.has_evidence then
+        retained_fact_history_rows db ~has_archive:tables.has_archive ~fact_id:capture.fact_id
+      else Ok [] in
+    Ok (project_fact_history ~current capture (archive @ retained))
+  | Some _ | None -> Ok None
+;;
+
 let read_fact_histories_for_reply ~base_path captures =
   match captures with
   | [] -> Ok []
   | _ :: _ ->
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      let* result =
-        open_db ~create_if_missing:false ~base_path (fun db ->
-          with_read_tx db (fun db ->
-            let* has_archive = schema_table_present db "world_fact_history" in
-            let* has_evidence = schema_table_present db "world_change_evidence" in
-            let read_capture (capture : captured_fact_version) =
-              let* current = get_fact_on_db db ~fact_id:capture.fact_id in
-              match current with
-              | Some current when not (is_private_scope current.scope) ->
-                let* archive =
-                  if has_archive then archived_fact_history_rows db capture else Ok [] in
-                let* retained =
-                  if has_evidence then retained_fact_history_rows db ~has_archive ~fact_id:capture.fact_id
-                  else Ok [] in
-                Ok (project_fact_history ~current capture (archive @ retained))
-              | Some _ | None -> Ok None
-            in
-            let rec collect acc = function
-              | [] -> Ok (List.rev acc)
-              | capture :: rest ->
-                let* history = read_capture capture in
-                collect (history :: acc) rest
-            in
-            collect [] captures))
+    let+ result = with_fact_history_read ~base_path ~name:__FUNCTION__ (fun db tables ->
+      let rec collect acc = function
+        | [] -> Ok (List.rev acc)
+        | capture :: rest ->
+          let* history = read_fact_history_on_db db tables capture in
+          collect (history :: acc) rest
       in
-      Ok (Option.value result ~default:(List.map (fun _ -> None) captures)))
+      collect [] captures)
+    in
+    Option.value result ~default:(List.map (fun _ -> None) captures)
+;;
+
+let promotion_writer_on_db db ~can_read_source ~coordinates =
+  select_history_rows db
+    {|SELECT scope, previous_scope, writer_keeper_id FROM world_fact_history
+      WHERE fact_id = ?1 AND seq = ?2|}
+    coordinates
+    (fun stmt ->
+       let scope = Sqlite3.column_text stmt 0 in
+       let* previous_scope = optional_history_text stmt 1 in
+       let* writer = optional_history_text stmt 2 in
+       match writer with
+       | Some keeper_id
+         when event_is_public ~scope ~previous_scope && can_read_source keeper_id ->
+         Ok (Some keeper_id)
+       | Some _ | None -> Ok None)
+;;
+
+let promotion_receipt_on_db db ~coordinates =
+  select_history_rows db
+    {|SELECT receipt FROM world_fact_promotion_sources WHERE fact_id = ?1 AND seq = ?2|}
+    coordinates
+    (fun stmt ->
+       let malformed = Error (Invalid_state "invalid World promotion source receipt") in
+       match Yojson.Safe.from_string (Sqlite3.column_text stmt 0) with
+       | json ->
+         (match Librarian_lifecycle.world_promotion_receipt_of_json json with
+          | Ok receipt -> Ok (Some receipt)
+          | Error _ -> malformed)
+       | exception Yojson.Json_error _ -> malformed)
+;;
+
+let read_promotion_source_for_reply ~base_path (capture : captured_fact_version) ~event_seq
+      ~can_read_source =
+  let+ result = with_fact_history_read ~base_path ~name:__FUNCTION__ (fun db tables ->
+    if not (tables.has_archive && tables.has_sources) then Ok None
+    else
+      let* history = read_fact_history_on_db db tables capture in
+      match history with
+      | None -> Ok None
+      | Some _ ->
+        let coordinates =
+          Sqlite3.Data.[ TEXT capture.fact_id; INT (Int64.of_int event_seq) ] in
+        let* writer = promotion_writer_on_db db ~can_read_source ~coordinates in
+        (match writer with
+         | [] -> Ok None
+         | [ keeper_id ] ->
+           let* receipts = promotion_receipt_on_db db ~coordinates in
+           (match receipts with
+            | [] -> Ok None
+            | [ receipt ] -> Ok (Some (keeper_id, receipt))
+            | _ :: _ :: _ -> Error (Invalid_state "duplicate World promotion receipts"))
+         | _ :: _ :: _ -> Error (Invalid_state "duplicate World promotion writers")))
+  in
+  Option.join result
 ;;
 
 (* --- Atomic Off-Domain Writes (Shared In-Transaction Primitives) --- *)
@@ -1613,7 +1733,7 @@ let validate_upsert_fields ~scope ~claim ~facets =
 ;;
 
 let upsert_fact_in_tx
-      ?writer
+      ?promotion
       db
       ~now
       ~actor
@@ -1718,7 +1838,7 @@ let upsert_fact_in_tx
       }
     in
     let* () =
-      record_fact_change_in_tx ?writer db ~kind:Fact_upserted ~previous:existing ~fact
+      record_fact_change_in_tx ?promotion db ~kind:Fact_upserted ~previous:existing ~fact
         ~summary:
           (Printf.sprintf "[%s] rev=%d scope=%s (%dB)"
              (lifecycle_to_string lifecycle) revision scope (String.length claim))
@@ -2368,6 +2488,17 @@ let resolve_promotion_fact_on_db db ~scope ~claim =
      | Some _ | None -> Ok (fact_id, None))
 ;;
 
+let promotion_receipt (promo : Librarian_lifecycle.world_promotion) =
+  Option.bind promo.receipt (fun receipt ->
+    match receipt.sources with
+    | [] -> None
+    | _ :: _ ->
+      let source_ids =
+        List.map (fun (source : Librarian_lifecycle.world_promotion_source) -> source.memory_id)
+          receipt.sources in
+      if List.equal String.equal promo.source_fact_ids source_ids then Some receipt else None)
+;;
+
 let apply_promotion_batch ~base_path ~now ~keeper_id (promotions : Librarian_lifecycle.world_promotion list) =
   if List.length promotions > max_promotion_batch_size
   then
@@ -2448,7 +2579,7 @@ let apply_promotion_batch ~base_path ~now ~keeper_id (promotions : Librarian_lif
                        merged_prov, next_life, merged_facets, prev.category
                    in
                    let* upserted =
-                     upsert_fact_in_tx ~writer:(Librarian_promotion { keeper_id }) db
+                     upsert_fact_in_tx ~promotion:(keeper_id, promotion_receipt promo) db
                        ~now ~actor:("librarian:" ^ keeper_id)
                        ~fact_id ~claim ~category ~facets ~scope ~provenance ~lifecycle
                    in

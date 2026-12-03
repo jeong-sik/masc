@@ -53,6 +53,7 @@ let ordinary_projection effects =
   ; removed = List.filter (fun (fact, _) -> is_ordinary fact) effects.removed
   ; touched = List.filter is_ordinary_memory_id effects.touched
   ; sources = List.filter (fun (id, _) -> is_ordinary_memory_id id) effects.sources
+  ; promotions = []
   }
 ;;
 

@@ -125,13 +125,163 @@ let molt_trigger_of_json = function
     wire_here Expected_object
 ;;
 
+module Digest = Agent_core.Checkpoint_objects
+
+type world_promotion_source =
+  { memory_id : string
+  ; fact_version : string
+  ; turn_refs : Ids.Turn_ref.t list
+  ; formation : Keeper_memory_formation_proof.t option
+  }
+
+type world_promotion_receipt =
+  { question_id : Librarian_question_id.t
+  ; snapshot_sha256 : Digest.digest
+  ; snapshot_revision : int
+  ; journal_seq : int
+  ; journal_basis : Digest.digest
+  ; journal_after : Digest.digest
+  ; effect_index : int
+  ; sources : world_promotion_source list
+  }
+
 type world_promotion =
   { source_fact_ids : string list
   ; claim : string
   ; category : category
   ; facets : string list
   ; scope : string
+  ; receipt : world_promotion_receipt option
   }
+
+let f_question_id = "question_id"
+let f_snapshot_sha256 = "snapshot_sha256"
+let f_snapshot_revision = "snapshot_revision"
+let f_journal_seq = "journal_seq"
+let f_journal_basis = "journal_basis"
+let f_journal_after = "journal_after"
+let f_effect_index = "effect_index"
+let f_sources = "sources"
+let f_memory_id = "memory_id"
+let f_fact_version = "fact_version"
+let f_turn_refs = "turn_refs"
+let f_formation = "formation"
+let f_receipt = "receipt"
+
+let world_promotion_receipt_to_json (receipt : world_promotion_receipt) =
+  let digest (value : Digest.digest) = `String (value :> string) in
+  let source (value : world_promotion_source) =
+    let fields =
+      [ f_memory_id, `String value.memory_id
+      ; f_fact_version, `String value.fact_version
+      ; f_turn_refs, `List (List.map Ids.Turn_ref.to_yojson value.turn_refs)
+      ]
+    in
+    match value.formation with
+    | None -> `Assoc fields
+    | Some proof -> `Assoc ((f_formation, Keeper_memory_formation_proof.to_json proof) :: fields)
+  in
+  `Assoc
+    [ f_question_id, `List [ `String receipt.question_id.front; `String receipt.question_id.back ]
+    ; f_snapshot_sha256, digest receipt.snapshot_sha256
+    ; f_snapshot_revision, `Int receipt.snapshot_revision
+    ; f_journal_seq, `Int receipt.journal_seq
+    ; f_journal_basis, digest receipt.journal_basis
+    ; f_journal_after, digest receipt.journal_after
+    ; f_effect_index, `Int receipt.effect_index
+    ; f_sources, `List (List.map source receipt.sources)
+    ]
+;;
+
+let ordinary_id_field name fields =
+  let* value = wire_string_field name fields in
+  if is_ordinary_memory_id value then Ok value
+  else wire_fail [ Wire_field name ] (Not_a_memory_id value)
+;;
+
+let world_promotion_source_of_json = function
+  | `Assoc fields ->
+    let formation = List.assoc_opt f_formation fields in
+    let names = [ f_memory_id; f_fact_version; f_turn_refs ] in
+    let* () =
+      exact_field_names_result (if Option.is_some formation then f_formation :: names else names) fields
+    in
+    let* memory_id = ordinary_id_field f_memory_id fields in
+    let* fact_version = ordinary_id_field f_fact_version fields in
+    let* turn_refs = wire_list_field f_turn_refs fields in
+    let rec parse_refs index acc = function
+      | [] -> Ok (List.rev acc)
+      | `String raw :: rest ->
+        (match Ids.Turn_ref.of_string raw with
+         | Some turn -> parse_refs (index + 1) (turn :: acc) rest
+         | None -> wire_at_element f_turn_refs index (wire_here (Not_a_turn_ref raw)))
+      | (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) :: _ ->
+        wire_at_element f_turn_refs index (wire_here Expected_string)
+    in
+    let* turn_refs = parse_refs 0 [] turn_refs in
+    let* formation =
+      match formation with
+      | None -> Ok None
+      | Some raw ->
+        let* proof = wire_at (Wire_field f_formation) (Keeper_memory_formation_proof.of_json raw) in
+        if String.equal (memory_id_of_claim proof.claim) memory_id then Ok (Some proof)
+        else wire_fail [Wire_field f_formation; Wire_field wire_field_claim]
+            (Unknown_token "source claim does not match its memory ID")
+    in
+    Ok { memory_id; fact_version; turn_refs; formation }
+  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
+    wire_here Expected_object
+;;
+
+let world_promotion_receipt_of_json = function
+  | `Assoc fields ->
+    let* () =
+      exact_field_names_result
+        [ f_question_id; f_snapshot_sha256; f_snapshot_revision; f_journal_seq
+        ; f_journal_basis; f_journal_after; f_effect_index; f_sources
+        ] fields
+    in
+    let* halves = wire_list_field f_question_id fields in
+    let* question_id =
+      match halves with
+      | [ `String front; `String back ] ->
+        (match Librarian_question_id.of_halves ~front ~back with
+         | Some id -> Ok id
+         | None -> wire_fail [ Wire_field f_question_id ] (Unknown_token "invalid question ID"))
+      | [] | _ :: _ -> wire_fail [ Wire_field f_question_id ] (Unknown_token "expected two question ID halves")
+    in
+    let digest_field name =
+      let* value = wire_string_field name fields in
+      match Digest.digest_of_hex value with
+      | Ok digest -> Ok digest
+      | Error (_ : string) -> wire_fail [ Wire_field name ] (Unknown_token value)
+    in
+    let integer name ~valid ~reason =
+      let* value = wire_int_field name fields in
+      if valid value then Ok value else wire_fail [ Wire_field name ] reason
+    in
+    let* snapshot_sha256 = digest_field f_snapshot_sha256 in
+    let* snapshot_revision = integer f_snapshot_revision ~valid:(fun n -> n >= 0) ~reason:Negative in
+    let* journal_seq = integer f_journal_seq ~valid:(fun n -> n > 0) ~reason:Not_positive in
+    let* journal_basis = digest_field f_journal_basis in
+    let* journal_after = digest_field f_journal_after in
+    let* effect_index = integer f_effect_index ~valid:(fun n -> n >= 0) ~reason:Negative in
+    let* sources = wire_list_field f_sources fields in
+    let rec parse_sources index acc = function
+      | [] -> Ok (List.rev acc)
+      | raw :: rest ->
+        let* source = wire_at_element f_sources index (world_promotion_source_of_json raw) in
+        parse_sources (index + 1) (source :: acc) rest
+    in
+    (match sources with
+     | [] -> wire_fail [ Wire_field f_sources ] Empty_list
+     | _ :: _ ->
+       let* sources = parse_sources 0 [] sources in
+       Ok { question_id; snapshot_sha256; snapshot_revision; journal_seq; journal_basis
+          ; journal_after; effect_index; sources })
+  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
+    wire_here Expected_object
+;;
 
 let f_source_fact_ids = "source_fact_ids"
 let f_claim = wire_field_claim
@@ -143,12 +293,15 @@ let world_promotion_fields = [ f_source_fact_ids; f_claim; f_category; f_facets;
 
 let world_promotion_to_json (p : world_promotion) =
   `Assoc
-    [ f_source_fact_ids, `List (List.map (fun id -> `String id) p.source_fact_ids)
-    ; f_claim, `String p.claim
-    ; f_category, `String (category_to_string p.category)
-    ; f_facets, `List (List.map (fun f -> `String f) p.facets)
-    ; f_scope, `String p.scope
-    ]
+    ([ f_source_fact_ids, `List (List.map (fun id -> `String id) p.source_fact_ids)
+     ; f_claim, `String p.claim
+     ; f_category, `String (category_to_string p.category)
+     ; f_facets, `List (List.map (fun f -> `String f) p.facets)
+     ; f_scope, `String p.scope
+     ]
+     @ (match p.receipt with
+        | None -> []
+        | Some receipt -> [ f_receipt, world_promotion_receipt_to_json receipt ]))
 ;;
 
 let decode_string_list field ~validate fields =
@@ -166,7 +319,9 @@ let decode_string_list field ~validate fields =
 
 let world_promotion_of_json = function
   | `Assoc fields ->
-    let* () = exact_field_names_result world_promotion_fields fields in
+    let has_receipt = List.mem_assoc f_receipt fields in
+    let expected = if has_receipt then f_receipt :: world_promotion_fields else world_promotion_fields in
+    let* () = exact_field_names_result expected fields in
     let* source_fact_ids =
       decode_string_list f_source_fact_ids
         ~validate:(fun id -> if is_memory_id id then Ok id else wire_here (Not_a_memory_id id))
@@ -201,7 +356,18 @@ let world_promotion_of_json = function
       then wire_fail [ Wire_field f_scope ] Blank_string
       else Ok ()
     in
-    Ok { source_fact_ids; claim; category; facets; scope }
+    let* receipt =
+      if has_receipt then
+        let* raw = wire_json_field f_receipt fields in
+        let* receipt = wire_at (Wire_field f_receipt) (world_promotion_receipt_of_json raw) in
+        let captured_source_ids = List.map (fun source -> source.memory_id) receipt.sources in
+        if not (List.equal String.equal source_fact_ids captured_source_ids)
+        then wire_fail [ Wire_field f_receipt; Wire_field f_sources ]
+               (Unknown_token "source IDs do not match the promotion")
+        else Ok (Some receipt)
+      else Ok None
+    in
+    Ok { source_fact_ids; claim; category; facets; scope; receipt }
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     wire_here Expected_object
 ;;

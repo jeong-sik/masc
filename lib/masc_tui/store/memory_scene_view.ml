@@ -21,7 +21,7 @@ let update (m : Model.t) request state cmds =
   {m with work = {m.work with memory_scene = Some (request, state)}}, cmds
 
 let initial = Work.{
-  phase = Loading_scene Checking; shown = None; refresh_at = None; rebased_after_eviction = false;
+  phase = Loading_scene Checking; attempt = None; shown = None; refresh_at = None; rebased_after_eviction = false;
 }
 
 let read ?(new_moment = false) ?(recover_eviction = false) (m : Model.t) =
@@ -36,7 +36,7 @@ let read ?(new_moment = false) ?(recover_eviction = false) (m : Model.t) =
               let stage = match state.phase with
                 | Work.Loading_scene (Drawing r | Rechecking r) | Other_painter (r, _) -> Work.Rechecking r
                 | Loading_scene (Checking | Fetching_image _) | Painted_scene
-                | Scene_error _ | Empty_scene | Uncertain_scene -> Work.Checking in
+                | Scene_error _ | Empty_scene | Retryable_scene | Uncertain_scene -> Work.Checking in
               held.moment, {state with phase = Work.Loading_scene stage}
         | Some _ | None -> None, initial in
       let generation = m.work.scene_generation + 1 in
@@ -45,6 +45,13 @@ let read ?(new_moment = false) ?(recover_eviction = false) (m : Model.t) =
       [Cmd.Http_get {epoch = m.epoch; req = Cmd.Get_memory_scene request}]
 
 let refresh m = read m
+
+let retry (m : Model.t) =
+  match m.work.memory_scene with
+  | Some (request, ({phase = Retryable_scene; _} as state)) ->
+      let m, _ = update m request {state with attempt = None} [] in
+      refresh m
+  | Some _ | None -> refresh m
 
 let reconcile ~now ~(before : Model.t) (m : Model.t) =
   let close () =
@@ -61,7 +68,7 @@ let reconcile ~now ~(before : Model.t) (m : Model.t) =
         update m held {state with shown = None} []
       else if m.terminal_focused && not before.terminal_focused then
         let overdue = match state.phase with
-          | Work.Painted_scene | Scene_error _ | Uncertain_scene | Loading_scene Checking ->
+          | Work.Painted_scene | Scene_error _ | Retryable_scene | Uncertain_scene | Loading_scene Checking ->
               Option.exists (fun due -> Clock.Mono.compare now due >= 0) state.refresh_at
           | Loading_scene (Drawing _ | Rechecking _ | Fetching_image _) | Other_painter _ | Empty_scene -> false in
         read ~new_moment:overdue m
@@ -77,7 +84,7 @@ let deadline (m : Model.t) =
          even when the image model takes longer than a scene interval. *)
       match state.phase with
       | Work.Other_painter (_, poll) -> Some poll
-      | Painted_scene | Scene_error _ | Uncertain_scene -> state.refresh_at
+      | Painted_scene | Scene_error _ | Retryable_scene | Uncertain_scene -> state.refresh_at
       | Empty_scene | Loading_scene _ -> None
 
 let tick ~now (m : Model.t) =
@@ -85,7 +92,7 @@ let tick ~now (m : Model.t) =
   | Some due, Some (_, state) when Clock.Mono.compare now due >= 0 ->
       (match state.phase with
        | Work.Other_painter _ -> refresh m
-       | Painted_scene | Scene_error _ | Uncertain_scene -> read ~new_moment:true m
+       | Painted_scene | Scene_error _ | Retryable_scene | Uncertain_scene -> read ~new_moment:true m
        | Empty_scene | Loading_scene _ -> m, [])
   | _ -> m, []
 
@@ -125,8 +132,9 @@ let failed m request (state : Work.scene_result) error =
         ~en:"The configured image model is unavailable."))
   | Some _ | None -> stop (Work.Scene_error (Msg.http_error_summary error))
 
-let waiting ~now m request (state : Work.scene_result) revision =
-  update m request {state with phase = Work.Other_painter (revision, Clock.Mono.after_s now 3.)} []
+let waiting ~now m request (state : Work.scene_result) revision attempt =
+  update m request {state with attempt = Some attempt;
+    phase = Work.Other_painter (revision, Clock.Mono.after_s now 3.)} []
 
 let metadata ~now m request result =
   match current m request with
@@ -136,8 +144,8 @@ let metadata ~now m request result =
            (match stage with
             | Drawing revision ->
                 (match error with
-                 | Msg.Transport _ -> waiting ~now m request state revision
-                 | Http_error _ when error_code error = Some "generation_in_progress" -> waiting ~now m request state revision
+                 | Msg.Transport _ -> waiting ~now m request state revision (Submitted revision)
+                 | Http_error _ when error_code error = Some "generation_in_progress" -> waiting ~now m request state revision (Competing revision)
                  | Http_error _ | Decode_error _ | Workspace_mismatch _ -> failed m request state error)
             | Checking | Rechecking _ | Fetching_image _ -> failed m request state error)
        | Ok Wire.Scene_empty -> update m {request with moment = None} {initial with phase = Empty_scene} []
@@ -171,8 +179,12 @@ let metadata ~now m request result =
                  let m, _ = advance (Loading_scene Checking) [] in
                  refresh m
              | Scene_empty -> update m request {initial with phase = Empty_scene} []
-             | Scene_unknown _ -> advance Uncertain_scene []
-             | Scene_working _ -> waiting ~now m request state revision
+             | Scene_unknown _ -> update m request {state with attempt = Some (Submitted revision); phase = Uncertain_scene} []
+             | Scene_working _ ->
+                 let attempt = match state.attempt with
+                   | Some (Submitted old) when String.equal revision old -> Work.Submitted revision
+                   | Some (Submitted _ | Competing _) | None -> Work.Competing revision in
+                 waiting ~now m request state revision attempt
              | Scene_ready _ ->
                  (match shown with
                   | Some frame when String.equal frame.edition.revision revision -> advance Painted_scene []
@@ -181,16 +193,20 @@ let metadata ~now m request result =
                         [Cmd.Http_get {epoch = m.epoch; req = Cmd.Get_memory_scene_image (request, revision)}])
              | Scene_missing _ ->
                  let req = Cmd.Post_memory_scene (request, revision) in
-                 (match stage with
-                  | Work.Rechecking old when String.equal old revision -> advance Uncertain_scene []
-                  | (Checking | Rechecking _) when Rbac_policy.can_post m.auth_session req ->
-                      advance (Loading_scene (Drawing revision)) [Cmd.Http_post {epoch = m.epoch; req}]
-                  | Checking | Rechecking _ ->
-                      advance (Scene_error (Say.make ~ko:"기억 풍경 생성 권한 필요"
-                        ~en:"Permission to paint this memory is required")) []
-                  | Drawing _ | Fetching_image _ -> advance Uncertain_scene []))
+                 (match state.attempt with
+                  | Some (Competing old) when String.equal old revision -> advance Retryable_scene []
+                  | Some (Submitted old) when String.equal old revision -> advance Uncertain_scene []
+                  | Some (Submitted _ | Competing _) | None ->
+                      match stage with
+                      | (Checking | Rechecking _) when Rbac_policy.can_post m.auth_session req ->
+                          update m request {state with attempt = Some (Submitted revision);
+                            phase = Loading_scene (Drawing revision)} [Cmd.Http_post {epoch = m.epoch; req}]
+                      | Checking | Rechecking _ ->
+                          advance (Scene_error (Say.make ~ko:"기억 풍경 생성 권한 필요"
+                            ~en:"Permission to paint this memory is required")) []
+                      | Drawing _ | Fetching_image _ -> advance Uncertain_scene []))
   | Some {phase = Loading_scene (Fetching_image _) | Painted_scene | Empty_scene
-          | Scene_error _ | Other_painter _ | Uncertain_scene; _} | None -> m, []
+          | Scene_error _ | Other_painter _ | Retryable_scene | Uncertain_scene; _} | None -> m, []
 
 let image m request revision result =
   match current m request with
@@ -199,4 +215,4 @@ let image m request revision result =
        | Ok pixels -> update m request {state with phase = Painted_scene; shown = Some {edition; pixels}} []
        | Error err -> failed m request state err)
   | Some {phase = Loading_scene (Checking | Rechecking _ | Drawing _ | Fetching_image _)
-          | Painted_scene | Empty_scene | Scene_error _ | Other_painter _ | Uncertain_scene; _} | None -> m, []
+          | Painted_scene | Empty_scene | Scene_error _ | Other_painter _ | Retryable_scene | Uncertain_scene; _} | None -> m, []

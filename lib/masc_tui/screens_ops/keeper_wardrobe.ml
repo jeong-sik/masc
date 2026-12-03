@@ -122,6 +122,8 @@ let draw ~time ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~scene ~m
          let caption = match memory_scene with
            | Some {shown = Some _; phase = Loading_scene (Drawing _) | Other_painter _; _} ->
                scene_hint ^ say ~ko:" · 다음 순간 그리는 중…" ~en:" · Painting the next moment…"
+           | Some {shown = Some _; phase = Retryable_scene; _} ->
+               scene_hint ^ say ~ko:" · r 다시 그리기" ~en:" · r Retry painting"
            | Some {shown = Some _; phase = Uncertain_scene; _} ->
                scene_hint ^ say ~ko:" · 새 그림 확인 중" ~en:" · New painting unconfirmed"
            | Some {shown = None; _}
@@ -143,6 +145,8 @@ let draw ~time ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~scene ~m
               line muted (say ~ko:"현재 기억으로 그리는 중…" ~en:"Painting the current memories…")
           | Some {phase = Empty_scene; _} ->
               line muted (say ~ko:"아직 그릴 기억이 없습니다." ~en:"No memories to paint yet.")
+          | Some {phase = Retryable_scene; _} ->
+              line muted (say ~ko:"그림이 아직 없습니다. r 다시 그리기" ~en:"No painting yet. Press r to retry.")
           | Some {phase = Uncertain_scene; _} ->
               line muted (say ~ko:"그림 생성 결과 미확인" ~en:"Painting outcome unconfirmed")
           | Some {phase = Scene_error reason; _} -> line muted (Say.resolve lang reason)

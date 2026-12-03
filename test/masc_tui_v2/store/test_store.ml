@@ -11597,6 +11597,33 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   let _, repeated_expiry = stale recaptured current in
   let posts cmds = List.exists (function Cmd.Http_post {req = Cmd.Post_memory_scene _; _} -> true
     | _ -> false) (Cmd.flatten cmds) in
+  let recheck model msg =
+    let model, reads = Update.step ~now:t1 model msg in
+    let held = Option.get (read_scene reads) in
+    Alcotest.(check bool) "recheck preserves the selected moment" true (held.moment = pinned.moment);
+    reply model (Msg.Reply_memory_scene (held, Ok (Wire_wardrobe.Scene_missing edition))) in
+  let competing = Msg.Http_error {status=409; body={|{"error":"generation_in_progress"}|}; api_error=None} in
+  let after err =
+    let model, _ = reply painting (Msg.Reply_memory_scene (pinned, Error err)) in
+    let now = Option.get (Memory_scene_view.deadline model) in
+    let poll, reads = Memory_scene_view.tick ~now model in
+    reply poll (Msg.Reply_memory_scene (Option.get (read_scene reads), Ok (Wire_wardrobe.Scene_missing edition))) in
+  let retryable, poll_cmds = after competing in
+  let passive = Msg.Sse_event {epoch=painting.epoch; event=Sse_observer_delivery
+    {cursor=None; decoded=Event (Dataset_changed (Dataset_memory_health (Some keeper)))}} in
+  let still_retryable, passive_cmds = recheck retryable passive in
+  let retry_key = Msg.Key_event (char_key "r") in
+  let _, manual = recheck still_retryable retry_key in
+  let pinned_posts = List.filter_map (function
+    | Cmd.Http_post {req=Cmd.Post_memory_scene (held, rev); _} -> Some (held.moment, rev)
+    | _ -> None) (Cmd.flatten manual) in
+  Alcotest.(check bool) "missing after a competing draw waits through passive reads for one explicit retry" true
+    (not (posts poll_cmds) && not (posts passive_cmds) && pinned_posts = [pinned.moment, revision]);
+  let uncertain, _ = after (Msg.Transport (Health.Other_io "lost reply")) in
+  let uncertain, unattended = recheck uncertain passive in
+  let _, manual_check = recheck uncertain retry_key in
+  Alcotest.(check bool) "a lost draw reply only rechecks the receipt, including when requested" true
+    (not (posts unattended) && not (posts manual_check));
   Alcotest.(check bool) "expired fresh capture retries once without ever generating the old quarter" true
     (current.moment = None && current.generation > manifest.generation && not (posts recapture_cmd)
      && read_scene repeated_expiry = None && not (posts repeated_expiry));

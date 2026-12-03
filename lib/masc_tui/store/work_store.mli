@@ -79,16 +79,20 @@ type scene_frame = {
 }
 
 type scene_loading = Checking | Rechecking of string | Drawing of string | Fetching_image of Wire_wardrobe.scene_edition
+type scene_attempt = Submitted of string | Competing of string
+
 type scene_phase =
   | Loading_scene of scene_loading
   | Empty_scene
   | Other_painter of string * Clock.Mono.t
   | Uncertain_scene
+  | Retryable_scene
   | Scene_error of Say.t
   | Painted_scene
 
 type scene_result = {
   phase : scene_phase;
+  attempt : scene_attempt option;
   shown : scene_frame option;
   refresh_at : Clock.Mono.t option;
   rebased_after_eviction : bool;

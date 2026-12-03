@@ -36,7 +36,7 @@ REGISTERED_ASSIGNMENTS=()
 SERVER_PID=""
 LIVE_RUN_DIR=""
 TARGET_DIR=""
-MCP_WORKSPACE_SESSION_HEADERS=""
+MCP_SESSION_HEADER_FILE=""
 CONFIG_DIR=""
 SERVER_LOG=""
 GRADER_IMAGE_ID=""
@@ -71,7 +71,7 @@ source "${ROOT_DIR}/scripts/harness/lib/mcp_call.sh"
 source "${ROOT_DIR}/scripts/harness/lib/coding_eval_evidence.sh"
 
 cleanup() {
-  [[ -z "$MCP_WORKSPACE_SESSION_HEADERS" ]] || rm -f -- "$MCP_WORKSPACE_SESSION_HEADERS"
+  [[ -z "$MCP_SESSION_HEADER_FILE" ]] || rm -f -- "$MCP_SESSION_HEADER_FILE"
   harness_stop_server "${SERVER_PID}" 10
 }
 trap cleanup EXIT
@@ -308,25 +308,19 @@ start_live_server() {
     exit 1
   fi
 
-  local origin="http://127.0.0.1:${PORT}" session_file cookie csrf
+  local session_file
   if ! session_file="$(MASC_CONFIG_DIR="${CONFIG_DIR}" "${SERVER_EXE}" login --base-path "${TARGET_DIR}" \
         --port "${PORT}" --json | jq -er '.session_file | strings | select(length > 0)')"; then
     echo "coding eval failed: could not sign in to the workspace server" >&2
     return 1
   fi
-  if [[ "$session_file" != "${TARGET_DIR}/.masc/auth/local-operator.session" ]] \
-      || ! IFS= read -r cookie < "$session_file" || [[ -z "$cookie" ]]; then
+  if [[ "$session_file" != "${TARGET_DIR}/.masc/auth/local-operator.session" || ! -s "$session_file" ]]; then
     echo "coding eval failed: the workspace login provided no local operator session" >&2
     return 1
   fi
-  MCP_WORKSPACE_SESSION_HEADERS="$(mktemp "${TMPDIR:-/tmp}/masc-coding-session.XXXXXXXX")" || return 1
-  printf 'Origin: %s\nCookie: __Host-masc_session=%s\n' "$origin" "$cookie" > "$MCP_WORKSPACE_SESSION_HEADERS"
-  if ! csrf="$(curl -fsS -m 20 -H "@$MCP_WORKSPACE_SESSION_HEADERS" "$origin/auth/session" \
-        | jq -er '.csrf_token | strings | select(length > 0)')"; then
-    echo "coding eval failed: the workspace server could not verify the session" >&2
-    return 1
-  fi
-  printf 'x-masc-csrf-token: %s\n' "$csrf" >> "$MCP_WORKSPACE_SESSION_HEADERS"
+  MCP_SESSION_HEADER_FILE="$(harness_mktemp_file "masc-coding-session" ".headers")" || return 1
+  harness_write_operator_session_headers "$PORT" "$TARGET_DIR" "$MCP_SESSION_HEADER_FILE" || return 1
+  export MCP_SESSION_HEADER_FILE
 
   MCP_URL="http://127.0.0.1:${PORT}/mcp"
   export MCP_URL
@@ -467,7 +461,7 @@ capture_last_prompt() {
   local capture_path="${run_dir}/last-prompt.json"
   if ! curl -fsS -m 20 \
     "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/prompt-captures?limit=1" \
-    -H "@${MCP_WORKSPACE_SESSION_HEADERS}" > "${index_path}"; then
+    -H "@${MCP_SESSION_HEADER_FILE}" > "${index_path}"; then
     return 1
   fi
   local latest_turn_ref
@@ -478,7 +472,7 @@ capture_last_prompt() {
   if ! curl -fsS -m 20 --get \
     --data-urlencode "turn_ref=${latest_turn_ref}" \
     "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/prompt-capture" \
-    -H "@${MCP_WORKSPACE_SESSION_HEADERS}" > "${capture_path}"; then
+    -H "@${MCP_SESSION_HEADER_FILE}" > "${capture_path}"; then
     return 1
   fi
   python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_memory.py" \
@@ -522,7 +516,7 @@ apply_live_probe() {
   if [[ "${MEMORY_MODE}" == "verified" ]]; then
     curl -fsS -m 20 -X POST \
       "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/operator-note" \
-      -H "@${MCP_WORKSPACE_SESSION_HEADERS}" \
+      -H "@${MCP_SESSION_HEADER_FILE}" \
       -H 'Content-Type: application/json' \
       -d "$(jq -cn --arg text "${note}" '{text:$text}')" \
       > "${run_dir}/operator-note-response.json"
@@ -613,7 +607,7 @@ count_edited_source_files() {
 coding_keeper_up() {
   local name="$1" args="$2" response="$3" status
   : > "$response"
-  status="$(curl -sS -m 45 -X POST -H "@${MCP_WORKSPACE_SESSION_HEADERS}" \
+  status="$(curl -sS -m 45 -X POST -H "@${MCP_SESSION_HEADER_FILE}" \
     -H 'Content-Type: application/json' --data-binary "$args" -o "$response" -w '%{http_code}' \
     "http://127.0.0.1:${PORT}/api/v1/keepers/${name}/up")" || return 1
   [[ "$status" == 200 ]] && jq -e --arg name "$name" \
@@ -747,7 +741,7 @@ run_one() {
     # product's explicit per-keeper, process-lifetime "stop asking in this
     # chat" stance; the durable Keeper_gate still decides external effects,
     # where the profile's always_allow answers.
-    if ! curl -fsS -m 20 -X POST       "http://127.0.0.1:${PORT}/api/v1/keepers/tool-approval-mode"       -H "@${MCP_WORKSPACE_SESSION_HEADERS}" -H 'Content-Type: application/json'       -d "$(jq -cn --arg name "${keeper_name}" '{name:$name, mode:"yolo"}')"       >/dev/null 2>&1; then
+    if ! curl -fsS -m 20 -X POST       "http://127.0.0.1:${PORT}/api/v1/keepers/tool-approval-mode"       -H "@${MCP_SESSION_HEADER_FILE}" -H 'Content-Type: application/json'       -d "$(jq -cn --arg name "${keeper_name}" '{name:$name, mode:"yolo"}')"       >/dev/null 2>&1; then
       finish_status="transport_error"
       error_text="tool-approval-mode yolo set failed for ${keeper_name}"
     fi
@@ -920,7 +914,7 @@ run_one() {
   local accounted_usage
   if [[ "${operation_settled}" == true ]] && accounted_usage="$(
     curl -fsS -m 10 "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/config" \
-      -H "@${MCP_WORKSPACE_SESSION_HEADERS}" | jq -cse --arg name "${keeper_name}" '
+      -H "@${MCP_SESSION_HEADER_FILE}" | jq -cse --arg name "${keeper_name}" '
         def amount: type == "number" and isfinite and . >= 0;
         def count: amount and floor == . and . <= 9007199254740991;
         select(length == 1) | .[0] | select(.name == $name and .metrics.total_turns == 1)
@@ -942,7 +936,7 @@ run_one() {
     local outcome
     if outcome="$(jq -er '.outcome_ref' "${run_dir}/operation-final.json")"; then
       if curl -fsS -m 20 --get --data-urlencode "turn_ref=${outcome}" \
-          -H "@${MCP_WORKSPACE_SESSION_HEADERS}" \
+          -H "@${MCP_SESSION_HEADER_FILE}" \
           "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/prompt-capture" \
           | jq -e '{keeper, turn_ref, trace_id}' > "${run_dir}/.worker-turn"; then
         mv "${run_dir}/.worker-turn" "${run_dir}/worker-turn.json"

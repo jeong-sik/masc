@@ -42,24 +42,34 @@ mcp_mktemp_file() {
   printf '%s\n' "$path"
 }
 
-# Write the bearer token to a temp file so curl can read the Authorization
-# header via -H @file instead of exposing the token in argv. Caller must remove
-# the file when done.
+# Writes the request's credential headers to a fresh temp file and prints its
+# path, so curl reads them with -H @file instead of argv. The token argument,
+# or else MCP_TOKEN, goes out as a bearer. Without either, the lines of
+# MCP_SESSION_HEADER_FILE (the operator session's Cookie, Origin and CSRF
+# token) are copied. Never both: the server refuses two credentials. Do not
+# fall back to MASC_TOKEN: it can belong to a different base path and mask a
+# broken bootstrap path. Prints nothing when there is no credential. Caller
+# must remove the file when done.
 _mcp_auth_header_file() {
-  local token="${1:-}"
-  local f
+  local token="${1:-$(mcp_default_auth_token)}" endpoint="${2:-${MCP_URL:-}}"
+  local f origin
+  if [[ -z "$token" && -z "${MCP_SESSION_HEADER_FILE:-}" ]]; then
+    return 0
+  fi
   f="$(mktemp "${TMPDIR:-/tmp}/mcp-auth-header.XXXXXX")" || return 1
-  printf 'Authorization: Bearer %s\n' "$token" > "$f"
+  if [[ -n "$token" ]]; then
+    printf 'Authorization: Bearer %s\n' "$token" > "$f"
+  else
+    # Check the origin in the same copy curl will read. Session headers belong
+    # to one workspace even when the caller overrides the default MCP URL.
+    if ! cat "$MCP_SESSION_HEADER_FILE" > "$f" ||
+       ! origin="$(awk 'tolower($1) == "origin:" { n++; origin = $2 } END { if (n != 1 || !origin) exit 1; print origin }' "$f")" ||
+       [[ "$endpoint" != "$origin/"* ]]; then
+      rm -f "$f"
+      return 1
+    fi
+  fi
   printf '%s\n' "$f"
-}
-
-# A workspace session header file starts with the Origin verified by its
-# login. Both MCP initialization and subsequent calls bind to that address.
-mcp_workspace_session_matches() {
-  local endpoint="$1" origin_header
-  [[ "$endpoint" == */mcp && -r "$MCP_WORKSPACE_SESSION_HEADERS" ]] \
-    && IFS= read -r origin_header < "$MCP_WORKSPACE_SESSION_HEADERS" \
-    && [[ "$origin_header/mcp" == "Origin: $endpoint" ]]
 }
 
 mcp_print_log_tail() {
@@ -230,10 +240,6 @@ mcp_jsonrpc_call() {
       "$timeout_sec"
     return 0
   fi
-  if [[ -z "$token" ]]; then
-    token="$(mcp_default_auth_token)"
-  fi
-
   local attempt=1
   local max_attempts="${CURL_RETRY_COUNT:-1}"
   local retry_delay="${CURL_RETRY_DELAY_SEC:-1}"
@@ -245,18 +251,10 @@ mcp_jsonrpc_call() {
     read -r -a extra_args <<< "${MCP_CURL_EXTRA_ARGS}"
   fi
 
-  local auth_header_file="" request_auth=""
-  if [[ -n "${MCP_WORKSPACE_SESSION_HEADERS:-}" ]]; then
-    # The session belongs to this origin. An explicitly different endpoint
-    # never receives the workspace operator's credential.
-    if ! mcp_workspace_session_matches "$endpoint"; then
-      _mcp_build_transport_error "workspace session unavailable for this endpoint" "$endpoint" local "" "$timeout_sec"
-      return 0
-    fi
-    request_auth="$MCP_WORKSPACE_SESSION_HEADERS"
-  elif [[ -n "$token" ]]; then
-    auth_header_file="$(_mcp_auth_header_file "$token")" || return 1
-    request_auth="$auth_header_file"
+  local auth_header_file
+  if ! auth_header_file="$(_mcp_auth_header_file "$token" "$endpoint")"; then
+    _mcp_build_transport_error "credential unavailable for this endpoint" "$endpoint" local "" "$timeout_sec"
+    return 0
   fi
 
   while :; do
@@ -281,8 +279,8 @@ mcp_jsonrpc_call() {
     if [[ -n "${MCP_PROTOCOL_VERSION:-}" ]]; then
       cmd+=( -H "Mcp-Protocol-Version: $MCP_PROTOCOL_VERSION" )
     fi
-    if [[ -n "$request_auth" ]]; then
-      cmd+=( -H "@$request_auth" )
+    if [[ -n "$auth_header_file" ]]; then
+      cmd+=( -H "@$auth_header_file" )
     fi
     if [[ "${#extra_args[@]}" -gt 0 ]]; then
       cmd+=( "${extra_args[@]}" )

@@ -163,6 +163,17 @@ class CodingBoundary(unittest.TestCase):
                 self.assertEqual(tuple(receipt[k] for k in ("input_tokens", "output_tokens", "cost_usd")), expected)
                 self.assertEqual(receipt["usage_scope"], "settled_keeper_turn" if expected[0] is not None else None)
 
+    def test_help_preserves_caller_session_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            header = Path(tmp) / "caller.headers"
+            header.write_text("fixture")
+            subprocess.run(
+                ["bash", str(ROOT / "scripts/harness_coding_eval.sh"), "--help"],
+                env={**os.environ, "MCP_SESSION_HEADER_FILE": str(header)},
+                check=True, capture_output=True,
+            )
+            self.assertEqual(header.read_text(), "fixture")
+
     def test_on_demand_memory_is_visible_only_in_the_admitted_turn(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -271,10 +282,13 @@ curl() {
   esac
 }
 initialize_mcp_session() {
-  mcp_workspace_session_matches "$MCP_URL" || return 1
-  if mcp_workspace_session_matches "http://127.0.0.1:1/mcp"; then return 1; fi
-  [[ -s "$MCP_WORKSPACE_SESSION_HEADERS" ]] || return 1
-  [[ "$(sed -n '3p' "$MCP_WORKSPACE_SESSION_HEADERS")" = 'x-masc-csrf-token: fixture-csrf' ]] || return 1
+  local copy
+  copy="$(_mcp_auth_header_file)" || return 1
+  cmp "$copy" "$MCP_SESSION_HEADER_FILE" || return 1
+  rm -f "$copy"
+  if _mcp_auth_header_file "" "http://127.0.0.1:1/mcp"; then return 1; fi
+  [[ -s "$MCP_SESSION_HEADER_FILE" ]] || return 1
+  [[ "$(sed -n '3p' "$MCP_SESSION_HEADER_FILE")" = 'x-masc-csrf-token: fixture-csrf' ]] || return 1
 }
 start_live_server
 printf '%s' "$PORT"

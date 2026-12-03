@@ -227,6 +227,17 @@ describe('MemoryGraphView', () => {
       expect(row?.querySelector('[aria-pressed="true"]')).toBeTruthy()
       expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain('Recorded claim 28')
     })
+
+    const last = button(pager, '마지막')
+    last.focus()
+    const singlePage = buildWorldSynthesisGraphLayout({ claims: claims.slice(0, 20), edges: [], activeConflicts: [] })
+    mount('fact-0', singlePage)
+    expect(document.activeElement).toBe(last)
+    expect(last.getAttribute('aria-disabled')).toBe('true')
+    const details = button(treeRows()[1]!, '상세')
+    details.focus()
+    await vi.waitFor(() => expect(pager.isConnected).toBe(false))
+    expect(document.activeElement).toBe(details)
   })
 
   it('renders interactive SVG nodes, minimap, inspector, merge pipeline, Pele/Mermaid, and Formation Tree', async () => {

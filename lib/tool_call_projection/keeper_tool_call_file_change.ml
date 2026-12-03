@@ -5,6 +5,10 @@ type location =
     }
   | In_bundle of { bundle_path : string }
   | At_absolute_path of { path : string }
+  | On_endpoint of {
+      endpoint : string;
+      path : string;
+    }
 
 type kind =
   | Edited of {
@@ -101,6 +105,21 @@ let target_path_of_row row =
       Error (Malformed (Printf.sprintf "action_radius is %s, expected %s" got expected))
   | Json_field.Found fields -> required_string (`Assoc fields) "target_path"
 
+(* The endpoint the call named, as the row's writer stated it in
+   [action_radius.endpoint]. An absent key and [null] both say the call named
+   none and ran in the Keeper's own sandbox. A radius that is absent or
+   malformed is reported by [target_path_of_row]. *)
+let named_endpoint_of_row row =
+  match Json_field.assoc row "action_radius" with
+  | Json_field.Field_absent | Json_field.Wrong_shape _ -> Ok None
+  | Json_field.Found fields ->
+    (match Json_field.string (`Assoc fields) "endpoint" with
+     | Json_field.Found endpoint -> Ok (Some endpoint)
+     | Json_field.Field_absent | Json_field.Wrong_shape { got = "null"; _ } -> Ok None
+     | Json_field.Wrong_shape { expected; got } ->
+       Error
+         (Malformed (Printf.sprintf "action_radius.endpoint is %s, expected %s" got expected)))
+
 let line_evidence_of_row row =
   match Json_field.assoc row "file_change_evidence" with
   | Json_field.Field_absent -> Ok None
@@ -168,6 +187,17 @@ let location_of_target ~target_path =
     match Playground_paths.parse_bundle_relative_repo_path target_path with
     | Some (repo_id, relative_path) -> In_repo { repo_id; relative_path }
     | None -> In_bundle { bundle_path = target_path }
+
+(* A call that named an endpoint changed the copy of the Keeper's tree that
+   endpoint holds. Its path is kept as the call gave it and is not resolved
+   against the Keeper's own clones: the same name there is another file. *)
+let location_of_row row =
+  Result.bind (target_path_of_row row) (fun target_path ->
+    Result.map
+      (function
+        | Some endpoint -> On_endpoint { endpoint; path = target_path }
+        | None -> location_of_target ~target_path)
+      (named_endpoint_of_row row))
 
 let writing_input_of_row row =
   match Json_field.assoc row "input" with
@@ -345,7 +375,7 @@ let classify row =
                            kind
                            line_evidence)
                         (fun () ->
-                          Result.bind (target_path_of_row row) (fun target_path ->
+                          Result.bind (location_of_row row) (fun location ->
                             let at =
                               Option.value ~default:0.
                                 (Json_field.to_option (Json_field.float row "ts"))
@@ -358,7 +388,7 @@ let classify row =
                                  ; task_id = optional_string row "task_id"
                                  ; execution_id
                                  ; line_evidence
-                                 ; location = location_of_target ~target_path
+                                 ; location
                                  ; kind
                                  ; succeeded
                                  })))))
@@ -414,8 +444,8 @@ let fold_row tally row =
     }
   | Unreadable reason ->
     let ur_location =
-      match target_path_of_row row with
-      | Ok target_path -> Some (location_of_target ~target_path)
+      match location_of_row row with
+      | Ok location -> Some location
       | Error _ -> None
     in
     let ur_at = row_ts_or_zero row in
@@ -507,7 +537,7 @@ let for_repo_file ~repo_id ~relative_path changes =
       | In_repo address ->
         String.equal address.repo_id repo_id
         && String.equal address.relative_path relative_path
-      | In_bundle _ | At_absolute_path _ -> false)
+      | In_bundle _ | At_absolute_path _ | On_endpoint _ -> false)
     changes
 
 let unreadable_for_repo_file ~repo_id ~relative_path rows =
@@ -517,7 +547,7 @@ let unreadable_for_repo_file ~repo_id ~relative_path rows =
       | Some (In_repo address) ->
         String.equal address.repo_id repo_id
         && String.equal address.relative_path relative_path
-      | Some (In_bundle _ | At_absolute_path _) | None -> false)
+      | Some (In_bundle _ | At_absolute_path _ | On_endpoint _) | None -> false)
     rows
 
 let location_to_json = function
@@ -530,6 +560,9 @@ let location_to_json = function
   | In_bundle { bundle_path } ->
       `Assoc [ ("kind", `String "bundle"); ("path", `String bundle_path) ]
   | At_absolute_path { path } -> `Assoc [ ("kind", `String "absolute"); ("path", `String path) ]
+  | On_endpoint { endpoint; path } ->
+      `Assoc
+        [ ("kind", `String "endpoint"); ("endpoint", `String endpoint); ("path", `String path) ]
 
 let kind_to_json = function
   | Edited { before; after; replace_all } ->

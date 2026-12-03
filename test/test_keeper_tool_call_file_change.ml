@@ -16,7 +16,7 @@ module Evidence = Keeper_file_change_evidence
    about the writer's schema instead of about what the reader needs. *)
 let row ?(keeper = "fixture-keeper") ?(descriptor_id = "agent.edit_file")
     ?(target_path = "repos/masc/test/test_keeper_tool_call_file_change.ml")
-    ?(outcome_fields = [ ("disposition", `String "completed") ])
+    ?(outcome_fields = [ ("disposition", `String "completed") ]) ?endpoint
     ?(turn = Some 2459) ?(task_id = Some "task-475")
     ?(execution_id = Some "exec-1787533327603-0173") ?line_evidence
     ?(ts = 1787533327.603755) input =
@@ -26,7 +26,10 @@ let row ?(keeper = "fixture-keeper") ?(descriptor_id = "agent.edit_file")
      ; ("keeper", `String keeper)
      ; ("input", input)
      ; ("route_evidence", `Assoc [ ("descriptor_id", `String descriptor_id) ])
-     ; ("action_radius", `Assoc [ ("target_path", `String target_path) ])
+     ; ( "action_radius"
+       , `Assoc
+           (("target_path", `String target_path)
+            :: optional "endpoint" (Option.map (fun name -> `String name) endpoint)) )
     ]
     @ outcome_fields
     @ optional "turn" (Option.map (fun t -> `Int t) turn)
@@ -227,6 +230,46 @@ let test_repo_relative_address () =
       check string "path" "test/test_keeper_tool_call_file_change.ml" relative_path
   | Change.In_bundle { bundle_path } -> failf "expected In_repo, got bundle %s" bundle_path
   | Change.At_absolute_path { path } -> failf "expected In_repo, got absolute %s" path
+  | Change.On_endpoint { endpoint; _ } -> failf "expected In_repo, got endpoint %s" endpoint
+;;
+
+(* A call that named an endpoint changed that endpoint's copy of the keeper's
+   tree. The same path in the keeper's own clone did not change, so the
+   change is kept with its endpoint and is no change of that repository file;
+   the same row without the endpoint is. *)
+let test_a_change_on_a_named_endpoint_is_not_a_change_of_the_keepers_clone () =
+  let input = edit_input ~before:"a" ~after:"b" () in
+  let named = change_of (row ~endpoint:"build-box" input) in
+  (match named.Change.location with
+   | Change.On_endpoint { endpoint; path } ->
+     check string "endpoint" "build-box" endpoint;
+     check string "the path the call gave"
+       "repos/masc/test/test_keeper_tool_call_file_change.ml" path
+   | Change.In_repo { repo_id; _ } -> failf "expected On_endpoint, got repo %s" repo_id
+   | Change.In_bundle { bundle_path } -> failf "expected On_endpoint, got bundle %s" bundle_path
+   | Change.At_absolute_path { path } -> failf "expected On_endpoint, got absolute %s" path);
+  let own = change_of (row input) in
+  let of_this_file =
+    Change.for_repo_file ~repo_id:"masc"
+      ~relative_path:"test/test_keeper_tool_call_file_change.ml"
+  in
+  check int "the keeper's own edit is a change of the repository file" 1
+    (List.length (of_this_file [ own ]));
+  check int "the edit on a named endpoint is not" 0 (List.length (of_this_file [ named ]));
+  (match Yojson.Safe.Util.member "location" (Change.to_json named) with
+   | `Assoc fields ->
+     check bool "the JSON names the endpoint" true
+       (List.assoc_opt "kind" fields = Some (`String "endpoint")
+        && List.assoc_opt "endpoint" fields = Some (`String "build-box"))
+   | _ -> fail "location is not an object");
+  (* A row whose arguments passed the log budget still says which endpoint
+     it was for, because the radius carries it. *)
+  let tally = Change.classify_all [ row ~endpoint:"build-box" (`String "{\"file_path\": …") ] in
+  check int "the over-budget row is unreadable" 1 (List.length tally.Change.unreadable_rows);
+  check int "and is not an unreadable change of the repository file" 0
+    (List.length
+       (Change.unreadable_for_repo_file ~repo_id:"masc"
+          ~relative_path:"test/test_keeper_tool_call_file_change.ml" tally.Change.unreadable_rows))
 ;;
 
 (* A scratch file in the playground root is still a file the keeper wrote.
@@ -242,6 +285,7 @@ let test_outside_a_repo_is_kept_as_bundle () =
   | Change.In_bundle { bundle_path } -> check string "bundle path" "verify-468.sh" bundle_path
   | Change.In_repo { repo_id; _ } -> failf "expected In_bundle, got repo %s" repo_id
   | Change.At_absolute_path { path } -> failf "expected In_bundle, got absolute %s" path
+  | Change.On_endpoint { endpoint; _ } -> failf "expected In_bundle, got endpoint %s" endpoint
 ;;
 
 (* The resolver sometimes records an absolute path — 40 of 568 changes over
@@ -256,6 +300,7 @@ let absolute_location description target_path =
       failf "expected an absolute path, got repo %s / %s" repo_id relative_path
   | Change.In_bundle { bundle_path } ->
       failf "an absolute path is not relative to a bundle: %s" bundle_path
+  | Change.On_endpoint { endpoint; _ } -> failf "expected an absolute path, got endpoint %s" endpoint
 ;;
 
 (* A worktree checked out at the bundle's own level rather than under
@@ -712,6 +757,8 @@ let () =
         ] )
     ; ( "address"
       , [ test_case "repo-relative" `Quick test_repo_relative_address
+        ; test_case "a change on a named endpoint is not a change of the keeper's clone" `Quick
+            test_a_change_on_a_named_endpoint_is_not_a_change_of_the_keepers_clone
         ; test_case "outside a repo stays a bundle path" `Quick test_outside_a_repo_is_kept_as_bundle
         ; test_case "absolute worktree checkout" `Quick test_absolute_worktree_checkout
         ; test_case "absolute outside any playground" `Quick test_absolute_outside_any_playground

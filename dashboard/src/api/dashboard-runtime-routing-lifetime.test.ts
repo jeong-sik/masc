@@ -11,7 +11,7 @@ const revision = createHash('sha256').update('runtime_config_source\0' + source)
 const receipt = committedRuntimeTomlConfigFixture({
   ok: true, path: '/fixture/runtime.toml', file_name: 'runtime.toml', source_text: source,
   provider_protocols: [{ protocol: 'openai-compatible-http', transport: 'endpoint', semantics: 'http_provider',
-    credential_policy: 'optional', requires_non_interactive: false, provider_fields: [], required_provider_fields: [] }],
+    credential_policy: 'optional', provider_fields: [], required_provider_fields: [] }],
 }, { skills: { state: 'unchanged', input_source_revision: revision,
   snapshot_revision: 'snapshot', catalog_revision: 'catalog', config_state: 'configured' } })
 receipt.source_revision = revision

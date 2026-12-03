@@ -1497,12 +1497,6 @@ let validate_codex_provider (provider : Runtime_schema.provider) =
             "provider %S uses codex-app-server and must not declare credentials; \
              the official Codex client owns subscription login"
             provider.id)
-     | None when not provider.is_non_interactive ->
-       Error
-         (Printf.sprintf
-            "provider %S uses codex-app-server and must declare \
-             is-non-interactive = true"
-            provider.id)
      | None -> Ok command)
 ;;
 
@@ -1594,12 +1588,6 @@ let antigravity_cli_execution (provider : Runtime_schema.provider)
              the file credential path must be absolute"
             provider.id
             oauth_source)
-     | Some (File _), _ when not provider.is_non_interactive ->
-       Error
-         (Printf.sprintf
-            "provider %S uses antigravity-cli and must declare \
-             is-non-interactive = true"
-            provider.id)
      | Some (File _), None ->
        Error
          (Printf.sprintf
@@ -1645,12 +1633,6 @@ let validate_claude_provider (provider : Runtime_schema.provider) =
             "provider %S uses claude-code and declares a credential that is not a file; \
              the official Claude Code client owns subscription login, and an API key \
              is declared as a file"
-            provider.id)
-     | (None | Some (Runtime_schema.File _)) when not provider.is_non_interactive ->
-       Error
-         (Printf.sprintf
-            "provider %S uses claude-code and must declare \
-             is-non-interactive = true"
             provider.id)
      | None -> Ok (command, No_claude_credential)
      | Some (Runtime_schema.File path) -> Ok (command, Key_file path))
@@ -1739,11 +1721,6 @@ let acp_execution (provider : Runtime_schema.provider)
          provider.id)
   | Cli command when String.trim command = "" ->
     Error (Printf.sprintf "provider %S declares an empty ACP CLI command" provider.id)
-  | Cli command when not provider.is_non_interactive ->
-    Error
-      (Printf.sprintf
-         "provider %S uses protocol acp and must declare is-non-interactive = true"
-         provider.id)
   | Cli command ->
     let make_acp_execution (options : Runtime_schema.acp_options) ~oauth_source =
       let open Result.Syntax in

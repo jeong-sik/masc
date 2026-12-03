@@ -81,7 +81,7 @@ function laneCommitResponse(path: string, text: string, revision: string, partia
   const receipt = committedRuntimeTomlConfigFixture({
     ok: true, path, file_name: 'runtime.toml', source_text: text,
     provider_protocols: [{ protocol: 'openai-compatible-http', transport: 'endpoint',
-      semantics: 'http_provider', credential_policy: 'optional', requires_non_interactive: false,
+      semantics: 'http_provider', credential_policy: 'optional',
       provider_fields: [], required_provider_fields: [] }],
   }, {
     durability: partial ? 'unconfirmed' : 'durable',

@@ -290,7 +290,6 @@ let runtime_declared_spec_json (rt : Runtime_instance.t) =
           ; "api_format", `String (runtime_api_format_wire rt.provider.api_format)
           ; "transport", `String (runtime_transport_string rt.provider.transport)
           ; "auth_kind", `String (runtime_auth_kind_of_credential rt.provider.credentials)
-          ; "is_non_interactive", `Bool rt.provider.is_non_interactive
           ; "has_capabilities", `Bool (Option.is_some rt.provider.capabilities)
           ; ( "behavior_capabilities"
             , runtime_provider_behavior_capabilities_json rt.provider.capabilities )

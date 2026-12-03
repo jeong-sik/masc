@@ -52,7 +52,6 @@ let runpod_provider =
   ; catalog_provider = None
   ; max_context = None
   ; transport = Http "https://example-runpod.proxy.runpod.net/v1"
-  ; is_non_interactive = true
   ; credentials = Some (Inline "rp-test-token")
   ; capabilities = None
   ; healthcheck = None

@@ -96,10 +96,6 @@ let cases =
       "provider-name = 1"
       "providers.p.provider-name: provider-name must be a string"
   ; provider_case
-      "providers.p.is-non-interactive = \"yes\""
-      "is-non-interactive = \"yes\""
-      "providers.p.is-non-interactive: is-non-interactive must be a boolean"
-  ; provider_case
       "providers.p.healthcheck.path = 1"
       "[providers.p.healthcheck]\npath = 1"
       "providers.p.healthcheck.path: path must be a string"

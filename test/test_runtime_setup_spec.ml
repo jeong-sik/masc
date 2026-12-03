@@ -490,7 +490,7 @@ max-context = 500000
       [["first";"inherited";"inherited_again"];["claude"]]
       (List.map (fun group -> ids group "integration_ids") grouped))
 
-let test_cli_reuse_requires_non_interactive () =
+let test_cli_generated_provider_is_executable () =
   List.iter (fun (choice, fields) ->
     let json = `Assoc (["choice", `String choice; "model", `String "fixture-model";
       "max_context", `Int 8192; "tools", `Bool true; "streaming", `Bool true] @ fields) in
@@ -501,21 +501,8 @@ let test_cli_reuse_requires_non_interactive () =
     let binding = List.hd config.bindings in
     Alcotest.(check bool) (choice ^ " generated provider is executable") true
       (Result.is_ok (execution_for_binding config binding));
-    let interactive = {provider with is_non_interactive=false} in
-    let interactive_config = {config with providers=[interactive]} in
-    Alcotest.(check bool) (choice ^ " actual adapter refuses interactive declaration") true
-      (Result.is_error (execution_for_binding interactive_config binding));
-    Alcotest.(check bool) (choice ^ " direct reuse refuses interactive declaration") true
-      (Option.is_none (Runtime_setup_spec.for_provider spec interactive));
-    Alcotest.(check bool) (choice ^ " implicit account resolution refuses before stage") true
-      (Result.is_error (Runtime_setup_spec.resolve_provider spec [interactive]));
-    let bound = Runtime_setup_spec.for_provider spec provider |> Option.get in
-    Alcotest.(check bool) (choice ^ " selected identity is rechecked") true
-      (Result.is_error (Runtime_setup_spec.resolve_provider bound [interactive]));
-    let sibling = {provider with id="admissible_account"} in
-    let selected = Runtime_setup_spec.resolve_provider spec [interactive;sibling] |> Result.get_ok in
-    Alcotest.(check string) (choice ^ " alias chooses the admissible existing connection")
-      sibling.id (Runtime_setup_spec.provider_id selected))
+    Alcotest.(check bool) (choice ^ " generated provider is reused") true
+      (Option.is_some (Runtime_setup_spec.for_provider spec provider)))
     ["codex", ["account_home", `String "/fixture/codex"];
      "claude_code", ["account_home", `String "/fixture/claude"];
      "antigravity", ["credential_file", `String "/fixture/oauth.json"; "timeout_s", `Int 60];
@@ -760,7 +747,7 @@ let () = Alcotest.run "native runtime setup spec" ["contract",[
   Alcotest.test_case "named provider cannot claim an unrelated endpoint" `Quick test_named_provider_identity_cannot_claim_an_unrelated_endpoint;
   Alcotest.test_case "a spec never reuses a provider's inline credential" `Quick test_inline_credentials_are_not_reused;
   Alcotest.test_case "Antigravity inventory preserves declared timeout" `Quick test_antigravity_inventory_keeps_declared_timeout;
-  Alcotest.test_case "CLI reuse follows actual execution eligibility" `Quick test_cli_reuse_requires_non_interactive;
+  Alcotest.test_case "generated CLI provider is executable and reused" `Quick test_cli_generated_provider_is_executable;
   Alcotest.test_case "HTTP request surface survives setup" `Quick test_http_request_surface;
   Alcotest.test_case "existing and disabled account identity" `Quick test_configured_account_resolution;
   Alcotest.test_case "inventory groups existing account providers without renaming" `Quick test_inventory_groups_existing_account_providers;

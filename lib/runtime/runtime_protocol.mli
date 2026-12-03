@@ -18,7 +18,6 @@ type editor_protocol =
   ; transport : editor_transport
   ; semantics : editor_semantics
   ; credential_policy : editor_credential_policy
-  ; requires_non_interactive : bool
   ; provider_fields : string list
   ; required_provider_fields : string list
   }

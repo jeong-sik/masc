@@ -240,7 +240,6 @@ let fanout_provider ~id ~url =
   ; catalog_provider = None
   ; max_context = None
   ; transport = Http url
-  ; is_non_interactive = true
   ; credentials = Some (Inline "probe-test-token")
   ; account_home = None
   ; capabilities = None

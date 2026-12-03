@@ -842,9 +842,6 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
          | Runtime_schema.Ollama_api | Runtime_schema.Gemini_api | Runtime_schema.Vertex_gemini_api
          | Runtime_schema.Antigravity_cli_runtime | Runtime_schema.Acp_runtime -> Error (error (path ^ ".account-home") "account-home is valid only for Claude Code and Codex official clients"))
     in
-    let is_non_interactive_result =
-      typed_find_or "a boolean" path tbl "is-non-interactive" Otoml.get_boolean ~default:false
-    in
     let credentials_result =
       match Otoml.find_opt tbl Fun.id [ "credentials" ] with
       | Some cred_tbl ->
@@ -960,7 +957,6 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
         let* healthcheck = healthcheck_result in
         let* connect_timeout_s = connect_timeout_result in
         let* exact_body_timeout_s = exact_body_timeout_result in
-        let* is_non_interactive = is_non_interactive_result in
         let* wire_kind = wire_kind_result in
         let* request_path = request_path_result in
         let* catalog_provider = catalog_provider_result in
@@ -977,7 +973,6 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
             ; catalog_provider
             ; request_path
             ; transport
-            ; is_non_interactive
             ; credentials
             ; max_context
             ; account_home

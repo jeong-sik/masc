@@ -250,7 +250,6 @@ type provider =
   ; request_path : string option
     (** Explicit HTTP request surface; None uses the catalog/protocol. *)
   ; transport : transport
-  ; is_non_interactive : bool
   ; credentials : credential option
   ; max_context : int option
     (** Provider context default; a binding override takes precedence, then the model default. *)

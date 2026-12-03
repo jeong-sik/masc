@@ -1,0 +1,7 @@
+; masc_desktop_chat's tests. They read the server's SSE fixtures under
+; apps/fixtures/keeper_chat, the bytes the Swift client's tests read too.
+
+(tests
+ (names test_sse)
+ (package masc-desktop)
+ (libraries masc_desktop_chat alcotest))

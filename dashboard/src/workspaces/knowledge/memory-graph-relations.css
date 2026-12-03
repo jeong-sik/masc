@@ -77,8 +77,34 @@
   line-height: 1.45;
 }
 
+.mg-replacement-record {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .2rem .45rem;
+  padding: .28rem 0;
+  min-block-size: 2rem;
+  border: 0;
+  background: transparent;
+  color: var(--atlas-lilac, var(--fg-1));
+  cursor: pointer;
+  font-size: .74rem;
+  text-align: start;
+}
+
+.mg-replacement-record:hover > :first-child { text-decoration: underline; }
+
+.mg-replacement-record time {
+  color: var(--fg-2);
+  font: .7rem var(--font-mono);
+}
+
 .mg-flow .mg-tree-pages {
   margin-block-start: .55rem;
+}
+
+@media (pointer: coarse) {
+  .mg-replacement-record { min-block-size: 2.75rem; }
 }
 
 @container memory-flow (min-width: 46rem) {

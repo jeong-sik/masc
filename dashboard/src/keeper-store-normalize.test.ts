@@ -1042,8 +1042,6 @@ describe('keeper profile config error boundary', () => {
           kind: 'parse_error',
           detail: 'expected table header',
           terminal_reason: 'config_invalid',
-          blocking: true,
-          operator_action_required: true,
           next_action: 'fix_keeper_toml_config',
         },
       },
@@ -1057,8 +1055,6 @@ describe('keeper profile config error boundary', () => {
       reported_kind: null,
       detail: 'expected table header',
       terminal_reason: 'config_invalid',
-      blocking: true,
-      operator_action_required: true,
       next_action: 'fix_keeper_toml_config',
     })
   })
@@ -1075,8 +1071,6 @@ describe('keeper profile config error boundary', () => {
           kind: 'guessed_error',
           detail: 'unknown',
           terminal_reason: 'config_invalid',
-          blocking: true,
-          operator_action_required: true,
           next_action: 'fix_keeper_toml_config',
         },
       },
@@ -1085,8 +1079,6 @@ describe('keeper profile config error boundary', () => {
     expect(keeper?.config_error).toMatchObject({
       kind: 'unknown',
       reported_kind: 'guessed_error',
-      blocking: true,
-      operator_action_required: true,
     })
   })
 })

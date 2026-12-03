@@ -150,8 +150,6 @@ function normalizeKeeperProfileConfigError(raw: unknown): Keeper['config_error']
   if (!keeper || !keeperPath || !failingPath || !detail) return null
   if (
     raw.terminal_reason !== 'config_invalid'
-    || raw.blocking !== true
-    || raw.operator_action_required !== true
     || raw.next_action !== 'fix_keeper_toml_config'
   ) return null
   return {
@@ -162,8 +160,6 @@ function normalizeKeeperProfileConfigError(raw: unknown): Keeper['config_error']
     reported_kind: kind === 'unknown' ? reportedKind : null,
     detail,
     terminal_reason: 'config_invalid',
-    blocking: true,
-    operator_action_required: true,
     next_action: 'fix_keeper_toml_config',
   }
 }

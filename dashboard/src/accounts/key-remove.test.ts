@@ -43,7 +43,7 @@ function later<T>(): { readonly promise: Promise<T>; readonly give: (value: T) =
 const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
-const removed = (): Response => json(200, { provider_account_id: 'acct_key', removed: true })
+const removed = (accountId = 'acct_key'): Response => json(200, { provider_account_id: accountId })
 const refusedAs = (status: number, code: string): Response => json(status, { error: `The server said ${code}.`, code })
 const busy = (): Response => refusedAs(409, 'account_call_running')
 const keyStayed = (): Response => refusedAs(503, 'key_not_removed')
@@ -80,6 +80,7 @@ describe('sending a removal', () => {
     ['a session that ended', noSession(), { kind: 'signed_out' }],
     ['no answer', 'no answer' as const, { kind: 'unreachable' }],
     ['an answer of another route that says all is well', json(200, { provider_accounts: [] }), { kind: 'unreadable' }],
+    ['an answer that names another account', json(200, { provider_account_id: 'acct_other' }), { kind: 'unreadable' }],
     ['an answer that says all is well and is not JSON', new Response('<html>sign in</html>', { status: 200 }), { kind: 'unreadable' }],
     ['a refusal with a code it does not know', refusedAs(409, 'volume_away'), { kind: 'refused', status: 409, code: 'unrecognised', reason: 'The server said volume_away.' }],
     ['a refusal with no code', json(403, { error: 'the request carried no token' }), { kind: 'refused', status: 403, code: 'unrecognised', reason: 'the request carried no token' }],
@@ -213,7 +214,7 @@ describe('the removal of an account', () => {
     const first = model.remove('acct_other')
     await model.remove('acct_key')
     await model.remove('acct_third')
-    other.give(removed())
+    other.give(removed('acct_other'))
     await first
     expect([of('acct_key'), of('acct_other'), of('acct_third'), leave.mock.calls.length, sent.length, refresh.mock.calls.length])
       .toEqual([{ kind: 'leaving' }, { kind: 'leaving' }, undefined, 1, 2, 0])

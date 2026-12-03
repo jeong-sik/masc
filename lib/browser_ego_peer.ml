@@ -2305,13 +2305,13 @@ let wait_for_control t (options : Browser_lane.Action.control_wait) =
   let args=obj ["controlOptions",Browser_lane.Action.control_wait_to_json options] in
   match run_native_step t ~step:"space.wait_for_control" ~args (String.concat "\n" [
     "    await task.waitForControl(args.controlOptions);";
-    "    emit({ok: true, value: {spaceId: task.spaceId, spaceName: task.name, controlAvailable: true}});" ]) with
+    "    emit({ok: true, value: {spaceId: task.spaceId, spaceName: task.name}});" ]) with
   | Error failure -> Error (Live.Before_effect (step_failure_message failure))
-  | Ok (`Assoc fields) when List.sort String.compare (List.map fst fields)=["controlAvailable";"spaceId";"spaceName"] ->
-    (match List.assoc_opt "spaceId" fields,List.assoc_opt "spaceName" fields,List.assoc_opt "controlAvailable" fields with
-     | Some (`Int id),Some (`String name),Some (`Bool true) when id=t.space.id && String.trim name<>"" ->
-       Ok (obj ["action",str "wait_for_control";"spaceId",`Int id;"spaceName",str name;"controlAvailable",`Bool true])
-     | (None|Some _),(None|Some _),(None|Some _) -> Error (Live.Before_effect "invalid native control wait observation"))
+  | Ok (`Assoc fields) when List.sort String.compare (List.map fst fields)=["spaceId";"spaceName"] ->
+    (match List.assoc_opt "spaceId" fields,List.assoc_opt "spaceName" fields with
+     | Some (`Int id),Some (`String name) when id=t.space.id && String.trim name<>"" ->
+       Ok (obj ["action",str "wait_for_control";"spaceId",`Int id;"spaceName",str name])
+     | (None|Some _),(None|Some _) -> Error (Live.Before_effect "invalid native control wait observation"))
   | Ok _ -> Error (Live.Before_effect "invalid native control wait observation")
 
 let space_status t =

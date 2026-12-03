@@ -1842,15 +1842,12 @@ let a_person_removes_a_key_account () =
       (by_token owner on_login);
     let removed = remove ~browser:admin (changing ~csrf ()) on_key in
     Alcotest.(check int) ("the session with its token: " ^ removed.body) 200 removed.status;
-    Alcotest.(check (pair (option string) (option bool)))
-      "the answer names the account and nothing else of it"
-      (Some on_key, Some true)
-      ( (match member "provider_account_id" removed with
-         | Some (`String id) -> Some id
-         | Some _ | None -> None)
-      , match member "removed" removed with
-        | Some (`Bool removed) -> Some removed
-        | Some _ | None -> None );
+    Alcotest.(check (option string))
+      "the answer names the account"
+      (Some on_key)
+      (match member "provider_account_id" removed with
+       | Some (`String id) -> Some id
+       | Some _ | None -> None);
     Alcotest.(check (pair int string))
       "the removed account, again"
       (404, "unknown_account")

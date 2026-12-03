@@ -1850,6 +1850,67 @@ describe('workspaces/work', () => {
     expect(container.textContent).not.toMatch(/\b(approve|reject)\b/)
   })
 
+  it('lists failed schedule dispatches in Inbox with their id and error, following every page', async () => {
+    const scheduleReads: string[] = []
+    const failure = (scheduleId: string, error: string) => ({
+      schedule_id: scheduleId,
+      schedule_instance_id: `${scheduleId}-instance`,
+      status: 'scheduled',
+      payload_summary: `${scheduleId} summary`,
+      payload_target: 'lane:quiz',
+      last_wake: {
+        schedule_id: scheduleId,
+        schedule_instance_id: `${scheduleId}-instance`,
+        attempt_id: `${scheduleId}-attempt`,
+        status: 'failed',
+        settlement_kind: 'dispatch_failed',
+        error,
+        finished_at_iso: '2026-12-03T08:30:00Z',
+      },
+    })
+    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/keepers/tool-approvals')) return Promise.resolve(jsonResponse({ pending: [] }))
+      if (url.startsWith('/api/v1/keepers/asks')) return Promise.resolve(jsonResponse({ asks: [] }))
+      if (url.startsWith('/api/v1/dashboard/gate')) {
+        return Promise.resolve(jsonResponse({ approval_queue: [], recent_resolved: [] }))
+      }
+      if (url.startsWith('/api/v1/dashboard/planning')) return Promise.resolve(jsonResponse({ goals: [], tasks: [] }))
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        scheduleReads.push(url)
+        const secondPage = url.includes('cursor=page-2')
+        return Promise.resolve(jsonResponse({
+          status: 'ok',
+          schedule_store_known: true,
+          schedule_store_read_error: null,
+          truncated: !secondPage,
+          next_cursor: secondPage ? null : 'page-2',
+          requests: [secondPage
+            ? failure('operator-quiz-0900', 'lane_act outcome_unknown')
+            : failure('operator-quiz-0830', 'lane_act declaration_missing')],
+        }))
+      }
+      return Promise.resolve(jsonResponse({}))
+    })
+
+    render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi()
+
+    expect(scheduleReads).toHaveLength(2)
+    expect(scheduleReads[1]).toContain('cursor=page-2')
+    expect(container.textContent).toContain('operator-quiz-0830')
+    expect(container.textContent).toContain('lane_act declaration_missing')
+    expect(container.textContent).toContain('operator-quiz-0900')
+    expect(container.textContent).toContain('lane_act outcome_unknown')
+    const row = [...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
+      .find((button) => button.textContent?.includes('operator-quiz-0830'))!
+    row.click()
+    await flushUi()
+    expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('operator-quiz-0830')
+    expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('lane_act declaration_missing')
+    expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('Schedule Failure')
+  })
+
   it('lists the Inbox queue longest wait first and says each row\'s wait', async () => {
     const nowSec = Date.now() / 1000
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {

@@ -1,4 +1,4 @@
-import { asNonEmptyString, asSafeInt, asStringArray, isRecord } from './types'
+import { asNonEmptyString, asSafeInt, asStringArray, isRecord, type ScheduleFailureItem } from './types'
 
 const schedulePath = '/api/v1/dashboard/scheduled-automation'
 
@@ -285,6 +285,26 @@ export function decodeSchedulesResponse(raw: unknown): ScheduleProjection {
       delivered: asSafeInt(wakes?.succeeded), terminalWithoutSuccess: asSafeInt(wakes?.failed),
     },
   }
+}
+
+export function decodeScheduleFailures(raw: unknown): ScheduleFailureItem[] {
+  const page = decodeSchedulesResponse(raw)
+  if (page.state === 'unavailable') throw new Error(page.reason)
+  return page.rows.flatMap((row) => {
+    if (row.lastWake === null) return []
+    const failure = scheduleRunFailure(row.lastWake)
+    if (failure === null) return []
+    return [{
+      scheduleId: row.scheduleId,
+      scheduleInstanceId: row.scheduleInstanceId,
+      attemptId: row.lastWake.attemptId,
+      summary: row.summary,
+      target: row.target,
+      error: failure.reason ?? failure.label,
+      failedAt: failure.at,
+      failureLabel: failure.label,
+    }]
+  })
 }
 
 export function decodeScheduleDetail(raw: unknown, scheduleId: string, instanceId: string): ScheduleDetail {

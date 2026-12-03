@@ -2,7 +2,7 @@ import { html } from 'htm/preact'
 import { render } from 'preact'
 import { describe, expect, it } from 'vitest'
 import lookup from '../../api/fixtures/scheduled-automation-lookup-found.json'
-import { decodeScheduleDetail, decodeSchedulesResponse, schedulePagePath, scheduleRunFailure } from './schedule-observation'
+import { decodeScheduleDetail, decodeScheduleFailures, decodeSchedulesResponse, schedulePagePath, scheduleRunFailure } from './schedule-observation'
 import { ScheduleRunHistory, ScheduleScopeSummary } from './schedule-view'
 
 describe('schedule observations', () => {
@@ -104,6 +104,48 @@ describe('schedule observations', () => {
       ...lookup,
       wakes: [{ ...lookup.wakes[0], schedule_instance_id: 'foreign-instance' }],
     }, scheduleId, instanceId)).toThrow()
+  })
+
+  it('projects the newest failed dispatch with its schedule id and error sentence', () => {
+    const failed = {
+      ...lookup.request,
+      schedule_id: 'operator-quiz-0830',
+      schedule_instance_id: 'quiz-instance',
+      payload_summary: 'Operator quiz',
+      payload_target: 'lane:operator-quiz',
+      last_wake: {
+        ...lookup.request.last_wake,
+        schedule_id: 'operator-quiz-0830',
+        schedule_instance_id: 'quiz-instance',
+        status: 'failed',
+        error: 'lane_act declaration_missing',
+        finished_at_iso: '2026-12-03T08:30:00Z',
+      },
+    }
+    const cancelled = {
+      ...failed,
+      schedule_id: 'cancelled-quiz',
+      last_wake: { ...failed.last_wake, settlement_kind: 'cancelled_schedule' },
+    }
+    const succeeded = {
+      ...failed,
+      schedule_id: 'successful-quiz',
+      last_wake: { ...failed.last_wake, status: 'succeeded', error: null },
+    }
+    expect(decodeScheduleFailures({
+      status: 'ok', schedule_store_known: true,
+      requests: [failed, cancelled, succeeded],
+    })).toEqual([{
+      scheduleId: 'operator-quiz-0830',
+      scheduleInstanceId: 'quiz-instance',
+      attemptId: lookup.request.last_wake.attempt_id,
+      summary: 'Operator quiz',
+      target: 'lane:operator-quiz',
+      error: 'lane_act declaration_missing',
+      failedAt: '2026-12-03T08:30:00.000Z',
+      failureLabel: '전달 실패',
+    }])
+    expect(() => decodeScheduleFailures({ status: 'error', requests: [] })).toThrow('예약 원장을 읽지 못했습니다.')
   })
 
   it('keeps the Keeper selector bound to its opaque page cursor', () => {

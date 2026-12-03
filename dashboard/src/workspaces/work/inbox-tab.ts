@@ -2,7 +2,7 @@
  * `2 Work > Unified Inbox` Tab (`inbox-tab.ts`)
  *
  * - Single authoritative HITL surface combining Tool Approvals, Keeper Asks,
- *   Channel Gate, Goal Confirmations, and 24h Decisions Audit Log (`DataTable`).
+ *   Channel Gate, Goal Confirmations, failed schedule dispatches, and 24h Decisions Audit Log (`DataTable`).
  * - Role-gated under unified RBAC (`canAccessMemberWorkspace` for inbox reads & asks, `canAccessAdmin` for tool approvals & goal confirmations).
  * - Strict `decodeGoalConfirmation()` + per-effect `AbortController` race guard.
  * - Full Keeper Ask draft clearing (text clear + deselecting last multi-choice cleanly clears the question draft).
@@ -32,6 +32,8 @@ import {
 import { useLateRead } from '../../core/late-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet, apiMutate } from '../../core/transport'
+import { ok } from '../../lib/result'
+import { decodeScheduleFailures, decodeSchedulesResponse, schedulePagePath } from './schedule-observation'
 import { refreshPendingHitl, visibleInboxAsk } from '../../shell/shell-state'
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
 import {
@@ -67,6 +69,7 @@ import {
   type GoalItem,
   type InboxEntry,
   type KeeperAskItem,
+  type ScheduleFailureItem,
   toolApprovalTimeout,
   type ToolApprovalWait,
   type WorkspaceViewProps,
@@ -74,7 +77,7 @@ import {
 
 type InboxSource = InboxEntry['kind']
 type InboxFilter = 'all' | InboxSource | 'audit'
-const allInboxSources: readonly InboxSource[] = ['tool_approval', 'keeper_ask', 'channel_gate', 'goal_confirmation']
+const allInboxSources: readonly InboxSource[] = ['tool_approval', 'keeper_ask', 'channel_gate', 'goal_confirmation', 'schedule_failure']
 const emptyRows: readonly never[] = []
 
 type AskAnswerDraft =
@@ -285,6 +288,13 @@ const inboxReads = {
     topics: ['goal', 'goals', 'planning', 'goal_projection_changed', 'pending_confirms_changed'],
     decode: decodeAwaitingGoals,
   },
+  schedule_failure: {
+    key: 'work:inbox:schedule-failures',
+    label: '일정 전달 실패',
+    path: schedulePagePath(false, ''),
+    topics: ['schedules', 'schedule_store_changed', 'scheduled_automation_changed', 'scheduled_automation'],
+    decode: decodeScheduleFailures,
+  },
 }
 
 export function gatePhaseLabel(phase: ApprovalQueuePhase | null): string {
@@ -309,7 +319,7 @@ export function toolApprovalTimeoutText(wait: Pick<ToolApprovalWait, 'askedAt' |
 }
 
 const keyPrefixBySource: Readonly<Record<InboxSource, string>> = {
-  tool_approval: 'tool', keeper_ask: 'ask', channel_gate: 'gate', goal_confirmation: 'goal',
+  tool_approval: 'tool', keeper_ask: 'ask', channel_gate: 'gate', goal_confirmation: 'goal', schedule_failure: 'schedule',
 }
 
 function inboxEventTarget(source: InboxSource, payload: Record<string, unknown>): string | null {
@@ -322,17 +332,40 @@ function inboxEventTarget(source: InboxSource, payload: Record<string, unknown>)
       return asNonEmptyString(payload.id)
     case 'goal_confirmation':
       return asNonEmptyString(payload.goal_id) ?? asNonEmptyString(payload.id)
+    case 'schedule_failure':
+      return asNonEmptyString(payload.schedule_id)
   }
+}
+
+async function readAllScheduleFailures(signal: AbortSignal) {
+  const failures: ScheduleFailureItem[] = []
+  const cursors = new Set<string>()
+  let cursor: string | null = null
+  do {
+    const path = schedulePagePath(false, '', cursor)
+    const response = await apiGet<unknown>(path, { signal })
+    if (!response.ok) return response
+    failures.push(...decodeScheduleFailures(response.value))
+    const page = decodeSchedulesResponse(response.value)
+    if (page.state === 'unavailable') throw new Error(page.reason)
+    cursor = page.nextCursor
+    if (cursor !== null) {
+      if (cursors.has(cursor)) throw new Error('예약 목록 커서가 반복되어 전체 실패 목록을 확인할 수 없습니다.')
+      cursors.add(cursor)
+    }
+  } while (cursor !== null)
+  return ok(failures)
 }
 
 function refreshInboxSource(source: InboxSource, reason: FetchReason) {
   const read = inboxReads[source]
-  return resourceCache.fetch<unknown>(read.key, (signal) =>
-    source === 'tool_approval' || source === 'channel_gate'
+  return resourceCache.fetch<unknown>(read.key, (signal) => {
+    if (source === 'schedule_failure') return readAllScheduleFailures(signal)
+    return source === 'tool_approval' || source === 'channel_gate'
       ? apiGet<unknown>(read.path, { signal, bodyFormat: 'text',
           decode: (text) => read.decode(readApprovalPayloads(text, source)) })
-      : apiGet<unknown>(read.path, { signal, decode: read.decode }),
-  { ttlMs: 8_000, topics: read.topics, reason })
+      : apiGet<unknown>(read.path, { signal, decode: read.decode })
+  }, { ttlMs: 8_000, topics: read.topics, reason })
 }
 
 function isCurrent(observation: Observed<unknown>, problem?: string | null): boolean {
@@ -388,12 +421,14 @@ export function InboxTab(props: WorkspaceViewProps) {
   const asksObs = resourceCache.observe<ReturnType<typeof decodeKeeperAsks>>(inboxReads.keeper_ask.key).value
   const gateObs = resourceCache.observe<ReturnType<typeof decodeGatePayload>>(inboxReads.channel_gate.key).value
   const goalsObs = resourceCache.observe<ReturnType<typeof decodeAwaitingGoals>>(inboxReads.goal_confirmation.key).value
-  const observations = { tool_approval: approvalsObs, keeper_ask: asksObs, channel_gate: gateObs, goal_confirmation: goalsObs }
+  const scheduleFailuresObs = resourceCache.observe<ReturnType<typeof decodeScheduleFailures>>(inboxReads.schedule_failure.key).value
+  const observations = { tool_approval: approvalsObs, keeper_ask: asksObs, channel_gate: gateObs, goal_confirmation: goalsObs, schedule_failure: scheduleFailuresObs }
   const lateReads = {
     tool_approval: useLateRead(approvalsObs),
     keeper_ask: useLateRead(asksObs),
     channel_gate: useLateRead(gateObs),
     goal_confirmation: useLateRead(goalsObs),
+    schedule_failure: useLateRead(scheduleFailuresObs),
   }
   const gate = canReadMember && gateObs.kind === 'value' ? gateObs.data : null
   const approvals = canReadMember && approvalsObs.kind === 'value' ? approvalsObs.data : emptyRows
@@ -401,11 +436,13 @@ export function InboxTab(props: WorkspaceViewProps) {
   const gates = gate?.pending ?? emptyRows
   const audit = gate?.resolved ?? emptyRows
   const goals = canReadMember && goalsObs.kind === 'value' ? goalsObs.data : emptyRows
+  const scheduleFailures = canReadMember && scheduleFailuresObs.kind === 'value' ? scheduleFailuresObs.data : emptyRows
   const current: Record<InboxSource | 'audit', boolean> = {
     tool_approval: canReadMember && isCurrent(approvalsObs),
     keeper_ask: canReadMember && isCurrent(asksObs),
     channel_gate: canReadMember && isCurrent(gateObs, gate?.queueError),
     goal_confirmation: canReadMember && isCurrent(goalsObs),
+    schedule_failure: canReadMember && isCurrent(scheduleFailuresObs),
     audit: canReadMember && isCurrent(gateObs, gate?.auditError),
   }
   const [requestedFilter, setFilter] = useState<InboxFilter>('all')
@@ -540,8 +577,14 @@ export function InboxTab(props: WorkspaceViewProps) {
     for (const goal of goals) {
       list.push({ kind: 'goal_confirmation', key: `goal:${goal.id}`, waitingSinceMs: null, goal })
     }
+    for (const item of scheduleFailures) {
+      list.push({
+        kind: 'schedule_failure', key: `schedule:${item.scheduleId}`,
+        waitingSinceMs: item.failedAt === null ? null : Date.parse(item.failedAt), item,
+      })
+    }
     return orderByWait(list)
-  }, [approvals, asks, gates, goals, gateReadAtMs])
+  }, [approvals, asks, gates, goals, scheduleFailures, gateReadAtMs])
   entryKeysRef.current = useMemo(() => new Set(entries.map((e) => e.key)), [entries])
 
   const filteredEntries = useMemo(() => {
@@ -953,6 +996,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     { id: 'keeper_ask', label: 'Keeper Asks', count: asks.length, ready: current.keeper_ask },
     { id: 'channel_gate', label: 'Channel Gate', count: gates.length, ready: current.channel_gate },
     { id: 'goal_confirmation', label: 'Goal Confirm', count: goals.length, ready: current.goal_confirmation },
+    { id: 'schedule_failure', label: 'Schedule Failures', count: scheduleFailures.length, ready: current.schedule_failure },
     { id: 'audit', label: '24h Decisions', count: audit.length, ready: current.audit && !gate?.auditPartial },
   ]
   const decisionPill = busy
@@ -1056,21 +1100,27 @@ export function InboxTab(props: WorkspaceViewProps) {
               ? 'Keeper Ask'
               : entry.kind === 'channel_gate'
                 ? 'Channel Gate'
-                : 'Goal Confirm'
+                : entry.kind === 'goal_confirmation'
+                  ? 'Goal Confirm'
+                  : 'Schedule Failure'
           const title = entry.kind === 'tool_approval'
             ? `${entry.item.tool} — ${entry.item.question || '도구 실행 승인'}`
             : entry.kind === 'keeper_ask'
               ? entry.item.questions[0]?.header ?? entry.item.askId
               : entry.kind === 'channel_gate'
                 ? `${entry.item.toolName} · ${gatePhaseLabel(entry.item.phase)}`
-                : entry.goal.title
+                : entry.kind === 'goal_confirmation'
+                  ? entry.goal.title
+                  : `${entry.item.scheduleId} — ${entry.item.error}`
           const keeper = entry.kind === 'tool_approval'
             ? entry.item.keeper
             : entry.kind === 'keeper_ask'
               ? entry.item.keeper
               : entry.kind === 'channel_gate'
                 ? entry.item.keeper
-                : 'verifier'
+                : entry.kind === 'goal_confirmation'
+                  ? 'verifier'
+                  : 'schedule_runner'
           return html`
             <button
               type="button"
@@ -1086,7 +1136,7 @@ export function InboxTab(props: WorkspaceViewProps) {
             >
               <div class="wk-row-top">
                 <span class="wk-row-title">${title}</span>
-                <span class="wk-badge wk-badge--warn">${badgeLabel}</span>
+                <span class=${`wk-badge ${entry.kind === 'schedule_failure' ? 'wk-badge--err' : 'wk-badge--warn'}`}>${badgeLabel}</span>
               </div>
               <div class="wk-row-meta">
                 <${KeeperBadge} id=${keeper} size="sm" />
@@ -1349,6 +1399,33 @@ export function InboxTab(props: WorkspaceViewProps) {
                 거절 (Reject)
               </button>
             <//>
+          `}
+
+          ${selectedEntry.kind === 'schedule_failure' && html`
+            <div class="wk-section-head">
+              <div class="wk-min-w-0">
+                <span class="wk-badge wk-badge--err">Schedule Failure</span>
+                <h2 class="wk-heading">${selectedEntry.item.scheduleId}</h2>
+              </div>
+              <${KeeperBadge} id="schedule_runner" portrait=${true} />
+            </div>
+            <div class="wk-notice wk-notice--err" role="alert" data-testid="inbox-schedule-error">
+              <strong>${selectedEntry.item.failureLabel}</strong> · ${selectedEntry.item.error}
+            </div>
+            <div class="wk-kv-grid">
+              ${selectedEntry.item.summary && html`
+                <div class="wk-kv"><span class="wk-kv-k">일정</span><span class="wk-kv-v">${selectedEntry.item.summary}</span></div>
+              `}
+              ${selectedEntry.item.target && html`
+                <div class="wk-kv"><span class="wk-kv-k">전달 대상</span><span class="wk-kv-v mono">${selectedEntry.item.target}</span></div>
+              `}
+              ${selectedEntry.item.failedAt && html`
+                <div class="wk-kv"><span class="wk-kv-k">실패 시각</span><span class="wk-kv-v tnum">${formatRelativeTime(selectedEntry.item.failedAt)}</span></div>
+              `}
+              ${selectedEntry.item.attemptId && html`
+                <div class="wk-kv"><span class="wk-kv-k">시도 ID</span><span class="wk-kv-v mono">${selectedEntry.item.attemptId}</span></div>
+              `}
+            </div>
           `}
 
           ${selectedEntry.kind === 'goal_confirmation' && html`

@@ -1,4 +1,4 @@
-type scheme =
+type scheme = Http_origin.scheme =
   | Http
   | Https
 
@@ -16,7 +16,7 @@ let listener_scope_of_host host =
   else Network_listener
 ;;
 
-type host_port =
+type host_port = Http_origin.host_port =
   { host : string
   ; port : int option
   }
@@ -59,25 +59,9 @@ type h2_classification =
 
 exception Unbound_request_authority
 
-type serialized_origin =
-  { authority : host_port
-  ; scheme : scheme
-  }
+type serialized_origin = Http_origin.t
 
-let scheme_to_string = function
-  | Http -> "http"
-  | Https -> "https"
-;;
-
-let scheme_of_string raw =
-  if not (String.equal raw (String.trim raw))
-  then None
-  else
-    match String.lowercase_ascii raw with
-    | "http" -> Some Http
-    | "https" -> Some Https
-    | _ -> None
-;;
+let scheme_to_string = Http_origin.scheme_to_string
 
 let trust_policy_error_to_string = function
   | Malformed_bind_authority -> "configured HTTP bind authority is malformed"
@@ -86,112 +70,13 @@ let trust_policy_error_to_string = function
     "configured HTTP base URL is not a valid HTTP(S) trusted identity"
 ;;
 
-let ascii_is_digit c = c >= '0' && c <= '9'
-
-let ascii_is_hex_digit c =
-  ascii_is_digit c
-  || (c >= 'a' && c <= 'f')
-  || (c >= 'A' && c <= 'F')
-;;
-
-let reg_name_char_is_allowed c =
-  ascii_is_digit c
-  || (c >= 'a' && c <= 'z')
-  || (c >= 'A' && c <= 'Z')
-  || String.contains "-._~!$&'()*+,;=" c
-;;
-
-let reg_name_is_valid host =
-  let length = String.length host in
-  let rec consume index =
-    if index = length
-    then true
-    else if Char.equal host.[index] '%'
-    then
-      index + 2 < length
-      && ascii_is_hex_digit host.[index + 1]
-      && ascii_is_hex_digit host.[index + 2]
-      && consume (index + 3)
-    else reg_name_char_is_allowed host.[index] && consume (index + 1)
-  in
-  length > 0 && consume 0
-;;
-
-let parse_port_suffix suffix =
-  if String.equal suffix ""
-  then Ok None
-  else if not (Char.equal suffix.[0] ':')
-  then Error ()
-  else
-    let raw_port = String.sub suffix 1 (String.length suffix - 1) in
-    if String.equal raw_port "" || not (String.for_all ascii_is_digit raw_port)
-    then Error ()
-    else
-      match int_of_string_opt raw_port with
-      | Some port when port <= 65_535 -> Ok (Some port)
-      | Some _ | None -> Error ()
-;;
-
-let canonical_reg_name host =
-  match Ipaddr.V4.of_string host with
-  | Ok address -> Ipaddr.V4.to_string address
-  | Error _ -> String.lowercase_ascii host
-;;
-
-let parse raw =
-  let value = String.trim raw in
-  if String.equal value ""
-  then None
-  else if Char.equal value.[0] '['
-  then
-    match String.index_opt value ']' with
-    | None | Some 1 -> None
-    | Some closing_bracket ->
-      let raw_host = String.sub value 1 (closing_bracket - 1) in
-      let suffix_start = closing_bracket + 1 in
-      let suffix =
-        String.sub value suffix_start (String.length value - suffix_start)
-      in
-      (match Ipaddr.V6.of_string raw_host, parse_port_suffix suffix with
-       | Ok address, Ok port ->
-         Some { host = Ipaddr.V6.to_string address; port }
-       | Error _, _ | _, Error () -> None)
-  else
-    let colon_count =
-      String.fold_left
-        (fun count char -> if Char.equal char ':' then count + 1 else count)
-        0
-        value
-    in
-    if colon_count > 1
-    then None
-    else
-      let raw_host, suffix =
-        match String.index_opt value ':' with
-        | None -> value, ""
-        | Some separator ->
-          ( String.sub value 0 separator
-          , String.sub value separator (String.length value - separator) )
-      in
-      if not (reg_name_is_valid raw_host)
-      then None
-      else
-        match parse_port_suffix suffix with
-        | Ok port -> Some { host = canonical_reg_name raw_host; port }
-        | Error () -> None
-;;
-
-let parse_h2 raw =
-  if String.equal raw (String.trim raw) then parse raw else None
-;;
-
 let rendered_host host =
   Host_address.(url_host_to_string (url_host_of_string host))
 ;;
 
 let host_port_of_parts ~host ~port =
   let suffix = Option.fold ~none:"" ~some:(Printf.sprintf ":%d") port in
-  parse_h2 (rendered_host host ^ suffix)
+  Http_origin.parse_strict_host_port (rendered_host host ^ suffix)
 ;;
 
 let default_port_for_scheme = function
@@ -259,7 +144,7 @@ let explicit_identity_of_base_url raw =
   else
     let uri = Uri.of_string raw in
     match
-      Option.bind (Uri.scheme uri) scheme_of_string,
+      Option.bind (Uri.scheme uri) Http_origin.scheme_of_string,
       Uri.userinfo uri,
       Uri.host uri,
       Uri.fragment uri,
@@ -414,7 +299,7 @@ let classify_http1_request ~(trust_policy : trust_policy) request =
   match Httpun.Headers.get_multi request.Httpun.Request.headers "host" with
   | [] -> Missing
   | [ raw ] ->
-    (match parse raw with
+    (match Http_origin.parse_host_port raw with
      | None -> Malformed
      | Some parsed ->
        Option.fold
@@ -427,7 +312,7 @@ let classify_http1_request ~(trust_policy : trust_policy) request =
 let classify_h2_request ~(trust_policy : trust_policy) request =
   let authorities = H2.Headers.get_multi request.H2.Request.headers ":authority" in
   let hosts = H2.Headers.get_multi request.H2.Request.headers "host" in
-  match scheme_of_string request.H2.Request.scheme, authorities with
+  match Http_origin.scheme_of_string request.H2.Request.scheme, authorities with
   | None, _ -> H2_authority Malformed
   | Some _, []
     when request.H2.Request.meth = `OPTIONS
@@ -435,7 +320,7 @@ let classify_h2_request ~(trust_policy : trust_policy) request =
     (match hosts with
      | [] -> Unsupported_asterisk_form_options
      | [ raw_host ] ->
-       (match parse_h2 raw_host with
+       (match Http_origin.parse_strict_host_port raw_host with
         | Some _ -> Unsupported_asterisk_form_options
         | None -> H2_authority Malformed)
      | _ -> H2_authority Malformed)
@@ -446,14 +331,14 @@ let classify_h2_request ~(trust_policy : trust_policy) request =
        | _ -> Malformed)
   | Some scheme, [ raw_authority ] ->
     let classification =
-      match parse_h2 raw_authority with
+      match Http_origin.parse_strict_host_port raw_authority with
       | None -> Malformed
       | Some parsed ->
         let host_cross_check =
           match hosts with
           | [] -> true
          | [ raw_host ] ->
-           (match parse_h2 raw_host with
+           (match Http_origin.parse_strict_host_port raw_host with
             | Some host ->
               host_port_equivalent_for_scheme ~scheme parsed host
             | None -> false)
@@ -511,29 +396,7 @@ let of_host_port ~host ~port =
   | None -> Error `Malformed
 ;;
 
-let parse_serialized_origin raw =
-  if String.equal raw "" || not (String.equal raw (String.trim raw))
-  then Error `Malformed
-  else
-    match String.index_opt raw ':' with
-    | None | Some 0 -> Error `Malformed
-    | Some scheme_end ->
-      let scheme_raw = String.sub raw 0 scheme_end in
-      let authority_start = scheme_end + 3 in
-      if authority_start > String.length raw
-         || scheme_end + 2 >= String.length raw
-         || not (Char.equal raw.[scheme_end + 1] '/')
-         || not (Char.equal raw.[scheme_end + 2] '/')
-      then Error `Malformed
-      else
-        let authority_raw =
-          String.sub raw authority_start (String.length raw - authority_start)
-        in
-        (match scheme_of_string scheme_raw, parse_h2 authority_raw with
-         | Some scheme, Some authority ->
-           Ok ({ authority; scheme } : serialized_origin)
-         | Some _, None | None, _ -> Error `Malformed)
-;;
+let parse_serialized_origin = Http_origin.parse
 
 let serialized_origin_host (origin : serialized_origin) = origin.authority.host
 let serialized_origin_equal

@@ -124,6 +124,21 @@ let test_unknown_keeper_setting_refused exe () = with_workspace (fun root ->
   let output = refuses "an unknown Keeper setting is refused" (run_helper exe root []) in
   reports output "turn.temperatur:")
 
+let test_dev_origin_settings exe () = with_workspace (fun root ->
+  let configure origins =
+    match Toml_line_editor.edit_table_scalar (seed ())
+        ~path:"transport" ~key:"dev_mutation_origins" ~value:(Some origins) with
+    | Ok source -> write_runtime_config root source
+    | Error problem -> fail (Toml_line_editor.unclosed_value_message problem)
+  in
+  configure "http://localhost:4173, http://127.0.0.1:5173/path";
+  let output = refuses "a development Origin with a path is refused" (run_helper exe root []) in
+  reports output "transport.dev_mutation_origins:";
+  List.iter (fun origins ->
+    configure origins;
+    ignore (passes "a valid development Origin list is accepted" (run_helper exe root [])))
+    [" , http://localhost:4173, https://[::1]:5173, "; ""])
+
 (* Boot keeps running a file whose runtime the model catalog does not carry,
    with that runtime off and the Keeper assigned to it unable to run. The
    catalog is a replacement named by AGENT_CORE_MODEL_CATALOG, which boot
@@ -400,6 +415,8 @@ let () =
         (test_relative_base_path_reads_the_file exe);
       test_case "an unknown Keeper setting is refused" `Quick
         (test_unknown_keeper_setting_refused exe);
+      test_case "development Origins are checked before deployment" `Quick
+        (test_dev_origin_settings exe);
       test_case "a degraded boot is refused" `Quick (test_degraded_boot_refused exe);
       test_case "boot seeds a missing runtime.toml" `Quick
         (test_absent_is_seeded_by_boot exe);

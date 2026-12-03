@@ -28,6 +28,7 @@
   keeper_sandbox_config
   masc_network_defaults
   host_address
+  http_origin
   masc_time_constants
   nickname_words
   playground_paths

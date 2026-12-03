@@ -770,10 +770,12 @@ let all =
         ]
       ~category:Transport
       "Public http(s) origin people open for this workspace; unset, the address the listener binds"
-  ; (* The origins are parsed where they are enforced, by
-       [Server_auth_config.resolve], so a malformed entry refuses the boot
-       there and names the entry. *)
-    setting
+  ; setting
+      ~meaning:(fun text ->
+        match Http_origin.parse_csv text with
+        | Ok _ -> Ok ()
+        | Error (`Malformed _) ->
+          Error "expected comma-separated serialized HTTP(S) origins with no paths")
       ~effective:(Reader Env_config_runtime.Transport.dev_mutation_origins)
       ~env_name:Env_config_runtime.Transport.dev_mutation_origins_env
       ~exposure:(Toml_and_env Env_config_runtime.Transport.dev_mutation_origins_toml_key)

@@ -45,22 +45,6 @@ let parse_boolean ~name = function
      | None -> Error (Malformed_boolean { name; raw }))
 ;;
 
-let split_csv_nonempty raw =
-  raw |> String.split_on_char ',' |> List.filter_map String_util.trim_nonempty
-;;
-
-let parse_origins values =
-  let rec loop parsed = function
-    | [] -> Ok (List.rev parsed)
-    | raw :: rest ->
-      (match Server_request_authority.parse_serialized_origin raw with
-       | Ok origin -> loop (origin :: parsed) rest
-       | Error `Malformed ->
-         Error (Malformed_origin { name = loopback_dev_mutation_origins_env; raw }))
-  in
-  loop [] values
-;;
-
 let resolve raw =
   let open Result.Syntax in
   let* anonymous_mutations_allowed =
@@ -69,7 +53,9 @@ let resolve raw =
       raw.allow_anonymous_mutations
   in
   let+ allowlisted_dev_origins =
-    parse_origins (split_csv_nonempty raw.loopback_dev_mutation_origins)
+    Http_origin.parse_csv raw.loopback_dev_mutation_origins
+    |> Result.map_error (fun (`Malformed raw) ->
+      Malformed_origin { name = loopback_dev_mutation_origins_env; raw })
   in
   { anonymous_mutations_allowed; allowlisted_dev_origins }
 ;;

@@ -1,0 +1,85 @@
+(* Otel_config.load reads the OTel settings once, after the server applies
+   runtime.toml. They used to be computed when the module loaded, before any
+   runtime.toml was applied, so an [otel] key in a workspace's runtime.toml
+   did not reach them (#56516). The boot store below stands in for an applied
+   runtime.toml. *)
+
+open Alcotest
+
+(* The environment comes before runtime.toml, so a value there would hide
+   the file's. *)
+let require_unset_environment () =
+  List.iter
+    (fun name ->
+       check (option string) (name ^ " is not in the environment") None (Sys.getenv_opt name))
+    [ Env_config_runtime.Otel.enabled_env; Env_config_runtime.Otel.endpoint_env ]
+;;
+
+let start_from_an_empty_runtime_toml () =
+  require_unset_environment ();
+  Config_boot_overrides.reset_for_tests ()
+;;
+
+let test_nothing_is_read_before_load () =
+  check bool "off before load" false (Otel_config.enabled ());
+  check (option string) "no endpoint before load" None (Otel_config.endpoint ())
+;;
+
+let test_runtime_toml_keys_reach_the_loaded_settings () =
+  start_from_an_empty_runtime_toml ();
+  Config_boot_overrides.set_typed
+    Env_config_runtime.Otel.enabled_env
+    (Config_boot_overrides.Bool true);
+  Config_boot_overrides.set_typed
+    Env_config_runtime.Otel.endpoint_env
+    (Config_boot_overrides.String "http://localhost:9999/");
+  Otel_config.load ();
+  check bool "[otel] enabled" true (Otel_config.enabled ());
+  check
+    (option string)
+    "[otel] endpoint, with the loopback address the exporter dials"
+    (Some "http://127.0.0.1:9999")
+    (Otel_config.endpoint ())
+;;
+
+let test_the_shipped_runtime_toml_fills_unset_keys () =
+  start_from_an_empty_runtime_toml ();
+  Otel_config.load ();
+  check bool "export starts off" false (Otel_config.enabled ());
+  check
+    bool
+    "an address is named, so turning export on needs no other key"
+    true
+    (Option.is_some (Otel_config.endpoint ()))
+;;
+
+let test_a_refused_endpoint_stops_the_load () =
+  start_from_an_empty_runtime_toml ();
+  Config_boot_overrides.set_typed
+    Env_config_runtime.Otel.endpoint_env
+    (Config_boot_overrides.String "http://collector:4318/?token=x");
+  match Otel_config.load () with
+  | () -> fail "an endpoint with a query was accepted"
+  | exception Env_config_core.Config_error (_ : string) -> ()
+;;
+
+let () =
+  run
+    "otel_config"
+    [ ( "load"
+      , [ test_case "nothing is read before load" `Quick test_nothing_is_read_before_load
+        ; test_case
+            "runtime.toml keys reach the loaded settings"
+            `Quick
+            test_runtime_toml_keys_reach_the_loaded_settings
+        ; test_case
+            "the shipped runtime.toml fills unset keys"
+            `Quick
+            test_the_shipped_runtime_toml_fills_unset_keys
+        ; test_case
+            "a refused endpoint stops the load"
+            `Quick
+            test_a_refused_endpoint_stops_the_load
+        ] )
+    ]
+;;

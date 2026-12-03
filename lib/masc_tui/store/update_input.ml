@@ -3900,6 +3900,12 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                             let replayed = Keymap.replay_ime_event norm in
                             if not (is_printable_key replayed) then None
                             else
+                              let picker_listed =
+                                Option.is_none (Model.active_inspector m)
+                                && Nav.equal_workspace m.nav.workspace Nav.Infra
+                                && Nav.equal_infra_tab m.infra.active_tab Nav.Infra_code
+                                && Option.is_some m.infra.code.name_picker
+                              in
                               match key_char_opt replayed.key with
                               | Some "(" when is_knowledge_doc_surface ->
                                   Some (Keymap.Cycle_doc_tab Keymap.Prev)
@@ -3907,6 +3913,21 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                   Some (Keymap.Cycle_doc_tab Keymap.Next)
                               | Some "w" when is_knowledge_doc_surface ->
                                   Some Keymap.Close_doc_tab
+                              | Some "q"
+                                when Option.is_none (Model.active_inspector m)
+                                     && Nav.equal_workspace m.nav.workspace Nav.Infra
+                                     && Nav.equal_infra_tab m.infra.active_tab
+                                          Nav.Infra_code ->
+                                  Some Keymap.Ask_code_name
+                              (* d, h and r ask about the picked name only while
+                                 the names are listed; otherwise they keep their
+                                 meaning (r refreshes). *)
+                              | Some "d" when picker_listed ->
+                                  Some (Keymap.Ask_code_question `Definition)
+                              | Some "h" when picker_listed ->
+                                  Some (Keymap.Ask_code_question `Hover)
+                              | Some "r" when picker_listed ->
+                                  Some (Keymap.Ask_code_question `References)
                               | Some "s"
                               when Option.is_none (Model.active_inspector m)
                                    && ((Nav.equal_workspace m.nav.workspace
@@ -4088,6 +4109,8 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       | Keymap.Toggle_memory_scope
                       | Keymap.Copy_public_url
                       | Keymap.Probe_sandbox
+                      | Keymap.Ask_code_name
+                      | Keymap.Ask_code_question _
                       | Keymap.Refresh_browser_tabs
                       | Keymap.Open_memory_recovery
                       | Keymap.Open_personal_memory

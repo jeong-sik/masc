@@ -49,6 +49,17 @@ type code_right_mode =
   | Code_git_log
   | Code_review
 
+(* A name on the file cursor's line and which start of it the language
+   server is to be asked about. *)
+type name_pick = { name : string; occurrence : int }
+
+type name_picker = {
+  line : int;  (** From 1: the cursor's line when the list opened. *)
+  revision : string;
+  names : name_pick list;
+  selected : int;
+}
+
 type code_state = {
   scope : Wire_infra.workspace_scope;
   expanded_dirs : String_set.t;
@@ -72,6 +83,7 @@ type code_state = {
   lsp_asked : Wire_infra.lsp_request option;
   lsp_answer : Wire_infra.lsp_answer Observed.t;
   lsp_selected_index : int;
+  name_picker : name_picker option;
   git_status :
     (Wire_infra.workspace_scope * Wire_infra.git_status_snapshot) Observed.t;
   git_branches :
@@ -110,6 +122,7 @@ let empty_code_state =
     lsp_asked = None;
     lsp_answer = Observed.absent;
     lsp_selected_index = 0;
+    name_picker = None;
     git_status = Observed.unreported;
     git_branches = Observed.unreported;
     git_worktrees = Observed.unreported;
@@ -1253,7 +1266,15 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
         select_review_change ~delta t
       else if pane_index = 1 then
         match t.code.right_mode with
-        | Code_file ->
+        | Code_file -> (
+            match t.code.name_picker with
+            | Some picker ->
+                (* The list over the file takes the keys while it is open. *)
+                let selected =
+                  clamp_index (List.length picker.names) (picker.selected + delta)
+                in
+                { t with code = { t.code with name_picker = Some { picker with selected } } }
+            | None ->
             let lines =
               match Observed.to_option t.code.open_file with
               | Some (sc, _, fc)
@@ -1284,7 +1305,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
             let file_scroll_offset =
               Store_scroll.clamp_scroll ~max_scroll followed
             in
-            { t with code = { t.code with file_cursor_line; file_scroll_offset } }
+            { t with code = { t.code with file_cursor_line; file_scroll_offset } })
         | Code_search_results ->
             let len =
               match Observed.to_option t.code.search_result with
@@ -1684,7 +1705,7 @@ let lsp_hover_lines t =
 
 let set_code_right_mode right_mode t =
   keep_a_review_selection
-    { t with code = { t.code with right_mode; git_scroll_offset = 0 } }
+    { t with code = { t.code with right_mode; git_scroll_offset = 0; name_picker = None } }
 
 let cycle_code_git_mode t =
   let next =
@@ -1786,6 +1807,7 @@ let set_code_active_file active_file_path t =
         file_scroll_offset = 0;
         file_cursor_line = 0;
         pending_jump_line = None;
+        name_picker = None;
       };
   }
 
@@ -1844,6 +1866,13 @@ let apply_workspace_file ~observed_at ~scope ~path content t =
           file_scroll_offset;
           file_cursor_line;
           pending_jump_line = None;
+          name_picker =
+            (match t.code.name_picker with
+             | Some picker
+               when picker.line = file_cursor_line + 1
+                    && String.equal picker.revision content.revision ->
+                 Some picker
+             | Some _ | None -> None);
         };
     }
 
@@ -1854,6 +1883,94 @@ let open_file_for_current t =
          && path_matches_active_code ~path:p t ->
       Some content
   | Some _ | None -> None
+
+(* --- the names on the cursor's line ------------------------------------- *)
+
+let is_name_start c =
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || Char.equal c '_'
+
+let is_name_char c = is_name_start c || (c >= '0' && c <= '9') || Char.equal c '\''
+
+(* The starts of [needle] in [line] before byte [upto], overlapping ones
+   included: the server finds the asked start by this count
+   ([Lsp_position.columns_of]), not by words. *)
+let starts_before ~line ~needle upto =
+  let n = String.length needle in
+  let rec count i acc =
+    if i >= upto || i + n > String.length line then acc
+    else count (i + 1) (if String.equal (String.sub line i n) needle then acc + 1 else acc)
+  in
+  count 0 0
+
+(* Each name once, at its first start as a whole word, in the order the line
+   gives them. A name is an ASCII identifier ([_] and, inside it, digits and
+   [']); the server decides what it means. *)
+let names_on_line line =
+  let len = String.length line in
+  let rec name_end j = if j < len && is_name_char line.[j] then name_end (j + 1) else j in
+  let rec scan i seen acc =
+    if i >= len then List.rev acc
+    else if is_name_start line.[i] && (i = 0 || not (is_name_char line.[i - 1])) then
+      let j = name_end (i + 1) in
+      let name = String.sub line i (j - i) in
+      if List.exists (String.equal name) seen then scan j seen acc
+      else
+        scan j (name :: seen)
+          ({ name; occurrence = starts_before ~line ~needle:name i + 1 } :: acc)
+    else scan (i + 1) seen acc
+  in
+  scan 0 [] []
+
+type name_picker_refusal =
+  | Picker_not_a_keeper_tree
+  | Picker_no_open_file
+  | Picker_no_name_on_line
+
+let open_name_picker t =
+  match t.code.scope with
+  | Wire_infra.Ws_project | Wire_infra.Ws_repo _ -> Error Picker_not_a_keeper_tree
+  | Wire_infra.Ws_keeper _ -> (
+      match open_file_for_current t with
+      | None -> Error Picker_no_open_file
+      | Some f -> (
+          let line =
+            List.nth_opt (String.split_on_char '\n' f.Wire_infra.content)
+              t.code.file_cursor_line
+          in
+          match Option.map names_on_line line with
+          | None | Some [] -> Error Picker_no_name_on_line
+          | Some names ->
+              Ok
+                {
+                  t with
+                  code =
+                    {
+                      t.code with
+                      name_picker =
+                        Some
+                          { line = t.code.file_cursor_line + 1; revision = f.revision;
+                            names; selected = 0 };
+                    };
+                }))
+
+let close_name_picker t = { t with code = { t.code with name_picker = None } }
+
+let picked_lsp_request ~question t =
+  match t.code.scope, t.code.name_picker, open_file_for_current t with
+  | Wire_infra.Ws_keeper keeper, Some picker, Some f -> (
+      match List.nth_opt picker.names (clamp_index (List.length picker.names) picker.selected) with
+      | Some pick ->
+          Some
+            {
+              Wire_infra.keeper;
+              question;
+              path = f.Wire_infra.path;
+              line = picker.line;
+              symbol = pick.name;
+              occurrence = pick.occurrence;
+            }
+      | None -> None)
+  | (Wire_infra.Ws_project | Wire_infra.Ws_repo _ | Wire_infra.Ws_keeper _), _, _ -> None
 
 let review_diff_rows ~cols t =
   match Observed.to_option t.code.git_diff with
@@ -1981,6 +2098,7 @@ let ask_lsp request t =
       lsp_answer = Observed.unreported;
       lsp_selected_index = 0;
       git_scroll_offset = 0;
+      name_picker = None;
     }
   in
   { t with lsp_generation = generation; code }, { Wire_infra.request; generation }
@@ -1997,7 +2115,7 @@ let clear_lsp t =
   in
   let code =
     { code with right_mode; lsp_asked = None; lsp_answer = Observed.absent;
-      lsp_selected_index = 0 }
+      lsp_selected_index = 0; name_picker = None }
   in
   { t with code }
 

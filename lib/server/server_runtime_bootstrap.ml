@@ -1974,7 +1974,9 @@ let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
 (* The unified multi-account engine on an access its caller published: runs
    owner initialization, activation, state publication, readiness transition,
    and all auxiliary services (gateways, refresh loops, full-health refresh,
-   heap roots, scheduler probe, owner lanes). *)
+   heap roots, scheduler probe, owner lanes). [request_authority] is the
+   listener the full-health refresh dials; without one that refresh does not
+   run. *)
 let start_engine ~sw ~runtime_sw ~env ?input_base_path ?request_authority
     ~accept_store_quarantine access =
   let clock, mono_clock, net, domain_mgr, proc_mgr, fs = init_runtime_context env in
@@ -1982,15 +1984,6 @@ let start_engine ~sw ~runtime_sw ~env ?input_base_path ?request_authority
   clear_server_state ();
   Server_startup_state.reset ();
   let boot_stage = boot_stage_recorder () in
-  let background_request_authority =
-    match request_authority with
-    | Some _ as auth -> auth
-    | None ->
-      Result.to_option
-        (Server_request_authority.of_host_port
-           ~host:"127.0.0.1"
-           ~port:(Env_config_core.masc_http_port_int ()))
-  in
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Switch.run ~name:"engine-initialization" @@ fun _ ->
     owner_initialization @@ fun () ->
@@ -2021,7 +2014,7 @@ let start_engine ~sw ~runtime_sw ~env ?input_base_path ?request_authority
         ~boot_stage
         ~ready_notification:(fun () -> ())
         ~startup_banner:(fun () -> ())
-        ~background_request_authority
+        ~background_request_authority:request_authority
         activated.state);
   start_startup_watchdog ~sw ~clock;
   engine
@@ -2137,7 +2130,10 @@ let run ~sw ~runtime_sw ~env ~address ~port ~judged ?input_base_path ?on_ready
         ~explicit_base_url:(Env_config_core.masc_http_base_url_opt ())
     with
     | Ok policy -> Some (Server_request_authority.projection_context policy)
-    | Error _ -> None
+    | Error _ ->
+      (* The full-health refresh still dials the listener this server binds,
+         on loopback. *)
+      Result.to_option (Server_request_authority.of_host_port ~host:"127.0.0.1" ~port)
   in
   match
     Server_accounts.run ~sw ~env ~address ~port ~lease:judged.lease ?on_ready

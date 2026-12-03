@@ -160,13 +160,22 @@ let test_declarations_reach_the_operator_surface () =
   check (list string) "declared knobs the snapshot omits" [] missing
 ;;
 
+(* The ceiling the listener applies. It does not depend on the address the
+   listener binds, so any address reads it. *)
+let any_listener_port = 1
+
+let applied_max_connections () =
+  (Masc.Http_server_eio.make_config ~port:any_listener_port ~host:"127.0.0.1")
+    .Masc.Http_server_eio.max_connections
+;;
+
 let test_max_connections_matches_the_server () =
   match entry_default ~env_name:"MASC_HTTP_MAX_CONNECTIONS" with
   | [ reported ] ->
     check
       string
       "the snapshot reports the ceiling the HTTP server applies"
-      (string_of_int Masc.Http_server_eio.default_config.Masc.Http_server_eio.max_connections)
+      (string_of_int (applied_max_connections ()))
       reported
   | [] -> fail "MASC_HTTP_MAX_CONNECTIONS is absent from the operator snapshot"
   | many -> failf "MASC_HTTP_MAX_CONNECTIONS appears %d times" (List.length many)
@@ -179,7 +188,7 @@ let test_both_sites_name_the_constant () =
     int
     "the reader resolves to the shared constant"
     Masc_network_defaults.masc_http_default_max_connections
-    Masc.Http_server_eio.default_config.Masc.Http_server_eio.max_connections;
+    (applied_max_connections ());
   check
     string
     "the string form the snapshot uses agrees with the int form"

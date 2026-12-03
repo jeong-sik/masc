@@ -11126,13 +11126,13 @@ let test_shop_receipts_follow_the_buyer () =
   let open_book model =
     let opened, commands = press model "%" in
     let gets = List.filter_map (function
-      | Cmd.Http_get { req = Cmd.Get_shop_receipts { target = asked; generation }; _ } when asked = target -> Some generation
+      | Cmd.Http_get { req = Cmd.Get_shop_receipts { target = asked; generation; _ }; _ } when asked = target -> Some generation
       | _ -> None) (Cmd.flatten commands) in
     match gets with [generation] -> opened, generation | _ -> Alcotest.fail "open must request this buyer exactly once"
   in
   let opened, generation = open_book model in
   let http_reply (m : Model.t) ~epoch generation result = fst (Update.step ~now:t1 m
-    (Msg.Http_reply { epoch; reply = Msg.Reply_shop_receipts { target; generation; result }})) in
+    (Msg.Http_reply { epoch; reply = Msg.Reply_shop_receipts { target; generation; before_seq = None; result }})) in
   let reply (m : Model.t) generation = http_reply m ~epoch:m.epoch generation in
   let book (m : Model.t) = Work_store.receipt_book_for target m.work in
   let selected m = Option.bind (book m) Work_store.selected_receipt in
@@ -11146,6 +11146,26 @@ let test_shop_receipts_follow_the_buyer () =
                  && browsed.work.preview_item = Some item && Work_store.wardrobe_request target browsed.work = None
                  && not (List.exists (function Cmd.Http_post _ -> true | _ -> false) (Cmd.flatten cmds))
      | None -> false);
+  let with_more = reply opened generation (Ok { purchases with next_before_seq = Some 3 }) in
+  let at_end, _ = press with_more "<" in
+  let fetching_older, page_cmds = press at_end "<" in
+  let page_generation = List.find_map
+      (function
+       | Cmd.Http_get { req = Cmd.Get_shop_receipts { generation; before_seq = Some 3; _ }; _ } ->
+           Some generation
+       | _ -> None)
+      (Cmd.flatten page_cmds) in
+  let older = Result.get_ok (decode target.keeper [row 2 "crown" "5"]) in
+  let page_generation = Option.get page_generation in
+  let paged = fst (Update.step ~now:t1 fetching_older
+      (Msg.Http_reply { epoch = fetching_older.epoch;
+        reply = Msg.Reply_shop_receipts { target; generation = page_generation;
+          before_seq = Some 3; result = Ok older } })) in
+  Alcotest.(check (option int)) "paging selects the first older receipt"
+    (Some 2) (Option.map (fun (r : Wire_wardrobe.receipt) -> r.seq) (selected paged));
+  let back, _ = press paged ">" in
+  Alcotest.(check (option int)) "going newer still reaches the earlier page"
+    (Some 3) (Option.map (fun (r : Wire_wardrobe.receipt) -> r.seq) (selected back));
   let refresh (m : Model.t) =
     Update.step ~now:t1 m (Msg.Sse_event { epoch = m.epoch; event = Msg.Sse_observer_delivery
       { cursor = None; decoded = Wire_observer.Event
@@ -11169,7 +11189,7 @@ let test_shop_receipts_follow_the_buyer () =
     (selected failed = selected browsed &&
      match book failed with
      | Some { receipts = Observed.Value { data; freshness = Stale; reading = Read_failed _; _ }; _ } ->
-         data = purchases
+         data = purchases.rows
      | Some _ | None -> false);
   let retrying, retry_generation = refresh_book failed in
   let new_purchases = Result.get_ok (decode target.keeper [row 9 "crown" "0"; free; paid]) in
@@ -11178,7 +11198,7 @@ let test_shop_receipts_follow_the_buyer () =
     (selected recovered = selected browsed &&
      match book recovered with
      | Some { receipts = Observed.Value { data; freshness = Fresh; reading = Idle; _ }; _ } ->
-         data = new_purchases
+         data = new_purchases.rows
      | Some _ | None -> false);
   let refreshing, refresh_generation = refresh_book recovered in
   List.iter (fun status ->

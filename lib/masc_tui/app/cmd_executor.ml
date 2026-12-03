@@ -1766,9 +1766,9 @@ let rec execute_get t ~epoch req =
                    ~decode:Wire_work.decode_gate_snapshot)
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_shop_receipts { target; generation } ->
-            let result = fetch_and_decode_get t ~path ~decode:(Wire_wardrobe.decode_receipts target) in
-            Msg.Http_reply { epoch; reply = Msg.Reply_shop_receipts { target; generation; result } }
+        | Cmd.Get_shop_receipts { target; generation; before_seq } ->
+            let result = fetch_and_decode_get t ~path ~decode:(Wire_wardrobe.decode_receipts ?before_seq target) in
+            Msg.Http_reply { epoch; reply = Msg.Reply_shop_receipts { target; generation; before_seq; result } }
         | Cmd.Get_keeper_items { target; generation } ->
             let result = fetch_and_decode_get t ~path ~decode:(Wire_wardrobe.decode target) in
             Msg.Http_reply { epoch; reply = Msg.Reply_keeper_items { target; generation; result } }

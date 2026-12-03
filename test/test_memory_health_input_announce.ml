@@ -408,7 +408,7 @@ let test_world_writer_never_waits_for_sse_fanout () =
     | `Assoc fields ->
       List.assoc_opt "type" fields = Some (`String Workspace_dataset_event.event_type)
       && Result.fold ~error:(fun _ -> false)
-           ~ok:(fun dataset -> Workspace_dataset_event.kind dataset = Workspace_dataset_event.Kind.World_memory)
+           ~ok:(fun dataset -> Workspace_dataset_event.kind dataset = `World_memory)
            (Workspace_dataset_event.of_fields fields)
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
   in

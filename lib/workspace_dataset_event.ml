@@ -1,4 +1,4 @@
-let event_type = "workspace_dataset_changed"
+let event_type = Sse_event.Workspace_dataset.event_type
 
 type browser_view =
   | Read
@@ -42,98 +42,35 @@ type dataset =
   | Lane_addons of { instance_id : string }
   | Browser_observation of browser_observation
 
-module Kind = struct
-  type t =
-    | Repositories
-    | Candle_ledger
-    | Candle_shop_receipts
-    | Backlog
-    | Verification_requests
-    | Keeper_metrics
-    | Harness_verdicts
-    | Goals
-    | Runtime_config
-    | Keeper_oauth_attempts
-    | Clients
-    | Account_emails
-    | Provider_usage
-    | Provider_standing
-    | Keeper_costs
-    | Runtime_probe
-    | Runtime_metrics
-    | Lanes
-    | Machine_live
-    | Memory_health
-    | World_memory
-    | Play_seats
-    | Dashboard_observation
-    | Play_room
-    | Lane_addons
-    | Browser_observation
-  [@@deriving enumerate]
+let kind : dataset -> Sse_event.Workspace_dataset.kind = function
+  | Repositories -> `Repositories
+  | Candle_ledger -> `Candle_ledger
+  | Candle_shop_receipts -> `Candle_shop_receipts
+  | Backlog -> `Backlog
+  | Verification_requests -> `Verification_requests
+  | Keeper_metrics _ -> `Keeper_metrics
+  | Harness_verdicts -> `Harness_verdicts
+  | Goals -> `Goals
+  | Runtime_config -> `Runtime_config
+  | Keeper_oauth_attempts _ -> `Keeper_oauth_attempts
+  | Clients -> `Clients
+  | Account_emails -> `Account_emails
+  | Provider_usage -> `Provider_usage
+  | Provider_standing -> `Provider_standing
+  | Keeper_costs -> `Keeper_costs
+  | Runtime_probe -> `Runtime_probe
+  | Runtime_metrics -> `Runtime_metrics
+  | Lanes -> `Lanes
+  | Machine_live _ -> `Machine_live
+  | Memory_health _ -> `Memory_health
+  | World_memory -> `World_memory
+  | Play_seats -> `Play_seats
+  | Dashboard_observation _ -> `Dashboard_observation
+  | Play_room _ -> `Play_room
+  | Lane_addons _ -> `Lane_addons
+  | Browser_observation _ -> `Browser_observation
 
-  let to_wire = function
-    | Repositories -> "repositories"
-    | Candle_ledger -> "candle_ledger"
-    | Candle_shop_receipts -> "candle_shop_receipts"
-    | Backlog -> "backlog"
-    | Verification_requests -> "verification_requests"
-    | Keeper_metrics -> "keeper_metrics"
-    | Harness_verdicts -> "harness_verdicts"
-    | Goals -> "goals"
-    | Runtime_config -> "runtime_config"
-    | Keeper_oauth_attempts -> "keeper_oauth_attempts"
-    | Clients -> "clients"
-    | Account_emails -> "account_emails"
-    | Provider_usage -> "provider_usage"
-    | Provider_standing -> "provider_standing"
-    | Keeper_costs -> "keeper_costs"
-    | Runtime_probe -> "runtime_probe"
-    | Runtime_metrics -> "runtime_metrics"
-    | Lanes -> "lanes"
-    | Machine_live -> "machine_live"
-    | Memory_health -> "memory_health"
-    | World_memory -> "world_memory"
-    | Play_seats -> "play_seats"
-    | Dashboard_observation -> "dashboard_observation"
-    | Play_room -> "play_room"
-    | Lane_addons -> "lane_addons"
-    | Browser_observation -> "browser_observation"
-
-  (* [to_wire] is the one place a dataset name is spelled; [of_wire] reads the
-     names back through [all]. *)
-  let of_wire wire = List.find_opt (fun kind -> String.equal (to_wire kind) wire) all
-end
-
-let kind = function
-  | Repositories -> Kind.Repositories
-  | Candle_ledger -> Kind.Candle_ledger
-  | Candle_shop_receipts -> Kind.Candle_shop_receipts
-  | Backlog -> Kind.Backlog
-  | Verification_requests -> Kind.Verification_requests
-  | Keeper_metrics _ -> Kind.Keeper_metrics
-  | Harness_verdicts -> Kind.Harness_verdicts
-  | Goals -> Kind.Goals
-  | Runtime_config -> Kind.Runtime_config
-  | Keeper_oauth_attempts _ -> Kind.Keeper_oauth_attempts
-  | Clients -> Kind.Clients
-  | Account_emails -> Kind.Account_emails
-  | Provider_usage -> Kind.Provider_usage
-  | Provider_standing -> Kind.Provider_standing
-  | Keeper_costs -> Kind.Keeper_costs
-  | Runtime_probe -> Kind.Runtime_probe
-  | Runtime_metrics -> Kind.Runtime_metrics
-  | Lanes -> Kind.Lanes
-  | Machine_live _ -> Kind.Machine_live
-  | Memory_health _ -> Kind.Memory_health
-  | World_memory -> Kind.World_memory
-  | Play_seats -> Kind.Play_seats
-  | Dashboard_observation _ -> Kind.Dashboard_observation
-  | Play_room _ -> Kind.Play_room
-  | Lane_addons _ -> Kind.Lane_addons
-  | Browser_observation _ -> Kind.Browser_observation
-
-let dataset_to_wire dataset = Kind.to_wire (kind dataset)
+let dataset_to_wire dataset = Sse_event.Workspace_dataset.kind_to_wire (kind dataset)
 let dataset_name = dataset_to_wire
 
 let scene_view_name = function
@@ -278,42 +215,42 @@ let machine_of_fields fields =
 let of_fields fields =
   match List.assoc_opt "dataset" fields with
   | Some (`String name) ->
-    (match Kind.of_wire name with
+    (match Sse_event.Workspace_dataset.kind_of_wire name with
      | None -> Error (event_type ^ " names an unknown dataset " ^ name)
-     | Some Kind.Repositories -> Ok Repositories
-     | Some Kind.Candle_ledger -> Ok Candle_ledger
-     | Some Kind.Candle_shop_receipts -> Ok Candle_shop_receipts
-     | Some Kind.Backlog -> Ok Backlog
-     | Some Kind.Verification_requests -> Ok Verification_requests
-     | Some Kind.Keeper_metrics ->
+     | Some `Repositories -> Ok Repositories
+     | Some `Candle_ledger -> Ok Candle_ledger
+     | Some `Candle_shop_receipts -> Ok Candle_shop_receipts
+     | Some `Backlog -> Ok Backlog
+     | Some `Verification_requests -> Ok Verification_requests
+     | Some `Keeper_metrics ->
        Result.map (fun keeper -> Keeper_metrics { keeper }) (keeper_of_fields name fields)
-     | Some Kind.Harness_verdicts -> Ok Harness_verdicts
-     | Some Kind.Goals -> Ok Goals
-     | Some Kind.Runtime_config -> Ok Runtime_config
-     | Some Kind.Keeper_oauth_attempts ->
+     | Some `Harness_verdicts -> Ok Harness_verdicts
+     | Some `Goals -> Ok Goals
+     | Some `Runtime_config -> Ok Runtime_config
+     | Some `Keeper_oauth_attempts ->
        Result.map (fun keeper -> Keeper_oauth_attempts { keeper }) (keeper_of_fields name fields)
-     | Some Kind.Clients -> Ok Clients
-     | Some Kind.Account_emails -> Ok Account_emails
-     | Some Kind.Provider_usage -> Ok Provider_usage
-     | Some Kind.Provider_standing -> Ok Provider_standing
-     | Some Kind.Keeper_costs -> Ok Keeper_costs
-     | Some Kind.Runtime_probe -> Ok Runtime_probe
-     | Some Kind.Runtime_metrics -> Ok Runtime_metrics
-     | Some Kind.Lanes -> Ok Lanes
-     | Some Kind.Machine_live ->
+     | Some `Clients -> Ok Clients
+     | Some `Account_emails -> Ok Account_emails
+     | Some `Provider_usage -> Ok Provider_usage
+     | Some `Provider_standing -> Ok Provider_standing
+     | Some `Keeper_costs -> Ok Keeper_costs
+     | Some `Runtime_probe -> Ok Runtime_probe
+     | Some `Runtime_metrics -> Ok Runtime_metrics
+     | Some `Lanes -> Ok Lanes
+     | Some `Machine_live ->
        Result.map (fun machine -> Machine_live { machine }) (machine_of_fields fields)
-     | Some Kind.Memory_health ->
+     | Some `Memory_health ->
        Result.map (fun keeper -> Memory_health { keeper }) (keeper_of_fields name fields)
-     | Some Kind.World_memory -> Ok World_memory
-     | Some Kind.Play_seats -> Ok Play_seats
-     | Some Kind.Dashboard_observation ->
+     | Some `World_memory -> Ok World_memory
+     | Some `Play_seats -> Ok Play_seats
+     | Some `Dashboard_observation ->
        Sse_event.dashboard_observation_changed_payload_of_json (`Assoc fields)
        |> Result.map (fun payload -> Dashboard_observation payload)
-     | Some Kind.Play_room ->
+     | Some `Play_room ->
        Result.map (fun machine -> Play_room { machine }) (machine_of_fields fields)
-     | Some Kind.Lane_addons ->
+     | Some `Lane_addons ->
        Result.map (fun instance_id -> Lane_addons { instance_id }) (instance_of_fields fields)
-     | Some Kind.Browser_observation ->
+     | Some `Browser_observation ->
        Result.map (fun observation -> Browser_observation observation)
           (browser_observation_of_fields fields))
   | Some _ | None -> Error (event_type ^ " carries no dataset name")

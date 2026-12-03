@@ -79,3 +79,30 @@ module Internal_agent_runs = struct
     `Assoc [ "type", `String event_type; "registry", `String (registry_to_wire registry) ]
   ;;
 end
+
+module Workspace_dataset = struct
+  let event_type = "workspace_dataset_changed"
+
+  type kind = Sse_event_t.workspace_dataset_kind
+
+  (* atdgen writes a variant without an argument as a JSON string, so the
+     name is the content of that string. No kind has an argument; one that
+     gained an argument would have no single name to return. *)
+  let kind_to_wire (kind : kind) =
+    match
+      Yojson.Safe.from_string (Sse_event_j.string_of_workspace_dataset_kind kind)
+    with
+    | `String name -> name
+    | `Assoc _ | `List _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null ->
+      invalid_arg "Sse_event.Workspace_dataset.kind_to_wire: kind is not a bare name"
+  ;;
+
+  let kind_of_wire name : kind option =
+    match
+      Sse_event_j.workspace_dataset_kind_of_string
+        (Yojson.Safe.to_string (`String name))
+    with
+    | kind -> Some kind
+    | exception (Atdgen_runtime.Oj_run.Error _ | Yojson.Json_error _) -> None
+  ;;
+end

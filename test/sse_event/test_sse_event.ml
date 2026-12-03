@@ -139,6 +139,83 @@ let test_internal_agent_runs_registry_reads_back () =
   Alcotest.(check bool) "unknown word" true (Runs.registry_of_wire "elsewhere" = None)
 ;;
 
+module Dataset = Sse_event.Workspace_dataset
+
+(* Every name a workspace_dataset_changed frame carries, spelled out by hand,
+   so a changed spelling fails here. *)
+let dataset_names : (Dataset.kind * string) list =
+  [ `Repositories, "repositories"
+  ; `Candle_ledger, "candle_ledger"
+  ; `Candle_shop_receipts, "candle_shop_receipts"
+  ; `Backlog, "backlog"
+  ; `Verification_requests, "verification_requests"
+  ; `Keeper_metrics, "keeper_metrics"
+  ; `Harness_verdicts, "harness_verdicts"
+  ; `Goals, "goals"
+  ; `Runtime_config, "runtime_config"
+  ; `Keeper_oauth_attempts, "keeper_oauth_attempts"
+  ; `Clients, "clients"
+  ; `Account_emails, "account_emails"
+  ; `Provider_usage, "provider_usage"
+  ; `Provider_standing, "provider_standing"
+  ; `Keeper_costs, "keeper_costs"
+  ; `Runtime_probe, "runtime_probe"
+  ; `Runtime_metrics, "runtime_metrics"
+  ; `Lanes, "lanes"
+  ; `Machine_live, "machine_live"
+  ; `Memory_health, "memory_health"
+  ; `World_memory, "world_memory"
+  ; `Play_seats, "play_seats"
+  ; `Play_room, "play_room"
+  ; `Lane_addons, "lane_addons"
+  ; `Browser_observation, "browser_observation"
+  ; `Dashboard_observation, "dashboard_observation"
+  ]
+;;
+
+(* A kind added to the type and not named in this match stops this file
+   compiling, which is the cue to add its name to [dataset_names]. *)
+let _ : Dataset.kind -> unit = function
+  | `Repositories
+  | `Candle_ledger
+  | `Candle_shop_receipts
+  | `Backlog
+  | `Verification_requests
+  | `Keeper_metrics
+  | `Harness_verdicts
+  | `Goals
+  | `Runtime_config
+  | `Keeper_oauth_attempts
+  | `Clients
+  | `Account_emails
+  | `Provider_usage
+  | `Provider_standing
+  | `Keeper_costs
+  | `Runtime_probe
+  | `Runtime_metrics
+  | `Lanes
+  | `Machine_live
+  | `Memory_health
+  | `World_memory
+  | `Play_seats
+  | `Play_room
+  | `Lane_addons
+  | `Browser_observation
+  | `Dashboard_observation -> ()
+;;
+
+let test_workspace_dataset_names () =
+  List.iter
+    (fun (kind, name) ->
+       Alcotest.(check string) "name written" name (Dataset.kind_to_wire kind);
+       Alcotest.(check bool)
+         "name read back"
+         true
+         (Dataset.kind_of_wire name = Some kind))
+    dataset_names;
+  Alcotest.(check bool) "unknown name" true (Dataset.kind_of_wire "elsewhere" = None)
+;;
+
 let () =
   Alcotest.run
     "sse_event"
@@ -157,5 +234,7 @@ let () =
         ; Alcotest.test_case "registry reads back" `Quick
             test_internal_agent_runs_registry_reads_back
         ] )
+    ; ( "workspace dataset"
+      , [ Alcotest.test_case "names" `Quick test_workspace_dataset_names ] )
     ]
 ;;

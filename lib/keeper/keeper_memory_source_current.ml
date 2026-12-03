@@ -587,7 +587,7 @@ let upsert_file_fact
          "source-bound memory timestamp must be finite and non-negative")
   else
       let molt_outcome = ref None in
-      let propose incoming_source previous =
+      let propose incoming_source (previous : t option) =
         let previous_facts, previous_invalidations, revision, first_seen =
           match previous with
           | None -> [], [], 1, now

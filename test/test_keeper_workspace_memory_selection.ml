@@ -358,7 +358,7 @@ let test_host_refreshes_one_snapshot_per_phase_for_many_candidates () =
 
 let test_host_binds_mvcc_candidates_details_and_publication () =
   let module Ledger = Masc.Workspace_memory_ledger in
-  let module Host = Masc.Keeper_workspace_memory_host_recall.For_testing in
+  let module Host = Masc.Keeper_workspace_memory_host_recall in
   let base_path = Filename.temp_dir "workspace-recall-mvcc-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     (match Ledger.save ~base_path Ledger.empty with
@@ -379,7 +379,7 @@ let test_host_binds_mvcc_candidates_details_and_publication () =
     ignore (upsert ~scope:"keeper:allowed" ~keeper_id:"allowed" "Private rule");
     ignore (upsert ~scope:"workspace" ~keeper_id:"excluded" "Excluded source rule");
     let collect ~evaluate =
-      Host.collect_from_store ~base_path ~is_excluded:(String.equal "excluded") ~evaluate ~purpose
+      Host.For_testing.collect_from_store ~base_path ~is_excluded:(String.equal "excluded") ~evaluate ~purpose
     in
     let checked_evaluate ~state ~questions =
       let open Yojson.Safe.Util in
@@ -399,6 +399,34 @@ let test_host_binds_mvcc_candidates_details_and_publication () =
          (List.map (fun row -> row |> member "sources" |> member "id" |> to_string) selected);
        Alcotest.(check int) "excluded source is withheld" 1
          (result |> member "source_policy_withheld_count" |> to_int));
+    Prompt_registry.set_markdown_dir (Masc_test_deps.source_path "config/prompts");
+    let prepare () =
+      match Host.For_testing.prepare_from_store ~base_path
+        ~is_excluded:(String.equal "excluded") ~evaluate:checked_evaluate ~purpose
+        ~validate:(fun _ -> Ok ()) ~retain:(fun ~reason:_ ~payload:_ -> Ok ()) with
+      | Ok prepared -> prepared
+      | Error detail -> Alcotest.fail detail
+    in
+    let prepared = prepare () in
+    let original = Host.render_prepared_with_evidence prepared in
+    let exact : Host.delivered_fact =
+      { fact_id = public.fact_id; revision = public.revision
+      ; updated_seq = public.updated_seq; claim = public.claim }
+    in
+    Alcotest.(check bool) "render carries the exact selected public version" true
+      (original.world_facts = [exact] && String_util.contains_substring original.text exact.claim);
+    let refusal = Agent_core.Error.Api (ContextOverflow {message="fixture";limit=None}) in
+    (match Host.defer_for_capacity prepared ~refusal with
+     | Ok Masc.Keeper_memory_delivery_reprojection.Reprojected -> ()
+     | Ok Unchanged | Error _ -> Alcotest.fail "the selected projection did not shrink");
+    let reduced = Host.render_prepared_with_evidence prepared in
+    Alcotest.(check bool) "deferred records have no rendered fact evidence" true
+      (reduced.world_facts = [] && not (String_util.contains_substring reduced.text exact.claim));
+    with_prompt_override Prompt_names.keeper_context_workspace_memory_host_selected
+      "Shared memory instructions only" (fun () ->
+        let omitted = Host.render_prepared_with_evidence (prepare ()) in
+        Alcotest.(check bool) "a template without the payload emits no fact evidence" true
+          (omitted.world_facts = [] && not (String_util.contains_substring omitted.text exact.claim)));
     let evaluate ~state ~questions =
       let result = checked_evaluate ~state ~questions in
       ignore (upsert ~scope:"workspace" ~keeper_id:"allowed" "New shared fact during evaluation");

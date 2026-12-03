@@ -1193,7 +1193,7 @@ let test_maintenance_preserves_sole_snapshot_media_owner () =
       {keeper="reviewer";trace_id="snapshot-media";absolute_turn=1;
        turn_ref=Ids.Turn_ref.make ~trace_id:"snapshot-media" ~absolute_turn:1;
        runtime_profile="fixture";captured_at=1.;reply_request_node_id=None;
-       automatic_memory_digest=None;
+       automatic_memory_digest=None;automatic_world_recall=None;
        wire=Llm_provider.Request_wire_observer.observation ~capture_id:None
          ~provider:"fixture" ~model:"fixture" ~http_codec:"fixture" ~stream:false ~body:"{}";
        system_prompt=None;tool_schemas=[];

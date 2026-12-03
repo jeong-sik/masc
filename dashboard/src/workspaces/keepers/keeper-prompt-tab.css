@@ -839,6 +839,11 @@
   justify-self: start;
 }
 
+.kpt-input-memory-matches > .kpt-world-evidence {
+  display: grid;
+  gap: var(--sp-1);
+}
+
 .kpt-automatic-formation {
   margin-inline: var(--sp-2);
 }

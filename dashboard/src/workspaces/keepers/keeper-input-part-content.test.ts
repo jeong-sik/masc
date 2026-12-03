@@ -1,10 +1,11 @@
 import { html } from 'htm/preact'
 import { fireEvent, render, waitFor, within } from '@testing-library/preact'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { AutomaticMemoryDigest, ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
+import type { AutomaticMemoryDigest, AutomaticWorldRecall, ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import { KeeperInputPartContent } from './keeper-input-part-content'
 import { KeeperProviderInputParts } from './keeper-provider-input-parts'
 import { KeeperAutomaticMemoryFormation } from './keeper-reply-memory-formation'
+import { KeeperAutomaticWorldRecall } from './keeper-reply-world-memory'
 
 const firstSeen = '2026-12-01T08:20:14Z'
 const lastSeen = '2026-12-03T12:34:56Z'
@@ -22,6 +23,16 @@ const worldFact = {
 }
 const worldLabel = '답변 당시 월드 메모리'
 const currentWorldLink = '현재 월드 메모리에서 같은 기록 보기'
+const automaticWorldLabel = '답변에 자동 포함된 월드 메모리'
+const secondWorldFact = {
+  fact_id: 'wf_syn_' + 'c'.repeat(16), claim: '공용 검수는 두 번 진행합니다.', revision: 1, updated_seq: 156,
+}
+const worldRecall: AutomaticWorldRecall = {
+  partIndex: 1,
+  facts: [worldFact, secondWorldFact].map(({ fact_id, revision, updated_seq }) => ({
+    factId: fact_id, revision, updatedSeq: updated_seq,
+  })),
+}
 
 function worldLookup(fact: typeof worldFact & { scope?: string; lifecycle?: string } = worldFact) {
   return {
@@ -45,6 +56,13 @@ function capturedWorld(blocks = [worldToolBlock()], role = 'tool', call = 'actua
 
 function worldProof(overrides: Record<string, unknown> = {}) {
   return Response.json({ schema: 'masc.reply-world-fact.v1', turn_ref: capturedReply.turnRef, index: 8, fact: worldFact, ...overrides })
+}
+
+function worldRecallProof(overrides: Record<string, unknown> = {}) {
+  return {
+    schema: 'masc.reply-automatic-world-recall.v1', turn_ref: capturedReply.turnRef, index: worldRecall.partIndex,
+    facts: [worldFact, secondWorldFact], ...overrides,
+  }
 }
 
 function currentMemory(overrides: Record<string, unknown> = {}) {
@@ -215,6 +233,120 @@ describe('captured World Memory input evidence', () => {
   })
 })
 
+describe('automatic World Memory recall in a captured reply', () => {
+  it('marks only the bound system context and loads the ordered historical facts on disclosure', async () => {
+    const context = JSON.stringify({ role: 'user', origin: 'system_context', content_blocks: [{ type: 'text', text: '월드 컨텍스트 원문' }] })
+    const part: ProviderInputPart = {
+      kind: 'message', index: worldRecall.partIndex, role: 'user',
+      bytes: new TextEncoder().encode(context).length, sha256: 'b'.repeat(64),
+    }
+    const snapshot: ProviderInputSnapshot = {
+      ...capturedReply, traceId: 'trace', absoluteTurn: 48, runtimeProfile: 'local', capturedAt: 1800000200,
+      wire: {
+        phase: 'Pre_dispatch_serialization', captureId: null, provider: 'ollama', model: 'model',
+        httpCodec: 'chat', stream: false, bodyBytes: part.bytes, bodySha256: 'c'.repeat(64),
+      },
+      parts: [
+        { kind: 'message', role: 'user', index: 0, bytes: 4, sha256: 'd'.repeat(64) },
+        part,
+      ],
+      replyRequest: { nodeId: 'provider-48' }, automaticMemoryDigest: null, automaticWorldRecall: worldRecall,
+    }
+    const request = vi.fn<(input: string) => Promise<Response>>().mockImplementation(async (input) => {
+      if (input.includes('/memory-formation?')) return Response.json(worldRecallProof())
+      return Response.json({
+        dashboard_surface: '/api/v1/keepers/:name/provider-input/part', schema: 'masc.provider-input-part.v1',
+        keeper: capturedReply.keeper, turn_ref: capturedReply.turnRef, part, text: context,
+      })
+    })
+    vi.stubGlobal('fetch', request)
+    const view = render(html`<${KeeperProviderInputParts} snapshot=${snapshot} />`)
+    expect(view.queryByText('월드 메모리가 포함된 시스템 컨텍스트')).toBeNull()
+    view.rerender(html`<${KeeperProviderInputParts} snapshot=${snapshot} showReplyEvidence=${true} />`)
+    const [regular, marked] = view.getAllByTestId('keeper-prompt-part') as HTMLDetailsElement[]
+    expect(within(regular!).queryByText('월드 메모리가 포함된 시스템 컨텍스트')).toBeNull()
+    expect(within(marked!).getByText('월드 메모리가 포함된 시스템 컨텍스트')).toBeTruthy()
+    expect(within(marked!).getByText('2개')).toBeTruthy()
+    expect(request).not.toHaveBeenCalled()
+    marked!.open = true
+    const disclosure = await within(marked!).findByRole('button', { name: automaticWorldLabel })
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false')
+    expect(view.queryByText(worldFact.claim)).toBeNull()
+    expect(marked!.textContent).not.toContain('월드 컨텍스트 원문')
+    expect(within(marked!).queryByText('캡처 원문')).toBeNull()
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls[0]?.[0]).toContain('/provider-input/part?')
+    fireEvent.click(disclosure)
+    const batch = await view.findByRole('list', { name: '자동으로 포함된 공유 기억' })
+    const [first, second] = within(batch).getAllByRole('listitem')
+    expect(within(first!).getByText(worldFact.claim)).toBeTruthy()
+    expect(within(first!).getByText('버전 3')).toBeTruthy()
+    expect(within(second!).getByText(secondWorldFact.claim)).toBeTruthy()
+    expect(within(second!).getByText('버전 1')).toBeTruthy()
+    const firstLink = within(batch).getByRole('link', { name: currentWorldLink, description: worldFact.claim })
+    const secondLink = within(batch).getByRole('link', { name: currentWorldLink, description: secondWorldFact.claim })
+    expect(firstLink.getAttribute('href')).toBe(`#/knowledge/memory?claim=${worldFact.fact_id}`)
+    expect(secondLink.getAttribute('href')).toBe(`#/knowledge/memory?claim=${secondWorldFact.fact_id}`)
+    expect(batch.textContent).not.toContain(worldFact.fact_id)
+    expect(request).toHaveBeenCalledTimes(2)
+    const url = new URL(request.mock.calls[1]![0], 'http://localhost')
+    expect(url.pathname).toBe('/api/v1/keepers/test-keeper/provider-input/memory-formation')
+    expect(Object.fromEntries(url.searchParams)).toEqual({ origin: 'world_recall', turn_ref: capturedReply.turnRef, index: '1' })
+    expect(marked!.textContent).not.toContain('월드 컨텍스트 원문')
+    const rawContext = within(marked!).getByText('전체 시스템 컨텍스트').closest('details')!
+    rawContext.open = true
+    await waitFor(() => expect(rawContext.querySelector('pre')?.textContent).toBe(context))
+    rawContext.open = false
+    await waitFor(() => expect(rawContext.querySelector('pre')).toBeNull())
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    { schema: 'masc.reply-world-fact.v1' },
+    { turn_ref: 'trace#49' },
+    { index: 2 },
+    { facts: [secondWorldFact, worldFact] },
+    { facts: [worldFact] },
+    { facts: [worldFact, { ...secondWorldFact, fact_id: worldFact.fact_id }] },
+    { facts: [worldFact, { ...secondWorldFact, revision: 2 }] },
+    { facts: [worldFact, { ...secondWorldFact, updated_seq: 157 }] },
+  ])('keeps all claims and links hidden when batch evidence disagrees %j', async (response) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(worldRecallProof(response))))
+    const view = render(html`<${KeeperAutomaticWorldRecall} ...${capturedReply} recall=${worldRecall} />`)
+    fireEvent.click(view.getByRole('button', { name: automaticWorldLabel }))
+    expect(await view.findByText('답변 당시 기록을 확인할 수 없어요.')).toBeTruthy()
+    expect(view.queryByText(worldFact.claim)).toBeNull()
+    expect(view.queryByRole('link', { name: currentWorldLink })).toBeNull()
+  })
+
+  it('aborts on close and changing replies without preloading new evidence or displaying a late response', async () => {
+    const attempts: { signal: AbortSignal; resolve: (response: Response) => void }[] = []
+    vi.stubGlobal('fetch', vi.fn((_input: string, init: RequestInit) => new Promise<Response>((resolve) => {
+      attempts.push({ signal: init.signal!, resolve })
+    })))
+    const view = render(html`<${KeeperAutomaticWorldRecall} ...${capturedReply} recall=${worldRecall} />`)
+    const disclosure = () => view.getByRole('button', { name: automaticWorldLabel })
+    fireEvent.click(disclosure())
+    await waitFor(() => expect(attempts).toHaveLength(1))
+    fireEvent.click(disclosure())
+    expect(attempts[0]?.signal.aborted).toBe(true)
+    fireEvent.click(disclosure())
+    await waitFor(() => expect(attempts).toHaveLength(2))
+    const nextReply = { ...capturedReply, turnRef: 'trace#49' }
+    view.rerender(html`<${KeeperAutomaticWorldRecall} ...${nextReply} recall=${worldRecall} />`)
+    expect(attempts[1]?.signal.aborted).toBe(true)
+    expect(disclosure().getAttribute('aria-expanded')).toBe('false')
+    expect(attempts).toHaveLength(2)
+    fireEvent.click(disclosure())
+    await waitFor(() => expect(attempts).toHaveLength(3))
+    attempts[0]?.resolve(Response.json(worldRecallProof()))
+    attempts[1]?.resolve(Response.json(worldRecallProof()))
+    attempts[2]?.resolve(new Response(null, { status: 404 }))
+    expect(await view.findByText('답변 당시 기록을 확인할 수 없어요.')).toBeTruthy()
+    expect(view.queryByRole('link', { name: currentWorldLink })).toBeNull()
+  })
+})
+
 describe('captured memory input evidence', () => {
   it('reads dates and versions from each captured row and keeps mixed results and the exact original', () => {
     const capture = capturedSearch([
@@ -327,7 +459,7 @@ describe('captured memory input evidence', () => {
         phase: 'Pre_dispatch_serialization', captureId: 'capture-48', provider: 'ollama', model: 'model',
         httpCodec: 'chat', stream: false, bodyBytes: capture.part.bytes, bodySha256: 'c'.repeat(64),
       },
-      parts: [capture.part], replyRequest: { nodeId: 'provider-48' }, automaticMemoryDigest: null,
+      parts: [capture.part], replyRequest: { nodeId: 'provider-48' }, automaticMemoryDigest: null, automaticWorldRecall: null,
     }
     let formationSignal: AbortSignal | null = null
     vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
@@ -422,7 +554,7 @@ describe('automatic memory formation in a captured reply', () => {
         httpCodec: 'chat', stream: false, bodyBytes: part.bytes, bodySha256: 'c'.repeat(64),
       },
       parts: [{ kind: 'system_prompt', index: 0, bytes: 4, sha256: 'd'.repeat(64) }, part],
-      replyRequest: { nodeId: 'provider-48' }, automaticMemoryDigest: automaticDigest,
+      replyRequest: { nodeId: 'provider-48' }, automaticMemoryDigest: automaticDigest, automaticWorldRecall: null,
     }
     const signals: AbortSignal[] = []
     const request = vi.fn(async (input: string, init?: RequestInit) => {

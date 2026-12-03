@@ -1131,6 +1131,7 @@ let test_reply_memory_formation () =
     Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id
       ~absolute_turn:turn ~runtime_profile:"local" ~wire ~reply_request_node_id
       ~automatic_memory_digest:None
+      ~automatic_world_recall:None
       ~system_prompt:"fixture system prompt" ~messages:[ assistant; result ] ~tools:[]
   in
   let exact_reply = Some "native-request-node" in
@@ -1260,6 +1261,7 @@ let test_automatic_reply_memory_formation () =
   let store turn ~automatic_memory_digest ~reply_request_node_id ~system_prompt =
     Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id ~absolute_turn:turn
       ~runtime_profile:"local" ~wire ~reply_request_node_id ~automatic_memory_digest
+      ~automatic_world_recall:None
       ~system_prompt ~messages ~tools:[]
   in
   let reply = Some "native-automatic-reply-node" in
@@ -1387,6 +1389,7 @@ let test_world_fact_reply_evidence () =
     let reply_request_node_id = if bound then Some "native-world-fact-reply-node" else None in
     Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id ~absolute_turn:turn
       ~runtime_profile:"local" ~wire ~reply_request_node_id ~automatic_memory_digest:None
+      ~automatic_world_recall:None
       ~system_prompt:"fixture system prompt"
       ~messages:[ Message.make_message ~role:Assistant calls; result ] ~tools:[]
   in
@@ -1461,6 +1464,58 @@ let test_world_fact_reply_evidence () =
       (Yojson.Safe.equal (exact turn) (json_body raw))) [ 1; 8 ]
 ;;
 
+let test_automatic_world_recall () =
+  with_fixture @@ fun ~base_path ~router ~fx:_ ~admin ~worker ->
+  let module Snapshot = Keeper_provider_input_snapshot in
+  let config = Workspace.default_config base_path in
+  let trace_id = "automatic-world-recall-fixture" in
+  let claim = "Retained rotor tolerance is 8397 microseconds" in
+  let fact : Keeper_workspace_memory_host_recall.delivered_fact =
+    { fact_id = World_memory_types.fact_id_of_claim ~scope:"workspace" ~claim
+    ; claim; revision = 2; updated_seq = 3 } in
+  let system_text = "Host state with the captured selection. " ^ claim in
+  let message = Agent_core.Agent_turn.make_system_context_message system_text in
+  let caller = Agent_core.Types.text_message User "Read the rotor tolerance" in
+  let messages = [ caller; message ] in
+  let recall = Snapshot.bind_world_recall ~system_text [fact] messages in
+  let wire : Llm_provider.Request_wire_observer.observation =
+    { phase = Pre_dispatch_serialization; capture_id = Some "world-recall-capture"
+    ; provider = "openai-compatible"; model = "fixture"; http_codec = "chat"
+    ; stream = true; body_bytes = 128; body_sha256 = String.make 64 'c' } in
+  let write turn reply_request_node_id =
+    Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id ~absolute_turn:turn
+      ~runtime_profile:"local" ~wire ~reply_request_node_id ~automatic_memory_digest:None
+      ~automatic_world_recall:recall ~system_prompt:"fixture system" ~messages ~tools:[]
+  in
+  write 7 (Some "native-world-recall-reply");
+  write 8 None;
+  let turn_ref turn = Ids.Turn_ref.make ~trace_id ~absolute_turn:turn in
+  let endpoint ?(index = "2") turn =
+    Uri.with_query'
+      (Uri.of_string ("/api/v1/keepers/" ^ keeper_name ^ "/provider-input/memory-formation"))
+      [ "origin", "world_recall"; "turn_ref", Ids.Turn_ref.to_string (turn_ref turn); "index", index ]
+    |> Uri.to_string
+  in
+  let check_status label headers url status =
+    check int label status (fst (get ~router ~headers url)) in
+  check_status "anonymous" [] (endpoint 7) 401;
+  check_status "ordinary workspace member" worker (endpoint 7) 403;
+  check_status "unbound input" admin (endpoint 8) 404;
+  check_status "wrong part" admin (endpoint ~index:"1" 7) 404;
+  check_status "caller cannot supply another revision" admin (endpoint 7 ^ "&revision=10") 400;
+  let status, raw = get ~router ~headers:admin (endpoint 7) in
+  check int "bound World recall" 200 status;
+  let expected = `Assoc
+    [ "schema", `String "masc.reply-automatic-world-recall.v1"
+    ; "turn_ref", Ids.Turn_ref.to_yojson (turn_ref 7)
+    ; "index", `Int 2
+    ; "facts", `List [ `Assoc
+        ["fact_id", `String fact.fact_id; "revision", `Int 2; "updated_seq", `Int 3; "claim", `String claim] ]
+    ] in
+  check bool "captured World recall is readable without a World database" true
+    (Yojson.Safe.equal expected (json_body raw))
+;;
+
 let () =
   run "Keeper personal memory read"
     [ ( "route"
@@ -1473,6 +1528,7 @@ let () =
         ; test_case "exact reply memory formation" `Quick test_reply_memory_formation
         ; test_case "exact automatic reply memory formation" `Quick test_automatic_reply_memory_formation
         ; test_case "exact captured World fact" `Quick test_world_fact_reply_evidence
+        ; test_case "exact automatic World recall" `Quick test_automatic_world_recall
         ; test_case "a row carries account, destination and evidence" `Quick
             test_the_row_carries_account_destination_and_evidence
         ; test_case "private memory scene revisions and publication" `Quick test_memory_scenes

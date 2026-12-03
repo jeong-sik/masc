@@ -38,6 +38,8 @@ type hook_accumulator =
         carrier presence are preserved inside the immutable proof. *)
   ; mutable issued_ordinary_digest :
       (string * Keeper_memory_os_recall.ordinary_digest_proof) option
+  ; mutable issued_world_recall :
+      (string * Keeper_workspace_memory_host_recall.delivered_fact list) option
   ; mutable wire_prompt_tokens : Keeper_agent_result.wire_prompt_tokens option
     (* Sum of the turn's provider responses' wire [cache_n] / [prompt_n],
        written by the after_turn hook. *)
@@ -64,6 +66,7 @@ let create ~meta ~tool_surface ~turn_started =
   ; prompt_blocks = []
   ; extra_system_context_assembly = None
   ; issued_ordinary_digest = None
+  ; issued_world_recall = None
   ; wire_prompt_tokens = None
   ; delivered_source_invalidations = []
   ; meter = Keeper_turn_meter.start ~started:turn_started

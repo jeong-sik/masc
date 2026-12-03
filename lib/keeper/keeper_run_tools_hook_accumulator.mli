@@ -24,6 +24,9 @@ type hook_accumulator =
       (string * Keeper_memory_os_recall.ordinary_digest_proof) option
     (** The fresh ordinary digest and the exact Outside_context carrier issued
         by the most recent native request assembly. *)
+  ; mutable issued_world_recall :
+      (string * Keeper_workspace_memory_host_recall.delivered_fact list) option
+    (** World facts and the exact freshly issued host System-context text. *)
   ; mutable wire_prompt_tokens : Keeper_agent_result.wire_prompt_tokens option
     (** Sum of the turn's provider responses' wire [cache_n] / [prompt_n]. *)
   ; mutable delivered_source_invalidations :

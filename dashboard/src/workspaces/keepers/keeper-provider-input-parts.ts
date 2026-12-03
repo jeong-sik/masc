@@ -4,6 +4,7 @@ import type { ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboa
 import { fetchKeeperProviderInputPartApi } from './keepers-api'
 import { KeeperInputPartContent } from './keeper-input-part-content'
 import { KeeperAutomaticMemoryFormation } from './keeper-reply-memory-formation'
+import { KeeperAutomaticWorldRecall } from './keeper-reply-world-memory'
 
 type PartText =
   | { readonly kind: 'loading' }
@@ -40,6 +41,7 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
     ? { keeper: snapshot.keeper, turnRef: snapshot.turnRef, onOpenSourceTurn }
     : undefined
   const automaticMemory = capturedReply ? snapshot.automaticMemoryDigest : null
+  const automaticWorld = capturedReply ? snapshot.automaticWorldRecall : null
   useEffect(() => () => {
     for (const controller of inFlight.current.values()) controller.abort()
   }, [])
@@ -62,6 +64,7 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
       ${snapshot.parts.map((part) => {
         const state = texts.get(part.index)
         const includesAutomaticMemory = automaticMemory?.partIndex === part.index
+        const includesAutomaticWorld = automaticWorld?.partIndex === part.index
         const openReply = openPartIndices.has(part.index) ? capturedReply : undefined
         return html`
           <li key=${part.index}>
@@ -84,7 +87,11 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
               <summary class="kpt-provider-part-summary">
                 <span class="tnum kpt-provider-part-index" aria-hidden="true">${String(part.index + 1).padStart(2, '0')}</span>
                 <span class="kpt-provider-part-label">
-                  ${includesAutomaticMemory ? '자동 기억이 포함된 컨텍스트' : partLabel(part)}
+                  ${includesAutomaticWorld ? '월드 메모리가 포함된 시스템 컨텍스트'
+                    : includesAutomaticMemory ? '자동 기억이 포함된 컨텍스트' : partLabel(part)}
+                  ${includesAutomaticWorld && html`
+                    <span class="kpt-provider-part-memory tnum">${automaticWorld.facts.length}개</span>
+                  `}
                   ${includesAutomaticMemory && html`
                     <span class="kpt-provider-part-memory tnum">${automaticMemory.facts.length}개 · 스냅샷 버전 ${automaticMemory.snapshotRevision}</span>
                   `}
@@ -99,12 +106,19 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
                 </div>
               `}
               ${state?.kind === 'text' && html`
+                ${includesAutomaticWorld && openReply && html`
+                  <div class="kpt-automatic-formation">
+                    <${KeeperAutomaticWorldRecall} keeper=${openReply.keeper} turnRef=${openReply.turnRef} recall=${automaticWorld} />
+                  </div>
+                `}
                 ${includesAutomaticMemory && openReply && html`
                   <div class="kpt-automatic-formation">
                     <${KeeperAutomaticMemoryFormation} capturedReply=${openReply} digest=${automaticMemory} />
                   </div>
                 `}
-                <${KeeperInputPartContent} part=${part} text=${state.text} capturedReply=${openReply} />
+                ${(!includesAutomaticWorld || openReply) && html`<${KeeperInputPartContent}
+                  part=${part} text=${state.text} capturedReply=${openReply} systemContextOnly=${includesAutomaticWorld}
+                />`}
               `}
             </details>
           </li>

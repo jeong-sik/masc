@@ -683,15 +683,24 @@ function KeeperChatView(props: KeeperChatTabProps) {
     && replyEvidence.keeperName === keeper.name
     && replyEvidence.epoch === discordEpoch
     ? replyEvidence : null
-  const recordedEvidenceReply = useMemo(() => {
-    if (activeReplyEvidence?.target.kind !== 'pending') return null
-    const { operationId, turnRef } = activeReplyEvidence.target
-    return turnRef === null ? null : findRecordedOperationReply(scopedMessages, operationId, turnRef)
+  useEffect(() => {
+    if (activeReplyEvidence?.target.kind !== 'pending') return
+    const live = scopedMessages.find((entry) =>
+      entry.id === activeReplyEvidence.messageId && entry.deliveryProvenance === undefined)
+    const turnRef = activeReplyEvidence.target.turnRef ?? live?.turnRef
+    if (turnRef === undefined) return
+    const operationId = live?.replyOperationId ?? activeReplyEvidence.target.operationId
+    const recorded = findRecordedOperationReply(scopedMessages, operationId, turnRef)
+    if (recorded === null) return
+    setReplyEvidence((current) => current !== activeReplyEvidence ? current : {
+      ...current,
+      target: { kind: 'reply', replyId: recorded.id, turnRef },
+      preview: summarizeCompact(parseChatMessageBlocks(recorded).bodyText, 200),
+      time: chatInstant(recorded.ts),
+    })
   }, [activeReplyEvidence, scopedMessages])
-  const evidenceMessageId = recordedEvidenceReply?.id ?? activeReplyEvidence?.messageId
-  const evidenceTarget: ReplyEvidenceTarget | undefined = recordedEvidenceReply
-    ? { kind: 'reply', replyId: recordedEvidenceReply.id, turnRef: recordedEvidenceReply.turnRef ?? null }
-    : activeReplyEvidence?.target
+  const evidenceMessageId = activeReplyEvidence?.target.kind === 'reply'
+    ? activeReplyEvidence.target.replyId : activeReplyEvidence?.messageId
   const sidePanelOpen = companionOpen || activeReplyEvidence !== null
   const companionFocusSeqRef = useRef(0)
   useEffect(() => {
@@ -700,7 +709,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
   }, [keeper.name, discordEpoch])
   const closeReplyEvidence = useCallback(() => {
     setReplyEvidence(null)
-    replyEvidenceTrigger.current?.focus({ preventScroll: true })
+    const trigger = replyEvidenceTrigger.current
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true })
+    else composerRef.current?.focus({ preventScroll: true })
   }, [])
   const closeCompanion = useCallback(() => {
     setCompanionOpen(false)
@@ -1925,6 +1936,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
               ...candidate.assistant,
               content: (recovered.ok ? recovered.value.text : '') || candidate.assistant.content,
               replyOperationId: (recovered.ok ? recovered.value.executionId : null) ?? candidate.assistant.replyOperationId,
+              turnRef: (recovered.ok ? recovered.value.turnRef : null) ?? candidate.assistant.turnRef,
               deliveryState: state === 'Succeeded' && replyRecovered
                 ? 'Cut_recovered' : observation?.delivery ?? 'Confirming_delivery',
               cutStream: !terminal || (state === 'Succeeded' && !replyRecovered),
@@ -1945,7 +1957,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
               const entries = previous.entries.map((entry) => entry.id === user.id
                 ? { ...entry, deliveryState: user.deliveryState, errorDetail: user.errorDetail }
                 : entry.id === assistant.id
-                  ? { ...entry, ...assistant, content: assistant.content || entry.content, toolCalls: entry.toolCalls }
+                  ? { ...entry, ...assistant, content: assistant.content || entry.content,
+                    turnRef: assistant.turnRef ?? entry.turnRef, toolCalls: entry.toolCalls }
                   : entry)
               return { keeperName: keeper.name, entries: projectPendingSubmission(entries, operationId, projected) }
             })
@@ -2433,12 +2446,13 @@ function KeeperChatView(props: KeeperChatTabProps) {
     const recovered = await recoverCutReplyFromJournal(targetKeeper, operationId, { ownership: keeper.ownership })
     if (!stillActive()) return
     if (recovered.ok) {
-      const { state, text, executionId, failureDetail } = recovered.value
+      const { state, text, executionId, turnRef, failureDetail } = recovered.value
       const observed = acceptedReplyState(state)
       updateAssistantEntry(assistantId, (m) => ({
         ...m,
         content: text || m.content,
         replyOperationId: executionId ?? m.replyOperationId,
+        turnRef: turnRef ?? m.turnRef,
         deliveryState: state === 'Succeeded' ? 'Cut_recovered' : observed.delivery,
         cutStream: state === 'Queued' || state === 'Running',
         errorDetail: failureDetail ?? observed.detail ?? undefined,
@@ -4324,7 +4338,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           testId="keeper-companion-split-handle"
         />
       `}
-      ${activeReplyEvidence !== null && evidenceTarget && html`
+      ${activeReplyEvidence !== null && html`
         <${ErrorBoundary} label="답변의 근거" fallback=${() => html`
           <aside class="kp-companion">
             <div class="kp-companion-head">
@@ -4342,7 +4356,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
               key=${activeReplyEvidence.messageId}
               id=${replyEvidenceId}
               keeperName=${activeReplyEvidence.keeperName}
-              target=${evidenceTarget}
+              target=${activeReplyEvidence.target}
               replyPreview=${activeReplyEvidence.preview}
               replyTime=${activeReplyEvidence.time}
               onClose=${closeReplyEvidence}

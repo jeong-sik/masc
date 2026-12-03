@@ -1,9 +1,17 @@
 (** Mid-turn checkpoint writes for one Keeper dispatch. *)
 type t
 
+type source =
+  | Native_continuation
+  | Keeper_checkpoint of Agent_core.Checkpoint.t option
+(** A native continuation owns its input. Otherwise the executing Keeper
+    captures its predecessor before dispatch. [None] means no resume checkpoint. *)
+
 val create :
-  keeper_name:string -> session_dir:string -> trace_id:Keeper_id.Trace_id.t ->
-  turn_id:int -> turn_log:Keeper_turn_log_turn.t -> t
+  base_path:string -> keeper_name:string -> session_dir:string ->
+  trace_id:Keeper_id.Trace_id.t -> turn_id:int -> turn_log:Keeper_turn_log_turn.t ->
+  source:source -> working_context:Yojson.Safe.t option ->
+  ?on_stage:(Agent_core.Agent.checkpoint_stage -> unit) -> unit -> t
 
 val progress : t -> Keeper_checkpoint_progress.t
 (** The driver observes stages and the writer records confirmed saves in this
@@ -13,12 +21,14 @@ val last_persisted : t -> Agent_core.Checkpoint.t option
 (** The checkpoint returned by the latest successful write in this dispatch.
     A stale or failed write leaves the previous value in place. *)
 
-val observe_assistant_stop_reason : t -> Llm_provider.Types.stop_reason -> unit
+val observe_stop_reason : t -> Agent_core.Hooks.hooks -> Agent_core.Hooks.hooks
+(** Observe the assistant's stop reason before the supplied hooks run. *)
 
-val save_stage :
-  t -> stage:Agent_core.Agent.checkpoint_stage -> Agent_core.Checkpoint.t ->
-  (unit, string) result
+val sink : t -> Agent_core.Agent.checkpoint_sink
+(** Stamp the Keeper session and publish input-wait changes before saving. *)
 
-val with_dispatch : t -> (unit -> ('a, 'e) result) -> ('a, 'e) result
-(** Flush a deferred write on failure or cancellation. A successful dispatch
-    hands the closing write to turn finalization. *)
+val with_dispatch :
+  t -> (unit -> ('a, Agent_core.Error.t) result) -> ('a, Agent_core.Error.t) result
+(** A failed input capture refuses dispatch. Flush a deferred write on failure
+    or cancellation. A successful dispatch hands the closing write to turn
+    finalization. *)

@@ -1,3 +1,13 @@
+module Producer = Keeper_input_checkpoint_producer
+
+type source =
+  | Native_continuation
+  | Keeper_checkpoint of Agent_core.Checkpoint.t option
+
+type input_owner =
+  | Native_owner
+  | Keeper_owner of (Producer.t, Producer.error) result
+
 type t =
   { keeper_name : string
   ; session_dir : string
@@ -8,22 +18,43 @@ type t =
   ; clock : Mtime_clock.counter
   ; progress : Keeper_checkpoint_progress.t
   ; mutable last_persisted : Agent_core.Checkpoint.t option
+  ; mutable input_owner : input_owner
+  ; working_context : Yojson.Safe.t option
+  ; on_stage : (Agent_core.Agent.checkpoint_stage -> unit) option
   }
 
-let create ~keeper_name ~session_dir ~trace_id ~turn_id ~turn_log =
+let create ~base_path ~keeper_name ~session_dir ~trace_id ~turn_id ~turn_log
+    ~source ~working_context ?on_stage () =
+  let clock = Mtime_clock.counter () in
+  let input_owner = match source with
+    | Native_continuation -> Native_owner
+    | Keeper_checkpoint source ->
+        Keeper_owner (Producer.prepare ~base_path ~keeper_name ~session_dir ~trace_id ~source)
+  in
   { keeper_name; session_dir; trace_id; turn_id; turn_log
   ; cadence = Keeper_checkpoint_cadence.create ()
-  ; clock = Mtime_clock.counter ()
+  ; clock
   ; progress = Keeper_checkpoint_progress.create ()
   ; last_persisted = None
+  ; input_owner; working_context; on_stage
   }
 
 let progress t = t.progress
 let last_persisted t = t.last_persisted
 let elapsed_s t = Mtime.Span.to_float_ns (Mtime_clock.count t.clock) /. 1e9
 
-let observe_assistant_stop_reason t stop_reason =
-  Keeper_checkpoint_cadence.observe_assistant_stop_reason t.cadence ~stop_reason
+let observe_stop_reason t hooks =
+  let after_turn = function
+    | Agent_core.Hooks.AfterTurn { response; _ } ->
+        Keeper_checkpoint_cadence.observe_assistant_stop_reason t.cadence
+          ~stop_reason:response.stop_reason;
+        Agent_core.Hooks.Continue
+    | AfterRestoredTurn _ | BeforeTurn _ | BeforeTurnParams _ | PreToolUse _
+    | PostToolUse _ | PostToolUseFailure _ | OnStop _ | OnError _ | OnToolError _ ->
+        Agent_core.Hooks.Continue
+  in
+  Agent_core.Hooks.compose
+    ~outer:{ Agent_core.Hooks.empty with after_turn = Some after_turn } ~inner:hooks
 
 let persist t ~stage ~stage_label checkpoint =
   let started_at = Time_compat.now () in
@@ -71,6 +102,36 @@ let save_stage t ~stage checkpoint =
       Ok ()
   | Keeper_checkpoint_cadence.Persist -> persist t ~stage ~stage_label checkpoint
 
+let publish_input t stage checkpoint =
+  match stage with
+  | Agent_core.Agent.After_input_wait_changed ->
+      (match t.input_owner with
+       | Native_owner -> Ok ()
+       | Keeper_owner (Error error) -> Error (Producer.error_to_string error)
+       | Keeper_owner (Ok producer) ->
+           let result = Producer.publish_autonomous producer checkpoint in
+           t.input_owner <- Keeper_owner result;
+           (match result with
+            | Ok _ -> Ok ()
+            | Error error -> Error (Producer.error_to_string error)))
+  | After_assistant_collected | After_tool_results_appended | After_context_injection
+  | After_rejected_response_dropped -> Ok ()
+
+let sink t (snapshot : Agent_core.Agent.checkpoint_snapshot) =
+  Option.iter (fun observe -> observe snapshot.stage) t.on_stage;
+  (* Agent Core has no Keeper session identity. Stamp it and the working
+     context carried by this turn before either owner sees the checkpoint. *)
+  let checkpoint =
+    { snapshot.checkpoint with
+      session_id = Keeper_id.Trace_id.to_string t.trace_id
+    ; working_context = (match t.working_context with
+        | Some _ as context -> context
+        | None -> snapshot.checkpoint.working_context)
+    }
+  in
+  Result.bind (publish_input t snapshot.stage checkpoint)
+    (fun () -> save_stage t ~stage:snapshot.stage checkpoint)
+
 let flush_deferred t =
   match Keeper_checkpoint_cadence.take_deferred t.cadence with
   | None -> ()
@@ -92,7 +153,10 @@ let flush_deferred t =
 let with_dispatch t dispatch =
   Eio.Switch.run (fun sw ->
     Eio.Switch.on_release sw (fun () -> flush_deferred t);
-    let result = dispatch () in
+    let result = match t.input_owner with
+      | Keeper_owner (Error error) -> Error (Agent_core.Error.Internal (Producer.error_to_string error))
+      | Native_owner | Keeper_owner (Ok _) -> dispatch ()
+    in
     (match result with
      | Ok _ -> ignore (Keeper_checkpoint_cadence.take_deferred t.cadence)
      | Error _ -> ());

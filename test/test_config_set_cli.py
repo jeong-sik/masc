@@ -524,11 +524,14 @@ class ConfigSetCommand(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout), dict(schema=schema, url=None, endpoint=None))
 
         for status, body, expected in (
-            (200, {"query": "masc", "results": [], "unresponsive_engines": []}, "answers"),
+            (200, {"results": []}, "answers"),
+            (200, {"query": "masc", "results": {}, "unresponsive_engines": []}, "refuses_json"),
+            (200, {"query": "masc", "results": [],
+                   "unresponsive_engines": [["fixture", "timeout"]]}, "engines_unavailable"),
             (403, {}, "refuses_json"),
             (500, {}, "unreachable"),
         ):
-            with self.subTest(status=status):
+            with self.subTest(status=status, endpoint=expected):
                 endpoint = self.stand_in(root, base, kind=None, searxng_response=(status, body))
                 url = f"http://127.0.0.1:{endpoint.port}/searxng"
                 source = RUNTIME_TOML + f'[web_search]\nsearxng_url = "{url}/"\n'
@@ -543,8 +546,7 @@ class ConfigSetCommand(unittest.TestCase):
         root = self.scratch()
         base = workspace(root)
         sign_in(base)
-        endpoint = self.stand_in(root, base, kind=None, searxng_response=(
-            200, {"query": "masc", "results": [], "unresponsive_engines": []}))
+        endpoint = self.stand_in(root, base, kind=None, searxng_response=(200, {"results": []}))
         url = f"http://127.0.0.1:{endpoint.port}/searxng"
         server = self.stand_in(
             root, base, source_text=RUNTIME_TOML + f'[web_search]\nsearxng_url = "{url}"\n')

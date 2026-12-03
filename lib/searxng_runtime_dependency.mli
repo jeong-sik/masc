@@ -50,9 +50,11 @@ val check_connection :
   url:string option ->
   unit ->
   Yojson.Safe.t
-(** [{schema = "masc.searxng_connection.v1", url, endpoint}]. Check the
-    configured address with the same bounded JSON search as {!observe}, with
-    no Docker inspection. [url] and [endpoint] are both null when unset. *)
+(** [{schema = "masc.searxng_connection.v1", url, endpoint}]. Runs the same
+    bounded HTTP search as {!observe} without Docker inspection. Uses the
+    web search parser to report ["answers"], ["engines_unavailable"],
+    ["refuses_json"], or ["unreachable"]. [url] and [endpoint] are both null
+    when unset. *)
 
 val observe :
   ?run:(string list -> (string, unit) result) ->

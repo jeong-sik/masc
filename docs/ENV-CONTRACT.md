@@ -192,8 +192,10 @@ Use `masc web-search-setup --check-searxng` to check the saved SearXNG
 address with one JSON search. Use `--base-path` to select the workspace
 and `--port` to identify its running server. The command reads the
 workspace's configuration and prints `masc.searxng_connection.v1` JSON with
-`url` and `endpoint`. The endpoint is `answers`, `refuses_json`, or
-`unreachable`. Both fields are `null` when no address is saved. Any of
+`url` and `endpoint`. The endpoint is `answers`, `engines_unavailable`,
+`refuses_json`, or `unreachable`. `answers` means a usable result or a
+valid empty response. `engines_unavailable` means SearXNG responded but its
+search engines failed. Both fields are `null` when no address is saved. Any of
 these observations exits successfully. The check is independent of Docker
 and cannot be combined with settings edits.
 

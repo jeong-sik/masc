@@ -117,26 +117,33 @@ let look_at_docker ~run =
 
 let container ?(run = capture) () = snd (look_at_docker ~run)
 
-let endpoint_of ~get url =
+let endpoint_of ~get ~classify_json url =
   let search =
     Printf.sprintf "%s/search?q=%s&format=json" url (Uri.pct_encode probe_query)
   in
   match get search with
-  | Ok (Some 200, body) ->
-    (match Yojson.Safe.from_string body with
-     | `Assoc fields
-       when List.mem_assoc "results" fields
-            && List.mem_assoc "query" fields
-            && List.mem_assoc "unresponsive_engines" fields -> Answers
-     | _ | (exception Yojson.Json_error _) -> Refuses_json)
-  | Ok (Some 403, _) -> Refuses_json
-  | Ok _ | Error _ -> Unreachable
+  | Ok (Some 200, body) -> Ok (classify_json body)
+  | Ok (Some 403, _) -> Error Refuses_json
+  | Ok _ | Error _ -> Error Unreachable
 
-let probe ~get = Option.map (fun url -> { url; endpoint = endpoint_of ~get url })
+let service_readiness_json body =
+  match Yojson.Safe.from_string body with
+  | `Assoc fields
+    when List.mem_assoc "results" fields
+         && List.mem_assoc "query" fields
+         && List.mem_assoc "unresponsive_engines" fields -> Answers
+  | _ | (exception Yojson.Json_error _) -> Refuses_json
+
+let probe ~get url =
+  let endpoint =
+    match endpoint_of ~get ~classify_json:service_readiness_json url with
+    | Ok endpoint | Error endpoint -> endpoint
+  in
+  { url; endpoint }
 
 let observe ?(run = capture) ?(get = get) ~url () =
   let docker, container = look_at_docker ~run in
-  { docker; container; probe = probe ~get url }
+  { docker; container; probe = Option.map (probe ~get) url }
 
 let available check =
   match check.probe with
@@ -173,12 +180,29 @@ let endpoint_label = function
   | Refuses_json -> "refuses_json"
   | Unreachable -> "unreachable"
 
+type connection_endpoint = Search_endpoint of endpoint | Engines_unavailable
+
+let search_connection_json body =
+  let open Tool_misc_web_search in
+  match parse_searxng_json body with
+  | Ok _ -> Search_endpoint Answers
+  | Error (Server _) -> Engines_unavailable
+  | Error (Parse _ | Transport _ | Config _ | Account_refused _) -> Search_endpoint Refuses_json
+
 let connection_fields = function
-  | Some { url; endpoint } -> [ "url", `String url; "endpoint", `String (endpoint_label endpoint) ]
+  | Some (url, endpoint) -> [ "url", `String url; "endpoint", `String endpoint ]
   | None -> [ "url", `Null; "endpoint", `Null ]
 
 let check_connection ?(get = get) ~url () =
-  `Assoc (("schema", `String "masc.searxng_connection.v1") :: connection_fields (probe ~get url))
+  let connect url =
+    let endpoint =
+      match endpoint_of ~get ~classify_json:search_connection_json url with
+      | Ok (Search_endpoint endpoint) | Error endpoint -> endpoint_label endpoint
+      | Ok Engines_unavailable -> "engines_unavailable"
+    in
+    url, endpoint
+  in
+  `Assoc (("schema", `String "masc.searxng_connection.v1") :: connection_fields (Option.map connect url))
 
 let to_json check =
   let url = Option.map (fun probe -> probe.url) check.probe in
@@ -197,4 +221,4 @@ let to_json check =
     ; ("container_binding_issue", json_text (Prerequisites.searxng_binding_issue ~url check.container))
     ; ("setting", `String (Web_search_provider.address_key Web_search_provider.Searxng))
     ]
-    @ connection_fields check.probe)
+    @ connection_fields (Option.map (fun { url; endpoint } -> url, endpoint_label endpoint) check.probe))

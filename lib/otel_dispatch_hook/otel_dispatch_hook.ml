@@ -48,7 +48,7 @@ let span_emitter_override
 let enabled () =
   match Atomic.get enabled_override with
   | Some value -> value
-  | None -> Otel_config.enabled
+  | None -> Otel_config.enabled ()
 ;;
 
 let current_request_context () =

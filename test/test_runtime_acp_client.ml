@@ -8466,6 +8466,16 @@ for line in sys.stdin:
             "update": {"sessionUpdate": "usage_update", "used": 1500, "size": 200000,
                        "_meta": {"inputTokens": 1500}}
         }})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": sid,
+            "update": {"sessionUpdate": "usage_update", "used": 1600, "size": 200000,
+                       "_meta": {"inputTokens": -2, "outputTokens": 30}}
+        }})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": sid,
+            "update": {"sessionUpdate": "usage_update", "used": 1700, "size": 200000,
+                       "_meta": {"promptTokens": 1200, "completionTokens": -1}}
+        }})
         send({"jsonrpc": "2.0", "id": mid, "result": {
             "stopReason": "end_turn", "usage": {"inputTokens": 1600}
         }})
@@ -8504,19 +8514,29 @@ let test_partial_session_usage_preserves_last_complete_sample () =
             | Ok s -> s.Runtime_acp_client.session_id
             | Error err -> failf "new_session failed: %s" (Runtime_acp_client.error_to_string err)
           in
+          let observed_counts = ref [] in
+          let on_event = function
+            | Runtime_acp_client.Usage_updated
+                { prompt_tokens = Some input; completion_tokens = Some output; _ } ->
+              observed_counts := (input, output) :: !observed_counts
+            | _ -> ()
+          in
           match
             Runtime_acp_client.prompt
               client
               ~session_id
               ~blocks:[ Runtime_acp_client.Text_block "ping" ]
+              ~on_event
               ()
           with
           | Error err -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err)
           | Ok result ->
             let usage = result.Runtime_acp_client.usage in
+            check (list (pair int int)) "only complete nonnegative counts reach the observer"
+              [ (1000, 200) ] (List.rev !observed_counts);
             check int "input from the frames" 1000 usage.Runtime_acp_client.input_tokens;
             check int "output from the frames" 200 usage.Runtime_acp_client.output_tokens;
-            check (option int) "latest context occupancy" (Some 1500)
+            check (option int) "latest context occupancy" (Some 1700)
               usage.Runtime_acp_client.context_used;
             check (option int) "the cache read the first frame sent" (Some 300)
               usage.Runtime_acp_client.cached_read_tokens;

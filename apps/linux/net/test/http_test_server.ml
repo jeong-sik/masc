@@ -84,6 +84,6 @@ let with_server script test =
       in
       unscripted ());
   let server : Masc_desktop_net.Http_exchange.server =
-    { base_uri = Uri.of_string (Printf.sprintf "http://127.0.0.1:%d/base/" port); token = "worker-token" }
+    { base_uri = Uri.of_string (Printf.sprintf "http://127.0.0.1:%d/base/" port); credential = Bearer "worker-token" }
   in
   test (env :> Eio_unix.Stdenv.base) server (fun () -> !requests) (fun () -> !closed_by_client)

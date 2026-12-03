@@ -102,7 +102,9 @@ let roster_over_http () =
 let host_header () =
   let host address =
     List.assoc_opt "host"
-      (Masc_desktop_net.Http_exchange.headers { base_uri = Uri.of_string address; token = "t" } ~accept:"a")
+      (Masc_desktop_net.Http_exchange.headers
+         { base_uri = Uri.of_string address; credential = Bearer "t" }
+         ~exchange:Read ~accept:"a")
   in
   Alcotest.(check (option string)) "another port" (Some "127.0.0.1:65308") (host "http://127.0.0.1:65308/");
   Alcotest.(check (option string)) "IPv6" (Some "[::1]:8935") (host "http://[::1]:8935/");
@@ -117,11 +119,43 @@ let host_header () =
      | HTTP_1_0 | HTTP_2 -> false)
 
 let same_server () =
-  let server address token : Masc_desktop_net.Http_exchange.server = { base_uri = Uri.of_string address; token } in
+  let server address token : Masc_desktop_net.Http_exchange.server =
+    { base_uri = Uri.of_string address; credential = Bearer token }
+  in
+  let session address cookie : Masc_desktop_net.Http_exchange.server =
+    { base_uri = Uri.of_string address; credential = Session { cookie; csrf = "x" } }
+  in
   let same = Masc_desktop_net.Http_exchange.same in
   Alcotest.(check bool) "same" true (same (server "http://h:1/" "t") (server "http://h:1/" "t"));
   Alcotest.(check bool) "another token" false (same (server "http://h:1/" "t") (server "http://h:1/" "u"));
-  Alcotest.(check bool) "another address" false (same (server "http://h:1/" "t") (server "http://h:2/" "t"))
+  Alcotest.(check bool) "another address" false (same (server "http://h:1/" "t") (server "http://h:2/" "t"));
+  Alcotest.(check bool) "the same session" true (same (session "http://h:1/" "c") (session "http://h:1/" "c"));
+  Alcotest.(check bool) "a new session" false (same (session "http://h:1/" "c") (session "http://h:1/" "d"));
+  Alcotest.(check bool) "a token and a session" false (same (server "http://h:1/" "c") (session "http://h:1/" "c"))
+
+(* A session cookie needs masc's own origin on every request and the CSRF
+   token on one that changes something (lib/masc_tui/net/http_client.ml
+   does the same). A bearer sends neither. *)
+let session_headers () =
+  let headers address credential exchange =
+    Masc_desktop_net.Http_exchange.headers { base_uri = Uri.of_string address; credential } ~exchange ~accept:"a"
+  in
+  let session = Masc_desktop_net.Http_exchange.Session { cookie = "c-1"; csrf = "x-1" } in
+  let read = headers "http://127.0.0.1:58723/base/" session Read in
+  let change = headers "http://127.0.0.1:58723/base/" session Change in
+  let header name headers = List.assoc_opt name headers in
+  Alcotest.(check (option string)) "the cookie" (Some "__Host-masc_session=c-1") (header "cookie" read);
+  Alcotest.(check (option string)) "the origin, with the port" (Some "http://127.0.0.1:58723") (header "origin" read);
+  Alcotest.(check (option string)) "no CSRF on a read" None (header "x-masc-csrf-token" read);
+  Alcotest.(check (option string)) "CSRF on a change" (Some "x-1") (header "x-masc-csrf-token" change);
+  Alcotest.(check (option string)) "no bearer with a session" None (header "authorization" change);
+  Alcotest.(check (option string)) "the scheme's own port is left out" (Some "https://masc.example")
+    (header "origin" (headers "https://masc.example:443/" session Read));
+  Alcotest.(check (option string)) "IPv6" (Some "http://[::1]:8935") (header "origin" (headers "http://[::1]:8935/" session Read));
+  let bearer = headers "http://127.0.0.1:58723/" (Bearer "t") Change in
+  Alcotest.(check (option string)) "a bearer" (Some "Bearer t") (header "authorization" bearer);
+  Alcotest.(check (list (option string))) "a bearer sends no cookie, origin or CSRF" [ None; None; None ]
+    (List.map (fun name -> header name bearer) [ "cookie"; "origin"; "x-masc-csrf-token" ])
 
 let history_over_http () =
   with_server [ Close (answer "200 OK" (fixture [ "history_pages"; "terminal" ])) ] @@ fun env server requests _ ->
@@ -203,6 +237,7 @@ let () =
           Alcotest.test_case "roster" `Quick roster_over_http;
           Alcotest.test_case "host header" `Quick host_header;
           Alcotest.test_case "same server" `Quick same_server;
+          Alcotest.test_case "session headers" `Quick session_headers;
           Alcotest.test_case "history" `Quick history_over_http;
           Alcotest.test_case "failures" `Quick read_failures;
           Alcotest.test_case "whoami" `Quick whoami_over_http;

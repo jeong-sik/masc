@@ -295,6 +295,34 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(kind.value).toBe('added')
     expect(chronology().getByRole('button', { name: '7일' }).getAttribute('aria-pressed')).toBe('true')
     expect(document.activeElement).toBe(world.getByRole('tab', { name: '연대기' }))
+
+    kind.value = ''
+    kind.dispatchEvent(new Event('change', { bubbles: true }))
+    fireEvent.click(chronology().getByRole('button', { name: '3D 시간 단면' }))
+    const slices = await chronology().findByRole('figure', { name: '3D 시간 단면' })
+    const pin = () => slices.querySelector('.wt-slice-pin')?.getAttribute('data-slice-index')
+    const active = () => slices.querySelector('.wt-slice-layer[data-active="true"]')?.getAttribute('data-slice-index')
+    const owner = await vi.waitFor(() => {
+      expect(pin()).toBeDefined()
+      return pin()
+    })
+    const periods = within(within(slices).getByRole('group', { name: '단면 시간 구간' })).getAllByRole('button')
+    const adjacent = owner === '0' ? 1 : Number(owner) - 1
+    expect(active()).toBe(owner)
+    fireEvent.click(periods[adjacent]!)
+    await vi.waitFor(() => expect(active()).toBe(String(adjacent)))
+    const map = world.getByRole('tab', { name: '관계도' })
+    const timeline = world.getByRole('tab', { name: '연대기' })
+    fireEvent.click(map)
+    await world.findByRole('region', { name: '선택한 기억의 변경일' })
+    fireEvent.click(timeline)
+    expect(active()).toBe(String(adjacent))
+    fireEvent.click(map)
+    const reopened = within(await world.findByRole('region', { name: '선택한 기억의 변경일' }))
+    fireEvent.click(reopened.getByRole('button', { name: /리비전 10 연대기에서 보기/ }))
+    await vi.waitFor(() => expect(active()).toBe(owner))
+    expect(pin()).toBe(owner)
+
     fireEvent.click(world.getByRole('button', { name: '선택한 기억 또는 변경 지우기' }))
     await vi.waitFor(() => expect(chronology().queryByRole('region', { name: '선택한 변경' })).toBeNull())
   })
@@ -421,9 +449,11 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       chooseKeeper('첫 번째 Keeper', 'atlas')
       chooseKeeper('두 번째 Keeper', 'beta')
       fireEvent.click(await comparison.findByRole('button', { name: /기억 관계/ }))
+      fireEvent.click(await comparison.findByRole('button', { name: /Recorded public source/ }))
+      await vi.waitFor(() => expect(view.getByTestId('mg-inspector').textContent).toContain('Recorded public source'))
       fireEvent.click(await comparison.findByRole('button', { name: '관계 기록 r12 보기' }))
 
-      const history = within(await view.findByRole('region', { name: '월드 메모리 연대기' }))
+      let history = within(await view.findByRole('region', { name: '월드 메모리 연대기' }))
       const unavailable = '관계 기록 r12의 날짜를 확인할 수 없습니다.'
       await history.findByText(unavailable)
       fireEvent.click(history.getByRole('button', { name: '7일' }))
@@ -438,6 +468,15 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       fireEvent.click(history.getByRole('button', { name: '7일' }))
       await history.findByRole('region', { name: '선택한 관계 기록' })
       await vi.waitFor(() => expect(history.getAllByLabelText('리비전 12')).toHaveLength(2))
+
+      const selectedRevision = within(history.getByRole('region', { name: '선택한 관계 기록' }))
+      fireEvent.click(selectedRevision.getByRole('button', { name: '현재 기억을 지도에서 보기' }))
+      const inspector = await view.findByTestId('mg-inspector')
+      expect(inspector.querySelector('.mg-inspector-claim')?.textContent).toBe('Current result of the relation')
+      expect(view.getByRole('tab', { name: '관계도' }).getAttribute('aria-selected')).toBe('true')
+      expect(view.getByRole('group', { name: '현재 선택' }).querySelector('time')?.dateTime).toBe('2026-11-28T04:00:00.000Z')
+      fireEvent.click(view.getByRole('tab', { name: '연대기' }))
+      history = within(await view.findByRole('region', { name: '월드 메모리 연대기' }))
 
       resultIsPublic = false
       container.querySelector<HTMLButtonElement>('.wm-provenance .refresh-btn')!.click()

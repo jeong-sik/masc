@@ -15,7 +15,7 @@
 
 import { html } from 'htm/preact'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { useCallback, useEffect, useMemo, useState } from 'preact/hooks'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type uPlot from 'uplot'
 import {
   authSession,
@@ -196,8 +196,12 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const [graphScope, setGraphScope] = useState(emptyWorldMemoryScope)
   const [keeperComparison, setKeeperComparison] = useState<WorldMemoryKeeperComparisonState | null>(null)
   const [focusClaimReq, setFocusClaimReq] = useState<MemoryGraphFocusRequest | null>(null)
+  const graphFocusSequence = useRef(0)
   const [chronologyView, setChronologyView] = useState<WorldMemoryChronologyView>('list')
-  const [chronologyRequest, setChronologyRequest] = useState(0)
+  const [chronologyRequest, setChronologyRequest] = useState<{
+    readonly sequence: number
+    readonly byView: Partial<Record<WorldMemoryChronologyView, number>>
+  }>({ sequence: 0, byView: {} })
   const browsePosition = useMemo(() => ({
     categories: { current: null as WorldMemoryCategoryPosition | null },
     matrix: { current: null as WorldMemoryMatrixPosition | null },
@@ -376,7 +380,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     if (graphProjection && !graphProjection.visible.has(claimId)) {
       setGraphScope((current) => ({ ...emptyWorldMemoryScope, pinned: current.pinned }))
     }
-    setFocusClaimReq((current) => ({ rawId: claimId, seq: (current?.seq ?? 0) + 1 }))
+    setFocusClaimReq({ rawId: claimId, seq: ++graphFocusSequence.current })
   }, [graphProjection])
   const openGraphClaim = useCallback((claimId: string) => {
     selectWorldClaim(claimId)
@@ -391,6 +395,10 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     () => diffData ? buildWorldMemoryChronology(diffData, world?.claims ?? [], worldEdges) : null,
     [diffData, world?.claims, worldEdges],
   )
+  const revealChronology = () => setChronologyRequest(({ sequence, byView }) => ({
+    sequence: sequence + 1,
+    byView: { ...byView, [chronologyView]: sequence + 1 },
+  }))
   const openWorldRelation = (ref: WorldMemoryRelationRevisionRef) => {
     const edge = worldEdges.find(({ createdSeq, fromFactId }) => createdSeq === ref.seq && fromFactId === ref.factId)
     if (!edge || !world || !describeWorldMemoryRelation(edge, (id) => world.claims.find((claim) => claim.claimId === id))) return
@@ -399,7 +407,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       ? { claimId: ref.factId, dated: rememberRelationRevision(event) }
       : { claimId: ref.factId, dated: null, lookup: { status: 'loading', ref, epoch } })
     setFocusClaimReq(null)
-    setChronologyRequest((request) => request + 1)
+    revealChronology()
   }
   const relationLookup = memorySelection.lookup?.epoch === epoch ? memorySelection.lookup : undefined
   const relationRef = relationLookup?.ref
@@ -486,7 +494,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     onOpen=${(event: WorldMemoryChronicleEvent) => {
       if (event.currentClaimId !== selectedClaim.claimId) return
       selectWorldEvent(event, 'claim-date')
-      setChronologyRequest((request) => request + 1)
+      revealChronology()
     }} />`
   const chronologyPane = html`
     <${WorldMemoryChronology}
@@ -499,6 +507,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       onOpenEventClaim=${openChronologyClaim}
       view=${chronologyView}
       onViewChange=${setChronologyView}
+      revealRequest=${chronologyRequest.byView[chronologyView]}
       selectedChange=${datedSelection}
       selectedClaimId=${selectedClaimId}
       relationLookup=${relationLookup && !periodRelation ? { status: relationLookup.status, seq: relationLookup.ref.seq } : undefined}
@@ -732,7 +741,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
         <${MemoryGraphView}
           primaryLayout=${worldGraphLayout}
           chronologyPane=${chronologyPane}
-          chronologyRequest=${chronologyRequest}
+          chronologyRequest=${chronologyRequest.sequence}
           worldSelection=${{ claimId: selectedClaimId, onChange: selectWorldClaim, onReveal: openGraphClaim,
             context: selectionContext, inspectorDates: claimDates }}
           matrixPane=${fullWorldGraph && html`

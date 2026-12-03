@@ -245,6 +245,11 @@
   (piaf (= 0.2.0))
   (eio (>= 1.0))
   (uri (>= 4.4))
+  ; Eio_posix runs the worker domain, as masc settles on one backend
+  ; (docs/rfc/RFC-a-fiber-that-suspends-while-holding-an-os-mutex-fails-at-unlock.md
+  ; D6). piaf still pulls in eio_main.
+  (eio_posix (>= 1.0))
+  ; The stall watch reads a monotonic clock (apps/linux/session).
+  (mtime (>= 2.0))
   (alcotest (and :with-test (>= 1.6)))
-  (eio_main (and :with-test (>= 1.0)))
   (cstruct (and :with-test (>= 6.3.0)))))

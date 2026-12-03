@@ -44,7 +44,7 @@ depends: [
   "eio" {= "1.3"}
   "eio-ssl" {= "0.3.0"}
   "eio_linux" {= "1.3"}
-  "eio_main" {with-test & = "1.3"}
+  "eio_main" {= "1.3"}
   "eio_posix" {= "1.3"}
   "faraday" {= "0.8.2"}
   "fmt" {= "0.11.0"}
@@ -113,6 +113,10 @@ build: [
 build-env: MASC_DESKTOP = "on"
 dev-repo: "git+https://github.com/jeong-sik/masc.git"
 pin-depends: [
+  [
+    "eio_posix.1.3"
+    "git+https://github.com/jeong-sik/eio.git#3a8ab387d748bcc8d8ae682cfb0ec7da2c9544b7"
+  ]
   [
     "lablgtk3.3.1.5"
     "git+https://github.com/jeong-sik/lablgtk.git#9a85ede2c4fd67afc46d0b7f446c8b30b9c0ddc1"

@@ -98,12 +98,13 @@ function RelationshipLane({ direction, relations, label, onFollow }: {
   `
 }
 
-export function MemoryRelationshipFlow({ current, edges, nodeById, label, onFollow, children }: {
+export function MemoryRelationshipFlow({ current, edges, nodeById, label, onFollow, readingOrder = false, children }: {
   readonly current: GraphNodeBox
   readonly edges: readonly GraphEdgePath[]
   readonly nodeById: ReadonlyMap<string, GraphNodeBox>
   readonly label: (edge: GraphEdgePath) => string
   readonly onFollow: (target: GraphNodeBox) => void
+  readonly readingOrder?: boolean
   readonly children: ComponentChildren
 }) {
   const lanes = useMemo(() => {
@@ -118,15 +119,19 @@ export function MemoryRelationshipFlow({ current, edges, nodeById, label, onFoll
     return grouped
   }, [current.id, edges, nodeById])
   const hasDirection = lanes.incoming.length > 0 || lanes.outgoing.length > 0
+  const currentMemory = html`
+    <div class="mg-flow-current" data-directed=${hasDirection && !readingOrder}>
+      ${hasDirection && !readingOrder && html`<h4>현재 기억</h4>`}
+      ${children}
+    </div>
+  `
   return html`
-    <div class="mg-flow">
+    <div class=${readingOrder ? 'mg-flow mg-flow--reading' : 'mg-flow'}>
       <div class="mg-flow-main">
+        ${readingOrder && currentMemory}
         ${lanes.incoming.length > 0 && html`<${RelationshipLane} key="incoming" direction="incoming" relations=${lanes.incoming}
           label=${label} onFollow=${onFollow} />`}
-        <div class="mg-flow-current" data-directed=${hasDirection}>
-          ${hasDirection && html`<h4>현재 기억</h4>`}
-          ${children}
-        </div>
+        ${!readingOrder && currentMemory}
         ${lanes.outgoing.length > 0 && html`<${RelationshipLane} key="outgoing" direction="outgoing" relations=${lanes.outgoing}
           label=${label} onFollow=${onFollow} />`}
       </div>

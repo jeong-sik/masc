@@ -101,6 +101,11 @@ interface Pan { readonly x: number; readonly y: number }
 
 interface Camera { readonly zoom: number; readonly pan: Pan }
 
+type AtlasCameraTarget =
+  | { readonly kind: 'fit' }
+  | { readonly kind: 'territory'; readonly id: string }
+  | { readonly kind: 'memory'; readonly id: string; readonly scale: number }
+
 interface PinchMeasurement { readonly midpoint: Pan; readonly distance: number }
 
 interface AtlasPinch {
@@ -808,9 +813,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const wheelIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const indexToggleRef = useRef<HTMLButtonElement>(null)
   const pendingAtlasFocus = useRef<'canvas' | 'search' | 'toggle' | null>(null)
+  const pendingAtlasCamera = useRef<AtlasCameraTarget | null>(null)
   const inspectorRef = useRef<HTMLElement>(null)
-  const claimRef = useRef<HTMLParagraphElement>(null)
-  const focusInspectorRef = useRef<'follow' | 'reveal' | null>(null)
+  const claimRef = useRef<HTMLElement>(null)
+  const focusInspectorRef = useRef(false)
   const overviewTab = tab === 'chronology' || tab === 'browse' || tab === 'matrix'
   const readPrimaryMap = useMemo(() => {
     let map: MemoryGraphLayout | undefined
@@ -964,6 +970,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   }
 
   const centerNode = (node: GraphNodeBox, scale: number) => {
+    if (isAtlas && !canvasVisible) {
+      pendingAtlasCamera.current = { kind: 'memory', id: node.id, scale }
+      return
+    }
     const center = boxCenter(node)
     applyTransform(scale, {
       x: viewport.w / 2 - center.x * scale,
@@ -988,8 +998,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
   const showWholeMap = () => {
     pendingAtlasFocus.current = 'canvas'
+    pendingAtlasCamera.current = { kind: 'fit' }
     setAtlasSurface('map')
-    resetCamera()
   }
 
   const positionTerritory = (cluster: GraphClusterBox) => {
@@ -1005,13 +1015,14 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const enterTerritory = (cluster: GraphClusterBox) => {
     if (!props.worldSelection && selectedNodeId && !cluster.nodeIds.includes(selectedNodeId)) selectNode(null)
     territoryFocus.current = cluster.id
-    positionTerritory(cluster)
-    setAtlasSurface('map')
     if (showAtlasIndex) {
+      pendingAtlasCamera.current = { kind: 'territory', id: cluster.id }
       pendingAtlasFocus.current = 'canvas'
     } else {
+      positionTerritory(cluster)
       canvasRef.current?.focus({ preventScroll: true })
     }
+    setAtlasSurface('map')
   }
 
   const rememberTerritory = (node: GraphNodeBox) => {
@@ -1046,7 +1057,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       }
       return
     }
-    if (!mapViewportReady()) return
+    if (showAtlasIndex || !mapViewportReady()) return
     const openedAnotherMemory = selectedNode !== null && previous?.visible === false && previous.selected !== selectedNodeId
     lastMapFrame.current = {
       layout: activeGraphLayout, viewport, selected: selectedNodeId, visible: true,
@@ -1054,6 +1065,25 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     }
     const territoryId = territoryFocus.current
     const territory = territoryId && activeGraphLayout.clusters.find(({ id }) => id === territoryId)
+    // The catalogue is wider than the docked map. Frame explicit requests
+    // after the map viewport has been measured, including its new track width.
+    const requestedCamera = pendingAtlasCamera.current
+    pendingAtlasCamera.current = null
+    if (requestedCamera?.kind === 'fit') {
+      resetCamera()
+      return
+    }
+    if (requestedCamera?.kind === 'territory') {
+      const cluster = activeGraphLayout.clusters.find(({ id }) => id === requestedCamera.id)
+      if (cluster) {
+        positionTerritory(cluster)
+        return
+      }
+    }
+    if (requestedCamera?.kind === 'memory' && selectedNode?.id === requestedCamera.id) {
+      centerNode(selectedNode, requestedCamera.scale)
+      return
+    }
     const sameAtlasScope = isAtlas && previous?.layout.mode === 'world'
       && previous.scope === treeScope && previous.compact === compactAtlas
     if (previous && !openedAnotherMemory && (previous.layout === activeGraphLayout || sameAtlasScope)) {
@@ -1092,12 +1122,11 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     if (selectedNode) centerNode(selectedNode, zoomRef.current)
     else if (territory) positionTerritory(territory)
     else fitToView(true)
-  }, [activeGraphLayout, viewport, graphVisible, compactAtlas, selectedNodeId, treeScope])
+  }, [activeGraphLayout, viewport, graphVisible, compactAtlas, selectedNodeId, treeScope, showAtlasIndex])
 
   useEffect(() => { setMatchCursor(null) }, [activeSourceLayout, compactAtlas])
 
   const revealInspector = () => {
-    stageRef.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' })
     claimRef.current?.focus({ preventScroll: true })
     claimRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
   }
@@ -1121,7 +1150,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       rememberTerritory(match)
       if (isAtlas) {
         if (!showAtlasIndex && selectedNodeId === match.id) revealInspector()
-        else focusInspectorRef.current = 'reveal'
+        else focusInspectorRef.current = true
       }
       selectNode(match)
       centerNode(match, scale)
@@ -1133,7 +1162,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     ? new Set([selectedNode.id, ...relatedEdges.flatMap((edge) => [edge.fromId, edge.toId])])
     : null, [selectedNode, relatedEdges])
   const followNode = (node: GraphNodeBox) => {
-    if (selectedNodeId !== node.id) focusInspectorRef.current = 'follow'
+    if (selectedNodeId !== node.id) focusInspectorRef.current = true
     rememberTerritory(node)
     selectNode(node)
     const scale = Math.max(zoomRef.current, READABLE_ZOOM)
@@ -1143,9 +1172,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     if (showAtlasIndex) return
     if (inspectorRef.current) inspectorRef.current.scrollTop = 0
     const focus = focusInspectorRef.current
-    focusInspectorRef.current = null
-    if (focus === 'reveal') revealInspector()
-    if (focus === 'follow') claimRef.current?.focus()
+    focusInspectorRef.current = false
+    if (focus) revealInspector()
   }, [selectedNodeId, showAtlasIndex])
 
   const mermaidSource = useMemo(
@@ -1621,12 +1649,6 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     w: clamp((viewport.w - pan.x) / zoom, viewX, activeGraphLayout.width) - viewX,
     h: clamp((viewport.h - pan.y) / zoom, viewY, activeGraphLayout.height) - viewY,
   }
-  const selectedOutsideView = selectedNode !== null && (
-    selectedNode.x + selectedNode.w / 2 < viewportBox.x
-    || selectedNode.x + selectedNode.w / 2 > viewportBox.x + viewportBox.w
-    || selectedNode.y + selectedNode.h / 2 < viewportBox.y
-    || selectedNode.y + selectedNode.h / 2 > viewportBox.y + viewportBox.h
-  )
   const sceneIndex = canvasVisible && isDependencyMap ? preparedGraph?.spatialIndex : undefined
   const visibleBounds = useMemo<GraphBounds>(() => ({
     left: -pan.x / zoom,
@@ -1639,6 +1661,11 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   [atlasOverview, activeGraphLayout.clusters, viewport.w, zoom])
   const atlasBounds = useMemo(() => overviewProjection
     ? viewportWithinTerritory(visibleBounds, overviewProjection) : visibleBounds, [overviewProjection, visibleBounds])
+  const selectedCenter = isAtlas && selectedNode ? boxCenter(selectedNode) : null
+  const selectedOutsideView = selectedCenter !== null && (
+    selectedCenter.x < atlasBounds.left || selectedCenter.x > atlasBounds.right
+    || selectedCenter.y < atlasBounds.top || selectedCenter.y > atlasBounds.bottom
+  )
   const visibleScene = useMemo(() => {
     if (!sceneIndex) return activeGraphLayout
     const padding = CANVAS_OVERSCAN / zoom
@@ -1670,17 +1697,15 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     () => atlasOverview ? atlasOverviewPaths(visibleScene, zoom, props.highlightedClaimIds, overviewProjection) : null,
     [atlasOverview, visibleScene, zoom, props.highlightedClaimIds, overviewProjection],
   )
-  const overviewSelection = atlasOverview && selectedNode && boxIntersectsViewport(selectedNode, atlasBounds)
-    ? {
-        x: projectAtlasX(selectedNode.x + selectedNode.w / 2, overviewProjection),
-        y: selectedNode.y + selectedNode.h / 2,
-      }
+  const overviewSelection = atlasOverview && selectedCenter && !selectedOutsideView
+    ? { x: projectAtlasX(selectedCenter.x, overviewProjection), y: selectedCenter.y }
     : null
   const minimapNodes = canvasVisible && !atlasOverview ? preparedGraph?.minimapPath ?? '' : ''
 
   const prefix = props.testIdPrefix ?? 'mg'
   const interactive = graphVisible && activeGraphLayout.nodes.length > 0
   const twoColumns = interactive && !showAtlasIndex && !isAtlas
+  const atlasContext = interactive && canvasVisible && isAtlas
   const focusedTerritory = isAtlas && territoryFocus.current
     ? activeGraphLayout.clusters.find(({ id }) => id === territoryFocus.current)
     : undefined
@@ -1877,7 +1902,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
           </div>
         </div>
       `}
-      <div class=${twoColumns ? 'mg-content mg-content--interactive' : 'mg-content'}>
+      <div class=${`mg-content${twoColumns ? ' mg-content--interactive' : ''}${atlasContext ? ' mg-content--atlas-context' : ''}`}>
       ${graphVisible && html`
         ${activeGraphLayout.nodes.length === 0
           ? html`<div class="mg-empty" role="status">현재 조건에 해당하는 메모리 노드나 병합 이벤트가 없습니다.</div>`
@@ -2178,7 +2203,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       `}
 
       ${selectedNode && !overviewTab && !showAtlasIndex ? html`
-        <aside ref=${inspectorRef} class="mg-inspector" data-testid="mg-inspector" aria-label="선택한 메모리 노드 상세">
+        <aside ref=${inspectorRef} class=${atlasContext ? 'mg-inspector mg-atlas-record' : 'mg-inspector'}
+          data-testid="mg-inspector" aria-label="선택한 메모리 노드 상세">
           <div class="mg-inspector-head">
             <div class="mg-inspector-meta">
               <strong class="mono">${selectedNode.tag}</strong>
@@ -2205,13 +2231,18 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   철회 대상 선택
                 </button>
               `}
-              <button type="button" class="mg-zoom-btn" onClick=${() => selectNode(null)}>닫기</button>
+              <button type="button" class="mg-zoom-btn" onClick=${() => {
+                if (atlasContext) canvasRef.current?.focus()
+                selectNode(null)
+              }}>닫기</button>
             </div>
           </div>
 
           <${MemoryRelationshipFlow} key=${selectedNode.id} current=${selectedNode} edges=${relatedEdges}
-            nodeById=${nodeById} label=${relationLabel} onFollow=${followNode}>
-            <p class="mg-inspector-claim" ref=${claimRef} tabindex="-1">${selectedNode.fullClaim}</p>
+            nodeById=${nodeById} label=${relationLabel} onFollow=${followNode} readingOrder=${atlasContext}>
+            ${atlasContext
+              ? html`<h4 class="mg-inspector-claim" ref=${claimRef} tabindex="-1">${selectedNode.fullClaim}</h4>`
+              : html`<p class="mg-inspector-claim" ref=${claimRef} tabindex="-1">${selectedNode.fullClaim}</p>`}
 
             ${selectedNode.keepers.length > 0 && html`
               <div class="mg-cat-chips">
@@ -2221,6 +2252,11 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
             <${MemoryEvidence} node=${selectedNode} findClaim=${(id: string) => nodeById.get(`wc:${id}`)} onFollow=${followNode} />
           </${MemoryRelationshipFlow}>
+        </aside>
+      ` : atlasContext ? html`
+        <aside class="mg-inspector mg-atlas-record mg-atlas-record--empty" aria-label="기억 상세">
+          <h4>기억 상세</h4>
+          <p>지도에서 기억을 선택하면 원본 근거와 연결을 볼 수 있습니다.</p>
         </aside>
       ` : interactive && !isAtlas && html`
         <aside class="mg-inspector mg-inspector--empty">기억을 선택하면 연결과 원본 근거가 표시됩니다.</aside>

@@ -1,4 +1,5 @@
 .mg-shell--atlas {
+  --atlas-stage-height: clamp(430px, 62svh, 700px);
   --atlas-surface: color-mix(in oklch, var(--bg-1) 83%, var(--bg-2));
   --atlas-elevated: color-mix(in oklch, var(--fg-1) 3%, var(--atlas-surface));
   --atlas-ink: var(--fg-1);
@@ -162,7 +163,7 @@
 .mg-shell--atlas .mg-stage-wrap {
   border-color: var(--atlas-rule);
   border-radius: var(--r-md, 10px);
-  height: clamp(430px, 62svh, 700px);
+  height: var(--atlas-stage-height);
   background: var(--atlas-surface);
 }
 
@@ -431,9 +432,49 @@
 .mg-atlas-index-range { margin-inline-end: auto; }
 .mg-atlas-index-empty { margin: 0; padding-block: 1rem; border-block: 1px solid var(--atlas-rule); }
 
-@container (min-width: 1050px) {
-  .mg-shell--atlas .mg-content--interactive > .mg-inspector {
-    max-height: clamp(430px, 62svh, 700px);
+.mg-content--atlas-context .mg-atlas-record {
+  min-width: 0;
+  gap: 1.05rem;
+  padding-block: 1rem;
+}
+
+.mg-atlas-record--empty { display: none; }
+.mg-atlas-record--empty :is(h4, p) { margin: 0; }
+.mg-atlas-record--empty p { max-width: 27ch; color: var(--fg-2); font-size: 0.9rem; line-height: 1.56; }
+
+.mg-atlas-record .mg-inspector-meta .mono { overflow-wrap: anywhere; }
+.mg-atlas-record .mg-flow .mg-inspector-claim {
+  color: var(--atlas-ink);
+  font-size: 1.42rem;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.035em;
+  text-wrap: pretty;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.mg-atlas-record .mg-flow-current > .mg-evidence { margin-block-end: 0.35rem; }
+.mg-atlas-record .mg-evidence .mg-link-btn { color: var(--atlas-blue); text-decoration: underline; text-underline-offset: 0.24em; }
+.mg-atlas-record .mg-flow-incoming .mg-flow-arrow,
+.mg-atlas-record .mg-flow-outgoing .mg-flow-arrow { display: none; }
+
+@container (min-width: 70rem) {
+  .mg-content--atlas-context {
+    grid-template-columns: minmax(0, 1fr) clamp(17.5rem, 27%, 21rem);
+    column-gap: clamp(1.25rem, 2cqi, 2rem);
+    align-items: start;
+  }
+
+  .mg-content--atlas-context > :is(.mg-stage-wrap, .mg-legend) { grid-column: 1; }
+
+  .mg-content--atlas-context > .mg-atlas-record {
+    grid-area: 1 / 2 / span 2;
+    display: flex;
+    max-height: var(--atlas-stage-height);
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scrollbar-gutter: stable;
   }
 }
 

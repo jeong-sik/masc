@@ -602,6 +602,71 @@ describe('MemoryGraphView', () => {
     }
   })
 
+  it('fits catalogue and tree requests to the measured map width', async () => {
+    const ids = ['first', 'second', 'third', 'fourth', 'fifth']
+    const primaryLayout = buildWorldSynthesisGraphLayout({
+      claims: ids.map((claimId) => ({
+        claimId, claim: claimId, category: 'fact', supportingKeepers: ['atlas'], stage: 'canonical',
+        supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [], revision: 1,
+      })),
+      edges: ids.slice(1).map((fromFactId, index): WorldMemoryEdge => ({
+        fromFactId, toFactId: ids[index]!, kind: 'refines', reason: '', createdAt: null, createdSeq: null, actor: null,
+      })),
+      activeConflicts: [],
+    })
+    let measure = () => {}
+    const clientWidth = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function(this: Element) {
+      return this.matches('.mg-stage-wrap:not(.mg-stage-wrap--index)') ? 900 : 1250
+    })
+    const clientHeight = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(600)
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(onResize: () => void) { measure = onResize }
+      observe() {}
+      disconnect() {}
+    })
+    try {
+      render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, container)
+      const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>('button')]
+        .find((candidate) => candidate.textContent?.trim() === text)!
+      const canvas = () => container.querySelector('[data-testid="mg-svg-canvas"]')
+      await vi.waitFor(() => expect(canvas()?.getAttribute('viewBox')).toBe('0 0 900 600'))
+      button('묶음 목록').click()
+      await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-atlas-index"]')).not.toBeNull())
+      act(measure)
+      button('전체 관계도').click()
+      await vi.waitFor(() => expect(canvas()).not.toBeNull())
+      act(measure)
+      const { width } = layoutMemoryDependencies(primaryLayout)
+      await vi.waitFor(() => {
+        expect(canvas()?.getAttribute('viewBox')).toBe('0 0 900 600')
+        const pose = canvas()?.querySelector(':scope > g')?.getAttribute('transform') ?? ''
+        const scale = Number(/scale\(([^)]+)\)/.exec(pose)?.[1])
+        expect(scale * width).toBeCloseTo(876)
+      })
+
+      render(html`<${MemoryGraphView} primaryLayout=${primaryLayout}
+        focusRequest=${{ rawId: 'third', seq: 1 }} />`, container)
+      const pose = () => canvas()?.querySelector(':scope > g')?.getAttribute('transform')
+      await vi.waitFor(() => expect(canvas()?.querySelector('[data-testid="mg-node"][aria-pressed="true"]')
+        ?.getAttribute('aria-label')).toContain('third'))
+      const centered = pose()
+      button('묶음 목록').click()
+      await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-atlas-index"]')).not.toBeNull())
+      act(measure)
+      button('포메이션 트리').click()
+      await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-tree-pane"]')).not.toBeNull())
+      button('선택됨').click()
+      container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-categories"]')!.click()
+      await vi.waitFor(() => expect(canvas()).not.toBeNull())
+      act(measure)
+      await vi.waitFor(() => expect(pose()).toBe(centered))
+    } finally {
+      clientWidth.mockRestore()
+      clientHeight.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('opens a territory from keyboard focus in the World Memory overview', async () => {
     const primaryLayout = buildWorldSynthesisGraphLayout({
       claims: [{

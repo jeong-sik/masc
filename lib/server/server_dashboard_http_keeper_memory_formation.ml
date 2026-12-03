@@ -1,5 +1,6 @@
 module Http = Http_server_eio
 module Snapshot = Keeper_provider_input_snapshot
+module Reply_capture = Server_keeper_reply_capture_read
 module Formation = Keeper_memory_formation
 module Event = Keeper_memory_os_events
 module Message = Agent_core.Types
@@ -46,13 +47,19 @@ let parse_lookup req =
     | Some value -> Ok value
     | None -> Error ("invalid " ^ name)
   in
+  let* reply_id =
+    match values_for "reply_id" with
+    | [] -> Ok None
+    | [ [ id ] ] when id <> "" && String.equal (String.trim id) id -> Ok (Some id)
+    | _ :: _ -> Error "reply_id must occur exactly once with one value"
+  in
   let* turn_ref = parse "turn_ref" Ids.Turn_ref.of_string in
   let* index = parse "index" (fun value ->
     match int_of_string_opt value with
     | Some n when n >= 0 -> Some n
     | Some _ | None -> None) in
   let captured_world origin =
-    let allowed = [ "origin"; "turn_ref"; "index"; "expected_base_path"; "expected_masc_root" ] in
+    let allowed = [ "origin"; "turn_ref"; "index"; "reply_id"; "expected_base_path"; "expected_masc_root" ] in
     let parse_world_view view allowed =
       if List.for_all (fun (name, _) -> List.mem name allowed) parameters
       then Ok (Captured_world { turn_ref; index; origin; view })
@@ -74,27 +81,30 @@ let parse_lookup req =
       parse_evidence (Source { event_seq }) ("event_seq" :: allowed)
     | _ :: _ -> Error "invalid World memory evidence view"
   in
-  match values_for "origin" with
-  | [] ->
-    let* retrieval_id = parse "retrieval_id" (fun value ->
-      Result.to_option (Random_id.parse_uuid_v7 value)) in
-    let ordinary_id value =
-      if Keeper_memory_os_types.is_ordinary_memory_id value then Some value else None
-    in
-    let* memory_id = parse "memory_id" ordinary_id in
-    let* fact_version = parse "fact_version" ordinary_id in
-    Ok (Tool_retrieval { turn_ref; index; retrieval_id; memory_id; fact_version })
-  | [ [ "automatic_digest" ] ] ->
-    let supplied_coordinates =
-      [ "retrieval_id"; "memory_id"; "fact_version"; "snapshot_sha256"; "snapshot_revision" ]
-    in
-    if List.exists (fun name -> List.mem_assoc name parameters) supplied_coordinates
-    then Error "automatic digest accepts only captured turn and part coordinates"
-    else Ok (Automatic_digest { turn_ref; index })
-  | [ [ "world_fact" ] ] -> captured_world World_fact
-  | [ [ "world_recall" ] ] -> captured_world World_recall
-  | [ [ _ ] ] -> Error "invalid origin"
-  | _ -> Error "origin must occur exactly once with one value"
+  let* lookup =
+    match values_for "origin" with
+    | [] ->
+      let* retrieval_id = parse "retrieval_id" (fun value ->
+        Result.to_option (Random_id.parse_uuid_v7 value)) in
+      let ordinary_id value =
+        if Keeper_memory_os_types.is_ordinary_memory_id value then Some value else None
+      in
+      let* memory_id = parse "memory_id" ordinary_id in
+      let* fact_version = parse "fact_version" ordinary_id in
+      Ok (Tool_retrieval { turn_ref; index; retrieval_id; memory_id; fact_version })
+    | [ [ "automatic_digest" ] ] ->
+      let supplied_coordinates =
+        [ "retrieval_id"; "memory_id"; "fact_version"; "snapshot_sha256"; "snapshot_revision" ]
+      in
+      if List.exists (fun name -> List.mem_assoc name parameters) supplied_coordinates
+      then Error "automatic digest accepts only captured turn and part coordinates"
+      else Ok (Automatic_digest { turn_ref; index })
+    | [ [ "world_fact" ] ] -> captured_world World_fact
+    | [ [ "world_recall" ] ] -> captured_world World_recall
+    | [ [ _ ] ] -> Error "invalid origin"
+    | _ -> Error "origin must occur exactly once with one value"
+  in
+  Ok (reply_id, lookup)
 ;;
 
 type read_error =
@@ -261,10 +271,8 @@ let captured_search_tool_use_id ~config (manifest : Snapshot.manifest) (part : S
     tool_use_id
 ;;
 
-let verify_capture ~config ~keeper lookup =
+let verify_capture ~config ~keeper ~(manifest : Snapshot.manifest) lookup =
   let turn_ref = lookup.turn_ref in
-  let* manifest = Snapshot.read_manifest ~config ~keeper ~turn_ref
-                 |> Result.map_error snapshot_error in
   match manifest.mf_snapshot.reply_request_node_id, assistant_index_for_result lookup.index manifest with
   | Some _, Some assistant_index ->
     let* result = read_captured_message ~config ~keeper ~turn_ref ~index:lookup.index manifest in
@@ -328,9 +336,7 @@ let captured_world_fact (message : Message.message) =
         | Message.Image _ | Message.Document _ | Message.Audio _) ] -> None
 ;;
 
-let read_world_fact ~config ~keeper ~turn_ref ~index =
-  let* manifest = Snapshot.read_manifest ~config ~keeper ~turn_ref
-                 |> Result.map_error snapshot_error in
+let read_world_fact ~config ~keeper ~turn_ref ~index ~(manifest : Snapshot.manifest) =
   match manifest.mf_snapshot.reply_request_node_id, assistant_index_for_result index manifest with
   | Some _, Some assistant_index ->
     let read_message ~index =
@@ -363,8 +369,8 @@ let response_json lookup ~status events =
     ]
 ;;
 
-let read_retrieval ~(config : Workspace.config) ~keeper lookup =
-  let* () = verify_capture ~config ~keeper lookup in
+let read_retrieval ~(config : Workspace.config) ~keeper ~manifest lookup =
+  let* () = verify_capture ~config ~keeper ~manifest lookup in
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
   let* event =
     Event.find_observed_version ~keepers_dir ~keeper_id:keeper
@@ -391,9 +397,7 @@ let read_retrieval ~(config : Workspace.config) ~keeper lookup =
      | Error (Formation.Snapshot_ambiguous | Formation.Journal_unreadable) -> Error Unavailable)
 ;;
 
-let verify_automatic_capture ~config ~keeper ~turn_ref ~index =
-  let* manifest = Snapshot.read_manifest ~config ~keeper ~turn_ref
-                 |> Result.map_error snapshot_error in
+let verify_automatic_capture ~config ~keeper ~turn_ref ~index ~(manifest : Snapshot.manifest) =
   let snapshot = manifest.mf_snapshot in
   match snapshot.reply_request_node_id, snapshot.automatic_memory_digest with
   | Some _, Some digest ->
@@ -439,8 +443,8 @@ let automatic_fact_json ?source_turn_refs identity (claim, formation) =
   source_fact_json ?source_turn_refs identity ~claim ~status ~events
 ;;
 
-let read_automatic ~(config : Workspace.config) ~keeper ~turn_ref ~index =
-  let* digest = verify_automatic_capture ~config ~keeper ~turn_ref ~index in
+let read_automatic ~(config : Workspace.config) ~keeper ~turn_ref ~index ~manifest =
+  let* digest = verify_automatic_capture ~config ~keeper ~turn_ref ~index ~manifest in
   let facts =
     List.map (fun (fact : Keeper_memory_os_recall.ordinary_fact) ->
       fact.memory_id, fact.fact_version) digest.facts
@@ -462,9 +466,7 @@ let read_automatic ~(config : Workspace.config) ~keeper ~turn_ref ~index =
       ])
 ;;
 
-let read_world_recall ~config ~keeper ~turn_ref ~index =
-  let* manifest = Snapshot.read_manifest ~config ~keeper ~turn_ref
-                  |> Result.map_error snapshot_error in
+let read_world_recall ~config ~keeper ~turn_ref ~index ~(manifest : Snapshot.manifest) =
   let snapshot = manifest.mf_snapshot in
   match snapshot.reply_request_node_id, snapshot.automatic_world_recall with
   | Some _, Some recall ->
@@ -586,7 +588,7 @@ let read_world_source ~(config : Workspace.config) ~turn_ref ~index ~can_read_so
         ])
 ;;
 
-let read_captured_world ~config ~keeper ~turn_ref ~index ~can_read_source ~origin ~view =
+let read_captured_world ~config ~keeper ~turn_ref ~index ~manifest ~can_read_source ~origin ~view =
   let read_evidence fact = function
     | History -> read_world_history ~config ~turn_ref ~index ~can_read_source fact
     | Source { event_seq } ->
@@ -594,7 +596,7 @@ let read_captured_world ~config ~keeper ~turn_ref ~index ~can_read_source ~origi
   in
   match origin, view with
   | World_fact, Capture ->
-    let* fact = read_world_fact ~config ~keeper ~turn_ref ~index in
+    let* fact = read_world_fact ~config ~keeper ~turn_ref ~index ~manifest in
     Ok (world_capture_json ~schema:"masc.reply-world-fact.v1" ~turn_ref ~index
       [ "fact", `Assoc
           [ "fact_id", `String fact.fact_id
@@ -604,15 +606,15 @@ let read_captured_world ~config ~keeper ~turn_ref ~index ~can_read_source ~origi
           ]
       ])
   | World_recall, Capture ->
-    let* facts = read_world_recall ~config ~keeper ~turn_ref ~index in
+    let* facts = read_world_recall ~config ~keeper ~turn_ref ~index ~manifest in
     Ok (world_capture_json ~schema:"masc.reply-automatic-world-recall.v1" ~turn_ref ~index
       [ "facts", `List (List.map (Snapshot.world_recall_fact_to_json ~include_details:true) facts) ])
   | World_fact, Evidence { fact_id; evidence } ->
-    let* fact = read_world_fact ~config ~keeper ~turn_ref ~index in
+    let* fact = read_world_fact ~config ~keeper ~turn_ref ~index ~manifest in
     if not (String.equal fact_id fact.fact_id) then Error Not_found
     else read_evidence fact evidence
   | World_recall, Evidence { fact_id; evidence } ->
-    let* facts = read_world_recall ~config ~keeper ~turn_ref ~index in
+    let* facts = read_world_recall ~config ~keeper ~turn_ref ~index ~manifest in
     match List.find_opt (fun (fact : Keeper_workspace_memory_host_recall.delivered_fact) ->
       String.equal fact_id fact.fact_id) facts with
     | None -> Error Not_found
@@ -620,11 +622,34 @@ let read_captured_world ~config ~keeper ~turn_ref ~index ~can_read_source ~origi
       read_evidence { fact_id; claim; revision; updated_seq } evidence
 ;;
 
-let read ~config ~keeper ~can_read_source = function
-  | Tool_retrieval lookup -> read_retrieval ~config ~keeper lookup
-  | Automatic_digest { turn_ref; index } -> read_automatic ~config ~keeper ~turn_ref ~index
-  | Captured_world { turn_ref; index; origin; view } ->
-    read_captured_world ~config ~keeper ~turn_ref ~index ~can_read_source ~origin ~view
+let read_manifest ~config ~keeper ~turn_ref = function
+  | None -> Snapshot.read_manifest ~config ~keeper ~turn_ref |> Result.map_error snapshot_error
+  | Some reply_id ->
+    (match Reply_capture.resolve ~config ~keeper ~reply_id ~expected_turn:(Some turn_ref) with
+     | Ok (Reply_capture.Captured { manifest; _ }) -> Ok manifest
+     | Ok (Legacy _ | Unobserved _ | Storage_failed _ | Capture_unavailable _)
+     | Error Reply_capture.Not_found -> Error Not_found
+     | Error Reply_capture.Unavailable -> Error Unavailable)
+;;
+
+let read ~config ~keeper ~can_read_source ~reply_id lookup =
+  let turn_ref =
+    match lookup with
+    | Tool_retrieval { turn_ref; _ } | Automatic_digest { turn_ref; _ }
+    | Captured_world { turn_ref; _ } -> turn_ref
+  in
+  let* manifest = read_manifest ~config ~keeper ~turn_ref reply_id in
+  let* json =
+    match lookup with
+    | Tool_retrieval lookup -> read_retrieval ~config ~keeper ~manifest lookup
+    | Automatic_digest { turn_ref; index } -> read_automatic ~config ~keeper ~turn_ref ~index ~manifest
+    | Captured_world { turn_ref; index; origin; view } ->
+      read_captured_world ~config ~keeper ~turn_ref ~index ~manifest ~can_read_source ~origin ~view
+  in
+  match reply_id, json with
+  | None, json -> Ok json
+  | Some id, `Assoc fields -> Ok (`Assoc (("reply_id", `String id) :: fields))
+  | Some _, (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) -> Error Unavailable
 ;;
 
 let handle_get state req reqd keeper =
@@ -640,7 +665,7 @@ let handle_get state req reqd keeper =
   else
     match parse_lookup req with
     | Error detail -> error ~status:`Bad_request detail
-    | Ok lookup ->
+    | Ok (reply_id, lookup) ->
       let config = Mcp_server.workspace_config state in
       let can_read_source =
         match Server_auth_context.current () with
@@ -650,7 +675,7 @@ let handle_get state req reqd keeper =
       in
       match
         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-          read ~config ~keeper ~can_read_source lookup)
+          read ~config ~keeper ~can_read_source ~reply_id lookup)
       with
       | Ok json -> respond ~status:`OK json
       | Error Not_found -> error ~status:`Not_found "reply memory receipt not found"

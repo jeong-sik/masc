@@ -500,72 +500,96 @@ let handle_provider_input_manifest_get state req reqd name =
              | Error _ as err -> err)))
 ;;
 
-type reply_evidence_error = Unknown_reply | Reply_evidence_unavailable
+module Snapshot = Keeper_provider_input_snapshot
+module Reply_capture = Server_keeper_reply_capture_read
 
-let parse_reply_id req =
-  let parameters = Uri.query (Uri.of_string req.Httpun.Request.target) in
-  let coordinates =
-    List.filter
-      (fun (name, _) -> name <> "expected_base_path" && name <> "expected_masc_root")
-      parameters
-  in
-  match coordinates with
+type reply_evidence_error = Unknown_reply | Unknown_reply_part | Reply_evidence_unavailable
+
+let reply_coordinates req =
+  Uri.query (Uri.of_string req.Httpun.Request.target)
+  |> List.filter (fun (name, _) -> name <> "expected_base_path" && name <> "expected_masc_root")
+;;
+
+let parse_reply_id = function
   | [ "reply_id", [ id ] ] when not (String.equal id "") && String.equal (String.trim id) id ->
     Ok id
-  | [] | _ :: _ -> Error "reply_id must occur exactly once and be the only reply coordinate"
+  | [] | _ :: _ -> Error "reply_id must occur exactly once"
 ;;
 
-let read_reply_evidence ~(config : Workspace.config) ~keeper ~reply_id =
-  let module Snapshot = Keeper_provider_input_snapshot in
+let parse_reply_part coordinates =
   let open Result.Syntax in
-  let* rows =
-    Keeper_chat_store.load_captured_result
-      ~base_dir:config.base_path ~keeper_name:keeper
-      ~select:(fun row -> String.equal row.id reply_id)
-    |> Result.map_error (fun _ -> Reply_evidence_unavailable)
+  let index_parameters, id_parameters =
+    List.partition (fun (name, _) -> String.equal name "index") coordinates
   in
-  match rows with
-  | [] -> Error Unknown_reply
-  | _ :: _ :: _ -> Error Reply_evidence_unavailable
-  | [ row ] ->
-    let reply = Keeper_chat_store.captured_row_message row in
-    if reply.role <> Keeper_chat_store.Role.Assistant
-       || reply.disposition <> Keeper_chat_store.Conversation
-    then Error Unknown_reply
-    else
-      let turn_ref =
-        match reply.turn_ref with Some ref -> Ids.Turn_ref.to_yojson ref | None -> `Null
-      in
-      let evidence status ?(fields = []) () =
-        Ok (`Assoc
-          ([ "schema", `String "masc.keeper-reply-evidence.v1"
-           ; "keeper", `String keeper
-           ; "reply_id", `String reply_id
-           ; "turn_ref", turn_ref
-           ; "status", `String status
-           ] @ fields))
-      in
-      match reply.reply_capture, reply.turn_ref with
-      | None, _ -> evidence "legacy" ()
-      | Some _, None -> Error Reply_evidence_unavailable
-      | Some Keeper_reply_capture.Unobserved, Some _ -> evidence "unobserved" ()
-      | Some Keeper_reply_capture.Storage_failed, Some _ -> evidence "storage_failed" ()
-      | Some (Keeper_reply_capture.Captured id), Some turn_ref ->
-        (match Snapshot.read_reply_manifest ~config ~keeper ~turn_ref ~id with
-         | Ok manifest when Option.is_some manifest.mf_snapshot.reply_request_node_id ->
-           let json =
-             Snapshot.manifest_to_json ~include_reply_evidence:true manifest
-             |> with_dashboard_surface "/api/v1/keepers/:name/provider-input"
-           in
-           evidence "captured" ~fields:[ "manifest", json ] ()
-         | Error (Snapshot.Snapshot_not_found _) -> evidence "capture_unavailable" ()
-         | Ok _
-         | Error (Snapshot.Unknown_keeper _ | Store_read_failed _ | Malformed_snapshot _
-                 | Part_not_found _ | Invalid_artifact_reference _ | Artifact_read_failed _
-                 | Artifact_missing _ | Artifact_length_mismatch _) -> Error Reply_evidence_unavailable)
+  let* reply_id = parse_reply_id id_parameters in
+  match index_parameters with
+  | [ "index", [ raw ] ] ->
+    (match int_of_string_opt raw with
+     | Some index when index >= 0 -> Ok (reply_id, index)
+     | Some _ | None -> Error "index must be a nonnegative integer")
+  | [] | _ :: _ -> Error "index must occur exactly once"
 ;;
 
-let handle_reply_evidence_get state req reqd keeper =
+let resolve_exact_reply ~config ~keeper ~reply_id =
+  Server_keeper_reply_capture_read.resolve ~config ~keeper ~reply_id ~expected_turn:None
+  |> Result.map_error (function
+    | Server_keeper_reply_capture_read.Not_found -> Unknown_reply
+    | Unavailable -> Reply_evidence_unavailable)
+;;
+
+let reply_evidence_json ~schema ~keeper ~reply_id ~turn_ref fields =
+  `Assoc
+    ([ "schema", `String schema
+     ; "keeper", `String keeper
+     ; "reply_id", `String reply_id
+     ; "turn_ref", Option.fold ~none:`Null ~some:Ids.Turn_ref.to_yojson turn_ref
+     ] @ fields)
+;;
+
+let read_reply_evidence ~config ~keeper reply_id =
+  let open Result.Syntax in
+  let+ capture = resolve_exact_reply ~config ~keeper ~reply_id in
+  let turn_ref, status, fields =
+    match capture with
+    | Reply_capture.Legacy turn_ref -> turn_ref, "legacy", []
+    | Unobserved turn_ref -> Some turn_ref, "unobserved", []
+    | Storage_failed turn_ref -> Some turn_ref, "storage_failed", []
+    | Capture_unavailable turn_ref -> Some turn_ref, "capture_unavailable", []
+    | Captured { turn_ref; manifest } ->
+      let json =
+        Snapshot.manifest_to_json ~include_reply_evidence:true manifest
+        |> with_dashboard_surface "/api/v1/keepers/:name/provider-input"
+      in
+      Some turn_ref, "captured", [ "manifest", json ]
+  in
+  reply_evidence_json ~schema:"masc.keeper-reply-evidence.v1" ~keeper ~reply_id ~turn_ref
+    (("status", `String status) :: fields)
+;;
+
+let read_reply_evidence_part ~config ~keeper (reply_id, index) =
+  let open Result.Syntax in
+  let* capture = resolve_exact_reply ~config ~keeper ~reply_id in
+  match capture with
+  | Reply_capture.Legacy _ | Unobserved _ | Storage_failed _ | Capture_unavailable _ -> Error Unknown_reply_part
+  | Captured { turn_ref; manifest } ->
+    (match Snapshot.read_manifest_part ~config ~keeper ~turn_ref ~index manifest with
+     | Ok part ->
+       let memory_search_tool_use_id =
+         Server_dashboard_http_keeper_memory_formation.captured_search_tool_use_id ~config manifest part
+       in
+       let content =
+         Snapshot.part_content_to_json ?memory_search_tool_use_id part
+         |> with_dashboard_surface "/api/v1/keepers/:name/provider-input/part"
+       in
+       Ok (reply_evidence_json ~schema:"masc.keeper-reply-evidence-part.v1" ~keeper ~reply_id
+             ~turn_ref:(Some turn_ref) [ "content", content ])
+     | Error (Snapshot.Part_not_found _) -> Error Unknown_reply_part
+     | Error (Snapshot.Unknown_keeper _ | Store_read_failed _ | Snapshot_not_found _ | Malformed_snapshot _
+             | Invalid_artifact_reference _ | Artifact_read_failed _
+             | Artifact_missing _ | Artifact_length_mismatch _) -> Error Reply_evidence_unavailable)
+;;
+
+let handle_reply_evidence_read ~parse ~read state req reqd keeper =
   let extra_headers =
     [ "cache-control", "no-store"; "referrer-policy", "no-referrer" ]
     @ Server_auth.admitted_cors_headers req
@@ -577,19 +601,22 @@ let handle_reply_evidence_get state req reqd keeper =
   if not (Keeper_config.validate_name keeper)
   then respond_error ~status:`Bad_request "invalid keeper name"
   else
-    match parse_reply_id req with
+    match parse (reply_coordinates req) with
     | Error detail -> respond_error ~status:`Bad_request detail
-    | Ok reply_id ->
+    | Ok coordinate ->
       let config = Mcp_server.workspace_config state in
       (match
-         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-           read_reply_evidence ~config ~keeper ~reply_id)
+         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () -> read ~config ~keeper coordinate)
        with
        | Ok json -> Http.Response.json_value_on_cpu ~compress:true ~request:req ~extra_headers json reqd
        | Error Unknown_reply -> respond_error ~status:`Not_found "reply not found"
+       | Error Unknown_reply_part -> respond_error ~status:`Not_found "reply input part not found"
        | Error Reply_evidence_unavailable ->
          respond_error ~status:`Service_unavailable "reply evidence unavailable")
 ;;
+
+let handle_reply_evidence_get = handle_reply_evidence_read ~parse:parse_reply_id ~read:read_reply_evidence
+let handle_reply_evidence_part_get = handle_reply_evidence_read ~parse:parse_reply_part ~read:read_reply_evidence_part
 
 (* No cost row of a Keeper is older than the Keeper, so the ledger walk opens
    no day file before its creation. *)

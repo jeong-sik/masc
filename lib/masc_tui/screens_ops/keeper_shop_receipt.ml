@@ -30,9 +30,10 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang (book : Work_store.recei
       match book.receipts with
       | Observed.Value { reading = Read_failed _; _ } ->
           say ~ko:"갱신 실패 · 마지막 조회" ~en:"Refresh failed · last read" ^ " · " ^ title
-      | Observed.Value { freshness = Stale; _ } ->
+      | Observed.Value { reading = (Idle | Reading _); freshness = Stale; _ } ->
           say ~ko:"마지막 조회" ~en:"Last read" ^ " · " ^ title
-      | Observed.Value { freshness = Fresh; _ } | Loading _ | Absent | Unreported | Failed _ ->
+      | Observed.Value { reading = (Idle | Reading _); freshness = Fresh; _ }
+      | Loading _ | Absent | Unreported | Failed _ ->
           title
     in
     Card.draw_hairline ~pad_x:0 ~bg ~label grid ~rect ~y:!y ~theme;

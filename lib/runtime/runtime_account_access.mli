@@ -100,7 +100,7 @@ type host_client =
           and their credentials (plan D4b). *)
   | Web_search
       (** A provider of [masc_web_search] that needs a key: Brave, Tavily,
-          Exa, Bing, Ollama or Z.AI (plan D4d). SearXNG needs none. *)
+          Exa, Ollama or Z.AI (plan D4d). SearXNG needs none. *)
   | Systemone_cloud
       (** The cloud backend of the SystemOne tool, called with
           [OLLAMA_CLOUD_API_KEY] (plan D4d). The local backend needs none. *)

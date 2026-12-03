@@ -291,7 +291,7 @@ let with_env name value f =
 let answers_on_a_hosted_api (provider : Web_search_provider.t) =
   match provider with
   | Web_search_provider.Searxng -> false
-  | Web_search_provider.(Brave | Brave_llm_context | Tavily | Exa | Bing_api | Ollama | Zai) ->
+  | Web_search_provider.(Brave | Brave_llm_context | Tavily | Exa | Ollama | Zai) ->
     true
 
 let hosted_search_providers =

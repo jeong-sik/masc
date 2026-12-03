@@ -27,7 +27,6 @@ type provider = Web_search_provider.t =
   | Brave_llm_context
   | Tavily
   | Exa
-  | Bing_api
   | Ollama
   | Zai
 
@@ -242,10 +241,6 @@ let parse_zai_search_text text =
   | `String nested -> rows nested
   | `List _ -> rows text
   | _ -> Error (Parse "provider response is not a result array")
-
-let parse_bing_search_json payload =
-  parse_json_search_results ~results_path:["webPages"; "value"]
-    ~title_field:"name" ~text_field:"snippet" ~text:summary payload
 
 let parse_brave_llm_context_json payload =
   let* items = parse_result_array ~path:["grounding"; "generic"] payload in
@@ -593,28 +588,6 @@ let fetch_exa ~host ~timeout_sec ~query ~limit =
              let* parsed = parse_exa_json payload in
              response_of_parsed Exa ~search_url ~limit parsed)
 
-let fetch_bing_api ~host ~timeout_sec ~query ~limit =
-  match credential host Bing_api with
-  | Error error -> Error error
-  | Ok key ->
-      let* base = provider_address Bing_api in
-      let search_url =
-        Printf.sprintf
-          "%s/v7.0/search?q=%s&count=%d&responseFilter=Webpages"
-          base (Uri.pct_encode query) limit
-      in
-      Tool_local_runtime_http.http_get_text_with_status_with_headers
-        ~timeout_sec
-        ~headers:
-          [
-            ("Accept", "application/json");
-            ("Ocp-Apim-Subscription-Key", key);
-          ]
-        search_url
-      |> settle_provider_response ~on_ok:(fun payload ->
-             let* parsed = parse_bing_search_json payload in
-             response_of_parsed Bing_api ~search_url ~limit parsed)
-
 (* Contract:
    https://api-dashboard.search.brave.com/api-reference/summarizer/llm_context/get
    The response token budget is negotiated in the request
@@ -832,9 +805,6 @@ let fetch_provider ~host ~query ~limit provider =
       |> Result.map (fun response -> Hits response)
   | Exa ->
       keyed (fun host -> fetch_exa ~host ~timeout_sec ~query ~limit)
-      |> Result.map (fun response -> Hits response)
-  | Bing_api ->
-      keyed (fun host -> fetch_bing_api ~host ~timeout_sec ~query ~limit)
       |> Result.map (fun response -> Hits response)
   | Ollama ->
       keyed (fun host -> fetch_ollama ~host ~timeout_sec ~query ~limit)

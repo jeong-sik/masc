@@ -80,7 +80,6 @@ let file_owned_keys =
   ; "web_search.brave_url"
   ; "web_search.tavily_url"
   ; "web_search.exa_url"
-  ; "web_search.bing_url"
   ; "web_search.ollama_url"
   ; "web_search.zai_url"
   ; "web_search.provider"

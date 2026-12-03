@@ -78,7 +78,6 @@ control_command_timeout_sec = 5.0
 brave_url = "https://api.search.brave.com"
 tavily_url = "https://api.tavily.com"
 exa_url = "https://api.exa.ai"
-bing_url = "https://api.bing.microsoft.com"
 ollama_url = "https://ollama.com"
 zai_url = "https://api.z.ai"
 # SearXNG takes no API key: setting its address puts it first in the default

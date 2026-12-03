@@ -3,7 +3,7 @@
     credentialed multi-provider chain.
 
     Tries providers in priority order ([Searxng] / [Brave] /
-    [Tavily] / [Exa] / [Bing_api] / [Ollama]) with response
+    [Tavily] / [Exa] / [Ollama]) with response
     caching. Only
     providers whose credentials are present enter the chain; an
     empty chain is an explicit configuration failure. A valid empty
@@ -69,9 +69,9 @@ type simulated_provider_outcome =
 (** What an engine wrote in a result row's text field. Each engine's
     parser names it from the field that engine documents as text from the
     page: Ollama [content], Tavily [content] (at the requested depth) and
-    Exa [text] are [Engine_text]. SearXNG [content], Brave [description],
-    Bing [snippet] and z.ai [content] are not documented as page text and
-    are [Engine_summary]. A missing field is an empty text of the same
+    Exa [text] are [Engine_text]. SearXNG [content], Brave [description]
+    and z.ai [content] are not documented as page text and are
+    [Engine_summary]. A missing field is an empty text of the same
     kind. *)
 type row_text =
   | Engine_summary of string  (** the engine's own preview of the result *)
@@ -96,7 +96,7 @@ type normalized_hit = private {
 val provider_plan : unit -> string list
 (** [provider_plan ()] returns the resolved provider order as
     canonical lowercase labels ([searxng] / [brave] / [tavily] /
-    [exa] / [bing_api] / [ollama], plus [brave_llm_context] and [zai] when
+    [exa] / [ollama], plus [brave_llm_context] and [zai] when
     explicitly configured).  Reads
     {!Env_config.Tools.web_search_provider_opt} and
     [web_search_fallbacks_opt] at call time, dedupes preserving
@@ -163,10 +163,6 @@ val parse_tavily_json : string -> ((string * string * row_text) list, provider_e
 val parse_exa_json : string -> ((string * string * row_text) list, provider_error) result
 (** Parse Exa JSON response from
     [{ "results": \[{title, url, text}, ...\] }]. *)
-
-val parse_bing_search_json : string -> ((string * string * row_text) list, provider_error) result
-(** Parse Bing Search API JSON response from
-    [{ "webPages": { "value": \[{name, url, snippet}, ...\] } }]. *)
 
 val parse_zai_search_text : string -> ((string * string * row_text) list, provider_error) result
 (** Parse the text block z.ai's [web_search_prime] tool answers with: a JSON

@@ -177,7 +177,9 @@ Precedence:
 2. Built-in default, except for the provider addresses below
 
 Each hosted provider's API address is a `[web_search]` key read from
-`runtime.toml` alone, with no built-in default. masc adds the API path to it.
+`runtime.toml` alone, with no built-in default. Use an HTTP(S) base with an
+optional port and path prefix. Leave out queries and fragments so masc can
+append the API path.
 An unset address fails that provider only when a search reaches it, and the
 failure names the key. `masc init` writes the shipped addresses into a new
 workspace. A workspace whose `runtime.toml` was written before these keys

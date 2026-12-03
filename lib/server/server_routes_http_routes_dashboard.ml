@@ -623,9 +623,15 @@ let add_routes ~sw ~clock router =
          | Some view ->
            let source = Server_timing.measure timing Server_timing.Cache_lookup (fun () ->
              dashboard_execution_task_source ~sw ~clock view context) in
-           Http.Response.json_value_from_cpu ~name:__FUNCTION__ ~compress:true ~request:req
-             ~extra_headers:(Server_timing.extra_header timing)
-             (fun () -> `OK, Server_execution_task_view.project view source) reqd
+           (match source with
+            | Prepare_shared_planning prepare ->
+              let prepared = Server_timing.measure timing Server_timing.Cache_compute prepare in
+              Server_cached_read_http.respond_prepared ~request:req reqd prepared
+                ~extra_headers:(Server_timing.extra_header timing)
+            | Project_per_request source ->
+              Http.Response.json_value_from_cpu ~name:__FUNCTION__ ~compress:true ~request:req
+                ~extra_headers:(Server_timing.extra_header timing)
+                (fun () -> `OK, Server_execution_task_view.project view source) reqd)
          | None ->
          let response = dashboard_execution_wire_response ~sw ~clock ~timing context in
          (match response with

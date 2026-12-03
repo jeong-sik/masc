@@ -16,6 +16,14 @@ val prepare_json : Yojson.Safe.t -> prepared_http
 (** [prepare_json json] serializes [json] once and prepares its HTTP
     representations. *)
 
+type prepared_view
+
+val create_view : (Yojson.Safe.t -> Yojson.Safe.t) -> prepared_view
+val prepare_view : prepared_view -> Yojson.Safe.t -> prepared_http
+(** A request fiber supplies its freshly selected immutable source. The view
+    shares one CPU preparation among readers of that exact object, retaining
+    at most the most recently requested source and its representations. *)
+
 val respond_prepared :
   ?extra_headers:(string * string) list ->
   request:Httpun.Request.t ->

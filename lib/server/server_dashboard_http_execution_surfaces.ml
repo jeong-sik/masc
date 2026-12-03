@@ -1905,9 +1905,23 @@ let start_execution_trust_refresh_loop ~state ~sw ~clock =
       })
 ;;
 
-type execution_delivery = Full_payload | Task_projection
+type execution_task_source =
+  | Project_per_request of Yojson.Safe.t
+  | Prepare_shared_planning of (unit -> Server_cached_read_http.prepared_http)
 
-let cached_dashboard_execution_http_response ~delivery ~sw ~clock context =
+type selected_task_json =
+  | One_read of Yojson.Safe.t
+  | Parameterized_planning of { json : Yojson.Safe.t; key : string; revision : int * int }
+
+type _ execution_delivery =
+  | Full_payload : execution_http_response execution_delivery
+  | Task_projection : Server_execution_task_view.t -> selected_task_json execution_delivery
+
+let cached_dashboard_execution_http_response (type result)
+    ~(delivery : result execution_delivery) ~sw ~clock context : result =
+  let per_request_json json : result = match delivery with
+    | Full_payload -> Execution_json json
+    | Task_projection _ -> One_read json in
   let owner = context.owner in
   let state = context.state in
   let config = context.config in
@@ -2007,7 +2021,7 @@ let cached_dashboard_execution_http_response ~delivery ~sw ~clock context =
          ~config
          ~cache_key:execution_default_light_cache_key
          ~query
-    |> fun json -> Execution_json json
+    |> per_request_json
   | None, false ->
     (* Default light serves complete or partial actual observations. A
        retained partial body cannot turn each GET into a read ahead of the
@@ -2030,7 +2044,7 @@ let cached_dashboard_execution_http_response ~delivery ~sw ~clock context =
         json
     in
     (match delivery with
-     | Task_projection -> Execution_json response_json
+     | Task_projection _ -> One_read response_json
      | Full_payload ->
        let (_ : Yojson.Safe.t) = refresh_execution_default_light_http_body ~owner ~config in
        (* A publication may change while the bytes are prepared. Only reuse
@@ -2072,11 +2086,18 @@ let cached_dashboard_execution_http_response ~delivery ~sw ~clock context =
     (* Both readers share the same SWR value. A screen needing only task
        rows must not prepare all HTTP encodings of the source on a miss. *)
     (match delivery with
-     | Task_projection ->
+     | Task_projection view ->
        let json = Dashboard_cache.get_or_compute_with_timeout
            ~payload_preparation:Dashboard_cache.Http_encodings cache_key ~ttl ~clock
            ~timeout_sec compute_with_generation in
-       Execution_json (if Dashboard_cache.is_timeout_envelope json then decorate_timeout json else json)
+       if Dashboard_cache.is_timeout_envelope json then One_read (decorate_timeout json)
+       else (match view with
+         | Planning when not force ->
+           (match Json_util.assoc_member_opt "tasks" json, Json_util.assoc_member_opt "error" json with
+            | Some (`List _), (None | Some `Null) ->
+              Parameterized_planning { json; key = cache_key; revision = generation, publication_ticket }
+            | _ -> One_read json)
+         | Tasks | Assigned _ | Planning -> One_read json)
      | Full_payload ->
        let payload = Dashboard_cache.get_or_compute_payload_with_timeout
            ~preparation:Dashboard_cache.Http_encodings cache_key ~ttl ~clock ~timeout_sec
@@ -2087,17 +2108,20 @@ let cached_dashboard_execution_http_response ~delivery ~sw ~clock context =
 ;;
 
 let dashboard_execution_task_source ~sw ~clock view context =
-  let json = match cached_dashboard_execution_http_response ~delivery:Task_projection ~sw ~clock context with
-    | Execution_json json -> json
-    | Execution_payload payload -> payload.json in
+  let selected = cached_dashboard_execution_http_response ~delivery:(Task_projection view) ~sw ~clock context in
+  let json = match selected with One_read json | Parameterized_planning { json; _ } -> json in
   let scoped = with_execution_observer_instance ~owner:context.owner json in
   match view with
-  | Server_execution_task_view.Tasks | Assigned _ -> scoped
-  | Planning -> Dashboard_projection_cache.with_current_keeper_observations ~config:context.config scoped
-;;
-
-let prepared_execution_planning context source =
-  Server_cached_read_http.prepare_view context.owner.planning_http source
+  | Server_execution_task_view.Tasks | Assigned _ -> Project_per_request scoped
+  | Planning ->
+    let observed = Dashboard_projection_cache.with_current_keeper_observations ~config:context.config scoped in
+    (match selected with
+     | Parameterized_planning { json; key; revision }
+       when observed == json
+            && current_execution_http_revision ~owner:context.owner () = revision
+            && Option.exists (fun cached -> cached == json) (Dashboard_cache.peek key) ->
+       Prepare_shared_planning (fun () -> Server_cached_read_http.prepare_view context.owner.planning_http json)
+     | Parameterized_planning _ | One_read _ -> Project_per_request observed)
 ;;
 
 let dashboard_execution_http_response ~sw ~clock context =

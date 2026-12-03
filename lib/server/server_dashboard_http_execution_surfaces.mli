@@ -280,19 +280,19 @@ val dashboard_execution_http_response :
     Invalidated/superseded reads, forced refreshes and cache-generated timeout
     envelopes retain their JSON response. *)
 
+type execution_task_source =
+  | Project_per_request of Yojson.Safe.t
+  | Prepare_shared_planning of (unit -> Server_cached_read_http.prepared_http)
+
 val dashboard_execution_task_source :
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
-  Server_execution_task_view.t -> execution_http_request -> Yojson.Safe.t
+  Server_execution_task_view.t -> execution_http_request -> execution_task_source
 (** Select the same actor, workspace, generation and failure state as execution.
     Task-only reads do not refresh Keeper overlays. Planning reads refresh them
-    for the TUI's Candle and Keeper observations. The route projects and encodes
-    the selected rows on the response worker. *)
-
-val prepared_execution_planning :
-  execution_http_request -> Yojson.Safe.t -> Server_cached_read_http.prepared_http
-(** Prepare the Planning projection of the source just selected for this
-    request. Each workspace owner retains one such projection. *)
+    for the TUI's Candle and Keeper observations. Only a successful, non-forced
+    parameterized Planning read whose immutable cached source survives this
+    refresh is eligible for shared response preparation. *)
 
 val dashboard_execution_wire_response :
   sw:Eio.Switch.t ->

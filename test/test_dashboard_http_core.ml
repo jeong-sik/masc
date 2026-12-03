@@ -3580,6 +3580,49 @@ let test_execution_parameterized_payload_reuses_decorated_bytes () =
   check bool "JSON accessor shares the same decorated snapshot" true
     (json == first.json)
 
+let test_planning_keeps_shared_actor_bytes_across_per_request_reads () =
+  with_execution_payload_env @@ fun ~env ~sw ~state ->
+  let module Surface = Server_dashboard_http_execution_surfaces in
+  let clock = Eio.Stdenv.clock env in
+  let path = "/api/v1/dashboard/execution?view=planning" in
+  let unbound = Surface.execution_http_request ~state (request path) in
+  let actor target = Surface.execution_http_request ~state
+      (request_with_headers target ["x-masc-agent", "alice"]) in
+  let shared = actor path in
+  let per_request context =
+    match Surface.dashboard_execution_task_source ~sw ~clock Planning context with
+    | Surface.Project_per_request source -> source
+    | Surface.Prepare_shared_planning _ -> fail "one-off source admitted for shared preparation" in
+  let prepared () =
+    match Surface.dashboard_execution_task_source ~sw ~clock Planning shared with
+    | Surface.Prepare_shared_planning prepare -> prepare ()
+    | Surface.Project_per_request _ -> fail "stable actor source lost shared preparation" in
+  (* Settle the initial publication before comparing two reads of one actor revision. *)
+  ignore (per_request unbound);
+  let first = prepared () in
+  let once = per_request unbound and twice = per_request unbound in
+  check bool "default light builds a fresh request envelope" false (once == twice);
+  let project = Server_execution_task_view.project Planning in
+  check bool "default light retains its planning response" true (project once = project twice);
+  ignore (per_request (actor (path ^ "&force=true")));
+  let other_request = request_with_headers path ["x-masc-agent", "bob"] in
+  let other = Surface.execution_http_request ~state other_request in
+  let other_payload = execution_payload ~state ~sw ~clock other_request in
+  let key = execution_payload_key other_payload in
+  let supply source =
+    Dashboard_cache.invalidate key;
+    ignore (Dashboard_cache.get_or_compute key ~ttl:120. (Pool_work.cpu ~name:__FUNCTION__ (fun () -> source))) in
+  let old_observation = match other_payload.json with
+    | `Assoc fields -> `Assoc (("candle_observation_sequence", `Int (-1)) :: List.remove_assoc "candle_observation_sequence" fields)
+    | _ -> fail "expected an execution object" in
+  supply old_observation;
+  check bool "the other actor gets its currently observed Candle" false
+    (Json_util.assoc_member_opt "candle_observation_sequence" (per_request other) = Some (`Int (-1)));
+  supply (`Assoc ["error", `String "fixture failure"; "tasks", `List []]);
+  check (option string) "a source error remains visible" (Some "fixture failure")
+    (Json_util.assoc_string_opt "error" (per_request other));
+  check bool "one-off reads leave the same prepared actor response installed" true (prepared () == first)
+
 let test_execution_parameterized_payload_separates_request_queries () =
   with_execution_payload_env @@ fun ~env ~sw ~state ->
   let clock = Eio.Stdenv.clock env in
@@ -7877,6 +7920,8 @@ let () =
             test_candle_account_revision_tracks_free_purchase_and_price_edit;
           test_case "execution parameterized response reuses decorated bytes" `Quick
             test_execution_parameterized_payload_reuses_decorated_bytes;
+          test_case "per-request Planning reads preserve shared actor bytes" `Quick
+            test_planning_keeps_shared_actor_bytes_across_per_request_reads;
           test_case "execution parameterized responses separate queries" `Quick
             test_execution_parameterized_payload_separates_request_queries;
           test_case "execution parameterized responses separate workspace scopes" `Quick

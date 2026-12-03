@@ -217,6 +217,68 @@ let test_settled_composition_row_names_what_finished () =
      | [] -> fail "the settled composition put no row in front of the operator")
 ;;
 
+let with_shutdown_fence config keeper_name operation_id f =
+  let base_path = config.Masc.Workspace.base_path in
+  (match Keeper_owner_registry.begin_shutdown ~base_path ~keeper_name ~operation_id with
+   | Ok (Masc.Keeper_owner.Shutdown_reserved _) -> ()
+   | Ok (Masc.Keeper_owner.Shutdown_already_reserved _) -> fail "unexpected existing fence"
+   | Error error -> fail (Keeper_owner_registry.command_error_to_string error));
+  Fun.protect
+    ~finally:(fun () ->
+      match Keeper_owner_registry.rollback_shutdown ~base_path ~keeper_name ~operation_id with
+      | Ok Masc.Keeper_owner.Shutdown_rolled_back -> ()
+      | Ok Masc.Keeper_owner.Shutdown_not_reserved
+      | Ok (Masc.Keeper_owner.Shutdown_reserved_by_other _) -> fail "shutdown fence changed"
+      | Error error -> fail (Keeper_owner_registry.command_error_to_string error))
+    f
+;;
+
+let check_owner_action_for_pending_queue config keeper_name =
+  let base_path = config.Workspace_utils_backend_setup.base_path in
+  let config_dir = Filename.concat base_path "waiting-inventory-config" in
+  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key (Some config_dir) @@ fun () ->
+  Masc_test_rbac_fixture.with_fixture ~base_path @@ fun accounts ->
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  Fs_compat.mkdir_p keepers_dir;
+  let manifest = Filename.concat keepers_dir (keeper_name ^ ".toml") in
+  let declare mode =
+    Fs_compat.save_file manifest
+      (Printf.sprintf
+         "[keeper]\nname = %S\ninstructions = \"test keeper\"\nactivation_mode = %S\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n"
+         keeper_name mode);
+    Keeper_types_profile.invalidate_keeper_profile_snapshots ()
+  in
+  let check_action label expected =
+    let json = Server_keeper_waiting_inventory.dashboard_json_for_keeper config ~keeper_name in
+    let actions = U.(json |> member "rows" |> to_list)
+      |> List.filter (fun row -> String.equal (json_string_member "source" row) "event_queue_pending")
+      |> List.map (json_string_member "next_action") in
+    check (list string) label [ expected ] actions
+  in
+  declare "manual";
+  check_action "an unregistered account cannot start the Keeper" "keeper_drain_event_queue";
+  Masc_test_rbac_fixture.register_operator_keeper accounts keeper_name;
+  check_action "an offline manual owner waits for the operator to start it" "operator_start_keeper";
+  declare "invalid-mode";
+  check_action "an unreadable profile cannot authorize start guidance" "keeper_drain_event_queue";
+  declare "on_demand";
+  check_action "an owner the server starts keeps its queue action" "keeper_drain_event_queue";
+  declare "manual";
+  let operation_id = Keeper_shutdown_types.Operation_id.generate () in
+  with_shutdown_fence config keeper_name operation_id (fun () ->
+    check_action "a shutdown fence rules out a start" "keeper_drain_event_queue");
+  let entry = Keeper_registry.For_testing.register ~base_path keeper_name (keeper_meta_exn config keeper_name) in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_registry.unregister_exact entry))
+    (fun () -> check_action "an already started manual owner drains its queue" "keeper_drain_event_queue");
+  let reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive } in
+  (match Keeper_owner_registry.apply_meta ~base_path ~keeper_name
+           (Pause { reason; updated_at = Masc_domain.now_iso () }) with
+   | Ok (Some _) -> ()
+   | Ok None -> fail "expected the operator pause to commit"
+   | Error error -> fail (Keeper_owner_registry.command_error_to_string error));
+  check_action "a paused manual owner is never told to start" "keeper_drain_event_queue"
+;;
+
 let test_event_queue_pending_is_visible () =
   with_workspace
   @@ fun config ->
@@ -263,7 +325,7 @@ let test_event_queue_pending_is_visible () =
           (List.length rows)));
   check bool "fleet oldest age is positive" true
     (U.(json |> member "oldest_age_seconds" |> to_float) > 0.0);
-  match find_keeper json keeper_name with
+  (match find_keeper json keeper_name with
   | None -> fail "keeper row missing"
   | Some keeper ->
     check string "state" "waiting" (json_string_member "state" keeper);
@@ -317,7 +379,8 @@ let test_event_queue_pending_is_visible () =
             pending.Keeper_event_queue.post_id
             selection.Keeper_event_queue_state.source.Keeper_event_queue.post_id
         | Error detail -> fail ("row address did not resolve: " ^ detail))
-     | rows -> failf "expected one queue row, got %d" (List.length rows))
+     | rows -> failf "expected one queue row, got %d" (List.length rows)));
+  check_owner_action_for_pending_queue config keeper_name
 ;;
 
 let test_pending_connector_rows_follow_reprioritization () =
@@ -691,22 +754,6 @@ let test_owner_shutdown_row_is_deferred () =
           (json_string_member "state" keeper);
         check int "rollback removes shutdown row" 0
           (json_int_member "waiting_count" keeper))
-;;
-
-let with_shutdown_fence config keeper_name operation_id f =
-  let base_path = config.Masc.Workspace.base_path in
-  (match Keeper_owner_registry.begin_shutdown ~base_path ~keeper_name ~operation_id with
-   | Ok (Masc.Keeper_owner.Shutdown_reserved _) -> ()
-   | Ok (Masc.Keeper_owner.Shutdown_already_reserved _) -> fail "unexpected existing fence"
-   | Error error -> fail (Keeper_owner_registry.command_error_to_string error));
-  Fun.protect
-    ~finally:(fun () ->
-      match Keeper_owner_registry.rollback_shutdown ~base_path ~keeper_name ~operation_id with
-      | Ok Masc.Keeper_owner.Shutdown_rolled_back -> ()
-      | Ok Masc.Keeper_owner.Shutdown_not_reserved
-      | Ok (Masc.Keeper_owner.Shutdown_reserved_by_other _) -> fail "shutdown fence changed"
-      | Error error -> fail (Keeper_owner_registry.command_error_to_string error))
-    f
 ;;
 
 let test_shutdown_next_action_follows_durable_operation () =

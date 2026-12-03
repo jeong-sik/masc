@@ -29,7 +29,9 @@ let requests =
     (fun ppf requests ->
       Format.pp_print_list ~pp_sep:Format.pp_print_space
         (fun ppf -> function
-          | S.Read_history { cursor } -> Format.fprintf ppf "Read_history %a" Format.(pp_print_option pp_print_string) cursor
+          | S.Read_history Latest -> Format.pp_print_string ppf "Read_history Latest"
+          | S.Read_history After_end -> Format.pp_print_string ppf "Read_history After_end"
+          | S.Read_history (Earlier cursor) -> Format.fprintf ppf "Read_history (Earlier %S)" cursor
           | Send { text } -> Format.fprintf ppf "Send %S" text
           | Run { record; shown; request = _ } -> Format.fprintf ppf "Run %s shown=%b" record.request_id (Option.is_some shown))
         ppf requests)
@@ -37,14 +39,15 @@ let requests =
       List.equal
         (fun x y ->
           match (x, y) with
-          | S.Read_history a, S.Read_history b -> a.cursor = b.cursor
+          | S.Read_history a, S.Read_history b -> a = b
           | Send a, Send b -> a.text = b.text
           | Run a, Run b -> a.record = b.record && Option.is_some a.shown = Option.is_some b.shown
           | (Read_history _ | Send _ | Run _), _ -> false)
         a b)
 
 let event request_id event = S.Event { request_id; event }
-let history ?cursor page = S.History { cursor; page = Ok page }
+let history ?(read = S.Latest) page = S.History { read; page = Ok page }
+let send t text = S.send (S.edit_draft t text)
 
 let check_requests name expected (_, actual) = Alcotest.check requests name expected actual
 
@@ -61,26 +64,27 @@ let record_unreadable (t : S.t) =
   | Some (Read_failed _ | Not_saved _ | Store_failed _ | Token_refused | Interrupted _ | Ended _ | Run_stopped _) | None ->
     false
 
-let idle (t : S.t) = match t.activity with S.Idle -> true | Saving | Running _ | Reloading_after_end -> false
+let idle (t : S.t) = match t.activity with S.Idle -> true | Saving _ | Running _ | Reloading_after_end -> false
 
 (* Send, stream, end, and the page that holds the reply. *)
 let one_message () =
   let t, first = S.create ~keeper:"imp" in
-  Alcotest.check requests "reads the latest page" [ Read_history { cursor = None } ] first;
+  Alcotest.check requests "reads the latest page" [ Read_history Latest ] first;
   let t, _ = S.handle t (history (page [ "a" ])) in
-  check_requests "a blank message" [] (S.send t "  ");
-  let t, sent = S.send t " hi " in
+  check_requests "a blank message" [] (send t "  ");
+  let t, sent = send t " hi " in
   Alcotest.check requests "sent trimmed" [ Send { text = "hi" } ] sent;
-  check_requests "one at a time" [] (S.send t "again");
+  Alcotest.(check string) "the entry empties" "" t.draft;
+  check_requests "one at a time" [] (send t "again");
   let t, _ = S.handle t (Started { request_id = "op-1"; text = "hi" }) in
   Alcotest.(check (option string)) "shows what was sent" (Some "hi") t.sent_text;
   let t, _ = S.handle t (event "op-1" (Show (text_frame "Hel"))) in
   let t, _ = S.handle t (event "op-1" (Show (text_frame "lo"))) in
   Alcotest.(check (option string)) "the live reply" (Some "Hello") (live_text t);
   let t, reload = S.handle t (event "op-1" (Ended Finished)) in
-  Alcotest.check requests "reads the page after the end" [ Read_history { cursor = None } ] reload;
+  Alcotest.check requests "reads the page after the end" [ Read_history After_end ] reload;
   Alcotest.(check (option string)) "the live reply stays until the page comes" (Some "Hello") (live_text t);
-  let t, _ = S.handle t (history (page [ "a"; "b" ])) in
+  let t, _ = S.handle t (history ~read:After_end (page [ "a"; "b" ])) in
   Alcotest.(check (option string)) "the page holds it now" None (live_text t);
   Alcotest.(check (option string)) "and the message" None t.sent_text;
   Alcotest.(check (list string)) "rows" [ "a"; "b" ] (row_ids t);
@@ -88,14 +92,31 @@ let one_message () =
 
 let not_saved () =
   let t, _ = S.create ~keeper:"imp" in
-  let t, _ = S.send t "hi" in
+  let t, _ = send t "hi" in
+  let t, _ = S.resume t (record "op-9") in
+  let t, next = S.handle t (Send_refused "disk full") in
+  Alcotest.(check bool) "says so" true (t.notice = Some (Not_saved "disk full"));
+  Alcotest.(check string) "the text is back in the entry" "hi" t.draft;
+  Alcotest.(check (list string)) "the saved one runs" [ "op-9" ] (run_ids next);
+  let t, _ = S.create ~keeper:"imp" in
+  let t, _ = send t "hi" in
+  let t = S.edit_draft t "typed anew" in
   let t, _ = S.handle t (Send_refused "disk full") in
-  Alcotest.(check bool) "idle again" true (idle t);
-  Alcotest.(check bool) "says so" true (t.notice = Some (Not_saved "disk full"))
+  Alcotest.(check string) "a new draft stays" "typed anew" t.draft;
+  Alcotest.(check bool) "idle again" true (idle t)
+
+(* Enter while a message runs sends nothing and keeps the text. *)
+let draft_waits () =
+  let t, _ = S.create ~keeper:"imp" in
+  let t, _ = send t "hi" in
+  let t, _ = S.handle t (Started { request_id = "op-1"; text = "hi" }) in
+  let t, sent = send t "next" in
+  Alcotest.check requests "not sent" [] sent;
+  Alcotest.(check string) "kept" "next" t.draft
 
 let interruption_then_frame () =
   let t, _ = S.create ~keeper:"imp" in
-  let t, _ = S.send t "hi" in
+  let t, _ = send t "hi" in
   let t, _ = S.handle t (Started { request_id = "op-1"; text = "hi" }) in
   let t, _ = S.handle t (event "op-1" (Interrupted Went_quiet)) in
   Alcotest.(check bool) "waiting to reconnect" true (t.notice = Some (Interrupted Went_quiet));
@@ -106,11 +127,11 @@ let interruption_then_frame () =
 
 let ended_otherwise () =
   let t, _ = S.create ~keeper:"imp" in
-  let t, _ = S.send t "hi" in
+  let t, _ = send t "hi" in
   let t, _ = S.handle t (Started { request_id = "op-1"; text = "hi" }) in
   let t, _ = S.handle t (event "op-1" (Ended Not_sent)) in
   Alcotest.(check bool) "says how it ended" true (t.notice = Some (Ended Not_sent));
-  let t, _ = S.handle t (S.History { cursor = None; page = Error (Refused 403) }) in
+  let t, _ = S.handle t (S.History { read = After_end; page = Error (Refused 403) }) in
   Alcotest.(check bool) "without the page the live reply stays" true (t.live <> None);
   Alcotest.(check bool) "idle" true (idle t)
 
@@ -118,7 +139,7 @@ let ended_otherwise () =
    sign-in goes on from it. *)
 let sign_in_and_resume () =
   let t, _ = S.create ~keeper:"imp" in
-  let t, _ = S.send t "hi" in
+  let t, _ = send t "hi" in
   let t, _ = S.handle t (Started { request_id = "op-1"; text = "hi" }) in
   let t, _ = S.handle t (event "op-1" (Show (text_frame "half"))) in
   let t, _ = S.handle t (event "op-1" (Sign_in Chat_operation.nothing_shown)) in
@@ -129,17 +150,18 @@ let sign_in_and_resume () =
   let t, run = S.resume t saved in
   Alcotest.check requests "resumes with what it showed" [ Run { record = saved; request = Stream_request.make ~keeper:"imp" ~request_id:"op-1" ~message:"hi"; shown = Some Chat_operation.nothing_shown } ] run;
   Alcotest.(check (option string)) "the live reply goes on" (Some "half") (live_text t);
+  Alcotest.(check bool) "the refusal is old news" true (t.notice = None);
   check_requests "a record already running is ignored" [] (S.resume t saved)
 
 let saved_wait_their_turn () =
   let t, _ = S.create ~keeper:"imp" in
-  let t, _ = S.send t "hi" in
+  let t, _ = send t "hi" in
   let t, _ = S.handle t (Started { request_id = "op-1"; text = "hi" }) in
   let t, waiting = S.resume t (record "op-9") in
   Alcotest.check requests "waits" [] waiting;
   check_requests "once" [] (S.resume t (record "op-9"));
   let t, _ = S.handle t (event "op-1" (Ended Finished)) in
-  let t, next = S.handle t (history (page [])) in
+  let t, next = S.handle t (history ~read:After_end (page [])) in
   Alcotest.(check (list string)) "runs after the page" [ "op-9" ] (run_ids next);
   Alcotest.(check (option string)) "shows the saved message" (Some "saved one") t.sent_text;
   Alcotest.(check (option string)) "a new live reply" (Some "") (live_text t)
@@ -152,7 +174,7 @@ let unreadable_record () =
 
 let run_stopped () =
   let t, _ = S.create ~keeper:"imp" in
-  let t, _ = S.send t "hi" in
+  let t, _ = send t "hi" in
   let t, _ = S.handle t (Started { request_id = "op-1"; text = "hi" }) in
   let t, _ = S.resume t (record "op-9") in
   let t, next = S.handle t (Run_stopped { request_id = "op-1"; problem = "boom" }) in
@@ -164,10 +186,38 @@ let earlier_pages () =
   check_requests "no earlier page yet" [] (S.load_earlier t);
   let t, _ = S.handle t (history (page ~more:true ~cursor:"c1" [ "c"; "d" ])) in
   let t, earlier = S.load_earlier t in
-  Alcotest.check requests "asks with the cursor" [ Read_history { cursor = Some "c1" } ] earlier;
-  let t, _ = S.handle t (history ~cursor:"c1" (page [ "a"; "b" ])) in
+  Alcotest.check requests "asks with the cursor" [ Read_history (Earlier "c1") ] earlier;
+  check_requests "one at a time" [] (S.load_earlier t);
+  Alcotest.(check bool) "the button waits" false (S.can_load_earlier t);
+  let t, _ = S.handle t (history ~read:(Earlier "c1") (page [ "a"; "b" ])) in
   Alcotest.(check (list string)) "before the shown rows" [ "a"; "b"; "c"; "d" ] (row_ids t);
   Alcotest.(check bool) "no more" false t.has_more
+
+(* An earlier page that comes after a newer latest page replaced the rows
+   belongs to nothing shown. *)
+let late_earlier_page () =
+  let t, _ = S.create ~keeper:"imp" in
+  let t, _ = S.handle t (history (page ~more:true ~cursor:"c1" [ "c"; "d" ])) in
+  let t, _ = S.load_earlier t in
+  let t, _ = S.handle t (history (page ~more:true ~cursor:"c5" [ "x"; "y" ])) in
+  let t, _ = S.handle t (history ~read:(Earlier "c1") (page [ "a"; "b" ])) in
+  Alcotest.(check (list string)) "not put before rows it was not read for" [ "x"; "y" ] (row_ids t);
+  Alcotest.(check bool) "the button is back" true (S.can_load_earlier t)
+
+(* A latest page asked for before the end does not take the live reply's
+   place; only the page read after the end does. *)
+let late_latest_page () =
+  let t, _ = S.create ~keeper:"imp" in
+  let t, _ = send t "hi" in
+  let t, _ = S.handle t (Started { request_id = "op-1"; text = "hi" }) in
+  let t, _ = S.handle t (event "op-1" (Show (text_frame "x"))) in
+  let t, _ = S.handle t (event "op-1" (Ended Finished)) in
+  let t, _ = S.handle t (history (page [ "a" ])) in
+  Alcotest.(check (option string)) "the live reply stays" (Some "x") (live_text t);
+  Alcotest.(check bool) "still waiting for the page after the end" false (idle t);
+  let t, _ = S.handle t (history ~read:After_end (page [ "a"; "b" ])) in
+  Alcotest.(check (option string)) "now it goes" None (live_text t);
+  Alcotest.(check bool) "idle" true (idle t)
 
 let () =
   Alcotest.run "chat_screen"
@@ -176,6 +226,7 @@ let () =
         [
           Alcotest.test_case "one message" `Quick one_message;
           Alcotest.test_case "not saved" `Quick not_saved;
+          Alcotest.test_case "the draft waits" `Quick draft_waits;
           Alcotest.test_case "interruption, then a frame" `Quick interruption_then_frame;
           Alcotest.test_case "ended otherwise" `Quick ended_otherwise;
           Alcotest.test_case "sign in and resume" `Quick sign_in_and_resume;
@@ -183,5 +234,7 @@ let () =
           Alcotest.test_case "unreadable record" `Quick unreadable_record;
           Alcotest.test_case "run stopped" `Quick run_stopped;
           Alcotest.test_case "earlier pages" `Quick earlier_pages;
+          Alcotest.test_case "a late earlier page" `Quick late_earlier_page;
+          Alcotest.test_case "a late latest page" `Quick late_latest_page;
         ] );
     ]

@@ -19,10 +19,18 @@ type notice =
       (** The worker's run of the message raised; its record stays on disk
           and the next start resumes it. *)
 
+(** Which history page a read is for. The reply names it, so a page that
+    comes late is not taken for another. *)
+type history_read =
+  | Latest  (** The newest page. *)
+  | After_end
+      (** The newest page, read once the message ended: it holds the reply
+          as rows, so the live reply goes when it comes. *)
+  | Earlier of string  (** The page before this cursor. *)
+
 (** What the worker is asked to do for this chat. *)
 type request =
-  | Read_history of { cursor : string option }
-      (** A history page: the latest with [None], else the one before. *)
+  | Read_history of history_read
   | Send of { text : string }
       (** Make the request, save its record, then run it: [Started] or
           [Send_refused] comes back. *)
@@ -32,7 +40,7 @@ type request =
 (** What the worker answers. *)
 type reply =
   | History of {
-      cursor : string option;
+      read : history_read;
       page : (Keeper_chat_wire_t.keeper_chat_history_page, Masc_desktop_net.Server_reads.failure) result;
     }
   | Started of { request_id : string; text : string }
@@ -43,21 +51,25 @@ type reply =
   | Store_failed of { request_id : string; problem : string }
   | Run_stopped of { request_id : string; problem : string }
 
-(** What the chat is doing with a message. One at a time: a message sent
-    while another runs waits as a saved one. *)
+(** What the chat is doing with a message. One at a time: a saved message
+    the app quit during waits for the one running. *)
 type activity =
   | Idle
-  | Saving  (** [Send] went to the worker; [Started] or [Send_refused] comes next. *)
+  | Saving of string
+      (** [Send] of this text went to the worker; [Started] or
+          [Send_refused] comes next. *)
   | Running of string  (** The request id of the message running. *)
   | Reloading_after_end
-      (** The message ended; the latest page is being read before the live
-          reply goes and the next saved message runs. *)
+      (** The message ended; the [After_end] page is being read before the
+          live reply goes and the next saved message runs. *)
 
 type t = {
   keeper : string;
   rows : Keeper_chat_wire_t.keeper_chat_history_row list;  (** Oldest first. *)
   has_more : bool;
   next_cursor : string option;
+  reading_earlier : bool;  (** An [Earlier] page was asked for and has not come. *)
+  draft : string;  (** What the entry holds; it stays when the message is not taken. *)
   sent_text : string option;  (** The message sent, shown until the history page holds it. *)
   live : Live_reply.t option;
   notice : notice option;
@@ -75,12 +87,20 @@ val create : keeper:string -> t * request list
 val sending : t -> bool
 (** Not [Idle]: the send button waits. *)
 
-val send : t -> string -> t * request list
-(** The user sends [text]. Nothing happens for a blank text or while a
-    message is running. *)
+val can_load_earlier : t -> bool
+(** There is an earlier page and none is being read. *)
+
+val edit_draft : t -> string -> t
+
+val send : t -> t * request list
+(** The user sends the draft. The draft empties when the message is taken;
+    nothing happens, and the draft stays, for a blank draft or while a
+    message is running. When the record cannot be saved the text comes
+    back to an empty draft. *)
 
 val load_earlier : t -> t * request list
-(** The page before the oldest shown, when there is one. *)
+(** The page before the oldest shown, when there is one and none is being
+    read. *)
 
 val resume : t -> Chat_operation.record -> t * request list
 (** Picks up a saved message: one the app quit during, or one the token

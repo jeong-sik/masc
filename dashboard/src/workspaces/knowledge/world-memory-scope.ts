@@ -1,8 +1,9 @@
 import { html } from 'htm/preact'
 import type { ComponentChildren } from 'preact'
-import { useState } from 'preact/hooks'
+import { useId, useMemo, useRef, useState } from 'preact/hooks'
 import { KeeperBadge } from '../../components/keeper-badge'
 import type { MemoryGraphLayout } from './memory-graph-model'
+import { GraphPageControls } from './memory-graph-relations'
 import type { indexWorldMemoryBundles } from './world-memory-bundles'
 import type { indexWorldMemoryParticipation } from './world-memory-participation'
 
@@ -121,16 +122,103 @@ const GROUPS = [
   { id: 'keepers', label: 'Keeper 연결' },
 ] as const
 
+interface ScopeOption {
+  readonly id: string
+  readonly label: string
+  readonly count: number
+}
+
+const SCOPE_OPTIONS_PER_PAGE = 8
+
+function WorldMemoryScopeOptions({ group, id, label, options, selection, onToggle, onClose }: {
+  readonly group: ScopeChoice
+  readonly id: string
+  readonly label: string
+  readonly options: readonly ScopeOption[]
+  readonly selection: ReadonlySet<string>
+  readonly onToggle: (id: string) => void
+  readonly onClose: () => void
+}) {
+  const [query, setQuery] = useState('')
+  const [selectedOnly, setSelectedOnly] = useState(false)
+  const [page, setPage] = useState(0)
+  const selectedToggle = useRef<HTMLButtonElement>(null)
+  const term = query.trim().normalize().toLowerCase()
+  const selectedFilter = selectedOnly ? selection : null
+  const matches = useMemo(() => {
+    if (!term && selectedFilter === null) return options
+    return options.filter(({ id, label }) => (selectedFilter === null || selectedFilter.has(id))
+      && (!term || label.normalize().toLowerCase().includes(term)))
+  }, [options, term, selectedFilter])
+  const activePage = Math.min(page, Math.max(0, Math.ceil(matches.length / SCOPE_OPTIONS_PER_PAGE) - 1))
+  const offset = activePage * SCOPE_OPTIONS_PER_PAGE
+  const showSearch = options.length > SCOPE_OPTIONS_PER_PAGE || query !== ''
+  const showSelected = selectedOnly || (showSearch && selection.size > 0)
+
+  return html`
+    <div id=${id} class="mg-world-scope-picker" onKeyDown=${(event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+      event.preventDefault()
+      event.stopPropagation()
+      onClose()
+    }}>
+      ${(showSearch || showSelected) && html`
+        <div class="mg-world-scope-tools">
+          ${showSearch && html`
+            <input class="mg-search-input" type="search" aria-label=${`${label} 검색`}
+              placeholder=${`${label} 검색`} value=${query} onInput=${(event: Event) => {
+                setQuery((event.currentTarget as HTMLInputElement).value)
+                setPage(0)
+              }} />
+          `}
+          ${showSelected && html`
+            <button ref=${selectedToggle} type="button" class="mg-cat-chip" aria-pressed=${selectedOnly} onClick=${() => {
+              setSelectedOnly(!selectedOnly)
+              setQuery('')
+              setPage(0)
+            }}>선택한 항목만 <span class="mg-seg-count">${selection.size}</span></button>
+          `}
+        </div>
+      `}
+      <div class="mg-world-scope-options" data-testid=${`world-scope-${group}-choices`}>
+        ${matches.length === 0 && html`
+          <p class="mg-subtitle" role="status">${term ? '검색 결과가 없습니다.'
+            : selectedOnly ? '선택한 항목이 없습니다.' : '선택할 항목이 없습니다.'}</p>
+        `}
+        ${matches.slice(offset, offset + SCOPE_OPTIONS_PER_PAGE).map(({ id, label, count }) => html`
+          <button key=${id} type="button" class="mg-cat-chip" aria-pressed=${selection.has(id)}
+            onClick=${() => {
+              if (selectedOnly) selectedToggle.current?.focus({ preventScroll: true })
+              onToggle(id)
+            }}>
+            ${group === 'keepers' ? html`<${KeeperBadge} id=${id} size="sm" />` : label}
+            <span class="mg-seg-count">${count}</span>
+          </button>
+        `)}
+      </div>
+      ${term && matches.length > 0 && matches.length <= SCOPE_OPTIONS_PER_PAGE && html`
+        <p class="mg-subtitle mg-world-scope-count" role="status">검색 결과 ${matches.length}건</p>
+      `}
+      <${GraphPageControls} label=${`${label} 페이지`} count=${matches.length}
+        page=${activePage} pageSize=${SCOPE_OPTIONS_PER_PAGE} onPage=${setPage} />
+    </div>
+  `
+}
+
 export function WorldMemoryScopePanel(props: ScopePanelProps) {
   const [open, setOpen] = useState<ScopeChoice | null>(null)
+  const optionsId = useId()
+  const groupButtons = useRef<Partial<Record<ScopeChoice, HTMLButtonElement | null>>>({})
   const { scope, onChange, projection, keeperComparison } = props
-  const options = open === 'categories'
-    ? props.categories.map(({ category, count }) => ({ id: category, label: category, count }))
-    : open === 'bundles'
-      ? props.bundles.map(({ id, label, nodeCount }) => ({ id, label, count: nodeCount }))
-      : open === 'keepers'
-        ? props.keepers.map(({ id, claimCount }) => ({ id, label: id, count: claimCount }))
-        : []
+  const currentGroup = GROUPS.find(({ id }) => id === open)
+  const options = useMemo(() => {
+    switch (open) {
+      case 'categories': return props.categories.map(({ category, count }) => ({ id: category, label: category, count }))
+      case 'bundles': return props.bundles.map(({ id, label, nodeCount }) => ({ id, label, count: nodeCount }))
+      case 'keepers': return props.keepers.map(({ id, claimCount }) => ({ id, label: id, count: claimCount }))
+      case null: return []
+    }
+  }, [open, props.categories, props.bundles, props.keepers])
   const hasSelection = projection !== null || scope.pinned.size > 0
 
   return html`
@@ -140,6 +228,8 @@ export function WorldMemoryScopePanel(props: ScopePanelProps) {
           ${GROUPS.map(({ id, label }) => html`
             <button key=${id} type="button" class="mg-cat-chip"
               data-testid=${`world-scope-${id}`} aria-expanded=${open === id}
+              aria-controls=${open === id ? optionsId : undefined}
+              ref=${(button: HTMLButtonElement | null) => { groupButtons.current[id] = button }}
               onClick=${() => setOpen(open === id ? null : id)}>
               ${label}${scope[id].size > 0 && html`<span class="mg-seg-count">${scope[id].size}</span>`}
             </button>
@@ -161,20 +251,18 @@ export function WorldMemoryScopePanel(props: ScopePanelProps) {
             onClick=${keeperComparison.onToggle}>두 Keeper 비교</button>
         `}
       </div>
-      ${open !== null && html`
-        <div class="mg-world-scope-options" data-testid=${`world-scope-${open}-choices`}>
-          ${options.length === 0 && html`<p class="mg-subtitle">선택할 항목이 없습니다.</p>`}
-          ${options.map(({ id, label, count }) => html`
-            <button key=${id} type="button" class="mg-cat-chip" aria-pressed=${scope[open].has(id)}
-              onClick=${() => {
-                const selection = toggleWorldMemorySelection(scope[open], id)
-                onChange({ ...scope, [open]: selection, commonOnly: scope.commonOnly && (open !== 'keepers' || selection.size > 1) })
-              }}>
-              ${open === 'keepers' ? html`<${KeeperBadge} id=${id} size="sm" />` : label}
-              <span class="mg-seg-count">${count}</span>
-            </button>
-          `)}
-        </div>
+      ${currentGroup && html`
+        <${WorldMemoryScopeOptions} key=${currentGroup.id} group=${currentGroup.id} id=${optionsId}
+          label=${currentGroup.label} options=${options} selection=${scope[currentGroup.id]}
+          onToggle=${(id: string) => {
+            const group = currentGroup.id
+            const selection = toggleWorldMemorySelection(scope[group], id)
+            onChange({ ...scope, [group]: selection, commonOnly: scope.commonOnly && (group !== 'keepers' || selection.size > 1) })
+          }}
+          onClose=${() => {
+            groupButtons.current[currentGroup.id]?.focus({ preventScroll: true })
+            setOpen(null)
+          }} />
       `}
       ${scope.keepers.size > 1 && html`
         <div class="mg-controls-row">

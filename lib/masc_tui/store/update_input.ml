@@ -2477,6 +2477,18 @@ let dispatch_personal_memory_reason_key ~now (m : Model.t)
   | Keymap.Input.Function _ ->
       only_quit ()
 
+(* [Keymap.dispatch] does not see the screen. A bare [R] is bound to the
+   wardrobe request, which does nothing without a wardrobe. Left alone, it
+   would end the key there and the [R] of the Runtime skills and lanes, in
+   [dispatch_contextual_hotkey], would never run. *)
+let dispatch_keymap_on_screen (m : Model.t) norm =
+  match Keymap.dispatch ~scope_chain:(Model.focus_scope_chain m) norm with
+  | Some act
+    when Keymap.equal_action act Keymap.Draft_wardrobe_request
+         && Option.is_none (Update_actions.active_wardrobe_target m) ->
+      None
+  | (Some _ | None) as dispatched -> dispatched
+
 let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
   let norm = Keymap.normalize_key_event ev in
   let is_quit_key =
@@ -4088,10 +4100,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       | Keymap.Keeper_stop_armed ->
                           `Ignore
                     in
-                    match
-                      Keymap.dispatch ~scope_chain:(Model.focus_scope_chain m)
-                        norm
-                    with
+                    match dispatch_keymap_on_screen m norm with
                     | Some act ->
                         if Model.sidebar_has_focus m then
                           match sidebar_action_gate act with

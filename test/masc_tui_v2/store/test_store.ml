@@ -1196,6 +1196,26 @@ let test_identity_check_waits_for_a_starting_server () =
   let reprobe, health_cmds = health ~ms:3_105 health_again (Ok public_health) in
   check_identity health_cmds;
   Alcotest.(check bool) "boot phase survives health and timeout" true (step reprobe = expected_step);
+  (* #56957: a protocol failure answers the same way on the next try, so it
+     leaves the startup wait through the ordinary error path. *)
+  let body_limit =
+    Msg.Transport (Health.Protocol_error "response body exceeded 65536 byte limit")
+  in
+  let ended ~before (after : Model.t) =
+    Option.is_none after.server_starting
+    && Option.is_none (Update_session.server_starting_retry_deadline after)
+    && after.incidents <> before.Model.incidents
+  in
+  let broken_health, _ = health ~ms:2_100 due (Error body_limit) in
+  Alcotest.(check bool) "a health protocol failure ends the startup wait with an incident" true
+    (ended ~before:due broken_health);
+  ignore (check_health ~ms:3_100 broken_health false "a health protocol failure is not retried"
+          : Model.t);
+  let broken_identity, _ = identity ~ms:3_110 reprobe (Error body_limit) in
+  Alcotest.(check bool) "an identity protocol failure ends the startup wait with an incident" true
+    (ended ~before:reprobe broken_identity);
+  ignore (check_health ~ms:4_110 broken_identity false "an identity protocol failure is not retried"
+          : Model.t);
   let transient_identity, _ = identity ~ms:3_110 reprobe (Error unavailable) in
   let retried = check_health ~ms:4_110 transient_identity true "identity 5xx schedules another check" in
   let before_sign_in, health_cmds = health ~ms:4_115 retried (Ok public_health) in

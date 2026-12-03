@@ -573,6 +573,21 @@ let maybe_recheck_auth ~now (m : Model.t) =
 (* The server's own [Retry-After] on a start refusal is one second. *)
 let server_starting_retry_s = 1.0
 
+(* Whether waiting can still end a failure seen while the server starts.
+   A server that is still starting times out, drops a connection or answers
+   5xx or 429. A protocol failure (a body over the client limit, a malformed
+   exchange) and a refusal of the request itself answer the same way on the
+   next try, so they leave the wait for the ordinary error path. *)
+let starting_failure_may_pass = function
+  | Msg.Transport
+      ( Health.Connect_refused | Health.Timeout | Health.Timeout_detail _
+      | Health.Stream_eof | Health.Other_io _ ) ->
+      true
+  | Msg.Transport (Health.Http_status status) | Msg.Http_error { status; _ } ->
+      status >= 500 || status = 429
+  | Msg.Transport (Health.Protocol_error _) | Msg.Workspace_mismatch _ | Msg.Decode_error _ ->
+      false
+
 let recover_server_starting ~now err (m : Model.t) =
   let retry_at = Some (Clock.Mono.after_s now server_starting_retry_s) in
   match Msg.server_starting_of_error err, m.server_starting with
@@ -586,7 +601,7 @@ let recover_server_starting ~now err (m : Model.t) =
            ~next_session:(Rbac.Auth_unavailable { reason }) m)
   | Some step, Some _ ->
       Some ({ m with server_starting = Some { step; retry_at } }, [])
-  | None, Some starting when Msg.http_error_retryable err ->
+  | None, Some starting when starting_failure_may_pass err ->
       Some ({ m with server_starting = Some { starting with retry_at } }, [])
   | None, (Some _ | None) -> None
 

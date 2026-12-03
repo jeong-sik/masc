@@ -1250,7 +1250,7 @@ let step_unguarded ~now (m : Model.t) msg =
     else { m with freshness = { m.freshness with last_mono } }
   in
   let next0, cmds = step_raw ~now m msg in
-  let next0, scene_cmds = Memory_scene_view.reconcile ~before:m next0 in
+  let next0, scene_cmds = Memory_scene_view.reconcile ~now ~before:m next0 in
   let next0, poll_cmds = (match msg with
     | Msg.Tick _ -> Memory_scene_view.tick ~now next0
     | _ -> next0, []) [@warning "-4"] in

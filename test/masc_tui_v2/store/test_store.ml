@@ -11590,6 +11590,16 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
     event = Sse_observer_delivery {cursor = None; decoded = Event (Dataset_changed (Dataset_memory_health (Some keeper)))}}) in
   let read_scene cmds = List.find_map (function Cmd.Http_get {req = Cmd.Get_memory_scene r; _} -> Some r
       | _ -> None) (Cmd.flatten cmds) in
+  let expired = {edition with refresh_after_ms = 0} in
+  let stale m req = reply m (Msg.Reply_memory_scene (req, Ok (Wire_wardrobe.Scene_missing expired))) in
+  let recaptured, recapture_cmd = stale chapel manifest in
+  let current = Option.get (read_scene recapture_cmd) in
+  let _, repeated_expiry = stale recaptured current in
+  let posts cmds = List.exists (function Cmd.Http_post {req = Cmd.Post_memory_scene _; _} -> true
+    | _ -> false) (Cmd.flatten cmds) in
+  Alcotest.(check bool) "expired fresh capture retries once without ever generating the old quarter" true
+    (current.moment = None && current.generation > manifest.generation && not (posts recapture_cmd)
+     && read_scene repeated_expiry = None && not (posts repeated_expiry));
   let second_request = Option.get (read_scene reads) in
   Alcotest.(check bool) "an observer notification rechecks the pinned visit" true
     (second_request.generation > manifest.generation && second_request.moment = pinned.moment);
@@ -11610,6 +11620,35 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
     (capture.moment = None && shows rolling = shows visible && List.exists (function
        | Cmd.Http_post {req = Cmd.Post_memory_scene (held, rev); _} -> held.moment = Some next.moment_ms && rev = next.revision
        | _ -> false) (Cmd.flatten new_draws));
+  let focus m now sequence =
+    let module Input = Masc_tui_term.Input_decoder in
+    match Input.feed_string (Input.create ()) sequence with
+    | [Input.Focus_in] -> Update.step ~now m (Msg.Terminal_focus true)
+    | [Input.Focus_out] -> Update.step ~now m (Msg.Terminal_focus false)
+    | _ -> Alcotest.fail "expected a terminal focus report" in
+  let background, _ = focus again t1 "\x1b[O" in
+  let hidden, hidden_tick = Update.step ~now:(Clock.Mono.after_ms t1 1001) background (Msg.Tick {wall_unix = 0.}) in
+  let hidden_open, _ = focus chapel t1 "\x1b[O" in
+  let _, hidden_reply = reply hidden_open (Msg.Reply_memory_scene (manifest, Ok (Wire_wardrobe.Scene_missing edition))) in
+  let _, hidden_event = Update.step ~now:t1 hidden (Msg.Sse_event {epoch = hidden.epoch;
+    event = Sse_observer_delivery {cursor = None; decoded = Event (Dataset_changed (Dataset_memory_health (Some keeper)))}}) in
+  let _, quick_return = focus background (Clock.Mono.after_ms t1 100) "\x1b[I" in
+  let back, late_return = focus hidden (Clock.Mono.after_ms t1 1002) "\x1b[I" in
+  Alcotest.(check bool) "background terminal preserves the room but emits no metadata or model requests across a quarter" true
+    (hidden.work.wardrobe_scene = again.work.wardrobe_scene && shows hidden = None
+     && Memory_scene_view.deadline hidden = None && not (Memory_scene_view.has_visible_painting hidden)
+     && List.for_all (fun cmds -> read_scene cmds = None && not (posts cmds)) [hidden_tick; hidden_reply; hidden_event]);
+  Alcotest.(check bool) "returning before rollover rechecks the pin; after rollover captures a fresh moment" true
+    ((Option.get (read_scene quick_return)).moment = pinned.moment && back.work.wardrobe_scene = again.work.wardrobe_scene
+     && (Option.get (read_scene late_return)).moment = None);
+  let away_drawing, _ = focus painting t1 "\x1b[O" in
+  let returned, resume_cmd = focus away_drawing (Clock.Mono.after_ms t1 1002) "\x1b[I" in
+  let pending_pin = Option.get (read_scene resume_cmd) in
+  let _, ambiguous = stale returned pending_pin in
+  let old_response, _ = reply returned (Msg.Reply_memory_scene (pinned, Ok (Wire_wardrobe.Scene_ready edition))) in
+  Alcotest.(check bool) "foreground rechecks an outstanding paid pin across rollover and ignores its old reply" true
+    (pending_pin.moment = pinned.moment && pending_pin.generation > pinned.generation
+     && not (posts resume_cmd) && not (posts ambiguous) && old_response.work.memory_scene = returned.work.memory_scene);
   let changed_edition = {edition with source_revision = String.make 64 'd'; revision = next.revision} in
   let changed, _ = reply refreshed (Msg.Reply_memory_scene (second_request, Ok (Wire_wardrobe.Scene_missing changed_edition))) in
   Alcotest.(check bool) "a different memory source drops previous pixels immediately" true (shows changed = None);

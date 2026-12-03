@@ -25,6 +25,7 @@ let initial = Work.{
 }
 
 let read ?(new_moment = false) ?(recover_eviction = false) (m : Model.t) =
+  if not m.terminal_focused then m, [] else
   match view m with
   | None -> m, []
   | Some (target, scene) ->
@@ -45,7 +46,7 @@ let read ?(new_moment = false) ?(recover_eviction = false) (m : Model.t) =
 
 let refresh m = read m
 
-let reconcile ~(before : Model.t) (m : Model.t) =
+let reconcile ~now ~(before : Model.t) (m : Model.t) =
   let close () =
     {m with work = {m.work with memory_scene = None; wardrobe_scene = None}}, [] in
   if Option.is_none m.work.wardrobe_scene && Option.is_none m.work.memory_scene then m, []
@@ -54,10 +55,21 @@ let reconcile ~(before : Model.t) (m : Model.t) =
   else match view m, m.work.memory_scene with
   | None, _ -> close ()
   | Some (target, _), Some (held, _) when held.target <> target -> close ()
-  | Some (_, scene), Some (held, _) when held.scene = scene -> m, []
+  | Some (_, scene), Some (held, state) when held.scene = scene ->
+      if not m.terminal_focused && Option.is_some state.shown then
+        (* Private access or memories may change while the terminal is away. *)
+        update m held {state with shown = None} []
+      else if m.terminal_focused && not before.terminal_focused then
+        let overdue = match state.phase with
+          | Work.Painted_scene | Scene_error _ | Uncertain_scene | Loading_scene Checking ->
+              Option.exists (fun due -> Clock.Mono.compare now due >= 0) state.refresh_at
+          | Loading_scene (Drawing _ | Rechecking _ | Fetching_image _) | Other_painter _ | Empty_scene -> false in
+        read ~new_moment:overdue m
+      else m, []
   | Some _, _ -> read ~new_moment:true m
 
 let deadline (m : Model.t) =
+  if not m.terminal_focused then None else
   match m.work.memory_scene with
   | None -> None
   | Some (_, state) ->
@@ -78,6 +90,7 @@ let tick ~now (m : Model.t) =
   | _ -> m, []
 
 let has_visible_painting (m : Model.t) =
+  m.terminal_focused &&
   match view m, m.work.memory_scene with
   | Some (target, scene), Some (held, state) ->
       held.target = target && held.scene = scene && Option.is_some state.shown
@@ -85,7 +98,7 @@ let has_visible_painting (m : Model.t) =
 
 let current (m : Model.t) (request : Wire.scene_request) =
   match m.work.memory_scene with
-  | Some (held, state) when held = request && view m = Some (request.target, request.scene) -> Some state
+  | Some (held, state) when m.terminal_focused && held = request && view m = Some (request.target, request.scene) -> Some state
   | _ -> None
 
 let error_code = function
@@ -132,10 +145,21 @@ let metadata ~now m request result =
            if Option.exists ((<>) edition.moment_ms) request.moment then
              failed m request state (Msg.Decode_error "scene moment mismatch")
            else
-             let request = {request with moment = Some edition.moment_ms} in
              let shown = match state.shown with
                | Some frame when String.equal frame.edition.source_revision edition.source_revision -> Some frame
                | Some _ | None -> None in
+             if Option.is_none request.moment && edition.refresh_after_ms = 0 then
+               (* A fresh lookup can cross the quarter while reading the memories. *)
+               if Option.is_some state.refresh_at then
+                 update m request {state with shown = None; refresh_at = None; phase = Scene_error
+                   (Say.make ~ko:"새 장면의 시점을 확인할 수 없습니다." ~en:"The current scene moment could not be confirmed.")} []
+               else
+                 (* An unpinned capture normally has no deadline. Keep the expired
+                    deadline on its single immediate retry, still without a pin. *)
+                 let m, _ = update m request {state with shown; refresh_at = Some now} [] in
+                 refresh m
+             else
+             let request = {request with moment = Some edition.moment_ms} in
              let state = {state with shown; refresh_at = Some (Clock.Mono.after_ms now edition.refresh_after_ms)} in
              let advance phase cmds = update m request {state with phase} cmds in
              let revision = edition.revision in

@@ -46,6 +46,25 @@ describe('shopkeeper receipt drawer', () => {
     expect(get).toHaveBeenCalledTimes(2)
   })
 
+  it('reads only the requested older page and can return to the newest receipts', async () => {
+    const first = () => Response.json({ keeper: lumen.name, receipts: [lantern, another], next_before_seq: 12 })
+    const older = () => Response.json({ keeper: lumen.name, receipts: [crown], next_before_seq: null })
+    const get = vi.fn((url: string) => Promise.resolve(url === `${path}?before_seq=12` ? older() : first()))
+    vi.stubGlobal('fetch', get)
+
+    const view = render(page())
+    fireEvent.click(view.getByRole('button', trigger))
+    await view.findByRole('article', { name: '영수증 18' })
+    expect(get).toHaveBeenCalledTimes(1)
+    fireEvent.click(view.getByRole('button', { name: '이전 영수증' }))
+    await view.findByRole('article', { name: '영수증 7' })
+    expect(get).toHaveBeenLastCalledWith(`${path}?before_seq=12`, expect.objectContaining({ cache: 'no-store' }))
+    expect(view.queryByRole('button', { name: '이전 영수증' })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '최근 영수증' }))
+    await view.findByRole('article', { name: '영수증 18' })
+    expect(get).toHaveBeenCalledTimes(3)
+  })
+
   it('leaves the drawer empty when the buyer has no purchase', async () => {
     vi.stubGlobal('fetch', () => Promise.resolve(reply([])))
     const view = render(page())

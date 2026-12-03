@@ -7,6 +7,8 @@ type receipt = {
   amount_milli : int;
 }
 
+type receipt_page = { rows : receipt list; next_before_seq : int option }
+
 type entry = { item : Keeper_portrait_item.t; price_milli : int option }
 type account = {
   balance_milli : int;
@@ -19,8 +21,8 @@ type t =
   | Disabled of string * Keeper_portrait_equipment.reading
   | Ready of account
 
-val receipts_path : target -> string
-val decode_receipts : target -> Yojson.Safe.t -> (receipt list, string) result
+val receipts_path : ?before_seq:int -> target -> string
+val decode_receipts : ?before_seq:int -> target -> Yojson.Safe.t -> (receipt_page, string) result
 
 val path : target -> string
 val gift_windows_dashboard_path : keeper:string -> string

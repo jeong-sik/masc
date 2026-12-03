@@ -53,7 +53,7 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang (book : Work_store.recei
               let face, gesture = signature (Keeper_portrait_item.slot r.item) in
               line (Typography.accent ~bg theme) (face ^ "  " ^ Say.resolve lang gesture);
               line (Typography.whisper ~bg theme) r.at;
-              if List.length data > 1 then line (Typography.whisper ~bg theme)
+              if List.length data > 1 || Option.is_some book.next_before_seq then line (Typography.whisper ~bg theme)
                 (say ~ko:"< 이전 영수증   > 최근 영수증" ~en:"< older receipt   > newer receipt"))
      | (Observed.Loading _ | Absent | Unreported | Failed _) as obs ->
          let remaining = { rect with y = !y; h = Int.min 2 (Rect.bottom rect - !y) } in

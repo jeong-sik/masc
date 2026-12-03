@@ -372,8 +372,8 @@ let request ?(method_ = Q.Unsafe) ?(origin = Q.Same_origin) ?csrf ?(bearer = fal
   { Q.method_; session_cookie = cookies_of browser; bearer; query_credential = false; origin; csrf }
 ;;
 
-let read_session ?origin ?(reads_shared_source = false) t browser =
-  R.session t.routes ~reads_shared_source (request ~method_:Q.Safe ?origin browser)
+let read_session ?origin t browser =
+  R.session t.routes (request ~method_:Q.Safe ?origin browser)
 ;;
 
 let member name (answer : R.answer) =
@@ -544,13 +544,12 @@ let a_google_sign_in_gives_a_session_until_the_sign_out () =
     Alcotest.(check int) "the session reads" 200 (code read);
     let csrf = string_member "csrf_token" read in
     Alcotest.(check string) "its CSRF token" (Bs.csrf_token (cookie_of value)) csrf;
-    List.iter
-      (fun reads_shared_source ->
-         match member "reads_shared_source" (read_session ~reads_shared_source t b) with
-         | Some (`Bool said) ->
-           Alcotest.(check bool) "what the server reads" reads_shared_source said
-         | Some _ | None -> Alcotest.fail "no reads_shared_source")
-      [ false; true ];
+    (match Yojson.Safe.from_string read.R.body with
+     | `Assoc fields ->
+       Alcotest.(check (list string)) "the session body"
+         [ "csrf_token"; "expires_at_ms"; "user_id" ]
+         (List.sort String.compare (List.map fst fields))
+     | _ -> Alcotest.failf "the session body is not a JSON object: %S" read.R.body);
     (match member "expires_at_ms" read with
      | Some (`Int at) -> Alcotest.(check int) "7 days from the sign-in" (start_ms + Authz_session_state.lifetime_ms) at
      | _ -> Alcotest.fail "no expiry");
@@ -734,7 +733,6 @@ let a_sign_out_or_a_read_that_is_refused () =
       "a read with the cookie twice"
       (R.session
          t.routes
-         ~reads_shared_source:false
          { twice with Q.method_ = Q.Safe; csrf = None })
       401
       ~clears:false;
@@ -909,7 +907,7 @@ let local_login_exchanges_key_for_httponly_cookie_only_on_loopback () =
          | _ -> Alcotest.failf "local_login body is not JSON object: %S" ok.R.body);
         (* Returned cookie works against GET /auth/session for the Local_operator Admin. *)
         let b = { session = Some session_value; transaction = None } in
-        let sess = R.session routes ~reads_shared_source:false (request ~method_:Q.Safe b) in
+        let sess = R.session routes (request ~method_:Q.Safe b) in
         Alcotest.(check int) "session endpoint returns 200" 200 (code sess);
         Alcotest.(check string)
           "session user_id matches Local_operator"

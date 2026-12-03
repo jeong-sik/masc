@@ -561,7 +561,7 @@ let admin_reading t request =
     else Error (json_refused Forbidden not_an_admin)
 ;;
 
-let session t ~reads_shared_source request =
+let session t request =
   match acting t request with
   | Error answer -> answer
   | Ok (cookie, { Bs.user_id; session_id = _; expires_at_ms }) ->
@@ -570,7 +570,6 @@ let session t ~reads_shared_source request =
       [ "user_id", `String (Authz_types.User_id.to_string user_id)
       ; "expires_at_ms", `Int expires_at_ms
       ; "csrf_token", `String (Bs.csrf_token cookie)
-      ; "reads_shared_source", `Bool reads_shared_source
       ]
 ;;
 

@@ -3471,7 +3471,6 @@ describe('official-client login probe API', () => {
       status: 'ready',
       authenticated: true,
       evidence_source: 'configured_executable_self_report',
-      identity_verified: false,
       auth_method: 'chatgpt',
       subscription_type: 'pro',
       api_provider: null,
@@ -3501,7 +3500,6 @@ describe('official-client login probe API', () => {
       status: 'ready',
       authenticated: true,
       evidence_source: 'configured_executable_self_report',
-      identity_verified: false,
     })
     expect(result.execution.status).toBe('not_measured')
   })
@@ -3552,7 +3550,6 @@ describe('official-client login probe API', () => {
           status: 'login_required',
           authenticated: false,
           evidence_source: 'configured_executable_self_report',
-          identity_verified: false,
           detail: 'the official CLI has no active account',
         },
       }), {
@@ -3568,7 +3565,6 @@ describe('official-client login probe API', () => {
       status: 'login_required',
       authenticated: false,
       evidence_source: 'configured_executable_self_report',
-      identity_verified: false,
       auth_method: null,
       subscription_type: null,
       api_provider: null,
@@ -3581,7 +3577,6 @@ describe('official-client login probe API', () => {
     for (const payload of [
       { ...readyPayload, unexpected_status: 'ready' },
       { ...readyPayload, login: { ...readyPayload.login, detail: 'extra field' } },
-      { ...readyPayload, login: { ...readyPayload.login, identity_verified: true } },
       { ...readyPayload, login: { ...readyPayload.login, evidence_source: 'official_client' } },
       { ...readyPayload, client: { ...readyPayload.client, version: 'extra field' } },
     ]) {

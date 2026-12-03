@@ -46,7 +46,6 @@ describe('core/transport', () => {
           user_id: 'acct-1',
           expires_at_ms: 1_800_000_000_000,
           csrf_token: `csrf-r${csrfRev++}`,
-          reads_shared_source: false,
         })
       }
       if (url === '/api/v1/auth/whoami') {
@@ -93,7 +92,7 @@ describe('core/transport', () => {
       if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
       if (url === '/auth/session') {
         sessionFetches += 1
-        return jsonResponse({ user_id: 'acct-worker', expires_at_ms: 1, csrf_token: 'csrf-fixed', reads_shared_source: false })
+        return jsonResponse({ user_id: 'acct-worker', expires_at_ms: 1, csrf_token: 'csrf-fixed' })
       }
       if (url === '/api/v1/auth/whoami') {
         return jsonResponse({ principal: { kind: 'human', id: 'acct-worker' }, role: 'worker' })
@@ -141,7 +140,7 @@ describe('core/transport', () => {
         if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
         if (url === '/auth/session') {
           sessionFetches += 1
-          if (sessionFetches === 1) return jsonResponse({ user_id: 'acct-1', csrf_token: 'csrf-1', reads_shared_source: false })
+          if (sessionFetches === 1) return jsonResponse({ user_id: 'acct-1', csrf_token: 'csrf-1' })
           if (failure === 'network failure') throw new TypeError('Failed to fetch')
           return new Response('{ invalid json')
         }
@@ -262,7 +261,7 @@ describe('core/transport', () => {
       if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
       if (url === '/auth/session') {
         sessionFetches += 1
-        return jsonResponse({ user_id: 'acct-403', csrf_token: 'csrf-403', reads_shared_source: false })
+        return jsonResponse({ user_id: 'acct-403', csrf_token: 'csrf-403' })
       }
       if (url === '/api/v1/auth/whoami') {
         whoamiFetches += 1
@@ -486,7 +485,7 @@ describe('core/transport', () => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       requested.push(url)
       if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
-      if (url === '/auth/session') return jsonResponse({ user_id: 'u1', csrf_token: 'c1', reads_shared_source: false })
+      if (url === '/auth/session') return jsonResponse({ user_id: 'u1', csrf_token: 'c1' })
       if (url === '/api/v1/auth/whoami') return jsonResponse({ principal: { kind: 'human', id: 'u1' }, role: 'admin' })
       if (url === '/ws/sub/api/v1/dashboard/shell') return jsonResponse({ source: 'sub-workspace' })
       return jsonResponse({}, 404)

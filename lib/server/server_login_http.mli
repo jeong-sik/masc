@@ -30,8 +30,7 @@ val max_request_bytes : int
 (** Registers, each as [Self_authenticated Browser_session]:
     - [POST /auth/oidc/start] and [GET /auth/oidc/callback] (Google)
     - [POST /auth/github/start] and [GET /auth/github/callback]
-    - [POST /auth/logout] and [GET /auth/session], which says
-      [reads_shared_source] ({!Login_routes.session})
+    - [POST /auth/logout] and [GET /auth/session] ({!Login_routes.session})
     - [POST] and [GET /api/v1/auth/allowlist], and
       [DELETE /api/v1/auth/allowlist/<id>]
     - [POST] and [GET /api/v1/auth/invites], and
@@ -50,7 +49,6 @@ val max_request_bytes : int
     the server admitted at its entry, to classify its [Origin]; one without it
     is a 500. *)
 val add_routes :
-  reads_shared_source:bool ->
   Login_routes.t ->
   Http_server_eio.Router.t ->
   Http_server_eio.Router.t

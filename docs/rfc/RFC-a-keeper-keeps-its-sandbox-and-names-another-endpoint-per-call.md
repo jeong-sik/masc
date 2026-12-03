@@ -34,7 +34,8 @@ related: ["remote-ssh-readiness-is-checked-by-the-request-not-by-a-clock", "effe
 | 대상을 만드는 함수는 endpoint 값을 인자로 받는다. Keeper 를 한 기기에 묶는 곳은 그 앞의 이름 해소 한 단계다 | `Keeper_sandbox_shell_ir_target.ssh_target ~endpoint` |
 | Keeper 의 작업 폴더는 기기마다 따로 있다. `remote_root/<keeper>` 이고 bootstrap 이 Keeper 이름마다 0700 으로 만든다. root 나 `sudo -n` 이 필요하다 | runbook §3 의 6단계, `bin/masc_exec_ssh_bootstrap.ml` |
 | 여러 Keeper 가 한 기기를 같이 쓴다. 동시 요청 수는 `max_concurrent_sessions`(기본 8)를 나눠 쓴다 | runbook §4 |
-| 기기는 Linux 여야 한다. Effect 상자는 Landlock ABI 3 이상에서만 만든다. 상자를 못 만드는 기기의 요청은 `No_box` 가 되어 judge 로 간다 | runbook Prerequisites, `lib/exec_shim/exec_shim.mli`, `lib/keeper/keeper_sandbox_shell_ir_target.ml` 의 `observe_route_for_endpoint` 주석 |
+| 기기는 Linux 여야 한다. shim 의 실행 계획은 상자 안에서 돌리기와 거절뿐이다(`Run_boxed`, `Refuse_observe_unsupported`, `Refuse_effect_unsupported`). Linux 가 아니면 Observe 상자와 Effect 상자를 둘 다 못 만들어 요청을 모두 거절한다 | runbook Prerequisites, `lib/exec_shim/exec_shim.mli` 의 `execution_plan`, `observe_supported`, `effect_box_supported` |
+| 요청을 judge 가 볼지는 Gate 의 모드(Manual, Auto Judge, Always Allow)가 정한다. Auto Judge 에서 Observe 상자가 없으면 Gate 는 judge 로 넘긴다 | `lib/keeper/keeper_gate.mli` 의 `decide`, `lib/keeper/keeper_tool_execute_observe.ml` |
 | Keeper 는 `keeper_lane_status` 로 자기 기기 하나의 마지막 probe 와 dispatch 를 읽는다. 읽는다고 probe 가 돌지는 않는다 | `lib/keeper/keeper_tool_lane_status.mli` |
 | Keeper 가 보는 도구에 기기를 부르는 인자가 없다 | `lib/keeper_tooling`, `lib/tool_projection`, `config/prompts` 에서 `remote_endpoint` 0건. 이 세 폴더만 찾았다 |
 
@@ -79,8 +80,10 @@ note = "macOS, arm64. Xcode 와 iOS 시뮬레이터가 있다"
 isolation = "whole_machine"
 ```
 
-- 운영자가 "이 기기의 이 계정은 통째로 한 단위다"라고 적는 값이다. shim 은 상자를 만들지 않고 계정 그대로 명령을 돌린다.
-- 키가 없으면 지금과 같다. 상자를 만들 수 있으면 만들고, 못 만들면 `No_box` 로 judge 에 간다. 상자가 있어야 하는 Linux 기기가 조용히 상자 없이 도는 일을 막으려고 이 값은 적어야만 켜진다.
+- 운영자가 "이 기기의 이 계정은 통째로 한 단위다"라고 적는 값이다.
+- shim 에 실행 계획을 하나 더한다. 상자 없이 계정 그대로 돌리는 계획이고, 이 값을 적은 기기에서만 고른다.
+- 키가 없으면 지금과 같다. 상자를 못 만드는 기기에서는 shim 이 요청을 거절한다. 상자가 있어야 하는 Linux 기기가 조용히 상자 없이 도는 일을 막으려고 이 값은 적어야만 켜진다.
+- Gate 는 건드리지 않는다. 요청을 judge 가 볼지는 지금처럼 Gate 의 모드가 정한다. 이 기기에는 Observe 상자가 없으니 Auto Judge 에서는 앞선 규칙이 허락하지 않은 요청이 judge 로 간다. judge 없이 돌리려면 지금 있는 Always Allow 를 쓴다.
 - 그 계정이 읽고 쓸 수 있는 것은 그 기기를 부르는 Keeper 모두가 읽고 쓴다. 다른 Keeper 의 폴더와 토큰도 그렇다. 그래서 관리자 계정이 아니라 전용 계정을 쓴다. runbook §4 에 이미 있는 규칙이다.
 - Keeper 의 작업 폴더는 첫 호출 때 그 계정이 직접 만든다. Keeper 마다 bootstrap 을 돌리지 않는다. 기기를 등록하고 shim 을 한 번 깔면 모든 Keeper 가 쓴다.
 - shim 은 그 기기에서 요청을 받아 명령을 돌리는 프로그램으로 남는다. macOS 용 빌드가 필요하다(§7).
@@ -117,14 +120,13 @@ L2 는 L1 위에 쌓는다. L3 은 §7 의 확인이 끝난 뒤 시작한다.
 
 | | 정할 것 | 권장 |
 |---|---|---|
-| D1 | `whole_machine` 기기의 요청이 judge 를 거칠지 | 거치지 않는다. 운영자가 기기를 통째로 한 단위라고 적었다. §7 의 둘째 항목을 읽고 나서 확정한다 |
-| D2 | 인자 이름. 등록부의 말을 따라 `endpoint` 로 적었다 | `endpoint` |
-| D3 | L1 에서 인자를 받는 도구. 넷 다 받을지 `Execute` 부터 받을지 | 넷 다. 다른 기기에서 일하려면 읽고 쓰는 도구도 그 기기로 가야 한다 |
+| D1 | 인자 이름. 등록부의 말을 따라 `endpoint` 로 적었다 | `endpoint` |
+| D2 | L1 에서 인자를 받는 도구. 넷 다 받을지 `Execute` 부터 받을지 | 넷 다. 다른 기기에서 일하려면 읽고 쓰는 도구도 그 기기로 가야 한다 |
+| D3 | shim 이 `whole_machine` 을 어디서 읽을지. 서버가 요청마다 실어 보내거나, bootstrap 이 기기의 shim 설정에 적는다 | 기기의 shim 설정. 요청의 wire 형식을 바꾸지 않는다 |
 
 ## 7. 확인하지 못한 것
 
 - shim 이 macOS 에서 빌드되고 도는지 모른다. C stub 은 `#ifdef __linux__` 로 갈려 있고(`lib/exec_shim/*.c`), 릴리스 자산은 `masc-exec-shim-linux-arm64` 다. 빌드해 보지 않았다.
-- 상자를 못 만드는 기기에서 judge 가 허락한 쓰기 요청이 그대로 도는지, 거절되는지 읽지 않았다. `lib/keeper/keeper_sandbox_remote.ml` 과 RFC `effect-mode-stays-inside-the-keeper-root` 를 읽어야 한다. D1 이 여기에 달려 있다.
 - 대상을 정하는 함수를 부르는 곳을 세지 않았다. L1 을 시작할 때 `rg -w` 로 센다.
 - SSH 세션에서 Xcode 빌드, iOS 시뮬레이터, Safari 조작이 되는지 재지 않았다. 화면에 로그인한 세션이 필요할 수 있다. L3 전에 그 기기에서 직접 잰다.
 - bootstrap 이 macOS 에서 도는지 모른다. `/etc/masc-exec-shim.conf` 와 `/usr/local/share/masc/` 를 쓰고 `sudo -n` 을 요구한다.

@@ -4,4 +4,4 @@
 (test
  (name test_otel_config)
  (modules test_otel_config)
- (libraries masc.otel_spans masc.config alcotest))
+ (libraries masc.otel_spans masc.config alcotest unix))

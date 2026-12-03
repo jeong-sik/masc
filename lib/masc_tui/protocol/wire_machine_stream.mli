@@ -31,4 +31,4 @@ val decode_event :
   source:source -> name:string option -> data:string ->
   (publication option, string) result
 (** An unrelated event returns [Ok None]. A frame must match the subscribed
-    source and contain a complete bounded RGB8 raster. *)
+    source and contain a complete bounded PNG raster. *)

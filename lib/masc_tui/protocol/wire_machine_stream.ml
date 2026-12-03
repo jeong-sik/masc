@@ -28,23 +28,15 @@ type publication =
 
 let decode_pixels screen =
   let member name = Yojson.Safe.Util.member name screen in
-  match member "width", member "height", member "format", member "rgb_base64" with
-  | `Int width, `Int height, `String "rgb8", `String encoded
+  match member "width", member "height", member "format", member "png_base64" with
+  | `Int width, `Int height, `String "png", `String encoded
     when width > 0 && height > 0 && height <= Png_decode.default_max_pixels / width ->
-      let pixels = width * height in
-      let rgb_length = pixels * 3 in
-      if String.length encoded <> 4 * ((rgb_length + 2) / 3) then
-        Error "machine raster length does not match its dimensions"
-      else
-        (match Base64.decode encoded with
-        | Ok rgb when String.length rgb = rgb_length ->
-            let rgba = Bytes.make (pixels * 4) '\255' in
-            for pixel = 0 to pixels - 1 do
-              Bytes.blit_string rgb (pixel * 3) rgba (pixel * 4) 3
-            done;
-            Ok { Png_decode.width; height; rgba }
-        | Ok _ | Error _ -> Error "machine raster has invalid RGB bytes")
-  | _ -> Error "machine raster is not a bounded RGB8 image"
+      (match Base64.decode encoded with
+      | Ok png when Png_decode.image_dimensions png = Some (width, height) ->
+          Png_decode.decode_rgba png
+      | Ok _ -> Error "machine raster length does not match its dimensions"
+      | Error _ -> Error "machine raster is not base64")
+  | _ -> Error "machine raster is not a bounded PNG image"
 
 let decode_frame ~source = function
   | `Assoc _ as json ->

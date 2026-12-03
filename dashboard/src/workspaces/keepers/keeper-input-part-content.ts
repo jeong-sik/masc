@@ -1,6 +1,7 @@
 import { html } from 'htm/preact'
 import type { ProviderInputPart } from '../../api/dashboard-provider-input'
 import { isRecord } from '../../components/common/normalize'
+import { KeeperReplyMemoryFormation, type CapturedReply } from './keeper-reply-memory-formation'
 
 function parseJson(text: string): unknown {
   try {
@@ -29,10 +30,17 @@ type MemoryMatch =
 type ReadableBlock =
   | { readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'json'; readonly text: string }
-  | { readonly kind: 'memory'; readonly matches: readonly MemoryMatch[] }
+  | {
+      readonly kind: 'memory'
+      readonly matches: readonly MemoryMatch[]
+      readonly retrievalId: string | null
+      readonly toolTextMatches: readonly unknown[]
+    }
+
+type FormationContext = CapturedReply & { readonly index: number; readonly retrievalId: string }
 
 const CAPTURED_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
-const FACT_VERSION = /^sha256:[0-9a-f]{64}$/
+const SHA256_DIGEST = /^sha256:[0-9a-f]{64}$/
 const MEMORY_TIME = new Intl.DateTimeFormat('ko-KR', {
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit',
   minute: '2-digit', second: '2-digit', hourCycle: 'h23',
@@ -62,7 +70,7 @@ function readMemoryMatch(row: unknown, searchSource: string): MemoryMatch | null
         text: row.text,
         firstSeen: capturedInstant(row.first_seen),
         lastSeen: capturedInstant(row.last_seen),
-        version: typeof row.fact_version === 'string' && FACT_VERSION.test(row.fact_version)
+        version: typeof row.fact_version === 'string' && SHA256_DIGEST.test(row.fact_version)
           ? row.fact_version
           : null,
       }
@@ -75,7 +83,7 @@ function readMemoryMatch(row: unknown, searchSource: string): MemoryMatch | null
   }
 }
 
-function memoryMatches(payload: unknown): readonly MemoryMatch[] | null {
+function readMemoryBlock(payload: unknown, toolTextPayload: unknown): Extract<ReadableBlock, { kind: 'memory' }> | null {
   if (!isRecord(payload)
     || typeof payload.query !== 'string'
     || typeof payload.source !== 'string'
@@ -92,7 +100,17 @@ function memoryMatches(payload: unknown): readonly MemoryMatch[] | null {
       matches.push({ kind: 'unknown', text: JSON.stringify(row, null, 2) })
     }
   }
-  return hasReadableMatch ? matches : null
+  if (!hasReadableMatch) return null
+  const retrievalId = typeof payload.retrieval_id === 'string' && payload.retrieval_id.trim()
+    ? payload.retrieval_id
+    : null
+  const toolTextMatches = retrievalId !== null
+    && isRecord(toolTextPayload)
+    && toolTextPayload.retrieval_id === retrievalId
+    && Array.isArray(toolTextPayload.matches)
+    ? toolTextPayload.matches
+    : []
+  return { kind: 'memory', matches, retrievalId, toolTextMatches }
 }
 
 function readContentBlock(block: unknown): ReadableBlock | null {
@@ -103,9 +121,10 @@ function readContentBlock(block: unknown): ReadableBlock | null {
   if (block.type !== 'tool_result') return null
 
   const text = typeof block.content === 'string' ? block.content : block.text_content
-  const payload = block.tool_result_json ?? (typeof text === 'string' ? parseJson(text) : undefined)
-  const matches = memoryMatches(payload)
-  if (matches !== null) return { kind: 'memory', matches }
+  const textPayload = typeof text === 'string' ? parseJson(text) : undefined
+  const payload = block.tool_result_json ?? textPayload
+  const memory = readMemoryBlock(payload, block.tool_result_json === null ? undefined : textPayload)
+  if (memory !== null) return memory
   if (isRecord(payload) || Array.isArray(payload)) {
     return { kind: 'json', text: JSON.stringify(payload, null, 2) }
   }
@@ -144,9 +163,12 @@ function MemoryDates({ firstSeen, lastSeen }: Pick<CurrentMemory, 'firstSeen' | 
   `
 }
 
-function MemorySearchMatch({ match }: { readonly match: MemoryMatch }) {
+function MemorySearchMatch({ match, formation }: { readonly match: MemoryMatch; readonly formation: FormationContext | null }) {
   switch (match.kind) {
-    case 'current':
+    case 'current': {
+      const target = formation !== null && match.version !== null && SHA256_DIGEST.test(match.id)
+        ? { ...formation, memoryId: match.id, factVersion: match.version }
+        : null
       return html`
         <p class="kpt-input-excerpt">${match.text}</p>
         <${MemoryDates} firstSeen=${match.firstSeen} lastSeen=${match.lastSeen} />
@@ -159,7 +181,12 @@ function MemorySearchMatch({ match }: { readonly match: MemoryMatch }) {
             <dd>${match.version === null ? '기록 없음' : html`<code>${match.version}</code>`}</dd>
           </dl>
         </details>
+        ${target && html`<${KeeperReplyMemoryFormation}
+          key=${JSON.stringify([target.keeper, target.turnRef, target.index, target.retrievalId, target.memoryId, target.factVersion])}
+          target=${target}
+        />`}
       `
+    }
     case 'source':
       return html`
         <span class="kpt-input-memory-label">원자료가 연결된 기억</span>
@@ -182,33 +209,62 @@ function MemorySearchMatch({ match }: { readonly match: MemoryMatch }) {
   }
 }
 
-function ReadablePartBlock({ block }: { readonly block: ReadableBlock }) {
+function hasSingleVersionInCapture(match: MemoryMatch, block: Extract<ReadableBlock, { kind: 'memory' }>): boolean {
+  if (match.kind !== 'current' || match.version === null) return false
+  const readableVersions = block.matches.filter((row) => row.kind === 'current'
+    && row.id === match.id && row.version === match.version)
+  const toolTextVersions = block.toolTextMatches.filter((row) => isRecord(row) && row.store === 'current_memory_snapshot'
+    && row.memory_id === match.id && row.fact_version === match.version)
+  const [version] = toolTextVersions
+  return readableVersions.length === 1 && toolTextVersions.length === 1
+    && isRecord(version) && version.text === match.text
+}
+
+function ReadablePartBlock({ block, capturedReply, index }: {
+  readonly block: ReadableBlock
+  readonly capturedReply?: CapturedReply
+  readonly index: number
+}) {
   switch (block.kind) {
     case 'text':
       return html`<p class="kpt-input-excerpt">${block.text}</p>`
     case 'json':
       return html`<pre class="mono kpt-pre">${block.text}</pre>`
-    case 'memory':
+    case 'memory': {
+      const formation = capturedReply && block.retrievalId !== null
+        ? { ...capturedReply, index, retrievalId: block.retrievalId }
+        : null
       return html`
         <div class="kpt-input-memory">
           <span class="kpt-input-memory-label">기억 검색 결과</span>
           <ul class="kpt-input-memory-matches">
             ${block.matches.map((match, index) => html`
-              <li key=${index}><${MemorySearchMatch} match=${match} /></li>
+              <li key=${index}><${MemorySearchMatch}
+                match=${match}
+                formation=${formation && hasSingleVersionInCapture(match, block) ? formation : null}
+              /></li>
             `)}
           </ul>
         </div>
       `
+    }
   }
 }
 
-export function KeeperInputPartContent({ part, text }: { readonly part: ProviderInputPart; readonly text: string }) {
+export function KeeperInputPartContent({ part, text, capturedReply }: {
+  readonly part: ProviderInputPart
+  readonly text: string
+  readonly capturedReply?: CapturedReply
+}) {
   const blocks = readMessage(part, text)
   if (blocks.length === 0) return html`<pre class="mono kpt-pre">${text}</pre>`
+  const replyToolResult = part.kind === 'message' && part.role === 'tool' ? capturedReply : undefined
 
   return html`
     <div class="kpt-input-readable">
-      ${blocks.map((block, index) => html`<${ReadablePartBlock} key=${index} block=${block} />`)}
+      ${blocks.map((block, index) => html`<${ReadablePartBlock}
+        key=${index} block=${block} capturedReply=${replyToolResult} index=${part.index}
+      />`)}
       <details class="kpt-input-original">
         <summary>캡처 원문</summary>
         <pre class="mono kpt-pre">${text}</pre>

@@ -3606,7 +3606,8 @@ let test_search_versions_the_ordinary_fact_observed_by_each_call () =
     let response = Yojson.Safe.from_string response in
     let retrieval_id = string_field "retrieval_id" response in
     Alcotest.(check bool) "model input omits exact whole-store snapshot metadata" true
-      (Yojson.Safe.Util.member "observed_snapshot" response = `Null);
+      (Yojson.Safe.Util.member "observed_snapshot" response = `Null
+       && Yojson.Safe.Util.member "snapshot_sha256" response = `Null);
     let decisions =
       Fs_compat.load_jsonl (Masc.Keeper_types_support.keeper_decision_log_path config meta.name)
       |> List.filter (fun row ->
@@ -3615,7 +3616,8 @@ let test_search_versions_the_ordinary_fact_observed_by_each_call () =
     (match decisions with
      | [ decision ] ->
        Alcotest.(check bool) "the generic decision record contains no private snapshot metadata" true
-         (Yojson.Safe.Util.member "observed_snapshot" decision = `Null)
+         (Yojson.Safe.Util.member "observed_snapshot" decision = `Null
+          && Yojson.Safe.Util.member "snapshot_sha256" decision = `Null)
      | _ -> Alcotest.fail "expected one decision for this retrieval");
     let receipts =
       events_for ~keepers_dir ~keeper_id:meta.name
@@ -3631,6 +3633,9 @@ let test_search_versions_the_ordinary_fact_observed_by_each_call () =
          observed.snapshot_revision;
        Alcotest.(check bool) "receipt records that snapshot's exact write time" true
          (Float.equal snapshot.updated_at observed.snapshot_updated_at);
+       Alcotest.(check (option string)) "receipt records the SHA-256 of the captured stored snapshot"
+         (Some (Current.snapshot_sha256 snapshot))
+         (Option.map (fun digest -> (digest :> string)) observed.snapshot_sha256);
        Alcotest.(check string) "receipt binds the emitted ordinary fact"
          (string_field "memory_id" matched) memory_id;
        Alcotest.(check string) "receipt binds the emitted fact version"

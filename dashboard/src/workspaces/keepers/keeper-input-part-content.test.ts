@@ -1,13 +1,18 @@
 import { html } from 'htm/preact'
-import { render, within } from '@testing-library/preact'
-import { describe, expect, it } from 'vitest'
-import type { ProviderInputPart } from '../../api/dashboard-provider-input'
+import { fireEvent, render, waitFor, within } from '@testing-library/preact'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import { KeeperInputPartContent } from './keeper-input-part-content'
+import { KeeperProviderInputParts } from './keeper-provider-input-parts'
 
 const firstSeen = '2026-12-01T08:20:14Z'
 const lastSeen = '2026-12-03T12:34:56Z'
+const revisedAt = '2026-12-02T11:00:08Z'
+const mergedAt = '2026-12-03T12:34:50Z'
 const factVersion = 'sha256:' + 'a'.repeat(64)
 const memoryId = 'sha256:' + 'f'.repeat(64)
+const retrievalId = '019abc01-e34a-7500-b8d9-94de1ca1c79a'
+const capturedReply = { keeper: 'test-keeper', turnRef: 'trace#48' }
 
 function currentMemory(overrides: Record<string, unknown> = {}) {
   return {
@@ -21,12 +26,14 @@ function currentMemory(overrides: Record<string, unknown> = {}) {
   }
 }
 
-function capturedSearch(matches: readonly unknown[], source = 'all') {
+function capturedSearch(matches: readonly unknown[], receipt?: string, contentMatches: readonly unknown[] | null = matches) {
+  const payload = { query: '공차', source: 'all', matches, retrieval_id: receipt }
   const text = JSON.stringify({
     role: 'tool',
     content_blocks: [{
       type: 'tool_result',
-      tool_result_json: { query: '공차', source, matches },
+      ...(contentMatches === null ? {} : { content: JSON.stringify({ ...payload, matches: contentMatches }) }),
+      tool_result_json: payload,
     }],
   })
   const part: ProviderInputPart = {
@@ -34,6 +41,25 @@ function capturedSearch(matches: readonly unknown[], source = 'all') {
   }
   return { part, text }
 }
+
+function formationResponse(overrides: Record<string, unknown> = {}) {
+  return Response.json({
+    schema: 'masc.reply-memory-formation.v1',
+    retrieval_id: retrievalId,
+    memory_id: memoryId,
+    fact_version: factVersion,
+    status: 'complete',
+    events: [
+      { kind: 'confirmed', at_unix: Date.parse(lastSeen) / 1000, turn_refs: [] },
+      { kind: 'recorded', at_unix: Date.parse(firstSeen) / 1000, turn_refs: ['trace#31'] },
+      { kind: 'merged', at_unix: Date.parse(mergedAt) / 1000, turn_refs: [] },
+      { kind: 'revised', at_unix: Date.parse(revisedAt) / 1000, turn_refs: [] },
+    ],
+    ...overrides,
+  })
+}
+
+afterEach(() => vi.unstubAllGlobals())
 
 describe('captured memory input evidence', () => {
   it('reads dates and versions from each captured row and keeps mixed results and the exact original', () => {
@@ -84,5 +110,94 @@ describe('captured memory input evidence', () => {
     reference.open = true
     expect(within(reference).getByText('기록 없음')).toBeTruthy()
     expect(within(reference).queryByText(factVersion)).toBeNull()
+  })
+
+  it('opens only a versioned memory from the bound reply and reads its chronology on demand', async () => {
+    const capture = capturedSearch([currentMemory(), currentMemory({ fact_version: null })], retrievalId)
+    const request = vi.fn<(input: string) => Promise<Response>>().mockImplementation(async () => formationResponse())
+    vi.stubGlobal('fetch', request)
+    const view = render(html`<${KeeperInputPartContent} part=${capture.part} text=${capture.text} />`)
+    expect(view.queryByRole('button', { name: '형성 기록' })).toBeNull()
+
+    const mirrorOnly = capturedSearch([currentMemory()], retrievalId, null)
+    view.rerender(html`<${KeeperInputPartContent} part=${mirrorOnly.part} text=${mirrorOnly.text} capturedReply=${capturedReply} />`)
+    expect(view.queryByRole('button', { name: '형성 기록' })).toBeNull()
+    expect(view.getByText('정정한 공차는 9121µs입니다.')).toBeTruthy()
+
+    const disagreeing = capturedSearch([currentMemory()], retrievalId, [currentMemory({ fact_version: null })])
+    view.rerender(html`<${KeeperInputPartContent} part=${disagreeing.part} text=${disagreeing.text} capturedReply=${capturedReply} />`)
+    expect(view.queryByRole('button', { name: '형성 기록' })).toBeNull()
+
+    view.rerender(html`<${KeeperInputPartContent} part=${capture.part} text=${capture.text} capturedReply=${capturedReply} />`)
+    expect(request).not.toHaveBeenCalled()
+    const toggle = view.getByRole('button', { name: '형성 기록' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    const timeline = await view.findByRole('list', { name: '기억 형성 연대기' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(within(timeline).getAllByRole('listitem').map((event) => event.querySelector('time')?.dateTime))
+      .toEqual([firstSeen, revisedAt, mergedAt, lastSeen].map((value) => new Date(value).toISOString()))
+    expect(within(timeline).getByText('기억을 정정')).toBeTruthy()
+    expect(within(timeline).getByText('기억을 합침')).toBeTruthy()
+    expect(within(timeline).getByText('같은 내용 다시 확인')).toBeTruthy()
+    expect(within(timeline).queryByRole('button', { name: '근거 대화' })).toBeNull()
+    expect(request).toHaveBeenCalledTimes(1)
+    const url = new URL(request.mock.calls[0]![0], 'http://localhost')
+    expect(url.pathname).toBe('/api/v1/keepers/test-keeper/provider-input/memory-formation')
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      turn_ref: capturedReply.turnRef, index: String(capture.part.index),
+      retrieval_id: retrievalId, memory_id: memoryId, fact_version: factVersion,
+    })
+    fireEvent.click(toggle)
+    expect(view.queryByRole('list', { name: '기억 형성 연대기' })).toBeNull()
+  })
+
+  it('distinguishes an invalid response from an unavailable formation record', async () => {
+    const capture = capturedSearch([currentMemory()], retrievalId)
+    vi.stubGlobal('fetch', vi.fn()
+      .mockImplementationOnce(async () => formationResponse({ fact_version: 'other-version' }))
+      .mockImplementationOnce(async () => formationResponse({ status: 'unavailable', events: [] })))
+    const view = render(html`<${KeeperInputPartContent} part=${capture.part} text=${capture.text} capturedReply=${capturedReply} />`)
+    fireEvent.click(view.getByRole('button', { name: '형성 기록' }))
+    expect((await view.findByRole('alert')).textContent).toBe('형성 기록을 읽지 못했어요.')
+    fireEvent.click(view.getByRole('button', { name: '다시 시도' }))
+    expect(await view.findByText('이 기억의 형성 기록을 확인할 수 없어요.')).toBeTruthy()
+    expect(view.queryByRole('alert')).toBeNull()
+  })
+
+  it('cancels the formation read when the captured input part closes', async () => {
+    const capture = capturedSearch([currentMemory()], retrievalId)
+    const snapshot: ProviderInputSnapshot = {
+      ...capturedReply, traceId: 'trace', absoluteTurn: 48, runtimeProfile: 'local', capturedAt: 1800000200,
+      wire: {
+        phase: 'Pre_dispatch_serialization', captureId: 'capture-48', provider: 'ollama', model: 'model',
+        httpCodec: 'chat', stream: false, bodyBytes: capture.part.bytes, bodySha256: 'c'.repeat(64),
+      },
+      parts: [capture.part], replyRequest: { nodeId: 'provider-48' },
+    }
+    let formationSignal: AbortSignal | null = null
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      if (input.includes('/memory-formation?')) {
+        formationSignal = init?.signal ?? null
+        return new Promise<Response>((_resolve, reject) => {
+          formationSignal?.addEventListener('abort', () => reject(formationSignal?.reason), { once: true })
+        })
+      }
+      return Response.json({
+        dashboard_surface: '/api/v1/keepers/:name/provider-input/part',
+        schema: 'masc.provider-input-part.v1',
+        keeper: capturedReply.keeper,
+        turn_ref: capturedReply.turnRef,
+        part: capture.part,
+        text: capture.text,
+      })
+    }))
+    const view = render(html`<${KeeperProviderInputParts} snapshot=${snapshot} showMemoryFormation=${true} />`)
+    const part = view.getByTestId('keeper-prompt-part') as HTMLDetailsElement
+    part.open = true
+    fireEvent.click(await view.findByRole('button', { name: '형성 기록' }))
+    await waitFor(() => expect(formationSignal).not.toBeNull())
+    part.open = false
+    await waitFor(() => expect(formationSignal?.aborted).toBe(true))
   })
 })

@@ -146,6 +146,17 @@ val read_part :
     never opens a blob, because the blob store is shared by the whole
     workspace. The blob store checks the bytes against their digest. *)
 
+val read_manifest_part :
+  config:Workspace.config ->
+  keeper:string ->
+  turn_ref:Ids.Turn_ref.t ->
+  index:int ->
+  manifest ->
+  (part_content, read_error) result
+(** Read from an already resolved manifest in the same workspace. Checks
+    the Keeper and turn, opens only a listed artifact and verifies its bytes
+    as [read_part] does, without looking up the snapshot again. *)
+
 val to_json : t -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> (t, string) result
 

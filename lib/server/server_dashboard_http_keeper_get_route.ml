@@ -28,6 +28,7 @@ type keeper_route =
   | Prompt_capture
   | Prompt_diff
   | Provider_input_part
+  | Reply_memory_formation
   | Provider_input
   | Cache_outcome
   | Raw_traces
@@ -73,6 +74,7 @@ let suffix = function
   | Prompt_capture -> Types.keeper_suffix_prompt_capture
   | Prompt_diff -> Types.keeper_suffix_prompt_diff
   | Provider_input_part -> Types.keeper_suffix_provider_input_part
+  | Reply_memory_formation -> "/provider-input/memory-formation"
   | Provider_input -> Types.keeper_suffix_provider_input
   | Cache_outcome -> Types.keeper_suffix_cache_outcome
   | Raw_traces -> "/raw-traces"
@@ -135,6 +137,7 @@ let permission ?(include_thinking = false) =
         and memory context. *)
      | Provider_input
      | Provider_input_part
+     | Reply_memory_formation
      | Prompt_captures
      | Prompt_capture
      | Prompt_diff

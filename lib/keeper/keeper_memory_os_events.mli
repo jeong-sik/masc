@@ -30,10 +30,11 @@ type observed_version =
   ; fact_version : string
   ; snapshot_revision : int
   ; snapshot_updated_at : float
+  ; snapshot_sha256 : Agent_core.Checkpoint_objects.digest option
   }
 (** Producer-owned receipt for a fact copied out of an exact snapshot read.
     Its mixed-visibility snapshot metadata is kept in the retrieval sidecar.
-    Product summaries omit it. *)
+    Product summaries omit it. The digest is absent on earlier receipts. *)
 
 type event =
   { recorded_at : float (** Unix seconds, the producer's clock. *)
@@ -124,6 +125,20 @@ val fold_with_tail :
   f:('a -> (event, read_error) result -> 'a) -> ('a * tail_state, file_read_error) result
 (** The same fold with the observed tail state. A writer can replace an
     unterminated tail in place, so a file version alone cannot cache it. *)
+
+type receipt_lookup_error =
+  | Receipt_scan_failed of Private_jsonl_scan.from_error
+  | Malformed_receipt of read_error
+  | Duplicate_receipt
+
+val find_observed_version
+  :  keepers_dir:string
+  -> keeper_id:string
+  -> retrieval_id:string
+  -> memory_id:string
+  -> (event option, receipt_lookup_error) result
+(** Look up a unique complete receipt in short locked windows. A torn tail
+    cannot prove a read. Earlier rows without an observed version are ignored. *)
 
 (** {1 Projection} *)
 

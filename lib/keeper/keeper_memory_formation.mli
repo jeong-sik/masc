@@ -1,0 +1,53 @@
+(** History of one ordinary fact version, read from retained Librarian commits. *)
+
+type unavailable =
+  | Snapshot_not_retained
+  | Snapshot_ambiguous
+  | Journal_unreadable
+  | Fact_version_unproved
+
+type coverage =
+  | Retained
+  | Before_retained_history
+  | After_adoption
+  | After_journal_gap
+
+type cause =
+  | Direct
+  | Librarian_read
+  | Librarian_make_room
+  | Librarian_synthesis
+
+type unit_source =
+  | Turn of Ids.Turn_ref.t
+  | Reset of { at : float }
+  | Unit_unavailable
+
+type event_kind = Materialized | Revised | Merged | Reobserved
+
+type event =
+  { kind : event_kind
+  ; at : float
+  ; cause : cause
+  ; slot : string option
+  ; units : unit_source list
+  }
+
+type t = { coverage : coverage; events : event list }
+
+val resolve
+  :  keepers_dir:string
+  -> turns_dir:string
+  -> keeper_id:string
+  -> memory_id:string
+  -> fact_version:string
+  -> snapshot_sha256:Agent_core.Checkpoint_objects.digest
+  -> snapshot_revision:int
+  -> (t, unavailable) result
+(** Read the commit journal once for the exact captured snapshot. Events start
+    at the fact's most recent materialization and end at the captured version.
+    If this lifecycle starts before the readable chain, the result gives the
+    coverage boundary and no events. An unreadable complete row or an interior
+    chain gap prevents confirming that the captured snapshot appears only once.
+    A unit link names the selected Librarian source unit's containing turn or a
+    reset. The source text is not read. *)

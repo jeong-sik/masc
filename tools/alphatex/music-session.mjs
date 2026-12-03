@@ -1,3 +1,4 @@
+import { TerminalScreen } from './terminal-screen.mjs'
 import { mkdtemp, rm, mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -25,6 +26,7 @@ export async function viewSession({ directory, root = resolve('music-sessions'),
   let phase = directory ? 'loading' : 'discovering', status = '', closed = false, scroll = 0, dirty = false
   let start = 0, span = 10, follow = true, exportTask = null
   let helpShown = false
+  const screen = new TerminalScreen(process.stdout)
   const statusReader = new StatusReader()
   const wasRaw = process.stdin.isRaw
   let finish
@@ -50,7 +52,7 @@ export async function viewSession({ directory, root = resolve('music-sessions'),
     if (closed) return
     dirty = false
     const reading = statusReader.render(process.stdout)
-    if (reading !== null) { process.stdout.write(reading); return }
+    if (reading !== null) { screen.present(reading); return }
     const rows = process.stdout.rows || 24, width = Math.max(1, (process.stdout.columns || 80) - 9)
     const position = playbackPosition()
     // Native seconds start at the prepared route's origin, while recorded
@@ -62,7 +64,7 @@ export async function viewSession({ directory, root = resolve('music-sessions'),
     const playhead = timelinePosition === null ? null : Math.floor((timelinePosition - start) * width / span)
     const cursor = cells => cells.map((cell, index) => index === playhead ? '│' : cell).join('')
     const lines = [
-      `Music session · ${phase} · ${timeline?.duration.toFixed(2) ?? '0.00'}s · ${status}`,
+      `Music › Take · ${phase} · ${timeline?.duration.toFixed(2) ?? '0.00'}s · ${status}`,
       pairedState !== null
         ? `Playback ${pairedState.kind} · ${pairedState.kind === 'playing' ? '≈' : ''}${position.toFixed(2)} / ${pairedState.duration.toFixed(2)}s · ${pairedState.device.name}`
         : playbackTask ? `Playback ${playbackAbort?.signal.aborted ? 'stopping' : 'preparing'}`
@@ -116,11 +118,9 @@ export async function viewSession({ directory, root = resolve('music-sessions'),
     const height = Math.max(1, rows - lines.length - 2)
     scroll = Math.max(0, Math.min(scroll, Math.max(0, tracks.length - height)))
     lines.push(...tracks.slice(scroll, scroll + height))
-    let output = '\x1b[H'
-    for (let row = 1; row <= rows; row++) output += `\x1b[${row};1H\x1b[2K`
-    lines.forEach((line, row) => { if (row < rows - 1) output += `\x1b[${row + 1};1H${fit(line)}` })
-    output += `\x1b[${rows};1H${fit(prompt === null ? 'Ctrl-L:status  r:record  s:save  Space:play/stop  p:pause/resume  :seek SECONDS  q:back  ?:help' : `:${prompt}`)}`
-    process.stdout.write(output)
+    const frame = lines.slice(0, Math.max(0, rows - 1)).map(fit)
+    frame[rows - 1] = fit(prompt === null ? 'Ctrl-L:status  r:record  s:save  Space:play/stop  p:pause/resume  :seek SECONDS  q:back  ?:help' : `:${prompt}`)
+    screen.present(frame)
   }
   function stopPlayer() {
     pairedState = null

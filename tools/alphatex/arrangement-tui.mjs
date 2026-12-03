@@ -1,3 +1,4 @@
+import { TerminalScreen } from './terminal-screen.mjs'
 import { practiceEnabled } from './arrangement-practice.mjs'
 import { viewSession } from './music-session.mjs'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
@@ -99,6 +100,7 @@ export async function viewArrangement({ path, loaded, initialDocument, root = re
   if (signal?.aborted) return
   let sourceRoot = dirname(path), revision = loaded?.revision ?? null
   let accepting = true, closed = false, suspended = false, takeAbort = null, takeTask = null, phrasePreparation = null, task = Promise.resolve(), prompt = null, status = 'Import a WAV or MIDI source with :help', showHelp = false
+  const screen = new TerminalScreen(process.stdout)
   const statusReader = new StatusReader()
   let pendingDraw = null, sequence = 0, workerFailure = null, recovery = null, terminatingWorker = false
   const failedSavePaths = new Set()
@@ -1058,7 +1060,7 @@ export async function viewArrangement({ path, loaded, initialDocument, root = re
   function drawNow() {
     if (closed || suspended) return
     const reading = statusReader.render(process.stdout)
-    if (reading !== null) { process.stdout.write(reading); return }
+    if (reading !== null) { screen.present(reading); return }
     const project = editor.project, clip = selectedRegion(editor), asset = project.assets.find(asset => asset.id === editor.asset)
     const monitorInfo = recording?.monitoring ?? monitoring?.info
     const reportedLatency = monitorInfo ? ` · ${((monitorInfo.latency.inputSeconds + monitorInfo.latency.outputSeconds) * 1000).toFixed(2)} ms reported I/O` : ''
@@ -1070,16 +1072,15 @@ export async function viewArrangement({ path, loaded, initialDocument, root = re
       const lines = [picker.view.title, `${pickerAsset} · ${target?.kind === 'midi' ? projectSoundLabel(target.source.sound) : 'No MIDI source'} · ${status}`,
         ...(picker.view.query === undefined ? [] : [`${picker.view.kind === 'preset_name' ? 'Name' : picker.view.kind === 'preset_path' ? 'Path' : picker.view.searching ? 'Search' : 'Filter'}: ${picker.view.query}`]),
         ...items.slice(start, start + capacity).map((item, index) => `${start + index === picker.view.cursor ? '›' : ' '} ${picker.isActive(item) ? '●' : ' '} ${item.name}`)]
-      let output = '\x1b[H'
-      for (let row = 1; row <= rows; row++) output += `\x1b[${row};1H\x1b[2K`
-      lines.slice(0, rows - 1).forEach((line, index) => { output += `\x1b[${index + 1};1H${fit(line)}` })
-      process.stdout.write(output + `\x1b[${rows};1H${fit(pickerFooter(picker.view))}`)
+      const frame = lines.slice(0, rows - 1).map(fit)
+      frame[rows - 1] = fit(pickerFooter(picker.view))
+      screen.present(frame)
       return
     }
     const policy = project.recordingCorrection ?? { kind: 'none' }
     const profile = recordingInspection?.profile ?? calibrationInspection?.profile ?? clip?.placement?.profile
     const residuals = profile?.pulses.map(pulse => calibrationMilliseconds(profile, pulse))
-    const lines = [`Arrangement · ${project.title}${project !== saved ? ' *' : ''} · ${project.tempo} BPM · ${project.meter.join('/')}${project.playbackLoop ? ` · LOOP ${project.playbackLoop.start / project.ppq}–${project.playbackLoop.end / project.ppq}` : ''}`,
+    const lines = [`Music › Arrangement · ${project.title}${project !== saved ? ' *' : ''} · ${project.tempo} BPM · ${project.meter.join('/')}${project.playbackLoop ? ` · LOOP ${project.playbackLoop.start / project.ppq}–${project.playbackLoop.end / project.ppq}` : ''}`,
       `Cursor ${editor.tick / project.ppq} beats · grid ${editor.step / project.ppq} · ${status}`,
       playbackSummary(),
       `Practice ${project.practice?.countInBars ?? 0} count-in bars · metronome ${project.practice?.metronome ? 'on' : 'off'}`,
@@ -1126,12 +1127,10 @@ export async function viewArrangement({ path, loaded, initialDocument, root = re
       if (sounding?.kind === 'midi') lines.push(instrumentSummary(sounding))
       lines.push(`Library ${project.assets.length} sources · ${project.clips.length} regions · a cycles sources · i instrument · ? help`, path)
     }
-    let output = '\x1b[H'
-    for (let row = 1; row <= rows; row++) output += `\x1b[${row};1H\x1b[2K`
-    lines.slice(0, Math.max(0, rows - 2)).forEach((line, index) => { output += `\x1b[${index + 1};1H${fit(line)}` })
-    output += `\x1b[${Math.max(1, rows - 1)};1H${fit(prompt === null ? `arrows:cursor/regions  Shift+←→:move  Tab:lane  a:asset  Enter:${asset?.kind === 'capture' ? 'open source' : 'place'}  u/y:undo/redo` : `:${prompt}`)}`
-    output += `\x1b[${rows};1H${fit('Ctrl-L:status  s:save  d:duplicate  x:remove  m/o:mute/solo  :commands  ?:help  q:save/back')}`
-    process.stdout.write(output)
+    const frame = lines.slice(0, Math.max(0, rows - 2)).map(fit)
+    frame[Math.max(0, rows - 2)] = fit(prompt === null ? `arrows:cursor/regions  Shift+←→:move  Tab:lane  a:asset  Enter:${asset?.kind === 'capture' ? 'open source' : 'place'}  u/y:undo/redo` : `:${prompt}`)
+    frame[rows - 1] = fit('Ctrl-L:status  s:save  d:duplicate  x:remove  m/o:mute/solo  :commands  ?:help  q:save/back')
+    screen.present(frame)
   }
   const onEnd = () => finish(), onSignal = () => finish(), onAbort = () => finish(), onResize = () => draw()
   const ticker = setInterval(() => {

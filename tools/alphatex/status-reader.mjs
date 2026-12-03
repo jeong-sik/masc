@@ -78,14 +78,9 @@ export class StatusReader {
     if (this.#reading === null) return null
     const view = this.#view(geometry), rows = geometry.rows || 24
     const fit = text => cliTruncate(safeText(text), view.width)
-    let output = '\x1b[H'
-    for (let row = 1; row <= rows; row++) output += `\x1b[${row};1H\x1b[2K`
-    if (!view.height) return output + `\x1b[1;1H${fit('Resize to read status; Esc returns')}`
-    output += `\x1b[1;1H${fit(this.#reading.title)}`
-    view.rows.slice(this.#offset, this.#offset + view.height).forEach((line, index) => {
-      output += `\x1b[${index + 2};1H${line}`
-    })
-    output += `\x1b[${rows};1H${fit(`${this.#offset + 1}–${Math.min(view.rows.length, this.#offset + view.height)}/${view.rows.length} · ↑/↓ PgUp/PgDn Home/End · Esc/q: return`)}`
-    return output
+    if (!view.height) return [fit('Resize to read status; Esc returns')]
+    const lines = [fit(this.#reading.title), ...view.rows.slice(this.#offset, this.#offset + view.height)]
+    lines[rows - 1] = fit(`${this.#offset + 1}–${Math.min(view.rows.length, this.#offset + view.height)}/${view.rows.length} · ↑/↓ PgUp/PgDn Home/End · Esc/q: return`)
+    return lines
   }
 }

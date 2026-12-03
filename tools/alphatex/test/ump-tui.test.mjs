@@ -11,19 +11,34 @@ import { loadSubstituted } from './helpers/substituted-module.mjs'
 
 const flush = () => new Promise(resolve => setImmediate(resolve))
 async function controller({ preview = async () => {}, exported = async () => {}, captured, tempo } = {}) {
+  const writes = []
   const process = { stdin: Object.assign(new EventEmitter(), { isTTY: true, isRaw: false, setRawMode(value) { this.isRaw = value }, resume() {} }),
-    stdout: Object.assign(new EventEmitter(), { isTTY: true, columns: 100, rows: 24, write() {} }) }
+    stdout: Object.assign(new EventEmitter(), { isTTY: true, columns: 100, rows: 24, write(bytes) { writes.push(bytes) } }) }
   const asset = { name: 'Keys', parts: { midi: { sha256: 'a'.repeat(64) } }, midiTime: { first: '10000000000000000000', last: '10000000000000000100' },
     manifest: { sampleRate: 48000, audioFrames: '0', midiPacketCount: '2', clock: { kind: 'mach-host-time', numer: 125, denom: 3,
       requestedStart: '10000000000000000000', firstAudioHostTime: null } } }
   const packets = captured ?? [packet(0n, 'A', [JZZ.UMP.umpNoteOn(0, 0, 60, 0x9001)]), packet(100n, 'A', [JZZ.UMP.umpNoteOff(0, 0, 60, 0x1234)])]
-  const substitutes = { isDeepStrictEqual, newUmpEditor, umpEditorRows, umpEditorAction, umpEditorCommand, captureSecondsAtHost, safeText: String, emitKeypressEvents() {} }
+  const substitutes = { isDeepStrictEqual, newUmpEditor, umpEditorRows, umpEditorAction, umpEditorCommand, captureSecondsAtHost, emitKeypressEvents() {} }
   const { viewUmpEditor } = await loadSubstituted(new URL('../ump-tui.mjs', import.meta.url), substitutes, { globals: { process } })
   const abort = new AbortController()
   const done = viewUmpEditor({ asset, packets, tempo, signal: abort.signal, onPreview: preview, onExport: exported })
   const key = (name, text = '', extra = {}) => process.stdin.emit('keypress', text, { name, ...extra })
-  return { asset, packets, done, abort, process, key, command(line) { key(undefined, ':'); key(undefined, line); key('return') } }
+  return { asset, packets, done, abort, process, key, writes, command(line) { key(undefined, ':'); key(undefined, line); key('return') } }
 }
+
+test('UMP help scrolls past the viewport and returns to a visible command field', async () => {
+  const view = await controller()
+  try {
+    view.command('help'); await flush()
+    assert.match(view.writes.at(-1), /Native UMP commands/)
+    view.key('end')
+    assert.match(view.writes.at(-1), /:export NEW_DIRECTORY/)
+    view.key('escape')
+    assert.match(view.writes.at(-1), /Native UMP · Keys/)
+    view.key(undefined, ':'); view.key(undefined, 'clock')
+    assert.ok(view.writes.at(-1).includes('\x1b[24;1H:clock'))
+  } finally { view.abort.abort(); await view.done }
+})
 
 test('owned UMP controller drains admitted note edits before return and exports the same immutable overlay', async () => {
   let finishExport

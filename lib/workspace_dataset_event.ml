@@ -355,9 +355,11 @@ let announce_dashboard_observation ~scope topic =
 let announce_lane_addon ~instance_id ~visibility =
   announce_with_fields [ "visibility", visibility ] (Lane_addons { instance_id })
 
-let install_store_observers () =
+let install_store_observers ?(before_backlog_announce = fun ~base_path:_ -> ()) () =
   Repo_store.install_written_observer (fun ~base_path:_ -> announce Repositories);
-  Workspace_backlog.install_committed_observer (fun ~base_path:_ -> announce Backlog);
+  Workspace_backlog.install_committed_observer (fun ~base_path ->
+    before_backlog_announce ~base_path;
+    announce Backlog);
   Keeper_oauth_pending.install_change_observer (fun ~base_path:_ ~keeper ->
     announce (Keeper_oauth_attempts { keeper }));
   Workspace_agent_record.install_rows_changed_observer (fun _ -> announce Clients)

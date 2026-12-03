@@ -834,22 +834,31 @@ let goal_tree_scope_current state (scope : Mcp_server.workspace_scope) =
    tree after generation 2's had been served. *)
 let goals_tree_filled = High_water_marks.create ()
 
-let goal_cache_scope ~(config : Workspace.config) =
-  let root = Workspace.masc_dir config in
+let goal_cache_prefix ~base_path =
+  let root = Common.masc_dir_from_base_path ~base_path in
   let root = try "resolved:" ^ Unix.realpath root
     with Unix.Unix_error _ -> "unresolved:" ^ root in
-  Printf.sprintf "%S:%S" config.base_path root
+  Printf.sprintf "goal_projection:%S:" root
 
-let goals_tree_key ~scope generation = Printf.sprintf "goals_tree:%s:%d" scope generation
+let invalidate_task_linked_goals ~base_path =
+  Dashboard_cache.invalidate_prefix (goal_cache_prefix ~base_path)
+
+let goal_cache_scope ~(config : Workspace.config) =
+  Printf.sprintf "%s%S" (goal_cache_prefix ~base_path:config.base_path) config.base_path
+
+let goal_detail_cache_key ~config ~goal_id =
+  Printf.sprintf "%s:detail:%S:%d" (goal_cache_scope ~config) goal_id
+    (Goal_projection_generation.current ())
 
 let cached_goals_view_payload ~(config : Workspace.config) view =
-  let scope = goals_view_scope (goal_cache_scope ~config) view in
+  let scope = goal_cache_scope ~config ^ ":" ^ goals_view_scope "tree" view in
   let generation = Goal_projection_generation.current () in
-  let key = goals_tree_key ~scope generation in
+  let key_for generation = Printf.sprintf "%s:%d" scope generation in
+  let key = key_for generation in
   (match High_water_marks.find goals_tree_filled scope with
    | Some filled when filled <> generation ->
      Dashboard_cache.seed_stale_from_if_missing key
-       ~from:(goals_tree_key ~scope filled)
+       ~from:(key_for filled)
        ~stale_for:Server_dashboard_http_core_cache.standard_cache_ttl_s
    | Some _ | None -> ());
   Dashboard_cache.get_or_compute_payload

@@ -1726,10 +1726,24 @@ let test_goal_cache_scope_tracks_the_resolved_store () =
       Unix.symlink first link;
       let config = Workspace.default_config base in
       let old_scope = Server_dashboard_http.goal_cache_scope ~config in
+      let detail_key config = Server_dashboard_http.goal_detail_cache_key ~config ~goal_id:"goal:alias" in
+      let old_key = detail_key config in
+      let alias = Filename.concat base "alias" in
+      Unix.mkdir alias 0o755;
+      Unix.symlink first (Filename.concat alias ".masc");
+      let alias_key = detail_key { config with base_path = alias } in
       Unix.unlink link;
       Unix.symlink second link;
       let new_scope = Server_dashboard_http.goal_cache_scope ~config in
-      check bool "changing the store root changes the cache scope" false (String.equal old_scope new_scope))
+      check bool "changing the store root changes the cache scope" false (String.equal old_scope new_scope);
+      let new_key = detail_key config in
+      let keys = [old_key; alias_key; new_key] in
+      Fun.protect ~finally:(fun () -> List.iter Dashboard_cache.invalidate keys) (fun () ->
+        List.iter (fun key -> Dashboard_cache.seed_stale_if_missing key ~stale_for:60.0 (`String "page")) keys;
+        Server_dashboard_http.invalidate_task_linked_goals ~base_path:alias;
+        check bool "commit expires both paths into its store" true
+          (Option.is_none (Dashboard_cache.peek old_key) && Option.is_none (Dashboard_cache.peek alias_key));
+        check bool "retargeted workspace retains its page" true (Option.is_some (Dashboard_cache.peek new_key))))
 ;;
 
 let test_verifying_repeat_wakes_an_existing_proof_request () =

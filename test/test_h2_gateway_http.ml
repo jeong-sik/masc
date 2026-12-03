@@ -702,6 +702,54 @@ let test_fusion_workspace_admission () =
       check int "Player is denied before workspace check on Board read" 403 code)
 
 
+let test_goal_reads_follow_task_commits () =
+  with_gateway ~make_routes:production (fun ~player:_ ~reader client ->
+    let state = Option.get (Server_auth.For_testing.snapshot_server_state ()) in
+    let config = Masc.Mcp_server.workspace_config state in
+    let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:"test" config
+        ~title:"Linked Task" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"read the Task" () with
+      | Ok result -> result | Error error -> fail (Goal_store.write_error_to_string error) in
+    let task = match Masc.Workspace.add_task_with_result config ~goal_id:goal.id
+        ~title:"Observe cancellation" ~description:"HTTP cache fixture" ~priority:3 with
+      | Ok result -> result | Error error -> fail (Masc.Workspace.add_task_error_to_string error) in
+    let work = "/api/v1/dashboard/goals?view=work" in
+    let full = "/api/v1/dashboard/goals" in
+    let pulse = "/api/v1/dashboard/goals?view=pulse" in
+    let detail = "/api/v1/dashboard/goals/detail?goal_id=" ^ goal.id in
+    let get ?(headers = []) path =
+      let code, response, body = request_with_headers ~token:reader ~extra_headers:headers ~meth:`GET client path in
+      check int ("read " ^ path) 200 code;
+      List.assoc "etag" response, Yojson.Safe.from_string body in
+    let open Yojson.Safe.Util in
+    let goal_row tree = tree |> member "tree" |> to_list |>
+      List.find (fun row -> member "id" row = `String goal.id) in
+    let task_status rows =
+      List.find (fun row -> member "id" row = `String task.task_id) (to_list rows)
+      |> member "status" |> to_string in
+    let tree_status tree = goal_row tree |> member "tasks" |> task_status in
+    let detail_status body = member "linked_tasks" body |> task_status in
+    Masc.Workspace_dataset_event.install_store_observers
+      ~before_backlog_announce:Server_dashboard_http.invalidate_task_linked_goals ();
+    Fun.protect ~finally:(fun () ->
+      Workspace_backlog.install_committed_observer (fun ~base_path:_ -> ())) @@ fun () ->
+    let before = List.map (fun (path, status) ->
+      let tag, body = get path in
+      check string "linked Task starts todo" "todo" (status body);
+      path, status, tag) [work, tree_status; full, tree_status; detail, detail_status] in
+    let pulse_tag, pulse_body = get pulse in
+    check int "Pulse starts with one link" 1 (goal_row pulse_body |> member "task_count" |> to_int);
+    (match Masc.Workspace.cancel_task_as_operator_r config ~operator_id:"operator" ~task_id:task.task_id
+             ~reason:"fixture" () with Ok _ -> () | Error _ -> fail "Task cancel failed");
+    List.iter (fun (path, status, tag) ->
+      let _, body = get ~headers:["if-none-match", tag] path in
+      check string "first conditional read observes the commit" "cancelled" (status body)) before;
+    (match Workspace_goal_index.unlink_task_from_goal_result config ~goal_id:goal.id ~task_id:task.task_id
+     with Ok () -> () | Error _ -> fail "Goal link removal failed");
+    let _, body = get ~headers:["if-none-match", pulse_tag] pulse in
+    check int "first Pulse read observes the link commit" 0 (goal_row body |> member "task_count" |> to_int);
+    check (list string) "Work no longer includes the unlinked Task" []
+      (goal_row (snd (get work)) |> member "tasks" |> to_list |> List.map (fun t -> t |> member "id" |> to_string)))
+
 let test_goal_tree_bound_read_bypasses_stale_cache () =
   let captured_routes = ref None in
   with_gateway ~on_routes:(fun routes -> captured_routes := Some routes) ~make_routes:production (fun ~player ~reader client ->
@@ -1105,6 +1153,7 @@ let () =
             test_a_cut_request_body_reaches_no_route
         ; test_case "Fusion workspace admission" `Quick test_fusion_workspace_admission
         ; test_case "bound Goal tree bypasses stale cache" `Quick test_goal_tree_bound_read_bypasses_stale_cache
+        ; test_case "Goal reads reflect committed linked Tasks" `Quick test_goal_reads_follow_task_commits
         ; test_case "bound Goal timeout answers while read pool is busy" `Quick test_bound_goal_timeout_answers_while_read_pool_is_busy
         ; test_case "strict auth opens a path by its kind" `Quick
             test_strict_auth_opens_a_path_by_its_kind

@@ -204,10 +204,7 @@ type key_replace_response = {
   old_keys_removed : bool;
 }
 
-type key_remove_response = {
-  provider_account_id : string;
-  removed : bool;
-}
+type key_remove_response = { provider_account_id : string }
 
 val encode_key_register : integration_id:string -> key:string -> Yojson.Safe.t
 val encode_key_replace : key:string -> Yojson.Safe.t

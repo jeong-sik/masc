@@ -560,8 +560,6 @@ let keeper_toml_config_error_to_json
       ("detail", `String detail);
       ("terminal_reason", `String "config_invalid");
       ("severity", `String "error");
-      ("blocking", `Bool true);
-      ("operator_action_required", `Bool true);
       ("next_action", `String "fix_keeper_toml_config");
     ]
 
@@ -577,8 +575,6 @@ let keeper_config_probe_error_to_json
     [ ("directory_path", Json_util.string_opt_to_json directory_path)
     ; ("kind", `String (keeper_config_probe_error_kind_to_string kind))
     ; ("detail", `String detail)
-    ; ("blocking", `Bool true)
-    ; ("operator_action_required", `Bool true)
     ; ("next_action", `String "repair_keeper_config_directory")
     ]
 
@@ -602,8 +598,6 @@ let keeper_toml_unknown_keys_to_json
       ("unknown_keys", `List (List.map (fun key -> `String key) unknown_keys));
       ("terminal_reason", `String "config_unknown_keys");
       ("severity", `String "error");
-      ("blocking", `Bool true);
-      ("operator_action_required", `Bool true);
       ("next_action", `String "remove_unknown_keeper_toml_keys");
     ]
 

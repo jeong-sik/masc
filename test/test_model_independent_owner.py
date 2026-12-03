@@ -181,7 +181,6 @@ class OwnerWithoutModel(unittest.TestCase):
                                 self.assertIs(resumed['imp_directory_confirmed'], True)
                             else:
                                 self.assertNotIn('imp_directory_confirmed', resumed)
-                            self.assertTrue(resumed['runtime_ready'])
                             self.assertFalse(resumed['exact_output_authority_available'])
                             self.assertEqual(resumed['model_setup']['status'], 'available')
                         self.assertIsNone(process.poll(), 'resume must preserve the running workspace owner')

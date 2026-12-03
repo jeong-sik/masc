@@ -2404,7 +2404,7 @@ const taskSpace=async id=>({spaceId:id,name:'SDK Space',ownership:%s,
   let options=obj ["interval",`Float 0.5;"timeout",`Int 120000] in
   (match wait options with
    | Ok value -> check bool "wait observation names the same Space" true
-       (value=obj ["inputReadiness",str "command_settled";"action",str "wait_for_control";"spaceId",`Int 51;"spaceName",str "SDK Space";"controlAvailable",`Bool true])
+       (value=obj ["inputReadiness",str "command_settled";"action",str "wait_for_control";"spaceId",`Int 51;"spaceName",str "SDK Space"])
    | Error _ -> fail "native control wait failed");
   check bool "the caller's timeout beyond a generic reply window reaches the SDK unchanged" true
     (seen ()=`List [obj ["interval",`Float 0.5;"timeout",`Int 120000]]);

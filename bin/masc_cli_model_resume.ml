@@ -25,9 +25,8 @@ let response ~expected_imp_directory ~status body =
   | 200 ->
     (match decoded with
      | Some (`Assoc fields) ->
-       (match one "runtime_ready" fields, one "exact_output_authority_available" fields,
-              one "model_setup" fields with
-        | Some (`Bool true), Some (`Bool exact_output_available), Some (`Assoc setup)
+       (match one "exact_output_authority_available" fields, one "model_setup" fields with
+        | Some (`Bool exact_output_available), Some (`Assoc setup)
             when one "status" setup = Some (`String "available") ->
           if Option.is_some expected_imp_directory
              && one "imp_directory_confirmed" fields <> Some (`Bool true)

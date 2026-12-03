@@ -111,7 +111,7 @@ let remove ~person ~base_path ~provider_account_id =
   | Error (_ : Authz_id.error) -> unknown_account
   | Ok id ->
     (match Purge.remove ~person ~base_path id with
-     | Ok () -> R.json R.Ok_200 [ "provider_account_id", `String provider_account_id; "removed", `Bool true ]
+     | Ok () -> R.json R.Ok_200 [ "provider_account_id", `String provider_account_id ]
      | Error error -> removal_error person error)
 ;;
 

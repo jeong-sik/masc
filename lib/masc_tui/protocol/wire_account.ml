@@ -541,10 +541,7 @@ type key_replace_response = {
   old_keys_removed : bool;
 }
 
-type key_remove_response = {
-  provider_account_id : string;
-  removed : bool;
-}
+type key_remove_response = { provider_account_id : string }
 
 let encode_key_register ~integration_id ~key =
   `Assoc
@@ -586,9 +583,4 @@ let decode_key_remove_response json =
   let* provider_account_id =
     required_nonblank_string obj "provider_account_id"
   in
-  let* removed = required_bool_field obj "removed" in
-  let* () =
-    if removed then Ok ()
-    else Error "DELETE /api/v1/setup/accounts/key/:id returned removed=false"
-  in
-  Ok { provider_account_id; removed }
+  Ok { provider_account_id }

@@ -43,17 +43,18 @@ export type Asked =
   | { readonly kind: 'refused'; readonly status: number; readonly code: RemovalRefusal; readonly reason: string | null }
   /** No answer came: the server may have removed the account. */
   | { readonly kind: 'unreachable' }
-  /** An answer came as if all was well, and it does not say the account was
-      removed: it is not the answer of this route. */
+  /** An answer came as if all was well, and it does not name the account:
+      it is not the answer of this route. */
   | { readonly kind: 'unreadable' }
   /** A failure with no code of this route. It is not the server's word that
       it did nothing: what stands in front of the server answers so too,
       after the server removed the account. */
   | { readonly kind: 'server_failed' }
 
-/** Whether a body is what the route answers once the account is removed
-    (lib/server/server_key_account.ml, `remove`). */
-const saysRemoved = (json: unknown): boolean => isRecord(json) && json.removed === true
+/** Whether a body is what the route answers once the account is removed: it
+    names that account (lib/server/server_key_account.ml, `remove`). */
+const namesRemoved = (json: unknown, accountId: string): boolean =>
+  isRecord(json) && json.provider_account_id === accountId
 
 /** Asks the server to remove the key account `accountId`. The request has no
     body: the path names the account. */
@@ -62,7 +63,7 @@ export async function removeAccount(to: Send, csrfToken: string, accountId: stri
   if (response === null) return { kind: 'unreachable' }
   if (response.status === 401) return { kind: 'signed_out' }
   const json = await bodyOf(response)
-  if (response.ok) return saysRemoved(json) ? { kind: 'removed' } : { kind: 'unreadable' }
+  if (response.ok) return namesRemoved(json, accountId) ? { kind: 'removed' } : { kind: 'unreadable' }
   const code = isRecord(json) ? json.code : undefined
   const known = refusalCodes.find((one) => one === code)
   if (known === undefined && response.status >= serverFailure) return { kind: 'server_failed' }

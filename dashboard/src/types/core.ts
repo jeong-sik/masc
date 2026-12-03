@@ -1213,8 +1213,6 @@ export interface KeeperProfileConfigError {
   reported_kind?: string | null
   detail: string
   terminal_reason: 'config_invalid'
-  blocking: true
-  operator_action_required: true
   next_action: 'fix_keeper_toml_config'
 }
 

@@ -920,7 +920,7 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                             self.send({'error': 'The running server reads imp from a different configuration directory.'},
                                       status=409)
                         else:
-                            answer = {'runtime_ready': True, 'exact_output_authority_available': False,
+                            answer = {'exact_output_authority_available': False,
                                       'model_setup': {'status': 'available', 'reason': None, 'message': None}}
                             if keeper_directory != 'unreported':
                                 answer['imp_directory_confirmed'] = True

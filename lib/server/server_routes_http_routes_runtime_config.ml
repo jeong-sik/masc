@@ -466,8 +466,7 @@ let resume_model_setup state _agent_name req reqd =
         if directory_confirmed then ["imp_directory_confirmed", `Bool true] else []
       in
       Server_auth.respond_json_value_with_cors req reqd
-        (`Assoc (["runtime_ready", `Bool true;
-                  "exact_output_authority_available", `Bool authority_available;
+        (`Assoc (["exact_output_authority_available", `Bool authority_available;
                   "model_setup", Runtime_startup_state.to_json ()] @ confirmation))
   in
   Http.Request.read_body_async reqd (fun body ->

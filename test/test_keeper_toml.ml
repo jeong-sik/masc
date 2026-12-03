@@ -1672,9 +1672,7 @@ let test_keeper_config_directory_probe_is_typed () =
         let json = KTP.keeper_config_probe_error_to_json error in
         let open Yojson.Safe.Util in
         check string "projected probe kind" "not_a_directory"
-          (json |> member "kind" |> to_string);
-        check bool "probe is blocking" true
-          (json |> member "blocking" |> to_bool))
+          (json |> member "kind" |> to_string))
 
 let restore_env name = function
   | Some value -> Unix.putenv name value
@@ -1942,9 +1940,6 @@ typo_field = "unexpected"
      check string "terminal reason" "config_unknown_keys"
        (row |> member "terminal_reason" |> to_string);
      check string "severity" "error" (row |> member "severity" |> to_string);
-     check bool "row blocks" true (row |> member "blocking" |> to_bool);
-     check bool "row operator action required" true
-       (row |> member "operator_action_required" |> to_bool);
      check string "row next action" "remove_unknown_keeper_toml_keys"
        (row |> member "next_action" |> to_string);
      check (list string) "unknown keys"

@@ -104,7 +104,7 @@ const keyAccountRow = (removal?: string) =>
   ({ provider_account_id: 'acct_key', kind: 'key', key: 'readable', integration_id: 'claude_code', ...(removal === undefined ? {} : { removal }) })
 /** A key account, with what a removal left on it if it left anything. */
 const ownedKey = (removal?: string): Response => json(200, { provider_accounts: [keyAccountRow(removal)], runtimes: [] })
-const keyRemoved = (): Response => json(200, { provider_account_id: 'acct_key', removed: true })
+const keyRemoved = (): Response => json(200, { provider_account_id: 'acct_key' })
 const keyStayed = (): Response => json(503, { error: 'The key of this account could not be removed from this server.', code: 'key_not_removed' })
 const notReady = (): Response => json(503, { error: 'the files are being read again' })
 const noSession = (): Response => json(401, { error: 'no session cookie came with the request' })

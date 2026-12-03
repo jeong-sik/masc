@@ -42,6 +42,28 @@ val git_branches_path : scope:workspace_scope -> ?path:string -> unit -> string
 val git_worktrees_path : scope:workspace_scope -> ?path:string -> unit -> string
 val git_status_path : scope:workspace_scope -> unit -> string
 val git_blame_path : scope:workspace_scope -> path:string -> unit -> string
+
+(** What [GET /api/v1/lsp/question] asks a Keeper's language server. *)
+type lsp_question = Lsp_definition | Lsp_hover | Lsp_references
+
+val lsp_question_to_string : lsp_question -> string
+(** The route's word: [definition], [hover] or [references]. *)
+
+type lsp_request = {
+  keeper : string;
+      (** The server runs in this Keeper's sandbox, so only a Keeper's tree
+          can be asked about. *)
+  question : lsp_question;
+  path : string;  (** Relative to the Keeper root. *)
+  line : int;  (** From 1. *)
+  symbol : string;
+  occurrence : int;
+      (** From 1: which start of [symbol] on the line, counted as the server
+          counts them, by substring and not by word. *)
+}
+
+val equal_lsp_request : lsp_request -> lsp_request -> bool
+val lsp_question_path : lsp_request -> string
 val git_log_path :
   scope:workspace_scope -> path:string -> ?limit:int -> unit -> string
 val git_diff_path : scope:workspace_scope -> path:string -> unit -> string
@@ -563,6 +585,22 @@ val decode_git_worktrees :
   Yojson.Safe.t -> (git_worktree_entry list, string) result
 val decode_git_status : Yojson.Safe.t -> (git_status_snapshot, string) result
 val decode_git_blame : Yojson.Safe.t -> (git_blame_entry list, string) result
+
+type lsp_location = {
+  path : string;
+      (** Relative to the Keeper root when [in_workspace], else as the
+          server's side spells it. *)
+  in_workspace : bool;
+  line : int;  (** From 1. *)
+  character : int;  (** From 1. *)
+}
+
+type lsp_answer =
+  | Lsp_locations of lsp_location list
+  | Lsp_hover_text of string option  (** [None]: the server had nothing to say. *)
+
+val decode_lsp_answer : Yojson.Safe.t -> (lsp_answer, string) result
+(** The [data] of an [{ok; data}] answer: [locations], or [text] for hover. *)
 val decode_git_log : Yojson.Safe.t -> (git_log_commit list, string) result
 val decode_git_diff : Yojson.Safe.t -> (git_diff_snapshot, string) result
 

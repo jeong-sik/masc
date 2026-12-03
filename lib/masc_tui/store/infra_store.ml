@@ -41,6 +41,7 @@ module String_set = Set.Make (String)
 type code_right_mode =
   | Code_file
   | Code_search_results
+  | Code_lsp_results
   | Code_git_status
   | Code_git_branches
   | Code_git_worktrees
@@ -68,6 +69,9 @@ type code_state = {
   search_result :
     (Wire_infra.workspace_scope * Wire_infra.workspace_search_result) Observed.t;
   search_selected_index : int;
+  lsp_asked : Wire_infra.lsp_request option;
+  lsp_answer : Wire_infra.lsp_answer Observed.t;
+  lsp_selected_index : int;
   git_status :
     (Wire_infra.workspace_scope * Wire_infra.git_status_snapshot) Observed.t;
   git_branches :
@@ -103,6 +107,9 @@ let empty_code_state =
     files_catalog = Observed.unreported;
     search_result = Observed.absent;
     search_selected_index = 0;
+    lsp_asked = None;
+    lsp_answer = Observed.absent;
+    lsp_selected_index = 0;
     git_status = Observed.unreported;
     git_branches = Observed.unreported;
     git_worktrees = Observed.unreported;
@@ -1119,8 +1126,8 @@ let keep_a_review_selection t =
   match t.code.right_mode, review_selected_index t with
   | Code_review, None -> select_review_change ~delta:0 t
   | Code_review, Some _
-  | ( ( Code_file | Code_search_results | Code_git_status | Code_git_branches
-      | Code_git_worktrees | Code_git_blame | Code_git_log ),
+  | ( ( Code_file | Code_search_results | Code_lsp_results | Code_git_status
+      | Code_git_branches | Code_git_worktrees | Code_git_blame | Code_git_log ),
       _ ) ->
       t
 
@@ -1236,8 +1243,8 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
       let reviewing =
         match t.code.right_mode with
         | Code_review -> true
-        | Code_file | Code_search_results | Code_git_status | Code_git_branches
-        | Code_git_worktrees | Code_git_blame | Code_git_log ->
+        | Code_file | Code_search_results | Code_lsp_results | Code_git_status
+        | Code_git_branches | Code_git_worktrees | Code_git_blame | Code_git_log ->
             false
       in
       if pane_index <> 1 && reviewing then
@@ -1295,6 +1302,32 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
               t with
               code = { t.code with search_selected_index; git_scroll_offset };
             }
+        | Code_lsp_results -> (
+            match Observed.to_option t.code.lsp_answer with
+            | Some (Wire_infra.Lsp_locations locations) ->
+                (* A list of places: the keys select one, as in search. *)
+                let lsp_selected_index =
+                  clamp_index (List.length locations)
+                    (t.code.lsp_selected_index + delta)
+                in
+                let git_scroll_offset =
+                  adjust_scroll ?viewport_rows ~scroll:t.code.git_scroll_offset
+                    lsp_selected_index
+                in
+                {
+                  t with
+                  code = { t.code with lsp_selected_index; git_scroll_offset };
+                }
+            | Some (Wire_infra.Lsp_hover_text _) | None ->
+                (* Hover is text: the keys scroll it, as in the git views. *)
+                let max_scroll =
+                  match max_detail_scroll with Some ms -> max 0 ms | None -> 0
+                in
+                let git_scroll_offset =
+                  Store_scroll.clamp_scroll ~max_scroll
+                    (t.code.git_scroll_offset + delta)
+                in
+                { t with code = { t.code with git_scroll_offset } })
         | Code_git_status
         | Code_git_branches
         | Code_git_worktrees
@@ -1354,6 +1387,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
                   (t.code.active_file_path, t.code.git_scroll_offset))
           | Code_file
           | Code_search_results
+          | Code_lsp_results
           | Code_git_status
           | Code_git_branches
           | Code_git_worktrees
@@ -1611,6 +1645,7 @@ let code_right_mode_rank = function
   | Code_git_blame -> 5
   | Code_git_log -> 6
   | Code_review -> 7
+  | Code_lsp_results -> 8
 
 let equal_code_right_mode a b =
   Int.equal (code_right_mode_rank a) (code_right_mode_rank b)
@@ -1618,12 +1653,32 @@ let equal_code_right_mode a b =
 let code_right_mode_label = function
   | Code_file -> Say.make ~ko:"파일" ~en:"File"
   | Code_search_results -> Say.make ~ko:"검색 결과" ~en:"Search"
+  | Code_lsp_results -> Say.make ~ko:"언어 서버" ~en:"Language server"
   | Code_git_status -> Say.make ~ko:"Git 상태" ~en:"Git Status"
   | Code_git_branches -> Say.make ~ko:"브랜치" ~en:"Branches"
   | Code_git_worktrees -> Say.make ~ko:"워크트리" ~en:"Worktrees"
   | Code_git_blame -> Say.make ~ko:"Blame" ~en:"Blame"
   | Code_git_log -> Say.make ~ko:"Git 로그" ~en:"Git Log"
   | Code_review -> Say.make ~ko:"변경 검토" ~en:"Review"
+
+(* Whether Up and Down select a row in the right pane rather than scroll
+   it: search matches and an answer's places are lists to pick from. *)
+let code_right_pane_selects t =
+  match t.code.right_mode with
+  | Code_search_results -> true
+  | Code_lsp_results -> (
+      match Observed.to_option t.code.lsp_answer with
+      | Some (Wire_infra.Lsp_locations _) -> true
+      | Some (Wire_infra.Lsp_hover_text _) | None -> false)
+  | Code_file | Code_git_status | Code_git_branches | Code_git_worktrees
+  | Code_git_blame | Code_git_log | Code_review ->
+      false
+
+(* The rows of a hover answer, as the results pane draws them. *)
+let lsp_hover_lines t =
+  match Observed.to_option t.code.lsp_answer with
+  | Some (Wire_infra.Lsp_hover_text (Some text)) -> String.split_on_char '\n' text
+  | Some (Wire_infra.Lsp_hover_text None) | Some (Wire_infra.Lsp_locations _) | None -> []
 
 let set_code_right_mode right_mode t =
   keep_a_review_selection
@@ -1632,7 +1687,7 @@ let set_code_right_mode right_mode t =
 let cycle_code_git_mode t =
   let next =
     match t.code.right_mode with
-    | Code_file | Code_search_results -> Code_git_status
+    | Code_file | Code_search_results | Code_lsp_results -> Code_git_status
     | Code_git_status -> Code_git_branches
     | Code_git_branches -> Code_git_worktrees
     | Code_git_worktrees -> Code_git_blame
@@ -1813,8 +1868,8 @@ let code_review_active t =
   &&
   match t.code.right_mode with
   | Code_review -> true
-  | Code_file | Code_search_results | Code_git_status | Code_git_branches
-  | Code_git_worktrees | Code_git_blame | Code_git_log ->
+  | Code_file | Code_search_results | Code_lsp_results | Code_git_status
+  | Code_git_branches | Code_git_worktrees | Code_git_blame | Code_git_log ->
       false
 
 let step_review_hunk ~cols ~delta t =
@@ -1911,6 +1966,51 @@ let apply_git_worktrees ~observed_at ~scope wts t =
               t.code.git_worktrees;
         };
     }
+
+(* Asking shows the results pane at once, empty until the reply: the reply
+   for this question, and no earlier one, fills it. *)
+let ask_lsp request t =
+  {
+    t with
+    code =
+      {
+        t.code with
+        right_mode = Code_lsp_results;
+        lsp_asked = Some request;
+        lsp_answer = Observed.unreported;
+        lsp_selected_index = 0;
+        git_scroll_offset = 0;
+      };
+  }
+
+let lsp_asked_is request t =
+  Option.equal Wire_infra.equal_lsp_request (Some request) t.code.lsp_asked
+
+let apply_lsp_answer ~observed_at ~request answer t =
+  if not (lsp_asked_is request t) then t
+  else
+    {
+      t with
+      code =
+        {
+          t.code with
+          lsp_answer =
+            Observed.settle (Observed.answer ~observed_at answer) t.code.lsp_answer;
+          lsp_selected_index = 0;
+        };
+    }
+
+(* The place a selected answer names, when it is in the Keeper's tree: a
+   place outside it (the standard library, a package) is shown, not
+   opened. *)
+let selected_lsp_location t =
+  match t.code.lsp_asked, Observed.to_option t.code.lsp_answer with
+  | Some request, Some (Wire_infra.Lsp_locations locations) -> (
+      match List.nth_opt locations (clamp_index (List.length locations) t.code.lsp_selected_index) with
+      | Some (location : Wire_infra.lsp_location) when location.in_workspace ->
+          Some (request.keeper, location)
+      | Some _ | None -> None)
+  | Some _, (Some (Wire_infra.Lsp_hover_text _) | None) | None, _ -> None
 
 let apply_git_blame ~observed_at ~scope ~path entries t =
   if

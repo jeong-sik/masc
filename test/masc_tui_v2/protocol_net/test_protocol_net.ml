@@ -7513,6 +7513,45 @@ let test_wave3_live_wire_codecs () =
          (parse_json {|{ "root": ".", "query": "Eio", "truncated": false, "matches": [{ "path": "lib/main.ml", "line": 12, "text": "Eio_main.run" }] }|}))
   in
   Alcotest.(check int) "1 search match" 1 (List.length ws_search.matches);
+  (* GET /api/v1/lsp/question answers the Keeper tool's data inside {ok; data}. *)
+  (match
+     expect_ok "decode_lsp_answer (locations)"
+       (Wire_infra.decode_lsp_answer
+          (parse_json
+             {|{ "ok": true, "data": { "question": "definition", "locations": [
+                  { "path": "lib/a.ml", "in_workspace": true, "line": 3, "character": 5 },
+                  { "path": "/home/opam/.opam/5.5/lib/ocaml/list.ml", "in_workspace": false, "line": 10, "character": 1 } ],
+                "elapsed_ms": { "gate": 0.0, "session": 812.5 } } }|}))
+   with
+   | Wire_infra.Lsp_locations [ inside; outside ] ->
+       Alcotest.(check (list (pair string bool))) "lsp places keep their side"
+         [ ("lib/a.ml", true); ("/home/opam/.opam/5.5/lib/ocaml/list.ml", false) ]
+         [ (inside.path, inside.in_workspace); (outside.path, outside.in_workspace) ];
+       Alcotest.(check (pair int int)) "lsp place is 1-based" (3, 5)
+         (inside.line, inside.character)
+   | Wire_infra.Lsp_locations _ | Wire_infra.Lsp_hover_text _ ->
+       Alcotest.fail "decode_lsp_answer: expected two places");
+  (match
+     expect_ok "decode_lsp_answer (hover)"
+       (Wire_infra.decode_lsp_answer
+          (parse_json {|{ "ok": true, "data": { "question": "hover", "text": "val run : unit -> string" } }|}))
+   with
+   | Wire_infra.Lsp_hover_text (Some text) ->
+       Alcotest.(check string) "lsp hover text" "val run : unit -> string" text
+   | Wire_infra.Lsp_hover_text None | Wire_infra.Lsp_locations _ ->
+       Alcotest.fail "decode_lsp_answer: expected hover text");
+  (match
+     expect_ok "decode_lsp_answer (hover with nothing to say)"
+       (Wire_infra.decode_lsp_answer
+          (parse_json {|{ "ok": true, "data": { "question": "hover", "text": null } }|}))
+   with
+   | Wire_infra.Lsp_hover_text None -> ()
+   | Wire_infra.Lsp_hover_text (Some _) | Wire_infra.Lsp_locations _ ->
+       Alcotest.fail "decode_lsp_answer: a null hover is None");
+  ignore
+    (expect_err "decode_lsp_answer refuses an answer with neither places nor text"
+       (Wire_infra.decode_lsp_answer
+          (parse_json {|{ "ok": true, "data": { "question": "definition" } }|})));
   let ws_file =
     expect_ok "decode_workspace_file"
       (Wire_infra.decode_workspace_file ~path:"lib/main.ml"

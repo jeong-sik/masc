@@ -61,7 +61,10 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_skill_editor_sources
   | Cmd.Get_skill_editor_tools
   | Cmd.Get_async_requests
-  | Cmd.Get_repository_activity _ ->
+  | Cmd.Get_repository_activity _
+  (* A language server's answer carries a Keeper's files (RFC
+     keeper-lsp-runs-inside-the-sandbox D5). *)
+  | Cmd.Get_lsp_question _ ->
       Rbac.Admin_only
   (* Workspace_read (Read_auth / CanReadState: Admin | Worker | Service) *)
   | Cmd.Get_dashboard_shell

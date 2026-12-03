@@ -3165,6 +3165,20 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
 
 let workspace_scope_label = Wire_infra.workspace_scope_label
 
+let lsp_question_label = function
+  | Wire_infra.Lsp_definition -> Say.make ~ko:"정의" ~en:"Definition"
+  | Wire_infra.Lsp_hover -> Say.make ~ko:"설명" ~en:"Hover"
+  | Wire_infra.Lsp_references -> Say.make ~ko:"참조" ~en:"References"
+
+let lsp_asked_label ~lang (request : Wire_infra.lsp_request) =
+  Printf.sprintf "%s · %s (%s)"
+    (Say.resolve lang (lsp_question_label request.question))
+    request.symbol
+    (Say.resolve lang
+       (Say.make
+          ~ko:(Printf.sprintf "%d행" request.line)
+          ~en:(Printf.sprintf "line %d" request.line)))
+
 let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~bp grid =
   let lang = model.lang in
@@ -3327,6 +3341,8 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         | Some (sc, res) when Wire_infra.equal_workspace_scope sc code.scope ->
             Some (Printf.sprintf "/%s (%d)" res.query (List.length res.matches))
         | Some _ | None -> None)
+    | Infra_store.Code_lsp_results ->
+        Option.map (lsp_asked_label ~lang) code.lsp_asked
     | Infra_store.Code_git_status
     | Infra_store.Code_git_branches
     | Infra_store.Code_git_worktrees
@@ -3556,6 +3572,100 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                  "Press [f] to run ripgrep search");
             H.draw_observed_placeholder ~grid ~rect:vis_rect ~theme ~lang
               code.search_result)
+    | Infra_store.Code_lsp_results -> (
+        let header ?(style = H.accent_style ~theme ~attrs:Attr.bold ()) text =
+          ignore
+            (H.put_clipped ~grid ~clip:hdr_rect ~x:hdr_rect.x ~y:hdr_rect.y
+               ~max_w:hdr_rect.w ~style text)
+        in
+        match code.lsp_asked, Observed.to_option code.lsp_answer with
+        | Some request, Some (Wire_infra.Lsp_locations locations) ->
+            header
+              (Printf.sprintf "%s · %s"
+                 (lsp_asked_label ~lang request)
+                 (Say.resolve lang
+                    (Say.make
+                       ~ko:(Printf.sprintf "%d곳 · [Enter] 열기 · [Esc] 파일"
+                              (List.length locations))
+                       ~en:(Printf.sprintf "%d places · [Enter] open · [Esc] file"
+                              (List.length locations)))));
+            if locations = [] then
+              H.draw_empty_notice ~grid ~rect:vis_rect ~theme
+                (Say.resolve lang
+                   (Say.make ~ko:"언어 서버가 찾은 곳이 없어요"
+                      ~en:"The language server found no place"))
+            else
+              let total = List.length locations in
+              let sel = H.clamp_index total code.lsp_selected_index in
+              let start_i, _ =
+                Table.compute_viewport ~total_rows:total
+                  ~viewport_rows:(Int.max 1 vis_rect.h)
+                  ~scroll:code.git_scroll_offset ~selected:(Some sel)
+              in
+              let focused = Model.detail_pane_focused ~detail_index:1 model in
+              let outside =
+                Say.resolve lang (Say.make ~ko:"  · 작업 폴더 밖" ~en:"  · outside the tree")
+              in
+              let y = ref vis_rect.y and bot = Rect.bottom vis_rect in
+              List.iteri
+                (fun local_i (location : Wire_infra.lsp_location) ->
+                  if !y < bot then begin
+                    let is_sel = Int.equal (start_i + local_i) sel in
+                    let row_rect = Rect.make ~x:vis_rect.x ~y:!y ~w:vis_rect.w ~h:1 in
+                    let row_bg =
+                      if is_sel then H.selected_row_bg ~theme ~focused else theme.surface_1
+                    in
+                    if is_sel then
+                      H.paint_selected_row_bg ~grid ~clip:vis_rect ~row_rect ~theme ~focused ();
+                    let style =
+                      if location.in_workspace then
+                        H.row_text_style ~theme ~selected:is_sel ~focused ~bg:row_bg
+                      else H.whisper_style ~theme ~bg:row_bg ()
+                    in
+                    ignore
+                      (H.put_clipped ~grid ~clip:row_rect ~x:(vis_rect.x + 2) ~y:!y
+                         ~max_w:(Int.max 0 (vis_rect.w - 2)) ~style
+                         (Printf.sprintf "%s:%d:%d%s"
+                            (H.sanitize_single_line location.path)
+                            location.line location.character
+                            (if location.in_workspace then "" else outside)));
+                    incr y
+                  end)
+                (Store_scroll.drop start_i locations)
+        | Some request, Some (Wire_infra.Lsp_hover_text text) -> (
+            header (lsp_asked_label ~lang request);
+            match text with
+            | None ->
+                H.draw_empty_notice ~grid ~rect:vis_rect ~theme
+                  (Say.resolve lang
+                     (Say.make ~ko:"언어 서버의 설명이 없어요"
+                        ~en:"The language server has nothing to say here"))
+            | Some _ ->
+                let lines = Infra_store.lsp_hover_lines inf in
+                let skip =
+                  Int.min (Int.max 0 (List.length lines - vis_rect.h))
+                    (Int.max 0 code.git_scroll_offset)
+                in
+                List.iteri
+                  (fun i line ->
+                    let py = vis_rect.y + i in
+                    if py < Rect.bottom vis_rect then
+                      ignore
+                        (H.put_clipped ~grid ~clip:vis_rect ~x:(vis_rect.x + 1) ~y:py
+                           ~max_w:(Int.max 0 (vis_rect.w - 1))
+                           ~style:(H.row_text_style ~theme ~selected:false ~focused:false
+                                     ~bg:theme.surface_1)
+                           (H.sanitize_single_line line)))
+                  (Store_scroll.drop skip lines))
+        | Some request, None ->
+            header (lsp_asked_label ~lang request);
+            H.draw_observed_placeholder ~grid ~rect:vis_rect ~theme ~lang code.lsp_answer
+        | None, _ ->
+            header ~style:(H.whisper_style ~theme ())
+              (Say.resolve lang
+                 (Say.make ~ko:"Keeper 파일의 이름을 골라 물어요"
+                    ~en:"Pick a name in a Keeper's file to ask about it"));
+            H.draw_observed_placeholder ~grid ~rect:vis_rect ~theme ~lang code.lsp_answer)
     | Infra_store.Code_git_status -> (
         match Observed.to_option code.git_status with
         | Some (sc, st) when Wire_infra.equal_workspace_scope sc code.scope ->

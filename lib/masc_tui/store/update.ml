@@ -1051,6 +1051,26 @@ let reserve_workspace_file_read ~now (m : Model.t) flat_cmds =
           { m with infra = { m.infra with code = { code with open_file } } }
       | None -> m
 
+(* A language server's question can take most of a minute in a cold
+   sandbox; reserving its slot shows that it is out. *)
+let reserve_lsp_question_read ~now (m : Model.t) flat_cmds =
+  let sent =
+    (function
+      | Cmd.Http_get { epoch; req = Cmd.Get_lsp_question request as req }
+        when Epoch.equal epoch m.epoch && Infra_store.lsp_asked_is request m.infra ->
+          Some req
+      | _ -> None)
+    [@warning "-4"]
+  in
+  match List.find_map sent flat_cmds with
+  | Some req ->
+      let code = m.infra.code in
+      let lsp_answer =
+        Observed.reserve (Cmd.read_of_get ~epoch:m.epoch ~now req) code.lsp_answer
+      in
+      { m with infra = { m.infra with code = { code with lsp_answer } } }
+  | None -> m
+
 (* The File inspector reads the same route into its own slot. Reserving it
    shows loading and keeps the planner from sending the read twice. *)
 let reserve_file_peek_read ~now (m : Model.t) flat_cmds =
@@ -1310,6 +1330,7 @@ let step_unguarded ~now m msg =
         |> (fun s -> reserve_sandbox_view_reads ~now s flat_final)
         |> (fun s -> reserve_work_reads ~now s flat_final)
         |> (fun s -> reserve_workspace_file_read ~now s flat_final)
+        |> (fun s -> reserve_lsp_question_read ~now s flat_final)
         |> (fun s -> reserve_account_reads ~now s flat_final)
         |> (fun s -> reserve_file_peek_read ~now s flat_final)
         |> (fun s -> reserve_wiki_page_reads ~now s flat_final)

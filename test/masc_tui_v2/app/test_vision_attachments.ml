@@ -1377,10 +1377,11 @@ let board_reply (m : Model.t) modal_submission_id result =
     (Msg.Http_reply { epoch = m.epoch; reply = Msg.Reply_board_create { modal_submission_id; result } })
 
 let board_upload_target cmds =
-  match Cmd.flatten cmds with
-  | [ Cmd.Upload_attachment_file { target = (Cmd.Upload_for_board _ as target); _ } ]
-  | [ Cmd.Paste_clipboard_image { target = (Cmd.Upload_for_board _ as target); _ } ] -> target
-  | _ -> fail "expected one Board attachment upload"
+  (match Cmd.flatten cmds with
+   | [ Cmd.Upload_attachment_file { target = (Cmd.Upload_for_board _ as target); _ } ]
+   | [ Cmd.Paste_clipboard_image { target = (Cmd.Upload_for_board _ as target); _ } ] -> target
+   | _ -> fail "expected one Board attachment upload")
+  [@warning "-4"]
 
 let board_files (m : Model.t) =
   Option.fold ~none:[] ~some:(fun (modal : Model.inline_modal_state) -> modal.board_attachments.files)
@@ -1541,9 +1542,7 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
            (Cmd.flatten retry_cmds));
       let m_b_ok, _ = board_reply m_b_retry (board_submission_id retry_cmds) (Ok ()) in
       check bool "successful ack closes Board_new_post modal" true
-        (Option.is_none m_b_ok.inline_modal);
-      check int "successful ack clears board_attachments" 0
-        (List.length (board_files m_b_ok)))
+        (Option.is_none m_b_ok.inline_modal))
 
 let test_board_reply_owns_the_submitted_form () =
   let initial = Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en ~cols:120 ~rows:36 () in
@@ -1576,10 +1575,8 @@ let test_board_reply_owns_the_submitted_form () =
       let verify_replacement (form : Model.t) =
         List.iter (fun result ->
           let after, _ = board_reply form old_id result in
-          check bool "old reply preserves the open draft, submission and error" true
-            (after.inline_modal = form.inline_modal);
-          check bool "old reply preserves the new form's attachments" true
-            ((board_files after) = (board_files form)))
+          check bool "old reply preserves the open form, including attachments" true
+            (after.inline_modal = form.inline_modal))
           [Ok (); failure]
       in
       verify_replacement fresh;

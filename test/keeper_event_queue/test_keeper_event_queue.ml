@@ -1,14 +1,3 @@
-(* Unit + property tests for [Keeper_event_queue]. The properties
-   correspond 1:1 to the safety invariants in
-   [specs/keeper-state-machine/KeeperEventQueue.tla]:
-
-     Conservation               -> test_conservation
-     QueueNeverStarvedBySkip    -> test_queue_overrides_policy
-     EmitMatchesEvidence        -> test_dequeue_only_consumes_enqueued
-
-   Wire-up tests (heartbeat loop integration) live in a follow-up
-   patch alongside [Keeper_keepalive] changes. *)
-
 open Keeper_event_queue
 
 (* The typed [payload] defaults to [Bootstrap] since these ordering tests do
@@ -16,85 +5,45 @@ open Keeper_event_queue
 let make_stim ?(urgency = Normal) ?(arrived_at = 0.0) ?(payload = Bootstrap) post_id =
   { post_id; urgency; arrived_at; payload }
 
-(* ── Unit-level shape ──────────────────────────────────────────── *)
+let rec check_dequeue_order expected queue =
+  assert (length queue = List.length expected);
+  match expected, dequeue queue with
+  | [], None -> assert (is_empty queue)
+  | next :: remaining, Some (actual, rest) ->
+      assert (not (is_empty queue));
+      assert (String.equal actual.post_id next.post_id);
+      assert (actual.urgency = next.urgency);
+      check_dequeue_order remaining rest
+  | [], Some _ | _ :: _, None -> assert false
 
-let test_empty () =
-  assert (is_empty empty);
-  assert (length empty = 0);
-  assert (Option.is_none (dequeue empty))
+let test_fifo_across_snapshot () =
+  let first = make_stim "first" in
+  let following = List.init 9 (fun i -> make_stim (string_of_int i)) in
+  let singleton = enqueue empty first in
+  check_dequeue_order [] empty;
+  check_dequeue_order [ first ] singleton;
+  let queue = List.fold_left enqueue singleton following in
+  check_dequeue_order (first :: following) queue;
+  let _, pending = Option.get (dequeue queue) in
+  let last = make_stim "last" in
+  let mixed = enqueue pending last in
+  let expected = following @ [ last ] in
+  check_dequeue_order expected mixed;
+  match queue_of_yojson (queue_to_yojson mixed) with
+  | Ok restored -> check_dequeue_order expected restored
+  | Error detail -> failwith detail
 
-let test_enqueue_dequeue_fifo () =
-  let s1 = make_stim "p1" in
-  let s2 = make_stim "p2" in
-  let q = enqueue (enqueue empty s1) s2 in
-  assert (length q = 2);
-  match dequeue q with
-  | Some (out, rest) ->
-      assert (out.post_id = "p1");
-      assert (length rest = 1);
-      (match dequeue rest with
-       | Some (out2, rest2) ->
-           assert (out2.post_id = "p2");
-           assert (is_empty rest2)
-       | None -> assert false)
-  | None -> assert false
-
-let test_sort_by_urgency () =
-  let s_low = make_stim ~urgency:Low "p1" in
-  let s_imm = make_stim ~urgency:Immediate "p2" in
-  let s_norm = make_stim ~urgency:Normal "p3" in
-  let q = enqueue (enqueue (enqueue empty s_low) s_imm) s_norm in
-  let sorted = sort_by_urgency q in
-  match dequeue sorted with
-  | Some (head, _) -> assert (head.urgency = Immediate)
-  | None -> assert false
-
-let test_sort_stable_within_bucket () =
-  let s1 = make_stim ~urgency:Normal "p1" in
-  let s2 = make_stim ~urgency:Normal "p2" in
-  let s3 = make_stim ~urgency:Normal "p3" in
-  let q = enqueue (enqueue (enqueue empty s1) s2) s3 in
-  let sorted = sort_by_urgency q in
-  match dequeue sorted with
-  | Some (head, _) -> assert (head.post_id = "p1")
-  | None -> assert false
-
-(* ── TLA+ invariant correspondence ─────────────────────────────── *)
-
-(* Conservation: enqueued >= dequeued at all times. *)
-let test_conservation () =
-  let stims = List.init 10 (fun i -> make_stim (Printf.sprintf "p%d" i)) in
-  let q = List.fold_left enqueue empty stims in
-  let rec drain n q =
-    match dequeue q with
-    | None -> n
-    | Some (_, rest) -> drain (n + 1) rest
+let test_stable_urgency_order () =
+  let normal = make_stim "normal" and normal2 = make_stim "normal-2" in
+  let low = make_stim ~urgency:Low "low" and low2 = make_stim ~urgency:Low "low-2" in
+  let immediate = make_stim ~urgency:Immediate "now" in
+  let immediate2 = make_stim ~urgency:Immediate "now-2" in
+  let queue =
+    List.fold_left enqueue empty [ low; normal; immediate; low2; immediate2; normal2 ]
   in
-  let dequeued = drain 0 q in
-  assert (List.length stims >= dequeued);
-  assert (dequeued = List.length stims)
+  check_dequeue_order [ immediate; immediate2; normal; normal2; low; low2 ]
+    (sort_by_urgency queue)
 
-(* QueueNeverStarvedBySkip surrogate: a non-empty queue must yield a
-   stimulus on dequeue. The Policy Layer is responsible for never
-   choosing Skip in that state; here we only confirm the data
-   channel is ready when the policy asks. *)
-let test_queue_overrides_policy () =
-  let q = enqueue empty (make_stim "p1") in
-  assert (not (is_empty q));
-  match dequeue q with
-  | Some (out, _) -> assert (out.post_id = "p1")
-  | None -> assert false
-
-(* EmitMatchesEvidence: dequeue only consumes stimuli that have been
-   enqueued — there is no spurious Some. *)
-let test_dequeue_only_consumes_enqueued () =
-  assert (Option.is_none (dequeue empty));
-  let q = enqueue empty (make_stim "p1") in
-  let _, rest = Option.get (dequeue q) in
-  assert (Option.is_none (dequeue rest))
-
-(* Typed payload: the kind is carried as a closed variant,
-   not classified from a JSON-prefixed string. *)
 let test_typed_payload_surface () =
   let board =
     make_stim
@@ -205,13 +154,8 @@ let test_durable_post_edit_identity () =
       invalid (fun fields -> ("extra", `Bool true) :: fields)) [first; attention 1.])
 
 let () =
-  test_empty ();
-  test_enqueue_dequeue_fifo ();
-  test_sort_by_urgency ();
-  test_sort_stable_within_bucket ();
-  test_conservation ();
-  test_queue_overrides_policy ();
-  test_dequeue_only_consumes_enqueued ();
+  test_fifo_across_snapshot ();
+  test_stable_urgency_order ();
   test_typed_payload_surface ();
   test_durable_comment_identity ();
   test_durable_post_edit_identity ();

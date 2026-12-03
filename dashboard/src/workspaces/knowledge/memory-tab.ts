@@ -15,7 +15,7 @@
 
 import { html } from 'htm/preact'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { useCallback, useEffect, useMemo, useState } from 'preact/hooks'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type uPlot from 'uplot'
 import {
   authSession,
@@ -196,6 +196,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const [graphScope, setGraphScope] = useState(emptyWorldMemoryScope)
   const [keeperComparison, setKeeperComparison] = useState<WorldMemoryKeeperComparisonState | null>(null)
   const [focusClaimReq, setFocusClaimReq] = useState<MemoryGraphFocusRequest | null>(null)
+  const graphFocusSequence = useRef(0)
   const [chronologyView, setChronologyView] = useState<WorldMemoryChronologyView>('list')
   const [chronologyRequest, setChronologyRequest] = useState(0)
   const browsePosition = useMemo(() => ({
@@ -376,7 +377,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     if (graphProjection && !graphProjection.visible.has(claimId)) {
       setGraphScope((current) => ({ ...emptyWorldMemoryScope, pinned: current.pinned }))
     }
-    setFocusClaimReq((current) => ({ rawId: claimId, seq: (current?.seq ?? 0) + 1 }))
+    setFocusClaimReq({ rawId: claimId, seq: ++graphFocusSequence.current })
   }, [graphProjection])
   const openGraphClaim = useCallback((claimId: string) => {
     selectWorldClaim(claimId)

@@ -3,7 +3,7 @@ rfc: "native-keeper-chat-clients"
 title: "macOS·iOS·Linux·Android 앱은 ATD 정의 하나에서 만든 타입으로 Keeper 대화를 읽는다"
 status: Draft
 created: 2026-11-28
-updated: 2026-12-03
+updated: 2026-12-04
 author: claude
 related: []
 ---
@@ -43,7 +43,7 @@ related: []
 
 ## 0. 요약
 
-앱이 쓸 서버 길은 이미 있다. Worker bearer 하나로 Keeper 목록을 읽고, 대화를 보내고, 스트림을 받고, 끊기면 이어 받을 수 있다. 서버에 새 route 는 필요 없다.
+앱이 쓸 서버 길은 이미 있다. 자격 하나(D3)로 Keeper 목록을 읽고, 대화를 보내고, 스트림을 받고, 끊기면 이어 받을 수 있다. 서버에 새 route 는 필요 없다.
 
 문제는 응답 모양을 적은 정의가 없다는 데 있다.
 
@@ -82,8 +82,11 @@ related: []
 - 기록 쪽의 schema 이름은 `masc.keeper_chat_history.page.v2` 다. cursor 는 opaque 이고, 낡은 cursor 는 409 다(`lib/server/server_dashboard_http_keeper_chat_history.ml`).
 - `chat/stream` 본문은 모르는 key 와 겹친 key 를 거절한다(`server_routes_http_keeper_stream.ml:330-358`). 응답은 `retry: 1500`, `RUN_STARTED`, journal 재생, 실시간 frame 순서다. 30초 동안 조용하면 `: keepalive` 를 보낸다.
 - `/chat/events` 는 턴의 추론 전문을 담아 CanAdmin 이다(`lib/server/server_dashboard_http_keeper_chat_operations.ml:21-24`). 앱은 이 길을 쓰지 않는다. 끊긴 답은 `since_seq` 로 이어 받는다.
-- Worker 역할은 CanInit·CanReset·CanAdmin 만 없다(`lib/types/types_auth.ml:505`). 표의 길은 모두 Worker bearer 로 된다.
-- `Origin` 이 없는 요청은 통과한다. `Host` 는 bind 주소나 `MASC_HTTP_BASE_URL` 과 같아야 하고, 다르면 400 `request_authority_untrusted` 다(`lib/server/server_request_authority.mli`).
+- Worker 역할은 CanInit·CanReset·CanAdmin 만 없다(`lib/types/types_auth.ml:505`). 표의 권한은 역할로 보는 검사다.
+- 2026-12-03(#56525·#56413)부터 서버는 여러 계정 모드로만 뜬다. Keeper 의 기록과 보내기는 역할 검사 뒤에 그 Keeper 의 주인을 한 번 더 본다(`lib/server/server_auth_context.ml` `check_keeper_access`).
+  - `masc keeper-create` 로 만든 운영자 Keeper 는 PAT 가 아닌 Admin 세션만 연다. 서비스 자격(Worker)과 운영자 PAT 는 403 이다(2026-12-04 격리 masc 0.83.28 에서 쟀다).
+  - 사람 Keeper 는 그 사람의 자격만 연다. PAT 로 보내려면 scope 에 `manage_own_keeper` 가 있어야 한다.
+- bearer 요청은 `Origin` 이 없어도 통과한다. 세션 쿠키 요청은 `Origin` 이 서버와 같아야 한다. 바꾸는 요청(POST 등)은 `x-masc-csrf-token` 도 있어야 하고, 없으면 403 이다. `Host` 는 bind 주소나 `MASC_HTTP_BASE_URL` 과 같아야 하고, 다르면 400 `request_authority_untrusted` 다(`lib/server/server_request_authority.mli`).
 
 ### 1.2 응답 모양이 정해지는 곳
 
@@ -199,12 +202,19 @@ Dashboard·TUI 를 생성 타입으로 옮기는 일은 이 RFC 밖이다(§3).
 - 생성물은 `apps/apple/MascWire/Generated/`, `apps/android/wire/src/main/kotlin/masc/wire/generated/` 에 커밋한다. Swift·Kotlin 은 dune 이 빌드하지 않기 때문이다.
 - 어긋남 검사는 dune rule 로 둔다. 생성기를 돌린 결과를 커밋본과 `diff` 하는 rule 을 `@check` alias 에 붙인다. 그러면 지금 도는 `type-check` 가 이 검사를 같이 한다. 응답 정의만 바꾸고 생성물을 다시 만들지 않으면 `type-check` 가 실패한다.
 
-### D3. 앱은 Worker bearer 와 `chat/stream` 하나로 대화한다
+### D3. 앱은 자격 하나와 `chat/stream` 하나로 대화한다
 
-- 처음 실행할 때 사람이 서버 URL 과 token 을 넣는다. token 은 `masc login --agent <기기 이름> --role worker` 로 만든다.
-- token 은 Keychain(Apple)과 Keystore 키로 암호화한 DataStore(Android)에 둔다.
+- 처음 실행할 때 사람이 서버 URL 과 자격을 넣는다. 자격은 둘 중 하나다.
+  - **이 컴퓨터의 masc 작업 폴더.** 앱은 `<작업 폴더>/.masc/auth/local-operator.key` 로 `POST /api/v1/auth/local-login` 을 불러 세션 쿠키(`__Host-masc_session`)와 `csrf_token` 을 받는다.
+    - 요청마다 쿠키와 `Origin` 을 보내고, 바꾸는 요청에는 `x-masc-csrf-token` 도 보낸다.
+    - TUI 와 같은 길이다(`lib/masc_tui/app/cmd_executor.ml` `try_local_login_refresh`, `lib/masc_tui/net/http_client.ml`). CSRF 값은 TUI 처럼 계산하지 않고 local-login 응답의 `csrf_token` 을 쓴다(`lib/auth/login_routes.ml`).
+    - local-login 은 loopback 연결만 받는다(`lib/auth/login_routes.ml` `local_request`). 앱은 주소가 loopback 이 아니면 키를 보내지 않는다.
+    - 세션은 메모리에만 둔다. 401 이면 한 번 다시 로그인한다.
+  - **토큰(bearer).** 운영자 Keeper 대화에는 쓸 수 없다(§1.1). 사람 Keeper 와 이 컴퓨터 밖의 클라이언트는 §5 Q6 이다.
+- 2026-12-04 Linux 앱이 작업 폴더 자격으로 옮겼다. Apple·Android 앱은 아직 토큰을 쓴다(§5 Q6).
+- 토큰은 Keychain(Apple)과 Keystore 키로 암호화한 DataStore(Android)에 둔다. Linux 앱은 주소와 자격을 0600 `connection.json` 에 같이 둔다.
 - 보내기와 스트림은 `POST chat/stream` 하나다.
-- 앱은 CanAdmin 이 필요한 길을 쓰지 않는다.
+- 앱은 CanAdmin 이 필요한 길을 쓰지 않는다. 작업 폴더 자격의 세션은 Admin 권한을 갖지만, 앱이 쓰는 길은 그대로다.
 - 첫 버전이 실시간으로 받는 턴은 앱이 보낸 턴뿐이다. TUI·Dashboard 가 시작한 턴은 대화를 열 때와 앱이 앞으로 돌아올 때 기록 쪽을 다시 읽어 보인다. 다른 곳에서 턴이 도는지는 `GET /api/v1/keepers/turns` 로 안다. 그런 턴을 실시간으로 따라가는 일은 §5 Q4 다.
 
 #### 이어 받기
@@ -231,7 +241,7 @@ Dashboard·TUI 를 생성 타입으로 옮기는 일은 이 RFC 밖이다(§3).
 | 앱이 종료된 뒤 다시 켬, 수락 frame 을 못 받은 operation | 위 조회로 정한다. 알면 다시 POST 하고, 모르면 「보내지 않음」으로 보이고 사람이 다시 보내게 둔다 |
 | 다시 POST 했는데 재생이 비고 스트림이 닫힘 | journal 이 이미 지워졌을 수 있다. 기록 쪽을 다시 읽고 message id 로 화면과 맞춘다 |
 | `Idempotency_conflict` | 원문을 그대로 보내므로 나오면 앱 버그다. 오류로 보이고 다시 시도하지 않는다 |
-| 401(token 거절) | 다시 시도하지 않는다. 서버 URL·token 입력 화면으로 간다 |
+| 401(자격 거절) | 작업 폴더 자격이면 한 번 다시 로그인한다. 그 뒤에도 401 이거나 토큰 자격이면 다시 시도하지 않고 입력 화면으로 간다 |
 - Android 에뮬레이터는 `adb reverse tcp:8935 tcp:8935` 로 `127.0.0.1:8935` 에 붙는다. `10.0.2.2` 로 붙으면 `Host` 가 bind 주소와 달라 400 이다.
 
 ### D4. 성능은 고정 입력으로 재고, 값은 PR 본문에 남긴다
@@ -385,3 +395,7 @@ Dashboard·TUI 를 생성 타입으로 옮기는 일은 이 RFC 밖이다(§3).
   - 2026-12-02 비교: 앱은 기록 쪽을 1.0 `MESSAGES_SNAPSHOT` 으로 받지 않고, 기록 행을 그대로 옮긴다.
     - masc 의 snapshot 은 행의 글만 담는다(`lib/server/server_keeper_chat_snapshot.ml:9-33`). 이미지, 첨부, `turn_ref`, 승인 상태가 없다. 1.0 메시지 모양은 이미지 ContentPart 를 담을 수 있지만 masc 가 채우지 않는다.
     - AG-UI 1.0 route 는 최근 100행만 보내고, 이전 기록 cursor 와 `since_seq` 이어 받기가 없다(`lib/server/server_routes_http_agui_run.ml:14`).
+- **Q6. 이 컴퓨터 밖의 클라이언트와 사람 Keeper 의 자격.** 2026-12-03 부터 운영자 Keeper 대화는 PAT 가 아닌 Admin 세션만 열린다(§1.1). local-login 은 loopback 만 받으므로 iOS 앱과 다른 기계의 앱은 D3 의 작업 폴더 자격을 쓸 수 없다.
+  - 후보(확인 필요): `POST /api/v1/auth/local-login-links` 의 한 번 쓰는 코드를 다른 기기가 세션으로 바꾸는 길, 사람 Keeper 와 `manage_own_keeper` scope PAT, 서버가 운영자 Keeper 에 PAT 를 받게 하는 서버 변경.
+  - macOS 앱(3a·3c)은 서버와 같은 Mac 에서 돈다. 그래서 Linux 앱과 같은 길로 옮길 수 있지만, 아직 옮기지 않았다.
+  - Q4 의 observer 스트림도 같은 자격 질문을 진다.

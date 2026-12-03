@@ -341,6 +341,21 @@ prepare_live_environment
                 with self.assertRaises(ValueError):
                     inputs.runtime_identity(runtime, owners)
 
+    def test_first_keeper_can_create_the_assignment_table(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "runtime.toml"
+            row = b'coding-eval-a = "local.model"\n'
+            owned = [("coding-eval-a", "local.model")]
+            for ending, separator in [(b"", b"\n\n"), (b"\n", b"\n"), (b"\n\n", b"")]:
+                prefix = b'[runtime]\ndefault = "local.model"' + ending
+                path.write_bytes(prefix)
+                original = inputs.runtime_identity(path, [])
+                addition = separator + b"[runtime.assignments]\n" + row
+                path.write_bytes(prefix + addition)
+                self.assertEqual(inputs.runtime_identity(path, owned, original), original)
+                path.write_bytes(prefix + b"# unrelated change\n" + addition)
+                self.assertNotEqual(inputs.runtime_identity(path, owned, original), original)
+
     def test_failed_keeper_start_admits_only_attested_assignment(self):
         for mode, accepted in (("committed", True), ("before_commit", True), ("unknown", False),
                                ("other_request", False), ("other_runtime", False), ("stale_revision", False)):

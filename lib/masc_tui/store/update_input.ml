@@ -2483,10 +2483,11 @@ let dispatch_personal_memory_reason_key ~now (m : Model.t)
    [dispatch_contextual_hotkey], would never run. *)
 let dispatch_keymap_on_screen (m : Model.t) norm =
   match Keymap.dispatch ~scope_chain:(Model.focus_scope_chain m) norm with
-  | Some Keymap.Draft_wardrobe_request
-    when Option.is_none (Update_actions.active_wardrobe_target m) ->
+  | Some act
+    when Keymap.equal_action act Keymap.Draft_wardrobe_request
+         && Option.is_none (Update_actions.active_wardrobe_target m) ->
       None
-  | other -> other
+  | (Some _ | None) as dispatched -> dispatched
 
 let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
   let norm = Keymap.normalize_key_event ev in

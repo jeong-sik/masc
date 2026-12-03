@@ -68,6 +68,7 @@ export interface MemoryGraphViewProps {
   readonly scopeControls?: ComponentChildren
   readonly chronologyPane?: ComponentChildren
   readonly chronologyRequest?: number
+  readonly onSelectView?: () => void
   readonly categoryPane?: ComponentChildren
   readonly matrixPane?: ComponentChildren
   readonly worldSelection?: {
@@ -900,6 +901,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     if (next === 'categories' || next === 'merge') {
       setGraphSource(next)
     }
+  }
+  const selectView = (next: MemoryGraphTab) => {
+    props.onSelectView?.()
+    selectTab(next)
   }
 
   const activeSource: 'primary' | 'merge' = graphSource === 'merge' && props.mergeLayout ? 'merge' : 'primary'
@@ -1770,9 +1775,9 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     ?? (overviewTerritoriesInView.length === 1 ? overviewTerritoriesInView[0] : undefined)
   const rendererTabs = html`
     <button type="button" role="tab" class="mg-seg-btn" data-testid="mg-tab-mermaid"
-      aria-selected=${tab === 'mermaid'} onClick=${() => selectTab('mermaid')}>Pele / Mermaid</button>
+      aria-selected=${tab === 'mermaid'} onClick=${() => selectView('mermaid')}>Pele / Mermaid</button>
     <button type="button" role="tab" class="mg-seg-btn" data-testid="mg-tab-tree"
-      aria-selected=${tab === 'tree'} onClick=${() => selectTab('tree')}>포메이션 트리</button>
+      aria-selected=${tab === 'tree'} onClick=${() => selectView('tree')}>포메이션 트리</button>
   `
 
   return html`
@@ -1797,11 +1802,11 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         <div class=${`mg-segmented${props.chronologyPane ? ' mg-segmented--world' : ''}${props.matrixPane ? ' mg-segmented--matrix' : ''}`} role="tablist" aria-label="메모리 시각화 모드">
           ${props.chronologyPane && html`
             <button type="button" role="tab" class="mg-seg-btn" ref=${chronologyTabRef} data-testid="mg-tab-chronology"
-              aria-selected=${tab === 'chronology'} onClick=${() => selectTab('chronology')}>연대기</button>
+              aria-selected=${tab === 'chronology'} onClick=${() => selectView('chronology')}>연대기</button>
           `}
           ${props.categoryPane && html`
             <button type="button" role="tab" class="mg-seg-btn" data-testid="mg-tab-browse"
-              aria-selected=${tab === 'browse'} onClick=${() => selectTab('browse')}>카테고리</button>
+              aria-selected=${tab === 'browse'} onClick=${() => selectView('browse')}>카테고리</button>
           `}
           <button
             type="button"
@@ -1810,13 +1815,13 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             ref=${atlasTabRef}
             data-testid="mg-tab-categories"
             aria-selected=${tab === 'categories' || Boolean(props.chronologyPane && (tab === 'mermaid' || tab === 'tree'))}
-            onClick=${() => selectTab('categories')}
+            onClick=${() => selectView('categories')}
           >
             ${isAtlas ? '관계도' : html`의존 관계 지도 <span class="mg-seg-count">${props.primaryLayout.stats.nodes}</span>`}
           </button>
           ${props.matrixPane && html`
             <button type="button" role="tab" class="mg-seg-btn" data-testid="mg-tab-matrix"
-              aria-selected=${tab === 'matrix'} onClick=${() => selectTab('matrix')}>관계 행렬</button>
+              aria-selected=${tab === 'matrix'} onClick=${() => selectView('matrix')}>관계 행렬</button>
           `}
           ${hasMergeTab && html`
             <button
@@ -1825,7 +1830,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
               class="mg-seg-btn"
               data-testid="mg-tab-merge"
               aria-selected=${tab === 'merge'}
-              onClick=${() => selectTab('merge')}
+              onClick=${() => selectView('merge')}
             >
               병합 · 변천
               <span class="mg-seg-count">${props.mergeLayout!.stats.edges}</span>
@@ -1852,7 +1857,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         <div class="mg-segmented mg-world-renderers" role="tablist" aria-label="관계도 렌더링">
           <button type="button" role="tab" class="mg-seg-btn" aria-selected=${tab === 'categories'}
             onClick=${() => {
-              selectTab('categories')
+              selectView('categories')
               if (showAtlasIndex) {
                 pendingAtlasFocus.current = 'canvas'
                 setAtlasSurface('map')

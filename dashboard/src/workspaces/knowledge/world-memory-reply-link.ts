@@ -25,12 +25,13 @@ function findLinkedChange(diff: WorldDiffViewModel | null, claims: readonly Worl
   return event && event.timestampSec !== null ? event : null
 }
 
-export function WorldMemoryLinkContext({ link, claim, diff, claims, onOpenClaim, onOpenChange, onClose }: {
+export function WorldMemoryLinkContext({ link, claim, diff, claims, onOpenClaim, onStartChange, onOpenChange, onClose }: {
   readonly link: WorldMemoryReplyLink
   readonly claim: WorldClaimRow | undefined
   readonly diff: WorldDiffViewModel | null
   readonly claims: readonly WorldClaimRow[]
   readonly onOpenClaim: () => void
+  readonly onStartChange: () => void
   readonly onOpenChange: (event: WorldMemoryChronicleEvent) => void
   readonly onClose: () => void
 }) {
@@ -45,6 +46,7 @@ export function WorldMemoryLinkContext({ link, claim, diff, claims, onOpenClaim,
   }
   const openChange = async () => {
     if (!link.version || inFlight.current) return
+    onStartChange()
     const inWindow = findLinkedChange(diff, claims, link)
     if (inWindow) {
       setRead('idle')

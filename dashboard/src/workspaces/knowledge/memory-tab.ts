@@ -556,9 +556,12 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const linkedClaim = activeReplyLink && (selectedClaim ?? world?.claims.find((claim) => claim.claimId === activeReplyLink.claimId))
   const linkedEvent = activeReplyLink && memorySelection.dated?.origin === 'reply-link' ? memorySelection.dated.event : null
   const revealedLinkedEvent = useRef<WorldMemoryChronicleEvent | null>(null)
+  const revealLinkedChange = useRef(false)
   useEffect(() => {
     if (!linkedEvent || revealedLinkedEvent.current === linkedEvent) return
     revealedLinkedEvent.current = linkedEvent
+    if (!revealLinkedChange.current) return
+    revealLinkedChange.current = false
     setFocusClaimReq(null)
     revealChronology()
   }, [linkedEvent, revealChronology])
@@ -569,6 +572,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     } : selection)
   }
   const clearMemorySelection = () => {
+    revealLinkedChange.current = false
     setFocusClaimReq(null)
     setMemorySelection(EMPTY_MEMORY_SELECTION)
   }
@@ -842,10 +846,10 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       ${activeReplyLink && html`
         <${WorldMemoryLinkContext} key=${JSON.stringify([epoch, activeReplyLink])} link=${activeReplyLink} claim=${linkedClaim}
           diff=${linkedClaim && hasFreshWorld && diffObs.kind === 'value' && !diffObs.stale ? diffData : null}
-          claims=${world?.claims ?? []} onOpenChange=${openLinkedChange}
+          claims=${world?.claims ?? []} onStartChange=${() => { revealLinkedChange.current = true }} onOpenChange=${openLinkedChange}
           onOpenClaim=${() => {
             if (!linkedClaim) return
-            revealedLinkedEvent.current = linkedEvent
+            revealLinkedChange.current = false
             setMemorySelection((selection) => ({ ...selection, claimId: linkedClaim.claimId }))
             focusGraphClaim(linkedClaim.claimId)
           }}
@@ -857,6 +861,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
           primaryLayout=${worldGraphLayout}
           chronologyPane=${chronologyPane}
           chronologyRequest=${chronologyRequest.sequence}
+          onSelectView=${() => { revealLinkedChange.current = false }}
           worldSelection=${{ claimId: selectedClaimId, onChange: selectWorldClaim, onReveal: openGraphClaim,
             context: selectionContext, inspectorDates: claimDates }}
           matrixPane=${fullWorldGraph && html`

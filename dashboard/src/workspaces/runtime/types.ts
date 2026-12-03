@@ -699,6 +699,12 @@ export interface LaneAddonsPayload {
   readonly coverage: readonly Record<string, unknown>[]
 }
 
+/**
+ * Resource cache key of the Add-ons tab's `GET /api/v1/lane-addons` read. The
+ * shell's Lane Add-on menu reads the same entry instead of sending its own.
+ */
+export const LANE_ADDONS_CACHE_KEY = 'runtime:lane-addons'
+
 export interface BrowserClientRow {
   readonly clientId: string
   readonly browser: string

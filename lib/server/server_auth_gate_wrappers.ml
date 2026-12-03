@@ -77,27 +77,42 @@ let respond_forbidden reqd message =
   Ctx.respond reqd (Ctx.refused Login_routes.Forbidden_403 message)
 ;;
 
-let authorize_on_zone
+type keeper_access_refusal =
+  | Engine_starting
+  | Request_authority_missing
+  | Refused of Login_routes.answer
+
+let respond_keeper_access_refusal reqd = function
+  | Engine_starting -> respond_engine_starting reqd
+  | Request_authority_missing -> Http.Response.internal_error "the request has no admitted authority" reqd
+  | Refused answer -> Ctx.respond reqd answer
+;;
+
+let decide_on_zone
       ?(forbid_query_token = false)
       ~zone
       ~now_ms
       route_access
       request
-      reqd
-      f
   =
   match Server_request_authority.current () with
-  | None -> Http.Response.internal_error "the request has no admitted authority" reqd
+  | None -> Error Request_authority_missing
   | Some request_authority ->
     (match Authz_zone.read zone with
-     | Error uncertain -> Ctx.respond reqd (Login_routes.zone_uncertain uncertain)
+     | Error uncertain -> Error (Refused (Login_routes.zone_uncertain uncertain))
      | Ok trusted ->
        let gate_req = gate_request ~forbid_query_token ~request_authority request in
        (match Auth_gate.decide trusted ~now_ms route_access gate_req with
-        | Error reason -> Ctx.respond reqd (Ctx.gate_error_answer reason)
+        | Error reason -> Error (Refused (Ctx.gate_error_answer reason))
         | Ok allowed ->
           let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-          f allowed state))
+          Ok (allowed, state)))
+;;
+
+let authorize_on_zone ?forbid_query_token ~zone ~now_ms route_access request reqd f =
+  match decide_on_zone ?forbid_query_token ~zone ~now_ms route_access request with
+  | Error reason -> respond_keeper_access_refusal reqd reason
+  | Ok (allowed, state) -> f allowed state
 ;;
 
 let with_human_member reqd ~on_member =
@@ -338,9 +353,9 @@ let pat_allows_keeper_mutation (caller : Auth_gate.authenticated) =
       scope.Authz_types.Authorization_scope.allowed_effects
 ;;
 
-let with_keeper_subpath_auth ~scope ~keeper handler request reqd =
+let decide_keeper_subpath ~scope ~keeper request =
   match Runtime_account_access.current_multi_account_zone () with
-  | None -> respond_engine_starting reqd
+  | None -> Error Engine_starting
   | Some (zone, now_ms) ->
     let route_access =
       match scope with
@@ -352,35 +367,35 @@ let with_keeper_subpath_auth ~scope ~keeper handler request reqd =
       | Q.Safe -> false
       | Q.Unsafe -> true
     in
-    authorize_on_zone
-      ~zone
-      ~now_ms:(now_ms ())
-      route_access
-      request
-      reqd
-      (fun allowed authz_state ->
-         match allowed with
-         | Auth_gate.Authenticated caller ->
-           if not (Ctx.check_keeper_access ~state:authz_state ~caller ~scope ~keeper)
-           then respond_forbidden reqd "caller is not authorized for this Keeper"
-           else if is_unsafe && not (pat_allows_keeper_mutation caller)
-           then
-             Ctx.respond
-               reqd
-               (Ctx.gate_error_answer Auth_gate.Pat_scope_lacks_own_keeper)
-           else (
-             let actor = Ctx.actor_of_principal caller.Auth_gate.principal in
-             run_authorized_state
-               ~require_ready:false
-               ~quota:(Server_auth.read_request_quota request.Httpun.Request.meth)
-               ~check_read_precondition:true
-               ~allowed
-               ~authz_state
-               (fun state (_ : Auth_gate.authenticated option) req reqd -> handler state actor req reqd)
-               request
-               reqd)
-         | Auth_gate.Anonymous | Auth_gate.Judged_by_route ->
-           Ctx.respond reqd (Ctx.gate_error_answer Auth_gate.Credential_required))
+    (match decide_on_zone ~zone ~now_ms:(now_ms ()) route_access request with
+     | Error reason -> Error reason
+     | Ok (Auth_gate.Authenticated caller, authz_state) ->
+       if not (Ctx.check_keeper_access ~state:authz_state ~caller ~scope ~keeper)
+       then Error (Refused (Ctx.refused Login_routes.Forbidden_403 "caller is not authorized for this Keeper"))
+       else if is_unsafe && not (pat_allows_keeper_mutation caller)
+       then Error (Refused (Ctx.gate_error_answer Auth_gate.Pat_scope_lacks_own_keeper))
+       else Ok (caller, authz_state)
+     | Ok ((Auth_gate.Anonymous | Auth_gate.Judged_by_route), _) ->
+       Error (Refused (Ctx.gate_error_answer Auth_gate.Credential_required)))
+;;
+
+let authorize_keeper_subpath ~scope ~keeper request reqd on_allowed =
+  match decide_keeper_subpath ~scope ~keeper request with
+  | Error reason -> respond_keeper_access_refusal reqd reason
+  | Ok (caller, state) -> on_allowed caller state
+;;
+
+let with_keeper_subpath_auth ~scope ~keeper handler request reqd =
+  authorize_keeper_subpath ~scope ~keeper request reqd (fun caller authz_state ->
+    let actor = Ctx.actor_of_principal caller.Auth_gate.principal in
+    run_authorized_state
+      ~require_ready:false
+      ~quota:(Server_auth.read_request_quota request.Httpun.Request.meth)
+      ~check_read_precondition:true
+      ~allowed:(Auth_gate.Authenticated caller)
+      ~authz_state
+      (fun state (_ : Auth_gate.authenticated option) req reqd -> handler state actor req reqd)
+      request reqd)
 ;;
 
 let with_keeper_body_mutation_auth handler request reqd =

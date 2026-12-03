@@ -75,8 +75,7 @@ let exchange ~handler raw_request =
     status, raw)
 ;;
 
-(* One GET through the router. *)
-let get ~router ?(headers = []) path =
+let request ~router ?(headers = []) ?(body = "") meth path =
   let extra_headers =
     List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers
     |> String.concat ""
@@ -84,8 +83,12 @@ let get ~router ?(headers = []) path =
   exchange
     ~handler:(fun reqd ->
       Http.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd))
-    (Printf.sprintf "GET %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Length: 0\r\n\r\n"
-       path extra_headers)
+    (Printf.sprintf "%s %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Length: %d\r\n\r\n%s"
+       meth path extra_headers (String.length body) body)
+;;
+
+let get ~router ?headers path =
+  request ~router ?headers "GET" path
 ;;
 
 let body_text raw =
@@ -127,7 +130,7 @@ let observation () =
 ;;
 
 (* One ordinary and one personal fact, written by the Keeper's Memory writer. *)
-let seed (config : Workspace.config) =
+let seed ?(name = keeper_name) (config : Workspace.config) =
   let writers =
     match Keeper_memory_writers.find ~base_path:config.base_path with
     | Some writers -> writers
@@ -135,7 +138,7 @@ let seed (config : Workspace.config) =
   in
   let remember claim basis =
     match
-      Librarian_writers.write writers keeper_name ~by:Librarian_effects.Keeper ~trace:"turn-1"
+      Librarian_writers.write writers name ~by:Librarian_effects.Keeper ~trace:"turn-1"
         (Remember { claim; category = Types.Preference; basis })
     with
     | Written (_ : Librarian_log.commit) -> ()
@@ -451,6 +454,210 @@ let test_the_terminal_client_reads_and_retracts () =
   | Tui_wire.Unconfirmed _ -> fail "sending it again does not read as not current"
 ;;
 
+let test_memory_postcards () =
+  let module Cards = Server_dashboard_http_keeper_memory_postcards in
+  with_fixture @@ fun ~base_path ~router ~fx ~admin ~worker ->
+  let state = Option.get (Server_auth.For_testing.snapshot_server_state ()) in
+  let memory_id =
+    let _, raw = get ~router ~headers:admin personal_path in
+    let open Yojson.Safe.Util in
+    json_body raw |> member "facts" |> index 0 |> member "memory_id" |> to_string
+  in
+  let postcard_path keeper id = "/api/v1/keepers/" ^ keeper ^ "/memory/" ^ Uri.pct_encode id ^ "/postcards" in
+  let path = postcard_path keeper_name memory_id in
+  let target = Option.get (Cards.route path) in
+  let first = "65bc6f80-4d6f-47cb-814d-406096c65431" in
+  let second = "0cd8e6a6-43c6-4e61-8ae8-92c4fbf8e3e6" in
+  let third = "532cc8f3-a2d6-43e6-83d0-5523d84ede17" in
+  let uncertain = "f87f4d56-faf9-4f1c-bf87-556a0736526e" in
+  let retryable = "cb580453-06d1-4b56-986b-14d837670643" in
+  let late_result = "d73c7c10-cf40-4053-824c-1dd97e320b2e" in
+  let late_reply = "b26660a5-ab62-4bfa-b602-a48cc1812ef8" in
+  let image id = path ^ "/" ^ id ^ "/image" in
+  let body id = Yojson.Safe.to_string (`Assoc [ "version_id", `String id ]) in
+  let png_a = Base64.decode_exn
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC" in
+  let png_b = Base64.decode_exn
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" in
+  let mutate = request ~router ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx) in
+  let render ?(target = target) ?(claim = personal_claim) ?refuse_on
+      ?(refuse_when = fun () -> false)
+      ?(before_dispatch = Fun.id) ?send_failure ?(expect_send = true) id bytes during =
+    let drawn = ref false in
+    let sent = ref false in
+    let render ~authority ~base_path:base ~keeper ~reserve_dispatch ~read_claim () =
+      (match authority with
+       | Keeper_generate_image.Operator -> ()
+       | Keeper_generate_image.Personal _ -> fail "operator Keeper rendered on a personal runtime");
+      check string "workspace" base_path base;
+      check string "keeper" keeper_name keeper;
+      drawn := true;
+      match reserve_dispatch () with
+      | Error reason -> Error (Keeper_generate_image.Dispatch_refused reason)
+      | Ok () ->
+        before_dispatch ();
+        match read_claim () with
+        | Error reason -> Error (Keeper_generate_image.Memory_read_refused reason)
+        | Ok resolved_claim ->
+          sent := true;
+          check string "selected memory" claim resolved_claim;
+          during ();
+          match send_failure with
+          | None -> Ok ("image/png", bytes)
+          | Some reason -> Error reason
+    in
+    let result = exchange
+        ~handler:(fun reqd ->
+          let reqd = Http_reqd.of_httpun reqd in
+          let checks = ref 0 in
+          let reauthorize () =
+            incr checks;
+            let headers =
+              if refuse_on = Some !checks || refuse_when ()
+              then Masc_test_rbac_fixture.worker_headers ~unsafe:true fx
+              else Masc_test_rbac_fixture.admin_headers ~unsafe:true fx
+            in
+            let original = Httpun.Request.create ~headers:(Httpun.Headers.of_list headers) `POST path in
+            Server_auth_gate_wrappers.decide_keeper_subpath ~scope:Server_auth_context.Private_mutate
+              ~keeper:keeper_name original
+          in
+          Cards.handle_post ~render ~reauthorize state reqd target (body id))
+        ("POST " ^ path ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nContent-Length: 0\r\n\r\n") in
+    let admitted = List.mem refuse_on [None; Some 3; Some 4; Some 6] in
+    check bool "renderer called only after admission" admitted !drawn;
+    check bool "provider called only with current memory" (admitted && expect_send) !sent;
+    result
+  in
+  List.iter (fun refuse_on ->
+    check int "revoked request is refused" 403
+      (fst (render ~refuse_on ~expect_send:(refuse_on = 6) third png_b Fun.id));
+    check int "revoked request has no saved image" 404
+      (fst (get ~router ~headers:admin (image third)))) [1; 2; 3; 4; 6];
+  let selected raw =
+    Yojson.Safe.Util.(json_body raw |> member "selected_version_id" |> to_string_option)
+  in
+  let ordinary_path = postcard_path keeper_name (Types.memory_id_of_claim ordinary_claim) in
+  let ordinary = Option.get (Cards.route ordinary_path) in
+  check int "ordinary memory can be rendered" 200
+    (fst (render ~target:ordinary ~claim:ordinary_claim first png_b Fun.id));
+  check int "ordinary artwork stays private" 403
+    (fst (get ~router ~headers:worker (ordinary_path ^ "/" ^ first ^ "/image")));
+  let status, missing = get ~router ~headers:admin (image first) in
+  check int "same version in a separate memory is not visible" 404 status;
+  check bool "other memory image not leaked" false (String.equal (body_text missing) png_b);
+  let status, gallery = render first png_a Fun.id in
+  check int "generated" 200 status;
+  check (option string) "explicit selection" None (selected gallery);
+  let status, gallery = mutate ~body:(body first) "POST" (path ^ "/selected") in
+  check int "selected" 200 status;
+  check (option string) "kept" (Some first) (selected gallery);
+  let _, gallery = render second png_b Fun.id in
+  check (option string) "redraw kept first" (Some first) (selected gallery);
+  let status, retry = mutate ~body:(body second) "POST" path in
+  check int "retry a committed version with the real renderer unavailable" 200 status;
+  check string "no extra edition" (body_text gallery) (body_text retry);
+  let check_unknown ~message (status, raw) =
+    check int message 409 status;
+    check string "same version is marked uncertain" "generation_outcome_unknown"
+      Yojson.Safe.Util.(json_body raw |> member "error" |> to_string)
+  in
+  check_unknown ~message:"the lost result cannot be retried"
+    (render ~send_failure:Keeper_generate_image.Generation_failed uncertain png_b Fun.id);
+  check_unknown ~message:"a later request does not start another draw"
+    (mutate ~body:(body uncertain) "POST" path);
+  check_unknown ~message:"a completed provider call denied at publication cannot be repeated"
+    (mutate ~body:(body third) "POST" path);
+  check int "a typed pre-dispatch failure releases the edition" 503
+    (fst (render ~send_failure:Keeper_generate_image.Provider_not_dispatched retryable png_b Fun.id));
+  check int "same edition can retry when no request was sent" 200
+    (fst (render retryable png_b Fun.id));
+  let module Store = Keeper_memory_postcard_store in
+  let store =
+    require_ok (fun _ -> "invalid memory scope") (Store.scope ~base_path ~keeper:keeper_name ~memory_id)
+  in
+  let committed () =
+    match require_ok (fun _ -> "cannot read edition status") (Store.generation_status store ~version_id:late_reply) with
+    | Store.Completed _ -> true
+    | Store.Available () | Store.Outcome_unknown -> false
+  in
+  let status, refused = render ~refuse_when:committed late_reply png_b Fun.id in
+  check int "access is checked after the edition is saved" 403 status;
+  check bool "the refusal does not disclose the edition" false
+    (contains ~needle:late_reply (body_text refused));
+  let status, restored = get ~router ~headers:admin (image late_reply) in
+  check int "a fresh authorized request can read the saved edition" 200 status;
+  check string "the paid result remains intact" png_b (body_text restored);
+  let status, raw = get ~router ~headers:admin (image first) in
+  check int "reopened" 200 status;
+  check string "exact saved bytes" png_a (body_text raw);
+  check bool "private image not cached" true (contains ~needle:"cache-control: no-store" (String.lowercase_ascii raw));
+  check bool "worker denied" true (fst (get ~router ~headers:worker (image first)) = 403);
+  check int "cannot select unknown version" 404
+    (fst (mutate ~body:(body uncertain) "POST" (path ^ "/selected")));
+  let wrong_workspace = `Assoc [ "version_id", `String second; "expected_workspace",
+    `Assoc [ "base_path", `String "/another"; "masc_root", `String "/another/.masc" ] ] in
+  check int "wrong workspace cannot select" 409
+    (fst (mutate ~body:(Yojson.Safe.to_string wrong_workspace) "POST" (path ^ "/selected")));
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    ~keeper_id:"person-postcard-id" ~engine_name:"person-postcard";
+  let person_path = postcard_path "person-postcard" memory_id in
+  check int "admin cannot see person Keeper gallery" 403 (fst (get ~router ~headers:admin person_path));
+  check int "admin cannot generate for person Keeper" 403 (fst (mutate ~body:(body first) "POST" person_path));
+  check int "person owner's missing memory" 404
+    (fst (get ~router ~headers:(Masc_test_rbac_fixture.worker_headers fx) person_path));
+  Eio.Switch.run (fun sw ->
+    let name = "person-postcard" in
+    let config = Mcp_server.workspace_config state in
+    Masc_test_deps.ensure_memory_writer ~sw ~config name;
+    seed ~name config;
+    let owner_post = request ~router ~headers:(Masc_test_rbac_fixture.worker_headers ~unsafe:true fx) in
+    let status, raw = owner_post ~body:(body first) "POST" person_path in
+    check int "no owned runtime, no draw" 503 status;
+    check string "no operator credential fallback" "personal_generator_unavailable"
+      Yojson.Safe.Util.(json_body raw |> member "error" |> to_string);
+    let module Store = Keeper_memory_postcard_store in
+    let store = require_ok (fun _ -> "invalid person memory") (Store.scope ~base_path ~keeper:name ~memory_id) in
+    let existing = require_ok (fun _ -> "cannot read gallery") (Store.list store) in
+    check (list string) "unconfigured owner produced no edition" [] existing.versions;
+    let reservation =
+      match require_ok (fun _ -> "cannot reserve edition") (Store.reserve store ~version_id:first) with
+      | Store.Available reservation -> reservation
+      | Store.Completed _ | Store.Outcome_unknown -> fail "a fresh edition is required"
+    in
+    ignore (require_ok (fun _ -> "cannot seed a saved image")
+      (Store.complete reservation ~mime_type:"image/png" ~bytes:png_a));
+    check int "owner can replay existing edition without provider" 200 (fst (owner_post ~body:(body first) "POST" person_path));
+    check int "owner can select existing edition without provider" 200
+      (fst (owner_post ~body:(body first) "POST" (person_path ^ "/selected"))));
+  let retract ~plan_id memory_id () =
+    let reason = Option.get (Tui_wire.reason_of_input "removed while drawing") in
+    let request : Tui_wire.retraction_request =
+      { keeper = keeper_name; plan_id; memory_id; reason } in
+    match post_retraction ~state ~actor:(Masc_test_rbac_fixture.admin_actor fx) request with
+    | Tui_wire.Retracted _ -> ()
+    | _ -> fail "fixture retraction was not applied"
+  in
+  let ordinary_id = Types.memory_id_of_claim ordinary_claim in
+  check int "removed during preparation is refused before sending" 404
+    (fst (render ~target:ordinary ~claim:ordinary_claim ~expect_send:false
+            ~before_dispatch:(retract ~plan_id:"retract-before-dispatch" ordinary_id)
+            third png_b Fun.id));
+  check int "removed while generating" 404
+    (fst (render late_result png_b (retract ~plan_id:"retract-during-render" memory_id)));
+  check int "removed memory hides saved bytes" 404 (fst (get ~router ~headers:admin (image first)));
+  let open Keeper_memory_postcard_store in
+  let scoped base_path =
+    require_ok (fun _ -> "invalid memory") (scope ~base_path ~keeper:keeper_name ~memory_id)
+  in
+  let store = scoped base_path in
+  let stored = require_ok (fun _ -> "cannot read store") (Keeper_memory_postcard_store.list store) in
+  check (Alcotest.list string) "late and uncertain rasters are absent" [first; second; retryable; late_reply] stored.versions;
+  let other = Filename.temp_dir "postcard-workspace" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree other) (fun () ->
+    check bool "same owner and memory in a different workspace have no postcard" true
+      (Keeper_memory_postcard_store.image (scoped other) ~version_id:first = Error Missing_version))
+;;
+
 (* The client says nothing was written only for the codes it names. This holds
    one of them to what the route really answers. *)
 let test_the_terminal_client_reads_a_write_no_writer_got () =
@@ -496,6 +703,7 @@ let () =
             test_another_workspace_is_refused
         ; test_case "a row carries account, destination and evidence" `Quick
             test_the_row_carries_account_destination_and_evidence
+        ; test_case "memory postcard versions, privacy and retraction" `Quick test_memory_postcards
         ; test_case "the ordinary read does not carry it" `Quick
             test_the_ordinary_read_does_not_carry_it
         ; test_case "the terminal client reads and retracts" `Quick

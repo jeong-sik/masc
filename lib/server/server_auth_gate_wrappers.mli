@@ -50,6 +50,29 @@ val with_keeper_access
   -> (unit -> unit)
   -> unit
 
+(** Verify the original request's current credentials and Keeper ownership.
+    A handler finishing a slow external operation may check access again before
+    committing its result, without charging the same request twice. *)
+type keeper_access_refusal
+
+val decide_keeper_subpath
+  :  scope:Server_auth_context.keeper_access_scope
+  -> keeper:string
+  -> Httpun.Request.t
+  -> (Auth_gate.authenticated * Authz_state.t, keeper_access_refusal) result
+(** Decide against the current authorization zone without writing an HTTP
+    response or charging another rate-limit unit. *)
+
+val respond_keeper_access_refusal : Http_reqd.t -> keeper_access_refusal -> unit
+
+val authorize_keeper_subpath
+  :  scope:Server_auth_context.keeper_access_scope
+  -> keeper:string
+  -> Httpun.Request.t
+  -> Http_reqd.t
+  -> (Auth_gate.authenticated -> Authz_state.t -> unit)
+  -> unit
+
 (** Multi-account Keeper subpath wrapper: authenticates via {!Auth_gate.decide}
     with {!Route_access.Read_auth} (or [CanAdmin] for [Operator_admin]), checks
     {!Server_auth_context.check_keeper_access} for [keeper], enforces PAT

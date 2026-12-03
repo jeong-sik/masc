@@ -63,3 +63,41 @@ val handle_with_outcome
   -> args:Yojson.Safe.t
   -> unit
   -> Keeper_tool_execution.t
+
+type postcard_memory_error = Memory_not_found | Memory_unavailable
+type postcard_dispatch_error = Edition_already_completed | Outcome_unknown | Reservation_unavailable
+
+type 'refusal postcard_error =
+  | Generator_unavailable
+  | Generation_failed
+  | Invalid_image
+  | Equipment_unavailable
+  | Memory_read_refused of 'refusal
+  | Dispatch_refused of postcard_dispatch_error
+  | Provider_not_dispatched
+
+type postcard_authority =
+  | Operator
+  | Personal of Runtime_account_access.request * Runtime_instance.t
+(** Personal rendering takes the admitted Keeper turn and its owner-assigned
+    runtime inside the account's call. Operator rendering resolves the host
+    image runtime and authorizes it for the registered Operator Keeper. *)
+
+val render_postcard
+  :  ?candidates:Runtime_agent.image_generator_target list
+  -> ?generate_endpoint:endpoint_generate_fn
+  -> ?complete_in_turn:Keeper_provider_subcall.complete_fn
+  -> ?net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+  -> ?clock:float Eio.Time.clock_ty Eio.Resource.t
+  -> base_path:string
+  -> keeper:string
+  -> authority:postcard_authority
+  -> reserve_dispatch:(unit -> (unit, postcard_dispatch_error) result)
+  -> read_claim:(unit -> (string, 'refusal) result)
+  -> unit
+  -> (string * string, 'refusal postcard_error) result
+(** Render one edition using the Keeper's recorded outfit. Call [read_claim]
+    after a successful [reserve_dispatch] and any in-turn provider permit
+    wait. General clients with machine-read tools are excluded.
+    Returns (sniffed MIME type, original bytes)
+    directly to the private caller. No chat attachment is created. *)

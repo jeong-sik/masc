@@ -50,3 +50,25 @@ val complete
     always set (the operator's value or the failsafe floor), so every call
     has a bound. The clock is required because a deadline cannot be enforced
     without one. No feature-local wall-clock timeout is installed. *)
+
+type 'refusal deferred_error =
+  | Preparation_refused of 'refusal
+  | Before_transport of Llm_provider.Http_client.http_error
+  | Call_failed of Llm_provider.Http_client.http_error
+
+val complete_image_after_admission
+  :  ?override:complete_fn
+  -> sw:Eio.Switch.t
+  -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+  -> clock:float Eio.Time.clock_ty Eio.Resource.t
+  -> config:Llm_provider.Provider_config.t
+  -> prepare:(unit ->
+       ( Llm_provider.Provider_config.image_generation_options
+         * Llm_provider.Types.message list
+         * 'prepared
+       , 'refusal ) result)
+  -> unit
+  -> (Agent_core.Types.api_response * 'prepared, 'refusal deferred_error) result
+(** Prepare fresh image input inside the existing synchronous provider permit.
+    A preparation refusal never invokes the transport. Only the image
+    options and messages can change once the provider binding is admitted. *)

@@ -20,14 +20,17 @@ type 'a current_state =
   | Available of 'a
   | Unavailable
 
-let read_ordinary ~keepers_dir ~keeper_id =
-  match Keeper_memory_os_current.read_for_keepers_dir ~keepers_dir ~keeper_id with
+let read_ordinary_with read ~keepers_dir ~keeper_id =
+  match read ~keepers_dir ~keeper_id with
   | Ok None -> Absent
   | Ok (Some snapshot) -> Available snapshot
   | Error message ->
     Log.Keeper.warn "memory os recall unavailable keeper=%s: %s" keeper_id message;
     record_unavailable Read_error;
     Unavailable
+;;
+
+let read_ordinary = read_ordinary_with Keeper_memory_os_current.read_for_keepers_dir
 ;;
 
 let ordinary_text = function
@@ -112,8 +115,20 @@ let retire_pin ~config ~keeper_id observed =
 
 let authoritative = function Absent | Available _ -> true | Unavailable -> false
 
+type ordinary_fact =
+  { memory_id : string
+  ; fact_version : string
+  }
+
+type ordinary_digest_proof =
+  { snapshot_revision : int
+  ; snapshot_digest : unit -> Agent_core.Checkpoint_objects.digest
+  ; facts : ordinary_fact list
+  }
+
 type rendered_recall =
   { text : string
+  ; ordinary_digest : ordinary_digest_proof option
   ; delivered_invalidations : Keeper_memory_source_current.invalidation list
   }
 
@@ -121,21 +136,41 @@ type turn_settlement_status =
   | Turn_committed
   | Turn_not_committed
 
+let prove_ordinary_digest ~snapshot_revision ~snapshot_digest emitted =
+  let rec collect reversed = function
+    | [] ->
+      (match List.rev reversed with
+       | [] -> None
+       | facts -> Some { snapshot_revision; snapshot_digest; facts })
+    | (memory_id, fact) :: rest ->
+      (match Keeper_tool_memory_runtime.ordinary_fact_version fact with
+       | Some fact_version -> collect ({ memory_id; fact_version } :: reversed) rest
+       | None -> None)
+  in
+  collect [] emitted
+;;
+
 let render_demand_notice ~memory_select_route ~memory_search_available ~config ~keepers_dir ~keeper_id
     ~observed =
-  let ordinary_state = read_ordinary ~keepers_dir ~keeper_id in
+  let ordinary_state =
+    read_ordinary_with Keeper_memory_os_current.read_with_deferred_snapshot_digest
+      ~keepers_dir ~keeper_id
+  in
   let source_state = read_source ~keepers_dir ~keeper_id in
   if authoritative ordinary_state && authoritative source_state then
     retire_pin ~config ~keeper_id observed;
-  let ordinary = match ordinary_state with
-    | Absent -> ordinary_text Absent
-    | Unavailable -> ordinary_text Unavailable
-    | Available snapshot ->
-      Keeper_memory_digest.render_for_snapshot
-        ~keepers_dir
-        ~keeper_id
-        ~revision:snapshot.Keeper_memory_os_current.revision
-        ~facts:snapshot.facts in
+  let ordinary, ordinary_digest =
+    match ordinary_state with
+    | Absent -> ordinary_text Absent, None
+    | Unavailable -> ordinary_text Unavailable, None
+    | Available (snapshot, snapshot_digest) ->
+      let revision = snapshot.Keeper_memory_os_current.revision in
+      let digest, emitted =
+        Keeper_memory_digest.load_or_compile_with_emitted_facts
+          ~keepers_dir ~keeper_id ~revision ~facts:snapshot.facts
+      in
+      digest.rendered, prove_ordinary_digest ~snapshot_revision:revision ~snapshot_digest emitted
+  in
   let source, delivered_invalidations = match source_state with
     | Absent -> "Source-bound memory snapshot is absent. No source-bound facts are current.", []
     | Unavailable -> "Source-bound memory is unavailable. Prior claims are unverified, not deleted.", []
@@ -167,6 +202,7 @@ let render_demand_notice ~memory_select_route ~memory_search_available ~config ~
     | Unavailable ->
       "Memory retrieval is unavailable on this tool surface. No stored claim bodies are included. Continue from original admitted inputs; ask for retrieval capability if historical memory is required." in
   { text = block [ordinary; source; retrieval; current_lookup_scope]
+  ; ordinary_digest
   ; delivered_invalidations
   }
 ;;
@@ -219,12 +255,14 @@ let render_with_source_revalidation ~memory_search_available ~artifact_reader_av
     { text =
         block ([ordinary_notice; source_notice; reason; search_notice;
           current_lookup_scope] @ source_withdrawals)
+    ; ordinary_digest = None
     ; delivered_invalidations
     } in
   if not has_knowledge then begin
     if authoritative ordinary_state && authoritative source_state then
       retire_pin ~config ~keeper_id observed;
     { text = block [ordinary_text ordinary_state; source_text source_state]
+    ; ordinary_digest = None
     ; delivered_invalidations = []
     }
   end
@@ -253,6 +291,7 @@ let render_with_source_revalidation ~memory_search_available ~artifact_reader_av
             @ source_withdrawals
             @ [Yojson.Safe.to_string (Tool_output.normalized_artifact_ref_to_json
               (Tool_output.with_preview artifact "Current stored memory; read relevant facts on demand"))])
+      ; ordinary_digest = None
       ; delivered_invalidations
       }
 ;;
@@ -265,6 +304,7 @@ let render_if_enabled_with_delivered ?(artifact_reader_available = true) ?(memor
   then
     Some
       { text = block ["Recall is disabled. Earlier Recall facts are historical and have not been refreshed; disabling does not establish deletion."]
+      ; ordinary_digest = None
       ; delivered_invalidations = []
       }
   else
@@ -291,6 +331,7 @@ let render_if_enabled_with_delivered ?(artifact_reader_available = true) ?(memor
            keeper_id (Printexc.to_string exn);
          record_unavailable Read_error;
          { text = block [ordinary_text Unavailable; source_text Unavailable]
+         ; ordinary_digest = None
          ; delivered_invalidations = []
          })
 ;;

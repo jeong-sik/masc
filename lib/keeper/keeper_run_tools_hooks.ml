@@ -583,6 +583,7 @@ let assemble_hooks
               match event with
               | Agent_core.Hooks.BeforeTurnParams
                   { turn; current_params; messages; last_tool_results; _ } ->
+                acc.issued_ordinary_digest <- None;
                 (match !active_checkpoint_owner with
                  | None -> Agent_core.Hooks.HookFailed
                      { stage = Before_turn_params
@@ -616,6 +617,7 @@ let assemble_hooks
                    new injection site without a recording a compile
                    error at the snapshot below. *)
                 let recorded_blocks = ref [] in
+                let ordinary_digest = ref None in
                 let record_block block text =
                   recorded_blocks := (block, text) :: !recorded_blocks
                 in
@@ -772,6 +774,8 @@ let assemble_hooks
                      Keeper_run_tools_hook_accumulator.set_delivered_source_invalidations
                        acc
                        rendered.Keeper_memory_os_recall.delivered_invalidations;
+                     ordinary_digest := Option.map (fun proof -> rendered.text, proof)
+                       rendered.ordinary_digest;
                      record_block Prompt_block_id.Memory_os_recall rendered.text);
                 (* The Librarian index changes independently of ordinary facts.
                    Keeping separate identities avoids replaying every fact when
@@ -1048,6 +1052,17 @@ let assemble_hooks
                       extra_system_context_assembly
                   | Runtime_execution.Official_client -> ctx, None
                 in
+                acc.issued_ordinary_digest <-
+                  (match !ordinary_digest, extra_outside_context with
+                   | Some (text, proof), Some outside
+                     when not carries_personal_memory
+                          && List.exists
+                               (fun (id, block) ->
+                                  Prompt_block_id.equal id Prompt_block_id.Memory_os_recall
+                                  && String.equal block text)
+                               extra_system_context_assembly.blocks ->
+                     Some (outside, proof)
+                   | Some _, Some _ | None, _ | Some _, None -> None);
                 Agent_core.Hooks.AdjustParams
                   { current_params with
                     extra_system_context

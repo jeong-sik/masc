@@ -695,6 +695,12 @@
   overflow-wrap: anywhere;
 }
 
+.kpt-provider-part-memory {
+  display: block;
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
 .kpt-provider-part-index,
 .kpt-provider-part-size {
   color: var(--fg-3);

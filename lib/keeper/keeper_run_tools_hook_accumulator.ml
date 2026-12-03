@@ -36,6 +36,8 @@ type hook_accumulator =
     (** The renderer-issued proof from the latest assembly. [None] means the
         assembly hook has not produced a value yet. Prefix coverage and empty
         carrier presence are preserved inside the immutable proof. *)
+  ; mutable issued_ordinary_digest :
+      (string * Keeper_memory_os_recall.ordinary_digest_proof) option
   ; mutable wire_prompt_tokens : Keeper_agent_result.wire_prompt_tokens option
     (* Sum of the turn's provider responses' wire [cache_n] / [prompt_n],
        written by the after_turn hook. *)
@@ -58,6 +60,7 @@ let create ~meta ~tool_surface =
   ; receipt_actionable_signal = None
   ; prompt_blocks = []
   ; extra_system_context_assembly = None
+  ; issued_ordinary_digest = None
   ; wire_prompt_tokens = None
   ; delivered_source_invalidations = []
   }

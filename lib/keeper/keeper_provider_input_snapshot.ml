@@ -21,6 +21,39 @@ type tool_schema =
   ; ts_artifact : artifact
   }
 
+type pending_ordinary_digest =
+  { bound_message_index : int
+  ; source : Keeper_memory_os_recall.ordinary_digest_proof
+  }
+
+let bind_ordinary_digest ~outside_text source messages =
+  let rec find_unique index found = function
+    | [] -> found
+    | (message : Agent_core.Types.message) :: rest ->
+      let next = index + 1 in
+      (match message.origin with
+      | Outside_context when message.role = User
+                             && message.name = None && message.tool_call_id = None
+                             && message.metadata = []
+                             && message.content = [ Text outside_text ] ->
+        (match found with
+        | None -> find_unique next (Some { bound_message_index = index; source }) rest
+        | Some _ -> None)
+      | Outside_context | System_context | Recovery_instruction ->
+        find_unique next found rest
+      | Conversation | Historical_system_context | Tool_result_followup | Agent_instruction ->
+        find_unique next None rest)
+  in
+  find_unique 0 None messages
+;;
+
+type ordinary_digest =
+  { captured_message_index : int
+  ; snapshot_revision : int
+  ; snapshot_sha256 : Agent_core.Checkpoint_objects.digest
+  ; facts : Keeper_memory_os_recall.ordinary_fact list
+  }
+
 type t =
   { keeper : string
   ; trace_id : string
@@ -30,6 +63,7 @@ type t =
   ; captured_at : float
   ; wire : Llm_provider.Request_wire_observer.observation
   ; reply_request_node_id : string option
+  ; automatic_memory_digest : ordinary_digest option
   ; system_prompt : artifact option
   ; messages : message list
   ; tool_schemas : tool_schema list
@@ -151,9 +185,33 @@ let tool_schema_to_json tool =
     ]
 ;;
 
-let to_json snapshot =
+let ordinary_digest_summary (digest : ordinary_digest) =
+  let fact (source : Keeper_memory_os_recall.ordinary_fact) =
+    `Assoc [ "memory_id", `String source.memory_id; "fact_version", `String source.fact_version ]
+  in
+  [ "snapshot_revision", `Int digest.snapshot_revision
+  ; "facts", `List (List.map fact digest.facts)
+  ]
+;;
+
+let ordinary_digest_to_json digest =
   `Assoc
-    [ "schema", `String "masc.provider-input-snapshot.v2"
+    ([ "message_index", `Int digest.captured_message_index
+     ; "snapshot_sha256", `String (digest.snapshot_sha256 :> string)
+     ]
+     @ ordinary_digest_summary digest)
+;;
+
+let to_json snapshot =
+  let schema, automatic =
+    match snapshot.automatic_memory_digest with
+    | None -> "masc.provider-input-snapshot.v2", []
+    | Some digest ->
+      "masc.provider-input-snapshot.v3",
+      [ "automatic_memory_digest", ordinary_digest_to_json digest ]
+  in
+  `Assoc
+    ([ "schema", `String schema
     ; "keeper", `String snapshot.keeper
     ; "trace_id", `String snapshot.trace_id
     ; "absolute_turn", `Int snapshot.absolute_turn
@@ -172,7 +230,8 @@ let to_json snapshot =
         | None -> `Null )
     ; "messages", `List (List.map message_to_json snapshot.messages)
     ; "tool_schemas", `List (List.map tool_schema_to_json snapshot.tool_schemas)
-    ]
+     ]
+     @ automatic)
 ;;
 
 let exact_fields expected fields =
@@ -290,22 +349,81 @@ let snapshot_fields =
   ; "tool_schemas"
   ]
 
+let ordinary_digest_of_json = function
+  | `Assoc fields
+    when exact_fields [ "message_index"; "snapshot_revision"; "snapshot_sha256"; "facts" ] fields ->
+    let* index = field "message_index" fields in
+    let* captured_message_index = nonnegative_int "automatic digest message index" index in
+    let* revision = field "snapshot_revision" fields in
+    let* snapshot_revision =
+      match revision with
+      | `Int positive when positive > 0 -> Ok positive
+      | _ -> Error "automatic digest snapshot revision must be positive"
+    in
+    let* snapshot_hash = field "snapshot_sha256" fields in
+    let* snapshot_hash = nonempty_string "automatic digest snapshot SHA-256" snapshot_hash in
+    let* snapshot_sha256 = Agent_core.Checkpoint_objects.digest_of_hex snapshot_hash in
+    let decode_id name fields =
+      let* value = field name fields in
+      match value with
+      | `String id when Keeper_memory_os_types.is_ordinary_memory_id id -> Ok id
+      | _ -> Error ("invalid automatic digest " ^ name)
+    in
+    let decode_fact = function
+      | `Assoc fact_fields when exact_fields [ "memory_id"; "fact_version" ] fact_fields ->
+        let* memory_id = decode_id "memory_id" fact_fields in
+        let* fact_version = decode_id "fact_version" fact_fields in
+        Ok ({ memory_id; fact_version } : Keeper_memory_os_recall.ordinary_fact)
+      | _ -> Error "automatic digest fact fields are not exact"
+    in
+    let* fact_values = field "facts" fields in
+    (match fact_values with
+     | `List (_ :: _ as values) ->
+       let rec decode_facts parsed = function
+         | [] -> Ok (List.rev parsed)
+         | value :: more ->
+           let* fact = decode_fact value in
+           decode_facts (fact :: parsed) more
+       in
+       let* facts = decode_facts [] values in
+       let ids = List.map (fun (fact : Keeper_memory_os_recall.ordinary_fact) -> fact.memory_id) facts in
+       if List.length (List.sort_uniq String.compare ids) <> List.length ids
+       then Error "automatic digest repeats a memory ID"
+       else Ok { captured_message_index; snapshot_revision; snapshot_sha256; facts }
+     | _ -> Error "automatic digest must carry at least one fact")
+  | _ -> Error "automatic digest fields are not exact"
+;;
+
 let of_json = function
   | `Assoc fields ->
     let* schema_json = field "schema" fields in
     let* schema = nonempty_string "schema" schema_json in
-    let* reply_request_node_id =
+    let bound_fields = "reply_request_node_id" :: snapshot_fields in
+    let read_reply_node () =
+      let* value = field "reply_request_node_id" fields in
+      match value with
+      | `Null -> Ok None
+      | value -> nonempty_string "reply_request_node_id" value |> Result.map Option.some
+    in
+    let* reply_request_node_id, automatic_memory_digest =
       match schema with
       | "masc.provider-input-snapshot.v1" when exact_fields snapshot_fields fields ->
-        Ok None
+        Ok (None, None)
+      | "masc.provider-input-snapshot.v2" when exact_fields bound_fields fields ->
+        let* node = read_reply_node () in
+        Ok (node, None)
+      | "masc.provider-input-snapshot.v3"
+        when exact_fields ("automatic_memory_digest" :: bound_fields) fields ->
+        let* node = read_reply_node () in
+        (match node with
+         | None -> Error "automatic digest needs a bound reply request"
+         | Some _ ->
+           let* digest = field "automatic_memory_digest" fields in
+           let* digest = ordinary_digest_of_json digest in
+           Ok (node, Some digest))
+      | "masc.provider-input-snapshot.v1"
       | "masc.provider-input-snapshot.v2"
-        when exact_fields ("reply_request_node_id" :: snapshot_fields) fields ->
-        (match List.assoc_opt "reply_request_node_id" fields with
-         | Some `Null -> Ok None
-         | Some value ->
-           nonempty_string "reply_request_node_id" value |> Result.map Option.some
-         | None -> Error "missing field reply_request_node_id")
-      | "masc.provider-input-snapshot.v1" | "masc.provider-input-snapshot.v2" ->
+      | "masc.provider-input-snapshot.v3" ->
         Error "snapshot fields are not exact"
       | unknown -> Error ("unknown schema " ^ unknown)
     in
@@ -349,6 +467,14 @@ let of_json = function
       | json -> Result.map Option.some (artifact_of_json json)
     in
     let* messages = list_field "messages" message_of_json fields in
+    let* () =
+      match automatic_memory_digest with
+      | None -> Ok ()
+      | Some digest ->
+        (match List.nth_opt messages digest.captured_message_index with
+         | Some message when String.equal message.msg_role "user" -> Ok ()
+         | Some _ | None -> Error "automatic digest must name a captured user message")
+    in
     let* tool_schemas = list_field "tool_schemas" tool_schema_of_json fields in
     Ok
       { keeper
@@ -359,6 +485,7 @@ let of_json = function
       ; captured_at
       ; wire
       ; reply_request_node_id
+      ; automatic_memory_digest
       ; system_prompt
       ; messages
       ; tool_schemas
@@ -469,6 +596,7 @@ let write_best_effort
       ~runtime_profile
       ~wire
       ~reply_request_node_id
+      ~automatic_memory_digest
       ~system_prompt
       ~messages
       ~tools
@@ -480,11 +608,22 @@ let write_best_effort
        this fiber; each new blob's addressing and durable put use the IO pool. *)
     let work = Schema_observation.capture (fun () ->
       Schema_observation.measure ~site:Worker_work (fun () ->
+        let automatic_memory_digest =
+          match reply_request_node_id, automatic_memory_digest with
+          | Some _, Some { bound_message_index; source } ->
+            Some { captured_message_index = bound_message_index
+                 ; snapshot_revision = source.snapshot_revision
+                 ; snapshot_sha256 = source.snapshot_digest ()
+                 ; facts = source.facts
+                 }
+          | None, _ | Some _, None -> None
+        in
         ( (if String.equal system_prompt "" then None else Some (payload_of_string system_prompt))
         , List.map message_payload messages
-        , List.map tool_schema_payload tools )))
+        , List.map tool_schema_payload tools
+        , automatic_memory_digest )))
     in
-    let system_payload, message_payloads, tool_payloads =
+    let system_payload, message_payloads, tool_payloads, automatic_memory_digest =
       Schema_observation.measure ~site:Worker_queue_and_await
         (fun () -> Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ work)
     in
@@ -564,6 +703,7 @@ let write_best_effort
       ; captured_at = Time_compat.now ()
       ; wire
       ; reply_request_node_id
+      ; automatic_memory_digest
       ; system_prompt
       ; messages
       ; tool_schemas
@@ -786,6 +926,16 @@ let manifest_to_json ?(include_reply_evidence = false) manifest =
     match include_reply_evidence, snapshot.reply_request_node_id with
     | true, Some node_id -> [ "reply_request", `Assoc [ "node_id", `String node_id ] ]
     | false, _ | true, None -> [] in
+  let automatic =
+    match include_reply_evidence, snapshot.automatic_memory_digest with
+    | true, Some digest ->
+      let prefix = if Option.is_some snapshot.system_prompt then 1 else 0 in
+      [ "automatic_memory_digest",
+        `Assoc (("part_index", `Int (prefix + digest.captured_message_index))
+                :: ordinary_digest_summary digest)
+      ]
+    | false, _ | true, None -> []
+  in
   `Assoc
     ([ "schema", `String manifest_schema
      ; "keeper", `String snapshot.keeper
@@ -797,7 +947,8 @@ let manifest_to_json ?(include_reply_evidence = false) manifest =
      ; "wire", public_wire_to_json snapshot.wire
      ; "parts", `List (List.map part_to_json manifest.mf_parts)
      ]
-     @ reply_request)
+     @ reply_request
+     @ automatic)
 ;;
 
 let part_content_to_json content =

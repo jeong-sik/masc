@@ -17,6 +17,8 @@ type digest =
   ; fact_count : int
   ; derived_count : int
   ; rendered : string
+  ; emitted_memory_ids : string list
+    (** Ordinary fact lines that fit, in render order. Excludes the overflow notice. *)
   }
 
 val suffix : string
@@ -54,6 +56,16 @@ val load_or_compile
   -> revision:int
   -> facts:Keeper_memory_os_types.fact list
   -> digest
+
+(** The digest and the exact emitted rows from the supplied snapshot, including
+    on cache hits. The cache records IDs, so the rows keep the versions from
+    this read of the snapshot. *)
+val load_or_compile_with_emitted_facts
+  :  keepers_dir:string
+  -> keeper_id:string
+  -> revision:int
+  -> facts:Keeper_memory_os_types.fact list
+  -> digest * (string * Keeper_memory_os_types.fact) list
 
 (** Convenience wrapper returning the frozen Tier-1 rendered digest string for
     injection into {!Keeper_memory_os_recall}. Never returns ["bodies omitted"]. *)

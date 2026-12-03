@@ -8,6 +8,7 @@ type digest =
   ; fact_count : int
   ; derived_count : int
   ; rendered : string
+  ; emitted_memory_ids : string list
   }
 
 let suffix = ".memory-digest.json"
@@ -89,10 +90,10 @@ let content_sha256 ~max_bytes ~keeper_id ~revision facts =
 let render_bounded_lines ~header ~max_bytes facts =
   let footer_reserve = 96 in
   let budget = max (String.length header + footer_reserve) max_bytes in
-  let rec loop acc used remaining =
+  let rec loop lines emitted used remaining =
     match remaining with
-    | [] -> List.rev acc
-    | (id, (fact : Types.fact)) :: rest ->
+    | [] -> List.rev lines, List.rev emitted
+    | ((id, (fact : Types.fact)) as row) :: rest ->
       let line =
         Printf.sprintf "- [%s memory_id=%s] %s%s"
           (Types.category_to_string fact.category)
@@ -103,7 +104,7 @@ let render_bounded_lines ~header ~max_bytes facts =
       let next_used = used + 1 + String.length line in
       let reserve_needed = if rest = [] then 0 else footer_reserve in
       if next_used + reserve_needed <= budget
-      then loop (line :: acc) next_used rest
+      then loop (line :: lines) (row :: emitted) next_used rest
       else
         let omitted = 1 + List.length rest in
         let overflow_line =
@@ -111,10 +112,10 @@ let render_bounded_lines ~header ~max_bytes facts =
             "- ... (+%d more fact(s) in this epoch; query with keeper_memory_search)"
             omitted
         in
-        List.rev (overflow_line :: acc)
+        List.rev (overflow_line :: lines), List.rev emitted
   in
-  let lines = loop [] (String.length header) facts in
-  header ^ "\n" ^ String.concat "\n" lines
+  let lines, emitted = loop [] [] (String.length header) facts in
+  header ^ "\n" ^ String.concat "\n" lines, emitted
 ;;
 
 let compile_canonical ~max_bytes ~keeper_id ~revision ~digest_sha256 sorted =
@@ -136,30 +137,41 @@ let compile_canonical ~max_bytes ~keeper_id ~revision ~digest_sha256 sorted =
       "Current ordinary memory digest (epoch revision=%d; %d stored facts; %d derived; sha256=%s; frozen until next Librarian commit):"
       revision fact_count derived_count short_hash
   in
-  let rendered =
+  let rendered, emitted =
     match sorted with
     | [] ->
-      header
-      ^ "\nNo ordinary facts are current; earlier ordinary Recall facts are historical."
+      ( header
+        ^ "\nNo ordinary facts are current; earlier ordinary Recall facts are historical."
+      , [] )
     | facts -> render_bounded_lines ~header ~max_bytes facts
   in
-  { keeper_id
-  ; revision
-  ; digest_sha256
-  ; fact_count
-  ; derived_count
-  ; rendered
-  }
+  ( { keeper_id
+    ; revision
+    ; digest_sha256
+    ; fact_count
+    ; derived_count
+    ; rendered
+    ; emitted_memory_ids = List.map fst emitted
+    }
+  , emitted )
 ;;
 
 let compile_bounded ~max_bytes ~keeper_id ~revision ~facts =
   let canonical = canonical_facts facts in
   let digest_sha256 = content_sha256 ~max_bytes ~keeper_id ~revision canonical in
-  compile_canonical ~max_bytes ~keeper_id ~revision ~digest_sha256 canonical
+  fst (compile_canonical ~max_bytes ~keeper_id ~revision ~digest_sha256 canonical)
 ;;
 
 let compile ~keeper_id ~revision ~facts =
   compile_bounded ~max_bytes:default_max_rendered_bytes ~keeper_id ~revision ~facts
+;;
+
+let rendered_projection_sha256 rendered emitted_memory_ids =
+  let ctx = Sha256.feed_string (Sha256.init ()) (Printf.sprintf "%d\n" (String.length rendered)) in
+  let ctx = Sha256.feed_string ctx rendered in
+  (* Each ID has the same width. Bind their order and count to the exact text. *)
+  let ctx = List.fold_left (fun ctx id -> Sha256.feed_string ctx id) ctx emitted_memory_ids in
+  Sha256.get ctx |> Sha256.to_hex
 ;;
 
 let to_json (d : digest) =
@@ -171,10 +183,29 @@ let to_json (d : digest) =
     ; "fact_count", `Int d.fact_count
     ; "derived_count", `Int d.derived_count
     ; "rendered", `String d.rendered
+    ; "emitted_memory_ids", `List (List.map (fun id -> `String id) d.emitted_memory_ids)
+    ; "rendered_projection_sha256", `String (rendered_projection_sha256 d.rendered d.emitted_memory_ids)
     ]
 ;;
 
-let of_json = function
+let decode_emitted_ids ~allow_legacy ~rendered fields =
+  let rec collect acc = function
+    | [] -> Some (List.rev acc)
+    | `String id :: rest when Types.is_ordinary_memory_id id -> collect (id :: acc) rest
+    | _ :: _ -> None
+  in
+  match List.assoc_opt "emitted_memory_ids" fields, List.assoc_opt "rendered_projection_sha256" fields with
+  | Some (`List ids), Some (`String expected_sha256) ->
+    (match collect [] ids with
+     | Some ids when String.equal expected_sha256 (rendered_projection_sha256 rendered ids) -> Some ids
+     | Some _ | None -> None)
+  (* Metadata readers can still read the older cache. Rendering recompiles it
+     to obtain the exact emitted IDs without changing the prompt format. *)
+  | None, None when allow_legacy -> Some []
+  | _ -> None
+;;
+
+let of_json ~allow_legacy = function
   | `Assoc fields ->
     (match
        ( List.assoc_opt "format_version" fields
@@ -192,17 +223,27 @@ let of_json = function
        , Some (`Int fact_count)
        , Some (`Int derived_count)
        , Some (`String rendered) ) when version = format_version ->
-       Some { keeper_id; revision; digest_sha256; fact_count; derived_count; rendered }
+       Option.map
+         (fun emitted_memory_ids ->
+            { keeper_id
+            ; revision
+            ; digest_sha256
+            ; fact_count
+            ; derived_count
+            ; rendered
+            ; emitted_memory_ids
+            })
+         (decode_emitted_ids ~allow_legacy ~rendered fields)
      | _ -> None)
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> None
 ;;
 
-let load_cached_sync path =
+let load_cached_sync ?(allow_legacy = false) path =
   match Fs_compat.load_regular_file_opt path with
   | Ok (Some bytes) ->
     (match Yojson.Safe.from_string bytes with
      | exception Yojson.Json_error _ -> None
-     | json -> of_json json)
+     | json -> of_json ~allow_legacy json)
   | Ok None | Error _ -> None
 ;;
 
@@ -220,23 +261,43 @@ let save_cached_sync path (d : digest) =
        Log.Keeper.warn "keeper_memory_digest save failed path=%s: %s" path msg)
 ;;
 
-let load_or_compile ~keepers_dir ~keeper_id ~revision ~facts =
+let emitted_prefix ids canonical =
+  let rec take acc ids canonical =
+    match ids, canonical with
+    | [], _ -> Some (List.rev acc)
+    | id :: ids, ((expected, _) as row) :: rest when String.equal id expected ->
+      take (row :: acc) ids rest
+    | _ :: _, _ -> None
+  in
+  take [] ids canonical
+;;
+
+let load_or_compile_with_emitted_facts ~keepers_dir ~keeper_id ~revision ~facts =
   let max_bytes = default_max_rendered_bytes in
   let path = path_for_keepers_dir ~keepers_dir ~keeper_id in
   let canonical = canonical_facts facts in
   let expected_sha = content_sha256 ~max_bytes ~keeper_id ~revision canonical in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    let recompile () =
+      let fresh, emitted =
+        compile_canonical ~max_bytes ~keeper_id ~revision ~digest_sha256:expected_sha canonical
+      in
+      save_cached_sync path fresh;
+      fresh, emitted
+    in
     match load_cached_sync path with
     | Some cached
       when String.equal cached.keeper_id keeper_id
            && Int.equal cached.revision revision
-           && String.equal cached.digest_sha256 expected_sha -> cached
-    | Some _ | None ->
-      let fresh =
-        compile_canonical ~max_bytes ~keeper_id ~revision ~digest_sha256:expected_sha canonical
-      in
-      save_cached_sync path fresh;
-      fresh)
+           && String.equal cached.digest_sha256 expected_sha ->
+      (match emitted_prefix cached.emitted_memory_ids canonical with
+       | Some emitted -> cached, emitted
+       | None -> recompile ())
+    | Some _ | None -> recompile ())
+;;
+
+let load_or_compile ~keepers_dir ~keeper_id ~revision ~facts =
+  fst (load_or_compile_with_emitted_facts ~keepers_dir ~keeper_id ~revision ~facts)
 ;;
 
 let render_for_snapshot ~keepers_dir ~keeper_id ~revision ~facts =
@@ -255,7 +316,7 @@ type cached_meta =
 let read_cached_meta ~keepers_dir ~keeper_id =
   let path = path_for_keepers_dir ~keepers_dir ~keeper_id in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    match load_cached_sync path with
+    match load_cached_sync ~allow_legacy:true path with
     | None ->
       { present = false
       ; revision = None

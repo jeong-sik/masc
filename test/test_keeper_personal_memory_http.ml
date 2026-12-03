@@ -755,6 +755,7 @@ let test_reply_memory_formation () =
     in
     Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id
       ~absolute_turn:turn ~runtime_profile:"local" ~wire ~reply_request_node_id
+      ~automatic_memory_digest:None
       ~system_prompt:"fixture system prompt" ~messages:[ assistant; result ] ~tools:[]
   in
   let exact_reply = Some "native-request-node" in

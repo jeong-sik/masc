@@ -173,7 +173,7 @@ describe('captured memory input evidence', () => {
         phase: 'Pre_dispatch_serialization', captureId: 'capture-48', provider: 'ollama', model: 'model',
         httpCodec: 'chat', stream: false, bodyBytes: capture.part.bytes, bodySha256: 'c'.repeat(64),
       },
-      parts: [capture.part], replyRequest: { nodeId: 'provider-48' },
+      parts: [capture.part], replyRequest: { nodeId: 'provider-48' }, automaticMemoryDigest: null,
     }
     let formationSignal: AbortSignal | null = null
     vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
@@ -192,7 +192,7 @@ describe('captured memory input evidence', () => {
         text: capture.text,
       })
     }))
-    const view = render(html`<${KeeperProviderInputParts} snapshot=${snapshot} showMemoryFormation=${true} />`)
+    const view = render(html`<${KeeperProviderInputParts} snapshot=${snapshot} showReplyEvidence=${true} />`)
     const part = view.getByTestId('keeper-prompt-part') as HTMLDetailsElement
     part.open = true
     fireEvent.click(await view.findByRole('button', { name: '형성 기록' }))

@@ -88,6 +88,11 @@ type popup_context =
   | Slash_argument of { command : string; query : string }
   | Mention of { start : int; query : string }
 
+type board_attachments = private {
+  files : Wire_attachment.t list;
+  pending_uploads : int list;
+}
+
 type t = {
   active_keeper : string option;
   focused : bool;
@@ -100,8 +105,6 @@ type t = {
   btw : btw_status;
   popup_choice : (popup_context * string) option;
   popup_dismissed : bool;
-  board_attachments : Wire_attachment.t list;
-  board_uploading_count : int;
 }
 
 val default_keeper_key : string
@@ -169,11 +172,12 @@ val clear_attachments : t -> t * int
 val inc_uploading : keeper:string -> t -> t
 val dec_uploading : keeper:string -> t -> t
 
-val add_board_attachment : Wire_attachment.t -> t -> t
-val remove_last_board_attachment : t -> t * Wire_attachment.t option
-val clear_board_attachments : t -> t
-val inc_board_uploading : t -> t
-val dec_board_uploading : t -> t
+val empty_board_attachments : board_attachments
+val begin_board_upload : upload_id:int -> board_attachments -> board_attachments
+val finish_board_upload :
+  upload_id:int -> (Wire_attachment.t, string) result ->
+  board_attachments -> board_attachments option
+(** A result belongs to its open form only while this upload is pending. *)
 
 val popup_choice : context:popup_context -> t -> string option
 (** The trigger explicitly chosen in this context, if any. *)

@@ -184,6 +184,7 @@ type inline_modal_state = {
   active_field : int;
   submitting : bool;
   submission_id : int;
+  board_attachments : Drafts.board_attachments;
   note_prefill_id : int option;
   (** [Some id] allows that note read to seed this open draft. [None] means
       there is no eligible prefill, including after an operator edit. *)

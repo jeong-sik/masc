@@ -2,6 +2,13 @@ open Masc_tui_core
 open Masc_tui_keymap
 open Masc_tui_protocol
 
+let start_board_upload ~now ~notice ~upload (modal : Model.inline_modal_state) (m : Model.t) =
+  let upload_id, m = Model.next_modal_submission_id m in
+  let board_attachments = Drafts.begin_board_upload ~upload_id modal.board_attachments in
+  ( Model.with_toast ~now ~level:Model.Toast_info notice
+      { m with inline_modal = Some { modal with board_attachments } }
+  , [upload (Cmd.Upload_for_board { upload_id })] )
+
 let is_printable_key (ev : Keymap.Input.key_event) =
   (not ev.mods.ctrl) && not ev.mods.alt
 
@@ -3242,17 +3249,10 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                     when editable && norm.mods.ctrl && (not norm.mods.alt)
                          && Nav.equal_inline_action_kind modal.kind
                               Nav.Board_new_post ->
-                      let drafts =
-                        Drafts.inc_board_uploading m.drafts
-                      in
-                      ( Model.with_toast ~now ~level:Model.Toast_info
-                          (Say.make ~ko:"클립보드 이미지 첨부 중…"
-                             ~en:"Attaching clipboard image…")
-                          { m with drafts }
-                      , [
-                          Cmd.Paste_clipboard_image
-                            { epoch = m.epoch; target = Cmd.Upload_for_board };
-                        ] )
+                      start_board_upload ~now
+                        ~notice:(Say.make ~ko:"클립보드 이미지 첨부 중…" ~en:"Attaching clipboard image…")
+                        ~upload:(fun target -> Cmd.Paste_clipboard_image { epoch = m.epoch; target })
+                        modal m
                   | Keymap.Input.Char "v"
                     when editable && norm.mods.ctrl && (not norm.mods.alt)
                          && Option.is_some
@@ -4367,21 +4367,13 @@ let apply_paste ~now (m : Model.t) text =
               if Nav.equal_inline_action_kind modal.kind Nav.Board_new_post then
                 match Wire_attachment.resolve_local_media_file text with
                 | Some path ->
-                    let drafts = Drafts.inc_board_uploading m.drafts in
-                    let fname = Filename.basename path in
-                    ( Model.with_toast ~now ~level:Model.Toast_info
-                        (Say.make
-                           ~ko:(Printf.sprintf "첨부 업로드 중: %s…" fname)
-                           ~en:(Printf.sprintf "Uploading attachment: %s…" fname))
-                        { m with drafts }
-                    , [
-                        Cmd.Upload_attachment_file
-                          {
-                            epoch = m.epoch;
-                            target = Cmd.Upload_for_board;
-                            path;
-                          };
-                      ] )
+                    let name = Filename.basename path in
+                    start_board_upload ~now
+                      ~notice:(Say.make
+                        ~ko:(Printf.sprintf "첨부 업로드 중: %s…" name)
+                        ~en:(Printf.sprintf "Uploading attachment: %s…" name))
+                      ~upload:(fun target -> Cmd.Upload_attachment_file { epoch = m.epoch; target; path })
+                      modal m
                 | None -> paste_into_field ()
               else if
                 Option.is_some (Discord_reply_store.target_of_form modal.kind)

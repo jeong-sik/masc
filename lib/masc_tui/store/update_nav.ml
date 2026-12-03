@@ -5646,7 +5646,7 @@ let submit_inline_modal ~now (m : Model.t) =
                     { epoch = m.epoch; req = Cmd.Post_repo_add { url; branch } };
                 ] )
           | Nav.Board_new_post ->
-              if m.drafts.board_uploading_count > 0 then
+              if modal.board_attachments.pending_uploads <> [] then
                 let notice =
                   Say.make
                     ~ko:"첨부 파일 업로드가 완료될 때까지 기다려주세요…"
@@ -5672,7 +5672,7 @@ let submit_inline_modal ~now (m : Model.t) =
                 let attachment_ids =
                   List.map
                     (fun (a : Wire_attachment.t) -> a.attachment_id)
-                    m.drafts.board_attachments
+                    modal.board_attachments.files
                 in
                 let modal_submission_id, submitting = Model.modal_mark_submitting_with_id modal m in
                 ( submitting

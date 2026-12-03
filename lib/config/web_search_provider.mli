@@ -20,7 +20,6 @@ type t =
   | Brave_llm_context
   | Tavily
   | Exa
-  | Bing_api
   | Ollama
   | Zai
       (** z.ai's Web Search MCP server (GLM Coding Plan). *)
@@ -33,7 +32,7 @@ val label : t -> string
 val of_label : string -> t option
 (** The provider a label names, case-insensitively and without surrounding
     blanks. Accepts the canonical labels and the aliases a provider has always
-    been read under ([searx], [bing], [brave-llm-context]). [auto], the empty
+    been read under ([searx], [brave-llm-context]). [auto], the empty
     string and any unknown label all give [None]: a reader drops them without
     saying so, which turns a typo in a provider list into the default order.
     A writer therefore refuses on [None] instead of carrying the string

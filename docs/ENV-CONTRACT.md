@@ -205,14 +205,11 @@ set: masc then asks no address and offers no start.
 | `[web_search] brave_url` | `(none)` | Base address of the Brave Search API, for `brave` and `brave_llm_context`. The shipped `runtime.toml` sets `https://api.search.brave.com`. |
 | `[web_search] tavily_url` | `(none)` | Base address of the Tavily API. Shipped: `https://api.tavily.com`. |
 | `[web_search] exa_url` | `(none)` | Base address of the Exa API. Shipped: `https://api.exa.ai`. |
-| `[web_search] bing_url` | `(none)` | Base address of the Bing Web Search API. Shipped: `https://api.bing.microsoft.com`. |
 | `[web_search] ollama_url` | `(none)` | Base address of Ollama's hosted web search API, not a local Ollama. Shipped: `https://ollama.com`. |
 | `[web_search] zai_url` | `(none)` | Base address of the z.ai Web Search MCP server. Shipped: `https://api.z.ai`. |
 | `BRAVE_SEARCH_API_KEY` | `(none)` | Env-only credential; presence admits the `brave` and `brave_llm_context` providers. |
 | `TAVILY_API_KEY` | `(none)` | Env-only credential; presence admits the `tavily` provider. |
 | `EXA_API_KEY` | `(none)` | Env-only credential; presence admits the `exa` provider. |
-| `BING_SEARCH_API_KEY` | `(none)` | Env-only credential; presence admits the `bing_api` provider. |
-| `AZURE_BING_SEARCH_API_KEY` | `(none)` | Azure-issued alias with the same admission as `BING_SEARCH_API_KEY`. |
 | `OLLAMA_API_KEY` | `(none)` | Env-only credential; presence admits the `ollama` provider. |
 | `ZAI_API_KEY` | `(none)` | Env-only credential; the `zai` provider (z.ai Web Search MCP, GLM Coding Plan) reads it when named in `provider`, `provider_order` or `fallbacks`. It is not in the default order. A `zai` search is three requests, each under `timeout_sec`. The `glm-coding` model provider reads the same variable. |
 
@@ -236,14 +233,13 @@ Equivalent `runtime.toml` keys:
 [web_search]
 searxng_url = "http://127.0.0.1:8888"  # only where an instance answers
 provider = "auto"
-provider_order = "searxng,brave,tavily,exa,bing_api"
+provider_order = "searxng,brave,tavily,exa"
 fallbacks = "tavily,exa"
 timeout_sec = 15
 cache_ttl_sec = 900.0
 brave_url = "https://api.search.brave.com"
 tavily_url = "https://api.tavily.com"
 exa_url = "https://api.exa.ai"
-bing_url = "https://api.bing.microsoft.com"
 ollama_url = "https://ollama.com"
 zai_url = "https://api.z.ai"
 ```

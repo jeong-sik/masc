@@ -209,6 +209,23 @@ let test_removed_keeper_key_is_unknown () =
       (issue.severity = Keeper_runtime_config.Error)
   | issues -> failf "expected one issue, got %d" (List.length issues)
 
+let test_shipped_bing_address_is_ignored_after_provider_removal () =
+  with_clean_boot_overrides @@ fun () ->
+  with_base_path @@ fun base_path ->
+  let old_config = "[web_search]\nbing_url = \"https://api.bing.microsoft.com\"\n" in
+  write_toml base_path old_config;
+  (match Keeper_runtime_config.load_and_apply ~base_path with
+   | Ok count -> check int "retired key produces no boot override" 0 count
+   | Error failure ->
+     failf "old shipped config failed to load: %s"
+       (Keeper_runtime_config.load_failure_to_string failure));
+  let typo =
+    Keeper_runtime_config.validate_doc
+      (parse_or_fail "[web_search]\nbing_urll = \"https://api.bing.microsoft.com\"\n")
+  in
+  check bool "an unrelated key still fails validation" false
+    (Keeper_runtime_config.validation_report_is_valid typo)
+
 let test_future_schema_unknown_keeper_key_is_warning () =
   let report =
     Keeper_runtime_config.validate_doc
@@ -291,7 +308,7 @@ let with_env name value f =
 let answers_on_a_hosted_api (provider : Web_search_provider.t) =
   match provider with
   | Web_search_provider.Searxng -> false
-  | Web_search_provider.(Brave | Brave_llm_context | Tavily | Exa | Bing_api | Ollama | Zai) ->
+  | Web_search_provider.(Brave | Brave_llm_context | Tavily | Exa | Ollama | Zai) ->
     true
 
 let hosted_search_providers =
@@ -1465,6 +1482,8 @@ let () =
             test_current_schema_unknown_keeper_key_is_rejected
         ; test_case "removed Keeper key is unknown" `Quick
             test_removed_keeper_key_is_unknown
+        ; test_case "the old shipped Bing address is ignored" `Quick
+            test_shipped_bing_address_is_ignored_after_provider_removal
         ; test_case "future schema preserves unknown key as warning" `Quick
             test_future_schema_unknown_keeper_key_is_warning
         ; test_case "unrelated namespaces remain separately owned" `Quick

@@ -523,9 +523,6 @@ let test_aliases_and_the_names_that_are_no_provider () =
     "searx is searxng" true
     (Web_search_provider.of_label " SearX " = Some Web_search_provider.Searxng);
   Alcotest.(check bool)
-    "bing is bing_api" true
-    (Web_search_provider.of_label "bing" = Some Web_search_provider.Bing_api);
-  Alcotest.(check bool)
     "brave-llm-context is brave_llm_context" true
     (Web_search_provider.of_label "brave-llm-context" = Some Web_search_provider.Brave_llm_context);
   List.iter
@@ -537,7 +534,7 @@ let test_aliases_and_the_names_that_are_no_provider () =
 let test_the_default_order_leaves_out_the_grounded_provider () =
   Alcotest.(check (list string))
     "the chain a call starts from, before credentials filter it"
-    [ "searxng"; "brave"; "tavily"; "exa"; "bing_api"; "ollama" ]
+    [ "searxng"; "brave"; "tavily"; "exa"; "ollama" ]
     (List.map Web_search_provider.label Web_search_provider.default_order)
 
 let test_a_blank_credential_is_absent_and_a_set_one_is_read_trimmed () =
@@ -549,13 +546,6 @@ let test_a_blank_credential_is_absent_and_a_set_one_is_read_trimmed () =
     Alcotest.(check (option string))
       "the value is what a fetcher sends" (Some "tvly-fixture")
       (Web_search_provider.credential Web_search_provider.Tavily))
-
-let test_either_bing_variable_admits_bing () =
-  with_env "BING_SEARCH_API_KEY" "" (fun () ->
-    with_env "AZURE_BING_SEARCH_API_KEY" "azure-fixture" (fun () ->
-      Alcotest.(check (option string))
-        "the second name is read when the first is blank" (Some "azure-fixture")
-        (Web_search_provider.credential Web_search_provider.Bing_api)))
 
 let () =
   Alcotest.run
@@ -622,7 +612,5 @@ let () =
             test_the_default_order_leaves_out_the_grounded_provider
         ; Alcotest.test_case "a blank credential is absent, a set one is trimmed" `Quick
             test_a_blank_credential_is_absent_and_a_set_one_is_read_trimmed
-        ; Alcotest.test_case "either bing variable admits bing" `Quick
-            test_either_bing_variable_admits_bing
         ] )
     ]

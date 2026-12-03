@@ -864,7 +864,6 @@ let all =
   ; web_search_address_setting Web_search_provider.Brave
   ; web_search_address_setting Web_search_provider.Tavily
   ; web_search_address_setting Web_search_provider.Exa
-  ; web_search_address_setting Web_search_provider.Bing_api
   ; web_search_address_setting Web_search_provider.Ollama
   ; web_search_address_setting Web_search_provider.Zai
   ; setting
@@ -930,24 +929,6 @@ let all =
       ~consumers:[ "Tool_misc_web_search" ]
       ~category:Web_search
       "Exa API key (admits the exa provider)"
-  ; setting
-      ~effective:Credential_presence
-      ~env_name:"BING_SEARCH_API_KEY"
-      ~exposure:Env_only
-      ~value_kind:String
-      ~default:"(none)"
-      ~consumers:[ "Tool_misc_web_search" ]
-      ~category:Web_search
-      "Bing Search API key (admits the bing_api provider)"
-  ; setting
-      ~effective:Credential_presence
-      ~env_name:"AZURE_BING_SEARCH_API_KEY"
-      ~exposure:Env_only
-      ~value_kind:String
-      ~default:"(none)"
-      ~consumers:[ "Tool_misc_web_search" ]
-      ~category:Web_search
-      "Azure-issued Bing Search API key (same admission as BING_SEARCH_API_KEY)"
   ; setting
       ~effective:Credential_presence
       ~env_name:"OLLAMA_API_KEY"

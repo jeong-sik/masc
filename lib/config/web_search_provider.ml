@@ -4,7 +4,6 @@ type t =
   | Brave_llm_context
   | Tavily
   | Exa
-  | Bing_api
   | Ollama
   | Zai
 [@@deriving enumerate]
@@ -15,7 +14,6 @@ let label = function
   | Brave_llm_context -> "brave_llm_context"
   | Tavily -> "tavily"
   | Exa -> "exa"
-  | Bing_api -> "bing_api"
   | Ollama -> "ollama"
   | Zai -> "zai"
 ;;
@@ -27,7 +25,6 @@ let of_label raw =
   | "brave_llm_context" | "brave-llm-context" -> Some Brave_llm_context
   | "tavily" -> Some Tavily
   | "exa" -> Some Exa
-  | "bing" | "bing_api" -> Some Bing_api
   | "ollama" -> Some Ollama
   | "zai" | "z.ai" -> Some Zai
   | "auto" | "" -> None
@@ -43,7 +40,6 @@ let admission = function
   | Brave | Brave_llm_context -> Api_key [ "BRAVE_SEARCH_API_KEY" ]
   | Tavily -> Api_key [ "TAVILY_API_KEY" ]
   | Exa -> Api_key [ "EXA_API_KEY" ]
-  | Bing_api -> Api_key [ "BING_SEARCH_API_KEY"; "AZURE_BING_SEARCH_API_KEY" ]
   | Ollama -> Api_key [ "OLLAMA_API_KEY" ]
   | Zai -> Api_key [ "ZAI_API_KEY" ]
 ;;
@@ -63,7 +59,6 @@ let address_key = function
   | Brave | Brave_llm_context -> "web_search.brave_url"
   | Tavily -> "web_search.tavily_url"
   | Exa -> "web_search.exa_url"
-  | Bing_api -> "web_search.bing_url"
   | Ollama -> "web_search.ollama_url"
   | Zai -> "web_search.zai_url"
 ;;
@@ -73,7 +68,6 @@ let address_env_name = function
   | Brave | Brave_llm_context -> "MASC_WEB_SEARCH_BRAVE_URL"
   | Tavily -> "MASC_WEB_SEARCH_TAVILY_URL"
   | Exa -> "MASC_WEB_SEARCH_EXA_URL"
-  | Bing_api -> "MASC_WEB_SEARCH_BING_URL"
   | Ollama -> "MASC_WEB_SEARCH_OLLAMA_URL"
   | Zai -> "MASC_WEB_SEARCH_ZAI_URL"
 ;;
@@ -143,7 +137,7 @@ let admitted provider =
 
 let in_default_order = function
   | Brave_llm_context | Zai -> false
-  | Searxng | Brave | Tavily | Exa | Bing_api | Ollama -> true
+  | Searxng | Brave | Tavily | Exa | Ollama -> true
 ;;
 
 let default_order = List.filter in_default_order all

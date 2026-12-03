@@ -132,8 +132,6 @@ let test_web_search_credentials_are_registered_env_only () =
   [ "BRAVE_SEARCH_API_KEY"
   ; "TAVILY_API_KEY"
   ; "EXA_API_KEY"
-  ; "BING_SEARCH_API_KEY"
-  ; "AZURE_BING_SEARCH_API_KEY"
   ; "ZAI_API_KEY"
   ]
   |> List.iter (fun env_name ->

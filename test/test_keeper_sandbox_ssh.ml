@@ -495,7 +495,11 @@ let call_endpoint_fixture () =
           ; { endpoint with name = "mac-builder"; host = "mac.example"; user = "builder" }
           ; { endpoint with name = "solo-box"; host = "solo.example"; private_home = true }
           ; { endpoint with name = "solo-alias"; host = "SOLO.EXAMPLE" }
-          ; { endpoint with name = "other-port"; host = "solo.example"; port = 2222 }
+          ; { endpoint with
+              name = "other-port"
+            ; host = "solo.example"
+            ; port = endpoint.port + 1
+            }
           ]));
   base_path
 ;;

@@ -1,10 +1,11 @@
-; Swift and Kotlin types for native clients, from an ATD file
+; Swift and Kotlin types for native clients, and the OCaml lists of open wire
+; names the Linux client reads with, from an ATD file
 ; (RFC-native-keeper-chat-clients D2). The drift rules that compare the
 ; committed output with this tool live next to that output under apps/.
 
 (library
  (name atd_native)
- (modules native_ir naming swift_gen kotlin_gen)
+ (modules native_ir naming swift_gen kotlin_gen ocaml_gen)
  (libraries atd atdgen-runtime))
 
 (executable

@@ -1993,9 +1993,32 @@ describe('workspaces/knowledge', () => {
       resyncListeners.add(listener)
       return () => { resyncListeners.delete(listener) }
     })
+    const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1732430000 }
+    // Bodies that decode, so the reads hold values and a re-read must get past the cache.
+    const world = { ...envelope, data: {
+      source: 'world_memory_db',
+      ledger_state: 'available',
+      inventory: { ledger_sha256: 'mvcc-sha-1', claims_count: 1, facts_count: 1, conflicts_count: 0, excluded_count: 0 },
+      world_mvcc: { digest_revision: 1, digest_sha256: 'dig-1', edges_count: 0, index_count: 1, canonical_count: 1, wiki_count: 0, artifact_count: 0, resource_count: 0 },
+      claims: [{ claim_id: 'c-1', claim: 'main is squash-only', stage: 'canonical', supporting_keepers: ['sangsu'], support_count: 1, has_source_bound: true }],
+      active_conflicts: [],
+      briefing: { status: 'current', text: 'System healthy.', source_ids_count: 1, error: null, building_pass: null },
+      recent_batches: { status: 'available', error: null, last_committed_seq: 1, committed_changes_count: 0, incomplete_batches_count: 0, aborted_batches_count: 0, recent_changes: [] },
+      librarian_writers: { writers: 'running', error: 0, warn: 0, keepers: [] },
+    } }
+    const diff = { ...envelope, data: {
+      scope: { kind: 'world' },
+      range: { window: '24h', from_rev: 1, to_rev: 1, from_unix: null, to_unix: null },
+      counts: { total_claims_now: 1, added: 0, updated: 0, retracted: 0, incomplete_batches: 0, aborted_batches: 0 },
+      retrieval_heat: { status: 'complete', hot: 0, warm: 0, cold: 0, never_retrieved: 1, total_events: 0, unreadable_event_lines: 0 },
+      revisions: [], added: [], updated: [], retracted: [], unparseable_timestamps: 0,
+    } }
     const fetchedUrls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      fetchedUrls.push(String(input))
+      const url = String(input)
+      fetchedUrls.push(url)
+      if (url.startsWith('/api/v1/memory/world')) return jsonResponse(world)
+      if (url.startsWith('/api/v1/memory/diff')) return jsonResponse(diff)
       return jsonResponse({})
     }) as typeof fetch
     const reads = (path: string) => fetchedUrls.filter(url => url.startsWith(path)).length
@@ -2003,6 +2026,8 @@ describe('workspaces/knowledge', () => {
     render(html`<${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi()
     expect([reads('/api/v1/memory/world'), reads('/api/v1/memory/diff')]).toEqual([1, 1])
+    expect(container.textContent).toContain('MVCC World DB')
+    expect(container.textContent).not.toContain('조회 실패')
     expect(reconnectListeners.size).toBeGreaterThan(0)
 
     // What the observer does on a stream that may have left readers behind.

@@ -273,6 +273,8 @@ target, and break the work into Tasks. Follow the Goal and its linked Tasks in
 **Work**, shared discussion on **Knowledge → Board**, and conversations in
 **Keepers**.
 
+For shared reports and documents, open **Knowledge → Artifacts**. Each published revision has a link you can reopen or share with workspace members. [Publishing and sharing files](docs/design/report-artifacts.md#user-flow)
+
 A finished Task is submitted with evidence for verification. A Goal has its own
 completion check and final human confirmation; completed Tasks alone do not
 prove it. Claims record ownership; they do not lock files.

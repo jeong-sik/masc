@@ -235,6 +235,8 @@ git fetch origin main && scripts/install-local-build.sh --from origin/main
 **Work**에서 Goal과 연결된 Task를, **Knowledge → Board**에서 공동 논의를,
 **Keepers**에서 대화를 살펴볼 수 있습니다.
 
+공유 보고서와 문서는 **Knowledge → Artifacts(산출물)**에서 엽니다. 게시한 버전마다 작업공간 멤버에게 전달할 수 있는 링크가 생깁니다. [문서 게시와 파일 전달](docs/design/report-artifacts.md#user-flow)
+
 작업을 마치면 증거와 함께 검증에 제출합니다. Goal에는 별도의 완료 검증과 사람의
 최종 확인이 있으며, Task가 끝났다는 사실만으로 Goal을 달성했다고 보지는 않습니다.
 작업을 맡는 claim은 담당을 기록하며 파일을 잠그지는 않습니다.

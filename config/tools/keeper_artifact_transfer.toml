@@ -18,7 +18,7 @@ enum = ["export", "materialize", "host_list", "from_host", "to_host"]
 name = "path"
 type = "string"
 role = "path"
-description = "Relative sandbox file path. Required for every action except host_list."
+description = "File path relative to this Keeper's sandbox, such as reports/summary.md. export and to_host read this file; materialize and from_host write it. Required for every action except host_list."
 [[params]]
 name = "artifact"
 type = "string"

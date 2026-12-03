@@ -744,6 +744,54 @@ let test_full_roster_owns_the_displayed_page () =
       [Cmd.get_request_path Cmd.Get_keepers_roster] (roster_requests plans))
     [row 1, page 2, false; page 2, row 1, false; row 2, page 1, true; page 1, row 2, true]
 
+let test_work_entry_shares_the_current_planning_read () =
+  let m = on_workspace Nav.Runtime in
+  let read = Cmd.read_of_get ~epoch:m.epoch ~now:t0 Cmd.Get_planning in
+  let loading = Observed.reserve read Observed.unreported in
+  let sent =
+    { m with work = { m.work with planning_goals = loading; planning = loading } }
+  in
+  let count cmds =
+    List.length (List.filter (function
+      | Cmd.Http_get { req = Cmd.Get_planning; _ } -> true
+      | _ -> false) (Cmd.flatten cmds))
+  in
+  let work_key ~now m =
+    Update.step ~now m
+      (Msg.Key_event
+         { key = Keymap.Input.Char "2"; mods = { ctrl = false; alt = false; shift = false } })
+  in
+  let work, cmds = work_key ~now:t0 sent in
+  Alcotest.(check int) "Work joins the Goals and Tasks already out" 0 (count cmds);
+  let goals, _ =
+    Update.step ~now:t0 work
+      (Msg.Http_reply { epoch = work.epoch; reply = Msg.Reply_planning_goals [] })
+  in
+  let tasks, cmds = Update_nav.navigate_menu_target goals (Nav.Menu_work Nav.Work_tasks) in
+  Alcotest.(check int) "Tasks joins its outstanding call after Goals land" 0 (count cmds);
+  let check label expected cmds = Alcotest.(check int) label expected (count cmds) in
+  check "explicit refresh still reads" 1 (View_fetches.fetches_for_current_view ~force:true tasks);
+  check "the named backlog notice still reads" 1 (after_notice Wire_observer.Dataset_backlog tasks);
+  check "a notice during the call permits another read" 1
+    (View_fetches.fetches_for_current_view { tasks with work = Work_store.invalidate_planning tasks.work });
+  check "first key after an idle deadline rereads" 1 (snd (work_key ~now:read.deadline_ns goals));
+  check "the previous epoch cannot fill the view" 1
+    (View_fetches.fetches_for_current_view { tasks with epoch = Epoch.next tasks.epoch });
+  let snapshot : Wire_work.planning_snapshot = { goals = []; tasks = [] } in
+  let refreshing =
+    Observed.known ~observed_at:t0 snapshot |> Observed.invalidate |> Observed.reserve read
+  in
+  let plan_slot planning =
+    View_fetches.fetches_for_current_view { tasks with work = { tasks.work with planning } }
+  in
+  check "a current read also covers its previous stale rows" 0 (plan_slot refreshing);
+  check "a retryable Tasks failure is read again" 1
+    (plan_slot (Observed.failed ~reason:"HTTP 503" ~retryable:true ~at:t0));
+  let refused = Observed.failed ~reason:"HTTP 403" ~retryable:false ~at:t0 in
+  let unavailable = { tasks.work with planning_goals = refused; planning = Observed.unreported } in
+  check "a final Goals refusal holds even with no Tasks" 0
+    (View_fetches.fetches_for_current_view { tasks with work = unavailable })
+
 let () =
   Alcotest.run "notice_reads"
     [
@@ -794,6 +842,9 @@ let () =
           Alcotest.test_case "telemetry on Runtime still re-reads efficiency"
             `Quick test_telemetry_on_runtime_still_rereads_efficiency;
         ] );
+      ( "Work planning",
+        [ Alcotest.test_case "entry reuses only the current Goals and Tasks read" `Quick
+            test_work_entry_shares_the_current_planning_read ] );
       ( "schedule queue notices",
         [ Alcotest.test_case "invalidate a hidden schedule page" `Quick
             test_queue_notice_invalidates_hidden_schedule_page;

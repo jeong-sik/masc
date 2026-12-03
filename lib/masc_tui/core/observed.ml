@@ -24,10 +24,8 @@ let equal_read a b =
   && Clock.Mono.equal a.deadline_ns b.deadline_ns
   && Bool.equal a.invalidated b.invalidated
 
-(* [held] is still the read in flight when [next] is sent: an answer to it is
-   not dropped as another epoch's, and its call has not timed out yet. *)
-let still_out held ~next =
-  Epoch.equal held.epoch next.epoch && Clock.Mono.compare next.since_ns held.deadline_ns < 0
+let read_is_current ~epoch ~now r =
+  Epoch.equal r.epoch epoch && Clock.Mono.compare now r.deadline_ns < 0
 
 type server_refusal = Workspace_precondition | Server_starting of Server_boot.step option
 
@@ -148,10 +146,10 @@ let known ~observed_at data = Value { data; observed_at; freshness = Fresh; read
 let reserve next held =
   match held with
   | Unreported | Absent | Failed _ -> Loading next
-  | Loading r -> if still_out r ~next then held else Loading next
+  | Loading r -> if read_is_current ~epoch:next.epoch ~now:next.since_ns r then held else Loading next
   | Value v -> (
       match v.reading with
-      | Reading r when still_out r ~next -> held
+      | Reading r when read_is_current ~epoch:next.epoch ~now:next.since_ns r -> held
       | Reading _ | Idle | Read_failed _ -> Value { v with reading = Reading next })
 
 let supersede next held =

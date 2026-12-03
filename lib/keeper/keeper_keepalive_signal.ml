@@ -564,6 +564,21 @@ let record_board_attention_candidate
       err
 ;;
 
+(* The row is durable. Tell the cursor read, so it does not queue this event
+   again once a turn has consumed the row. *)
+let note_board_event_queued
+      ~(config : Workspace.config)
+      ~(meta : keeper_meta)
+      ~(signal : Board_dispatch.board_signal)
+      stimulus
+  =
+  Keeper_registry.record_board_event_queued
+    ~base_path:config.base_path
+    meta.name
+    ~cursor_token:(Keeper_board_attention_candidate.signal_cursor_token signal)
+    stimulus
+;;
+
 let deliver_addressed_board_signal
       ~(config : Workspace.config)
       ~(reason : Board_wake.wake_reason)
@@ -579,14 +594,17 @@ let deliver_addressed_board_signal
       stimulus
   with
   | Keeper_registry_event_queue.Stimulus_enqueued
-  | Keeper_registry_event_queue.Stimulus_already_present -> Ok ()
+  | Keeper_registry_event_queue.Stimulus_already_present ->
+    note_board_event_queued ~config ~meta ~signal:addressed.signal stimulus;
+    Ok ()
   | Keeper_registry_event_queue.Stimulus_shutdown_reserved operation_id ->
     Error (Keeper_registry_event_queue.shutdown_reserved_detail operation_id)
   | Keeper_registry_event_queue.Stimulus_storage_error detail -> Error detail
 ;;
 
 let retain_unavailable_board_routing ~(config : Workspace.config)
-      ~(meta : keeper_meta) ~(pending : Keeper_event_queue.stimulus)
+      ~(meta : keeper_meta) ~(signal : Board_dispatch.board_signal)
+      ~(pending : Keeper_event_queue.stimulus)
       (unavailable : Board_wake.board_unavailable)
   =
   match unavailable.error with
@@ -602,7 +620,8 @@ let retain_unavailable_board_routing ~(config : Workspace.config)
     (match Keeper_registry_event_queue.enqueue_stimulus_durable_result
        ~base_path:config.base_path meta.name pending with
      | Keeper_registry_event_queue.Stimulus_enqueued
-     | Keeper_registry_event_queue.Stimulus_already_present -> ()
+     | Keeper_registry_event_queue.Stimulus_already_present ->
+       note_board_event_queued ~config ~meta ~signal pending
      | Keeper_registry_event_queue.Stimulus_shutdown_reserved operation_id ->
        retention_failed
          (Keeper_registry_event_queue.shutdown_reserved_detail operation_id)
@@ -747,6 +766,7 @@ let wakeup_relevant_keeper_for_board_signal
                   retain_unavailable_board_routing
                     ~config
                     ~meta
+                    ~signal
                     ~pending:
                       (Board_wake.board_discoverable_routing_pending_stimulus
                          ~arrived_at:(Time_compat.now ())
@@ -856,6 +876,7 @@ let wakeup_relevant_keeper_for_board_signal
              retain_unavailable_board_routing
                ~config
                ~meta
+               ~signal
                ~pending:
                  (Board_wake.board_routing_pending_stimulus
                     ~sender_kind

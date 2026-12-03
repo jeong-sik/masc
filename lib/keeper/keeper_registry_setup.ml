@@ -587,6 +587,7 @@ let register_with_state_result
     ; message_sizes = Keeper_message_measurement_memo.owner ()
     ; board_cursor_ts = 0.0
     ; board_cursor_post_id = None
+    ; board_queued_events = []
     ; tool_usage = StringMap.empty
     ; transition_seq = 0
     ; waiting_for_inference = Atomic.make false
@@ -904,6 +905,7 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
     ; message_sizes = Keeper_message_measurement_memo.owner ()
     ; board_cursor_ts = 0.0
     ; board_cursor_post_id = None
+    ; board_queued_events = []
     ; tool_usage = StringMap.empty
     ; transition_seq = 0
     ; waiting_for_inference = Atomic.make false

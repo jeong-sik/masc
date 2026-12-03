@@ -565,6 +565,7 @@ let cleanup_tracking_entry current =
     tool_usage = StringMap.empty
   ; board_cursor_ts = 0.0
   ; board_cursor_post_id = None
+  ; board_queued_events = []
   }
 ;;
 
@@ -599,6 +600,67 @@ let set_board_cursor ~base_path name ts post_id =
       "%s: failed to set board cursor: %s"
       name
       (registry_entry_validation_error_to_string err)
+;;
+
+(* The cursor read replaces [set_board_cursor] when it moves the cursor over
+   events. It also drops the queued Board events the new cursor has passed, in
+   the same update: [update_entry] may run the function again on a newer entry,
+   so the list is rebuilt from the entry the function receives. *)
+let advance_board_cursor ~base_path name ~passed ts post_id =
+  match
+    update_entry ~base_path name (fun e ->
+      { e with
+        board_cursor_ts = ts
+      ; board_cursor_post_id = Some post_id
+      ; board_queued_events =
+          List.filter
+            (fun (queued : board_queued_event) -> not (passed queued.queued_cursor_token))
+            e.board_queued_events
+      })
+  with
+  | Ok () -> ()
+  | Error err ->
+    Log.Keeper.warn
+      "%s: failed to advance board cursor: %s"
+      name
+      (registry_entry_validation_error_to_string err)
+;;
+
+(* -- Board events the queue has taken ------------------------------ *)
+
+let board_event_recorded (entry : registry_entry) stimulus =
+  List.exists
+    (fun (queued : board_queued_event) ->
+       Keeper_event_queue.admission_identity_equal queued.queued_stimulus stimulus)
+    entry.board_queued_events
+;;
+
+let board_event_was_queued ~base_path name stimulus =
+  match StringMap.find_opt (registry_key ~base_path name) (Atomic.get registry) with
+  | None -> false
+  | Some entry -> board_event_recorded entry stimulus
+;;
+
+let record_board_event_queued ~base_path name ~cursor_token stimulus =
+  match cursor_token with
+  | None -> ()
+  | Some queued_cursor_token ->
+    (match StringMap.find_opt (registry_key ~base_path name) (Atomic.get registry) with
+     | None -> ()
+     | Some _ ->
+       let recorded = { queued_stimulus = stimulus; queued_cursor_token } in
+       (match
+          update_entry ~base_path name (fun e ->
+            if board_event_recorded e stimulus
+            then e
+            else { e with board_queued_events = recorded :: e.board_queued_events })
+        with
+        | Ok () -> ()
+        | Error err ->
+          Log.Keeper.warn
+            "%s: failed to record queued board event: %s"
+            name
+            (registry_entry_validation_error_to_string err)))
 ;;
 
 (* -- Tool usage tracking ------------------------------------------- *)

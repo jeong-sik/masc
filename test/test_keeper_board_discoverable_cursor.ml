@@ -453,6 +453,42 @@ let posts_met_by_cursor_read config meta =
   posts_after_cursor
 ;;
 
+(* Settle every pending row as one completed turn, as the heartbeat loop does
+   after a successful turn. A projection that fails after the commit would
+   leave the row in the transition outbox, where admission still finds it, so
+   only a fully acked row counts as consumed. Returns the number of rows. *)
+let complete_pending_turn config keeper_name =
+  let base_path = config.Workspace.base_path in
+  match Keeper_registry_event_queue.intake_selections_result ~base_path keeper_name with
+  | Error detail -> fail detail
+  | Ok selections ->
+    List.iter
+      (fun selection ->
+         match
+           Keeper_registry_event_queue.terminalize_pending_turn_completed_result
+             ~base_path
+             keeper_name
+             ~applied_at:(Unix.gettimeofday ())
+             ~selection
+         with
+         | Ok
+             (Keeper_registry_event_queue.Turn_source_acked
+                (Keeper_registry_event_queue.Acked _)) -> ()
+         | Ok
+             (Keeper_registry_event_queue.Turn_source_acked
+                (Keeper_registry_event_queue.Already_acked _)) ->
+           fail "the turn found its row already acked"
+         | Ok
+             (Keeper_registry_event_queue.Turn_source_acked
+                (Keeper_registry_event_queue.Ack_committed_followup_failed { detail; _ })) ->
+           fail detail
+         | Ok Keeper_registry_event_queue.Turn_selection_withdrawn ->
+           fail "the turn's row was withdrawn before it settled"
+         | Error detail -> fail detail)
+      selections;
+    List.length selections
+;;
+
 let test_a_keeper_written_mention_is_queued_once () =
   Eio_main.run @@ fun _env ->
   with_temp_workspace @@ fun config ->
@@ -503,6 +539,95 @@ let test_a_reply_on_a_keepers_own_post_is_queued_once () =
   check int "the cursor read meets the commented post" 1 (posts_met_by_cursor_read config owner);
   check (list string) "the cursor read finds that row already present" [ "immediate" ]
     (queued_urgencies config owner.name)
+;;
+
+(* The live hook queues a reply and a turn consumes the row before the cursor
+   read reaches that comment. The queue no longer holds the event, so the
+   cursor read must not queue it a second time. *)
+let test_a_live_row_consumed_before_the_cursor_read_is_not_queued_again () =
+  Eio_main.run @@ fun _env ->
+  with_temp_workspace @@ fun config ->
+  let owner = keeper_meta config "postowner" in
+  register config owner;
+  let post_id = thread_with_cursor_at_head config ~author:"postowner" ~meta:owner in
+  Board_dispatch.set_board_signal_hook (KKS.wakeup_relevant_keeper_for_board_signal ~config);
+  add_comment_by ~post_id ~author:"external" "an answer without a mention";
+  check int "the live hook queues the reply" 1 (queue_length config owner.name);
+  check int "a completed turn consumes that row" 1 (complete_pending_turn config owner.name);
+  check int "the consumed row leaves the queue" 0 (queue_length config owner.name);
+  check int "the cursor read meets the commented post" 1 (posts_met_by_cursor_read config owner);
+  check int "the cursor read does not queue the consumed reply again" 0
+    (queue_length config owner.name)
+;;
+
+(* A live enqueue the Keeper refuses leaves no row. The cursor read is then the
+   only producer, and it must deliver the event. The refusal is a shutdown
+   reservation, which the hook meets as [Stimulus_shutdown_reserved]. *)
+let test_a_refused_live_enqueue_is_delivered_by_the_cursor_read () =
+  Eio_main.run @@ fun _env ->
+  with_temp_workspace @@ fun config ->
+  let owner = keeper_meta config "postowner" in
+  register config owner;
+  let post_id = thread_with_cursor_at_head config ~author:"postowner" ~meta:owner in
+  Board_dispatch.set_board_signal_hook (KKS.wakeup_relevant_keeper_for_board_signal ~config);
+  let operation_id = Keeper_shutdown_types.Operation_id.generate () in
+  (match
+     Keeper_shutdown_intake_fence.begin_shutdown
+       ~base_path:config.base_path
+       ~keeper_name:owner.name
+       ~operation_id
+   with
+   | Keeper_shutdown_intake_fence.Reserved _ -> ()
+   | Keeper_shutdown_intake_fence.Already_reserved _ ->
+     fail "a fresh Keeper is already shutdown-fenced");
+  add_comment_by ~post_id ~author:"external" "an answer without a mention";
+  check int "the refused live enqueue leaves no row" 0 (queue_length config owner.name);
+  (match
+     Keeper_shutdown_intake_fence.rollback_shutdown
+       ~base_path:config.base_path
+       ~keeper_name:owner.name
+       ~operation_id
+   with
+   | Keeper_shutdown_intake_fence.Rolled_back -> ()
+   | Keeper_shutdown_intake_fence.Not_reserved
+   | Keeper_shutdown_intake_fence.Reserved_by_other _ ->
+     fail "the shutdown reservation did not roll back");
+  check int "the cursor read meets the commented post" 1 (posts_met_by_cursor_read config owner);
+  check int "the cursor read delivers what the live hook could not" 1
+    (queue_length config owner.name)
+;;
+
+(* One cursor read delivers a reply, then fails on a later post, so the cursor
+   stays before the reply. A turn consumes the row. The next read starts from
+   the same cursor and meets the reply again. The failure is a directory in
+   the place of the Keeper's attention ledger file, which the later post needs. *)
+let test_a_read_that_fails_after_a_delivery_does_not_queue_it_again () =
+  Eio_main.run @@ fun _env ->
+  with_temp_workspace @@ fun config ->
+  let base_path = config.base_path in
+  let owner = keeper_meta ~board_interests:[ "research" ] config "postowner" in
+  register config owner;
+  let post_id = thread_with_cursor_at_head config ~author:"postowner" ~meta:owner in
+  add_comment_by ~post_id ~author:"external" "an answer without a mention";
+  ignore
+    (get_created
+       (Board_dispatch.create_post ~author:"external-author" ~content:"new evidence"
+          ~title:"unaddressed research" ~body:"new evidence" ~visibility:Board.Internal
+          ~post_kind:Board.Human_post ()));
+  let cursor_before = Keeper_registry.get_board_cursor ~base_path owner.name in
+  let ledger = KBAC.ledger_path ~base_path ~keeper_name:owner.name in
+  Fs_compat.mkdir_p ledger;
+  (match Keeper_world_observation.collect_board_events ~base_path ~meta:owner with
+   | exception KBAC.Candidate_unavailable _ -> ()
+   | _ -> fail "the read did not fail on the later post");
+  remove_tree ledger;
+  check bool "the failed read left the cursor before the reply" true
+    (cursor_before = Keeper_registry.get_board_cursor ~base_path owner.name);
+  check int "the failed read delivered the reply" 1 (queue_length config owner.name);
+  check int "a completed turn consumes that row" 1 (complete_pending_turn config owner.name);
+  ignore (Keeper_world_observation.collect_board_events ~base_path ~meta:owner);
+  check int "the next read does not queue the consumed reply again" 0
+    (queue_length config owner.name)
 ;;
 
 (* No live hook here: the cursor read is the only producer. The first writer
@@ -1195,6 +1320,12 @@ let () =
             test_a_mention_stays_queued_once_after_its_writer_is_removed
         ; test_case "a reply on a Keeper's own post is queued once by live and catchup" `Quick
             test_a_reply_on_a_keepers_own_post_is_queued_once
+        ; test_case "a live row consumed before the cursor read is not queued again" `Quick
+            test_a_live_row_consumed_before_the_cursor_read_is_not_queued_again
+        ; test_case "a refused live enqueue is delivered by the cursor read" `Quick
+            test_a_refused_live_enqueue_is_delivered_by_the_cursor_read
+        ; test_case "a read that fails after a delivery does not queue it again" `Quick
+            test_a_read_that_fails_after_a_delivery_does_not_queue_it_again
         ; test_case "catchup alone reads who wrote" `Quick
             test_catchup_alone_reads_who_wrote
         ; test_case "a retained Keeper mention is the row catchup finds" `Quick

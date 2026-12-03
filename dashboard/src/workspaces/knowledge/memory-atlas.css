@@ -662,6 +662,7 @@
 
 .mg-atlas-record .mg-inspector-meta .mono { overflow-wrap: anywhere; }
 .mg-atlas-record .mg-flow .mg-inspector-claim {
+  scroll-margin-block-start: 1.5rem;
   color: var(--atlas-ink);
   font-size: 1.42rem;
   font-weight: 650;

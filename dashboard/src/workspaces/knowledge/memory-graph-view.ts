@@ -80,7 +80,7 @@ export interface MemoryGraphViewProps {
       readonly onClear: () => void
     }
     readonly replyContext?: {
-      readonly rail: ComponentChildren
+      readonly renderRail: (onDismiss: () => void) => ComponentChildren
       readonly version?: number
       readonly reveal: () => void
     }
@@ -926,6 +926,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const sharedClaimId = props.worldSelection?.claimId ?? null
   const selectionContext = props.worldSelection?.context
   const replyContext = props.worldSelection?.replyContext
+  const focusSelectedView = () => shellRef.current?.querySelector<HTMLButtonElement>('.mg-header [role="tab"][aria-selected="true"]')
+    ?.focus({ preventScroll: true })
   const selectedNodeId = props.worldSelection
     ? (sharedClaimId === null ? null : preparedGraph?.nodeIdsByRawId.get(sharedClaimId) ?? null)
     : localSelectedNodeId
@@ -1800,8 +1802,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
               <button type="button" aria-label="선택한 기억 또는 변경 지우기"
                 onClick=${() => {
                   selectionContext.onClear()
-                  shellRef.current?.querySelector<HTMLButtonElement>('.mg-header [role="tab"][aria-selected="true"]')
-                    ?.focus({ preventScroll: true })
+                  focusSelectedView()
                 }}>×</button>
             </div>` : html`<span class="mg-subtitle mono">${activeGraphLayout.subtitle}</span>`}
         </div>
@@ -1847,7 +1848,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         </div>
       </header>
 
-      ${replyContext?.rail}
+      ${replyContext?.renderRail(focusSelectedView)}
       ${!overviewTab && props.scopeControls}
 
       ${chronologyVisited && props.chronologyPane && html`

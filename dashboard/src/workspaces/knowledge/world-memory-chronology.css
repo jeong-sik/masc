@@ -490,6 +490,7 @@
   border-block-end: 1px solid var(--atlas-rule, var(--line-1));
   padding-block-end: 0.7rem;
   margin-block-start: -0.35rem;
+  scroll-margin-block-start: 1.5rem;
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
@@ -552,6 +553,9 @@
   margin-block-start: 0.2rem;
   text-wrap: pretty;
 }
+
+.wm-reply-link-origin > span { color: var(--fg-2); margin-inline-end: 0.28rem; }
+.wm-reply-link-origin > strong { font-weight: 550; }
 
 .wm-reply-link-actions {
   display: flex;

@@ -1293,23 +1293,6 @@ let test_task_transitions_emit_observability () =
            ; "transition", "start"
            ; "task_id", "task-001"
            ]);
-    (* The done transition is recorded under the acting agent. Nothing
-       synthesises a board-keeper approval: [Approve] is not a task action
-       ([Masc_domain.task_action] is Claim | Start | Done_action | Cancel |
-       Release | Submit_for_verification), and [task_action_of_transition] maps
-       every one of them, so [Custom "task_approve"] has no producer. Asserting
-       its absence alongside the real entry keeps a re-introduced self-approval
-       failing here, which is the boundary types_core.ml states as "A Keeper is
-       not a verifier". *)
-    (* [transition_done_r] routes a live task through [Submit_for_verification]
-       and then a completion authority's verdict, so the actor's last audited
-       transition is the submission. Nothing synthesises a board-keeper
-       approval: [Approve] is not a task action ([Masc_domain.task_action] is
-       Claim | Start | Done_action | Cancel | Release |
-       Submit_for_verification) and [task_action_of_transition] maps every one
-       of them, so [Custom "task_approve"] has no producer. Asserting its
-       absence keeps a re-introduced self-approval failing here, which is the
-       boundary types_core.ml states as "A Keeper is not a verifier". *)
     Alcotest.(check bool)
       "audit submission recorded"
       true
@@ -1325,14 +1308,18 @@ let test_task_transitions_emit_observability () =
            ; "task_id", "task-001"
            ]);
     Alcotest.(check bool)
-      "no approval is synthesised for the actor"
-      false
-      (List.exists
-         (fun (entry : Audit_log.audit_entry) ->
-            match entry.action with
-            | Audit_log.Custom "task_approve" -> true
-            | _ -> false)
-         audit_entries);
+      "completion records the assignee and the operator who approved it"
+      true
+      (audit_has_entry
+         audit_entries
+         ~agent_id:claude
+         ~action_pred:(function Audit_log.DoneTask -> true | _ -> false)
+         ~details:
+           [ "event_family", "task_transition"
+           ; "transition", "done"
+           ; "task_id", "task-001"
+           ; "authority", "operator-test"
+           ]);
     Alcotest.(check bool)
       "no approval is synthesised for a done transition"
       false

@@ -543,10 +543,6 @@ let test_snapshot_uses_receipt_runtime_model_when_decision_absent () =
        let snapshot = K.snapshot_json ~config ~meta in
        let open Yojson.Safe.Util in
        Alcotest.(check string)
-         "selected model falls back to receipt"
-         "receipt-model"
-         (snapshot |> member "active_model" |> to_string);
-       Alcotest.(check string)
          "active model falls back to receipt"
          "receipt-model"
          (snapshot |> member "active_model" |> to_string);

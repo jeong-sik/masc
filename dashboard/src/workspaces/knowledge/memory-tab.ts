@@ -191,7 +191,8 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const directRequestAccess = recoveryUnavailable ? 'shared' : canReadMember ? 'available' : 'unavailable'
   const activeWin: TimeWindow = timeWindow.value
   const epoch = sessionEpoch.value
-  const worldObs = resourceCache.observe<WorldMemoryBundle>(WORLD_KEY).value
+  const worldRead = resourceCache.observe<WorldMemoryBundle>(WORLD_KEY)
+  const worldObs = worldRead.value
   const diffObs = resourceCache.observe<WorldDiffViewModel>(memoryDiffKey(activeWin)).value
   const worldLate = useLateRead(worldObs)
   const diffLate = useLateRead(diffObs)
@@ -607,6 +608,10 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     <${WorldMemoryLinkContext} key=${JSON.stringify([epoch, activeReplyLink])} link=${activeReplyLink} claim=${linkedClaim}
       railRef=${replyContextRef} showCurrentText=${selectedClaimId !== activeReplyLink.claimId || linkedEvent !== null}
       diff=${linkedClaim && hasFreshWorld && diffObs.kind === 'value' && !diffObs.stale ? diffData : null}
+      isWorldCurrent=${() => {
+        const latest = worldRead.peek()
+        return world === (latest.kind === 'value' ? latest.data.world : null)
+      }}
       claims=${world?.claims ?? []} onStartChange=${() => { revealLinkedChange.current = true }} onOpenChange=${openLinkedChange}
       onOpenClaim=${() => {
         if (!linkedClaim) return

@@ -62,6 +62,11 @@ val truncate_to_width : max_width:int -> ?ellipsis:string -> string -> string
     within [max_width] terminal columns (appending [ellipsis], default ["…"],
     when truncated and space permits). *)
 
+val suffix_within_width : limit:int -> string -> string
+(** Keep the longest suffix of the sanitized text that fits within [limit]
+    terminal columns, cut on a grapheme cluster boundary. Returns [""] when
+    [limit <= 0]. No ellipsis is added. *)
+
 val pad_right : width:int -> string -> string
 (** Fit [s] to exactly [width] terminal display columns: truncate cleanly on a
     grapheme cluster boundary when wider than [width], or right-pad with ASCII

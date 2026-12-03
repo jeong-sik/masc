@@ -541,6 +541,22 @@ let truncate_to_width ~max_width ?(ellipsis = default_ellipsis) text =
           else if String.length ell = 0 then String.sub clean 0 !cut_offset
           else String.sub clean 0 !cut_offset ^ ell
 
+(* Single-pass O(N) grapheme-cluster-safe suffix slicer keeping display width <= limit. *)
+let suffix_within_width ~limit s =
+  if limit <= 0 then ""
+  else
+    let clean, clusters = segment s in
+    let rec take_rev acc_w start_i = function
+      | [] -> start_i
+      | (c : cluster) :: rest ->
+          if acc_w + c.cell_width <= limit then
+            take_rev (acc_w + c.cell_width) c.start_offset rest
+          else start_i
+    in
+    let clen = String.length clean in
+    let start_i = take_rev 0 clen (List.rev clusters) in
+    String.sub clean start_i (clen - start_i)
+
 let pad_right ~width text =
   if width <= 0 then ""
   else

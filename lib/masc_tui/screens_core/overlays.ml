@@ -7,22 +7,6 @@ open Masc_tui_store
 
 let caps = Presenter.default_capabilities
 
-(* Single-pass O(N) grapheme-cluster-safe suffix slicer keeping display width <= limit. *)
-let suffix_within_width ~limit s =
-  if limit <= 0 then ""
-  else
-    let clean, clusters = Grapheme.segment s in
-    let rec take_rev acc_w start_i = function
-      | [] -> start_i
-      | (c : Grapheme.cluster) :: rest ->
-          if acc_w + c.cell_width <= limit then
-            take_rev (acc_w + c.cell_width) c.start_offset rest
-          else start_i
-    in
-    let clen = String.length clean in
-    let start_i = take_rev 0 clen (List.rev clusters) in
-    String.sub clean start_i (clen - start_i)
-
 (* ---------- Shared Modal Geometry Helpers ---------- *)
 
 let center_rect ~(outer : Rect.t) ~w ~h =
@@ -1301,7 +1285,7 @@ let draw_grouped_section_form grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
                     let keep_before = Int.max 1 ((budget * 2) / 3) in
                     let head_s =
                       if Grapheme.display_width before > keep_before then
-                        "…" ^ suffix_within_width ~limit:keep_before before
+                        "…" ^ Grapheme.suffix_within_width ~limit:keep_before before
                       else before
                     in
                     Grapheme.truncate_to_width ~max_width:val_w
@@ -2601,7 +2585,7 @@ let render_incidents_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           if Grapheme.display_width s <= max_w then s
           else
             let keep = Int.max 1 (max_w - 1) in
-            "…" ^ suffix_within_width ~limit:keep s
+            "…" ^ Grapheme.suffix_within_width ~limit:keep s
         in
         let max_q_w = Int.max 8 (hdr_r.w / 2) in
         let filter_pill, filter_st =

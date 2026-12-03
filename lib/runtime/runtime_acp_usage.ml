@@ -72,6 +72,13 @@ let valid_usage_counts span input output =
   | Counts_per_session, _, _ -> false
 ;;
 
+(* Publishing a negative cumulative count as zero would reset the spend cursor. *)
+let stream_primary_count ~span = function
+  | Some n when n < 0 ->
+    (match span with Counts_per_session -> None | Counts_per_prompt -> Some 0)
+  | count -> count
+;;
+
 let decode_payload ~channel ~span fields =
   let count key = Json_util.get_int fields key in
   let input = count "inputTokens" in

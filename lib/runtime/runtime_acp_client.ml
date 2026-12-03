@@ -1913,15 +1913,18 @@ let parse_session_update_with ~driver ?managed_schema_root ?mcp_server_name ?mer
     let used = json_int_opt "used" update |> nonneg_opt in
     let size = json_int_opt "size" update |> nonneg_opt in
     let meta = json_field "_meta" update in
-    let meta_first keys =
-      Option.bind meta (fun m -> List.find_map (fun k -> json_int_opt k m) keys) |> nonneg_opt
+    let meta_value keys =
+      Option.bind meta (fun m -> List.find_map (fun k -> json_int_opt k m) keys)
     in
+    let span = (profile_of_driver driver).usage_count_span in
+    let primary_count keys = Runtime_acp_usage.stream_primary_count ~span (meta_value keys) in
+    let meta_first keys = nonneg_opt (meta_value keys) in
     Some
       (Usage_updated
          { used
          ; size
-         ; prompt_tokens = meta_first [ "promptTokens"; "inputTokens" ]
-         ; completion_tokens = meta_first [ "completionTokens"; "outputTokens" ]
+         ; prompt_tokens = primary_count [ "promptTokens"; "inputTokens" ]
+         ; completion_tokens = primary_count [ "completionTokens"; "outputTokens" ]
          ; cached_tokens = meta_first [ "cachedTokens"; "cachedReadTokens" ]
          ; cached_write_tokens = meta_first [ "cachedWriteTokens" ]
          ; thought_tokens = meta_first [ "thoughtTokens" ]

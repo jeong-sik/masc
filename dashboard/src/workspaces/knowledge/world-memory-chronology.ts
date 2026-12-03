@@ -36,6 +36,7 @@ interface ChronologyProps {
   readonly onOpenEventClaim: (event: WorldMemoryChronicleEvent) => void
   readonly view: WorldMemoryChronologyView
   readonly onViewChange: (view: WorldMemoryChronologyView) => void
+  readonly revealRequest?: number
   readonly selectedChange: WorldMemoryChronologySelection | null
   readonly selectedClaimId: string | null
   readonly relationLookup?: { readonly status: WorldMemoryRelationLookupStatus; readonly seq: number }
@@ -382,7 +383,7 @@ export function WorldMemoryHistoryCoverage({ coverage }: {
 
 export function WorldMemoryChronology({
   chronology, diff, window, onWindowChange, status, onOpenEventClaim, view, onViewChange,
-  selectedChange, selectedClaimId, onSelectEvent, relationLookup,
+  selectedChange, selectedClaimId, onSelectEvent, relationLookup, revealRequest,
 }: ChronologyProps) {
   const [draft, setDraft] = useState<{ readonly window: TimeWindow; readonly filter: Filter }>({ window, filter: EMPTY_FILTER })
   const slicePosition = useRef<WorldMemoryTimeSlicePosition>({})
@@ -525,12 +526,12 @@ export function WorldMemoryChronology({
           ${view === 'lanes' && filteredChronology && html`
             <${WorldMemoryKeeperLanes} chronology=${filteredChronology} window=${window}
               selectedEventKey=${selectedEvent?.key ?? null} selectedClaimId=${selectedChange || relationLookup ? null : selectedClaimId}
-              onSelectEvent=${onSelectEvent} position=${lanePosition} />
+              onSelectEvent=${onSelectEvent} position=${lanePosition} revealRequest=${revealRequest} />
           `}
           ${view === 'slices' && filteredChronology && html`
             <${WorldMemoryTimeSlices} chronology=${filteredChronology} window=${window}
               selectedEventKey=${selectedEvent?.key ?? null} selectedClaimId=${selectedChange || relationLookup ? null : selectedClaimId}
-              onSelectEvent=${onSelectEvent} selectedDetail=${selectedDetail} position=${slicePosition} />
+              onSelectEvent=${onSelectEvent} selectedDetail=${selectedDetail} position=${slicePosition} revealRequest=${revealRequest} />
           `}
           ${view !== 'slices' && selectedDetail}
           ${!selectedChange && !relationLookup && selectedClaimId !== null && !selectedEvent && html`

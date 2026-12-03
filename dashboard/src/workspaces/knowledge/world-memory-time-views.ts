@@ -17,6 +17,7 @@ interface TimeViewProps {
   readonly selectedEventKey: string | null
   readonly selectedClaimId: string | null
   readonly onSelectEvent: (event: Change) => void
+  readonly revealRequest?: number
 }
 
 type DatedChange = Change & { readonly timestampSec: number }
@@ -176,6 +177,7 @@ interface KeeperLaneBrowse {
   readonly window: TimeWindow
   readonly eventKey: string | null
   readonly claimId: string | null
+  readonly revealRequest: number | undefined
   readonly page: number | null
   readonly mark: LaneMark | null
 }
@@ -251,7 +253,7 @@ export function WorldMemoryKeeperLanes(props: KeeperLanesProps) {
   const lanes = useMemo(() => groupByKeeper(dated), [dated])
   const laneScroll = useRef<HTMLDivElement>(null)
   const focusedMark = useRef<{ button: HTMLButtonElement; mark: LaneMark } | null>(null)
-  const { selectedEventKey, selectedClaimId } = props
+  const { selectedEventKey, selectedClaimId, revealRequest } = props
   const anchor = selectedEventKey ?? selectedClaimId
   const selectedLaneIndex = useMemo(() => anchor === null ? -1 : lanes.findIndex(({ changes }) =>
     changes.some((event) => changeSelected(event, { selectedEventKey, selectedClaimId }))),
@@ -265,7 +267,7 @@ export function WorldMemoryKeeperLanes(props: KeeperLanesProps) {
     return saved.events === props.chronology.events ? saved : { ...saved, page: null }
   })
   const browsing = draft?.window === props.window && draft.eventKey === selectedEventKey
-    && draft.claimId === selectedClaimId ? draft : null
+    && draft.claimId === selectedClaimId && (selectedLaneIndex < 0 || draft.revealRequest === revealRequest) ? draft : null
   const activeMark = browsing?.mark ?? null
   const restoredLane = useMemo(() => {
     if (activeMark === null || domain === null || browsing?.events === props.chronology.events) return null
@@ -284,7 +286,7 @@ export function WorldMemoryKeeperLanes(props: KeeperLanesProps) {
   const page = Math.min(restoredLane?.page ?? browsing?.page ?? targetPage, Math.max(0, total - 1))
   const rememberBrowse = (page: number | null, mark: LaneMark | null) => {
     const next = { events: props.chronology.events, window: props.window,
-      eventKey: selectedEventKey, claimId: selectedClaimId, page, mark }
+      eventKey: selectedEventKey, claimId: selectedClaimId, revealRequest, page, mark }
     setDraft(next)
     if (props.position) props.position.current.browse = next
   }
@@ -385,6 +387,7 @@ interface SliceBrowse {
   readonly window: TimeWindow
   readonly eventKey: string | null
   readonly claimId: string | null
+  readonly revealRequest: number | undefined
   readonly timestampSec: number
 }
 
@@ -573,7 +576,7 @@ export function WorldMemoryTimeSlices(props: TimeSlicesProps) {
   const { dated, domain, undated } = useTimeData(props.chronology)
   const slices = useMemo(() => buildSlices(dated, domain, props.window), [dated, domain, props.window])
   const [draft, setDraft] = useState<SliceBrowse | null>(props.position?.current.period ?? null)
-  const { selectedEventKey, selectedClaimId } = props
+  const { selectedEventKey, selectedClaimId, revealRequest } = props
   const anchor = selectedEventKey ?? selectedClaimId
   const { newestIndex, focus } = useMemo((): { newestIndex: number; focus: SliceFocus | null } => {
     let newestIndex = -1
@@ -593,7 +596,7 @@ export function WorldMemoryTimeSlices(props: TimeSlicesProps) {
   // Use a point in the browsed period so a rolling window cannot silently
   // move the user's choice to a different time of day.
   const browsedIndex = draft?.window === props.window && draft.eventKey === selectedEventKey
-    && draft.claimId === selectedClaimId
+    && draft.claimId === selectedClaimId && (!focus || draft.revealRequest === revealRequest)
     ? slices.findIndex(({ start, end }, index) => draft.timestampSec >= start
       && (draft.timestampSec < end || (index === slices.length - 1 && draft.timestampSec === end)))
     : -1
@@ -602,7 +605,7 @@ export function WorldMemoryTimeSlices(props: TimeSlicesProps) {
   const choose = (index: number) => {
     const { start, end } = slices[index]!
     const period = { window: props.window, eventKey: selectedEventKey, claimId: selectedClaimId,
-      timestampSec: start + (end - start) / 2 }
+      revealRequest, timestampSec: start + (end - start) / 2 }
     setDraft(period)
     if (props.position) props.position.current.period = period
   }

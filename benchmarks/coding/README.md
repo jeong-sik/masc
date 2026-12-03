@@ -36,6 +36,17 @@ Contracts enforced by `test/test_coding_eval_cases.ml` (no LLM involved):
 3. Overlaying `solution/` onto the workspace copy makes `verify.sh` exit 0 —
    the task is solvable and the verify script measures the right thing.
 
+A case whose prompt asks the worker to run a check after editing declares
+`worker_check` as the interpreter and a protected workspace file, for example
+`["bash", "check.sh"]`. The independent grader still produces `passed`.
+The report's `acceptance_with_worker_check` also requires a successful worker
+Execute in the case workspace on the candidate captured by the grader. A
+complete trace can show a skipped check. An unavailable trace, a compound
+shell command, or a missing workspace observation leaves the check unreported.
+Older rows for cases that require a check have unknown check coverage.
+Token and price per accepted episode include the cost of unsuccessful tries.
+The ratio is reported when the denominator and the corresponding usage are known.
+
 ## Running
 
 The driver builds the server and report executable once before capturing their SHA-256 digests. Set `CODING_EVAL_SKIP_BUILD=1` to use existing executables at `_build/default/bin/main_eio.exe` and `_build/default/test/coding_eval_report_cli.exe`. A relative `DUNE_BUILD_DIR` resolves from the project root and an absolute one is used directly. Each invocation privately copies both executables before capturing their digests and uses those copies through scoring. The live runtime configuration must reproduce its original bytes after removing the exact per-episode assignments written by Keeper creation.

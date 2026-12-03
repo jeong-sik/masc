@@ -20,7 +20,7 @@ prefix=$(CDPATH= cd -- "$prefix" && pwd)
 # native/ except the test-* harnesses that alphatex-native.yml runs. A
 # hand-kept list leaves a new module behind, as install-pele.sh did with
 # chart.mjs (#55344, #55516).
-runtime_files='package.json pnpm-lock.yaml native/Info.plist studio-web/studio.mjs studio-web/piano-roll.mjs studio-web/cubase-project.mjs studio-web/studio.css'
+runtime_files='package.json pnpm-lock.yaml native/Info.plist studio-web/studio.mjs studio-web/audio-editor.mjs studio-web/piano-roll.mjs studio-web/cubase-project.mjs studio-web/studio.css'
 for path in "$repo_root"/tools/alphatex/*.mjs "$repo_root"/tools/alphatex/*.py "$repo_root"/tools/alphatex/native/*.swift; do
   name=${path#"$repo_root/tools/alphatex/"}
   case $name in
@@ -46,9 +46,11 @@ if [ ! -f "$support_dir/.installed" ]; then
   mkdir -p "$support_dir"
   mkdir -p "$support_dir/native" "$support_dir/studio-web"
   for file in $runtime_files; do
+    [ "$file" != studio-web/studio.mjs ] || continue # published atomically by the bundler below
     install -m 644 "$repo_root/tools/alphatex/$file" "$support_dir/$file"
   done
   pnpm --dir "$support_dir" install --prod --frozen-lockfile
+  node "$support_dir/bundle-studio.mjs" "$repo_root/tools/alphatex/studio-web/studio.mjs"
   # Load the copied music entry points as well as the native score backend.
   # A renderer-only probe cannot detect a missing music module in this bundle.
   node --input-type=module -e '

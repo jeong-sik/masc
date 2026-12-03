@@ -47,6 +47,17 @@ test('declared installed music bundle loads its real editors and cannot borrow m
     // Only third-party dependencies are shared. Every relative application
     // module must resolve inside the copied runtime in a fresh Node process.
     await symlink(join(source,'node_modules'),join(root,'node_modules'),process.platform === 'win32' ? 'junction' : 'dir')
+    const bundled = spawnSync(process.execPath, [join(root, 'bundle-studio.mjs'), join(source, 'studio-web', 'studio.mjs')], { cwd: root, encoding: 'utf8' })
+    assert.equal(bundled.status, 0, bundled.stderr)
+    // The deployed host only needs to serve the entry module and stylesheet.
+    for (const name of ['audio-editor.mjs', 'piano-roll.mjs', 'cubase-project.mjs']) {
+      await rename(join(root, 'studio-web', name), join(root, 'studio-web', name + '.offline'))
+    }
+    const entry = await readFile(join(root, 'studio-web', 'studio.mjs'))
+    // A data URL has no sibling files; module initialization catches external
+    // static imports. The bundle step resolves the lazy editor imports too.
+    const web = await import('data:text/javascript;base64,' + entry.toString('base64'))
+    assert.equal(typeof web.mountStudio, 'function')
     const complete = run()
     assert.equal(complete.status,0,complete.stderr)
     for (const file of ['tick-units.mjs','note-quantize.mjs','note-overlap.mjs']) {

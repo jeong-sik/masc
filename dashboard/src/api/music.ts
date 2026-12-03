@@ -95,15 +95,16 @@ export async function bindMusicCommands(signal?: AbortSignal) {
   const observed = await readWorkspacePrecondition(signal)
   if (!observed.ok) throw new Error(observed.error.message)
   const expected_workspace = toExpectedWorkspaceBody(observed.value)
-  return async <T>(body: Record<string, unknown>): Promise<T> => {
+  return async <T>(body: Record<string, unknown>, requestSignal?: AbortSignal): Promise<T> => {
     if (signal?.aborted || epoch !== currentSessionEpoch()) throw new Error('작업공간이 바뀌었습니다.')
-    return musicCommand<T>({ ...body, expected_workspace }, signal)
+    const lifetime = signal && requestSignal ? AbortSignal.any([signal, requestSignal]) : signal ?? requestSignal
+    return musicCommand<T>({ ...body, expected_workspace }, lifetime)
   }
 }
 
 async function musicCommand<T>(body: unknown, signal?: AbortSignal): Promise<T> {
   const res = await apiMutate<Reply<T>>('POST', '/api/v1/music/command', body, { signal })
-  if (!res.ok) throw Object.assign(new Error(res.error.message), { code: res.error.code ?? res.error.kind })
+  if (!res.ok) throw Object.assign(new Error(res.error.message), { code: res.error.code ?? res.error.kind, status: res.error.status })
   if (res.value?.ok === false) throw Object.assign(new Error(res.value.error), { code: res.value.code })
   if (res.value?.ok !== true) throw new Error('Music 응답을 읽을 수 없습니다.')
   return res.value.value

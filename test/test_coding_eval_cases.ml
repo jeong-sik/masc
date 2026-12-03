@@ -443,6 +443,44 @@ let report_of_rows rows =
   | Error message -> Alcotest.failf "report refused: %s" message
 ;;
 
+let test_post_edit_check_acceptance () =
+  let base n = row_json ~run_index:n ~status:"ok" ~verify_exit:(Some 0)
+      ~passed:true ~settled_tokens:(10, 2) ~cost_usd:(Some 0.5) () in
+  let receipt n fields = match base n with
+    | `Assoc row -> `Assoc (("worker_check", `Assoc fields) :: row)
+    | _ -> fail "row fixture must be an object" in
+  let ran code = ["state", `String "ran"; "exit_code", `Int code;
+                  "tool_use_id", `String "check"; "workspace_version", `String (String.make 64 '0')] in
+  let rows = [receipt 1 (ran 0); receipt 2 (ran 1); receipt 3 ["state", `String "not_run"]] in
+  let result rows = report_of_rows (List.map decode_report_row rows)
+    |> Coding_eval_report.report_json in
+  let open Yojson.Safe.Util in
+  let totals report = report |> member "cohorts" |> to_list |> List.hd
+      |> member "acceptance_with_worker_check" in
+  let report = result rows in
+  check int "three correct artifacts" 3 (report |> member "passed_runs" |> to_int);
+  let measured = totals report in
+  check int "one correct artifact with a successful worker check" 1 (measured |> member "accepted" |> to_int);
+  check int "skipped and failed checks are incomplete" 2 (measured |> member "incomplete" |> to_int);
+  check (float 0.) "all three episodes contribute tokens" 30.
+    (measured |> member "input_tokens_per_accepted_episode" |> to_float);
+  check (float 0.) "all three episodes contribute cost" 1.5
+    (measured |> member "cost_usd_per_accepted_episode" |> to_float);
+  let partial = totals (result (base 4 :: receipt 5 ["state", `String "unreported"] :: rows)) in
+  check int "an older row and a missing trace have unknown checks" 2 (partial |> member "unreported" |> to_int);
+  check bool "unknown acceptance leaves the ratio unknown" true
+    (partial |> member "input_tokens_per_accepted_episode" = `Null);
+  check bool "receipt without an exit and workspace cannot assert a run" true
+    (Result.is_error (Coding_eval_report.row_of_json (receipt 6 ["state", `String "ran"])));
+  let row = decode_report_row (receipt 7 ["state", `String "not_required"]) in
+  check bool "a row cannot drop the declared check" true
+    (Result.is_error (Coding_eval_report.build_suite ~cases:(loaded_cases ()) ~rows:[row] ~k:1));
+  let case = List.find (fun (c : Coding_eval_case.t) -> c.id = row.case_id) (loaded_cases ()) in
+  let without_check = { case with worker_check = None } in
+  check bool "existing cases without a requested check retain artifact acceptance" true
+    (Coding_eval_report.acceptance without_check (decode_report_row (base 8)) = Ok Accepted)
+;;
+
 let test_report_separates_model_memory_and_experiment () =
   let row ?provider ?model ?memory_mode ?experiment_digest passed =
     row_json ?provider ?model ?memory_mode ?experiment_digest
@@ -873,7 +911,8 @@ let () =
         ; test_case "case.json accepts a build probe" `Quick test_case_json_accepts_build
         ] )
     ; ( "report"
-      , [ test_case "fixed rows pipeline" `Quick test_report_pipeline_on_fixed_rows
+      , [ test_case "counts requested worker checks independently of artifact pass" `Quick test_post_edit_check_acceptance
+        ; test_case "fixed rows pipeline" `Quick test_report_pipeline_on_fixed_rows
         ; test_case "model memory and experiment cohorts stay separate" `Quick
             test_report_separates_model_memory_and_experiment
         ; test_case "solved-task cost includes failures and unknown coverage" `Quick

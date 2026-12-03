@@ -142,7 +142,8 @@ let of_json json =
            Error
              "test_files must not be empty (omit the key for the default \
               [\"check.sh\"])"
-         | other -> other)
+         | Ok (_ :: _ as paths) -> Ok paths
+         | Error reason -> Error reason)
       | Some _ -> Error "test_files must be an array of strings"
     in
     let* worker_check =

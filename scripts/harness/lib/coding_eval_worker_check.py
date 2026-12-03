@@ -3,10 +3,8 @@
 import argparse
 import hashlib
 import json
-import os
-from pathlib import Path, PurePosixPath
 import shlex
-import tempfile
+from pathlib import Path, PurePosixPath
 
 import coding_eval_sandbox as sandbox
 
@@ -27,7 +25,11 @@ def trace_stream(traces):
     active = None
     used = set()
     for seq, row in enumerate(rows, 1):
-        if row["seq"] != seq or row["session_id"] != session or row["worker_run_id"] != worker:
+        if (row["trace_version"] != 4 or row["seq"] != seq or row["session_id"] != session
+                or row["worker_run_id"] != worker or not session or not worker):
+            raise ValueError("unsupported, incomplete or mixed worker trace")
+        if ((row["record_type"] == "run_started" and seq != 1)
+                or (row["record_type"] == "run_finished" and seq != len(rows))):
             raise ValueError("incomplete or mixed worker trace")
         if row["record_type"] == "tool_execution_started":
             if active is not None or row["tool_use_id"] in used:
@@ -57,9 +59,8 @@ def observe(workspace, traces, run):
     receipt = witness_file(run, operation, rows[0], seq)
     if receipt.is_file():
         return
-    with tempfile.TemporaryDirectory(prefix="masc-worker-check-") as temporary:
-        observation = {}
-        sandbox.copy_tree(workspace, Path(temporary) / "workspace", observation=observation)
+    observation = {}
+    sandbox.copy_tree(workspace, None, observation=observation)
     again, latest, active = trace_stream(traces)
     if (active is None and latest and latest[-1][1]["seq"] == seq
             and again[0] == rows[0] and again[-1]["record_type"] != "run_finished"):
@@ -69,43 +70,22 @@ def observe(workspace, traces, run):
                                        "version": sandbox.workspace_version(observation)})
 
 
-def simple_argv(args):
-    if args.get("run_in_background") is True:
-        return None
-    if "argv" in args and "command" not in args:
-        value = args["argv"]
-        return value if isinstance(value, list) and all(isinstance(x, str) for x in value) else None
-    value = args.get("command")
-    if not isinstance(value, str) or "argv" in args:
-        return None
-    # Accept literal shell words. Expansion, redirection and compound commands
-    # can still run a check, but their process status cannot identify its result.
-    if any(char in value for char in ";|&<>$`*?[]{}()\\\n\r#~"):
-        return None
-    try:
-        return shlex.split(value)
-    except ValueError:
-        return None
-
-
-def command_kind(args, declared):
-    words = simple_argv(args)
-    if not words:
-        return "unknown"
-    program, file = declared
-    if (len(words) == 2 and words[0] in (program, "/bin/" + program, "/usr/bin/" + program)
-            and words[1] in (file, "./" + file)):
-        return "check"
-    # These direct builtin/system commands do not invoke another program.
-    if words[0] in ("pwd", "/bin/pwd", "true", "/bin/true", "echo", "/bin/echo"):
-        return "other"
-    if words[0] in ("ls", "/bin/ls") and all(x in ("-l", "-a", "-la", "-al", ".") for x in words[1:]):
-        return "other"
-    return "unknown"
+def is_declared_check(args, declared):
+    """Only a direct invocation supplies the declared program's own exit."""
+    if not isinstance(args, dict) or args.get("run_in_background", False) is not False:
+        return False
+    program, script = declared
+    direct = [[exe, path] for exe in (program, "/bin/" + program, "/usr/bin/" + program)
+              for path in (script, "./" + script)]
+    if "argv" in args:
+        return "command" not in args and args["argv"] in direct
+    if args.get("shell") not in (None, "bash", "sh", "/bin/bash", "/bin/sh"):
+        return False
+    return args.get("command") in (shlex.join(words) for words in direct)
 
 
 def exit_at_workspace(row, keeper):
-    if row.get("tool_error") is not False:
+    if type(row.get("tool_error")) is not bool:
         return None
     try:
         body = json.loads(row["tool_result"])
@@ -123,9 +103,28 @@ def exit_at_workspace(row, keeper):
         return None
     code = status.get("code")
     if (status.get("kind") != "exit" or type(code) is not int or not 0 <= code <= 255
-            or body.get("ok") is not (code == 0)):
+            or body.get("ok") is not (code == 0) or (code == 0 and row["tool_error"])):
         return None
     return code
+
+
+def check_receipt(run, operation_id, worker, witnesses, start, finish, keeper):
+    code = exit_at_workspace(finish, keeper)
+    if code is None or not witnesses:
+        return {"state": "unreported"}
+    candidate = read(run / "verify-receipt.json")["inputs"].get("worker_workspace", {})
+    version = candidate.get("version")
+    if (not isinstance(version, str) or candidate.get("protected_unchanged") is not True
+            or candidate.get("changed") is not True):
+        return {"state": "unreported"}
+    for seq in reversed(witnesses):
+        path = witness_file(run, operation_id, worker, seq)
+        expected = {"operation_id": operation_id, "session_id": worker["session_id"],
+                    "worker_run_id": worker["worker_run_id"], "last_tool_seq": seq, "version": version}
+        if path.is_file() and read(path) == expected:
+            return {"state": "ran", "exit_code": code, "tool_use_id": start["tool_use_id"],
+                    "workspace_version": version}
+    return {"state": "unreported"}
 
 
 def classify(case, traces, run, keeper):
@@ -138,50 +137,33 @@ def classify(case, traces, run, keeper):
     operation = read(run / "operation-final.json")
     admission = read(run / "msg-submit.json")
     rows, calls, active = trace_stream(traces)
+    capture_file = run / "worker-turn.json"
+    capture = read(capture_file if capture_file.is_file() else run / "last-prompt.json")
     if (active is not None or rows[-1]["record_type"] != "run_finished"
-            or operation["operation_id"] != admission["operation_id"]
-            or operation["outcome_ref"] != rows[0]["session_id"] + "#1"
-            or not isinstance(rows[0].get("prompt"), str)
-            or not rows[0]["prompt"].startswith(case["prompt"])
+            or not operation.get("operation_id") or operation["operation_id"] != admission["operation_id"]
+            or not operation.get("outcome_ref") or capture["turn_ref"] != operation["outcome_ref"]
+            or capture["trace_id"] != rows[0]["session_id"] or capture["keeper"] != keeper
             or keeper != "coding-eval-" + run.name or traces.parent.name != keeper):
         raise ValueError("trace does not prove the complete admitted operation")
     decision = {"state": "not_run"}
-    for index, (start, finish) in enumerate(calls):
+    witnesses = []
+    for start, finish in calls:
         tool = start["tool_name"]
         if tool in ("Read", "keeper_tool_search", "keeper_memory_search", "keeper_memory_write"):
+            witnesses.append(finish["seq"])
             continue
         if tool in ("Edit", "Write"):
-            # Any later observed edit invalidates a previous result. A refusal
-            # or opaque result does not establish whether that edit took effect.
-            if finish.get("tool_error") is False:
-                decision = {"state": "not_run"} if decision["state"] != "unreported" else decision
-            continue
-        if tool != "Execute":
+            # A later edit can invalidate an earlier invocation. File tools
+            # alone cannot run the worker's check.
+            if decision["state"] != "not_run":
+                decision = {"state": "unreported"}
+        elif tool == "Execute" and is_declared_check(start["tool_input"], cmd):
+            decision = check_receipt(run, operation["operation_id"], rows[0], witnesses, start, finish, keeper)
+        else:
+            # A command with its own shell logic or another effectful tool may
+            # have run a check or changed the candidate. Its result is unknown.
             decision = {"state": "unreported"}
-            continue
-        kind = command_kind(start["tool_input"], cmd)
-        if kind == "other":
-            continue
-        if kind != "check" or index == 0:
-            decision = {"state": "unreported"}
-            continue
-        code = exit_at_workspace(finish, keeper)
-        previous = calls[index - 1][1]["seq"]
-        receipt = witness_file(run, operation["operation_id"], rows[0], previous)
-        if code is None or not receipt.is_file():
-            decision = {"state": "unreported"}
-            continue
-        captured = read(receipt)
-        grade = read(run / "verify-receipt.json")
-        candidate = grade["inputs"].get("worker_workspace", {})
-        if (captured.get("operation_id") != operation["operation_id"] or captured.get("session_id") != rows[0]["session_id"]
-                or captured.get("worker_run_id") != rows[0]["worker_run_id"] or captured.get("last_tool_seq") != previous
-                or not isinstance(captured.get("version"), str) or captured["version"] != candidate.get("version")
-                or candidate.get("protected_unchanged") is not True or candidate.get("changed") is not True):
-            decision = {"state": "unreported"}
-            continue
-        decision = {"state": "ran", "exit_code": code, "tool_use_id": start["tool_use_id"],
-                    "workspace_version": captured["version"]}
+        witnesses = [finish["seq"]]
     return decision
 
 

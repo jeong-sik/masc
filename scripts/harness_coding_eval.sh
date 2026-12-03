@@ -915,6 +915,19 @@ run_one() {
     usage_scope_json='"settled_keeper_turn"'
   fi
 
+  # Non-memory cases also need the identity of the admitted turn. Query the
+  # named outcome and retain just the three binding fields for the check.
+  if [[ "${worker_check_declared}" == true && "${operation_settled}" == true && ! -s "${run_dir}/last-prompt.json" ]]; then
+    local outcome
+    if outcome="$(jq -er '.outcome_ref' "${run_dir}/operation-final.json")"; then
+      if curl -fsS -m 20 --get --data-urlencode "turn_ref=${outcome}" \
+          -H "Authorization: Bearer ${MCP_TOKEN}" \
+          "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/prompt-capture" \
+          | jq -e '{keeper, turn_ref, trace_id}' > "${run_dir}/.worker-turn"; then
+        mv "${run_dir}/.worker-turn" "${run_dir}/worker-turn.json"
+      fi
+    fi
+  fi
   local worker_check_json
   worker_check_json="$("${worker_check_tool[@]}" score "${worker_check_args[@]}")" || return 1
   printf '%s\n' "${worker_check_json}" > "${run_dir}/worker-check.json"

@@ -144,8 +144,13 @@ stream is also distinct from a complete final answer or sustained fleet health.
 ## Recover a hosted token sample
 
 `masc runtime-token-sample` prints a status command to stderr before it
-submits to the workspace server. After a lost connection, run that command
-to read the receipt without making another provider call. For automation,
+submits to the workspace server. If the final stream event is lost, the CLI
+reads that request's receipt once from the same workspace. A receipt matching
+the request ID and input appears after any output already printed, and the
+command exits 3. The receipt can show a final verdict even when some model
+output or usage never reached the client. If the lookup fails, the command
+exits 1. The printed status command can read the receipt after reconnection.
+For automation,
 generate a UUIDv7 before submission and pass it with `--request-id`.
 
 The receipt identifies the input by its SHA-256 digest. `unsettled` means

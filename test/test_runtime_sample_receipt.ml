@@ -64,8 +64,85 @@ let wire_identity () =
     Alcotest.(check bool) "invalid or duplicate request ID refused" true (Result.is_error (Sample.of_json (`Assoc (extra @ body)))))
     [["request_id", `Null]; ["request_id", `String "../outside"]; ["request_id", `String id; "request_id", `String id]]
 
+let interrupted_stream () = fixture (fun root ->
+  let module Client = Masc.Runtime_sample_client in
+  let module Sample = Masc.Runtime_token_sample in
+  let module Pool = Masc_http_client.Pool in
+  let id, request = ok (Sample.of_json (`Assoc [
+    "scenario_source", `String {|{"system_prompt":"sample","prompts":["go"]}|};
+    "runtime_ids", `List [`String "a"]; "source_revision", `String "rev";
+    "source_path", `String "runtime.toml"])) in
+  let input = Sample.input_digest request in
+  let ticket = match ok (Receipt.admit ~root id ~input) with
+    | Fresh ticket -> ticket | Existing _ -> Alcotest.fail "unexpected previous submission" in
+  let read id = match ok (Receipt.find ~root id) with
+    | Some receipt -> Ok (Yojson.Safe.to_string (Receipt.to_json receipt))
+    | None -> Error "missing receipt" in
+  let run_id = Receipt.id_to_string id in
+  let manifest = `Assoc ["kind", `String "manifest"; "run_id", `String run_id] in
+  let started = `Assoc ["status", `String "started"; "run_id", `String run_id] in
+  let samples = List.map (fun row -> Sse_wire.format_event_yojson ~event_type:"sample" row) [manifest; started] in
+  let final success = Sse_wire.format_event_yojson ~event_type:"finished" (`Bool success) in
+  let eof = Ok (Pool.Streamed { status = 200; headers = []; body = (); progress = Pool.empty_body_progress }) in
+  let disconnected = Error (Masc_http_client.Request_failed (Pool.Exchange_failed "connection reset")) in
+  let buffered status body = Ok (Pool.Buffered { status; headers = []; body }) in
+  let run ?(lookup=read) ~expect_reads ~chunks reply =
+    let posts = ref 0 and reads = ref 0 and rows = ref [] in
+    let post ~body ~on_chunk =
+      incr posts;
+      let posted, submitted = ok (Sample.of_json (Yojson.Safe.from_string body)) in
+      Alcotest.(check string) "posted ID" run_id (Receipt.id_to_string posted);
+      Alcotest.(check bool) "posted input" true (Agent_core_sha256.equal input (Sample.input_digest submitted));
+      List.iter on_chunk chunks;
+      reply in
+    let outcome = Client.submit ~request_id:id ~request ~post
+      ~emit:(fun row -> rows := row :: !rows)
+      ~lookup:(fun requested ->
+        incr reads;
+        Alcotest.(check string) "lookup uses submitted ID" run_id (Receipt.id_to_string requested);
+        lookup requested) in
+    Alcotest.(check int) "exactly one POST" 1 !posts;
+    Alcotest.(check int) "receipt reads" expect_reads !reads;
+    outcome, List.rev !rows in
+  let recovered expected (outcome, rows) =
+    match outcome with
+    | Ok (Client.Interrupted { receipt; _ }) ->
+      Alcotest.(check string) "authoritative state" expected (state receipt);
+      rows
+    | _ -> Alcotest.fail "expected a receipt for incomplete output" in
+  let rows = recovered "unsettled" (run ~expect_reads:1 ~chunks:samples disconnected) in
+  Alcotest.(check bool) "already delivered rows retained" true (rows = [manifest; started]);
+  ok (Receipt.finish ticket ~success:true);
+  let partial = "event: finished\ndata: true\n" in
+  ignore (recovered "succeeded" (run ~expect_reads:1 ~chunks:(samples @ [partial]) eof));
+  ignore (recovered "succeeded" (run ~expect_reads:1 ~chunks:[] (buffered 502 "")));
+  let complete = samples @ [final true] in
+  List.iter (fun transport ->
+    match fst (run ~expect_reads:0 ~chunks:complete transport) with
+    | Ok (Client.Executed true) -> ()
+    | _ -> Alcotest.fail "complete terminal event lost its verdict") [eof; disconnected];
+  let body = ok (read id) in
+  (match fst (run ~expect_reads:0 ~chunks:[] (buffered 303 body)) with
+   | Ok (Client.Previously_submitted receipt) ->
+     Alcotest.(check string) "duplicate keeps its original verdict" "succeeded" (state receipt)
+   | _ -> Alcotest.fail "duplicate did not return its receipt");
+  let replace field value =
+    match Yojson.Safe.from_string body with
+    | `Assoc fields -> Yojson.Safe.to_string (`Assoc ((field, `String value) :: List.remove_assoc field fields))
+    | _ -> Alcotest.fail "expected receipt object" in
+  List.iter (fun answer ->
+    Alcotest.(check bool) "missing, foreign or mismatched receipt stays an error" true
+      (Result.is_error (fst (run ~lookup:(fun _ -> answer) ~expect_reads:1 ~chunks:[] disconnected))))
+    [Error "workspace offline"; Ok (replace "request_id" (Receipt.id_to_string (Receipt.fresh_id ())));
+     Ok (replace "input_sha256" (Agent_core_sha256.to_hex (Agent_core_sha256.digest_string "other")))];
+  List.iter (fun (chunks, reply) ->
+    Alcotest.(check bool) "refusal or invalid stream stays an error" true
+      (Result.is_error (fst (run ~expect_reads:0 ~chunks reply))))
+    [[], buffered 409 ""; [final true], eof; [], Error Masc_http_client.Pool_unavailable])
+
 let () =
   Alcotest.run "workspace sample receipts"
     ["admission", [Alcotest.test_case "concurrent submitters and terminal verdict" `Quick concurrent_admission;
                    Alcotest.test_case "missing and corrupt records" `Quick corrupt_receipt;
-                   Alcotest.test_case "backward-compatible POST identity" `Quick wire_identity]]
+                   Alcotest.test_case "backward-compatible POST identity" `Quick wire_identity;
+                   Alcotest.test_case "hosted sample recovery after a lost stream" `Quick interrupted_stream]]

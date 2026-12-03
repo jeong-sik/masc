@@ -1,5 +1,6 @@
 (** The running workspace server owns provider admission for all its clients.
     A workspace without a server samples directly in the CLI process. *)
+module Client = Masc.Runtime_sample_client
 module Sample = Masc.Runtime_token_sample
 module Receipt = Masc.Runtime_sample_receipt
 module Remote = Masc_cli_runtime_config_remote
@@ -48,11 +49,15 @@ let run ~base_path ~port ~config_path ~scenario_path ~runtime_ids ~request_id =
             |> Result.map_error (fun (message, rest) -> String.concat "; " (message :: rest)) in
           let* _ = Runtime.init_default_degraded_observation observation
             |> Result.map_error Runtime.strict_init_error_to_string in
-          Ok (Remote.Executed (Sample.run ~sw ~net ~emit (Sample.standalone request)))))) in
+          Ok (Client.Executed (Sample.run ~sw ~net ~emit (Sample.standalone request)))))) in
   match result with
-  | Ok (Remote.Executed true) -> 0
-  | Ok (Remote.Executed false) -> 1
-  | Ok (Remote.Previously_submitted receipt) -> emit (Receipt.to_json receipt); 3
+  | Ok (Client.Executed true) -> 0
+  | Ok (Client.Executed false) -> 1
+  | Ok (Client.Previously_submitted receipt) -> emit (Receipt.to_json receipt); 3
+  | Ok (Client.Interrupted { receipt; reason }) ->
+    Printf.eprintf "%s The workspace receipt follows the available output.\n%!" reason;
+    emit (Receipt.to_json receipt);
+    3
   | Error detail -> Log.Runtime.error "runtime-token-sample: %s" detail; 1
 
 let status ~base_path ~port ~request_id =

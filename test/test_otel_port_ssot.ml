@@ -1,33 +1,32 @@
-(* OTLP port SSOT. [Otel_spans.probe_endpoint] resolves the OTLP
-   port via [port_of_uri], which falls back to
-   [Masc_network_defaults.otel_default_port] instead of inlining 4318 (which
-   would silently diverge if the configured default were tuned). *)
+(* The collector probe and the exporter dial the same port. The exporter's
+   HTTP client, cohttp-eio, connects to the port an address names, and
+   otherwise to the service its scheme names, which getaddrinfo maps to 80 or
+   443. [Otel_spans.service_of_uri] asks for the same service. The probe used
+   to take 4318 for an address without a port, while the exporter sent to
+   80. *)
 
 open Alcotest
 
-let test_explicit_port_wins () =
-  check int "explicit URI port is preserved" 9999
-    (Otel_spans.port_of_uri (Uri.of_string "http://collector:9999/v1/traces"))
+let service url = Otel_spans.service_of_uri (Uri.of_string url)
 
-let test_missing_port_falls_back_to_ssot () =
-  check int "URI without a port resolves to the OTLP default SSOT"
-    Masc_network_defaults.otel_default_port
-    (Otel_spans.port_of_uri (Uri.of_string "http://collector/v1/traces"))
+let test_the_named_port_is_probed () =
+  check string "an address that names its port" "9999" (service "http://collector:9999")
+;;
 
-let test_ssot_default_value_pinned () =
-  (* 4318 is the OTLP/HTTP default port. Pinning it here guards the single
-     source of truth so a drive-by edit to the constant is caught. *)
-  check int "otel_default_port is the OTLP/HTTP default" 4318
-    Masc_network_defaults.otel_default_port
+let test_an_address_without_a_port_is_probed_at_its_schemes_port () =
+  check string "http" "http" (service "http://collector");
+  check string "https, below a path" "https" (service "https://collector/otlp")
+;;
 
 let () =
-  run "otel_port_ssot"
-    [
-      ( "ssot",
-        [
-          test_case "explicit port wins" `Quick test_explicit_port_wins;
-          test_case "missing port falls back to SSOT" `Quick
-            test_missing_port_falls_back_to_ssot;
-          test_case "default value pinned" `Quick test_ssot_default_value_pinned;
-        ] );
+  run
+    "otel_port_ssot"
+    [ ( "probe"
+      , [ test_case "the named port is probed" `Quick test_the_named_port_is_probed
+        ; test_case
+            "an address without a port is probed at its scheme's port"
+            `Quick
+            test_an_address_without_a_port_is_probed_at_its_schemes_port
+        ] )
     ]
+;;

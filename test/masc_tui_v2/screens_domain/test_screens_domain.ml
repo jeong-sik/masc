@@ -3323,6 +3323,54 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
   Alcotest.(check bool) "completed month NOT mislabeled as MTD" false
     (contains_sub ~needle:"월간 누계 (MTD)" ~haystack:txt_complete)
 
+(* RFC operator-quota-under-accounts §4.2: a runtime's quota comes from the
+   accounts that list its id. Two accounts of one provider stay apart, so a
+   spent one rests only its own runtime. *)
+let test_runtime_quota_status_follows_runtime_ids () =
+  let state_name = function
+    | Screen_runtime.Quota_unreported -> "unreported"
+    | Screen_runtime.Quota_ok -> "ok"
+    | Screen_runtime.Quota_cooldown d -> "cooldown " ^ d
+    | Screen_runtime.Quota_exhausted -> "exhausted"
+  in
+  let account ~scope_id ~runtime_ids ~cost_state ~state : Wire_runtime.account_usage =
+    {
+      scope = "account:1";
+      scope_id;
+      credential_source = Wire_runtime.Source_env ("OPENAI_KEY_" ^ scope_id);
+      runtime_ids;
+      credential_state = None;
+      providers = [ { id = "openai"; display_name = "OpenAI" } ];
+      state;
+      cost_state;
+    }
+  in
+  let accounts : Wire_runtime.provider_usage_windows =
+    {
+      since_unix = 0.0;
+      accounts =
+        [
+          account ~scope_id:"team_a" ~runtime_ids:[ "openai.team_a" ]
+            ~cost_state:Format_val.Exhausted_zero
+            ~state:Wire_runtime.Account_not_reported_since_start;
+          account ~scope_id:"team_b" ~runtime_ids:[ "openai.team_b" ]
+            ~cost_state:Format_val.Subscription_zero
+            ~state:(Wire_runtime.Account_reported []);
+        ];
+    }
+  in
+  let status runtime_id uw =
+    state_name (Screen_runtime.runtime_quota_status ~now_unix:1000.0 ~runtime_id uw)
+  in
+  Alcotest.(check string) "the spent account rests its own runtime" "exhausted"
+    (status "openai.team_a" (Some accounts));
+  Alcotest.(check string) "the other account of the same provider stays open" "ok"
+    (status "openai.team_b" (Some accounts));
+  Alcotest.(check string) "a runtime no account lists is unreported" "unreported"
+    (status "openai.team_c" (Some accounts));
+  Alcotest.(check string) "unread accounts are unreported" "unreported"
+    (status "openai.team_a" None)
+
 let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
   (* Saturated Subscription_zero account: 5h=0%, 7d=100% (max across ALL windows!) *)
   let acct_sat_sub : Wire_runtime.account_usage =
@@ -5360,6 +5408,8 @@ let () =
           Alcotest.test_case
             "P1-9/P1-10 Max-window saturated sub, reconciled buckets, overflow & human cooldowns"
             `Quick test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns;
+          Alcotest.test_case "runtime quota status follows runtime_ids"
+            `Quick test_runtime_quota_status_follows_runtime_ids;
           Alcotest.test_case
             "Nav display-order monotonic Left_rail row progression (Runtime Efficiency & Wiki)"
             `Quick test_nav_display_order_monotonic_screen_rows;

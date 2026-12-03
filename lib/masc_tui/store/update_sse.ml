@@ -157,6 +157,25 @@ let read_oauth_attempts ?keeper (m : Model.t) =
       get_cmd m.epoch (Cmd.Get_oauth_attempt_status { keeper; provider; attempt_id }))
     (Keeper_context_store.pending_oauth_reads ?keeper m.keeper_context)
 
+(* The runtime document changed: a provider standing moved, or the server's
+   [Runtime_resolved] observation fired. It holds no account usage, so the
+   accounts are not re-read here; a usage report or a runtime config change
+   re-reads them (RFC operator-quota-under-accounts §4.2). *)
+let reread_runtime_resolved (m : Model.t) =
+  let runtime =
+    {
+      m.runtime with
+      runtime_resolved = Observed.invalidate m.runtime.runtime_resolved;
+    }
+  in
+  let cmds =
+    match m.nav.workspace with
+    | Nav.Runtime | Nav.Pulse | Nav.Keepers ->
+        [ get_cmd m.epoch Cmd.Get_runtime_resolved ]
+    | Nav.Work | Nav.Knowledge | Nav.Infra -> []
+  in
+  ({ m with runtime }, cmds)
+
 let apply_dataset_invalidation (m : Model.t) ds =
   let e = m.epoch in
   let ws = m.nav.workspace in
@@ -383,19 +402,7 @@ let apply_dataset_invalidation (m : Model.t) ds =
         | Nav.Keepers | Nav.Work | Nav.Knowledge | Nav.Infra -> []
       in
       ({ m with runtime }, cmds)
-  | Wire_observer.Dataset_provider_standing ->
-      let runtime =
-        {
-          m.runtime with
-          runtime_resolved = Observed.invalidate m.runtime.runtime_resolved;
-        }
-      in
-      let cmds =
-        match ws with
-        | Nav.Runtime | Nav.Pulse | Nav.Keepers -> [ get_cmd e Cmd.Get_runtime_resolved ]
-        | Nav.Work | Nav.Knowledge | Nav.Infra -> []
-      in
-      ({ m with runtime }, cmds)
+  | Wire_observer.Dataset_provider_standing -> reread_runtime_resolved m
   | Wire_observer.Dataset_runtime_probe ->
       let runtime =
         {
@@ -579,8 +586,7 @@ let apply_observation_changed ~now (m : Model.t)
   | `Health -> apply_dataset_invalidation m Wire_observer.Dataset_health
   | `Runtime_probe ->
       apply_dataset_invalidation m Wire_observer.Dataset_runtime_probe
-  | `Runtime_resolved ->
-      apply_dataset_invalidation m Wire_observer.Dataset_runtime_config
+  | `Runtime_resolved -> reread_runtime_resolved m
   | `Model_metrics ->
       (* The server sends model_metrics with each decision or cost row it
          writes, and after a row leaves the 24-hour window this slot reads

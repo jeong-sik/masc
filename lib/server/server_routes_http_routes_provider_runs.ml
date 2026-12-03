@@ -38,7 +38,7 @@ let compute_keeper_costs_json ~config ~window =
   in
   (* Only Keepers whose meta reads have a row. A Keeper whose meta
      is there but does not read is reported once, by the operator
-     snapshot's [keepers_unread], which the briefing carries; a
+     snapshot's [keepers_unread], which the execution render carries; a
      reader that asks this answer for it finds no row and draws it
      unknown. *)
   let keepers =

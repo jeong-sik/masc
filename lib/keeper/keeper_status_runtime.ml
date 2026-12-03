@@ -326,10 +326,10 @@ let keeper_diagnostic_summary ~meta ~(health_state : keeper_health) ~quiet_reaso
 
 (* The keeper "surface status" is the display status that
    [keeper_surface_status] derives from keeper health. It is carried on the wire
-   as a string and re-classified by the server row patcher and dashboard
-   pressure ranker. Close it into a sum so the producer builds it exhaustively
-   and consumers match via [surface_status_of_string_opt]. "paused" is not part
-   of this domain; it is an operator override applied one layer above. *)
+   as a string and re-classified by the server row patcher. Close it into a sum
+   so the producer builds it exhaustively and consumers match via
+   [surface_status_of_string_opt]. "paused" is not part of this domain; it is
+   an operator override applied one layer above. *)
 type surface_status =
   | Surface_active
   | Surface_offline

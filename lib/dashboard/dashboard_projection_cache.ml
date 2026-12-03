@@ -265,7 +265,7 @@ let project_keeper_observations ~(request_sequence : int option) ~candle ~(confi
        addresses. Equal Candle state alone must not let a delayed response
        restore an older alias after a newer configuration was displayed.
        Gate roster reads omit the sequence field and pass [request_sequence = None]
-       so they do not perturb execution/briefing observation ordering. *)
+       so they do not perturb execution observation ordering. *)
     let observation_sequence_opt =
       match request_sequence with
       | Some request_sequence ->
@@ -315,7 +315,7 @@ let project_keeper_observations ~(request_sequence : int option) ~candle ~(confi
   | json -> json
 
 let with_current_keeper_observations_using ~read ~config snapshot =
-  (* Execution and briefing read operator rows, not the Keeper HTTP roster. *)
+  (* Execution reads operator rows, not the Keeper HTTP roster. *)
   let request_sequence, candle = read_candle_for_response ~read in
   project_keeper_observations ~request_sequence:(Some request_sequence) ~candle ~config snapshot
 

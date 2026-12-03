@@ -200,20 +200,22 @@ type presented =
   | Cookie of string
   | Bearer of string
   | Cookie_and_bearer of string * string
+  | Query_token  (** a [token] in the query string, which the server only detects *)
 
 let request ?(method_ = Q.Safe) presented =
-  let authorization, session_cookies =
+  let authorization, session_cookies, query_credential =
     match presented with
-    | Nothing -> [], []
-    | Cookie value -> [], [ value ]
-    | Bearer field -> [ field ], []
-    | Cookie_and_bearer (value, field) -> [ field ], [ value ]
+    | Nothing -> [], [], false
+    | Cookie value -> [], [ value ], false
+    | Bearer field -> [ field ], [], false
+    | Cookie_and_bearer (value, field) -> [ field ], [ value ], false
+    | Query_token -> [], [], true
   in
   { G.credentials =
       { Authz_credential_presentation.authorization
       ; internal_token = []
       ; session_cookies
-      ; query_credential = false
+      ; query_credential
       }
   ; method_
   ; origin = Q.Same_origin
@@ -430,6 +432,44 @@ let each_kind_of_route_judges_the_request () =
       rows)
 ;;
 
+(* Both language-server routes are the operator's (RFC
+   keeper-lsp-runs-inside-the-sandbox D5): an answer carries a Keeper's
+   files, and a question starts a server in that Keeper's sandbox. The
+   question route is read from its registration, the proxy from the
+   permission its upgrade handler asks for. *)
+let the_language_server_routes_are_the_operators () =
+  with_credentials (fun trusted c ->
+    let question =
+      match
+        Http_server_eio.Router.resolve
+          (Server_routes_http_routes_workspace.add_routes (Http_server_eio.Router.create ()))
+          (Httpun.Request.create `GET "/api/v1/lsp/question")
+      with
+      | `Matched route -> route.Http_server_eio.Router.access
+      | `Method_not_allowed | `Not_found -> Alcotest.fail "no GET /api/v1/lsp/question route"
+    in
+    List.iter
+      (fun (route, access) ->
+        List.iter
+          (fun (who, presented, expected) ->
+            Alcotest.(check string)
+              (route ^ ", " ^ who)
+              expected
+              (outcome trusted access (request presented)))
+          [ "Admin session", Cookie c.admin_session, "admin by session-admin"
+          ; ( "Member session"
+            , Cookie c.member_session
+            , refused (G.Permission_denied Masc_domain.CanAdmin) )
+          ; ( "PAT of the Admin"
+            , Bearer c.admin_pat
+            , refused (G.Pat_admin_permission Masc_domain.CanAdmin) )
+          ; "token in the query", Query_token, refused G.Query_credential
+          ])
+      [ "question", question
+      ; "proxy upgrade", Route_access.Token_permission Server_ide_lsp_proxy.upgrade_permission
+      ])
+;;
+
 (* The who-am-I route of the localhost preview reads the same gate. *)
 let the_preview_whoami_names_the_principal () =
   with_credentials (fun trusted c ->
@@ -482,6 +522,10 @@ let () =
             "the preview whoami names the principal"
             `Quick
             the_preview_whoami_names_the_principal
+        ; Alcotest.test_case
+            "the language-server routes are the operator's"
+            `Quick
+            the_language_server_routes_are_the_operators
         ] )
     ]
 ;;

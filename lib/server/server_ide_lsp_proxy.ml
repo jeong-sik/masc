@@ -1180,6 +1180,8 @@ let start_dispatch_workers cs =
   done
 ;;
 
+let upgrade_permission = Masc_domain.CanAdmin
+
 (** Register the /api/v1/ide/lsp WebSocket endpoint. *)
 let add_routes ~transport_sw:sw ~clock router =
   let router =
@@ -1192,13 +1194,9 @@ let add_routes ~transport_sw:sw ~clock router =
              "426 Upgrade Required: WebSocket upgrade unavailable on this transport"
              reqd
          | Some upgrade ->
-         (* Token-gated like /api/v1/lsp/question, and for the same reason:
-            every connection spawns resident language-server processes. A
-            browser WebSocket cannot set an Authorization header, so the
-            dashboard sends its bearer as the token query parameter, which
-            [Server_auth] admits on this path. *)
+         (* The operator's, as /api/v1/lsp/question is. *)
          Server_auth_gate_wrappers.with_token_permission_auth
-           ~permission:Masc_domain.CanBroadcast
+           ~permission:upgrade_permission
            (fun state _identity _req reqd ->
               let origin =
                 match Http.Request.header request "origin" with

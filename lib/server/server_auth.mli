@@ -67,9 +67,9 @@ val request_carries_query_credential : Httpun.Request.t -> bool
     ([Authz_browser_request.request.query_credential]). *)
 
 val ide_lsp_upgrade_path : string
-(** Route of the IDE language-server WebSocket. A browser WebSocket cannot
-    set headers, so token-bound auth also reads the token query parameter on
-    a GET to exactly this path; a credential header still takes precedence. *)
+(** Route of the IDE language-server WebSocket. The upgrade carries its
+    credential in a header; a [token] in its query is only detected
+    ({!request_carries_query_credential}). *)
 
 val play_page_path : string
 (** [/play], the page an invite link opens. A public read path: the page

@@ -1,5 +1,8 @@
+import { authSession, canAccessMemberWorkspace } from '../core/auth'
+import { apiGet, apiMutate } from '../core/transport'
+import { unwrapResult } from '../lib/result'
 import { Schema } from '../lib/wire-schema'
-import { DEFAULT_POST_TIMEOUT_MS, get, getPublic, getWithResponse, post } from './core'
+import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS, get, getPublic, getWithResponse, post } from './core'
 
 const revisionFields = {
   revision: Schema.Int.pipe(Schema.positive(), Schema.lessThanOrEqualTo(Number.MAX_SAFE_INTEGER)),
@@ -105,9 +108,13 @@ export function requireArtifactWorkspaceRead(headers: Headers): void {
 // A publication is sent once. Callers retain the returned identity before
 // readback; a failed response/readback must never trigger an automatic retry.
 export async function publishArtifact(request: ArtifactPublicationRequest, workspace: ArtifactWorkspace): Promise<ArtifactPublication> {
-  const result = Schema.decodeUnknownSync(ArtifactPublicationSchema)(
-    await post<unknown>('/api/v1/published-artifacts', { ...request, expected_workspace: artifactWorkspaceBody(workspace) }, artifactWorkspaceHeaders(workspace), DEFAULT_POST_TIMEOUT_MS, undefined, true),
-  )
+  const path = '/api/v1/published-artifacts'
+  const body = { ...request, expected_workspace: artifactWorkspaceBody(workspace) }
+  const headers = artifactWorkspaceHeaders(workspace)
+  const raw = canAccessMemberWorkspace(authSession.peek())
+    ? unwrapResult(await apiMutate<unknown>('POST', path, body, { headers, timeoutMs: DEFAULT_POST_TIMEOUT_MS }))
+    : await post<unknown>(path, body, headers, DEFAULT_POST_TIMEOUT_MS, undefined, true)
+  const result = Schema.decodeUnknownSync(ArtifactPublicationSchema)(raw)
   if (request.id !== undefined && (result.artifact.id !== request.id
     || result.artifact.revision !== request.expected_revision + 1)) {
     throw new Error('저장 응답의 문서 또는 버전이 요청과 다릅니다. 적용 여부를 확인해 주세요.')
@@ -182,10 +189,14 @@ function decodeArtifactDocument(id: string, revision: string | undefined, raw: u
 
 export async function fetchPublishedArtifact(id: string, revision: string | undefined, signal?: AbortSignal, workspace?: ArtifactWorkspace,
   consumeWithinTimeout = false): Promise<ArtifactDocument> {
-  const raw = await get<unknown>(artifactRequestPath(id, revision), {
-    signal, ...(workspace ? { extraHeaders: artifactWorkspaceHeaders(workspace) } : {}),
-    ...(consumeWithinTimeout || signal ? { consumeWithinTimeout: true } : {}),
-  })
+  const path = artifactRequestPath(id, revision)
+  const headers = workspace ? artifactWorkspaceHeaders(workspace) : undefined
+  const raw = canAccessMemberWorkspace(authSession.peek())
+    ? unwrapResult(await apiGet<unknown>(path, { signal, headers, timeoutMs: DEFAULT_GET_TIMEOUT_MS }))
+    : await get<unknown>(path, {
+      signal, ...(headers ? { extraHeaders: headers } : {}),
+      ...(consumeWithinTimeout || signal ? { consumeWithinTimeout: true } : {}),
+    })
   return decodeArtifactDocument(id, revision, raw)
 }
 

@@ -43,11 +43,9 @@ import {
 } from '../../core/auth'
 import { currentRoute } from '../../routes/router'
 import { markViewSnapshot } from '../../core/observer'
-import { resourceCache, type Observed } from '../../core/resource-cache'
 import { apiGet } from '../../core/transport'
 import { formatRelativeTime } from '../../lib/format-time'
 import { containsWorkspaceMediaRef } from '../../lib/keeper-media'
-import { ok } from '../../lib/result'
 import {
   hydrateSandboxedHtmlMedia,
   SANDBOX_HTML_MAX_MEDIA_ITEMS,
@@ -62,7 +60,6 @@ import { pushShellToast } from '../../shell/shell-state'
 import { DocumentTabs, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
 import { ArtifactDraftEditor, type DraftDirtyBlockMap } from './unified-doc-editor'
 import {
-  asNonEmptyString,
   asSafeInt,
   asString,
   decodePublishedArtifactItem,
@@ -73,46 +70,7 @@ import {
   type WorkspaceViewProps,
 } from './types'
 
-export interface ArtifactListBundle {
-  readonly artifacts: readonly PublishedArtifactItem[]
-  readonly diagnostics: readonly { readonly id: string; readonly error: string }[]
-}
-
-/** Cache key the artifacts tab and the wiki embed picker share for `GET /api/v1/published-artifacts`. */
-export const PUBLISHED_ARTIFACTS_LIST_KEY = 'kn:artifacts:list'
-
-/** Reads the published artifact list through the shared cache entry. */
-export function readPublishedArtifactsList(reason: 'mount' | 'manual'): Promise<Observed<ArtifactListBundle>> {
-  return resourceCache.fetch<ArtifactListBundle>(
-    PUBLISHED_ARTIFACTS_LIST_KEY,
-    fetchPublishedArtifactsList,
-    { ttlMs: 15_000, topics: ['artifacts'], reason },
-  )
-}
-
-export async function fetchPublishedArtifactsList(signal: AbortSignal) {
-  const res = await apiGet<unknown>('/api/v1/published-artifacts', { signal })
-  if (!res.ok) return res
-  const artifacts: PublishedArtifactItem[] = []
-  const diagnostics: { id: string; error: string }[] = []
-  if (isRecord(res.value)) {
-    if (Array.isArray(res.value.artifacts)) {
-      for (const row of res.value.artifacts) {
-        const dec = decodePublishedArtifactItem(row)
-        if (dec) artifacts.push(dec)
-      }
-    }
-    if (Array.isArray(res.value.diagnostics)) {
-      for (const d of res.value.diagnostics) {
-        if (!isRecord(d)) continue
-        const id = asNonEmptyString(d.id)
-        const errMsg = asNonEmptyString(d.error)
-        if (id && errMsg) diagnostics.push({ id, error: errMsg })
-      }
-    }
-  }
-  return ok<ArtifactListBundle>({ artifacts, diagnostics })
-}
+import { readPublishedArtifactsList, type ArtifactListBundle } from './artifact-observations'
 
 function toPublishedArtifactWire(item: PublishedArtifactItem): PublishedArtifact {
   return {

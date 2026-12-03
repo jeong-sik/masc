@@ -11,6 +11,7 @@
 
 import { html } from 'htm/preact'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
+import { WorkMaterials } from './work-materials'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { GoalSourceUnavailableError, goalSourceUnavailable } from '../../api/dashboard-goals'
@@ -1051,7 +1052,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
                 </span>
               `}
             </div>
-            <${MarkdownContent} class="wk-prose" text=${selectedGoal.procedure || '측정 절차 없음'} />
+            <${MarkdownContent} class="wk-prose" text=${selectedGoal.procedure || '측정 절차 없음'} document onNavigate=${props.onNavigate} />
             <${MarkdownContent} class="wk-muted-sm" text=${
               selectedGoal.criterionVerdict.kind === 'viable' || selectedGoal.criterionVerdict.kind === 'needs_revision'
                 ? selectedGoal.criterionVerdict.reason
@@ -1063,6 +1064,9 @@ export function GoalsTab(props: WorkspaceViewProps) {
               <div class="wk-notice">최근 전환 메모<${MarkdownContent} text=${selectedGoal.lastReviewNote} /></div>
             `}
           </section>
+
+          <${WorkMaterials} key=${`${epoch}:${selectedGoal.id}`}
+            target=${{ kind: 'goal', id: selectedGoal.id }} onNavigate=${props.onNavigate} />
 
           ${canWriteGoals && html`<section class="wk-section" aria-label="목표 단계 전환">
             <h3 class="wk-section-title">Phase Transition (POST /api/v1/tools/masc_goal_transition)</h3>

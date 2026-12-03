@@ -685,6 +685,8 @@ let add_routes ~sw ~clock router =
                  Http.Response.json_value ~status:`Internal_server_error ~request:req
                    (`Assoc [ "ok", `Bool false; "error", `String (Printexc.to_string exn) ])
                    reqd))
+  |> Server_route.get (Server_route.Permission Masc_domain.CanReadState) "/api/v1/dashboard/link-preview-image"
+       Server_routes_http_dashboard_handlers.handle_dashboard_link_preview_thumbnail
   |> Server_route.get (Server_route.Permission Masc_domain.CanReadState) "/api/v1/dashboard/workspace-memory-ledger" (fun state req reqd ->
            let base_path = (Mcp_server.workspace_config state).base_path in
            let cache_key =

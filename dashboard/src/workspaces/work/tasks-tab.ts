@@ -18,6 +18,7 @@ import { html } from 'htm/preact'
 import '../knowledge/wiki-editor.css'
 import './schedule.css'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
+import { WorkMaterials } from './work-materials'
 import { formatRelativeTime } from '../../lib/format-time'
 import { WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
@@ -1200,9 +1201,12 @@ export function TasksTab(props: TasksTabProps) {
               ${selectedTask.description && html`
                 <section class="wk-section">
                   <h3 class="wk-section-title">설명</h3>
-                  <${MarkdownContent} class="wk-prose" text=${selectedTask.description} />
+                  <${MarkdownContent} class="wk-prose" text=${selectedTask.description} document onNavigate=${props.onNavigate} />
                 </section>
               `}
+
+              <${WorkMaterials} key=${`${epoch}:${selectedTask.id}`}
+                target=${{ kind: 'task', id: selectedTask.id }} onNavigate=${props.onNavigate} />
 
               ${selectedTask.handoff.kind === 'unreadable' && html`
                 <div class="wk-notice wk-notice--warn" role="note">이 태스크에 남은 인계 메모를 읽을 수 없습니다. 원본 검사에서 값을 확인하세요.</div>

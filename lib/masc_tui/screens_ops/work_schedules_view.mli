@@ -1,6 +1,6 @@
 (** The Schedules sub-tab of [[2] Work]: dedicated Schedules table with last
-    wake disposition, output summary, detail inspector, and [[n]] creation on
-    host runtimes. *)
+    wake disposition, output summary, detail inspector, and [[n]] creation for
+    a session that holds [Rbac.Host_workspace_write]. *)
 
 open Masc_tui_core
 open Masc_tui_term

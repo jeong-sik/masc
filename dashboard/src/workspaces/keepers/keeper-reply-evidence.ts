@@ -1,7 +1,7 @@
 import './keeper-prompt-tab.css'
 import { html } from 'htm/preact'
-import { useEffect, useId, useRef, useState } from 'preact/hooks'
-import type { ProviderInputSnapshot } from '../../api/dashboard-provider-input'
+import { useEffect, useId, useMemo, useRef, useState } from 'preact/hooks'
+import type { ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import { KeeperProviderInputParts } from './keeper-provider-input-parts'
 import { KeeperAutomaticMemoryFormation } from './keeper-reply-memory-formation'
 import { KeeperAutomaticWorldRecall } from './keeper-reply-world-memory'
@@ -26,6 +26,103 @@ export type ReplyEvidenceTarget =
   | { readonly kind: 'pending'; readonly operationId: string; readonly turnRef: string | null }
 
 const DATE_TIME = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'medium' })
+
+const INPUT_LABELS = {
+  instructions: '시스템·개발자 지시',
+  'private-memory': '자동 기억 포함',
+  'world-memory': '월드 메모리 포함',
+  user: '사용자 메시지',
+  assistant: '모델 메시지',
+  'tool-result': '도구 결과',
+  'tool-schema': '도구 정의',
+  other: '기타 메시지',
+} as const
+
+type InputKind = keyof typeof INPUT_LABELS
+
+function inputKind(part: ProviderInputPart, snapshot: ProviderInputSnapshot): InputKind {
+  if (part.index === snapshot.automaticWorldRecall?.partIndex) return 'world-memory'
+  if (part.index === snapshot.automaticMemoryDigest?.partIndex) return 'private-memory'
+  if (part.kind === 'system_prompt') return 'instructions'
+  if (part.kind === 'tool_schema') return 'tool-schema'
+  switch (part.role) {
+    case 'system':
+    case 'developer': return 'instructions'
+    case 'user': return 'user'
+    case 'assistant': return 'assistant'
+    case 'tool': return 'tool-result'
+    default: return 'other'
+  }
+}
+
+function inputOverview(snapshot: ProviderInputSnapshot) {
+  const groups = new Map<InputKind, { firstIndex: number; count: number }>()
+  const bands: { kind: InputKind; start: number; end: number }[] = []
+  const toolResultIndices: number[] = []
+  for (const part of snapshot.parts) {
+    const kind = inputKind(part, snapshot)
+    if (kind === 'tool-result') toolResultIndices.push(part.index)
+    const group = groups.get(kind)
+    if (group) group.count += 1
+    else groups.set(kind, { firstIndex: part.index, count: 1 })
+    const previous = bands.at(-1)
+    if (previous?.kind === kind) previous.end += 1
+    else bands.push({ kind, start: part.index, end: part.index + 1 })
+  }
+  const count = snapshot.parts.length
+  const stops = bands.map(({ kind, start, end }) =>
+    `var(--kp-input-${kind}) ${100 * start / count}% ${100 * end / count}%`)
+  const bandStyle = bands.length === 1
+    ? { backgroundColor: `var(--kp-input-${bands[0]?.kind})` }
+    : { backgroundImage: `linear-gradient(to right, ${stops.join(', ')})` }
+  return { groups, bandStyle, toolResultIndices }
+}
+
+function RecordedInputOverview({ snapshot, onOpenInput }: {
+  readonly snapshot: ProviderInputSnapshot
+  readonly onOpenInput: (index: number) => void
+}) {
+  const captionId = useId()
+  const { groups, bandStyle, toolResultIndices } = useMemo(() => inputOverview(snapshot), [snapshot])
+  const [showToolResults, setShowToolResults] = useState(false)
+  if (groups.size === 0) return null
+  return html`
+    <figure class="kp-reply-input-overview" aria-labelledby=${captionId}>
+      <figcaption id=${captionId}>
+        <span>저장된 입력 구성</span>
+        <span class="tnum">${snapshot.parts.length}개 · 저장 순서</span>
+      </figcaption>
+      <div class="kp-reply-input-band" aria-hidden="true" style=${bandStyle}></div>
+      <ul class="kp-reply-input-legend" role="list" aria-label="입력 유형별 바로 열기">
+        ${Array.from(groups, ([kind, { firstIndex, count }]) => html`
+          <li key=${kind}>
+            <button type="button" data-kind=${kind}
+              aria-label=${`${INPUT_LABELS[kind]} ${count}개 · 입력 ${String(firstIndex + 1).padStart(2, '0')} 열기`}
+              onClick=${() => onOpenInput(firstIndex)}>
+              <span aria-hidden="true" class="kp-reply-input-mark"></span>
+              <span>${INPUT_LABELS[kind]}</span>
+              <span class="tnum">${count}</span>
+            </button>
+          </li>
+        `)}
+      </ul>
+      ${toolResultIndices.length > 1 && html`
+        <details class="kp-reply-input-tool-results" onToggle=${(event: Event) => {
+          setShowToolResults((event.currentTarget as HTMLDetailsElement).open)
+        }}>
+          <summary>개별 도구 결과</summary>
+          ${showToolResults && html`
+            <ul role="list" aria-label="도구 결과의 저장 위치">
+              ${toolResultIndices.map((index) => html`
+                <li key=${index}><${InputPosition} index=${index} context="도구 결과" onClick=${() => onOpenInput(index)} /></li>
+              `)}
+            </ul>
+          `}
+        </details>
+      `}
+    </figure>
+  `
+}
 
 function EvidenceTime({ instant }: { readonly instant: Date }) {
   if (!Number.isFinite(instant.getTime())) return null
@@ -116,7 +213,7 @@ function RecordedModelInputs({ snapshot, replyId, onOpenSourceTurn, jump }: Reco
     <details ref=${container} class="kp-reply-evidence-inputs" onToggle=${(event: Event) => {
       setOpen((event.currentTarget as HTMLDetailsElement).open)
     }}>
-      <summary>저장된 모델 입력 <span class="tnum">${snapshot.parts.length}개</span></summary>
+      <summary>저장된 모델 입력</summary>
       ${open && html`<${KeeperProviderInputParts} snapshot=${snapshot} replyId=${replyId} showReplyEvidence=${true}
         onOpenSourceTurn=${onOpenSourceTurn} />`}
     </details>
@@ -127,7 +224,6 @@ function RecordedReplyPath({ snapshot, replyId, onOpenSourceTurn }: RecordedRepl
   const headingId = useId()
   const [jump, setJump] = useState<{ readonly index: number } | null>(null)
   const openInput = (index: number) => setJump({ index })
-  const toolResults = snapshot.parts.filter((part) => part.kind === 'message' && part.role === 'tool')
   const hasAutomaticMemory = snapshot.automaticMemoryDigest !== null || snapshot.automaticWorldRecall !== null
 
   return html`
@@ -158,19 +254,14 @@ function RecordedReplyPath({ snapshot, replyId, onOpenSourceTurn }: RecordedRepl
             </details>
           </section>
         </li>
+        ${snapshot.parts.length > 0 && html`
+          <li class="kp-reply-evidence-stop" data-stop="overview">
+            <${RecordedInputOverview} snapshot=${snapshot} onOpenInput=${openInput} />
+          </li>
+        `}
         ${hasAutomaticMemory && html`
           <li class="kp-reply-evidence-stop" data-stop="memory">
             <${KeeperCapturedAutomaticMemory} snapshot=${snapshot} replyId=${replyId} onOpenSourceTurn=${onOpenSourceTurn} onOpenInput=${openInput} />
-          </li>
-        `}
-        ${toolResults.length > 0 && html`
-          <li class="kp-reply-evidence-stop" data-stop="tool">
-            <h4>도구 결과 <span class="tnum kp-reply-evidence-count">${toolResults.length}개</span></h4>
-            <div class="kp-reply-evidence-positions">
-              ${toolResults.map(({ index }) => html`
-                <${InputPosition} key=${index} index=${index} onClick=${() => openInput(index)} />
-              `)}
-            </div>
           </li>
         `}
         <li class="kp-reply-evidence-stop" data-stop="inputs">

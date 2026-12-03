@@ -2874,7 +2874,7 @@ details[open] > .kp-sub-summary::before {
   background: var(--fg-1);
 }
 
-.kp-reply-evidence-stop[data-stop="tool"]::before {
+.kp-reply-evidence-stop[data-stop="overview"]::before {
   border-radius: 1px;
 }
 
@@ -2891,17 +2891,111 @@ details[open] > .kp-sub-summary::before {
   color: var(--fg-1);
 }
 
-.kp-reply-evidence-count {
-  margin-inline-start: var(--sp-1);
+.kp-reply-input-overview {
+  --kp-input-instructions: var(--info);
+  --kp-input-private-memory: var(--brass-1);
+  --kp-input-world-memory: var(--brass-3);
+  --kp-input-user: var(--fg-1);
+  --kp-input-assistant: var(--fg-4);
+  --kp-input-tool-result: var(--ok);
+  --kp-input-tool-schema: var(--stalled);
+  --kp-input-other: var(--idle);
+  margin: 0;
+}
+
+.kp-reply-input-overview figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-2);
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+  font-weight: 650;
+}
+
+.kp-reply-input-overview figcaption .tnum {
   color: var(--fg-2);
   font-size: var(--fs-11);
   font-weight: 400;
 }
 
-.kp-reply-evidence-positions {
+.kp-reply-input-band {
+  height: 0.44rem;
+  margin-block: var(--sp-2) var(--sp-1);
+  border-radius: 1px;
+}
+
+.kp-reply-input-legend {
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.75rem), 1fr));
+  column-gap: var(--sp-3);
+  list-style: none;
+}
+
+.kp-reply-input-legend button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-1);
+  width: 100%;
+  min-height: 2rem;
+  padding: var(--sp-1) 0;
+  border: 0;
+  border-bottom: 1px solid var(--line-1);
+  background: transparent;
+  color: var(--fg-2);
+  font: inherit;
+  font-size: var(--fs-12);
+  text-align: start;
+  cursor: pointer;
+}
+
+.kp-reply-input-legend button:hover,
+.kp-reply-input-legend button:focus-visible {
+  color: var(--fg-1);
+}
+
+.kp-reply-input-legend button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.kp-reply-input-mark {
+  width: 0.42rem;
+  height: 0.42rem;
+  background: var(--kp-input-other);
+}
+
+[data-kind="instructions"] > .kp-reply-input-mark { background: var(--kp-input-instructions); }
+[data-kind="private-memory"] > .kp-reply-input-mark { background: var(--kp-input-private-memory); }
+[data-kind="world-memory"] > .kp-reply-input-mark { background: var(--kp-input-world-memory); }
+[data-kind="user"] > .kp-reply-input-mark { background: var(--kp-input-user); }
+[data-kind="assistant"] > .kp-reply-input-mark { background: var(--kp-input-assistant); }
+[data-kind="tool-result"] > .kp-reply-input-mark { background: var(--kp-input-tool-result); }
+[data-kind="tool-schema"] > .kp-reply-input-mark { background: var(--kp-input-tool-schema); }
+
+.kp-reply-input-tool-results {
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.kp-reply-input-tool-results summary {
+  display: list-item;
+  align-content: center;
+  min-height: 2rem;
+  cursor: pointer;
+}
+
+.kp-reply-input-tool-results ul {
   display: flex;
   flex-wrap: wrap;
-  column-gap: var(--sp-3);
+  gap: 0 var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .kp-reply-evidence-position {
@@ -3027,15 +3121,33 @@ details[open] > .kp-sub-summary::before {
   cursor: pointer;
 }
 
-.kp-reply-evidence-inputs > summary span {
-  margin-inline-start: var(--sp-1);
-  color: var(--fg-2);
-  font-weight: 400;
-}
-
 @media (max-width: 767px) {
+  .kp-reply-evidence .kp-companion-body {
+    gap: var(--sp-2);
+    padding-block: var(--sp-2);
+  }
+
+  .kp-reply-evidence-quote {
+    padding-block: var(--sp-1) var(--sp-3);
+  }
+
+  .kp-reply-evidence-quote blockquote,
+  .kp-reply-evidence-model strong {
+    font-size: var(--fs-16);
+  }
+
+  .kp-reply-evidence-confirmed {
+    gap: var(--sp-2);
+  }
+
+  .kp-reply-evidence-stop {
+    padding-block-end: var(--sp-3);
+  }
+
   .kp-reply-evidence-trigger,
   .kp-reply-evidence-position,
+  .kp-reply-input-legend button,
+  .kp-reply-input-tool-results summary,
   .kp-reply-evidence-inputs > summary {
     min-height: 44px;
     touch-action: manipulation;

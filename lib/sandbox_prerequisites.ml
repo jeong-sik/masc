@@ -115,7 +115,7 @@ let searxng_settings ~secret_key =
 let searxng_address_of_url url =
   let uri = Uri.of_string url in
   match Option.map String.lowercase_ascii (Uri.scheme uri), Uri.host uri, Uri.port uri, Uri.path uri with
-  | Some "http", Some host, Some port, ("" | "/") ->
+  | Some "http", Some host, Some port, ("" | "/") when port >= 1 && port <= 65535 ->
     (match Ipaddr.V4.of_string host with
      | Ok host when Ipaddr.V4.Prefix.mem host Ipaddr.V4.Prefix.loopback -> Some { host; port }
      | Ok (_ : Ipaddr.V4.t) | Error (`Msg (_ : string)) -> None)

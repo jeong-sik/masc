@@ -12,12 +12,11 @@
     [shutdown] would hold an answered question until the request deadline,
     and closing the session stops the server either way.
 
-    [Stdio_request.prepare] maps the cwd ([workspace_root]) to its sandbox
-    path. The [rootUri], the document URI and the file's text are still the
-    host's here; resolving them on the sandbox side is layer A3. So is the
-    Gate:
-    [on_dispatch] runs under the endpoint lease before any request byte is
-    written, and declining it sends nothing. *)
+    Every path here is the endpoint's: the caller resolves the project root
+    and reads the document on the sandbox side before it asks (D3), because
+    a read takes the same endpoint lease this session holds. The Gate is the
+    caller's too: [on_dispatch] runs under the endpoint lease before any
+    request byte is written, and declining it sends nothing. *)
 
 type 'e failure =
   | Not_prepared of Keeper_sandbox_remote.Stdio_request.refusal
@@ -44,8 +43,8 @@ type 'e failure =
           not deliver all output. The server may never have started. *)
   | Question_failed of Lsp_questions.error
       (** The question failed for a reason the session's record does not
-          change: an error answer, a request deadline, unreadable output, an
-          unreadable file, or no session record at all. *)
+          change: an error answer, a request deadline, unreadable output, or
+          no session record at all. *)
 
 val ask :
   endpoint:Keeper_sandbox_remote.t ->
@@ -54,11 +53,14 @@ val ask :
   servers:Lsp_process_manager.servers ->
   language:Lsp_process_manager.language ->
   workspace_root:string ->
-  path:string ->
+  document:Lsp_questions.document ->
   line:int ->
   character:int ->
   question:Lsp_questions.question ->
   on_dispatch:(unit -> (unit, 'e) result) ->
   (Lsp_questions.answer, 'e failure) result
 (** [timeout_sec] is the session budget. The server's argv is [servers
-    language]; its cwd is [workspace_root]. *)
+    language]. [workspace_root] is the project root on the endpoint: the
+    server's cwd and its [rootUri]. A root outside the Keeper's endpoint
+    workspace is refused as [Not_prepared], before anything is sent.
+    [document]'s path is the endpoint's, so the answer's locations are too. *)

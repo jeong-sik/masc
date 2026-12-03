@@ -7,9 +7,10 @@
     convert the line to zero-based; {!column_of} already returns the
     zero-based UTF-16 character offset used by the protocol. *)
 
-val line_of_file : path:string -> line_index:int -> (string, string) result
-(** The line as the file holds it, so the column search is over the same
-    bytes the language server will be given. [line_index] is 0-based. *)
+val line_of_document :
+  Lsp_questions.document -> line_index:int -> (string, string) result
+(** The line as the document holds it, so the column search is over the same
+    bytes the language server is given. [line_index] is 0-based. *)
 
 val columns_of : line:string -> symbol:string -> int list
 (** Every byte offset where [symbol] starts on [line]. Finding a column is

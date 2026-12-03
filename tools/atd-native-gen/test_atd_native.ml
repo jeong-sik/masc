@@ -38,9 +38,9 @@ let test_wire_is_taken () =
   match Native_ir.of_module atd with
   | Error message -> Alcotest.fail message
   | Ok defs ->
-    (* frame_base and tool_occurrence are only inherited; every other record
-       and sum is written with all its cases and fields. *)
-    let inherited_only = [ "frame_base"; "tool_occurrence" ] in
+    (* These bases are only inherited. Every emitted record and sum includes
+       all of its fields or cases after inheritance is expanded. *)
+    let inherited_only = [ "frame_base"; "tool_occurrence"; "attachment_fields" ] in
     List.iter
       (fun (name, size) ->
         match find_def name defs, List.mem name inherited_only with

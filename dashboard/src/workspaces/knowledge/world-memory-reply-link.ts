@@ -87,7 +87,7 @@ export function WorldMemoryLinkContext({ link, claim, railRef, showCurrentText, 
           ${link.version && html`<span class="wm-reply-link-version wm-reply-link-version--reply">링크 버전 ${link.version.revision}</span>`}
           ${claim && html`<span class="wm-reply-link-version">현재 지도${claim.revision === null ? '' : ` · 버전 ${claim.revision}`}</span>`}
         </p>
-        ${claim && showCurrentText && html`<p class="wm-reply-link-origin">${claim.claim}</p>`}
+        ${claim && showCurrentText && html`<p class="wm-reply-link-origin"><span>현재 원문</span> <strong>${claim.claim}</strong></p>`}
         ${!claim && html`<p role="status" data-testid="world-memory-link-unavailable">현재 공개 지도에서 이 기억을 확인할 수 없습니다.</p>`}
         ${read === 'missing' && html`<p role="status">공개 변경 기록에서 이 버전을 확인할 수 없습니다.</p>`}
         ${read === 'failed' && html`<p role="status">이 버전의 변경 기록을 불러오지 못했습니다.</p>`}

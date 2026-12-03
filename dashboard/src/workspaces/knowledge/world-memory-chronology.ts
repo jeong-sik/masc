@@ -40,6 +40,7 @@ interface ChronologyProps {
   readonly onViewChange: (view: WorldMemoryChronologyView) => void
   readonly revealRequest?: number
   readonly selectedChange: WorldMemoryChronologySelection | null
+  readonly replyChange?: WorldMemoryChronicleEvent | null
   readonly selectedClaimId: string | null
   readonly relationLookup?: { readonly status: WorldMemoryRelationLookupStatus; readonly seq: number }
   readonly onSelectEvent: (event: WorldMemoryChronicleEvent) => void
@@ -399,7 +400,7 @@ export function WorldMemoryHistoryCoverage({ coverage }: {
 
 export function WorldMemoryChronology({
   chronology, diff, window, onWindowChange, status, onOpenEventClaim, view, onViewChange,
-  selectedChange, selectedClaimId, onSelectEvent, relationLookup, revealRequest,
+  selectedChange, replyChange, selectedClaimId, onSelectEvent, relationLookup, revealRequest,
 }: ChronologyProps) {
   const formats = chronologyFormatsByLanguage[currentUiLang()]
   const [draft, setDraft] = useState<{ readonly window: TimeWindow; readonly filter: Filter }>({ window, filter: EMPTY_FILTER })
@@ -435,10 +436,9 @@ export function WorldMemoryChronology({
   const selectedRecord = selectedChange?.event
   const pinnedChange = selectedChange?.origin === 'relation' || selectedChange?.origin === 'reply-link' ? selectedChange.event : null
   const pinnedTitle = selectedChange?.origin === 'reply-link' ? '연결된 변경 기록' : '선택한 관계 기록'
-  const pinnedTime = pinnedChange?.timestampSec ?? null
-  const outsidePeriod = pinnedTime !== null && chronology !== null && (
-    (chronology.rangeStartSec !== null && pinnedTime < chronology.rangeStartSec)
-    || (chronology.rangeEndSec !== null && pinnedTime > chronology.rangeEndSec)
+  const outsidePeriod = (time: number | null) => time !== null && chronology !== null && (
+    (chronology.rangeStartSec !== null && time < chronology.rangeStartSec)
+    || (chronology.rangeEndSec !== null && time > chronology.rangeEndSec)
   )
   // Row-index keys only identify records within the response that contained them.
   const verifiedSelection = selectedRecord && (selectedRecord.seq !== null || selectedChange?.snapshot === diff)
@@ -463,6 +463,15 @@ export function WorldMemoryChronology({
     </section>
   `
   const selectedDetail = showSelectedDetail && detail(selectedEvent)
+  const pinnedDetail = (event: WorldMemoryChronicleEvent, title: string, selected: boolean) => html`
+    <section class="wc-chosen" aria-label=${title}>
+      <h5>${title}${outsidePeriod(event.timestampSec) ? ' · 조회 기간 밖' : ''}</h5>
+      <ul class="wc-entries" role="list">
+        <${ChronicleEntry} event=${event} onOpenEventClaim=${onOpenEventClaim}
+          focusAction=${focusAction} showDate=${true} selected=${selected} />
+      </ul>
+    </section>
+  `
 
   const setFilter = (next: Filter) => setDraft({ window, filter: next })
   const changeWindow = (next: TimeWindow) => {
@@ -492,15 +501,8 @@ export function WorldMemoryChronology({
             ? `관계 기록 r${formats.number.format(relationLookup.seq)}을 조회하지 못했습니다.`
             : `관계 기록 r${formats.number.format(relationLookup.seq)}의 날짜를 확인할 수 없습니다.`}</p>
       `}
-      ${pinnedChange && html`
-        <section class="wc-chosen" aria-label=${pinnedTitle}>
-          <h5>${pinnedTitle}${outsidePeriod ? ' · 조회 기간 밖' : ''}</h5>
-          <ul class="wc-entries" role="list">
-            <${ChronicleEntry} event=${pinnedChange} onOpenEventClaim=${onOpenEventClaim}
-              focusAction=${focusAction} showDate=${true} selected=${true} />
-          </ul>
-        </section>
-      `}
+      ${pinnedChange && pinnedDetail(pinnedChange, pinnedTitle, true)}
+      ${replyChange && selectedChange?.origin !== 'reply-link' && pinnedDetail(replyChange, '연결된 변경 기록', false)}
       ${status === 'ready' && html`<${WorldMemoryHistoryCoverage} coverage=${diff?.historyCoverage} />`}
       ${status === 'loading' && html`<p class="wc-empty" role="status">변경 기록을 불러오는 중입니다.</p>`}
       ${status === 'failed' && html`<p class="wc-empty" role="status">변경 기록을 불러오지 못했습니다.</p>`}
@@ -544,7 +546,7 @@ export function WorldMemoryChronology({
               `}
             </div>
           </div>
-          ${axis && html`<${ChronologyAxis} axis=${axis} selectedEvent=${outsidePeriod ? undefined : exactEvent} />`}
+          ${axis && html`<${ChronologyAxis} axis=${axis} selectedEvent=${outsidePeriod(pinnedChange?.timestampSec ?? null) ? undefined : exactEvent} />`}
           ${view === 'lanes' && filteredChronology && html`
             <${WorldMemoryKeeperLanes} chronology=${filteredChronology} window=${window}
               selectedEventKey=${selectedEvent?.key ?? null} selectedClaimId=${selectedChange || relationLookup ? null : selectedClaimId}

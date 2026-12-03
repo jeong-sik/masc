@@ -8471,6 +8471,28 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   Alcotest.(check int) "Reply_workspace_file clamps the cursor to the last line" 9
     m_file_clamped.infra.code.file_cursor_line;
 
+  let refresh_file (model : Model.t) ~content ~revision =
+    Update.step ~now:t0 model
+      (Msg.Http_reply
+         {
+           epoch = model.epoch;
+           reply =
+             Msg.Reply_workspace_file
+               {
+                 scope = Wire_infra.Ws_project;
+                 path = "lib/jump.ml";
+                 result = Ok { path = "lib/jump.ml"; content; revision };
+               };
+         })
+    |> fst
+  in
+  let shrunk = refresh_file m_file_loaded ~content:ten_lines ~revision:"r2" in
+  let grown = refresh_file shrunk ~content:sixty_lines ~revision:"r3" in
+  Alcotest.(check int) "same-file refresh keeps the clamped cursor" 9
+    grown.infra.code.file_cursor_line;
+  Alcotest.(check int) "same-file refresh never restores an offset past the cursor" 9
+    grown.infra.code.file_scroll_offset;
+
   (* 7g. Reply_workspace_search does NOT hijack pane_index on other screens/scopes *)
   let search_res : Wire_infra.workspace_search_result =
     { root = "."; query = "foo"; truncated = false; matches = [] }

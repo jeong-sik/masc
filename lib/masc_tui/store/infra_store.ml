@@ -1770,7 +1770,8 @@ let apply_workspace_file ~observed_at ~scope ~path content t =
           | Some (previous_scope, previous_path, _)
             when Wire_infra.equal_workspace_scope previous_scope scope
                  && String.equal previous_path path ->
-              (t.code.file_scroll_offset, min last_line t.code.file_cursor_line)
+              let cursor = min last_line t.code.file_cursor_line in
+              (min cursor t.code.file_scroll_offset, cursor)
           | Some _ | None -> (0, 0))
     in
     {

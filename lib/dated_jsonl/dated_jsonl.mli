@@ -598,6 +598,10 @@ val iter_all_entries_result :
     {!read_recent_result} applies; storage failures are returned explicitly.
     Missing stores are empty. *)
 
+val iter_all_entries_with_path_result :
+  t -> (path:string -> recent_entry -> unit) -> (unit, read_error) result
+(** As {!iter_all_entries_result}, with the physical day file of each row. *)
+
 val iter_range_entries_result :
   t ->
   since:string ->

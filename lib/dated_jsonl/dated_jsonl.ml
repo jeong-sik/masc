@@ -1732,14 +1732,13 @@ let iter_json_file_entries_result path f =
          loop 1)
 ;;
 
-let iter_all_entries_result t f =
+let iter_all_entries_with_path_result t f =
   let open Result.Syntax in
   let rec iter_days month_path = function
     | [] -> Ok ()
     | day :: rest ->
-      let* () =
-        iter_json_file_entries_result (Filename.concat month_path day) f
-      in
+      let path = Filename.concat month_path day in
+      let* () = iter_json_file_entries_result path (f ~path) in
       iter_days month_path rest
   in
   let rec iter_months = function
@@ -1752,6 +1751,10 @@ let iter_all_entries_result t f =
   in
   let* months = list_month_dirs_result t in
   iter_months (List.rev months)
+;;
+
+let iter_all_entries_result t f =
+  iter_all_entries_with_path_result t (fun ~path:_ entry -> f entry)
 ;;
 
 let fold_range_file_paths_result t ~since ~until ~init ~f =

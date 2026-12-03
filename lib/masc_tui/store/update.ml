@@ -227,6 +227,7 @@ let apply_resize ~now (m : Model.t) ~cols ~rows =
 
 let apply_server_health ~now (m : Model.t)
     (result : (Wire_common.server_health, Msg.http_error) result) =
+  let m = { m with server_starting_seen_mono = None } in
   match result with
   | Ok health ->
       let m =
@@ -418,8 +419,9 @@ let step_raw ~now (m : Model.t) = function
       apply_resize ~now (Model.clear_mouse_selection m) ~cols ~rows
   | Msg.Tick { wall_unix } ->
       (* Zero idle HTTP polling: ticks only record wall time, expire toasts,
-         update voice recording elapsed seconds, and read a pending Keeper
-         OAuth login whose deadline (consent window end or retry) passed. *)
+         update voice recording elapsed seconds, read a pending Keeper
+         OAuth login whose deadline (consent window end or retry) passed, and
+         look again at a server that said it is starting. *)
       let wall_advanced =
         Float.is_finite wall_unix && wall_unix > m.freshness.last_wall_unix
       in
@@ -458,8 +460,12 @@ let step_raw ~now (m : Model.t) = function
       let keeper_context, due_oauth =
         Keeper_context_store.take_due_oauth_reads ~now next0.keeper_context
       in
-      ( { next0 with keeper_context },
-        Rbac_policy.filter_cmds next0.auth_session
+      let next1, starting_cmds =
+        Update_session.retry_server_starting ~now { next0 with keeper_context }
+      in
+      ( next1,
+        starting_cmds
+        @ Rbac_policy.filter_cmds next0.auth_session
           (List.map
              (fun (keeper, provider, attempt_id) ->
                Cmd.Http_get

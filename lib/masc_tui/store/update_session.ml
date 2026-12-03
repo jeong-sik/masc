@@ -445,6 +445,7 @@ let revert_runtime_token_to_default ~now (m : Model.t) =
 
 let apply_auth_session_transition ~now ~(next_session : Rbac.auth_session)
     (m : Model.t) =
+  let m = { m with server_starting_seen_mono = None } in
   let prev = m.auth_session in
   let was_auth = Rbac.is_authenticated prev in
   let now_auth = Rbac.is_authenticated next_session in
@@ -560,3 +561,23 @@ let maybe_recheck_auth ~now (m : Model.t) =
         ( { m with last_auth_recheck_mono = Some now }
         , [ Cmd.Http_get { epoch = m.epoch; req } ] )
   | Some _ | None -> (m, [])
+
+(* The server's own [Retry-After] on a start refusal is one second. *)
+let server_starting_retry_s = 1.0
+
+let server_starting_retry_deadline (m : Model.t) =
+  match m.server_starting_seen_mono, m.auth_session with
+  | None, _ -> None
+  | Some seen, Rbac.Auth_unavailable _ ->
+      Some (Clock.Mono.after_s seen server_starting_retry_s)
+  | Some _, (Rbac.Probing_health | Rbac.Probing_identity _ | Rbac.Signed_out _
+            | Rbac.Signed_in _) -> None
+
+let retry_server_starting ~now (m : Model.t) =
+  match m.server_starting_seen_mono, server_starting_retry_deadline m with
+  | None, _ -> (m, [])
+  | Some _, Some deadline when Clock.Mono.compare now deadline < 0 -> (m, [])
+  | Some _, Some _ ->
+      ( { m with server_starting_seen_mono = None }
+      , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_health } ] )
+  | Some _, None -> ({ m with server_starting_seen_mono = None }, [])

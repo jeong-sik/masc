@@ -678,7 +678,7 @@ let armed_expiry_deadline_ns (m : Model.t) : int64 option =
   in
   earliest_opt stop_dl quit_dl
 
-let should_emit_tick ~oauth_read_deadline_ns ~now_ns ~last_voice_tick_ns
+let should_emit_tick ~server_read_deadline_ns ~now_ns ~last_voice_tick_ns
     ~toast_expires_ns ~arm_expires_ns ~voice_recording =
   let toast_expired =
     match toast_expires_ns with
@@ -708,20 +708,32 @@ let should_emit_tick ~oauth_read_deadline_ns ~now_ns ~last_voice_tick_ns
         (true, Some (Int64.add now_ns voice_tick_interval_ns))
       else (false, Some next_due)
   in
-  let oauth_due =
-    match oauth_read_deadline_ns with
+  let server_read_due =
+    match server_read_deadline_ns with
     | Some due -> Int64.compare now_ns due >= 0
     | None -> false
   in
-  let oauth_deadline =
-    match oauth_read_deadline_ns with
+  let server_read_deadline =
+    match server_read_deadline_ns with
     | Some due when Int64.compare now_ns due < 0 -> Some due
     | Some _ | None -> None
   in
-  ( toast_expired || arm_expired || voice_due || oauth_due
+  ( toast_expired || arm_expired || voice_due || server_read_due
   , earliest_opt
       (earliest_opt (earliest_opt toast_deadline arm_deadline) voice_deadline)
-      oauth_deadline )
+      server_read_deadline )
+
+let model_tick ~now_ns ~last_voice_tick_ns ~voice_recording (m : Model.t) =
+  let server_read_deadline_ns =
+    earliest_opt
+      (Keeper_context_store.next_oauth_read_deadline_ns m.keeper_context)
+      (Option.map Clock.Mono.to_ns (Update_session.server_starting_retry_deadline m))
+  in
+  let toast_expires_ns =
+    Option.map (fun (toast : Model.toast) -> Clock.Mono.to_ns toast.expires_at) m.toast
+  in
+  should_emit_tick ~server_read_deadline_ns ~now_ns ~last_voice_tick_ns
+    ~toast_expires_ns ~arm_expires_ns:(armed_expiry_deadline_ns m) ~voice_recording
 
 let clock_minute_of_unix wall_unix =
   if (not (Float.is_finite wall_unix)) || wall_unix <= 0.0 then 0L
@@ -1735,16 +1747,11 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                     && not (Typing_guard.is_holding ~now !model.typing_guard))
                   executor;
 
-              (* 4. Service active timers (toast expiration / 10 Hz voice timer)
+              (* 4. Service active UI and server read timers
                     without introducing idle polling. *)
               if not !should_quit then begin
                 let now_after = Clock.Mono.now () in
                 let now_after_ns = Clock.Mono.to_ns now_after in
-                let toast_expires_ns =
-                  Option.map
-                    (fun (toast : Model.toast) -> Clock.Mono.to_ns toast.expires_at)
-                    !model.toast
-                in
                 let voice_recording =
                   match !model.drafts.voice with
                   | Drafts.Voice_recording _ -> true
@@ -1755,15 +1762,9 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                       false
                 in
                 let wall_now = Unix.gettimeofday () in
-                let oauth_read_deadline_ns =
-                  Keeper_context_store.next_oauth_read_deadline_ns
-                    !model.keeper_context
-                in
-                let arm_expires_ns = armed_expiry_deadline_ns !model in
                 let emit_tick, extra =
-                  should_emit_tick ~oauth_read_deadline_ns ~now_ns:now_after_ns
-                    ~last_voice_tick_ns:!last_voice_tick_ns ~toast_expires_ns
-                    ~arm_expires_ns ~voice_recording
+                  model_tick ~now_ns:now_after_ns
+                    ~last_voice_tick_ns:!last_voice_tick_ns ~voice_recording !model
                 in
                 let minute_due, cur_minute, minute_deadline =
                   next_minute_tick ~now_ns:now_after_ns ~wall_unix:wall_now
@@ -1782,24 +1783,9 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                 in
                 let extra_after =
                   if should_tick_now then
-                    let post_toast_expires =
-                      Option.map
-                        (fun (toast : Model.toast) ->
-                          Clock.Mono.to_ns toast.expires_at)
-                        !model.toast
-                    in
-                    let post_oauth_deadline =
-                      Keeper_context_store.next_oauth_read_deadline_ns
-                        !model.keeper_context
-                    in
-                    let post_arm_expires = armed_expiry_deadline_ns !model in
                     let _, next_extra =
-                      should_emit_tick
-                        ~oauth_read_deadline_ns:post_oauth_deadline
-                        ~now_ns:now_after_ns
-                        ~last_voice_tick_ns:!last_voice_tick_ns
-                        ~toast_expires_ns:post_toast_expires
-                        ~arm_expires_ns:post_arm_expires ~voice_recording
+                      model_tick ~now_ns:now_after_ns
+                        ~last_voice_tick_ns:!last_voice_tick_ns ~voice_recording !model
                     in
                     earliest_opt
                       (earliest_opt next_extra (Some minute_deadline))

@@ -3701,7 +3701,7 @@ let test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate () =
   (* App.should_emit_tick: idle stays 0 Hz; a pending OAuth read deadline wakes on time *)
   let t0 = 5_000_000_000L in
   let due_idle, dl_idle =
-    App.should_emit_tick ~oauth_read_deadline_ns:None ~now_ns:t0
+    App.should_emit_tick ~server_read_deadline_ns:None ~now_ns:t0
       ~last_voice_tick_ns:0L ~toast_expires_ns:None ~arm_expires_ns:None
       ~voice_recording:false
   in
@@ -3709,7 +3709,7 @@ let test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate () =
   Alcotest.(check (option int64)) "idle oauth deadline stays 0 Hz" None dl_idle;
   let future_dl = Int64.add t0 2_000_000_000L in
   let due_wait, dl_wait =
-    App.should_emit_tick ~oauth_read_deadline_ns:(Some future_dl) ~now_ns:t0
+    App.should_emit_tick ~server_read_deadline_ns:(Some future_dl) ~now_ns:t0
       ~last_voice_tick_ns:0L ~toast_expires_ns:None ~arm_expires_ns:None
       ~voice_recording:false
   in
@@ -3718,13 +3718,75 @@ let test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate () =
   Alcotest.(check (option int64)) "future oauth deadline scheduled"
     (Some future_dl) dl_wait;
   let due_now, dl_now =
-    App.should_emit_tick ~oauth_read_deadline_ns:(Some t0) ~now_ns:t0
+    App.should_emit_tick ~server_read_deadline_ns:(Some t0) ~now_ns:t0
       ~last_voice_tick_ns:0L ~toast_expires_ns:None ~arm_expires_ns:None
       ~voice_recording:false
   in
   Alcotest.(check bool) "elapsed oauth deadline emits tick immediately" true
     due_now;
   Alcotest.(check (option int64)) "elapsed oauth deadline consumed" None dl_now
+
+let test_server_starting_retry_wakes_idle_app () =
+  let seen_ns = 5_000_000_000L in
+  let retry_ns = Int64.add seen_ns 1_000_000_000L in
+  let probing =
+    Model.initial
+      ~auth_session:(Rbac.Probing_identity { auth_methods = Rbac.default_auth_methods })
+      ()
+  in
+  let refusal_json =
+    `Assoc [ "error", `String "server is starting"; "code", `String "server_booting" ]
+  in
+  let api_error =
+    match Masc_tui_protocol.Wire_common.decode_api_error refusal_json with
+    | Ok error -> error
+    | Error detail -> Alcotest.fail detail
+  in
+  let refusal =
+    Msg.Http_error
+      { status = 503; body = Yojson.Safe.to_string refusal_json; api_error = Some api_error }
+  in
+  let waiting, _ =
+    Update.step ~now:(Clock.Mono.of_ns seen_ns) probing
+      (Msg.Http_reply { epoch = probing.epoch; reply = Msg.Reply_auth_whoami (Error refusal) })
+  in
+  let tick_at now_ns =
+    App.model_tick ~now_ns ~last_voice_tick_ns:0L ~voice_recording:false
+  in
+  let tick_result = Alcotest.(pair bool (option int64)) in
+  Alcotest.check tick_result "retry precedes toast expiry" (false, Some retry_ns)
+    (tick_at seen_ns waiting);
+  let waiting = { waiting with toast = None } in
+  let early = Int64.pred retry_ns in
+  let emit, next = tick_at early waiting in
+  Alcotest.check tick_result "the retry remains scheduled without its toast"
+    (false, Some retry_ns) (emit, next);
+  let scheduler =
+    Frame_scheduler.create ()
+    |> Frame_scheduler.record_rendered ~now_ns:seen_ns ~render_us:0 ~diff_us:0
+         ~dirty_cells:0 ~bytes_emitted:0
+    |> Frame_scheduler.set_extra_deadline next
+  in
+  let (Frame_scheduler.Next_deadline_ns wake) =
+    Frame_scheduler.next_deadline ~now_ns:early ~output_behind:false scheduler
+  in
+  Alcotest.(check (option int64)) "idle frame loop wakes at the retry deadline"
+    (Some retry_ns) wake;
+  Alcotest.check tick_result "the wake emits a tick" (true, None) (tick_at retry_ns waiting);
+  let dispatched, commands =
+    Update.step ~now:(Clock.Mono.of_ns retry_ns) waiting (Msg.Tick { wall_unix = 1.0 })
+  in
+  let health_requests =
+    List.filter_map
+      (function Cmd.Http_get { epoch; req = Cmd.Get_health } -> Some epoch | _ -> None)
+      commands
+  in
+  Alcotest.(check bool) "one health retry uses the current epoch" true
+    (List.equal Epoch.equal health_requests [ waiting.epoch ]);
+  Alcotest.check tick_result "the consumed retry leaves the loop idle" (false, None)
+    (tick_at retry_ns dispatched);
+  Alcotest.check tick_result "another session does not inherit the old deadline" (false, None)
+    (tick_at early { waiting with auth_session = Rbac.admin_session })
 
 let test_app_ctrl_c_and_voice_tick_gate () =
   (* P1-3: Kitty CSI u Ctrl+C (\x1b[99;5u) is recognized as Ctrl+C. *)
@@ -3761,7 +3823,7 @@ let test_app_ctrl_c_and_voice_tick_gate () =
   (* P1-5: Voice recording ticks strictly at 100ms cadence; idle stays 0 Hz. *)
   let t0 = 1_000_000_000L in
   let emit_idle, dl_idle =
-    App.should_emit_tick ~oauth_read_deadline_ns:None ~now_ns:t0
+    App.should_emit_tick ~server_read_deadline_ns:None ~now_ns:t0
       ~last_voice_tick_ns:0L ~toast_expires_ns:None ~arm_expires_ns:None
       ~voice_recording:false
   in
@@ -3769,7 +3831,7 @@ let test_app_ctrl_c_and_voice_tick_gate () =
   Alcotest.(check (option int64)) "idle has no deadline (0 Hz)" None dl_idle;
   let t_33ms = Int64.add t0 33_333_333L in
   let emit_33, dl_33 =
-    App.should_emit_tick ~oauth_read_deadline_ns:None ~now_ns:t_33ms
+    App.should_emit_tick ~server_read_deadline_ns:None ~now_ns:t_33ms
       ~last_voice_tick_ns:t0 ~toast_expires_ns:None ~arm_expires_ns:None
       ~voice_recording:true
   in
@@ -3779,7 +3841,7 @@ let test_app_ctrl_c_and_voice_tick_gate () =
     dl_33;
   let t_100ms = Int64.add t0 App.voice_tick_interval_ns in
   let emit_100, dl_100 =
-    App.should_emit_tick ~oauth_read_deadline_ns:None ~now_ns:t_100ms
+    App.should_emit_tick ~server_read_deadline_ns:None ~now_ns:t_100ms
       ~last_voice_tick_ns:t0 ~toast_expires_ns:None ~arm_expires_ns:None
       ~voice_recording:true
   in
@@ -3805,7 +3867,7 @@ let test_app_ctrl_c_and_voice_tick_gate () =
     (App.armed_expiry_deadline_ns m_stop_armed);
   let longer_toast = Int64.add t0 7_000_000_000L in
   let emit_arm_before, dl_arm_before =
-    App.should_emit_tick ~oauth_read_deadline_ns:None ~now_ns:t_100ms
+    App.should_emit_tick ~server_read_deadline_ns:None ~now_ns:t_100ms
       ~last_voice_tick_ns:0L ~toast_expires_ns:(Some longer_toast)
       ~arm_expires_ns:(Some expected_stop_dl) ~voice_recording:false
   in
@@ -3814,7 +3876,7 @@ let test_app_ctrl_c_and_voice_tick_gate () =
     "arm deadline wins over later 7s toast deadline" (Some expected_stop_dl)
     dl_arm_before;
   let emit_arm_at, dl_arm_at =
-    App.should_emit_tick ~oauth_read_deadline_ns:None ~now_ns:expected_stop_dl
+    App.should_emit_tick ~server_read_deadline_ns:None ~now_ns:expected_stop_dl
       ~last_voice_tick_ns:0L ~toast_expires_ns:(Some longer_toast)
       ~arm_expires_ns:(Some expected_stop_dl) ~voice_recording:false
   in
@@ -5489,6 +5551,8 @@ let () =
         ] );
       ( "app"
       , [
+          Alcotest.test_case "server starting retry wakes the idle app"
+            `Quick test_server_starting_retry_wakes_idle_app;
           Alcotest.test_case "Kitty Ctrl+C detection & 100ms voice tick gating"
             `Quick test_app_ctrl_c_and_voice_tick_gate;
           Alcotest.test_case "caller stderr exit line & local tz offset" `Quick

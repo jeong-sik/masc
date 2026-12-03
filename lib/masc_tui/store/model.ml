@@ -281,6 +281,7 @@ type t = {
   server_identity : server_identity;
   auth_session : Rbac.auth_session;
   last_auth_recheck_mono : Clock.Mono.t option;
+  server_starting_seen_mono : Clock.Mono.t option;
   attention : Attention.t;
   incidents : Incidents.t;
   drafts : Drafts.t;
@@ -819,6 +820,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
       };
     auth_session;
     last_auth_recheck_mono = None;
+    server_starting_seen_mono = None;
     attention = Attention.empty;
     incidents = Incidents.empty;
     drafts = Drafts.empty;

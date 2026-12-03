@@ -309,6 +309,10 @@ type t = {
   server_identity : server_identity;
   auth_session : Rbac.auth_session;
   last_auth_recheck_mono : Clock.Mono.t option;
+  server_starting_seen_mono : Clock.Mono.t option;
+      (** When the server last refused the identity check because it is still
+          starting. [Update_session.retry_server_starting] asks again one second
+          later. *)
   attention : Attention.t;
   incidents : Incidents.t;
   drafts : Drafts.t;

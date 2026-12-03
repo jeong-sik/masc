@@ -339,4 +339,8 @@ published runtime catalogue supply capacity for this API.
 
 A sender that loses its settlement key or cannot establish a terminal outcome
 can leave a slot occupied indefinitely. Restore the sender's durable state and
-reconcile against upstream evidence. There is no time-based slot release.
+reconcile against upstream evidence. The local operator can list held call IDs,
+senders and request digests with
+`GET /api/v1/provider-dispatch/outstanding?authority_id=…&account=…`.
+The inventory also covers an account removed from runtime configuration. There
+is no time-based slot release.

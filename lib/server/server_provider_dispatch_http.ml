@@ -20,6 +20,7 @@ type action =
   | Delegate of Store.id * Account.t * Authz_types.Service_id.t * bool
   | Claim of Store.id * Store.binding
   | Inspect of Store.id * Store.id
+  | Outstanding of Store.id * Account.t
   | Settle of Store.id * Store.id * Store.settlement_key * Digest.t
 
 let claim fields =
@@ -57,6 +58,14 @@ let inspect_query request =
       let* call = Store.id_of_string call in
       Ok (Inspect (authority, call))
   | _ -> Error "Expected authority_id and call_id"
+
+let outstanding_query request =
+  match List.sort compare (Uri.query (Uri.of_string request.Httpun.Request.target)) with
+  | [ "account", [name]; "authority_id", [id] ] ->
+      let* authority = Store.id_of_string id in
+      let* account = Account.of_string name in
+      Ok (Outstanding (authority, account))
+  | _ -> Error "Expected authority_id and account"
 
 let receipt_json authority (r : Store.receipt) =
   let outcome = match r.state with
@@ -124,6 +133,17 @@ let run ~root ~context ~sender action =
     | Inspect (authority, call_id) ->
         Store.inspect ~root ~authority ~sender ~call_id
         |> Result.map (fun receipt -> `OK, receipt_json authority receipt)
+    | Outstanding (authority, account) ->
+        (match sender with
+         | Store.Service _ -> Error Store.Not_delegated
+         | Operator _ ->
+             let* rows = Store.outstanding ~root ~authority ~account in
+             let held (row : Store.held) = `Assoc [
+               "call_id", `String (Store.id_to_string row.id); "owner", `String row.owner;
+               "request_sha256", `String (Digest.to_hex row.input)] in
+             Ok (`OK, `Assoc ["authority_id", `String (Store.id_to_string authority);
+                             "account", `String (Account.to_string account);
+                             "outstanding", `List (List.map held rows)]))
     | Settle (authority, call_id, key, terminal) ->
         Store.settle ~root ~authority ~sender ~call_id ~key ~terminal
         |> Result.map (fun receipt -> `OK, receipt_json authority receipt))
@@ -132,13 +152,13 @@ let run ~root ~context ~sender action =
   | Ok response -> response
   | Error error -> let status, code = error_response error in status, `Assoc ["error", `String code]
 
-let respond req reqd status json =
-  Http.Response.json_value ~status ~request:req ~compress:false
-    ~extra_headers:["cache-control", "no-store"] json reqd
+let respond reqd status json =
+  Http.Response.bytes ~status ~content_type:Http.Response.json_content_type
+    ~headers:["cache-control", "no-store"] (Yojson.Safe.to_string json) reqd
 
-let handle state req reqd decoded =
+let handle state reqd decoded =
   match decoded, Server_auth_context.current () with
-  | Error _, _ -> respond req reqd `Bad_request (`Assoc ["error", `String "invalid_dispatch_request"])
+  | Error _, _ -> respond reqd `Bad_request (`Assoc ["error", `String "invalid_dispatch_request"])
   | Ok action, Some context ->
       (match sender context with
        | Some (sender, permission) ->
@@ -147,16 +167,16 @@ let handle state req reqd decoded =
              if Server_auth_context.multi_account_binding_active ~permission context.caller.binding
              then run ~root ~context ~sender action
              else `Forbidden, `Assoc ["error", `String "inactive_dispatch_principal"]) in
-           respond req reqd status json
-       | None -> respond req reqd `Forbidden (`Assoc ["error", `String "dispatch_principal_required"]))
-  | Ok _, None -> respond req reqd `Forbidden (`Assoc ["error", `String "dispatch_principal_required"])
+           respond reqd status json
+       | None -> respond reqd `Forbidden (`Assoc ["error", `String "dispatch_principal_required"]))
+  | Ok _, None -> respond reqd `Forbidden (`Assoc ["error", `String "dispatch_principal_required"])
 
-let post decode state _actor req reqd =
+let post decode state _actor _req reqd =
   Http.Request.read_body_async reqd (fun body ->
     let decoded =
       try Result.bind (Json.object_fields (Yojson.Safe.from_string body)) decode
       with Yojson.Json_error _ -> Error "Invalid JSON" in
-    handle state req reqd decoded)
+    handle state reqd decoded)
 
 let add_routes router =
   let admin = Server_route.Token_permission Masc_domain.CanAdmin in
@@ -167,5 +187,7 @@ let add_routes router =
   |> Server_route.post admin (prefix ^ "delegations") (post delegate)
   |> Server_route.post member (prefix ^ "claims") (post claim)
   |> Server_route.get member (prefix ^ "receipt")
-       (fun state _actor req reqd -> handle state req reqd (inspect_query req))
+       (fun state _actor req reqd -> handle state reqd (inspect_query req))
+  |> Server_route.get admin (prefix ^ "outstanding")
+       (fun state _actor req reqd -> handle state reqd (outstanding_query req))
   |> Server_route.post member (prefix ^ "settlements") (post settle)

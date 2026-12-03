@@ -135,7 +135,7 @@ let schema = {|
     key_sha256 TEXT NOT NULL CHECK (length(key_sha256) = 64 AND key_sha256 NOT GLOB '*[^0-9a-f]*'),
     terminal_sha256 TEXT CHECK (length(terminal_sha256) = 64 AND terminal_sha256 NOT GLOB '*[^0-9a-f]*')
   ) STRICT;
-  CREATE INDEX outstanding_by_account ON calls(account) WHERE terminal_sha256 IS NULL;
+  CREATE INDEX outstanding_by_account ON calls(account,call_id) WHERE terminal_sha256 IS NULL;
 |}
 
 let read_identity db =
@@ -241,6 +241,24 @@ let owned db ~owner ~call_id =
 let inspect ~root ~authority ~sender ~call_id =
   pinned ~root ~authority ~write:false (fun db ->
     Result.map (fun row -> row.receipt) (owned db ~owner:(owner_of sender) ~call_id))
+
+type held = { id : id; owner : string; input : Digest.t }
+
+let outstanding ~root ~authority ~account =
+  pinned ~root ~authority ~write:false (fun db ->
+    statement db
+      "SELECT call_id,owner,request_sha256 FROM calls WHERE account=? AND terminal_sha256 IS NULL ORDER BY call_id"
+      [text (Account.to_string account)] (fun stmt ->
+        let rec read rows =
+          let rc = Sqlite3.step stmt in
+          if rc = Sqlite3.Rc.DONE then Ok (List.rev rows)
+          else if rc <> Sqlite3.Rc.ROW then sql_error db rc
+          else
+            let* id = id_of_string (Sqlite3.column_text stmt 0) |> Result.map_error (fun s -> Store_unavailable s) in
+            let* input = persisted_digest (Sqlite3.column_text stmt 2) in
+            read ({ id; owner = Sqlite3.column_text stmt 1; input } :: rows)
+        in
+        read []))
 
 let settle ~root ~authority ~sender ~call_id ~key ~terminal =
   pinned ~root ~authority ~write:true (fun db ->

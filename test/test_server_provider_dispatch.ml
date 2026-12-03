@@ -119,6 +119,10 @@ let retirement_and_recovery () = workspace @@ fun root ->
   check bool "revocation blocks new grants" true (claim service third = Error S.Not_delegated);
   limit := None;
   outstanding (existing (ok (claim service first)));
+  let held () = ok (S.outstanding ~root ~authority ~account:a) in
+  check (list string) "operator can recover both calls after quota removal"
+    (List.sort String.compare [S.id_to_string first.call_id; S.id_to_string second.call_id])
+    (List.map (fun (r : S.held) -> S.id_to_string r.id) (held ()));
   let terminal = digest "provider terminal result for this call" in
   let confirmed (r : S.receipt) = match r.state with
     | S.Confirmed evidence -> check bool "matching terminal evidence" true (S.Digest.equal evidence terminal)
@@ -132,6 +136,7 @@ let retirement_and_recovery () = workspace @@ fun root ->
   permit a true;
   saturated (ok (claim service third));
   confirmed (ok (settle service second k terminal));
+  check int "settlement releases exactly the recorded calls" 0 (List.length (held ()));
   outstanding (fresh (ok (claim service third)))
 
 let ledger_identity () = workspace @@ fun root ->

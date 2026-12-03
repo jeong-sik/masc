@@ -695,6 +695,11 @@ max-concurrent = 1
     (answer 200 (post service "claims" (claim first_id)) |> field "disposition");
   check string "configured slot is still held" "at_capacity"
     (answer 429 (post service "claims" (claim second_id)) |> field "error");
+  let held_path = prefix ^ "outstanding?authority_id=" ^ authority ^ "&account=studio" in
+  check int "a service cannot enumerate other holders" 403 (dispatch ~headers:service router held_path).status;
+  let inventory = answer 200 (dispatch ~headers:admin router held_path) in
+  check (list string) "operator can identify the blocked sender" ["service:fixture-service"]
+    (List.map (field "owner") Yojson.Safe.Util.(inventory |> member "outstanding" |> to_list));
   ignore (answer 200 (delegate false));
   check int "worker loses fresh admission on revoke" 403 (post service "claims" (claim second_id)).status;
   let confirmation = [authority_field; "call_id", `String first_id; "settlement_key", `String (String.make 64 '0');
@@ -702,7 +707,9 @@ max-concurrent = 1
   check string "sender can settle its own outstanding call" "confirmed"
     (answer 200 (post service "settlements" confirmation) |> field "state");
   let path = prefix ^ "receipt?call_id=" ^ first_id ^ "&authority_id=" ^ authority in
-  check string "authenticated receipt lookup" "confirmed" (answer 200 (dispatch ~headers:service router path) |> field "state")
+  let conditional = ("if-none-match","*") :: service in
+  check string "authenticated receipt always reads the stored state" "confirmed"
+    (answer 200 (dispatch ~headers:conditional router path) |> field "state")
 ;;
 
 let test_operator_account_usage_routes_are_admin_only () =

@@ -773,18 +773,17 @@ let runtimes_of_config cfg =
 module Admission_accounts = Map.Make (String)
 
 let host_admission_capacities runtimes =
+  (* Materialization has already checked agreement between all capped
+     bindings. Index the active host bindings retained in this publication. *)
   List.fold_left (fun acc (rt : Runtime_instance.t) ->
     match rt.execution with
     | Runtime_execution.Agent_core sealed when not (Runtime_account_access.is_person_api sealed) ->
         let config = Runtime_account_access.api_declaration sealed in
         (match config.admission_account, config.max_concurrent_requests with
          | Some account, Some limit ->
-             Admission_accounts.update
+             Admission_accounts.add
                (Llm_provider.Provider_config.Admission_account.to_string account)
-               (function
-                 | None -> Some (Some limit)
-                 | Some (Some prior) -> Some (if prior = limit then Some limit else None)
-                 | Some None -> Some None) acc
+               limit acc
          | Some _, None | None, (Some _ | None) -> acc)
     | Agent_core _ | Codex_app_server _ | Claude_code _ | Antigravity_cli _ | Acp _ -> acc)
     Admission_accounts.empty runtimes
@@ -800,7 +799,7 @@ type loaded_state =
            a runtime's. It is the route a keeper with no assignment is resolved
            by, and [default_runtime] is the runtime that route enters on. *)
   ; runtimes : t list
-  ; host_admission_caps : int option Admission_accounts.t
+  ; host_admission_caps : int Admission_accounts.t
   ; keeper_assignments : (string * string) list
   ; media : Runtime_schema.media_overrides
   ; lanes : Runtime_lane.t list
@@ -1449,7 +1448,6 @@ let host_admission_capacity account =
   Admission_accounts.find_opt
     (Llm_provider.Provider_config.Admission_account.to_string account)
     (runtime_state ()).host_admission_caps
-  |> Option.join
 
 let get_default_route_and_runtimes () =
   let state = runtime_state () in

@@ -56,6 +56,11 @@ val claim :
 val inspect :
   root:string -> authority:id -> sender:sender -> call_id:id -> (receipt, error) result
 
+type held = { id : id; owner : string; input : Digest.t }
+val outstanding : root:string -> authority:id -> account:Account.t -> (held list, error) result
+(** Operator inventory for recovering unsettled calls. It includes removed
+    accounts and exposes the sender identity and request digest only. *)
+
 val settle :
   root:string -> authority:id -> sender:sender -> call_id:id -> key:settlement_key ->
   terminal:Digest.t -> (receipt, error) result

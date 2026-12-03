@@ -57,6 +57,30 @@ val delete_all_agent_core_history_files :
     watermark for the same canonical AGENT_CORE checkpoint path. *)
 type save_agent_core_relation = [ `Cold | `Forward | `Equal ]
 
+(** Why a Keeper save planned from every message instead of onto the stored
+    head. [No_stored_head]: the session has no head this binary reads, as
+    for a trace's first save or the replacement of a superseded version.
+    [No_proof]: there is a head, but no proof of it is kept for this save. *)
+type full_plan_reason =
+  | No_stored_head
+  | No_proof
+  | Onto_refused of Agent_core.Checkpoint_objects.onto_refusal
+  | Onto_unencodable
+  | Onto_unreadable
+
+(** How a save was planned: onto the stored head from a kept proof, so only
+    the messages after the proven ones were encoded, or from every message. *)
+type plan_route =
+  | Planned_onto_head
+  | Planned_in_full of full_plan_reason
+
+(** [no_stored_head], [no_proof], [not_proven], [objects_absent],
+    [rewrites_closed_turns], [unencodable] or [unreadable]. *)
+val full_plan_reason_label : full_plan_reason -> string
+
+(** [onto_head], or [full:] followed by {!full_plan_reason_label}. *)
+val plan_route_label : plan_route -> string
+
 (** Classified checkpoint save result.
 
     [Stale_noop] is a successful no-op: the canonical checkpoint was left
@@ -68,6 +92,7 @@ type save_agent_core_outcome =
       { relation : save_agent_core_relation
       ; turn_count : int
       ; canonical_bytes : int
+      ; plan_route : plan_route
       ; checkpoint : Agent_core.Checkpoint.t
         (** What the canonical file now holds: the checkpoint passed in, or
             the recovery copy with the unencodable json dropped when its
@@ -75,6 +100,11 @@ type save_agent_core_outcome =
             stored history reads this, not the value it passed. *)
       }
   | Stale_noop of { incoming_turn_count : int; known_turn_count : int }
+
+(** The [canonical_bytes=], [plan=] and [outcome=] fields of a
+    [checkpoint_save] log line, in that order and space-separated. A save
+    that wrote nothing names [unknown] bytes and [plan=none]. *)
+val save_result_log_fields : (save_agent_core_outcome, 'e) result -> string
 
 (** Save [ckpt] in one locked disk-SSOT transaction. A missing [session_dir]
     is created by the durable writer, retaining the public create-first contract.
@@ -121,8 +151,8 @@ val save_agent_core_classified :
     or save of this file ({!Agent_core.Checkpoint_objects.plan_onto}), so it
     encodes only the messages after the proven ones. Without a proof, or
     when the head moved since, it plans from every message
-    ({!Agent_core.Checkpoint_objects.plan_save}); the
-    [masc_keeper_checkpoint_save_plans_total] counter tells the two apart.
+    ({!Agent_core.Checkpoint_objects.plan_save}); the outcome's
+    [plan_route] tells the two apart.
     The written head's proof is kept for the next save. The Keeper is named
     here because a checkpoint's [agent_name] names the runtime its turn ran
     on. *)

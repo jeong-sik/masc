@@ -101,7 +101,6 @@ type t =
   | LocalDiscoveryFailures
   | ThinkingPersistFailures
   | CheckpointFailures
-  | CheckpointSavePlans
   | DecisionAuditRingOverflows
   | HitlSummaryOutcomes
   | Agent_coreEnvKeyRejections
@@ -289,7 +288,6 @@ let to_string = function
   | LocalDiscoveryFailures -> "masc_keeper_local_discovery_failures_total"
   | ThinkingPersistFailures -> "masc_keeper_thinking_persist_failures_total"
   | CheckpointFailures -> "masc_keeper_checkpoint_failures_total"
-  | CheckpointSavePlans -> "masc_keeper_checkpoint_save_plans_total"
   | DecisionAuditRingOverflows -> "masc_keeper_decision_audit_ring_overflows_total"
   | HitlSummaryOutcomes -> "masc_keeper_hitl_summary_outcomes_total"
   | Agent_coreEnvKeyRejections -> "masc_keeper_agent_core_env_key_rejections_total"
@@ -412,8 +410,7 @@ let collection = function
   | Agent_coreExecutionErrors | MemoryOsLibrarianFailures | MemoryActivityEmitFailures
   | SupervisorSweepFailures | TomlReconcileSweepFailures | ToolUsageFlushFailures
   | TurnTimeoutCommitted | TurnErrorAfterTools | RuntimeSyncFailures | LocalDiscoveryFailures
-  | ThinkingPersistFailures | CheckpointFailures | CheckpointSavePlans | DecisionAuditRingOverflows
-  | HitlSummaryOutcomes
+  | ThinkingPersistFailures | CheckpointFailures | DecisionAuditRingOverflows | HitlSummaryOutcomes
   | Agent_coreEnvKeyRejections | MemoryLaneUnitFailures | MemoryLaneSubmitted | MemoryLaneRanInline
   | MemoryLaneDropped | MemoryLaneCoalesced | MemoryLanePending | MemoryLaneInFlight
   | MemoryLaneLatestPending | WriteMetaCycleFailures | MetricsSseFailures | ChatStoreFailures

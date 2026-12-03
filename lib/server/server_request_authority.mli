@@ -102,7 +102,7 @@ val rendered : authority -> string
     their standard default ports; IPv4/IPv6 textual aliases are canonicalized
     during parsing. *)
 
-type serialized_origin
+type serialized_origin = Http_origin.t
 
 val parse_serialized_origin :
   string -> (serialized_origin, [ `Malformed ]) result

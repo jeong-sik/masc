@@ -125,6 +125,58 @@ let test_auth_config_resolves_typed_policy () =
     (List.length (Server_auth_config.loopback_dev_mutation_origins config))
 ;;
 
+let test_dev_origin_toml_matches_boot () =
+  let module Config = Keeper_runtime_config in
+  let module Transport = Env_config_runtime.Transport in
+  let root = Filename.temp_dir "dev-origin-config-" "" in
+  let config_dir = Filename.concat root ".masc/config" in
+  let path = Filename.concat config_dir "runtime.toml" in
+  Config_boot_overrides.reset_for_tests ();
+  Fun.protect ~finally:(fun () ->
+    Config_boot_overrides.reset_for_tests ();
+    Fs_compat.remove_tree root) @@ fun () ->
+  Fs_compat.mkdir_p config_dir;
+  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" None @@ fun () ->
+  Masc_test_deps.with_process_env "MASC_ALLOW_ANONYMOUS_MUTATIONS" None @@ fun () ->
+  let write raw =
+    let text = Printf.sprintf "[transport]\ndev_mutation_origins = %S\n" raw in
+    Out_channel.with_open_bin path (fun file -> output_string file text);
+    match Config.validate_source_text text with
+    | Ok report -> report
+    | Error detail -> fail detail
+  in
+  let key = Transport.dev_mutation_origins_toml_key in
+  Masc_test_deps.with_process_env Transport.dev_mutation_origins_env None (fun () ->
+    let report = write "http://localhost:4173, http://127.0.0.1:5173/path" in
+    check (list string) "invalid value is attributed to its setting"
+      [key] (List.map (fun (issue : Config.validation_issue) -> issue.key) report.issues);
+    check bool "schema refuses an Origin with a path" false
+      (Config.validation_report_is_valid report);
+    match Config.load_and_apply ~base_path:root with
+    | Error { kind = Config.Validate; _ } -> ()
+    | Error ({ kind = (Config.Read | Config.Parse); _ } as error) ->
+      fail (Config.load_failure_to_string error)
+    | Ok _ -> fail "boot applied a file with an Origin that has a path");
+  let accepted ?override raw hosts =
+    Masc_test_deps.with_process_env Transport.dev_mutation_origins_env override @@ fun () ->
+    let report = write raw in
+    check bool "schema accepts the configured list" true (Config.validation_report_is_valid report);
+    (match Config.load_and_apply ~base_path:root with
+     | Ok _ -> ()
+     | Error error -> fail (Config.load_failure_to_string error));
+    let config = Server_auth_config.read_env () |> resolve_auth_config in
+    check (list string) "boot's resolved allowlist"
+      hosts
+      (Server_auth_config.loopback_dev_mutation_origins config
+       |> List.map Authority.serialized_origin_host)
+  in
+  let named_origins = " , HTTP://LOCALHOST:4173 , https://[::1]:5173, " in
+  accepted named_origins ["localhost"; "::1"];
+  accepted ~override:"http://127.0.0.1:5199" named_origins ["127.0.0.1"];
+  accepted ~override:"" named_origins [];
+  accepted " , , " []
+;;
+
 let test_auth_config_blank_anonymous_mutations_defaults_false () =
   List.iter
     (fun raw ->
@@ -985,6 +1037,10 @@ let () =
             "policy is typed"
             `Quick
             test_auth_config_resolves_typed_policy
+        ; test_case
+            "runtime.toml development Origins match boot validation"
+            `Quick
+            test_dev_origin_toml_matches_boot
         ; test_case
             "blank anonymous mutations default false"
             `Quick

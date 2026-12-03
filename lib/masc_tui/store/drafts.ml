@@ -726,14 +726,19 @@ let mark_queued ~now ~request_id ~operation_id t =
   update_tx ~request_id (apply_queued_receipt ~now ~operation_id) t
 
 let recover_queued_operations ~now ~requested_at ~keeper ~is_queued t =
-  let recover (tx : pending_message) =
-    if tx.state = No_operation_record && String.equal tx.keeper keeper
-       && Clock.Mono.compare requested_at tx.updated_at >= 0 then
+  let eligible (tx : pending_message) =
+    tx.state = No_operation_record && String.equal tx.keeper keeper
+    && Clock.Mono.compare requested_at tx.updated_at >= 0
+  in
+  let recover tx =
+    if eligible tx then
       let id = Option.value tx.operation_id ~default:tx.request_id in
       if is_queued id then apply_queued_receipt ~now ~operation_id:(Some id) tx else tx
     else tx
   in
-  { t with pending_txs = List.map recover t.pending_txs }
+  if List.exists eligible t.pending_txs then
+    { t with pending_txs = List.map recover t.pending_txs }
+  else t
 
 let mark_accepted ~now ~request_id ~operation_id t =
   update_tx ~request_id

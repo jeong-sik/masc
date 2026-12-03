@@ -4,6 +4,7 @@
  (name masc_runtime)
  (public_name masc.runtime)
  (wrapped false)
+ (flags (:standard -open Masc_sqlite3))
  (private_modules runtime_acp_driver runtime_acp_media runtime_acp_profile runtime_acp_usage runtime_antigravity_protocol runtime_lane_edit runtime_config_projection runtime_claude_environment_projection embedded_account_login runtime_codex_environment_projection runtime_provider_usage_types runtime_provider_usage_observations runtime_toml_base runtime_toml_providers runtime_toml_models runtime_toml_registries runtime_toml_bindings runtime_toml_media_readers)
  (libraries
   masc.shared_types
@@ -65,6 +66,8 @@
   masc.keeper_registry
   masc.auth
   masc.fs_compat
+  masc.sqlite_file
+  masc.http_client
   masc.fd_accountant
   masc.types_boundary
   ; Runtime_agent asks Document_format which documents a provider document

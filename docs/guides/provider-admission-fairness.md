@@ -275,16 +275,41 @@ max-concurrent = 4
 
 Cooperating workers can use one workspace server as their dispatch authority for
 a named host account. Its SQLite ledger lives on the authority's local disk.
-Workers speak HTTP to that server. The built-in Keeper, Exact and standalone
-sample transports currently use their process schedulers. To enforce an
-upstream plan's total, every sender of that plan must participate in the same
-authority.
+Built-in native Ollama HTTP bindings can use this authority for each Keeper,
+Exact and standalone sample generation. Each host retains its process scheduler.
+Every sender sharing the upstream plan needs the same authority and account name.
 
 The workspace's local operator provisions the ledger with
 `POST /api/v1/provider-dispatch/authority` and body `{}`. The returned
 `authority_id` identifies this particular ledger. Pin that ID and the server's
 authenticated HTTPS origin in each participating worker. Provisioning a healthy
 authority returns its original ID.
+
+Declare the worker settings below on each participating native Ollama provider.
+Use the authority ID returned by provisioning and the credential file for a
+service delegated to this account. Create the worker directory with mode 0700
+on durable local storage. The credential file must be owner-private. The
+control timeout bounds each HTTPS exchange with the authority.
+
+```toml
+[providers.ollama-team]
+# Alongside this provider's existing native protocol and endpoint settings.
+admission-account = "team-plan"
+
+[providers.ollama-team.shared-dispatch]
+origin = "https://coordinator.example"
+authority-id = "019b0000-0000-7000-8000-000000000001"
+service-token-file = "~/.masc-secrets/dispatch-service"
+state-dir = "~/.masc-state/dispatch-worker"
+timeout-s = 3.0
+```
+
+The worker journals the call and key before claiming a grant. A decoded
+terminal response or final NDJSON frame lets it retain the terminal evidence
+and submit its digest for settlement. On a subsequent call the worker retries
+settlements with retained evidence, including after restarting. A disconnect
+before the terminal leaves the grant outstanding. An acknowledged settlement
+removes the worker's journal entry. The authority retains its receipt.
 
 The authority keeps its call ledger in `provider-dispatch.sqlite3` and a
 separate commit witness in `provider-dispatch-witness.sqlite3`. Every changed

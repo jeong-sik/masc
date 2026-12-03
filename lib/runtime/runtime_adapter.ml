@@ -1291,6 +1291,12 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
            |> Result.map (fun (credential : Runtime_credential_selection.materialized) ->
                 credential.api_key, credential.admission)
        in
+       let* generation_authority = match provider.shared_dispatch, provider.admission_account with
+         | None, _ -> Ok None
+         | Some config, Some account when kind = Llm_provider.Provider_config.Ollama && Option.is_none person_account ->
+           Ok (Some (Runtime_generation_dispatch.bind config ~account))
+         | Some _, (None | Some _) -> Error "A shared dispatch binding requires its named native Ollama service account"
+       in
        let default_headers = Provider_binding.default_headers_for_kind kind in
        let custom_headers =
          match person_account, provider.headers with
@@ -1367,6 +1373,7 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
             ?connect_timeout_s:provider.connect_timeout_s
             ?max_concurrent_requests
             ?admission_account:provider.admission_account
+            ?generation_authority
             ?admission_priority_run_limit
             ?max_tokens
             ()

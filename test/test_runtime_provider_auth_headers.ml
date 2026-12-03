@@ -59,6 +59,7 @@ let runpod_provider =
   ; connect_timeout_s = None
   ; exact_body_timeout_s = None
   ; admission_account = None
+  ; shared_dispatch = None
   ; admission_priority_run_limit = None
   ; antigravity_cli = None
   ; acp = None

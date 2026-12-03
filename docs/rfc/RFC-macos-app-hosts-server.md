@@ -24,8 +24,8 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 - 규칙에서 결정 아홉이 나온다.
   - D1. 앱은 서버 실행 파일을 싣지 않는다. 앱과 같은 tag 를 `install.sh` 로 설치하고, base path 와 prefix 를 언제나 넘긴다.
   - D2. 앱은 `masc setup-server` 로 workspace 의 주인을 읽고, 그 답대로 붙거나 띄운다.
-  - D3. 서버는 `masc restart` 가 띄운다. 이 길은 모델·sandbox 를 묻지 않는다. 서버는 앱의 자식이 아니다.
-  - D4. 앱은 운영자 로그인 뒤에 자기 Worker 토큰 파일을 만든다.
+  - D3. 시작은 빈 workspace 에만 서버를 띄우는 CLI 동작을 쓴다. 다시 시작은 D6 에서 사용자가 고른다.
+  - D4. 운영자 로그인과 앱 대화에 쓰는 자격은 각각 정해진 권한으로 발급한다.
   - D5. 메뉴 막대는 `/health` 의 공개 필드로 상태를 그린다.
   - D6. 업데이트는 더 새로운 tag 만 설치하고, 다시 시작은 사용자가 고른다.
   - D7. 모델과 sandbox 는 서버가 뜬 뒤에 고른다. 앱이 띄운 서버에는 셸의 환경 변수가 없다.
@@ -66,7 +66,7 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 - **[사실]** 서버는 `runtime.toml` 을 고치는 관리자 route 를 연다(`lib/server/server_routes_http_routes_runtime_config.ml:487-640`). 모델 설정을 이어 가는 `POST /api/v1/runtime/setup/resume` 도 있다(`:630`). dashboard 가 이 route 를 부른다(`dashboard/src/api/dashboard-runtime.ts`).
 - **[사실]** `/health` 는 인증 없이 열린다(`lib/server/server_routes_http_routes_frontend.ml:38`). 누가 전체 본문을 읽는지는 `board_access_for_request` 판정 하나로 정한다. 익명이면 `version`, `live`, `ready`, `phase` 만 담은 공개 본문이다(`lib/server/server_routes_http_runtime.ml:2147-2171`, `lib/server/server_health_public.ml:3-7`). 측정: 127.0.0.1 에서 토큰 없이 물었을 때는 전체 본문이 왔고, 위 네 key 는 맨 위에 없었다.
 - **[사실]** `/health/live` 와 `/health/ready` 는 본문 대신 HTTP 코드로 답한다. `/health/ready` 는 준비 전이면 503 이다(`lib/server/server_routes_http_runtime.mli:378-380`).
-- **[사실]** `masc login` 은 서버 없이 로컬에서 bearer token 을 만들어 `<base>/.masc/auth/<agent>.token` 에 쓴다(`bin/main_eio.ml:1656-1662`). `--client-env` 는 꼭 줘야 한다(`:285-296`). 인증이 꺼진 workspace 에서 관리자가 아닌 로그인을 먼저 하면, 인증이 켜지고 첫 관리자는 생기지 않는다(`lib/auth/auth_credential_token.ml:545-559`).
+- **[사실]** 기존 빌드(`b1c54de7` 측정)의 `masc login` 은 로컬에서 bearer token 을 만들어 `<base>/.masc/auth/<agent>.token` 에 쓴다(`bin/main_eio.ml:1656-1662`). `--client-env` 는 꼭 줘야 한다(`:285-296`). 인증이 꺼진 workspace 에서 관리자가 아닌 로그인을 먼저 하면, 인증이 켜지고 첫 관리자는 생기지 않는다(`lib/auth/auth_credential_token.ml:545-559`).
 
 ### 1.4 멈추기와 업데이트
 
@@ -107,40 +107,34 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 | `free` | "서버 시작"을 보인다. 누르면 D3. |
 | `same_workspace` | 그 서버에 붙는다. |
 | `same_workspace_on_another_port` | 답의 `server_port` 로 붙는다. |
-| `account_server` | 붙지 않고 "계정 서버가 이 workspace 를 쓴다"를 보인다. Worker 토큰 길(D4)이 계정 서버에 맞는지 모른다(Q5). |
+| `account_server` | 붙지 않고 "계정 서버가 이 workspace 를 쓴다"를 보인다. 해당 계정의 대화 자격은 D4 와 Q5 에서 확인한다. |
 | `owner_unannounced` | 주인 pid 를 보이고 60초까지 기다린 뒤 `setup-server` 를 다시 부른다. 그래도 같으면 다섯 원인 문장(§1.2)을 보인다. |
 | `unknown_server` | 그 port 를 다른 프로세스가 쓴다고 보인다. 답의 `suggested_port` 로 시작할지 묻는다. |
 | exit 1, `setup_server_unread` | 읽지 못한 이유를 보이고 아무것도 띄우지 않는다. |
 
 - 앱은 port 나 lease 를 따로 보지 않는다. 판단은 `setup-server` 하나가 한다.
-- 앱의 두 창, 또는 앱과 터미널이 동시에 띄워도 서버는 하나다. lease 를 못 잡은 쪽이 끝난다(§1.2). 앱은 D3 가 0 이 아닌 값으로 끝나면 `setup-server` 를 다시 부른다.
+- 다른 창이나 터미널이 먼저 lease 를 잡으면, 앱은 `setup-server` 를 다시 부르고 이 표를 따른다.
 
-### D3. 서버는 `masc restart` 가 띄운다
+### D3. 시작은 빈 workspace 에만 서버를 띄운다
 
-- 사용자가 시작을 누르면 앱은 선택한 base path와 port로 `setup-server`를 다시 읽는다. 여전히 `free`일 때만 시작하고, 결과가 바뀌면 D2 표의 해당 동작을 따른다. 조회와 실행 사이에도 주인이 생길 수 있다. 시작 경로에는 그 경우 기존 서버를 교체하지 않는 CLI 동작이 필요하다. 현재 `restart`는 그 보장을 제공하지 않는다(§1.3).
-- **[제안]** 이 조건을 충족한 뒤 앱은 `<prefix>/masc restart --base-path <b> --port <p>` 를 부른다. 주인이 없으면 새로 띄우고, 주인이 있으면 멈추게 한 뒤 바꾼다(§1.3). 이 길은 모델·sandbox 를 묻지 않으므로 새 workspace 에서도 서버가 뜬다.
-- `masc setup --no-tui` 를 쓰지 않는 이유: 새 workspace 에서는 서버를 띄우기 전에 모델 확인에서 멈춘다(§1.3).
-- 서버는 detached 로 돈다. 앱을 꺼도 서버는 남는다.
-- `restart` 의 준비 확인에는 기한이 없다. 앱은 기다리는 동안 서버 로그 끝 줄을 보이고, 사용자가 기다림을 그만둘 수 있게 한다. 서버가 멈춰 있으면 시작 watchdog(기본 240초)이 서버를 끝낸다.
+- 사용자가 시작을 누르면 앱은 선택한 base path 와 port 로 `setup-server` 를 다시 읽는다. `free` 에서 시작을 요청하고, 나머지 응답은 D2 표를 따른다.
+- **[제안]** 3c-2 에서 모델·sandbox 설정 전에도 쓸 수 있는 detached 시작 동작을 CLI 에 둔다. 시작 프로세스는 `masc start` 의 일반 lease 획득 경로를 쓴다. 조회 뒤에 다른 서버가 먼저 lease 를 잡거나 port 가 점유되면, CLI 는 시작 실패를 반환한다. 앱은 로그를 보이거나 D2 로 돌아가 먼저 시작한 서버에 붙는다.
+- **[사실]** 현재 `restart` 는 시작할 때 주인을 다시 읽는다. 같은 workspace 서버가 그 전에 준비됐으면 그 서버에 종료를 요청한다(`bin/masc_cli_restart.ml` 의 `replace`, main `77568993`). 이 명령은 사용자가 고른 D6 의 다시 시작에 쓴다.
+- 시작 CLI 가 반환한 로그 경로를 앱에서 열 수 있다. 앱에서 기다림을 끝내도 detached 서버는 동작한다.
 - 멈춤은 `masc setup-stop-previous-owner --expected-version <setup-server 의 판>` 이다(§1.4). 서버가 판을 답하지 않으면 멈춤 단추를 끄고 이유를 보인다.
 
-### D4. 앱은 운영자 로그인 뒤에 자기 Worker 토큰을 만든다
+### D4. 운영자 로그인과 앱 대화의 자격을 발급한다
 
-- **[제안]** 순서는 둘이다.
-  1. 운영자 로그인: `masc login --base-path <b> --agent local-admin --role admin --client-env MASC_TOKEN`. `masc setup` 이 쓰는 이름과 같다(`bin/main_eio.ml:3592`).
-  2. 앱 로그인: `masc login --base-path <b> --agent masc-app --role worker --client-env MASC_APP_TOKEN`.
-- 순서를 지키는 이유: 인증이 꺼진 workspace 에서 Worker 로그인을 먼저 하면 인증이 켜지고 첫 관리자가 생기지 않는다(§1.3).
-- 앱은 토큰 파일 경로만 user defaults 에 남긴다. 단계 3a 의 연결 화면과 같은 방식이다. 대화에는 Worker 권한으로 충분하다(RFC-native-keeper-chat-clients D3).
-- 같은 agent 이름으로 다시 로그인하면 앞 토큰이 바뀐다. 앱은 401 을 받으면 토큰 파일을 다시 읽는다.
-- 측정: 새 workspace 에 서버를 띄운 뒤 1번, 2번 순서로 부르니 둘 다 exit 0 이었다. `masc-app` 토큰으로 Keeper 목록을 읽으면 200, 토큰 없이 읽으면 401 이었다.
-- **[확인 필요]** 1번이 `Auth_login.ensure_local_operator` 와 같은 결과를 내는지. 만료 없는 토큰과 만료 있는 토큰 중 무엇을 쓸지.
+- **[사실]** main `77568993` 의 `masc login --base-path <b> --port <p>` 는 Multi-Account RBAC 의 로컬 운영자 세션을 확인하거나 교환한다(`bin/main_eio.ml` 의 `login_cmd`). `masc dashboard` 는 확인한 로컬 workspace 에서 1회용 링크로 브라우저 운영자 세션을 연다(`bin/masc_cli_dashboard.ml`). §1.3 의 Worker 토큰 측정은 당시 빌드의 동작이다.
+- **[제안]** 모델·sandbox 설정은 운영자가 dashboard 에 로그인해서 진행한다. 앱 대화에는 Keeper 목록·대화·스트림에 필요한 권한으로 별도 발급한 만료 가능한 자격을 쓴다. 앱은 받은 자격의 파일 경로를 보관하고, 401 이 오면 자격을 다시 읽고 필요할 때 갱신을 안내한다.
+- **[확인 필요]** 3c-2 에서 Multi-Account 환경의 발급 경로와 권한을 정하고, 발급받은 자격으로 Keeper 목록·대화·스트림 재연결을 확인한다. 운영자 브라우저 세션의 1회용 링크가 D5 의 HTTPS 창에서도 동작하는지 함께 확인한다.
 
 ### D5. 메뉴 막대
 
 - `MenuBarExtra` 하나에 다음을 둔다.
   - 상태: `/health/live` 와 `/health/ready` 의 HTTP 코드, 서버 판은 `setup-server` 의 `server_version`(§1.2, §1.3). 인증이 필요 없다. `/health` 본문은 누가 묻는지에 따라 모양이 달라서(§1.3) 읽지 않는다.
   - 동작: 대화 창 열기, dashboard 열기, 서버 시작·다시 시작, 서버 로그 열기(`<base>/.masc/logs/`).
-  - dashboard 는 HTTPS port 로 연다. HTTP/2 를 받기 위해서다(§1.2). 브라우저의 자체 서명 경고를 피하려면, 앱이 자기 창(`WKWebView`)에서 열고 그 workspace 의 `<base>/.masc/tls/server.crt` 만 믿는다. **[확인 필요]** `WKWebView` 가 이 방식으로 HTTP/2 와 SSE 를 문제 없이 쓰는지.
+  - dashboard 는 HTTPS port 로 연다. HTTP/2 를 받기 위해서다(§1.2). 로그인은 D4 의 운영자 경로와 연결한다. 브라우저의 자체 서명 경고를 피하려면, 앱이 자기 창(`WKWebView`)에서 열고 그 workspace 의 `<base>/.masc/tls/server.crt` 만 믿는다. **[확인 필요]** `WKWebView` 가 이 방식으로 HTTP/2 와 SSE 를 문제 없이 쓰는지.
 - `/health/ready` 는 앱이 앞에 있을 때 몇 초마다 묻는다. 닿지 않으면 `setup-server` 로 다시 판단한다.
 
 ### D6. 업데이트
@@ -169,7 +163,7 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 ### D9. HTTPS 는 켠다
 
 - 서버가 하나인 Mac 에서는 기본값(8938)을 그대로 쓴다. 앱은 HTTPS 를 끄지 않는다. 끄면 dashboard 가 HTTP/1.1 연결 한도를 받는다(§1.2).
-- 같은 Mac 에 다른 workspace 의 서버가 8938 을 쥐고 있으면, 앱이 띄운 서버의 HTTPS 는 `bind_failed` 로 남는다(§1.2). 앱은 시작 뒤 `/health` 의 `https_listener.status` 를 읽는다. 앱의 Worker 토큰은 전체 본문을 읽는다(§1.3).
+- 같은 Mac 에 다른 workspace 의 서버가 8938 을 쥐고 있으면, 앱이 띄운 서버의 HTTPS 는 `bind_failed` 로 남는다(§1.2). 앱은 전체 진단을 읽을 권한이 있는 운영자 경로에서 `/health` 의 `https_listener.status` 를 확인한다. 메뉴 막대의 기본 상태는 D5 의 공개 상태로 그린다.
 - `bind_failed` 이면 앱은 이를 알리고, 사용자가 고를 때 `masc config set --base-path <b> transport.https_port=<p>` 를 쓴 뒤 `masc restart` 한다. port 를 `runtime.toml` 에 적으므로 터미널에서 다시 띄워도 같은 port 를 쓴다.
 - **[확인 필요]** 빈 HTTPS port 를 누가 고르는지. `setup-server` 는 HTTP port 에만 `suggested_port` 를 준다(§1.2). CLI 가 HTTPS port 도 골라 주게 할지, 앱이 정해진 범위에서 고를지.
 
@@ -193,14 +187,14 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
   - 빈 base path 의 새 사용자 계정에서 앱을 처음 연다. 설치, 서버 시작, 모델 설정, 대화 한 턴까지 간다.
   - 이미 `install.sh` 로 설치된 서버가 돌 때 붙는다.
   - 앱을 끄고 다시 연 뒤 서버 상태를 본다.
-  - 앱과 터미널에서 동시에 시작해도 서버가 하나인지 본다.
+  - 두 시작 요청 모두 `free` 를 읽은 뒤 한쪽만 먼저 실행한다. 나중 요청이 기존 PID 를 교체하지 않고 같은 서버에 붙는지 확인한다.
   - 화면은 스크린샷으로 남긴다.
 
 ## 5. 열린 질문
 
 - **Q1. ad-hoc 서명과 `SMAppService`.** D8 의 측정 결과로 정한다.
-- **Q2. 기다리는 동안 보일 것.** `restart` 와 `setup` 은 사람이 읽는 글만 낸다. 앱이 단계를 보이려면 기계가 읽는 진행 출력이 필요한지.
+- **Q2. 기다리는 동안 보일 것.** 기계가 읽는 시작 결과와 로그 경로는 D3 에서 쓴다. 중간 단계도 구조화해 보여 줄지는 사용 흐름을 본 뒤 정한다.
 - **Q3. 최소 macOS — 정함(2026-12-03): macOS 26.** Apple Container 의 최소판(`docs/INSTALL.md:110`)과 같다. runtime 묶음이 적은 14.0(`scripts/package-macos-runtime.py:350`)과 설치 문서의 15(`docs/INSTALL.md:74`)는 CLI 설치에 그대로 둔다.
 - **Q4. 첫 실행 base path 와 기본 기록.** 터미널 설치처럼 `~/MASC` 를 권할지(`docs/INSTALL.md:61`). 앱이 고른 workspace 를 기본으로 기록해 터미널 `masc` 도 찾게 할지(§1.1).
-- **Q5. 계정 서버.** `account_server` 인 workspace 에 앱이 Worker 토큰으로 붙어도 되는지.
+- **Q5. 계정 서버.** `account_server` 인 workspace 에서 사용자 본인의 대화 자격을 어떻게 연결할지.
 - **Q6. 한 Mac 에 서버 둘 — 정함(2026-12-03): HTTPS 는 켠다.** 두 번째 서버는 다른 HTTPS port 를 쓴다(D9). 남은 것은 빈 port 를 누가 고르는지다.

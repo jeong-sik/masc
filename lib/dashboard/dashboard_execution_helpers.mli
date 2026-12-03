@@ -11,21 +11,7 @@
     callers ({!agent_emoji} from [server_dashboard_http_core_entities]).
 
     External surface is limited to the records and helpers consumed by the
-    current execution projection.
-
-    Internal helpers stay private at this boundary
-    ([all_agent_statuses] re-export, the every-other-let
-    accumulator helpers consumed only inside
-    [is_health_at_risk] / [option_or_else] /
-    [string_list_json] / [latest_iso_timestamp] /
-    [cap_string_list] / [execution_tool_preview_limit] /
-    [string_list_of_field]). *)
-
-(** Strip a keeper-agent alias down to the keeper name, or return the input
-    unchanged when it is not one. Delegates to
-    [Keeper_identity.keeper_name_of_agent_alias], which owns the four accepted
-    spellings; exported so a test can pin all four rather than only the pair
-    this module used to hand-roll. *)
+    current execution projection. *)
 
 (** {1 Tone} *)
 

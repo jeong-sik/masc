@@ -1,6 +1,6 @@
-(** Dashboard utility primitives — small string/JSON helpers, severity
-    ranking, and two ADTs (health level, tone) that replace ad-hoc string
-    matching across the dashboard and operator modules. *)
+(** Dashboard utility primitives — small time/option/JSON helpers and the
+    tone ADT the dashboard execution projection uses instead of ad-hoc
+    string matching. *)
 
 (** {1 Time} *)
 
@@ -8,22 +8,10 @@ val parse_iso_opt : string option -> float option
 (** Parse an RFC 3339 timestamp via {!Masc_domain.parse_iso8601_opt}.
     Returns [None] for [None], empty/whitespace strings, or parse failures. *)
 
-(** {1 Strings} *)
+(** {1 Options} *)
 
 val first_some : 'a option -> 'a option -> 'a option
 (** Return the first [Some], or the second. *)
-
-val dedup_strings : string list -> string list
-(** Order-preserving deduplication via {!Json_util.dedupe_keep_order}. *)
-
-val compact_text : ?max_len:int -> string -> string
-(** Collapse newlines/whitespace into single spaces, then truncate to a
-    UTF-8-safe byte budget with a single-character ellipsis suffix.
-    Default [max_len = 160]. Empty/whitespace input returns [""]. *)
-
-val normalized_text_key : string -> string
-(** [compact_text ~max_len:512] then trim and lowercase — a stable
-    key for fuzzy text grouping. *)
 
 (** {1 JSON helpers} *)
 
@@ -37,37 +25,6 @@ val member_assoc : string -> Yojson.Safe.t -> Yojson.Safe.t
 
 val string_field : ?default:string -> string -> Yojson.Safe.t -> string
 (** Read [key] as a [`String]. Default [""]. *)
-
-val list_field : string -> Yojson.Safe.t -> Yojson.Safe.t list
-(** Read [key] as a [`List]. Default [[]]. *)
-
-(** {1 Ranking} *)
-
-val status_rank : string -> int
-(** Rank a serialized {!Masc_domain.agent_status}: [Busy] 4, [Active] 3,
-    [Listening] 2, [Inactive] 1. Anything that is not an [agent_status]
-    ranks 0. *)
-
-val take : int -> 'a list -> 'a list
-(** [take n xs] returns the first [n] elements (or all if shorter). *)
-
-(** {1 Health level} *)
-
-(** Health severity, ordered by {!Health_status.rank}. Parsed from
-    dashboard/operator JSON via {!health_level_of_string}, then used in
-    typed predicates ({!is_health_critical} etc.) instead of string
-    matching. *)
-type health_level = Health_status.t
-
-val health_level_of_string : string -> health_level
-val string_of_health_level : health_level -> string
-val severity_rank_of_health_level : health_level -> int
-
-(** {1 Status/health predicates} *)
-
-val is_health_critical : health_level -> bool
-val is_health_warning : health_level -> bool
-val is_health_at_risk : health_level -> bool
 
 (** {1 Tone} *)
 

@@ -106,27 +106,29 @@ kill -0 "$server_pid" 2>/dev/null || {
   exit 1
 }
 
+# masc mcp-config issued the PAT from the running server, saved it in
+# local-operator.pat, and printed the exports into mcp-client.env.
 env_file="$base_path/.masc/config/mcp-client.env"
-raw_token_file="$base_path/.masc/auth/quickstart-mcp-client.token"
+pat_file="$base_path/.masc/auth/local-operator.pat"
 [[ -f "$env_file" ]] || { echo "quickstart-smoke: missing $env_file" >&2; exit 1; }
 [[ "$(file_mode "$env_file")" == "600" ]] || {
   echo "quickstart-smoke: mcp-client.env is not mode 600" >&2
   exit 1
 }
-[[ -f "$raw_token_file" ]] || {
-  echo "quickstart-smoke: missing raw token file" >&2
+[[ -f "$pat_file" ]] || {
+  echo "quickstart-smoke: missing $pat_file" >&2
   exit 1
 }
-[[ "$(file_mode "$raw_token_file")" == "600" ]] || {
-  echo "quickstart-smoke: raw token file is not mode 600" >&2
+[[ "$(file_mode "$pat_file")" == "600" ]] || {
+  echo "quickstart-smoke: local-operator.pat is not mode 600" >&2
   exit 1
 }
 
 # shellcheck source=/dev/null
 source "$env_file"
 [[ -n "${MASC_TOKEN:-}" ]] || { echo "quickstart-smoke: MASC_TOKEN is empty" >&2; exit 1; }
-[[ "$(<"$raw_token_file")" == "$MASC_TOKEN" ]] || {
-  echo "quickstart-smoke: persisted and exported bearers diverge" >&2
+[[ "$(<"$pat_file")" == "$MASC_TOKEN" ]] || {
+  echo "quickstart-smoke: the saved and the exported PAT differ" >&2
   exit 1
 }
 

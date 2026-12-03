@@ -262,23 +262,45 @@ OSC 52 클립보드로 복사합니다. 대화 중에는 `Ctrl+O`(또는 `/tools
 
 ## MCP 클라이언트 연결
 
-이미 쓰는 에이전트를 같은 작업 공간에 연결할 수 있습니다. 사용하는 클라이언트의
-설정을 만들되, 서로 다른 클라이언트에는 다른 에이전트 이름을 지정하세요.
+이미 쓰는 에이전트를 같은 작업 공간에 연결할 수 있습니다. 토큰을 받아 쓰는
+클라이언트의 설정을 출력하세요.
 
 ```bash
-masc mcp-config --agent codex-client --client codex
-masc mcp-config --agent claude-desktop-client --client claude-desktop
+masc mcp-config --client codex           # ~/.codex/config.toml 에 넣을 블록
+masc mcp-config --client claude-desktop  # claude_desktop_config.json 에 넣을 항목
+masc mcp-config --client env             # 다른 클라이언트용 셸 export
 ```
 
-명령은 로컬에 bearer를 저장하고 설정을 출력하며, 클라이언트 설정 파일을 직접
-수정하지는 않습니다. 출력된 설정을 클라이언트에 복사하세요. Codex는 클라이언트를
-시작할 셸에서 출력된 토큰 export도 실행해야 합니다. 같은 `--agent`로 다시 실행하면
-그 이름의 이전 토큰이 교체됩니다.
+명령은 로컬 운영자인 여러분에게 개인 액세스 토큰(PAT)을 발급합니다. 작업 공간의
+서버가 떠 있으면 그 서버에 받습니다. 이때 커널이 그 서버를 작업 공간의 주인으로
+확인한 뒤에만 보냅니다. 서버가 없으면 작업 공간에서 바로 발급합니다. PAT는
+`.masc/auth/local-operator.pat`(권한 0600)에 저장되고 설정 안에 넣어 출력됩니다.
+클라이언트 설정 파일은 고치지 않습니다. 출력된 설정을 클라이언트에 복사하고,
+Codex는 클라이언트를 시작할 셸에서 출력된 export도 실행하세요.
 
-다른 작업 공간을 선택하려면 `--base-path /path/to/your/workspace`를 지정하세요.
-토큰 생성에는 실행 중인 서버가 필요 없지만, 클라이언트 연결에는 필요합니다.
-기본 접속 주소는 `http://127.0.0.1:8935/mcp`입니다. 서버가 다른 포트를 사용한다면
-`--port`를 지정하세요. 인증 없이 URL만 연결하면 `401`을 받습니다.
+PAT는 `--expiring`(24시간)이나 `--expiry-hours N`을 주지 않으면 만료되지 않습니다.
+실행할 때마다 새 PAT가 발급되고 저장된 파일을 바꿉니다. 이전 PAT는 대시보드의
+Account → Personal Access Tokens 에서 폐기할 때까지 계속 쓸 수 있습니다.
+
+Claude Code는 `masc mcp-config --client env`를 실행하고, Claude Code를 시작할 셸에서
+출력된 `MASC_TOKEN`을 export한 뒤 `.mcp.json`에 다음을 넣습니다. Claude Code가
+`${MASC_TOKEN}`을 환경 변수에서 읽으니 파일에는 토큰이 들어가지 않습니다.
+
+```json
+{
+  "mcpServers": {
+    "masc": {
+      "type": "http",
+      "url": "http://127.0.0.1:8935/mcp",
+      "headers": { "Authorization": "Bearer ${MASC_TOKEN}" }
+    }
+  }
+}
+```
+
+다른 작업 공간은 `--base-path /path/to/your/workspace`로, 다른 포트는 `--port`로
+지정하세요. 접속 주소는 `http://127.0.0.1:8935/mcp`이고, 토큰 없이 요청하면 `401`을
+받습니다.
 MCP 클라이언트도 들어와 Task를 맡고 Board에 글을 쓰고 증거를 제출할 수 있습니다.
 실제 사용 가능한 도구 목록은 연결한 세션이 반환하는 목록을 기준으로 보세요.
 

@@ -193,7 +193,7 @@ export function WorldMemoryScopePanel(props: ScopePanelProps) {
           ${clearKeeperLink
             ? html`<span data-testid="world-memory-linked-keeper">공개 기여 ${projection.matched.size}건</span>`
             : `직접 일치 ${projection.matched.size}건`}
-          · 연결된 기억 ${projection.visible.size - projection.matched.size}건
+          ${` · 연결된 기억 ${projection.visible.size - projection.matched.size}건`}
         </p>
       `}
       ${keeperComparison?.content}

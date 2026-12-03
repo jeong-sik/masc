@@ -29,6 +29,10 @@
     unified web dashboard in multi-account mode. *)
 val observer_events_path : string
 
+(** [/api/v1/keeper-relationships/direct-request-peers]: the member's private
+    Keeper engine names, read from the authorization snapshot. *)
+val direct_request_peers_path : string
+
 type access_tier =
   | Workspace_read
   | Member_read
@@ -115,8 +119,9 @@ val project_observer_event
     {!Auth_gate}-authorized request to shared projections. *)
 val strip_single_user_auth_headers : Httpun.Request.t -> Httpun.Request.t
 
-(** Registers [GET /api/v1/auth/events] ({!observer_events_path}) on the
-    account server router. Checks {!authorize} before inspecting
+(** Registers the observer and direct request peer routes on the account
+    server router. The peer route requires {!Member_read} and only inspects
+    the authorization snapshot. The observer route checks {!authorize} before inspecting
     [engine_state]; an authorized request while [engine_state ()] is [None]
     answers with a 503 [server_booting] refusal and the current startup step. *)
 val add_routes

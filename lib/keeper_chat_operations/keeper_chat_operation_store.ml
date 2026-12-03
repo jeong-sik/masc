@@ -878,15 +878,15 @@ let inspect_request_history ~path ~sender ~validate_source ~before ~limit =
         in
         let* () = bind_int64 db stmt ~operation 4 (Int64.of_int (limit + 1)) in
         let rec loop remaining entries =
-          match Sqlite3.step stmt with
-          | Sqlite3.Rc.DONE -> Ok { entries = List.rev entries; next_cursor = None }
-          | Sqlite3.Rc.ROW ->
+          let rc = Sqlite3.step stmt in
+          if rc = Sqlite3.Rc.DONE then Ok { entries = List.rev entries; next_cursor = None }
+          else if rc = Sqlite3.Rc.ROW then (
             let* latest = request_history_row ~validate_source stmt in
-            (match remaining, entries with
-             | 0, previous :: _ ->
-               Ok { entries = List.rev entries; next_cursor = Some previous.cursor }
-             | _, _ -> loop (remaining - 1) (latest :: entries))
-          | rc -> Error (Store_unavailable (sqlite_error db operation rc))
+            match remaining, entries with
+            | 0, previous :: _ ->
+              Ok { entries = List.rev entries; next_cursor = Some previous.cursor }
+            | _, _ -> loop (remaining - 1) (latest :: entries))
+          else Error (Store_unavailable (sqlite_error db operation rc))
         in
         loop limit [])
     in

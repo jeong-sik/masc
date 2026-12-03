@@ -1284,7 +1284,7 @@ let human_leaf_label_en ~table ~key : string =
   | "credentials", ("token-path" | "token_path") -> "Token Path"
   | "headers", _ -> "Header (" ^ strip_toml_quotes key ^ ")"
   | "healthcheck", "path" -> "Healthcheck Path"
-  | "healthcheck", ("interval-s" | "interval_s") -> "Check Interval (s)"
+  | "healthcheck", "url" -> "Healthcheck URL"
   | "usage-read", "url" -> "Usage Poll URL"
   | "usage-read", ("kind" | "type") -> "Usage Format"
   | "capabilities", "tools" -> "Tool Calling"

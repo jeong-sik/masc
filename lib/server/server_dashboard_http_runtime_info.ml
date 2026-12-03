@@ -695,17 +695,15 @@ type dashboard_runtime_probe_target =
   | Probe_native_auth
 
 let dashboard_runtime_probe_target (provider : Runtime_schema.provider) base_url =
-  match provider.api_format, provider.healthcheck_path with
+  match provider.api_format, provider.healthcheck with
   | ( Runtime_schema.Codex_app_server_runtime
   | Runtime_schema.Claude_code_runtime
   | Runtime_schema.Antigravity_cli_runtime
   | Runtime_schema.Acp_runtime ), _ -> Probe_requires_cli_transport
   | Runtime_schema.Vertex_gemini_api, _ -> Probe_native_auth
   | ( Runtime_schema.Ollama_api | Runtime_schema.Messages_api
-    | Runtime_schema.Gemini_api | Runtime_schema.Chat_completions_api ), Some path ->
-    let uri = Uri.of_string (String.trim base_url) in
-    let prefix = dashboard_runtime_trim_trailing_slashes (Uri.path uri) in
-    Probe_url (Uri.with_path uri (prefix ^ path) |> Uri.to_string)
+    | Runtime_schema.Gemini_api | Runtime_schema.Chat_completions_api ), Some healthcheck ->
+    Probe_url (Runtime_schema.healthcheck_probe_url healthcheck ~endpoint:base_url)
   | Runtime_schema.Ollama_api, None ->
     let base = dashboard_runtime_trim_trailing_slashes base_url in
     Probe_url

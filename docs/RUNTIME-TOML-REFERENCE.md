@@ -469,11 +469,17 @@ Resolution (`lib/runtime/runtime_adapter.ml` and `lib/runtime/runtime_toml.ml`):
 
 ### `[providers.<id>.healthcheck]`, `.headers`, `.usage-read`, `.capabilities`
 
-- `healthcheck.path` starts with `/`. Install and runtime reachability probes
-  append it to the configured HTTP endpoint path. For example, an endpoint of
-  `https://api.openai.com` with `healthcheck.path = "/v1/models"` probes
-  `https://api.openai.com/v1/models`. Runtime startup does not use this path for
-  admission.
+- `healthcheck` declares one of `path` or `url`; any other key is refused.
+  The dashboard and installer reachability probes send a GET there with the
+  provider's credentials. Runtime startup does not use it for admission.
+  - `path` starts with `/` and follows the configured HTTP endpoint path. For
+    example, an endpoint of `https://api.openai.com` with
+    `healthcheck.path = "/v1/models"` probes `https://api.openai.com/v1/models`.
+  - `url` is an absolute `https://` URL on any host with no whitespace, probed
+    as written. Use it when the endpoint's own surface costs money to answer.
+    A Runpod Serverless endpoint starts a worker for `GET /v1/models`, while
+    `url = "https://api.runpod.ai/v2/<endpoint-id>/health"` reports its workers
+    without starting one. The probe sends the provider's key to this host.
 - `headers` injects fixed non-auth HTTP headers per request (e.g.
   OpenRouter's `HTTP-Referer`), on Keeper turns and exact-output slots alike;
   an exact request writes its own `Content-Type` and `Content-Length`. `authorization`, `x-api-key`, `api-key` and
@@ -691,6 +697,8 @@ An uncatalogued Anthropic-dialect endpoint instead states `kind =
 | missing `timeout-s`, or non-file credential, on `antigravity-cli` | the CLI's deadline and OAuth source are mandatory |
 | `account-home` outside `claude-code`/`codex-app-server` | the key belongs only to Claude Code and Codex official clients |
 | `healthcheck.path` not starting with `/` | must be absolute |
+| `healthcheck.url` that is not an absolute `https://` URL, or holds whitespace | the probe sends the provider's key, and the installer hands curl the string as written |
+| `healthcheck` with both `path` and `url`, or another key | one probe target, and a misspelled key must not fall back to the model list |
 | `reasoning-effort` + `reasoning-uncontrolled` together | two contradictory requests |
 | `max-concurrent` ≤ 0, `max-tokens` ≤ 0, non-positive `max-context` | meaningless values are rejected, not downgraded |
 | negative/non-finite `turn-timeout-s` | only absent (adapter default) or ≥ 0 (0 removes the deadline) |

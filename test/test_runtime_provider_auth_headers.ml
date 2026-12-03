@@ -55,7 +55,7 @@ let runpod_provider =
   ; is_non_interactive = true
   ; credentials = Some (Inline "rp-test-token")
   ; capabilities = None
-  ; healthcheck_path = None
+  ; healthcheck = None
   ; headers = None
   ; connect_timeout_s = None
   ; exact_body_timeout_s = None
@@ -1993,14 +1993,18 @@ let test_dashboard_runtime_probe_reachability_contracts () =
   let runtime = runtime_or_fail ~provider () in
   assert_dashboard_runtime_probe_missing_auth runtime
 
+let healthcheck_or_fail = function
+  | Ok healthcheck -> healthcheck
+  | Error message -> Alcotest.fail message
+
 let test_dashboard_runtime_probe_uses_declared_healthcheck () =
   List.iter
-    (fun (endpoint, healthcheck_path, expected_url) ->
+    (fun (endpoint, healthcheck, expected_url) ->
       let provider =
         { runpod_provider with
           transport = Runtime_schema.Http endpoint
         ; request_path = Some "/v1/responses"
-        ; healthcheck_path = Some healthcheck_path
+        ; healthcheck = Some (healthcheck_or_fail healthcheck)
         }
       in
       let runtime = runtime_or_fail ~provider () in
@@ -2021,10 +2025,17 @@ let test_dashboard_runtime_probe_uses_declared_healthcheck () =
       check bool "metadata GET reached the provider" true
         (row |> member "reachable" |> to_bool);
       check int "reads the model list" 1 (row |> member "model_count" |> to_int))
-    [ "https://api.openai.com", "/v1/models", "https://api.openai.com/v1/models"
+    [ ( "https://api.openai.com"
+      , Runtime_schema.healthcheck_path "/v1/models"
+      , "https://api.openai.com/v1/models" )
     ; ( "https://example.invalid/gateway/v1/?scope=read"
-      , "/models"
+      , Runtime_schema.healthcheck_path "/models"
       , "https://example.invalid/gateway/v1/models?scope=read" )
+      (* A Runpod Serverless endpoint would start a worker to list its models;
+         its status URL on another host does not. *)
+    ; ( "https://abc123.api.runpod.ai/v1"
+      , Runtime_schema.healthcheck_url "https://api.runpod.ai/v2/abc123/health"
+      , "https://api.runpod.ai/v2/abc123/health" )
     ]
 
 (* The probe used to send every credential as a Bearer token. A Gemini runtime

@@ -1619,7 +1619,11 @@ let runtime_wizard_provider_record cfg (provider : Runtime_schema.provider) =
              ; "display_name", provider.display_name
              ; "credential_key", credential_key
              ; "endpoint", endpoint
-             ; "healthcheck_path", Option.value ~default:"" provider.healthcheck_path
+             ; ( "healthcheck_url"
+               , match provider.healthcheck with
+                 | None -> ""
+                 | Some healthcheck ->
+                     Runtime_schema.healthcheck_probe_url healthcheck ~endpoint )
              ; "runtime_id", runtime_id
              ])
 

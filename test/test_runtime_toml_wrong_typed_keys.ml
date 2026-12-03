@@ -104,6 +104,10 @@ let cases =
       "[providers.p.healthcheck]\npath = 1"
       "providers.p.healthcheck.path: path must be a string"
   ; provider_case
+      "providers.p.healthcheck.url = 1"
+      "[providers.p.healthcheck]\nurl = 1"
+      "providers.p.healthcheck.url: url must be a string"
+  ; provider_case
       "providers.p.credentials.type = 1"
       "[providers.p.credentials]\ntype = 1"
       "providers.p.credentials.type: type must be a string"

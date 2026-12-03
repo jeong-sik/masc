@@ -1730,9 +1730,9 @@ let render_empty_chat_context grid ~(rect : Rect.t) ~(theme : Theme.t)
           let sb_lbl, sb_tone = Ops_common.keeper_sandbox_label ~model name in
           let candle_s =
             match Ops_common.keeper_candle_milli ~model name with
-            | Some (_, dec) ->
+            | Some balance ->
                 Glyph.to_utf8 Glyph.Ai_spark ^ " "
-                ^ Ops_common.format_milli_string dec
+                ^ Ops_common.format_milli_candles balance
             | None -> Glyph.to_utf8 Glyph.Missing_absent
           in
           (* 1. Calm left-aligned surface_1 Identity Header (NO centered surface_2 rectangle) *)
@@ -2897,199 +2897,38 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
               incr y
             end)
       (Store_scroll.drop skip rows);
-    (* Right/Bottom: Candle Balance + Violet Half-Life Decay Gauge + Portrait Ornaments (NO nested Card!) *)
     if not (Rect.is_empty right_rect) then begin
-      let r_content = Card.pad_inner ~pad_x right_rect in
-      if not (Rect.is_empty r_content) then begin
-        let cy = ref r_content.y in
-        let cbot = Rect.bottom r_content in
-        Card.draw_hairline ~pad_x:0 ~bg
-          ~label:
-            (Glyph.to_utf8 Glyph.Ai_spark ^ " "
-             ^ Ops_common.say model ~ko:"캔들 · 초상화 장신구"
-                 ~en:"Candle & Ornaments")
-          grid ~rect:r_content ~y:!cy ~theme;
-        incr cy;
-        (match model.work.candle_ledger with
-        | Observed.Value { data = ledger; _ } ->
-            let bal_opt =
-              List.find_opt
-                (fun (b : Wire_work.candle_balance_row) ->
-                  String.equal b.keeper name)
-                ledger.balances
-            in
-            let nominal_milli, decayed_str, owned_items =
-              match bal_opt with
-              | Some b -> (b.balance_milli, b.decayed_milli, b.owned_items)
-              | None -> (0, "0", [])
-            in
-            let decayed_f =
-              match float_of_string_opt (String.trim decayed_str) with
-              | Some f when Float.is_finite f -> f /. 1000.0
-              | Some _ | None -> Float.of_int nominal_milli /. 1000.0
-            in
-            let nominal_f = Float.of_int nominal_milli /. 1000.0 in
-            if !cy < cbot then begin
-              Ops_common.draw_kv_row grid ~rect:r_content ~y:!cy ~theme ~bg
-                ~label_w:12
-                ~key:(Ops_common.say model ~ko:"현재 잔액" ~en:"Balance")
-                ~value:
-                  (Glyph.to_utf8 Glyph.Ai_spark ^ " "
-                   ^ Ops_common.format_milli_string decayed_str)
-                ~val_fg:theme.status_ai ~val_attrs:Attr.bold ();
-              incr cy
-            end;
-            let hl_str =
-              match ledger.half_life_sec with
-              | Some s -> Format_val.format_duration_s s
-              | None -> Glyph.to_utf8 Glyph.Missing_absent
-            in
-            if !cy < cbot then begin
-              Ops_common.draw_kv_row grid ~rect:r_content ~y:!cy ~theme ~bg
-                ~label_w:12
-                ~key:(Ops_common.say model ~ko:"반감기" ~en:"Half-life")
-                ~value:hl_str ~val_fg:theme.text_secondary ();
-              incr cy
-            end;
-            if !cy + 2 <= cbot then begin
-              let gauge_rect =
-                Rect.make ~x:r_content.x ~y:!cy ~w:r_content.w
-                  ~h:(Int.min 2 (cbot - !cy))
-              in
-              let gauge_used, gauge_limit =
-                if nominal_f > 0.0 then
-                  ( Observed.known ~observed_at:Clock.Mono.zero decayed_f
-                  , Observed.known ~observed_at:Clock.Mono.zero
-                      (Float.max nominal_f decayed_f) )
-                else (Observed.absent, Observed.absent)
-              in
-              let ratio_spec : Chart.Spec.t =
-                {
-                  title = Say.make ~ko:"감쇠 유지율" ~en:"Decay Retention";
-                  kind =
-                    Chart.Spec.Ratio_gauge
-                      {
-                        used = gauge_used;
-                        limit = gauge_limit;
-                        unit = Format_val.Candles;
-                        gradient = Chart.Gradient.Ai_flow;
-                        reset_hint = None;
-                      };
-                  hotkey_hint = None;
-                }
-              in
-              ignore
-                (Chart.draw grid ~rect:gauge_rect ~theme
-                   ~caps:Ops_common.default_caps ~lang:model.lang
-                   ~show_title:false ratio_spec);
-              cy := !cy + gauge_rect.h
-            end;
-            let reserve_sbox =
-              if r_content.h >= 12 then 5
-              else if r_content.h >= 8 then 4
-              else 3
-            in
-            let candle_bot = Int.max !cy (cbot - reserve_sbox) in
-            if !cy < candle_bot then begin
-              ignore
-                (Ops_common.put_line ~clip:r_content grid ~x:r_content.x ~y:!cy
-                   ~max_w:r_content.w ~style:(Typography.whisper ~bg theme)
-                   (Ops_common.say model
-                      ~ko:"계약: 초상화 장신구 전용 (도구·모델 구매 불가)"
-                      ~en:"Contract: portrait accessories only (no tools/models)"));
-              incr cy
-            end;
-            if !cy < candle_bot then begin
-              Card.draw_hairline ~pad_x:0 ~bg
-                ~label:
-                  (Printf.sprintf "%s (%d)"
-                     (Ops_common.say model ~ko:"초상화 장신구"
-                        ~en:"Portrait Ornaments")
-                     (List.length owned_items))
-                grid ~rect:r_content ~y:!cy ~theme;
-              incr cy
-            end;
-            let equipped =
-              List.filter_map
-                (fun (ev : Wire_work.candle_event) ->
-                  match ev.kind with
-                  | Wire_work.Candle_equipped { keeper; slot; choice }
-                    when String.equal keeper name ->
-                      Some (Printf.sprintf "%s: %s" slot choice)
-                  | Wire_work.Candle_equipped _
-                  | Wire_work.Candle_paid _
-                  | Wire_work.Candle_purchased _
-                  | Wire_work.Candle_granted _
-                  | Wire_work.Candle_gifted _
-                  | Wire_work.Candle_gifted_item _
-                  | Wire_work.Candle_half_life_set _
-                  | Wire_work.Candle_snapshot _
-                  | Wire_work.Candle_payout_owed _
-                  | Wire_work.Candle_candidates _
-                  | Wire_work.Candle_candidates_fenced _
-                  | Wire_work.Candle_window_held _
-                  | Wire_work.Candle_window_released _
-                  | Wire_work.Candle_unattributed _
-                  | Wire_work.Candle_payout_failed _ ->
-                      None)
-                ledger.recent_events
-            in
-            if owned_items = [] && equipped = [] then begin
-              if !cy < candle_bot then begin
-                ignore
-                  (Ops_common.put_line ~clip:r_content grid ~x:r_content.x
-                     ~y:!cy ~max_w:r_content.w
-                     ~style:(Typography.whisper ~bg theme)
-                     (Ops_common.say model ~ko:"보유 장신구 없음"
-                        ~en:"No ornaments owned"));
-                incr cy
-              end
-            end
-            else begin
-              List.iter
-                (fun eq ->
-                  if !cy < candle_bot then begin
-                    ignore
-                      (Ops_common.put_line ~clip:r_content grid ~x:r_content.x
-                         ~y:!cy ~max_w:r_content.w
-                         ~style:(Typography.status ~bg theme Theme.Status_ok)
-                         (Glyph.to_utf8 Glyph.Check_mark ^ " " ^ eq));
-                    incr cy
-                  end)
-                (List.take 2 equipped);
-              List.iter
-                (fun item ->
-                  if !cy < candle_bot then begin
-                    ignore
-                      (Ops_common.put_line ~clip:r_content grid ~x:r_content.x
-                         ~y:!cy ~max_w:r_content.w
-                         ~style:(Typography.primary ~bg theme)
-                         (Glyph.to_utf8 Glyph.Separator_dot ^ " " ^ item));
-                    incr cy
-                  end)
-                (List.take 3 owned_items)
-            end
-        | ( Observed.Loading _
-          | Observed.Absent
-          | Observed.Unreported
-          | Observed.Failed _ ) as obs ->
-            let candle_h = Int.min 2 (Int.max 0 (cbot - !cy)) in
-            if candle_h > 0 then begin
-              Ops_common.draw_observed_empty grid
-                ~rect:
-                  (Rect.make ~x:r_content.x ~y:!cy ~w:r_content.w ~h:candle_h)
-                ~theme ~lang:model.lang obs
-                ~empty_msg:
-                  (Say.make ~ko:"캔들 원장 데이터 없음" ~en:"No candle ledger data");
-              cy := !cy + candle_h
-            end);
-        let sbox_h = Int.max 0 (cbot - !cy) in
-        if sbox_h >= 2 then
-          let sbox_rect =
-            Rect.make ~x:r_content.x ~y:!cy ~w:r_content.w ~h:sbox_h
-          in
-          render_sandbox_summary grid ~rect:sbox_rect ~theme ~model ~name
-      end
+      let panel = Card.pad_inner ~pad_x right_rect in
+      let reserve = if panel.h >= 12 then 5 else if panel.h >= 8 then 4 else min 3 (panel.h / 2) in
+      let rect = { panel with h = panel.h - reserve } in
+      let read = match Model.wardrobe_target ~keeper:name model with
+        | None -> Error (say ~ko:"워크스페이스 확인 중" ~en:"Waiting for workspace identity")
+        | Some target when Rbac.is_allowed model.auth_session Rbac.Workspace_read ->
+            Ok (Work_store.wardrobe_for target model.work)
+        | Some _ ->
+            let balance = Ops_common.keeper_candle_milli ~model name
+              |> Option.fold ~none:"" ~some:(fun amount -> Ops_common.format_milli_candles amount ^ " · ") in
+            Error (balance ^ say ~ko:"옷장 조회 권한 필요" ~en:"Wardrobe read access required")
+      in
+      let wardrobe_h = match read with
+        | Ok (Observed.Value { data; freshness; _ }) ->
+            Keeper_wardrobe.draw ~name ~theme ~lang:model.lang ~preview:model.work.preview_item
+              ~freshness grid ~rect data
+        | Ok ((Observed.Loading _ | Observed.Absent | Observed.Unreported
+              | Observed.Failed _) as obs) ->
+            let h = min 2 rect.h in
+            Ops_common.draw_observed_empty grid ~rect:{ rect with h } ~theme ~lang:model.lang obs
+              ~empty_msg:(Say.make ~ko:"옷장 정보 없음" ~en:"Wardrobe unavailable");
+            h
+        | Error caption ->
+            ignore (Ops_common.put_line ~clip:rect grid ~x:rect.x ~y:rect.y ~max_w:rect.w
+              ~style:(Typography.whisper ~bg theme) caption);
+            min 1 rect.h
+      in
+      let sandbox_h = panel.h - wardrobe_h in
+      if sandbox_h >= 2 then
+        render_sandbox_summary grid ~theme ~model ~name
+          ~rect:{ panel with y = panel.y + wardrobe_h; h = sandbox_h }
     end
 
 (* --- Tab 5: Config (Scoped In-TUI Settings via v2.5 Form.draw, ZERO $EDITOR) --- *)
@@ -3636,9 +3475,9 @@ let draw_compact_preview_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
       in
       let candle_s =
         match Ops_common.keeper_candle_milli ~model name with
-        | Some (_, dec_s) ->
+        | Some balance ->
             Glyph.to_utf8 Glyph.Ai_spark ^ " "
-            ^ Ops_common.format_milli_string dec_s
+            ^ Ops_common.format_milli_candles balance
         | None ->
             Glyph.to_utf8 Glyph.Ai_spark ^ " "
             ^ Glyph.to_utf8 Glyph.Missing_absent
@@ -3753,9 +3592,9 @@ let draw_embedded_preview_header grid ~(rect : Rect.t) ~(theme : Theme.t)
     in
     let candle_s =
       match Ops_common.keeper_candle_milli ~model name with
-      | Some (_, dec_s) ->
+      | Some balance ->
           Glyph.to_utf8 Glyph.Ai_spark ^ " "
-          ^ Ops_common.format_milli_string dec_s
+          ^ Ops_common.format_milli_candles balance
       | None ->
           Glyph.to_utf8 Glyph.Ai_spark ^ " " ^ Glyph.to_utf8 Glyph.Missing_absent
     in
@@ -4317,8 +4156,8 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
         else if Nav.equal_keeper_tab tab Nav.Keeper_work_sandbox then
           Some
             (Ops_common.say model
-               ~ko:"[v] 격리 복구 · [z] 확대"
-               ~en:"[v] Quarantine · [z] Zoom")
+               ~ko:"[< >] 착용 미리보기 · [v] 격리 복구 · [z] 확대"
+               ~en:"[< >] Try on · [v] Quarantine · [z] Zoom")
         else if Nav.equal_keeper_tab tab Nav.Keeper_identity then
           Some
             (Ops_common.say model
@@ -4360,8 +4199,8 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
       else if Nav.equal_keeper_tab tab Nav.Keeper_work_sandbox then
         Some
           (Ops_common.say model
-             ~ko:"[v] 격리 복구 · [Esc] 목록"
-             ~en:"[v] Quarantine · [Esc] Fleet")
+             ~ko:"[< >] 착용 미리보기 · [v] 격리 복구 · [Esc] 목록"
+             ~en:"[< >] Try on · [v] Quarantine · [Esc] Fleet")
       else if Nav.equal_keeper_tab tab Nav.Keeper_identity then
         Some
           (Ops_common.say model

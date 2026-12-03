@@ -186,6 +186,7 @@ let has_get_health cmds =
               | Cmd.Get_asks _
               | Cmd.Get_tool_approvals
               | Cmd.Get_gate_pending
+              | Cmd.Get_keeper_items _
               | Cmd.Get_candle_ledger _
               | Cmd.Get_board_feed _
               | Cmd.Get_board_hearths
@@ -10998,6 +10999,38 @@ let test_context_display_keeps_estimates_and_reasons_apart () =
        (Wire_fleet.Context_not_measured
           { reason = Wire_fleet.Context_cumulative_usage; estimated_ratio = None })
     = Fleet_store.Context_unavailable Wire_fleet.Context_cumulative_usage)
+
+let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
+  let keeper = "alpha" in
+  let target : Wire_wardrobe.target = { keeper; workspace = "/ws" } in
+  let ws : Wire_common.workspace_identity =
+    { base_path = target.workspace; masc_root = "/ws/.masc"; instance_id = None; workspace_sha256 = None } in
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
+  let model = { base with
+    server_identity = { base.server_identity with workspace = Some ws };
+    fleet = base.fleet |> Fleet_store.select_keeper keeper
+                       |> Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox;
+    nav = { base.nav with workspace = Nav.Keepers; zoomed = true; sidebar_focused = false } } in
+  let item = match Keeper_portrait_item.of_id "crown" with
+    | Some value -> value | None -> Alcotest.fail "unknown fixture item" in
+  let account : Wire_wardrobe.account = {
+    balance_milli = 25; equipment = Keeper_portrait_look.bare; owned = [];
+    catalog = [{ item; price_milli = Some 100 }] } in
+  let model = { model with work = { model.work with wardrobe_generation = 2;
+    wardrobe = Some (target, Observed.known ~observed_at:t0 (Wire_wardrobe.Ready account)) }} in
+  let step model = Update.step ~now:t1 model (Msg.Key_event (char_key ">")) in
+  let preview, commands = step model in
+  Alcotest.(check bool) "trial chooses an unowned item" true (preview.work.preview_item = Some item);
+  Alcotest.(check bool) "trial sends no transaction" false
+    (List.exists (function Cmd.Http_post _ -> true | _ -> false) (Cmd.flatten commands));
+  Alcotest.(check bool) "observed wallet and equipment survive a trial" true
+    (Observed.to_option (Work_store.wardrobe_for target preview.work) = Some (Wire_wardrobe.Ready account));
+  let after_old_reply, _ = Update.step ~now:t2 preview (Msg.Http_reply {
+    epoch = preview.epoch; reply = Msg.Reply_keeper_items { target; generation = 1; result = Ok (Wire_wardrobe.Off (Keeper_portrait_equipment.Ready account.equipment)) } }) in
+  Alcotest.(check bool) "old read cannot replace displayed account" true
+    (Observed.to_option (Work_store.wardrobe_for target after_old_reply.work) = Some (Wire_wardrobe.Ready account));
+  Alcotest.(check bool) "catalog wraps back to the observed outfit" true
+    ((fst (step after_old_reply)).work.preview_item = None)
 
 let test_candle_ledger_failures_preserve_only_observed_data () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
@@ -29577,6 +29610,8 @@ let () =
             `Quick test_keepers_view_reads_keeper_costs;
           Alcotest.test_case "Context display keeps estimates and reasons apart"
             `Quick test_context_display_keeps_estimates_and_reasons_apart;
+          Alcotest.test_case "Keeper wardrobe previews are scoped and read-only"
+            `Quick test_keeper_wardrobe_previews_are_scoped_and_read_only;
           Alcotest.test_case "Candle ledger failures preserve only observed data"
             `Quick test_candle_ledger_failures_preserve_only_observed_data;
         ] );

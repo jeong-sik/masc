@@ -8526,6 +8526,14 @@ and execute_action ~now (m : Model.t) action =
             | Some _ -> (m, [])
             | None -> (
                 match m.nav.workspace with
+                | Nav.Keepers when Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_work_sandbox ->
+                    let target = Option.bind (board_work_keeper m) (fun keeper ->
+                      if Board_recovery.shown ~keeper m.knowledge.board_recovery then None
+                      else Model.wardrobe_target ~keeper m) in
+                    (match target with
+                     | Some target when Rbac.is_allowed m.auth_session Rbac.Workspace_read ->
+                         ({ m with work = Work_store.step_wardrobe_preview target dir m.work }, [])
+                     | Some _ | None -> (m, []))
                 | Nav.Knowledge
                   when Nav.equal_knowledge_tab m.knowledge.active_tab
                          Nav.Knowledge_board

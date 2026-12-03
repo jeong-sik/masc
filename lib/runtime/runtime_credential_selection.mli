@@ -26,6 +26,11 @@ val materialize :
     missing-auth projection; invalid File credentials fail materialization.
     Env aliases are selected together with their value, once. *)
 
+val current_quota_scope :
+  provider_id:string -> Runtime_schema.credential option -> Runtime_quota_window.scope
+(** Resolve the current credential location with the same alias rules as
+    [materialize], without requiring an existing key file to be readable. *)
+
 val provider_id : admission -> string
 val requirement : admission -> requirement
 val quota_scope : admission -> Runtime_quota_window.scope

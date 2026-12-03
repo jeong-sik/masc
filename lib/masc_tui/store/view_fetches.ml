@@ -557,6 +557,12 @@ let fetches_for_overlay ~force (m : Model.t) =
            (Rbac_policy.can_fetch_get m.auth_session Cmd.Get_setup_inventory
            && needs_fetch ~force m.runtime.setup_inventory)
            Cmd.Get_setup_inventory
+      (* [u] on an operator account submits its key against this revision. *)
+      |> add_if
+           (Operator_accounts.readable m
+           && Rbac_policy.can_fetch_get m.auth_session Cmd.Get_runtime_config_raw
+           && needs_fetch ~force m.runtime.runtime_config_raw)
+           Cmd.Get_runtime_config_raw
   | Some
       ( Nav.Palette
       | Nav.Incidents

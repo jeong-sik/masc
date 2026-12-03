@@ -319,6 +319,7 @@ type post_request =
       integration_id : string;
       key : string;
       source_revision : string;
+      expected_scope_id : string option;
     }
   | Post_ma_setup_account_key of {
       integration_id : string;

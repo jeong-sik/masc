@@ -26,6 +26,30 @@ let visible_rows (m : Model.t) =
   in
   own @ operator
 
+let selected (m : Model.t) =
+  match Account_store.selected_row ~rows:(visible_rows m) m.account with
+  | Some (Account_store.Operator_account scope_id) ->
+      List.find_opt
+        (fun (acct : Wire_runtime.account_usage) ->
+          String.equal acct.scope_id scope_id)
+        (accounts m)
+  | Some (Account_store.Own_account _) | None -> None
+
+type key_target =
+  | Key_for_provider of string
+  | Key_by_login
+  | Key_without_provider
+
+let key_target (acct : Wire_runtime.account_usage) =
+  match acct.credential_source with
+  | Wire_runtime.Source_official_client_home _ -> Key_by_login
+  | Wire_runtime.Source_env _ | Wire_runtime.Source_file _
+  | Wire_runtime.Source_provider_row _ -> (
+      match acct.providers with
+      | (provider : Wire_runtime.usage_provider_ref) :: _ ->
+          Key_for_provider provider.id
+      | [] -> Key_without_provider)
+
 let shares_runtime (acct : Wire_runtime.account_usage) runtime_ids =
   List.exists (fun id -> List.mem id acct.runtime_ids) runtime_ids
 
@@ -281,11 +305,14 @@ let footer_hint (m : Model.t) =
   if not (readable m) then None
   else
     if detail_open m then
-      Some (Say.make ~ko:"[j/k] 스크롤 · [Esc] 목록" ~en:"[j/k] Scroll · [Esc] List")
+      Some
+        (Say.make ~ko:"[j/k] 스크롤 · [u] 운영자 키 · [Esc] 목록"
+           ~en:"[j/k] Scroll · [u] Operator key · [Esc] List")
     else (
         match accounts m with
         | [] -> None
         | _ :: _ ->
             Some
-              (Say.make ~ko:"[j/k] 계정 · [Enter] 운영자 계정 자세히"
-                 ~en:"[j/k] Account · [Enter] Operator account detail"))
+              (Say.make
+                 ~ko:"[j/k] 계정 · [Enter] 운영자 계정 자세히 · [u] 운영자 키"
+                 ~en:"[j/k] Account · [Enter] Operator account detail · [u] Operator key"))

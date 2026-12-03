@@ -129,14 +129,23 @@ let add_routes router =
                (`Assoc ["ok", `Bool false; "error", `String message]) reqd in
              let decoded = try Some (Yojson.Safe.from_string body) with Yojson.Json_error _ -> None in
              match decoded with
-             | Some (`Assoc fields) when List.length fields = 3 ->
-               (match List.assoc_opt "provider_id" fields, List.assoc_opt "secret" fields, List.assoc_opt "source_revision" fields, Runtime.config_path () with
-                | Some (`String provider_id), Some (`String secret), Some (`String expected_source_revision), Some runtime_config_path ->
+             | Some (`Assoc fields) ->
+               let scope =
+                 match List.assoc_opt "expected_scope_id" fields, List.length fields with
+                 | None, 3 -> Some None
+                 | Some (`String id), 4 when String.trim id <> "" -> Some (Some id)
+                 | _ -> None
+               in
+               (match List.assoc_opt "provider_id" fields, List.assoc_opt "secret" fields,
+                      List.assoc_opt "source_revision" fields, scope, Runtime.config_path () with
+                | Some (`String provider_id), Some (`String secret),
+                  Some (`String expected_source_revision), Some expected_scope_id, Some runtime_config_path ->
                   (match Runtime_setup_credentials.save ~secret () with
                    | Error error -> reject (Runtime_setup_credentials.error_message error)
                    | Ok pending -> Eio.Switch.run (fun sw ->
                      Eio.Switch.on_release sw (fun () -> Runtime_setup_credentials.remove_uncommitted pending);
-                     match Runtime_setup_credentials.apply_to_provider ~runtime_config_path ~provider_id ~expected_source_revision pending with
+                     match Runtime_setup_credentials.apply_to_provider ~runtime_config_path ~provider_id
+                       ~expected_source_revision ?expected_scope_id pending with
                      | Error error -> reject (Runtime_setup_credentials.error_message error)
                      | Ok _ -> Http.Response.json_value ~request:req
                          (`Assoc ["ok", `Bool true; "configured", `Bool true;

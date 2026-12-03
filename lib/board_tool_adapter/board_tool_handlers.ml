@@ -518,11 +518,10 @@ let handle_close ~reader ~tool_name ~start_time args : Tool_result.result =
     | Error e -> Board_tool_format.error_of_board_error ~tool_name ~start_time e
     | Ok () ->
     let successor =
-      match Json_util.optional_member ~key:"successor_id" args with
-      | Ok None -> Ok Board.No_successor
-      | Ok (Some (`String id)) -> Ok (Board.Successor id)
-      | Ok (Some _) -> Error "successor_id must be a string"
-      | Error message -> Error message
+      match Json_util.assoc_member_opt "successor_id" args with
+      | None -> Ok Board.No_successor
+      | Some (`String id) -> Ok (Board.Successor id)
+      | Some _ -> Error "successor_id must be a string"
     in
     match successor with
     | Error message ->

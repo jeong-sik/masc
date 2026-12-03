@@ -16,6 +16,7 @@ depends: [
   "yojson" {>= "3.0" & < "4.0"}
   "atdgen" {build & >= "4.2.0"}
   "atdgen-runtime" {>= "4.2.0"}
+  "atd" {build & >= "4.2.0"}
   "piaf" {= "0.2.0"}
   "eio" {>= "1.0"}
   "uri" {>= "4.4"}

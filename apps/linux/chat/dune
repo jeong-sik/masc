@@ -28,3 +28,15 @@
  (deps keeper_chat_wire.atd)
  (action
   (run atdgen -j %{deps})))
+
+; The wire names this build knows for each <native open> type of the ATD
+; (frame kinds and CUSTOM names). atdgen's types are closed; Received_frame
+; reads a name outside these lists as one a newer server added.
+
+(rule
+ (with-stdout-to
+  keeper_chat_wire_open.ml
+  (run
+   %{exe:../../../tools/atd-native-gen/atd_native_gen.exe}
+   ocaml
+   %{dep:keeper_chat_wire.atd})))

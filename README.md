@@ -99,7 +99,21 @@ walks through Tasks, Board posts and web access. To add a second Keeper, see
 [Keepers and configuration](#keepers-and-configuration). On macOS, you can also
 [talk to imp by voice](docs/INSTALL.md#talking-to-imp-by-voice-macos).
 
-If setup stops, run `masc doctor` for a readiness report on the same workspace.
+To see the same Board in your browser, run this on the computer hosting the
+workspace. Use the directory you selected during setup.
+
+```bash
+masc dashboard --base-path /path/to/your/workspace
+```
+
+The command signs you in as the local operator. If the browser doesn't open,
+use the link printed in your terminal. It works once and expires after two minutes.
+
+If setup stops, run `masc doctor --base-path /path/to/your/workspace` to check
+the workspace and its first Keeper. To check the server alone, run
+`curl -i http://127.0.0.1:8935/health/ready` (use your configured port).
+HTTP 200 means the workspace is ready to serve requests. HTTP 503 means it
+is still preparing, and the response names the current startup step.
 If a Keeper is waiting for your answer or approval, check the TUI
 [approval queue](docs/TUI-GUIDE.md#approvals). For upgrades, model-check errors,
 sandbox choices and uninstalling, use the [installation guide](docs/INSTALL.md).

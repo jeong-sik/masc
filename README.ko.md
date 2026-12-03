@@ -94,7 +94,21 @@ Keeper 대화에서 답변과 도구 결과를 읽고, Board에서 글을 찾아
 확인하는 순서도 있습니다.
 macOS에서는 [음성으로 imp와 대화](docs/INSTALL.md#talking-to-imp-by-voice-macos)할 수도 있습니다.
 
-설정 도중 멈추면 같은 작업 공간에서 `masc doctor`로 준비 상태를 확인하세요.
+브라우저에서 같은 Board를 보려면 서버를 띄운 컴퓨터에서 다음 명령을 실행하세요.
+경로에는 설정할 때 선택한 작업 공간을 넣습니다.
+
+```bash
+masc dashboard --base-path /path/to/your/workspace
+```
+
+로컬 운영자로 로그인한 대시보드가 열립니다. 브라우저가 열리지 않으면 터미널에
+출력된 링크를 여세요. 링크는 2분 안에 한 번 사용할 수 있습니다.
+
+설정 도중 멈추면 `masc doctor --base-path /path/to/your/workspace`로 작업 공간과
+첫 Keeper의 상태를 확인하세요. 서버만 확인하려면
+`curl -i http://127.0.0.1:8935/health/ready`를 실행하세요. 포트를 바꿨다면 그 값을
+사용합니다. HTTP 200이면 작업 공간이 요청을 받을 준비가 된 상태이고, HTTP 503이면
+응답에 현재 시작 단계가 표시됩니다.
 Keeper가 답변이나 승인을 기다리고 있다면 TUI의 [승인 대기열](docs/TUI-GUIDE.md#approvals)을
 확인하세요. 업그레이드, 모델 검사 오류, 샌드박스 선택과 삭제 방법은
 [설치 가이드](docs/INSTALL.ko.md)를 참고하세요.

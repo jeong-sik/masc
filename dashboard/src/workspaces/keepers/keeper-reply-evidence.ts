@@ -20,6 +20,11 @@ const UNAVAILABLE_LABELS = {
   capture_unavailable: '이 답변과 연결된 요청 입력이 보관소에 없어요.',
 } as const
 
+export type ReplyEvidenceTarget =
+  | { readonly kind: 'reply'; readonly replyId: string; readonly turnRef: string | null }
+  | { readonly kind: 'turn'; readonly turnRef: string | null }
+  | { readonly kind: 'pending'; readonly operationId: string; readonly turnRef: string | null }
+
 const DATE_TIME = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'medium' })
 
 function EvidenceTime({ instant }: { readonly instant: Date }) {
@@ -204,34 +209,19 @@ async function readReplyEvidence(
     ? { kind: 'unbound' } : { kind: 'confirmed', snapshot: result.value }
 }
 
-export function KeeperReplyEvidence({
-  id,
-  keeperName,
-  journalReplyId,
-  turnRef,
-  replyPreview,
-  replyTime,
-  onClose,
-  onOpenSourceTurn,
+function RecordedReplyEvidence({
+  keeperName, target, onOpenSourceTurn,
 }: {
-  readonly id: string
   readonly keeperName: string
-  readonly journalReplyId?: string
-  readonly turnRef: string | null
-  readonly replyPreview: string
-  readonly replyTime: Date | null
-  readonly onClose: () => void
+  readonly target: Exclude<ReplyEvidenceTarget, { kind: 'pending' }>
   readonly onOpenSourceTurn?: (turnRef: string) => void
 }) {
-  const heading = useRef<HTMLHeadingElement>(null)
+  const { turnRef } = target
+  const journalReplyId = target.kind === 'reply' ? target.replyId : undefined
   const [retry, setRetry] = useState(0)
   const [evidence, setEvidence] = useState<EvidenceRead>(() => turnRef === null && journalReplyId === undefined
     ? { kind: 'unbound' }
     : { kind: 'loading' })
-
-  useEffect(() => {
-    heading.current?.focus()
-  }, [])
 
   useEffect(() => {
     if (turnRef === null && journalReplyId === undefined) return
@@ -242,6 +232,50 @@ export function KeeperReplyEvidence({
     })
     return () => controller.abort()
   }, [keeperName, turnRef, journalReplyId, retry])
+
+  switch (evidence.kind) {
+    case 'loading':
+      return html`<p class="kp-reply-evidence-status" role="status">${journalReplyId === undefined ? '턴의 입력 기록을 확인하는 중…' : '이 답변의 요청 기록을 확인하는 중…'}</p>`
+    case 'unbound':
+      return html`
+        <p class="kp-reply-evidence-status" role="status" data-testid="keeper-reply-evidence-unbound">
+          이 턴에서 확인할 수 있는 생성 요청 기록이 없어요.
+        </p>
+      `
+    case 'unavailable':
+      return html`<p class="kp-reply-evidence-status" role="status">${UNAVAILABLE_LABELS[evidence.reason]}</p>`
+    case 'failed':
+      return html`
+        <p class="ap-error" role="alert">입력 기록을 읽지 못했어요. ${evidence.message}</p>
+        <button type="button" class="btn-ghost kp-reply-evidence-retry" onClick=${() => setRetry((n) => n + 1)}>다시 시도</button>
+      `
+    case 'confirmed':
+      return html`<${RecordedReplyPath} snapshot=${evidence.snapshot} replyId=${evidence.replyId} onOpenSourceTurn=${onOpenSourceTurn} />`
+  }
+}
+
+export function KeeperReplyEvidence({
+  id,
+  keeperName,
+  target,
+  replyPreview,
+  replyTime,
+  onClose,
+  onOpenSourceTurn,
+}: {
+  readonly id: string
+  readonly keeperName: string
+  readonly target: ReplyEvidenceTarget
+  readonly replyPreview: string
+  readonly replyTime: Date | null
+  readonly onClose: () => void
+  readonly onOpenSourceTurn?: (turnRef: string) => void
+}) {
+  const heading = useRef<HTMLHeadingElement>(null)
+
+  useEffect(() => {
+    heading.current?.focus()
+  }, [])
 
   return html`
     <aside
@@ -268,22 +302,9 @@ export function KeeperReplyEvidence({
           </figcaption>
           <blockquote>${replyPreview}</blockquote>
         </figure>
-        ${evidence.kind === 'loading' && html`<p class="kp-reply-evidence-status" role="status">${journalReplyId === undefined ? '턴의 입력 기록을 확인하는 중…' : '이 답변의 요청 기록을 확인하는 중…'}</p>`}
-        ${evidence.kind === 'unbound' && html`
-          <p class="kp-reply-evidence-status" role="status" data-testid="keeper-reply-evidence-unbound">
-            이 턴에서 확인할 수 있는 생성 요청 기록이 없어요.
-          </p>
-        `}
-        ${evidence.kind === 'unavailable' && html`
-          <p class="kp-reply-evidence-status" role="status">${UNAVAILABLE_LABELS[evidence.reason]}</p>
-        `}
-        ${evidence.kind === 'failed' && html`
-          <p class="ap-error" role="alert">입력 기록을 읽지 못했어요. ${evidence.message}</p>
-          <button type="button" class="btn-ghost kp-reply-evidence-retry" onClick=${() => setRetry((n) => n + 1)}>다시 시도</button>
-        `}
-        ${evidence.kind === 'confirmed' && html`
-          <${RecordedReplyPath} key=${evidence.replyId ?? evidence.snapshot.turnRef} snapshot=${evidence.snapshot} replyId=${evidence.replyId} onOpenSourceTurn=${onOpenSourceTurn} />
-        `}
+        ${target.kind === 'pending'
+          ? html`<p class="kp-reply-evidence-status" role="status">저장된 답변을 확인하는 중…</p>`
+          : html`<${RecordedReplyEvidence} keeperName=${keeperName} target=${target} onOpenSourceTurn=${onOpenSourceTurn} />`}
       </div>
     </aside>
   `

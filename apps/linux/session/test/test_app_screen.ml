@@ -55,9 +55,13 @@ let saved_records_resume () =
   let t = connected () in
   let body = Stream_request.body (Stream_request.make ~keeper:"imp" ~request_id:"op-1" ~message:"hi") ~since_seq:None in
   let record : Chat_operation.record = { keeper = "imp"; request_id = "op-1"; body; accepted = true } in
-  let t, commands = A.answer t (Saved_records (Ok { records = [ record ]; unreadable = [ "bad.json" ] })) in
+  let unreadable : Operation_store.unreadable = { name = "bad.json"; problem = Not_read "EACCES" } in
+  let t, commands = A.answer t (Saved_records (Ok { records = [ record ]; unreadable = [ unreadable ] })) in
   Alcotest.(check (list string)) "opens the chat and runs" [ "history imp"; "run imp op-1" ] (command_names commands);
-  Alcotest.(check bool) "says what it left" true (t.notice <> None)
+  Alcotest.(check bool) "says what it left, and why" true
+    (match t.notice with
+     | Some notice -> String.ends_with ~suffix:"bad.json(읽지 못했어요: EACCES)" notice
+     | None -> false)
 
 let token_refused_once () =
   let t = connected () in

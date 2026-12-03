@@ -31,23 +31,34 @@ let remove t ~request_id =
   | exception Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) -> Ok ()
   | exception (Eio.Io _ as error) -> Error (Printexc.to_string error)
 
+type problem =
+  | Not_a_record of string
+  | Under_another_name of string
+  | Not_read of string
+
+type unreadable = {
+  name : string;
+  problem : problem;
+}
+
 type loaded = {
   records : Chat_operation.record list;
-  unreadable : string list;
+  unreadable : unreadable list;
 }
 
 (* Exactly one JSON value of the record's shape, under the name its request
    id makes. *)
-let read_record ~name contents : Chat_operation.record option =
+let read_record ~name contents : (Chat_operation.record, problem) result =
   match Yojson.Safe.from_string contents with
-  | exception Yojson.Json_error _ -> None
-  | _ -> (
+  | exception Yojson.Json_error message -> Error (Not_a_record message)
+  | (_ : Yojson.Safe.t) -> (
     match Stored_record_j.stored_record_of_string contents with
-    | exception Atdgen_runtime.Oj_run.Error _ -> None
-    | exception Yojson.Json_error _ -> None
-    | stored when file_name ~request_id:stored.request_id = name ->
-      Some { keeper = stored.keeper; request_id = stored.request_id; body = stored.body; accepted = stored.accepted }
-    | _ -> None)
+    | exception Atdgen_runtime.Oj_run.Error message -> Error (Not_a_record message)
+    | exception Yojson.Json_error message -> Error (Not_a_record message)
+    | stored ->
+      if file_name ~request_id:stored.request_id = name then
+        Ok { keeper = stored.keeper; request_id = stored.request_id; body = stored.body; accepted = stored.accepted }
+      else Error (Under_another_name stored.request_id))
 
 let load t =
   match Eio.Path.read_dir t.folder with
@@ -55,14 +66,12 @@ let load t =
   | exception (Eio.Io _ as error) -> Error (Printexc.to_string error)
   | names ->
     let load_one loaded name =
+      let left problem = { loaded with unreadable = loaded.unreadable @ [ { name; problem } ] } in
       match Eio.Path.load Eio.Path.(t.folder / name) with
-      | exception (Eio.Io _ as error) -> Error (Printexc.to_string error)
+      | exception (Eio.Io _ as error) -> left (Not_read (Printexc.to_string error))
       | contents -> (
         match read_record ~name contents with
-        | Some record -> Ok { loaded with records = loaded.records @ [ record ] }
-        | None -> Ok { loaded with unreadable = loaded.unreadable @ [ name ] })
+        | Ok record -> { loaded with records = loaded.records @ [ record ] }
+        | Error problem -> left problem)
     in
-    List.fold_left
-      (fun acc name -> Result.bind acc (fun loaded -> load_one loaded name))
-      (Ok { records = []; unreadable = [] })
-      (List.filter is_record_file_name names)
+    Ok (List.fold_left load_one { records = []; unreadable = [] } (List.filter is_record_file_name names))

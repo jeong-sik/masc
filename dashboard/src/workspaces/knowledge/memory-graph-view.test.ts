@@ -122,6 +122,41 @@ describe('MemoryGraphView', () => {
     expect(camera()).not.toBe(manual)
   })
 
+  it('returns focus from a removed World map to its active tab and preserves focus outside the map', async () => {
+    const populated = buildWorldSynthesisGraphLayout({
+      claims: [{
+        claimId: 'anchor', claim: 'Recorded memory', stage: 'canonical', category: 'fact',
+        scope: 'workspace', supportingKeepers: [], supportCount: 1, hasSourceBound: false,
+        facets: [], revision: 1,
+      }],
+      edges: [],
+      activeConflicts: [],
+    })
+    const empty = buildWorldSynthesisGraphLayout({ claims: [], edges: [], activeConflicts: [] })
+    const mount = (layout: typeof populated) => render(html`
+      <${MemoryGraphView} primaryLayout=${layout} defaultTab="categories"
+        chronologyPane=${html`<p>Recorded time</p>`} />`, container)
+    const canvas = () => container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')
+    const mapTab = () => container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-categories"]')!
+
+    mount(populated)
+    await vi.waitFor(() => expect(canvas()).not.toBeNull())
+    const previousCanvas = canvas()!
+    previousCanvas.focus()
+    expect(document.activeElement).toBe(previousCanvas)
+
+    mount(empty)
+    expect(canvas()).toBeNull()
+    expect(document.activeElement).toBe(mapTab())
+
+    mount(populated)
+    await vi.waitFor(() => expect(canvas()).not.toBeNull())
+    const chronology = container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-chronology"]')!
+    chronology.focus()
+    mount(empty)
+    expect(document.activeElement).toBe(chronology)
+  })
+
   it('keeps distant directed relationships and their recorded reasons reachable from a selected hub', async () => {
     const root = 'root'
     const prior = Array.from({ length: 10 }, (_, index) => `prior-${index}`)

@@ -1,0 +1,6 @@
+(library
+ (name keeper_chat_sqlite)
+ (package masc)
+ (modules transaction store_error)
+ (flags (:standard -open Masc_sqlite3 -w +4 -w +33))
+ (libraries masc.keeper_operation_identity masc.sqlite_file))

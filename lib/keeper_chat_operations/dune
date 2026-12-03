@@ -4,14 +4,12 @@
  (name masc_keeper_chat_operations)
  (public_name masc.keeper_chat_operations)
  (wrapped false)
- (private_modules keeper_chat_operation_transaction)
  (modules
   keeper_chat_operation
   keeper_chat_operation_read
   keeper_chat_operation_reducer
   keeper_chat_operation_reducer_laws
   keeper_chat_operation_store
-  keeper_chat_operation_transaction
   keeper_native_call
   keeper_receipt_wait_state
   keeper_receipt_wait_state_laws
@@ -19,4 +17,4 @@
  ; Sqlite3 here has no READONLY open (Masc_sqlite3, #36195).
  (flags
   (:standard -open Masc_sqlite3 -w +4 -w +33))
- (libraries masc.agent_core masc.keeper_operation_identity masc.keeper_execution_scope masc.keeper_checkpoint_ref masc.keeper_registry masc_core  masc.agent_core.digest masc.string_util masc.sqlite_file unix uuidm yojson))
+ (libraries keeper_chat_sqlite masc.agent_core masc.keeper_operation_identity masc.keeper_execution_scope masc.keeper_checkpoint_ref masc.keeper_registry masc_core  masc.agent_core.digest masc.string_util masc.sqlite_file unix uuidm yojson))

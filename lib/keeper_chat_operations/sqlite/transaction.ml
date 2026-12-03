@@ -5,9 +5,12 @@ let sqlite_error db operation rc =
   Printf.sprintf "%s: rc=%s extended_rc=%d detail=%s"
     operation (Sqlite3.Rc.to_string rc) (Sqlite3.extended_errcode_int db) (Sqlite3.errmsg db)
 
-let exec db ~operation ~error sql =
+let exec_with_error db ~operation ~error sql =
   let rc = Sqlite3.exec db sql in
   if Sqlite3.Rc.is_success rc then Ok () else Error (error (sqlite_error db operation rc))
+
+let exec db ~operation sql =
+  exec_with_error db ~operation ~error:(fun detail -> Store_error.Store_unavailable detail) sql
 
 type commit_fault = Fail_before_commit | Fail_after_commit
 let next_commit_fault : commit_fault option Atomic.t = Atomic.make None
@@ -15,7 +18,7 @@ let fail_next_commit fault = Atomic.set next_commit_fault (Some fault)
 let clear_commit_fault () = Atomic.set next_commit_fault None
 
 let commit db ~error =
-  let commit_sql () = exec db ~operation:"commit operation transaction" ~error "COMMIT" in
+  let commit_sql () = exec_with_error db ~operation:"commit operation transaction" ~error "COMMIT" in
   match Atomic.exchange next_commit_fault None with
   | None -> commit_sql ()
   | Some Fail_before_commit -> Error (error "injected failure before operation commit")
@@ -24,7 +27,7 @@ let commit db ~error =
     Error (error "injected uncertain operation commit")
 
 let with_immediate db ~begin_operation ~error write =
-  let* () = exec db ~operation:begin_operation ~error "BEGIN IMMEDIATE" in
+  let* () = exec_with_error db ~operation:begin_operation ~error "BEGIN IMMEDIATE" in
   let write_and_commit () =
     let* value = write () in
     let* () = commit db ~error in

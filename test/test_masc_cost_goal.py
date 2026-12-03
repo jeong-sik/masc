@@ -77,6 +77,9 @@ def exercise(binary, base):
     empty = report()
     assert empty["verification_run_id"] == "run-1"
     assert empty["creation_to_confirmation_seconds"] == 60
+    assert empty["proven_at"] == START
+    assert empty["creation_to_proof_seconds"] == 0
+    assert empty["proof_to_confirmation_seconds"] == 60
     assert usage()["input_tokens_subtotal"] is None
     assert usage()["positive_ledger_cost_usd_subtotal"] is None
     rows(settled("zero", input_tokens=0, output_tokens=0, cost_usd=0))
@@ -120,10 +123,22 @@ def exercise(binary, base):
     verdict["recorded_at"] = END
     write_json(root / "goals.json", goals)
     write_json(root / "goal_verifications.json", proofs)
-    assert report()["creation_to_confirmation_seconds"] == 0
+    same_instant = report()
+    assert same_instant["creation_to_confirmation_seconds"] == 0
+    assert same_instant["creation_to_proof_seconds"] == same_instant["proof_to_confirmation_seconds"] == 0
     goal["created_at"] = "2026-12-02T12:01:01Z"
     write_json(root / "goals.json", goals)
-    assert report()["creation_to_confirmation_seconds"] is None
+    reversed_start = report()
+    assert reversed_start["creation_to_confirmation_seconds"] is None
+    assert reversed_start["creation_to_proof_seconds"] is None
+    assert reversed_start["proof_to_confirmation_seconds"] == 0
+    goal["created_at"], proof["confirmed_at"] = START, START
+    write_json(root / "goals.json", goals)
+    write_json(root / "goal_verifications.json", proofs)
+    reversed_end = report()
+    assert reversed_end["creation_to_confirmation_seconds"] is None
+    assert reversed_end["creation_to_proof_seconds"] == 60
+    assert reversed_end["proof_to_confirmation_seconds"] is None
     goal["created_at"], goal["criterion_revision"] = START, "rev-2"
     write_json(root / "goals.json", goals)
     assert "current" in run("--goal", "g", ok=False)

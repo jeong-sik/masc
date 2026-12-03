@@ -209,12 +209,57 @@ let verifying_issue_to_string = function
   | Mismatched_proof_record -> "the proof record does not match the current Goal criterion; an earlier review may still be active"
   | Confirmed_proof_record -> "the proof is already confirmed while the Goal is verifying; inspect the Goal and proof record"
 
-let record_to_yojson_for_goal ~goal record =
+type confirmed_intervals = {
+  creation_to_proof_seconds : float option;
+  proof_to_confirmation_seconds : float option;
+  confirmation_window : (float * float) option;
+}
+
+let ordered_seconds start finish =
+  match start, finish with
+  | Some first, Some last when first <= last -> Some (last -. first)
+  | _ -> None
+
+let confirmed_intervals ~(goal : Goal_store.goal) (verdict : verdict) confirmation =
+  let created = Masc_domain.parse_iso8601_opt goal.created_at in
+  let proven = Masc_domain.parse_iso8601_opt verdict.recorded_at in
+  let confirmed = Masc_domain.parse_iso8601_opt confirmation.confirmed_at in
+  let confirmation_window = match created, proven, confirmed with
+    | Some first, Some proof, Some last when first <= proof && proof <= last -> Some (first, last)
+    | _ -> None in
+  { creation_to_proof_seconds = ordered_seconds created proven;
+    proof_to_confirmation_seconds = ordered_seconds proven confirmed;
+    confirmation_window }
+
+let confirmation_timing_fields ~(goal : Goal_store.goal) completion =
+  let seconds = function Some n -> `Float n | None -> `Null in
+  let field fields = ["confirmation_timing", `Assoc fields] in
+  match completion with
+  | Proof_proven verdict when goal.phase = Goal_phase.Awaiting_confirmation && verdict.outcome = Proven ->
+    let created = Masc_domain.parse_iso8601_opt goal.created_at in
+    let proven = Masc_domain.parse_iso8601_opt verdict.recorded_at in
+    let waiting_since = match created, proven with
+      | Some first, Some proof when proof < first -> `Null
+      | _, Some _ -> `String verdict.recorded_at
+      | _, None -> `Null in
+    field ["stage", `String "awaiting_operator";
+           "creation_to_proof_seconds", seconds (ordered_seconds created proven);
+           "waiting_since", waiting_since]
+  | Human_confirmed (verdict, confirmation) when goal.phase = Goal_phase.Completed && verdict.outcome = Proven ->
+    let times = confirmed_intervals ~goal verdict confirmation in
+    field ["stage", `String "confirmed";
+           "creation_to_proof_seconds", seconds times.creation_to_proof_seconds;
+           "proof_to_confirmation_seconds", seconds times.proof_to_confirmation_seconds]
+  | Completion_idle | Proof_pending _ | Proof_refuted _ | Proof_proven _ | Human_confirmed _ -> []
+
+let record_to_yojson_for_goal ?(with_confirmation_timing = false) ~goal record =
   match relation_for_goal ~goal record with
-  | Current -> `Assoc ["goal_id", `String record.goal_id;
-      "completion", completion_state_to_yojson record.completion;
-      "submitted_evidence", `List (List.map Workspace_verification_store.submitted_evidence_item_metadata_to_yojson record.submitted_evidence);
-      "updated_at", `String record.updated_at]
+  | Current ->
+    let timing = if with_confirmation_timing then confirmation_timing_fields ~goal record.completion else [] in
+    `Assoc (("goal_id", `String record.goal_id)
+      :: ("completion", completion_state_to_yojson record.completion)
+      :: ("submitted_evidence", `List (List.map Workspace_verification_store.submitted_evidence_item_metadata_to_yojson record.submitted_evidence))
+      :: ("updated_at", `String record.updated_at) :: timing)
   | Stale_criterion ->
       `Assoc [ "goal_id", `String record.goal_id;
                "completion", `Assoc [ "state", `String "stale_criterion";

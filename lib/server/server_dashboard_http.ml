@@ -686,7 +686,7 @@ let dashboard_planning_http_json ~(config : Workspace.config) : Yojson.Safe.t =
         (match record with
          | Some record -> record
          | None -> Goal_verification.default_record ~goal_id:goal.id)
-        |> Goal_verification.record_to_yojson_for_goal ~goal
+        |> Goal_verification.record_to_yojson_for_goal ~with_confirmation_timing:true ~goal
     in
     match Goal_store.goal_to_yojson goal with
     | `Assoc fields ->

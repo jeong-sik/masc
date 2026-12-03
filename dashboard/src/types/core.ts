@@ -581,8 +581,12 @@ export type GoalProofCompletion =
        evidence: string; recordedAt: string; actor: string } &
        ({ state: 'proven'; confirmation?: { operatorId: string; confirmedAt: string } } | { state: 'refuted'; reason: string }))
 
+export type GoalConfirmationTiming =
+  | { stage: 'awaiting_operator'; creationToProofSeconds: number | null; waitingSince: string | null }
+  | { stage: 'confirmed'; creationToProofSeconds: number | null; proofToConfirmationSeconds: number | null }
+
 export type GoalProof =
-  | { state: 'current'; completion: GoalProofCompletion }
+  | { state: 'current'; completion: GoalProofCompletion; timing?: GoalConfirmationTiming }
   | { state: 'stale'; historical: Exclude<GoalProofCompletion, { state: 'idle' }> }
   | { state: 'unreadable'; detail: string }
 

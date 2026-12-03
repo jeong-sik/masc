@@ -191,8 +191,8 @@ let canonical_session_location session_dir =
       Error
         (Session_directory_unavailable
            (Directory_unix_failure { error; operation; argument }))
-    | Eio.Cancel.Cancelled _ as exn -> raise exn
     | exn ->
+      Llm_provider.Reserved_exn.reraise_if_reserved exn;
       Error
         (Session_directory_unavailable
            (Directory_other_failure (Printexc.to_string exn))))
@@ -212,8 +212,8 @@ let with_session_lock ~session_dir f =
 
 let archive_agent_core_history_best_effort ~payload_writer ~session_dir ~retained ~head_bytes ckpt =
   try save_agent_core_history ~payload_writer ~session_dir ~retained ~head_bytes ckpt with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
+    Llm_provider.Reserved_exn.reraise_if_reserved exn;
     Checkpoint_payload_writer.note payload_writer None;
     Log.Keeper.warn "AGENT_CORE snapshot archive write failed for %s: %s"
       ckpt.session_id (Printexc.to_string exn);

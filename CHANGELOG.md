@@ -41,6 +41,10 @@
 - Pause Dashboard machine key input during reconnect until a fresh screen is drawn (#56778).
 - The dashboard Machine spectator names in its status line the keys it did not send because an earlier input was still pending; before, they were dropped silently (#56785).
 - masc start prints MASC MCP Server listening on http://... again, once the account server HTTP and HTTPS listeners are bound and its port is recorded. #56530 removed the only call of the startup banner, so release smoke never saw the line (RC 47061093588, #56794).
+- `masc keeper-create` selects the target port from `--port`, `MASC_HTTP_PORT`, the selected workspace's `connection.toml`, or the default port, in that order. It used to skip the saved port, so a workspace served on another port did not receive it automatically (#56700, #56516).
+- Complete pasted tab-separated slash arguments when the user presses Tab in the TUI chat composer. (#56720)
+- On a server that serves several accounts, the operator's own usage windows are recorded again, restored after a restart, and read over HTTP, so the admin's Quotas view in the TUI and the dashboard fills. Only a person's scope is refused (#56771).
+- Operator runtimes show their real `credential_state` (`configured`, `missing`, `client_managed`, `not_required`) on such a server instead of `person_scoped`, in `/api/v1/runtime/resolved` and `/api/v1/runtime/accounts` (#56771).
 
 ### Internal
 
@@ -94,6 +98,14 @@
 - The machine spectator stream (`/api/v1/machines/stream`) sends each `machine_frame` screen as a PNG (`screen.format = "png"`, `png_base64`) instead of base64 RGB, and the dashboard and TUI read that form. `/api/v1/lane-addons/live` still answers `rgb8` (#56748).
 - Share Keeper stimulus types and admission identity across the event queue and its projections. (#56755)
 - Keep the Keeper event queue's persistent format separate from its FIFO and check queue ordering across a snapshot in the existing test suite. (#56758)
+- Compute Keeper and model completion ranks once per candidate in the TUI. (#56713)
+- A request the server cannot take yet answers 503 with the typed `server_booting` code and the boot step, in place of the bare `engine_starting` word (#56764).
+- The TUI names the boot step in its server-starting notice when the server refuses a read with `server_booting` (#56766).
+- Check process timeout and distributed lock counters under the names used in monitoring queries. (#56768)
+- A person's HTTP API key runtime has its own quota scope that names the person's provider account. A cooldown or a refused key on it no longer lands on an operator provider row with the same id, and the operator usage table refuses it by the scope alone (#56771).
+- Run ten Board parser, formatter, argument and catalog checks without starting a Board store. (#56775)
+- TUI account input and stream updates now use the same session transition module as HTTP replies. (#56776)
+- SSE and HTTP share incident recording and workspace recovery without making the stream handler depend on every HTTP reply. (#56779)
 
 ### Added
 
@@ -116,6 +128,7 @@
 - Swift and Kotlin clients can decode the operation and execution IDs from Keeper chat batch binding events using the generated wire types. (#56731)
 - The dashboard Machine spectator sends keys to the shared DOS or MSX machine from its screen and buttons, with a button that frees the DOS controller (#56748).
 - DOS press, type, step and pass (including `/play/pad`) and MSX press write a `machine input:` system-log line; typed text is recorded by length only (#56748).
+- The Dashboard shows the server start: a top-bar pill and a gate card that name the boot step, and the gate tries again as soon as the server serves (#56765).
 
 ### Removed
 
@@ -131,6 +144,9 @@
 
 - Document unified local operator login and scoped external MCP credentials (#56676).
 - Add a first Lane Add-on guide covering a minimal worker, runtime selection, installation, and `lane_output` composition. (#56663)
+- New RFC-macos-app-hosts-server: the macOS app uses the CLI to find its
+  workspace server and proposes a detached start for vacant workspaces. The
+  operator configures the model and signs in after startup (#56613).
 
 ## [0.83.27] - 2026-12-03
 

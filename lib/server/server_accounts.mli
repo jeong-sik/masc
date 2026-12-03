@@ -295,7 +295,12 @@ val health_version : string -> string option
 
     The accept loop and the record of the port are the steps of the
     single-user boot ([run_serving] in [Server_runtime_bootstrap]), written a
-    second time here. *)
+    second time here.
+
+    [on_listening] is called once, after both listeners are bound and the
+    port is recorded and before [on_ready], with the listener config and
+    the HTTPS listener that bound ([None] when HTTPS is off or did not
+    bind). A refused boot does not call it. *)
 val run
   :  sw:Eio.Switch.t
   -> env:Eio_unix.Stdenv.base
@@ -303,6 +308,10 @@ val run
   -> port:int
   -> lease:Server_startup_takeover.base_path_lease
   -> ?on_ready:(unit -> unit)
+  -> ?on_listening:
+       (config:Http_server_eio.config
+        -> https:Server_bootstrap_http.https_listener option
+        -> unit)
   -> ?person_keeper_routes:
        (base_path:string -> Http_server_eio.Router.t -> Http_server_eio.Router.t)
   -> ?dashboard_state:(unit -> Mcp_server.server_state option)

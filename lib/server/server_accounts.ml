@@ -460,6 +460,7 @@ let run
       ~port
       ~lease
       ?on_ready
+      ?on_listening
       ?person_keeper_routes
       ?dashboard_state
       ~(start_engine : Runtime_account_access.published -> engine Eio.Promise.t)
@@ -682,6 +683,12 @@ let run
          | Some port -> string_of_int port
          | None -> "off")
         (Table.route_count table);
+      (* Both listeners are bound and the port is recorded: the listening
+         line names the address a client reaches. *)
+      Option.iter
+        (fun on_listening ->
+          on_listening ~config ~https:(Option.map fst https_listener))
+        on_listening;
       List.iter
         (fun line -> Log.Server.warn "%s" line)
         (Server_person_integrations.start_lines ~base_path);

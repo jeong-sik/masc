@@ -3,4 +3,4 @@
  (name workspace_connection)
  (public_name masc.workspace_connection)
  (wrapped false)
- (libraries masc.config masc_core masc.fs_compat masc.masc_process masc.toml_line_editor otoml unix))
+ (libraries masc.config masc_core masc.embedded_config masc.fs_compat masc.masc_process masc.toml_line_editor otoml unix))

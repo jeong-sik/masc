@@ -1,0 +1,9 @@
+# The HTTP port a workspace's server listens on when nothing else names one.
+#
+# masc reads the port in this order: --port, then MASC_HTTP_PORT, then
+# [server] http_port in the workspace's own .masc/config/connection.toml, then
+# this file, which ships inside the masc binary. A workspace gets its own file
+# when a port is chosen for it (masc start --port, the setup journey, or
+# masc workspace-connection --port N --save); this one is never copied there.
+[server]
+http_port = 8935

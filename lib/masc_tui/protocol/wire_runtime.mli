@@ -7,6 +7,11 @@
 open Masc_tui_core
 
 val runtime_resolved_path : string
+
+val runtime_accounts_path : string
+(** [GET /api/v1/runtime/accounts]: the operator's accounts and their usage
+    windows. Admin only (RFC operator-quota-under-accounts §4.2). *)
+
 val runtime_config_raw_path : string
 val runtime_config_raw_preview_path : string
 val runtime_assignment_path : string
@@ -162,9 +167,24 @@ type usage_provider_ref = {
   display_name : string;
 }
 
+(** Where an account's credential lives, as [/api/v1/runtime/accounts] names
+    it: a reference, never the secret. *)
+type credential_source =
+  | Source_env of string  (** the environment variable name *)
+  | Source_file of string  (** the key file path *)
+  | Source_official_client_home of { client : string; home : string }
+  | Source_provider_row of string  (** inline or no credential: the provider row id *)
+
+val credential_source_line : credential_source -> string
+(** One display line naming where the credential lives. *)
+
 type account_usage = {
   scope : string;
   scope_id : string;
+  credential_source : credential_source;
+  runtime_ids : string list;
+      (** The runtimes that use this account, by [runtime_option.id]. The
+          runtime document names no account; this is the only join. *)
   credential_state : credential_state option;
   providers : usage_provider_ref list;
   state : account_usage_state;
@@ -205,6 +225,7 @@ val classify_account_cost_state : account_usage_state -> Format_val.cost_state
 
 val decode_provider_usage_windows :
   Yojson.Safe.t -> (provider_usage_windows, string) result
+(** Decode the body of {!runtime_accounts_path}. *)
 
 type provider_usage_history_point = {
   scope_id : string;
@@ -234,7 +255,7 @@ type provider_usage_history =
 val decode_provider_usage_history :
   Yojson.Safe.t -> (provider_usage_history, string) result
 (** Decode [GET /api/v1/dashboard/provider-usage-history?days=N] with its
-    actual history projection schema (distinct from [/api/v1/runtime/resolved]
+    actual history projection schema (distinct from [/api/v1/runtime/accounts]
     live [provider_usage_windows]). *)
 
 type keeper_cost_row = {
@@ -428,7 +449,6 @@ type runtime_option = {
   id : string;
   provider_id : string;
   provider : string;
-  quota_scope : string option;
   model : string option;
   declared_reasoning_effort : string option;
   transport : string option;
@@ -464,7 +484,6 @@ type runtime_resolved_snapshot = {
   lanes : failover_lane list;
   runtimes : runtime_option list;
   provider_admission : (string * provider_admission) list;
-  usage_windows : provider_usage_windows option;
   media : runtime_media_overrides option;
 }
 

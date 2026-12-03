@@ -1462,18 +1462,21 @@ let test_wire_runtime () =
         "provider_usage_windows": [
           {
             "scope": "account", "scope_id": "codex-pro",
+            "credential_source": {"kind": "provider_row", "provider": "openai"}, "runtime_ids": [],
             "providers": [ { "id": "openai", "display_name": "OpenAI Codex" } ],
             "state": "reported",
             "windows": [{ "limit_id": "5h", "window": { "kind": "five_hour" }, "role": "gates_model_calls", "utilization": { "unit": "percent", "value": 34 }, "resets_at": 1795260000.0, "observed_at": 1795252000.0 }]
           },
           {
             "scope": "account", "scope_id": "openrouter-empty",
+            "credential_source": {"kind": "provider_row", "provider": "openrouter"}, "runtime_ids": [],
             "providers": [ { "id": "openrouter", "display_name": "OpenRouter" } ],
             "state": "reported",
             "windows": [{ "limit_id": "credits", "window": { "kind": "provider_label", "label": "balance" }, "role": "gates_model_calls", "utilization": { "unit": "credit_balance", "currency": "USD", "total": 50.0, "remaining": 0.0 }, "resets_at": null, "observed_at": 1795252000.0 }]
           },
           {
             "scope": "account", "scope_id": "local-ollama",
+            "credential_source": {"kind": "provider_row", "provider": "ollama"}, "runtime_ids": [],
             "providers": [ { "id": "ollama", "display_name": "Ollama" } ],
             "state": "not_reported_since_start",
             "windows": []
@@ -2998,15 +3001,17 @@ let test_v25_data_pipeline_decoders () =
   (* 4. Human provider alias resolution *)
   let runtimes : Wire_runtime.runtime_option list =
     [
-      { id = "alice.opus"; provider_id = "claude_code_a1b2c3d4"; provider = "claude_code_a1b2c3d4"; quota_scope = None; model = Some "claude-opus-4-6"; declared_reasoning_effort = None; transport = Some "cli"; is_local = false; is_default = true; credential_state = None; supports_image_input = None; supports_image_output = None };
-      { id = "bob.sonnet"; provider_id = "claude_code_b2c3d4e5"; provider = "claude_code_b2c3d4e5"; quota_scope = None; model = Some "claude-sonnet-4-6"; declared_reasoning_effort = None; transport = Some "cli"; is_local = false; is_default = false; credential_state = None; supports_image_input = None; supports_image_output = None };
-      { id = "carol.sonnet"; provider_id = "claude_code_c3d4e5f6"; provider = "claude_code_c3d4e5f6"; quota_scope = None; model = Some "claude-sonnet-4-6"; declared_reasoning_effort = None; transport = Some "cli"; is_local = false; is_default = false; credential_state = None; supports_image_input = None; supports_image_output = None };
+      { id = "alice.opus"; provider_id = "claude_code_a1b2c3d4"; provider = "claude_code_a1b2c3d4"; model = Some "claude-opus-4-6"; declared_reasoning_effort = None; transport = Some "cli"; is_local = false; is_default = true; credential_state = None; supports_image_input = None; supports_image_output = None };
+      { id = "bob.sonnet"; provider_id = "claude_code_b2c3d4e5"; provider = "claude_code_b2c3d4e5"; model = Some "claude-sonnet-4-6"; declared_reasoning_effort = None; transport = Some "cli"; is_local = false; is_default = false; credential_state = None; supports_image_input = None; supports_image_output = None };
+      { id = "carol.sonnet"; provider_id = "claude_code_c3d4e5f6"; provider = "claude_code_c3d4e5f6"; model = Some "claude-sonnet-4-6"; declared_reasoning_effort = None; transport = Some "cli"; is_local = false; is_default = false; credential_state = None; supports_image_input = None; supports_image_output = None };
     ]
   in
   let mk_acct ?(display_name = "") scope_id pids : Wire_runtime.account_usage =
     {
       scope = "provider:" ^ scope_id;
       scope_id;
+      credential_source = Wire_runtime.Source_provider_row scope_id;
+      runtime_ids = [];
       credential_state = None;
       providers =
         List.map
@@ -3047,6 +3052,23 @@ let test_v25_data_pipeline_decoders () =
   Alcotest.(check string) "glm-coding" "Z.AI Coding" (lbl a_glm);
   Alcotest.(check string) "kimi_coding" "Kimi Coding" (lbl a_kimi);
   Alcotest.(check string) "no redundant (#scope_id)" "Acme API" (lbl a_acme);
+  let located source scope_id =
+    { (mk_acct scope_id [ "openai" ]) with credential_source = source }
+  in
+  let a_env = located (Wire_runtime.Source_env "OPENAI_KEY_TEAM_A") "team-a" in
+  let a_file = located (Wire_runtime.Source_file "/srv/masc/keys/team-b.key") "team-b" in
+  let lbl_located a =
+    Wire_runtime.human_provider_label ~lang:Say.Lang_en ~runtimes
+      ~all_accounts:[ a_env; a_file ] a
+  in
+  let alone =
+    Wire_runtime.human_provider_label ~lang:Say.Lang_en ~runtimes
+      ~all_accounts:[ a_env ] a_env
+  in
+  Alcotest.(check string) "colliding env account names its variable"
+    (alone ^ " · OPENAI_KEY_TEAM_A") (lbl_located a_env);
+  Alcotest.(check string) "colliding file account names its key file"
+    (alone ^ " · team-b.key") (lbl_located a_file);
   Alcotest.(check string) "human_runtime_slot_label"
     "Claude Code (alice) · claude-opus-4-6"
     (Wire_runtime.human_runtime_slot_label ~runtimes "alice.opus");
@@ -3262,7 +3284,6 @@ let test_v25_data_pipeline_decoders () =
         id = "alice.opus";
         provider_id = "claude_code_deadbeef";
         provider = "claude_code_deadbeef";
-        quota_scope = None;
         model = Some "claude-opus-4-6";
         declared_reasoning_effort = None;
         transport = Some "cli";
@@ -5403,6 +5424,8 @@ let test_account_cost_state_credit_and_quota () =
                 {
                   "scope": "provider:openai",
                   "scope_id": "openai",
+                  "credential_source": {"kind": "env", "name": "OPENAI_API_KEY"},
+                  "runtime_ids": ["openai.gpt5"],
                   "credential_state": "configured",
                   "providers": [{"id": "openai", "display_name": "OpenAI"}],
                   "state": "not_reported_since_start",
@@ -5411,6 +5434,8 @@ let test_account_cost_state_credit_and_quota () =
                 {
                   "scope": "provider:xai",
                   "scope_id": "xai",
+                  "credential_source": {"kind": "file", "path": "/srv/masc/keys/xai.key"},
+                  "runtime_ids": [],
                   "credential_state": "missing",
                   "providers": [{"id": "xai", "display_name": "xAI"}],
                   "state": "not_reported_since_start",
@@ -5419,6 +5444,8 @@ let test_account_cost_state_credit_and_quota () =
                 {
                   "scope": "provider:claude_code",
                   "scope_id": "claude_code",
+                  "credential_source": {"kind": "official_client_home", "client": "claude_code", "home": "/home/op/.claude"},
+                  "runtime_ids": ["claude_code.sonnet", "claude_code.opus"],
                   "credential_state": "client_managed",
                   "providers": [{"id": "claude_code", "display_name": "Claude Code"}],
                   "state": "reported",
@@ -5454,6 +5481,40 @@ let test_account_cost_state_credit_and_quota () =
     (a2.credential_state = Some Wire_runtime.Credential_client_managed);
   Alcotest.(check string) "claude_code 100% + overage cost_state"
     "Overage active" (Format_val.format_cost a2.cost_state ~lang:Say.Lang_en);
+  (* RFC operator-quota-under-accounts §4.2: each account names where its
+     credential lives and which runtimes use it. *)
+  Alcotest.(check bool) "openai names its environment variable" true
+    (a0.credential_source = Wire_runtime.Source_env "OPENAI_API_KEY");
+  Alcotest.(check bool) "xai names its key file" true
+    (a1.credential_source = Wire_runtime.Source_file "/srv/masc/keys/xai.key");
+  Alcotest.(check bool) "claude_code names its client home" true
+    (a2.credential_source
+     = Wire_runtime.Source_official_client_home
+         { client = "claude_code"; home = "/home/op/.claude" });
+  Alcotest.(check (list string)) "claude_code lists the runtimes that use it"
+    [ "claude_code.sonnet"; "claude_code.opus" ] a2.runtime_ids;
+  let account_without field =
+    Wire_runtime.decode_provider_usage_windows
+      (parse_json
+         (Printf.sprintf
+            {|{
+              "provider_usage_windows_since": 1700000000.0,
+              "provider_usage_windows": [
+                { "scope": "account:1", "scope_id": "x", %s
+                  "providers": [], "state": "not_reported_since_start", "windows": [] }
+              ]
+            }|}
+            field))
+  in
+  Alcotest.(check bool) "an account without credential_source is refused" true
+    (Result.is_error (account_without {|"runtime_ids": [],|}));
+  Alcotest.(check bool) "an account without runtime_ids is refused" true
+    (Result.is_error
+       (account_without {|"credential_source": {"kind": "env", "name": "K"},|}));
+  Alcotest.(check bool) "an unknown credential_source kind is refused" true
+    (Result.is_error
+       (account_without
+          {|"credential_source": {"kind": "secret", "value": "K"}, "runtime_ids": [],|}));
   let bad_cred =
     Wire_runtime.decode_provider_usage_windows
       (parse_json
@@ -5463,6 +5524,8 @@ let test_account_cost_state_credit_and_quota () =
              {
                "scope": "provider:x",
                "scope_id": "x",
+               "credential_source": {"kind": "provider_row", "provider": "x"},
+               "runtime_ids": [],
                "credential_state": "bogus_state",
                "providers": [{"id": "x", "display_name": "X"}],
                "state": "not_reported_since_start",
@@ -5500,7 +5563,6 @@ let test_account_cost_state_credit_and_quota () =
                   "id": "ollama.qwen",
                   "provider_id": "ollama",
                   "provider": "Ollama",
-                  "quota_scope": "ollama:local",
                   "model": "qwen3",
                   "is_local": true,
                   "credential_state": "configured"
@@ -5520,11 +5582,9 @@ let test_account_cost_state_credit_and_quota () =
   let r0 = List.nth resolved_dec.runtimes 0 in
   let r1 = List.nth resolved_dec.runtimes 1 in
   Alcotest.(check bool) "ollama.qwen is_local = true" true r0.is_local;
-  Alcotest.(check (option string)) "ollama.qwen quota_scope decoded" (Some "ollama:local") r0.quota_scope;
   Alcotest.(check bool) "ollama.qwen credential_state = configured" true
     (r0.credential_state = Some Wire_runtime.Credential_configured);
   Alcotest.(check bool) "custom.model is_local = false" false r1.is_local;
-  Alcotest.(check (option string)) "custom.model omitted quota_scope = None" None r1.quota_scope;
   Alcotest.(check bool) "custom.model credential_state = not_required" true
     (r1.credential_state = Some Wire_runtime.Credential_not_required)
 

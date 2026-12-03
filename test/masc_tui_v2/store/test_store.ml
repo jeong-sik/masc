@@ -222,6 +222,7 @@ let has_get_health cmds =
               | Cmd.Get_models_metrics _
               | Cmd.Get_runtime_metrics
               | Cmd.Get_runtime_resolved
+              | Cmd.Get_runtime_accounts
               | Cmd.Get_runtime_config_raw
               | Cmd.Get_setup_inventory
               | Cmd.Get_setup_login_status _
@@ -3221,6 +3222,8 @@ let test_v25_data_pipeline_and_settings_2pane () =
     {
       scope = "provider:" ^ scope_id;
       scope_id;
+      credential_source = Wire_runtime.Source_provider_row scope_id;
+      runtime_ids = [];
       credential_state = None;
       providers = [ { id = scope_id; display_name = scope_id } ];
       state;
@@ -5037,7 +5040,6 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
            default_route = Some "lane-default";
            lanes = [ { id = "lane-default"; declared = true; runtime_ids = [ "sonnet-4" ] } ];
            runtimes = [];
-           usage_windows = None;
            media = None;
          }
   in
@@ -16557,6 +16559,8 @@ let test_ux_batch4_knowledge_runtime_infra () =
     {
       scope = "anthropic";
       scope_id = "acct-prod-1";
+      credential_source = Wire_runtime.Source_provider_row "anthropic";
+      runtime_ids = [];
       credential_state = Some Wire_runtime.Credential_configured;
       providers = [ { id = "anthropic"; display_name = "Anthropic" } ];
       state = Wire_runtime.Account_not_reported_since_start;
@@ -21545,7 +21549,6 @@ let test_runtime_lane_crud_requests_and_cas () =
             id = "rt-a";
             provider_id = "p1";
             provider = "anthropic";
-            quota_scope = None;
             model = Some "claude";
             declared_reasoning_effort = None;
             transport = None;
@@ -21559,7 +21562,6 @@ let test_runtime_lane_crud_requests_and_cas () =
             id = "rt-b";
             provider_id = "p2";
             provider = "openai";
-            quota_scope = None;
             model = Some "gpt";
             declared_reasoning_effort = None;
             transport = None;
@@ -21570,7 +21572,6 @@ let test_runtime_lane_crud_requests_and_cas () =
             supports_image_output = None;
           };
         ];
-      usage_windows = None;
       media = None;
     }
   in
@@ -28803,10 +28804,12 @@ let test_config_schema_meta_atomic_replace () =
 let test_runtime_usability_partition_and_currency_summary () =
   let t0 = Clock.Mono.of_ns 1_000_000_000L in
   let now_unix = 1795250000.0 in
-  let mk_acc ~id ~cred ~state : Wire_runtime.account_usage =
+  let mk_acc ?(runtime_ids = []) ~id ~cred ~state () : Wire_runtime.account_usage =
     {
       scope = "provider:" ^ id;
       scope_id = id;
+      credential_source = Wire_runtime.Source_provider_row id;
+      runtime_ids;
       credential_state = cred;
       providers = [ { id; display_name = id } ];
       state;
@@ -28834,7 +28837,7 @@ let test_runtime_usability_partition_and_currency_summary () =
              win ~kind:(Wire_runtime.Window_provider_label "credits")
                (Wire_runtime.Util_credit_balance
                   { currency = "USD"; total = Some 100.0; remaining = 42.5 });
-           ])
+           ]) ()
   in
   let acc_deepseek =
     mk_acc ~id:"deepseek" ~cred:(Some Wire_runtime.Credential_configured)
@@ -28847,7 +28850,7 @@ let test_runtime_usability_partition_and_currency_summary () =
              win ~kind:(Wire_runtime.Window_provider_label "balance")
                (Wire_runtime.Util_credit_balance
                   { currency = "RMB"; total = None; remaining = 50.0 });
-           ])
+           ]) ()
   in
   let acc_claude_overage =
     mk_acc ~id:"claude_code" ~cred:(Some Wire_runtime.Credential_client_managed)
@@ -28857,7 +28860,7 @@ let test_runtime_usability_partition_and_currency_summary () =
              win (Wire_runtime.Util_percent 100);
              win ~role:Wire_runtime.Role_counts_other_use
                (Wire_runtime.Util_credit_overage { in_use = true });
-           ])
+           ]) ()
   in
   let acc_zai =
     mk_acc ~id:"zai" ~cred:(Some Wire_runtime.Credential_configured)
@@ -28869,19 +28872,19 @@ let test_runtime_usability_partition_and_currency_summary () =
                (Wire_runtime.Util_percent 100);
              win ~role:Wire_runtime.Role_unclassified_limit
                (Wire_runtime.Util_percent 100);
-           ])
+           ]) ()
   in
   let acc_openai_key =
-    mk_acc ~id:"openai" ~cred:(Some Wire_runtime.Credential_configured)
-      ~state:Wire_runtime.Account_not_reported_since_start
+    mk_acc ~runtime_ids:[ "openai.gpt5" ] ~id:"openai" ~cred:(Some Wire_runtime.Credential_configured)
+      ~state:Wire_runtime.Account_not_reported_since_start ()
   in
   let acc_ollama_local =
-    mk_acc ~id:"ollama" ~cred:(Some Wire_runtime.Credential_configured)
-      ~state:Wire_runtime.Account_not_reported_since_start
+    mk_acc ~runtime_ids:[ "ollama.qwen" ] ~id:"ollama" ~cred:(Some Wire_runtime.Credential_configured)
+      ~state:Wire_runtime.Account_not_reported_since_start ()
   in
   let acc_remote_open =
-    mk_acc ~id:"custom_open" ~cred:(Some Wire_runtime.Credential_not_required)
-      ~state:Wire_runtime.Account_not_reported_since_start
+    mk_acc ~runtime_ids:[ "custom_open.m1" ] ~id:"custom_open" ~cred:(Some Wire_runtime.Credential_not_required)
+      ~state:Wire_runtime.Account_not_reported_since_start ()
   in
   let acc_ollama_post_reset =
     mk_acc ~id:"ollama_cloud_reset" ~cred:(Some Wire_runtime.Credential_configured)
@@ -28899,11 +28902,11 @@ let test_runtime_usability_partition_and_currency_summary () =
                resets_at_unix = Some (now_unix -. 60.0);
                observed_at_unix = now_unix -. 600.0;
              };
-           ])
+           ]) ()
   in
   let acc_xai_missing =
     mk_acc ~id:"xai" ~cred:(Some Wire_runtime.Credential_missing)
-      ~state:Wire_runtime.Account_not_reported_since_start
+      ~state:Wire_runtime.Account_not_reported_since_start ()
   in
   let acc_exhausted_sub =
     mk_acc ~id:"kimi" ~cred:(Some Wire_runtime.Credential_configured)
@@ -28915,11 +28918,11 @@ let test_runtime_usability_partition_and_currency_summary () =
                ~kind:(Wire_runtime.Window_provider_label "booster credit balance")
                (Wire_runtime.Util_credit_balance
                   { currency = "CNY"; total = Some 100.0; remaining = 50.0 });
-           ])
+           ]) ()
   in
   let acc_refused =
-    mk_acc ~id:"anthropic_bad" ~cred:(Some Wire_runtime.Credential_configured)
-      ~state:Wire_runtime.Account_not_reported_since_start
+    mk_acc ~runtime_ids:[ "anthropic_bad.sonnet" ] ~id:"anthropic_bad" ~cred:(Some Wire_runtime.Credential_configured)
+      ~state:Wire_runtime.Account_not_reported_since_start ()
   in
   let resolved : Wire_runtime.runtime_resolved_snapshot =
     {
@@ -28933,7 +28936,6 @@ let test_runtime_usability_partition_and_currency_summary () =
             id = "openai.gpt5";
             provider_id = "openai";
             provider = "openai";
-            quota_scope = Some "provider:openai";
             model = Some "gpt-5";
             declared_reasoning_effort = None;
             transport = Some "http";
@@ -28947,7 +28949,6 @@ let test_runtime_usability_partition_and_currency_summary () =
             id = "ollama.qwen";
             provider_id = "ollama";
             provider = "ollama";
-            quota_scope = Some "provider:ollama";
             model = Some "qwen3";
             declared_reasoning_effort = None;
             transport = Some "http";
@@ -28961,7 +28962,6 @@ let test_runtime_usability_partition_and_currency_summary () =
             id = "custom_open.m1";
             provider_id = "custom_open";
             provider = "custom_open";
-            quota_scope = Some "provider:custom_open";
             model = Some "m1";
             declared_reasoning_effort = None;
             transport = Some "http";
@@ -28975,7 +28975,6 @@ let test_runtime_usability_partition_and_currency_summary () =
             id = "anthropic_bad.sonnet";
             provider_id = "anthropic_bad";
             provider = "anthropic";
-            quota_scope = Some "provider:anthropic_bad";
             model = Some "claude-sonnet";
             declared_reasoning_effort = None;
             transport = Some "http";
@@ -28987,25 +28986,6 @@ let test_runtime_usability_partition_and_currency_summary () =
           };
         ];
       provider_admission = [];
-      usage_windows =
-        Some
-          {
-            since_unix = now_unix -. 3600.0;
-            accounts =
-              [
-                acc_openrouter;
-                acc_deepseek;
-                acc_claude_overage;
-                acc_zai;
-                acc_ollama_post_reset;
-                acc_openai_key;
-                acc_ollama_local;
-                acc_remote_open;
-                acc_xai_missing;
-                acc_exhausted_sub;
-                acc_refused;
-              ];
-          };
       media = None;
     }
   in
@@ -29025,20 +29005,43 @@ let test_runtime_usability_partition_and_currency_summary () =
   let rt =
     Runtime_store.empty
     |> Runtime_store.apply_runtime_resolved ~observed_at:t0 resolved
+    |> Runtime_store.apply_usage_windows ~observed_at:t0
+         {
+            since_unix = now_unix -. 3600.0;
+            accounts =
+              [
+                acc_openrouter;
+                acc_deepseek;
+                acc_claude_overage;
+                acc_zai;
+                acc_ollama_post_reset;
+                acc_openai_key;
+                acc_ollama_local;
+                acc_remote_open;
+                acc_xai_missing;
+                acc_exhausted_sub;
+                acc_refused;
+              ];
+          }
     |> Runtime_store.apply_runtime_standings [ ("anthropic_bad.sonnet", refused_standing) ]
   in
-  let blocked = { acc_refused with scope = "account:1"; scope_id = "blocked" } in
-  let ready = { acc_refused with scope = "account:2"; scope_id = "ready" } in
+  (* Two accounts on one provider: the account read names each one's runtimes,
+     so a refused credential blocks only the account it belongs to. *)
+  let blocked =
+    { acc_refused with scope = "account:1"; scope_id = "blocked";
+      runtime_ids = [ "anthropic_bad.sonnet" ] } in
+  let ready =
+    { acc_refused with scope = "account:2"; scope_id = "ready"; runtime_ids = [ "sibling" ] } in
   let shared = List.find
       (fun (r : Wire_runtime.runtime_option) -> String.equal r.id "anthropic_bad.sonnet")
       resolved.runtimes in
-  let scoped = { resolved with
-    runtimes =
-      [ { shared with quota_scope = Some blocked.scope };
-        { shared with id = "sibling"; quota_scope = Some ready.scope } ];
-    usage_windows = Some { since_unix = now_unix; accounts = [blocked; ready] };
-  } in
-  let scoped_store = rt |> Runtime_store.apply_runtime_resolved ~observed_at:t0 scoped in
+  let scoped = { resolved with runtimes = [ shared; { shared with id = "sibling" } ] } in
+  let scoped_store =
+    rt
+    |> Runtime_store.apply_runtime_resolved ~observed_at:t0 scoped
+    |> Runtime_store.apply_usage_windows ~observed_at:t0
+         { since_unix = now_unix; accounts = [ blocked; ready ] }
+  in
   let blocked_after_refresh = { blocked with scope = ready.scope } in
   let ready_after_refresh = { ready with scope = blocked.scope } in
   let scoped_store = scoped_store |> Runtime_store.apply_usage_windows ~observed_at:t0
@@ -29131,6 +29134,14 @@ let test_antigravity_subscription_gates () =
         [
           ("scope", `String "account:1");
           ("scope_id", `String "antigravity-scope");
+          ( "credential_source",
+            `Assoc
+              [
+                ("kind", `String "official_client_home");
+                ("client", `String "antigravity");
+                ("home", `String "/home/op/.antigravity");
+              ] );
+          ("runtime_ids", `List [ `String "antigravity.gemini" ]);
           ("credential_state", `String "configured");
           ("providers", `List [ `Assoc [ ("id", `String "cli"); ("display_name", `String "CLI") ] ]);
           ("state", `String "reported");
@@ -29168,13 +29179,15 @@ let test_antigravity_subscription_gates () =
   Alcotest.(check bool) "a spent shared subscription gate remains blocking"
     false (ready ~now_unix independently_blocked)
 
-let test_runtime_quota_scope_disambiguates_shared_provider_id () =
+let test_runtime_ids_separate_accounts_sharing_a_provider () =
   let t0 = Clock.Mono.of_ns 2_000_000_000L in
   let now_unix = 1795250000.0 in
-  let mk_acc ~scope ~scope_id ~provider_id : Wire_runtime.account_usage =
+  let mk_acc ~scope ~scope_id ~provider_id ~runtime_ids : Wire_runtime.account_usage =
     {
       scope;
       scope_id;
+      credential_source = Wire_runtime.Source_env ("OPENAI_KEY_" ^ scope_id);
+      runtime_ids;
       credential_state = None;
       providers = [ { id = provider_id; display_name = provider_id } ];
       state = Wire_runtime.Account_not_reported_since_start;
@@ -29182,20 +29195,22 @@ let test_runtime_quota_scope_disambiguates_shared_provider_id () =
     }
   in
   let acc_team_a =
-    mk_acc ~scope:"openai:team-a" ~scope_id:"team-a" ~provider_id:"openai"
+    mk_acc ~scope:"account:1" ~scope_id:"team-a" ~provider_id:"openai"
+      ~runtime_ids:[ "openai.team_a" ]
   in
   let acc_team_b =
-    mk_acc ~scope:"openai:team-b" ~scope_id:"team-b" ~provider_id:"openai"
+    mk_acc ~scope:"account:2" ~scope_id:"team-b" ~provider_id:"openai"
+      ~runtime_ids:[ "openai.team_b"; "openai.team_b_mini" ]
   in
   let acc_legacy =
-    mk_acc ~scope:"provider:legacy" ~scope_id:"legacy" ~provider_id:"legacy"
+    mk_acc ~scope:"account:3" ~scope_id:"legacy" ~provider_id:"legacy"
+      ~runtime_ids:[ "legacy.m1" ]
   in
-  let mk_rt ~id ~provider_id ~quota_scope : Wire_runtime.runtime_option =
+  let mk_rt ~id ~provider_id : Wire_runtime.runtime_option =
     {
       id;
       provider_id;
       provider = provider_id;
-      quota_scope;
       model = Some "m1";
       declared_reasoning_effort = None;
       transport = Some "http";
@@ -29217,15 +29232,12 @@ let test_runtime_quota_scope_disambiguates_shared_provider_id () =
       lanes = [];
       runtimes =
         [
-          mk_rt ~id:"openai.team_a" ~provider_id:"openai"
-            ~quota_scope:(Some "openai:team-a");
-          mk_rt ~id:"openai.team_b" ~provider_id:"openai"
-            ~quota_scope:(Some "openai:team-b");
-          mk_rt ~id:"openai.unscoped" ~provider_id:"openai" ~quota_scope:None;
-          mk_rt ~id:"legacy.m1" ~provider_id:"legacy" ~quota_scope:None;
+          mk_rt ~id:"openai.team_a" ~provider_id:"openai";
+          mk_rt ~id:"openai.team_b" ~provider_id:"openai";
+          mk_rt ~id:"openai.team_b_mini" ~provider_id:"openai";
+          mk_rt ~id:"legacy.m1" ~provider_id:"legacy";
         ];
       provider_admission = [];
-      usage_windows = Some usage;
       media = None;
     }
   in
@@ -29296,38 +29308,35 @@ let test_runtime_quota_scope_disambiguates_shared_provider_id () =
   let rt =
     Runtime_store.empty
     |> Runtime_store.apply_runtime_resolved ~observed_at:t0 resolved
+    |> Runtime_store.apply_usage_windows ~observed_at:t0 usage
     |> Runtime_store.apply_runtime_metrics ~observed_at:t0 metrics
     |> Runtime_store.apply_runtime_standings
-         [ ("openai.team_b", payment_refused_standing) ]
+         [ ("openai.team_b", payment_refused_standing);
+           ("openai.team_b_mini", payment_refused_standing) ]
   in
   Alcotest.(check bool)
-    "team-a stays usable despite sibling openai:team-b payment_refused" true
+    "team-a stays usable while the other openai account is refused" true
     (Runtime_store.account_usability ~now_unix rt acc_team_a
      = Runtime_store.Usable_api_unreported
          Runtime_store.Api_configured_unreported);
   Alcotest.(check bool)
-    "team-b is isolated as Unusable_payment_refused" true
+    "team-b, with every runtime it lists refused, is Unusable_payment_refused" true
     (Runtime_store.account_usability ~now_unix rt acc_team_b
      = Runtime_store.Unusable Runtime_store.Unusable_payment_refused);
   Alcotest.(check bool)
-    "legacy runtime with quota_scope=None falls back to provider_id" true
+    "an account reads only the runtimes it lists" true
     (Runtime_store.account_usability ~now_unix rt acc_legacy
      = Runtime_store.Usable_api_unreported
          Runtime_store.Api_configured_unreported);
-  let observed_at = Clock.Mono.after_ms t0 1 in
-  let resolved_before_sibling =
-    { resolved with usage_windows = Some { usage with accounts = [ acc_team_b; acc_legacy ] } }
-  in
-  let sibling_in_usage_only =
-    rt
-    |> Runtime_store.apply_runtime_resolved ~observed_at resolved_before_sibling
-    |> Runtime_store.apply_usage_windows ~observed_at:(Clock.Mono.after_ms observed_at 1) usage
-  in
   Alcotest.(check bool)
-    "a healthy unscoped runtime cannot mask a blocked account when its sibling is in usage"
-    true
-    (Runtime_store.account_usability ~now_unix sibling_in_usage_only acc_team_b
-     = Runtime_store.Unusable Runtime_store.Unusable_payment_refused);
+    "one open runtime the account lists keeps the account usable" true
+    (Runtime_store.account_usability ~now_unix
+       (Runtime_store.apply_runtime_standings
+          [ ("openai.team_b", payment_refused_standing) ] rt)
+       acc_team_b
+     = Runtime_store.Usable_api_unreported
+         Runtime_store.Api_configured_unreported);
+  let observed_at = Clock.Mono.after_ms t0 1 in
   let reconfigured =
     {
       resolved with
@@ -29335,7 +29344,7 @@ let test_runtime_quota_scope_disambiguates_shared_provider_id () =
         List.map
           (fun (r : Wire_runtime.runtime_option) ->
             if String.equal r.id "openai.team_a"
-            then { r with quota_scope = Some acc_team_b.scope }
+            then { r with model = Some "m2" }
             else r)
           resolved.runtimes;
     }
@@ -29355,8 +29364,8 @@ let () =
             `Quick test_runtime_usability_partition_and_currency_summary;
           Alcotest.test_case "Antigravity gates alternatives as a group"
             `Quick test_antigravity_subscription_gates;
-          Alcotest.test_case "quota_scope separates scopes sharing provider_id"
-            `Quick test_runtime_quota_scope_disambiguates_shared_provider_id ] );
+          Alcotest.test_case "runtime_ids separate accounts sharing a provider"
+            `Quick test_runtime_ids_separate_accounts_sharing_a_provider ] );
       ( "keeper_failing_since"
       , [ Alcotest.test_case "failing_since only while the keeper is unhealthy" `Quick
             test_keeper_failing_since ] );
@@ -31206,7 +31215,6 @@ let () =
                                };
                              ];
                            runtimes = [];
-                           usage_windows = None;
                            media = None;
                          }
                     |> Runtime_store.apply_exact_lane_runs ~observed_at:t0
@@ -32559,7 +32567,6 @@ let () =
                            { id = "lane-b"; declared = true; runtime_ids = [ "glm-4" ] };
                          ];
                        runtimes = [];
-                       usage_windows = None;
                        media = None;
                      }
               in

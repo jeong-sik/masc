@@ -1343,6 +1343,7 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_models_metrics _
   | Cmd.Get_runtime_metrics
   | Cmd.Get_runtime_resolved
+  | Cmd.Get_runtime_accounts
   | Cmd.Get_runtime_config_raw
   | Cmd.Get_setup_inventory
   | Cmd.Get_setup_login_status _
@@ -2169,6 +2170,13 @@ let rec execute_get t ~epoch req =
               Msg.Reply_runtime_metrics
                 (fetch_and_decode_get t ~path
                    ~decode:(Wire_runtime.decode_runtime_metrics ~observed_at))
+            in
+            Msg.Http_reply { epoch; reply }
+        | Cmd.Get_runtime_accounts ->
+            let reply =
+              Msg.Reply_runtime_accounts
+                (fetch_and_decode_get t ~path
+                   ~decode:Wire_runtime.decode_provider_usage_windows)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_runtime_resolved ->

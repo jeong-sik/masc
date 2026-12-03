@@ -89,7 +89,7 @@ type dataset =
           and is not announced. *)
   | Provider_usage
       (** A provider usage report was recorded: the windows of
-          [GET /api/v1/runtime/resolved] and the points of
+          [GET /api/v1/runtime/accounts] and the points of
           [GET /api/v1/dashboard/provider-usage-history] moved. *)
   | Provider_standing
       (** A runtime's quota or rate-limit standing in

@@ -51,6 +51,10 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_late_approval_attempts
   | Cmd.Get_artifact_checks
   | Cmd.Get_runtime_config_raw
+  (* The operator's account usage, current and history (RFC
+     operator-quota-under-accounts §4.2). *)
+  | Cmd.Get_runtime_accounts
+  | Cmd.Get_provider_usage _
   | Cmd.Get_runtime_metrics
   | Cmd.Get_lanes_inventory
   | Cmd.Get_fusion_config
@@ -112,7 +116,6 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_verification_tlc_results
   | Cmd.Get_workspace_memory_ledger
   | Cmd.Get_workspace_memory_context
-  | Cmd.Get_provider_usage _
   | Cmd.Get_keeper_costs _
   | Cmd.Get_models_metrics _
   | Cmd.Get_runtime_probe _

@@ -3,6 +3,16 @@ open Masc_tui_protocol
 
 let get_cmd epoch req = Cmd.Http_get { epoch; req }
 
+(* The operator's account usage is admin only (RFC
+   operator-quota-under-accounts §4.2): a notice re-reads it only for a
+   session that may read it. *)
+let admin_usage_cmds (m : Model.t) e reqs =
+  List.filter_map
+    (fun req ->
+      if Rbac_policy.can_fetch_get m.auth_session req then Some (get_cmd e req)
+      else None)
+    reqs
+
 let can_retain_keeper_turns (fleet : Fleet_store.t) =
   fleet.turns_background_refresh
   || match fleet.turns with
@@ -318,10 +328,13 @@ let apply_dataset_invalidation (m : Model.t) ds =
       in
       ({ m with knowledge }, cmds)
   | Wire_observer.Dataset_runtime_config ->
+      (* A config change adds, drops or re-points accounts, so the account
+         read moves with the runtime document. *)
       let runtime =
         {
           m.runtime with
           runtime_resolved = Observed.invalidate m.runtime.runtime_resolved;
+          usage_windows = Observed.invalidate m.runtime.usage_windows;
         }
       in
       let config =
@@ -329,7 +342,9 @@ let apply_dataset_invalidation (m : Model.t) ds =
       in
       let view_cmds =
         match ws with
-        | Nav.Pulse | Nav.Runtime -> [ get_cmd e Cmd.Get_runtime_resolved ]
+        | Nav.Pulse | Nav.Runtime ->
+            get_cmd e Cmd.Get_runtime_resolved
+            :: admin_usage_cmds m e [ Cmd.Get_runtime_accounts ]
         | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
       in
       let cmds =
@@ -348,24 +363,36 @@ let apply_dataset_invalidation (m : Model.t) ds =
         | None -> view_cmds
       in
       ({ m with runtime; config }, cmds)
-  | Wire_observer.Dataset_provider_usage | Wire_observer.Dataset_provider_standing
-    ->
+  | Wire_observer.Dataset_provider_usage ->
+      (* A recorded report moves the account windows and the history; the
+         runtime document holds no windows (RFC operator-quota-under-accounts
+         §4.2). *)
       let runtime =
         {
           m.runtime with
           usage_windows = Observed.invalidate m.runtime.usage_windows;
           usage_history = Observed.invalidate m.runtime.usage_history;
-          runtime_resolved = Observed.invalidate m.runtime.runtime_resolved;
         }
       in
       let cmds =
         match ws with
         | Nav.Runtime ->
-            [
-              get_cmd e Cmd.Get_runtime_resolved;
-              get_cmd e (Cmd.Get_provider_usage { days = 7 });
-            ]
-        | Nav.Pulse | Nav.Keepers -> [ get_cmd e Cmd.Get_runtime_resolved ]
+            admin_usage_cmds m e
+              [ Cmd.Get_runtime_accounts; Cmd.Get_provider_usage { days = 7 } ]
+        | Nav.Pulse -> admin_usage_cmds m e [ Cmd.Get_runtime_accounts ]
+        | Nav.Keepers | Nav.Work | Nav.Knowledge | Nav.Infra -> []
+      in
+      ({ m with runtime }, cmds)
+  | Wire_observer.Dataset_provider_standing ->
+      let runtime =
+        {
+          m.runtime with
+          runtime_resolved = Observed.invalidate m.runtime.runtime_resolved;
+        }
+      in
+      let cmds =
+        match ws with
+        | Nav.Runtime | Nav.Pulse | Nav.Keepers -> [ get_cmd e Cmd.Get_runtime_resolved ]
         | Nav.Work | Nav.Knowledge | Nav.Infra -> []
       in
       ({ m with runtime }, cmds)

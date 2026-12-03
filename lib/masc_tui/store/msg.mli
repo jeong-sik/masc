@@ -380,7 +380,7 @@ type http_reply =
       result : (unit, http_error) result;
     }
   (* Runtime *)
-  | Reply_provider_usage of
+  | Reply_runtime_accounts of
       (Wire_runtime.provider_usage_windows, http_error) result
   | Reply_provider_usage_history of
       (Wire_runtime.provider_usage_history, http_error) result

@@ -728,6 +728,8 @@ let make_rich_model ~lang ~cols ~rows =
     {
       scope = "subscription";
       scope_id = "claude_max_1c0558f0";
+      credential_source = Wire_runtime.Source_provider_row "claude_max_1c0558f0";
+      runtime_ids = [];
       credential_state = None;
       providers = [ { id = "claude"; display_name = "Claude Max" } ];
       state =
@@ -759,6 +761,8 @@ let make_rich_model ~lang ~cols ~rows =
     {
       scope = "subscription";
       scope_id = "kimi_coding_b2c3d4e5";
+      credential_source = Wire_runtime.Source_provider_row "kimi_coding_b2c3d4e5";
+      runtime_ids = [];
       credential_state = None;
       providers = [ { id = "kimi"; display_name = "Kimi Coding" } ];
       state =
@@ -781,6 +785,8 @@ let make_rich_model ~lang ~cols ~rows =
     {
       scope = "api_wallet";
       scope_id = "openrouter_primary";
+      credential_source = Wire_runtime.Source_provider_row "openrouter_primary";
+      runtime_ids = [];
       credential_state = None;
       providers = [ { id = "openrouter"; display_name = "OpenRouter" } ];
       state =
@@ -805,6 +811,8 @@ let make_rich_model ~lang ~cols ~rows =
     {
       scope = "api_wallet";
       scope_id = "ollama_cloud_1";
+      credential_source = Wire_runtime.Source_provider_row "ollama_cloud_1";
+      runtime_ids = [];
       credential_state = None;
       providers = [ { id = "ollama_cloud"; display_name = "Ollama Cloud" } ];
       state =
@@ -829,6 +837,8 @@ let make_rich_model ~lang ~cols ~rows =
     {
       scope = "api_wallet";
       scope_id = "claude_api_team";
+      credential_source = Wire_runtime.Source_provider_row "anthropic";
+      runtime_ids = [ "claude-sonnet-5" ];
       credential_state = None;
       providers = [ { id = "anthropic"; display_name = "Claude API" } ];
       state = Wire_runtime.Account_not_reported_since_start;
@@ -918,7 +928,6 @@ let make_rich_model ~lang ~cols ~rows =
             id = "claude-sonnet-5";
             provider_id = "anthropic";
             provider = "anthropic";
-            quota_scope = None;
             model = Some "claude-sonnet-5";
             declared_reasoning_effort = None;
             transport = Some "http";
@@ -932,7 +941,6 @@ let make_rich_model ~lang ~cols ~rows =
             id = "glm-5-3";
             provider_id = "zhipu";
             provider = "zhipu";
-            quota_scope = None;
             model = Some "glm-5.3-flash";
             declared_reasoning_effort = None;
             transport = Some "http";
@@ -943,19 +951,6 @@ let make_rich_model ~lang ~cols ~rows =
             supports_image_output = None;
           };
         ];
-      usage_windows =
-        Some
-          {
-            since_unix = now_unix -. 86400.0;
-            accounts =
-              [
-                acct_sub_active;
-                acct_sub_cooldown;
-                acct_api_openrouter;
-                acct_api_exhausted;
-                acct_unreported;
-              ];
-          };
       media = None;
     }
   in
@@ -1047,6 +1042,18 @@ let make_rich_model ~lang ~cols ~rows =
   let runtime =
     m0.runtime
     |> Runtime_store.apply_runtime_resolved ~observed_at:now_mono resolved
+    |> Runtime_store.apply_usage_windows ~observed_at:now_mono
+         ({
+            since_unix = now_unix -. 86400.0;
+            accounts =
+              [
+                acct_sub_active;
+                acct_sub_cooldown;
+                acct_api_openrouter;
+                acct_api_exhausted;
+                acct_unreported;
+              ];
+          })
     |> Runtime_store.apply_runtime_probe ~observed_at:now_mono probe
     |> Runtime_store.apply_efficiency ~observed_at:now_mono efficiency
     |> Runtime_store.apply_exact_lane_runs ~observed_at:now_mono
@@ -2234,7 +2241,6 @@ let test_p1_p2_verifier_regressions () =
           default_route = None;
           lanes = many_lanes;
           runtimes = [];
-          usage_windows = None;
           media = None;
         }
   in
@@ -2563,10 +2569,12 @@ let test_v25_runtime_efficiency_real_charts () =
 let test_v25_runtime_quotas_aliases_and_collapsed_unreported () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_ko () in
   let freshness = { m0.freshness with last_wall_unix = now_unix } in
-  let mk_unrep id disp =
+  let mk_unrep ?(runtime_ids = []) id disp =
     {
       Wire_runtime.scope = "api_wallet";
       scope_id = id;
+      credential_source = Wire_runtime.Source_provider_row id;
+      runtime_ids;
       credential_state = None;
       providers = [ { id; display_name = disp } ];
       state = Wire_runtime.Account_not_reported_since_start;
@@ -2577,6 +2585,8 @@ let test_v25_runtime_quotas_aliases_and_collapsed_unreported () =
     {
       scope = "subscription";
       scope_id = "1d3a9988";
+      credential_source = Wire_runtime.Source_provider_row "1d3a9988";
+      runtime_ids = [];
       credential_state = None;
       providers = [ { id = "glm-coding"; display_name = "Z.AI Coding" } ];
       state =
@@ -2599,6 +2609,8 @@ let test_v25_runtime_quotas_aliases_and_collapsed_unreported () =
     {
       scope = "api_wallet";
       scope_id = "openrouter";
+      credential_source = Wire_runtime.Source_provider_row "openrouter";
+      runtime_ids = [];
       credential_state = None;
       providers = [ { id = "openrouter"; display_name = "OpenRouter" } ];
       state =
@@ -2623,6 +2635,8 @@ let test_v25_runtime_quotas_aliases_and_collapsed_unreported () =
     {
       scope = "api_wallet";
       scope_id = "ollama_cloud";
+      credential_source = Wire_runtime.Source_provider_row "ollama_cloud";
+      runtime_ids = [];
       credential_state = None;
       providers = [ { id = "ollama_cloud"; display_name = "Ollama Cloud" } ];
       state =
@@ -2656,7 +2670,6 @@ let test_v25_runtime_quotas_aliases_and_collapsed_unreported () =
             id = "alice.opus";
             provider_id = "claude_code_1c0558f0";
             provider = "claude_code_1c0558f0";
-            quota_scope = None;
             model = Some "opus";
             declared_reasoning_effort = None;
             transport = Some "cli";
@@ -2667,20 +2680,6 @@ let test_v25_runtime_quotas_aliases_and_collapsed_unreported () =
             supports_image_output = None;
           };
         ];
-      usage_windows =
-        Some
-          {
-            since_unix = now_unix -. 3600.0;
-            accounts =
-              [
-                mk_unrep "claude_code_1c0558f0" "claude_code_1c0558f0";
-                mk_unrep "custom_cli_9f8e7d6c" "custom_cli_9f8e7d6c";
-                mk_unrep "antigravity_e5f60718" "antigravity_e5f60718";
-                acct_zai;
-                acct_or;
-                acct_exh;
-              ];
-          };
       media = None;
     }
   in
@@ -2688,6 +2687,20 @@ let test_v25_runtime_quotas_aliases_and_collapsed_unreported () =
     m0.runtime
     |> Runtime_store.set_tab Nav.Runtime_quotas_credits
     |> Runtime_store.apply_runtime_resolved ~observed_at:now_mono resolved
+    |> Runtime_store.apply_usage_windows ~observed_at:now_mono
+         ({
+            since_unix = now_unix -. 3600.0;
+            accounts =
+              [
+                mk_unrep ~runtime_ids:[ "alice.opus" ] "claude_code_1c0558f0"
+                  "claude_code_1c0558f0";
+                mk_unrep "custom_cli_9f8e7d6c" "custom_cli_9f8e7d6c";
+                mk_unrep "antigravity_e5f60718" "antigravity_e5f60718";
+                acct_zai;
+                acct_or;
+                acct_exh;
+              ];
+          })
   in
   let g_collapsed =
     render_into ~cols:140 ~rows:40 (fun ~cache ~rect gr ->
@@ -3302,6 +3315,8 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
     {
       scope = "subscription";
       scope_id = "sub_sat";
+      credential_source = Wire_runtime.Source_provider_row "claude_code_sat";
+      runtime_ids = [ "slot-5d" ];
       credential_state = None;
       providers = [ { id = "claude_code_sat"; display_name = "Claude Code Sat" } ];
       state =
@@ -3333,6 +3348,8 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
     {
       scope = "subscription";
       scope_id = id;
+      credential_source = Wire_runtime.Source_provider_row id;
+      runtime_ids = [ "slot-" ^ String.sub id 3 (String.length id - 3) ];
       credential_state = None;
       providers = [ { id; display_name = disp } ];
       state =
@@ -3363,6 +3380,8 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
     {
       scope = "api_wallet";
       scope_id = "ollama_cloud";
+      credential_source = Wire_runtime.Source_provider_row "ollama_cloud";
+      runtime_ids = [ "slot-ollama" ];
       credential_state = None;
       providers = [ { id = "ollama_cloud"; display_name = "Ollama Cloud" } ];
       state =
@@ -3390,6 +3409,8 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
         {
           Wire_runtime.scope = "subscription";
           scope_id = id;
+          credential_source = Wire_runtime.Source_provider_row id;
+          runtime_ids = [];
           credential_state = None;
           providers = [ { id; display_name = Printf.sprintf "Sub Extra %02d" i } ];
           state =
@@ -3413,10 +3434,10 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
   in
   let runtimes : Wire_runtime.runtime_option list =
     [
-      { id = "slot-ollama"; provider_id = "ollama_cloud"; provider = "ollama_cloud"; quota_scope = None; model = Some "qwen3"; declared_reasoning_effort = None; transport = Some "http"; is_local = false; is_default = false; credential_state = None; supports_image_input = None; supports_image_output = None };
-      { id = "slot-5d"; provider_id = "claude_code_sat"; provider = "claude_code_sat"; quota_scope = None; model = Some "sonnet"; declared_reasoning_effort = None; transport = Some "cli"; is_local = false; is_default = true; credential_state = None; supports_image_input = None; supports_image_output = None };
-      { id = "slot-43h"; provider_id = "cd_43h"; provider = "cd_43h"; quota_scope = None; model = Some "glm"; declared_reasoning_effort = None; transport = Some "http"; is_local = false; is_default = false; credential_state = None; supports_image_input = None; supports_image_output = None };
-      { id = "slot-12m"; provider_id = "cd_12m"; provider = "cd_12m"; quota_scope = None; model = Some "kimi"; declared_reasoning_effort = None; transport = Some "http"; is_local = false; is_default = false; credential_state = None; supports_image_input = None; supports_image_output = None };
+      { id = "slot-ollama"; provider_id = "ollama_cloud"; provider = "ollama_cloud"; model = Some "qwen3"; declared_reasoning_effort = None; transport = Some "http"; is_local = false; is_default = false; credential_state = None; supports_image_input = None; supports_image_output = None };
+      { id = "slot-5d"; provider_id = "claude_code_sat"; provider = "claude_code_sat"; model = Some "sonnet"; declared_reasoning_effort = None; transport = Some "cli"; is_local = false; is_default = true; credential_state = None; supports_image_input = None; supports_image_output = None };
+      { id = "slot-43h"; provider_id = "cd_43h"; provider = "cd_43h"; model = Some "glm"; declared_reasoning_effort = None; transport = Some "http"; is_local = false; is_default = false; credential_state = None; supports_image_input = None; supports_image_output = None };
+      { id = "slot-12m"; provider_id = "cd_12m"; provider = "cd_12m"; model = Some "kimi"; declared_reasoning_effort = None; transport = Some "http"; is_local = false; is_default = false; credential_state = None; supports_image_input = None; supports_image_output = None };
     ]
   in
   let resolved : Wire_runtime.runtime_resolved_snapshot =
@@ -3434,7 +3455,6 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
           };
         ];
       runtimes;
-      usage_windows = Some { since_unix = now_unix -. 3600.0; accounts };
       media = None;
     }
   in
@@ -3509,6 +3529,8 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
       let rt_base =
         m0.runtime
         |> Runtime_store.apply_runtime_resolved ~observed_at:now_mono resolved
+        |> Runtime_store.apply_usage_windows ~observed_at:now_mono
+             ({ since_unix = now_unix -. 3600.0; accounts })
         |> Runtime_store.apply_runtime_probe ~observed_at:now_mono probe
       in
       (* A. Quotas & Credits tab *)
@@ -4631,7 +4653,6 @@ let test_runtime_quotas_grouped_paused_runtimes_parity () =
       id;
       provider_id = provider;
       provider;
-      quota_scope = None;
       model = Some model;
       declared_reasoning_effort = None;
       transport = Some "cli";
@@ -4671,7 +4692,6 @@ let test_runtime_quotas_grouped_paused_runtimes_parity () =
           mk_rt ~id:"codex_5675bb80:gpt5" ~provider:"codex_5675bb80" ~model:"gpt-5";
           mk_rt ~id:"gemini:pro" ~provider:"gemini" ~model:"gemini-pro";
         ];
-      usage_windows = Some { since_unix = now_unix -. 3600.0; accounts = [] };
       media = None;
     }
   in
@@ -4698,6 +4718,8 @@ let test_runtime_quotas_grouped_paused_runtimes_parity () =
     m0.runtime
     |> Runtime_store.set_tab Nav.Runtime_quotas_credits
     |> Runtime_store.apply_runtime_resolved ~observed_at:now_mono resolved
+    |> Runtime_store.apply_usage_windows ~observed_at:now_mono
+         ({ since_unix = now_unix -. 3600.0; accounts = [] })
     |> Runtime_store.apply_runtime_standings standings
   in
   let g =
@@ -4831,7 +4853,6 @@ let test_pr2_rail_focus_and_runtime_p3_invariants () =
       id;
       provider_id = provider;
       provider;
-      quota_scope = None;
       model = Some model;
       declared_reasoning_effort = None;
       transport = Some "cli";
@@ -4855,7 +4876,6 @@ let test_pr2_rail_focus_and_runtime_p3_invariants () =
           mk_rt ~id:"claude_팀프로덕션을:sonnet" ~provider:"claude_팀프로덕션을" ~model:"sonnet";
           mk_rt ~id:"gemini:pro" ~provider:"gemini" ~model:"gemini-pro";
         ];
-      usage_windows = Some { since_unix = now_unix -. 3600.0; accounts = [] };
       media = None;
     }
   in
@@ -4894,6 +4914,8 @@ let test_pr2_rail_focus_and_runtime_p3_invariants () =
         m_rt0.runtime
         |> Runtime_store.set_tab Nav.Runtime_quotas_credits
         |> Runtime_store.apply_runtime_resolved ~observed_at:now_mono resolved
+        |> Runtime_store.apply_usage_windows ~observed_at:now_mono
+             ({ since_unix = now_unix -. 3600.0; accounts = [] })
         |> Runtime_store.apply_runtime_standings standings
       in
       let m_rt =

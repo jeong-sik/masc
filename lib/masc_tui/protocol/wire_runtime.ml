@@ -5,6 +5,7 @@ open Wire_common
 let ( let* ) = Result.bind
 
 let runtime_resolved_path = "/api/v1/runtime/resolved"
+let runtime_accounts_path = "/api/v1/runtime/accounts"
 let runtime_config_raw_path = "/api/v1/runtime/config/raw"
 let runtime_assignment_path = "/api/v1/runtime/config/assignment"
 let runtime_routing_path = "/api/v1/runtime/config/routing"
@@ -252,9 +253,20 @@ type usage_provider_ref = {
   display_name : string;
 }
 
+(** Where an account's credential lives, as [/api/v1/runtime/accounts] names
+    it: a reference, never the secret. *)
+type credential_source =
+  | Source_env of string  (** the environment variable name *)
+  | Source_file of string  (** the key file path *)
+  | Source_official_client_home of { client : string; home : string }
+  | Source_provider_row of string  (** inline or no credential: the provider row id *)
+
 type account_usage = {
   scope : string;
   scope_id : string;
+  credential_source : credential_source;
+  runtime_ids : string list;
+      (** The runtimes that use this account, by [runtime_option.id]. *)
   credential_state : credential_state option;
   providers : usage_provider_ref list;
   state : account_usage_state;
@@ -590,9 +602,44 @@ let decode_usage_window json =
   let* observed_at_unix = required_finite_float json "observed_at" in
   Ok { limit_id; kind; role; source; utilization; resets_at_unix; observed_at_unix }
 
+let decode_credential_source json =
+  let* source = required_object_field json "credential_source" in
+  let* kind = required_nonblank_string source "kind" in
+  match kind with
+  | "env" ->
+      let* name = required_nonblank_string source "name" in
+      Ok (Source_env name)
+  | "file" ->
+      let* path = required_nonblank_string source "path" in
+      Ok (Source_file path)
+  | "official_client_home" ->
+      let* client = required_nonblank_string source "client" in
+      let* home = required_nonblank_string source "home" in
+      Ok (Source_official_client_home { client; home })
+  | "provider_row" ->
+      let* provider = required_nonblank_string source "provider" in
+      Ok (Source_provider_row provider)
+  | other -> Error (Printf.sprintf "unknown credential_source kind %S" other)
+
+let credential_source_line = function
+  | Source_env name -> "env " ^ name
+  | Source_file path -> "file " ^ path
+  | Source_official_client_home { client; home } -> client ^ " " ^ home
+  | Source_provider_row provider -> "row " ^ provider
+
 let decode_account_usage json =
   let* scope = required_nonblank_string json "scope" in
   let* scope_id = required_nonblank_string json "scope_id" in
+  let* credential_source = decode_credential_source json in
+  let* runtime_id_items = required_list_field json "runtime_ids" in
+  let* runtime_ids =
+    decode_list "runtime_ids"
+      (fun item ->
+        match item with
+        | `String id when String.trim id <> "" -> Ok id
+        | _ -> Error "runtime_ids must hold non-blank strings")
+      runtime_id_items
+  in
   let* credential_state = decode_credential_state_opt json in
   let* provider_items = required_list_field json "providers" in
   let* providers =
@@ -626,7 +673,17 @@ let decode_account_usage json =
     | other, _ -> Error (Printf.sprintf "unknown usage state %S" other)
   in
   let cost_state = classify_account_cost_state state in
-  Ok { scope; scope_id; credential_state; providers; state; cost_state }
+  Ok
+    {
+      scope;
+      scope_id;
+      credential_source;
+      runtime_ids;
+      credential_state;
+      providers;
+      state;
+      cost_state;
+    }
 
 let decode_provider_usage_windows json =
   let* _, body = unwrap_v2_or_raw json in
@@ -1475,7 +1532,6 @@ type runtime_option = {
   id : string;
   provider_id : string;
   provider : string;
-  quota_scope : string option;
   model : string option;
   declared_reasoning_effort : string option;
   transport : string option;
@@ -1511,7 +1567,6 @@ type runtime_resolved_snapshot = {
   lanes : failover_lane list;
   runtimes : runtime_option list;
   provider_admission : (string * provider_admission) list;
-  usage_windows : provider_usage_windows option;
   media : runtime_media_overrides option;
 }
 
@@ -1582,7 +1637,6 @@ let decode_runtime_option ~default_route json =
   let* provider = required_nonblank_string json "provider" in
   let* provider_id_opt = optional_nonblank_string json "provider_id" in
   let provider_id = Option.value provider_id_opt ~default:provider in
-  let* quota_scope = optional_nonblank_string json "quota_scope" in
   let* model = optional_nonblank_string json "model" in
   let* declared_reasoning_effort =
     optional_nonblank_string json "declared_reasoning_effort"
@@ -1602,7 +1656,6 @@ let decode_runtime_option ~default_route json =
       id;
       provider_id;
       provider;
-      quota_scope;
       model;
       declared_reasoning_effort;
       transport;
@@ -1657,16 +1710,10 @@ let decode_runtime_resolved json =
   let* runtimes =
     decode_list "runtimes" (decode_runtime_option ~default_route) rt_items
   in
-  let* usage_windows =
-    if has_field body "provider_usage_windows" then
-      let* u = decode_provider_usage_windows body in
-      Ok (Some u)
-    else Ok None
-  in
   let* admission_items = optional_list_field body "provider_admission" in
   let* provider_admission = decode_list "provider_admission" decode_provider_admission admission_items in
   let media = decode_media_overrides body in
-  Ok { generated_at_iso; config_path; default_route; lanes; runtimes; provider_admission; usage_windows; media }
+  Ok { generated_at_iso; config_path; default_route; lanes; runtimes; provider_admission; media }
 
 type runtime_standing = {
   quota_rest_cause : string option;
@@ -1939,19 +1986,28 @@ let human_provider_label ?(lang = Say.Lang_ko) ?(runtimes = [])
   in
   if not collides then base
   else
-    let short_tag =
-      match acc.providers with
-      | p :: _ -> (
-          match split_trailing_hex8 p.id with
-          | Some (_, hex8) -> String.sub hex8 0 4
-          | None ->
+    (* Two accounts read the same: name the one this is by where its
+       credential lives. A provider row has no location of its own, so it keeps
+       the short id tag. *)
+    match acc.credential_source with
+    | Source_env name -> Printf.sprintf "%s · %s" base name
+    | Source_file path -> Printf.sprintf "%s · %s" base (Filename.basename path)
+    | Source_official_client_home { home; client = _ } ->
+        Printf.sprintf "%s · %s" base (Filename.basename home)
+    | Source_provider_row _ ->
+        let short_tag =
+          match acc.providers with
+          | p :: _ -> (
+              match split_trailing_hex8 p.id with
+              | Some (_, hex8) -> String.sub hex8 0 4
+              | None ->
+                  if String.length acc.scope_id > 4 then String.sub acc.scope_id 0 4
+                  else acc.scope_id)
+          | [] ->
               if String.length acc.scope_id > 4 then String.sub acc.scope_id 0 4
-              else acc.scope_id)
-      | [] ->
-          if String.length acc.scope_id > 4 then String.sub acc.scope_id 0 4
-          else acc.scope_id
-    in
-    Printf.sprintf "%s #%s" base short_tag
+              else acc.scope_id
+        in
+        Printf.sprintf "%s #%s" base short_tag
 
 let human_runtime_slot_label ?(runtimes = []) runtime_id =
   let raw = String.trim runtime_id in

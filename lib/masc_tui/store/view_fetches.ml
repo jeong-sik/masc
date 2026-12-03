@@ -88,6 +88,23 @@ let verification_requests_read (work : Work_store.t) =
 
 let add_if cond req acc = if cond then req :: acc else acc
 
+(* The operator's account usage, current and history, is admin only (RFC
+   operator-quota-under-accounts §4.2). A session that may not read it asks
+   for nothing, so no view waits on a GET the RBAC filter would drop; the
+   view says why instead. *)
+let add_runtime_accounts ~force (m : Model.t) acc =
+  add_if
+    (Rbac_policy.can_fetch_get m.auth_session Cmd.Get_runtime_accounts
+     && needs_fetch ~force m.runtime.usage_windows)
+    Cmd.Get_runtime_accounts acc
+
+let add_usage_history ~force (m : Model.t) acc =
+  let req = Cmd.Get_provider_usage { days = 7 } in
+  add_if
+    (Rbac_policy.can_fetch_get m.auth_session req
+     && needs_fetch ~force m.runtime.usage_history)
+    req acc
+
 let exact_lane_runs_read = Cmd.Get_exact_lane_runs { lane = None; limit = Some 30 }
 
 let standalone_lanes_due ~force (rt : Runtime_store.t) =
@@ -879,6 +896,7 @@ let fetches_for_workspace ~force (m : Model.t) =
       |> add_if
            (needs_fetch ~force m.runtime.runtime_resolved)
            Cmd.Get_runtime_resolved
+      |> add_runtime_accounts ~force m
       |> add_if
            (needs_fetch ~force m.knowledge.board)
            (Cmd.Get_board_feed
@@ -1244,9 +1262,8 @@ let fetches_for_workspace ~force (m : Model.t) =
           |> add_if
                (needs_fetch ~force m.runtime.setup_inventory)
                Cmd.Get_setup_inventory
-          |> add_if
-               (needs_fetch ~force m.runtime.usage_history)
-               (Cmd.Get_provider_usage { days = 7 })
+          |> add_runtime_accounts ~force m
+          |> add_usage_history ~force m
           |> add_if
                (needs_fetch ~force m.runtime.runtime_probe)
                (Cmd.Get_runtime_probe { force = false })
@@ -1275,6 +1292,7 @@ let fetches_for_workspace ~force (m : Model.t) =
           |> add_if
                (needs_fetch ~force m.runtime.runtime_resolved)
                Cmd.Get_runtime_resolved
+          |> add_runtime_accounts ~force m
           |> add_if
                (needs_fetch ~force m.runtime.runtime_config_raw)
                Cmd.Get_runtime_config_raw

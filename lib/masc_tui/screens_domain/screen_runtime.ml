@@ -2046,6 +2046,18 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
               (Printf.sprintf "%s · %s (%s)" status_s acct.scope prov_names);
             incr dy
           end;
+          if !dy < det_bot then begin
+            H.put_kv ~grid ~clip:inner ~x:content_x ~y:!dy ~max_w:content_w
+              ~theme ~key_w:10
+              ~key:(Say.resolve lang (Say.make ~ko:"출처" ~en:"Source"))
+              (Printf.sprintf "%s · %s"
+                 (Wire_runtime.credential_source_line acct.credential_source)
+                 (Say.resolve lang
+                    (Say.make
+                       ~ko:(Printf.sprintf "런타임 %d개" (List.length acct.runtime_ids))
+                       ~en:(Printf.sprintf "%d runtimes" (List.length acct.runtime_ids)))));
+            incr dy
+          end;
           (match acct.state with
            | Wire_runtime.Account_reported ws ->
                List.iter
@@ -2153,6 +2165,14 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
 
 let render_quotas_credits ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
+  (* The operator's account usage is admin only (RFC
+     operator-quota-under-accounts §4.2): another member's session never reads
+     it, so the tab says that instead of waiting on a read. *)
+  match Rbac_policy.decide_get model.auth_session Cmd.Get_runtime_accounts with
+  | Rbac.Denied reason ->
+      H.draw_empty_notice ~grid ~rect ~theme
+        (Say.resolve model.lang (Rbac.deny_reason_say reason))
+  | Rbac.Allowed ->
   let lang = model.lang in
   let rt = model.runtime in
   let now_unix = model.freshness.last_wall_unix in

@@ -693,17 +693,11 @@ let apply_runtime_metrics ~observed_at runtime_metrics t =
   |> sync_efficiency_cache_pct
 
 let apply_runtime_resolved ~observed_at (snap : Wire_runtime.runtime_resolved_snapshot) t =
-  let usage_windows =
-    match snap.usage_windows with
-    | Some uw -> Observed.settle (Observed.answer ~observed_at uw) t.usage_windows
-    | None -> t.usage_windows
-  in
   let base =
     {
       t with
       runtime_resolved =
         Observed.settle (Observed.answer ~observed_at snap) t.runtime_resolved;
-      usage_windows;
     }
   in
   match base.pending_lane_id with
@@ -1388,7 +1382,9 @@ let filtered_accounts t =
           acc.providers
         || contains_ci ~needle:q acc.scope
         || contains_ci ~needle:q acc.scope_id
-        || contains_ci ~needle:q (account_display_name t acc))
+        || contains_ci ~needle:q (account_display_name t acc)
+        || contains_ci ~needle:q
+             (Wire_runtime.credential_source_line acc.credential_source))
       all
 
 let partition_accounts t =
@@ -1531,43 +1527,15 @@ let standing_block_reason ~now_unix (st : Wire_runtime.runtime_standing) =
     then Some Unusable_exhausted_or_resting
     else None
 
-let account_has_provider provider_id (account : Wire_runtime.account_usage) =
-  List.exists
-    (fun (p : Wire_runtime.usage_provider_ref) -> String.equal p.id provider_id)
-    account.providers
-
-let provider_used_by_sibling accounts (acct : Wire_runtime.account_usage) provider_id =
-  List.exists
-    (fun (other : Wire_runtime.account_usage) ->
-      not (String.equal other.scope_id acct.scope_id)
-      && account_has_provider provider_id other)
-    accounts
-
 let matching_runtimes_of t (acct : Wire_runtime.account_usage) =
   match Observed.to_option t.runtime_resolved with
   | None -> []
   | Some snap ->
-      (* Both endpoints number account labels per response. Resolve the stable
-         scope ID against the accounts that travelled with these runtimes. *)
-      let accounts =
-        match snap.usage_windows with Some uw -> uw.accounts | None -> []
-      in
-      let snapshot_account =
-        List.find_opt
-          (fun (a : Wire_runtime.account_usage) -> String.equal a.scope_id acct.scope_id)
-          accounts
-      in
-      let known_accounts = all_accounts t @ accounts in
+      (* The account read lists the runtimes that use the account; the
+         runtime document names no account (RFC operator-quota-under-accounts
+         §4.2). *)
       List.filter
-        (fun (r : Wire_runtime.runtime_option) ->
-          match r.quota_scope with
-          | Some label ->
-              Option.fold ~none:false
-                ~some:(fun (a : Wire_runtime.account_usage) -> String.equal a.scope label)
-                snapshot_account
-          | None ->
-              account_has_provider r.provider_id acct
-              && not (provider_used_by_sibling known_accounts acct r.provider_id))
+        (fun (r : Wire_runtime.runtime_option) -> List.mem r.id acct.runtime_ids)
         snap.runtimes
 
 let credential_state_rank = function

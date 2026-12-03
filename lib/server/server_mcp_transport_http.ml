@@ -10,7 +10,6 @@ type runtime = Server_mcp_transport_http_types.runtime = {
   base_path : string;
   sw : Eio.Switch.t;
   clock : float Eio.Time.clock_ty Eio.Resource.t;
-  tool_allowed_in_profile : tool_profile -> string -> bool;
   handle_request :
     ?profile:tool_profile ->
     ?mcp_session_id:string ->
@@ -23,19 +22,6 @@ type runtime = Server_mcp_transport_http_types.runtime = {
     Yojson.Safe.t;
   clear_resource_subscriptions_for_session : string -> unit;
 }
-
-let scope_challenge_cors_headers ~request_authority request =
-  match Server_auth.public_read_cors_origin_opt ~request_authority request with
-  | None -> [ "vary", "Origin" ]
-  | Some origin ->
-      Server_auth.cors_headers origin
-      |> List.map (fun (name, value) ->
-           if String.equal name "access-control-expose-headers" then
-             name, value ^ ", WWW-Authenticate"
-           else name, value)
-
-let tool_allowed_in_profile state profile name =
-  Mcp_server_eio_tool_profile.tool_allowed_in_profile state profile name
 
 include Server_mcp_transport_http_protocol
 include Server_mcp_transport_http_conn
@@ -244,19 +230,10 @@ let transport_context_of_reqd reqd =
     ~protocol_version:(Transport_metrics.http_protocol_version (Http_reqd.protocol reqd))
 
 let handle_post_mcp ~deps ?(profile = Full) request reqd =
-  let request_authority = Server_request_authority.current_exn () in
   (* Readiness gate: reject before session/auth if server state is not ready *)
   if not (deps.is_ready ()) then
     respond_not_ready ~deps request reqd
   else
-  (* The admitted authority is a fiber-local binding whose dynamic extent is the
-     router dispatch (bin/main_eio.ml for HTTP/1.1, server_h2_gateway for h2c).
-     Everything below runs from the async body callback and from a fiber forked
-     onto runtime.sw, both outside that extent, so read it here and carry the
-     value. *)
-  let expected_resource =
-    Server_oauth_metadata.resource request_authority
-  in
   let session_id_opt =
     if Server_mcp_transport_http_headers.header_selects_per_request_protocol request
     then None
@@ -333,7 +310,6 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
       | Error failure ->
           respond_mcp_auth_error
             ~deps
-            ~request_authority
             ~endpoint:(post_endpoint_label profile)
             request
             reqd
@@ -445,33 +421,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
         | Ok r -> Ok r
         | Error msg ->
             respond_mcp_error ~code:Mcp_error_code.Internal_error ~deps
-              ~request_authority request reqd ~session_id ~protocol_version msg;
-            Error ()
-      in
-      let* () =
-        match
-          if Server_oauth_metadata.loopback_authority request_authority then
-            Server_oauth_step_up.required_scope ~principal
-              ~allowed_tool:(runtime.tool_allowed_in_profile profile)
-              ~body:body_str
-          else None
-        with
-        | None -> Ok ()
-        | Some scope ->
-            let auth_cors =
-              scope_challenge_cors_headers ~request_authority request
-            in
-            let deps = { deps with cors_headers = (fun _ -> auth_cors) } in
-            respond_mcp_error
-              ~extra_headers:
-                [ ( "www-authenticate"
-                  , Server_oauth_metadata.insufficient_scope_challenge
-                      request_authority scope ) ]
-              ?id:(body_jsonrpc_id body_str)
-              ~code:Mcp_error_code.Insufficient_scope ~deps ~request_authority
-              request reqd ~session_id ~protocol_version
-              (Printf.sprintf "This tool needs the OAuth scope %s."
-                 (Auth_oauth.scope_to_string scope));
+              request reqd ~session_id ~protocol_version msg;
             Error ()
       in
       let sw = runtime.sw in
@@ -508,28 +458,26 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                                 in
                                 inline_sse := Some response);
                               let response_json =
-                                Auth_oauth.with_expected_resource expected_resource
-                                  (fun () ->
-                                    let body_with_agent, internal_keeper_runtime =
-                                      Server_timing.measure timing Mcp_identity (fun () ->
-                                        let body_with_agent =
-                                          body_with_canonical_http_actor ~base_path
-                                            ~auth_token ~principal request body_str
-                                        in
-                                        let internal_keeper_runtime =
-                                          Server_auth.is_internal_keeper_principal
-                                            ~base_path request principal
-                                        in
-                                        body_with_agent, internal_keeper_runtime)
+                                let body_with_agent, internal_keeper_runtime =
+                                  Server_timing.measure timing Mcp_identity (fun () ->
+                                    let body_with_agent =
+                                      body_with_canonical_http_actor ~base_path
+                                        ~auth_token ~principal request body_str
                                     in
-                                    Server_timing.measure timing Mcp_dispatch (fun () ->
-                                      runtime.handle_request ~principal ?auth_token ~profile
-                                        ?mcp_session_id:
-                                          (if stateless_request then None
-                                           else Some session_id)
-                                        ~otel_mcp_protocol_version:protocol_version
-                                        ~otel_transport_context
-                                        ~internal_keeper_runtime body_with_agent))
+                                    let internal_keeper_runtime =
+                                      Server_auth.is_internal_keeper_principal
+                                        ~base_path request principal
+                                    in
+                                    body_with_agent, internal_keeper_runtime)
+                                in
+                                Server_timing.measure timing Mcp_dispatch (fun () ->
+                                  runtime.handle_request ~principal ?auth_token ~profile
+                                    ?mcp_session_id:
+                                      (if stateless_request then None
+                                       else Some session_id)
+                                    ~otel_mcp_protocol_version:protocol_version
+                                    ~otel_transport_context
+                                    ~internal_keeper_runtime body_with_agent)
                               in
                               remember_protocol_version_if_initialize_succeeded
                                 ~otel_transport_context
@@ -653,12 +601,11 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                                         request
                                     in
                                     respond_mcp_error ~code:Mcp_error_code.Internal_error
-                                      ~deps ~request_authority request reqd ~session_id
+                                      ~deps request reqd ~session_id
                                       ~protocol_version
                                       "Internal server error")))))))
 
 let serve_get_mcp ~deps ~profile ~sse_kind ~authenticate request reqd =
-  let request_authority = Server_request_authority.current_exn () in
   if not (deps.is_ready ()) then
     respond_not_ready ~deps request reqd
   else
@@ -703,7 +650,7 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~authenticate request reqd =
   match machine, browser, play with
   | Error detail, _, _ | _, Error detail, _ | _, _, Error detail ->
       respond_mcp_error ~code:Mcp_error_code.Invalid_request ~deps
-        ~request_authority request reqd ~session_id ~protocol_version detail
+        request reqd ~session_id ~protocol_version detail
   | Ok (Some _), Ok _, Ok _ when Result.is_error (deps.get_runtime_result ()) ->
       respond_not_ready ~deps request reqd
   | Ok machine, Ok browser, Ok play ->
@@ -754,7 +701,6 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~authenticate request reqd =
       | Error failure ->
           respond_mcp_auth_error
             ~deps
-            ~request_authority
             ~endpoint:(get_endpoint_label profile)
             request
             reqd
@@ -775,7 +721,7 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~authenticate request reqd =
           (match last_event_id with
           | Error error ->
               respond_mcp_error ~code:Mcp_error_code.Invalid_request ~deps
-                ~request_authority request reqd ~session_id ~protocol_version
+                request reqd ~session_id ~protocol_version
                 (Server_mcp_transport_http_headers.last_event_id_error_to_string
                    error)
           | Ok last_event_id ->
@@ -854,9 +800,6 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~authenticate request reqd =
        | Some _ -> ()
        | None -> ensure_sse_backing_session_for_known_transport_session
            ~transport_session_id:session_id ~sse_session_id:session_id);
-          let expected_resource =
-            Server_oauth_metadata.resource request_authority
-          in
           let owned_info = Atomic.make None in
           let disconnected = Atomic.make false in
           let play_registration = Atomic.make None in
@@ -911,7 +854,7 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~authenticate request reqd =
               stop_sse_session_before ~client_id:client.id session_id;
               cleanup_previous ();
               respond_mcp_error ~code:Mcp_error_code.Invalid_request ~deps
-                ~request_authority request reqd ~session_id ~protocol_version
+                request reqd ~session_id ~protocol_version
                 "Observer disconnected before publication"
             end else
             match play with
@@ -926,7 +869,7 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~authenticate request reqd =
                    stop_sse_session_before ~client_id:client.id session_id;
                    cleanup_previous ();
                    respond_mcp_error ~code:Mcp_error_code.Invalid_request ~deps
-                     ~request_authority request reqd ~session_id ~protocol_version
+                     request reqd ~session_id ~protocol_version
                      "Observer disconnected before publication"
                  end else begin
                    cleanup_previous ();
@@ -936,14 +879,14 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~authenticate request reqd =
                | Ok Server_play_room_events.Stale ->
                  Sse.unregister_if_current session_id client.id;
                  respond_mcp_error ~code:Mcp_error_code.Invalid_request ~deps
-                   ~request_authority request reqd ~session_id ~protocol_version
+                   request reqd ~session_id ~protocol_version
                    "Play observer was replaced by a newer client"
                | Error error ->
                  Sse.unregister_if_current session_id client.id;
                  stop_sse_session_before ~client_id:client.id session_id;
                  cleanup_previous ();
                  respond_mcp_error ~code:Mcp_error_code.Invalid_request ~deps
-                   ~request_authority request reqd ~session_id ~protocol_version
+                   request reqd ~session_id ~protocol_version
                    (Play_room.error_message error))
             | None ->
               cleanup_previous ();
@@ -951,8 +894,7 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~authenticate request reqd =
               body ()
           in
           (match
-             Auth_oauth.with_expected_resource expected_resource (fun () ->
-               let last_event_id = Option.value ~default:0 last_event_id in
+             (let last_event_id = Option.value ~default:0 last_event_id in
                match standalone_observer_instance with
                | Some observer_instance_id ->
                  Sse.register_standalone_observer_with_client ?verified_credential ~auth
@@ -1172,10 +1114,9 @@ let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = `Agent_stream) request r
       let authorized_base = deps.get_base_path () in
       (match deps.verify_operator_mcp_auth ~base_path:authorized_base request with
        | Error failure ->
-           let request_authority = Server_request_authority.current_exn () in
            let session_id = Mcp_session.get_or_generate (get_session_id_any request) in
            let protocol_version = get_protocol_version_for_session ~session_id request in
-           respond_mcp_auth_error ~deps ~request_authority
+           respond_mcp_auth_error ~deps
              ~endpoint:(get_endpoint_label profile) request reqd ~session_id
              ~protocol_version failure
        | Ok principal ->
@@ -1220,7 +1161,6 @@ let verify_delete_session_owner ~(principal : Auth.request_principal) ~session_i
                  })))
 
 let handle_delete_mcp ~deps ?(profile = Full) request reqd =
-  let request_authority = Server_request_authority.current_exn () in
   if not (deps.is_ready ()) then
     respond_not_ready ~deps request reqd
   else
@@ -1258,7 +1198,6 @@ let handle_delete_mcp ~deps ?(profile = Full) request reqd =
       let protocol_version = get_protocol_version_for_session ~session_id request in
       respond_mcp_auth_error
         ~deps
-        ~request_authority
         ~endpoint:(delete_endpoint_label profile)
         request
         reqd
@@ -1301,7 +1240,6 @@ let handle_delete_mcp ~deps ?(profile = Full) request reqd =
                  in
                  respond_mcp_auth_error
                    ~deps
-                   ~request_authority
                    ~endpoint:(delete_endpoint_label profile)
                    request
                    reqd

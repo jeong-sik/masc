@@ -445,6 +445,8 @@ let check_negative_prompt_supported ~target_label ~unsupported =
          (Printf.sprintf "%s does not support negative_prompt" target_label))
   else Ok ()
 
+type image_http_transport = Image_endpoint | Image_in_turn
+
 let run_single_target
     ~base_dir
     ~sw
@@ -455,6 +457,7 @@ let run_single_target
     ?(account = Runtime_account_access.Operator_call)
     ?(portrait : Fusion_official_client.image_input option)
     ~map_target_error
+    ~map_http_error
     ~(read_request : unit -> (request, 'error) result)
     (target : Runtime_agent.image_generator_target)
   =
@@ -487,7 +490,7 @@ let run_single_target
       in
       Ok { res with ignored_options }
     | Error err ->
-      Error (map_target_error { kind = classify_http_error err; detail = format_http_error err })
+      Error (map_http_error Image_endpoint err)
   in
   let call_in_turn ~config ~contract =
     let* req = read_request () in
@@ -524,7 +527,7 @@ let run_single_target
         ()
     with
     | Error err ->
-      Error (map_target_error { kind = classify_http_error err; detail = format_http_error err })
+      Error (map_http_error Image_in_turn err)
     | Ok resp ->
       (match extracted_images_of_api_response resp with
        | Ok images -> Ok { Llm_provider.Image_gen.images; ignored_options }
@@ -779,6 +782,8 @@ let handle_with_outcome
                    ?generate_endpoint
                    ?complete_in_turn
                    ~map_target_error:Fun.id
+                   ~map_http_error:(fun _ err ->
+                     { kind = classify_http_error err; detail = format_http_error err })
                    ~read_request:(fun () -> Ok req)
                    target
                with
@@ -899,6 +904,7 @@ let handle_with_outcome
           walk None target_list))
 
 type postcard_memory_error = Memory_not_found | Memory_unavailable
+type postcard_dispatch_error = Edition_already_completed | Outcome_unknown | Reservation_unavailable
 
 type postcard_error =
   | Generator_unavailable
@@ -906,6 +912,8 @@ type postcard_error =
   | Invalid_image
   | Equipment_unavailable
   | Memory_read_refused of postcard_memory_error
+  | Dispatch_refused of postcard_dispatch_error
+  | Provider_not_dispatched
 
 let complete_postcard_payload mime raw =
   match mime with
@@ -1001,7 +1009,7 @@ let postcard_target ~keeper ~candidates = function
 (* The postcard caller owns private storage and does not receive provider
    error bodies, revised prompts, or public chat attachment references. *)
 let render_postcard ?candidates ?generate_endpoint ?complete_in_turn ?net ?clock
-    ~base_path ~keeper ~authority ~read_claim () =
+    ~base_path ~keeper ~authority ~reserve_dispatch ~read_claim () =
   let net = match net with Some _ -> net | None -> Eio_context.get_net_opt () in
   let clock = match clock with Some _ -> clock | None -> Eio_context.get_clock_opt () in
   match net, clock with
@@ -1035,15 +1043,28 @@ let render_postcard ?candidates ?generate_endpoint ?complete_in_turn ?net ?clock
         | { kind = Pre_dispatch_failover; _ } -> Generator_unavailable
         | { kind = Terminal_no_failover _; _ } -> Generation_failed
       in
-      (* Resolve private source material after preparation and credential admission.
-         A refused read never reaches either provider transport. *)
+      (* The direct endpoint only retries after a refused credential. The
+         in-turn client also retries cached-content refusals, so a final
+         connection error alone cannot attest to all of its earlier work.
+         A queue timeout occurs before the shared admission permit. *)
+      let map_http_error transport error =
+        match transport, error with
+        | Image_endpoint, Llm_provider.Http_client.Connect_failed _
+        | Image_in_turn, Llm_provider.Http_client.TimeoutError { phase = Queue; _ } ->
+          Provider_not_dispatched
+        | _ -> Generation_failed
+      in
+      (* Reserve after preparation and credential admission. Resolve private
+         source material after the database write, right before dispatch. *)
       let read_request () =
+        let* () = reserve_dispatch () |> Result.map_error (fun reason -> Dispatch_refused reason) in
         let* claim = read_claim () |> Result.map_error (fun reason -> Memory_read_refused reason) in
         let prompt = Keeper_postcard_art.prompt ~body ~equipment ~claim in
         Ok (Llm_provider.Image_gen.make_request ~count:1 ~aspect_ratio:"3:2" prompt)
       in
       match run_single_target ~base_dir:base_path ~sw ~net ~clock ~account ?generate_endpoint
-              ?complete_in_turn ?portrait:reference ~map_target_error ~read_request target with
+              ?complete_in_turn ?portrait:reference ~map_target_error ~map_http_error ~read_request
+              target with
       | Error reason -> Error reason
       | Ok {images = image :: _; _} -> postcard_bytes ~net ~clock image
       | Ok {images = []; _} -> Error Invalid_image

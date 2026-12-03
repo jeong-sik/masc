@@ -92,11 +92,12 @@ let handle_get state reqd target =
 
 type renderer =
   authority:Keeper_generate_image.postcard_authority -> base_path:string -> keeper:string ->
+  reserve_dispatch:(unit -> (unit, Renderer.postcard_dispatch_error) result) ->
   read_claim:(unit -> (string, Renderer.postcard_memory_error) result) -> unit ->
   (string * string, Renderer.postcard_error) result
 
-(* Reserve only simultaneous requests for the same edition in this process.
-   Store.add keeps committed editions immutable on disk. *)
+(* The in-process marker distinguishes a concurrent request from a
+   durable reservation left by an interrupted request. *)
 let generating = Hashtbl.create 4
 let generating_lock = Mutex.create ()
 
@@ -121,9 +122,11 @@ let ( let* ) = Result.bind
 (* Resolve the credential only for a fresh draw, using the latest admission
    for the original request. Keep the person's account call locked while its
    credential is loaded and used, as for a direct turn of this Keeper. *)
-let render_for_owner ~render ~base_path ~keeper ~read_claim (caller : Auth_gate.authenticated) state =
+let render_for_owner ~render ~base_path ~keeper ~reserve_dispatch ~read_claim
+    (caller : Auth_gate.authenticated) state =
   let render authority =
-    render ~authority ~base_path ~keeper ~read_claim () |> Result.map_error (fun e -> Render_failed e)
+    render ~authority ~base_path ~keeper ~reserve_dispatch ~read_claim ()
+    |> Result.map_error (fun e -> Render_failed e)
   in
   match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper, caller.principal with
   | Some Authz_keeper_state.Operator, _ when Server_auth_context.is_admin_session caller ->
@@ -157,33 +160,66 @@ let render_for_owner ~render ~base_path ~keeper ~read_claim (caller : Auth_gate.
       | result -> result)
   | _ -> Error Not_permitted
 
+let outcome_unknown reqd = error reqd `Conflict "generation_outcome_unknown"
+
 let generate ~render ~reauthorize ~base_path ~keepers_dir reqd target store version_id =
+  let reservation = ref None in
+  let reserve_dispatch () =
+    match Store.reserve store ~version_id with
+    | Ok (Store.Available owned) ->
+      reservation := Some owned;
+      Ok ()
+    | Ok (Store.Completed _) -> Error Renderer.Edition_already_completed
+    | Ok Store.Outcome_unknown -> Error Renderer.Outcome_unknown
+    | Error _ -> Error Renderer.Reservation_unavailable
+  in
+  let release_before_dispatch respond =
+    match !reservation with
+    | None -> respond ()
+    | Some owned ->
+      match Store.release_before_dispatch owned with
+      | Ok () -> respond ()
+      | Error _ -> store_error reqd Store.Store_failure
+  in
   let read_claim () =
     current_fact ~keepers_dir target |> Result.map (fun (fact : Types.fact) -> fact.claim)
   in
   let draw caller authz =
-    match render_for_owner ~render ~base_path ~keeper:target.keeper ~read_claim caller authz with
+    match
+      render_for_owner ~render ~base_path ~keeper:target.keeper ~reserve_dispatch ~read_claim
+        caller authz
+    with
     | Error Not_permitted -> error reqd `Forbidden "generation_not_permitted"
     | Error Personal_generator_unavailable -> error reqd `Service_unavailable "personal_generator_unavailable"
     | Error Provider_account_busy -> error reqd `Conflict "provider_account_busy"
     | Error (Render_failed Renderer.Generator_unavailable) -> error reqd `Service_unavailable "generator_unavailable"
+    | Error (Render_failed Renderer.Provider_not_dispatched) ->
+      release_before_dispatch (fun () -> error reqd `Service_unavailable "generator_unavailable")
     | Error (Render_failed Renderer.Equipment_unavailable) -> error reqd `Service_unavailable "equipment_unavailable"
-    | Error (Render_failed Renderer.Generation_failed) -> error reqd `Bad_gateway "generation_failed"
+    | Error (Render_failed Renderer.Generation_failed) -> outcome_unknown reqd
     | Error (Render_failed Renderer.Invalid_image) -> error reqd `Bad_gateway "invalid_generated_image"
-    | Error (Render_failed (Renderer.Memory_read_refused reason)) -> memory_error reqd reason
+    | Error (Render_failed (Renderer.Memory_read_refused reason)) ->
+      release_before_dispatch (fun () -> memory_error reqd reason)
+    | Error (Render_failed (Renderer.Dispatch_refused Renderer.Edition_already_completed)) ->
+      inventory reqd (Store.list store)
+    | Error (Render_failed (Renderer.Dispatch_refused Renderer.Outcome_unknown)) -> outcome_unknown reqd
+    | Error (Render_failed (Renderer.Dispatch_refused Renderer.Reservation_unavailable)) ->
+      store_error reqd Store.Store_failure
     | Ok (mime_type, bytes) ->
       reauthorize (fun _caller _state ->
         with_current ~keepers_dir reqd target (fun _ ->
-          inventory reqd (Store.add store ~version_id ~mime_type ~bytes)))
+          match !reservation with
+          | None -> store_error reqd Store.Store_failure
+          | Some owned -> inventory reqd (Store.complete owned ~mime_type ~bytes)))
   in
   with_generation (base_path, target.keeper, target.memory_id, version_id) reqd (fun () ->
-    match Store.list store with
-    | Error reason -> store_error reqd reason
-    | Ok gallery ->
-      with_current ~keepers_dir reqd target (fun _ ->
-        reauthorize (fun caller authz ->
-          if List.mem version_id gallery.versions then inventory reqd (Ok gallery)
-          else draw caller authz)))
+    with_current ~keepers_dir reqd target (fun _ ->
+      reauthorize (fun caller authz ->
+        match Store.generation_status store ~version_id with
+        | Error reason -> store_error reqd reason
+        | Ok (Store.Completed gallery) -> inventory reqd (Ok gallery)
+        | Ok Store.Outcome_unknown -> outcome_unknown reqd
+        | Ok (Store.Available ()) -> draw caller authz)))
 
 let handle_post ?render ~reauthorize state reqd target body =
   let config = Mcp_server.workspace_config state in
@@ -201,9 +237,9 @@ let handle_post ?render ~reauthorize state reqd target body =
         | Selected -> inventory reqd (Store.select store ~version_id)
         | Image _ -> error reqd `Method_not_allowed "method_not_allowed"
         | Gallery ->
-          let configured_renderer ~authority ~base_path ~keeper ~read_claim () =
+          let configured_renderer ~authority ~base_path ~keeper ~reserve_dispatch ~read_claim () =
             Renderer.render_postcard ?net:state.Mcp_server.net ?clock:state.clock
-              ~authority ~base_path ~keeper ~read_claim ()
+              ~authority ~base_path ~keeper ~reserve_dispatch ~read_claim ()
           in
           let render = Option.value render ~default:configured_renderer in
           generate ~render ~reauthorize ~base_path:config.base_path ~keepers_dir

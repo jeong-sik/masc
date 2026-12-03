@@ -469,6 +469,9 @@ let test_memory_postcards () =
   let first = "65bc6f80-4d6f-47cb-814d-406096c65431" in
   let second = "0cd8e6a6-43c6-4e61-8ae8-92c4fbf8e3e6" in
   let third = "532cc8f3-a2d6-43e6-83d0-5523d84ede17" in
+  let uncertain = "f87f4d56-faf9-4f1c-bf87-556a0736526e" in
+  let retryable = "cb580453-06d1-4b56-986b-14d837670643" in
+  let late_result = "d73c7c10-cf40-4053-824c-1dd97e320b2e" in
   let image id = path ^ "/" ^ id ^ "/image" in
   let body id = Yojson.Safe.to_string (`Assoc [ "version_id", `String id ]) in
   let png_a = Base64.decode_exn
@@ -477,24 +480,29 @@ let test_memory_postcards () =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" in
   let mutate = request ~router ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx) in
   let render ?(target = target) ?(claim = personal_claim) ?refuse_on
-      ?(before_dispatch = Fun.id) ?(expect_send = true) id bytes during =
+      ?(before_dispatch = Fun.id) ?send_failure ?(expect_send = true) id bytes during =
     let drawn = ref false in
     let sent = ref false in
-    let render ~authority ~base_path:base ~keeper ~read_claim () =
+    let render ~authority ~base_path:base ~keeper ~reserve_dispatch ~read_claim () =
       (match authority with
        | Keeper_generate_image.Operator -> ()
        | Keeper_generate_image.Personal _ -> fail "operator Keeper rendered on a personal runtime");
       check string "workspace" base_path base;
       check string "keeper" keeper_name keeper;
       drawn := true;
-      before_dispatch ();
-      match read_claim () with
-      | Error reason -> Error (Keeper_generate_image.Memory_read_refused reason)
-      | Ok resolved_claim ->
-        sent := true;
-        check string "selected memory" claim resolved_claim;
-        during ();
-        Ok ("image/png", bytes)
+      match reserve_dispatch () with
+      | Error reason -> Error (Keeper_generate_image.Dispatch_refused reason)
+      | Ok () ->
+        before_dispatch ();
+        match read_claim () with
+        | Error reason -> Error (Keeper_generate_image.Memory_read_refused reason)
+        | Ok resolved_claim ->
+          sent := true;
+          check string "selected memory" claim resolved_claim;
+          during ();
+          match send_failure with
+          | None -> Ok ("image/png", bytes)
+          | Some reason -> Error reason
     in
     let result = exchange
         ~handler:(fun reqd ->
@@ -545,12 +553,28 @@ let test_memory_postcards () =
   let status, retry = mutate ~body:(body second) "POST" path in
   check int "retry a committed version with the real renderer unavailable" 200 status;
   check string "no extra edition" (body_text gallery) (body_text retry);
+  let check_unknown ~message (status, raw) =
+    check int message 409 status;
+    check string "same version is marked uncertain" "generation_outcome_unknown"
+      Yojson.Safe.Util.(json_body raw |> member "error" |> to_string)
+  in
+  check_unknown ~message:"the lost result cannot be retried"
+    (render ~send_failure:Keeper_generate_image.Generation_failed uncertain png_b Fun.id);
+  check_unknown ~message:"a later request does not start another draw"
+    (mutate ~body:(body uncertain) "POST" path);
+  check_unknown ~message:"a completed provider call denied at publication cannot be repeated"
+    (mutate ~body:(body third) "POST" path);
+  check int "a typed pre-dispatch failure releases the edition" 503
+    (fst (render ~send_failure:Keeper_generate_image.Provider_not_dispatched retryable png_b Fun.id));
+  check int "same edition can retry when no request was sent" 200
+    (fst (render retryable png_b Fun.id));
   let status, raw = get ~router ~headers:admin (image first) in
   check int "reopened" 200 status;
   check string "exact saved bytes" png_a (body_text raw);
   check bool "private image not cached" true (contains ~needle:"cache-control: no-store" (String.lowercase_ascii raw));
   check bool "worker denied" true (fst (get ~router ~headers:worker (image first)) = 403);
-  check int "cannot select unknown version" 404 (fst (mutate ~body:(body third) "POST" (path ^ "/selected")));
+  check int "cannot select unknown version" 404
+    (fst (mutate ~body:(body uncertain) "POST" (path ^ "/selected")));
   let wrong_workspace = `Assoc [ "version_id", `String second; "expected_workspace",
     `Assoc [ "base_path", `String "/another"; "masc_root", `String "/another/.masc" ] ] in
   check int "wrong workspace cannot select" 409
@@ -576,8 +600,13 @@ let test_memory_postcards () =
     let store = require_ok (fun _ -> "invalid person memory") (Store.scope ~base_path ~keeper:name ~memory_id) in
     let existing = require_ok (fun _ -> "cannot read gallery") (Store.list store) in
     check (list string) "unconfigured owner produced no edition" [] existing.versions;
+    let reservation =
+      match require_ok (fun _ -> "cannot reserve edition") (Store.reserve store ~version_id:first) with
+      | Store.Available reservation -> reservation
+      | Store.Completed _ | Store.Outcome_unknown -> fail "a fresh edition is required"
+    in
     ignore (require_ok (fun _ -> "cannot seed a saved image")
-      (Store.add store ~version_id:first ~mime_type:"image/png" ~bytes:png_a));
+      (Store.complete reservation ~mime_type:"image/png" ~bytes:png_a));
     check int "owner can replay existing edition without provider" 200 (fst (owner_post ~body:(body first) "POST" person_path));
     check int "owner can select existing edition without provider" 200
       (fst (owner_post ~body:(body first) "POST" (person_path ^ "/selected"))));
@@ -595,7 +624,7 @@ let test_memory_postcards () =
             ~before_dispatch:(retract ~plan_id:"retract-before-dispatch" ordinary_id)
             third png_b Fun.id));
   check int "removed while generating" 404
-    (fst (render third png_b (retract ~plan_id:"retract-during-render" memory_id)));
+    (fst (render late_result png_b (retract ~plan_id:"retract-during-render" memory_id)));
   check int "removed memory hides saved bytes" 404 (fst (get ~router ~headers:admin (image first)));
   let open Keeper_memory_postcard_store in
   let scoped base_path =
@@ -603,7 +632,7 @@ let test_memory_postcards () =
   in
   let store = scoped base_path in
   let stored = require_ok (fun _ -> "cannot read store") (Keeper_memory_postcard_store.list store) in
-  check (Alcotest.list string) "late raster was not committed" [first; second] stored.versions;
+  check (Alcotest.list string) "late and uncertain rasters are absent" [first; second; retryable] stored.versions;
   let other = Filename.temp_dir "postcard-workspace" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree other) (fun () ->
     check bool "same owner and memory in a different workspace have no postcard" true

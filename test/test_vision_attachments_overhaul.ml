@@ -499,10 +499,11 @@ supports-image-input = true
   in
   let postcard_claim = "I wrapped the brass lantern in cobalt-blue paper." in
   let read_claim () = Ok postcard_claim in
+  let reserve_dispatch () = Ok () in
   let postcard ?(authority = Keeper_generate_image.Operator) ?(candidates = [endpoint_target])
-      ?(read_claim = read_claim) generate_endpoint =
+      ?(reserve_dispatch = reserve_dispatch) ?(read_claim = read_claim) generate_endpoint =
     Keeper_generate_image.render_postcard ~authority ~base_path:base_dir ~keeper:meta.name
-      ~read_claim ~candidates ~generate_endpoint
+      ~reserve_dispatch ~read_claim ~candidates ~generate_endpoint
       ~clock:(Eio.Stdenv.clock env) ~net:(Eio.Stdenv.net env) ()
   in
   let png = match Rgb_png.encode ~width:1 ~height:1 ~rgb:"abc" with
@@ -534,7 +535,7 @@ supports-image-input = true
   in
   check bool "no implicit retry for a private claim" true
     (postcard ~candidates:[endpoint_target; endpoint_target] unavailable =
-     Error Keeper_generate_image.Generator_unavailable);
+     Error Keeper_generate_image.Generation_failed);
   check int "only one candidate received the claim" 1 !postcard_calls;
   let forged_authority =
     Keeper_generate_image.Personal (Runtime_account_access.Operator_call, rt_openai)
@@ -547,6 +548,17 @@ supports-image-input = true
     (postcard ~read_claim:retracted unavailable =
        Error (Keeper_generate_image.Memory_read_refused Keeper_generate_image.Memory_not_found));
   check int "retraction never invokes the endpoint" 1 !postcard_calls;
+  let already_reserved () = Error Keeper_generate_image.Outcome_unknown in
+  check bool "unknown dispatch cannot reach the endpoint" true
+    (postcard ~reserve_dispatch:already_reserved unavailable =
+       Error (Keeper_generate_image.Dispatch_refused Keeper_generate_image.Outcome_unknown));
+  check int "refused reservation never invokes the endpoint" 1 !postcard_calls;
+  let no_connection ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _ =
+    Error (Llm_provider.Http_client.Connect_failed
+             { message = "fixture connection refused"; kind = Connection_refused })
+  in
+  check bool "only explicit connect failure proves no dispatch" true
+    (postcard no_connection = Error Keeper_generate_image.Provider_not_dispatched);
   let exec =
     Keeper_generate_image.handle_with_outcome
       ~base_path:base_dir
@@ -634,7 +646,7 @@ supports-image-input = true
   let render_in_turn ~read_claim ~complete_in_turn =
     Keeper_generate_image.render_postcard ~authority:Operator
       ~candidates:[in_turn_target] ~complete_in_turn
-      ~base_path:base_dir ~keeper:meta.name ~read_claim
+      ~base_path:base_dir ~keeper:meta.name ~reserve_dispatch ~read_claim
       ~clock:(Eio.Stdenv.clock env) ~net:(Eio.Stdenv.net env) ()
   in
   (match render_in_turn ~read_claim ~complete_in_turn:postcard_in_turn with
@@ -649,6 +661,15 @@ supports-image-input = true
   check bool "an unreadable memory cannot reach the in-turn provider" true
     (render_in_turn ~read_claim:unavailable_memory ~complete_in_turn:unexpected_send =
        Error (Keeper_generate_image.Memory_read_refused Keeper_generate_image.Memory_unavailable));
+  let in_turn_failure error ~sw:_ ~net:_ ~clock:_ ~config:_ ~messages:_ ?tools:_ () = Error error in
+  check bool "an indeterminate in-turn connection failure retains the reservation" true
+    (render_in_turn ~read_claim ~complete_in_turn:(in_turn_failure
+       (Llm_provider.Http_client.Connect_failed { message = "fixture"; kind = Connection_refused })) =
+     Error Keeper_generate_image.Generation_failed);
+  check bool "an in-turn timeout before admission proves no dispatch" true
+    (render_in_turn ~read_claim ~complete_in_turn:(in_turn_failure
+       (Llm_provider.Http_client.TimeoutError { message = "fixture"; phase = Queue })) =
+     Error Keeper_generate_image.Provider_not_dispatched);
   let exec_in_turn =
     Keeper_generate_image.handle_with_outcome
       ~base_path:base_dir

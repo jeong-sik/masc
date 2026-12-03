@@ -65,6 +65,7 @@ val handle_with_outcome
   -> Keeper_tool_execution.t
 
 type postcard_memory_error = Memory_not_found | Memory_unavailable
+type postcard_dispatch_error = Edition_already_completed | Outcome_unknown | Reservation_unavailable
 
 type postcard_error =
   | Generator_unavailable
@@ -72,6 +73,8 @@ type postcard_error =
   | Invalid_image
   | Equipment_unavailable
   | Memory_read_refused of postcard_memory_error
+  | Dispatch_refused of postcard_dispatch_error
+  | Provider_not_dispatched
 
 type postcard_authority =
   | Operator
@@ -89,10 +92,12 @@ val render_postcard
   -> base_path:string
   -> keeper:string
   -> authority:postcard_authority
+  -> reserve_dispatch:(unit -> (unit, postcard_dispatch_error) result)
   -> read_claim:(unit -> (string, postcard_memory_error) result)
   -> unit
   -> (string * string, postcard_error) result
 (** Render one edition using the Keeper's recorded outfit. Call [read_claim]
-    after provider preparation to obtain current authorized source material. General clients with machine-read tools are excluded.
+    after a successful [reserve_dispatch], once the provider is ready for
+    the current source material. General clients with machine-read tools are excluded.
     Returns (sniffed MIME type, original bytes)
     directly to the private caller. No chat attachment is created. *)

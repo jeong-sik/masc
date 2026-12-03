@@ -5,12 +5,17 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--binary', required=True)
 args, remaining = parser.parse_known_args()
 BINARY = str(Path(args.binary).resolve())
+# The port masc ships for a workspace with no connection.toml of its own; the
+# binary under test embeds this same file.
+SHIPPED_PORT = tomllib.loads(
+    (Path(__file__).resolve().parents[1] / 'config' / 'connection.toml').read_text())['server']['http_port']
 
 class WorkspacePort(unittest.TestCase):
     def setUp(self):
@@ -44,7 +49,7 @@ class WorkspacePort(unittest.TestCase):
         self.assertEqual(self.connection('--port', '19233', env=env)['port'], 19233)
         other = self.root / 'other'
         other.mkdir()
-        self.assertNotEqual(self.command('workspace-connection', '--base-path', str(other))['port'], 19231)
+        self.assertEqual(self.command('workspace-connection', '--base-path', str(other))['port'], SHIPPED_PORT)
         self.assertFalse((other / '.masc').exists())
 
     def test_save_preserves_unrelated_config_and_invalid_values_do_not_fall_back(self):

@@ -1,15 +1,16 @@
 type port = int
-type error = Invalid_port | Invalid_configuration | Configuration_unavailable | Write_failed
+type error = Invalid_port | Invalid_configuration | Configuration_unavailable | Write_failed | Shipped_port_unavailable
 open Result.Syntax
 let error_message = function
   | Invalid_port -> "The HTTP port must be an integer from 1 through 65535."
   | Invalid_configuration -> "The workspace connection.toml has an invalid server.http_port. Repair it or supply --port."
   | Configuration_unavailable -> "The workspace connection configuration could not be read safely."
   | Write_failed -> "The selected HTTP port could not be saved durably. Supply --port on the next connection."
+  | Shipped_port_unavailable -> "This masc build ships no valid server.http_port in config/connection.toml. Supply --port or MASC_HTTP_PORT."
 let port n = if n > 0 && n <= 65535 then Ok n else Error Invalid_port
 let to_int n = n
 let path base_path =
-  Filename.concat (Filename.concat (Common.masc_dir_from_base_path ~base_path) "config") "connection.toml"
+  Filename.concat (Filename.concat (Common.masc_dir_from_base_path ~base_path) "config") Common.workspace_connection_file
 let parse text =
   match Otoml.Parser.from_string_result text with
   | Error _ -> Error Invalid_configuration
@@ -35,6 +36,16 @@ let snapshot file =
     |> Result.map_error (fun _ -> Configuration_unavailable)
   with Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
      | Unix.Unix_error _ -> Error Configuration_unavailable
+(* The copy of config/connection.toml embedded in the binary: the last place
+   [resolve] looks, so the port a fresh workspace gets is written in TOML, not
+   here. *)
+let shipped () =
+  match Embedded_config.read Common.workspace_connection_file with
+  | None -> Error Shipped_port_unavailable
+  | Some text ->
+    (match parse text with
+     | Ok (Some value) -> Ok value
+     | Ok None | Error _ -> Error Shipped_port_unavailable)
 let read ~base_path =
   let* file = snapshot (path base_path) in
   match file with None -> Ok None | Some value -> parse value.Fs_compat.content
@@ -46,7 +57,7 @@ let resolve ~base_path ~cli ~environment =
     | Some value -> (match int_of_string_opt value with Some n -> port n | None -> Error Invalid_port)
     | None ->
       let* stored = match base_path with None -> Ok None | Some base_path -> read ~base_path in
-      match stored with Some value -> Ok value | None -> port Masc_network_defaults.masc_http_default_port
+      match stored with Some value -> Ok value | None -> shipped ()
 let save ~base_path ~port =
   let file = path base_path in
   try

@@ -56,6 +56,12 @@ val default_keepers_dirname : string
 (** Config-tree directory holding the roster a fresh workspace starts with.
     Distinct from {!keepers_runtime_dirname}, which is where it lands. *)
 
+val workspace_connection_file : string
+(** ["connection.toml"]: a workspace's desired HTTP port under its config root,
+    and the name of the copy shipped in the embedded [config/] tree. masc reads
+    the shipped copy in place when a workspace has no file of its own, and never
+    seeds it: a workspace's own file records a port that was chosen for it. *)
+
 val seeds_into_fresh_config_root : string -> bool
 (** Whether a distribution config asset may be written into a fresh runtime
     config root {b verbatim}. Takes an asset path relative to the embedded
@@ -67,8 +73,10 @@ val seeds_into_fresh_config_root : string -> bool
     shipped examples autoboot into a sandbox the host may not have — for
     {!default_keepers_dirname}, which seeds under a different name and so is
     routed through {!fresh_config_root_keeper_seed_target}, for [dune], a
-    build input rather than runtime config, and for [keeper.env], the retired
-    deploy-time credential file, which must never seed fresh roots. *)
+    build input rather than runtime config, for [keeper.env], the retired
+    deploy-time credential file, which must never seed fresh roots, and for the
+    top-level {!workspace_connection_file}, which is read from the binary in
+    place. *)
 
 val fresh_config_root_keeper_seed_target : string -> string option
 (** Where a {!default_keepers_dirname} asset lands in a fresh config root:

@@ -64,6 +64,11 @@ let keepers_runtime_dirname = "keepers"
    into fresh roots with its API keys. *)
 let default_keepers_dirname = "keepers-default"
 
+(* A workspace's desired HTTP port, and the shipped copy masc reads when a
+   workspace has none. The shipped copy is read in place, never seeded: a
+   workspace's own file records a port that was chosen for it. *)
+let workspace_connection_file = "connection.toml"
+
 let first_path_segment rel =
   match String.index_opt rel '/' with
   | Some i -> String.sub rel 0 i
@@ -73,6 +78,7 @@ let seeds_into_fresh_config_root rel =
   let first_segment = first_path_segment rel in
   (not (String.equal (Filename.basename rel) "dune"))
   && (not (String.equal (Filename.basename rel) "keeper.env"))
+  && (not (String.equal rel workspace_connection_file))
   && (not (String.equal first_segment keepers_runtime_dirname))
   && not (String.equal first_segment default_keepers_dirname)
 

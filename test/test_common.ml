@@ -200,6 +200,14 @@ let test_seeds_rejects_retired_keeper_env () =
   check bool "nested keeper.env" false
     (Common.seeds_into_fresh_config_root "prompts/keeper.env")
 
+(* The shipped connection.toml is read from the binary in place. Seeding it
+   would make a workspace that never chose a port look as if it had one. *)
+let test_seeds_rejects_shipped_connection () =
+  check bool "top-level connection.toml" false
+    (Common.seeds_into_fresh_config_root Common.workspace_connection_file);
+  check bool "a nested connection.toml is ordinary config" true
+    (Common.seeds_into_fresh_config_root "prompts/connection.toml")
+
 (* "keepers" is rejected as a whole segment, not as a prefix: a directory that
    merely starts with those letters is ordinary distribution config. The one
    exception is [keepers-default], which is rejected here because it seeds under
@@ -266,6 +274,8 @@ let () =
       test_case "rejects dune files" `Quick test_seeds_rejects_dune_files;
       test_case "rejects the retired keeper.env" `Quick
         test_seeds_rejects_retired_keeper_env;
+      test_case "rejects the shipped connection.toml" `Quick
+        test_seeds_rejects_shipped_connection;
       test_case "rejects the default roster verbatim" `Quick
         test_seeds_rejects_default_roster_verbatim;
       test_case "default roster seeds into the keepers dir" `Quick

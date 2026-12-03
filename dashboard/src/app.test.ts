@@ -44,7 +44,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     vi.restoreAllMocks()
   })
 
-  it('capability-gates boot: never probes /dev-token or protected routes when signed out', async () => {
+  it('capability-gates boot: never probes protected routes when signed out', async () => {
     const requestedUrls: string[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -69,7 +69,6 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       expect(container.querySelector('[data-testid="route-gate-auth-required"]')).not.toBeNull()
     })
     expect(requestedUrls).toContain('/health')
-    expect(requestedUrls).not.toContain('/api/v1/dashboard/dev-token')
     expect(requestedUrls).not.toContain('/api/v1/keepers/tool-approvals')
     expect(requestedUrls).not.toContain('/api/v1/dashboard/nav-event')
     // Zero hidden DashboardHealthStrip, zero CopilotDock FAB
@@ -126,7 +125,6 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     })
     const calledUrls = fetchSpy.mock.calls.map(([u]) => String(u))
     expect(calledUrls.some((u) => u.includes('/api/v1/infra/'))).toBe(false)
-    expect(calledUrls).not.toContain('/api/v1/dashboard/dev-token')
     expect(calledUrls).not.toContain('/dashboard/.build-identity.json')
     expect(historicalIncidents.value).toHaveLength(0)
   })

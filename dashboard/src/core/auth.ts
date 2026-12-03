@@ -4,7 +4,7 @@
  * Invariants:
  * - Closed 5-variant union `AuthSession` (fail-closed; zero `Single_user` or `readsSharedSource` modes).
  * - `/health`: accepts absent or `"Multi_account"` `account_mode`; rejects `"Single_user"` or unknown
- *   values as `unavailable`. Never probes `/api/v1/dashboard/dev-token` or `?token=` URL params.
+ *   values as `unavailable`. Never reads `?token=` URL params.
  * - `/auth/session`: cookie-authenticated same-origin session with CSRF header protection; tolerates
  *   absent or `false` `reads_shared_source` and rejects `true` fail-closed.
  * - `/api/v1/auth/whoami`: strict closed `UserRole = 'admin' | 'worker' | 'player'` (unknown roles

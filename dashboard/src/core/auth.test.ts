@@ -47,7 +47,7 @@ describe('core/auth', () => {
     vi.restoreAllMocks()
   })
 
-  it('reads GET /health + GET /auth/session + GET /api/v1/auth/whoami for Admin, Worker, Player, and signed-out states without probing dev-token or ?token=', async () => {
+  it('reads GET /health + GET /auth/session + GET /api/v1/auth/whoami for Admin, Worker, Player, and signed-out states without reading ?token=', async () => {
     window.history.replaceState(null, '', '/dashboard/?token=ignored-legacy-param#/pulse')
     const calls: string[] = []
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -90,7 +90,6 @@ describe('core/auth', () => {
     expect(canAccessMemberWorkspace(session)).toBe(true)
     expect(getActiveCsrfToken()).toBe('csrf-val-1')
     expect(calls).toEqual(['/health', '/auth/session', '/api/v1/auth/whoami'])
-    expect(calls).not.toContain('/api/v1/dashboard/dev-token')
     expect(calls).not.toContain('/api/v1/dashboard/shell')
 
     // Absent account_mode on /health is accepted; Worker role has member access but not admin
@@ -342,7 +341,7 @@ describe('core/auth', () => {
           live: true,
           ready: true,
           phase: 'ready',
-          auth_methods: { google: false, github: false, local_operator: true, dev_token: false },
+          auth_methods: { google: false, github: false, local_operator: true },
           workspace_id: 'ws-initial',
         })
       }
@@ -397,7 +396,7 @@ describe('core/auth', () => {
           live: true,
           ready: true,
           phase: 'ready',
-          auth_methods: { google: false, github: false, local_operator: true, dev_token: false },
+          auth_methods: { google: false, github: false, local_operator: true },
           workspace_id: 'ws-initial',
         })
       }

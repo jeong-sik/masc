@@ -91,6 +91,9 @@ type phase =
 
 type input =
   | Frame of Received_frame.t
+  | Unrecognized_frame of Received_frame.unrecognized
+      (** A frame a newer server added: its position counts as shown, and
+          nothing is drawn. *)
   | Malformed_event of Received_frame.stream_error
   | Disconnected
       (** The POST ended without the run's end: the server closed the stream,

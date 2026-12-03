@@ -58,18 +58,66 @@ let responses_open_with_run_started () =
       | [] -> Alcotest.failf "%s has no frames" name)
     (Fixtures.responses ())
 
+let run_error = {|{"type":"RUN_ERROR","timestamp":1,"message":"m"}|}
+
+let custom ?(name = "masc.KEEPER_TURN_STARTED") ?(metadata = {|,"metadata":{"masc":{"threadId":"keeper:imp"}}|}) () =
+  Printf.sprintf {|{"type":"CUSTOM","timestamp":1,"name":%S,"value":{}%s}|} name metadata
+
+let event ?id data : Sse.event = { name = None; id; data }
+
 let refusals () =
-  let refused name (event : Sse.event) =
+  let refused name event =
     match Received_frame.of_event event with
-    | Ok _ -> Alcotest.failf "%s decoded" name
+    | Ok (Frame _) -> Alcotest.failf "%s decoded" name
+    | Ok (Unrecognized _) -> Alcotest.failf "%s taken as unrecognized" name
     | Error _ -> ()
   in
-  refused "an id that is no position"
-    { name = None; id = Some "x"; data = {|{"type":"RUN_ERROR","timestamp":1,"message":"m"}|} };
-  refused "not JSON" { name = None; id = None; data = "{" };
-  refused "an unknown frame type" { name = None; id = None; data = {|{"type":"NOPE","timestamp":1}|} };
-  refused "a known type missing a field"
-    { name = None; id = None; data = {|{"type":"RUN_ERROR","timestamp":1}|} }
+  refused "an id that is no position" (event ~id:"x" run_error);
+  refused "not JSON" (event "{");
+  refused "a known type missing a field" (event {|{"type":"RUN_ERROR","timestamp":1}|});
+  refused "junk after the frame" (event (run_error ^ " x"));
+  refused "two frames in one data" (event (run_error ^ "\n" ^ run_error));
+  refused "bytes that are not UTF-8"
+    (event ({|{"type":"RUN_ERROR","timestamp":1,"message":"ok |} ^ "\xff\xfe" ^ {| bad"}|}));
+  refused "a CUSTOM with an unknown name and no metadata" (event (custom ~name:"masc.KEEPER_NEW_THING" ~metadata:"" ()));
+  refused "a known kind with a stray unknown name" (event {|{"type":"RUN_ERROR","timestamp":1,"name":"x"}|})
+
+let unrecognized_name =
+  Alcotest.testable
+    (fun ppf -> function
+      | Received_frame.Kind name -> Format.fprintf ppf "Kind %s" name
+      | Custom_name name -> Format.fprintf ppf "Custom_name %s" name)
+    ( = )
+
+let newer_names () =
+  let unrecognized name expected event =
+    match Received_frame.of_event event with
+    | Ok (Unrecognized { name = got; position }) ->
+      Alcotest.check unrecognized_name name expected got;
+      position
+    | Ok (Frame _) -> Alcotest.failf "%s decoded as a known frame" name
+    | Error error -> Alcotest.failf "%s refused: %s" name (Fixtures.stream_error_message error)
+  in
+  let position = unrecognized "a kind added later" (Kind "STEP_STARTED") (event ~id:"3:0" {|{"type":"STEP_STARTED","timestamp":1}|}) in
+  Alcotest.(check bool) "keeps its position" true (position = Some { Received_frame.seq = 3; ordinal = 0 });
+  ignore
+    (unrecognized "a CUSTOM name added later" (Custom_name "masc.KEEPER_NEW_THING")
+       (event (custom ~name:"masc.KEEPER_NEW_THING" ())));
+  match Received_frame.of_event (event (custom ())) with
+  | Ok (Frame { frame = Custom _; _ }) -> ()
+  | Ok
+      (Frame
+        {
+          frame =
+            ( Run_started _ | Run_finished _ | Run_error _ | Text_message_start _ | Text_message_content _
+            | Text_message_end _ | Reasoning_start _ | Reasoning_message_start _ | Reasoning_message_content _
+            | Reasoning_message_end _ | Reasoning_end _ | Tool_call_start _ | Tool_call_args _ | Tool_call_end _
+            | Messages_snapshot _ );
+          _;
+        })
+  | Ok (Unrecognized _)
+  | Error _ ->
+    Alcotest.fail "a known CUSTOM did not decode as Custom"
 
 let () =
   Alcotest.run "received_frame"
@@ -85,4 +133,5 @@ let () =
           Alcotest.test_case "RUN_STARTED first" `Quick responses_open_with_run_started;
         ] );
       ("refusals", [ Alcotest.test_case "not frames" `Quick refusals ]);
+      ("newer names", [ Alcotest.test_case "unrecognized, not refused" `Quick newer_names ]);
     ]

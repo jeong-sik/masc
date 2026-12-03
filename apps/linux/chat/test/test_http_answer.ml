@@ -6,6 +6,7 @@ let input =
   Alcotest.testable
     (fun ppf -> function
       | Chat_operation.Frame _ -> Format.pp_print_string ppf "Frame"
+      | Unrecognized_frame _ -> Format.pp_print_string ppf "Unrecognized_frame"
       | Malformed_event _ -> Format.pp_print_string ppf "Malformed_event"
       | Disconnected -> Format.pp_print_string ppf "Disconnected"
       | Unauthorized -> Format.pp_print_string ppf "Unauthorized"

@@ -76,6 +76,7 @@ type phase =
 
 type input =
   | Frame of Received_frame.t
+  | Unrecognized_frame of Received_frame.unrecognized
   | Malformed_event of Received_frame.stream_error
   | Disconnected
   | Unauthorized
@@ -156,8 +157,8 @@ let is_run_started : W.frame -> bool = function
 (* The shown set with this frame added, or [None] when the screen already
    showed it. A set of positions, not the largest seen: a frame the server
    failed to journal goes out live only and can come after a larger seq. *)
-let add_position shown (received : Received_frame.t) =
-  match received.position with
+let add_position shown (position : Received_frame.position option) =
+  match position with
   | None -> Some shown
   | Some position ->
     if Position_set.mem position shown.received then None
@@ -179,7 +180,7 @@ let receive t (received : Received_frame.t) attempt =
     }
   in
   let t = { t with phase = Streaming attempt } in
-  match add_position t.shown received with
+  match add_position t.shown received.position with
   | None -> (t, [])
   | Some shown -> (
     match add_ended_item shown received with
@@ -208,10 +209,23 @@ let receive t (received : Received_frame.t) attempt =
       | Custom _ ->
         (t, [ Show received.frame ])))
 
+(* A frame this build cannot read moves the journal on like any other:
+   it counts as shown, so a resume neither asks for it again nor stalls
+   on it. The app draws nothing for it, as the Swift client. *)
+let skip t (unrecognized : Received_frame.unrecognized) attempt =
+  let attempt =
+    { attempt with journal_frame_arrived = attempt.journal_frame_arrived || Option.is_some unrecognized.position }
+  in
+  let t = { t with phase = Streaming attempt } in
+  match add_position t.shown unrecognized.position with
+  | None -> (t, [])
+  | Some shown -> ({ t with shown }, [])
+
 let handle t input =
   match (t.phase, input) with
   (* A POST is open. *)
   | Streaming attempt, Frame received -> receive t received attempt
+  | Streaming attempt, Unrecognized_frame unrecognized -> skip t unrecognized attempt
   | Streaming _, Malformed_event error -> finish t (Malformed error) ~after:[ Close_stream; Reload_history ]
   | Streaming attempt, Disconnected ->
     (* A stream that brought a journal frame made progress, so the count
@@ -243,12 +257,16 @@ let handle t input =
   | Looking_up _, Refused ->
     (* The server will not say, so neither sending again nor 「보내지 않음」 is safe. *)
     finish t Unconfirmed ~after:[ Reload_history ]
-  | Looking_up _, (Frame _ | Malformed_event _ | Disconnected) ->
+  | Looking_up _, (Frame _ | Unrecognized_frame _ | Malformed_event _ | Disconnected) ->
     (* No POST is open while looking up. *)
     (t, [])
   (* Waiting for sign-in; the app restores the record after it. *)
-  | Signed_out, (Frame _ | Malformed_event _ | Disconnected | Unauthorized | Refused | Looked_up _ | Lookup_failed) ->
+  | Signed_out,
+    ( Frame _ | Unrecognized_frame _ | Malformed_event _ | Disconnected | Unauthorized | Refused | Looked_up _
+    | Lookup_failed ) ->
     (t, [])
   (* Over; the record is gone. *)
-  | Ended _, (Frame _ | Malformed_event _ | Disconnected | Unauthorized | Refused | Looked_up _ | Lookup_failed) ->
+  | Ended _,
+    ( Frame _ | Unrecognized_frame _ | Malformed_event _ | Disconnected | Unauthorized | Refused | Looked_up _
+    | Lookup_failed ) ->
     (t, [])

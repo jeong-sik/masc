@@ -2040,8 +2040,7 @@ let report_port_announcement_refusal rejection =
    [Authz_activation.auto_bootstrap], writing [0600] [local-operator.{key,session}]
    before re-reading [Authz_boot_mode_read.boot] to confirm [Multi_account]. *)
 type judged =
-  { auth_config : Server_auth_config.t
-  ; booted : Authz_boot_mode_read.multi_account
+  { booted : Authz_boot_mode_read.multi_account
   ; lease : Server_startup_takeover.base_path_lease
   }
 
@@ -2066,7 +2065,7 @@ let judge ~lease ~base_path =
      | Error (first, rest) -> Error (Account_mode_refused (first, rest))
      | Ok (Authz_boot_mode_read.Multi_account multi_account) ->
        (match Authz_activation.resume_initial_operator ~booted:multi_account ~now_ms with
-        | Ok () -> Ok { auth_config; booted = multi_account; lease }
+        | Ok () -> Ok { booted = multi_account; lease }
         | Error detail -> Error (Account_mode_refused (detail, [])))
      | Ok (Authz_boot_mode_read.Needs_auto_bootstrap { base_path = bp; login_clients = _ }) ->
        (match Server_accounts.preflight_operator_keepers ~base_path:bp with
@@ -2093,7 +2092,7 @@ let judge ~lease ~base_path =
                (List.length bootstrapped.operator_keepers);
              (match Authz_boot_mode_read.boot ~base_path:bp ~config_dir ~anonymous_mutations with
               | Ok (Authz_boot_mode_read.Multi_account multi_account) ->
-                Ok { auth_config; booted = multi_account; lease }
+                Ok { booted = multi_account; lease }
               | Ok (Authz_boot_mode_read.Needs_auto_bootstrap _) ->
                 Error
                   (Account_mode_refused
@@ -2104,18 +2103,32 @@ let judge ~lease ~base_path =
 
 let run ~sw ~runtime_sw ~env ~address ~port ~judged ?input_base_path ?on_ready
     ~accept_store_quarantine () =
-  (match Server_auth.configure judged.auth_config with
-   | Ok () -> ()
-   | Error error ->
-     raise
-       (Env_config_core.Config_error
-          (Server_auth.configure_error_to_string error)));
   Provider_diag_log_sink.install ();
   let multi_account = judged.booted in
   apply_runtime_toml
     ~base_path:
       (Env_config_core.normalize_masc_base_path_input
          (Authz_boot_mode_read.multi_account_base_path multi_account));
+  (* Both read here, after runtime.toml is applied: the judgment runs before
+     it, and the workspace's [transport] dev_mutation_origins and [otel] keys
+     are in that file. The judgment's own reading of the auth settings decided
+     the account mode; MASC_ALLOW_ANONYMOUS_MUTATIONS is not in runtime.toml,
+     so this reading agrees with it. *)
+  let auth_config =
+    match Server_auth_config.resolve (Server_auth_config.read_env ()) with
+    | Ok auth_config -> auth_config
+    | Error error ->
+      raise
+        (Env_config_core.Config_error
+           (Server_auth_config.resolve_error_to_string error))
+  in
+  (match Server_auth.configure auth_config with
+   | Ok () -> ()
+   | Error error ->
+     raise
+       (Env_config_core.Config_error
+          (Server_auth.configure_error_to_string error)));
+  Otel_config.load ();
   Web_dashboard.log_bundle_freshness_warning ();
   let engine_state : Mcp_server.server_state option Atomic.t = Atomic.make None in
   let request_authority =

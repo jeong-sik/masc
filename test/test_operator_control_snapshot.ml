@@ -951,7 +951,7 @@ let read_tool_audit config (meta : Keeper_meta_contract.keeper_meta) =
     config
     meta
     ~newest_lines:
-      (Keeper_status_metrics.newest_metrics_lines_result config ~keeper_name:meta.name)
+      (Keeper_status_metrics.newest_metrics_observation config ~keeper_name:meta.name)
 ;;
 
 let test_current_nested_reads_observe_actual_commits_inside_the_request_ttl () =

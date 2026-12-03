@@ -351,8 +351,8 @@ let keepers_json
                     let t_audit = Time_compat.now () in
                     (* The newest metrics lines are asked for once: the tool
                        audit and the recent activity both read them. *)
-                    let newest_metrics_lines =
-                      Keeper_status_metrics.newest_metrics_lines_result
+                    let newest_metrics =
+                      Keeper_status_metrics.newest_metrics_observation
                         config
                         ~keeper_name:meta.name
                     in
@@ -360,7 +360,7 @@ let keepers_json
                       Operator_control_snapshot_tool_audit.read
                         config
                         meta
-                        ~newest_lines:newest_metrics_lines
+                        ~newest_lines:newest_metrics
                     in
                     dt_audit := Time_compat.now () -. t_audit;
                     let status =
@@ -413,8 +413,8 @@ let keepers_json
                         if not include_recent_activity
                         then ["recent_activity", `List []], Dashboard_projection_read.Complete
                         else
-                          match Keeper_status_metrics.recent_activity_lines
-                                  config ~keeper_name:meta.name ~newest_lines:newest_metrics_lines with
+                          let newest_lines = Result.map Keeper_status_metrics.lines_of_observation newest_metrics in
+                          match Keeper_status_metrics.recent_activity_lines config ~keeper_name:meta.name ~newest_lines with
                           | lines ->
                             let parsed, _ =
                               Fs_compat.parse_jsonl_lines

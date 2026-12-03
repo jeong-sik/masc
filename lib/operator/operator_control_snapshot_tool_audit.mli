@@ -20,10 +20,11 @@ type read =
 val read :
   Workspace.config
   -> Keeper_meta_contract.keeper_meta
-  -> newest_lines:(string list, Dated_jsonl.read_error) result
+  -> newest_lines:
+       (Keeper_status_metrics.newest_metrics_observation, Dated_jsonl.read_error) result
   -> read
 (** The audit the Keeper's metrics store holds now. [newest_lines] is what
-    {!Keeper_status_metrics.newest_metrics_lines_result} answered for the
+    {!Keeper_status_metrics.newest_metrics_observation} answered for the
     Keeper: a Keeper row asks that once and gives the answer to this read and
     to its recent activity. The newest turn's audit is read here
     ({!Keeper_status_metrics.latest_tool_audit_snapshot_from_files}).

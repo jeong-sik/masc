@@ -102,7 +102,7 @@ let recent_tools config =
     Operator_control_snapshot_tool_audit.read
       config
       (Lazy.force meta)
-      ~newest_lines:(Keeper_status_metrics.newest_metrics_lines_result config ~keeper_name)
+      ~newest_lines:(Keeper_status_metrics.newest_metrics_observation config ~keeper_name)
   with
   | Operator_control_snapshot_tool_audit.Read audit ->
     audit.Operator_control_snapshot_tool_audit.recent_tool_names
@@ -175,6 +175,69 @@ let test_the_lines_are_the_newest_rows () =
   check answer "the newest rows, oldest first" (Ok newest) (kept config);
   Dated_jsonl.directories_removed ();
   check answer "as the files say" (Ok newest) (kept config)
+;;
+
+let window config =
+  match Keeper_status_metrics.newest_metrics_observation config ~keeper_name with
+  | Ok observation -> observation
+  | Error error -> fail (Dated_jsonl.read_error_to_string error)
+;;
+
+let test_recent_tools_follow_the_observed_window () =
+  with_workspace
+  @@ fun config ->
+  append config (turn 1 "first");
+  let previous = window config in
+  let ready = Atomic.make 0 and start = Atomic.make false in
+  let reader () =
+    Atomic.incr ready;
+    while not (Atomic.get start) do Domain.cpu_relax () done;
+    Keeper_status_metrics.recent_tool_names previous
+  in
+  let first = Domain.spawn reader and second = Domain.spawn reader in
+  while Atomic.get ready < 2 do Domain.cpu_relax () done;
+  Atomic.set start true;
+  append config (turn 2 "second");
+  let current = window config in
+  check (list string) "first reader" [ "first" ] (Domain.join first);
+  check (list string) "second reader" [ "first" ] (Domain.join second);
+  check (list string) "new window" [ "second"; "first" ]
+    (Keeper_status_metrics.recent_tool_names current);
+  remove_day_files config;
+  Dated_jsonl.directories_removed ();
+  check (list string) "after the files go" [] (recent_tools config);
+  check (list string) "the first observation is still its own" [ "first" ]
+    (Keeper_status_metrics.recent_tool_names previous);
+  check (list string) "the other observation is still its own" [ "second"; "first" ]
+    (Keeper_status_metrics.recent_tool_names current)
+;;
+
+let test_a_malformed_row_still_warns_on_each_visit () =
+  with_workspace
+  @@ fun config ->
+  let store = Keeper_types_support.keeper_metrics_store config keeper_name in
+  let month = Filename.concat (Dated_jsonl.base_dir store) "2026-01" in
+  Fs_compat.mkdir_p month;
+  Out_channel.with_open_text (Filename.concat month "01.jsonl") (fun output ->
+    Printf.fprintf output "%s\n  \n{bad\n%s\n"
+      (Yojson.Safe.to_string (turn 1 "older")) (Yojson.Safe.to_string (turn 2 "newer")));
+  let observation = window config in
+  let capture = Filename.concat config.base_path "warnings" in
+  Out_channel.with_open_bin capture (fun output ->
+    flush stderr;
+    let saved = Unix.dup Unix.stderr in
+    Fun.protect
+      ~finally:(fun () -> flush stderr; Unix.dup2 saved Unix.stderr; Unix.close saved)
+      (fun () ->
+         Unix.dup2 (Unix.descr_of_out_channel output) Unix.stderr;
+         for _ = 1 to 2 do
+           check (list string) "valid rows in their original order" [ "newer"; "older" ]
+             (Keeper_status_metrics.recent_tool_names observation)
+         done));
+  let prefix = "[fs_compat] malformed JSONL (operator_tool_audit_keeper_metrics) line 2:" in
+  let warnings = In_channel.with_open_bin capture In_channel.input_lines in
+  check int "one warning per visit with the original row number" 2
+    (List.length (List.filter (String.starts_with ~prefix) warnings))
 ;;
 
 let refused config =
@@ -293,6 +356,14 @@ let () =
             "the lines are the newest rows"
             `Quick
             test_the_lines_are_the_newest_rows
+        ; test_case
+            "concurrent readers retain the window they observed"
+            `Quick
+            test_recent_tools_follow_the_observed_window
+        ; test_case
+            "a malformed row still warns on every visit"
+            `Quick
+            test_a_malformed_row_still_warns_on_each_visit
         ; test_case
             "a store the strict read refuses"
             `Quick

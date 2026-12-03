@@ -11,7 +11,7 @@ type read =
 
 (* The recent-tool walk looks at the newest metrics rows the store keeps as
    text. [newest_lines] is what
-   [Keeper_status_metrics.newest_metrics_lines_result] answered for the
+   [Keeper_status_metrics.newest_metrics_observation] answered for the
    Keeper: the row asks that once and gives the answer to this read and to
    its recent activity. The newest turn's audit is a kept fact of the same
    store.
@@ -19,13 +19,13 @@ type read =
    A fact the store holds is answered from memory. One it does not hold is
    read from the store's files. The answer is kept from then on when the
    process keeps facts, the read succeeds and no append landed while it
-   ran. Otherwise the next call reads the files again: a process that keeps
-   no facts and a store the strict read refuses read them on every call.
-   This read adds no cache and no job of its own to that. *)
+   ran. Otherwise the next call reads the files again. The recent tool names
+   are derived from the successful observation, which can retain them for its
+   next reader. *)
 let read config (meta : Keeper_meta_contract.keeper_meta) ~newest_lines =
   match newest_lines with
   | Error error -> Unreadable (Dated_jsonl.read_error_to_string error)
-  | Ok lines ->
+  | Ok window ->
     (match
        Keeper_status_metrics.latest_tool_audit_snapshot_from_files
          config
@@ -33,9 +33,7 @@ let read config (meta : Keeper_meta_contract.keeper_meta) ~newest_lines =
      with
      | Error error -> Unreadable (Dated_jsonl.read_error_to_string error)
      | Ok latest ->
-       let recent_tool_names =
-         Operator_control_snapshot_tool_names.collect_recent_tool_names lines
-       in
+       let recent_tool_names = Keeper_status_metrics.recent_tool_names window in
        let latest =
          match latest with
          | Some snapshot -> snapshot

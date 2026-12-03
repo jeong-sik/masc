@@ -488,6 +488,11 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
    Keeper’s name-derived style. Press `w` to switch from the portrait to the
    chapel or eclipse scene. Each scene shows the Keeper wearing the current
    outfit or try-on in the selected style. Both controls operate locally.
+   When an item shows `R  Draft request in Chat`, press `R` to prepare a message
+   to the selected Keeper. For a purchase, the draft includes the displayed
+   maximum price in milli-Candles and the equipment slot. An owned item only
+   requests equipping. Review, edit and send the message in Chat. Existing
+   draft text and attachments stay with that Keeper.
 5. **Config** (`Keeper_config`): in-place editor of Keeper TOML fields (`↑`/`↓`, `←`/`→`,
    `Enter`, `d` dry-run diff, `Ctrl+S` save, `Delete`/`Ctrl+D` remove, `/`
    filter, `e` full Settings). Works identically in both Keeper Dive and the

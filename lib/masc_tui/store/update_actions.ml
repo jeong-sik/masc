@@ -8121,6 +8121,31 @@ and execute_action ~now (m : Model.t) action =
                     | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers
                     | Nav.Runtime | Nav.Infra ->
                         (m, [])))))
+  | Keymap.Draft_wardrobe_request -> (
+      match active_wardrobe_target m, Rbac_policy.can_chat_with_keeper m.auth_session with
+      | Some target, Rbac.Allowed -> (
+          match Work_store.wardrobe_request target m.work with
+          | None -> (m, [])
+          | Some message ->
+              let chat, commands =
+                Update_nav.jump_to_keeper ~tab:Nav.Keeper_chat
+                  ~zoomed:(Model.is_zoomed_active m) m target.keeper in
+              let drafts = Drafts.set_focus true chat.drafts in
+              let request = Say.resolve m.lang message in
+              let current = (Drafts.current_draft drafts).text in
+              let drafts =
+                match String.split_on_char '\n' current with
+                | first :: _ when String.equal first request -> drafts
+                | lines ->
+                    (* A leading mention or slash command changes submission routing. *)
+                    let other = List.filter (fun line -> not (String.equal line request)) lines
+                      |> String.concat "\n" in
+                    let text = if other = "" then request else request ^ "\n\n" ^ other in
+                    Drafts.set_current_text_and_cursor ~text ~cursor:(String.length request) drafts
+              in
+              ({ chat with drafts }, commands))
+      | Some _, Rbac.Denied reason -> rbac_denied_toast ~now reason m
+      | None, _ -> (m, []))
   | Keymap.Context_primary_action -> (
       if Option.is_some (Model.personal_memory_focused m) then
         begin_personal_memory_confirmation ~now m

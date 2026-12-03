@@ -334,6 +334,27 @@ let wardrobe_for target t =
   | Some (held, obs) when held = target -> obs
   | Some _ | None -> Observed.unreported
 
+let wardrobe_request target t =
+  match wardrobe_for target t, t.preview_item with
+  | Observed.Value { data = Wire_wardrobe.Ready account; freshness = Observed.Fresh; _ }, Some item ->
+      let entry = List.find_opt (fun (entry : Wire_wardrobe.entry) -> entry.item = item) account.catalog in
+      Option.bind entry (fun entry ->
+          let id = Keeper_portrait_item.id item in
+          let slot = Keeper_portrait_item.slot item in
+          let part = Keeper_portrait_item.slot_id slot in
+          if List.mem item account.owned then
+            if Keeper_portrait_item.in_slot account.equipment slot = Some item then None
+            else Some (Say.make
+              ~ko:(Printf.sprintf "%s 장신구를 %s 부위에 착용해 줘." id part)
+              ~en:(Printf.sprintf "Please equip %s in the %s slot." id part))
+          else match entry.price_milli with
+          | Some price when price <= account.balance_milli ->
+              Some (Say.make
+                ~ko:(Printf.sprintf "%s 장신구를 최대 %d milli-Candle에 구매하고 %s 부위에 착용해 줘." id price part)
+                ~en:(Printf.sprintf "Please buy %s for at most %d milli-Candle and equip it in the %s slot." id price part))
+          | Some _ | None -> None)
+  | _ -> None
+
 let wardrobe_portrait_available target t =
   match Observed.to_option (wardrobe_for target t) with
   | Some (Wire_wardrobe.Ready _

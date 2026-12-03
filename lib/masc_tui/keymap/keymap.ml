@@ -62,6 +62,7 @@ type action =
   | Cycle_time_window
   | Cycle_view_mode
   | Context_primary_action
+  | Draft_wardrobe_request
   | Toggle_artifact_share
   | Step_revision of cycle_dir
   | Reset_pane_sizes
@@ -262,6 +263,7 @@ let action_tag = function
   | Open_personal_memory -> 75
   | Cycle_doc_tab _ -> 76
   | Close_doc_tab -> 77
+  | Draft_wardrobe_request -> 78
 
 let equal_action a b =
   if not (Int.equal (action_tag a) (action_tag b)) then false
@@ -316,6 +318,7 @@ let equal_action a b =
     | Cycle_time_window, Cycle_time_window
     | Cycle_view_mode, Cycle_view_mode
     | Context_primary_action, Context_primary_action
+    | Draft_wardrobe_request, Draft_wardrobe_request
     | Toggle_artifact_share, Toggle_artifact_share
     | Reset_pane_sizes, Reset_pane_sizes
     | Close_doc_tab, Close_doc_tab
@@ -390,6 +393,7 @@ let equal_action a b =
       | Cycle_time_window
       | Cycle_view_mode
       | Context_primary_action
+      | Draft_wardrobe_request
       | Toggle_artifact_share
       | Step_revision _
       | Reset_pane_sizes
@@ -870,6 +874,12 @@ let bindings : binding list =
         ~hint_label:(Say.make ~ko:"확인/댓글/채팅" ~en:"Check/Reply/Chat")
         ~help_desc:(Say.make ~ko:"산출물 확인 / 보드 댓글·복구 / 키퍼·Inbox 빠른 채팅 / 목표 완료 / 작업 전이 / 애드온·브라우저 실행" ~en:"Artifact check / Board comment or recovery / Quick chat (Keepers/Inbox) / Goal complete / Task transition / Addon & Browser act")
         ~footer_priority:0 (bare_char 'c');
+      bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_composer
+        ~action:Draft_wardrobe_request ~key_display:"R"
+        ~hint_label:(Say.make ~ko:"장신구 요청 초안" ~en:"Draft outfit request")
+        ~help_desc:(Say.make ~ko:"옷장의 장신구를 구매하거나 착용할 요청을 키퍼 채팅에 작성"
+                      ~en:"Draft a purchase or equip request for the previewed wardrobe item in Keeper Chat")
+        ~footer_priority:0 (bare_char 'R');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Toggle_artifact_share ~key_display:"P"
         ~hint_label:(Say.make ~ko:"외부 공유" ~en:"Share")
@@ -1769,6 +1779,7 @@ let compact_help_group ~lang (grp : help_group) : help_group =
         | Cycle_time_window
         | Cycle_view_mode
         | Context_primary_action
+        | Draft_wardrobe_request
         | Toggle_artifact_share
         | Step_revision _
         | Reset_pane_sizes
@@ -1866,6 +1877,7 @@ let palette_commands ~lang =
           | Cycle_time_window
           | Cycle_view_mode
           | Context_primary_action
+          | Draft_wardrobe_request
           | Toggle_artifact_share
           | Step_revision _
           | Reset_pane_sizes

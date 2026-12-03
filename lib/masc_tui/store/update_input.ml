@@ -4068,6 +4068,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       | Keymap.Cycle_time_window
                       | Keymap.Cycle_view_mode
                       | Keymap.Context_primary_action
+                      | Keymap.Draft_wardrobe_request
                       | Keymap.Toggle_artifact_share
                       | Keymap.Step_revision _
                       | Keymap.Reset_pane_sizes

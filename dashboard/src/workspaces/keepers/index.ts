@@ -48,6 +48,8 @@ import {
 import { KeeperRoster, type KeeperRosterProps } from './keeper-roster'
 import { KeeperHeader, type KeeperHeaderProps } from './keeper-header'
 import { KeeperChatTab } from './keeper-chat-tab'
+import { prepareWardrobeRequest, keeperChatDraftScope, useKeeperChatDraft } from './keeper-chat-draft'
+import type { KeeperPortraitCandleTabProps } from './keeper-portrait-candle-tab'
 import { KeeperGroupBar, type KeeperGroupFilter } from './keeper-group-bar'
 import { PersonalKeepersWorkspace } from './personal-keepers-workspace'
 import { SplitHandle, useSplitSize } from '../../components/primitives/split-handle'
@@ -68,10 +70,9 @@ const keeperMemoryTab = createPreloadableLazy<{
 }>(
   async () => (await import('./keeper-memory-tab')).KeeperMemoryTab,
 )
-const keeperPortraitCandleTab = createPreloadableLazy<{
-  readonly keeper: KeeperRosterItem
-  readonly onMutated: () => void
-}>(async () => (await import('./keeper-portrait-candle-tab')).KeeperPortraitCandleTab)
+const keeperPortraitCandleTab = createPreloadableLazy<KeeperPortraitCandleTabProps>(
+  async () => (await import('./keeper-portrait-candle-tab')).KeeperPortraitCandleTab,
+)
 const keeperWorkSandboxTab = createPreloadableLazy<{
   readonly keeperName: string
   readonly ownership?: KeeperOwnership
@@ -382,6 +383,10 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     return rosterItems[0] ?? null
   }, [rosterItems, props.entityId, localSelectedName])
 
+  const draftScope = isOperatorScope && (activeTab === 'chat' || activeTab === 'portrait-candle')
+    ? keeperChatDraftScope(activeKeeper, session, epoch) : null
+  const composerDraft = useKeeperChatDraft(draftScope)
+
   const rosterReadError = roster.kind === 'failed'
     ? roster.error.message
     : roster.kind === 'absent' || roster.kind === 'unreported'
@@ -411,6 +416,12 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     },
     [props, activeKeeper],
   )
+
+  const openWardrobeChatDraft = (request: string) => {
+    if (!draftScope || draftScope !== keeperChatDraftScope(activeKeeper, authSession.peek(), currentSessionEpoch())) return
+    prepareWardrobeRequest(composerDraft, request)
+    handleSelectTab('chat')
+  }
 
   const refreshGroupMembership = useCallback(() => {
     setGroupsRevision((revision) => revision + 1)
@@ -592,7 +603,8 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
               <div class="kp-body">
                 ${activeTab === 'chat' && html`
                   <${KeeperChatTab}
-                    key=${`chat:${epoch}:${activeKeeper.name}`}
+                    key=${draftScope ?? `chat:${epoch}:${activeKeeper.name}`}
+                    composerDraft=${composerDraft}
                     keeper=${activeKeeper}
                     turnSnapshot=${turns}
                     onInspect=${props.onInspect}
@@ -613,6 +625,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                       <${keeperPortraitCandleTab.Component}
                         key=${`pc:${epoch}:${activeKeeper.name}`}
                         keeper=${activeKeeper}
+                        onOpenChatDraft=${draftScope ? openWardrobeChatDraft : undefined}
                         onMutated=${() => void refreshRoster('manual')}
                       />
                     `}

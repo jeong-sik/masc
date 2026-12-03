@@ -19,6 +19,7 @@ import { decodeSourcePayload } from '../../components/common/source-payload'
 import { SourcePayloadView } from '../../components/common/source-payload-view'
 import { KeeperWaitingStrip } from './keeper-waiting-strip'
 import { KeeperChatQueueStrip } from './keeper-chat-queue-strip'
+import { keeperChatDraftScope, useKeeperChatDraft, type KeeperChatDraft } from './keeper-chat-draft'
 import {
   AttachmentComposer,
   AttachmentGallery,
@@ -181,6 +182,7 @@ type TurnSnapshot = ReturnType<typeof readKeeperRosterSources>['turns']
 
 export interface KeeperChatTabProps {
   readonly keeper: KeeperRosterItem
+  readonly composerDraft?: KeeperChatDraft
   readonly turnSnapshot?: TurnSnapshot
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
   readonly onSelectKeeper?: (name: string) => void
@@ -545,15 +547,12 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const [queueMutationError, setQueueMutationError] = useState<string | null>(null)
   const queueMutSeqRef = useRef(0)
   const queueMutatingRef = useRef(false)
-  const [draft, setDraftState] = useState('')
-  const draftRef = useRef('')
-  const setDraft = useCallback((next: string | ((cur: string) => string)) => {
-    setDraftState((cur) => {
-      const resolved = typeof next === 'function' ? next(cur) : next
-      draftRef.current = resolved
-      return resolved
-    })
-  }, [])
+  const composerScope = keeperChatDraftScope(keeper, authSession.value, sessionEpoch.value)
+  const composer = useKeeperChatDraft(composerScope, props.composerDraft)
+  const draft = composer.text.value
+  const setDraft = (next: string | ((cur: string) => string)) => {
+    composer.text.value = typeof next === 'function' ? next(composer.text.peek()) : next
+  }
   const [discordReplyId, setDiscordReplyId] = useState<string | null>(null)
   const discordReplyTrigger = useRef<HTMLButtonElement | null>(null)
   const discordSession = authSession.value
@@ -644,24 +643,10 @@ function KeeperChatView(props: KeeperChatTabProps) {
     })
     return () => { live = false }
   }, [discordEpoch, canDiscordReply, hasDiscordReplySource])
-  const [composerAttachments, setComposerAttachmentsState] = useState<readonly ComposerAttachmentItem[]>([])
-  const composerAttachmentsRef = useRef<readonly ComposerAttachmentItem[]>([])
-  const setComposerAttachments = useCallback(
-    (next: readonly ComposerAttachmentItem[] | ((cur: readonly ComposerAttachmentItem[]) => readonly ComposerAttachmentItem[])) => {
-      setComposerAttachmentsState((cur) => {
-        const resolved = typeof next === 'function' ? next(cur) : next
-        composerAttachmentsRef.current = resolved
-        return resolved
-      })
-    },
-    [],
-  )
-  const clearComposerAttachments = useCallback(() => {
-    revokeComposerPreviews(composerAttachmentsRef.current)
-    composerAttachmentsRef.current = []
-    setComposerAttachmentsState([])
-  }, [])
-  useEffect(() => () => revokeComposerPreviews(composerAttachmentsRef.current), [])
+  const composerAttachments = composer.attachments.value
+  const setComposerAttachments = useCallback((update: (items: readonly ComposerAttachmentItem[]) => readonly ComposerAttachmentItem[]) => {
+    composer.attachments.value = update(composer.attachments.peek())
+  }, [composer])
   const [sending, setSending] = useState(false)
   const [followUpSubmitting, setFollowUpSubmitting] = useState(false)
   const composerSubmitDisabled = followUpSubmitting
@@ -742,6 +727,14 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const chatListRef = useRef<HTMLDivElement>(null)
   const chatFeedRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    if (composer.focusOnOpen && composerRef.current) {
+      composer.focusOnOpen = false
+      composerRef.current.focus()
+      const end = composerRef.current.value.length
+      composerRef.current.setSelectionRange(end, end)
+    }
+  }, [composer])
   const openAttachmentPickerRef = useRef<(() => void) | null>(null)
   const voiceInputRef = useRef<HTMLInputElement>(null)
   const streamAbortRef = useRef<AbortController | null>(null)
@@ -2501,23 +2494,25 @@ function KeeperChatView(props: KeeperChatTabProps) {
   }
 
   const submitMessage = async (intent: 'queue' | 'steer') => {
-    if (followUpSubmittingRef.current) return
-    if (hasUploadingAttachments(composerAttachmentsRef.current)) {
+    if (followUpSubmittingRef.current || !composerScope ||
+      composerScope !== keeperChatDraftScope(keeper, authSession.peek(), currentSessionEpoch())) return
+    const submittedText = composer.text.peek()
+    const submittedItems = composer.attachments.peek()
+    if (hasUploadingAttachments(submittedItems)) {
       setHistoryError('첨부 파일 업로드가 완료된 뒤 전송하세요.')
       return
     }
-    if (hasFailedAttachments(composerAttachmentsRef.current)) {
+    if (hasFailedAttachments(submittedItems)) {
       setHistoryError('업로드에 실패한 첨부 파일을 재시도하거나 제거한 뒤 전송하세요.')
       return
     }
-    const trimmed = draftRef.current.trim()
-    const readyAttachments = readyAttachmentsOf(composerAttachmentsRef.current)
+    const trimmed = submittedText.trim()
+    const readyAttachments = readyAttachmentsOf(submittedItems)
     if (!trimmed && readyAttachments.length === 0) return
 
     // `/btw <question>` shortcut inside main composer (bare `/btw` opens the side-query box)
     if (/^\/btw(?:\s|$)/.test(trimmed)) {
       const sidePrompt = trimmed.slice(4).trim()
-      draftRef.current = ''
       setDraft('')
       if (!sidePrompt) {
         setBtwOpen(true)
@@ -2553,6 +2548,13 @@ function KeeperChatView(props: KeeperChatTabProps) {
       deliveryState: 'Sending',
     }
 
+    const clearSubmittedDraft = () => {
+      if (composer.text.peek() !== submittedText || composer.attachments.peek() !== submittedItems) return
+      revokeComposerPreviews(submittedItems)
+      composer.attachments.value = []
+      composer.text.value = ''
+    }
+
     const trackSubmission = () => {
       pendingStreamSubmissions.set(operationId, {
         keeperName: targetKeeper,
@@ -2569,7 +2571,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
     let steerToken: string | null = null
     if (intent === 'steer') {
       const control = controlToken === null ? await fetchKeeperControlToken(targetKeeper) : ok(controlToken)
-      if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) {
+      if (!mountedRef.current || activeKeeperRef.current !== targetKeeper
+        || composerScope !== keeperChatDraftScope(keeper, authSession.peek(), currentSessionEpoch())) {
         return
       }
       if (!control.ok) {
@@ -2597,9 +2600,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         keeperName: targetKeeper,
         entries: prev.keeperName === targetKeeper ? [...prev.entries, userEntry] : [userEntry],
       }))
-      draftRef.current = ''
-      setDraft('')
-      clearComposerAttachments()
+      clearSubmittedDraft()
       queueMicrotask(() => composerRef.current?.focus())
       let submissionSettled = false
       try {
@@ -2704,9 +2705,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         ? [...prev.entries, userEntry, assistantEntry]
         : [userEntry, assistantEntry],
     }))
-    draftRef.current = ''
-    setDraft('')
-    clearComposerAttachments()
+    clearSubmittedDraft()
     setSending(true)
     queueMicrotask(() => composerRef.current?.focus())
 

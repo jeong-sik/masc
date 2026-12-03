@@ -47,7 +47,6 @@ let sample_health ?(instance = "inst-rbac-1") ?(local_operator = true)
       {
         Rbac.google = true;
         github = false;
-        dev_token = false;
         local_operator;
       };
     scope =
@@ -137,7 +136,7 @@ let test_parsers_and_session_classification () =
   Alcotest.(check bool) "reject unknown principal kind" true
     (Result.is_error (Rbac.principal_kind_of_string "agent"));
 
-  (* Binding kind parser (dev_token purged) *)
+  (* Binding kind parser *)
   Alcotest.(check bool) "binding session" true
     (Result.equal ~ok:Rbac.equal_binding_kind ~error:String.equal
        (Rbac.binding_kind_of_string "session") (Ok Rbac.Session));
@@ -148,8 +147,8 @@ let test_parsers_and_session_classification () =
     (Result.equal ~ok:Rbac.equal_binding_kind ~error:String.equal
        (Rbac.binding_kind_of_string "service_credential")
        (Ok Rbac.Service_credential));
-  Alcotest.(check bool) "reject legacy dev_token binding" true
-    (Result.is_error (Rbac.binding_kind_of_string "dev_token"));
+  Alcotest.(check bool) "reject unknown binding kind" true
+    (Result.is_error (Rbac.binding_kind_of_string "bearer"));
 
   (* Session classification *)
   let probing_id =

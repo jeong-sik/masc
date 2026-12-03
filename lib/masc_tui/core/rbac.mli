@@ -8,7 +8,6 @@
 type auth_methods = {
   google : bool;
   github : bool;
-  dev_token : bool;
   local_operator : bool;
 }
 

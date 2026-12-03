@@ -1,11 +1,12 @@
 (** Saving a checkpoint to the canonical file.
 
-    [save_agent_core_for_keeper] saves a Keeper's own checkpoint and keeps
-    its lineage; [save_agent_core_classified] saves without keeping one. Both
-    return a [save_agent_core_outcome] and give the error as text.
+    [save_agent_core_for_keeper] saves a Keeper's own checkpoint onto the
+    stored head from the Keeper's proof and keeps the proof of what it wrote;
+    [save_agent_core_classified] plans from every message and keeps nothing.
+    Both return a [save_agent_core_outcome] and give the error as text.
     [save_agent_core_classified_typed] is the path they share. It takes the
     canonical writer ([write_canonical_durably] in both saves), the
-    [save_lineage] and the payload writer as arguments and keeps the error
+    [save_owner] and the payload writer as arguments and keeps the error
     typed. It checks the transcript, reads what the canonical already holds
     and writes nothing when the incoming turn count is below it
     ([Stale_noop]). Otherwise it plans the objects, writes them and then the
@@ -16,11 +17,12 @@
 open Keeper_checkpoint_store_history_files
 open Keeper_checkpoint_store_session
 
-(* Who a save keeps a lineage for. Only a Keeper's own saves do; a save by a
-   tool or a test writes the file and keeps nothing. *)
-type save_lineage =
+(* Who a save plans from and keeps a proof for. Only a Keeper's own saves
+   do; a save by a tool or a test plans from every message and keeps
+   nothing. *)
+type save_owner =
   | Save_for_keeper of string
-  | Save_without_lineage
+  | Save_unowned
 
 val write_canonical_durably :
   ownership_root:string ->
@@ -32,7 +34,7 @@ val save_agent_core_classified_typed :
                    string ->
                    string ->
                    (Unix.stats, Keeper_fs.durable_write_error) result) ->
-  save_lineage:save_lineage ->
+  save_owner:save_owner ->
   payload_writer:Checkpoint_payload_writer.t ->
   session_dir:string ->
   history_retained:int ->

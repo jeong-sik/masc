@@ -51,9 +51,9 @@ function pinned(path: string, moment: number) {
 
 // The compositor moves light over the original painting. A frame starts at a
 // wall-clock phase, so switching scenes does not replay a fixed opening pose.
-function ScenePainting({ path, painting, scene, label, onError }: {
+function ScenePainting({ path, painting, keeper, scene, label, onError }: {
   readonly path: string; readonly painting: Painting; readonly scene: KeeperScene
-  readonly label: string; readonly onError: (revision: string) => void
+  readonly keeper: string; readonly label: string; readonly onError: (revision: string) => void
 }) {
   const url = resolveWorkspaceUrl(pinned(path + '/' + painting.revision + '/image', painting.moment))
   const phases = useMemo(() => {
@@ -67,10 +67,10 @@ function ScenePainting({ path, painting, scene, label, onError }: {
   }, [painting.moment, painting.revision])
   return html`
     <div class="kp-memory-painting" data-scene=${scene} style=${phases}>
-      <img class="kp-portrait-preview" src=${url} alt=${label} referrerpolicy="no-referrer"
+      <img class="kp-portrait-preview" src=${url} alt=${`${keeper} · ${label}`} referrerpolicy="no-referrer"
         onError=${() => onError(painting.revision)} />
     </div>
-    <a class="kp-scene-download" href=${url} download=${label}>장면 저장</a>`
+    <a class="kp-scene-download" href=${url} download=${`${keeper}-${scene}`}>장면 저장</a>`
 }
 
 export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
@@ -293,7 +293,7 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
   switch (view.kind) {
     case 'ready':
       return html`<${ScenePainting} key=${view.painting.source_revision} path=${path} scene=${scene}
-        painting=${view.painting} label=${`${keeper} · ${label}`} onError=${(revision: string) => {
+        painting=${view.painting} keeper=${keeper} label=${label} onError=${(revision: string) => {
           failedImage.current = revision
           setView({ kind: 'error', message: '현재 기억의 그림을 불러올 수 없습니다.' })
           recheck.current()

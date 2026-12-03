@@ -576,17 +576,20 @@ let declarative_autoboot_enabled_by_default config name =
      | Some (On_demand | Autonomous) | None -> true)
 ;;
 
-let effective_autoboot_enabled config name meta =
-  match
-    load_keeper_profile_defaults_result_for_base_path
-      ~base_path:config.Workspace.base_path
-      name
-  with
+let autoboot_from_defaults defaults meta =
+  match defaults with
   | Error _ -> false
-  | Ok defaults ->
+  | Ok (defaults : keeper_profile_defaults) ->
     (match defaults.activation_mode with
      | Some mode -> Keeper_activation_mode.restore_owner mode
      | None -> Keeper_activation_mode.restore_owner meta.activation_mode)
+;;
+
+let effective_autoboot_enabled config name meta =
+  autoboot_from_defaults
+    (load_keeper_profile_defaults_result_for_base_path
+       ~base_path:config.Workspace.base_path name)
+    meta
 ;;
 
 let keepalive_keeper_names config =
@@ -649,16 +652,17 @@ let keepalive_keeper_names config =
     holds: a meta file that was changed outside the server, or that no
     longer reads, while its Owner stands for it is neither read nor
     reported here. *)
-let persistent_agent_names_with_unread
+let scan_persistent_agent_names
       config
       ~(read_meta : string -> (Keeper_meta_contract.keeper_meta option, string) result)
+      configured
   =
-  let results = configured_keeper_names config
-  |> List.map (fun name ->
+  let results = configured
+  |> List.map (fun (name, autoboot_enabled) ->
     let path = keeper_meta_path config name in
     match read_meta name with
     | Ok (Some meta)
-      when (not meta.paused) && effective_autoboot_enabled config name meta ->
+      when not meta.paused && autoboot_enabled meta ->
         Problem_report_state.clear ~site:Persistent_scan ~path;
         Ok (Some meta.name)
     | Ok (Some _) ->
@@ -690,6 +694,43 @@ let persistent_agent_names_with_unread
     | Ok (Some name) -> name :: names, unread
     | Ok None -> names, unread
     | Error failed -> names, failed :: unread) results ([], [])
+;;
+
+let persistent_agent_names_with_unread config ~read_meta =
+  let configured =
+    List.map (fun name -> name, effective_autoboot_enabled config name)
+      (configured_keeper_names config)
+  in
+  scan_persistent_agent_names config ~read_meta configured
+;;
+
+let persistent_agent_names_with_profiles config ~read_meta =
+  let snapshot = read_keeper_profile_snapshot ~base_path:config.Workspace.base_path in
+  let rec from_snapshot acc = function
+    | [] ->
+      (* Discovery visits names in filename order, including their suffix.
+         For example, a-x.toml precedes a.toml. *)
+      let by_file (left, _, _) (right, _, _) = String.compare left right in
+      Some (List.sort by_file acc |> List.map (fun (_, name, enabled) -> name, enabled))
+    | name :: rest ->
+      (match snapshot_keeper_declaration snapshot name with
+       | Error _ -> None
+       | Ok declaration ->
+         let filename = name ^ Config_dir_resolver.keeper_toml_suffix in
+         from_snapshot
+           ((filename, name, autoboot_from_defaults declaration.profile_defaults) :: acc)
+           rest)
+  in
+  let persistent =
+    match from_snapshot [] (snapshot_configured_keeper_names snapshot) with
+    | Some configured -> scan_persistent_agent_names config ~read_meta configured
+    | None ->
+      (* Fleet lookup refuses duplicate name claims. The persistent scan uses
+         the declared names in discovery order and reads each canonical file.
+         Preserve this distinction when a declaration cannot be resolved. *)
+      persistent_agent_names_with_unread config ~read_meta
+  in
+  snapshot, persistent
 ;;
 
 let read_meta_resolved config name : ((string * Keeper_meta_contract.keeper_meta) option, string) result =

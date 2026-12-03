@@ -181,6 +181,13 @@ val persistent_agent_names_with_unread :
     Owner stands for it, the scan answers from what the Owner holds and its
     unread list does not name the Keeper. *)
 
+val persistent_agent_names_with_profiles :
+  Workspace.config ->
+  read_meta:(string -> (Keeper_meta_contract.keeper_meta option, string) result) ->
+  Keeper_types_profile.keeper_profile_snapshot * (string list * Keeper_snapshot_unread.t list)
+(** The persistent scan and the fleet profile observation for this workspace.
+    A fleet declaration refusal preserves the scan's canonical-file lookups. *)
+
 (** Read the keeper meta for [name]. The name is the canonical keeper
     filename component; agent-name aliases are not retried here. Callers
     that accept aliases must normalize explicitly before reading. *)

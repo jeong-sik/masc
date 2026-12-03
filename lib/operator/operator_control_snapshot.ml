@@ -133,15 +133,13 @@ type keeper_row_outcome =
   | Keeper_unread of Keeper_snapshot_unread.t
 
 let keepers_json
+      ~profile_snapshot
       ~read_policy
       ~keeper_names
       ?(include_recent_activity = false)
       ?(lightweight = false)
       (config : Workspace.config)
   =
-  let profile_snapshot =
-    Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.Workspace.base_path
-  in
   (* A name list that did not read has no name to build a row for, and no
      name to put in [unread] either. The section says so in its own field
      rather than reading as a fleet of none (#38120). *)
@@ -697,13 +695,15 @@ let snapshot_read
        no name to read; the listing failure is reported once, in the
        [keepers] section. *)
     let keeper_names = Result.value keeper_names_listing ~default:[] in
-    let persistent_keeper_names, persistent_unread =
+    let profile_snapshot, (persistent_keeper_names, persistent_unread) =
       if initialized && include_keepers
-      then
-        Keeper_meta_store.persistent_agent_names_with_unread
-          config
-          ~read_meta:(stored_meta config)
-      else [], []
+      then (
+        let snapshot, persistent =
+          Keeper_meta_store.persistent_agent_names_with_profiles
+            config ~read_meta:(stored_meta config)
+        in
+        Some snapshot, persistent)
+      else None, ([], [])
     in
     completeness := Dashboard_projection_read.combine_completeness !completeness
       (Dashboard_projection_read.keeper_completeness
@@ -749,15 +749,16 @@ let snapshot_read
          @ (let empty_section = `Assoc [ "count", `Int 0; "items", `List [] ] in
             let keepers_observation =
               timed "keepers_json" (fun () ->
-                if initialized && include_keepers
-                then
+                match profile_snapshot with
+                | Some profile_snapshot ->
                   keepers_json
+                    ~profile_snapshot
                     ~read_policy
                     ~keeper_names:keeper_names_listing
                     ~lightweight:lightweight_summary
                     ~include_recent_activity:(not lightweight_summary)
                     config
-                else
+                | None ->
                   (* No Keeper name was read, so none went unread. *)
                   {Dashboard_projection_read.json = `Assoc
                     [ "count", `Int 0

@@ -73,6 +73,7 @@ source "${ROOT_DIR}/scripts/harness/lib/coding_eval_evidence.sh"
 cleanup() {
   [[ -z "$MCP_SESSION_HEADER_FILE" ]] || rm -f -- "$MCP_SESSION_HEADER_FILE"
   harness_stop_server "${SERVER_PID}" 10
+  [[ -z "${MCP_SESSION_HEADER_FILE:-}" ]] || rm -f "${MCP_SESSION_HEADER_FILE}"
 }
 trap cleanup EXIT
 
@@ -305,6 +306,14 @@ start_live_server() {
   if ! harness_wait_for_health "${PORT}" 180 || ! kill -0 "${SERVER_PID}" 2>/dev/null; then
     harness_print_log_tail "${SERVER_LOG}" 120
     echo "coding eval failed: server did not become healthy on port ${PORT}" >&2
+    exit 1
+  fi
+  unset MCP_TOKEN
+  MCP_SESSION_HEADER_FILE="$(harness_mktemp_file "masc-coding-eval-operator" ".headers")"
+  export MCP_SESSION_HEADER_FILE
+  if ! harness_write_operator_session_headers "${PORT}" "${TARGET_DIR}" "${MCP_SESSION_HEADER_FILE}"; then
+    harness_print_log_tail "${SERVER_LOG}" 120
+    echo "coding eval failed: the operator session was refused on port ${PORT}" >&2
     exit 1
   fi
 

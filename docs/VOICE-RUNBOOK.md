@@ -393,8 +393,8 @@ docker_preflight_failed: docker info failed while validating sandbox runtime: pr
 With Docker reachable and the image present, `POST /api/v1/keepers/imp/boot`
 answered `200` in 0.12s.
 
-**HTTP requests send the local operator's session.** The voice routes are
-Admin-only, and a PAT never holds Admin. `admin_curl` in
+**HTTP requests send the local operator's session.** The voice routes below
+are Admin-only, and a PAT never holds Admin. `admin_curl` in
 [Signing in](guides/sign-in.md#scripts-and-curl) sends the session.
 
 **A spoken question gets a written answer.** `question.wav` is `say -v Yuna`
@@ -911,8 +911,8 @@ says.
 ### Setting voice up over HTTP, measured end to end
 
 Run on this machine 2026-09-13 (macOS 26, M3 Max) against a scratch workspace,
-every line below copied from the terminal. The requests send the workspace's
-local operator session, with `admin_curl` from
+every line below copied from the terminal. That run sent a bearer token,
+which the server refuses now; send the same requests with `admin_curl` from
 [Signing in](guides/sign-in.md#scripts-and-curl):
 
 ```sh

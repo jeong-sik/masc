@@ -476,7 +476,7 @@ credential 을 확인하므로 다른 요청처럼 센다
 아래는 401 이다.
 
 - 접두어가 없는 bearer 와 `x-masc-internal-token`: `multi-account mode refuses a legacy bearer`
-- query string 의 credential: `multi-account mode reads no credential from a query string`
+- `/mcp` 와 `/api/v1/auth/events` 의 query string credential: `multi-account mode reads no credential from a query string`
 - 두 개 이상의 credential(쿠키와 bearer 를 함께 보낸 요청 포함)
 - `mat_` 로 시작하는 MCP OAuth token
 - 읽을 수 없거나, 만료됐거나, 폐기된 credential
@@ -509,8 +509,8 @@ PAT 는 `CanAdmin`, `CanInit`, `CanReset` 을 받지 않는다(403,
 
 ### 7.5 Admin 인증
 
-Admin 전용 HTTP 경로는 `Route_access.Permission CanAdmin` 또는
-`Token_permission CanAdmin` 이다. Admin 인 사람의 세션만 통과한다. 로컬 운영자는
+Admin 전용 HTTP 경로는 `Route_access.Permission CanAdmin`,
+`Token_permission CanAdmin`, `Private_token_permission CanAdmin` 이다. Admin 인 사람의 세션만 통과한다. 로컬 운영자는
 `local-operator.key` 로 받은 세션을 쓴다. `masc dashboard`, `masc login`, TUI 가
 그 세션을 받는다. 운영자 로그인과 클라이언트 연결은
 [로그인하기](../guides/sign-in.ko.md)를 따른다.

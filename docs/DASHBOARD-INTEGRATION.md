@@ -16,9 +16,7 @@ status: reference
   - Requests other than `GET` and `HEAD` come from the same origin and send `x-masc-csrf-token` with the `csrf_token` of `GET /auth/session`
 - Scripts
   - `Authorization: Bearer <PAT>`; a PAT never reaches a `CanAdmin` route
-- HTTP Header
-  - `X-MASC-Agent: <agent_name>`
-- The server refuses a credential in the URL (`?token=`) and an old bearer with `401`
+- An old bearer gets `401`. `/mcp` and `/api/v1/auth/events` also refuse a credential in the URL (`?token=`) with `401`
 - How each client gets its credential: [Signing in](guides/sign-in.md)
 
 ## Canonical Dashboard Read Models

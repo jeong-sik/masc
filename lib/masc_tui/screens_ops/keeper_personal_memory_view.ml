@@ -357,8 +357,8 @@ let body_rows model ~theme ~width ~height (view : S.view) =
       let keys =
         wrapped ~width (Typography.structure theme)
           (Ops_common.say model
-             ~ko:"↑↓ 선택 · c/Enter 철회 · r 다시 읽기 · E/Esc 닫기"
-             ~en:"↑↓ select · c/Enter retract · r read again · E/Esc close")
+             ~ko:"↑↓ 선택 · o 브라우저에서 엽서 열기 · c/Enter 철회 · r 다시 읽기 · E/Esc 닫기"
+             ~en:"↑↓ select · o open postcard in browser · c/Enter retract · r read again · E/Esc close")
       in
       let heading, list = listing_rows model ~theme ~width view in
       let head =

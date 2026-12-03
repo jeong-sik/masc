@@ -1094,6 +1094,12 @@ proof that no relevant policy exists. An optional positive `limit` applies after
 assessment and reports truncated selections separately. Calling the tool retrieves
 memory for that request; it does not turn on automatic prompt injection.
 
+### Illustrate a memory
+
+In **Keepers → Memory**, choose a current fact or open a Discord personal memory, then open its postcard. **Draw** sends the selected sentence to the workspace’s image generator. The illustration uses the Keeper’s Candle portrait and current outfit. Generators that accept image input can also receive the rendered portrait.
+
+Use **Keep this edition** to choose the image that opens with the memory. Redrawing adds another edition. In the TUI personal-memory list, select a row and press `o` to open its gallery in your browser. The browser session needs access to that Keeper’s private memory.
+
 ## Inspect images directly
 
 Read an image block already attached to the model-visible message directly.

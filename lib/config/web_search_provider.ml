@@ -54,6 +54,50 @@ let credential provider =
 
 let has_credentials provider = Option.is_some (credential provider)
 
+let address_key = function
+  | Searxng -> Env_config_runtime.Tools.searxng_url_toml_key
+  | Brave | Brave_llm_context -> "web_search.brave_url"
+  | Tavily -> "web_search.tavily_url"
+  | Exa -> "web_search.exa_url"
+  | Bing_api -> "web_search.bing_url"
+  | Ollama -> "web_search.ollama_url"
+  | Zai -> "web_search.zai_url"
+;;
+
+let address_env_name = function
+  | Searxng -> Env_config_runtime.Tools.searxng_url_env
+  | Brave | Brave_llm_context -> "MASC_WEB_SEARCH_BRAVE_URL"
+  | Tavily -> "MASC_WEB_SEARCH_TAVILY_URL"
+  | Exa -> "MASC_WEB_SEARCH_EXA_URL"
+  | Bing_api -> "MASC_WEB_SEARCH_BING_URL"
+  | Ollama -> "MASC_WEB_SEARCH_OLLAMA_URL"
+  | Zai -> "MASC_WEB_SEARCH_ZAI_URL"
+;;
+
+let configured_address provider =
+  match provider with
+  | Searxng -> Result.map Option.some (Env_config_runtime.Tools.searxng_base_url ())
+  | Brave | Brave_llm_context | Tavily | Exa | Bing_api | Ollama | Zai ->
+    (match Env_config_core.raw_value_opt (address_env_name provider) with
+     | None -> Ok None
+     | Some raw ->
+       Env_config_runtime.Tools.http_url_configured raw
+       |> Result.map_error (fun detail ->
+         Printf.sprintf "%s in runtime.toml %s" (address_key provider) detail))
+;;
+
+let address provider =
+  match configured_address provider with
+  | Ok (Some url) -> Ok url
+  | Ok None ->
+    Error
+      (Printf.sprintf
+         "%s is not set in runtime.toml: add the base address of the provider's \
+          API to its [web_search] table"
+         (address_key provider))
+  | Error detail -> Error detail
+;;
+
 let needs_credential_to_call = function
   | Searxng -> false
   | Brave | Brave_llm_context | Tavily | Exa | Bing_api | Ollama | Zai -> true

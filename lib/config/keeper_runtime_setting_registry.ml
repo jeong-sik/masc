@@ -138,6 +138,33 @@ let setting
   }
 ;;
 
+(* A hosted web-search provider's API address. Brave's LLM context reads
+   Brave's key, so it has no row of its own. An unset key reads as "(none)",
+   not as a refusal: [Keeper_runtime_config] runs every reader before the
+   file loads, and only a search that reaches the provider needs the key. *)
+let web_search_address_setting provider =
+  setting
+    ~meaning:(fun text ->
+      Result.map
+        (fun (_ : string option) -> ())
+        (Env_config_runtime.Tools.http_url_configured text))
+    ~effective:
+      (Reader
+         (fun () ->
+            match Web_search_provider.configured_address provider with
+            | Ok address -> display_string_option address
+            | Error detail -> raise (Env_config_core.Config_error detail)))
+    ~env_name:(Web_search_provider.address_env_name provider)
+    ~exposure:(Toml_only (Web_search_provider.address_key provider))
+    ~value_kind:String
+    ~default:"(none)"
+    ~consumers:[ "Tool_misc_web_search" ]
+    ~category:Web_search
+    (Printf.sprintf
+       "Base address of the %s search API; the caller adds the path"
+       (Web_search_provider.label provider))
+;;
+
 (* Keep rows grouped by operator-facing category and TOML namespace. A row
    leaves with the contract it described; a key that names a removed row is
    then an unknown key to boot/save validation, like any other. *)
@@ -839,6 +866,12 @@ let all =
       ~consumers:[ "Tool_misc_web_search" ]
       ~category:Web_search
       "SearXNG base URL"
+  ; web_search_address_setting Web_search_provider.Brave
+  ; web_search_address_setting Web_search_provider.Tavily
+  ; web_search_address_setting Web_search_provider.Exa
+  ; web_search_address_setting Web_search_provider.Bing_api
+  ; web_search_address_setting Web_search_provider.Ollama
+  ; web_search_address_setting Web_search_provider.Zai
   ; setting
       ~effective:(Reader (fun () -> display_string_option (Env_config_runtime.Tools.web_search_provider_opt ())))
       ~env_name:"MASC_WEB_SEARCH_PROVIDER"

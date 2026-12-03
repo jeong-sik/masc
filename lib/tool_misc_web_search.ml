@@ -311,6 +311,11 @@ let credential (_ : Runtime_account_access.host_account) provider =
             ^ String.concat " or "
                 (Web_search_provider.credential_env_names provider)))
 
+(* Where the provider's API is, from runtime.toml. A missing or refused address
+   fails that provider alone, as a missing key does. *)
+let provider_address provider =
+  Web_search_provider.address provider |> Result.map_error (fun detail -> Config detail)
+
 (* Only credentialed providers search. An empty order is a
    configuration fact and surfaces as an explicit failure in
    [search_impl], never as an empty success.
@@ -529,10 +534,11 @@ let fetch_brave ~host ~timeout_sec ~query ~limit =
   match credential host Brave with
   | Error error -> Error error
   | Ok api_key ->
+      let* base = provider_address Brave in
       let search_url =
         Printf.sprintf
-          "https://api.search.brave.com/res/v1/web/search?q=%s&count=%d"
-          (Uri.pct_encode query) limit
+          "%s/res/v1/web/search?q=%s&count=%d"
+          base (Uri.pct_encode query) limit
       in
       Tool_local_runtime_http.http_get_text_with_status_with_headers
         ~timeout_sec
@@ -546,7 +552,8 @@ let fetch_tavily ~host ~timeout_sec ~query ~limit =
   match credential host Tavily with
   | Error error -> Error error
   | Ok api_key ->
-      let search_url = "https://api.tavily.com/search" in
+      let* base = provider_address Tavily in
+      let search_url = base ^ "/search" in
       let body_json =
         `Assoc
           [
@@ -570,7 +577,8 @@ let fetch_exa ~host ~timeout_sec ~query ~limit =
   match credential host Exa with
   | Error error -> Error error
   | Ok api_key ->
-      let search_url = "https://api.exa.ai/search" in
+      let* base = provider_address Exa in
+      let search_url = base ^ "/search" in
       let body_json =
         `Assoc
           [
@@ -594,10 +602,11 @@ let fetch_bing_api ~host ~timeout_sec ~query ~limit =
   match credential host Bing_api with
   | Error error -> Error error
   | Ok key ->
+      let* base = provider_address Bing_api in
       let search_url =
         Printf.sprintf
-          "https://api.bing.microsoft.com/v7.0/search?q=%s&count=%d&responseFilter=Webpages"
-          (Uri.pct_encode query) limit
+          "%s/v7.0/search?q=%s&count=%d&responseFilter=Webpages"
+          base (Uri.pct_encode query) limit
       in
       Tool_local_runtime_http.http_get_text_with_status_with_headers
         ~timeout_sec
@@ -621,10 +630,11 @@ let fetch_brave_llm_context ~host ~timeout_sec ~query ~limit =
   match credential host Brave_llm_context with
   | Error error -> Error error
   | Ok api_key ->
+      let* base = provider_address Brave_llm_context in
       let search_url =
         Printf.sprintf
-          "https://api.search.brave.com/res/v1/llm/context?q=%s&maximum_number_of_urls=%d"
-          (Uri.pct_encode query) limit
+          "%s/res/v1/llm/context?q=%s&maximum_number_of_urls=%d"
+          base (Uri.pct_encode query) limit
       in
       Tool_local_runtime_http.http_get_text_with_status_with_headers
         ~timeout_sec
@@ -653,7 +663,8 @@ let fetch_ollama ~host ~timeout_sec ~query ~limit =
   match credential host Ollama with
   | Error error -> Error error
   | Ok api_key ->
-      let search_url = "https://ollama.com/api/web_search" in
+      let* base = provider_address Ollama in
+      let search_url = base ^ "/api/web_search" in
       let body_json =
         `Assoc [ ("query", `String query); ("max_results", `Int limit) ]
         |> Yojson.Safe.to_string
@@ -675,7 +686,7 @@ let fetch_ollama ~host ~timeout_sec ~query ~limit =
    documentation page names the server and the plan but not these
    arguments, and spells the tool [webSearchPrime].
    https://docs.z.ai/devpack/mcp/search-mcp-server *)
-let zai_mcp_url = "https://api.z.ai/api/mcp/web_search_prime/mcp"
+let zai_mcp_path = "/api/mcp/web_search_prime/mcp"
 let zai_search_tool = "web_search_prime"
 let zai_location = "us"
 
@@ -729,10 +740,10 @@ let lift_zai_failure_code ~refused (post : Mcp_client.post) : Mcp_client.post =
    [tools/call] are three requests; the session id the first returns rides on
    the others. Handshake requests have their own windows. Catalog pages and
    the tool request share one provider timeout. *)
-let search_via_zai ~post ~api_key ~query ~limit =
+let search_via_zai ~post ~url ~api_key ~query ~limit =
   let refused = ref None in
   let post = lift_zai_failure_code ~refused post in
-  let search_url = zai_mcp_url in
+  let search_url = url in
   (* An answer that is not JSON-RPC but is a refusal z.ai put a code on is a
      refusal, not an unreadable answer. *)
   let zai_error_of_mcp error =
@@ -745,7 +756,7 @@ let search_via_zai ~post ~api_key ~query ~limit =
     | Mcp_client.Rpc _ | Mcp_client.Input_required _ | Mcp_client.Tool_schema_changed
     | Mcp_client.Before_tool_call _ -> zai_error_of_mcp error
   in
-  match Mcp_client.connect ~post ~url:zai_mcp_url ~access_token:api_key () with
+  match Mcp_client.connect ~post ~url ~access_token:api_key () with
   | Error error -> Error (zai_error_of_mcp error)
   | Ok session ->
       (match
@@ -791,7 +802,9 @@ let fetch_zai ~host ~timeout_sec ~query ~limit =
   match credential host Zai with
   | Error error -> Error error
   | Ok api_key ->
-      search_via_zai ~post:(curl_mcp_post ~timeout_sec) ~api_key ~query ~limit
+      let* base = provider_address Zai in
+      search_via_zai ~post:(curl_mcp_post ~timeout_sec) ~url:(base ^ zai_mcp_path)
+        ~api_key ~query ~limit
 
 (* [host] is the access the search took once. A provider that needs a key is
    called only with its proof; SearXNG needs none. *)

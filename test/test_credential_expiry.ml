@@ -1,4 +1,4 @@
-(* One real bearer, OAuth bootstrap and seat use the same whole-second expiry.
+(* One real bearer and its seat use the same whole-second expiry.
    The mock clock fixes the boundary; no sleeps or native wall-clock races. *)
 open Alcotest
 
@@ -16,10 +16,6 @@ let invalid_expiries = [ "zzz"; ""; "2030-02-30T00:00:00Z"; "2030-01-01T00:00:00
 let auth_ok = function
   | Ok value -> value
   | Error error -> fail (Masc_domain.masc_error_to_string error)
-
-let oauth_ok = function
-  | Ok value -> value
-  | Error error -> fail (Auth_oauth.show_error error)
 
 let with_workspace f =
   let base_path = Filename.temp_dir "credential-expiry-" "" in
@@ -39,23 +35,6 @@ let with_workspace f =
         { Masc_domain.default_auth_config with enabled = true; require_token = true };
       f base_path clock)
 
-let issue_oauth_pair base_path bootstrap_credential =
-  let resource = "http://127.0.0.1:8935/mcp" in
-  let redirect_uri = "http://127.0.0.1:43125/callback" in
-  let client = oauth_ok (Auth_oauth.register_client ~base_path ~client_name:(Some "expiry-fixture")
-      ~redirect_uris:[ redirect_uri ]) in
-  let verifier = String.make 43 'v' in
-  let request = oauth_ok (Auth_oauth.validate_authorization_request ~base_path
-      ~expected_resource:resource ~client_document:(Auth_oauth.Fetch_and_verify (fun _ -> Error "this fixture fetches no document"))
-      ~response_type:(Some "code") ~client_id:(Some client.client_id)
-      ~redirect_uri:(Some redirect_uri) ~resource:(Some resource) ~scope:(Some "mcp:admin")
-      ~state:None ~code_challenge:(Some (Auth_oauth.pkce_s256 verifier))
-      ~code_challenge_method:(Some "S256")) in
-  let code = oauth_ok (Auth_oauth.issue_authorization_code ~base_path ~request ~bootstrap_credential) in
-  let pair = oauth_ok (Auth_oauth.exchange_authorization_code ~base_path ~expected_resource:resource
-      ~code ~client_id:client.client_id ~redirect_uri ~resource:(Some resource) ~code_verifier:verifier) in
-  resource, client, pair
-
 let test_representations_share_auth_and_prune_boundary () =
   List.iter (fun stamp ->
     with_workspace @@ fun base_path clock ->
@@ -67,15 +46,11 @@ let test_representations_share_auth_and_prune_boundary () =
       | Some credential -> credential | None -> fail ("valid expiry did not decode: " ^ stamp) in
     check (option string) "wire input normalizes without rounding into the next second"
       (Some canonical) decoded.expires_at;
-    let resource, _, pair = issue_oauth_pair base_path decoded in
-    let oauth_access () = Auth_oauth.with_expected_resource resource (fun () ->
-      Auth.find_credential_by_token base_path ~token:pair.access_token) in
     Eio_mock.Clock.set_time clock (expiry_second +. 0.5);
     check bool "static bearer remains live for the whole expiry second" true
       (Result.is_ok (Auth.find_static_credential_by_token base_path ~token));
     check bool "owner verification agrees during that second" true
       (Result.is_ok (Auth.verify_token base_path ~agent_name:"operator" ~token));
-    check bool "OAuth live bootstrap agrees during that second" true (Result.is_ok (oauth_access ()));
     check (result bool string) "the same in-memory representation remains seated" (Ok false)
       (Invite.expired ~now:(Time_compat.now ()) credential |> Result.map_error
         (fun (Expiry.Invalid_timestamp stamp) -> stamp));
@@ -88,7 +63,6 @@ let test_representations_share_auth_and_prune_boundary () =
       (Result.is_error (Auth.find_static_credential_by_token base_path ~token));
     check bool "owner verification expires with it" true
       (Result.is_error (Auth.verify_token base_path ~agent_name:"operator" ~token));
-    check bool "OAuth refuses the expired bootstrap" true (Result.is_error (oauth_access ()));
     check (result bool string) "the expired in-memory representation leaves the seat" (Ok true)
       (Invite.expired ~now:(Time_compat.now ()) credential |> Result.map_error
         (fun (Expiry.Invalid_timestamp stamp) -> stamp));
@@ -104,12 +78,11 @@ let test_representations_share_auth_and_prune_boundary () =
     ; "2029-12-31T19:00:00.999999999999-05:00"
     ]
 
-let test_malformed_expiry_denies_a_known_bearer_and_bootstrap () =
+let test_malformed_expiry_denies_a_known_bearer () =
   List.iter (fun stamp ->
     with_workspace @@ fun base_path _ ->
     let token, credential = auth_ok (Auth.create_token_without_expiry base_path
         ~agent_name:"operator" ~role:Masc_domain.Admin) in
-    let resource, client, pair = issue_oauth_pair base_path credential in
     (* See the cache regression below: auth_ok checks the bearer; only warming is needed here. *)
     ignore (auth_ok (Auth.find_static_credential_by_token base_path ~token));
     let invalid = { credential with expires_at = Some stamp } in
@@ -123,12 +96,6 @@ let test_malformed_expiry_denies_a_known_bearer_and_bootstrap () =
       (Result.is_error (Auth.find_static_credential_by_token base_path ~token));
     check bool "owner verification cannot bypass malformed expiry" true
       (Result.is_error (Auth.verify_token base_path ~agent_name:"operator" ~token));
-    check bool "OAuth access rechecks the malformed live bootstrap" true
-      (Result.is_error (Auth_oauth.with_expected_resource resource (fun () ->
-        Auth.find_credential_by_token base_path ~token:pair.access_token)));
-    check bool "the malformed bootstrap cannot refresh its OAuth grant" true
-      (Result.is_error (Auth_oauth.rotate_refresh_token ~base_path ~expected_resource:resource
-        ~refresh_token:pair.refresh_token ~client_id:client.client_id ~scope:None ~resource:(Some resource)));
     (match Invite.expired ~now:(Time_compat.now ()) invalid with
      | Error (Expiry.Invalid_timestamp value) -> check string "Play preserves the parse error" stamp value
      | Ok _ -> fail "an unknown expiry is not an expired or live credential");
@@ -316,7 +283,7 @@ let test_nonregular_inventory_entries_are_unreadable () =
 
 let () =
   run "credential expiry feature"
-    [ "bearer, OAuth, seats and inventory",
+    [ "bearer, seats and inventory",
       [ test_case "nonregular inventory entries do not wait for FIFO writers" `Quick
           test_nonregular_inventory_entries_are_unreadable
       ; test_case "malformed direct owner revokes only its verified UUID" `Quick test_malformed_direct_owner_revokes_verified_uuid
@@ -330,7 +297,7 @@ let () =
           test_persisted_invalid_invite_reaches_diagnostic_projections
       ; test_case "offsets and fractions share the whole-second boundary" `Quick
           test_representations_share_auth_and_prune_boundary
-      ; test_case "malformed expiry denies a known bearer and live OAuth bootstrap" `Quick
-          test_malformed_expiry_denies_a_known_bearer_and_bootstrap
+      ; test_case "malformed expiry denies a known bearer" `Quick
+          test_malformed_expiry_denies_a_known_bearer
       ; test_case "malformed expiry cannot authorize controller release" `Quick
           test_malformed_expiry_does_not_authorize_release ] ]

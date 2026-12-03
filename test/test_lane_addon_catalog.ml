@@ -19,7 +19,7 @@ pids = 16
 max_reply_bytes = 4096
 |}
 let write path text = Out_channel.with_open_bin path (fun c -> output_string c text)
-let rm_rf path =
+let rec rm_rf path =
   if Sys.file_exists path then
     if (Unix.lstat path).Unix.st_kind = Unix.S_DIR then begin
       Array.iter (fun name -> rm_rf (Filename.concat path name)) (Sys.readdir path); Unix.rmdir path
@@ -28,8 +28,10 @@ let names catalog = List.map (function
   | Catalog.Package {metadata; _} -> "package " ^ metadata.Catalog.id
   | Catalog.Issue {path; _} -> "issue " ^ Filename.basename (Filename.dirname path)) catalog.Catalog.entries
 let map_package_entries value = function
-  | `Assoc ("kind",`String "package"::_) as entry -> `Assoc (value entry)
+  | `Assoc (("kind",`String "package")::_ as fields) -> `Assoc (value fields)
   | entry -> entry
+let set_category value fields = ("ui_category",value)::List.remove_assoc "ui_category" fields
+let add_category value fields = ("ui_category",value)::fields
 let with_entries fn json = match json with
   | `Assoc fields -> `Assoc (List.map (function
       | "entries",`List entries -> "entries",`List (List.map fn entries)
@@ -64,14 +66,14 @@ let real_manifests () =
     let original = read () in
     let resolved = Unix.realpath root in
     check string "catalog root is the packages folder" resolved original.Catalog.root;
-    check (list string) "only packages and refused manifests are rows"
-      ["issue broken"; "package independent-package"; "issue outside-link"] (names original);
+    check (list string) "only packages and refused manifests are rows, packages first"
+      ["package independent-package"; "issue broken"; "issue outside-link"] (names original);
     check bool "no row points at the workspace root" true
       (List.for_all (function
         | Catalog.Package {manifest_path; _} -> Filename.dirname (Filename.dirname manifest_path) = resolved
         | Catalog.Issue {path; _} -> Filename.dirname (Filename.dirname path) = resolved) original.Catalog.entries);
     (match original.Catalog.entries with
-     | [Catalog.Issue {path=broken_path; _}; Catalog.Package package; Catalog.Issue {path=outside_path; message}] ->
+     | [Catalog.Package package; Catalog.Issue {path=broken_path; _}; Catalog.Issue {path=outside_path; message}] ->
          check string "refused manifest keeps its path" (Filename.concat resolved "broken/lane.toml") broken_path;
          check string "outside manifest path stays on the link" (Filename.concat resolved "outside-link/lane.toml") outside_path;
          check bool "outside manifest is refused with a reason" true (message = "Manifest points outside the workspace");
@@ -83,12 +85,12 @@ let real_manifests () =
      | _ -> fail "valid manifest did not become a selectable package");
     check bool "catalog codec preserves typed category and original metadata" true
       (Catalog.of_json (Catalog.to_json original) |> ok = original);
-    let changed value = with_entries (map_package_entries (fun entry -> ("ui_category",value)::List.remove_assoc "ui_category" entry)) (Catalog.to_json original) in
+    let changed value = with_entries (map_package_entries (set_category value)) (Catalog.to_json original) in
     List.iter (fun value -> check bool "invalid declared catalog category is not unclassified" true
       (Result.is_error (Catalog.of_json (changed value))))
       [`String "unsupported";`String "";`Null;`Bool true;`List [`String "analysis"]];
     check bool "duplicate declared catalog category is refused" true
-      (Result.is_error (Catalog.of_json (changed (`String "browser"))));
+      (Result.is_error (Catalog.of_json (with_entries (map_package_entries (add_category (`String "browser"))) (Catalog.to_json original))));
     check bool "a package row without its id is refused" true
       (Result.is_error (Catalog.of_json (with_entries (map_package_entries List.(fun entry -> remove_assoc "id" entry)) (Catalog.to_json original))));
     check bool "a folder row is no longer a catalog entry" true
@@ -96,7 +98,7 @@ let real_manifests () =
         "entries",`List [`Assoc ["kind",`String "folder";"path",`String "/"]]])));
     write ("ui_category = \"voice_media\"\n" ^ manifest) path;
     (match (read ()).Catalog.entries with
-     | [Catalog.Issue _; Catalog.Package package; Catalog.Issue _] -> check bool "catalog observes a category edit without starting a worker" true
+     | [Catalog.Package package; Catalog.Issue _; Catalog.Issue _] -> check bool "catalog observes a category edit without starting a worker" true
          (package.Catalog.metadata.Catalog.ui_category=Some Masc.Lane_addon_category.Voice_and_media)
      | _ -> fail "updated category disappeared from catalog");
     write ("ui_category = \"unsupported\"\n" ^ manifest) path;
@@ -105,7 +107,7 @@ let real_manifests () =
        | [Catalog.Issue _; Catalog.Issue _; Catalog.Issue _] -> true | _ -> false);
     write manifest path;
     (match (read ()).Catalog.entries with
-     | [Catalog.Issue _; Catalog.Package package; Catalog.Issue _] -> check bool "omitted category alone means unclassified" true
+     | [Catalog.Package package; Catalog.Issue _; Catalog.Issue _] -> check bool "omitted category alone means unclassified" true
          (package.Catalog.metadata.Catalog.ui_category=None)
      | _ -> fail "unclassified manifest disappeared from catalog");
     write "id = [" path;

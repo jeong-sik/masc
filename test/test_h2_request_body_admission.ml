@@ -808,7 +808,7 @@ let write_file path text = Out_channel.with_open_bin path (fun out -> output_str
 (* Packages live under the workspace packages folder, one folder per package;
    the catalog never lists the workspace root itself (#56655). *)
 let install_package ~base_path id title =
-  let packages = Masc.Config_dir_resolver.packages_dir ~base_path in
+  let packages = Config_dir_resolver.packages_dir ~base_path in
   (try Unix.mkdir (Filename.dirname packages) 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
   (try Unix.mkdir packages 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
   let folder = Filename.concat packages id in
@@ -841,7 +841,7 @@ let get_h2 ~clock ~handler ?token path =
 let query path key value = path ^ "?" ^ Uri.encoded_of_query [key,[value]]
 
 let test_package_h2_read_auth_and_payloads () = with_gateway (fun ~fx ~base_path ~clock handler ->
-  let packages = Masc.Config_dir_resolver.packages_dir ~base_path in
+  let packages = Config_dir_resolver.packages_dir ~base_path in
   let manifest = install_package ~base_path "catalog-fixture" "HTTP2 package" in
   (* A folder without a manifest and the workspace root are not catalog rows. *)
   Unix.mkdir (Filename.concat packages "notes") 0o700;
@@ -863,7 +863,8 @@ let test_package_h2_read_auth_and_payloads () = with_gateway (fun ~fx ~base_path
     Yojson.Safe.Util.(List.hd entries |> member "title" |> to_string);
   check string "catalog root is the packages folder" (Unix.realpath packages)
     Yojson.Safe.Util.(Yojson.Safe.from_string catalog.body |> member "root" |> to_string);
-  let preview = get_h2 ~clock ~handler ~token (query preview_path "manifest_path" "lane.toml") in
+  (* The preview reads the installed package's manifest; the root copy is never a catalog row. *)
+  let preview = get_h2 ~clock ~handler ~token (query preview_path "manifest_path" manifest) in
   check int "authenticated H2 preview" 200 preview.status;
   check string "preview title is parsed from manifest" "HTTP2 package"
     Yojson.Safe.Util.(Yojson.Safe.from_string preview.body |> member "package" |> member "title" |> to_string);
@@ -895,7 +896,7 @@ let test_package_active_worktree_payloads () =
     check string "workspace config shares main state root" (Unix.realpath base_path) config.base_path;
     let catalog = Server_routes_http_routes_lane_addons.package_catalog_payload state [] |> Result.get_ok in
     check string "catalog root is the active checkout's packages folder"
-      (Unix.realpath (Masc.Config_dir_resolver.packages_dir ~base_path:active))
+      (Unix.realpath (Config_dir_resolver.packages_dir ~base_path:active))
       Yojson.Safe.Util.(member "root" catalog |> to_string);
     check string "catalog lists the active checkout's package, not the main checkout's" "Active branch package"
       Yojson.Safe.Util.(member "entries" catalog |> to_list |> List.hd |> member "title" |> to_string);
@@ -918,7 +919,7 @@ let test_package_active_worktree_payloads () =
     let response = get_h2 ~clock ~handler ~token catalog_path in
     check int "H2 serves linked worktree catalog" 200 response.status;
     check string "H2 active packages folder equals H1 payload"
-      (Unix.realpath (Masc.Config_dir_resolver.packages_dir ~base_path:active))
+      (Unix.realpath (Config_dir_resolver.packages_dir ~base_path:active))
       Yojson.Safe.Util.(Yojson.Safe.from_string response.body |> member "root" |> to_string);
     let response = get_h2 ~clock ~handler ~token (query preview_path "manifest_path" "lane.toml") in
     check int "H2 accepts active-worktree preview" 200 response.status;

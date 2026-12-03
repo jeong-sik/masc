@@ -29,12 +29,12 @@ let realpath_if_present path =
 let discover ~base_path ~root ~load_package =
   let* base = io (fun () -> Unix.realpath base_path) in
   let root_error = "Package folder must be a readable folder inside the workspace" in
-  let* root = match realpath_if_present root with
+  let* resolved_root = match realpath_if_present root with
     | Error _ -> Error root_error
     | Ok None -> Ok None
     | Ok (Some resolved) ->
         if not (within ~base resolved) then Error root_error else Ok (Some resolved) in
-  match root with
+  match resolved_root with
   | None -> Ok { root; entries = [] }
   | Some root ->
     let* names = io (fun () -> Sys.readdir root |> Array.to_list |> List.sort String.compare) in

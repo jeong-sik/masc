@@ -35,6 +35,7 @@ val cost_event_payload
   -> output_tokens:int
   -> cost_usd:float
   -> usage_projection:Cost_ledger.usage_projection
+  -> ?operation_id:Keeper_operation_id.t
   -> ?response_id:string
   -> ?runtime_attempt:(string * string * int)
   -> ?conversation:(string * Keeper_usage_resolution.cumulative_position)
@@ -67,6 +68,7 @@ val emit_cost_event
   -> output_tokens:int
   -> cost_usd:float
   -> usage_projection:Cost_ledger.usage_projection
+  -> ?operation_id:Keeper_operation_id.t
   -> ?response_id:string
   -> ?runtime_attempt:(string * string * int)
   -> ?conversation:(string * Keeper_usage_resolution.cumulative_position)

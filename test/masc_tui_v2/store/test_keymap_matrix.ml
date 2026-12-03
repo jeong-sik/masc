@@ -8054,13 +8054,13 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
         {
           (Runtime_store.apply_addon_package_catalog ~observed_at:t0
              {
-               directory = "addons";
-               parent = None;
+               root = "addons";
                entries =
                  [
                    Wire_runtime.Catalog_package
                      {
                        manifest_path = "addons/browser/lane.toml";
+                       id = "browser";
                        title = "Browser";
                        revision = "1.0.0";
                        description = None;

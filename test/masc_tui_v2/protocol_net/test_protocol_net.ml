@@ -7489,7 +7489,8 @@ let test_wave3_live_wire_codecs () =
   let acat =
     expect_ok "decode_addon_package_catalog (live lane.toml)"
       (Wire_runtime.decode_addon_package_catalog
-         (parse_json {|{ "directory": "addons", "entries": [{ "kind": "folder", "path": "addons/custom" }, { "kind": "package", "manifest_path": "addons/browser/lane.toml", "title": "Browser Lane", "revision": "1.2.0", "description": "Web automation", "ui_category": "browser" }] }|}))
+         (* Installed packages only: no folder rows, no parent, every package carries its id (#56655). *)
+         (parse_json {|{ "root": "/ws/.masc/packages", "entries": [{ "kind": "package", "manifest_path": "/ws/.masc/packages/browser/lane.toml", "id": "browser", "title": "Browser Lane", "revision": "1.2.0", "description": "Web automation", "ui_category": "browser" }, { "kind": "issue", "path": "/ws/.masc/packages/broken/lane.toml", "message": "unknown key nope" }] }|}))
   in
   Alcotest.(check int) "2 catalog entries" 2 (List.length acat.entries);
   let aprev =

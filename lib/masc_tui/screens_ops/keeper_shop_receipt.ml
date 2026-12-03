@@ -21,7 +21,7 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang (book : Work_store.recei
     let y = ref rect.y in
     let line style text =
       if !y < Rect.bottom rect then begin
-        ignore (Ops_common.put_line ~clip:rect grid ~x:rect.x ~y:!y ~style text);
+        ignore (Ops_common.put_line ~clip:rect grid ~x:rect.x ~y:!y ~max_w:rect.w ~style text);
         incr y
       end
     in

@@ -347,7 +347,6 @@ let authority_projection_routes =
   ; "/.well-known/agent.json"
   ; "/.well-known/agent-card.json"
   ; "/health"
-  ; "/api/v1/dashboard/dev-token"
   ]
 ;;
 

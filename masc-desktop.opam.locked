@@ -19,10 +19,9 @@ depends: [
   "base-unix" {= "base"}
   "cairo2" {= "0.6.5"}
   "camlp-streams" {= "5.0.1"}
-  "compiler-cloning" {= "enabled"}
   "conf-cairo" {= "1"}
   "conf-gtk3" {= "18"}
-  "conf-pkg-config" {= "5"}
+  "conf-pkg-config" {= "4"}
   "csexp" {= "1.5.2"}
   "dune" {= "3.24.1"}
   "dune-configurator" {= "3.22.2"}

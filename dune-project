@@ -230,5 +230,4 @@
  (allow_empty)
  (version 0.1.0)
  (depends
-  (ocaml (= 5.5.2))
   (lablgtk3 (= 3.1.5))))

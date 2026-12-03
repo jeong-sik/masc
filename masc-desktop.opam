@@ -12,7 +12,6 @@ doc: "https://github.com/jeong-sik/masc"
 bug-reports: "https://github.com/jeong-sik/masc/issues"
 depends: [
   "dune" {>= "3.22"}
-  "ocaml" {= "5.5.2"}
   "lablgtk3" {= "3.1.5"}
   "odoc" {with-doc}
 ]

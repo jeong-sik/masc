@@ -1981,6 +1981,32 @@ describe('workspaces/knowledge', () => {
     expect(container.querySelector('.md-detail')!.textContent).toContain('Linked report')
   })
 
+  it('reads World Memory again when the observer says earlier reads may be behind', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const reconnectListeners = new Set<() => void>()
+    vi.spyOn(observer, 'subscribeObserverReconnect').mockImplementation((listener) => {
+      reconnectListeners.add(listener)
+      return () => { reconnectListeners.delete(listener) }
+    })
+    const fetchedUrls: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      fetchedUrls.push(String(input))
+      return jsonResponse({})
+    }) as typeof fetch
+    const reads = (path: string) => fetchedUrls.filter(url => url.startsWith(path)).length
+
+    render(html`<${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi()
+    expect([reads('/api/v1/memory/world'), reads('/api/v1/memory/diff')]).toEqual([1, 1])
+    expect(reconnectListeners.size).toBeGreaterThan(0)
+
+    // What the observer does on a stream that may have left readers behind.
+    resourceCache.invalidateAll()
+    for (const listener of reconnectListeners) listener()
+    await flushUi()
+    expect([reads('/api/v1/memory/world'), reads('/api/v1/memory/diff')]).toEqual([2, 2])
+  })
+
   describe('a link to one item, and the list read again', () => {
     const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1732430000 }
     const wikiRow = (slug: string, title: string) => ({

@@ -21,7 +21,7 @@ import {
   currentSessionEpoch,
   sessionEpoch,
 } from '../../core/auth'
-import { extractObserverTopics, keeperRosterSources, markViewSynced, observerConnected, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
+import { extractObserverTopics, keeperRosterSources, markViewSynced, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { currentRoute, parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
@@ -331,17 +331,11 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     })
     const unsubResync = subscribeObserverResync(refreshMembership)
     const unsubReconnect = subscribeObserverReconnect(refreshMembership)
-    let wasConnected = observerConnected.peek()
-    const unsubConnection = observerConnected.subscribe((connected) => {
-      if (connected && !wasConnected) refreshMembership()
-      wasConnected = connected
-    })
     return () => {
       disposed = true
       unsub()
       unsubResync()
       unsubReconnect()
-      unsubConnection()
     }
   }, [epoch, isOperatorScope, refreshSource])
 

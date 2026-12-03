@@ -26,7 +26,6 @@ import { pruneSchedules } from '../../api/dashboard-schedule'
 import {
   extractObserverTopics,
   markViewSynced,
-  observerConnected,
   subscribeObserverFrames,
   subscribeObserverReconnect,
   subscribeObserverResync,
@@ -490,19 +489,10 @@ export function TasksTab(props: WorkspaceViewProps) {
       if (reason === 'observer_resync_required') scheduleReload(true, true, true)
     })
     const unsubReconnect = subscribeObserverReconnect(() => scheduleReload(true, true, true))
-    let wasConnected = observerConnected.peek()
-    const unsubConnection = observerConnected.subscribe((connected) => {
-      if (connected && !wasConnected) {
-        invalidateSources()
-        scheduleReload(true, true, true)
-      }
-      wasConnected = connected
-    })
     return () => {
       unsub()
       unsubResync()
       unsubReconnect()
-      unsubConnection()
       if (timer) clearTimeout(timer)
     }
   }, [epoch])

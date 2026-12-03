@@ -65,7 +65,7 @@ import {
   turnCacheHitPillTone,
   type TurnCacheHitMetric,
 } from './turn-cache-hit'
-import { observerConnected, subscribeObserverFrames, subscribeObserverResync } from '../../core/observer'
+import { observerConnected, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { randomUuid } from '../../lib/uuid'
 import { readDiscordOperator, type DiscordReplyAuthority } from './discord-reply'
 import { DiscordReplyPanel } from './discord-reply-panel'
@@ -2199,11 +2199,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
       }
     })
     const unsubscribeResync = subscribeObserverResync(recover)
-    let wasConnected = observerConnected.peek()
-    const unsubscribeConnection = observerConnected.subscribe((connected) => {
-      if (connected && !wasConnected) recover()
-      wasConnected = connected
-    })
+    const unsubscribeReconnect = subscribeObserverReconnect(recover)
     let epoch = currentSessionEpoch()
     const unsubscribeEpoch = sessionEpoch.subscribe((nextEpoch) => {
       if (nextEpoch === epoch) return
@@ -2250,7 +2246,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
       invalidateEarlierReads()
       unsubscribeFrames()
       unsubscribeResync()
-      unsubscribeConnection()
+      unsubscribeReconnect()
       unsubscribeEpoch()
       for (const s of observerStreamsRef.current.values()) s.cancelPendingDeltas?.()
       observerStreamsRef.current.clear()

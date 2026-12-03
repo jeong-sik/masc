@@ -24,7 +24,7 @@ import {
   isEpochCurrent,
   sessionEpoch,
 } from '../../core/auth'
-import { markViewSynced } from '../../core/observer'
+import { markViewSynced, subscribeObserverReconnect } from '../../core/observer'
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, observedValue, resourceCache } from '../../core/resource-cache'
 import { setTimeWindow, timeWindow, type TimeWindow } from '../../core/time-window'
@@ -99,7 +99,7 @@ interface WorldMemoryBundle {
   readonly edges: readonly WorldMemoryEdge[]
 }
 
-function loadWorld(reason: 'mount' | 'manual') {
+function loadWorld(reason: 'mount' | 'manual' | 'sse') {
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
   return resourceCache.fetch<WorldMemoryBundle>(
     WORLD_KEY,
@@ -136,7 +136,7 @@ function loadWorld(reason: 'mount' | 'manual') {
   )
 }
 
-function loadMemoryDiff(win: TimeWindow, reason: 'mount' | 'manual') {
+function loadMemoryDiff(win: TimeWindow, reason: 'mount' | 'manual' | 'sse') {
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
   return resourceCache.fetch<WorldDiffViewModel>(
     memoryDiffKey(win),
@@ -203,6 +203,15 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   useEffect(() => {
     setBrushRange(null)
     if (canReadMember) void loadMemoryDiff(activeWin, 'mount')
+  }, [activeWin, epoch, canReadMember])
+  // The observer says when reads made before its stream went live may be
+  // behind: the first stream, one after a session change, or one after a gap.
+  useEffect(() => {
+    if (!canReadMember) return undefined
+    return subscribeObserverReconnect(() => {
+      void loadWorld('sse')
+      void loadMemoryDiff(activeWin, 'sse')
+    })
   }, [activeWin, epoch, canReadMember])
   useEffect(() => {
     if (worldObs.kind === 'value' && !worldObs.stale

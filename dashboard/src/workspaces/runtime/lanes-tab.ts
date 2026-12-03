@@ -557,17 +557,13 @@ export function LanesTab(props: WorkspaceViewProps) {
         if (!disposed && isEpochCurrent(epoch)) void loadFusion('sse')
       })
     }
-    let wasConnected = observerConnected.peek()
-    const unsubscribeConnection = observerConnected.subscribe((connected) => {
-      if (connected && !wasConnected) recover()
-      wasConnected = connected
-    })
+    const unsubscribeReconnect = subscribeObserverReconnect(recover)
     const unsubscribeResync = subscribeObserverResync(recover)
     void loadFusion('mount')
     return () => {
       disposed = true
       unsubscribeFrames()
-      unsubscribeConnection()
+      unsubscribeReconnect()
       unsubscribeResync()
     }
   }, [mode, epoch, canReadMember])

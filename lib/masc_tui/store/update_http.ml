@@ -2371,12 +2371,18 @@ let apply_http_reply ~now (m : Model.t) reply =
       (match Work_store.receipt_book_for target m.work with
        | Some book when generation = m.work.receipt_generation
                         && Model.wardrobe_target ~keeper:target.keeper m = Some target ->
+           let book =
+             match result with
+             | Error (Msg.Http_error { status = (401 | 403); _ } | Msg.Workspace_mismatch _) ->
+                 { book with receipts = Observed.unreported; selected_receipt = None }
+             | Ok _ | Error (Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _) -> book
+           in
            let answer = match result with
              | Ok rows -> Observed.answer ~observed_at:now rows
              | Error err -> Observed.answer_failed (Msg.read_failure
                  ~request:(Say.make ~ko:"구매 영수증" ~en:"Purchase receipts") ~at:now err)
            in
-           let receipts = Observed.settle answer (Observed.without_value book.receipts) in
+           let receipts = Observed.settle answer book.receipts in
            let next = { m with work = { m.work with receipt_book = Some { book with receipts } } } in
            next, (if Observed.is_stale receipts && Result.is_ok result then View_fetches.fetches_for_current_view next else [])
        | Some _ | None -> m, [])

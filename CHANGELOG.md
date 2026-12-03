@@ -1,5 +1,17 @@
 ## [Unreleased]
 
+## [0.83.28] - 2026-12-03
+
+### Fixed
+
+- The Dashboard observer tells the views that read before its stream went live to read again when the stream starts fresh (the first one, or the first after a session change), as it already did after a gap, a reconnect or a reset. A clone that finished, or a Discord reply that settled, between a view's first read and the stream going live no longer stays pending until a manual refresh. Views mounted before the stream read once more when it starts. The Keepers, Tasks, Goals, Inbox, Keeper chat and Lanes views no longer also read again whenever the observer reconnects; they follow the observer's reconnect notice alone, so a stream that resumes from its cursor with nothing lost reads nothing again. The Memory tab reads World Memory and its diff again on that notice, and when the server asks for a resync inside a live stream, instead of keeping a stale read until a manual refresh. (#56623)
+- `masc restart` 가 다른 포트의 워크스페이스 서버를 만났을 때 거부 문구(`Nothing was stopped or started; pass --port N`)와 테스트 단언이 어긋나 release 설치 스모크가 실패하던 문제를 수리했습니다. #56530 의 단일 arm 통합 이후 갱신되지 않은 단언을 완화했습니다. (#56633)
+
+### Internal
+
+- Mechanize the 2-axis Keeper per-turn observation state machines (`turn_phase` 6x6 resolver matrix, `decision_stage` classification and active embedding, unified `KeeperTurnCycle` + `KeeperDecisionPipeline` safety invariants, both TLA+ bug-model refutations, and exact 8-state reachability `<->`) in Rocq (`proofs/turn_phase/`, 15/15 closed theorems) and commit its extracted OCaml module `lib/keeper_registry/keeper_turn_phase_laws.{ml,mli}` (#56625).
+- Delegate `Keeper_registry_types_turn_phase` and `Keeper_registry_types_decision` state enumerations, TLA+ classifications, 36-cell transition resolution, and active decision embedding to the Rocq-extracted `Keeper_turn_phase_laws` module with zero `.mli` changes and add standalone exhaustive matrix tests in `test/keeper_turn_phase/` (#56626).
+
 ## [0.83.27] - 2026-12-03
 
 ### Upgrade notes

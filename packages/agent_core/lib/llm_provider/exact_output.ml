@@ -1087,7 +1087,7 @@ let execute_once_with_publication ~publish ~net ~clock (attempt : attempt) =
       ; output = outcome.output.value
       ; provenance = ready.provenance
       ; raw_response = raw_response evidence
-      ; usage = evidence.usage
+      ; usage = Types.usage_of_response outcome.response
       }
 ;;
 

@@ -129,6 +129,11 @@ let failed m request (state : Work.scene_result) error =
       let m, _ = stop (Loading_scene Checking) in
       read ~new_moment:true ~recover_eviction:true m
   | Some "generation_outcome_unknown" -> stop Work.Uncertain_scene
+  | Some "provider_account_busy" ->
+      (* Admission refused the account call before the renderer could reserve it. *)
+      let phase = Work.Scene_error (Say.make ~ko:"이미지 생성 계정이 사용 중입니다."
+        ~en:"The image generation account is busy.") in
+      update m request {state with phase; shown = None; attempt = None} []
   | Some ("generator_unavailable" | "personal_generator_unavailable") ->
       stop (Work.Scene_error (Say.make ~ko:"설정된 이미지 모델을 사용할 수 없습니다."
         ~en:"The configured image model is unavailable."))

@@ -11613,6 +11613,13 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
     {cursor=None; decoded=Event (Dataset_changed (Dataset_memory_health (Some keeper)))}} in
   let still_retryable, passive_cmds = recheck retryable passive in
   let retry_key = Msg.Key_event (char_key "r") in
+  let busy = Msg.Http_error {status=409; body={|{"error":"provider_account_busy"}|}; api_error=None} in
+  let refused, immediate = reply painting (Msg.Reply_memory_scene (pinned, Error busy)) in
+  let _, resubmitted = recheck refused retry_key in
+  Alcotest.(check bool) "a busy account refused before dispatch can retry the same edition" true
+    (not (posts immediate) && List.filter_map (function
+       | Cmd.Http_post {req = Cmd.Post_memory_scene (held, rev); _} -> Some (held.moment, rev)
+       | _ -> None) (Cmd.flatten resubmitted) = [pinned.moment, revision]);
   let _, manual = recheck still_retryable retry_key in
   let pinned_posts = List.filter_map (function
     | Cmd.Http_post {req=Cmd.Post_memory_scene (held, rev); _} -> Some (held.moment, rev)

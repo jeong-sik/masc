@@ -12,7 +12,7 @@ open Masc_tui_screens_ops
 open Masc_tui_screens_domain
 open Masc_tui_app
 
-let render_body ~(model : Model.t) ~cache ~history_rows rect grid =
+let render_body ~(model : Model.t) ~cache ~history_rows ~on_work_task rect grid =
   match Model.active_inspector model with
   | Some (Nav.Verification_inspector req_id) ->
       Screen_work.render_verification ~req_id ~model ~cache ~rect grid
@@ -30,7 +30,7 @@ let render_body ~(model : Model.t) ~cache ~history_rows rect grid =
   | None -> (
       match model.nav.workspace with
       | Nav.Pulse -> Screen_pulse.render ~model ~cache ~rect grid
-      | Nav.Work -> Screen_work.render ~model ~cache ~rect grid
+      | Nav.Work -> Screen_work.render_with_task_selection ~on_selected:on_work_task ~model ~cache ~rect grid
       | Nav.Knowledge -> Screen_knowledge.render ~model ~cache ~rect grid
       | Nav.Keepers ->
           Screen_keepers.render_with_history_rows ~model ~cache
@@ -42,10 +42,13 @@ let render_overlay ~model ~cache rect grid =
   Overlays.render ~model ~cache ~rect grid
 
 let render_frame ~model ~cache ~history_rows grid =
-  Chrome.render_frame ~model ~cache
-    ~render_body:(render_body ~model ~cache ~history_rows)
+  let work_task = ref None in
+  let cursor = Chrome.render_frame ~model ~cache
+    ~render_body:(render_body ~model ~cache ~history_rows ~on_work_task:(fun id -> work_task := Some id))
     ~render_overlay:(render_overlay ~model ~cache)
     grid
+  in
+  cursor, !work_task
 
 let () =
   (* One place keeps the chat history rows of the keepers whose chat was

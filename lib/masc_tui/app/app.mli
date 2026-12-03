@@ -13,10 +13,28 @@ open Masc_tui_term
 open Masc_tui_ui
 
 type render_frame =
-  model:Model.t -> cache:Card.Cache.t -> Cell_grid.t -> Presenter.cursor
+  model:Model.t -> cache:Card.Cache.t -> Cell_grid.t -> Presenter.cursor * string option
 (** First-class pure frame-rendering callback supplied by the binary entrypoint
     (e.g. wiring [masc_tui_screens]) so [masc_tui_app] stays decoupled from
-    screen implementations. *)
+    screen implementations. Returns the cursor and the selected Work Task ID
+    drawn by the body, if any. *)
+
+module Work_task_presentation : sig
+  type t
+  val empty : t
+  val presented : Model.t -> task_id:string option -> t
+  val update : before:Model.t -> after:Model.t -> Msg.t -> t -> t
+  val ready : Model.t -> t -> bool
+end
+(** The last presented selection and the still-applicable keyboard selection.
+    A skipped or deferred frame does not replace the presented identity. *)
+
+val poll_frame_output :
+  presenter:Presenter.t -> work_selection:Work_task_presentation.t ref ->
+  presented_run_next:(Masc_tui_core.Epoch.t * Update_nav.queue_run_next) option ref ->
+  scheduler:Frame_scheduler.t ref -> unit -> bool
+(** Read stdout backpressure, then consume any write loss before using a frame
+    receipt. A lost write invalidates both receipts and schedules a full repaint. *)
 
 val mark_updated_frame :
   before:Model.t -> after:Model.t -> Msg.t -> Frame_scheduler.t -> Frame_scheduler.t

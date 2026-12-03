@@ -5,7 +5,7 @@ open Masc_tui_term
 open Masc_tui_ui
 
 type render_frame =
-  model:Model.t -> cache:Card.Cache.t -> Cell_grid.t -> Presenter.cursor
+  model:Model.t -> cache:Card.Cache.t -> Cell_grid.t -> Presenter.cursor * string option
 
 let drain_budget_ns = 3_000_000L
 let voice_tick_interval_ns = 100_000_000L
@@ -551,6 +551,79 @@ let msg_pace = function
   | Msg.Github_login_done _ | Msg.Setup_login_output _
   | Msg.Setup_login_input_ready _ ->
       Frame_scheduler.Pace_animation
+
+module Work_task_presentation = struct
+  type t = { shown : (Epoch.t * string) option; requested : string option }
+
+  let empty = { shown = None; requested = None }
+
+  let visible (m : Model.t) =
+    Nav.equal_workspace m.nav.workspace Nav.Work
+    && Nav.equal_work_tab m.work.active_tab Nav.Work_tasks
+    && Model.body_has_focus m && not (Model.sidebar_drawer_open m)
+    && Option.is_none (Model.active_inspector m)
+    && (match Rbac_policy.decide_work_tab m.auth_session Nav.Work_tasks with
+        | Rbac.Allowed -> true | Rbac.Denied _ -> false)
+
+  let presented m ~task_id =
+    match task_id with
+    | Some id when visible m -> { shown = Some (m.epoch, id); requested = None }
+    | Some _ | None -> empty
+
+  let selected (m : Model.t) =
+    Option.map (fun (task : Masc_tui_protocol.Wire_work.task) -> task.id)
+      (Work_store.selected_task m.work)
+
+  let selection_inputs_changed (before : Work_store.t) (after : Work_store.t) =
+    before != after
+    && (before.selected_index <> after.selected_index
+        || not (Work_store.equal_task_status_filter before.task_status_filter after.task_status_filter)
+        || not (String.equal before.filter_query after.filter_query)
+        || Work_store.tasks before != Work_store.tasks after)
+
+  let ready (m : Model.t) t =
+    match t.shown, t.requested with
+    | Some (epoch, shown), Some target when Epoch.equal epoch m.epoch && visible m
+        && not (String.equal shown target) -> Option.equal String.equal (Some target) (selected m)
+    | Some _, _ | None, _ -> false
+
+  let update ~(before : Model.t) ~(after : Model.t) msg t =
+    let moved_by_key =
+      (match msg with
+       | Msg.Key_event _ -> selection_inputs_changed before.work after.work
+       | _ -> false) [@warning "-4"]
+    in
+    match t.shown with
+    | None -> t
+    | Some _ when not moved_by_key && Option.is_none t.requested -> t
+    | Some (epoch, _) when not (Epoch.equal epoch before.epoch && Epoch.equal epoch after.epoch
+                                && visible before && visible after) ->
+        { t with requested = None }
+    | Some (_, shown) when moved_by_key ->
+        let current = selected after in
+        if Option.equal String.equal t.requested current then t
+        else
+          (match current with
+           | Some id when not (String.equal shown id)
+               && not (Option.equal String.equal (selected before) current) ->
+               { t with requested = current }
+           | Some _ | None -> { t with requested = None })
+    | Some _ ->
+        if not (selection_inputs_changed before.work after.work)
+           || Option.equal String.equal t.requested (selected after)
+        then t else { t with requested = None }
+end
+
+let poll_frame_output ~presenter ~work_selection ~presented_run_next ~scheduler () =
+  (* The writer publishes loss before it releases its in-flight frame. *)
+  let behind = Terminal_out.behind () in
+  if Terminal_out.take_lost () then begin
+    work_selection := Work_task_presentation.empty;
+    presented_run_next := None;
+    Presenter.invalidate presenter;
+    scheduler := Frame_scheduler.mark_dirty ~pace:Frame_scheduler.Pace_interactive !scheduler
+  end;
+  behind
 
 let mark_updated_frame ~(before : Model.t) ~(after : Model.t) msg scheduler =
   (match msg with
@@ -1377,6 +1450,8 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
            apply_probe_observation ~presenter initial_obs;
            let card_cache = Card.Cache.create () in
            let scheduler = ref (Frame_scheduler.create ()) in
+           let work_selection = ref Work_task_presentation.empty in
+           let input_ready () = Work_task_presentation.ready !model !work_selection in
 
            let input_queue : Msg.t Eio.Stream.t = Eio.Stream.create max_int in
            let input_handle : input_reader_handle option ref =
@@ -1423,6 +1498,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                    Signals.resume_sigtstp_guard signals;
                    enter_raw ();
                    write_enter_screen ();
+                   work_selection := Work_task_presentation.empty;
                    Presenter.invalidate presenter;
                    Card.Cache.clear card_cache;
                    input_handle :=
@@ -1458,6 +1534,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                  executor);
 
         let presented_run_next = ref None in
+        let output_behind = poll_frame_output ~presenter ~work_selection ~presented_run_next ~scheduler in
         let pending_run_next = ref [] in
         let same_queue_action (a : Update_nav.queue_run_next) (b : Update_nav.queue_run_next) =
           String.equal a.keeper b.keeper
@@ -1543,13 +1620,12 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
             in
             let next_model, cmds =
               if drawer_run_next then begin
+                let behind = output_behind () in
                 let painted = !presented_run_next in
                 presented_run_next := None;
-                let lost = Terminal_out.take_lost () in
-                if lost then Presenter.invalidate presenter;
                 match painted, Update_nav.queue_run_next_target !model with
                 | Some (epoch, shown), Some current
-                  when not lost && not (Terminal_out.behind ())
+                  when not behind
                        && Epoch.equal epoch !model.epoch
                        && same_queue_action shown current
                        && not (List.exists
@@ -1569,8 +1645,10 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
             in
             let prev_model = !model in
             model := next_model;
-            if next_model != prev_model then
-              scheduler := mark_updated_frame ~before:prev_model ~after:next_model msg !scheduler;
+            if next_model != prev_model then begin
+              work_selection := Work_task_presentation.update ~before:prev_model ~after:next_model msg !work_selection;
+              scheduler := mark_updated_frame ~before:prev_model ~after:next_model msg !scheduler
+            end;
             if cmds <> [] then Cmd_executor.execute_all executor cmds
           end
         in
@@ -1587,6 +1665,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
           let resized = cur_resize_gen <> !last_resize_gen in
           let resumed = cur_resume_gen <> !last_resume_gen in
           if resized || resumed then begin
+            work_selection := Work_task_presentation.empty;
             last_resize_gen := cur_resize_gen;
             last_resume_gen := cur_resume_gen;
             let cols, rows =
@@ -1709,15 +1788,6 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                   Frame_scheduler.mark_dirty
                     ~pace:Frame_scheduler.Pace_interactive !scheduler;
 
-              (* Recover from lost terminal writes by forcing full repaint. *)
-              if Terminal_out.take_lost () then begin
-                presented_run_next := None;
-                Presenter.invalidate presenter;
-                scheduler :=
-                  Frame_scheduler.mark_dirty
-                    ~pace:Frame_scheduler.Pace_interactive !scheduler
-              end;
-
               (* 3. Drain input events first, then bounded 3 ms Ui_bus batch,
                     then any async-fetched $EDITOR handoff ready for the UI loop. *)
               let drain_deadline_ns = Int64.add now_ns drain_budget_ns in
@@ -1812,13 +1882,13 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                     !scheduler;
 
                 (* 5. Frame pacing & differential CSI 2026 presentation. *)
-                let output_behind = Terminal_out.behind () in
+                sync_resize_and_resume ~now:now_after ();
+                let behind = output_behind () in
                 (match
-                   Frame_scheduler.decide ~now_ns:now_after_ns ~output_behind
+                   Frame_scheduler.decide ~input_ready ~now_ns:now_after_ns ~output_behind:behind
                      !scheduler
                  with
                 | Frame_scheduler.Render_now ->
-                    sync_resize_and_resume ~now:now_after ();
                     let render_start = Clock.Mono.now () in
                     let grid = Presenter.back_grid presenter in
                     Cell_grid.clear grid;
@@ -1837,7 +1907,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                           in
                           { m with freshness }
                     in
-                    let cursor = render_frame ~model:frame_model ~cache:card_cache grid in
+                    let cursor, task_id = render_frame ~model:frame_model ~cache:card_cache grid in
                     let render_us =
                       Clock.Mono.us_since (Clock.Mono.now ()) ~since:render_start
                     in
@@ -1982,6 +2052,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                     presented_run_next :=
                       Option.map (fun target -> frame_model.epoch, target)
                         (Update_nav.queue_run_next_target frame_model);
+                    work_selection := Work_task_presentation.presented frame_model ~task_id;
                     let finished_ns = Clock.Mono.to_ns (Clock.Mono.now ()) in
                     scheduler :=
                       Frame_scheduler.record_rendered ~now_ns:finished_ns
@@ -2005,9 +2076,9 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                   then Eio.Fiber.yield ()
                   else
                     let sleep_now_ns = Clock.Mono.to_ns (Clock.Mono.now ()) in
+                    let behind = output_behind () in
                     let (Frame_scheduler.Next_deadline_ns deadline_ns) =
-                      Frame_scheduler.next_deadline ~now_ns:sleep_now_ns
-                        ~output_behind:(Terminal_out.behind ()) !scheduler
+                      Frame_scheduler.next_deadline ~input_ready ~now_ns:sleep_now_ns ~output_behind:behind !scheduler
                     in
                     let deadline_ns =
                       earliest_opt deadline_ns

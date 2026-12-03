@@ -2398,7 +2398,7 @@ let render_task_zoomed ~sel_task ~(model : Model.t) ~cache ~(rect : Rect.t)
         (json_of_task tk)
   | Some _ | None -> ()
 
-let render_tasks ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
+let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
   if Rect.is_empty rect then ()
   else
     let theme = Ops_common.theme_of_model model in
@@ -2413,8 +2413,13 @@ let render_tasks ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
       else None
     in
     let sel_task = Option.map (Array.unsafe_get tasks_arr) task_sel_opt in
-    if zoomed then
-      render_task_zoomed ~sel_task ~model ~cache ~rect ~theme grid
+    let report_selection () =
+      Option.iter (fun (task : Wire_work.task) -> on_selected task.id) sel_task
+    in
+    if zoomed then begin
+      render_task_zoomed ~sel_task ~model ~cache ~rect ~theme grid;
+      report_selection ()
+    end
     else
     let bg = Color.of_rgb theme.surface_0 in
     let all_tasks = Work_store.tasks model.work in
@@ -2680,13 +2685,13 @@ let render_tasks ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                 ];
             }
           in
-          ignore
-            (Table.draw_virtual grid ~rect:t_inner ~theme
+          let table = Table.draw_virtual grid ~rect:t_inner ~theme
                ~caps:Ops_common.default_caps ~lang:model.lang
                ~scroll:model.work.scroll_offset ?selected:task_sel_opt
                ~focused:(Model.pane_focused model 0)
                ~col_gap:(Layout.table_col_gap bp) ~columns:cols
-               ~total_rows:n_tasks row_at)
+               ~total_rows:n_tasks row_at in
+          if table.selected_visible then report_selection ()
       end;
       (* 2. Task Detail Inspector *)
       if not (Rect.is_empty detail_rect) then begin
@@ -2718,6 +2723,7 @@ let render_tasks ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         if not (Rect.is_empty d_inner) then
           let pad_x = Ops_common.pad_x_for ~model d_inner in
           let content = Card.pad_inner ~pad_x d_inner in
+          report_selection ();
           let card_bg = Color.of_rgb theme.surface_1 in
           match sel_task with
           | None ->

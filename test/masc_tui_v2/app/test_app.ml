@@ -343,6 +343,171 @@ let test_scheduler_backpressure_and_animation () =
   Alcotest.(check int) "frames_skipped_backpressure" 1
     (Frame_scheduler.telemetry s_skipped).frames_skipped_backpressure
 
+let check_late_task_frame_loss ~now ~input (model, selection, frame) =
+  let open Masc_tui_term in
+  let presenter = Presenter.create ~cols:3 ~rows:1 ~capabilities:Presenter.default_capabilities in
+  let present write = Presenter.present_back presenter ~cursor:Presenter.hidden_cursor ~write in
+  let scheduler = ref frame and work_selection = ref selection in
+  let drawer_action : Update_nav.queue_run_next =
+    { keeper = "worker"; request_id = "queued"; body = "next"; interrupt_token = None } in
+  let presented_run_next = ref (Some (model.Model.epoch, drawer_action)) in
+  let output_behind = App.poll_frame_output ~presenter ~work_selection ~presented_run_next ~scheduler in
+  let read_fd, write_fd = Unix.pipe ~cloexec:true () in
+  let with_stdout fd f =
+    let saved = Unix.dup ~cloexec:true Unix.stdout in
+    Fun.protect ~finally:(fun () -> Unix.dup2 saved Unix.stdout; Unix.close saved)
+      (fun () -> Unix.dup2 fd Unix.stdout; f ()) in
+  let drain () = Terminal_out.drain ~within_s:Terminal_out.handoff_limit_s in
+  Fun.protect ~finally:(fun () -> Unix.close read_fd; Unix.close write_fd) (fun () ->
+    (* Hold the wake until after the key so the queued frame fails during this input batch. *)
+    ignore (present Terminal_out.write : Presenter.diff_stats);
+    let queued = output_behind () in
+    let next, _ = Update.step ~now model input in
+    work_selection := App.Work_task_presentation.update ~before:model ~after:next input !work_selection;
+    scheduler := App.mark_updated_frame ~before:model ~after:next input !scheduler;
+    let input_ready () = App.Work_task_presentation.ready next !work_selection in
+    let requested = input_ready () in
+    let failed_write = with_stdout read_fd drain in
+    let behind = output_behind () in
+    Alcotest.(check bool) "the selected Task was pending while the writer held the previous frame"
+      true (queued && requested);
+    Alcotest.(check bool) "the failed stdout write has left the writer" true
+      (failed_write = Terminal_out.Drained && not behind);
+    Alcotest.(check bool) "loss invalidates the input and drawer receipts" true
+      (not (input_ready ()) && Option.is_none !presented_run_next);
+    let open Frame_scheduler in
+    let (Next_deadline_ns due) = next_deadline ~input_ready ~now_ns:1L ~output_behind:behind !scheduler in
+    Alcotest.(check (option int64)) "loss schedules a normally paced repaint"
+      (Some frame_interval_60fps_ns) due;
+    let ready = decide ~input_ready ~now_ns:frame_interval_60fps_ns ~output_behind:behind !scheduler in
+    Alcotest.(check bool) "the recovery frame is due" true (ready = Render_now);
+    let stats, drained = with_stdout write_fd (fun () ->
+      let stats = present Terminal_out.write_and_flush in
+      stats, drain ()) in
+    Alcotest.(check bool) "the repaired output receives a full frame" true
+      (stats.full_repaint && stats.bytes_emitted > 0 && drained = Terminal_out.Drained);
+    Unix.set_nonblock read_fd;
+    let bytes = Bytes.create stats.bytes_emitted in
+    Alcotest.(check int) "the complete recovery frame reached the pipe" stats.bytes_emitted
+      (Unix.read read_fd bytes 0 (Bytes.length bytes)))
+
+let test_scheduler_work_task_selection () =
+  let open Frame_scheduler in
+  let open Masc_tui_protocol.Wire_work in
+  let module Selection = App.Work_task_presentation in
+  let now = Clock.Mono.of_ns 1L in
+  let task id = { id; title = id; description = None; priority = 1; status = Todo;
+    goal_link = Unlinked; created_at = None; updated_at = None } in
+  let rows = [task "first"; task "second"] in
+  let m = Model.initial ~auth_session:Rbac.admin_session () in
+  let work = Work_store.apply_planning ~observed_at:(Clock.Mono.of_ns 0L)
+      { goals = []; tasks = rows } m.work in
+  let first = { m with nav = { m.nav with workspace = Nav.Work; pane_index = 0 };
+    work = { work with active_tab = Nav.Work_tasks } } in
+  let key k = Msg.Key_event { key = k; mods = Masc_tui_term.Input_decoder.no_mods } in
+  let record s = record_rendered ~now_ns:0L ~render_us:0 ~diff_us:0
+      ~dirty_cells:1 ~bytes_emitted:8 s in
+  let displayed m id = m, Selection.presented m ~task_id:id, record (create ()) in
+  let transition (before, selection, frame) msg after =
+    after, Selection.update ~before ~after msg selection,
+    App.mark_updated_frame ~before ~after msg frame in
+  let step ((before, _, _) as state) msg =
+    let after, _ = Update.step ~now before msg in
+    transition state msg after in
+  let check ?(behind = false) label (m, selection, frame) expected =
+    let input_ready () = Selection.ready m selection in
+    let decided = decide ~input_ready ~now_ns:1L ~output_behind:behind frame in
+    let wake = match decided with
+      | Render_now -> Some 1L | Skip_backpressure {retry_at_ns} -> Some retry_at_ns
+      | Wait_until {deadline_ns} -> Some deadline_ns | Sleep_idle -> None in
+    let (Next_deadline_ns sleep) = next_deadline ~input_ready ~now_ns:1L ~output_behind:behind frame in
+    Alcotest.(check (option int64)) (label ^ " decision") expected wake;
+    Alcotest.(check (option int64)) (label ^ " wake") expected sleep in
+  let normal = Some frame_interval_60fps_ns in
+  let shown = displayed first (Some "first") in
+  let down = key Down and up = key Up in
+  check_late_task_frame_loss ~now ~input:down shown;
+  let ((second, requested, frame) as moved) = step shown down in
+  let unnecessary () = Alcotest.fail "selection inspected for an ordinary due or blocked frame" in
+  ignore (decide ~input_ready:unnecessary ~now_ns:frame_interval_60fps_ns ~output_behind:false frame);
+  ignore (next_deadline ~input_ready:unnecessary ~now_ns:1L ~output_behind:true frame);
+  check "a real key selects a different Task" moved (Some 1L);
+  check "input eligibility cannot wake a clean renderer" (second, requested, record frame) None;
+  check "an accompanying observation leaves the real selection eligible"
+    (second, requested, mark_observation frame) (Some 1L);
+  check "an unpresented Work screen has no selection baseline" (step (displayed first None) down) normal;
+  check "returning to the displayed Task in the same batch" (step moved up) normal;
+  check ~behind:true "a busy writer still skips" moved (Some (Int64.succ backpressure_retry_ns));
+  let skipped = second, requested, record_skipped_backpressure ~now_ns:1L frame in
+  check "a still-selected Task can present after the writer drains" skipped (Some 1L);
+  check "a later batch returns to the last painted row" (step skipped up) normal;
+  let second_shown = displayed second (Some "second") in
+  check "presentation returns to idle" second_shown None;
+  check "a clamped down key keeps normal cadence" (step second_shown down) normal;
+  let filtered, filter_selection, filter_frame = step second_shown (key (Char "v")) in
+  Alcotest.(check bool) "the Active filter contains neither Todo" true
+    (Option.is_none (Work_store.selected_task filtered.work));
+  check "an index reset with no Task" (filtered, filter_selection, filter_frame) normal;
+  let with_tasks tasks =
+    {first with work = Work_store.apply_planning ~observed_at:now {goals = []; tasks} first.work} in
+  let repeated = with_tasks [task "first"; task "first"] in
+  check "two positions with the same Task identity" (step (displayed repeated (Some "first")) down) normal;
+  let active = { (task "second") with status = InProgress {assignee = "worker"; started_at = ""} } in
+  let mixed = with_tasks [task "first"; active] in
+  let ((at_second, _, _) as pending) = step (displayed mixed (Some "first")) down in
+  Alcotest.(check int) "Down selects the second Task" 1 at_second.work.selected_index;
+  List.iter (fun filter_key ->
+    let ((filtered, _, _) as reindexed) = step pending (key (Char filter_key)) in
+    Alcotest.(check int) "the Active filter moves its selected Task to index zero"
+      0 filtered.work.selected_index;
+    check "reindexing the requested Task preserves the key's pending frame" reindexed (Some 1L))
+    ["v"; " "];
+  check "filtering out the pending Task clears the request" (step moved (key (Char "v"))) normal;
+  check "a key really selects another Task at the same filtered index"
+    (step (displayed mixed (Some "first")) (key (Char "v"))) (Some 1L);
+  let tick = Msg.Tick { wall_unix = 0. } in
+  let invalidations =
+    [ "workspace", {second with nav = {second.nav with workspace = Nav.Pulse}};
+      "tab", {second with work = {second.work with active_tab = Nav.Work_pipeline}};
+      "epoch", {second with epoch = Epoch.next second.epoch};
+      "overlay", {second with nav = {second.nav with overlay = Some Nav.Help}};
+      "inspector", {second with nav = {second.nav with inspector = Some (Nav.Verification_inspector "v")}} ] in
+  List.iter (fun (label, model) ->
+    check (label ^ " at decide") (model, requested, frame) normal;
+    let invalid = transition skipped tick model in
+    check (label ^ " cannot revive old input on return") (transition invalid tick second) normal)
+    invalidations;
+  let reply model tasks = Msg.Http_reply { epoch = model.Model.epoch;
+    reply = Msg.Reply_planning (Ok {goals = []; tasks}) } in
+  let three = with_tasks (rows @ [task "third"]) in
+  let ((third, _, _) as at_third) = step (step (displayed three (Some "first")) down) down in
+  let shrunk, _, _ = step at_third (reply third rows) in
+  Alcotest.(check int) "a shorter reply retains the old Task index" 2 shrunk.work.selected_index;
+  Alcotest.(check bool) "the out-of-range index still has no command target" true
+    (Option.is_none (Work_store.selected_task shrunk.work));
+  let clamped = displayed shrunk (Some "second") in
+  check "Home moves from the displayed last Task after a list shrinks" (step clamped (key Home)) (Some 1L);
+  check "End repairs the index but keeps the displayed Task" (step clamped (key End)) normal;
+  let http_selected = step shown (reply first [active]) in
+  check "a filter that keeps an HTTP-selected Task creates no keyboard request"
+    (step http_selected (key (Char "v"))) normal;
+  let changed = step skipped (reply second [task "first"; task "replacement"]) in
+  let replaced, _, _ = changed in
+  Alcotest.(check (option string)) "HTTP actually replaced the selected Task" (Some "replacement")
+    (Option.map (fun (row : task) -> row.id) (Work_store.selected_task replaced.work));
+  check "HTTP replacement at the same index" changed normal;
+  check "HTTP restoring the id does not recreate a keyboard request"
+    (step changed (reply replaced rows)) normal;
+  check "an HTTP-only replacement uses animation cadence"
+    (step shown (reply first [task "replacement"])) (Some frame_interval_30fps_ns);
+  let held = {first with typing_guard = Typing_guard.Holding {quiet_since = now}} in
+  let letter = key (Char "j") in
+  Alcotest.(check bool) "the typing guard holds the key" true (Update.holds_input ~now held letter);
+  check "a held key cannot request a Task" (step (displayed held (Some "first")) letter) normal;
+  check "an ordinary observation still uses its settlement clock"
+    (second, Selection.presented second ~task_id:(Some "second"), mark_observation (record frame))
+    (Some frame_interval_30fps_ns)
+
 let test_scheduler_empty_diff_before_settlement () =
   let open Frame_scheduler in
   let record ~at ~bytes =
@@ -5486,6 +5651,8 @@ let () =
             `Quick test_scheduler_60fps_burst_and_0hz_idle;
           Alcotest.test_case "30 FPS animation & backpressure frame skip" `Quick
             test_scheduler_backpressure_and_animation;
+          Alcotest.test_case "Work Task selection presentation and backpressure" `Quick
+            test_scheduler_work_task_selection;
           Alcotest.test_case "empty diff before a settled update" `Quick
             test_scheduler_empty_diff_before_settlement;
         ] );

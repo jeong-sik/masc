@@ -33,16 +33,16 @@ val language_of :
 (** The language a server covers for [path]'s extension, or which
     extensions are covered. *)
 
-val root_of_resolution :
-  path:string -> Lsp_project_root.resolution -> (string, string) result
-(** The root a resolution chose, or the sentence that says why there is
-    none. [path] is the file as the caller named it. One owner for these
-    sentences, whichever side of the sandbox walked the tree. *)
+val not_in_a_project : path:string -> markers:string list -> string
+(** Why a file with no root marker above it is not asked about. [path] is
+    the file as the caller named it. One owner for the sentence, whichever
+    side of the sandbox walked the tree. *)
 
 val project_root_of :
   language:Lsp_process_manager.language ->
   path:string ->
   boundary:string ->
   (string, string) result
-(** {!root_of_resolution} of the walk {!Lsp_project_root.resolve} takes on
-    this host. *)
+(** The root the walk {!Lsp_project_root.resolve} takes on this host
+    chose, or the sentence that says why there is none. [path] is the file
+    as the caller named it. *)

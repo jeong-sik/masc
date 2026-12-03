@@ -155,6 +155,7 @@
 - Use the selected MASC port for the setup wizard's web search commands. Report SearXNG address conflicts when provisioning a local container. (#56993)
 - A Keeper Task now links to the admitted operation that ran its direct request. Requests on the same Keeper session can be distinguished, and autonomous turns record only the session (#57002).
 - Keeper status keeps the last recorded runtime turn and its timestamp across heartbeats. Unavailable transport attempt details and metrics read errors are reported explicitly. (#57019)
+- The Keeper waiting inventory now shows when an operator needs to start a stopped manual Keeper before its queued events can run. (#57017)
 
 ### Internal
 
@@ -427,6 +428,7 @@
   Keeper tree, or on a line with no name, `q` says why instead (#56982).
 - Raw provider usage records carry the admitted Keeper operation ID for a direct request, including reports received before interruption (#56992).
 - Coding evaluations show token subtotals from completed provider responses when a Keeper episode has incomplete usage, including in SWE-bench grading reports (#56996).
+- Exchange files between the host and an individual Keeper. `masc keeper-files NAME` locates the private host folder, and the Keeper can receive input files or return sandbox output through its file transfer tool. (#57000)
 
 ### Removed
 

@@ -444,7 +444,7 @@ let test_shared_native_generation_calls () =
 
 let test_received_terminal_precedes_failing_observer () =
   let exception Observer_failed in
-  let exercise mode ~done_ ~cancel =
+  let exercise mode ~done_ ~failure =
     let frame =
       Printf.sprintf
         {|{"model":"fixture","done":%b,"done_reason":"stop","message":{"role":"assistant","content":"ok"}}|}
@@ -454,13 +454,18 @@ let test_received_terminal_precedes_failing_observer () =
     let record event = seen := event :: !seen in
     let observe () =
       record "observed";
-      if cancel then raise (Eio.Cancel.Cancelled Observer_failed) else raise Observer_failed
+      match failure with
+      | `Exception -> raise Observer_failed
+      | `Cancel -> raise (Eio.Cancel.Cancelled Observer_failed)
+      | `Timeout -> raise Eio.Time.Timeout
     in
     let authority =
       Generation_dispatch.authority ~identity:"observer ordering" ~claim:(fun ~request_sha256:_ ->
         Ok (fun ~evidence -> record evidence; Ok ()))
     in
-    let response = match mode with `Sync -> frame | `Stream -> frame ^ "\n" in
+    let response = match mode, failure with
+      | `Stream, (`Exception | `Cancel) -> frame ^ "\n"
+      | `Stream, `Timeout | `Sync, _ -> frame in
     let propagated, posts, _, _ =
       with_server ~response @@ fun ~sw ~net ~clock ~base_url ->
       let config =
@@ -482,8 +487,9 @@ let test_received_terminal_precedes_failing_observer () =
              ~observe_wire_chunk:(fun ~provider:_ ~model:_ ~chunk:_ -> observe ()) ()));
         false
       with
-      | Observer_failed -> not cancel
-      | Eio.Cancel.Cancelled Observer_failed -> cancel
+      | Observer_failed -> failure = `Exception
+      | Eio.Cancel.Cancelled Observer_failed -> failure = `Cancel
+      | Eio.Time.Timeout -> failure = `Timeout
     in
     check int "one upstream POST" 1 posts;
     check bool "original observer failure reaches caller" true propagated;
@@ -491,9 +497,9 @@ let test_received_terminal_precedes_failing_observer () =
       (if done_ then [frame; "observed"] else ["observed"]) (List.rev !seen)
   in
   List.iter (fun mode ->
-    List.iter (fun cancel ->
-      exercise mode ~done_:true ~cancel;
-      exercise mode ~done_:false ~cancel) [false; true]) [`Sync; `Stream]
+    List.iter (fun failure ->
+      exercise mode ~done_:true ~failure;
+      exercise mode ~done_:false ~failure) [`Exception; `Cancel; `Timeout]) [`Sync; `Stream]
 ;;
 
 let cancel_execute_once_after_dispatch ~sw ~net ~clock ~request_seen execution =

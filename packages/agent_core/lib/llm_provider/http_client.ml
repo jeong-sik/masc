@@ -2270,6 +2270,17 @@ let%test "pre-header phase: nothing declared stays unbounded" =
   | (Unbounded, First_event_budget) | (Bounded (_, _), _) -> false
 ;;
 
+exception Stream_observer_failed of exn * Printexc.raw_backtrace
+
+let run_stream_observer observe =
+  match observe () with
+  | () -> ()
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    Reserved_exn.reraise_if_reserved exn;
+    raise (Stream_observer_failed (exn, backtrace))
+;;
+
 let with_post_stream
       ?cache
       ?before_send
@@ -2570,6 +2581,9 @@ let with_post_stream
   in
   let body_result =
     try Ok (f ~pre_header_elapsed_s reader) with
+    | Stream_observer_failed (exn, backtrace) ->
+      Eio.Cancel.protect (fun () -> end_connection conn (Close Request_failed));
+      Printexc.raise_with_backtrace exn backtrace
     | Eio.Time.Timeout ->
       (* Body-phase timeout. Stream-state-aware callers ([Complete_stream])
            catch this inside [f] and emit the precise [First_token] /

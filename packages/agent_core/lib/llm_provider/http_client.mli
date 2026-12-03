@@ -729,6 +729,11 @@ val post_sync_once_with_evidence
   -> unit
   -> (sync_transport_receipt, post_sync_once_error) result
 
+(** Run a caller's observation inside the body reader of {!with_post_stream}.
+    The transport closes the connection and propagates the observer's
+    exception and backtrace even after EOF or when it raises a timeout. *)
+val run_stream_observer : (unit -> unit) -> unit
+
 (** POST a JSON body and read the SSE/NDJSON response under a managed
     connection lifetime. [f] receives the reader; when [f] returns the
     connection is closed and its fd is released immediately.

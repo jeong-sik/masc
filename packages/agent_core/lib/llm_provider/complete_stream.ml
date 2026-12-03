@@ -820,7 +820,7 @@ let complete_stream_http
             let observe_wire_chunk chunk =
               match observe_wire_chunk with
               | None -> ()
-              | Some observe -> observe ~provider ~model ~chunk
+              | Some observe -> Http_client.run_stream_observer (fun () -> observe ~provider ~model ~chunk)
             in
               let body_logic () =
               let acc = Complete_stream_acc.create_stream_acc () in

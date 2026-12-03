@@ -1134,9 +1134,11 @@ let test_workspace_mismatch_recovery () =
           (Observed.known ~observed_at:t0 prior) infra }
   in
   let e1 = m0.epoch in
-  let check_source_refusal ~status ~code ~retryable expected_refusal =
+  let check_source_refusal ?step ~status ~code ~retryable expected_refusal =
     let refused_json =
-      `Assoc [ "error", `String "read not admitted"; "code", `String code ]
+      `Assoc
+        ([ "error", `String "read not admitted"; "code", `String code ]
+         @ (match step with Some word -> [ "step", `String word ] | None -> []))
     in
     let refusal =
       match Wire_common.decode_api_error refused_json with
@@ -1195,7 +1197,13 @@ let test_workspace_mismatch_recovery () =
   check_source_refusal ~status:409 ~code:"workspace_precondition_failed" ~retryable:false
     (Some Observed.Workspace_precondition);
   check_source_refusal ~status:503 ~code:"server_booting" ~retryable:true
-    (Some Observed.Server_starting);
+    (Some (Observed.Server_starting None));
+  check_source_refusal ~status:503 ~code:"server_booting" ~step:"starting_executors"
+    ~retryable:true
+    (Some (Observed.Server_starting (Some Server_boot.Starting_executors)));
+  check_source_refusal ~status:503 ~code:"server_booting" ~step:"a_step_added_later"
+    ~retryable:true
+    (Some (Observed.Server_starting None));
   check_source_refusal ~status:503 ~code:"store_unavailable" ~retryable:true None;
   let mismatch =
     Msg.Workspace_mismatch
@@ -12957,7 +12965,7 @@ let test_work_reads_keep_the_named_server_refusal () =
   check_refusal ~status:409 ~code:"workspace_precondition_failed"
     ~expected:Observed.Workspace_precondition ~retryable:false;
   check_refusal ~status:503 ~code:"server_booting"
-    ~expected:Observed.Server_starting ~retryable:true
+    ~expected:(Observed.Server_starting None) ~retryable:true
 
 (* The same for a board thread read. The comment cursor stays for the read
    that follows a retryable failure. *)
@@ -13121,7 +13129,7 @@ let test_first_chat_history_keeps_server_refusal () =
     ~notice_en:"Workspace condition did not match · Chat history fetch declined by server"
     ~notice_ko:"워크스페이스 조건 불일치 · 대화 이력 조회 서버가 받지 않음";
   check_refusal ~status:503 ~code:"server_booting"
-    ~cause:Observed.Server_starting ~retryable:true
+    ~cause:(Observed.Server_starting None) ~retryable:true
     ~notice_en:"Server is starting · Chat history fetch declined by server"
     ~notice_ko:"서버 시작 중 · 대화 이력 조회 서버가 받지 않음"
 

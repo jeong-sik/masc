@@ -29,7 +29,7 @@ let equal_read a b =
 let still_out held ~next =
   Epoch.equal held.epoch next.epoch && Clock.Mono.compare next.since_ns held.deadline_ns < 0
 
-type server_refusal = Workspace_precondition | Server_starting
+type server_refusal = Workspace_precondition | Server_starting of Server_boot.step option
 
 type failure = {
   reason : string;
@@ -46,8 +46,11 @@ let refused ~request refusal ~detail ~retryable ~at =
 let refusal_reason = function
   | Workspace_precondition ->
       Say.make ~ko:"워크스페이스 조건 불일치" ~en:"Workspace condition did not match"
-  | Server_starting ->
-      Say.make ~ko:"서버 시작 중" ~en:"Server is starting"
+  | Server_starting step ->
+      let starting = Say.make ~ko:"서버 시작 중" ~en:"Server is starting" in
+      (match step with
+       | None -> starting
+       | Some step -> Say.concat ~sep:" · " [ starting; Server_boot.progress step ])
 
 let refusal_notice failure =
   Option.map

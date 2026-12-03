@@ -91,7 +91,7 @@ let begin_authorization
       ]
       @ scope
       @ [ "state", state
-      ; "code_challenge", Auth_oauth.pkce_s256 verifier
+      ; "code_challenge", Pkce.s256 verifier
       ; "code_challenge_method", "S256"
         (* RFC 8707: name the resource the token is for, so a token minted for
            one MCP server cannot be presented to another. *)

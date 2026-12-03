@@ -61,15 +61,31 @@ let shown_count events =
     (List.filter
        (function
          | R.Show _ -> true
-         | Reload_history | Record_changed _ | Sign_in _ | Ended _ -> false)
+         | Reload_history | Record_changed _ | Sign_in _ | Ended _ | Interrupted _ -> false)
        events)
+
+let interruption =
+  Alcotest.testable
+    (fun ppf -> function
+      | C.Stream_ended -> Format.pp_print_string ppf "Stream_ended"
+      | Went_quiet -> Format.pp_print_string ppf "Went_quiet"
+      | Unavailable status -> Format.fprintf ppf "Unavailable %d" status
+      | Unreachable message -> Format.fprintf ppf "Unreachable %S" message)
+    ( = )
+
+let interruptions events =
+  List.filter_map
+    (function
+      | R.Interrupted why -> Some why
+      | Show _ | Reload_history | Record_changed _ | Sign_in _ | Ended _ -> None)
+    events
 
 let last events = List.nth events (List.length events - 1)
 
 let ended_with expected events =
   match last events with
   | R.Ended ending -> ending = expected
-  | Show _ | Reload_history | Record_changed _ | Sign_in _ -> false
+  | Show _ | Reload_history | Record_changed _ | Sign_in _ | Interrupted _ -> false
 
 let new_script () = { posts = []; lookups = []; bodies = []; sleeps = []; pulls = 0 }
 
@@ -85,7 +101,7 @@ let a_whole_response () =
        (List.filter
           (function
             | R.Record_changed r -> r.accepted
-            | Show _ | Reload_history | Sign_in _ | Ended _ -> false)
+            | Show _ | Reload_history | Sign_in _ | Ended _ | Interrupted _ -> false)
           events));
   Alcotest.(check int) "stops pulling at the run's end" (List.length response) script.pulls
 
@@ -112,6 +128,7 @@ let a_cut_and_a_resume () =
   let events = run script (C.submit (record ())) in
   Alcotest.(check (list string)) "resumed with since_seq" [ "first"; Printf.sprintf "since %d" since ] script.bodies;
   Alcotest.(check (list int)) "waited the first step" [ 1000 ] script.sleeps;
+  Alcotest.(check (list interruption)) "says why" [ C.Stream_ended ] (interruptions events);
   Alcotest.(check bool) "ends finished" true (ended_with C.Finished events)
 
 let refused_token () =
@@ -120,7 +137,7 @@ let refused_token () =
   let events = run script (C.submit (record ())) in
   (match last events with
    | R.Sign_in shown -> Alcotest.(check bool) "hands back what was shown" true (not (C.Position_set.is_empty shown.received))
-   | Show _ | Reload_history | Record_changed _ | Ended _ -> Alcotest.fail "no sign-in");
+   | Show _ | Reload_history | Record_changed _ | Ended _ | Interrupted _ -> Alcotest.fail "no sign-in");
   Alcotest.(check int) "one POST only" 1 (List.length script.bodies)
 
 let restore_with_lookups () =
@@ -134,6 +151,7 @@ let restore_with_lookups () =
   in
   let events = run script (C.restore (record ~accepted:true ())) in
   Alcotest.(check (list int)) "growing waits" [ 1000; 2000 ] script.sleeps;
+  Alcotest.(check (list interruption)) "says why" [ C.Unavailable 503; Unavailable 503 ] (interruptions events);
   Alcotest.(check (list string)) "whole journal" [ "since 0" ] script.bodies;
   Alcotest.(check bool) "ends finished" true (ended_with C.Finished events)
 

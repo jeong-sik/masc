@@ -120,6 +120,94 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     vi.unstubAllGlobals()
   })
 
+  it('pages and searches bundle filters while preserving selections outside the current page', async () => {
+    stubWorldFlowCanvas()
+    const claims = Array.from({ length: 14 }, (_, index) => {
+      const number = String(index).padStart(2, '0')
+      return { claim_id: `wf-${number}`, claim: `Bundle ${number}`, category: 'fact', stage: 'canonical' }
+    })
+    let snapshotClaims = claims
+    const envelope = { schema_version: 1, instance_id: 'world', generated_at_unix: 1_796_200_000 }
+    globalThis.fetch = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input), window.location.origin)
+      if (url.pathname === '/api/v1/memory/world') return jsonResponse({ ...envelope, data: {
+        source: 'world_memory_db', ledger_state: 'available', claims: snapshotClaims,
+      } })
+      return jsonResponse({ ...envelope, data: { scope: { kind: 'world' }, revisions: [] } })
+    })
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const view = within(container)
+    fireEvent.click(await view.findByRole('tab', { name: '관계도' }))
+    const trigger = await view.findByTestId('world-scope-bundles')
+    fireEvent.click(trigger)
+
+    const choices = () => within(view.getByTestId('world-scope-bundles-choices'))
+    const search = view.getByRole('searchbox', { name: '기억 묶음 검색' })
+    fireEvent.click(choices().getByRole('button', { name: /^Bundle 00/ }))
+    const pages = within(view.getByRole('navigation', { name: '기억 묶음 페이지' }))
+    fireEvent.click(pages.getByRole('button', { name: '다음' }))
+    expect(choices().queryByRole('button', { name: /^Bundle 00/ })).toBeNull()
+    expect(choices().getByRole('button', { name: /^Bundle 08/ })).toBeDefined()
+    fireEvent.input(search, { target: { value: ' BUNDLE 13 ' } })
+    const last = choices().getByRole('button', { name: /^Bundle 13/ })
+    expect(choices().getAllByRole('button')).toEqual([last])
+    fireEvent.click(last)
+    expect(view.getByTestId('world-scope-match-count').textContent).toContain('직접 일치 2건')
+    const selectedOnly = view.getByRole('button', { name: /선택한 항목만/ })
+    fireEvent.click(selectedOnly)
+    expect(choices().getAllByRole('button', { pressed: true })).toEqual([
+      choices().getByRole('button', { name: /^Bundle 00/ }), choices().getByRole('button', { name: /^Bundle 13/ }),
+    ])
+    fireEvent.click(choices().getByRole('button', { name: /^Bundle 13/ }))
+    expect(document.activeElement).toBe(selectedOnly)
+    expect(view.getByTestId('world-scope-match-count').textContent).toContain('직접 일치 1건')
+    fireEvent.keyDown(selectedOnly, { key: 'Escape' })
+    expect(view.queryByTestId('world-scope-bundles-choices')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    fireEvent.click(trigger)
+    expect(choices().getByRole('button', { name: /^Bundle 00/, pressed: true })).toBeDefined()
+
+    let toggle = view.getByRole('button', { name: /선택한 항목만/ })
+    fireEvent.click(toggle)
+    fireEvent.click(choices().getByRole('button', { name: /^Bundle 00/, pressed: true }))
+    expect(document.activeElement).toBe(toggle)
+    fireEvent.click(toggle)
+    expect(view.queryByRole('button', { name: /선택한 항목만/ })).toBeNull()
+    expect(document.activeElement).toBe(view.getByRole('searchbox', { name: '기억 묶음 검색' }))
+
+    fireEvent.click(choices().getByRole('button', { name: /^Bundle 00/, pressed: false }))
+    toggle = view.getByRole('button', { name: /선택한 항목만/ })
+    toggle.focus()
+    fireEvent.click(toggle)
+    snapshotClaims = claims.slice(0, 2)
+    container.querySelector<HTMLButtonElement>('[data-label="새로고침"]')!.click()
+    await vi.waitFor(() => expect(view.queryByRole('searchbox', { name: '기억 묶음 검색' })).toBeNull())
+    fireEvent.click(toggle)
+    expect(view.queryByRole('button', { name: /선택한 항목만/ })).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+
+    snapshotClaims = claims
+    const refresh = container.querySelector<HTMLButtonElement>('[data-label="새로고침"]')!
+    refresh.click()
+    const reopenedSearch = await view.findByRole('searchbox', { name: '기억 묶음 검색' })
+    reopenedSearch.focus()
+    snapshotClaims = claims.slice(0, 2)
+    refresh.click()
+    await vi.waitFor(() => expect(choices().getAllByRole('button')).toHaveLength(2))
+    expect(document.activeElement).toBe(reopenedSearch)
+
+    fireEvent.input(reopenedSearch, { target: { value: 'Bundle 01' } })
+    expect(choices().getAllByRole('button')).toEqual([choices().getByRole('button', { name: /^Bundle 01/ })])
+    fireEvent.input(reopenedSearch, { target: { value: '' } })
+    expect(choices().getAllByRole('button')).toHaveLength(2)
+    expect(document.activeElement).toBe(reopenedSearch)
+    const nextChoice = choices().getByRole('button', { name: /^Bundle 00/ })
+    nextChoice.focus()
+    await vi.waitFor(() => expect(view.queryByRole('searchbox', { name: '기억 묶음 검색' })).toBeNull())
+    expect(document.activeElement).toBe(nextChoice)
+  })
+
   it('shows Librarian status without offering recovery on a shared-source server', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' })
     const fetchMock = vi.fn<typeof fetch>(async (input) => {

@@ -133,6 +133,8 @@ let () =
                check bool "declaration is visible" true
                  (vision |> member "declared_image_input" |> to_bool);
                let undeclared = row "fleet_claude.sonnet" in
+               check bool "Claude Code has effective image input without a declaration" true
+                 (undeclared |> member "supports_image_input" |> to_bool);
                check bool "unreported stays null rather than false" true
                  (undeclared |> member "declared_image_input" = `Null))
         ] )

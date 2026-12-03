@@ -60,9 +60,12 @@ let event_identity ~event fields =
 
 let standalone_failure = function
   | `Assoc fields ->
-    (match event_identity ~event:"response.failed" fields, member "response" fields, member "error" fields with
-     | Ok _, Missing, One (`Assoc _) -> true
-     | _ -> false)
+    Result.is_ok (event_identity ~event:"response.failed" fields)
+    && member "response" fields = Missing
+    && (match member "error" fields with
+        | One (`Assoc _) -> true
+        | Missing | Duplicate
+        | One (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) -> false)
   | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Null -> false
 ;;
 

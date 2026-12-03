@@ -1130,6 +1130,7 @@ let complete_stream_http
                           | None -> ()
                           | Some evt -> dispatch ([ evt ], None)))
                        ~on_data:(fun ~event_type data ->
+                         if http_codec <> Provider_http_codec.openai_responses then observe_wire_chunk data;
                          let () =
                            let events =
                              match http_codec with
@@ -1168,11 +1169,10 @@ let complete_stream_http
                                     ]
                                   , None ))
                              | Provider_http_codec.Openai_responses ->
-                               Streaming.responses_sse_to_events
-                                 ?on_terminal:on_responses_terminal
-                                 (get_state ())
-                                 event_type
-                                 data
+                               let events = Streaming.responses_sse_to_events
+                                 ?on_terminal:on_responses_terminal (get_state ()) event_type data in
+                               observe_wire_chunk data;
+                               events
                              | Provider_http_codec.Openai_chat ->
                                let parsed =
                                  Openai_wire.parse_openai_sse_chunk
@@ -1270,7 +1270,6 @@ let complete_stream_http
                              | Provider_http_codec.Ollama_chat ->
                                [], None (* unreachable: handled above *)
                            in
-                           observe_wire_chunk data;
                            dispatch events
                          in
                          continue_unless_failed ())

@@ -98,9 +98,9 @@ let%test "an Anthropic answer with a negative reported output has no usable visi
 let%test "a queued Responses projection retains its observed cost on the refused visit" =
   let body =
     {|{"object":"response","id":"resp_1","status":"queued","output":[],"usage":{"input_tokens":3,"output_tokens":1}}|} in
-  match parse ~http_codec:Provider_http_codec.Openai_responses ~provider_kind:Provider_config.OpenAI_compat body with
-  | Error (Http_client.ProviderFailure { kind = Provider_interrupted; _ },
-           Some (Backend_openai_responses.Observed_status Queued), Some usage) ->
-    usage.input_tokens = 3 && usage.output_tokens = 1
-  | Error _ | Ok _ -> false
+  match parse ~http_codec:Provider_http_codec.openai_responses ~provider_kind:Provider_config.OpenAI_compat body with
+  | Error (_, lifecycle, Some usage) ->
+    lifecycle = Some (Backend_openai_responses.Observed_status Queued)
+    && usage.input_tokens = 3 && usage.output_tokens = 1
+  | Error (_, _, None) | Ok _ -> false
 ;;

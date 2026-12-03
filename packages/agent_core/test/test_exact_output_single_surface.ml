@@ -479,6 +479,9 @@ let test_shared_responses_generation_calls () =
     final good ~accepted:false ~evidence:None;
   let failed = event "response.failed" (response "failed") in
   stream "response.failed" failed ~accepted:false ~evidence:(Some failed);
+  stream "response.output_item.done"
+    {|{"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"partial"}]}}|}
+    ~accepted:false ~evidence:None;
   exercise `Stream ~body:(prelude ^ "data: [DONE]\n\n") ~accepted:false ~evidence:None
 ;;
 

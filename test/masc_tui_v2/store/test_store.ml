@@ -11444,6 +11444,31 @@ let test_shop_receipts_follow_the_buyer () =
   Alcotest.(check bool) "demotion withdraws the book and discards the old request's success" true
     (book demoted = None &&
      book (http_reply demoted ~epoch:refreshing.epoch refresh_generation (Ok new_purchases)) = None);
+  (* #56897: a receipt event that arrives while the open read is out is
+     deferred. When that read settles with an older rebuilding 503, the
+     deferred event still brings exactly one fresh read. *)
+  let rebuilding =
+    Msg.Http_error { status = 503; body = {|{"error":"candle_receipts_rebuilding"}|}; api_error = None } in
+  let fresh_open, open_generation = open_book model in
+  let notified, notified_cmds = refresh fresh_open in
+  Alcotest.(check int) "the event waits for the read that is out" 0
+    (List.length (asking (Cmd.flatten notified_cmds)));
+  let settle_with (m : Model.t) generation result =
+    Update.step ~now:t1 m
+      (Msg.Http_reply { epoch = m.epoch;
+        reply = Msg.Reply_shop_receipts { target; generation; before_seq = None; result } }) in
+  let rebuilt, after_503 = settle_with notified open_generation (Error rebuilding) in
+  let again = match asking (Cmd.flatten after_503) with
+    | [generation] -> generation
+    | _ -> Alcotest.fail "the older 503 must consume the deferred event with one read" in
+  let _, after_second_503 = settle_with rebuilt again (Error rebuilding) in
+  Alcotest.(check int) "a second 503 with no newer event asks nothing more" 0
+    (List.length (asking (Cmd.flatten after_second_503)));
+  let denied_open, denied_generation = open_book model in
+  let denied_notified, _ = refresh denied_open in
+  let _, after_denial = settle_with denied_notified denied_generation (Error (http_error 403)) in
+  Alcotest.(check int) "an access denial is not retried by the deferred event" 0
+    (List.length (asking (Cmd.flatten after_denial)));
   let closed, _ = press browsed "%" in
   let reopened, next_generation = open_book closed in
   Alcotest.(check bool) "reopen reads again, late reply cannot resurrect old purchases" true

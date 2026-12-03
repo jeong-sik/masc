@@ -2371,6 +2371,9 @@ let apply_http_reply ~now (m : Model.t) reply =
       (match Work_store.receipt_book_for target m.work with
        | Some book when generation = m.work.receipt_generation
                         && Model.wardrobe_target ~keeper:target.keeper m = Some target ->
+           (* A receipt event that arrived while this read was out asks a newer
+              question; the read deferred it, so its answer must ask again. *)
+           let noticed = Observed.noticed book.receipts in
            let book =
              match result with
              | Ok page -> Work_store.settle_receipt_page ~observed_at:now ~before_seq page book
@@ -2393,8 +2396,17 @@ let apply_http_reply ~now (m : Model.t) reply =
                { book with receipts = Observed.settle (Observed.answer_failed failure) book.receipts }
            in
            let next = { m with work = { m.work with receipt_book = Some book } } in
-           next, (if Observed.is_stale book.receipts && Result.is_ok result
-                  then View_fetches.fetches_for_current_view next else [])
+           let follow_up =
+             match result with
+             | Ok _ ->
+                 if Observed.is_stale book.receipts
+                 then View_fetches.fetches_for_current_view next else []
+             | Error (Msg.Http_error { status = (401 | 403); _ } | Msg.Workspace_mismatch _) -> []
+             | Error (Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _) ->
+                 (* Once: a failure with no notice behind it asks nothing more. *)
+                 if noticed then View_fetches.shop_receipt_fetches next else []
+           in
+           next, follow_up
        | Some _ | None -> m, [])
   | Msg.Reply_keeper_items { target; generation; result } ->
       (match m.work.wardrobe with

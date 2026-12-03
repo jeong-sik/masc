@@ -1,0 +1,2 @@
+You are resolving a public repository issue in a private checkout under workspace.
+Use the issue, source and tests in that checkout. Work within this playground and use its file and shell tools. Stage the intended changes and save the Git binary diff against the supplied base commit as prediction.patch in the root of your Keeper playground. The official SWE-bench harness grades this file after your turn.

@@ -186,3 +186,80 @@ An episode whose Keeper setup fails before workspace preparation still records
 its failure. Verification runs only against a workspace prepared by that
 episode, including timed-out episodes; a directory left by an interrupted
 earlier run is not graded after a new admission failure.
+
+## SWE-bench Verified
+
+The same driver accepts issues from a pinned revision of the public Verified
+test split. Preparation reads the issue number, repository, base commit and
+problem statement. The dataset viewer must attest the exact revision and
+return complete worker fields. When it cannot, the preparation host uses the
+Hugging Face `datasets` package to load the pinned revision. The grader's
+reference patches, hints and test lists stay out of the prepared case.
+
+For one reproducible example, set `study` to an absolute experiment directory.
+The first command only prepares input. The 1,800-second limit is an explicit
+choice for this example.
+
+```bash
+revision=c104f840cc67f8b6eec6f759ebc8b2693d585d4a
+instance=astropy__astropy-12907
+python3 scripts/harness/lib/coding_eval_swebench.py prepare \
+  --revision "$revision" --row 0 --timeout-sec 1800 --cases "${study:?}/cases"
+```
+
+On a configured execution host, set `arm` to the desired `provider:model`.
+The driver rechecks the prepared input against the dataset, freezes the
+selection, and fetches only the specified base commit into a fresh worktree.
+The Docker Keeper receives the issue through the normal `masc_keeper_msg`
+path. Its guest has networking disabled. It submits its staged Git diff to
+`prediction.patch` in its private playground. The benchmark profile disables
+native tools, attached tools, skills, web search, fetch and browser tools.
+
+```bash
+scripts/harness_coding_eval.sh --benchmark swebench-verified \
+  --cases "$study/cases" --case-ids "$instance" --models "${arm:?}" \
+  --repeats 1 --out "$study/run"
+```
+
+Each dispatched message retains its exact tool arguments. Episodes record
+available admission, settlement and usage, including failed attempts. Every
+planned instance has a prediction line. Successful patches, empty files,
+unavailable files and failed episodes have separate submission counts. A run
+directory left without a final receipt stops automatic redispatch, so its
+original admission can be inspected. `swebench-predictions/index.json` is
+published after every planned episode has a receipt and identifies a separate
+JSONL and SHA-256 for each model and repeat. To regenerate the export from
+retained receipts, run `python3 scripts/harness/lib/coding_eval_swebench.py
+export --out "$study/run"`. This command only reads and writes artifacts.
+
+On the separate Linux grading host, take the predictions directory from the
+run and use the official grader at commit
+`02e7a74ffd0b707aab73d203fe87bdc7c76afc8e`. For the single-instance example
+above, set `pred` to that directory and `grade` to an absolute grading
+directory. The local Parquet file supplies the exact grading tests from the
+selected dataset revision. The run ID binds the experiment, repeat and patch
+file digest to the upstream evaluation cache.
+
+```bash
+set -e
+mkdir -p "${grade:?}"
+cd "$grade"
+curl -fsSL "https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified/resolve/c104f840cc67f8b6eec6f759ebc8b2693d585d4a/data/test-00000-of-00001.parquet" -o verified.parquet
+printf '%s  %s\n' a45b1fe4e2f0c8390b2b2938ac83e92ed5979000856808f3679c07812e9e6dcd verified.parquet | sha256sum -c -
+file=$(jq -er '.cohorts[0].file' "${pred:?}/index.json")
+sha=$(jq -er '.cohorts[0].sha256' "$pred/index.json")
+printf '%s  %s\n' "$sha" "$pred/$file" | sha256sum -c -
+run_id=$(jq -er '[.experiment_digest, (.cohorts[0].repeat|tostring), .cohorts[0].sha256] | join("-")' "$pred/index.json")
+python -m swebench.harness.run_evaluation --dataset_name "$grade/verified.parquet" \
+  --split test --instance_ids astropy__astropy-12907 --predictions_path "$pred/$file" \
+  --run_id "$run_id" --max_workers 1
+```
+
+For a larger cohort pass all instance IDs from its index, including empty
+predictions. The official report supplies the resolved count. A one-instance
+result applies to that instance. [Official evaluation guide](https://www.swebench.com/SWE-bench/guides/evaluation/) · [Pinned dataset](https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified/tree/c104f840cc67f8b6eec6f759ebc8b2693d585d4a)
+
+The fixture suite exercises preparation, a two-commit checkout, Keeper
+admission failure, patch capture and export through
+`python3 scripts/tests/test_coding_eval_swebench.py`. It needs Python, Git,
+Bash and jq.

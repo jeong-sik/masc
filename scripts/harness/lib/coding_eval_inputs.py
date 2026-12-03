@@ -20,8 +20,8 @@ def digest_bytes(data):
 
 
 @contextmanager
-def regular_input(path):
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+def regular_input(path, *, dir_fd=None):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
     with os.fdopen(fd, "rb") as stream:
         before = os.fstat(fd)
         if not stat.S_ISREG(before.st_mode):
@@ -185,6 +185,10 @@ def experiment(args, original_runtime=None):
         "scripts/harness/lib/test_framework.sh", "scripts/lib/mcp_http_wire.py",
         "scripts/harness/prompts/coding_keeper.txt",
     ]
+    swebench_plan = getattr(args, "swebench_plan", None)
+    if swebench_plan is not None:
+        scripts.extend(["scripts/harness/lib/coding_eval_swebench.py",
+                        "scripts/harness/prompts/coding_swebench_keeper.txt"])
     inputs = {
         "source_head": subprocess.check_output(
             ["git", "-C", str(args.root), "rev-parse", "HEAD"], text=True
@@ -206,6 +210,8 @@ def experiment(args, original_runtime=None):
     }
     if args.acceptance_manifest:
         inputs["acceptance_manifest"] = file_identity(args.acceptance_manifest, "acceptance.json")
+    if swebench_plan is not None:
+        inputs["swebench_plan"] = file_identity(swebench_plan, "swebench-plan.json")
     return {
         "schema": "masc.coding_eval.experiment.v1",
         "experiment_digest": digest_bytes(encode(inputs)),
@@ -319,6 +325,7 @@ def main():
     capture_parser.add_argument("--execution-mode", required=True)
     capture_parser.add_argument("--image", required=True)
     capture_parser.add_argument("--acceptance-manifest", type=Path)
+    capture_parser.add_argument("--swebench-plan", type=Path)
     capture_parser.add_argument("--out", required=True, type=Path)
     capture_parser.add_argument("--check", action="store_true")
     collect_parser = commands.add_parser("collect")

@@ -101,6 +101,9 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
     let currentRevision: string | null = null
     let painting: Painting | null = null
     let attempted: string | null = null
+    // The last error, unknown or empty view a settled result showed. Hiding the
+    // tab replaces it with loading; a same-edition miss on return shows it again.
+    let settledView: View | null = null
     let recoveringRetiredMoment = false
     let reanchoringAtBoundary = false
     const current = () => !lifetime.signal.aborted && isEpochCurrent(epoch)
@@ -110,6 +113,7 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
     }
     function showPainting(frame: Frame) {
       painting = frame
+      settledView = null
       recoveringRetiredMoment = false
       waitingForPainting = loadedRevision !== frame.revision
       setView({ kind: 'ready', painting })
@@ -118,11 +122,13 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
     function clearPainting(view: View) {
       painting = null
       loadedRevision = null
+      settledView = view.kind === 'loading' ? null : view
       paintingSettled()
       setView(view)
     }
     function displayDrawing() {
       waitingForPainting = true
+      settledView = null
       if (painting?.revision === failedImage.current) painting = null
       setView(painting ? { kind: 'ready', painting } : { kind: 'drawing' })
     }
@@ -254,7 +260,7 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
           if (attempted !== metadata.revision) void draw(metadata)
           else if (!pendingDraw && waitingForPainting) {
             clearPainting({ kind: 'error', message: '현재 시점의 그림을 확인할 수 없습니다.' })
-          }
+          } else if (!pendingDraw && settledView !== null) setView(settledView)
           break
         case 'in_progress': displayDrawing(); later(); break
         case 'outcome_unknown': clearPainting({ kind: 'unknown' }); break

@@ -719,6 +719,51 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }
   })
 
+  it('keeps the retry control of a settled refusal across a hidden tab', async () => {
+    vi.useFakeTimers()
+    const keeper = makeRosterKeeper()
+    const moment = Date.UTC(2026, 0, 2, 9, 0)
+    const revision = 'a'.repeat(64)
+    const metadata = { moment, revision, source_revision: 'b'.repeat(64), refresh_after_ms: 900000 }
+    const writes: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (!url.pathname.endsWith('/memory-scenes/chapel')) return Response.json({})
+      if (init?.method === 'POST') {
+        writes.push(JSON.parse(String(init.body)).revision)
+        if (writes.length === 1) return Response.json({ error: 'provider_account_busy' }, { status: 503 })
+        return Response.json({ state: 'ready', ...metadata })
+      }
+      return Response.json({ state: 'missing', ...metadata })
+    }))
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const tab = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
+    const flush = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+    try {
+      fireEvent.click(tab.getByRole('button', { name: '예배당' }))
+      await flush(0)
+      expect(writes).toEqual([revision])
+      expect(tab.getByText('이미지 생성 계정이 사용 중입니다.')).toBeTruthy()
+      hidden.mockReturnValue(true)
+      fireEvent(document, new Event('visibilitychange'))
+      await flush(0)
+      hidden.mockReturnValue(false)
+      fireEvent(document, new Event('visibilitychange'))
+      await flush(3000)
+      expect(writes).toEqual([revision])
+      expect(tab.getByText('이미지 생성 계정이 사용 중입니다.')).toBeTruthy()
+      fireEvent.click(tab.getByRole('button', { name: '다시 확인' }))
+      await flush(0)
+      expect(writes).toEqual([revision, revision])
+      expect(tab.getByRole('img', { name: `${keeper.name} · 예배당` }).getAttribute('src'))
+        .toContain('/' + revision + '/image?moment=' + moment)
+    } finally {
+      hidden.mockRestore()
+      tab.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it.each(['direct response', 'other client'])('presents a slow painting from %s before catching up to the next quarter', async answer => {
     vi.useFakeTimers()
     const quarter = Date.UTC(2026, 0, 2, 9, 15)

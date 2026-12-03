@@ -2881,6 +2881,60 @@ let test_a_save_after_a_load_for_save_encodes_only_the_new_messages () =
     (bytes_per_document_byte < most_bytes_a_save_onto_the_head_may_allocate_per_document_byte)
 ;;
 
+(* A turn's produced checkpoint begins with the messages its load for a save
+   proved, so its exact snapshot is digested from that proof: the reference a
+   full digest names, for a small part of the allocation. The measured
+   snapshot runs before the full digest, which would leave every message's
+   encoding in the process's table. A value no kept proof covers gets the same
+   reference from a full digest. *)
+let most_bytes_an_exact_snapshot_onto_a_proof_may_allocate_per_document_byte = 0.25
+
+let full_content_digest (cp : Agent_core.Checkpoint.t) =
+  match Agent_core.Checkpoint_objects.content_digest (Agent_core.Checkpoint_objects.create_memo ()) cp with
+  | Ok digest -> (digest :> string)
+  | Error error -> failf "full digest: %s" (Agent_core.Error.to_string error)
+;;
+
+let snapshot_sha256 ~session_id (cp : Agent_core.Checkpoint.t) label =
+  let expected_session_id =
+    match Keeper_id.Trace_id.of_string session_id with
+    | Ok trace_id -> trace_id
+    | Error reason -> failf "%s: trace id: %s" label reason
+  in
+  match Keeper_checkpoint_store.exact_snapshot_of_value ~expected_session_id cp with
+  | Ok snapshot -> (Keeper_checkpoint_store.exact_snapshot_reference snapshot).sha256
+  | Error error ->
+    failf "%s: %s" label (Keeper_checkpoint_store.checkpoint_ref_load_error_to_string error)
+;;
+
+let test_an_exact_snapshot_of_a_turn_encodes_only_the_new_messages () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun _sw ->
+  let session_dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
+  let sid = "snapshot-onto-proof" in
+  save_kept_ok ~keeper_name:kept_keeper ~session_dir
+    (fixture_checkpoint ~session_id:sid ~turn_count:1 (fixture_history ())) "save turn 1";
+  Keeper_checkpoint_store.forget_turn_proofs
+    ~session_root:(Filename.dirname session_dir) ~keeper_name:kept_keeper;
+  let loaded = load_for_save_or_fail ~keeper_name:kept_keeper ~session_dir ~session_id:sid "load" in
+  let produced = append loaded ~turn_count:2 "turn two" in
+  let document_bytes = float_of_int (String.length (Agent_core.Checkpoint.to_string produced)) in
+  let before = Gc.allocated_bytes () in
+  let snapshot = snapshot_sha256 ~session_id:sid produced "the produced checkpoint" in
+  let allocated = Gc.allocated_bytes () -. before in
+  check string "the reference names the full digest" (full_content_digest produced) snapshot;
+  check bool
+    (Printf.sprintf "the snapshot allocated %.3f bytes per document byte" (allocated /. document_bytes))
+    true
+    (allocated /. document_bytes
+     < most_bytes_an_exact_snapshot_onto_a_proof_may_allocate_per_document_byte);
+  let uncovered = append (load_or_fail ~session_dir ~session_id:sid "read-only load") ~turn_count:2 "turn two" in
+  check string "a value no proof covers names the same digest" (full_content_digest uncovered)
+    (snapshot_sha256 ~session_id:sid uncovered "the uncovered checkpoint")
+;;
+
 (* A read-only load keeps no proof, so a save of its records plans in full. *)
 let test_a_read_only_load_keeps_no_proof () =
   Eio_main.run @@ fun env ->
@@ -3798,6 +3852,8 @@ let () =
             test_a_save_after_its_own_save_encodes_only_the_new_messages;
           test_case "the save log line names the plan route" `Quick
             test_the_save_log_line_names_the_plan_route;
+          test_case "an exact snapshot of a turn encodes only the new messages" `Quick
+            test_an_exact_snapshot_of_a_turn_encodes_only_the_new_messages;
           test_case "a save after a load for save encodes only the new messages" `Quick
             test_a_save_after_a_load_for_save_encodes_only_the_new_messages;
           test_case "a read-only load keeps no proof" `Quick test_a_read_only_load_keeps_no_proof;

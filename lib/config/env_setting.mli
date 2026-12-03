@@ -18,11 +18,6 @@ type row =
 
 module Int_knob : sig
   type t =
-    | Oauth_code_ttl_sec
-    | Oauth_access_token_ttl_sec
-    | Oauth_refresh_token_ttl_sec
-    | Oauth_max_pending_codes
-    | Oauth_max_clients
     | Sse_connect_max_in_window
     | Board_flusher_inbox_capacity
     | Executor_domain_count

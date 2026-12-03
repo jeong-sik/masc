@@ -440,6 +440,32 @@ let history_refused_signs_in_again () =
   let after_end, _ = A.answer streaming (event ~connection:(session "c-1") "imp" "op-1" (Ended Finished)) in
   verify After_end after_end
 
+(* Review P2 (#56877): a sign-in refusal for an earlier page that a newer
+   page made stale neither signs in again nor drops the connection, and the
+   earlier button comes back for the new cursor. *)
+let stale_earlier_refusal_keeps_the_session () =
+  let first = session "c-1" in
+  let page ~more cursor =
+    Keeper_chat_wire_j.keeper_chat_history_page_of_string
+      (Printf.sprintf {|{"schema":"masc.keeper_chat_history.page.v2","messages":[],"has_more":%b,"next_cursor":"%s"}|}
+         more cursor)
+  in
+  let latest cursor = reply ~connection:first "imp" (History { read = Latest; page = Ok (page ~more:true cursor) }) in
+  let initial, _ = A.start () in
+  let t = signed_in initial "c-1" in
+  let t, _ = A.select t "imp" in
+  let t, _ = A.answer t (latest "c1") in
+  let t, earlier = A.act t "imp" Chat_screen.load_earlier in
+  Alcotest.(check (list string)) "asks for the earlier page" [ "history imp" ] (command_names earlier);
+  let t, _ = A.answer t (latest "c2") in
+  let t, commands =
+    A.answer t (reply ~connection:first "imp" (History { read = Earlier "c1"; page = Error Token_refused }))
+  in
+  Alcotest.(check (list string)) "the stale refusal asks nothing" [] (command_names commands);
+  Alcotest.(check string) "the session stays connected" "connected" (state t);
+  Alcotest.(check bool) "the earlier button is back" true
+    (Option.exists Chat_screen.can_load_earlier (A.chat t "imp"))
+
 let not_connected () =
   let t, _ = A.start () in
   check "no chat before connecting" [] (A.select t "imp");
@@ -464,6 +490,7 @@ let () =
           Alcotest.test_case "not connected" `Quick not_connected;
           Alcotest.test_case "a session refused signs in again" `Quick session_refused_signs_in_again;
           Alcotest.test_case "history refused signs in and reads again" `Quick history_refused_signs_in_again;
+          Alcotest.test_case "a stale earlier refusal keeps the session" `Quick stale_earlier_refusal_keeps_the_session;
           Alcotest.test_case "session identify failures" `Quick session_identify_failures;
           Alcotest.test_case "a session expires again" `Quick session_expires_again;
           Alcotest.test_case "a saved remote workspace" `Quick saved_remote_workspace;

@@ -138,14 +138,14 @@ let act t keeper action =
 
 type refusal =
   | Not_refused
-  | Read_refused
+  | Read_refused of Chat_screen.history_read
   | Run_progress of string
   | Run_refused of string  (** The run stopped for sign-in; its record waits on disk. *)
 
 let refusal : Chat_screen.reply -> refusal = function
   | Event { event = Sign_in _; request_id } -> Run_refused request_id
   | Event { event = Show _ | Record_changed _ | Ended _; request_id } -> Run_progress request_id
-  | History { page = Error Token_refused; read = _ } -> Read_refused
+  | History { page = Error Token_refused; read } -> Read_refused read
   | History { page = Ok _ | Error (No_answer _ | Refused _ | Unreadable _ | Raised _); read = _ }
   | Event { event = Reload_history | Interrupted _; request_id = _ }
   | Started _ | Send_refused _ | Store_failed _ | Run_stopped _ ->
@@ -239,9 +239,15 @@ let chat_reply t (connection : Worker.connection) keeper reply =
       | Run_progress id when is_current t connection.server && t.renewed_run = Some (keeper, id) ->
         (proven { t with renewed_run = None }, [])
       | Run_refused id when is_current t connection.server -> refused ~run:(keeper, id) t
-      | Read_refused when is_current t connection.server -> refused t
+      | Read_refused read
+        when is_current t connection.server
+             && Option.fold ~none:false ~some:(fun chat -> Chat_screen.reads_current chat read)
+                  (List.assoc_opt keeper desk.chats) ->
+        (* Only a read the chat still waits on; a stale page's refusal says
+           nothing about the credential in use. *)
+        refused t
       | Run_refused _ when is_shown t connection.scope -> (t, [ Worker.Load_records connection.scope ])
-      | Not_refused | Read_refused | Run_refused _ | Run_progress _ -> (t, [])
+      | Not_refused | Read_refused _ | Run_refused _ | Run_progress _ -> (t, [])
     in
     let desk, commands = with_chat t desk keeper (fun chat -> Chat_screen.handle chat reply) in
     (set_desk t desk, recovery @ commands)

@@ -88,6 +88,12 @@ val create : keeper:string -> t * request list
 val sending : t -> bool
 (** Not [Idle]: the send button waits. *)
 
+val reads_current : t -> history_read -> bool
+(** Whether an answer for [read] is one this screen waits on: the newest
+    page, the page after a run's end while it reloads, or the earlier page it
+    asked for while that cursor is still shown. A sign-in refusal of any
+    other read is old news; the app does not sign in again for it. *)
+
 val can_load_earlier : t -> bool
 (** There is an earlier page and none is being read. *)
 

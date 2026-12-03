@@ -172,13 +172,14 @@ let with_latest t = function
     clear_read_failure { t with rows = page.messages; has_more = page.has_more; next_cursor = page.next_cursor }
   | Error failure -> { t with notice = Some (Read_failed failure) }
 
+let reads_current t = function
+  | Latest -> true
+  | After_end -> t.activity = Reloading_after_end
+  | Earlier cursor -> t.reading_earlier = Some cursor && t.next_cursor = Some cursor
+
 let handle t = function
   | History { read; page } when page = Error Masc_desktop_net.Server_reads.Token_refused ->
-    let current = match read with
-      | Latest -> true
-      | After_end -> t.activity = Reloading_after_end
-      | Earlier cursor -> t.reading_earlier = Some cursor && t.next_cursor = Some cursor
-    in
+    let current = reads_current t read in
     (* The earlier read this screen waits on, refused after a newer page
        replaced the rows it was before: it is over, and sign-in does not ask
        it again, so the button comes back for the new cursor. *)

@@ -193,6 +193,22 @@ let source_pagination_schema = function
   | _ -> Error "source descriptor schema must be an object"
 ;;
 
+(* A review reads where its producer's work was captured, on the read
+   authority {!create} captured. The Keeper's Read and Grep let a call name
+   another endpoint; a review is not offered that argument, and the handlers
+   refuse it on a captured authority. *)
+let without_endpoint_argument = function
+  | `Assoc fields ->
+    `Assoc
+      (List.map
+         (function
+           | "properties", `Assoc properties ->
+             "properties", `Assoc (List.remove_assoc "endpoint" properties)
+           | field -> field)
+         fields)
+  | other -> other
+;;
+
 let descriptor_of_tool tool =
   match Keeper_tool_descriptor.descriptors_for_internal (tool_name tool) with
   | [ descriptor ] ->
@@ -212,7 +228,13 @@ let descriptor_of_tool tool =
         | Ok schema ->
           Result.map (fun input_schema -> tool, { descriptor with input_schema })
             (source_pagination_schema schema))
-     | Read_file | Search_files | Web_fetch -> Ok (tool, descriptor))
+     | Read_file | Search_files ->
+       Ok
+         ( tool
+         , { descriptor with
+             input_schema = without_endpoint_argument descriptor.input_schema
+           } )
+     | Web_fetch -> Ok (tool, descriptor))
   | [] ->
     Error
       (Printf.sprintf

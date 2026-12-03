@@ -216,18 +216,12 @@ type read_file_attempt =
       ; payload : string
       }
 
-let read_authority_for_call ~config ~(meta : keeper_meta) read_authority =
-  match read_authority, meta.sandbox_profile with
-  | Some _, _ | None, (Docker | Micro_vm) -> Ok read_authority
-  | None, Remote_ssh -> Keeper_sandbox_remote_lane.capture_read_authority ~config ~meta ()
-;;
-
 let read_sandbox_raw_prefix ?read_authority ?turn_sandbox_factory ~config ~meta ~path ?cwd ~max_bytes () =
   let args = `Assoc (match cwd with None -> [] | Some cwd -> [ "cwd", `String cwd ]) in
   let* read_authority =
-    match read_authority_for_call ~config ~meta read_authority with
-    | Ok _ as authority -> authority
-    | Error detail ->
+    match Keeper_tool_call_endpoint.read_authority ~config ~meta ~args read_authority with
+    | Ok authority -> Ok authority
+    | Error { Keeper_tool_call_endpoint.detail; class_ = _ } ->
       (match resolve_read_file_target ~endpoint_error:detail ~read_authority:None ~config ~meta ~args ~raw_path:path () with
        | Error (Read_path_error refusal) ->
          Error (Keeper_sandbox_read_backend.Read_refused refusal.Keeper_alerting_path.message)
@@ -255,9 +249,11 @@ let handle_read_file
       ~(meta : Keeper_meta_contract.keeper_meta)
       ~(args : Yojson.Safe.t)
   =
-  match read_authority_for_call ~config ~meta read_authority with
-  | Error detail -> Keeper_tool_execution.failure
-      ~class_:Tool_result.Dependency_unavailable (error_json detail)
+  (* The endpoint this read reaches is settled here, once: the call's own
+     [endpoint] argument, or the authority its caller captured. *)
+  match Keeper_tool_call_endpoint.read_authority ~config ~meta ~args read_authority with
+  | Error { Keeper_tool_call_endpoint.class_; detail } ->
+    Keeper_tool_execution.failure ~class_ (error_json detail)
   | Ok read_authority ->
   let path = Safe_ops.json_string ~default:"" "path" args in
   let max_bytes =

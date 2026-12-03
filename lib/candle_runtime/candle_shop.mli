@@ -35,6 +35,7 @@ type receipt =
   ; item : Keeper_portrait_item.t
   ; amount_milli : int
   ; purchased_at : Candle_time.t
+  ; equipped : bool
   }
 
 type error =
@@ -72,7 +73,17 @@ val catalog : now:(unit -> float) -> base_path:string -> (catalog_entry list, er
     item that becomes unpriced is refused before any debit. When
     [expected_price_milli] is [Some expected] and the effective price at the
     purchase instant exceeds [expected], the purchase is refused with
-    [Price_changed]. *)
+    [Price_changed]. [equip = true] selects the item in its slot as part of
+    the same purchase row. Replay restores both ownership and selection. *)
+val checkout
+  :  equip:bool
+  -> expected_price_milli:int option
+  -> now:(unit -> float)
+  -> base_path:string
+  -> keeper:Keeper_id.Keeper_name.t
+  -> item:Keeper_portrait_item.t
+  -> (receipt, error) result
+
 val purchase_with_expected_price
   :  expected_price_milli:int option
   -> now:(unit -> float)

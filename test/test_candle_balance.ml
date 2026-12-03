@@ -66,7 +66,7 @@ let test_a_purchase_beyond_the_balance_is_refused () =
     | Ok state -> state | Error error -> fail (Candle_balance.error_to_string error) in
   check int "the whole balance can be spent" 0 (Candle_balance.balance spent ~keeper:"keeper");
   let overspend : Candle_event.t =
-    {at=now;body=Candle_event.Purchased {keeper="keeper";item;amount_milli=1001}} in
+    {at=now;body=Candle_event.Purchased {keeper="keeper";item;amount_milli=1001; equipped = false}} in
   (match Candle_balance.of_events ~at:now [policy; funded; overspend] with
    | Error (Candle_balance.Insufficient_balance {required_milli = 1001; _}) -> ()
    | Ok _ | Error _ -> fail "a stored overspend was replayed")
@@ -121,7 +121,7 @@ let test_historical_half_life_controls_purchase_and_supply () =
     [ {at=t0;body=Candle_event.Half_life_set Candle_decay.Off}
     ; {at=t0;body=Candle_event.Paid (payment "decay-funded" 1000)}
     ; {at=t1;body=Candle_event.Half_life_set (Candle_decay.Hours 1)}
-    ; {at=t2;body=Candle_event.Purchased {keeper="keeper";item;amount_milli=400}}
+    ; {at=t2;body=Candle_event.Purchased {keeper="keeper";item;amount_milli=400; equipped = false}}
     ; {at=t3;body=Candle_event.Half_life_set Candle_decay.Off} ] in
   let projected = match Candle_balance.of_events ~at:t8 rows with
     | Ok state -> state | Error error -> fail (Candle_balance.error_to_string error) in
@@ -151,7 +151,7 @@ let test_observation_and_nonmoney_events_do_not_change_decay () =
   let later = fold t2 rows in
   let item = match Keeper_portrait_item.of_id "glasses" with Some item -> item | None -> fail "item missing" in
   let with_activity = rows @
-    [{Candle_event.at=t1;body=Candle_event.Purchased {keeper="other";item;amount_milli=100}};
+    [{Candle_event.at=t1;body=Candle_event.Purchased {keeper="other";item;amount_milli=100; equipped = false}};
      {Candle_event.at=t1;body=Candle_event.Equipped {keeper="keeper";slot=Keeper_portrait_item.slot item;choice=Candle_event.Default}}] in
   check int "unrelated purchase and equipment do not segment this wallet" 250
     (Candle_balance.balance (fold t2 with_activity) ~keeper:"keeper");
@@ -199,7 +199,7 @@ let test_wallet_decay_and_policy_observation () =
   let rows : Candle_event.t list =
     [ { at = t0; body = Candle_event.Half_life_set (Candle_decay.Hours 1) }
     ; { at = t0; body = Candle_event.Paid (payment ~keeper:"keeper-a" "goal-1" 1000) }
-    ; { at = t1; body = Candle_event.Purchased { keeper = "keeper-a"; item; amount_milli = 200 } }
+    ; { at = t1; body = Candle_event.Purchased { keeper = "keeper-a"; item; amount_milli = 200; equipped = false } }
     ; { at = t2; body = Candle_event.Granted { keeper = "keeper-b"; amount_milli = 400; reason = "bonus" } }
     ] in
   let at_t1 = match Candle_balance.of_events ~at:t1 (List.filter (fun (e : Candle_event.t) -> Candle_time.compare e.at t1 <= 0) rows) with
@@ -261,7 +261,7 @@ let test_the_decay_basis_folds_to_the_same_values_later () =
       , [ {at=now;body=Candle_event.Half_life_set Candle_decay.Off}
         ; {at=now;body=Candle_event.Paid (payment "decay-funded" 1000)}
         ; {at=t1;body=Candle_event.Half_life_set (Candle_decay.Hours 1)}
-        ; {at=t2;body=Candle_event.Purchased {keeper="keeper";item;amount_milli=400}}
+        ; {at=t2;body=Candle_event.Purchased {keeper="keeper";item;amount_milli=400; equipped = false}}
         ; {at=t3;body=Candle_event.Half_life_set Candle_decay.Off} ]
       , [ "2026-09-29T03:00:00Z"; "2026-09-29T08:00:00Z" ] ) ] in
   List.iter (fun (label, rows, instants) ->

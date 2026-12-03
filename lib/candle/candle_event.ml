@@ -89,7 +89,7 @@ type body =
       ; reason : unattributed_reason
       }
   | Paid of Candle_payment.t
-  | Purchased of { keeper : string; item : Keeper_portrait_item.t; amount_milli : int }
+  | Purchased of { keeper : string; item : Keeper_portrait_item.t; amount_milli : int; equipped : bool }
   | Granted of { keeper : string; amount_milli : int; reason : string }
   | Gifted of { from_keeper : string; to_keeper : string; amount_milli : int; reason : string }
   | Gifted_item of { from_keeper : string; to_keeper : string; item : Keeper_portrait_item.t }
@@ -260,7 +260,7 @@ let body_fields : body -> (string * Yojson.Safe.t) list = function
     [ "keeper", `String p.keeper
     ; "item", `String (Keeper_portrait_item.id p.item)
     ; "amount_milli", `Int p.amount_milli
-    ]
+    ] @ (if p.equipped then [ "equipped", `Bool true ] else [])
   | Granted g ->
     [ "keeper", `String g.keeper
     ; "amount_milli", `Int g.amount_milli
@@ -532,8 +532,9 @@ let purchased_of_fields ~context fields =
     | None -> Error (Printf.sprintf "%s: unknown item %S" context item_id) in
   let* amount_milli, fields = field "amount_milli" Candle_appraisal.as_int fields in
   let* () = if amount_milli < 0 then Error (context ^ ": purchase amount must not be negative") else Ok () in
+  let* equipped, fields = Candle_json.optional_field ~context "equipped" Candle_json.as_bool fields in
   let* () = Candle_json.finish ~context fields in
-  Ok (Purchased { keeper; item; amount_milli })
+  Ok (Purchased { keeper; item; amount_milli; equipped = Option.value equipped ~default:false })
 
 let granted_of_fields ~context fields =
   let field key decode fields = Candle_json.field ~context key decode fields in

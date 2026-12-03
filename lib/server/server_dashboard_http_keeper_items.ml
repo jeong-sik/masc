@@ -23,6 +23,7 @@ let ready_json ~keeper (view : Candle_status.view) =
     ; "account_revision", `String (Candle_observe.ready_account_revision
         ~events:view.events ~policy:view.policy ~balance:view.balance ~keeper)
     ; "balance_milli", `String (string_of_int (Candle_balance.balance view.balance ~keeper))
+    ; "equipment", Keeper_portrait_equipment.to_json (Candle_balance.equipment view.balance ~keeper)
     ; "owned_items", `List (List.map (fun item -> `String (Item.id item))
         (Candle_balance.owned view.balance ~keeper))
     ; "catalog", `List (List.map Candle_shop.catalog_entry_to_yojson catalog)
@@ -57,14 +58,22 @@ let handle_get state request reqd name =
      | Error detail -> respond ~status:`Service_unavailable (error_json detail)
      | Ok false -> respond ~status:`Not_found (error_json "Keeper not found")
      | Ok true ->
+       (* A closed shop still has a portrait, including choices made while it
+          was open. Preserve the separate outcomes of these two reads. *)
+       let persisted_portrait () =
+         let reading = match Candle_equipment.read_persisted ~now:Time_compat.now ~base_path ~keeper:name with
+           | Ok equipment -> Keeper_portrait_equipment.Ready equipment
+           | Error detail -> Keeper_portrait_equipment.Unavailable detail in
+         Keeper_portrait_equipment.reading_to_json reading
+       in
        match Candle_status.observed_view ~now:Time_compat.now ~base_path with
        | Error Candle_status.Off ->
          respond (`Assoc [ "status", `String "off"; "keeper", `String name;
-           "account_revision", `Null ])
+           "portrait", persisted_portrait (); "account_revision", `Null ])
        | Error ((Candle_status.Disabled raw_reason) as error) ->
          let reason = Candle_status.error_to_string error in
          respond (`Assoc [ "status", `String "disabled"; "keeper", `String name;
-           "reason", `String reason;
+           "reason", `String reason; "portrait", persisted_portrait ();
            "account_revision", `String (Candle_observe.disabled_account_revision raw_reason) ])
        | Error ((Candle_status.Invalid_time _ | Candle_status.Invalid_ledger _
            | Candle_status.Ledger_read_failed _ | Candle_status.Policy_update_failed _) as error) ->

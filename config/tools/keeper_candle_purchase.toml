@@ -1,5 +1,5 @@
 name = "keeper_candle_purchase"
-description = "Buy one portrait accessory for yourself at its current configured milli-Candle price. Requires enough Candle and refuses an item you already own. Buying does not equip the item. Your Keeper identity comes from this turn."
+description = "Buy one portrait accessory for yourself at its current configured milli-Candle price. Requires enough Candle and refuses an item you already own. Set equip=true to wear it in the same purchase. Your Keeper identity comes from this turn."
 additional_properties = false
 defer_loading = false
 
@@ -14,3 +14,9 @@ name = "expected_price_milli"
 type = "integer"
 required = false
 description = "Optional maximum milli-Candle price you expect to pay. If the effective price at the purchase instant exceeds this bound, the purchase is refused with price_changed."
+
+[[params]]
+name = "equip"
+type = "boolean"
+required = false
+description = "Wear this item in its slot as part of the purchase. Omit or set false to add it to inventory only."

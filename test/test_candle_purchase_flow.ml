@@ -424,6 +424,8 @@ let test_explicit_prices_and_unpriced_items () =
       ; "\n[shop.prices_milli]\nglasses = 1.5\n"
       ; "\n[shop.prices_milli]\nunknown_item = 100\n"
       ; "\n[shop.prices_milli]\nbare_face = 100\n"
+      ; "\n[shop.slot_prices_milli]\nunknown_slot = 400\n"
+      ; "\n[shop.slot_prices_milli]\nface = -1\n"
       ];
     (* An empty [shop] table carries no price and breaks no rule: the policy
        stays enabled and the purchase is refused as unpriced, not disabled. *)
@@ -438,6 +440,35 @@ let test_explicit_prices_and_unpriced_items () =
       1000
       U.(member "balance_milli" (balance config "keeper-a") |> to_string |> int_of_string);
     rejected "already_owned" (buy config "keeper-a" "glasses"))
+;;
+
+let test_slot_price_and_wear () =
+  with_workspace (fun _ _ config ->
+    let keeper = "keeper-a" in
+    credit config ~goal:"wardrobe" ~keeper 900;
+    write_config config "\n[shop.slot_prices_milli]\nface = 300\n[shop.prices_milli]\nglasses = 0\n";
+    let checkout item equip price =
+      call config keeper "keeper_candle_purchase"
+        (`Assoc ["item", `String item; "equip", equip; "expected_price_milli", `Int price]) in
+    let before = bytes config in
+    rejected "price_changed" (checkout "monocle" (`Bool true) 299);
+    rejected "invalid_arguments" (checkout "monocle" (`String "true") 300);
+    rejected "unpriced_item" (checkout "medal" (`Bool true) 300);
+    check string "refused checkout keeps the ledger intact" before (bytes config);
+    let receipt = succeeded (checkout "monocle" (`Bool true) 300) in
+    check string "slot price debited once" "600"
+      U.(member "account" receipt |> member "balance_milli" |> to_string);
+    check bool "receipt confirms the selection" true U.(member "equipped" receipt |> to_bool);
+    let glasses = succeeded (checkout "glasses" (`Bool false) 0) in
+    check string "free item overrides face price" "0" U.(member "amount_milli" glasses |> to_string);
+    let committed = bytes config in
+    rejected "already_owned" (checkout "monocle" (`Bool true) 300);
+    check string "a retried purchase has no effect" committed (bytes config);
+    let stored = match Candle_balance.replay (events config) with
+      | Ok state -> state | Error reason -> fail (Candle_balance.error_to_string reason) in
+    let monocle = Option.get (Item.of_id "monocle") in
+    check bool "the purchased selection survives replay and a later inventory-only buy" true
+      (Candle_balance.selection stored ~keeper ~slot:Item.Face = E.Item monocle))
 ;;
 
 let test_large_tool_amounts_remain_exact () =
@@ -938,6 +969,7 @@ let () =
               "prices are explicit and missing items remain unpriced"
               `Quick
               test_explicit_prices_and_unpriced_items
+          ; test_case "buy and wear at the configured slot price" `Quick test_slot_price_and_wear
           ; test_case
               "large tool amounts stay exact decimal strings"
               `Quick

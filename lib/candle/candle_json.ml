@@ -22,6 +22,16 @@ let field ~context key decode fields =
   | Error detail -> Error (Printf.sprintf "%s.%s: %s" context key detail)
 ;;
 
+let optional_field ~context key decode fields =
+  match List.partition (fun (name, _) -> String.equal name key) fields with
+  | [], _ -> Ok (None, fields)
+  | [ (_, value) ], rest ->
+    (match decode value with
+     | Ok parsed -> Ok (Some parsed, rest)
+     | Error detail -> Error (context ^ ": " ^ detail))
+  | _ :: _ :: _, _ -> Error (Printf.sprintf "%s: duplicate %s" context key)
+;;
+
 let finish ~context = function
   | [] -> Ok ()
   | (name, _) :: _ -> Error (Printf.sprintf "%s: unknown field %S" context name)
@@ -29,6 +39,12 @@ let finish ~context = function
 
 let wrong_kind ~expected other =
   Error (Printf.sprintf "expected %s, got %s" expected (Json_util.kind_name other))
+;;
+
+let as_bool = function
+  | `Bool value -> Ok value
+  | (`Null | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) as other ->
+    wrong_kind ~expected:"a boolean" other
 ;;
 
 let as_string = function

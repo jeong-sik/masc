@@ -3234,7 +3234,8 @@ beanie = 200
   let item_id = match starting.head with
     | Keeper_portrait_look.Crown -> "beanie"
     | Keeper_portrait_look.Bare_head | Keeper_portrait_look.Bow
-    | Keeper_portrait_look.Beanie -> "crown" in
+    | Keeper_portrait_look.Beanie | Keeper_portrait_look.Beret
+    | Keeper_portrait_look.Sprout -> "crown" in
   let item = match Keeper_portrait_item.of_id item_id with
     | Some item -> item | None -> fail "portrait catalog item missing" in
   let expected = Keeper_portrait_item.preview item starting in

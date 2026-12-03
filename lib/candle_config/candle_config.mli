@@ -44,8 +44,8 @@ val min_active_balance_milli : pricing_policy -> int
 
 type price = Unpriced | Priced of int
 val price : policy -> Keeper_portrait_item.t -> price
-(** The explicit configured base milli-Candle price. A missing entry is
-    [Unpriced], including when the optional [shop] table is absent. *)
+(** The item price from [shop.prices_milli], or its slot price from
+    [shop.slot_prices_milli]. Without either entry the item is [Unpriced]. *)
 
 val scale_price
   :  pricing:pricing_policy
@@ -81,8 +81,8 @@ val of_toml_string : string -> t
     hours. Missing, unknown or malformed values disable Candle; no default.
     All payout fields, a nonempty grade amount table, matching nonblank grade
     criteria and explicit distribution policies are required. The optional
-    [shop.prices_milli] table accepts only canonical catalog ids and
-    nonnegative integers. Grade amounts accept [0..max_int], independent of
+    [shop.prices_milli] and [shop.slot_prices_milli] tables accept canonical
+    item and slot ids respectively, with nonnegative integer amounts. Grade amounts accept [0..max_int], independent of
     the weight range: payout intermediates are exact, while each allocation
     remains bounded by its configured total. Cumulative wallet overflow is
     checked at settlement. No default prices or payout values. *)

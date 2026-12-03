@@ -50,6 +50,7 @@ type receipt =
   ; item : Keeper_portrait_item.t
   ; amount_milli : int
   ; purchased_at : Candle_time.t
+  ; equipped : bool
   }
 
 type error =
@@ -140,7 +141,7 @@ let catalog ~now ~base_path =
     Ok (catalog_for_balance view.policy view.balance)
 ;;
 
-let purchase_with_expected_price ~expected_price_milli ~now ~base_path ~keeper ~item =
+let checkout ~equip ~expected_price_milli ~now ~base_path ~keeper ~item =
   let* (_ : Candle_config.policy) = policy ~base_path in
   let keeper = Keeper_id.Keeper_name.to_string keeper in
   Candle_ledger.update ~base_path (fun view ->
@@ -166,12 +167,12 @@ let purchase_with_expected_price ~expected_price_milli ~now ~base_path ~keeper ~
       | Some _ | None -> Ok ()
     in
     let* balance =
-      Candle_balance.purchase balance ~at:purchased_at ~keeper ~item ~amount_milli
+      Candle_balance.purchase ~wear:equip balance ~at:purchased_at ~keeper ~item ~amount_milli
       |> Result.map_error (fun error -> Purchase_refused error)
     in
     let event =
       { Candle_event.at = purchased_at
-      ; body = Candle_event.Purchased { keeper; item; amount_milli }
+      ; body = Candle_event.Purchased { keeper; item; amount_milli; equipped = equip }
       }
     in
     Ok
@@ -181,6 +182,7 @@ let purchase_with_expected_price ~expected_price_milli ~now ~base_path ~keeper ~
         ; item
         ; amount_milli
         ; purchased_at
+        ; equipped = equip
         } ))
   |> Result.map_error (function
     | Candle_ledger.Refused error -> error
@@ -189,6 +191,10 @@ let purchase_with_expected_price ~expected_price_milli ~now ~base_path ~keeper ~
       | Candle_ledger.Write_failed _
       | Candle_ledger.Write_locked _ ) as error ->
       Ledger_unavailable (Candle_ledger.update_error_to_string error_to_string error))
+;;
+
+let purchase_with_expected_price ~expected_price_milli ~now ~base_path ~keeper ~item =
+  checkout ~equip:false ~expected_price_milli ~now ~base_path ~keeper ~item
 ;;
 
 let purchase ~now ~base_path ~keeper ~item =

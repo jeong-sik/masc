@@ -107,7 +107,7 @@ class CodingBoundary(unittest.TestCase):
                 return [dict(common, record_type="tool_execution_started", tool_input=args),
                         dict(common, record_type="tool_execution_finished", tool_result=json.dumps(body), tool_error=error)]
 
-            read_args = {"file_path": source, "include_source": True}
+            read_args = {"cwd": "workspace", "file_path": "service.toml", "include_source": True}
             read_body = dict(identity, ok=True, content=data.decode())
             write_args = dict(identity, content=data.decode())
             write_body = dict(identity, ok=True, store="source_bound_current_memory",
@@ -145,6 +145,11 @@ class CodingBoundary(unittest.TestCase):
             seed_path.write_text(json.dumps(seed))
             response = {"session_id": session, "worker_run_id": "worker", "record_type": "assistant_block"}
             score(read() + [response] + write())
+            with self.assertRaises(ValueError):
+                memory.verify(case, run, keeper, trace, "source-bound")
+            search = emit("keeper_memory_search", "search", 0, {"query": "service.toml"},
+                          {"source": "current", "query": "service.toml", "matches": []})
+            score(search + read() + [response] + write())
             exposure = memory.verify(case, run, keeper, trace, "source-bound")
             self.assertEqual(exposure["source_change"], {"kind": "observed_file_version", "read_call_id": "observe"})
             seed["facts"][0]["source"]["sha256"] = digest

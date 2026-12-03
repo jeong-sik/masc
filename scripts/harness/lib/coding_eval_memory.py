@@ -136,6 +136,8 @@ def verify(case, run, keeper, traces, mode):
         if inline or checked:
             change["source_change"] = {"kind": "invalidation"}
         else:
+            if not searches:
+                raise ValueError("the admitted turn did not perform the requested current-memory search")
             call_id = observed_seed_change(case, run, traces, trace, declaration)
             change["source_change"] = {"kind": "observed_file_version", "read_call_id": call_id}
     else:

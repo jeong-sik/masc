@@ -7,6 +7,8 @@
 - A workspace whose runtime.toml declares no `[providers.ollama]` and whose server has no OLLAMA_HOST loses the local Ollama for the Ollama probe and for SystemOne's local backend: both answer with an error that names the table. Before upgrading, add `[providers.ollama]` with `protocol = "ollama-http"` and `endpoint = "http://127.0.0.1:11434"` to keep them, or set OLLAMA_HOST for the server (#56608, #56516).
 - Purchase entries with `equipped: true` in `candle-ledger.jsonl` use strict closed decoding, so older binaries reject unknown fields on rollback. (#56505)
 - `GET /api/v1/runtime/resolved` no longer carries `provider_usage_windows`, `provider_usage_windows_since` or a runtime's `quota_scope`. A client that read account usage there reads `GET /api/v1/runtime/accounts` with an admin token, and joins an account to its runtimes by `runtime_ids` (#56666).
+- A `[providers.<id>.healthcheck]` table that declares both `path` and `url`, any other key, or a `url` that is not an absolute `https://` URL without whitespace is refused at load. Earlier releases ignored every key except `path` (#56702).
+- Run `scripts/install.sh` from the same release as the `masc` binary it installs. The provider wizard catalog now carries each provider's full healthcheck URL instead of a path, so an installer from an earlier release stops with `provider <id> healthcheck.path must start with /` (#56702).
 
 ### Fixed
 
@@ -20,6 +22,25 @@
 - `quickstart.sh` writes `.masc/config/mcp-client.env` again: it called `masc login` with flags that #56638 removed, so no MCP client token was written. It now runs `masc mcp-config --client env --client-env MASC_TOKEN` once the server is ready and opens the dashboard signed in with `masc dashboard`; the release smoke reads the PAT saved in `.masc/auth/local-operator.pat`. README, README.ko and `docs/MCP-TEMPLATE.md` show `masc mcp-config` without `--agent` and a `.mcp.json` entry for Claude Code (#56670).
 - Keep OpenAI Responses exact-output requests eligible for automatic prompt caching while preserving Chat opt-out behavior (#56676).
 - Cache hit ratios now aggregate paired token totals before dividing, cache-write prices use each reported TTL and long-context tier, and missing or partial usage and cost evidence is marked unreported instead of being shown as zero or a complete total across provider, TUI, and dashboard surfaces (#56680, #56672).
+- A Lane Add-on worker's stderr is kept in the system log: each line becomes
+  one `LaneAddon` entry whose details carry `installation_id`, `instance_id`,
+  `worker` and `dropped_bytes` (lines are kept up to 4096 bytes). Container
+  workers no longer have their stderr read and discarded, and host_process
+  workers no longer write into the server's own log file, which the next
+  server start empties. The entries survive a restart through the daily
+  system-log file (#56665).
+- An Attach now leaves a `LaneAddon` system-log line: `attached` with its
+  instance (and installation, for a declared one), or, for a manual Attach,
+  `rejected` or `failed` with the manifest path, run and reason. Before, a
+  refused manual Attach left no trace in any log (#56665).
+- The Dashboard Add-ons tab lists every Lane Add-on declaration with its state and shows why the configuration pass refused a declaration file or failed a declaration, such as a package the server does not carry or `host_process` execution without `operator_authority = true` (#56673).
+- Attaching a previewed package from the Dashboard Add-ons tab sends the binding written in its `binding (JSON)` input, which starts as `{"sources": []}`, instead of always sending `{}`, which the server refused for every package. The package's `binding_schema` is shown beside the input (#56674).
+- Runtime → Add-ons → 패키지 탐색 lists the installed packages under the workspace packages folder, one line per package carrying its id and revision, with refused manifests grouped after them. The route no longer accepts a `directory`, so a member holding a read token no longer enumerates workspace folder names through it, and hidden workspace folders no longer appear in the catalog (#56683).
+- Reloading or directly opening the Dashboard Add-ons tab shows the attached Lane Add-on menu again. The menu started while the session check was still `probing` and did not start again when that check ended in the same epoch (#56708).
+- Run hosted runtime token samples through the workspace server's provider scheduler and refresh a stale local operator session before submitting the sample. (#56762)
+- Pause Dashboard machine key input during reconnect until a fresh screen is drawn (#56778).
+- The dashboard Machine spectator names in its status line the keys it did not send because an earlier input was still pending; before, they were dropped silently (#56785).
+- masc start prints MASC MCP Server listening on http://... again, once the account server HTTP and HTTPS listeners are bound and its port is recorded. #56530 removed the only call of the startup banner, so release smoke never saw the line (RC 47061093588, #56794).
 
 ### Internal
 
@@ -49,6 +70,8 @@
 - Delegate `Keeper_types_profile_sandbox` enumerations, defaults, `network_mode_rejection`, `observation_run_rejection`, `runs_in_disposable_guest`, and `tree_location_of_profile` to the Rocq-extracted `Keeper_sandbox_profile_laws` module with zero `.mli` changes and add standalone policy matrix tests in `test/keeper_sandbox_profile/` (#56651).
 - Remove the unused `Keeper_decoded_rows` and `Board_snapshot_rows` modules with their tests; the code that read them was removed in #54451 and #55079 (#56662).
 - Remove the `post_rows` and `comment_rows` tables from `Board_types.store`; nothing has filled them since #55079, and #56662 removed the module that used them (#56677).
+- The dashboard dev server (`vite serve`) forwards `/auth` to `MASC_DASHBOARD_PROXY_TARGET` as it already did `/api`, so the dev dashboard reads the signed-in session and can sign out instead of failing `GET /auth/session` with 404 (#56667).
+- Drops the ppx_tla preprocessor dependency from lib/turn_fsm in favor of Rocq-extracted Turn_fsm_laws (#56685).
 
 ### Changed
 
@@ -68,6 +91,9 @@
 - `GET /api/v1/dashboard/provider-usage-history` now requires `CanAdmin`. A session that is not admin sees one line saying who may read the operator's account usage in the TUI Quotas tab and the dashboard Quotas, Efficiency and Pulse views, and sends no request (#56666).
 - On a request from this computer, `/` shows the local operator's way in (`masc dashboard`) instead of telling the person to ask the server's operator about the missing GitHub login, and the dashboard's Account screen names `masc dashboard` and `.masc/auth/local-operator.key` above the key field (#56669).
 - The dashboard menu Runtime -> Lanes is renamed to Model Lanes; paths and ids are unchanged (#56681).
+- The machine spectator stream (`/api/v1/machines/stream`) sends each `machine_frame` screen as a PNG (`screen.format = "png"`, `png_base64`) instead of base64 RGB, and the dashboard and TUI read that form. `/api/v1/lane-addons/live` still answers `rgb8` (#56748).
+- Share Keeper stimulus types and admission identity across the event queue and its projections. (#56755)
+- Keep the Keeper event queue's persistent format separate from its FIFO and check queue ordering across a snapshot in the existing test suite. (#56758)
 
 ### Added
 
@@ -85,6 +111,11 @@
 - `GET /api/v1/runtime/accounts` (admin only) lists the operator's accounts with their usage windows, where each credential lives (`credential_source`: an environment variable name, a key file path, an official client home or a provider row, never the secret) and the runtimes that use it (`runtime_ids`). The TUI Quotas tab and the dashboard show the source and the runtimes (#56666).
 - `masc dashboard` signs the browser of this computer in as the local operator: it asks the server that the kernel names as the workspace's owner for a one-time link (two minutes, one use, `POST /api/v1/auth/local-login-links`), writes it into an owner-only page under `.masc/auth`, and opens that page, so neither the key nor the link appears in the arguments of a process. The link page `/auth/local` turns the link into the session cookie and moves on to `/dashboard` (#56669).
 - While the dashboard Add-ons tab is active, the top bar groups attached Lane Add-ons by their declared ui_category (server enum order, uncategorized last under "기타") and each entry links directly to its #/runtime/addons/<id> address. The add-on address now resolves installations by the declared id rather than the worker instance_id, so it survives worker restarts (#56681).
+- The dashboard Inbox lists failed schedule dispatches, excluding cancelled schedules (#56682).
+- `[providers.<id>.healthcheck]` takes `url`, an absolute `https://` URL on any host, as an alternative to `path`. The dashboard runtime probe and the installer ping send their GET, with the provider's credentials, to that URL as written, so a provider whose model list starts a paid worker (a Runpod Serverless endpoint) is checked through a status URL that does not (#56702).
+- Swift and Kotlin clients can decode the operation and execution IDs from Keeper chat batch binding events using the generated wire types. (#56731)
+- The dashboard Machine spectator sends keys to the shared DOS or MSX machine from its screen and buttons, with a button that frees the DOS controller (#56748).
+- DOS press, type, step and pass (including `/play/pad`) and MSX press write a `machine input:` system-log line; typed text is recorded by length only (#56748).
 
 ### Removed
 
@@ -99,6 +130,7 @@
 ### Documentation
 
 - Document unified local operator login and scoped external MCP credentials (#56676).
+- Add a first Lane Add-on guide covering a minimal worker, runtime selection, installation, and `lane_output` composition. (#56663)
 
 ## [0.83.27] - 2026-12-03
 

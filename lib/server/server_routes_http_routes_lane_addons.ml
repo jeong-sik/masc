@@ -308,7 +308,7 @@ type live_frame = {
   identity : string;
   zstd : encoded Eio.Lazy.t;
   gzip : encoded Eio.Lazy.t;
-  stream_event : string Eio.Lazy.t;
+  stream_event : (string, string) result Eio.Lazy.t;
 }
 
 (* What a live read found, before any HTTP encoding: a small answer, or the
@@ -360,6 +360,28 @@ let encode_lazily identity encoding =
 
 let stream_event_type = "machine_frame"
 
+(* The machine stream has no HTTP content encoding, so a raw RGB frame went out
+   as it is (1.2 MB for a 640x480 screen, #56657). The stream carries the same
+   pixels as a PNG. The live route keeps rgb8: it is compressed on the wire. *)
+let png_screen_fields fields =
+  match List.assoc_opt "screen" fields with
+  | Some (`Assoc screen) ->
+      (match List.assoc_opt "format" screen, List.assoc_opt "width" screen,
+             List.assoc_opt "height" screen, List.assoc_opt "rgb_base64" screen with
+       | Some (`String "rgb8"), Some (`Int width), Some (`Int height), Some (`String encoded) ->
+           (match Base64.decode encoded with
+            | Error (`Msg detail) -> Error detail
+            | Ok rgb ->
+                Result.map (fun png ->
+                  let screen = `Assoc [ "format", `String "png"; "width", `Int width;
+                                        "height", `Int height;
+                                        "png_base64", `String (Base64.encode_string png) ] in
+                  List.map (fun (name, value) ->
+                    name, if String.equal name "screen" then screen else value) fields)
+                  (Rgb_png.encode ~width ~height ~rgb))
+       | _ -> Error "machine screen is not an rgb8 raster")
+  | Some _ | None -> Error "machine observation has no screen"
+
 let build_frame ~fields ~observation_seq ~refreshing =
   let identity, etag = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
     let identity = Yojson.Safe.to_string (`Assoc (observed_fields fields ~observation_seq ~refreshing)) in
@@ -369,7 +391,10 @@ let build_frame ~fields ~observation_seq ~refreshing =
   ; gzip = encode_lazily identity Http_response_payload.Prefer_gzip
   ; stream_event = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-        Sse_wire.format_event ~event_type:stream_event_type identity)) }
+        Result.map (fun fields ->
+          Sse_wire.format_event ~event_type:stream_event_type
+            (Yojson.Safe.to_string (`Assoc (observed_fields fields ~observation_seq ~refreshing))))
+          (png_screen_fields fields))) }
 
 let live_frame key ~blob ~blob_bytes ~screen ~fields ~observation_seq ~refreshing =
   let wanted = (observation_seq, refreshing) in
@@ -478,19 +503,18 @@ type stream_sample =
 
 let stream_sample ~config source ~since =
   let event json = No_machine (Sse_wire.format_event_yojson ~event_type:stream_event_type json) in
-  Result.map (function
-    | Live_no_worker -> event (no_machine_json source)
-    | Live_no_screen json -> event json
-    | Live_unchanged _ -> Unchanged
-    | Live_superseded -> Superseded
+  Result.bind (live_read ~config source ~since) (function
+    | Live_no_worker -> Ok (event (no_machine_json source))
+    | Live_no_screen json -> Ok (event json)
+    | Live_unchanged _ -> Ok Unchanged
+    | Live_superseded -> Ok Superseded
     (* A worker that is running may still be publishing the previous completed
        frame. Its existing mark already names the bytes seen by this viewer. *)
-    | Live_full { mark; _ } when since = Some mark -> Unchanged
+    | Live_full { mark; _ } when since = Some mark -> Ok Unchanged
     | Live_full { blob; blob_bytes; screen; fields; mark; observation_seq; refreshing } ->
         let key = (Workspace.masc_dir config, source) in
         let frame = live_frame key ~blob ~blob_bytes ~screen ~fields ~observation_seq ~refreshing in
-        Frame { mark; event = Eio.Lazy.force frame.stream_event })
-    (live_read ~config source ~since)
+        Result.map (fun event -> Frame { mark; event }) (Eio.Lazy.force frame.stream_event))
 
 (* An invited Player holds CanPlayMachine and no CanReadState: it watches
    the machine here and reads nothing else. Workers and Admins hold both. *)

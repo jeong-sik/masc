@@ -1,7 +1,9 @@
 import { html } from 'htm/preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
 import { getObserverSseInstanceId, observerSseInstanceId } from '../../core/observer'
+import { apiMutate } from '../../core/transport'
 import { isObserverInstance, OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isSseResponse, readSse, scheduleSseRetry } from '../../lib/sse-reader'
 import { isJsonRecord } from '../../lib/wire-decode'
@@ -15,7 +17,7 @@ export type MachineStreamSource = typeof machineStreamSources[number]
 
 type Frame =
   | { readonly kind: 'no_machine' }
-  | { readonly kind: 'changed'; readonly width: number; readonly height: number; readonly rgb: string }
+  | { readonly kind: 'changed'; readonly width: number; readonly height: number; readonly png: string }
 
 function decodeFrame(value: unknown, source: MachineStreamSource): Frame {
   if (isJsonRecord(value) && value.source_kind === source.captureKind) {
@@ -23,37 +25,74 @@ function decodeFrame(value: unknown, source: MachineStreamSource): Frame {
     const { state, change_count: count, incarnation, screen } = value
     if (state === 'changed' && typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
       && typeof incarnation === 'string' && incarnation.length > 0 && isJsonRecord(screen)
-      && screen.format === 'rgb8' && typeof screen.rgb_base64 === 'string'
+      && screen.format === 'png' && typeof screen.png_base64 === 'string'
       && typeof screen.width === 'number' && Number.isSafeInteger(screen.width) && screen.width > 0
       && typeof screen.height === 'number' && Number.isSafeInteger(screen.height) && screen.height > 0) {
-      return { kind: state, width: screen.width, height: screen.height, rgb: screen.rgb_base64 }
+      return { kind: state, width: screen.width, height: screen.height, png: screen.png_base64 }
     }
   }
   throw new Error('머신 화면 응답을 읽을 수 없습니다.')
 }
 
-function drawFrame(canvas: HTMLCanvasElement, frame: Extract<Frame, { kind: 'changed' }>) {
-  const raw = atob(frame.rgb)
+async function decodePng(frame: Extract<Frame, { kind: 'changed' }>): Promise<ImageBitmap> {
+  const raw = atob(frame.png)
+  const bytes = new Uint8Array(raw.length)
+  for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index)
+  return createImageBitmap(new Blob([bytes], { type: 'image/png' }))
+}
+
+function drawFrame(canvas: HTMLCanvasElement, frame: Extract<Frame, { kind: 'changed' }>, bitmap: ImageBitmap) {
   const { width, height } = frame
-  if (raw.length !== width * height * 3) throw new Error('화면 크기와 픽셀 수가 일치하지 않습니다.')
+  if (bitmap.width !== width || bitmap.height !== height) throw new Error('화면 크기와 픽셀 수가 일치하지 않습니다.')
   const context = canvas.getContext('2d')
   if (!context) throw new Error('화면을 그릴 수 없습니다.')
-  const image = context.createImageData(width, height)
-  for (let src = 0, dst = 0; src < raw.length; src += 3, dst += 4) {
-    image.data[dst] = raw.charCodeAt(src)
-    image.data[dst + 1] = raw.charCodeAt(src + 1)
-    image.data[dst + 2] = raw.charCodeAt(src + 2)
-    image.data[dst + 3] = 255
-  }
   if (canvas.width !== width) canvas.width = width
   if (canvas.height !== height) canvas.height = height
-  context.putImageData(image, 0, 0)
+  context.drawImage(bitmap, 0, 0)
+}
+
+// Key names the shared machines accept. `return` is the one both take.
+const namedKeys: Record<string, string> = {
+  ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+  Enter: 'return', Escape: 'esc', ' ': 'space', Backspace: 'backspace',
+  F1: 'f1', F2: 'f2', F3: 'f3', F4: 'f4', F5: 'f5',
+}
+const padKeys = [['↑', 'up'], ['↓', 'down'], ['←', 'left'], ['→', 'right'],
+  ['Enter', 'return'], ['Esc', 'esc'], ['Space', 'space']] as const
+
+export function machineKey(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'>): string | null {
+  if (event.ctrlKey || event.metaKey || event.altKey) return null
+  return namedKeys[event.key] ?? (/^[!-~]$/.test(event.key) ? event.key : null)
 }
 
 export function MachineSpectator({ source, epoch }: { source: MachineStreamSource; epoch: number }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [status, setStatus] = useState('화면 연결 중…')
   const [hasFrame, setHasFrame] = useState(false)
+  const [inputStatus, setInputStatus] = useState('')
+  const [sending, setSending] = useState(false)
+  const inFlight = useRef(false)
+
+  // One input at a time: a machine call runs until the guest waits for the next key.
+  const sendInput = async (path: string, body: unknown, sent: string) => {
+    if (inFlight.current || !isEpochCurrent(epoch)) return
+    inFlight.current = true
+    setSending(true)
+    setInputStatus(sent + ' 보내는 중…')
+    try {
+      const result = await apiMutate('POST', path, body, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
+      if (!isEpochCurrent(epoch)) return
+      setInputStatus(result.ok ? sent + ' 전달됨' : sent + ' 실패: ' + result.error.message)
+    } catch (error) {
+      if (isEpochCurrent(epoch)) {
+        setInputStatus(sent + ' 실패: ' + (error instanceof Error ? error.message : String(error)))
+      }
+    } finally {
+      inFlight.current = false
+      setSending(false)
+    }
+  }
+  const press = (key: string) => void sendInput('/api/v1/' + source.id + '/press', { keys: [key] }, key)
 
   useEffect(() => {
     if (!canAccessMemberWorkspace(authSession.peek())) {
@@ -66,7 +105,10 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     const sharedInstance = getObserverSseInstanceId()
     let instance = isObserverInstance(sharedInstance) ? sharedInstance : null
     let retry: (() => void) | undefined
+    // PNG decoding is asynchronous: only the newest publication may draw.
+    let publication = 0
     const clearFrame = () => {
+      publication += 1
       const screen = canvas.current
       if (screen) {
         screen.width = 0
@@ -133,16 +175,30 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
           if (frame.kind === 'no_machine') {
             clearFrame()
             setStatus('현재 실행 중인 머신이 없습니다.')
-          } else if (canvas.current) {
-            drawFrame(canvas.current, frame)
-            setHasFrame(true)
-            setStatus('실시간 관전')
+          } else {
+            const turn = ++publication
+            const newest = () => current() && turn === publication
+            void decodePng(frame).then((bitmap) => {
+              try {
+                if (!newest() || !canvas.current) return
+                drawFrame(canvas.current, frame, bitmap)
+                setHasFrame(true)
+                setStatus('실시간 관전')
+              } finally {
+                bitmap.close()
+              }
+            }).catch(() => {
+              if (!newest()) return
+              clearFrame()
+              setStatus('화면을 읽지 못했습니다.')
+            })
           }
         }, { signal, idleTimeoutMs: readObserverIdleTimeout(response.headers) })
       } catch {
         if (!current()) return
       }
       if (!current()) return
+      publication += 1
       setStatus('관전 연결이 끊겼습니다. 다시 연결하는 중…')
       retry = scheduleSseRetry(retryAttempt, null, () => { void connect(retryAttempt) })
     }
@@ -163,9 +219,28 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
           }}>전체 화면</button>
         `}
       </div>
-      <canvas ref=${canvas} hidden=${!hasFrame}
+      <canvas ref=${canvas} hidden=${!hasFrame} tabIndex=${0}
         aria-label=${source.label + ' 실시간 화면'}
+        onKeyDown=${(event: KeyboardEvent) => {
+          const key = machineKey(event)
+          if (key === null) return
+          event.preventDefault()
+          if (!event.repeat) press(key)
+        }}
         style=${{ width: '100%', height: 'auto', objectFit: 'contain', imageRendering: 'pixelated', background: 'black' }} />
+      ${hasFrame && html`
+        <div role="group" aria-label=${source.label + ' 키 입력'} style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
+          ${padKeys.map(([label, key]) => html`
+            <button key=${key} type="button" class="btn-ghost" disabled=${sending} onClick=${() => press(key)}>${label}</button>
+          `)}
+          ${source.id === 'dos' && html`<button type="button" class="btn-ghost" disabled=${sending}
+            onClick=${() => void sendInput('/api/v1/dos/pass', {}, '컨트롤러 놓기')}>컨트롤러 놓기</button>`}
+        </div>
+        <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
+          화면을 클릭하면 키보드로도 입력합니다.${source.id === 'dos' ? ' 누르면 DOS 컨트롤러를 쥐게 됩니다.' : ''}
+        </div>
+      `}
+      <div aria-live="polite" style=${{ fontSize: 'var(--fs-12)' }}>${inputStatus}</div>
     </div>
   `
 }

@@ -3226,13 +3226,13 @@ let test_bus_key_hash_and_stream_frames () =
   let publish_frame count rgb =
     let data =
       Printf.sprintf
-        {|{"source_kind":"dos_capture","state":"changed","incarnation":"worker","change_count":%d,"screen":{"format":"rgb8","width":1,"height":1,"rgb_base64":"%s"}}|}
+        {|{"source_kind":"dos_capture","state":"changed","incarnation":"worker","change_count":%d,"screen":{"format":"png","width":1,"height":1,"png_base64":"%s"}}|}
         count rgb
     in
     publish_frame_data data
   in
-  publish_frame 1 "/wAA";
-  publish_frame 2 "AP8A";
+  publish_frame 1 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+  publish_frame 2 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg+M8AAAICAQB7CYF4AAAAAElFTkSuQmCC";
   let latest_frames =
     Ui_bus.drain bus
     |> List.filter_map (function
@@ -3245,7 +3245,7 @@ let test_bus_key_hash_and_stream_frames () =
     "queued machine frames coalesce to the most recent RGBA raster"
     [ (2, "\000\255\000\255") ] latest_frames;
   let check_unavailable message invalidate =
-    publish_frame 3 "/wAA";
+    publish_frame 3 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
     invalidate ();
     let pending_machine_states =
       Ui_bus.drain bus

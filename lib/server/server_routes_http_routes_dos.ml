@@ -51,8 +51,21 @@ let moves = List.map (fun route -> path route, schema route) all_routes
 let result_json ~ok ~message data =
   `Assoc [ ("ok", `Bool ok); ("message", `String message); ("data", data) ]
 
+(* A person's input to the shared machine leaves one line. Typed text is
+   recorded by its length only. *)
+let input_summary args =
+  match args with
+  | `Assoc fields ->
+      String.concat " "
+        (List.filter_map (fun (key, value) ->
+           match key, value with
+           | "text", `String text -> Some (Printf.sprintf "text_bytes=%d" (String.length text))
+           | ("keys" | "to" | "steps"), value -> Some (key ^ "=" ^ Yojson.Safe.to_string value)
+           | _ -> None) fields)
+  | _ -> ""
+
 let invoke_response ~config ~who ~name ~args =
-  match Machine_addon_host.call_shared ~config
+  let ((status, _) as response) = match Machine_addon_host.call_shared ~config
     ~principal:(Lane_addon_call_context.Host_actor who) ~name ~arguments:args with
   | Error (Lane_addon_runtime.Unavailable message
           | Lane_addon_runtime.Host_refusal (Lane_addon_call_context.Unavailable message)) ->
@@ -67,6 +80,11 @@ let invoke_response ~config ~who ~name ~args =
       (if ok then `OK else `Bad_request),
       result_json ~ok ~message:(Agent_core.Mcp.text_of_tool_result result)
         (Option.value ~default:`Null result.structured_content)
+  in
+  Log.Server.info "machine input: actor=%s tool=%s %s status=%d"
+    who name (input_summary args)
+    (Httpun.Status.to_code (status :> Httpun.Status.t));
+  response
 
 (* Every one of these moves what a watcher shows: press, type and step run the
    machine, and pass changes the holder the capture carries

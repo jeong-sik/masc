@@ -146,6 +146,12 @@ let press_response ~config ~who ~body =
         else ("hold_frames", `Int press_default_hold_frames) :: fields in
       let result = worker_response ~config ~principal:(Lane_addon_call_context.Host_actor who)
         ~schema:(Tool_schemas_misc.msx_schema Msx_tool.Press) ~arguments:(`Assoc fields) in
+      let keys = match List.assoc_opt "keys" fields with
+        | Some keys -> Yojson.Safe.to_string keys
+        | None -> "null" in
+      Log.Server.info "machine input: actor=%s tool=%s keys=%s status=%d"
+        who (Msx_tool.name Msx_tool.Press) keys
+        (Httpun.Status.to_code (result.status :> Httpun.Status.t));
       let fields = ["ok", `Bool (succeeded result); "message", `String result.message] in
       let fields = match result.code with
         | None -> fields

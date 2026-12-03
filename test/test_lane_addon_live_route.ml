@@ -991,6 +991,12 @@ enabled = true
                               List.map (fun field -> member field json)
                                 ["source_kind"; "incarnation"; "change_count"; "screen"] in
                             let frame = await_frame player_next in
+                            let screen = match member "screen" frame with
+                              | Some screen -> screen | None -> fail "no streamed screen" in
+                            check string "the stream carries a PNG" "png" (string_member "format" screen);
+                            check (option (pair int int)) "the PNG holds the declared raster"
+                              (Some (int_member "width" screen, int_member "height" screen))
+                              (Rgb_png.dimensions (Base64.decode_exn (string_member "png_base64" screen)));
                             check int "attaching publishes the existing frame" before
                               (int_member "change_count" frame);
                             check bool "two roles see the same published frame" true

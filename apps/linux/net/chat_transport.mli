@@ -2,7 +2,7 @@
     Worker bearer (RFC-native-keeper-chat-clients D3), as an
     [Operation_runner.transport]. A port of the Swift client's ChatServer. *)
 
-type server = {
+type server = Http_exchange.server = {
   base_uri : Uri.t;  (** The server's address, base path included. *)
   token : string;  (** The Worker bearer. *)
 }
@@ -12,11 +12,6 @@ val stream_path : string list
 
 val lookup_path : keeper:string -> request_id:string -> string list
 (** [api/v1/keepers/:k/chat/operations/:id], by segment. *)
-
-val target : server -> string list -> string
-(** The request target: the server's base path, then each segment with
-    every byte outside RFC 3986's unreserved set percent-encoded, so a
-    Keeper or operation id with [/], [?], [:] or [%] stays one segment. *)
 
 type timeouts = {
   idle_s : float;

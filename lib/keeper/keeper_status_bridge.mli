@@ -43,6 +43,10 @@ val runtime_blocker_surface_of_failure_reason :
   latest_receipt:(unit -> Keeper_execution_receipt.latest_receipt_reading) ->
   Keeper_registry.failure_reason -> runtime_blocker_surface option
 
+(** The blocker a failing workspace heartbeat shows. *)
+val runtime_blocker_surface_of_heartbeat_failure :
+  Keeper_registry.heartbeat_failure -> runtime_blocker_surface
+
 val workspace_surface_json : keeper_meta -> Yojson.Safe.t
 
 val live_override_fields :
@@ -69,6 +73,18 @@ type runtime_blocker_observation =
 
 val runtime_blocker_observation_opt :
   Workspace_utils.config -> keeper_meta -> runtime_blocker_observation option
+
+(** The blocker one registry entry shows. A turn or fiber cause leads; a
+    failing workspace heartbeat shows when there is no cause, or when the
+    cause names no blocker. *)
+val runtime_blocker_observation_of_entry :
+  latest_receipt:(unit -> Keeper_execution_receipt.latest_receipt_reading) ->
+  Keeper_registry.registry_entry -> runtime_blocker_observation option
+
+(** The keeper's phase and failure observation from one registry read,
+    [None] when it has no registry entry. *)
+val runtime_lifecycle_reading :
+  Workspace_utils.config -> keeper_meta -> Keeper_registry.Lifecycle_reading.t option
 (** The blocker the registry holds for this Keeper and when its failure was
     recorded, read from one registry entry. *)
 

@@ -36,14 +36,19 @@ let notify_state_change_observer ~base_path change =
 
 let failure_reason_changed (before : registry_entry) (after : registry_entry) =
   before.last_failure_reason <> after.last_failure_reason
+  || before.turn_failure_streak <> after.turn_failure_streak
+  || before.heartbeat_failure <> after.heartbeat_failure
 ;;
 
 (* What a roster row reads from an entry ([Keeper_tool_surface_ops.
-   keeper_list_row_json]): the phase, and the failure with its time. *)
+   keeper_list_row_json]): the phase, the failure observations health is
+   computed from, and the failure with its time. *)
 let row_fields_changed (before : registry_entry) (after : registry_entry) =
   before.phase <> after.phase
   || before.last_failure_reason <> after.last_failure_reason
   || before.last_failure_at <> after.last_failure_at
+  || before.turn_failure_streak <> after.turn_failure_streak
+  || before.heartbeat_failure <> after.heartbeat_failure
 ;;
 
 (* Every swap of [registry] goes through [swap_in] or [swap_out], so a
@@ -545,6 +550,13 @@ let register_with_state_result
     then Some (Turn_consecutive_failures initial_turn_failure_streak)
     else None
   in
+  (* The durable store keeps only the count, so a restored streak has no
+     known start. *)
+  let initial_turn_failure_streak =
+    if initial_turn_failure_streak > 0
+    then Some ({ count = initial_turn_failure_streak; since = None } : turn_failure_streak)
+    else None
+  in
   let entry =
     { base_path
     ; input_base_path
@@ -568,8 +580,8 @@ let register_with_state_result
     ; last_error = None
     ; last_failure_reason = initial_failure_reason
     ; last_failure_at = None
-    ; failing_since = None
-    ; turn_consecutive_failures = initial_turn_failure_streak
+    ; turn_failure_streak = initial_turn_failure_streak
+    ; heartbeat_failure = None
     ; turn_attempt_state = Atomic.make None
     ; current_turn_switch = Atomic.make None
     ; message_sizes = Keeper_message_measurement_memo.owner ()
@@ -856,6 +868,13 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
     then Some (Turn_consecutive_failures initial_turn_failure_streak)
     else None
   in
+  (* The durable store keeps only the count, so a restored streak has no
+     known start. *)
+  let initial_turn_failure_streak =
+    if initial_turn_failure_streak > 0
+    then Some ({ count = initial_turn_failure_streak; since = None } : turn_failure_streak)
+    else None
+  in
   let new_entry =
     { base_path
     ; input_base_path
@@ -879,8 +898,8 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
     ; last_error = None
     ; last_failure_reason = initial_failure_reason
     ; last_failure_at = None
-    ; failing_since = None
-    ; turn_consecutive_failures = initial_turn_failure_streak
+    ; turn_failure_streak = initial_turn_failure_streak
+    ; heartbeat_failure = None
     ; turn_attempt_state = Atomic.make None
     ; current_turn_switch = Atomic.make None
     ; message_sizes = Keeper_message_measurement_memo.owner ()

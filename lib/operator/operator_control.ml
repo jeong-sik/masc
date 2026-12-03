@@ -26,12 +26,12 @@ let keeper_diagnostic_for_name (ctx : 'a context) ~(name : string) =
   match resolve_keeper_meta_for_name ctx ~name with
   | Error err -> Error err
   | Ok (_resolved_name, meta) ->
-      let phase = Keeper_status_bridge.runtime_phase ctx.config meta in
+      let lifecycle = Keeper_status_bridge.runtime_lifecycle_reading ctx.config meta in
       let now_ts = Time_compat.now () in
       Ok
         (Keeper_status_runtime.keeper_diagnostic_json
            ~meta
-           ~phase
+           ~lifecycle
            ~history_items:[]
            ~now_ts)
 

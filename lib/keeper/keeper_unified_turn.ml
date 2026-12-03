@@ -70,36 +70,6 @@ let turn_failure_of_error
     }
 ;;
 
-let execution_boundary_of_turn_failure error =
-  match Keeper_internal_error.classify_masc_internal_error error with
-  | Some
-      ( Keeper_internal_error.Incomplete_tool_transcript _
-      | Keeper_internal_error.Official_client_recovery_required _
-      | Keeper_internal_error.Gate_replay_repair_required _
-      | Keeper_internal_error.Receipt_persistence_failed _ ) ->
-    (* These failures are produced by MASC, not by the provider turn:
-       transcript validation, a durable session claim, host replay, or the
-       execution-receipt write after the turn body succeeded. The shared
-       carrier must not attribute these local boundaries to AGENT_CORE. *)
-    Keeper_runtime_failure_route.Masc_execution
-  | Some
-      ( Keeper_internal_error.Runtime_exhausted _
-      | Keeper_internal_error.Resumable_cli_session _
-      | Keeper_internal_error.Accept_rejected _
-      | Keeper_internal_error.Internal_unhandled_exception _
-      | Keeper_internal_error.Internal_bridge_exception _
-      | Keeper_internal_error.Internal_contract_rejected _
-      | Keeper_internal_error.Terminal_effect_failed _
-      | Keeper_internal_error.Provider_attempt_effect_fenced _
-      | Keeper_internal_error.Tool_correction_lost _
-      (* Both are reported by the runtime client, which is the agent-core
-         side of this boundary. *)
-      | Keeper_internal_error.Host_stopped_turn _
-      | Keeper_internal_error.Runtime_connection_closed _ )
-  | None ->
-    Keeper_runtime_failure_route.Agent_core_execution
-;;
-
 type turn_success =
   | Turn_completed of { meta : keeper_meta }
   | Turn_checkpointed of { meta : keeper_meta }
@@ -947,31 +917,19 @@ let run_keeper_cycle
                      not a turn failure: the turn-level records below keep
                      the refusal, and the Keeper's failure accounting is left
                      as it was. *)
-                  let failure_route =
-                    Keeper_runtime_failure_route.route_of_error
-                      ~boundary:(execution_boundary_of_turn_failure err)
-                      err
-                  in
+                  let failure_route = Keeper_unified_turn_failure.failure_route err in
                   let provider_rest, is_seat_contention_rest =
-                    let now = Time_compat.now () in
-                    let assignment_id = Keeper_meta_contract.runtime_id_of_meta meta in
                     match
-                      Keeper_turn_driver.provider_rest_of_failure
-                        ~now
+                      Keeper_unified_turn_failure.rest_of_turn_failure
+                        ~now:(Time_compat.now ())
+                        ~assignment_id:(Keeper_meta_contract.runtime_id_of_meta meta)
                         ~route:failure_route
-                        ~assignment_id
+                        ~err
                         turn_state.deferred_runtime_lane
                     with
-                    | Some _ as rest -> rest, false
-                    | None ->
-                      let rest =
-                        Keeper_turn_driver.seat_contention_rest_of_failure
-                          ~now
-                          ~error:err
-                          ~assignment_id
-                          turn_state.deferred_runtime_lane
-                      in
-                      rest, Option.is_some rest
+                    | Keeper_unified_turn_failure.Quota_rest rest -> Some rest, false
+                    | Keeper_unified_turn_failure.Seat_contention_rest rest -> Some rest, true
+                    | Keeper_unified_turn_failure.Not_a_rest -> None, false
                   in
                   let is_transient = EC.is_transient_network_error err in
                   (match err with

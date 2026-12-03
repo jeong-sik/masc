@@ -5,9 +5,10 @@ type fiber_drop_cause =
   | Graceful_shutdown
   | Cancelled_by_parent
   | Unexpected
+(** Why the latest turn failed, or why the fiber ended. A workspace heartbeat
+    failure is the separate {!heartbeat_failure} observation. *)
 type failure_reason =
-    Heartbeat_consecutive_failures of int
-  | Turn_consecutive_failures of int
+    Turn_consecutive_failures of int
   | Provider_runtime_error of { code : string; detail : string;
       runtime_id : string option;
       agent_core_timeout : Keeper_turn_terminal_code.agent_core_timeout option;
@@ -29,4 +30,18 @@ type failure_reason =
   | Fiber_unresolved of fiber_drop_cause
   | Exception of string
   | Operator_interrupt
+
+(** Consecutive failed turns across every lane. [count >= 1]; no failure is
+    [None] on the entry. [since] is when the streak started, [None] when the
+    count was restored from the durable streak at boot. *)
+type turn_failure_streak = { count : int; since : float option; }
+
+(** Consecutive failed workspace heartbeats, written by the heartbeat chores
+    and cleared when presence recovers. *)
+type heartbeat_failure = {
+  consecutive : int;
+  first_failed_at : float;
+  last_failed_at : float;
+}
+
 val failure_reason_to_string : failure_reason -> string

@@ -93,7 +93,7 @@ val keepalive_running_of_phase : Keeper_state_machine.phase option -> bool
 
 val keeper_diagnostic_observation :
   meta:keeper_meta ->
-  phase:Keeper_state_machine.phase option ->
+  lifecycle:Keeper_registry.Lifecycle_reading.t option ->
   history_items:Yojson.Safe.t list ->
   now_ts:float ->
   Dashboard_projection_read.observation
@@ -106,7 +106,7 @@ val keeper_diagnostic_observation :
 
 val keeper_diagnostic_json :
   meta:keeper_meta ->
-  phase:Keeper_state_machine.phase option ->
+  lifecycle:Keeper_registry.Lifecycle_reading.t option ->
   history_items:Yojson.Safe.t list ->
   now_ts:float ->
   Yojson.Safe.t

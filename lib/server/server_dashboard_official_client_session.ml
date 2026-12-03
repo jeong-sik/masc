@@ -311,7 +311,6 @@ let clear_matching_registry_recovery ~base_path ~keeper_name ~runtime_id ~recove
           { current with last_failure_reason = None; last_failure_at = None }
         | Some
             ( Keeper_registry.Official_client_recovery_required _
-            | Keeper_registry.Heartbeat_consecutive_failures _
             | Keeper_registry.Turn_consecutive_failures _
             | Keeper_registry.Provider_runtime_error _
             | Keeper_registry.Turn_configuration_error _

@@ -94,22 +94,41 @@ type runtime_blocker_observation =
   ; failed_at_unix : float option
   }
 
+(* A turn or fiber cause names a more specific blocker than a failing
+   heartbeat, so it leads when both are present. *)
+let runtime_blocker_observation_of_entry
+      ~latest_receipt
+      (entry : Keeper_registry.registry_entry)
+  =
+  let heartbeat () =
+    Option.map
+      (fun (failure : Keeper_registry.heartbeat_failure) ->
+         { surface = runtime_blocker_surface_of_heartbeat_failure failure
+         ; failed_at_unix = Some failure.last_failed_at
+         })
+      entry.heartbeat_failure
+  in
+  match entry.last_failure_reason with
+  | Some reason ->
+    (match runtime_blocker_surface_of_failure_reason ~latest_receipt reason with
+     | Some surface -> Some { surface; failed_at_unix = entry.last_failure_at }
+     | None -> heartbeat ())
+  | None -> heartbeat ()
+;;
+
 let runtime_blocker_observation_opt (config : Workspace_utils.config) (meta : keeper_meta) =
   (* The registry is the only writer of a runtime blocker; the meta field that
      used to shadow it was written on one failure path and cleared on the next
      success, so it reported a past instant as a present state. *)
-  (match runtime_registry_entry config meta.name with
-     | Some entry ->
-       (match entry.last_failure_reason with
-        | Some reason ->
-          runtime_blocker_surface_of_failure_reason
-            ~latest_receipt:(fun () ->
-              Keeper_execution_receipt.read_latest_receipt config meta.name)
-            reason
-          |> Option.map (fun surface ->
-            { surface; failed_at_unix = entry.last_failure_at })
-        | None -> None)
-     | None -> None)
+  Option.bind (runtime_registry_entry config meta.name)
+    (runtime_blocker_observation_of_entry
+       ~latest_receipt:(fun () ->
+         Keeper_execution_receipt.read_latest_receipt config meta.name))
+;;
+
+let runtime_lifecycle_reading (config : Workspace_utils.config) (meta : keeper_meta) =
+  Option.map Keeper_registry.Lifecycle_reading.of_entry
+    (runtime_registry_entry config meta.name)
 ;;
 
 let runtime_blocker_surface_opt config meta =

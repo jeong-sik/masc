@@ -421,32 +421,74 @@ type keeper_phase_snapshot =
   ; official_client_recovery_required_names : string list
   }
 
+(* The fleet counts a Keeper the way its health reads: a phase that can run
+   turns is failing exactly while the registry holds a turn or heartbeat
+   failure observation, whichever lane's turn wrote it. *)
+type keeper_fleet_health =
+  | Fleet_health_running
+  | Fleet_health_failing
+  | Fleet_health_not_running
+
+let keeper_fleet_health (entry : Keeper_registry.registry_entry) =
+  match Keeper_registry.Lifecycle_reading.of_entry entry with
+  | { Keeper_registry.Lifecycle_reading.phase =
+        Keeper_state_machine.Running | Keeper_state_machine.Failing
+    ; failure = Keeper_registry.Failure_observed _
+    } -> Fleet_health_failing
+  | { Keeper_registry.Lifecycle_reading.phase =
+        Keeper_state_machine.Running | Keeper_state_machine.Failing
+    ; failure = Keeper_registry.No_failure_observed
+    } -> Fleet_health_running
+  | { Keeper_registry.Lifecycle_reading.phase =
+        ( Keeper_state_machine.Offline
+        | Keeper_state_machine.Draining
+        | Keeper_state_machine.Paused
+        | Keeper_state_machine.Stopped
+        | Keeper_state_machine.Crashed
+        | Keeper_state_machine.Restarting )
+    ; failure = (Keeper_registry.Failure_observed _ | Keeper_registry.No_failure_observed)
+    } -> Fleet_health_not_running
+;;
+
 let keeper_phase_snapshot ?base_path () =
   Keeper_registry.all ?base_path ()
   |> List.fold_left
        (fun acc (entry : Keeper_registry.registry_entry) ->
           let counts = acc.counts in
           let capacity_eligible = not entry.meta.paused in
+          let health = keeper_fleet_health entry in
           let is_configuration_blocked =
-            match entry.phase, entry.last_failure_reason with
-            | ( Keeper_state_machine.Failing
-              , Some (Keeper_registry.Turn_configuration_error _) )
+            match health, entry.last_failure_reason with
+            | Fleet_health_failing, Some (Keeper_registry.Turn_configuration_error _)
               when capacity_eligible ->
               true
-            | (Keeper_state_machine.Failing, Some (Keeper_registry_types.Operator_interrupt | (Keeper_registry_types.Heartbeat_consecutive_failures _ | (Keeper_registry_types.Turn_consecutive_failures _ | (Keeper_registry_types.Provider_runtime_error _ | (Keeper_registry_types.Official_client_recovery_required _ | (Keeper_registry_types.Fiber_unresolved _ | Keeper_registry_types.Exception _)))))))
-            | (Keeper_state_machine.Failing, None)
-            | ((Keeper_state_machine.Offline | (Keeper_state_machine.Running | (Keeper_state_machine.Draining | (Keeper_state_machine.Paused | (Keeper_state_machine.Stopped | (Keeper_state_machine.Crashed | Keeper_state_machine.Restarting)))))), _)
-            | (Failing, Some (Turn_configuration_error _)) -> false
+            | ( Fleet_health_failing
+              , Some
+                  ( Keeper_registry.Turn_configuration_error _
+                  | Keeper_registry.Operator_interrupt
+                  | Keeper_registry.Turn_consecutive_failures _
+                  | Keeper_registry.Provider_runtime_error _
+                  | Keeper_registry.Official_client_recovery_required _
+                  | Keeper_registry.Fiber_unresolved _
+                  | Keeper_registry.Exception _ ) )
+            | Fleet_health_failing, None
+            | (Fleet_health_running | Fleet_health_not_running), _ -> false
           in
           let requires_session_recovery =
-            match entry.phase, entry.last_failure_reason with
-            | ( Keeper_state_machine.Failing
-              , Some (Keeper_registry.Official_client_recovery_required _) )
+            match health, entry.last_failure_reason with
+            | Fleet_health_failing, Some (Keeper_registry.Official_client_recovery_required _)
               when capacity_eligible -> true
-            | (Keeper_state_machine.Failing, Some (Keeper_registry_types.Operator_interrupt | (Keeper_registry_types.Heartbeat_consecutive_failures _ | (Keeper_registry_types.Turn_consecutive_failures _ | (Keeper_registry_types.Provider_runtime_error _ | (Keeper_registry_types.Turn_configuration_error _ | (Keeper_registry_types.Fiber_unresolved _ | Keeper_registry_types.Exception _)))))))
-            | (Keeper_state_machine.Failing, None)
-            | ((Keeper_state_machine.Offline | (Keeper_state_machine.Running | (Keeper_state_machine.Draining | (Keeper_state_machine.Paused | (Keeper_state_machine.Stopped | (Keeper_state_machine.Crashed | Keeper_state_machine.Restarting)))))), _)
-            | (Failing, Some (Official_client_recovery_required _)) -> false
+            | ( Fleet_health_failing
+              , Some
+                  ( Keeper_registry.Official_client_recovery_required _
+                  | Keeper_registry.Operator_interrupt
+                  | Keeper_registry.Turn_consecutive_failures _
+                  | Keeper_registry.Provider_runtime_error _
+                  | Keeper_registry.Turn_configuration_error _
+                  | Keeper_registry.Fiber_unresolved _
+                  | Keeper_registry.Exception _ ) )
+            | Fleet_health_failing, None
+            | (Fleet_health_running | Fleet_health_not_running), _ -> false
           in
           (* Phase inventory is not execution truth. Executability is projected
              separately through the shared closed owner-execution ADT. A
@@ -456,15 +498,11 @@ let keeper_phase_snapshot ?base_path () =
              through to recovering, so producers must not drop an actionable
              cause when its backing store is unreadable. *)
           let is_recovering =
-            match entry.phase with
-            | Keeper_state_machine.Failing
-              when capacity_eligible && not is_configuration_blocked
-                   && not requires_session_recovery ->
-              true
-            | Keeper_state_machine.Offline | Keeper_state_machine.Running
-            | Keeper_state_machine.Draining | Keeper_state_machine.Paused
-            | Keeper_state_machine.Stopped | Keeper_state_machine.Crashed
-            | Keeper_state_machine.Restarting | Failing -> false
+            match health with
+            | Fleet_health_failing ->
+              capacity_eligible && (not is_configuration_blocked)
+              && not requires_session_recovery
+            | Fleet_health_running | Fleet_health_not_running -> false
           in
           let recovering =
             if is_recovering then counts.recovering + 1 else counts.recovering
@@ -483,8 +521,8 @@ let keeper_phase_snapshot ?base_path () =
             then entry.name :: acc.official_client_recovery_required_names
             else acc.official_client_recovery_required_names
           in
-          match entry.phase with
-          | Keeper_state_machine.Running when capacity_eligible ->
+          match health with
+          | Fleet_health_running when capacity_eligible ->
             {
               counts = { counts with running = counts.running + 1 };
               running_names = entry.name :: acc.running_names;
@@ -492,9 +530,9 @@ let keeper_phase_snapshot ?base_path () =
               configuration_blocked_names;
               official_client_recovery_required_names;
             }
-          | Keeper_state_machine.Running ->
+          | Fleet_health_running ->
             acc
-          | Keeper_state_machine.Failing when capacity_eligible ->
+          | Fleet_health_failing when capacity_eligible ->
             {
               acc with
               counts =
@@ -503,14 +541,9 @@ let keeper_phase_snapshot ?base_path () =
               configuration_blocked_names;
               official_client_recovery_required_names;
             }
-          | Keeper_state_machine.Failing ->
+          | Fleet_health_failing ->
             acc
-          | Keeper_state_machine.Offline
-          | Keeper_state_machine.Draining
-          | Keeper_state_machine.Paused
-          | Keeper_state_machine.Stopped
-          | Keeper_state_machine.Crashed
-          | Keeper_state_machine.Restarting ->
+          | Fleet_health_not_running ->
             acc)
        {
          counts = empty_keeper_phase_counts;

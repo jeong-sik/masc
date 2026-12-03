@@ -1360,7 +1360,10 @@ let dispatch_keeper_event config (meta : Keeper_meta_contract.keeper_meta) event
         ("keeper phase transition failed: "
         ^ Keeper_state_machine.transition_error_to_string err)
 
+(* A failed turn as production records it: the turn streak the health
+   projection reads, then the phase event. *)
 let mark_keeper_failing config (meta : Keeper_meta_contract.keeper_meta) =
+  Keeper_registry.increment_turn_failures ~base_path:config.Workspace.base_path meta.name;
   dispatch_keeper_event config meta
     (Keeper_state_machine.Turn_failed { consecutive = 1 })
 
@@ -3339,7 +3342,7 @@ let test_fleet_official_client_recovery_clears_after_success reason () =
       in
       Keeper_heartbeat_loop.refresh_failure_reason_after_turn
         ~registry_entry
-        ~turn_fail_count:registry_entry.turn_consecutive_failures;
+        ~turn_fail_count:(Keeper_registry.get_turn_failures ~base_path:dir meta.name);
       let after = health () in
       Alcotest.(check int) "successful keeper returns to running" 1
         (after |> member "running_keeper_fiber_count" |> to_int);

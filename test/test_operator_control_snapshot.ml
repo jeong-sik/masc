@@ -520,40 +520,51 @@ let health_projection_meta ~total_turns =
   | Ok meta -> meta
   | Error error -> Alcotest.fail error
 
-let health_projection_diagnostic ~total_turns ~phase =
+let no_failure = Keeper_registry.No_failure_observed
+let observed_failure = Keeper_registry.Failure_observed { since = None }
+
+let health_projection_diagnostic ~total_turns ~phase ~failure =
   Keeper_status_runtime.keeper_diagnostic_json
     ~meta:(health_projection_meta ~total_turns)
-    ~phase
+    ~lifecycle:
+      (Option.map
+         (fun phase -> { Keeper_registry.Lifecycle_reading.phase; failure })
+         phase)
     ~history_items:[]
     ~now_ts:(Unix.gettimeofday ())
 
-(* Health is a projection of the phase and the turn history: a phase that
-   admits no turn reads offline, Running without a turn yet reads idle,
-   Running with a turn behind it reads healthy, and Failing reads failing
-   whatever its history. Nothing on disk is read for it. *)
+(* Health is a projection of the phase, the failure observation and the turn
+   history: a phase that admits no turn reads offline, a phase that admits
+   one reads failing while a failure observation is present whatever its
+   history, and otherwise reads idle before its first turn and healthy after
+   it. Nothing on disk is read for it. *)
 let test_diagnostic_health_is_a_projection_of_phase_and_turns () =
   let open Yojson.Safe.Util in
-  let health ~total_turns ~phase =
-    health_projection_diagnostic ~total_turns ~phase
+  let health ~total_turns ~phase ~failure =
+    health_projection_diagnostic ~total_turns ~phase ~failure
     |> member "health_state"
     |> to_string
   in
   Alcotest.(check string) "a keeper with no registry entry reads offline"
     "offline"
-    (health ~total_turns:1 ~phase:None);
+    (health ~total_turns:1 ~phase:None ~failure:no_failure);
   Alcotest.(check string) "running without a turn yet reads idle" "idle"
-    (health ~total_turns:0 ~phase:(Some Keeper_state_machine.Running));
+    (health ~total_turns:0 ~phase:(Some Keeper_state_machine.Running) ~failure:no_failure);
   Alcotest.(check string) "running with a turn behind it reads healthy"
     "healthy"
-    (health ~total_turns:1 ~phase:(Some Keeper_state_machine.Running));
+    (health ~total_turns:1 ~phase:(Some Keeper_state_machine.Running) ~failure:no_failure);
+  Alcotest.(check string) "the Failing phase with no observation reads healthy"
+    "healthy"
+    (health ~total_turns:1 ~phase:(Some Keeper_state_machine.Failing) ~failure:no_failure);
   List.iter
-    (fun total_turns ->
+    (fun (phase, total_turns) ->
       Alcotest.(check string)
-        (Printf.sprintf "failing with %d turns behind it reads failing"
-           total_turns)
+        (Printf.sprintf "%s with a failure observation and %d turns reads failing"
+           (Keeper_state_machine.phase_to_string phase) total_turns)
         "failing"
-        (health ~total_turns ~phase:(Some Keeper_state_machine.Failing)))
-    [ 0; 1 ];
+        (health ~total_turns ~phase:(Some phase) ~failure:observed_failure))
+    [ Keeper_state_machine.Running, 0; Keeper_state_machine.Running, 1
+    ; Keeper_state_machine.Failing, 0; Keeper_state_machine.Failing, 1 ];
   (* Every phase, so the enumeration in the projection and the state
      machine's own [can_execute_turn] cannot drift apart: offline is exactly
      the phases that admit no turn, and the published [keepalive_running]
@@ -564,6 +575,7 @@ let test_diagnostic_health_is_a_projection_of_phase_and_turns () =
       let admits_turn = Keeper_state_machine.can_execute_turn phase in
       let diagnostic =
         health_projection_diagnostic ~total_turns:1 ~phase:(Some phase)
+          ~failure:no_failure
       in
       Alcotest.(check bool)
         (label ^ " reads offline exactly when it admits no turn")
@@ -577,20 +589,21 @@ let test_diagnostic_health_is_a_projection_of_phase_and_turns () =
         (diagnostic |> member "keepalive_running" |> to_bool))
     Keeper_state_machine.all_phases
 
-(* A failing keeper is told to read its error first: the Failing phase says its
-   turns fail, not that a restart fixes them. Its restart stays available,
+(* A failing keeper is told to read its error first: a failure observation says
+   its turns fail, not that a restart fixes them. Its restart stays available,
    because the operator's keeper_recover action skips only keepers whose
-   diagnostic is not [recoverable]. The same keeper in Running is the contrast:
-   it is sent a message and nothing about its history makes it recoverable. *)
+   diagnostic is not [recoverable]. The same keeper with no failure observation
+   is the contrast: it is sent a message and nothing about its history makes it
+   recoverable. *)
 let test_failing_keeper_is_probed_and_stays_recoverable () =
   let open Yojson.Safe.Util in
   let failing =
     health_projection_diagnostic ~total_turns:4
-      ~phase:(Some Keeper_state_machine.Failing)
+      ~phase:(Some Keeper_state_machine.Running) ~failure:observed_failure
   in
   let running =
     health_projection_diagnostic ~total_turns:4
-      ~phase:(Some Keeper_state_machine.Running)
+      ~phase:(Some Keeper_state_machine.Running) ~failure:no_failure
   in
   Alcotest.(check string) "a failing keeper's next action is probe"
     "probe"

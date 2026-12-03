@@ -227,8 +227,14 @@ let keepers_json
                   if lightweight && meta.paused
                   then (
                     let t_ph = Time_compat.now () in
+                    let registry_lifecycle =
+                      Option.map Keeper_registry.Lifecycle_reading.of_entry
+                        (Keeper_registry.get ~base_path:config.base_path meta.name)
+                    in
                     let registry_phase =
-                      Keeper_registry.get_phase ~base_path:config.base_path meta.name
+                      Option.map
+                        (fun (reading : Keeper_registry.Lifecycle_reading.t) -> reading.phase)
+                        registry_lifecycle
                     in
                     let phase_str =
                       match registry_phase with
@@ -243,7 +249,7 @@ let keepers_json
                     let diagnostic_observation =
                       Keeper_status_runtime.keeper_diagnostic_observation
                         ~meta
-                        ~phase:registry_phase
+                        ~lifecycle:registry_lifecycle
                         ~history_items:[]
                         ~now_ts:(Time_compat.now ())
                     in
@@ -296,8 +302,14 @@ let keepers_json
                        [keepalive_running] and the diagnostic's health all come
                        from it, so they cannot describe two different moments. *)
                     let t_phase = Time_compat.now () in
+                    let registry_lifecycle =
+                      Option.map Keeper_registry.Lifecycle_reading.of_entry
+                        (Keeper_registry.get ~base_path:config.base_path meta.name)
+                    in
                     let registry_phase =
-                      Keeper_registry.get_phase ~base_path:config.base_path meta.name
+                      Option.map
+                        (fun (reading : Keeper_registry.Lifecycle_reading.t) -> reading.phase)
+                        registry_lifecycle
                     in
                     dt_phase := Time_compat.now () -. t_phase;
                     let keepalive_running =
@@ -331,7 +343,7 @@ let keepers_json
                     let diagnostic_observation =
                       Keeper_status_runtime.keeper_diagnostic_observation
                         ~meta
-                        ~phase:registry_phase
+                        ~lifecycle:registry_lifecycle
                         ~history_items:[]
                         ~now_ts
                     in

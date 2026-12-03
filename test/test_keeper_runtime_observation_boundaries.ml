@@ -498,9 +498,117 @@ let test_transient_network_failure_advances_crash_streak () =
             (KSM.phase_to_string phase)
         | None -> Alcotest.fail "expected registered keeper phase"))
 
+let default_runtime_toml =
+  {|
+[runtime]
+default = "test_provider.test_model"
+
+[providers.test_provider]
+display-name = "Test Provider"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+
+[models.test_model]
+api-name = "test-model"
+max-context = 8192
+tools-support = true
+streaming = true
+
+[test_provider.test_model]
+is-default = true
+max-concurrent = 1
+|}
+;;
+
+(* A failed turn asks the Keeper's runtime route which assignment it ran on,
+   as production does after startup initialized the default runtime. *)
+let with_default_runtime f =
+  let path = Filename.temp_file "observation_boundaries_runtime_" ".toml" in
+  Out_channel.with_open_text path (fun oc -> output_string oc default_runtime_toml);
+  let saved = Runtime.For_testing.snapshot () in
+  Fun.protect
+    ~finally:(fun () ->
+      Runtime.For_testing.restore saved;
+      Sys.remove path)
+    (fun () ->
+      match Runtime.init_default ~config_path:path with
+      | Ok () -> f ()
+      | Error detail -> Alcotest.failf "Runtime.init_default failed: %s" detail)
+;;
+
+(* The chat lane records its failed turn on the same streak the autonomous lane
+   advances. Before, its failure branch recorded nothing, so a chat failure
+   could clear a failure observation but never make one. *)
+let test_failed_chat_turn_counts_one_turn_failure () =
+  with_temp_dir "chat-turn-failure" @@ fun base_path ->
+  with_default_runtime @@ fun () ->
+  let config = Workspace.default_config base_path in
+  let meta = make_meta "chat-turn-failure" in
+  Fun.protect
+    ~finally:(fun () -> R.For_testing.clear ())
+    (fun () ->
+       ignore (R.For_testing.register ~base_path meta.name meta);
+       KUF.record_chat_turn_failure ~config ~meta ~deferred_runtime_lane:None
+         (tls_handshake_internal_error ());
+       Alcotest.(check int) "a failed chat turn counts one turn failure" 1
+         (R.get_turn_failures ~base_path meta.name);
+       match R.get ~base_path meta.name with
+       | Some entry ->
+         Alcotest.(check bool) "the streak starts its clock" true
+           (match entry.R.turn_failure_streak with
+            | Some { since = Some _; count = 1 } -> true
+            | Some _ | None -> false);
+         Alcotest.(check bool) "the failure carries a cause" true
+           (Option.is_some entry.R.last_failure_reason)
+       | None -> Alcotest.fail "expected registered keeper")
+
 (* Exercise the failure producer, the production heartbeat cause refresh and
    public blocker surface, including a later failure and successful reset.
    The live loop's event dispatch and late-event filtering are not run here. *)
+(* A resumed official-client Gate whose run failed ends its operation. When
+   the Gate layer cannot read the session record, the ending still carries the
+   run's own error, so the chat lane records the turn failure on that ending
+   too. Before, that ending dropped the error and the failed turn left health
+   unchanged. *)
+let test_gate_ending_keeps_the_run_error_when_the_session_is_unreadable () =
+  let run_error = tls_handshake_internal_error () in
+  let failed : (unit, Agent_core.Error.t) result = Error run_error in
+  let cause = (Keeper_request_failure.of_core_error run_error).cause in
+  let calls = ref 0 in
+  let failed_run_end answer ~run_error:seen () =
+    incr calls;
+    Alcotest.(check bool) "the Gate layer reads the run's own error" true
+      (seen == run_error);
+    answer
+  in
+  let ending answer ~gate_resume ~run_result =
+    Keeper_turn.For_testing.gate_ending ~failed_run_end:(failed_run_end answer)
+      ~gate_resume ~run_result
+  in
+  (match ending (Error "session store unreadable") ~gate_resume:(Some ()) ~run_result:failed with
+   | Keeper_turn.Gate_ended { run_error = kept; ending = Error "session store unreadable" } ->
+     Alcotest.(check bool) "an unreadable session keeps the run's error" true (kept == run_error)
+   | Keeper_turn.Gate_ended _ | Keeper_turn.Gate_continues ->
+     Alcotest.fail "an unreadable session record lost the ended Gate or its detail");
+  (match ending (Ok (Some cause)) ~gate_resume:(Some ()) ~run_result:failed with
+   | Keeper_turn.Gate_ended { run_error = kept; ending = Ok named } ->
+     Alcotest.(check bool) "a named cause keeps the run's error" true (kept == run_error);
+     Alcotest.(check bool) "the operation ends with the named cause" true (named == cause)
+   | Keeper_turn.Gate_ended _ | Keeper_turn.Gate_continues ->
+     Alcotest.fail "a named Gate cause did not end the operation");
+  (match ending (Ok None) ~gate_resume:(Some ()) ~run_result:failed with
+   | Keeper_turn.Gate_continues -> ()
+   | Keeper_turn.Gate_ended _ -> Alcotest.fail "an Agent Core Gate ended instead of suspending");
+  Alcotest.(check int) "each failed resumed run asks the Gate layer once" 3 !calls;
+  (match ending (Error "unused") ~gate_resume:None ~run_result:failed with
+   | Keeper_turn.Gate_continues -> ()
+   | Keeper_turn.Gate_ended _ -> Alcotest.fail "a turn without a Gate ended as a Gate");
+  (match ending (Error "unused") ~gate_resume:(Some ()) ~run_result:(Ok ()) with
+   | Keeper_turn.Gate_continues -> ()
+   | Keeper_turn.Gate_ended _ -> Alcotest.fail "a successful resumed run ended as failed");
+  Alcotest.(check int) "a turn without a failed resumed run does not ask the Gate layer" 3
+    !calls
+
 let record_failed_turn ~config ~meta err =
   let error_text = Agent_core.Error.to_string err in
   let terminal_reason = Keeper_turn_terminal.of_failure ~raw_error:error_text err in
@@ -700,5 +808,11 @@ let () =
         Alcotest.test_case
           "transient network failure advances the crash streak" `Quick
           test_transient_network_failure_advances_crash_streak;
+        Alcotest.test_case
+          "a failed chat turn counts one turn failure" `Quick
+          test_failed_chat_turn_counts_one_turn_failure;
+        Alcotest.test_case
+          "an unreadable Gate session keeps the run's error" `Quick
+          test_gate_ending_keeps_the_run_error_when_the_session_is_unreadable;
       ] );
   ]

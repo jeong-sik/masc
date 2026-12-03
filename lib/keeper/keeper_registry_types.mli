@@ -21,7 +21,6 @@ type fiber_drop_cause = Keeper_registry_types_failure.fiber_drop_cause =
   | Unexpected
 
 type failure_reason = Keeper_registry_types_failure.failure_reason =
-  | Heartbeat_consecutive_failures of int
   | Turn_consecutive_failures of int
   | Provider_runtime_error of
       { code : string
@@ -48,7 +47,19 @@ type failure_reason = Keeper_registry_types_failure.failure_reason =
   | Exception of string
   | Operator_interrupt
       (** The current turn was cancelled by an explicit operator request,
-          typically from the dashboard "stop current turn" action. *)
+          typically from the dashboard "stop current turn" action. It is not
+          a turn failure: it never advances {!turn_failure_streak}. *)
+
+type turn_failure_streak = Keeper_registry_types_failure.turn_failure_streak =
+  { count : int
+  ; since : float option
+  }
+
+type heartbeat_failure = Keeper_registry_types_failure.heartbeat_failure =
+  { consecutive : int
+  ; first_failed_at : float
+  ; last_failed_at : float
+  }
 
 exception Operator_interrupt
 (** Raised by [interrupt_current_turn] to cancel the live turn switch.
@@ -333,8 +344,11 @@ type registry_entry = {
   last_error : string option;
   last_failure_reason : failure_reason option;
   last_failure_at : float option;
-  failing_since : float option;
-  turn_consecutive_failures : int;
+  turn_failure_streak : turn_failure_streak option;
+      (** Every lane's failed turn advances it; every lane's successful turn
+          and an operator clear remove it. Never touched by heartbeats. *)
+  heartbeat_failure : heartbeat_failure option;
+      (** Never touched by turn outcomes. *)
   turn_attempt_state : turn_attempt_state option Atomic.t;
       (** Objective per-Keeper turn-attempt history, updated via CAS on this
           per-entry atomic. This observation never controls dispatch. *)
@@ -492,6 +506,27 @@ val resolve_done :
   registry_entry -> source:string -> done_resolution -> done_resolve_result
 
 val lane_has_exited : registry_entry -> bool
+
+(** Whether the entry holds a turn or heartbeat failure observation. [since]
+    is the earlier of the two known start times, [None] when neither start
+    time is known. A failure reason with no observation (an operator
+    interrupt, why a fiber ended) is not a failure observation. *)
+type failure_observation =
+  | No_failure_observed
+  | Failure_observed of { since : float option }
+
+val failure_observation : registry_entry -> failure_observation
+
+(** The lifecycle phase and the failure observation read from one entry, so
+    health never pairs a phase with a failure from another read. *)
+module Lifecycle_reading : sig
+  type t =
+    { phase : Keeper_state_machine.phase
+    ; failure : failure_observation
+    }
+
+  val of_entry : registry_entry -> t
+end
 
 (** Internal: canonicalize a caller-provided BasePath through the shared
     {!Config_dir_resolver.canonical_base_path} identity. Invalid paths raise

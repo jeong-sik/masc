@@ -215,11 +215,6 @@ let execution_trust_row_of_meta
   let registry_entry =
     Keeper_registry.get ~base_path:config.base_path m.name
   in
-  let registry_phase =
-    match registry_entry with
-    | Some (entry : Keeper_registry.registry_entry) -> Some entry.phase
-    | None -> None
-  in
   let phase, pipeline_stage =
     match registry_entry with
     | Some entry ->
@@ -233,7 +228,7 @@ let execution_trust_row_of_meta
   let diagnostic =
     Keeper_status_runtime.keeper_diagnostic_json
       ~meta:m
-      ~phase:registry_phase
+      ~lifecycle:(Option.map Keeper_registry.Lifecycle_reading.of_entry registry_entry)
       ~history_items:[]
       ~now_ts
   in

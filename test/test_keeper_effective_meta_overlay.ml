@@ -2253,6 +2253,64 @@ let test_keeper_list_row_in_failing_phase_is_not_offline () =
           Alcotest.(check bool) "row health is not offline" false
             (json_string_field "health" row = Some "offline"))
 
+(* Health is computed from the turn observation, not the phase alone. An
+   autonomous failure advances the streak and moves the phase to Failing. A
+   chat turn that then succeeds clears the streak through the production
+   success reset and dispatches no phase event, so the phase stays Failing.
+   The row must read healthy: when health followed the phase, code-reviewer
+   read failing for 1h38m after such a success while last_failure was null
+   (2026-12-03). *)
+let test_chat_success_after_autonomous_failure_reads_healthy () =
+  with_config_dir @@ fun ~base ~config_dir:_ ~keepers_dir ->
+  let name = "chat-success-after-failure" in
+  write_keeper_agent ~keepers_dir ~name "Fails autonomously, then answers a chat";
+  let config = Workspace.default_config base in
+  let meta =
+    match
+      Masc_test_deps.meta_of_json_fixture
+        (`Assoc
+          [ "name", `String name
+          ; "trace_id", `String ("trace-" ^ name)
+          ; "total_turns", `Int 3
+          ])
+    with
+    | Error err -> Alcotest.fail err
+    | Ok meta ->
+      (match Store.replace_snapshot config meta with
+       | Ok () -> meta
+       | Error err -> Alcotest.failf "write_meta failed: %s" err)
+  in
+  let base_path = config.base_path in
+  Masc.Keeper_registry.For_testing.clear ();
+  ignore (Masc.Keeper_registry.For_testing.register ~base_path meta.name meta);
+  Fun.protect
+    ~finally:Masc.Keeper_registry.For_testing.clear
+    (fun () ->
+      let count =
+        Masc.Keeper_turn_failure_streak.increment ~base_path ~keeper_name:meta.name
+      in
+      Masc.Keeper_registry.set_failure_reason ~base_path meta.name
+        (Some (Masc.Keeper_registry.Turn_consecutive_failures count));
+      ignore
+        (Masc.Keeper_registry.dispatch_event ~base_path meta.name
+           (Keeper_state_machine.Turn_failed { consecutive = count }));
+      let row () =
+        match
+          Keeper_tool_surface_ops.keeper_list_row_json ~runtime_class:"keeper" config name
+        with
+        | Some row -> row
+        | None -> Alcotest.fail "expected a keeper row"
+      in
+      Alcotest.(check (option string)) "health after the autonomous failure"
+        (Some "failing") (json_string_field "health" (row ()));
+      Alcotest.(check bool) "the chat success reset commits" true
+        (Masc.Keeper_turn_failure_streak.reset ~base_path ~keeper_name:meta.name);
+      let after = row () in
+      Alcotest.(check (option string)) "the phase is still Failing"
+        (Some "failing") (json_string_field "phase" after);
+      Alcotest.(check (option string)) "health after the chat success"
+        (Some "healthy") (json_string_field "health" after))
+
 (* The turn path's own entry point. Durable keeper JSON carries no config
    fields, so the raw store read below is [Local] no matter what the TOML says
    -- the assertion is that one call gets both the snapshot and a meta that
@@ -2409,5 +2467,8 @@ let () =
           Alcotest.test_case
             "keeper list row in failing phase is not offline"
             `Quick test_keeper_list_row_in_failing_phase_is_not_offline;
+          Alcotest.test_case
+            "chat success after an autonomous failure reads healthy"
+            `Quick test_chat_success_after_autonomous_failure_reads_healthy;
         ] );
     ]

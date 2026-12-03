@@ -2342,8 +2342,7 @@ let test_ordinary_crash_restarts_normally () =
       resolve_done_for_test reg (`Crashed "ordinary crash");
       Reg.For_testing.restore_supervisor_state ~base_path:config.base_path name
         ~restart_count:50 ~crash_log:[];
-      Reg.set_failure_reason ~base_path:config.base_path name
-        (Some (Reg.Heartbeat_consecutive_failures 3));
+      ignore (Reg.record_heartbeat_failure_exact reg ~consecutive:3 : bool);
       let ctx : _ Keeper_types_profile.context =
         {
           config;

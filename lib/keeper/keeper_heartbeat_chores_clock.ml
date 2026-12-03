@@ -25,10 +25,9 @@ let tick
   in
   if !consecutive_failures > 0
   then
-    Keeper_registry.set_failure_reason_exact
+    Keeper_registry.record_heartbeat_failure_exact
       registry_entry
-      ~site:"heartbeat_failure_reason"
-      (Some (Keeper_registry.Heartbeat_consecutive_failures !consecutive_failures))
+      ~consecutive:!consecutive_failures
     |> (ignore : bool -> unit);
   let presence_finished = Time_compat.now () in
   Keeper_heartbeat_loop_snapshot_timing.maybe_write_heartbeat_snapshot

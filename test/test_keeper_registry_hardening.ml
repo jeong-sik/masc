@@ -239,26 +239,35 @@ let test_failure_observer_exception_preserves_commit () =
       | _ -> fail "observer exception lost the committed failure reason")
 ;;
 
-let test_heartbeat_replacement_notifies_only_when_replaced () =
+let test_heartbeat_failure_notifies_only_when_it_changes () =
   KR.For_testing.clear ();
   let captured = register "alice" in
-  KR.set_failure_reason ~base_path "alice"
-    (Some (KR.Heartbeat_consecutive_failures 2));
+  check bool "heartbeat failure is recorded" true
+    (KR.record_heartbeat_failure_exact captured ~consecutive:2);
   let calls = ref 0 in
   KR.install_state_change_observer (fun ~base_path:_ _ -> incr calls);
   Fun.protect
     ~finally:(fun () -> KR.install_state_change_observer (fun ~base_path:_ _ -> ()))
     (fun () ->
-      check bool "heartbeat reason is cleared" true
-        (KR.replace_heartbeat_failure_reason captured None);
+      check bool "heartbeat failure is cleared" true
+        (KR.clear_heartbeat_failure_exact captured);
       check int "clear notifies once" 1 !calls;
-      check bool "cleared reason is not replaced again" false
-        (KR.replace_heartbeat_failure_reason captured None);
-      check int "no-op replacement does not notify" 1 !calls;
+      check bool "clearing an absent failure still lands" true
+        (KR.clear_heartbeat_failure_exact captured);
+      check int "no-op clear does not notify" 1 !calls;
       KR.set_failure_reason ~base_path "alice" (Some (KR.Exception "newer"));
-      check bool "newer failure is retained" false
-        (KR.replace_heartbeat_failure_reason captured None);
-      check int "stale heartbeat recovery does not notify" 2 !calls)
+      check int "a turn cause notifies" 2 !calls;
+      check bool "heartbeat failure is recorded beside the turn cause" true
+        (KR.record_heartbeat_failure_exact captured ~consecutive:1);
+      check bool "heartbeat recovery lands" true
+        (KR.clear_heartbeat_failure_exact captured);
+      match KR.get ~base_path "alice" with
+      | Some
+          { last_failure_reason = Some (KR.Exception "newer")
+          ; heartbeat_failure = None
+          ; _
+          } -> ()
+      | Some _ | None -> fail "heartbeat recovery must leave the turn cause in place")
 ;;
 
 let test_membership_observer_sees_commits_outside_lock () =
@@ -1560,8 +1569,8 @@ let () =
             test_failure_observer_exception_preserves_commit
         ; test_case "registry swaps announce roster rows" `Quick
             test_registry_swaps_announce_roster_rows
-        ; test_case "heartbeat replacement notifies only when changed" `Quick
-            test_heartbeat_replacement_notifies_only_when_replaced
+        ; test_case "heartbeat failure notifies only when it changes" `Quick
+            test_heartbeat_failure_notifies_only_when_it_changes
         ] )
     ; ( "unregister_exact"
       , [ test_case

@@ -51,7 +51,30 @@ val preflight_keeper_delegate :
   (Keeper_invocation_contract.request, string) result
 (** Validate one typed delegated invocation before durable submission. *)
 
+(** How a direct turn that resumed a Gate ends after its run. A failed
+    official-client continuation cannot be suspended again, so it ends the
+    operation with the cause the Gate layer names, or with the detail of the
+    session record the Gate layer could not read. Both endings carry the run's
+    own error, so the turn failure is recorded whichever way it ends. *)
+type gate_ending =
+  | Gate_continues
+      (** No Gate was resumed, the run succeeded, or the admission is Agent
+          Core: the turn goes on to settle or suspend. *)
+  | Gate_ended of
+      { run_error : Agent_core.Error.t
+      ; ending : (Keeper_request_failure.cause, string) result
+      }
+
 module For_testing : sig
+  (** [failed_run_end] is {!Keeper_direct_gate_continuation.failed_run_end}
+      applied to the run's error; a test passes its own to read a session
+      record that cannot be loaded. *)
+  val gate_ending :
+    failed_run_end:(run_error:Agent_core.Error.t -> 'admission ->
+                    (Keeper_request_failure.cause option, string) result) ->
+    gate_resume:'admission option ->
+    run_result:('ok, Agent_core.Error.t) result ->
+    gate_ending
   val resolve_direct_turn_runtime_id : meta:Keeper_meta_contract.keeper_meta ->
     resume_lane:Keeper_turn_driver.deferred_runtime_lane option ->
     gate_resume:Keeper_direct_gate_continuation.admission option -> (string, string) result

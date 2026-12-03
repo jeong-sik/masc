@@ -181,7 +181,12 @@ let touch_last_turn_ts ~base_path name =
 let increment_turn_failures_for_base_path ~base_path name =
   match
     update_entry_for_base_path ~base_path name (fun e ->
-      { e with turn_consecutive_failures = e.turn_consecutive_failures + 1 })
+      let turn_failure_streak =
+        match e.turn_failure_streak with
+        | None -> ({ count = 1; since = Some (Time_compat.now ()) } : turn_failure_streak)
+        | Some streak -> { streak with count = streak.count + 1 }
+      in
+      { e with turn_failure_streak = Some turn_failure_streak })
   with
   | Ok () -> ()
   | Error err ->
@@ -196,7 +201,7 @@ let increment_turn_failures ~base_path name =
 ;;
 
 let reset_turn_failures ~base_path name =
-  match update_entry ~base_path name (fun e -> { e with turn_consecutive_failures = 0 }) with
+  match update_entry ~base_path name (fun e -> { e with turn_failure_streak = None }) with
   | Ok () -> ()
   | Error err ->
     Log.Keeper.warn
@@ -207,7 +212,8 @@ let reset_turn_failures ~base_path name =
 
 let get_turn_failures_for_base_path ~base_path name =
   match get_for_base_path ~base_path name with
-  | Some e -> e.turn_consecutive_failures
+  | Some { turn_failure_streak = Some { count; since = _ }; _ } -> count
+  | Some { turn_failure_streak = None; _ } -> 0
   | None -> 0
 ;;
 
@@ -311,28 +317,23 @@ let set_failure_reason_exact entry ~site reason =
   |> exact_update_succeeded entry ~site
 ;;
 
-let replace_heartbeat_failure_reason expected replacement =
-  let replaced = ref false in
-  let result =
-    update_entry_exact expected (fun latest ->
-      match latest.last_failure_reason with
-      | Some (Heartbeat_consecutive_failures _) ->
-        replaced := true;
-        { latest with
-          last_failure_reason = replacement
-        ; last_failure_at = Option.map (fun _ -> Time_compat.now ()) replacement
-        }
-      | None | Some (Turn_consecutive_failures _) | Some (Provider_runtime_error _)
-      | Some (Turn_configuration_error _) | Some (Official_client_recovery_required _)
-      | Some (Fiber_unresolved _) | Some (Exception _) | Some (Operator_interrupt) ->
-        replaced := false;
-        latest)
-  in
-  exact_update_succeeded
-    expected
-    ~site:"heartbeat_failure_reason_recovery"
-    result
-  && !replaced
+let record_heartbeat_failure_exact entry ~consecutive =
+  let now = Time_compat.now () in
+  update_entry_exact entry (fun latest ->
+    let first_failed_at =
+      match latest.heartbeat_failure with
+      | Some { first_failed_at; _ } -> first_failed_at
+      | None -> now
+    in
+    { latest with
+      heartbeat_failure = Some { consecutive; first_failed_at; last_failed_at = now }
+    })
+  |> exact_update_succeeded entry ~site:"heartbeat_failure"
+;;
+
+let clear_heartbeat_failure_exact entry =
+  update_entry_exact entry (fun latest -> { latest with heartbeat_failure = None })
+  |> exact_update_succeeded entry ~site:"heartbeat_failure_recovery"
 ;;
 
 let started_at ~base_path name =
@@ -775,14 +776,6 @@ let rec dispatch_event_with_audit_internal
        let to_phase_str = Keeper_state_machine.phase_to_string tr.new_phase in
        let event_str = Keeper_state_machine.event_to_string event in
        let new_seq = entry.transition_seq + 1 in
-       let failing_since =
-         match tr.new_phase, tr.prev_phase with
-         | Failing, Failing -> entry.failing_since
-         | Failing, (Offline | Running | Draining | Paused | Stopped | Crashed | Restarting) -> Some now
-         | (Offline | Running | Draining | Paused | Stopped | Crashed | Restarting),
-           (Offline | Running | Failing | Draining | Paused | Stopped | Crashed | Restarting) ->
-           None
-       in
        (match
           install_entry_if_current_internal
             ?lifecycle_token
@@ -792,7 +785,6 @@ let rec dispatch_event_with_audit_internal
             ; conditions = tr.updated_conditions
             ; transition_seq = new_seq
             ; pending_turn_measurement
-            ; failing_since
             }
         with
         | Entry_install_invalid err ->

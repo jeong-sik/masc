@@ -1,4 +1,24 @@
-(** Failure-path post-processing for [Keeper_unified_turn]. *)
+(** Failure-path post-processing shared by the autonomous and chat lanes. *)
+
+(** The failed turn's route, with the error's MASC or agent-core boundary. *)
+val failure_route : Agent_core.Error.t -> Keeper_runtime_failure_route.route
+
+type turn_failure_rest =
+  | Not_a_rest
+  | Quota_rest of Keeper_turn_driver.provider_rest
+      (** A dated quota refusal whose next dispatch waits. *)
+  | Seat_contention_rest of Keeper_turn_driver.provider_rest
+      (** The shared account seat stayed busy after bounded admission. *)
+
+(** Whether a failed turn is a rest instead of a failure. A rest leaves the
+    turn failure streak, the failure cause and Health as they were. *)
+val rest_of_turn_failure
+  :  now:float
+  -> assignment_id:string
+  -> route:Keeper_runtime_failure_route.route
+  -> err:Agent_core.Error.t
+  -> Keeper_turn_driver.deferred_runtime_lane option
+  -> turn_failure_rest
 
 val record_failure_observation
   :  config:Workspace.config
@@ -14,3 +34,14 @@ val record_failure_observation
     counts — there is no exemption and no per-class budget. This does not
     rewrite Keeper lifecycle: the phase machine derives visibility from the
     streak, and the next successful turn (or an operator clear) resets it. *)
+
+(** Record a failed chat-lane turn the way the autonomous lane records its
+    own: a provider rest leaves every observation as it was, and any other
+    failure goes through {!record_failure_observation}. The chat lane names
+    no failed candidate, so the cause carries no runtime id. *)
+val record_chat_turn_failure
+  :  config:Workspace.config
+  -> meta:Keeper_meta_contract.keeper_meta
+  -> deferred_runtime_lane:Keeper_turn_driver.deferred_runtime_lane option
+  -> Agent_core.Error.t
+  -> unit

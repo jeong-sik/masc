@@ -237,6 +237,149 @@ let test_missing_workspace_is_not_a_missing_ledger () = with_base (fun base_path
   Alcotest.(check bool) "read requests do not create the missing workspace" false
     (Sys.file_exists missing_base))
 
+module World = Masc.World_memory_types
+module World_store = Masc.World_memory_store
+
+let require_world value = Result.map_error World_store.error_to_string value |> require
+
+let world_write ~base_path ~fact_id ~scope ~now ~actor claim =
+  World_store.upsert_fact ~base_path ~fact_id ~scope ~now ~actor ~claim ~category:Fact
+    ~facets:[] ~provenance:(Proposed_by { keeper_id = "writer"; source_fact_ids = [] })
+    ~lifecycle:Working
+  |> require_world
+
+let capture (fact : World.world_fact) : World_store.captured_fact_version =
+  { fact_id = fact.fact_id; revision = fact.revision; updated_seq = fact.updated_seq; claim = fact.claim }
+
+let history ~base_path (fact : World.world_fact) =
+  match World_store.read_fact_histories_for_reply ~base_path [capture fact] |> require_world with
+  | [ result ] -> result
+  | _ -> Alcotest.fail "the batch changed the requested cardinality"
+
+let require_history = function
+  | Some history -> history
+  | None -> Alcotest.fail "the captured World fact history is missing"
+
+let change_history_fixture ~base_path sql =
+  let module Sqlite = Masc_sqlite3.Sqlite3 in
+  let db = Sqlite.db_open (World_store.db_path ~base_path) in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite.db_close db : bool)) (fun () ->
+    let rc = Sqlite.exec db sql in
+    if not (Sqlite.Rc.is_success rc) then Alcotest.fail (Sqlite.errmsg db))
+
+let test_world_exact_history_migrates_and_outlives_feed () = with_base (fun base_path ->
+  let scope = "workspace" in
+  let create ~now claim =
+    let fact_id = World.fact_id_of_claim ~scope ~claim in
+    world_write ~base_path ~fact_id ~scope ~now ~actor:"librarian:opaque" claim
+  in
+  let legacy = create ~now:20. "first known release rule" in
+  let malformed = create ~now:21. "record with malformed legacy evidence" in
+  change_history_fixture ~base_path
+    (Printf.sprintf
+       "DROP TABLE world_fact_history; UPDATE world_change_evidence SET evidence = '{}' WHERE seq = %d;"
+       malformed.updated_seq);
+  let retained = history ~base_path legacy |> require_history in
+  Alcotest.(check bool) "exact old typed evidence is readable before any writer upgrades" true
+    (retained.complete && retained.captured.writer = None);
+  Alcotest.(check bool) "current public text cannot replace malformed evidence" true
+    (Option.is_none (history ~base_path malformed));
+  change_history_fixture ~base_path
+    (Printf.sprintf "UPDATE world_meta SET next_seq = %d;" (World_store.max_change_log_rows + 30));
+  let revised = world_write ~base_path ~fact_id:legacy.fact_id ~scope ~now:10. ~actor:"operator"
+    "updated release rule" in
+  let retired =
+    World_store.transition_fact_lifecycle ~base_path ~now:30. ~actor:"operator" ~fact_id:legacy.fact_id
+      ~to_lifecycle:Molted ~reason:"obsolete" |> require_world
+  in
+  let feed, _ = World_store.read_change_log ~base_path ~since_seq:0 ~limit:10 |> require_world in
+  Alcotest.(check bool) "the old event really left the bounded feed" false
+    (List.exists (fun (event : World.change_event) -> event.seq = legacy.updated_seq) feed);
+  let result = history ~base_path legacy |> require_history in
+  Alcotest.(check bool) "the migrated first version still proves a complete chronology" true
+    (result.complete && result.captured.seq = legacy.updated_seq && result.captured.claim = legacy.claim);
+  Alcotest.(check (list int)) "ledger order wins over decreasing timestamps"
+    [legacy.updated_seq; revised.updated_seq; retired.updated_seq]
+    (List.map (fun (event : World_store.fact_history_event) -> event.seq) result.events);
+  Alcotest.(check bool) "revision bodies and lifecycle actions are exact" true
+    (List.map (fun (event : World_store.fact_history_event) -> event.claim, event.action) result.events
+     = [legacy.claim, Recorded; revised.claim, Revised; retired.claim, Retracted]);
+  Alcotest.(check bool) "the malformed retained event was never backfilled" true
+    (Option.is_none (history ~base_path malformed));
+  let valid = capture legacy in
+  let wrong = { valid with claim = "text from another version" } in
+  let queried = World_store.read_fact_histories_for_reply ~base_path [wrong; valid; capture revised]
+    |> require_world in
+  Alcotest.(check bool) "each batch request proves its own identity and revision" true
+    (match queried with
+     | [None; Some first; Some second] -> first.captured.claim = legacy.claim && second.captured.claim = revised.claim
+     | _ -> false))
+
+let test_world_exact_history_uses_public_visibility_at_write_and_read () = with_base (fun base_path ->
+  let scope = "workspace" and claim = "published observation" in
+  let fact_id = World.fact_id_of_claim ~scope ~claim in
+  let write ~scope now = world_write ~base_path ~fact_id ~scope ~now ~actor:"writer" in
+  let first = write ~scope 1. claim in
+  change_history_fixture ~base_path
+    {|CREATE TRIGGER forbid_private_archive BEFORE INSERT ON world_fact_history
+      WHEN NEW.scope <> 'workspace' OR NEW.previous_scope LIKE 'keeper:%'
+      BEGIN SELECT RAISE(ABORT, 'private event inserted in permanent history'); END;|};
+  let private_fact = write ~scope:"keeper:writer" 2. "private observation" in
+  Alcotest.(check bool) "a currently private fact hides its old public version" true
+    (Option.is_none (history ~base_path first));
+  let republished = write ~scope 3. "transition out of private observation" in
+  let last = write ~scope 4. "latest public observation" in
+  let result = history ~base_path first |> require_history in
+  Alcotest.(check bool) "private rows and transitions out of private are excluded" true
+    (not result.complete
+     && List.map (fun (event : World_store.fact_history_event) -> event.claim) result.events
+        = [first.claim; last.claim]);
+  let captures = List.map capture [private_fact; republished] in
+  Alcotest.(check bool) "current public visibility cannot prove the private-era captures" true
+    (World_store.read_fact_histories_for_reply ~base_path captures |> require_world = [None; None]))
+
+let test_world_update_and_history_share_one_transaction () = with_base (fun base_path ->
+  let scope = "workspace" and claim = "committed observation" in
+  let fact_id = World.fact_id_of_claim ~scope ~claim in
+  let first = world_write ~base_path ~fact_id ~scope ~now:1. ~actor:"writer" claim in
+  change_history_fixture ~base_path
+    {|CREATE TRIGGER unavailable_archive BEFORE INSERT ON world_fact_history
+      BEGIN SELECT RAISE(ABORT, 'archive write unavailable'); END;|};
+  let revision =
+    World_store.transition_fact_lifecycle ~base_path ~now:2. ~actor:"writer" ~fact_id
+      ~to_lifecycle:Canonical ~reason:"verified" in
+  Alcotest.(check bool) "an archive failure fails the World update" true (Result.is_error revision);
+  let history = history ~base_path first |> require_history in
+  let current = World_store.read_fact_with_edges ~base_path ~fact_id () |> require_world in
+  Alcotest.(check bool) "the fact and its complete chronology remain at the committed revision" true
+    (history.complete && history.events = [history.captured] &&
+     match current with
+     | Some (fact, _) -> fact = first
+     | None -> false))
+
+let test_world_history_ends_and_writer_are_retained () = with_base (fun base_path ->
+  let scope = "workspace" in
+  let promotion : Masc.Librarian_lifecycle.world_promotion =
+    { source_fact_ids = ["sha256:" ^ String.make 64 'a']; claim = "shared observation"
+    ; category = Fact; facets = []; scope } in
+  let created = match World_store.apply_promotion_batch ~base_path ~now:1. ~keeper_id:"writer" [promotion]
+                      |> require_world with
+    | [fact], _, _, _, _ -> fact
+    | _ -> Alcotest.fail "the Librarian promotion did not create its fact" in
+  let updates = List.init 30 (fun i ->
+    world_write ~base_path ~fact_id:created.fact_id ~scope ~now:(Float.of_int (i + 2))
+      ~actor:"librarian:opaque" (Printf.sprintf "shared revision %d" i)) in
+  let focus = List.nth updates 15 in
+  let latest = List.nth updates 29 in
+  let result = history ~base_path focus |> require_history in
+  let first = List.hd result.events in
+  Alcotest.(check bool) "bounded histories retain both known endpoints around the capture" true
+    (not result.complete && first.seq = created.updated_seq && result.captured.seq = focus.updated_seq
+     && List.exists (fun (event : World_store.fact_history_event) -> event.seq = latest.updated_seq) result.events);
+  Alcotest.(check bool) "only an explicit promotion names a Keeper writer" true
+    (first.writer = Some (Librarian_promotion { keeper_id = "writer" })
+     && result.captured.writer = None))
+
 let () = Alcotest.run "workspace memory ledger view"
   [ "summary consistency",
     [ Alcotest.test_case "atomic replacement never mixes versions" `Quick
@@ -256,4 +399,12 @@ let () = Alcotest.run "workspace memory ledger view"
       Alcotest.test_case "200 IDs reuse one immutable resolution" `Quick
         test_resolved_snapshot_serves_many_ids_without_rereading;
       Alcotest.test_case "curator reads its own generation with an existing MVCC store" `Quick
-        test_curator_ledger_reads_its_own_generation_in_an_mvcc_workspace ] ]
+        test_curator_ledger_reads_its_own_generation_in_an_mvcc_workspace;
+      Alcotest.test_case "exact World history survives upgrade and feed pruning" `Quick
+        test_world_exact_history_migrates_and_outlives_feed;
+      Alcotest.test_case "World history observes event-time and current visibility" `Quick
+        test_world_exact_history_uses_public_visibility_at_write_and_read;
+      Alcotest.test_case "World fact and history roll back together" `Quick
+        test_world_update_and_history_share_one_transaction;
+      Alcotest.test_case "bounded World history retains endpoints and typed writers" `Quick
+        test_world_history_ends_and_writer_are_retained ] ]

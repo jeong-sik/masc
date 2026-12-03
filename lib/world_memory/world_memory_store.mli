@@ -132,6 +132,45 @@ val shared_change_of_snapshot : consistent_snapshot -> change_event -> shared_ch
     snapshot. Fact and endpoint visibility respects both the event scope
     and current private ownership. *)
 
+type captured_fact_version =
+  { fact_id : string
+  ; revision : int
+  ; updated_seq : int
+  ; claim : string
+  }
+
+type fact_history_action = Recorded | Revised | Retracted
+type fact_history_writer = Librarian_promotion of { keeper_id : string }
+
+type fact_history_event =
+  { seq : int
+  ; revision : int
+  ; claim : string
+  ; at_unix : float
+  ; lifecycle : lifecycle
+  ; action : fact_history_action
+  ; actor : string
+  ; writer : fact_history_writer option
+  }
+
+type fact_history =
+  { captured : fact_history_event
+  ; events : fact_history_event list
+  ; complete : bool
+  }
+
+val read_fact_histories_for_reply
+  :  base_path:string
+  -> captured_fact_version list
+  -> (fact_history option list, store_error) result
+(** Resolve exact captured versions in input order, using one SQLite read
+    transaction. Returned events are ordered by their ledger sequence. The
+    range includes the capture, nearby public events, and the earliest and
+    latest demonstrable public events. [complete] requires every revision from
+    inception to the current version to be represented. An absent, unproved,
+    or restricted anchor returns [None]. Only explicitly recorded Keeper
+    promotions have a [writer]. *)
+
 (** {1 Atomic Off-Domain Writes} *)
 
 val upsert_fact

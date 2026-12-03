@@ -5,4 +5,4 @@
  (names test_chat_screen test_request_id test_mailbox test_stall_watch test_app_screen)
  (package masc-desktop)
  (modules :standard)
- (libraries masc_desktop_session masc_desktop_chat masc_desktop_net masc_desktop_store atdgen-runtime eio eio_main mtime unix uri alcotest))
+ (libraries masc_desktop_session masc_desktop_chat masc_desktop_net masc_desktop_store atdgen-runtime eio eio_posix mtime unix uri alcotest))

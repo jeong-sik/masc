@@ -12,6 +12,7 @@ type event =
   | Record_changed of C.record
   | Sign_in of C.shown
   | Ended of C.ending
+  | Interrupted of C.interruption
 
 (* What to do after a batch of commands. *)
 type next =
@@ -45,6 +46,11 @@ let carry_out ~on_event (operation : C.t) commands =
 
 let run transport ~body ~on_event (operation, commands) =
   let handle (operation : C.t) input =
+    (match input with
+     | C.Disconnected why | Looked_up (No_answer why) -> on_event (Interrupted why)
+     | Frame _ | Unrecognized_frame _ | Malformed_event _ | Unauthorized | Refused
+     | Looked_up (Known | Unknown | Token_refused | Lookup_refused) ->
+       ());
     let after, commands = C.handle operation input in
     if after.record <> operation.record then on_event (Record_changed after.record);
     (after, carry_out ~on_event after commands)

@@ -109,15 +109,31 @@ let shown events =
     (List.filter
        (function
          | R.Show _ -> true
-         | Reload_history | Record_changed _ | Sign_in _ | Ended _ -> false)
+         | Reload_history | Record_changed _ | Sign_in _ | Ended _ | Interrupted _ -> false)
        events)
+
+let interruption =
+  Alcotest.testable
+    (fun ppf -> function
+      | C.Stream_ended -> Format.pp_print_string ppf "Stream_ended"
+      | Went_quiet -> Format.pp_print_string ppf "Went_quiet"
+      | Unavailable status -> Format.fprintf ppf "Unavailable %d" status
+      | Unreachable message -> Format.fprintf ppf "Unreachable %S" message)
+    ( = )
+
+let interruptions events =
+  List.filter_map
+    (function
+      | R.Interrupted why -> Some why
+      | Show _ | Reload_history | Record_changed _ | Sign_in _ | Ended _ -> None)
+    events
 
 let last events = List.nth events (List.length events - 1)
 
 let ended_with expected events =
   match last events with
   | R.Ended ending -> ending = expected
-  | Show _ | Reload_history | Record_changed _ | Sign_in _ -> false
+  | Show _ | Reload_history | Record_changed _ | Sign_in _ | Interrupted _ -> false
 
 let frame_count bytes = List.length (Sse.feed (Sse.create ()) bytes)
 
@@ -156,6 +172,7 @@ let a_cut_and_a_resume () =
   let events_seen = run transport (C.submit (record ())) in
   Alcotest.(check int) "each frame once but the second RUN_STARTED" (event_count + 1) (shown events_seen);
   Alcotest.(check bool) "finished" true (ended_with C.Finished events_seen);
+  Alcotest.(check (list interruption)) "says why" [ C.Stream_ended ] (interruptions events_seen);
   match requests () with
   | [ _; resume ] ->
     Alcotest.(check bool) "resume carries since_seq" true
@@ -166,7 +183,7 @@ let refused_token () =
   with_server [ Close (answer "401 Unauthorized" "{}") ] @@ fun transport _ _ ->
   match last (run transport (C.submit (record ()))) with
   | R.Sign_in _ -> ()
-  | Show _ | Reload_history | Record_changed _ | Ended _ -> Alcotest.fail "no sign-in"
+  | Show _ | Reload_history | Record_changed _ | Ended _ | Interrupted _ -> Alcotest.fail "no sign-in"
 
 let not_an_event_stream () =
   with_server [ Close (answer "200 OK" "{}") ] @@ fun transport _ _ ->
@@ -195,7 +212,8 @@ let a_quiet_stream () =
   let events = run transport (C.submit (record ())) in
   Alcotest.(check bool) "finished" true (ended_with C.Finished events);
   Alcotest.(check int) "resumed once" 2 (List.length (requests ()));
-  Alcotest.(check int) "the client closed the quiet connection" 1 (closed_by_client ())
+  Alcotest.(check int) "the client closed the quiet connection" 1 (closed_by_client ());
+  Alcotest.(check (list interruption)) "says why" [ C.Went_quiet ] (interruptions events)
 
 (* The lookup gets no answer: after [read_s] it fails and is asked again. *)
 let a_quiet_lookup () =
@@ -204,7 +222,8 @@ let a_quiet_lookup () =
   let events = run transport (C.restore (record ~accepted:true ())) in
   Alcotest.(check bool) "finished" true (ended_with C.Finished events);
   Alcotest.(check int) "two lookups and a POST" 3 (List.length (requests ()));
-  Alcotest.(check int) "the client closed the quiet lookup" 1 (closed_by_client ())
+  Alcotest.(check int) "the client closed the quiet lookup" 1 (closed_by_client ());
+  Alcotest.(check (list interruption)) "says why" [ C.Went_quiet ] (interruptions events)
 
 let segments_are_encoded () =
   let server : Masc_desktop_net.Chat_transport.server =

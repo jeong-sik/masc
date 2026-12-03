@@ -24,6 +24,9 @@ type event =
       (** The token was refused; the record stays on disk for after sign-in.
           A screen that stays up passes what it showed to [Chat_operation.restore]. *)
   | Ended of Chat_operation.ending  (** Delete the record and mark the message. *)
+  | Interrupted of Chat_operation.interruption
+      (** A POST or the lookup brought no answer, and why; the operation
+          waits and asks again. Comes before what the operation does next. *)
 
 val run :
   transport ->

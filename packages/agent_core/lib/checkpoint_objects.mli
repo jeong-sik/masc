@@ -150,17 +150,14 @@ val proof_message_count : proof -> int
 
 (** What a save writes: [objects] first, in order, each named by its digest,
     then [head_bytes] in place of the head. [content] is the checkpoint's
-    content digest. [decoded] is what a load of the written head and objects
-    gives; for {!plan_onto}, the messages before the first one it encodes are
-    the checkpoint's own. [written] proves the written head for the
-    checkpoint's messages, so the next save of those messages and more can
-    be planned onto it ({!plan_onto}). *)
+    content digest. [written] proves the written head for the checkpoint's
+    messages, so the next save of those messages and more can be planned
+    onto it ({!plan_onto}). *)
 type plan =
   { objects : (digest * string) list
   ; head_bytes : string
   ; head : head
   ; content : digest
-  ; decoded : Checkpoint_types.t
   ; written : proof
   }
 

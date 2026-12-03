@@ -259,7 +259,9 @@ let generate ~render ~reauthorize ~base_path ~keepers_dir reqd target store vers
       with_checked_fact (fun () ->
         match !reservation with
         | None -> store_error reqd Store.Store_failure
-        | Some owned -> inventory reqd (Store.complete owned ~mime_type ~bytes))
+        | Some owned ->
+          let gallery = Store.complete owned ~mime_type ~bytes in
+          with_checked_fact (fun () -> inventory reqd gallery))
   in
   with_generation (base_path, target.keeper, target.memory_id, version_id) reqd (fun () ->
     with_current ~keepers_dir reqd target (fun _ ->

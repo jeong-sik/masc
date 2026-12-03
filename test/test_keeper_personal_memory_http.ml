@@ -472,6 +472,7 @@ let test_memory_postcards () =
   let uncertain = "f87f4d56-faf9-4f1c-bf87-556a0736526e" in
   let retryable = "cb580453-06d1-4b56-986b-14d837670643" in
   let late_result = "d73c7c10-cf40-4053-824c-1dd97e320b2e" in
+  let late_reply = "b26660a5-ab62-4bfa-b602-a48cc1812ef8" in
   let image id = path ^ "/" ^ id ^ "/image" in
   let body id = Yojson.Safe.to_string (`Assoc [ "version_id", `String id ]) in
   let png_a = Base64.decode_exn
@@ -480,6 +481,7 @@ let test_memory_postcards () =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" in
   let mutate = request ~router ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx) in
   let render ?(target = target) ?(claim = personal_claim) ?refuse_on
+      ?(refuse_when = fun () -> false)
       ?(before_dispatch = Fun.id) ?send_failure ?(expect_send = true) id bytes during =
     let drawn = ref false in
     let sent = ref false in
@@ -511,7 +513,7 @@ let test_memory_postcards () =
           let reauthorize () =
             incr checks;
             let headers =
-              if refuse_on = Some !checks
+              if refuse_on = Some !checks || refuse_when ()
               then Masc_test_rbac_fixture.worker_headers ~unsafe:true fx
               else Masc_test_rbac_fixture.admin_headers ~unsafe:true fx
             in
@@ -569,6 +571,22 @@ let test_memory_postcards () =
     (fst (render ~send_failure:Keeper_generate_image.Provider_not_dispatched retryable png_b Fun.id));
   check int "same edition can retry when no request was sent" 200
     (fst (render retryable png_b Fun.id));
+  let module Store = Keeper_memory_postcard_store in
+  let store =
+    require_ok (fun _ -> "invalid memory scope") (Store.scope ~base_path ~keeper:keeper_name ~memory_id)
+  in
+  let committed () =
+    match require_ok (fun _ -> "cannot read edition status") (Store.generation_status store ~version_id:late_reply) with
+    | Store.Completed _ -> true
+    | Store.Available () | Store.Outcome_unknown -> false
+  in
+  let status, refused = render ~refuse_when:committed late_reply png_b Fun.id in
+  check int "access is checked after the edition is saved" 403 status;
+  check bool "the refusal does not disclose the edition" false
+    (contains ~needle:late_reply (body_text refused));
+  let status, restored = get ~router ~headers:admin (image late_reply) in
+  check int "a fresh authorized request can read the saved edition" 200 status;
+  check string "the paid result remains intact" png_b (body_text restored);
   let status, raw = get ~router ~headers:admin (image first) in
   check int "reopened" 200 status;
   check string "exact saved bytes" png_a (body_text raw);
@@ -633,7 +651,7 @@ let test_memory_postcards () =
   in
   let store = scoped base_path in
   let stored = require_ok (fun _ -> "cannot read store") (Keeper_memory_postcard_store.list store) in
-  check (Alcotest.list string) "late and uncertain rasters are absent" [first; second; retryable] stored.versions;
+  check (Alcotest.list string) "late and uncertain rasters are absent" [first; second; retryable; late_reply] stored.versions;
   let other = Filename.temp_dir "postcard-workspace" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree other) (fun () ->
     check bool "same owner and memory in a different workspace have no postcard" true

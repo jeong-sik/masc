@@ -1,4 +1,4 @@
-(** Sub-tabs of [[2] Work]:
+(** Sub-tabs of [[2] Work], numbered in [Nav.all_work_tabs] order:
     1. [render_pipeline]: Goals Master-Detail with closed-sum [Goal_phase] badge,
        measure ratio gauge, unlinked-task/unattributed-Candle callout, rich
        Markdown measure & procedure (OSC 8 links, zero raw [board:p-...]),
@@ -8,7 +8,11 @@
        ([started_at], verification evidence, goal link status, [[x]] cancel,
        [[h]] harness overrule).
     3. [render_schedules]: Dedicated Schedules table with last wake disposition,
-       output summary, detail inspector, and [[n]] creation on host runtimes. *)
+       output summary, detail inspector, and [[n]] creation on host runtimes.
+    4. Inbox: drawn by [Work_inbox_view.render_inbox].
+    5. Candle scorecard: drawn by [Work_candle_view.render_candle_scorecard].
+    6. [render_harness]: Harness Health & Verdicts table (verdict, task, Keeper,
+       eval) and the selected verdict's Detail & Calibration card. *)
 
 open Masc_tui_core
 open Masc_tui_term

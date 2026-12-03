@@ -4,7 +4,7 @@ open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
 
-(* --- Sub-Tab 4: Candle Economy & Scorecard (ZERO Nested Boxes!) --- *)
+(* --- Candle Economy & Scorecard (ZERO Nested Boxes) --- *)
 
 let candle_event_summary ~lang = function
   | Wire_work.Candle_paid { goal_id; total_milli; allocations } ->

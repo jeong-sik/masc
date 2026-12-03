@@ -4,7 +4,7 @@ open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
 
-(* --- Sub-Tab 3: Inbox (Rapid-Fire Triage + Clean Empty 24h Audit & Policy) --- *)
+(* --- Inbox (Rapid-Fire Triage + Clean Empty 24h Audit & Policy) --- *)
 
 let decision_kind_label = function
   | Work_store.Decision_ask_answered ->

@@ -595,7 +595,7 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 said = self.restart_refused(workspace, standin.port, env)
                 self.assertIn(f'(pid {holder.pid}) serves port {announced}', said)
                 self.assertIn(f'--port {announced}', said)
-                self.assertIn('Nothing was stopped or started.', said)
+                self.assertIn('Nothing was stopped or started', said)
                 self.assertEqual(standin.requests, [])
                 self.assertTrue(holder.alive())
         with self.subTest('a workspace server that does not answer'), \

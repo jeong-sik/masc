@@ -1251,28 +1251,13 @@ export function buildKeeperMergePipelineLayout(input: {
   }
 }
 
-export function buildWorldSynthesisGraphLayout(input: {
+interface WorldSynthesisSnapshot {
   readonly claims: readonly WorldClaimRow[]
   readonly edges: readonly WorldMemoryEdge[]
   readonly activeConflicts: readonly MemoryConflictRow[]
-  readonly categoryFilter?: string | null
-  readonly claimIds?: ReadonlySet<string>
-}): MemoryGraphLayout {
-  const catFilter = input.categoryFilter ? normalizeCategory(input.categoryFilter) : null
-  const claimsById = new Set(input.claims.map((claim) => claim.claimId))
-  const conflicts = input.activeConflicts.flatMap((conflict) => {
-    const [fromId, toId] = conflict.conflictId.split(':')
-    return fromId && toId ? [{ conflict, fromId, toId }] : []
-  })
-  const visibleIds = input.claimIds ?? (catFilter ? connectedMemoryIds(
-    new Set(input.claims.filter((claim) => normalizeCategory(claim.category ?? 'fact') === catFilter)
-      .map((claim) => claim.claimId)),
-    [...input.edges.map(({ fromFactId, toFactId }) => [fromFactId, toFactId] as const),
-      ...conflicts.map(({ fromId, toId }) => [fromId, toId] as const)]
-      .filter(([fromId, toId]) => claimsById.has(fromId) && claimsById.has(toId)),
-  ) : null)
-  const claims = visibleIds ? input.claims.filter((claim) => visibleIds.has(claim.claimId)) : input.claims
+}
 
+function layoutWorldSynthesisClaims(claims: readonly WorldClaimRow[]) {
   const grouped = new Map<string, WorldClaimRow[]>()
   for (const claim of claims) {
     const cat = normalizeCategory(claim.category ?? 'fact')
@@ -1356,11 +1341,37 @@ export function buildWorldSynthesisGraphLayout(input: {
     colHeights[bestCol] = cy + ch + CLUSTER_GAP_Y
   }
 
+  const width = Math.max(640, LAYOUT_PAD * 2 + colCount * clusterW + Math.max(0, colCount - 1) * CLUSTER_GAP_X)
+  const height = Math.max(300, Math.max(...colHeights, LAYOUT_PAD) + LAYOUT_PAD)
+
+  return { width, height, clusters, nodes, nodeByClaimId }
+}
+
+export function buildWorldSynthesisGraphLayout(input: WorldSynthesisSnapshot & {
+  readonly categoryFilter?: string | null
+  readonly claimIds?: ReadonlySet<string>
+}): MemoryGraphLayout {
+  const catFilter = input.categoryFilter ? normalizeCategory(input.categoryFilter) : null
+  const claimsById = new Set(input.claims.map((claim) => claim.claimId))
+  const conflicts = input.activeConflicts.flatMap((conflict) => {
+    const [fromId, toId] = conflict.conflictId.split(':')
+    return fromId && toId ? [{ conflict, fromId, toId }] : []
+  })
+  const visibleIds = input.claimIds ?? (catFilter ? connectedMemoryIds(
+    new Set(input.claims.filter((claim) => normalizeCategory(claim.category ?? 'fact') === catFilter)
+      .map((claim) => claim.claimId)),
+    [...input.edges.map(({ fromFactId, toFactId }) => [fromFactId, toFactId] as const),
+      ...conflicts.map(({ fromId, toId }) => [fromId, toId] as const)]
+      .filter(([fromId, toId]) => claimsById.has(fromId) && claimsById.has(toId)),
+  ) : null)
+  const claims = visibleIds ? input.claims.filter((claim) => visibleIds.has(claim.claimId)) : input.claims
+
+  const geometry = layoutWorldSynthesisClaims(claims)
+  const { nodeByClaimId } = geometry
   const edges: GraphEdgePath[] = []
   const seen = new Set<string>()
   const declaredConflicts = new Set<string>()
   let conflictsCount = 0
-  let synthCount = 0
 
   // The ledger presents edges in recorded order. Keep that order stable across refreshed snapshots.
   const recordedEdges = [...input.edges].sort((left, right) =>
@@ -1381,7 +1392,7 @@ export function buildWorldSynthesisGraphLayout(input: {
     if (isConflict) {
       declaredConflicts.add(JSON.stringify([from.id, to.id].sort()))
       conflictsCount += 1
-    } else synthCount += 1
+    }
     const geom = makeEdgePath(from, to)
     edges.push({
       id: `we:${key}`,
@@ -1419,13 +1430,18 @@ export function buildWorldSynthesisGraphLayout(input: {
     })
   }
 
-  const width = Math.max(640, LAYOUT_PAD * 2 + colCount * clusterW + Math.max(0, colCount - 1) * CLUSTER_GAP_X)
-  const height = Math.max(300, Math.max(...colHeights, LAYOUT_PAD) + LAYOUT_PAD)
+  return formatWorldSynthesisGraph(geometry, edges, conflictsCount)
+}
 
+function formatWorldSynthesisGraph(
+  { width, height, clusters, nodes }: ReturnType<typeof layoutWorldSynthesisClaims>,
+  edges: readonly GraphEdgePath[],
+  conflictsCount: number,
+): MemoryGraphLayout {
   return {
     mode: 'world',
     title: '월드 메모리 종합 · 충돌 그래프',
-    subtitle: `주장 ${claims.length}건 · 관계 ${edges.length}건 · 충돌 ${conflictsCount}건`,
+    subtitle: `주장 ${nodes.length}건 · 관계 ${edges.length}건 · 충돌 ${conflictsCount}건`,
     width,
     height,
     clusters,
@@ -1437,7 +1453,33 @@ export function buildWorldSynthesisGraphLayout(input: {
       nodes: nodes.length,
       edges: edges.length,
       conflictsOrInvalidations: conflictsCount,
-      mergesOrRevisions: synthCount,
+      mergesOrRevisions: edges.length - conflictsCount,
+    },
+  }
+}
+
+/** Reframe a subset of the same immutable snapshot using its admitted relations. */
+export function prepareWorldSynthesisGraph(snapshot: WorldSynthesisSnapshot) {
+  const { claims } = snapshot
+  const layout = buildWorldSynthesisGraphLayout(snapshot)
+  return {
+    layout,
+    project(visible: ReadonlySet<string>): MemoryGraphLayout {
+      const selected = claims.filter((claim) => visible.has(claim.claimId))
+      if (selected.length === claims.length) return layout
+      const geometry = layoutWorldSynthesisClaims(selected)
+      if (selected.length === 0) return formatWorldSynthesisGraph(geometry, [], 0)
+      const nodeById = new Map(geometry.nodes.map((node) => [node.id, node]))
+      const edges: GraphEdgePath[] = []
+      let conflictsCount = 0
+      for (const edge of layout.edges) {
+        const from = nodeById.get(edge.fromId)
+        const to = nodeById.get(edge.toId)
+        if (!from || !to) continue
+        if (edge.kind === 'contradicts') conflictsCount += 1
+        edges.push({ ...edge, ...makeEdgePath(from, to) })
+      }
+      return formatWorldSynthesisGraph(geometry, edges, conflictsCount)
     },
   }
 }

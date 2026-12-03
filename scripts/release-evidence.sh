@@ -36,6 +36,8 @@ readonly BOOT_WAIT_SEC="${BOOT_WAIT_SEC:-20}"
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
+# shellcheck source=scripts/harness/lib/server_bootstrap.sh
+source "$repo_root/scripts/harness/lib/server_bootstrap.sh"
 
 [[ -x "$BINARY" ]] || { echo "release-evidence: binary not executable: $BINARY" >&2; exit 1; }
 
@@ -74,7 +76,6 @@ status_json="$scratch_dir/masc-status.json"
 project_snapshot_headers="$scratch_dir/project-snapshot.headers"
 project_snapshot_body="$scratch_dir/project-snapshot.body"
 project_snapshot_json="$scratch_dir/project-snapshot.json"
-dev_token_json="$scratch_dir/dashboard-dev-token.json"
 install_version_stdout="$scratch_dir/install-version.stdout"
 install_version_stderr="$scratch_dir/install-version.stderr"
 lifecycle_dir="$scratch_dir/keeper-full-lifecycle"
@@ -195,34 +196,6 @@ post_json() {
     -d "$body"
 }
 
-extract_dev_token() {
-  python3 - "$dev_token_json" <<'PY'
-import json
-import sys
-
-with open(sys.argv[1], encoding="utf-8") as fh:
-    token = json.load(fh).get("token", "")
-if not token:
-    raise SystemExit(1)
-print(token)
-PY
-}
-
-wait_for_loopback_dev_token() {
-  local deadline=$(( $(date +%s) + BOOT_WAIT_SEC ))
-  local token
-  while [[ "$(date +%s)" -lt "$deadline" ]]; do
-    if curl -fsS -H 'Accept: application/json' \
-      "${BASE_URL}/api/v1/dashboard/dev-token" >"$dev_token_json" 2>/dev/null \
-      && token="$(extract_dev_token)"; then
-      printf '%s\n' "$token"
-      return 0
-    fi
-    sleep 1
-  done
-  return 1
-}
-
 copy_install_smoke() {
   mkdir -p "$prefix_dir" "$base_path/.masc/config"
   cp "$BINARY" "$installed_bin"
@@ -264,6 +237,17 @@ MCP_URL="${BASE_URL}/mcp"
 copy_install_smoke
 installed_version="$(capture_installed_version)"
 
+# Issue the operator PAT before the server starts: `masc mcp-config` then
+# bootstraps the workspace offline. Asked while the server is still starting,
+# it refuses with "The workspace server is still starting".
+auth_token="${MASC_RELEASE_EVIDENCE_TOKEN:-}"
+if [[ -z "$auth_token" ]]; then
+  if ! auth_token="$(harness_issue_operator_pat "$installed_bin" "$PORT" "$base_path")"; then
+    echo "release-evidence: failed to issue the operator PAT" >&2
+    exit 1
+  fi
+fi
+
 # Note: --record-default is intentionally omitted so temporary release workspaces
 # never pollute the developer's default base path (~/.config/masc/default-base-path).
 (cd "$base_path" && exec env \
@@ -275,21 +259,13 @@ installed_version="$(capture_installed_version)"
   "$installed_bin" --base-path "$base_path" --port "$PORT") >"$server_log" 2>&1 &
 SERVER_PID=$!
 
-if ! wait_for_http "${BASE_URL}/health"; then
-  echo "release-evidence: server did not become healthy at ${BASE_URL}" >&2
+# Before readiness, initialize answers 200 without an Mcp-Session-Id.
+if ! wait_for_http "${BASE_URL}/health/ready" || ! wait_for_http "${BASE_URL}/health"; then
+  echo "release-evidence: server did not become ready at ${BASE_URL}" >&2
   tail -n 40 "$server_log" >&2 || true
   exit 1
 fi
 
-auth_token="${MASC_RELEASE_EVIDENCE_TOKEN:-}"
-if [[ -z "$auth_token" ]]; then
-  if ! auth_token="$(wait_for_loopback_dev_token)"; then
-    echo "release-evidence: failed to fetch loopback dashboard dev-token" >&2
-    cat "$dev_token_json" >&2 || true
-    tail -n 40 "$server_log" >&2 || true
-    exit 1
-  fi
-fi
 
 init_payload='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"release-evidence","version":"1.0"}}}'
 if ! wait_for_initialize_ready "$init_payload"; then
@@ -324,6 +300,7 @@ python3 "$repo_root/scripts/lib/mcp_http_wire.py" 3 --headers "$status_headers" 
 
 curl -sS -D "$project_snapshot_headers" -o "$project_snapshot_body" \
   -H 'Accept: application/json' \
+  -H "Authorization: Bearer ${auth_token}" \
   "${BASE_URL}/api/v1/dashboard/project-snapshot"
 normalize_http_json "$project_snapshot_headers" "$project_snapshot_body" "$project_snapshot_json" \
   "/api/v1/dashboard/project-snapshot"

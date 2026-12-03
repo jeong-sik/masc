@@ -4,12 +4,25 @@
     Maintains ID mapping between client request IDs and server-side sequential
     IDs, and resolves [Eio.Promise.t] values when responses arrive. *)
 
+type request_failure =
+  | Answered_error of string
+  | Disconnected of
+      { lang_id : string
+      ; reason : string
+      }
+
+let request_failure_to_string = function
+  | Answered_error message -> message
+  | Disconnected { lang_id; reason } ->
+    Printf.sprintf "LSP process %s disconnected: %s" lang_id reason
+;;
+
 type pending_request =
   { process : Lsp_process_manager.lsp_process
   ; client_id : int
   ; method_ : string
-  ; promise : (Yojson.Safe.t, string) result Eio.Promise.t
-  ; resolver : (Yojson.Safe.t, string) result Eio.Promise.u
+  ; promise : (Yojson.Safe.t, request_failure) result Eio.Promise.t
+  ; resolver : (Yojson.Safe.t, request_failure) result Eio.Promise.u
   }
 
 type t =
@@ -58,7 +71,7 @@ let send_request_cancellable
       ~method_
       ~params
       ~(client_id : int)
-  : (Yojson.Safe.t, string) result Eio.Promise.t * (unit -> unit)
+  : (Yojson.Safe.t, request_failure) result Eio.Promise.t * (unit -> unit)
   =
   let server_id = alloc_server_id router in
   let request_json = build_request server_id method_ params in
@@ -114,7 +127,7 @@ let resolve_pending
       (router : t)
       ~proc
       (server_id : int)
-      (result : (Yojson.Safe.t, string) result)
+      (result : (Yojson.Safe.t, request_failure) result)
   =
   Eio.Mutex.use_rw ~protect:true router.mutex @@ fun () ->
   match Hashtbl.find_opt router.pending server_id with
@@ -125,14 +138,14 @@ let resolve_pending
 ;;
 
 (** A disconnected process cannot reject another workspace's requests. *)
-let reject_for_process (router : t) ~proc (reason : string) =
+let reject_for_process (router : t) ~proc (failure : request_failure) =
   Eio.Mutex.use_rw ~protect:true router.mutex @@ fun () ->
   let owned=Hashtbl.fold (fun id req acc ->
     if req.process == proc then (id,req)::acc else acc) router.pending [] in
   List.iter
     (fun (server_id,req) ->
        Hashtbl.remove router.pending server_id;
-       Eio.Promise.resolve req.resolver (Error reason);
+       Eio.Promise.resolve req.resolver (Error failure);
        Log.Server.debug
          "LSP router: rejecting pending %s (server_id=%d, client_id=%d)"
          req.method_
@@ -186,7 +199,8 @@ let start_response_reader
           let json = Yojson.Safe.from_string raw in
           match Lsp_jsonrpc.parse json with
           | Ok (Lsp_jsonrpc.Response { id; outcome }) ->
-            resolve_pending router ~proc id outcome
+            resolve_pending router ~proc id
+              (Result.map_error (fun message -> Answered_error message) outcome)
           | Ok (Lsp_jsonrpc.Server_request { id; request }) ->
             answer_server_request ~sw proc ~id request
           | Ok (Lsp_jsonrpc.Notification { method_; params }) ->
@@ -205,7 +219,7 @@ let start_response_reader
           reject_for_process
             router
             ~proc
-            (Printf.sprintf "LSP process %s disconnected: %s" proc.lang_id reason);
+            (Disconnected { lang_id = proc.lang_id; reason });
           Option.iter (fun f -> f ~reason) on_exit))
   in
   Eio.Fiber.fork ~sw (fun () ->

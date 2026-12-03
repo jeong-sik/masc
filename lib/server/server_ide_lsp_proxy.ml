@@ -843,7 +843,8 @@ let ensure_lsp_process cs lang_id =
                 if Atomic.get cs.disconnected
                 then Error "connection closed"
                 else Ok ()
-              | Ok (Error msg) ->
+              | Ok (Error failure) ->
+                let msg = Lsp_message_router.request_failure_to_string failure in
                 Log.Server.warn "LSP initialize failed for %s: %s" lang_id msg;
                 Error msg
               | Error msg ->
@@ -885,7 +886,9 @@ let forward_request cs lang_id method_ params id =
     in
     (match Eio.Promise.await promise with
      | Ok result -> send_response cs id result
-     | Error msg -> send_error cs id Mcp_error_code.(to_wire_code Internal_error) msg)
+     | Error failure ->
+       send_error cs id Mcp_error_code.(to_wire_code Internal_error)
+         (Lsp_message_router.request_failure_to_string failure))
 ;;
 
 (** Forward a notification to LSP process. *)
@@ -1025,7 +1028,9 @@ let relay_or_empty cs ~method_ ~(empty : Yojson.Safe.t) params id =
           in
           (match Eio.Promise.await promise with
            | Ok result -> send_response cs id result
-           | Error msg -> send_error cs id Mcp_error_code.(to_wire_code Internal_error) msg)))
+           | Error failure ->
+             send_error cs id Mcp_error_code.(to_wire_code Internal_error)
+               (Lsp_message_router.request_failure_to_string failure))))
 ;;
 
 let dispatch_fields cs fields =

@@ -7,12 +7,23 @@
 type transport_state = Open | Closed
 exception Closed_transport
 
+(** What runs the language server behind a process's stdin and stdout, and
+    so what ending it means. A server started on this host is a child process
+    with its stderr drained here. The router and the pool read and write only
+    [stdin_w] and [stdout_r], so another kind of session (RFC
+    keeper-lsp-runs-inside-the-sandbox, A2) is a variant here, not a change
+    to them. *)
+type session =
+  | Host_process of
+      { proc : Eio_unix.Process.ty Eio.Std.r
+      ; stderr_r : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r
+      }
+
 type lsp_process = {
   lang_id : string;
-  proc : Eio_unix.Process.ty Eio.Std.r;
+  session : session;
   stdin_w : [ Eio.Flow.sink_ty | Eio.Resource.close_ty ] Eio.Std.r;
   stdout_r : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r;
-  stderr_r : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r;
   write_mutex : Eio.Mutex.t;
   transport_state : transport_state Atomic.t;
 }
@@ -167,8 +178,9 @@ val spawn :
   (lsp_process, spawn_error) result
 
 (** Tear down a spawned LSP process whose [initialize] failed or that is being
-    evicted: signals the child and closes all three held pipe FDs ([stdin_w],
-    [stdout_r], [stderr_r]). The stderr-drain and response-reader fibers exit on
+    evicted: ends the session (a [Host_process] child is signalled) and closes
+    every FD it holds ([stdin_w], [stdout_r], and a [Host_process]'s
+    [stderr_r]). The stderr-drain and response-reader fibers exit on
     the resulting close. Non-blocking — safe to call while holding the spawn
     mutex. Without it, a proc bound to the server-lifetime switch leaks until
     shutdown (#21546). *)

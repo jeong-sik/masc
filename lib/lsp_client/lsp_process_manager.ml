@@ -9,12 +9,17 @@
 type transport_state = Open | Closed
 exception Closed_transport
 
+type session =
+  | Host_process of
+      { proc : Eio_unix.Process.ty Eio.Std.r
+      ; stderr_r : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r
+      }
+
 type lsp_process =
   { lang_id : string
-  ; proc : Eio_unix.Process.ty Eio.Std.r
+  ; session : session
   ; stdin_w : [ Eio.Flow.sink_ty | Eio.Resource.close_ty ] Eio.Std.r
   ; stdout_r : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r
-  ; stderr_r : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r
   ; write_mutex : Eio.Mutex.t
   ; transport_state : transport_state Atomic.t
   }
@@ -674,8 +679,8 @@ let spawn
            (try Eio.Process.signal proc Sys.sigterm with
             | Unix.Unix_error _ | Eio.Io _ | Sys_error _ -> ());
            Printexc.raise_with_backtrace exn bt);
-        Ok { lang_id; proc; stdin_w; stdout_r; stderr_r;write_mutex=Eio.Mutex.create ();
-          transport_state=Atomic.make Open }
+        Ok { lang_id; session = Host_process { proc; stderr_r }; stdin_w; stdout_r;
+          write_mutex=Eio.Mutex.create (); transport_state=Atomic.make Open }
       with
       | Eio.Cancel.Cancelled _ as e -> raise e
       | exn -> Error (Process_error (Printexc.to_string exn)))
@@ -683,7 +688,7 @@ let spawn
 
 (** Tear down a spawned LSP process whose initialization failed or that is
     being evicted. [spawn] binds the child, its 3 pipe FDs ([stdin_w],
-    [stdout_r], [stderr_r]), the stderr-drain fiber, and (via
+    [stdout_r], and the session's [stderr_r]), the stderr-drain fiber, and (via
     [Lsp_message_router.start_response_reader]) the response-reader fiber to the
     caller's [~sw] — which [Lsp_workspace_pool] scopes to the SERVER lifetime. Without
     this teardown a failed [initialize] orphans the proc + 3 pipe FDs + 2 reader
@@ -712,8 +717,12 @@ let shutdown (proc : lsp_process) =
         what
         (Printexc.to_string exn)
   in
-  quietly "signal" (fun () -> Eio.Process.signal proc.proc Sys.sigterm);
+  (match proc.session with
+   | Host_process { proc = child; stderr_r = _ } ->
+     quietly "signal" (fun () -> Eio.Process.signal child Sys.sigterm));
   quietly "stdin_w close" (fun () -> Eio.Flow.close proc.stdin_w);
   quietly "stdout_r close" (fun () -> Eio.Flow.close proc.stdout_r);
-  quietly "stderr_r close" (fun () -> Eio.Flow.close proc.stderr_r)
+  match proc.session with
+  | Host_process { proc = _; stderr_r } ->
+    quietly "stderr_r close" (fun () -> Eio.Flow.close stderr_r)
 ;;

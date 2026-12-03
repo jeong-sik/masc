@@ -22,6 +22,29 @@ type t
     command — which is why the pool checks [PATH] itself instead of reading
     that constructor. *)
 
+(** Which wait a deadline ended. *)
+type stage =
+  | Writing  (** the frame was not taken in time; the process is retired *)
+  | Awaiting_answer  (** the answer did not come in time; the process stays *)
+
+(** Why a server that started gave no answer value. *)
+type failure =
+  | Server_not_started of Lsp_process_manager.spawn_error
+      (** The process could not be started after {!ensure} found its
+          command. *)
+  | Request_timed_out of
+      { what : string  (** the method, or the protocol step waited on *)
+      ; stage : stage
+      ; after_sec : float
+      }
+  | Server_exited of { reason : string }
+      (** The server's input or output closed: its stdout ended, a write
+          found the transport closed, or the pool shut it down. *)
+  | Server_answered_error of { message : string }
+      (** The server answered with a JSON-RPC error. *)
+
+val pp_failure : Format.formatter -> failure -> unit
+
 type error =
   | Server_unavailable of
       { lang_id : string
@@ -32,7 +55,7 @@ type error =
           on, so this is an ordinary answer, not an incident. *)
   | Server_failed of
       { lang_id : string
-      ; reason : string
+      ; failure : failure
       }
       (** The server started and then failed to initialize, to answer, or to
           stay alive. *)
@@ -132,6 +155,6 @@ module For_testing : sig
     clock:float Eio.Time.clock_ty Eio.Resource.t ->
     timeout:float ->
     what:string ->
-    ('a, string) result Eio.Promise.t ->
-    ('a, string) result
+    ('a, failure) result Eio.Promise.t ->
+    ('a, failure) result
 end

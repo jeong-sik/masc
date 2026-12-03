@@ -71,7 +71,7 @@ let post env ~timeouts server ~body pull_inputs =
     ("content-type", "application/json")
     :: Http_exchange.headers server ~exchange:Change ~accept:Http_answer.event_stream_type
   in
-  Http_exchange.with_connection env server ~timeout_s:timeouts.idle_s
+  Http_exchange.with_connection env server.base_uri ~timeout_s:timeouts.idle_s
     (fun client ->
       match
         Piaf.Client.post client ~headers ~body:(Piaf.Body.of_string body) (Http_exchange.target server stream_path)

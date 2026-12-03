@@ -59,14 +59,15 @@ val headers : server -> exchange:exchange -> accept:string -> (string * string) 
 
 val with_connection :
   Eio_unix.Stdenv.base ->
-  server ->
+  Uri.t ->
   timeout_s:float ->
   (Piaf.Client.t -> ('a, Masc_desktop_chat.Chat_operation.interruption) result) ->
   (('a, Masc_desktop_chat.Chat_operation.interruption) result -> 'b) ->
   'b
-(** [with_connection env server ~timeout_s request use] opens a
-    connection, runs [request] on it, the two within [timeout_s] together
-    ([Went_quiet] past it), then [use] on what came back while the
+(** [with_connection env base_uri ~timeout_s request use] opens a
+    connection to the address and runs [request] on it, the two within
+    [timeout_s] together ([Went_quiet] past it), then [use] on what came
+    back while the
     connection is still open, so [use] can read a streamed body. The
     connection closes when [use] returns, with any body left unread. An
     exception raised while it closes reaches the caller. *)

@@ -80,6 +80,11 @@ type popup_context =
   | Slash_argument of { command : string; query : string }
   | Mention of { start : int; query : string }
 
+type board_attachments = {
+  files : Wire_attachment.t list;
+  pending_uploads : int list;
+}
+
 type t = {
   active_keeper : string option;
   focused : bool;
@@ -92,8 +97,6 @@ type t = {
   btw : btw_status;
   popup_choice : (popup_context * string) option;
   popup_dismissed : bool;
-  board_attachments : Wire_attachment.t list;
-  board_uploading_count : int;
 }
 
 let default_keeper_key = "_default"
@@ -122,8 +125,6 @@ let empty =
     btw = Btw_idle;
     popup_choice = None;
     popup_dismissed = false;
-    board_attachments = [];
-    board_uploading_count = 0;
   }
 
 let equal_delivery_mode a b =
@@ -594,23 +595,20 @@ let dec_uploading ~keeper t =
     (fun d -> { d with uploading_count = Int.max 0 (d.uploading_count - 1) })
     t
 
-let add_board_attachment att t =
-  { t with board_attachments = append_unique_attachment att t.board_attachments }
+let empty_board_attachments = { files = []; pending_uploads = [] }
 
-let remove_last_board_attachment t =
-  match List.rev t.board_attachments with
-  | [] -> (t, None)
-  | last :: rest ->
-      ({ t with board_attachments = List.rev rest }, Some last)
+let begin_board_upload ~upload_id board =
+  { board with pending_uploads = upload_id :: board.pending_uploads }
 
-let clear_board_attachments t =
-  { t with board_attachments = []; board_uploading_count = 0 }
-
-let inc_board_uploading t =
-  { t with board_uploading_count = t.board_uploading_count + 1 }
-
-let dec_board_uploading t =
-  { t with board_uploading_count = Int.max 0 (t.board_uploading_count - 1) }
+let finish_board_upload ~upload_id result board =
+  if not (List.mem upload_id board.pending_uploads) then None
+  else
+    let pending_uploads = List.filter (fun id -> not (Int.equal id upload_id)) board.pending_uploads in
+    let files = match result with
+      | Ok attachment -> append_unique_attachment attachment board.files
+      | Error _ -> board.files
+    in
+    Some { files; pending_uploads }
 
 let popup_choice ~context t =
   match t.popup_choice with

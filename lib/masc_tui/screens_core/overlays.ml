@@ -5019,17 +5019,18 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             | Nav.Board_new_post ->
                 let chips =
                   List.map Wire_attachment.format_chip
-                    model.drafts.board_attachments
+                    modal.board_attachments.files
                 in
+                let pending = List.length modal.board_attachments.pending_uploads in
                 let up_s =
-                  if model.drafts.board_uploading_count > 0 then
+                  if pending > 0 then
                     [
                       Say.resolve lang
                         (Say.make
                            ~ko:(Printf.sprintf "업로드 중(%d)…"
-                                  model.drafts.board_uploading_count)
+                                  pending)
                            ~en:(Printf.sprintf "Uploading(%d)…"
-                                  model.drafts.board_uploading_count));
+                                  pending));
                     ]
                   else []
                 in

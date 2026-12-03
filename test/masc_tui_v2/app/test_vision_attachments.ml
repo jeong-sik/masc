@@ -1376,6 +1376,20 @@ let board_reply (m : Model.t) modal_submission_id result =
   Update.step ~now:t0 m
     (Msg.Http_reply { epoch = m.epoch; reply = Msg.Reply_board_create { modal_submission_id; result } })
 
+let board_upload_target cmds =
+  match Cmd.flatten cmds with
+  | [ Cmd.Upload_attachment_file { target = (Cmd.Upload_for_board _ as target); _ } ]
+  | [ Cmd.Paste_clipboard_image { target = (Cmd.Upload_for_board _ as target); _ } ] -> target
+  | _ -> fail "expected one Board attachment upload"
+
+let board_files (m : Model.t) =
+  Option.fold ~none:[] ~some:(fun (modal : Model.inline_modal_state) -> modal.board_attachments.files)
+    m.inline_modal
+
+let pending_board_uploads (m : Model.t) =
+  Option.fold ~none:0 ~some:(fun (modal : Model.inline_modal_state) ->
+    List.length modal.board_attachments.pending_uploads) m.inline_modal
+
 let test_upload_in_flight_blocks_send_and_board_retry () =
   let png = make_test_png_2x2 () in
   let m0 =
@@ -1451,9 +1465,9 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
         { m_modal0 with inline_modal = Some { modal with fields } }
   in
   with_temp_file ~suffix:".png" ~contents:png (fun path ->
-      let m_b_up, _ = Update.step ~now:t0 m_filled (Msg.Paste_text path) in
+      let m_b_up, upload_cmds = Update.step ~now:t0 m_filled (Msg.Paste_text path) in
       check int "board_uploading_count incremented on paste" 1
-        m_b_up.drafts.board_uploading_count;
+        (pending_board_uploads m_b_up);
       let m_b_blocked, b_blocked_cmds =
         Update_nav.submit_inline_modal ~now:t0 m_b_up
       in
@@ -1470,15 +1484,15 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
           (Msg.Attachment_uploaded
              {
                epoch = m_b_up.epoch;
-               target = Cmd.Upload_for_board;
+               target = board_upload_target upload_cmds;
                filename = Some "shot.png";
                result = Ok sample_attachment;
              })
       in
       check int "board_uploading_count returns to 0" 0
-        m_b_ready.drafts.board_uploading_count;
+        (pending_board_uploads m_b_ready);
       check int "board_attachments has 1 chip" 1
-        (List.length m_b_ready.drafts.board_attachments);
+        (List.length (board_files m_b_ready));
       (* Submit -> emits Post_board_create AND preserves board_attachments until ack *)
       let m_b_sub, b_sub_cmds =
         Update_nav.submit_inline_modal ~now:t0 m_b_ready
@@ -1497,7 +1511,7 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
              | _ -> false)
            (Cmd.flatten b_sub_cmds));
       check int "board_attachments preserved while awaiting server ack" 1
-        (List.length m_b_sub.drafts.board_attachments);
+        (List.length (board_files m_b_sub));
       (* Simulated server error -> modal stays open AND board_attachments preserved for retry *)
       let m_b_fail, _ =
         board_reply m_b_sub (board_submission_id b_sub_cmds)
@@ -1511,7 +1525,7 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
         [ sample_att_id ]
         (List.map
            (fun (a : Wire_attachment.t) -> a.attachment_id)
-           m_b_fail.drafts.board_attachments);
+           (board_files m_b_fail));
       (* Retry succeeds -> modal closes AND board_attachments cleared *)
       let m_b_retry, retry_cmds =
         Update_nav.submit_inline_modal ~now:t0 m_b_fail
@@ -1529,7 +1543,7 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
       check bool "successful ack closes Board_new_post modal" true
         (Option.is_none m_b_ok.inline_modal);
       check int "successful ack clears board_attachments" 0
-        (List.length m_b_ok.drafts.board_attachments))
+        (List.length (board_files m_b_ok)))
 
 let test_board_reply_owns_the_submitted_form () =
   let initial = Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en ~cols:120 ~rows:36 () in
@@ -1553,9 +1567,9 @@ let test_board_reply_owns_the_submitted_form () =
       let fresh = fill new_kind "Replacement" closed in
       let fresh =
         if Nav.equal_inline_action_kind new_kind Nav.Board_new_post then
-          let uploading, _ = Update.step ~now:t0 fresh (Msg.Key_event (mk_key ~ctrl:true (Keymap.Input.Char "v"))) in
+          let uploading, upload_cmds = Update.step ~now:t0 fresh (Msg.Key_event (mk_key ~ctrl:true (Keymap.Input.Char "v"))) in
           fst (Update.step ~now:t0 uploading
-            (Msg.Attachment_uploaded { epoch = uploading.epoch; target = Cmd.Upload_for_board;
+            (Msg.Attachment_uploaded { epoch = uploading.epoch; target = board_upload_target upload_cmds;
                                        filename = sample_attachment.filename; result = Ok sample_attachment }))
         else fresh
       in
@@ -1565,7 +1579,7 @@ let test_board_reply_owns_the_submitted_form () =
           check bool "old reply preserves the open draft, submission and error" true
             (after.inline_modal = form.inline_modal);
           check bool "old reply preserves the new form's attachments" true
-            (after.drafts.board_attachments = form.drafts.board_attachments))
+            ((board_files after) = (board_files form)))
           [Ok (); failure]
       in
       verify_replacement fresh;
@@ -1584,6 +1598,40 @@ let test_board_reply_owns_the_submitted_form () =
         (match saved.toast with Some { level = Model.Toast_success; _ } -> true | _ -> false))
       cases)
     cases
+
+let test_board_uploads_stay_with_their_form () =
+  let initial = Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en ~cols:120 ~rows:36 () in
+  let open_board m = fst (Update_nav.open_inline_modal m Nav.Board_new_post) in
+  let complete (m : Model.t) target result =
+    fst (Update.step ~now:t0 m
+      (Msg.Attachment_uploaded { epoch = m.epoch; target; filename = Some "board.png"; result }))
+  in
+  with_temp_file ~suffix:".png" ~contents:(make_test_png_2x2 ()) (fun path ->
+    let file m = Update.step ~now:t0 m (Msg.Paste_text path)
+    and clipboard m = Update.step ~now:t0 m (Msg.Key_event (mk_key ~ctrl:true (Keymap.Input.Char "v"))) in
+    List.iter (fun (old_upload, new_upload) ->
+      let old, old_cmds = old_upload (open_board initial) in
+      let old_target = board_upload_target old_cmds in
+      let closed, _ = Update.step ~now:t0 old (Msg.Key_event (mk_key Keymap.Input.Escape)) in
+      let fresh, new_cmds = new_upload (open_board closed) in
+      let new_target = board_upload_target new_cmds in
+      List.iter (fun result ->
+        let after = complete fresh old_target result in
+        check int "retired upload keeps the new upload pending" 1 (pending_board_uploads after);
+        check int "retired upload cannot attach to the new post" 0 (List.length (board_files after));
+        check bool "retired upload keeps the new form's notice" true (after.toast = fresh.toast))
+        [Ok sample_attachment; Error "old upload refused"];
+      let two, second_cmds = old_upload fresh in
+      let second = board_upload_target second_cmds in
+      let finished = complete two second (Ok sample_attachment) in
+      check int "out-of-order completion settles one upload" 1 (pending_board_uploads finished);
+      let repeated = complete finished second (Error "duplicate completion") in
+      check int "a repeated completion leaves the other upload pending" 1 (pending_board_uploads repeated);
+      let done_ = complete repeated new_target (Error "current upload refused") in
+      check int "own failure settles the remaining upload" 0 (pending_board_uploads done_);
+      check (list string) "own failure preserves completed attachments" [sample_att_id]
+        (List.map (fun (a : Wire_attachment.t) -> a.attachment_id) (board_files done_)))
+      [file, clipboard; clipboard, file])
 
 (* --- 12. P2-3: Cached inspector RGBA decode & halfblock max_px=1280 fetch --- *)
 
@@ -3126,6 +3174,8 @@ let () =
             test_upload_in_flight_blocks_send_and_board_retry;
           test_case "Board replies settle only the submitted post or proposal" `Quick
             test_board_reply_owns_the_submitted_form;
+          test_case "Board uploads stay with the form that started them" `Quick
+            test_board_uploads_stay_with_their_form;
           test_case "P2-3: Inspector caches decoded RGBA & halfblock max_px=1280" `Quick
             test_inspector_cached_decode_and_halfblock_max_px;
           test_case "P3: Png_decode early inflate cap abort & 1/2/4-bit PNGs" `Quick

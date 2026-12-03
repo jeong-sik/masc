@@ -175,7 +175,7 @@ type get_request =
   | Get_git_worktrees of { scope : Wire_infra.workspace_scope }
   | Get_git_status of { scope : Wire_infra.workspace_scope }
   | Get_git_blame of { scope : Wire_infra.workspace_scope; path : string }
-  | Get_lsp_question of Wire_infra.lsp_request
+  | Get_lsp_question of Wire_infra.lsp_attempt
   | Get_git_log of { scope : Wire_infra.workspace_scope; path : string }
   | Get_git_diff of { scope : Wire_infra.workspace_scope; path : string }
   | Get_workspace_memory_ledger
@@ -927,7 +927,7 @@ let get_request_path = function
   | Get_git_worktrees { scope } -> Wire_infra.git_worktrees_path ~scope ()
   | Get_git_status { scope } -> Wire_infra.git_status_path ~scope ()
   | Get_git_blame { scope; path } -> Wire_infra.git_blame_path ~scope ~path ()
-  | Get_lsp_question request -> Wire_infra.lsp_question_path request
+  | Get_lsp_question attempt -> Wire_infra.lsp_question_path attempt.request
   | Get_git_log { scope; path } -> Wire_infra.git_log_path ~scope ~path ()
   | Get_git_diff { scope; path } -> Wire_infra.git_diff_path ~scope ~path ()
   | Get_workspace_memory_ledger -> Wire_knowledge.workspace_memory_ledger_path

@@ -576,7 +576,7 @@ type http_reply =
       result : (Wire_infra.git_blame_entry list, http_error) result;
     }
   | Reply_lsp_question of {
-      request : Wire_infra.lsp_request;
+      attempt : Wire_infra.lsp_attempt;
       result : (Wire_infra.lsp_answer, http_error) result;
     }
   | Reply_git_log of {

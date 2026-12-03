@@ -592,12 +592,16 @@ let test_streams_and_d4_elevations () =
   let lsp_question =
     Cmd.Get_lsp_question
       {
-        keeper = "alpha";
-        question = Wire_infra.Lsp_definition;
-        path = "lib/a.ml";
-        line = 3;
-        symbol = "run";
-        occurrence = 1;
+        generation = 1;
+        request =
+          {
+            keeper = "alpha";
+            question = Wire_infra.Lsp_definition;
+            path = "lib/a.ml";
+            line = 3;
+            symbol = "run";
+            occurrence = 1;
+          };
       }
   in
   check_verdict "lsp question allowed for admin_session" Rbac.Allowed

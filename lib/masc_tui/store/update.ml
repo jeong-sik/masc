@@ -1056,8 +1056,8 @@ let reserve_workspace_file_read ~now (m : Model.t) flat_cmds =
 let reserve_lsp_question_read ~now (m : Model.t) flat_cmds =
   let sent =
     (function
-      | Cmd.Http_get { epoch; req = Cmd.Get_lsp_question request as req }
-        when Epoch.equal epoch m.epoch && Infra_store.lsp_asked_is request m.infra ->
+      | Cmd.Http_get { epoch; req = Cmd.Get_lsp_question attempt as req }
+        when Epoch.equal epoch m.epoch && Infra_store.lsp_attempt_is_current attempt m.infra ->
           Some req
       | _ -> None)
     [@warning "-4"]

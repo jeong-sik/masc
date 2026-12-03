@@ -1284,6 +1284,8 @@ type lsp_request = {
   occurrence : int;
 }
 
+type lsp_attempt = { request : lsp_request; generation : int }
+
 let equal_lsp_question a b =
   match (a, b) with
   | Lsp_definition, Lsp_definition

@@ -7117,26 +7117,25 @@ let apply_http_reply ~now (m : Model.t) reply =
                })))
         ~source:Health.Source_client_http ~ko:"Git blame 조회"
         ~en:"Git blame fetch" err
-  | Msg.Reply_lsp_question { request; result = Ok answer } ->
+  | Msg.Reply_lsp_question { attempt; result = Ok answer } ->
       ( {
           m with
           infra =
-            Infra_store.apply_lsp_answer ~observed_at:now ~request answer m.infra;
+            Infra_store.apply_lsp_answer ~observed_at:now ~attempt answer m.infra;
         }
       , [] )
-  | Msg.Reply_lsp_question { request; result = Error err } ->
+  | Msg.Reply_lsp_question { attempt; result = Error _ }
+    when not (Infra_store.lsp_attempt_is_current attempt m.infra) ->
+      (m, [])
+  | Msg.Reply_lsp_question { result = Error err; _ } ->
       read_err_reply
         ~fail:
           (fun { settle_failed_read } ->
             (on_infra (fun (x : Infra_store.t) ->
-               (* A failure for an earlier question is not this one's. *)
-               if not (Infra_store.lsp_asked_is request x) then x
-               else
-                 {
-                   x with
-                   code =
-                     { x.code with lsp_answer = settle_failed_read x.code.lsp_answer };
-                 })))
+               {
+                 x with
+                 code = { x.code with lsp_answer = settle_failed_read x.code.lsp_answer };
+               })))
         ~source:Health.Source_client_http ~ko:"언어 서버 질문"
         ~en:"Language server question" err
   | Msg.Reply_git_log { scope; path; result = Ok commits } ->

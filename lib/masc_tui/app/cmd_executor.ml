@@ -2570,11 +2570,11 @@ let rec execute_get t ~epoch req =
                 }
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_lsp_question request ->
+        | Cmd.Get_lsp_question attempt ->
             let reply =
               Msg.Reply_lsp_question
                 {
-                  request;
+                  attempt;
                   result =
                     fetch_and_decode_get t ~path
                       ~decode:Wire_infra.decode_lsp_answer;

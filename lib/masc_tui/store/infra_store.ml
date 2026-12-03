@@ -172,6 +172,7 @@ type t = {
   acting_selected_index : int;
   runtime_trace : (string * Wire_infra.runtime_trace_snapshot) Observed.t;
   code : code_state;
+  lsp_generation : int;
   file_peek : file_peek_read option;
       (** The File inspector's read. [None] until one opens. *)
   show_raw_json : bool;
@@ -210,6 +211,7 @@ let empty =
     acting_selected_index = 0;
     runtime_trace = Observed.absent;
     code = empty_code_state;
+    lsp_generation = 0;
     file_peek = None;
     show_raw_json = false;
     sandbox_target = Browse_sandboxes;
@@ -1970,24 +1972,37 @@ let apply_git_worktrees ~observed_at ~scope wts t =
 (* Asking shows the results pane at once, empty until the reply: the reply
    for this question, and no earlier one, fills it. *)
 let ask_lsp request t =
-  {
-    t with
-    code =
-      {
-        t.code with
-        right_mode = Code_lsp_results;
-        lsp_asked = Some request;
-        lsp_answer = Observed.unreported;
-        lsp_selected_index = 0;
-        git_scroll_offset = 0;
-      };
-  }
+  let generation = t.lsp_generation + 1 in
+  let code =
+    {
+      t.code with
+      right_mode = Code_lsp_results;
+      lsp_asked = Some request;
+      lsp_answer = Observed.unreported;
+      lsp_selected_index = 0;
+      git_scroll_offset = 0;
+    }
+  in
+  { t with lsp_generation = generation; code }, { Wire_infra.request; generation }
 
-let lsp_asked_is request t =
-  Option.equal Wire_infra.equal_lsp_request (Some request) t.code.lsp_asked
+let lsp_attempt_is_current (attempt : Wire_infra.lsp_attempt) t =
+  Int.equal attempt.generation t.lsp_generation
+  && Option.equal Wire_infra.equal_lsp_request (Some attempt.request) t.code.lsp_asked
 
-let apply_lsp_answer ~observed_at ~request answer t =
-  if not (lsp_asked_is request t) then t
+let clear_lsp t =
+  let code = t.code in
+  let right_mode =
+    if equal_code_right_mode code.right_mode Code_lsp_results
+    then Code_file else code.right_mode
+  in
+  let code =
+    { code with right_mode; lsp_asked = None; lsp_answer = Observed.absent;
+      lsp_selected_index = 0 }
+  in
+  { t with code }
+
+let apply_lsp_answer ~observed_at ~attempt answer t =
+  if not (lsp_attempt_is_current attempt t) then t
   else
     {
       t with

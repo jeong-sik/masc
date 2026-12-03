@@ -157,6 +157,7 @@ type t = {
   acting_selected_index : int;
   runtime_trace : (string * Wire_infra.runtime_trace_snapshot) Observed.t;
   code : code_state;
+  lsp_generation : int;
   file_peek : file_peek_read option;
       (** The File inspector's read. [None] until one opens. *)
   show_raw_json : bool;
@@ -482,15 +483,18 @@ val code_right_pane_selects : t -> bool
 val lsp_hover_lines : t -> string list
 (** The lines of a hover answer, as the results pane draws them. *)
 
-val ask_lsp : Wire_infra.lsp_request -> t -> t
-(** Shows the results pane for [request], empty until its reply. *)
+val ask_lsp : Wire_infra.lsp_request -> t -> t * Wire_infra.lsp_attempt
+(** Opens an empty results pane and returns the attempt to send. *)
 
-val lsp_asked_is : Wire_infra.lsp_request -> t -> bool
-(** Whether [request] is the question last asked. *)
+val lsp_attempt_is_current : Wire_infra.lsp_attempt -> t -> bool
+(** Whether this is the latest attempt, even if the question is repeated. *)
+
+val clear_lsp : t -> t
+(** Clears the dedicated results and invalidates any current attempt. *)
 
 val apply_lsp_answer :
-  observed_at:Clock.Mono.t -> request:Wire_infra.lsp_request -> Wire_infra.lsp_answer -> t -> t
-(** Fills the results pane, for the question last asked only. *)
+  observed_at:Clock.Mono.t -> attempt:Wire_infra.lsp_attempt -> Wire_infra.lsp_answer -> t -> t
+(** Fills the results pane for the current attempt only. *)
 
 val selected_lsp_location : t -> (string * Wire_infra.lsp_location) option
 (** The Keeper and the selected place, when that place is in the Keeper's

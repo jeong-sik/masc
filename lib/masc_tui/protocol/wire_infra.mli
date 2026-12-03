@@ -62,6 +62,8 @@ type lsp_request = {
           counts them, by substring and not by word. *)
 }
 
+type lsp_attempt = { request : lsp_request; generation : int }
+
 val equal_lsp_request : lsp_request -> lsp_request -> bool
 val lsp_question_path : lsp_request -> string
 val git_log_path :

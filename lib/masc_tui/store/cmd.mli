@@ -183,7 +183,7 @@ type get_request =
   | Get_git_worktrees of { scope : Wire_infra.workspace_scope }
   | Get_git_status of { scope : Wire_infra.workspace_scope }
   | Get_git_blame of { scope : Wire_infra.workspace_scope; path : string }
-  | Get_lsp_question of Wire_infra.lsp_request
+  | Get_lsp_question of Wire_infra.lsp_attempt
       (** [GET /api/v1/lsp/question]: a Keeper's language server, asked in
           its sandbox. *)
   | Get_git_log of { scope : Wire_infra.workspace_scope; path : string }

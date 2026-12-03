@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Check the running installed binary and its actual public dashboard bytes."""
 import argparse
+from contextlib import closing
 import hashlib
 from html.parser import HTMLParser
+from http.client import HTTPConnection
 import json
 from pathlib import Path
 import urllib.error
@@ -13,15 +15,28 @@ import subprocess
 import sys
 import time
 
+
+def loopback_port(value):
+    try:
+        port = urllib.parse.urlsplit(value).port
+    except ValueError:
+        port = None
+    if not port or value.rstrip("/") != f"http://127.0.0.1:{port}":
+        raise argparse.ArgumentTypeError("Use a local server at http://127.0.0.1:PORT.")
+    return port
+
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--binary", type=Path, required=True)
-parser.add_argument("--base-url", required=True)
+parser.add_argument("--base-url", dest="port", type=loopback_port, metavar="HTTP_URL", required=True)
 parser.add_argument("--base-path", type=Path, required=True,
                     help="Workspace of the running server; its local operator reads /health?full=1")
 parser.add_argument("--expected-source", help="Require the installed and running source commit")
 parser.add_argument("--exercise-corruption", action="store_true",
                     help="Corrupt and restore files; use only on an isolated install-smoke fixture")
 args = parser.parse_args()
+port = args.port
+base_url = f"http://127.0.0.1:{port}"
 binary = args.binary.resolve(strict=True)
 receipt = json.loads((binary.parent / "release.json").read_text())
 if args.expected_source is not None and receipt["source_commit"] != args.expected_source:
@@ -29,16 +44,14 @@ if args.expected_source is not None and receipt["source_commit"] != args.expecte
 files = {entry["path"]: entry for entry in receipt["files"]}
 
 
-def get(route, headers=None):
-    request = urllib.request.Request(args.base_url + route, headers=headers or {})
-    with urllib.request.urlopen(request, timeout=10) as response:
+def get(route):
+    with urllib.request.urlopen(base_url + route, timeout=10) as response:
         return response.read()
 
 
 def operator_session():
     """`/health?full=1` needs CanAdmin, which no PAT has: sign in as the local
     operator with `masc login`. A GET needs no CSRF token."""
-    port = urllib.parse.urlsplit(args.base_url).port
     subprocess.run([str(binary), "login", "--base-path", str(args.base_path), "--port", str(port)],
                    check=True, stdout=subprocess.DEVNULL, timeout=90)
     session = (args.base_path / ".masc/auth/local-operator.session").read_text().strip()
@@ -46,11 +59,17 @@ def operator_session():
 
 
 def full_health():
-    return json.loads(get("/health?full=1", operator))
+    # The operator session stays on the same loopback origin as masc login.
+    with closing(HTTPConnection("127.0.0.1", port, timeout=10)) as connection:
+        connection.request("GET", "/health?full=1", headers=operator)
+        with connection.getresponse() as response:
+            if response.status != 200:
+                raise SystemExit(f"installed server refused full health (HTTP {response.status})")
+            return json.load(response)
 
 
 def get_dashboard():
-    with urllib.request.urlopen(args.base_url + "/dashboard", timeout=10) as response:
+    with urllib.request.urlopen(base_url + "/dashboard", timeout=10) as response:
         return response.read(), response.status, dict(response.headers.items())
 
 

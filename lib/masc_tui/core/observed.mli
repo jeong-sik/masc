@@ -43,6 +43,9 @@ type failure = {
 
 val failure : reason:string -> retryable:bool -> at:Clock.Mono.t -> failure
 val refused : request:Say.t -> server_refusal -> detail:string -> retryable:bool -> at:Clock.Mono.t -> failure
+val refusal_reason : server_refusal -> Say.t
+(** What the refusal says on its own, without the request it declined. *)
+
 val refusal_notice : failure -> Say.t option
 
 type reading =

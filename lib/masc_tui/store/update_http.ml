@@ -17,6 +17,24 @@ let close_setup_login_input ~login_id (m : Model.t) =
       { m with nav; inline_modal = None }
   | Some _ | None -> m
 
+(* The server's own [Retry-After] on a start refusal is one second. *)
+let server_starting_retry_s = 1.0
+
+let retry_server_starting ~now (m : Model.t) =
+  match m.server_starting_seen_mono with
+  | None -> (m, [])
+  | Some seen ->
+      let elapsed = Clock.Mono.seconds_since now ~since:seen in
+      if elapsed >= 0.0 && elapsed < server_starting_retry_s then (m, [])
+      else
+        let m = { m with server_starting_seen_mono = None } in
+        (match m.auth_session with
+         | Rbac.Auth_unavailable _ ->
+             (m, [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_health } ])
+         | Rbac.Probing_health | Rbac.Probing_identity _ | Rbac.Signed_out _
+         | Rbac.Signed_in _ ->
+             (m, []))
+
 (* A decision POST that failed leaves its attention item actionable again,
    records an incident, and toasts the failure. *)
 let api_error_other_code = function
@@ -557,7 +575,19 @@ let apply_http_reply ~now (m : Model.t) reply =
       (Error
          ((Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _) as err)) ->
       let auth_methods = Rbac.auth_methods_of_session m.auth_session in
-      let detail = Msg.http_error_detail err in
+      let starting = Msg.server_starting_of_error err in
+      let detail =
+        match starting with
+        | Some step ->
+            Say.resolve m.lang
+              (Observed.refusal_reason (Observed.Server_starting step))
+        | None -> Msg.http_error_detail err
+      in
+      let m =
+        match starting with
+        | Some _ -> { m with server_starting_seen_mono = Some now }
+        | None -> m
+      in
       let next_session =
         match err with
         | Msg.Http_error { status = 401; _ } ->
@@ -571,10 +601,16 @@ let apply_http_reply ~now (m : Model.t) reply =
             Rbac.Auth_unavailable { reason = detail }
       in
       let m1, inc_cmds =
-        match err with
-        | Msg.Http_error { status = (401 | 403); _ } -> (m, [])
-        | Msg.Http_error _ | Msg.Decode_error _ | Msg.Transport _
-        | Msg.Workspace_mismatch _ ->
+        match err, starting with
+        | Msg.Http_error { status = (401 | 403); _ }, _ -> (m, [])
+        | ( ( Msg.Http_error _ | Msg.Decode_error _ | Msg.Transport _
+            | Msg.Workspace_mismatch _ ),
+            Some _ ) ->
+            (* A server that is starting has not failed: nothing to record. *)
+            (m, [])
+        | ( ( Msg.Http_error _ | Msg.Decode_error _ | Msg.Transport _
+            | Msg.Workspace_mismatch _ ),
+            None ) ->
             let summary =
               Say.concat ~sep:": "
                 [

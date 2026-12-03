@@ -260,11 +260,21 @@ describe('captured World Memory input evidence', () => {
     expect(list.textContent).not.toContain('unverified-name')
     expect([...list.querySelectorAll('time')].map(time => time.dateTime))
       .toEqual([firstSeen, firstSeen, revisedAt, lastSeen].map(date => new Date(date).toISOString()))
+    fireEvent.click(view.getByRole('button', { name: '답변 당시 버전으로 이동' }))
+    expect(document.activeElement).toBe(captured)
+    expect(first?.querySelector('details')).toBeNull()
+    expect(promotion?.querySelector('details')).toBeNull()
+    const comparison = captured?.querySelector('details')
+    expect(comparison?.open).toBe(false)
+    comparison!.open = true
+    expect(await within(captured!).findByText(worldHistoryEvents[0]!.claim!)).toBeTruthy()
+    expect(within(captured!).getByText(worldFact.claim)).toBeTruthy()
     expect(request).toHaveBeenCalledTimes(2)
     const url = new URL(request.mock.calls[1]![0], 'http://localhost')
     expect(Object.fromEntries(url.searchParams)).toEqual({
       origin: 'world_fact', turn_ref: capturedReply.turnRef, index: '8', view: 'history', fact_id: worldFact.fact_id,
     })
+    toggle.focus()
     fireEvent.click(toggle)
     expect(view.queryByRole('list', { name: '월드 메모리 형성 연대기' })).toBeNull()
     expect(document.activeElement).toBe(toggle)
@@ -377,6 +387,21 @@ describe('captured World Memory input evidence', () => {
     expect(reversal?.textContent).toContain(worldFact.claim)
     expect(promotion?.textContent).toContain('변경 · 버전 6')
     expect(promotion?.textContent).not.toContain(worldFact.claim)
+  })
+
+  it('does not compare wording across an unavailable World revision', async () => {
+    const [initial, captured, later] = worldHistoryEvents
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => input.includes('view=history')
+      ? worldHistoryProof({ status: 'partial', events: [initial, captured, later] }) : worldProof()))
+    const view = render(html`<${KeeperInputPartContent} ...${capturedWorld()} capturedReply=${capturedReply} />`)
+    fireEvent.click(view.getByRole('button', { name: worldLabel }))
+    fireEvent.click(await view.findByRole('button', { name: '형성 기록' }))
+    const list = await view.findByRole('list', { name: '월드 메모리 형성 연대기' })
+    const [first, anchor, after] = within(list).getAllByRole('listitem')
+    expect(first?.querySelector('details')).toBeNull()
+    expect(anchor?.getAttribute('aria-current')).toBe('true')
+    expect(anchor?.querySelector('details')).toBeNull()
+    expect(within(after!).getByText('3 → 4')).toBeTruthy()
   })
 
   it('aborts the history fetch when closed and ignores its late completion after changing replies', async () => {

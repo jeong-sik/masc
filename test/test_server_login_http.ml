@@ -2892,7 +2892,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
             (string_field "code");
           Alcotest.(check (option string))
             (label ^ " observer startup step")
-            (Some (Startup_progress.step_to_string (Startup_progress.current_step ())))
+            (Some (Masc.Startup_progress.step_to_string (Masc.Startup_progress.current_step ())))
             (string_field "step"))
         [ "Worker", a_member; "Admin", admin ];
       (* Admin_only RBAC tightening: logs, operator snapshots/digests, and fleet sandbox inventory

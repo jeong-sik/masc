@@ -13932,14 +13932,30 @@ let test_exact_operation_absence_recovery () =
   let stale_positive = read ~started:t1 ~now:later (exact Queued) missing in
   Alcotest.(check bool) "a stale queue observation cannot reopen a later absence" true
     ((row stale_positive).state = Drafts.No_operation_record);
-  let queue (m : Model.t) at =
-    let op = Result.get_ok (exact Queued) in
+  let queued = Result.get_ok (exact Queued) in
+  let receive_queue (m : Model.t) at operations result =
     Update.step ~now:later m (Msg.Http_reply { epoch = m.epoch; reply = Msg.Reply_chat_queue {
-        keeper; requested_at = at; operations = [op]; running_batch = None; result = Some (Ok ()) } }) |> fst in
+        keeper; requested_at = at; operations; running_batch = None; result } }) |> fst in
+  let queue m at = receive_queue m at [queued] (Some (Ok ())) in
   Alcotest.(check bool) "stale drawer evidence cannot reopen a later absence" true
     ((row (queue missing t1)).state = Drafts.No_operation_record);
   Alcotest.(check bool) "a newly read scoped queue can recover the exact id" true
     ((row (queue missing later)).state = Drafts.Queued);
+  let interrupted_read = Some (Error (Msg.Transport (Health.Other_io "next page unavailable"))) in
+  let final m = receive_queue m later [queued] interrupted_read in
+  let partial = receive_queue missing later [queued] None in
+  let coalesced = final missing in
+  let retained (m : Model.t) = (Fleet_store.chat_queue_for ~keeper m.fleet).operations in
+  Alcotest.(check bool) "a received row recovers its exact draft even when only the failed terminal page is consumed" true
+    ((row coalesced).state = Drafts.Queued && row coalesced = row (final partial) &&
+     retained coalesced = [queued]);
+  let absent_again = read ~started:later ~now:later absent (queue missing later) in
+  let no_page = receive_queue absent_again later [] interrupted_read in
+  Alcotest.(check bool) "retained rows from an earlier read cannot reopen an absent draft" true
+    ((row no_page).state = Drafts.No_operation_record && retained no_page = [queued]);
+  let denied = receive_queue missing later [queued] (Some (http 403 "")) in
+  Alcotest.(check bool) "a refused inventory clears queue rows without confirming a draft" true
+    ((row denied).state = Drafts.No_operation_record && retained denied = []);
   let failed = read ~started:later ~now:later (exact Failed) missing in
   Alcotest.(check bool) "only the later failed operation observation establishes failure" true
     (match (row failed).state with Drafts.Failed_retryable _ -> true | _ -> false);

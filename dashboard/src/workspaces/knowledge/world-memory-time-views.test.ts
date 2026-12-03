@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/pre
 import { html } from 'htm/preact'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WorldMemoryChronicleEvent, WorldMemoryChronology } from './world-memory-chronology-model'
-import { WorldMemoryKeeperLanes, WorldMemoryTimeSlices } from './world-memory-time-views'
+import { WorldMemoryKeeperLanes, WorldMemoryTimeSlices, type WorldMemoryTimeSlicePosition } from './world-memory-time-views'
 
 const from = Date.parse('2026-11-25T00:00:00Z') / 1000
 const hour = 3600
@@ -93,5 +93,38 @@ describe('World Memory time views', () => {
 
     const undated = screen.getByRole('region', { name: '시각 미상' })
     expect(within(undated).getByRole('button', { name: /과거 기록/ })).toBeTruthy()
+  })
+
+  it('restores a browsed slice without moving the selected recorded revision', () => {
+    const later = { ...changes.latest, currentClaimId: changes.morning.currentClaimId }
+    const sameClaim = { ...chronology, events: [later, changes.morning, changes.unknownTime] }
+    const position = { current: {} as WorldMemoryTimeSlicePosition }
+    const select = vi.fn()
+    const view = (selectedEventKey: string, data = sameClaim) => html`<${WorldMemoryTimeSlices}
+      chronology=${data} window="24h" selectedEventKey=${selectedEventKey}
+      selectedClaimId=${changes.morning.currentClaimId} position=${position} onSelectEvent=${select} />`
+    const periodButtons = () => within(screen.getByRole('group', { name: '단면 시간 구간' })).getAllByRole('button')
+    const pin = () => document.querySelector('.wt-slice-pin')?.getAttribute('data-slice-index')
+
+    const firstView = render(view(changes.morning.key))
+    expect(pin()).toBe('0')
+    fireEvent.click(periodButtons().at(-1)!)
+    expect(pin()).toBe('0')
+    firstView.unmount()
+    const secondView = render(view(changes.morning.key))
+    expect(periodButtons().at(-1)?.getAttribute('aria-pressed')).toBe('true')
+    expect(pin()).toBe('0')
+
+    fireEvent.click(periodButtons()[2]!)
+    secondView.rerender(view(changes.morning.key, { ...sameClaim, rangeEndSec: end + 24 * hour }))
+    expect(periodButtons()[1]?.getAttribute('aria-pressed')).toBe('true')
+    expect(pin()).toBe('0')
+
+    secondView.rerender(view(later.key))
+    expect(pin()).toBe('3')
+    expect(within(screen.getByRole('region', { name: '선택한 단면의 변경' }))
+      .getByRole('button', { name: /배포 보고서/ }).getAttribute('aria-pressed')).toBe('true')
+    secondView.rerender(view(changes.unknownTime.key))
+    expect(pin()).toBeUndefined()
   })
 })

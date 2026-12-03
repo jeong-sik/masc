@@ -1,13 +1,13 @@
 import './world-memory-chronology.css'
 import { html } from 'htm/preact'
-import { useMemo, useState } from 'preact/hooks'
+import { useMemo, useRef, useState } from 'preact/hooks'
 import { TIME_WINDOWS, type TimeWindow } from '../../core/time-window'
 import {
   WORLD_MEMORY_CHANGE_LABELS as KIND_LABELS,
   type WorldMemoryChronicleEvent,
   type WorldMemoryChronology as WorldMemoryChronologyData,
 } from './world-memory-chronology-model'
-import { WorldMemoryKeeperLanes, WorldMemoryTimeSlices } from './world-memory-time-views'
+import { WorldMemoryKeeperLanes, WorldMemoryTimeSlices, type WorldMemoryTimeSlicePosition } from './world-memory-time-views'
 import type { WorldDiffViewModel } from './types'
 
 type ChronicleKind = WorldMemoryChronicleEvent['kind']
@@ -45,6 +45,7 @@ const DATE_MONTH = new Intl.DateTimeFormat('ko-KR', { month: 'long' })
 const DATE_CONTEXT = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', weekday: 'long' })
 const FULL_DATE = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'full' })
 const TIME = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+const RECORD_TIME = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
 const AXIS_TIME = new Intl.DateTimeFormat('ko-KR', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 })
@@ -174,7 +175,7 @@ function ChronicleEntry({ event, onOpenEventClaim, selected = false, showDate = 
   return html`
     <li class="wc-entry" data-kind=${kind} aria-current=${selected ? 'true' : undefined}>
       ${date
-        ? html`<time class="wc-entry-time" dateTime=${date.toISOString()}>${TIME.format(date)}</time>`
+        ? html`<time class="wc-entry-time" dateTime=${date.toISOString()}>${(showDate ? RECORD_TIME : TIME).format(date)}</time>`
         : html`<span class="wc-entry-time">시각 미상</span>`}
       <div class="wc-entry-body">
         <div class="wc-entry-meta">
@@ -241,6 +242,7 @@ export function WorldMemoryChronology({
   selectedChange, selectedClaimId, onSelectEvent,
 }: ChronologyProps) {
   const [draft, setDraft] = useState<{ readonly window: TimeWindow; readonly filter: Filter }>({ window, filter: EMPTY_FILTER })
+  const slicePosition = useRef<WorldMemoryTimeSlicePosition>({})
   const filter = draft.window === window ? draft.filter : EMPTY_FILTER
   const events = chronology?.events ?? EMPTY_EVENTS
   const hasMissingEvidence = (diff?.historyCoverage?.missingEvidenceCount ?? 0) > 0
@@ -277,6 +279,14 @@ export function WorldMemoryChronology({
   const showSelectedDetail = selectedEvent && (view !== 'list' || !days.some((day) => day.events.includes(selectedEvent)))
   const detailTitle = selectedChange ? '선택한 변경' : '선택한 기억의 관련 변경'
   const filteredChronology = useMemo(() => chronology && { ...chronology, events: matches }, [chronology, matches])
+  const selectedDetail = showSelectedDetail && html`
+    <section class="wc-chosen" aria-label=${detailTitle}>
+      <h5>${detailTitle}</h5>
+      <ul class="wc-entries" role="list">
+        <${ChronicleEntry} event=${selectedEvent} onOpenEventClaim=${onOpenEventClaim} showDate=${true} />
+      </ul>
+    </section>
+  `
 
   const setFilter = (next: Filter) => setDraft({ window, filter: next })
   const changeWindow = (next: TimeWindow) => {
@@ -342,19 +352,17 @@ export function WorldMemoryChronology({
             </div>
           </div>
           ${axis && html`<${ChronologyAxis} axis=${axis} />`}
-          ${view !== 'list' && filteredChronology && html`
-            <${view === 'lanes' ? WorldMemoryKeeperLanes : WorldMemoryTimeSlices}
-              chronology=${filteredChronology} window=${window}
-              selectedEventKey=${selectedEvent?.key ?? null} selectedClaimId=${selectedChange ? null : selectedClaimId} onSelectEvent=${onSelectEvent} />
+          ${view === 'lanes' && filteredChronology && html`
+            <${WorldMemoryKeeperLanes} chronology=${filteredChronology} window=${window}
+              selectedEventKey=${selectedEvent?.key ?? null} selectedClaimId=${selectedChange ? null : selectedClaimId}
+              onSelectEvent=${onSelectEvent} />
           `}
-          ${showSelectedDetail && html`
-            <section class="wc-chosen" aria-label=${detailTitle}>
-              <h5>${detailTitle}</h5>
-              <ul class="wc-entries" role="list">
-                <${ChronicleEntry} event=${selectedEvent} onOpenEventClaim=${onOpenEventClaim} showDate=${true} />
-              </ul>
-            </section>
+          ${view === 'slices' && filteredChronology && html`
+            <${WorldMemoryTimeSlices} chronology=${filteredChronology} window=${window}
+              selectedEventKey=${selectedEvent?.key ?? null} selectedClaimId=${selectedChange ? null : selectedClaimId}
+              onSelectEvent=${onSelectEvent} selectedDetail=${selectedDetail} position=${slicePosition} />
           `}
+          ${view !== 'slices' && selectedDetail}
           ${!selectedChange && selectedClaimId !== null && !selectedEvent && html`
             <p class="wc-coverage" role="status">이 조회 결과에 선택한 기억의 변경 기록이 없습니다.</p>
           `}

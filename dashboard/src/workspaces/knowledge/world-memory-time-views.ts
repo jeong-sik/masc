@@ -1,6 +1,7 @@
 import './world-memory-time-views.css'
 import { html } from 'htm/preact'
-import { useMemo, useState } from 'preact/hooks'
+import type { ComponentChildren } from 'preact'
+import { useId, useMemo, useState } from 'preact/hooks'
 import type { TimeWindow } from '../../core/time-window'
 import {
   WORLD_MEMORY_CHANGE_LABELS as CHANGE_LABELS,
@@ -288,6 +289,28 @@ interface TimeSlice extends DateDomain {
   readonly changes: DatedChange[]
 }
 
+interface SliceFocus {
+  readonly index: number
+  readonly point: Point
+}
+
+interface SliceBrowse {
+  readonly window: TimeWindow
+  readonly eventKey: string | null
+  readonly claimId: string | null
+  readonly timestampSec: number
+}
+
+export interface WorldMemoryTimeSlicePosition {
+  angle?: number
+  period?: SliceBrowse
+}
+
+interface TimeSlicesProps extends TimeViewProps {
+  readonly selectedDetail?: ComponentChildren
+  readonly position?: { readonly current: WorldMemoryTimeSlicePosition }
+}
+
 function buildSlices(dated: readonly DatedChange[], domain: DateDomain | null, window: TimeWindow): TimeSlice[] {
   if (domain === null) return []
   const span = domain.end - domain.start
@@ -328,6 +351,7 @@ const SLICE_TICK_FRACTIONS = [0.25, 0.5, 0.75]
 const SLICE_HALF_WIDTH = 173
 const SLICE_HALF_DEPTH = 70
 const SLICE_TIME_WIDTH = SLICE_HALF_WIDTH * 1.8
+const SLICE_TILT = 0.37
 // One bin per glyph width in the unrotated viewBox. The evidence list keeps every event.
 const SLICE_TIME_BINS = Math.ceil(SLICE_TIME_WIDTH / 8)
 
@@ -370,26 +394,20 @@ function buildSliceMarks(slice: TimeSlice) {
   })
 }
 
-function TimeSlicePlot({ slices, active, props, onSlice }: {
+function TimeSlicePlot({ slices, active, focus, daily, initialAngle, onAngleChange, onSlice }: {
   readonly slices: readonly TimeSlice[]
   readonly active: number
-  readonly props: TimeViewProps
+  readonly focus: SliceFocus | null
+  readonly daily: boolean
+  readonly initialAngle?: number
+  readonly onAngleChange?: (angle: number) => void
   readonly onSlice: (index: number) => void
 }) {
-  const [angle, setAngle] = useState(DEFAULT_ANGLE)
+  const [angle, setAngle] = useState(initialAngle ?? DEFAULT_ANGLE)
+  const glowId = useId()
   const marks = useMemo(() => slices.map(buildSliceMarks), [slices])
-  const { selectedEventKey, selectedClaimId } = props
-  const highlights = useMemo(() => slices.map((slice) => {
-    const paths = new Set<string>()
-    if (selectedEventKey === null && selectedClaimId === null) return ''
-    for (const change of slice.changes) {
-      if (!changeSelected(change, { selectedEventKey, selectedClaimId })) continue
-      const x = sliceTimePosition(relativeTime(change.timestampSec, slice))
-      const y = sliceKindDepth(CHANGE_KINDS.indexOf(change.kind))
-      paths.add(`M${(x - 6).toFixed(1)} ${(y - 9).toFixed(1)}h12v18h-12zM${(x - 2).toFixed(1)} ${y.toFixed(1)}h4`)
-    }
-    return [...paths].join('')
-  }), [slices, selectedEventKey, selectedClaimId])
+  const railLabels = useMemo(() => slices.map(({ start }) => (daily ? TICK_TIME : TICK_DATE).format(start * 1000)),
+    [slices, daily])
   if (slices.length === 0) return null
   const width = 620
   const height = 290
@@ -399,15 +417,32 @@ function TimeSlicePlot({ slices, active, props, onSlice }: {
   const sin = Math.sin(radians)
   const centerX = width * 0.45
   const centerY = height * (slices.length > 1 ? 0.73 : 0.5)
-  const levels = slices.map((slice, index) => {
+  const levels = slices.map((_, index) => {
     const y = centerY - index * distance
-    return { slice, y, transform: `matrix(${cos} ${-0.37 * sin} ${sin} ${0.37 * cos} ${centerX} ${y})` }
+    return { y, transform: `matrix(${cos} ${-SLICE_TILT * sin} ${sin} ${SLICE_TILT * cos} ${centerX} ${y})` }
   })
+  const selectedLevel = focus ? levels[focus.index] : null
+  // Leave the pin round in screen space while its center follows the plate.
+  const pin = focus && selectedLevel ? {
+    x: centerX + focus.point[0] * cos + focus.point[1] * sin,
+    y: selectedLevel.y + SLICE_TILT * (-focus.point[0] * sin + focus.point[1] * cos),
+    index: focus.index,
+  } : null
   const railX = width - 99
+  const changeAngle = (next: number) => {
+    setAngle(next)
+    onAngleChange?.(next)
+  }
   return html`
     <svg class="wt-slices-stage" aria-hidden="true" viewBox=${`0 0 ${width} ${height}`}>
+      <defs>
+        <radialGradient id=${glowId}>
+          <stop offset="0%" class="wt-slice-glow-core" />
+          <stop offset="100%" class="wt-slice-glow-edge" />
+        </radialGradient>
+      </defs>
       ${levels.map(({ transform }, index) => html`
-        <g key=${`plane-${index}`} data-active=${active === index} transform=${transform}>
+        <g key=${index} class="wt-slice-layer" data-active=${active === index} data-slice-index=${index} transform=${transform}>
           <rect class="wt-slice-plane" x=${-SLICE_HALF_WIDTH} y=${-SLICE_HALF_DEPTH}
             width=${SLICE_HALF_WIDTH * 2} height=${SLICE_HALF_DEPTH * 2} onClick=${() => onSlice(index)} />
           ${active === index && SLICE_TICK_FRACTIONS.map((fraction) => {
@@ -415,55 +450,75 @@ function TimeSlicePlot({ slices, active, props, onSlice }: {
             return html`<line key=${fraction} class="wt-slice-guide" x1=${x} y1=${-SLICE_HALF_DEPTH}
               x2=${x} y2=${SLICE_HALF_DEPTH} />`
           })}
-        </g>
-      `)}
-      ${levels.map(({ transform }, index) => html`
-        <g key=${`marks-${index}`} transform=${transform}>
           ${marks[index]?.map(({ kind, density, path }) => html`
             <path key=${`${kind}-${density}`} class="wt-slice-marks" data-kind=${kind} data-density=${density} d=${path} />
           `)}
         </g>
       `)}
-      ${levels.map(({ transform }, index) => highlights[index] && html`
-        <path key=${`highlight-${index}`} class="wt-slice-highlight" transform=${transform} d=${highlights[index]} />
-      `)}
       <line class="wt-slice-rail" x1=${railX} y1=${levels[0]?.y} x2=${railX} y2=${levels.at(-1)?.y} />
-      ${levels.map(({ slice, y }, index) => html`
+      ${levels.map(({ y }, index) => html`
         <g class="wt-slice-level" key=${index} data-active=${active === index}>
           <line x1=${railX - 6} x2=${railX + 5} y1=${y} y2=${y} />
-          <text x=${railX + 14} y=${y + 4}
-            class="wt-slice-order">${index + 1} <tspan>${TICK_DATE.format(slice.start * 1000)}</tspan></text>
+          <text x=${railX + 14} y=${y + 4} class="wt-slice-order">
+            ${railLabels[index]}
+          </text>
         </g>
       `)}
+      ${pin && html`
+        <g class="wt-slice-pin" data-slice-index=${pin.index} transform=${`translate(${pin.x} ${pin.y})`}>
+          <circle r="24" fill=${`url(#${glowId})`} />
+          <circle r="8" class="wt-slice-pin-ring" />
+          <circle r="3.2" class="wt-slice-pin-core" />
+          <circle r="13" class="wt-slice-pin-target" onClick=${() => onSlice(pin.index)} />
+        </g>
+      `}
     </svg>
     <div class="wt-slice-controls">
       <label>좌우 회전 <input type="range" min="-60" max="60" value=${angle}
-        onInput=${(event: Event) => setAngle((event.currentTarget as HTMLInputElement).valueAsNumber)} /></label>
-      <button type="button" onClick=${() => setAngle(DEFAULT_ANGLE)}>기본 각도</button>
+        onInput=${(event: Event) => changeAngle((event.currentTarget as HTMLInputElement).valueAsNumber)} /></label>
+      <button type="button" onClick=${() => changeAngle(DEFAULT_ANGLE)}>기본 각도</button>
       <span class="wt-stamp">${LOCAL_TIME_ZONE}</span>
     </div>
   `
 }
 
-export function WorldMemoryTimeSlices(props: TimeViewProps) {
+export function WorldMemoryTimeSlices(props: TimeSlicesProps) {
   const { dated, domain, undated } = useTimeData(props.chronology)
   const slices = useMemo(() => buildSlices(dated, domain, props.window), [dated, domain, props.window])
-  const [draft, setDraft] = useState<{
-    readonly window: TimeWindow
-    readonly anchor: string | null
-    readonly index: number
-  } | null>(null)
-  const anchor = props.selectedEventKey ?? props.selectedClaimId
-  let selectedIndex = -1
-  let newestIndex = -1
-  slices.forEach(({ changes }, index) => {
-    if (changes.length > 0) newestIndex = index
-    if (changes.some((event) => changeSelected(event, props))) selectedIndex = index
-  })
-  const active = draft?.window === props.window && draft.anchor === anchor && draft.index < slices.length
-    ? draft.index : (selectedIndex < 0 ? newestIndex : selectedIndex)
+  const [draft, setDraft] = useState<SliceBrowse | null>(props.position?.current.period ?? null)
+  const { selectedEventKey, selectedClaimId } = props
+  const anchor = selectedEventKey ?? selectedClaimId
+  const { newestIndex, focus } = useMemo((): { newestIndex: number; focus: SliceFocus | null } => {
+    let newestIndex = -1
+    for (let index = slices.length - 1; index >= 0; index--) {
+      const slice = slices[index]!
+      if (slice.changes.length === 0) continue
+      if (newestIndex < 0) newestIndex = index
+      if (anchor === null) break
+      const event = slice.changes.find((change) => changeSelected(change, { selectedEventKey, selectedClaimId }))
+      if (event) return { newestIndex, focus: {
+        index,
+        point: [sliceTimePosition(relativeTime(event.timestampSec, slice)), sliceKindDepth(CHANGE_KINDS.indexOf(event.kind))],
+      } }
+    }
+    return { newestIndex, focus: null }
+  }, [slices, anchor, selectedEventKey, selectedClaimId])
+  // Use a point in the browsed period so a rolling window cannot silently
+  // move the user's choice to a different time of day.
+  const browsedIndex = draft?.window === props.window && draft.eventKey === selectedEventKey
+    && draft.claimId === selectedClaimId
+    ? slices.findIndex(({ start, end }, index) => draft.timestampSec >= start
+      && (draft.timestampSec < end || (index === slices.length - 1 && draft.timestampSec === end)))
+    : -1
+  const active = browsedIndex >= 0 ? browsedIndex : (focus?.index ?? newestIndex)
   const picked = slices[active]
-  const choose = (index: number) => setDraft({ window: props.window, anchor, index })
+  const choose = (index: number) => {
+    const { start, end } = slices[index]!
+    const period = { window: props.window, eventKey: selectedEventKey, claimId: selectedClaimId,
+      timestampSec: start + (end - start) / 2 }
+    setDraft(period)
+    if (props.position) props.position.current.period = period
+  }
   return html`
     <figure class="wt-figure" aria-label="3D 시간 단면">
       <figcaption class="wt-title">
@@ -472,17 +527,31 @@ export function WorldMemoryTimeSlices(props: TimeViewProps) {
           <p>위로 갈수록 최근입니다. 각 단면의 가로축은 시각, 깊이는 변경 유형입니다.</p>
         </div>
       </figcaption>
-      <${TimeSlicePlot} slices=${slices} active=${active} props=${props} onSlice=${choose} />
-      ${slices.length > 0 && html`
-        <${ChangeKindLegend} dated=${dated} />
-        <p class="wt-density-key">표식이 진할수록 같은 유형의 기록이 가까운 시각에 많이 있습니다.</p>
-        <div class="wt-slice-periods" role="group" aria-label="단면 시간 구간">
-          ${slices.map((slice, index) => html`
-            <button type="button" key=${index} aria-pressed=${index === active} onClick=${() => choose(index)}>
-              <strong>${index + 1}</strong><span>${sliceLabel(slice)}</span><small>${NUMBER.format(slice.changes.length)}건</small>
-            </button>
-          `)}
+      <div class="wt-slice-layout">
+        ${slices.length > 0 && html`
+          <div class="wt-slice-plot">
+            <${TimeSlicePlot} slices=${slices} active=${active} focus=${focus} daily=${props.window === '24h'}
+              initialAngle=${props.position?.current.angle} onAngleChange=${(angle: number) => {
+                if (props.position) props.position.current.angle = angle
+              }} onSlice=${choose} />
+            <${ChangeKindLegend} dated=${dated} />
+            <p class="wt-density-key">같은 유형의 기록이 가까운 시각에 많을수록 표식이 진해집니다.</p>
+          </div>
+        `}
+        <div class="wt-slice-reading">
+          ${props.selectedDetail}
+          ${slices.length > 0 && html`
+            <div class="wt-slice-periods" role="group" aria-label="단면 시간 구간">
+              ${slices.map((slice, index) => html`
+                <button type="button" key=${index} aria-pressed=${index === active} onClick=${() => choose(index)}>
+                  <span>${sliceLabel(slice)}</span><small>${NUMBER.format(slice.changes.length)}건</small>
+                </button>
+              `)}
+            </div>
+          `}
         </div>
+      </div>
+      ${slices.length > 0 && html`
         ${picked && html`<${ChangeList} key=${picked.start} title="선택한 단면의 변경" events=${picked.changes} props=${props} />`}
       `}
       ${undated.length > 0 && html`<${ChangeList} title="시각 미상" events=${undated} props=${props} />`}

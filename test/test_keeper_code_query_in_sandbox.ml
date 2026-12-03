@@ -500,7 +500,10 @@ let test_a_missing_server_is_refused_before_the_gate () =
 (* The servers installed with npm start with [#!/usr/bin/env node]: an
    interpreter on the PATH is found and the question is asked. A line the
    check does not read is not refused either; the result says it was not
-   checked. *)
+   checked. The check reads a bounded prefix of the file, so a first line
+   that does not end inside it is one it does not read. Linux reads that line
+   from its own shorter buffer and trims the trailing blanks, so the server
+   still runs. *)
 let test_a_server_behind_env_is_asked () =
   with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
   python_project fixture;
@@ -516,7 +519,10 @@ let test_a_server_behind_env_is_asked () =
       (Yojson.Safe.to_string unchecked)
       (Yojson.Safe.to_string (member "interpreter_unchecked" answer)))
     [ "looked up by env", "#!/usr/bin/env python3", `Null
-    ; "an env option", "#!/usr/bin/env -S python3", `String "#!/usr/bin/env -S python3" ]
+    ; "an env option", "#!/usr/bin/env -S python3", `String "#!/usr/bin/env -S python3"
+    ; ( "a first line past the bounded read"
+      , "#!/usr/bin/env python3" ^ String.make 5000 ' '
+      , `String "The preflight could not read a complete interpreter line." ) ]
 
 (* The session runs in the project root, so a relative server path is read
    from there and not from the Keeper root: here the project is a

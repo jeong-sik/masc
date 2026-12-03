@@ -100,6 +100,7 @@ type t =
   ; captured_at : float
   ; wire : Llm_provider.Request_wire_observer.observation
   ; reply_request_node_id : string option
+  ; reply_capture_id : Keeper_reply_capture.id option
   ; automatic_memory_digest : ordinary_digest option
   ; automatic_world_recall : automatic_world_recall option
   ; system_prompt : artifact option
@@ -280,6 +281,12 @@ let to_json snapshot =
       :: ordinary
     | None, Some _ -> "masc.provider-input-snapshot.v3", ordinary
     | None, None -> "masc.provider-input-snapshot.v2", []
+  in
+  let schema, automatic =
+    match snapshot.reply_capture_id with
+    | None -> schema, automatic
+    | Some id -> "masc.provider-input-snapshot.v5",
+      ("reply_capture_id", Keeper_reply_capture.id_to_json id) :: automatic
   in
   `Assoc
     ([ "schema", `String schema
@@ -525,6 +532,19 @@ let of_json = function
       let* digest = field "automatic_memory_digest" fields in
       ordinary_digest_of_json digest
     in
+    let* reply_capture_id, fields, schema =
+      if String.equal schema "masc.provider-input-snapshot.v5" then
+        let* id_json = field "reply_capture_id" fields in
+        let* id = Keeper_reply_capture.id_of_json id_json in
+        let fields = List.remove_assoc "reply_capture_id" fields in
+        let shape =
+          if List.mem_assoc "automatic_world_recall" fields then "masc.provider-input-snapshot.v4"
+          else if List.mem_assoc "automatic_memory_digest" fields then "masc.provider-input-snapshot.v3"
+          else "masc.provider-input-snapshot.v2"
+        in
+        Ok (Some id, fields, shape)
+      else Ok (None, fields, schema)
+    in
     let* reply_request_node_id, automatic_memory_digest, automatic_world_recall =
       match schema with
       | "masc.provider-input-snapshot.v1" when exact_fields snapshot_fields fields ->
@@ -559,6 +579,11 @@ let of_json = function
       | "masc.provider-input-snapshot.v3" ->
         Error "snapshot fields are not exact"
       | unknown -> Error ("unknown schema " ^ unknown)
+    in
+    let* () =
+      match reply_capture_id, reply_request_node_id with
+      | Some _, None -> Error "reply capture needs a bound request node"
+      | (Some _ | None), Some _ | None, None -> Ok ()
     in
     let* keeper_json = field "keeper" fields in
     let* keeper = nonempty_string "keeper" keeper_json in
@@ -626,6 +651,7 @@ let of_json = function
       ; captured_at
       ; wire
       ; reply_request_node_id
+      ; reply_capture_id
       ; automatic_memory_digest
       ; automatic_world_recall
       ; system_prompt
@@ -748,6 +774,7 @@ let write_best_effort
   let automatic_world_recall =
     match reply_request_node_id with Some _ -> automatic_world_recall | None -> None
   in
+  let committed_reply = ref None in
   let write () =
     (* Serialising and hashing every message and tool schema is pure, so the
        CPU pool does it. Reuse lookup, map updates and the append stay on
@@ -840,6 +867,7 @@ let write_best_effort
         (reusable, 0)
         (List.combine tools tool_payloads)
     in
+    let reply_capture_id = Option.map (fun _ -> Keeper_reply_capture.mint_id ()) reply_request_node_id in
     let snapshot =
       { keeper
       ; trace_id
@@ -849,6 +877,7 @@ let write_best_effort
       ; captured_at = Time_compat.now ()
       ; wire
       ; reply_request_node_id
+      ; reply_capture_id
       ; automatic_memory_digest
       ; automatic_world_recall
       ; system_prompt
@@ -856,12 +885,13 @@ let write_best_effort
       ; tool_schemas
       }
     in
-    Dated_jsonl.append
+    Dated_jsonl.append_notifying_commit
       (Keeper_types_support.keeper_provider_input_store config keeper)
       (to_json snapshot)
+      ~on_committed:(fun () -> committed_reply := reply_capture_id)
   in
   match write () with
-  | () -> ()
+  | () -> !committed_reply
   | exception (Eio.Cancel.Cancelled _ as error) -> raise error
   | exception exn ->
     Log.Keeper.warn
@@ -869,10 +899,11 @@ let write_best_effort
       "provider-input snapshot write failed trace=%s turn=%d: %s"
       trace_id
       absolute_turn
-      (Printexc.to_string exn)
+      (Printexc.to_string exn);
+    !committed_reply
 ;;
 
-let find_snapshot ~config ~keeper ~turn_ref =
+let find_snapshot ?id ~config ~keeper turn_ref =
   if not (Keeper_config.validate_name keeper)
   then Error (Unknown_keeper keeper)
   else
@@ -883,10 +914,17 @@ let find_snapshot ~config ~keeper ~turn_ref =
       Dated_jsonl.find_latest_entry_result store (fun entry ->
         match snapshot_of_recent_entry entry with
         | Error error -> Some (Error error)
-        | Ok snapshot when Ids.Turn_ref.equal snapshot.turn_ref turn_ref ->
+        | Ok snapshot
+          when Ids.Turn_ref.equal snapshot.turn_ref turn_ref
+               && String.equal snapshot.keeper keeper
+               && (match id, snapshot.reply_capture_id with
+                   | None, _ -> true
+                   | Some expected, Some actual -> Keeper_reply_capture.equal_id expected actual
+                   | Some _, None -> false) ->
           Some (Ok snapshot)
         | Ok snapshot
-          when String.equal snapshot.trace_id wanted_trace
+          when Option.is_none id
+               && String.equal snapshot.trace_id wanted_trace
                && snapshot.absolute_turn < wanted_turn ->
           (* A trace appends its turns in order, so the entries before this one
              are older turns of it: the turn asked for was never written here.
@@ -973,10 +1011,19 @@ let rec parts_of reversed = function
       rest
 ;;
 
-let read_manifest ~config ~keeper ~turn_ref =
-  let* snapshot = find_snapshot ~config ~keeper ~turn_ref in
+let manifest_of_snapshot snapshot =
   let* parts = parts_of [] (part_artifacts snapshot) in
   Ok { mf_snapshot = snapshot; mf_parts = parts }
+;;
+
+let read_manifest ~config ~keeper ~turn_ref =
+  let* snapshot = find_snapshot ~config ~keeper turn_ref in
+  manifest_of_snapshot snapshot
+;;
+
+let read_reply_manifest ~config ~keeper ~turn_ref ~id =
+  let* snapshot = find_snapshot ~id ~config ~keeper turn_ref in
+  manifest_of_snapshot snapshot
 ;;
 
 (* Only a part this row lists is read. The blob store is shared by the whole
@@ -1005,7 +1052,7 @@ let read_snapshot_part ~(config : Workspace.config) ~index snapshot =
 ;;
 
 let read_part ~config ~keeper ~turn_ref ~index =
-  let* snapshot = find_snapshot ~config ~keeper ~turn_ref in
+  let* snapshot = find_snapshot ~config ~keeper turn_ref in
   read_snapshot_part ~config ~index snapshot
 ;;
 

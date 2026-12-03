@@ -23,7 +23,10 @@ open Otel_spans
 type tool_result = Keeper_types_profile.tool_result
 
 type dispatch =
-  | Turn_settled of tool_result
+  | Turn_settled of
+      { result : tool_result
+      ; reply_capture : Keeper_reply_capture.t option
+      }
   | Turn_failed of
       { result : tool_result
       ; failure : Keeper_request_failure.t
@@ -37,7 +40,7 @@ type dispatch =
    producer builds. Encoding the cause into [Tool_result.data] and decoding it
    in the server would be a JSON round trip inside one process, and [`Ran]
    drops [data] anyway (RFC-0454 §2.2, last bullet). *)
-let dispatch_ok result = Turn_settled result
+let dispatch_ok ?reply_capture result = Turn_settled { result; reply_capture }
 
 let dispatch_failed ~class_ ?tool_name ?(turn_ref = None) cause =
   let failure = { Keeper_request_failure.cause } in
@@ -1226,11 +1229,13 @@ let run_keeper_invocation_turn_admitted_inner
                     Ids.Turn_ref.to_yojson turn_ref );
                 ] @ terminal_effect_fields)
               in
-              dispatch_ok
-                (if checkpoint_yield then
-                   Tool_result.make_deferred ~tool_name:"masc_keeper_msg"
-                     ~start_time:(Tool_timing.start ()) ~data:reply_json ()
-                 else tool_result_ok_data reply_json))
+              (if checkpoint_yield then
+                 dispatch_ok
+                   (Tool_result.make_deferred ~tool_name:"masc_keeper_msg"
+                     ~start_time:(Tool_timing.start ()) ~data:reply_json ())
+               else
+                 dispatch_ok ?reply_capture:settlement.reply_capture
+                   (tool_result_ok_data reply_json)))
 
 )))))
 
@@ -1339,9 +1344,9 @@ let run_keeper_invocation_turn_admitted
   | result ->
     let outcome =
       match result with
-      | Turn_settled (Tool_result.Completed _) -> Keeper_transition_audit.Turn_substantive
-      | Turn_settled (Tool_result.Deferred _) -> Keeper_transition_audit.Turn_deferred
-      | Turn_settled (Tool_result.Failed _) | Turn_failed _ ->
+      | Turn_settled { result = Tool_result.Completed _; _ } -> Keeper_transition_audit.Turn_substantive
+      | Turn_settled { result = Tool_result.Deferred _; _ } -> Keeper_transition_audit.Turn_deferred
+      | Turn_settled { result = Tool_result.Failed _; _ } | Turn_failed _ ->
         Keeper_transition_audit.Turn_failed
     in
     finish outcome;

@@ -1167,11 +1167,11 @@ let test_reply_memory_formation () =
             }
         ]
     in
-    Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id
+    ignore (Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id
       ~absolute_turn:turn ~runtime_profile:"local" ~wire ~reply_request_node_id
       ~automatic_memory_digest:None
       ~automatic_world_recall:None
-      ~system_prompt:"fixture system prompt" ~messages:[ assistant; result ] ~tools:[]
+      ~system_prompt:"fixture system prompt" ~messages:[ assistant; result ] ~tools:[])
   in
   let exact_reply = Some "native-request-node" in
   store_capture 1 ~result:tool_result ~name:memory_tool_name ~reply_request_node_id:exact_reply;
@@ -1346,10 +1346,10 @@ let test_automatic_reply_memory_formation () =
     }
   in
   let store turn ~automatic_memory_digest ~reply_request_node_id ~system_prompt =
-    Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id ~absolute_turn:turn
+    ignore (Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id ~absolute_turn:turn
       ~runtime_profile:"local" ~wire ~reply_request_node_id ~automatic_memory_digest
       ~automatic_world_recall:None
-      ~system_prompt ~messages ~tools:[]
+      ~system_prompt ~messages ~tools:[])
   in
   let reply = Some "native-automatic-reply-node" in
   let system_prompt = "fixture system prompt" in
@@ -1480,11 +1480,11 @@ let test_world_fact_reply_evidence () =
   in
   let store turn ?(bound = true) calls result =
     let reply_request_node_id = if bound then Some "native-world-fact-reply-node" else None in
-    Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id ~absolute_turn:turn
+    ignore (Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id ~absolute_turn:turn
       ~runtime_profile:"local" ~wire ~reply_request_node_id ~automatic_memory_digest:None
       ~automatic_world_recall:None
       ~system_prompt:"fixture system prompt"
-      ~messages:[ Message.make_message ~role:Assistant calls; result ] ~tools:[]
+      ~messages:[ Message.make_message ~role:Assistant calls; result ] ~tools:[])
   in
   let calls = [ tool_call input ] in
   store 1 calls result;
@@ -1622,9 +1622,9 @@ let test_automatic_world_recall () =
     ; stream = true; body_bytes = 128; body_sha256 = String.make 64 'c' } in
   let write turn fact reply_request_node_id =
     let recall = Snapshot.bind_world_recall ~system_text [ fact ] messages in
-    Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id ~absolute_turn:turn
+    ignore (Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id ~absolute_turn:turn
       ~runtime_profile:"local" ~wire ~reply_request_node_id ~automatic_memory_digest:None
-      ~automatic_world_recall:recall ~system_prompt:"fixture system" ~messages ~tools:[]
+      ~automatic_world_recall:recall ~system_prompt:"fixture system" ~messages ~tools:[])
   in
   write 6 { fact with selection_use = None } (Some "native-world-recall-no-use");
   write 7 fact (Some "native-world-recall-reply");

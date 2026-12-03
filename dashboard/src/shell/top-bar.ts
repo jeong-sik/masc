@@ -45,6 +45,7 @@ import {
 import { PopoverMenu } from '../components/primitives/popover-menu'
 import { preloadWorkspaceSubroute } from '../workspaces/registry'
 import { laneAddonMenu, startLaneAddonMenu } from './lane-addon-menu'
+import { ServerBootPill } from './server-boot-view'
 import { ShellIcon } from './icons'
 import {
   activeOverlay,
@@ -652,6 +653,7 @@ export function TopBar(): VNode {
           </button>
         `}
 
+        <${ServerBootPill} />
         <${ProvenancePill} />
 
         ${!mobile && html`

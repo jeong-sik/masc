@@ -21,6 +21,8 @@ import {
   sessionEpoch,
 } from './core/auth'
 import { startObserverStream, stopObserverStream } from './core/observer'
+import { serverBoot } from './core/server-boot'
+import { startServerBootWatch } from './core/server-boot-watch'
 import { releaseAllViewStreams } from './core/view-stream-slot'
 import { isEditableTarget, isImeComposing } from './lib/keyboard'
 import {
@@ -35,6 +37,7 @@ import { getWorkspaceComponent, preloadWorkspace, WorkspaceLoadError } from './w
 import { ShellIcon } from './shell/icons'
 import { MobileNav } from './shell/mobile-nav'
 import { NavRail } from './shell/nav-rail'
+import { ServerBootCard } from './shell/server-boot-view'
 import { TopBar } from './shell/top-bar'
 import {
   closeActiveOverlay,
@@ -233,6 +236,8 @@ function ServerUnreachableGate({ reason }: { readonly reason: string }): VNode {
   const [pressed, setPressed] = useState(false)
   const attempt = useRef<Promise<void> | null>(null)
   const shown = useRef(true)
+  const boot = serverBoot.value
+  const lastBootKind = useRef(boot.kind)
 
   const reconnect = useCallback((): Promise<void> => {
     if (attempt.current) return attempt.current
@@ -261,6 +266,17 @@ function ServerUnreachableGate({ reason }: { readonly reason: string }): VNode {
       window.clearTimeout(timer)
     }
   }, [reconnect])
+
+  // The server says it started: try at once, not at the next 5 s tick.
+  useEffect(() => {
+    const was = lastBootKind.current
+    lastBootKind.current = boot.kind
+    if (was !== 'serving' && boot.kind === 'serving') void reconnect()
+  }, [boot.kind, reconnect])
+
+  if (boot.kind === 'booting' || boot.kind === 'settling') {
+    return html`<${ServerBootCard} boot=${boot} />`
+  }
 
   return html`
     <section class="ap-gate" role="alert" data-testid="route-gate-unavailable">
@@ -513,6 +529,7 @@ export function App(): VNode {
     const stopRouter = initAPlusRouter()
     const stopAuthGuards = installAuthLifecycleGuards()
     const stopShellObservers = installShellObservers()
+    const stopServerBootWatch = startServerBootWatch()
     const unsubEpochObserver = sessionEpoch.subscribe((epoch) => {
       if (disposed || !bootstrapped || epoch === lastObserverEpoch) return
       lastObserverEpoch = epoch
@@ -539,6 +556,7 @@ export function App(): VNode {
       stopRouter()
       stopAuthGuards()
       stopShellObservers()
+      stopServerBootWatch()
       stopObserverStream()
       releaseAllViewStreams()
     }

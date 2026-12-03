@@ -1,0 +1,142 @@
+/**
+ * How the shell shows the server's start: a pill in the top bar while the
+ * server is not plainly serving, and a card in the gate while the session
+ * cannot be read because the server is still starting.
+ *
+ * The glyphs are the ones the TUI uses for the same states: ◐ working,
+ * ● done, ○ not yet, △ attention, ◌ no answer.
+ */
+
+import { html } from 'htm/preact'
+import type { VNode } from 'preact'
+import {
+  SERVER_BOOT_STEPS,
+  serverBoot,
+  type ServerBoot,
+  type ServerBootStep,
+} from '../core/server-boot'
+
+/** What the server is doing in each boot step, in the words a person would use. */
+const STEP_COPY: Record<ServerBootStep, string> = {
+  initializing: '시동을 거는 중이에요',
+  restoring_records: 'Keeper 설정 기록과 실행 기록을 읽는 중이에요',
+  creating_server_state: '런타임 설정, Board, 자격 증명을 준비하는 중이에요',
+  installing_keeper_owners: 'Keeper마다 담당을 한 명씩 앉히는 중이에요',
+  restoring_shutdown_fences: '지난번 종료 때 남긴 표시를 확인하는 중이에요',
+  reconciling_keeper_stores: '이 빌드가 읽지 못하는 Keeper 저장소를 가려내는 중이에요',
+  recovering_transcript_tails: '지난번에 열어 둔 도구 호출을 정리하는 중이에요',
+  closing_open_turns: '끝내지 못한 턴을 닫는 중이에요',
+  starting_executors: '일꾼(executor)을 깨우는 중이에요',
+  settling_restarts: '지난번에 끝내지 못한 작업을 마무리하는 중이에요',
+  activating_owner_state: '프롬프트, 도구, MCP 자산을 올리는 중이에요',
+  starting_keeper_loops: 'Keeper 루프를 돌리기 시작하는 중이에요',
+}
+
+const UNNAMED_STEP_COPY = '서버가 시작하는 중이에요'
+
+type Working = Extract<ServerBoot, { readonly kind: 'booting' | 'settling' }>
+
+function stepCopy(boot: Working): string {
+  if (boot.kind === 'settling') return '켜진 뒤에 하던 시작 작업을 마저 하는 중이에요'
+  return boot.step === null ? UNNAMED_STEP_COPY : STEP_COPY[boot.step]
+}
+
+function stepPosition(boot: Working): number | null {
+  if (boot.kind === 'settling' || boot.step === null) return null
+  return SERVER_BOOT_STEPS.indexOf(boot.step) + 1
+}
+
+/** One glyph per boot step. A step this bundle cannot place draws nothing: it would claim a position it does not know. */
+function BootTrack({ boot }: { readonly boot: Working }): VNode | null {
+  const position = stepPosition(boot)
+  const total = SERVER_BOOT_STEPS.length
+  if (boot.kind === 'booting' && position === null) return null
+  const done = position === null ? total : position - 1
+  const label = position === null ? `서버 시작 ${total}단계를 모두 마침` : `서버 시작 ${total}단계 중 ${position}단계`
+  return html`
+    <span class="ap-boot-track" role="img" aria-label=${label}>
+      ${SERVER_BOOT_STEPS.map((step, index) => {
+        if (index < done) return html`<span key=${step} class="ap-boot-dot is-done" aria-hidden="true">●</span>`
+        if (index === done) return html`<span key=${step} class="ap-boot-dot is-working" aria-hidden="true">◐</span>`
+        return html`<span key=${step} class="ap-boot-dot" aria-hidden="true">○</span>`
+      })}
+    </span>
+  `
+}
+
+interface PillMeta {
+  readonly glyph: string
+  readonly working: boolean
+  readonly tone: 'synced' | 'warn' | 'err'
+  readonly label: string
+  readonly title: string
+}
+
+function pillMeta(boot: Exclude<ServerBoot, { readonly kind: 'serving' }>): PillMeta {
+  switch (boot.kind) {
+    case 'booting': {
+      const position = stepPosition(boot)
+      return {
+        glyph: '◐',
+        working: true,
+        tone: 'synced',
+        label: position === null ? '서버 시작 중' : `서버 시작 중 ${position}/${SERVER_BOOT_STEPS.length}`,
+        title: stepCopy(boot),
+      }
+    }
+    case 'settling':
+      return { glyph: '◐', working: true, tone: 'synced', label: '시작 마무리 중', title: stepCopy(boot) }
+    case 'degraded':
+      return {
+        glyph: '△',
+        working: false,
+        tone: 'warn',
+        label: '일부 시작 작업 실패',
+        title: '서버는 일하고 있지만 시작할 때 돌린 작업 하나가 실패했어요. 서버 로그를 확인하세요',
+      }
+    case 'unreachable':
+      return {
+        glyph: '◌',
+        working: false,
+        tone: 'err',
+        label: '서버 응답 없음',
+        title: `서버가 대답하지 않아요 (${boot.reason}). 1초마다 다시 확인해요`,
+      }
+  }
+}
+
+/** The top-bar pill. Nothing renders while the server serves. */
+export function ServerBootPill(): VNode | null {
+  const boot = serverBoot.value
+  if (boot.kind === 'serving') return null
+  const meta = pillMeta(boot)
+  return html`
+    <span
+      class=${`ap-pill ap-pill--static ap-pill--${meta.tone}`}
+      role="status"
+      title=${meta.title}
+      data-testid="server-boot-pill"
+      data-boot=${boot.kind}
+    >
+      <span class=${`ap-boot-glyph${meta.working ? ' is-working' : ''}`} aria-hidden="true">${meta.glyph}</span>
+      <span>${meta.label}</span>
+    </span>
+  `
+}
+
+/** The gate card for a server that is starting. */
+export function ServerBootCard({ boot }: { readonly boot: Working }): VNode {
+  return html`
+    <section class="ap-gate" role="status" data-testid="route-gate-booting" data-boot=${boot.kind}>
+      <div class="ap-card">
+        <span class="ap-eyebrow">SERVER STARTING</span>
+        <h1 class="ap-card-title">
+          ${boot.kind === 'booting' ? '서버가 열심히 켜지는 중이에요' : '서버가 켜졌고 마무리하는 중이에요'}
+        </h1>
+        <p class="ap-muted">${stepCopy(boot)}</p>
+        <${BootTrack} boot=${boot} />
+        <p class="ap-muted">준비되면 바로 들어가요.</p>
+      </div>
+    </section>
+  `
+}

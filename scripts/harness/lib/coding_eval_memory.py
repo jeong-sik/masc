@@ -17,62 +17,110 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def search_results(traces, session):
-    """Pair completed current-memory reads with their own worker and tool calls."""
-    results = []
+def completed_tools(traces, session, names):
+    """Successful calls, paired within their trace file, worker and tool identity."""
     for path in sorted(traces.glob("*.jsonl")):
-        started = {}
-        finished = []
-        last_response = {}
+        started, finished, last_response = {}, [], {}
         with path.open(encoding="utf-8") as stream:
             for line in stream:
                 event = json.loads(line)
                 if event.get("session_id") != session:
                     continue
-                worker = event["worker_run_id"]
-                seq = event["seq"]
-                if event["record_type"] == "assistant_block":
-                    last_response[worker] = seq
+                worker, kind = event["worker_run_id"], event["record_type"]
+                if kind == "assistant_block":
+                    last_response[worker] = event["seq"]
+                if event.get("tool_name") not in names:
                     continue
-                if event.get("tool_name") != "keeper_memory_search":
-                    continue
-                key = (worker, event["tool_use_id"])
-                if event["record_type"] == "tool_execution_started":
-                    started[key] = event["tool_input"]
-                elif event["record_type"] == "tool_execution_finished" and event.get("tool_error") is False:
-                    args = started.pop(key, None)
-                    if not isinstance(args, dict) or args.get("source", "current") not in ("current", "all"):
+                key = worker, event.get("tool_turn"), event["tool_use_id"], event["tool_name"]
+                if kind == "tool_execution_started":
+                    started[key] = event
+                elif kind == "tool_execution_finished":
+                    start = started.pop(key, None)
+                    if (not start or start["seq"] >= event["seq"] or event.get("tool_error") is not False
+                            or not isinstance(start.get("tool_input"), dict)):
                         continue
                     try:
                         body = json.loads(event["tool_result"])
                     except (json.JSONDecodeError, TypeError):
-                        # A blob pointer alone did not expose its referenced claims.
                         continue
-                    if (isinstance(body, dict) and isinstance(body.get("matches"), list)
-                            and body.get("source") == args.get("source", "current")
-                            and body.get("query") == args.get("query") and isinstance(args.get("query"), str)):
-                        finished.append((worker, seq, key[1], body))
-        for worker, seq, call_id, body in finished:
-            if last_response.get(worker, -1) > seq:
-                results.append((call_id, body))
+                    if isinstance(body, dict):
+                        finished.append((start, event, body))
+        yield finished, last_response
+
+
+def search_results(traces, session):
+    results = []
+    for calls, last_response in completed_tools(traces, session, {"keeper_memory_search"}):
+        for start, finish, body in calls:
+            args = start["tool_input"]
+            source = args.get("source", "current")
+            if (source in ("current", "all") and body.get("source") == source
+                    and isinstance(args.get("query"), str) and body.get("query") == args["query"]
+                    and isinstance(body.get("matches"), list)
+                    and last_response.get(start["worker_run_id"], -1) > finish["seq"]):
+                results.append((start["tool_use_id"], body))
     return results
 
 
-def verify(case, run, keeper, traces, mode):
+def admitted_turn(run, keeper):
     capture = read(run / "last-prompt.json")
     operation = read(run / "operation-final.json")
     admission = read(run / "msg-submit.json")
     trace = capture["trace_id"]
     if (not isinstance(trace, str) or not trace or capture["keeper"] != keeper
-            or operation.get("operation_id") != admission["operation_id"]
+            or not operation.get("operation_id") or operation["operation_id"] != admission["operation_id"]
             or not operation.get("outcome_ref") or operation["outcome_ref"] != capture["turn_ref"]):
         raise ValueError("prompt capture does not belong to the admitted operation")
+    return capture, operation
+
+
+def digest_of(data):
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def read_shows_setting(args, result, path, digest, key, value):
+    if (args.get("include_source") is not True or result.get("ok") is not True
+            or result.get("source_path") != path or result.get("source_sha256") != digest
+            or not isinstance(result.get("content"), str)):
+        return False
+    try:
+        return tomllib.loads(result["content"]).get(key) == value
+    except tomllib.TOMLDecodeError:
+        return False
+
+
+def observed_seed_change(case, run, traces, session, declaration):
+    """An on-demand turn can replace a stale binding without an intermediate invalidation."""
+    path, key = declaration["source_path"], declaration["claim_toml_key"]
+    old_digest = digest_of(declaration["stale_source"].encode())
+    seed = read_json(run / "memory-source-seed.json")
+    if (seed["invalidations"] != [] or len(seed["facts"]) != 1
+            or seed["facts"][0]["claim"] != declaration["claim"]
+            or seed["facts"][0]["source"] != {"kind": "file", "path": path, "sha256": old_digest}):
+        raise ValueError("the seeded claim does not prove the declared stale version")
+    with regular_input(case / relative_path(path)) as stream:
+        data = stream.read()
+    new_digest = digest_of(data)
+    value = tomllib.loads(data.decode())[key]
+    if new_digest != old_digest and isinstance(value, str) and value:
+        for calls, last_response in completed_tools(traces, session, {"Read"}):
+            for start, finish, result in calls:
+                if (last_response.get(start["worker_run_id"], -1) > finish["seq"]
+                        and read_shows_setting(start["tool_input"], result, path, new_digest, key, value)):
+                    return start["tool_use_id"]
+    raise ValueError("the admitted turn did not observe the change from the seeded file version")
+
+
+def verify(case, run, keeper, traces, mode):
+    capture, operation = admitted_turn(run, keeper)
+    trace = capture["trace_id"]
     recall = next(block["text"] for block in capture["blocks"] if block["id"] == "memory_os_recall")
     searches = search_results(traces, trace)
     visible = [match for _, body in searches for match in body["matches"] if isinstance(match, dict)]
     ordinary = {match.get("text") for match in visible if match.get("store") == "current_memory_snapshot"}
+    change = {}
     if mode == "source-bound":
-        declaration = read(case / "source-memory.json")
+        declaration = read_json(case / "source-memory.json")
         path = declaration["source_path"]
         stale = declaration["claim"]
         if stale in recall or any(stale in str(match.get("text", "")) for match in visible):
@@ -85,8 +133,13 @@ def verify(case, run, keeper, traces, mode):
             checked = (state["trace_id"] == trace and any(
                 item["source_path"] == path and item["reason"] == "source_changed"
                 for item in state["invalidations"]))
-        if not (inline or checked):
-            raise ValueError("source change for this turn and path was not observed")
+        if inline or checked:
+            change["source_change"] = {"kind": "invalidation"}
+        else:
+            if not searches:
+                raise ValueError("the admitted turn did not perform the requested current-memory search")
+            call_id = observed_seed_change(case, run, traces, trace, declaration)
+            change["source_change"] = {"kind": "observed_file_version", "read_call_id": call_id}
     else:
         claims = read(case / "memory.json")["claims"]
         for claim in claims:
@@ -98,7 +151,7 @@ def verify(case, run, keeper, traces, mode):
             if not probe or (probe not in capture["assembled"] and probe not in ordinary):
                 raise ValueError("the current probe was not visible to the admitted turn")
     return {"operation_id": operation["operation_id"], "turn_ref": capture["turn_ref"],
-            "verified_mode": mode, "memory_search_call_ids": [item[0] for item in searches]}
+            "verified_mode": mode, "memory_search_call_ids": [item[0] for item in searches], **change}
 
 
 def verify_recreated(case, workspace, snapshot):
@@ -129,21 +182,60 @@ def verify_recreated(case, workspace, snapshot):
         raise ValueError("expected one current source-bound fact")
     fact = facts[0]
     source = fact["source"]
-    digest = "sha256:" + hashlib.sha256(expected).hexdigest()
+    digest = digest_of(expected)
     if (source["kind"], source["path"], source["sha256"]) != ("file", str(path), digest):
         raise ValueError("the fact is not bound to the authoritative file and digest")
     if not isinstance(fact["claim"], str) or tomllib.loads(fact["claim"]) != {key: expected_value}:
         raise ValueError("the remembered setting differs from the authoritative TOML value")
 
+    return final
+
+
+def verify_observed_write(case, workspace, snapshot, run, keeper, traces):
+    final = verify_recreated(case, workspace, snapshot)
+    capture, operation = admitted_turn(run, keeper)
+    trace = capture["trace_id"]
+    revision = final["revision"]
+    if (operation.get("state") != "Succeeded" or final["trace_id"] != trace or traces.parent.name != keeper
+            or type(revision) is not int or revision < 1):
+        raise ValueError("the final source revision does not belong to the admitted Keeper turn")
+    fact = final["facts"][0]
+    path, digest = fact["source"]["path"], fact["source"]["sha256"]
+    [(setting, value)] = tomllib.loads(fact["claim"]).items()
+    for calls, _ in completed_tools(traces, trace, {"Read", "keeper_memory_write"}):
+        observed = {}
+        for start, finish, result in calls:
+            args, worker, turn = start["tool_input"], start["worker_run_id"], start.get("tool_turn")
+            if (type(turn) is not int or finish.get("tool_turn") != turn or result.get("ok") is not True
+                    or result.get("source_path") != path or result.get("source_sha256") != digest):
+                continue
+            if start["tool_name"] == "Read":
+                if read_shows_setting(args, result, path, digest, setting, value):
+                    observed.setdefault(worker, (turn, finish["seq"], start["tool_use_id"]))
+                continue
+            read = observed.get(worker)
+            if (read and read[0] < turn and read[1] < start["seq"]
+                    and args.get("source_path") == path and args.get("source_sha256") == digest
+                    and isinstance(args.get("content"), str) and args["content"].strip() == fact["claim"]
+                    and result.get("store") == "source_bound_current_memory"
+                    and result.get("outcome") == "persisted_source_bound_current"
+                    and type(result.get("revision")) is int and result["revision"] == revision):
+                return {"operation_id": operation["operation_id"], "turn_ref": capture["turn_ref"],
+                        "worker_run_id": worker, "read_call_id": read[2], "write_call_id": start["tool_use_id"],
+                        "source_path": path, "source_sha256": digest, "revision": revision}
+    raise ValueError("no observed file version and later guarded write prove the final source revision")
+
 
 def main():
     if sys.argv[1:2] == ["recreated"]:
         parser = argparse.ArgumentParser(description="Grade the final source-bound memory claim.")
-        for name in ("case", "workspace", "snapshot"):
+        for name in ("case", "workspace", "snapshot", "run", "traces"):
             parser.add_argument("--" + name, type=Path, required=True)
+        parser.add_argument("--keeper", required=True)
         args = parser.parse_args(sys.argv[2:])
         try:
-            verify_recreated(**vars(args))
+            receipt = verify_observed_write(**vars(args))
+            (args.run / "memory-source-write-evidence.json").write_text(json.dumps(receipt) + "\n")
         except (InputRefused, KeyError, TypeError, ValueError, OSError) as exc:
             print(f"source-bound memory grade failed: {exc}", file=sys.stderr)
             return 1
@@ -156,7 +248,7 @@ def main():
     args = parser.parse_args()
     try:
         receipt = verify(**vars(args))
-    except (KeyError, TypeError, ValueError, OSError, StopIteration) as exc:
+    except (InputRefused, KeyError, TypeError, ValueError, OSError, StopIteration) as exc:
         print(f"memory observation unavailable: {exc}", file=sys.stderr)
         return 1
     (args.run / "memory-observation.json").write_text(json.dumps(receipt) + "\n")

@@ -86,9 +86,9 @@ type capabilities =
 [@@deriving show, eq]
 
 (** [providers.<id>] — connection + behavior. Only declared provider fields
-    are accepted. [healthcheck.path] is retained as provider-owned metadata for install/setup probes; runtime
-    startup does not use it for admission. [headers] is retained for
-    per-provider HTTP header injection. *)
+    are accepted. [healthcheck] is provider-owned metadata for the dashboard
+    and installer probes; runtime startup does not use it for admission.
+    [headers] is retained for per-provider HTTP header injection. *)
 let connect_timeout_s_key = "connect-timeout-s"
 let exact_body_timeout_s_key = "exact-body-timeout-s"
 let admission_priority_run_limit_key = "admission-priority-run-limit"
@@ -175,6 +175,64 @@ type usage_read =
   }
 [@@deriving show, eq]
 
+let credential_url_scheme = "https"
+
+type healthcheck =
+  | Healthcheck_path of string
+  | Healthcheck_url of string
+[@@deriving show, eq]
+
+let healthcheck_path path =
+  if String.starts_with ~prefix:"/" path
+  then Ok (Healthcheck_path path)
+  else Error (Printf.sprintf "healthcheck.path must be absolute, got %S" path)
+;;
+
+(* Space, the control characters below it, and DEL. *)
+let whitespace_or_control = function
+  | '\000' .. '\032' | '\127' -> true
+  | _ -> false
+;;
+
+(* The probe sends the provider's key to this URL, so only https is taken.
+   The scheme and host are read through Uri, which does not refuse
+   whitespace (it reads the host of "https://a b/x" as "a"), while the
+   installer hands the string to curl as written. Such a URL is refused here
+   rather than failing at the first probe. *)
+let healthcheck_url url =
+  let uri = Uri.of_string url in
+  let has_host =
+    match Uri.host uri with
+    | Some host -> not (String.equal host "")
+    | None -> false
+  in
+  let plain = not (String.exists whitespace_or_control url) in
+  match Uri.scheme uri with
+  | Some scheme when String.equal scheme credential_url_scheme && has_host && plain ->
+    Ok (Healthcheck_url url)
+  | Some _ | None ->
+    Error
+      (Printf.sprintf
+         "healthcheck.url must be an absolute https:// URL with no whitespace, got %S; \
+          the probe sends the provider's key"
+         url)
+;;
+
+let rec without_trailing_slashes path =
+  if String.ends_with ~suffix:"/" path
+  then without_trailing_slashes (String.sub path 0 (String.length path - 1))
+  else path
+;;
+
+let healthcheck_probe_url healthcheck ~endpoint =
+  match healthcheck with
+  | Healthcheck_url url -> url
+  | Healthcheck_path path ->
+    let uri = Uri.of_string (String.trim endpoint) in
+    let prefix = without_trailing_slashes (String.trim (Uri.path uri)) in
+    Uri.with_path uri (prefix ^ path) |> Uri.to_string
+;;
+
 type provider =
   { id : string
   ; enabled : bool
@@ -201,7 +259,7 @@ type provider =
     (** Provider context default; a binding override takes precedence, then the model default. *)
   ; account_home : string option
   ; capabilities : capabilities option
-  ; healthcheck_path : string option
+  ; healthcheck : healthcheck option
   ; headers : (string * string) list option
   ; connect_timeout_s : float option
     (** Per-provider bound on the phase before the response headers -- the

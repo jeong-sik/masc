@@ -112,7 +112,7 @@ PROVIDER_IDS=()
 PROVIDER_NAMES=()
 PROVIDER_KEYS=()
 PROVIDER_ENDPOINTS=()
-PROVIDER_PING_PATHS=()
+PROVIDER_PING_URLS=()
 PROVIDER_DEFAULT_RUNTIME_IDS=()
 PROVIDER_KINDS=()
 PROVIDER_COMMANDS=()
@@ -170,14 +170,14 @@ load_provider_catalog() {
   PROVIDER_NAMES=()
   PROVIDER_KEYS=()
   PROVIDER_ENDPOINTS=()
-  PROVIDER_PING_PATHS=()
+  PROVIDER_PING_URLS=()
   PROVIDER_DEFAULT_RUNTIME_IDS=()
   PROVIDER_KINDS=()
   PROVIDER_COMMANDS=()
   PROVIDER_AVAIL=()
   DEFAULT_PROVIDER_INDEX=0
 
-  local kind id name key endpoint ping_path runtime_id command default_provider_id="" missing_default_runtime_id=""
+  local kind id name key endpoint ping_url runtime_id command default_provider_id="" missing_default_runtime_id=""
   [ -z "$CATALOG_FILE" ] || rm -f "$CATALOG_FILE"
   CATALOG_FILE="$(mktemp)" || die "could not create provider wizard catalog temp file"
   "$DEST" runtime-wizard-catalog --base-path "$base_path" >"$CATALOG_FILE" \
@@ -189,7 +189,7 @@ load_provider_catalog() {
         read_catalog_field name
         read_catalog_field key
         read_catalog_field endpoint
-        read_catalog_field ping_path
+        read_catalog_field ping_url
         read_catalog_field runtime_id
         [ -n "${id:-}" ] || die "provider wizard catalog has empty provider id"
         [ -n "${name:-}" ] || die "provider wizard catalog has empty display name for $id"
@@ -199,7 +199,7 @@ load_provider_catalog() {
         PROVIDER_NAMES+=("$name")
         PROVIDER_KEYS+=("${key:-}")
         PROVIDER_ENDPOINTS+=("$endpoint")
-        PROVIDER_PING_PATHS+=("${ping_path:-}")
+        PROVIDER_PING_URLS+=("${ping_url:-}")
         PROVIDER_DEFAULT_RUNTIME_IDS+=("$runtime_id")
         PROVIDER_KINDS+=("provider")
         PROVIDER_COMMANDS+=("")
@@ -220,7 +220,7 @@ load_provider_catalog() {
         PROVIDER_NAMES+=("$name")
         PROVIDER_KEYS+=("")
         PROVIDER_ENDPOINTS+=("")
-        PROVIDER_PING_PATHS+=("")
+        PROVIDER_PING_URLS+=("")
         PROVIDER_DEFAULT_RUNTIME_IDS+=("$runtime_id")
         PROVIDER_KINDS+=("subscription")
         PROVIDER_COMMANDS+=("${command:-}")
@@ -263,9 +263,6 @@ load_provider_catalog() {
       || die "provider ${PROVIDER_IDS[$idx]} in runtime.toml has no concrete runtime binding"
     if [ -n "${PROVIDER_KEYS[$idx]}" ] && ! [[ "${PROVIDER_KEYS[$idx]}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
       die "provider ${PROVIDER_IDS[$idx]} credential key must be a valid environment variable name"
-    fi
-    if [ -n "${PROVIDER_PING_PATHS[$idx]}" ] && [[ "${PROVIDER_PING_PATHS[$idx]}" != /* ]]; then
-      die "provider ${PROVIDER_IDS[$idx]} healthcheck.path must start with /"
     fi
   done
 
@@ -322,22 +319,20 @@ endpoint_is_local() {
   esac
 }
 
-# Best-effort, unauthenticated liveness probe of a local server's healthcheck
-# path. Exit 0 means the server answered. A closed loopback port refuses at
+# Best-effort, unauthenticated liveness probe of a local server's healthcheck.
+# Exit 0 means the server answered. A closed loopback port refuses at
 # once, so this does not wait out the timeout for servers that are simply down.
 probe_local_reachable() {
   local idx="$1"
-  local endpoint="${PROVIDER_ENDPOINTS[$idx]}"
-  local ping_path="${PROVIDER_PING_PATHS[$idx]}"
   curl -fsS --max-time "$MASC_INSTALL_LOCAL_PROBE_TIMEOUT_S" \
-    "${endpoint%/}${ping_path}" >/dev/null 2>&1
+    "${PROVIDER_PING_URLS[$idx]}" >/dev/null 2>&1
 }
 
 # One word describing whether this entry is ready to use right now:
 #   reachable / authentication required / unreachable -- local HTTP endpoint
 #   installed / not installed -- a subscription CLI, checked with command -v
 #   cloud                     -- a remote provider, gated by its API key
-#   local                     -- a local server with no healthcheck path to probe
+#   local                     -- a local server with no healthcheck to probe
 provider_availability_label() {
   local idx="$1"
   case "${PROVIDER_KINDS[$idx]}" in
@@ -363,13 +358,13 @@ provider_availability_label() {
       ;;
     *)
       if endpoint_is_local "${PROVIDER_ENDPOINTS[$idx]}"; then
-        if [ -z "${PROVIDER_PING_PATHS[$idx]}" ]; then
+        if [ -z "${PROVIDER_PING_URLS[$idx]}" ]; then
           echo "local"
         else
           local status
           if status=$(curl -sS --max-time "$MASC_INSTALL_LOCAL_PROBE_TIMEOUT_S" \
             -o /dev/null -w '%{http_code}' \
-            "${PROVIDER_ENDPOINTS[$idx]%/}${PROVIDER_PING_PATHS[$idx]}" 2>/dev/null); then
+            "${PROVIDER_PING_URLS[$idx]}" 2>/dev/null); then
             case "$status" in
               2??) echo "reachable" ;;
               401|403) echo "authentication required" ;;
@@ -605,13 +600,12 @@ provider_ping_possible() {
   if [ "${PROVIDER_KINDS[$idx]}" = "subscription" ]; then
     return 0
   fi
-  [ -n "${PROVIDER_PING_PATHS[$idx]}" ] && { [ -z "$key_var" ] || [ -n "$key" ]; }
+  [ -n "${PROVIDER_PING_URLS[$idx]}" ] && { [ -z "$key_var" ] || [ -n "$key" ]; }
 }
 
 ping_provider() {
   local idx="$1" key="$2"
-  local endpoint="${PROVIDER_ENDPOINTS[$idx]}"
-  local ping_path="${PROVIDER_PING_PATHS[$idx]}"
+  local ping_url="${PROVIDER_PING_URLS[$idx]}"
   local key_var
   key_var=$(provider_key_var "$idx")
 
@@ -633,15 +627,14 @@ ping_provider() {
     esac
   fi
 
-  if [ -z "$ping_path" ]; then
-    warn "provider $(provider_name "$idx") has no healthcheck.path in runtime.toml; skipping ping"
+  if [ -z "$ping_url" ]; then
+    warn "provider $(provider_name "$idx") has no healthcheck in runtime.toml; skipping ping"
     return 0
   fi
 
-  # Best-effort connectivity probe. The path is provider-owned runtime.toml
-  # metadata so the installer does not guess protocol-specific probe URLs.
-  local ping_url="${endpoint%/}${ping_path}"
-
+  # Best-effort connectivity probe. The URL comes from the provider's
+  # runtime.toml healthcheck, so the installer does not guess
+  # protocol-specific probe URLs.
   local http_status
   if [ -z "$key_var" ]; then
     # A transfer cut off by --max-time after a 2xx header did not answer.
@@ -780,7 +773,7 @@ run_wizard() {
   # The choice still stands: the server may just need to be started afterwards.
   if [ "${PROVIDER_KINDS[$provider_idx]}" = "provider" ] \
     && endpoint_is_local "${PROVIDER_ENDPOINTS[$provider_idx]}" \
-    && [ -n "${PROVIDER_PING_PATHS[$provider_idx]}" ] \
+    && [ -n "${PROVIDER_PING_URLS[$provider_idx]}" ] \
     && ! probe_local_reachable "$provider_idx"; then
     warn "$(provider_name "$provider_idx") is not ready at ${PROVIDER_ENDPOINTS[$provider_idx]}; check its server and authentication before using masc"
   fi
@@ -818,7 +811,7 @@ run_wizard() {
       return 0
     fi
     if ! provider_ping_possible "$provider_idx" "$key"; then
-      log "missing credential or healthcheck.path for $(provider_name "$provider_idx"); skipping the connectivity check"
+      log "missing credential or healthcheck for $(provider_name "$provider_idx"); skipping the connectivity check"
     else
       local ping_status=0
       ping_provider "$provider_idx" "$key" || ping_status=$?
@@ -832,7 +825,7 @@ run_wizard() {
   fi
 
   if ! provider_ping_possible "$provider_idx" "$key"; then
-    log "missing credential or healthcheck.path for $(provider_name "$provider_idx"); skipping the connectivity check"
+    log "missing credential or healthcheck for $(provider_name "$provider_idx"); skipping the connectivity check"
     return 0
   fi
 

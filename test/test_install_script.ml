@@ -1077,11 +1077,12 @@ let test_wizard_warns_when_selected_local_server_is_down () =
 (* A non-dry default update validates AGENT_CORE capabilities, unlike catalog
    display. Use a registered provider/model with a keyless closed-loopback
    transport; fictional local_llama.qwen would fail before the ping is reached. *)
-let write_runtime_catalog_for_connectivity_probe base_path =
+let write_runtime_catalog_for_connectivity_probe ?(healthcheck = {|path = "/models"|})
+    base_path =
   let config_dir = Filename.concat base_path ".masc/config" in
   ignore (Sys.command ("mkdir -p " ^ Filename.quote config_dir));
   write_file (Filename.concat config_dir "runtime.toml")
-    {|
+    ({|
 [runtime]
 default = "deepseek.deepseek-v4-flash"
 
@@ -1091,7 +1092,7 @@ protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
 
 [providers.deepseek.healthcheck]
-path = "/models"
+|} ^ healthcheck ^ {|
 
 [models.deepseek-v4-flash]
 api-name = "deepseek-v4-flash"
@@ -1102,7 +1103,7 @@ streaming = true
 
 [deepseek.deepseek-v4-flash]
 wizard-default = true
-|}
+|})
 ;;
 
 (* The interactive wizard offers a connectivity test and can retry or abort. The
@@ -1154,6 +1155,30 @@ let test_wizard_nontty_connectivity_check_opt_out () =
         "the opt-out skips the post-write connectivity check"
         output
         "provider connectivity")
+;;
+
+(* A healthcheck [url] is pinged as written, on its own host, not appended to
+   the endpoint. The fixture's url names a closed loopback port, so the failed
+   ping reports it at once without any network. *)
+let test_wizard_pings_the_declared_healthcheck_url () =
+  let tmpdir = Filename.temp_file "masc-install-ping-url-" "" in
+  Sys.remove tmpdir;
+  Unix.mkdir tmpdir 0o700;
+  Fun.protect
+    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmpdir)))
+    (fun () ->
+      write_runtime_catalog_for_connectivity_probe
+        ~healthcheck:{|url = "https://127.0.0.1:1/ready"|}
+        tmpdir;
+      let output, status =
+        run_install_status [ "--provider"; "deepseek" ] tmpdir
+      in
+      if status <> Unix.WEXITED 0 then
+        failf "healthcheck url installer failed:\n%s" output;
+      assert_contains
+        "the ping goes to the declared healthcheck url"
+        output
+        "could not reach https://127.0.0.1:1/ready")
 ;;
 
 let test_wizard_reports_execution_sandboxes () =
@@ -1397,10 +1422,6 @@ let provider_ids_in_runtime_toml path =
   provider_entries_in_runtime_toml path |> List.map fst |> List.sort String.compare
 ;;
 
-let provider_healthcheck_path provider_tbl =
-  Otoml.find_opt provider_tbl Otoml.get_string [ "healthcheck"; "path" ]
-;;
-
 let test_wizard_dry_run_no_seed_skips () =
   let tmpdir = Filename.temp_file "masc-install-wizard-" "" in
   Sys.remove tmpdir;
@@ -1475,19 +1496,6 @@ let test_wizard_parses_real_runtime_toml () =
               output
               "[dry-run] would set [runtime].default"))
     ids
-;;
-
-let test_real_runtime_toml_provider_healthchecks () =
-  let root = source_root () in
-  let real_runtime = Filename.concat root "config/runtime.toml" in
-  provider_entries_in_runtime_toml real_runtime
-  |> List.iter (fun (id, provider_tbl) ->
-    match provider_healthcheck_path provider_tbl with
-    | Some path when String.length path > 0 && path.[0] = '/' -> ()
-    | Some path -> failf "provider %s healthcheck.path must be absolute, got %s" id path
-    | None ->
-        (* Missing healthcheck.path is advisory; the installer skips the ping. *)
-        ())
 ;;
 
 let test_missing_provider_flag_value_errors () =
@@ -1618,12 +1626,12 @@ let () =
         ; test_case "wizard warns when the selected local server is down" `Quick test_wizard_warns_when_selected_local_server_is_down
         ; test_case "non-TTY wizard runs a report-only connectivity check without gating" `Quick test_wizard_nontty_runs_report_only_connectivity_check
         ; test_case "non-TTY connectivity check honors the MASC_INSTALL_NO_PING opt-out" `Quick test_wizard_nontty_connectivity_check_opt_out
+        ; test_case "the wizard pings a declared healthcheck url as written" `Quick test_wizard_pings_the_declared_healthcheck_url
         ; test_case "wizard reports available execution sandboxes" `Quick test_wizard_reports_execution_sandboxes
         ; test_case "wizard auto-selects the single ready source without a terminal" `Quick test_wizard_zero_config_auto_selects_single_ready_source
         ; test_case "wizard skips when no single source is ready" `Quick test_wizard_skips_when_no_single_ready_source
         ; test_case "wizard reports whether a subscription is signed in" `Quick test_wizard_reports_subscription_sign_in
         ; test_case "wizard parses the real runtime.toml catalog" `Quick test_wizard_parses_real_runtime_toml
-        ; test_case "real runtime.toml providers declare healthcheck paths" `Quick test_real_runtime_toml_provider_healthchecks
         ; test_case "--provider requires a value" `Quick test_missing_provider_flag_value_errors
         ; test_case "invalid --sandbox is rejected" `Quick test_invalid_sandbox_profile_rejected
         ; test_case "--sandbox local is rejected" `Quick test_local_sandbox_profile_rejected

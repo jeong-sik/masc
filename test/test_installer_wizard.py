@@ -20,7 +20,7 @@ PROVIDER_IDS=(one two)
 PROVIDER_NAMES=(One Two)
 PROVIDER_KEYS=("" "")
 PROVIDER_ENDPOINTS=(https://one.invalid https://two.invalid)
-PROVIDER_PING_PATHS=(/health /health)
+PROVIDER_PING_URLS=(https://one.invalid/health https://two.invalid/health)
 PROVIDER_DEFAULT_RUNTIME_IDS=(one.model two.model)
 PROVIDER_KINDS=(provider provider)
 PROVIDER_COMMANDS=("" "")
@@ -339,7 +339,8 @@ print('init complete')
             try:
                 body = ('\nPROVIDER_KINDS=(provider)\n'
                         f'PROVIDER_ENDPOINTS=(http://127.0.0.1:{server.server_port})\n'
-                        'PROVIDER_PING_PATHS=(/models)\nprovider_availability_label 0\n')
+                        f'PROVIDER_PING_URLS=(http://127.0.0.1:{server.server_port}/models)\n'
+                        'provider_availability_label 0\n')
                 result, _ = run_shell(body)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), 'authentication required')
@@ -436,7 +437,7 @@ run_wizard "$BASE_PATH"
 
     def test_missing_healthcheck_is_skipped(self):
         result, _ = run_shell('''
-PROVIDER_PING_PATHS=("" "")
+PROVIDER_PING_URLS=("" "")
 if provider_ping_possible 0 ""; then echo false-success; else echo check-unavailable; fi
 ''')
         self.assertEqual(result.returncode, 0, result.stderr)

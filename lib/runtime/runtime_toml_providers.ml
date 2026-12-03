@@ -459,7 +459,6 @@ let usage_read_refresh_key = "refresh-s"
 let usage_read_credit_key = "credit"
 let usage_read_credit_keys = [ "url" ]
 let usage_read_keys = [ "shape"; "url"; usage_read_refresh_key; usage_read_credit_key ]
-let usage_read_url_scheme = "https"
 
 let usage_read_shape_of_string = function
   | "openrouter-key" -> Some Runtime_schema.Openrouter_key
@@ -507,7 +506,7 @@ let usage_read_url_field ~path ~(transport : Runtime_schema.transport) tbl =
   | Ok (Some url) ->
     let uri = Uri.of_string url in
     (match Uri.scheme uri, non_empty_host uri with
-     | Some scheme, Some host when String.equal scheme usage_read_url_scheme ->
+     | Some scheme, Some host when String.equal scheme Runtime_schema.credential_url_scheme ->
        (match transport with
         | Runtime_schema.Cli _ ->
           Error
@@ -536,6 +535,48 @@ let usage_read_url_field ~path ~(transport : Runtime_schema.transport) tbl =
          (error
             (path ^ ".url")
             (Printf.sprintf "url must be an absolute https:// URL, got %S" url)))
+;;
+
+let healthcheck_path_key = "path"
+let healthcheck_url_key = "url"
+let healthcheck_keys = [ healthcheck_path_key; healthcheck_url_key ]
+
+let healthcheck_field ~path tbl key make =
+  match typed_find "a string" path tbl key Otoml.get_string with
+  | Error _ as error -> error
+  | Ok None -> Ok None
+  | Ok (Some raw) ->
+    (match make raw with
+     | Ok healthcheck -> Ok (Some healthcheck)
+     | Error message -> Error (error (path ^ "." ^ key) message))
+;;
+
+(* Unlike usage-read, [url] may name any host: a Runpod Serverless endpoint
+   answers its status on api.runpod.ai, while its own model list starts a
+   paid worker. An [Error] below always means the key is present, so every
+   problem in the table is reported in one load. *)
+let parse_healthcheck ~path healthcheck_tbl entries =
+  let path = path ^ ".healthcheck" in
+  let both = error path "healthcheck declares both path and url; declare one" in
+  let declared =
+    match
+      ( healthcheck_field ~path healthcheck_tbl healthcheck_path_key
+          Runtime_schema.healthcheck_path
+      , healthcheck_field ~path healthcheck_tbl healthcheck_url_key
+          Runtime_schema.healthcheck_url )
+    with
+    | Ok None, Ok None -> Ok None
+    | Ok (Some healthcheck), Ok None | Ok None, Ok (Some healthcheck) ->
+      Ok (Some healthcheck)
+    | Ok (Some _), Ok (Some _) -> Error both
+    | Error errors, Ok None | Ok None, Error errors -> Error errors
+    | Error errors, Ok (Some _) | Ok (Some _), Error errors -> Error (errors @ both)
+    | Error path_errors, Error url_errors -> Error (path_errors @ url_errors @ both)
+  in
+  match unknown_table_keys ~path ~expected:healthcheck_keys entries, declared with
+  | [], declared -> declared
+  | unknown, Ok _ -> Error unknown
+  | unknown, Error errors -> Error (unknown @ errors)
 ;;
 
 let parse_credit_url ~path ~transport ~shape tbl =
@@ -824,27 +865,8 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
        let healthcheck_result =
          match Otoml.find_opt tbl Fun.id [ "healthcheck" ] with
          | None -> Ok None
-         | Some (Otoml.TomlTable _ | Otoml.TomlInlineTable _ as healthcheck_tbl) ->
-           (match
-              typed_find
-                "a string"
-                (path ^ ".healthcheck")
-                healthcheck_tbl
-                "path"
-                Otoml.get_string
-            with
-            | Error _ as error -> error
-            | Ok None -> Ok None
-            | Ok (Some healthcheck_path) when String.length healthcheck_path > 0
-                                           && Char.equal healthcheck_path.[0] '/' ->
-              Ok (Some healthcheck_path)
-            | Ok (Some healthcheck_path) ->
-              Error
-                (error
-                   (path ^ ".healthcheck.path")
-                   (Printf.sprintf
-                      "healthcheck.path must be absolute, got %S"
-                      healthcheck_path)))
+         | Some ((Otoml.TomlTable entries | Otoml.TomlInlineTable entries) as healthcheck_tbl) ->
+           parse_healthcheck ~path healthcheck_tbl entries
          | Some (Otoml.TomlString _) | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _)
          | Some (Otoml.TomlBoolean _) | Some (Otoml.TomlOffsetDateTime _)
          | Some (Otoml.TomlLocalDateTime _) | Some (Otoml.TomlLocalDate _)
@@ -935,7 +957,7 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
         let* truncation = truncation_result in
         let* capabilities = capabilities_result in
         let* enabled_opt = enabled_result in
-        let* healthcheck_path = healthcheck_result in
+        let* healthcheck = healthcheck_result in
         let* connect_timeout_s = connect_timeout_result in
         let* exact_body_timeout_s = exact_body_timeout_result in
         let* is_non_interactive = is_non_interactive_result in
@@ -960,7 +982,7 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
             ; max_context
             ; account_home
             ; capabilities
-            ; healthcheck_path
+            ; healthcheck
             ; headers
             ; connect_timeout_s
             ; exact_body_timeout_s

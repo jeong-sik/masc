@@ -707,8 +707,7 @@ let field_leaf_label ~lang (f : schema_field) =
         ~ko:(Printf.sprintf "커스텀 헤더 (%s)" clean_key)
         ~en:(Printf.sprintf "Header (%s)" clean_key)
   | "healthcheck", "path" -> pick ~ko:"헬스체크 경로" ~en:"Healthcheck Path"
-  | "healthcheck", ("interval-s" | "interval_s") ->
-      pick ~ko:"헬스체크 주기 (초)" ~en:"Check Interval (s)"
+  | "healthcheck", "url" -> pick ~ko:"헬스체크 URL" ~en:"Healthcheck URL"
   | ("usage-read" | "usage_read"), "url" ->
       pick ~ko:"사용량 조회 URL" ~en:"Usage Poll URL"
   | ("usage-read" | "usage_read"), ("kind" | "type") ->

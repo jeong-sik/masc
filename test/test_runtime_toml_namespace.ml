@@ -305,16 +305,76 @@ endpoint = "https://example.invalid"
   | Error errors -> Alcotest.(check bool) "request path typo identifies its provider field"
       true (refused_at "providers.first.request_path" errors)
 
+let healthcheck =
+  Alcotest.testable Runtime_schema.pp_healthcheck Runtime_schema.equal_healthcheck
+
+let healthcheck_or_fail = function
+  | Ok value -> value
+  | Error message -> Alcotest.fail message
+
 let test_provider_fields_are_declared_and_healthcheck_is_retained () =
   let config extra = shared_model ^ provider_named "first" ^
     "[providers.first.healthcheck]\npath = \"/health\"\n" ^ extra ^ "[first.sol]\n" in
   let valid = parse_config (config "") in
-  Alcotest.(check (option string)) "healthcheck remains retained provider metadata"
-    (Some "/health") (List.hd valid.providers).Runtime_schema.healthcheck_path;
+  Alcotest.(check (option healthcheck)) "healthcheck remains retained provider metadata"
+    (Some (healthcheck_or_fail (Runtime_schema.healthcheck_path "/health")))
+    (List.hd valid.providers).Runtime_schema.healthcheck;
   match Runtime_toml.parse_string (config "[providers.first.log]\nlevel = \"debug\"\n") with
   | Ok _ -> Alcotest.fail "undeclared provider log table was accepted"
   | Error errors -> Alcotest.(check bool) "unsupported table has its exact provider path"
       true (refused_at "providers.first.log" errors)
+
+(* A Runpod Serverless endpoint starts a paid worker to answer its own model
+   list and states its status on another host, so [url] may name any https
+   host. The probe sends the provider's key there, so plain http is refused,
+   and a misspelled key is refused rather than falling back to the model list. *)
+let test_healthcheck_names_a_path_or_an_https_url () =
+  let config table =
+    shared_model ^ provider_named "first" ^ "[providers.first.healthcheck]\n" ^ table
+    ^ "[first.sol]\n"
+  in
+  let declared text = (List.hd (parse_config text).providers).Runtime_schema.healthcheck in
+  let status_url = "https://api.runpod.ai/v2/abc123/health" in
+  let status = Some (healthcheck_or_fail (Runtime_schema.healthcheck_url status_url)) in
+  Alcotest.(check (option healthcheck)) "a url on another host is kept as written" status
+    (declared (config (Printf.sprintf "url = %S\n" status_url)));
+  Alcotest.(check (option healthcheck)) "an inline table is read the same way" status
+    (declared
+       (shared_model ^ provider_named "first"
+        ^ Printf.sprintf "healthcheck = { url = %S }\n" status_url
+        ^ "[first.sol]\n"));
+  Alcotest.(check (option healthcheck)) "an empty table declares no healthcheck" None
+    (declared (config ""));
+  List.iter
+    (fun (label, table, field) ->
+      match Runtime_toml.parse_string (config table) with
+      | Ok _ -> Alcotest.failf "%s was accepted" label
+      | Error errors ->
+        Alcotest.(check bool) (label ^ " is refused at " ^ field) true
+          (refused_at field errors))
+    [ ( "a plain http url"
+      , "url = \"http://api.runpod.ai/v2/abc123/health\"\n"
+      , "providers.first.healthcheck.url" )
+    ; ("a url without a host", "url = \"/v2/abc123/health\"\n", "providers.first.healthcheck.url")
+    ; ( "a url with a trailing space"
+      , "url = \"https://api.runpod.ai/v2/abc123/health \"\n"
+      , "providers.first.healthcheck.url" )
+    ; ("a relative path", "path = \"health\"\n", "providers.first.healthcheck.path")
+    ; ( "a path and a url together"
+      , "path = \"/models\"\nurl = \"https://api.runpod.ai/v2/abc123/health\"\n"
+      , "providers.first.healthcheck" )
+    ; ( "a misspelled url key"
+      , "ulr = \"https://api.runpod.ai/v2/abc123/health\"\n"
+      , "providers.first.healthcheck.ulr" )
+    ; ( "another key beside a valid path"
+      , "path = \"/models\"\ninterval-s = 30\n"
+      , "providers.first.healthcheck.interval-s" )
+      (* One load reports every problem: the url is checked although path
+         already failed. *)
+    ; ( "a plain http url beside a mistyped path"
+      , "path = 1\nurl = \"http://api.runpod.ai/v2/abc123/health\"\n"
+      , "providers.first.healthcheck.url" )
+    ]
 
 let test_provider_typos_do_not_hide_behind_explicit_bindings () =
   let config explicit field = shared_model ^ Printf.sprintf {|[providers.first]
@@ -728,6 +788,8 @@ let () =
             test_provider_request_path_survives_unknown_key_validation
         ; Alcotest.test_case "provider fields retain supported healthcheck metadata" `Quick
             test_provider_fields_are_declared_and_healthcheck_is_retained
+        ; Alcotest.test_case "healthcheck names a path or an https url" `Quick
+            test_healthcheck_names_a_path_or_an_https_url
         ; Alcotest.test_case "provider typos cannot hide behind explicit bindings" `Quick
             test_provider_typos_do_not_hide_behind_explicit_bindings
         ; Alcotest.test_case "unknown provider fields in all table forms" `Quick

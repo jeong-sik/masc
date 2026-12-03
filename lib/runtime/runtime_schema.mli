@@ -159,6 +159,33 @@ type usage_read =
   }
 [@@deriving show, eq]
 
+val credential_url_scheme : string
+(** The only scheme a URL that receives the provider's key may use. *)
+
+(** [providers.<id>.healthcheck] — where the dashboard and the installer send
+    their reachability GET, with the provider's own [credentials]. Private, so
+    every path is absolute and every url is a {!credential_url_scheme} URL
+    with a host. *)
+type healthcheck = private
+  | Healthcheck_path of string
+    (** [path]: an absolute path under the endpoint. The endpoint keeps its
+        scheme, host, port and query; this path follows the endpoint's own. *)
+  | Healthcheck_url of string
+    (** [url]: an absolute [https://] URL on any host, probed as written. A
+        provider whose model list wakes a paid worker names a status URL
+        that does not. *)
+[@@deriving show, eq]
+
+val healthcheck_path : string -> (healthcheck, string) result
+(** [Healthcheck_path] of a path that starts with [/]. *)
+
+val healthcheck_url : string -> (healthcheck, string) result
+(** [Healthcheck_url] of an absolute [https://] URL with a host and no
+    whitespace or control character. *)
+
+val healthcheck_probe_url : healthcheck -> endpoint:string -> string
+(** The URL a reachability GET for this healthcheck goes to. *)
+
 type provider =
   { id : string
   ; enabled : bool
@@ -187,7 +214,7 @@ type provider =
     (** Absolute, operator-owned CLI state directory for Claude Code or Codex;
         when omitted they resolve their native account environment. *)
   ; capabilities : capabilities option
-  ; healthcheck_path : string option
+  ; healthcheck : healthcheck option
   ; headers : (string * string) list option
   ; connect_timeout_s : float option
     (** Per-provider bound on the phase before the response headers -- the

@@ -67,6 +67,9 @@ type code_state = {
     (Wire_infra.workspace_scope * string * Wire_infra.workspace_file_content)
     Observed.t;
   file_scroll_offset : int;
+  file_cursor_line : int;
+      (** The open file's cursor, a 0-based line index. Up and Down move it
+          and the view follows; a jump puts it on the target line. *)
   pending_jump_line : (string * int) option;
   files_catalog :
     (Wire_infra.workspace_scope * Wire_infra.workspace_files_catalog) Observed.t;

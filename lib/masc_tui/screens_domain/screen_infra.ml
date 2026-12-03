@@ -3465,6 +3465,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               let bg = Color.of_rgb theme.surface_1 in
               let code_x = vis_rect.x + gutter_w + 1 in
               let code_w = Int.max 0 (vis_rect.w - gutter_w - 1) in
+              let focused = Model.detail_pane_focused ~detail_index:1 model in
               List.iteri
                 (fun local_i segs ->
                   let py = vis_rect.y + local_i in
@@ -3472,13 +3473,27 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     let lnum =
                       Printf.sprintf "%*d " (gutter_w - 1) (skip + local_i + 1)
                     in
+                    (* The cursor's row is painted as the File inspector
+                       paints its target line. *)
+                    let lnum_style, row_bg =
+                      if Int.equal (skip + local_i) code.file_cursor_line then begin
+                        let row_rect =
+                          Rect.make ~x:vis_rect.x ~y:py ~w:vis_rect.w ~h:1
+                        in
+                        H.paint_selected_row_bg ~grid ~clip:vis_rect ~row_rect ~theme
+                          ~focused ();
+                        let rgb = H.selected_row_bg ~theme ~focused in
+                        (H.whisper_style ~theme ~bg:rgb (), Color.of_rgb rgb)
+                      end
+                      else (H.whisper_style ~theme (), bg)
+                    in
                     ignore
                       (H.put_clipped ~grid ~clip:vis_rect ~x:vis_rect.x ~y:py
-                         ~max_w:gutter_w ~style:(H.whisper_style ~theme ()) lnum);
+                         ~max_w:gutter_w ~style:lnum_style lnum);
                     if code_w > 0 then
                       ignore
                         (Code_lexer.draw_row ~clip:vis_rect grid ~x:code_x ~y:py
-                           ~max_w:code_w ~theme ~bg segs)
+                           ~max_w:code_w ~theme ~bg:row_bg segs)
                   end)
                 (Store_scroll.drop skip rows |> H.safe_take vis_rect.h)
             end)

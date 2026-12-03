@@ -149,42 +149,40 @@ harness_wait_for_health() {
   return 1
 }
 
-harness_mint_admin_token() {
+# Issues a scoped PAT for the workspace's local operator with `masc mcp-config`
+# and prints it. Before the server starts, the command bootstraps the
+# workspace offline; while the server runs, it asks the server. The PAT carries
+# Read_state, Invoke_model, Use_tool and Manage_own_keeper. It never gets
+# CanAdmin: an Admin route needs the operator session (`masc login`).
+harness_issue_operator_pat() {
   local server_exe="$1"
   local port="$2"
   local base_path="$3"
-  local agent="${4:-contract-harness-admin}"
-  local token_json token
+  local env_name="MASC_HARNESS_PAT"
+  local config token
 
   if [[ ! -x "$server_exe" ]]; then
-    echo "server executable missing for auth bootstrap: $server_exe" >&2
-    return 1
-  fi
-  if ! command -v jq >/dev/null 2>&1; then
-    echo "jq is required for auth bootstrap token extraction" >&2
+    echo "server executable missing for the operator PAT: $server_exe" >&2
     return 1
   fi
 
-  if ! token_json="$(
+  if ! config="$(
     env -u MCP_TOKEN -u MCP_AUTH_TOKEN -u MASC_ADMIN_TOKEN -u MASC_TOKEN \
       MASC_BASE_PATH="$base_path" \
-      "$server_exe" login \
+      "$server_exe" mcp-config \
       --base-path "$base_path" \
       --host 127.0.0.1 \
       --port "$port" \
-      --agent "$agent" \
-      --role admin \
-      --client-env MCP_TOKEN \
-      --no-expiry \
-      --json
+      --client env \
+      --client-env "$env_name"
   )"; then
-    echo "failed to mint harness admin token for base_path=$base_path" >&2
+    echo "masc mcp-config failed for base_path=$base_path" >&2
     return 1
   fi
 
-  token="$(printf '%s\n' "$token_json" | jq -r '.bearer_token // empty')"
+  token="$(printf '%s\n' "$config" | sed -n "s/^export ${env_name}='\(mpat_[^']*\)'\$/\1/p")"
   if [[ -z "$token" ]]; then
-    echo "login output did not include bearer_token for base_path=$base_path" >&2
+    echo "masc mcp-config printed no PAT for base_path=$base_path" >&2
     return 1
   fi
   printf '%s\n' "$token"

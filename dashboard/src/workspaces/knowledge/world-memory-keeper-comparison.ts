@@ -1,10 +1,10 @@
 import './world-memory-keeper-comparison.css'
 import { html } from 'htm/preact'
-import { useMemo } from 'preact/hooks'
+import { useMemo, useState } from 'preact/hooks'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { labelForWorldEdgeKind, type WorldMemoryEdge } from './memory-graph-model'
 import { asNonEmptyString, type WorldClaimRow } from './types'
-import { WorldMemoryDirectRequests, type DirectRequestAccess } from './world-memory-direct-requests'
+import { WorldMemoryDirectRequestComparison, type DirectRequestAccess, type DirectRequestPair } from './world-memory-direct-requests'
 import { projectWorldMemoryKeeperEvidence, type WorldMemoryKeeperRelation } from './world-memory-keeper-evidence'
 import type { WorldMemoryRelationRevisionRef } from './world-memory-chronology-model'
 import type { indexWorldMemoryParticipation } from './world-memory-participation'
@@ -99,6 +99,7 @@ export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
   const { participation, edges, visibleClaimIds, claims, selectedClaimId, onOpenClaim, onOpenRelation, onChange, state } = props
   const { pair, evidenceView, page } = state
   const [first, second] = pair
+  const [directPair, setDirectPair] = useState<DirectRequestPair | null>(null)
   const firstAvailable = participation.byKeeper.has(first) ? first : ''
   const secondAvailable = participation.byKeeper.has(second) ? second : ''
   const claimById = useMemo(() => new Map(claims.map((claim) => [claim.claimId, claim])), [claims])
@@ -134,7 +135,7 @@ export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
           <p>${activeView === 'direct' ? '선택한 방향의 요청을 접수 시각순으로 봅니다.' :
             '현재 지도 범위에서 공동 기여와 기록된 기억 관계를 비교합니다.'}</p>
         </div>
-        <div class="wk-comparison-pair">
+        ${activeView !== 'direct' && html`<div class="wk-comparison-pair">
           ${[firstAvailable, secondAvailable].map((value, index) => html`
             <label key=${index}>
               <span>${index === 0 ? '첫 번째 Keeper' : '두 번째 Keeper'}</span>
@@ -147,21 +148,25 @@ export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
               </select>
             </label>
           `)}
-        </div>
+        </div>`}
       </div>
-      ${evidence && html`
-        <div class="wk-comparison-views" role="group" aria-label="관계 근거 종류">
-          <button type="button" class="mg-cat-chip" aria-pressed=${activeView === 'shared'} onClick=${() => chooseView('shared')}>
-            공동 기여 <strong>${evidence.sharedClaimIds.length.toLocaleString()}</strong>
-          </button>
-          <button type="button" class="mg-cat-chip" aria-pressed=${activeView === 'relations'} onClick=${() => chooseView('relations')}>
-            기억 관계 <strong>${evidence.relations.length.toLocaleString()}</strong>
-          </button>
-          <button type="button" class="mg-cat-chip" aria-pressed=${activeView === 'direct'} onClick=${() => chooseView('direct')}>직접 요청</button>
-        </div>
-        ${activeView === 'direct' ? html`
-          <${WorldMemoryDirectRequests} key=${JSON.stringify(pair)} pair=${pair} access=${props.directRequestAccess} />
-        ` : records === 0 ? html`<p class="wk-comparison-empty" role="status">
+      <div class="wk-comparison-views" role="group" aria-label="관계 근거 종류">
+        <button type="button" class="mg-cat-chip" aria-pressed=${activeView === 'shared'} onClick=${() => chooseView('shared')}>
+          공동 기여 ${evidence && html`<strong>${evidence.sharedClaimIds.length.toLocaleString()}</strong>`}
+        </button>
+        <button type="button" class="mg-cat-chip" aria-pressed=${activeView === 'relations'} onClick=${() => chooseView('relations')}>
+          기억 관계 ${evidence && html`<strong>${evidence.relations.length.toLocaleString()}</strong>`}
+        </button>
+        <button type="button" class="mg-cat-chip" aria-pressed=${activeView === 'direct'} onClick=${() => chooseView('direct')}>직접 요청</button>
+      </div>
+      ${activeView === 'direct' ? html`
+        <${WorldMemoryDirectRequestComparison} pair=${directPair ?? pair} onChange=${setDirectPair} access=${props.directRequestAccess} />
+      ` : !evidence ? html`
+        <p class="wk-comparison-empty" role="status">${participation.keepers.length < 2
+          ? '공개 기억을 비교할 Keeper가 두 명 이상 필요합니다.'
+          : '공개 기억을 비교할 Keeper 두 명을 선택하세요.'}</p>
+      ` : html`
+        ${records === 0 ? html`<p class="wk-comparison-empty" role="status">
           ${activeView === 'shared' ? '이 범위에서 두 Keeper가 함께 기여한 기억이 없습니다.' : '이 범위에서 두 Keeper의 기억 사이에 기록된 관계가 없습니다.'}
         </p>` : html`
           <ul key=${JSON.stringify([firstAvailable, secondAvailable, activeView, currentPage])}

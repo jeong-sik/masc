@@ -217,6 +217,7 @@ closes = []
 references = []
 hold_references = False
 held_references = []
+process_ids = []
 reference_checks = []
 # Answers the client sent to this server's own requests, keyed by the
 # serialized id so 7 and "7" stay apart.
@@ -227,7 +228,7 @@ def send(value):
     sys.stdout.buffer.write(('Content-Length: %d\r\n\r\n' % len(body)).encode() + body)
     sys.stdout.buffer.flush()
 def state():
-    return dict(versions=versions, closes=closes, references=references)
+    return dict(versions=versions, closes=closes, references=references, process_ids=process_ids)
 def answer(ident):
     send(dict(id=ident, result=state()))
 def diagnostics(uri, version):
@@ -254,6 +255,7 @@ while True:
     method = msg.get('method')
     params = msg.get('params') or {}
     if method == 'initialize':
+        process_ids.append(params.get('processId'))
         send(dict(id=msg['id'], result=dict(capabilities={})))
     elif method == 'textDocument/didOpen':
         active = dict(params['textDocument'], analyzed=False)
@@ -452,6 +454,58 @@ let test_error_answer_is_not_a_disconnect () = with_analysis_server (fun _sw poo
   check bool "the server that answered with an error keeps serving" true (before == after))
 ;;
 
+(* A borrowed process runs where its lender put it; here the lender is the
+   test, holding the pipes the way a sandbox stdio session holds its flows.
+   The pool must give the process back -- reader stopped, nothing closed --
+   while the lender still holds both flows open, and only the lender's close
+   ends the server. A reader that waited for end of stdout would hang
+   [with_borrowed] until the deadline below. *)
+let borrowed_return_deadline_sec = 10.0
+
+let test_borrowed_session () =
+  let root=temp_dir "masc-lsp-borrowed" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
+    let script=Filename.concat root "server.py" in
+    Out_channel.with_open_bin script (fun channel -> output_string channel analysis_server);
+    Eio_main.run (fun env ->
+      let clock=Eio.Stdenv.clock env in
+      let mgr=Eio.Stdenv.process_mgr env in
+      Eio.Switch.run (fun sw ->
+        let stdin_r,stdin_w=Eio.Process.pipe ~sw mgr in
+        let stdout_r,stdout_w=Eio.Process.pipe ~sw mgr in
+        let child=Eio.Process.spawn ~sw mgr ~stdin:stdin_r ~stdout:stdout_w ["python3";script] in
+        Eio.Flow.close stdin_r;
+        Eio.Flow.close stdout_w;
+        let proc=Lsp_process_manager.borrowed ~lang_id:"python"
+            ~to_server:(stdin_w :> Eio.Flow.sink_ty Eio.Std.r)
+            ~from_server:(stdout_r :> Eio.Flow.source_ty Eio.Std.r) in
+        let returned=Eio.Time.with_timeout_exn clock borrowed_return_deadline_sec (fun () ->
+          Lsp_workspace_pool.with_borrowed ~clock ~language:Lsp_process_manager.Python
+            ~workspace_root:root proc (fun pool ->
+              let state=analysis_control pool root "proof/state" in
+              let other=Lsp_workspace_pool.ensure pool ~language:Lsp_process_manager.Python
+                  ~workspace_root:(Filename.concat root "other") in
+              state,other)) in
+        (match returned with
+         | Error error -> failf "%a" Lsp_workspace_pool.pp_error error
+         | Ok (state,other) ->
+           check bool "initialize sends a null processId for a borrowed server" true
+             (Yojson.Safe.Util.(state |> member "process_ids" |> to_list) = [`Null]);
+           check bool "a pool over a borrowed session starts no server of its own" true
+             (match other with
+              | Error (Lsp_workspace_pool.Server_failed
+                  { failure = Lsp_workspace_pool.Server_disconnected _; _ }) -> true
+              | Error (Lsp_workspace_pool.Server_failed
+                  { failure = Lsp_workspace_pool.(Server_not_started _ | Request_timed_out _
+                                             | Server_answered_error _); _ }
+                      | Lsp_workspace_pool.Server_unavailable _)
+              | Ok _ -> false));
+        Eio.Flow.close stdin_w;
+        Eio.Flow.close stdout_r;
+        check bool "the server ends when its lender closes its stdin" true
+          (match Eio.Process.await child with `Exited 0 -> true | `Exited _ | `Signaled _ -> false))))
+;;
+
 (* The request itself is pending when the server's stdout ends: the server
    reads it and exits without an answer. The router's reader rejects it, and
    the pool names that a disconnect, not an answer. *)
@@ -586,7 +640,8 @@ let test_cancel_queued_writer_preserves_active_frame () = with_analysis_server (
    | Ok _ | Error _ -> fail "queued write cancellation must propagate");
   (match proc.Lsp_process_manager.session with
    | Lsp_process_manager.Host_process { proc = child; _ } ->
-     Eio.Process.signal child Sys.sigusr1);
+     Eio.Process.signal child Sys.sigusr1
+   | Lsp_process_manager.Borrowed _ -> fail "the analysis server is spawned on this host");
   check bool "cancelling an unstarted writer cannot retire the active frame owner" true
     (match Eio.Promise.await active with Ok (Ok _) -> true | Ok (Error _) | Error _ -> false))
 ;;
@@ -734,6 +789,7 @@ let () =
         ; test_case "process exit fails the waiting read" `Quick test_analysis_process_exit
         ; test_case "an error answer is not a disconnect" `Quick test_error_answer_is_not_a_disconnect
         ; test_case "an unanswered request ends as a disconnect" `Quick test_unanswered_request_ends_as_a_disconnect
+        ; test_case "a borrowed session is returned unclosed" `Quick test_borrowed_session
         ; test_case "concurrent References retain their document owners" `Quick test_concurrent_reference_documents
         ; test_case "peer EOF preserves another process request" `Quick test_other_process_exit_preserves_request
         ; test_case "a blocked writer does not hold another process" `Quick test_blocked_writer_does_not_hold_other_process

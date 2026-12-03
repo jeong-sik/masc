@@ -82,6 +82,26 @@ val with_pool
   -> (t -> 'a)
   -> 'a
 
+(** [with_borrowed ~clock ~language ~workspace_root proc f] runs [f] with a
+    pool that holds only [proc], a process over lent flows
+    ({!Lsp_process_manager.borrowed}). The pool reads its output and runs
+    [initialize] ([processId] is [null]: the server does not run where this
+    process does) and [initialized], then calls [f].
+
+    The pool starts no server of its own. {!ensure} for another language or
+    root, or after [proc] has disconnected, fails with [Server_disconnected].
+
+    On return, whether [f] returned or raised, [proc] is shut down: its reader
+    stops and no flow is closed, so the lender may then close them. [Error] is
+    a failed [initialize]; [f] is not called then. *)
+val with_borrowed
+  :  clock:float Eio.Time.clock_ty Eio.Resource.t
+  -> language:Lsp_process_manager.language
+  -> workspace_root:string
+  -> Lsp_process_manager.lsp_process
+  -> (t -> 'a)
+  -> ('a, error) result
+
 (** The language server for [(lang_id, workspace_root)], started and
     initialized on first use. Two calls with the same pair get the same
     process; a call with a different root gets a different one.

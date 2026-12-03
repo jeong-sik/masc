@@ -194,6 +194,7 @@ let start_response_reader
   let fiber_promise =
     Eio.Fiber.fork_promise ~sw (fun () ->
       try
+        Lsp_process_manager.read_until_released proc @@ fun () ->
         while true do
           let raw = Lsp_process_manager.read_message proc.from_server in
           let json = Yojson.Safe.from_string raw in

@@ -1,5 +1,6 @@
 import { html } from 'htm/preact'
-import { useEffect, useId, useState } from 'preact/hooks'
+import { useEffect, useId, useMemo, useState } from 'preact/hooks'
+import type { AutomaticMemoryDigest } from '../../api/dashboard-provider-input'
 import { isRecord } from '../../components/common/normalize'
 import { apiGet } from '../../core/transport'
 
@@ -9,12 +10,18 @@ export interface CapturedReply {
   readonly onOpenSourceTurn?: (turnRef: string) => void
 }
 
-type FormationTarget = CapturedReply & {
+type SearchIdentity = {
   readonly index: number
   readonly retrievalId: string
   readonly memoryId: string
   readonly factVersion: string
 }
+
+type FormationTarget = CapturedReply & SearchIdentity
+type FormationSource = Pick<CapturedReply, 'keeper' | 'turnRef'> & (
+  | ({ readonly kind: 'search' } & SearchIdentity)
+  | { readonly kind: 'automatic'; readonly digest: AutomaticMemoryDigest }
+)
 
 const EVENT_LABELS = {
   recorded: '기억에 기록',
@@ -34,19 +41,20 @@ interface Formation {
   readonly events: readonly FormationEvent[]
 }
 
+type FormationResult =
+  | { readonly kind: 'search'; readonly formation: Formation }
+  | { readonly kind: 'automatic'; readonly facts: readonly {
+      readonly claim: string | null
+      readonly formation: Formation
+    }[] }
+
 function isEventKind(value: unknown): value is FormationEvent['kind'] {
   return typeof value === 'string' && Object.hasOwn(EVENT_LABELS, value)
 }
 
-function decodeFormation(raw: unknown, target: Pick<FormationTarget, 'retrievalId' | 'memoryId' | 'factVersion'>): Formation {
-  if (!isRecord(raw)
-    || raw.schema !== 'masc.reply-memory-formation.v1'
-    || raw.retrieval_id !== target.retrievalId
-    || raw.memory_id !== target.memoryId
-    || raw.fact_version !== target.factVersion
-    || (raw.status !== 'complete' && raw.status !== 'partial' && raw.status !== 'unavailable')
-    || !Array.isArray(raw.events)) {
-    throw new Error('memory formation response does not match the selected capture')
+function decodeChronology(raw: Record<string, unknown>): Formation {
+  if ((raw.status !== 'complete' && raw.status !== 'partial' && raw.status !== 'unavailable') || !Array.isArray(raw.events)) {
+    throw new Error('invalid memory formation chronology')
   }
 
   const events = raw.events.map((event: unknown): FormationEvent => {
@@ -65,15 +73,54 @@ function decodeFormation(raw: unknown, target: Pick<FormationTarget, 'retrievalI
   return { status: raw.status, events: events.sort((a, b) => a.instant.getTime() - b.instant.getTime()) }
 }
 
-function formationPath(target: FormationTarget): string {
-  const query = new URLSearchParams({
-    turn_ref: target.turnRef,
-    index: String(target.index),
-    retrieval_id: target.retrievalId,
-    memory_id: target.memoryId,
-    fact_version: target.factVersion,
-  })
-  return `/api/v1/keepers/${encodeURIComponent(target.keeper)}/provider-input/memory-formation?${query}`
+function decodeFormation(raw: unknown, source: FormationSource): FormationResult {
+  if (!isRecord(raw)) throw new Error('invalid memory formation response')
+  if (source.kind === 'search') {
+    if (raw.schema !== 'masc.reply-memory-formation.v1'
+      || raw.retrieval_id !== source.retrievalId
+      || raw.memory_id !== source.memoryId
+      || raw.fact_version !== source.factVersion) {
+      throw new Error('memory formation response does not match the selected capture')
+    }
+    return { kind: 'search', formation: decodeChronology(raw) }
+  }
+  const { partIndex, snapshotRevision, facts } = source.digest
+  const received = raw.facts
+  if (raw.schema !== 'masc.reply-automatic-memory-formation.v1'
+    || raw.turn_ref !== source.turnRef
+    || raw.part_index !== partIndex
+    || raw.snapshot_revision !== snapshotRevision
+    || !Array.isArray(received)
+    || received.length !== facts.length) {
+    throw new Error('automatic memory formation response does not match the selected capture')
+  }
+  return {
+    kind: 'automatic',
+    facts: facts.map((expected, index) => {
+      const fact: unknown = received[index]
+      if (!isRecord(fact)
+        || fact.memory_id !== expected.memoryId
+        || fact.fact_version !== expected.factVersion
+        || (fact.claim !== null && typeof fact.claim !== 'string')) {
+        throw new Error('automatic memory formation fact does not match the selected capture')
+      }
+      return { claim: fact.claim, formation: decodeChronology(fact) }
+    }),
+  }
+}
+
+function formationPath(source: FormationSource): string {
+  const query = new URLSearchParams({ turn_ref: source.turnRef })
+  if (source.kind === 'automatic') {
+    query.set('origin', 'automatic_digest')
+    query.set('index', String(source.digest.partIndex))
+  } else {
+    query.set('index', String(source.index))
+    query.set('retrieval_id', source.retrievalId)
+    query.set('memory_id', source.memoryId)
+    query.set('fact_version', source.factVersion)
+  }
+  return `/api/v1/keepers/${encodeURIComponent(source.keeper)}/provider-input/memory-formation?${query}`
 }
 
 const DAY = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium' })
@@ -127,29 +174,42 @@ function FormationChronology({ formation, onOpenSourceTurn }: {
 type FormationRead =
   | { readonly kind: 'loading' }
   | { readonly kind: 'failed' }
-  | { readonly kind: 'ready'; readonly formation: Formation }
+  | { readonly kind: 'ready'; readonly result: FormationResult }
 
-function FormationReadout({ target }: { readonly target: FormationTarget }) {
+function FormationReadout({ source, onOpenSourceTurn }: {
+  readonly source: FormationSource
+  readonly onOpenSourceTurn?: CapturedReply['onOpenSourceTurn']
+}) {
   const [read, setRead] = useState<FormationRead>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
-  const path = formationPath(target)
-  const { retrievalId, memoryId, factVersion } = target
 
   useEffect(() => {
     const controller = new AbortController()
-    void apiGet<Formation>(path, {
+    void apiGet<FormationResult>(formationPath(source), {
       signal: controller.signal,
-      decode: (raw) => decodeFormation(raw, { retrievalId, memoryId, factVersion }),
+      decode: (raw) => decodeFormation(raw, source),
     }).then((result) => {
       if (controller.signal.aborted) return
-      setRead(result.ok ? { kind: 'ready', formation: result.value } : { kind: 'failed' })
+      setRead(result.ok ? { kind: 'ready', result: result.value } : { kind: 'failed' })
     })
     return () => controller.abort()
-  }, [path, retrievalId, memoryId, factVersion, attempt])
+  }, [source, attempt])
 
-  if (read.kind === 'ready') return html`<${FormationChronology}
-    formation=${read.formation} onOpenSourceTurn=${target.onOpenSourceTurn}
-  />`
+  if (read.kind === 'ready') {
+    if (read.result.kind === 'search') return html`<${FormationChronology}
+      formation=${read.result.formation} onOpenSourceTurn=${onOpenSourceTurn}
+    />`
+    return html`
+      <ul class="kpt-formation-facts" role="list" aria-label="자동 기억의 형성 기록">
+        ${read.result.facts.map(({ claim, formation }, index) => html`
+          <li key=${index}>
+            <p class="kpt-formation-claim">${claim ?? '내용을 확인할 수 없는 기억'}</p>
+            <${FormationChronology} formation=${formation} onOpenSourceTurn=${onOpenSourceTurn} />
+          </li>
+        `)}
+      </ul>
+    `
+  }
   if (read.kind === 'loading') return html`<p class="kpt-formation-note" role="status">형성 기록을 불러오는 중…</p>`
   return html`
     <p class="kpt-formation-note" role="alert">형성 기록을 읽지 못했어요.</p>
@@ -160,7 +220,10 @@ function FormationReadout({ target }: { readonly target: FormationTarget }) {
   `
 }
 
-export function KeeperReplyMemoryFormation({ target }: { readonly target: FormationTarget }) {
+function FormationDisclosure({ source, onOpenSourceTurn }: {
+  readonly source: FormationSource
+  readonly onOpenSourceTurn?: CapturedReply['onOpenSourceTurn']
+}) {
   const regionId = useId()
   const [open, setOpen] = useState(false)
   return html`
@@ -173,8 +236,29 @@ export function KeeperReplyMemoryFormation({ target }: { readonly target: Format
         onClick=${() => setOpen(!open)}
       >형성 기록</button>
       <div id=${regionId} hidden=${!open} class="kpt-formation-detail">
-        ${open && html`<${FormationReadout} target=${target} />`}
+        ${open && html`<${FormationReadout} source=${source} onOpenSourceTurn=${onOpenSourceTurn} />`}
       </div>
     </div>
   `
+}
+
+export function KeeperReplyMemoryFormation({ target }: { readonly target: FormationTarget }) {
+  const { keeper, turnRef, index, retrievalId, memoryId, factVersion, onOpenSourceTurn } = target
+  const source = useMemo<FormationSource>(
+    () => ({ kind: 'search', keeper, turnRef, index, retrievalId, memoryId, factVersion }),
+    [keeper, turnRef, index, retrievalId, memoryId, factVersion],
+  )
+  return html`<${FormationDisclosure} source=${source} onOpenSourceTurn=${onOpenSourceTurn} />`
+}
+
+export function KeeperAutomaticMemoryFormation({ capturedReply, digest }: {
+  readonly capturedReply: CapturedReply
+  readonly digest: AutomaticMemoryDigest
+}) {
+  const { keeper, turnRef, onOpenSourceTurn } = capturedReply
+  const source = useMemo<FormationSource>(
+    () => ({ kind: 'automatic', keeper, turnRef, digest }),
+    [keeper, turnRef, digest],
+  )
+  return html`<${FormationDisclosure} source=${source} onOpenSourceTurn=${onOpenSourceTurn} />`
 }

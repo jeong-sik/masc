@@ -149,7 +149,7 @@ let project_model_input ~base_path ~gate_replay_evidence messages =
    Keeper's playground root. The observation asks that function the same two
    questions, so a relative [repos/…] path under a [cwd] lands where the tool
    read it, and a Docker container path maps onto the same mount. *)
-let observation_attribution_for_tool_input ~config ~meta input =
+let observation_attribution_for_tool_input ~config ~meta ~tool_name input =
   let host_path ?host_cwd visible =
     Keeper_tool_shared_runtime.host_path_of_keeper_visible_path
       ~config
@@ -157,9 +157,15 @@ let observation_attribution_for_tool_input ~config ~meta input =
       ?host_cwd
       visible
   in
-  match Tool_input_path.tool_input_file_path input with
-  | None -> Agent_observation.Pathless
-  | Some visible ->
+  match
+    Keeper_tool_call_endpoint.named_by_logged_call ~base_path:config.Workspace.base_path
+      ~keeper_name:meta.Keeper_meta_contract.name ~tool_name input
+    , Tool_input_path.tool_input_file_path input
+  with
+  (* A call that named another endpoint works in the copy of the Keeper's
+     tree that endpoint holds, so it names no document of this workspace. *)
+  | Some (_ : string), (Some _ | None) | None, None -> Agent_observation.Pathless
+  | None, Some visible ->
     let host_cwd = host_path (Safe_ops.json_string ~default:"" "cwd" input) in
     (match host_path ?host_cwd visible with
      | None -> Agent_observation.Pathless
@@ -471,8 +477,8 @@ let assemble_hooks
         ~tool_result_commit_required:ctx.tool_result_commit_required
         ?on_tool_result_ready:ctx.on_tool_result_ready
         ?trajectory_acc
-        ~attribute_tool_input:(fun input ->
-          observation_attribution_for_tool_input ~config ~meta:!meta_ref input)
+        ~attribute_tool_input:(fun ~tool_name input ->
+          observation_attribution_for_tool_input ~config ~meta:!meta_ref ~tool_name input)
         ~on_tool_executed:
           (fun
             ~tool_name ~input ~output_text ~execution_evidence ~observation:_ ~success ~duration_ms

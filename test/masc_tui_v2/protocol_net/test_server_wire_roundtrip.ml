@@ -1362,6 +1362,7 @@ let server_change_label (row : Change.t) =
     | Change.In_repo { relative_path; _ } -> relative_path
     | Change.In_bundle { bundle_path } -> "bundle:" ^ bundle_path
     | Change.At_absolute_path { path } -> "absolute:" ^ path
+    | Change.On_endpoint { endpoint; path } -> "endpoint:" ^ endpoint ^ ":" ^ path
   in
   Printf.sprintf "%s %s @%s ok=%b" path kind row.keeper row.succeeded
 

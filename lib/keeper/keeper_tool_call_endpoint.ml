@@ -46,6 +46,14 @@ let resolve ~(config : Workspace.config) ~(meta : keeper_meta) ~requested =
   | (Docker | Micro_vm), Some requested -> Error (requires_remote_ssh ~meta requested)
 ;;
 
+(* A call that spells out the Keeper's own endpoint runs where a call that
+   names nothing runs, so it names no other endpoint. *)
+let another_endpoint ~base_path ~keeper_name = function
+  | None -> None
+  | Some name ->
+    if Keeper_sandbox_ssh.is_own_endpoint ~base_path ~keeper_name name then None else Some name
+;;
+
 type read_route =
   { authority : Keeper_sandbox_remote_lane.read_authority option
   ; named : string option
@@ -66,11 +74,14 @@ let read_route ~config ~meta ~args captured =
       }
   | None, _ ->
     let* declaration = resolve ~config ~meta ~requested in
+    let named =
+      another_endpoint ~base_path:config.base_path ~keeper_name:meta.name requested
+    in
     (match declaration with
-     | None -> Ok { authority = None; named = requested }
+     | None -> Ok { authority = None; named }
      | Some declaration ->
        Keeper_sandbox_remote_lane.ssh_read_authority ~config ~meta declaration
-       |> Result.map (fun authority -> { authority = Some authority; named = requested })
+       |> Result.map (fun authority -> { authority = Some authority; named })
        |> Result.map_error (fun detail ->
          { class_ = Tool_result.Dependency_unavailable; detail }))
 ;;
@@ -111,7 +122,10 @@ let write_route ?turn_sandbox_factory ?approved_endpoint_matches ~(config : Work
       let cwd = Keeper_sandbox.host_root_abs_of_meta ~config meta in
       unavailable (Keeper_sandbox_remote_lane.endpoint ?turn_sandbox_factory ~config ~meta ~cwd ())
   in
-  Ok { endpoint; named = requested }
+  Ok
+    { endpoint
+    ; named = another_endpoint ~base_path:config.base_path ~keeper_name:meta.name requested
+    }
 ;;
 
 let host_tree_write ~(meta : keeper_meta) ~args =
@@ -120,4 +134,86 @@ let host_tree_write ~(meta : keeper_meta) ~args =
   match requested with
   | None -> Ok ()
   | Some requested -> Error (requires_remote_ssh ~meta requested)
+;;
+
+module Descriptor = Keeper_tool_descriptor
+
+(* Every handler is listed, so a new one says here whether its calls can
+   name an endpoint. *)
+let handler_settles_endpoint = function
+  | Descriptor.Tool_execute
+  | Descriptor.Tool_search_files
+  | Descriptor.Tool_read_file
+  | Descriptor.Tool_edit_file
+  | Descriptor.Tool_write_file -> true
+  | Descriptor.Tool_lane_addon (_ : Lane_addon_tool_export.t)
+  | Descriptor.Tool_lane_status
+  | Descriptor.Tool_tools_list
+  | Descriptor.Tool_capability_search
+  | Descriptor.Tool_context_status
+  | Descriptor.Tool_peer_artifact
+  | Descriptor.Tool_artifact_read
+  | Descriptor.Tool_skill_validate
+  | Descriptor.Tool_artifact_draft
+  | Descriptor.Tool_artifact_publish
+  | Descriptor.Tool_skill_publish
+  | Descriptor.Tool_workspace_memory_read
+  | Descriptor.Tool_memory_search
+  | Descriptor.Tool_memory_select
+  | Descriptor.Tool_memory_retract
+  | Descriptor.Tool_memory_write
+  | Descriptor.Tool_constitution_write
+  | Descriptor.Tool_constitution_read
+  | Descriptor.Tool_constitution_remove
+  | Descriptor.Tool_wiki_search
+  | Descriptor.Tool_wiki_read
+  | Descriptor.Tool_surface_read
+  | Descriptor.Tool_surface_post
+  | Descriptor.Tool_surface_react
+  | Descriptor.Tool_surface_start_thread
+  | Descriptor.Tool_ide_annotate
+  | Descriptor.Tool_voice_dispatch
+  | Descriptor.Tool_task_dispatch
+  | Descriptor.Tool_board_dispatch
+  | Descriptor.Tool_masc_task_dispatch
+  | Descriptor.Tool_masc_plan_dispatch
+  | Descriptor.Tool_masc_run_dispatch
+  | Descriptor.Tool_masc_agent_dispatch
+  | Descriptor.Tool_masc_workspace_dispatch
+  | Descriptor.Tool_masc_misc_dispatch
+  | Descriptor.Tool_web_search
+  | Descriptor.Tool_web_fetch
+  | Descriptor.Tool_browser_tabs
+  | Descriptor.Tool_browser_read
+  | Descriptor.Tool_browser_session
+  | Descriptor.Tool_browser_goto
+  | Descriptor.Tool_browser_act
+  | Descriptor.Tool_browser_interact
+  | Descriptor.Tool_masc_agent_timeline_dispatch
+  | Descriptor.Tool_masc_schedule_dispatch
+  | Descriptor.Tool_keeper_job_dispatch
+  | Descriptor.Tool_keeper_code_query_dispatch
+  | Descriptor.Tool_analyze_image
+  | Descriptor.Tool_generate_image
+  | Descriptor.Tool_masc_file_dispatch
+  | Descriptor.Tool_masc_fusion_decision
+  | Descriptor.Tool_masc_fusion_dispatch
+  | Descriptor.Tool_masc_fusion_status
+  | Descriptor.Tool_masc_keeper_dispatch
+  | Descriptor.Tool_masc_local_runtime_dispatch
+  | Descriptor.Tool_masc_wiki_dispatch
+  | Descriptor.Tool_music_render
+  | Descriptor.Tool_read_image
+  | Descriptor.Tool_receipt_wait -> false
+;;
+
+let named_by_logged_call ~base_path ~keeper_name ~tool_name input =
+  match Keeper_tool_descriptor_resolution.descriptor_for_tool_name tool_name with
+  | Some descriptor when handler_settles_endpoint descriptor.Descriptor.runtime_handler ->
+    (match requested input with
+     | Ok named -> another_endpoint ~base_path ~keeper_name named
+     (* The handler refuses a malformed [endpoint] before it reaches
+        anything, so that call named none. *)
+     | Error (_ : string) -> None)
+  | Some (_ : Descriptor.t) | None -> None
 ;;

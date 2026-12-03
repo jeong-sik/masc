@@ -168,7 +168,7 @@ let repository_activity_json ~repo_id ~window_hours =
   let tally = Keeper_tool_call_log.file_change_tally ~window_hours () in
   let in_repo = function
     | Keeper_tool_call_file_change.In_repo location -> String.equal location.repo_id repo_id
-    | In_bundle _ | At_absolute_path _ -> false in
+    | In_bundle _ | At_absolute_path _ | On_endpoint _ -> false in
   let changes = List.filter (fun (row : Keeper_tool_call_file_change.t) -> in_repo row.location) tally.changes in
   let incomplete, unattributed = List.fold_left (fun (known, unknown) row ->
       match row.Keeper_tool_call_file_change.ur_location with

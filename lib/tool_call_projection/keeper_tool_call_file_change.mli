@@ -37,6 +37,15 @@ type location =
           40 of 568 changes over 2026-08-22..24 arrive this way, and folding
           them in would have every one of them read as a path under a bundle
           root they do not sit in. *)
+  | On_endpoint of {
+      endpoint : string;
+      path : string;
+    }
+      (** The call named a registered SSH endpoint, so the change is in the
+          copy of the keeper's tree that endpoint holds. [path] is the path
+          the call gave. It is not resolved against the keeper's own clones:
+          the file of that name in the keeper's workspace did not change, so
+          {!for_repo_file} never returns this change. *)
 
 type kind =
   | Edited of {

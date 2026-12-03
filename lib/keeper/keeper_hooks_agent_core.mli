@@ -270,7 +270,7 @@ val make_hooks :
   ?on_after_turn_response:(response:Agent_core.Types.api_response -> unit) ->
   ?on_agent_core_response_usage:(task_id:string option -> response_id:string -> ordinal:int -> model:string ->
                                  Keeper_usage_resolution.sample option -> unit) ->
-  ?attribute_tool_input:(Yojson.Safe.t -> Agent_observation.attribution) ->
+  ?attribute_tool_input:(tool_name:string -> Yojson.Safe.t -> Agent_observation.attribution) ->
   ?on_tool_executed:(tool_name:string ->
                      input:Yojson.Safe.t ->
                      output_text:string ->

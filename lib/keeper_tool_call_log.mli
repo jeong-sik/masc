@@ -193,10 +193,12 @@ val action_radius_json_for_call :
   input:Yojson.Safe.t ->
   duration_ms:float ->
   ?error:string ->
+  ?endpoint:string ->
   unit ->
   Yojson.Safe.t
 (** [action_radius_json_for_call ...] derives the canonical action radius
-    from a keeper tool call and its current sandbox context. *)
+    from a keeper tool call and its current sandbox context. [endpoint] is
+    the registered endpoint the call named, when it named one. *)
 
 val route_evidence_json_of_tool_io :
   tool_name:string ->
@@ -376,6 +378,7 @@ val log_call :
   ?keeper_turn_id:int ->
   ?task_id:string ->
   ?sandbox_profile:string ->
+  ?endpoint:string ->
   ?sandbox_root:string ->
   ?sandbox_roots:string list ->
   ?network_mode:string ->

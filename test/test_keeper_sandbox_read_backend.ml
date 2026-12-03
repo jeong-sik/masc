@@ -1902,6 +1902,8 @@ let test_read_and_grep_reach_the_endpoint_the_call_names () =
     (path_of "Read on its own endpoint by name" own_by_name);
   check_host "Read on its own endpoint by name" ~reached:"fixture.invalid"
     ~not_reached:"far.invalid";
+  Alcotest.(check bool) "a file read on the Keeper's own endpoint by name names that file" true
+    (Option.is_some own_by_name.file_target);
   let unnamed = read ~meta [] in
   Alcotest.(check string) "a call that names nothing reads the Keeper's own folder"
     (Filename.concat own_root "read-target.txt")

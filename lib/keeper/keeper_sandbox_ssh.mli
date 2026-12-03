@@ -18,6 +18,12 @@ val resolve_endpoint :
 (** Resolve the keeper manifest's [remote_endpoint] against runtime.toml.
     Missing configuration and unknown names fail closed. *)
 
+val is_own_endpoint : base_path:string -> keeper_name:string -> string -> bool
+(** Whether [name] is the Keeper's own [remote_endpoint], by name. A call that
+    spells that name out runs where a call that names nothing runs. A Keeper
+    whose manifest cannot be read, or that declares no endpoint of its own,
+    has no own endpoint to match, so the answer is [false]. *)
+
 type call_endpoint_error =
   | Endpoint_unavailable of string
       (** runtime.toml or the Keeper's own manifest could not be read, or a

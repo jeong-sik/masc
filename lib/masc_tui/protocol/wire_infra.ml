@@ -1027,7 +1027,7 @@ let decode_repo_change_path ~repo_id json =
         Error
           (Printf.sprintf "a change in repository %S answered for %S"
              row_repo_id repo_id)
-  | "bundle" | "absolute" ->
+  | "bundle" | "absolute" | "endpoint" ->
       Error
         (Printf.sprintf "repository activity for %S carries a %s location"
            repo_id kind)

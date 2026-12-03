@@ -7,7 +7,7 @@ import { normalizeParts, validatePartRoutes } from './studio-performance.mjs'
 import { studioCommand } from './studio-command.mjs'
 import { projectClock, playStudio, studioWorker } from './studio-tui-playback.mjs'
 import { StudioNoteAudition } from './studio-tui-audition.mjs'
-import { rhythmTicks, tieTarget } from './studio-web/piano-roll.mjs'
+import { rhythmTicks, tieTarget, stepOccupancy, editOverlaps } from './studio-web/piano-roll.mjs'
 import { StatusReader } from './status-reader.mjs'
 import { TerminalScreen } from './terminal-screen.mjs'
 import { studioViewport, pitchName, noteLength, musicTime, trackList, pianoRows, studioFrame } from './studio-tui-layout.mjs'
@@ -136,6 +136,7 @@ export async function viewStudio(project, options) {
     requireEditableTrack()
     const value = action === 'insert' ? { tick, pitch, duration: length, velocity } : { ...selected, ...fields }
     if (action !== 'remove' && (value.tick < 0 || value.pitch < 0 || value.pitch > 127 || value.duration < 1 || value.velocity < 1 || value.velocity > 127)) return
+    if (action === 'change' && editOverlaps(tracks(), selected, value, track().channel)) throw new Error('The edit overlaps another note on this MIDI key')
     if (trackIsPart()) {
       const parts = draft.parts.map(part => {
         if (part.id !== trackId) return part
@@ -166,12 +167,20 @@ export async function viewStudio(project, options) {
   async function stepEntry(rest) {
     const selected = note()
     if (track()) requireEditableTrack()
-    const end = selected ? selected.tick + selected.duration : tick + length
+    let end = selected ? selected.tick + selected.duration : tick + length
+    let occupied = Boolean(selected)
+    const t = track()
+    if (!rest && t && !selected) {
+      const port = t.ports?.findLast(p => p.tick <= tick)?.port ?? 0
+      const space = stepOccupancy(tracks(), { tick, pitch, duration: length }, t.channel, port)
+      if (space.kind === 'overlap') throw new Error('A later attack lies inside this step')
+      if (space.kind === 'occupied') { occupied = true; end = space.end }
+    }
     if (!Number.isSafeInteger(end)) throw new Error('Step exceeds the MIDI tick range')
     if (rest) {
       if (selected) await changeNote('remove')
     } else if (selected) auditionNote(selected)
-    else await changeNote('insert')
+    else if (!occupied) await changeNote('insert')
     tick = end
     status = ''
     if (playing) follow = false
@@ -181,7 +190,7 @@ export async function viewStudio(project, options) {
     requireEditableTrack()
     const first = note()
     const t = track()
-    const next = first && tieTarget(t.notes, first, t.channel)
+    const next = first && tieTarget(t.notes, first, t.channel, tracks())
     if (!next) throw new Error('Tie requires adjacent notes of the same pitch, channel and port')
     const duration = first.duration + next.duration
     if (trackIsPart()) {
@@ -195,6 +204,7 @@ export async function viewStudio(project, options) {
     }
     tick = first.tick
     status = 'Tied notes'
+    auditionNote({ ...first, duration })
   }
   function auditionNote(n) {
     const t = track()

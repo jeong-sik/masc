@@ -88,7 +88,8 @@ it('ties through an unsaved triplet note, supports undo, and keeps the insertion
 })
 
 it('applies both dot modifiers to a selected note and respects the source PPQ and score editing boundary', async () => {
-  const { clickNote, field, select } = await editor()
+  const track = source.tracks[0]!
+  const { clickNote, field, select } = await editor({ ...source, tracks: [{ ...track, notes: [track.notes[0]!] }] })
   select('snap', '8')
   clickNote(68)
   select('feel', 'dotted')
@@ -133,7 +134,7 @@ it('decimates subpixel meter divisions while painting the transport and entry gr
   let lines = 0
   const ctx = {
     setTransform() {}, clearRect() {}, fillText() {}, save() {}, beginPath() {}, rect() {}, clip() {}, restore() {},
-    fillRect(x: number, y: number, width: number) {
+    fillRect(_x: number, y: number, width: number) {
       if (y === 25 && width === 1 && ++lines > 300) throw new Error('painted more lines than the viewport can resolve')
     },
   }
@@ -198,4 +199,61 @@ it('enters the same pitch at the same tick on different MIDI ports', async () =>
   expect(command.mock.calls.map(([r]) => r).find(r => r.op === 'save')).toMatchObject({
     edits: [{ kind: 'insert', tick: 0, pitch: 60 }],
   })
+})
+
+it('refuses a dotted length, inspector change or nudge into an adjacent note on an authored part', async () => {
+  const track = source.tracks[0]!
+  const part = { ...track, notes: [
+    { ...track.notes[0]!, port: 0, tick: 0, duration: 240 },
+    { ...track.notes[1]!, port: 0, tick: 240, duration: 240 },
+  ] }
+  const { clickNote, field, select, key } = await editor({ ...source, tracks: [], parts: [part] })
+  select('snap', '8')
+  select('feel', 'dotted')
+  clickNote(68)
+  field('setLength').click()
+  expect(field('message').textContent).toContain('겹칩니다')
+  expect(field('duration').value).toBe('0.5')
+  key('ArrowRight')
+  expect(field('tick').value).toBe('0')
+  field('duration').value = '0.75'
+  field('apply').click()
+  expect(field('save').disabled).toBe(true)
+  expect(field('undo').disabled).toBe(true)
+  clickNote(68)
+  expect(field('duration').value).toBe('0.5')
+  field('duration').value = '0.25'
+  field('apply').click()
+  expect(field('save').disabled).toBe(false)
+})
+
+it('preserves an existing imported overlap while editing velocity and shortening its duration', async () => {
+  const track = source.tracks[0]!
+  const { clickNote, field, command } = await editor({ ...source, tracks: [{ ...track,
+    notes: [track.notes[0]!, { ...track.notes[1]!, tick: 80 }],
+  }] })
+  clickNote(68)
+  field('velocity').value = '71'
+  field('apply').click()
+  field('duration').value = '0.25'
+  field('apply').click()
+  field('save').click()
+  expect(command.mock.calls.map(([r]) => r).find(r => r.op === 'save')).toMatchObject({
+    edits: [{ kind: 'change', id: 'a', tick: 0, duration: 120, velocity: 71 }],
+  })
+})
+
+it('keeps both source attacks when another track shares the tied key and port', async () => {
+  const track = source.tracks[0]!
+  const { clickNote, field, key } = await editor({ ...source, tracks: [
+    { ...track, notes: [track.notes[0]!, { ...track.notes[1]!, tick: 160 }] },
+    { ...track, id: 'sibling', index: 1, notes: [{ ...track.notes[0]!, id: 'c', tick: 80 }] },
+  ] })
+  clickNote(68)
+  expect(field('tie').disabled).toBe(true)
+  key('t')
+  expect(field('message').textContent).toContain('겹치지')
+  expect(Number(field('duration').value) * 480).toBe(160)
+  expect(field('save').disabled).toBe(true)
+  expect(field('undo').disabled).toBe(true)
 })

@@ -499,12 +499,12 @@ export function rhythmTicks(ppq, denominator, feel) {
 
 // Step entry shares MIDI destinations across tracks. An occupied cursor can pass
 // over the sounding note; a later attack inside a proposed step must stay intact.
-export function stepOccupancy(tracks, note, channel, port) {
+export function stepOccupancy(tracks, note, channel, port, excluded) {
   let occupiedUntil = note.tick
   let laterAttack = false
   for (const track of tracks) {
     for (const other of track.notes) {
-      if (other.duration <= 0 || other.pitch !== note.pitch || (other.channel ?? track.channel) !== channel
+      if (other === excluded || other.duration <= 0 || other.pitch !== note.pitch || (other.channel ?? track.channel) !== channel
         || (other.port ?? 0) !== port) continue
       const end = other.tick + other.duration
       if (other.tick <= note.tick && note.tick < end) occupiedUntil = Math.max(occupiedUntil, end)
@@ -515,15 +515,29 @@ export function stepOccupancy(tracks, note, channel, port) {
   return { kind: laterAttack ? 'overlap' : 'free' }
 }
 
-export function tieTarget(notes, first, defaultChannel) {
+// Preserve existing source overlaps when changing velocity or shortening a
+// note. Only a newly occupied interval (or a different key) needs checking.
+export function editOverlaps(tracks, before, after, defaultChannel) {
+  const channel = after.channel ?? defaultChannel, port = after.port ?? 0
+  const end = after.tick + after.duration
+  const blocked = (tick, until) => tick < until && stepOccupancy(tracks,
+    { tick, duration: until - tick, pitch: after.pitch }, channel, port, before).kind !== 'free'
+  if (after.pitch !== before.pitch || channel !== (before.channel ?? defaultChannel) || port !== (before.port ?? 0))
+    return blocked(after.tick, end)
+  return blocked(after.tick, Math.min(before.tick, end)) || blocked(Math.max(after.tick, before.tick + before.duration), end)
+}
+
+export function tieTarget(notes, first, defaultChannel, tracks = []) {
   if (!first || first.duration <= 0) return null
   const end = first.tick + first.duration
   const channel = first.channel ?? defaultChannel
-  const sameKey = (n) => n.pitch === first.pitch && (n.channel ?? defaultChannel) === channel && (n.port ?? 0) === (first.port ?? 0)
-  const second = notes.find(n => n.tick === end && n.duration > 0 && sameKey(n))
+  const sameKey = (n, trackChannel) => n.pitch === first.pitch && (n.channel ?? trackChannel) === channel && (n.port ?? 0) === (first.port ?? 0)
+  const second = notes.find(n => n.tick === end && n.duration > 0 && sameKey(n, defaultChannel))
   if (!second || !Number.isSafeInteger(end + second.duration)) return null
   // An overlapping attack on this key would leave the intended release ambiguous.
-  const overlaps = notes.some(n => n !== first && n !== second && sameKey(n)
-    && n.tick < end + second.duration && (n.tick + n.duration > first.tick || n.tick === first.tick))
-  return overlaps ? null : second
+  const overlaps = (n, trackChannel) => n !== first && n !== second && sameKey(n, trackChannel)
+    && n.tick < end + second.duration && (n.tick + n.duration > first.tick || n.tick === first.tick)
+  if (notes.some(n => overlaps(n, defaultChannel))) return null
+  if (tracks.some(t => t.notes !== notes && t.notes.some(n => overlaps(n, t.channel)))) return null
+  return second
 }

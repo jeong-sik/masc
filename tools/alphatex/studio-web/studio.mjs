@@ -1,4 +1,4 @@
-import { pianoRoll, pitchName, arrangementView, trackColor, studioPalette, rhythmTicks, stepOccupancy, tieTarget } from './piano-roll.mjs'
+import { pianoRoll, pitchName, arrangementView, trackColor, studioPalette, rhythmTicks, stepOccupancy, editOverlaps, tieTarget } from './piano-roll.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
@@ -555,8 +555,12 @@ export function mountStudio(host, bridge) {
   function tieNotes() {
     if (busy || !track() || !writable()) return
     const t = track(), n = t.notes[selected]
-    const next = n && tieTarget(t.notes, n, t.channel)
-    if (!next) return
+    const next = n && tieTarget(t.notes, n, t.channel, all())
+    if (!next) {
+      if (n) message('같은 높이의 다음 음이 바로 이어지고 다른 음과 겹치지 않아야 붙임줄을 쓸 수 있습니다.')
+      return
+    }
+    message('')
     const joined = { ...n, duration: n.duration + next.duration }
     modifyNotes(notes => {
       notes[selected] = joined
@@ -613,6 +617,15 @@ export function mountStudio(host, bridge) {
         if (!savedTracks[draft.tracks.indexOf(t)].notes.some(note => note.id === n.id))
           n = { ...n, port: t.ports?.findLast(p => p.tick <= n.tick)?.port ?? 0 }
       }
+      if (!Number.isSafeInteger(n.tick + n.duration)) {
+        message('음표 끝이 MIDI 틱 범위를 벗어납니다.')
+        return
+      }
+      if (editOverlaps(all(), old, n, t.channel)) {
+        message('같은 음과 겹칩니다. 음가를 줄이거나 시작 박을 옮기세요.')
+        return
+      }
+      message('')
       modifyNotes((notes) => {
         notes[selected] = n
       })
@@ -671,7 +684,7 @@ export function mountStudio(host, bridge) {
     ui.duration.value = (n?.duration ?? step()) / song.ppq
     ui.apply.disabled = ui.delete.disabled = busy || !n || !writable()
     ui.setLength.disabled = ui.apply.disabled || n.duration === step()
-    ui.tie.disabled = ui.apply.disabled || !tieTarget(t.notes, n, t.channel)
+    ui.tie.disabled = ui.apply.disabled || !tieTarget(t.notes, n, t.channel, all())
     ui.insert.disabled = ui.rest.disabled = busy || !writable()
   }
   function drawScore() {

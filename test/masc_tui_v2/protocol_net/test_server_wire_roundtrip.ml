@@ -1449,6 +1449,7 @@ let test_repository_activity_roundtrip () =
           "lib/all.ml +4 -2";
           "docs/new.md +3 -?";
           "lib/memo.ml +1 -0";
+          "assets/inbound.bin +? -?";
           "assets/blob.bin +? -?";
           "lib/failed.ml +? -?";
           "lib/old.ml +? -?";

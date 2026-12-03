@@ -324,29 +324,16 @@ let find_static_credential_in_transaction ?(leaf_policy = Owned_regular_only) tr
   find_static_credential_with_lookup ~lookup:(Hashtbl.find_opt index) ~token
 ;;
 
-(** Resolve either an OAuth access token or the existing static bearer.
-    OAuth owns a token whenever its exact hash file exists, including expired
-    or revoked records; those typed failures must not silently fall through to
-    static lookup. *)
-type token_credential =
-  | Oauth_access of agent_credential
-  | Static_bearer of agent_credential
+type token_credential = Static_bearer of agent_credential
 
-let token_credential_agent_credential = function
-  | Oauth_access credential | Static_bearer credential -> credential
-;;
+let token_credential_agent_credential (Static_bearer credential) = credential
 
 let static_bearer_of_verified credential = Static_bearer credential
 
 let find_token_credential config ~token : (token_credential, masc_error) result =
-  let token_hash = sha256_hash token in
-  match Auth_oauth.find_access_credential_by_hash ~base_path:config ~token_hash with
-  | Ok (Some credential) -> Ok (Oauth_access credential)
-  | Ok None ->
-    Result.map
-      (fun credential -> Static_bearer credential)
-      (find_static_credential_by_hash config ~token_hash)
-  | Error error -> Error error
+  Result.map
+    (fun credential -> Static_bearer credential)
+    (find_static_credential_by_hash config ~token_hash:(sha256_hash token))
 ;;
 
 let find_credential_by_token config ~token : (agent_credential, masc_error) result =
@@ -853,46 +840,11 @@ let verify_token config ~agent_name ~token : (agent_credential, masc_error) resu
     let* present = credential_path_exists (credential_file config agent_name) in
     if present then Error (Auth (Auth_error.InvalidToken
       "The exact credential exists but cannot be decoded; alias fallback is refused"))
-    else (match Auth_oauth.find_access_credential ~base_path:config ~token with
-     | Ok (Some credential) when String.equal credential.agent_name agent_name ->
-       Ok credential
-     | Ok (Some credential) ->
-       record_bearer_token_mismatch
-         ~expected_agent:agent_name
-         ~actual_agent:credential.agent_name;
-       Error
-         (Auth
-            (Auth_error.Unauthorized
-               { reason = Actor_mismatch
-               ; message =
-                   bearer_token_owner_mismatch_message
-                     ~requested_agent:agent_name
-                     ~token_owner:credential.agent_name
-               }))
-     | Ok None -> verify_token_owner_alias config ~agent_name ~token
-     | Error error -> Error error)
+    else verify_token_owner_alias config ~agent_name ~token
   | Some cred ->
     let token_hash = sha256_hash token in
     if not (constant_time_string_equal cred.token token_hash)
-    then
-      (match Auth_oauth.find_access_credential ~base_path:config ~token with
-       | Ok (Some credential) when String.equal credential.agent_name agent_name ->
-         Ok credential
-       | Ok (Some credential) ->
-         record_bearer_token_mismatch
-           ~expected_agent:agent_name
-           ~actual_agent:credential.agent_name;
-         Error
-           (Auth
-              (Auth_error.Unauthorized
-                 { reason = Actor_mismatch
-                 ; message =
-                     bearer_token_owner_mismatch_message
-                       ~requested_agent:agent_name
-                       ~token_owner:credential.agent_name
-                 }))
-       | Ok None -> Error (Auth (Auth_error.InvalidToken "Token mismatch"))
-       | Error error -> Error error)
+    then Error (Auth (Auth_error.InvalidToken "Token mismatch"))
     else
       let* canonical = canonical_credential_of_token config cred in
       require_live_credential ~now:(Time_compat.now ()) canonical

@@ -283,7 +283,6 @@ val rotate_shared_tokens_for_agents :
     by the same transaction. *)
 
 type token_credential = Auth_credential_token.token_credential = private
-  | Oauth_access of agent_credential
   | Static_bearer of agent_credential
 
 val token_credential_agent_credential : token_credential -> agent_credential

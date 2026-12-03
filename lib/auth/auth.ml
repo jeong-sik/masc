@@ -247,9 +247,7 @@ let token_credential_bearer credential = Token_credential credential
    asked here, as before. The internal-token answer stands in for the second
    hash read. A static bearer's credential was matched against its owner's
    current file field by field, role and expiry included, which is the file
-   [verify_token] would read again. An OAuth access record goes through
-   [verify_token] as before: its owner's static file can refuse it. As with
-   the reads before, nothing locks the files between this answer and its
+   [verify_token] would read again. As with the reads before, nothing locks the files between this answer and its
    use. A credential that is replaced, edited, or reaches its expiry after
    the lookup read it is judged by the next request: the second read used
    to catch a change that landed between the two reads, a window as long as
@@ -264,11 +262,7 @@ let resolve_role_of_resolved_bearer config ~auth_cfg ~token resolved
   else (
     match resolved with
     | Internal_keeper_bearer -> Ok Worker
-    | Token_credential (Static_bearer credential) -> Ok credential.role
-    | Token_credential (Oauth_access credential) ->
-      Result.map
-        (fun (verified : agent_credential) -> verified.role)
-        (verify_token config ~agent_name:credential.agent_name ~token))
+    | Token_credential (Static_bearer credential) -> Ok credential.role)
 ;;
 
 let authorize_permission_for_role ~agent_name ~role ~permission

@@ -274,8 +274,7 @@ describe('automatic World Memory recall in a captured reply', () => {
     expect(view.queryByText(worldFact.claim)).toBeNull()
     expect(marked!.textContent).not.toContain('월드 컨텍스트 원문')
     expect(within(marked!).queryByText('캡처 원문')).toBeNull()
-    expect(request).toHaveBeenCalledTimes(1)
-    expect(request.mock.calls[0]?.[0]).toContain('/provider-input/part?')
+    expect(request).not.toHaveBeenCalled()
     fireEvent.click(disclosure)
     const batch = await view.findByRole('list', { name: '자동으로 포함된 공유 기억' })
     const [first, second] = within(batch).getAllByRole('listitem')
@@ -288,16 +287,20 @@ describe('automatic World Memory recall in a captured reply', () => {
     expect(firstLink.getAttribute('href')).toBe(`#/knowledge/memory?claim=${worldFact.fact_id}`)
     expect(secondLink.getAttribute('href')).toBe(`#/knowledge/memory?claim=${secondWorldFact.fact_id}`)
     expect(batch.textContent).not.toContain(worldFact.fact_id)
-    expect(request).toHaveBeenCalledTimes(2)
-    const url = new URL(request.mock.calls[1]![0], 'http://localhost')
+    expect(request).toHaveBeenCalledTimes(1)
+    const url = new URL(request.mock.calls[0]![0], 'http://localhost')
     expect(url.pathname).toBe('/api/v1/keepers/test-keeper/provider-input/memory-formation')
     expect(Object.fromEntries(url.searchParams)).toEqual({ origin: 'world_recall', turn_ref: capturedReply.turnRef, index: '1' })
     expect(marked!.textContent).not.toContain('월드 컨텍스트 원문')
     const rawContext = within(marked!).getByText('전체 시스템 컨텍스트').closest('details')!
     rawContext.open = true
     await waitFor(() => expect(rawContext.querySelector('pre')?.textContent).toBe(context))
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request.mock.calls[1]?.[0]).toContain('/provider-input/part?')
     rawContext.open = false
     await waitFor(() => expect(rawContext.querySelector('pre')).toBeNull())
+    rawContext.open = true
+    await waitFor(() => expect(rawContext.querySelector('pre')?.textContent).toBe(context))
     expect(request).toHaveBeenCalledTimes(2)
   })
 

@@ -1367,11 +1367,10 @@ let test_slash_and_mention_preserve_attachments () =
 (* --- 11. P2-1 & P2-2: Block submit while uploading + preserve board attachments on failure --- *)
 
 let board_submission_id cmds =
-  (match Cmd.flatten cmds with
-   | [ Cmd.Http_post { req = Cmd.Post_board_create { modal_submission_id; _ }; _ } ] ->
-       modal_submission_id
-   | _ -> fail "expected one Board POST")
-  [@warning "-4"]
+  match Cmd.flatten cmds with
+  | [ Cmd.Http_post { req = Cmd.Post_board_create { modal_submission_id; _ }; _ } ] ->
+      modal_submission_id
+  | _ -> fail "expected one Board POST"
 
 let board_reply (m : Model.t) modal_submission_id result =
   Update.step ~now:t0 m

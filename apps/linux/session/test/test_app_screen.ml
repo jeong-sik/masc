@@ -34,7 +34,10 @@ let command_names commands =
 let chat_tokens commands =
   List.filter_map
     (function
-      | Worker.Chat { connection; keeper = _; request = _ } -> Some connection.server.token
+      | Worker.Chat { connection; keeper = _; request = _ } -> (
+        match connection.server.credential with
+        | Bearer token -> Some token
+        | Session { cookie; csrf = _ } -> Some cookie)
       | Load_settings | Connect _ | Identify _ | Load_records _ | Read_roster _ | Quit -> None)
     commands
 

@@ -131,6 +131,35 @@ let lookup_unknown () =
   | [ request ] -> Alcotest.(check string) "path" "GET /base/api/v1/keepers/imp/chat/operations/op-1 HTTP/1.1" request.line
   | requests -> Alcotest.failf "%d requests" (List.length requests)
 
+(* A session's lookup is a read and its POST a change: both carry the
+   cookie and masc's origin, and only the POST the CSRF token, which masc
+   wants on a change made with a session cookie (403 without it). *)
+let a_session_run () =
+  Http_test_server.with_server [ Close (answer "200 OK" "{}"); Close (event_stream_head ^ fixture "one_turn.sse") ]
+  @@ fun env server requests _ ->
+  let server = Masc_desktop_net.Http_exchange.{ server with credential = Session { cookie = "c-1"; csrf = "x-1" } } in
+  let events = run (Masc_desktop_net.Chat_transport.make env server) (C.restore (record ~accepted:true ())) in
+  Alcotest.(check bool) "finished" true (ended_with C.Finished events);
+  let origin =
+    match Uri.port server.Masc_desktop_net.Http_exchange.base_uri with
+    | Some port -> Printf.sprintf "http://127.0.0.1:%d" port
+    | None -> Alcotest.fail "the test server names no port"
+  in
+  let header name (request : request) = List.assoc_opt name request.headers in
+  match requests () with
+  | [ lookup; post ] ->
+    Alcotest.(check string) "the lookup" "GET /base/api/v1/keepers/imp/chat/operations/op-1 HTTP/1.1" lookup.line;
+    Alcotest.(check string) "the POST" "POST /base/api/v1/keepers/chat/stream HTTP/1.1" post.line;
+    List.iter
+      (fun (request : request) ->
+        Alcotest.(check (option string)) "the cookie" (Some "__Host-masc_session=c-1") (header "cookie" request);
+        Alcotest.(check (option string)) "the origin" (Some origin) (header "origin" request);
+        Alcotest.(check (option string)) "no bearer" None (header "authorization" request))
+      [ lookup; post ];
+    Alcotest.(check (option string)) "no CSRF on the lookup" None (header "x-masc-csrf-token" lookup);
+    Alcotest.(check (option string)) "CSRF on the POST" (Some "x-1") (header "x-masc-csrf-token" post)
+  | requests -> Alcotest.failf "%d requests" (List.length requests)
+
 let quick = { Masc_desktop_net.Chat_transport.idle_s = 0.3; read_s = 0.3 }
 
 (* The stream stops sending without closing: after [idle_s] the client
@@ -170,7 +199,7 @@ let closed_port env =
 let connection_refused () =
   Eio_posix.run @@ fun env ->
   let server : Masc_desktop_net.Chat_transport.server =
-    { base_uri = Uri.of_string (Printf.sprintf "http://127.0.0.1:%d/" (closed_port env)); token = "t" }
+    { base_uri = Uri.of_string (Printf.sprintf "http://127.0.0.1:%d/" (closed_port env)); credential = Bearer "t" }
   in
   let transport = Masc_desktop_net.Chat_transport.make (env :> Eio_unix.Stdenv.base) server in
   (match transport.with_post ~body:"{}" (fun pull -> pull ()) with
@@ -240,7 +269,7 @@ let segments_on_the_wire () =
 
 let target_keeps_the_base () =
   let server : Masc_desktop_net.Chat_transport.server =
-    { base_uri = Uri.of_string "http://127.0.0.1:1/a%20b/?q=1"; token = "t" }
+    { base_uri = Uri.of_string "http://127.0.0.1:1/a%20b/?q=1"; credential = Bearer "t" }
   in
   Alcotest.(check string) "base kept encoded, query dropped" "/a%20b/api/x%3Ay"
     (Masc_desktop_net.Http_exchange.target server [ "api"; "x:y" ])
@@ -251,6 +280,7 @@ let () =
       ( "http",
         [
           Alcotest.test_case "a whole response" `Quick a_whole_response;
+          Alcotest.test_case "a session run" `Quick a_session_run;
           Alcotest.test_case "a cut and a resume" `Quick a_cut_and_a_resume;
           Alcotest.test_case "refused token" `Quick refused_token;
           Alcotest.test_case "not an event stream" `Quick not_an_event_stream;

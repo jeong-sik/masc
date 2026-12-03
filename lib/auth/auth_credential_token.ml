@@ -328,8 +328,6 @@ type token_credential = Static_bearer of agent_credential
 
 let token_credential_agent_credential (Static_bearer credential) = credential
 
-let static_bearer_of_verified credential = Static_bearer credential
-
 let find_token_credential config ~token : (token_credential, masc_error) result =
   Result.map
     (fun credential -> Static_bearer credential)

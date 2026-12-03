@@ -492,56 +492,25 @@ val authorize_permission_for_role :
 
 (** A bearer the caller already resolved: the internal Keeper token, or the
     credential a token lookup returned for it. Private: only
-    {!internal_keeper_bearer} and {!token_credential_bearer} make one. *)
+    {!identify_bearer} makes one. *)
 type resolved_bearer = private
   | Internal_keeper_bearer
   | Token_credential of token_credential
 
-val internal_keeper_bearer : string -> token:string -> resolved_bearer option
-(** [Some Internal_keeper_bearer] when [token] is the internal Keeper token,
-    as {!verify_internal_keeper_token} answers. *)
-
-val token_credential_bearer : token_credential -> resolved_bearer
-
-val resolve_role_of_resolved_bearer :
-  string -> auth_cfg:auth_config -> token:string -> resolved_bearer ->
-  (agent_role, masc_error) result
-(** The role {!resolve_role_with_auth_config} gives [token] for the agent it
-    resolved to, using the resolution in hand instead of reading the
-    internal-token hash and a static bearer's credential again. [token] must
-    be the token the resolution was made from. Auth off and the workspace
-    secret are checked first, as there; an OAuth access record is verified
-    against its owner's static file, as there. *)
-
 (** {1 Request admission} *)
 
-(** Who a request is, decided once at the door
+(** Who a request is: the caller [Auth_gate] admitted
     (RFC-a-request-reads-its-bearer-once-at-the-door). Private: only
-    {!admit_request} makes one.
-    - [Auth_off]: workspace auth is disabled.
-    - [Anonymous]: no bearer, and the workspace does not require one.
-    - [Bearer]: the bearer names [agent_name], which holds [role]. [token] is
-      the bearer itself, for a later check that must pair it with a name the
-      caller chose. *)
+    {!request_principal_of_auth_gate} makes one. [agent_name] holds [role]
+    and [credential] is the agent credential the gate's verdict names.
+    [token] stays empty: the gate does not hand the raw bearer on. *)
 type request_principal = private
-  | Auth_off
-  | Anonymous
-  | Bearer of
-      { agent_name : string
-      ; role : agent_role
-      ; pat_binding : Authz_types.Pat_binding.t
-      ; resolved : resolved_bearer
-      ; token : string
-      }
-
-(** Why the door did not admit a request. *)
-type admission_refusal =
-  | Token_required
-      (** No bearer, and the workspace requires one. The endpoint words
-          the answer. *)
-  | Bearer_refused of masc_error
-      (** The bearer did not resolve to an agent, or its role could not be
-          read. *)
+  { agent_name : string
+  ; role : agent_role
+  ; pat_binding : Authz_types.Pat_binding.t
+  ; credential : agent_credential
+  ; token : string
+  }
 
 val request_principal_of_auth_gate :
   agent_name:string ->
@@ -560,15 +529,6 @@ val identify_bearer :
     token with [internal_keeper_agent], the Keeper name the request's header
     gives, or else the credential that holds [token]. The internal Keeper
     token without that name is refused. *)
-
-val admit_request :
-  string -> auth_cfg:auth_config -> token:string option ->
-  internal_keeper_agent:string option ->
-  (request_principal, admission_refusal) result
-(** Admits a request carrying [token]: [Auth_off] when [auth_cfg] has auth
-    disabled, [Anonymous] or [Token_required] without a token as
-    [auth_cfg.require_token] says, and otherwise the [Bearer] that
-    {!identify_bearer} and {!resolve_role_of_resolved_bearer} give. *)
 
 val resolve_role :
   string -> agent_name:string -> token:string option ->

@@ -63,6 +63,30 @@ let test_a_refused_endpoint_stops_the_load () =
   | exception Env_config_core.Config_error (_ : string) -> ()
 ;;
 
+let test_environment_overrides_only_when_nonblank () =
+  start_from_an_empty_runtime_toml ();
+  let enabled = Env_config_runtime.Otel.enabled_env in
+  let endpoint = Env_config_runtime.Otel.endpoint_env in
+  Config_boot_overrides.set_typed enabled (Config_boot_overrides.Bool true);
+  Config_boot_overrides.set_typed endpoint
+    (Config_boot_overrides.String "https://workspace-collector.example/otlp");
+  Fun.protect
+    ~finally:(fun () -> Unix.unsetenv enabled; Unix.unsetenv endpoint)
+    (fun () ->
+       Unix.putenv enabled " ";
+       Unix.putenv endpoint "";
+       Otel_config.load ();
+       check bool "blank env keeps workspace enabled" true (Otel_config.enabled ());
+       check (option string) "blank env keeps workspace collector"
+         (Some "https://workspace-collector.example/otlp") (Otel_config.endpoint ());
+       Unix.putenv enabled "false";
+       Unix.putenv endpoint "https://operator-collector.example";
+       Otel_config.load ();
+       check bool "explicit env wins over workspace enabled" false (Otel_config.enabled ());
+       check (option string) "explicit env wins over workspace collector"
+         (Some "https://operator-collector.example") (Otel_config.endpoint ()))
+;;
+
 let test_endpoint_authority () =
   let check_address raw expected =
     match Env_config_runtime.Otel.endpoint_configured raw with
@@ -111,6 +135,8 @@ let () =
             "a refused endpoint stops the load"
             `Quick
             test_a_refused_endpoint_stops_the_load
+        ; test_case "blank env falls through to workspace TOML" `Quick
+            test_environment_overrides_only_when_nonblank
         ; test_case "collector authority and path" `Quick test_endpoint_authority
         ] )
     ]

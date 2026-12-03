@@ -2397,7 +2397,7 @@ describe('workspaces/work', () => {
               verification: {
                 goal_id: 'goal-awaiting', updated_at: '2026-11-26T06:00:00Z',
                 confirmation_timing: { stage: 'awaiting_operator', creation_to_proof_seconds: 0,
-                  waiting_since: '2026-11-26T06:00:00Z' },
+                  proven_at: '2026-11-26T06:00:00Z' },
                 completion: { state: 'proof_proven', verdict: makeVerdict({ outcome: 'proven',
                   reason: null, revision: 'crev-4', title: 'Awaiting Operator Goal',
                   evidence: 'Waiting for the operator', actor: 'verifier' }) },
@@ -2454,9 +2454,9 @@ describe('workspaces/work', () => {
       .find(button => button.textContent?.includes('Awaiting Operator Goal'))!
     awaitingRow.click()
     await flushUi(3)
-    const waiting = [...container.querySelectorAll('.wk-kv')]
-      .find(row => row.textContent?.includes('운영자 확인 대기 시작'))
-    expect(waiting?.querySelector('time')?.dateTime).toBe('2026-11-26T06:00:00.000Z')
+    const provenAt = [...container.querySelectorAll('.wk-kv')]
+      .find(row => row.textContent?.includes('증명 판정 시각'))
+    expect(provenAt?.querySelector('time')?.dateTime).toBe('2026-11-26T06:00:00.000Z')
     expect(container.textContent).not.toContain('증명 후 운영자 확인까지')
   })
 

@@ -69,9 +69,9 @@ function confirmationTiming(raw: unknown, proof: GoalProofCompletion): GoalConfi
     return { stage: 'confirmed', creationToProofSeconds, proofToConfirmationSeconds: raw.proof_to_confirmation_seconds }
   }
   if (!proof.confirmation && raw.stage === 'awaiting_operator'
-    && (raw.waiting_since === null || raw.waiting_since === proof.recordedAt)) {
+    && (raw.proven_at === null || raw.proven_at === proof.recordedAt)) {
     return { stage: 'awaiting_operator', creationToProofSeconds,
-      waitingSince: raw.waiting_since === null ? null : proof.recordedAt }
+      provenAt: raw.proven_at === null ? null : proof.recordedAt }
   }
   return undefined
 }

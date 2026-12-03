@@ -2965,9 +2965,9 @@ let test_goal_proof_surfaces_share_persisted_criterion_truth () =
   let awaiting = check_surfaces ~phase:"awaiting_confirmation" ~proof_state:"proof_proven" in
   let waiting = member "confirmation_timing" awaiting in
   check string "operator is still being awaited" "awaiting_operator" (waiting |> member "stage" |> to_string);
-  check string "waiting starts at the verdict for this request"
+  check string "pending timing names the verdict instant for this request"
     (awaiting |> member "completion" |> member "verdict" |> member "recorded_at" |> to_string)
-    (waiting |> member "waiting_since" |> to_string);
+    (waiting |> member "proven_at" |> to_string);
   ignore (get_ok (Result.map_error Goal_store.write_error_to_string
     (Lib.Workspace_goals.confirm_completion config ~goal_id
       ~operator_id:"dashboard-operator" ~request_id

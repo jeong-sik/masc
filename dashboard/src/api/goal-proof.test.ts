@@ -26,7 +26,7 @@ describe('operator confirmation timing', () => {
     authority: { kind: 'system_llm_agent', actor: 'verifier' }, evidence: 'Observed three services' }
   const awaiting = { state: 'proof_proven', verdict }
   const confirmed = { state: 'human_confirmed', verdict, confirmed_at: recordedAt, operator_id: 'operator' }
-  const pendingTiming = { stage: 'awaiting_operator', waiting_since: recordedAt, creation_to_proof_seconds: 0 }
+  const pendingTiming = { stage: 'awaiting_operator', proven_at: recordedAt, creation_to_proof_seconds: 0 }
   const confirmedTiming = { stage: 'confirmed', creation_to_proof_seconds: null, proof_to_confirmation_seconds: 0 }
   function read(completion: unknown, confirmation_timing: unknown) {
     return decodeGoalProof({ goal_id: 'goal-1', updated_at: recordedAt, completion, confirmation_timing }, 'goal-1')
@@ -34,13 +34,13 @@ describe('operator confirmation timing', () => {
 
   it('preserves measured zero and independently unknown durations', () => {
     expect(read(awaiting, pendingTiming)).toMatchObject({ timing: {
-      stage: 'awaiting_operator', waitingSince: recordedAt, creationToProofSeconds: 0 } })
+      stage: 'awaiting_operator', provenAt: recordedAt, creationToProofSeconds: 0 } })
     expect(read(confirmed, confirmedTiming)).toMatchObject({ timing: {
       stage: 'confirmed', creationToProofSeconds: null, proofToConfirmationSeconds: 0 } })
   })
 
   it('keeps the proof when timing is missing or inconsistent with its stage', () => {
-    for (const timing of [undefined, confirmedTiming, { ...pendingTiming, waiting_since: 'another instant' },
+    for (const timing of [undefined, confirmedTiming, { ...pendingTiming, proven_at: 'another instant' },
       { ...pendingTiming, creation_to_proof_seconds: -1 }]) {
       const proof = read(awaiting, timing)
       expect(proof).toMatchObject({ state: 'current', completion: { state: 'proven' } })

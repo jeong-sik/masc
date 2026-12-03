@@ -105,6 +105,7 @@ val record_to_yojson_for_goal :
     its historical completion retained under [historical_completion]. It must
     not be rendered as a current proven verdict. With [with_confirmation_timing],
     matching proof and phase also project time to proof and the operator stage.
+    In the awaiting stage, [proven_at] is when the verdict was recorded.
     The persisted record uses {!record_to_yojson}. *)
 
 (** {1 Persistence} *)

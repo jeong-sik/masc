@@ -1003,11 +1003,11 @@ export function GoalsTab(props: WorkspaceViewProps) {
                 <span class="wk-kv-v tnum">${formatDuration(observedTiming.creationToProofSeconds)}</span>
               </div>
               <div class="wk-kv">
-                <span class="wk-kv-k">${observedTiming.stage === 'confirmed' ? '증명 후 운영자 확인까지' : '운영자 확인 대기 시작'}</span>
+                <span class="wk-kv-k">${observedTiming.stage === 'confirmed' ? '증명 후 운영자 확인까지' : '증명 판정 시각'}</span>
                 <span class="wk-kv-v tnum">${observedTiming.stage === 'confirmed'
                   ? formatDuration(observedTiming.proofToConfirmationSeconds)
-                  : observedTiming.waitingSince === null ? '확인 필요'
-                    : html`<${TimeAgo} timestamp=${observedTiming.waitingSince} mode="both" />`}</span>
+                  : observedTiming.provenAt === null ? '확인 필요'
+                    : html`<${TimeAgo} timestamp=${observedTiming.provenAt} mode="both" />`}</span>
               </div>
             `}
             <div class="wk-kv">

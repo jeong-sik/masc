@@ -582,7 +582,7 @@ export type GoalProofCompletion =
        ({ state: 'proven'; confirmation?: { operatorId: string; confirmedAt: string } } | { state: 'refuted'; reason: string }))
 
 export type GoalConfirmationTiming =
-  | { stage: 'awaiting_operator'; creationToProofSeconds: number | null; waitingSince: string | null }
+  | { stage: 'awaiting_operator'; creationToProofSeconds: number | null; provenAt: string | null }
   | { stage: 'confirmed'; creationToProofSeconds: number | null; proofToConfirmationSeconds: number | null }
 
 export type GoalProof =

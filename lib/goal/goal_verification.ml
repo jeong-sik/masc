@@ -238,13 +238,15 @@ let confirmation_timing_fields ~(goal : Goal_store.goal) completion =
   | Proof_proven verdict when goal.phase = Goal_phase.Awaiting_confirmation && verdict.outcome = Proven ->
     let created = Masc_domain.parse_iso8601_opt goal.created_at in
     let proven = Masc_domain.parse_iso8601_opt verdict.recorded_at in
-    let waiting_since = match created, proven with
+    (* A committed verdict can precede the phase transition that lets an
+       operator confirm it. This is the verdict's own clock. *)
+    let proven_at = match created, proven with
       | Some first, Some proof when proof < first -> `Null
       | _, Some _ -> `String verdict.recorded_at
       | _, None -> `Null in
     field ["stage", `String "awaiting_operator";
            "creation_to_proof_seconds", seconds (ordered_seconds created proven);
-           "waiting_since", waiting_since]
+           "proven_at", proven_at]
   | Human_confirmed (verdict, confirmation) when goal.phase = Goal_phase.Completed && verdict.outcome = Proven ->
     let times = confirmed_intervals ~goal verdict confirmation in
     field ["stage", `String "confirmed";

@@ -34,14 +34,53 @@ let prepare_json json =
   else
     prepare_json_string raw
 
+type view_preparation = Preparing of prepared_http Eio.Lazy.t | Prepared of prepared_http
+
+type prepared_view = {
+  project : Yojson.Safe.t -> Yojson.Safe.t;
+  latest : (Yojson.Safe.t * view_preparation) option Atomic.t;
+}
+
+let create_view project = { project; latest = Atomic.make None }
+
+let prepare_view view source =
+  let finish entry work =
+    (* Claim the lazy inside the CPU job. A reader already on the last available
+       worker can then prepare it even if the first requester is still queued. *)
+    match Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () -> Eio.Lazy.force work) with
+    | result ->
+      ignore (Atomic.compare_and_set view.latest entry (Some (source, Prepared result)));
+      result
+    | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
+    | exception exn ->
+      let backtrace = Printexc.get_raw_backtrace () in
+      ignore (Atomic.compare_and_set view.latest entry None);
+      Printexc.raise_with_backtrace exn backtrace
+  in
+  let rec select () =
+    match Atomic.get view.latest with
+    | Some (cached, preparation) as entry when cached == source ->
+      (match preparation with Prepared result -> result | Preparing work -> finish entry work)
+    | previous ->
+      let work = Eio.Lazy.from_fun ~cancel:`Restart (fun () -> prepare_json (view.project source)) in
+      let entry = Some (source, Preparing work) in
+      if Atomic.compare_and_set view.latest previous entry then finish entry work else select ()
+  in
+  select ()
+
 let respond_prepared ?(extra_headers = []) ~request reqd = function
   | Timeout_prepared raw ->
     Http.Response.json ~status:`Gateway_timeout ~compress:false ~extra_headers
       ~request raw reqd
   | Ready_prepared { etag; encoded } ->
     let accept_encoding =
-      Http_response_payload.accept_encoding_fields
-        (Httpun.Headers.get_multi request.Httpun.Request.headers "accept-encoding")
+      match request.Httpun.Request.meth, Httpun.Headers.get request.headers "if-none-match" with
+      | (`GET | `HEAD), Some tag when Http.Response.client_tag_matches ~etag ~client_tag:tag ->
+        (* json_lazy will send 304. Avoid forcing the first gzip for an empty response. *)
+        None
+      | _ ->
+        Http_response_payload.accept_encoding_fields
+          (Httpun.Headers.get_multi request.headers "accept-encoding")
     in
     let body, encoding_headers =
       Http_response_payload.select_prepared ~accept_encoding encoded

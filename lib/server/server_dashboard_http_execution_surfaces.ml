@@ -226,6 +226,7 @@ type execution_owner = {
   publication_mu : Stdlib.Mutex.t;
   generation : int ref;
   default_light_http : execution_http_state ref;
+  planning_http : Server_cached_read_http.prepared_view;
   next_ticket : int ref;
   last_publication : last_publication ref;
   completion_listeners : completion_listener list Atomic.t;
@@ -254,6 +255,7 @@ let create_execution_owner binding =
     cache_identity = execution_publication_epoch ^ ":" ^ identity;
     publication_mu = Stdlib.Mutex.create (); generation = ref (next_execution_generation ());
     default_light_http = ref Empty; next_ticket = ref 0;
+    planning_http = Server_cached_read_http.create_view (Server_execution_task_view.project Planning);
     last_publication = ref No_publication; completion_listeners = Atomic.make [];
     next_deadline_unix = ref None; retained_read = ref None;
     shell = ref None; shell_light = ref None; namespace_revision = ref 0;
@@ -2092,6 +2094,10 @@ let dashboard_execution_task_source ~sw ~clock view context =
   match view with
   | Server_execution_task_view.Tasks | Assigned _ -> scoped
   | Planning -> Dashboard_projection_cache.with_current_keeper_observations ~config:context.config scoped
+;;
+
+let prepared_execution_planning context source =
+  Server_cached_read_http.prepare_view context.owner.planning_http source
 ;;
 
 let dashboard_execution_http_response ~sw ~clock context =

@@ -357,12 +357,89 @@ let test_execution_task_views () =
   Alcotest.(check bool) "missing tasks is still an error" true (project linked failure == failure)
 ;;
 
+let test_prepared_planning_uses_the_observed_source () =
+  Eio_main.run @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
+  let old = Yojson.Safe.from_string "{\"tasks\":[]}" in
+  let fresh = Yojson.Safe.from_string "{\"tasks\":[]}" in
+  let entered, started = Eio.Promise.create () and release, resume = Eio.Promise.create () in
+  let count = ref 0 in
+  let view = Server_cached_read_http.create_view (fun source ->
+    incr count;
+    if source == old then begin Eio.Promise.resolve started (); Eio.Promise.await release end;
+    Server_execution_task_view.project Planning source) in
+  let prepare = Server_cached_read_http.prepare_view view in
+  let first = Eio.Fiber.fork_promise ~sw (fun () -> prepare old) in
+  Eio.Promise.await entered;
+  let concurrent = Eio.Fiber.fork_promise ~sw (fun () -> prepare old) in
+  Eio.Fiber.yield ();
+  let replacement = prepare fresh in
+  Eio.Promise.resolve resume ();
+  let first = Eio.Promise.await_exn first in
+  Alcotest.(check bool) "concurrent readers share the old preparation" true
+    (first == Eio.Promise.await_exn concurrent);
+  Alcotest.(check bool) "equal JSON from another observation gets its own bytes" false
+    (first == replacement);
+  Alcotest.(check bool) "old completion cannot replace the new preparation" true
+    (prepare fresh == replacement);
+  Alcotest.(check int) "each source prepared once" 2 !count
+;;
+
+let test_prepared_planning_recovers_after_interruption () =
+  Eio_main.run @@ fun _ ->
+  let source = `Assoc ["tasks", `List []] in
+  let count = ref 0 and entered, started = Eio.Promise.create () in
+  let interrupted = Failure "interrupted preparation" in
+  let view = Server_cached_read_http.create_view (fun source ->
+    incr count;
+    match !count with
+    | 1 -> Eio.Promise.resolve started (); Eio.Fiber.await_cancel ()
+    | 2 -> raise interrupted
+    | _ -> Server_execution_task_view.project Planning source) in
+  let prepare () = Server_cached_read_http.prepare_view view source in
+  Eio.Fiber.first (fun () -> ignore (prepare ())) (fun () -> Eio.Promise.await entered);
+  Alcotest.check_raises "a failed preparation reaches this reader" interrupted (fun () -> ignore (prepare ()));
+  let prepared = prepare () in
+  Alcotest.(check bool) "retry succeeds and is retained" true (prepared == prepare ());
+  Alcotest.(check int) "cancel, failure and recovery" 3 !count
+;;
+
+let test_prepared_planning_from_an_occupied_worker () =
+  Eio_main.run @@ fun env ->
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 3. @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let pool = Eio.Executor_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+  Executor_pool_ref.For_testing.with_pool pool @@ fun () ->
+  let occupied, entered = Eio.Promise.create () and consult, resume = Eio.Promise.create () in
+  let count = Atomic.make 0 in
+  let view = Server_cached_read_http.create_view (fun s ->
+    ignore (Atomic.fetch_and_add count 1); Server_execution_task_view.project Planning s) in
+  let source = `Assoc ["tasks", `List []] in
+  let read () = Server_cached_read_http.prepare_view view source in
+  let nested = Eio.Fiber.fork_promise ~sw (fun () ->
+    Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
+      Eio.Promise.resolve entered (); Eio.Promise.await consult; read ())) in
+  Eio.Promise.await occupied;
+  let queued = Eio.Fiber.fork_promise ~sw read in
+  Alcotest.(check bool) "first request waits for the occupied worker" false (Eio.Promise.is_resolved queued);
+  Eio.Promise.resolve resume ();
+  Alcotest.(check bool) "worker and waiting reader obtain the same preparation" true
+    (Eio.Promise.await_exn nested == Eio.Promise.await_exn queued);
+  Alcotest.(check int) "one projection" 1 (Atomic.get count)
+;;
+
 let () =
   Alcotest.run
     "execution publication attempt"
     [ ( "attempt"
       , [ Alcotest.test_case "task views preserve scope, row ownership and TUI state" `Quick
             test_execution_task_views
+        ; Alcotest.test_case "Planning prepares once per observed source" `Quick
+            test_prepared_planning_uses_the_observed_source
+        ; Alcotest.test_case "Planning retries cancelled and failed preparations" `Quick
+            test_prepared_planning_recovers_after_interruption
+        ; Alcotest.test_case "Planning can be prepared by the occupied worker" `Quick
+            test_prepared_planning_from_an_occupied_worker
         ; Alcotest.test_case "lifecycle patch cannot revive invalidated Task rows" `Quick
             test_lifecycle_patch_cannot_revive_invalidated_task_rows
         ; Alcotest.test_case "invalidation retires a body during preparation" `Quick

@@ -1097,6 +1097,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                   ${visibleProviderInput && html`
                     <div class="kp-roster-sub" data-testid="companion-provider-summary">
                       Provider Input: ${visibleProviderInput.wire.provider}/${visibleProviderInput.wire.model} (${visibleProviderInput.parts.length} parts · ${visibleProviderInput.wire.bodyBytes.toLocaleString('en-US')} B)
+                      <div>${visibleProviderInput.replyRequest === null ? '턴 스냅샷 · 답변 생성 호출 미확인' : '답변 생성 호출'}</div>
                     </div>
                   `}
                 `}

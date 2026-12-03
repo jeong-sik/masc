@@ -5755,6 +5755,107 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }
   })
 
+  it('opens only the selected answer’s bound model input and leaves older snapshots unbound', async () => {
+    const keeper = makeRosterKeeper()
+    const text = JSON.stringify({
+      role: 'tool',
+      content_blocks: [{
+        type: 'tool_result',
+        tool_result_json: {
+          query: 'tolerance', source: 'current',
+          matches: [{ memory_id: 'memory-9121', text: 'Current tolerance is 9121µs.', store: 'current_memory_snapshot' }],
+        },
+      }],
+    })
+    const part = { index: 0, kind: 'message', role: 'tool', bytes: new TextEncoder().encode(text).length, sha256: 'a'.repeat(64) }
+    const observedTurns: string[] = []
+    const readParts: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      const reply = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } })
+      if (url.pathname.endsWith('/chat/history/page')) {
+        return reply({
+          messages: [
+            { id: 'old', role: 'assistant', content: 'Earlier reply', ts: 1_800_000_100, turn_ref: 'trace#1' },
+            { id: 'middle', role: 'assistant', kind: 'tool_call', content: 'Tool-only row', ts: 1_800_000_150, turn_ref: 'trace#2' },
+            { id: 'new', role: 'assistant', content: '9121µs', ts: 1_800_000_200, turn_ref: 'trace#2' },
+          ],
+          has_more: false,
+          next_cursor: null,
+        })
+      }
+      if (url.pathname.endsWith('/chat/operations')) return reply(queuedOperations())
+      const turnRef = url.searchParams.get('turn_ref') ?? ''
+      if (url.pathname.endsWith('/provider-input')) {
+        observedTurns.push(turnRef)
+        return reply({
+          dashboard_surface: '/api/v1/keepers/:name/provider-input',
+          schema: 'masc.provider-input-manifest.v1',
+          keeper: keeper.name,
+          trace_id: 'trace',
+          absolute_turn: turnRef === 'trace#2' ? 2 : 1,
+          turn_ref: turnRef,
+          runtime_profile: 'local',
+          captured_at: 1_800_000_200,
+          wire: {
+            phase: 'Pre_dispatch_serialization', capture_id: 'capture', provider: 'ollama',
+            model: turnRef === 'trace#2' ? 'qwen3:8b' : 'unbound-old-model',
+            http_codec: 'chat', stream: false, body_bytes: part.bytes, body_sha256: 'b'.repeat(64),
+          },
+          parts: [part],
+          ...(turnRef === 'trace#2' && url.searchParams.get('reply_evidence') === '1'
+            ? { reply_request: { node_id: 'provider-request-3' } }
+            : {}),
+        })
+      }
+      if (url.pathname.endsWith('/provider-input/part')) {
+        readParts.push(turnRef)
+        return reply({
+          dashboard_surface: '/api/v1/keepers/:name/provider-input/part',
+          schema: 'masc.provider-input-part.v1',
+          keeper: keeper.name, turn_ref: turnRef, part, text,
+        })
+      }
+      return reply({ rows: [] })
+    }))
+
+    const chat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const [old, latest] = await chat.findAllByTestId('chat-reply-evidence')
+    expect(chat.getAllByTestId('chat-reply-evidence')).toHaveLength(2)
+    expect(observedTurns).toEqual([])
+
+    fireEvent.click(old!)
+    const unbound = await chat.findByTestId('keeper-reply-evidence-unbound')
+    expect(unbound.parentElement?.textContent).not.toContain('unbound-old-model')
+    expect(readParts).toEqual([])
+
+    fireEvent.click(latest!)
+    const confirmed = await chat.findByTestId('keeper-reply-evidence-confirmed')
+    expect(confirmed.textContent).toContain('qwen3:8b')
+    expect(confirmed.textContent).toContain('provider-request-3')
+    expect(observedTurns).toEqual(['trace#1', 'trace#2'])
+    expect(readParts).toEqual([])
+    const details = within(confirmed).getByTestId('keeper-prompt-part') as HTMLDetailsElement
+    details.open = true
+    await within(details).findByText('Current tolerance is 9121µs.')
+    const raw = details.querySelector<HTMLDetailsElement>('.kpt-input-original')
+    expect(raw?.open).toBe(false)
+    expect(raw?.querySelector('pre')?.textContent).toBe(text)
+    expect(readParts).toEqual(['trace#2'])
+
+    const pane = chat.getByTestId('keeper-reply-evidence')
+    fireEvent.keyDown(pane.querySelector('h2')!, { key: 'Escape' })
+    expect(chat.queryByTestId('keeper-reply-evidence')).toBeNull()
+    expect(document.activeElement).toBe(latest)
+    chat.unmount()
+
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    const workerChat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    await workerChat.findByText('Earlier reply')
+    expect(workerChat.queryByTestId('chat-reply-evidence')).toBeNull()
+    expect(observedTurns).toEqual(['trace#1', 'trace#2'])
+  })
+
   it('renders honest per-turn cache hit pills in KeeperChatTab, hides unavailable scopes, and opens Debug Context on click', async () => {
     const keeper = makeRosterKeeper()
     const baseRecord = JSON.parse(readFileSync(

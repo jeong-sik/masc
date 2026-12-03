@@ -7,12 +7,10 @@
     2. [render_tasks]: Filterable status pills and Task detail pane
        ([started_at], verification evidence, goal link status, [[x]] cancel,
        [[h]] harness overrule).
-    3. [render_schedules]: Dedicated Schedules table with last wake disposition,
-       output summary, detail inspector, and [[n]] creation on host runtimes.
+    3. Schedules: drawn by [Work_schedules_view.render_schedules].
     4. Inbox: drawn by [Work_inbox_view.render_inbox].
     5. Candle scorecard: drawn by [Work_candle_view.render_candle_scorecard].
-    6. [render_harness]: Harness Health & Verdicts table (verdict, task, Keeper,
-       eval) and the selected verdict's Detail & Calibration card. *)
+    6. Harness: drawn by [Work_harness_view.render_harness]. *)
 
 open Masc_tui_core
 open Masc_tui_term
@@ -64,20 +62,6 @@ val render_pipeline :
   unit
 
 val render_tasks :
-  model:Model.t ->
-  cache:Card.Cache.t ->
-  rect:Rect.t ->
-  Cell_grid.t ->
-  unit
-
-val render_schedules :
-  model:Model.t ->
-  cache:Card.Cache.t ->
-  rect:Rect.t ->
-  Cell_grid.t ->
-  unit
-
-val render_harness :
   model:Model.t ->
   cache:Card.Cache.t ->
   rect:Rect.t ->

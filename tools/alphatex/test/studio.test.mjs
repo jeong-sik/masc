@@ -1,0 +1,114 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import * as alphaTab from '@coderline/alphatab'
+import { readScore } from '../engine.mjs'
+import { exportMidiSource, importMidiSource, midiSourceFromEvents, midiSourcePattern } from '../midi-source.mjs'
+import { newProject } from '../sequencer-project.mjs'
+import { studioCommand } from '../studio-command.mjs'
+
+async function setup(t) {
+  const root = await mkdtemp(join(tmpdir(), 'masc-studio-test-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  return { root, run: request => studioCommand(root, request) }
+}
+const lead = { id: 'lead', name: 'Lead', channel: 8, program: 12, notes: [{ tick: 0, duration: 240, pitch: 60, velocity: 70 }] }
+const source = () => Buffer.from(exportMidiSource(midiSourceFromEvents([
+  { kind: 'channel', tick: 0, bytes: [0x90, 67, 100] },
+  { kind: 'channel', tick: 240, bytes: [0x80, 67, 12] },
+  { kind: 'meta', tick: 240, type: 0x2f, data: [] },
+], { ppq: 480 })))
+
+test('GP7 import retains the score and adds a playable part without changing the original', async t => {
+  const { run } = await setup(t)
+  const { score } = readScore(String.raw`\title "Band"
+\tempo 80 \track "Guitar" \ro :4 0.6 r r r | \tempo 120 \rc 2 0.6 r r r |
+\track "Bass" :4 3.3 r r r | 5.3 r r r`)
+  const data = Buffer.from(new alphaTab.exporter.Gp7Exporter().export(score)).toString('base64')
+  const work = await run({ op: 'import', data, name: 'bass.gp' })
+  assert.equal(work.tracks.length, score.tracks.length)
+  assert.deepEqual(work.bars.map(bar => bar.index), [0, 1, 0, 1])
+  assert.deepEqual(work.tracks.map(track => track.name), ['Guitar', 'Bass'])
+  assert.ok(work.tempos.some(event => event.bpm === 120) && work.tempos.some(event => event.bpm === 80))
+  assert.ok(work.tracks[0].notes.length)
+  const update = await run({ op: 'save', id: work.id, revision: work.revision, parts: [lead] })
+  const reopen = await run({ op: 'open', id: work.id })
+  assert.deepEqual(reopen.parts, update.parts)
+  assert.equal((await run({ op: 'export', id: work.id, format: 'original' })).data, data)
+  const solo = await run({ op: 'export', id: work.id, format: 'midi', audibleTracks: [lead.id] })
+  const performance = midiSourcePattern(importMidiSource(Buffer.from(solo.data, 'base64')))
+  assert.deepEqual(performance.notes.map(note => [note.pitch, note.start, note.duration]), [[60, 0, 240]])
+  assert.ok(performance.events.some(event => event.type === 0x58))
+})
+
+test('MIDI edits, stale save, historical save-as and independent source bytes', async t => {
+  const { run } = await setup(t)
+  const data = source().toString('base64')
+  const work = await run({ op: 'import', name: 'test.mid', data })
+  const id = work.tracks[0].notes[0].id
+  const insert = { kind: 'insert', track: 0, channel: 0, tick: 245, duration: 60, pitch: 72, velocity: 42 }
+  const preview = await run({ op: 'open', id: work.id, revision: work.revision, edits: [insert] })
+  const insertedId = preview.tracks[0].notes.find(note => note.pitch === 72).id
+  const edits = [insert, { kind: 'change', id: insertedId, pitch: 75 }, { kind: 'remove', id: insertedId },
+    { kind: 'change', id, tick: 40 }, { kind: 'change', id, pitch: 68 }]
+  const saved = await run({ op: 'save', id: work.id, revision: work.revision, parts: [lead], edits })
+  assert.equal(saved.tracks[0].notes[0].pitch, 68)
+  assert.equal(saved.tracks[0].notes[0].tick, 40)
+  await assert.rejects(run({ op: 'save', id: work.id, revision: work.revision, parts: [] }), { studioCode: 'conflict' })
+  const fork = await run({ op: 'save-as', id: work.id, revision: work.revision, title: 'Earlier take', parts: [] })
+  assert.equal(fork.tracks[0].notes[0].pitch, 67)
+  assert.notEqual(fork.id, work.id)
+  const result = await run({ op: 'export', id: work.id, format: 'midi' })
+  const perf = midiSourcePattern(importMidiSource(Buffer.from(result.data, 'base64')))
+  assert.deepEqual(perf.notes.map(note => note.pitch).sort(), [60,68])
+  assert.equal((await run({ op: 'export', id: work.id, format: 'original' })).data, data)
+})
+
+test('native phrases retain stored sound and edit through the common revisioned file', async t => {
+  const { root, run } = await setup(t)
+  const project = { ...newProject(), sound: { kind: 'soundfont' } }
+  const path = join(root, 'my-phrase.json')
+  await writeFile(path, JSON.stringify(project))
+  await symlink(path, join(root, 'outside.json'))
+  const { projects } = await run({ op: 'list' })
+  assert.equal(projects.length, 1)
+  const work = await run({ op: 'open', id: projects[0].id })
+  work.parts[0].notes.push(lead.notes[0])
+  const extra = { id: 'studio-bass', name: 'Bass', channel: 8, notes: [] }
+  const updated = await run({ op: 'save', id: work.id, revision: work.revision, parts: [...work.parts, extra] })
+  assert.equal(updated.parts.at(-1).id, extra.id)
+  const fork = await run({ op: 'save-as', id: work.id, revision: work.revision, title: 'Original phrase', parts: work.parts })
+  assert.equal(fork.parts.length, 1)
+  const saved = JSON.parse(await readFile(path))
+  assert.equal(saved.tracks[0].notes[0].start, 0)
+  assert.deepEqual(saved.sound, project.sound)
+  await assert.rejects(run({ op: 'open', id: 'native-' + Buffer.from('outside.json').toString('base64url') }))
+  await assert.rejects(run({ op: 'open', id: 'native-' + Buffer.from('../other.json').toString('base64url') }))
+})
+
+test('native phrase save and reopen preserve accepted IDs in the part namespace', async t => {
+  const { root, run } = await setup(t)
+  await writeFile(join(root, 'phrase.json'), JSON.stringify(newProject()))
+  const { projects: [{ id }] } = await run({ op: 'list' })
+  const opened = await run({ op: 'open', id })
+  const added = ['part:keys', 'part:track-extra', 'part:part:track-extra']
+    .map((id, index) => ({ id, name: id, channel: 8 + index, notes: [] }))
+  const parts = [...opened.parts, ...added]
+  const saved = await run({ op: 'save', id, revision: opened.revision, parts })
+  const reopened = await run({ op: 'open', id })
+  assert.equal(reopened.revision, saved.revision)
+  assert.deepEqual(saved.parts.map(part => part.id), parts.map(part => part.id))
+  assert.deepEqual(reopened.parts, saved.parts)
+})
+
+test('one concurrent editor wins and added notes cannot invalidate MIDI channel/key ownership', async t => {
+  const { run } = await setup(t)
+  const work = await run({ op: 'import', name: 'test.mid', data: source().toString('base64') })
+  const base = { op: 'save', id: work.id, revision: work.revision }
+  await assert.rejects(run({ ...base, parts: [{ ...lead, program: undefined, channel: 0, notes: [{ tick: 0, duration: 4, pitch: 67, velocity: 75 }] }] }), /Overlapping notes/)
+  const saves = await Promise.allSettled([run({ ...base, parts: [lead] }), run({ ...base, parts: [] })])
+  assert.equal(saves.filter(result => result.status === 'fulfilled').length, 1)
+  assert.equal(saves.find(result => result.status === 'rejected').reason.studioCode, 'conflict')
+})

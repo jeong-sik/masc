@@ -81,6 +81,47 @@ describe('MemoryGraphView', () => {
     container.remove()
   })
 
+  it('keeps a manually positioned World map on a passive return and honors a new chronology focus', async () => {
+    const layout = buildWorldSynthesisGraphLayout({
+      claims: ['anchor', 'destination'].map((claimId) => ({
+        claimId, claim: `Recorded ${claimId}`, stage: 'canonical', category: 'fact',
+        scope: 'workspace', supportingKeepers: [], supportCount: 1, hasSourceBound: false,
+        facets: [], revision: 1,
+      })),
+      edges: [{
+        fromFactId: 'destination', toFactId: 'anchor', kind: 'synthesizes_from',
+        reason: 'Recorded synthesis', createdSeq: 1, createdAt: null, actor: null,
+      }],
+      activeConflicts: [],
+    })
+    const chronologyPane = html`<p>Time record</p>`
+    const mount = (focusRequest: { rawId: string; seq: number } | null, snapshot = layout) => render(html`
+      <${MemoryGraphView} primaryLayout=${snapshot} defaultTab="categories"
+        chronologyPane=${chronologyPane} focusRequest=${focusRequest} />`, container)
+    const tab = (name: string) => container.querySelector<HTMLButtonElement>(`[data-testid="mg-tab-${name}"]`)!
+    const canvas = () => container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')!
+    const camera = () => canvas().querySelector('g[transform]')?.getAttribute('transform')
+    mount({ rawId: 'anchor', seq: 1 })
+    await vi.waitFor(() => expect(container.querySelector('.mg-inspector-claim')?.textContent).toBe('Recorded anchor'))
+    const centered = camera()
+    canvas().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+    await vi.waitFor(() => expect(camera()).not.toBe(centered))
+    const manual = camera()
+
+    tab('chronology').click()
+    await vi.waitFor(() => expect(canvas()).toBeNull())
+    const refreshed = { ...layout, nodes: layout.nodes.map((node) => ({ ...node })) }
+    mount({ rawId: 'anchor', seq: 1 }, refreshed)
+    tab('categories').click()
+    await vi.waitFor(() => expect(camera()).toBe(manual))
+
+    tab('chronology').click()
+    await vi.waitFor(() => expect(canvas()).toBeNull())
+    mount({ rawId: 'destination', seq: 2 }, refreshed)
+    await vi.waitFor(() => expect(container.querySelector('.mg-inspector-claim')?.textContent).toBe('Recorded destination'))
+    expect(camera()).not.toBe(manual)
+  })
+
   it('keeps distant directed relationships and their recorded reasons reachable from a selected hub', async () => {
     const root = 'root'
     const prior = Array.from({ length: 10 }, (_, index) => `prior-${index}`)

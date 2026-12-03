@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
+import { fireEvent, within } from '@testing-library/preact'
 import { html } from 'htm/preact'
 import { render } from 'preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authSession } from '../../core/auth'
+import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests } from '../../core/time-window'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -182,6 +183,74 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       expect(chronology()?.textContent).toContain('선택한 변경이 현재 조회 결과에 없습니다.')
     })
     expect(selected()).toBeNull()
+  })
+
+  it('returns from the map to the same filtered chronology page', async () => {
+    const facts = [
+      { claim_id: 'wf-fact', claim: 'Observed fact', category: 'fact' },
+      { claim_id: 'wf-rule', claim: 'Operating rule', category: 'constraint' },
+    ]
+    const now = 1_796_200_000
+    const changes = [
+      ...Array.from({ length: 14 }, (_, index) => ({
+        seq: index + 1, fact_id: 'wf-fact', ts: now - index * 60, claim_text: `Observed change ${index + 1}`,
+      })),
+      { seq: 15, fact_id: 'wf-rule', ts: now, claim_text: 'Rule updated' },
+    ]
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
+      const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: now }
+      if (url.pathname === '/api/v1/memory/world') {
+        return jsonResponse({ ...envelope, data: {
+          source: 'world_memory_db', ledger_state: 'available',
+          inventory: { claims_count: facts.length, facts_count: facts.length },
+          claims: facts.map((fact) => ({
+            ...fact, stage: 'canonical', support_count: 1, supporting_keepers: [],
+            has_source_bound: false, scope: 'workspace', revision: 1, facets: [],
+          })),
+          edges: [], active_conflicts: [],
+        } })
+      }
+      if (url.pathname === '/api/v1/memory/diff') {
+        return jsonResponse({ ...envelope, data: {
+          scope: { kind: 'world' }, range: { window: url.searchParams.get('window') },
+          added: [], updated: changes, retracted: [],
+        } })
+      }
+      return jsonResponse({ error: 'unexpected memory request' }, 404)
+    }) as typeof fetch
+
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const view = within(container)
+    const scope = within(await within(await view.findByTestId('world-mg-shell'))
+      .findByRole('region', { name: '월드 메모리 연대기' }))
+    const category = await scope.findByRole<HTMLSelectElement>('combobox', { name: '현재 기억의 카테고리' })
+    const readPage = (chronology: typeof scope) => within(chronology.getByRole('group', { name: '연대기 페이지' }))
+      .getByRole('status').textContent
+    category.value = 'fact'
+    category.dispatchEvent(new Event('change', { bubbles: true }))
+    await vi.waitFor(() => expect(readPage(scope)).toBe('1–12 / 14'))
+    fireEvent.click(scope.getByRole('button', { name: '다음 기록 페이지' }))
+    await vi.waitFor(() => expect(readPage(scope)).toBe('13–14 / 14'))
+
+    const [openClaim] = scope.getAllByRole('button', { name: '현재 기억을 지도에서 보기' })
+    fireEvent.click(openClaim!)
+    await vi.waitFor(() => expect(view.getByTestId('mg-inspector').textContent).toContain('Observed fact'))
+    expect(view.queryByRole('region', { name: '월드 메모리 연대기' })).toBeNull()
+    expect(view.queryByRole('combobox', { name: '현재 기억의 카테고리' })).toBeNull()
+
+    fireEvent.click(view.getByRole('tab', { name: '연대기' }))
+    const reopened = within(await view.findByRole('region', { name: '월드 메모리 연대기' }))
+    expect(reopened.getByRole('combobox', { name: '현재 기억의 카테고리' })).toHaveProperty('value', 'fact')
+    expect(readPage(reopened)).toBe('13–14 / 14')
+
+    bumpSessionEpoch()
+    await vi.waitFor(() => {
+      const next = within(within(view.getByTestId('world-mg-shell'))
+        .getByRole('region', { name: '월드 메모리 연대기' }))
+      expect(next.getByRole('combobox', { name: '현재 기억의 카테고리' })).toHaveProperty('value', '')
+      expect(readPage(next)).toBe('1–12 / 15')
+    })
   })
 
   it('renders World synthesis/conflict graph from additive edges and structured Before/After diff cards', async () => {

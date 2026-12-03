@@ -1,4 +1,4 @@
-import type { GraphBounds, MemoryGraphLayout } from './memory-graph-model'
+import type { GraphBounds, GraphEdgePath, GraphNodeBox, MemoryGraphLayout } from './memory-graph-model'
 
 interface Box {
   readonly bounds: GraphBounds
@@ -116,4 +116,53 @@ export function indexMemoryGraphScene(layout: MemoryGraphLayout) {
       return { nodes: findNodes(bounds), edges: findEdges(bounds), clusters: findClusters(bounds) }
     },
   }
+}
+
+function createPreparedGraph(layout: MemoryGraphLayout) {
+  let nodesById: ReadonlyMap<string, GraphNodeBox> | undefined
+  let nodeIdsByRawId: ReadonlyMap<string, string> | undefined
+  let incidentEdges: ReadonlyMap<string, readonly GraphEdgePath[]> | undefined
+  let spatialIndex: ReturnType<typeof indexMemoryGraphScene> | undefined
+  let minimapPath: string | undefined
+  return {
+    get nodesById() {
+      return nodesById ??= new Map(layout.nodes.map((node) => [node.id, node]))
+    },
+    get nodeIdsByRawId() {
+      return nodeIdsByRawId ??= new Map(layout.nodes.map((node) => [node.rawId, node.id]))
+    },
+    get incidentEdges() {
+      if (!incidentEdges) {
+        const byNode = new Map<string, GraphEdgePath[]>()
+        const append = (id: string, edge: GraphEdgePath) => {
+          const edges = byNode.get(id)
+          if (edges) edges.push(edge)
+          else byNode.set(id, [edge])
+        }
+        for (const edge of layout.edges) {
+          append(edge.fromId, edge)
+          if (edge.toId !== edge.fromId) append(edge.toId, edge)
+        }
+        incidentEdges = byNode
+      }
+      return incidentEdges
+    },
+    get spatialIndex() {
+      return spatialIndex ??= indexMemoryGraphScene(layout)
+    },
+    get minimapPath() {
+      return minimapPath ??= layout.nodes.map(({ x, y, w, h }) => `M${x},${y}h${w}v${h}h-${w}z`).join(' ')
+    },
+  }
+}
+
+const preparedGraphs = new WeakMap<MemoryGraphLayout, ReturnType<typeof createPreparedGraph>>()
+
+/** Keep immutable geometry and indexes available while alternate views are open. */
+export function prepareMemoryGraph(layout: MemoryGraphLayout) {
+  const cached = preparedGraphs.get(layout)
+  if (cached) return cached
+  const prepared = createPreparedGraph(layout)
+  preparedGraphs.set(layout, prepared)
+  return prepared
 }

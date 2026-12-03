@@ -716,13 +716,30 @@ let test_unified_bootstrap_and_demotion_cleanup () =
 
   (* In-place demotion: Admin Session -> Worker PAT bumps epoch, closes Settings,
      purges admin caches, and removes Observer_sse from Sync_streams *)
+  let usage_caches (m : Model.t) =
+    ( Option.is_some (Observed.to_option m.runtime.usage_windows)
+    , Option.is_some (Observed.to_option m.runtime.usage_history) )
+  in
   let m_with_admin_state =
     {
       m2 with
       nav = { m2.nav with overlay = Some (Nav.Settings Nav.Settings_providers_models) };
       infra = { m2.infra with logs_loaded = true };
+      runtime =
+        m2.runtime
+        |> Runtime_store.apply_usage_windows ~observed_at:t0
+             { since_unix = 1.; accounts = [] }
+        |> Runtime_store.apply_usage_history ~observed_at:t0
+             (Wire_runtime.Usage_history_ready
+                { days = 1; generated_at_unix = 1.; unreadable_reports = 0;
+                  reported_no_windows = [ { scope_id = "admin-account"; observed_at_unix = 1. } ];
+                  points = [] });
     }
   in
+  Alcotest.(check (pair bool bool)) "admin can retain both usage observations"
+    (true, true)
+    (usage_caches
+       (Update_http.purge_disallowed_state ~session:m2.auth_session m_with_admin_state));
   let worker_pat_w =
     whoami_of ~kind:Rbac.Human ~id:"usr-worker" ~role:Rbac.Worker
       ~binding_kind:Rbac.Pat ~binding_id:"pat-2"
@@ -738,6 +755,8 @@ let test_unified_bootstrap_and_demotion_cleanup () =
     (Option.is_none m_demoted.nav.overlay);
   Alcotest.(check bool) "demotion purges admin infra logs" false
     m_demoted.infra.logs_loaded;
+  Alcotest.(check (pair bool bool)) "demotion purges account usage and history"
+    (false, false) (usage_caches m_demoted);
   Alcotest.(check bool) "demoted account Worker PAT drops Observer and keeps Read_auth Fleet stream" true
     (has_cmd
        (function

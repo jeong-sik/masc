@@ -564,6 +564,20 @@ let sequential_requests_close_their_own_attempts () =
       (row_field "sample_run_id" row = `String sample.run_id
        && row_field "sample_index" row = `Int sample.sample_index
        && row_field "sample_turn" row = `Int sample.turn) in
+  let module Http_observer = Llm_provider.Http_request_observer in
+  let counts dispatched response_headers_received : Http_observer.Dispatch_counts.snapshot =
+    { dispatched; response_headers_received }
+  in
+  check bool "a measured turn starts with zero POSTs" true
+    (Runtime_agent.sample_http_counts capture = Some Http_observer.Dispatch_counts.zero);
+  check bool "an unsampled capture has no HTTP measurement" true
+    (Option.is_none (Runtime_agent.sample_http_counts (Runtime_agent.execution_capture config)));
+  let synthetic_post status return =
+    Http_observer.with_call ~mode:Synchronous ~body:"fixture" (fun call ->
+      Http_observer.dispatch_entered call;
+      Option.iter (fun status -> Http_observer.response_headers_received call ~status) status;
+      return (); Ok ()) |> Result.get_ok
+  in
   let response : Agent_core.Types.api_response =
     { id = "reply-1"; model = model_id; unreadable_tool_uses = []; stop_reason = EndTurn
     ; usage = None; content = [ Agent_core.Types.Text answer ]; telemetry = None } in
@@ -581,8 +595,11 @@ let sequential_requests_close_their_own_attempts () =
              (List.map (fun row -> Yojson.Safe.Util.to_int (row_field "attempt_index" row)) started);
            List.iter check_sample started;
            (match !calls with
-            | 1 -> Eio.Promise.resolve enter_first (); Eio.Fiber.await_cancel ()
-            | _ -> ());
+            | 1 -> synthetic_post None (fun () ->
+                Eio.Promise.resolve enter_first (); Eio.Fiber.await_cancel ())
+            | _ ->
+              synthetic_post (Some 401) (fun () -> ());
+              synthetic_post (Some 200) (fun () -> ()));
            { response = Ok response; latency_ms = None })
        ; complete_stream = (fun ?on_telemetry:_ ~on_event:_ _ -> Ok response) }) in
   let request : Llm_provider.Llm_transport.completion_request =
@@ -609,12 +626,11 @@ let sequential_requests_close_their_own_attempts () =
     check string "run kept its capture" observation_id runtime_observation.observation_id;
     let rows = terminal_rows ~since_seq observation_id in
     List.iter check_sample rows;
-    let zero = Llm_provider.Http_request_observer.Dispatch_counts.zero in
-    check bool "two injected transport attempts did not enter native HTTP" true
-      (Runtime_agent.sample_http_counts capture = Some zero);
-    List.iter (fun row ->
-      check bool "each terminal keeps its own HTTP counts" true
-        (row_field "native_http" row = Runtime_observation.http_counts_to_json zero)) rows;
+    check bool "turn total spans the cut-off, retry, and response" true
+      (Runtime_agent.sample_http_counts capture = Some (counts 3 2));
+    check bool "delayed cancellation settlement retains the first attempt's own counts" true
+      (List.map (row_field "native_http") rows =
+       List.map Runtime_observation.http_counts_to_json [counts 1 0; counts 2 2]);
     check bool "one terminal per request, in request order" true
       (List.map (fun row -> row_field "attempt_index" row, row_field "outcome" row) rows
        = [ `Int 0, `String "cancelled"; `Int 1, `String "success" ])

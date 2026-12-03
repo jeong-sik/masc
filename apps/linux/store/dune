@@ -7,7 +7,7 @@
  (package masc-desktop)
  (flags
   (:standard -w +4 -w +33))
- (libraries masc_desktop_chat eio uri yojson atdgen-runtime))
+ (libraries masc_desktop_chat eio eio.unix unix uri yojson atdgen-runtime))
 
 (rule
  (targets stored_record_t.ml stored_record_t.mli)

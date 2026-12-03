@@ -54,6 +54,18 @@ let problems () =
   write Settings.token_file "\n";
   Alcotest.(check (result (pair string string) problem)) "a blank token" (Error No_token) (loaded folder)
 
+(* A folder the group or others can enter is not used for the token. *)
+let shared_folder () =
+  Scratch_folder.with_folder @@ fun _ base folder ->
+  let app = Filename.concat base "app" in
+  Unix.mkdir app 0o700;
+  Unix.chmod app 0o750;
+  (match Settings.save folder { server = Uri.of_string "http://127.0.0.1:8935/"; token = "t-1" } with
+   | Ok () -> Alcotest.fail "saved into a folder others can enter"
+   | Error _ -> ());
+  Alcotest.(check bool) "no token written" false (Sys.file_exists (Filename.concat app Settings.token_file));
+  Alcotest.(check int) "the folder is left as it was" 0o750 (Scratch_folder.mode app)
+
 let () =
   Alcotest.run "settings"
     [
@@ -62,5 +74,6 @@ let () =
           Alcotest.test_case "config folder" `Quick config_folder;
           Alcotest.test_case "save and load" `Quick save_and_load;
           Alcotest.test_case "problems" `Quick problems;
+          Alcotest.test_case "shared folder" `Quick shared_folder;
         ] );
     ]

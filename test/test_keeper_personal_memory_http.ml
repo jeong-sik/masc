@@ -1418,9 +1418,17 @@ let test_world_fact_reply_evidence () =
   let failed = Message.Tool_failed { failure_kind = Message.Reported_tool_error; error_class = None } in
   store 10 calls (make_result ~outcome:failed ~json:payload execution.raw_output);
   store 11 calls (make_result ~result_id:"another-tool-call" ~json:payload execution.raw_output);
+  let corrected = "publish the new service at six" in
+  let next =
+    require_ok Store.error_to_string
+      (Store.upsert_fact ~base_path ~now:101. ~actor:"correction-recorder" ~fact_id
+         ~claim:corrected ~scope ~category:Types.Fact ~facets:[]
+         ~provenance:(World.Proposed_by { keeper_id = keeper_name; source_fact_ids = [] })
+         ~lifecycle:World.Working)
+  in
   let latest =
     require_ok Store.error_to_string
-      (Store.transition_fact_lifecycle ~base_path ~now:101. ~actor:keeper_name ~fact_id
+      (Store.transition_fact_lifecycle ~base_path ~now:102. ~actor:keeper_name ~fact_id
          ~to_lifecycle:World.Molted ~reason:"retired after the reply")
   in
   check bool "the world fact advanced since the capture" true
@@ -1461,12 +1469,47 @@ let test_world_fact_reply_evidence () =
   List.iter (fun turn ->
     let raw = expect "exact captured world fact" admin (path turn) 200 in
     check bool "the historical world revision alone is returned" true
-      (Yojson.Safe.equal (exact turn) (json_body raw))) [ 1; 8 ]
+      (Yojson.Safe.equal (exact turn) (json_body raw))) [ 1; 8 ];
+  let history turn id = path turn ^ "&view=history&fact_id=" ^ id in
+  ignore (expect "history requires a captured fact ID" admin (path 1 ^ "&view=history") 400 : string);
+  ignore (expect "history cannot override the captured revision" admin
+    (history 1 fact_id ^ "&revision=2") 400 : string);
+  ignore (expect "history requires an admin" worker (history 1 fact_id) 403 : string);
+  ignore (expect "an unbound capture does not authorize history" admin (history 2 fact_id) 404 : string);
+  ignore (expect "a different fact ID does not inherit the receipt" admin
+    (history 1 mismatched_id) 404 : string);
+  let event (fact : World.world_fact) ~action ~actor ~at_unix ~claim =
+    `Assoc
+      [ "seq", `Int fact.updated_seq; "revision", `Int fact.revision; "at_unix", `Float at_unix
+      ; "lifecycle", `String (World.lifecycle_to_string fact.lifecycle)
+      ; "action", `String action; "actor", `String actor; "keeper_id", `Null
+      ; "claim", claim
+      ]
+  in
+  let raw = expect "the exact captured version anchors the history" admin (history 1 fact_id) 200 in
+  let expected =
+    `Assoc
+      [ "schema", `String "masc.reply-world-fact-history.v1"
+      ; "turn_ref", Ids.Turn_ref.to_yojson (turn_ref 1); "index", `Int 2
+      ; "fact_id", `String fact_id; "revision", `Int fact.revision
+      ; "updated_seq", `Int fact.updated_seq; "status", `String "complete"
+      ; "events", `List
+          [ event fact ~action:"recorded" ~actor:keeper_name ~at_unix:100. ~claim:`Null
+          ; event next ~action:"revised" ~actor:"correction-recorder" ~at_unix:101.
+              ~claim:(`String corrected)
+          ; event latest ~action:"retracted" ~actor:keeper_name ~at_unix:102.
+              ~claim:(`String corrected)
+          ]
+      ]
+  in
+  check bool "first write, correction and retirement retain dates and the versioned wording"
+    true (Yojson.Safe.equal expected (json_body raw))
 ;;
 
 let test_automatic_world_recall () =
   with_fixture @@ fun ~base_path ~router ~fx:_ ~admin ~worker ->
   let module Snapshot = Keeper_provider_input_snapshot in
+  let module Store = World_memory_store in
   let config = Workspace.default_config base_path in
   let trace_id = "automatic-world-recall-fixture" in
   let claim = "Retained rotor tolerance is 8397 microseconds" in
@@ -1477,18 +1520,18 @@ let test_automatic_world_recall () =
   let message = Agent_core.Agent_turn.make_system_context_message system_text in
   let caller = Agent_core.Types.text_message User "Read the rotor tolerance" in
   let messages = [ caller; message ] in
-  let recall = Snapshot.bind_world_recall ~system_text [fact] messages in
   let wire : Llm_provider.Request_wire_observer.observation =
     { phase = Pre_dispatch_serialization; capture_id = Some "world-recall-capture"
     ; provider = "openai-compatible"; model = "fixture"; http_codec = "chat"
     ; stream = true; body_bytes = 128; body_sha256 = String.make 64 'c' } in
-  let write turn reply_request_node_id =
+  let write turn fact reply_request_node_id =
+    let recall = Snapshot.bind_world_recall ~system_text [ fact ] messages in
     Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id ~absolute_turn:turn
       ~runtime_profile:"local" ~wire ~reply_request_node_id ~automatic_memory_digest:None
       ~automatic_world_recall:recall ~system_prompt:"fixture system" ~messages ~tools:[]
   in
-  write 7 (Some "native-world-recall-reply");
-  write 8 None;
+  write 7 fact (Some "native-world-recall-reply");
+  write 8 fact None;
   let turn_ref turn = Ids.Turn_ref.make ~trace_id ~absolute_turn:turn in
   let endpoint ?(index = "2") turn =
     Uri.with_query'
@@ -1513,7 +1556,59 @@ let test_automatic_world_recall () =
         ["fact_id", `String fact.fact_id; "revision", `Int 2; "updated_seq", `Int 3; "claim", `String claim] ]
     ] in
   check bool "captured World recall is readable without a World database" true
-    (Yojson.Safe.equal expected (json_body raw))
+    (Yojson.Safe.equal expected (json_body raw));
+  let history turn id = endpoint turn ^ "&view=history&fact_id=" ^ id in
+  let other_id = World_memory_types.fact_id_of_claim ~scope:"workspace" ~claim:"other" in
+  check_status "history rejects another fact in this captured carrier" admin (history 7 other_id) 404;
+  let status, raw = get ~router ~headers:admin (history 7 fact.fact_id) in
+  check int "captured anchor remains stable with the ledger absent" 200 status;
+  let expected = `Assoc
+    [ "schema", `String "masc.reply-world-fact-history.v1"
+    ; "turn_ref", Ids.Turn_ref.to_yojson (turn_ref 7); "index", `Int 2
+    ; "fact_id", `String fact.fact_id; "revision", `Int 2; "updated_seq", `Int 3
+    ; "status", `String "unavailable"; "events", `List []
+    ] in
+  check bool "a captured claim does not imply an available ledger history" true
+    (Yojson.Safe.equal expected (json_body raw));
+  let scope = "workspace" in
+  let promotion : Librarian_lifecycle.world_promotion =
+    { source_fact_ids = []; claim; category = Types.Fact; facets = []; scope }
+  in
+  let promote keeper_id now =
+    let facts, _, _, _, _ =
+      require_ok Store.error_to_string
+        (Store.apply_promotion_batch ~base_path ~now ~keeper_id [ promotion ])
+    in
+    match facts with
+    | [ world ] -> world
+    | [] | _ :: _ :: _ -> fail "expected one version from the promotion"
+  in
+  let first = promote "field-origin" 103. in
+  let second = promote "field-review" 104. in
+  let exact = { fact with revision = second.revision; updated_seq = second.updated_seq } in
+  write 9 exact (Some "native-world-recall-exact-reply");
+  write 10 { exact with updated_seq = first.updated_seq } (Some "native-world-recall-wrong-tuple");
+  let read_history turn =
+    let status, raw = get ~router ~headers:admin (history turn fact.fact_id) in
+    check int "captured World timeline" 200 status;
+    json_body raw
+  in
+  let open Yojson.Safe.Util in
+  let timeline = read_history 9 in
+  check string "a real automatic selection has complete history" "complete"
+    (timeline |> member "status" |> to_string);
+  let events = timeline |> member "events" |> to_list in
+  check (list int) "the writes retain both exact versions"
+    [ first.updated_seq; second.updated_seq ]
+    (List.map (fun event -> event |> member "seq" |> to_int) events);
+  check (list string) "each promotion names only the Keeper who made that write"
+    [ "field-origin"; "field-review" ]
+    (List.map (fun event -> event |> member "keeper_id" |> to_string) events);
+  let mismatched = read_history 10 in
+  check string "the sequence of a different revision cannot supply the timeline" "unavailable"
+    (mismatched |> member "status" |> to_string);
+  check bool "the mismatched capture discloses no events" true
+    (Yojson.Safe.equal (`List []) (member "events" mismatched))
 ;;
 
 let () =

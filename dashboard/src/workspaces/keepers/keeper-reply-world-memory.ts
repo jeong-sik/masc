@@ -4,6 +4,7 @@ import { decodeCapturedWorldFactVersion, type AutomaticWorldRecall, type Capture
 import { isRecord } from '../../components/common/normalize'
 import { apiGet } from '../../core/transport'
 import type { CapturedReply } from './keeper-reply-memory-formation'
+import { WorldFactActions } from './keeper-reply-world-history'
 
 export interface CapturedWorldFact extends CapturedWorldFactVersion {
   readonly claim: string
@@ -79,25 +80,30 @@ function decodeEvidence(raw: unknown, turnRef: string, source: WorldSource): Wor
   }
 }
 
-function WorldFactText({ fact }: { readonly fact: CapturedWorldFact }) {
+function WorldFactText({ fact, endpoint, turnRef, index }: {
+  readonly fact: CapturedWorldFact
+  readonly endpoint: string
+  readonly turnRef: string
+  readonly index: number
+}) {
   const claimId = useId()
-  const href = `#/knowledge/memory?${new URLSearchParams({ claim: fact.factId })}`
   return html`
     <span class="kpt-input-memory-label tnum">${`버전 ${fact.revision}`}</span>
     <p class="kpt-input-excerpt" id=${claimId}>${fact.claim}</p>
-    <a class="kpt-formation-trigger" href=${href} aria-describedby=${claimId}>현재 월드 메모리에서 같은 기록 보기</a>
+    <${WorldFactActions} source=${{ endpoint, turnRef, index, fact }} claimId=${claimId} />
   `
 }
 
 function WorldCaptureReadout({ keeper, turnRef, source }: ReplyLocation & { readonly source: WorldSource }) {
   const [read, setRead] = useState<WorldRead>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
+  const origin = source.kind === 'lookup' ? 'world_fact' : 'world_recall'
+  const query = new URLSearchParams({ origin, turn_ref: turnRef, index: String(source.index) })
+  const endpoint = `/api/v1/keepers/${encodeURIComponent(keeper)}/provider-input/memory-formation?${query}`
 
   useEffect(() => {
     const controller = new AbortController()
-    const origin = source.kind === 'lookup' ? 'world_fact' : 'world_recall'
-    const query = new URLSearchParams({ origin, turn_ref: turnRef, index: String(source.index) })
-    void apiGet(`/api/v1/keepers/${encodeURIComponent(keeper)}/provider-input/memory-formation?${query}`, {
+    void apiGet(endpoint, {
       signal: controller.signal,
       decode: raw => decodeEvidence(raw, turnRef, source),
     }).then((result) => {
@@ -105,7 +111,7 @@ function WorldCaptureReadout({ keeper, turnRef, source }: ReplyLocation & { read
       setRead(result.ok ? { kind: 'ready', evidence: result.value } : { kind: 'unavailable', retryable: result.error.retryable })
     })
     return () => controller.abort()
-  }, [keeper, turnRef, source, attempt])
+  }, [endpoint, turnRef, source, attempt])
 
   switch (read.kind) {
     case 'loading':
@@ -121,13 +127,17 @@ function WorldCaptureReadout({ keeper, turnRef, source }: ReplyLocation & { read
     case 'ready': {
       const evidence = read.evidence
       if (evidence.kind === 'lookup') return html`
-        <div class="kpt-input-memory kpt-world-evidence"><${WorldFactText} fact=${evidence.fact} /></div>
+        <div class="kpt-input-memory kpt-world-evidence">
+          <${WorldFactText} fact=${evidence.fact} endpoint=${endpoint} turnRef=${turnRef} index=${source.index} />
+        </div>
       `
       return html`
         <div class="kpt-input-memory">
           <ul class="kpt-input-memory-matches" role="list" aria-label="자동으로 포함된 공유 기억">
             ${evidence.facts.map(fact => html`
-              <li key=${fact.factId} class="kpt-world-evidence"><${WorldFactText} fact=${fact} /></li>
+              <li key=${fact.factId} class="kpt-world-evidence">
+                <${WorldFactText} fact=${fact} endpoint=${endpoint} turnRef=${turnRef} index=${source.index} />
+              </li>
             `)}
           </ul>
         </div>

@@ -833,10 +833,31 @@
   font-size: var(--fs-12);
 }
 
-.kpt-world-evidence > a {
+.kpt-world-evidence-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--sp-3);
+}
+
+.kpt-world-evidence-actions > a {
   display: inline-flex;
   align-items: center;
-  justify-self: start;
+}
+
+.kpt-world-history-event-label {
+  display: grid;
+  overflow-wrap: anywhere;
+}
+
+.kpt-world-history-keeper {
+  color: var(--fg-2);
+}
+
+.kpt-world-history-claim {
+  margin: var(--sp-1) 0 0;
+  color: var(--fg-1);
+  white-space: pre-wrap;
 }
 
 .kpt-input-memory-matches > .kpt-world-evidence {

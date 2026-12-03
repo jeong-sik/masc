@@ -63,6 +63,11 @@ type read_chunk =
   | At_tip of reader * (int * Candle_event.t) list
   | Source_changed
 
+val reader_matches_file : base_path:string -> reader -> (bool, read_error) result
+(** Check the append-only source identity and length against this reader.
+    No ledger bytes are read and the writer lock is not acquired. Only
+    {!read_chunk} can validate and publish additional rows. *)
+
 val read_chunk : base_path:string -> reader -> (read_chunk, read_error) result
 (** Validate a bounded committed byte chunk in file order and return complete
     rows with their 1-based ledger position. Replacement requires starting

@@ -1,5 +1,5 @@
-(** A private view of validated purchase events. HTTP reads use the in-memory
-    buyer index. The server-owned worker follows the ledger in bounded chunks
+(** A private view of validated purchase events. HTTP reads compare the file identity and length with the
+    published cursor, then page the in-memory buyer index. The server-owned worker follows the ledger in bounded chunks
     and publishes a new index only after reaching the committed tip. *)
 type t =
   { seq : int  (** The 1-based position in the complete append-only ledger. *)

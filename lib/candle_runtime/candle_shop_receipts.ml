@@ -37,38 +37,55 @@ type runtime =
   ; notify : unit -> unit
   ; wake : Eio.Condition.t
   ; pending : bool Atomic.t
-  ; visible : (index, read_error) result Atomic.t
+  ; visible : (progress, read_error) result Atomic.t
   }
 
 let owner : runtime option Atomic.t = Atomic.make None
 
 let page_size = 40
 
+let request_refresh runtime =
+  Atomic.set runtime.pending true;
+  Eio.Condition.broadcast runtime.wake
+;;
+
+let page index ~buyer ~before_seq =
+  let receipts =
+    match Buyer.find_opt (Keeper_id.Keeper_name.to_string buyer) index with
+    | None -> []
+    | Some rows ->
+      let entries =
+        match before_seq with
+        | None -> Newest_first.to_seq rows
+        | Some seq when seq > 1 -> Newest_first.to_seq_from (seq - 1) rows
+        | Some _ -> Seq.empty
+      in
+      entries |> Seq.take (page_size + 1) |> Seq.map snd |> List.of_seq
+  in
+  if List.length receipts > page_size
+  then
+    let receipts = List.take page_size receipts in
+    let next_before_seq = List.nth_opt receipts (page_size - 1) |> Option.map (fun row -> row.seq) in
+    { receipts; next_before_seq }
+  else { receipts; next_before_seq = None }
+;;
+
 let read ~base_path ~buyer ~before_seq =
   match Atomic.get owner with
-  | Some runtime when String.equal runtime.base_path base_path ->
-    Result.map
-      (fun index ->
-         let receipts =
-           match Buyer.find_opt (Keeper_id.Keeper_name.to_string buyer) index with
-           | None -> []
-           | Some rows ->
-             let entries =
-               match before_seq with
-               | None -> Newest_first.to_seq rows
-               | Some seq when seq > 1 -> Newest_first.to_seq_from (seq - 1) rows
-               | Some _ -> Seq.empty
-             in
-             entries |> Seq.take (page_size + 1) |> Seq.map snd |> List.of_seq
-         in
-         if List.length receipts > page_size
-         then
-           let receipts = List.take page_size receipts in
-           let next_before_seq = List.nth_opt receipts (page_size - 1) |> Option.map (fun row -> row.seq) in
-           { receipts; next_before_seq }
-         else { receipts; next_before_seq = None })
-      (Atomic.get runtime.visible)
-  | Some _ | None -> Error Preparing
+  | None -> Error Preparing
+  | Some runtime when not (String.equal runtime.base_path base_path) -> Error Preparing
+  | Some runtime ->
+    let published = Atomic.get runtime.visible in
+    match published with
+    | Error _ as error -> error
+    | Ok progress ->
+      match Candle_ledger.reader_matches_file ~base_path progress.reader with
+      | Ok true -> Ok (page progress.purchases ~buyer ~before_seq)
+      | Ok false ->
+        ignore (Atomic.compare_and_set runtime.visible published (Error Preparing) : bool);
+        request_refresh runtime;
+        Error Preparing
+      | Error detail -> Error (Unavailable (Candle_ledger.read_error_to_string detail))
 ;;
 
 let add_purchase index (seq, (event : Candle_event.t)) =
@@ -89,7 +106,7 @@ let add_purchase index (seq, (event : Candle_event.t)) =
 let publish runtime next =
   let prev = Atomic.exchange runtime.visible next in
   match prev, next with
-  | Ok prev, Ok next when prev == next -> ()
+  | Ok prev, Ok next when prev.purchases == next.purchases -> ()
   | Error Preparing, Error Preparing -> ()
   | Error (Unavailable previous), Error (Unavailable next) when String.equal previous next -> ()
   | (Ok _ | Error (Preparing | Unavailable _)), (Ok _ | Error (Preparing | Unavailable _)) ->
@@ -119,7 +136,7 @@ let rec refresh runtime progress =
        progress
      | Ok next ->
        match chunk with
-       | Candle_ledger.At_tip _ -> publish runtime (Ok next.purchases); next
+       | Candle_ledger.At_tip _ -> publish runtime (Ok next); next
        | Candle_ledger.More _ ->
          Eio.Fiber.yield ();
          refresh runtime next
@@ -129,9 +146,7 @@ let rec refresh runtime progress =
 let wake () =
   match Atomic.get owner with
   | None -> ()
-  | Some runtime ->
-    Atomic.set runtime.pending true;
-    Eio.Condition.broadcast runtime.wake
+  | Some runtime -> request_refresh runtime
 ;;
 
 let install ~sw ~base_path ~on_change =

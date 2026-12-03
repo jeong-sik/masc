@@ -258,6 +258,20 @@ type read_chunk =
   | At_tip of reader * (int * Candle_event.t) list
   | Source_changed
 
+let reader_matches_file ~base_path reader =
+  let path = path ~base_path in
+  match reader.position with
+  | None -> Ok false
+  | Some cursor ->
+    run_blocking "candle-ledger-check-tip" (fun () ->
+      match Unix.lstat path with
+      | stats -> Ok (Fs_compat.Private_jsonl_cursor.matches_regular_stats cursor stats)
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+        Ok (Fs_compat.Private_jsonl_cursor.is_missing cursor)
+      | exception Unix.Unix_error (error, _, _) ->
+        Error (Store_failed { path; detail = Unix.error_message error }))
+;;
+
 let reader_chunk_bytes = 256 * 1024
 
 let stream_lines ~path (state : reader) bytes =

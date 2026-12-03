@@ -997,17 +997,23 @@ let test_shop_receipt_history () =
       Yojson.Safe.Util.(receipt_page headers name |> member "receipts" |> to_list) in
     let cold = get ~router ~headers:operator (path keeper) in
     check int "cold projection is unavailable" 503 cold.status;
-    check string "cold cannot look like an empty history" "candle_receipts_preparing"
+    check string "cold cannot look like an empty history" "candle_receipts_rebuilding"
       Yojson.Safe.Util.(Yojson.Safe.from_string cold.body |> member "error" |> to_string);
     check bool "no ledger means no purchases" true (receipts operator keeper = []);
-    append ([ E.Half_life_set Candle_decay.Off
-            ; E.Granted { keeper; amount_milli = 100; reason = "receipt fixture" }
-            ; purchase keeper crown 10
-            ; E.Gifted_item { from_keeper = keeper; to_keeper = other; item = crown }
-            ; purchase keeper crown 7
-            ; E.Equipped { keeper; slot = Keeper_portrait_item.Head; choice = E.Item crown }
-            ; purchase other lantern 0 ]
-            @ List.init 501 (fun _ -> E.Half_life_set Candle_decay.Off));
+    Candle_shop_receipts.For_testing.with_refreshed ~base_path (fun () ->
+      append ([ E.Half_life_set Candle_decay.Off
+              ; E.Granted { keeper; amount_milli = 100; reason = "receipt fixture" }
+              ; purchase keeper crown 10
+              ; E.Gifted_item { from_keeper = keeper; to_keeper = other; item = crown }
+              ; purchase keeper crown 7
+              ; E.Equipped { keeper; slot = Keeper_portrait_item.Head; choice = E.Item crown }
+              ; purchase other lantern 0 ]
+              @ List.init 501 (fun _ -> E.Half_life_set Candle_decay.Off));
+      (* A writer may have committed without this reader's append observer. *)
+      let stale = get ~router ~headers:operator (path keeper) in
+      check int "new ledger rows make the old empty projection stale" 503 stale.status;
+      check string "a stale projection signals catch-up" "candle_receipts_rebuilding"
+        Yojson.Safe.Util.(Yojson.Safe.from_string stale.body |> member "error" |> to_string));
     let row seq item amount =
       `Assoc ["seq", `Int seq; "at", Candle_time.to_yojson at; "item", `String item;
                "amount_milli", `String amount] in

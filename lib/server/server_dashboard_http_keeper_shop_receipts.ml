@@ -39,7 +39,7 @@ let handle_get state request reqd name =
     let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
     match Candle_shop_receipts.read ~base_path ~buyer ~before_seq with
     | Error Candle_shop_receipts.Preparing ->
-      send `Service_unavailable {|{"error":"candle_receipts_preparing"}|}
+      send `Service_unavailable {|{"error":"candle_receipts_rebuilding"}|}
     | Error (Candle_shop_receipts.Unavailable _) ->
       send `Service_unavailable {|{"error":"candle_ledger_unavailable"}|}
     | Ok { receipts; next_before_seq } ->

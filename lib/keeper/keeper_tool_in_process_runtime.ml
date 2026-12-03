@@ -124,7 +124,12 @@ type external_gate_non_allow =
   | Gate_deferred of Keeper_gate_deferred_payload.t
   | Gate_unavailable of external_gate_block
 
-let external_gate_decision
+(* [intent] is required here, so no caller reaches the Gate by leaving it
+   out: [Auto] lets the Gate sort an observation before it pays the judge,
+   [Request_effect] sends the call to the judge (or the operator) as an
+   effect. *)
+let gate_decision
+      ~intent
       ~config
       ~(meta : keeper_meta)
       ?continuation_channel
@@ -137,6 +142,7 @@ let external_gate_decision
   =
   match
     Keeper_gate.decide
+      ~intent
       ?cycle_grant:gate_grant
       ~keeper_always_allow:(Option.value ~default:false meta.always_allow)
       { keeper_name = meta.name
@@ -182,6 +188,8 @@ let external_gate_decision
       (Keeper_gate.authorization_source_to_string authorization.source);
     Ok authorization
 ;;
+
+let external_gate_decision = gate_decision ~intent:Keeper_tool_execute_typed_input.Auto
 
 (* Same split as [Keeper_tool_execution.with_gate_authorization]: a failed
    result's metadata becomes model-visible failure text, so the audit stays in
@@ -277,7 +285,8 @@ let with_external_gate_tool_result_option
          blocked.payload)
 ;;
 
-let with_external_gate_execution
+let with_gate_execution
+      ~intent
       ~config
       ~(meta : keeper_meta)
       ?continuation_channel
@@ -289,7 +298,8 @@ let with_external_gate_execution
       continue
   =
   match
-    external_gate_decision
+    gate_decision
+      ~intent
       ~config
       ~meta
       ?continuation_channel
@@ -310,6 +320,8 @@ let with_external_gate_execution
       ~effect_disposition:Tool_result.Proven_pre_effect
       blocked.payload
 ;;
+
+let with_external_gate_execution = with_gate_execution ~intent:Keeper_tool_execute_typed_input.Auto
 
 let network_read_gate_operation = Keeper_gate.network_read_gate_operation
 
@@ -2668,9 +2680,52 @@ let handle_masc_agent_timeline_with_outcome ~(config : Workspace.config) ~(meta 
   |> dispatch_option_to_execution ~name
 ;;
 
-let handle_keeper_code_query_with_outcome ~(config : Workspace.config) ~(meta : keeper_meta) ~name ~args =
-  Keeper_tool_code_query.dispatch ~config ~meta ~name ~args
-  |> dispatch_option_to_execution ~name
+(* The server runs over code the Keeper may have written, in the box an
+   Execute effect gets, so the Gate judges the question as an effect rather
+   than sorting it as an observation first (RFC
+   keeper-lsp-runs-inside-the-sandbox D7). *)
+let code_query_authorize
+      ~(config : Workspace.config)
+      ~(meta : keeper_meta)
+      ?continuation_channel
+      ?gate_context
+      ?gate_grant
+      ()
+  : Keeper_tool_code_query.authorize
+  =
+  fun ~input ~call_summary continue ->
+  with_gate_execution
+    ~intent:Keeper_tool_execute_typed_input.Request_effect
+    ~config
+    ~meta
+    ?continuation_channel
+    ?gate_context
+    ?gate_grant
+    ~operation:Keeper_gate.code_query_gate_operation
+    ~input
+    ~call_summary
+    continue
+;;
+
+let handle_keeper_code_query_with_outcome
+      ~turn_sandbox_factory
+      ~(config : Workspace.config)
+      ~(meta : keeper_meta)
+      ?continuation_channel
+      ?gate_context
+      ?gate_grant
+      ~name
+      ~args
+      ()
+  =
+  let authorize =
+    code_query_authorize ~config ~meta ?continuation_channel ?gate_context ?gate_grant ()
+  in
+  match
+    Keeper_tool_code_query.handle ~turn_sandbox_factory ~config ~meta ~authorize ~name ~args
+  with
+  | Some execution -> execution
+  | None -> dispatch_option_to_execution ~name None
 ;;
 
 let handle_masc_schedule_with_outcome

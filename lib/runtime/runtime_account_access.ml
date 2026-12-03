@@ -957,7 +957,7 @@ let strip_api_credentials (config : Llm_provider.Provider_config.t) =
     Llm_provider.Provider_config.api_key = Llm_provider.Secret.empty
   ; headers = []
   ; admission_account = None
-  ; shared_dispatch = None
+  ; generation_authority = None
   ; credential_source = Llm_provider.Provider_config.Static_credential
   }
 ;;

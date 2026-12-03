@@ -1598,6 +1598,40 @@ keep-alive = "30m"
 num-ctx = 16384
 |}
 
+let test_shared_dispatch_is_bound_to_the_declared_host_account () =
+  let source =
+    String.split_on_char '\n' ollama_keep_alive_runtime_toml
+    |> List.map (function "[providers.ollama]" as header -> header ^ "\nadmission-account = \"team\""
+      | line -> line)
+    |> String.concat "\n" in
+  let shared = {|
+[providers.ollama.shared-dispatch]
+origin = "https://coordinator.invalid"
+authority-id = "019b0000-0000-7000-8000-000000000001"
+service-token-file = "/private/worker/credential"
+state-dir = "/private/worker/state"
+timeout-s = 2.0
+|} in
+  let cfg = Result.get_ok (Runtime_toml.parse_string (source ^ shared)) in
+  let host = Result.get_ok (provider_config_for_binding cfg (List.hd cfg.bindings)) in
+  check bool "host has a physical send authority" true (Option.is_some host.generation_authority);
+  let owner = Result.get_ok (Authz_types.Provider_account_id.of_string "private-provider") in
+  let person = Runtime_account_access.seal_person_api ~provider_account_id:owner host in
+  let private_cfg = Runtime_account_access.api_declaration person in
+  check bool "person's key has its own account" true (Option.is_none private_cfg.admission_account);
+  check bool "person cannot use the host worker" true (Option.is_none private_cfg.generation_authority);
+  let alias = {|
+[providers.extra]
+protocol = "ollama-http"
+endpoint = "https://other.invalid"
+admission-account = "team"
+|} in
+  match Runtime_toml.parse_string (source ^ shared ^ alias) with
+  | Ok _ -> fail "alias without the same authority accepted"
+  | Error errors -> check bool "refusal identifies the uncoordinated alias" true
+      (List.exists (fun (e : Runtime_toml.parse_error) ->
+         e.message = "Every enabled alias of this admission-account must use the same dispatch authority") errors)
+
 let test_runtime_adapter_threads_binding_keep_alive_and_num_ctx () =
   match Runtime_toml.parse_string ollama_keep_alive_runtime_toml with
   | Error errors ->
@@ -4856,6 +4890,9 @@ let () =
             "runtime adapter materializes GLM Coding Plan provider"
             `Quick
             test_runtime_adapter_materializes_glm_coding_provider
+        ; test_case
+            "shared dispatch follows the host account, including aliases and personal credentials"
+            `Quick test_shared_dispatch_is_bound_to_the_declared_host_account
         ; test_case
             "runtime adapter threads binding keep-alive and num-ctx"
             `Quick

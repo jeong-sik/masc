@@ -1319,10 +1319,10 @@ let test_automatic_world_recall () =
       (Librarian_store.boot ~memory_dir:keepers_dir ~turns_dir ~keeper_id:contributor ~at:105.) in
   ignore (require_ok (fun _ -> "compact contributor memory store")
       (Librarian_store.compact_log store ~at:106.) : Librarian_store.t * int);
-  (match Keeper_memory_formation.resolve_many ~keepers_dir ~turns_dir ~keeper_id:contributor
-      ~facts:[memory_id, fact_version] ~snapshot_sha256 ~snapshot_revision:snapshot.revision with
-   | [None, Error Keeper_memory_formation.Snapshot_not_retained] -> ()
-   | [] | _ :: _ -> fail "the active journal still retains the question snapshot");
+  check bool "the active journal no longer retains the question snapshot" true
+    (Keeper_memory_formation.resolve_many ~keepers_dir ~turns_dir ~keeper_id:contributor
+       ~facts:[memory_id, fact_version] ~snapshot_sha256 ~snapshot_revision:snapshot.revision
+     = [None, Error Keeper_memory_formation.Snapshot_not_retained]);
   let status, after = get ~router ~headers:admin (source 9 fact.fact_id first.updated_seq) in
   check int "promotion source remains available after real journal compaction" 200 status;
   check bool "source claim, coverage, events, and turn links survive together" true

@@ -174,24 +174,51 @@
 .mg-atlas-territory--err { --territory: var(--atlas-pink); }
 .mg-atlas-territory--stalled { --territory: var(--atlas-lilac); }
 
-.mg-atlas-territory-box {
-  fill: var(--atlas-elevated);
-  stroke: var(--atlas-rule);
-  stroke-width: 1;
+.mg-world-map {
+  background-image: radial-gradient(circle at 1px 1px, color-mix(in oklch, var(--atlas-ink) 11%, transparent) 0.7px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.mg-atlas-territory-land { pointer-events: none; }
+.mg-atlas-territory-hitbox { fill: transparent; pointer-events: none; }
+.mg-atlas-territory[role='button'] { cursor: zoom-in; }
+.mg-atlas-territory[role='button'] .mg-atlas-territory-hitbox { pointer-events: all; }
+
+.mg-atlas-territory-boundary,
+.mg-atlas-territory-contour {
+  stroke: var(--territory);
   vector-effect: non-scaling-stroke;
 }
 
-.mg-atlas-territory.is-compressed .mg-atlas-territory-box {
-  fill: color-mix(in oklch, var(--territory) 16%, var(--atlas-surface));
-  stroke: none;
+.mg-atlas-territory-boundary {
+  fill: var(--territory);
+  fill-opacity: 0.045;
+  stroke-opacity: 0.4;
+  stroke-width: 1.15;
 }
 
-.mg-atlas-territory[role='button'] { cursor: zoom-in; }
-.mg-atlas-territory[role='button']:hover .mg-atlas-territory-box,
-.mg-atlas-territory[role='button']:focus-visible .mg-atlas-territory-box {
-  fill: color-mix(in oklch, var(--territory) 10%, var(--atlas-surface));
-  stroke: var(--territory);
+.mg-atlas-territory-contour { fill: none; stroke-opacity: 0.16; stroke-width: 0.85; }
+.mg-atlas-territory-contour:last-child { stroke-opacity: 0.09; }
+.mg-atlas-territory.is-compressed .mg-atlas-territory-boundary { fill-opacity: 0.13; }
+
+.mg-atlas-territory.has-selection .mg-atlas-territory-boundary,
+.mg-atlas-territory[role='button']:hover .mg-atlas-territory-boundary {
+  fill-opacity: 0.085;
+  stroke-opacity: 0.8;
   stroke-width: 1.5;
+}
+
+.mg-atlas-territory[role='button']:focus-visible .mg-atlas-territory-boundary {
+  stroke: var(--atlas-ink);
+  stroke-opacity: 1;
+  stroke-width: 2;
+}
+
+.mg-atlas-territory[role='button']:focus-visible .mg-atlas-territory-hitbox {
+  stroke: var(--atlas-ink);
+  stroke-dasharray: 2 3;
+  stroke-opacity: 0.45;
+  vector-effect: non-scaling-stroke;
 }
 
 .mg-atlas-territory-title {
@@ -230,6 +257,9 @@
 }
 
 .mg-atlas-overview-marks.is-context { opacity: 0.39; stroke-width: 0.9px; }
+
+.mg-atlas-overview-selection-ring { fill: var(--atlas-surface); fill-opacity: 0.8; stroke: var(--atlas-blue); }
+.mg-atlas-overview-selection-pin { fill: var(--atlas-ink); }
 
 .mg-shell--atlas .mg-node-tag { letter-spacing: 0.03em; }
 .mg-shell--atlas .mg-node.is-dimmed { opacity: 0.46; }

@@ -18,12 +18,14 @@ import { injectPeleThemeIntoSvg, isValidSvgDocument, resolvePeleThemeVars } from
 import { KeeperBadge } from '../../components/keeper-badge'
 import { formatBrushRangeLabel, type UPlotBrushRange } from '../../components/primitives/uplot-chart'
 import { layoutMemoryDependencies } from './memory-dependency-layout'
+import { buildAtlasTerritoryShapes } from './memory-atlas-contours'
 import { AtlasIndex } from './memory-atlas-index'
 import { ATLAS_EDGE_LABEL_BASELINE, planAtlasEdgeLabels } from './memory-atlas-edge-labels'
 import {
   AtlasTerritory,
   atlasOverviewPaths,
   atlasTerritoryLabelFits,
+  projectAtlasX,
   singleTerritoryOverview,
   viewportWithinTerritory,
 } from './memory-atlas-overview'
@@ -873,6 +875,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     ? () => setAtlasSurface(showAtlasIndex ? 'index' : 'map')
     : undefined
   const canvasVisible = graphVisible && !showAtlasIndex
+  const atlasTerritoryShapes = useMemo(() => canvasVisible && isAtlas ? buildAtlasTerritoryShapes(activeGraphLayout) : null,
+    [activeGraphLayout, canvasVisible, isAtlas])
   const atlasOverview = canvasVisible && isAtlas && zoom < ATLAS_DETAIL_ZOOM
   useLayoutEffect(() => {
     const target = pendingAtlasFocus.current
@@ -1666,6 +1670,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     () => atlasOverview ? atlasOverviewPaths(visibleScene, zoom, props.highlightedClaimIds, overviewProjection) : null,
     [atlasOverview, visibleScene, zoom, props.highlightedClaimIds, overviewProjection],
   )
+  const overviewSelection = atlasOverview && selectedNode && boxIntersectsViewport(selectedNode, atlasBounds)
+    ? {
+        x: projectAtlasX(selectedNode.x + selectedNode.w / 2, overviewProjection),
+        y: selectedNode.y + selectedNode.h / 2,
+      }
+    : null
   const minimapNodes = canvasVisible && !atlasOverview ? preparedGraph?.minimapPath ?? '' : ''
 
   const prefix = props.testIdPrefix ?? 'mg'
@@ -1936,6 +1946,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                     data-testid=${atlasOverview ? 'mg-atlas-overview' : undefined}>
                     ${visibleScene.clusters.map((cluster) => isAtlas ? html`
                       <${AtlasTerritory} key=${cluster.id} cluster=${cluster} overview=${atlasOverview}
+                        shape=${atlasTerritoryShapes?.get(cluster.id)} selected=${selectedNode?.clusterId === cluster.id}
                         overviewWidth=${overviewProjection?.cluster === cluster ? overviewProjection.width : undefined}
                         inTabOrder=${boxIntersectsViewport(cluster, atlasBounds)}
                         zoom=${zoom} onEnter=${enterTerritory} />
@@ -1969,6 +1980,13 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                         ${overviewPaths.nodes.map(({ key, tone, path, context }) => html`
                           <path key=${key} d=${path} class=${`mg-atlas-territory--${tone} mg-atlas-overview-marks ${context ? 'is-context' : ''}`} />
                         `)}
+                        ${overviewSelection && html`
+                          <g class="mg-atlas-overview-selection" transform=${`translate(${overviewSelection.x} ${overviewSelection.y}) scale(${1 / zoom})`}>
+                            <circle r="14" fill=${`url(#mg-context-light-${prefix})`} />
+                            <circle r="5.5" class="mg-atlas-overview-selection-ring" />
+                            <circle r="2.4" class="mg-atlas-overview-selection-pin" />
+                          </g>
+                        `}
                       </g>
                     `}
                     ${!atlasOverview && (atlasRelationships?.edges ?? visibleScene.edges).map((edge) => {

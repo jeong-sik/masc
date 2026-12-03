@@ -1,4 +1,5 @@
 import { html } from 'htm/preact'
+import type { AtlasTerritoryShape } from './memory-atlas-contours'
 import {
   toneForCategory,
   type GraphBounds,
@@ -39,6 +40,10 @@ export function viewportWithinTerritory(
     left: centerX + (bounds.left - centerX) / scaleX,
     right: centerX + (bounds.right - centerX) / scaleX,
   }
+}
+
+export function projectAtlasX(x: number, projection?: TerritoryProjection | null): number {
+  return projection ? projection.centerX + (x - projection.centerX) * projection.scaleX : x
 }
 
 interface ClusterMark {
@@ -106,10 +111,8 @@ export function atlasOverviewPaths(
   const cellSize = CELL_MIN_PX / 2 ** Math.floor(Math.log2(zoom))
   const cells = new Map<string, OverviewCell>()
   const cellByNode = new Map<string, OverviewCell>()
-  const projectionCenter = projection?.centerX ?? 0
-  const projectionScale = projection?.scaleX ?? 1
   for (const node of scene.nodes) {
-    const x = projectionCenter + (node.x + node.w / 2 - projectionCenter) * projectionScale
+    const x = projectAtlasX(node.x + node.w / 2, projection)
     const y = node.y + node.h / 2
     const cellKey = `${Math.floor(x / cellSize)},${Math.floor(y / cellSize)}:${node.clusterId ?? ''}`
     let cell = cells.get(cellKey)
@@ -187,8 +190,10 @@ export function atlasTerritoryLabelFits(cluster: GraphClusterBox, zoom: number):
   return cluster.w * zoom >= 105 && cluster.h * zoom >= 40
 }
 
-export function AtlasTerritory({ cluster, overview, overviewWidth, inTabOrder, zoom, onEnter }: {
+export function AtlasTerritory({ cluster, shape, selected, overview, overviewWidth, inTabOrder, zoom, onEnter }: {
   readonly cluster: GraphClusterBox
+  readonly shape: AtlasTerritoryShape | undefined
+  readonly selected: boolean
   readonly overview: boolean
   readonly overviewWidth?: number
   readonly inTabOrder: boolean
@@ -202,8 +207,10 @@ export function AtlasTerritory({ cluster, overview, overviewWidth, inTabOrder, z
   const maxLength = Math.max(3, Math.floor((w - Math.max(70, labelUnits * 3.5)) / (labelUnits * 0.8)))
   const title = label.length > maxLength ? `${label.slice(0, maxLength - 1)}…` : label
   const tabIndex = inTabOrder ? 0 : -1
+  const projectedWidth = overviewWidth ?? w
+  const projectedX = x + (w - projectedWidth) / 2
   return html`
-    <g class=${`mg-atlas-territory mg-atlas-territory--${tone}${canShowTitle ? '' : ' is-compressed'}`}
+    <g class=${`mg-atlas-territory mg-atlas-territory--${tone}${canShowTitle ? '' : ' is-compressed'}${selected ? ' has-selection' : ''}`}
       data-testid="mg-cluster"
       data-territory-id=${cluster.id}
       role=${overview ? 'button' : undefined}
@@ -216,8 +223,16 @@ export function AtlasTerritory({ cluster, overview, overviewWidth, inTabOrder, z
         event.stopPropagation()
         onEnter(cluster)
       } : undefined}>
-      <rect class="mg-atlas-territory-box" x=${overviewWidth === undefined ? x : x + (w - overviewWidth) / 2}
-        y=${y} width=${overviewWidth ?? w} height=${h} />
+      ${shape && html`
+        <g transform=${`translate(${projectedX} ${y}) scale(${projectedWidth / w} 1)`}
+          class="mg-atlas-territory-land" aria-hidden="true">
+          <path class="mg-atlas-territory-boundary" d=${shape.boundary} />
+          ${canShowTitle && shape.rings.map((path, index) => html`
+            <path key=${index} class="mg-atlas-territory-contour" d=${path} />
+          `)}
+        </g>
+      `}
+      <rect class="mg-atlas-territory-hitbox" x=${projectedX} y=${y} width=${projectedWidth} height=${h} />
       ${canShowTitle && html`
         <circle class="mg-atlas-category-mark" cx=${x + 19} cy=${y + labelY - labelUnits * 0.34}
           r=${labelUnits * 0.15} aria-hidden="true" />

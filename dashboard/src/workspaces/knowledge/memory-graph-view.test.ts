@@ -625,7 +625,17 @@ describe('MemoryGraphView', () => {
       territory.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     })
     expect(document.activeElement).toBe(canvas)
-    expect(canvas.querySelector('[data-testid="mg-node"][aria-label*="Keyboard-accessible memory"]')).not.toBeNull()
+    const node = canvas.querySelector('[data-testid="mg-node"][aria-label*="Keyboard-accessible memory"]')!
+    expect(node).not.toBeNull()
+    act(() => node.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(canvas.querySelector('.mg-atlas-context-light')).not.toBeNull()
+    act(() => {
+      for (let step = 0; step < 2; step++)
+        canvas.dispatchEvent(new KeyboardEvent('keydown', { key: '-', bubbles: true }))
+    })
+    expect(canvas.querySelector('.mg-atlas-overview-selection')).not.toBeNull()
+    expect(canvas.querySelector('.mg-atlas-context-light')).toBeNull()
+    expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain('Keyboard-accessible memory')
   })
 
   it('continues a touch drag after transferring capture from a territory to the canvas', async () => {
@@ -639,7 +649,7 @@ describe('MemoryGraphView', () => {
     })
     render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, container)
     const canvas = container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')!
-    const territory = canvas.querySelector('.mg-atlas-territory-box')!
+    const territory = canvas.querySelector('.mg-atlas-territory-hitbox')!
     const setPointerCapture = vi.fn()
     canvas.setPointerCapture = setPointerCapture
     const pan = () => {

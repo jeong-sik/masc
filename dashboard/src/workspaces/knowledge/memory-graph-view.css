@@ -902,24 +902,6 @@
   border-inline: 0;
 }
 
-.mg-world-map .mg-atlas-territory .mg-atlas-territory-box {
-  fill: color-mix(in oklch, var(--territory) 4%, var(--atlas-surface));
-  stroke: none;
-}
-
-.mg-world-map .mg-atlas-territory.is-compressed .mg-atlas-territory-box {
-  fill: color-mix(in oklch, var(--territory) 13%, var(--atlas-surface));
-}
-
-.mg-world-map .mg-atlas-territory[role='button']:hover .mg-atlas-territory-box {
-  fill: color-mix(in oklch, var(--territory) 11%, var(--atlas-surface));
-}
-
-.mg-world-map .mg-atlas-territory[role='button']:focus-visible .mg-atlas-territory-box {
-  stroke: var(--atlas-ink);
-  stroke-width: 2;
-}
-
 .mg-world-map .mg-atlas-category-mark {
   fill: var(--territory);
 }

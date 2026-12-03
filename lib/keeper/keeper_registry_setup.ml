@@ -1063,13 +1063,12 @@ let finish_unregistration entry =
      walk still running keeps answering and keeps nothing; an entry restored
      after this gets a new owner and measures again. *)
   Keeper_message_measurement_memo.release entry.message_sizes;
-  (* The checkpoint store keeps each Keeper's last written or read history for
-     its next turn; unregistering drops it. A save still running keeps its
-     value again afterwards: the decode of the bytes it wrote, handed out only
-     while the file keeps that identity (#43575). *)
+  (* The checkpoint store keeps the proof of each Keeper's last loaded or
+     saved head for its next save; unregistering drops it. A save still
+     running keeps its proof again afterwards, which only names that head. *)
   finish_unregistration_cleanup ~base_path:entry.base_path
     (fun () ->
-      Keeper_checkpoint_store.forget_written_lineages
+      Keeper_checkpoint_store.forget_turn_proofs
         ~session_root:(Keeper_fs.session_store_path_for_base_path entry.base_path)
         ~keeper_name:entry.name)
 ;;

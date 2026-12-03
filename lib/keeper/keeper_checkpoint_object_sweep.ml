@@ -255,7 +255,7 @@ let plan_sessions ~skip_active_sessions ~session_root ~external_roots ~unread =
     (fun acc session_id ->
        let* roots_seen, plans = acc in
        if skip_active_sessions
-          && Keeper_checkpoint_store_lineage.has_active_lineage_for_session ~session_id
+          && Keeper_checkpoint_save_in_flight.session_has_save ~session_id
        then Ok (roots_seen, plans)
        else (
          let session_dir = Filename.concat session_root session_id in
@@ -366,7 +366,7 @@ let remove_unreached
       Option.value ~default:[] (String_map.find_opt plan.session_id post_plan_external_roots)
     in
     if
-      Keeper_checkpoint_store_lineage.has_active_lineage_for_session ~session_id:plan.session_id
+      Keeper_checkpoint_save_in_flight.session_has_save ~session_id:plan.session_id
       || external_now <> plan.external_roots
     then report
     else (
@@ -389,7 +389,7 @@ let remove_unreached
             | Error _ -> false
           in
           if
-            Keeper_checkpoint_store_lineage.has_active_lineage_for_session
+            Keeper_checkpoint_save_in_flight.session_has_save
               ~session_id:plan.session_id
             || not canonical_ok
             || not retained_ok

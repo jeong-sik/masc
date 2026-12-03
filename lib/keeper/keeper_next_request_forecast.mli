@@ -159,11 +159,10 @@ val forecast : config:Workspace.config -> keeper_name:string -> (t, string) resu
     checkpoint of a version this build supersedes is the fresh state the next
     turn starts from: the forecast carries no saved history.
 
-    The existing Keeper checkpoint lineage keeps a cold read for the next
-    save and subsequent forecasts. While the canonical file has that
-    identity, neither another file read nor another JSON parse is needed.
-    Range projection still measures the actual checkpoint's messages and
-    uses the turn driver's continuity and position checks. *)
+    The checkpoint is read read-only: the forecast keeps no proof, so it
+    never displaces the one the Keeper's turn keeps for its next save.
+    Range projection measures the actual checkpoint's messages and uses the
+    turn driver's continuity and position checks. *)
 
 val to_json : t -> Yojson.Safe.t
 

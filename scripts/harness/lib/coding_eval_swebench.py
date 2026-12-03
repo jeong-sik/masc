@@ -268,8 +268,11 @@ def finish(run, playground, episode):
     publish(run / "evidence.json", inputs.encode(receipt) + b"\n")
 
 
-def cohort_lines(out, frozen, case_ids, provider, model, repeat, counts):
-    label = "masc/" + quote(provider, safe="") + "/" + quote(model, safe="")
+def model_label(provider, model):
+    return "masc/" + quote(provider, safe="") + "/" + quote(model, safe="")
+
+
+def cohort_episodes(out, frozen, case_ids, provider, model, repeat):
     for case_id in case_ids:
         identity = dict(provider=provider, model=model, case_id=case_id, run_index=repeat,
                         experiment_digest=frozen["experiment_digest"], memory_mode=frozen["inputs"]["memory_mode"])
@@ -293,11 +296,22 @@ def cohort_lines(out, frozen, case_ids, provider, model, repeat, counts):
             raise ValueError(f"submission without a completed episode for {run_id}")
         else:
             require_settlement(run, row["operation_id"])
-        counts[state] += 1
-        yield inputs.encode(dict(instance_id=case_id, model_name_or_path=label, model_patch=patch)) + b"\n"
+        yield row
 
 
-def export(out):
+def prediction_line(row, label):
+    return inputs.encode(dict(instance_id=row["case_id"], model_name_or_path=label,
+                              model_patch=row["submission"]["model_patch"])) + b"\n"
+
+
+def cohort_lines(out, frozen, case_ids, provider, model, repeat, counts):
+    label = model_label(provider, model)
+    for row in cohort_episodes(out, frozen, case_ids, provider, model, repeat):
+        counts[row["submission"]["state"]] += 1
+        yield prediction_line(row, label)
+
+
+def frozen_study(out):
     plan_path = out / "swebench-plan.json"
     frozen = read_json(out / "experiment.json")
     study = read_json(plan_path)
@@ -305,6 +319,11 @@ def export(out):
     if (experiment != inputs.digest_bytes(inputs.encode(frozen["inputs"]))
             or frozen["inputs"]["swebench_plan"] != inputs.file_identity(plan_path, "swebench-plan.json")):
         raise ValueError("the SWE-bench plan does not match the frozen experiment")
+    return frozen, study
+
+
+def export(out):
+    frozen, study = frozen_study(out)
     cohorts = []
     directory = out / "swebench-predictions"
     for provider, model in study["models"]:
@@ -316,7 +335,7 @@ def export(out):
             cohorts.append(dict(provider=provider, model=model, repeat=repeat, file=name,
                                 sha256=digest, submissions=dict(counts)))
     index = {"dataset": DATASET, "revision": study["revision"], "split": study["split"],
-             "instance_ids": study["case_ids"], "experiment_digest": experiment,
+             "instance_ids": study["case_ids"], "experiment_digest": frozen["experiment_digest"],
              "cohorts": cohorts, "official_verdict": None}
     # The index is the completion marker, published only after every cohort.
     publish(directory / "index.json", inputs.encode(index) + b"\n")

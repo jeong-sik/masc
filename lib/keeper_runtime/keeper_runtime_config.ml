@@ -371,11 +371,10 @@ let turn_timeout_issue doc =
     Some (validation_issue ~key:budget_key ~kind:Out_of_range ~severity:Error detail)
 ;;
 
-let is_retired_shipped_setting key = function
-  | Keeper_toml_loader.Toml_string _ ->
-    (* Older shipped runtime.toml files include this now-unused address. *)
-    String.equal key "web_search.bing_url"
-  | _ -> false
+let is_retired_shipped_setting key value =
+  (* Older shipped runtime.toml files include this now-unused address. *)
+  String.equal key "web_search.bing_url"
+  && type_matches Keeper_runtime_setting_registry.String value
 ;;
 
 let validate_doc doc =

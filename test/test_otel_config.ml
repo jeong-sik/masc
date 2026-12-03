@@ -63,6 +63,37 @@ let test_a_refused_endpoint_stops_the_load () =
   | exception Env_config_core.Config_error (_ : string) -> ()
 ;;
 
+let test_endpoint_authority () =
+  let check_address raw expected =
+    match Env_config_runtime.Otel.endpoint_configured raw with
+    | Ok address -> check (option string) raw expected address
+    | Error detail -> fail detail
+  in
+  List.iter
+    (fun (raw, expected) -> check_address raw (Some expected))
+    [ "http://collector.example", "http://collector.example"
+    ; "HTTPS://collector.example/otlp/", "HTTPS://collector.example/otlp"
+    ; "https://collector.example:65535/otlp", "https://collector.example:65535/otlp"
+    ; "https://[2001:db8::1]:4318/otlp", "https://[2001:db8::1]:4318/otlp"
+    ; "https://[2001:db8::1]/otlp", "https://[2001:db8::1]/otlp"
+    ; "https://collector.example/otlp%3Fsegment", "https://collector.example/otlp%3Fsegment"
+    ];
+  check_address " " None;
+  List.iter
+    (fun raw ->
+       check bool raw true (Result.is_error (Env_config_runtime.Otel.endpoint_configured raw)))
+    [ "http://collector.example:0"
+    ; "http://collector.example:65536"
+    ; "http://collector.example:99999999999999999999999"
+    ; "http://collector.example:bad/otlp"
+    ; "http://collector.example:/otlp"
+    ; "http://[2001:db8::1]:65536/otlp"
+    ; "http://collector.example/otlp?"
+    ; "http://collector.example/otlp#"
+    ; "http://user:secret@collector.example/otlp"
+    ]
+;;
+
 let () =
   run
     "otel_config"
@@ -80,6 +111,7 @@ let () =
             "a refused endpoint stops the load"
             `Quick
             test_a_refused_endpoint_stops_the_load
+        ; test_case "collector authority and path" `Quick test_endpoint_authority
         ] )
     ]
 ;;

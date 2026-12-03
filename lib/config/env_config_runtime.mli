@@ -148,10 +148,11 @@ module Otel : sig
   (** What an [otel.endpoint] value names, without trailing slashes and with a
       loopback name written as [127.0.0.1]
       ({!Host_address.normalize_loopback_base_url}). Blank is [Ok None]. A
-      value that is not an http or https address with a host, or that carries
-      userinfo, a query or a fragment, is [Error], saying why without naming
-      the setting. runtime.toml validation and {!endpoint} both decide by
-      this. *)
+      value must be an HTTP(S) address with a host, an optional port from
+      1 through 65535, and no userinfo, query or fragment. An optional
+      collector path is preserved. Invalid values return [Error] without
+      exposing the configured address. runtime.toml validation and
+      {!endpoint} both use this rule. *)
 
   val endpoint : unit -> string
   (** The OTLP/HTTP collector base address: [OTEL_EXPORTER_OTLP_ENDPOINT],

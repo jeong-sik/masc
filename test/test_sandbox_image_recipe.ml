@@ -33,11 +33,8 @@ let test_recipe_installs_ripgrep () = assert_installs "ripgrep"
 (* A Keeper reports what it changed out of history and diffs. *)
 let test_recipe_installs_git () = assert_installs "git"
 
-(* MASC mounts a GitHub CLI config into the guest and points GH_CONFIG_DIR at
-   it, then runs [env GH_CONFIG_DIR=... gh auth status] there as a preflight
-   (keeper_sandbox_remote.ml, error code remote_github_identity_missing).
-   Shipping the credentials without the program that reads them leaves a Keeper
-   able to commit and unable to open a pull request. *)
+(* Guest Keepers need the GitHub CLI to open pull requests using their
+   provisioned GitHub identity. *)
 let test_recipe_installs_gh () = assert_installs "gh"
 
 (* keeper_sandbox_remote_checkouts.ml runs [python3 -c <probe>] in the guest to

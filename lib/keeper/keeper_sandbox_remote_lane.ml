@@ -16,9 +16,8 @@ let docker_has_no_remote_lane (meta : keeper_meta) =
     meta.name
 ;;
 
-(* The preflight is the OpenSSH bootstrap contract: a host the operator
-   provisioned, reachable over the network, holding a GitHub identity the
-   bootstrap installed. It stays with that transport. *)
+(* An OpenSSH dispatch checks that the operator-provisioned endpoint can run
+   the request in the Keeper's workspace. *)
 let ready ~access endpoint =
   let* () =
     if Env_config_sandbox.Preflight.enabled ()
@@ -40,13 +39,8 @@ let openssh_endpoint ~access ~(config : Workspace.config) ~(meta : keeper_meta) 
   ready ~access ssh
 ;;
 
-(* No preflight for a guest. The runtime that boots it establishes what the
-   preflight would ask of an OpenSSH host -- the image, the shim mount, the
-   work volume, the keeper's root on it, the identity snapshot -- and the
-   preflight's last step is [gh auth status], which a guest whose profile
-   closes its network ([Network_none]) or whose keeper has no GitHub login
-   cannot pass. Running it here refused every Execute, Read, Write and Edit
-   of such a keeper, on a lane the Docker container never gated on identity. *)
+(* The guest runtime owns readiness for its image, shim, work volume and
+   identity snapshot. OpenSSH preflight checks externally provisioned hosts. *)
 let microvm_endpoint ?timeout_sec runtime =
   Keeper_turn_sandbox_runtime.microvm_remote_endpoint ?timeout_sec runtime
 ;;

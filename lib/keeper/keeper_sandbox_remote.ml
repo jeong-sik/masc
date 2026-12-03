@@ -517,9 +517,8 @@ let wire_env t env =
 
 (* Server-authored env for every exec frame, deliberately outside the
    endpoint env_allowlist (which governs caller-supplied values).
-   GH_CONFIG_DIR names the endpoint-resident identity preflight already
-   proved (remote_github_identity_missing); without it every gh/git call in
-   a frame runs identity-blind. A frame has no tty, so a git that wants to
+   GH_CONFIG_DIR selects the Keeper's login on the endpoint when a command
+   uses GitHub. A frame has no tty, so a git that wants to
    prompt for credentials must fail instead of hanging the call. The commit
    author and committer names are the Keeper's, so a commit made in any frame
    says which Keeper made it. *)
@@ -1820,8 +1819,8 @@ let verdict_for access verdict =
    through reuses it for [ssh_read_ttl_sec]: a reader leaves nothing on the
    disk, and its own command reports a host that went away since. A refusal and
    every answer a writer relies on keep [ssh_ttl_sec], so a freed disk or a
-   restored login is noticed within that time. A pass costs one SSH connection
-   per step, up to eight, because the transport does not reuse connections. *)
+   repaired workspace is noticed within that time. Each step costs an SSH
+   connection when the transport does not reuse connections. *)
 let cached_preflight ~now ~access t =
   let ttl = float_of_int (Env_config_sandbox.Preflight.ssh_ttl_sec ()) in
   if ttl <= 0.0
@@ -1969,28 +1968,9 @@ let github_transport t =
     Api_unreachable (Printf.sprintf "signal=%d" signal)
 ;;
 
-(* Whether this endpoint was ever given a GitHub identity.
-
-   [gh auth status] is the last preflight step, and until now it was
-   unconditional: an endpoint with no GitHub login refused every Execute,
-   Read, Write and Edit of its keeper, whatever the work was. That is the
-   same failure keeper_sandbox_remote_lane already names for guests, where
-   the answer was to skip the preflight entirely -- "a lane the Docker
-   container never gated on identity". A Terminal-Bench container, brought up
-   per trial with nothing to log in with, hits it for tasks that never touch
-   GitHub (#35412).
-
-   Guests skip the whole preflight; a Remote_ssh endpoint is a real host, so
-   the rest of it still means something and only this step is conditional.
-   The condition is read from the endpoint rather than declared in config,
-   because that is where the truth already is: [gh] keeps its login in
-   [hosts.yml] under GH_CONFIG_DIR, and its presence is what the operator
-   provisioning a machine actually creates.
-
-   The unknown case keeps today's behaviour. A probe that cannot answer must
-   not be read as "no identity expected" -- that would turn a broken login on
-   a machine that has one into a keeper running identity-blind, which is what
-   the preflight exists to prevent. *)
+(* Admission verifies any login the operator provisioned for this Keeper.
+   The check looks for gh's [hosts.yml] under the endpoint's GH_CONFIG_DIR.
+   An endpoint that confirms it has no login can be admitted for local work. *)
 type github_identity_intent =
   | Login_provisioned
   | No_login_configured
@@ -2113,28 +2093,14 @@ let perform_identity_preflight t =
   Ok ()
 ;;
 
-(* Endpoint, roots and payload tools gate every caller: with one of them
-   missing nothing after it can be probed. Past those, the disk floor and the
-   GitHub identity are probed independently so that a host under the floor
-   still reports the identity verdict a reader needs. A writer is refused for
-   the floor first, as it was when the steps ran in one chain. *)
 let perform_preflight ?(force_probe = false) t =
-  let tools_ready =
+  let readable =
     let* () = perform_endpoint_preflight ~force_probe t in
     let* () = perform_workspace_preflight t in
     perform_payload_tool_preflight t
   in
-  match tools_ready with
-  | Error _ as refused -> { readable = refused; writable = refused }
-  | Ok () ->
-    let room = perform_disk_preflight t in
-    let identity = perform_identity_preflight t in
-    { readable = identity
-    ; writable =
-        (match room with
-         | Error _ -> room
-         | Ok () -> identity)
-    }
+  let writable = Result.bind readable (fun () -> perform_disk_preflight t) in
+  { readable; writable }
 ;;
 
 let check_endpoint_preflight t = perform_endpoint_preflight t
@@ -2153,6 +2119,11 @@ let check_preflight ?(force = false) ?(access = Read_write) t =
       verdict
   in
   verdict_for access verdict
+;;
+
+let check_admission_preflight t =
+  let* () = check_preflight ~force:true t in
+  perform_identity_preflight t
 ;;
 
 module For_testing = struct

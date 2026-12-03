@@ -8,10 +8,8 @@
     Keeper had any identity picks the login up when it is next recreated, not
     while it runs.
 
-    A Remote_ssh Keeper's tree and its [gh] live on another machine, and a login
-    written here would never be seen there: every turn would keep failing the
-    endpoint's identity preflight ([remote_github_identity_missing]) while the
-    operator looks at a successful login on this screen. *)
+    A Remote_ssh Keeper's tree and its [gh] live on another machine. GitHub
+    commands in that workspace use the login stored on the endpoint. *)
 
 open Result.Syntax
 
@@ -19,10 +17,8 @@ open Result.Syntax
    one and carries its own budget. *)
 let step_timeout_sec = 30.0
 
-(* Deliberately not [Keeper_sandbox_remote_lane.attached_guest_endpoint]. That
-   door ends in [check_preflight], whose last step is the [gh auth status] this
-   login exists to make pass, so routing through it makes the fix unreachable
-   from the state it fixes. *)
+(* Resolve the endpoint before checking workspace readiness. Login may need to
+   bootstrap the Keeper's root, which normal tool dispatch expects to exist. *)
 let resolve ~(config : Workspace.config) ~keeper_name =
   let base_path = config.Workspace.base_path in
   let* endpoint = Keeper_sandbox_ssh.resolve_endpoint ~base_path ~keeper_name in
@@ -183,42 +179,26 @@ let remote_lane ~(config : Workspace.config) ~keeper_name ~hostname =
   let lane : Keeper_github_identity.login_lane =
     { run_login =
         (fun ~scopes ~on_stdout_chunk ~on_stderr_chunk ->
-          let result =
-            Masc_exec.Sandbox_target.status_tuple
-              (run_remote
-                 endpoint
-                 ~timeout_sec:Keeper_github_identity.login_timeout_sec
-                 ~on_stdout_chunk:(Some on_stdout_chunk)
-                 ~on_stderr_chunk:(Some on_stderr_chunk)
-                 ~argv:(Keeper_github_identity.login_argv ~hostname ~scopes))
-          in
-          Keeper_sandbox_remote.invalidate_preflight endpoint;
-          result)
+          Masc_exec.Sandbox_target.status_tuple
+            (run_remote
+               endpoint
+               ~timeout_sec:Keeper_github_identity.login_timeout_sec
+               ~on_stdout_chunk:(Some on_stdout_chunk)
+               ~on_stderr_chunk:(Some on_stderr_chunk)
+               ~argv:(Keeper_github_identity.login_argv ~hostname ~scopes)))
     ; run_login_with_token =
         (fun ~token ->
-          let result =
-            Masc_exec.Sandbox_target.status_tuple
-              (run_remote
-                 endpoint
-                 ~timeout_sec:step_timeout_sec
-                 ~on_stdout_chunk:None
-                 ~on_stderr_chunk:None
-                 ~stdin_content:(Some token)
-                 ~argv:(Keeper_github_identity.login_with_token_argv ~hostname))
-          in
-          Keeper_sandbox_remote.invalidate_preflight endpoint;
-          result)
+          Masc_exec.Sandbox_target.status_tuple
+            (run_remote
+               endpoint
+               ~timeout_sec:step_timeout_sec
+               ~on_stdout_chunk:None
+               ~on_stderr_chunk:None
+               ~stdin_content:(Some token)
+               ~argv:(Keeper_github_identity.login_with_token_argv ~hostname)))
     ; secure_after_login = (fun () -> secure_config_files ~redaction endpoint ~gh_dir)
     ; observe_after_login =
-        (fun () ->
-          let observation =
-            remote_observation ~base_path ~keeper_name ~hostname endpoint
-          in
-          (* Login changes identity state, so the next payload pays for the
-             complete tool/disk/identity preflight. Its unrelated readiness
-             must not discard this successful identity observation. *)
-          Keeper_sandbox_remote.invalidate_preflight endpoint;
-          observation)
+        (fun () -> remote_observation ~base_path ~keeper_name ~hostname endpoint)
     }
   in
   Ok lane

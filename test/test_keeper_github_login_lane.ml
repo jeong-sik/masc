@@ -425,9 +425,8 @@ let test_remote_login_runs_and_is_observed_on_the_endpoint () =
     (match Keeper_sandbox_remote.check_preflight endpoint with
      | Ok () -> fail "the forced preflight failure unexpectedly passed"
      | Error error ->
-       check bool "the pre-login failure is cached" true
+       check bool "the payload preflight reports the missing git" true
          (contains "remote_git_unavailable:" error));
-    Sys.remove preflight_failure;
     check
       (list string)
       "the lane creates the endpoint's gh directory before logging in"
@@ -502,7 +501,6 @@ let test_remote_login_runs_and_is_observed_on_the_endpoint () =
          ; "+"
          ]
          (decoded_request (frame_path ~dir "find-chmod")).argv);
-    save preflight_failure "fail";
     (match lane.Keeper_github_identity.observe_after_login () with
      | Error error -> failf "observing the endpoint identity failed: %s" error
      | Ok observation ->
@@ -535,16 +533,18 @@ let test_remote_login_runs_and_is_observed_on_the_endpoint () =
           | `Endpoint_process_only -> "endpoint_process_only"));
     Sys.remove preflight_failure;
     (match Keeper_sandbox_remote.check_preflight endpoint with
-     | Ok () -> ()
-     | Error error -> failf "stale preflight survived successful login: %s" error);
+     | Ok () -> fail "login discarded the cached workspace refusal"
+     | Error error ->
+       check bool "login preserves the workspace readiness cache" true
+         (contains "remote_git_unavailable:" error));
+    check (result unit string) "the repaired workspace passes a fresh check" (Ok ())
+      (Keeper_sandbox_remote.check_preflight ~force:true endpoint);
     let git_check = decoded_request (frame_path ~dir "preflight-git") in
-    check string "the next payload pays for tool preflight"
+    check string "payload preflight checks the Keeper workspace"
       expected_keeper_root
       git_check.remote_root;
-    let identity_check = decoded_request (frame_path ~dir "preflight-identity") in
-    check string "the next payload refreshes identity preflight"
-      expected_keeper_root
-      identity_check.remote_root
+    check bool "payload preflight does not look for a login" false
+      (Sys.file_exists (frame_path ~dir "preflight-identity-file"))
 ;;
 
 (* The Keeper Identity panel reads status through [observe]. For a Remote_ssh Keeper the
@@ -669,13 +669,13 @@ let test_an_unanswered_login_probe_does_not_skip_identity () =
        | Ok endpoint -> endpoint)
   in
   let identity_ran () = Sys.file_exists (frame_path ~dir "preflight-identity") in
-  Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
-  ignore (Keeper_sandbox_remote.check_preflight endpoint);
+  check (result unit string) "admission passes without a configured login" (Ok ())
+    (Keeper_sandbox_remote.check_admission_preflight endpoint);
   check bool "an endpoint that answered 'no login' skips the identity preflight" false
     (identity_ran ());
   save (Filename.concat dir "fail-identity-file-transport") "fail";
-  Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
-  ignore (Keeper_sandbox_remote.check_preflight endpoint);
+  check (result unit string) "admission falls back to checking the login" (Ok ())
+    (Keeper_sandbox_remote.check_admission_preflight endpoint);
   check bool "an endpoint that did not answer does not" true (identity_ran ())
 ;;
 

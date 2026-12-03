@@ -147,6 +147,27 @@ val get_raw :
   path:string ->
   (string, http_error) result
 
+type 'a revalidation_slot
+val revalidation_slot : unit -> 'a revalidation_slot
+(** A decoded representation for one endpoint and path. *)
+
+type 'a revalidated =
+  | Unchanged of 'a
+  | Body of string * ('a option -> unit)
+
+val get_revalidated :
+  io:Io_domain.t ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  timeout_sec:float ->
+  slot:'a revalidation_slot ->
+  endpoint ->
+  path:string ->
+  ('a revalidated, http_error) result
+(** A matching, cacheable 304 returns the saved value. Any other 304 discards
+    the observed entry before an unconditional GET within the original timeout.
+    For [Body (bytes, remember)], pass [Some decoded] after a successful,
+    reusable decode, or [None]. A late response cannot replace a newer entry. *)
+
 type limited_body_error =
   | Limit_exceeded
   | Retry_after of float

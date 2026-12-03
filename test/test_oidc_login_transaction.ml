@@ -65,7 +65,7 @@ let a_login_opens_what_it_started () =
     Alcotest.(check string)
       "the challenge is S256 of the verifier"
       s.code_challenge
-      (Auth_oauth.pkce_s256 taken.code_verifier);
+      (Pkce.s256 taken.code_verifier);
     Alcotest.(check string) "the return path" "/board?tab=1" (T.Local_path.to_string taken.return_to);
     Alcotest.(check (option string))
       "the session of the browser that started"
@@ -135,7 +135,7 @@ let a_transaction_of_another_flow_does_not_open () =
     Alcotest.(check string)
       "the GitHub challenge is S256 of the verifier"
       second.code_challenge
-      (Auth_oauth.pkce_s256 taken.code_verifier);
+      (Pkce.s256 taken.code_verifier);
     Alcotest.(check string) "the return path" "/keepers" (T.Local_path.to_string taken.return_to);
     Alcotest.(check (option string))
       "no session at the start"
@@ -391,6 +391,13 @@ let open_errors_are_told_apart () =
   Alcotest.(check int) "each error has its own text" 4 (List.length (List.sort_uniq String.compare texts))
 ;;
 
+let the_challenge_is_rfc_7636_s256 () =
+  Alcotest.(check string)
+    "RFC 7636 Appendix B"
+    "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    (Pkce.s256 "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
+;;
+
 let () =
   Alcotest.run
     "oidc_login_transaction"
@@ -413,5 +420,6 @@ let () =
       , [ Alcotest.test_case "invitation tokens" `Quick invitation_tokens_parse_by_form
         ; Alcotest.test_case "return paths" `Quick return_paths_parse_by_grammar
         ] )
+    ; ( "pkce", [ Alcotest.test_case "RFC 7636 S256" `Quick the_challenge_is_rfc_7636_s256 ] )
     ]
 ;;

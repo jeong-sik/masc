@@ -356,6 +356,13 @@ val last_lines : name:string -> count:int -> string list fact
 
     @raise Invalid_argument when [count] is less than 1. *)
 
+val last_lines_with_view :
+  name:string -> count:int -> make_view:(unit -> 'a) -> (string list * 'a) fact
+(** The same physical rows as {!last_lines}, with a fresh view whenever the
+    window is read from disk or advanced by an append. [make_view] also runs
+    under the store mutex on append. It must only construct the fresh view,
+    without blocking, performing I/O or entering the store. *)
+
 val parse_line : string -> (Yojson.Safe.t, string) result
 (** One row's text as the strict reads decode it: its JSON, or what the
     parser said of a row that is not JSON ({!Malformed_json}). For a reader

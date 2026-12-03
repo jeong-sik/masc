@@ -2820,6 +2820,20 @@ let last_lines ~name ~count : string list fact =
     ~of_line:(fun ~path:_ line -> line)
     ~of_written:(fun written -> written.line)
 
+(* The view belongs to these exact lines. A new strict read or an append
+   creates a separate view even if the two windows contain equal text. *)
+let last_lines_with_view ~name ~count ~make_view =
+  let source = last_lines ~name ~count in
+  let attach lines = lines, make_view () in
+  { id = Type.Id.make ()
+  ; name
+  ; read =
+      (fun t ->
+        Result.map (fun held -> { held with value = attach held.value }) (source.read t))
+  ; step =
+      (fun (lines, _) written -> Option.map attach (source.step lines written))
+  }
+
 (* What [select] gives for the newest row it selects. The strict search goes
    from the newest row back and stops at the first one selected, so the rows
    it passed over are newer than the value's own row and none of them was

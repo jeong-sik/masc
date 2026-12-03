@@ -234,10 +234,13 @@ Attach**는 파일 선언을 만드는 절차가 아니라 패키지를 즉시 �
 있습니다. `configuration.declarations`에서 각 선언의 `desired_revision`,
 `applied_revision`, `instance_id`, `application`을 대조합니다. 적용된
 `first-addon`을 목록에서 선택하고 **관측**을 누릅니다. worker가 붙었다는
-표시만으로 관측이 성공한 것은 아니므로, 반환된 행도 `GET
-/api/v1/lane-addons/slice?run_id=first-addon-demo&lane_id=hello`의 `rows`에서
-확인합니다. `fields.message`가 `hello from an empty repository`인 행과 그
-coverage를 대조하세요.
+표시만으로 관측이 성공한 것은 아니므로, 반환된 행도 slice에서 확인합니다.
+서버는 행을 인스턴스마다 나눠 저장합니다. 그래서 행의 `lane_id`는
+`<instance_id>/hello`입니다. 목록의 instance ID로 `GET
+/api/v1/lane-addons/slice?run_id=first-addon-demo&lane_id=<instance_id>/hello`를
+읽습니다. `rows`에서 `fields.message`가 `hello from an empty repository`인 행과
+그 coverage를 대조하세요. instance ID 없이 `lane_id=hello`로 물으면 행이
+나오지 않습니다.
 
 거절 사유는 `GET /api/v1/lane-addons` 응답의
 `configuration.issues`에 표시됩니다. `configuration.complete = false`이면 목록이
@@ -282,8 +285,9 @@ instance를 지정하지 않습니다. 다른 run, 없는 생산자, 없는 출�
 전체 출력으로 대체하지 않고 incomplete coverage가 됩니다.
 
 `output-statistics` 인스턴스를 선택하고 **관측**을 누른 뒤, `GET
-/api/v1/lane-addons/slice?run_id=first-addon-demo&lane_id=outputs/first-addon/statistics`의
+/api/v1/lane-addons/slice?run_id=first-addon-demo&lane_id=<instance_id>/outputs/first-addon/statistics`의
 `rows`에서 `observed_row_count = 1`, `observed_by_kind.value = 1`을 확인합니다.
+여기서 `<instance_id>`는 `output-statistics`의 instance ID입니다.
 `input_complete = true`도 생산자와 소비자 coverage가 모두 완전할 때만
 기대합니다. 같은 출력을 다시 읽어도 누적 세기가 늘어나지는 않습니다.
 반환되는 값은 `first-addon`이 이번 완료 출력에 실제로 공급한 행 수이며

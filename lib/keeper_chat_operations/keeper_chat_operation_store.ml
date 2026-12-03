@@ -878,11 +878,13 @@ let request_history_projection =
    LEFT JOIN operations AS leader ON leader.operation_id = member.execution_id"
 ;;
 
-(* Match the typed decoder's ASCII lowercase and trim on historical text
-   spellings. This expression is only a candidate selector. *)
+(* Treat an unreadable source as having no established sender. SQLite CASE
+   only evaluates the JSON field operations for a well-formed source. Match
+   the typed decoder's ASCII trim and lowercase for historical spellings. *)
 let request_history_sender =
-  "CASE WHEN json_type(request.source_json, '$.sender_keeper') = 'text' \
-   THEN lower(trim(json_extract(request.source_json, '$.sender_keeper'), char(32, 12, 10, 13, 9))) END"
+  "CASE WHEN json_valid(request.source_json) THEN \
+   CASE WHEN json_type(request.source_json, '$.sender_keeper') = 'text' \
+   THEN lower(trim(json_extract(request.source_json, '$.sender_keeper'), char(32, 12, 10, 13, 9))) END END"
 ;;
 
 let request_index_file path =
@@ -997,7 +999,7 @@ let request_index_exact db ~sender ~validate_source cursor =
       if row.cursor = cursor then Ok row
       else Error (Integrity_error "indexed request admission no longer matches the journal")
     else if rc = Sqlite3.Rc.DONE
-    then Error (Integrity_error "indexed request is missing from its journal")
+    then Error (Integrity_error "indexed request no longer establishes the sender")
     else Error (Store_unavailable (sqlite_error db operation rc)))
 ;;
 

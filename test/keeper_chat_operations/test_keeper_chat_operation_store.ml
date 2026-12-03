@@ -777,6 +777,40 @@ let test_indexed_request_history_catches_up_across_reorder_and_admission () =
     ["after-coverage", "Queued", None; "original-z", "Queued", None] (indexed_rows current)
 ;;
 
+let test_indexed_request_history_isolates_unreadable_source_rows () =
+  with_store "indexed-request-source-damage" @@ fun path store ->
+  let submit ~now operation_id sender =
+    ignore (store_ok (Store.submit store ~now ~operation_id:(id operation_id)
+      ~source:(history_source sender) ~input:(input "request")) : Store.admission)
+  in
+  let damage_source sql =
+    let db = Sqlite3.db_open path in
+    Fun.protect ~finally:(fun () -> check bool "close fixture writer" true (close_database db))
+      (fun () -> check bool "damage one fixture source" true (Sqlite3.Rc.is_success (Sqlite3.exec db sql)))
+  in
+  submit ~now:1. "damaged-before-index" "unknown-peer";
+  submit ~now:2. "healthy-request" "peer";
+  submit ~now:3. "damaged-after-index" "other-peer";
+  damage_source "UPDATE operations SET source_json = '{' WHERE operation_id = 'damaged-before-index'";
+  with_request_index path @@ fun index ->
+  let index = settle_index 4 index ~scan_limit:1 in
+  let healthy () = indexed_page index ~sender:"peer" ~before:None ~limit:2 in
+  let rows = list (triple string string (option (float 0.))) in
+  check rows "healthy neighbor remains visible" ["healthy-request", "Queued", None] (indexed_rows (healthy ()));
+  let unknown = indexed_page index ~sender:"unknown-peer" ~before:None ~limit:2 in
+  check rows "an unreadable source establishes no sender" [] (indexed_rows unknown);
+  let other = indexed_page index ~sender:"other-peer" ~before:None ~limit:2 in
+  check rows "the later-damaged request was covered" ["damaged-after-index", "Queued", None] (indexed_rows other);
+  damage_source "UPDATE operations SET source_json = '{' WHERE operation_id = 'damaged-after-index'";
+  (match Store.read_covered_request_history index ~sender:"other-peer" ~before:None ~limit:2
+           ~validate_source:(indexed_validator "other-peer") with
+   | Error (Store.Integrity_error _) -> ()
+   | Error error -> fail (Store.error_to_string error)
+   | Ok _ -> fail "an indexed request lost its source evidence without a refusal");
+  check rows "the affected sender does not block a different sender"
+    ["healthy-request", "Queued", None] (indexed_rows (healthy ()))
+;;
+
 let test_indexed_request_history_rejects_recreated_same_path_before_empty_answer () =
   let submit store n sender =
     ignore (store_ok (Store.submit store ~now:(float_of_int n)
@@ -1147,6 +1181,8 @@ let () =
             test_direct_request_history_pages_original_admissions
         ; test_case "indexed request history catches up during queue changes" `Quick
             test_indexed_request_history_catches_up_across_reorder_and_admission
+        ; test_case "indexed request history isolates unreadable sources" `Quick
+            test_indexed_request_history_isolates_unreadable_source_rows
         ; test_case "indexed request history retires a replaced journal even for an empty pair" `Quick
             test_indexed_request_history_rejects_recreated_same_path_before_empty_answer
         ; test_case "batch restart and failed commit" `Quick test_batch_restart_and_commit_failure

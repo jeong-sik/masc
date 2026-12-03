@@ -17,26 +17,33 @@ type searxng_container =
           word is Docker's own. No action starts it. *)
 (** What Docker reports for the container [searxng_container_name]
     ([{{.State.Status}}]), as far as an action can tell. *)
+type searxng_address = private { host : Ipaddr.V4.t; port : int }
+(** Where a started container is published: an IPv4 loopback address of this
+    computer and a port, both from [web_search.searxng_url]. Made only by
+    {!searxng_address_of_url}. *)
 type dependency = Sandbox of Sandbox_readiness.backend | Codex_cli | Claude_cli | Antigravity_cli | Vibe_cli | Kimi_cli
   | Pdf_tools | Presentation_tools of {base_path:string} | Whisper_cli
   | Ego_browser
   (** The program the browser lane starts: [\[browser.live.ego\]] names
       ego lite's [ego-browser]. It is not installed with MASC, and no action
       here edits runtime.toml. *)
-  | Searxng of { config_dir : string }
+  | Searxng of { config_dir : string; url : string option }
   (** A SearXNG instance in a Docker container, the one search provider that
       needs no key. [config_dir] is the directory mounted as the container's
-      [/etc/searxng]; its [settings.yml] is written when absent. *)
+      [/etc/searxng]; its [settings.yml] is written when absent. [url] is the
+      workspace's [web_search.searxng_url], [None] when it is not set. A
+      container is offered only for a [url] that {!searxng_address_of_url}
+      reads, and is published there. *)
 type action_effect = Open_official_installer of { url : string; argv : string list }
   | Run_commands of string list list
   | Install_official_cli of Runtime_official_cli_install.client
   | Build_without_rosetta of { user_config : string }
       (** Set [build] rosetta = false in Apple Container's user configuration,
           then restart its service so the next image build reads it. *)
-  | Run_searxng of { config_dir : string }
+  | Run_searxng of { config_dir : string; address : searxng_address }
       (** No container exists: write [config_dir]/settings.yml unless it
           exists (a generated secret key, JSON output on, no limiter), then
-          pull the pinned image and run it. *)
+          pull the pinned image and run it, published on [address] only. *)
   | Start_existing_searxng
       (** A stopped container exists: [docker start] and nothing else, because
           the container keeps the publish address, mount and image it was
@@ -76,6 +83,13 @@ val searxng_settings : secret_key:string -> string
 (** The text of the settings file for [secret_key]. Exposed so a test reads
     what the container will read. *)
 
+val searxng_address_of_url : string -> searxng_address option
+(** [Some] for an [http] URL whose host is an IPv4 loopback address
+    (127.0.0.0/8), that writes its port out and has no path. [None] for any
+    other URL: the container serves plain HTTP at its root, Docker publishes
+    it on this computer only, and the published port is the one the URL
+    names. *)
+
 val catalog :
   ?model_dir:string ->
   ?apple_builder:apple_builder ->
@@ -89,7 +103,8 @@ val catalog :
     it: an absent container is created and a stopped one is started. Running,
     paused, restarting and unusable ones have no action: the first has nothing
     left to do, and for the others the reason is in the readiness the caller
-    reports. *)
+    reports. [Searxng] offers no action at all when its [url] is unset or is
+    not one {!searxng_address_of_url} reads. *)
 val to_json : action list -> Yojson.Safe.t
 type run_failure =
   | Program_not_found  (** argv's program is not on PATH; nothing ran *)

@@ -32,27 +32,7 @@ val masc_http_default_max_connections_s : string
     matches the historical CORS allowlist. *)
 val vite_dev_default_origins : string list
 
-(** {1 SearXNG & OpenTelemetry} *)
-
-val searxng_default_port : int
-(** The port {!searxng_default_url} names, for a caller that publishes a
-    container on it. *)
-
-val searxng_default_url : string
-(** The URL a client uses when nothing names one. It is the published
-    address and not [localhost], which may resolve to [::1] where another
-    program listens on the same port; it coincides with
-    {!searxng_published_url} today. An instance that only listens on [::1]
-    needs an explicit URL. *)
-
-val searxng_published_host : string
-(** The host address the SearXNG container is published on: [127.0.0.1], so
-    nothing outside this computer reaches it. *)
-
-val searxng_published_url : string
-(** [searxng_published_host] and {!searxng_default_port} as a URL. It names
-    the address and not [localhost], which may resolve to [::1] where another
-    program listens on the same port. *)
+(** {1 OpenTelemetry} *)
 
 val otel_default_enabled : bool
 (** Whether OpenTelemetry span collection is on when nothing says otherwise.

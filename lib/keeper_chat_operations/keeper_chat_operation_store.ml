@@ -1144,18 +1144,25 @@ let released_by_transaction store =
 let in_transaction store ~begin_operation ~store_error f =
   let* () = exec store.db ~operation:begin_operation "BEGIN IMMEDIATE" |> Result.map_error store_error in
   Atomic.set store.dropped [];
-  let committed = match f () with
-    | Error _ as error -> error
-    | Ok value ->
-      let* released = released_by_transaction store |> Result.map_error store_error in
-      let* () = commit store.db |> Result.map_error store_error in
-      Ok (value, released) in
-  Atomic.set store.dropped [];
-  match committed with
+  let write_and_commit () =
+    let* value = f () in
+    let* released = released_by_transaction store |> Result.map_error store_error in
+    let* () = commit store.db |> Result.map_error store_error in
+    Ok (value, released)
+  in
+  let abort () =
+    Atomic.set store.dropped [];
+    rollback store.db
+  in
+  match write_and_commit () with
   | Ok (value, released) ->
     Atomic.set store.released (Atomic.get store.released @ released);
     Ok value
-  | Error _ as error -> rollback store.db; error
+  | Error _ as error -> abort (); error
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    (try abort () with Sqlite3.Error _ | Sqlite3.SqliteError _ -> ());
+    Printexc.raise_with_backtrace exn backtrace
 ;;
 
 let with_transaction store f =

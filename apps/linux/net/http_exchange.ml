@@ -31,10 +31,12 @@ let encode text =
 (* Built as a string: Uri.with_path decodes the path and encodes it again
    by its own rules, which sent a ":" out bare. Uri.path gives the base
    path already encoded. *)
+let base_path uri =
+  let path = Uri.path uri in
+  if String.ends_with ~suffix:"/" path then String.sub path 0 (String.length path - 1) else path
+
 let target server ?(query = []) segments =
-  let base = Uri.path server.base_uri in
-  let base = if String.ends_with ~suffix:"/" base then String.sub base 0 (String.length base - 1) else base in
-  let path = String.concat "/" (base :: List.map encode segments) in
+  let path = String.concat "/" (base_path server.base_uri :: List.map encode segments) in
   match query with
   | [] -> path
   | _ :: _ -> path ^ "?" ^ String.concat "&" (List.map (fun (name, value) -> encode name ^ "=" ^ encode value) query)

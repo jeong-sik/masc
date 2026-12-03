@@ -157,6 +157,26 @@ let whoami_over_http () =
     Alcotest.(check (option string)) "bearer" (Some "Bearer worker-token") (List.assoc_opt "authorization" request.headers)
   | [] -> Alcotest.fail "no request"
 
+(* One scope per server and account: another way of writing the address
+   is the same scope, another port, path, scheme or principal is not. *)
+let scopes () =
+  let module Scope = Masc_desktop_net.Connection_scope in
+  let human : Masc_desktop_net.Whoami_t.principal = { kind = Human; id = "u-1" } in
+  let scope ?(principal = human) address = Scope.make ~server:(Uri.of_string address) principal in
+  let same a b = Scope.equal (scope a) (scope b) in
+  Alcotest.(check bool) "host case, the scheme's own port, the last /" true
+    (same "http://Masc.Example/base/" "http://masc.example:80/base");
+  Alcotest.(check bool) "https's own port" true (same "https://masc.example/" "https://masc.example:443");
+  Alcotest.(check bool) "another port" false (same "http://h:8935/" "http://h:8936/");
+  Alcotest.(check bool) "another base path" false (same "http://h:8935/a" "http://h:8935/b");
+  Alcotest.(check bool) "another scheme" false (same "http://h:8935/" "https://h:8935/");
+  let at principal = scope ~principal "http://h:8935/" in
+  Alcotest.(check bool) "another person" false (Scope.equal (at human) (at { kind = Human; id = "u-2" }));
+  Alcotest.(check bool) "a service of the same id" false (Scope.equal (at human) (at { kind = Service; id = "u-1" }));
+  let key = Scope.key (at human) in
+  Alcotest.(check bool) "a folder name of 64 hex digits" true
+    (String.length key = 64 && String.for_all (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) key)
+
 (* An exception is a defect of the app, said so, and not a network
    failure; cancellation still stops the read. *)
 let raised () =
@@ -176,6 +196,7 @@ let () =
           Alcotest.test_case "roster refusals" `Quick roster_refusals;
           Alcotest.test_case "history pages" `Quick history_pages;
           Alcotest.test_case "whoami" `Quick whoami_bodies;
+          Alcotest.test_case "scopes" `Quick scopes;
         ] );
       ( "http",
         [

@@ -2391,7 +2391,6 @@ let test_dashboard_24h_rollup_and_groups () =
     ; execution_links = Masc_domain.no_execution_links
     ; handoff_context = None
     ; cycle_count = 0
-    ; skills = []
     }
   in
   let tasks =

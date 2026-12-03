@@ -77,14 +77,11 @@ val add_task_with_result :
   ?created_by:string ->
   ?creation_request_id:Masc_domain.task_creation_request_id ->
   ?predecessor_task_id:string ->
-  ?skills:Skill_reference.t list ->
   config ->
   title:string ->
   priority:int ->
   description:string ->
   (add_task_success, add_task_error) result
-(** [skills] stores exact immutable Skill references without resolving paths or
-    consulting the live catalog. Absent means the Task declares none. *)
 
 val add_task :
   ?contract:Masc_domain.task_contract ->

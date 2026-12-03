@@ -152,7 +152,6 @@ let add_task_with_result
       ?created_by
       ?creation_request_id
       ?predecessor_task_id
-      ?(skills = [])
       config
       ~title
       ~priority
@@ -213,7 +212,6 @@ let add_task_with_result
                ; handoff_context = None
                ; cycle_count = 0
                ; execution_links = Masc_domain.no_execution_links
-               ; skills
                }
              in
              (* [write_backlog] stamps version/last_updated at the commit point. *)
@@ -340,7 +338,6 @@ let batch_add_tasks_internal_with_result ?created_by config tasks =
                    ; handoff_context = None
                    ; cycle_count = 0
                    ; execution_links = Masc_domain.no_execution_links
-                   ; skills = []
                    }
                  in
                  (task, goal_id))

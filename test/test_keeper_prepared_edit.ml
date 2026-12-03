@@ -125,7 +125,7 @@ let public_bundle ?(sourceful = true) env sw config meta recovery operation =
   Config_dir_resolver.reset ();
   Eio.Switch.on_release sw Config_dir_resolver.reset;
   ignore (Workspace.init config ~agent_name:(Some "public-edit-operator") : string);
-  let task = Workspace.add_task_with_result ~created_by:"public-edit-operator" ~skills:[] config
+  let task = Workspace.add_task_with_result ~created_by:"public-edit-operator" config
       ~title:"Edit the original files" ~priority:1 ~description:"Keep the original Task and trace."
       |> function Ok value -> value | Error error -> fail (Workspace.add_task_error_to_string error) in
   Workspace.claim_task_r config ~agent_name:meta.Keeper_meta_contract.name ~task_id:task.task_id ()

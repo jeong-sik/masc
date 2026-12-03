@@ -36,8 +36,7 @@ Keeper는 `keeper_skill_publish`로 새 package를 직접 발행한다.
 catalog 순서에서 앞선 package(보통 먼저 선언된 source 의 것)가 같은 이름을 선언하면
 그 Skill 이 이기고 새 package 는 가려진다(shadow). 이때 결과는 `created_but_shadowed`
 이고 `winner` 가 이긴 package 를 가리킨다. Keeper 턴은 이름으로 Skill 목록을 만들어서
-`winner` 를 본다. 새 package 는 파일과 catalog 에 남고, Task 가 그 정확한 reference 를
-지명할 때만 턴에 들어간다.
+`winner` 를 본다. 새 package 는 파일과 catalog 에 남지만 턴에는 들어가지 않는다.
 쓰기 완료 또는 결과 불명일 때 감사 원장에 Keeper 이름, 정확한 참조 또는 시도한
 package, `evidence`를 담은 `skill_write` 행을 시도한다.
 도구 결과의 `audit_status`가 `audit_call_returned`이면 감사 호출이 반환한 것이고,
@@ -107,8 +106,6 @@ names = ["release-checklist", "memory-probe"]
 - `[keeper.skills]`가 없으면 발행된 모든 Skill을 쓴다.
 - `names = []`면 Skill을 하나도 싣지 않는다.
 - 이름은 canonical Skill 이름과 정확히 같아야 한다. 부분 문자열, 대소문자 보정, 별칭은 없다.
-- 같은 선택을 전역 Skill과 Task가 지명한 Skill에 모두 적용하므로 Task가 Keeper profile을
-  우회하지 않는다.
 - 설정에만 있고 발행된 turn catalog에는 없는 이름은 effective surface의
   `unavailable_skill_names`에 typed reason과 함께 남는다. 함께 지정한 알려진 이름은 계속
   동작한다.
@@ -118,13 +115,8 @@ names = ["release-checklist", "memory-probe"]
 
 ### 지시 스킬 (instruction)
 
-task 가 스킬을 지정하면 current-task 블록에 이름 한 줄이 실리고, keeper 가
-`keeper_skill` 도구로 본문을 연다. 지정이 없는 task 의 프롬프트는 바이트 하나 변하지 않는다.
-
-keeper 가 task 를 둘 이상 들고 있으면(Claimed/InProgress) current task 는 reconcile 이
-고른 하나이고, 두 번째 task 를 claim 해도 바뀌지 않는다. 그래서 나머지 보유 task 가
-지명한 스킬은 `Skills Named by Tasks You Hold` 블록에 task 별로 한 줄씩 따로 실린다
-(직접 메시지 턴도 같다). 턴 admission도 같은 집합의 이름이 카탈로그에 있는지 검사한다.
+keeper 는 `keeper_skill` 도구 설명의 Available 목록에서 이름을 골라 본문을 연다.
+턴에 실리는 스킬은 Keeper 카탈로그가 정한다.
 지시 본문은 전용 `keeper_skill`이 서빙하므로 파일시스템 `Read` 도구 유무와는 무관하다.
 
 ### 발견 → 읽기
@@ -160,7 +152,7 @@ source의 필드로 읽혀 `[skills]` 표 전체가 거절된다.
 ## 4. 오류는 그 스킬만 격리한다
 
 Agent Skills frontmatter 계약을 어긴 문서와 중복 스킬은 그 source candidate를 typed
-rejection으로 격리한다. 해당 Skill을 Task가 지명한 턴만 admission 오류를 받고, 올바른
+rejection으로 격리한다. 격리된 Skill은 턴 목록에서 빠지고, 올바른
 형제 Skill은 계속 사용할 수 있다. `SKILL.md`가 없는 디렉토리는 스킬이 아니므로 그냥
 건너뛴다.
 

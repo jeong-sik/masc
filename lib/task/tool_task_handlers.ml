@@ -119,215 +119,6 @@ include Tool_task_args
 
 (* Handlers *)
 
-type task_skill_authoring_error =
-  | Invalid_reference_payload of Skill_reference.decode_error
-  | Invalid_workspace of Config_dir_resolver.canonical_base_path_error
-  | Snapshot_not_registered
-  | Snapshot_uninitialized
-  | Reference_identity_not_found of Skill_reference.t
-  | Skill_identity_not_in_catalog of Skill_reference.identity
-      (** A Task named a Skill without pinning a revision and the catalogue
-          carries no Skill under that identity. Separate from
-          [Reference_identity_not_found] because there is no revision to build
-          a reference from. *)
-  | Reference_revision_mismatch of
-      { reference : Skill_reference.t
-      ; observed : Skill_reference.content_revision
-      }
-
-(* Each item is a request, not yet a reference: it may pin a revision or leave
-   it to the catalogue. Resolution needs the snapshot, which this function does
-   not have — [resolve_task_skills] does. *)
-let parse_task_skills args =
-  match Json_util.assoc_member_opt "skills" args with
-  | None -> Ok []
-  | Some (`List values) ->
-    let rec decode decoded = function
-      | [] -> Ok (List.rev decoded)
-      | value :: rest ->
-        (match Skill_reference.request_of_yojson value with
-         | Error error -> Error (Invalid_reference_payload error)
-         | Ok request -> decode (request :: decoded) rest)
-    in
-    decode [] values
-  | Some _ ->
-    Error (Invalid_reference_payload (Skill_reference.Expected_list { field = "skills" }))
-;;
-
-let package_id_error_to_yojson = function
-  | Skill_reference.Empty_package_id ->
-    `Assoc [ "kind", `String "empty_package_id" ]
-  | Current_directory_package_id ->
-    `Assoc [ "kind", `String "current_directory_package_id" ]
-  | Parent_directory_package_id ->
-    `Assoc [ "kind", `String "parent_directory_package_id" ]
-  | Package_id_contains_separator ->
-    `Assoc [ "kind", `String "package_id_contains_separator" ]
-  | Package_id_contains_nul ->
-    `Assoc [ "kind", `String "package_id_contains_nul" ]
-;;
-
-let revision_error_to_yojson = function
-  | Skill_reference.Invalid_revision_length { actual } ->
-    `Assoc
-      [ "kind", `String "invalid_revision_length"; "actual", `Int actual ]
-  | Invalid_revision_character { index; found } ->
-    `Assoc
-      [ "kind", `String "invalid_revision_character"
-      ; "index", `Int index
-      ; "found", `String (String.make 1 found)
-      ]
-;;
-
-let reference_decode_error_to_yojson = function
-  | Skill_reference.Expected_object { field } ->
-    `Assoc [ "kind", `String "expected_object"; "field", `String field ]
-  | Expected_list { field } ->
-    `Assoc [ "kind", `String "expected_list"; "field", `String field ]
-  | Missing_field { object_name; field } ->
-    `Assoc
-      [ "kind", `String "missing_field"
-      ; "object", `String object_name
-      ; "field", `String field
-      ]
-  | Expected_string { object_name; field } ->
-    `Assoc
-      [ "kind", `String "expected_string"
-      ; "object", `String object_name
-      ; "field", `String field
-      ]
-  | Duplicate_field { object_name; field } ->
-    `Assoc
-      [ "kind", `String "duplicate_field"
-      ; "object", `String object_name
-      ; "field", `String field
-      ]
-  | Unexpected_field { object_name; field } ->
-    `Assoc
-      [ "kind", `String "unexpected_field"
-      ; "object", `String object_name
-      ; "field", `String field
-      ]
-  | Invalid_source_id source_id ->
-    `Assoc
-      [ "kind", `String "invalid_source_id"; "source_id", `String source_id ]
-  | Invalid_package_id error ->
-    `Assoc
-      [ "kind", `String "invalid_package_id"
-      ; "reason", package_id_error_to_yojson error
-      ]
-  | Invalid_content_revision error ->
-    `Assoc
-      [ "kind", `String "invalid_content_revision"
-      ; "reason", revision_error_to_yojson error
-      ]
-  | Duplicate_reference reference ->
-    `Assoc
-      [ "kind", `String "duplicate_reference"
-      ; "reference", Skill_reference.to_yojson reference
-      ]
-;;
-
-let workspace_error_to_yojson = function
-  | Config_dir_resolver.Empty_after_normalization ->
-    `Assoc [ "kind", `String "empty_after_normalization" ]
-  | Could_not_derive_absolute { input } ->
-    `Assoc
-      [ "kind", `String "could_not_derive_absolute"; "input", `String input ]
-;;
-
-let task_skill_authoring_error_projection = function
-  | Invalid_reference_payload error ->
-    ( "invalid_skill_reference_payload"
-    , [ "reason", reference_decode_error_to_yojson error ] )
-  | Invalid_workspace error ->
-    ( "skill_snapshot_invalid_workspace"
-    , [ "reason", workspace_error_to_yojson error ] )
-  | Snapshot_not_registered -> "skill_snapshot_not_registered", []
-  | Snapshot_uninitialized -> "skill_snapshot_uninitialized", []
-  | Reference_identity_not_found reference ->
-    ( "skill_reference_identity_not_found"
-    , [ "reference", Skill_reference.to_yojson reference ] )
-  | Skill_identity_not_in_catalog identity ->
-    ( "skill_identity_not_in_catalog"
-    , [ "identity", Skill_reference.identity_to_yojson identity ] )
-  | Reference_revision_mismatch { reference; observed } ->
-    ( "skill_reference_revision_mismatch"
-    , [ "reference", Skill_reference.to_yojson reference
-      ; ( "observed_content_revision"
-        , `String (Skill_reference.content_revision_to_string observed) )
-      ] )
-;;
-
-let task_skill_authoring_error_to_yojson error =
-  let code, fields = task_skill_authoring_error_projection error in
-  `Assoc (("code", `String code) :: fields)
-;;
-
-let task_skill_rejection ~tool_name ~start_time error =
-  let code, _fields = task_skill_authoring_error_projection error in
-  let message = "Task Skill reference rejected: " ^ code in
-  let data =
-    Workflow_rejection_payload.payload
-      ~rule_id:code
-      ~extra_fields:
-        [ "skill_rejection", task_skill_authoring_error_to_yojson error ]
-      message
-  in
-  Tool_result.make_err
-    ~tool_name
-    ~class_:Tool_result.Workflow_rejection
-    ~start_time
-    ~data
-    message
-;;
-
-(* The Task stores exact references, and it still does: what a request left
-   open is filled in here, from the catalogue as it stands at creation, and the
-   Task carries the resolved revision from then on. So the durable record is
-   unchanged — only the asking is.
-
-   A pinned request is still checked against the catalogue and refused on a
-   mismatch, so a revision someone spelled out is never replaced by the one the
-   catalogue happens to hold. *)
-let resolve_task_skills ~base_path requests =
-  match requests with
-  | [] -> Ok []
-  | _ :: _ ->
-    (match Skill_catalog_snapshot_service.find_workspace_of_base_path ~base_path with
-     | Error error -> Error (Invalid_workspace error)
-     | Ok None -> Error Snapshot_not_registered
-     | Ok (Some workspace) ->
-       (match Skill_catalog_snapshot_service.current ~workspace with
-        | None -> Error Snapshot_uninitialized
-        | Some snapshot ->
-          let rec resolve resolved = function
-            | [] -> Ok (List.rev resolved)
-            | Skill_reference.Pinned reference :: rest ->
-              (match Skill_catalog_snapshot.resolve_reference snapshot reference with
-               | Ok _entry -> resolve (reference :: resolved) rest
-               | Error (Skill_catalog_snapshot.Identity_not_found _) ->
-                 Error (Reference_identity_not_found reference)
-               | Error (Content_revision_mismatch { observed; _ }) ->
-                 Error (Reference_revision_mismatch { reference; observed }))
-            | Skill_reference.By_identity identity :: rest ->
-              (match Skill_catalog_snapshot.find_exact snapshot identity with
-               (* Its own error rather than [Reference_identity_not_found]:
-                  that one carries a reference, and there is no revision to put
-                  in one here. Inventing a placeholder would put a digest that
-                  names no bytes into an error message. *)
-               | None -> Error (Skill_identity_not_in_catalog identity)
-               | Some entry ->
-                 resolve
-                   (Skill_reference.make
-                      ~identity
-                      ~content_revision:entry.Skill_catalog_snapshot.content_revision
-                    :: resolved)
-                   rest)
-          in
-          resolve [] requests))
-;;
-
 let creation_priority args =
   match Json_util.assoc_member_opt "priority" args with
   | None -> Ok 3
@@ -351,7 +142,6 @@ let handle_add_task ?created_by ~tool_name ~start_time ctx args =
     ; "contract"
     ; "predecessor_task_id"
     ; "creation_request_id"
-    ; "skills"
     ]
   in
   let unknown = unknown_args ~valid_keys args in
@@ -381,7 +171,6 @@ let handle_add_task ?created_by ~tool_name ~start_time ctx args =
     | Some s when not (String.equal (String.trim s) "") -> Some (String.trim s)
     | _ -> None
   in
-  let skills_result = parse_task_skills args in
   let contract_result = parse_task_contract args in
   let creation_result = Tool_task_args.parse_task_creation_request_id args in
   let trimmed_title = String.trim title in
@@ -393,18 +182,12 @@ let handle_add_task ?created_by ~tool_name ~start_time ctx args =
       ~tool_name ~start_time
       "Task title cannot be empty or whitespace-only"
   else
-    match creation_priority args, contract_result, skills_result, creation_result with
-    | Error error, _, _, _ | _, Error error, _, _ ->
+    match creation_priority args, contract_result, creation_result with
+    | Error error, _, _ | _, Error error, _ | _, _, Error error ->
         Tool_result.error
           ~failure_class:Tool_result.Workflow_rejection
           ~tool_name ~start_time error
-    | _, _, Error error, _ -> task_skill_rejection ~tool_name ~start_time error
-    | _, _, _, Error error ->
-        Tool_result.error ~failure_class:Tool_result.Workflow_rejection ~tool_name ~start_time error
-    | Ok priority, Ok contract, Ok parsed_skills, Ok creation_request_id ->
-      (match resolve_task_skills ~base_path:ctx.config.base_path parsed_skills with
-       | Error error -> task_skill_rejection ~tool_name ~start_time error
-       | Ok skills ->
+    | Ok priority, Ok contract, Ok creation_request_id ->
         let add_result =
           let created_by =
             match created_by with
@@ -414,7 +197,6 @@ let handle_add_task ?created_by ~tool_name ~start_time ctx args =
           Task_goal_assignment.add_task_with_result ?contract
             ?creation_request_id ?goal_id
             ?predecessor_task_id
-            ~skills
             ~created_by ctx.config ~title:trimmed_title
             ~priority ~description
         in
@@ -436,7 +218,6 @@ let handle_add_task ?created_by ~tool_name ~start_time ctx args =
                   ; "goal_id", Json_util.string_opt_to_json goal_id
                   ; ( "predecessor_task_id"
                     , Json_util.string_opt_to_json predecessor_task_id )
-                  ; "skills", Skill_reference.list_to_yojson skills
                   ])
              ()
          | Error (Workspace.Goal_source_unavailable unavailable) ->
@@ -463,7 +244,7 @@ let handle_add_task ?created_by ~tool_name ~start_time ctx args =
                | Workspace.Unexpected_error _ -> Tool_result.Runtime_failure)
              ~tool_name
              ~start_time
-             (Workspace.add_task_error_to_string err)))
+             (Workspace.add_task_error_to_string err))
 
 (* Assign an existing goalless task to a goal. Thin adapter
    over [Task_goal_assignment.set_task_goal], which holds the precondition

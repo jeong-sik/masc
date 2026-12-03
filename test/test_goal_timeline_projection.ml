@@ -317,7 +317,6 @@ let test_task_snapshot_names_actor_and_handoff () =
     ; execution_links = Masc_domain.no_execution_links
     ; handoff_context = Some (Masc_domain.Handoff_decoded handoff)
     ; cycle_count = 1
-    ; skills = []
     }
   in
   let timeline_node : DGT.tree_node =
@@ -371,7 +370,6 @@ let task_with_status task_status : Masc_domain.task =
   ; execution_links = Masc_domain.no_execution_links
   ; handoff_context = None
   ; cycle_count = 1
-  ; skills = []
   }
 ;;
 

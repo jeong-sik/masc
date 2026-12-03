@@ -67,7 +67,6 @@ let seed_task ?handoff_context config ~task_id ~created_by ~status =
     ; handoff_context
     ; cycle_count = 0
     ; execution_links = Masc_domain.no_execution_links
-    ; skills = []
     }
   in
   Workspace_backlog.write_backlog

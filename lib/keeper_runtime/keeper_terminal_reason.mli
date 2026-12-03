@@ -52,8 +52,7 @@ type failure_class =
   (** Every runtime candidate was tried. *)
   | Config_invalid
   (** A setting was rejected before dispatch: an agent-core configuration
-      error, a provider's invalid config field, or a Task Skill pin that did
-      not resolve (#31131). *)
+      error or a provider's invalid config field. *)
   | Authorization_refused
   (** The API or the provider refused under authorization. The error does not
       say why; measurement shows it carries usage limits far more often than

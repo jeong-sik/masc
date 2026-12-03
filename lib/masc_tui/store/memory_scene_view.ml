@@ -107,7 +107,8 @@ let metadata ~now m request result =
   | Some (Work.Revalidating_scene (previous, pixels)) ->
       (match result with
        | Ok (Wire.Scene_ready r) when String.equal previous r -> update m request (Work.Painted_scene (r, pixels)) []
-       | Ok descriptor -> publish Work.Checking descriptor
+       | Ok ((Scene_ready _ | Scene_missing _ | Scene_empty | Scene_working _ | Scene_unknown _) as descriptor) ->
+           publish Work.Checking descriptor
        | Error err -> failure m request err)
   | Some (Work.Loading_scene ((Checking | Rechecking _ | Drawing _) as stage)) ->
       (match result with

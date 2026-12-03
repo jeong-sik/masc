@@ -227,16 +227,19 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const envelope = { schema_version: 1, instance_id: 'world', generated_at_unix: 1_796_200_000 }
     const origin = { claim_id: 'wf-origin', claim: 'Current reply source', revision: 3, stage: 'canonical' }
     const neighbor = { claim_id: 'wf-neighbor', claim: 'Related observation', revision: 1, stage: 'canonical' }
+    let currentRevision = origin.revision
+    let historyReads = 0
     let releaseHistory = () => {}
-    const historyPending = new Promise<void>((resolve) => { releaseHistory = resolve })
+    let historyPending = new Promise<void>((resolve) => { releaseHistory = resolve })
     globalThis.fetch = vi.fn<typeof fetch>(async (input) => {
       const url = new URL(String(input), window.location.origin)
       if (url.pathname.endsWith('/world')) return jsonResponse({ ...envelope, data: {
-        source: 'world_memory_db', ledger_state: 'available', claims: [origin, neighbor],
+        source: 'world_memory_db', ledger_state: 'available', claims: [{ ...origin, revision: currentRevision }, neighbor],
         edges: [{ from_fact_id: origin.claim_id, to_fact_id: neighbor.claim_id, kind: 'refines', created_seq: 50 }],
       } })
       const period = url.searchParams.get('window')
       if (period) return jsonResponse({ ...envelope, data: { source: 'world_memory_db', range: { window: period } } })
+      historyReads += 1
       await historyPending
       return jsonResponse({ ...envelope, data: { source: 'world_memory_db', updated: [{ seq: 42,
         fact_id: origin.claim_id, claim_id: origin.claim_id, claim_text: 'Reply source wording',
@@ -274,6 +277,30 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     await inspector().findByRole('heading', { name: origin.claim })
     followNeighbor()
     await inspector().findByRole('heading', { name: neighbor.claim })
+
+    historyPending = new Promise<void>((resolve) => { releaseHistory = resolve })
+    fireEvent.click(link.getByRole('button', { name: '연결된 변경 열기' }))
+    await vi.waitFor(() => expect(historyReads).toBe(2))
+    currentRevision = 4
+    container.querySelector<HTMLButtonElement>('[data-label="새로고침"]')!.click()
+    await link.findByText('현재 지도 · 버전 4')
+    const graphTab = view.getByRole('tab', { name: '관계도', selected: true })
+    graphTab.focus()
+    releaseHistory()
+    const retry = await link.findByRole('button', { name: '연결된 변경 다시 조회' })
+    expect(link.getByRole('status').textContent).toContain('지도가 갱신되었습니다')
+    expect(inspector().getByRole('heading', { name: neighbor.claim })).toBeDefined()
+    expect(document.activeElement).toBe(graphTab)
+    fireEvent.click(view.getByRole('tab', { name: '연대기' }))
+    expect(view.queryByRole('region', { name: '연결된 변경 기록' })).toBeNull()
+    fireEvent.click(retry)
+    expect(within(await view.findByRole('region', { name: '연결된 변경 기록' })).getByText('Reply source wording')).toBeDefined()
+    expect(historyReads).toBe(3)
+    fireEvent.click(link.getByRole('button', { name: '현재 지도 열기' }))
+    await inspector().findByRole('heading', { name: origin.claim })
+    followNeighbor()
+    await inspector().findByRole('heading', { name: neighbor.claim })
+
     const dismiss = link.getByRole('button', { name: '연결된 월드 메모리 닫기' })
     dismiss.focus()
     fireEvent.click(dismiss)

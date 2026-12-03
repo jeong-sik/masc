@@ -41,6 +41,19 @@ def command(args, **kwargs):
     return subprocess.check_output(args, text=True, timeout=90, **kwargs).strip()
 
 
+def operator_session(binary, base, port, env):
+    # Lane attach and detach need CanAdmin, which no PAT carries: sign in as the
+    # workspace's local operator and send its session the way a browser does.
+    command([str(binary), 'login', '--base-path', str(base), '--port', str(port)], env=env)
+    cookie = '__Host-masc_session=' + (base / '.masc/auth/local-operator.session').read_text().strip()
+    origin = 'http://127.0.0.1:' + str(port)
+    request = urllib.request.Request(origin + '/auth/session', headers={'Cookie': cookie})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        csrf = json.load(response)['csrf_token']
+    assert cookie and csrf
+    return {'Cookie': cookie, 'Origin': origin, 'x-masc-csrf-token': csrf}
+
+
 def wait_for(label, read, accept, server):
     # CI observation deadline, never a production machine/agent lifetime policy.
     deadline = time.monotonic() + 90
@@ -77,17 +90,16 @@ class Sink(http.server.BaseHTTPRequestHandler):
 
 
 class Host:
-    def __init__(self, port, token, artifact):
+    def __init__(self, port, session, artifact):
         self.url = 'http://127.0.0.1:' + str(port)
-        self.token, self.artifact = token, artifact
+        self.session_headers, self.artifact = session, artifact
         self.session = None
         self.version = None
         self.sequence = 0
         self.journal = (artifact / 'http.jsonl').open('w')
 
     def http(self, path, payload=None, *, rpc_id=None):
-        headers = {'Authorization': 'Bearer ' + self.token,
-                   'Accept': 'application/json, text/event-stream'}
+        headers = {**self.session_headers, 'Accept': 'application/json, text/event-stream'}
         if self.session:
             headers['Mcp-Session-Id'] = self.session
         if self.version:
@@ -228,7 +240,7 @@ def main():
         with socket.socket() as reservation:
             reservation.bind(('127.0.0.1', 0))
             port = reservation.getsockname()[1]
-        host, token, server = None, '', None
+        host, session, server = None, {}, None
         identities = {}
         log = raw_log.open('wb')
         try:
@@ -241,10 +253,8 @@ def main():
                 except (urllib.error.URLError, TimeoutError):
                     return False
             wait_for('host readiness', ready, bool, server)
-            token = command(['bash', '-c', 'source "$1"; harness_mint_admin_token "$2" "$3" "$4" "$5"',
-                'login', str(bootstrap), str(binary), str(port), str(base), 'host-proof-admin'], env=env)
-            assert token and '\n' not in token
-            host = Host(port, token, artifact)
+            session = operator_session(binary, base, port, env)
+            host = Host(port, session, artifact)
             initialized = host.rpc('initialize', {'protocolVersion': '2025-11-25',
                 'clientInfo': {'name': 'machine-host-proof', 'version': '1'}, 'capabilities': {}})
             host.version = initialized['protocolVersion']
@@ -405,11 +415,14 @@ def main():
             thread.join(timeout=5)
             receipt['provider_requests'] = Sink.requests
             receipt['cleanup'] = cleanup
-            # Only this no-secret fixture runs in the process; redact the minted
-            # credential even if an unexpected diagnostic prints it.
+            # Only this no-secret fixture runs in the process; redact the
+            # operator credentials even if an unexpected diagnostic prints them.
             content = raw_log.read_text(errors='replace') if raw_log.exists() else ''
-            secrets = {token} if token else set()
-            for token_file in (base / '.masc/auth').glob('*.token'):
+            secrets = {session[key] for key in ('Cookie', 'x-masc-csrf-token') if key in session}
+            secrets |= {value.split('=', 1)[1] for value in secrets if value.startswith('__Host-masc_session=')}
+            auth_dir = base / '.masc/auth'
+            operator_files = [auth_dir / ('local-operator.' + kind) for kind in ('key', 'session', 'pat')]
+            for token_file in [*auth_dir.glob('*.token'), *(f for f in operator_files if f.exists())]:
                 value = token_file.read_text().strip()
                 if value:
                     secrets.add(value)

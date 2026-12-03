@@ -357,6 +357,21 @@ let test_failed_admission_is_recorded_without_grading () =
     [ "fresh"; "stale" ]
 ;;
 
+let test_argument_failure_keeps_the_callers_session_header () =
+  (* #56746: the EXIT trap removed MCP_SESSION_HEADER_FILE even when the
+     caller passed it and the driver stopped before creating its own. *)
+  let root = source_root () in
+  let header = Filename.concat (temp_dir "coding_eval_header_") "operator.headers" in
+  Out_channel.with_open_text header (fun oc -> output_string oc "Cookie: fixture\n");
+  let command =
+    Printf.sprintf "MCP_SESSION_HEADER_FILE=%s bash %s --unknown-argument >/dev/null 2>&1"
+      (Filename.quote header)
+      (Filename.quote (Filename.concat root "scripts/harness_coding_eval.sh"))
+  in
+  check int "an unknown argument exits 2" 2 (Sys.command command);
+  check bool "the caller's session header is kept" true (Sys.file_exists header)
+;;
+
 let test_status_response_must_identify_admitted_operation () =
   let root = source_root () in
   let fixture = Filename.concat root "test/fixtures/coding_eval_operation_response.sh" in
@@ -1039,6 +1054,8 @@ let () =
         ; test_case "real harness rows decode" `Quick test_report_decodes_real_harness_rows
         ; test_case "failed admission records its episode without grading" `Quick
             test_failed_admission_is_recorded_without_grading
+        ; test_case "argument failure keeps the caller's session header" `Quick
+            test_argument_failure_keeps_the_callers_session_header
         ; test_case "status response identifies the admitted operation" `Quick
             test_status_response_must_identify_admitted_operation
         ; test_case "elapsed time and polling survive wall-clock changes" `Quick test_episode_elapsed_time

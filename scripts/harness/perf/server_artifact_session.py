@@ -53,7 +53,8 @@ def run(args):
         def log_message(self, *_args):
             pass
 
-    with tempfile.TemporaryDirectory(prefix="masc-server-comparison-") as temporary:
+    with (tempfile.TemporaryDirectory(prefix="masc-server-comparison-") as temporary,
+          tempfile.TemporaryDirectory(prefix="masc-server-comparison-config-") as config_home):
         base = Path(temporary).resolve()
         config = base / ".masc/config"
         (config / "keepers").mkdir(parents=True)
@@ -69,14 +70,21 @@ def run(args):
                 sock.bind(("127.0.0.1", 0))
                 port = sock.getsockname()[1]
             require(port != 8935 and port != stub.server_port, "unexpected fixture port")
+            # A multi-account workspace bootstraps its operator only where it can
+            # write an install record, and keeps its account store outside the
+            # base path: give it a config home of its own instead of the
+            # caller's HOME.
             env = {"PATH": os.environ["PATH"], "LANG": "C.UTF-8",
                    "MASC_BASE_PATH": str(base), "MASC_CONFIG_DIR": str(config),
+                   "XDG_CONFIG_HOME": str(Path(config_home).resolve()),
                    "MASC_CONFIG_BOOTSTRAP": "skip", "MASC_KEEPER_AUTONOMOUS_ENABLED": "false"}
             write_json(out / "identity.json", {
                 **identity, "port": port, "base": str(base), "model_endpoint": endpoint,
                 "environment_keys": sorted(env), "tasks": args.tasks, "cycles": args.cycles,
                 "encoding": args.encoding, "text_kind": args.text_kind, "workers": args.workers,
                 "runner_sha256": digest(Path(__file__)), "fixture_sha256": digest(fixture_path)})
+            pat_headers = {"Authorization": "Bearer " + issue_operator_pat(binary, base, port, env)}
+            session_headers = {}
             with (out / "server.log").open("wb") as log, (out / "requests.jsonl").open("w") as receipts:
                 process = subprocess.Popen([str(binary), "--host", "127.0.0.1", "--base-path",
                                             str(base), "--port", str(port)], cwd=base, env=env,
@@ -88,6 +96,7 @@ def run(args):
                 def request(method, path, *, payload=None, extra=None, phase=None, cycle=None):
                     body = None if payload is None else json.dumps(payload).encode()
                     hs = dict(headers if path == "/mcp" else {"Accept": "application/json"})
+                    hs.update(session_headers if path == "/health?full=1" else pat_headers)
                     hs.update(extra or {})
                     hs.setdefault("Accept-Encoding", "identity")
                     if body is not None:
@@ -167,6 +176,17 @@ def run(args):
                 while True:
                     require(process.poll() is None, "server exited before readiness")
                     try:
+                        _, _, row = request("GET", "/health/ready")
+                        if row["status"] == 200:
+                            break
+                    except (OSError, TimeoutError, http.client.HTTPException):
+                        pass
+                    require(time.monotonic() < deadline, "server readiness deadline")
+                    time.sleep(.1)
+                session_headers["Cookie"] = operator_session_cookie(binary, base, port, env)
+                while True:
+                    require(process.poll() is None, "server exited before readiness")
+                    try:
                         health, _, row = request("GET", "/health?full=1")
                         if row["status"] == 200 and health.get("startup", {}).get("state_ready"):
                             break
@@ -196,9 +216,6 @@ def run(args):
                     write_json(agents_dir / (worker["name"] + ".json"), worker)
                 primary = base / ".masc/tasks/backlog.json"
                 initial_revision = json.loads(primary.read_text())["version"]
-                token, _, row = request("GET", "/api/v1/dashboard/dev-token")
-                require(row["status"] == 200 and isinstance(token.get("token"), str), "fixture auth failed")
-                headers["Authorization"] = "Bearer " + token["token"]
                 rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
                     "clientInfo": {"name": "isolated-server-comparison", "version": "1"}}, phase="initialize")
                 listed, _ = rpc("tools/list", {}, phase="registry")
@@ -297,6 +314,30 @@ def run(args):
                 "unexpected final revision")
         write_json(out / "success.json", {"initial_revision": initial_revision,
                    "final_revision": backlog["version"], "final_tasks": len(backlog["tasks"])})
+
+
+def issue_operator_pat(binary, base, port, env):
+    """A PAT of the workspace's local operator from `masc mcp-config`. Issued
+    before the server starts, the command bootstraps the workspace offline."""
+    name = "MASC_HARNESS_PAT"
+    issued = subprocess.run([str(binary), "mcp-config", "--base-path", str(base), "--host", "127.0.0.1",
+                             "--port", str(port), "--client", "env", "--client-env", name],
+                            cwd=base, env=env, text=True, capture_output=True, timeout=90)
+    require(issued.returncode == 0, "masc mcp-config failed: " + issued.stderr.strip())
+    prefix = "export " + name + "='"
+    tokens = [line[len(prefix):-1] for line in issued.stdout.splitlines()
+              if line.startswith(prefix) and line.endswith("'")]
+    require(len(tokens) == 1 and tokens[0].startswith("mpat_"), "masc mcp-config printed no PAT")
+    return tokens[0]
+
+
+def operator_session_cookie(binary, base, port, env):
+    """`/health?full=1` needs CanAdmin, which no PAT carries: the operator
+    session from `masc login` reads it. A GET needs no CSRF token."""
+    login = subprocess.run([str(binary), "login", "--base-path", str(base), "--port", str(port)],
+                           cwd=base, env=env, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=90)
+    require(login.returncode == 0, "masc login failed: " + login.stderr.strip())
+    return "__Host-masc_session=" + (base / ".masc/auth/local-operator.session").read_text().strip()
 
 
 def main():

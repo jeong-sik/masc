@@ -25,7 +25,10 @@ related: []
 | 문 | 라우터가 핸들러를 부르기 전에 하는 권한 검사. 등록한 접근 종류(`Public_read`, `Permission` 등)가 정한다. `Always_public` 과 `Self_authenticated` 로 등록한 경로에는 문이 없다. 앞의 것은 아무도 판정하지 않고, 뒤의 것은 핸들러가 판정한다(`lib/http_server_eio.ml` `wrapped`, 소스) |
 | 고른 것 | 운영자가 읽어도 된다고 따로 적은 것 |
 | 실측 | 서버를 불러서 얻은 값 |
-| 소스 | main `997c288d9f51` 의 코드를 읽어서 얻은 값. 실행하지 않았다 |
+| 소스 | main `997c288d9f51` 의 코드를 읽어서 얻은 값. 실행하지 않았다. §1.6~§1.8 은 main `30f433a6fcb6` 에서 읽었다 |
+| lane | 서버에 붙이는 도구의 통로. 이 RFC 에서는 브라우저 lane 하나를 말한다 |
+| Add-on | lane 에 붙는 패키지. 운영자가 `lane-addons/` 의 선언 파일로 켠다 |
+| task space | ego lite 가 Add-on 에 열어 주는 탭 묶음. 운영자의 ego 프로필 쿠키를 같이 쓴다(`lib/browser_capabilities.ml` 의 도구 설명) |
 
 ## 0. 요약
 
@@ -34,13 +37,18 @@ related: []
 - 실수로 보이지 않는다. #56525 본문이 `/api/v1/workspace/*` 를 `Workspace_read` 로 그대로 둔다고 적는다. 이유는 적지 않는다. 팀 workspace 에서 구성원이 파일과 diff 를 보는 일에는 맞아 보인다. 개인 기록이 든 `~/me` 에 구성원을 들이면 같은 설정이 노출이 된다.
 - 운영자가 고른 것만 읽는 길은 artifact 공유 하나뿐이다. 같은 스택의 #56529 는 같은 뜻의 역할(`Reader`, `CanReadShared`)을 지웠다.
 - 제안: 지금은 아무것도 만들지 않는다. 바깥 사람에게 보여 줄 것이 생기면 artifact 공유나 별도 workspace 로 한다. `~/me` 안에 토큰을 가진 바깥 사람을 들여야 할 때만 `Viewer` 를 만든다(§4).
-- 사용자가 정할 것은 §6 에 셋이다. 1번은 2026-12-03 에 정해졌다(필요가 보일 때 연다).
+- ego lane 을 setup 이 쓰는 빈 `sources` 로 이은 서버에서는 `Worker` 자격이 lane 공간의 탭을 읽고 옮긴다(§1.6). 그 탭은 운영자의 ego 프로필 쿠키로 열린다. scratch 서버에서 읽어 본 페이지는 빈 탭과 `/health` 뿐이다. `masc_browser_act` 에는 프로필 전체의 쿠키를 바꾸는 동작이 있다(소스, 부르지 않았다).
+- 살아 있는 Admin 세션 쿠키가 lane 탭에 실리면 `Worker` 가 Admin 전용 읽기까지 닿을 수 있다. 재지 않았다(§1.8).
+- 서버는 시작할 때 workspace 기억 큐레이터를 켠다. 큐레이터는 Keeper 들의 기억을 읽어 분류하는 작업이다. 주인을 가리지 않고 모든 Keeper 의 기억을 읽는다(소스, §1.8). 큐레이터용 runtime 표가 있어야 분류한다. 분류한 결과는 Dashboard GET 하나(`/api/v1/dashboard/workspace-memory-ledger`, `CanReadState`)를 부르면 온다. `/mcp` 로는 World Memory resource(`masc://world-memory/claims`)가 인증된 호출자에게 열려 있다(소스). 구성원의 Keeper 가 읽는 길은 읽지 않았다.
+- 바깥에서 닿는 길은 지금 `/mcp` 와 그 하위 경로뿐이다. 터널이 나머지 경로를 404 로 막는다(§1.7). E 와 D 를 쓰려면 터널 설정을 먼저 바꿔야 한다.
+- 사용자가 정할 것은 §6 에 넷이다. 1번은 2026-12-03 에 정해졌다(필요가 보일 때 연다).
 
 ## 1. 지금
 
 2026-12-03 에 main `997c288d9f51` 의 소스와 `~/me` 서버(0.83.26, 127.0.0.1:8935)로 쟀다.
 역할 표는 `permissions_for_role` 에서 읽었다. 경로 표는 `Server_route` 등록 호출 411곳(파일 53개)을 읽는 스크립트로 만들었다. 서버는 `curl` 로 불러 상태 코드만 봤다. 스크립트와 결과는 PR 본문에 있다.
 코드를 읽은 값은 먼저 main `a406ec48061b` 에서 읽었다. 그 뒤 main 이 23 commit 움직여서, 이름을 적은 `.ml`·`.mli` 20개가 바뀌었는지 `git diff` 로 확인했다. 바뀐 것은 `lib/server/server_ide_lsp_proxy.ml` 하나이고, 언어 서버 요청 실패를 문자열 대신 타입으로 나눈 줄이라 이 RFC 의 주장과 닿지 않는다. 같은 구간에 등록 3행이 더해졌다(`/api/v1/music/*`).
+§1.6 과 §1.7 은 이 RFC 를 병합한 뒤(main `b2ac3bc6814f`) 같은 날 더 쟀다. §1.6~§1.8 과 §6 의 4 가 이름을 적은 소스 파일은 main `30f433a6fcb6` 에서 읽었다. 그 가운데 `lib/` 아래 아홉은 고정점과 이 main 사이에서 바뀌지 않았다(`git diff --stat`). `bin/masc_cli_dashboard.ml` 은 고정점 뒤에 #56669 가 더했다.
 
 ### 1.1 역할과 로그인
 
@@ -125,37 +133,88 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
 
 - 127.0.0.1:8935 에 자격 없이 GET 했다(상태 코드만, 실측). 401 이 12개다. `/api/v1/board`, `/api/v1/wiki`, `/api/v1/workspace/{tree,file,search}`, `/api/v1/git/{log,branches}`, `/api/v1/dashboard/{config,workspace}`, `/api/v1/status`, `/api/v1/openapi.json`, `/graphql`.
 - 200 은 `/health`, `/api/v1/board/flairs`(고정 말머리 목록), `/api/v1/msx/carts`(ROM 파일 이름 목록)다.
-- `https://masc.crying.pictures/health` 와 `/api/v1/workspace/tree` 는 404 를 돌려줬다. 터널이 이 서버로 이어져 있지 않거나 이 경로를 가린다. 확인 필요.
+- `https://masc.crying.pictures/health` 와 `/` 는 404 다(`server: cloudflare`, 본문 없음, 실측). `/api/v1/workspace/tree` 도 앞서 같은 404 를 받았다. 터널 설정이 이 경로들을 가린다(§1.7).
 
-### 1.6 못 본 것
+### 1.6 브라우저 lane
+
+운영자가 `masc browser-lane-setup --mode ego` 로 ego lite 를 이으면 서버에 browser Add-on 이 붙고, Add-on 은 task space 하나를 연다. 그 공간의 페이지는 ego lite 프로필의 쿠키로 열린다. setup 이 끝나면 화면에 이 경고가 나온다. 「Keepers act only on the pages the space opens, with the cookies of your ego lite profile: they can read and post as you on the sites you are logged in to there.」
+
+- 자기 서버에 붙어 있는지는 `masc_lane_inspect` 로 본다. `browser-ego` 선언이 `enabled = true` 이고 instance 가 `attached`, `visibility: shared` 이면 아래가 그대로 해당한다.
+- `masc browser-lane-setup` 이 쓰는 선언은 `[binding] sources = []` 이다(`lib/browser_addon_setup.ml`). `sources` 는 Add-on 이 관찰할 자료 목록이다. 설치가 보이는 범위는 `Shared`·`Operator_only`·`Keeper_only <이름>` 셋 가운데 하나이고, 자료가 없으면 `Shared` 다(`binding_visibility`, `can_read`, `lib/lane_addon/lane_addon_runtime.ml`, 소스). 선언 형식에는 보이는 범위를 적는 필드가 없고, 모르는 키는 `unknown declaration field` 로 거절된다(`lib/lane_addon/lane_addon_config.ml`, 소스). 범위는 `sources` 에서만 정해진다. scratch 서버가 쓴 선언 파일도 같은 모양이었다(파일을 읽었다).
+- Dashboard 의 브라우저 화면은 `Shared` 설치만 본다(`view_access`, `lib/server/server_routes_http_browser_surface.ml`). 그 화면 가운데 `clients`·`read`·`scene`·`screenshot` 넷은 `CanReadState` 로 등록돼 있고 `interact`·`command` 는 `CanAdmin` 이다(같은 파일의 등록 호출, 소스).
+- MCP 의 브라우저 도구는 `lib/tool/tool_catalog.ml` 에서 `masc_browser_tabs`·`masc_browser_read` 가 `CanReadState`, `masc_browser_session`·`goto`·`act`·`interact` 가 `CanBroadcast` 다(소스). `/mcp` 의 `tools/list` 에도 나온다.
+- MCP 로 부르면 호출자의 lane 접근은 자격이 정한다(`lane_access_for_caller`, `lib/mcp_server_eio_execute.ml`, 소스). 내부 Keeper 와, 주인 이름이 Keeper 와 같은 `Worker` 자격은 `Keeper <이름>` 이다. 그런 주인이 없는 `Worker` 자격(Service·Member)은 `Unauthenticated` 다. PAT 가 아닌 Admin 자격은 `Operator_configuration` 이다. Admin PAT 는 도구 역할이 `Worker` 라서(`effective_tool_role`, `lib/server/server_auth_context.ml`) `Worker` 와 같다. `Unauthenticated` 는 `Shared` 설치만 본다. 그래서 ego 설치가 `Shared` 이면 모든 `Worker` 자격이 그 설치를 쓴다.
+- `masc_browser_act` 의 `set_cookie`·`delete_cookie` 는 프로필 전체의 쿠키를 바꾼다. 도구 설명이 「Both change the operator's ego profile: the operator's own tabs and every task space on that profile see the change」 라고 적는다(`lib/browser_capabilities.ml`, 소스). 도구 권한은 `CanBroadcast` 다. 부르지 않았다.
+- 실측: scratch 서버에서 표준 setup 을 한 뒤 Service 자격(역할 `Worker`, `CanAdmin` 없음)으로 불렀다. Service 자격과 Member 는 같은 `Worker` 역할이다(용어표).
+
+| 호출 | 결과 |
+|---|---|
+| HTTP `GET browser-lane/clients` | 200. ego lite client 1개와 space 이름 |
+| HTTP `POST browser-lane/read` | 200. 탭 목록(id·제목·URL)과 페이지 본문(새 탭이라 0자) |
+| HTTP `POST browser-lane/scene`, `screenshot` (`tabId` 지정) | 200. `screenshot` 은 base64 PNG(213,556자) |
+| HTTP `POST browser-lane/interact`, `command` | 403 `the principal does not hold CanAdmin` |
+| MCP `masc_browser_tabs`, `masc_browser_read` | 200 |
+| MCP `masc_browser_goto` | 200, `isError` false. Service 자격이 lane 탭을 옮겼다 |
+
+- 옮긴 탭을 `masc_browser_read` 로 읽으면 URL 이 `http://127.0.0.1:18950/health`, 본문이 `{"error":"no session has the id of the cookie"}` 다. scratch 서버가 이 요청에서 masc 세션 쿠키를 받았다. ego 프로필에 `127.0.0.1` 용 masc 세션 쿠키가 있고 lane 페이지 요청에 실린다. 누구의 세션인지, 아직 살아 있는지는 보지 않았다. 살아 있는 Admin 세션이면 어떻게 되는지는 §1.8 에 적었다.
+- 읽은 페이지는 새 탭과 scratch 서버의 `/health` 뿐이다. 내용이 있는 페이지를 읽는 것은 재지 않았다.
+
+### 1.7 터널
+
+운영자의 cloudflared 설정을 읽었다(돌고 있는 프로세스가 쓰는 파일을 `ps` 로 찾았다, 실측).
+
+- `masc.crying.pictures` 의 요청 가운데 경로가 `^/mcp(/|$)` 인 것만 `https://127.0.0.1:8938` 로 간다. `/mcp` 의 하위 경로(`/mcp/operator`, `/mcp/managed`, `/mcp/play`)도 이 정규식에 든다(경로는 `docs/spec/09-server-transport.md`). 같은 호스트의 나머지 경로는 `http_status:404` 다.
+- masc 의 읽기 경로와 무관한 항목은 적지 않았다.
+- 서버는 127.0.0.1:8935 와 127.0.0.1:8938 에서 듣는다(`lsof`, 실측).
+- 실측(상태 코드와 헤더만): `GET /health`, `GET /` 는 404(`server: cloudflare`, 본문 없음). `POST /mcp` 를 자격 없이 부르면 401 이다. 터널이 서버까지 닿고 서버가 자격을 요구한다.
+
+바깥에서 닿는 길은 지금 `/mcp` 와 그 하위 경로뿐이다. Dashboard 로그인(OAuth callback), artifact 공유 링크(`/api/v1/published-artifacts/`), HTTP 로 읽는 경로는 모두 바깥에서 404 다. 404 는 설정에서 읽었다. 직접 부른 GET 은 `/health`, `/`, `/api/v1/workspace/tree`(§1.5) 셋이다.
+
+### 1.8 못 본 것
 
 - 로그인한 사람(Member)이 읽는 것은 실행해 보지 않았다. OAuth 가 없어서 Member 를 만들 수 없었다. Service 자격과 Member 는 둘 다 `Worker` 역할이다. `Public_read` 경로는 역할이 아니라 `CanReadState` 만 본다(`role_of`, `need_of`, 소스).
 - 그래서 이 측정은 구성원이 읽는 범위의 하한이다. 작업 폴더 핸들러는 호출자를 읽지 않아서(`server_routes_http_routes_workspace.ml` 코드에 `Server_auth_context`·`Principal.Human` 이 없다, `rg`) 구성원도 같은 11경로를 읽는다. 사람 전용 핸들러(구성원 artifact, Dashboard 의 `Member_read`, `with_human_member`)는 Service 자격을 거절해서 이 측정으로 보지 못했다. 구성원은 그 경로도 읽는다. PAT 로 들어오면 scope 에 `Read_state` 가 있어야 한다(`lib/auth_gate.ml` `holds`).
 - 경로 표는 `Server_route.<등록 함수>` 호출만 센다. 파일은 lib 와 bin 에서 `rg` 로 모았고, 등록 함수를 감싸는 별칭은 찾지 못했다. 경로를 상수로 풀지 못한 행이 42개다(`<이름>` 으로 표시하고, 구성원이 부르는 GET 7개를 포함한다). 시험이 `Http.Router.routes`(`lib/http_server_eio.mli`)로 등록 표를 직접 읽으면 이 한계가 없어진다.
-- MCP 도구는 세지 않았다. `/mcp` 는 `Read_auth` 로 들어오고 도구마다 `Tool_catalog` 의 `required_permission` 으로 판정한다. 읽기 도구는 기본이 `CanReadState` 라서(`readonly_tool`) 구성원이 부른다(`lib/tool/tool_catalog.ml`, 소스). 구성원이 MCP 도구로 읽는 것은 이 하한에 들어 있지 않다.
+- MCP 도구는 하나씩 부르지 않았다. `/mcp` 는 `Read_auth` 로 들어오고 도구마다 `Tool_catalog` 의 `required_permission` 으로 판정한다. 읽기 도구는 기본이 `CanReadState` 라서(`readonly_tool`) 구성원이 부른다(`lib/tool/tool_catalog.ml`, 소스). Service 자격으로 `tools/list` 를 불렀더니 62개가 나왔다(서버 로그는 도구 178개 등록, 실측). 브라우저 도구 여섯은 §1.6 에 적었다. 나머지 도구가 구성원에게 무엇을 읽어 주는지는 이 하한에 들어 있지 않다.
 - `GET /api/v1/ide/lsp`(websocket)는 핸들러가 `CanBroadcast` 를 요구해서 구성원이 연다(§1.2). language server 의 루트는 작업 폴더 안으로 막지만(`fpath_within`), 이 파일에서 비밀 이름 거부 목록을 찾지 못했다(`rg`). language server 가 파일 내용을 어디까지 돌려주는지는 실행해 보지 않았다.
 - 운영 서버에 대고 `masc auth service-credential list` 를 돌리지 않았다. Service 자격이 이미 있는지 모른다.
+- 재지 않은 가능성: lane 탭에 살아 있는 Admin 세션 쿠키가 실리면 `Worker` 가 §1.2 의 Admin 전용 GET 40개를 읽을 수 있다. 쿠키가 살아 있는 Admin 세션인지는 보지 않았다. 보려면 그 프로필 주인의 세션으로 운영 서버를 불러야 해서 재지 않았다. `act`·`interact` 로 그 화면을 조작하는 길은 읽지 않았다. 이 가능성의 근거는 넷이다.
+  - 세션 쿠키는 `127.0.0.1` 에 묶이고 포트를 가리지 않는다(§1.6).
+  - Origin 이 없는 GET 은 CSRF 검사를 받지 않는다(`unsafe_needs`, `lib/auth/authz_browser_request.ml`, 소스).
+  - `masc_browser_goto` 는 loopback 주소를 막지 않았다(§1.6, 실측).
+  - 운영자가 `masc dashboard` 를 실행하면 로컬 운영자(Admin)로 로그인하는 한 번용 링크(2분)가 나온다. 링크는 활성 로컬 운영자 Admin 이 있을 때만 나온다. 링크 페이지(.html)는 시스템이 .html 에 정한 앱(보통 기본 브라우저)이 연다. 링크를 연 브라우저가 ego lite 이면 그 프로필에 Admin 세션 쿠키가 생긴다(`bin/masc_cli_dashboard.ml`, `lib/auth/login_routes.ml`, `lib/auth/local_login_link.ml`, #56669, 소스).
+- 서버는 시작할 때 기억 큐레이터 둘을 켠다. 하나는 workspace 기억 큐레이터이고 하나는 World Memory 큐레이터다. `Multi_account` 에서만 켜진다(`runs_memory_lanes`, `lib/server/server_runtime_bootstrap.ml`, 소스). 서버 프로세스는 `Multi_account` 를 게시(publish)하고 `Host_tool` 은 호스트 CLI 도구가 게시한다(`lib/runtime/runtime_account_access.mli`).
+  - workspace 기억 큐레이터(`Server_workspace_memory_curator`)는 Keeper 들이 남긴 기억을 읽고 모델로 분류해 원장(ledger)에 적는다. 큐레이터용 runtime 표가 없으면 모델을 부르지 않는다. 그러면 새 사실을 분류하지 않아서 원장에 새 사실이 들어가지 않는다(`lib/server/server_workspace_memory_curator.mli`). 원장의 `reconcile` 은 모델을 부르지 않고 사라진 사실만 지운다(`lib/workspace_memory/workspace_memory_ledger.mli`). 운영 서버에 그 표가 있는지는 읽지 않았다.
+  - 원장은 설치에 하나다(`Workspace_memory_ledger.directory` 는 `base_path` 만 받는다).
+  - 원장에는 큐레이터가 쓴 claim(같은 내용끼리 묶은 주장) 글과 충돌 설명이 들어 있다(`claims`, `conflicts`, `lib/workspace_memory/workspace_memory_ledger.mli`). claim 하나에 여러 Keeper 의 사실이 묶일 수 있다(같은 파일의 `reconcile` 설명).
+  - 사실마다 참조와 처분이 붙는다. 참조는 `keeper_id`, 사실 글의 해시, 출처에 묶인 사실이면 파일 경로다. 처분은 어느 claim 이나 충돌에 묶였는지, 아니면 제외됐는지다. 사실의 원문은 읽을 때 Keeper 저장소에서 가져온다(`lib/workspace_memory/workspace_memory_ledger_view.ml`).
+  - 기억을 모으는 `Workspace_memory_context.collect` 와 `Workspace_memory_ledger.observe_keeper` 에는 주인을 가리는 줄이 없다(소스).
+  - `GET /api/v1/dashboard/workspace-memory-ledger`(`CanReadState`)는 원장의 claim 글·충돌 설명과, 사실마다 `keeper_id` 와 현재 글(`current_claim`)을 돌려준다(`lib/server/server_routes_http_routes_dashboard.ml`, `Workspace_memory_ledger_view.read`, 소스). 구성원이 부르는 GET 147개 가운데 `/api/v1/dashboard` 47개(§1.2)에 이 경로가 든다. 바깥에는 `/mcp` 만 닿는다(§1.7). 그래서 구성원이 HTTP 로 들어오는 길이 생긴 뒤에 해당한다. 위의 재지 않은 가능성처럼 lane 탭에 살아 있는 Admin 쿠키가 실리면 `/mcp` 로 들어온 `Worker` 도 이 loopback GET 에 닿을 수 있다.
+  - World Memory 큐레이터(`World_memory.start_workspace_curator`)는 같은 조건에서 시작한다. 시작하는 함수(`start_memory_writers`)가 색인 동기화도 걸고(`lib/server/server_runtime_bootstrap.ml`), 동기화가 처음 성공하면 World Memory 저장소 파일이 생긴다(`lib/world_memory/world_memory_curator.ml`, `lib/world_memory/world_memory_store.ml`, 소스). 동기화가 실패하면 경고만 남고 파일은 생기지 않는다. Keeper 도구 `keeper_workspace_memory_read`(`CanReadState`)는 그 저장소가 있으면 그 저장소를 읽고, 없을 때만 원장을 읽는다(`lib/keeper/keeper_workspace_memory_read.ml`). 이름이 `keeper:`·`private:` 으로 시작하는 scope 는 거른다(`lib/world_memory/world_memory_types.ml`).
+  - `/mcp` 로 지금 닿는 길도 있다. MCP resource `masc://world-memory/` 아래 `claims`·`digest`·`index` 와 사실 하나를 읽는 `fact` 는 `require_admin:false` 라서 인증된 호출자가 통과한다. 변경 이력(`log`)만 Admin 이 필요하다. 비공개 scope 는 이름이 주인과 같은 호출자에게만 보인다(`lib/mcp_server_eio_resource.ml`, 소스). 이 resource 는 재지 않았다.
+  - 읽지 않은 것: 구성원의 Keeper 기억이 같은 `keepers` 폴더에 있는지, `keeper_workspace_memory_read` 가 구성원의 Keeper 에게 열리는지, 다른 Keeper 의 사실이 World Memory 의 공유 범위로 올라가는 길, 위 resource 와 wiki·events 같은 다른 MCP resource 가 `Worker` 에게 돌려주는 것.
 
 ## 2. 문제
 
 1. **구성원은 작업 폴더까지 읽고 손님은 공유 기계만 한다. 그 사이에 등급이 없다.** 개인 기록이 든 workspace 에 들일 사람에게 줄 역할이 없다. 고른 것만 읽는 길은 artifact 공유 하나다(§1.3).
 2. **구성원의 읽기는 기본으로 열린다.** 경로를 `Public_read` 로 등록하면 구성원이 읽는다. 등록하는 사람이 몰라도 열린다. HTTP 에서 구성원 범위를 정하는 곳은 읽기 등록 144곳(GET 137, POST 7) 하나하나다. MCP 도구는 `Tool_catalog` 의 `required_permission` 으로 따로 판정하고, 읽기 도구는 기본이 `CanReadState` 다(`readonly_tool`, 소스). 이 숫자에 도구는 없다.
+3. **`Worker` 자격이 ego lane 공간의 탭을 읽고 옮긴다.** ego lane 이 붙어 있고 `shared` 이면 `CanReadState` 자격이 탭 본문과 스크린샷을 읽는다. `CanBroadcast` 자격은 MCP 로 탭을 옮긴다(§1.6). 그 탭은 운영자의 ego 프로필 쿠키로 열린다. 같은 권한으로 프로필 쿠키를 바꾸는 동작도 있다(소스, 부르지 않았다). Member 는 `Worker` 라서 같다(소스). HTTP 의 `interact`·`command` 는 `CanAdmin` 인데 MCP 의 `goto`·`act`·`interact` 는 `CanBroadcast` 다. 살아 있는 Admin 세션 쿠키가 탭에 실리면 Admin 전용 읽기까지 이어질 수 있다. 재지 않았다(§1.8).
 
-고칠 고장의 빈도는 지금 0이다. 구성원이 없다. 고장이 나면 비용은 되돌릴 수 없다. 초대받은 사람이 읽은 개인 기록은 되가져올 수 없다.
+고칠 고장의 빈도는 지금 0이다. 구성원이 없다. 고장이 나면 비용은 되돌릴 수 없다. 초대받은 사람이 읽은 개인 기록은 되가져올 수 없다. 3번은 구성원이 아니어도 `Worker` 자격이면 해당한다. 운영 서버에 Service 자격이 있는지는 모른다(§1.8).
 
 ## 3. 후보
 
 | 안 | 바깥 사람 | 고르는 방식 | 새 읽기 경로가 생기면 | 비용 |
 |---|---|---|---|---|
-| E. artifact 공유 | 계정 없이 링크로 | artifact 마다 공유 표시 | 해당 없음 | 이미 있다. 서버가 바깥에서 닿아야 한다(§1.5 확인 필요). 쓰는 길(CLI, 화면)은 읽지 않았다 |
-| D. 별도 workspace | 그 workspace 의 구성원 | 그 workspace 에 넣은 것 | 해당 없음 | 코드 0. 사람이 로그인하려면 그 workspace 에 OAuth 클라이언트와 바깥에서 닿는 주소가 필요하다(§4.2). 복사는 손으로 한다 |
+| E. artifact 공유 | 계정 없이 링크로 | artifact 마다 공유 표시 | 해당 없음 | 이미 있다. 터널이 `/api/v1/published-artifacts/` 를 바깥에 열지 않는다(§1.7). 쓰는 길(CLI, 화면)은 읽지 않았다 |
+| D. 별도 workspace | 그 workspace 의 구성원 | 그 workspace 에 넣은 것 | 해당 없음 | 코드 0. 사람이 로그인하려면 그 workspace 에 OAuth 클라이언트와 바깥에서 닿는 주소가 필요하다(§4.2). 터널은 지금 `/mcp` 와 하위 경로만 연다(§1.7). 복사는 손으로 한다 |
 | C. 읽기 손님 | 만료되는 토큰 | 종류마다 고른 값 | 닫혀 있다 | §4.3 |
 | A. 작업 폴더·git 11경로를 Admin 전용으로 | - | - | 열려 있다 | 작다. #56525 가 그대로 둔 `Workspace_read` 와 반대다. 팀 workspace 의 구성원이 파일과 diff 를 못 본다 |
 | B. 등록마다 읽기 등급 타입 | - | - | 컴파일이 깨진다 | 읽기 등록 144행(GET 137, POST 7), 파일 30개. HTTP 등록만이다 |
 | F. 범위를 좁힌 PAT | 계정이 있는 사람 | effect 단위. `Read_state` 하나가 읽기 경로 전부를 덮는다 | 열려 있다 | 폴더·artifact 단위로 좁힐 수 없다 |
 
 - A 는 고르지 않는다. #56525 가 그대로 둔 `Workspace_read` 를 뒤집고, 닫는 것도 파일 11경로뿐이다. Dashboard 47개와 wiki 는 그대로 열린다.
-- B 는 보류한다. 기반은 있다. TUI 는 route 등급 18개를 닫힌 타입으로 갖는다(`lib/masc_tui/core/rbac.ml` `route_access`). 서버 등록은 읽기 종류 넷(`Public_read`, `Read_auth`, `Permission CanReadState`, `Token_permission CanReadState`)이 모두 `CanReadState` 로 줄어든다(`lib/auth_gate.ml` `need_of`, 소스). B 는 이 둘을 한 타입으로 합친다. 합쳐도 구성원에게 여는 범위는 달라지지 않는다. B 는 HTTP 등록만 덮는다. MCP 도구는 `Tool_catalog` 가 따로 판정하는 두 번째 표면이다(§1.6). 시작 조건은 §4.4.
+- B 는 보류한다. 기반은 있다. TUI 는 route 등급 18개를 닫힌 타입으로 갖는다(`lib/masc_tui/core/rbac.ml` `route_access`). 서버 등록은 읽기 종류 넷(`Public_read`, `Read_auth`, `Permission CanReadState`, `Token_permission CanReadState`)이 모두 `CanReadState` 로 줄어든다(`lib/auth_gate.ml` `need_of`, 소스). B 는 이 둘을 한 타입으로 합친다. 합쳐도 구성원에게 여는 범위는 달라지지 않는다. B 는 HTTP 등록만 덮는다. MCP 도구는 `Tool_catalog` 가 따로 판정하는 두 번째 표면이다(§1.8). 시작 조건은 §4.4.
 - C 의 새 역할은 `CanReadState` 를 갖지 않는다. 등록이 `CanReadState` 를 요구하는 경로는 문에서 모두 닫히고, 앞으로 등록할 경로도 그렇다. 열리는 경로는 `CanViewChosen` 으로 등록한 것뿐이다. 핸들러가 판정하는 59행 가운데 MCP·keeper 하위·websocket 19행에서 17행은 핸들러가 `Read_auth`·`CanAdmin`·`CanBroadcast`·`CanPlayMachine` 을 요구해서 닫힌다(§1.2 표, 소스). keeper 하위 접두사 2행과 로그인·OAuth·브라우저 세션 40행(GET 16, POST 17, PUT 1, DELETE 6)은 핸들러마다 읽어야 한다. S1 은 그 42행의 핸들러가 `Viewer` 자격을 받아들이지 않는지 하나씩 본다.
 - F 는 고르지 않는다. PAT 의 scope 는 effect 로 좁힌다. `CanReadState` 는 effect `Read_state` 하나에 대응해서(`lib/auth_gate.ml` `pat_effect`, 소스) 폴더나 artifact 단위로는 좁힐 수 없다.
   - 로그인한 사람의 모양으로 C 를 만든다면 새 effect 하나를 더한다. `Effect` 는 닫힌 집합이라 `is_management` 의 exhaustive match 가 새 effect 를 management 로 둘지 컴파일할 때 묻는다(`lib/auth/authz_types.mli`).
@@ -172,8 +231,8 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
 
 바깥 사람에게 보여 줄 것이 생기면 순서대로 본다.
 
-1. 한 artifact 면 E 를 쓴다. 계정이 필요 없다. 서버가 바깥에서 닿아야 한다.
-2. 여러 개거나 계정이 필요하면 D 를 쓴다. workspace 를 따로 띄우고 거기에만 사람을 들인다. `~/me` 에는 들이지 않는다. 사람이 로그인하려면 그 workspace 에 OAuth 클라이언트와 바깥에서 닿는 주소가 필요하다. `local_operator` 로그인은 loopback 에서만 된다(`local_login`, 소스). Service 자격을 나눠 주면 `CanReadState` 경로는 읽지만 사람 전용 핸들러가 거절한다(구성원 artifact, `Member_read`, `with_human_member`).
+1. 한 artifact 면 E 를 쓴다. 계정이 필요 없다. 서버가 바깥에서 닿아야 한다. 터널이 `/api/v1/published-artifacts/` 를 열어야 한다(§1.7).
+2. 여러 개거나 계정이 필요하면 D 를 쓴다. workspace 를 따로 띄우고 거기에만 사람을 들인다. `~/me` 에는 들이지 않는다. 사람이 로그인하려면 그 workspace 에 OAuth 클라이언트와 바깥에서 닿는 주소가 필요하다. 터널에 그 호스트의 경로를 더해야 한다(§1.7). `local_operator` 로그인은 loopback 에서만 된다(`local_login`, 소스). Service 자격을 나눠 주면 `CanReadState` 경로는 읽지만 사람 전용 핸들러가 거절한다(구성원 artifact, `Member_read`, `with_human_member`).
 3. 1 과 2 로 안 되고 `~/me` 안의 일부만 토큰을 가진 바깥 사람이 읽어야 하면 C 를 만든다. C 는 #56529 가 지운 `Reader`·`CanReadShared` 와 뜻이 같다. 그래서 사용자 결정이 필요하다. §6 의 1 은 2026-12-03 에 「필요가 보일 때 연다」로 정해졌다.
 
 ### 4.3 C 의 모양
@@ -233,10 +292,12 @@ S1 의 크기는 재지 않았다. 비교할 값으로, `Player` 와 `Local_oper
 1. 초대받는 사람이 E 나 D 의 사람인가, `Viewer` 인가. 구성원이면 §1.4 의 파일을 읽는다는 것을 알고 있는가.
 2. `/health` 의 `auth_methods` 가 의도한 로그인 방법만 켜는가.
 3. 초대한 직후 그 사람의 자격으로 §1.5 의 경로를 불러 닫혔는지 본다.
+4. `masc_lane_inspect` 로 ego lane 이 붙어 있는지 본다. 붙어 있고 `shared` 이면 구성원이 그 공간의 탭을 읽고 옮긴다(§1.6). 떼거나(`enabled = false`) §6 의 4 를 먼저 정한다.
+5. 초대하기 전에 운영자 자격으로 `GET /api/v1/dashboard/workspace-memory-ledger` 를 불러 사실이 들어 있는지 본다(§1.8). 들어 있으면 구성원도 같은 글을 읽는다(소스, `CanReadState`). 비어 있으면 이 확인은 아무것도 말하지 않는다.
 
 ## 6. 사용자가 정할 것
 
-1번은 2026-12-03 에 정해졌다. 2번과 3번은 S1 을 시작할 때 정한다.
+1번은 2026-12-03 에 정해졌다. 2번과 3번은 S1 을 시작할 때, 4번은 첫 Member 를 들이기 전에 정한다.
 
 1. 지운 `Reader` 와 뜻이 같은 길(C)을 다시 열어도 되는가. 열지 않으면 바깥 사람은 E 와 D 로만 읽는다.
    - 추천: E·D 로 모자란 것이 보일 때 연다. 지금은 요구가 없다.
@@ -246,6 +307,11 @@ S1 의 크기는 재지 않았다. 비교할 값으로, `Player` 와 `Local_oper
    - 로그인한 사람의 모양은 OAuth 클라이언트와 바깥에서 닿는 주소가 필요하다(D 와 같은 비용). 대신 계정이 남는다. `Player` 초대가 이 모양이다. 사람이 Google·GitHub identity 로 가입하고 `players` 에 든다.
    - 추천: 토큰. `~/me` 에 OAuth 가 없다.
 3. 헌법 `<gates>` 는 「게이트 강화·추가는 success_bar 를 전부 도달한 이후에 하나씩」이라고 적는다. `Viewer` 가 게이트 추가인지는 S1 을 시작할 때 정한다. 지금은 코드를 만들지 않아서 순서가 걸리지 않는다. 게이트로 읽으면 S1 은 success_bar 다섯 항목을 모두 이룬 뒤로 미룬다.
+4. ego lane 이 붙은 서버에 Member 를 들이기 전에 무엇을 하는가(§1.6).
+   - (a) Add-on 을 뗀다(`enabled = false`). 코드 변경이 없다. Keeper 가 브라우저를 못 쓴다.
+   - (b) 화면 읽기 넷(`clients`·`read`·`scene`·`screenshot`)과 MCP 브라우저 도구 여섯을 `CanAdmin` 으로 올린다. HTTP 의 `interact`·`command` 와 같아진다. 그러나 PAT 는 `CanAdmin` 을 가질 수 없다(`pat_effect_of_permission`, `lib/auth/auth.ml`, 소스). PAT 로 `/mcp` 에 붙는 호출자가 모두 브라우저 도구를 잃는다. 운영자의 Claude Code 세션(§5)도 포함한다. 내부 bearer 로 `/mcp` 에 붙는 Keeper 도 `Worker` 라서 잃는다. Keeper 가 프로세스 안에서 부르는 경로는 이 판정을 거치지 않는 것으로 읽힌다(`lib/keeper/keeper_tool_in_process_runtime.ml`, 위쪽에서 권한을 보는지는 읽지 않았다).
+   - (c) 역할이 아니라 설치가 보이는 범위로 가른다. Keeper 의 내부 bearer 도, Member 와 Service 자격도 `Worker` 라서 역할 권한으로는 Keeper 만 가를 수 없다. 코드에서 Keeper 를 가르는 것은 lane 접근 `Keeper` 이고, 설치가 보이는 범위는 `Shared`·`Operator_only`·`Keeper_only <이름>` 이다(`can_read`). 선언 형식에는 이 값을 적는 필드가 없어서 빈 `sources` 의 설치는 `Shared` 가 된다(§1.6). (c) 는 선언 형식에 그 필드를 새로 만들고 runtime 이 읽게 하는 코드 변경이다. 모든 Keeper 가 쓰고 `Worker` 는 못 쓰는 값은 아직 없다.
+   - 추천: 지금은 하지 않는다. §5 의 확인에 넣고, 첫 Member 를 정할 때 (a) 를 하거나 (c) 를 별도 RFC 로 본다. (b) 는 운영자의 Claude Code 세션이 브라우저 도구를 잃어서 추천하지 않는다. 구성원이 없는 동안 이 길을 부르는 쪽은 Keeper, 운영자의 PAT, Service 자격이다.
 
 ## 7. 하지 않는 것
 
@@ -261,3 +327,4 @@ S1 의 크기는 재지 않았다. 비교할 값으로, `Player` 와 `Local_oper
 - 2026-12-03: 처음 쓴다.
 - 2026-12-03: 사용자가 §6 의 1 을 「필요가 보일 때 연다」로 정했다.
 - 2026-12-03: 고정점을 main `997c288d9f51` 로 옮겼다. 경로 표에 `/api/v1/music/*` 3행이 더해졌다(자격 없음 GET 1, Admin GET 1·POST 1).
+- 2026-12-03: 병합 뒤 터널(§1.7)과 브라우저 lane(§1.6)을 쟀다. §1.5 의 「확인 필요」를 풀고 §6 에 4번을 더했다.

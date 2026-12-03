@@ -18,6 +18,8 @@
   masc_desktop_chat
   eio
   eio.unix
-  eio_main
+  eio_posix
+  mtime
+  mtime.clock
   unix
   uri))

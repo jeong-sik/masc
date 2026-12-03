@@ -372,7 +372,7 @@ module Otel = struct
   let endpoint_toml_key = "otel.endpoint"
 
   let enabled () =
-    match get_bool_opt enabled_env with
+    match get_bool_opt ~ignore_blank_env:true enabled_env with
     | Some enabled -> enabled
     | None -> Shipped_runtime_toml.bool enabled_toml_key
   ;;
@@ -429,7 +429,7 @@ module Otel = struct
                 endpoint_toml_key
                 detail))
     in
-    match raw_value_opt endpoint_env with
+    match raw_value_with_blank_env_fallback endpoint_env with
     | None -> shipped ()
     | Some raw ->
       (match endpoint_configured raw with

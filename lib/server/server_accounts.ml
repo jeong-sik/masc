@@ -26,7 +26,6 @@ type refusal =
       ; detail : string
       }
   | Login_client_refused of Server_account_login.refusal
-  | Route_of_another_kind of Table.refusal
   | Https_listener_refused of string
   | Listener_not_bound of
       { host : string
@@ -70,7 +69,6 @@ let refusal_to_string = function
   | Keeper_configuration_journal_not_read { journal; detail } ->
     Printf.sprintf "the Keeper configuration journal %s cannot be read: %s" journal detail
   | Login_client_refused refusal -> Server_account_login.refusal_to_string refusal
-  | Route_of_another_kind refusal -> Table.refusal_to_string refusal
   | Https_listener_refused reason -> "HTTPS listener: " ^ reason
   | Listener_not_bound { host; port; reason } ->
     Printf.sprintf "%s:%d is not listened on: %s" host port reason
@@ -517,21 +515,19 @@ let run
      is resolved when the one of the engine is. *)
   let engine_ready, engine_became_ready = Eio.Promise.create () in
   let build_table ~transport_sw =
-    Result.map_error
-      (fun refusal -> Route_of_another_kind refusal)
-      (Table.checked
-         (register
-            ?person_keeper_routes
-            ?dashboard_state
-            ~sw
-            ~transport_sw
-            ~login
-            ~env
-            ~base_path
-            ~engine:engine_ready
-            zone))
+    Table.make
+      (register
+         ?person_keeper_routes
+         ?dashboard_state
+         ~sw
+         ~transport_sw
+         ~login
+         ~env
+         ~base_path
+         ~engine:engine_ready
+         zone)
   in
-  let* initial_table = build_table ~transport_sw:sw in
+  let initial_table = build_table ~transport_sw:sw in
   (* Read before [make_http_config], which writes the address the listener
      binds into this variable when the operator left it unset: after it, a
      base URL of the operator and that address read the same. *)
@@ -562,8 +558,8 @@ let run
         (fun ((listener : Server_bootstrap_http.https_listener), _socket) -> listener.https_port)
         https_listener
     in
-    let* table =
-      if reuse_initial_table then Ok initial_table
+    let table =
+      if reuse_initial_table then initial_table
       else on_owner (fun () -> build_table ~transport_sw:serving_sw)
     in
     let* trust_policy =

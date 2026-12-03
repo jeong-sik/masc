@@ -760,12 +760,6 @@ let run_turn
     Keeper_registry.clear_turn_switch_if_current ~base_path:config.base_path meta.name turn_sw);
   Eio_context.with_turn_switch turn_sw
   @@ fun () ->
-  (* The language servers a code query starts belong to this turn, for the
-     reason lsp_turn_pool.mli measures: starting one costs 11-60 ms, keeping
-     one costs 12-155 MB, and every keeper has its own sandbox root. Binding
-     here also shuts them down when the turn ends. *)
-  Lsp_turn_pool.with_turn_pool ~servers:(Runtime.lsp_servers ())
-  @@ fun () ->
   let runtime_id_string = runtime_id in
   let direct_resume_checkpoint = match native_resume with
     | Some resumed -> Some (Keeper_direct_native_continuation.checkpoint resumed)

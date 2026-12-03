@@ -1652,12 +1652,12 @@ let keeper_code_query_descriptor () =
     ~name:schema.name
     ~description:schema.description
     ~handler:Tool_keeper_code_query_dispatch
-    (* Reads code and writes nothing. It does start a language server, but the
-       turn's pool owns that and ends it; the caller is left holding an answer
-       or a refusal. The wait is the pool's own bound, not one a caller
-       states. *)
-    (* Concurrent: the turn pool's server table is Eio.Mutex-guarded, so
-       sibling fibers share servers rather than race for them. *)
+    (* Reads code and writes nothing the Keeper asked for. It does start a
+       language server, inside the Keeper's sandbox for this one question,
+       and the session ends it; the caller is left holding an answer or a
+       refusal. The wait is the session budget, not one a caller states. *)
+    (* Concurrent: each question is its own session, and the endpoint's
+       session lease bounds how many run at once. *)
     ~ordinary_execution_mode:Concurrent
     ~readonly:true
     ()

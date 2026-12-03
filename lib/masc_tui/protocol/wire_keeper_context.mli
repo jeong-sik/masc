@@ -714,6 +714,7 @@ type prompt_index_entry = {
   pie_has_assembled : bool;
   pie_system_prompt_bytes : int;
   pie_has_system_prompt : bool;
+  pie_ordinary_memory_ids : string list option;
   pie_blocks : prompt_index_block list;
 }
 

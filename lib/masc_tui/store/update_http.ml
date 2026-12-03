@@ -3657,37 +3657,31 @@ let apply_http_reply ~now (m : Model.t) reply =
             ~source:(Health.Source_keeper keeper) ~ko:"프롬프트 턴 비교 조회"
             ~en:"Prompt turn diff fetch" err)
   | Msg.Reply_keeper_turn_transcript { keeper; turn_ref; result = Ok tr } ->
-      ( {
-          m with
-          keeper_context =
-            Keeper_context_store.apply_turn_transcript ~observed_at:now ~keeper
-              ~turn_ref tr m.keeper_context;
-        }
-      , [] )
-  | Msg.Reply_keeper_turn_transcript { keeper; turn_ref; result = Error err }
-    -> (
-      match err with
-      | Msg.Http_error { status = 404; _ } ->
-          ( {
-              m with
-              keeper_context =
-                Keeper_context_store.mark_turn_transcript_absent ~keeper
-                  ~turn_ref m.keeper_context;
-            }
-          , [] )
-      | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
-      | Msg.Decode_error _ ->
-          read_err_reply
-            ~fail:(fun { settle_failed_read } m ->
-              let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
-              let by_keeper =
-                Keeper_context_store.String_map.add keeper
-                  { st with turn_transcript = settle_failed_read st.turn_transcript }
-                  m.keeper_context.by_keeper
-              in
-              { m with keeper_context = { m.keeper_context with by_keeper } })
-            ~source:(Health.Source_keeper keeper) ~ko:"턴 전사 조회"
-            ~en:"Turn transcript fetch" err)
+      let transcript = if tr.found then Knowledge_store.Turn_read tr else Turn_absent in
+      let knowledge = Knowledge_store.settle_reading_turn ~keeper ~turn_ref transcript m.knowledge in
+      ({m with knowledge; keeper_context =
+        Keeper_context_store.apply_turn_transcript ~observed_at:now ~keeper ~turn_ref tr m.keeper_context}, [])
+  | Msg.Reply_keeper_turn_transcript { keeper; turn_ref; result = Error err } ->
+      (match err with
+       | Msg.Http_error { status = 404; _ } ->
+           let knowledge = Knowledge_store.settle_reading_turn ~keeper ~turn_ref Turn_absent m.knowledge in
+           ({m with knowledge; keeper_context =
+             Keeper_context_store.mark_turn_transcript_absent ~keeper ~turn_ref m.keeper_context}, [])
+       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ ->
+           read_err_reply ~fail:(fun {settle_failed_read} m ->
+             let knowledge = Knowledge_store.settle_reading_turn ~keeper ~turn_ref
+               (Turn_failed (Msg.http_error_detail err)) m.knowledge in
+             let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
+             let keeper_context =
+               match Keeper_context_store.selected_turn_ref st with
+               | Some selected when String.equal selected turn_ref ->
+                   let by_keeper = Keeper_context_store.String_map.add keeper
+                     {st with turn_transcript = settle_failed_read st.turn_transcript}
+                     m.keeper_context.by_keeper in
+                   {m.keeper_context with by_keeper}
+               | Some _ | None -> m.keeper_context in
+             {m with knowledge; keeper_context})
+             ~source:(Health.Source_keeper keeper) ~ko:"턴 전사 조회" ~en:"Turn transcript fetch" err)
   | Msg.Reply_keeper_tool_stats { keeper; result = Ok stats } ->
       ( {
           m with

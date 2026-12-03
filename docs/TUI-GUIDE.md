@@ -723,20 +723,23 @@ you can set `keeper.group` directly in the creation form.
 
 ### Viewing Memory Evolution
 
-- **Workspace-wide**: open **`3` Knowledge → Memory**. The **Memory Flow**
-  Braille chart plots real observed revisions from `memory_diff.revisions`
-  (zero fabricated points): default `Flow ▲/▼` shows added facts/claims upward
-  and removed/invalidated/retracted downward; press **`g`** to toggle to the
-  backward-anchored `Net Total` curve. Press **`w`** to cycle the
-  **Temporal Diff Scrubber** (`24h` → `7d` → `30d` → `rev`), **`m`** to toggle
-  World vs Keeper scope, and **`Enter`** to open a `rev A..B` revision-range
-  dive. Inspect Librarian writer states and press `a` (quick `resume`) or `A`
+- **Workspace-wide**: open **`3` Knowledge → Memory**. Each row groups the
+  public records for one shared memory. Press **`s`** to sort by recent
+  change, number of changes, or contributing Keepers. **`Enter`** opens the
+  selected record. **`M`** cycles the list and the Flow and Net Total charts.
+  **`w`** changes the history window, **`D`** pins a revision range and
+  **`m`** selects World or Keeper scope. Inspect Librarian writer states
+  and press `a` (quick `resume`) or `A`
   (recovery modal for `adopt`, `restart_reading`, `skip_item`, `skip_line`)
   when a writer is stopped.
 - **Per-Keeper**: open **`4` Keepers → select Keeper → `Enter` → Memory** tab
   (`[ / ]`, or focus the right split pane with `Tab` and switch to **Memory**).
-  Browse changes and facts in the explorer, and press `Enter` to read the
-  selected record. Period Diff shows the **Memory Flow** chart (`M` switches
+  Start with the Keeper's memory statements. **`w`** switches between the last
+  10 and 100 captured turns. **`s`** switches between recent activity and
+  retrieval frequency. **`Enter`** opens the selected memory and its linked
+  turn. **`t`** moves through that memory's other linked turns. The reader
+  distinguishes ordinary facts included in the captured input from search
+  results returned during the turn. Period Diff shows the **Memory Flow** chart (`M` switches
   between Flow and Net Total) and **Retrieval Heat**. Press `v` to reach
   **Health** for Memory OS diagnostics. It charts age and count when the pane
   has room.

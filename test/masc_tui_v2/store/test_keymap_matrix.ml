@@ -634,6 +634,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
                   fact_id = "f-1";
                   summary = "Added cache policy";
                   recorded_at = "2026-11-22T10:00:00Z";
+                  claim_id = None; author_keeper = None;
                   claim_text = None;
                   payload = `Null;
                 };
@@ -643,6 +644,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
                   fact_id = "f-2";
                   summary = "Added failover route";
                   recorded_at = "2026-11-22T10:05:00Z";
+                  claim_id = None; author_keeper = None;
                   claim_text = None;
                   payload = `Null;
                 };
@@ -5386,6 +5388,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
                     fact_id = Printf.sprintf "wf-%02d" i;
                     summary = Printf.sprintf "WORLD_CLAIM_LAST_%02d" i;
                     recorded_at = "2026-11-22T10:00:00Z";
+                    claim_id = None; author_keeper = None;
                     claim_text = None;
                     payload = `Null;
                   });
@@ -7603,6 +7606,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
                         events =
                           {
                             retrieval = Wire_knowledge.Never_retrieved;
+                            search_turns = [];
                             retracted_count = 0;
                             revised_from = [];
                           };
@@ -7612,6 +7616,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
                 };
             source_bound = Wire_knowledge.Memory_store_absent;
             events_unreadable_lines = 0;
+            search_history = None;
             events_read_error = None;
           }
           base.knowledge;
@@ -8317,6 +8322,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
           };
       source_bound = Wire_knowledge.Memory_store_absent;
       events_unreadable_lines = 0;
+      search_history = None;
       events_read_error = None;
     }
   in

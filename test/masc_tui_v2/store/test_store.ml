@@ -9215,7 +9215,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
       first_seen_unix = 1795251000.0;
       last_seen_unix = 1795252000.0;
       merged_from = [];
-      events = { retrieval = Wire_knowledge.Never_retrieved; retracted_count = 0; revised_from = [] };
+      events = { retrieval = Wire_knowledge.Never_retrieved; search_turns = []; retracted_count = 0; revised_from = [] };
     }
   in
   let f_older_hot : Wire_knowledge.keeper_ordinary_fact =
@@ -9233,6 +9233,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
           retrieval =
             Wire_knowledge.Retrieved
               { count = 9; distinct_days = 4; last_at_unix = 1795251900.0 };
+          search_turns = [];
           retracted_count = 0;
           revised_from = [ "f-old" ];
         };
@@ -9252,6 +9253,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
           };
       source_bound = Wire_knowledge.Memory_store_absent;
       events_unreadable_lines = 0;
+      search_history = None;
       events_read_error = None;
     }
   in
@@ -9275,7 +9277,80 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
                { keeper = "alpha"; result = Ok facts_data };
          })
   in
-  (* PR 2 hook selected_activity_event tracks j/k in pane 1 Evolution *)
+  let capture n ids : Wire_keeper_context.prompt_index_entry =
+    { pie_turn_ref = "trace#" ^ string_of_int n; pie_trace_id = "trace";
+      pie_absolute_turn = n; pie_captured_at_unix = Float.of_int n; pie_block_count = 0;
+      pie_total_block_bytes = 0; pie_assembled_bytes = 0; pie_has_assembled = false;
+      pie_system_prompt_bytes = 0; pie_has_system_prompt = false;
+      pie_ordinary_memory_ids = ids; pie_blocks = [] } in
+  let entries = List.init 11 (fun i -> capture (11 - i) (if i = 0 then Some ["f-hot"] else None)) in
+  let index : Wire_keeper_context.prompt_capture_index =
+    {pci_keeper = "alpha"; pci_count = 11; pci_skipped_rows = 0; pci_entries = entries} in
+  let searched trace turn count : Wire_knowledge.memory_search_turn =
+    {search_turn_ref = Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:turn;
+     search_recorded_at = Float.of_int turn; search_count = count} in
+  let fact = { f_older_hot with events = { f_older_hot.events with search_turns =
+    [searched "other" 11 8; searched "trace" 6 2; searched "trace" 1 1] } } in
+  let scoped = {facts_data with search_history = Some Search_available; ordinary =
+    (match facts_data.ordinary with
+     | Wire_knowledge.Memory_store_present s -> Memory_store_present {s with facts = [f_recent_low; fact]}
+     | _ -> Alcotest.fail "missing ordinary test store")} in
+  let accepted model reply = fst (Update.step ~now:t0 model
+    (Msg.Http_reply { epoch = model.epoch; reply })) in
+  let m_scene = accepted m_loaded (Msg.Reply_keeper_memory_facts {keeper = "alpha"; result = Ok scoped}) in
+  let m_scene = accepted m_scene (Msg.Reply_keeper_prompt_captures {keeper = "alpha"; result = Ok index}) in
+  let opened, requests = Update.step ~now:t0 m_scene
+    (Msg.Key_event { Keymap.Input.key = Keymap.Input.Enter; mods = Keymap.Input.no_mods }) in
+  let turns model = match model.Model.knowledge.memory_reading with
+    | Some (Knowledge_store.Reading_ordinary_fact {turns; _}) ->
+        List.map (fun (turn : Memory_turns.t) -> turn.turn_ref, turn.included, turn.searches) turns
+    | _ -> Alcotest.fail "expected ordinary fact reading" in
+  Alcotest.(check (list (triple string bool int))) "same turn number in another trace never joins"
+    ["trace#11", true, 0; "trace#6", false, 2] (turns opened);
+  Alcotest.(check bool) "opens exact most recent turn"
+    true (has_path (Wire_keeper_context.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#11") (get_paths requests));
+  let later, requests = Update.step ~now:t0 opened (Msg.Key_event (char_key "t")) in
+  Alcotest.(check bool) "cycling requests the search turn"
+    true (has_path (Wire_keeper_context.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#6") (get_paths requests));
+  let reply ref_ : Wire_keeper_context.turn_transcript =
+    {keeper = "alpha"; turn_ref = ref_; found = true; user = [];
+     assistant = [{role = "assistant"; ts_unix = 1.; content = "original answer"}]} in
+  let receive model turn_ref =
+    accepted model (Msg.Reply_keeper_turn_transcript {keeper = "alpha"; turn_ref; result = Ok (reply turn_ref)}) in
+  let late = receive later "trace#11" in
+  (match late.knowledge.memory_reading with
+   | Some (Reading_ordinary_fact {transcript = Turn_loading; _}) -> ()
+   | _ -> Alcotest.fail "stale turn transcript replaced active reading");
+  (match (receive late "trace#6").knowledge.memory_reading with
+   | Some (Reading_ordinary_fact {transcript = Turn_read {turn_ref = "trace#6"; _}; _}) -> ()
+   | _ -> Alcotest.fail "missing exact transcript");
+  let wide, _ = Update.step ~now:t0 m_scene (Msg.Key_event (char_key "w")) in
+  let wide, _ = Update.step ~now:t0 wide
+    (Msg.Key_event { Keymap.Input.key = Keymap.Input.Enter; mods = Keymap.Input.no_mods }) in
+  Alcotest.(check int) "100-capture window includes historical search" 3 (List.length (turns wide));
+  let change seq id who text : Wire_knowledge.world_change_entry =
+    {seq; batch_id = "batch"; fact_id = id; claim_id = Some id; author_keeper = Some who;
+     recorded_at = "2026-12-04T10:00:00Z"; claim_text = Some text; summary = text; payload = `Null} in
+  let published : Wire_knowledge.memory_diff =
+    { scope = Scope_world;
+      range = {window = Some "24h"; from_rev = None; to_rev = None; from_unix = None; to_unix = None};
+      retrieval_heat = None;
+      body = World_diff {counts = {total_claims_now = 1; added = 2; updated = 0; retracted = 1;
+                                   incomplete_batches = 0; aborted_batches = 0};
+                         history = None; unparseable_timestamps = 0; revisions = [];
+                         added = [change 2 "A" "alpha" "earlier"; change 4 "B" "gamma" "newer"];
+                         retracted = [change 3 "A" "beta" "withdrawn"]; updated = []} } in
+  let world = Knowledge_store.set_memory_diff ~keeper:None ~window:Window_24h
+    (Observed.known ~observed_at:t0 published) Knowledge_store.empty in
+  let world_claims state = List.map (fun (s : Knowledge_store.world_story) ->
+    s.claim, s.changes, Knowledge_store.String_set.cardinal s.authors) (Knowledge_store.world_stories state) in
+  Alcotest.(check (list (triple string int int))) "world timeline groups each memory across public change kinds"
+    ["newer",1,1; "withdrawn",2,2] (world_claims world);
+  Alcotest.(check (list (triple string int int))) "changing memories retain their latest event"
+    ["withdrawn",2,2; "newer",1,1] (world_claims (Knowledge_store.cycle_world_order world));
+  (* The default opens a fact. The Evolution shortcut owns its own cursor. *)
+  let m_loaded, _ = Update.step ~now:t0 m_loaded (Msg.Key_event (char_key "e")) in
+
   Alcotest.(check (option string)) "selected_activity_event initially ev-1"
     (Some "ev-1")
     (Option.map (fun (e : Wire_knowledge.memory_activity_event) -> e.identity)
@@ -9310,6 +9385,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
         keeper = "alpha";
         revision = 5;
         fact = { f_recent_low with claim = long_claim };
+        turns = []; turn_index = 0; transcript = Turn_loading;
       }
   in
   let m_read_long =
@@ -12285,13 +12361,15 @@ let test_feature_wave1_store_and_polish_nits () =
       knowledge = Knowledge_store.set_tab Nav.Knowledge_memory Knowledge_store.empty;
     }
   in
-  let mode0 = m_mem.knowledge.memory_flow_mode in
-  let m_mem_m, _ = Update.step ~now:t1 m_mem (Msg.Key_event (char_key "M")) in
-  Alcotest.(check bool) "[M] toggles memory_flow_mode Flow_io -> Net_total" true
-    (m_mem_m.knowledge.memory_flow_mode <> mode0);
-  let m_mem_m2, _ = Update.step ~now:t1 m_mem_m (Msg.Key_event (char_key "M")) in
-  Alcotest.(check bool) "[M] twice toggles back to Flow_io" true
-    (m_mem_m2.knowledge.memory_flow_mode = mode0);
+  let next_mode m = fst (Update.step ~now:t1 m (Msg.Key_event (char_key "M"))) in
+  let charts = next_mode m_mem in
+  Alcotest.(check bool) "World memory opens the flow chart on request" true
+    (charts.knowledge.world_chart = Some Masc_tui_ui.Memory_flow.Flow_io);
+  let net = next_mode charts in
+  Alcotest.(check bool) "World memory chart switches to net totals" true
+    (net.knowledge.world_chart = Some Masc_tui_ui.Memory_flow.Net_total);
+  Alcotest.(check bool) "World memory returns to its reading list" true
+    (Option.is_none (next_mode net).knowledge.world_chart);
 
   (* === Feature 4: Honest Per-View SSOT mode + Unified Infra timeline [s] === *)
   let live_fr =
@@ -25630,6 +25708,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
               fact_id = "f-1";
               summary = "claim";
               recorded_at = "2026-01-01T00:00:00Z";
+              claim_id = None; author_keeper = None;
               claim_text = None;
               payload = `Null;
             };
@@ -36026,7 +36105,7 @@ let () =
                  && m_kmem_e.nav.keeper_detail_scroll_offset = 17
                  && m_kmem_f.nav.keeper_detail_scroll_offset = 17
                  && m_kmem_t.knowledge.memory_view_mode
-                    = Knowledge_store.View_facts
+                    = Knowledge_store.View_diff
                  && m_kmem_e.knowledge.memory_view_mode
                     = Knowledge_store.View_evolution
                  && m_kmem_f.knowledge.memory_view_mode

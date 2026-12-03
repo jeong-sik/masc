@@ -6917,9 +6917,10 @@ and execute_action ~now (m : Model.t) action =
                       Some ("- " ^ u.before.text ^ "\n+ " ^ u.after.text)
                   | Knowledge_store.Keeper_retracted r -> Some r.text
                   | Knowledge_store.Keeper_invalidated inv -> Some inv.text
+                  | Knowledge_store.World_current c -> Some c.claim
                   | Knowledge_store.World_added e
                   | Knowledge_store.World_retracted e ->
-                      Some e.summary
+                      Some (Option.value ~default:e.summary e.claim_text)
                   | Knowledge_store.World_updated u -> Some u.summary))
             in
             match reading_copy_opt with
@@ -7550,6 +7551,11 @@ and execute_action ~now (m : Model.t) action =
       (* [t] and [v] change the Memory tab under the view, so they leave it. *)
       ( set_personal_memory m (Personal_memory_store.close m.personal_memory)
       , [] )
+  | Keymap.Cycle_memory_view when Model.is_memory_explorer_surface m && not (Model.sidebar_has_focus m)
+      && Option.is_some (Option.bind (active_memory_reading m) Knowledge_store.reading_turn) ->
+      let knowledge = Knowledge_store.next_reading_turn m.knowledge in
+      if knowledge == m.knowledge then m, []
+      else View_fetches.read_memory_transcript { m with knowledge }
   | Keymap.Cycle_memory_view ->
       if Option.is_some (Memory_diagram.active_diagram m) then
         Update_nav.cycle_memory_diagram_kind ~now m
@@ -7605,6 +7611,12 @@ and execute_action ~now (m : Model.t) action =
             let next = { m with nav; knowledge } in
             (next, View_fetches.fetches_for_current_view next)
           else (m, []))
+  | Keymap.Toggle_memory_sort when Model.is_memory_explorer_surface m
+      && Nav.equal_workspace m.nav.workspace Nav.Knowledge && Option.is_none m.knowledge.memory_diff_keeper
+      && Knowledge_store.equal_memory_subview m.knowledge.memory_subview Knowledge_store.Mem_diff_flow
+      && Option.is_none (active_memory_reading m) && Option.is_none (Memory_diagram.active_diagram m)
+      && Option.is_none m.knowledge.world_chart ->
+      {m with knowledge = Knowledge_store.cycle_world_order m.knowledge}, []
   | Keymap.Toggle_memory_sort ->
       let in_memory =
         Option.is_none m.nav.overlay
@@ -7776,6 +7788,17 @@ and execute_action ~now (m : Model.t) action =
             | Nav.Pulse | Nav.Keepers | Nav.Runtime | Nav.Infra | Nav.Knowledge
               ->
                 (m, [])))
+  | Keymap.Cycle_time_window
+    when Model.is_memory_explorer_surface m
+         && Option.is_none (Memory_diagram.active_diagram m)
+         && Option.is_none (active_memory_reading m)
+         && Knowledge_store.equal_memory_view_mode m.knowledge.memory_view_mode Knowledge_store.View_facts
+         && ((Nav.equal_workspace m.nav.workspace Nav.Keepers
+              && Knowledge_store.equal_keeper_memory_subview m.knowledge.keeper_memory_subview Knowledge_store.Kmem_diff_flow)
+            || (Nav.equal_workspace m.nav.workspace Nav.Knowledge
+                && Option.is_some m.knowledge.memory_diff_keeper
+                && Knowledge_store.equal_memory_subview m.knowledge.memory_subview Knowledge_store.Mem_diff_flow)) ->
+      {m with knowledge = Knowledge_store.toggle_memory_turn_window m.knowledge}, []
   | Keymap.Cycle_time_window -> (
       if Option.is_some m.nav.overlay then (m, [])
       else
@@ -10092,6 +10115,8 @@ and execute_action ~now (m : Model.t) action =
                 && (m.nav.pane_index >= 1 || Model.is_zoomed_active m))
       in
       if not in_memory_chart then (m, [])
+      else if Nav.equal_workspace m.nav.workspace Nav.Knowledge && Option.is_none m.knowledge.memory_diff_keeper then
+        {m with knowledge = Knowledge_store.cycle_world_chart m.knowledge}, []
       else
         let knowledge = Knowledge_store.toggle_memory_flow_mode m.knowledge in
         let lbl =

@@ -855,12 +855,12 @@ let bindings : binding list =
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_navigation
         ~action:Cycle_memory_view ~key_display:"t"
         ~hint_label:(Say.make ~ko:"섹션/기억" ~en:"Sec/Mem")
-        ~help_desc:(Say.make ~ko:"트레이스 섹션 순환 (컨텍스트/도구/로그/런타임) · 기억 보기 모드 순환 (변천/전체/Diff)" ~en:"Cycle Trace section (Context/Tools/Logs/Runtime) or Memory view (Evolution/Facts/Diff)")
+        ~help_desc:(Say.make ~ko:"트레이스 섹션 순환 (컨텍스트/도구/로그/런타임) · 기억 보기 전환 · 기억 상세에서 다음 턴" ~en:"Cycle Trace section (Context/Tools/Logs/Runtime) or Memory view or next turn in a memory")
         ~footer_priority:0 (bare_char 't');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Toggle_memory_sort ~key_display:"s"
         ~hint_label:(Say.make ~ko:"기억 정렬" ~en:"Mem Sort")
-        ~help_desc:(Say.make ~ko:"기억 목록 정렬 전환 (최근순/조회순)" ~en:"Toggle Memory facts sort (Recency/Retrieved)")
+        ~help_desc:(Say.make ~ko:"기억 정렬 전환 (키퍼 최근/조회 · 세계 최근/변경/기여)" ~en:"Sort memories (keeper recent/searches, world recent/changes/contributors)")
         ~footer_priority:0 (bare_char 's');
       (* --- Screen Hotkeys Registered in Single SSOT --- *)
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
@@ -879,7 +879,7 @@ let bindings : binding list =
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Cycle_time_window ~key_display:"w"
         ~hint_label:(Say.make ~ko:"기간 창" ~en:"Window")
-        ~help_desc:(Say.make ~ko:"옷장 장면 / 일정 대상 Keeper / 기억 비교 창 / 도구 호출 기간 전환" ~en:"Cycle wardrobe scene, schedule Keeper, memory diff window or tools window")
+        ~help_desc:(Say.make ~ko:"옷장 장면 / 일정 대상 Keeper / 기억 기간·10/100턴 / 도구 호출 기간 전환" ~en:"Cycle wardrobe scene, schedule Keeper, memory period or last 10/100 captured turns or tools window")
         ~footer_priority:0 (bare_char 'w');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Cycle_view_mode ~key_display:"v"

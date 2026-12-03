@@ -88,6 +88,7 @@ let sample_facts ~keeper : Wire_knowledge.keeper_memory_facts =
       events =
         {
           retrieval = Wire_knowledge.Never_retrieved;
+          search_turns = [];
           retracted_count = 0;
           revised_from = [];
         };
@@ -111,6 +112,7 @@ let sample_facts ~keeper : Wire_knowledge.keeper_memory_facts =
         };
     source_bound = Wire_knowledge.Memory_store_absent;
     events_unreadable_lines = 0;
+    search_history = None;
     events_read_error = None;
   }
 
@@ -158,6 +160,7 @@ let model_in_keeper_memory_dive ~keeper =
   let knowledge =
     Knowledge_store.empty
     |> Knowledge_store.set_memory_diff_keeper (Some keeper)
+    |> Knowledge_store.set_memory_view_mode Knowledge_store.View_evolution
     |> Knowledge_store.set_keeper_memory_activity ~keeper
          (Observed.known ~observed_at:now0 (sample_activity ~keeper))
     |> Knowledge_store.set_keeper_memory_facts ~keeper
@@ -2189,6 +2192,7 @@ let test_pure_multi_node_adapters () =
                   events =
                     {
                       retrieval = Wire_knowledge.Never_retrieved;
+                      search_turns = [];
                       retracted_count = 0;
                       revised_from = [];
                     };
@@ -2213,6 +2217,7 @@ let test_pure_multi_node_adapters () =
                             distinct_days = 2;
                             last_at_unix = 1_700_000_300.0;
                           };
+                      search_turns = [];
                       retracted_count = 0;
                       revised_from = [ "f-old" ];
                     };
@@ -2229,6 +2234,7 @@ let test_pure_multi_node_adapters () =
                   events =
                     {
                       retrieval = Wire_knowledge.Never_retrieved;
+                      search_turns = [];
                       retracted_count = 0;
                       revised_from = [];
                     };
@@ -2246,6 +2252,7 @@ let test_pure_multi_node_adapters () =
           };
       source_bound = Wire_knowledge.Memory_store_absent;
       events_unreadable_lines = 0;
+      search_history = None;
       events_read_error = None;
     }
   in

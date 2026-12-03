@@ -18,7 +18,8 @@ related: ["a-restarted-server-reads-the-stored-usage-reports", "#53911", "#56432
 - 전제: 모든 서버는 다계정이고, 그 안에서 operator fleet 과 사람 Keeper 가 같이 돈다(§2.5). §8 은 이 전제로 다시 볼 자리 28곳을 나눈다.
 - 고침: 세 자리의 질문을 "다계정 설치인가"에서 "이 계정의 주인이 사람인가"로 바꾼다. 사람 계정을 가르는 함수는 이미 있다.
 - 보이기: 운영자 계정 이름과 한도는 admin 에게만 준다. 공개 읽기 문서 `/api/v1/runtime/resolved` 에는 넣지 않는다.
-- 계정 화면(`@`)은 지금 로그인한 사람의 provider 계정만 보여 준다. admin 에게는 운영자 계정도 보여 준다. 바꾸기는 runtime.toml 을 쓰는 기존 admin 경로로 한다.
+- 계정 화면(`@`)은 지금 로그인한 사람의 provider 계정만 보여 준다. admin 에게는 운영자 계정도 보여 준다. 추가·변경·삭제는 이미 있는 admin Setup route 를 쓴다.
+- §9 의 세 질문은 12-03 에 정했다. admin 만 보고, 새 admin route 를 두고, key 파일은 `.masc/accounts/` 밖에 둔다.
 
 ## 1. 관측
 
@@ -121,36 +122,51 @@ Quotas 줄 이름은 `account:1`~`account:31` 이다(`server_dashboard_runtime_r
 
 `is_multi_account ()` 를 쓰는 다른 자리는 그대로 둔다. 인증, MCP transport, internal keeper token 같은 자리는 정말 다계정 RBAC 를 묻는다.
 
-### 4.2 누가 보나
+### 4.2 누가 보나 (결정: admin 만, 새 route)
 
-`/api/v1/runtime/resolved` 는 `Server_route.Public_read` 다. 지금은 계정 이름 없이 `account:N` 만 보낸다. 다음 둘 중 하나를 고른다(§9 열린 질문 2).
+공개 읽기 route 두 곳이 운영자 계정 사용량을 보낸다.
 
-- (A, 추천) 공개 문서에서 `provider_usage_windows` 를 뺀다. admin route `GET /api/v1/runtime/accounts` 를 새로 둔다.
-  - 권한은 `Token_permission CanAdmin` 이다. `/api/v1/runtime/config/raw` 와 같다.
-  - 계정마다 계정 이름(runtime.toml 의 provider 키), provider, 그 계정을 쓰는 runtime 과 Keeper 를 준다.
-  - credential 종류(file·env·inline 가운데 무엇인지)와 `credential_state`, 한도 window 도 준다. credential 값은 보내지 않는다.
-  - TUI 와 대시보드는 admin 일 때 이 route 를 읽는다. 다른 멤버의 Quotas 에는 "운영자 계정 한도는 admin 만 봅니다" 한 줄이 보인다.
-- (B) 공개 문서 안에서 role 마다 다르게 투영한다. 지금 Public_read handler 는 호출자를 받지 않는다. route 배선부터 바꿔야 한다.
+| route | 지금 보내는 것 |
+|---|---|
+| `GET /api/v1/runtime/resolved` | `provider_usage_windows_since`, `provider_usage_windows`(계정마다 `account:N`, `scope_id`, provider, state, window) |
+| `GET /api/v1/dashboard/provider-usage-history` | 계정 `scope_id` 별 사용량 기록 |
 
-(A)를 추천한다. 공개 문서는 누가 읽든 같고, 사적인 내용은 권한이 있는 route 하나에만 있다.
+결정(12-03): 운영자 계정 사용량은 admin 만 본다. 새 admin route 로 옮긴다.
+
+- `GET /api/v1/runtime/accounts` 를 새로 둔다. 권한은 `Token_permission CanAdmin` 이다. `/api/v1/runtime/config/raw`, `/api/v1/setup/inventory` 와 같다.
+- 지금 `provider_usage_windows` 줄에 있는 필드는 그대로 준다. 두 필드를 더한다.
+  - `source`: 계정이 어디서 왔는지. 종류(`env`·`file`·`official_client_home`·`provider_row`)와 env 이름이나 파일 경로를 준다. credential 값은 보내지 않는다.
+  - `runtime_ids`: 이 계정을 쓰는 runtime id. 같은 snapshot 에서 계산한다. 그래서 TUI 와 대시보드는 응답마다 번호가 바뀌는 `account:N` 으로 잇지 않는다.
+- `/api/v1/runtime/resolved` 에서 `provider_usage_windows_since` 와 `provider_usage_windows` 를 뺀다.
+- `/api/v1/dashboard/provider-usage-history` 의 권한을 `CanAdmin` 으로 바꾼다.
+- TUI 와 대시보드는 admin 일 때만 두 route 를 읽는다. 다른 멤버의 Quotas 에는 "운영자 계정 한도는 admin 만 봅니다" 한 줄이 보인다.
+- provider 로그인 email 과 plan 은 이미 `/api/v1/setup/inventory` 의 `account_emails` 에 있다. 새 route 에 다시 넣지 않는다. 화면이 `providers` 로 둘을 잇는다.
+
+고르지 않은 안: 공개 문서 안에서 role 마다 다르게 투영한다. Public_read handler 는 호출자를 받지 않아서 route 배선부터 바꿔야 한다. 공개 문서는 누가 읽든 같고, 사적인 내용은 권한이 있는 route 에만 두는 쪽이 단순하다.
 
 ### 4.3 계정 화면
 
-- admin 이 `@` 를 열면 두 묶음이 보인다. 「내 계정」은 지금의 provider-accounts 다. 「운영자 계정」은 §4.2 route 다.
-- 운영자 계정 줄에서 Enter 를 누르면 자세히 보기가 열린다. 한도 window, 이 계정을 쓰는 runtime 과 Keeper, credential 상태가 나온다.
-- 추가·변경·삭제는 runtime.toml 을 고친다. 운영 값은 TOML 에 둔다는 원칙을 따른다.
-  - 쓰기는 기존 `POST /api/v1/runtime/config/raw/preview` 와 `POST /api/v1/runtime/config/raw`(CanAdmin)로 한다.
-  - 바뀐 TOML 을 먼저 보여 주고, 확인을 받은 뒤 쓴다. 쓰기는 `runtime_config_write` audit 에 남는다.
-- key 값은 TOML 에 inline 으로 넣지 않는다. 파일에 쓰고 TOML 은 그 파일을 가리킨다. 파일 위치는 §9 열린 질문 3 이다.
+- admin 이 `@` 를 열면 두 묶음이 보인다. 「내 계정」은 지금의 provider-accounts 다. 「운영자 계정」은 §4.2 route 와 setup inventory 다.
+- 운영자 계정 줄에서 Enter 를 누르면 자세히 보기가 열린다. 한도 window, `source`, 이 계정을 쓰는 runtime 과 Keeper, credential 상태, 로그인 email 과 plan 이 나온다.
+- 추가·변경·삭제는 이미 있는 admin Setup route 를 쓴다. 새 쓰기 route 는 만들지 않는다.
+
+| 할 일 | route | 하는 일 |
+|---|---|---|
+| API key 추가·교체 | `POST /api/v1/setup/credential` | key 를 사용자 설정 디렉터리의 `credentials/` 에 0700 으로 쓰고, runtime.toml provider 가 그 파일을 가리키게 한다(`Runtime_setup_credentials`). |
+| 로그인 계정 추가 | `POST /api/v1/setup/host-accounts/login` | provider 로그인 흐름을 시작한다. |
+| 삭제 | `POST /api/v1/setup/accounts/removal` → `POST /api/v1/setup/accounts/remove` | 지울 내용을 먼저 보여 주고, 확인을 받은 뒤 runtime.toml 에서 지운다. |
+
+- 쓰기는 모두 `runtime_config_write` audit 에 남는다. 운영 값은 TOML 에 둔다는 원칙을 따른다.
+- key 파일은 `.masc/accounts/` 밖에 둔다(결정 12-03). `Runtime_setup_credentials` 가 쓰는 자리가 이미 밖이다.
 
 ## 5. 층
 
 | 층 | 바꾸는 것 | 사용자에게 보이는 것 |
 |---|---|---|
-| 1 | §4.2 admin route. 공개 문서에서 `provider_usage_windows` 를 뺀다. TUI 와 대시보드가 admin route 를 읽는다. | Quotas 줄에 계정 이름이 붙는다. 한도는 아직 비어 있다. |
+| 1 | §4.2 admin route 와 history route 권한. 공개 문서에서 `provider_usage_windows` 를 뺀다. TUI 와 대시보드가 admin route 를 읽는다. 바뀌는 파일은 서버·TUI·대시보드와 그 시험을 합쳐 25개쯤이다. | admin 의 Quotas 줄에 계정 출처가 붙는다. 다른 멤버의 Quotas 는 안내 한 줄이다. |
 | 2 | §4.1 세 자리에서 `is_multi_account ()` 를 지운다. | 운영자 계정 한도가 다시 찬다. 재시작 뒤 디스크 기록도 읽는다. |
 | 3 | §4.3 계정 화면의 운영자 계정 묶음과 자세히 보기 | `@` 에서 운영자 계정이 보인다. |
-| 4 | §4.3 추가·변경·삭제 | `@` 에서 runtime.toml 을 고친다. |
+| 4 | §4.3 추가·변경·삭제를 Setup route 에 잇는다 | `@` 에서 운영자 계정을 더하고 바꾸고 지운다. |
 
 1층을 2층보다 먼저 둔다. 2층만 먼저 병합하면 운영자 한도가 공개 문서로 나간다. 지금 `~/me` 에는 사람이 한 명이라 위험은 작지만, 순서를 바꿀 이유도 없다.
 
@@ -165,7 +181,8 @@ Quotas 줄 이름은 `account:1`~`account:31` 이다(`server_dashboard_runtime_r
 
 1층 시험:
 
-- admin 이 아닌 세션은 admin route 에서 403 을 받는다.
+- admin 이 아닌 세션은 `/api/v1/runtime/accounts` 와 `/api/v1/dashboard/provider-usage-history` 에서 403 을 받는다.
+- admin route 의 줄마다 `runtime_ids` 가 같은 snapshot 의 runtime 을 가리킨다.
 - 공개 문서에 `provider_usage_windows` 키가 없다.
 
 운영 확인(배포 뒤):
@@ -202,8 +219,8 @@ operator fleet 유지보수 두 가지:
 
 두 가지 모두 실제로 무엇이 깨졌는지는 아직 재지 않았다(확인 필요). 재 보고 깨졌으면 따로 이슈로 연다.
 
-## 9. 열린 질문
+## 9. 정한 것 (12-03)
 
-1. 운영자 계정 한도를 admin 에게만 보일까, 모든 멤버에게 보일까. 추천은 admin 만이다.
-2. admin 읽기를 새 route 로 둘까(A), 공개 문서를 role 별로 다르게 투영할까(B). 추천은 A 다.
-3. 계정 화면에서 운영자 key 를 추가하면 key 파일을 어디에 둘까. `.masc/accounts/` 아래는 안 된다. #56530 뒤로 `check_key_file_before_capture` 가 그곳의 host key 선언을 거절한다.
+1. 운영자 계정 한도는 admin 만 본다.
+2. admin 읽기는 새 route `GET /api/v1/runtime/accounts` 로 둔다. 공개 문서를 role 별로 다르게 투영하지 않는다.
+3. 운영자 key 파일은 `.masc/accounts/` 밖에 둔다. 기존 `Runtime_setup_credentials` 의 자리를 쓴다.

@@ -144,6 +144,30 @@ let with_goal_events f =
   f config goal
 ;;
 
+let test_pulse_summary_keeps_current_goal_counts () =
+  with_goal_events @@ fun config goal ->
+  let open Yojson.Safe.Util in
+  let task = get_ok Workspace.add_task_error_to_string
+    (Workspace.add_task_with_result ~goal_id:goal.id config ~title:"Linked"
+       ~priority:3 ~description:"Task detail belongs to the full tree") in
+  assign config ~task_id:task.task_id ~assignee:"keeper-a";
+  let full = Dashboard_goals.dashboard_goals_tree_json ~config in
+  let pulse = Dashboard_goals.dashboard_goals_tree_for_view ~config Pulse_summary in
+  let row doc = doc |> member "tree" |> to_list |> List.hd in
+  let same field = check bool field true (member field (row full) = member field (row pulse)) in
+  List.iter same ["id"; "title"; "phase"; "task_summary"; "pending_approval_count";
+                  "linked_keeper_names"; "updated_at"; "children"];
+  check int "the linked Task counts even without its detail" 1
+    (row pulse |> member "task_summary" |> member "total" |> to_int);
+  check bool "approval queue observation" true
+    (member "approval_queue_state" full = member "approval_queue_state" pulse);
+  check bool "pending approval total" true
+    (member "pending_approvals" (member "summary" full) = member "pending_approvals" (member "summary" pulse));
+  check int "full tree retains the linked Task" 1 (row full |> member "tasks" |> to_list |> List.length);
+  check bool "summary omits Task detail" false (List.mem_assoc "tasks" (to_assoc (row pulse)));
+  check bool "summary omits review evidence" false (List.mem_assoc "criterion_review" (to_assoc (row pulse)))
+;;
+
 let phase_row ~goal_id ~ts phase =
   `Assoc
     [ "goal_id", `String goal_id; "ts", `String ts
@@ -266,6 +290,7 @@ let () =
       , [ test_case "reads trust once, for assigned Keepers only" `Quick
             test_reads_trust_once_for_assigned_keepers_only
         ] )
+    ; ("pulse", [test_case "keeps counts from the same Goal and Task links" `Quick test_pulse_summary_keeps_current_goal_counts])
     ; ( "event_reads"
       , [ test_case "preserves rows and diagnoses each malformed row once" `Quick
             test_event_capture_preserves_rows_and_diagnostics

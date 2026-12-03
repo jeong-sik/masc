@@ -880,13 +880,16 @@ let add_routes ~sw ~clock router =
   |> Server_route.get Server_route.Public_read "/api/v1/dashboard/goals" (fun state req reqd ->
          let scope = Mcp_server.workspace_scope state in
          let config = scope.config in
+         let cached, fresh = match Server_utils.query_param req "view" with
+           | Some "pulse" -> cached_pulse_goals_payload, direct_pulse_goals_payload
+           | Some _ | None -> cached_goals_tree_payload, direct_goals_tree_payload in
          match Server_auth.validate_read_workspace_precondition ~config req with
          | Ok Server_auth.Workspace_read_unbound ->
-           Server_cached_read_http.respond ~request:req reqd (cached_goals_tree_payload ~config)
+           Server_cached_read_http.respond ~request:req reqd (cached ~config)
          | Ok Server_auth.Workspace_read_matched ->
            let accept_encoding = Http_response_payload.accept_encoding_fields
              (Httpun.Headers.get_multi req.headers "accept-encoding") in
-           let json, body, encoding_headers = match direct_goals_tree_payload ~scope ~accept_encoding with
+           let json, body, encoding_headers = match fresh ~scope ~accept_encoding with
              | Ok (json, body, headers) -> json, body, headers
              | Error json ->
                let body, headers = Http_response_payload.compress_body ~accept_encoding (Yojson.Safe.to_string json) in

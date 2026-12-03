@@ -559,12 +559,22 @@ let goal_detail_json ~(config : Workspace.config) ~goal_id =
       Keeper_approval_queue.list_pending_dashboard_json_for_workspace
     ~config ~goal_id
 
-let dashboard_goals_tree_json_ready ~(config : Workspace.config)
-    ~(pending_approvals : Yojson.Safe.t list) : Yojson.Safe.t =
-  match Goal_store.list_goals_result config () with
-  | Error detail -> Goal_unavailable_envelope.to_yojson detail
-  | Ok goals ->
-  let tasks = Workspace.get_tasks_safe config in
+type tree_view = Full_tree | Pulse_summary
+
+let rec pulse_goal_node_json (node : tree_node) =
+  let goal = node.goal in
+  `Assoc
+    [ "id", `String goal.id
+    ; "title", `String goal.title
+    ; "phase", `String (Goal_phase.to_string goal.phase)
+    ; "task_summary", task_summary_to_json node.tasks
+    ; "pending_approval_count", `Int node.pending_approval_count
+    ; "linked_keeper_names", `List (List.map (fun name -> `String name) node.linked_keeper_names)
+    ; "updated_at", `String goal.updated_at
+    ; "children", `List (List.map pulse_goal_node_json node.children)
+    ]
+
+let full_goals_tree_renderer ~config ~goals ~pending_approvals =
   (* Both views belong to this read: a second load could include later appends
      only in the unlisted history, as well as parsing the whole log twice. *)
   let goal_events, malformed_lines = read_goal_events ~config in
@@ -572,9 +582,7 @@ let dashboard_goals_tree_json_ready ~(config : Workspace.config)
   let verification_for_goal = verification_projection ~config in
   let measurement_for_goal = measurement_projection ~config in
   let criterion_review_for_goal = criterion_review_projection ~config in
-  match build_forest ~config ~goals ~tasks ~pending_approvals with
-  | Error detail -> goal_task_links_unavailable_json detail
-  | Ok forest ->
+  fun forest ->
   let all_nodes = flatten_tree [] forest in
   let total_goals = List.length goals in
   let total_tasks =
@@ -631,14 +639,35 @@ let dashboard_goals_tree_json_ready ~(config : Workspace.config)
           ~rows:goal_events ~malformed_lines );
     ]
 
+let pulse_goals_tree_json ~pending_approvals forest =
+  `Assoc
+    [ "generated_at", `String (Masc_domain.now_iso ())
+    ; "approval_queue_state", Keeper_approval_queue_result.approval_queue_ready_state_json
+    ; "tree", `List (List.map pulse_goal_node_json forest)
+    ; "summary", `Assoc [ "pending_approvals", `Int (List.length pending_approvals) ]
+    ]
+
+let dashboard_goals_tree_json_ready ~(config : Workspace.config)
+    ~(pending_approvals : Yojson.Safe.t list) view : Yojson.Safe.t =
+  match Goal_store.list_goals_result config () with
+  | Error detail -> Goal_unavailable_envelope.to_yojson detail
+  | Ok goals ->
+    let tasks = Workspace.get_tasks_safe config in
+    let render = match view with
+      | Full_tree -> full_goals_tree_renderer ~config ~goals ~pending_approvals
+      | Pulse_summary -> pulse_goals_tree_json ~pending_approvals in
+    match build_forest ~config ~goals ~tasks ~pending_approvals with
+    | Error detail -> goal_task_links_unavailable_json detail
+    | Ok forest -> render forest
+
 let dashboard_goals_tree_json_with_pending_reader
     ~(read_pending :
        base_path:string ->
        (Yojson.Safe.t list, Keeper_approval_queue_result.storage_error) result)
-    ~(config : Workspace.config) =
+    ~(config : Workspace.config) view =
   match read_pending ~base_path:config.base_path with
   | Ok pending_approvals ->
-      dashboard_goals_tree_json_ready ~config ~pending_approvals
+      dashboard_goals_tree_json_ready ~config ~pending_approvals view
   | Error error ->
       `Assoc
         [
@@ -649,8 +678,10 @@ let dashboard_goals_tree_json_with_pending_reader
           ("summary", `Null);
         ]
 
-let dashboard_goals_tree_json ~(config : Workspace.config) =
+let dashboard_goals_tree_for_view ~(config : Workspace.config) view =
   dashboard_goals_tree_json_with_pending_reader
     ~read_pending:
       Keeper_approval_queue.list_pending_dashboard_json_for_workspace
-    ~config
+    ~config view
+
+let dashboard_goals_tree_json ~config = dashboard_goals_tree_for_view ~config Full_tree

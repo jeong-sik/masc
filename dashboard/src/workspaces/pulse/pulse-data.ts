@@ -587,7 +587,7 @@ export async function loadPulseBundle(
     ),
     resourceCache.fetch<PulseGoalsSnapshot>(
       PULSE_CACHE_KEYS.goals,
-      (signal) => wrapResult(apiGet('/api/v1/dashboard/goals', { signal, decode: decodeGoals })),
+      (signal) => wrapResult(apiGet('/api/v1/dashboard/goals?view=pulse', { signal, decode: decodeGoals })),
       { ttlMs: 20_000, topics: PULSE_RESOURCE_TOPICS.goals, reason, retainOnRetryableError: true },
     ),
     resourceCache.fetch<readonly PulseBoardPost[]>(

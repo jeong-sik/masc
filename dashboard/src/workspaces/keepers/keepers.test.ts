@@ -6423,16 +6423,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(readParts).toEqual([])
     fireEvent.click(automaticFormation)
 
-    confirmed.querySelector<HTMLDetailsElement>('.kp-reply-evidence-inputs')!.open = true
+    fireEvent.click(within(memory).getByRole('button', { name: '자동 기억 · 입력 02' }))
     const [details, automaticDetails, userDetails] = await within(confirmed).findAllByTestId<HTMLDetailsElement>('keeper-prompt-part')
     const automaticSummary = automaticDetails?.querySelector('summary')?.textContent
     expect(automaticSummary).toContain('자동 기억이 포함된 컨텍스트')
     expect(automaticSummary).toContain('1개 · 스냅샷 버전 23')
     expect(userDetails?.querySelector('summary')?.textContent).toContain('사용자 메시지')
-    expect(within(confirmed).queryByText(automaticContext)).toBeNull()
-    expect(automaticDetails?.open).toBe(false)
-    automaticDetails!.open = true
     await within(automaticDetails!).findByText(automaticContext)
+    expect(document.activeElement).toBe(automaticDetails?.querySelector('summary'))
     expect(readParts).toEqual([{ turnRef: 'trace#2', index: 1 }])
     expect(details?.open).toBe(false)
     expect(userDetails?.open).toBe(false)
@@ -6452,9 +6450,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(document.activeElement).toBe(latest)
     fireEvent.click(latest!)
     const reopened = await chat.findByTestId('keeper-reply-evidence-confirmed')
-    reopened.querySelector<HTMLDetailsElement>('.kp-reply-evidence-inputs')!.open = true
+    fireEvent.click(within(reopened).getByRole('button', { name: '입력 01' }))
     const [reopenedPart] = await within(reopened).findAllByTestId<HTMLDetailsElement>('keeper-prompt-part')
-    reopenedPart!.open = true
     fireEvent.click(await within(reopenedPart!).findByRole('button', { name: '형성 기록' }))
     fireEvent.click(await within(reopenedPart!).findByRole('button', { name: '근거 대화' }))
     expect(readFormationOrigins).toEqual(['automatic_digest', null])

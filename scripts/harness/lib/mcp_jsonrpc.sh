@@ -53,6 +53,15 @@ _mcp_auth_header_file() {
   printf '%s\n' "$f"
 }
 
+# A workspace session header file starts with the Origin verified by its
+# login. Both MCP initialization and subsequent calls bind to that address.
+mcp_workspace_session_matches() {
+  local endpoint="$1" origin_header
+  [[ "$endpoint" == */mcp && -r "$MCP_WORKSPACE_SESSION_HEADERS" ]] \
+    && IFS= read -r origin_header < "$MCP_WORKSPACE_SESSION_HEADERS" \
+    && [[ "$origin_header/mcp" == "Origin: $endpoint" ]]
+}
+
 mcp_print_log_tail() {
   local log_file="${1:-${HARNESS_LOG_FILE:-}}"
   local lines="${2:-${HARNESS_LOG_TAIL_LINES:-120}}"
@@ -236,9 +245,18 @@ mcp_jsonrpc_call() {
     read -r -a extra_args <<< "${MCP_CURL_EXTRA_ARGS}"
   fi
 
-  local auth_header_file=""
-  if [[ -n "$token" ]]; then
-    auth_header_file="$(_mcp_auth_header_file "$token")" || auth_header_file=""
+  local auth_header_file="" request_auth=""
+  if [[ -n "${MCP_WORKSPACE_SESSION_HEADERS:-}" ]]; then
+    # The session belongs to this origin. An explicitly different endpoint
+    # never receives the workspace operator's credential.
+    if ! mcp_workspace_session_matches "$endpoint"; then
+      _mcp_build_transport_error "workspace session unavailable for this endpoint" "$endpoint" local "" "$timeout_sec"
+      return 0
+    fi
+    request_auth="$MCP_WORKSPACE_SESSION_HEADERS"
+  elif [[ -n "$token" ]]; then
+    auth_header_file="$(_mcp_auth_header_file "$token")" || return 1
+    request_auth="$auth_header_file"
   fi
 
   while :; do
@@ -263,8 +281,8 @@ mcp_jsonrpc_call() {
     if [[ -n "${MCP_PROTOCOL_VERSION:-}" ]]; then
       cmd+=( -H "Mcp-Protocol-Version: $MCP_PROTOCOL_VERSION" )
     fi
-    if [[ -n "$auth_header_file" ]]; then
-      cmd+=( -H "@$auth_header_file" )
+    if [[ -n "$request_auth" ]]; then
+      cmd+=( -H "@$request_auth" )
     fi
     if [[ "${#extra_args[@]}" -gt 0 ]]; then
       cmd+=( "${extra_args[@]}" )

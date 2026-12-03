@@ -19,12 +19,26 @@ val json_of_report : Keeper_sandbox_remote.lane_report -> Yojson.Safe.t
     does not establish whether the payload started or what effects occurred;
     a remote timeout is the shim's report of its own payload timeout. *)
 
+val own_lane :
+  config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> Yojson.Safe.t
+(** The Keeper's own lane and nothing else: what {!handle} answers without
+    the [endpoints] list. A view of every Keeper's own lane reads this, so
+    its rows do not each carry the whole registry. *)
+
 val handle :
   config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta
   -> args:Yojson.Safe.t
   -> Yojson.Safe.t
-(** The tool. A docker keeper hears that it has no remote lane. A remote_ssh
+(** The tool: {!own_lane}, and for a remote_ssh keeper [endpoints] as well.
+    [endpoints] lists the keeper's own endpoint and every registered endpoint
+    one of its calls may name ({!Keeper_sandbox_ssh.endpoints_for_keeper}).
+    Each item has [name], [home], the operator's [note] or null, and the
+    fields of {!json_of_report} for this keeper on that endpoint; an endpoint
+    not dispatched to in this process reads [not_asked]. When the list cannot
+    be read, [endpoints] is null and [endpoints_unavailable] says why.
+
+    A docker keeper hears that it has no remote lane. A remote_ssh
     keeper whose endpoint cannot be named from its declarations hears that as
     [unreachable] with the operator action. A microvm keeper whose guest
     cannot be attached hears [unreachable]: when the runtime observes the

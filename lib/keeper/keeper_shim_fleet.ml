@@ -32,7 +32,7 @@ let row ~config keeper : (Yojson.Safe.t, error) result =
       Keeper_meta_contract.effective_meta_result ~base_path:config.base_path meta
       |> Result.map_error unread
   in
-  let status = Keeper_tool_lane_status.handle ~config ~meta ~args:(`Assoc []) in
+  let status = Keeper_tool_lane_status.own_lane ~config ~meta in
   match status with
   | `Assoc fields -> Ok (`Assoc (("keeper", `String keeper) :: fields))
   | other -> Ok (`Assoc [ "keeper", `String keeper; "status", other ])

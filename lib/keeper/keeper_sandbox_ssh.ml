@@ -180,6 +180,42 @@ let sandbox_endpoint ~base_path ~workspace_root (endpoint : Exec_ssh_endpoint.t)
   }
 ;;
 
+type listed_endpoint =
+  { endpoint : Exec_ssh_endpoint.t
+  ; note : string option
+  ; home : bool
+  }
+
+(* Whether a call may name an endpoint is {!resolve_call_endpoint}'s answer
+   and nobody else's, so the list shows no name a call would refuse. The
+   Keeper's own endpoint is listed by its manifest, not by that rule: it is
+   where a call that names nothing runs. *)
+let endpoints_for_keeper ~base_path ~keeper_name =
+  let* home = home_endpoint_name ~base_path ~keeper_name in
+  let* runtime_config = read_runtime_config ~base_path ~context:"endpoint list" in
+  List.fold_left
+    (fun listed (endpoint : Exec_ssh_endpoint.t) ->
+      let* listed = listed in
+      let item is_home =
+        { endpoint
+        ; note = Runtime_schema.exec_ssh_endpoint_note runtime_config endpoint.name
+        ; home = is_home
+        }
+      in
+      if String.equal endpoint.name home
+      then Ok (item true :: listed)
+      else (
+        match
+          resolve_call_endpoint ~base_path ~keeper_name ~requested:(Some endpoint.name)
+        with
+        | Ok _ -> Ok (item false :: listed)
+        | Error (Endpoint_refused _) -> Ok listed
+        | Error (Endpoint_unavailable detail) -> Error detail))
+    (Ok [])
+    runtime_config.Runtime_schema.exec_ssh_endpoints
+  |> Result.map List.rev
+;;
+
 module For_testing = struct
   let set_ssh_bin_override value = Atomic.set ssh_bin_override value
 end

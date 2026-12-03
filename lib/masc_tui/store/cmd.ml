@@ -316,6 +316,17 @@ type post_request =
       provider_account_id : string;
       model : string;
     }
+  | Post_setup_account_removal_preview of {
+      request_id : int;
+      scope_id : string;  (** the operator account the preview is for *)
+      integration_id : string;
+    }
+  | Post_setup_account_remove of {
+      request_id : int;
+      scope_id : string;
+      integration_id : string;
+      revision : string;  (** the revision its preview answered with *)
+    }
   | Post_setup_login_start of {
       owner : Wire_runtime.setup_login_owner;
       attempt : int;
@@ -1021,6 +1032,8 @@ let post_request_path = function
   | Post_setup_account_key _ -> Wire_runtime.setup_credential_path
   | Post_ma_setup_account_key _ -> Wire_account.setup_accounts_key_path
   | Post_setup_account_verify _ -> Wire_account.setup_accounts_verify_path
+  | Post_setup_account_removal_preview _ -> Wire_runtime.setup_account_removal_path
+  | Post_setup_account_remove _ -> Wire_runtime.setup_account_remove_path
   | Post_setup_login_start { owner; _ } -> Wire_runtime.setup_login_start_path owner
   | Post_setup_login_input { owner; login_id; _ } ->
       Wire_runtime.setup_login_input_path owner ~login_id
@@ -1176,6 +1189,8 @@ let mcp_tool_name_of_post_request = function
   | Post_runtime_lane_update _
   | Post_runtime_lane_delete _
   | Post_setup_account_key _
+  | Post_setup_account_removal_preview _
+  | Post_setup_account_remove _
   | Post_ma_setup_account_key _
   | Post_setup_account_verify _
   | Post_setup_login_start _
@@ -1280,6 +1295,10 @@ let post_request_body = function
       Wire_account.encode_key_register ~integration_id ~key
   | Post_setup_account_verify { provider_account_id; model } ->
       Wire_account.encode_account_verify ~provider_account_id ~model
+  | Post_setup_account_removal_preview { integration_id; _ } ->
+      Wire_runtime.encode_account_removal_preview ~integration_id
+  | Post_setup_account_remove { integration_id; revision; _ } ->
+      Wire_runtime.encode_account_remove ~integration_id ~revision
   | Post_setup_login_start
       { owner = (_ : Wire_runtime.setup_login_owner); attempt = _; integration_id; account_ref;
         terminal_size } ->
@@ -1773,6 +1792,8 @@ let timeout_sec_for_post : post_request -> float = function
   | Post_runtime_lane_update _
   | Post_runtime_lane_delete _
   | Post_setup_account_key _
+  | Post_setup_account_removal_preview _
+  | Post_setup_account_remove _
   | Post_ma_setup_account_key _
   | Post_setup_login_input _
   | Post_setup_login_cancel _

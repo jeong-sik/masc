@@ -2428,6 +2428,8 @@ let test_verifier_regressions () =
         | Cmd.Post_setup_account_key _
         | Cmd.Post_ma_setup_account_key _
         | Cmd.Post_setup_account_verify _
+        | Cmd.Post_setup_account_removal_preview _
+        | Cmd.Post_setup_account_remove _
         | Cmd.Post_setup_login_start _
         | Cmd.Post_setup_login_input _
         | Cmd.Post_setup_login_cancel _

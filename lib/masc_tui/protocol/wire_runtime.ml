@@ -4907,6 +4907,77 @@ let encode_setup_credential ~provider_id ~secret ~source_revision ?expected_scop
      | None -> fields
      | Some id -> fields @ [ ("expected_scope_id", `String id) ])
 
+let setup_account_removal_path = "/api/v1/setup/accounts/removal"
+let setup_account_remove_path = "/api/v1/setup/accounts/remove"
+
+type account_removal_change =
+  | Removal_table of string
+  | Removal_lane_candidate of { lane : string; runtime : string }
+  | Removal_exact_lane_slot of { lane : string; runtime : string }
+  | Removal_media_override of { key : string; runtime : string }
+  | Removal_assignment of { keeper : string; runtime : string }
+
+type account_removal_state =
+  | Removal_removable of {
+      changes : account_removal_change list;
+      login_store : string option;
+    }
+  | Removal_refused of string
+
+type account_removal_preview = {
+  removal_integration_id : string;
+  removal_revision : string;
+  removal_state : account_removal_state;
+}
+
+let decode_account_removal_change json =
+  let* kind = required_nonblank_string json "kind" in
+  match kind with
+  | "table" ->
+      let* path = required_nonblank_string json "path" in
+      Ok (Removal_table path)
+  | "lane_candidate" ->
+      let* lane = required_nonblank_string json "lane" in
+      let* runtime = required_nonblank_string json "runtime" in
+      Ok (Removal_lane_candidate { lane; runtime })
+  | "exact_lane_slot" ->
+      let* lane = required_nonblank_string json "lane" in
+      let* runtime = required_nonblank_string json "runtime" in
+      Ok (Removal_exact_lane_slot { lane; runtime })
+  | "media_override" ->
+      let* key = required_nonblank_string json "key" in
+      let* runtime = required_nonblank_string json "runtime" in
+      Ok (Removal_media_override { key; runtime })
+  | "assignment" ->
+      let* keeper = required_nonblank_string json "keeper" in
+      let* runtime = required_nonblank_string json "runtime" in
+      Ok (Removal_assignment { keeper; runtime })
+  | other -> Error (Printf.sprintf "unknown removal change kind %S" other)
+
+let decode_account_removal_preview json =
+  let* removal_integration_id = required_nonblank_string json "integration_id" in
+  let* removal_revision = required_nonblank_string json "revision" in
+  let* state = required_nonblank_string json "state" in
+  let* removal_state =
+    match state with
+    | "removable" ->
+        let* items = required_list_field json "changes" in
+        let* changes = decode_list "changes" decode_account_removal_change items in
+        let* login_store = optional_nonblank_string json "login_store" in
+        Ok (Removal_removable { changes; login_store })
+    | "refused" ->
+        let* reason = required_nonblank_string json "reason" in
+        Ok (Removal_refused reason)
+    | other -> Error (Printf.sprintf "unknown removal state %S" other)
+  in
+  Ok { removal_integration_id; removal_revision; removal_state }
+
+let encode_account_removal_preview ~integration_id =
+  `Assoc [ ("integration_id", `String integration_id) ]
+
+let encode_account_remove ~integration_id ~revision =
+  `Assoc [ ("integration_id", `String integration_id); ("revision", `String revision) ]
+
 let clamp_setup_login_terminal_size ~rows ~columns =
   let max_dimension = 65535 in
   let max_cells = 65536 in

@@ -1874,6 +1874,180 @@ let test_setup_login_reply_for_a_left_login_is_ignored () =
     true
     (untouched ~before:m3 late_person_poll && is_current operator "op-2" m3)
 
+let test_operator_account_removal_in_account_overlay () =
+  let esc = key_of Keymap.Input.Escape in
+  let d = Msg.Key_event (char_key "d") in
+  let scope_id = "client:claude-2" in
+  let m_admin, _ =
+    Update.step ~now:t0
+      (Model.initial ~auth_session:Rbac.admin_session ())
+      (Msg.Key_event (char_key "@"))
+  in
+  let login =
+    {
+      (operator_account ~scope_id ~runtime_ids:[ "rt-c2" ]) with
+      credential_source =
+        Wire_runtime.Source_official_client_home
+          { client = "claude"; home = "/operator/claude-2" };
+      credential_state = Some Wire_runtime.Credential_client_managed;
+      providers = [ { id = "claude-2"; display_name = "Claude 2" } ];
+    }
+  in
+  let keyed = operator_account ~scope_id:"env:FIRST" ~runtime_ids:[ "rt-a" ] in
+  let m =
+    {
+      m_admin with
+      runtime =
+        Runtime_store.apply_usage_windows ~observed_at:t0
+          { since_unix = 0.0; accounts = [ login; keyed ] }
+          m_admin.runtime;
+    }
+  in
+  let posts cmds =
+    List.filter_map
+      (function
+        | Cmd.Http_post { req; _ } ->
+            Some (Cmd.post_request_path req, Yojson.Safe.to_string (Cmd.post_request_body req))
+        | _ -> None)
+      (Cmd.flatten cmds)
+  in
+  let phase (m : Model.t) =
+    match m.account.operator_removal with
+    | None -> "none"
+    | Some { removal_phase = Account_store.Removal_reading; _ } -> "reading"
+    | Some { removal_phase = Account_store.Removal_read _; _ } -> "read"
+    | Some { removal_phase = Account_store.Removal_removing _; _ } -> "removing"
+  in
+  let reply (m : Model.t) reply = Update.step ~now:t0 m (Msg.Http_reply { epoch = m.epoch; reply }) in
+  let preview removal_state : Wire_runtime.account_removal_preview =
+    { removal_integration_id = "claude-2"; removal_revision = "rev-1"; removal_state }
+  in
+  let removable =
+    Wire_runtime.Removal_removable
+      {
+        changes =
+          [
+            Wire_runtime.Removal_table "providers.claude-2";
+            Wire_runtime.Removal_assignment { keeper = "nick"; runtime = "rt-c2" };
+          ];
+        login_store = Some "/operator/claude-2";
+      }
+  in
+  (* [d] on the sign-in's row opens its detail and asks what removing it
+     changes. *)
+  let m_reading, reading_cmds = Update.step ~now:t0 m d in
+  let request_id = m_reading.account.operator_removal_sequence in
+  Alcotest.(check (list (pair string string))) "[d] reads the removal preview"
+    [ ("/api/v1/setup/accounts/removal", {|{"integration_id":"claude-2"}|}) ]
+    (posts reading_cmds);
+  Alcotest.(check bool) "[d] opens the account's detail" true
+    (Operator_accounts.detail_open m_reading);
+  Alcotest.(check string) "the preview is asked for" "reading" (phase m_reading);
+  (* Esc closes the preview first and keeps the detail. *)
+  let m_esc, _ = Update.step ~now:t0 m_reading (Msg.Key_event esc) in
+  Alcotest.(check string) "Esc drops the preview" "none" (phase m_esc);
+  Alcotest.(check bool) "Esc keeps the detail" true (Operator_accounts.detail_open m_esc);
+  let m_late, _ =
+    reply m_esc
+      (Msg.Reply_setup_account_removal_preview { request_id; scope_id; result = Ok (preview removable) })
+  in
+  Alcotest.(check string) "a preview nobody waits for is dropped" "none" (phase m_late);
+  let m_reopened, _ = Update.step ~now:t0 m_esc d in
+  let reopened_id = m_reopened.account.operator_removal_sequence in
+  Alcotest.(check bool) "reopening the same account assigns a new occurrence" true
+    (reopened_id > request_id);
+  let old_success = Msg.Reply_setup_account_removal_preview
+      { request_id; scope_id; result = Ok (preview removable) }
+  in
+  let old_error = Msg.Reply_setup_account_removal_preview
+      { request_id; scope_id;
+        result = Error (Msg.Http_error { status = 409; body = "old"; api_error = None }) }
+  in
+  let m_after_old_success, _ = reply m_reopened old_success in
+  let m_after_old_error, stale_error_cmds = reply m_after_old_success old_error in
+  Alcotest.(check string) "both stale replies leave the reopened preview pending"
+    "reading" (phase m_after_old_error);
+  Alcotest.(check int) "stale preview errors schedule no work" 0 (List.length stale_error_cmds);
+  let fresh_preview = { (preview removable) with removal_revision = "rev-2" } in
+  let m_fresh, _ =
+    reply m_after_old_error
+      (Msg.Reply_setup_account_removal_preview
+         { request_id = reopened_id; scope_id; result = Ok fresh_preview })
+  in
+  let _, fresh_remove_cmds = Update.step ~now:t0 m_fresh d in
+  Alcotest.(check (list (pair string string))) "the reopened flow submits only its own revision"
+    [ ("/api/v1/setup/accounts/remove", {|{"integration_id":"claude-2","revision":"rev-2"}|}) ]
+    (posts fresh_remove_cmds);
+  (* The preview answers; [d] again removes it at the preview's revision. *)
+  let m_read, _ =
+    reply m_reading
+      (Msg.Reply_setup_account_removal_preview { request_id; scope_id; result = Ok (preview removable) })
+  in
+  Alcotest.(check string) "the preview is shown" "read" (phase m_read);
+  let m_removing, remove_cmds = Update.step ~now:t0 m_read d in
+  Alcotest.(check (list (pair string string))) "[d] again removes at the preview's revision"
+    [ ("/api/v1/setup/accounts/remove", {|{"integration_id":"claude-2","revision":"rev-1"}|}) ]
+    (posts remove_cmds);
+  Alcotest.(check string) "the removal is sent" "removing" (phase m_removing);
+  let _, again_cmds = Update.step ~now:t0 m_removing d in
+  Alcotest.(check (list (pair string string))) "[d] while removing sends nothing" []
+    (posts again_cmds);
+  let m_esc_removing, _ = Update.step ~now:t0 m_removing (Msg.Key_event esc) in
+  Alcotest.(check string) "Esc keeps an already-sent removal pending"
+    "removing" (phase m_esc_removing);
+  let _, send_after_esc = Update.step ~now:t0 m_esc_removing d in
+  Alcotest.(check (list (pair string string))) "no duplicate submission after Esc"
+    [] (posts send_after_esc);
+  (* A removal that succeeds closes the detail and rereads the accounts. *)
+  let m_removed, removed_cmds =
+    reply m_removing (Msg.Reply_setup_account_remove { request_id; scope_id; result = Ok () })
+  in
+  Alcotest.(check string) "the removal is over" "none" (phase m_removed);
+  Alcotest.(check bool) "the removed account's detail closes" false
+    (Operator_accounts.detail_open m_removed);
+  Alcotest.(check bool) "the accounts are read again" true
+    (has_get_req (function Cmd.Get_runtime_accounts -> true | _ -> false) removed_cmds);
+  (* A refused removal, say a file changed since the preview, keeps the
+     detail; [d] reads a fresh preview. *)
+  let m_failed, _ =
+    reply m_removing
+      (Msg.Reply_setup_account_remove
+         {
+           request_id;
+           scope_id;
+           result = Error (Msg.Http_error { status = 409; body = "changed"; api_error = None });
+         })
+  in
+  Alcotest.(check string) "a refused removal drops the preview" "none" (phase m_failed);
+  Alcotest.(check bool) "a refused removal keeps the detail" true
+    (Operator_accounts.detail_open m_failed);
+  (* The server can refuse in the preview: [d] then sends nothing. *)
+  let m_refused, _ =
+    reply m_reading
+      (Msg.Reply_setup_account_removal_preview
+         {
+           request_id;
+           scope_id;
+           result = Ok (preview (Wire_runtime.Removal_refused "runtime.default is rt-c2"));
+         })
+  in
+  let _, refused_cmds = Update.step ~now:t0 m_refused d in
+  Alcotest.(check (list (pair string string))) "[d] on a refused preview sends nothing" []
+    (posts refused_cmds);
+  (* An API key account is not removed through that route. *)
+  let m_keyed, _ = Update.step ~now:t0 m (Msg.Key_event (char_key "j")) in
+  let _, keyed_cmds = Update.step ~now:t0 m_keyed d in
+  Alcotest.(check (list (pair string string))) "[d] on a key account sends nothing" []
+    (posts keyed_cmds);
+  (* Only an admin may read or commit the removal, as on the server. *)
+  let preview_req =
+    Cmd.Post_setup_account_removal_preview { request_id; scope_id; integration_id = "claude-2" }
+  in
+  Alcotest.(check bool) "a worker may not read the removal" false
+    (Rbac_policy.can_post Rbac.worker_session preview_req);
+  Alcotest.(check bool) "an admin may read the removal" true
+    (Rbac_policy.can_post Rbac.admin_session preview_req)
+
 let () =
   Alcotest.run "masc_tui_v2_rbac"
     [
@@ -1910,5 +2084,7 @@ let () =
             test_operator_account_login_in_account_overlay;
           Alcotest.test_case "setup login reply for a left login is ignored" `Quick
             test_setup_login_reply_for_a_left_login_is_ignored;
+          Alcotest.test_case "operator account removal from the account overlay" `Quick
+            test_operator_account_removal_in_account_overlay;
         ] );
     ]

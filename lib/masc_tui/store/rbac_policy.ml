@@ -230,6 +230,8 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_runtime_lane_update _
   | Cmd.Post_runtime_lane_delete _
   | Cmd.Post_setup_account_key _
+  | Cmd.Post_setup_account_removal_preview _
+  | Cmd.Post_setup_account_remove _
   | Cmd.Post_artifact_check _
   | Cmd.Post_artifact_share _
   | Cmd.Post_repo_add _

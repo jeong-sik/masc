@@ -78,6 +78,32 @@ let login_target ~(inventory : Wire_runtime.setup_inventory option)
           | Some it -> Login_integration it.id
           | None -> Login_without_integration))
 
+type removal_target =
+  | Remove_provider of string
+  | Remove_by_key
+  | Remove_shared_login of string list
+  | Remove_without_provider
+
+let removal_target (acct : Wire_runtime.account_usage) =
+  match acct.credential_source with
+  | Wire_runtime.Source_env _ | Wire_runtime.Source_file _
+  | Wire_runtime.Source_provider_row _ ->
+      Remove_by_key
+  | Wire_runtime.Source_official_client_home _ -> (
+      match acct.providers with
+      | [ (provider : Wire_runtime.usage_provider_ref) ] -> Remove_provider provider.id
+      | [] -> Remove_without_provider
+      | _ :: _ :: _ as providers ->
+          Remove_shared_login
+            (List.map (fun (p : Wire_runtime.usage_provider_ref) -> p.id) providers))
+
+let removal_of (m : Model.t) (acct : Wire_runtime.account_usage) =
+  match m.account.operator_removal with
+  | Some { Account_store.removal_scope_id; removal_phase }
+    when String.equal removal_scope_id acct.scope_id ->
+      Some removal_phase
+  | Some _ | None -> None
+
 let keepers_of ~(keepers : Wire_fleet.keeper_summary list)
     ~(lanes : Wire_runtime.failover_lane list) (acct : Wire_runtime.account_usage)
     =
@@ -199,6 +225,60 @@ let window_detail m ~now_unix (w : Wire_runtime.usage_window) =
 let names_or ~empty names =
   match names with [] -> empty | names -> String.concat ", " names
 
+let removal_change_line m = function
+  | Wire_runtime.Removal_table path ->
+      say m ~ko:("표 삭제: [" ^ clean path ^ "]") ~en:("Remove table [" ^ clean path ^ "]")
+  | Wire_runtime.Removal_lane_candidate { lane; runtime } ->
+      say m
+        ~ko:(Printf.sprintf "lane %s 후보에서 %s 빼기" (clean lane) (clean runtime))
+        ~en:(Printf.sprintf "Drop %s from lane %s" (clean runtime) (clean lane))
+  | Wire_runtime.Removal_exact_lane_slot { lane; runtime } ->
+      say m
+        ~ko:(Printf.sprintf "exact lane %s 칸에서 %s 빼기" (clean lane) (clean runtime))
+        ~en:(Printf.sprintf "Drop %s from exact lane %s" (clean runtime) (clean lane))
+  | Wire_runtime.Removal_media_override { key; runtime } ->
+      say m
+        ~ko:(Printf.sprintf "media %s 에서 %s 지우기" (clean key) (clean runtime))
+        ~en:(Printf.sprintf "Clear %s from media %s" (clean runtime) (clean key))
+  | Wire_runtime.Removal_assignment { keeper; runtime } ->
+      say m
+        ~ko:(Printf.sprintf "Keeper %s 의 %s 배정 풀기(기본 경로로)" (clean keeper) (clean runtime))
+        ~en:(Printf.sprintf "Unassign %s from Keeper %s (default route)" (clean runtime) (clean keeper))
+
+let removal_lines m (acct : Wire_runtime.account_usage) =
+  let line tone text = { text; tone } in
+  let preview_lines ~removing (preview : Wire_runtime.account_removal_preview) =
+    match preview.removal_state with
+    | Wire_runtime.Removal_refused reason ->
+        [ line Tone_warning
+            (say m ~ko:"지울 수 없음: " ~en:"Cannot remove: " ^ clean reason) ]
+    | Wire_runtime.Removal_removable { changes; login_store } ->
+        [ line Tone_warning
+            (say m ~ko:"지우면 runtime.toml 이 이렇게 바뀝니다:"
+               ~en:"Removing it changes runtime.toml:") ]
+        @ List.map (fun change -> line Tone_detail ("  " ^ removal_change_line m change)) changes
+        @ (match login_store with
+          | Some path ->
+              [ line Tone_detail
+                  (say m ~ko:"  로그인 저장소는 디스크에 남음: "
+                     ~en:"  The login store stays on disk: "
+                  ^ clean path) ]
+          | None -> [])
+        @ [ (if removing then
+               line Tone_muted (say m ~ko:"지우는 중" ~en:"removing...")
+             else
+               line Tone_warning
+                 (say m ~ko:"[d] 한 번 더 누르면 지웁니다 · [Esc] 취소"
+                    ~en:"[d] again removes it · [Esc] cancel")) ]
+  in
+  match removal_of m acct with
+  | None -> []
+  | Some Account_store.Removal_reading ->
+      [ line Tone_muted
+          (say m ~ko:"삭제 미리 보기 읽는 중" ~en:"reading what removal changes...") ]
+  | Some (Account_store.Removal_read preview) -> preview_lines ~removing:false preview
+  | Some (Account_store.Removal_removing preview) -> preview_lines ~removing:true preview
+
 let detail_lines (m : Model.t) (acct : Wire_runtime.account_usage) =
   let now_unix = m.freshness.last_wall_unix in
   let detail text = { text; tone = Tone_detail } in
@@ -237,7 +317,9 @@ let detail_lines (m : Model.t) (acct : Wire_runtime.account_usage) =
         [ detail ("  " ^ usage_summary m acct) ]
   in
   [ { text = provider_names acct ^ say m ~ko:"  [Esc] 목록" ~en:"  [Esc] list";
-      tone = Tone_selected_row };
+      tone = Tone_selected_row } ]
+  @ removal_lines m acct
+  @ [
     detail
       (say m ~ko:"출처: " ~en:"Source: "
       ^ clean (Wire_runtime.credential_source_line acct.credential_source));
@@ -329,11 +411,28 @@ let viewport_lines ~height (m : Model.t) lines =
 let footer_hint (m : Model.t) =
   if not (readable m) then None
   else
-    if detail_open m then
-      Some
-        (Say.make ~ko:"[j/k] 스크롤 · [u] 운영자 키 · [o] 운영자 로그인 · [Esc] 목록"
-           ~en:"[j/k] Scroll · [u] Operator key · [o] Operator login · [Esc] List")
-    else (
+    match detail_account m with
+    | Some acct -> (
+        match removal_of m acct with
+        | None ->
+            Some
+              (Say.make
+                 ~ko:"[j/k] 스크롤 · [u] 운영자 키 · [o] 운영자 로그인 · [d] 삭제 · [Esc] 목록"
+                 ~en:"[j/k] Scroll · [u] Operator key · [o] Operator login · [d] Remove · [Esc] List")
+        | Some
+            (Account_store.Removal_read
+               { Wire_runtime.removal_state = Wire_runtime.Removal_removable _; _ }) ->
+            Some
+              (Say.make ~ko:"[d] 삭제 확인 · [j/k] 스크롤 · [Esc] 취소"
+                 ~en:"[d] Confirm removal · [j/k] Scroll · [Esc] Cancel")
+        | Some (Account_store.Removal_removing _) ->
+            Some (Say.make ~ko:"[j/k] 스크롤" ~en:"[j/k] Scroll")
+        | Some
+            ( Account_store.Removal_reading
+            | Account_store.Removal_read
+                { Wire_runtime.removal_state = Wire_runtime.Removal_refused _; _ } ) ->
+            Some (Say.make ~ko:"[j/k] 스크롤 · [Esc] 닫기" ~en:"[j/k] Scroll · [Esc] Close"))
+    | None -> (
         match accounts m with
         | [] -> None
         | _ :: _ ->

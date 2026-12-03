@@ -2948,6 +2948,28 @@ let test_an_exact_snapshot_of_a_turn_encodes_only_the_new_messages () =
     (snapshot_sha256 ~session_id:sid uncovered "the uncovered checkpoint")
 ;;
 
+let test_exact_snapshot_after_reload_uses_decoded_message_encoding () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun _sw ->
+  let session_dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
+  let sid = "snapshot-decoded-number" in
+  let message = { (fixture_text Agent_core.Types.User "value") with metadata = ["n", `Intlit "-0"] } in
+  save_kept_ok ~keeper_name:kept_keeper ~session_dir
+    (fixture_checkpoint ~session_id:sid ~turn_count:1 [message]) "save literal";
+  let loaded = load_for_save_or_fail ~keeper_name:kept_keeper ~session_dir ~session_id:sid "reload literal" in
+  (match loaded.messages with
+   | [{metadata = ["n", `Int 0]; _}] -> ()
+   | _ -> fail "the stored negative zero must decode to integer zero");
+  let from_kept = snapshot_sha256 ~session_id:sid loaded "snapshot with the kept save proof" in
+  let expected = full_content_digest loaded in
+  check string "the reloaded value names its fresh encoding" expected from_kept;
+  Keeper_checkpoint_store.forget_turn_proofs ~session_root:(Filename.dirname session_dir) ~keeper_name:kept_keeper;
+  check string "forgetting the proof preserves the reference" from_kept
+    (snapshot_sha256 ~session_id:sid loaded "snapshot after forgetting")
+;;
+
 (* A read-only load keeps no proof, so a save of its records plans in full. *)
 let test_a_read_only_load_keeps_no_proof () =
   Eio_main.run @@ fun env ->
@@ -3867,6 +3889,8 @@ let () =
             test_the_save_log_line_names_the_plan_route;
           test_case "an exact snapshot of a turn encodes only the new messages" `Quick
             test_an_exact_snapshot_of_a_turn_encodes_only_the_new_messages;
+          test_case "an exact snapshot after reload names the decoded messages" `Quick
+            test_exact_snapshot_after_reload_uses_decoded_message_encoding;
           test_case "a save after a load for save encodes only the new messages" `Quick
             test_a_save_after_a_load_for_save_encodes_only_the_new_messages;
           test_case "a read-only load keeps no proof" `Quick test_a_read_only_load_keeps_no_proof;

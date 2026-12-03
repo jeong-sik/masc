@@ -1902,6 +1902,7 @@ let run_named
     ?event_bus
     ?on_runtime_observation
     ?on_request_wire_observation
+    ?on_reply_request
     ?on_request_attribution
     ?official_client_continuation
     ?on_checkpoint_prepared
@@ -3756,6 +3757,10 @@ let run_named
             ; agent_ref
             ; on_runtime_observation
             ; on_request_wire_observation
+            ; on_reply_request =
+                Option.map
+                  (fun observe -> observe ~runtime_id:attempt_runtime_id ~attempt:idx)
+                  on_reply_request
             ; on_model_input_window_observation
             ; on_response_observed_model_input
             ; on_request_composed =

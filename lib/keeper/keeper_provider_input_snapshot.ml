@@ -29,6 +29,7 @@ type t =
   ; runtime_profile : string
   ; captured_at : float
   ; wire : Llm_provider.Request_wire_observer.observation
+  ; reply_request_node_id : string option
   ; system_prompt : artifact option
   ; messages : message list
   ; tool_schemas : tool_schema list
@@ -152,7 +153,7 @@ let tool_schema_to_json tool =
 
 let to_json snapshot =
   `Assoc
-    [ "schema", `String "masc.provider-input-snapshot.v1"
+    [ "schema", `String "masc.provider-input-snapshot.v2"
     ; "keeper", `String snapshot.keeper
     ; "trace_id", `String snapshot.trace_id
     ; "absolute_turn", `Int snapshot.absolute_turn
@@ -161,6 +162,10 @@ let to_json snapshot =
     ; "captured_at", `Float snapshot.captured_at
     ; ( "wire"
       , Llm_provider.Request_wire_observer.observation_to_yojson snapshot.wire )
+    ; ( "reply_request_node_id"
+      , match snapshot.reply_request_node_id with
+        | Some node_id -> `String node_id
+        | None -> `Null )
     ; ( "system_prompt"
       , match snapshot.system_prompt with
         | Some artifact -> artifact_to_json artifact
@@ -271,28 +276,38 @@ let list_field name decode fields =
   | _ -> Error (name ^ " must be a list")
 ;;
 
+let snapshot_fields =
+  [ "schema"
+  ; "keeper"
+  ; "trace_id"
+  ; "absolute_turn"
+  ; "turn_ref"
+  ; "runtime_profile"
+  ; "captured_at"
+  ; "wire"
+  ; "system_prompt"
+  ; "messages"
+  ; "tool_schemas"
+  ]
+
 let of_json = function
-  | `Assoc fields
-    when exact_fields
-           [ "schema"
-           ; "keeper"
-           ; "trace_id"
-           ; "absolute_turn"
-           ; "turn_ref"
-           ; "runtime_profile"
-           ; "captured_at"
-           ; "wire"
-           ; "system_prompt"
-           ; "messages"
-           ; "tool_schemas"
-           ]
-           fields ->
+  | `Assoc fields ->
     let* schema_json = field "schema" fields in
     let* schema = nonempty_string "schema" schema_json in
-    let* () =
-      if String.equal schema "masc.provider-input-snapshot.v1"
-      then Ok ()
-      else Error ("unknown schema " ^ schema)
+    let* reply_request_node_id =
+      match schema with
+      | "masc.provider-input-snapshot.v1" when exact_fields snapshot_fields fields ->
+        Ok None
+      | "masc.provider-input-snapshot.v2"
+        when exact_fields ("reply_request_node_id" :: snapshot_fields) fields ->
+        (match List.assoc_opt "reply_request_node_id" fields with
+         | Some `Null -> Ok None
+         | Some value ->
+           nonempty_string "reply_request_node_id" value |> Result.map Option.some
+         | None -> Error "missing field reply_request_node_id")
+      | "masc.provider-input-snapshot.v1" | "masc.provider-input-snapshot.v2" ->
+        Error "snapshot fields are not exact"
+      | unknown -> Error ("unknown schema " ^ unknown)
     in
     let* keeper_json = field "keeper" fields in
     let* keeper = nonempty_string "keeper" keeper_json in
@@ -343,11 +358,11 @@ let of_json = function
       ; runtime_profile
       ; captured_at
       ; wire
+      ; reply_request_node_id
       ; system_prompt
       ; messages
       ; tool_schemas
       }
-  | `Assoc _ -> Error "snapshot fields are not exact"
   | _ -> Error "snapshot must be an object"
 ;;
 
@@ -453,6 +468,7 @@ let write_best_effort
       ~absolute_turn
       ~runtime_profile
       ~wire
+      ~reply_request_node_id
       ~system_prompt
       ~messages
       ~tools
@@ -547,6 +563,7 @@ let write_best_effort
       ; runtime_profile
       ; captured_at = Time_compat.now ()
       ; wire
+      ; reply_request_node_id
       ; system_prompt
       ; messages
       ; tool_schemas
@@ -752,19 +769,24 @@ let public_wire_to_json
     ]
 ;;
 
-let manifest_to_json manifest =
+let manifest_to_json ?(include_reply_evidence = false) manifest =
   let snapshot = manifest.mf_snapshot in
+  let reply_request =
+    match include_reply_evidence, snapshot.reply_request_node_id with
+    | true, Some node_id -> [ "reply_request", `Assoc [ "node_id", `String node_id ] ]
+    | false, _ | true, None -> [] in
   `Assoc
-    [ "schema", `String manifest_schema
-    ; "keeper", `String snapshot.keeper
-    ; "trace_id", `String snapshot.trace_id
-    ; "absolute_turn", `Int snapshot.absolute_turn
-    ; "turn_ref", Ids.Turn_ref.to_yojson snapshot.turn_ref
-    ; "runtime_profile", `String snapshot.runtime_profile
-    ; "captured_at", `Float snapshot.captured_at
-    ; "wire", public_wire_to_json snapshot.wire
-    ; "parts", `List (List.map part_to_json manifest.mf_parts)
-    ]
+    ([ "schema", `String manifest_schema
+     ; "keeper", `String snapshot.keeper
+     ; "trace_id", `String snapshot.trace_id
+     ; "absolute_turn", `Int snapshot.absolute_turn
+     ; "turn_ref", Ids.Turn_ref.to_yojson snapshot.turn_ref
+     ; "runtime_profile", `String snapshot.runtime_profile
+     ; "captured_at", `Float snapshot.captured_at
+     ; "wire", public_wire_to_json snapshot.wire
+     ; "parts", `List (List.map part_to_json manifest.mf_parts)
+     ]
+     @ reply_request)
 ;;
 
 let part_content_to_json content =

@@ -225,6 +225,8 @@ let test_http_effect_checkpoint_owner_restart_alternate ?(durable_native = false
     remove base_path);
   let primary_requests = ref 0 and alternate_bodies = ref [] and effects = ref 0 in
   let request_observations = ref [] in
+  let reply_requests = ref [] in
+  let reply_completion = ref None in
   let observe_native_request = ref (fun () -> ()) and native_calls_seen = ref [] in
   let callback _connection request body =
     let body = Eio.Buf_read.(of_flow ~max_size:max_int body |> take_all) in
@@ -381,6 +383,8 @@ is-default = true
         native_binding;
       let result = Keeper_turn_driver.run_named
         ~on_request_observation:(fun observation -> request_observations := observation :: !request_observations)
+        ~on_reply_request:(fun ~runtime_id ~attempt ~node_id ~provider_turn ~wire ->
+          reply_requests := (runtime_id, attempt, node_id, provider_turn, wire) :: !reply_requests)
         ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = session_id }) ?native_binding ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
         ~runtime_id:(match admission with None -> "direct" | Some value -> (Continuation.lane value).next_runtime_id)
         ~keeper_name ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)  ~goal:"Finish original task"
@@ -410,9 +414,14 @@ is-default = true
             Server_routes_http_keeper_stream.Failed {kind=Stream_projection_failed; detail="fixture display failure after durable deferral"}
             else Server_routes_http_keeper_stream.Delivered {outcome_ref="checkpointed-retry"}))
           ~delivery:(Ok ())
-      | Ok _, None ->
+      | Ok named, None ->
         Option.iter (fun binding -> check_native_retired binding Agent_core.Agent.Terminal_succeeded) native_binding;
         check bool "alternate resumes after owner restart" true resume;
+        (match named.run_result.stop_reason with
+         | Runtime_agent.Completed { provider_turn_ordinal } ->
+           reply_completion := Some (named.selected_runtime_id, named.lane_attempt_index, provider_turn_ordinal)
+         | Runtime_agent.Yielded_to_durable_stimulus _ | Runtime_agent.InputRequired _ ->
+           fail "alternate did not complete a provider reply");
         Owner.Operation_succeeded {outcome_ref="alternate-http-completion"}
       | Error error, None -> fail (Agent_core.Error.to_string error)
       | Ok _, Some _ -> fail "successful inference unexpectedly retained deferred failure")
@@ -449,6 +458,7 @@ is-default = true
         |> require "fresh direct admission is not poisoned by deferred-not-queued" |> ignore)
   in
   run_phase ~resume:false;
+  check int "the tool choice and 429 do not claim a final reply" 0 (List.length !reply_requests);
   check int "completed tool ran before rate limit" 1 !effects;
   check int "alternate not invoked before owner restart" 0 (List.length !alternate_bodies);
   let store_path =
@@ -524,7 +534,77 @@ is-default = true
   else (
   check int "same operation claimed twice" 2 (List.length !seen_operations);
   check int "one alternate request" 1 (List.length !alternate_bodies);
-  let body = List.hd !alternate_bodies |> Yojson.Safe.from_string in
+  let raw_body = List.hd !alternate_bodies in
+  if durable_native then (
+    let runtime_profile, attempt, provider_turn =
+      match !reply_completion with
+      | Some reply -> reply
+      | None -> fail "the terminal provider occurrence was not reported"
+    in
+    check string "the terminal response was made by the alternate runtime"
+      "alternate.sample" runtime_profile;
+    let node_id, (wire : Llm_provider.Request_wire_observer.observation) =
+      match !reply_requests with
+      | [ (reported_runtime, reported_attempt, node_id, reported_turn, wire) ] ->
+        check (triple string int int) "one reply receipt agrees with the completed occurrence"
+          (runtime_profile, attempt, provider_turn)
+          (reported_runtime, reported_attempt, reported_turn);
+        node_id, wire
+      | reports -> failf "expected one reply receipt, got %d" (List.length reports)
+    in
+    let expected_sha = Agent_core_sha256.(digest_string raw_body |> to_hex) in
+    check string "winning request serialization matches exact received HTTP body"
+      expected_sha wire.body_sha256;
+    let winner =
+      match List.filter
+        (fun (observation : Request_observation.t) ->
+          String.equal observation.runtime_profile runtime_profile
+          && observation.attempt = attempt)
+        !request_observations with
+      | [ { evidence = Request_observation.Recorded { call_id; _ }; _ } ] ->
+        Keeper_request_execution.reopen ~base_path ~keeper_name ~call_id
+        |> require "reopen the winning native request journal"
+      | _ -> fail "there was no unique durable journal for the alternate"
+    in
+    let winning_evidence = Keeper_request_execution.request_evidence winner in
+    let requests =
+      match winning_evidence with
+      | Request_observation.Recorded { requests; _ } -> requests
+      | Request_observation.Not_dispatched | No_durable_scope | No_matching_call | Read_failed _ ->
+        fail "the reopened winning journal did not expose its requests"
+    in
+    let expected_node =
+      match List.filter_map
+        (fun (request : Request_observation.provider_request) ->
+          match request.provenance with
+          | Some (Llm_provider.Completion_outcome.Serialized body)
+            when String.equal body.body_sha256 expected_sha -> Some request.node_id
+          | Some (Serialized _ | Not_serialized | Cache_reused _
+                 | External_unobserved | Interrupted_unobserved) | None -> None)
+        requests with
+      | [ node_id ] -> node_id
+      | _ -> fail "the exact provider body was not recorded once in the winning journal"
+    in
+    check string "the delivered provider occurrence links to the alternate journal node"
+      expected_node node_id;
+    let earlier_requests =
+      List.concat_map
+        (fun (observation : Request_observation.t) ->
+          match observation.evidence with
+          | Request_observation.Recorded { requests; _ }
+            when String.equal observation.runtime_profile "primary.sample" -> requests
+          | Recorded _ | Not_dispatched | No_durable_scope | No_matching_call | Read_failed _ -> [])
+        !request_observations
+    in
+    check int "the primary journal retains the tool request and the 429 request"
+      2 (List.length earlier_requests);
+    check bool "neither primary request is the delivered provider occurrence"
+      true
+      (List.for_all
+         (fun (earlier : Request_observation.provider_request) ->
+           not (String.equal earlier.node_id node_id))
+         earlier_requests));
+  let body = Yojson.Safe.from_string raw_body in
   let messages = Yojson.Safe.Util.(body |> member "messages" |> to_list) in
   let contents = List.map (Yojson.Safe.Util.member "content") messages in
   check int "original input occurs once in resumed model input" 1

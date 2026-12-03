@@ -1378,6 +1378,7 @@ let run_turn
       s.Keeper_run_tools_hooks.receipt_response_text_present_ref
     in
     let request_evidence_ref = ref Request_evidence.empty in
+    let reply_request_ref = ref None in
     let input_segments_cache = ref None in
     let compute_input_segments (attribution : Request_evidence.attribution) input_messages =
       match !input_segments_cache with
@@ -1704,6 +1705,7 @@ let run_turn
                               together. Turn-local windows and response facts
                               retain their last actual observation. *)
                            request_evidence_ref := Request_evidence.empty;
+                           reply_request_ref := None;
                            s.Keeper_run_tools_hooks.on_runtime_attempt attempt)
                       ~on_runtime_attempt_error:
                         (fun ~runtime_id ~attempt ~dispatch error ->
@@ -1770,6 +1772,9 @@ let run_turn
                              ~runtime_id
                              ~tools
                              ~transmitted)
+                      ~on_reply_request:
+                        (fun ~runtime_id ~attempt ~node_id ~provider_turn ~wire ->
+                           reply_request_ref := Some (runtime_id, attempt, node_id, provider_turn, wire))
                       ~on_request_wire_observation:
                         (fun ~runtime_id ~body_bytes ~serialized ~projected_messages ->
                            let final_provider_content =
@@ -2458,6 +2463,19 @@ let run_turn
              ; wire_observation = { runtime_profile = wire_runtime_profile; _ }
              ; _
              } ->
+           let reply_request_node_id =
+             match receipt_result.Keeper_agent_result.result, !reply_request_ref with
+             | Ok { runtime_id; turn_outcome = Keeper_turn_outcome.Visible_reply
+                  ; stop_reason = Runtime_agent.Completed { provider_turn_ordinal }; _ },
+               Some (observed_runtime, attempt, node_id, provider_turn, observed_wire)
+               when String.equal runtime_id observed_runtime
+                 && attempt = !receipt_lane_attempt_index_ref
+                 && provider_turn = provider_turn_ordinal
+                 && observed_wire == wire ->
+               (* Both consumers received the same serialization observation.
+                  Equal bytes on a different request do not bind this capture. *)
+               Some node_id
+             | Ok _, _ | Error _, _ -> None in
            let write () = Keeper_provider_input_snapshot.write_best_effort
              ~config
              ~keeper:meta.name
@@ -2465,6 +2483,7 @@ let run_turn
              ~absolute_turn:manifest_keeper_turn_id
              ~runtime_profile:wire_runtime_profile
              ~wire
+             ~reply_request_node_id
              ~system_prompt
              ~messages
              ~tools

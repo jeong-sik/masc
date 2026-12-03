@@ -41,6 +41,24 @@ type wire_evidence =
   ; wire_tools : Agent_core.Tool.t list
   }
 
+(** The accepted provider completion and the very same wire observation used
+    to capture its input. The journal node, not a digest or response ID,
+    identifies the request. *)
+type reply_request = private
+  { node_id : string
+  ; provider_turn : int
+  ; wire : Llm_provider.Request_wire_observer.observation
+  }
+
+val reply_request :
+  provider_turn:int ->
+  wire:Llm_provider.Request_wire_observer.observation ->
+  Request_observation.evidence ->
+  reply_request option
+(** Resolve the terminal provider turn from its own invocation's journal.
+    [None] means that the exact native request cannot be established. Local
+    cache hits, incomplete captures and conflicting request nodes never bind. *)
+
 type projection =
   | Unprojected
   | Projected of

@@ -2313,14 +2313,29 @@ let trim_leading s =
   let start = skip 0 in
   String.sub s start (len - start)
 
+type completion_prefix =
+  | Command_word of string
+  | Command_argument of { command : string; argument : string }
+
+let completion_prefix prefix =
+  let text = trim_leading prefix in
+  if String.contains text ' ' || String.contains text '\t' then
+    let command, argument = split_command_and_arg text in
+    Command_argument { command; argument = Option.value ~default:"" argument }
+  else Command_word text
+
 let complete ~prefix =
-  let lead_trimmed = trim_leading prefix in
-  let has_space =
-    String.contains lead_trimmed ' ' || String.contains lead_trimmed '\t'
-  in
-  if has_space then
-    let cmd, arg_opt = split_command_and_arg lead_trimmed in
-    let arg_prefix = match arg_opt with Some a -> a | None -> "" in
+  match completion_prefix prefix with
+  | Command_word word ->
+      let lower = String.lowercase_ascii (String.trim word) in
+      let needle =
+        if String.length lower > 0 && Char.equal lower.[0] '/' then lower
+        else "/" ^ lower
+      in
+      all
+      |> List.filter (fun spec -> String.starts_with ~prefix:needle spec.name)
+      |> List.map (fun spec -> spec.name)
+  | Command_argument { command = cmd; argument = arg_prefix } ->
     match cmd with
     | "/theme" ->
         complete_args ~cmd ~arg_prefix
@@ -2387,12 +2402,3 @@ let complete ~prefix =
     | "/tools" ->
         complete_args ~cmd ~arg_prefix [ "compact"; "results"; "full" ]
     | _ -> []
-  else
-    let lower = String.lowercase_ascii (String.trim lead_trimmed) in
-    let needle =
-      if String.length lower > 0 && Char.equal lower.[0] '/' then lower
-      else "/" ^ lower
-    in
-    all
-    |> List.filter (fun spec -> String.starts_with ~prefix:needle spec.name)
-    |> List.map (fun spec -> spec.name)

@@ -32,8 +32,6 @@ type t =
   | Composer_popup_slash of menu
   | Composer_popup_mention of menu
 
-val slash_spec_requires_arg : Slash.spec -> bool
-
 (** What Enter does on a highlighted command popup item. *)
 type command_popup_enter =
   | Submit_draft  (** submit the draft as written *)
@@ -48,6 +46,12 @@ val command_popup_enter : navigated:bool -> string -> command_popup_enter
     draft. [navigated] says the user moved the popup highlight. Unless the
     user picked an item, a draft with arguments, or one that parses as a
     whole command, is submitted as written. *)
+
+val argument_popup_enter :
+  menu -> trimmed:string -> full_text:string -> string
+(** The draft to submit for an argument choice. An untouched highlight keeps
+    a valid bare command, an exact argument and any text beyond the caret.
+    A choice the operator navigated to submits its completed text. *)
 
 val resolve : Model.t -> t
 val apply : candidate -> Model.t -> Model.t

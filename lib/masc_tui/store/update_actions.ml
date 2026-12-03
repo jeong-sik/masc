@@ -4183,17 +4183,15 @@ let rec execute_slash ~now (m : Model.t) cmd =
               [ Cmd.Open_terminal_program (Cmd.Score_view { sources; index }) ]
             ))
 
+and submit_parsed_slash ~now (m : Model.t) parsed =
+  let drafts =
+    m.drafts |> Drafts.clear_current_draft_text |> Drafts.set_focus false
+  in
+  execute_slash ~now { m with drafts } parsed
+
 and submit_slash_text ~now (m : Model.t) trimmed =
   match Slash.parse trimmed with
-  | Ok parsed ->
-      let m_cleared =
-        {
-          m with
-          drafts =
-            m.drafts |> Drafts.clear_current_draft_text |> Drafts.set_focus false;
-        }
-      in
-      execute_slash ~now m_cleared parsed
+  | Ok parsed -> submit_parsed_slash ~now m parsed
   | Error err ->
       let msg =
         match err with
@@ -4225,7 +4223,7 @@ and submit_composer ~now ~mode (m : Model.t) =
   | Composer_popup.Composer_popup_slash { selected = None; _ }
   | Composer_popup.Composer_popup_mention { selected = None; _ } ->
       (missing_composer_choice ~now m, [])
-  | Composer_popup.Composer_popup_slash { query; items; selected = Some selected; navigated; _ } -> (
+  | Composer_popup.Composer_popup_slash ({ items; selected = Some selected; navigated; _ } as menu) -> (
       match List.nth_opt items selected with
       | Some { kind = Composer_popup.Popup_slash_cmd spec; _ } -> (
           match
@@ -4240,80 +4238,15 @@ and submit_composer ~now ~mode (m : Model.t) =
                     Drafts.set_current_text (spec.name ^ " " ^ args) m.drafts;
                 }
               , [] )
-          | Composer_popup.Use_choice ->
-              if Composer_popup.slash_spec_requires_arg spec then
-                ( {
-                    m with
-                    drafts = Drafts.set_current_text (spec.name ^ " ") m.drafts;
-                  }
-                , [] )
-              else submit_slash_text ~now m spec.name)
-      | Some { kind = Composer_popup.Popup_slash_arg { spec; full_text; _ }; _ } ->
-          let keep_bare_optional_arg =
-            String.equal (String.trim query) ""
-            && (not navigated)
-            &&
-            match spec.id with
-            | Slash.Cmd_wake
-            | Slash.Cmd_up
-            | Slash.Cmd_resume
-            | Slash.Cmd_pause
-            | Slash.Cmd_down ->
-                true
-            | Slash.Cmd_pulse
-            | Slash.Cmd_work
-            | Slash.Cmd_knowledge
-            | Slash.Cmd_keepers
-            | Slash.Cmd_runtime
-            | Slash.Cmd_infra
-            | Slash.Cmd_keeper
-            | Slash.Cmd_model
-            | Slash.Cmd_config
-            | Slash.Cmd_incidents
-            | Slash.Cmd_jump
-            | Slash.Cmd_voice
-            | Slash.Cmd_attach
-            | Slash.Cmd_detach
-            | Slash.Cmd_paste_image
-            | Slash.Cmd_play
-            | Slash.Cmd_stop
-            | Slash.Cmd_page
-            | Slash.Cmd_music
-            | Slash.Cmd_btw
-            | Slash.Cmd_discord_reply
-            | Slash.Cmd_queue
-            | Slash.Cmd_context
-            | Slash.Cmd_ctl
-            | Slash.Cmd_gate
-            | Slash.Cmd_exec
-            | Slash.Cmd_skill
-            | Slash.Cmd_prompt
-            | Slash.Cmd_preset
-            | Slash.Cmd_lane
-            | Slash.Cmd_addon
-            | Slash.Cmd_browser
-            | Slash.Cmd_tools
-            | Slash.Cmd_clear
-            | Slash.Cmd_theme
-            | Slash.Cmd_lang
-            | Slash.Cmd_help
-            | Slash.Cmd_account
-            | Slash.Cmd_restart
-            | Slash.Cmd_quit ->
-                false
-          in
+          | Composer_popup.Use_choice -> (
+              match Slash.parse spec.name with
+              | Ok parsed -> submit_parsed_slash ~now m parsed
+              | Error _ ->
+                  let drafts = Drafts.set_current_text (spec.name ^ " ") m.drafts in
+                  ({ m with drafts }, [])))
+      | Some { kind = Composer_popup.Popup_slash_arg { full_text; _ }; _ } ->
           let target_text =
-            if keep_bare_optional_arg then trimmed
-            else if
-              not navigated && selected = 0
-              && List.exists
-                   (fun (cand : Composer_popup.candidate) ->
-                     String.equal
-                       (String.lowercase_ascii cand.trigger)
-                       (String.lowercase_ascii trimmed))
-                   items
-            then trimmed
-            else full_text
+            Composer_popup.argument_popup_enter menu ~trimmed ~full_text
           in
           submit_slash_text ~now m target_text
       | Some { kind = Composer_popup.Popup_mention _; _ } | None -> (m, []))

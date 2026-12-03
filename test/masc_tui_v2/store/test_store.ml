@@ -26688,6 +26688,13 @@ let test_slash_popup_keeps_draft_arguments () =
         | _ -> None)
       (Cmd.flatten cmds)
   in
+  let text = "/tools\tfu" in
+  let completed, _ =
+    Update.step ~now:t0 (draft text ~cursor:(String.length text))
+      (Msg.Key_event (key Keymap.Input.Tab))
+  in
+  Alcotest.(check string) "Tab completes a pasted tab-separated argument"
+    "/tools full" (Drafts.current_draft completed.drafts).text;
   let at_word = draft "/down alpha" ~cursor:5 in
   (match Composer_popup.resolve at_word with
    | Composer_popup.Composer_popup_slash _ -> ()
@@ -26766,6 +26773,16 @@ let test_slash_popup_navigation_stays_with_its_query () =
         | _ -> None)
       (Cmd.flatten cmds)
   in
+  List.iter
+    (fun (text, cursor, expected) ->
+      let _, cmds = press (draft text cursor) Keymap.Input.Enter in
+      Alcotest.(check bool) "an untouched highlight keeps the typed Keeper"
+        true (lifecycle cmds = [ (expected, Wire_fleet.Keeper_shutdown) ]))
+    [ ("/down\talpha-dev", 8, "alpha-dev");
+      ("/down  alpha-new", 9, "alpha-new") ];
+  let bare_keeper, _ = press (draft "/keeper\t" 8) Keymap.Input.Enter in
+  Alcotest.(check bool) "Enter opens the Keeper palette for a bare command"
+    true (Option.equal Nav.equal_overlay bare_keeper.nav.overlay (Some Nav.Palette));
   let wake_choice = next (draft "/wake " 6) Keymap.Input.Down in
   let _, picked_cmds = press wake_choice Keymap.Input.Enter in
   Alcotest.(check bool) "Enter accepts an intentional Keeper choice in the same menu" true

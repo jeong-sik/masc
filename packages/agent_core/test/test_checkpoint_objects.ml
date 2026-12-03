@@ -1206,6 +1206,224 @@ let test_closing_refuses_an_open_message_it_cannot_prove () =
    | Ok (Some _) | Error _ -> Alcotest.fail "a head with no open message has nothing to close")
 ;;
 
+(* ── Saving onto the stored head ───────────────────────── *)
+
+let head_of (plan : O.plan) =
+  match O.head_of_string plan.head_bytes with
+  | Ok head -> head
+  | Error error -> Alcotest.fail (O.load_error_to_string error)
+;;
+
+(* A head with [closed] turns closed one save at a time and [open_messages]
+   after them, every object written to [store]. *)
+let stored_head ~store ~closed ~open_messages =
+  let plans, messages = close_turns ~store ~memo:(O.create_memo ()) closed in
+  let previous =
+    match List.rev plans with
+    | [] -> None
+    | (last : O.plan) :: (_ : O.plan list) -> Some last.head
+  in
+  let plan =
+    plan_ok ?previous (O.create_memo ()) O.Turn_continues (checkpoint (messages @ open_messages))
+  in
+  write store plan;
+  head_of plan
+;;
+
+let load_proven_ok store head =
+  match O.load_proven ~read_object:(read store) head with
+  | Ok loaded -> loaded
+  | Error error -> Alcotest.fail (O.load_error_to_string error)
+;;
+
+let boundary_name = function
+  | O.Turn_continues -> "continues"
+  | O.Turn_closes -> "closes"
+;;
+
+(* [plan_onto] plans what a save with a fresh memo plans over the same
+   head: the same content, head bytes and objects, and a head that loads
+   back the messages. Its objects are then in [store]. *)
+let check_onto_is_a_save ~label ~store ~onto proof boundary (cp : Checkpoint.t) =
+  let label what = Printf.sprintf "%s, turn %s: %s" label (boundary_name boundary) what in
+  match O.plan_onto ~read_object:(read store) ~onto proof boundary cp with
+  | Error error -> Alcotest.fail (label (O.onto_error_to_string error))
+  | Ok (planned : O.plan) ->
+    let saved = plan_ok ~previous:onto (O.create_memo ()) boundary cp in
+    Alcotest.(check string) (label "the content digest") (saved.content :> string)
+      (planned.content :> string);
+    Alcotest.(check string) (label "the head bytes") saved.head_bytes planned.head_bytes;
+    Alcotest.(check (list (pair string string))) (label "the objects") (digests saved.objects)
+      (digests planned.objects);
+    write store planned;
+    same_messages (label "the head loads back the messages") cp.messages (load_ok store planned);
+    planned
+;;
+
+let check_onto_refused ~label ~store ~onto proof boundary cp expected =
+  match O.plan_onto ~read_object:(read store) ~onto proof boundary cp with
+  | Error (O.Onto_refused refusal) -> Alcotest.(check bool) label true (expected refusal)
+  | Error ((O.Onto_unencodable _ | O.Onto_unreadable _) as error) ->
+    Alcotest.fail (label ^ ": " ^ O.onto_error_to_string error)
+  | Ok (_ : O.plan) -> Alcotest.fail (label ^ ": planned")
+;;
+
+let rec first_n n = function
+  | [] -> []
+  | message :: rest -> if n = 0 then [] else message :: first_n (n - 1) rest
+;;
+
+let replace_at index replacement messages =
+  List.mapi (fun at message -> if at = index then replacement else message) messages
+;;
+
+let rewrites_closed_turns ~diverges_at = function
+  | O.Onto_rewrites_closed_turns refused -> refused.diverges_at = diverges_at
+  | O.Onto_not_proven | O.Onto_objects_absent -> false
+;;
+
+(* Over heads with no closed turn, some, a segment's worth less one, a
+   segment, and a segment and more, each with no, one or three open
+   messages: appending, saving nothing new, cutting and changing the open
+   turn and changing the last closed turn the head names itself plan what a
+   save plans, and so does the next save onto the head written, from the
+   plan's proof. A change below that turn is refused. *)
+let test_onto_plans_what_a_save_plans () =
+  List.iter
+    (fun (closed, open_count) ->
+       let store = store () in
+       let open_messages = List.init open_count (fun index -> user (Printf.sprintf "open %d" index)) in
+       let onto = stored_head ~store ~closed ~open_messages in
+       let loaded, proof = load_proven_ok store onto in
+       let messages = loaded.messages in
+       let closed_end = 2 * closed in
+       let label what = Printf.sprintf "%d closed, %d open: %s" closed open_count what in
+       let changes =
+         [ "append", Some (messages @ [ user "new ask"; assistant "new answer" ])
+         ; "nothing new", Some messages
+         ]
+         @ (if open_count > 0
+            then [ "cut the open turn", Some (first_n (closed_end + open_count - 1) messages @ [ assistant "redo" ]) ]
+            else [])
+         @ (if open_count > 1
+            then [ "change an open message", Some (replace_at (closed_end + 1) (user "changed") messages) ]
+            else [])
+         @ (if closed > 0
+            then
+              [ ( "change the last closed turn"
+                , if List.is_empty onto.history.turns
+                  then None
+                  else Some (replace_at (closed_end - 1) (assistant "changed answer") messages) )
+              ]
+            else [])
+       in
+       List.iter
+         (fun (what, changed) ->
+            match changed with
+            | None ->
+              (* The last closed turn is in a segment, so the head names no
+                 turn of its own to write again. *)
+              let changed = replace_at (closed_end - 1) (assistant "changed answer") messages in
+              check_onto_refused ~label:(label what) ~store ~onto proof O.Turn_continues
+                (checkpoint changed) (rewrites_closed_turns ~diverges_at:(closed_end - 1))
+            | Some changed ->
+              List.iter
+                (fun boundary ->
+                   let label = label what in
+                   let planned =
+                     check_onto_is_a_save ~label ~store ~onto proof boundary (checkpoint changed)
+                   in
+                   let more = changed @ [ user "after" ] in
+                   ignore
+                     (check_onto_is_a_save ~label:(label ^ ", then onto it") ~store
+                        ~onto:planned.head planned.written O.Turn_closes (checkpoint more)
+                      : O.plan))
+                [ O.Turn_continues; O.Turn_closes ])
+         changes;
+       if closed > 1
+       then
+         check_onto_refused ~label:(label "change the first message") ~store ~onto proof
+           O.Turn_continues
+           (checkpoint (replace_at 0 (user "changed ask") messages))
+           (rewrites_closed_turns ~diverges_at:0))
+    (List.concat_map
+       (fun closed -> List.map (fun open_count -> closed, open_count) [ 0; 1; 3 ])
+       [ 0; 1; 3; O.turns_per_segment - 1; O.turns_per_segment; (2 * O.turns_per_segment) - 1 ])
+;;
+
+let test_onto_refuses_what_its_proof_does_not_name () =
+  let store = store () in
+  let onto = stored_head ~store ~closed:2 ~open_messages:[ user "open" ] in
+  let loaded, proof = load_proven_ok store onto in
+  let more = checkpoint (loaded.messages @ [ assistant "more" ]) in
+  let other = plan_ok ~previous:onto (O.create_memo ()) O.Turn_continues more in
+  write store other;
+  check_onto_refused ~label:"a head another save wrote since" ~store ~onto:other.head proof
+    O.Turn_continues more (function
+    | O.Onto_not_proven -> true
+    | O.Onto_objects_absent | O.Onto_rewrites_closed_turns _ -> false);
+  (match
+     O.plan_onto ~read_object:(read store) ~onto ~absent:[ List.hd onto.history.open_messages ]
+       proof O.Turn_continues more
+   with
+   | Error (O.Onto_refused O.Onto_objects_absent) -> ()
+   | Error _ | Ok _ -> Alcotest.fail "a head missing an object is refused");
+  (* The same values in other records are not the proven messages. *)
+  let copies = checkpoint (turn 1 @ turn 2 @ [ user "open"; assistant "more" ]) in
+  check_onto_refused ~label:"equal messages that are not the loaded ones" ~store ~onto proof
+    O.Turn_continues copies (rewrites_closed_turns ~diverges_at:0)
+;;
+
+(* A continuing turn reads nothing, a closing turn reads only the open
+   messages it bundles, and a change in the last closed turn reads only that
+   turn's bundle. *)
+let test_onto_reads_only_the_open_turn_or_the_last_bundle () =
+  let store = store () in
+  let onto = stored_head ~store ~closed:3 ~open_messages:[ user "a"; user "b"; user "c" ] in
+  let loaded, proof = load_proven_ok store onto in
+  let asked = ref [] in
+  let read_object digest =
+    asked := (digest : O.digest :> string) :: !asked;
+    read store digest
+  in
+  let reads boundary messages =
+    asked := [];
+    (match O.plan_onto ~read_object ~onto proof boundary (checkpoint messages) with
+     | Ok (_ : O.plan) -> ()
+     | Error error -> Alcotest.fail (O.onto_error_to_string error));
+    List.rev !asked
+  in
+  let digest_strings = List.map (fun (digest : O.digest) -> (digest :> string)) in
+  let appended = loaded.messages @ [ assistant "new" ] in
+  Alcotest.(check (list string)) "a continuing turn reads nothing" []
+    (reads O.Turn_continues appended);
+  Alcotest.(check (list string)) "a closing turn reads its open messages, in order"
+    (digest_strings onto.history.open_messages)
+    (reads O.Turn_closes appended);
+  let last_bundle = (List.nth onto.history.turns 2).bundle in
+  Alcotest.(check (list string)) "a change in the last closed turn reads its bundle"
+    (digest_strings [ last_bundle ])
+    (reads O.Turn_continues (replace_at 5 (assistant "changed") loaded.messages))
+;;
+
+let test_a_proof_keeps_no_message_alive () =
+  let store = store () in
+  let onto = stored_head ~store ~closed:1 ~open_messages:[ user (String.make 4096 'h') ] in
+  let witness = Weak.create 1 in
+  let[@inline never] prove () =
+    let loaded, proof = load_proven_ok store onto in
+    Weak.set witness 0 (Some (List.nth loaded.messages 2));
+    proof
+  in
+  let proof = prove () in
+  for _ = 1 to 8 do
+    Gc.full_major ()
+  done;
+  Alcotest.(check bool) "the proof keeps none of its messages" false (Weak.check witness 0);
+  Alcotest.(check int) "it still counts them" 3 (O.proof_message_count proof);
+  ignore (Sys.opaque_identity proof)
+;;
+
 let () =
   Alcotest.run "checkpoint_objects"
     [ ( "save and load"
@@ -1250,6 +1468,15 @@ let () =
             test_closing_reads_only_the_open_messages
         ; Alcotest.test_case "it refuses an open message it cannot prove" `Quick
             test_closing_refuses_an_open_message_it_cannot_prove
+        ] )
+    ; ( "saving onto the stored head"
+      , [ Alcotest.test_case "it plans what a save plans" `Quick test_onto_plans_what_a_save_plans
+        ; Alcotest.test_case "it refuses what its proof does not name" `Quick
+            test_onto_refuses_what_its_proof_does_not_name
+        ; Alcotest.test_case "it reads only the open turn or the last bundle" `Quick
+            test_onto_reads_only_the_open_turn_or_the_last_bundle
+        ; Alcotest.test_case "a proof keeps no message alive" `Quick
+            test_a_proof_keeps_no_message_alive
         ] )
     ; ( "refusals"
       , [ Alcotest.test_case "a load refuses what it cannot prove" `Quick

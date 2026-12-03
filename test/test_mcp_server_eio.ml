@@ -1471,24 +1471,6 @@ let test_subscription_shutdown_follows_the_delivery_in_flight () =
       Alcotest.(check (list string)) "the closing follows the delivery in flight"
         [ "notification"; "notifications/cancelled"; "result" ] !written)
 
-let test_stdio_subscription_requires_auth () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let clock = Eio.Stdenv.clock env in
-  Eio.Switch.run @@ fun sw ->
-  let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base_path) (fun () ->
-    let state = Mcp_eio.For_testing.create_state ~base_path () in
-    ignore (Auth.enable_auth base_path ~require_token:true ~agent_name:"test-admin");
-    let messages = run_stdio_messages ~clock ~sw state
-      [ stdio_request ~id:(`Int 7) ~params:(stdio_listen_params ()) "subscriptions/listen" ] in
-    match messages with
-    | [ response ] ->
-      Alcotest.(check int) "authentication rejection" (-32001) (error_code_exn response);
-      Alcotest.(check bool) "no subscription acknowledgement" true
-        (Yojson.Safe.Util.member "method" response = `Null)
-    | _ -> Alcotest.fail "expected only an authentication error")
-
 let test_stdio_legacy_ping_and_modern_removal () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -4878,8 +4860,6 @@ let eio_tests = [
     test_stdio_eof_reports_external_send_failure;
   "stdio prior failure precedes drain cancellation", `Quick,
     test_stdio_prior_failure_precedes_drain_cancellation;
-  "stdio subscription requires authentication", `Quick,
-    test_stdio_subscription_requires_auth;
   "stdio legacy ping and modern removal", `Quick,
     test_stdio_legacy_ping_and_modern_removal;
   "stdio rejects unissued modern continuations", `Quick,

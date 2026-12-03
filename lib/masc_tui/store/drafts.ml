@@ -713,17 +713,27 @@ let mark_sending ~now ~request_id t =
       else { m with state = Sending; updated_at = now })
     t
 
+let apply_queued_receipt ~now ~operation_id m =
+  match m.state with
+  | Sending | Queued | Confirming_delivery | No_operation_record ->
+      let operation_id =
+        match operation_id with Some _ -> operation_id | None -> m.operation_id
+      in
+      { m with operation_id; state = Queued; updated_at = now }
+  | Pending_processing | Interrupting | Delivered | Failed_retryable _ -> m
+
 let mark_queued ~now ~request_id ~operation_id t =
-  update_tx ~request_id
-    (fun m ->
-      match m.state with
-      | Sending | Queued | Confirming_delivery | No_operation_record ->
-          let operation_id =
-            match operation_id with Some _ -> operation_id | None -> m.operation_id
-          in
-          { m with operation_id; state = Queued; updated_at = now }
-      | Pending_processing | Interrupting | Delivered | Failed_retryable _ -> m)
-    t
+  update_tx ~request_id (apply_queued_receipt ~now ~operation_id) t
+
+let recover_queued_operations ~now ~requested_at ~keeper ~is_queued t =
+  let recover (tx : pending_message) =
+    if tx.state = No_operation_record && String.equal tx.keeper keeper
+       && Clock.Mono.compare requested_at tx.updated_at >= 0 then
+      let id = Option.value tx.operation_id ~default:tx.request_id in
+      if is_queued id then apply_queued_receipt ~now ~operation_id:(Some id) tx else tx
+    else tx
+  in
+  { t with pending_txs = List.map recover t.pending_txs }
 
 let mark_accepted ~now ~request_id ~operation_id t =
   update_tx ~request_id

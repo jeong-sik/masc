@@ -1689,15 +1689,14 @@ let apply_http_reply ~now (m : Model.t) reply =
           (* A later inventory can positively identify a submission whose exact
              lookup previously found no operation. Replayed rows from an older
              read cannot displace that newer absence observation. *)
-          let recorded = List.fold_left (fun ids (operation : Wire_fleet.chat_operation) ->
-              Fleet_store.String_set.add (Keeper_chat_operation.Operation_id.to_string operation.id) ids)
-              Fleet_store.String_set.empty operations in
-          let drafts = List.fold_left (fun drafts (tx : Drafts.pending_message) ->
-              let id = Option.value tx.operation_id ~default:tx.request_id in
-              if tx.state = Drafts.No_operation_record && Clock.Mono.compare requested_at tx.updated_at >= 0
-                 && Fleet_store.String_set.mem id recorded
-              then Drafts.mark_queued ~now ~request_id:tx.request_id ~operation_id:(Some id) drafts
-              else drafts) m.drafts (Drafts.pending_txs_for_keeper ~keeper m.drafts) in
+          let drafts = match operations with
+            | [] -> m.drafts
+            | _ :: _ ->
+                let recorded = List.fold_left (fun ids (operation : Wire_fleet.chat_operation) ->
+                  Fleet_store.String_set.add (Keeper_chat_operation.Operation_id.to_string operation.id) ids)
+                  Fleet_store.String_set.empty operations in
+                Drafts.recover_queued_operations ~now ~requested_at ~keeper
+                  ~is_queued:(fun id -> Fleet_store.String_set.mem id recorded) m.drafts in
           { m with drafts; fleet = Fleet_store.set_chat_queue ~keeper { operations; running_batch; read } m.fleet } in
         (match result with
          | None ->

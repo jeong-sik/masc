@@ -52,13 +52,36 @@ val invite_page
     where the person uses their subscriptions, Keepers and tokens, and signs
     out. When the server does not give the console (a 503 while the dashboard
     bundle cannot be read), the page stays, says so, and offers the sign-out
-    ([POST /auth/logout]) in its place. *)
+    ([POST /auth/logout]) in its place.
+
+    [local_operator] is whether the request came from this computer and the
+    local operator may sign in ({!Login_routes.local_operator_available}).
+    The page then first says to run [masc dashboard], and where the key is
+    for the dashboard's own form. A server with neither a GitHub nor a Google
+    login then shows no login form and does not send the person to the
+    operator (RFC sign-in-after-rbac 3.2). *)
 val home_page
   :  ?return_to:string
   -> ?cookie_transport:Authz_browser_request.cookie_transport_status
+  -> local_operator:bool
   -> google:bool
   -> nonce:Csp_nonce.t
   -> github:bool
+  -> unit
+  -> Login_routes.answer
+
+(** [GET /auth/local] ({!Login_routes.local_link_page_path}), the page that
+    [masc dashboard] opens with a one-time code in the fragment. Its script
+    takes the code out of the address and sends it as [{"link": ...}] to
+    [POST /api/v1/auth/local-login]. On a 200 it reads [/auth/session] and
+    goes on to [/dashboard] when the browser kept the cookie; a browser that
+    dropped it (Safari over plain http) is told to open the link in another.
+    Any other answer leaves the page saying what to do, which for a used or
+    expired code is to run [masc dashboard] again. [cookie_transport] adds
+    the note on [Secure] cookies over plain http, as on the other pages. *)
+val local_link_page
+  :  ?cookie_transport:Authz_browser_request.cookie_transport_status
+  -> nonce:Csp_nonce.t
   -> unit
   -> Login_routes.answer
 

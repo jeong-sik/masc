@@ -192,6 +192,38 @@ let write_pat ~base_path pat =
     (Authz_credential_token.Pat.to_string pat ^ "\n")
 ;;
 
+let link_page_filename = "local-operator-link.html"
+
+let attribute_text value =
+  String.concat
+    ""
+    (List.map
+       (function
+         | '&' -> "&amp;"
+         | '<' -> "&lt;"
+         | '>' -> "&gt;"
+         | '"' -> "&quot;"
+         | '\'' -> "&#39;"
+         | c -> String.make 1 c)
+       (List.of_seq (String.to_seq value)))
+;;
+
+let write_link_page ~base_path ~url =
+  let url = attribute_text url in
+  write_private_file
+    ~base_path
+    ~filename:link_page_filename
+    (String.concat
+       "\n"
+       [ "<!DOCTYPE html>"
+       ; "<meta charset=\"utf-8\">"
+       ; Printf.sprintf "<meta http-equiv=\"refresh\" content=\"0;url=%s\">" url
+       ; "<title>MASC</title>"
+       ; Printf.sprintf "<p><a href=\"%s\">MASC 대시보드 열기</a></p>" url
+       ; ""
+       ])
+;;
+
 type verify_error =
   | Key_absent
   | Key_unreadable of string

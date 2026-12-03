@@ -171,8 +171,8 @@ let parse raw =
        { status; headers = List.map header lines; body })
 ;;
 
-let open_exchange ~authority router ~meth ~path ~headers ~body =
-  Server_request_authority.with_current authority (fun () ->
+let open_exchange ?peer_is_loopback ~authority router ~meth ~path ~headers ~body =
+  Server_request_authority.with_current ?peer_is_loopback authority (fun () ->
     let output = Buffer.create 1024 in
     let connection =
       Httpun.Server_connection.create (fun reqd -> Http.Router.dispatch router (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd))
@@ -807,6 +807,72 @@ let the_preview_follows_a_login () =
            (Ok Account_page_reading.Closed)
            (login_of page.body))
        [ "/"; "/accounts/invite" ]);
+    (* On the computer of the server, with no GitHub or Google login, the home
+       page sends the person to masc dashboard and has no login form to press. *)
+    (let local =
+       Masc.Auth_preview.home_page
+         ~local_operator:true
+         ~google:false
+         ~nonce:(Csp_nonce.draw ())
+         ~github:false
+         ()
+     in
+     Alcotest.check
+       Account_page_reading.outcome
+       "no GitHub form beside the local operator's path"
+       (Error Account_page_reading.No_form)
+       (login_of local.Login_routes.body);
+     Alcotest.(check bool)
+       "the home page names the command"
+       true
+       (contains ~sub:"<code>masc dashboard</code>" local.Login_routes.body));
+    (* The page of a sign-in link is served to anyone; a link is issued only
+       to a request from this computer, which this one is not. *)
+    Alcotest.(check int)
+      "the page of a sign-in link"
+      200
+      (send (fresh_browser ()) router ~meth:"GET" ~path:Login_routes.local_link_page_path).status;
+    Alcotest.(check int)
+      "no sign-in link for a peer off this computer"
+      403
+      (send
+         ~headers:[ "Content-Type", "application/json" ]
+         ~body:{|{"key":"x"}|}
+         (fresh_browser ())
+         router
+         ~meth:"POST"
+         ~path:Login_routes.local_login_links_path)
+        .status;
+    (* From this computer the route reads the body: a key this installation
+       does not hold is the 404 of an absent key, where an unread body would
+       be the 400 of a body that is not {"key"}. And / offers masc dashboard
+       only where the local operator can sign in, which needs that key. *)
+    (let from_this_computer ~meth ~path ~headers ~body =
+       let output, drain =
+         open_exchange ~peer_is_loopback:true ~authority router ~meth ~path ~headers ~body
+       in
+       ignore (drain () : bool);
+       parse (Buffer.contents output)
+     in
+     Alcotest.(check int)
+       "a link asked from this computer without a key"
+       404
+       (from_this_computer
+          ~meth:"POST"
+          ~path:Login_routes.local_login_links_path
+          ~headers:[ "Content-Type", "application/json" ]
+          ~body:{|{"key":"x"}|})
+         .status;
+     let home_here = from_this_computer ~meth:"GET" ~path:"/" ~headers:[] ~body:"" in
+     Alcotest.(check bool)
+       "no masc dashboard without a key"
+       false
+       (contains ~sub:"masc dashboard" home_here.body);
+     Alcotest.check
+       Account_page_reading.outcome
+       "the GitHub login stays"
+       (Ok Account_page_reading.Open)
+       (login_of home_here.body));
     Alcotest.(check string)
       "nobody yet"
       ("401 " ^ Masc.Auth_gate.reason_to_string Masc.Auth_gate.Credential_required)

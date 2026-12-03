@@ -577,6 +577,8 @@ let session t ~reads_shared_source request =
 (* ---- loopback local-operator login ---- *)
 
 let local_login_path = "/api/v1/auth/local-login"
+let local_login_links_path = "/api/v1/auth/local-login-links"
+let local_link_page_path = "/auth/local"
 
 let is_json_content_type = function
   | None -> false
@@ -589,13 +591,34 @@ let is_json_content_type = function
     String.equal (String.lowercase_ascii (String.trim media_type)) "application/json"
 ;;
 
-let key_of_local_login_body body =
+(* What a local-login is asked with: the key of the installation, or a code
+   that [local_login_link] gave for that key (RFC sign-in-after-rbac 3.1). *)
+type local_credential =
+  | Key of string
+  | Link of string
+
+let one_string_member body =
   match Yojson.Safe.from_string body with
-  | exception Yojson.Json_error (_ : string) -> Error {|the body must be {"key": "..."}|}
-  | `Assoc [ ("key", `String candidate) ] ->
-    let trimmed = String.trim candidate in
-    if String.equal trimmed "" then Error {|the body must be {"key": "..."}|} else Ok trimmed
-  | _ -> Error {|the body must be {"key": "..."}|}
+  | exception Yojson.Json_error (_ : string) -> None
+  | `Assoc [ (name, `String value) ] ->
+    (match String.trim value with
+     | "" -> None
+     | trimmed -> Some (name, trimmed))
+  | _ -> None
+;;
+
+let key_of_local_login_body body =
+  match one_string_member body with
+  | Some ("key", key) -> Ok key
+  | Some ((_ : string), (_ : string)) | None -> Error {|the body must be {"key": "..."}|}
+;;
+
+let local_credential_of_body body =
+  match one_string_member body with
+  | Some ("key", key) -> Ok (Key key)
+  | Some ("link", code) -> Ok (Link code)
+  | Some ((_ : string), (_ : string)) | None ->
+    Error {|the body must be {"key": "..."} or {"link": "..."}|}
 ;;
 
 let active_local_operator_admin (state : Authz_state.t) =
@@ -622,7 +645,15 @@ let local_operator_available t ~base_path =
   Option.is_some (active_local_operator_admin state) && Authz_local_operator.has_key ~base_path
 ;;
 
-let local_login t ~base_path ~is_loopback_peer ~origin ~content_type ~session_cookie ~body =
+let not_an_active_local_operator =
+  "local operator principal is disabled, blocked, or no longer an Admin"
+;;
+
+let local_login_disabled = "local operator login is not enabled on this installation"
+
+(* Both local routes take a request from this computer only, from no page of
+   another origin, and with a JSON body. *)
+let local_request ~is_loopback_peer ~origin ~content_type continue =
   if not is_loopback_peer
   then json_refused Forbidden "local operator login is only allowed from a loopback connection"
   else (
@@ -631,69 +662,110 @@ let local_login t ~base_path ~is_loopback_peer ~origin ~content_type ~session_co
     | Q.Same_origin | Q.No_origin ->
       if not (is_json_content_type content_type)
       then json_refused Bad_request "Content-Type must be application/json"
-      else (
-        match key_of_local_login_body body with
-        | Error detail -> json_refused Bad_request detail
-        | Ok candidate ->
-          (match Authz_zone.read t.zone with
-           | Error uncertain -> zone_uncertain uncertain
-           | Ok trusted ->
-             let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-             (match Authz_local_operator.verify_key ~base_path candidate with
-              | Error Authz_local_operator.Key_absent ->
-                json_refused Not_found "local operator login is not enabled on this installation"
-              | Error (Authz_local_operator.Key_unreadable detail) ->
-                Log.Auth.warn "local-login: local operator key unreadable: %s" detail;
-                json_refused Unavailable "local operator key cannot be read"
-              | Error Authz_local_operator.Key_mismatch ->
-                json_refused Unauthorized "invalid local operator key"
-              | Ok () ->
-                (match active_local_operator_admin state with
-                 | None ->
-                   json_refused
-                     Forbidden
-                     "local operator principal is disabled, blocked, or no longer an Admin"
-                 | Some user_id ->
-                   let now_ms = ms_of (t.now ()) in
-                   (match session_of_browser t ~now_ms session_cookie with
-                    | Error failure ->
-                      json_refused failure "several session cookies came with the request"
-                    | Ok replaces ->
-                      let replaces = Option.bind replaces (still_acting t ~now_ms) in
-                      let issued =
-                        match Bs.issue t.zone ~user_id ~draw:t.draw ~replaces with
-                        | Ok cookie -> Ok cookie
-                        | Error (Bs.Commit_failed _) as first_err ->
-                          (match replaces with
-                           | Some old_sid
-                             when Option.is_none (still_acting t ~now_ms:(ms_of (t.now ())) old_sid) ->
-                             Bs.issue t.zone ~user_id ~draw:t.draw ~replaces:None
-                           | Some _ | None -> first_err)
-                        | Error (Bs.Id_not_drawn _ | Bs.Body_not_built _) as err -> err
-                      in
-                      (match issued with
-                       | Error error ->
-                         json_refused (issue_failure error) (Bs.error_to_string error)
-                       | Ok cookie ->
-                         let expires_at_ms =
-                           let sessions =
-                             (Authz_zone.snapshot t.zone).Authz_zone.state.Authz_state.sessions
-                           in
-                           match Authz_session_state.find sessions (Bs.Cookie.session_id cookie) with
-                           | Some session ->
-                             session.Authz_session_state.issued_at_ms
-                             + Authz_session_state.lifetime_ms
-                           | None -> now_ms + Authz_session_state.lifetime_ms
-                         in
-                         (* Emit the raw session cookie ONLY in HttpOnly Set-Cookie,
-                            never in the JSON response body. *)
-                         json
-                           ~cookies:[ Q.set_session_cookie cookie ]
-                           Ok_200
-                           [ "user_id", `String (Authz_types.User_id.to_string user_id)
-                           ; "expires_at_ms", `Int expires_at_ms
-                           ; "csrf_token", `String (Bs.csrf_token cookie)
-                           ])))))))
+      else continue ())
+;;
+
+let with_trusted_state t continue =
+  match Authz_zone.read t.zone with
+  | Error uncertain -> zone_uncertain uncertain
+  | Ok trusted -> continue (trusted :> Authz_zone.snapshot).Authz_zone.state
+;;
+
+let with_verified_key ~base_path candidate continue =
+  match Authz_local_operator.verify_key ~base_path candidate with
+  | Error Authz_local_operator.Key_absent -> json_refused Not_found local_login_disabled
+  | Error (Authz_local_operator.Key_unreadable detail) ->
+    Log.Auth.warn "local-login: local operator key unreadable: %s" detail;
+    json_refused Unavailable "local operator key cannot be read"
+  | Error Authz_local_operator.Key_mismatch -> json_refused Unauthorized "invalid local operator key"
+  | Ok () -> continue ()
+;;
+
+let with_local_key ~base_path continue =
+  if Authz_local_operator.has_key ~base_path
+  then continue ()
+  else json_refused Not_found local_login_disabled
+;;
+
+let with_redeemed_link t ~links code continue =
+  match Local_login_link.redeem links ~now_ms:(ms_of (t.now ())) code with
+  | Local_login_link.Redeemed -> continue ()
+  | Local_login_link.Expired ->
+    json_refused Unauthorized "the sign-in link expired; run masc dashboard again"
+  | Local_login_link.Unknown ->
+    json_refused Unauthorized "the sign-in link is unknown or was used already; run masc dashboard again"
+;;
+
+(* The session of the local operator, which [Set-Cookie] alone carries: the
+   JSON names the person and the CSRF token, never the cookie. [admit] runs
+   after the Admin and session-cookie checks, so a request those refuse keeps
+   its link. A session that then fails to be written has spent it. *)
+let issue_local_session t ~state ~session_cookie ~admit =
+  match active_local_operator_admin state with
+  | None -> json_refused Forbidden not_an_active_local_operator
+  | Some user_id ->
+    let now_ms = ms_of (t.now ()) in
+    (match session_of_browser t ~now_ms session_cookie with
+     | Error failure -> json_refused failure "several session cookies came with the request"
+     | Ok replaces ->
+       admit @@ fun () ->
+       let replaces = Option.bind replaces (still_acting t ~now_ms) in
+       let issued =
+         match Bs.issue t.zone ~user_id ~draw:t.draw ~replaces with
+         | Ok cookie -> Ok cookie
+         | Error (Bs.Commit_failed _) as first_err ->
+           (match replaces with
+            | Some old_sid when Option.is_none (still_acting t ~now_ms:(ms_of (t.now ())) old_sid) ->
+              Bs.issue t.zone ~user_id ~draw:t.draw ~replaces:None
+            | Some _ | None -> first_err)
+         | Error (Bs.Id_not_drawn _ | Bs.Body_not_built _) as err -> err
+       in
+       (match issued with
+        | Error error -> json_refused (issue_failure error) (Bs.error_to_string error)
+        | Ok cookie ->
+          let expires_at_ms =
+            let sessions = (Authz_zone.snapshot t.zone).Authz_zone.state.Authz_state.sessions in
+            match Authz_session_state.find sessions (Bs.Cookie.session_id cookie) with
+            | Some session -> session.Authz_session_state.issued_at_ms + Authz_session_state.lifetime_ms
+            | None -> now_ms + Authz_session_state.lifetime_ms
+          in
+          json
+            ~cookies:[ Q.set_session_cookie cookie ]
+            Ok_200
+            [ "user_id", `String (Authz_types.User_id.to_string user_id)
+            ; "expires_at_ms", `Int expires_at_ms
+            ; "csrf_token", `String (Bs.csrf_token cookie)
+            ]))
+;;
+
+let local_login t ~links ~base_path ~is_loopback_peer ~origin ~content_type ~session_cookie ~body =
+  local_request ~is_loopback_peer ~origin ~content_type (fun () ->
+    match local_credential_of_body body with
+    | Error detail -> json_refused Bad_request detail
+    | Ok credential ->
+      with_trusted_state t (fun state ->
+        match credential with
+        | Key candidate ->
+          with_verified_key ~base_path candidate (fun () ->
+            issue_local_session t ~state ~session_cookie ~admit:(fun issue -> issue ()))
+        | Link code ->
+          with_local_key ~base_path (fun () ->
+            issue_local_session t ~state ~session_cookie ~admit:(with_redeemed_link t ~links code))))
+;;
+
+let local_login_link t ~links ~base_path ~is_loopback_peer ~origin ~content_type ~body =
+  local_request ~is_loopback_peer ~origin ~content_type (fun () ->
+    match key_of_local_login_body body with
+    | Error detail -> json_refused Bad_request detail
+    | Ok candidate ->
+      with_trusted_state t (fun state ->
+        with_verified_key ~base_path candidate (fun () ->
+          match active_local_operator_admin state with
+          | None -> json_refused Forbidden not_an_active_local_operator
+          | Some (_ : Authz_types.User_id.t) ->
+            let code = t.draw () in
+            let expires_at_ms = Local_login_link.issue links ~now_ms:(ms_of (t.now ())) code in
+            json Ok_200 [ "code", `String code; "expires_at_ms", `Int expires_at_ms ])))
 ;;
 
 let json status fields = json status fields

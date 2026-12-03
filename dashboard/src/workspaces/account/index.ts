@@ -119,7 +119,7 @@ function SignInGate({
           <span class="ap-eyebrow">OPERATOR SIGN IN</span>
           <h2 class="ap-card-title">Sign in to MASC</h2>
           <p class="ap-card-sub">
-            Authenticate to start an HttpOnly same-origin browser session protected by CSRF headers.
+            Sign in to watch and steer the Keepers of this workspace.
           </p>
         </div>
       </header>
@@ -144,18 +144,23 @@ function SignInGate({
         `}
 
         ${localOperator && html`
+          <p class="ap-muted" data-testid="local-operator-login-hint">
+            On the computer that runs this server, run <code>masc dashboard</code> in a terminal:
+            it opens this page signed in. Or paste the contents of the workspace's
+            <code>.masc/auth/local-operator.key</code> file below.
+          </p>
           <form
             class="ap-form-row"
             data-testid="local-operator-login-form"
             onSubmit=${(e: Event) => { void handleLocalLogin(e) }}
           >
             <label class="ap-field ap-field--grow">
-              <span>Local Operator Key (Loopback Only)</span>
+              <span>Local operator key</span>
               <input
                 type="password"
                 class="ap-input mono"
                 autocomplete="current-password"
-                placeholder="Paste local-operator.key secret…"
+                placeholder="Contents of .masc/auth/local-operator.key"
                 value=${operatorKey}
                 disabled=${submitting}
                 onInput=${(e: Event) => {

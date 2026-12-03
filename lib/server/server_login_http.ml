@@ -289,6 +289,7 @@ let access = Server_route.Self_authenticated Route_access.Browser_session
 let google_callback_path = "/auth/oidc/callback"
 let github_callback_path = "/auth/github/callback"
 let local_login_path = Login_routes.local_login_path
+let local_login_links_path = Login_routes.local_login_links_path
 
 let add_routes ~reads_shared_source t router =
   router
@@ -577,43 +578,70 @@ let person_mcp (t : R.t) ~env ~base_path request reqd =
     reqd
 ;;
 
-let local_login (t : R.t) ~base_path request reqd =
+(* The local routes take a request whose peer and Host are both this
+   computer. Another request is refused before its body is read. *)
+let local_peer request_authority =
+  Server_request_authority.current_peer_is_loopback ()
+  && Host_address.is_loopback_host (Server_request_authority.host request_authority)
+;;
+
+let local_route answer request reqd =
   with_authority reqd (fun request_authority ->
-    let is_loopback_peer =
-      Server_request_authority.current_peer_is_loopback ()
-      && Host_address.is_loopback_host (Server_request_authority.host request_authority)
+    let is_loopback_peer = local_peer request_authority in
+    let answer =
+      answer
+        ~is_loopback_peer
+        ~origin:(origin_of ~request_authority request)
+        ~content_type:(Http.Request.header request "content-type")
+        ~session_cookie:(session_cookies request)
     in
     if not is_loopback_peer
-    then
-      respond
-        reqd
-        (R.local_login
-           t
-           ~base_path
-           ~is_loopback_peer:false
-           ~origin:(origin_of ~request_authority request)
-           ~content_type:(Http.Request.header request "content-type")
-           ~session_cookie:(session_cookies request)
-           ~body:"")
-    else
-      with_body reqd (fun body ->
-        respond
-          reqd
-          (R.local_login
-             t
-             ~base_path
-             ~is_loopback_peer:true
-             ~origin:(origin_of ~request_authority request)
-             ~content_type:(Http.Request.header request "content-type")
-             ~session_cookie:(session_cookies request)
-             ~body)))
+    then respond reqd (answer ~body:"")
+    else with_body reqd (fun body -> respond reqd (answer ~body)))
+;;
+
+let local_login (t : R.t) ~links ~base_path =
+  local_route (fun ~is_loopback_peer ~origin ~content_type ~session_cookie ~body ->
+    R.local_login t ~links ~base_path ~is_loopback_peer ~origin ~content_type ~session_cookie ~body)
+;;
+
+let local_login_link (t : R.t) ~links ~base_path =
+  local_route
+    (fun ~is_loopback_peer ~origin ~content_type ~session_cookie:(_ : Q.session_cookies) ~body ->
+       R.local_login_link t ~links ~base_path ~is_loopback_peer ~origin ~content_type ~body)
+;;
+
+(* [/] offers the local operator's path only to a request from this
+   computer, the one place where [masc dashboard] can open a link. *)
+let home (t : R.t) ~base_path request reqd =
+  let local_operator =
+    match Server_request_authority.current () with
+    | Some request_authority ->
+      local_peer request_authority && R.local_operator_available t ~base_path
+    | None -> false
+  in
+  page (Auth_preview.home_page ~local_operator) t request reqd
+;;
+
+let local_link_page (_ : R.t) (_ : Httpun.Request.t) reqd =
+  respond
+    reqd
+    (Auth_preview.local_link_page
+       ?cookie_transport:
+         (Option.map cookie_transport_of_authority (Server_request_authority.current ()))
+       ~nonce:(Csp_nonce.draw ())
+       ())
 ;;
 
 let add_person_routes t ~env ~base_path router =
+  (* The codes of [masc dashboard] live as long as this router: one server. *)
+  let links = Local_login_link.create () in
   router
-  |> Server_route.get Server_route.Always_public "/" (page Auth_preview.home_page t)
+  |> Server_route.get Server_route.Always_public "/" (home t ~base_path)
   |> Server_route.get Server_route.Always_public Authz_activation.invitation_path (page Auth_preview.invite_page t)
-  |> Server_route.post access local_login_path (local_login t ~base_path)
+  |> Server_route.get Server_route.Always_public Login_routes.local_link_page_path (local_link_page t)
+  |> Server_route.post access local_login_path (local_login t ~links ~base_path)
+  |> Server_route.post access local_login_links_path (local_login_link t ~links ~base_path)
   |> Server_route.get access whoami_path (whoami t)
   |> Server_route.get access Auth_preview.provider_accounts_path (provider_accounts t ~base_path)
   |> Server_route.get access Server_person_integrations.path (integrations t ~base_path)

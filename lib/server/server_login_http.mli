@@ -74,9 +74,15 @@ val cookie_transport_of_authority
 
 (** The pages and the routes of a person (plan, preview scope P3, and
     S1a-3b), on top of {!add_routes}:
-    - [GET /] and [GET /accounts/invite], the pages of {!Auth_preview}, open
-      ([Always_public]); each page gets a fresh nonce
-      ({!Csp_nonce.draw})
+    - [GET /], [GET /accounts/invite] and [GET /auth/local], the pages of
+      {!Auth_preview}, open ([Always_public]); each page gets a fresh nonce
+      ({!Csp_nonce.draw}). [/] offers the local operator's sign-in only to a
+      request whose peer and Host are this computer
+    - [POST /api/v1/auth/local-login] and
+      [POST /api/v1/auth/local-login-links], the loopback sign-in of the
+      local operator ({!Login_routes.local_login},
+      {!Login_routes.local_login_link}). The two share one table of one-time
+      codes, made here, so a code lives as long as this server
     - [GET /api/v1/auth/whoami], judged by {!Auth_gate.decide} on one
       snapshot of the zone. It reads every [Authorization] and
       [x-masc-internal-token] field and every session cookie, so two of them

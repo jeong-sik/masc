@@ -78,24 +78,30 @@ def tui_words(text: str) -> tuple[tuple[str, str], ...]:
     return tuple(pairs)
 
 
-def ts_function_words(text: str, relative: str, signature: str) -> tuple[str, ...]:
-    """The words compared with `h ===` in the function that starts at [signature]."""
+def ts_function_words(
+    text: str, relative: str, signature: str, health_binding: str = _TS_HEALTH_BINDING
+) -> tuple[str, ...]:
+    """The words compared with the local health value in the named function."""
     first = text.find(signature)
-    binding = text.find(_TS_HEALTH_BINDING, first) if first >= 0 else -1
-    close = text.find("\n}", binding) if binding >= 0 else -1
-    if close < 0:
+    body = text.find("): boolean {", first) if first >= 0 else -1
+    close = text.find("\n}", body) if body >= 0 else -1
+    binding = text.find(health_binding, body, close) if close >= 0 else -1
+    if binding < 0:
         raise AnchorMoved(f"{relative}: {signature}")
-    words = tuple(re.findall(r"\bh === '([a-z_]+)'", text[binding:close]))
+    words = tuple(re.findall(r"\bh (?:===|!==) '([a-z_]+)'", text[binding:close]))
     if not words:
-        raise AnchorMoved(f"{relative}: no `h ===` comparison in {signature}")
+        raise AnchorMoved(f"{relative}: no health comparison in {signature}")
     return words
 
 
 def pulse_words(text: str) -> tuple[str, ...]:
-    words = tuple(re.findall(r"\.health\.toLowerCase\(\) === '([a-z_]+)'", text))
-    if not words:
+    severity = re.findall(r"severity: k\.health\.toLowerCase\(\) === '([a-z_]+)'", text)
+    if not severity:
         raise AnchorMoved(f"{PULSE_FILE}: no `.health.toLowerCase() ===` comparison")
-    return words
+    binding = "const h = keeper.health.toLowerCase()"
+    resting = ts_function_words(text, PULSE_FILE, "export function isKeeperPathResting(", binding)
+    active = ts_function_words(text, PULSE_FILE, "export function isKeeperActive(", binding)
+    return tuple(dict.fromkeys((*severity, *resting, *active)))
 
 
 def dashboard_fills(text: str) -> tuple[str, ...]:

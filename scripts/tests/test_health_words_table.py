@@ -61,7 +61,16 @@ DIAGNOSTICS = '''export function isKeeperHealthFailing(k: {
 }
 '''
 
-PULSE = "severity: k.health.toLowerCase() === 'degraded' ? 'warn' : 'critical',\n"
+PULSE = '''export function isKeeperPathResting(keeper: PulseKeeperRow): boolean {
+  const h = keeper.health.toLowerCase()
+  return h !== 'offline' && keeper.phase !== 'stopped'
+}
+export function isKeeperActive(keeper: PulseKeeperRow): boolean {
+  const h = keeper.health.toLowerCase()
+  return h === 'healthy' || h === 'working' || keeper.status === 'running'
+}
+severity: k.health.toLowerCase() === 'degraded' ? 'warn' : 'critical',
+'''
 ROSTER = "health: asStr(raw.health) ?? (issue ? 'failing' : 'unknown'),\n"
 
 
@@ -101,7 +110,7 @@ class HealthWordsTableTest(unittest.TestCase):
         )
         self.assertEqual(readings.group_bar, ("unhealthy", "degraded"))
         self.assertEqual(readings.diagnostics, ("failing", "crashed"))
-        self.assertEqual(readings.pulse, ("degraded",))
+        self.assertEqual(readings.pulse, ("degraded", "offline", "healthy", "working"))
         self.assertEqual(readings.dashboard_fills, ("failing", "unknown"))
 
     def test_counts_the_words_a_reader_takes_that_the_server_never_emits(self) -> None:

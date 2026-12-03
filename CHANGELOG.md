@@ -145,6 +145,7 @@
 - Count native Ollama cache hits once in input usage and measure prompt throughput from newly evaluated tokens in both streamed and non-streamed responses (#56972).
 - An interruption during Keeper checkpoint history deletion stops the batch and preserves the remaining archives. (#56976)
 - The TUI shows a submission as queued when a received queue page confirms it, even if the following page fails before the screen updates. (#56978)
+- Load additional Discord servers and channels when setting a binding, and format World Memory timeline dates in the Dashboard language. (#56986)
 
 ### Internal
 
@@ -398,6 +399,8 @@
   (#56875).
 - Token samples now identify each turn's transport attempts in CLI output and runtime telemetry, including failures and interrupted calls (#56965).
 - The result of a `Read`, `Grep`, `Edit` or `Write` that named another endpoint carries `remote_endpoint` with that name, the key an `Execute` result already uses. A call that names nothing, or spells out the Keeper's own endpoint, answers as before (#56962).
+- Music Studio publishes Dashboard and terminal editor diagnostics through the Music Lane, including Cubase inspection results, note drags and save conflicts (#56981).
+- Board post and comment write receipts include their stored UTC creation time for direct citation (#57001).
 
 ### Removed
 

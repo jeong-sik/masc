@@ -1152,6 +1152,17 @@ export interface GateResolvedAuditRow {
   readonly resolvedAt: string
 }
 
+export interface ScheduleFailureItem {
+  readonly scheduleId: string
+  readonly scheduleInstanceId: string | null
+  readonly attemptId: string | null
+  readonly summary: string | null
+  readonly target: string | null
+  readonly error: string
+  readonly failedAt: string | null
+  readonly failureLabel: string
+}
+
 /** `waitingSinceMs` is when the item began to wait, in ms since the epoch,
  *  and null when its row carries no time to count from. */
 export type InboxEntry =
@@ -1159,6 +1170,7 @@ export type InboxEntry =
   | { readonly kind: 'keeper_ask'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: KeeperAskItem }
   | { readonly kind: 'channel_gate'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: GatePendingItem }
   | { readonly kind: 'goal_confirmation'; readonly key: string; readonly waitingSinceMs: null; readonly goal: GoalItem }
+  | { readonly kind: 'schedule_failure'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: ScheduleFailureItem }
 
 // ── 4. Candle Ledger & Decimal-String Milli Parsers (`#36`) ───────────────
 

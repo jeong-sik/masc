@@ -1802,6 +1802,100 @@ let test_automatic_world_recall () =
     (Yojson.Safe.equal (`List []) (member "events" mismatched))
 ;;
 
+let test_exact_reply_request_evidence () =
+  with_fixture @@ fun ~base_path ~router ~fx ~admin ~worker ->
+  let open Yojson.Safe.Util in
+  let module Chat = Keeper_chat_store in
+  let config = Workspace.default_config base_path in
+  let trace_id = "exact-chat-reply" in
+  let turn = Ids.Turn_ref.make ~trace_id ~absolute_turn:7 in
+  let capture ~absolute_turn node =
+    let wire : Llm_provider.Request_wire_observer.observation =
+      { phase = Pre_dispatch_serialization; capture_id = None
+      ; provider = "fixture-provider"; model = "fixture-model"; http_codec = "chat"
+      ; stream = false; body_bytes = 100; body_sha256 = String.make 64 'a' } in
+    match Keeper_provider_input_snapshot.write_best_effort ~config ~keeper:keeper_name
+            ~trace_id ~absolute_turn ~runtime_profile:"local" ~wire
+            ~reply_request_node_id:(Some node) ~automatic_memory_digest:None
+            ~automatic_world_recall:None ~system_prompt:"fixture system" ~messages:[] ~tools:[] with
+    | Some id -> id
+    | None -> fail "bound capture fixture was not saved"
+  in
+  let older = capture ~absolute_turn:7 "older-request" in
+  let latest = capture ~absolute_turn:7 "later-request" in
+  let another_turn = capture ~absolute_turn:8 "different-turn-request" in
+  let delivery_key name =
+    Keeper_chat_delivery_identity.Operation
+      (require_ok Fun.id (Keeper_chat_delivery_identity.Request_id.of_string name)) in
+  let row_id = function
+    | Chat.Appended { row_id } | Chat.Already_present { row_id } -> row_id in
+  let append ?(keeper = keeper_name) ?reply_capture name =
+    let reply_capture = Option.map
+        (fun availability -> { Keeper_reply_capture.turn_ref = turn; availability }) reply_capture in
+    Chat.append_assistant_message_once ~base_dir:base_path ~keeper_name:keeper
+      ~delivery_key:(delivery_key name) ~content:name ~turn_ref:turn ?reply_capture ()
+    |> require_ok Fun.id |> row_id
+  in
+  let first = append ~reply_capture:(Keeper_reply_capture.Captured older) "first-answer" in
+  let second = append ~reply_capture:(Keeper_reply_capture.Captured latest) "second-answer" in
+  let unobserved = append ~reply_capture:Keeper_reply_capture.Unobserved "unobserved-answer" in
+  let failed = append ~reply_capture:Keeper_reply_capture.Storage_failed "failed-capture" in
+  let wrong_turn = append ~reply_capture:(Keeper_reply_capture.Captured another_turn) "wrong-turn" in
+  let missing = append ~reply_capture:(Keeper_reply_capture.Captured (Keeper_reply_capture.mint_id ())) "missing-capture" in
+  let legacy = append "legacy-answer" in
+  let user =
+    Chat.append_user_message_once ~base_dir:base_path ~keeper_name
+      ~delivery_key:(delivery_key "input") ~content:"user input" ()
+    |> require_ok Fun.id |> row_id
+  in
+  let reply_path keeper = "/api/v1/keepers/" ^ keeper ^ "/reply-evidence" in
+  let target_for keeper id =
+    Uri.with_query' (Uri.of_string (reply_path keeper)) [ "reply_id", id ] |> Uri.to_string in
+  let target = target_for keeper_name in
+  let check_status label headers target status =
+    check int label status (fst (get ~router ~headers target)) in
+  check_status "request requires a credential" [] (target first) 401;
+  check_status "registered Operator Keeper rejects a worker PAT" worker (target first) 403;
+  let person = "person-reply" in
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    ~keeper_id:"person-reply-id" ~engine_name:person;
+  let person_reply = append ~keeper:person "person-answer" in
+  let person_headers = Masc_test_rbac_fixture.worker_headers fx in
+  check_status "person can read their own reply" person_headers (target_for person person_reply) 200;
+  check_status "admin cannot read another person's reply" admin (target_for person person_reply) 403;
+  check_status "authorized person cannot resolve an ID from another Keeper" person_headers
+    (target_for person first) 404;
+  check_status "reply_id is required" admin (reply_path keeper_name) 400;
+  check_status "reply_id cannot occur twice" admin (target first ^ "&reply_id=" ^ second) 400;
+  check_status "caller cannot provide a turn coordinate" admin (target first ^ "&turn_ref=other%239") 400;
+  check_status "workspace identity is validated" admin
+    (target first ^ "&expected_base_path=%2Fother&expected_masc_root=%2Fother%2F.masc") 409;
+  check_status "unknown row does not use most recent turn" admin (target "unseen") 404;
+  check_status "user row never supplies a manifest" admin (target user) 404;
+  let read id expected_status =
+    let status, raw = get ~router ~headers:admin (target id) in
+    check int "the requested reply exists" 200 status;
+    let body = json_body raw in
+    check string "versioned envelope" "masc.keeper-reply-evidence.v1" (body |> member "schema" |> to_string);
+    check string "echo exact reply" id (body |> member "reply_id" |> to_string);
+    check string "echo authorized Keeper" keeper_name (body |> member "keeper" |> to_string);
+    check string "read turn from the reply" (Ids.Turn_ref.to_string turn) (body |> member "turn_ref" |> to_string);
+    check string "observation availability" expected_status (body |> member "status" |> to_string);
+    body |> member "manifest"
+  in
+  List.iter (fun (id, node_id) ->
+    let manifest = read id "captured" in
+    check string "nested provider-input surface and schema are unchanged"
+      "masc.provider-input-manifest.v1" (manifest |> member "schema" |> to_string);
+    check string "two replies on one turn resolve their own request node" node_id
+      (manifest |> member "reply_request" |> member "node_id" |> to_string))
+    [ first, "older-request"; second, "later-request" ];
+  List.iter (fun (id, status) ->
+    check bool "no unrelated manifest is substituted" true (Yojson.Safe.equal (read id status) `Null))
+    [ unobserved, "unobserved"; failed, "storage_failed"; legacy, "legacy"
+    ; wrong_turn, "capture_unavailable"; missing, "capture_unavailable" ]
+;;
+
 let () =
   run "Keeper personal memory read"
     [ ( "route"
@@ -1811,6 +1905,7 @@ let () =
         ; test_case "only an admin token reads" `Quick test_only_an_admin_token_reads
         ; test_case "another workspace is refused" `Quick
             test_another_workspace_is_refused
+        ; test_case "exact reply request evidence" `Quick test_exact_reply_request_evidence
         ; test_case "exact reply memory formation" `Quick test_reply_memory_formation
         ; test_case "exact automatic reply memory formation" `Quick test_automatic_reply_memory_formation
         ; test_case "exact captured World fact" `Quick test_world_fact_reply_evidence

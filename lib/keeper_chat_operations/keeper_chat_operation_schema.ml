@@ -149,9 +149,9 @@ let initialize db =
 ;;
 
 let validate_objects db =
-  let* application_id = single_int64 db ~operation:"read application id" "PRAGMA application_id" in
+  let* observed_application_id = single_int64 db ~operation:"read application id" "PRAGMA application_id" in
   let* user_version = single_int64 db ~operation:"read user version" "PRAGMA user_version" in
-  if application_id <> application_id || user_version <> database_user_version then
+  if observed_application_id <> application_id || user_version <> database_user_version then
     Error (Integrity_error "operation store application_id or user_version mismatch")
   else
     let* schema = single_text db ~operation:"read schema identity" "SELECT schema FROM metadata WHERE singleton = 1" in

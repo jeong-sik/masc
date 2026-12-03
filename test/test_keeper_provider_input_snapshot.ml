@@ -67,7 +67,7 @@ let tool =
     (fun _ -> Ok { Agent_core.Types.content = "ok"; content_blocks = None; _meta = None })
 ;;
 
-let write_for ?reply_request_node_id config keeper absolute_turn =
+let capture_for ?reply_request_node_id config keeper absolute_turn =
   Snapshot.write_best_effort
     ~config
     ~keeper
@@ -82,6 +82,9 @@ let write_for ?reply_request_node_id config keeper absolute_turn =
     ~messages:[ message ]
     ~tools:[ tool ]
 ;;
+
+let write_for ?reply_request_node_id config keeper absolute_turn =
+  ignore (capture_for ?reply_request_node_id config keeper absolute_turn)
 
 let write ?reply_request_node_id config absolute_turn =
   write_for ?reply_request_node_id config keeper absolute_turn
@@ -260,7 +263,7 @@ let test_shared_pool_and_nested_worker_round_trip () =
       Domain_pool.submit_cpu ~name:__FUNCTION__ pool (fun () ->
         check bool "the enclosing job runs on the worker" true
           ((Domain.self () :> int) <> caller_domain);
-        Snapshot.write_best_effort
+        ignore (Snapshot.write_best_effort
           ~config
           ~keeper
           ~trace_id:"trace-provider-input"
@@ -272,7 +275,7 @@ let test_shared_pool_and_nested_worker_round_trip () =
           ~wire
           ~system_prompt:"new prompt from the worker"
           ~messages:[ message ]
-          ~tools:[ tool ]);
+          ~tools:[ tool ]));
       check_turn 8 "new prompt from the worker"))
 ;;
 
@@ -463,7 +466,7 @@ let test_reply_link_stays_with_its_turn () =
           (( "schema", `String "masc.provider-input-snapshot.v1" )
            :: List.filter
                 (fun (key, _) ->
-                   not (String.equal key "schema" || String.equal key "reply_request_node_id"))
+                   not (List.mem key [ "schema"; "reply_request_node_id"; "reply_capture_id" ]))
                 fields)
       | _ -> fail "expected durable provider-input snapshot object"
     in
@@ -472,6 +475,46 @@ let test_reply_link_stays_with_its_turn () =
       check (option string) "an older retained snapshot has no claimed reply request"
         None historical.reply_request_node_id
     | Error error -> failf "could not read an older provider-input snapshot: %s" error)
+;;
+
+let test_reply_capture_selects_the_original_append () =
+  with_workspace (fun config ->
+    let node_id = "provider-request-3" in
+    let capture prompt =
+      match
+        Snapshot.write_best_effort ~config ~keeper ~trace_id:"trace-provider-input"
+          ~absolute_turn:7 ~runtime_profile:"local" ~reply_request_node_id:(Some node_id)
+          ~automatic_memory_digest:None ~automatic_world_recall:None
+          ~wire ~system_prompt:prompt ~messages:[ message ] ~tools:[]
+      with
+      | Some id -> id
+      | None -> fail "the bound snapshot was not archived"
+    in
+    let read_exact ~turn id =
+      Snapshot.read_reply_manifest ~config ~keeper ~turn_ref:(turn_ref turn) ~id
+    in
+    let first = capture "first reply input" in
+    write config 6;
+    let retry = capture "retry input" in
+    check bool "an identical provider receipt cannot reuse the archive id" false
+      (Keeper_reply_capture.equal_id first retry);
+    check bool "the turn-level reader still points to the newest capture" true
+      (Option.exists (Keeper_reply_capture.equal_id retry) (read config 7).mf_snapshot.reply_capture_id);
+    let first_manifest =
+      match read_exact ~turn:7 first with
+      | Ok manifest -> manifest
+      | Error error -> failf "exact read: %s" (Snapshot.read_error_to_string error)
+    in
+    let first_input =
+      match Snapshot.read_manifest_part ~config ~keeper ~turn_ref:(turn_ref 7) ~index:0 first_manifest with
+      | Ok part -> part.pc_text
+      | Error error -> failf "exact part: %s" (Snapshot.read_error_to_string error)
+    in
+    check string "the first delivered reply still points to the original input"
+      "first reply input" first_input;
+    check bool "a capture cannot authorize another turn or a missing capture" true
+      (Result.is_error (read_exact ~turn:6 first)
+       && Result.is_error (read_exact ~turn:7 (Keeper_reply_capture.mint_id ()))))
 ;;
 
 let test_automatic_digest_requires_the_fresh_carrier_and_bound_reply () =
@@ -500,11 +543,11 @@ let test_automatic_digest_requires_the_fresh_carrier_and_bound_reply () =
     let carrier = bind messages in
     check bool "the exact, unique fresh carrier binds" true (Option.is_some carrier);
     let write absolute_turn reply_request_node_id =
-      Snapshot.write_best_effort ~config ~keeper ~trace_id:"trace-provider-input"
+      ignore (Snapshot.write_best_effort ~config ~keeper ~trace_id:"trace-provider-input"
         ~absolute_turn ~runtime_profile:"local" ~reply_request_node_id ~wire
         ~automatic_memory_digest:carrier ~system_prompt:"fixture system prompt"
         ~automatic_world_recall:None
-        ~messages ~tools:[]
+        ~messages ~tools:[])
     in
     write 1 None;
     write 2 (Some "native-reply");
@@ -581,7 +624,7 @@ let test_a_scan_stops_at_an_older_turn_of_the_same_trace () =
 let test_another_trace_does_not_end_the_scan () =
   with_workspace (fun config ->
     write config 5;
-    Snapshot.write_best_effort
+    ignore (Snapshot.write_best_effort
       ~config
       ~keeper
       ~trace_id:"trace-provider-input-restarted"
@@ -593,7 +636,7 @@ let test_another_trace_does_not_end_the_scan () =
       ~wire
       ~system_prompt:"exact system prompt"
       ~messages:[ message ]
-      ~tools:[ tool ];
+      ~tools:[ tool ]);
     let wanted = Ids.Turn_ref.make ~trace_id:"trace-provider-input" ~absolute_turn:5 in
     match Snapshot.read_manifest ~config ~keeper ~turn_ref:wanted with
     | Ok manifest ->
@@ -624,11 +667,11 @@ let test_a_snapshot_keeps_its_history_media_live () =
             { media_type = "image/png"; source = Agent_core.Types.Stored stored }
         ]
     in
-    Snapshot.write_best_effort ~config ~keeper ~trace_id:"trace-provider-input"
+    ignore (Snapshot.write_best_effort ~config ~keeper ~trace_id:"trace-provider-input"
       ~absolute_turn:1 ~runtime_profile:"local" ~reply_request_node_id:None
       ~automatic_memory_digest:None
       ~automatic_world_recall:None
-      ~wire ~system_prompt:"" ~messages:[ image_message ] ~tools:[];
+      ~wire ~system_prompt:"" ~messages:[ image_message ] ~tools:[]);
     let manifest = read_for config keeper 1 in
     (match manifest.Snapshot.mf_snapshot.messages with
      | [ { Snapshot.msg_media = [ ("image/png", listed) ]; _ } ] ->
@@ -688,10 +731,10 @@ let test_world_recall_requires_a_fresh_carrier () =
     in
     let digest = Snapshot.bind_ordinary_digest ~outside_text:"remember exact fact" source messages in
     let write absolute_turn reply_request_node_id =
-      Snapshot.write_best_effort ~config ~keeper ~trace_id:"trace-provider-input"
+      ignore (Snapshot.write_best_effort ~config ~keeper ~trace_id:"trace-provider-input"
         ~absolute_turn ~runtime_profile:"local" ~reply_request_node_id
         ~automatic_memory_digest:digest ~automatic_world_recall:recall ~wire
-        ~system_prompt:"fixture system prompt" ~messages ~tools:[]
+        ~system_prompt:"fixture system prompt" ~messages ~tools:[])
     in
     write 1 None;
     write 2 (Some "native-world-recall-reply");
@@ -733,7 +776,7 @@ let test_world_recall_requires_a_fresh_carrier () =
       (Result.is_error (Snapshot.of_json (`Assoc (with_facts invalid))));
     let historical =
       ("schema", `String "masc.provider-input-snapshot.v4")
-      :: List.remove_assoc "schema" (with_facts absent)
+      :: List.remove_assoc "schema" (List.remove_assoc "reply_capture_id" (with_facts absent))
     in
     match Snapshot.of_json (`Assoc historical) with
     | Ok { automatic_world_recall = Some { world_facts = [ got ]; _ }; _ } ->
@@ -793,6 +836,8 @@ let () =
             "a reply link remains attached to its exact turn"
             `Quick
             test_reply_link_stays_with_its_turn
+        ; test_case "a same-turn retry cannot replace the delivered reply's capture"
+            `Quick test_reply_capture_selects_the_original_append
         ; test_case
             "a missing turn is not substituted"
             `Quick

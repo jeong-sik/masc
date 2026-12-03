@@ -82,6 +82,8 @@ type run_result =
     them; it does not compute them. *)
 type turn_settlement =
   { result : (run_result, Agent_core.Error.t) result
+  ; reply_capture : Keeper_reply_capture.t option
+        (** The finalized visible reply's archive status, before any chat row is written. *)
   ; degraded_retry_applied : Keeper_error_classify.degraded_retry option
         (** The lane an earlier turn deferred to, when this turn ran it. *)
   ; degraded_retry_deferred : Keeper_error_classify.degraded_retry option

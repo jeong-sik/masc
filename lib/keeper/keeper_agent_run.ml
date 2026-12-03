@@ -2218,7 +2218,8 @@ let run_turn
           child rows contribute their own canonical IDs from this run's scoped
           collector. Sampling reads the last agent-core turn's effective values
           from the turn context cell. *)
-       (let tctx =
+       let reply_capture =
+        let tctx =
           Keeper_tool_call_log_context.get_turn_context_record
             ~cell:turn_ctx_cell ()
         in
@@ -2473,7 +2474,8 @@ let run_turn
           | Ok result -> result.runtime_observation
           | Error _ -> None
         in
-        (match Request_evidence.wire_evidence !request_evidence_ref with
+        let availability =
+          match Request_evidence.wire_evidence !request_evidence_ref with
          | Some
              { serialized_observation = Some wire
              ; wire_projected_messages = Some messages
@@ -2517,13 +2519,20 @@ let run_turn
              ~messages
              ~tools
            in
-           (match wire_schema_observation_scope with
-            | None -> write ()
-            | Some scope -> Schema_observation.with_scope scope write)
+           let archived =
+             match wire_schema_observation_scope with
+             | None -> write ()
+             | Some scope -> Schema_observation.with_scope scope write
+           in
+           (match reply_request_node_id, archived with
+            | Some _, Some id -> Keeper_reply_capture.Captured id
+            | Some _, None -> Keeper_reply_capture.Storage_failed
+            | None, _ -> Keeper_reply_capture.Unobserved)
          | Some { serialized_observation = None; _ }
          | Some { wire_projected_messages = None; _ }
          | Some { wire_system_prompt = None; _ }
-         | None -> ());
+         | None -> Keeper_reply_capture.Unobserved
+        in
         Keeper_turn_record_writer.write
           ~config
           ~keeper_name:meta.name
@@ -2638,8 +2647,16 @@ let run_turn
                   (String.concat ","
                      (List.map Ids.Execution_id.to_string execution_ids)) )
             ]
-          ());
-       receipt_result)
+          ();
+        match receipt_result.Keeper_agent_result.result with
+        | Ok { turn_outcome = Visible_reply; _ } ->
+          Some { Keeper_reply_capture.turn_ref; availability }
+        | Ok { turn_outcome =
+                 (Terminal_effect_settled | Continuation_checkpoint
+                 | Awaiting_gate_approval | No_visible_reply); _ }
+        | Error _ -> None
+       in
+       { receipt_result with reply_capture })
 with
 | exn when Keeper_registry_types.is_operator_interrupt exn ->
   (* Every delivery shape — bare at the [Switch.run] boundary,

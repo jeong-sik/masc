@@ -6286,8 +6286,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const requestBodyBytes = 123_456
     const requestBodySha256 = 'b'.repeat(64)
     const observedTurns: string[] = []
-    const readParts: { turnRef: string; index: number }[] = []
+    const observedReplyIds: string[] = []
+    const readParts: { replyId: string | null; turnRef: string; index: number }[] = []
     const readFormationOrigins: (string | null)[] = []
+    const readFormationReplyIds: (string | null)[] = []
     const exactTurnReads: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost')
@@ -6298,18 +6300,25 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
             { id: 'prior-bound', role: 'assistant', content: 'Prior bound reply', ts: 1_800_000_050, turn_ref: 'trace#0' },
             { id: 'old', role: 'assistant', content: 'Earlier reply', ts: 1_800_000_100, turn_ref: 'trace#1' },
             { id: 'middle', role: 'assistant', kind: 'tool_call', content: 'Tool-only row', ts: 1_800_000_150, turn_ref: 'trace#2' },
-            { id: 'new', role: 'assistant', content: '9121µs', ts: 1_800_000_200, turn_ref: 'trace#2' },
+            { id: 'same-turn', role: 'assistant', content: 'A different reply for the same turn',
+              ts: 1_800_000_180, turn_ref: 'trace#2',
+              delivery_key: { kind: 'operation', operation_id: 'op-older-reply' }, transcript_slot: { kind: 'terminal_result' } },
+            { id: 'new', role: 'assistant', content: '9121µs', ts: 1_800_000_200, turn_ref: 'trace#2',
+              delivery_key: { kind: 'operation', operation_id: 'op-new-reply' }, transcript_slot: { kind: 'terminal_result' } },
           ],
           has_more: false,
           next_cursor: null,
         })
       }
       if (url.pathname.endsWith('/chat/operations')) return reply(queuedOperations())
-      const turnRef = url.searchParams.get('turn_ref') ?? ''
-      if (url.pathname.endsWith('/provider-input')) {
-        observedTurns.push(turnRef)
-        const replyEvidence = url.searchParams.get('reply_evidence') === '1'
-        return reply({
+      const replyId = url.searchParams.get('reply_id')
+      const turnRef = url.searchParams.get('turn_ref') ?? (replyId === null ? '' : 'trace#2')
+      const exactManifest = url.pathname.endsWith('/reply-evidence')
+      if (exactManifest || url.pathname.endsWith('/provider-input')) {
+        if (exactManifest) observedReplyIds.push(replyId ?? '')
+        else observedTurns.push(turnRef)
+        const replyEvidence = exactManifest || url.searchParams.get('reply_evidence') === '1'
+        const manifest = {
           dashboard_surface: '/api/v1/keepers/:name/provider-input',
           schema: 'masc.provider-input-manifest.v1',
           keeper: keeper.name,
@@ -6335,25 +6344,34 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
               facts: [{ memory_id: automaticMemoryId, fact_version: automaticFactVersion }],
             },
           } : {}),
-        })
+        }
+        if (!exactManifest) return reply(manifest)
+        const base = { schema: 'masc.keeper-reply-evidence.v1', keeper: keeper.name, reply_id: replyId, turn_ref: turnRef }
+        return reply(replyId === 'new'
+          ? { ...base, status: 'captured', manifest }
+          : { ...base, status: 'storage_failed' })
       }
-      if (url.pathname.endsWith('/provider-input/part')) {
+      if (url.pathname.endsWith('/reply-evidence/part') || url.pathname.endsWith('/provider-input/part')) {
         const index = Number(url.searchParams.get('index'))
-        readParts.push({ turnRef, index })
-        return reply({
+        readParts.push({ replyId, turnRef, index })
+        const content = {
           dashboard_surface: '/api/v1/keepers/:name/provider-input/part',
           schema: 'masc.provider-input-part.v1',
           keeper: keeper.name, turn_ref: turnRef,
           ...(index === automaticContextPart.index
             ? { part: automaticContextPart, text: automaticContextText }
             : { part, text }),
-        })
+        }
+        if (!url.pathname.endsWith('/reply-evidence/part')) return reply(content)
+        return reply({ schema: 'masc.keeper-reply-evidence-part.v1', keeper: keeper.name, reply_id: replyId, turn_ref: turnRef, content })
       }
       if (url.pathname.endsWith('/provider-input/memory-formation')) {
         const origin = url.searchParams.get('origin')
         readFormationOrigins.push(origin)
+        readFormationReplyIds.push(replyId)
+        const binding = replyId === null ? {} : { reply_id: replyId }
         if (origin === 'automatic_digest') return reply({
-          schema: 'masc.reply-automatic-memory-formation.v1', turn_ref: turnRef,
+          ...binding, schema: 'masc.reply-automatic-memory-formation.v1', turn_ref: turnRef,
           part_index: Number(url.searchParams.get('index')), snapshot_revision: 23,
           facts: [{
             memory_id: automaticMemoryId, fact_version: automaticFactVersion,
@@ -6362,7 +6380,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           }],
         })
         return reply({
-          schema: 'masc.reply-memory-formation.v1', retrieval_id: retrievalId, memory_id: memoryId,
+          ...binding, schema: 'masc.reply-memory-formation.v1', retrieval_id: retrievalId, memory_id: memoryId,
           fact_version: factVersion, status: 'complete',
           events: [{ kind: 'recorded', at_unix: 1_800_000_100, turn_refs: ['trace#1'] }],
         })
@@ -6385,8 +6403,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
 
     const chat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const [priorBound, old, latest] = await chat.findAllByTestId('chat-reply-evidence')
-    expect(chat.getAllByTestId('chat-reply-evidence')).toHaveLength(3)
+    const [priorBound, old, sameTurn, latest] = await chat.findAllByTestId('chat-reply-evidence')
+    expect(chat.getAllByTestId('chat-reply-evidence')).toHaveLength(4)
     expect(observedTurns).toEqual([])
 
     fireEvent.click(old!)
@@ -6399,10 +6417,15 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(prior.textContent).toContain('provider-request-prior')
     expect(prior.textContent).not.toContain('자동 기억')
 
+    fireEvent.click(sameTurn!)
+    expect(await chat.findByText('이 답변의 요청 입력을 보관하지 못했어요.')).toBeTruthy()
+    expect(observedReplyIds).toEqual(['same-turn'])
+    expect(observedTurns).toEqual(['trace#1', 'trace#0'])
+
     fireEvent.click(latest!)
     const confirmed = await chat.findByTestId('keeper-reply-evidence-confirmed')
     expect(confirmed.textContent).toContain('qwen3:8b')
-    const observedRequest = within(confirmed).getByRole('region', { name: '턴에서 관측한 생성 요청' })
+    const observedRequest = within(confirmed).getByRole('region', { name: '이 답변을 생성한 요청' })
     expect(within(observedRequest).getByText('기록 시각').querySelector('time')?.dateTime)
       .toBe(new Date(1_800_000_175 * 1000).toISOString())
     const requestSummary = within(observedRequest).getByText('요청 기록', { selector: 'summary' })
@@ -6423,7 +6446,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       new Date(1_800_000_200 * 1000).toISOString(),
       new Date(1_800_000_175 * 1000).toISOString(),
     ])
-    expect(observedTurns).toEqual(['trace#1', 'trace#0', 'trace#2'])
+    expect(observedTurns).toEqual(['trace#1', 'trace#0'])
+    expect(observedReplyIds).toEqual(['same-turn', 'new'])
     expect(readParts).toEqual([])
     expect(readFormationOrigins).toEqual([])
     expect(within(confirmed).queryByRole('list', { name: '저장된 입력 순서' })).toBeNull()
@@ -6444,7 +6468,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(userDetails?.querySelector('summary')?.textContent).toContain('사용자 메시지')
     await within(automaticDetails!).findByText(automaticContext)
     expect(document.activeElement).toBe(automaticDetails?.querySelector('summary'))
-    expect(readParts).toEqual([{ turnRef: 'trace#2', index: 1 }])
+    expect(readParts).toEqual([{ replyId: 'new', turnRef: 'trace#2', index: 1 }])
     expect(details?.open).toBe(false)
     expect(userDetails?.open).toBe(false)
     expect(within(automaticDetails!).queryByRole('button', { name: '근거 대화' })).toBeNull()
@@ -6456,7 +6480,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const raw = details!.querySelector<HTMLDetailsElement>('.kpt-input-original')
     expect(raw?.open).toBe(false)
     expect(raw?.querySelector('pre')?.textContent).toBe(text)
-    expect(readParts).toEqual([{ turnRef: 'trace#2', index: 1 }, { turnRef: 'trace#2', index: 0 }])
+    expect(readParts).toEqual([{ replyId: 'new', turnRef: 'trace#2', index: 1 }, { replyId: 'new', turnRef: 'trace#2', index: 0 }])
 
     fireEvent.keyDown(pane.querySelector('h2')!, { key: 'Escape' })
     expect(chat.queryByTestId('keeper-reply-evidence')).toBeNull()
@@ -6468,6 +6492,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.click(await within(reopenedPart!).findByRole('button', { name: '형성 기록' }))
     fireEvent.click(await within(reopenedPart!).findByRole('button', { name: '근거 대화' }))
     expect(readFormationOrigins).toEqual(['automatic_digest', null])
+    expect(readFormationReplyIds).toEqual(['new', 'new'])
     const context = await chat.findByRole('tab', { name: 'Context' })
     expect(context.getAttribute('aria-selected')).toBe('true')
     expect(chat.queryByTestId('keeper-reply-evidence')).toBeNull()

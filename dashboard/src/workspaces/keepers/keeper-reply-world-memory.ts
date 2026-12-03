@@ -52,7 +52,7 @@ export function capturedWorldFact(block: Record<string, unknown>, toolText: unkn
   return mirror !== null && visible.claim === mirror.claim && sameWorldVersion(visible, mirror) ? visible : null
 }
 
-type ReplyLocation = Pick<CapturedReply, 'keeper' | 'turnRef'>
+type ReplyLocation = Pick<CapturedReply, 'keeper' | 'turnRef' | 'replyId'>
 type WorldSource =
   | { readonly kind: 'lookup'; readonly index: number; readonly expected: CapturedWorldFact }
   | { readonly kind: 'recall'; readonly index: number; readonly facts: readonly CapturedWorldFactVersion[] }
@@ -66,9 +66,9 @@ type WorldRead =
   | { readonly kind: 'unavailable'; readonly retryable: boolean }
   | { readonly kind: 'ready'; readonly evidence: WorldEvidence }
 
-function decodeEvidence(raw: unknown, turnRef: string, source: WorldSource): WorldEvidence {
+function decodeEvidence(raw: unknown, turnRef: string, replyId: string | undefined, source: WorldSource): WorldEvidence {
   const mismatch = () => new Error('world memory evidence does not match the selected capture')
-  if (!isRecord(raw) || raw.turn_ref !== turnRef || raw.index !== source.index) throw mismatch()
+  if (!isRecord(raw) || raw.turn_ref !== turnRef || raw.reply_id !== replyId || raw.index !== source.index) throw mismatch()
   if (source.kind === 'lookup') {
     const fact = decodeWorldFact(raw.fact)
     if (raw.schema !== 'masc.reply-world-fact.v1' || fact === null || source.expected.claim !== fact.claim
@@ -92,10 +92,11 @@ function decodeEvidence(raw: unknown, turnRef: string, source: WorldSource): Wor
   }
 }
 
-function WorldFactText({ fact, endpoint, turnRef, index, selectionUse }: {
+function WorldFactText({ fact, endpoint, turnRef, replyId, index, selectionUse }: {
   readonly fact: CapturedWorldFact
   readonly endpoint: string
   readonly turnRef: string
+  readonly replyId?: string
   readonly index: number
   readonly selectionUse?: SelectionUse
 }) {
@@ -105,28 +106,29 @@ function WorldFactText({ fact, endpoint, turnRef, index, selectionUse }: {
       버전 ${fact.revision}${selectionUse === undefined ? '' : ` · ${SELECTION_LABELS[selectionUse]}`}
     </span>
     <p class="kpt-input-excerpt" id=${claimId}>${fact.claim}</p>
-    <${WorldFactActions} source=${{ endpoint, turnRef, index, fact }} claimId=${claimId} />
+    <${WorldFactActions} source=${{ endpoint, turnRef, replyId, index, fact }} claimId=${claimId} />
   `
 }
 
-function WorldCaptureReadout({ keeper, turnRef, source }: ReplyLocation & { readonly source: WorldSource }) {
+function WorldCaptureReadout({ keeper, turnRef, replyId, source }: ReplyLocation & { readonly source: WorldSource }) {
   const [read, setRead] = useState<WorldRead>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const origin = source.kind === 'lookup' ? 'world_fact' : 'world_recall'
   const query = new URLSearchParams({ origin, turn_ref: turnRef, index: String(source.index) })
+  if (replyId !== undefined) query.set('reply_id', replyId)
   const endpoint = `/api/v1/keepers/${encodeURIComponent(keeper)}/provider-input/memory-formation?${query}`
 
   useEffect(() => {
     const controller = new AbortController()
     void apiGet(endpoint, {
       signal: controller.signal,
-      decode: raw => decodeEvidence(raw, turnRef, source),
+      decode: raw => decodeEvidence(raw, turnRef, replyId, source),
     }).then((result) => {
       if (controller.signal.aborted) return
       setRead(result.ok ? { kind: 'ready', evidence: result.value } : { kind: 'unavailable', retryable: result.error.retryable })
     })
     return () => controller.abort()
-  }, [endpoint, turnRef, source, attempt])
+  }, [endpoint, turnRef, replyId, source, attempt])
 
   switch (read.kind) {
     case 'loading':
@@ -143,7 +145,7 @@ function WorldCaptureReadout({ keeper, turnRef, source }: ReplyLocation & { read
       const evidence = read.evidence
       if (evidence.kind === 'lookup') return html`
         <div class="kpt-input-memory kpt-world-evidence">
-          <${WorldFactText} fact=${evidence.fact} endpoint=${endpoint} turnRef=${turnRef} index=${source.index} />
+          <${WorldFactText} fact=${evidence.fact} endpoint=${endpoint} turnRef=${turnRef} replyId=${replyId} index=${source.index} />
         </div>
       `
       return html`
@@ -151,7 +153,7 @@ function WorldCaptureReadout({ keeper, turnRef, source }: ReplyLocation & { read
           <ul class="kpt-input-memory-matches" role="list" aria-label="자동으로 포함된 공유 기억">
             ${evidence.facts.map(fact => html`
               <li key=${fact.factId} class="kpt-world-evidence">
-                <${WorldFactText} fact=${fact} endpoint=${endpoint} turnRef=${turnRef} index=${source.index}
+                <${WorldFactText} fact=${fact} endpoint=${endpoint} turnRef=${turnRef} replyId=${replyId} index=${source.index}
                   selectionUse=${fact.selectionUse} />
               </li>
             `)}
@@ -162,7 +164,7 @@ function WorldCaptureReadout({ keeper, turnRef, source }: ReplyLocation & { read
   }
 }
 
-function WorldEvidenceDisclosure({ keeper, turnRef, source }: ReplyLocation & { readonly source: WorldSource }) {
+function WorldEvidenceDisclosure({ keeper, turnRef, replyId, source }: ReplyLocation & { readonly source: WorldSource }) {
   const regionId = useId()
   const [open, setOpen] = useState(false)
   const label = source.kind === 'lookup' ? WORLD_MEMORY_LABEL : WORLD_RECALL_LABEL
@@ -172,13 +174,13 @@ function WorldEvidenceDisclosure({ keeper, turnRef, source }: ReplyLocation & { 
         aria-expanded=${open} aria-controls=${regionId} onClick=${() => setOpen(!open)}
       >${label}</button>
       <div id=${regionId} hidden=${!open} class="kpt-formation-detail" role="region" aria-label=${label}>
-        ${open && html`<${WorldCaptureReadout} keeper=${keeper} turnRef=${turnRef} source=${source} />`}
+        ${open && html`<${WorldCaptureReadout} keeper=${keeper} turnRef=${turnRef} replyId=${replyId} source=${source} />`}
       </div>
     </div>
   `
 }
 
-export function KeeperReplyWorldMemory({ keeper, turnRef, index, expected }: ReplyLocation & {
+export function KeeperReplyWorldMemory({ keeper, turnRef, replyId, index, expected }: ReplyLocation & {
   readonly index: number
   readonly expected: CapturedWorldFact
 }) {
@@ -187,17 +189,17 @@ export function KeeperReplyWorldMemory({ keeper, turnRef, index, expected }: Rep
     () => ({ kind: 'lookup', index, expected: { factId, claim, revision, updatedSeq } }),
     [index, factId, claim, revision, updatedSeq],
   )
-  return html`<${WorldEvidenceDisclosure} keeper=${keeper} turnRef=${turnRef} source=${source} />`
+  return html`<${WorldEvidenceDisclosure} keeper=${keeper} turnRef=${turnRef} replyId=${replyId} source=${source} />`
 }
 
-export function KeeperAutomaticWorldRecall({ keeper, turnRef, recall }: ReplyLocation & {
+export function KeeperAutomaticWorldRecall({ keeper, turnRef, replyId, recall }: ReplyLocation & {
   readonly recall: AutomaticWorldRecall
 }) {
   const source = useMemo<WorldSource>(
     () => ({ kind: 'recall', index: recall.partIndex, facts: recall.facts }),
     [recall],
   )
-  return html`<${WorldEvidenceDisclosure} key=${JSON.stringify([keeper, turnRef, recall])}
-    keeper=${keeper} turnRef=${turnRef} source=${source}
+  return html`<${WorldEvidenceDisclosure} key=${JSON.stringify([keeper, turnRef, replyId, recall])}
+    keeper=${keeper} turnRef=${turnRef} replyId=${replyId} source=${source}
   />`
 }

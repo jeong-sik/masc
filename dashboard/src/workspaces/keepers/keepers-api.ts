@@ -17,11 +17,14 @@ import { type ChatFramePosition, observerFramePosition } from '../../lib/keeper-
 import { decodeDiscordReplyOrigin } from './discord-reply'
 import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
 import {
+  decodeKeeperReplyEvidence,
+  decodeKeeperReplyEvidencePart,
   decodeProviderInputPart,
   decodeReplyProviderInputPart,
   decodeProviderInputSnapshot,
   keeperProviderInputManifestPath,
   keeperProviderInputPartPath,
+  type ReplyEvidence,
   type ProviderInputPart,
   type ReplyProviderInputPart,
   type ProviderInputSnapshot,
@@ -2905,6 +2908,40 @@ export function fetchKeeperProviderInputApi(
       },
     },
   )
+}
+
+export function fetchKeeperReplyEvidenceApi(
+  keeper: string,
+  replyId: string,
+  signal?: AbortSignal,
+): Promise<Result<ReplyEvidence, ApiError>> {
+  const query = new URLSearchParams({ reply_id: replyId })
+  return apiGet(`/api/v1/keepers/${encodeURIComponent(keeper)}/reply-evidence?${query}`, {
+    signal,
+    decode: raw => {
+      const evidence = decodeKeeperReplyEvidence(raw, keeper, replyId)
+      if (evidence === null) throw new Error('the request evidence does not match the selected reply')
+      return evidence
+    },
+  })
+}
+
+export function fetchKeeperReplyEvidencePartApi(
+  keeper: string,
+  replyId: string,
+  turnRef: string,
+  part: ProviderInputPart,
+  signal?: AbortSignal,
+): Promise<Result<ReplyProviderInputPart, ApiError>> {
+  const query = new URLSearchParams({ reply_id: replyId, index: String(part.index) })
+  return apiGet(`/api/v1/keepers/${encodeURIComponent(keeper)}/reply-evidence/part?${query}`, {
+    signal,
+    decode: raw => {
+      const content = decodeKeeperReplyEvidencePart(raw, { keeper, replyId, turnRef, part })
+      if (content === null) throw new Error('the saved input does not match the selected reply')
+      return content
+    },
+  })
 }
 
 /** One part's text; the decoder checks it is the part the manifest named, byte for byte. */

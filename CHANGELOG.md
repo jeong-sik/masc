@@ -33,6 +33,7 @@
   ```
 - The `dependency_readiness` that `masc prerequisite-actions searxng` prints is `masc.searxng_readiness.v2`. `url` is the saved address and `endpoint` is what answered there; both are null when the key is unset, and `setting` names the key. The `workspace_configuration` field is gone (#56812).
 - `[otel] enabled` in a workspace's `runtime.toml` now turns OpenTelemetry export on. The server read the setting before it applied the file, so only `MASC_OTEL_ENABLED` did. A workspace that sets `enabled = true` in the file and not in the environment starts exporting after the upgrade (#56845, #56516).
+- Existing `runtime.toml` files can retain the old `[web_search] bing_url` string. MASC ignores that address. Operators can remove it when editing their configuration (#56983).
 
 ### Fixed
 
@@ -146,6 +147,12 @@
 - An interruption during Keeper checkpoint history deletion stops the batch and preserves the remaining archives. (#56976)
 - The TUI shows a submission as queued when a received queue page confirms it, even if the following page fails before the screen updates. (#56978)
 - Load additional Discord servers and channels when setting a binding, and format World Memory timeline dates in the Dashboard language. (#56986)
+- Keep TUI startup and sign-in checks running through temporary health and identity errors. Restore offline recovery when the server listener stops. (#56957)
+- Use the server's retry timing during startup and show account-store failures during sign-in. (#56957)
+- SearXNG setup uses the actual Docker host and port and reports conflicts with the configured address before starting an existing container. (#56991)
+- Check a saved SearXNG address with `masc web-search-setup --check-searxng` independently of Docker. (#56991)
+- Connect SearXNG by HTTP(S) in setup and check saved addresses through the selected MASC workspace. Setup consults Docker only when you choose local provisioning. (#56993)
+- Use the selected MASC port for the setup wizard's web search commands. Report SearXNG address conflicts when provisioning a local container. (#56993)
 
 ### Internal
 
@@ -333,6 +340,11 @@
   keeps `ok` and `data`, and `data` is the tool's answer: locations say
   `in_workspace` and paths are relative to the Keeper root (#56931).
 - A remote write's `WRITE_AUDIT … via=remote` log line ends with `endpoint=<name>`, so a write on another endpoint can be told from a write on the Keeper's own (#56962).
+- In the TUI's Infra → Code file view, Up/Down, PgUp/PgDn and g/G move a
+  cursor line instead of scrolling; the view follows the cursor when it would
+  leave the rows shown. A jump from search, review or the File inspector puts
+  the cursor on the target line, and the cursor's row is highlighted
+  (#56961).
 
 ### Added
 
@@ -401,6 +413,17 @@
 - The result of a `Read`, `Grep`, `Edit` or `Write` that named another endpoint carries `remote_endpoint` with that name, the key an `Execute` result already uses. A call that names nothing, or spells out the Keeper's own endpoint, answers as before (#56962).
 - Music Studio publishes Dashboard and terminal editor diagnostics through the Music Lane, including Cubase inspection results, note drags and save conflicts (#56981).
 - Board post and comment write receipts include their stored UTC creation time for direct citation (#57001).
+- The TUI's Infra → Code screen can show a Keeper's language server answer
+  (`GET /api/v1/lsp/question`) in a results pane: places to pick with
+  Up/Down and open with Enter when they are in the Keeper's tree, or hover
+  text to scroll. The request is Admin-only, as the route is (#56973).
+- In the TUI's Infra → Code view of a Keeper's file, `q` lists the names on
+  the cursor's line. Pick one with Up/Down and press `d`, `h` or `r` to ask
+  the Keeper's language server for its definition, hover or references; the
+  answer opens in the results pane. `Esc` or `q` closes the list. Outside a
+  Keeper tree, or on a line with no name, `q` says why instead (#56982).
+- Raw provider usage records carry the admitted Keeper operation ID for a direct request, including reports received before interruption (#56992).
+- Coding evaluations show token subtotals from completed provider responses when a Keeper episode has incomplete usage, including in SWE-bench grading reports (#56996).
 
 ### Removed
 
@@ -424,6 +447,7 @@
 - `masc_add_task` no longer takes a `skills` argument, its result no longer echoes `skills`, and a Task no longer stores Skill references; a call that still passes `skills` is refused as an unknown argument. A stored Task that carries a `skills` key loads as before and the next backlog write drops the key (#56810).
 - The `masc_silent_auth_token_resolve_error_total` metric is gone; nothing
   produced it once every MCP caller arrived through `Auth_gate` (#56956).
+- The `bing_api` web search provider, its `[web_search] bing_url` address, and the `BING_SEARCH_API_KEY` and `AZURE_BING_SEARCH_API_KEY` credentials. Microsoft retired the public Bing Search API on 2025-08-11. `bing` and `bing_api` in `provider`, `provider_order` or `fallbacks` now name no provider and are skipped (#56983).
 
 ### Performance
 
@@ -451,6 +475,7 @@
   Korean Keeper manuals and the SSH endpoint runbook (#56822).
 - Name the instance in the first Lane Add-on guide's slice queries: rows live under `<instance_id>/<lane>`, so a bare lane name returns no rows. (#56866)
 - The install guides name the SearXNG settings directory where masc puts it, `~/.local/share/masc-searxng/` (or under `XDG_DATA_HOME`), not the workspace's `.masc/searxng/` (#56812).
+- The Music Studio guide shows the active instance prefix used by the TUI when querying retained diagnostic rows (#57014).
 
 ### Fresh state required
 

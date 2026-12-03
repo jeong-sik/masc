@@ -244,16 +244,15 @@ let test_flat_tool_surface () =
   in
   check (list string) "descriptor-projected keeper schedule surface" names
     keeper_schedule_tools;
+  let inventory_names =
+    let open Yojson.Safe.Util in
+    Tool_misc_introspection.tool_inventory_json () ~include_hidden:false
+    |> member "tools" |> to_list |> List.map (fun row -> row |> member "name" |> to_string)
+  in
   List.iter
     (fun name ->
-       check bool ("tool_inventory includes: " ^ name) true
-         (List.exists
-            (fun (schema : Masc_domain.tool_schema) -> String.equal schema.name name)
-            Config.raw_all_tool_schemas);
-       check bool ("schema registered: " ^ name) true
-         (List.exists
-            (fun (schema : Masc_domain.tool_schema) -> String.equal schema.name name)
-            Config.raw_all_tool_schemas);
+       check bool ("registered tool name: " ^ name) true (Config.is_raw_tool_name name);
+       check bool ("listed in the tool inventory: " ^ name) true (List.mem name inventory_names);
        check bool ("tag registered: " ^ name) true
          (Tool_dispatch.lookup_tag name = Some Tool_dispatch.Mod_schedule))
     names;

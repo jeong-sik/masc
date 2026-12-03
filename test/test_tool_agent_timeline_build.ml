@@ -2,16 +2,8 @@ module Lib = Masc
 
 open Alcotest
 
-(* build_timeline integration tests.
-
-   Regression for the agent-timeline global-zero bug: a live keeper's
-   keeper.turn_completed events are persisted with the FULL actor id
-   ("keeper-<handle>-agent"), while the tool is queried by the SHORT handle.
-   These tests drive the real read path end-to-end (Activity_graph.emit ->
-   collect_event_files -> read_all_events -> list_events -> build_timeline
-   summary) so the activity branch of [identity_matches] is exercised exactly
-   as in production, and a turn for the queried keeper surfaces in the summary
-   counts. *)
+(* Activity_graph may namespace an entity as [keeper:<name>]. Chat rows
+   belong to the Keeper name used by the chat store. *)
 
 let test_dir () =
   let tmp = Filename.temp_file "masc_timeline_build" "" in
@@ -214,7 +206,7 @@ let test_self_scoped_chat_reader_blocks_cross_keeper () =
   with_dir_config (fun dir config ->
       append_chat_for dir ~keeper_name:"testkeeper" ~user:"own-q"
         ~assistant:"own-a";
-      append_chat_for dir ~keeper_name:"otherkeeper" ~user:"other-q"
+      append_chat_for dir ~keeper_name:"keeper-testkeeper-agent" ~user:"other-q"
         ~assistant:"other-a";
       let build_for requested =
         Lib.Tool_agent_timeline.build_timeline
@@ -227,11 +219,11 @@ let test_self_scoped_chat_reader_blocks_cross_keeper () =
       check (list string) "own chat remains visible"
         [ "own-q"; "own-a" ]
         (chat_field "content" (build_for "testkeeper"));
-      check (list string) "own chat remains visible through agent alias"
+      check (list string) "own chat remains visible with surrounding whitespace"
         [ "own-q"; "own-a" ]
-        (chat_field "content" (build_for "testkeeper"));
-      check (list string) "other keeper chat is hidden" []
-        (chat_field "content" (build_for "otherkeeper")))
+        (chat_field "content" (build_for "  testkeeper\t"));
+      check (list string) "the other keeper's decorated name stays distinct" []
+        (chat_field "content" (build_for "keeper-testkeeper-agent")))
 
 (* Regression for the per-source truncation bugs (task-1647, task-386).
    task-1647: each active timeline collector fetched the source's newest window

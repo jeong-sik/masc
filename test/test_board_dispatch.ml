@@ -365,8 +365,6 @@ let test_update_post_by_owner () =
       with
       | Error e -> Alcotest.fail (Board.show_board_error e)
       | Ok updated -> (
-          Alcotest.(check string) "content updated" "edited body after change"
-            updated.body;
           Alcotest.(check string) "body updated" "edited body after change"
             updated.body;
           Alcotest.(check bool) "updated_at not regressed" true
@@ -526,8 +524,6 @@ let test_update_post_with_explicit_title_and_body () =
           Alcotest.(check string) "title from ?title" "Explicit Title"
             updated.title;
           Alcotest.(check string) "body from ?body" "Explicit body text"
-            updated.body;
-          Alcotest.(check string) "content tracks body" "Explicit body text"
             updated.body;
           Alcotest.(check bool) "post_kind preserved" true
             (updated.post_kind = post.post_kind);
@@ -713,10 +709,10 @@ let test_structured_post_roundtrip () =
       | Error e -> Alcotest.fail (Board.show_board_error e)
       | Ok fetched ->
           Alcotest.(check string) "roundtrip title" "Explicit title" fetched.title;
-          Alcotest.(check string) "roundtrip content alias"
-            "Visible line\n\nSupporting detail" fetched.body;
           Alcotest.(check string) "roundtrip body"
             "Visible line\n\nSupporting detail" fetched.body;
+          Alcotest.(check bool) "roundtrip metadata" true
+            (Option.equal Yojson.Safe.equal (Some meta) fetched.meta_json);
           Alcotest.(check string) "roundtrip kind" "automation"
             (Board.post_kind_to_string fetched.post_kind)
 

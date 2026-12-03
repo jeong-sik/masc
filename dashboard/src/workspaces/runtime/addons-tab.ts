@@ -390,8 +390,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
     }
   }
 
-  const handleAttach = async (manifestPath: string) => {
+  const handleAttach = async (target: PackagePreview) => {
     if (!hasAdminAddonAccess()) return
+    const manifestPath = target.manifest_path
     const parsed = parseBindingText(bindingText)
     if (parsed.kind === 'invalid') {
       setBanner({ kind: 'err', text: `binding JSON 오류: ${parsed.reason}` })
@@ -410,7 +411,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     }
     setBanner(null)
     pushShellToast(`애드온 연결됨 (${manifestPath}).`, 'success')
-    setPreview(null)
+    setPreview((current) => current === target ? null : current)
     void loadAddons('manual')
     void loadBrowserLane()
   }
@@ -819,7 +820,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                         placeholder="run_id"
                         style=${{ flex: 1, minWidth: 0, padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                       />
-                      <button type="button" class="btn-primary" onClick=${() => void handleAttach(preview.manifest_path)}>Attach</button>
+                      <button type="button" class="btn-primary" onClick=${() => void handleAttach(preview)}>Attach</button>
                     </div>
                   `
                 : html`

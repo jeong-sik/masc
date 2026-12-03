@@ -183,37 +183,39 @@ let command_of_language = function
   | Markdown -> "marksman", [ "marksman"; "server" ]
 ;;
 
-(* Where a language server for this language is rooted. A file whose
-   directory a marker names, nearest first; or the workspace boundary for
-   languages that have no project file of their own -- a shell script, a
-   JSON or YAML document, a C# solution named by a pattern rather than a
-   fixed file -- so the server sees the whole checkout. [dune-workspace]
-   sits above [dune-project] in a multi-project tree, so it is listed
-   second and only wins where no [dune-project] is nearer. *)
-type root_rule =
-  | Marker_files of string list
-  | Boundary_root
+(* [.git] marks a checkout. It is a directory in a clone and a file in a git
+   worktree; the root finder only asks whether it exists. *)
+let checkout_marker = ".git"
 
-let root_rule_of_language = function
-  | Ocaml -> Marker_files [ "dune-project"; "dune-workspace" ]
-  | Typescript -> Marker_files [ "tsconfig.json"; "package.json" ]
-  | Javascript -> Marker_files [ "jsconfig.json"; "package.json" ]
-  | Python -> Marker_files [ "pyproject.toml"; "setup.py"; "setup.cfg" ]
-  | Rust -> Marker_files [ "Cargo.toml" ]
-  | Go -> Marker_files [ "go.mod" ]
-  | C | Cpp -> Marker_files [ "compile_commands.json"; "CMakeLists.txt"; "Makefile" ]
-  | Swift -> Marker_files [ "Package.swift" ]
-  | Java -> Marker_files [ "pom.xml"; "build.gradle"; "build.gradle.kts" ]
-  | Kotlin -> Marker_files [ "build.gradle.kts"; "settings.gradle.kts"; "build.gradle" ]
-  | Ruby -> Marker_files [ "Gemfile" ]
-  | Php -> Marker_files [ "composer.json" ]
-  | Lua -> Marker_files [ ".luarc.json" ]
-  | Bash | Json | Yaml | Csharp | Markdown -> Boundary_root
-  | Zig -> Marker_files [ "build.zig" ]
-  | Haskell -> Marker_files [ "stack.yaml"; "cabal.project" ]
-  | Elixir -> Marker_files [ "mix.exs" ]
-  | Dart -> Marker_files [ "pubspec.yaml" ]
-  | Scala -> Marker_files [ "build.sbt" ]
+(* The files that make a directory a root for this language's server. A
+   language with no project file of its own -- a shell script, a JSON or YAML
+   document, a C# solution named by a pattern rather than a fixed file, a
+   Markdown page -- is rooted at its checkout, so its server reads that one
+   project and not every clone under the Keeper root. Python is rooted at its
+   own project file where one is nearer, and at its checkout otherwise
+   (RFC keeper-lsp-runs-inside-the-sandbox D8). [dune-workspace] sits above
+   [dune-project] in a multi-project tree, so it only wins where no
+   [dune-project] is nearer. *)
+let root_markers_of_language = function
+  | Ocaml -> [ "dune-project"; "dune-workspace" ]
+  | Typescript -> [ "tsconfig.json"; "package.json" ]
+  | Javascript -> [ "jsconfig.json"; "package.json" ]
+  | Python -> [ "pyproject.toml"; "setup.py"; "setup.cfg"; checkout_marker ]
+  | Rust -> [ "Cargo.toml" ]
+  | Go -> [ "go.mod" ]
+  | C | Cpp -> [ "compile_commands.json"; "CMakeLists.txt"; "Makefile" ]
+  | Swift -> [ "Package.swift" ]
+  | Java -> [ "pom.xml"; "build.gradle"; "build.gradle.kts" ]
+  | Kotlin -> [ "build.gradle.kts"; "settings.gradle.kts"; "build.gradle" ]
+  | Ruby -> [ "Gemfile" ]
+  | Php -> [ "composer.json" ]
+  | Lua -> [ ".luarc.json" ]
+  | Bash | Json | Yaml | Csharp | Markdown -> [ checkout_marker ]
+  | Zig -> [ "build.zig" ]
+  | Haskell -> [ "stack.yaml"; "cabal.project" ]
+  | Elixir -> [ "mix.exs" ]
+  | Dart -> [ "pubspec.yaml" ]
+  | Scala -> [ "build.sbt" ]
 ;;
 
 (* What a language server needs on disk before it can answer about references

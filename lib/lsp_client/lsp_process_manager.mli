@@ -127,14 +127,12 @@ type reference_index =
     about what this client checks, not a measurement. *)
 val reference_index_of_language : language -> reference_index option
 
-(** Where a server for this language is rooted: the nearest ancestor holding
-    one of the marker files, or the workspace boundary itself for languages
-    with no project file of their own. {!Lsp_project_root} applies it. *)
-type root_rule =
-  | Marker_files of string list  (** nearest first *)
-  | Boundary_root
-
-val root_rule_of_language : language -> root_rule
+(** The files that make a directory a root for this language's server: the
+    nearest ancestor holding any one of them is the root, so their order
+    decides nothing. A language with no project file of its own is rooted at
+    its checkout ([.git], a directory in a clone and a file in a git
+    worktree). Never empty. {!Lsp_project_root} applies it. *)
+val root_markers_of_language : language -> string list
 
 (** The extensions a language owns, lower-case with the dot. *)
 val extensions_of_language : language -> string list

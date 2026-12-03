@@ -33,9 +33,7 @@ let resolve ~language ~file ~boundary =
   if not (within ~boundary start)
   then Outside_boundary { file = canonical_file; boundary }
   else (
-    match Lsp_process_manager.root_rule_of_language language with
-    | Lsp_process_manager.Boundary_root -> Project_root boundary
-    | Lsp_process_manager.Marker_files markers ->
+    let markers = Lsp_process_manager.root_markers_of_language language in
     (* Any marker makes the directory a root, so the nearest directory wins and
        the order within [markers] does not decide anything. *)
     let holds_marker dir =

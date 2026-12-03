@@ -36,7 +36,10 @@ export function exactRunTokenLines(
   for (const visit of state.observations) {
     if (!visit.generationDispatched) continue
     if (visit.binding.kind === 'official_client') { cliInvoked = true; continue }
-    if (visit.binding.kind !== 'http' || !visit.callId) return [ambiguous, ...answer]
+    if (visit.binding.kind !== 'http' || !visit.callId || !visit.flowId ||
+        !visit.requestBodySha256 || !/^[0-9a-f]{64}$/.test(visit.requestBodySha256)) {
+      return [ambiguous, ...answer]
+    }
     if (visit.slotId === selectedSlot && visit.outcome.kind === 'accepted') acceptedCall = visit.callId
     const prior = calls.get(visit.callId)
     if (prior && (!sameCall(prior, visit, visit.binding.value) ||

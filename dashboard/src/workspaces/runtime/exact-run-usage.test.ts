@@ -48,4 +48,19 @@ describe('observed HTTP generation spend', () => {
     expect(exactRunTokenLines(accepted, answering, 'd')).toHaveLength(1)
     expect(exactRunTokenLines(accepted, answering, 'other')).toHaveLength(2)
   })
+
+  it('withholds coverage for a single or repeated snapshot without its flow or body evidence', () => {
+    for (const missing of [{ flow_id: null }, { request_body_sha256: null },
+      { flow_id: null, request_body_sha256: null }, { request_body_sha256: 'not-a-digest' }]) {
+      const row = visit('a', { usage: wireUsage(9, 3), ...missing })
+      for (const snapshots of [[row], [row, row]]) {
+        const state = reports(snapshots)
+        expect(state.state).toBe('available')
+        expect(exactRunTokenLines(state, answering, 'd')).toEqual([
+          'HTTP 생성 요청의 호출 기록이 누락되었거나 서로 달라 토큰 합계를 확인할 수 없습니다.',
+          '선택된 응답 · 입력 3토큰 · 출력 1토큰',
+        ])
+      }
+    }
+  })
 })

@@ -6533,6 +6533,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) next
       , cmds )
+  | Msg.Reply_board_create { modal_submission_id; result } ->
+      Update_action_ack.board_create ~now ~modal_submission_id result m
   | Msg.Reply_action_ack { label; ack_scope; for_modal; result } ->
       Update_action_ack.apply ~now ~label ~ack_scope ~for_modal result m
   | Msg.Reply_mcp_action_refused { modal; reason } ->

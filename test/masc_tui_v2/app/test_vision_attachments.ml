@@ -1366,6 +1366,16 @@ let test_slash_and_mention_preserve_attachments () =
 
 (* --- 11. P2-1 & P2-2: Block submit while uploading + preserve board attachments on failure --- *)
 
+let board_submission_id cmds =
+  match Cmd.flatten cmds with
+  | [ Cmd.Http_post { req = Cmd.Post_board_create { modal_submission_id; _ }; _ } ] ->
+      modal_submission_id
+  | _ -> fail "expected one Board POST"
+
+let board_reply (m : Model.t) modal_submission_id result =
+  Update.step ~now:t0 m
+    (Msg.Http_reply { epoch = m.epoch; reply = Msg.Reply_board_create { modal_submission_id; result } })
+
 let test_upload_in_flight_blocks_send_and_board_retry () =
   let png = make_test_png_2x2 () in
   let m0 =
@@ -1490,26 +1500,8 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
         (List.length m_b_sub.drafts.board_attachments);
       (* Simulated server error -> modal stays open AND board_attachments preserved for retry *)
       let m_b_fail, _ =
-        Update.step ~now:t0 m_b_sub
-          (Msg.Http_reply
-             {
-               epoch = m_b_sub.epoch;
-               reply =
-                 Msg.Reply_action_ack
-                   {
-                     label = Say.make ~ko:"게시글 작성 완료" ~en:"Board post created";
-                     ack_scope = Msg.Ack_close_modal_and_refresh;
-                     for_modal = Some Nav.Board_new_post;
-                     result =
-                       Error
-                         (Msg.Http_error
-                            {
-                              status = 500;
-                              body = "internal error";
-                              api_error = None;
-                            });
-                   };
-             })
+        board_reply m_b_sub (board_submission_id b_sub_cmds)
+          (Error (Msg.Http_error { status = 500; body = "internal error"; api_error = None }))
       in
       check bool "failed board submit keeps modal open for retry" true
         (match m_b_fail.inline_modal with
@@ -1533,25 +1525,66 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
                -> String.equal id sample_att_id
              | _ -> false)
            (Cmd.flatten retry_cmds));
-      let m_b_ok, _ =
-        Update.step ~now:t0 m_b_retry
-          (Msg.Http_reply
-             {
-               epoch = m_b_retry.epoch;
-               reply =
-                 Msg.Reply_action_ack
-                   {
-                     label = Say.make ~ko:"게시글 작성 완료" ~en:"Board post created";
-                     ack_scope = Msg.Ack_close_modal_and_refresh;
-                     for_modal = Some Nav.Board_new_post;
-                     result = Ok ();
-                   };
-             })
-      in
+      let m_b_ok, _ = board_reply m_b_retry (board_submission_id retry_cmds) (Ok ()) in
       check bool "successful ack closes Board_new_post modal" true
         (Option.is_none m_b_ok.inline_modal);
       check int "successful ack clears board_attachments" 0
         (List.length m_b_ok.drafts.board_attachments))
+
+let test_board_reply_owns_the_submitted_form () =
+  let initial = Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en ~cols:120 ~rows:36 () in
+  let press m key = Update.step ~now:t0 m (Msg.Key_event (mk_key key)) in
+  let fill kind title m =
+    let opened, _ = Update_nav.open_inline_modal m kind in
+    let titled, _ = Update.step ~now:t0 opened (Msg.Paste_text title) in
+    let next, _ = press titled Keymap.Input.Tab in
+    fst (Update.step ~now:t0 next (Msg.Paste_text "measure or body"))
+  in
+  let submit m =
+    let waiting, cmds = press m Keymap.Input.Enter in
+    waiting, board_submission_id cmds
+  in
+  let failure = Error (Msg.Http_error { status = 409; body = "write rejected"; api_error = None }) in
+  let cases = [Nav.Board_new_post; Nav.Board_goal_proposal] in
+  List.iter (fun old_kind ->
+    let old, old_id = submit (fill old_kind "Original" initial) in
+    let closed, _ = press old Keymap.Input.Escape in
+    List.iter (fun new_kind ->
+      let fresh = fill new_kind "Replacement" closed in
+      let fresh =
+        if Nav.equal_inline_action_kind new_kind Nav.Board_new_post then
+          let uploading, _ = Update.step ~now:t0 fresh (Msg.Key_event (mk_key ~ctrl:true (Keymap.Input.Char "v"))) in
+          fst (Update.step ~now:t0 uploading
+            (Msg.Attachment_uploaded { epoch = uploading.epoch; target = Cmd.Upload_for_board;
+                                       filename = sample_attachment.filename; result = Ok sample_attachment }))
+        else fresh
+      in
+      let verify_replacement (form : Model.t) =
+        List.iter (fun result ->
+          let after, _ = board_reply form old_id result in
+          check bool "old reply preserves the open draft, submission and error" true
+            (after.inline_modal = form.inline_modal);
+          check bool "old reply preserves the new form's attachments" true
+            (after.drafts.board_attachments = form.drafts.board_attachments))
+          [Ok (); failure]
+      in
+      verify_replacement fresh;
+      let submitting, new_id = submit fresh in
+      check bool "reopened form receives a fresh submission id" false (Int.equal old_id new_id);
+      verify_replacement submitting;
+      let failed, _ = board_reply submitting new_id failure in
+      check bool "own failure makes this form editable" true
+        (match failed.inline_modal with
+         | Some { submitting = false; error = Some _; _ } -> true
+         | _ -> false);
+      let saved, cmds = board_reply submitting new_id (Ok ()) in
+      check bool "own success closes this form" true (Option.is_none saved.inline_modal);
+      check bool "committed Board post refreshes the active view" true (Cmd.flatten cmds <> []);
+      check bool "committed Board post shows the success toast" true
+        (Option.fold ~none:false ~some:(fun (toast : Model.toast) -> toast.level = Model.Toast_success)
+           saved.toast))
+      cases)
+    cases
 
 (* --- 12. P2-3: Cached inspector RGBA decode & halfblock max_px=1280 fetch --- *)
 
@@ -3092,6 +3125,8 @@ let () =
             test_slash_and_mention_preserve_attachments;
           test_case "P2-1/P2-2: Upload blocks submit & board attachments survive failure" `Quick
             test_upload_in_flight_blocks_send_and_board_retry;
+          test_case "Board replies settle only the submitted post or proposal" `Quick
+            test_board_reply_owns_the_submitted_form;
           test_case "P2-3: Inspector caches decoded RGBA & halfblock max_px=1280" `Quick
             test_inspector_cached_decode_and_halfblock_max_px;
           test_case "P3: Png_decode early inflate cap abort & 1/2/4-bit PNGs" `Quick

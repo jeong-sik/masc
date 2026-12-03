@@ -217,6 +217,7 @@ type http_reply =
         result;
     }
   | Reply_board_thread_meta of Wire_knowledge.board_thread_meta
+  | Reply_board_create of { modal_submission_id : int; result : (unit, http_error) result }
   | Reply_board_comment of { post_id : string; result : (unit, http_error) result }
   | Reply_board_vote of { post_id : string; result : (unit, http_error) result }
   | Reply_board_delete of { post_id : string; result : (unit, http_error) result }

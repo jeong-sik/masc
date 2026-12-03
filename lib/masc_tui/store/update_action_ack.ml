@@ -22,7 +22,6 @@ let ack_matches_modal ~for_modal (modal : Model.inline_modal_state) =
       String.equal instance_id acknowledged
   | Some (Nav.Harness_overrule _ | Nav.Addon_detach_confirm _ | Nav.Addon_invoke_action _), _ ->
       false
-  | Some Nav.Board_new_post, Nav.Board_goal_proposal -> true
   | Some
       (( Nav.Btw_query
        | Nav.Gate_reject _
@@ -147,24 +146,9 @@ let apply ~now ~label ~ack_scope ~for_modal result (m : Model.t) =
         | Msg.Ack_close_modal_and_refresh ->
             m.config
       in
-      let clear_board_atts =
-        Option.equal Nav.equal_inline_action_kind for_modal
-          (Some Nav.Board_new_post)
-        &&
-        match m.inline_modal with
-        | Some modal
-          when Nav.equal_inline_action_kind modal.kind Nav.Board_goal_proposal
-          ->
-            false
-        | Some _ | None -> true
-      in
-      let drafts =
-        if clear_board_atts then Drafts.clear_board_attachments m.drafts
-        else m.drafts
-      in
       let next =
         Model.with_toast ~now ~level:Model.Toast_success label
-          { m with nav; inline_modal; config; drafts }
+          { m with nav; inline_modal; config }
       in
       let cmds =
         if should_refresh then
@@ -210,3 +194,21 @@ let apply ~now ~label ~ack_scope ~for_modal result (m : Model.t) =
             Msg.http_error_summary err
       in
       (Model.with_toast ~now ~level:Model.Toast_error toast_msg next, cmds)
+
+let board_create ~now ~modal_submission_id result (m : Model.t) =
+  let for_modal =
+    Option.bind m.inline_modal (fun (modal : Model.inline_modal_state) ->
+      if modal.submitting && Int.equal modal.submission_id modal_submission_id
+         && (Nav.equal_inline_action_kind modal.kind Nav.Board_new_post
+             || Nav.equal_inline_action_kind modal.kind Nav.Board_goal_proposal)
+      then Some modal.kind
+      else None)
+  in
+  let m =
+    if Result.is_ok result
+       && Option.equal Nav.equal_inline_action_kind for_modal (Some Nav.Board_new_post)
+    then { m with drafts = Drafts.clear_board_attachments m.drafts }
+    else m
+  in
+  apply ~now ~label:(Say.make ~ko:"게시글 작성 완료" ~en:"Board post created")
+    ~ack_scope:Msg.Ack_close_modal_and_refresh ~for_modal result m

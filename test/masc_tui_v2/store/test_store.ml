@@ -2103,10 +2103,14 @@ let test_verifier_regressions () =
     "/api/v1/dashboard/gate/resolve"
     (Cmd.post_request_path
        (Cmd.Post_gate_resolution { id = "g1"; approved = true; reason = None }));
-  Alcotest.(check string) "Post_board_create path"
-    "/api/v1/tools/masc_board_post"
-    (Cmd.post_request_path
-       (Cmd.Post_board_create { title = "t"; body = "b"; hearth = None; attachment_ids = [] }));
+  let board_post = Cmd.Post_board_create
+    { modal_submission_id = 42; title = "t"; body = "b"; hearth = Some "goals"; attachment_ids = ["att-1"] } in
+  Alcotest.(check string) "Post_board_create path" "/api/v1/tools/masc_board_post"
+    (Cmd.post_request_path board_post);
+  Alcotest.(check bool) "Board payload contains only the server fields" true
+    (Yojson.Safe.equal (Cmd.post_request_body board_post)
+       (`Assoc ["title", `String "t"; "body", `String "b"; "hearth", `String "goals";
+                "attachment_ids", `List [`String "att-1"]]));
   Alcotest.(check string) "Post_task_cancel path"
     "/api/v1/dashboard/tasks/cancel"
     (Cmd.post_request_path

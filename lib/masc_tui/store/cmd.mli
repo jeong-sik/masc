@@ -354,6 +354,7 @@ type post_request =
       target : keeper_turn_interrupt_target;
     }
   | Post_board_create of {
+      modal_submission_id : int;
       title : string;
       body : string;
       hearth : string option;

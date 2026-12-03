@@ -340,6 +340,7 @@ type post_request =
       target : keeper_turn_interrupt_target;
     }
   | Post_board_create of {
+      modal_submission_id : int;
       title : string;
       body : string;
       hearth : string option;
@@ -1289,7 +1290,7 @@ let post_request_body = function
         | `Operation_id op -> ("request_id", `String op)
       in
       `Assoc [ ("name", `String keeper); target_field ]
-  | Post_board_create { title; body; hearth; attachment_ids } ->
+  | Post_board_create { title; body; hearth; attachment_ids; modal_submission_id = _ } ->
       Wire_knowledge.encode_board_create ~title ~body ?hearth ~attachment_ids ()
   | Post_board_comment { post_id; content; parent_id } ->
       Wire_knowledge.encode_board_comment ~post_id ~content ?parent_id ()

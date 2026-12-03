@@ -2071,7 +2071,8 @@ let cached_dashboard_execution_http_response ~delivery ~sw ~clock context =
        rows must not prepare all HTTP encodings of the source on a miss. *)
     (match delivery with
      | Task_projection ->
-       let json = Dashboard_cache.get_or_compute_with_timeout cache_key ~ttl ~clock
+       let json = Dashboard_cache.get_or_compute_with_timeout
+           ~payload_preparation:Dashboard_cache.Http_encodings cache_key ~ttl ~clock
            ~timeout_sec compute_with_generation in
        Execution_json (if Dashboard_cache.is_timeout_envelope json then decorate_timeout json else json)
      | Full_payload ->

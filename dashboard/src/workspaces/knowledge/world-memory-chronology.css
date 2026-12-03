@@ -481,3 +481,41 @@
 
 .wm-totals .ov-kpi { padding: 0; border: 0; border-radius: 0; background: transparent; }
 .wm-totals .ov-kpi-k { color: var(--fg-2); }
+.wm-reply-link {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--sp-2) var(--sp-3);
+  gap: var(--sp-2) var(--sp-4);
+  background: var(--bg-1);
+  overflow-wrap: anywhere;
+}
+
+.wm-reply-link h3,
+.wm-reply-link p {
+  margin: 0;
+  font-size: var(--fs-12);
+}
+
+.wm-reply-link h3 {
+  color: var(--fg-1);
+  font-weight: 650;
+}
+
+.wm-reply-link p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-3);
+  color: var(--fg-2);
+}
+
+.wm-reply-link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+@media (max-width: 767px) {
+  .wm-reply-link-actions button { min-height: 44px; }
+}

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests, timeWindow } from '../../core/time-window'
+import { navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { MemoryTab } from './memory-tab'
 
@@ -114,10 +115,66 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
   afterEach(() => {
     render(null, container)
+    resetRouterForTests()
     container.remove()
     globalThis.fetch = origFetch
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it('opens the latest World link, keeps current and linked revisions distinct, and refuses unrelated history', async () => {
+    stubWorldFlowCanvas()
+    resetRouterForTests('/knowledge/memory?claim=wf-first')
+    const envelope = { schema_version: 1, instance_id: 'world', generated_at_unix: 1_796_200_000 }
+    const current = { claim_id: 'wf-linked', claim: 'Current calibration', revision: 3, stage: 'canonical' }
+    const historical = 'Historic calibration'
+    const request = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input), window.location.origin)
+      if (url.pathname.endsWith('/world')) return jsonResponse({ ...envelope, data: {
+        source: 'world_memory_db', ledger_state: 'available', claims: [current],
+      } })
+      const seq = url.searchParams.has('window') ? 37 : Number(url.searchParams.get('from_rev'))
+      return jsonResponse({ ...envelope, data: { source: 'world_memory_db', range: { window: url.searchParams.get('window') },
+        updated: seq ? [{ seq, fact_id: current.claim_id, claim_id: current.claim_id, claim_text: historical,
+          recorded_at: '2026-12-02T09:00:00Z', after: { seq, target_id: current.claim_id,
+            evidence: { kind: 'fact', current: { revision: 2, claim: historical, lifecycle: 'canonical' } } } }] : [],
+      } })
+    })
+    globalThis.fetch = request
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    navigate('/knowledge/memory?claim=wf-linked&claim_revision=2&claim_seq=37')
+    const view = within(container)
+    const link = () => within(view.getByRole('region', { name: '연결된 월드 메모리' }))
+    expect(await vi.waitFor(() => link().getByText('현재 지도 · 버전 3'))).toBeDefined()
+    expect(link().getByText('링크 버전 2')).toBeDefined()
+    expect(request.mock.calls.some(([url]) => String(url).includes('from_rev'))).toBe(false)
+    fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
+    const record = await view.findByRole('region', { name: '연결된 변경 기록' })
+    expect(within(record).getByText(historical)).toBeDefined()
+    expect(within(record).getByText('r37')).toBeDefined()
+    const exactReads = () => request.mock.calls.filter(([url]) => String(url).includes('from_rev')).map(([url]) => url)
+    expect(exactReads()).toEqual([])
+    resourceCache.invalidateKey(`kn:memory:diff:${timeWindow.peek()}`)
+    await vi.waitFor(() => expect(resourceCache.observe(`kn:memory:diff:${timeWindow.peek()}`).value).toMatchObject({ stale: true }))
+    fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
+    await vi.waitFor(() => expect(exactReads()).toEqual(['/api/v1/memory/diff?scope=world&from_rev=37&to_rev=37']))
+
+    navigate('/knowledge/memory')
+    await vi.waitFor(() => expect(view.queryByRole('region', { name: '연결된 변경 기록' })).toBeNull())
+    expect(view.queryByRole('region', { name: '연결된 월드 메모리' })).toBeNull()
+
+    const worldReads = () => request.mock.calls.filter(([url]) => String(url).endsWith('/memory/world')).length
+    const previousWorldReads = worldReads()
+    resourceCache.invalidateKey('kn:memory:world')
+    navigate('/knowledge/memory?claim=wf-retired&claim_revision=1&claim_seq=12')
+    await view.findByTestId('world-memory-link-unavailable')
+    expect(worldReads()).toBe(previousWorldReads + 1)
+    expect(view.queryByRole('region', { name: '연결된 변경 기록' })).toBeNull()
+    fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
+    expect(await link().findByText('공개 변경 기록에서 이 버전을 확인할 수 없습니다.')).toBeDefined()
+    expect(view.queryByRole('region', { name: '연결된 변경 기록' })).toBeNull()
+    fireEvent.click(link().getByRole('button', { name: '연결된 월드 메모리 닫기' }))
+    expect(view.queryByRole('region', { name: '연결된 월드 메모리' })).toBeNull()
   })
 
   it('shows Librarian status without offering recovery on a shared-source server', async () => {

@@ -1,0 +1,92 @@
+import { html } from 'htm/preact'
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { apiGetV2 } from '../../core/transport'
+import type { WorldMemoryReplyLink } from '../../routes/world-memory-link'
+import { buildWorldMemoryChronology, type WorldMemoryChronicleEvent } from './world-memory-chronology-model'
+import { decodeWorldDiff, isRecord, type WorldClaimRow, type WorldDiffViewModel } from './types'
+
+function findLinkedChange(diff: WorldDiffViewModel | null, claims: readonly WorldClaimRow[], link: WorldMemoryReplyLink): WorldMemoryChronicleEvent | null {
+  if (diff?.sourceKind !== 'world_memory_db' || !link.version) return null
+  const { revision, seq } = link.version
+  const matches = (items: readonly unknown[], field: 'payload' | 'after') => items.filter((row) => {
+    if (!isRecord(row) || row.seq !== seq || row.fact_id !== link.claimId || row.claim_id !== link.claimId) return false
+    const event = row[field]
+    if (!isRecord(event) || event.seq !== seq || event.target_id !== link.claimId || !isRecord(event.evidence)
+      || event.evidence.kind !== 'fact' || !isRecord(event.evidence.current)) return false
+    const version = event.evidence.current
+    return version.revision === revision && typeof version.claim === 'string' && version.claim.trim() !== ''
+      && version.claim === row.claim_text
+      && (version.lifecycle === 'working' || version.lifecycle === 'consolidated' || version.lifecycle === 'canonical')
+  })
+  const added = matches(diff.added, 'payload')
+  const updated = matches(diff.updated, 'after')
+  if (added.length + updated.length !== 1) return null
+  const [event] = buildWorldMemoryChronology({ ...diff, added, updated, retracted: [], revisions: [] }, claims).events
+  return event && event.timestampSec !== null ? event : null
+}
+
+export function WorldMemoryLinkContext({ link, claim, diff, claims, onOpenClaim, onOpenChange, onClose }: {
+  readonly link: WorldMemoryReplyLink
+  readonly claim: WorldClaimRow | undefined
+  readonly diff: WorldDiffViewModel | null
+  readonly claims: readonly WorldClaimRow[]
+  readonly onOpenClaim: () => void
+  readonly onOpenChange: (event: WorldMemoryChronicleEvent) => void
+  readonly onClose: () => void
+}) {
+  const [read, setRead] = useState<'idle' | 'loading' | 'missing' | 'failed'>('idle')
+  const inFlight = useRef<AbortController | null>(null)
+  useEffect(() => () => inFlight.current?.abort(), [])
+  const openChange = async () => {
+    if (!link.version || inFlight.current) return
+    const inWindow = findLinkedChange(diff, claims, link)
+    if (inWindow) {
+      setRead('idle')
+      onOpenChange(inWindow)
+      return
+    }
+    const abort = new AbortController()
+    inFlight.current = abort
+    setRead('loading')
+    const revision = String(link.version.seq)
+    const query = new URLSearchParams({ scope: 'world', from_rev: revision, to_rev: revision })
+    const result = await apiGetV2(`/api/v1/memory/diff?${query}`, {
+      signal: abort.signal,
+      decode: (raw) => {
+        const decoded = decodeWorldDiff(raw)
+        if (!decoded.ok) throw new Error(decoded.error)
+        return findLinkedChange(decoded.value, claims, link)
+      },
+    })
+    if (abort.signal.aborted) return
+    inFlight.current = null
+    if (!result.ok || !result.value) {
+      setRead(result.ok ? 'missing' : 'failed')
+      return
+    }
+    setRead('idle')
+    onOpenChange(result.value)
+  }
+
+  return html`
+    <section class="wm-reply-link" aria-label="연결된 월드 메모리">
+      <div>
+        <h3>연결된 월드 메모리</h3>
+        <p>
+          ${link.version && html`<span>링크 버전 ${link.version.revision}</span>`}
+          ${claim ? html`<span>현재 지도${claim.revision === null ? '' : ` · 버전 ${claim.revision}`}</span>`
+            : html`<span role="status" data-testid="world-memory-link-unavailable">현재 공개 지도에서 이 기억을 확인할 수 없습니다.</span>`}
+        </p>
+        ${read === 'missing' && html`<p role="status">공개 변경 기록에서 이 버전을 확인할 수 없습니다.</p>`}
+        ${read === 'failed' && html`<p role="status">이 버전의 변경 기록을 불러오지 못했습니다.</p>`}
+      </div>
+      <div class="wm-reply-link-actions">
+        ${claim && html`<button type="button" class="btn-ghost" onClick=${onOpenClaim}>현재 지도 열기</button>`}
+        ${link.version && html`<button type="button" class="btn-ghost" disabled=${read === 'loading'} onClick=${openChange}>
+          ${read === 'loading' ? '변경 기록을 불러오는 중…' : '연결된 변경 열기'}
+        </button>`}
+        <button type="button" class="btn-ghost" aria-label="연결된 월드 메모리 닫기" onClick=${onClose}>닫기</button>
+      </div>
+    </section>
+  `
+}

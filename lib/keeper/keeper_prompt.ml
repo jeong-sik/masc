@@ -2,22 +2,29 @@
     for keeper agents. AGENT_CORE-aligned: these functions define agent identity and
     text output. *)
 
-let warned_empty_body = ref false
+let warned_empty_body = Atomic.make false
+
+let invalid_prompt key detail =
+  invalid_arg (Printf.sprintf "missing or invalid prompt %s: %s" key detail)
 
 let render_instruction key vars =
   match Prompt_registry.render_prompt_template key vars with
   | Ok prompt -> prompt
-  | Error detail -> invalid_arg (Printf.sprintf "missing or invalid prompt %s: %s" key detail)
+  | Error detail -> invalid_prompt key detail
 
 (* The primary slot shares the fragment rendering contract: an operator's
    file edit can leave it empty or introduce an unresolved variable. *)
 let system_prompt_body () : string =
-  let body = Prompt_registry.get_prompt Prompt_names.keeper in
-  if String.trim body = "" && not !warned_empty_body then (
-    warned_empty_body := true;
-    Log.Keeper.warn
-      "keeper_prompt: observed an empty shared [keeper] body; empty primary prompts are refused");
-  render_instruction Prompt_names.keeper []
+  let key = Prompt_names.keeper in
+  let resolved = Prompt_registry.resolve_prompt key in
+  match Prompt_registry.render_resolved_prompt_template key resolved [] with
+  | Ok body -> body
+  | Error detail ->
+      if String.trim resolved.effective = ""
+         && Atomic.compare_and_set warned_empty_body false true then
+        Log.Keeper.warn
+          "keeper_prompt: observed an empty shared [keeper] body; empty primary prompts are refused";
+      invalid_prompt key detail
 
 (* A System rendered with older articles travels with this
    block, which says how the articles held now differ from its [<norms>]. A

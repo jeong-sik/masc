@@ -3,7 +3,7 @@
     text output. *)
 
 val system_prompt_body : unit -> string
-(** The shared [keeper] block, rendered through the prompt registry with no
+(** Resolve the shared [keeper] block once and render that snapshot with no
     variables. Raises [Invalid_argument] if it is empty or cannot render,
     under the same refusal contract as the Keeper fragment slots. Observing
     an empty body also warns once per process. *)

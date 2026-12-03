@@ -11,22 +11,35 @@ let refuse_shared folder =
   if perm land shared_bits = 0 then Ok ()
   else Error (Printf.sprintf "%s is open to other users (mode %o); make it 0700" (snd folder) perm)
 
-let write_synced ~perm path contents =
-  Eio.Path.with_open_out ~create:(`Exclusive perm) path (fun file ->
-      Eio.Flow.copy_string contents file;
-      Eio.File.sync file)
+let unlink_if_present path =
+  match Unix.unlink path with
+  | () -> ()
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
 
-(* The rename lasts once the folder itself is synced. Eio opens a folder
-   only as a directory, which it cannot sync, so this is Unix's fsync, run
-   off the Eio domain's own thread as a blocking call. *)
-let sync_folder folder =
-  let path = Eio.Path.native_exn folder in
-  Eio_unix.run_in_systhread ~label:"sync folder" (fun () ->
-      let fd = Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
-      Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.fsync fd))
+(* Each writer owns its temporary even if another app instance saves at
+   the same time. Only a complete, synced write can reach the final name. *)
+let write_and_replace ~perm folder name contents =
+  let directory = Eio.Path.native_exn folder in
+  Eio_unix.run_in_systhread ~label:"replace private file" (fun () ->
+      let final = Filename.concat directory name in
+      unlink_if_present (final ^ temporary_suffix);
+      let temporary, channel =
+        Filename.open_temp_file ~temp_dir:directory ~perms:perm (name ^ ".") temporary_suffix
+      in
+      Fun.protect
+        ~finally:(fun () ->
+          close_out_noerr channel;
+          unlink_if_present temporary)
+        (fun () ->
+          output_string channel contents;
+          flush channel;
+          Unix.fsync (Unix.descr_of_out_channel channel);
+          close_out channel;
+          Unix.rename temporary final;
+          let fd = Unix.openfile directory [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
+          Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.fsync fd)))
 
 let replace ~perm folder name contents =
-  let temporary = Eio.Path.(folder / (name ^ temporary_suffix)) in
   match
     Eio.Path.mkdirs ~exists_ok:true ~perm:folder_perm folder;
     refuse_shared folder
@@ -34,14 +47,8 @@ let replace ~perm folder name contents =
   | exception (Eio.Io _ as error) -> Error (Printexc.to_string error)
   | Error _ as refused -> refused
   | Ok () -> (
-    match
-      (match Eio.Path.unlink temporary with
-       | () -> ()
-       | exception Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) -> ());
-      write_synced ~perm temporary contents;
-      Eio.Path.rename temporary Eio.Path.(folder / name);
-      sync_folder folder
-    with
+    match write_and_replace ~perm folder name contents with
     | () -> Ok ()
     | exception (Eio.Io _ as error) -> Error (Printexc.to_string error)
+    | exception Sys_error detail -> Error detail
     | exception Unix.Unix_error (error, call, _) -> Error (Printf.sprintf "%s: %s" call (Unix.error_message error)))

@@ -1,6 +1,7 @@
 let app_folder = "masc-desktop"
 let server_file = "server"
 let token_file = "worker.token"
+let connection_file = "connection.json"
 let file_perm = 0o600
 
 let nonblank text =
@@ -56,9 +57,9 @@ type problem =
   | No_token of Uri.t
   | Unreadable of string
 
-let read_file folder name =
+let read_contents folder name =
   match Eio.Path.load Eio.Path.(folder / name) with
-  | contents -> Ok (nonblank contents)
+  | contents -> Ok (Some contents)
   | exception Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) -> Ok None
   | exception (Eio.Io _ as error) -> Error (Unreadable (Printexc.to_string error))
 
@@ -70,18 +71,38 @@ let parse_server text =
 
 let ( let* ) = Result.bind
 
-let load ~getenv folder =
-  let* server = read_file folder server_file in
+let load_split ~env_token folder =
+  let read_file name = Result.map (fun text -> Option.bind text nonblank) (read_contents folder name) in
+  let* server = read_file server_file in
   let* server = match server with Some text -> parse_server text | None -> Error No_server in
   let* token =
-    match Option.bind (getenv "MASC_TOKEN") nonblank with
+    match env_token with
     | Some token -> Ok (Some token)
-    | None -> read_file folder token_file
+    | None -> read_file token_file
   in
   match token with
   | Some token -> Ok { server; token }
   | None -> Error (No_token server)
 
+let load_pair ~env_token contents =
+  let unreadable = Error (Unreadable "connection.json must contain one server address and one Worker token") in
+  match Yojson.Safe.from_string contents with
+  | `Assoc [ ("server", `String address); ("token", `String token) ]
+  | `Assoc [ ("token", `String token); ("server", `String address) ] ->
+    let* server = match nonblank address with Some address -> parse_server address | None -> Error No_server in
+    (match (env_token, nonblank token) with
+     | Some token, _ | None, Some token -> Ok { server; token }
+     | None, None -> Error (No_token server))
+  | exception Yojson.Json_error _ -> unreadable
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _ -> unreadable
+
+let load ~getenv folder =
+  let env_token = Option.bind (getenv "MASC_TOKEN") nonblank in
+  let* saved = read_contents folder connection_file in
+  match saved with
+  | Some contents -> load_pair ~env_token contents
+  | None -> load_split ~env_token folder
+
 let save folder t =
-  let* () = File_write.replace ~perm:file_perm folder server_file (Uri.to_string t.server ^ "\n") in
-  File_write.replace ~perm:file_perm folder token_file (t.token ^ "\n")
+  let contents = `Assoc [ ("server", `String (Uri.to_string t.server)); ("token", `String t.token) ] in
+  File_write.replace ~perm:file_perm folder connection_file (Yojson.Safe.to_string contents ^ "\n")

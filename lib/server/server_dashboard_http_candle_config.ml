@@ -1667,7 +1667,7 @@ let runtime_schema_json ~now ~base_path =
               ; "type", `String type_str
               ; "range", range_json
               ; "current_value", current_json
-              ; "default_value", (if is_cred then `Null else `String row.default_display)
+              ; "default_value", (if is_cred then `Null else `String (Registry.default_display row))
               ; "provenance", `String (provenance_to_string prov)
               ; "reload_scope", `String (reload_scope_to_string r_scope)
               ; "secret", `Bool is_cred

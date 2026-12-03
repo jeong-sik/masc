@@ -65,6 +65,21 @@ function worldRecallProof(overrides: Record<string, unknown> = {}) {
   }
 }
 
+const worldHistoryEvents = [
+  { seq: 151, revision: 1, at_unix: Date.parse(firstSeen) / 1000, lifecycle: 'working', action: 'recorded', actor: 'librarian:ember', keeper_id: 'ember', claim: '초기 공차는 8197µs였습니다.' },
+  { seq: 217, revision: 3, at_unix: Date.parse(revisedAt) / 1000, lifecycle: 'canonical', action: 'revised', actor: 'unverified-name', keeper_id: null, claim: null },
+  { seq: 242, revision: 4, at_unix: Date.parse(lastSeen) / 1000, lifecycle: 'superseded', action: 'retracted', actor: 'librarian:fox', keeper_id: 'fox', claim: '최종 검증에서 공차는 9121µs로 바뀌었습니다.' },
+]
+const worldPromotion = { ...worldHistoryEvents[0]!, seq: 190, revision: 2, lifecycle: 'consolidated', action: 'revised', keeper_id: null }
+
+function worldHistoryProof(overrides: Record<string, unknown> = {}) {
+  return Response.json({
+    schema: 'masc.reply-world-fact-history.v1', turn_ref: capturedReply.turnRef, index: 8,
+    fact_id: worldFact.fact_id, revision: worldFact.revision, updated_seq: worldFact.updated_seq,
+    status: 'complete', events: [worldHistoryEvents[0], worldPromotion, ...worldHistoryEvents.slice(1)], ...overrides,
+  })
+}
+
 function currentMemory(overrides: Record<string, unknown> = {}) {
   return {
     store: 'current_memory_snapshot',
@@ -190,6 +205,119 @@ describe('captured World Memory input evidence', () => {
     expect(view.queryByRole('link', { name: currentWorldLink })).toBeNull()
   })
 
+  it('opens the ledger history only on demand and marks the captured version between first record and retirement', async () => {
+    const request = vi.fn(async (input: string) => input.includes('view=history') ? worldHistoryProof() : worldProof())
+    vi.stubGlobal('fetch', request)
+    const view = render(html`<${KeeperInputPartContent} ...${capturedWorld()} capturedReply=${capturedReply} />`)
+    fireEvent.click(view.getByRole('button', { name: worldLabel }))
+    const toggle = await view.findByRole('button', { name: '형성 기록', description: worldFact.claim })
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(view.queryByRole('list', { name: '월드 메모리 형성 연대기' })).toBeNull()
+    toggle.focus()
+    fireEvent.click(toggle)
+    const list = await view.findByRole('list', { name: '월드 메모리 형성 연대기' })
+    const [first, promotion, captured, later] = within(list).getAllByRole('listitem')
+    expect(first?.textContent).toContain('최초 기록 · 버전 1')
+    expect(first?.textContent).toContain('Keeper ember')
+    expect(first?.textContent).toContain(worldHistoryEvents[0]!.claim)
+    expect(promotion?.textContent).toContain('변경 · 버전 2')
+    expect(promotion?.textContent).not.toContain(worldHistoryEvents[0]!.claim)
+    expect(captured?.textContent).toContain('변경 · 버전 3')
+    expect(captured?.textContent).toContain('이 답변에 포함')
+    expect(captured?.getAttribute('aria-current')).toBe('true')
+    expect(later?.textContent).toContain('철회 · 버전 4')
+    expect(later?.textContent).toContain('Keeper fox')
+    expect(later?.textContent).toContain(worldHistoryEvents[2]!.claim)
+    expect(list.textContent).not.toContain('unverified-name')
+    expect([...list.querySelectorAll('time')].map(time => time.dateTime))
+      .toEqual([firstSeen, firstSeen, revisedAt, lastSeen].map(date => new Date(date).toISOString()))
+    expect(request).toHaveBeenCalledTimes(2)
+    const url = new URL(request.mock.calls[1]![0], 'http://localhost')
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      origin: 'world_fact', turn_ref: capturedReply.turnRef, index: '8', view: 'history', fact_id: worldFact.fact_id,
+    })
+    fireEvent.click(toggle)
+    expect(view.queryByRole('list', { name: '월드 메모리 형성 연대기' })).toBeNull()
+    expect(document.activeElement).toBe(toggle)
+    expect(view.getByRole('link', { name: currentWorldLink }).getAttribute('href')).toBe(`#/knowledge/memory?claim=${worldFact.fact_id}`)
+  })
+
+  it.each([
+    { updated_seq: 218 },
+    { index: 7 },
+    { turn_ref: 'trace#59' },
+    { fact_id: secondWorldFact.fact_id },
+    { events: [worldHistoryEvents[0], worldHistoryEvents[2]] },
+    { status: 'partial', events: [worldHistoryEvents[0], { ...worldHistoryEvents[1], revision: 2 }, worldHistoryEvents[2]] },
+    { status: 'partial', events: [worldHistoryEvents[0], { ...worldHistoryEvents[1], claim: '답변과 다른 문장입니다.' }] },
+    { status: 'partial', events: [worldHistoryEvents[0], { ...worldHistoryEvents[1], lifecycle: 'superseded', action: 'retracted' }] },
+    { events: [worldHistoryEvents[1], worldHistoryEvents[0]] },
+    { events: [worldHistoryEvents[0], worldHistoryEvents[1], worldHistoryEvents[1]] },
+    { status: 'unavailable' },
+  ])('rejects disconnected, unordered or ambiguous history %j while keeping the original evidence', async (response) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => input.includes('view=history') ? worldHistoryProof(response) : worldProof()))
+    const view = render(html`<${KeeperInputPartContent} ...${capturedWorld()} capturedReply=${capturedReply} />`)
+    fireEvent.click(view.getByRole('button', { name: worldLabel }))
+    fireEvent.click(await view.findByRole('button', { name: '형성 기록' }))
+    expect(await view.findByText('형성 기록을 읽지 못했어요.')).toBeTruthy()
+    expect(view.queryByRole('list', { name: '월드 메모리 형성 연대기' })).toBeNull()
+    expect(within(view.getByRole('region', { name: worldLabel })).getByText(worldFact.claim)).toBeTruthy()
+  })
+
+  it('keeps an exact captured fact readable when the ledger explicitly has no available history', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => input.includes('view=history')
+      ? worldHistoryProof({ status: 'unavailable', events: [] }) : worldProof()))
+    const view = render(html`<${KeeperInputPartContent} ...${capturedWorld()} capturedReply=${capturedReply} />`)
+    fireEvent.click(view.getByRole('button', { name: worldLabel }))
+    fireEvent.click(await view.findByRole('button', { name: '형성 기록' }))
+    expect(await view.findByText('이 기억의 형성 기록을 확인할 수 없어요.')).toBeTruthy()
+    expect(view.queryByRole('list', { name: '월드 메모리 형성 연대기' })).toBeNull()
+    expect(within(view.getByRole('region', { name: worldLabel })).getByText(worldFact.claim)).toBeTruthy()
+  })
+
+  it('shows a return to captured wording and folds a consecutive duplicate without dropping that event', async () => {
+    const edited = { ...worldHistoryEvents[2]!, lifecycle: 'canonical', action: 'revised' }
+    const reverted = { ...edited, seq: 260, revision: 5, claim: null }
+    const unchanged = { ...reverted, seq: 270, revision: 6 }
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => input.includes('view=history') ? worldHistoryProof({
+      status: 'partial', events: [worldHistoryEvents[1], edited, reverted, unchanged],
+    }) : worldProof()))
+    const view = render(html`<${KeeperInputPartContent} ...${capturedWorld()} capturedReply=${capturedReply} />`)
+    fireEvent.click(view.getByRole('button', { name: worldLabel }))
+    fireEvent.click(await view.findByRole('button', { name: '형성 기록' }))
+    const list = await view.findByRole('list', { name: '월드 메모리 형성 연대기' })
+    const [captured, changed, reversal, promotion] = within(list).getAllByRole('listitem')
+    expect(captured?.textContent).not.toContain(worldFact.claim)
+    expect(changed?.textContent).toContain(edited.claim)
+    expect(reversal?.textContent).toContain(worldFact.claim)
+    expect(promotion?.textContent).toContain('변경 · 버전 6')
+    expect(promotion?.textContent).not.toContain(worldFact.claim)
+  })
+
+  it('aborts the history fetch when closed and ignores its late completion after changing replies', async () => {
+    const attempts: { signal: AbortSignal; resolve: (response: Response) => void }[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit) => {
+      if (!input.includes('view=history')) return worldProof()
+      return new Promise<Response>(resolve => attempts.push({ signal: init.signal!, resolve }))
+    }))
+    const capture = capturedWorld()
+    const view = render(html`<${KeeperInputPartContent} ...${capture} capturedReply=${capturedReply} />`)
+    fireEvent.click(view.getByRole('button', { name: worldLabel }))
+    const toggle = await view.findByRole('button', { name: '형성 기록' })
+    fireEvent.click(toggle)
+    await waitFor(() => expect(attempts).toHaveLength(1))
+    fireEvent.click(toggle)
+    expect(attempts[0]?.signal.aborted).toBe(true)
+    fireEvent.click(toggle)
+    await waitFor(() => expect(attempts).toHaveLength(2))
+    const nextReply = { ...capturedReply, turnRef: 'trace#59' }
+    view.rerender(html`<${KeeperInputPartContent} ...${capture} capturedReply=${nextReply} />`)
+    expect(attempts[1]?.signal.aborted).toBe(true)
+    for (const attempt of attempts) attempt.resolve(worldHistoryProof())
+    expect(view.getByRole('button', { name: worldLabel }).getAttribute('aria-expanded')).toBe('false')
+    expect(view.queryByRole('list', { name: '월드 메모리 형성 연대기' })).toBeNull()
+  })
+
   it.each([
     { fact: { ...worldFact, fact_id: 'wf-' + 'c'.repeat(24) } },
     { fact: { ...worldFact, claim: '현재의 다른 문장' } },
@@ -253,6 +381,11 @@ describe('automatic World Memory recall in a captured reply', () => {
       replyRequest: { nodeId: 'provider-48' }, automaticMemoryDigest: null, automaticWorldRecall: worldRecall,
     }
     const request = vi.fn<(input: string) => Promise<Response>>().mockImplementation(async (input) => {
+      if (input.includes('view=history')) return worldHistoryProof({
+        index: worldRecall.partIndex, fact_id: secondWorldFact.fact_id, revision: secondWorldFact.revision,
+        updated_seq: secondWorldFact.updated_seq, status: 'partial',
+        events: [{ ...worldHistoryEvents[0], seq: secondWorldFact.updated_seq, claim: null }],
+      })
       if (input.includes('/memory-formation?')) return Response.json(worldRecallProof())
       return Response.json({
         dashboard_surface: '/api/v1/keepers/:name/provider-input/part', schema: 'masc.provider-input-part.v1',
@@ -291,17 +424,27 @@ describe('automatic World Memory recall in a captured reply', () => {
     const url = new URL(request.mock.calls[0]![0], 'http://localhost')
     expect(url.pathname).toBe('/api/v1/keepers/test-keeper/provider-input/memory-formation')
     expect(Object.fromEntries(url.searchParams)).toEqual({ origin: 'world_recall', turn_ref: capturedReply.turnRef, index: '1' })
+    const secondHistory = within(second!).getByRole('button', { name: '형성 기록', description: secondWorldFact.claim })
+    fireEvent.click(secondHistory)
+    expect(await within(second!).findByText('확인된 기록만 표시합니다.')).toBeTruthy()
+    expect(within(second!).getByText('이 답변에 포함')).toBeTruthy()
+    expect(within(first!).queryByRole('list')).toBeNull()
+    expect(request).toHaveBeenCalledTimes(2)
+    const historyUrl = new URL(request.mock.calls[1]![0], 'http://localhost')
+    expect(Object.fromEntries(historyUrl.searchParams)).toEqual({
+      origin: 'world_recall', turn_ref: capturedReply.turnRef, index: '1', view: 'history', fact_id: secondWorldFact.fact_id,
+    })
     expect(marked!.textContent).not.toContain('월드 컨텍스트 원문')
     const rawContext = within(marked!).getByText('전체 시스템 컨텍스트').closest('details')!
     rawContext.open = true
     await waitFor(() => expect(rawContext.querySelector('pre')?.textContent).toBe(context))
-    expect(request).toHaveBeenCalledTimes(2)
-    expect(request.mock.calls[1]?.[0]).toContain('/provider-input/part?')
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(request.mock.calls[2]?.[0]).toContain('/provider-input/part?')
     rawContext.open = false
     await waitFor(() => expect(rawContext.querySelector('pre')).toBeNull())
     rawContext.open = true
     await waitFor(() => expect(rawContext.querySelector('pre')?.textContent).toBe(context))
-    expect(request).toHaveBeenCalledTimes(2)
+    expect(request).toHaveBeenCalledTimes(3)
   })
 
   it.each([

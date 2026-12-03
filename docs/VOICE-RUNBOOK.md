@@ -393,17 +393,9 @@ docker_preflight_failed: docker info failed while validating sandbox runtime: pr
 With Docker reachable and the image present, `POST /api/v1/keepers/imp/boot`
 answered `200` in 0.12s.
 
-**The token for HTTP comes from `masc login`.** A server started without
-`MASC_ADMIN_TOKEN` mints one in memory and writes no file for it:
-
-```
-masc login --base-path <base> --client-env MASC_TOKEN
-  role: admin
-  raw_token_file: <base>/.masc/auth/local-admin.token
-```
-
-That file's token was accepted by `/voice/transcribe` on a server started
-afterwards.
+**HTTP requests send the local operator's session.** The voice routes are
+Admin-only, and a PAT never holds Admin. `admin_curl` in
+[Signing in](guides/sign-in.md#scripts-and-curl) sends the session.
 
 **A spoken question gets a written answer.** `question.wav` is `say -v Yuna`
 reading `안녕하세요. 한 문장으로 자기소개를 해 주세요.` (4.8s):
@@ -807,20 +799,16 @@ its answer. Hearing the answer is a third call, and only when the keeper spoke
 — see [Talking to imp, measured](#talking-to-imp-measured).
 
 ```sh
-BASE=~/work
-masc login --base-path "$BASE" --client-env MASC_TOKEN
-TOKEN=$(cat "$BASE/.masc/auth/local-admin.token")
+# MASC, BASE and admin_curl as in docs/guides/sign-in.md (Scripts and curl)
 
 # 1. audio in, text out
-curl -X POST "$MASC/api/v1/voice/transcribe" \
-  -H "Authorization: Bearer $TOKEN" \
+admin_curl -X POST "$MASC/api/v1/voice/transcribe" \
   -H 'Content-Type: audio/wav' \
   --data-binary @utterance.wav
 # {"status":"transcribed","text":"...","endpoint_id":"whisper-local"}
 
 # 2. text to a keeper
-curl -X POST "$MASC/api/v1/keepers/chat/stream" \
-  -H "Authorization: Bearer $TOKEN" \
+admin_curl -X POST "$MASC/api/v1/keepers/chat/stream" \
   -H 'Content-Type: application/json' \
   -d '{"request_id":"<uuid>","name":"sangsu","message":"<the text>"}'
 # 200, then an SSE stream: RUN_STARTED (the acceptance in metadata.masc),
@@ -923,12 +911,12 @@ says.
 ### Setting voice up over HTTP, measured end to end
 
 Run on this machine 2026-09-13 (macOS 26, M3 Max) against a scratch workspace,
-every line below copied from the terminal. The token is the workspace's own:
+every line below copied from the terminal. The requests send the workspace's
+local operator session, with `admin_curl` from
+[Signing in](guides/sign-in.md#scripts-and-curl):
 
 ```sh
 MASC=http://127.0.0.1:8971
-masc login --base-path "$BASE" --client-env MASC_TOKEN
-TOKEN=$(cat "$BASE/.masc/auth/local-admin.token")
 ```
 
 **1 — what is configured now.** A fresh workspace has nothing:

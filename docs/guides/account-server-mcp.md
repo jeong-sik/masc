@@ -5,9 +5,9 @@ invited to it can connect an MCP client with a personal access token (PAT)
 and work with their own Keepers from that client. This guide covers what
 the endpoint serves, how to connect, and what it does not do yet.
 
-The single-user server has its own `/mcp`, with other tools and other
-credentials. Nothing here applies to it. How an operator sets the account
-server up is in [Setting up the account server](account-server-setup.md).
+How an operator sets the account server up is in
+[Setting up the account server](account-server-setup.md). Every way into the
+server is in [Signing in](sign-in.md).
 
 ## What the endpoint serves
 
@@ -101,7 +101,7 @@ and `"binding":{"kind":"pat",...}`.
 | 200 | A JSON-RPC answer. A tool that refused is still a 200, with `isError`. |
 | 202 | A notification was taken. |
 | 400 | The body is not one JSON-RPC message, the `Accept` header does not take both `application/json` and `text/event-stream`, or the MCP routing headers disagree with the body. |
-| 401 | No credential, or one the server does not take: a revoked or expired PAT, a credential of the single-user server. |
+| 401 | No credential, or one the server does not take: a revoked or expired PAT, an old bearer such as `admin.token`. |
 | 403 | A browser session without the same origin or the CSRF token. |
 | 405 | `GET` or `DELETE`. The endpoint opens no stream. |
 | 413 | A message over 64 KiB. |

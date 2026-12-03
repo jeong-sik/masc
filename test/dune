@@ -2887,6 +2887,8 @@
 
 (include stanzas/test_keeper_thinking_observation.inc)
 
+(include stanzas/test_otel_config.inc)
+
 (include stanzas/test_otel_port_ssot.inc)
 
 (include stanzas/test_otel_zero_fill.inc)

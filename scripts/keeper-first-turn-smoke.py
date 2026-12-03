@@ -293,10 +293,8 @@ def lifecycle_hook(path, keeper, env, timeout):
         return stdout
 
 
-def request(url, token=None, body=None, timeout=30):
-    headers = {'Content-Type': 'application/json'}
-    if token:
-        headers['Authorization'] = 'Bearer ' + token
+def request(url, credential=None, body=None, timeout=30):
+    headers = {'Content-Type': 'application/json', **(credential or {})}
     data = None if body is None else json.dumps(body).encode()
     with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=timeout) as response:
         return response.read()
@@ -360,7 +358,7 @@ def require_chat_completion(output, expected_reply, keeper, request_id):
         raise SmokeError('Keeper chat stream has no completed run with the expected reply')
 
 
-def chat_request(url, token, body, output, *, expected_reply):
+def chat_request(url, credential, body, output, *, expected_reply):
     # SSE heartbeats reset a socket read timeout indefinitely. Bound the
     # acceptance process itself and preserve partial events on failure.
     with output.open('wb') as stream:
@@ -368,8 +366,8 @@ def chat_request(url, token, body, output, *, expected_reply):
             result = subprocess.run(
                 ['curl', '--silent', '--show-error', '--fail-with-body', '--no-buffer',
                  '--config', '-', '--data-binary', json.dumps(body), url],
-                input=('header = "Content-Type: application/json"\n'
-                       'header = "Authorization: Bearer ' + token + '"\n').encode(),
+                input=''.join('header = "' + name + ': ' + value + '"\n'
+                              for name, value in {'Content-Type': 'application/json', **credential}.items()).encode(),
                 stdout=stream, stderr=subprocess.PIPE, timeout=180)
         except subprocess.TimeoutExpired as error:
             raise SmokeError('first-turn stream exceeded 180s; partial events saved') from error
@@ -686,7 +684,7 @@ def confirm_ssh_guest(endpoint, expected, env, timeout):
         raise SmokeError('the pinned SSH endpoint belongs to a different guest')
 
 
-def prove_remote_workspace(args, fixture, base, output, server, url, token, endpoint_name, endpoint, transition,
+def prove_remote_workspace(args, fixture, base, output, server, url, credential, endpoint_name, endpoint, transition,
                            expected_guest):
     keeper = args.keeper
     guest_root = strict_proof_path(endpoint['remote_root']) / keeper
@@ -699,7 +697,7 @@ def prove_remote_workspace(args, fixture, base, output, server, url, token, endp
     for turn in ('write', 'resume'):
         fixture.begin_turn(turn)
         start = time.monotonic()
-        chat_request(url + '/api/v1/keepers/chat/stream', token,
+        chat_request(url + '/api/v1/keepers/chat/stream', credential,
             {'name': keeper, 'message': f'Run the SSH workspace {turn} turn.',
              'request_id': f'workspace-{turn}-{fixture.marker}'}, output / f'{turn}-chat-stream.txt',
             expected_reply=fixture.final)
@@ -788,8 +786,11 @@ def run(args, transition=None, expected_guest=None):
         # Desktop/Colima share the user's home by default, while macOS's
         # /private/var temporary tree need not be visible to the Docker VM.
         with tempfile.TemporaryDirectory(prefix='masc-first-turn-', dir=Path.home()) as directory:
-            base = Path(directory).resolve()
-            home = base / 'home'
+            # The account store lives under HOME and must not sit inside the
+            # base path, so the workspace and HOME are siblings.
+            base = Path(directory).resolve() / 'workspace'
+            base.mkdir()
+            home = Path(directory).resolve() / 'home'
             home.mkdir()
             if ssh:
                 (home / '.ssh').mkdir(mode=0o700)
@@ -854,17 +855,20 @@ def run(args, transition=None, expected_guest=None):
                 sock.bind(('127.0.0.1', 0))
                 port = sock.getsockname()[1]
             url = f'http://127.0.0.1:{port}'
-            command([binary, 'login', '--base-path', str(base), '--host', '127.0.0.1',
-                     '--port', str(port), '--agent', 'first-turn-admin', '--role', 'admin',
-                     '--client-env', 'MASC_FIRST_TURN_TOKEN', '--no-expiry', '--json'], env)
-            token = (base / '.masc/auth/first-turn-admin.token').read_text().strip()
+            # The offline login bootstraps the workspace and saves the local
+            # operator's session, which the server accepts once it runs. The
+            # approval mode and /health?full=1 need CanAdmin, which no PAT has.
+            command([binary, 'login', '--base-path', str(base), '--port', str(port)], env)
+            credential = {'Cookie': '__Host-masc_session='
+                          + (base / '.masc/auth/local-operator.session').read_text().strip()}
             with (output / 'server.log').open('w') as log:
                 server = subprocess.Popen([binary, 'start', '--base-path', str(base), '--host',
                                            '127.0.0.1', '--port', str(port)], env=env, stdout=log, stderr=log, cwd=base)
                 try:
                     def health(remaining):
                         try:
-                            snapshot = json.loads(request(url + '/health?full=1', timeout=min(2, remaining)))
+                            snapshot = json.loads(request(url + '/health?full=1', credential,
+                                                          timeout=min(2, remaining)))
                             return snapshot if snapshot.get('startup', {}).get('state_ready') is True else None
                         except (urllib.error.URLError, TimeoutError):
                             return None
@@ -875,12 +879,15 @@ def run(args, transition=None, expected_guest=None):
                     if healthy.get('build', {}).get('executable_sha256') != fixture.checkpoint_binary_sha256:
                         raise SmokeError('server health names another executable')
                     (output / 'health.json').write_text(json.dumps(healthy, indent=2))
+                    # A session's POST names its origin and the session's CSRF token.
+                    session = json.loads(request(url + '/auth/session', credential))
+                    credential.update({'Origin': url, 'x-masc-csrf-token': session['csrf_token']})
                     up_url = url + '/api/v1/keepers/' + keeper + '/up'
                     manifest = {'name': keeper, 'sandbox_profile': profile,
                                 'skills': {'names': []}, 'activation_mode': 'manual',
                                 'instructions': 'Execute the isolated first-turn proof and report its actual result.'}
                     if ssh:
-                        creation = request(up_url, token,
+                        creation = request(up_url, credential,
                             {**manifest, 'remote_endpoint': endpoint_name, 'network_mode': 'inherit'},
                             timeout=args.startup_timeout).decode()
                     else:
@@ -895,7 +902,7 @@ def run(args, transition=None, expected_guest=None):
                         except SmokeError:
                             # This is an installed CLI acceptance for Docker and Kata.
                             try:
-                                direct = request(up_url, token,
+                                direct = request(up_url, credential,
                                     {**manifest, 'sandbox_image': 'base', 'network_mode': 'none',
                                      **({'microvm_backend': 'nerdctl_kata'} if args.backend == 'nerdctl_kata' else {})},
                                     timeout=15)
@@ -908,20 +915,20 @@ def run(args, transition=None, expected_guest=None):
                     (output / 'keeper-create.txt').write_text(creation)
                     # Only this disposable workspace is affected. The proof
                     # tests execution wiring, not the approval judge model.
-                    mode = json.loads(request(url + '/api/v1/dashboard/gate/mode', token,
+                    mode = json.loads(request(url + '/api/v1/dashboard/gate/mode', credential,
                                               {'mode': 'always_allow'}))
                     (output / 'approval-mode.json').write_text(json.dumps(mode, indent=2))
                     if mode.get('ok') is not True or mode.get('mode') != 'always_allow':
                         raise SmokeError('approval mode was not applied')
-                    tool_mode = json.loads(request(url + '/api/v1/keepers/tool-approval-mode', token,
+                    tool_mode = json.loads(request(url + '/api/v1/keepers/tool-approval-mode', credential,
                                                    {'name': keeper, 'mode': 'yolo'}))
                     if tool_mode.get('keeper') != keeper or tool_mode.get('mode') != 'yolo':
                         raise SmokeError('tool approval mode was not applied')
                     if ssh:
-                        prove_remote_workspace(args, fixture, base, output, server, url, token, endpoint_name,
+                        prove_remote_workspace(args, fixture, base, output, server, url, credential, endpoint_name,
                                                ssh_endpoint, transition, expected_guest)
                         return
-                    chat_request(url + '/api/v1/keepers/chat/stream', token,
+                    chat_request(url + '/api/v1/keepers/chat/stream', credential,
                         {'name': keeper, 'message': 'Run the isolated ' + args.backend + ' proof once, then report completion.',
                          'request_id': 'kmsg-' + marker}, output / 'chat-stream.txt',
                         expected_reply=fixture.final)

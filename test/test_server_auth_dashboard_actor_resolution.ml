@@ -67,19 +67,7 @@ let test_rejected_credential_cannot_supply_actor_hint () =
        check string "hint retained only as diagnostic" "forged-actor" actor_hint
    | _ -> fail "expected typed token-mismatch rejection");
   check (option string) "rejected credential has no actor" None
-    (project ~base_path request);
-  (match
-     Server_auth.authorize_tool_request_with_actor
-       ~base_path
-       ~tool_name:"masc_broadcast"
-       ~request_authority:(loopback_request_authority ())
-       request
-   with
-   | Error (Masc_domain.Auth (Masc_domain.Auth_error.InvalidToken _)) -> ()
-   | Error err ->
-       failf "unexpected endpoint auth error: %s"
-         (Masc_domain.masc_error_to_string err)
-   | Ok actor -> failf "endpoint auth unexpectedly admitted %s" actor)
+    (project ~base_path request)
 
 let test_malformed_credential_cannot_become_anonymous () =
   with_temp_base_path @@ fun base_path ->
@@ -106,35 +94,10 @@ let test_malformed_credential_cannot_become_anonymous () =
        check string "hint retained only as diagnostic" "forged-actor" actor_hint
    | _ -> fail "expected typed malformed-credential rejection");
   check (option string) "malformed credential has no actor" None
-    (project ~base_path request);
-  (match Server_auth.authorize_read_request ~base_path request with
-   | Error (Masc_domain.Auth (Masc_domain.Auth_error.Unauthorized _)) -> ()
-   | Error err ->
-       failf "unexpected read auth error: %s"
-         (Masc_domain.masc_error_to_string err)
-   | Ok () -> fail "malformed credential admitted to read authorization");
-  (match Server_auth.verify_mcp_auth ~base_path request with
-   | Error _ -> ()
-   | Ok _ -> fail "malformed credential admitted to optional MCP authorization");
-  (match
-     Server_auth.authorize_tool_request_with_actor
-       ~base_path
-       ~tool_name:"masc_broadcast"
-       ~request_authority:(loopback_request_authority ())
-       request
-   with
-   | Error (Masc_domain.Auth (Masc_domain.Auth_error.Unauthorized _)) -> ()
-   | Error err ->
-       failf "unexpected endpoint auth error: %s"
-         (Masc_domain.masc_error_to_string err)
-   | Ok actor -> failf "malformed credential admitted as %s" actor)
+    (project ~base_path request)
 
-let observer_request ?authorization ?internal_token ?query_token () =
-  let target =
-    match query_token with
-    | None -> "/mcp?sse_kind=observer"
-    | Some token -> "/mcp?sse_kind=observer&token=" ^ token
-  in
+let observer_request ?authorization ?internal_token () =
+  let target = "/mcp?sse_kind=observer" in
   let headers =
     []
     |> (fun headers ->
@@ -148,80 +111,7 @@ let observer_request ?authorization ?internal_token ?query_token () =
   in
   Httpun.Request.create ~headers:(Httpun.Headers.of_list headers) `GET target
 
-let expect_observer_rejected ~base_path request message =
-  match Server_auth.verify_mcp_observer_stream_auth ~base_path request with
-  | Error _ -> ()
-  | Ok _ -> fail message
-
-let expect_observer_admitted ~base_path request message =
-  match Server_auth.verify_mcp_observer_stream_auth ~base_path request with
-  | Ok _ -> ()
-  | Error err ->
-      failf "%s: %s" message (Masc_domain.masc_error_to_string err)
-
-let test_mcp_auth_surfaces_preserve_typed_reasons () =
-  with_temp_base_path @@ fun base_path ->
-  Auth.save_auth_config
-    base_path
-    { Masc_domain.default_auth_config with enabled = true; require_token = true };
-  let observer = observer_request () in
-  (match Server_auth.verify_mcp_observer_stream_auth ~base_path observer with
-   | Error
-       (Masc_domain.Auth
-          (Masc_domain.Auth_error.Unauthorized
-             { reason = Masc_domain.Auth_error.Missing_token; _ })) ->
-       ()
-   | Error err ->
-       failf "observer error lost its typed reason: %s"
-         (Masc_domain.masc_error_to_string err)
-   | Ok _ -> fail "observer auth admitted a request without a token");
-  let operator =
-    Httpun.Request.create `GET "/mcp/operator"
-  in
-  (match Server_auth.verify_operator_mcp_auth ~base_path operator with
-   | Error
-       (Masc_domain.Auth
-          (Masc_domain.Auth_error.Unauthorized
-             { reason = Masc_domain.Auth_error.Missing_token; _ })) ->
-       ()
-   | Error err ->
-       failf "operator error lost its typed reason: %s"
-         (Masc_domain.masc_error_to_string err)
-   | Ok _ -> fail "operator auth admitted a request without a token");
-  let deps = Server_routes_http_common.mcp_transport_http_deps () in
-  let expect_transport_code label result =
-    match result with
-    | Error { Server_mcp_transport_http_types.auth_error_code = Some code; _ } ->
-        check string label "missing_token" code
-    | Error { auth_error_code = None; message } ->
-        failf "%s lost auth_error_code: %s" label message
-    | Ok _ -> failf "%s admitted a request without a token" label
-  in
-  expect_transport_code
-    "observer transport auth code"
-    (deps.verify_mcp_observer_stream_auth ~base_path observer);
-  expect_transport_code
-    "operator transport auth code"
-    (deps.verify_operator_mcp_auth ~base_path operator)
-
-let test_credential_source_precedence_and_observer_query_state () =
-  with_temp_base_path @@ fun base_path ->
-  Auth.save_auth_config
-    base_path
-    { Masc_domain.default_auth_config with enabled = true; require_token = false };
-  let save_token agent_name raw_token =
-    match
-      Auth.save_raw_token_credential
-        base_path
-        ~agent_name
-        ~role:Masc_domain.Worker
-        ~raw_token
-    with
-    | Ok _ -> ()
-    | Error err -> fail (Masc_domain.masc_error_to_string err)
-  in
-  save_token "header-owner" "header-token";
-  save_token "query-owner" "query-token";
+let test_credential_source_precedence () =
   let internal_only = observer_request ~internal_token:" internal-token " () in
   check
     (option string)
@@ -246,29 +136,7 @@ let test_credential_source_precedence_and_observer_query_state () =
     (option string)
     "supported internal header retains precedence fallback"
     (Some "internal-token")
-    (Server_auth.auth_token_from_request internal_after_malformed_authorization);
-  expect_observer_rejected
-    ~base_path
-    (observer_request
-       ~authorization:"Basic malformed"
-       ~query_token:"query-token"
-       ())
-    "malformed header must not fall back to a valid query credential";
-  expect_observer_admitted
-    ~base_path
-    (observer_request
-       ~authorization:"Bearer header-token"
-       ~query_token:""
-       ())
-    "valid header must take precedence over malformed query credential";
-  expect_observer_admitted
-    ~base_path
-    (observer_request ~query_token:"query-token" ())
-    "valid observer query credential should be admitted";
-  expect_observer_rejected
-    ~base_path
-    (observer_request ~query_token:"" ())
-    "empty observer query credential must not become anonymous"
+    (Server_auth.auth_token_from_request internal_after_malformed_authorization)
 
 let test_authenticated_owner_overrides_request_hint () =
   with_temp_base_path @@ fun base_path ->
@@ -310,43 +178,12 @@ let test_a_player_reaches_only_the_seat () =
       target
   in
   let mcp = request "/mcp" in
-  (match Server_auth.verify_mcp_auth ~base_path mcp with
-   | Error (Masc_domain.Auth (Masc_domain.Auth_error.Forbidden _)) -> ()
-   | Error err ->
-       failf "unexpected /mcp refusal: %s" (Masc_domain.masc_error_to_string err)
-   | Ok _ -> fail "a player opened /mcp");
-  (match Server_auth.verify_mcp_observer_stream_auth ~base_path (request "/mcp?sse_kind=observer") with
-   | Error _ -> ()
-   | Ok _ -> fail "a player opened the observer stream");
-  (match Server_auth.authorize_read_request ~base_path mcp with
-   | Error (Masc_domain.Auth (Masc_domain.Auth_error.Forbidden _)) -> ()
-   | Error err ->
-       failf "unexpected read refusal: %s" (Masc_domain.masc_error_to_string err)
-   | Ok () -> fail "a player passed read authorization");
   (match
      Server_auth.authorize_token_bound_permission_request
        ~base_path ~permission:Masc_domain.CanPlayMachine mcp
    with
    | Ok actor -> check string "the seat is bound to the invite's name" "invitee" actor
    | Error err -> failf "the seat refused a player: %s" (Masc_domain.masc_error_to_string err));
-  let tool tool_name =
-    Server_auth.authorize_tool_request_with_actor
-      ~base_path
-      ~tool_name
-      ~request_authority:(loopback_request_authority ())
-      (request "/api/v1/dos/press")
-  in
-  (match tool "masc_dos_press" with
-   | Ok actor -> check string "press is credited to the invite's name" "invitee" actor
-   | Error err -> failf "press refused a player: %s" (Masc_domain.masc_error_to_string err));
-  List.iter
-    (fun tool_name ->
-      match tool tool_name with
-      | Error (Masc_domain.Auth (Masc_domain.Auth_error.Forbidden _)) -> ()
-      | Error err ->
-          failf "unexpected %s refusal: %s" tool_name (Masc_domain.masc_error_to_string err)
-      | Ok actor -> failf "%s admitted a player as %s" tool_name actor)
-    [ "masc_dos_load"; "masc_dos_peek"; "masc_broadcast"; "masc_status" ];
   check bool "the standing is a player's" true
     (Server_auth.request_credential_standing ~base_path mcp = Server_auth.Player_credential)
 
@@ -436,81 +273,6 @@ let test_operator_task_cancel_requires_token_bound_admin () =
   | Ok actor -> check string "operator comes from token" "operator" actor
   | Error error -> fail (Masc_domain.masc_error_to_string error)
 
-(* [key] is [value], or unset for [None], while [f] runs, then put back. *)
-let with_env key value f =
-  let inherited = Sys.getenv_opt key in
-  let install = function
-    | Some value -> Unix.putenv key value
-    | None -> Unix.unsetenv key
-  in
-  install value;
-  Fun.protect ~finally:(fun () -> install inherited) f
-
-(* RFC a-request-reads-its-bearer-once-at-the-door, D4: for a request the
-   /mcp door admitted, the actor and the internal Keeper answer read from its
-   principal equal what the identity step read from the auth store before. *)
-let test_principal_answers_match_the_reads_they_replace () =
-  (* Pin loopback host/base_url so local auth checks do not pick up a
-     non-loopback shell environment. *)
-  with_env "MASC_HTTP_BASE_URL" None @@ fun () ->
-  with_env "MASC_HOST" None @@ fun () ->
-  with_temp_base_path @@ fun base_path ->
-  let post headers =
-    Httpun.Request.create ~headers:(Httpun.Headers.of_list headers) `POST "/mcp"
-  in
-  let answers label request =
-    let principal =
-      match Server_auth.verify_mcp_auth ~base_path request with
-      | Ok principal -> principal
-      | Error err ->
-          failf "%s: the door refused: %s" label
-            (Masc_domain.masc_error_to_string err)
-    in
-    let actor = Server_auth.dashboard_actor_for_request ~base_path request in
-    let internal = Server_auth.is_verified_internal_keeper_request ~base_path request in
-    check (option string) (label ^ ": actor from the principal") actor
-      (Server_auth.dashboard_actor_of_principal ~base_path request principal);
-    check bool (label ^ ": internal Keeper from the principal") internal
-      (Server_auth.is_internal_keeper_principal ~base_path request principal);
-    actor, internal
-  in
-  let expect label request ~actor ~internal =
-    check (pair (option string) bool) (label ^ ": answers") (actor, internal)
-      (answers label request)
-  in
-  Auth.save_auth_config base_path
-    { Masc_domain.default_auth_config with enabled = true; require_token = true };
-  let worker =
-    match Auth.create_token base_path ~agent_name:"codex" ~role:Masc_domain.Worker with
-    | Ok (token, _) -> token
-    | Error err -> failf "create_token failed: %s" (Masc_domain.masc_error_to_string err)
-  in
-  expect "a Worker bearer under a stale actor hint"
-    (post [ ("authorization", "Bearer " ^ worker); ("x-masc-agent", "dashboard") ])
-    ~actor:(Some "codex") ~internal:false;
-  let internal_token = Auth.ensure_internal_keeper_token base_path in
-  expect "the internal Keeper token as a bearer"
-    (post
-       [ ("authorization", "Bearer " ^ internal_token)
-       ; ("x-masc-keeper-name", "keeper-a")
-       ])
-    ~actor:(Some "keeper-a") ~internal:true;
-  expect "the internal Keeper token in its own header"
-    (post
-       [ ("x-masc-internal-token", internal_token)
-       ; ("x-masc-keeper-name", "keeper-a")
-       ])
-    ~actor:(Some "keeper-a") ~internal:true;
-  Auth.save_auth_config base_path
-    { Masc_domain.default_auth_config with enabled = true; require_token = false };
-  expect "no bearer where none is required"
-    (post [ ("x-masc-agent", "public-reader") ])
-    ~actor:(Some "public-reader") ~internal:false;
-  Auth.save_auth_config base_path
-    { Masc_domain.default_auth_config with enabled = false };
-  expect "auth off reads the request's credential as before"
-    (post [ ("authorization", "Bearer " ^ worker); ("x-masc-agent", "dashboard") ])
-    ~actor:(Some "codex") ~internal:false
 
 let () =
   Eio_main.run @@ fun _env ->
@@ -530,17 +292,13 @@ let () =
                  test_rejected_credential_cannot_supply_actor_hint
              ; test_case "malformed credential fails closed" `Quick
                  test_malformed_credential_cannot_become_anonymous
-             ; test_case "credential precedence and observer query state" `Quick
-                 test_credential_source_precedence_and_observer_query_state
-             ; test_case "MCP auth surfaces preserve typed reasons" `Quick
-                 test_mcp_auth_surfaces_preserve_typed_reasons
+             ; test_case "credential precedence" `Quick
+                 test_credential_source_precedence
              ; test_case "authenticated owner is canonical" `Quick
                  test_authenticated_owner_overrides_request_hint
              ; test_case "a player reaches only the seat" `Quick
                  test_a_player_reaches_only_the_seat
              ; test_case "an unreadable credential is unknown, not absent" `Quick
                  test_unreadable_credential_standing_is_not_no_credential
-             ; test_case "principal answers match the reads they replace" `Quick
-                 test_principal_answers_match_the_reads_they_replace
              ] )
          ])

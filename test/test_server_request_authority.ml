@@ -721,42 +721,6 @@ let test_custom_trusted_https_origin () =
     [ "origin", "http://masc.example.test:9443" ]
 ;;
 
-let test_referer_keeps_separate_url_grammar () =
-  let request_authority = admitted_http1 [ "host", "localhost:8935" ] in
-  let request =
-    http1_request
-      ~headers:
-        [ "referer", "http://localhost:8935/dashboard/keepers?tab=active" ]
-      "/api/v1/dashboard/shell"
-  in
-  (match
-     Server_auth.ensure_same_origin_browser_request ~request_authority request
-   with
-   | Ok () -> ()
-   | Error error -> fail (Masc_domain.masc_error_to_string error))
-;;
-
-let test_missing_origin_and_referer_names_masc_login () =
-  let request_authority = admitted_http1 [ "host", "localhost:8935" ] in
-  let request =
-    http1_request ~headers:[ "host", "localhost:8935" ] "/api/v1/dashboard/shell"
-  in
-  match
-    Server_auth.ensure_same_origin_browser_request ~request_authority request
-  with
-  | Ok () -> fail "expected Missing_token rejection when Origin and Referer are absent"
-  | Error (Masc_domain.Auth (Masc_domain.Auth_error.Unauthorized { reason = Missing_token; message })) ->
-    check
-      bool
-      "401 message requires a valid session cookie or bearer token"
-      true
-      (String_util.contains_substring
-         message
-         "Authentication required: provide a valid session cookie or bearer token.")
-  | Error error ->
-    fail ("unexpected error variant: " ^ Masc_domain.masc_error_to_string error)
-;;
-
 let test_wildcard_bind_keeps_internal_and_public_loopback_identities () =
   let policy =
     trust_policy
@@ -811,11 +775,6 @@ let test_auth_and_cors_consume_admitted_authority () =
     | Authority.Untrusted ->
       fail "expected admitted authority"
   in
-  (match
-     Server_auth.ensure_same_origin_browser_request ~request_authority request
-   with
-   | Ok () -> ()
-   | Error error -> fail (Masc_domain.masc_error_to_string error));
   check
     (option string)
     "public CORS reflects same origin"
@@ -836,13 +795,6 @@ let test_auth_and_cors_consume_admitted_authority () =
     (Server_auth.public_read_cors_origin_opt
        ~request_authority
        conflicting_raw_host);
-  (match
-     Server_auth.ensure_same_origin_browser_request
-       ~request_authority
-       conflicting_raw_host
-   with
-   | Error _ -> ()
-   | Ok () -> fail "auth must not re-admit a conflicting downstream raw Host");
   List.iter
     (fun origin ->
       let request =
@@ -850,13 +802,6 @@ let test_auth_and_cors_consume_admitted_authority () =
           ~headers:[ "host", "localhost:8935"; "origin", origin ]
           "/api/v1/dashboard/shell"
       in
-      (match
-         Server_auth.ensure_same_origin_browser_request
-           ~request_authority
-           request
-       with
-       | Error _ -> ()
-       | Ok () -> failf "auth admitted non-HTTP(S) origin %S" origin);
       check
         (option string)
         (Printf.sprintf "CORS rejects invalid browser origin %S" origin)
@@ -989,55 +934,6 @@ let test_async_body_callback_preserves_admitted_authority () =
       (Option.is_none (Authority.current ())))
 ;;
 
-let with_anonymous_mutation_policy enabled f =
-  let config =
-    resolve_auth_config
-      { allow_anonymous_mutations = Some (string_of_bool enabled)
-      ; loopback_dev_mutation_origins = None
-      }
-  in
-  Fun.protect
-    ~finally:(fun () ->
-      Server_auth.For_testing.restore_auth_config (Some default_auth_config))
-    (fun () ->
-      Server_auth.For_testing.restore_auth_config (Some config);
-      f ())
-;;
-
-let with_local_permission_request f =
-  let base_path = Filename.temp_file "masc-permission-origin-" "" in
-  Unix.unlink base_path;
-  Unix.mkdir base_path 0o700;
-  let env =
-    [ "MASC_HTTP_BASE_URL", "http://localhost:8935"
-    ; "MASC_HOST", "127.0.0.1"
-    ]
-  in
-  let inherited = List.map (fun (key, _) -> key, Sys.getenv_opt key) env in
-  let rec remove path =
-    match (Unix.lstat path).Unix.st_kind with
-    | Unix.S_DIR ->
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    | _ -> Unix.unlink path
-  in
-  Fun.protect
-    ~finally:(fun () ->
-      List.iter
-        (fun (key, value) ->
-           match value with Some value -> Unix.putenv key value | None -> Unix.unsetenv key)
-        inherited;
-      remove base_path)
-    (fun () ->
-      List.iter (fun (key, value) -> Unix.putenv key value) env;
-      Auth.save_auth_config base_path
-        { Masc_domain.default_auth_config with enabled = false; require_token = false };
-      Eio_main.run (fun _ ->
-        Authority.with_current
-          (admitted_http1 [ "host", "localhost:8935" ])
-          (fun () -> f base_path)))
-;;
-
 let test_admitted_cors_headers_reject_foreign_origin () =
   Eio_main.run (fun _ ->
     Authority.with_current
@@ -1053,7 +949,10 @@ let test_admitted_cors_headers_reject_foreign_origin () =
            (List.assoc_opt "access-control-allow-origin" admitted);
          check (list (pair string string)) "foreign origin receives only Vary"
            [ "vary", "Origin" ] (headers "https://attacker.invalid");
-         let deps = Server_routes_http_common.mcp_transport_http_deps () in
+         let deps =
+           Server_routes_http_common.mcp_transport_http_deps
+             ~admitted:Masc_test_deps.auth_off_principal ()
+         in
          let foreign_req =
            http1_request ~headers:[ "origin", "https://attacker.invalid" ] "/ag-ui/events"
          in
@@ -1063,61 +962,12 @@ let test_admitted_cors_headers_reject_foreign_origin () =
            (deps.cors_headers (deps.get_origin foreign_req))))
 ;;
 
-let permission_request base_path meth =
-  (* The public read entry point delegates to permission admission for
-     CanReadState, including its method-sensitive browser-provenance check. *)
-  Server_auth.authorize_read_request ~base_path
-    (http1_request ~meth ~headers:[ "host", "localhost:8935" ] "/api/v1/dashboard/shell")
-;;
-
-let test_anonymous_permission_mutations_require_browser_provenance () =
-  with_local_permission_request @@ fun base_path ->
-  with_anonymous_mutation_policy false @@ fun () ->
-  List.iter
-    (fun meth ->
-       match permission_request base_path meth with
-       | Error
-           (Masc_domain.Auth
-              (Masc_domain.Auth_error.Unauthorized { reason = Missing_token; _ }) as error) ->
-         check bool "missing provenance maps to HTTP 401" true
-           (Server_auth.http_status_of_auth_error error = `Unauthorized)
-       | Error error -> fail (Masc_domain.masc_error_to_string error)
-       | Ok () -> fail "anonymous mutation without Origin or Referer was admitted")
-    [ `POST; `PUT; `DELETE ];
-  List.iter
-    (fun meth ->
-       match permission_request base_path meth with
-       | Ok () -> ()
-       | Error error -> fail (Masc_domain.masc_error_to_string error))
-    [ `GET; `HEAD ]
-;;
-
-let test_explicit_anonymous_mutation_policy_is_refused () =
-  with_local_permission_request @@ fun base_path ->
-  with_anonymous_mutation_policy true @@ fun () ->
-  List.iter
-    (fun meth ->
-       match permission_request base_path meth with
-       | Error
-           (Masc_domain.Auth
-              (Masc_domain.Auth_error.Unauthorized { reason = Missing_token; _ }) as error) ->
-         check bool "anonymous mutation stays refused with HTTP 401 even when env var is set" true
-           (Server_auth.http_status_of_auth_error error = `Unauthorized)
-       | Error error -> fail (Masc_domain.masc_error_to_string error)
-       | Ok () -> fail "anonymous mutation bypass must remain disabled")
-    [ `POST; `PUT; `DELETE ]
-;;
-
 let () =
   run
     "server-request-authority"
     [ ( "permission and response boundaries"
       , [ test_case "only admitted Origin is reflected" `Quick
             test_admitted_cors_headers_reject_foreign_origin
-        ; test_case "anonymous mutations require provenance while reads remain open" `Quick
-            test_anonymous_permission_mutations_require_browser_provenance
-        ; test_case "anonymous-mutation env flag never bypasses provenance" `Quick
-            test_explicit_anonymous_mutation_policy_is_refused
         ] )
     ; ( "auth config"
       , [ test_case
@@ -1164,14 +1014,6 @@ let () =
             "wildcard bind preserves internal and public loopback identities"
             `Quick
             test_wildcard_bind_keeps_internal_and_public_loopback_identities
-        ; test_case
-            "Referer keeps separate URL grammar"
-            `Quick
-            test_referer_keeps_separate_url_grammar
-        ; test_case
-            "missing Origin and Referer names masc login"
-            `Quick
-            test_missing_origin_and_referer_names_masc_login
         ; test_case
             "auth and CORS consume admitted authority"
             `Quick

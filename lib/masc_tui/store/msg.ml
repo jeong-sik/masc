@@ -17,11 +17,23 @@ type http_error =
     }
   | Decode_error of string
 
-let scoped_read_refusal ~status (api_error : Wire_common.api_error option) =
+(* The [step] of a [server_booting] refusal body; [None] when the body names no
+   step this build knows. *)
+let booting_step_of_body body =
+  match Yojson.Safe.from_string body with
+  | `Assoc fields -> (
+      match List.assoc_opt "step" fields with
+      | Some (`String word) -> Server_boot.of_wire word
+      | Some _ | None -> None)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
+  | exception Yojson.Json_error _ -> None
+
+let scoped_read_refusal ~status ~body (api_error : Wire_common.api_error option) =
   match status, api_error with
   | 409, Some err when err.code = Wire_common.Workspace_precondition_failed ->
       Some Observed.Workspace_precondition
-  | 503, Some err when err.code = Wire_common.Server_booting -> Some Observed.Server_starting
+  | 503, Some err when err.code = Wire_common.Server_booting ->
+      Some (Observed.Server_starting (booting_step_of_body body))
   | _, (None | Some _) -> None
 
 let transport_error_detail = function
@@ -136,11 +148,11 @@ let http_error_summary = function
       Say.make ~ko:"워크스페이스 불일치 · 재동기화"
         ~en:"Workspace mismatch · resyncing"
   | Http_error { status; body; api_error } -> (
-      match scoped_read_refusal ~status api_error with
+      match scoped_read_refusal ~status ~body api_error with
       | Some Observed.Workspace_precondition ->
           Say.make ~ko:"워크스페이스 조건이 달라 서버가 요청을 거절했어요"
             ~en:"Server declined the request because the workspace did not match"
-      | Some Observed.Server_starting ->
+      | Some (Observed.Server_starting _) ->
           Say.make ~ko:"서버가 시작 중이라 요청을 처리하지 않았어요"
             ~en:"The server is starting and did not handle the request"
       | None ->
@@ -192,7 +204,7 @@ let read_failure ~request ~at err =
   let retryable = http_error_retryable err in
   let refusal =
     match err with
-    | Http_error { status; api_error; _ } -> scoped_read_refusal ~status api_error
+    | Http_error { status; body; api_error } -> scoped_read_refusal ~status ~body api_error
     | Transport _ | Decode_error _ | Workspace_mismatch _ -> None
   in
   match refusal with

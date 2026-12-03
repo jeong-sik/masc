@@ -1362,7 +1362,13 @@ export function buildWorldSynthesisGraphLayout(input: {
   let conflictsCount = 0
   let synthCount = 0
 
-  for (const e of input.edges) {
+  // The ledger presents edges in recorded order. Keep that order stable across refreshed snapshots.
+  const recordedEdges = input.edges.toSorted((left, right) =>
+    (left.createdSeq ?? Number.MAX_SAFE_INTEGER) - (right.createdSeq ?? Number.MAX_SAFE_INTEGER)
+    || left.fromFactId.localeCompare(right.fromFactId)
+    || left.toFactId.localeCompare(right.toFactId)
+    || left.kind.localeCompare(right.kind))
+  for (const e of recordedEdges) {
     const isConflict = e.kind === 'contradicts'
     // World records which fact refines, supersedes or synthesizes another.
     // The map points from the earlier/source fact to the resulting fact.
@@ -1378,7 +1384,7 @@ export function buildWorldSynthesisGraphLayout(input: {
     } else synthCount += 1
     const geom = makeEdgePath(from, to)
     edges.push({
-      id: `we:${edges.length}:${e.kind}`,
+      id: `we:${key}`,
       fromId: from.id,
       toId: to.id,
       kind: e.kind,
@@ -1401,7 +1407,7 @@ export function buildWorldSynthesisGraphLayout(input: {
     conflictsCount += 1
     const geom = makeEdgePath(from, to)
     edges.push({
-      id: `we-cf:${edges.length}`,
+      id: `we-cf:${key}`,
       fromId: from.id,
       toId: to.id,
       kind: 'contradicts',

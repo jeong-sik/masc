@@ -1,0 +1,143 @@
+.mg-flow {
+  container: memory-flow / inline-size;
+  min-width: 0;
+}
+
+.mg-flow-main,
+.mg-flow-current {
+  display: grid;
+  align-content: start;
+  gap: .75rem;
+  min-width: 0;
+}
+
+.mg-flow-current[data-directed='true'] {
+  padding: .8rem .9rem;
+  background: color-mix(in oklch, var(--atlas-blue, var(--info-fg)) 7%, var(--atlas-surface, var(--bg-1)));
+}
+
+.mg-flow-current > h4 {
+  margin: 0;
+  color: var(--atlas-blue, var(--info-fg));
+  font-size: .79rem;
+}
+
+.mg-flow-current .mg-inspector-claim {
+  scroll-margin-block-start: 1rem;
+}
+
+.mg-flow .mg-relations {
+  border-block-start: 1px solid var(--atlas-rule, var(--line-1));
+  margin: 0;
+  padding-block-start: .65rem;
+}
+
+.mg-flow .mg-relations h4 {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  color: var(--fg-1);
+  font-size: .86rem;
+}
+
+.mg-flow .mg-relations h4 small {
+  margin-inline-start: .2rem;
+  color: var(--fg-2);
+  font: .69rem var(--font-mono, monospace);
+}
+
+.mg-flow-arrow {
+  color: var(--atlas-blue, var(--info-fg));
+}
+
+.mg-flow-arrow-wide {
+  display: none;
+}
+
+.mg-flow .mg-flow-conflict {
+  margin-block-start: .75rem;
+}
+
+.mg-flow-conflict .mg-flow-arrow {
+  color: var(--err-fg);
+}
+
+.mg-flow .mg-relations li + li {
+  border-block-start: 1px solid var(--line-1);
+  padding-block-start: .3rem;
+}
+
+.mg-flow .mg-relation-kind {
+  color: var(--fg-2);
+}
+
+.mg-flow .mg-relation-reason {
+  margin-inline: 0;
+  line-height: 1.45;
+}
+
+.mg-flow .mg-tree-pages {
+  margin-block-start: .55rem;
+}
+
+@container memory-flow (min-width: 46rem) {
+  .mg-flow-main:has(.mg-flow-incoming):has(.mg-flow-outgoing) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr);
+    grid-template-areas: "incoming current outgoing";
+  }
+
+  .mg-flow-main:has(.mg-flow-incoming):not(:has(.mg-flow-outgoing)) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    grid-template-areas: "incoming current";
+  }
+
+  .mg-flow-main:has(.mg-flow-outgoing):not(:has(.mg-flow-incoming)) {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    grid-template-areas: "current outgoing";
+  }
+
+  .mg-flow-main:has(.mg-flow-incoming, .mg-flow-outgoing) {
+    gap: clamp(1rem, 3cqi, 2rem);
+    align-items: start;
+  }
+
+  .mg-flow-incoming { grid-area: incoming; }
+  .mg-flow-outgoing { grid-area: outgoing; }
+
+  .mg-flow-main:has(.mg-flow-incoming, .mg-flow-outgoing) .mg-flow-current {
+    grid-area: current;
+    padding: 1rem 1.15rem;
+  }
+
+  .mg-flow-arrow-wide {
+    display: inline;
+  }
+
+  .mg-flow-arrow-stacked {
+    display: none;
+  }
+
+  .mg-flow-incoming .mg-flow-arrow,
+  .mg-flow-outgoing .mg-flow-arrow {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    gap: .35rem;
+  }
+
+  .mg-flow-incoming .mg-flow-arrow::before,
+  .mg-flow-outgoing .mg-flow-arrow::before {
+    content: '';
+    flex: 1;
+    border-block-start: 1px solid var(--atlas-rule, var(--line-1));
+  }
+
+  .mg-flow-outgoing .mg-flow-arrow {
+    order: -1;
+  }
+
+  .mg-flow-conflict ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 1.5rem;
+  }
+}

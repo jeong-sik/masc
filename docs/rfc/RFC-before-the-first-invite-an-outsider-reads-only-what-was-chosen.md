@@ -210,7 +210,7 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
   - `/mcp` 로 지금 닿는 길도 있다. MCP resource `masc://world-memory/` 아래 `claims`·`digest`·`index` 와 사실 하나를 읽는 `fact` 는 `require_admin:false` 라서 인증된 호출자가 통과한다. 변경 이력(`log`)만 Admin 이 필요하다. 비공개 scope 는 이름이 주인과 같은 호출자와 Admin 에게만 보인다(`world_scope_visible_to_caller`, `lib/mcp_server_eio_resource.ml`, 소스). Service 자격으로 scratch 서버에서 쟀다(§1.7).
     - `claims` 는 저장소 파일이 있을 때만 저장소를 읽는다(`World_memory_store.exists`). 파일이 없으면 원장을 읽는다(`read_world_memory_claims_json`, 소스). `digest`·`index`·`fact` 에는 원장으로 내려가는 길이 없다(소스).
     - 원장을 읽을 때 `Worker` 는 모든 claim 글, 충돌 설명, 뒷받침한 Keeper 이름(`supporting_keepers`), briefing 을 거르지 않고 받는다. 사실 참조(`members`)만 `keeper_id` 가 호출자 이름과 같은 것으로 걸러진다(`legacy_fact_ref_visible_to_caller`, 소스).
-    - 저장소 파일은 처음 부팅한 뒤 색인 동기화가 DB 를 열 때까지 없다. 폴더나 DB 를 여는 데서 계속 실패해도 없다. scratch 서버는 listen(15:47:58)한 뒤 11초 동안 파일이 없었고 15:48:09 에 생겼다. 쟀을 때 `claims` 응답의 `backend` 는 `sqlite_wal_mvcc` 라서 저장소 쪽을 읽었다(실측). 원장 쪽으로 내려가는 응답은 재지 않았다.
+    - 저장소 파일은 처음으로 쓰는 쪽이 DB 를 열 때까지 없다. 부팅 때는 색인 동기화가 먼저 쓴다. 읽는 쪽(`digest`·`index`·`fact`, `claims` 의 저장소 쪽)은 `create_if_missing:false` 라서 읽기만으로는 파일이 생기지 않는다(`lib/world_memory/world_memory_store.ml`, 소스). 폴더나 DB 를 여는 데서 계속 실패해도 없다. scratch 서버는 listen(15:47:58)한 뒤 11초 동안 파일이 없었고 15:48:09 에 생겼다. 쟀을 때 `claims` 응답의 `backend` 는 `sqlite_wal_mvcc` 라서 저장소 쪽을 읽었다(실측). 원장 쪽으로 내려가는 응답은 재지 않았다.
   - 읽지 않은 것: 구성원의 Keeper 기억이 같은 `keepers` 폴더에 있는지, `keeper_workspace_memory_read` 가 구성원의 Keeper 에게 열리는지, 다른 Keeper 의 사실이 World Memory 의 공유 범위로 올라가는 길, 운영 서버의 resource 가 돌려주는 내용(scratch 는 비어 있었다), 운영 서버에 World Memory 저장소 파일이 있는지(없으면 `claims` 가 원장을 읽는다), `/mcp` 의 하위 경로(`/mcp/operator`·`/mcp/managed`·`/mcp/play`)에서 부른 도구와 resource(`/mcp` 만 불렀다).
 
 ## 2. 문제
@@ -312,7 +312,7 @@ S1 의 크기는 재지 않았다. 비교할 값으로, `Player` 와 `Local_oper
 2. `/health` 의 `auth_methods` 가 의도한 로그인 방법만 켜는가.
 3. 초대한 직후 그 사람의 자격으로 §1.5 의 경로를 불러 닫혔는지 본다.
 4. `masc_lane_inspect` 로 ego lane 이 붙어 있는지 본다. 붙어 있고 `shared` 이면 구성원이 그 공간의 탭을 읽고 옮긴다(§1.6). 떼거나(`enabled = false`) §6 의 4 를 먼저 정한다.
-5. 초대하기 전에 운영자 자격으로 `GET /api/v1/dashboard/workspace-memory-ledger` 를 불러 사실이 들어 있는지 본다(§1.8). 들어 있으면 구성원도 같은 글을 읽는다(소스, `CanReadState`). 비어 있으면 이 확인은 아무것도 말하지 않는다. 같은 때 운영 서버의 `.masc/world_memory.db` 가 있는지도 본다. 없으면 `claims` resource 가 원장을 읽어서 `/mcp` 의 `Worker` 가 그 claim 글을 받는다(§1.8).
+5. 초대하기 전에 운영자 자격으로 `GET /api/v1/dashboard/workspace-memory-ledger` 를 불러 사실이 들어 있는지 본다(§1.8). 들어 있으면 구성원도 같은 글을 읽는다(소스, `CanReadState`). 비어 있으면 이 확인은 아무것도 말하지 않는다. 같은 때 운영 서버에 비어 있지 않은 `.masc/world_memory.db` 가 있는지도 본다. 없으면 `claims` resource 가 원장을 읽어서 `/mcp` 의 `Worker` 가 그 claim 글을 받는다(§1.8).
 6. wiki 에 구성원이 읽어도 되는 글만 있는지 본다. 글을 만들 때 읽는 사람을 정하는 값이 없고(`masc_wiki_create` 의 인자는 `page`·`title`·`summary`·`source`·`tags`·`body` 다), `/mcp` 로도 읽힌다(§1.7).
 
 ## 6. 사용자가 정할 것

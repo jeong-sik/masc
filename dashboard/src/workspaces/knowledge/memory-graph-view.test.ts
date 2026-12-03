@@ -81,6 +81,95 @@ describe('MemoryGraphView', () => {
     container.remove()
   })
 
+  it('pages the Formation Tree while keeping selected claims and recorded relationships reachable', async () => {
+    const claims = Array.from({ length: 60 }, (_, index) => ({
+      claimId: `fact-${index}`,
+      claim: `Recorded claim ${index}`,
+      stage: 'canonical',
+      supportingKeepers: [],
+      supportCount: 1,
+      hasSourceBound: false,
+      category: 'fact',
+      scope: 'workspace',
+      facets: [],
+      revision: index + 1,
+    }))
+    const edges: WorldMemoryEdge[] = claims.slice(1).map(({ claimId }) => ({
+      fromFactId: claimId,
+      toFactId: claims[0]!.claimId,
+      kind: 'refines',
+      reason: `Recorded relation to ${claimId}`,
+      createdSeq: null,
+      createdAt: null,
+      actor: null,
+    }))
+    const layout = buildWorldSynthesisGraphLayout({ claims, edges, activeConflicts: [] })
+    const refreshed = buildWorldSynthesisGraphLayout({
+      claims: claims.map((claim) => ({ ...claim })),
+      edges: edges.map((edge) => ({ ...edge })),
+      activeConflicts: [],
+    })
+    const onChange = vi.fn()
+    const onReveal = vi.fn()
+    const mount = (claimId: string | null, snapshot = layout) => {
+      render(html`<${MemoryGraphView} primaryLayout=${snapshot} defaultTab="tree"
+        worldSelection=${{ claimId, onChange, onReveal }} />`, container)
+    }
+    const button = (region: Element, text: string) => {
+      const control = [...region.querySelectorAll<HTMLButtonElement>('button')]
+        .find((item) => item.textContent?.trim() === text)
+      expect(control).toBeDefined()
+      return control!
+    }
+    mount('fact-0')
+    const tree = container.querySelector('[data-testid="mg-tree-pane"]')!
+    const treeRows = () => [...tree.querySelectorAll('.mg-tree-item')]
+    const pager = container.querySelector('[aria-label="포메이션 트리 페이지"]')!
+
+    expect(treeRows()).toHaveLength(24)
+    expect(tree.textContent).not.toContain('Recorded claim 59')
+    const hub = treeRows()[0]!
+    expect(hub.querySelectorAll('.mg-tree-edge')).toHaveLength(12)
+    expect(hub.textContent).not.toContain('(fact-59)')
+    button(hub, '마지막').click()
+    await vi.waitFor(() => expect(hub.textContent).toContain('(fact-59)'))
+
+    button(pager, '마지막').click()
+    await vi.waitFor(() => expect(treeRows()).toHaveLength(12))
+    const lastRow = treeRows().at(-1)!
+    expect(lastRow.querySelector('p')?.textContent).toBe('Recorded claim 59')
+    const focusedDetails = button(lastRow, '상세')
+    focusedDetails.focus()
+    mount('fact-0', refreshed)
+    expect(treeRows().at(-1)).toBe(lastRow)
+    expect(document.activeElement).toBe(focusedDetails)
+
+    focusedDetails.click()
+    expect(onChange).toHaveBeenLastCalledWith('fact-59')
+    mount('fact-59', refreshed)
+    const predecessor = container.querySelector<HTMLButtonElement>('[aria-label="선행 기억"] button')!
+    predecessor.click()
+    expect(onChange).toHaveBeenLastCalledWith('fact-0')
+    mount('fact-0', refreshed)
+    expect(treeRows()[0]!.querySelector('p')?.textContent).toBe('Recorded claim 0')
+    expect(treeRows()[0]!.querySelector('[aria-pressed="true"]')).not.toBeNull()
+
+    button(pager, '마지막').click()
+    await vi.waitFor(() => expect(treeRows().at(-1)?.querySelector('p')?.textContent).toBe('Recorded claim 59'))
+    const trimmed = buildWorldSynthesisGraphLayout({ claims: claims.slice(0, 47), edges, activeConflicts: [] })
+    mount('fact-0', trimmed)
+    expect(treeRows().at(-1)?.querySelector('p')?.textContent).toBe('Recorded claim 46')
+    mount('fact-0', refreshed)
+    expect(treeRows()[0]!.querySelector('p')?.textContent).toBe('Recorded claim 24')
+
+    mount('fact-28', refreshed)
+    await vi.waitFor(() => {
+      const row = treeRows().find((record) => record.querySelector('p')?.textContent === 'Recorded claim 28')
+      expect(row?.querySelector('[aria-pressed="true"]')).toBeTruthy()
+      expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain('Recorded claim 28')
+    })
+  })
+
   it('renders interactive SVG nodes, minimap, inspector, merge pipeline, Pele/Mermaid, and Formation Tree', async () => {
     const primaryLayout = buildKeeperCategoryGraphLayout({
       keeper: 'atlas',

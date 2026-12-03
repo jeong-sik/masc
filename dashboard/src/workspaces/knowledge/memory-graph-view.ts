@@ -21,6 +21,7 @@ import { layoutMemoryDependencies } from './memory-dependency-layout'
 import { AtlasIndex } from './memory-atlas-index'
 import { AtlasTerritory, atlasOverviewPaths, atlasTerritoryLabelFits } from './memory-atlas-overview'
 import { indexMemoryGraphScene } from './memory-graph-scene'
+import type { WorldMemoryScope } from './world-memory-scope'
 import {
   generateMemoryMermaid,
   shortMemoryId,
@@ -46,11 +47,13 @@ export interface MemoryGraphViewProps {
   readonly mergeLayout?: MemoryGraphLayout | null
   readonly defaultTab?: MemoryGraphTab
   readonly activeCategoryFilter?: string | null
+  readonly primarySearchQuery?: string
   readonly onCategoryFilterChange?: (category: string | null) => void
   readonly availableCategories?: readonly { readonly category: string; readonly count: number; readonly pendingMolt?: boolean }[]
   readonly focusRequest?: MemoryGraphFocusRequest | null
   readonly highlightedClaimIds?: ReadonlySet<string>
   readonly worldParticipants?: ReadonlyMap<string, ReadonlySet<string>>
+  readonly worldScope?: WorldMemoryScope
   readonly scopeControls?: ComponentChildren
   readonly chronologyPane?: ComponentChildren
   readonly categoryPane?: ComponentChildren
@@ -504,13 +507,69 @@ function PeleMermaidPane({ source, filename }: { readonly source: string; readon
   `
 }
 
+const TREE_NODES_PER_PAGE = 24
+const TREE_RELATIONS_PER_PAGE = 12
+const TREE_NUMBER = new Intl.NumberFormat('ko-KR')
+
+function TreePageControls({ label, count, page, pageSize, onPage }: {
+  readonly label: string
+  readonly count: number
+  readonly page: number
+  readonly pageSize: number
+  readonly onPage: (page: number) => void
+}) {
+  const lastPage = Math.ceil(count / pageSize) - 1
+  if (lastPage < 1) return null
+
+  const pageButton = (text: string, target: number) => {
+    const disabled = target === page || target < 0 || target > lastPage
+    return html`<button type="button" class="mg-zoom-btn" aria-disabled=${disabled} onClick=${() => {
+      if (!disabled) onPage(target)
+    }}>${text}</button>`
+  }
+  const start = page * pageSize + 1
+  const end = Math.min((page + 1) * pageSize, count)
+  return html`
+    <nav class="mg-tree-pages" aria-label=${label}>
+      <span>${pageButton('처음', 0)} ${pageButton('이전', page - 1)}</span>
+      <span role="status">${TREE_NUMBER.format(start)}–${TREE_NUMBER.format(end)} / ${TREE_NUMBER.format(count)}</span>
+      <span>${pageButton('다음', page + 1)} ${pageButton('마지막', lastPage)}</span>
+    </nav>
+  `
+}
+
+function FormationTreeRelations({ node, edges, nodeById }: {
+  readonly node: GraphNodeBox
+  readonly edges: readonly GraphEdgePath[]
+  readonly nodeById: ReadonlyMap<string, GraphNodeBox>
+}) {
+  const [requestedPage, setPage] = useState(0)
+  const page = Math.min(requestedPage, Math.ceil(edges.length / TREE_RELATIONS_PER_PAGE) - 1)
+  const start = page * TREE_RELATIONS_PER_PAGE
+  return html`
+    ${edges.slice(start, start + TREE_RELATIONS_PER_PAGE).map((edge) => {
+      const target = nodeById.get(edge.toId)
+      const prefix = edge.dashed ? '└┄▶' : edge.kind === 'merges' ? '└─⊕' : '└─▶'
+      return html`
+        <div key=${edge.id} class=${`mg-tree-edge ${edge.tone === 'err' ? 'mg-tree-edge--err' : ''}`}>
+          ${prefix} ${edge.label || edge.kind} → ${target ? `${target.tag} (${shortMemoryId(target.rawId)})` : edge.toId}
+        </div>
+      `
+    })}
+    <${TreePageControls} label=${`기억 ${node.rawId}의 관계 페이지`} count=${edges.length}
+      page=${page} pageSize=${TREE_RELATIONS_PER_PAGE} onPage=${setPage} />
+  `
+}
+
 function FormationTreePane({
   layout,
+  scope,
   selectedId,
   highlightedClaimIds,
   onSelectNode,
 }: {
   readonly layout: MemoryGraphLayout
+  readonly scope: object
   readonly selectedId: string | null
   readonly highlightedClaimIds?: ReadonlySet<string>
   readonly onSelectNode: (nodeId: string) => void
@@ -518,70 +577,112 @@ function FormationTreePane({
   const nodeById = useMemo(() => new Map(layout.nodes.map((n) => [n.id, n])), [layout.nodes])
   const outgoing = useMemo(() => {
     const map = new Map<string, GraphEdgePath[]>()
-    for (const e of layout.edges) {
-      const list = map.get(e.fromId) ?? []
-      list.push(e)
-      map.set(e.fromId, list)
+    for (const edge of layout.edges) {
+      const edges = map.get(edge.fromId)
+      if (edges) edges.push(edge)
+      else map.set(edge.fromId, [edge])
     }
     return map
   }, [layout.edges])
+  const { rows, rowById } = useMemo(() => {
+    const rows: { cluster: GraphClusterBox; node: GraphNodeBox }[] = []
+    const rowById = new Map<string, number>()
+    for (const cluster of layout.clusters) {
+      for (const id of cluster.nodeIds) {
+        const node = nodeById.get(id)
+        if (!node) continue
+        rowById.set(id, rows.length)
+        rows.push({ cluster, node })
+      }
+    }
+    return { rows, rowById }
+  }, [layout.clusters, nodeById])
+  const selectedRow = selectedId === null ? undefined : rowById.get(selectedId)
+  const selectedPage = selectedRow === undefined ? 0 : Math.floor(selectedRow / TREE_NODES_PER_PAGE)
+  const [pageRequest, setPageRequest] = useState<{ scope: object; selectedId: string | null; page: number } | null>(null)
+  const activeRequest = pageRequest?.scope === scope && pageRequest.selectedId === selectedId ? pageRequest : null
+  const lastPage = Math.max(0, Math.ceil(rows.length / TREE_NODES_PER_PAGE) - 1)
+  const page = Math.min(lastPage, activeRequest?.page ?? selectedPage)
+  const start = page * TREE_NODES_PER_PAGE
+  const groups = new Map<GraphClusterBox, GraphNodeBox[]>()
+  for (const { cluster, node } of rows.slice(start, start + TREE_NODES_PER_PAGE)) {
+    const nodes = groups.get(cluster)
+    if (nodes) nodes.push(node)
+    else groups.set(cluster, [node])
+  }
+  const panelRef = useRef<HTMLDivElement>(null)
+  const selectedRef = useRef<HTMLLIElement>(null)
 
-  if (layout.clusters.length === 0) {
+  useLayoutEffect(() => {
+    if (pageRequest !== activeRequest) setPageRequest(null)
+    else if (activeRequest && activeRequest.page !== page) setPageRequest({ ...activeRequest, page })
+  }, [activeRequest, page, pageRequest])
+
+  useLayoutEffect(() => {
+    if (panelRef.current) panelRef.current.scrollTop = 0
+  }, [page, scope])
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current
+    const selected = selectedRef.current
+    if (!panel || !selected) return
+    const details = selected.closest('details')
+    if (details) details.open = true
+    const bounds = panel.getBoundingClientRect()
+    const row = selected.getBoundingClientRect()
+    if (row.top < bounds.top || row.bottom > bounds.bottom) {
+      panel.scrollTop += row.top - bounds.top
+    }
+  }, [selectedId, selectedRow, page, scope])
+
+  if (rows.length === 0) {
     return html`<div class="mg-empty" role="status">표시할 포메이션 트리 항목이 없습니다.</div>`
   }
 
   return html`
-    <div class="mg-tree-panel" data-testid="mg-tree-pane" role="region" aria-label="Memory Formation Tree">
-      ${layout.clusters.map((cluster) => html`
-        <details key=${cluster.id} class="mg-tree-cluster" open=${true}>
-          <summary class="mg-tree-summary">
-            <span>${cluster.label}</span>
-            <span class="mg-seg-count">${cluster.subtitle}</span>
-          </summary>
-          <ul class="mg-tree-list">
-            ${cluster.nodeIds.map((nid) => {
-              const node = nodeById.get(nid)
-              if (!node) return null
-              const outs = outgoing.get(nid) ?? []
-              return html`
-                <li key=${nid} class="mg-tree-item">
-                  <div class="mg-tree-item-head">
-                    <div class="mg-cat-chips">
-                      <span class="mono">${node.tag}</span>
-                      <span class="kn-badge">${node.badge}</span>
-                      ${highlightedClaimIds && html`
-                        <span class="kn-badge">${highlightedClaimIds.has(node.rawId) ? '직접 일치' : '연결된 기억'}</span>
-                      `}
-                      ${node.hasSourceBound && html`<span class="kn-badge kn-badge--ok">Source-Bound</span>`}
-                      ${layout.mode === 'world' && node.keepers.slice(0, 3).map((k) => html`
-                        <${KeeperBadge} key=${k} id=${k} size="sm" />
-                      `)}
-                    </div>
-                    <button
-                      type="button"
-                      class="mg-link-btn"
-                      aria-pressed=${selectedId === node.id}
-                      onClick=${() => onSelectNode(node.id)}
-                    >
-                      ${selectedId === node.id ? '선택됨' : '상세'}
-                    </button>
-                  </div>
-                  <p class="mg-inspector-claim">${node.fullClaim}</p>
-                  ${outs.map((edge) => {
-                    const target = nodeById.get(edge.toId)
-                    const prefix = edge.dashed ? '└┄▶' : edge.kind === 'merges' ? '└─⊕' : '└─▶'
-                    return html`
-                      <div key=${edge.id} class=${`mg-tree-edge ${edge.tone === 'err' ? 'mg-tree-edge--err' : ''}`}>
-                        ${prefix} ${edge.label || edge.kind} → ${target ? `${target.tag} (${shortMemoryId(target.rawId)})` : edge.toId}
+    <div>
+      <${TreePageControls} label="포메이션 트리 페이지" count=${rows.length}
+        page=${page} pageSize=${TREE_NODES_PER_PAGE}
+        onPage=${(page: number) => setPageRequest({ scope, selectedId, page })} />
+      <div ref=${panelRef} class="mg-tree-panel" data-testid="mg-tree-pane" role="region" aria-label="Memory Formation Tree">
+        ${[...groups].map(([cluster, nodes]) => html`
+          <details key=${cluster.id} class="mg-tree-cluster" open=${true}>
+            <summary class="mg-tree-summary">
+              <span>${cluster.label}</span>
+              <span class="mg-seg-count">${cluster.subtitle}</span>
+            </summary>
+            <ul class="mg-tree-list">
+              ${nodes.map((node) => {
+                const selected = selectedId === node.id
+                const edges = outgoing.get(node.id)
+                return html`
+                  <li key=${node.id} ref=${selected ? selectedRef : undefined} class="mg-tree-item">
+                    <div class="mg-tree-item-head">
+                      <div class="mg-cat-chips">
+                        <span class="mono">${node.tag}</span>
+                        <span class="kn-badge">${node.badge}</span>
+                        ${highlightedClaimIds && html`
+                          <span class="kn-badge">${highlightedClaimIds.has(node.rawId) ? '직접 일치' : '연결된 기억'}</span>
+                        `}
+                        ${node.hasSourceBound && html`<span class="kn-badge kn-badge--ok">Source-Bound</span>`}
+                        ${layout.mode === 'world' && node.keepers.slice(0, 3).map((k) => html`
+                          <${KeeperBadge} key=${k} id=${k} size="sm" />
+                        `)}
                       </div>
-                    `
-                  })}
-                </li>
-              `
-            })}
-          </ul>
-        </details>
-      `)}
+                      <button type="button" class="mg-link-btn"
+                        aria-pressed=${selected} onClick=${() => onSelectNode(node.id)}>
+                        ${selected ? '선택됨' : '상세'}
+                      </button>
+                    </div>
+                    <p class="mg-inspector-claim">${node.fullClaim}</p>
+                    ${edges && html`<${FormationTreeRelations} node=${node} edges=${edges} nodeById=${nodeById} />`}
+                  </li>
+                `
+              })}
+            </ul>
+          </details>
+        `)}
+      </div>
     </div>
   `
 }
@@ -789,6 +890,22 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       || (props.brushAppliesTo === 'primary' && activeSource === 'primary')
     ),
   )
+
+  // Refreshes replace the graph layout. The tree's paging scope follows the active filters instead.
+  const treeCategory = activeSource === 'primary' ? props.activeCategoryFilter : undefined
+  const treeQuery = activeSource === 'primary' ? props.primarySearchQuery?.trim().toLowerCase() : undefined
+  const treeFrom = showBrushBanner ? props.brushRange?.fromSec : undefined
+  const treeTo = showBrushBanner ? props.brushRange?.toSec : undefined
+  const worldCategories = props.worldScope?.categories
+  const worldBundles = props.worldScope?.bundles
+  const worldKeepers = props.worldScope?.keepers
+  const worldCommonOnly = props.worldScope?.commonOnly
+  const worldPins = props.worldScope?.pinnedOnly ? props.worldScope.pinned : undefined
+  const treeScope = useMemo(() => ({
+    activeSource, treeCategory, treeQuery, treeFrom, treeTo,
+    worldCategories, worldBundles, worldKeepers, worldCommonOnly, worldPins,
+  }), [activeSource, treeCategory, treeQuery, treeFrom, treeTo,
+    worldCategories, worldBundles, worldKeepers, worldCommonOnly, worldPins])
 
   useLayoutEffect(() => {
     const stage = stageRef.current
@@ -1793,6 +1910,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       ${tab === 'tree' && html`
         <${FormationTreePane}
           layout=${activeSourceLayout}
+          scope=${treeScope}
           selectedId=${selectedNodeId}
           highlightedClaimIds=${props.highlightedClaimIds}
           onSelectNode=${(nid: string) => {

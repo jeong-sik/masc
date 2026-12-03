@@ -614,6 +614,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
           mergeLayout=${mergePipelineLayout}
           availableCategories=${categoryBuckets.map((b) => ({ category: b.category, count: b.total, pendingMolt: b.pendingMolt }))}
           activeCategoryFilter=${categoryFilter}
+          primarySearchQuery=${search}
           onCategoryFilterChange=${setCategoryFilter}
           focusRequest=${focusFactReq}
           onSelectForRetract=${selectFactForRetract}

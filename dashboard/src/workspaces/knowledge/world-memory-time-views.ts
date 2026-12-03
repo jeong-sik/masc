@@ -262,9 +262,21 @@ export function WorldMemoryKeeperLanes(props: KeeperLanesProps) {
   const browsing = draft?.window === props.window && draft.eventKey === selectedEventKey
     && draft.claimId === selectedClaimId ? draft : null
   const activeMark = browsing?.mark ?? null
+  const restoredLane = useMemo(() => {
+    if (activeMark === null || domain === null || browsing?.events === props.chronology.events) return null
+    // Find the same evidence before slicing pages. Only the remembered Keeper's
+    // marks need to be built to decide where this refreshed group belongs.
+    const index = lanes.findIndex(({ keeper }) => keeper === activeMark.first.authorKeeper)
+    const lane = lanes[index]
+    if (!lane) return null
+    const marks = buildLaneMarks(lane, domain)
+    return marks.some(({ mark }) => sameLaneMark(mark, activeMark))
+      ? { lane, marks, page: Math.floor(index / PAGE_SIZE) }
+      : null
+  }, [activeMark, browsing?.events, props.chronology.events, domain, lanes])
   const total = Math.ceil(lanes.length / PAGE_SIZE)
   const targetPage = Math.floor(Math.max(0, selectedLaneIndex) / PAGE_SIZE)
-  const page = Math.min(browsing?.page ?? targetPage, Math.max(0, total - 1))
+  const page = Math.min(restoredLane?.page ?? browsing?.page ?? targetPage, Math.max(0, total - 1))
   const rememberBrowse = (page: number | null, mark: LaneMark | null) => {
     const next = { events: props.chronology.events, window: props.window,
       eventKey: selectedEventKey, claimId: selectedClaimId, page, mark }
@@ -273,7 +285,9 @@ export function WorldMemoryKeeperLanes(props: KeeperLanesProps) {
   }
   const visibleLanes = useMemo(() => domain === null ? [] : lanes
     .slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
-    .map((lane) => ({ lane, marks: buildLaneMarks(lane, domain) })), [lanes, domain, page])
+    .map((lane) => ({
+      lane, marks: restoredLane?.lane === lane ? restoredLane.marks : buildLaneMarks(lane, domain),
+    })), [lanes, domain, page, restoredLane])
   useLayoutEffect(() => {
     const focused = focusedMark.current
     if (!focused || focused.button.ownerDocument.activeElement !== focused.button) return
@@ -331,7 +345,7 @@ export function WorldMemoryKeeperLanes(props: KeeperLanesProps) {
                         }}
                         onBlur=${() => { focusedMark.current = null }}
                         onClick=${() => {
-                          if (count !== null) rememberBrowse(browsing?.page ?? null, mark)
+                          if (count !== null) rememberBrowse(page, mark)
                           else props.onSelectEvent(first)
                         }}>${count}</button>
                     `

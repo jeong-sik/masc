@@ -132,6 +132,45 @@ describe('World Memory time views', () => {
     expect(screen.queryByRole('region', { name: 'z-original 변경 기록' })).toBeNull()
   })
 
+  it('restores the exact later-page Keeper group after refreshed history and keeps that page when choosing another group', () => {
+    const position = { current: {} as WorldMemoryKeeperLanePosition }
+    const otherKeepers = Array.from({ length: 12 }, (_, index) => {
+      const keeper = `keeper-${String(index).padStart(2, '0')}`
+      return change(keeper, `변경 ${index}`, from, keeper, keeper)
+    })
+    const groupEvents = [
+      changes.latest,
+      { ...changes.latest, timestampSec: end - 4, claimLabel: '배포 준비' },
+      changes.near,
+      changes.morning,
+    ].map((event, index) => ({ ...event, key: `updated:seq:${4 - index}`, seq: 4 - index, authorKeeper: 'keeper-12' }))
+    const events = [...groupEvents, ...otherKeepers]
+    const view = (events: readonly WorldMemoryChronicleEvent[]) => html`<${WorldMemoryKeeperLanes}
+      chronology=${{ ...chronology, events }} window="24h" selectedEventKey=${null} selectedClaimId=${null}
+      position=${position} onSelectEvent=${vi.fn()} />`
+    const pages = () => screen.getByRole('navigation', { name: 'Keeper 레인 페이지' })
+    const groups = () => screen.getAllByRole('button', { name: 'keeper-12, 인접 변경 2건' })
+    const evidence = () => within(screen.getByRole('region', { name: 'keeper-12 변경 기록' }))
+
+    const rendered = render(view(events))
+    fireEvent.click(within(pages()).getByRole('button', { name: '다음' }))
+    fireEvent.click(groups()[0]!)
+    expect(evidence().getByText('검증 근거')).toBeTruthy()
+    rendered.rerender(html`<div />`)
+    rendered.rerender(view(events.map((event) => ({
+      ...event,
+      claimLabel: event.seq === 1 ? '보강된 검증 근거' : event.claimLabel,
+    }))))
+
+    expect(within(pages()).getByText('2 / 2')).toBeTruthy()
+    expect(groups()[0]!.getAttribute('aria-pressed')).toBe('true')
+    expect(evidence().getByText('보강된 검증 근거')).toBeTruthy()
+    fireEvent.click(groups()[1]!)
+    expect(within(pages()).getByText('2 / 2')).toBeTruthy()
+    expect(groups()[1]!.getAttribute('aria-pressed')).toBe('true')
+    expect(evidence().getByText('배포 준비')).toBeTruthy()
+  })
+
   it('clears an opened group and returns focus to the lane when refreshed history reuses row keys', () => {
     const control = change('updated:row:2', '독립 변경', from, 'a-control', null)
     const first = { ...changes.near, key: 'updated:row:0', authorKeeper: 'z-original' }

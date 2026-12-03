@@ -318,11 +318,52 @@ let test_invalidation_retires_an_execution_body_during_preparation () =
       (Attempt.record_publication ~owner current_body))
 ;;
 
+let test_execution_task_views () =
+  let open Server_execution_task_view in
+  let task id assignee = `Assoc [
+    "id", `String id; "title", `String id; "status", `String "claimed";
+    "assignee", `String assignee; "claimed_at", `String "today";
+    "handoff_context", `Null; "contract", `Assoc [] ] in
+  let rows = [task "old" "other"; task "first" "　핀　"; task "second" "핀"] in
+  let counts = `Assoc ["shown", `Int 3; "total", `Int 20] in
+  let stale = `Assoc ["cache_state", `String "stale"; "stale_reason", `String "read failed"] in
+  let keeper = `Assoc ["name", `String "핀"; "meta", `Assoc ["sandbox_profile", `String "ssh"; "other", `Int 1];
+                       "turn_count", `Int 0] in
+  let source = `Assoc ["tasks", `List rows; "task_counts", counts; "projection_diagnostics", stale;
+                       "observer_instance_id", `String "owner"; "keepers", `List [keeper];
+                       "candle", `Null; "execution_queue", `List rows] in
+  let check view key expected = Alcotest.(check bool) key true
+      (Json_util.assoc_member_opt key (project view source) = expected) in
+  let member_rows view = match Json_util.assoc_member_opt "tasks" (project view source) with
+    | Some (`List rows) -> rows | _ -> Alcotest.fail "lost tasks" in
+  let linked = Assigned "핀" in
+  Alcotest.(check (list string)) "linked rows retain window order"
+    ["first"; "second"] (List.filter_map (Json_util.assoc_string_opt "id") (member_rows linked));
+  check linked "task_counts" (Some counts);
+  check linked "projection_diagnostics" (Some stale);
+  check linked "observer_instance_id" (Some (`String "owner"));
+  check linked "keepers" None;
+  check (Assigned "absent") "tasks" (Some (`List []));
+  let first view = List.hd (member_rows view) in
+  Alcotest.(check bool) "Work keeps the supplied handoff, including null" true
+    (Json_util.assoc_member_opt "handoff_context" (first Tasks) = Some `Null);
+  Alcotest.(check bool) "TUI keeps lifecycle timestamps" true
+    (Json_util.assoc_string_opt "claimed_at" (first Planning) = Some "today");
+  check Planning "keepers" (Some (`List [`Assoc ["name", `String "핀";
+    "meta", `Assoc ["sandbox_profile", `String "ssh"]; "turn_count", `Int 0]]));
+  check Planning "candle" (Some `Null);
+  check Planning "execution_queue" None;
+  let failure = `Assoc ["error", `String "unavailable"] in
+  Alcotest.(check bool) "missing tasks is still an error" true (project linked failure == failure)
+;;
+
 let () =
   Alcotest.run
     "execution publication attempt"
     [ ( "attempt"
-      , [ Alcotest.test_case "lifecycle patch cannot revive invalidated Task rows" `Quick
+      , [ Alcotest.test_case "task views preserve scope, row ownership and TUI state" `Quick
+            test_execution_task_views
+        ; Alcotest.test_case "lifecycle patch cannot revive invalidated Task rows" `Quick
             test_lifecycle_patch_cannot_revive_invalidated_task_rows
         ; Alcotest.test_case "invalidation retires a body during preparation" `Quick
             test_invalidation_retires_an_execution_body_during_preparation

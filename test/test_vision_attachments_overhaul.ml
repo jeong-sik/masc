@@ -89,17 +89,14 @@ endpoint = "https://api.openai.com/v1"
 [providers.claude]
 protocol = "claude-code"
 command = "claude"
-is-non-interactive = true
 
 [providers.codex]
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 
 [providers.agy_legacy]
 protocol = "antigravity-cli"
 command = "agy"
-is-non-interactive = true
 timeout-s = 30.0
 [providers.agy_legacy.credentials]
 type = "file"
@@ -109,13 +106,11 @@ path = %S
 protocol = "acp"
 driver = "antigravity"
 command = "/fake/bin/agy-probe-test"
-is-non-interactive = true
 
 [providers.acp_forced_off]
 protocol = "acp"
 driver = "kimi_code"
 command = "/fake/bin/kimi-probe-test"
-is-non-interactive = true
 
 [models.gpt4o]
 api-name = "gpt-4o"
@@ -1155,7 +1150,6 @@ default = "acp_text.text_model"
 protocol = "acp"
 driver = "kimi_code"
 command = "/fake/bin/acp-catalog-false-probe"
-is-non-interactive = true
 
 [models.text_model]
 api-name = "glm-5"

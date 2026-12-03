@@ -3466,7 +3466,6 @@ let test_runtime_config_validation_admits_official_client_runtime () =
        [providers.subscription]\n\
        protocol = \"claude-code\"\n\
        command = \"/usr/bin/true\"\n\
-       is-non-interactive = true\n\
        \n\
        [models.sample]\n\
        api-name = \"sample\"\n\
@@ -3830,7 +3829,6 @@ let test_runtime_toml_rejects_a_priority_run_limit_on_an_official_client () =
        "[providers.subscription]\n\
         protocol = \"claude-code\"\n\
         command = \"/usr/bin/true\"\n\
-        is-non-interactive = true\n\
         admission-priority-run-limit = 3\n\
         \n\
         [models.seeded]\n\
@@ -4480,7 +4478,6 @@ let test_anthropic_thinking_control_on_official_client_is_refused () =
     "[providers.subscription]\n\
      protocol = \"claude-code\"\n\
      command = \"/usr/bin/true\"\n\
-     is-non-interactive = true\n\
      \n\
      [models.seeded]\n\
      api-name = \"seeded\"\n\
@@ -4727,7 +4724,6 @@ let exact_deadline_runtime_toml ~body_timeout ~lane =
      [providers.subscription]\n\
      protocol = \"claude-code\"\n\
      command = \"/usr/bin/true\"\n\
-     is-non-interactive = true\n\
      \n\
      [models.sample]\n\
      api-name = \"sample\"\n\
@@ -5943,7 +5939,6 @@ let test_load_allows_a_lane_that_mixes_checkpoint_owners () =
      display-name = \"Claude Code Subscription\"\n\
      protocol = \"claude-code\"\n\
      command = \"/usr/bin/true\"\n\
-     is-non-interactive = true\n\
      \n\
      [models.chat]\n\
      api-name = \"chat\"\n\
@@ -6740,7 +6735,6 @@ let codex_app_server_runtime_toml ?credential ?(options = "") () =
     "[providers.codex]\n\
      protocol = \"codex-app-server\"\n\
      command = \"codex\"\n\
-     is-non-interactive = true\n\
      %s\n\
      %s\n\
      [models.codex]\n\
@@ -6785,7 +6779,6 @@ let antigravity_cli_runtime_toml ?credential ?(options = "") () =
     "[providers.antigravity]\n\
      protocol = \"antigravity-cli\"\n\
      command = \"agy\"\n\
-     is-non-interactive = true\n\
      %s\n\
      %s\n\
      [models.gemini]\n\
@@ -7042,7 +7035,6 @@ let acp_runtime_toml ?(options = "") () =
      protocol = \"acp\"\n\
      driver = \"mistral_vibe\"\n\
      command = \"vibe-acp\"\n\
-     is-non-interactive = true\n\
      %s\n\
      [models.vibe]\n\
      api-name = \"mistral-vibe-test\"\n\
@@ -7397,7 +7389,7 @@ supports-tool-choice = true
 default = "scoped.shared"
 |}
     (if http then "protocol = \"openai-compatible-http\"\nkind = \"openai_compat\"\nendpoint = \"http://127.0.0.1:1/v1\"\ncredentials = { type = \"inline\", value = \"fixture\" }"
-     else "protocol = \"codex-app-server\"\nis-non-interactive = true\ncommand = \"codex\"\naccount-home = \"/tmp/context-fixture-account\"")
+     else "protocol = \"codex-app-server\"\ncommand = \"codex\"\naccount-home = \"/tmp/context-fixture-account\"")
     provider_context model_context binding_context
 ;;
 
@@ -7438,7 +7430,7 @@ let test_context_declaration_precedence_and_http_agreement () =
 
 let test_same_model_context_windows_coexist () =
   let provider id extra = Printf.sprintf
-    "[providers.%s]\nprotocol = \"codex-app-server\"\nis-non-interactive = true\ncommand = \"codex\"\naccount-home = \"/tmp/shared-context-account\"\n%s\n" id extra in
+    "[providers.%s]\nprotocol = \"codex-app-server\"\ncommand = \"codex\"\naccount-home = \"/tmp/shared-context-account\"\n%s\n" id extra in
   let text = String.concat "\n"
     [provider "standard" ""; provider "medium" "max-context = 400000";
      provider "large" "max-context = 400000";

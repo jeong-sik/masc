@@ -147,14 +147,12 @@ display-name = "Operator"
 protocol = "claude-code"
 command = %S
 account-home = %S
-is-non-interactive = true
 
 [providers.claude_code]
 display-name = "Claude Code"
 protocol = "claude-code"
 command = %S
 account-home = %S
-is-non-interactive = true
 
 [models.first]
 api-name = "first-model"
@@ -1051,7 +1049,6 @@ display-name = "Operator"
 protocol = "claude-code"
 command = %S
 account-home = %S
-is-non-interactive = true
 
 [providers.http_401]
 display-name = "HTTP 401"

@@ -52,17 +52,14 @@ let runtime_toml ~codex_cli ~claude_cli =
     "[providers.codex]\n\
      protocol = \"codex-app-server\"\n\
      command = %S\n\
-     is-non-interactive = true\n\
      \n\
      [providers.claude]\n\
      protocol = \"claude-code\"\n\
      command = %S\n\
-     is-non-interactive = true\n\
      \n\
      [providers.missing]\n\
      protocol = \"claude-code\"\n\
      command = \"/definitely/missing/claude\"\n\
-     is-non-interactive = true\n\
      \n\
      [models.codex]\n\
      api-name = \"gpt-fixture\"\n\

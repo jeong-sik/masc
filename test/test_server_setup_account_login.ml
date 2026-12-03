@@ -37,7 +37,6 @@ default = "claude_code.claude-sonnet-5"
 display-name = "Claude Code"
 protocol = "claude-code"
 command = "claude"
-is-non-interactive = true
 
 [models."claude-sonnet-5"]
 api-name = "claude-sonnet-5"
@@ -131,21 +130,18 @@ display-name = "Mistral Vibe"
 protocol = "acp"
 driver = "mistral_vibe"
 command = "vibe-acp"
-is-non-interactive = true
 
 [providers.kimi_acp]
 display-name = "Kimi Code"
 protocol = "acp"
 driver = "kimi_code"
 command = "kimi"
-is-non-interactive = true
 
 [providers.agy_acp]
 display-name = "Antigravity ACP"
 protocol = "acp"
 driver = "antigravity"
 command = "agy"
-is-non-interactive = true
 
 [models."devstral-2"]
 api-name = "devstral-2"

@@ -454,7 +454,6 @@ path = "/api/tags"
 display-name = "Claude Code"
 protocol = "claude-code"
 command = "claude"
-is-non-interactive = true
 
 [models.claude-code-sonnet]
 api-name = "claude-sonnet-5-5"
@@ -516,7 +515,6 @@ model-set = "codex"
 display-name = "Codex ChatGPT Subscription"
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 
 [models.codex-gpt-5-6]
 api-name = "gpt-5.6-sol"
@@ -630,7 +628,6 @@ supports-image-input = true
 display-name = "Antigravity Google Subscription"
 protocol = "antigravity-cli"
 command = "agy"
-is-non-interactive = true
 timeout-s = 180.0
 
 # A leading "~/" is expanded to the home directory when runtime.toml is read,
@@ -2262,7 +2259,6 @@ protocol = "acp"
 driver = "antigravity"
 command = "agy"
 args = ["acp"]
-is-non-interactive = true
 
 [providers.antigravity_acp.credentials]
 type = "file"
@@ -2397,7 +2393,6 @@ protocol = "acp"
 driver = "kimi_code"
 command = "kimi"
 args = ["acp"]
-is-non-interactive = true
 
 [models.acp-kimi-k3-1-pro]
 api-name = "kimi-code/k3.1-pro"
@@ -2479,7 +2474,6 @@ driver = "mistral_vibe"
 command = "vibe-acp"
 # Strip MISTRAL_API_KEY so vibe-acp uses the active os_keyring Pro subscription.
 strip-env = ["MISTRAL_API_KEY"]
-is-non-interactive = true
 
 [models.acp-vibe-mistral-medium-3-5]
 api-name = "mistral-medium-3.5"

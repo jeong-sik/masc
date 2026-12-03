@@ -175,7 +175,6 @@ let with_fixture ?(worker_pool = false) ?(reject_context = false) ?(overflow_res
 [providers.codex]
 protocol = "codex-app-server"
 command = %S
-is-non-interactive = true
 [models.%s]
 api-name = "context-fixture"
 max-context = %d
@@ -377,7 +376,6 @@ let test_routed_codex_uses_the_selected_model_after_attempt_callback () =
 [providers.codex]
 protocol = "codex-app-server"
 command = %S
-is-non-interactive = true
 [models.context]
 api-name = "context-fixture"
 max-context = 400000

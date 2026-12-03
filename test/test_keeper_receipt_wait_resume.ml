@@ -49,7 +49,6 @@ let with_workspace f =
   let toml = {|[providers.codex]
 protocol = "codex-app-server"
 command = "/bin/false"
-is-non-interactive = true
 [models.codex]
 api-name = "gpt-fixture"
 max-context = 400000

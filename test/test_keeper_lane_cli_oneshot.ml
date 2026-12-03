@@ -28,7 +28,6 @@ endpoint = "http://127.0.0.1:9/v1"
 display-name = "Claude Code Max Subscription"
 protocol = "claude-code"
 command = %S
-is-non-interactive = true
 
 [models.stub-model]
 api-name = "gpt-5.4"
@@ -409,7 +408,6 @@ max-context = 1000000
 [providers.agy]
 protocol = "antigravity-cli"
 command = %S
-is-non-interactive = true
 timeout-s = 10.0
 credentials = { type = "file", path = %S }
 [models.gemini]
@@ -419,7 +417,6 @@ max-context = 128000
 [providers.codex]
 protocol = "codex-app-server"
 command = %S
-is-non-interactive = true
 [models.codex-fixture]
 api-name = "gpt-fixture"
 max-context = 400000

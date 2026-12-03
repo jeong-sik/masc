@@ -40,7 +40,6 @@ let configuration ?account_home client =
 [providers.native]
 protocol = %S
 command = "masc-native-account-fixture-client"
-is-non-interactive = true
 %s
 [models.selected]
 api-name = "native-account-fixture-model"

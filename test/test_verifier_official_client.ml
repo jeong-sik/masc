@@ -75,7 +75,6 @@ let runtime_config command = Printf.sprintf {|
 [providers.official]
 protocol = "claude-code"
 command = %S
-is-non-interactive = true
 [models.verifier]
 api-name = "verifier-fixture"
 max-context = 400000
@@ -129,7 +128,6 @@ let test_review ?(shadow_lane=false) ?(owned=false) mode =
 [providers.forbidden]
 protocol = "claude-code"
 command = %S
-is-non-interactive = true
 [forbidden.verifier]
 [runtime.lanes."official.verifier"]
 candidates = ["forbidden.verifier", "official.verifier"]

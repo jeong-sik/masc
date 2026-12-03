@@ -216,7 +216,6 @@ let runtime_toml_with_turn_timeout ~turn_timeout_s ~cli_path ~oauth_source =
     {|[providers.antigravity]
 protocol = "antigravity-cli"
 command = %S
-is-non-interactive = true
 timeout-s = 30.0
 
 [providers.antigravity.credentials]
@@ -1350,7 +1349,6 @@ with open(%s, "a") as output:
 [providers.antigravity_fallback]
 protocol = "antigravity-cli"
 command = %S
-is-non-interactive = true
 timeout-s = 30.0
 credentials = { type = "file", path = %S }
 [antigravity_fallback.gemini]

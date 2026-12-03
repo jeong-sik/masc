@@ -25,7 +25,6 @@ def probe_fixture_toml(protocol, command, account_home):
         f'protocol = {json.dumps(protocol)}\n'
         f'command = {json.dumps(str(command))}\n'
         f'account-home = {json.dumps(str(account_home))}\n'
-        'is-non-interactive = true\n'
         '[models.probe_fixture]\napi-name = "fixture-model"\n'
         f'max-context = {window}\ntools-support = true\nstreaming = true\n'
         '[probe_fixture.probe_fixture]\n')
@@ -39,7 +38,6 @@ def official_fixture_toml(command, account_home):
         'protocol = "claude-code"\n'
         f'command = {json.dumps(str(command))}\n'
         f'account-home = {json.dumps(str(account_home))}\n'
-        'is-non-interactive = true\n'
         '[models.official_fixture]\napi-name = "fixture-model"\n'
         f'max-context = {CLAUDE_CODE_WINDOW_FLOOR}\ntools-support = true\nstreaming = true\n'
         '[official_fixture.official_fixture]\n')

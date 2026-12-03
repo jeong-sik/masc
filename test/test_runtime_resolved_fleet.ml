@@ -10,12 +10,10 @@ let runtime_toml =
   "[providers.fleet_claude]\n\
    protocol = \"claude-code\"\n\
    command = \"/usr/bin/true\"\n\
-   is-non-interactive = true\n\
    \n\
    [providers.fleet_codex]\n\
    protocol = \"codex-app-server\"\n\
    command = \"/usr/bin/true\"\n\
-   is-non-interactive = true\n\
    \n\
    [models.sonnet]\n\
    api-name = \"sonnet\"\n\

@@ -1381,13 +1381,11 @@ display-name = "Claude Code"
 protocol = "claude-code"
 command = "/bin/echo"
 account-home = "/tmp/operator-claude-home"
-is-non-interactive = true
 
 [providers.codex]
 display-name = "Codex"
 protocol = "codex-app-server"
 command = "/bin/echo"
-is-non-interactive = true
 
 [providers.local]
 display-name = "Local HTTP"
@@ -1398,7 +1396,6 @@ endpoint = "http://127.0.0.1:1"
 display-name = "Antigravity"
 protocol = "antigravity-cli"
 command = "/bin/echo"
-is-non-interactive = true
 timeout-s = 180.0
 
 [claude_code.sonnet]

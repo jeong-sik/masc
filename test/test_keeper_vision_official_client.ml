@@ -68,7 +68,7 @@ let runtime_config ~reasoning_effort ~command ~fallback ?(include_fallback = tru
   let fallback_section =
     if include_fallback then
       Printf.sprintf
-        "[providers.fallback]\nprotocol = \"codex-app-server\"\ncommand = %S\nis-non-interactive = true\n[fallback.vision]\nmax-concurrent = 2\n"
+        "[providers.fallback]\nprotocol = \"codex-app-server\"\ncommand = %S\n[fallback.vision]\nmax-concurrent = 2\n"
         fallback
     else ""
   in
@@ -76,7 +76,6 @@ let runtime_config ~reasoning_effort ~command ~fallback ?(include_fallback = tru
 [providers.official]
 protocol = "codex-app-server"
 command = %S
-is-non-interactive = true
 [models.vision]
 api-name = "vision-request-model"
 max-context = 400000
@@ -276,11 +275,9 @@ print('{}', flush=True)
 [providers.claude]
 protocol = "claude-code"
 command = %S
-is-non-interactive = true
 [providers.fallback]
 protocol = "codex-app-server"
 command = %S
-is-non-interactive = true
 [models.vision]
 api-name = "vision-request-model"
 max-context = 400000

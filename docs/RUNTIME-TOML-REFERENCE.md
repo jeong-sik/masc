@@ -100,7 +100,6 @@ Optional:
 | `max-context` | positive int | provider-level window default (precedence in spec/14 §3) |
 | `connect-timeout-s` | positive float | bound on the phase before response headers. **No default**: absent means unbounded. Keeper turns remain bounded by the keeper's first-event budget |
 | `exact-body-timeout-s` | positive float | bound on the whole exact-output request (connect, headers, body). See §7 for when it matters |
-| `is-non-interactive` | bool, default `false` | **required `true`** for every official-client protocol (`claude-code`, `codex-app-server`, `antigravity-cli`, `acp`); otherwise the runtime does not materialize |
 | `timeout-s` (+ `agent`, `effort`, `add-dirs`) | positive float (string; `low`\|`medium`\|`high`; absolute paths) | `antigravity-cli` options (`agent`, `add-dirs` and `timeout-s` are `antigravity-cli` only, and `timeout-s` is **required** there; `effort` is optional on `antigravity-cli` and `acp`). An `acp` provider that declares `timeout-s` fails to load: no ACP request has a silence deadline |
 | `driver` (+ `args`, `strip-env`, `skills-dirs`, `mode`, `contributor-mode`) | `antigravity`\|`kimi_code`\|`mistral_vibe`\|`muse_code`\|`grok_build` (string arrays; string; `on`\|`off`) | `acp` only — refused on every other protocol. `driver` is **required**; `args`, `strip-env`, `skills-dirs` (absolute paths), `mode` and `contributor-mode` are optional. `contributor-mode` is accepted for `muse_code` only and is `off` when absent. An ACP request (`initialize`, `session/new`, `session/load`, `session/prompt`, …) has no silence deadline: it ends on the agent's answer, the agent's exit, or the caller's cancel, and a failure names the request and the agent's last activity |
 | `account-home` | non-empty absolute path | accepted for `claude-code`/`codex-app-server`; refused elsewhere |
@@ -129,8 +128,7 @@ name>`, a `0700` folder every ACP driver of that Keeper shares. At `read` and
 folders when they announce `additionalDirectories`. Vibe works in a session
 folder as in its cwd: at `read` it reads there without asking, at `full` it
 also writes there. Keepers get MASC's skill catalog through `keeper_skill` at
-every posture. `driver` and
-`is-non-interactive = true` are required; `account-home` is refused. Use
+every posture. `driver` is required; `account-home` is refused. Use
 `strip-env` when a host API-key variable must be removed so the client uses its
 subscription login (for example, `strip-env = ["MISTRAL_API_KEY"]` on `vibe-acp`
 so it uses the host OS keyring). `credentials` may be omitted or a `file`
@@ -693,7 +691,6 @@ An uncatalogued Anthropic-dialect endpoint instead states `kind =
 | credential file relative / not owner-private / JSON | file credentials must be a raw, private, owned key |
 | credentials on `claude-code`/`codex-app-server`; `env`/`inline` credentials on `acp` | the official client owns subscription login (`acp` accepts only a `file` credential or none) |
 | missing or unknown `driver` on `acp`; ACP-exclusive keys (`driver`, `args`, `strip-env`, `skills-dirs`, `mode`) on another protocol | ACP options belong exclusively to `protocol = "acp"` |
-| missing `is-non-interactive = true` on an official-client protocol | the runtime does not materialize without it |
 | missing `timeout-s`, or non-file credential, on `antigravity-cli` | the CLI's deadline and OAuth source are mandatory |
 | `account-home` outside `claude-code`/`codex-app-server` | the key belongs only to Claude Code and Codex official clients |
 | `healthcheck.path` not starting with `/` | must be absolute |

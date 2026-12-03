@@ -25,12 +25,10 @@ let runtime_toml =
    display-name = \"Claude usage fixture\"\n\
    protocol = \"claude-code\"\n\
    command = \"/usr/bin/true\"\n\
-   is-non-interactive = true\n\
    \n\
    [providers.usage_codex]\n\
    protocol = \"codex-app-server\"\n\
    command = \"/usr/bin/true\"\n\
-   is-non-interactive = true\n\
    \n\
    [models.sonnet]\n\
    api-name = \"sonnet\"\n\
@@ -379,13 +377,11 @@ let test_official_client_home_owns_usage_across_provider_rows () =
       {|[providers.usage_shared_one]
 protocol = "claude-code"
 command = "/usr/bin/true"
-is-non-interactive = true
 account-home = %S
 
 [providers.usage_shared_two]
 protocol = "claude-code"
 command = "/usr/bin/true"
-is-non-interactive = true
 account-home = %S
 
 [models.sonnet]
@@ -489,12 +485,10 @@ let test_default_and_explicit_home_share_scope
       {|[providers.%s]
 protocol = %S
 command = "/usr/bin/true"
-is-non-interactive = true
 
 [providers.%s]
 protocol = %S
 command = "/usr/bin/true"
-is-non-interactive = true
 account-home = %S
 
 [models.%s]
@@ -1409,13 +1403,11 @@ endpoint = "http://127.0.0.1:11434"
 display-name = "Claude CLI"
 protocol = "claude-code"
 command = "/usr/bin/true"
-is-non-interactive = true
 
 [providers.cred_cli_file_ok]
 display-name = "Claude CLI File OK"
 protocol = "claude-code"
 command = "/usr/bin/true"
-is-non-interactive = true
 [providers.cred_cli_file_ok.credentials]
 type = "file"
 path = %S
@@ -1423,13 +1415,11 @@ path = %S
 [providers.cred_cli_only]
 protocol = "claude-code"
 command = "/usr/bin/true"
-is-non-interactive = true
 account-home = %S
 
 [providers.cred_oauth]
 protocol = "antigravity-cli"
 command = "/usr/bin/true"
-is-non-interactive = true
 timeout-s = 10.0
 credentials = { type = "file", path = %S }
 

@@ -125,7 +125,6 @@ path = "/api/tags"
 display-name = "Claude Code Max Subscription"
 protocol = "claude-code"
 command = "claude-test-cli"
-is-non-interactive = true
 
 [models.claude-sonnet-5]
 api-name = "claude-sonnet-5"
@@ -172,7 +171,6 @@ default = "claude_code.claude-sonnet-5"
 display-name = "Claude Code Max Subscription"
 protocol = "claude-code"
 command = "/bin/echo"
-is-non-interactive = true
 
 [models.claude-sonnet-5]
 api-name = "claude-sonnet-5"

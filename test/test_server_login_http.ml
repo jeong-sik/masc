@@ -559,13 +559,11 @@ default = "claude_code.claude-sonnet-5"
 display-name = "Claude Code"
 protocol = "claude-code"
 command = "claude"
-is-non-interactive = true
 
 [providers.agy]
 display-name = "Antigravity"
 protocol = "antigravity-cli"
 command = "agy"
-is-non-interactive = true
 timeout-s = 180.0
 
 [providers.local]
@@ -1975,7 +1973,6 @@ default = "claude_code.claude-sonnet-5"
 display-name = "Claude Code"
 protocol = "claude-code"
 command = "claude"
-is-non-interactive = true
 
 [providers.openrouter]
 display-name = "OpenRouter"

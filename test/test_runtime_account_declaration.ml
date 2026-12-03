@@ -16,31 +16,26 @@ let fixture =
 display-name = "Claude Code Max"
 protocol = "claude-code"
 command = "/opt/masc/claude-subscription"
-is-non-interactive = true
 
 [providers.claude_bare]
 protocol = "claude-code"
 command = "claude"
-is-non-interactive = true
 
 [providers.codex_subscription]
 display-name = "Codex"
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 
 [providers.codex_acct1]
 display-name = "Codex · account1"
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 account-home = "/home/op/.codex-account1"
 
 [providers.antigravity_subscription]
 display-name = "Antigravity"
 protocol = "antigravity-cli"
 command = "agy"
-is-non-interactive = true
 timeout-s = 180.0
 
 [providers.antigravity_subscription.credentials]
@@ -284,7 +279,6 @@ let test_shared_model_set_account_copy () =
     {|[providers.codex]
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 model-set = "codex_models"
 
 [models.sol]
@@ -344,7 +338,6 @@ let test_layouts_the_append_cannot_carry () =
       {|[providers.cc]
 protocol = "claude-code"
 command = "claude"
-is-non-interactive = true
 
 [[providers.cc.notes]]
 text = "first"
@@ -366,7 +359,7 @@ tools-support = true
    | _ -> Alcotest.fail "an account with an unknown provider table must be refused");
   let inline =
     parsed
-      {|providers = { cc = { protocol = "claude-code", command = "claude", is-non-interactive = true } }
+      {|providers = { cc = { protocol = "claude-code", command = "claude" } }
 
 [models.sonnet]
 api-name = "claude-sonnet-5"
@@ -435,13 +428,11 @@ let test_one_directory_by_any_spelling () =
       {|[providers.codex_subscription]
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 account-home = "%s"
 
 [providers.codex_linked]
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 account-home = "%s"
 
 [models."gpt-5.6"]
@@ -520,19 +511,16 @@ let test_a_home_that_does_not_exist_yet () =
            {|[providers.codex_subscription]
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 account-home = "%s"
 
 [providers.codex_waiting]
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 account-home = "%s"
 
 [providers.codex_lower]
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 account-home = "%s"
 
 [models."gpt-5.6"]
@@ -583,7 +571,6 @@ let test_an_oauth_file_by_any_name () =
            {|[providers.agy]
 protocol = "antigravity-cli"
 command = "agy"
-is-non-interactive = true
 timeout-s = 180.0
 
 [providers.agy.credentials]

@@ -270,7 +270,6 @@ default = "openai.official_model"
 [providers.openai]
 protocol = "codex-app-server"
 command = "/definitely/missing/masc-codex-app-server"
-is-non-interactive = true
 
 [models.official_model]
 api-name = "gpt-fixture"
@@ -290,7 +289,6 @@ candidates = [ "codex.codex", "primary.test_model" ]
 [providers.codex]
 protocol = "codex-app-server"
 command = "/definitely/missing/masc-codex-app-server"
-is-non-interactive = true
 
 [models.codex]
 api-name = "gpt-fixture"

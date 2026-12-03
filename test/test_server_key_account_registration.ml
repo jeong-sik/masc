@@ -96,13 +96,11 @@ default = "claude_code.claude-sonnet-5"
 display-name = "Claude Code"
 protocol = "claude-code"
 command = "/nonexistent/claude"
-is-non-interactive = true
 
 [providers.codex]
 display-name = "Codex"
 protocol = "codex-app-server"
 command = "/nonexistent/codex"
-is-non-interactive = true
 
 [providers.local]
 display-name = "Local server"

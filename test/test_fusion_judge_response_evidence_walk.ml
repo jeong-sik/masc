@@ -36,7 +36,6 @@ default="claude_code.claude-opus-5-5"
 display-name="Isolated Claude protocol fixture"
 protocol="claude-code"
 command="%s"
-is-non-interactive=true
 [models."claude-opus-5-5"]
 api-name="claude-opus-5-5"
 max-context=200000

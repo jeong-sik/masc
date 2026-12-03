@@ -95,7 +95,6 @@ containing dots must be quoted as TOML table keys.
 display-name = "Codex ChatGPT Subscription"
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 
 [models."gpt-5.3-codex-spark"]
 api-name = "gpt-5.3-codex-spark"

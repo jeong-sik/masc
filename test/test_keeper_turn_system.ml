@@ -561,7 +561,6 @@ max-context = 4096
 [providers.official]
 protocol = "claude-code"
 command = "/bin/true"
-is-non-interactive = true
 [models.held]
 api-name = "turn-system-official"
 max-context = 400000

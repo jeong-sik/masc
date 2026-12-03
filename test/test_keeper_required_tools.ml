@@ -45,7 +45,6 @@ endpoint = %S
 [providers.native]
 protocol = "claude-code"
 command = %S
-is-non-interactive = true
 [models.sample]
 api-name = "tool-fixture"
 max-context = 200000

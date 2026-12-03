@@ -151,7 +151,6 @@ let test_below_floor_window_rejects_the_whole_file () =
       "[providers.claude_code]\n\
        protocol = \"claude-code\"\n\
        command = \"claude\"\n\
-       is-non-interactive = true\n\
        \n\
        [models.claude-code-valid]\n\
        api-name = \"claude-opus-4-5\"\n\

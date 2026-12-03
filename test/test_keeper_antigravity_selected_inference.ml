@@ -52,7 +52,6 @@ default = "native.%s"
 [providers.native]
 protocol = "antigravity-cli"
 command = %S
-is-non-interactive = true
 effort = "high"
 timeout-s = 3.0
 credentials = { type = "file", path = %S }

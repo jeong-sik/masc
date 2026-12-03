@@ -681,7 +681,6 @@ let with_configured_verifier_cli f =
     Out_channel.with_open_bin path (fun out -> output_string out {|[providers.official]
 protocol = "claude-code"
 command = "fixture-not-executed"
-is-non-interactive = true
 [models.verifier]
 api-name = "verifier-fixture"
 max-context = 400000
@@ -846,11 +845,9 @@ let mixed_client_config =
   {|[providers.official]
 protocol = "claude-code"
 command = "fixture-not-executed"
-is-non-interactive = true
 [providers.native_only]
 protocol = "codex-app-server"
 command = "fixture-not-executed"
-is-non-interactive = true
 [models.verifier]
 api-name = "verifier-fixture"
 max-context = 400000

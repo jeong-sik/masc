@@ -208,13 +208,11 @@ max-context = 200000
 [providers.claude-selected]
 protocol = "claude-code"
 command = "/usr/bin/true"
-is-non-interactive = true
 account-home = %S
 
 [providers.claude-inherited]
 protocol = "claude-code"
 command = "/usr/bin/true"
-is-non-interactive = true
 
 [models."claude-sonnet-5"]
 api-name = "claude-sonnet-5"
@@ -230,7 +228,6 @@ turn-timeout-s = 0
 [providers.agy]
 protocol = "antigravity-cli"
 command = "/usr/bin/true"
-is-non-interactive = true
 timeout-s = 10.0
 credentials = { type = "file", path = %S }
 

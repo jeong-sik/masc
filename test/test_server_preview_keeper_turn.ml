@@ -178,13 +178,11 @@ default = "claude_code.claude-sonnet-5"
 display-name = "Claude Code"
 protocol = "claude-code"
 command = %S
-is-non-interactive = true
 
 [providers.codex]
 display-name = "Codex"
 protocol = "codex-app-server"
 command = %S
-is-non-interactive = true
 
 [models."claude-sonnet-5"]
 api-name = "claude-sonnet-5"
@@ -217,7 +215,6 @@ default = "claude_code.claude-sonnet-5"
 display-name = "Claude Code"
 protocol = "claude-code"
 command = "./nonexistent/claude"
-is-non-interactive = true
 
 [providers.local]
 display-name = "Local server"
@@ -228,13 +225,11 @@ endpoint = "http://127.0.0.1:1"
 display-name = "Codex"
 protocol = "codex-app-server"
 command = "/nonexistent/codex"
-is-non-interactive = true
 
 [providers.agy]
 display-name = "Antigravity"
 protocol = "antigravity-cli"
 command = "/nonexistent/agy"
-is-non-interactive = true
 timeout-s = 180.0
 
 [models."claude-sonnet-5"]
@@ -296,13 +291,11 @@ endpoint = "http://127.0.0.1:1"
 display-name = "Claude Code"
 protocol = "claude-code"
 command = "/nonexistent/claude"
-is-non-interactive = true
 
 [providers.codex]
 display-name = "Codex"
 protocol = "codex-app-server"
 command = "/nonexistent/codex"
-is-non-interactive = true
 
 [models."claude-sonnet-5"]
 api-name = "claude-sonnet-5"

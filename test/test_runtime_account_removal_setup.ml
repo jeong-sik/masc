@@ -25,13 +25,11 @@ endpoint = "http://127.0.0.1:9/v1"
 display-name = "Codex"
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 
 [providers.codex_acct1]
 display-name = "Codex one"
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 account-home = "/tmp/codex-one"
 
 [models.stub-model]

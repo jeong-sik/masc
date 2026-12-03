@@ -27,6 +27,7 @@ import {
   viewProvenance,
 } from './observer'
 import { resourceCache } from './resource-cache'
+import { loadRuntimeAccounts } from '../workspaces/runtime/operator-accounts-read'
 import { ok } from '../lib/result'
 import {
   CROSSHAIR_SYNC_KEY,
@@ -209,6 +210,58 @@ describe('core/observer & core/time-window', () => {
     await send(observation, { type: 'keeper_turn_changed', name: 'alpha' })
     await Promise.all([gateRead(), fleetRead()])
     expect({ gateReads: gate.mock.calls.length, fleetReads: fleet.mock.calls.length }).toEqual({ gateReads: 3, fleetReads: 2 })
+  })
+
+  it('re-reads the operator accounts on a usage report or a config commit, not on a standing change', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const originalFetch = globalThis.fetch
+    let accountReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (!String(input).startsWith('/api/v1/runtime/accounts')) return new Response('{}', { status: 404 })
+      accountReads += 1
+      return new Response(JSON.stringify({
+        generated_at_iso: '2026-12-03T00:00:00Z',
+        source: '/api/v1/runtime/accounts',
+        provider_usage_windows_since: 1_700_000_000,
+        provider_usage_windows: [],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as typeof fetch
+    try {
+      // The stream is live before the read, and each later batch resumes it
+      // from its cursor, so only the frames themselves invalidate.
+      serveOpenObserverStream('id: 1\ndata: {}\n\n', observerHeaders)
+      await vi.waitFor(() => expect(observerLastEventId.value).toBe('1'))
+      await loadRuntimeAccounts('sse')
+      expect(accountReads).toBe(1)
+
+      let lastId = 1
+      const send = async (data: unknown) => {
+        lastId += 1
+        serveOpenObserverStream(`id: ${lastId}\ndata: ${JSON.stringify(data)}\n\n`, resumedHeaders)
+        await vi.waitFor(() => expect(observerLastEventId.value).toBe(String(lastId)))
+      }
+      const accountsEntry = () => resourceCache.peek<unknown>('runtime:accounts')
+
+      // A rest starting or ending: the server publishes the runtime document's
+      // observation and the raw standing dataset.
+      await send({ type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'runtime_resolved', scope: ['workspace'] })
+      await send({ type: 'workspace_dataset_changed', dataset: 'provider_standing' })
+      expect(accountsEntry()).toMatchObject({ kind: 'value', stale: false })
+      await loadRuntimeAccounts('sse')
+      expect(accountReads).toBe(1)
+
+      await send({ type: 'runtime_config_changed', ts_unix: 1_700_000_100 })
+      expect(accountsEntry()).toMatchObject({ kind: 'value', stale: true })
+      await loadRuntimeAccounts('sse')
+      expect(accountReads).toBe(2)
+
+      await send({ type: 'workspace_dataset_changed', dataset: 'provider_usage' })
+      expect(accountsEntry()).toMatchObject({ kind: 'value', stale: true })
+      await loadRuntimeAccounts('sse')
+      expect(accountReads).toBe(3)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
   })
 
   it('selects /api/v1/auth/events for Admin and Worker and denies Player and signed-out sessions', () => {
@@ -700,7 +753,7 @@ describe('core/observer & core/time-window', () => {
       'workspace_dataset_changed', '{"datasets":["runtime_resolved","lane_addon_asks_changed","gate_connector_changed","ide_presence","model_metrics"]}',
     )
     expect(extractObserverTopics(frame)).toEqual(
-      expect.arrayContaining(['runtime', 'provider_usage', 'lane_addon', 'connectors', 'clients', 'keeper_costs']),
+      expect.arrayContaining(['runtime', 'config', 'lane_addon', 'connectors', 'clients', 'keeper_costs']),
     )
   })
 

@@ -499,8 +499,10 @@ const PULSE_RESOURCE_TOPICS = {
   shell: ['keeper', 'keeper_row_changed', 'keeper_roster_changed', 'task', 'goal', 'goal_projection_changed', 'shell', 'runtime_resolved'],
   keepers: ['keeper', 'keeper_row_changed', 'keeper_roster_changed', 'keeper_turn_complete', 'provider_standing', 'keeper_turn', 'keeper_lifecycle'],
   costs: ['keeper_turn', 'keeper_turn_complete', 'cost'],
-  usage: ['provider', 'provider_standing', 'provider_usage', 'quota'],
-  runtimeResolved: ['runtime', 'runtime_resolved', 'provider_usage', 'provider_standing', 'quota', 'config'],
+  // The usage history moves only with a usage report; a standing change
+  // moves the runtime document.
+  usage: ['provider_usage'],
+  runtimeResolved: ['runtime', 'runtime_resolved', 'provider_standing', 'quota', 'config'],
   runtimeAccounts: RUNTIME_ACCOUNTS_TOPICS,
   runtimeMetrics24h: ['runtime_metrics', 'model_metrics', 'telemetry'],
   approvals: ['tool_approval', 'keeper_tool_approval_waits_changed', 'keeper_turn'],

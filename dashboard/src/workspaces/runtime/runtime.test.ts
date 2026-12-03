@@ -50,6 +50,10 @@ import {
   type RuntimeResolution,
 } from './types'
 import { decodeToolsCatalogPayload } from './tools-tab'
+import { loadRuntimeAccounts, OPERATOR_ACCOUNTS_ADMIN_ONLY } from './operator-accounts-read'
+
+/** The words a server 403 carries; a view that shows the failed read shows them. */
+const ACCOUNTS_REFUSAL = 'operator accounts refused for this session'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -58,18 +62,40 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-type AccountFields = Pick<ProviderUsageScope, 'scope_id' | 'credential_source' | 'runtime_ids' | 'credential_state'>
+type AccountFields = Pick<ProviderUsageScope, 'scope_id' | 'credential_source' | 'credential_state'>
+type AccountRow = Omit<ProviderUsageScope, keyof AccountFields | 'runtime_ids'>
+  & Partial<AccountFields>
+  & { readonly runtime_ids: readonly [string, ...string[]] }
 
-/** One row of GET /api/v1/runtime/accounts: what a test leaves out reads as a
- *  configured runtime.toml provider row that no runtime uses. */
-function account(row: Omit<ProviderUsageScope, keyof AccountFields> & Partial<AccountFields>): ProviderUsageScope {
+/** One row of GET /api/v1/runtime/accounts for an account the runtime config
+ *  uses (build_accounts in server_dashboard_runtime_resolved_json.ml): it lists
+ *  at least one runtime, and the test's runtime document holds each one. What
+ *  a test leaves out reads as a runtime.toml provider row with a configured
+ *  credential. */
+function account(row: AccountRow): ProviderUsageScope {
   const providerId = row.providers[0]?.id ?? row.scope
   return {
     scope_id: `scope-${providerId}`,
     credential_source: { kind: 'provider_row', provider: providerId },
-    runtime_ids: [],
     credential_state: 'configured',
     ...row,
+  }
+}
+
+/** A runtime of the runtime document: its provider in words and its id. */
+function runtimeRow(id: string, providerId: string, overrides: Partial<RuntimeResolution> = {}): RuntimeResolution {
+  return {
+    id,
+    provider: `Provider of ${id}`,
+    provider_id: providerId,
+    model: 'fixture-model',
+    effective_max_context: 200_000,
+    max_context_source: 'capability',
+    max_output_tokens: 16_384,
+    is_local: false,
+    is_default: false,
+    quota_rest: null,
+    ...overrides,
   }
 }
 
@@ -366,6 +392,7 @@ describe('workspaces/runtime', () => {
     const scopes: ProviderUsageScope[] = [
       account({
         scope: 'openai:credit',
+        runtime_ids: ['openai.gpt'],
         providers: [{ id: 'openai', display_name: 'OpenAI API' }],
         state: 'reported',
         windows: [{
@@ -380,6 +407,7 @@ describe('workspaces/runtime', () => {
       }),
       account({
         scope: 'claude:pro',
+        runtime_ids: ['anthropic.sonnet'],
         providers: [{ id: 'anthropic', display_name: 'Claude Max' }],
         state: 'reported',
         windows: [{
@@ -394,6 +422,8 @@ describe('workspaces/runtime', () => {
       }),
       account({
         scope: 'local:ollama',
+        runtime_ids: ['ollama.llama'],
+        credential_state: 'not_required',
         providers: [{ id: 'ollama', display_name: 'Ollama Local' }],
         state: 'not_reported_since_start',
         windows: [],
@@ -407,6 +437,7 @@ describe('workspaces/runtime', () => {
     // A spent 100% subscription window whose resets_at has already passed is no longer $0 Exhausted
     const alreadyResetScope: ProviderUsageScope = account({
       scope: 'claude:reset',
+      runtime_ids: ['anthropic.reset'],
       providers: [{ id: 'anthropic', display_name: 'Claude Reset' }],
       state: 'reported',
       windows: [{
@@ -427,6 +458,7 @@ describe('workspaces/runtime', () => {
     // and its utilization still counts for the max bar (server gating_reading).
     const seenSpentAfterReset: ProviderUsageScope = account({
       scope: 'claude:spent-after-reset',
+      runtime_ids: ['anthropic.spent'],
       providers: [{ id: 'anthropic', display_name: 'Claude Spent After Reset' }],
       state: 'reported',
       windows: [{
@@ -454,7 +486,12 @@ describe('workspaces/runtime', () => {
           config_path: 'runtime.toml',
           default_route: 'default',
           default_runtime: null,
-          runtimes: [],
+          // The runtimes the three rendered accounts list.
+          runtimes: [
+            runtimeRow('openai.gpt', 'openai'),
+            runtimeRow('anthropic.sonnet', 'anthropic'),
+            runtimeRow('ollama.llama', 'ollama', { is_local: true }),
+          ],
           lanes: [],
           assignments: [],
         })
@@ -555,6 +592,7 @@ describe('workspaces/runtime', () => {
       account({
         scope: 'provider:vibe_acp',
         scope_id: 'scope-vibe',
+        runtime_ids: ['vibe_acp.devstral'],
         providers: [{ id: 'vibe_acp', display_name: 'Mistral Vibe' }],
         state: 'not_reported_since_start',
         windows: [],
@@ -593,6 +631,7 @@ describe('workspaces/runtime', () => {
               is_default: false,
               quota_rest: null,
             },
+            runtimeRow('vibe_acp.devstral', 'vibe_acp'),
           ],
           lanes: [{ id: 'pool-a', declared: true, runtime_ids: ['claude_sub.sonnet', 'codex_b.gpt'] }],
           assignments: [{ keeper: 'wkbl-data', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'pool-a' } }],
@@ -3287,19 +3326,6 @@ describe('workspaces/runtime', () => {
 
   it('says on the usage card of a resting account that it is paused and why, and on no other card', async () => {
     const nowSec = Math.floor(Date.now() / 1000)
-    // A runtime names its provider in words; `provider_id` is what a scope lists.
-    const runtimeRow = (id: string, providerId: string, quotaRest: unknown) => ({
-      id,
-      provider: `Provider of ${id}`,
-      provider_id: providerId,
-      model: 'fixture-model',
-      effective_max_context: 200_000,
-      max_context_source: 'capability',
-      max_output_tokens: 16_384,
-      is_local: false,
-      is_default: false,
-      quota_rest: quotaRest,
-    })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.startsWith('/api/v1/runtime/resolved')) {
@@ -3308,13 +3334,13 @@ describe('workspaces/runtime', () => {
           default_route: 'default',
           default_runtime: null,
           runtimes: [
-            runtimeRow('quota.one', 'quota_plan', { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 }),
+            runtimeRow('quota.one', 'quota_plan', { quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 } }),
             // A second runtime of the same provider carries the same rest.
-            runtimeRow('quota.two', 'quota_plan', { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 }),
-            runtimeRow('payment.one', 'payment_plan', { cause: 'payment_refused', reset_stated: false, until: nowSec + 3600 }),
-            runtimeRow('spent.one', 'spent_plan', null),
+            runtimeRow('quota.two', 'quota_plan', { quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 } }),
+            runtimeRow('payment.one', 'payment_plan', { quota_rest: { cause: 'payment_refused', reset_stated: false, until: nowSec + 3600 } }),
+            runtimeRow('spent.one', 'spent_plan'),
             // The same provider has a separate account whose rest already ended.
-            runtimeRow('over.one', 'quota_plan', { cause: 'usage_read', reset_stated: true, until: nowSec - 5 }),
+            runtimeRow('over.one', 'quota_plan', { quota_rest: { cause: 'usage_read', reset_stated: true, until: nowSec - 5 } }),
           ],
           lanes: [],
           assignments: [],
@@ -3389,26 +3415,103 @@ describe('workspaces/runtime', () => {
     expect(panel).toContain('해제됨')
   })
 
-  it('shows the Admin-only line on Quotas, not a broken read, when the server refuses the accounts with 403', async () => {
+  // The server refuses both Admin reads with 403; the whoami the transport
+  // sends on a 403 answers with `whoamiRole` for the same account.
+  const refusedAccountsFetch = (whoamiRole: 'admin' | 'worker', seen: string[]) => vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    seen.push(url)
+    if (url.startsWith('/api/v1/auth/whoami')) {
+      return jsonResponse({ principal: { kind: 'human', id: 'acct-admin-1' }, role: whoamiRole })
+    }
+    if (url.startsWith('/api/v1/runtime/resolved')) {
+      return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], assignments: [] })
+    }
+    if (url.startsWith('/api/v1/runtime/accounts') || url.startsWith('/api/v1/dashboard/provider-usage-history')) {
+      return jsonResponse({ error: ACCOUNTS_REFUSAL }, 403)
+    }
+    if (url.startsWith('/api/v1/setup/inventory')) return jsonResponse({ integrations: [] })
+    return jsonResponse({})
+  }) as typeof fetch
+
+  it.each(['quotas', 'efficiency'] as const)(
+    'shows a 403 to an Admin session on %s as a failed read with its error while the role re-check keeps Admin',
+    async (subroute) => {
+      const seen: string[] = []
+      globalThis.fetch = refusedAccountsFetch('admin', seen)
+      render(html`<${RuntimeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      await vi.waitFor(() => {
+        expect(container.textContent).toContain(ACCOUNTS_REFUSAL)
+        expect(seen.some((u) => u.startsWith('/api/v1/auth/whoami'))).toBe(true)
+      })
+      await flushUi(25)
+      expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'admin' })
+      expect(container.textContent).not.toContain(OPERATOR_ACCOUNTS_ADMIN_ONLY)
+      expect(container.querySelector('[data-testid="quota-accounts-admin-only"]')).toBeNull()
+      if (subroute === 'quotas') {
+        const alerts = [...container.querySelectorAll('[role="alert"]')].map((el) => el.textContent ?? '')
+        expect(alerts.some((text) => text.includes(ACCOUNTS_REFUSAL))).toBe(true)
+      }
+    },
+  )
+
+  it.each(['quotas', 'efficiency'] as const)(
+    'ends on the admin-only line on %s when the role re-check after a 403 finds the session lost Admin',
+    async (subroute) => {
+      const seen: string[] = []
+      globalThis.fetch = refusedAccountsFetch('worker', seen)
+      render(html`<${RuntimeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      await vi.waitFor(() => {
+        expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'worker' })
+        expect(container.textContent).toContain(OPERATOR_ACCOUNTS_ADMIN_ONLY)
+      })
+      expect(seen.some((u) => u.startsWith('/api/v1/runtime/accounts') || u.startsWith('/api/v1/dashboard/provider-usage-history')))
+        .toBe(true)
+      expect(container.textContent).not.toContain(ACCOUNTS_REFUSAL)
+      if (subroute === 'quotas') {
+        expect(container.querySelector('[data-testid="quota-accounts-admin-only"]')).not.toBeNull()
+      }
+    },
+  )
+
+  it('keeps the last accounts read on Quotas through a passing error and says the refresh failed', async () => {
+    let accountsDown = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], assignments: [] })
+        return jsonResponse({
+          config_path: 'runtime.toml', default_route: 'default', default_runtime: null,
+          runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], assignments: [],
+        })
       }
-      if (url.startsWith('/api/v1/runtime/accounts') || url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-        return jsonResponse({ error: 'admin only' }, 403)
+      if (url.startsWith('/api/v1/runtime/accounts')) {
+        if (accountsDown) return jsonResponse({ error: 'accounts store restarting' }, 503)
+        return jsonResponse(accountsBody([account({
+          scope: 'account:1',
+          runtime_ids: ['acme.coder'],
+          providers: [{ id: 'acme', display_name: 'Acme Coding' }],
+          state: 'not_reported_since_start',
+          windows: [],
+        })]))
       }
+      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
       if (url.startsWith('/api/v1/setup/inventory')) return jsonResponse({ integrations: [] })
       return jsonResponse({})
     }) as typeof fetch
 
     render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="quota-accounts-admin-only"]')?.textContent)
-        .toBe('운영자 계정 한도는 admin 만 봅니다')
+      expect(container.querySelector('[data-testid="quota-scope-card-acme"]')).not.toBeNull()
     })
-    expect(container.textContent).not.toContain('운영자 계정 조회 오류')
-    expect(container.querySelector('[data-testid="provider-usage-unavailable"]')).toBeNull()
+    expect(container.querySelector('[data-testid="quota-accounts-refresh-failed"]')).toBeNull()
+
+    accountsDown = true
+    const retained = await loadRuntimeAccounts('manual')
+    expect(retained).toMatchObject({ kind: 'value', stale: true, refreshError: { status: 503 } })
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="quota-accounts-refresh-failed"]')?.textContent)
+        .toContain('accounts store restarting')
+    })
+    expect(container.querySelector('[data-testid="quota-scope-card-acme"]')).not.toBeNull()
   })
 
   it('says a passed soonest release once, as a time that has passed', () => {

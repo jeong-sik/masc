@@ -46,7 +46,6 @@ import { buildPulseRuntimeUsage } from './pulse-runtime-usage'
 import {
   canReadOperatorAccounts,
   OPERATOR_ACCOUNTS_ADMIN_ONLY,
-  refusedAsNotAdmin,
 } from '../runtime/operator-accounts-read'
 import {
   buildAttentionQueue,
@@ -399,10 +398,9 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           ? '확인 중'
           : `${attentionItems.length}건`
 
-  // A 403 means the session lost Admin after it was read: the card says who
-  // may read the accounts instead of reporting a broken read.
-  const accountsAdminOnly =
-    !canReadOperatorAccounts(authSession.value) || refusedAsNotAdmin(bundle.runtimeAccounts)
+  // Only a session that is not Admin sees who may read the accounts; a 403 to
+  // an Admin session is a failed read with its error.
+  const accountsAdminOnly = !canReadOperatorAccounts(authSession.value)
   const runtimeUsage = useMemo(() => {
     if (bundle.runtimeAccounts.kind !== 'value' || bundle.runtimeResolved.kind !== 'value') return null
     return buildPulseRuntimeUsage({

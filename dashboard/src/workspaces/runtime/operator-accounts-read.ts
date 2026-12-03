@@ -9,8 +9,14 @@
  *   readings of the same accounts, joined by `scope_id`.
  *
  * A session that is not Admin sends neither request; the server would answer
- * 403. The Quotas, Efficiency and Pulse views load through these functions,
- * so each answer has one cache key whichever view opens first.
+ * 403. A 403 to an Admin session is a failed read like any other: the
+ * transport re-checks the role on a 403, and a session that lost Admin moves
+ * to a new epoch, where these reads answer absent.
+ *
+ * Quotas and Efficiency read both routes through these functions, so each
+ * answer has one cache entry whichever of the two opens first. Pulse reads
+ * the accounts here too, but reads the usage history under its own key and
+ * decoder (`pulse:usage:<window>` in pulse-data.ts).
  */
 
 import { authSession, canAccessAdmin, type AuthSession } from '../../core/auth'
@@ -31,10 +37,11 @@ const RUNTIME_ACCOUNTS_KEY = 'runtime:accounts'
 
 /** The accounts document changes when a usage report is recorded
  *  (`provider_usage`) or the runtime config changes, which adds, drops or
- *  re-points accounts (`runtime_config`, and `runtime_resolved` for a reload).
- *  A standing change moves the runtime document, not this one. */
+ *  re-points accounts (`runtime_config`, which the observer also derives from
+ *  every `runtime_config_changed` event). The `runtime_resolved` observation
+ *  also comes for every standing change, which moves the runtime document,
+ *  not this one, so it is not a topic here. */
 export const RUNTIME_ACCOUNTS_TOPICS: readonly string[] = [
-  'runtime_resolved',
   'provider_usage',
   'runtime_config',
 ]
@@ -50,12 +57,6 @@ export function canReadOperatorAccounts(session: AuthSession): boolean {
   return canAccessAdmin(session)
 }
 
-/** The server refused the read as not Admin (HTTP 403): the session lost Admin
- *  after it was read. The view says who may read, not that the read broke. */
-export function refusedAsNotAdmin(observed: Observed<unknown>): boolean {
-  return observed.kind === 'failed' && observed.error.kind === 'forbidden'
-}
-
 export function loadRuntimeAccounts(reason: FetchReason): Promise<Observed<RuntimeAccountsPayload>> {
   if (!canReadOperatorAccounts(authSession.peek())) {
     return Promise.resolve(observedAbsent(NEEDS_ADMIN))
@@ -69,7 +70,10 @@ export function loadRuntimeAccounts(reason: FetchReason): Promise<Observed<Runti
         decode: parseRuntimeAccountsResponse,
       })
     },
-    { ttlMs: 15_000, topics: RUNTIME_ACCOUNTS_TOPICS, reason },
+    // A passing error (a 5xx, a dropped connection) keeps the last accounts
+    // read, marked stale with the error, as Pulse kept them when they came in
+    // the runtime document.
+    { ttlMs: 15_000, topics: RUNTIME_ACCOUNTS_TOPICS, reason, retainOnRetryableError: true },
   )
 }
 

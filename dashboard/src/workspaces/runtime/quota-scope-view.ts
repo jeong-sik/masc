@@ -444,14 +444,15 @@ export function summarizeScopeHistory(
   }
 }
 
-/** The lanes and Keepers that reach this account through the runtimes the
- *  accounts read lists for it. */
+/** The lanes and Keepers that reach this account through its runtimes, as
+ *  `enrichQuotaScopes` joins them: the ids the accounts read lists that the
+ *  runtime document holds. The drawer and the card count the same runtimes. */
 export function computeScopeImpact(
-  scope: ProviderUsageScope,
+  scopeRuntimes: readonly RuntimeResolution[],
   lanes: readonly RuntimeLaneSnapshot[],
   assignments: readonly RuntimeAssignment[],
 ): ScopeImpactSummary {
-  const runtimeIds = [...scope.runtime_ids].sort((a, b) => a.localeCompare(b))
+  const runtimeIds = scopeRuntimes.map((rt) => rt.id).sort((a, b) => a.localeCompare(b))
   const runtimeIdSet = new Set(runtimeIds)
 
   const laneIds = lanes
@@ -721,7 +722,7 @@ export function enrichQuotaScopes(params: {
       primaryCutoffBurn,
       history: summarizeScopeHistory(scope, history),
       scopeRuntimes,
-      impact: computeScopeImpact(scope, lanes, assignments),
+      impact: computeScopeImpact(scopeRuntimes, lanes, assignments),
     }
   })
 }

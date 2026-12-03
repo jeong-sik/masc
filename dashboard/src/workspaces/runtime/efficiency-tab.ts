@@ -53,7 +53,6 @@ import {
   loadProviderUsageHistory,
   OPERATOR_ACCOUNTS_ADMIN_ONLY,
   readProviderUsageHistory,
-  refusedAsNotAdmin,
 } from './operator-accounts-read'
 import {
   decodeKeeperCostsPayload,
@@ -145,7 +144,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
   const modelsObs = resourceCache.observe<ModelsMetricsPayload>(modelsKey).value
   const cacheObs = resourceCache.observe<CacheStatsPayload>(cacheStatsKey).value
   const historyObs = readProviderUsageHistory(providerDays)
-  const historyAdminOnly = !canReadOperatorAccounts(session) || refusedAsNotAdmin(historyObs)
+  const historyAdminOnly = !canReadOperatorAccounts(session)
   const toolSeriesObs = resourceCache.observe<ToolMetricsSeriesPayload>(toolSeriesKey).value
   const exactObs = resourceCache.observe<LaneRunsResponse>(exactRunsKey).value
   const costsObs = resourceCache.observe<KeeperCostsPayload>(costsKey).value

@@ -213,7 +213,9 @@ let scope_to_string = function
   | Person_api_key account -> "person-api:" ^ Authz_types.Provider_account_id.to_string account
 
 (* Preserve the IDs already persisted by provider Usage history. These name
-   credential locations, not the provider accounts whose secrets occupy them. *)
+   credential locations, not the provider accounts whose secrets occupy them;
+   only a person's API key scope names an account, and the history never
+   holds one. *)
 let scope_id scope = Digest.to_hex (Digest.string (scope_to_string scope))
 
 let scope_equal left right =

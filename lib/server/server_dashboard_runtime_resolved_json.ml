@@ -447,13 +447,17 @@ type usage_scope = {
   runtime_ids : string list;
 }
 
-(* An operator account names where its credential lives. A person's API key
-   lives in that person's account store and is not the operator's account:
-   it is left out, whether it came with a runtime or from the table. *)
+(* The accounts read lists the operator's accounts, each with where its
+   credential lives. A person's scope (a key in the person's account store,
+   or a file or home under the person root) is not one of them, whether it
+   came with a runtime or from the table. *)
 let operator_source scope =
-  match Runtime_quota_window.owner scope with
-  | Credential_at source -> Some source
-  | Person_api_key_of (_ : Authz_types.Provider_account_id.t) -> None
+  if Usage.is_person_scope scope
+  then None
+  else
+    match Runtime_quota_window.owner scope with
+    | Credential_at source -> Some source
+    | Person_api_key_of (_ : Authz_types.Provider_account_id.t) -> None
 ;;
 
 let usage_scopes (runtimes : Runtime_instance.t list) =

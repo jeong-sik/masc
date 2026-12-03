@@ -129,10 +129,12 @@ function ChangeList({ title, events, props }: {
 }) {
   const selectedIndex = events.findIndex((event) => changeSelected(event, props))
   const anchor = events[selectedIndex]?.key
-  const [draft, setDraft] = useState({ anchor, index: Math.floor(Math.max(0, selectedIndex) / PAGE_SIZE) })
-  const total = Math.ceil(events.length / PAGE_SIZE)
+  const revealRequest = anchor !== undefined && props.selectedEventKey !== null ? props.revealRequest : undefined
   const anchoredPage = Math.floor(Math.max(0, selectedIndex) / PAGE_SIZE)
-  const page = Math.min(draft.anchor === anchor ? draft.index : anchoredPage, Math.max(0, total - 1))
+  const [draft, setDraft] = useState({ anchor, revealRequest, index: anchoredPage })
+  const total = Math.ceil(events.length / PAGE_SIZE)
+  const index = draft.anchor === anchor && draft.revealRequest === revealRequest ? draft.index : anchoredPage
+  const page = Math.min(index, Math.max(0, total - 1))
   return html`
     <section class="wt-evidence" aria-label=${title}>
       <h6>${title} <span>${NUMBER.format(events.length)}건</span></h6>
@@ -155,7 +157,7 @@ function ChangeList({ title, events, props }: {
           })}
         </ul>
         <${PageControls} page=${page} total=${total} label=${`${title} 페이지`}
-          onPage=${(index: number) => setDraft({ anchor, index })} />
+          onPage=${(index: number) => setDraft({ anchor, revealRequest, index })} />
       `}
     </section>
   `

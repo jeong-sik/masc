@@ -35,7 +35,6 @@ type t =
   | Sandbox
   | Web_search
   | Otel
-  | Share
 [@@deriving enumerate]
 
 let key = function
@@ -75,7 +74,6 @@ let key = function
   | Sandbox -> "sandbox"
   | Web_search -> "web_search"
   | Otel -> "otel"
-  | Share -> "share"
 ;;
 
 let path table rest = key table ^ "." ^ rest

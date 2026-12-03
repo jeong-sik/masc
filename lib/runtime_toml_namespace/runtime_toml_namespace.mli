@@ -52,7 +52,6 @@ type t =
   | Sandbox  (** keeper sandbox and microVM settings *)
   | Web_search  (** web search provider settings *)
   | Otel  (** OpenTelemetry export settings *)
-  | Share  (** what the operator shows to account-server members *)
 [@@deriving enumerate]
 (* [all] is generated, so a table added to [t] is in it. *)
 

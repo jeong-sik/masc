@@ -7885,6 +7885,69 @@ let test_ui_bus_concurrent_no_lost_wakeup () =
     true (Atomic.get bell);
   ignore (Ui_bus.drain bus : (string, int, int) Ui_bus.item list)
 
+let test_revalidated_get () =
+  Eio_main.run @@ fun env ->
+  Eio.Time.with_timeout_exn env#clock 8.0 @@ fun () ->
+  try Eio.Switch.run @@ fun sw ->
+    let listener = Eio.Net.listen ~sw ~backlog:4 env#net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
+    let port = match Eio.Net.listening_addr listener with
+      | `Tcp (_, port) -> port | `Unix _ -> Alcotest.fail "expected loopback" in
+    let old = {|W/"first"|} and fresh = {|W/"second"|} in
+    let serve (expected, status, tag, cache_control, body) = Eio.Switch.run @@ fun conn ->
+      let rec accept_request () =
+        let flow, _ = Eio.Net.accept ~sw:conn listener in
+        let reader = Eio.Buf_read.of_flow flow ~max_size:8192 in
+        match Eio.Buf_read.line reader with
+        | _request_line -> flow, reader
+        | exception End_of_file ->
+          (* The HTTP pool may probe TCP reachability before its first GET. *)
+          Eio.Flow.close flow;
+          accept_request () in
+      let flow, reader = accept_request () in
+      let rec conditional found =
+        match String.trim (Eio.Buf_read.line reader) with
+        | "" -> found
+        | line ->
+          match String.split_on_char ':' line with
+          | [name; value] when String.lowercase_ascii name = "if-none-match" ->
+            conditional (Some (String.trim value))
+          | _ -> conditional found in
+      Alcotest.(check (option string)) "sent validator" expected (conditional None);
+      Eio.Flow.copy_string (Printf.sprintf
+        "HTTP/1.1 %s\r\nETag: %s\r\nCache-Control: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+        status tag cache_control (String.length body) body) flow in
+    let modified = "200 OK" and unchanged = "304 Not Modified" in
+    Eio.Fiber.fork ~sw (fun () -> List.iter serve
+      [ None, modified, old, "no-cache", "first";
+        Some old, unchanged, old, "no-cache", "";
+        Some old, unchanged, fresh, "no-cache", "";
+        None, modified, fresh, "no-cache", "second";
+        Some fresh, "401 Unauthorized", fresh, "no-cache", "{}";
+        Some fresh, modified, fresh, "private, no-store", "private";
+        None, modified, "*", "no-cache", "unvalidated" ]);
+    let io = Io_domain.start ~sw ~env in
+    let ep = Http_client.make_endpoint ~host:"127.0.0.1" ~port () in
+    let get ?previous () = Http_client.get_revalidated ~io ~clock:env#clock ~timeout_sec:3.
+        ?previous ep ~path:"/tasks" in
+    let stored expected = function
+      | Ok (Http_client.Body (body, Some tag)) when String.equal body expected -> tag, body
+      | _ -> Alcotest.fail "expected a changed, cacheable response" in
+    let first = stored "first" (get ()) in
+    (match get ~previous:first () with
+     | Ok (Unchanged body) -> Alcotest.(check string) "validated first body" "first" body
+     | _ -> Alcotest.fail "matching 304 lost the stored response");
+    let second = stored "second" (get ~previous:first ()) in
+    (match get ~previous:second () with
+     | Error (Http_error {status = 401; _}) -> ()
+     | _ -> Alcotest.fail "unauthorized revalidation returned a value");
+    let uncacheable = function
+      | Ok (Http_client.Body (_, None)) -> ()
+      | _ -> Alcotest.fail "expected a body without a reusable validator" in
+    uncacheable (get ~previous:second ());
+    uncacheable (get ());
+    Eio.Switch.fail sw Exit
+  with Exit -> ()
+
 let test_timeout_diagnostics_and_sanitization () =
   (* 1. sanitize_timeout_path strips query strings & fragments cleanly *)
   Alcotest.(check string) "strip query string"
@@ -10309,6 +10372,7 @@ let () =
             test_sse_hub_and_http_client;
           Alcotest.test_case "timeout_diagnostics_and_sanitization" `Quick
             test_timeout_diagnostics_and_sanitization;
+          Alcotest.test_case "conditional GET revalidates the stored response" `Quick test_revalidated_get;
           Alcotest.test_case "io_domain_isolation_and_shutdown" `Quick
             test_io_domain_isolation_and_shutdown;
           Alcotest.test_case "worker_pool_and_voice_runner" `Quick

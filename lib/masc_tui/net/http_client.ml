@@ -563,13 +563,14 @@ let request_raw ~io ~clock ~timeout_sec ~max_body_bytes ?extra_headers
         ~max_body_bytes ~method_ ~url ~headers ?body ())
 
 let send_response ~io ~clock ?(timeout_sec = default_raw_timeout_sec)
-    ?(max_body_bytes = default_max_body_bytes) ?extra_headers ?content_type
+    ?(max_body_bytes = default_max_body_bytes) ?(accept_not_modified = false) ?extra_headers ?content_type
     ~method_ ?body ep ~path =
   match request_raw ~io ~clock ~timeout_sec ~max_body_bytes ?extra_headers
           ?content_type ~method_ ?body ep ~path with
   | Error failure ->
       Error
         (Transport (transport_error_of_failure ~path ~streaming:false failure))
+  | Ok resp when accept_not_modified && resp.status = 304 -> Ok resp
   | Ok resp ->
       let retry_after_s =
         if resp.status = 503 || resp.status = 429 then
@@ -596,6 +597,52 @@ let decode_body ~decode body =
 
 let get_raw ~io ~clock ?timeout_sec ?max_body_bytes ?extra_headers ep ~path =
   send_raw ~io ~clock ?timeout_sec ?max_body_bytes ?extra_headers ~method_:`GET ep ~path
+
+type entity_tag = string
+type 'a revalidated =
+  | Unchanged of 'a
+  | Body of string * entity_tag option
+
+(* A validator must name one representation. In particular, a wildcard or
+   a list from a response must never become an If-None-Match request. *)
+let response_entity_tag headers =
+  let values = List.filter_map (fun (name, value) ->
+    if String.equal (String.lowercase_ascii name) "etag" then Some (String.trim value) else None) headers in
+  match values with
+  | [tag] ->
+    let first = if String.starts_with ~prefix:"W/" tag then 2 else 0 in
+    let last = String.length tag - 1 in
+    let rec opaque i =
+      i = last || (tag.[i] <> '"' && Char.code tag.[i] > 0x20
+        && Char.code tag.[i] <> 0x7f && opaque (i + 1)) in
+    if last > first && tag.[first] = '"' && tag.[last] = '"' && opaque (first + 1)
+    then Some tag else None
+  | _ -> None
+
+let cacheable headers =
+  not (List.exists (fun (name, value) ->
+    String.equal (String.lowercase_ascii name) "cache-control" &&
+    List.exists (fun directive -> String.equal (String.lowercase_ascii (String.trim directive)) "no-store")
+      (String.split_on_char ',' value)) headers)
+
+let get_revalidated ~io ~clock ~timeout_sec ?previous ep ~path =
+  let request tag =
+    let extra_headers = match tag with None -> [] | Some value -> ["If-None-Match", value] in
+    send_response ~io ~clock ~timeout_sec ~extra_headers ~accept_not_modified:(Option.is_some tag)
+      ~method_:`GET ep ~path in
+  let body (resp : Masc_http_client.response) =
+    let tag = if resp.status = 200 && cacheable resp.headers then response_entity_tag resp.headers else None in
+    Body (resp.body, tag) in
+  match previous with
+  | None -> Result.map body (request None)
+  | Some (tag, value) ->
+    match request (Some tag) with
+    | Error _ as err -> err
+    | Ok resp when resp.status = 304 ->
+      if cacheable resp.headers && response_entity_tag resp.headers = Some tag
+      then Ok (Unchanged value)
+      else Result.map body (request None)
+    | Ok resp -> Ok (body resp)
 
 type limited_body_error =
   | Limit_exceeded

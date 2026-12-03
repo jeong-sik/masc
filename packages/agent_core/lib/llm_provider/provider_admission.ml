@@ -370,32 +370,49 @@ let finish_acquire pool acquired =
     Error scheduler
 ;;
 
-let rec wait_for_pool full blocked =
-  Slot_scheduler.acquire_held
-    ?on_queue:(Option.bind full.reported_endpoint (fun config -> on_queue_for config))
-    ~admission_class:full.queue_class blocked;
-  match finish_acquire full.pool blocked with
-  | Ok () -> held full.pool
-  | Error next -> wait_for_pool full next
-;;
-
-(* Every source is full, so the request waits in each queue at once. The
-   first wait granted keeps its seat. A wait granted after it, in the moment
-   before it is cancelled, returns its seat and waits to be cancelled, so no
-   fiber that holds a seat ever returns a result [Fiber.any] could drop. *)
+(* Several candidates for the same request can wait on one account. Queue
+   once per scheduler and class so an Exact walk consumes one queue position
+   and one fairness grant. When it wakes, try the candidates in source order. *)
 let wait_for_first_seat first_full rest_full =
   let won = Atomic.make None in
-  let wait (owner, full) () =
-    let seat = wait_for_pool full full.blocked in
-    if Atomic.compare_and_set won None (Some seat)
-    then owner, seat
-    else (
-      release_seat seat;
-      Eio.Fiber.await_cancel ())
+  let rec wait_sources first rest =
+    let rec queues ((_, head) as initial) rest =
+      let shares_queue (_, full) =
+        full.blocked == head.blocked && full.queue_class = head.queue_class
+      in
+      let sharing, other = List.partition shares_queue rest in
+      let wait () = wait_group initial sharing in
+      wait :: (match other with [] -> [] | next :: remaining -> queues next remaining)
+    in
+    Eio.Fiber.any (queues first rest)
+  and wait_group ((_, first) as initial) sharing =
+    Slot_scheduler.acquire_held
+      ?on_queue:(Option.bind first.reported_endpoint (fun config -> on_queue_for config))
+      ~admission_class:first.queue_class first.blocked;
+    let claim (owner, full) =
+      match other_scheduler full.pool first.blocked with
+      | Some other when not (Slot_scheduler.try_acquire other) ->
+        Error (owner, { full with blocked = other })
+      | None | Some _ ->
+        let seat = held full.pool in
+        if Atomic.compare_and_set won None (Some seat) then Ok (owner, seat)
+        else (release_seat seat; Eio.Fiber.await_cancel ())
+    in
+    match claim initial with
+    | Ok taken -> taken
+    | Error first_retry ->
+      let rec try_rest retries = function
+        | [] ->
+          Slot_scheduler.release first.blocked;
+          wait_sources first_retry (List.rev retries)
+        | candidate :: rest ->
+          (match claim candidate with
+           | Ok taken -> taken
+           | Error retry -> try_rest (retry :: retries) rest)
+      in
+      try_rest [] sharing
   in
-  (* [won] also covers a cancellation that reaches this call after the
-     winner returned but before [Fiber.any] handed its result on. *)
-  match Eio.Fiber.any (wait first_full :: List.map wait rest_full) with
+  match wait_sources first_full rest_full with
   | taken -> taken
   | exception exn ->
     Option.iter release_seat (Atomic.get won);

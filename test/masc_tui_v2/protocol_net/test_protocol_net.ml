@@ -3735,8 +3735,8 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
   Alcotest.(check (list string)) "pending molt categories" [ "fact"; "lesson" ]
     mi.librarian_molt.pending_molt_categories;
   (* 3. Wire_runtime provider_id + declared_reasoning_effort + @effort label *)
-  let resolved_json =
-    parse_json
+  let resolved_json scope =
+    parse_json (Printf.sprintf
       {|{
         "generated_at_iso": "2026-11-22T12:00:00Z",
         "source": "/api/v1/runtime/resolved",
@@ -3755,15 +3755,19 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
         "provider_admission": [{
           "runtime_id": "ollama_cloud.qwen3-high",
           "admission": {
-            "scope": "process_endpoint_credential", "declared_max": 4,
+            "scope": "%s", "declared_max": 4,
             "enforced_for_runtime": true,
             "snapshot": {"max_slots": 4, "active": 4, "available": 0, "queue_length": 20}
           }
         }]
-      }|}
+      }|} scope)
   in
-  let res = expect_ok "runtime_resolved with effort & provider_id"
-      (Wire_runtime.decode_runtime_resolved resolved_json) in
+  let decode scope =
+    expect_ok ("runtime admission " ^ scope) (Wire_runtime.decode_runtime_resolved (resolved_json scope))
+  in
+  let res = decode "process_admission_account" in
+  Alcotest.(check bool) "both scopes retain the same queue counts" true
+    (res.provider_admission = (decode "process_endpoint_credential").provider_admission);
   let rt0 = List.hd res.runtimes in
   Alcotest.(check string) "provider_id preserved" "ollama_cloud" rt0.provider_id;
   Alcotest.(check (option string)) "declared_reasoning_effort decoded"

@@ -26,13 +26,7 @@ val masc_http_default_max_connections : int
 (** String form of {!masc_http_default_max_connections} for the env snapshot. *)
 val masc_http_default_max_connections_s : string
 
-(** {1 Vite dev frontend} *)
-
-(** Ordered [127.0.0.1 → localhost → [::1]] on {!vite_dev_default_port};
-    matches the historical CORS allowlist. *)
-val vite_dev_default_origins : string list
-
-(** {1 SearXNG & OpenTelemetry} *)
+(** {1 SearXNG} *)
 
 val searxng_default_port : int
 (** The port {!searxng_default_url} names, for a caller that publishes a
@@ -53,12 +47,3 @@ val searxng_published_url : string
 (** [searxng_published_host] and {!searxng_default_port} as a URL. It names
     the address and not [localhost], which may resolve to [::1] where another
     program listens on the same port. *)
-
-val otel_default_enabled : bool
-(** Whether OpenTelemetry span collection is on when nothing says otherwise.
-    Named here rather than at the reader because the operator snapshot states
-    this default too, and the two disagreed. *)
-
-val otel_default_port : int
-
-val otel_default_url : string

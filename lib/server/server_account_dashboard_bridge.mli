@@ -13,7 +13,7 @@
       strictly to browser session bindings ({!Auth_gate.Session}) with no
       query-string credentials ({!Auth_gate.Query_credential} yields 401) and
       no cross-origin requests.
-    - Requires a live engine state (returns 503 [{"error":"engine_starting"}]
+    - Requires a live engine state (returns a 503 [server_booting] refusal
       while [engine_state ()] is [None]) so every subscription binds the
       admitted workspace's [observer_instance_id] and never opens a stream that
       silently misses [Instance_observers] events.
@@ -118,7 +118,7 @@ val strip_single_user_auth_headers : Httpun.Request.t -> Httpun.Request.t
 (** Registers [GET /api/v1/auth/events] ({!observer_events_path}) on the
     account server router. Checks {!authorize} before inspecting
     [engine_state]; an authorized request while [engine_state ()] is [None]
-    answers 503 [{"error":"engine_starting"}]. *)
+    answers with a 503 [server_booting] refusal and the current startup step. *)
 val add_routes
   :  sw:Eio.Switch.t
   -> clock:float Eio.Time.clock_ty Eio.Resource.t

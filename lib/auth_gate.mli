@@ -85,8 +85,6 @@ type reason =
       ; effect_ : Authz_types.Effect.t
       }
   | Unregistered_tool of string
-  | Not_served_in_multi_account of Route_access.self_authenticated_reason
-      (** The OAuth routes until plan C5, and the loopback dev token. *)
   | Service_owns_no_provider of Authz_types.Service_id.t
       (** A [Manage_own_provider] route, and a service calls it: a person
           links their own subscription (plan D1-3). *)

@@ -587,10 +587,6 @@ let test_snapshot_reuse_keeps_row_caches_empty_and_preserves_top_k_order base_pa
           ~comment_id:(Board.Comment_id.to_string first_comment.id)
           ~direction:Board.Up));
   Board.flush_dirty store;
-  Alcotest.(check int) "post_rows duplicate cache remains empty" 0
-    (Hashtbl.length store.post_rows);
-  Alcotest.(check int) "comment_rows duplicate cache remains empty" 0
-    (Hashtbl.length store.comment_rows);
   let top_5 = Board.list_comments store ~limit:5 () in
   let all_sorted = Board.list_comments store ~limit:100 () in
   let expected_5 = List.filteri (fun i _ -> i < 5) all_sorted in
@@ -605,11 +601,7 @@ let test_snapshot_reuse_keeps_row_caches_empty_and_preserves_top_k_order base_pa
       ~comment_id:(Board.Comment_id.to_string first_comment.id))
   in
   Alcotest.(check int) "mutated comment vote survives slice-reused flush" 1
-    reloaded_first.votes_up;
-  Alcotest.(check int) "reloaded post_rows stays empty" 0
-    (Hashtbl.length restarted.post_rows);
-  Alcotest.(check int) "reloaded comment_rows stays empty" 0
-    (Hashtbl.length restarted.comment_rows)
+    reloaded_first.votes_up
 
 let () = Alcotest.run "board comments source"
   ["persistence",

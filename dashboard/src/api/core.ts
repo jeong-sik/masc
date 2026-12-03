@@ -5,7 +5,6 @@ import type {
   OperatorActionRequest,
   OperatorActionResult,
   OperatorDigest,
-  OperatorSnapshot,
 } from '../types'
 import { sanitizeDashboardActorName } from '../lib/dashboard-actor'
 import { credentiallessRequest, noteRefusal, replayedRefusal } from './credentialless-refusal'
@@ -1311,10 +1310,6 @@ export async function runOperatorAction(
   )
   const { parseOperatorActionResult } = await import('./schemas/operator-action')
   return parseOperatorActionResult(raw)
-}
-
-export function fetchOperatorSnapshot(options: AbortableRequestOptions = {}): Promise<OperatorSnapshot> {
-  return get('/api/v1/operator', { includeActorHeader: false, signal: options.signal })
 }
 
 export function fetchOperatorDigest(options: {

@@ -3,11 +3,10 @@ import type {
   KeeperDiagnostic,
   KeeperLastTurnUsage,
   KeeperTrustSummary,
-  Message,
   MissionSignalTruth,
   MissionEvidenceSource,
 } from './core'
-import type { PendingConfirmEnvelope, OperatorActionDescriptor } from './gate'
+import type { OperatorActionDescriptor } from './gate'
 
 export interface DashboardMissionSummary {
   workspace_health?: string
@@ -113,16 +112,6 @@ export interface DashboardMissionBriefingSection {
   status: 'ok' | 'healthy' | 'aligned' | 'watch' | 'risk' | 'unclear'
   summary: string
   evidence: string[]
-  signal_class?: 'operational_risk' | 'metadata_gap' | 'mixed'
-  evidence_quality?: 'strong' | 'partial' | 'missing'
-}
-
-export interface DashboardMissionBriefingMetadataGap {
-  kind: string
-  summary: string
-  scope_type: 'session' | 'keeper' | 'agent'
-  scope_id?: string | null
-  severity: 'info' | 'watch'
 }
 
 export interface DashboardMissionBriefingResponse {
@@ -140,8 +129,6 @@ export interface DashboardMissionBriefingResponse {
     agent_count?: number
     keeper_count?: number
   }
-  metadata_gap_count?: number
-  metadata_gaps: DashboardMissionBriefingMetadataGap[]
   sections: DashboardMissionBriefingSection[]
   error?: string | null
   last_error?: string | null
@@ -273,21 +260,6 @@ export interface KeeperRecoverResult {
   after?: KeeperDiagnostic | null
   down?: unknown
   up?: unknown
-}
-
-export interface InferenceInflightSnapshot {
-  boundary_owner: 'agent_core_runtime'
-  active: number
-}
-
-export interface OperatorSnapshot {
-  root: OperatorNamespaceSnapshot
-  keepers: OperatorKeeperSnapshot[]
-  inference_inflight?: InferenceInflightSnapshot | null
-  persistent_agents?: OperatorKeeperSnapshot[]
-  recent_messages: Message[]
-  pending_confirm_envelope: PendingConfirmEnvelope
-  available_actions: OperatorActionDescriptor[]
 }
 
 type OperatorActionType = string

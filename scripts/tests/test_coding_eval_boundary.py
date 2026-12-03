@@ -76,7 +76,8 @@ class CodingBoundary(unittest.TestCase):
 
     def test_observed_memory_write_requires_the_admitted_read_and_guarded_commit(self):
         case = ROOT / "benchmarks/coding/cases/l1-context-source-bound-refresh"
-        source = json.loads((case / "source-memory.json").read_text())["source_path"]
+        declaration = json.loads((case / "source-memory.json").read_text())
+        source = declaration["source_path"]
         data = (case / source).read_bytes()
         digest = "sha256:" + hashlib.sha256(data).hexdigest()
         identity = {"source_path": source, "source_sha256": digest}
@@ -94,7 +95,8 @@ class CodingBoundary(unittest.TestCase):
             final = {"trace_id": session, "revision": 3, "invalidations": [], "facts": [
                 {"source": {"kind": "file", "path": source, "sha256": digest}, "claim": data.decode().strip()}]}
             snapshot.write_text(json.dumps(final))
-            (run / "last-prompt.json").write_text(json.dumps({"keeper": keeper, "trace_id": session, "turn_ref": "one#2"}))
+            (run / "last-prompt.json").write_text(json.dumps({"keeper": keeper, "trace_id": session, "turn_ref": "one#2",
+                                                       "blocks": [{"id": "memory_os_recall", "text": "one stored claim"}]}))
             (run / "msg-submit.json").write_text(json.dumps({"operation_id": "op"}))
             (run / "operation-final.json").write_text(json.dumps(
                 {"state": "Succeeded", "operation_id": "op", "outcome_ref": "one#2"}))
@@ -135,6 +137,20 @@ class CodingBoundary(unittest.TestCase):
             }.items():
                 with self.subTest(label=label), self.assertRaises(ValueError):
                     score(rows)
+            old_digest = "sha256:" + hashlib.sha256(declaration["stale_source"].encode()).hexdigest()
+            seed = {"facts": [{"claim": declaration["claim"],
+                               "source": {"kind": "file", "path": source, "sha256": old_digest}}],
+                    "invalidations": []}
+            seed_path = run / "memory-source-seed.json"
+            seed_path.write_text(json.dumps(seed))
+            response = {"session_id": session, "worker_run_id": "worker", "record_type": "assistant_block"}
+            score(read() + [response] + write())
+            exposure = memory.verify(case, run, keeper, trace, "source-bound")
+            self.assertEqual(exposure["source_change"], {"kind": "observed_file_version", "read_call_id": "observe"})
+            seed["facts"][0]["source"]["sha256"] = digest
+            seed_path.write_text(json.dumps(seed))
+            with self.assertRaises(ValueError):
+                memory.verify(case, run, keeper, trace, "source-bound")
             final["trace_id"] = "other-turn"
             snapshot.write_text(json.dumps(final))
             with self.assertRaises(ValueError):

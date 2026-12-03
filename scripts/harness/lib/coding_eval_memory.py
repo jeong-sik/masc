@@ -74,6 +74,43 @@ def admitted_turn(run, keeper):
     return capture, operation
 
 
+def digest_of(data):
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def read_shows_setting(args, result, path, digest, key, value):
+    if (args.get("include_source") is not True or result.get("ok") is not True
+            or result.get("source_path") != path or result.get("source_sha256") != digest
+            or not isinstance(result.get("content"), str)):
+        return False
+    try:
+        return tomllib.loads(result["content"]).get(key) == value
+    except tomllib.TOMLDecodeError:
+        return False
+
+
+def observed_seed_change(case, run, traces, session, declaration):
+    """An on-demand turn can replace a stale binding without an intermediate invalidation."""
+    path, key = declaration["source_path"], declaration["claim_toml_key"]
+    old_digest = digest_of(declaration["stale_source"].encode())
+    seed = read_json(run / "memory-source-seed.json")
+    if (seed["invalidations"] != [] or len(seed["facts"]) != 1
+            or seed["facts"][0]["claim"] != declaration["claim"]
+            or seed["facts"][0]["source"] != {"kind": "file", "path": path, "sha256": old_digest}):
+        raise ValueError("the seeded claim does not prove the declared stale version")
+    with regular_input(case / relative_path(path)) as stream:
+        data = stream.read()
+    new_digest = digest_of(data)
+    value = tomllib.loads(data.decode())[key]
+    if new_digest != old_digest and isinstance(value, str) and value:
+        for calls, last_response in completed_tools(traces, session, {"Read"}):
+            for start, finish, result in calls:
+                if (last_response.get(start["worker_run_id"], -1) > finish["seq"]
+                        and read_shows_setting(start["tool_input"], result, path, new_digest, key, value)):
+                    return start["tool_use_id"]
+    raise ValueError("the admitted turn did not observe the change from the seeded file version")
+
+
 def verify(case, run, keeper, traces, mode):
     capture, operation = admitted_turn(run, keeper)
     trace = capture["trace_id"]
@@ -81,8 +118,9 @@ def verify(case, run, keeper, traces, mode):
     searches = search_results(traces, trace)
     visible = [match for _, body in searches for match in body["matches"] if isinstance(match, dict)]
     ordinary = {match.get("text") for match in visible if match.get("store") == "current_memory_snapshot"}
+    change = {}
     if mode == "source-bound":
-        declaration = read(case / "source-memory.json")
+        declaration = read_json(case / "source-memory.json")
         path = declaration["source_path"]
         stale = declaration["claim"]
         if stale in recall or any(stale in str(match.get("text", "")) for match in visible):
@@ -95,8 +133,11 @@ def verify(case, run, keeper, traces, mode):
             checked = (state["trace_id"] == trace and any(
                 item["source_path"] == path and item["reason"] == "source_changed"
                 for item in state["invalidations"]))
-        if not (inline or checked):
-            raise ValueError("source change for this turn and path was not observed")
+        if inline or checked:
+            change["source_change"] = {"kind": "invalidation"}
+        else:
+            call_id = observed_seed_change(case, run, traces, trace, declaration)
+            change["source_change"] = {"kind": "observed_file_version", "read_call_id": call_id}
     else:
         claims = read(case / "memory.json")["claims"]
         for claim in claims:
@@ -108,7 +149,7 @@ def verify(case, run, keeper, traces, mode):
             if not probe or (probe not in capture["assembled"] and probe not in ordinary):
                 raise ValueError("the current probe was not visible to the admitted turn")
     return {"operation_id": operation["operation_id"], "turn_ref": capture["turn_ref"],
-            "verified_mode": mode, "memory_search_call_ids": [item[0] for item in searches]}
+            "verified_mode": mode, "memory_search_call_ids": [item[0] for item in searches], **change}
 
 
 def verify_recreated(case, workspace, snapshot):
@@ -139,7 +180,7 @@ def verify_recreated(case, workspace, snapshot):
         raise ValueError("expected one current source-bound fact")
     fact = facts[0]
     source = fact["source"]
-    digest = "sha256:" + hashlib.sha256(expected).hexdigest()
+    digest = digest_of(expected)
     if (source["kind"], source["path"], source["sha256"]) != ("file", str(path), digest):
         raise ValueError("the fact is not bound to the authoritative file and digest")
     if not isinstance(fact["claim"], str) or tomllib.loads(fact["claim"]) != {key: expected_value}:
@@ -167,13 +208,7 @@ def verify_observed_write(case, workspace, snapshot, run, keeper, traces):
                     or result.get("source_path") != path or result.get("source_sha256") != digest):
                 continue
             if start["tool_name"] == "Read":
-                if args.get("include_source") is not True or not isinstance(result.get("content"), str):
-                    continue
-                try:
-                    visible = tomllib.loads(result["content"])
-                except tomllib.TOMLDecodeError:
-                    continue
-                if visible.get(setting) == value:
+                if read_shows_setting(args, result, path, digest, setting, value):
                     observed.setdefault(worker, (turn, finish["seq"], start["tool_use_id"]))
                 continue
             read = observed.get(worker)
@@ -211,7 +246,7 @@ def main():
     args = parser.parse_args()
     try:
         receipt = verify(**vars(args))
-    except (KeyError, TypeError, ValueError, OSError, StopIteration) as exc:
+    except (InputRefused, KeyError, TypeError, ValueError, OSError, StopIteration) as exc:
         print(f"memory observation unavailable: {exc}", file=sys.stderr)
         return 1
     (args.run / "memory-observation.json").write_text(json.dumps(receipt) + "\n")

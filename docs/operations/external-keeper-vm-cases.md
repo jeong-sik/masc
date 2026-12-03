@@ -119,12 +119,13 @@ The [Pi example](https://github.com/TencentCloud/CubeSandbox/tree/v0.8.0/example
 sets up the agent against CubeSandbox's E2B API and reconnects to the same
 sandbox after `pause()`.
 
-Use E2B SDK 2.67.1 and a ready Linux template. Set `E2B_API_URL` and
-`E2B_API_KEY` for the CubeSandbox deployment. Follow the deployment guide
-for the template's envd setup and HTTPS CA. The lifecycle example checks
-that the service reports one guest as paused while the other advances.
-After resume it checks the original guest's file, RAM-resident marker,
-and boot ID.
+Use E2B SDK 2.50.0 with CubeSandbox 0.8.0 and a ready Linux template.
+This version falls within the [CubeSandbox 0.8.0 quickstart's SDK range](https://github.com/TencentCloud/CubeSandbox/blob/v0.8.0/examples/code-sandbox-quickstart/requirements.txt).
+Set `E2B_API_URL` and `E2B_API_KEY` for the CubeSandbox deployment.
+Follow the deployment guide for the template's envd setup and HTTPS CA.
+The lifecycle example checks that the service reports one guest as paused
+while the other advances. After resume it checks the original guest's file,
+RAM-resident marker, and boot ID.
 
 ```sh
 python3 scripts/keeper-cubesandbox-resume-smoke.py \
@@ -145,12 +146,24 @@ python3 scripts/keeper-cubesandbox-resume-smoke.py \
 
 Declare the guest's SSH port with a [repeated `--expose-port` flag](https://github.com/TencentCloud/CubeSandbox/blob/v0.8.0/docs/guide/tutorials/template-from-image.md)
 when building the template. The setup command receives the first sandbox ID
-and a path for its endpoint TOML. It prepares SSH with a test identity,
-reads the host public key through the CubeSandbox control session, and
-gets the [assigned TCP address](https://github.com/TencentCloud/CubeSandbox/blob/v0.8.0/sdk/python/cubesandbox/sandbox.py#L186-L201)
-for that sandbox. Keep the same pinned endpoint reachable after resume.
-The guest kernel must support the SSH shim's filesystem confinement.
-Give the E2B command user access to read the private Keeper workspace.
+and a path for its endpoint TOML. It prepares SSH with a test identity and
+reads the host public key through the CubeSandbox control session. Write the
+address MASC will dial and pin the guest's key at that address.
+
+CubeSandbox can allocate a different host-port mapping on resume. Traffic
+to the host-port mapping enters through the node's network ingress. When
+running the smoke test on the owning Cubelet node, use the guest's
+`sandboxIP` and guest SSH port if the
+[exposed-port API](https://github.com/TencentCloud/CubeSandbox/blob/v0.8.0/docs/guide/sandbox-to-sandbox.md#option-2-node-host-port-mapping-hostiphostport)
+reports a TAP address that survives resume. If the address can move, give
+MASC a stable TCP address and have its forwarder look up the current mapping
+after resume. Keep the guest host-key pin for both turns.
+
+Check the [SSH shim's Effect capability](ssh-endpoints-runbook.md#5-verify-and-upgrade)
+before running the smoke test. The CubeSandbox 0.8.0 ARM64 KVM kernel used
+in the one-click package has Landlock disabled. Use a Cube-compatible guest
+kernel with Landlock enabled and give the E2B command user read access to
+the private Keeper workspace.
 
 Before installing the shim, the harness verifies a challenge written into
 the first guest through the control session. It checks that challenge again

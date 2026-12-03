@@ -107,7 +107,6 @@ export function dashboardCredentialOwnerIsCurrent(owner: DashboardCredentialOwne
 }
 
 type HeaderOptions = {
-  includeActor?: boolean
   actorName?: string | null
 }
 
@@ -122,7 +121,7 @@ export function authHeaders(options: HeaderOptions = {}): Record<string, string>
     ? sanitizeDashboardActorName(options.actorName)
     : resolvedImplicitActor
   if (token) headers['Authorization'] = `${BEARER_PREFIX}${token}`
-  if (options.includeActor !== false && agent) {
+  if (agent) {
     headers['X-MASC-Agent'] = agent
   }
   return headers
@@ -867,7 +866,6 @@ export type AbortableRequestOptions = {
 
 export type GetOptions = AbortableRequestOptions & {
   timeoutMs?: number
-  includeActorHeader?: boolean
   extraHeaders?: Record<string, string>
   /** Keep the GET deadline and caller abort connected through JSON consumption; defaults to true. */
   consumeWithinTimeout?: boolean
@@ -1031,7 +1029,7 @@ async function getRequest<T>(path: string, opts: GetOptions, anonymous: boolean)
   const consumeWithinTimeout = opts.consumeWithinTimeout ?? true
   const headers: Record<string, string> = anonymous
     ? {}
-    : { ...authHeaders({ includeActor: opts.includeActorHeader }), ...opts.extraHeaders }
+    : { ...authHeaders(), ...opts.extraHeaders }
   const cache = readCacheMode(path)
   const timeoutMs = opts.timeoutMs ?? DEFAULT_GET_TIMEOUT_MS
 
@@ -1103,7 +1101,7 @@ export async function getWithResponse<T>(
 ): Promise<{ readonly data: T; readonly headers: Headers }> {
   const consumeWithinTimeout = opts.consumeWithinTimeout ?? true
   const headers: Record<string, string> = {
-    ...authHeaders({ includeActor: opts.includeActorHeader }),
+    ...authHeaders(),
     ...opts.extraHeaders,
   }
   const cache = readCacheMode(path)

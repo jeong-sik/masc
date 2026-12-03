@@ -3,7 +3,7 @@ rfc: "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line
 title: "Librarian 의 모델 호출은 제안만 하고, 반영은 Keeper 마다 하나인 쓰는 쪽이 기록 한 줄로 한다"
 status: Draft
 created: 2026-11-18
-updated: 2026-11-21
+updated: 2026-12-03
 author: vincent + claude
 supersedes: []
 superseded_by: null
@@ -289,7 +289,6 @@ type turn_line =
   - 공식 클라이언트 턴이 거절한 도구 호출을 저장한 것(`Keeper_official_client_host.persist_pre_tool_rejects`)은 이 걸음이 닫지 않는다. 그 턴의 단위는 클라이언트 파일에서 읽는데, 줄 앞에서 닫으면 checkpoint 단위가 된다. 그 메시지는 다음 닫는 저장이 닫는다.
   - `Opened` 를 못 쓴 턴의 끝도 닫는다. 줄은 쓰지 않고, 닫힌 메시지는 다음 단위가 싣는다.
   - 이 저장이 실패해도 줄은 쓴다. 줄은 `Save_failed` 다(취소된 턴은 `Cancelled`). 카운터 `turn_log_open_close_failed` 가 오르고, 남은 것은 다음 닫는 저장이 닫는다.
-  - 이 저장은 프로세스가 쥔 이력 값(`Keeper_checkpoint_store_lineage`)을 갈지 않는다. 그래서 다음 턴의 첫 load 는 이력을 파일에서 읽는다. 그 시간은 재지 않았다.
 - 프로세스 시작 단계가 닫는 것은 죽은 턴이 저장한 메시지다. `Closed {Process_exited}` 의 `own` 에 든다.
 - head 를 줄이는 함수가 닫은 것은 `Reset` 줄의 `closed_before` 에 든다. 지우기와 recovering purge 가 버리는 메시지는 열려 있던 것까지 그 줄에 이름이 있다.
 - 프로세스 시작 단계는 이 저장이 실패해도 그대로 간다. 줄은 쓰고, 남은 것은 다음 턴의 닫는 저장이 닫는다.

@@ -221,6 +221,7 @@ let check_owner_action_for_pending_queue config keeper_name =
   let base_path = config.Workspace_utils_backend_setup.base_path in
   let config_dir = Filename.concat base_path "waiting-inventory-config" in
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key (Some config_dir) @@ fun () ->
+  Masc_test_rbac_fixture.with_fixture ~base_path @@ fun accounts ->
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   Fs_compat.mkdir_p keepers_dir;
   let manifest = Filename.concat keepers_dir (keeper_name ^ ".toml") in
@@ -238,12 +239,15 @@ let check_owner_action_for_pending_queue config keeper_name =
       |> List.map (json_string_member "next_action") in
     check (list string) label [ expected ] actions
   in
+  declare "manual";
+  check_action "an unregistered account cannot start the Keeper" "keeper_drain_event_queue";
+  Masc_test_rbac_fixture.register_operator_keeper accounts keeper_name;
+  check_action "an offline manual owner waits for the operator to start it" "operator_start_keeper";
   declare "invalid-mode";
   check_action "an unreadable profile cannot authorize start guidance" "keeper_drain_event_queue";
   declare "on_demand";
   check_action "an owner the server starts keeps its queue action" "keeper_drain_event_queue";
   declare "manual";
-  check_action "an offline manual owner waits for the operator to start it" "operator_start_keeper";
   let operation_id = Keeper_shutdown_types.Operation_id.generate () in
   (match Keeper_owner_registry.begin_shutdown ~base_path ~keeper_name ~operation_id with
    | Ok (Masc.Keeper_owner.Shutdown_reserved _) -> ()

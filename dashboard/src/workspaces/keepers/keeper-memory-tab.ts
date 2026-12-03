@@ -21,6 +21,7 @@ import { TargetLockedAction } from '../../components/primitives/target-locked-ac
 import { UPlotChart, type UPlotBrushRange, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { activeWorkspaceId, authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { currentRoute } from '../../routes/router'
+import { worldMemoryHash } from '../knowledge/world-memory-location'
 import { pushShellToast } from '../../shell/shell-state'
 import { canAccessKeeperPrivateContent, isOperatorKeeper, isPersonKeeper } from './keeper-access'
 import {
@@ -473,6 +474,10 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
           <${RefreshButton} onRefresh=${loadAll} />
         </div>
       </div>
+
+      <a class="btn-ghost" href=${worldMemoryHash({ kind: 'keeper', id: keeperName })}>
+        월드 메모리 기여 보기
+      </a>
 
       <!-- Memory OS Internals (4 Sections) -->
       <${KeeperReadNotice} label="Memory OS 내부 상태" read=${internalsRead} />

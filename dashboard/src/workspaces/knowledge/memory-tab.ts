@@ -15,7 +15,7 @@
 
 import { html } from 'htm/preact'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type uPlot from 'uplot'
 import {
   authSession,
@@ -28,8 +28,9 @@ import {
 import { markViewSynced, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, observedValue, resourceCache } from '../../core/resource-cache'
-import { setTimeWindow, timeWindow, type TimeWindow } from '../../core/time-window'
+import { setTimeWindow, TIME_WINDOW_PARAM, timeWindow, type TimeWindow } from '../../core/time-window'
 import { apiGet, apiGetV2, apiMutate } from '../../core/transport'
+import { copyToClipboard } from '../../components/common/copyable-code'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
@@ -37,6 +38,7 @@ import { RefreshButton } from '../../components/primitives/refresh-button'
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { UPlotChart, formatBrushRangeLabel, type UPlotBrushRange, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { pushShellToast } from '../../shell/shell-state'
+import { currentRoute } from '../../routes/router'
 import {
   computeWorldFlowBucketSizeSec,
   decodeWorldMemoryEdges,
@@ -60,6 +62,7 @@ import {
 import { WorldMemoryRelationMatrix, type WorldMemoryMatrixPosition } from './world-memory-relation-matrix'
 import { WorldMemoryKeeperComparison, type WorldMemoryKeeperComparisonState } from './world-memory-keeper-comparison'
 import { indexWorldMemoryParticipation } from './world-memory-participation'
+import { readWorldMemoryLocation, type WorldMemoryLocation, worldMemoryHash } from './world-memory-location'
 import {
   emptyWorldMemoryScope,
   projectWorldMemoryScope,
@@ -209,6 +212,10 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     matrix: { current: null as WorldMemoryMatrixPosition | null },
   }), [epoch])
   const [memorySelection, setMemorySelection] = useState<WorldMemorySelection>({ claimId: null, dated: null })
+  const worldLocation = readWorldMemoryLocation(currentRoute.value)
+  const linkedKind = worldLocation?.kind
+  const linkedId = worldLocation?.id
+  const lastLinkedLocation = useRef<(WorldMemoryLocation & { epoch: number }) | null>(null)
 
   // Librarian Recovery Act panel state
   const [actKeeper, setActKeeper] = useState<string | null>(null)
@@ -222,8 +229,8 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const [actBusy, setActBusy] = useState<string | null>(null)
   const [actFeedback, setActFeedback] = useState<{ kind: 'err' | 'warn'; message: string } | null>(null)
 
-  useEffect(() => {
-    if (canReadMember) void loadWorld('mount')
+  useLayoutEffect(() => {
+    lastLinkedLocation.current = null
     setActBusy(null)
     setActFeedback(null)
     setActKeeper(null)
@@ -232,6 +239,9 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     setFocusClaimReq(null)
     setMemorySelection({ claimId: null, dated: null })
     setChronologyView('list')
+  }, [epoch, canReadMember])
+  useEffect(() => {
+    if (canReadMember) void loadWorld('mount')
   }, [epoch, canReadMember])
   useEffect(() => {
     setBrushRange(null)
@@ -387,6 +397,40 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     selectWorldClaim(claimId)
     focusGraphClaim(claimId)
   }, [focusGraphClaim, selectWorldClaim])
+  const linkedTargetAvailable = useMemo(() => {
+    if (!canReadMember || !linkedId || !linkedKind || world?.ledgerState !== 'available') return null
+    return linkedKind === 'claim'
+      ? world.claims.some(({ claimId }) => claimId === linkedId)
+      : worldParticipation?.byKeeper.has(linkedId) ?? false
+  }, [canReadMember, linkedKind, linkedId, world, worldParticipation])
+  useLayoutEffect(() => {
+    const previous = lastLinkedLocation.current
+    if (previous && previous.id === linkedId && previous.kind === linkedKind && previous.epoch === epoch
+      && linkedTargetAvailable !== false) return
+    lastLinkedLocation.current = null
+    if (previous?.epoch === epoch) {
+      if (previous.kind === 'claim') {
+        setMemorySelection((current) => current.claimId === previous.id ? { claimId: null, dated: null } : current)
+        setFocusClaimReq(null)
+      } else {
+        setGraphScope((current) => current.keepers.size === 1 && current.keepers.has(previous.id)
+          ? { ...current, keepers: emptyWorldMemoryScope.keepers, commonOnly: false }
+          : current)
+      }
+    }
+    if (!linkedId || !linkedKind || linkedTargetAvailable !== true) return
+    lastLinkedLocation.current = { id: linkedId, kind: linkedKind, epoch }
+    if (linkedKind === 'claim') {
+      openGraphClaim(linkedId)
+    } else {
+      setMemorySelection({ claimId: null, dated: null })
+      setGraphScope((current) => ({ ...emptyWorldMemoryScope, pinned: current.pinned, keepers: new Set([linkedId]) }))
+      setFocusClaimReq({ rawId: null, seq: ++graphFocusSequence.current })
+    }
+  }, [epoch, linkedId, linkedKind, linkedTargetAvailable, openGraphClaim])
+  const linkedKeeperScope = linkedKind === 'keeper' && linkedId !== undefined && graphScope.keepers.size === 1
+    && graphScope.keepers.has(linkedId) && graphScope.categories.size === 0 && graphScope.bundles.size === 0
+    && !graphScope.pinnedOnly
   const openChronologyClaim = (event: WorldMemoryChronicleEvent) => {
     if (event.currentClaimId === null || !world?.claims.some((claim) => claim.claimId === event.currentClaimId)) return
     selectWorldEvent(event)
@@ -482,6 +526,16 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     }
   }, [memorySelection.dated, periodRelation, chronology, diffData, selectedClaim, world, worldEdges])
   const selectedDatedEvent = datedSelection?.event
+  const copyClaimLink = async (claimId: string) => {
+    const link = new URL(window.location.href)
+    link.search = new URLSearchParams({ [TIME_WINDOW_PARAM]: activeWin }).toString()
+    link.hash = worldMemoryHash({ kind: 'claim', id: claimId })
+    if (await copyToClipboard(link.href)) {
+      pushShellToast('기억 링크를 복사했어요.', 'success')
+    } else {
+      pushShellToast('기억 링크를 복사할 수 없어요.', 'error')
+    }
+  }
   const selectionContext = selectedClaim || selectedDatedEvent ? {
     content: html`<${WorldMemorySelectionCaption} claim=${selectedClaim} event=${selectedDatedEvent} />`,
     onClear: () => setMemorySelection({ claimId: null, dated: null }),
@@ -734,6 +788,13 @@ export function MemoryTab(_props: WorkspaceViewProps) {
 
       ${worldObs.kind === 'failed' && html`<div class="kn-notice kn-notice--err" role="alert">World Memory 조회 실패. ${worldObs.error.message}</div>`}
       ${(worldObs.kind === 'absent' || worldObs.kind === 'unreported') && html`<p role="status">서버에서 World Memory를 확인할 수 없습니다.</p>`}
+      ${linkedTargetAvailable === false && html`
+        <p class="kn-notice" role="status" data-testid="world-memory-link-unavailable">
+          ${linkedKind === 'keeper'
+            ? '이 Keeper의 공개 월드 메모리 기여가 없습니다.'
+            : '현재 공개 월드 메모리에서 링크의 기억을 찾을 수 없어요.'}
+        </p>
+      `}
 
       ${diffObs.kind === 'failed' && html`<div class="kn-notice kn-notice--err" role="alert">${activeWin} 메모리 Diff 조회 실패. ${diffObs.error.message}</div>`}
       ${(diffObs.kind === 'absent' || diffObs.kind === 'unreported') && html`<p role="status">서버에서 ${activeWin} 메모리 Diff를 확인할 수 없습니다.</p>`}
@@ -744,6 +805,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
           chronologyPane=${chronologyPane}
           chronologyRequest=${chronologyRequest.sequence}
           worldSelection=${{ claimId: selectedClaimId, onChange: selectWorldClaim, onReveal: openGraphClaim,
+            onCopyClaim: world?.ledgerState === 'available' ? copyClaimLink : undefined,
             context: selectionContext, inspectorDates: claimDates }}
           matrixPane=${fullWorldGraph && html`
             <div class="wc-matrix-period">
@@ -769,6 +831,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
               bundles=${worldBundles.bundles}
               keepers=${worldParticipation.keepers}
               projection=${graphProjection}
+              clearKeeperLink=${linkedKeeperScope ? '#/knowledge/memory' : undefined}
               keeperComparison=${world && (worldParticipation.keepers.length > 1 || directRequestAccess === 'available') ? {
                 onToggle: () => setKeeperComparison((current) => {
                   if (current) return null

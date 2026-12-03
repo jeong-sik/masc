@@ -1545,7 +1545,7 @@ let apply_sse_freshness ~now ~stream ~freshness (m : Model.t) =
     when machine_view_refused ->
       (* The viewer's bearer requirement can differ from the dashboard
          session. Let the canonical auth probe decide the session. *)
-      if current_view_stream then Update_http.maybe_recheck_auth ~now local
+      if current_view_stream then Update_session.maybe_recheck_auth ~now local
       else (local, [])
   | Health.Workspace_mismatch { expected_instance; observed_instance } ->
       (* The current epoch's rejection applies to the workspace even when the
@@ -1563,10 +1563,10 @@ let apply_sse_freshness ~now ~stream ~freshness (m : Model.t) =
             reason = Rbac.Signed_out (Some "SSE stream returned HTTP 401");
           }
       in
-      Update_http.apply_auth_session_transition ~now ~next_session local
+      Update_session.apply_auth_session_transition ~now ~next_session local
   | Health.Reconnecting { reason = Health.Http_status 403; _ }
   | Health.Disconnected { reason = Health.Http_status 403; _ } ->
-      Update_http.maybe_recheck_auth ~now local
+      Update_session.maybe_recheck_auth ~now local
   | Health.Reconnecting
       {
         reason =

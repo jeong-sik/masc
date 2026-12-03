@@ -11143,6 +11143,61 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   Alcotest.(check bool) "another workspace cannot change the current scene" true
     ((Work_store.cycle_wardrobe_scene { target with workspace = "/other" } chapel.work).wardrobe_scene
      = chapel.work.wardrobe_scene);
+  let request m = Update.step ~now:t1 m (Msg.Key_event (char_key "R")) in
+  let attachment : Wire_attachment.t = {
+    id = "att_draft"; attachment_id = "att_draft"; sha256 = None;
+    url = "/api/v1/attachments/att_draft"; mime_type = "text/plain";
+    kind = Kind_document; bytes = 1; width = None; height = None;
+    filename = Some "note.txt"; origin = None; retention = None } in
+  let prior = "@beta keep this note" in
+  let drafts = preview.drafts
+    |> Drafts.set_active_keeper keeper
+    |> Drafts.set_current_text prior
+    |> Drafts.add_attachment ~keeper attachment
+    |> Drafts.inc_uploading ~keeper
+    |> Drafts.set_active_keeper "beta"
+    |> Drafts.set_current_text "another draft" in
+  let with_account wallet =
+    { preview with lang = Say.Lang_en; drafts; work = { preview.work with
+      wardrobe = Some (target, Observed.known ~observed_at:t0 (Wire_wardrobe.Ready wallet)) } } in
+  let worn = Keeper_portrait_item.preview item account.equipment in
+  let free = { account with balance_milli = 0; equipment = worn;
+    catalog = [{ item; price_milli = Some 0 }] } in
+  let ready = with_account free in
+  let chat, commands = request ready in
+  let draft = Drafts.current_draft chat.drafts in
+  let purchase = "Please buy crown for at most 0 milli-Candle and equip it in the head slot." in
+  Alcotest.(check string) "free, unowned displayed item retains its zero cap and slot"
+    (purchase ^ "\n\n" ^ prior) draft.text;
+  Alcotest.(check bool) "explicit request opens the selected Keeper's editable draft without sending" true
+    (chat.fleet.keeper_dive_tab = Nav.Keeper_chat && chat.drafts.active_keeper = Some keeper
+     && chat.drafts.focused && draft.attachments = [attachment] && draft.uploading_count = 1
+     && (Drafts.draft_for ~keeper:"beta" chat.drafts).text = "another draft"
+     && chat.drafts.pending_txs = [] && chat.work.wardrobe = ready.work.wardrobe
+     && not (List.exists (function Cmd.Http_post _ -> true | _ -> false) (Cmd.flatten commands)));
+  let repeated, _ = request { ready with drafts = Drafts.set_focus false chat.drafts } in
+  Alcotest.(check string) "reopening the request keeps a single copy"
+    draft.text (Drafts.current_draft repeated.drafts).text;
+  let edited = drafts |> Drafts.set_active_keeper keeper
+    |> Drafts.set_current_text (prior ^ "\n" ^ purchase) in
+  let moved, _ = request { ready with drafts = edited } in
+  Alcotest.(check string) "a repeated request ahead of a leading mention targets this Keeper"
+    draft.text (Drafts.current_draft moved.drafts).text;
+  let owned, _ = request (with_account { account with owned = [item] }) in
+  Alcotest.(check string) "owned item requests only equipping"
+    ("Please equip crown in the head slot.\n\n" ^ prior) (Drafts.current_draft owned.drafts).text;
+  let stale = { ready with work = { ready.work with wardrobe =
+    Option.map (fun (held, obs) -> held, Observed.invalidate obs) ready.work.wardrobe } } in
+  let wrong = { ready with work = { ready.work with wardrobe =
+    Option.map (fun (_, obs) -> { target with workspace = "/other" }, obs) ready.work.wardrobe } } in
+  List.iter (fun m -> let next, _ = request m in
+    Alcotest.(check bool) "ineligible or unauthorized preview leaves every draft intact" true
+      (next.drafts = drafts && next.fleet.keeper_dive_tab = Nav.Keeper_work_sandbox))
+    [with_account account; with_account { account with catalog = [{item; price_milli = None}] };
+     with_account { free with owned = [item] }; stale; wrong; { ready with auth_session = Rbac.player_session }];
+  let quick_chat, _ = Update.step ~now:t1 ready (Msg.Key_event (char_key "c")) in
+  Alcotest.(check string) "ordinary quick chat opens the existing draft untouched"
+    prior (Drafts.current_draft quick_chat.drafts).text;
   let after_old_reply, _ = Update.step ~now:t2 preview (Msg.Http_reply {
     epoch = preview.epoch; reply = Msg.Reply_keeper_items { target; generation = 1; result = Ok (Wire_wardrobe.Off (Keeper_portrait_equipment.Ready account.equipment)) } }) in
   Alcotest.(check bool) "old read cannot replace displayed account" true

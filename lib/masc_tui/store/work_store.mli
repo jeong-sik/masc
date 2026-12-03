@@ -179,6 +179,7 @@ val apply_tool_approvals :
   observed_at:Clock.Mono.t -> Wire_work.held_tool_approval list -> t -> t
 val wardrobe_for : Wire_wardrobe.target -> t -> Wire_wardrobe.t Observed.t
 val cycle_wardrobe_scene : Wire_wardrobe.target -> t -> t
+val wardrobe_request : Wire_wardrobe.target -> t -> Say.t option
 val cycle_wardrobe_style : Wire_wardrobe.target -> t -> t
 val step_wardrobe_preview : Wire_wardrobe.target -> Keymap.cycle_dir -> t -> t
 

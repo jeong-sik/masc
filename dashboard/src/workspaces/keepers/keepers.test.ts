@@ -13,7 +13,7 @@ import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTe
 import { keeperRosterSources, observerConnected, resetObserverStateForTests, startObserverStream, subscribeObserverFrames } from '../../core/observer'
 import { canFetchPortraitForSession, resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
-import { navigate, resetRouterForTests } from '../../routes/router'
+import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { fetchKeeperPromptCaptureApi } from './keeper-prompt-api'
 import {
@@ -2738,9 +2738,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
   it('offers a free purchase draft for a worn but unowned starter ornament within the current session', async () => {
     const keeper = makeRosterKeeper()
     let ownsGlasses = false
+    let walletRefresh: Promise<void> | null = null
     const fetch = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       if (String(input).includes('/portrait.png')) {
         return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { headers: { 'Content-Type': 'image/png' } })
+      }
+      if (String(input).endsWith('/items') && walletRefresh) {
+        await walletRefresh
+        return Response.json({ status: 'off', keeper: keeper.name, portrait: { state: 'ready', equipment: keeper.portrait_equipment } })
       }
       const payload = String(input).endsWith('/items')
         ? { status: 'ready', keeper: keeper.name, equipment: keeper.portrait_equipment,
@@ -2751,7 +2756,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     vi.stubGlobal('fetch', fetch)
 
-    const wardrobe = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
+    const openDraft = vi.fn()
+    const wardrobe = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} onOpenChatDraft=${openDraft} />`)
     const glassesPreview = { name: '안경 미리보기' }
     const requestDraft = { name: 'Keeper에게 보낼 문구' }
     fireEvent.click(await wardrobe.findByRole('button', glassesPreview))
@@ -2760,6 +2766,22 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(draft.value).toBe('glasses 장신구를 최대 0 milli-Candle에 구매하고 착용해 줘.')
     expect(draft.readOnly).toBe(true)
 
+    let releaseWallet!: () => void
+    walletRefresh = new Promise<void>(resolve => { releaseWallet = resolve })
+    const prepare = wardrobe.getByText('채팅 초안에 담기', { selector: 'button' })
+    const refresh = wardrobe.getByRole('button', { name: '새로고침' })
+    act(() => {
+      refresh.click()
+      prepare.click()
+    })
+    expect(openDraft).not.toHaveBeenCalled()
+    expect(wardrobe.queryByText('채팅 초안에 담기')).toBeNull()
+    expect(wardrobe.queryByText('Keeper 채팅 요청 문구')).toBeNull()
+    await act(async () => releaseWallet())
+    await wardrobe.findByText(/Candle 상점이 꺼져 있습니다/)
+    expect(wardrobe.queryByText('채팅 초안에 담기')).toBeNull()
+
+    walletRefresh = null
     ownsGlasses = true
     act(() => { bumpSessionEpoch() })
     expect(wardrobe.queryByText('Keeper 채팅 요청 문구')).toBeNull()
@@ -2767,6 +2789,105 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(wardrobe.getByRole('button', glassesPreview).getAttribute('aria-pressed')).toBe('true')
     expect(wardrobe.queryByText('Keeper 채팅 요청 문구')).toBeNull()
     expect(fetch.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true)
+  })
+
+  it('adds wardrobe requests to the same Keeper chat draft with its attachment and leaves sending to the user', async () => {
+    const keeper = makeRosterKeeper()
+    const other = makeRosterKeeper({ name: 'another-keeper' })
+    const privateKeeper = { ...keeper, name: 'private-keeper', ownership: { kind: 'person', owner_account_id: 'someone-else' } }
+    const attachmentId = `att_${'a'.repeat(64)}`
+    const file = new File(['%PDF-1.4'], 'sketch.pdf', { type: 'application/pdf' })
+    const writes: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname } = new URL(String(input), 'http://localhost')
+      if ((init?.method ?? 'GET') !== 'GET') writes.push(pathname)
+      if (pathname === '/api/v1/attachments') return Response.json({
+        attachment_id: attachmentId, url: `/api/v1/attachments/${attachmentId}`,
+        filename: file.name, mime_type: file.type, kind: 'document', bytes: file.size,
+      })
+      if (pathname === '/api/v1/gate/keepers') return Response.json({ keepers: [keeper, other, privateKeeper] })
+      if (pathname.endsWith('/items')) return Response.json({
+        status: 'ready', keeper: pathname.split('/').at(-2), equipment: keeper.portrait_equipment,
+        balance_milli: '0', owned_items: ['scarf'], catalog: [
+          { id: 'glasses', slot: 'face', price_status: 'priced', price_milli: '0' },
+          { id: 'scarf', slot: 'neck', price_status: 'unpriced' },
+        ],
+      })
+      if (pathname === '/api/v1/candle/ledger') return Response.json({ schema_version: 1, instance_id: 'i1', generated_at_unix: 1, data: {} })
+      if (pathname.endsWith('/chat/operations')) return Response.json(queuedOperations())
+      return Response.json({ keepers: [], rows: [], messages: [], has_more: false })
+    }))
+    function RoutedKeepers() {
+      const route = currentRoute.value
+      return html`<${KeepersWorkspace} subroute=${route.subroute} entityId=${route.entityId} entityTab=${route.entityTab}
+        onNavigate=${resetRouterForTests} onInspect=${vi.fn()} />`
+    }
+    resetRouterForTests(`/keepers/${keeper.name}/chat`)
+    const view = render(html`<${RoutedKeepers} />`)
+    const composer = async () => await view.findByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    const openWardrobe = () => fireEvent.click(view.getByText('Portrait & Candle', { selector: 'button' }))
+    const stageItem = async (name: string) => {
+      openWardrobe()
+      fireEvent.click(await view.findByLabelText(`${name} 미리보기`))
+      fireEvent.click(await view.findByText('채팅 초안에 담기', { selector: 'button' }))
+      expect(currentRoute.peek().path).toBe(`/keepers/${keeper.name}/chat`)
+      return composer()
+    }
+    try {
+      const original = '/btw 먼저 이 스케치를 봐 줘.  '
+      fireEvent.input(await composer(), { target: { value: original } })
+      fireEvent.drop(view.getByTestId('attachment-composer'), { dataTransfer: { files: [file], types: ['Files'] } })
+      await waitFor(() => expect(view.getByTestId('attachment-chip').getAttribute('data-status')).toBe('ready'))
+
+      const purchase = 'glasses 장신구를 최대 0 milli-Candle에 구매하고 착용해 줘.'
+      const equip = 'scarf 장신구를 neck 부위에 착용해 줘.'
+      const first = await stageItem('안경')
+      expect(first.value).toBe(`${purchase}\n\n${original}`)
+      expect(first.readOnly).toBe(false)
+      expect(document.activeElement).toBe(first)
+      expect((await stageItem('안경')).value).toBe(`${purchase}\n\n${original}`)
+      expect((await stageItem('목도리')).value).toBe(`${equip}\n\n${purchase}\n\n${original}`)
+      expect(view.getByTestId('attachment-chip').textContent).toContain(file.name)
+      expect(view.getByTestId('attachment-chip').getAttribute('data-status')).toBe('ready')
+
+      act(() => resetRouterForTests(`/keepers/${other.name}/chat`))
+      expect((await composer()).value).toBe('')
+      expect(view.queryByTestId('attachment-chip')).toBeNull()
+      fireEvent.input(await composer(), { target: { value: '이 계정의 초안' } })
+      act(() => { authSession.value = makeSignedInSession({ accountId: 'other-account', role: 'worker' }) })
+      expect((await composer()).value).toBe('')
+      act(() => resetRouterForTests(`/keepers/${privateKeeper.name}/portrait-candle`))
+      fireEvent.click(await view.findByLabelText('안경 미리보기'))
+      expect(view.queryByText('채팅 초안에 담기', { selector: 'button' })).toBeNull()
+      expect(writes).toEqual(['/api/v1/attachments'])
+    } finally {
+      view.unmount()
+      resetRouterForTests()
+    }
+  })
+
+  it('keeps newer composer edits when a Steer control read finishes', async () => {
+    const keeper = makeRosterKeeper({ chat_control_token: null })
+    let resolveTurns!: (response: Response) => void
+    const turns = new Promise<Response>(resolve => { resolveTurns = resolve })
+    const sent: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), 'http://localhost').pathname
+      if (path === '/api/v1/keepers/turns') return turns
+      if (path === '/api/v1/keepers/chat/stream') {
+        sent.push(JSON.parse(String(init?.body)).message)
+        return Response.json({ error: 'fixture' }, { status: 409 })
+      }
+      return Response.json({ messages: [], operations: [] })
+    }))
+    const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const input = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    fireEvent.input(input, { target: { value: 'first request' } })
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
+    fireEvent.input(input, { target: { value: 'next unsent request' } })
+    await act(async () => resolveTurns(Response.json({ keepers: [{ keeper_name: keeper.name, status: 'ok', turn: null }] })))
+    await waitFor(() => expect(sent).toEqual(['first request']))
+    expect(input.value).toBe('next unsent request')
   })
 
   it('does not send a pending Steer after leaving the Keeper chat', async () => {

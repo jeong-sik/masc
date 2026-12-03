@@ -32,6 +32,7 @@ import type {
 export interface KeeperPortraitCandleTabProps {
   readonly keeper: KeeperRosterItem
   readonly onMutated: () => void
+  readonly onOpenChatDraft?: (request: string) => void
 }
 
 const SCENE_OPTIONS = [
@@ -64,10 +65,10 @@ const ITEM_NAMES: Record<KeeperEquipment[PortraitSlot], string> = {
 
 export function KeeperPortraitCandleTab(props: KeeperPortraitCandleTabProps) {
   const { keeper } = props
-  return html`<${Wardrobe} key=${JSON.stringify([sessionEpoch.value, keeper.name])} keeper=${keeper} />`
+  return html`<${Wardrobe} key=${JSON.stringify([sessionEpoch.value, keeper.name])} keeper=${keeper} onOpenChatDraft=${props.onOpenChatDraft} />`
 }
 
-function Wardrobe({ keeper }: { keeper: KeeperRosterItem }) {
+function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps, 'keeper' | 'onOpenChatDraft'>) {
   const [catalogFilter, setCatalogFilter] = useState<PortraitSlot | 'owned' | 'affordable' | ''>('')
   const canReadItems = canAccessMemberWorkspace(authSession.value)
   const [ledger, setLedger] = useState<KeeperCandleLedgerData | null>(null)
@@ -108,6 +109,7 @@ function Wardrobe({ keeper }: { keeper: KeeperRosterItem }) {
     if (!mountedRef.current || !isEpochCurrent(startEpoch) || ctrl.signal.aborted) {
       return
     }
+    loadAbortRef.current = null
     setLoading(false)
     const errors: string[] = []
     if (ledRes.ok) {
@@ -174,7 +176,7 @@ function Wardrobe({ keeper }: { keeper: KeeperRosterItem }) {
     if (preview.price_milli === null || BigInt(preview.price_milli) > BigInt(wallet.balance_milli)) return null
     return `${preview.id} 장신구를 최대 ${preview.price_milli} milli-Candle에 구매하고 착용해 줘.`
   }
-  const requestText = chatRequest()
+  const requestText = loading ? null : chatRequest()
   const canPreview = equipped !== null && canFetchPortraitForSession(authSession.value)
   const portraitUrl = buildPortraitPreviewUrl(keeper.name, scene ? 960 : 256, previewItemId, equipped, portraitStyle, scene)
   const imageLabel = `${keeper.name} · ${SCENE_OPTIONS.find(option => option.scene === scene)!.label}`
@@ -276,6 +278,13 @@ function Wardrobe({ keeper }: { keeper: KeeperRosterItem }) {
         <section class="kp-card kp-wardrobe-outfit" aria-label="착용 장신구">
 
           ${closedPortrait?.state === 'unavailable' && html`<p role="status">${closedPortrait.reason}</p>`}
+          ${requestText && onOpenChatDraft && html`
+            <button type="button" class="btn-primary" onClick=${() => {
+              if (!loadAbortRef.current) onOpenChatDraft(requestText)
+            }}>
+              채팅 초안에 담기
+            </button>
+          `}
           ${requestText && html`
             <details>
               <summary>Keeper 채팅 요청 문구</summary>

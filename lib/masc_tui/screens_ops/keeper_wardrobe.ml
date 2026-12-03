@@ -36,7 +36,7 @@ let image ~name ~style ~scene equipment =
       Domain.DLS.set last_portrait (Some (key, pixels));
       pixels
 
-let draw ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~scene ~freshness grid ~(rect : Rect.t) account_read =
+let draw ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~scene ~freshness ~request_available grid ~(rect : Rect.t) account_read =
   if Rect.is_empty rect then 0 else begin
     let bg = Color.of_rgb theme.surface_1 in
     let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
@@ -123,6 +123,7 @@ let draw ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~scene ~freshne
                   line muted (String.concat " · " (List.filter ((<>) "") (price :: state :: worn)));
                   Item.preview entry.item account.equipment
             in
+            if request_available then line normal (say ~ko:"R  요청 초안 작성" ~en:"R  Draft request in Chat");
             draw_portrait ~reserve:1 equipment;
             line muted (picture_controls ^ say ~ko:"  <> 장신구" ~en:"  <> Items"));
     !y - rect.y

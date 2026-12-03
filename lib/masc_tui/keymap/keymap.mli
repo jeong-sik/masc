@@ -75,6 +75,7 @@ type action =
   | Cycle_time_window
   | Cycle_view_mode
   | Context_primary_action
+  | Draft_wardrobe_request
   | Toggle_artifact_share
   | Step_revision of cycle_dir
   | Reset_pane_sizes

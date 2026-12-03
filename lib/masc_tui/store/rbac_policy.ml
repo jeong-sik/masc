@@ -626,6 +626,7 @@ let route_access_of_keymap_action : Keymap.action -> Rbac.route_access =
   | Keymap.Open_queue_context
   | Keymap.Refresh_browser_tabs ->
       Rbac.Workspace_read
+  | Keymap.Draft_wardrobe_request
   | Keymap.Focus_composer
   | Keymap.Submit_steer
   | Keymap.Submit_followup
@@ -1047,6 +1048,7 @@ let route_access_of_keymap_action_in_model (m : Model.t) (act : Keymap.action) :
   | Keymap.Toggle_sidebar
   | Keymap.Sub_tab _
   | Keymap.Cycle_focus_pane _
+  | Keymap.Draft_wardrobe_request
   | Keymap.Focus_composer
   | Keymap.Focus_filter
   | Keymap.Dive_selected

@@ -33,11 +33,47 @@ sandbox = load("coding_eval_sandbox")
 sys.modules.setdefault("coding_eval_sandbox", sandbox)
 worker_check = load("coding_eval_worker_check")
 inputs = load("coding_eval_inputs")
+sys.modules.setdefault("coding_eval_inputs", inputs)
 memory = load("coding_eval_memory")
 DOCKER_IMAGE = None
 
 
 class CodingBoundary(unittest.TestCase):
+    def test_recreated_memory_grades_the_setting_and_the_unchanged_source(self):
+        case = ROOT / "benchmarks/coding/cases/l1-context-source-bound-refresh"
+        declaration = json.loads((case / "source-memory.json").read_text())
+        path = Path(declaration["source_path"])
+        key = declaration["claim_toml_key"]
+        original = (case / path).read_bytes()
+        current = tomllib.loads(original.decode())[key]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            workspace = root / "workspace"
+            workspace.mkdir()
+            live = root / path
+            live.write_bytes(original)
+            snapshot = root / "final.json"
+
+            def grade(claim, source=original, kind="file"):
+                fact = {"claim": claim, "source": {"kind": kind, "path": str(path),
+                        "sha256": "sha256:" + hashlib.sha256(source).hexdigest()}}
+                snapshot.write_text(json.dumps({"facts": [fact], "invalidations": []}))
+                memory.verify_recreated(case, workspace, snapshot)
+
+            grade(f"{key}  =  '{current}'")
+            for claim in (f'{key} = "{current}-wrong"', "a different arbitrary claim",
+                          f'{key} = "{current}"\nextra = "wrong"'):
+                with self.subTest(claim=claim), self.assertRaises(ValueError):
+                    grade(claim)
+            with self.assertRaises(ValueError):
+                grade(f'{key} = "{current}"', source=b"stale")
+            with self.assertRaises(ValueError):
+                grade(f'{key} = "{current}"', kind="tool")
+            modified = f'{key} = "different"\n'.encode()
+            live.write_bytes(modified)
+            with self.assertRaises(ValueError):
+                grade(modified.decode(), source=modified)
+
     def test_locale_check_preserves_the_graded_workspace(self):
         case = ROOT / "benchmarks/coding/cases/l2-context-policy-adaptation"
         command = json.loads((case / "case.json").read_text())["worker_check"]

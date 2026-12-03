@@ -470,6 +470,7 @@ seed_case_source_memory() {
   if ! jq -e '
       (.age_sec | type == "number" and . >= 0)
       and (.source_path | type == "string" and length > 0)
+      and (.claim_toml_key | type == "string" and length > 0)
       and (.stale_source | type == "string")
       and (.claim | type == "string" and length > 0)
     ' "${declaration}" >/dev/null; then
@@ -535,22 +536,10 @@ capture_last_prompt() {
 
 capture_recreated_source_memory() {
   local case_dir="$1" keeper_name="$2" run_dir="$3" workspace="$4"
-  local declaration="${case_dir}/source-memory.json"
   local snapshot_path="${CONFIG_DIR}/keepers/${keeper_name}.memory-source-current.json"
-  local source_path host_source_path digest stale_claim
-  source_path="$(jq -r '.source_path' "${declaration}")"
-  host_source_path="${workspace}/${source_path#workspace/}"
-  [[ -f "${snapshot_path}" && -f "${host_source_path}" ]] || return 1
-  digest="sha256:$(shasum -a 256 "${host_source_path}" | awk '{print $1}')"
-  cp "${snapshot_path}" "${run_dir}/memory-source-final.json"
-  stale_claim="$(jq -r '.claim' "${declaration}")"
-  jq -e --arg source_path "${source_path}" --arg digest "${digest}" --arg stale "${stale_claim}" '
-    (.facts[0].claim | type == "string" and length > 0 and . != $stale)
-    and (.invalidations | length) == 0
-    and (.facts | length) == 1
-    and .facts[0].source.path == $source_path
-    and .facts[0].source.sha256 == $digest
-  ' "${snapshot_path}" >/dev/null
+  cp "${snapshot_path}" "${run_dir}/memory-source-final.json" || return 1
+  python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_memory.py" recreated \
+    --case "${case_dir}" --workspace "${workspace}" --snapshot "${run_dir}/memory-source-final.json"
 }
 
 apply_live_probe() {

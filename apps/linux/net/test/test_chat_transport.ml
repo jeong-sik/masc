@@ -56,7 +56,9 @@ let wait_for_client_close flow =
   loop ()
 
 (* Serves [answers] in order, one per connection, and records each request
-   and how many held connections the client closed. *)
+   and how many held connections the client closed. A connection past the
+   script fails the test at once, instead of leaving the client to wait for
+   its idle limit. *)
 let with_server ?timeouts answers test =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -83,7 +85,12 @@ let with_server ?timeouts answers test =
                 wait_for_client_close flow;
                 incr closed_by_client))
         answers;
-      `Stop_daemon);
+      let rec unscripted () =
+        Eio.Net.accept_fork ~sw socket ~on_error:raise (fun flow _ ->
+            Alcotest.failf "a connection past the script: %s" (read_request flow).line);
+        unscripted ()
+      in
+      unscripted ());
   let server : Masc_desktop_net.Chat_transport.server =
     { base_uri = Uri.of_string (Printf.sprintf "http://127.0.0.1:%d/base/" port); token = "worker-token" }
   in
@@ -225,12 +232,94 @@ let a_quiet_lookup () =
   Alcotest.(check int) "the client closed the quiet lookup" 1 (closed_by_client ());
   Alcotest.(check (list interruption)) "says why" [ C.Went_quiet ] (interruptions events)
 
-let segments_are_encoded () =
-  let server : Masc_desktop_net.Chat_transport.server =
-    { base_uri = Uri.of_string "http://127.0.0.1:1/"; token = "t" }
+(* An address where nothing listens: a port the system gave out and took
+   back. *)
+let closed_port env =
+  Eio.Switch.run @@ fun sw ->
+  let socket =
+    Eio.Net.listen ~sw ~backlog:1 ~reuse_addr:true (Eio.Stdenv.net env) (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
   in
-  Alcotest.(check string) "one segment each" "/api/a%2Fb/op%3F1%20x"
-    (Uri.path (Masc_desktop_net.Chat_transport.endpoint server [ "api"; "a/b"; "op?1 x" ]))
+  match Eio.Net.listening_addr socket with
+  | `Tcp (_, port) -> port
+  | `Unix _ -> Alcotest.fail "not a TCP socket"
+
+let connection_refused () =
+  Eio_main.run @@ fun env ->
+  let server : Masc_desktop_net.Chat_transport.server =
+    { base_uri = Uri.of_string (Printf.sprintf "http://127.0.0.1:%d/" (closed_port env)); token = "t" }
+  in
+  let transport = Masc_desktop_net.Chat_transport.make (env :> Eio_unix.Stdenv.base) server in
+  (match transport.with_post ~body:"{}" (fun pull -> pull ()) with
+   | Some (C.Disconnected (Unreachable _)) -> ()
+   | Some
+       ( Frame _ | Unrecognized_frame _ | Malformed_event _
+       | Disconnected (Stream_ended | Went_quiet | Unavailable _)
+       | Unauthorized | Refused | Looked_up _ )
+   | None ->
+     Alcotest.fail "a POST to nobody is Unreachable");
+  match transport.look_up ~keeper:"imp" ~request_id:"op-1" with
+  | C.No_answer (Unreachable _) -> ()
+  | Known | Unknown | No_answer (Stream_ended | Went_quiet | Unavailable _) | Token_refused | Lookup_refused ->
+    Alcotest.fail "a lookup to nobody is Unreachable"
+
+(* The server takes the POST and sends no head: after [idle_s] the client
+   gives up on it and sends the POST again. *)
+let a_quiet_head () =
+  with_server ~timeouts:quick [ Hold ""; Close (event_stream_head ^ fixture "one_turn.sse") ]
+  @@ fun transport requests closed_by_client ->
+  let events = run transport (C.submit (record ())) in
+  Alcotest.(check bool) "finished" true (ended_with C.Finished events);
+  Alcotest.(check int) "sent again once" 2 (List.length (requests ()));
+  Alcotest.(check int) "the client closed the quiet connection" 1 (closed_by_client ());
+  Alcotest.(check (list interruption)) "says why" [ C.Went_quiet ] (interruptions events)
+
+let unavailable_then_whole () =
+  with_server [ Close (answer "503 Service Unavailable" ""); Close (event_stream_head ^ fixture "one_turn.sse") ]
+  @@ fun transport requests _ ->
+  let events = run transport (C.submit (record ())) in
+  Alcotest.(check bool) "finished" true (ended_with C.Finished events);
+  Alcotest.(check int) "sent again once" 2 (List.length (requests ()));
+  Alcotest.(check (list interruption)) "says why" [ C.Unavailable 503 ] (interruptions events)
+
+let malformed_event () =
+  with_server [ Close (event_stream_head ^ "data: not a frame\n\n") ] @@ fun transport requests _ ->
+  let events = run transport (C.submit (record ())) in
+  (match last events with
+   | R.Ended (C.Malformed _) -> ()
+   | Ended (Finished | Not_sent | Unconfirmed | Other_operation _)
+   | Show _ | Reload_history | Record_changed _ | Sign_in _ | Interrupted _ ->
+     Alcotest.fail "ends Malformed");
+  Alcotest.(check int) "not sent again" 1 (List.length (requests ()))
+
+(* A 404 that names no operation is the server starting up: ask again. *)
+let lookup_unconfirmed_404 () =
+  with_server
+    [ Close (answer "404 Not Found" "not found"); Close (answer "200 OK" "{}");
+      Close (event_stream_head ^ fixture "one_turn.sse") ]
+  @@ fun transport requests _ ->
+  let events = run transport (C.restore (record ~accepted:true ())) in
+  Alcotest.(check bool) "finished" true (ended_with C.Finished events);
+  Alcotest.(check int) "two lookups and a POST" 3 (List.length (requests ()));
+  Alcotest.(check (list interruption)) "says why" [ C.Unavailable 404 ] (interruptions events)
+
+(* Ids with "/", "?", ":" and "%" go out as one segment each, on the wire. *)
+let segments_on_the_wire () =
+  with_server [ Close (answer "403 Forbidden" "") ] @@ fun transport requests _ ->
+  let record : C.record = { keeper = "a/b:c"; request_id = "op?1%x"; body = "{}"; accepted = true } in
+  let events = run transport (C.restore record) in
+  Alcotest.(check bool) "refused lookup" true (ended_with C.Unconfirmed events);
+  match requests () with
+  | [ request ] ->
+    Alcotest.(check string) "request line" "GET /base/api/v1/keepers/a%2Fb%3Ac/chat/operations/op%3F1%25x HTTP/1.1"
+      request.line
+  | requests -> Alcotest.failf "%d requests" (List.length requests)
+
+let target_keeps_the_base () =
+  let server : Masc_desktop_net.Chat_transport.server =
+    { base_uri = Uri.of_string "http://127.0.0.1:1/a%20b/?q=1"; token = "t" }
+  in
+  Alcotest.(check string) "base kept encoded, query dropped" "/a%20b/api/x%3Ay"
+    (Masc_desktop_net.Chat_transport.target server [ "api"; "x:y" ])
 
 let () =
   Alcotest.run "chat_transport"
@@ -244,6 +333,12 @@ let () =
           Alcotest.test_case "lookup unknown" `Quick lookup_unknown;
           Alcotest.test_case "a quiet stream" `Quick a_quiet_stream;
           Alcotest.test_case "a quiet lookup" `Quick a_quiet_lookup;
-          Alcotest.test_case "segments" `Quick segments_are_encoded;
+          Alcotest.test_case "connection refused" `Quick connection_refused;
+          Alcotest.test_case "a quiet head" `Quick a_quiet_head;
+          Alcotest.test_case "unavailable, then whole" `Quick unavailable_then_whole;
+          Alcotest.test_case "malformed event" `Quick malformed_event;
+          Alcotest.test_case "lookup unconfirmed 404" `Quick lookup_unconfirmed_404;
+          Alcotest.test_case "segments on the wire" `Quick segments_on_the_wire;
+          Alcotest.test_case "target keeps the base" `Quick target_keeps_the_base;
         ] );
     ]

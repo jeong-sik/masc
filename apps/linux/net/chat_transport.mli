@@ -10,16 +10,19 @@ type server = {
 val stream_path : string list
 (** [api/v1/keepers/chat/stream], by segment. *)
 
-val endpoint : server -> string list -> Uri.t
-(** The server's base path, then each segment percent-encoded (RFC 3986
-    unreserved characters kept), so a Keeper or operation id with [/] or
-    [?] stays one segment. *)
+val lookup_path : keeper:string -> request_id:string -> string list
+(** [api/v1/keepers/:k/chat/operations/:id], by segment. *)
+
+val target : server -> string list -> string
+(** The request target: the server's base path, then each segment with
+    every byte outside RFC 3986's unreserved set percent-encoded, so a
+    Keeper or operation id with [/], [?], [:] or [%] stays one segment. *)
 
 type timeouts = {
   idle_s : float;
-      (** The longest wait for the next bytes of a chat/stream answer, the
-          connection and its head included. *)
-  read_s : float;  (** The longest wait for the lookup's connection and its whole answer. *)
+      (** The longest wait for the connection and the chat/stream answer's
+          head together, then for each next bytes of its body. *)
+  read_s : float;  (** The longest wait for the lookup's connection and its whole answer together. *)
 }
 
 val default_timeouts : timeouts
@@ -32,8 +35,12 @@ val make :
   ?timeouts:timeouts -> Eio_unix.Stdenv.base -> server -> Masc_desktop_chat.Operation_runner.transport
 (** [timeouts] defaults to [default_timeouts]. Each POST and lookup opens
     its own connection and closes it when done, even with the body unread.
-    A POST's pull gives the frames of an event stream and ends when the
-    body ends, breaks or stays quiet past [idle_s] (the runner takes that
-    end as [Disconnected]); or it gives one input for an answer that is not
-    an event stream or a connection that failed; or it ends after one
-    [Malformed_event]. *)
+    A POST's pull gives the frames of an event stream and ends after its
+    body: with nothing when the body ended cleanly (the runner takes that
+    as [Disconnected Stream_ended]), with [Disconnected] when it broke or
+    stayed quiet past [idle_s], or after one [Malformed_event]. An answer
+    that is not an event stream, or a connection that failed, gives one
+    input. Redirects are not followed: a 3xx is [Refused], so the bearer
+    goes only to the address the user gave. An exception raised while a
+    connection closes reaches the caller; the record stays saved, and
+    restoring it looks the operation up. *)

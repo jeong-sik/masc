@@ -33,10 +33,10 @@ SERVER_EXE="${BUILD_DIR}/default/bin/main_eio.exe"
 CLI_EXE="${BUILD_DIR}/default/test/coding_eval_report_cli.exe"
 REGISTERED_ASSIGNMENTS=()
 
-MCP_SESSION_HEADER_FILE=""
 SERVER_PID=""
 LIVE_RUN_DIR=""
 TARGET_DIR=""
+MCP_SESSION_HEADER_FILE=""
 CONFIG_DIR=""
 SERVER_LOG=""
 GRADER_IMAGE_ID=""
@@ -71,8 +71,8 @@ source "${ROOT_DIR}/scripts/harness/lib/mcp_call.sh"
 source "${ROOT_DIR}/scripts/harness/lib/coding_eval_evidence.sh"
 
 cleanup() {
+  [[ -z "$MCP_SESSION_HEADER_FILE" ]] || rm -f -- "$MCP_SESSION_HEADER_FILE"
   harness_stop_server "${SERVER_PID}" 10
-  [[ -z "${MCP_SESSION_HEADER_FILE:-}" ]] || rm -f "${MCP_SESSION_HEADER_FILE}"
 }
 trap cleanup EXIT
 
@@ -286,14 +286,8 @@ start_live_server() {
     echo "coding eval failed: port ${PORT} already has a listener" >&2
     return 1
   fi
-  # Sign the local operator in before the server starts: `masc login` then
-  # bootstraps the workspace offline, and the server reads that auth store at
-  # boot. masc_keeper_up and the tool-approval-mode route need Admin, which
-  # the operator session holds and a PAT never does.
-  if ! harness_login_operator "${SERVER_EXE}" "${PORT}" "${TARGET_DIR}"; then
-    echo "coding eval failed: could not sign in as the local operator" >&2
-    exit 1
-  fi
+  # Keep the eval within the identity of its own private workspace.
+  unset MCP_TOKEN MCP_AUTH_TOKEN MASC_ADMIN_TOKEN MASC_TOKEN
 
   # Launch the executable recorded in experiment.json. run-local builds again
   # and may replace that binary after the experiment inputs have been frozen.
@@ -313,14 +307,20 @@ start_live_server() {
     echo "coding eval failed: server did not become healthy on port ${PORT}" >&2
     exit 1
   fi
-  unset MCP_TOKEN
-  MCP_SESSION_HEADER_FILE="$(harness_mktemp_file "masc-coding-eval-operator" ".headers")"
-  export MCP_SESSION_HEADER_FILE
-  if ! harness_write_operator_session_headers "${PORT}" "${TARGET_DIR}" "${MCP_SESSION_HEADER_FILE}"; then
-    harness_print_log_tail "${SERVER_LOG}" 120
-    echo "coding eval failed: the operator session was refused on port ${PORT}" >&2
-    exit 1
+
+  local session_file
+  if ! session_file="$(MASC_CONFIG_DIR="${CONFIG_DIR}" "${SERVER_EXE}" login --base-path "${TARGET_DIR}" \
+        --port "${PORT}" --json | jq -er '.session_file | strings | select(length > 0)')"; then
+    echo "coding eval failed: could not sign in to the workspace server" >&2
+    return 1
   fi
+  if [[ "$session_file" != "${TARGET_DIR}/.masc/auth/local-operator.session" || ! -s "$session_file" ]]; then
+    echo "coding eval failed: the workspace login provided no local operator session" >&2
+    return 1
+  fi
+  MCP_SESSION_HEADER_FILE="$(harness_mktemp_file "masc-coding-session" ".headers")" || return 1
+  harness_write_operator_session_headers "$PORT" "$TARGET_DIR" "$MCP_SESSION_HEADER_FILE" || return 1
+  export MCP_SESSION_HEADER_FILE
 
   MCP_URL="http://127.0.0.1:${PORT}/mcp"
   export MCP_URL

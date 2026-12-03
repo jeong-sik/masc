@@ -475,6 +475,7 @@
 - The operator's Keeper roster shares its workspace profile read with the persistent-agent scan, reducing time spent opening configuration files (#56948).
 - Reuse recent activity from an unchanged metrics window when reading the operator Keeper roster, so repeated reads can skip JSON parsing while the garbage collector can reclaim the rows (#56970).
 - The TUI reconciles recovered chat queue entries in one update of the draft list, keeping each queued request with its Keeper. (#56977)
+- Dashboard confirmation lists and the Tasks tab now share the compact Planning response, reducing data transferred when opening Work (#57035).
 
 ### Documentation
 

@@ -109,7 +109,8 @@ let interrupted_stream () = fixture (fun root ->
     | Ok (Client.Interrupted { receipt; _ }) ->
       Alcotest.(check string) "authoritative state" expected (state receipt);
       rows
-    | _ -> Alcotest.fail "expected a receipt for incomplete output" in
+    | Ok (Client.Executed _ | Previously_submitted _) | Error _ ->
+      Alcotest.fail "expected a receipt for incomplete output" in
   let rows = recovered "unsettled" (run ~expect_reads:1 ~chunks:samples disconnected) in
   Alcotest.(check bool) "already delivered rows retained" true (rows = [manifest; started]);
   ok (Receipt.finish ticket ~success:true);
@@ -120,15 +121,18 @@ let interrupted_stream () = fixture (fun root ->
   List.iter (fun transport ->
     match fst (run ~expect_reads:0 ~chunks:complete transport) with
     | Ok (Client.Executed true) -> ()
-    | _ -> Alcotest.fail "complete terminal event lost its verdict") [eof; disconnected];
+    | Ok (Client.Executed false | Previously_submitted _ | Interrupted _) | Error _ ->
+      Alcotest.fail "complete terminal event lost its verdict") [eof; disconnected];
   (match fst (run ~expect_reads:0 ~chunks:(samples @ [final false]) disconnected) with
    | Ok (Client.Executed false) -> ()
-   | _ -> Alcotest.fail "a failed terminal verdict must remain failed");
+   | Ok (Client.Executed true | Previously_submitted _ | Interrupted _) | Error _ ->
+     Alcotest.fail "a failed terminal verdict must remain failed");
   let body = ok (read id) in
   (match fst (run ~expect_reads:0 ~chunks:[] (buffered 303 body)) with
    | Ok (Client.Previously_submitted receipt) ->
      Alcotest.(check string) "duplicate keeps its original verdict" "succeeded" (state receipt)
-   | _ -> Alcotest.fail "duplicate did not return its receipt");
+   | Ok (Client.Executed _ | Interrupted _) | Error _ ->
+     Alcotest.fail "duplicate did not return its receipt");
   let replace field value =
     match Yojson.Safe.from_string body with
     | `Assoc fields -> Yojson.Safe.to_string (`Assoc ((field, `String value) :: List.remove_assoc field fields))

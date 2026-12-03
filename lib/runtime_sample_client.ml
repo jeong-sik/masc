@@ -44,10 +44,12 @@ let submit ~request_id ~request ~emit ~post ~lookup =
         (match !stream, List.assoc_opt "kind" fields, List.assoc_opt "status" fields with
          | Awaiting_manifest, Some (`String "manifest"), None -> stream := Receiving_rows
          | Receiving_rows, None, Some (`String _) -> ()
-         | _ -> invalid ());
+         | (Awaiting_manifest | Receiving_rows | Ended _ | Invalid), _, _ -> invalid ());
         emit row
       | Some "finished", `Bool success ->
-        (match !stream with Receiving_rows -> stream := Ended success | _ -> invalid ())
+        (match !stream with
+         | Receiving_rows -> stream := Ended success
+         | Awaiting_manifest | Ended _ | Invalid -> invalid ())
       | _ -> invalid ())
       (Sse_wire.feed_named decoder chunk) in
   let invalid_stream = Error "The workspace server returned an invalid sample stream." in

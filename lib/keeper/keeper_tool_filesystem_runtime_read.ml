@@ -48,6 +48,18 @@ let read_line_window_of_args args =
     fs_guidance_text guidance)
 ;;
 
+let include_source_of_args = function
+  | `Assoc fields ->
+    (match List.filter_map (fun (key, value) ->
+       if String.equal key "include_source" then Some value else None) fields with
+     | [] -> Ok false
+     | [`Bool enabled] -> Ok enabled
+     | _ -> Error "include_source must be a single boolean")
+  | _ -> Error "Read requires an object"
+;;
+
+let keeper_source_required = "include_source requires a file in the Keeper's own workspace"
+
 type read_file_resolution_error = Read_path_error of Keeper_alerting_path.path_refusal
 
 let string_opt_nonempty name json =
@@ -262,21 +274,22 @@ let handle_read_file
   in
   let cwd = string_opt_nonempty "cwd" args in
   let read_target =
-    let* window = read_line_window_of_args args |> Result.map_error (fun e -> `Window e) in
+    let* window = read_line_window_of_args args |> Result.map_error (fun e -> `Arguments e) in
+    let* include_source = include_source_of_args args |> Result.map_error (fun e -> `Arguments e) in
     let* target = resolve_read_file_target ~read_authority ~config ~meta ~args ~raw_path:path ()
       |> Result.map_error (fun (Read_path_error refusal) -> `Path refusal) in
-    Ok (window, target)
+    Ok (window, target, include_source)
   in
   match read_target with
-  | Error (`Window window_error) ->
+  | Error (`Arguments detail) ->
     Keeper_tool_execution.failure
       ~class_:Tool_result.Policy_rejection
-      (error_json window_error)
+      (error_json detail)
   | Error (`Path refusal) ->
     Keeper_tool_execution.failure
       ~class_:refusal.Keeper_alerting_path.failure_class
       (error_json refusal.message)
-  | Ok (window, read_target) ->
+  | Ok (window, read_target, include_source) ->
     let target = read_file_target_path read_target in
     let visible_target = match meta.sandbox_profile, read_target, read_authority with
       | Docker, Keeper_tree_file confined, _ ->
@@ -291,15 +304,12 @@ let handle_read_file
      | Error detail -> Keeper_tool_execution.failure
          ~class_:Tool_result.Dependency_unavailable (error_json detail)
      | Ok visible_target ->
-    let payload_of_slice ~scan_complete body =
+    let payload_of_slice ?(source_fields = []) ~first_line ~scan_complete body =
       match
-        slice_read_window ~window ~first_line:window.start_line ~max_bytes ~scan_complete body
+        slice_read_window ~window ~first_line ~max_bytes ~scan_complete body
       with
-      (* The backend body begins at [window.start_line], so the window's first
-         line is the body's first line and always has a start. Only
-         [handle_owned_read_file_with_outcome] can get [Offset_beyond_scan], in
-         its own arm; #38609 removes the [Error] case there. Reaching it here is
-         masc's defect, not the caller's. *)
+      (* Window reads start at the requested line. A versioned read supplies
+         the complete file, so an offset past EOF gives an empty window. *)
       | Error `Offset_beyond_scan ->
         Read_refused
           { failure_class = Tool_result.Runtime_failure
@@ -315,6 +325,12 @@ let handle_read_file
                       { offset = window.start_line
                       ; window_bytes = String.length body
                       }))
+          }
+      | Ok slice when include_source && not (String.is_valid_utf_8 slice.window_content) ->
+        Read_refused
+          { failure_class = Tool_result.Policy_rejection
+          ; payload = error_json ~fields:[ "path", `String visible_target ]
+              "The returned line window is not valid UTF-8 text."
           }
       | Ok slice ->
         let optional_fields =
@@ -339,6 +355,7 @@ let handle_read_file
                ; "returned_lines", `Int slice.returned_lines
                ; "content", `String slice.window_content
                ]
+               @ source_fields
                @ optional_fields
                @ [ "via", `String (Keeper_sandbox_read_runner.backend_via ~meta) ]
                @ Keeper_tool_call_endpoint.named_result_fields named)
@@ -383,22 +400,33 @@ let handle_read_file
         if Option.is_none cwd then
           ignore (Keeper_alerting_path.ensure_sandbox_bundle ~config ~meta);
         let timeout_sec = Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Read () in
-        (* The backend streams from [window.start_line], so the byte bound is
-           the window's and every line of the file is reachable. *)
-        let read_file = match read_authority with
-          | None -> Keeper_sandbox_read_runner.read_file
-          | Some authority -> Keeper_sandbox_read_backend.read_file ~read_authority:authority in
-        (match
-           read_file
-             ?turn_sandbox_factory
-             ~start_line:window.start_line
-             ~config
-             ~meta
-             ~host_path:target
-             ~max_bytes
-             ~timeout_sec
-             ()
-         with
+        let result =
+          match include_source, read_target, named with
+          | true, Keeper_tree_file confined, None ->
+            let* bytes = Keeper_sandbox_read_backend.read_raw_prefix
+              ?read_authority ?turn_sandbox_factory ~config ~meta ~host_path:target
+              ~max_bytes:(Keeper_memory_file.max_bytes + 1) ~timeout_sec () in
+            if String.length bytes > Keeper_memory_file.max_bytes then
+              Error (Keeper_sandbox_read_backend.Read_refused
+                       (Printf.sprintf "source exceeds the memory file limit of %d bytes"
+                          Keeper_memory_file.max_bytes))
+            else
+              let source_fields =
+                [ "source_path", `String (Keeper_alerting_path.confined_relative_path confined)
+                ; "source_sha256", `String (Keeper_memory_file.digest bytes |> Keeper_memory_file.digest_to_wire)
+                ] in
+              Ok (payload_of_slice ~source_fields ~first_line:1 ~scan_complete:true bytes)
+          | true, Declared_endpoint_file _, _ | true, Keeper_tree_file _, Some _ ->
+            Error (Keeper_sandbox_read_backend.Read_refused keeper_source_required)
+          | false, _, _ ->
+            let read_file = match read_authority with
+              | None -> Keeper_sandbox_read_runner.read_file
+              | Some authority -> Keeper_sandbox_read_backend.read_file ~read_authority:authority in
+            let+ body = read_file ?turn_sandbox_factory ~start_line:window.start_line
+              ~config ~meta ~host_path:target ~max_bytes ~timeout_sec () in
+            payload_of_slice ~first_line:window.start_line ~scan_complete:(String.length body < max_bytes) body
+        in
+        (match result with
          | Error (Keeper_sandbox_read_backend.Missing_file error) -> missing_file error
          | Error (Keeper_sandbox_read_backend.Not_a_file detail) ->
            read_failed Tool_result.Policy_rejection detail
@@ -406,8 +434,7 @@ let handle_read_file
            read_failed Tool_result.Policy_rejection detail
          | Error (Keeper_sandbox_read_backend.Read_failed detail) ->
            read_failed Tool_result.Runtime_failure detail
-         | Ok body ->
-           payload_of_slice ~scan_complete:(String.length body < max_bytes) body)
+         | Ok attempt -> attempt)
     in
     (match run_read () with
      | Read_succeeded { payload; returned_lines } ->

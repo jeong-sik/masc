@@ -186,14 +186,16 @@ let handle_owned_read_file_with_outcome
   let max_bytes = read_file_default_max_bytes in
   let cwd = string_opt_nonempty "cwd" args in
   let read_target =
-    let* window = read_line_window_of_args args |> Result.map_error (fun e -> `Window e) in
+    let* window = read_line_window_of_args args |> Result.map_error (fun e -> `Arguments e) in
+    let* include_source = include_source_of_args args |> Result.map_error (fun e -> `Arguments e) in
+    let* () = if include_source then Error (`Arguments keeper_source_required) else Ok () in
     let* target = resolve_owned_read_target ~ownership_root ~path ~cwd
       |> Result.map_error (fun refusal -> `Path refusal) in
     Ok (window, target)
   in
   match read_target with
-  | Error (`Window window_error) ->
-    Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection (error_json window_error)
+  | Error (`Arguments detail) ->
+    Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection (error_json detail)
   | Error (`Path (refusal : Keeper_alerting_path.path_refusal)) ->
     Keeper_tool_execution.failure ~class_:refusal.failure_class (error_json refusal.message)
   | Ok (window, target) ->

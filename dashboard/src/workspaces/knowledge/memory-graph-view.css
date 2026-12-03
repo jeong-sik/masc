@@ -925,7 +925,8 @@
 }
 
 .mg-world-map .mg-atlas-territory-rule {
-  stroke: color-mix(in oklch, var(--territory) 32%, var(--atlas-rule));
+  stroke: var(--territory);
+  stroke-opacity: 0.32;
 }
 
 .mg-shell--atlas .mg-world-map .mg-node .mg-node-rect {

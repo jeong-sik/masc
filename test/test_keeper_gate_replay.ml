@@ -712,7 +712,9 @@ let test_dispatch_covers_all_replayable_operations () =
     true
     (replayable_of_operation "identity_call" = Some Replay_identity);
   Alcotest.check Alcotest.bool "an approved original media read is host-replayed" true
-    (replayable_of_operation "media_read" = Some Replay_media_read)
+    (replayable_of_operation "media_read" = Some Replay_media_read);
+  Alcotest.check Alcotest.bool "an approved language-server question is host-replayed" true
+    (replayable_of_operation "keeper_code_query" = Some Replay_code_query)
 ;;
 
 let test_dispatch_refuses_unknown_operations () =

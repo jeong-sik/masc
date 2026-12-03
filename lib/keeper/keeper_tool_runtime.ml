@@ -569,10 +569,15 @@ let handle_in_process ctx descriptor args =
   | Tool_keeper_code_query_dispatch ->
     Some
       (Keeper_tool_in_process_runtime.handle_keeper_code_query_with_outcome
+         ~turn_sandbox_factory:ctx.turn_sandbox_factory
          ~config:ctx.config
          ~meta:ctx.meta
+         ?continuation_channel:ctx.continuation_channel
+         ?gate_context:ctx.gate_context
+         ?gate_grant:ctx.gate_grant
          ~name
-         ~args)
+         ~args
+         ())
   | Tool_receipt_wait ->
     Some
       (Keeper_tool_receipt_wait.handle

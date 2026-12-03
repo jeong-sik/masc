@@ -341,16 +341,32 @@ val handle_masc_agent_timeline_with_outcome
   : config:Workspace.config -> meta:keeper_meta -> name:string -> args:Yojson.Safe.t
   -> Keeper_tool_execution.t
 
-val handle_keeper_code_query_with_outcome
+val code_query_authorize
   :  config:Workspace.config
   -> meta:keeper_meta
+  -> ?continuation_channel:Keeper_continuation_channel.t
+  -> ?gate_context:(unit -> Keeper_gate.causal_context)
+  -> ?gate_grant:Keeper_gate.cycle_grant
+  -> unit
+  -> Keeper_tool_code_query.authorize
+(** The Gate a language-server question passes: [keeper_code_query] as an
+    effect ([Request_effect]), with the question and what it would run as the
+    input the Gate stores. *)
+
+val handle_keeper_code_query_with_outcome
+  :  turn_sandbox_factory:Keeper_sandbox_factory.t option
+  -> config:Workspace.config
+  -> meta:keeper_meta
+  -> ?continuation_channel:Keeper_continuation_channel.t
+  -> ?gate_context:(unit -> Keeper_gate.causal_context)
+  -> ?gate_grant:Keeper_gate.cycle_grant
   -> name:string
   -> args:Yojson.Safe.t
+  -> unit
   -> Keeper_tool_execution.t
-(** [keeper_code_query], reached through the turn's language-server pool.
-
-    Answers with a refusal outside a turn, where there is no pool: a server
-    started here would outlive every caller that could ask it anything. *)
+(** [keeper_code_query]: one language-server session in the Keeper's sandbox
+    per question, judged by the Gate as an effect. A parked question is
+    replayed by the host with [gate_grant]. *)
 
 (** [handle_masc_schedule_with_outcome] is the descriptor-projection
     cluster handler for [masc_schedule_*] tools. [result_projection] is the

@@ -4296,6 +4296,7 @@
 (include stanzas/test_process_eio_stdio.inc)
 (include stanzas/test_keeper_sandbox_remote_stdio.inc)
 (include stanzas/test_keeper_lsp_sandbox_session.inc)
+(include stanzas/test_keeper_code_query_in_sandbox.inc)
 
 (test
  (name test_keeper_sandbox_ssh)

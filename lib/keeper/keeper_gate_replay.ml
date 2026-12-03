@@ -207,6 +207,7 @@ let identity_operation = Keeper_gate.identity_call_gate_operation
    enters the Gate (see keeper_tool_voice_runtime.ml). *)
 let voice_speak_operation = Keeper_gate.voice_speak_gate_operation
 let media_read_operation = Keeper_gate.media_read_gate_operation
+let code_query_operation = Keeper_gate.code_query_gate_operation
 ;;
 
 (* The producer owns both the argument schema and the effect encoding, so it
@@ -1122,6 +1123,7 @@ let terminal_effect_receipt_of_durable_replay request replay_outcome =
       | Some Replay_identity
       | Some Replay_voice_speak
       | Some Replay_media_read
+      | Some Replay_code_query
       | None )
     , _ )
   | Some Replay_connector_post,
@@ -1253,7 +1255,7 @@ let replay_approved_effect_with_receipt_using
                (summarize_execution ~operation:media_read_operation execution))
         | Some (Replay_write | Replay_execute | Replay_network_read
           | Replay_connector_post | Replay_connector_reaction | Replay_connector_thread
-          | Replay_identity | Replay_voice_speak)
+          | Replay_identity | Replay_voice_speak | Replay_code_query)
         | None -> unknown ()))
   | Ok
       { request
@@ -1456,6 +1458,22 @@ let replay_approved_effect_with_receipt_using
            ?gate_context
            ~gate_grant:grant
            ~name:voice_speak_operation
+           ~args
+           ())
+     | Some Replay_code_query ->
+       (* The stored input holds the call and what it was about to run. The
+          call is asked again with the one-shot grant; the Gate admits it only
+          if the server and root it resolves to now are the ones approved, so
+          a changed server or root is parked again rather than run. *)
+       replay code_query_operation Keeper_tool_code_query.call_of_gate_input (fun args ->
+         Keeper_tool_in_process_runtime.handle_keeper_code_query_with_outcome
+           ~turn_sandbox_factory
+           ~config
+           ~meta
+           ?continuation_channel
+           ?gate_context
+           ~gate_grant:grant
+           ~name:code_query_operation
            ~args
            ())))
 ;;

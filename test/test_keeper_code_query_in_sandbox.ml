@@ -1,0 +1,465 @@
+(** [keeper_code_query] on a Keeper sandbox: the file read on the endpoint's
+    side, the Gate, one session through the real shim and the answer named
+    from the Keeper root (RFC keeper-lsp-runs-inside-the-sandbox, A3). The
+    carrier is local and the language server a fake; no SSH network, no VM.
+
+    The endpoint holds one session at a time, so a question whose read held
+    the endpoint lease while its session waited for it would never end. *)
+open Alcotest
+open Masc
+module Remote = Keeper_sandbox_remote
+module Code_query = Keeper_tool_code_query
+
+let self = ref ""
+let shim = ref ""
+
+let save path text = Out_channel.with_open_bin path (fun out -> output_string out text)
+let load path = In_channel.with_open_bin path In_channel.input_all
+
+let rec remove_tree path =
+  match (Unix.lstat path).Unix.st_kind with
+  | Unix.S_DIR ->
+    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
+    Unix.rmdir path
+  | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> Unix.unlink path
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+
+let running pid =
+  match Unix.openfile (Printf.sprintf "/proc/%d/stat" pid) [Unix.O_RDONLY; Unix.O_CLOEXEC] 0 with
+  | fd ->
+    let input = Unix.in_channel_of_descr fd in
+    let text = Fun.protect ~finally:(fun () -> close_in input) (fun () -> In_channel.input_all input) in
+    text.[String.rindex text ')' + 2] <> 'Z'
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false
+
+let carrier dir binary args =
+  Unix.putenv Exec_ssh_protocol.shim_config_env_var (Filename.concat dir "shim.conf");
+  Unix.execv binary (Array.of_list (binary :: args))
+
+let keeper_name = "code-query-fixture"
+
+type fixture =
+  { config : Workspace.config
+  ; meta : Keeper_meta_contract.keeper_meta
+  ; root : string  (** The Keeper root on the endpoint. *)
+  ; host_root : string  (** The same tree as the Keeper's host path names it. *)
+  ; endpoint : Remote.t
+  }
+
+let payload_pid fixture = Filename.concat fixture.root "payload.pid"
+
+let meta () =
+  match
+    Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String keeper_name; "activation_mode", `String "manual" ])
+  with
+  | Ok meta -> { meta with sandbox_profile = Keeper_types_profile_sandbox.Remote_ssh }
+  | Error detail -> fail ("meta_of_json failed: " ^ detail)
+
+let with_fixture f =
+  let dir = Unix.realpath (Filename.temp_dir "code-query-sandbox-" "") in
+  let base_path = Filename.concat dir "host" and remote_root = Filename.concat dir "remote" in
+  Unix.mkdir base_path 0o700; Unix.mkdir remote_root 0o700;
+  let config = Filename.concat dir "shim.conf" in
+  save config (Printf.sprintf "remote_root=%s\nscratch_root=%s\n" remote_root remote_root);
+  Unix.chmod config 0o644;
+  let endpoint = Remote.of_container_exec ~base_path ~keeper_name
+      ~remote_root ~gh_config_dir:(Filename.concat remote_root "gh") ~injected_env:[]
+      ~env_allowlist:[] ~connect_timeout_sec:1 ~max_concurrent_sessions:1
+      { prefix = [!self; "--carrier"; dir]; probe_prefix = None;
+        container_name = Filename.basename dir; shim_path = !shim } in
+  let root = Remote.workspace_root endpoint in
+  Unix.mkdir root 0o700;
+  let fixture =
+    { config = Workspace.default_config base_path; meta = meta (); root; endpoint
+    ; host_root = Filename.concat base_path (Playground_paths.bundle_root keeper_name) } in
+  Fun.protect ~finally:(fun () ->
+    (* A server the shim failed to stop must not outlive the test. *)
+    let pid_file = payload_pid fixture in
+    if Sys.file_exists pid_file then (
+      let pid = int_of_string (load pid_file) in
+      try Unix.kill (-pid) Sys.sigkill with Unix.Unix_error (Unix.ESRCH, _, _) -> ());
+    remove_tree dir) (fun () -> f fixture)
+
+let with_runtime f =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Process_eio.init ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / Sys.getcwd ())
+    ~proc_mgr:Posix_spawn_process_mgr.mgr ~clock:(Eio.Stdenv.clock env);
+  Fun.protect ~finally:Process_eio.reset_for_testing (fun () ->
+    Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 60.0 (fun () -> f (Eio.Stdenv.clock env)))
+
+(* The fake server of test_keeper_lsp_sandbox_session, cut to what a
+   definition needs. [answer] names the opened document; given a second
+   argument it names that path instead. [exit] exits 3 on [initialize]. *)
+let server = {|import json, os, sys
+open("payload.pid", "w").write(str(os.getpid()))
+mode = sys.argv[1]
+target = sys.argv[2] if len(sys.argv) > 2 else None
+buf = b""
+def receive():
+    global buf
+    while True:
+        sep = buf.find(b"\r\n\r\n")
+        if sep >= 0:
+            length = 0
+            for line in buf[:sep].split(b"\r\n"):
+                name, _, value = line.partition(b":")
+                if name.strip().lower() == b"content-length":
+                    length = int(value)
+            end = sep + 4 + length
+            if len(buf) >= end:
+                body = buf[sep + 4:end]
+                buf = buf[end:]
+                return json.loads(body)
+        chunk = os.read(0, 65536)
+        if not chunk:
+            sys.exit(0)
+        buf += chunk
+def send(msg):
+    msg["jsonrpc"] = "2.0"
+    body = json.dumps(msg).encode()
+    sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+    sys.stdout.buffer.flush()
+while True:
+    msg = receive()
+    method = msg.get("method")
+    if method is None:
+        continue
+    if method == "initialize":
+        if mode == "exit":
+            sys.exit(3)
+        send(dict(id=msg["id"], result=dict(capabilities={})))
+    elif method == "textDocument/didOpen":
+        doc = msg["params"]["textDocument"]
+        send(dict(method="textDocument/publishDiagnostics",
+                  params=dict(uri=doc["uri"], version=doc["version"], diagnostics=[])))
+    elif method == "textDocument/definition":
+        uri = "file://" + target if target else msg["params"]["textDocument"]["uri"]
+        send(dict(id=msg["id"], result=dict(uri=uri, range=dict(
+            start=dict(line=2, character=4), end=dict(line=2, character=7)))))
+    elif "id" in msg:
+        send(dict(id=msg["id"], result=None))
+|}
+
+let servers ?target mode _language =
+  "python3", [ "python3"; "-c"; server; mode ] @ Option.to_list target
+
+let source = "import os\n\ndef run():\n    return os.getcwd()\n\nrun()\n"
+
+let python_project fixture =
+  save (Filename.concat fixture.root "pyproject.toml") "[project]\nname = \"fixture\"\n";
+  save (Filename.concat fixture.root "a.py") source
+
+let call ?(question = "definition") ?(line = 3) ?(symbol = "run") ?occurrence path =
+  `Assoc
+    ([ "question", `String question; "path", `String path; "line", `Int line
+     ; "symbol", `String symbol ]
+     @ Option.fold ~none:[] ~some:(fun n -> [ "occurrence", `Int n ]) occurrence)
+
+(* The Gate as a recorder: every input it is shown, and whether it lets the
+   session run. *)
+let gate ~allow =
+  let shown = ref [] in
+  let authorize ~input ~call_summary:_ continue =
+    shown := input :: !shown;
+    if allow
+    then continue ()
+    else
+      Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection
+        ~effect_disposition:Tool_result.Proven_pre_effect "the fixture Gate refuses"
+  in
+  shown, authorize
+
+let ask ?(servers = servers "answer") fixture clock ~authorize args =
+  Code_query.handle_with_endpoint ~endpoint:fixture.endpoint ~clock ~servers
+    ~config:fixture.config ~meta:fixture.meta ~authorize ~args
+
+let contains ~sub text =
+  let n = String.length sub and m = String.length text in
+  let rec at i = i + n <= m && (String.sub text i n = sub || at (i + 1)) in
+  at 0
+
+let failure_class (execution : Keeper_tool_execution.t) =
+  match execution.disposition with
+  | Tool_result.Failed class_ -> Some class_
+  | Tool_result.Completed () | Tool_result.Deferred () -> None
+
+let answer_of (execution : Keeper_tool_execution.t) =
+  match execution.disposition, execution.data with
+  | Tool_result.Completed (), Some data -> data
+  | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
+    failf "expected an answer, got: %s" execution.raw_output
+
+let member = Yojson.Safe.Util.member
+
+let location ~path ~inside =
+  `Assoc [ "path", `String path; "in_workspace", `Bool inside; "line", `Int 3; "character", `Int 5 ]
+
+let check_locations what expected answer =
+  check string what (Yojson.Safe.to_string (`List expected))
+    (Yojson.Safe.to_string (member "locations" answer))
+
+let assert_server_gone what fixture =
+  let pid = int_of_string (load (payload_pid fixture)) in
+  check bool (what ^ ": no server process is left once the question returns") false (running pid)
+
+(* --- one file, however the Keeper names it ------------------------------ *)
+
+let test_three_spellings_reach_one_file () =
+  with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
+  python_project fixture;
+  let a_py = Filename.concat fixture.root "a.py" in
+  List.iter (fun (spelling, path) ->
+    let shown, authorize = gate ~allow:true in
+    let args = call path in
+    let answer = answer_of (ask fixture clock ~authorize args) in
+    check_locations (spelling ^ ": the definition, named from the Keeper root")
+      [ location ~path:"a.py" ~inside:true ] answer;
+    check bool (spelling ^ ": the Gate and the session are timed apart") true
+      (match member "gate" (member "elapsed_ms" answer), member "session" (member "elapsed_ms" answer) with
+       | `Float _, `Float _ -> true
+       | _ -> false);
+    (match !shown with
+     | [ input ] ->
+       check string (spelling ^ ": the Gate is shown the server's argv")
+         (Yojson.Safe.to_string (`List (List.map (fun a -> `String a) (snd (servers "answer" ())))))
+         (Yojson.Safe.to_string (member "argv" (member "server" input)));
+       check string (spelling ^ ": and its root") (Yojson.Safe.to_string (`String fixture.root))
+         (Yojson.Safe.to_string (member "root" (member "server" input)));
+       check string (spelling ^ ": and the document") (Yojson.Safe.to_string (`String a_py))
+         (Yojson.Safe.to_string (member "document" input));
+       check bool (spelling ^ ": the stored call reads back for the replay") true
+         (Code_query.call_of_gate_input input = Ok args)
+     | inputs -> failf "%s: the Gate was asked %d times" spelling (List.length inputs));
+    assert_server_gone spelling fixture)
+    [ "relative", "a.py"; "endpoint", a_py; "host", Filename.concat fixture.host_root "a.py" ]
+
+(* A server may name a file through a link. The endpoint resolves every
+   name once, after the session, and the file it leads to decides the side,
+   as it decides what Read opens. *)
+let test_an_answer_is_placed_inside_or_outside () =
+  with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
+  python_project fixture;
+  let remote_root = Filename.dirname fixture.root in
+  let alias = Filename.concat remote_root "alias" in
+  Unix.symlink fixture.root alias;
+  let outside = Filename.concat remote_root "outside.py" in
+  save outside source;
+  let out_link = Filename.concat fixture.root "out-link.py" in
+  Unix.symlink outside out_link;
+  List.iter (fun (what, target, expected) ->
+    let _, authorize = gate ~allow:true in
+    let answer =
+      answer_of (ask ~servers:(servers ~target "answer") fixture clock ~authorize (call "a.py")) in
+    check_locations what [ expected ] answer)
+    [ ( "through a link into the tree", Filename.concat alias "a.py"
+      , location ~path:"a.py" ~inside:true )
+    ; "outside the tree", outside, location ~path:outside ~inside:false
+    ; "through a link in the tree that leads out", out_link, location ~path:outside ~inside:false ]
+
+(* --- the Gate ------------------------------------------------------------ *)
+
+(* The real Gate, Manual: the question is parked as keeper_code_query with
+   the call the host replays, and no server has run. Once approved, the grant
+   admits only the input approved: asked with another server it is parked
+   again and the approval is not spent; asked as approved it runs once. *)
+let test_the_gate_parks_and_admits_only_what_was_approved () =
+  Keeper_approval_queue.For_testing.reset_runtime_state ();
+  Keeper_approval.Audit.For_testing.reset_store ();
+  Fun.protect ~finally:(fun () ->
+    Keeper_approval_queue.For_testing.reset_runtime_state ();
+    Keeper_approval.Audit.For_testing.reset_store ()) @@ fun () ->
+  with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
+  python_project fixture;
+  let base_path = fixture.config.base_path in
+  let ok show = function Ok value -> value | Error error -> fail (show error) in
+  ok Fun.id (Keeper_meta_store.replace_snapshot fixture.config fixture.meta);
+  ignore (ok Fun.id (Keeper_gate_mode.set fixture.config ~actor:"test" Keeper_gate_mode.Manual));
+  ignore (ok Keeper_approval_queue_result.install_error_to_string
+            (Keeper_approval_queue.install_persistence ~base_path));
+  let args = call "a.py" in
+  let asked ?gate_grant servers =
+    let authorize =
+      Keeper_tool_in_process_runtime.code_query_authorize ?gate_grant
+        ~config:fixture.config ~meta:fixture.meta ()
+    in
+    ask ~servers fixture clock ~authorize args
+  in
+  let parked what (execution : Keeper_tool_execution.t) =
+    (match execution.disposition with
+     | Tool_result.Deferred () -> ()
+     | Tool_result.Completed () -> failf "%s: the question ran" what
+     | Tool_result.Failed _ -> failf "%s: failed instead of parking: %s" what execution.raw_output);
+    check bool (what ^ ": no server ran") false (Sys.file_exists (payload_pid fixture))
+  in
+  let pending () =
+    ok Keeper_approval_queue_result.storage_error_to_string
+      (Keeper_approval_queue.list_pending_entries_for_workspace ~base_path)
+  in
+  parked "Manual" (asked (servers "answer"));
+  let approval_id =
+    match pending () with
+    | [ (entry : Keeper_approval_queue_rules_types.pending_approval) ] ->
+      check string "parked as the tool's own operation" "keeper_code_query" entry.tool_name;
+      check bool "the stored call reads back for the replay" true
+        (Code_query.call_of_gate_input entry.input = Ok args);
+      check string "the stored root is the one the server would get"
+        (Yojson.Safe.to_string (`String fixture.root))
+        (Yojson.Safe.to_string (member "root" (member "server" entry.input)));
+      entry.id
+    | entries -> failf "expected one parked question, found %d" (List.length entries)
+  in
+  ignore
+    (ok Keeper_approval_queue.resolve_error_to_string
+       (Keeper_approval_queue.resolve_with_policy ~base_path ~id:approval_id
+          ~decision:Keeper_approval_queue_rules_types.Decision.Approve
+          ~source:Keeper_approval_queue_rules_types.Human_operator ()));
+  let queue = ok Fun.id (Keeper_registry_event_queue.snapshot_result ~base_path keeper_name) in
+  let resolution =
+    Keeper_event_queue.to_list queue
+    |> List.find_map (fun (stimulus : Keeper_event_queue.stimulus) ->
+      match stimulus.payload with
+      | Keeper_event_queue.Hitl_resolved value when String.equal value.approval_id approval_id ->
+        Some value
+      | _ -> None)
+  in
+  let gate_grant =
+    match Option.bind resolution Keeper_gate.cycle_grant_of_resolution with
+    | Some grant -> grant
+    | None -> fail "the approval left no grant"
+  in
+  parked "another server under the grant" (asked ~gate_grant (servers ~target:"/elsewhere.py" "answer"));
+  (match
+     ok Keeper_approval_queue_result.grant_error_to_string
+       (Keeper_approval_queue.approved_resolution_state ~base_path ~id:approval_id)
+   with
+   | Keeper_approval_queue_result.Resolution_unconsumed -> ()
+   | Keeper_approval_queue_result.Resolution_consumed ->
+     fail "a question that was not approved spent the approval");
+  check_locations "the approved question runs under its grant" [ location ~path:"a.py" ~inside:true ]
+    (answer_of (asked ~gate_grant (servers "answer")));
+  assert_server_gone "approved" fixture
+
+(* --- the reference index, looked for on the endpoint --------------------- *)
+
+let test_references_wait_on_the_index () =
+  with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
+  save (Filename.concat fixture.root "dune-project") "(lang dune 3.22)\n";
+  save (Filename.concat fixture.root "a.ml") "let value = 1\n";
+  let build = Filename.concat fixture.root "_build" in
+  let references = call ~question:"references" ~line:1 ~symbol:"value" "a.ml" in
+  let asked what args =
+    let shown, authorize = gate ~allow:false in
+    let execution = ask fixture clock ~authorize args in
+    what, List.length !shown, execution
+  in
+  let refused (what, gate_asks, (execution : Keeper_tool_execution.t)) =
+    check int (what ^ ": the Gate is not asked") 0 gate_asks;
+    check bool (what ^ ": the refusal names the command -- got: " ^ execution.raw_output) true
+      (contains ~sub:"dune build @ocaml-index" execution.raw_output);
+    check bool (what ^ ": and where it looked") true (contains ~sub:build execution.raw_output)
+  in
+  let reaches_the_gate (what, gate_asks, (_ : Keeper_tool_execution.t)) =
+    check int (what ^ ": the question reaches the Gate") 1 gate_asks
+  in
+  refused (asked "no _build" references);
+  reaches_the_gate (asked "hover needs no index" (call ~question:"hover" ~line:1 ~symbol:"value" "a.ml"));
+  (* As on a host, a linked build directory is not one: following it could
+     walk an ancestor forever. *)
+  let elsewhere = Filename.concat (Filename.dirname fixture.root) "elsewhere-build" in
+  Unix.mkdir elsewhere 0o700;
+  save (Filename.concat elsewhere "x.ocaml-index") "";
+  Unix.symlink elsewhere build;
+  refused (asked "a linked _build" references);
+  Unix.unlink build;
+  Unix.mkdir build 0o700;
+  Unix.mkdir (Filename.concat build "default") 0o700;
+  save (Filename.concat build "default/cctx.ocaml-index") "";
+  reaches_the_gate (asked "an index under _build" references)
+
+(* --- refusals name the next move, before the Gate ------------------------ *)
+
+(* Every path that leaves the tree names a file that is there, so a refusal
+   for a missing file cannot stand in for the one each case is about. *)
+let test_refusals_come_before_the_gate () =
+  with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
+  python_project fixture;
+  save (Filename.concat fixture.root "notes.txt") "run\n";
+  save (Filename.concat fixture.root "twice.py") "run = run\n";
+  Unix.mkdir (Filename.concat fixture.root "pkg.py") 0o700;
+  let loose = Filename.concat (Filename.dirname fixture.root) "loose" in
+  Unix.mkdir loose 0o700;
+  save (Filename.concat loose "a.py") source;
+  Unix.symlink (Filename.concat loose "a.py") (Filename.concat fixture.root "escape.py");
+  let caller = Tool_result.Workflow_rejection and policy = Tool_result.Policy_rejection in
+  List.iter (fun (what, args, class_, needle) ->
+    let shown, authorize = gate ~allow:true in
+    let execution = ask fixture clock ~authorize args in
+    check bool (what ^ ": refused with the class Read gives") true
+      (failure_class execution = Some class_);
+    check bool (what ^ ": before any effect") true
+      (execution.failure_effect_disposition = Tool_result.Proven_pre_effect);
+    check bool (Printf.sprintf "%s: names %S -- got: %s" what needle execution.raw_output) true
+      (contains ~sub:needle execution.raw_output);
+    check int (what ^ ": the Gate is not asked") 0 (List.length !shown))
+    [ "line 0", call ~line:0 "a.py", caller, "counted from 1"
+    ; "a symbol not on the line", call ~line:1 "a.py", caller, "import os"
+    ; "a line past the end", call ~line:9 "a.py", caller, "line 9"
+    ; "an occurrence past the count", call ~line:1 ~symbol:"run" ~occurrence:5 "twice.py", caller
+    , "2 time(s)"
+    ; "an unmapped extension", call "notes.txt", caller, ".txt"
+    ; "a missing file", call "missing.py", policy, "path_not_found"
+    ; "a directory", call "pkg.py", policy, "path_is_not_a_file"
+    ; "a link in the tree to a file outside it", call "escape.py", policy
+    , "path_resolves_outside_sandbox"
+    ; "a relative path that climbs out", call "../loose/a.py", caller, "path_jail_violation"
+    ; "a path outside the Keeper", call (Filename.concat loose "a.py"), caller
+    , "path_jail_violation" ]
+
+let test_no_project_root_is_refused () =
+  with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
+  save (Filename.concat fixture.root "a.py") source;
+  let shown, authorize = gate ~allow:true in
+  let execution = ask fixture clock ~authorize (call "a.py") in
+  check bool ("the refusal names the markers -- got: " ^ execution.raw_output) true
+    (contains ~sub:"pyproject.toml" execution.raw_output);
+  check int "the Gate is not asked" 0 (List.length !shown)
+
+(* --- a session that fails says how --------------------------------------- *)
+
+let test_a_server_that_exits_is_named () =
+  with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
+  python_project fixture;
+  let _, authorize = gate ~allow:true in
+  let execution = ask ~servers:(servers "exit") fixture clock ~authorize (call "a.py") in
+  check bool "a dependency failure" true
+    (failure_class execution = Some Tool_result.Dependency_unavailable);
+  check bool "the server may have run" true
+    (execution.failure_effect_disposition = Tool_result.Effect_outcome_unknown);
+  check string "sorted as server_exited" "\"server_exited\""
+    (Yojson.Safe.to_string
+       (member "failure" (Option.value execution.data ~default:`Null)));
+  assert_server_gone "exit" fixture
+
+let () =
+  match Array.to_list Sys.argv with
+  | _ :: "--carrier" :: dir :: binary :: args -> carrier dir binary args
+  | [ program; shim_path ] ->
+    self := Unix.realpath program; shim := Unix.realpath shim_path;
+    Alcotest.run ~argv:[| program |] "keeper code query in sandbox"
+      [ "path", [ test_case "relative, endpoint and host spellings reach one file" `Quick
+                    test_three_spellings_reach_one_file
+                ; test_case "an answer is placed inside or outside the tree" `Quick
+                    test_an_answer_is_placed_inside_or_outside ]
+      ; "gate", [ test_case "a Manual Gate parks, and its grant admits only what was approved" `Quick
+                    test_the_gate_parks_and_admits_only_what_was_approved ]
+      ; "reference index", [ test_case "references wait on the index" `Quick
+                               test_references_wait_on_the_index ]
+      ; "refusals", [ test_case "refusals come before the Gate" `Quick
+                        test_refusals_come_before_the_gate
+                    ; test_case "a file with no project root is refused" `Quick
+                        test_no_project_root_is_refused ]
+      ; "session", [ test_case "a server that exits is named" `Quick
+                       test_a_server_that_exits_is_named ] ]
+  | _ -> failwith "expected real masc_exec_shim binary path"

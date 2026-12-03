@@ -104,7 +104,7 @@ let eligible_partition ~base_path ~keeper_name
             single (Terminal_operation delivery.request.tool_name)
           | Some (Keeper_gate.Replay_write | Replay_execute | Replay_network_read
                  | Replay_connector_reaction | Replay_connector_thread | Replay_identity
-                 | Replay_voice_speak | Replay_media_read) ->
+                 | Replay_voice_speak | Replay_media_read | Replay_code_query) ->
             Ok (partition resolution.channel)
 
 let try_append ~base_path ~keeper_name batch

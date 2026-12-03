@@ -27,11 +27,11 @@ let string_of_question = function
    route already share the position arithmetic in [Lsp_position] so they
    cannot disagree about where a name sits. They should not be able to
    disagree about whether an answer is worth asking for either. *)
-let reference_index_ready ~question ~language ~project_root =
+let reference_index_answer ~question presence =
   match question with
   | Definition | Hover -> Ok ()
   | References ->
-    (match Lsp_reference_index.check ~language ~project_root with
+    (match presence with
      | Lsp_reference_index.Present -> Ok ()
      | Lsp_reference_index.Missing { build_command; searched } ->
        (* The command first. This sentence reaches an operator on a line
@@ -45,6 +45,13 @@ let reference_index_ready ~question ~language ~project_root =
              occurrences, which is not the same as there being only one."
             build_command
             searched))
+;;
+
+let reference_index_ready ~question ~language ~project_root =
+  match question with
+  | Definition | Hover -> Ok ()
+  | References ->
+    reference_index_answer ~question (Lsp_reference_index.check ~language ~project_root)
 ;;
 
 let method_of_question = function

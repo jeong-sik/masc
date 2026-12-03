@@ -169,7 +169,8 @@ let classify_before_judge ?shell_ir (request : request) =
       | Replay_connector_reaction
       | Replay_connector_thread
       | Replay_identity
-      | Replay_media_read )
+      | Replay_media_read
+      | Replay_code_query )
   | None ->
     Observation
       (Keeper_gate_readonly.classify_request_with_shell_ir

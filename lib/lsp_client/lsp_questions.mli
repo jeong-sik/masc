@@ -15,6 +15,14 @@ type question =
 val question_of_string : string -> question option
 val string_of_question : question -> string
 
+val reference_index_answer
+  :  question:question
+  -> Lsp_reference_index.presence
+  -> (unit, string) result
+(** The judgement {!reference_index_ready} makes, over a presence the caller
+    observed: a sandbox looks for the index on its own side and hands the
+    result here, so the sentence is the same wherever the tree is. *)
+
 val reference_index_ready
   :  question:question
   -> language:Lsp_process_manager.language

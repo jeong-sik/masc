@@ -291,7 +291,7 @@ export function decodeScheduleFailures(raw: unknown): ScheduleFailureItem[] {
   const page = decodeSchedulesResponse(raw)
   if (page.state === 'unavailable') throw new Error(page.reason)
   return page.rows.flatMap((row) => {
-    if (row.lastWake === null) return []
+    if (row.status === 'cancelled' || row.lastWake === null) return []
     const failure = scheduleRunFailure(row.lastWake)
     if (failure === null) return []
     return [{

@@ -127,6 +127,11 @@ describe('schedule observations', () => {
       schedule_id: 'cancelled-quiz',
       last_wake: { ...failed.last_wake, settlement_kind: 'cancelled_schedule' },
     }
+    const cancelledAfterFailure = {
+      ...failed,
+      schedule_id: 'cancelled-after-failure',
+      status: 'cancelled',
+    }
     const succeeded = {
       ...failed,
       schedule_id: 'successful-quiz',
@@ -134,7 +139,7 @@ describe('schedule observations', () => {
     }
     expect(decodeScheduleFailures({
       status: 'ok', schedule_store_known: true,
-      requests: [failed, cancelled, succeeded],
+      requests: [failed, cancelled, cancelledAfterFailure, succeeded],
     })).toEqual([{
       scheduleId: 'operator-quiz-0830',
       scheduleInstanceId: 'quiz-instance',

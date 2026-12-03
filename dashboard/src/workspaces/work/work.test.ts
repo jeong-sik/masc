@@ -24,7 +24,9 @@ vi.mock('uplot', () => {
 })
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { READ_LATE_AFTER_MS } from '../../core/late-read'
-import { observerConnected, resetObserverStateForTests, startObserverStream } from '../../core/observer'
+import {
+  observerConnected, resetObserverStateForTests, startObserverStream, stopObserverStream, subscribeObserverFrames,
+} from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { shellToasts } from '../../shell/shell-state'
@@ -496,6 +498,77 @@ describe('workspaces/work', () => {
     expect(container.textContent).not.toContain('Finish Layer 6 Work & Knowledge')
     expect(container.textContent).toContain('목표 목록 불러오는 중')
   })
+
+  it.each(['fresh connection', 'projection change', 'leave before refresh'] as const)(
+    'observes changes during the first Goals read: %s', async (visit) => {
+      authSession.value = makeSignedInSession({ role: 'worker' })
+      let release!: () => void
+      const firstReads = new Promise<void>((resolve) => { release = resolve })
+      const reads = { goals: 0, verification: 0 }
+      globalThis.fetch = vi.fn(async (input) => {
+        const url = String(input)
+        if (url.startsWith('/api/v1/dashboard/goals')) {
+          const revision = ++reads.goals
+          if (revision === 1) await firstReads
+          return jsonResponse({ tree: [{ id: 'g', title: `Goal revision ${revision}`, phase: 'Executing',
+            priority: 1, measure: { kind: 'done_when', condition: 'Updated' }, procedure: 'Read the revision', tasks: [] }] })
+        }
+        if (url.startsWith('/api/v1/verification/requests')) {
+          if (++reads.verification === 1) await firstReads
+          return jsonResponse({ requests: [] })
+        }
+        return jsonResponse({}, 404)
+      })
+      let events!: ReadableStreamDefaultController<Uint8Array>
+      const stream = new ReadableStream<Uint8Array>({ start: (controller) => { events = controller } })
+      let observer: Promise<void> | undefined
+      const connect = async () => {
+        let markConnected!: () => void
+        const connected = new Promise<void>((resolve) => { markConnected = resolve })
+        const off = observerConnected.subscribe((live) => { if (live) markConnected() })
+        observer = startObserverStream({ autoReconnect: false,
+          fetchImpl: async () => new Response(stream, { headers: observerHeaders }) })
+        await connected
+        off()
+      }
+      const notify = async () => {
+        const delivered = new Promise<void>((resolve) => {
+          const off = subscribeObserverFrames(() => { off(); resolve() })
+        })
+        events.enqueue(new TextEncoder().encode('event: goal_projection_changed\ndata: {}\n\n'))
+        await delivered
+      }
+      try {
+        if (visit !== 'fresh connection') await connect()
+        // Hold the passive-effect timers and first responses while the Observer delivers the change.
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+        expect(reads).toEqual({ goals: 1, verification: 1 })
+        if (visit === 'fresh connection') await connect()
+        else await notify()
+        if (visit === 'leave before refresh') {
+          render(null, container)
+          await notify()
+        }
+        release()
+        if (visit === 'leave before refresh') {
+          stopObserverStream()
+          await observer
+          await vi.runOnlyPendingTimersAsync()
+          expect(reads).toEqual({ goals: 1, verification: 1 })
+        } else {
+          await vi.waitFor(() => expect(container.textContent).toContain('Goal revision 2'))
+          expect(reads).toEqual({ goals: 2, verification: 2 })
+          expect(resourceCache.peek('work:goals:list')).toMatchObject({ kind: 'value', stale: false })
+        }
+      } finally {
+        release()
+        stopObserverStream()
+        await observer
+        vi.useRealTimers()
+      }
+    },
+  )
 
   it('Goals shows independent verification progress without treating a failed or partial queue as empty', async () => {
     const goal = {

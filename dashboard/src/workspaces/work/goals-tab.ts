@@ -307,16 +307,11 @@ export function GoalsTab(props: WorkspaceViewProps) {
     return Promise.all([refreshGoalList(reason), refreshVerificationList(reason)])
   }, [epoch, canReadMember])
 
-  // Dispatch the authorized reads before the tab's first paint.
-  useLayoutEffect(() => {
-    void loadData('mount')
-  }, [loadData])
-
   useEffect(() => {
     if (goalsCurrent) markViewSynced()
   }, [goalsCurrent])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!canReadMember) return undefined
     let timer: ReturnType<typeof setTimeout> | null = null
     let pendingGoals = false
@@ -351,13 +346,15 @@ export function GoalsTab(props: WorkspaceViewProps) {
       invalidateReads()
       if (reason === 'observer_resync_required') schedule(true, true)
     })
+    // Observe changes before starting the reads they can invalidate.
+    void loadData('mount')
     return () => {
       unsubscribe()
       unsubscribeReconnect()
       unsubscribeResync()
       if (timer !== null) clearTimeout(timer)
     }
-  }, [epoch, canReadMember])
+  }, [epoch, canReadMember, loadData])
 
   useLayoutEffect(() => {
     setSelectedGoalId(props.entityId ?? null)

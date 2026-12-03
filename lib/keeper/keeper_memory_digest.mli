@@ -16,6 +16,8 @@ type digest =
   ; digest_sha256 : string
   ; fact_count : int
   ; derived_count : int
+  ; inline_memory_ids : string list
+    (** Ordinary facts whose full row fit in the inline digest, in render order. *)
   ; rendered : string
   }
 
@@ -45,9 +47,9 @@ val compile_bounded
   -> facts:Keeper_memory_os_types.fact list
   -> digest
 
-(** Load the cached digest for [(keepers_dir, keeper_id)] if it matches
-    the current projection format, revision and digest SHA; otherwise compile and atomically
-    persist the new epoch digest off-domain via {!Domain_pool_ref}. *)
+(** Derive the text and included fact IDs together from this snapshot, and
+    atomically refresh the disk cache when it differs. The cache is read and
+    written off-domain via {!Domain_pool_ref}. *)
 val load_or_compile
   :  keepers_dir:string
   -> keeper_id:string

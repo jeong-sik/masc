@@ -114,6 +114,7 @@ let authoritative = function Absent | Available _ -> true | Unavailable -> false
 
 type rendered_recall =
   { text : string
+  ; inline_memory_ids : string list
   ; delivered_invalidations : Keeper_memory_source_current.invalidation list
   }
 
@@ -127,15 +128,16 @@ let render_demand_notice ~memory_select_route ~memory_search_available ~config ~
   let source_state = read_source ~keepers_dir ~keeper_id in
   if authoritative ordinary_state && authoritative source_state then
     retire_pin ~config ~keeper_id observed;
-  let ordinary = match ordinary_state with
-    | Absent -> ordinary_text Absent
-    | Unavailable -> ordinary_text Unavailable
+  let ordinary, inline_memory_ids = match ordinary_state with
+    | Absent -> ordinary_text Absent, []
+    | Unavailable -> ordinary_text Unavailable, []
     | Available snapshot ->
-      Keeper_memory_digest.render_for_snapshot
+      let digest = Keeper_memory_digest.load_or_compile
         ~keepers_dir
         ~keeper_id
         ~revision:snapshot.Keeper_memory_os_current.revision
         ~facts:snapshot.facts in
+      digest.rendered, digest.inline_memory_ids in
   let source, delivered_invalidations = match source_state with
     | Absent -> "Source-bound memory snapshot is absent. No source-bound facts are current.", []
     | Unavailable -> "Source-bound memory is unavailable. Prior claims are unverified, not deleted.", []
@@ -167,6 +169,7 @@ let render_demand_notice ~memory_select_route ~memory_search_available ~config ~
     | Unavailable ->
       "Memory retrieval is unavailable on this tool surface. No stored claim bodies are included. Continue from original admitted inputs; ask for retrieval capability if historical memory is required." in
   { text = block [ordinary; source; retrieval; current_lookup_scope]
+  ; inline_memory_ids
   ; delivered_invalidations
   }
 ;;
@@ -219,12 +222,14 @@ let render_with_source_revalidation ~memory_search_available ~artifact_reader_av
     { text =
         block ([ordinary_notice; source_notice; reason; search_notice;
           current_lookup_scope] @ source_withdrawals)
+    ; inline_memory_ids = []
     ; delivered_invalidations
     } in
   if not has_knowledge then begin
     if authoritative ordinary_state && authoritative source_state then
       retire_pin ~config ~keeper_id observed;
     { text = block [ordinary_text ordinary_state; source_text source_state]
+    ; inline_memory_ids = []
     ; delivered_invalidations = []
     }
   end
@@ -253,6 +258,7 @@ let render_with_source_revalidation ~memory_search_available ~artifact_reader_av
             @ source_withdrawals
             @ [Yojson.Safe.to_string (Tool_output.normalized_artifact_ref_to_json
               (Tool_output.with_preview artifact "Current stored memory; read relevant facts on demand"))])
+      ; inline_memory_ids = []
       ; delivered_invalidations
       }
 ;;
@@ -265,6 +271,7 @@ let render_if_enabled_with_delivered ?(artifact_reader_available = true) ?(memor
   then
     Some
       { text = block ["Recall is disabled. Earlier Recall facts are historical and have not been refreshed; disabling does not establish deletion."]
+      ; inline_memory_ids = []
       ; delivered_invalidations = []
       }
   else
@@ -291,6 +298,7 @@ let render_if_enabled_with_delivered ?(artifact_reader_available = true) ?(memor
            keeper_id (Printexc.to_string exn);
          record_unavailable Read_error;
          { text = block [ordinary_text Unavailable; source_text Unavailable]
+         ; inline_memory_ids = []
          ; delivered_invalidations = []
          })
 ;;

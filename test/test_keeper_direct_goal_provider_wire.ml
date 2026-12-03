@@ -480,7 +480,7 @@ let test_goal_survives_read_then_task_creation ~peer () =
       (* The production hook's rule: only a request that does not follow this
          turn's tool results writes the capture. *)
       if not post_tool_round then
-        Keeper_prompt_capture.write ~config ~keeper:"goal-loop-wire" ~trace_id:"trace-goal-loop-wire"
+        Keeper_prompt_capture.write ~ordinary_memory_ids:None ~config ~keeper:"goal-loop-wire" ~trace_id:"trace-goal-loop-wire"
           ~absolute_turn:1 ~blocks:((Prompt_block_id.Keeper_instructions, existing_override)
             :: Keeper_context_assembly.logical_blocks issued)
           ~assembled:issued.extra_system_context ~system_prompt:issued.system_prompt;

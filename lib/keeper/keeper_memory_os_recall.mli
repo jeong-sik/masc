@@ -20,6 +20,8 @@ val enabled : unit -> bool
 
 type rendered_recall =
   { text : string
+  ; inline_memory_ids : string list
+    (** Ordinary fact bodies carried inline. Artifact pointers and omitted facts are excluded. *)
   ; delivered_invalidations : Keeper_memory_source_current.invalidation list
     (** Exact source-bound invalidation records rendered into [text] on this
         turn. Empty when recall is disabled, the source store is absent or

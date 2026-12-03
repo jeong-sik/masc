@@ -80,6 +80,8 @@ let keeper_decisions_dashboard_surface = "keeper_decisions"
 
 let k2_feed_limit limit = max 1 (min 200 limit)
 
+let decision_tail_max_bytes = 500_000
+
 let keeper_decisions_retention_json ~keeper_count =
   `Assoc
     [

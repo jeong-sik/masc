@@ -516,7 +516,7 @@ let keeper_decisions_observation
         let path = Keeper_types_support.keeper_decision_log_path config m.name in
           let lines =
             match Keeper_memory_recall.read_file_tail_lines_result path
-                ~max_bytes:500_000 ~max_lines:per_keeper_limit with
+                ~max_bytes:decision_tail_max_bytes ~max_lines:per_keeper_limit with
             | Ok lines -> lines
             | Error cause ->
                 Keeper_memory_recall.record_memory_recall_read_error

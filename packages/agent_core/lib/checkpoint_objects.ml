@@ -404,17 +404,24 @@ type boundary =
    so it costs a word per message, not the history it names. A message a
    caller no longer holds cannot begin a checkpoint the caller saves, so a
    cleared cell only ends the proven prefix there. *)
+type proof_encoding =
+  | Encoded_by_this_build
+  | Stored_bytes
+
 type proof =
   { proof_content : digest
   ; proof_chain : chain  (** over every message the proven head holds *)
+  ; proof_encoding : proof_encoding
   ; proof_messages : Types.message Weak.t
   }
 
-let proof_of ~content ~chain (messages : Types.message array) =
+let proof_of ~content ~chain ~encoding (messages : Types.message array) =
   let held = Weak.create (Array.length messages) in
   Array.iteri (fun index message -> Weak.set held index (Some message)) messages;
-  { proof_content = content; proof_chain = chain; proof_messages = held }
+  { proof_content = content; proof_chain = chain; proof_encoding = encoding; proof_messages = held }
 ;;
+
+let proof_encoding proof = proof.proof_encoding
 
 let proof_message_count proof = Weak.length proof.proof_messages
 
@@ -648,7 +655,7 @@ let plan_save memo ?previous ?(absent = []) boundary (cp : Checkpoint_types.t) =
     ; head_bytes = Yojson.Safe.to_string (head_json head)
     ; head
     ; content
-    ; written = proof_of ~content ~chain:chains.(length) messages
+    ; written = proof_of ~content ~chain:chains.(length) ~encoding:Encoded_by_this_build messages
     }
 ;;
 
@@ -1242,7 +1249,7 @@ let load_proven ~read_object head =
   let+ checkpoint = load_read_only ~read_object head in
   checkpoint,
   proof_of ~content:(head_content_digest head) ~chain:(history_chain head.history)
-    (Array.of_list checkpoint.messages)
+    ~encoding:Stored_bytes (Array.of_list checkpoint.messages)
 ;;
 
 (* ── Closing the open turn ──────────────────────────────── *)
@@ -1334,23 +1341,24 @@ let proven_prefix proof (messages : Types.message array) =
 
 type digest_onto_error =
   | Digest_prefix_not_proven
+  | Digest_proof_not_confirmed
   | Digest_unencodable of Error.t
 
 let digest_onto_error_to_string = function
   | Digest_prefix_not_proven ->
     "the checkpoint's first messages are not every message the proof holds"
+  | Digest_proof_not_confirmed ->
+    "the proof's chain is over stored bytes this build has not confirmed it encodes"
   | Digest_unencodable error -> Error.to_string error
 ;;
 
-(* The proof's chain covers its messages, so a checkpoint that begins with
-   all of them continues that chain over the messages after them. Only those
-   are encoded. A shorter proven prefix would need the chain at a position
-   inside the proof, which the proof does not hold. The walk stops at the
+(* The messages after every message [proof] holds, by identity, or [None]
+   when [messages] does not begin with all of them. The walk stops at the
    first message that is not the proof's, so trying a proof that does not
    cover the checkpoint costs about one comparison. *)
-let content_digest_onto proof (cp : Checkpoint_types.t) =
+let after_proven proof messages =
   let held = proof_message_count proof in
-  let rec after_proven index messages =
+  let rec walk index messages =
     if index = held
     then Some messages
     else
@@ -1358,34 +1366,71 @@ let content_digest_onto proof (cp : Checkpoint_types.t) =
       | [] -> None
       | message :: rest ->
         (match Weak.get proof.proof_messages index with
-         | Some proven when proven == message -> after_proven (index + 1) rest
+         | Some proven when proven == message -> walk (index + 1) rest
          | Some _ | None -> None)
   in
-  match after_proven 0 cp.messages with
-  | None -> Error Digest_prefix_not_proven
-  | Some newer ->
-    let digest =
-      let* (before_messages, after_messages), _decoded_header =
-        Checkpoint_codec.validated_fields_around_messages cp
-      in
-      let* header_json, system_prompt_json, tools_json =
-        split_header ~before_messages ~after_messages
-      in
-      let rec chain_over chain = function
-        | [] -> Ok chain
-        | message :: rest ->
-          let* entry = encoded_entry message in
-          chain_over (chain_step chain entry.digest) rest
-      in
-      let* chain = chain_over proof.proof_chain newer in
-      let header_objects =
-        { system_prompt = fst (object_of_json system_prompt_json)
-        ; tools = fst (object_of_json tools_json)
-        }
-      in
-      Ok (content_digest_of ~header_bytes:(content_header_bytes ~header_json ~header_objects) ~chain)
-    in
-    Result.map_error (fun error -> Digest_unencodable error) digest
+  walk 0 messages
+;;
+
+(* The proof's chain covers its messages, so a checkpoint that begins with
+   all of them continues that chain over the messages after them. Only those
+   are encoded. A shorter proven prefix would need the chain at a position
+   inside the proof, which the proof does not hold. *)
+let digest_after_proven proof newer (cp : Checkpoint_types.t) =
+  let* (before_messages, after_messages), _decoded_header =
+    Checkpoint_codec.validated_fields_around_messages cp
+  in
+  let* header_json, system_prompt_json, tools_json =
+    split_header ~before_messages ~after_messages
+  in
+  let rec chain_over chain = function
+    | [] -> Ok chain
+    | message :: rest ->
+      let* entry = encoded_entry message in
+      chain_over (chain_step chain entry.digest) rest
+  in
+  let* chain = chain_over proof.proof_chain newer in
+  let header_objects =
+    { system_prompt = fst (object_of_json system_prompt_json)
+    ; tools = fst (object_of_json tools_json)
+    }
+  in
+  Ok (content_digest_of ~header_bytes:(content_header_bytes ~header_json ~header_objects) ~chain)
+;;
+
+let content_digest_onto proof (cp : Checkpoint_types.t) =
+  match after_proven proof cp.messages, proof.proof_encoding with
+  | None, (Encoded_by_this_build | Stored_bytes) -> Error Digest_prefix_not_proven
+  | Some (_ : Types.message list), Stored_bytes -> Error Digest_proof_not_confirmed
+  | Some newer, Encoded_by_this_build ->
+    digest_after_proven proof newer cp |> Result.map_error (fun error -> Digest_unencodable error)
+;;
+
+(* Equal content digests mean equal chains, so the proven messages' stored
+   digests are the digests this build gives them: a chain step hashes the
+   chain before it with the message's digest. *)
+let confirm_proof proof (cp : Checkpoint_types.t) =
+  let* full = content_digest (create_memo ()) cp in
+  let confirmed =
+    match after_proven proof cp.messages, proof.proof_encoding with
+    | None, (Encoded_by_this_build | Stored_bytes) -> None
+    | Some (_ : Types.message list), Encoded_by_this_build -> Some proof
+    | Some newer, Stored_bytes ->
+      (match digest_after_proven proof newer cp with
+       | Ok onto when String.equal onto full -> Some { proof with proof_encoding = Encoded_by_this_build }
+       | Ok (_ : digest) | Error (_ : Error.t) -> None)
+  in
+  Ok (full, confirmed)
+;;
+
+(* The same content digest names the same header and chain, so the same
+   message bytes: what was confirmed for one proof of a head holds for every
+   proof of it. *)
+let with_encoding_of ~confirmed proof =
+  match confirmed.proof_encoding, proof.proof_encoding with
+  | Encoded_by_this_build, Stored_bytes when String.equal confirmed.proof_content proof.proof_content ->
+    { proof with proof_encoding = Encoded_by_this_build }
+  | (Encoded_by_this_build | Stored_bytes), (Encoded_by_this_build | Stored_bytes) -> proof
 ;;
 
 (* A closed turn's messages as their digests and written bytes, read from
@@ -1545,6 +1590,6 @@ let plan_onto ~read_object ~onto ?(absent = []) proof boundary (cp : Checkpoint_
         ; head_bytes = Yojson.Safe.to_string (head_json head)
         ; head
         ; content
-        ; written = proof_of ~content ~chain messages
+        ; written = proof_of ~content ~chain ~encoding:proof.proof_encoding messages
         })
 ;;

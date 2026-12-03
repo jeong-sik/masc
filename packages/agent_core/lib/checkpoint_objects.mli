@@ -148,6 +148,18 @@ type proof
 (** The number of messages the proven head holds. *)
 val proof_message_count : proof -> int
 
+(** Whether a proof's chain is over the bytes this build encodes for its
+    messages. A save's proof is ([Encoded_by_this_build]): it encoded them. A
+    load's proof is over the bytes the head names ([Stored_bytes]), which a
+    build with another encoding of the same [checkpoint_version] may have
+    written. {!plan_onto}'s proof keeps the encoding of the proof it was
+    given; {!confirm_proof} and {!with_encoding_of} confirm a load's. *)
+type proof_encoding =
+  | Encoded_by_this_build
+  | Stored_bytes
+
+val proof_encoding : proof -> proof_encoding
+
 (** What a save writes: [objects] first, in order, each named by its digest,
     then [head_bytes] in place of the head. [content] is the checkpoint's
     content digest. [written] proves the written head for the checkpoint's
@@ -193,6 +205,9 @@ type digest_onto_error =
       (** The checkpoint does not begin with every message the proof holds,
           by identity ([==]): it is shorter, or a message at a proven
           position is another value. *)
+  | Digest_proof_not_confirmed
+      (** The checkpoint begins with the proof's messages, but the proof's
+          chain is over stored bytes ({!Stored_bytes}): {!confirm_proof}. *)
   | Digest_unencodable of Error.t
       (** A message after the proven ones or the fields around the messages
           do not pass the checkpoint codec's checks, as for {!plan_save}. *)
@@ -200,21 +215,32 @@ type digest_onto_error =
 val digest_onto_error_to_string : digest_onto_error -> string
 
 (** [content_digest_onto proof checkpoint] is {!content_digest} of
-    [checkpoint] when [checkpoint] begins with every message [proof] holds.
-    The proof's chain covers those messages, so only the messages after them
-    are encoded; nothing is read. A refusal stops at the first message that is
-    not the proof's, so a caller can try several proofs.
-
-    A load proof's chain is over the digests of the bytes the head names. The
-    two digests agree when those bytes are what this build encodes for the
-    decoded messages, as for objects this build wrote; {!plan_onto} relies on
-    the same. Bytes a build with another encoding of the same
-    [checkpoint_version] wrote can name the same messages under other
-    digests. *)
+    [checkpoint] when [checkpoint] begins with every message [proof] holds
+    and [proof] is {!Encoded_by_this_build}. The proof's chain covers those
+    messages, so only the messages after them are encoded; nothing is read.
+    A refusal stops at the first message that is not the proof's, so a caller
+    can try several proofs. *)
 val content_digest_onto
   :  proof
   -> Checkpoint_types.t
   -> (digest, digest_onto_error) result
+
+(** [confirm_proof proof checkpoint] is {!content_digest} of [checkpoint],
+    which encodes every message, and [proof] as {!Encoded_by_this_build}
+    when [checkpoint] begins with every message it holds and its chain gives
+    the same digest: then this build encodes the proven messages to the
+    bytes the proof's chain is over. [None] when it does not cover
+    [checkpoint] or the stored bytes are another encoding. Fails as
+    {!content_digest} does. *)
+val confirm_proof
+  :  proof
+  -> Checkpoint_types.t
+  -> (digest * proof option, Error.t) result
+
+(** [proof] as {!Encoded_by_this_build} when [confirmed] is and both prove a
+    head with the same content digest, which names the same message bytes;
+    otherwise [proof] as it is. *)
+val with_encoding_of : confirmed:proof -> proof -> proof
 
 (** {1 Loading} *)
 

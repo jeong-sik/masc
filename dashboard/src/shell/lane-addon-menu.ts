@@ -162,20 +162,27 @@ function readMenu(payload: unknown): LaneAddonMenuState {
   }
 }
 
-let startedEpoch: number | null = null
+/**
+ * What the last start saw. Member access is part of it because the top bar
+ * first renders while the session check is still `probing`, and that check
+ * ends in `signed_in` without a new epoch.
+ */
+let started: { readonly epoch: number; readonly member: boolean } | null = null
 
 /**
  * Starts following the Add-on menu for the current session epoch. The read is
  * the same cached `/api/v1/lane-addons` resource the Add-ons tab observes, so
  * the rail adds no request of its own once that tab has loaded. Safe to call
- * on every render; it only (re)subscribes when the epoch changes.
+ * on every render; it only (re)subscribes when the epoch or the session's
+ * member access changes.
  */
 export function startLaneAddonMenu(): void {
   const epoch = sessionEpoch.value
-  if (startedEpoch === epoch) return
-  startedEpoch = epoch
+  const member = canAccessMemberWorkspace(authSession.value)
+  if (started !== null && started.epoch === epoch && started.member === member) return
+  started = { epoch, member }
   publish(LOADING)
-  if (!canAccessMemberWorkspace(authSession.value)) {
+  if (!member) {
     publish({ kind: 'value', groups: [] })
     return
   }
@@ -211,6 +218,6 @@ export function startLaneAddonMenu(): void {
 
 /** Test seam: forget the followed epoch so the next start re-reads. */
 export function resetLaneAddonMenuForTests(): void {
-  startedEpoch = null
+  started = null
   publish(LOADING)
 }

@@ -107,6 +107,34 @@ describe('startLaneAddonMenu', () => {
     expect(spy).toHaveBeenCalledTimes(1)
   })
 
+  it('reads the menu once the session check that was still probing ends in the same epoch', async () => {
+    // The top bar first renders while the session check is still probing, and
+    // probing -> signed_in keeps the epoch. A reload on #/runtime/addons lost
+    // the menu this way on 0.83.28 (#56660).
+    authSession.value = { kind: 'probing' }
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          configuration: { declarations: [declaration({ id: 'memory', ui_category: 'memory_judgment' })] },
+          instances: [],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    )
+    startLaneAddonMenu()
+    expect(spy).not.toHaveBeenCalled()
+    expect(laneAddonMenu.value).toEqual({ kind: 'value', groups: [] })
+
+    const epoch = sessionEpoch.value
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    startLaneAddonMenu()
+    expect(sessionEpoch.value).toBe(epoch)
+    await vi.waitFor(() => {
+      expect(laneAddonMenu.value.groups.map((g) => g.category)).toEqual(['memory_judgment'])
+    })
+    expect(spy).toHaveBeenCalledTimes(1)
+  })
+
   it('publishes no groups while signed out without reading the network', () => {
     authSession.value = makeSignedOutSession()
     const spy = vi.spyOn(globalThis, 'fetch')

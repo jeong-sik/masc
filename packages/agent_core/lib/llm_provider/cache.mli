@@ -24,7 +24,9 @@ type t =
 
     This component does not include provider projection or resolved catalog
     defaults. Use {!http_request_fingerprint} for HTTP response-cache lookup.
-    Two identical inputs always produce the same component. *)
+    The component is a lowercase SHA-256 digest. A static credential binds
+    the full opaque identity to the request. Two identical inputs always
+    produce the same component. *)
 val request_fingerprint
   :  config:Provider_config.t
   -> messages:Types.message list
@@ -33,7 +35,8 @@ val request_fingerprint
   -> string
 
 (** Bind the parameter identity, including endpoint and credential identity,
-    to the exact serialized HTTP body that will be dispatched. *)
+    to the exact serialized HTTP body that will be dispatched. Backends
+    receive the lowercase SHA-256 digest of this projection. *)
 val http_request_fingerprint
   :  config:Provider_config.t
   -> messages:Types.message list

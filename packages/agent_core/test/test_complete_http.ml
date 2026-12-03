@@ -1304,6 +1304,30 @@ let with_response_cache_server ?(response_body = anthropic_response "cached") f 
   with Exit -> ()
 ;;
 
+let test_shared_admission_keeps_http_cache_replay_credential_scoped () =
+  with_response_cache_server @@ fun ~sw ~net ~url ~cache ~bodies ->
+  let account = match Provider_config.Admission_account.of_string "shared-cache-test" with
+    | Ok account -> account
+    | Error detail -> fail detail
+  in
+  let base = make_config url in
+  let run key =
+    let config = { base with api_key = Secret.of_string key;
+                   admission_account = Some account; max_concurrent_requests = Some 1 } in
+    let outcome = Complete.complete ~sw ~net ~config ~messages ~cache () in
+    (match outcome.result with Ok _ -> () | Error _ -> fail "fixture completion failed");
+    match outcome.request_provenance with
+    | Completion_outcome.Serialized _ -> false
+    | Completion_outcome.Cache_reused _ -> true
+    | Completion_outcome.Not_serialized | Completion_outcome.External_unobserved
+    | Completion_outcome.Interrupted_unobserved -> fail "expected an HTTP dispatch or a cache hit"
+  in
+  check (list bool) "each credential reuses its own answer"
+    [false; true; false; true; true]
+    (List.map run ["key-one"; "key-one"; "key-two"; "key-one"; "key-two"]);
+  check int "one HTTP request per credential" 2 (List.length !bodies)
+;;
+
 let with_response_cache_catalog f =
   let previous = Llm_provider.Catalog_snapshot.current () in
   Fun.protect ~finally:(fun () ->
@@ -6819,6 +6843,8 @@ let () =
       [ test_case "store and hit" `Quick test_complete_cache_store_and_hit
       ; test_case "catalog defaults are part of the HTTP identity" `Quick
           test_response_cache_tracks_catalog_defaults
+      ; test_case "shared admission keeps HTTP cache replay credential-scoped" `Quick
+          test_shared_admission_keeps_http_cache_replay_credential_scoped
       ; test_case "reasoning source projects into HTTP cache identity" `Quick
           test_response_cache_tracks_reasoning_source_projection
       ; test_case "cached reasoning is not restamped" `Quick

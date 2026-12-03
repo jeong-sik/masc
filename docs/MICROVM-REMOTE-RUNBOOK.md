@@ -2,7 +2,8 @@
 
 MASC가 직접 띄우는 microVM의 운영 절차입니다. Docker와 SSH까지 비교하려면
 [샌드박스 프로필 선택](KEEPER-USER-MANUAL.ko.md#샌드박스-프로필-선택)을 보세요.
-운영자가 띄운 Linux VM은 [SSH 엔드포인트](operations/ssh-endpoints-runbook.md#appendix-a-local-microvm-as-the-endpoint)로 연결할 수 있습니다.
+운영자가 띄운 Linux VM은 SSH 엔드포인트로 연결할 수 있습니다.
+준비, 실행 검증, 운영 전환 절차는 [외부 VM 운영 매뉴얼](operations/external-keeper-vm-cases.md)을 보세요.
 
 ## 어느 런타임이 게스트를 주는가 (RFC-0405)
 

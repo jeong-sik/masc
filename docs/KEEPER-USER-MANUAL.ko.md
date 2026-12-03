@@ -500,6 +500,8 @@ MASC 서버가 있는 머신의 빌드 부하를 줄이려면 `remote_ssh`를 �
 설정 방법은 [설치 가이드](INSTALL.ko.md#이미지와-linuxmicrovm의-경계),
 [SSH 엔드포인트 런북](operations/ssh-endpoints-runbook.md),
 [격리 작업 가이드](guides/keeper-owned-jobs.md)를 참고하세요.
+BoxLite, CubeSandbox, Gondolin, smolvm을 쓰는 경우에는
+[외부 VM 운영 매뉴얼](operations/external-keeper-vm-cases.md)을 보세요.
 커널과 자원 공유 방식은 [Docker의 컨테이너·VM 비교](https://docs.docker.com/learn/content/what-is-a-container/#containers-versus-virtual-machines)와
 [Docker Desktop VM 자원 설정](https://docs.docker.com/desktop/settings-and-maintenance/settings/#vm-resources)에 나와 있습니다.
 

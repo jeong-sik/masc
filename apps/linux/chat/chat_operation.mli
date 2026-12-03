@@ -115,12 +115,14 @@ type command =
   | Post of { since_seq : int option; after_ms : int }
       (** POST chat/stream with the stored body after the delay; since_seq set
           when not [None]. *)
-  | Close_stream  (** Close the open POST, or drop the one waiting for its delay. *)
   | Look_up of { after_ms : int }  (** GET the operation by its request_id after the delay. *)
   | Show of Keeper_chat_wire_t.frame
   | Reload_history
   | Sign_in
-  | End of ending  (** Delete the record and show how the operation ended. *)
+  | End of ending
+      (** Delete the record and show how the operation ended. The open POST
+          closes, or the one waiting for its delay is dropped: nothing comes
+          after [End]. *)
 
 type t = {
   record : record;

@@ -24,7 +24,7 @@ let carry_out ~on_event (operation : C.t) commands =
   List.fold_left
     (fun next (command : C.command) ->
       match (next, command) with
-      | Stop, (Show _ | Reload_history | Close_stream | Post _ | Look_up _ | Sign_in | End _) ->
+      | Stop, (Show _ | Reload_history | Post _ | Look_up _ | Sign_in | End _) ->
         (* The operation ended or asked for sign-in; it sends nothing after. *)
         Stop
       | (Keep_reading | Post _ | Look_up _), Show frame ->
@@ -32,10 +32,6 @@ let carry_out ~on_event (operation : C.t) commands =
         next
       | (Keep_reading | Post _ | Look_up _), Reload_history ->
         on_event Reload_history;
-        next
-      | (Keep_reading | Post _ | Look_up _), Close_stream ->
-        (* Every Close_stream comes with End, which stops; leaving the read
-           loop is what closes the POST. *)
         next
       | (Keep_reading | Post _ | Look_up _), Post { since_seq; after_ms } -> Post { since_seq; after_ms }
       | (Keep_reading | Post _ | Look_up _), Look_up { after_ms } -> Look_up { after_ms }

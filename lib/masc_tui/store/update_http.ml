@@ -6576,20 +6576,15 @@ let apply_http_reply ~now (m : Model.t) reply =
                Nav.Runtime_connectors
         then
           match Runtime_store.selected_connector next.runtime with
-          | Some c
-            when Runtime_store.connector_channel_names
-                   ~connector_id:c.connector_id next.runtime
-                 = [] ->
-              [
-                Cmd.Http_get
-                  {
-                    epoch = next.epoch;
-                    req =
-                      Cmd.Get_connector_names
-                        { connector = c.connector_id; scope = "channel" };
-                  };
-              ]
-          | Some _ | None -> []
+          | None -> []
+          | Some c ->
+              let scope = Wire_runtime.Channel_names in
+              (match Runtime_store.connector_name_page ~connector_id:c.connector_id ~scope next.runtime with
+              | Observed.Unreported ->
+                  [ Cmd.Http_get
+                      { epoch = next.epoch;
+                        req = Cmd.Get_connector_names { connector = c.connector_id; scope } } ]
+              | Observed.Loading _ | Observed.Value _ | Observed.Absent | Observed.Failed _ -> [])
         else []
       in
       (next, name_cmds)
@@ -9161,19 +9156,24 @@ let apply_http_reply ~now (m : Model.t) reply =
                      })))
               ~source:Health.Source_client_http ~ko:"애드온 패키지 미리보기 조회"
               ~en:"Addon package preview fetch" err)
-  | Msg.Reply_connector_names { connector; result = Ok page } ->
+  | Msg.Reply_connector_names { connector; scope; result = Ok page } ->
       let runtime =
-        Runtime_store.apply_connector_names ~connector_id:connector
-          page.mappings m.runtime
+        Runtime_store.update_connector_name_page ~connector_id:connector ~scope
+          (Observed.settle (Observed.answer ~observed_at:now page)) m.runtime
       in
       ({ m with runtime }, [])
-  | Msg.Reply_connector_names { connector = _; result = Error err } -> (
-      match err with
-      | Msg.Http_error { status = 401 | 403 | 404 | 400; _ } -> (m, [])
-      | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
-      | Msg.Decode_error _ ->
-          err_reply ~fail:Fun.id ~source:Health.Source_client_http
-            ~ko:"커넥터 채널 이름 조회" ~en:"Connector names fetch" err)
+  | Msg.Reply_connector_names { connector; scope; result = Error err } ->
+      let context = Say.make ~ko:"커넥터 이름 목록 조회" ~en:"Connector names fetch" in
+      let failure = Msg.read_failure ~request:context ~at:now err in
+      let runtime =
+        Runtime_store.update_connector_name_page ~connector_id:connector ~scope
+          (Observed.settle (Observed.answer_failed failure)) m.runtime
+      in
+      (match err with
+      | Msg.Http_error { status = 401 | 403 | 404 | 400; _ } -> ({ m with runtime }, [])
+      | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ ->
+          record_http_incident ~now ~source:Health.Source_client_http ~context err
+            { m with runtime })
   | Msg.Reply_gate_snapshot (Ok snap) ->
       let work = Work_store.apply_gate_snapshot ~observed_at:now snap m.work in
       (Model.rebuild_attention { m with work }, [])

@@ -1515,16 +1515,18 @@ let fetches_for_workspace ~force (m : Model.t) =
       | Nav.Runtime_connectors ->
           let name_reqs =
             match Runtime_store.selected_connector m.runtime with
-            | Some c
-              when force
-                   || not
-                        (Runtime_store.String_map.mem c.connector_id
-                           m.runtime.connector_names) ->
-                [
-                  Cmd.Get_connector_names
-                    { connector = c.connector_id; scope = "channel" };
-                ]
-            | Some _ | None -> []
+            | None -> []
+            | Some c ->
+                let scope = Wire_runtime.Channel_names in
+                let page = Runtime_store.connector_name_page ~connector_id:c.connector_id ~scope m.runtime in
+                (match page with
+                | Observed.Loading current
+                | Observed.Value { reading = Observed.Reading current; _ }
+                  when Epoch.equal current.epoch m.epoch -> []
+                | Observed.Loading _ | Observed.Value _ | Observed.Failed _
+                | Observed.Absent | Observed.Unreported ->
+                    [] |> add_if (needs_fetch ~force page)
+                            (Cmd.Get_connector_names { connector = c.connector_id; scope }))
           in
           ([]
           |> add_if (needs_fetch ~force m.runtime.connectors) Cmd.Get_connectors

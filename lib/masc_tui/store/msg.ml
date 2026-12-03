@@ -806,6 +806,7 @@ type http_reply =
     }
   | Reply_connector_names of {
       connector : string;
+      scope : Wire_runtime.connector_name_scope;
       result : (Wire_runtime.connector_names_page, http_error) result;
     }
   | Reply_gate_snapshot of (Wire_work.gate_snapshot, http_error) result

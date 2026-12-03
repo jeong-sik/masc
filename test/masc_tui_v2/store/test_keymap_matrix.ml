@@ -7663,21 +7663,41 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   Alcotest.(check bool) "Addons [p] toggles Package Catalog mode" true
     m_add_cat.runtime.addon_catalog_mode;
 
+  let name_page connector_id kind mappings : Wire_runtime.connector_names_page =
+    { connector_id; kind; mappings; total = List.length mappings; has_more = false }
+  in
+  let seed_channel_names connector_id mappings =
+    let scope = Wire_runtime.Channel_names in
+    Runtime_store.update_connector_name_page ~connector_id ~scope
+      (fun _ -> Observed.known ~observed_at:t0 (name_page connector_id scope mappings))
+  in
+  let picker_connectors =
+    Observed.to_option base.runtime.connectors
+    |> Option.value ~default:[]
+    |> List.map (fun (row : Wire_runtime.connector_row) ->
+           match row.connector_id with
+           | "slack-eng" -> { row with connector_id = "slack" }
+           | "discord-ops" -> { row with connector_id = "discord" }
+           | _ -> row)
+  in
   let m_conn =
     {
       base with
       nav = { base.nav with workspace = Nav.Runtime };
       runtime =
         Runtime_store.set_tab Nav.Runtime_connectors base.runtime
-        |> Runtime_store.apply_connector_names ~connector_id:"slack-eng"
+        |> Runtime_store.apply_connectors ~observed_at:t0 picker_connectors
+        |> seed_channel_names "slack"
              [
                { id = "C01ENG"; name = "engineering" };
                { id = "C02OPS"; name = "ops" };
-             ];
+             ]
+        |> seed_channel_names "discord" [ { id = "D01OPS"; name = "discord ops" } ];
     }
   in
   let m_bind, _ = step m_conn (char_key "n") in
-  let m_bind_ch = fst (step m_bind (mk_key Keymap.Input.Tab)) in
+  let m_bind_kind = fst (step m_bind (mk_key Keymap.Input.Tab)) in
+  let m_bind_ch = fst (step m_bind_kind (mk_key Keymap.Input.Tab)) in
   let m_bind_cycled = fst (step m_bind_ch (mk_key Keymap.Input.Right)) in
   let ch_val =
     match m_bind_cycled.inline_modal with
@@ -7688,9 +7708,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     true
     (String.equal ch_val "C01ENG" || String.equal ch_val "C02OPS");
 
-  (* The arrows replace only an id the channel list supplied. A Discord server
-     id, or an id the list does not know, was typed by hand: the arrows leave
-     it, whether pressed on the id field or on the connector field. *)
+  (* The arrows replace only an id offered by the current scope's list. *)
   let with_modal_fields values (m : Model.t) =
     match m.inline_modal with
     | None -> Alcotest.fail "expected an open modal"
@@ -7711,6 +7729,56 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     | None -> "<closed>"
   in
   let after arrow m = fst (step m (mk_key arrow)) in
+  Alcotest.(check string) "Slack offers a channel target" "channel"
+    (modal_value "kind" (after Keymap.Input.Right m_bind_kind));
+  let _, rejected = step
+      (with_modal_fields [ ("kind", "server"); ("channel", "G01OPS");
+                           ("keeper", "alpha") ] m_bind_ch)
+      (mk_key Keymap.Input.Enter) in
+  Alcotest.(check bool) "a manually entered Slack server sends no binding" false
+    (has_cmd (function Cmd.Http_post { req = Cmd.Post_connector_bind _; _ } -> true
+                     | _ -> false) rejected);
+  let m_discord_kind =
+    with_modal_fields [ ("connector", "discord"); ("channel", "C01ENG") ] m_bind_kind
+  in
+  let m_server_kind, query = step m_discord_kind (mk_key Keymap.Input.Right) in
+  Alcotest.(check string) "changing target scope clears the old channel ID" ""
+    (modal_value "channel" m_server_kind);
+  let fetches_discord_servers = has_cmd (function
+      | Cmd.Http_get { req = Cmd.Get_connector_names
+                          { connector = "discord"; scope = Wire_runtime.Server_names }; _ } -> true
+      | _ -> false) in
+  Alcotest.(check bool) "server scope reads the selected connector's named servers" true
+    (fetches_discord_servers query);
+  let waiting = { m_server_kind with
+                  runtime = Runtime_store.set_tab Nav.Runtime_connectors Runtime_store.empty } in
+  let _, after_roster = Update.step ~now:t0 waiting
+      (Msg.Http_reply { epoch = waiting.epoch; reply = Msg.Reply_connectors (Ok picker_connectors) }) in
+  Alcotest.(check bool) "a connector list arriving during binding starts the server lookup" true
+    (fetches_discord_servers after_roster);
+  let scope = Wire_runtime.Server_names in
+  let page = name_page "discord" scope [ { id = "G01OPS"; name = "ops server" } ] in
+  let m_named, _ =
+    Update.step ~now:t0 m_server_kind
+      (Msg.Http_reply { epoch = m_server_kind.epoch;
+                        reply = Msg.Reply_connector_names { connector = "discord"; scope; result = Ok page } })
+  in
+  Alcotest.(check (list string)) "server lookup leaves the same connector's channel names available"
+    [ "D01OPS" ]
+    (List.map (fun (name : Wire_runtime.connector_name_mapping) -> name.id)
+       (Runtime_store.connector_channel_names ~connector_id:"discord" m_named.runtime));
+  let picked = m_named |> after Keymap.Input.Tab |> after Keymap.Input.Right in
+  let _, bound =
+    step (with_modal_fields [ ("keeper", "alpha") ] picked) (mk_key Keymap.Input.Enter)
+  in
+  Alcotest.(check bool) "picking a server submits its server binding" true
+    (has_cmd
+       (function
+         | Cmd.Http_post { req = Cmd.Post_connector_bind
+                             { connector = "discord";
+                               target = Wire_runtime.Server_target "G01OPS"; keeper_name = "alpha"; _ }; _ } -> true
+         | _ -> false)
+       bound);
   List.iter
     (fun (label, values, expected) ->
       let typed = with_modal_fields values m_bind_ch in
@@ -7736,20 +7804,27 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     {
       m_bind with
       runtime =
-        Runtime_store.apply_connector_names ~connector_id:"discord-ops"
+        seed_channel_names "discord"
           [ { id = "D01OPS"; name = "ops" } ]
           m_bind.runtime;
     }
   in
   let switched values =
     after Keymap.Input.Right
-      (with_modal_fields (("connector", "slack-eng") :: values) m_two_lists)
+      (with_modal_fields (("connector", "slack") :: values) m_two_lists)
   in
-  Alcotest.(check string) "the arrow moved to the next connector" "discord-ops"
+  Alcotest.(check string) "the arrow moved to the next connector" "discord"
     (modal_value "connector" (switched [ ("channel", "C01ENG") ]));
   Alcotest.(check string) "switching replaces an id the old list supplied"
     "D01OPS"
     (modal_value "channel" (switched [ ("channel", "C01ENG") ]));
+  let without_next_page = { m_bind with runtime =
+      Runtime_store.update_connector_name_page ~connector_id:"discord" ~scope:Wire_runtime.Channel_names
+        (fun _ -> Observed.unreported) m_bind.runtime } in
+  Alcotest.(check string) "switching to an unread list clears the old picker ID" ""
+    (modal_value "channel"
+       (after Keymap.Input.Right (with_modal_fields
+         [ ("connector", "slack"); ("channel", "C01ENG") ] without_next_page)));
   Alcotest.(check string) "switching keeps a server id" "5544"
     (modal_value "channel"
        (switched [ ("channel", "5544"); ("kind", "server") ]));

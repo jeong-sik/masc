@@ -202,7 +202,7 @@ type get_request =
   | Get_github_identity of { keeper : string }
   | Get_addon_package_catalog of { directory : string option }
   | Get_addon_package_preview of { manifest_path : string }
-  | Get_connector_names of { connector : string; scope : string }
+  | Get_connector_names of { connector : string; scope : Wire_runtime.connector_name_scope }
   (* Wave 4 Layer 1: Per-Turn Flow, Checkpoints, Operator Note *)
   | Get_keeper_turn_flow of {
       keeper : string;

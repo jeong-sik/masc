@@ -19,12 +19,6 @@ val kill_to_start : text:string -> cursor:int -> string * int
 val kill_word_back : text:string -> cursor:int -> string * int
 val btw_max_scroll : Model.t -> int
 
-val parse_bind_target :
-  id:string -> string -> (Wire_runtime.binding_target, Say.t) result
-(** The connector form's target kind applied to [id]: blank or [channel] is a
-    channel, [server] a Discord server, in any letter case. Anything else is an
-    error for the form to show. *)
-
 type queue_run_next = {
   keeper : string;
   request_id : string;

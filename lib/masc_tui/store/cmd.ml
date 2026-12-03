@@ -192,7 +192,7 @@ type get_request =
   | Get_github_identity of { keeper : string }
   | Get_addon_package_catalog of { directory : string option }
   | Get_addon_package_preview of { manifest_path : string }
-  | Get_connector_names of { connector : string; scope : string }
+  | Get_connector_names of { connector : string; scope : Wire_runtime.connector_name_scope }
   | Get_keeper_turn_flow of {
       keeper : string;
       trace_id : string;
@@ -945,7 +945,7 @@ let get_request_path = function
   | Get_addon_package_preview { manifest_path } ->
       Wire_runtime.lane_addon_package_preview_path ~manifest_path
   | Get_connector_names { connector; scope } ->
-      Wire_runtime.connector_names_path ~connector ~scope ()
+      Wire_runtime.connector_names_path ~connector ~scope
   | Get_keeper_turn_flow { keeper; trace_id; turn_id; turn_ref = _ } ->
       Wire_keeper_context.keeper_turn_flow_path ~keeper ~trace_id ~turn_id ()
   | Get_keeper_checkpoints { keeper } ->

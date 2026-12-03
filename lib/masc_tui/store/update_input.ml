@@ -2872,103 +2872,70 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                           in
                           List.nth_opt options next_idx
                     in
-                    (* The channel picker may replace the id only while nothing
-                       was typed into it: it is empty or one of the listed
-                       channel ids. A server id is typed by hand, and so is an
-                       id the list does not know. *)
-                    let picker_owns_target_id ~options value =
-                      match
-                        Update_nav.parse_bind_target ~id:""
-                          (Model.modal_field_value ~key:"kind" modal)
-                      with
-                      | Ok (Wire_runtime.Server_target _) -> false
-                      | Ok (Wire_runtime.Channel_target _) | Error _ ->
-                          let typed = String.trim value in
-                          String.equal typed ""
-                          || List.exists (String.equal typed) options
+                    let set_from_choices choices value =
+                      Option.map
+                        (fun next ->
+                          let inline_modal =
+                            Some (Model.modal_update_active_field (fun _ -> next) modal)
+                          in
+                          ({ m with inline_modal }, []))
+                        (cycle_in choices (String.trim value))
                     in
-                    let channel_ids_of connector_id =
-                      List.map
-                        (fun (cm : Wire_runtime.connector_name_mapping) ->
-                          cm.id)
-                        (Runtime_store.connector_channel_names ~connector_id
-                           m.runtime)
+                    let target_ids connector_id =
+                      Model.connector_form_names_scope modal
+                      |> Option.fold ~none:[] ~some:(fun scope ->
+                             Runtime_store.connector_target_names ~connector_id ~scope m.runtime
+                             |> List.map (fun (name : Wire_runtime.connector_name_mapping) -> name.id))
+                    in
+                    let is_picker_id choices value =
+                      let id = String.trim value in
+                      String.equal id "" || List.mem id choices
                     in
                     let active_fld = List.nth_opt modal.fields modal.active_field in
                     match modal.kind, active_fld with
-                    | Nav.Connector_form, Some { key = "connector"; value; _ } -> (
+                    | Nav.Connector_form, Some { key = "connector"; value; _ } ->
                         let ids =
                           List.map
                             (fun (c : Wire_runtime.connector_row) ->
                               c.connector_id)
                             (Runtime_store.filtered_connectors m.runtime)
                         in
-                        match cycle_in ids (String.trim value) with
-                        | Some next_id ->
-                            let first_chan =
-                              match channel_ids_of next_id with
+                        Option.map
+                          (fun connector ->
+                            let next = Model.modal_update_active_field (fun _ -> connector) modal in
+                            let previous_ids = target_ids (String.trim value) in
+                            let suggested =
+                              match target_ids connector with
                               | first :: _ -> first
                               | [] -> ""
                             in
-                            let previous_channels =
-                              channel_ids_of (String.trim value)
-                            in
                             let fields =
                               List.map
-                                (fun (f : Model.modal_form_field) ->
-                                  if String.equal f.key "connector" then
-                                    { f with value = next_id }
-                                  else if
-                                    (String.equal f.key "channel"
-                                    || String.equal f.key "channel_id")
-                                    && (not (String.equal first_chan ""))
-                                    && picker_owns_target_id
-                                         ~options:previous_channels f.value
-                                  then { f with value = first_chan }
-                                  else f)
-                                modal.fields
+                                (fun (field : Model.modal_form_field) ->
+                                  if String.equal field.key "channel"
+                                     && is_picker_id previous_ids field.value then
+                                    { field with value = suggested }
+                                  else field)
+                                next.fields
                             in
-                            let cmds =
-                              if
-                                not
-                                  (Runtime_store.String_map.mem next_id
-                                     m.runtime.connector_names)
-                              then
-                                [
-                                  Cmd.Http_get
-                                    {
-                                      epoch = m.epoch;
-                                      req =
-                                        Cmd.Get_connector_names
-                                          {
-                                            connector = next_id;
-                                            scope = "channel";
-                                          };
-                                    };
-                                ]
-                              else []
-                            in
-                            Some
-                              ( { m with inline_modal = Some { modal with fields; error = None } }
-                              , cmds )
-                        | None -> None)
-                    | ( Nav.Connector_form
-                      , Some { key = ("channel" | "channel_id"); value; _ } ) -> (
-                        let cid = Model.modal_field_value ~key:"connector" modal in
-                        let chans = channel_ids_of cid in
-                        if not (picker_owns_target_id ~options:chans value) then
-                          None
-                        else
-                          match cycle_in chans (String.trim value) with
-                          | Some next_ch ->
-                              let next_modal =
-                                Model.modal_update_active_field
-                                  (fun _ -> next_ch)
-                                  modal
-                              in
-                              Some
-                                ({ m with inline_modal = Some next_modal }, [])
-                          | None -> None)
+                            ({ m with inline_modal = Some { next with fields } }, []))
+                          (cycle_in ids (String.trim value))
+                    | Nav.Connector_form, Some { key = "kind"; value; _ } ->
+                        let current =
+                          match Model.connector_form_names_scope modal with
+                          | Some Wire_runtime.Channel_names -> "channel"
+                          | Some Wire_runtime.Server_names -> "server"
+                          | Some Wire_runtime.Person_names | None -> value
+                        in
+                        let choices =
+                          if Model.connector_form_allows_server modal then [ "channel"; "server" ]
+                          else [ "channel" ]
+                        in
+                        set_from_choices choices current
+                    | Nav.Connector_form, Some { key = "channel"; value; _ } ->
+                        let choices = target_ids (Model.modal_field_value ~key:"connector" modal) in
+                        if is_picker_id choices value then set_from_choices choices value
+                        else None
                     | Nav.Fusion_launch_form, Some { key = "fusion_preset"; value; _ } -> (
                         let presets =
                           match Observed.to_option m.runtime.fusion_config with

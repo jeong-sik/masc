@@ -321,6 +321,7 @@ let record_runtime_mcp_keeper_trajectory
     ~(base_path : string)
     ~(tool_name : string)
     ~(arguments : Yojson.Safe.t)
+    ~(endpoint : string option)
     ~(message : string)
     ~(success : bool)
     ~(duration_ms : int)
@@ -361,9 +362,7 @@ let record_runtime_mcp_keeper_trajectory
       ~duration_ms:(float_of_int duration_ms)
       ?error
       ?sandbox_target:ctx.sandbox_profile
-      ?endpoint:
-        (Keeper_tool_call_endpoint.named_by_logged_call ~base_path
-           ~keeper_name:ctx.keeper_name ~tool_name arguments)
+      ?endpoint
       ()
   in
   let now = Time_compat.now () in
@@ -454,6 +453,10 @@ let record_runtime_mcp_keeper_tool_trace
     | Tool_result.Deferred _ -> Tool_result.Unknown
     | Tool_result.Failed _ -> Tool_result.Error
   in
+  let endpoint =
+    Keeper_tool_call_endpoint.named_by_logged_call ~base_path:entry.base_path
+      ~keeper_name:ctx.keeper_name ~tool_name arguments
+  in
   (* task-627: the row carries the I/O fingerprints the loop guard's
      cross-cycle seed reads back, computed from the raw input and output the
      same way the live hook computes them. *)
@@ -481,9 +484,7 @@ let record_runtime_mcp_keeper_tool_trace
     ?keeper_turn_id:ctx.keeper_turn_id
     ?task_id:ctx.task_id
     ?sandbox_profile:ctx.sandbox_profile
-    ?endpoint:
-      (Keeper_tool_call_endpoint.named_by_logged_call ~base_path:entry.base_path
-         ~keeper_name:ctx.keeper_name ~tool_name arguments)
+    ?endpoint
     ?sandbox_root:ctx.sandbox_root
       ?sandbox_roots:ctx.sandbox_roots
       ?network_mode:ctx.network_mode
@@ -507,6 +508,7 @@ let record_runtime_mcp_keeper_tool_trace
     ~base_path:entry.base_path
     ~tool_name
     ~arguments
+    ~endpoint
     ~message
     ~success
     ~duration_ms

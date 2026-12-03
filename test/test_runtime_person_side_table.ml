@@ -464,11 +464,11 @@ let test_person_side_table () =
                  {|
 [providers.metered]
 protocol = "openai-compatible-http"
-endpoint = "https://metered.invalid/v1"
+endpoint = "https://127.0.0.1/v1"
 
 [providers.metered.usage-read]
 shape = "kimi-coding-usages"
-url = "https://metered.invalid/coding/v1/usages"
+url = "https://127.0.0.1/coding/v1/usages"
 
 [models.selected]
 api-name = "selected-model"
@@ -480,7 +480,12 @@ max-context = 8192
 default = "metered.selected"
 |}
              with
-             | Error (_ : Runtime_toml.parse_error list) -> Alcotest.fail "operator HTTP fixture must parse"
+             | Error errors ->
+               Alcotest.failf "operator HTTP fixture must parse: %s"
+                 (String.concat "; "
+                    (List.map
+                       (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message)
+                       errors))
              | Ok cfg ->
                (match cfg.Runtime_schema.bindings with
                 | [ binding ] ->

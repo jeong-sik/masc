@@ -256,11 +256,12 @@ let test_person_side_table () =
               "unknown keeper gets None (no TOML assignment fallback)"
               None
               (Runtime.runtime_id_for_keeper "kp-ghost");
-            (* Entrypoint 2: get_runtime_by_id builds person runtime, creates dirs, hides operator runtimes. *)
+            (* Entrypoint 2: get_runtime_by_id builds person runtime and creates dirs.
+               #55931: the host table stays readable for Operator Keepers. *)
             Alcotest.(check bool)
-              "operator runtime hidden in multi-account"
+              "host get_runtime_by_id finds the operator runtime"
               true
-              (Option.is_none (Runtime.get_runtime_by_id "operator.first"));
+              (Option.is_some (Runtime.get_runtime_by_id "operator.first"));
             let rt1 =
               match Runtime.get_runtime_by_id runtime_id_str with
               | Some rt -> rt
@@ -282,7 +283,9 @@ let test_person_side_table () =
               "missing person home dir created on lookup"
               true
               (Sys.file_exists expected_home && Sys.is_directory expected_home);
-            (* Entrypoint 3: resolve_assignment resolves person runtime & misses operator runtime. *)
+            (* Entrypoint 3: resolve_assignment resolves the person runtime, and an
+               operator runtime as a host assignment (#55931). A person Keeper's
+               own lookup never reaches it; see resolve_assignment_for_keeper below. *)
             (match Runtime.resolve_assignment runtime_id_str with
              | `Lane lane ->
                Alcotest.(check (list string))
@@ -292,9 +295,13 @@ let test_person_side_table () =
              | `Unavailable _ | `Missing ->
                Alcotest.fail "resolve_assignment failed for person runtime");
             (match Runtime.resolve_assignment "operator.first" with
-             | `Missing -> ()
-             | `Lane _ | `Unavailable _ ->
-               Alcotest.fail "operator runtime must not resolve in multi-account");
+             | `Lane lane ->
+               Alcotest.(check (list string))
+                 "operator runtime resolves as a host assignment"
+                 [ "operator.first" ]
+                 (Runtime_lane.ordered_candidates lane)
+             | `Unavailable _ | `Missing ->
+               Alcotest.fail "operator runtime must resolve as a host assignment");
             (* Entrypoint 4 + candidate_backpressure preservation across reload. *)
             Runtime_candidate_backpressure.note_rate_limit
               ~candidate:rt1.candidate_backpressure

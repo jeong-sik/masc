@@ -738,7 +738,15 @@ let dashboard_runtime_probe_headers
     (runtime : Runtime_instance.t)
   =
   Runtime_instance.validate_dispatch_credential ~provider_config runtime
-  |> Result.map_error Runtime_instance.dispatch_credential_error_to_string
+  |> Result.map_error (function
+    (* The member probe can report the credential kind. The configured name
+       belongs to the admin accounts response. *)
+    | Runtime_instance.Required_env_credential_missing { provider_id; env_key = _ } ->
+      Printf.sprintf "provider %S has no configured environment credential" provider_id
+    | ( Runtime_instance.Declared_credential_unavailable _
+      | Runtime_instance.Undeclared_credential _
+      | Runtime_instance.Missing_credential_selection _ ) as error ->
+      Runtime_instance.dispatch_credential_error_to_string error)
   |> Result.map (fun () ->
     let auth_headers = Llm_provider.Provider_config.auth_headers_for_config provider_config in
     let base_headers = ["Accept", "application/json"] @ provider_config.headers in

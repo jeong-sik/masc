@@ -1931,7 +1931,7 @@ let assert_dashboard_runtime_probe_reachable runtime =
   in
   ()
 
-let assert_dashboard_runtime_probe_missing_auth runtime =
+let assert_dashboard_runtime_probe_missing_auth ~env_key runtime =
   dashboard_probe_missing_auth_calls := 0;
   Server_dashboard_http_runtime_info.set_dashboard_runtime_provider_http_get_for_tests
     (fun ~url:_ ~headers:_ ~timeout_sec:_ ->
@@ -1950,6 +1950,10 @@ let assert_dashboard_runtime_probe_missing_auth runtime =
     !dashboard_probe_missing_auth_calls;
   check string "provider status" "missing_auth"
     (Yojson.Safe.Util.(member "status" provider |> to_string));
+  check string "credential kind" "env"
+    (Yojson.Safe.Util.(member "auth_kind" provider |> to_string));
+  check bool "payload redacts missing environment credential name" false
+    (String_util.contains_substring (Yojson.Safe.to_string json) env_key);
   check bool "provider not reachable" false
     (Yojson.Safe.Util.(member "reachable" provider |> to_bool));
   let () =
@@ -1991,7 +1995,7 @@ let test_dashboard_runtime_probe_reachability_contracts () =
     { runpod_provider with credentials = Some (Runtime_schema.Env env_key) }
   in
   let runtime = runtime_or_fail ~provider () in
-  assert_dashboard_runtime_probe_missing_auth runtime
+  assert_dashboard_runtime_probe_missing_auth ~env_key runtime
 
 let test_dashboard_runtime_probe_uses_declared_healthcheck () =
   List.iter

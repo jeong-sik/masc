@@ -343,6 +343,53 @@ let test_scheduler_backpressure_and_animation () =
   Alcotest.(check int) "frames_skipped_backpressure" 1
     (Frame_scheduler.telemetry s_skipped).frames_skipped_backpressure
 
+let test_scheduler_empty_diff_before_settlement () =
+  let open Frame_scheduler in
+  let record ~at ~bytes =
+    record_rendered ~now_ns:at ~render_us:0 ~diff_us:0 ~dirty_cells:0
+      ~bytes_emitted:bytes
+  in
+  let next ~at state =
+    let (Next_deadline_ns due) =
+      next_deadline ~now_ns:at ~output_behind:false state
+    in
+    due
+  in
+  let update = mark_dirty ~pace:Pace_animation in
+  let deadline = Alcotest.(check (option int64)) in
+  let now = Int64.mul 2L frame_interval_30fps_ns in
+  let settled = Int64.succ now in
+  (* Even a cursor-only write is visible output. *)
+  let displayed = record ~at:0L ~bytes:8 (create ()) in
+  let interactive = mark_dirty ~pace:Pace_interactive displayed |> mark_observation in
+  deadline "an interactive update keeps its faster cadence"
+    (Some frame_interval_60fps_ns) (next ~at:1L interactive);
+  let empty = record ~at:now ~bytes:0 (update displayed) in
+  deadline "empty diff sleeps until something changes" None (next ~at:now empty);
+  deadline "ordinary invalidation keeps its existing cadence"
+    (Some (Int64.add now frame_interval_30fps_ns)) (next ~at:settled (update empty));
+  deadline "the arriving row can present immediately" (Some settled)
+    (next ~at:settled (mark_observation empty));
+  let next_slot = Some (Int64.add settled frame_interval_30fps_ns) in
+  List.iter (fun bytes ->
+    let frame = record ~at:settled ~bytes (mark_observation empty) in
+    deadline "a visible or empty row result paces later observations" next_slot
+      (next ~at:settled (mark_observation frame));
+    deadline "a row result also paces ordinary invalidations" next_slot
+      (next ~at:settled (update frame))) [16; 0];
+  let unchanged = record ~at:settled ~bytes:0 (mark_observation empty) in
+  let later = Int64.add settled frame_interval_30fps_ns in
+  let still_empty = record ~at:later ~bytes:0 (update unchanged) in
+  deadline "repeated invisible observations share the ordinary cadence"
+    (Some (Int64.add later frame_interval_30fps_ns))
+    (next ~at:later (mark_observation still_empty));
+  let pending = record_skipped_backpressure ~now_ns:settled (mark_observation empty) in
+  (match decide ~now_ns:settled ~output_behind:true pending with
+   | Skip_backpressure _ -> ()
+   | Render_now | Sleep_idle | Wait_until _ -> Alcotest.fail "output is still backed up");
+  deadline "an initially empty screen follows the normal cadence" next_slot
+    (next ~at:settled (mark_observation (record ~at:settled ~bytes:0 (create ()))))
+
 (* -------------------------------------------------------------------------- *)
 (* 3. Wake_bell & Signals                                                     *)
 (* -------------------------------------------------------------------------- *)
@@ -5337,6 +5384,8 @@ let () =
             `Quick test_scheduler_60fps_burst_and_0hz_idle;
           Alcotest.test_case "30 FPS animation & backpressure frame skip" `Quick
             test_scheduler_backpressure_and_animation;
+          Alcotest.test_case "empty diff before a settled update" `Quick
+            test_scheduler_empty_diff_before_settlement;
         ] );
       ( "wake_bell_and_signals"
       , [

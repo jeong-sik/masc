@@ -204,11 +204,5 @@ let board_create ~now ~modal_submission_id result (m : Model.t) =
       then Some modal.kind
       else None)
   in
-  let m =
-    if Result.is_ok result
-       && Option.equal Nav.equal_inline_action_kind for_modal (Some Nav.Board_new_post)
-    then { m with drafts = Drafts.clear_board_attachments m.drafts }
-    else m
-  in
   apply ~now ~label:(Say.make ~ko:"게시글 작성 완료" ~en:"Board post created")
     ~ack_scope:Msg.Ack_close_modal_and_refresh ~for_modal result m

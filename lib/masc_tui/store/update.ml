@@ -639,69 +639,44 @@ let step_raw ~now (m : Model.t) = function
   | Msg.Attachment_uploaded { epoch; target; filename; result } ->
       if not (Epoch.is_current ~current:m.epoch ~reply:epoch) then (m, [])
       else
-        let drafts0 =
+        let accepted, m =
           match target with
           | Cmd.Upload_for_keeper keeper ->
-              Drafts.dec_uploading ~keeper m.drafts
-          | Cmd.Upload_for_board ->
-              Drafts.dec_board_uploading m.drafts
-          | Cmd.Upload_for_discord_reply _ -> m.drafts
+              let drafts = Drafts.dec_uploading ~keeper m.drafts in
+              let drafts = match result with
+                | Ok attachment -> Drafts.add_attachment ~keeper attachment drafts
+                | Error _ -> drafts
+              in
+              true, { m with drafts }
+          | Cmd.Upload_for_board { upload_id } ->
+              (match m.inline_modal with
+               | Some ({ kind = Nav.Board_new_post; _ } as modal) ->
+                   (match Drafts.finish_board_upload ~upload_id result modal.board_attachments with
+                    | Some board_attachments ->
+                        true, { m with inline_modal = Some { modal with board_attachments } }
+                    | None -> false, m)
+               | _ -> false, m)
+          | Cmd.Upload_for_discord_reply { upload_id } ->
+              Update_nav.finish_discord_reply_upload ~upload_id result m
         in
-        (match result with
-        | Ok att ->
-            let accepted, m =
-              match target with
-              | Cmd.Upload_for_keeper keeper ->
-                  ( true
-                  , { m with drafts = Drafts.add_attachment ~keeper att drafts0 }
-                  )
-              | Cmd.Upload_for_board -> (
-                  match m.inline_modal with
-                  | Some modal
-                    when Nav.equal_inline_action_kind modal.kind
-                           Nav.Board_new_post ->
-                      ( true
-                      , { m with
-                          drafts = Drafts.add_board_attachment att drafts0 } )
-                  | Some _ | None -> (false, { m with drafts = drafts0 }))
-              | Cmd.Upload_for_discord_reply { upload_id } ->
-                  Update_nav.finish_discord_reply_upload ~upload_id result m
-            in
-            let next =
-              if accepted then
-                let chip = Wire_attachment.format_chip att in
-                m
-                |> Model.with_toast ~now ~level:Model.Toast_success
-                     (Say.make
-                        ~ko:(Printf.sprintf "첨부 완료 %s" chip)
-                        ~en:(Printf.sprintf "Attached %s" chip))
-              else m
-            in
-            (next, [])
-        | Error reason ->
-            let label =
-              match filename with
-              | Some s when not (String.equal (String.trim s) "") ->
-                  String.trim s
-              | Some _ | None -> "attachment"
-            in
-            let accepted, m =
-              match target with
-              | Cmd.Upload_for_keeper _ | Cmd.Upload_for_board ->
-                  (true, { m with drafts = drafts0 })
-              | Cmd.Upload_for_discord_reply { upload_id } ->
-                  Update_nav.finish_discord_reply_upload ~upload_id result m
-            in
-            let next =
-              if accepted then
-                m
-                |> Model.with_toast ~now ~level:Model.Toast_warning
-                     (Say.make
-                        ~ko:(Printf.sprintf "첨부 실패 (%s): %s" label reason)
-                        ~en:(Printf.sprintf "Attach failed (%s): %s" label reason))
-              else m
-            in
-            (next, []))
+        if not accepted then (m, [])
+        else
+          let level, notice = match result with
+            | Ok attachment ->
+                let chip = Wire_attachment.format_chip attachment in
+                Model.Toast_success, Say.make
+                  ~ko:(Printf.sprintf "첨부 완료 %s" chip)
+                  ~en:(Printf.sprintf "Attached %s" chip)
+            | Error reason ->
+                let label = match filename with
+                  | Some name when not (String.equal (String.trim name) "") -> String.trim name
+                  | Some _ | None -> "attachment"
+                in
+                Model.Toast_warning, Say.make
+                  ~ko:(Printf.sprintf "첨부 실패 (%s): %s" label reason)
+                  ~en:(Printf.sprintf "Attach failed (%s): %s" label reason)
+          in
+          (Model.with_toast ~now ~level notice m, [])
   | Msg.Inspector_image_fetched { epoch; url; result } ->
       if not (Epoch.is_current ~current:m.epoch ~reply:epoch) then (m, [])
       else

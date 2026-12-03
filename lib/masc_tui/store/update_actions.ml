@@ -5327,8 +5327,7 @@ and execute_action ~now (m : Model.t) action =
           let drafts =
             match kind with
             | Nav.Btw_query -> Drafts.clear_btw m.drafts
-            | Nav.Board_new_post ->
-                Drafts.clear_board_attachments m.drafts
+            | Nav.Board_new_post
             | Nav.Gate_reject _
             | Nav.Verification_reject _
             | Nav.Harness_overrule _

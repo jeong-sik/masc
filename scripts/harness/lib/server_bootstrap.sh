@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# shellcheck source=scripts/harness/lib/local_operator_transport.sh
+source "$(dirname "${BASH_SOURCE[0]}")/local_operator_transport.sh"
+
 # Implicit selection stays in the requested checkout, including through
 # symlinks. An external build is allowed only through the explicit argument.
 # Selection records paths; it does not establish the binary's source SHA.
@@ -141,7 +144,7 @@ harness_wait_for_health() {
   local timeout_sec="${2:-20}"
   local deadline=$(( $(date +%s) + timeout_sec ))
   while [[ "$(date +%s)" -lt "$deadline" ]]; do
-    if curl -fsS --max-time 2 "http://127.0.0.1:${port}/health/ready" >/dev/null 2>&1; then
+    if harness_operator_curl -fsS --max-time 2 "http://127.0.0.1:${port}/health/ready" >/dev/null 2>&1; then
       return 0
     fi
     sleep 1
@@ -269,11 +272,6 @@ harness_print_log_tail() {
     echo "---- tail -n ${lines} ${log_file} ----" >&2
     tail -n "$lines" "$log_file" >&2 || true
   fi
-}
-
-# Keep the local operator request on a direct connection to its server.
-harness_operator_curl() {
-  curl --disable --noproxy '*' --max-redirs 0 "$@"
 }
 
 # Writes the operator session's request headers to header_file (mode 600), one

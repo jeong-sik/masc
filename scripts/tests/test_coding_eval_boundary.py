@@ -200,6 +200,33 @@ mcp_jsonrpc_call 2 ping '{}' '' fixture-token >/dev/null
             self.assertNotIn("--ipv4", operator)
             self.assertIn("--ipv4", bearer)
 
+    def test_operator_contract_bootstrap_uses_direct_transport(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = self.driver(root, r'''
+export TMPDIR="$2"
+unset MCP_TOKEN
+MCP_URL=http://127.0.0.1:32100/mcp
+MCP_SESSION_HEADER_FILE="$2/session.headers"
+printf '%s\n' 'Origin: http://127.0.0.1:32100' > "$MCP_SESSION_HEADER_FILE"
+source <(sed -n '/^wait_for_mcp_initialize_ready() {$/,/^}$/p'   "$ROOT_DIR/scripts/harness/contract/run_all.sh")
+curl() {
+  printf '%s\n' "$1" >> "$TMPDIR/transport.argv"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -D) printf 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n' > "$2"; shift ;;
+      -o) printf '%s\n' '{"jsonrpc":"2.0","id":0,"result":{}}' > "$2"; shift ;;
+      -w) printf '%s' 200; shift ;;
+    esac
+    shift
+  done
+}
+harness_wait_for_health 32100 2
+wait_for_mcp_initialize_ready "$MCP_URL" 2
+''')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((root / "transport.argv").read_text().splitlines(), ["--disable", "--disable"])
+
     def test_on_demand_memory_is_visible_only_in_the_admitted_turn(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -46,7 +46,7 @@ unauthenticated_post() {
   # retry on an HTTP status, which IS the signal. Report loudly if both
   # attempts fail rather than letting `set -e` kill the run with no diagnosis.
   for attempt in 1 2; do
-    if status="$(curl -s -o "$body_file" -w '%{http_code}' \
+    if status="$(mcp_transport_curl "$(mcp_default_auth_token)" -s -o "$body_file" -w '%{http_code}' \
         --max-time "${CURL_TIMEOUT_SEC:-25}" "${curl_args[@]}" \
         -X POST -H 'content-type: application/json' -d "$QUERY" "$GRAPHQL_URL")"; then
       echo "$status"

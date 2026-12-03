@@ -22,7 +22,7 @@ curl_with_retry() {
   local timeout_sec="${CURL_TIMEOUT_SEC:-25}"
 
   while true; do
-    if curl --max-time "$timeout_sec" "$@"; then
+    if mcp_transport_curl "$(mcp_default_auth_token)" --max-time "$timeout_sec" "$@"; then
       return 0
     fi
     local status=$?
@@ -45,7 +45,7 @@ wait_for_mcp_ready() {
   local timeout_sec="${MCP_READY_TIMEOUT_SEC:-20}"
   local deadline=$(( $(date +%s) + timeout_sec ))
   while [[ "$(date +%s)" -lt "$deadline" ]]; do
-    if curl -fsS --max-time 2 "$BASE_URL/health/ready" >/dev/null 2>&1; then
+    if mcp_transport_curl "$(mcp_default_auth_token)" -fsS --max-time 2 "$BASE_URL/health/ready" >/dev/null 2>&1; then
       return 0
     fi
     sleep 1

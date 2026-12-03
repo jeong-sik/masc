@@ -86,7 +86,7 @@ curl_scheduled_automation() {
   if [[ -n "$AUTH_HEADER_FILE" ]]; then
     headers+=( -H "@$AUTH_HEADER_FILE" )
   fi
-  curl -fsS --max-time "${CURL_TIMEOUT_SEC:-25}" "${headers[@]}" \
+  mcp_transport_curl "$(mcp_default_auth_token)" -fsS --max-time "${CURL_TIMEOUT_SEC:-25}" "${headers[@]}" \
     "${BASE_URL}/api/v1/dashboard/scheduled-automation" >"$DASHBOARD_JSON"
 }
 

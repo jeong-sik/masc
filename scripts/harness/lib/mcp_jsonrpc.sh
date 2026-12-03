@@ -13,9 +13,25 @@
 MCP_LAST_TIME_TOTAL=""
 
 _HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/harness/lib/local_operator_transport.sh
+source "$_HARNESS_DIR/lib/local_operator_transport.sh"
 
 mcp_default_auth_token() {
   printf '%s' "${MCP_TOKEN:-}"
+}
+
+mcp_uses_operator_session() {
+  [[ -z "$1" && -n "${MCP_SESSION_HEADER_FILE:-}" ]]
+}
+
+mcp_transport_curl() {
+  local token="$1"
+  shift
+  if mcp_uses_operator_session "$token"; then
+    harness_operator_curl "$@"
+  else
+    curl "$@"
+  fi
 }
 
 mcp_mktemp_file() {
@@ -236,12 +252,8 @@ mcp_jsonrpc_call() {
   local status=0
   local stderr_text=""
   local cumulative_time="0"
-  local -a curl_command=(curl)
   local -a extra_args=()
-  if [[ -z "$token" && -n "${MCP_SESSION_HEADER_FILE:-}" ]]; then
-    # The operator session is valid only at its admitted local origin.
-    curl_command+=(--disable --noproxy '*' --max-redirs 0)
-  elif [[ -n "${MCP_CURL_EXTRA_ARGS:-}" ]]; then
+  if [[ -n "${MCP_CURL_EXTRA_ARGS:-}" ]] && ! mcp_uses_operator_session "$token"; then
     read -r -a extra_args <<< "${MCP_CURL_EXTRA_ARGS}"
   fi
 
@@ -260,7 +272,7 @@ mcp_jsonrpc_call() {
 
     headers_file="$(mcp_mktemp_file "masc-jsonrpc-headers")"
     local -a cmd=(
-      "${curl_command[@]}" -sS --max-time "$timeout_sec"
+      mcp_transport_curl "$token" -sS --max-time "$timeout_sec"
       -X POST "$endpoint"
       -o "$resp_file"
       -D "$headers_file" -w '%{time_total}'

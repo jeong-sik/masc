@@ -1423,15 +1423,13 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       if (current.distance > 0) pinch.origin = { ...current, pan: panRef.current, zoom: zoomRef.current }
       return
     }
-    const next = computeCursorCenteredTransform({
-      curZoom: origin.zoom, curPan: origin.pan, factor: current.distance / origin.distance,
-      anchorX: origin.midpoint.x, anchorY: origin.midpoint.y, minZoom, maxZoom: MAX_ZOOM,
-    })
+    const zoom = clamp(origin.zoom * (current.distance / origin.distance), minZoom, MAX_ZOOM)
+    const scale = zoom / origin.zoom
     queueDragCamera({
-      zoom: next.zoom,
+      zoom,
       pan: {
-        x: next.pan.x + current.midpoint.x - origin.midpoint.x,
-        y: next.pan.y + current.midpoint.y - origin.midpoint.y,
+        x: current.midpoint.x - (origin.midpoint.x - origin.pan.x) * scale,
+        y: current.midpoint.y - (origin.midpoint.y - origin.pan.y) * scale,
       },
     })
   }

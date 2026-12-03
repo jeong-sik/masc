@@ -83,3 +83,11 @@ val host_tree_write :
 (** An Edit or Write on this host's shared tree reaches no endpoint, so a
     call that names one is refused with the refusal {!resolve} gives a
     Keeper whose sandbox is not [remote_ssh]. *)
+
+val named_by_logged_call : tool_name:string -> Yojson.Safe.t -> string option
+(** The registered endpoint a logged call named, for a record of that call.
+    [Some] only when [tool_name] is a tool whose handler settles [endpoint]
+    for its own call (Execute, Read, Grep, Edit, Write) and the input names
+    one; another tool's [endpoint] key means something else and is not read.
+    A record with [Some] is about the copy of the Keeper's tree that endpoint
+    holds, not about the Keeper's workspace. *)

@@ -133,7 +133,7 @@ let target_kind_of_input input target =
           | None -> "tool"))
 
 let action_radius_json ~tool_name ~input ~duration_ms ?error
-    ?sandbox_target ?path_params () : Yojson.Safe.t =
+    ?sandbox_target ?endpoint ?path_params () : Yojson.Safe.t =
   let path_params =
     match path_params with
     | Some declared -> declared
@@ -151,6 +151,7 @@ let action_radius_json ~tool_name ~input ~duration_ms ?error
       ("target_kind", `String (target_kind_of_input input target));
       ("target_path", string_opt_json (Option.map fst target));
       ("sandbox_target", string_opt_json sandbox_target);
+      ("endpoint", string_opt_json endpoint);
       ("observed_paths", Json_util.json_string_list (observed_paths ~path_params input));
       ("duration_ms", `Float duration_ms);
       ("error", string_opt_json error);

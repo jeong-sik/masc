@@ -141,6 +141,7 @@ let action_radius_json_for_call
       ~input
       ~duration_ms
       ?error
+      ?endpoint
       ()
   =
   let ctx = get_turn_context_record ~cell () in
@@ -150,5 +151,6 @@ let action_radius_json_for_call
     ~duration_ms
     ?error
     ?sandbox_target:ctx.sandbox_profile
+    ?endpoint
     ()
 ;;

@@ -27,11 +27,15 @@ val action_radius_json :
   duration_ms:float ->
   ?error:string ->
   ?sandbox_target:string ->
+  ?endpoint:string ->
   ?path_params:string list ->
   unit ->
   Yojson.Safe.t
 (** [action_radius_json] states what a call reached: tool, action, target,
-    and observed paths. It carries no outcome of its own; the enclosing row's
+    and observed paths. [endpoint] is the registered endpoint the call named,
+    stated by a caller that knows the tool routes by that argument; it is
+    never taken from [input] here, where another tool's [endpoint] key would
+    be read as one. It carries no outcome of its own; the enclosing row's
     typed outcome ([disposition]/[wire_outcome], a receipt's [outcome]) is the
     only verdict, so the two cannot disagree. [error] is the failure preview
     the producer attached to a failed call.

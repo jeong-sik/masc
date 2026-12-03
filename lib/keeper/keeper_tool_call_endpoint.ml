@@ -121,3 +121,78 @@ let host_tree_write ~(meta : keeper_meta) ~args =
   | None -> Ok ()
   | Some requested -> Error (requires_remote_ssh ~meta requested)
 ;;
+
+module Descriptor = Keeper_tool_descriptor
+
+(* Every handler is listed, so a new one says here whether its calls can
+   name an endpoint. *)
+let handler_settles_endpoint = function
+  | Descriptor.Tool_execute
+  | Descriptor.Tool_search_files
+  | Descriptor.Tool_read_file
+  | Descriptor.Tool_edit_file
+  | Descriptor.Tool_write_file -> true
+  | Descriptor.Tool_lane_addon (_ : Lane_addon_tool_export.t)
+  | Descriptor.Tool_lane_status
+  | Descriptor.Tool_tools_list
+  | Descriptor.Tool_capability_search
+  | Descriptor.Tool_context_status
+  | Descriptor.Tool_peer_artifact
+  | Descriptor.Tool_artifact_read
+  | Descriptor.Tool_skill_validate
+  | Descriptor.Tool_artifact_draft
+  | Descriptor.Tool_artifact_publish
+  | Descriptor.Tool_skill_publish
+  | Descriptor.Tool_workspace_memory_read
+  | Descriptor.Tool_memory_search
+  | Descriptor.Tool_memory_select
+  | Descriptor.Tool_memory_retract
+  | Descriptor.Tool_memory_write
+  | Descriptor.Tool_constitution_write
+  | Descriptor.Tool_constitution_read
+  | Descriptor.Tool_constitution_remove
+  | Descriptor.Tool_wiki_search
+  | Descriptor.Tool_wiki_read
+  | Descriptor.Tool_surface_read
+  | Descriptor.Tool_surface_post
+  | Descriptor.Tool_surface_react
+  | Descriptor.Tool_surface_start_thread
+  | Descriptor.Tool_ide_annotate
+  | Descriptor.Tool_voice_dispatch
+  | Descriptor.Tool_task_dispatch
+  | Descriptor.Tool_board_dispatch
+  | Descriptor.Tool_masc_task_dispatch
+  | Descriptor.Tool_masc_plan_dispatch
+  | Descriptor.Tool_masc_run_dispatch
+  | Descriptor.Tool_masc_agent_dispatch
+  | Descriptor.Tool_masc_workspace_dispatch
+  | Descriptor.Tool_masc_misc_dispatch
+  | Descriptor.Tool_web_search
+  | Descriptor.Tool_web_fetch
+  | Descriptor.Tool_browser_tabs
+  | Descriptor.Tool_browser_read
+  | Descriptor.Tool_browser_session
+  | Descriptor.Tool_browser_goto
+  | Descriptor.Tool_browser_act
+  | Descriptor.Tool_browser_interact
+  | Descriptor.Tool_masc_agent_timeline_dispatch
+  | Descriptor.Tool_masc_schedule_dispatch
+  | Descriptor.Tool_keeper_job_dispatch
+  | Descriptor.Tool_keeper_code_query_dispatch -> false
+;;
+
+let named_by_logged_call ~tool_name input =
+  let descriptor =
+    match Descriptor.descriptors_for_internal tool_name with
+    | descriptor :: _ -> Some descriptor
+    | [] -> Descriptor.find_public tool_name
+  in
+  match descriptor with
+  | Some descriptor when handler_settles_endpoint descriptor.Descriptor.runtime_handler ->
+    (match requested input with
+     | Ok named -> named
+     (* The handler refuses a malformed [endpoint] before it reaches
+        anything, so that call named none. *)
+     | Error (_ : string) -> None)
+  | Some (_ : Descriptor.t) | None -> None
+;;

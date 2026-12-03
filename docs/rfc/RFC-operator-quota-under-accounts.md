@@ -1,0 +1,187 @@
+---
+rfc: "operator-quota-under-accounts"
+title: "운영자 계정 한도는 설치 모드가 아니라 계정 주인으로 가른다"
+status: Draft
+created: 2026-12-03
+updated: 2026-12-03
+author: vincent
+related: ["a-restarted-server-reads-the-stored-usage-reports", "#53911", "#56432", "#56523", "#56530"]
+---
+
+# RFC operator-quota-under-accounts: 운영자 계정 한도는 설치 모드가 아니라 계정 주인으로 가른다
+
+## 0. 요약
+
+- 12-03 09:48 KST 에 운영 서버를 0.83.26(`58ee59ca`)으로 다시 켰다. 그 뒤 TUI 와 대시보드의 Quotas 가 비었다. 31개 계정이 모두 `not_reported_since_start` 이고 window 가 0개다.
+- 원인은 `Runtime_account_access.is_multi_account ()` 조건이다. #53911 은 다계정 설치에서 한도 기록과 읽기를 통째로 껐다. 사람 계정의 사용량이 운영자 장부에 섞이지 않게 하려던 것이다.
+- #56530 이 단일 사용자 서버를 지운 뒤로 모든 서버가 다계정이다. 그래서 운영자 계정 한도도 버린다.
+- 고침: 세 자리의 질문을 "다계정 설치인가"에서 "이 계정의 주인이 사람인가"로 바꾼다. 사람 계정을 가르는 함수는 이미 있다.
+- 보이기: 운영자 계정 이름과 한도는 admin 에게만 준다. 공개 읽기 문서 `/api/v1/runtime/resolved` 에는 넣지 않는다.
+- 계정 화면(`@`)은 지금 로그인한 사람의 provider 계정만 보여 준다. admin 에게는 운영자 계정도 보여 준다. 바꾸기는 runtime.toml 을 쓰는 기존 admin 경로로 한다.
+
+## 1. 관측
+
+서버가 09:48 에 켜진 뒤, TUI 가 쓰는 로컬 operator 세션으로 세 API 를 읽었다. 진단 스크립트는 자격 증명을 출력하지 않는다.
+
+| 읽은 것 | 결과 |
+|---|---|
+| `GET /api/v1/auth/whoami` | 200. principal `human`, role `admin`, binding `session`. TUI RBAC 의 `Manage_own_provider` 를 통과한다. |
+| `GET /api/v1/runtime/resolved` | 200, 243,374 바이트. `provider_usage_windows` 31줄. 모두 `state=not_reported_since_start`, `credential_state=person_scoped`, window 0개다. |
+| `GET /api/v1/auth/provider-accounts` | 200. `provider_accounts` 0개, `runtimes` 0개. |
+
+디스크의 사용량 기록(`~/me/.masc/provider_usage_history/`)도 같은 때 멈췄다.
+
+| 파일 | 관측 수 | 처음 | 마지막 |
+|---|---|---|---|
+| `2026-12/02.jsonl` | 7,487 | 12-02 09:00 | 12-03 08:58 |
+| `2026-12/03.jsonl` | 73 | 12-03 09:00 | 12-03 09:48 |
+
+- 지금 서버(PID 45637)는 12-03 09:48:25 에 켜졌다. 그 전 시작 기록은 `masc-start-20261202T184601Z.log`(12-03 03:46 KST)다.
+- #56530 은 12-02 21:03Z(12-03 06:03 KST)에 병합됐다. 09:48 빌드가 #56530 을 담은 첫 운영 빌드다.
+- 31줄은 TUI decoder(`wire_runtime.ml` `decode_account_usage`)가 아는 값만 쓴다. `person_scoped` 와 `not_reported_since_start` 도 아는 값이다.
+- 대시보드도 같은 route 를 읽는다.
+  - Quotas(`dashboard/src/workspaces/runtime/quotas-tab.ts`)는 두 route 를 다 읽는다.
+  - 개인 Keeper 화면(`personal-keepers-workspace.ts`)은 `provider-accounts` 를 읽는다.
+
+## 2. 원인
+
+### 2.1 다계정이 모든 서버의 모양이 됐다
+
+`server_accounts.ml:660` 이 서버 시작 때 `Runtime_account_access.Multi_account` 를 publish 한다. #56530 뒤로 서버에는 다른 모양이 없다. `Host_tool` 은 CLI 도구(`bin/masc_cli_antigravity.ml`, `bin/fusion_run.ml` 등)만 publish 한다. 그래서 서버 프로세스에서 `is_multi_account ()` 는 늘 참이다.
+
+### 2.2 세 자리가 운영자 계정도 사람 계정처럼 다룬다
+
+| 자리 | 하는 일 | `is_multi_account ()` 가 참이면 |
+|---|---|---|
+| `runtime_provider_usage_window.ml:1596` `is_person_or_multi_account_scope` | `record`(1605)와 `restore`(1645)의 조건 | 모든 scope 의 보고를 버린다. 시작할 때 디스크 기록도 읽지 않는다. |
+| `runtime_provider_usage_read.ml:704` `http_read_of_runtime` | provider HTTP 사용량 읽기 | 모든 runtime 에서 `None` 이다. 읽기를 시작하지 않는다. |
+| `server_dashboard_runtime_resolved_json.ml:45` `runtime_credential_state` | 응답의 `credential_state` | 모든 runtime 이 `person_scoped` 다. key 가 없거나 설정이 빠진 runtime 도 가려진다. |
+
+Claude Code 의 `rate_limit_event` 도 `record` 를 지나므로 같이 버려진다.
+
+### 2.3 왜 이 조건이 들어갔나
+
+#53911(11-20 병합)의 목표는 이렇다. 사람의 turn 과 runtime 은 운영자의 사용량 파일과 한도 목록에 쓰지 않는다. 그때 다계정 설치는 사람 Keeper 가 도는 따로 된 모양이었다. 그래서 설치 모드 하나로 막았다.
+
+그 뒤 두 변경이 전제를 바꿨다.
+
+- #56523: 다계정 설치에서 운영자 Keeper 와 사람 Keeper 가 같이 돈다.
+- #56530: 모든 서버가 다계정이다.
+
+이제 다계정 설치에도 운영자 계정이 있다. 그런데 세 자리는 여전히 설치 모드로 가른다.
+
+### 2.4 계정 화면이 빈 이유
+
+`@` 계정 화면은 `/api/v1/auth/provider-accounts` 를 읽는다. 이 route 는 로그인한 사람이 `.masc/accounts/` 아래에 가진 provider 계정만 준다. 운영자 계정 31개는 runtime.toml 에 선언돼 있어서 목록이 0개다. 바꾸거나 지우거나 자세히 볼 줄이 없다.
+
+`K`(키 추가)와 `l`(로그인)은 열린다. 하지만 거기서 만드는 것은 사람 계정이다. Keeper 가 쓰는 운영자 계정이 아니다.
+
+Quotas 줄 이름은 `account:1`~`account:31` 이다(`server_dashboard_runtime_resolved_json.ml:526`). 공개 읽기 문서라서 계정 home 과 key 파일 경로를 숨긴 것이다. 그래서 admin 도 어느 줄이 어느 계정인지 모른다.
+
+## 3. 목표와 비목표
+
+목표:
+
+- G1. runtime.toml 이 선언한 운영자 계정의 한도를 다시 기록하고, 시작할 때 복원하고, HTTP 로 읽는다.
+- G2. admin 은 Quotas 의 각 줄이 어느 계정인지 안다.
+- G3. admin 은 계정 화면에서 운영자 계정을 보고, 추가·변경·삭제한다.
+
+비목표:
+
+- 사람 계정 한도를 운영자 장부에 기록하지 않는다. #53911 과 #56432 의 경계를 그대로 둔다.
+- admin 이 아닌 멤버에게 운영자 계정 이름을 보여 주지 않는다.
+- 새 상태나 Gate 를 더하지 않는다.
+- Keeper build 정리와 Librarian Memory writer 는 다루지 않는다(§8).
+
+## 4. 설계
+
+### 4.1 주인은 계정이 말한다
+
+사람 계정을 가르는 판정은 이미 있다.
+
+| 입력 | 판정 |
+|---|---|
+| quota scope 의 credential 경로 | `Runtime_account_access.is_person_home path` (`Layout.under_persons`) |
+| runtime execution | `Runtime_execution.is_person_execution` |
+| Agent_core 의 sealed credential | `Runtime_account_access.is_person_api`, `api_credential_kind = Person_scoped` |
+
+세 자리에서 `|| Runtime_account_access.is_multi_account ()` 를 지운다. `is_person_or_multi_account_scope` 는 `is_person_scope` 가 된다. 운영자 계정은 단일 사용자 서버 때와 같은 길로 간다. 사람 계정은 지금처럼 버린다.
+
+이 설계는 한 가지를 전제한다. 사람이 쓰는 credential 은 늘 사람 scope 로 들어온다. #56432 는 고른 credential 로 scope 를 정하고, 사람 계정은 `.masc/accounts/` 아래 home 을 갖는다. 2층 시험이 이 전제를 고정한다(§6).
+
+`is_multi_account ()` 를 쓰는 다른 자리는 그대로 둔다. 인증, MCP transport, internal keeper token 같은 자리는 정말 다계정 RBAC 를 묻는다.
+
+### 4.2 누가 보나
+
+`/api/v1/runtime/resolved` 는 `Server_route.Public_read` 다. 지금은 계정 이름 없이 `account:N` 만 보낸다. 다음 둘 중 하나를 고른다(§9 열린 질문 2).
+
+- (A, 추천) 공개 문서에서 `provider_usage_windows` 를 뺀다. admin route `GET /api/v1/runtime/accounts` 를 새로 둔다.
+  - 권한은 `Token_permission CanAdmin` 이다. `/api/v1/runtime/config/raw` 와 같다.
+  - 계정마다 계정 이름(runtime.toml 의 provider 키), provider, 그 계정을 쓰는 runtime 과 Keeper 를 준다.
+  - credential 종류(file·env·inline 가운데 무엇인지)와 `credential_state`, 한도 window 도 준다. credential 값은 보내지 않는다.
+  - TUI 와 대시보드는 admin 일 때 이 route 를 읽는다. 다른 멤버의 Quotas 에는 "운영자 계정 한도는 admin 만 봅니다" 한 줄이 보인다.
+- (B) 공개 문서 안에서 role 마다 다르게 투영한다. 지금 Public_read handler 는 호출자를 받지 않는다. route 배선부터 바꿔야 한다.
+
+(A)를 추천한다. 공개 문서는 누가 읽든 같고, 사적인 내용은 권한이 있는 route 하나에만 있다.
+
+### 4.3 계정 화면
+
+- admin 이 `@` 를 열면 두 묶음이 보인다. 「내 계정」은 지금의 provider-accounts 다. 「운영자 계정」은 §4.2 route 다.
+- 운영자 계정 줄에서 Enter 를 누르면 자세히 보기가 열린다. 한도 window, 이 계정을 쓰는 runtime 과 Keeper, credential 상태가 나온다.
+- 추가·변경·삭제는 runtime.toml 을 고친다. 운영 값은 TOML 에 둔다는 원칙을 따른다.
+  - 쓰기는 기존 `POST /api/v1/runtime/config/raw/preview` 와 `POST /api/v1/runtime/config/raw`(CanAdmin)로 한다.
+  - 바뀐 TOML 을 먼저 보여 주고, 확인을 받은 뒤 쓴다. 쓰기는 `runtime_config_write` audit 에 남는다.
+- key 값은 TOML 에 inline 으로 넣지 않는다. 파일에 쓰고 TOML 은 그 파일을 가리킨다. 파일 위치는 §9 열린 질문 3 이다.
+
+## 5. 층
+
+| 층 | 바꾸는 것 | 사용자에게 보이는 것 |
+|---|---|---|
+| 1 | §4.2 admin route. 공개 문서에서 `provider_usage_windows` 를 뺀다. TUI 와 대시보드가 admin route 를 읽는다. | Quotas 줄에 계정 이름이 붙는다. 한도는 아직 비어 있다. |
+| 2 | §4.1 세 자리에서 `is_multi_account ()` 를 지운다. | 운영자 계정 한도가 다시 찬다. 재시작 뒤 디스크 기록도 읽는다. |
+| 3 | §4.3 계정 화면의 운영자 계정 묶음과 자세히 보기 | `@` 에서 운영자 계정이 보인다. |
+| 4 | §4.3 추가·변경·삭제 | `@` 에서 runtime.toml 을 고친다. |
+
+1층을 2층보다 먼저 둔다. 2층만 먼저 병합하면 운영자 한도가 공개 문서로 나간다. 지금 `~/me` 에는 사람이 한 명이라 위험은 작지만, 순서를 바꿀 이유도 없다.
+
+## 6. 검증
+
+2층 시험은 `Multi_account` 를 publish 한 상태에서 본다.
+
+- 운영자 TOML scope 의 보고는 기록되고, `restore` 로 돌아온다.
+- `.masc/accounts/<id>/` home 을 가진 사람 scope 의 보고는 버려진다.
+- 운영자 runtime 의 `http_read_of_runtime` 은 `Some` 이고, 사람 runtime 은 `None` 이다.
+- 운영자 runtime 의 `credential_state` 는 `configured`·`missing` 같은 실제 상태다. 사람 runtime 은 `person_scoped` 다.
+
+1층 시험:
+
+- admin 이 아닌 세션은 admin route 에서 403 을 받는다.
+- 공개 문서에 `provider_usage_windows` 키가 없다.
+
+운영 확인(배포 뒤):
+
+- `provider_usage_history/2026-12/<날짜>.jsonl` 에 새 관측이 쌓인다.
+- admin route 에서 `state=reported` 인 계정 수가 0 보다 크다. §1 의 진단 스크립트로 센다.
+
+## 7. 위험
+
+- 사람 credential 이 운영자 scope 로 들어오면 사람 사용량이 운영자 장부에 섞인다. #53911 이 막으려던 것이다.
+  - credential 경로가 없는 scope(`Provider_row`, `Credential_env`)는 운영자로 본다. 사람 계정이 이 scope 로 들어오는 길이 없는지 2층에서 확인한다.
+  - 리뷰에서 credential 선택 → 호출 → 보고 경로를 다시 본다.
+- 2층은 시작할 때 디스크 기록을 복원한다. 12-03 09:48 까지의 관측이 돌아온다. 오래된 window 는 `observed_at` 으로 나이를 보인다.
+- 1층은 공개 문서의 모양을 바꾼다. 공개 문서의 `provider_usage_windows` 를 읽는 곳이 TUI 와 대시보드뿐인지 1층에서 다시 센다.
+
+## 8. 같은 조건이 끈 다른 기능 (범위 밖)
+
+같은 `is_multi_account ()` 조건이 아래 둘도 끈다. 둘 다 09:48 부터 모든 서버에서 돌지 않는다. 실제로 무엇이 깨졌는지는 아직 재지 않았다(확인 필요).
+
+- Keeper build 정리: `server_bootstrap_maintenance.ml:466-470`, `server_keeper_build_maintenance.ml:167`. `docs/design/multi-account-host-maintenance.md` 는 다른 사람 home 을 돌지 않으려고 껐다고 적는다.
+- Librarian Memory writer pulse: `server_bootstrap_maintenance.ml:872`.
+
+재 보고 깨졌으면 따로 이슈로 연다.
+
+## 9. 열린 질문
+
+1. 운영자 계정 한도를 admin 에게만 보일까, 모든 멤버에게 보일까. 추천은 admin 만이다.
+2. admin 읽기를 새 route 로 둘까(A), 공개 문서를 role 별로 다르게 투영할까(B). 추천은 A 다.
+3. 계정 화면에서 운영자 key 를 추가하면 key 파일을 어디에 둘까. `.masc/accounts/` 아래는 안 된다. #56530 뒤로 `check_key_file_before_capture` 가 그곳의 host key 선언을 거절한다.

@@ -530,7 +530,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     const selection = memorySelection.dated ?? (periodRelation ? rememberRelationRevision(periodRelation) : null)
     if (!selection) return null
     if (selection.origin === 'claim-date' && !selectedClaim) return null
-    if (selection.origin === 'reply-link' && selection.event.currentClaimId !== null && !selectedClaim) return null
+    if (selection.origin === 'reply-link') return selection.event.currentClaimId !== null && !selectedClaim ? null : selection
     const { event, snapshot } = selection
     const inWindow = event.seq !== null || snapshot === diffData
       ? chronology?.events.find((current) => sameChronicleRecord(event, current))
@@ -845,6 +845,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
           claims=${world?.claims ?? []} onOpenChange=${openLinkedChange}
           onOpenClaim=${() => {
             if (!linkedClaim) return
+            revealedLinkedEvent.current = linkedEvent
             setMemorySelection((selection) => ({ ...selection, claimId: linkedClaim.claimId }))
             focusGraphClaim(linkedClaim.claimId)
           }}

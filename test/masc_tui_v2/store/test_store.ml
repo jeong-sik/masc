@@ -26680,6 +26680,13 @@ let test_slash_popup_keeps_draft_arguments () =
         | _ -> None)
       (Cmd.flatten cmds)
   in
+  let text = "/tools\tfu" in
+  let completed, _ =
+    Update.step ~now:t0 (draft text ~cursor:(String.length text))
+      (Msg.Key_event (key Keymap.Input.Tab))
+  in
+  Alcotest.(check string) "Tab completes a pasted tab-separated argument"
+    "/tools full" (Drafts.current_draft completed.drafts).text;
   let at_word = draft "/down alpha" ~cursor:5 in
   (match Composer_popup.resolve at_word with
    | Composer_popup.Composer_popup_slash _ -> ()

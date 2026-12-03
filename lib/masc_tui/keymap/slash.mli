@@ -1,5 +1,4 @@
-(** Converged 36 orthogonal slash commands with strict typed parsing, fuzzy
-    filtering, and prefix completion.
+(** Parse slash commands and complete partially typed drafts.
 
     Strict parse contract ([constitution.xml#strict_parse_no_default]):
     unknown commands or invalid enum arguments always return [Error _] and
@@ -287,6 +286,15 @@ val names_unlisted_command : string -> bool
     {!all} does not list. The composer popup asks it with the whole draft, so
     a cursor inside the word cannot open a popup of listed commands in its
     place. *)
+
+type completion_prefix =
+  | Command_word of string
+  | Command_argument of { command : string; argument : string }
+
+val completion_prefix : string -> completion_prefix
+(** The word before the cursor retains its spelling. After a space or tab,
+    [command] is lowercase and [argument] is the trimmed text after it.
+    An empty argument starts completion for that command. *)
 
 val complete : prefix:string -> string list
 (** Return matching completion candidates for a partial slash input, including

@@ -46,16 +46,9 @@ type t =
 let slash_spec_takes_arg (spec : Slash.spec) = Option.is_some spec.arg_hint
 
 let slash_draft_arguments trimmed =
-  let len = String.length trimmed in
-  let rec first_blank i =
-    if i >= len then None
-    else match trimmed.[i] with ' ' | '\t' -> Some i | _ -> first_blank (i + 1)
-  in
-  match first_blank 0 with
-  | None -> None
-  | Some i ->
-      let rest = String.trim (String.sub trimmed i (len - i)) in
-      if String.equal rest "" then None else Some rest
+  match Slash.completion_prefix trimmed with
+  | Slash.Command_word _ | Slash.Command_argument { argument = ""; _ } -> None
+  | Slash.Command_argument { argument; _ } -> Some argument
 
 (* Enter on the command popup. The popup ranks commands by the text before
    the cursor, so with the cursor inside the draft's first word its highlight
@@ -358,11 +351,9 @@ let resolve (m : Model.t) : t =
       && (not (String.contains text '\n'))
       && cursor > leading_spaces
     then
-      let prefix_trimmed = trim_left prefix in
-      let pt_len = String.length prefix_trimmed in
-      match String.index_opt prefix_trimmed ' ' with
-      | None ->
-          let query = String.sub prefix_trimmed 1 (max 0 (pt_len - 1)) in
+      match Slash.completion_prefix prefix with
+      | Slash.Command_word word ->
+          let query = String.sub word 1 (String.length word - 1) in
           (* The cursor can sit inside the word, so the prefix alone may not
              spell an unlisted command that the whole draft does. *)
           let specs =
@@ -384,14 +375,7 @@ let resolve (m : Model.t) : t =
               specs
           in
           menu slash ~query ~context:(Drafts.Slash_command query) items
-      | Some sp -> (
-          let cmd_tok =
-            String.lowercase_ascii (String.sub prefix_trimmed 0 sp)
-          in
-          let arg_raw =
-            String.trim
-              (String.sub prefix_trimmed (sp + 1) (pt_len - sp - 1))
-          in
+      | Slash.Command_argument { command = cmd_tok; argument = arg_raw } -> (
           match
             List.find_opt
               (fun (s : Slash.spec) ->

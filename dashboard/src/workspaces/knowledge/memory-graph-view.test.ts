@@ -627,7 +627,9 @@ describe('MemoryGraphView', () => {
     expect(document.activeElement).toBe(canvas)
     const node = canvas.querySelector('[data-testid="mg-node"][aria-label*="Keyboard-accessible memory"]')!
     expect(node).not.toBeNull()
-    act(() => node.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    act(() => {
+      node.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
     expect(canvas.querySelector('.mg-atlas-context-light')).not.toBeNull()
     act(() => {
       for (let step = 0; step < 2; step++)

@@ -1041,6 +1041,78 @@ let dispatch_account_overlay_key ~now (m : Model.t)
             warn ~ko:"이 계정의 runtime 을 설정한 로그인 integration 이 없습니다"
               ~en:"No setup integration configures this account's runtimes"
       in
+      (* An operator account is removed from runtime.toml in two steps:
+         [/api/v1/setup/accounts/removal] answers what the removal changes at
+         a revision, and [remove] commits it only at that revision; RFC
+         operator-quota-under-accounts §4.3. [d] on the account's row opens
+         its detail with that answer, and [d] again in the detail removes it. *)
+      let remove_operator_account (acct : Wire_runtime.account_usage) =
+        let warn ~ko ~en =
+          (Model.with_toast ~now ~level:Model.Toast_warning (Say.make ~ko ~en) m, [])
+        in
+        let send req removal_phase =
+          match Rbac_policy.decide_post m.auth_session req with
+          | Rbac.Denied reason ->
+              ( Model.with_toast ~now ~level:Model.Toast_warning
+                  (Rbac.deny_reason_say reason) m
+              , [] )
+          | Rbac.Allowed ->
+              let account =
+                Option.value ~default:m.account
+                  (Account_store.open_operator_detail
+                     ~rows:(Operator_accounts.visible_rows m) m.account)
+              in
+              ( {
+                  m with
+                  account =
+                    {
+                      account with
+                      operator_removal =
+                        Some
+                          { Account_store.removal_scope_id = acct.scope_id; removal_phase };
+                      scroll_offset = 0;
+                    };
+                }
+              , [ Cmd.Http_post { epoch = m.epoch; req } ] )
+        in
+        match Operator_accounts.removal_of m acct with
+        | None -> (
+            match Operator_accounts.removal_target acct with
+            | Operator_accounts.Remove_provider integration_id ->
+                send
+                  (Cmd.Post_setup_account_removal_preview
+                     { scope_id = acct.scope_id; integration_id })
+                  Account_store.Removal_reading
+            | Operator_accounts.Remove_by_key ->
+                warn ~ko:"API 키 계정은 여기서 지우지 않습니다 ([u] 운영자 키)"
+                  ~en:"An API key account is not removed here (use [u] for its key)"
+            | Operator_accounts.Remove_shared_login providers ->
+                let names = String.concat ", " providers in
+                warn
+                  ~ko:("provider 여럿이 이 로그인을 같이 써서 여기서 지우지 않습니다: " ^ names)
+                  ~en:("Several providers share this sign-in, so it is not removed here: " ^ names)
+            | Operator_accounts.Remove_without_provider ->
+                warn ~ko:"이 계정에는 지울 provider 가 없습니다"
+                  ~en:"This account has no provider to remove")
+        | Some
+            (Account_store.Removal_read
+               ({ Wire_runtime.removal_state = Wire_runtime.Removal_removable _; _ } as
+                preview)) ->
+            send
+              (Cmd.Post_setup_account_remove
+                 {
+                   scope_id = acct.scope_id;
+                   integration_id = preview.Wire_runtime.removal_integration_id;
+                   revision = preview.Wire_runtime.removal_revision;
+                 })
+              (Account_store.Removal_removing preview)
+        | Some
+            ( Account_store.Removal_reading
+            | Account_store.Removal_removing _
+            | Account_store.Removal_read
+                { Wire_runtime.removal_state = Wire_runtime.Removal_refused _; _ } ) ->
+            (m, [])
+      in
       let require_ma_own_provider f =
         match Rbac.decide m.auth_session Rbac.Manage_own_provider with
         | Rbac.Allowed -> f ()
@@ -1169,30 +1241,33 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                               ~en:"No provider account selected")
                            m
                        , [] ))))
-    | Keymap.Input.Char "d" when is_printable_key norm ->
-        Some
-          (require_ma_own_provider (fun () ->
-               match
-                 Account_store.selected_provider_account
-                   ~rows:(Operator_accounts.visible_rows m) m.account
-               with
-               | Some { provider_account_id; integration_id; kind = Wire_account.Provider_key _; _ } ->
-                   Update_nav.open_inline_modal m
-                     (Nav.Ma_provider_key_remove_confirm
-                        { provider_account_id; integration_id })
-               | Some { kind = Wire_account.Provider_login; _ } ->
-                   ( Model.with_toast ~now ~level:Model.Toast_warning
-                       (Say.make
-                          ~ko:"API 키 계정만 삭제할 수 있습니다"
-                          ~en:"Only API-key provider accounts can be removed here")
-                       m
-                   , [] )
-               | None ->
-                   ( Model.with_toast ~now ~level:Model.Toast_warning
-                       (Say.make ~ko:"선택된 프로바이더 계정이 없습니다"
-                          ~en:"No provider account selected")
-                       m
-                   , [] )))
+    | Keymap.Input.Char "d" when is_printable_key norm -> (
+        match Operator_accounts.selected m with
+        | Some acct -> Some (remove_operator_account acct)
+        | None ->
+            Some
+              (require_ma_own_provider (fun () ->
+                   match
+                     Account_store.selected_provider_account
+                       ~rows:(Operator_accounts.visible_rows m) m.account
+                   with
+                   | Some { provider_account_id; integration_id; kind = Wire_account.Provider_key _; _ } ->
+                       Update_nav.open_inline_modal m
+                         (Nav.Ma_provider_key_remove_confirm
+                            { provider_account_id; integration_id })
+                   | Some { kind = Wire_account.Provider_login; _ } ->
+                       ( Model.with_toast ~now ~level:Model.Toast_warning
+                           (Say.make
+                              ~ko:"API 키 계정만 삭제할 수 있습니다"
+                              ~en:"Only API-key provider accounts can be removed here")
+                           m
+                       , [] )
+                   | None ->
+                       ( Model.with_toast ~now ~level:Model.Toast_warning
+                           (Say.make ~ko:"선택된 프로바이더 계정이 없습니다"
+                              ~en:"No provider account selected")
+                           m
+                       , [] ))))
     | Keymap.Input.Char "v" when is_printable_key norm ->
         Some
           (require_ma_own_provider (fun () ->
@@ -1277,11 +1352,17 @@ let dispatch_account_overlay_key ~now (m : Model.t)
           (fun account -> ({ m with account }, []))
           (Account_store.open_operator_detail
              ~rows:(Operator_accounts.visible_rows m) m.account)
-    | Keymap.Input.Escape when not (norm.mods.ctrl || norm.mods.alt) ->
-        Option.map
-          (fun account -> ({ m with account }, []))
-          (Account_store.close_operator_detail
-             ~rows:(Operator_accounts.visible_rows m) m.account)
+    | Keymap.Input.Escape when not (norm.mods.ctrl || norm.mods.alt) -> (
+        (* Esc first closes a removal shown in the detail, then the detail. *)
+        match
+          Option.bind (Operator_accounts.detail_account m) (Operator_accounts.removal_of m)
+        with
+        | Some _ -> Some ({ m with account = { m.account with operator_removal = None } }, [])
+        | None ->
+            Option.map
+              (fun account -> ({ m with account }, []))
+              (Account_store.close_operator_detail
+                 ~rows:(Operator_accounts.visible_rows m) m.account))
     | Keymap.Input.Char _
     | Keymap.Input.Enter
     | Keymap.Input.Tab

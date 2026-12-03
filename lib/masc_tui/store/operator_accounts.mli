@@ -21,6 +21,9 @@ val visible_rows : Model.t -> Account_store.account_row list
 (** The overlay's rows in order: the person's own provider accounts, then the
     operator accounts. *)
 
+val detail_account : Model.t -> Wire_runtime.account_usage option
+(** The operator account whose detail is open. *)
+
 val detail_open : Model.t -> bool
 
 val move : delta:int -> Model.t -> Account_store.t
@@ -55,6 +58,22 @@ val login_target :
   inventory:Wire_runtime.setup_inventory option ->
   Wire_runtime.account_usage ->
   login_target
+
+(** Which runtime.toml provider [d] removes for an operator account, through
+    [/api/v1/setup/accounts/removal] and [remove]. Only an official client
+    sign-in is removed there. *)
+type removal_target =
+  | Remove_provider of string  (** the one provider signed in at this home *)
+  | Remove_by_key  (** an API key account, which that route does not remove *)
+  | Remove_shared_login of string list
+      (** several providers share the sign-in; one removal takes one *)
+  | Remove_without_provider
+
+val removal_target : Wire_runtime.account_usage -> removal_target
+
+val removal_of :
+  Model.t -> Wire_runtime.account_usage -> Account_store.removal_phase option
+(** The removal under way in this account's detail. *)
 
 val keepers_of :
   keepers:Wire_fleet.keeper_summary list ->

@@ -37,6 +37,13 @@ type cursor =
   | On_row of account_row
   | Operator_detail of string
 
+type removal_phase =
+  | Removal_reading
+  | Removal_read of Wire_runtime.account_removal_preview
+  | Removal_removing of Wire_runtime.account_removal_preview
+
+type operator_removal = { removal_scope_id : string; removal_phase : removal_phase }
+
 type t = {
   token_source : token_source;
   token_editor : token_editor;
@@ -47,6 +54,7 @@ type t = {
   last_verification : (string * Wire_account.account_verify_response) option;
   cursor : cursor option;
   scroll_offset : int;
+  operator_removal : operator_removal option;
 }
 
 let empty =
@@ -60,6 +68,7 @@ let empty =
     last_verification = None;
     cursor = None;
     scroll_offset = 0;
+    operator_removal = None;
   }
 
 let sanitize_token_chunk raw =
@@ -221,6 +230,7 @@ let purge_own_provider_data t =
     last_verification = None;
     cursor = None;
     scroll_offset = 0;
+    operator_removal = None;
   }
 
 let mark_stale t =
@@ -300,13 +310,25 @@ let open_operator_detail ~rows t =
   match effective_cursor ~rows t with
   | Some (Operator_detail _) -> Some t
   | Some (On_row (Operator_account scope_id)) ->
-      Some { t with cursor = Some (Operator_detail scope_id); scroll_offset = 0 }
+      Some
+        {
+          t with
+          cursor = Some (Operator_detail scope_id);
+          scroll_offset = 0;
+          operator_removal = None;
+        }
   | Some (On_row (Own_account _)) | None -> None
 
 let close_operator_detail ~rows t =
   match effective_cursor ~rows t with
   | Some (Operator_detail scope_id) ->
-      Some { t with cursor = Some (On_row (Operator_account scope_id)); scroll_offset = 0 }
+      Some
+        {
+          t with
+          cursor = Some (On_row (Operator_account scope_id));
+          scroll_offset = 0;
+          operator_removal = None;
+        }
   | Some (On_row _) | None -> None
 
 let operator_detail ~rows t =

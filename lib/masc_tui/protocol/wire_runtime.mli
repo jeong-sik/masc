@@ -1339,6 +1339,46 @@ val encode_setup_credential :
   provider_id:string -> secret:string -> source_revision:string ->
   ?expected_scope_id:string -> unit -> Yojson.Safe.t
 
+(** {1 Account removal ([/api/v1/setup/accounts/removal] and [remove])}
+
+    Removing an official-client account (a Claude Code, Codex or Antigravity
+    sign-in) from runtime.toml. The preview names what the removal changes at
+    one config revision; [remove] commits it only while the file is still
+    that revision. *)
+
+val setup_account_removal_path : string
+val setup_account_remove_path : string
+
+(** One thing a removal changes in runtime.toml. *)
+type account_removal_change =
+  | Removal_table of string  (** a table removed, by its header path *)
+  | Removal_lane_candidate of { lane : string; runtime : string }
+  | Removal_exact_lane_slot of { lane : string; runtime : string }
+  | Removal_media_override of { key : string; runtime : string }
+  | Removal_assignment of { keeper : string; runtime : string }
+      (** the Keeper now routes to the default *)
+
+type account_removal_state =
+  | Removal_removable of {
+      changes : account_removal_change list;
+      login_store : string option;
+          (** the sign-in's store, which stays on disk *)
+    }
+  | Removal_refused of string  (** why the server will not remove it *)
+
+type account_removal_preview = {
+  removal_integration_id : string;
+  removal_revision : string;
+  removal_state : account_removal_state;
+}
+
+val decode_account_removal_preview :
+  Yojson.Safe.t -> (account_removal_preview, string) result
+
+val encode_account_removal_preview : integration_id:string -> Yojson.Safe.t
+val encode_account_remove :
+  integration_id:string -> revision:string -> Yojson.Safe.t
+
 val clamp_setup_login_terminal_size :
   rows:int -> columns:int -> (int * int) option
 (** Clamp [(rows, columns)] to the server's PTY/VTE contract

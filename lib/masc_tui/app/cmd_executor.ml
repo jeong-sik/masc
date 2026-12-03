@@ -3304,6 +3304,15 @@ let execute_post t ~epoch req =
         | Cmd.Post_setup_account_key { integration_id; _ } ->
             let result = post_ack t ~path ~body in
             Some (Msg.Reply_setup_account_key { integration_id; result })
+        | Cmd.Post_setup_account_removal_preview { scope_id; _ } ->
+            let result =
+              post_and_decode t ~path ~body
+                ~decode:Wire_runtime.decode_account_removal_preview
+            in
+            Some (Msg.Reply_setup_account_removal_preview { scope_id; result })
+        | Cmd.Post_setup_account_remove { scope_id; _ } ->
+            let result = post_ack t ~path ~body in
+            Some (Msg.Reply_setup_account_remove { scope_id; result })
         | Cmd.Post_ma_setup_account_key { integration_id; _ } ->
             let result =
               post_and_decode t ~path ~body

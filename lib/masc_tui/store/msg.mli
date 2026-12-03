@@ -436,6 +436,14 @@ type http_reply =
       integration_id : string;
       result : (unit, http_error) result;
     }
+  | Reply_setup_account_removal_preview of {
+      scope_id : string;
+      result : (Wire_runtime.account_removal_preview, http_error) result;
+    }
+  | Reply_setup_account_remove of {
+      scope_id : string;
+      result : (unit, http_error) result;
+    }
   | Reply_runtime_probe of
       (Wire_runtime.runtime_probe_snapshot, http_error) result
   | Reply_exact_lane_runs of

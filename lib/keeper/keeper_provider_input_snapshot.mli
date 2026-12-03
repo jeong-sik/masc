@@ -70,7 +70,8 @@ val bind_world_recall :
     System context in the request's trailing carrier group. *)
 
 val world_recall_fact_to_json :
-  include_claim:bool -> Keeper_workspace_memory_host_recall.delivered_fact -> Yojson.Safe.t
+  include_details:bool -> Keeper_workspace_memory_host_recall.delivered_fact -> Yojson.Safe.t
+(** Details include the captured claim and the recorded selection use, if known. *)
 
 type t =
   { keeper : string

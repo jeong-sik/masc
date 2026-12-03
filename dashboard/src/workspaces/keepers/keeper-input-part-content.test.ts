@@ -113,14 +113,20 @@ function currentMemory(overrides: Record<string, unknown> = {}) {
   }
 }
 
-function capturedSearch(matches: readonly unknown[], receipt?: string, contentMatches: readonly unknown[] | null = matches) {
-  const payload = { query: '공차', source: 'all', matches, retrieval_id: receipt }
+function capturedSearch(
+  matches: readonly unknown[],
+  receipt?: string,
+  contentMatches: readonly unknown[] | null = matches,
+  overrides: { readonly result?: Record<string, unknown>; readonly block?: Record<string, unknown> } = {},
+) {
+  const payload = { query: '공차', source: 'all', matches, match_count: matches.length, retrieval_id: receipt, ...overrides.result }
+  const toolCallId = 'captured-search-call'
   const text = JSON.stringify({
-    role: 'tool',
+    role: 'tool', tool_call_id: toolCallId,
     content_blocks: [{
-      type: 'tool_result',
+      type: 'tool_result', tool_use_id: toolCallId, is_error: false,
       ...(contentMatches === null ? {} : { content: JSON.stringify({ ...payload, matches: contentMatches }) }),
-      tool_result_json: payload,
+      tool_result_json: payload, ...overrides.block,
     }],
   })
   const part: ProviderInputPart = {
@@ -610,6 +616,53 @@ describe('captured memory input evidence', () => {
     expect(within(history!).getByText('앞선 대화의 공차 문의')).toBeTruthy()
     expect(within(unknown!).getByText(/여전히 확인 가능한 기록/)).toBeTruthy()
     expect(view.getByText('캡처 원문').nextElementSibling?.textContent).toBe(capture.text)
+  })
+
+  it('shows the effective search and returned order from captured text without treating stored candidates as matches', () => {
+    const matches = [currentMemory(), currentMemory({ text: '초기 공차는 8397µs입니다.' })]
+    const capture = capturedSearch(matches, retrievalId, matches, {
+      result: { source: 'current', total_candidates: 250, truncated: true, source_verification: {
+        status: 'incomplete', deferred_sources: [{ source_path: 'private/deferred.txt' }],
+      } },
+      block: { tool_result_json: undefined },
+    })
+    const view = render(html`<${KeeperInputPartContent} part=${capture.part} text=${capture.text} capturedReply=${capturedReply} />`)
+    expect(view.getByText('검색어').nextElementSibling?.textContent).toBe('공차')
+    expect(view.getByText('검색 범위').nextElementSibling?.textContent).toBe('현재 기억')
+    expect(view.getByText('이 요청의 반환 건수').nextElementSibling?.textContent).toBe('2건')
+    expect(view.getByText('다음 페이지에 검색 결과가 더 있습니다.')).toBeTruthy()
+    expect(view.getByText('일부 원자료를 확인할 수 없어 관련 결과를 반환하지 못했습니다.')).toBeTruthy()
+    const results = within(view.getByRole('list', { name: '기억 검색 반환 순서' })).getAllByRole('listitem')
+    expect(results.map(row => row.querySelector('p')?.textContent)).toEqual(matches.map(match => match.text))
+    expect(view.queryByText('250건')).toBeNull()
+    expect(view.queryByText('private/deferred.txt')).toBeNull()
+  })
+
+  it('shows a captured query that returned no hits', () => {
+    const capture = capturedSearch([], undefined, [], { result: { source: 'history', no_match: true } })
+    const view = render(html`<${KeeperInputPartContent} part=${capture.part} text=${capture.text} />`)
+    expect(view.getByText('검색 범위').nextElementSibling?.textContent).toBe('대화 기록')
+    expect(view.getByText('이 요청의 반환 건수').nextElementSibling?.textContent).toBe('0건')
+    expect(view.queryByRole('list', { name: '기억 검색 반환 순서' })).toBeNull()
+  })
+
+  it('keeps readable memory text without describing searches from a missing or disagreeing capture', () => {
+    const matches = [currentMemory()]
+    const mirrorOnly = capturedSearch(matches, retrievalId, null)
+    const wrongToolCall = capturedSearch(matches, retrievalId, matches, { block: { tool_use_id: 'other-call' } })
+    const divergent = capturedSearch(matches, retrievalId, [currentMemory({ text: '다른 공차 기록' })])
+    const wrongCount = capturedSearch(matches, retrievalId, matches, { result: { match_count: 3 } })
+    const unknownScope = capturedSearch(matches, retrievalId, matches, { result: { source: 'unsupported' } })
+    const duplicateQuery = capturedSearch(matches, retrievalId, matches, { block: {
+      content: `{"query":"오래된 문구","query":"공차","source":"all","matches":${JSON.stringify(matches)},"match_count":1}`,
+    } })
+    const view = render(html`<${KeeperInputPartContent} ...${mirrorOnly} capturedReply=${capturedReply} />`)
+    for (const capture of [mirrorOnly, wrongToolCall, divergent, wrongCount, unknownScope, duplicateQuery]) {
+      view.rerender(html`<${KeeperInputPartContent} ...${capture} capturedReply=${capturedReply} />`)
+      expect(view.queryByText('검색어')).toBeNull()
+      expect(view.queryByText('이 요청의 반환 건수')).toBeNull()
+      expect(view.getByText('정정한 공차는 9121µs입니다.')).toBeTruthy()
+    }
   })
 
   it('shows the selected observation and leaves an absent or malformed version unrecorded', () => {

@@ -575,7 +575,7 @@ let read_captured_world ~config ~keeper ~turn_ref ~index ~can_read_source ~origi
   | World_recall, Capture ->
     let* facts = read_world_recall ~config ~keeper ~turn_ref ~index in
     Ok (world_capture_json ~schema:"masc.reply-automatic-world-recall.v1" ~turn_ref ~index
-      [ "facts", `List (List.map (Snapshot.world_recall_fact_to_json ~include_claim:true) facts) ])
+      [ "facts", `List (List.map (Snapshot.world_recall_fact_to_json ~include_details:true) facts) ])
   | World_fact, Evidence { fact_id; evidence } ->
     let* fact = read_world_fact ~config ~keeper ~turn_ref ~index in
     if not (String.equal fact_id fact.fact_id) then Error Not_found
@@ -585,7 +585,7 @@ let read_captured_world ~config ~keeper ~turn_ref ~index ~can_read_source ~origi
     match List.find_opt (fun (fact : Keeper_workspace_memory_host_recall.delivered_fact) ->
       String.equal fact_id fact.fact_id) facts with
     | None -> Error Not_found
-    | Some { fact_id; claim; revision; updated_seq } ->
+    | Some { fact_id; claim; revision; updated_seq; selection_use = _ } ->
       read_evidence { fact_id; claim; revision; updated_seq } evidence
 ;;
 

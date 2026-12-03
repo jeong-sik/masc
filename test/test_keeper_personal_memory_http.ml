@@ -1189,7 +1189,8 @@ let test_automatic_world_recall () =
   let claim = "Retained rotor tolerance is 8397 microseconds" in
   let fact : Keeper_workspace_memory_host_recall.delivered_fact =
     { fact_id = World_memory_types.fact_id_of_claim ~scope:"workspace" ~claim
-    ; claim; revision = 2; updated_seq = 3 } in
+    ; claim; revision = 2; updated_seq = 3
+    ; selection_use = Some Keeper_workspace_memory_selection.For_current_decision } in
   let system_text = "Host state with the captured selection. " ^ claim in
   let message = Agent_core.Agent_turn.make_system_context_message system_text in
   let caller = Agent_core.Types.text_message User "Read the rotor tolerance" in
@@ -1204,6 +1205,7 @@ let test_automatic_world_recall () =
       ~runtime_profile:"local" ~wire ~reply_request_node_id ~automatic_memory_digest:None
       ~automatic_world_recall:recall ~system_prompt:"fixture system" ~messages ~tools:[]
   in
+  write 6 { fact with selection_use = None } (Some "native-world-recall-no-use");
   write 7 fact (Some "native-world-recall-reply");
   write 8 fact None;
   let turn_ref turn = Ids.Turn_ref.make ~trace_id ~absolute_turn:turn in
@@ -1222,15 +1224,20 @@ let test_automatic_world_recall () =
   check_status "caller cannot supply another revision" admin (endpoint 7 ^ "&revision=10") 400;
   let status, raw = get ~router ~headers:admin (endpoint 7) in
   check int "bound World recall" 200 status;
-  let expected = `Assoc
+  let expected_capture turn use = `Assoc
     [ "schema", `String "masc.reply-automatic-world-recall.v1"
-    ; "turn_ref", Ids.Turn_ref.to_yojson (turn_ref 7)
+    ; "turn_ref", Ids.Turn_ref.to_yojson (turn_ref turn)
     ; "index", `Int 2
     ; "facts", `List [ `Assoc
-        ["fact_id", `String fact.fact_id; "revision", `Int 2; "updated_seq", `Int 3; "claim", `String claim] ]
+        (["fact_id", `String fact.fact_id; "revision", `Int 2; "updated_seq", `Int 3; "claim", `String claim]
+         @ Option.to_list (Option.map (fun use -> "selection_use", `String use) use)) ]
     ] in
-  check bool "captured World recall is readable without a World database" true
-    (Yojson.Safe.equal expected (json_body raw));
+  check bool "captured World recall exposes its selected use without a World database" true
+    (Yojson.Safe.equal (expected_capture 7 (Some "current_decision")) (json_body raw));
+  let status, raw = get ~router ~headers:admin (endpoint 6) in
+  check int "bound World recall without recorded use" 200 status;
+  check bool "the endpoint omits unavailable selection use" true
+    (Yojson.Safe.equal (expected_capture 6 None) (json_body raw));
   let history turn id = endpoint turn ^ "&view=history&fact_id=" ^ id in
   let other_id = World_memory_types.fact_id_of_claim ~scope:"workspace" ~claim:"other" in
   check_status "history rejects another fact in this captured carrier" admin (history 7 other_id) 404;

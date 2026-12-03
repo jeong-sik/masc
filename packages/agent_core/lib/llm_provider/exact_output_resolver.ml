@@ -224,6 +224,12 @@ let hash_parts parts =
   sha256 (Buffer.contents material)
 ;;
 
+let admission_account_material (config : PC.t) =
+  match config.max_concurrent_requests, config.admission_account with
+  | Some _, Some account -> [ "admission-account\000" ^ PC.Admission_account.to_string account ]
+  | None, _ | Some _, None -> []
+;;
+
 let valid_target_ref value =
   value <> ""
   && String.for_all
@@ -587,7 +593,7 @@ let canonical_catalog_evidence catalog model_entries target_declarations =
          ; binding.PC.base_url
          ; binding.PC.request_path
          ; Binding.option_int binding.PC.max_concurrent_requests
-         ]))
+         ] @ admission_account_material binding))
   in
   ("agent_core-exact-output-catalog-evidence-v5" :: providers) @ models @ targets
 ;;
@@ -911,6 +917,7 @@ let load_resolver_snapshot
               ; codec
               ; "content-type\000application/json"
               ]
+              @ admission_account_material projection_config
               @ List.map
                   (fun (name, value) -> "declared-header\000" ^ name ^ "\000" ^ value)
                   (Exact_output_declared_headers.to_list declared_headers)

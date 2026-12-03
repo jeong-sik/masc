@@ -5859,6 +5859,25 @@ let test_gemini_structural_sibling_rejects_before_outer_dispatch () =
   | Ok _ | Error _ -> fail "invalid Gemini schema lost typed candidate exhaustion"
 ;;
 
+let test_admission_account_belongs_to_the_frozen_exact_target () =
+  let fingerprints ?admission_account () =
+    with_bound_targets ?admission_account ~base_url:"https://exact-accounts.test"
+      ~body_timeout_s:2.0 (fun snapshot _ ->
+        EO.catalog_generation_fingerprint (EO.resolver_catalog_generation snapshot),
+        EO.catalog_evidence_sha256 (EO.resolver_catalog_evidence snapshot))
+  in
+  let named name = match Provider_config.Admission_account.of_string name with
+    | Ok account -> fingerprints ~admission_account:account ()
+    | Error detail -> fail detail
+  in
+  let initial = named "first-plan" in
+  check (pair string string) "the same pool has stable identities" initial (named "first-plan");
+  List.iter (fun (generation, evidence) ->
+    check bool "the target generation identifies its permit pool" false (String.equal (fst initial) generation);
+    check bool "the catalog evidence identifies the declared pool" false (String.equal (snd initial) evidence))
+    [ fingerprints (); named "second-plan" ]
+;;
+
 let check_bound_exact_waits_for_shared_provider_permit ?admission_account ?holder_key () =
   let (blocked, result, declared_limit), posts =
     with_server ~response:(openai_response {|{"name":"accepted"}|})
@@ -6986,6 +7005,8 @@ let () =
             "bound exact waits for shared provider permit"
             `Quick
             test_bound_exact_waits_for_shared_provider_permit
+        ; test_case "the frozen exact target includes its admission account" `Quick
+            test_admission_account_belongs_to_the_frozen_exact_target
         ; test_case "bound exact waits for the previous account key" `Quick
             test_bound_exact_waits_across_key_rotation
         ; test_case

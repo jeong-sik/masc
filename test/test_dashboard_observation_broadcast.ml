@@ -154,6 +154,162 @@ let test_canonical_keeper_commit_keeps_its_reader_scope () =
           | Some _ | None -> false) [first; second])))
 ;;
 
+let test_only_scheduled_writes_publish_schedule_notice () =
+  with_workspace (fun env state ->
+    let module Queue = Keeper_event_queue_persistence in
+    let base_path = (Mcp_server.workspace_config state).base_path in
+    let keeper_name = "scheduled-keeper" in
+    let occurrence_id = "schedule-due:fixture" in
+    let stimulus : Keeper_event_queue.stimulus =
+      { post_id = occurrence_id
+      ; urgency = Keeper_event_queue.Normal
+      ; arrived_at = 1234.5
+      ; payload = Schedule_due
+          { occurrence_id; schedule_instance_id = "fixture-instance"
+          ; schedule_id = "fixture-schedule"; due_at = 1200.0
+          ; payload_digest = "fixture-digest"; title = None
+          ; message = "Scheduled test wake"; result_delivery = None }
+      }
+    in
+    let enqueue stimulus =
+      match Queue.enqueue_stimulus_if_absent_result ~base_path ~keeper_name stimulus with
+      | Ok Enqueued -> ()
+      | Ok Already_present -> fail "test stimulus was already present"
+      | Error message -> fail message
+    in
+    let pending_selection ~keeper_name stimulus =
+      let selections = match Queue.pending_selections_result ~base_path ~keeper_name with
+        | Ok selections -> selections
+        | Error message -> fail message
+      in
+      match List.find_opt
+          (fun (item : Keeper_event_queue_state.pending_selection) -> item.source = stimulus)
+          selections with
+      | Some item -> item
+      | None -> fail "could not select the pending stimulus"
+    in
+    let fresh_transition = function
+      | Ok (Queue.Transition_applied receipt) -> receipt
+      | Ok (Queue.Transition_already_applied _) -> fail "test transition was already applied"
+      | Ok (Queue.Transition_committed_followup_failed { detail; _ }) | Error detail -> fail detail
+    in
+    let cancel ~keeper_name stimulus =
+      let selection = pending_selection ~keeper_name stimulus in
+      let cancellation : Queue.accepted_cancellation =
+        { source = stimulus
+        ; source_incarnation = selection.admitted_revision
+        ; operator_operation_id = "cancel-" ^ stimulus.post_id
+        ; reason = "test cancellation"
+        }
+      in
+      Queue.cancel_pending_accepted_result ~base_path ~keeper_name
+        ~applied_at:1237.0 ~cancellation ()
+      |> fresh_transition
+    in
+    let retire ~keeper_name (receipt : Keeper_event_queue_state.transition_receipt) =
+      match Keeper_reaction_ledger.project_event_queue_transition_outbox_result
+              ~base_path ~keeper_name ~expected_transition_id:receipt.transition_id with
+      | Ok () -> ()
+      | Error detail -> fail detail
+    in
+    (* An unrelated write can happen on the same Keeper while its scheduled
+       stimulus is still pending. That must not restart the Inbox page scan. *)
+    enqueue stimulus;
+    let ordinary : Keeper_event_queue.stimulus =
+      { post_id = "ordinary-stimulus"
+      ; urgency = Keeper_event_queue.Normal
+      ; arrived_at = 1235.0
+      ; payload = Bootstrap
+      }
+    in
+    let keys = List.map
+      (fun active_only ->
+        Server_dashboard_http_core_cache.scheduled_automation_cache_key ~base_path ~active_only)
+      [false; true] in
+    let delivered = Eio.Stream.create 1 in
+    Eio.Switch.run (fun sw ->
+      let notices = ref 0 in
+      let unsubscribe_commits = Commit.subscribe (function
+        | Workspace { payload = { topic = `Scheduled_automation; _ }; _ }
+        | Process `Scheduled_automation -> incr notices
+        | Workspace _ | Process _ -> ())
+      in
+      Eio.Switch.on_release sw unsubscribe_commits;
+      subscribe ~sw (fun event ->
+        match observation event with
+        | Some { topic = `Scheduled_automation; scope = `Workspace } ->
+            Eio.Stream.add delivered
+              (List.for_all (fun key -> Option.is_none (Dashboard_cache.peek key)) keys)
+        | Some _ | None -> ());
+      Broadcast.install ~state ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
+      Server_keeper_event_queue_broadcast.install ~sw;
+      Eio.Switch.on_release sw (fun () ->
+        Queue.install_state_change_observer (fun ~base_path:_ ~keeper_name:_ -> ());
+        Keeper_reaction_ledger.install_state_change_observer
+          (fun ~base_path:_ ~keeper_name:_ _ -> ()));
+      enqueue ordinary;
+      Keeper_reaction_ledger.record_event_queue_stimulus ~base_path ~keeper_name ordinary;
+      Keeper_reaction_ledger.record_event_queue_turn_started ~base_path ~keeper_name ordinary;
+      Keeper_reaction_ledger.record_event_queue_turn_finished ~base_path ~keeper_name
+        ~disposition:Keeper_reaction_ledger.Turn_disposition.Failed ordinary;
+      retire ~keeper_name (cancel ~keeper_name ordinary);
+      check int "ordinary queue and reaction writes do not publish a schedule notice" 0 !notices;
+      let expect_notice label write =
+        List.iter (fun key -> ignore (Dashboard_cache.get_or_compute key ~ttl:60.0
+          (Pool_work.cpu ~name:__FUNCTION__ (fun () -> `String "old schedule list")))) keys;
+        let result = write () in
+        check bool label true (Eio.Stream.take delivered);
+        result
+      in
+      expect_notice "scheduled stimulus retires both lists before the workspace notice"
+        (fun () -> Keeper_reaction_ledger.record_event_queue_stimulus ~base_path ~keeper_name stimulus);
+      expect_notice "scheduled turn start retires both lists before the workspace notice"
+        (fun () -> Keeper_reaction_ledger.record_event_queue_turn_started ~base_path ~keeper_name stimulus);
+      expect_notice "scheduled turn finish retires both lists before the workspace notice"
+        (fun () -> Keeper_reaction_ledger.record_event_queue_turn_finished ~base_path ~keeper_name
+          ~disposition:Keeper_reaction_ledger.Turn_disposition.Failed stimulus);
+      let target_keeper = "schedule-transfer-target" in
+      let selection = pending_selection ~keeper_name stimulus in
+      let target_trace_id = match Keeper_id.Trace_id.of_string "fixture-transfer-trace" with
+        | Ok trace_id -> trace_id
+        | Error message -> fail message
+      in
+      let transfer : Queue.accepted_transfer =
+        { source = stimulus
+        ; source_incarnation = selection.admitted_revision
+        ; operator_operation_id = "transfer-scheduled-stimulus"
+        ; from_keeper = keeper_name
+        ; to_keeper = target_keeper
+        ; target_trace_id
+        }
+      in
+      let transfer_receipt = expect_notice "scheduled transfer retires both lists at WAL commit"
+          (fun () ->
+            Queue.transfer_pending_accepted_result ~base_path ~keeper_name
+              ~applied_at:1236.0 ~transfer ()
+            |> fresh_transition) in
+      expect_notice "scheduled transfer publishes after the source outbox retires"
+        (fun () -> retire ~keeper_name transfer_receipt);
+      let project_transfer () =
+        match Queue.project_accepted_transfer_guarded_result
+                ~authorize_first_projection:(fun () -> Ok ())
+                ~after_commit:ignore ~base_path ~keeper_name:target_keeper ~transfer with
+        | Ok (Transfer_projection_result result) -> result
+        | Ok (First_projection_rejected _) -> fail "test transfer authorization was rejected"
+        | Error detail -> fail detail
+      in
+      let projected = expect_notice "first target admission retires both lists" project_transfer in
+      check bool "the first target admission projected the source" true (projected = Transfer_projected);
+      check bool "the same target binding is already projected" true (project_transfer () = Transfer_already_projected);
+      check int "a target admission replay stays quiet" 6 !notices;
+      let receipt = expect_notice "scheduled cancellation retires both lists at WAL commit"
+          (fun () -> cancel ~keeper_name:target_keeper stimulus) in
+      expect_notice "scheduled cancellation wakes readers again after ledger projection"
+        (fun () -> retire ~keeper_name:target_keeper receipt);
+      retire ~keeper_name:target_keeper receipt;
+      check int "each scheduled change publishes once and replay remains quiet" 8 !notices))
+;;
+
 let () = run "dashboard commit observation"
   ["production paths", [
     test_case "leaf commit retires the dependent REST cache" `Quick
@@ -163,5 +319,7 @@ let () = run "dashboard commit observation"
     test_case "real activity and sample commits wake their readers" `Quick
       test_actual_activity_and_runtime_sample_wake_their_readers;
     test_case "canonical Keeper row retains its scope" `Quick
-      test_canonical_keeper_commit_keeps_its_reader_scope]]
+      test_canonical_keeper_commit_keeps_its_reader_scope;
+    test_case "scheduled writes alone wake Inbox after cache invalidation" `Quick
+      test_only_scheduled_writes_publish_schedule_notice]]
 ;;

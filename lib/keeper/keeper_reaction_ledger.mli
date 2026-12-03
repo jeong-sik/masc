@@ -48,10 +48,10 @@ module Turn_disposition :
   end
 
 val install_state_change_observer :
-  (base_path:string -> keeper_name:string -> unit) -> unit
+  (base_path:string -> keeper_name:string -> stimulus_kind -> unit) -> unit
 (** Install the process-wide non-yielding observer invoked after a direct
     stimulus, turn-start or turn-finish row append succeeds, with the
-    workspace and Keeper the row belongs to. Observer failures are logged and
+    workspace, Keeper and stimulus kind of the row. Observer failures are logged and
     never change the already persisted ledger result. Transition-outbox
     reactions are followed by event-queue retirement persistence, whose own
     observer reports them. *)

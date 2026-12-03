@@ -1964,6 +1964,72 @@ describe('workspaces/work', () => {
     expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('Schedule Failure')
   })
 
+  it('updates the open Inbox after a scheduled Keeper turn fails', async () => {
+    let failedTurn = false
+    let scheduleReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/keepers/tool-approvals')) return jsonResponse({ pending: [] })
+      if (url.startsWith('/api/v1/keepers/asks')) return jsonResponse({ asks: [] })
+      if (url.startsWith('/api/v1/dashboard/gate')) {
+        return jsonResponse({ approval_queue: [], recent_resolved: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ goals: [], tasks: [] })
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation?active_only=false')) {
+        scheduleReads += 1
+        return jsonResponse({
+          status: 'ok', schedule_store_known: true, requests: [{
+            schedule_id: 'scheduled-turn', schedule_instance_id: 'scheduled-instance',
+            status: 'succeeded', payload_target: 'keeper:scheduled-keeper',
+            last_wake: { attempt_id: 'scheduled-attempt', status: 'succeeded', finished_at: 1200 },
+            keeper_reaction_evidence: failedTurn ? {
+              projection_status: 'matched_turn_finished', turn_finished_disposition: 'failed',
+              turn_finished_recorded_at: 1235,
+            } : { projection_status: 'matched_turn_started', turn_started_recorded_at: 1234 },
+          }],
+        })
+      }
+      return jsonResponse({})
+    })
+
+    let events!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({ start: (controller) => { events = controller } })
+    const observer = startObserverStream({
+      autoReconnect: false,
+      fetchImpl: async () => new Response(stream, { headers: observerHeaders }),
+    })
+    try {
+      await flushUi()
+      expect(observerConnected.value).toBe(true)
+      render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      await flushUi()
+      expect(scheduleReads).toBe(1)
+      expect(container.textContent).not.toContain('scheduled-turn')
+
+      failedTurn = true
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const notice = {
+        type: 'workspace_dataset_changed', dataset: 'dashboard_observation',
+        topic: 'scheduled_automation', scope: 'workspace', ts_unix: 1235,
+      }
+      events.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(notice)}\n\n`))
+      await Promise.resolve()
+      await Promise.resolve()
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+      await vi.advanceTimersByTimeAsync(450)
+      vi.useRealTimers()
+      await flushUi()
+
+      expect(scheduleReads).toBe(2)
+      expect(container.textContent).toContain('scheduled-turn')
+      expect(container.textContent).toContain('Keeper 턴 실패')
+    } finally {
+      vi.useRealTimers()
+      events.close()
+      await observer
+    }
+  })
+
   it('lists the Inbox queue longest wait first and says each row\'s wait', async () => {
     const nowSec = Date.now() / 1000
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {

@@ -25,7 +25,7 @@ related: []
 | 문 | 라우터가 핸들러를 부르기 전에 하는 권한 검사. 등록한 접근 종류(`Public_read`, `Permission` 등)가 정한다. `Always_public` 과 `Self_authenticated` 로 등록한 경로에는 문이 없다. 앞의 것은 아무도 판정하지 않고, 뒤의 것은 핸들러가 판정한다(`lib/http_server_eio.ml` `wrapped`, 소스) |
 | 고른 것 | 운영자가 읽어도 된다고 따로 적은 것 |
 | 실측 | 서버를 불러서 얻은 값 |
-| 소스 | main `997c288d9f51` 의 코드를 읽어서 얻은 값. 실행하지 않았다. §1.6~§1.8 은 main `30f433a6fcb6` 에서 읽었다 |
+| 소스 | main `997c288d9f51` 의 코드를 읽어서 얻은 값. 실행하지 않았다. §1.6~§1.9 는 main `30f433a6fcb6` 에서 읽었다 |
 | lane | 서버에 붙이는 도구의 통로. 이 RFC 에서는 브라우저 lane 하나를 말한다 |
 | Add-on | lane 에 붙는 패키지. 운영자가 `lane-addons/` 의 선언 파일로 켠다 |
 | task space | ego lite 가 Add-on 에 열어 주는 탭 묶음. 운영자의 ego 프로필 쿠키를 같이 쓴다(`lib/browser_capabilities.ml` 의 도구 설명) |
@@ -44,6 +44,8 @@ related: []
 - 바깥에서 닿는 길은 지금 `/mcp` 와 그 하위 경로뿐이다. 터널이 나머지 경로를 404 로 막는다(§1.7). E 와 D 를 쓰려면 터널 설정을 먼저 바꿔야 한다.
 - scratch 서버의 `/mcp` 에서 `Worker`(Service 자격)는 `status`·`tasks`·`who`·`messages`·`events`·wiki resource 와 World Memory resource(변경 이력은 뺀다)를 읽었고, `masc_wiki_*` 도구로 wiki 를 읽고 썼다. `claims` resource 는 World Memory 저장소 파일이 있으면 저장소를, 없으면 원장을 읽는다(소스). 원장을 읽을 때 `Worker` 는 claim 글과 충돌 설명, 뒷받침한 Keeper 이름을 받는다(§1.8). scratch 서버는 저장소가 생긴 뒤에 쟀고 저장소 쪽을 읽었다(`backend` 가 `sqlite_wal_mvcc`, 실측). `tools/list` 의 62개는 호출 범위가 아니다(실측, §1.7).
 - 같은 설치 바이너리로 띄운 두 번째 scratch 서버에서 `Worker` 는 Board 도 `/mcp` 로 읽고 썼다. 글쓴이는 인자가 아니라 자격 이름으로 기록됐고, 투표는 인자 `voter` 를 바꿔도 한 번만 셌다. `masc_board_delete` 는 거절됐다(실측, §1.7). `keeper_artifact_publish`·`keeper_artifact_read`·`keeper_artifact_draft` 는 `/mcp` 에서 거절된다(실측, §1.7).
+- 설치 바이너리로 띄운 셋째 scratch 서버(새 작업 폴더, 127.0.0.1:18953)에서는 계정 둘이 한 작업 폴더를 쓰는 모습을 쟀다. 새 작업 폴더의 첫 부팅이 로컬 operator 를 만들었다. 그 operator 로 로그인한 세션(이하 운영자 세션)과 Service 자격(`Worker`)이 Board 글과 wiki 페이지를 서로 읽었다(실측, §1.9).
+- artifact 는 운영자가 올려 공유를 켜면 자격 없는 GET 이 200 이고, 끄면 다시 401 이다. Service 자격은 공유된 것도 403 이라서, 링크를 읽는 쪽이 Service 자격을 붙이면 안 된다(실측, §1.9). publish 응답의 `url` 은 API 경로가 아니라 dashboard 주소이고, 바깥 사람이 그 주소로 보는지는 재지 않았다(§1.9).
 - 사용자가 정할 것은 §6 에 넷이다. 1번은 2026-12-03 에 정해졌다(필요가 보일 때 연다).
 
 ## 1. 지금
@@ -51,7 +53,7 @@ related: []
 2026-12-03 에 main `997c288d9f51` 의 소스와 `~/me` 서버(0.83.26, 127.0.0.1:8935)로 쟀다.
 역할 표는 `permissions_for_role` 에서 읽었다. 경로 표는 `Server_route` 등록 호출 411곳(파일 53개)을 읽는 스크립트로 만들었다. 서버는 `curl` 로 불러 상태 코드만 봤다. 스크립트와 결과는 PR 본문에 있다.
 코드를 읽은 값은 먼저 main `a406ec48061b` 에서 읽었다. 그 뒤 main 이 23 commit 움직여서, 이름을 적은 `.ml`·`.mli` 20개가 바뀌었는지 `git diff` 로 확인했다. 바뀐 것은 `lib/server/server_ide_lsp_proxy.ml` 하나이고, 언어 서버 요청 실패를 문자열 대신 타입으로 나눈 줄이라 이 RFC 의 주장과 닿지 않는다. 같은 구간에 등록 3행이 더해졌다(`/api/v1/music/*`).
-§1.6 과 §1.7 은 이 RFC 를 병합한 뒤(main `b2ac3bc6814f`) 같은 날 더 쟀다. §1.6~§1.8 과 §6 의 4 가 경로로 적은 소스 파일은 main `30f433a6fcb6` 에서 읽었다. 그 가운데 `lib/` 아래 33개는 고정점과 이 main 사이에서 바뀌지 않았다(`git diff --name-status`). 고정점 뒤에 #56669 가 더한 파일은 `bin/masc_cli_dashboard.ml`, `lib/auth/local_login_link.ml` 이고, 고친 파일은 `lib/auth/login_routes.ml` 이다.
+§1.6 과 §1.7 은 이 RFC 를 병합한 뒤(main `b2ac3bc6814f`) 같은 날 더 쟀다. §1.9 는 그 뒤에 쟀다. §1.6~§1.9 와 §6 의 4 가 경로로 적은 소스 파일은 main `30f433a6fcb6` 에서 읽었다. 그 가운데 `lib/` 아래 43개는 고정점과 이 main 사이에서 바뀌지 않았다(`git diff --name-status`). 고정점 뒤에 #56669 가 더한 파일은 `bin/masc_cli_dashboard.ml`, `lib/auth/local_login_link.ml` 이고, 고친 파일은 `lib/auth/login_routes.ml` 이다.
 
 ### 1.1 역할과 로그인
 
@@ -113,7 +115,7 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
 
 - Board: 읽는 사람 타입은 `Anonymous | Named | Operator | Workspace_member` 이다. HTTP 로 부르면 Admin 도 구성원도 `Workspace_member` 다. 지금 가르는 것은 받는 사람을 지정한 글(`Direct`) 하나다(`lib/board/board_access.mli`, 소스). 나머지 글은 구성원이 모두 읽는다.
 - wiki: 5개 경로가 `CanReadState` 만 본다(소스). 글마다 읽는 사람을 가르는 곳은 경로 쪽에 없다. 저장소 쪽은 읽지 않았다.
-- artifact: `/api/v1/published-artifacts/` 는 자격 없이 열린 경로다. 핸들러가 공유로 표시된 것만 자격 없이 내준다. 공유가 아닌 것은 자격이 없으면 401 이고 Human 구성원에게는 열린다. Service·Player 자격으로 부르면 공유된 것도 403 이다(`lib/server/server_routes_http_routes_published_artifacts.ml` `capability_read`, 소스). 링크만 가진 사람(자격 없음)은 공유된 것을 읽는다. 공유 표시는 artifact 마다 Admin 이 정한다(`POST /api/v1/published-artifact-shares`).
+- artifact: `/api/v1/published-artifacts/` 는 자격 없이 열린 경로다. 핸들러가 공유로 표시된 것만 자격 없이 내준다. 공유가 아닌 것은 자격이 없으면 401 이고 Human 구성원에게는 열린다. Service·Player 자격으로 부르면 공유된 것도 403 이다(`lib/server/server_routes_http_routes_published_artifacts.ml` `capability_read`, 소스). 링크만 가진 사람(자격 없음)은 공유된 것을 읽는다. 공유 표시는 artifact 마다 Admin 이 정한다(`POST /api/v1/published-artifact-shares`). 공유를 켜고 끄는 실측은 §1.9 에 있다.
 
 ### 1.4 작업 폴더와 git
 
@@ -183,16 +185,16 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
 - 호출은 두 번 거른다. 먼저 이 endpoint 의 도구인지 본다(`tool_allowed_in_profile`, 아니면 -32601, `lib/mcp_server_eio_tool_profile.ml`, `lib/mcp_server_eio_protocol.ml`). 그다음 `required_permission` 을 본다(`authorize_tool_for_principal`, `lib/mcp_server_eio_execute.ml`, §1.8). `masc_prompt_override` 는 MCP 도구 목록(`Config.raw_all_tool_schemas`)에 없어서 첫 거름에서 떨어진다(`Config.is_raw_tool_name`, `lib/config.ml`). `config/tools/` 에 정의 파일이 없고 이름은 catalog(`lib/tool/tool_catalog.ml`)와 HTTP route(`lib/server/server_routes_http_routes_activity.ml`)에만 있다(`rg`). `masc_board_cleanup`·`masc_gc` 는 정의 파일이 있어서 첫 거름을 지나고 둘째 거름에서 `Forbidden` 이다(소스).
 - `tools/list` 는 같은 후보에 공개 목록(`is_public_mcp`)을 하나 더 건다. 그 목록(`public_mcp_surface_tools`, `lib/tool_catalog_surfaces/tool_catalog_surfaces.ml`)에 `masc_keeper_down` 은 들고 `masc_wiki_*` 는 들지 않는다. 요청 인자 `include_hidden` 은 호출자 권한을 따로 보지 않고 받는다(`lib/mcp_server_eio_protocol.ml`, 소스). `include_hidden: true` 로 부르면 공개 목록 거름이 빠져서 177개가 나왔다(첫 거름을 지나는 도구 전체다, 소스). 기본 62개에 없던 115개가 더 있고, `masc_wiki_*` 여섯과 Admin 도구 `masc_board_cleanup`·`masc_gc`·`masc_board_delete` 가 들어 있었다(실측). 기본 62개에 artifact 도구는 없다(실측). `masc_prompt_override` 는 두 목록에 모두 없다(실측).
 - 요청 인자 `include_usage: true` 도 `Worker` 에게 통한다. 응답 `_meta` 에 텔레메트리 폴더의 절대 경로(`usageTelemetryPath`)와 전체 호출 횟수(`usageTotalCalls`)가 실린다. 처음에는 `usageTelemetryAvailable: false`, `usageTotalCalls: 0` 이었고, 도구를 부른 뒤에는 `true` 와 14 였다(실측). Seat endpoint 만 이 인자를 거절한다(`lib/mcp_server_eio_protocol.ml`, 소스). 운영 서버의 값은 재지 않았다.
-- Board: `Worker` 는 `masc_board_stats`·`masc_board_list`·`masc_board_search`·`masc_board_post_get` 로 읽고 `masc_board_post`·`masc_board_comment`·`masc_board_vote` 로 썼다(실측). 글과 댓글의 글쓴이는 인자 `author` 로 준 다른 이름이 아니라 자격 이름(`scratch-reader`)으로 기록됐다. 투표는 인자 `voter` 를 바꿔도 같은 자격으로 한 번만 셌다. `masc_board_delete` 는 `Forbidden` 이었다. `masc_board_stats` 는 기본 목록에 없는데 실행됐다. Keeper 가 딸려 있지 않은 `Worker` 는 `Named` reader 로 들어간다(`board_reader_for_caller`, `lib/mcp_server_eio_execute.ml`, 소스). `visibility` 가 `Direct`(받는 사람을 지정한 글)인 글은 이 reader 에게 작성자와 지정된 받는 사람이 아니면 가려지고, `Public`·`Unlisted`·`Internal` 글은 reader 를 가리지 않고 읽힌다(`can_read_fields`, `lib/board/board_access.ml`, 소스). 이번에 쓴 글은 `visibility` 를 주지 않아서 `internal` 이었다(`post_kind` 는 `direct`, 실측). `visibility` 가 `Direct` 인 글이 실제로 가려지는지는 재지 않았다.
+- Board: `Worker` 는 `masc_board_stats`·`masc_board_list`·`masc_board_search`·`masc_board_post_get` 로 읽고 `masc_board_post`·`masc_board_comment`·`masc_board_vote` 로 썼다(실측). 글과 댓글의 글쓴이는 인자 `author` 로 준 다른 이름이 아니라 자격 이름(`scratch-reader`)으로 기록됐다. 투표는 인자 `voter` 를 바꿔도 같은 자격으로 한 번만 셌다. `masc_board_delete` 는 `Forbidden` 이었다. `masc_board_stats` 는 기본 목록에 없는데 실행됐다. Keeper 가 딸려 있지 않은 `Worker` 는 `Named` reader 로 들어간다(`board_reader_for_caller`, `lib/mcp_server_eio_execute.ml`, 소스). `visibility` 가 `Direct`(받는 사람을 지정한 글)인 글은 이 reader 에게 작성자와 지정된 받는 사람이 아니면 가려지고, `Public`·`Unlisted`·`Internal` 글은 reader 를 가리지 않고 읽힌다(`can_read_fields`, `lib/board/board_access.ml`, 소스). 이번에 쓴 글은 `visibility` 를 주지 않아서 `internal` 이었다(`post_kind` 는 `direct`, 실측). `visibility` 가 `Direct` 인 글이 실제로 가려지는지는 재지 않았다. Direct 글을 쓰는 조건은 §1.9 에 있다.
 - `include_hidden` 목록에 있는 Keeper 전용 도구를 실제 인자로 부르면 두 거름을 지난 뒤 실행할 곳이 없어서 거절된다. `keeper_artifact_publish`·`keeper_artifact_read`·`keeper_artifact_draft`(`find`·`open`·`read`)·`keeper_broadcast` 는 `keeper-internal; not available on this MCP endpoint` 라고 답했다(실측). 거절하는 곳은 `lib/mcp_server_eio_execute.ml` 이다(소스). 필수 인자나 택일 규칙(`exactly one of`)이 있는 도구를 비워서 부르면 권한 거름(`required_permission`)을 지난 뒤 인자 검사(`Tool_dispatch.run_pre_hooks`, 같은 파일)에서 멈춘다(소스). 첫 서버에서 빈 인자로 부른 `masc_keeper_down`·`masc_gc` 는 인자 오류가 아니라 `Forbidden` 을 받았다(실측). 그래서 빈 인자 오류(`received an empty input object`)는 호출자가 권한을 지났다는 것만 말하고, 이 endpoint 가 실행하는지는 말하지 않는다.
 - World Memory 저장소 파일(`.masc/world_memory.db`)은 서버가 `started_at`(15:48:05)을 적은 4초 뒤에 생겼다. 서버 프로세스를 띄운 때(15:47:26)부터는 43초다.
 
 ### 1.8 못 본 것
 
-- 로그인한 사람(Member)이 읽는 것은 실행해 보지 않았다. OAuth 가 없어서 Member 를 만들 수 없었다. Service 자격과 Member 는 둘 다 `Worker` 역할이다. `Public_read` 경로는 역할이 아니라 `CanReadState` 만 본다(`role_of`, `need_of`, 소스).
+- 로그인한 사람(Member)이 읽는 것은 실행해 보지 않았다. OAuth 가 없어서 Member 를 만들 수 없었다. OAuth 서버 주소가 코드에 상수로 있어서(`lib/auth/github_oauth.ml` 의 `authorize_url`·`token_url`·`user_url`, `lib/auth/oidc_google.ml` 의 `discovery_url`) 로컬 가짜 서버로 대신할 수 없다. 로그인으로 사람을 만드는 callback(`complete`, `lib/auth/login_routes.ml`)은 Google 과 GitHub 두 갈래뿐이다(소스). Service 자격과 Member 는 둘 다 `Worker` 역할이다. `Public_read` 경로는 역할이 아니라 `CanReadState` 만 본다(`role_of`, `need_of`, 소스).
 - 그래서 이 측정은 구성원이 읽는 범위의 하한이다. 작업 폴더 핸들러는 호출자를 읽지 않아서(`server_routes_http_routes_workspace.ml` 코드에 `Server_auth_context`·`Principal.Human` 이 없다, `rg`) 구성원도 같은 11경로를 읽는다. 사람 전용 핸들러(구성원 artifact, Dashboard 의 `Member_read`, `with_human_member`)는 Service 자격을 거절해서 이 측정으로 보지 못했다. 구성원은 그 경로도 읽는다. PAT 로 들어오면 scope 에 `Read_state` 가 있어야 한다(`lib/auth_gate.ml` `holds`).
 - 경로 표는 `Server_route.<등록 함수>` 호출만 센다. 파일은 lib 와 bin 에서 `rg` 로 모았고, 등록 함수를 감싸는 별칭은 찾지 못했다. 경로를 상수로 풀지 못한 행이 42개다(`<이름>` 으로 표시하고, 구성원이 부르는 GET 7개를 포함한다). 시험이 `Http.Router.routes`(`lib/http_server_eio.mli`)로 등록 표를 직접 읽으면 이 한계가 없어진다.
-- MCP 도구는 하나씩 부르지 않았다. `/mcp` 는 `Read_auth` 로 들어오고 도구마다 `Tool_catalog` 의 `required_permission` 으로 판정한다(그 앞에 이 endpoint 의 도구인지 보는 거름이 하나 더 있다, §1.7). 읽기 도구는 기본이 `CanReadState` 라서(`readonly_tool`) 구성원이 부른다(`lib/tool/tool_catalog.ml`, 소스). Service 자격으로 `tools/list` 를 불렀더니 62개가 나왔다(서버 로그는 도구 178개 등록, 실측). 그 목록은 권한 경계가 아니다(§1.7). 브라우저 도구 여섯은 §1.6 에, wiki 도구와 MCP resource 는 §1.7 에 적었다. 나머지 도구가 구성원에게 무엇을 읽어 주는지는 이 하한에 들어 있지 않다. 사람 설치(`person_installation`)가 있는 Full `/mcp` 에서 호출자가 `Principal.Human`(Admin·Worker)이면 `tools/list` 응답에 사람용 도구 아홉(`masc_whoami` 와 `masc_my_*` 여덟)이 합쳐진다(`lib/server/server_routes_http_common.ml`, `lib/server/server_person_mcp.ml`, 소스). Service 자격의 `tools/list` 에는 이 아홉이 합쳐지지 않아서 §1.7 의 62개와 177개는 구성원이 받는 목록의 하한이다. 호출은 목록과 따로 간다. 사람 설치가 있는 `Full` `/mcp` 는 사람용 도구 이름이면 호출자의 principal 을 가르지 않고 `Server_person_mcp` 로 보낸다(`lib/server/server_routes_http_common.ml`, 소스). Service 자격이 `masc_whoami` 를 불러 성공했다(실측). `masc_my_*` 를 Service 자격이 부르면 어떻게 되는지, 구성원이 자기 Keeper 의 turn 으로 `keeper_artifact_*` 에 닿는지는 읽지 않았다.
+- MCP 도구는 하나씩 부르지 않았다. `/mcp` 는 `Read_auth` 로 들어오고 도구마다 `Tool_catalog` 의 `required_permission` 으로 판정한다(그 앞에 이 endpoint 의 도구인지 보는 거름이 하나 더 있다, §1.7). 읽기 도구는 기본이 `CanReadState` 라서(`readonly_tool`) 구성원이 부른다(`lib/tool/tool_catalog.ml`, 소스). Service 자격으로 `tools/list` 를 불렀더니 62개가 나왔다(서버 로그는 도구 178개 등록, 실측). 그 목록은 권한 경계가 아니다(§1.7). 브라우저 도구 여섯은 §1.6 에, wiki 도구와 MCP resource 는 §1.7 에 적었다. 나머지 도구가 구성원에게 무엇을 읽어 주는지는 이 하한에 들어 있지 않다. 사람 설치(`person_installation`)가 있는 Full `/mcp` 에서 호출자가 `Principal.Human`(Admin·Worker)이면 `tools/list` 응답에 사람용 도구 아홉(`masc_whoami` 와 `masc_my_*` 여덟)이 합쳐진다(`lib/server/server_routes_http_common.ml`, `lib/server/server_person_mcp.ml`, 소스). Service 자격의 `tools/list` 에는 이 아홉이 합쳐지지 않아서 §1.7 의 62개와 177개는 구성원이 받는 목록의 하한이다(셋째 서버에서 운영자 세션은 71개와 186개를 받았다, 실측, §1.9). 호출은 목록과 따로 간다. 사람 설치가 있는 `Full` `/mcp` 는 사람용 도구 이름이면 호출자의 principal 을 가르지 않고 `Server_person_mcp` 로 보낸다(`lib/server/server_routes_http_common.ml`, 소스). Service 자격이 `masc_whoami` 를 불러 성공했다(실측). `masc_my_keepers` 를 Service 자격이 부르면 `isError` 로 답한다(실측, §1.9). 나머지 일곱을 Service 자격이 부르는 것은 재지 않았다. 구성원이 자기 Keeper 의 turn 으로 `keeper_artifact_*` 에 닿는지는 읽지 않았다.
 - `GET /api/v1/ide/lsp`(websocket)는 핸들러가 `CanBroadcast` 를 요구해서 구성원이 연다(§1.2). language server 의 루트는 작업 폴더 안으로 막지만(`fpath_within`), 이 파일에서 비밀 이름 거부 목록을 찾지 못했다(`rg`). language server 가 파일 내용을 어디까지 돌려주는지는 실행해 보지 않았다.
 - 운영 서버에 대고 `masc auth service-credential list` 를 돌리지 않았다. Service 자격이 이미 있는지 모른다.
 - 재지 않은 가능성: lane 탭에 살아 있는 Admin 세션 쿠키가 실리면 `Worker` 가 §1.2 의 Admin 전용 GET 40개를 읽을 수 있다. 쿠키가 살아 있는 Admin 세션인지는 보지 않았다. 보려면 그 프로필 주인의 세션으로 운영 서버를 불러야 해서 재지 않았다. `act`·`interact` 로 그 화면을 조작하는 길은 읽지 않았다. 이 가능성의 근거는 넷이다.
@@ -217,6 +219,33 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
     - 저장소 파일은 처음으로 쓰는 쪽이 DB 를 열 때까지 없다. 부팅 때는 색인 동기화가 먼저 쓴다. 읽는 쪽(`digest`·`index`·`fact`, `claims` 의 저장소 쪽)은 `create_if_missing:false` 라서 읽기만으로는 파일이 생기지 않는다(`lib/world_memory/world_memory_store.ml`, 소스). 폴더나 DB 를 여는 데서 계속 실패해도 없다. scratch 서버는 listen(15:47:58)한 뒤 11초 동안 파일이 없었고 15:48:09 에 생겼다. 쟀을 때 `claims` 응답의 `backend` 는 `sqlite_wal_mvcc` 라서 저장소 쪽을 읽었다(실측). 원장 쪽으로 내려가는 응답은 재지 않았다.
   - 읽지 않은 것: 구성원의 Keeper 기억이 같은 `keepers` 폴더에 있는지, `keeper_workspace_memory_read` 가 구성원의 Keeper 에게 열리는지, 다른 Keeper 의 사실이 World Memory 의 공유 범위로 올라가는 길, 운영 서버의 resource 가 돌려주는 내용(scratch 는 비어 있었다), 운영 서버에 World Memory 저장소 파일이 있는지(없으면 `claims` 가 원장을 읽는다), `/mcp` 의 하위 경로(`/mcp/operator`·`/mcp/managed`·`/mcp/play`)에서 부른 도구와 resource(`/mcp` 만 불렀다).
 
+### 1.9 계정 둘이 한 작업 폴더를 쓸 때
+
+셋째 scratch 서버로 쟀다. 새 작업 폴더에서 `masc init` 하고 `masc start` 로 띄웠다(127.0.0.1:18953, HTTPS 끔, 2026-12-03 19:33~19:59 KST, 부팅 세 번). 바이너리는 설치된 `masc` 이고 `masc --version` 은 0.83.28 이다. 이 값은 실행 때 적어 두지 않았다. 실행 뒤인 20:15 에 설치 파일이 바뀌었고 그 뒤에 읽은 값이다. 로그인 설정을 손으로 쓰지 않았다. 설치 홈은 임시 폴더이고 환경은 비웠다. 운영 서버와 사용자의 자격은 건드리지 않았다.
+
+순서는 이렇다. `masc init` 이 `.masc/config/keepers/imp.toml` 에 Keeper 정의 하나를 심는다. Keeper 가 시작되지 않게 하려고 이것을 옆으로 옮겨 두었다. 첫 부팅 뒤 서버를 멈추고 Service 자격 `scratch-reader` 를 발급해 다시 띄웠다. 다시 멈추고 `imp.toml` 을 되돌려 `masc auth register-operator-keepers` 로 등록한 다음 셋째로 띄웠다. 셋째 부팅 중에는 사람 Keeper `probe` 를 `masc_my_keeper_create` 로 만들고 `masc_keeper_up` 을 두 번 불렀다.
+
+- 로컬 계정: 첫 부팅이 multi-account 로 자동 bootstrap 해서 `.masc/auth/` 에 `authz.jsonl`, `local-operator.key`, `local-operator.session`, `local-operator.initial-setup` 을 썼다(`lib/auth/authz_activation.ml` `auto_bootstrap`, 소스). 첫 부팅은 다른 네 파일이 생긴 19:33:07 보다 19초 뒤인 19:33:26(파일 시각)에 `admin.token`(64바이트)도 썼다. 이 다섯 파일의 권한은 모두 `rw-------` 다(실측, 서버를 멈춘 뒤 읽은 목록). 키는 64자다. `GET /health` 의 `auth_methods` 는 `local_operator` 만 참이다(실측). `admin.token` 의 값을 bearer 로 보내면 어떻게 되는지는 재지 않았다.
+- 로그인: `POST /api/v1/auth/local-login` 에 `{"key": ...}` 를 JSON 으로, 루프백에서, `Origin` 을 서버 자신으로 보내면 200 이다(`lib/auth/login_routes.ml`, 실측). 응답 본문의 키는 `csrf_token`·`expires_at_ms`·`user_id` 뿐이고 세션은 `Set-Cookie` 로만 온다. 쿠키는 `__Host-masc_session`, `Path=/`, `Secure`, `HttpOnly`, `SameSite=Strict`, `Max-Age=604800` 이다. 이 세션(이하 운영자 세션)으로 `GET /api/v1/auth/whoami` 를 부르면 `principal.kind` 가 `human`, `role` 이 `admin`, `binding.kind` 가 `session` 이다.
+- 사람 계정의 도구 목록: 운영자 세션과 Service 자격으로 `tools/list` 를 불러 이름으로 견줬다. 기본 목록은 71개 대 62개, `include_hidden` 목록은 186개 대 177개다. 앞의 수는 Member 가 아니라 운영자 세션이 받은 수다. 차이는 두 목록 모두 같은 아홉 이름이다: `masc_whoami`, `masc_my_keeper_assign`, `masc_my_keeper_conversation`, `masc_my_keeper_conversation_delete`, `masc_my_keeper_conversation_new`, `masc_my_keeper_create`, `masc_my_keeper_turn`, `masc_my_keepers`, `masc_my_runtimes`. Service 자격에만 있는 이름은 없다(실측). 이 아홉은 §1.8 이 소스에서 읽은 것과 같다. 운영자가 `masc_my_keepers` 를 부르면 `{"keepers":[]}` 이고, Service 자격이 부르면 `isError` 와 함께 `the service scratch-reader manages no Keeper: a person makes their own` 라고 답한다. `masc_whoami` 는 Service 자격에게 `principal.kind` `service`, `role` `worker` 를 돌려준다(실측). 나머지 일곱(`masc_my_keeper_*` 여섯과 `masc_my_runtimes`)을 Service 자격이 부르는 것은 재지 않았다.
+- 서로 읽는다: 운영자와 Service 자격이 각자 `visibility: internal` Board 글을 쓰고 서로의 글을 `masc_board_post_get` 으로 읽었다. `masc_board_search` 는 두 계정 모두에게 두 글을 돌려줬다. 글쓴이는 운영자 글이 사용자 id(32자 hex)로, Service 글이 `scratch-reader` 로 기록됐다. wiki 도 같다. 각자 `masc_wiki_create` 로 페이지를 만들고 서로의 페이지를 `masc_wiki_read` 로 읽었고 `masc_wiki_search` 가 두 페이지를 돌려줬다(실측). 쓴 쪽은 읽는 사람을 고르지 않았다. Board 에는 고르는 길이 `direct` 하나 있다(아래).
+- Direct: `visibility: direct` 글은 받는 사람을 `@이름` 으로만 지정하고, 받는 사람은 선언된 Keeper 여야 한다(`lib/board/board_audience.ml` `audience_for_post`, `lib/keeper/keeper_board_recipient_lookup.ml`, 소스). 운영자가 받는 사람 없이 쓰면 `Direct Board posts require explicit targets` 로 거절됐다. `@scratch-reader`·`@third-person`·`@imp` 로 쓰면 `Direct Board posts require a declared target, and no Keeper declares @이름` 으로 거절됐다(실측). `imp` 는 `masc init` 이 `.masc/config/keepers/imp.toml` 로 심은 Keeper 이고 `masc auth register-operator-keepers` 로 등록했다. 그런데도 `@imp` 는 선언된 것으로 읽히지 않았다. 받는 사람 조회는 저장된 Keeper 메타를 읽는다(`Keeper_meta_store.persisted_keeper_names_result`, `lib/keeper/keeper_meta_store.ml`, 소스). 이 서버의 `.masc/keepers/` 는 비어 있었고, 셋째 부팅 로그는 `imp=declarative_autoboot_disabled` 라고 했다(실측). `imp.toml` 의 `activation_mode` 는 `manual` 이고(실측), 소스는 `manual` 이면 정의만으로 autoboot 하지 않는다고 본다(`declarative_autoboot_enabled_by_default`). 이것이 메타가 없는 이유인지는 `activation_mode` 를 바꿔 재지 않았다. 선언된 Keeper 를 만드는 길로 두 가지를 시도했다. `masc_my_keeper_create` 로 사람 Keeper `probe` 를 만들었고 authz 에 `keeper` 기록(`keeper_id` 가 `probe`, `event` 가 `made`)이 남았다. 그런데도 `@probe` 는 같은 문장으로 거절됐다(실측, 운영자 세션으로 만든 직후이고 Member 는 재지 않았다). `masc_keeper_up` 은 두 번 불렀다. 첫 호출은 `person_keeper_not_registered`(`keeper is not registered in authz.jsonl`)로 거절됐고 어느 이름이었는지는 로그에도 원문에도 남지 않았다. 둘째 호출(`imp`)은 `sandbox_image_unresolved`(docker 의 `base` 이미지가 승격되지 않았다)로 막혔다(실측). 그래서 Direct 글이 `Worker` 에게 가려지는지는 재지 못했다. Service 자격의 이름이 선언된 Keeper 의 이름과 겹치면 어떻게 되는지도 읽지 않았다.
+- artifact 공유 링크: 운영자 세션으로 `POST /api/v1/published-artifacts`(markdown)를 부르면 201 과 `artifact-<32 hex>` id 가 온다(`lib/server/server_routes_http_routes_published_artifacts.ml`, 실측). 같은 artifact 를 읽은 상태 코드는 아래와 같다(실측).
+
+| 상태 | 자격 없음 | Service 자격 | 운영자 세션 |
+|---|---|---|---|
+| 공유 전 | 401 | 403 | 200 (`shared: false`) |
+| 공유 켠 뒤 | 200 (`shared: true`) | 403 | 200 |
+| 공유 끈 뒤 | 401 | 재지 않음 | 재지 않음 |
+
+- 공유를 바꾸는 `POST /api/v1/published-artifact-shares` 는 본문에 `expected_workspace`, `id`, `shared`, `operation_id`(UUID v7), `expected_version`, `expected_artifact_revision`, `expected_artifact_sha256` 이 모두 있어야 한다(소스). 켜면 `current` 가 `{version: 1, shared: true}`, 끄면 `{version: 2, shared: false}` 였다.
+- 공유한 artifact 에 자격 없이 `?revision=1` 은 200, `?revision=2` 는 404 다. 형식은 맞지만 없는 id 는 비공개 artifact 와 같은 401 이라서 있는지 없는지가 드러나지 않는다. 형식이 틀린 id 는 400 이다.
+- 목록 `GET /api/v1/published-artifacts` 는 자격 없음 401, Service 자격 403(`member access requires an active workspace member`), 운영자 200 이다.
+- `GET /api/v1/artifacts/<id>` 와 `/api/v1/artifact-bytes/<id>` 는 없는 id 로 불렀을 때 Service 자격이 403(`the principal does not hold CanAdmin`), 자격 없음이 401 이다.
+- 링크의 모양: publish 응답의 `url` 과 `revision_url` 은 API 경로가 아니라 dashboard 주소다. `/dashboard/#/workspace?section=artifacts&artifact=artifact-<32 hex>` 이고 리비전은 `&revision=1` 을 붙인다(`lib/published_artifact.ml` `url`, 실측). 위 표의 자격 없는 읽기는 API 경로 `/api/v1/published-artifacts/<id>` 를 불렀고, 응답은 화면이 아니라 JSON 이다(키는 `artifact`·`content`·`media_refs`·`revisions`·`share_version`·`shared`, 실측). 계정 서버는 `/dashboard`, `/dashboard/assets/`, `/dashboard/` 를 `Always_public` 으로 등록한다(`lib/server/server_account_console.ml` `add_routes`, 소스). 이 등록은 `Server_routes_http` 의 라우트 뒤에 오고, 같은 경로에는 나중에 등록한 것이 쓰인다(`lib/server/server_accounts.ml`, `lib/http_server_eio.mli` `effective_routes`, 소스). 그래서 dashboard 의 화면 파일은 자격 없이 열린다. 바깥 사람이 dashboard 주소로 공유된 artifact 를 보는지는 재지 않았다.
+- 링크로 읽는 쪽이 Service 자격을 같이 보내면 공유된 것도 403 이다(실측). Player 역할의 사람 자격도 같다(`service and player credentials do not read member artifacts`, 소스). 운영자 세션은 같은 요청에 200 이다(표).
+- 이 서버는 터널 뒤가 아니다. 터널이 이 경로를 바깥에 여는지는 §1.7 에서 설정으로 읽은 값이고 터널을 지난 값은 재지 않았다.
+
 ## 2. 문제
 
 1. **구성원은 작업 폴더까지 읽고 손님은 공유 기계만 한다. 그 사이에 등급이 없다.** 개인 기록이 든 workspace 에 들일 사람에게 줄 역할이 없다. 고른 것만 읽는 길은 artifact 공유 하나다(§1.3).
@@ -229,7 +258,7 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
 
 | 안 | 바깥 사람 | 고르는 방식 | 새 읽기 경로가 생기면 | 비용 |
 |---|---|---|---|---|
-| E. artifact 공유 | 계정 없이 링크로 | artifact 마다 공유 표시 | 해당 없음 | 이미 있다. 터널이 `/api/v1/published-artifacts/` 를 바깥에 열지 않는다(§1.7). 쓰는 길(CLI, 화면)은 읽지 않았다 |
+| E. artifact 공유 | 계정 없이 링크로 | artifact 마다 공유 표시 | 해당 없음 | 이미 있다. 터널이 `/api/v1/published-artifacts/` 를 바깥에 열지 않는다(§1.7). HTTP 로 올리고 공유를 켜고 끄는 길은 scratch 서버에서 쟀다(§1.9). 올린 뒤 받는 링크는 dashboard 주소이고, 화면 파일은 자격 없이 열리는 경로다(소스). 그 화면이 공유된 artifact 를 보여 주는지는 재지 않았다(§1.9). CLI 와 artifacts 탭의 공유 화면은 읽지 않았다 |
 | D. 별도 workspace | 그 workspace 의 구성원 | 그 workspace 에 넣은 것 | 해당 없음 | 코드 0. 사람이 로그인하려면 그 workspace 에 OAuth 클라이언트와 바깥에서 닿는 주소가 필요하다(§4.2). 터널은 지금 `/mcp` 와 하위 경로만 연다(§1.7). 복사는 손으로 한다 |
 | C. 읽기 손님 | 만료되는 토큰 | 종류마다 고른 값 | 닫혀 있다 | §4.3 |
 | A. 작업 폴더·git 11경로를 Admin 전용으로 | - | - | 열려 있다 | 작다. #56525 가 그대로 둔 `Workspace_read` 와 반대다. 팀 workspace 의 구성원이 파일과 diff 를 못 본다 |
@@ -254,7 +283,7 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
 
 바깥 사람에게 보여 줄 것이 생기면 순서대로 본다.
 
-1. 한 artifact 면 E 를 쓴다. 계정이 필요 없다. 서버가 바깥에서 닿아야 한다. 터널이 `/api/v1/published-artifacts/` 를 열어야 한다(§1.7).
+1. 한 artifact 면 E 를 쓴다. 계정이 필요 없다. 서버가 바깥에서 닿아야 한다. 터널이 `/api/v1/published-artifacts/` 를 열어야 한다(§1.7). 공유한 artifact 는 자격 없이 200 으로 읽히고 공유를 끄면 401 로 돌아온다. 링크를 읽는 쪽이 Service 자격을 같이 보내면 거절된다(§1.9). publish 응답이 돌려주는 `url` 은 dashboard 주소다. API 경로를 건네면 받는 쪽은 JSON 을 받는다. dashboard 주소를 건네면 터널이 `/dashboard` 와 그 하위 경로(`/dashboard/assets/` 포함)도 열어야 하고, 그 화면이 자격 없이 artifact 를 보여 주는지는 재지 않았다(§1.9).
 2. 여러 개거나 계정이 필요하면 D 를 쓴다. workspace 를 따로 띄우고 거기에만 사람을 들인다. `~/me` 에는 들이지 않는다. 사람이 로그인하려면 그 workspace 에 OAuth 클라이언트와 바깥에서 닿는 주소가 필요하다. 터널에 그 호스트의 경로를 더해야 한다(§1.7). `local_operator` 로그인은 loopback 에서만 된다(`local_login`, 소스). Service 자격을 나눠 주면 `CanReadState` 경로는 읽지만 사람 전용 핸들러가 거절한다(구성원 artifact, `Member_read`, `with_human_member`).
 3. 1 과 2 로 안 되고 `~/me` 안의 일부만 토큰을 가진 바깥 사람이 읽어야 하면 C 를 만든다. C 는 #56529 가 지운 `Reader`·`CanReadShared` 와 뜻이 같다. 그래서 사용자 결정이 필요하다. §6 의 1 은 2026-12-03 에 「필요가 보일 때 연다」로 정해졌다.
 
@@ -353,3 +382,4 @@ S1 의 크기는 재지 않았다. 비교할 값으로, `Player` 와 `Local_oper
 - 2026-12-03: 고정점을 main `997c288d9f51` 로 옮겼다. 경로 표에 `/api/v1/music/*` 3행이 더해졌다(자격 없음 GET 1, Admin GET 1·POST 1).
 - 2026-12-03: 병합 뒤 터널(§1.7)과 브라우저 lane(§1.6)을 쟀다. §1.5 의 「확인 필요」를 풀고 §6 에 4번을 더했다.
 - 2026-12-03: `/mcp` 위에서 `Worker` 가 읽는 resource, wiki 도구, Board 도구를 쟀다(§1.7). 독립 검토의 지적을 고쳤다.
+- 2026-12-03: 셋째 scratch 서버에서 운영자 세션과 Service 자격으로 artifact 공유 링크(publish 응답의 주소가 dashboard 주소인 것 포함), 계정 둘 사이의 Board·wiki 공유, 사람용 도구 아홉을 쟀다(§1.9).

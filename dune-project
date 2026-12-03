@@ -230,4 +230,21 @@
  (allow_empty)
  (version 0.1.0)
  (depends
-  (lablgtk3 (= 3.1.5))))
+  (lablgtk3 (= 3.1.5))
+  ; apps/linux/chat reads the chat wire with the types atdgen writes from
+  ; lib/keeper_chat_wire/keeper_chat_wire.atd. Bounds as masc's above.
+  (yojson
+   (and
+    (>= 3.0)
+    (< 4.0)))
+  (atdgen (and :build (>= 4.2.0)))
+  (atdgen-runtime (>= 4.2.0))
+  ; tools/atd-native-gen lists the ATD's open wire names for apps/linux/chat.
+  (atd (and :build (>= 4.2.0)))
+  ; apps/linux/net posts chat/stream with piaf on Eio, as the TUI does.
+  (piaf (= 0.2.0))
+  (eio (>= 1.0))
+  (uri (>= 4.4))
+  (alcotest (and :with-test (>= 1.6)))
+  (eio_main (and :with-test (>= 1.0)))
+  (cstruct (and :with-test (>= 6.3.0)))))

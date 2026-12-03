@@ -11,25 +11,90 @@ homepage: "https://github.com/jeong-sik/masc"
 doc: "https://github.com/jeong-sik/masc"
 bug-reports: "https://github.com/jeong-sik/masc/issues"
 depends: [
+  "alcotest" {= "1.9.1" & with-test}
+  "angstrom" {= "0.16.1"}
+  "astring" {= "0.8.5" & with-test}
+  "atd" {= "4.2.0"}
+  "atdgen" {= "4.2.0"}
+  "atdgen-runtime" {= "4.2.0"}
   "base-bigarray" {= "base"}
   "base-domains" {= "base"}
   "base-effects" {= "base"}
   "base-nnp" {= "base"}
   "base-threads" {= "base"}
   "base-unix" {= "base"}
+  "base64" {= "3.5.2"}
+  "bigstringaf" {= "0.10.0"}
+  "biniou" {= "1.2.2"}
+  "bstr" {= "0.0.4"}
   "cairo2" {= "0.6.5"}
   "camlp-streams" {= "5.0.1"}
+  "cmdliner" {= "2.1.1"}
   "conf-cairo" {= "1"}
   "conf-gtk3" {= "18"}
+  "conf-libssl" {= "4"}
   "conf-pkg-config" {= "4"}
   "csexp" {= "1.5.2"}
+  "cstruct" {with-test & = "6.3.0"}
+  "domain-local-await" {= "1.0.1"}
+  "domain-name" {= "0.5.0"}
   "dune" {= "3.24.1"}
   "dune-configurator" {= "3.22.2"}
+  "easy-format" {= "1.3.4"}
+  "eio" {= "1.3"}
+  "eio-ssl" {= "0.3.0"}
+  "eio_linux" {= "1.3"}
+  "eio_main" {with-test & = "1.3"}
+  "eio_posix" {= "1.3"}
+  "faraday" {= "0.8.2"}
+  "fmt" {= "0.11.0"}
+  "gluten" {= "0.5.2"}
+  "gluten-eio" {= "0.5.2"}
+  "h2" {= "0.13.0"}
+  "h2-eio" {= "0.13.0"}
+  "hmap" {= "0.8.1"}
+  "hpack" {= "0.13.0"}
+  "httpun" {= "0.2.0"}
+  "httpun-eio" {= "0.2.0"}
+  "httpun-types" {= "0.2.0"}
+  "httpun-ws" {= "0.2.0"}
+  "iomux" {= "0.4"}
+  "ipaddr" {= "5.6.2"}
+  "ke" {= "0.6"}
   "lablgtk3" {= "3.1.5"}
+  "logs" {= "0.10.0"}
+  "lwt-dllist" {= "1.1.0"}
+  "macaddr" {= "5.6.2"}
+  "magic-mime" {= "1.3.1"}
+  "menhir" {= "20250912"}
+  "menhirCST" {= "20250912"}
+  "menhirLib" {= "20250912"}
+  "menhirSdk" {= "20250912"}
+  "mtime" {= "2.1.0"}
   "ocaml" {= "5.5.2"}
   "ocaml-base-compiler" {= "5.5.2"}
   "ocaml-compiler" {= "5.5.2"}
   "ocaml-options-vanilla" {= "1"}
+  "ocaml-syntax-shims" {= "1.0.0"}
+  "ocamlbuild" {= "0.16.1"}
+  "ocamlfind" {= "1.9.9~preview"}
+  "optint" {= "0.3.0"}
+  "pecu" {= "0.7"}
+  "piaf" {= "0.2.0"}
+  "prettym" {= "0.0.5"}
+  "psq" {= "0.2.1"}
+  "re" {= "1.14.0"}
+  "seq" {= "base"}
+  "ssl" {= "0.7.0"}
+  "stdlib-shims" {= "0.3.0" & with-test}
+  "stringext" {= "1.6.0"}
+  "thread-table" {= "1.0.0"}
+  "topkg" {= "1.1.1"}
+  "unstrctrd" {= "0.4"}
+  "uri" {= "4.4.0"}
+  "uring" {= "2.7.0"}
+  "uutf" {= "1.0.4"}
+  "yojson" {= "3.0.0"}
 ]
 build: [
   ["dune" "subst"] {dev}
@@ -41,7 +106,7 @@ build: [
     "-j"
     jobs
     "@install"
-    "@runtest" {with-test}
+    "@apps/linux/runtest" {with-test}
     "@doc" {with-doc}
   ]
 ]

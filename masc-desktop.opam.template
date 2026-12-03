@@ -1,3 +1,20 @@
+# Only apps/linux's tests run with-test: dune -p keeps stanzas that name no
+# package, and the repository's other tests, which name none, need masc's
+# libraries that -p masc-desktop hides ("Library ... not found").
+build: [
+  ["dune" "subst"] {dev}
+  [
+    "dune"
+    "build"
+    "-p"
+    name
+    "-j"
+    jobs
+    "@install"
+    "@apps/linux/runtest" {with-test}
+    "@doc" {with-doc}
+  ]
+]
 # apps/linux builds only with MASC_DESKTOP=on (see apps/linux/dune).
 build-env: [[MASC_DESKTOP = "on"]]
 # Every lablgtk3 on opam declares dune < 3.24. The fork's masc-dune-3.24

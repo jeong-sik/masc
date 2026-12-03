@@ -111,6 +111,11 @@ let ensure_open store =
   else Ok ()
 ;;
 
+let canonical_json field value =
+  Operation.canonical_json_string value
+  |> Result.map_error (fun detail -> Invalid_input (field ^ ": " ^ detail))
+;;
+
 let get_with_db db operation_id =
   with_statement
     db
@@ -942,9 +947,9 @@ let next_sequence db =
 ;;
 
 let insert_queued db operation =
-  let* source_json = Rows.canonical_json "source" operation.Operation.source in
+  let* source_json = canonical_json "source" operation.Operation.source in
   let* input = Rows.required_option "queued input" operation.input in
-  let* input_json = Rows.canonical_json "input" input in
+  let* input_json = canonical_json "input" input in
   with_statement
     db
     ~operation:"insert queued operation"
@@ -1025,9 +1030,9 @@ let submit ?priority store ~now ~operation_id ~source ~input =
     Operation.execution_digest input
     |> Result.map_error (fun detail -> Invalid_input detail)
   in
-  let* source_json = Rows.canonical_json "source" source in
+  let* source_json = canonical_json "source" source in
   let* source = Rows.json_of_stored "source" source_json in
-  let* input_json = Rows.canonical_json "input" input in
+  let* input_json = canonical_json "input" input in
   let* input = Rows.json_of_stored "input" input_json in
   let inserted = ref None in
   let transaction =
@@ -1272,7 +1277,7 @@ let freeze_batch_with_db db ~select (head : Operation.t) =
             && List.map (fun (operation : Operation.t) -> operation.operation_id) selected = plan.members
             && List_util.is_prefix ~equal:member_is_candidate plan.members candidates -> Ok ()
         | _ -> Error (Invalid_input "batch must contain its head and contiguous fresh members in queue order") in
-      let* input_json = Rows.canonical_json "batch input" plan.input in
+      let* input_json = canonical_json "batch input" plan.input in
       let* input = Rows.json_of_stored "batch input" input_json in
       let* execution_digest = Operation.execution_digest input |> Result.map_error (fun detail -> Invalid_input detail) in
       let* () = List.fold_left (fun result (position, (operation : Operation.t)) ->
@@ -1284,7 +1289,7 @@ let freeze_batch_with_db db ~select (head : Operation.t) =
             let* () = bind_int64 db stmt ~operation:"bind position" 3 (Int64.of_int position) in
             let* () = bind_text db stmt ~operation:"bind frozen digest" 4 operation.execution_digest in
             let* input = Rows.required_option "batch member input" operation.input in
-            let* original = Rows.canonical_json "batch member input" input in
+            let* original = canonical_json "batch member input" input in
             let* () = bind_text db stmt ~operation:"bind frozen original" 5 original in
             expect_done db stmt ~operation:"freeze batch member")) (Ok ()) (List.mapi (fun i operation -> i, operation) selected) in
       let* () = with_statement db ~operation:"freeze batch input"
@@ -1414,7 +1419,7 @@ let edit_queued store ~operation_id ~input =
     Operation.execution_digest input
     |> Result.map_error (fun detail -> Invalid_input detail)
   in
-  let* input_json = Rows.canonical_json "input" input in
+  let* input_json = canonical_json "input" input in
   let* input = Rows.json_of_stored "input" input_json in
   let* expected =
     let* operation = operation_or_unknown store.db operation_id in
@@ -1650,7 +1655,7 @@ let with_semantic_transaction store f =
   in_transaction store ~begin_operation:"begin semantic operation transaction"
     ~store_error:(fun error -> Semantic_store_error error) f
 ;;
-let semantic_canonical execution = Rows.canonical_json "semantic execution" (Semantic.to_json execution)
+let semantic_canonical execution = canonical_json "semantic execution" (Semantic.to_json execution)
 
 let insert_semantic db execution =
   let* bytes = semantic_canonical execution in
@@ -1713,8 +1718,8 @@ let direct_execution_with_db db (operation : Operation.t) =
       then Ok () else Error (Integrity_error "direct continuation operation digest changed") in
     let* () = match operation.input, execution.Semantic.input with
       | Some input, Some saved when String.equal execution.input_sha256 operation.execution_digest ->
-        let* input = Rows.canonical_json "operation continuation input" input in
-        let* saved = Rows.canonical_json "semantic continuation input" saved in
+        let* input = canonical_json "operation continuation input" input in
+        let* saved = canonical_json "semantic continuation input" saved in
         if String.equal input saved then Ok ()
         else Error (Integrity_error "direct continuation input differs from operation")
       | None, None when Operation.is_terminal operation.state && Semantic.is_terminal execution -> Ok ()

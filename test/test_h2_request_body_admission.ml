@@ -505,7 +505,7 @@ let test_mcp_rbac_refusal_preserves_request_ids () =
   let policy =
     Server_auth_config.resolve
       { allow_anonymous_mutations = None
-      ; loopback_dev_mutation_origins = Some allowed_origin
+      ; loopback_dev_mutation_origins = allowed_origin
       }
     |> Result.get_ok
   in

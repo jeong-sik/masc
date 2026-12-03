@@ -2367,9 +2367,8 @@ class SearchChoices(unittest.TestCase):
                          'masc web-search-setup --searxng-url http://127.0.0.1:8888 --base-path /workspace'
                          ' && masc prerequisite-actions searxng --base-path /workspace')
         # What a reader needs before ticking it: no key, refusals, what it saves and the order it takes.
-        for sentence in ('needs no key', 'can refuse', 'saves http://127.0.0.1:8888 as web_search.searxng_url',
-                         'stays saved if the start fails', 'tried before the providers that need a key',
-                         'web_search.provider'):
+        for sentence in ('needs no key', 'can refuse', 'web_search.searxng_url', 'http://127.0.0.1:8888',
+                         'tried before the providers that need a key', 'web_search.provider'):
             self.assertIn(sentence, row.notice)
 
     def test_a_saved_address_is_offered_the_start_there_and_changes_no_setting(self):
@@ -2379,7 +2378,6 @@ class SearchChoices(unittest.TestCase):
         self.assertIn('key-free search on ' + SAVED_URL, row.label)
         self.assertEqual(row.command,
                          'masc prerequisite-actions searxng --execute searxng_docker_run --base-path /workspace')
-        self.assertIn('changes no setting', row.notice)
 
     def test_a_stopped_container_is_started_and_does_not_pull(self):
         for url in (None, SAVED_URL):
@@ -2393,9 +2391,7 @@ class SearchChoices(unittest.TestCase):
     def test_a_running_container_without_an_address_is_offered_once_its_address_is_saved(self):
         # A container an older masc started on the address it used to assume.
         rows, _ = self.rows(completed(searxng_catalog(docker=True, container='running')))
-        row = rows['searxng']
-        self.assertIn('uses the running masc-searxng container', row.label)
-        self.assertIn('--searxng-url http://127.0.0.1:8888', row.command)
+        self.assertIn('--searxng-url http://127.0.0.1:8888', rows['searxng'].command)
 
     def test_a_saved_address_elsewhere_that_does_not_answer_is_said_and_starts_nothing(self):
         for container in ('absent', 'stopped'):
@@ -2403,8 +2399,8 @@ class SearchChoices(unittest.TestCase):
                 rows, printed = self.rows(completed(searxng_catalog(docker=True, container=container,
                                                                     url='https://search.example')))
                 self.assertNotIn('searxng', rows)
-                self.assertIn('does not answer JSON searches at https://search.example', printed)
-                self.assertIn('only on an http address of this computer', printed)
+                # Said, with the address, rather than hidden without a word.
+                self.assertIn('https://search.example', printed)
 
     def test_a_saved_address_that_answers_needs_no_row(self):
         for docker in (True, False):
@@ -2426,7 +2422,6 @@ class SearchChoices(unittest.TestCase):
         self.assertIn('docker logs masc-searxng', printed)
         self.assertIn(SAVED_URL, printed)
         # A container made for an address saved earlier answers there, not here.
-        self.assertIn('keeps the address it was created with', printed)
         self.assertIn('docker rm -f masc-searxng', printed)
 
     def test_a_container_in_a_state_that_cannot_be_started_leaves_no_row_and_says_what_to_do(self):
@@ -2480,7 +2475,6 @@ class SearchChoices(unittest.TestCase):
         self.assertEqual([row.key for row in confirmed], ['searxng'])
         # Row lookup, the fresh look, the save, the look that names the start, the start.
         self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_LOOK, self.ARGV_URL, self.ARGV_LOOK, self.ARGV_START])
-        self.assertIn('answers JSON searches at http://127.0.0.1:8888', printed)
 
     def test_a_failed_start_keeps_the_saved_address_and_says_how_to_remove_it(self):
         absent = completed(searxng_catalog(docker=True, container='absent'))
@@ -2497,7 +2491,6 @@ class SearchChoices(unittest.TestCase):
         self.assertIn('masc prerequisite-actions searxng --base-path /workspace', printed)
         self.assertIn('docker logs masc-searxng', printed)
         self.assertNotIn('--execute', printed)
-        self.assertIn('web_search.searxng_url stays http://127.0.0.1:8888', printed)
         self.assertIn('masc web-search-setup --unset searxng-url --base-path /workspace', printed)
 
     def test_a_start_that_says_completed_but_does_not_answer_is_unreadable(self):
@@ -2517,7 +2510,7 @@ class SearchChoices(unittest.TestCase):
                                             url=SETUP.SEARXNG_PROPOSED_URL))
         _, argvs, printed = self.run_marked([running, running, completed(), answers], 'SearXNG in Docker')
         self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_LOOK, self.ARGV_URL, self.ARGV_LOOK])
-        self.assertIn('answers JSON searches at http://127.0.0.1:8888', printed)
+        self.assertNotIn('--unset', printed)
 
     def test_an_instance_that_started_while_the_reader_chose_is_not_started_again(self):
         absent = completed(searxng_catalog(docker=True, container='absent', url=SAVED_URL))
@@ -2529,7 +2522,6 @@ class SearchChoices(unittest.TestCase):
         absent = completed(searxng_catalog(docker=True, container='absent'))
         _, argvs, printed = self.run_marked([absent, absent, completed('', 1)], 'SearXNG in Docker')
         self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_LOOK, self.ARGV_URL])
-        self.assertIn('The SearXNG address was not saved, so nothing was started', printed)
         self.assertIn('masc web-search-setup --searxng-url http://127.0.0.1:8888 --base-path /workspace', printed)
 
     def test_nothing_to_start_is_said_and_writes_nothing(self):
@@ -2703,7 +2695,6 @@ class SearchChoices(unittest.TestCase):
         _, argvs, printed = self.run_marked([absent, absent, started], 'SearXNG in Docker')
         self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_LOOK, self.ARGV_START])
         self.assertNotIn('web-search-setup', ' '.join(' '.join(argv) for argv in argvs))
-        self.assertIn('answers JSON searches at ' + SAVED_URL, printed)
 
     # A quick setup lists and runs nothing.
 

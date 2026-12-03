@@ -640,8 +640,8 @@ let test_composition_skill_joins_projection () =
 
 (* The entries of one published snapshot are projected once, and every
    projection of that snapshot gets the same projected skills: the effective
-   catalog, the operator catalog, and an entry resolved on its own as a
-   task's skill or an inventory row is. A snapshot built again from the same
+   catalog, the operator catalog, and an entry resolved on its own as an
+   inventory row is. A snapshot built again from the same
    document is projected afresh, and two snapshots asked about in turn each
    get their own skills. *)
 let test_a_snapshot_is_projected_once () =

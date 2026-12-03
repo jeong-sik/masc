@@ -46,7 +46,6 @@ let make_task ~id ~status =
   ; handoff_context = None
   ; cycle_count = 0
   ; execution_links = Masc_domain.no_execution_links
-  ; skills = []
   }
 
 (** Write a minimal backlog with one task. *)

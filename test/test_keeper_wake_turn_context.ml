@@ -160,7 +160,6 @@ let make_task ?(handoff_context = None) ~task_status () : Masc_domain.task =
     handoff_context;
     cycle_count = 0;
     execution_links = Masc_domain.no_execution_links;
-    skills = [];
   }
 
 let user_message ?turn_decision ?current_task ?active_goal_summaries

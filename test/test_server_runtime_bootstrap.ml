@@ -1311,7 +1311,6 @@ let make_task ?(title = "Task") ?(description = "") ~id ~status () : Types.task 
     handoff_context = None;
     cycle_count = 0;
     execution_links = Masc_domain.no_execution_links;
-    skills = [];
   }
 
 let write_keeper_meta_exn config meta =

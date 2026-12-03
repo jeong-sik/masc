@@ -27,7 +27,6 @@ let make_task ~id ~status : MD.task =
   ; handoff_context = None
   ; cycle_count = 0
   ; execution_links = Masc_domain.no_execution_links
-  ; skills = []
   }
 
 let count_of cls counts =

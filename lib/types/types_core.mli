@@ -269,11 +269,6 @@ type task =
             rewrites what counts as done. *)
   ; handoff_context : stored_handoff_context option [@default None]
   ; cycle_count : int [@default 0]
-  ; skills : Skill_reference.t list [@default []]
-        (** Exact, immutable Skill references attached at Task creation.
-            Source, package, canonical name, and content revision remain one
-            durable fact throughout the Task lifecycle. Empty means the Task
-            declares no Skill. *)
   }
 [@@deriving show, eq]
 

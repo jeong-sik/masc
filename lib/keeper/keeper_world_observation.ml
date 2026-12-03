@@ -678,8 +678,8 @@ let fusion_result_preview_max_len = 480
    here rather than at prompt assembly. The condition (which row, which
    outcome) stays in this module; only the wording lives in
    config/prompts/keeper.md. A render failure logs and falls
-   back to the bare data — the held-task-skills precedent: losing the wording
-   is recoverable, losing the fact is not. *)
+   back to the bare data: losing the wording is recoverable, losing the fact
+   is not. *)
 let event_row_text key vars ~fallback =
   match Prompt_registry.render_prompt_template key vars with
   | Ok text -> String.trim text

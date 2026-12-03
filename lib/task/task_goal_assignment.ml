@@ -92,11 +92,11 @@ let set_task_goal config ~task_id ~goal_id : (unit, set_task_goal_error) result 
    boundary joins Goal authority to that existing backlog/link transaction
    without introducing a workspace-to-Goal dependency cycle. *)
 let add_task_with_result ?contract ?goal_id ?created_by ?creation_request_id ?predecessor_task_id
-    ?skills config ~title ~priority ~description =
+    config ~title ~priority ~description =
   let goal_id = Workspace_task_classify.trim_opt goal_id in
   match Goal_store.with_assignable_goals config ~goal_ids:(Option.to_list goal_id) (fun () ->
     Workspace_task.add_task_with_result ?contract ?goal_id ?created_by ?creation_request_id
-      ?predecessor_task_id ?skills config ~title ~priority ~description) with
+      ?predecessor_task_id config ~title ~priority ~description) with
   | Ok result -> result
   | Error (Goal_store.Assignment_goal_missing id) -> Error (Workspace_task.Unknown_goal id)
   | Error (Goal_store.Assignment_goal_ambiguous id) -> Error (Workspace_task.Ambiguous_goal id)

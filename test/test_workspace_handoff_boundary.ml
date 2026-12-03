@@ -47,7 +47,6 @@ let task ?handoff_context ?stored ~status id : Domain.task =
   ; execution_links = Domain.no_execution_links
   ; handoff_context
   ; cycle_count = 0
-  ; skills = []
   }
 ;;
 

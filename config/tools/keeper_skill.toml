@@ -13,9 +13,8 @@ required = true
 additional_properties = false
 description = "The Skill to read. `name` is a name in the Available list."
 
-# source_id and package_id are optional. A Keeper's list holds a name once
-# unless a Task pins another source or revision of it; the handler refuses a
-# name it holds twice and prints the references to choose from.
+# source_id and package_id are optional. When a Keeper's list holds a name
+# twice, the handler refuses it and prints the references to choose from.
 #
 # Both were required, and the Available list printed all three on every row.
 # Of 56 refused calls (2026-11-21..27, 1,164 calls), 49 wrote an identity the
@@ -58,15 +57,12 @@ min_length = 1
 #
 # It was required because the call was meant to pin what it read. That pin also
 # has to be typed, and the Available list never printed it: it reaches the
-# caller in a Task's Skill reference, a keeper_capability_search result or
-# this tool's refusal — of 292 tasks recorded on this workspace, 0 named a Skill,
-# and 126 of those were made through masc_add_task, which has carried a skills
-# parameter all along.
+# caller only in a keeper_capability_search result or this tool's refusal.
 [[params]]
 name = "content_revision"
 type = "string"
 required = false
-description = "Optional canonical domain-separated SHA-256 content revision of the exact frozen SKILL.md bytes: 64 lowercase hex characters. Omit it to read whichever revision this turn's Skill list carries under that name; pass it to pin one, copied verbatim from the Task skill reference, a `keeper_capability_search` result or this tool's refusal. The Available list does not print it."
+description = "Optional canonical domain-separated SHA-256 content revision of the exact frozen SKILL.md bytes: 64 lowercase hex characters. Omit it to read whichever revision this turn's Skill list carries under that name; pass it to pin one, copied verbatim from a `keeper_capability_search` result or this tool's refusal. The Available list does not print it."
 
 [[params]]
 name = "file"

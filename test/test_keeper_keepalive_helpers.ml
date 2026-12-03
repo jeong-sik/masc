@@ -83,7 +83,6 @@ let make_in_progress_task ~id ~assignee : Types.task =
     handoff_context = None;
     cycle_count = 0;
     execution_links = Masc_domain.no_execution_links;
-    skills = [];
   }
 
 (* Reconcile persists the recovered current_task_id through the per-Keeper

@@ -81,57 +81,6 @@ type = "array"
 items = { type = "string" }
 
 [[params]]
-name = "skills"
-type = "array"
-description = """
-Skill references stored as Task metadata. Keeper turns select Skills from \
-their configured catalog. Each item names a published Skill by `identity` \
-(source, package, canonical name). `content_revision` is optional: omit it \
-to pin the catalog's current revision when creating the Task. Omit this field \
-or pass an empty list when the Task needs no stored references."""
-
-[params.items]
-type = "object"
-additional_properties = false
-
-[[params.items.params]]
-name = "identity"
-type = "object"
-required = true
-additional_properties = false
-
-[[params.items.params.params]]
-name = "source_id"
-type = "string"
-required = true
-min_length = 1
-
-[[params.items.params.params]]
-name = "package_id"
-type = "string"
-required = true
-min_length = 1
-
-[[params.items.params.params]]
-name = "name"
-type = "string"
-required = true
-min_length = 1
-
-# Optional. Omitted, the catalog at creation supplies the
-# revision and the Task stores it, so the durable record is unchanged — only
-# the asking is. Of 292 Tasks recorded on this workspace before the field
-# became optional, 0 named a Skill, and 126 of those were made through this
-# tool.
-[[params.items.params]]
-name = "content_revision"
-type = "string"
-required = false
-min_length = 64
-max_length = 64
-pattern = "^[0-9a-f]{64}$"
-
-[[params]]
 name = "expected_workspace"
 type = "object"
 description = "Optional operator-client precondition binding the creation to the observed base_path and masc_root. The server rejects a changed workspace before reading or creating a Task."

@@ -62,7 +62,6 @@ let make_task ?(title = "A Task") ~id status : Masc_domain.task =
   ; handoff_context = None
   ; cycle_count = 0
   ; execution_links = Masc_domain.no_execution_links
-  ; skills = []
   }
 ;;
 

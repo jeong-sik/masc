@@ -1541,8 +1541,7 @@ let format_recent_actions_section ~current_task_id own_recent_actions
      | [] -> ()
      | failures ->
        (* Both lines are model-facing prose, so they live in
-          config/prompts assets; a registry failure degrades to the bare data,
-          mirroring the held-task skills render above. *)
+          config/prompts assets; a registry failure degrades to the bare data. *)
        let render key vars ~fallback =
          match Prompt_registry.render_prompt_template key vars with
          | Ok text -> String.trim text

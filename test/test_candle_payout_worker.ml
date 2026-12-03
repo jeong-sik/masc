@@ -99,7 +99,6 @@ let make_task ~id status : Masc_domain.task =
   ; handoff_context = None
   ; cycle_count = 0
   ; execution_links = Masc_domain.no_execution_links
-  ; skills = []
   }
 ;;
 
@@ -667,7 +666,7 @@ let test_damaged_archive_row_retains_independent_payout_fields () =
   write_backlog config [];
   let task = make_task ~id:"task-damaged" (done_by "keeper-a" "2026-09-20T01:00:00Z") in
   let damaged = match Masc_domain.task_to_yojson task with
-    | `Assoc fields -> `Assoc (("skills", `String "invalid") :: List.remove_assoc "skills" fields)
+    | `Assoc fields -> `Assoc (("execution_links", `String "invalid") :: List.remove_assoc "execution_links" fields)
     | _ -> fail "task fixture did not encode as an object" in
   Workspace_utils_ops.write_json config (Workspace_utils_paths_backend.archive_path config)
     (`Assoc ["tasks", `List [damaged]]);
@@ -704,7 +703,7 @@ let test_damaged_backlog_preserves_uncertain_boundary () =
               | `Assoc fields as row ->
                 (match List.assoc_opt "id" fields with
                  | Some (`String "task-damaged") ->
-                   `Assoc (("skills", `String "invalid") :: List.remove_assoc "skills" fields)
+                   `Assoc (("execution_links", `String "invalid") :: List.remove_assoc "execution_links" fields)
                  | _ -> row)
               | row -> row) rows)
           | _ -> fail "backlog fixture has no tasks")) fields)

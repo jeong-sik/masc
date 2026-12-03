@@ -4031,16 +4031,6 @@
  (libraries alcotest masc.skill_config masc.skill_reference yojson))
 
 (test
- (name test_task_exact_skill_refs)
- (modules test_task_exact_skill_refs)
- (libraries
-  alcotest
-  masc.masc_types
-  masc.skill_config
-  masc.skill_reference
-  yojson))
-
-(test
  (name test_keeper_skill_exact_reference)
  (modules test_keeper_skill_exact_reference)
  (deps (source_tree %{workspace_root}/config/prompts))
@@ -4060,21 +4050,6 @@
   yojson))
 
 (test
- (name test_workspace_task_exact_skill_refs)
- (modules test_workspace_task_exact_skill_refs)
- (libraries
-  alcotest
-  eio
-  eio_main
-  fs_compat
-  masc.masc_types
-  masc.masc_workspace
-  masc.skill_config
-  masc.skill_reference
-  unix
-  yojson))
-
-(test
  (name test_skill_catalog_snapshot_service)
  (modules test_skill_catalog_snapshot_service)
  (libraries
@@ -4083,24 +4058,6 @@
   masc.skill_snapshot
   masc.skill_config
   unix))
-
-(test
- (name test_task_skill_published_resolution)
- (modules test_task_skill_published_resolution)
- (libraries
-  alcotest
-  eio
-  eio_main
-  fs_compat
-  masc
-  masc.skill_config
-  masc.skill_reference
-  masc.skill_snapshot
-  masc.skill_snapshot_service
-  masc.tool_types
-  masc_core
-  unix
-  yojson))
 
 (test
  (name test_asset_sync_report)

@@ -3907,12 +3907,8 @@ let render_runtime_trace_section grid ~(rect : Rect.t) ~(theme : Theme.t)
             let tree_rect =
               Rect.make ~x:content.x ~y:!y ~w:content.w ~h:tree_h
             in
-            let lines =
-              Json_tree.flatten ~max_depth:4 ~redact_secrets:true tr.raw
-            in
-            ignore
-              (Json_tree.draw grid ~rect:tree_rect ~theme
-                 ~scroll:ks.runtime_trace_scroll_offset lines)
+            Json_tree.draw_viewport grid ~rect:tree_rect ~theme ~max_depth:4
+              ~scroll:ks.runtime_trace_scroll_offset tr.raw
           end
 
 let render_trace_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)

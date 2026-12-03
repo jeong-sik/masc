@@ -71,3 +71,11 @@ val draw :
   int
 (** Paint flattened JSON tree lines directly onto [Cell_grid.t] with theme
     syntax coloring and geometric fold indicators. Returns total line count. *)
+
+val draw_viewport :
+  Cell_grid.t -> rect:Rect.t -> theme:Theme.t -> ?scroll:int -> ?max_depth:int ->
+  ?collapsed:string list -> ?expanded:string list -> ?redact_secrets:bool ->
+  Yojson.Safe.t -> unit
+(** Paint one page of the JSON tree. Scrolling past the end displays the last
+    page. Traversal stops when the requested page fills. A displayed container
+    still counts its immediate children for its summary. *)

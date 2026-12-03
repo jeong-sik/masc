@@ -172,131 +172,69 @@ let format_value = function
 
 let copy_payload_of_line (line : line) = (line.path, format_value line.value)
 
-let flatten ?(max_depth = 8) ?(collapsed = []) ?(expanded = [])
-    ?(redact_secrets = true) json =
-  let is_collapsed path depth =
-    List.exists (String.equal path) collapsed
-    || (depth >= max_depth && not (List.exists (String.equal path) expanded))
-  in
-  let acc = ref [] in
-  let push line = acc := line :: !acc in
-  let rec visit ~path ~depth ~key ~in_secret_container (node : Yojson.Safe.t) =
-    let key_is_secret =
-      redact_secrets
-      &&
-      match key with
-      | Some k -> is_secret_key k
-      | None -> false
-    in
-    let next_secret_container = in_secret_container || key_is_secret in
+let line_of_node ~redact_secrets ~path ~depth ~key ~in_secret_container ~expanded
+    (node : Yojson.Safe.t) =
+  let collapsible, value =
     match node with
-    | `Assoc fields ->
-        let count = List.length fields in
-        let collapsible = count > 0 in
-        let expanded = collapsible && not (is_collapsed path depth) in
-        push
-          {
-            path;
-            depth;
-            key;
-            collapsible;
-            expanded;
-            value = Object_node { count };
-          };
-        if expanded then
-          List.iter
-            (fun (k, v) ->
-              visit ~path:(path ^ "." ^ k) ~depth:(depth + 1) ~key:(Some k)
-                ~in_secret_container:next_secret_container v)
-            fields
-    | `List items ->
-        let count = List.length items in
-        let collapsible = count > 0 in
-        let expanded = collapsible && not (is_collapsed path depth) in
-        push
-          {
-            path;
-            depth;
-            key;
-            collapsible;
-            expanded;
-            value = Array_node { count };
-          };
-        if expanded then
-          List.iteri
-            (fun idx v ->
-              visit
-                ~path:(Printf.sprintf "%s[%d]" path idx)
-                ~depth:(depth + 1) ~key:(Some (Printf.sprintf "[%d]" idx))
-                ~in_secret_container:next_secret_container v)
-            items
+    | `Assoc fields -> fields <> [], Object_node { count = List.length fields }
+    | `List items -> items <> [], Array_node { count = List.length items }
     | `String s ->
-        let should_redact =
+        let secret =
           redact_secrets
-          && (key_is_secret || in_secret_container || is_secret_value s)
+          && (in_secret_container || Option.exists is_secret_key key || is_secret_value s)
         in
-        push
-          {
-            path;
-            depth;
-            key;
-            collapsible = false;
-            expanded = false;
-            value = (if should_redact then Redacted_secret else String_val s);
-          }
-    | `Int i ->
-        push
-          {
-            path;
-            depth;
-            key;
-            collapsible = false;
-            expanded = false;
-            value = Int_val i;
-          }
-    | `Intlit s ->
-        push
-          {
-            path;
-            depth;
-            key;
-            collapsible = false;
-            expanded = false;
-            value = String_val s;
-          }
-    | `Float f ->
-        push
-          {
-            path;
-            depth;
-            key;
-            collapsible = false;
-            expanded = false;
-            value = Float_val f;
-          }
-    | `Bool b ->
-        push
-          {
-            path;
-            depth;
-            key;
-            collapsible = false;
-            expanded = false;
-            value = Bool_val b;
-          }
-    | `Null ->
-        push
-          {
-            path;
-            depth;
-            key;
-            collapsible = false;
-            expanded = false;
-            value = Null_val;
-          }
+        false, (if secret then Redacted_secret else String_val s)
+    | `Int n -> false, Int_val n
+    | `Intlit s -> false, String_val s
+    | `Float f -> false, Float_val f
+    | `Bool b -> false, Bool_val b
+    | `Null -> false, Null_val
   in
-  visit ~path:"$" ~depth:0 ~key:None ~in_secret_container:false json;
-  List.rev !acc
+  { path; depth; key; collapsible; expanded; value }
+
+let iter_nodes ?(max_depth = 8) ?(collapsed = []) ?(expanded = [])
+    ~redact_secrets ~emit json =
+  let is_open path depth =
+    not (List.exists (String.equal path) collapsed)
+    && (depth < max_depth || List.exists (String.equal path) expanded)
+  in
+  let rec visit ~path ~depth ~key ~in_secret_container (node : Yojson.Safe.t) =
+    let expanded =
+      match node with
+      | `Assoc (_ :: _) | `List (_ :: _) -> is_open path depth
+      | `Assoc [] | `List [] | `String _ | `Int _ | `Intlit _ | `Float _
+      | `Bool _ | `Null -> false
+    in
+    emit ~path ~depth ~key ~in_secret_container ~expanded node;
+    if expanded then begin
+      let in_secret_container =
+        in_secret_container || (redact_secrets && Option.exists is_secret_key key)
+      in
+      let depth = depth + 1 in
+      match node with
+      | `Assoc fields ->
+          List.iter (fun (k, child) ->
+            visit ~path:(path ^ "." ^ k) ~depth ~key:(Some k) ~in_secret_container child)
+            fields
+      | `List items ->
+          List.iteri (fun i child ->
+            let index = Printf.sprintf "[%d]" i in
+            visit ~path:(path ^ index) ~depth ~key:(Some index) ~in_secret_container child)
+            items
+      | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> ()
+    end
+  in
+  visit ~path:"$" ~depth:0 ~key:None ~in_secret_container:false json
+
+let flatten ?max_depth ?collapsed ?expanded ?(redact_secrets = true) json =
+  let rows = ref [] in
+  iter_nodes ?max_depth ?collapsed ?expanded ~redact_secrets json
+    ~emit:(fun ~path ~depth ~key ~in_secret_container ~expanded node ->
+      let line =
+        line_of_node ~redact_secrets ~path ~depth ~key ~in_secret_container ~expanded node
+      in
+      rows := line :: !rows);
+  List.rev !rows
 
 let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?(scroll = 0) ?selected
     (lines : line list) =
@@ -491,3 +429,29 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?(scroll = 0) ?selected
       paint 0 (drop start lines)
     end;
     total
+
+let draw_viewport grid ~(rect : Rect.t) ~theme ?(scroll = 0) ?max_depth ?collapsed ?expanded
+    ?(redact_secrets = true) json =
+  if not (Rect.is_empty rect) then begin
+    (* If the document ends before the requested page fills, [draw] aligns the
+       final page to the bottom. Keep the last page until that is known. *)
+    let window = Queue.create () in
+    let skip = ref (Int.max 0 scroll) in
+    let remaining = ref rect.h in
+    let exception Page_full in
+    (try iter_nodes ?max_depth ?collapsed ?expanded ~redact_secrets json
+        ~emit:(fun ~path ~depth ~key ~in_secret_container ~expanded node ->
+          if Queue.length window = rect.h then Queue.drop window;
+          Queue.add (fun () ->
+            line_of_node ~redact_secrets ~path ~depth ~key ~in_secret_container ~expanded node) window;
+          if !skip > 0 then decr skip
+          else begin
+            decr remaining;
+            if !remaining = 0 then raise Page_full
+          end)
+     with Page_full -> ());
+    let lines =
+      Queue.to_seq window |> Seq.map (fun make_line -> make_line ()) |> List.of_seq
+    in
+    ignore (draw grid ~rect ~theme lines : int)
+  end

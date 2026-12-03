@@ -68,6 +68,10 @@ exa_url = "https://api.exa.ai"
 bing_url = "https://api.bing.microsoft.com"
 ollama_url = "https://ollama.com"
 zai_url = "https://api.z.ai"
+# SearXNG takes no API key: setting its address puts it first in the default
+# order, so it ships unset. masc runs no instance from this file;
+# `masc web-search-setup --searxng-url <address>` writes the key.
+# searxng_url = "http://127.0.0.1:8888"
 
 [skills]
 # The Skill resource read bound is not configured here: it is the Skill file

@@ -57,7 +57,7 @@ should be treated as restart-required.
 | Server bind and socket topology | `MASC_HOST`, `MASC_HTTP_PORT`, `MASC_HTTPS_PORT`, `MASC_TLS_CERT_FILE`, `MASC_TLS_KEY_FILE` | listeners and advertised base URLs are fixed during server startup |
 | Backend/bootstrap wiring | `MASC_STARTUP_STALL_SEC`, `MASC_JSONL_RETENTION_DAYS` | boot-time stall watchdog setup (seconds without boot progress before the process ends; default `240`, clamped to `[30, 600]`) and unified dated JSONL retention (default `30` days; `[maintenance] jsonl_retention_days` in `runtime.toml`) |
 | Sandbox DNS | `[sandbox] microvm_dns` | the nameserver a microVM guest is booted with (`runtime.toml` only; one IPv4 or IPv6 address) |
-| Startup-only TOML seeding | every `MASC_KEEPER_*` value sourced from `runtime.toml` | TOML is loaded into the process-local boot override store. A registry row marked `Toml_only` reads only that store and never the process environment. `MASC_KEEPER_AUTONOMOUS_ENABLED`, `MASC_OTEL_ENABLED`, `MASC_SEARXNG_URL` and `MASC_KEEPER_HEARTBEAT_INTERVAL_SEC` are `Toml_and_env`: an explicit process env value takes precedence |
+| Startup-only TOML seeding | every `MASC_KEEPER_*` value sourced from `runtime.toml` | TOML is loaded into the process-local boot override store. A registry row marked `Toml_only` reads only that store and never the process environment. `MASC_KEEPER_AUTONOMOUS_ENABLED`, `MASC_OTEL_ENABLED` and `MASC_KEEPER_HEARTBEAT_INTERVAL_SEC` are `Toml_and_env`: an explicit process env value takes precedence |
 
 To write a `runtime.toml` key from a script, for example before a workspace's
 first start, run `masc config set KEY=VALUE --base-path <path>`. `KEY` is a
@@ -163,31 +163,32 @@ provider-input snapshots and other Keepers' histories have separate stores.
 The WebSearch backend reads these values while handling each search request.
 They are authored in `<resolved-config-root>/runtime.toml` under `[web_search]`.
 Runtime TOML values are loaded into the process-local boot override store at
-startup, so `runtime.toml` edits require a process restart. Only
-`MASC_SEARXNG_URL` can also come from a process env var, which wins over
-`runtime.toml`. API keys are env-only.
+startup, so `runtime.toml` edits require a process restart. No `[web_search]` key is
+read from a process env var. API keys are env-only.
 
-`masc web-search-setup` prints which provider has its credential and what to
-export for the rest, and writes the `[web_search]` keys below. It never writes an
-API key: those stay in the environment of the process that starts the server.
+`masc web-search-setup` prints which providers a call can reach and, for the
+rest, what is missing: an API key to export or a `[web_search]` key to set. It
+writes the `[web_search]` keys below. It never writes an API key: those stay in
+the environment of the process that starts the server.
 
 Precedence:
 
-1. `[web_search]` value from `runtime.toml` (for `MASC_SEARXNG_URL`, a process env var comes first)
+1. `[web_search]` value from `runtime.toml`
 2. Built-in default, except for the provider addresses below
 
-Each hosted provider's API address is a `[web_search]` key read from
-`runtime.toml` alone, with no built-in default. Use an HTTP(S) base with an
-optional port and path prefix. Leave out queries and fragments so masc can
-append the API path.
+Each provider's address is a `[web_search]` key read from `runtime.toml`
+alone, with no built-in default. Use an HTTP(S) base with an optional port
+and path prefix. Leave out queries and fragments so masc can append the API
+path.
 An unset address fails that provider only when a search reaches it, and the
-failure names the key. `masc init` writes the shipped addresses into a new
-workspace. A workspace whose `runtime.toml` was written before these keys
-existed needs them added.
+failure names the key. `masc init` writes the hosted providers' shipped
+addresses into a new workspace. A workspace whose `runtime.toml` was written
+before these keys existed needs them added. SearXNG's address ships unset:
+SearXNG takes no API key, so setting its address is what admits it.
 
 | Key or variable | Default | Effect |
 | --- | --- | --- |
-| `MASC_SEARXNG_URL` | `http://127.0.0.1:8888` | Enables the self-hosted SearXNG provider and gives it first priority when present. Use `scripts/searxng-local.sh start` from a checkout, or `masc prerequisite-actions searxng` from an installed binary, to run a Docker-backed local instance with JSON output enabled. The second prints the one action that fits the container: `searxng_docker_run` when there is none, `searxng_docker_start_existing` when one is stopped (`--execute <id>`); a running, paused, restarting or unusable container has none, and `dependency_readiness` says which it is. `searxng_docker_run` writes `<base-path>/.masc/searxng/settings.yml` unless a file is there, bind-mounts `<base-path>/.masc/searxng:/etc/searxng`, pulls an image fixed by tag and digest, and starts the container `masc-searxng` with `--restart unless-stopped`, published on `127.0.0.1:8888` only. `searxng_docker_start_existing` starts that name as Docker created it and writes nothing, so a container the script made keeps the address and directory the script gave it. Neither sets this variable or `web_search.searxng_url`. The default is `http://127.0.0.1:8888`, not `localhost`: a program listening on `[::1]:8888` answers `localhost` and the container does not. An instance that only listens on `[::1]` needs an explicit URL. |
+| `[web_search] searxng_url` | `(none)` | Base address of a SearXNG instance. Setting it admits the `searxng` provider and gives it first priority in the default order. Unset, a search that names `searxng` fails with this key in the error. Use `scripts/searxng-local.sh start` from a checkout, or `masc prerequisite-actions searxng` from an installed binary, to run a Docker-backed local instance with JSON output enabled. The second prints the one action that fits the container: `searxng_docker_run` when there is none, `searxng_docker_start_existing` when one is stopped (`--execute <id>`); a running, paused, restarting or unusable container has none, and `dependency_readiness` says which it is. `searxng_docker_run` writes `<base-path>/.masc/searxng/settings.yml` unless a file is there, bind-mounts `<base-path>/.masc/searxng:/etc/searxng`, pulls an image fixed by tag and digest, and starts the container `masc-searxng` with `--restart unless-stopped`, published on `127.0.0.1:8888` only. `searxng_docker_start_existing` starts that name as Docker created it and writes nothing, so a container the script made keeps the address and directory the script gave it. Neither writes `web_search.searxng_url`; `masc web-search-setup --searxng-url http://127.0.0.1:8888` does. Write `127.0.0.1`, not `localhost`: a program listening on `[::1]:8888` answers `localhost` and the container does not. |
 | `[web_search] provider` | `auto` | Pins one provider instead of auto order selection. |
 | `[web_search] provider_order` | built-in order | Sets the provider order for auto mode. |
 | `[web_search] fallbacks` | built-in fallback order | Sets the fallback providers after the primary provider fails. |
@@ -225,7 +226,7 @@ Equivalent `runtime.toml` keys:
 
 ```toml
 [web_search]
-searxng_url = "http://127.0.0.1:8888"
+searxng_url = "http://127.0.0.1:8888"  # only where an instance answers
 provider = "auto"
 provider_order = "searxng,brave,tavily,exa,bing_api"
 fallbacks = "tavily,exa"

@@ -211,12 +211,12 @@ let read_back doc = function
 (* A change that sets the searxng URL has to name one. The loader reads a blank
    value as unset, and unsetting is [Unset]'s to ask for, so blank is refused
    here. Which URLs are usable is the setting's own rule
-   ([Env_config_runtime.Tools.searxng_url_configured]), the one the loader
-   and the reader decide by; asking it before the edit keeps a refused URL out
-   of the edited text. *)
+   ([Web_search_provider.parse_address]), the one the loader and the reader
+   decide by; asking it before the edit keeps a refused URL out of the edited
+   text. *)
 let change_problem = function
   | Set_searxng_url url ->
-    (match Env_config_runtime.Tools.searxng_url_configured url with
+    (match Web_search_provider.parse_address url with
      | Ok (Some (_ : string)) -> None
      | Ok None ->
        Some

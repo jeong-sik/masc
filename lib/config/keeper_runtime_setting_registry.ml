@@ -138,16 +138,15 @@ let setting
   }
 ;;
 
-(* A hosted web-search provider's API address. Brave's LLM context reads
-   Brave's key, so it has no row of its own. An unset key reads as "(none)",
+(* A web-search provider's API address. Brave's LLM context reads Brave's
+   key, so it has no row of its own. SearXNG takes no key, so its address is
+   also what admits it into the default order. An unset key reads as "(none)",
    not as a refusal: [Keeper_runtime_config] runs every reader before the
    file loads, and only a search that reaches the provider needs the key. *)
 let web_search_address_setting provider =
   setting
     ~meaning:(fun text ->
-      Result.map
-        (fun (_ : string option) -> ())
-        (Env_config_runtime.Tools.hosted_web_search_url_configured text))
+      Result.map (fun (_ : string option) -> ()) (Web_search_provider.parse_address text))
     ~effective:
       (Reader
          (fun () ->
@@ -847,25 +846,7 @@ let all =
       "Nameserver (an IP address) handed to a microVM guest on the default network. \
        Blank copies the host's first resolver; a guest is refused when that resolver \
        is zone-scoped, link-local, loopback or multicast"
-  ; setting
-      ~meaning:
-        (fun text ->
-           Result.map
-             (fun (_ : string option) -> ())
-             (Env_config_runtime.Tools.searxng_url_configured text))
-      ~effective:
-        (Reader
-           (fun () ->
-              (match Env_config_runtime.Tools.searxng_base_url () with
-              | Ok url -> url
-              | Error detail -> raise (Env_config_core.Config_error detail))))
-      ~env_name:Env_config_runtime.Tools.searxng_url_env
-      ~exposure:(Toml_and_env "web_search.searxng_url")
-      ~value_kind:String
-      ~default:"(none)"
-      ~consumers:[ "Tool_misc_web_search" ]
-      ~category:Web_search
-      "SearXNG base URL"
+  ; web_search_address_setting Web_search_provider.Searxng
   ; web_search_address_setting Web_search_provider.Brave
   ; web_search_address_setting Web_search_provider.Tavily
   ; web_search_address_setting Web_search_provider.Exa

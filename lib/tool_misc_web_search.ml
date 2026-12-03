@@ -293,8 +293,9 @@ let parse_provider_csv raw =
    the boot-time config overrides. The presence check and the fetchers once
    read different paths, so a key declared in runtime.toml made the provider
    selectable and then unusable — the call found nothing (#21972 P2-3).
-   [masc web-search-setup] reports credentials through the same table. *)
-let provider_has_credentials = Web_search_provider.has_credentials
+   SearXNG takes no key, so its address is what admits it.
+   [masc web-search-setup] reports admission through the same table. *)
+let provider_admitted = Web_search_provider.admitted
 
 (* The credential a fetcher sends, looked up through the
    table that admitted the provider, so the variable a failure names is the
@@ -309,14 +310,14 @@ let credential (_ : Runtime_account_access.host_account) provider =
         (Config
            ("missing "
             ^ String.concat " or "
-                (Web_search_provider.credential_env_names provider)))
+                (Web_search_provider.admission_names provider)))
 
 (* Where the provider's API is, from runtime.toml. A missing or refused address
    fails that provider alone, as a missing key does. *)
 let provider_address provider =
   Web_search_provider.address provider |> Result.map_error (fun detail -> Config detail)
 
-(* Only credentialed providers search. An empty order is a
+(* Only admitted providers search. An empty order is a
    configuration fact and surfaces as an explicit failure in
    [search_impl], never as an empty success.
 
@@ -326,7 +327,7 @@ let provider_address provider =
    ([Web_search_provider.default_order]). *)
 let default_provider_order () =
   Web_search_provider.default_order
-  |> List.filter provider_has_credentials
+  |> List.filter provider_admitted
 
 let provider_order () =
   match Env_config.Tools.web_search_provider_order_opt () with
@@ -483,21 +484,15 @@ let endpoint_error ~fallback detail =
   if String.equal detail "" then fallback else Printf.sprintf "%s (%s)" fallback detail
 
 let fetch_searxng ~timeout_sec ~query =
-  match Env_config_runtime.Tools.searxng_base_url () with
-  | Error msg -> Error (Config msg)
-  | Ok base ->
-      let search_url =
-        base ^ "/search?q=" ^ Uri.pct_encode query ^ "&format=json"
-      in
-      match
-        Tool_local_runtime_http.http_get_text_with_status ~timeout_sec search_url
-      with
-      | Error detail ->
-          Error (Transport (endpoint_error ~fallback:"search endpoint unavailable" detail))
-      | Ok (Some 200, payload) -> Ok (search_url, payload)
-      | Ok (Some status, _) ->
-          Error (Server (Printf.sprintf "search endpoint returned HTTP %d" status))
-      | Ok (None, _) -> Error (Server "search endpoint returned no HTTP status")
+  let* base = provider_address Searxng in
+  let search_url = base ^ "/search?q=" ^ Uri.pct_encode query ^ "&format=json" in
+  match Tool_local_runtime_http.http_get_text_with_status ~timeout_sec search_url with
+  | Error detail ->
+      Error (Transport (endpoint_error ~fallback:"search endpoint unavailable" detail))
+  | Ok (Some 200, payload) -> Ok (search_url, payload)
+  | Ok (Some status, _) ->
+      Error (Server (Printf.sprintf "search endpoint returned HTTP %d" status))
+  | Ok (None, _) -> Error (Server "search endpoint returned no HTTP status")
 
 (* The two failures a provider call has on any wire: the request did not
    complete, or the endpoint answered with a status. The transport's own
@@ -971,13 +966,14 @@ type search_failure =
 let no_provider_configured_message =
   let names =
     Web_search_provider.default_order
-    |> List.concat_map Web_search_provider.credential_env_names
+    |> List.concat_map Web_search_provider.admission_names
   in
   Printf.sprintf
-    "no web search provider is configured: set one of %s where the server \
-     starts (web_search.searxng_url in runtime.toml also sets \
-     MASC_SEARXNG_URL). `masc web-search-setup` shows what each provider needs."
+    "no web search provider is configured: set one of %s. An API key is read \
+     from the environment of the process that starts the server; %s is a \
+     runtime.toml key. `masc web-search-setup` shows what each provider needs."
     (String.concat " / " names)
+    (Web_search_provider.address_key Searxng)
 
 (* Keep trying after an empty response so later providers may supply hits.
    If none does, the first valid empty response still answers the query.
@@ -1018,7 +1014,11 @@ let search_chain ~fetch providers =
 let search_impl ~query ~limit =
   let host = Runtime_account_access.authorize_host Runtime_account_access.Web_search in
   let providers = provider_order () in
-  let keyless provider = not (Web_search_provider.needs_credential_to_call provider) in
+  let keyless provider =
+    match Web_search_provider.admission provider with
+    | Web_search_provider.Address_set -> true
+    | Web_search_provider.Api_key _ -> false
+  in
   match host with
   | Error refusal when not (List.exists keyless providers) -> Error (Host_keys_refused refusal)
   | Ok _ | Error _ ->
@@ -1111,8 +1111,10 @@ let dependency_err ~tool_name ~start_time message =
 let host_keys_refused_message refusal =
   Printf.sprintf
     "%s. Only a provider without a key searches in this process: SearXNG \
-     (MASC_SEARXNG_URL). `masc web-search-setup` shows what each provider needs."
+     (%s in runtime.toml). `masc web-search-setup` shows what each provider \
+     needs."
     (Runtime_account_access.refusal_to_string refusal)
+    (Web_search_provider.address_key Searxng)
 
 let failure_message = function
   | No_provider_configured -> no_provider_configured_message

@@ -52,7 +52,10 @@ type persistence_failure =
     total (it already counts the cache components); [cost_usd] is a
     provider-reported charge, [None] when the wire carried none. [None] on
     the status field means the run's transport reported no usage at all
-    (CLI slot, vendor-system-one judging, or a body without a usage report). *)
+    (CLI slot, vendor-system-one judging, or a body without a usage report).
+    Each captured HTTP visit in [slot_observations] can also carry its own
+    report, including on a rejected predecessor. A run's answering usage
+    refers to the same generation as its answering visit. *)
 type usage = Agent_core.Types.api_usage =
   { input_tokens : int
   ; output_tokens : int

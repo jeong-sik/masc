@@ -1204,14 +1204,18 @@ let test_operator_accounts_in_account_overlay () =
   Alcotest.(check bool) "[j] moves to the second operator account" true
     (is_row (Account_store.Operator_account "env:SECOND") (selected m_j));
   Alcotest.(check bool) "no own provider account is selected on an operator row" true
-    (Option.is_none (Account_store.selected_provider_account m_j.account));
+    (Option.is_none
+       (Account_store.selected_provider_account
+          ~rows:(Operator_accounts.visible_rows m_j) m_j.account));
   let m_detail, _ = Update.step ~now:t0 m_j (Msg.Key_event enter) in
   Alcotest.(check (option string)) "[Enter] opens the selected account's detail"
     (Some "env:SECOND")
-    (Account_store.operator_detail m_detail.account);
+    (Account_store.operator_detail
+       ~rows:(Operator_accounts.visible_rows m_detail) m_detail.account);
   let m_back, _ = Update.step ~now:t0 m_detail (Msg.Key_event esc) in
   Alcotest.(check (option string)) "[Esc] closes the detail" None
-    (Account_store.operator_detail m_back.account);
+    (Account_store.operator_detail
+       ~rows:(Operator_accounts.visible_rows m_back) m_back.account);
   Alcotest.(check bool) "[Esc] on the detail keeps the overlay and the row" true
     (overlay_open m_back
     && is_row (Account_store.Operator_account "env:SECOND") (selected m_back));
@@ -1260,6 +1264,81 @@ let test_operator_accounts_in_account_overlay () =
   Alcotest.(check int) "no login for an account no integration configures" 0
     (List.length (Operator_accounts.logins_of ~inventory second))
 
+let test_operator_account_dropped_by_a_refresh () =
+  (* #56813: a refresh that drops the operator account under the cursor makes
+     the overlay highlight the first own account. [v] used to read the dropped
+     operator cursor and refuse; it now verifies the highlighted account. *)
+  let m_admin, _ =
+    Update.step ~now:t0
+      (Model.initial ~auth_session:Rbac.admin_session ())
+      (Msg.Key_event (char_key "@"))
+  in
+  let own : Wire_account.provider_account =
+    {
+      provider_account_id = "own-a";
+      integration_id = "claude";
+      kind = Wire_account.Provider_login;
+      removal = None;
+      replacement = None;
+    }
+  in
+  let first = operator_account ~scope_id:"env:FIRST" ~runtime_ids:[ "rt-a" ] in
+  let second = operator_account ~scope_id:"env:SECOND" ~runtime_ids:[ "rt-b" ] in
+  let with_operators accounts (m : Model.t) =
+    {
+      m with
+      runtime =
+        Runtime_store.apply_usage_windows ~observed_at:t0
+          { since_unix = 0.0; accounts } m.runtime;
+    }
+  in
+  let m =
+    with_operators [ first; second ]
+      {
+        m_admin with
+        account =
+          Account_store.apply_provider_accounts ~observed_at:t0
+            { provider_accounts = [ own ]; runtimes = [] } m_admin.account;
+      }
+  in
+  let press key m = fst (Update.step ~now:t0 m (Msg.Key_event key)) in
+  let rows (m : Model.t) = Operator_accounts.visible_rows m in
+  let selected (m : Model.t) = Account_store.selected_row ~rows:(rows m) m.account in
+  let is_row expected m =
+    Option.equal Account_store.equal_account_row (Some expected) (selected m)
+  in
+  let on_second = press (char_key "j") (press (char_key "j") m) in
+  Alcotest.(check bool) "[j][j] reaches the second operator account" true
+    (is_row (Account_store.Operator_account "env:SECOND") on_second);
+  let dropped = with_operators [ first ] on_second in
+  Alcotest.(check bool) "the overlay highlights the first own account" true
+    (is_row (Account_store.Own_account "own-a") dropped);
+  Alcotest.(check (option string)) "keys act on the highlighted own account"
+    (Some "own-a")
+    (Option.map
+       (fun (acc : Wire_account.provider_account) -> acc.provider_account_id)
+       (Account_store.selected_provider_account ~rows:(rows dropped) dropped.account));
+  let verifying = press (char_key "v") dropped in
+  Alcotest.(check bool) "[v] opens the verify form for the highlighted account" true
+    (match verifying.inline_modal with
+     | Some { Model.kind = Nav.Ma_provider_verify_form { provider_account_id; _ }; _ } ->
+         String.equal provider_account_id "own-a"
+     | Some _ | None -> false);
+  (* The overlay draws the list once a refresh drops the open detail's
+     account, so [Esc] closes the overlay instead of a hidden detail. *)
+  let detail = press (key_of Keymap.Input.Enter) on_second in
+  Alcotest.(check (option string)) "[Enter] opens the second account's detail"
+    (Some "env:SECOND")
+    (Account_store.operator_detail ~rows:(rows detail) detail.account);
+  let detail_dropped = with_operators [ first ] detail in
+  Alcotest.(check bool) "the dropped account's detail is not drawn" false
+    (Operator_accounts.detail_open detail_dropped);
+  Alcotest.(check (option string)) "no detail is open once its account is dropped" None
+    (Account_store.operator_detail ~rows:(rows detail_dropped) detail_dropped.account);
+  let escaped = press (key_of Keymap.Input.Escape) detail_dropped in
+  Alcotest.(check bool) "[Esc] closes the overlay" false
+    (Option.equal Nav.equal_overlay escaped.nav.overlay (Some Nav.Account))
+
 let () =
   Alcotest.run "masc_tui_v2_rbac"
     [
@@ -1288,5 +1367,7 @@ let () =
             `Quick test_dual_mode_keepers_and_account_flows;
           Alcotest.test_case "operator accounts in the account overlay" `Quick
             test_operator_accounts_in_account_overlay;
+          Alcotest.test_case "operator account dropped by a refresh" `Quick
+            test_operator_account_dropped_by_a_refresh;
         ] );
     ]

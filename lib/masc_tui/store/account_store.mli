@@ -96,11 +96,13 @@ val mark_stale : t -> t
 val accounts_list : t -> Wire_account.provider_account list
 val integrations_list : t -> Wire_account.person_integration list
 val selected_row : rows:account_row list -> t -> account_row option
-(** The cursor's row among [rows], the overlay's visible rows in order. *)
+(** The cursor's row among [rows], the overlay's visible rows in order. When a
+    refresh dropped that row, the first row of [rows]. *)
 
-val selected_provider_account : t -> Wire_account.provider_account option
-(** The person's own account under the cursor; [None] while the cursor is on
-    an operator account. *)
+val selected_provider_account :
+  rows:account_row list -> t -> Wire_account.provider_account option
+(** The person's own account on {!selected_row}; [None] while that row is an
+    operator account. *)
 
 val runtimes_for_account :
   provider_account_id:string -> t -> Wire_account.provider_runtime list
@@ -117,9 +119,9 @@ val open_operator_detail : rows:account_row list -> t -> t option
 (** Open the detail of the operator account under the cursor; [None] when the
     cursor is not on an operator account. *)
 
-val close_operator_detail : t -> t option
+val close_operator_detail : rows:account_row list -> t -> t option
 (** Return from an operator account's detail to its row; [None] when no detail
-    is open. *)
+    of a row in [rows] is open. *)
 
-val operator_detail : t -> string option
-(** The [scope_id] whose detail is open. *)
+val operator_detail : rows:account_row list -> t -> string option
+(** The [scope_id] whose detail is open, while [rows] still has its row. *)

@@ -234,34 +234,27 @@ let row_of_cursor = function
   | On_row row -> row
   | Operator_detail scope_id -> Operator_account scope_id
 
-let selected_row ~rows t =
+(* A refresh can drop the stored cursor's row from [rows]. The overlay then
+   highlights the first row, so every key handler reads this same cursor
+   instead of the stored one. *)
+let effective_cursor ~rows t =
   match t.cursor with
   | Some cursor when List.exists (equal_account_row (row_of_cursor cursor)) rows
     ->
-      Some (row_of_cursor cursor)
-  | Some _ | None -> (
-      match rows with row :: _ -> Some row | [] -> None)
+      Some cursor
+  | Some (On_row _ | Operator_detail _) | None -> (
+      match rows with row :: _ -> Some (On_row row) | [] -> None)
 
-let selected_provider_account t =
-  let accounts = accounts_list t in
-  let own_rows =
-    List.map
-      (fun (acc : Wire_account.provider_account) ->
-        Own_account acc.provider_account_id)
-      accounts
-  in
-  let find_own id =
-    List.find_opt
-      (fun (acc : Wire_account.provider_account) ->
-        String.equal acc.provider_account_id id)
-      accounts
-  in
-  match t.cursor with
-  | Some (On_row (Operator_account _)) | Some (Operator_detail _) -> None
-  | Some (On_row (Own_account _)) | None -> (
-      match selected_row ~rows:own_rows t with
-      | Some (Own_account id) -> find_own id
-      | Some (Operator_account _) | None -> None)
+let selected_row ~rows t = Option.map row_of_cursor (effective_cursor ~rows t)
+
+let selected_provider_account ~rows t =
+  match selected_row ~rows t with
+  | Some (Own_account id) ->
+      List.find_opt
+        (fun (acc : Wire_account.provider_account) ->
+          String.equal acc.provider_account_id id)
+        (accounts_list t)
+  | Some (Operator_account _) | None -> None
 
 let runtimes_for_account ~provider_account_id t =
   match Observed.to_option t.provider_accounts with
@@ -304,20 +297,19 @@ let move_selection ~rows ~delta t =
     | None -> { t with cursor = None }
 
 let open_operator_detail ~rows t =
-  match t.cursor, selected_row ~rows t with
-  | Some (Operator_detail current), Some (Operator_account scope_id)
-    when String.equal current scope_id -> Some t
-  | _, Some (Operator_account scope_id) ->
+  match effective_cursor ~rows t with
+  | Some (Operator_detail _) -> Some t
+  | Some (On_row (Operator_account scope_id)) ->
       Some { t with cursor = Some (Operator_detail scope_id); scroll_offset = 0 }
-  | _, (Some (Own_account _) | None) -> None
+  | Some (On_row (Own_account _)) | None -> None
 
-let close_operator_detail t =
-  match t.cursor with
+let close_operator_detail ~rows t =
+  match effective_cursor ~rows t with
   | Some (Operator_detail scope_id) ->
       Some { t with cursor = Some (On_row (Operator_account scope_id)); scroll_offset = 0 }
   | Some (On_row _) | None -> None
 
-let operator_detail t =
-  match t.cursor with
+let operator_detail ~rows t =
+  match effective_cursor ~rows t with
   | Some (Operator_detail scope_id) -> Some scope_id
   | Some (On_row _) | None -> None

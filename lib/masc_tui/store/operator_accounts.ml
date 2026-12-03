@@ -208,7 +208,7 @@ let detail_lines (m : Model.t) (acct : Wire_runtime.account_usage) =
   @ windows
 
 let detail_account (m : Model.t) =
-  Option.bind (Account_store.operator_detail m.account) (fun scope_id ->
+  Option.bind (Account_store.operator_detail ~rows:(visible_rows m) m.account) (fun scope_id ->
       List.find_opt
         (fun (acct : Wire_runtime.account_usage) -> String.equal acct.scope_id scope_id)
         (accounts m))

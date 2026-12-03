@@ -154,11 +154,11 @@ module Otel : sig
       exposing the configured address. runtime.toml validation and
       {!endpoint} both use this rule. *)
 
-  val endpoint : unit -> string
-  (** The OTLP/HTTP collector base address: [OTEL_EXPORTER_OTLP_ENDPOINT],
-      then TOML [otel.endpoint], then the shipped config/runtime.toml. Blank
-      counts as unset. A refused value raises {!Env_config_core.Config_error}
-      naming the setting. *)
+  val endpoint : unit -> string option
+  (** [None] while export is disabled, without reading the collector
+      setting. While enabled, use [OTEL_EXPORTER_OTLP_ENDPOINT], then TOML
+      [otel.endpoint], then the shipped config/runtime.toml. Blank counts as
+      unset. A refused value raises {!Env_config_core.Config_error}. *)
 end
 
 (** {1 Rate limit bucket} *)

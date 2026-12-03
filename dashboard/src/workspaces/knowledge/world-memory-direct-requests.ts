@@ -165,9 +165,10 @@ function unavailableMessage(access: DirectRequestAccess): string {
     '현재 세션에서 직접 요청 기록을 열 수 없습니다.'
 }
 
-function DirectRequestPeerPicker({ pair, onChange }: {
+function DirectRequestPeerPicker({ pair, onChange, refreshVersion }: {
   readonly pair: DirectRequestPair
   readonly onChange: (pair: DirectRequestPair) => void
+  readonly refreshVersion: number
 }) {
   const resultRegion = useRef<HTMLDivElement>(null)
   const [attempt, setAttempt] = useState(0)
@@ -185,7 +186,7 @@ function DirectRequestPeerPicker({ pair, onChange }: {
         { kind: 'failed', error: response.error })
     })
     return () => abort.abort()
-  }, [attempt])
+  }, [attempt, refreshVersion])
 
   if (result === null) return html`<div ref=${resultRegion} tabIndex="-1">
     <p class="wk-direct-message" role="status">조회할 수 있는 Keeper 목록을 불러오는 중…</p>
@@ -226,27 +227,38 @@ function DirectRequestPeerPicker({ pair, onChange }: {
       `)}
     </div>
     ${first && second && first !== second && html`
-      <${WorldMemoryDirectRequests} key=${JSON.stringify([first, second])} pair=${[first, second]} access="available" />
+      <${WorldMemoryDirectRequests} key=${JSON.stringify([first, second])} pair=${[first, second]}
+        access="available" refreshVersion=${refreshVersion} />
     `}
   `
 }
 
-export function WorldMemoryDirectRequestComparison({ access, pair, onChange }: {
+export function WorldMemoryDirectRequestComparison({ access, pair, onChange, refreshVersion }: {
   readonly access: DirectRequestAccess
   readonly pair: DirectRequestPair
   readonly onChange: (pair: DirectRequestPair) => void
+  readonly refreshVersion: number
 }) {
   return html`<section class="wk-direct" aria-label="두 Keeper의 비공개 직접 요청">
-    ${access === 'available' ? html`<${DirectRequestPeerPicker} pair=${pair} onChange=${onChange} />` :
+    ${access === 'available' ? html`<${DirectRequestPeerPicker} pair=${pair} onChange=${onChange} refreshVersion=${refreshVersion} />` :
       html`<p class="wk-direct-message" role="status">${unavailableMessage(access)}</p>`}
   </section>`
 }
 
-function DirectRequestHistory({ sender, receiver }: { readonly sender: string; readonly receiver: string }) {
+function DirectRequestHistory({ sender, receiver, refreshVersion }: {
+  readonly sender: string
+  readonly receiver: string
+  readonly refreshVersion: number
+}) {
   const results = useRef<HTMLDivElement>(null)
   const [address, setAddress] = useState<PageAddress>(() => ({ cursors: [null], hasPaged: false }))
-  const [settled, setSettled] = useState<{ readonly address: PageAddress; readonly result: PageResult } | null>(null)
+  const [settled, setSettled] = useState<{
+    readonly address: PageAddress
+    readonly refreshVersion: number
+    readonly result: PageResult
+  } | null>(null)
   const current = settled?.address === address ? settled.result : null
+  const reading = current === null || settled?.refreshVersion !== refreshVersion
   const hasPrevious = address.cursors.length > 1
   const next = current?.kind === 'loaded' ? current.page.next : null
 
@@ -261,16 +273,20 @@ function DirectRequestHistory({ sender, receiver }: { readonly sender: string; r
       decode: (raw) => decodePage(raw, receiver, sender, address.cursors),
     }).then((result) => {
       if (!abort.signal.aborted) {
-        setSettled({ address, result: result.ok ? { kind: 'loaded', page: result.value } : { kind: 'failed', error: result.error } })
+        setSettled({
+          address,
+          refreshVersion,
+          result: result.ok ? { kind: 'loaded', page: result.value } : { kind: 'failed', error: result.error },
+        })
       }
     })
     return () => abort.abort()
-  }, [address, receiver, sender])
+  }, [address, receiver, sender, refreshVersion])
 
   const error = current?.kind === 'failed' ? current.error : null
   return html`
     <div class="wk-direct-history">
-      <div ref=${results} tabIndex="-1" role="group" aria-label="직접 요청 기록 결과">
+      <div ref=${results} tabIndex="-1" role="group" aria-label="직접 요청 기록 결과" aria-busy=${reading}>
         ${current === null
           ? html`<p class="wk-direct-message" role="status">직접 요청 기록을 불러오는 중…</p>`
           : current.kind === 'failed'
@@ -297,9 +313,10 @@ function DirectRequestHistory({ sender, receiver }: { readonly sender: string; r
     </div>`
 }
 
-export function WorldMemoryDirectRequests({ pair, access }: {
+export function WorldMemoryDirectRequests({ pair, access, refreshVersion }: {
   readonly pair: DirectRequestPair
   readonly access: DirectRequestAccess
+  readonly refreshVersion: number
 }) {
   const [direction, setDirection] = useState<0 | 1>(0)
   const sender = pair[direction]
@@ -320,7 +337,7 @@ export function WorldMemoryDirectRequests({ pair, access }: {
               </button>`
           })}
         </div>
-        <${DirectRequestHistory} key=${direction} sender=${sender} receiver=${receiver} />
+        <${DirectRequestHistory} key=${direction} sender=${sender} receiver=${receiver} refreshVersion=${refreshVersion} />
       ` : html`<p class="wk-direct-message" role="status">${unavailableMessage(access)}</p>`}
     </div>
   `

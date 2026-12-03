@@ -53,6 +53,7 @@ type category =
   | Sandbox
   | Web_search
   | Otel
+  | Lane_addons
 
 type setting =
   { env_name : string
@@ -966,6 +967,27 @@ let all =
       ~consumers:[ "Otel_config.enabled"; "Otel_spans" ]
       ~category:Otel
       "Export OpenTelemetry spans and metrics to the OTLP endpoint"
+  ; setting
+      ~range:(float_range ~min:1.0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_runtime.Lane_addon_control.command_timeout_sec ())))
+      ~env_name:Env_config_runtime.Lane_addon_control.store_name
+      ~exposure:(Toml_only Env_config_runtime.Lane_addon_control.toml_key)
+      ~value_kind:Float
+      ~default:
+        (Result.fold
+           ~ok:display_file_float
+           ~error:Fun.id
+           Env_config_runtime.Lane_addon_control.shipped_command_timeout_sec)
+      ~consumers:
+        [ "Lane_addon_runtime container engine control"
+        ; "Server_routes_http_routes_lane_addons package image inspection"
+        ]
+      ~category:Lane_addons
+      "Seconds one command against a Lane Add-on container engine may take"
   ]
 ;;
 
@@ -1052,6 +1074,7 @@ let category_label = function
   | Sandbox -> "sandbox"
   | Web_search -> "web_search"
   | Otel -> "otel"
+  | Lane_addons -> "lane_addons"
 ;;
 
 let reload_class_label = function

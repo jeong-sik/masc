@@ -60,6 +60,7 @@ type category =
   | Sandbox
   | Web_search
   | Otel
+  | Lane_addons
 
 type setting =
   { env_name : string

@@ -23,7 +23,7 @@ let registry_section : Keeper_runtime_setting_registry.category -> registry_sect
     Keeper_section
   | Transport -> Transport_section
   | Web_search -> Web_search_section
-  | Otel -> Runtime_section
+  | Otel | Lane_addons -> Runtime_section
 ;;
 
 let registry_entries section =

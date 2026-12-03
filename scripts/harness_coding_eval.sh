@@ -35,6 +35,7 @@ CONFIG_DIR=""
 SERVER_LOG=""
 GRADER_IMAGE_ID=""
 EXPERIMENT_DIGEST=""
+ACTIVE_EPISODE_KEEPER=""
 
 usage() {
   cat >&2 <<'EOF'
@@ -64,7 +65,17 @@ source "${ROOT_DIR}/scripts/harness/lib/mcp_call.sh"
 # shellcheck source=scripts/harness/lib/coding_eval_evidence.sh
 source "${ROOT_DIR}/scripts/harness/lib/coding_eval_evidence.sh"
 
+release_episode_keeper() {
+  [[ -n "${ACTIVE_EPISODE_KEEPER}" ]] || return 0
+  if ! request_keeper_shutdown "${ACTIVE_EPISODE_KEEPER}"; then
+    echo "Keeper shutdown request unconfirmed: ${ACTIVE_EPISODE_KEEPER}" >&2
+    return 1
+  fi
+  ACTIVE_EPISODE_KEEPER=""
+}
+
 cleanup() {
+  release_episode_keeper || true
   [[ -z "$MCP_SESSION_HEADER_FILE" ]] || rm -f -- "$MCP_SESSION_HEADER_FILE"
   harness_stop_server "${SERVER_PID}" 10
 }
@@ -390,10 +401,27 @@ keeper_tool_call_names() {
       '
 }
 
-stop_keeper_best_effort() {
-  local keeper_name="$1"
-  call_mcp_tool 9000 "masc_keeper_down" \
-    "$(jq -cn --arg name "${keeper_name}" '{name:$name}')" 20 >/dev/null 2>&1 || true
+request_keeper_shutdown() {
+  local keeper_name="$1" reply response
+  reply="$(harness_operator_curl -sS -m 20 -X POST -H "@${MCP_SESSION_HEADER_FILE}" -w $'\n%{http_code}' \
+    "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/shutdown")" || return 1
+  [[ "${reply##*$'\n'}" == 200 ]] || return 1
+  response="${reply%$'\n'*}"
+  jq -es --arg name "${keeper_name}" \
+    'length == 1 and (.[0] | .ok == true and .action == "shutdown" and .name == $name)' \
+    <<< "${response}" >/dev/null || return 1
+
+  # The lifecycle API acknowledges submission or an already absent Keeper.
+  # Keep this by server invocation, including when a native run ID is retried.
+  if [[ -n "${LIVE_RUN_DIR}" ]]; then
+    local directory="${LIVE_RUN_DIR}/keeper-shutdown"
+    if ! { mkdir -p "${directory}" &&
+           printf '%s\n' "${response}" > "${directory}/${keeper_name}.tmp" &&
+           mv -f -- "${directory}/${keeper_name}.tmp" "${directory}/${keeper_name}.json"; }; then
+      echo "Keeper shutdown acknowledged but its response could not be saved: ${keeper_name}" >&2
+    fi
+  fi
+  return 0
 }
 
 # A case-local memory.json lets the same real workspace run with and without a
@@ -634,6 +662,20 @@ coding_keeper_up() {
 }
 
 run_one() {
+  # A sourced caller may handle a nonzero return and continue. Keep the
+  # previous ownership until its shutdown is acknowledged. At top level,
+  # errexit takes the same obligation to the script's EXIT handler.
+  release_episode_keeper || return 1
+  local episode_status
+  run_coding_episode "$@"
+  episode_status=$?
+  if ! release_episode_keeper && [[ "${episode_status}" == 0 ]]; then
+    return 1
+  fi
+  return "${episode_status}"
+}
+
+run_coding_episode() {
   local provider="$1"
   local model="$2"
   local case_dir="$3"
@@ -753,6 +795,10 @@ TOML
   fi
 
   local keeper_up_response="${run_dir}/keeper-up.json"
+  # An up request can commit before its response reaches the harness.
+  if [[ "${finish_status}" == "ok" ]]; then
+    ACTIVE_EPISODE_KEEPER="${keeper_name}"
+  fi
   if [[ "${finish_status}" != "ok" ]]; then
     : # A failed preparation has no Keeper or operation to grade.
   elif ! coding_keeper_up "${keeper_name}" "${create_args}" "${keeper_up_response}"; then
@@ -1019,7 +1065,9 @@ ${worker_check}"
   if [[ "${BENCHMARK}" == corpus ]]; then
     worker_check_json="$("${worker_check_tool[@]}" score "${worker_check_args[@]}")" || return 1
     printf '%s\n' "${worker_check_json}" > "${run_dir}/worker-check.json"
-    stop_keeper_best_effort "${keeper_name}"
+    # Preserve native duration accounting and finish writing its receipt if
+    # the first shutdown request fails. The episode owner retains the retry.
+    release_episode_keeper || true
   fi
 
   clock_reading="$(coding_eval_clock)" || return 1
@@ -1038,7 +1086,6 @@ ${worker_check}"
   if [[ "${BENCHMARK}" == swebench-verified ]]; then
     local capture_status=0
     python3 "${SWEBENCH_TOOL}" finish "${run_dir}" "${workspace%/*}" <<< "${row}" || capture_status=$?
-    stop_keeper_best_effort "${keeper_name}"
     return "${capture_status}"
   fi
   append_row "${row}" "${evidence_path}"

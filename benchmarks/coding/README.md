@@ -106,6 +106,15 @@ that synchronization, any differences from the requested source configuration,
 and the experiment digest. The driver checks it during admission, grading,
 reporting and resume.
 
+When the driver attempts to start a dedicated Keeper, it also takes
+responsibility for requesting shutdown. Both the normal episode path and the
+exit handler use the authenticated operator session. On early failure the
+exit handler requests shutdown before removing the session headers and
+stopping the isolated server. A matching response is saved under
+`live-*/keeper-shutdown/<keeper>.json`. It records the server's acceptance of
+the shutdown request or an already absent Keeper. The server's durable
+shutdown operation handles final cleanup.
+
 Each run has an `evidence.json`, an `experiment_digest`, a `memory_mode` and
 per-stage grading receipts containing the captured input hashes, image ID,
 isolation declaration and exit code. The runner rebuilds `runs.jsonl` from

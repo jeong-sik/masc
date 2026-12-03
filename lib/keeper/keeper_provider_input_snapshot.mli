@@ -10,9 +10,9 @@
     reuse map. A map miss uses the blob store's existing strict-publication
     memo: it reuses a physical file only after checking the same owned file
     snapshot and exact bytes, otherwise strictly republishes it. Ordinary
-    non-strict writes cannot establish that memo. Snapshot rows keep empty
-    artifact previews, so message text lives
-    only in the blob. The administrator-only endpoints list a row's parts and
+    non-strict writes cannot establish that memo. Full message text lives in
+    its blob. Typed reply evidence can keep the text of selected World facts.
+    The administrator-only endpoints list a row's parts and
     return one listed part's bytes at a time. *)
 
 type artifact =
@@ -54,6 +54,24 @@ type ordinary_digest =
   ; facts : Keeper_memory_os_recall.ordinary_fact list
   }
 
+type automatic_world_recall =
+  { world_message_index : int
+  ; world_facts : Keeper_workspace_memory_host_recall.delivered_fact list
+  }
+
+type pending_world_recall
+
+val bind_world_recall :
+  system_text:string ->
+  Keeper_workspace_memory_host_recall.delivered_fact list ->
+  Agent_core.Types.message list ->
+  pending_world_recall option
+(** Bind a nonempty renderer-issued selection to the unique matching fresh
+    System context in the request's trailing carrier group. *)
+
+val world_recall_fact_to_json :
+  include_claim:bool -> Keeper_workspace_memory_host_recall.delivered_fact -> Yojson.Safe.t
+
 type t =
   { keeper : string
   ; trace_id : string
@@ -69,6 +87,8 @@ type t =
   ; automatic_memory_digest : ordinary_digest option
     (** [None] means this row has no exact evidence of fresh ordinary facts
         from an automatic digest. It makes no claim about historical replay. *)
+  ; automatic_world_recall : automatic_world_recall option
+    (** Exact World facts from a fresh host System-context carrier. *)
   ; system_prompt : artifact option
   ; messages : message list
   ; tool_schemas : tool_schema list
@@ -132,6 +152,7 @@ val write_best_effort :
   wire:Llm_provider.Request_wire_observer.observation ->
   reply_request_node_id:string option ->
   automatic_memory_digest:pending_ordinary_digest option ->
+  automatic_world_recall:pending_world_recall option ->
   system_prompt:string ->
   messages:Agent_core.Types.message list ->
   tools:Agent_core.Tool.t list ->

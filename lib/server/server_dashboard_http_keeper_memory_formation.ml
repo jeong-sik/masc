@@ -18,6 +18,7 @@ type request_lookup =
   | Tool_retrieval of lookup
   | Automatic_digest of { turn_ref : Ids.Turn_ref.t; index : int }
   | World_fact of { turn_ref : Ids.Turn_ref.t; index : int }
+  | World_recall of { turn_ref : Ids.Turn_ref.t; index : int }
 
 let parse_lookup req =
   let parameters = Uri.query (Uri.of_string req.Httpun.Request.target) in
@@ -41,6 +42,12 @@ let parse_lookup req =
     match int_of_string_opt value with
     | Some n when n >= 0 -> Some n
     | Some _ | None -> None) in
+  let captured_world request =
+    let allowed = [ "origin"; "turn_ref"; "index"; "expected_base_path"; "expected_masc_root" ] in
+    if List.for_all (fun (name, _) -> List.mem name allowed) parameters
+    then Ok request
+    else Error "World memory evidence accepts only captured turn and part coordinates"
+  in
   match values_for "origin" with
   | [] ->
     let* retrieval_id = parse "retrieval_id" (fun value ->
@@ -58,11 +65,8 @@ let parse_lookup req =
     if List.exists (fun name -> List.mem_assoc name parameters) supplied_coordinates
     then Error "automatic digest accepts only captured turn and part coordinates"
     else Ok (Automatic_digest { turn_ref; index })
-  | [ [ "world_fact" ] ] ->
-    let allowed = [ "origin"; "turn_ref"; "index"; "expected_base_path"; "expected_masc_root" ] in
-    if List.for_all (fun (name, _) -> List.mem name allowed) parameters
-    then Ok (World_fact { turn_ref; index })
-    else Error "world fact accepts only captured turn and part coordinates"
+  | [ [ "world_fact" ] ] -> captured_world (World_fact { turn_ref; index })
+  | [ [ "world_recall" ] ] -> captured_world (World_recall { turn_ref; index })
   | [ [ _ ] ] -> Error "invalid origin"
   | _ -> Error "origin must occur exactly once with one value"
 ;;
@@ -441,10 +445,39 @@ let read_automatic ~(config : Workspace.config) ~keeper ~turn_ref ~index =
       ])
 ;;
 
+let read_world_recall ~config ~keeper ~turn_ref ~index =
+  let* manifest = Snapshot.read_manifest ~config ~keeper ~turn_ref
+                  |> Result.map_error snapshot_error in
+  let snapshot = manifest.mf_snapshot in
+  match snapshot.reply_request_node_id, snapshot.automatic_world_recall with
+  | Some _, Some recall ->
+    let message_offset = if Option.is_some snapshot.system_prompt then 1 else 0 in
+    if index <> message_offset + recall.world_message_index then Error Not_found
+    else
+      let* message = read_captured_message ~config ~keeper ~turn_ref ~index manifest in
+      if message.role <> Message.User || message.origin <> Message.System_context
+         || message.name <> None || message.tool_call_id <> None || message.metadata <> []
+      then Error Not_found
+      else
+        (match message.content with
+         | [ Text _ ] ->
+           Ok (`Assoc
+             [ "schema", `String "masc.reply-automatic-world-recall.v1"
+             ; "turn_ref", Ids.Turn_ref.to_yojson turn_ref
+             ; "index", `Int index
+             ; "facts", `List (List.map (Snapshot.world_recall_fact_to_json ~include_claim:true) recall.world_facts)
+             ])
+         | [] | _ :: _ :: _
+         | [ (Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _ | ToolResult _
+             | ToolReference _ | Image _ | Document _ | Audio _) ] -> Error Not_found)
+  | None, _ | Some _, None -> Error Not_found
+;;
+
 let read ~config ~keeper = function
   | Tool_retrieval lookup -> read_retrieval ~config ~keeper lookup
   | Automatic_digest { turn_ref; index } -> read_automatic ~config ~keeper ~turn_ref ~index
   | World_fact { turn_ref; index } -> read_world_fact ~config ~keeper ~turn_ref ~index
+  | World_recall { turn_ref; index } -> read_world_recall ~config ~keeper ~turn_ref ~index
 ;;
 
 let handle_get state req reqd keeper =

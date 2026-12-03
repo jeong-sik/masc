@@ -1,4 +1,5 @@
 import { html } from 'htm/preact'
+import { useState } from 'preact/hooks'
 import type { ProviderInputPart } from '../../api/dashboard-provider-input'
 import { isRecord } from '../../components/common/normalize'
 import { KeeperReplyMemoryFormation, type CapturedReply } from './keeper-reply-memory-formation'
@@ -262,11 +263,27 @@ function ReadablePartBlock({ block, capturedReply, index }: {
   }
 }
 
-export function KeeperInputPartContent({ part, text, capturedReply }: {
+function CapturedInputOriginal({ text, systemContext = false }: { readonly text: string; readonly systemContext?: boolean }) {
+  const [open, setOpen] = useState(false)
+  return html`
+    <details class="kpt-input-original" onToggle=${systemContext
+      ? (event: Event) => setOpen((event.currentTarget as HTMLDetailsElement).open)
+      : undefined}>
+      <summary>${systemContext ? '전체 시스템 컨텍스트' : '캡처 원문'}</summary>
+      ${(!systemContext || open) && html`<pre class="mono kpt-pre">${text}</pre>`}
+    </details>
+  `
+}
+
+export function KeeperInputPartContent({ part, text, capturedReply, systemContextOnly = false }: {
   readonly part: ProviderInputPart
   readonly text: string
   readonly capturedReply?: CapturedReply
+  readonly systemContextOnly?: boolean
 }) {
+  if (systemContextOnly) return html`
+    <div class="kpt-input-readable"><${CapturedInputOriginal} text=${text} systemContext=${true} /></div>
+  `
   const blocks = readMessage(part, text)
   if (blocks.length === 0) return html`<pre class="mono kpt-pre">${text}</pre>`
   const replyToolResult = part.kind === 'message' && part.role === 'tool' ? capturedReply : undefined
@@ -276,10 +293,7 @@ export function KeeperInputPartContent({ part, text, capturedReply }: {
       ${blocks.map((block, index) => html`<${ReadablePartBlock}
         key=${index} block=${block} capturedReply=${replyToolResult} index=${part.index}
       />`)}
-      <details class="kpt-input-original">
-        <summary>캡처 원문</summary>
-        <pre class="mono kpt-pre">${text}</pre>
-      </details>
+      <${CapturedInputOriginal} text=${text} />
     </div>
   `
 }

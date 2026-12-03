@@ -418,8 +418,8 @@ curl() {
   for arg in "$@"; do
     case "$arg" in
       "@$MCP_SESSION_HEADER_FILE") [[ -s "$MCP_SESSION_HEADER_FILE" ]] && has_session=true ;;
-      "x-masc-expected-base-path: $TARGET_DIR") has_base=true ;;
-      "x-masc-expected-masc-root: $TARGET_DIR/.masc") has_root=true ;;
+      "x-masc-expected-base-path: $fixture/live/target") has_base=true ;;
+      "x-masc-expected-masc-root: $fixture/live/target/.masc") has_root=true ;;
     esac
   done
   [[ "$has_session" == true && "$has_base" == true && "$has_root" == true ]] || return 1
@@ -448,10 +448,15 @@ if [[ "$scenario" == reserved ]]; then
 fi
 if [[ "$scenario" == handled || "$scenario" == foreign || "$scenario" == redirect ]]; then
   if run_one fixture model "$fixture/cases/sum" 1 "$request"; then exit 91; fi
+  recorded="$LIVE_RUN_DIR/keeper-shutdown/$(cat "$fixture/name").json"
   if [[ "$scenario" != handled ]]; then
-    [[ -n "$ACTIVE_EPISODE_KEEPER" && ! -e "$LIVE_RUN_DIR/keeper-shutdown/$ACTIVE_EPISODE_KEEPER.json" ]]
+    [[ ! -e "$recorded" ]]
+    # The pending shutdown still addresses its original invocation on exit.
+    TARGET_DIR="$fixture/another-workspace"
+    PORT=2
+    LIVE_RUN_DIR="$fixture/another-live"
   else
-    [[ -z "$ACTIVE_EPISODE_KEEPER" ]]
+    [[ -s "$recorded" ]]
   fi
   printf 'continued\n' >> "$fixture/events"
 else

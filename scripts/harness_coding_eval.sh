@@ -35,7 +35,7 @@ CONFIG_DIR=""
 SERVER_LOG=""
 GRADER_IMAGE_ID=""
 EXPERIMENT_DIGEST=""
-ACTIVE_EPISODE_KEEPER=""
+PENDING_KEEPER_SHUTDOWN=()
 
 usage() {
   cat >&2 <<'EOF'
@@ -66,12 +66,12 @@ source "${ROOT_DIR}/scripts/harness/lib/mcp_call.sh"
 source "${ROOT_DIR}/scripts/harness/lib/coding_eval_evidence.sh"
 
 release_episode_keeper() {
-  [[ -n "${ACTIVE_EPISODE_KEEPER}" ]] || return 0
-  if ! request_keeper_shutdown "${ACTIVE_EPISODE_KEEPER}"; then
-    echo "Keeper shutdown request unconfirmed: ${ACTIVE_EPISODE_KEEPER}" >&2
+  [[ -n "${PENDING_KEEPER_SHUTDOWN[0]:-}" ]] || return 0
+  if ! request_keeper_shutdown "${PENDING_KEEPER_SHUTDOWN[@]}"; then
+    echo "Keeper shutdown request unconfirmed: ${PENDING_KEEPER_SHUTDOWN[0]}" >&2
     return 1
   fi
-  ACTIVE_EPISODE_KEEPER=""
+  PENDING_KEEPER_SHUTDOWN=()
 }
 
 cleanup() {
@@ -402,14 +402,15 @@ keeper_tool_call_names() {
 }
 
 request_keeper_shutdown() {
-  local keeper_name="$1" reply response
+  local keeper_name="$1" workspace="$2" port="$3" session_headers="$4" live_directory="$5"
+  local reply response
   # An ambiguous creation still belongs to this workspace, even if the loopback
   # port later serves another one. The server verifies both paths before dispatch.
-  [[ "${TARGET_DIR}" == /* && "${TARGET_DIR}" != *$'\n'* && "${TARGET_DIR}" != *$'\r'* ]] || return 1
-  reply="$(harness_operator_curl -sS -m 20 -X POST -H "@${MCP_SESSION_HEADER_FILE}" \
-    -H "x-masc-expected-base-path: ${TARGET_DIR}" -H "x-masc-expected-masc-root: ${TARGET_DIR}/.masc" \
+  [[ "${workspace}" == /* && "${workspace}" != *$'\n'* && "${workspace}" != *$'\r'* ]] || return 1
+  reply="$(harness_operator_curl -sS -m 20 -X POST -H "@${session_headers}" \
+    -H "x-masc-expected-base-path: ${workspace}" -H "x-masc-expected-masc-root: ${workspace}/.masc" \
     -w $'\n%{http_code}' \
-    "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/shutdown")" || return 1
+    "http://127.0.0.1:${port}/api/v1/keepers/${keeper_name}/shutdown")" || return 1
   [[ "${reply##*$'\n'}" == 200 ]] || return 1
   response="${reply%$'\n'*}"
   jq -es --arg name "${keeper_name}" \
@@ -418,8 +419,8 @@ request_keeper_shutdown() {
 
   # The lifecycle API acknowledges submission or an already absent Keeper.
   # Keep this by server invocation, including when a native run ID is retried.
-  if [[ -n "${LIVE_RUN_DIR}" ]]; then
-    local directory="${LIVE_RUN_DIR}/keeper-shutdown"
+  if [[ -n "${live_directory}" ]]; then
+    local directory="${live_directory}/keeper-shutdown"
     if ! { mkdir -p "${directory}" &&
            printf '%s\n' "${response}" > "${directory}/${keeper_name}.tmp" &&
            mv -f -- "${directory}/${keeper_name}.tmp" "${directory}/${keeper_name}.json"; }; then
@@ -802,7 +803,7 @@ TOML
   local keeper_up_response="${run_dir}/keeper-up.json"
   # An up request can commit before its response reaches the harness.
   if [[ "${finish_status}" == "ok" ]]; then
-    ACTIVE_EPISODE_KEEPER="${keeper_name}"
+    PENDING_KEEPER_SHUTDOWN=("${keeper_name}" "${TARGET_DIR}" "${PORT}" "${MCP_SESSION_HEADER_FILE}" "${LIVE_RUN_DIR}")
   fi
   if [[ "${finish_status}" != "ok" ]]; then
     : # A failed preparation has no Keeper or operation to grade.

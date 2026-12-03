@@ -924,6 +924,39 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }
   })
 
+  it.each(['ready', 'missing'] as const)('checks the pinned draw after its response is lost and metadata is %s', async state => {
+    const keeper = makeRosterKeeper()
+    const path = `/api/v1/keepers/${keeper.name}/memory-scenes/chapel`
+    const revision = 'a'.repeat(64)
+    const moment = 1770000000000
+    const reads: (string | null)[] = []
+    const writes: (string | null)[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname !== path) return Response.json({})
+      const pin = url.searchParams.get('moment')
+      if (init?.method === 'POST') {
+        writes.push(pin)
+        throw new TypeError('The draw response was lost')
+      }
+      reads.push(pin)
+      return Response.json({ state: writes.length === 0 ? 'missing' : state, revision,
+        source_revision: revision, moment, refresh_after_ms: 900000 })
+    }))
+    const tab = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
+    fireEvent.click(tab.getByRole('button', { name: '예배당' }))
+    await waitFor(() => expect(reads).toEqual([null, String(moment)]))
+    if (state === 'ready') {
+      expect((await tab.findByRole('img', { name: `${keeper.name} · 예배당` })).getAttribute('src'))
+        .toBe(`${path}/${revision}/image?moment=${moment}`)
+    } else {
+      fireEvent.click(await tab.findByRole('button', { name: '다시 확인' }))
+      await waitFor(() => expect(reads).toEqual([null, String(moment), String(moment)]))
+      await tab.findByText('이미 요청한 그림의 생성 결과를 아직 확인할 수 없습니다.')
+    }
+    expect(writes).toEqual([String(moment)])
+  })
+
   it('keeps empty or uncertain memory scenes from dispatching a drawing on refresh', async () => {
     const keeper = makeRosterKeeper()
     const revision = 'c'.repeat(64)

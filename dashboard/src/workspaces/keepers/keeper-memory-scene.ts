@@ -102,7 +102,7 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
     let rolloverAt = Infinity
     let currentRevision: string | null = null
     let painting: Painting | null = null
-    let attempted: string | null = null
+    let attempt: { revision: string; state: 'posted' | 'uncertain' } | null = null
     // The last error, unknown or empty view a settled result showed. Hiding the
     // tab replaces it with loading; a same-edition miss on return shows it again.
     let settledView: View | null = null
@@ -116,6 +116,7 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
     function showPainting(frame: Frame) {
       painting = frame
       settledView = null
+      if (attempt?.state === 'uncertain') attempt = { ...attempt, state: 'posted' }
       recoveringRetiredMoment = false
       waitingForPainting = loadedRevision !== frame.revision
       setView({ kind: 'ready', painting })
@@ -128,7 +129,7 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
         clearTimeout(checkTimer)
         clearTimeout(rolloverTimer)
         rolloverAt = Infinity
-        moment = currentRevision = attempted = null
+        moment = currentRevision = attempt = null
         recoveringRetiredMoment = reanchoringAtBoundary = false
       }
       painting = null
@@ -166,7 +167,7 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
       void refresh(true)
     }
     async function draw(frame: Frame) {
-      attempted = frame.revision
+      attempt = { revision: frame.revision, state: 'posted' }
       const controller = new AbortController()
       pendingDraw = controller
       displayDrawing()
@@ -175,6 +176,12 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
       })
       if (!current() || controller.signal.aborted || currentRevision !== frame.revision) return
       pendingDraw = null
+      if (!result.ok && (result.error.kind === 'network' || result.error.kind === 'timeout')) {
+        // The server may have accepted this draw. Recheck the pinned moment.
+        attempt = { revision: frame.revision, state: 'uncertain' }
+        void refresh()
+        return
+      }
       // A hidden tab keeps the attempt: the pinned read on return settles the
       // outcome, and a same-edition miss then waits for the viewer's Retry.
       if (document.hidden) return
@@ -254,7 +261,7 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
         pendingDraw = null
         currentRevision = metadata.revision
         failedImage.current = null
-        attempted = null
+        attempt = null
       }
       switch (metadata.state) {
         case 'ready':
@@ -265,7 +272,8 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
           }
           break
         case 'missing':
-          if (attempted !== metadata.revision) void draw(metadata)
+          if (attempt?.revision !== metadata.revision) void draw(metadata)
+          else if (attempt.state === 'uncertain') clearPainting({ kind: 'unknown' })
           else if (!pendingDraw && waitingForPainting) {
             clearPainting({ kind: 'error', message: '현재 시점의 그림을 확인할 수 없습니다.' })
           } else if (!pendingDraw && settledView !== null) setView(settledView)
@@ -282,7 +290,7 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
         clearTimeout(rolloverTimer)
         pendingRead?.abort()
         setView({ kind: 'loading' })
-      } else if (performance.now() >= rolloverAt && !pendingDraw) {
+      } else if (performance.now() >= rolloverAt && !pendingDraw && attempt?.state !== 'uncertain') {
         void refresh(true)
       } else {
         scheduleRollover()
@@ -291,7 +299,7 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
     }
     retry.current = () => {
       failedImage.current = null
-      attempted = null
+      if (attempt?.state !== 'uncertain') attempt = null
       if (recoveringRetiredMoment) moment = null
       recoveringRetiredMoment = false
       reanchoringAtBoundary = false

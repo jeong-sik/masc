@@ -5,17 +5,12 @@ include Update_session
 
 include Update_incident
 
-let close_setup_login_input ~login_id (m : Model.t) =
-  let form = Nav.Setup_login_input_form { login_id } in
-  match m.inline_modal with
-  | Some modal when Nav.equal_inline_action_kind modal.kind form ->
-      let nav =
-        if Option.equal Nav.equal_overlay m.nav.overlay (Some (Nav.Inline_action form))
-        then { m.nav with overlay = m.nav.return_overlay; return_overlay = None }
-        else m.nav
-      in
-      { m with nav; inline_modal = None }
-  | Some _ | None -> m
+let personal_setup_login_forbidden ~owner session (err : Msg.http_error) =
+  Wire_runtime.equal_setup_login_owner owner Wire_runtime.Setup_login_person
+  && Rbac.is_allowed session Rbac.Manage_own_provider
+  && match err with
+     | Msg.Http_error { status; _ } -> Int.equal status 403
+     | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ -> false
 
 (* A decision POST that failed leaves its attention item actionable again,
    records an incident, and toasts the failure. *)
@@ -1484,7 +1479,9 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) next
       , cmds @ refresh_cmds )
-  | Msg.Reply_setup_login_cancel { login_id; result = Ok () } ->
+  | Msg.Reply_setup_login_cancel { owner; login_id; result = Ok () }
+    when Option.exists (Wire_runtime.equal_setup_login_owner owner)
+           (Runtime_store.setup_login_owner ~login_id m.runtime) ->
       let m1 = close_setup_login_input ~login_id m in
       let runtime = Runtime_store.mark_setup_login_input_ready false m1.runtime in
       let next =
@@ -1495,16 +1492,12 @@ let apply_http_reply ~now (m : Model.t) reply =
           { m1 with runtime }
       in
       ( next
-      , match Runtime_store.setup_login_owner ~login_id m.runtime with
-        | Some owner ->
-            [
-              Cmd.Http_get
-                { epoch = m.epoch; req = Cmd.Get_setup_login_status { owner; login_id } };
-            ]
-        | None -> [] )
-  | Msg.Reply_setup_login_cancel
-      { login_id; result = Error (Msg.Http_error { status = 403; _ } as err) }
-    when Rbac.is_allowed m.auth_session Rbac.Manage_own_provider ->
+      , [ Cmd.Http_get
+            { epoch = m.epoch; req = Cmd.Get_setup_login_status { owner; login_id } };
+        ] )
+  | Msg.Reply_setup_login_cancel { result = Ok (); _ } -> m, []
+  | Msg.Reply_setup_login_cancel { owner; login_id; result = Error err }
+    when personal_setup_login_forbidden ~owner m.auth_session err ->
       let detail = Msg.http_error_detail err in
       let context =
         Say.make
@@ -1523,7 +1516,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) { m with incidents; account }
       , [] )
-  | Msg.Reply_setup_login_cancel { login_id; result = Error err } ->
+  | Msg.Reply_setup_login_cancel { login_id; result = Error err; _ } ->
       let next, cmds =
         record_http_incident ~now ~source:(Health.Source_runtime "setup_login")
           ~context:
@@ -5284,12 +5277,8 @@ let apply_http_reply ~now (m : Model.t) reply =
             (Say.concat ~sep:": " [context; Msg.http_error_summary error]) next, cmds )
   (* A person's own login refused with 403 means they may not manage their
      own provider accounts; an operator login's 403 says nothing about that. *)
-  | Msg.Reply_setup_login_receipt
-      {
-        owner = Wire_runtime.Setup_login_person;
-        result = Error (Msg.Http_error { status = 403; _ } as err);
-      }
-    when Rbac.is_allowed m.auth_session Rbac.Manage_own_provider ->
+  | Msg.Reply_setup_login_receipt { owner; result = Error err }
+    when personal_setup_login_forbidden ~owner m.auth_session err ->
       let detail = Msg.http_error_detail err in
       let context = Say.make ~ko:"계정 로그인" ~en:"Account login" in
       let summary = Say.concat ~sep:": " [ context; Msg.http_error_summary err ] in

@@ -1618,6 +1618,69 @@ let test_operator_account_login_in_account_overlay () =
              Some (Cmd.post_request_path req)
          | _ -> None)
        (Cmd.flatten cancel_cmds));
+  let cancel_reply (m : Model.t) owner result =
+    Update.step ~now:t0 m
+      (Msg.Http_reply
+         { epoch = m.epoch;
+           reply = Msg.Reply_setup_login_cancel { owner; login_id = "op-1"; result } })
+  in
+  let refused =
+    Error (Msg.Http_error { status = 403; body = "cancel refused"; api_error = None })
+  in
+  let after_operator_refusal, _ = cancel_reply m_running operator refused in
+  Alcotest.(check (option string)) "operator cancel leaves personal provider access intact"
+    None after_operator_refusal.account.own_provider_forbidden;
+  let after_person_refusal, _ =
+    cancel_reply m_running Wire_runtime.Setup_login_person refused
+  in
+  Alcotest.(check bool) "a personal cancellation refusal can still mark personal access"
+    true (Option.is_some after_person_refusal.account.own_provider_forbidden);
+  let _, acknowledged = cancel_reply m_running operator (Ok ()) in
+  Alcotest.(check bool) "operator cancellation polls the same owner"
+    true
+    (has_get_req
+       (function
+         | Cmd.Get_setup_login_status { owner; login_id = "op-1" } -> is_operator owner
+         | _ -> false)
+       acknowledged);
+  let input, _ =
+    Update_nav.open_inline_modal m_running (Nav.Setup_login_input_form { login_id = "op-1" })
+  in
+  let runtime =
+    input.runtime
+    |> Runtime_store.apply_setup_login_output
+         ~text:"operator output" ~auth_url:(Some "https://fixture.invalid/login")
+         ~device_code:(Some "fixture-code")
+    |> Runtime_store.mark_setup_login_input_ready true
+  in
+  let downgraded =
+    Update_http.purge_disallowed_state ~session:Rbac.worker_session { input with runtime }
+  in
+  Alcotest.(check bool) "downgrade clears the operator receipt, hints, output and form" true
+    (Option.is_none downgraded.runtime.setup_login
+     && Option.is_none downgraded.runtime.setup_login_auth_url
+     && Option.is_none downgraded.runtime.setup_login_device_code
+     && not downgraded.runtime.setup_login_input_ready
+     && downgraded.runtime.setup_login_output_lines = []
+     && Option.is_none downgraded.inline_modal);
+  let personal_runtime =
+    Runtime_store.apply_setup_login_receipt
+      ~owner:Wire_runtime.Setup_login_person (receipt "running") m.runtime
+    |> Runtime_store.mark_setup_login_input_ready true
+  in
+  let personal = { input with runtime = personal_runtime } in
+  let personal_worker =
+    Update_http.purge_disallowed_state ~session:Rbac.worker_session personal
+  in
+  Alcotest.(check bool) "the worker still has the personal login and input form" true
+    (Option.is_some personal_worker.runtime.setup_login
+     && personal_worker.runtime.setup_login_input_ready
+     && Option.is_some personal_worker.inline_modal);
+  let after_stale, stale_cmds = cancel_reply personal operator (Ok ()) in
+  Alcotest.(check bool) "a stale operator cancel does not settle a personal login" true
+    (after_stale.runtime.setup_login_input_ready
+     && Option.is_some after_stale.inline_modal
+     && Cmd.flatten stale_cmds = []);
   (* A finished operator login rereads the operator accounts. *)
   let _, done_cmds =
     Update.step ~now:t0 m_running

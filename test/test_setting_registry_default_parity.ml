@@ -37,7 +37,7 @@ let find env_name =
 (* Read as the registry displays it: the advertised string, not a parse of it.
    A row that displays "30.0" for a 900.0 value is wrong however it parses. *)
 let check_display env_name ~owner =
-  let declared = (find env_name).default_display in
+  let declared = Registry.default_display (find env_name) in
   check string (env_name ^ " default matches its owner") owner declared
 ;;
 

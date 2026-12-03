@@ -875,3 +875,43 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
     })
   })
 })
+
+describe('ArtifactsTab links that name a revision', () => {
+  it('opens the revision a link names, and shows the refusal instead of the latest one for a value the server refuses', async () => {
+    const artId = `artifact-${'7'.repeat(32)}`
+    const seenUrls: string[] = []
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>((input) => {
+      const url = String(input)
+      seenUrls.push(url)
+      if (url.endsWith('/api/v1/published-artifacts')) {
+        return Promise.resolve(jsonResponse({ artifacts: [makeArtifactSummary(artId, 'Report', 'markdown')], diagnostics: [] }))
+      }
+      if (url.endsWith('?revision=newest')) {
+        return Promise.resolve(jsonResponse({ error: 'revision must be a positive integer' }, 400))
+      }
+      if (url.includes(`/api/v1/published-artifacts/${artId}`)) {
+        const content = url.endsWith('?revision=2') ? 'second revision body' : 'latest body'
+        return Promise.resolve(jsonResponse({ artifact: makeArtifactSummary(artId, 'Report', 'markdown'), content, revisions: [] }))
+      }
+      return Promise.resolve(new Response(null, { status: 404 }))
+    }))
+    authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-member', displayName: 'member' })
+    const documentUrls = () => seenUrls.filter((url) => url.includes(`/api/v1/published-artifacts/${artId}`))
+    const tab = () => html`<${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`
+
+    resetRouterForTests(`/knowledge/artifacts/${artId}?revision=2`)
+    const fixed = render(tab())
+    await waitFor(() => expect(fixed.container.textContent).toContain('second revision body'))
+    expect(documentUrls().filter((url) => !url.endsWith('?revision=2'))).toEqual([])
+
+    cleanup()
+    resourceCache.clearAll()
+    seenUrls.length = 0
+    resetRouterForTests(`/knowledge/artifacts/${artId}?revision=newest`)
+    const refused = render(tab())
+    await waitFor(() => expect(refused.container.querySelector('[role="alert"]')).not.toBeNull())
+    expect(refused.container.textContent).not.toContain('latest body')
+    expect(documentUrls().filter((url) => !url.endsWith('?revision=newest'))).toEqual([])
+    resetRouterForTests('/knowledge/artifacts')
+  })
+})

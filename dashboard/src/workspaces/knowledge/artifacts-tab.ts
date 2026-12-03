@@ -173,6 +173,9 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const session = authSession.value
   const epoch = sessionEpoch.value
   const routeQuery = currentRoute.value.query
+  // `#/knowledge/artifacts/<id>?revision=<n>` names one revision. The server decides whether the value
+  // is one: a value it refuses shows its error, never the latest revision in its place.
+  const linkedRev = props.entityId ? routeQuery.revision ?? null : null
   const canListArtifacts = canAccessMemberWorkspace(session)
   const canManageArtifacts = canManageWorkspaceContent(session)
   const canImportDraft = canManageArtifacts
@@ -183,7 +186,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const [query, setQuery] = useState('')
 
   const [selectedId, setSelectedId] = useState<string | null>(props.entityId ?? null)
-  const [selectedRevision, setSelectedRevision] = useState<number | null>(null)
+  const [selectedRevision, setSelectedRevision] = useState<string | null>(linkedRev)
   const [openTabIds, setOpenTabIds] = useState<readonly string[]>(() => (props.entityId ? [props.entityId] : []))
   const [editingDraftIds, setEditingDraftIds] = useState<Readonly<Record<string, boolean>>>({})
   const [importedDraftsById, setImportedDraftsById] = useState<Readonly<Record<string, DraftFullView>>>({})
@@ -239,8 +242,8 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   }, [props.entityId])
 
   useEffect(() => {
-    setSelectedRevision(null)
-  }, [props.entityId])
+    setSelectedRevision(linkedRev)
+  }, [props.entityId, linkedRev])
 
   useEffect(() => {
     if (!canManageArtifacts) {
@@ -323,10 +326,10 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     void loadList('mount')
   }, [loadList, canListArtifacts, epoch])
 
-  const loadDocument = useCallback(async (id: string, revision: number | null, signal?: AbortSignal) => {
+  const loadDocument = useCallback(async (id: string, revision: string | null, signal?: AbortSignal) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
     setDocError(null)
-    const revQuery = revision !== null ? `?revision=${revision}` : ''
+    const revQuery = revision !== null ? `?revision=${encodeURIComponent(revision)}` : ''
     const res = await apiGet<unknown>(`/api/v1/published-artifacts/${encodeURIComponent(id)}${revQuery}`, { signal })
     if (signal?.aborted) return
     if (!res.ok) {
@@ -887,9 +890,10 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       delete next[activeEditorId]
       return next
     })
-    setSelectedRevision(newRev)
+    const published = String(newRev)
+    setSelectedRevision(published)
     void loadList('manual')
-    void loadDocument(activeEditorId, newRev)
+    void loadDocument(activeEditorId, published)
   }, [activeEditorId, loadList, loadDocument])
 
   const handleEditorClose = useCallback(() => {
@@ -1041,7 +1045,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                 <select
                   class="kn-select"
                   value=${String(doc.artifact.revision)}
-                  onChange=${(e: Event) => setSelectedRevision(Number((e.target as HTMLSelectElement).value))}
+                  onChange=${(e: Event) => setSelectedRevision((e.target as HTMLSelectElement).value)}
                   aria-label="리비전 선택"
                 >
                   ${doc.revisions.map((r) => html`

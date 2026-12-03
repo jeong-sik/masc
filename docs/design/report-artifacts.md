@@ -112,8 +112,8 @@ or lost connection, so clients must read back its outcome before retrying.
 - `keeper_artifact_publish`: the same store operation using the Keeper's own
   identity. Publication is non-terminal: the Keeper can continue and report its
   durable link. No automatic duplicate Board/chat post is sent by the tool.
-- Link: `/dashboard/#/workspace?section=artifacts&artifact=<id>`; append
-  `&revision=<n>` for a fixed revision.
+- Link: `/dashboard/#/knowledge/artifacts/<id>`; append `?revision=<n>` for a
+  fixed revision. The page opens for signed-in workspace members.
 
 ## Rendering
 

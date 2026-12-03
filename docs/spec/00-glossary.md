@@ -2480,7 +2480,7 @@ status: reference
   `expected_revision`을 함께 넘길 때만 된다 — 낡은 revision은 `Conflict`
   (`expected`·`actual`)로 거절하며 앞선 개정 바이트는 읽을 수 있게 남는다. id는
   `artifact-` 접두사와 32자리 16진수(41자)이고, 링크
-  `/dashboard/#/workspace?section=artifacts&artifact=<id>`에 `&revision=<n>`을 덧붙이면
+  `/dashboard/#/knowledge/artifacts/<id>`에 `?revision=<n>`을 덧붙이면
   그 개정이 고정된다. 게시 도구는 Board·chat 글을 대신 쓰지 않는다.
   - 이름 경계: **Board Attachment**는 글에 붙는 참조 하나이고, 이 아티팩트는 게시물과
     무관하게 저장소에 남는 문서다. Wiki 페이지는 저장소 안 문서이고, 대화 속 링크는

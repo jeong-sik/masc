@@ -991,9 +991,19 @@ let test_wiki_http_embeds_media_refs_and_lint () = with_base (fun base_path ->
   Alcotest.(check bool) "invalid_embed reported" true (List.mem "invalid_embed" kinds);
   Alcotest.(check bool) "unsupported_embed reported" true (List.mem "unsupported_embed" kinds))
 
+(* The dashboard resolves these addresses to the artifact detail route:
+   dashboard/src/routes/router.test.ts spells the same strings. *)
+let test_link_addresses_the_artifact_detail_route () =
+  let id = "artifact-" ^ String.make 32 'a' in
+  Alcotest.(check string) "open link"
+    ("/dashboard/#/knowledge/artifacts/" ^ id) (A.url id);
+  Alcotest.(check string) "fixed revision link"
+    ("/dashboard/#/knowledge/artifacts/" ^ id ^ "?revision=3") (A.url ~revision:3 id)
+
 let () = Eio_main.run (fun _ ->
   Alcotest.run "published reports"
     ["durable catalog", [
+      Alcotest.test_case "links address the artifact detail route" `Quick test_link_addresses_the_artifact_detail_route;
       Alcotest.test_case "create, reread, CAS revise and retain history" `Quick test_create_and_revise;
       Alcotest.test_case "omitted, cleared and replaced work links" `Quick test_publication_link_updates;
       Alcotest.test_case "reject malformed UTF-8 at publication and read" `Quick test_utf8_boundaries;

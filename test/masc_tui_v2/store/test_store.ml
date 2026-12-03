@@ -11620,6 +11620,18 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
     (not (posts immediate) && List.filter_map (function
        | Cmd.Http_post {req = Cmd.Post_memory_scene (held, rev); _} -> Some (held.moment, rev)
        | _ -> None) (Cmd.flatten resubmitted) = [pinned.moment, revision]);
+  (* #56950: a passive reread after the busy refusal finds the edition
+     missing; it shows the refusal again and waits for the explicit retry. *)
+  let busy_reread, busy_passive_cmds = recheck refused passive in
+  let _, busy_retried = recheck busy_reread retry_key in
+  Alcotest.(check bool) "a busy refusal waits through a passive reread for one explicit retry" true
+    (not (posts busy_passive_cmds)
+     && (match busy_reread.work.memory_scene with
+         | Some (_, {phase = Work_store.Scene_error _; _}) -> true
+         | Some _ | None -> false)
+     && List.filter_map (function
+          | Cmd.Http_post {req = Cmd.Post_memory_scene (held, rev); _} -> Some (held.moment, rev)
+          | _ -> None) (Cmd.flatten busy_retried) = [pinned.moment, revision]);
   let _, manual = recheck still_retryable retry_key in
   let pinned_posts = List.filter_map (function
     | Cmd.Http_post {req=Cmd.Post_memory_scene (held, rev); _} -> Some (held.moment, rev)

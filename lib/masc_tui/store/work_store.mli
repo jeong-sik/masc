@@ -79,7 +79,13 @@ type scene_frame = {
 }
 
 type scene_loading = Checking | Rechecking of string | Drawing of string | Fetching_image of Wire_wardrobe.scene_edition
-type scene_attempt = Submitted of string | Competing of string
+type scene_attempt =
+  | Submitted of string
+  | Competing of string
+  | Refused of { revision : string; reason : Say.t }
+      (** The server refused this edition before dispatch. A passive reread
+          that finds it missing shows [reason] again; only an explicit retry
+          clears it. *)
 
 type scene_phase =
   | Loading_scene of scene_loading

@@ -46,14 +46,23 @@ let read ?(new_moment = false) ?(recover_eviction = false) (m : Model.t) =
 
 let refresh m = read m
 
+(* An explicit retry asks for the same edition again after a competing
+   painter left it missing or the server refused it before dispatch. *)
+let retry_clears_attempt (state : Work.scene_result) =
+  match state.attempt with
+  | Some (Work.Refused _) -> true
+  | Some (Submitted _ | Competing _) | None ->
+      (match state.phase with
+       | Work.Retryable_scene -> true
+       | Loading_scene _ | Empty_scene | Other_painter _ | Uncertain_scene | Scene_error _
+       | Painted_scene -> false)
+
 let retry (m : Model.t) =
   match m.work.memory_scene with
-  | Some (request, ({phase = Retryable_scene; _} as state)) ->
+  | Some (request, state) when retry_clears_attempt state ->
       let m, _ = update m request {state with attempt = None} [] in
       refresh m
-  | Some (_, {phase = Loading_scene _ | Empty_scene | Other_painter _ | Uncertain_scene
-                      | Scene_error _ | Painted_scene; _})
-  | None -> refresh m
+  | Some _ | None -> refresh m
 
 let reconcile ~now ~(before : Model.t) (m : Model.t) =
   let close () =
@@ -119,6 +128,15 @@ let error_code = function
        | exception Yojson.Json_error _ -> None)
   | Transport _ | Workspace_mismatch _ | Decode_error _ -> None
 
+(* A refusal before dispatch keeps its edition, so a passive reread that
+   finds it missing shows the refusal again instead of posting it. *)
+let refused_before_dispatch m request (state : Work.scene_result) reason =
+  let attempt = match state.attempt with
+    | Some (Submitted revision | Competing revision | Refused { revision; _ }) ->
+        Some (Work.Refused { revision; reason })
+    | None -> None in
+  update m request {state with phase = Work.Scene_error reason; shown = None; attempt} []
+
 let failed m request (state : Work.scene_result) error =
   let stop phase = update m request {state with phase; shown = None} [] in
   match error_code error with
@@ -131,9 +149,8 @@ let failed m request (state : Work.scene_result) error =
   | Some "generation_outcome_unknown" -> stop Work.Uncertain_scene
   | Some "provider_account_busy" ->
       (* Admission refused the account call before the renderer could reserve it. *)
-      let phase = Work.Scene_error (Say.make ~ko:"이미지 생성 계정이 사용 중입니다."
-        ~en:"The image generation account is busy.") in
-      update m request {state with phase; shown = None; attempt = None} []
+      refused_before_dispatch m request state (Say.make ~ko:"이미지 생성 계정이 사용 중입니다."
+        ~en:"The image generation account is busy.")
   | Some ("generator_unavailable" | "personal_generator_unavailable") ->
       stop (Work.Scene_error (Say.make ~ko:"설정된 이미지 모델을 사용할 수 없습니다."
         ~en:"The configured image model is unavailable."))
@@ -190,7 +207,7 @@ let metadata ~now m request result =
              | Scene_working _ ->
                  let attempt = match state.attempt with
                    | Some (Submitted old) when String.equal revision old -> Work.Submitted revision
-                   | Some (Submitted _ | Competing _) | None -> Work.Competing revision in
+                   | Some (Submitted _ | Competing _ | Refused _) | None -> Work.Competing revision in
                  waiting ~now m request state revision attempt
              | Scene_ready _ ->
                  (match shown with
@@ -203,7 +220,9 @@ let metadata ~now m request result =
                  (match state.attempt with
                   | Some (Competing old) when String.equal old revision -> advance Retryable_scene []
                   | Some (Submitted old) when String.equal old revision -> advance Uncertain_scene []
-                  | Some (Submitted _ | Competing _) | None ->
+                  | Some (Refused { revision = old; reason }) when String.equal old revision ->
+                      advance (Scene_error reason) []
+                  | Some (Submitted _ | Competing _ | Refused _) | None ->
                       match stage with
                       | (Checking | Rechecking _) when Rbac_policy.can_post m.auth_session req ->
                           update m request {state with attempt = Some (Submitted revision);

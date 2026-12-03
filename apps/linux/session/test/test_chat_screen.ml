@@ -204,6 +204,29 @@ let late_earlier_page () =
   Alcotest.(check (list string)) "not put before rows it was not read for" [ "x"; "y" ] (row_ids t);
   Alcotest.(check bool) "the button is back" true (S.can_load_earlier t)
 
+(* A sign-in refusal for an earlier page settles it only when it is the read
+   the screen waits on. Refused after a newer latest page replaced the rows,
+   it is not asked again and the button comes back for the new cursor;
+   refused while still current, it is asked again after sign-in. *)
+let refused_earlier_page () =
+  let refused cursor =
+    S.History { read = Earlier cursor; page = Error Masc_desktop_net.Server_reads.Token_refused } in
+  let t, _ = S.create ~keeper:"imp" in
+  let t, _ = S.handle t (history (page ~more:true ~cursor:"c1" [ "c"; "d" ])) in
+  let t, _ = S.load_earlier t in
+  let current, retry = S.handle t (refused "c1") in
+  Alcotest.check requests "a current refusal asks again" [ Read_history (Earlier "c1") ] retry;
+  Alcotest.(check bool) "and the button still waits" false (S.can_load_earlier current);
+  let t, _ = S.handle t (history (page ~more:true ~cursor:"c2" [ "x"; "y" ])) in
+  let t, again = S.handle t (refused "c1") in
+  Alcotest.check requests "the refused old read is not asked again" [] again;
+  Alcotest.(check bool) "the button is back" true (S.can_load_earlier t);
+  let t, next = S.load_earlier t in
+  Alcotest.check requests "it asks with the new cursor" [ Read_history (Earlier "c2") ] next;
+  let t, late = S.handle t (refused "c1") in
+  Alcotest.check requests "a second late refusal asks nothing" [] late;
+  Alcotest.(check bool) "nor settles the new read" false (S.can_load_earlier t)
+
 (* A latest page asked for before the end does not take the live reply's
    place; only the page read after the end does. *)
 let late_latest_page () =
@@ -235,6 +258,7 @@ let () =
           Alcotest.test_case "run stopped" `Quick run_stopped;
           Alcotest.test_case "earlier pages" `Quick earlier_pages;
           Alcotest.test_case "a late earlier page" `Quick late_earlier_page;
+          Alcotest.test_case "a refused earlier page" `Quick refused_earlier_page;
           Alcotest.test_case "a late latest page" `Quick late_latest_page;
         ] );
     ]

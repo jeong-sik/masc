@@ -68,7 +68,9 @@ type t = {
   rows : Keeper_chat_wire_t.keeper_chat_history_row list;  (** Oldest first. *)
   has_more : bool;
   next_cursor : string option;
-  reading_earlier : bool;  (** An [Earlier] page was asked for and has not come. *)
+  reading_earlier : string option;
+      (** The cursor of the [Earlier] page asked for that has not come. Only
+          the answer for this cursor settles it. *)
   draft : string;  (** What the entry holds; it stays when the message is not taken. *)
   sent_text : string option;  (** The message sent, shown until the history page holds it. *)
   live : Live_reply.t option;

@@ -42,7 +42,7 @@ type t = {
   rows : Keeper_chat_wire_t.keeper_chat_history_row list;
   has_more : bool;
   next_cursor : string option;
-  reading_earlier : bool;
+  reading_earlier : string option;
   draft : string;
   sent_text : string option;
   live : Live_reply.t option;
@@ -58,7 +58,7 @@ let create ~keeper =
       rows = [];
       has_more = false;
       next_cursor = None;
-      reading_earlier = false;
+      reading_earlier = None;
       draft = "";
       sent_text = None;
       live = None;
@@ -74,7 +74,7 @@ let sending t =
   | Idle -> false
   | Saving _ | Running _ | Reloading_after_end -> true
 
-let can_load_earlier t = t.has_more && not t.reading_earlier
+let can_load_earlier t = t.has_more && Option.is_none t.reading_earlier
 let edit_draft t draft = { t with draft }
 
 let send t =
@@ -85,8 +85,8 @@ let send t =
 
 let load_earlier t =
   match (t.next_cursor, t.reading_earlier) with
-  | Some cursor, false -> ({ t with reading_earlier = true }, [ Read_history (Earlier cursor) ])
-  | Some _, true | None, (true | false) -> (t, [])
+  | Some cursor, None -> ({ t with reading_earlier = Some cursor }, [ Read_history (Earlier cursor) ])
+  | Some _, Some _ | None, (Some _ | None) -> (t, [])
 
 (* The oldest saved message runs once the chat is idle. After sign-in the
    same screen goes on from what it showed, and the refusal is old news;
@@ -177,7 +177,15 @@ let handle t = function
     let current = match read with
       | Latest -> true
       | After_end -> t.activity = Reloading_after_end
-      | Earlier cursor -> t.reading_earlier && t.next_cursor = Some cursor
+      | Earlier cursor -> t.reading_earlier = Some cursor && t.next_cursor = Some cursor
+    in
+    (* The earlier read this screen waits on, refused after a newer page
+       replaced the rows it was before: it is over, and sign-in does not ask
+       it again, so the button comes back for the new cursor. *)
+    let t = match read with
+      | Earlier cursor when t.reading_earlier = Some cursor && t.next_cursor <> Some cursor ->
+        { t with reading_earlier = None }
+      | Earlier _ | Latest | After_end -> t
     in
     if current then ({ t with notice = Some (Read_failed Token_refused) }, [ Read_history read ]) else (t, [])
   | History { read = Latest; page } -> (with_latest t page, [])
@@ -193,8 +201,11 @@ let handle t = function
       in
       run_next_saved t
     | Idle | Saving _ | Running _ -> (t, []))
+  | History { read = Earlier cursor; page = _ } when t.reading_earlier <> Some cursor ->
+    (* An answer for an earlier read this screen no longer waits on. *)
+    (t, [])
   | History { read = Earlier cursor; page } -> (
-    let t = { t with reading_earlier = false } in
+    let t = { t with reading_earlier = None } in
     match page with
     | Error failure -> ({ t with notice = Some (Read_failed failure) }, [])
     | Ok page ->

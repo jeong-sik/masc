@@ -15,7 +15,9 @@ file, so merging one does not make the other conflict.
   Documentation, Internal — or `Exempt` for non-user-facing pull requests (see
   [Fragment exemptions](#fragment-exemptions) below).
 - Each bullet starts with `- `, may wrap onto following lines, and cites the
-  file's own pull request number as `#<number>`. Entries are in English.
+  file's own pull request number as `#<number>`. End a release entry with
+  `(#<number>)` to identify its owner. When folding a fragment with its number
+  elsewhere in the bullet, the assembler appends that citation. Entries are in English.
 - `python3 scripts/changelog-fragments.py check` validates the fragments. On a
   pull request the required `changes` check validates the fragments that pull
   request adds or edits, and a malformed one blocks the merge.
@@ -39,19 +41,19 @@ file, so merging one does not make the other conflict.
 - `python3 scripts/changelog-fragments.py release-coverage --version <ver>`
   runs at release-candidate time (in `release-build.yml`'s `release-body` job)
   and verifies that every non-exempt pull request merged after the version-cut
-  commit is cited in `CHANGELOG.md` under `## [<ver>]`. Unlike
+  commit owns an entry in `CHANGELOG.md` under `## [<ver>]` at the selected
+  candidate SHA. For older folds it also recognizes the complete entries copied
+  from that PR’s committed fragment, under the same headings. Unlike
   `missing --strict`, which checks pre-fold fragment presence when
   `bump-version.sh` runs, `release-coverage` catches late post-cut merges whose
   fragments were not folded into `## [<ver>]` or that merged without a fragment.
   It also fails while the tree of `--head` keeps any `changelog.d` file other
   than `README.md` and valid `### Exempt` fragments. That catches a pull request
   squash-merged just before the version cut, as long as it brought a fragment;
-  neither check sees one that merged in that window without a fragment. The tag
-  already exists when this fails: re-fold on top of the main tip and move the
-  unpublished tag to the new merge commit. If the release will not be re-cut,
-  the failure ends with the next version instead: fold the leftover fragments
-  in the next version's release pull request (or land a dedicated folding pull
-  request before it); `release-coverage` passes from that release on.
+  neither check sees one that merged in that window without a fragment.
+  Record findings against the checked SHA. The release owner selects and verifies a replacement candidate
+  when a blocker requires a new cut. Later merges to main are normally in the
+  next release. See [release candidate scope](../docs/guides/RELEASE-FREEZE.md).
 
 
 ## Fragment exemptions

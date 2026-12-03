@@ -900,6 +900,49 @@ class ReleaseCoverageTests(unittest.TestCase):
             capture_output=True,
         )
 
+    def test_passing_reference_is_not_a_release_entry_but_own_fragment_folds(self) -> None:
+        self._write("lib/new.ml", "let enabled = true\n")
+        self._commit("fix: enable feature (#54503)")
+        log = self.root / "CHANGELOG.md"
+        log.write_text(log.read_text().replace(
+            "Initial 0.81.0 fix (#54436).", "Follow-up to #54503 (#54436)."))
+        self._commit("clarify the older entry")
+        missing = self._run_coverage()
+        self.assertEqual(missing.returncode, 1, missing.stdout + missing.stderr)
+        self.assertIn("#54503", missing.stderr)
+
+        # An existing fragment may cite its owner in prose. Its filename
+        # still identifies the owner when the fold writes the release entry.
+        self._write("changelog.d/54503.md", "### Fixed\n\n- Change #54503 adds the feature.\n")
+        folded = _run_cli("assemble", "--into", "0.81.0", cwd=self.root)
+        self.assertEqual(folded.returncode, 0, folded.stderr)
+        self._commit("fold the actual change")
+        good = self._run_coverage()
+        self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
+        pre_fold = _run_cli("missing", "--base", self.cut_sha, "--strict", cwd=self.root)
+        self.assertEqual(pre_fold.returncode, 0, pre_fold.stdout + pre_fold.stderr)
+
+    def test_old_fold_matches_its_original_fragment_not_another_entry(self) -> None:
+        bullet = "- Fix the banner regression (RC 123, #54503)."
+        self._write("changelog.d/54503.md", "### Fixed\n\n" + bullet + "\n")
+        self._commit("fix: restore the banner (#54503)")
+        (self.root / "changelog.d/54503.md").unlink()
+        log = self.root / "CHANGELOG.md"
+        log.write_text(log.read_text().replace(
+            "- Initial 0.81.0 fix (#54436).", bullet + "\n- Initial 0.81.0 fix (#54436)."))
+        self._commit("fold the original entry verbatim")
+        good = self._run_coverage()
+        self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
+        self._write("changelog.d/54503.md", "### Fixed\n\n" + bullet + "\n")
+        folded = _run_cli("assemble", "--into", "0.81.0", cwd=self.root)
+        self.assertEqual(folded.returncode, 0, folded.stderr)
+        self.assertEqual(log.read_text().count(bullet), 1)
+        log.write_text(log.read_text().replace(bullet, "- A different change mentions #54503."))
+        self._commit("replace the original entry with an incidental citation")
+        bad = self._run_coverage()
+        self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+        self.assertIn("#54503", bad.stderr)
+
     def test_release_verdict_follows_the_selected_commit(self) -> None:
         self._write("lib/a.ml", "let a = 1\n")
         self._commit("fix: first change (#54530)")
@@ -1081,7 +1124,6 @@ class ReleaseCoverageTests(unittest.TestCase):
         for rel in malformed:
             self.assertIn(rel, res.stderr)
         self.assertNotIn("changelog.d/54463.md", res.stderr)
-        self.assertIn("then move the tag to the new merge commit", res.stderr)
 
     def test_reads_the_head_commit_tree_not_the_working_directory(self) -> None:
         self._write(
@@ -1101,6 +1143,32 @@ class ReleaseCoverageTests(unittest.TestCase):
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
         self.assertIn("#54503", res.stderr)
         self.assertIn("no fragment", res.stderr)
+
+    def test_refuses_an_explicit_cut_outside_the_selected_release(self) -> None:
+        self._write("lib/missing.ml", "let missing = true\n")
+        self._commit("fix: missing release entry (#54503)")
+        for args, detail in (
+            (("--base", "HEAD"), "version cut"),
+            (("--base", "HEAD", "--head", "HEAD~1"), "ancestor"),
+            (("--base", f"{self.cut_sha}^"), "version '0.80.0'"),
+            (("--base", "HEAD~2", "--version", "0.80.0"), "version '0.81.0'"),
+        ):
+            with self.subTest(args=args):
+                res = self._run_coverage(*args)
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertIn(detail, res.stderr)
+
+    def test_explicit_version_cut_at_a_shallow_boundary(self) -> None:
+        self._write("lib/missing.ml", "let missing = true\n")
+        self._commit("fix: missing release entry (#54503)")
+        with tempfile.TemporaryDirectory() as dest:
+            shallow = Path(dest) / "clone"
+            self._git("clone", "--quiet", "--depth", "2", self.root.as_uri(), str(shallow))
+            result = self._run_coverage("--base", self.cut_sha, cwd=shallow)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("#54503", result.stderr)
+            self.assertIn("visible range only", result.stderr)
+            self.assertNotIn("REFUSED", result.stderr)
 
     def test_refuses_when_target_version_section_is_missing(self) -> None:
         self._write("dune-project", "(lang dune 3.16)\n(version 0.82.0)\n")
@@ -1229,9 +1297,19 @@ class ReleaseCoverageShallowTests(unittest.TestCase):
         # No partial count may be reported as a fact.
         self.assertNotIn("post-cut pull request(s)", res.stderr)
 
+    def test_shallow_tip_is_not_evidence_of_a_version_change(self) -> None:
+        shallow = self._shallow_clone(depth=1)
+        for args in ((), ("--base", "HEAD")):
+            with self.subTest(args=args):
+                res = self._run_coverage(shallow, *args)
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertIn("shallow boundary", res.stderr)
+                self.assertIn("REFUSED", res.stderr)
+                self.assertIn("complete clone", res.stderr)
+
     def test_unresolvable_ancestor_probe_returns_none_not_false(self) -> None:
         # A 40-hex SHA git does not know must surface as cannot-answer (None),
-        # never as a plain False — shallow_truncation_reason refuses on None
+        # never as a plain False — verify_range_history refuses on None
         # from either side of the probe.
         self.assertIsNone(
             CF._git_is_ancestor("0123456789abcdef0123456789abcdef01234567", "HEAD")
@@ -1247,6 +1325,13 @@ class ReleaseCoverageShallowTests(unittest.TestCase):
         self.assertIn("2 post-cut pull request(s)", res.stderr)
         self.assertIn("#2", res.stderr)
         self.assertIn("#3", res.stderr)
+        # The commit object records no parents: even without an explicit
+        # cutoff, this shallow boundary proves the actual start of history.
+        auto = self._run_coverage(shallow)
+        self.assertEqual(auto.returncode, 1, auto.stdout + auto.stderr)
+        self.assertIn("2 post-cut pull request(s)", auto.stderr)
+        root_only = self._run_coverage(shallow, "--head", self.cut_sha, "--base", self.cut_sha)
+        self.assertEqual(root_only.returncode, 0, root_only.stdout + root_only.stderr)
 
 
 if __name__ == "__main__":

@@ -25,7 +25,10 @@ type t = {
   chat_notice : GMisc.label;
   draft : GEdit.entry;
   send_button : GButton.button;
-  mutable shown_keepers : string list;
+  mutable shown_rows : (string * string) list;  (** The Keeper list's rows as drawn: name and status. *)
+  mutable drawing : bool;
+      (** Set while draw writes the entry, so the entry's own change signal
+          is not taken for the user's typing. *)
 }
 
 let window_width = 960
@@ -38,7 +41,8 @@ type action =
   | Refresh_clicked
   | Disconnect_clicked
   | Keeper_selected of string
-  | Send_clicked of string
+  | Draft_changed of string
+  | Send_clicked
   | Earlier_clicked
 
 let create ~on_action =
@@ -98,7 +102,8 @@ let create ~on_action =
       chat_notice;
       draft;
       send_button;
-      shown_keepers = [];
+      shown_rows = [];
+      drawing = false;
     }
   in
   ignore
@@ -112,12 +117,11 @@ let create ~on_action =
          match keeper_view#selection#get_selected_rows with
          | path :: _ -> on_action (Keeper_selected (keepers#get ~row:(keepers#get_iter path) ~column:name_column))
          | [] -> ()));
-  let send () =
-    on_action (Send_clicked draft#text);
-    draft#set_text ""
-  in
-  ignore (send_button#connect#clicked ~callback:send);
-  ignore (draft#connect#activate ~callback:send);
+  (* The draft lives in the chat's state: the entry reports each change,
+     and draw empties it when the message is taken. *)
+  ignore (draft#connect#changed ~callback:(fun () -> if not t.drawing then on_action (Draft_changed draft#text)));
+  ignore (send_button#connect#clicked ~callback:(fun () -> on_action Send_clicked));
+  ignore (draft#connect#activate ~callback:(fun () -> on_action Send_clicked));
   ignore (earlier_button#connect#clicked ~callback:(fun () -> on_action Earlier_clicked));
   t
 
@@ -140,7 +144,8 @@ let set_label (label : GMisc.label) = function
     label#misc#hide ()
 
 (* The roster is drawn again only when its rows change, so a redraw for a
-   frame keeps the list's selection. *)
+   frame keeps the list's selection. The same Keepers in the same order get
+   their status in place, which keeps it too. *)
 let draw_roster t (app : App_screen.t) =
   let rows =
     match app.roster with
@@ -151,16 +156,22 @@ let draw_roster t (app : App_screen.t) =
           roster.unreadable
     | Some (Error _) | None -> []
   in
-  let names = List.map fst rows in
-  if names <> t.shown_keepers then begin
-    t.keepers#clear ();
-    List.iter
-      (fun (name, status) ->
-        let row = t.keepers#append () in
-        t.keepers#set ~row ~column:t.name_column name;
-        t.keepers#set ~row ~column:t.status_column status)
-      rows;
-    t.shown_keepers <- names
+  if rows <> t.shown_rows then begin
+    if List.map fst rows = List.map fst t.shown_rows then
+      List.iteri
+        (fun index (_, status) ->
+          t.keepers#set ~row:(t.keepers#get_iter (GTree.Path.create [ index ])) ~column:t.status_column status)
+        rows
+    else begin
+      t.keepers#clear ();
+      List.iter
+        (fun (name, status) ->
+          let row = t.keepers#append () in
+          t.keepers#set ~row ~column:t.name_column name;
+          t.keepers#set ~row ~column:t.status_column status)
+        rows
+    end;
+    t.shown_rows <- rows
   end
 
 let tool_state = function
@@ -188,11 +199,19 @@ let transcript_text (chat : Chat_screen.t) =
   in
   String.concat "" (rows @ sent @ live)
 
+let set_draft t text =
+  if t.draft#text <> text then begin
+    t.drawing <- true;
+    t.draft#set_text text;
+    t.drawing <- false
+  end
+
 let draw_chat t (app : App_screen.t) =
   match Option.bind app.selected (App_screen.chat app) with
   | None ->
     t.transcript#set_text "";
     set_label t.chat_notice None;
+    set_draft t "";
     t.earlier_button#misc#set_sensitive false;
     t.send_button#misc#set_sensitive false
   | Some chat ->
@@ -202,7 +221,8 @@ let draw_chat t (app : App_screen.t) =
       ignore (t.transcript_view#scroll_to_iter t.transcript#end_iter)
     end;
     set_label t.chat_notice (Option.map Notice_text.notice chat.notice);
-    t.earlier_button#misc#set_sensitive chat.has_more;
+    set_draft t chat.draft;
+    t.earlier_button#misc#set_sensitive (Chat_screen.can_load_earlier chat);
     t.send_button#misc#set_sensitive (not (Chat_screen.sending chat))
 
 (* A Keeper list that did not come says why above the list, with the

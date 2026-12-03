@@ -20,7 +20,8 @@ depends: [
   "piaf" {= "0.2.0"}
   "eio" {>= "1.0"}
   "uri" {>= "4.4"}
-  "eio_main" {>= "1.0"}
+  "eio_posix" {>= "1.0"}
+  "mtime" {>= "2.0"}
   "alcotest" {with-test & >= "1.6"}
   "cstruct" {with-test & >= "6.3.0"}
   "odoc" {with-doc}

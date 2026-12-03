@@ -10,6 +10,11 @@ let fail_to_start problem =
   prerr_endline ("masc-desktop: " ^ problem);
   exit 2
 
+(* How long a closed window waits for the worker to stop, and how often it
+   looks. *)
+let quit_wait = Mtime.Span.(3 * s)
+let quit_poll_s = 0.05
+
 let stall_line = function
   | Stall_watch.Stalled quiet -> Printf.eprintf "masc-desktop: the window has not drawn for %.1f s\n%!" quiet
   | Recovered length -> Printf.eprintf "masc-desktop: the window drew again after %.1f s\n%!" length
@@ -24,10 +29,12 @@ let () =
     | Error problem, _ | _, Error problem -> fail_to_start problem
   in
   let commands = Mailbox.create () and answers = Mailbox.create () in
-  let stall = Stall_watch.create ~now:(Unix.gettimeofday ()) ~limit_s:Stall_watch.default_limit_s in
+  let stall = Stall_watch.create ~now:(Mtime_clock.now ()) ~limit_ms:Stall_watch.default_limit_ms in
+  let worker_done = Atomic.make false in
   let worker =
     Domain.spawn (fun () ->
-        Eio_main.run @@ fun env ->
+        Fun.protect ~finally:(fun () -> Atomic.set worker_done true) @@ fun () ->
+        Eio_posix.run @@ fun env ->
         let fs = Eio.Stdenv.fs env in
         Eio.Switch.run @@ fun sw ->
         Eio.Fiber.fork_daemon ~sw (fun () -> Stall_watch.watch stall (Eio.Stdenv.clock env) ~on_reading:stall_line);
@@ -53,9 +60,14 @@ let () =
     | Refresh_clicked -> apply (App_screen.refresh_roster !app)
     | Disconnect_clicked -> apply (App_screen.disconnect !app)
     | Keeper_selected keeper -> apply (App_screen.select !app keeper)
-    | Send_clicked text -> (
+    | Draft_changed text -> (
+      (* The entry already shows the text: the state takes it without a draw. *)
       match !app.selected with
-      | Some keeper -> apply (App_screen.act !app keeper (fun chat -> Chat_screen.send chat text))
+      | Some keeper -> step (App_screen.act !app keeper (fun chat -> (Chat_screen.edit_draft chat text, [])))
+      | None -> ())
+    | Send_clicked -> (
+      match !app.selected with
+      | Some keeper -> apply (App_screen.act !app keeper Chat_screen.send)
       | None -> ())
     | Earlier_clicked -> (
       match !app.selected with
@@ -74,13 +86,29 @@ let () =
        (GMain.Io.channel_of_descr (Mailbox.wake_fd answers)));
   ignore
     (GMain.Timeout.add ~ms:Stall_watch.beat_interval_ms ~callback:(fun () ->
-         Stall_watch.beat stall ~now:(Unix.gettimeofday ());
+         Stall_watch.beat stall ~now:(Mtime_clock.now ());
          true));
   ignore
     (window.window#connect#destroy ~callback:(fun () ->
+         Stall_watch.stop stall;
          Mailbox.push commands Worker.Quit;
          GMain.quit ()));
   apply (!app, first);
   window.window#show ();
   GMain.main ();
-  Domain.join worker
+  (* WORKAROUND: a name lookup runs in a systhread that Eio cannot cancel
+     (eio_posix's getaddrinfo goes through Eio_unix.run_in_systhread), so
+     Quit can wait for the resolver's own timeout with no window shown. Each
+     record is on disk before its POST, so the app ends without the worker
+     after quit_wait. Root fix: a lookup Eio can cancel. *)
+  let waited = Mtime_clock.counter () in
+  let rec wait () =
+    if Atomic.get worker_done then Domain.join worker
+    else if Mtime.Span.compare (Mtime_clock.count waited) quit_wait > 0 then
+      prerr_endline "masc-desktop: the worker did not stop in time (a name lookup Eio cannot cancel); ending without it"
+    else begin
+      Unix.sleepf quit_poll_s;
+      wait ()
+    end
+  in
+  wait ()

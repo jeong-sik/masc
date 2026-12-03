@@ -4,7 +4,7 @@ In Dashboard, open **Runtime → Lanes → Routing and lane settings** and selec
 an API runtime under **API runtime concurrency**. In the TUI, use
 `/lane concurrency <runtime-id> <positive-integer>`. Both controls edit an
 existing cap and update the enabled, capped API bindings that share the same
-admission endpoint and credential. The server checks the configuration revision
+named admission account, or their endpoint and credential when an account is omitted. The server checks the configuration revision
 before saving and republishes the allowance to the running admission scheduler.
 
 Disabled bindings and bindings of disabled providers keep their configured
@@ -12,11 +12,39 @@ values. Before enabling one on a shared account, use the raw `runtime.toml`
 editor to align its `max-concurrent` with the account's current cap. MASC
 rejects conflicting caps when both bindings are enabled.
 
-Provider permits are shared by process, provider kind, endpoint and credential.
-Different models on the same account can therefore wait in the same queue.
-`max-concurrent` controls how many calls may run; it does not select which
-waiting call runs next. A permit covers one provider request, not the whole
-Keeper conversation, and returns before tool execution.
+Set `admission-account` on HTTP providers whose keys or endpoints consume the
+same upstream concurrency allowance. Use a public configuration name, for
+example `studio-plan`. Both aliases in this example have bindings capped at
+one request.
+
+```toml
+[providers.primary]
+admission-account = "studio-plan"
+# The primary provider's protocol, endpoint and credentials are configured here.
+
+[providers.rotated]
+admission-account = "studio-plan"
+# This provider uses the replacement credential.
+
+[primary.chat]
+max-concurrent = 1
+
+[rotated.chat]
+max-concurrent = 1
+```
+
+A Keeper or Exact call holding the permit makes the other alias wait. The
+account also shares the configured queue policy. Each endpoint keeps its own
+physical ceiling for callers built with an older binding. All capped
+declarations for the same endpoint and credential must agree on their account.
+When introducing or renaming an account across previously independent pools,
+drain outstanding work on those pools before switching. Future rotations can
+keep the same account name while old requests finish.
+
+The schedule belongs to one MASC process. Separate server processes have
+separate counters. An omitted account uses provider kind, endpoint, and
+credential. A binding without `max-concurrent` runs directly. A permit covers
+one provider request and returns before tool execution.
 
 An account whose bindings declare `max-concurrent` queues waiting requests in
 three request classes (`Slot_scheduler`):

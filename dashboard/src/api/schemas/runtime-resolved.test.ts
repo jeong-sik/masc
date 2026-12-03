@@ -48,6 +48,22 @@ describe('runtime-resolved schema', () => {
     expect(parsed.default_runtime.max_context_source).toBe(source)
   })
 
+  it.each(['process_endpoint_credential', 'process_admission_account'])(
+    'keeps admission counts for %s', (scope) => {
+      const entry = {
+        runtime_id: 'rt-a',
+        admission: {
+          scope, declared_max: 1, enforced_for_runtime: true,
+          snapshot: { max_slots: 1, active: 1, available: 0, queue_length: 2 },
+        },
+      }
+      const parsed = parseRuntimeResolvedResponse({
+        ...responseWith(validRuntime), provider_admission: [entry],
+      })
+      expect(parsed.provider_admission).toEqual([entry])
+    },
+  )
+
   it('accepts a complete resolved max-context contract', () => {
     const parsed = parseRuntimeResolvedResponse(responseWith(validRuntime))
     expect(parsed.default_runtime).toMatchObject(validRuntime)

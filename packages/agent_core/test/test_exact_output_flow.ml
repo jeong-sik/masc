@@ -174,7 +174,7 @@ let with_catalog entries f =
   | Ok snapshot -> f snapshot
 ;;
 
-let with_bound_targets ?admission_priority_run_limit
+let with_bound_targets ?admission_account ?admission_priority_run_limit
       ?(request_path = "/chat/completions") ~base_url ~body_timeout_s f =
   (* The admission registry lives for the whole process and admits one
      allowance per endpoint identity. A loopback port can come back in a
@@ -193,6 +193,7 @@ let with_bound_targets ?admission_priority_run_limit
       ~api_key:key
       ~request_path
       ~max_concurrent_requests:1
+      ?admission_account
       ?admission_priority_run_limit
       ()
   in
@@ -5858,16 +5859,39 @@ let test_gemini_structural_sibling_rejects_before_outer_dispatch () =
   | Ok _ | Error _ -> fail "invalid Gemini schema lost typed candidate exhaustion"
 ;;
 
-let test_bound_exact_waits_for_shared_provider_permit () =
+let test_admission_account_belongs_to_the_frozen_exact_target () =
+  let fingerprints ?admission_account () =
+    with_bound_targets ?admission_account ~base_url:"https://exact-accounts.test"
+      ~body_timeout_s:2.0 (fun snapshot _ ->
+        EO.catalog_generation_fingerprint (EO.resolver_catalog_generation snapshot),
+        EO.catalog_evidence_sha256 (EO.resolver_catalog_evidence snapshot))
+  in
+  let named name = match Provider_config.Admission_account.of_string name with
+    | Ok account -> fingerprints ~admission_account:account ()
+    | Error detail -> fail detail
+  in
+  let initial = named "first-plan" in
+  check (pair string string) "the same pool has stable identities" initial (named "first-plan");
+  List.iter (fun (generation, evidence) ->
+    check bool "the target generation identifies its permit pool" false (String.equal (fst initial) generation);
+    check bool "the catalog evidence identifies the declared pool" false (String.equal (snd initial) evidence))
+    [ fingerprints (); named "second-plan" ]
+;;
+
+let check_bound_exact_waits_for_shared_provider_permit ?admission_account ?holder_key () =
   let (blocked, result, declared_limit), posts =
     with_server ~response:(openai_response {|{"name":"accepted"}|})
     @@ fun ~sw:_ ~net ~clock ~base_url ->
-    with_bound_targets ~base_url ~body_timeout_s:2.0
+    with_bound_targets ?admission_account ~base_url ~body_timeout_s:2.0
     @@ fun snapshot config ->
     let flow =
       start_flow
         (frozen_candidates
            [ flow_candidate_as snapshot ~id:"bound-primary" ~target_ref:"bound-primary" ])
+    in
+    let holder = match holder_key with
+      | None -> config
+      | Some key -> { config with Provider_config.api_key = Secret.of_string key }
     in
     let occupied, occupied_resolver = Eio.Promise.create () in
     let release, release_resolver = Eio.Promise.create () in
@@ -5876,7 +5900,7 @@ let test_bound_exact_waits_for_shared_provider_permit () =
     let result = ref None in
     Eio.Fiber.both
       (fun () ->
-         Provider_admission.with_admission ~config (fun () ->
+         Provider_admission.with_admission ~config:holder (fun () ->
            Eio.Promise.resolve occupied_resolver ();
            Eio.Promise.await release))
       (fun () ->
@@ -5912,6 +5936,18 @@ let test_bound_exact_waits_for_shared_provider_permit () =
   match result with
   | Ok _ -> ()
   | Error _ -> fail "bound exact generation should succeed after release"
+;;
+
+let test_bound_exact_waits_for_shared_provider_permit () =
+  check_bound_exact_waits_for_shared_provider_permit ()
+;;
+
+let test_bound_exact_waits_across_key_rotation () =
+  match Provider_config.Admission_account.of_string "exact-test-rotation" with
+  | Error detail -> fail detail
+  | Ok admission_account ->
+    check_bound_exact_waits_for_shared_provider_permit ~admission_account
+      ~holder_key:"the-previous-key" ()
 ;;
 
 (* The exact request carries no admission declaration of its own: the flow
@@ -6969,6 +7005,10 @@ let () =
             "bound exact waits for shared provider permit"
             `Quick
             test_bound_exact_waits_for_shared_provider_permit
+        ; test_case "the frozen exact target includes its admission account" `Quick
+            test_admission_account_belongs_to_the_frozen_exact_target
+        ; test_case "bound exact waits for the previous account key" `Quick
+            test_bound_exact_waits_across_key_rotation
         ; test_case
             "a full primary is passed for a free successor"
             `Quick

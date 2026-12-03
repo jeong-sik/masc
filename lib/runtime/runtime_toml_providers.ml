@@ -742,7 +742,7 @@ let provider_keys =
   ; "kind"; "max-context"; "account-home"; "request-path"; "model-set"; usage_read_key
   ; Runtime_schema.catalog_provider_key
   ; Runtime_schema.connect_timeout_s_key; Runtime_schema.exact_body_timeout_s_key
-  ; Runtime_schema.admission_priority_run_limit_key
+  ; Runtime_schema.admission_account_key; Runtime_schema.admission_priority_run_limit_key
   ; Runtime_schema.store_key; Runtime_schema.truncation_key
   ; Runtime_schema.explicit_context_cache_ttl_s_key
   ] @ antigravity_cli_option_keys @ antigravity_forbidden_option_keys
@@ -941,6 +941,18 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
        in
        (let ( let* ) = Result.bind in
         let* max_context = positive_int_opt_field ~path ~key:"max-context" tbl in
+        let account_key = Runtime_schema.admission_account_key in
+        let* raw_account = typed_find "a string" path tbl account_key Otoml.get_string in
+        let* admission_account =
+          match raw_account, transport with
+          | None, _ -> Ok None
+          | Some _, Runtime_schema.Cli _ ->
+            Error (error (path ^ "." ^ account_key) "admission-account requires an HTTP provider")
+          | Some name, Runtime_schema.Http _ ->
+            Llm_provider.Provider_config.Admission_account.of_string name
+            |> Result.map Option.some
+            |> Result.map_error (error (path ^ "." ^ account_key))
+        in
         let* admission_priority_run_limit =
           positive_int_opt_field ~path ~key:Runtime_schema.admission_priority_run_limit_key tbl
         in
@@ -981,6 +993,7 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
             ; headers
             ; connect_timeout_s
             ; exact_body_timeout_s
+            ; admission_account
             ; admission_priority_run_limit
             ; antigravity_cli
             ; acp

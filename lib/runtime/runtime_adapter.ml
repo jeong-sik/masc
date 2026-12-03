@@ -1366,6 +1366,7 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
             ?return_progress
             ?connect_timeout_s:provider.connect_timeout_s
             ?max_concurrent_requests
+            ?admission_account:provider.admission_account
             ?admission_priority_run_limit
             ?max_tokens
             ()

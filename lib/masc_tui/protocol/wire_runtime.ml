@@ -1716,8 +1716,9 @@ let decode_provider_admission json =
   let* admission = required_object_field json "admission" in
   let* scope = required_string_field admission "scope" in
   let* () =
-    if String.equal scope "process_endpoint_credential" then Ok ()
-    else Error "unexpected provider admission scope"
+    match scope with
+    | "process_endpoint_credential" | "process_admission_account" -> Ok ()
+    | _ -> Error "unexpected provider admission scope"
   in
   let* declared_max = required_nullable_int_field admission "declared_max" in
   let* enforced_for_runtime = required_bool_field admission "enforced_for_runtime" in

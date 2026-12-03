@@ -450,7 +450,7 @@ val seal_api : Llm_provider.Provider_config.t -> api_sealed
 (** Seals an HTTP provider template configuration for a person's API key
     account [provider_account_id]. Strips [api_key], [headers], and any
     refreshable [credential_source] at seal time so operator credentials and
-    headers never follow into person accounts (plan D4). *)
+    headers and the host admission account never follow into person accounts. *)
 val seal_person_api
   :  provider_account_id:Authz_types.Provider_account_id.t
   -> Llm_provider.Provider_config.t
@@ -507,7 +507,7 @@ val api_admission_allowances
 val same_api_admission_endpoint : api_sealed -> api_sealed -> bool
 (** Whether the HTTP bindings share the provider admission scheduler. *)
 
-(** {!Llm_provider.Provider_admission.snapshot_for} the configuration. *)
+(** The host binding's admission snapshot. A person template has no authorized key to query. *)
 val api_admission_snapshot : api_sealed -> Llm_provider.Slot_scheduler.snapshot option
 
 (** {1 Native tools}

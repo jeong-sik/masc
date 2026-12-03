@@ -3997,6 +3997,36 @@ let with_temp_runtime_toml content f =
        )
     (fun () -> f path)
 
+let test_http_admission_account_parses_and_stays_out_of_person_credentials () =
+  with_config_save_model_catalog @@ fun () ->
+  let config value =
+    let content = run_limit_config ~run_limit:"3"
+        ~sample_binding:"max-concurrent = 2" ~lane_binding:"" in
+    String.concat "\n" (List.concat_map (function
+      | "[providers.local]" as header -> [ header; "admission-account = " ^ value ]
+      | line -> [ line ]) (String.split_on_char '\n' content))
+  in
+  List.iter (fun invalid ->
+    check (list string) "malformed name points to the TOML key"
+      [ "providers.local.admission-account" ] (run_limit_error_paths (config invalid)))
+    [ "42"; "\"\""; "\" shared\""; "\"one\\ntwo\"" ];
+  with_temp_runtime_toml (config "\"shared-plan\"") @@ fun path ->
+  match load_list_text ~config_path:path with
+  | Error detail -> failf "cannot materialize named account: %s" detail
+  | Ok (runtimes, _, _, _, _) ->
+    let runtime = List.find (fun (rt : Runtime_instance.t) -> String.equal rt.id "local.sample") runtimes in
+    let host = agent_core_provider_config runtime in
+    check (option string) "host calls carry the declared account" (Some "shared-plan")
+      (Option.map Llm_provider.Provider_config.Admission_account.to_string host.admission_account);
+    let owner = match Authz_types.Provider_account_id.of_string "personal-test-account" with
+      | Ok id -> id | Error _ -> fail "invalid test account id" in
+    let personal = Runtime_account_access.seal_person_api ~provider_account_id:owner host in
+    check bool "the personal runtime has its own credential scope" true
+      (Option.is_none (Runtime_account_access.api_declaration personal).admission_account);
+    check bool "no host occupancy is attributed to a personal key" true
+      (Option.is_none (Runtime_account_access.api_admission_snapshot personal))
+;;
+
 let with_fake_runtime_model_catalog f =
   let content =
     "[[models]]\n\
@@ -8310,6 +8340,8 @@ let () =
             test_runtime_toml_rejects_non_positive_repeat_penalty;
           test_case "repeat-last-n below -1 is rejected" `Quick
             test_runtime_toml_rejects_repeat_last_n_below_minus_one;
+          test_case "HTTP admission-account reaches hosted calls and is cleared for personal keys" `Quick
+            test_http_admission_account_parses_and_stays_out_of_person_credentials;
           test_case "the provider priority run limit parses" `Quick
             test_runtime_toml_parses_the_provider_priority_run_limit;
           test_case "a priority run limit below one is rejected" `Quick

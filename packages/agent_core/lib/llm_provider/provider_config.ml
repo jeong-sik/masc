@@ -17,6 +17,20 @@ type provider_kind = Provider_kind.t =
     Gemini codec with OAuth bearer tokens; Gemini Developer API uses its key. *)
 type auth_scheme = Provider_default | Bearer_token
 
+module Admission_account = struct
+  type t = string [@@deriving show, eq]
+
+  let of_string name =
+    if String.length name = 0
+       || not (String.equal (String.trim name) name)
+       || String.exists (fun c -> Char.code c < 32 || Char.code c = 127) name
+    then Error "use a nonempty account name without surrounding whitespace or control characters"
+    else Ok name
+  ;;
+
+  let to_string name = name
+end
+
 type credential_refresh_error = Credential_unavailable | Invalid_credential_response
 type credential_source =
   | Static_credential
@@ -269,6 +283,7 @@ type t =
   ; previous_response_id : string option
   ; connect_timeout_s : float option
   ; max_concurrent_requests : int option
+  ; admission_account : Admission_account.t option
   ; admission_priority_run_limit : int option
   ; admission_class : Admission_class.t
   }
@@ -321,6 +336,7 @@ let make
       ?previous_response_id
       ?connect_timeout_s
       ?max_concurrent_requests
+      ?admission_account
       ?admission_priority_run_limit
       ?(admission_class = Admission_class.Standard)
       ()
@@ -392,6 +408,7 @@ let make
   ; previous_response_id
   ; connect_timeout_s
   ; max_concurrent_requests
+  ; admission_account
   ; admission_priority_run_limit
   ; admission_class
   }

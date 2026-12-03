@@ -162,7 +162,7 @@ const providerAdmissionCount = pipe(number(), integer(), minValue(0))
 const RuntimeProviderAdmissionSchema = object({
   runtime_id: string(),
   admission: object({
-    scope: literal('process_endpoint_credential'),
+    scope: union([literal('process_endpoint_credential'), literal('process_admission_account')]),
     declared_max: nullable(providerAdmissionCount),
     enforced_for_runtime: boolean(),
     snapshot: nullable(object({

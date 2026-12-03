@@ -11,6 +11,7 @@ open Llm_provider
 let make_config
       ?(base_url = "http://admission.test:1")
       ?(api_key = "test-key")
+      ?admission_account
       ?max_concurrent_requests
       ?admission_priority_run_limit
       ()
@@ -21,6 +22,7 @@ let make_config
     ~base_url
     ~request_path:"/v1/chat/completions"
     ~api_key
+    ?admission_account
     ?max_concurrent_requests
     ?admission_priority_run_limit
     ()
@@ -215,6 +217,105 @@ let await_queued ~clock ~config count =
         loop ())
   in
   loop ()
+;;
+
+let account name =
+  match Provider_config.Admission_account.of_string name with
+  | Ok id -> id
+  | Error detail -> fail detail
+;;
+
+let test_account_shares_ordinary_and_exact_capacity () =
+  Eio_main.run @@ fun env ->
+  let admitted ~pool ~url ~key =
+    make_config ~admission_account:(account pool) ~base_url:url
+      ~api_key:key ~max_concurrent_requests:1 ()
+  in
+  let old = admitted ~pool:"admission-test-team" ~url:"https://old.test" ~key:"first" in
+  let rotated = admitted ~pool:"admission-test-team" ~url:"https://new.test" ~key:"rotated" in
+  let other = admitted ~pool:"admission-test-independent" ~url:"https://other.test" ~key:"other" in
+  let clock = Eio.Stdenv.clock env in
+  let seats config = [ (), Provider_admission.Endpoint_seats config ] in
+  publish_agreed [ "old", old; "new", rotated; "other", other ];
+  let _, held = Provider_admission.take_first_seat ((), Provider_admission.Endpoint_seats old) [] in
+  Fun.protect ~finally:(fun () -> Provider_admission.release_seat held) (fun () ->
+    check bool "an exact seat includes its original physical endpoint" false
+      (Provider_admission.seat_is_of_endpoint held rotated);
+    check bool "an exact candidate cannot take the same permit twice" true
+      (Option.is_none (Provider_admission.try_first_seat (seats rotated)));
+    (match Provider_admission.try_first_seat (seats other) with
+     | Some ((), other_seat) -> Provider_admission.release_seat other_seat
+     | None -> fail "an independent account should have a free seat");
+    let ran = Atomic.make false in
+    Eio.Fiber.both
+      (fun () -> Provider_admission.with_admission ~config:rotated (fun () -> Atomic.set ran true))
+      (fun () ->
+        await_queued ~clock ~config:old 1;
+        check bool "ordinary work waits behind the original key" false (Atomic.get ran);
+        Provider_admission.release_seat held);
+    check bool "ordinary work resumes after the seat is returned" true (Atomic.get ran))
+;;
+
+let test_legacy_holder_preserves_the_physical_ceiling () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let legacy = make_config ~base_url:"https://legacy-cap.test" ~max_concurrent_requests:1 () in
+  let current = { legacy with admission_account = Some (account "physical-ceiling-test") } in
+  let rotated = { current with api_key = Secret.of_string "rotated" } in
+  let _, held = Provider_admission.take_first_seat ((), Provider_admission.Endpoint_seats legacy) [] in
+  Fun.protect ~finally:(fun () -> Provider_admission.release_seat held) (fun () ->
+    check bool "a named exact call still respects the older endpoint holder" true
+      (Option.is_none (Provider_admission.try_first_seat [ (), Endpoint_seats current ]));
+    Eio.Fiber.both
+      (fun () -> Provider_admission.with_admission ~config:current (fun () -> ()))
+      (fun () ->
+        await_queued ~clock ~config:legacy 1;
+        (match Provider_admission.try_first_seat [ (), Endpoint_seats rotated ] with
+         | None -> fail "waiting on a physical endpoint must leave the shared account free"
+         | Some ((), seat) -> Provider_admission.release_seat seat);
+        Provider_admission.release_seat held));
+  match Provider_admission.snapshot_for ~config:current with
+  | Some snapshot -> check int "every account permit returned" 0 snapshot.active
+  | None -> fail "expected an account scheduler"
+;;
+
+let test_exact_aliases_queue_once_on_their_shared_account () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let a = make_config ~base_url:"https://one-waiter.test"
+      ~admission_account:(account "exact-waiter-test") ~max_concurrent_requests:1 () in
+  let b = { a with api_key = Secret.of_string "another-key" } in
+  let source name config = name, Provider_admission.Endpoint_seats config in
+  let _, holder = Provider_admission.take_first_seat (source "a" a) [] in
+  Fun.protect ~finally:(fun () -> Provider_admission.release_seat holder) (fun () ->
+    Eio.Fiber.both
+      (fun () ->
+        let name, seat = Provider_admission.take_first_seat (source "a" a) [ source "b" b ] in
+        Fun.protect ~finally:(fun () -> Provider_admission.release_seat seat)
+          (fun () -> check string "the first available candidate wins" "a" name))
+      (fun () ->
+        await_queued ~clock ~config:a 1;
+        Eio.Fiber.yield ();
+        (match Provider_admission.snapshot_for ~config:b with
+         | Some snapshot -> check int "one request occupies one queue position" 1 snapshot.queue_length
+         | None -> fail "expected shared queue");
+        Provider_admission.release_seat holder))
+;;
+
+let test_account_catalog_conflicts () =
+  let first = make_config ~base_url:"https://account-check.test" ~api_key:"a"
+      ~admission_account:(account "catalog-team") ~max_concurrent_requests:1 () in
+  let mismatched = { first with api_key = Secret.of_string "b"; max_concurrent_requests = Some 2 } in
+  (match Provider_admission.allowances_of_configs [ "first", first; "mismatched", mismatched ] with
+   | Error [ { reason = Different_allowances; _ } ] -> ()
+   | _ -> fail "a named account with two different allowances should be refused");
+  List.iter (fun new_owner ->
+    let split = { first with admission_account = new_owner } in
+    match Provider_admission.allowances_of_configs [ "first", first; "split", split ] with
+    | Error [ { reason = Different_account_assignments owners; _ } ] ->
+      check (list string) "both conflicting bindings are reported" [ "first"; "split" ] (List.map fst owners)
+    | _ -> fail "a physical credential must not split across two admission pools")
+    [ None; Some (account "another-catalog-team") ]
 ;;
 
 let test_configs_on_one_account_that_disagree_are_named () =
@@ -1290,6 +1391,14 @@ let () =
             `Quick
             test_no_declaration_runs_directly
         ; test_case "bounded concurrency" `Quick test_bounded_concurrency
+        ; test_case "one account shares the same permit across endpoint and key rotation" `Quick
+            test_account_shares_ordinary_and_exact_capacity
+        ; test_case "an older physical holder does not reserve the shared account" `Quick
+            test_legacy_holder_preserves_the_physical_ceiling
+        ; test_case "several Exact aliases occupy one account queue position" `Quick
+            test_exact_aliases_queue_once_on_their_shared_account
+        ; test_case "conflicting account declarations fail before publication" `Quick
+            test_account_catalog_conflicts
         ; test_case "api keys admit independently" `Quick test_identity_separates_api_keys
         ; test_case
             "conflicting declaration is rejected"

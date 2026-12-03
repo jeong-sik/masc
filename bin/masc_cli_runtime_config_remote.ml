@@ -391,3 +391,44 @@ let with_client f =
       Eio_context.set_net (Eio.Stdenv.net env);
       Eio_context.set_clock (Eio.Stdenv.clock env);
       Masc_http_client.with_scoped_pool ~sw ~env (fun () -> f ~clock:(Eio.Stdenv.clock env))))
+
+let sample ~clock server ~request ~emit =
+  let open Result.Syntax in
+  (* Refresh the cached cookie on a read before sending the paid request.
+     A lost or refused sample POST is never submitted again. *)
+  let* status, _ =
+    get_with_session_refresh ~clock ~url:(server.origin ^ "/auth/session") server
+  in
+  let* () =
+    if status = 200 then Ok ()
+    else Error (Printf.sprintf "The workspace server did not confirm the local operator session (HTTP %d)." status)
+  in
+  let decoder = Sse_wire.create_decoder () in
+  let terminal = ref None in
+  let exception Invalid_sample_stream in
+  let receive chunk =
+    List.iter (fun (name, (frame : Sse_wire.frame)) ->
+      match !terminal, name, Yojson.Safe.from_string frame.data with
+      | None, Some "sample", (`Assoc _ as row) -> emit row
+      | None, Some "finished", `Bool success -> terminal := Some success
+      | _ -> raise Invalid_sample_stream)
+      (Sse_wire.feed_named decoder chunk)
+  in
+  checked server ~refused:(fun reason -> Error reason) (fun () ->
+    try
+      match Masc_http_client.request_stream ~clock ~idle_timeout_sec:Float.infinity
+        ~retention:Masc_http_client.Pool.Discard_body ~method_:`POST
+        ~url:(server.origin ^ Masc.Runtime_token_sample.path)
+        ~headers:(("accept", "text/event-stream") :: server.headers)
+        ~body:(Yojson.Safe.to_string (Masc.Runtime_token_sample.to_json request))
+        ~on_chunk:receive () with
+      | Ok (Streamed _) ->
+        (match !terminal with
+         | Some success -> Ok success
+         | None -> Error "The workspace server did not return the sample's final result.")
+      | Ok (Buffered response) ->
+        Error (Printf.sprintf "The workspace server did not accept the sample stream (HTTP %d)." response.status)
+      | Error failure ->
+        Error ("No terminal sample receipt arrived. Dispatch is unconfirmed: " ^ Masc_http_client.failure_to_string failure)
+    with Invalid_sample_stream | Yojson.Json_error _ ->
+      Error "The workspace server returned an invalid sample stream.")

@@ -47,6 +47,7 @@
   masc.keeper_sandbox_image
   masc.auth
   masc.http_client
+  masc.sse_wire
   masc_cli_keeper_create
    masc.agent_core.digest
   masc.cli_editor

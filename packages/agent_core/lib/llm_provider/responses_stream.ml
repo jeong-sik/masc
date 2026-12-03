@@ -530,7 +530,7 @@ let responses_capture_terminal_outputs state emit response =
        |> List.map snd))
 ;;
 
-let responses_sse_to_events (state : openai_stream_state) event_type data_str
+let responses_sse_to_events ?on_terminal (state : openai_stream_state) event_type data_str
   : sse_event list * Telemetry_event.t option
   =
   (* The Responses API delivers its terminal status via a [response.completed]
@@ -551,6 +551,7 @@ let responses_sse_to_events (state : openai_stream_state) event_type data_str
       in
       let events = ref [] in
       let emit evt = events := evt :: !events in
+      let parse_failed reason = emit (SSEParseFailed { raw = data_str; reason }) in
       let emit_terminal response =
         emit
           (MessageDelta
@@ -561,17 +562,38 @@ let responses_sse_to_events (state : openai_stream_state) event_type data_str
              });
         emit MessageStop
       in
+      let emit_failure response =
+        emit (SSEError
+          { message = responses_error_message response
+          ; error_type = responses_error_type response
+          ; provider_status = None
+          ; report = Types.Provider_stated
+          ; raw = data_str })
+      in
+      let with_terminal expected emit_response =
+        let prior_id = state.responses_response_id in
+        match Responses_lifecycle.event_response ~event:evt_type ~prior_id json with
+        | Error reason -> parse_failed reason
+        | Ok (_, observed, _) when observed.status <> expected ->
+          parse_failed "malformed_responses_lifecycle:event_status"
+        | Ok (response, observed, named) ->
+          (match on_terminal with
+           | None -> emit_response response
+           | Some settle when named && Option.is_some prior_id && Responses_lifecycle.terminal observed ->
+             settle data_str;
+             emit_response response
+           | Some _ -> parse_failed "malformed_responses_lifecycle:unidentified_shared_terminal")
+      in
       (match evt_type with
        | "response.created" ->
-         let response = json |> member "response" in
-         let id = Cli_common_json.member_str "id" response in
-         state.responses_response_id <- if Api_common.string_is_blank id then None else Some id;
-         emit
-           (MessageStart
-              { id
+         (match Responses_lifecycle.created_id ~prior_id:state.responses_response_id json with
+          | Error reason -> parse_failed reason
+          | Ok id ->
+            state.responses_response_id <- id;
+            let response = json |> member "response" in
+            emit (MessageStart { id = Option.value ~default:"" id
               ; model = Cli_common_json.member_str "model" response
-              ; usage = responses_usage_of_response response
-              })
+              ; usage = responses_usage_of_response response }))
        | "response.output_text.delta" ->
          (match responses_member_string_opt "delta" json with
           | Some delta when delta <> "" ->
@@ -660,33 +682,18 @@ let responses_sse_to_events (state : openai_stream_state) event_type data_str
                  emit (ContentBlockDelta { index; delta = InputJsonDelta delta })
                | None -> ()))
           | Some _ | None -> ())
-       | "response.completed" | "response.incomplete" ->
-         let response = json |> member "response" in
-         responses_capture_terminal_outputs state emit response;
-         (* A [response.incomplete] terminal means the turn was cut off, so any
-            in-progress tool call is partial. Carry that to the accumulator
-            (which drops partial tool blocks at finalize) for ANY incomplete
-            reason — [stop_reason = MaxTokens] alone only covers
-            max_output_tokens, not e.g. content_filter. (#2073 follow-up.) *)
-         (match responses_member_string_opt "status" response with
-          | Some "incomplete" ->
-            emit (StreamIncomplete { reason = responses_incomplete_reason response })
-          | Some _ | None -> ());
-         emit_terminal response
+       | "response.completed" ->
+         with_terminal Responses_stop_reason.Completed (fun response ->
+           responses_capture_terminal_outputs state emit response;
+           emit_terminal response)
+       | "response.incomplete" ->
+         with_terminal Responses_stop_reason.Incomplete (fun response ->
+           responses_capture_terminal_outputs state emit response;
+           emit (StreamIncomplete { reason = responses_incomplete_reason response });
+           emit_terminal response)
        | "response.failed" ->
-         let target =
-           match json |> member "response" with
-           | `Assoc _ as r -> r
-           | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> json
-         in
-         emit
-           (SSEError
-              { message = responses_error_message target
-              ; error_type = responses_error_type target
-              ; provider_status = None
-              ; report = Types.Provider_stated
-              ; raw = data_str
-              })
+         if Responses_lifecycle.standalone_failure json then emit_failure json
+         else with_terminal Responses_stop_reason.Failed emit_failure
        | "error" ->
          emit
            (SSEError

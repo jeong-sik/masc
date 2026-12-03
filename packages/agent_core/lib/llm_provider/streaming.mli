@@ -106,9 +106,12 @@ val openai_sse_parse_result_to_events
 (** Convert one OpenAI Responses API streaming SSE payload into AGENT_CORE stream
     events. Responses streaming is item/event based, not Chat Completions delta
     based: output text, reasoning summaries, and function call arguments each
-    have their own event family. *)
+    have their own event family. [on_terminal] receives the original terminal
+    data when the event, status and ID agree with the stream's created response.
+    With this callback, a terminal without that evidence yields a parse failure. *)
 val responses_sse_to_events
-  :  openai_stream_state
+  :  ?on_terminal:(string -> unit)
+  -> openai_stream_state
   -> string option
   -> string
   -> sse_event list * Telemetry_event.t option

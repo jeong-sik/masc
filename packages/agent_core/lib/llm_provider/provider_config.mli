@@ -310,7 +310,8 @@ type t =
   ; admission_account : Admission_account.t option
     (** Public name of the upstream capacity shared by this binding. *)
   ; generation_authority : Generation_dispatch.authority option
-    (** Optional caller-owned authority for native Ollama generation POSTs. *)
+    (** Optional caller-owned authority for generation POSTs on a named
+        admission account. See {!supports_shared_generation_dispatch}. *)
   ; admission_priority_run_limit : int option
     (** How many permits in a row this endpoint identity may hand to
       [Priority] requests while a [Standard] request waits (see
@@ -615,6 +616,9 @@ val validate_output_schema_request : t -> (unit, string) result
 (** True when [request_path] targets the OpenAI Responses API item-based wire
     format rather than Chat Completions. *)
 val request_path_targets_responses_api : string -> bool
+
+(** Whether the physical HTTP sender recognizes this protocol's terminal evidence. *)
+val supports_shared_generation_dispatch : kind:provider_kind -> request_path:string -> bool
 
 (** Validate that [request_path] names a wire format implemented by this
     provider kind. OpenAI Responses API paths require [OpenAI_compat] and use a

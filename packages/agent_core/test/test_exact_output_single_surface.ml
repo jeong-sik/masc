@@ -400,6 +400,109 @@ let with_server
   , List.rev (Atomic.get captures) )
 ;;
 
+let test_shared_responses_generation_calls () =
+  let response ?(id = "resp_a") ?(text = {|{"name":"accepted"}|}) status =
+    let output = `Assoc ["id", `String "msg_1"; "type", `String "message"; "role", `String "assistant";
+      "content", `List [`Assoc ["type", `String "output_text"; "text", `String text]]] in
+    let extra = match status with
+      | "failed" -> ["error", `Assoc ["code", `String "server_error"; "message", `String "failed"]]
+      | "incomplete" -> ["incomplete_details", `Assoc ["reason", `String "max_output_tokens"]]
+      | _ -> [] in
+    `Assoc (["object", `String "response"; "id", `String id; "model", `String "fixture";
+             "status", `String status; "output", `List [output]] @ extra)
+  in
+  let event name response = Yojson.Safe.to_string (`Assoc ["type", `String name; "response", response]) in
+  let sse name data = "event: " ^ name ^ "\ndata: " ^ data ^ "\n\n" in
+  let created = "response.created" in
+  let prelude = sse created (event created (response "in_progress")) in
+  let exercise ?(status = `OK) ?(grant = true) mode ~body ~accepted ~evidence =
+    let claims = ref 0 and terminals = ref [] in
+    let result, posts, _, captures = with_server ~response:body ~status @@ fun ~sw ~net ~clock ~base_url ->
+      let cap = capabilities ~native:false ~json:true in
+      let generation_authority =
+        Generation_dispatch.authority ~identity:"responses test" ~claim:(fun ~request_sha256:_ ->
+          incr claims;
+          if grant then Ok (fun ~evidence -> terminals := evidence :: !terminals; Ok ())
+          else Error Generation_dispatch.At_capacity) in
+      let config = Provider_config.make ~kind:OpenAI_compat ~provider_id:"openai-responses"
+        ~base_url ~request_path:"/v1/responses" ~model_id:"fixture" ~connect_timeout_s:30.
+        ~model_capabilities_override:cap
+        ~admission_account:(Result.get_ok (Provider_config.Admission_account.of_string "shared"))
+        ~generation_authority () in
+      let messages = [msg "give a named object"] in
+      match mode with
+      | `Sync -> Result.is_ok (Complete.complete ~sw ~net ~clock ~config ~messages ()).result
+      | `Stream -> Result.is_ok
+          (Complete.complete_stream ~sw ~net ~clock ~config ~messages ~on_event:ignore ()).result
+      | `Exact ->
+        let declared : EO.declared_target = { target_ref = "shared-responses"; binding = config;
+          credential = EO.Credential_not_declared; body_timeout_s = Some fixture_body_timeout_s;
+          model_declaration = EO.Declared_model cap } in
+        let snapshot = Result.get_ok (EO.load_resolver_snapshot ~catalog:(EO.Embedded_with_targets [declared]) ()) in
+        let ready = flow snapshot "shared-responses" EO.Json_syntax in
+        let run = attempt ready in
+        Result.is_ok (EO.execute_flow_once ~net ~clock ~before_measurement_dispatch:(fun _ -> Ok ())
+          ~on_measurement_terminal:(fun _ -> Ok ()) ~before_dispatch:(fun _ -> Ok ())
+          ~before_advance:(fun ~failed:_ ~next:_ -> Ok ()) ~validate:accept_transport run.flow)
+    in
+    check int "one claim" 1 !claims;
+    check int "physical POSTs" (if grant then 1 else 0) posts;
+    check (list string) "Responses endpoint" (if grant then ["/v1/responses"] else [])
+      (List.map (fun request -> request.path) captures);
+    check bool "foreground answer" accepted result;
+    check (list string) "complete native evidence" (Option.to_list evidence) !terminals
+  in
+  let completed = Yojson.Safe.to_string (response "completed") in
+  let without key value = `Assoc (List.remove_assoc key (Yojson.Safe.Util.to_assoc value)) in
+  List.iter (fun mode ->
+    exercise mode ~body:completed ~accepted:true ~evidence:(Some completed);
+    exercise ~grant:false mode ~body:completed ~accepted:false ~evidence:None;
+    List.iter (fun key ->
+      exercise mode ~body:(Yojson.Safe.to_string (without key (response "completed")))
+        ~accepted:false ~evidence:None) ["id"; "object"];
+    List.iter (fun status -> exercise mode ~body:(Yojson.Safe.to_string (response status))
+      ~accepted:false ~evidence:None) ["queued"; "in_progress"];
+    List.iter (fun status -> exercise ~status mode ~body:completed ~accepted:false ~evidence:None)
+      [`Accepted; `Partial_content];
+    List.iter (fun status -> let body = Yojson.Safe.to_string (response status) in
+      exercise mode ~body ~accepted:false ~evidence:(Some body)) ["failed"; "cancelled"];
+    let limited = Yojson.Safe.to_string (response "incomplete") in
+    exercise mode ~body:limited ~accepted:(mode = `Sync) ~evidence:(Some limited)) [`Sync; `Exact];
+  let invalid = Yojson.Safe.to_string (response ~text:"invalid domain JSON" "completed") in
+  exercise `Exact ~body:invalid ~accepted:false ~evidence:(Some invalid);
+  let final = "response.completed" in
+  let stream ?(prefix = prelude) ?(grant = true) name data ~accepted ~evidence =
+    exercise ~grant `Stream ~body:(prefix ^ sse name data ^ "data: [DONE]\n\n") ~accepted ~evidence in
+  let good = event final (response "completed") in
+  stream final good ~accepted:true ~evidence:(Some good);
+  stream ~grant:false final good ~accepted:false ~evidence:None;
+  stream final (event final (response "in_progress")) ~accepted:false ~evidence:None;
+  stream final (event "response.in_progress" (response "completed")) ~accepted:false ~evidence:None;
+  stream final (event final (response ~id:"resp_b" "completed")) ~accepted:false ~evidence:None;
+  let missing_id = event final (without "id" (response "completed")) in
+  stream final missing_id ~accepted:false ~evidence:None;
+  stream final (event final (without "object" (response "completed"))) ~accepted:false ~evidence:None;
+  stream ~prefix:"" final good ~accepted:false ~evidence:None;
+  List.iter (fun shared ->
+    let state = Streaming.create_openai_stream_state () in
+    let evidence = ref [] in
+    let on_terminal = if shared then Some (fun data -> evidence := data :: !evidence) else None in
+    ignore (Streaming.responses_sse_to_events ?on_terminal state (Some created)
+      (event created (response "in_progress")));
+    let events, _ = Streaming.responses_sse_to_events ?on_terminal state (Some final) missing_id in
+    check bool "missing bound ID emits only a parse failure, without answer or MessageStop" true
+      (match events with [Types.SSEParseFailed {raw; _}] -> String.equal raw missing_id | _ -> false);
+    check (list string) "no settlement on ID omission" [] !evidence) [false; true];
+  stream ~prefix:(prelude ^ sse created (event created (response ~id:"resp_b" "in_progress")))
+    final good ~accepted:false ~evidence:None;
+  let failed = event "response.failed" (response "failed") in
+  stream "response.failed" failed ~accepted:false ~evidence:(Some failed);
+  stream "response.output_item.done"
+    {|{"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"partial"}]}}|}
+    ~accepted:false ~evidence:None;
+  exercise `Stream ~body:(prelude ^ "data: [DONE]\n\n") ~accepted:false ~evidence:None
+;;
+
 let test_shared_native_generation_calls () =
   let module G = Generation_dispatch in
   let exercise mode ~grant ~done_ ~valid_output =
@@ -2390,6 +2493,9 @@ let () =
         ; test_case
             "received terminals settle before observer exceptions or cancellation"
             `Quick test_received_terminal_precedes_failing_observer
+        ; test_case
+            "Responses sends, foreground output and shared settlement use the same native lifecycle"
+            `Quick test_shared_responses_generation_calls
         ; test_case
             "no measure and one post"
             `Quick

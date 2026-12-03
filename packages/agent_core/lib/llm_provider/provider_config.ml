@@ -585,6 +585,13 @@ let request_path_targets_responses_api request_path =
   String.equal path "/v1/responses" || String.equal path "/responses"
 ;;
 
+let supports_shared_generation_dispatch ~kind ~request_path =
+  match kind with
+  | Ollama -> true
+  | OpenAI_compat -> request_path_targets_responses_api request_path
+  | Anthropic | Kimi | Gemini | Glm -> false
+;;
+
 let http_supports_initial_system ~kind ~request_path =
   match kind with
   | Glm | Ollama -> true

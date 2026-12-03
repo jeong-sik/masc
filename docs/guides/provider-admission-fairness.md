@@ -275,7 +275,7 @@ max-concurrent = 4
 
 Cooperating workers can use one workspace server as their dispatch authority for
 a named host account. Its SQLite ledger lives on the authority's local disk.
-Built-in native Ollama HTTP bindings can use this authority for each Keeper,
+Built-in native Ollama and OpenAI Responses HTTP bindings can use this authority for each Keeper,
 Exact and standalone sample generation. Each host retains its process scheduler.
 Every sender sharing the upstream plan needs the same authority and account name.
 
@@ -285,7 +285,7 @@ The workspace's local operator provisions the ledger with
 authenticated HTTPS origin in each participating worker. Provisioning a healthy
 authority returns its original ID.
 
-Declare the worker settings below on each participating native Ollama provider.
+Declare the worker settings below on each participating provider.
 Use the authority ID returned by provisioning and the credential file for a
 service delegated to this account. Create the worker directory with mode 0700
 on durable local storage. The credential file must be owner-private. The
@@ -303,6 +303,15 @@ service-token-file = "~/.masc-secrets/dispatch-service"
 state-dir = "~/.masc-state/dispatch-worker"
 timeout-s = 3.0
 ```
+
+For OpenAI Responses, use `protocol = "openai-compatible-http"` and a
+Responses request path such as `/v1/responses` or the catalog's Responses
+path. A complete HTTP 200 response object with a unique ID can settle a
+generation, including one that failed, was cancelled or exhausted its output
+budget. A streaming settlement requires a named completed, incomplete or
+failed event that agrees with its nested response and the ID first observed
+on this stream. Queued and in-progress output, an item completion, EOF and
+`[DONE]` leave the shared slot occupied.
 
 The worker journals the call and key before claiming a grant. A decoded
 terminal response or final NDJSON frame lets it retain the terminal evidence

@@ -1293,9 +1293,11 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
        in
        let* generation_authority = match person_account, provider.shared_dispatch, provider.admission_account with
          | Some _, _, _ | None, None, _ -> Ok None
-         | None, Some config, Some account when kind = Llm_provider.Provider_config.Ollama ->
+         | None, Some config, Some account
+           when Llm_provider.Provider_config.supports_shared_generation_dispatch ~kind ~request_path ->
            Ok (Some (Runtime_generation_dispatch.bind config ~account))
-         | None, Some _, (None | Some _) -> Error "A shared dispatch binding requires its named native Ollama service account"
+         | None, Some _, (None | Some _) ->
+           Error "A shared dispatch binding requires a named service account using native Ollama or OpenAI Responses"
        in
        let default_headers = Provider_binding.default_headers_for_kind kind in
        let custom_headers =

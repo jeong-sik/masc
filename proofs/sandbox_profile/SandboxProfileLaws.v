@@ -1,0 +1,726 @@
+(** Formally verified laws for MASC [Keeper_types_profile_sandbox] and the
+    routing boundary specification [specs/boundary/SandboxDispatch.tla].
+
+    Scope of extracted OCaml code:
+    - [sandbox_profile] (3 profiles) and [all_sandbox_profiles]
+    - [network_mode] (3 modes), [all_network_modes], and
+      [default_network_mode_for_profile]
+    - [observation_run] (2 boxes), [all_observation_runs],
+      [default_observation_run], [obs_rejection], and
+      [observation_run_rejection]
+    - [net_rejection] and [network_mode_rejection]
+    - [runs_in_disposable_guest]
+    - [tree_location] (2 locations) and [tree_location_of_profile]
+
+    Proof-only models (not extracted):
+    - Cross-axis configuration validity over all 27 [(profile, network_mode,
+      option observation_run)] combinations (proving exact 14 valid configs).
+    - Exact mechanization of [specs/boundary/SandboxDispatch.tla] ([sd_state],
+      [tla_sd_step], [tla_sd_reachable]) whose backend-vs-SSH lane partition is
+      driven directly by the extracted [runs_in_disposable_guest], proving
+      [BackendImpliesBackendVia], [RemoteSshImpliesSshVia], universal
+      host-fallback exclusion, mid-flight [EffectiveResolve] blocking, exact
+      11-of-30 reachable state characterization [<->], universal liveness and
+      reconfiguration, and non-vacuous refutations of [ExecuteHostFallback]
+      (for all 3 profiles) and cross-lane dispatch swaps. *)
+
+From Coq Require Import Bool List Arith.
+Import ListNotations.
+
+(** * 1. Core domain types and extracted policy functions *)
+
+Inductive sandbox_profile : Type :=
+| Prof_docker
+| Prof_micro_vm
+| Prof_remote_ssh.
+
+Definition all_sandbox_profiles : list sandbox_profile :=
+  [ Prof_docker; Prof_micro_vm; Prof_remote_ssh ].
+
+Inductive network_mode : Type :=
+| Net_none
+| Net_inherit
+| Net_policy.
+
+Definition all_network_modes : list network_mode :=
+  [ Net_none; Net_inherit; Net_policy ].
+
+Definition default_network_mode_for_profile (p : sandbox_profile) : network_mode :=
+  match p with
+  | Prof_docker => Net_none
+  | Prof_micro_vm => Net_none
+  | Prof_remote_ssh => Net_inherit
+  end.
+
+Inductive observation_run : Type :=
+| Obs_observe
+| Obs_guest_local.
+
+Definition all_observation_runs : list observation_run :=
+  [ Obs_observe; Obs_guest_local ].
+
+Definition default_observation_run : observation_run := Obs_observe.
+
+Inductive obs_rejection : Set :=
+| Rej_docker_no_observation_run.
+
+(** Explicit match on both axes so extracted OCaml has zero fragile-match
+    warnings under MASC's [-w +4+32+69 -warn-error +a] policy. *)
+Definition observation_run_rejection
+    (p : sandbox_profile) (r : observation_run) : option obs_rejection :=
+  match p with
+  | Prof_docker =>
+    match r with
+    | Obs_observe => Some Rej_docker_no_observation_run
+    | Obs_guest_local => Some Rej_docker_no_observation_run
+    end
+  | Prof_micro_vm =>
+    match r with
+    | Obs_observe => None
+    | Obs_guest_local => None
+    end
+  | Prof_remote_ssh =>
+    match r with
+    | Obs_observe => None
+    | Obs_guest_local => None
+    end
+  end.
+
+Inductive net_rejection : Type :=
+| Rej_remote_ssh_no_network_none
+| Rej_remote_ssh_no_network_policy
+| Rej_docker_no_network_policy.
+
+Definition network_mode_rejection
+    (p : sandbox_profile) (m : network_mode) : option net_rejection :=
+  match p with
+  | Prof_docker =>
+    match m with
+    | Net_none => None
+    | Net_inherit => None
+    | Net_policy => Some Rej_docker_no_network_policy
+    end
+  | Prof_micro_vm =>
+    match m with
+    | Net_none => None
+    | Net_inherit => None
+    | Net_policy => None
+    end
+  | Prof_remote_ssh =>
+    match m with
+    | Net_none => Some Rej_remote_ssh_no_network_none
+    | Net_inherit => None
+    | Net_policy => Some Rej_remote_ssh_no_network_policy
+    end
+  end.
+
+Definition runs_in_disposable_guest (p : sandbox_profile) : bool :=
+  match p with
+  | Prof_docker => true
+  | Prof_micro_vm => true
+  | Prof_remote_ssh => false
+  end.
+
+Inductive tree_location : Type :=
+| Loc_shared_mount
+| Loc_endpoint_owned.
+
+Definition tree_location_of_profile (p : sandbox_profile) : tree_location :=
+  match p with
+  | Prof_docker => Loc_shared_mount
+  | Prof_micro_vm => Loc_endpoint_owned
+  | Prof_remote_ssh => Loc_endpoint_owned
+  end.
+
+(** * 2. Proof-only enumerations, cross-axis validity, and [SandboxDispatch.tla] *)
+
+Definition all_tree_locations : list tree_location :=
+  [ Loc_shared_mount; Loc_endpoint_owned ].
+
+Definition all_obs_rejections : list obs_rejection :=
+  [ Rej_docker_no_observation_run ].
+
+Definition all_net_rejections : list net_rejection :=
+  [ Rej_remote_ssh_no_network_none
+  ; Rej_remote_ssh_no_network_policy
+  ; Rej_docker_no_network_policy
+  ].
+
+Inductive sd_via : Type :=
+| Via_none
+| Via_host
+| Via_docker_reuse
+| Via_docker_coldstart
+| Via_ssh.
+
+Definition all_sd_vias : list sd_via :=
+  [ Via_none; Via_host; Via_docker_reuse; Via_docker_coldstart; Via_ssh ].
+
+Definition valid_config_triple
+    (p : sandbox_profile) (m : network_mode) (opt_r : option observation_run)
+    : bool :=
+  match network_mode_rejection p m with
+  | Some _ => false
+  | None =>
+    match opt_r with
+    | None => true
+    | Some r =>
+      match observation_run_rejection p r with
+      | None => true
+      | Some _ => false
+      end
+    end
+  end.
+
+Definition all_opt_observation_runs : list (option observation_run) :=
+  [ None; Some Obs_observe; Some Obs_guest_local ].
+
+Definition all_config_triples : list (sandbox_profile * network_mode * option observation_run) :=
+  flat_map
+    (fun p =>
+      flat_map
+        (fun m =>
+          map (fun r => (p, m, r)) all_opt_observation_runs)
+        all_network_modes)
+    all_sandbox_profiles.
+
+Record sd_state : Type := mk_sd_state {
+  sd_profile : sandbox_profile;
+  sd_pending : bool;
+  sd_dispatched_via : sd_via
+}.
+
+Definition sd_init (p : sandbox_profile) : sd_state :=
+  mk_sd_state p false Via_none.
+
+(** Clean transition relation mirroring [SandboxDispatch.tla] [Next], driven
+    directly by the extracted [runs_in_disposable_guest] classification. *)
+Inductive tla_sd_step : sd_state -> sd_state -> Prop :=
+| Sd_effective_resolve : forall s p',
+    sd_pending s = false ->
+    tla_sd_step s (mk_sd_state p' false Via_none)
+| Sd_submit_execute : forall s,
+    sd_pending s = false ->
+    tla_sd_step s (mk_sd_state (sd_profile s) true Via_none)
+| Sd_dispatch_clean : forall s via,
+    sd_pending s = true ->
+    sd_dispatched_via s = Via_none ->
+    ((runs_in_disposable_guest (sd_profile s) = true /\
+      (via = Via_docker_reuse \/ via = Via_docker_coldstart)) \/
+     (runs_in_disposable_guest (sd_profile s) = false /\
+      via = Via_ssh)) ->
+    tla_sd_step s (mk_sd_state (sd_profile s) false via).
+
+Inductive tla_sd_reachable : sd_state -> sd_state -> Prop :=
+| Sd_reach_refl : forall s, tla_sd_reachable s s
+| Sd_reach_step : forall s1 s2 s3,
+    tla_sd_step s1 s2 ->
+    tla_sd_reachable s2 s3 ->
+    tla_sd_reachable s1 s3.
+
+(** Safety invariants from [SandboxDispatch.tla]. *)
+Definition sd_backend_implies_backend_via (s : sd_state) : Prop :=
+  runs_in_disposable_guest (sd_profile s) = true ->
+  sd_pending s = false ->
+  sd_dispatched_via s = Via_none \/
+  sd_dispatched_via s = Via_docker_reuse \/
+  sd_dispatched_via s = Via_docker_coldstart.
+
+Definition sd_remote_ssh_implies_ssh_via (s : sd_state) : Prop :=
+  sd_profile s = Prof_remote_ssh ->
+  sd_pending s = false ->
+  sd_dispatched_via s = Via_none \/
+  sd_dispatched_via s = Via_ssh.
+
+Definition sd_host_never_dispatched (s : sd_state) : Prop :=
+  sd_dispatched_via s <> Via_host.
+
+Definition sd_pending_always_via_none (s : sd_state) : Prop :=
+  sd_pending s = true -> sd_dispatched_via s = Via_none.
+
+(** Exact 11-state reachable characterization predicate. *)
+Definition sd_valid_state (s : sd_state) : Prop :=
+  (sd_pending s = true /\ sd_dispatched_via s = Via_none) \/
+  (sd_pending s = false /\
+   (sd_dispatched_via s = Via_none \/
+    (runs_in_disposable_guest (sd_profile s) = true /\
+     (sd_dispatched_via s = Via_docker_reuse \/
+      sd_dispatched_via s = Via_docker_coldstart)) \/
+    (runs_in_disposable_guest (sd_profile s) = false /\
+     sd_dispatched_via s = Via_ssh))).
+
+Definition sd_valid_state_b (s : sd_state) : bool :=
+  match sd_pending s, sd_dispatched_via s with
+  | true, Via_none => true
+  | true, _ => false
+  | false, Via_none => true
+  | false, Via_host => false
+  | false, Via_docker_reuse => runs_in_disposable_guest (sd_profile s)
+  | false, Via_docker_coldstart => runs_in_disposable_guest (sd_profile s)
+  | false, Via_ssh => negb (runs_in_disposable_guest (sd_profile s))
+  end.
+
+Definition all_sd_states : list sd_state :=
+  flat_map
+    (fun p =>
+      flat_map
+        (fun pend =>
+          map (fun v => mk_sd_state p pend v) all_sd_vias)
+        [ false; true ])
+    all_sandbox_profiles.
+
+(** Bug model 1: [ExecuteHostFallback] from [SandboxDispatch.tla]. *)
+Inductive tla_sd_step_host_fallback : sd_state -> sd_state -> Prop :=
+| Sd_execute_host_fallback : forall s,
+    sd_pending s = true ->
+    sd_dispatched_via s = Via_none ->
+    tla_sd_step_host_fallback s (mk_sd_state (sd_profile s) false Via_host).
+
+(** Bug model 2: Cross-lane dispatch swap (disposable guest -> SSH, or
+    Remote_ssh -> Docker). *)
+Inductive tla_sd_step_cross_lane : sd_state -> sd_state -> Prop :=
+| Sd_cross_lane_swap : forall s via,
+    sd_pending s = true ->
+    sd_dispatched_via s = Via_none ->
+    ((runs_in_disposable_guest (sd_profile s) = true /\ via = Via_ssh) \/
+     (runs_in_disposable_guest (sd_profile s) = false /\
+      (via = Via_docker_reuse \/ via = Via_docker_coldstart))) ->
+    tla_sd_step_cross_lane s (mk_sd_state (sd_profile s) false via).
+
+Ltac prove_nodup :=
+  repeat (constructor; [ simpl; intuition discriminate | ]); constructor.
+
+(** * 3. Policy matrix & [SandboxDispatch.tla] theorems (15 closed theorems) *)
+
+Theorem all_enumerations_complete_and_nodup :
+  (forall p, In p all_sandbox_profiles) /\ NoDup all_sandbox_profiles /\ length all_sandbox_profiles = 3 /\
+  (forall m, In m all_network_modes) /\ NoDup all_network_modes /\ length all_network_modes = 3 /\
+  (forall r, In r all_observation_runs) /\ NoDup all_observation_runs /\ length all_observation_runs = 2 /\
+  (forall l, In l all_tree_locations) /\ NoDup all_tree_locations /\ length all_tree_locations = 2 /\
+  (forall e, In e all_obs_rejections) /\ NoDup all_obs_rejections /\ length all_obs_rejections = 1 /\
+  (forall e, In e all_net_rejections) /\ NoDup all_net_rejections /\ length all_net_rejections = 3 /\
+  (forall v, In v all_sd_vias) /\ NoDup all_sd_vias /\ length all_sd_vias = 5 /\
+  length all_sandbox_profiles * length all_network_modes = 9 /\
+  length all_sandbox_profiles * length all_observation_runs = 6 /\
+  length all_sd_states = 30.
+Proof.
+  repeat split; try reflexivity.
+  - intros []; simpl; tauto.
+  - prove_nodup.
+  - intros []; simpl; tauto.
+  - prove_nodup.
+  - intros []; simpl; tauto.
+  - prove_nodup.
+  - intros []; simpl; tauto.
+  - prove_nodup.
+  - intros []; simpl; tauto.
+  - prove_nodup.
+  - intros []; simpl; tauto.
+  - prove_nodup.
+  - intros []; simpl; tauto.
+  - prove_nodup.
+Qed.
+
+Theorem default_network_mode_characterization_and_self_consistency :
+  (forall p,
+     default_network_mode_for_profile p = Net_none <->
+     (p = Prof_docker \/ p = Prof_micro_vm)) /\
+  (forall p,
+     default_network_mode_for_profile p = Net_inherit <->
+     p = Prof_remote_ssh) /\
+  (forall p, default_network_mode_for_profile p <> Net_policy) /\
+  (forall p, network_mode_rejection p (default_network_mode_for_profile p) = None).
+Proof.
+  split; [| split; [| split]].
+  - intros []; simpl; split; intros H; try discriminate;
+      try (left; reflexivity); try (right; reflexivity); try reflexivity;
+      destruct H; discriminate.
+  - intros []; simpl; split; intros H; try discriminate; reflexivity.
+  - intros []; simpl; discriminate.
+  - intros []; reflexivity.
+Qed.
+
+Theorem network_mode_acceptance_exact_iff :
+  forall p m,
+    network_mode_rejection p m = None <->
+    ((p = Prof_docker /\ (m = Net_none \/ m = Net_inherit)) \/
+     p = Prof_micro_vm \/
+     (p = Prof_remote_ssh /\ m = Net_inherit)).
+Proof.
+  intros [] []; simpl; split; intros H;
+    try discriminate; try reflexivity;
+    try (left; split; [reflexivity | left; reflexivity]);
+    try (left; split; [reflexivity | right; reflexivity]);
+    try (right; left; reflexivity);
+    try (right; right; split; reflexivity);
+    destruct H as [[Hp [Hm | Hm]] | [Hp | [Hp Hm]]]; discriminate.
+Qed.
+
+Theorem network_mode_rejection_causes_exact_iff :
+  (forall p m,
+     network_mode_rejection p m = Some Rej_remote_ssh_no_network_none <->
+     (p = Prof_remote_ssh /\ m = Net_none)) /\
+  (forall p m,
+     network_mode_rejection p m = Some Rej_remote_ssh_no_network_policy <->
+     (p = Prof_remote_ssh /\ m = Net_policy)) /\
+  (forall p m,
+     network_mode_rejection p m = Some Rej_docker_no_network_policy <->
+     (p = Prof_docker /\ m = Net_policy)).
+Proof.
+  split; [| split]; intros [] []; simpl; split; intros H;
+    try discriminate; try reflexivity;
+    try (split; reflexivity);
+    destruct H as [Hp Hm]; discriminate.
+Qed.
+
+Theorem remote_ssh_transport_only_isolation_laws :
+  (forall m, network_mode_rejection Prof_remote_ssh m = None <-> m = Net_inherit) /\
+  default_network_mode_for_profile Prof_remote_ssh = Net_inherit /\
+  runs_in_disposable_guest Prof_remote_ssh = false /\
+  tree_location_of_profile Prof_remote_ssh = Loc_endpoint_owned.
+Proof.
+  split; [| split; [| split]]; try reflexivity.
+  intros []; simpl; split; intros H; try discriminate; reflexivity.
+Qed.
+
+Theorem network_policy_requires_micro_vm_iff :
+  (forall p, network_mode_rejection p Net_policy = None <-> p = Prof_micro_vm) /\
+  (forall p,
+     network_mode_rejection p Net_policy = None ->
+     runs_in_disposable_guest p = true /\
+     tree_location_of_profile p = Loc_endpoint_owned).
+Proof.
+  split.
+  - intros []; simpl; split; intros H; try discriminate; reflexivity.
+  - intros [] H; simpl in *; try discriminate; split; reflexivity.
+Qed.
+
+Theorem observation_run_rejection_exact_iff :
+  default_observation_run = Obs_observe /\
+  (forall p r,
+     observation_run_rejection p r = None <-> p <> Prof_docker) /\
+  (forall p r,
+     observation_run_rejection p r = Some Rej_docker_no_observation_run <->
+     p = Prof_docker) /\
+  (forall p,
+     observation_run_rejection p default_observation_run = None <->
+     p <> Prof_docker).
+Proof.
+  split; [reflexivity | split; [| split]].
+  - intros [] []; simpl; split; intros H; try discriminate; try reflexivity;
+      exfalso; apply H; reflexivity.
+  - intros [] []; simpl; split; intros H; try discriminate; reflexivity.
+  - intros []; simpl; split; intros H; try discriminate; try reflexivity;
+      exfalso; apply H; reflexivity.
+Qed.
+
+Theorem disposable_guest_and_tree_location_characterization_iff :
+  (forall p,
+     runs_in_disposable_guest p = true <-> (p = Prof_docker \/ p = Prof_micro_vm)) /\
+  (forall p,
+     runs_in_disposable_guest p = false <-> p = Prof_remote_ssh) /\
+  (forall p,
+     tree_location_of_profile p = Loc_shared_mount <-> p = Prof_docker) /\
+  (forall p,
+     tree_location_of_profile p = Loc_endpoint_owned <->
+     (p = Prof_micro_vm \/ p = Prof_remote_ssh)) /\
+  (forall p r,
+     tree_location_of_profile p = Loc_shared_mount ->
+     runs_in_disposable_guest p = true /\
+     observation_run_rejection p r = Some Rej_docker_no_observation_run).
+Proof.
+  split; [| split; [| split; [| split]]].
+  - intros []; simpl; split; intros H; try discriminate;
+      try (left; reflexivity); try (right; reflexivity); try reflexivity;
+      destruct H; discriminate.
+  - intros []; simpl; split; intros H; try discriminate; reflexivity.
+  - intros []; simpl; split; intros H; try discriminate; reflexivity.
+  - intros []; simpl; split; intros H; try discriminate;
+      try (left; reflexivity); try (right; reflexivity); try reflexivity;
+      destruct H; discriminate.
+  - intros [] [] H; simpl in *; try discriminate; split; reflexivity.
+Qed.
+
+Theorem cross_axis_valid_configuration_characterization :
+  (forall p m opt_r,
+     valid_config_triple p m opt_r = true <->
+     ((p = Prof_docker /\ (m = Net_none \/ m = Net_inherit) /\ opt_r = None) \/
+      p = Prof_micro_vm \/
+      (p = Prof_remote_ssh /\ m = Net_inherit))) /\
+  length all_config_triples = 27 /\
+  length (filter (fun t => match t with (p, m, r) => valid_config_triple p m r end)
+                 all_config_triples) = 14.
+Proof.
+  split; [| split]; try reflexivity.
+  intros [] [] [ [] | ]; simpl; split; intros H;
+    try discriminate; try reflexivity;
+    try (left; split; [reflexivity | split; [left; reflexivity | reflexivity]]);
+    try (left; split; [reflexivity | split; [right; reflexivity | reflexivity]]);
+    try (right; left; reflexivity);
+    try (right; right; split; reflexivity);
+    destruct H as [[Hp [[Hm | Hm] Hr]] | [Hp | [Hp Hm]]]; discriminate.
+Qed.
+
+Lemma sd_valid_state_init : forall p0, sd_valid_state (sd_init p0).
+Proof.
+  intros p0. unfold sd_valid_state, sd_init; simpl.
+  right; split; [reflexivity | left; reflexivity].
+Qed.
+
+Lemma sd_valid_state_step : forall s1 s2,
+  sd_valid_state s1 ->
+  tla_sd_step s1 s2 ->
+  sd_valid_state s2.
+Proof.
+  intros s1 s2 _ Hstep.
+  destruct Hstep.
+  - (* Sd_effective_resolve *)
+    right; simpl; split; [reflexivity | left; reflexivity].
+  - (* Sd_submit_execute *)
+    left; simpl; split; reflexivity.
+  - (* Sd_dispatch_clean *)
+    right; simpl; split; [reflexivity | right; exact H1].
+Qed.
+
+Lemma sd_valid_state_reachable : forall s1 s2,
+  sd_valid_state s1 ->
+  tla_sd_reachable s1 s2 ->
+  sd_valid_state s2.
+Proof.
+  intros s1 s2 Hv Hr.
+  induction Hr as [s | s1 s2 s3 Hstep _ IH].
+  - exact Hv.
+  - exact (IH (sd_valid_state_step _ _ Hv Hstep)).
+Qed.
+
+Theorem tla_sandbox_dispatch_safety_invariants :
+  forall p0 s,
+    tla_sd_reachable (sd_init p0) s ->
+    sd_backend_implies_backend_via s /\
+    sd_remote_ssh_implies_ssh_via s /\
+    sd_host_never_dispatched s /\
+    sd_pending_always_via_none s.
+Proof.
+  intros p0 s Hreach.
+  assert (Hv : sd_valid_state s).
+  { exact (sd_valid_state_reachable _ _ (sd_valid_state_init p0) Hreach). }
+  destruct s as [[] [] []];
+    unfold sd_valid_state, sd_backend_implies_backend_via,
+           sd_remote_ssh_implies_ssh_via, sd_host_never_dispatched,
+           sd_pending_always_via_none in *; simpl in *;
+    try (destruct Hv as [[Hp Hv0] | [Hp [Hv0 | [[Hd [Hv0 | Hv0]] | [Hd Hv0]]]]]; discriminate);
+    (split; [| split; [| split]]);
+    intros; try discriminate; try reflexivity;
+    try (left; reflexivity); try (right; left; reflexivity);
+    try (right; right; reflexivity); right; reflexivity.
+Qed.
+
+Theorem tla_effective_resolve_blocked_while_pending :
+  forall s s',
+    sd_pending s = true ->
+    tla_sd_step s s' ->
+    sd_profile s' = sd_profile s /\
+    sd_pending s' = false /\
+    sd_dispatched_via s' <> Via_none /\
+    sd_dispatched_via s' <> Via_host.
+Proof.
+  intros s s' Hpend Hstep.
+  destruct Hstep; simpl in *.
+  - rewrite H in Hpend; discriminate.
+  - rewrite H in Hpend; discriminate.
+  - split; [reflexivity | split; [reflexivity | ]].
+    destruct H1 as [[_ [Hv | Hv]] | [_ Hv]]; subst via; split; discriminate.
+Qed.
+
+Theorem bug_execute_host_fallback_refuted_for_all_profiles :
+  (forall p,
+     exists s_pre s_bad,
+       tla_sd_reachable (sd_init p) s_pre /\
+       tla_sd_step_host_fallback s_pre s_bad /\
+       ~ (sd_backend_implies_backend_via s_bad /\
+          sd_remote_ssh_implies_ssh_via s_bad) /\
+       ~ sd_host_never_dispatched s_bad) /\
+  (forall p0 s,
+     tla_sd_reachable (sd_init p0) s ->
+     sd_backend_implies_backend_via s /\
+     sd_remote_ssh_implies_ssh_via s /\
+     sd_host_never_dispatched s).
+Proof.
+  split.
+  - intros p.
+    set (s_pre := mk_sd_state p true Via_none).
+    set (s_bad := mk_sd_state p false Via_host).
+    exists s_pre, s_bad.
+    split; [| split; [| split]].
+    + eapply Sd_reach_step.
+      * eapply Sd_submit_execute; reflexivity.
+      * apply Sd_reach_refl.
+    + eapply Sd_execute_host_fallback; reflexivity.
+    + intros [Hbe Hssh].
+      destruct p.
+      * destruct (Hbe eq_refl eq_refl) as [H | [H | H]]; simpl in H; discriminate.
+      * destruct (Hbe eq_refl eq_refl) as [H | [H | H]]; simpl in H; discriminate.
+      * destruct (Hssh eq_refl eq_refl) as [H | H]; simpl in H; discriminate.
+    + intros Hnh; apply Hnh; reflexivity.
+  - intros p0 s Hr.
+    destruct (tla_sandbox_dispatch_safety_invariants p0 s Hr) as [H1 [H2 [H3 _]]].
+    exact (conj H1 (conj H2 H3)).
+Qed.
+
+Theorem bug_cross_lane_swap_refuted :
+  (exists s_pre s_bad,
+     tla_sd_reachable (sd_init Prof_remote_ssh) s_pre /\
+     tla_sd_step_cross_lane s_pre s_bad /\
+     ~ sd_remote_ssh_implies_ssh_via s_bad) /\
+  (exists s_pre s_bad,
+     tla_sd_reachable (sd_init Prof_docker) s_pre /\
+     tla_sd_step_cross_lane s_pre s_bad /\
+     ~ sd_backend_implies_backend_via s_bad) /\
+  (forall p0 s,
+     tla_sd_reachable (sd_init p0) s ->
+     sd_backend_implies_backend_via s /\ sd_remote_ssh_implies_ssh_via s).
+Proof.
+  split; [| split].
+  - set (s_pre := mk_sd_state Prof_remote_ssh true Via_none).
+    set (s_bad := mk_sd_state Prof_remote_ssh false Via_docker_reuse).
+    exists s_pre, s_bad.
+    split; [| split].
+    + eapply Sd_reach_step; [ eapply Sd_submit_execute; reflexivity | apply Sd_reach_refl ].
+    + eapply (Sd_cross_lane_swap s_pre Via_docker_reuse); try reflexivity.
+      right; split; [reflexivity | left; reflexivity].
+    + intros Hssh.
+      destruct (Hssh eq_refl eq_refl) as [H | H]; simpl in H; discriminate.
+  - set (s_pre := mk_sd_state Prof_docker true Via_none).
+    set (s_bad := mk_sd_state Prof_docker false Via_ssh).
+    exists s_pre, s_bad.
+    split; [| split].
+    + eapply Sd_reach_step; [ eapply Sd_submit_execute; reflexivity | apply Sd_reach_refl ].
+    + eapply (Sd_cross_lane_swap s_pre Via_ssh); try reflexivity.
+      left; split; reflexivity.
+    + intros Hbe.
+      destruct (Hbe eq_refl eq_refl) as [H | [H | H]]; simpl in H; discriminate.
+  - intros p0 s Hr.
+    destruct (tla_sandbox_dispatch_safety_invariants p0 s Hr) as [H1 [H2 _]].
+    exact (conj H1 H2).
+Qed.
+
+Theorem tla_sd_reachable_exact_characterization_iff :
+  (forall p0 s, tla_sd_reachable (sd_init p0) s <-> sd_valid_state s) /\
+  (forall s, sd_valid_state_b s = true <-> sd_valid_state s) /\
+  length (filter sd_valid_state_b all_sd_states) = 11.
+Proof.
+  split; [| split]; try reflexivity.
+  - intros p0 [p pend via]. split.
+    + exact (sd_valid_state_reachable _ _ (sd_valid_state_init p0)).
+    + intros Hv.
+      unfold sd_valid_state in Hv; simpl in Hv.
+      destruct Hv as [[Hpend Hvia] | [Hpend [Hvia | [[Hdisp [Hvia | Hvia]] | [Hdisp Hvia]]]]];
+        subst.
+      * eapply Sd_reach_step; [ eapply (Sd_effective_resolve _ p); reflexivity | ].
+        eapply Sd_reach_step; [ eapply Sd_submit_execute; reflexivity | ].
+        apply Sd_reach_refl.
+      * eapply Sd_reach_step; [ eapply (Sd_effective_resolve _ p); reflexivity | ].
+        apply Sd_reach_refl.
+      * eapply Sd_reach_step; [ eapply (Sd_effective_resolve _ p); reflexivity | ].
+        eapply Sd_reach_step; [ eapply Sd_submit_execute; reflexivity | ].
+        eapply Sd_reach_step;
+          [ eapply (Sd_dispatch_clean _ Via_docker_reuse); try reflexivity;
+            left; split; [exact Hdisp | left; reflexivity]
+          | apply Sd_reach_refl ].
+      * eapply Sd_reach_step; [ eapply (Sd_effective_resolve _ p); reflexivity | ].
+        eapply Sd_reach_step; [ eapply Sd_submit_execute; reflexivity | ].
+        eapply Sd_reach_step;
+          [ eapply (Sd_dispatch_clean _ Via_docker_coldstart); try reflexivity;
+            left; split; [exact Hdisp | right; reflexivity]
+          | apply Sd_reach_refl ].
+      * eapply Sd_reach_step; [ eapply (Sd_effective_resolve _ p); reflexivity | ].
+        eapply Sd_reach_step; [ eapply Sd_submit_execute; reflexivity | ].
+        eapply Sd_reach_step;
+          [ eapply (Sd_dispatch_clean _ Via_ssh); try reflexivity;
+            right; split; [exact Hdisp | reflexivity]
+          | apply Sd_reach_refl ].
+  - intros [[] [] []]; unfold sd_valid_state, sd_valid_state_b; simpl;
+      split; intros H;
+      try discriminate; try reflexivity;
+      try (left; split; reflexivity);
+      try (right; split; [reflexivity | left; reflexivity]);
+      try (right; split; [reflexivity | right; left; split; [reflexivity | left; reflexivity]]);
+      try (right; split; [reflexivity | right; left; split; [reflexivity | right; reflexivity]]);
+      try (right; split; [reflexivity | right; right; split; reflexivity]);
+      destruct H as [[Hp Hv] | [Hp [Hv | [[Hd [Hv | Hv]] | [Hd Hv]]]]]; discriminate.
+Qed.
+
+Theorem tla_sd_universal_liveness_and_reconfiguration :
+  forall p0 s p_target,
+    tla_sd_reachable (sd_init p0) s ->
+    exists via,
+      tla_sd_reachable s (mk_sd_state p_target false via) /\
+      via <> Via_none /\
+      via <> Via_host /\
+      ((runs_in_disposable_guest p_target = true /\
+        (via = Via_docker_reuse \/ via = Via_docker_coldstart)) \/
+       (runs_in_disposable_guest p_target = false /\
+        via = Via_ssh)).
+Proof.
+  intros p0 s p_target Hreach.
+  assert (Hpend_none : sd_pending s = true -> sd_dispatched_via s = Via_none).
+  { destruct (tla_sandbox_dispatch_safety_invariants p0 s Hreach) as [_ [_ [_ Hpn]]].
+    exact Hpn. }
+  assert (Hdrain : exists s_idle, tla_sd_reachable s s_idle /\ sd_pending s_idle = false).
+  { destruct (sd_pending s) eqn:Hp.
+    - destruct (sd_profile s) eqn:Hprof.
+      + exists (mk_sd_state (sd_profile s) false Via_docker_reuse).
+        split; [| reflexivity].
+        eapply Sd_reach_step;
+          [ eapply (Sd_dispatch_clean s Via_docker_reuse); try assumption;
+            [ exact (Hpend_none eq_refl)
+            | left; rewrite Hprof; split; [reflexivity | left; reflexivity] ]
+          | apply Sd_reach_refl ].
+      + exists (mk_sd_state (sd_profile s) false Via_docker_reuse).
+        split; [| reflexivity].
+        eapply Sd_reach_step;
+          [ eapply (Sd_dispatch_clean s Via_docker_reuse); try assumption;
+            [ exact (Hpend_none eq_refl)
+            | left; rewrite Hprof; split; [reflexivity | left; reflexivity] ]
+          | apply Sd_reach_refl ].
+      + exists (mk_sd_state (sd_profile s) false Via_ssh).
+        split; [| reflexivity].
+        eapply Sd_reach_step;
+          [ eapply (Sd_dispatch_clean s Via_ssh); try assumption;
+            [ exact (Hpend_none eq_refl)
+            | right; rewrite Hprof; split; reflexivity ]
+          | apply Sd_reach_refl ].
+    - exists s; split; [apply Sd_reach_refl | exact Hp]. }
+  assert (Htrans : forall a b c,
+            tla_sd_reachable a b -> tla_sd_reachable b c -> tla_sd_reachable a c).
+  { intros a b c Hab Hbc; induction Hab; [exact Hbc | eapply Sd_reach_step; eauto]. }
+  destruct Hdrain as [s_idle [Hto_idle Hidle]].
+  destruct p_target.
+  - exists Via_docker_reuse.
+    split; [| split; [discriminate | split; [discriminate | left; split; [reflexivity | left; reflexivity]]]].
+    eapply Htrans; [exact Hto_idle | ].
+    eapply Sd_reach_step; [ eapply (Sd_effective_resolve s_idle Prof_docker); exact Hidle | ].
+    eapply Sd_reach_step; [ eapply Sd_submit_execute; reflexivity | ].
+    eapply Sd_reach_step;
+      [ eapply (Sd_dispatch_clean _ Via_docker_reuse); try reflexivity;
+        left; split; [reflexivity | left; reflexivity]
+      | apply Sd_reach_refl ].
+  - exists Via_docker_reuse.
+    split; [| split; [discriminate | split; [discriminate | left; split; [reflexivity | left; reflexivity]]]].
+    eapply Htrans; [exact Hto_idle | ].
+    eapply Sd_reach_step; [ eapply (Sd_effective_resolve s_idle Prof_micro_vm); exact Hidle | ].
+    eapply Sd_reach_step; [ eapply Sd_submit_execute; reflexivity | ].
+    eapply Sd_reach_step;
+      [ eapply (Sd_dispatch_clean _ Via_docker_reuse); try reflexivity;
+        left; split; [reflexivity | left; reflexivity]
+      | apply Sd_reach_refl ].
+  - exists Via_ssh.
+    split; [| split; [discriminate | split; [discriminate | right; split; reflexivity]]].
+    eapply Htrans; [exact Hto_idle | ].
+    eapply Sd_reach_step; [ eapply (Sd_effective_resolve s_idle Prof_remote_ssh); exact Hidle | ].
+    eapply Sd_reach_step; [ eapply Sd_submit_execute; reflexivity | ].
+    eapply Sd_reach_step;
+      [ eapply (Sd_dispatch_clean _ Via_ssh); try reflexivity;
+        right; split; reflexivity
+      | apply Sd_reach_refl ].
+Qed.

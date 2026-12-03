@@ -1,0 +1,20 @@
+(** The proof verification script counts one "Closed under the global context"
+    line per theorem below: none of them may depend on any axiom. *)
+
+From MascSandboxProfile Require Import SandboxProfileLaws.
+
+Print Assumptions all_enumerations_complete_and_nodup.
+Print Assumptions default_network_mode_characterization_and_self_consistency.
+Print Assumptions network_mode_acceptance_exact_iff.
+Print Assumptions network_mode_rejection_causes_exact_iff.
+Print Assumptions remote_ssh_transport_only_isolation_laws.
+Print Assumptions network_policy_requires_micro_vm_iff.
+Print Assumptions observation_run_rejection_exact_iff.
+Print Assumptions disposable_guest_and_tree_location_characterization_iff.
+Print Assumptions cross_axis_valid_configuration_characterization.
+Print Assumptions tla_sandbox_dispatch_safety_invariants.
+Print Assumptions tla_effective_resolve_blocked_while_pending.
+Print Assumptions bug_execute_host_fallback_refuted_for_all_profiles.
+Print Assumptions bug_cross_lane_swap_refuted.
+Print Assumptions tla_sd_reachable_exact_characterization_iff.
+Print Assumptions tla_sd_universal_liveness_and_reconfiguration.

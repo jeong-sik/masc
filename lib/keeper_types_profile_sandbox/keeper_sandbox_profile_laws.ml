@@ -1,0 +1,106 @@
+
+type sandbox_profile =
+| Prof_docker
+| Prof_micro_vm
+| Prof_remote_ssh
+
+(** val all_sandbox_profiles : sandbox_profile list **)
+
+let all_sandbox_profiles =
+  Prof_docker :: (Prof_micro_vm :: (Prof_remote_ssh :: []))
+
+type network_mode =
+| Net_none
+| Net_inherit
+| Net_policy
+
+(** val all_network_modes : network_mode list **)
+
+let all_network_modes =
+  Net_none :: (Net_inherit :: (Net_policy :: []))
+
+(** val default_network_mode_for_profile : sandbox_profile -> network_mode **)
+
+let default_network_mode_for_profile = function
+| Prof_docker -> Net_none
+| Prof_micro_vm -> Net_none
+| Prof_remote_ssh -> Net_inherit
+
+type observation_run =
+| Obs_observe
+| Obs_guest_local
+
+(** val all_observation_runs : observation_run list **)
+
+let all_observation_runs =
+  Obs_observe :: (Obs_guest_local :: [])
+
+(** val default_observation_run : observation_run **)
+
+let default_observation_run =
+  Obs_observe
+
+type obs_rejection =
+| Rej_docker_no_observation_run
+
+(** val observation_run_rejection :
+    sandbox_profile -> observation_run -> obs_rejection option **)
+
+let observation_run_rejection p r =
+  match p with
+  | Prof_docker ->
+    (match r with
+     | Obs_observe -> Some Rej_docker_no_observation_run
+     | Obs_guest_local -> Some Rej_docker_no_observation_run)
+  | Prof_micro_vm ->
+    (match r with
+     | Obs_observe -> None
+     | Obs_guest_local -> None)
+  | Prof_remote_ssh ->
+    (match r with
+     | Obs_observe -> None
+     | Obs_guest_local -> None)
+
+type net_rejection =
+| Rej_remote_ssh_no_network_none
+| Rej_remote_ssh_no_network_policy
+| Rej_docker_no_network_policy
+
+(** val network_mode_rejection :
+    sandbox_profile -> network_mode -> net_rejection option **)
+
+let network_mode_rejection p m =
+  match p with
+  | Prof_docker ->
+    (match m with
+     | Net_none -> None
+     | Net_inherit -> None
+     | Net_policy -> Some Rej_docker_no_network_policy)
+  | Prof_micro_vm ->
+    (match m with
+     | Net_none -> None
+     | Net_inherit -> None
+     | Net_policy -> None)
+  | Prof_remote_ssh ->
+    (match m with
+     | Net_none -> Some Rej_remote_ssh_no_network_none
+     | Net_inherit -> None
+     | Net_policy -> Some Rej_remote_ssh_no_network_policy)
+
+(** val runs_in_disposable_guest : sandbox_profile -> bool **)
+
+let runs_in_disposable_guest = function
+| Prof_docker -> true
+| Prof_micro_vm -> true
+| Prof_remote_ssh -> false
+
+type tree_location =
+| Loc_shared_mount
+| Loc_endpoint_owned
+
+(** val tree_location_of_profile : sandbox_profile -> tree_location **)
+
+let tree_location_of_profile = function
+| Prof_docker -> Loc_shared_mount
+| Prof_micro_vm -> Loc_endpoint_owned
+| Prof_remote_ssh -> Loc_endpoint_owned

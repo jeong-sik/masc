@@ -5,6 +5,7 @@
  (public_name masc.config)
  (modules
   config_boot_overrides
+  connection_toml
   env_config
   env_config_core
   h2_response_limits

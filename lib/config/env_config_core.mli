@@ -124,7 +124,10 @@ val existing_file : string -> bool
 val host_env_key : string
 val http_port_env_key : string
 val masc_http_port : unit -> string
-val masc_http_port_int : unit -> int
+(** [MASC_HTTP_PORT], else [server] http_port in the config/connection.toml
+    this masc build carries. A workspace's own connection.toml is not read
+    here; [Workspace_connection.resolve] reads it. Raises {!Config_error}
+    when the build's copy names no valid port. *)
 
 val masc_host_opt : unit -> string option
 (** Return the trimmed [MASC_HOST] value, or [None] when it is unset or blank.

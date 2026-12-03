@@ -7,28 +7,18 @@ let error_message = function
   | Configuration_unavailable -> "The workspace connection configuration could not be read safely."
   | Write_failed -> "The selected HTTP port could not be saved durably. Supply --port on the next connection."
   | Shipped_port_unavailable -> "This masc build ships no valid server.http_port in config/connection.toml. Supply --port or MASC_HTTP_PORT."
-let port n = if n > 0 && n <= 65535 then Ok n else Error Invalid_port
+let port n =
+  match Connection_toml.http_port n with
+  | Some value -> Ok (value :> int)
+  | None -> Error Invalid_port
 let to_int n = n
 let path base_path =
   Filename.concat (Filename.concat (Common.masc_dir_from_base_path ~base_path) "config") Common.workspace_connection_file
 let parse text =
-  match Otoml.Parser.from_string_result text with
-  | Error _ -> Error Invalid_configuration
-  | Ok document ->
-    match Otoml.find_opt document (fun value -> value) ["server"] with
-    | None -> Ok None
-    | Some (Otoml.TomlTable fields | Otoml.TomlInlineTable fields) ->
-      (match List.assoc_opt "http_port" fields with
-       | None -> Ok None
-       | Some (Otoml.TomlInteger n) -> port n |> Result.map Option.some |> Result.map_error (fun _ -> Invalid_configuration)
-       | Some (Otoml.TomlString _) | Some (Otoml.TomlFloat _) | Some (Otoml.TomlBoolean _)
-       | Some (Otoml.TomlOffsetDateTime _) | Some (Otoml.TomlLocalDateTime _)
-       | Some (Otoml.TomlLocalDate _) | Some (Otoml.TomlLocalTime _) | Some (Otoml.TomlArray _)
-       | Some (Otoml.TomlTable _) | Some (Otoml.TomlInlineTable _) | Some (Otoml.TomlTableArray _) -> Error Invalid_configuration)
-    | Some (Otoml.TomlString _) | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _)
-    | Some (Otoml.TomlBoolean _) | Some (Otoml.TomlOffsetDateTime _)
-    | Some (Otoml.TomlLocalDateTime _) | Some (Otoml.TomlLocalDate _) | Some (Otoml.TomlLocalTime _)
-    | Some (Otoml.TomlArray _) | Some (Otoml.TomlTableArray _) -> Error Invalid_configuration
+  match Connection_toml.read_http_port text with
+  | Ok None -> Ok None
+  | Ok (Some value) -> Ok (Some (value :> int))
+  | Error () -> Error Invalid_configuration
 let snapshot file =
   try
     let _ = Unix.lstat file in
@@ -40,12 +30,9 @@ let snapshot file =
    [resolve] looks, so the port a fresh workspace gets is written in TOML, not
    here. *)
 let shipped () =
-  match Embedded_config.read Common.workspace_connection_file with
+  match Connection_toml.shipped_http_port () with
+  | Some value -> Ok (value :> int)
   | None -> Error Shipped_port_unavailable
-  | Some text ->
-    (match parse text with
-     | Ok (Some value) -> Ok value
-     | Ok None | Error _ -> Error Shipped_port_unavailable)
 let read ~base_path =
   let* file = snapshot (path base_path) in
   match file with None -> Ok None | Some value -> parse value.Fs_compat.content

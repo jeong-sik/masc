@@ -71,10 +71,6 @@ val autoboot_exclusion_reason_to_string : autoboot_exclusion_reason -> string
 val autoboot_exclusion_reason_to_yojson : autoboot_exclusion_reason -> Yojson.Safe.t
 (** Stable JSON representation for {!autoboot_exclusion_reason}. *)
 
-val autoboot_exclusion_reason_opt_to_yojson :
-  autoboot_exclusion_reason option -> Yojson.Safe.t
-(** Stable JSON representation for an optional {!autoboot_exclusion_reason}. *)
-
 type autoboot_exclusion = {
   keeper_name : string;
   reason : autoboot_exclusion_reason;

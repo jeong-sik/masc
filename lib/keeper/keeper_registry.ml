@@ -656,13 +656,12 @@ let tool_usage_of ~base_path name =
     |> List.sort (fun (_, a) (_, b) -> Int.compare b.Keeper_types.count a.Keeper_types.count)
 ;;
 
-(* Lookup API (find_by_name / find_by_agent_name / find_by_id /
-   tool_usage_of_by_name) moved to Keeper_registry_lookup.
+(* Name lookups ([find_by_name], [find_by_name_in_base_path]) live in
+   Keeper_registry_lookup.
 
-   Tool usage persistence (tool_usage_path / flush_tool_usage /
-   restore_tool_usage) moved to Keeper_registry_tool_usage_persistence;
-   the CAS-bound write path is exposed below as
-   [set_tool_usage_entry]. *)
+   Tool usage persistence ([flush], [restore]) lives in
+   Keeper_registry_tool_usage_persistence; the CAS-bound write path is
+   exposed below as [set_tool_usage_entry]. *)
 
 let set_tool_usage_entry ~base_path ~name ~tool_name (e : tool_call_entry) =
   match

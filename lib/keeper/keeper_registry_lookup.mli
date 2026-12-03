@@ -13,8 +13,3 @@ val find_by_name : string -> registry_entry option
     is not a lane of this workspace, and treating it as one writes to a
     queue nobody reads. *)
 val find_by_name_in_base_path : base_path:string -> string -> registry_entry option
-
-(** Get tool usage by keeper name (scans all base_paths), sorted by
-    call count descending. *)
-val tool_usage_of_by_name : string ->
-  (string * Keeper_types.tool_call_entry) list

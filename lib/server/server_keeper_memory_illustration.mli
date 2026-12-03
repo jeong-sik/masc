@@ -4,6 +4,7 @@ type claim_refusal =
   | Current_memory_refused of Keeper_generate_image.postcard_memory_error
   | Scene_changed
   | Scene_equipment_unavailable
+  | Scene_generator_unavailable of [ `Operator | `Person ]
 
 type renderer =
   authority:Keeper_generate_image.postcard_authority -> base_path:string -> keeper:string ->

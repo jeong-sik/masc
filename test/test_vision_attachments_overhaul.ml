@@ -178,6 +178,11 @@ supports-image-input = false
     (Runtime_agent.runtime_accepts_image_input ~runtime:rt_codex);
   check bool "Codex advertises in-turn image generation output" true
     (Runtime_agent.runtime_supports_image_output ~runtime:rt_codex);
+  check (option string) "a personal binding with direct HTTP image output can draw memories"
+    (Some rt_img.id) (Option.map Runtime_agent.image_generator_target_label
+                       (Keeper_generate_image.private_image_target rt_img));
+  check bool "an official client cannot draw private memories through host tools" true
+    (Option.is_none (Keeper_generate_image.private_image_target rt_codex));
   check bool "Antigravity CLI is strictly No_vision_input" false
     (Runtime_agent.runtime_accepts_image_input ~runtime:rt_agy_legacy);
   check bool "Antigravity CLI is strictly No_image_output" false
@@ -439,12 +444,14 @@ api-name = "gpt-4o"
 max-context = 128000
 [models.chat.capabilities]
 supports-image-input = true
+supports-image-output = false
 
 [models.flash]
 api-name = "gemini-2.5-flash"
 max-context = 1000000
 [models.flash.capabilities]
 supports-image-input = true
+supports-image-output = false
 
 [openai.chat]
 [gemini.flash]
@@ -465,6 +472,35 @@ supports-image-input = true
   check bool "sibling OpenAI image model derived" true
     (List.exists (fun l -> String_util.contains_substring l "gpt-image-1") labels);
 
+  with_temp_dir "private-generator-selection-" (fun root ->
+    let previous = Runtime.For_testing.snapshot () in
+    let startup = Runtime_startup_state.get () in
+    Fun.protect ~finally:(fun () ->
+      Runtime.For_testing.restore previous;
+      Runtime_startup_state.set startup) @@ fun () ->
+    let config_path = Filename.concat root "runtime.toml" in
+    let selection config =
+      Fs_compat.save_file config_path config;
+      (match Runtime.init_default ~config_path with Ok () -> () | Error e -> fail e);
+      Keeper_generate_image.operator_image_identity ()
+    in
+    check (option (list string)) "vision-only provider credentials do not select a private generator"
+      None (selection toml);
+    let with_painter = toml ^ {|
+[models.painter]
+api-name = "gpt-image-1"
+max-context = 32000
+[models.painter.capabilities]
+supports-image-output = true
+[openai.painter]
+|} in
+    let painter = Some ["openai.painter"; "openai"; "gpt-image-1"] in
+    check (option (list string)) "a configured image-output model is automatically available"
+      painter (selection with_painter);
+    let pin id = with_painter ^ Printf.sprintf "\n[runtime.media]\nimage_generator = %S\n" id in
+    check (option (list string)) "explicit image-output binding" painter (selection (pin "openai.painter"));
+    check (option (list string)) "an input-only pin cannot spend on a sibling"
+      None (selection (pin "openai.chat")));
   (* Execute end-to-end against mocked endpoint + mocked in-turn + empty candidates *)
   with_temp_dir "gen-image-" @@ fun base_dir ->
   Eio_main.run @@ fun env ->

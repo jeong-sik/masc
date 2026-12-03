@@ -27,6 +27,7 @@ type claim_refusal =
   | Current_memory_refused of Renderer.postcard_memory_error
   | Scene_changed
   | Scene_equipment_unavailable
+  | Scene_generator_unavailable of [ `Operator | `Person ]
 
 type reauthorize = unit ->
   (Auth_gate.authenticated * Authz_state.t, Auth.keeper_access_refusal) result
@@ -123,6 +124,8 @@ let with_authorized reqd reauthorize use =
 let source_error reqd = function
   | Keeper_access_refused reason -> Auth.respond_keeper_access_refusal reqd reason
   | Current_memory_refused reason -> memory_error reqd reason
+  | Scene_generator_unavailable `Operator -> error reqd `Service_unavailable "generator_unavailable"
+  | Scene_generator_unavailable `Person -> error reqd `Service_unavailable "personal_generator_unavailable"
   | Scene_changed -> error reqd `Conflict "scene_changed"
   | Scene_equipment_unavailable -> error reqd `Service_unavailable "equipment_unavailable"
 
@@ -185,7 +188,7 @@ let generate ~render ~reauthorize ~base_path ~keeper ~source_id ~current ~comple
       ignore (release_before_dispatch () : (unit, Store.error) result);
       source_error reqd reason
     | Error (Render_failed (Renderer.Memory_read_refused
-                       ((Current_memory_refused _ | Scene_changed | Scene_equipment_unavailable) as reason))) ->
+                       ((Current_memory_refused _ | Scene_changed | Scene_equipment_unavailable | Scene_generator_unavailable _) as reason))) ->
       release_then (fun () -> source_error reqd reason)
     | Error (Render_failed (Renderer.Dispatch_refused Renderer.Edition_already_completed)) ->
       let gallery = Store.list store in

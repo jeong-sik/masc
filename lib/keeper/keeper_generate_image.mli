@@ -87,6 +87,12 @@ val target_identity : Runtime_agent.image_generator_target -> string list
 (** Public runtime, provider and model identifiers of the chosen image destination. *)
 
 val operator_image_identity : unit -> string list option
+(** Configured private HTTP image output; an explicit image generator pins the
+    selection to that binding. *)
+
+val private_image_target : Runtime_instance.t -> Runtime_agent.image_generator_target option
+(** A private HTTP image-output contract on this exact runtime, or
+    [None] when its assigned model cannot draw private memories. *)
 
 val render_postcard
   :  ?scene:Keeper_portrait_scene.t

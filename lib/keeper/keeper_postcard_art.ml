@@ -56,12 +56,13 @@ let scene_prompt scene ~body ~equipment ~claim =
     | Keeper_portrait_scene.Chapel -> "the Keeper's chapel"
     | Eclipse -> "a world around the Keeper under a solar eclipse" in
   Printf.sprintf
-    {|Create a wide, full-bleed painting of %s from the Keeper's current memories.
-Show one particular instant of the Keeper's daily life. Use the local date and time in
-the visit to choose what it is doing with something remembered and what has changed
-since an earlier visit. Let the hour shape the light, shadows and activity.
-Interpret the memories through this place and its objects. Choose the visual medium,
-era, palette and composition. The visit is source material for illustration.
+    {|Create a wide, full-bleed painting of %s. The visit below contains this Keeper's
+own current memories. Choose a detail from one of them as the subject. Make it
+recognizable through what the Keeper is doing, holding or looking at. For an abstract
+memory, find a visual expression faithful to its meaning. Preserve the remembered facts.
+Use the visit's local date and time to imagine this instant around that detail.
+Vary the light, activity, viewpoint and framing freely. Treat the memories as the
+only source of the Keeper's past. Choose the visual medium, era and palette.
 %s
 Use a supplied portrait as the reference for anatomy and outfit. Draw without
 lettering, captions, identifiers, watermarks or printed time.

@@ -152,8 +152,9 @@ let failed m request (state : Work.scene_result) error =
       refused_before_dispatch m request state (Say.make ~ko:"이미지 생성 계정이 사용 중입니다."
         ~en:"The image generation account is busy.")
   | Some ("generator_unavailable" | "personal_generator_unavailable") ->
-      stop (Work.Scene_error (Say.make ~ko:"설정된 이미지 모델을 사용할 수 없습니다."
-        ~en:"The configured image model is unavailable."))
+      let phase = Work.Scene_error (Say.make ~ko:"사용할 수 있는 이미지 생성 모델이 없습니다."
+        ~en:"No image generation model is available.") in
+      update m {request with moment = None} {initial with phase} []
   | Some _ | None -> stop (Work.Scene_error (Msg.http_error_summary error))
 
 let waiting ~now m request (state : Work.scene_result) revision attempt =

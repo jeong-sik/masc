@@ -25,7 +25,7 @@ const decodeScene = Schema.decodeUnknownSync(Schema.Union(
 type View =
   | { kind: 'loading' | 'empty' | 'drawing' | 'unknown' }
   | { kind: 'ready'; painting: Painting }
-  | { kind: 'error'; message: string }
+  | { kind: 'unavailable' | 'error'; message: string }
 
 function failure(error: ApiError): View {
   const reason = error.code ?? error.message
@@ -35,7 +35,7 @@ function failure(error: ApiError): View {
   switch (reason) {
     case 'generator_unavailable':
     case 'personal_generator_unavailable':
-      return { kind: 'error', message: '이 Keeper가 사용할 수 있는 이미지 생성 모델이 없습니다.' }
+      return { kind: 'unavailable', message: '이 Keeper가 사용할 수 있는 이미지 생성 모델이 없습니다.' }
     case 'provider_account_busy':
       return { kind: 'error', message: '이미지 생성 계정이 사용 중입니다.' }
     case 'invalid_generated_image':
@@ -120,6 +120,15 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
       if (!waitingForPainting) paintingSettled()
     }
     function clearPainting(view: View) {
+      if (view.kind === 'empty' || view.kind === 'unavailable') {
+        pendingRead?.abort()
+        pendingRead = null
+        clearTimeout(checkTimer)
+        clearTimeout(rolloverTimer)
+        rolloverAt = Infinity
+        moment = currentRevision = attempted = null
+        recoveringRetiredMoment = reanchoringAtBoundary = false
+      }
       painting = null
       loadedRevision = null
       settledView = view.kind === 'loading' ? null : view
@@ -214,9 +223,6 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
       if (metadata.state === 'empty') {
         pendingDraw?.abort()
         pendingDraw = null
-        clearTimeout(rolloverTimer)
-        rolloverAt = Infinity
-        moment = currentRevision = attempted = null
         clearPainting({ kind: 'empty' })
         return
       }
@@ -334,9 +340,10 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
     case 'loading': return html`<p role="status">현재 기억을 확인하는 중…</p>`
     case 'drawing': return html`<p role="status">Keeper의 기억으로 ${label} 장면을 그리는 중…</p>`
     case 'empty': return html`<p role="status">장면에 담을 기억이 아직 없습니다.</p>`
+    case 'unavailable':
     case 'unknown':
     case 'error':
-      return html`<div class="kp-lifecycle-bar"><span role="alert">${view.kind === 'error'
+      return html`<div class="kp-lifecycle-bar"><span role="alert">${'message' in view
         ? view.message : '이미 요청한 그림의 생성 결과를 아직 확인할 수 없습니다.'}</span>
         <button class="btn-ghost" type="button" onClick=${() => retry.current()}>다시 확인</button></div>`
   }

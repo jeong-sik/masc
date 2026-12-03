@@ -10,6 +10,7 @@ type claim_refusal = Shared.claim_refusal =
   | Current_memory_refused of Keeper_generate_image.postcard_memory_error
   | Scene_changed
   | Scene_equipment_unavailable
+  | Scene_generator_unavailable of [ `Operator | `Person ]
 type renderer = Shared.renderer
 
 type view = Gallery | Selected | Image of string

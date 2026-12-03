@@ -1160,6 +1160,18 @@ let test_identity_check_waits_for_a_starting_server () =
     (failed.incidents <> probing.incidents);
   Alcotest.(check bool) "and does not schedule a look" true
     (Option.is_none failed.server_starting_seen_mono);
+  let other_failure = Msg.Http_error { status = 500; body = "boom"; api_error = None } in
+  let failed_after_wait, _ = whoami_error gated other_failure in
+  let _, failed_cmds = tick ~after_ms:1_000 failed_after_wait in
+  Alcotest.(check bool) "ordinary whoami failure ends an earlier startup wait" false
+    (has_get_health failed_cmds);
+  let health_failed, _ =
+    Update.step ~now:t0 gated
+      (Msg.Server_health_result { epoch = gated.epoch; result = Error other_failure })
+  in
+  let _, health_failed_cmds = tick ~after_ms:1_000 health_failed in
+  Alcotest.(check bool) "ordinary health failure ends an earlier startup wait" false
+    (has_get_health health_failed_cmds);
   Alcotest.(check bool) "the refusal keeps when the server said it is starting" true
     (Option.is_some gated.server_starting_seen_mono);
   let early, early_cmds = tick ~after_ms:500 gated in
@@ -1174,6 +1186,28 @@ let test_identity_check_waits_for_a_starting_server () =
   let _, again_cmds = tick ~after_ms:2_000 due in
   Alcotest.(check bool) "a refusal schedules the next look, not the tick" false
     (has_get_health again_cmds);
+  let public_boot_health =
+    match Wire_common.decode_server_health
+            (`Assoc [ "server", `String "masc"; "version", `String "fixture"
+                    ; "account_mode", `String "multi_account" ]) with
+    | Ok health -> health
+    | Error detail -> Alcotest.fail detail
+  in
+  let reprobe, health_cmds =
+    Update.step ~now:(Clock.Mono.after_ms t0 1_000) due
+      (Msg.Server_health_result { epoch = due.epoch; result = Ok public_boot_health })
+  in
+  Alcotest.(check bool) "public health during boot asks whoami again" true
+    (List.exists (function Cmd.Http_get { req = Cmd.Get_auth_whoami; _ } -> true | _ -> false)
+       health_cmds);
+  let refused_again, _ =
+    Update.step ~now:(Clock.Mono.after_ms t0 1_000) reprobe
+      (Msg.Http_reply
+         { epoch = reprobe.epoch; reply = Msg.Reply_auth_whoami (Error (starting_refusal ())) })
+  in
+  let _, continuing_cmds = tick ~after_ms:2_000 refused_again in
+  Alcotest.(check bool) "a fresh starting refusal schedules the next probe" true
+    (has_get_health continuing_cmds);
   let signed_in = { gated with auth_session = Rbac.admin_session } in
   let settled, settled_cmds = tick ~after_ms:1_000 signed_in in
   Alcotest.(check bool) "a session that no longer waits is left alone" false

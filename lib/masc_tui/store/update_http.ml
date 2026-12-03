@@ -21,19 +21,17 @@ let close_setup_login_input ~login_id (m : Model.t) =
 let server_starting_retry_s = 1.0
 
 let retry_server_starting ~now (m : Model.t) =
-  match m.server_starting_seen_mono with
-  | None -> (m, [])
-  | Some seen ->
-      let elapsed = Clock.Mono.seconds_since now ~since:seen in
-      if elapsed >= 0.0 && elapsed < server_starting_retry_s then (m, [])
+  match m.server_starting_seen_mono, m.auth_session with
+  | None, _ -> (m, [])
+  | Some seen, Rbac.Auth_unavailable _ ->
+      let deadline = Clock.Mono.after_s seen server_starting_retry_s in
+      if Clock.Mono.compare now deadline < 0 then (m, [])
       else
-        let m = { m with server_starting_seen_mono = None } in
-        (match m.auth_session with
-         | Rbac.Auth_unavailable _ ->
-             (m, [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_health } ])
-         | Rbac.Probing_health | Rbac.Probing_identity _ | Rbac.Signed_out _
-         | Rbac.Signed_in _ ->
-             (m, []))
+        ( { m with server_starting_seen_mono = None }
+        , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_health } ] )
+  | Some _, (Rbac.Probing_health | Rbac.Probing_identity _ | Rbac.Signed_out _
+            | Rbac.Signed_in _) ->
+      ({ m with server_starting_seen_mono = None }, [])
 
 (* A decision POST that failed leaves its attention item actionable again,
    records an incident, and toasts the failure. *)
@@ -583,11 +581,6 @@ let apply_http_reply ~now (m : Model.t) reply =
               (Observed.refusal_reason (Observed.Server_starting step))
         | None -> Msg.http_error_detail err
       in
-      let m =
-        match starting with
-        | Some _ -> { m with server_starting_seen_mono = Some now }
-        | None -> m
-      in
       let next_session =
         match err with
         | Msg.Http_error { status = 401; _ } ->
@@ -628,7 +621,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       let next, trans_cmds =
         apply_auth_session_transition ~now ~next_session m1
       in
-      (next, inc_cmds @ trans_cmds)
+      ( { next with server_starting_seen_mono = Option.map (fun _ -> now) starting }
+      , inc_cmds @ trans_cmds )
   | Msg.Reply_auth_provider_accounts (Ok snap) ->
       ( {
           m with

@@ -181,6 +181,7 @@ let apply_resize ~now (m : Model.t) ~cols ~rows =
 
 let apply_server_health ~now (m : Model.t)
     (result : (Wire_common.server_health, Msg.http_error) result) =
+  let m = { m with server_starting_seen_mono = None } in
   match result with
   | Ok health ->
       let m =

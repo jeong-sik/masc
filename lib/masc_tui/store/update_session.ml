@@ -445,6 +445,7 @@ let revert_runtime_token_to_default ~now (m : Model.t) =
 
 let apply_auth_session_transition ~now ~(next_session : Rbac.auth_session)
     (m : Model.t) =
+  let m = { m with server_starting_seen_mono = None } in
   let prev = m.auth_session in
   let was_auth = Rbac.is_authenticated prev in
   let now_auth = Rbac.is_authenticated next_session in

@@ -4,6 +4,7 @@ let handle_workspace_mismatch ~now ~expected ~observed ~message (m : Model.t) =
   let m =
     {
       m with
+      server_starting_seen_mono = None;
       infra = Infra_store.clear_sandbox_observations m.infra;
       fleet = Fleet_store.clear_turns_scope ~since:now
         { m.fleet with sandbox_profiles = Fleet_store.String_map.empty };

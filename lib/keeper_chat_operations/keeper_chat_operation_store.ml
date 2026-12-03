@@ -1,4 +1,5 @@
 module Operation = Keeper_chat_operation
+module Transaction = Keeper_chat_operation_transaction
 module Reducer = Keeper_chat_operation_reducer
 module Id = Operation.Operation_id
 module Semantic = Keeper_semantic_execution
@@ -175,11 +176,6 @@ let table_column_counts =
   [ "metadata", 3; "operations", 13; "semantic_executions", 4
   ; "operation_batch_members", 5; "input_checkpoints", 3; "input_history", 2 ]
 
-type commit_fault =
-  | Fail_before_commit
-  | Fail_after_commit
-
-let next_commit_fault : commit_fault option Atomic.t = Atomic.make None
 let next_runtime_retry_read_fault = Atomic.make false
 let next_preparation_retry_read_fault = Atomic.make false
 
@@ -201,24 +197,11 @@ let error_to_string = function
 
 let path store = store.path
 
-(* [Rc.to_string] is the primary code and [errmsg] for IOERR is always
-   "disk I/O error". The extended code names the failing syscall (IOERR_LOCK
-   3850, IOERR_WRITE 778, IOERR_FSYNC 1034, IOERR_SHMOPEN 4618, ...), see
-   https://sqlite.org/rescode.html. Without it an outage cannot be attributed. *)
-let sqlite_error db operation rc =
-  Printf.sprintf
-    "%s: rc=%s extended_rc=%d detail=%s"
-    operation
-    (Sqlite3.Rc.to_string rc)
-    (Sqlite3.extended_errcode_int db)
-    (Sqlite3.errmsg db)
-;;
+let sqlite_error = Transaction.sqlite_error
+let unavailable detail = Store_unavailable detail
 
 let exec db ~operation sql =
-  let rc = Sqlite3.exec db sql in
-  if Sqlite3.Rc.is_success rc
-  then Ok ()
-  else Error (Store_unavailable (sqlite_error db operation rc))
+  Transaction.exec db ~operation ~error:unavailable sql
 ;;
 
 let close_db db =
@@ -328,18 +311,6 @@ let ensure_open store =
   if Atomic.get store.closed
   then Error (Store_unavailable "database handle is closed")
   else Ok ()
-;;
-
-let rollback db = ignore (Sqlite3.exec db "ROLLBACK" : Sqlite3.Rc.t)
-
-let commit db =
-  match Atomic.exchange next_commit_fault None with
-  | None -> exec db ~operation:"commit operation transaction" "COMMIT"
-  | Some Fail_before_commit ->
-    Error (Store_unavailable "injected failure before operation commit")
-  | Some Fail_after_commit ->
-    let* () = exec db ~operation:"commit operation transaction" "COMMIT" in
-    Error (Store_unavailable "injected uncertain operation commit")
 ;;
 
 let canonical_json field value =
@@ -899,23 +870,22 @@ let open_or_create ~path =
     (* Reject unknown/corrupt contracts before changing journaling pragmas. *)
     let* () = validate_open_candidate db in
     let* () = configure db in
-    let* () = exec db ~operation:"begin operation schema transaction" "BEGIN IMMEDIATE" in
-    let body () =
+    Transaction.with_immediate db ~begin_operation:"begin operation schema transaction"
+      ~error:unavailable (fun () ->
       (* Recheck after acquiring the writer lock; another opener may already
          have initialized the candidate observed above. *)
       let* () = validate_open_candidate db in
       let* count = single_int64 db ~operation:"read locked schema" "SELECT COUNT(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'" in
       let* () = if count = 0L then initialize_schema db else validate_schema db in
-      let* () = validate_schema db in
-      commit db
-    in
-    match body () with
-    | Ok () -> Ok ()
-    | Error _ as error -> rollback db; error
+      validate_schema db)
   in
   match initialize_or_validate () with
   | Ok () -> Ok { db; path; closed = Atomic.make false; dropped = Atomic.make []; released = Atomic.make [] }
   | Error error -> fail error
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    (try ignore (close_db db : bool) with Sqlite3.Error _ | Sqlite3.SqliteError _ -> ());
+    Printexc.raise_with_backtrace exn backtrace
 ;;
 
 let open_existing ~path =
@@ -1142,27 +1112,17 @@ let released_by_transaction store =
    what the transaction released; a failed or uncertain commit releases
    nothing, and the startup sweep removes what it left. *)
 let in_transaction store ~begin_operation ~store_error f =
-  let* () = exec store.db ~operation:begin_operation "BEGIN IMMEDIATE" |> Result.map_error store_error in
-  Atomic.set store.dropped [];
-  let write_and_commit () =
-    let* value = f () in
-    let* released = released_by_transaction store |> Result.map_error store_error in
-    let* () = commit store.db |> Result.map_error store_error in
-    Ok (value, released)
+  let* value, released =
+    Transaction.with_immediate store.db ~begin_operation
+      ~error:(fun detail -> store_error (Store_unavailable detail)) (fun () ->
+        Atomic.set store.dropped [];
+        Fun.protect ~finally:(fun () -> Atomic.set store.dropped []) (fun () ->
+          let* value = f () in
+          let* released = released_by_transaction store |> Result.map_error store_error in
+          Ok (value, released)))
   in
-  let abort () =
-    Atomic.set store.dropped [];
-    rollback store.db
-  in
-  match write_and_commit () with
-  | Ok (value, released) ->
-    Atomic.set store.released (Atomic.get store.released @ released);
-    Ok value
-  | Error _ as error -> abort (); error
-  | exception exn ->
-    let backtrace = Printexc.get_raw_backtrace () in
-    (try abort () with Sqlite3.Error _ | Sqlite3.SqliteError _ -> ());
-    Printexc.raise_with_backtrace exn backtrace
+  Atomic.set store.released (Atomic.get store.released @ released);
+  Ok value
 ;;
 
 let with_transaction store f =
@@ -3610,12 +3570,12 @@ let settle_running_without_executor store ~cause ~now =
 ;;
 
 module For_testing = struct
-  type nonrec commit_fault = commit_fault =
+  type commit_fault = Transaction.commit_fault =
     | Fail_before_commit
     | Fail_after_commit
 
-  let fail_next_commit fault = Atomic.set next_commit_fault (Some fault)
-  let clear_commit_fault () = Atomic.set next_commit_fault None
+  let fail_next_commit = Transaction.fail_next_commit
+  let clear_commit_fault = Transaction.clear_commit_fault
   let fail_next_runtime_retry_read () = Atomic.set next_runtime_retry_read_fault true
   let clear_runtime_retry_read_fault () = Atomic.set next_runtime_retry_read_fault false
   let fail_next_preparation_retry_read () = Atomic.set next_preparation_retry_read_fault true

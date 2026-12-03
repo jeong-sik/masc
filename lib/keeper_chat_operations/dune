@@ -4,12 +4,14 @@
  (name masc_keeper_chat_operations)
  (public_name masc.keeper_chat_operations)
  (wrapped false)
+ (private_modules keeper_chat_operation_transaction)
  (modules
   keeper_chat_operation
   keeper_chat_operation_read
   keeper_chat_operation_reducer
   keeper_chat_operation_reducer_laws
   keeper_chat_operation_store
+  keeper_chat_operation_transaction
   keeper_native_call
   keeper_receipt_wait_state
   keeper_receipt_wait_state_laws

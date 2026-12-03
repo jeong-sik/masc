@@ -393,7 +393,7 @@ let internal_mcp_auth_json ~base_path =
     ]
 
 let otel_health_json () =
-  let enabled = Otel_config.enabled in
+  let enabled = Otel_config.enabled () in
   let degraded = Otel_spans.is_exporter_degraded () in
   let exporter_active = Otel_spans.is_exporter_active () in
   let status =
@@ -408,8 +408,11 @@ let otel_health_json () =
   `Assoc
     [ "enabled", `Bool enabled
     ; "status", `String status
-    ; "endpoint", `String Otel_config.endpoint
-    ; "service_name", `String Otel_config.service_name
+    ; ( "endpoint"
+      , match Otel_config.endpoint () with
+        | Some endpoint -> `String endpoint
+        | None -> `Null )
+    ; "service_name", `String (Otel_config.service_name ())
     ; "exporter_active", `Bool exporter_active
     ; "exporter_degraded", `Bool degraded
     ; "consecutive_failures", `Int (Otel_spans.consecutive_failures ())

@@ -1,17 +1,21 @@
-(** OTel Configuration — environment-derived OpenTelemetry setup.
+(** OpenTelemetry settings, read once at boot after runtime.toml is applied.
 
-    Feature-flagged via [MASC_OTEL_ENABLED]. When disabled, all span
-    operations are no-ops with zero allocation. *)
+    The exporter is installed at boot and [OT.Globals.service_name] is
+    assigned there, so a later change to these settings would not reach them.
+    Until {!load} runs, OTel is off and no setting is read. *)
 
-val enabled : bool
-(** {!Env_config_runtime.Otel.enabled}, resolved once at module load. *)
+val load : unit -> unit
+(** Read the switch ({!Env_config_runtime.Otel.enabled}), the collector
+    address ({!Env_config_runtime.Otel.endpoint}) and [OTEL_SERVICE_NAME]
+    (["masc"] when unset). The server calls it right after it applies
+    runtime.toml, so the workspace's [otel] keys are read. Raises
+    {!Env_config_core.Config_error} for a refused value. *)
 
-val endpoint : string
-(** OTLP exporter endpoint from [OTEL_EXPORTER_OTLP_ENDPOINT], falling
-    back to {!Masc_network_defaults.otel_default_url}.  Loopback hosts
-    ([localhost]) are normalized to [127.0.0.1] via
-    {!Host_address.normalize_loopback_base_url} to avoid IPv6
-    resolution racing with Docker's IPv4-only port binding. *)
+val enabled : unit -> bool
+(** [false] until {!load}. When off, all span operations are no-ops. *)
 
-val service_name : string
-(** [OTEL_SERVICE_NAME] or ["masc"]. *)
+val endpoint : unit -> string option
+(** The collector's base address, [None] until {!load}. *)
+
+val service_name : unit -> string
+(** [OTEL_SERVICE_NAME] as {!load} read it, or ["masc"]. *)

@@ -28,12 +28,17 @@ val check_invariant_sandbox_isolation :
 type approved_write =
   { target : string
   ; mode : fs_write_mode
+  ; endpoint : string option
   ; carried : (string * Yojson.Safe.t) list
   }
 
 val approved_write_of_gate_input : Yojson.Safe.t -> (approved_write, string) result
 
 val replay_args_of_gate_input : Yojson.Safe.t -> (Yojson.Safe.t, string) result
+
+val replay_input_matches : approved:Yojson.Safe.t -> Yojson.Safe.t -> bool
+val replay_endpoint_matches : approved:Yojson.Safe.t -> Exec_ssh_endpoint.t -> bool
+val patch_replay_source_matches : approved:Yojson.Safe.t -> Yojson.Safe.t -> bool
 
 val write_call_summary : requested_target:string -> string option
 
@@ -74,6 +79,7 @@ val declared_root_writes :
   ?continuation_channel:Keeper_continuation_channel.t ->
   ?gate_context:(unit -> Keeper_gate_types.causal_context) ->
   ?gate_grant:Keeper_gate.cycle_grant ->
+  ?replay_gate_input:Yojson.Safe.t ->
   unit -> Keeper_tool_filesystem_remote_write.declared_root_writes
 
 val confined_write_is_keeper_playground :

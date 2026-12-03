@@ -93,28 +93,9 @@ let validate_descriptor_input ~tool_name
     ()
 ;;
 
-let validate_file_endpoint (descriptor : Keeper_tool_descriptor.t) input =
-  let file_tool =
-    List.mem descriptor.runtime_handler [ Tool_edit_file; Tool_write_file ]
-  in
-  match input with
-  | `Assoc fields when file_tool && List.mem_assoc "endpoint" fields ->
-    Error
-      (Tool_result.make_err
-         ~tool_name:descriptor.internal_name
-         ~class_:Policy_rejection
-         ~effect_disposition:Proven_pre_effect
-         ~start_time:(Tool_timing.start ())
-         ~data:(`Assoc [ "code", `String "file_tool_endpoint_unsupported" ])
-         "This file tool does not support endpoint selection. Omit endpoint to use the Keeper's sandbox.")
-  | _ -> Ok ()
-;;
-
 let prepare_model_input_for_descriptor ~tool_name
       (descriptor : Keeper_tool_descriptor.t) ~input
   =
-  let open Result.Syntax in
-  let* () = validate_file_endpoint descriptor input in
   let validate = validate_descriptor_input ~tool_name descriptor in
   let translate =
     Keeper_tool_descriptor.translate_input_for_descriptor descriptor

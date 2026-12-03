@@ -36,7 +36,9 @@ type read_route =
   ; named : string option
         (** The endpoint the call named, when it named one. That endpoint
             holds its own copy of the Keeper's folder, so a file read there
-            is not the file of the same name in the Keeper's workspace. *)
+            is not the file of the same name in the Keeper's workspace. A
+            call that spells out the Keeper's own endpoint is treated the
+            same: whether a name is the Keeper's own is not asked here. *)
   }
 
 val read_route :
@@ -50,3 +52,34 @@ val read_route :
     already captured an authority keeps it, and a call that names an endpoint
     on top of one is refused: the captured endpoint is the only one that read
     may reach. *)
+
+type write_route =
+  { endpoint : Keeper_sandbox_remote.t
+        (** Created and, when preflight is enabled, checked for writing. *)
+  ; named : string option
+        (** The endpoint the call named, when it named one. A file written
+            there is not the file of the same name in the Keeper's
+            workspace. *)
+  }
+
+val write_route :
+  ?turn_sandbox_factory:Keeper_sandbox_factory.t ->
+  ?approved_endpoint_matches:(Exec_ssh_endpoint.t -> bool) ->
+  config:Workspace.config ->
+  meta:Keeper_meta_contract.keeper_meta ->
+  args:Yojson.Safe.t ->
+  unit ->
+  (write_route, refusal) result
+(** Where one Edit or Write of a Keeper whose tree an endpoint owns writes.
+    The call's own [endpoint] argument decides, through {!resolve}. A microVM
+    Keeper, which names no endpoint, writes to its guest: the turn factory
+    finds it, as {!Keeper_sandbox_remote_lane.endpoint} does. An endpoint
+    that cannot be reached or fails its preflight is
+    [Dependency_unavailable]. A replay must match an approved SSH
+    declaration before the endpoint is created or checked. *)
+
+val host_tree_write :
+  meta:Keeper_meta_contract.keeper_meta -> args:Yojson.Safe.t -> (unit, refusal) result
+(** An Edit or Write on this host's shared tree reaches no endpoint, so a
+    call that names one is refused with the refusal {!resolve} gives a
+    Keeper whose sandbox is not [remote_ssh]. *)

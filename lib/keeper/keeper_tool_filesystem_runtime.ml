@@ -991,7 +991,8 @@ let prepare_edit ~sw ~config ~(meta : Keeper_meta_contract.keeper_meta) ~args =
 ;;
 
 let handle_file_write_with_outcome ~turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_meta)
-    ~publication_recovery ?continuation_channel ?gate_context ?gate_grant ?prepared_edit ?prepared_write ~args () =
+    ~publication_recovery ?continuation_channel ?gate_context ?gate_grant ?replay_gate_input
+    ?prepared_edit ?prepared_write ~args () =
   let tree = Keeper_types_profile_sandbox.tree_location_of_profile meta.sandbox_profile in
   let prepared_supported = match tree, Keeper_tool_write_mode.of_args args with
     | Shared_mount, Ok Patch -> true
@@ -1012,9 +1013,14 @@ let handle_file_write_with_outcome ~turn_sandbox_factory ~config ~(meta : Keeper
     Keeper_tool_filesystem_remote_write.handle
       ~declared_root_writes:
         (declared_root_writes ~config ~meta ?continuation_channel ?gate_context
-           ?gate_grant ())
+           ?gate_grant ?replay_gate_input ())
       ~turn_sandbox_factory ~config ~meta ~args
   | Keeper_types_profile_sandbox.Shared_mount ->
+  match Keeper_tool_call_endpoint.host_tree_write ~meta ~args with
+  | Error { Keeper_tool_call_endpoint.class_; detail } ->
+    Keeper_tool_execution.failure ~class_ ~effect_disposition:Tool_result.Proven_pre_effect
+      (error_json detail)
+  | Ok () ->
   match Keeper_write_content.of_args args with
   | Error error -> Keeper_write_content.failure error
   | Ok content_source ->

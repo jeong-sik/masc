@@ -43,13 +43,16 @@ let fs_write_mode_of_gate_effect_operation raw =
 type approved_write =
   { target : string
   ; mode : fs_write_mode
+  ; endpoint : string option
   ; carried : (string * Yojson.Safe.t) list
   }
 
 (* Decode a recorded Gate input back into the write it approved. The Gate
    input carries the resolved target under [requested_target] and the mode
    inside the effect. Only fields the approval carried are kept, so a content
-   write cannot gain edit fields. *)
+   write cannot gain edit fields. A write under an endpoint's declared root
+   was approved for the endpoint its effect names
+   ([declared_root_write_gate_input]); a host write names none. *)
 let approved_write_of_gate_input input =
   let ( let* ) = Result.bind in
   match input with
@@ -61,36 +64,69 @@ let approved_write_of_gate_input input =
       | Some _ -> Error "approved Gate input has a non-string requested_target"
       | None -> Error "approved Gate input has no requested_target"
     in
-    let* mode =
+    let* effect_fields =
       match field "effect" with
-      | Some (`Assoc effect_fields) ->
-        (match List.assoc_opt "operation" effect_fields with
-         | Some (`String operation) ->
-           (match fs_write_mode_of_gate_effect_operation operation with
-            | Some mode -> Ok mode
-            | None ->
-              Error ("approved Gate effect is not replayable: " ^ operation))
-         | _ -> Error "approved Gate effect has no operation")
+      | Some (`Assoc effect_fields) -> Ok effect_fields
       | _ -> Error "approved Gate input has no effect"
+    in
+    let* mode =
+      match List.assoc_opt "operation" effect_fields with
+      | Some (`String operation) ->
+        (match fs_write_mode_of_gate_effect_operation operation with
+         | Some mode -> Ok mode
+         | None -> Error ("approved Gate effect is not replayable: " ^ operation))
+      | _ -> Error "approved Gate effect has no operation"
+    in
+    let* endpoint =
+      match List.assoc_opt "endpoint" effect_fields with
+      | None -> Ok None
+      | Some (`Assoc endpoint_fields) ->
+        (match List.assoc_opt "name" endpoint_fields with
+         | Some (`String name) -> Ok (Some name)
+         | _ -> Error "approved Gate effect names an endpoint without a name")
+      | Some _ -> Error "approved Gate effect has a malformed endpoint"
     in
     let carried =
       List.filter_map
         (fun name -> Option.map (fun value -> name, value) (field name))
         [ "content"; "content_artifact"; "old_string"; "new_string"; "replace_all"; "insert_before_line"; "insert_text" ]
     in
-    Ok { target; mode; carried }
+    Ok { target; mode; endpoint; carried }
   | _ -> Error "approved Gate input is not a JSON object"
 ;;
 
-(* Rebuild the write arguments the handler reads from the approved write. *)
+(* Rebuild the write arguments the handler reads from the approved write.
+   The replay names the endpoint the approval names, so the bytes go where
+   the decision was made for, whichever endpoint is the Keeper's own by
+   then. *)
 let replay_args_of_gate_input input =
   Result.map
-    (fun { target; mode; carried } ->
+    (fun { target; mode; endpoint; carried } ->
        `Assoc
          (("path", `String target)
           :: ("mode", `String (fs_write_mode_to_string mode))
-          :: carried))
+          :: (Option.to_list (Option.map (fun name -> "endpoint", `String name) endpoint)
+              @ carried)))
     (approved_write_of_gate_input input)
+;;
+
+let replay_input_matches ~approved input =
+  String.equal
+    (Keeper_approval_request_fingerprint.request_fingerprint approved)
+    (Keeper_approval_request_fingerprint.request_fingerprint input)
+;;
+
+let patch_replay_source_matches ~approved input =
+  let source_input = function
+    | `Assoc fields ->
+      (match List.assoc_opt "content" fields with
+       | Some (`String _) -> Some (`Assoc (List.remove_assoc "content" fields))
+       | _ -> None)
+    | _ -> None
+  in
+  match source_input approved, source_input input with
+  | Some approved, Some input -> replay_input_matches ~approved input
+  | (None, _) | (_, None) -> false
 ;;
 
 (* What a write approval is about, in one line: the path it would write. The
@@ -180,6 +216,19 @@ let path_effect_operation_of_write_mode = function
   | Patch -> Keeper_alerting_path.Patch_then_atomic_replace_entry
 ;;
 
+let declared_endpoint_gate_identity (endpoint : Exec_ssh_endpoint.t) =
+  `Assoc
+    [ "name", `String endpoint.name
+    ; "config_toml", `String (Exec_ssh_endpoint.to_toml endpoint)
+    ]
+;;
+
+let replay_endpoint_matches ~approved endpoint =
+  match Yojson.Safe.Util.(approved |> member "effect" |> member "endpoint") with
+  | exception Yojson.Safe.Util.Type_error _ -> false
+  | declared -> replay_input_matches ~approved:declared (declared_endpoint_gate_identity endpoint)
+;;
+
 (* A write to a path under an endpoint's declared roots (#38593) is outside
    the keeper's tree, so it takes the Gate decision a host write outside the
    playground takes, with the same operation and the same input shape. The
@@ -202,11 +251,7 @@ let declared_root_write_gate_input
         , `String
             (Keeper_alerting_path.path_effect_operation_to_string
                (path_effect_operation_of_write_mode mode)) )
-      ; ( "endpoint"
-        , `Assoc
-            [ "name", `String endpoint.name
-            ; "config_toml", `String (Exec_ssh_endpoint.to_toml endpoint)
-            ] )
+      ; "endpoint", declared_endpoint_gate_identity endpoint
       ; "endpoint_path", `String requested_target
       ]
   in
@@ -217,15 +262,46 @@ let declared_root_write_gate_input
       ~replace_all ()
 ;;
 
-let declared_root_writes ~config ~meta ?continuation_channel ?gate_context ?gate_grant () =
-  Keeper_tool_filesystem_remote_write.Authorize_declared_roots
-    (fun ~endpoint ~requested_target ~mode ~content_source ~content ~patch ->
-      let input =
-        declared_root_write_gate_input ~endpoint ~requested_target ~mode ~content_source
-          ~content ~patch
-      in
+let declared_root_writes ~config ~meta ?continuation_channel ?gate_context ?gate_grant
+      ?replay_gate_input () =
+  let authorize ~endpoint ~requested_target ~mode ~content_source ~content ~patch =
+    let input =
+      declared_root_write_gate_input ~endpoint ~requested_target ~mode ~content_source
+        ~content ~patch
+    in
+    let decide () =
       decide_file_write ~config ~meta ?continuation_channel ?gate_context ?gate_grant
-        ~requested_target ~input ())
+        ~requested_target ~input ()
+    in
+    match replay_gate_input with
+    | None -> Ok (decide ())
+    | Some approved when not (replay_input_matches ~approved input) -> Error ()
+    | Some _ ->
+      (match decide () with
+       | (Keeper_gate.Allow { source = One_shot_resolution _; _ }
+         | Keeper_gate.Unavailable _) as decision -> Ok decision
+       | Keeper_gate.Allow
+           { source =
+               (Exact_always_rule _ | Keeper_always_allow | Workspace_always_allow
+               | Readonly_sandbox | Local_output | Observed_in_box _)
+           ; _
+           }
+       | Keeper_gate.Deferred _ -> Error ())
+  in
+  match replay_gate_input with
+  | None -> Keeper_tool_filesystem_remote_write.Authorize_declared_roots authorize
+  | Some approved ->
+    let patch_source_matches ~endpoint ~requested_target ~patch =
+      (* The resulting bytes are checked again after the read and patch. *)
+      let input =
+        declared_root_write_gate_input ~endpoint ~requested_target
+          ~mode:Keeper_tool_write_mode.Patch ~content_source:Keeper_write_content.Patch_input
+          ~content:"" ~patch:(Some patch)
+      in
+      patch_replay_source_matches ~approved input
+    in
+    Keeper_tool_filesystem_remote_write.Replay_declared_root
+      { endpoint_matches = replay_endpoint_matches ~approved; patch_source_matches; authorize }
 ;;
 
 let confined_write_is_keeper_playground

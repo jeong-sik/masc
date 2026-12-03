@@ -16,3 +16,9 @@ name = "content"
 type = "string"
 required = true
 description = "Exact full file content; overwrites the existing file. Preserve requested whitespace, including a final newline when requested. Do not strip or add whitespace. Compare bytes_written with the expected UTF-8 byte count; verify file content or hash before claiming exact content."
+
+[[params]]
+name = "endpoint"
+type = "string"
+min_length = 1
+description = "Name of a registered SSH endpoint to write on for this one call: the file is written in this Keeper's folder there, and files do not follow between endpoints. Omit to write in the Keeper's own sandbox. An unregistered name is refused before anything connects, and only a Keeper whose own sandbox is remote_ssh can name one."

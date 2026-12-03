@@ -23,7 +23,7 @@ type authorize_declared_root =
   -> content_source:Keeper_write_content.t
   -> content:string
   -> patch:patch_request option
-  -> Keeper_gate.decision
+  -> (Keeper_gate.decision, unit) result
 
 type declared_root_writes =
   | Refuse_declared_roots
@@ -37,6 +37,16 @@ type declared_root_writes =
           [allowed_paths] declared the root. [Deferred] answers with the
           deferred receipt and writes nothing. Only an OpenSSH endpoint
           declares roots; a guest endpoint's refused path stays refused. *)
+  | Replay_declared_root of
+      { endpoint_matches : Exec_ssh_endpoint.t -> bool
+      ; patch_source_matches :
+          endpoint:Exec_ssh_endpoint.t -> requested_target:string -> patch:patch_request -> bool
+      ; authorize : authorize_declared_root
+      }
+      (** Execute only the approved declared-root effect. The Keeper-tree
+          route cannot satisfy a replay. Check the declaration before
+          preflight, and the approved Patch operands before opening the file.
+          An approval mismatch at the final write is [Error ()]. *)
 
 val handle :
   declared_root_writes:declared_root_writes ->
@@ -45,18 +55,22 @@ val handle :
   meta:Keeper_meta_contract.keeper_meta ->
   args:Yojson.Safe.t ->
   Keeper_tool_execution.t
-(** Resolve the keeper's endpoint through {!Keeper_sandbox_remote_lane} and
-    run {!handle_with_endpoint}. An unreachable endpoint is a
-    [Dependency_unavailable] failure. *)
+(** Settle the endpoint of this call through
+    {!Keeper_tool_call_endpoint.write_route} and run {!handle_with_endpoint}
+    on it. An endpoint the call may not name is a [Policy_rejection], and an
+    unreachable one a [Dependency_unavailable] failure. *)
 
 val handle_with_endpoint :
   declared_root_writes:declared_root_writes ->
+  named:string option ->
   endpoint:Keeper_sandbox_remote.t ->
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
   args:Yojson.Safe.t ->
   Keeper_tool_execution.t
-(** OpenSSH success responses name the captured endpoint path, including an
+(** [named] is the endpoint the call named, when it named one: that endpoint
+    holds its own copy of the Keeper's tree, so such a write carries no file
+    target. OpenSSH success responses name the captured endpoint path, including an
     unchanged patch. Other transports retain their bookkeeping-path response.
     Internal leases, audit records and Gate decisions retain their resolved
     target independently of this success-response projection. *)

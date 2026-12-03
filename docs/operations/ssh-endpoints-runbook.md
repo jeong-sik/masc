@@ -436,10 +436,9 @@ of band and rewritten before the endpoint answers again.
 ### A call that names another endpoint
 
 A Keeper whose own sandbox is `remote_ssh` can pass `endpoint` to `Execute`,
-`Read` and `Grep`. That one call goes to the named endpoint and works in the
-Keeper's folder there, `remote_root/<keeper>`. A call without `endpoint` goes
-to the Keeper's own endpoint. `Edit` and `Write` refuse the argument
-(`file_tool_endpoint_unsupported`).
+`Read`, `Grep`, `Edit` and `Write`. That one call goes to the named endpoint
+and works in the Keeper's folder there, `remote_root/<keeper>`. A call without
+`endpoint` goes to the Keeper's own endpoint.
 
 - Any registered endpoint can be named, with one exception: an account that
   some entry declares `private_home = true` is named only by a Keeper whose
@@ -452,6 +451,10 @@ to the Keeper's own endpoint. `Edit` and `Write` refuse the argument
 - `Read` and `Grep` ask for no approval on a named endpoint, as on the
   Keeper's own. They read what that endpoint's declaration opens to a Keeper:
   the Keeper's folder there and the endpoint's `allowed_paths`.
+- `Edit` and `Write` follow the same rule as on the Keeper's own endpoint: a
+  file in the Keeper's folder there is written without approval, and a path
+  under that endpoint's `allowed_paths` asks the Gate. The approval names the
+  endpoint, and the approved write runs on that endpoint.
 
 ## 5. Verify and upgrade
 

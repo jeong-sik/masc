@@ -98,24 +98,18 @@ ensure_server() {
   TRANSPORT_SERVER_LOG_FILE="$(harness_mktemp_file "masc-transport-server" ".log")"
 
   # The isolated server is auth-required. A health probe does not prove MCP or
-  # dashboard access, and the old dev-token fallback is intentionally absent
-  # in production-shaped boot. Mint the same workspace-local admin credential
-  # as the contract harness before starting the server; otherwise initialize
-  # returns 401 and transport-health is an auth body whose listener_mode is
-  # null, which the harness misreports as two unrelated transport failures.
+  # dashboard access. Issue the operator PAT before starting the server, as the
+  # contract harness does; otherwise initialize returns 401 and
+  # transport-health is an auth body whose listener_mode is null, which the
+  # harness misreports as two unrelated transport failures.
   if [[ -z "${MASC_TRANSPORT_AUTH_TOKEN:-}" ]]; then
     if ! MASC_TRANSPORT_AUTH_TOKEN="$(
-      harness_mint_admin_token \
+      harness_issue_operator_pat \
         "$server_exe" \
         "$MASC_HTTP_PORT" \
-        "$TRANSPORT_SERVER_BASE_PATH" \
-        "transport-harness-admin"
+        "$TRANSPORT_SERVER_BASE_PATH"
     )"; then
-      echo "ERROR: failed to mint transport harness admin token" >&2
-      exit 1
-    fi
-    if [[ -z "$MASC_TRANSPORT_AUTH_TOKEN" ]]; then
-      echo "ERROR: transport harness admin token is empty" >&2
+      echo "ERROR: failed to issue the transport harness operator PAT" >&2
       exit 1
     fi
     export MASC_TRANSPORT_AUTH_TOKEN
@@ -146,23 +140,11 @@ require_server() {
   ensure_server
 }
 
+# A server the harness did not start needs MASC_TRANSPORT_AUTH_TOKEN from the
+# caller, for example a PAT from `masc mcp-config --client env`.
 transport_auth_token() {
   if [[ -n "${MASC_TRANSPORT_AUTH_TOKEN:-}" ]]; then
     printf '%s\n' "$MASC_TRANSPORT_AUTH_TOKEN"
-    return 0
-  fi
-
-  local token_json token
-  token_json="$(curl -fsS --max-time 3 "${MASC_HTTP_BASE_URL}/api/v1/dashboard/dev-token" 2>/dev/null || true)"
-  if [[ -z "$token_json" ]]; then
-    return 0
-  fi
-
-  token="$(jq -r '.token // empty' <<<"$token_json" 2>/dev/null || true)"
-  if [[ -n "$token" ]]; then
-    MASC_TRANSPORT_AUTH_TOKEN="$token"
-    export MASC_TRANSPORT_AUTH_TOKEN
-    printf '%s\n' "$token"
   fi
 }
 

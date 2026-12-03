@@ -2770,7 +2770,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     walletRefresh = new Promise<void>(resolve => { releaseWallet = resolve })
     const prepare = wardrobe.getByText('채팅 초안에 담기', { selector: 'button' })
     const refresh = wardrobe.getByRole('button', { name: '새로고침' })
-    act(() => { refresh.click(); prepare.click() })
+    act(() => {
+      refresh.click()
+      prepare.click()
+    })
     expect(openDraft).not.toHaveBeenCalled()
     expect(wardrobe.queryByText('채팅 초안에 담기')).toBeNull()
     expect(wardrobe.queryByText('Keeper 채팅 요청 문구')).toBeNull()
@@ -2861,6 +2864,30 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       view.unmount()
       resetRouterForTests()
     }
+  })
+
+  it('keeps newer composer edits when a Steer control read finishes', async () => {
+    const keeper = makeRosterKeeper({ chat_control_token: null })
+    let resolveTurns!: (response: Response) => void
+    const turns = new Promise<Response>(resolve => { resolveTurns = resolve })
+    const sent: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), 'http://localhost').pathname
+      if (path === '/api/v1/keepers/turns') return turns
+      if (path === '/api/v1/keepers/chat/stream') {
+        sent.push(JSON.parse(String(init?.body)).message)
+        return Response.json({ error: 'fixture' }, { status: 409 })
+      }
+      return Response.json({ messages: [], operations: [] })
+    }))
+    const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const input = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    fireEvent.input(input, { target: { value: 'first request' } })
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
+    fireEvent.input(input, { target: { value: 'next unsent request' } })
+    await act(async () => resolveTurns(Response.json({ keepers: [{ keeper_name: keeper.name, status: 'ok', turn: null }] })))
+    await waitFor(() => expect(sent).toEqual(['first request']))
+    expect(input.value).toBe('next unsent request')
   })
 
   it('does not send a pending Steer after leaving the Keeper chat', async () => {

@@ -226,13 +226,13 @@ let test_ready_ttl_and_force () =
   Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
   check (result unit string) "first ready" (Ok ())
     (Keeper_sandbox_remote.check_preflight state);
-  check int "eight probes" 8 (invocation_count count_path);
+  check int "six workspace probes" 6 (invocation_count count_path);
   check (result unit string) "cached ready" (Ok ())
     (Keeper_sandbox_remote.check_preflight state);
-  check int "cache avoided respawn" 8 (invocation_count count_path);
+  check int "cache avoided respawn" 6 (invocation_count count_path);
   check (result unit string) "forced ready" (Ok ())
     (Keeper_sandbox_remote.check_preflight ~force:true state);
-  check int "force respawned" 16 (invocation_count count_path)
+  check int "force respawned" 12 (invocation_count count_path)
 ;;
 
 let test_reconfigured_endpoint_does_not_inherit_readiness () =
@@ -279,7 +279,7 @@ let test_zero_ttl_rechecks () =
     (Keeper_sandbox_remote.check_preflight state);
   check (result unit string) "second ready" (Ok ())
     (Keeper_sandbox_remote.check_preflight state);
-  check int "zero TTL respawned every probe" 16 (invocation_count count_path)
+  check int "zero TTL respawned every probe" 12 (invocation_count count_path)
 ;;
 
 let test_named_failures () =
@@ -292,13 +292,11 @@ let test_named_failures () =
       let state = make_state ~base_path ~ssh_bin in
       check bool mode true
         (contains_prefix prefix
-           (Keeper_sandbox_remote.check_preflight ~force:true state)))
+           (Keeper_sandbox_remote.check_admission_preflight state)))
     [ "unreachable", "remote_ssh_endpoint_unreachable:"
     ; "skew", "remote_shim_version_skew:"
     ; "rg-missing", "remote_ripgrep_unavailable:"
     ; "disk-low", "remote_ssh_disk_low:"
-    ; "gh-missing", "remote_github_identity_missing:"
-    ; "gh-blinded", "remote_github_unreachable:"
     ]
 ;;
 
@@ -340,7 +338,33 @@ let test_read_only_keeps_every_other_step () =
     [ "unreachable", "remote_ssh_endpoint_unreachable:"
     ; "skew", "remote_shim_version_skew:"
     ; "rg-missing", "remote_ripgrep_unavailable:"
-    ; "gh-missing", "remote_github_identity_missing:"
+    ]
+;;
+
+let test_github_refusal_is_scoped_to_admission () =
+  with_eio @@ fun () ->
+  with_env "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC" "60" @@ fun () ->
+  List.iter
+    (fun (mode, prefix) ->
+      let base_path = temp_dir () in
+      let ssh_bin, count_path = make_stub ~dir:base_path ~mode in
+      let state = make_state ~base_path ~ssh_bin in
+      let read () =
+        Keeper_sandbox_remote.check_preflight ~access:Keeper_sandbox_remote.Read_only state
+      in
+      let write () = Keeper_sandbox_remote.check_preflight state in
+      check (result unit string) (mode ^ " cold read") (Ok ()) (read ());
+      check int (mode ^ " workspace probes only") 6 (invocation_count count_path);
+      check (result unit string) (mode ^ " fresh write preflight") (Ok ())
+        (Keeper_sandbox_remote.check_preflight ~force:true state);
+      check bool (mode ^ " admission refusal") true
+        (contains_prefix prefix (Keeper_sandbox_remote.check_admission_preflight state));
+      let probes = invocation_count count_path in
+      check (result unit string) (mode ^ " read after admission") (Ok ()) (read ());
+      check (result unit string) (mode ^ " write after admission") (Ok ()) (write ());
+      check int (mode ^ " admission preserved the ready cache") probes
+        (invocation_count count_path))
+    [ "gh-missing", "remote_github_identity_missing:"
     ; "gh-blinded", "remote_github_unreachable:"
     ]
 ;;
@@ -358,7 +382,7 @@ let test_one_pass_serves_both_accesses () =
     (Keeper_sandbox_remote.check_preflight
        ~access:Keeper_sandbox_remote.Read_only state);
   let probes = invocation_count count_path in
-  check int "one pass probes every step" 8 probes;
+  check int "one pass probes every workspace step" 6 probes;
   check bool "writer reads the same entry" true
     (contains_prefix "remote_ssh_disk_low:"
        (Keeper_sandbox_remote.check_preflight
@@ -391,14 +415,14 @@ let test_reader_keeps_a_ready_pass_longer_than_a_writer () =
   check bool "writer ran a new pass" true (invocation_count count_path > probes)
 ;;
 
-(* A refusal is not given the read TTL: once the refusal TTL has passed, the
-   next reader asks the host again, so a restored login is noticed. *)
+(* A refusal uses the shorter TTL so a reader can discover a repaired
+   endpoint. *)
 let test_refused_reader_is_asked_again_after_the_refusal_ttl () =
   with_eio @@ fun () ->
   with_env "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC" "1" @@ fun () ->
   with_env "MASC_KEEPER_SSH_PREFLIGHT_READ_TTL_SEC" "3600" @@ fun () ->
   let base_path = temp_dir () in
-  let ssh_bin, count_path = make_stub ~dir:base_path ~mode:"gh-missing" in
+  let ssh_bin, count_path = make_stub ~dir:base_path ~mode:"rg-missing" in
   let state = make_state ~base_path ~ssh_bin in
   Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
   let reader () =
@@ -406,11 +430,11 @@ let test_refused_reader_is_asked_again_after_the_refusal_ttl () =
       ~access:Keeper_sandbox_remote.Read_only state
   in
   check bool "refused" true
-    (contains_prefix "remote_github_identity_missing:" (reader ()));
+    (contains_prefix "remote_ripgrep_unavailable:" (reader ()));
   let probes = invocation_count count_path in
   Unix.sleepf 1.2;
   check bool "still refused" true
-    (contains_prefix "remote_github_identity_missing:" (reader ()));
+    (contains_prefix "remote_ripgrep_unavailable:" (reader ()));
   check bool "asked the host again" true (invocation_count count_path > probes)
 ;;
 
@@ -420,12 +444,9 @@ let test_absent_github_login_is_not_a_blocker () =
   let base_path = temp_dir () in
   let ssh_bin, _ = make_stub ~dir:base_path ~mode:"gh-unconfigured" in
   let state = make_state ~base_path ~ssh_bin in
-  (* The endpoint has no hosts.yml and `gh auth status` would fail. Until
-     #35412 that refused every tool call the keeper made, including work that
-     never touches GitHub. An endpoint that was never given an identity is not
-     an endpoint with a broken one. *)
-  check (result unit string) "no login, still ready" (Ok ())
-    (Keeper_sandbox_remote.check_preflight ~force:true state)
+  (* This fixture has no hosts.yml and gh auth status would fail. *)
+  check (result unit string) "admit an endpoint without a login" (Ok ())
+    (Keeper_sandbox_remote.check_admission_preflight state)
 ;;
 
 let () =
@@ -438,7 +459,9 @@ let () =
           ; test_case "reconfigured endpoint has independent readiness" `Quick
               test_reconfigured_endpoint_does_not_inherit_readiness
           ; test_case "zero TTL rechecks" `Quick test_zero_ttl_rechecks
-          ; test_case "named failures" `Quick test_named_failures
+          ; test_case "named workspace failures during admission" `Quick test_named_failures
+          ; test_case "GitHub refusal is scoped to admission" `Quick
+              test_github_refusal_is_scoped_to_admission
           ; test_case "absent GitHub login" `Quick
               test_absent_github_login_is_not_a_blocker
           ; test_case "read-only passes a host under the floor" `Quick

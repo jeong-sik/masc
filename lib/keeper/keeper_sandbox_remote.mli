@@ -185,8 +185,8 @@ type access =
 
 val check_preflight : ?force:bool -> ?access:access -> t -> (unit, string) result
 (** Verify endpoint reachability, shim major version, remote git/rg, the
-    roots, free disk, and per-keeper GitHub identity. Results are cached unless
-    [force=true]. A [Read_only] call that the cached pass let through reuses it
+    roots, and free disk. [force=true] refreshes the cached result. A
+    [Read_only] call that the cached pass let through reuses it
     for [Env_config_sandbox.Preflight.ssh_read_ttl_sec]; a refusal and every
     [Read_write] call reuse it for [Env_config_sandbox.Preflight.ssh_ttl_sec].
 
@@ -195,6 +195,10 @@ val check_preflight : ?force:bool -> ?access:access -> t -> (unit, string) resul
     still answers a read. A [Read_write] call keeps the floor even when its
     command deletes, because the preflight cannot tell a delete from a write.
     One pass fills the cache for both. *)
+
+val check_admission_preflight : t -> (unit, string) result
+(** Refresh the write preflight and verify the endpoint's provisioned GitHub
+    login, if any. The login verdict is uncached and applies only to admission. *)
 
 val check_endpoint_preflight : t -> (unit, string) result
 (** Uncached endpoint-root half of the OpenSSH preflight. GitHub login uses
@@ -211,8 +215,8 @@ val check_workspace_preflight : t -> (unit, string) result
     the full cached {!check_preflight}. *)
 
 val invalidate_preflight : t -> unit
-(** Forget this endpoint and Keeper's cached preflight after bootstrap or
-    login changes the remote workspace or identity. *)
+(** Forget this endpoint and Keeper's cached preflight after workspace
+    bootstrap. *)
 
 val observe_supported : t -> bool
 (** Whether this endpoint's shim advertises the box: the

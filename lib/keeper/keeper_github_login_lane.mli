@@ -4,10 +4,8 @@
     A Docker or Micro_vm Keeper reads the host directory
     [<base>/.masc/keepers/<name>/github-cli] through a mount, so its login
     belongs on this host. A Remote_ssh Keeper's tree and its [gh] live on
-    another machine, and a login written here would never be seen there: every
-    turn would keep failing the endpoint's identity preflight
-    ([remote_github_identity_missing]) while the operator looks at a successful
-    login on this screen. *)
+    another machine. GitHub commands in that workspace use the login stored
+    on the endpoint. *)
 
 val for_keeper
   :  config:Workspace.config

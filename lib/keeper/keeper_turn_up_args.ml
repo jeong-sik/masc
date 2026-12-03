@@ -637,7 +637,7 @@ let parse
                  with
                  | Error error -> Some error
                  | Ok ssh ->
-                   (match Keeper_sandbox_remote.check_preflight ~force:true ssh with
+                   (match Keeper_sandbox_remote.check_admission_preflight ssh with
                     | Ok () -> None
                     | Error error -> Some error)))
          | Some (Docker | Micro_vm), Some _ ->

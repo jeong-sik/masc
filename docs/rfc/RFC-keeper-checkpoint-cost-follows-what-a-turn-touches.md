@@ -138,6 +138,20 @@ keeper:
 - 다음 측정은 재시작 직후부터 몇 분마다 memprof 를 읽어 스택을 비운다.
 - 이제 7분 창에서 큰 비용은 모델 입력 만들기(`offload_model_input_cpu`, 434초·761회)와 로드 decode(`offload_checkpoint_cpu`, 221초·88회, 평균 2.5초)다. S3 와 S2 의 대상이다.
 
+다시 잰 결과(2026-12-04, main `c5d78356546d` 빌드, 00:58 KST 재시작. #56894 의 `plan=` 필드가 있고, memprof 를 재시작 3분째부터 3분마다 읽어 `dropped_samples` 0 이다). 위 결과의 memprof 값은 이 값으로 바꿔 읽는다:
+
+| 판정 | 후 | 결과 |
+|---|---|---|
+| `plan=full:` 비율 | 0~73분 저장 889번이 모두 `plan=onto_head` | 통과 |
+| `validated_message_encoding` 경유 live | 69분째 0.21 GB, 73분째 1.10 GB | 못 미침 |
+| live 합 | 6.9 GB(69·73분째) | 통과 |
+
+- 위 결과의 0.24~0.40 GB 는 표본을 버려서 작게 나온 값이었다.
+- 73분째 남은 1.10 GB 는 `content_digest` 0.50 GB, `exact_snapshot_of_value` 0.48 GB, CAS 저장 쪽 `plan_save` 0.12 GB 다. 앞 둘은 턴이 만든 checkpoint 를 새 memo 로 전체 digest 하는 몫이다.
+- 69→73분 4분 동안의 할당은 로드 decode 3.63 GB, 모델 입력 만들기 2.62 GB, `exact_snapshot_of_value` 0.63 GB 다.
+- 60분째 main 지연 p99 는 0.10초(62분째 0.15초, 69분째 0.33초)다. 같은 가동 시간의 pool 7분 창 실행 합은 1,224초(62→69분)다.
+- 17분째 저장 세 번이 191~201초 걸렸다. 그 시각 `Keeper_tool_call_index.blocking` job 하나가 278초 돌면서 pool 대기가 최대 202.9초까지 늘었다. 저장의 계획은 이 대기와 관계없다.
+
 ### S1b. CAS 저장과 참조
 
 - `save_agent_core_if_source` 경로는 저장마다 새 memo 를 만든다(`keeper_checkpoint_store_cas_save.ml:106`). 그래서 문서 전체를 다시 encode 한다. 이 경로도 증명과 `plan_onto` 를 쓴다. encode 는 잠금 밖에서, 배치는 잠금 안에서 한다.

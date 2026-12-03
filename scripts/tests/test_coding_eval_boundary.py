@@ -388,6 +388,110 @@ run_fixture_episode() {
         return subprocess.run(["bash", "-c", setup + script, "coding-boundary-fixture", str(ROOT), str(root)],
                               capture_output=True, text=True)
 
+    def test_episode_shutdown_precedes_session_cleanup_on_failure_and_resume(self):
+        program = r'''
+fixture="$2"
+scenario="$3"
+source "$1/scripts/harness_coding_eval.sh" --benchmark swebench-verified --models fixture:model \
+  --out "$fixture/out" --cases "$fixture/cases"
+LIVE_RUN_DIR="$fixture/live"
+TARGET_DIR="$LIVE_RUN_DIR/target"
+CONFIG_DIR="$TARGET_DIR/config"
+MCP_SESSION_HEADER_FILE="$fixture/session.headers"
+printf 'fixture-session\n' > "$MCP_SESSION_HEADER_FILE"
+PORT=1
+EXPERIMENT_DIGEST=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+request='{"id":"sum","timeout_sec":60,"prompt":"sum","test_files":[],"worker_check":null}'
+assert_experiment_inputs() {
+  [[ -z "${REGISTERED_ASSIGNMENTS[*]:-}" ]]
+}
+coding_keeper_up() {
+  printf '%s\n' "$1" > "$fixture/name"
+  printf 'up\n' >> "$fixture/events"
+  [[ "$scenario" != ambiguous ]]
+}
+curl() {
+  local name arg has_session=false has_base=false has_root=false status=200
+  name="$(cat "$fixture/name")" || return 1
+  [[ "${!#}" == "http://127.0.0.1:1/api/v1/keepers/$name/shutdown" ]] || return 1
+  [[ "$1" == --disable && "$2" == --noproxy && "$3" == '*' ]] || return 1
+  for arg in "$@"; do
+    case "$arg" in
+      "@$MCP_SESSION_HEADER_FILE") [[ -s "$MCP_SESSION_HEADER_FILE" ]] && has_session=true ;;
+      "x-masc-expected-base-path: $fixture/live/target") has_base=true ;;
+      "x-masc-expected-masc-root: $fixture/live/target/.masc") has_root=true ;;
+    esac
+  done
+  [[ "$has_session" == true && "$has_base" == true && "$has_root" == true ]] || return 1
+  printf 'shutdown\n' >> "$fixture/events"
+  if [[ ! -e "$fixture/refused" ]]; then
+    case "$scenario" in
+      foreign) touch "$fixture/refused"; name=another-keeper ;;
+      redirect) touch "$fixture/refused"; status=302 ;;
+    esac
+  fi
+  jq -cn --arg n "$name" --arg scenario "$scenario" \
+    '{ok:true,action:"shutdown",name:$n} + (if $scenario=="ambiguous" then {already_absent:true} else {} end)'
+  printf '\n%s' "$status"
+}
+call_mcp_tool() { printf 'unexpected MCP call\n' >> "$fixture/events"; return 1; }
+harness_stop_server() {
+  if [[ -e "$MCP_SESSION_HEADER_FILE" ]]; then
+    printf 'server with credentials\n' >> "$fixture/events"
+  else
+    printf 'server\n' >> "$fixture/events"
+  fi
+}
+if [[ "$scenario" == reserved ]]; then
+  id="$(run_id_of fixture model sum 1)"
+  mkdir "$OUT_DIR/runs/$id"
+fi
+if [[ "$scenario" == handled || "$scenario" == foreign || "$scenario" == redirect ]]; then
+  if run_one fixture model "$fixture/cases/sum" 1 "$request"; then exit 91; fi
+  recorded="$LIVE_RUN_DIR/keeper-shutdown/$(cat "$fixture/name").json"
+  if [[ "$scenario" != handled ]]; then
+    [[ ! -e "$recorded" ]]
+    # The pending shutdown still addresses its original invocation on exit.
+    TARGET_DIR="$fixture/another-workspace"
+    PORT=2
+    LIVE_RUN_DIR="$fixture/another-live"
+  else
+    [[ -s "$recorded" ]]
+  fi
+  printf 'continued\n' >> "$fixture/events"
+else
+  run_one fixture model "$fixture/cases/sum" 1 "$request"
+fi
+'''
+        scenarios = {
+            "errexit": (1, ["up", "shutdown", "server"]),
+            "handled": (0, ["up", "shutdown", "continued", "server"]),
+            "foreign": (0, ["up", "shutdown", "continued", "shutdown", "server"]),
+            "redirect": (0, ["up", "shutdown", "continued", "shutdown", "server"]),
+            "ambiguous": (0, ["up", "shutdown", "server"]),
+            "reserved": (1, ["server"]),
+        }
+        for scenario, (status, events) in scenarios.items():
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "cases/sum").mkdir(parents=True)
+                result = subprocess.run(["bash", "-c", program, "shutdown-fixture", str(ROOT), tmp, scenario],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual((root / "events").read_text().splitlines(), events)
+                records = list((root / "live/keeper-shutdown").glob("*.json"))
+                if scenario == "reserved":
+                    self.assertEqual(records, [])
+                else:
+                    name = (root / "name").read_text().strip()
+                    self.assertEqual([p.name for p in records], [name + ".json"])
+                    ack = json.loads(records[0].read_bytes())
+                    self.assertEqual((ack["action"], ack["name"]), ("shutdown", name))
+                    if scenario == "ambiguous":
+                        self.assertIs(ack["already_absent"], True)
+                        row, = (root / "out/runs").glob("*/evidence.json")
+                        self.assertEqual(json.loads(row.read_bytes())["status"], "transport_error")
+
     def test_prebuilt_mode_requires_both_targets_without_running_dune(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -622,7 +726,7 @@ PY
 }
 tool_error_text() { printf '%s' 'fixture publication error'; }
 keeper_tool_call_names() { printf '%s' '[]'; }
-stop_keeper_best_effort() { :; }
+request_keeper_shutdown() { :; }
 run_fixture_episode ollama org-model "$2/case" 1
 assert_experiment_inputs
 ''')

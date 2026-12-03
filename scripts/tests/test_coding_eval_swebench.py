@@ -192,7 +192,7 @@ fixture_root="$2"
 fixture_clock_ns=1000000000
 POLL_INTERVAL_SEC=20
 assert_experiment_inputs() { :; }
-stop_keeper_best_effort() { :; }
+request_keeper_shutdown() { :; }
 coding_keeper_up() { [[ "$fixture_state" != unavailable ]]; }
 coding_eval_clock() { printf '%s %s\n' "$fixture_clock_ns" "$((fixture_clock_ns / 1000000000))"; }
 sleep() {

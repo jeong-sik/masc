@@ -205,7 +205,12 @@ let zone_uncertain_message uncertain =
   "The server cannot read its accounts right now. Try again later."
 ;;
 
-let zone_uncertain uncertain = json_refused Unavailable (zone_uncertain_message uncertain)
+let zone_uncertain uncertain =
+  json (failure_status Unavailable)
+    [ "code", `String "authorization_zone_uncertain"
+    ; "error", `String (zone_uncertain_message uncertain)
+    ]
+;;
 
 (* ---- what the routes share ---- *)
 

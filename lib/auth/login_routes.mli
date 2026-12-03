@@ -245,5 +245,5 @@ val ms_of : Ptime.t -> int
 val zone_uncertain_message : Authz_zone.uncertain -> string
 
 (** The answer of such a route: a 503 JSON [{"error": ...}] with the sentence
-    of {!zone_uncertain_message}. *)
+    of {!zone_uncertain_message} and code [authorization_zone_uncertain]. *)
 val zone_uncertain : Authz_zone.uncertain -> answer

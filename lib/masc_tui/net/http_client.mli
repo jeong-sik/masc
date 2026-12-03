@@ -80,6 +80,7 @@ type http_error =
       status : int;
       body : string;
       api_error : Wire_common.api_error option;
+      retry_after_s : float option;
     }
   | Decode_error of string
 
@@ -106,10 +107,15 @@ val build_headers :
 val single_response_token : name:string -> (string * string) list -> string option
 (** Require exactly one occurrence of the named header with an HTTP token value. *)
 
+val retry_after_of_headers : now:float -> (string * string) list -> float option
+(** Delay in seconds from a single [Retry-After] header containing delta-seconds
+    or an IMF-fixdate (interpreted against [now], a Unix timestamp). *)
+
 val classify_response :
-  endpoint -> status:int -> body:string -> (string, http_error) result
+  ?retry_after_s:float -> endpoint -> status:int -> body:string -> (string, http_error) result
 (** Map HTTP status + body into [Ok body], [Error (Workspace_mismatch ...)] on
-    [409] workspace mismatch, or [Error (Http_error ...)]. *)
+    [409] workspace mismatch, or [Error (Http_error ...)]. A retry delay is
+    retained on [429] and typed server-starting refusals. *)
 
 val sanitize_timeout_path : string -> string
 (** Sanitize an endpoint path or URL for timeout diagnostics: strip ASCII

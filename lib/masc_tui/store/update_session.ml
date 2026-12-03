@@ -570,8 +570,8 @@ let maybe_recheck_auth ~now (m : Model.t) =
         , [ Cmd.Http_get { epoch = m.epoch; req } ] )
   | Some _ | None -> (m, [])
 
-(* The server's own [Retry-After] on a start refusal is one second. *)
-let server_starting_retry_s = 1.0
+(* Retry cadence for transport errors and responses without a usable hint. *)
+let server_starting_retry_fallback_s = 1.0
 
 (* Whether waiting can still end a failure seen while the server starts.
    A server that is still starting times out, drops a connection or answers
@@ -583,13 +583,18 @@ let starting_failure_may_pass = function
       ( Health.Connect_refused | Health.Timeout | Health.Timeout_detail _
       | Health.Stream_eof | Health.Other_io _ ) ->
       true
+  | Msg.Http_error { status = 503; api_error = Some err; _ }
+    when err.code = Masc_tui_protocol.Wire_common.Authorization_zone_uncertain ->
+      false
   | Msg.Transport (Health.Http_status status) | Msg.Http_error { status; _ } ->
       status >= 500 || status = 429
   | Msg.Transport (Health.Protocol_error _) | Msg.Workspace_mismatch _ | Msg.Decode_error _ ->
       false
 
-let recover_server_starting ~now err (m : Model.t) =
-  let retry_at = Some (Clock.Mono.after_s now server_starting_retry_s) in
+let recover_server_starting ~now ({ error = err; retry_after_s } : Msg.startup_probe_error)
+    (m : Model.t) =
+  let delay = Option.value retry_after_s ~default:server_starting_retry_fallback_s in
+  let retry_at = Some (Clock.Mono.after_s now delay) in
   match Msg.server_starting_of_error err, m.server_starting with
   | Some step, None ->
       let server_starting = Some { Model.step; retry_at } in

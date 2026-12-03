@@ -17,6 +17,13 @@ type http_error =
     }
   | Decode_error of string
 
+type startup_probe_error = {
+  error : http_error;
+  retry_after_s : float option;
+}
+
+let startup_probe_error ?retry_after_s error = { error; retry_after_s }
+
 (* The [step] of a [server_booting] refusal body; [None] when the body names no
    step this build knows. *)
 let booting_step_of_body body =
@@ -238,7 +245,7 @@ type 'a personal_memory_answer =
     }
 
 type http_reply =
-  | Reply_auth_whoami of (Wire_common.auth_whoami, http_error) result
+  | Reply_auth_whoami of (Wire_common.auth_whoami, startup_probe_error) result
   | Reply_auth_provider_accounts of
       (Wire_account.provider_accounts_snapshot, http_error) result
   | Reply_auth_integrations of
@@ -1009,7 +1016,7 @@ type t =
   | Tick of { wall_unix : float }
   | Server_health_result of {
       epoch : Epoch.t;
-      result : (Wire_common.server_health, http_error) result;
+      result : (Wire_common.server_health, startup_probe_error) result;
     }
   | Server_start_result of (unit, string) result
   | Http_reply of { epoch : Epoch.t; reply : http_reply }

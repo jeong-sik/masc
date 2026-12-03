@@ -44,12 +44,12 @@ val maybe_recheck_auth : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
     authenticated session, subject to a cooldown. *)
 
 val recover_server_starting :
-  now:Clock.Mono.t -> Msg.http_error -> Model.t -> (Model.t * Cmd.t list) option
+  now:Clock.Mono.t -> Msg.startup_probe_error -> Model.t -> (Model.t * Cmd.t list) option
 (** Schedule a health retry for a startup refusal, or for a failure that
     waiting can still end while that server starts: a timeout, a dropped
-    connection, 5xx or 429. A protocol failure or a decode error returns
-    [None], as does any failure before a startup refusal was seen. [None]
-    leaves the error to the normal health or identity handler. *)
+    connection, retryable 5xx or 429. Use the advertised retry delay when
+    available. Authorization-zone, protocol and decode errors go to the
+    normal health or identity handler. *)
 
 val server_starting_retry_deadline : Model.t -> Clock.Mono.t option
 (** Next health retry during startup, or [None] when no retry is scheduled. *)

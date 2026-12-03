@@ -1156,8 +1156,8 @@ let test_health_anon_fallback_and_explicit_token_override () =
                 match ep.credential with
                 | Http_client.Bearer_token _ | Http_client.Session_cookie _ ->
                     Error
-                      (Msg.Http_error
-                         { status; body = "denied"; api_error = None })
+                      (Msg.startup_probe_error
+                         (Msg.Http_error { status; body = "denied"; api_error = None }))
                 | Http_client.No_credential -> Ok public_health)
           in
           let lbl = Printf.sprintf "HTTP %d with %s" status cred_lbl in
@@ -1193,7 +1193,9 @@ let test_health_anon_fallback_and_explicit_token_override () =
       (Http_client.with_credential base_ep Http_client.No_credential)
       ~fetch:(fun _ ->
         incr anon_calls;
-        Error (Msg.Http_error { status = 401; body = "unauth"; api_error = None }))
+        Error
+          (Msg.startup_probe_error
+             (Msg.Http_error { status = 401; body = "unauth"; api_error = None })))
   in
   Alcotest.(check int) "anon 401 calls fetch once (no loop)" 1 !anon_calls;
   Alcotest.(check bool) "anon 401 returns Error" true (Result.is_error res_anon_401);
@@ -1202,13 +1204,15 @@ let test_health_anon_fallback_and_explicit_token_override () =
   ignore
     (Cmd_executor.fetch_health_with_anon_fallback base_ep ~fetch:(fun _ ->
          incr err500_calls;
-         Error (Msg.Http_error { status = 500; body = "oops"; api_error = None })));
+         Error
+           (Msg.startup_probe_error
+              (Msg.Http_error { status = 500; body = "oops"; api_error = None }))));
   Alcotest.(check int) "HTTP 500 calls fetch once" 1 !err500_calls;
   let transport_calls = ref 0 in
   ignore
     (Cmd_executor.fetch_health_with_anon_fallback base_ep ~fetch:(fun _ ->
          incr transport_calls;
-         Error (Msg.Transport Health.Timeout)));
+         Error (Msg.startup_probe_error (Msg.Transport Health.Timeout))));
   Alcotest.(check int) "Transport error calls fetch once" 1 !transport_calls;
 
   (* 5. Live loopback Cmd_executor:
@@ -1754,7 +1758,7 @@ let test_account_and_host_credentials () =
           Alcotest.(check bool) "foreign loopback stays unauthenticated on the host API"
             true
             (match await_msg bus_a whoami_pred with
-             | Error (Msg.Http_error { status = 401; _ }) -> true
+             | Error { error = Msg.Http_error { status = 401; _ }; _ } -> true
              | Ok _ | Error _ -> false);
           Alcotest.(check (list (triple string (option string) (option string))))
             "foreign loopback never sends discovered admin.token"
@@ -1787,7 +1791,7 @@ let test_account_and_host_credentials () =
           let signed_out = await_msg bus_b whoami_pred in
           Alcotest.(check bool) "expired account stays signed out" true
             (match signed_out with
-             | Error (Msg.Http_error { status = 401; _ }) -> true
+             | Error { error = Msg.Http_error { status = 401; _ }; _ } -> true
              | Ok _ | Error _ -> false);
           Alcotest.(check bool) "neither probe exchanges the local key" false
             (List.exists (fun (_, path, _, _) -> path = "/api/v1/auth/local-login") !seen_requests);
@@ -1915,7 +1919,7 @@ let test_account_and_host_credentials () =
           get Cmd.Get_auth_whoami;
           Alcotest.(check bool) "an account probe stays failed on the host API" true
             (match await_msg bus_b whoami_pred with
-             | Error (Msg.Http_error { status = 404; _ }) -> true
+             | Error { error = Msg.Http_error { status = 404; _ }; _ } -> true
              | Ok _ | Error _ -> false);
           Alcotest.(check (option (pair (option string) (option string))))
             "account whoami receives only the account credential"
@@ -3748,7 +3752,10 @@ let test_server_starting_retry_wakes_idle_app () =
   in
   let waiting, _ =
     Update.step ~now:(Clock.Mono.of_ns seen_ns) probing
-      (Msg.Http_reply { epoch = probing.epoch; reply = Msg.Reply_auth_whoami (Error refusal) })
+      (Msg.Http_reply
+         { epoch = probing.epoch
+         ; reply = Msg.Reply_auth_whoami (Error (Msg.startup_probe_error refusal))
+         })
   in
   let tick_at now_ns =
     App.model_tick ~now_ns ~last_voice_tick_ns:0L ~voice_recording:false

@@ -226,7 +226,7 @@ let apply_resize ~now (m : Model.t) ~cols ~rows =
   | (Some _ | None), (Some _ | None) -> (next, [])
 
 let apply_server_health ~now (m : Model.t)
-    (result : (Wire_common.server_health, Msg.http_error) result) =
+    (result : (Wire_common.server_health, Msg.startup_probe_error) result) =
   match result with
   | Ok health ->
       let m =
@@ -298,10 +298,10 @@ let apply_server_health ~now (m : Model.t)
       in
       let probe_cmd = Cmd.Http_get { epoch = next.epoch; req = auth_probe_req } in
       (next, [ guard_cmd; sync_cmd; probe_cmd ])
-  | Error (Msg.Workspace_mismatch { expected_instance; observed_instance; message; _ }) ->
+  | Error { error = Msg.Workspace_mismatch { expected_instance; observed_instance; message; _ }; _ } ->
       Update_incident.handle_workspace_mismatch ~now ~expected:expected_instance
         ~observed:observed_instance ~message m
-  | Error (Msg.Transport Health.Connect_refused as err) ->
+  | Error { error = Msg.Transport Health.Connect_refused as err; _ } ->
       let m = { m with server_starting = None } in
       let freshness = { m.freshness with server_offline = true } in
       let nav =
@@ -322,7 +322,7 @@ let apply_server_health ~now (m : Model.t)
         in
         ({ m1 with server_identity }, [ Cmd.Start_local_server ])
       else (m1, [])
-  | Error (Msg.Http_error { status = (401 | 403); _ } as err) ->
+  | Error { error = Msg.Http_error { status = (401 | 403); _ } as err; _ } ->
       let detail = Msg.http_error_detail err in
       let context = Say.make ~ko:"서버 헬스 확인" ~en:"Server health check" in
       let summary =
@@ -339,16 +339,19 @@ let apply_server_health ~now (m : Model.t)
       Update_session.apply_auth_session_transition ~now ~next_session
         { m with incidents }
   | Error
-      (( Msg.Transport
-           ( Health.Timeout
-           | Health.Timeout_detail _
-           | Health.Http_status _
-           | Health.Stream_eof
-           | Health.Protocol_error _
-           | Health.Other_io _ )
-       | Msg.Http_error _
-       | Msg.Decode_error _ ) as err) ->
-      (match Update_session.recover_server_starting ~now err m with
+      ({ error =
+           ( Msg.Transport
+               ( Health.Timeout
+               | Health.Timeout_detail _
+               | Health.Http_status _
+               | Health.Stream_eof
+               | Health.Protocol_error _
+               | Health.Other_io _ )
+           | Msg.Http_error _
+           | Msg.Decode_error _ ) as err
+       ; _
+       } as failure) ->
+      (match Update_session.recover_server_starting ~now failure m with
        | Some recovery -> recovery
        | None ->
            let recorded, cmds =

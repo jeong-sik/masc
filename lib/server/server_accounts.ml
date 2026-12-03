@@ -128,14 +128,15 @@ let liveness (_ : Httpun.Request.t) reqd =
    and invitation pages do not read it. The reason names paths
    of the server, so the probe says only that the server is not ready. *)
 let readiness ~engine zone (_ : Httpun.Request.t) reqd =
-  let not_ready () =
+  let not_ready ?extra_headers () =
     Http.Response.json_value
       ~status:`Service_unavailable
+      ?extra_headers
       (`Assoc [ "ready", `Bool false ])
       reqd
   in
   if not (Eio.Promise.is_resolved engine)
-  then not_ready ()
+  then not_ready ~extra_headers:Server_auth.not_initialized_headers ()
   else (
     match Authz_zone.read zone with
     | Ok (_ : Authz_zone.trusted) ->

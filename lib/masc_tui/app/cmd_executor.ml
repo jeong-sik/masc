@@ -250,7 +250,7 @@ let msg_error_of_http = function
           observed_workspace_sha256;
           message;
         }
-  | Http_client.Http_error { status; body; api_error } ->
+  | Http_client.Http_error { status; body; api_error; _ } ->
       Msg.Http_error { status; body; api_error }
   | Http_client.Decode_error msg -> Msg.Decode_error msg
 
@@ -952,6 +952,19 @@ let fetch_and_decode_get_with_endpoint ~timeout_sec t ep ~path ~decode =
   | Error err -> Error (msg_error_of_http err)
   | Ok raw -> decode_raw_json t ~decode raw
 
+let fetch_startup_probe ~timeout_sec t ep ~path ~decode =
+  match Http_client.get_raw ~io:t.io ~clock:t.clock ~timeout_sec ep ~path with
+  | Error err ->
+      let retry_after_s =
+        match err with
+        | Http_client.Http_error { retry_after_s; _ } -> retry_after_s
+        | Http_client.Transport _ | Http_client.Workspace_mismatch _ | Http_client.Decode_error _ ->
+            None
+      in
+      Error (Msg.startup_probe_error ?retry_after_s (msg_error_of_http err))
+  | Ok raw ->
+      Result.map_error (fun err -> Msg.startup_probe_error err) (decode_raw_json t ~decode raw)
+
 let fetch_and_decode_get ~timeout_sec t ~path ~decode =
   fetch_and_decode_get_with_endpoint ~timeout_sec t (Atomic.get t.endpoint)
     ~path ~decode
@@ -972,7 +985,7 @@ let personal_memory_read ~timeout_sec t ~keeper ~path =
       (Atomic.get t.endpoint) ~path
   with
   | Ok response -> read ~status:response.status ~body:response.body
-  | Error (Http_client.Http_error { status; body; api_error = _ }) ->
+  | Error (Http_client.Http_error { status; body; _ }) ->
       read ~status ~body
   | Error (Http_client.Transport err) ->
       Msg.Route_answered (Error (Wire_personal_memory.Unreachable err))
@@ -1005,7 +1018,7 @@ let personal_memory_retraction ~timeout_sec t ~path ~body request =
         (Atomic.get t.endpoint) ~path
     with
     | Ok response -> read ~status:response.status ~body:response.body
-    | Error (Http_client.Http_error { status; body; api_error = _ }) ->
+    | Error (Http_client.Http_error { status; body; _ }) ->
         read ~status ~body
     | Error (Http_client.Transport err) -> unanswered err
     | Error (Http_client.Decode_error _) ->
@@ -1027,7 +1040,8 @@ let personal_memory_retraction ~timeout_sec t ~path ~body request =
   | exception (Io_domain.Closed as ex) -> raise ex
   | exception ex -> unanswered (Health.Other_io (Printexc.to_string ex))
 
-let http_credential_rejected = function
+let http_credential_rejected ({ error; _ } : Msg.startup_probe_error) =
+  match error with
   | Msg.Http_error { status; _ } -> status = 401 || status = 403
   | Msg.Transport _ | Msg.Decode_error _ | Msg.Workspace_mismatch _ -> false
 
@@ -1459,7 +1473,7 @@ let rec execute_get t ~epoch req =
             refresh_discovered_credential t;
             let ep = account_endpoint t in
             let fetch_health probe_ep =
-              fetch_and_decode_get_with_endpoint ~timeout_sec t probe_ep
+              fetch_startup_probe ~timeout_sec t probe_ep
                 ~path ~decode:Wire_common.decode_server_health
             in
             let auth_rejected = ref false in
@@ -1510,15 +1524,16 @@ let rec execute_get t ~epoch req =
         | Cmd.Get_host_identity ->
             let missing_identity =
               Error
-                (Msg.Http_error
-                   { status = 401; body = "Host identity is absent"; api_error = None })
+                (Msg.startup_probe_error
+                   (Msg.Http_error
+                      { status = 401; body = "Host identity is absent"; api_error = None }))
             in
             let result =
               match host_endpoint t with
               | None -> missing_identity
               | Some ep -> (
                   match
-                    fetch_and_decode_get_with_endpoint ~timeout_sec t ep ~path
+                    fetch_startup_probe ~timeout_sec t ep ~path
                       ~decode:Wire_common.decode_host_identity
                   with
                   | Ok (Some identity) -> Ok identity
@@ -1528,23 +1543,17 @@ let rec execute_get t ~epoch req =
             Msg.Http_reply { epoch; reply = Msg.Reply_auth_whoami result }
         | Cmd.Get_auth_whoami ->
             let whoami () =
-              fetch_and_decode_get_with_endpoint ~timeout_sec t (account_endpoint t)
+              fetch_startup_probe ~timeout_sec t (account_endpoint t)
                 ~path ~decode:Wire_common.decode_auth_whoami
             in
             let initial = whoami () in
             let final_result =
               match initial with
-              | Error (Msg.Http_error { status = 401; _ }) -> (
+              | Error { error = Msg.Http_error { status = 401; _ }; _ } -> (
                   match refresh_local_session_via_login t with
                   | Ok _ -> whoami ()
                   | Error _ -> initial)
-              | Ok _
-              | Error
-                  ( Msg.Http_error _
-                  | Msg.Transport _
-                  | Msg.Decode_error _
-                  | Msg.Workspace_mismatch _ ) ->
-                  initial
+              | Ok _ | Error _ -> initial
             in
             let reply = Msg.Reply_auth_whoami final_result in
             Msg.Http_reply { epoch; reply }

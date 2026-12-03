@@ -31,6 +31,7 @@ let api_error_other_code = function
       | Wire_common.Workspace_mismatch
       | Wire_common.Workspace_precondition_failed
       | Wire_common.Server_booting
+      | Wire_common.Authorization_zone_uncertain
       | Wire_common.Validation_failed
       | Wire_common.Sandbox_probe_pending | Wire_common.Store_unavailable ->
           None)
@@ -532,14 +533,15 @@ let apply_http_reply ~now (m : Model.t) reply =
           }
       in
       apply_auth_session_transition ~now ~next_session m
-  | Msg.Reply_auth_whoami (Error (Msg.Workspace_mismatch _ as err)) ->
+  | Msg.Reply_auth_whoami (Error { error = Msg.Workspace_mismatch _ as err; _ }) ->
       record_http_incident ~now ~source:Health.Source_client_http
         ~context:(Say.make ~ko:"서버 신원 확인" ~en:"Server identity check")
         err m
   | Msg.Reply_auth_whoami
       (Error
-         ((Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _) as err)) -> (
-      match Update_session.recover_server_starting ~now err m with
+         ({ error = (Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _) as err; _ }
+           as failure)) -> (
+      match Update_session.recover_server_starting ~now failure m with
       | Some recovery -> recovery
       | None ->
           let auth_methods = Rbac.auth_methods_of_session m.auth_session in

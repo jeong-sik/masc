@@ -4,16 +4,31 @@ import { authSession, currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl, 
 import { observerConnected } from './observer'
 import { decodeReadiness, serverBoot, setServerBoot, type ServerBoot } from './server-boot'
 
-/** The server's own Retry-After on a start refusal is one second. */
+/** Retry cadence when the probe provides no usable Retry-After. */
 export const SERVER_BOOT_POLL_MS = 1_000
 export const SERVER_BOOT_PROBE_TIMEOUT_MS = 3_000
 
 const READINESS_PATH = '/health/ready'
+const MAX_TIMEOUT_MS = 2 ** 31 - 1
+
+type ServerBootProbe = { boot: ServerBoot; retryAfterMs?: number }
+
+function retryAfterMs(header: string | null): number | undefined {
+  const value = header?.trim()
+  if (!value) return undefined
+  if (/^\d+$/.test(value)) {
+    const delay = Number(value) * 1_000
+    return Number.isSafeInteger(delay) ? delay : undefined
+  }
+  const deadline = Date.parse(value)
+  if (!Number.isFinite(deadline) || new Date(deadline).toUTCString() !== value) return undefined
+  return Math.max(0, deadline - Date.now())
+}
 
 export async function probeServerBoot(
   fetchImpl: typeof fetch = globalThis.fetch,
   lifecycle?: AbortSignal,
-): Promise<ServerBoot> {
+): Promise<ServerBootProbe> {
   try {
     const timeout = AbortSignal.timeout(SERVER_BOOT_PROBE_TIMEOUT_MS)
     const response = await fetchImpl(resolveWorkspaceUrl(READINESS_PATH), {
@@ -24,11 +39,18 @@ export async function probeServerBoot(
       signal: lifecycle ? AbortSignal.any([lifecycle, timeout]) : timeout,
     })
     const body: unknown = await response.json().catch(() => null)
-    return decodeReadiness(response.status, body)
+    const boot = decodeReadiness(response.status, body)
+    if (response.status === 429 || boot.kind === 'booting' || boot.kind === 'not_ready') {
+      const delay = retryAfterMs(response.headers.get('Retry-After'))
+      if (delay !== undefined) return { boot, retryAfterMs: delay }
+    }
+    return { boot }
   } catch (cause) {
     return {
-      kind: 'unreachable',
-      reason: cause instanceof Error ? cause.message : String(cause),
+      boot: {
+        kind: 'unreachable',
+        reason: cause instanceof Error ? cause.message : String(cause),
+      },
     }
   }
 }
@@ -51,17 +73,23 @@ export function startServerBootWatch(): () => void {
     const requestEpoch = currentSessionEpoch()
     const controller = new AbortController()
     request = controller
-    void probeServerBoot(globalThis.fetch, controller.signal).then((next) => {
+    void probeServerBoot(globalThis.fetch, controller.signal).then(({ boot, retryAfterMs }) => {
       if (controller.signal.aborted || !isEpochCurrent(requestEpoch)) return
-      setServerBoot(next)
+      setServerBoot(boot)
       if (request !== controller) return
       request = undefined
-      if (next.kind === 'serving' || next.kind === 'degraded') return
-      timer = setTimeout(() => {
-        timer = undefined
-        probe()
-      }, SERVER_BOOT_POLL_MS)
+      if (boot.kind === 'serving' || boot.kind === 'degraded') return
+      scheduleProbe(retryAfterMs ?? SERVER_BOOT_POLL_MS)
     })
+  }
+
+  const scheduleProbe = (delayMs: number) => {
+    const intervalMs = Math.min(delayMs, MAX_TIMEOUT_MS)
+    timer = setTimeout(() => {
+      timer = undefined
+      if (intervalMs < delayMs) scheduleProbe(delayMs - intervalMs)
+      else probe()
+    }, intervalMs)
   }
 
   const unsubscribe = effect(() => {

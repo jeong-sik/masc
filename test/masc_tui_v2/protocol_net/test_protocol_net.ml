@@ -2084,9 +2084,30 @@ let test_sse_hub_and_http_client () =
   check_refused ~status:409
     ~body:{|{"error_code":"workspace_precondition_failed","error":"workspace precondition failed","code":"workspace_precondition_failed"}|}
     Wire_common.Workspace_precondition_failed;
-  check_refused ~status:503
-    ~body:{|{"error":"server is starting","code":"server_booting"}|}
-    Wire_common.Server_booting;
+  let boot_body = {|{"error":"server is starting","code":"server_booting"}|} in
+  check_refused ~status:503 ~body:boot_body Wire_common.Server_booting;
+  let accounts_body =
+    {|{"error":"The server cannot read its accounts right now.","code":"authorization_zone_uncertain"}|}
+  in
+  check_refused ~status:503 ~body:accounts_body Wire_common.Authorization_zone_uncertain;
+  let check_header label headers expected =
+    Alcotest.(check (option (float 0.0))) label expected
+      (Http_client.retry_after_of_headers ~now:784111677.0 headers)
+  in
+  check_header "delay-seconds" [ "Retry-After", " 4 " ] (Some 4.0);
+  check_header "HTTP-date" [ "rEtRy-AfTeR", "Sun, 06 Nov 1994 08:49:37 GMT" ] (Some 100.0);
+  check_header "duplicate header" [ "Retry-After", "4"; "retry-after", "5" ] None;
+  check_header "invalid value" [ "Retry-After", "-1" ] None;
+  let check_retry status body expected =
+    match Http_client.classify_response ~retry_after_s:4.0 ep ~status ~body with
+    | Error (Http_client.Http_error { retry_after_s; _ }) ->
+        Alcotest.(check (option (float 0.0))) "retains only startup retry hints" expected retry_after_s
+    | Error (Http_client.Transport _ | Http_client.Workspace_mismatch _ | Http_client.Decode_error _)
+    | Ok _ -> Alcotest.fail "expected an HTTP error"
+  in
+  check_retry 503 boot_body (Some 4.0);
+  check_retry 429 "" (Some 4.0);
+  check_retry 503 accounts_body None;
   match Http_client.classify_response ep ~status:409 ~body:body_409 with
   | Error
       (Http_client.Workspace_mismatch

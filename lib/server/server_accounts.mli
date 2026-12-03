@@ -71,6 +71,7 @@
     - [GET /health/ready]: [{"ready": true}] once the engine is ready and
       while a decision can rest on the authorization zone
       ({!Authz_zone.read}), and a 503 with [{"ready": false}] otherwise.
+      While the engine starts, the 503 includes [Retry-After].
       While the engine starts the routes of a person answer; while the zone
       cannot be trusted each of them that reads it is a 503 too, and the
       home and invitation pages, which do not read it, answer.

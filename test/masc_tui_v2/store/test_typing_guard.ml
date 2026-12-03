@@ -322,7 +322,7 @@ let server_offline (m : Model.t) =
     (step m
        (Msg.Server_health_result
           { epoch = m.epoch
-          ; result = Error (Msg.Transport Health.Connect_refused)
+          ; result = Error (Msg.startup_probe_error (Msg.Transport Health.Connect_refused))
           }))
 
 let test_a_form_waiting_for_its_reply_takes_no_typed_key () =

@@ -456,30 +456,32 @@ remote_endpoint = "build-box"
 (* One call names where it runs. The Keeper's own endpoint is the answer when
    the call names nothing; any other registered endpoint resolves by name,
    with no list of Keepers allowed to use it. The two refusals are a name the
-   registry does not declare and another Keeper's [private_home] account, and
-   both are decided from files alone. *)
+   registry does not declare and a private account without unique ownership,
+   and both are decided from files alone. *)
+let save_call_endpoint_home ~base_path name home =
+  let path = Filename.concat base_path (".masc/config/keepers/" ^ name ^ ".toml") in
+  save path
+    (Printf.sprintf
+       "[keeper]\ninstructions = \"remote test keeper\"\nsandbox_profile = \"remote_ssh\"\nremote_endpoint = %S\n"
+       home)
+;;
+
 let call_endpoint_fixture () =
   let base_path = temp_dir () in
   let keepers_dir = Filename.concat base_path ".masc/config/keepers" in
   Fs_compat.mkdir_p keepers_dir;
-  let keeper name home =
-    save
-      (Filename.concat keepers_dir (name ^ ".toml"))
-      (Printf.sprintf
-         "[keeper]\ninstructions = \"remote test keeper\"\nsandbox_profile = \"remote_ssh\"\nremote_endpoint = %S\n"
-         home)
-  in
-  keeper "keeper-a" "build-box";
-  keeper "keeper-b" "solo-box";
+  save_call_endpoint_home ~base_path "keeper-a" "build-box";
+  save_call_endpoint_home ~base_path "keeper-b" "solo-box";
   (* [Exec_ssh_endpoint.to_toml] renders one endpoint with its parent
-     tables, and a file that repeats [exec] does not parse, so three
-     endpoints in one file are written as three leaf tables. *)
+     tables, and a file that repeats [exec] does not parse, so these
+     endpoints in one file are written as leaf tables. *)
   let table (endpoint : Exec_ssh_endpoint.t) =
     Printf.sprintf
-      "[exec.ssh.endpoints.%s]\nhost = %S\nuser = %S\nremote_root = %S\nprivate_home = %b\n"
+      "[exec.ssh.endpoints.%s]\nhost = %S\nuser = %S\nport = %d\nremote_root = %S\nprivate_home = %b\n"
       endpoint.name
       endpoint.host
       endpoint.user
+      endpoint.port
       endpoint.remote_root
       endpoint.private_home
   in
@@ -492,6 +494,8 @@ let call_endpoint_fixture () =
           [ endpoint
           ; { endpoint with name = "mac-builder"; host = "mac.example"; user = "builder" }
           ; { endpoint with name = "solo-box"; host = "solo.example"; private_home = true }
+          ; { endpoint with name = "solo-alias"; host = "SOLO.EXAMPLE" }
+          ; { endpoint with name = "other-port"; host = "solo.example"; port = 2222 }
           ]));
   base_path
 ;;
@@ -606,6 +610,40 @@ let test_a_call_cannot_name_an_unknown_or_private_endpoint () =
     (starts_with
        ~prefix:"unavailable: remote_ssh_endpoint_missing: "
        (refusal ~keeper_name:"keeper-c" "mac-builder"))
+;;
+
+let test_private_account_requires_one_declared_owner () =
+  let base_path = call_endpoint_fixture () in
+  let resolve ~keeper_name ~requested =
+    Keeper_sandbox_ssh.resolve_call_endpoint ~base_path ~keeper_name ~requested
+  in
+  let check_refused message = function
+    | Error (Keeper_sandbox_ssh.Endpoint_refused _) -> ()
+    | Ok _ | Error (Keeper_sandbox_ssh.Endpoint_unavailable _) -> fail message
+  in
+  (match resolve ~keeper_name:"keeper-b" ~requested:(Some "solo-alias") with
+   | Ok selected -> check string "the owner can select an alias" "solo-alias" selected.name
+   | Error _ -> fail "the sole owner should be admitted");
+  (match resolve ~keeper_name:"keeper-a" ~requested:(Some "other-port") with
+   | Ok selected -> check string "a different port is an independent account" "other-port" selected.name
+   | Error _ -> fail "the independent shared account should be admitted");
+  check_refused "a private account stays private through an alias"
+    (resolve ~keeper_name:"keeper-a" ~requested:(Some "solo-alias"));
+  save_call_endpoint_home ~base_path "keeper-c" "solo-alias";
+  check_refused "ambiguous ownership also refuses the default home"
+    (resolve ~keeper_name:"keeper-b" ~requested:None);
+  check_refused "ambiguous ownership refuses either alias"
+    (resolve ~keeper_name:"keeper-c" ~requested:(Some "solo-box"));
+  save_call_endpoint_home ~base_path "keeper-b" "build-box";
+  save_call_endpoint_home ~base_path "keeper-c" "build-box";
+  check_refused "an account without a home owner is unavailable to callers"
+    (resolve ~keeper_name:"keeper-a" ~requested:(Some "solo-box"));
+  save_call_endpoint_home ~base_path "keeper-b" "solo-box";
+  save (Filename.concat base_path ".masc/config/keepers/keeper-c.toml") "[keeper\n";
+  (match resolve ~keeper_name:"keeper-b" ~requested:None with
+   | Error (Keeper_sandbox_ssh.Endpoint_unavailable _) -> ()
+   | Ok _ | Error (Keeper_sandbox_ssh.Endpoint_refused _) ->
+     fail "incomplete declarations cannot prove private ownership")
 ;;
 
 (* Unchanged bytes are parsed once: the second read answers with the list
@@ -825,6 +863,8 @@ let () =
               test_a_call_names_another_registered_endpoint
           ; test_case "a call cannot name an unknown or private endpoint" `Quick
               test_a_call_cannot_name_an_unknown_or_private_endpoint
+          ; test_case "a private account requires one declared owner" `Quick
+              test_private_account_requires_one_declared_owner
           ; test_case "a named endpoint refuses delegated tools before preflight" `Quick
               test_named_endpoint_refuses_delegation_before_preflight
           ; test_case "unsafe typed destination rejected before side effects"

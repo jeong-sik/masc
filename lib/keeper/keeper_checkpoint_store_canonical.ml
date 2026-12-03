@@ -69,8 +69,9 @@ let load_canonical_bytes_strict path =
   match Eio_guard.run_in_systhread ~label:"checkpoint-read" read with
   | Ok content -> Ok content
   | Error _ as error -> error
-  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-  | exception exn -> Error (Io_error (Printexc.to_string exn))
+  | exception exn ->
+    Llm_provider.Reserved_exn.reraise_if_reserved exn;
+    Error (Io_error (Printexc.to_string exn))
 
 (* What a save needs from the canonical: the head alone, no message object.
    From the summary while it describes the file, otherwise from a parse of

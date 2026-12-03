@@ -101,8 +101,9 @@ let prune_in_current_thread ~(session_dir : string) ~(retained : int) : (string 
            Sys.remove path;
            None
          with
-         | Eio.Cancel.Cancelled _ as e -> raise e
-         | exn -> Some (path, Printexc.to_string exn))
+         | exn ->
+           Llm_provider.Reserved_exn.reraise_if_reserved exn;
+           Some (path, Printexc.to_string exn))
 
 let report_prune_failures failures =
   List.iter
@@ -141,8 +142,9 @@ let hardlink_and_prune_agent_core_history
           Unix.link canonical_path snapshot_path;
           Ok ()
         with
-        | Eio.Cancel.Cancelled _ as e -> raise e
-        | exn -> Error (Printexc.to_string exn)
+        | exn ->
+          Llm_provider.Reserved_exn.reraise_if_reserved exn;
+          Error (Printexc.to_string exn)
     in
     match link_result with
     | Error _ as error -> error, []

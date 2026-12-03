@@ -458,13 +458,19 @@ let test_person_side_table () =
                  (Runtime_quota_window.scope_equal restored_scope)
                  (Runtime_provider_usage_window.recorded_scopes ()));
             (* An operator HTTP runtime keeps its usage read: the read still
-               asks [authorize_api] for the operator's key. *)
+               asks [authorize_api] for the operator's key. usage-read needs a
+               declared credential; the variable is unset, which builds the
+               runtime with an empty key. *)
             (match
                Runtime_toml.parse_string
                  {|
 [providers.metered]
 protocol = "openai-compatible-http"
 endpoint = "https://127.0.0.1/v1"
+
+[providers.metered.credentials]
+type = "env"
+key = "MASC_SIDE_TABLE_METERED_KEY"
 
 [providers.metered.usage-read]
 shape = "kimi-coding-usages"

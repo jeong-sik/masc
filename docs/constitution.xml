@@ -179,7 +179,6 @@
 
     <candle note="Candle 은 Goal 완료에 대한 keeper 의 보상 화폐다.">
       <rule>원장(candle-ledger.jsonl)에는 사실만 덧붙인다. 잔액은 원장을 읽어 계산한 값이다.</rule>
-      <rule>Candle 로 살 수 있는 것은 초상화 장신구뿐이다. 도구, 스킬, 모델, 예산은 사지 못한다.</rule>
       <rule>잔액은 시간이 지나면 지수적으로 줄어든다. 반감기는 설정이 정한다.</rule>
     </candle>
 

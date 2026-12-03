@@ -3,7 +3,7 @@ rfc: "main-domain-scheduler-latency"
 title: "Main domain scheduler latency: measure it, then remove what makes it wait"
 status: Draft
 created: 2026-09-05
-updated: 2026-11-11
+updated: 2026-12-03
 author: vincent
 related: ["0204", "0239", "0302"]
 ---
@@ -334,7 +334,7 @@ live 3.59 → 4.06 GB(4분에 +0.47 GB). 힙 루트: `exact_lane_runs` 564 MB(�
 #### 판정
 
 - 8.5 의 "P4a 뒤 −20%, P4b 뒤 −25%" 는 같은 작업량을 가정한 기대치였고, 이 창으로는 판정할 수 없다. 사이트 단위 효과는 확인됐고 되돌릴 근거는 없다.
-- 총량은 줄지 않았다. 나머지가 크고, 그 가운데 가장 큰 덩어리는 **턴 시작 재로드**다: 디코드 8.2 + 읽기 3.8 + 측정용 재직렬화 5.0 = 17 GB/4분. 메시지 레코드가 턴마다 디스크에서 다시 태어나므로 물리 동일성 메모도 턴을 넘겨 살 수 없다. P4b 2단계(마지막으로 쓴 값을 identity 가 같으면 재사용)가 이 셋을 한꺼번에 없앤다. 그 전제인 코덱 왕복 동일성은 실제 체크포인트로 시험한다.
+- 총량은 줄지 않았다. 나머지가 크고, 그 가운데 가장 큰 덩어리는 **턴 시작 재로드**다: 디코드 8.2 + 읽기 3.8 + 측정용 재직렬화 5.0 = 17 GB/4분. 메시지 레코드가 턴마다 디스크에서 다시 태어나므로 물리 동일성 메모도 턴을 넘겨 살 수 없다. 당시 P4b 2단계는 파일 identity 가 같으면 마지막으로 읽거나 쓴 값을 재사용했다. 그 lineage 캐시의 한계와 후속 설계는 [체크포인트 비용 RFC](RFC-keeper-checkpoint-cost-follows-what-a-turn-touches.md)에 기록한다.
 - 그다음: remote-path 2차식(#33329), 이벤트 큐 스냅샷 재읽기(3.3 GB — `snapshot_result` 가 registry 에 없는 키퍼마다·`durable_state_result` 가 매번 파일을 읽는다), 반응 원장 전체 스캔(2.1 GB), 귀속 안 된 19 GB(#33332 뒤 다시 읽는다).
 - live 가 기준선보다 1.2 GB 크고 4분에 0.47 GB 늘었지만, 세 번째 읽기(+7분 → +20분, 801초)에서 4.06 → 3.64 GB 로 내려왔다. 누수가 아니라 그 4분의 버스트다. 같은 13분의 할당은 453 MB/s 로 기준선 수준이고, 이 창의 상위는 `try_parse_json` 17.7 GB, masc 프레임 없음 20 GB, Yojson 쓰기 24 GB, `Dated_jsonl.recent_entry_of_line` 7.8 GB, 이벤트 큐 스냅샷 7.1 GB 순이다. `Keeper_remote_path.consume` 은 원격 lane 이 조용해지자 상위에서 빠졌다. 즉 4분 창의 848 MB/s 는 원격 lane 두 키퍼의 버스트였고, 스테디는 기준선과 같은 자리에서 조성만 바뀌었다.
 - 계기 한계 하나 더: `sites` 가 8,031 → 11,962 → 16,814 로 3분에 약 1천씩 는다. 이대로면 두 시간 안에 50,000 상한에 닿아 overflow 묶음이 다시 생긴다. 키 6 프레임 안에서 무엇이 갈리는지(Eio 프레임·클로저 줄 번호)는 보고서가 상위 30 만 주어 지금은 못 본다. 다음 읽기에서 `sites` 와 overflow 를 먼저 보고, 갈리면 키에서 Eio 프레임도 빼는 것을 검토한다.
@@ -444,7 +444,7 @@ memprof 상위(`try_parse_json`·`measure_message_bytes`·`gate_history_slice`·
 
 둘을 같이 한다. 둘 다 히스토리가 지금보다 몇 배 커져도 main 의 lag 가 그만큼 늘지 않게 하는 쪽이다.
 
-1. **직렬화와 sanitize 는 메시지가 히스토리에 들어올 때 한 번만.** 지금은 매 턴 전체 히스토리를 다시 JSON 으로 만들고 다시 UTF-8 검사한다. 메시지 레코드에 직렬화 결과를 붙여 두면 턴은 새 메시지 것만 만든다(P4b 2단계의 코덱 왕복 증명이 선행). sanitize 는 쓰기 시점에 한다. 읽을 때마다 검사하는 것은 경계 강제가 아니다.
+1. **직렬화와 sanitize 는 메시지가 히스토리에 들어올 때 한 번만.** 당시에는 매 턴 전체 히스토리를 다시 JSON 으로 만들고 다시 UTF-8 검사했다. 새 메시지만 직렬화하는 체크포인트 저장 계획은 [체크포인트 비용 RFC](RFC-keeper-checkpoint-cost-follows-what-a-turn-touches.md)의 S1 에서 다룬다. sanitize 는 쓰기 시점에 한다. 읽을 때마다 검사하는 것은 경계 강제가 아니다.
 2. **턴 조립(요청 본문·redaction·gate history)을 `Domain_pool` 로.** 턴 fiber 는 promise 를 기다리고 main 은 다른 fiber 를 돈다. HTTP 라우트가 `Domain_pool_ref` 로 이미 하는 방식이다. 넘기는 값은 불변 레코드와 문자열이어야 한다(#33353 의 도메인 간 mutex 규칙).
 
 `Fiber.yield` 를 더 자주 넣는 것은 하지 않는다. 계산량은 그대로이고 양보 지점을 손으로 고르는 것이라 히스토리가 커지면 다시 늘어난다.
@@ -909,35 +909,3 @@ P4v 는 앞의 것들과 종류가 다르다. 옮긴 게 아니라 **필요 없�
 - 고친 것: systhread 를 CPU pool 도메인에서 띄운다(`Domain_pool_ref.submit_cpu_or_inline` 안의 `run_in_systhread`). systhread 안이므로 `Fs_compat` 동기 경로와 store mutex 규칙은 그대로다.
 - 벤치: 같은 원장 사본을 한 번 검증하는 동안 main fiber 가 5 ms 씩 잔다(3회). 깨어나는 지연은 최악 8.7–16.0 ms → 1.1–1.8 ms, 평균 1.2–2.3 ms → 0.5–0.6 ms 다. 다른 일이 없는 프로세스라 live 보다 작게 나온다.
 - 남은 같은 종류: `Fs_compat.read_private_jsonl_*` 의 `Thread.create` 스레드도 부른 도메인 소속이다. 채팅 이벤트 기록(최대 36 MB)을 요청마다 통째로 읽고 줄을 나눈다. 같은 날 memprof 25분 창에서 `read_private_jsonl_rows_locked_with_io` 아래 메이저 힙 할당이 약 15 GB 였다.
-
-#### P4b 2단계 — 턴은 마지막에 쓰거나 읽은 파일의 디코드에서 시작한다 (2026-10-17)
-
-- 크기: 최근 24시간에 쓰인 canonical 체크포인트는 16개, 합계 958 MB 다. 가장 큰 것은 214 MB, 활성 keeper 하나는 118 MB(메시지 37,455개, 도구 결과 61.5 MB, thinking 36.2 MB)다. Memory OS RFC 는 모델에 보내는 창만 자르고 체크포인트는 전체 기록으로 둔다. 그래서 턴마다 하는 일이 히스토리 길이를 따라 자란다.
-- 할당: 2026-10-16 memprof 45분 창(전체 47.6 GB)에서 `Checkpoint_codec.of_string` 11.7 GB, 파일 읽기 3.8 GB 였다. 턴마다 새로 만들던 encoding memo 는 비어 있어서, 턴의 첫 저장은 히스토리 전체를 다시 인코딩했다.
-- 왕복 증명(8.5 P4b 가 2단계의 조건으로 둔 것): live 체크포인트 5개(60–214 MB)를 디코드한 값을 다시 인코딩하면 5개 모두 원래 바이트와 같았다. 다만 저장할 때 메모리에 있는 값은 디코드한 값과 다를 수 있다. wire 는 `ToolResult.json` 을 싣지 않는다.
-- 그래서 저장한 값을 재사용하지 않는다. 저장은 메시지마다 방금 쓴 바이트를 디코드한 레코드를 함께 만들고, 머리 필드도 자기 바이트에서 디코드해서, 쓴 바이트를 `of_string` 한 값을 돌려준다(`to_pieces_with_encoding_memo` 의 두 번째 값). `decode_current_json` 은 필드별로, 메시지는 `message_of_json` 을 배열에 대고 디코드하므로 조각의 디코드는 파일 전체의 디코드와 같다. 디코드하는 것은 새 메시지뿐이다.
-- 재시작이나 다른 쓰기 뒤의 턴은 파일을 읽는다. `of_string_with_encoding_memo` 는 `of_string` 처럼 디코드한 뒤, 메시지마다 저장 쪽 인코더로 다시 인코딩해 본다. 그 결과가 문서 안의 그 메시지 JSON 과 트리째 같을 때만(float 은 비트로, 필드는 순서대로) 그 레코드와 바이트를 memo 에 넣는다. 다른 빌드나 다른 writer 가 쓴 문서는 같은 메시지를 다른 바이트로 담을 수 있다(필드 순서, 인코더가 고쳐 쓰는 UTF-8). 그런 메시지와 저장 검사를 못 넘는 메시지는 빈 memo 일 때처럼 저장이 다시 인코딩한다. 그래서 읽은 뒤 첫 저장은 이 빌드의 인코더가 쓰는 바이트만 쓰고, 새 메시지와 그런 메시지만 인코딩한다.
-- 저장소: canonical 파일마다 lineage(그 memo, 파일이 담은 바이트의 디코드 값, 그 파일의 identity)를 둔다. keeper 의 저장(`save_agent_core_for_keeper`)은 쓴 값을, `load_agent_core_for_save`(keeper 턴과 official client host 의 거절 기록)는 읽은 값을 남긴다. 둘 다 keeper 이름을 받는다. 체크포인트의 `agent_name` 은 턴이 돈 런타임("agent_core-<runtime>")이라 같은 런타임의 keeper 끼리 겹치기 때문이다. 도구나 테스트의 저장(`save_agent_core_classified`)과 읽기만 하는 load(대시보드, Librarian, 상태 조회)는 아무것도 남기지 않는다. 어느 load 든 파일이 그 identity 이면 파일을 읽지 않고 그 값을 준다(`context` 는 복사본). identity 는 (device, inode, size, mtime) 이다. 저장은 rename 뒤에 경로를 stat 하지 않고, 쓴 파일의 fd 를 fsync 뒤에 fstat 해서 얻는다. rename 은 inode·size·mtime 을 바꾸지 않으므로 그 사이 다른 writer 가 경로를 바꿔도 이 값은 자기 파일에만 묶인다. ctime 은 넣지 않는다. 저장 직후 history 스냅샷이 canonical 파일에 hard link 를 걸어 ctime 을 바꾸기 때문이다.
-- 하네스: 113 MB 사본 4개에서 keeper 4개가 6턴씩 돈다(불러오기 → 메시지 둘 → 저장). 네 체크포인트의 `agent_name` 은 운영처럼 같은 런타임 이름이다. 서버와 같은 pool 과 minor heap 을 쓰고, main 도메인의 probe 가 5 ms 씩 잠들며 늦게 깬 시간을 잰다. 첫 턴 넷이 한꺼번에 도는 것이 서버 재시작이다.
-
-세 번씩 잰 범위다.
-
-| | main | 이 단계 |
-|---|---|---|
-| 재시작 첫 턴 불러오기 / 저장 | 992–1,587 / 945–1,321 ms | 1,907–2,076 / 492–724 ms |
-| 둘째 턴부터 불러오기 / 저장 | 954–1,068 / 948–1,052 ms | 0 / 224–356 ms |
-| probe p99 | 7.47–9.24 ms | 5.22–8.49 ms |
-| probe 최대 | 43–244 ms | 18–31 ms |
-| 100 ms 넘은 멈춤 | 0–2번 | 0번 |
-| 전체 시간 | 13.4–15.0 s | 5.7–6.4 s |
-| 최대 RSS | 10.9–11.9 GB | 4.1–4.5 GB |
-| 끝난 뒤 남은 힙 | 1 MB | 1,031 MB |
-
-재시작 첫 턴은 main 과 비슷하다. 불러오기가 메시지마다 인코딩해 보며 memo 를 채우느라 늘고, 그만큼 저장이 준다.
-
-- 턴마다 CAS 쓰기(`save_agent_core_if_source`, direct continuation 이 쓰는 경로)가 끼면, 다음 턴은 identity 가 맞지 않아 파일을 다시 읽고 검증하며 memo 를 채운다. 세 번씩 잰 전체 시간은 main 이 33.7–37.1 s, 이 단계가 34.8–39.4 s 로 비슷했다. probe 최대값은 main 이 50–181 ms, 이 단계가 106–322 ms 였고, 100 ms 를 넘긴 멈춤은 main 0–3번, 이 단계 1–4번이었다. 40 ms 를 넘긴 멈춤은 대부분 두 쪽이 똑같이 쓰는 CAS 경로 안에서 났지만, 이 경우의 꼬리는 이 단계가 조금 나쁘다.
-- 비용: lineage 는 디코드한 히스토리와 인코딩 문자열(GC 가 훑지 않는 문자열)을 든다. 하네스에서는 파일 크기의 2.28배였다(113 MB 4개에 1,031 MB). live 16개(958 MB)라면 약 2.2 GB 다. keeper 하나에 lineage 하나다. 새 trace 로 저장하면 같은 keeper 의 앞 것을 버리고, keeper 를 등록 해제하면 버린다.
-- 남은 것:
-  - CAS 경로는 문서 전체를 디코드하고 다시 인코딩한다(113 MB 에 약 3 s). lineage 를 쓰게 하면 이 비용과 다음 턴의 읽기가 없어진다.
-  - 같은 keeper 의 lineage 둘이 동시에 살아 있으면(턴 도중 trace 가 바뀔 때) 저장마다 서로를 버린다.
-  - `Librarian_continuity_snapshot.prefix_sha256`(같은 창 5.9 GB)과 `Keeper_official_client_host.measure_message_bytes`(3.65 GB)는 이 memo 의 바이트를 쓸 수 있다.

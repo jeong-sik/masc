@@ -411,21 +411,14 @@ let keepers_json
                         if not include_recent_activity
                         then ["recent_activity", `List []], Dashboard_projection_read.Complete
                         else
-                          let newest_lines = Result.map Keeper_status_metrics.lines_of_observation newest_metrics in
-                          match Keeper_status_metrics.recent_activity_lines config ~keeper_name:meta.name ~newest_lines with
-                          | lines ->
-                            let parsed, _ =
-                              Fs_compat.parse_jsonl_lines
-                                ~source:"operator_recent_keeper_metrics" lines
-                            in
-                            let rows = List.filter
-                                (fun json -> Option.is_some (Keeper_metrics_record.kind_of_json json))
-                                parsed
-                            in
-                            ["recent_activity", `List rows], Complete
-                          | exception ((Sys_error _ | End_of_file | Unix.Unix_error _) as exn) ->
+                          match
+                            Keeper_status_metrics.recent_activity_rows
+                              config ~keeper_name:meta.name ~newest_metrics
+                          with
+                          | Ok rows -> ["recent_activity", `List rows], Complete
+                          | Error detail ->
                             [], Partial (Printf.sprintf "Keeper %s recent activity: %s"
-                                            meta.name (Printexc.to_string exn))
+                                            meta.name detail)
                       in
                       dt_activity := Time_compat.now () -. t_act;
                       result

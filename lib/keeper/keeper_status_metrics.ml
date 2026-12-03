@@ -232,17 +232,22 @@ let latest_tool_audit_snapshot_from_files config ~keeper_name =
    and the metrics chart look at. One number, so the two share one fact. *)
 let recent_metrics_row_count = 120
 
+type metrics_views =
+  { tool_names : string list option Atomic.t
+  ; activity : Yojson.Safe.t list Weak.t option Atomic.t
+  }
+
 (* Those rows as text, oldest first. The store keeps them in memory in the
    process that writes the store, as it keeps the tool audit: every row
    appended moves the window by one. They are text and not JSON because 120
    parsed rows of 2.8 kB took four times the memory of their text. *)
-type newest_metrics_observation = string list * string list option Atomic.t
+type newest_metrics_observation = string list * metrics_views
 
 let newest_metrics_lines : newest_metrics_observation Dated_jsonl.fact =
   Dated_jsonl.last_lines_with_view
     ~name:"keeper_metrics_newest_lines"
     ~count:recent_metrics_row_count
-    ~make_view:(fun () -> Atomic.make None)
+    ~make_view:(fun () -> { tool_names = Atomic.make None; activity = Atomic.make None })
 
 let newest_metrics_observation config ~keeper_name =
   let store = Keeper_types_support.keeper_metrics_store config keeper_name in
@@ -325,7 +330,7 @@ let recent_tool_name_limit = 8
 let collect_recent_tool_names ?(limit = recent_tool_name_limit) lines =
   read_recent_tool_names ~limit ~on_malformed:(fun () -> ()) lines
 
-let recent_tool_names (lines, known) =
+let recent_tool_names (lines, { tool_names = known; _ }) =
   match Atomic.get known with
   | Some names -> names
   | None ->
@@ -345,11 +350,12 @@ let recent_tool_names (lines, known) =
 (* How many of those rows the recent activity of a Keeper row shows. *)
 let recent_activity_row_count = 5
 
+let last_activity_lines lines =
+  List.drop (max 0 (List.length lines - recent_activity_row_count)) lines
+
 (* The rows the recent activity shows, oldest first: the end of the kept
-   lines. [newest_lines] is what [newest_metrics_lines_result] answered for
-   the Keeper: a Keeper row asks that once and gives the answer to this
-   reader and to its tool audit. This reader shows the rows it can, so a
-   store the strict read refused is read as it was read before the lines
+   lines. [newest_lines] is the Keeper's strict read. This reader shows the
+   rows it can, so a store the strict read refused is read as it was before the lines
    were kept: its newest [recent_activity_row_count] rows, passing over a
    directory entry that is not the store's.
 
@@ -360,8 +366,38 @@ let recent_activity_row_count = 5
    row. *)
 let recent_activity_lines config ~keeper_name ~newest_lines =
   match newest_lines with
-  | Ok lines -> List.drop (max 0 (List.length lines - recent_activity_row_count)) lines
+  | Ok lines -> last_activity_lines lines
   | Error (_ : Dated_jsonl.read_error) ->
     Dated_jsonl.read_recent_lines
       (Keeper_types_support.keeper_metrics_store config keeper_name)
       recent_activity_row_count
+
+let parse_activity lines =
+  let parsed, malformed =
+    Fs_compat.parse_jsonl_lines ~source:"operator_recent_keeper_metrics" lines
+  in
+  let rows =
+    List.filter (fun json -> Option.is_some (Keeper_metrics_record.kind_of_json json)) parsed
+  in
+  rows, malformed
+
+let recent_activity_rows config ~keeper_name ~newest_metrics =
+  match newest_metrics with
+  | Ok (lines, views) ->
+    (match Option.bind (Atomic.get views.activity) (fun weak -> Weak.get weak 0) with
+     | Some rows -> Ok rows
+     | None ->
+       let rows, malformed = parse_activity (last_activity_lines lines) in
+       if malformed = 0 then begin
+         (* Only responses retain the trees. Publish a filled weak cell so
+            readers on other domains never race a writer to the same cell. *)
+         let weak = Weak.create 1 in
+         Weak.set weak 0 (Some rows);
+         Atomic.set views.activity (Some weak)
+       end;
+       Ok rows)
+  | Error error ->
+    (match recent_activity_lines config ~keeper_name ~newest_lines:(Error error) with
+     | lines -> Ok (fst (parse_activity lines))
+     | exception ((Sys_error _ | End_of_file | Unix.Unix_error _) as exn) ->
+       Error (Printexc.to_string exn))

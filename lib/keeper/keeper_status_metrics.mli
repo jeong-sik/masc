@@ -102,8 +102,7 @@ val recent_activity_lines :
   -> string list
 (** The text of the Keeper's newest {!recent_activity_row_count} metrics
     rows, oldest first: the end of [newest_lines], which is what
-    {!newest_metrics_lines_result} answered for the Keeper. A Keeper row asks
-    that once and gives the answer to this reader and to its tool audit.
+    {!newest_metrics_lines_result} answered for the Keeper.
 
     The recent activity shows the rows it can. When the strict read refused
     the store ([newest_lines] is an [Error]), those rows are read with
@@ -114,3 +113,14 @@ val recent_activity_lines :
 
     @raise Sys_error when one of those day files cannot be opened or read.
     @raise End_of_file when one of them is cut short while it is read. *)
+
+val recent_activity_rows :
+  Workspace.config
+  -> keeper_name:string
+  -> newest_metrics:(newest_metrics_observation, Dated_jsonl.read_error) result
+  -> (Yojson.Safe.t list, string) result
+(** The newest activity rows in display order. The roster and tool audit
+    share one {!newest_metrics_observation}. Successful rows can be reused
+    until the GC collects them. A strict read failure uses the lenient
+    five-row read of {!recent_activity_lines}. Malformed lines warn on every
+    visit. *)

@@ -170,6 +170,7 @@ let token_sample ~sw state req reqd =
 
 let add_routes ~sw router =
   router
+  |> Server_provider_dispatch_http.add_routes
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin)
        Sample.path (fun state _actor req reqd -> token_sample ~sw state req reqd)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)

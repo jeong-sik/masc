@@ -236,7 +236,7 @@ let parse_response raw =
 type origin = Same_origin | No_origin | Origin of string
 
 let dispatch ?(host = "127.0.0.1") ?(method_ = "GET") ?(origin = Same_origin)
-    ?(headers = []) router path =
+    ?(headers = []) ?body router path =
   Server_request_authority.with_current (authority_of host) (fun () ->
     let output = Buffer.create 256 in
     let connection =
@@ -255,17 +255,22 @@ let dispatch ?(host = "127.0.0.1") ?(method_ = "GET") ?(origin = Same_origin)
         | No_origin -> ""
         | Origin value -> "Origin: " ^ value ^ "\r\n"
     in
+    let body, headers = match body with
+      | None -> "", headers
+      | Some body ->
+          body, ("content-type", "application/json") :: ("content-length", string_of_int (String.length body)) :: headers in
     let extra_headers =
       List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers |> String.concat ""
     in
     let raw_request =
       Printf.sprintf
-        "%s %s HTTP/1.1\r\nHost: %s:8935\r\n%s%s\r\n"
+        "%s %s HTTP/1.1\r\nHost: %s:8935\r\n%s%s\r\n%s"
         method_
         path
         host
         origin
         extra_headers
+        body
     in
     let input =
       Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request
@@ -636,6 +641,77 @@ let test_memprof_query_identity_refusals () =
 (* RFC operator-quota-under-accounts §4.2: the operator's account usage and
    its history are admin reads, pinned at the registered routes rather than
    at the permission constant they share. *)
+let test_provider_dispatch_service_authority () =
+  with_authentication @@ fun ~base_path ~fx ~clock:_ ->
+  let saved = Runtime.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) @@ fun () ->
+  let config_path = Filename.concat base_path "dispatch-runtime.toml" in
+  Out_channel.with_open_bin config_path (fun oc -> output_string oc {|
+[runtime]
+default = "dispatch.test"
+[providers.dispatch]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+admission-account = "studio"
+[models.test]
+api-name = "test-model"
+max-context = 1024
+[dispatch.test]
+is-default = true
+max-concurrent = 1
+|});
+  (match Runtime.init_default ~config_path with Ok () -> () | Error e -> fail e);
+  Eio.Switch.run @@ fun sw ->
+  let router = Server_routes_http_routes_provider_runs.add_routes ~sw (Router.create ()) in
+  let prefix = "/api/v1/provider-dispatch/" in
+  let admin = Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx in
+  let service = Masc_test_rbac_fixture.service_headers fx.service_credential in
+  let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+  let post headers endpoint fields =
+    dispatch ~method_:"POST" ~headers ~body:(Yojson.Safe.to_string (`Assoc fields)) router (prefix ^ endpoint) in
+  let answer status response =
+    check int response.body status response.status;
+    check bool "responses cannot be reused from a cache" true (List.mem ("cache-control","no-store") response.headers);
+    Yojson.Safe.from_string response.body in
+  let field name json = Yojson.Safe.Util.(json |> member name |> to_string) in
+  let authority = answer 200 (post admin "authority" []) |> field "authority_id" in
+  let authority_field = "authority_id", `String authority in
+  let first_id = "01943243-5555-7000-8000-000000000001" in
+  let second_id = "01943243-5555-7000-8000-000000000002" in
+  let claim id = [authority_field; "call_id", `String id; "account", `String "studio";
+    "request_sha256", `String (String.make 64 'a');
+    "key_sha256", `String "60e05bd1b195af2f94112fa7197a5c88289058840ce7c6df9693756bc6250f55"] in
+  check int "service cannot provision" 403 (post service "authority" []).status;
+  check int "an ordinary worker cannot claim" 403 (post worker "claims" (claim first_id)).status;
+  check int "service starts without plan access" 403 (post service "claims" (claim first_id)).status;
+  let delegate permitted = post admin "delegations" [authority_field; "account", `String "studio";
+    "service_id", `String "fixture-service"; "permitted", `Bool permitted] in
+  ignore (answer 200 (delegate true));
+  check int "caller cannot set the capacity" 400
+    (post service "claims" (("max_concurrent", `Int 100) :: claim first_id)).status;
+  check string "first committed grant" "send_once"
+    (answer 201 (post service "claims" (claim first_id)) |> field "disposition");
+  check string "reconnect only receives its receipt" "existing"
+    (answer 200 (post service "claims" (claim first_id)) |> field "disposition");
+  check string "configured slot is still held" "at_capacity"
+    (answer 429 (post service "claims" (claim second_id)) |> field "error");
+  let held_path = prefix ^ "outstanding?authority_id=" ^ authority ^ "&account=studio" in
+  check int "a service cannot enumerate other holders" 403 (dispatch ~headers:service router held_path).status;
+  let inventory = answer 200 (dispatch ~headers:admin router held_path) in
+  check (list string) "operator can identify the blocked sender" ["service:fixture-service"]
+    (List.map (field "owner") Yojson.Safe.Util.(inventory |> member "outstanding" |> to_list));
+  ignore (answer 200 (delegate false));
+  check int "worker loses fresh admission on revoke" 403 (post service "claims" (claim second_id)).status;
+  let confirmation = [authority_field; "call_id", `String first_id; "settlement_key", `String (String.make 64 '0');
+                      "terminal_sha256", `String (String.make 64 'b')] in
+  check string "sender can settle its own outstanding call" "confirmed"
+    (answer 200 (post service "settlements" confirmation) |> field "state");
+  let path = prefix ^ "receipt?call_id=" ^ first_id ^ "&authority_id=" ^ authority in
+  let conditional = ("if-none-match","*") :: service in
+  check string "authenticated receipt always reads the stored state" "confirmed"
+    (answer 200 (dispatch ~headers:conditional router path) |> field "state")
+;;
+
 let test_operator_account_usage_routes_are_admin_only () =
   with_authentication @@ fun ~base_path:_ ~fx ~clock ->
   let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
@@ -1256,6 +1332,8 @@ let () =
             "multi-account RBAC: each kind answers like its wrapper by hand"
             `Quick
             test_typed_routes_answer_like_the_wrapper_by_hand
+        ; test_case "provider dispatch grants are scoped to a delegated service" `Quick
+            test_provider_dispatch_service_authority
         ; test_case "operator account usage routes are admin only" `Quick
             test_operator_account_usage_routes_are_admin_only
         ; test_case "Keeper costs recover from an unreadable inventory" `Quick

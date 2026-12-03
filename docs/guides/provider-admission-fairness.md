@@ -270,3 +270,92 @@ max-concurrent = 4
 - The admission wait record carries the catalog row in its provider field, so
   `masc:provider_admission:waited` no longer separates these accounts by
   provider.
+
+## Coordinating sends from separate hosts
+
+Cooperating workers can use one workspace server as their dispatch authority for
+a named host account. Its SQLite ledger lives on the authority's local disk.
+Workers speak HTTP to that server. The built-in Keeper, Exact and standalone
+sample transports currently use their process schedulers. To enforce an
+upstream plan's total, every sender of that plan must participate in the same
+authority.
+
+The workspace's local operator provisions the ledger with
+`POST /api/v1/provider-dispatch/authority` and body `{}`. The returned
+`authority_id` identifies this particular ledger. Pin that ID and the server's
+authenticated HTTPS origin in each participating worker. Provisioning a healthy
+authority returns its original ID.
+
+The authority keeps its call ledger in `provider-dispatch.sqlite3` and a
+separate commit witness in `provider-dispatch-witness.sqlite3`. Every changed
+grant, settlement or delegation advances a unique revision in both files in
+one SQLite rollback-journal transaction. A missing or mismatched revision
+disables dispatch, including when an older copy of either file has the same
+authority ID. Repair or preserve the pair while the authority is stopped.
+[SQLite multi-file transactions](https://www.sqlite.org/lang_attach.html)
+
+Resume with the same ID only when the recovered state includes **every
+committed grant, settlement and delegation change**. An intact current witness
+can verify a restored ledger. A full-volume rollback can rewind both files to
+the same old revision. When the last committed state of both is uncertain,
+keep all senders suspended. Use independent sender journals and upstream
+records to account for every prior grant, including grants missing from the
+backup. Keep dispatch suspended for any outstanding or unknown outcome. After
+all old sends have ended, archive the old pair, explicitly provision a new
+authority, reapply current delegations and update worker pins before resuming.
+
+Give a service access to one account using a local operator session and the
+normal CSRF and origin checks. The service must already have a MASC service
+credential. Only its public service ID is recorded in the delegation. Send this
+body to `POST /api/v1/provider-dispatch/delegations`.
+
+```json
+{"authority_id":"<authority UUIDv7>","account":"studio-plan","service_id":"render-worker","permitted":true}
+```
+
+A service authenticates its own calls with its existing MASC service credential.
+Setting `permitted` to `false` blocks fresh claims for that service and account.
+The sender can still inspect and settle its own earlier calls while authenticated.
+The local operator may also act as a sender. Only capped host bindings in the
+published runtime catalogue supply capacity for this API.
+
+1. Before one physical upstream POST, persist a new UUIDv7 `call_id`, the named
+   account, and a random 32-byte settlement key encoded as 64 lowercase hex
+   characters. Compute `key_sha256` over those 64 ASCII characters.
+   `request_sha256` binds the intended upstream operation and input. Use a
+   consistent encoding of the target, protocol and request content across reconnects.
+2. Submit the body below to `POST /api/v1/provider-dispatch/claims`. Only a
+   **201** with `disposition: "send_once"` and the matching authority, call ID,
+   account and request digest authorizes this sender to send once. A repeated
+   matching claim returns **200** with `disposition: "existing"` and the stored
+   receipt. A **429** with `error: "at_capacity"` leaves no intent or queued work.
+   A caller may retry that ID while the request is still wanted. The limit
+   comes from the server's published runtime configuration.
+3. Keep the receipt outstanding if the grant acknowledgement or upstream result
+   is lost. Query `GET /api/v1/provider-dispatch/receipt?authority_id=…&call_id=…`
+   to read the recorded state. Reconnects never replay a send. Lowering a cap
+   keeps existing intents occupied until they settle.
+4. When the upstream protocol confirms the end of this specific call, keep
+   its evidence and send the second body below to
+   `POST /api/v1/provider-dispatch/settlements`. The authority verifies the
+   authenticated sender and settlement key, and records the sender's attestation.
+   The sender is responsible for authenticating the upstream result and binding
+   it to the call. A header, local timeout, socket close, or absence of a result
+   leaves the outcome unknown. Repeating the same settlement returns the
+   confirmed receipt. Conflicting terminal evidence is refused.
+
+```json
+{"authority_id":"<authority UUIDv7>","call_id":"<call UUIDv7>","account":"studio-plan","request_sha256":"<SHA-256>","key_sha256":"<SHA-256>"}
+```
+
+```json
+{"authority_id":"<authority UUIDv7>","call_id":"<call UUIDv7>","settlement_key":"<sender's private 64 hex characters>","terminal_sha256":"<SHA-256 of retained upstream terminal evidence>"}
+```
+
+A sender that loses its settlement key or cannot establish a terminal outcome
+can leave a slot occupied indefinitely. Restore the sender's durable state and
+reconcile against upstream evidence. The local operator can list held call IDs,
+senders and request digests with
+`GET /api/v1/provider-dispatch/outstanding?authority_id=…&account=…`.
+The inventory also covers an account removed from runtime configuration. There
+is no time-based slot release.

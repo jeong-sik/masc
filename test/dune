@@ -2943,6 +2943,7 @@
 (include stanzas/test_play_pad.inc)
 (include stanzas/test_play_pad_routes.inc)
 (include stanzas/test_server_route.inc)
+(include stanzas/test_server_provider_dispatch.inc)
 (include stanzas/test_h2_gateway_http.inc)
 (include stanzas/test_play_invite.inc)
 (include stanzas/test_play_invite_routes.inc)

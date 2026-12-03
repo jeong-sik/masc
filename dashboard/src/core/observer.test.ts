@@ -127,7 +127,7 @@ describe('core/observer sub-frame multi-chunk SSE coalescing', () => {
       void cacheSig.value
       effectRuns += 1
     })
-    const initialEffectRuns = effectRuns
+    let initialEffectRuns = effectRuns
 
     const received: ObserverFrame[] = []
     const unsub = subscribeObserverFrames((frame) => {
@@ -148,6 +148,9 @@ describe('core/observer sub-frame multi-chunk SSE coalescing', () => {
 
     try {
       await flushMicrotasks()
+      // The fresh handshake marks the entry read before the stream stale; count
+      // only what the chunks cause.
+      initialEffectRuns = effectRuns
 
       // Feed 5 separate Uint8Array SSE chunks within the same animation frame.
       for (let seq = 1; seq <= 5; seq += 1) {

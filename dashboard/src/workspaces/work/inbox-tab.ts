@@ -25,7 +25,6 @@ import {
 import {
   extractObserverTopics,
   markViewSynced,
-  observerConnected,
   subscribeObserverFrames,
   subscribeObserverReconnect,
   subscribeObserverResync,
@@ -518,19 +517,10 @@ export function InboxTab(props: WorkspaceViewProps) {
       if (reason === 'observer_resync_required') queueRefresh(availableSources)
     })
     const unsubReconnect = subscribeObserverReconnect(() => queueRefresh(availableSources))
-    let connectedBefore = observerConnected.peek()
-    const unsubConnection = observerConnected.subscribe((connected) => {
-      if (connected && !connectedBefore) {
-        invalidateSources()
-        queueRefresh(availableSources)
-      }
-      connectedBefore = connected
-    })
     return () => {
       unsub()
       unsubResync()
       unsubReconnect()
-      unsubConnection()
       if (timer !== null) clearTimeout(timer)
     }
   }, [availableSources, epoch, loadInbox])

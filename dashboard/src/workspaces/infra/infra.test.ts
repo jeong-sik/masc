@@ -13,7 +13,7 @@ import {
   setObserverSseInstanceId,
 } from '../../core'
 import { observerHeaders } from '../../../fixtures/observer/headers'
-import { startObserverStream } from '../../core/observer'
+import { observerConnected, startObserverStream } from '../../core/observer'
 import { OBSERVER_INSTANCE_HEADER, OBSERVER_IDLE_TIMEOUT_HEADER } from '../../lib/observer-protocol'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
@@ -125,6 +125,8 @@ describe('workspaces/infra', () => {
     const stream = startObserverStream({ fetchImpl: async () =>
       new Response(new ReadableStream<Uint8Array>({ start: c => { controller = c } }),
         { headers: observerHeaders }) })
+    // The tab mounts on a live stream, so its first read is the only one before the change.
+    await vi.waitFor(() => expect(observerConnected.value).toBe(true))
     const sandboxReads = vi.fn()
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input) === '/api/v1/infra/sandboxes') sandboxReads()
@@ -138,13 +140,13 @@ describe('workspaces/infra', () => {
       })
     }) as typeof fetch
     render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
-    await flushUi(40)
     try {
+      await vi.waitFor(() => expect(sandboxReads).toHaveBeenCalledTimes(1))
+      await flushUi(40)
       expect(sandboxReads).toHaveBeenCalledTimes(1)
       controller.enqueue(new TextEncoder().encode(
         'data: {"type":"workspace_dataset_changed","dataset":"dashboard_observation","topic":"host_disk","scope":["workspace"]}\n\n'))
-      await flushUi(40)
-      expect(sandboxReads).toHaveBeenCalledTimes(2)
+      await vi.waitFor(() => expect(sandboxReads).toHaveBeenCalledTimes(2))
     } finally {
       controller.close()
       await stream

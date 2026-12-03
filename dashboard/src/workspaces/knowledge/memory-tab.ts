@@ -24,7 +24,7 @@ import {
   isEpochCurrent,
   sessionEpoch,
 } from '../../core/auth'
-import { markViewSynced } from '../../core/observer'
+import { markViewSynced, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, observedValue, resourceCache } from '../../core/resource-cache'
 import { setTimeWindow, timeWindow, type TimeWindow } from '../../core/time-window'
@@ -99,7 +99,7 @@ interface WorldMemoryBundle {
   readonly edges: readonly WorldMemoryEdge[]
 }
 
-function loadWorld(reason: 'mount' | 'manual') {
+function loadWorld(reason: 'mount' | 'manual' | 'sse') {
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
   return resourceCache.fetch<WorldMemoryBundle>(
     WORLD_KEY,
@@ -136,7 +136,7 @@ function loadWorld(reason: 'mount' | 'manual') {
   )
 }
 
-function loadMemoryDiff(win: TimeWindow, reason: 'mount' | 'manual') {
+function loadMemoryDiff(win: TimeWindow, reason: 'mount' | 'manual' | 'sse') {
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
   return resourceCache.fetch<WorldDiffViewModel>(
     memoryDiffKey(win),
@@ -203,6 +203,27 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   useEffect(() => {
     setBrushRange(null)
     if (canReadMember) void loadMemoryDiff(activeWin, 'mount')
+  }, [activeWin, epoch, canReadMember])
+  // The observer says when reads may be behind: on a stream that may have
+  // missed frames (the first, one after a session change, one after a gap),
+  // and when the server asks for a resync inside a live stream. A dropped
+  // stream only marks the reads stale; its reconnect reads them again.
+  useEffect(() => {
+    if (!canReadMember) return undefined
+    const readAgain = () => {
+      void loadWorld('sse')
+      void loadMemoryDiff(activeWin, 'sse')
+    }
+    const unsubReconnect = subscribeObserverReconnect(readAgain)
+    const unsubResync = subscribeObserverResync((reason) => {
+      resourceCache.invalidateKey(WORLD_KEY)
+      resourceCache.invalidateKey(memoryDiffKey(activeWin))
+      if (reason === 'observer_resync_required') readAgain()
+    })
+    return () => {
+      unsubReconnect()
+      unsubResync()
+    }
   }, [activeWin, epoch, canReadMember])
   useEffect(() => {
     if (worldObs.kind === 'value' && !worldObs.stale

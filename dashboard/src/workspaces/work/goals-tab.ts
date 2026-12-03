@@ -15,7 +15,7 @@ import { copyToClipboard } from '../../components/common/copyable-code'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { GoalSourceUnavailableError, goalSourceUnavailable } from '../../api/dashboard-goals'
 import { activeWorkspaceId, authSession, canAccessAdmin, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
-import { extractObserverTopics, markViewSynced, observerConnected, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
+import { extractObserverTopics, markViewSynced, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet, apiMutate } from '../../core/transport'
@@ -343,19 +343,10 @@ export function GoalsTab(props: WorkspaceViewProps) {
       invalidateReads()
       if (reason === 'observer_resync_required') schedule(true, true)
     })
-    let connectedBefore = observerConnected.peek()
-    const unsubscribeConnection = observerConnected.subscribe((connected) => {
-      if (connected && !connectedBefore) {
-        invalidateReads()
-        schedule(true, true)
-      }
-      connectedBefore = connected
-    })
     return () => {
       unsubscribe()
       unsubscribeReconnect()
       unsubscribeResync()
-      unsubscribeConnection()
       if (timer !== null) clearTimeout(timer)
     }
   }, [epoch, canReadMember])

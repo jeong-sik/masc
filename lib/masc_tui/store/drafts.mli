@@ -213,6 +213,16 @@ val mark_accepted :
   t
 (** Transition a submission to {!Pending_processing} on server acceptance/run. *)
 
+val recover_queued_operations :
+  now:Clock.Mono.t ->
+  requested_at:Clock.Mono.t ->
+  keeper:string ->
+  is_queued:(string -> bool) ->
+  t ->
+  t
+(** Recover this Keeper's absent submissions whose exact IDs appear in a
+    queue observation started at or after their last local update. *)
+
 val mark_operation_absent :
   now:Clock.Mono.t -> requested_at:Clock.Mono.t -> keeper:string -> operation_id:string -> t -> t
 (** Retain a scoped absence observation for a nonterminal send. A receipt

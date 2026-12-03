@@ -282,7 +282,7 @@ val dashboard_execution_http_response :
 
 type execution_task_source =
   | Project_per_request of Yojson.Safe.t
-  | Prepare_shared_planning of (unit -> Server_cached_read_http.prepared_http)
+  | Prepare_shared_view of (unit -> Server_cached_read_http.prepared_http)
 
 val dashboard_execution_task_source :
   sw:Eio.Switch.t ->
@@ -291,8 +291,8 @@ val dashboard_execution_task_source :
 (** Select the same actor, workspace, generation and failure state as execution.
     Task-only reads do not refresh Keeper overlays. Planning reads refresh them
     for the TUI's Candle and Keeper observations. Only a successful, non-forced
-    parameterized Planning read whose immutable cached source survives this
-    refresh is eligible for shared response preparation. *)
+    parameterized Tasks or Planning read whose immutable source is still
+    retained can reuse the prepared response for that view. *)
 
 val dashboard_execution_wire_response :
   sw:Eio.Switch.t ->

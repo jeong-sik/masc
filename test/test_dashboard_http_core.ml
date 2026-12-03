@@ -3585,10 +3585,10 @@ let test_planning_keeps_shared_actor_bytes_across_per_request_reads () =
   let per_request context =
     match Surface.dashboard_execution_task_source ~sw ~clock Planning context with
     | Surface.Project_per_request source -> source
-    | Surface.Prepare_shared_planning _ -> fail "one-off source admitted for shared preparation" in
+    | Surface.Prepare_shared_view _ -> fail "one-off source admitted for shared preparation" in
   let prepared () =
     match Surface.dashboard_execution_task_source ~sw ~clock Planning shared with
-    | Surface.Prepare_shared_planning prepare -> prepare ()
+    | Surface.Prepare_shared_view prepare -> prepare ()
     | Surface.Project_per_request _ -> fail "stable actor source lost shared preparation" in
   (* Settle the initial publication before comparing two reads of one actor revision. *)
   ignore (per_request unbound);
@@ -3615,6 +3615,33 @@ let test_planning_keeps_shared_actor_bytes_across_per_request_reads () =
   check (option string) "a source error remains visible" (Some "fixture failure")
     (Json_util.assoc_string_opt "error" (per_request other));
   check bool "one-off reads leave the same prepared actor response installed" true (prepared () == first)
+
+let test_tasks_preparation_follows_actor_and_source () =
+  with_execution_payload_env @@ fun ~env ~sw ~state ->
+  let module Surface = Server_dashboard_http_execution_surfaces in
+  let clock = Eio.Stdenv.clock env in
+  let req actor view = request_with_headers
+      ("/api/v1/dashboard/execution?light=true&view=" ^ view) ["x-masc-agent", actor] in
+  let select view req = Surface.dashboard_execution_task_source ~sw ~clock view
+      (Surface.execution_http_request ~state req) in
+  let prepared view req = match select view req with
+    | Surface.Prepare_shared_view prepare -> prepare ()
+    | Surface.Project_per_request _ -> fail "expected a retained actor view" in
+  let alice = req "alice" "tasks" and bob = req "bob" "tasks" in
+  let first = prepared Tasks alice in
+  ignore (prepared Planning (req "alice" "planning"));
+  (match select (Assigned "alice") alice with
+   | Surface.Project_per_request _ -> ()
+   | Surface.Prepare_shared_view _ -> fail "assignee-specific read admitted to the shared view");
+  check bool "planning and assignee reads preserve the Tasks preparation" true
+    (prepared Tasks alice == first);
+  let other = prepared Tasks bob in
+  check bool "another actor receives its own Tasks preparation" false (other == first);
+  Dashboard_cache.invalidate (execution_payload_key (execution_payload ~state ~sw ~clock bob));
+  let refreshed = prepared Tasks bob in
+  check bool "replacing the same actor's source replaces its prepared response" false
+    (refreshed == other);
+  check bool "the replacement is reused by its next reader" true (prepared Tasks bob == refreshed)
 
 let test_execution_parameterized_payload_separates_request_queries () =
   with_execution_payload_env @@ fun ~env ~sw ~state ->
@@ -7888,6 +7915,8 @@ let () =
             test_execution_parameterized_payload_reuses_decorated_bytes;
           test_case "per-request Planning reads preserve shared actor bytes" `Quick
             test_planning_keeps_shared_actor_bytes_across_per_request_reads;
+          test_case "Tasks preparation follows the selected actor and source" `Quick
+            test_tasks_preparation_follows_actor_and_source;
           test_case "execution parameterized responses separate queries" `Quick
             test_execution_parameterized_payload_separates_request_queries;
           test_case "execution parameterized responses separate workspace scopes" `Quick

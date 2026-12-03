@@ -21,6 +21,7 @@ import {
   setObserverSseInstanceId,
   setTimeWindow,
   startObserverStream,
+  apiGet,
 } from '../../core'
 import * as observer from '../../core/observer'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
@@ -1418,6 +1419,56 @@ describe('workspaces/runtime', () => {
       expect(container.querySelector('button[data-instance-id="worker-old"]')?.getAttribute('aria-pressed')).toBe('true')
     })
     expect(container.querySelector('button[data-instance-id="worker-live"]')).toBeNull()
+  })
+
+  it('follows the addressed installation between the live and past lists when the cached value changes', async () => {
+    const declaration = (id: string, instanceId: string | null) =>
+      ({ id, source_path: `/cfg/lane-addons/${id}.toml`, enabled: true, instance_id: instanceId, title: id, application: { kind: 'valid' } })
+    const instance = (id: string, presence: 'live' | 'retained') =>
+      ({ instance_id: id, addon_id: 'one', title: 'One', revision: 'r1', incarnation: 'i1', run_id: 'run', runtime_presence: presence, phase: { kind: presence }, observation_seq: 1, rows_count: 0, action_schema: null })
+    let payload: unknown = { configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [declaration('one', 'w1')] }, instances: [instance('w1', 'live')], rows: [], coverage: [] }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons')) return jsonResponse(payload)
+      if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) return jsonResponse({ ok: false, error: 'not attached' }, 503)
+      return jsonResponse({})
+    }) as typeof fetch
+    render(
+      html`<${RuntimeWorkspace} subroute="addons" entityId="one" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    const pressed = () => Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.startsWith('지난 기록'))?.getAttribute('aria-pressed')
+    await vi.waitFor(() => expect(container.querySelector('button[data-instance-id="w1"]')?.getAttribute('aria-pressed')).toBe('true'))
+    expect(pressed()).toBe('false')
+
+    // The worker's record turns retained inside the same `value`: the address follows it to the past list.
+    resourceCache.invalidateKey('runtime:lane-addons')
+    payload = { configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [declaration('one', 'w1')] }, instances: [instance('w1', 'retained')], rows: [], coverage: [] }
+    const refreshed = await resourceCache.fetch<{ instances: { runtime_presence: string }[] }>('runtime:lane-addons', (signal) => apiGet('/api/v1/lane-addons', { signal }), { reason: 'manual' })
+    expect(refreshed.kind === 'value' ? refreshed.data?.instances?.[0]?.runtime_presence : refreshed.kind + ': ' + (refreshed.kind === 'failed' ? refreshed.error.message : '')).toBe('retained')
+    await vi.waitFor(() => expect(pressed()).toBe('true'))
+    expect(container.querySelector('button[data-instance-id="w1"]')?.getAttribute('aria-pressed')).toBe('true')
+
+    // Detach: the declaration keeps `instance_id: null`; the retained record is still reachable from the address.
+    resourceCache.invalidateKey('runtime:lane-addons')
+    payload = { configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [declaration('one', null)] }, instances: [instance('w1', 'retained')], rows: [], coverage: [] }
+    await act(async () => { await resourceCache.fetch('runtime:lane-addons', (signal) => apiGet('/api/v1/lane-addons', { signal }), { reason: 'manual' }) })
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-address-missing"]')).toBeNull())
+    expect(container.querySelector('[data-testid="addon-address-opened"]')?.textContent).toContain('one')
+    expect(pressed()).toBe('true')
+
+    // Re-attach under a new worker: the address returns to the live list and selects the new instance.
+    resourceCache.invalidateKey('runtime:lane-addons')
+    payload = { configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [declaration('one', 'w2')] }, instances: [instance('w2', 'live'), instance('w1', 'retained')], rows: [], coverage: [] }
+    await act(async () => { await resourceCache.fetch('runtime:lane-addons', (signal) => apiGet('/api/v1/lane-addons', { signal }), { reason: 'manual' }) })
+    await vi.waitFor(() => expect(pressed()).toBe('false'))
+    expect(container.querySelector('button[data-instance-id="w2"]')?.getAttribute('aria-pressed')).toBe('true')
+
+    // The declaration disappears: the address is reported missing, not silently redirected.
+    resourceCache.invalidateKey('runtime:lane-addons')
+    payload = { configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [] }, instances: [instance('w2', 'live')], rows: [], coverage: [] }
+    await act(async () => { await resourceCache.fetch('runtime:lane-addons', (signal) => apiGet('/api/v1/lane-addons', { signal }), { reason: 'manual' }) })
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-address-missing"]')).not.toBeNull())
   })
 
   it('shows an address-missing notice when #/runtime/addons/<id> names no declaration', async () => {

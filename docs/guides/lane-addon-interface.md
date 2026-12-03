@@ -50,8 +50,11 @@ address:
 id), not the worker `instance_id`, so the address survives a restart that
 re-creates the worker. The Add-ons tab resolves the address through
 `configuration.declarations[]`: an attached instance is selected on the
-`붙어 있음` list and a retained one opens the `지난 기록` list for it, while a
-declaration that is absent shows an address-missing notice instead of silently
+`붙어 있음` list and a retained one opens the `지난 기록` list for it, following
+the instance between the two lists as the cached reading changes. After a detach
+the declaration keeps `instance_id: null`; the address then reaches the worker's
+retained record through its `addon_id`, and a re-attach selects the new worker.
+A declaration that is absent shows an address-missing notice instead of silently
 opening the first instance. A category is still display metadata only: the menu
 grants nothing, and authority, attach/detach and live state remain on the
 Add-ons tab. The Runtime → Model Lanes subtab (model failover and Exact Output)

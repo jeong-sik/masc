@@ -163,22 +163,39 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const [catalog, setCatalog] = useState<PackageCatalogPayload | null>(null)
   const [preview, setPreview] = useState<PackagePreviewPayload | null>(null)
   const [attachRunId, setAttachRunId] = useState('default')
-  const [showPast, setShowPast] = useState(false)
+  // `showPast` is derived on every render: a user toggle is an override that
+  // lasts only while the same installation address stays open. The address
+  // itself is re-read from the current `value` each time, so an instance that
+  // turns retained (or a declaration whose `instance_id` becomes null after a
+  // detach) moves the list without waiting for `kind` to change.
+  const [pastOverride, setPastOverride] = useState<boolean | null>(null)
+  useEffect(() => {
+    setPastOverride(null)
+  }, [props.entityId])
   // `#/runtime/addons/<installation_id>` names a declaration, not a worker
-  // instance (#56660). Resolve it through `configuration.declarations[]`.
+  // instance (#56660). Resolve it through `configuration.declarations[]`. After
+  // a detach the declaration keeps `instance_id: null` while the worker's
+  // record stays in `instances[]` as retained under the same `addon_id`, so the
+  // address still reaches that record.
   const addressedInstanceId = (() => {
     const installationId = props.entityId
     if (!installationId || addonsObs.kind !== 'value') return undefined
-    return addonsObs.data?.configuration?.declarations?.find((d) => d.id === installationId)?.instance_id ?? undefined
+    const declared = addonsObs.data?.configuration?.declarations?.find((d) => d.id === installationId)?.instance_id
+    if (declared) return declared
+    return addonsObs.data?.instances?.find((i) => i.addon_id === installationId)?.instance_id
+  })()
+  const addressedDeclared = props.entityId !== undefined && addonsObs.kind === 'value'
+    ? addonsObs.data?.configuration?.declarations?.some((d) => d.id === props.entityId) ?? false
+    : false
+  const addressedRows = (() => {
+    if (addressedInstanceId === undefined || addonsObs.kind !== 'value') return []
+    return addonsObs.data?.instances?.filter((i) => i.instance_id === addressedInstanceId) ?? []
   })()
   // A retained installation named by the address is only listed under past
   // records, so open that list for it; an attached one returns to the live list.
-  useEffect(() => {
-    if (addressedInstanceId === undefined) return
-    const rows = addonsObs.kind === 'value' && Array.isArray(addonsObs.data?.instances) ? addonsObs.data.instances : []
-    const retained = rows.some((i) => i.instance_id === addressedInstanceId && i.runtime_presence !== 'live')
-    setShowPast(retained)
-  }, [addressedInstanceId, addonsObs.kind])
+  const addressedRetained = addressedRows.length > 0 ? addressedRows.every((i) => i.runtime_presence !== 'live') : undefined
+  const showPast = pastOverride ?? addressedRetained ?? false
+  const setShowPast = (next: boolean) => setPastOverride(next)
   const askPromptId = useId()
   const [askAnswersByKey, setAskAnswersByKey] = useState<Readonly<Record<string, string>>>({})
   const [banner, setBanner] = useState<{ kind: 'err'; text: string } | null>(null)
@@ -573,7 +590,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       </div>
 
       ${props.entityId && addonsObs.kind === 'value' && html`
-        ${addressedInstanceId === undefined
+        ${!addressedDeclared
           ? html`<div class="ap-error" role="alert" data-testid="addon-address-missing">
             주소의 Add-on 설치 <span class="mono">${props.entityId}</span> 를 찾을 수 없습니다. 떨어져 나갔거나 이 워크스페이스의 설치가 아닐 수 있어요.
           </div>`

@@ -975,6 +975,49 @@ describe('MemoryGraphView', () => {
     })
   })
 
+  it('leaves wheel scrolling to the offscreen relation list without changing canvas panning', async () => {
+    const root = 'root'
+    const neighbors = Array.from({ length: 40 }, (_, index) => `memory-${index}`)
+    const layout = buildWorldSynthesisGraphLayout({
+      claims: [root, ...neighbors].map((claimId) => ({
+        claimId, claim: `Recorded ${claimId}`, stage: 'canonical', category: 'fact', scope: 'workspace',
+        supportingKeepers: [], supportCount: 1, hasSourceBound: false, facets: [], revision: 1,
+      })),
+      edges: neighbors.map((fromFactId, index) => ({
+        fromFactId, toFactId: root, kind: 'refines',
+        reason: 'Recorded relationship', createdSeq: index + 1, createdAt: null, actor: null,
+      })),
+      activeConflicts: [],
+    })
+    const focus = { rawId: root, seq: 1 }
+    render(html`<${MemoryGraphView} primaryLayout=${layout} defaultTab="categories" focusRequest=${focus}
+      chronologyPane=${html`<p>Chronology</p>`} />`, container)
+    const trigger = await vi.waitFor(() => {
+      const button = container.querySelector<HTMLButtonElement>('.mg-atlas-offscreen-trigger')
+      expect(button).not.toBeNull()
+      return button!
+    })
+    const canvas = container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')!
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 840, bottom: 280, width: 840, height: 280,
+      toJSON: () => ({}),
+    })
+    trigger.click()
+    const item = await vi.waitFor(() => {
+      const button = container.querySelector<HTMLButtonElement>('.mg-atlas-offscreen-item')
+      expect(button).not.toBeNull()
+      return button!
+    })
+    const wheel = () => new WheelEvent('wheel', { deltaY: 80, bubbles: true, cancelable: true })
+    const listWheel = wheel()
+    item.dispatchEvent(listWheel)
+    expect(listWheel.defaultPrevented).toBe(false)
+
+    const canvasWheel = wheel()
+    canvas.dispatchEvent(canvasWheel)
+    expect(canvasWheel.defaultPrevented).toBe(true)
+  })
+
   it('lets normal vertical page wheel scroll pass through when graph fits vertically', () => {
     const primaryLayout = buildKeeperCategoryGraphLayout({
       keeper: 'atlas',

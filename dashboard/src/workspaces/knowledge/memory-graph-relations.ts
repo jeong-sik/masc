@@ -117,6 +117,7 @@ export function OffscreenMemoryRelations({ currentId, edges, visibleEdges, nodes
   }, [open])
   return html`
     <div class="mg-atlas-offscreen" ref=${layerRef}
+      onWheel=${(event: WheelEvent) => event.stopPropagation()}
       onFocusIn=${(event: FocusEvent) => {
         if (event.target instanceof HTMLElement) focusedControl.current = event.target
       }}

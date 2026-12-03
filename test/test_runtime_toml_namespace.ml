@@ -345,6 +345,18 @@ let test_healthcheck_names_a_path_or_an_https_url () =
         ^ "[first.sol]\n"));
   Alcotest.(check (option healthcheck)) "an empty table declares no healthcheck" None
     (declared (config ""));
+  (match Runtime_toml.parse_string
+           (config {|url = "http://status.invalid/ready?signature=fixture-healthcheck-marker"
+|}) with
+   | Ok _ -> Alcotest.fail "a plain http healthcheck URL was accepted"
+   | Error errors ->
+     Alcotest.(check bool) "the invalid URL is reported at its provider field" true
+       (refused_at "providers.first.healthcheck.url" errors);
+     Alcotest.(check bool) "the validation error keeps the URL private" false
+       (List.exists
+          (fun (err : Runtime_toml.parse_error) ->
+            String_util.contains_substring err.message "fixture-healthcheck-marker")
+          errors));
   List.iter
     (fun (label, table, field) ->
       match Runtime_toml.parse_string (config table) with
@@ -352,10 +364,7 @@ let test_healthcheck_names_a_path_or_an_https_url () =
       | Error errors ->
         Alcotest.(check bool) (label ^ " is refused at " ^ field) true
           (refused_at field errors))
-    [ ( "a plain http url"
-      , "url = \"http://api.runpod.ai/v2/abc123/health\"\n"
-      , "providers.first.healthcheck.url" )
-    ; ("a url without a host", "url = \"/v2/abc123/health\"\n", "providers.first.healthcheck.url")
+    [ ("a url without a host", "url = \"/v2/abc123/health\"\n", "providers.first.healthcheck.url")
     ; ( "a url with a trailing space"
       , "url = \"https://api.runpod.ai/v2/abc123/health \"\n"
       , "providers.first.healthcheck.url" )

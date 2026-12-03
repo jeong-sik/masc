@@ -212,10 +212,7 @@ let healthcheck_url url =
     Ok (Healthcheck_url url)
   | Some _ | None ->
     Error
-      (Printf.sprintf
-         "healthcheck.url must be an absolute https:// URL with no whitespace, got %S; \
-          the probe sends the provider's key"
-         url)
+      "healthcheck.url must be an absolute https:// URL with no whitespace"
 ;;
 
 let rec without_trailing_slashes path =

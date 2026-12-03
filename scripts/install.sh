@@ -642,30 +642,26 @@ ping_provider() {
     http_status=$(curl --globoff -sS -o /dev/null -w '%{http_code}' \
       --max-time "$MASC_INSTALL_PUBLIC_PING_TIMEOUT_S" \
       "$ping_url" 2>/dev/null) || http_status=000
-    report_ping_status "$idx" "$ping_url" "${http_status:-000}" ""
-    return
+  else
+    # Callers decide whether a ping is possible ([provider_ping_possible]).
+    [ -n "$key" ] || die "internal: authenticated ping for $key_var without a key"
+
+    # Feed the bearer header through an anonymous fd so the key is not written
+    # to disk and does not appear in curl's process arguments.
+    http_status=$(curl --globoff -sS -o /dev/null -w '%{http_code}' \
+      --max-time "$MASC_INSTALL_AUTH_PING_TIMEOUT_S" \
+      -H @<(printf 'Authorization: Bearer %s\n' "$key") \
+      "$ping_url" 2>/dev/null) || http_status=000
   fi
-
-  # Callers decide whether a ping is possible ([provider_ping_possible]); an
-  # empty key here would mean this one answered yes for a provider that needs a
-  # key and has none, and a "ping" that tested nothing must not be reported as
-  # either a pass or a failure.
-  [ -n "$key" ] || die "internal: authenticated ping for $key_var without a key"
-
-  # Feed the bearer header through an anonymous fd so the key is not written to
-  # disk and does not appear in curl's process arguments.
-  http_status=$(curl --globoff -sS -o /dev/null -w '%{http_code}' \
-    --max-time "$MASC_INSTALL_AUTH_PING_TIMEOUT_S" \
-    -H @<(printf 'Authorization: Bearer %s\n' "$key") \
-    "$ping_url" 2>/dev/null) || http_status=000
-  report_ping_status "$idx" "$ping_url" "${http_status:-000}" "$key_var"
+  report_ping_status "$idx" "${http_status:-000}" "$key_var"
 }
 
 # Name the cause of a failed ping from its HTTP status, so a rate limit (wait
 # and retry) is never mistaken for a refused key or a server that is down.
-# Report-only: a failed ping never stops the install.
+# The URL can contain credentials. Diagnose the probe using its provider name.
+# A failed ping never stops the install.
 report_ping_status() {
-  local idx="$1" url="$2" status="$3" key_var="$4" name
+  local idx="$1" status="$2" key_var="$3" name
   name=$(provider_name "$idx")
   case "$status" in
     2??|3??) return 0 ;;
@@ -673,8 +669,8 @@ report_ping_status() {
     401|403) warn "$name: credential refused (HTTP $status) -- not a rate limit; check ${key_var:-access to the endpoint}" ;;
     402) warn "$name: quota or balance used up (HTTP 402) -- not a rate limit; check the plan or billing" ;;
     5??) warn "$name: provider-side error (HTTP $status) -- usually temporary; retry shortly" ;;
-    000) warn "$name: could not reach $url -- check the endpoint, proxy and network (or start the local server)" ;;
-    *) warn "$name: ping returned HTTP $status from $url" ;;
+    000) warn "$name: could not reach the healthcheck endpoint -- check its URL, the proxy and network (or start the local server)" ;;
+    *) warn "$name: healthcheck returned HTTP $status" ;;
   esac
   return 1
 }

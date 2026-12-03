@@ -455,18 +455,44 @@ curl() {
   [ "$literal" -eq 1 ] && [ "${!#}" = https://status.invalid/ready ] || return 1
   printf 200
 }
-report_ping_status() { printf '%s\n' "$3"; }
 '''
         for command, expected in (
             ('probe_local_reachable 0', ''),
             ('provider_availability_label 0', 'reachable'),
-            ('ping_provider 0 ""', '200'),
-            ('PROVIDER_KEYS=(FIXTURE_KEY)\nping_provider 0 fixture', '200'),
+            ('ping_provider 0 ""', ''),
+            ('PROVIDER_KEYS=(FIXTURE_KEY)\nping_provider 0 fixture', ''),
         ):
             with self.subTest(command=command):
                 result, _ = run_shell(fixture + command + '\n')
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), expected)
+
+    def test_healthcheck_failure_keeps_the_request_url_private(self):
+        fixture = '''
+PROVIDER_PING_URLS=('https://fixture:fixture-healthcheck-marker@status.invalid/ready?signature=fixture-healthcheck-marker#fixture-healthcheck-marker')
+exec 3>&1
+curl() {
+  [ "${!#}" = "${PROVIDER_PING_URLS[0]}" ] || return 1
+  printf 'probed declared URL\n' >&3
+  printf '%s' "$fixture_status"
+  [ "$fixture_status" != 000 ]
+}
+'''
+        for invocation in (
+            'ping_provider 0 ""',
+            'PROVIDER_KEYS=(FIXTURE_KEY)\nping_provider 0 fixture',
+        ):
+            for status, message in (
+                ('000', 'One: could not reach the healthcheck endpoint'),
+                ('418', 'One: healthcheck returned HTTP 418'),
+            ):
+                with self.subTest(invocation=invocation, status=status):
+                    result, _ = run_shell(f'{fixture}\nfixture_status={status}\n{invocation}')
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertEqual(result.stdout, 'probed declared URL\n')
+                    self.assertIn(message, result.stderr)
+                    self.assertNotIn('fixture-healthcheck-marker', result.stderr)
+                    self.assertNotIn('status.invalid', result.stderr)
 
     def test_conflicting_flags_fail_before_download(self):
         for args, message in [

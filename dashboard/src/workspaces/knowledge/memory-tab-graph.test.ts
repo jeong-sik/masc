@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { fireEvent, within } from '@testing-library/preact'
+import { act, fireEvent, within } from '@testing-library/preact'
 import { html } from 'htm/preact'
 import { render } from 'preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -128,16 +128,21 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const envelope = { schema_version: 1, instance_id: 'world', generated_at_unix: 1_796_200_000 }
     const current = { claim_id: 'wf-linked', claim: 'Current calibration', revision: 3, stage: 'canonical' }
     const historical = 'Historic calibration'
+    const differentWindowText = 'Different text in a period result'
+    let blockedLookup: Promise<void> | undefined
     const request = vi.fn<typeof fetch>(async (input) => {
       const url = new URL(String(input), window.location.origin)
       if (url.pathname.endsWith('/world')) return jsonResponse({ ...envelope, data: {
         source: 'world_memory_db', ledger_state: 'available', claims: [current],
       } })
-      const seq = url.searchParams.has('window') ? 37 : Number(url.searchParams.get('from_rev'))
+      const period = url.searchParams.get('window')
+      const seq = period ? 37 : Number(url.searchParams.get('from_rev'))
+      if (!period && seq === 37 && blockedLookup) await blockedLookup
+      const text = period === '7d' ? differentWindowText : historical
       return jsonResponse({ ...envelope, data: { source: 'world_memory_db', range: { window: url.searchParams.get('window') },
-        updated: seq ? [{ seq, fact_id: current.claim_id, claim_id: current.claim_id, claim_text: historical,
+        updated: seq ? [{ seq, fact_id: current.claim_id, claim_id: current.claim_id, claim_text: text,
           recorded_at: '2026-12-02T09:00:00Z', after: { seq, target_id: current.claim_id,
-            evidence: { kind: 'fact', current: { revision: 2, claim: historical, lifecycle: 'canonical' } } } }] : [],
+            evidence: { kind: 'fact', current: { revision: period === '7d' ? 1 : 2, claim: text, lifecycle: 'canonical' } } } }] : [],
       } })
     })
     globalThis.fetch = request
@@ -154,10 +159,30 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(within(record).getByText('r37')).toBeDefined()
     const exactReads = () => request.mock.calls.filter(([url]) => String(url).includes('from_rev')).map(([url]) => url)
     expect(exactReads()).toEqual([])
+
+    const periodPicker = within(view.getByRole('group', { name: '조회 기간' }))
+    fireEvent.click(periodPicker.getByRole('button', { name: '7일' }))
+    expect(await view.findByText(differentWindowText)).toBeDefined()
+    expect(within(record).getByText(historical)).toBeDefined()
+    expect(within(record).queryByText(differentWindowText)).toBeNull()
+    fireEvent.click(periodPicker.getByRole('button', { name: '24시간' }))
+    await vi.waitFor(() => expect(view.queryByText(differentWindowText)).toBeNull())
+
     resourceCache.invalidateKey(`kn:memory:diff:${timeWindow.peek()}`)
     await vi.waitFor(() => expect(resourceCache.observe(`kn:memory:diff:${timeWindow.peek()}`).value).toMatchObject({ stale: true }))
     fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
     await vi.waitFor(() => expect(exactReads()).toEqual(['/api/v1/memory/diff?scope=world&from_rev=37&to_rev=37']))
+    await link().findByRole('button', { name: '연결된 변경 열기' })
+    let finishLookup = () => {}
+    blockedLookup = new Promise((resolve) => { finishLookup = resolve })
+    fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
+    await link().findByRole('button', { name: '변경 기록을 불러오는 중…' })
+    const pendingRequest = request.mock.calls.at(-1)
+    fireEvent.click(link().getByRole('button', { name: '현재 지도 열기' }))
+    expect(pendingRequest?.[1]?.signal?.aborted).toBe(true)
+    await view.findByRole('tab', { name: '관계도', selected: true })
+    await act(async () => { finishLookup() })
+    expect(view.getByRole('tab', { name: '관계도', selected: true })).toBeDefined()
 
     navigate('/knowledge/memory')
     await vi.waitFor(() => expect(view.queryByRole('region', { name: '연결된 변경 기록' })).toBeNull())

@@ -37,6 +37,12 @@ export function WorldMemoryLinkContext({ link, claim, diff, claims, onOpenClaim,
   const [read, setRead] = useState<'idle' | 'loading' | 'missing' | 'failed'>('idle')
   const inFlight = useRef<AbortController | null>(null)
   useEffect(() => () => inFlight.current?.abort(), [])
+  const openClaim = () => {
+    inFlight.current?.abort()
+    inFlight.current = null
+    setRead('idle')
+    onOpenClaim()
+  }
   const openChange = async () => {
     if (!link.version || inFlight.current) return
     const inWindow = findLinkedChange(diff, claims, link)
@@ -81,7 +87,7 @@ export function WorldMemoryLinkContext({ link, claim, diff, claims, onOpenClaim,
         ${read === 'failed' && html`<p role="status">이 버전의 변경 기록을 불러오지 못했습니다.</p>`}
       </div>
       <div class="wm-reply-link-actions">
-        ${claim && html`<button type="button" class="btn-ghost" onClick=${onOpenClaim}>현재 지도 열기</button>`}
+        ${claim && html`<button type="button" class="btn-ghost" onClick=${openClaim}>현재 지도 열기</button>`}
         ${link.version && html`<button type="button" class="btn-ghost" disabled=${read === 'loading'} onClick=${openChange}>
           ${read === 'loading' ? '변경 기록을 불러오는 중…' : '연결된 변경 열기'}
         </button>`}

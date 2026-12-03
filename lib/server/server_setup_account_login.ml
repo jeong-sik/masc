@@ -593,6 +593,28 @@ let key_account_home_kind_at ~base_path ~integration_id =
   | Ok config -> key_account_home_kind config ~integration_id
   | Error (_ : Server_runtime_setup_actions.error) -> Runtime_key_account_files.Claude_home
 
+let account_template (account : Authz_provider_account_state.account) =
+  match account.kind with
+  | Key { integration_id; generation = _ } | Login { integration_id } ->
+    Authz_types.Integration_id.to_string integration_id
+
+let person_image_identity ~base_path ~(state : Authz_state.t) ~owner ~keeper_id =
+  let ( let* ) = Option.bind in
+  let* keeper = Authz_keeper_state.find state.keepers ~owner keeper_id in
+  let* runtime_id = keeper.runtime in
+  let* runtime = Authz_runtime_state.find state.runtimes runtime_id in
+  let* account = Authz_provider_account_state.find state.provider_accounts runtime.provider_account_id in
+  if not (Authz_types.User_id.equal owner runtime.owner && Authz_types.User_id.equal owner account.owner)
+  then None
+  else
+    let* config = Server_runtime_setup_actions.config ~base_path |> Result.to_option in
+    let provider_id = Authz_types.Provider_account_id.to_string runtime.provider_account_id in
+    let id = Authz_types.Runtime_id.to_string runtime_id in
+    let* binding = Runtime_account_runtime.binding_of config ~template:(account_template account)
+        ~provider_id ~binding:(Runtime id) |> Result.to_option in
+    let* model = Runtime_schema.model_of_id config binding.model_id in
+    Some [id; provider_id; model.api_name]
+
 (* The account of the call and the runtime of [binding] on its home (or with
    no CLI home for HTTP provider key accounts). The record that linked the
    account says what it runs on. A login account is of the integration its
@@ -615,12 +637,7 @@ let person_runtime in_call person ~base_path ~binding =
     Refused (`Bad_request, Server_runtime_setup_actions.error_message error)) result in
   let* state = trusted_state person |> refused in
   let* account = own_account person state id in
-  let template =
-    match account.Authz_provider_account_state.kind with
-    | Authz_provider_account_state.Key { integration_id; generation = _ }
-    | Authz_provider_account_state.Login { integration_id } ->
-      Authz_types.Integration_id.to_string integration_id
-  in
+  let template = account_template account in
   let* config = Server_runtime_setup_actions.config ~base_path |> setup in
   let* runtime_root = runtime_root_of ~base_path (Person person) |> unavailable in
   let provider_opt = Runtime_schema.provider_of_id config template in

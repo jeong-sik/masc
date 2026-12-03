@@ -8,15 +8,12 @@ val keeper : target -> string
 
 val handle_get : Mcp_server.server_state -> Http_reqd.t -> target -> unit
 
-type claim_refusal =
+type claim_refusal = Server_keeper_memory_illustration.claim_refusal =
   | Keeper_access_refused of Server_auth_gate_wrappers.keeper_access_refusal
   | Current_memory_refused of Keeper_generate_image.postcard_memory_error
-
-type renderer =
-  authority:Keeper_generate_image.postcard_authority -> base_path:string -> keeper:string ->
-  reserve_dispatch:(unit -> (unit, Keeper_generate_image.postcard_dispatch_error) result) ->
-  read_claim:(unit -> (string, claim_refusal) result) -> unit ->
-  (string * string, claim_refusal Keeper_generate_image.postcard_error) result
+  | Scene_changed
+  | Scene_equipment_unavailable
+type renderer = Server_keeper_memory_illustration.renderer
 
 val handle_post :
   ?render:renderer ->

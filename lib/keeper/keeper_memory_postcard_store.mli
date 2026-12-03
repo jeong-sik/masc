@@ -15,6 +15,9 @@ val dirname : string
 (** Private media directory relative to the effective workspace runtime root. *)
 
 val scope : base_path:string -> keeper:string -> memory_id:string -> (t, error) result
+val is_scene_revision : string -> bool
+val scene_scope : base_path:string -> keeper:string -> revision:string -> (t * string, error) result
+(** An isolated private edition of a semantic landscape revision. *)
 val is_version_id : string -> bool
 val list : t -> (inventory, error) result
 

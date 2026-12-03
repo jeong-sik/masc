@@ -288,6 +288,12 @@ type blocking_runner = { run_blocking : 'a. (unit -> 'a) -> 'a }
     {!get_image_derivative} (e.g. [Eio_unix.run_in_systhread]), while keeping
     [Process_eio] subprocess execution directly on the caller's Eio fiber. *)
 
+val private_png_thumbnail :
+  ?blocking:blocking_runner -> max_px:int -> bytes:string -> unit ->
+  (string, derivative_error) result
+(** Decode a private raster to a bounded PNG. No attachment, thumbnail cache
+    entry, or public media identifier is created. *)
+
 val get_image_derivative :
   ?blocking:blocking_runner ->
   ?max_px:int ->

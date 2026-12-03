@@ -83,8 +83,15 @@ type postcard_authority =
     runtime inside the account's call. Operator rendering resolves the host
     image runtime and authorizes it for the registered Operator Keeper. *)
 
+val target_identity : Runtime_agent.image_generator_target -> string list
+(** Public runtime, provider and model identifiers of the chosen image destination. *)
+
+val operator_image_identity : unit -> string list option
+
 val render_postcard
-  :  ?candidates:Runtime_agent.image_generator_target list
+  :  ?scene:Keeper_portrait_scene.t
+  -> ?check_inputs:(string list -> Keeper_portrait_look.equipment -> (unit, 'refusal) result)
+  -> ?candidates:Runtime_agent.image_generator_target list
   -> ?generate_endpoint:endpoint_generate_fn
   -> ?complete_in_turn:Keeper_provider_subcall.complete_fn
   -> ?net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t

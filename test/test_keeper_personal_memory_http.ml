@@ -454,6 +454,90 @@ let test_the_terminal_client_reads_and_retracts () =
   | Tui_wire.Unconfirmed _ -> fail "sending it again does not read as not current"
 ;;
 
+let test_memory_scenes () =
+  let module Scenes = Server_dashboard_http_keeper_memory_scenes in
+  with_fixture @@ fun ~base_path ~router ~fx ~admin ~worker ->
+  let state = Option.get (Server_auth.For_testing.snapshot_server_state ()) in
+  let path = "/api/v1/keepers/" ^ keeper_name ^ "/memory-scenes/chapel" in
+  let target = Option.get (Scenes.route path) in
+  let image revision = path ^ "/" ^ revision ^ "/image" in
+  let metadata () =
+    let status, raw = get ~router ~headers:admin path in
+    check int "scene metadata" 200 status;
+    check bool "metadata omits claims" false (contains ~needle:ordinary_claim raw);
+    json_body raw
+  in
+  let field json key = Yojson.Safe.Util.(json |> member key |> to_string) in
+  let initial = metadata () in
+  let revision = field initial "revision" in
+  check string "reading does not draw" "missing" (field initial "state");
+  check int "other user cannot read metadata" 403 (fst (get ~router ~headers:worker path));
+  let mutate = request ~router ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx) in
+  check int "malformed revision" 400 (fst (mutate ~body:{|{"revision":"bad"}|} "POST" path));
+  let foreign = `Assoc ["revision", `String revision; "expected_workspace",
+    `Assoc ["base_path", `String "/other"; "masc_root", `String "/other/.masc"]] in
+  check int "other workspace cannot dispatch" 409 (fst (mutate ~body:(Yojson.Safe.to_string foreign) "POST" path));
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    ~keeper_id:"person-sanctuary-id" ~engine_name:"person-sanctuary";
+  let personal = "/api/v1/keepers/person-sanctuary/memory-scenes/eclipse" in
+  check int "admin cannot read someone else's room" 403 (fst (get ~router ~headers:admin personal));
+  let status, empty = get ~router ~headers:(Masc_test_rbac_fixture.worker_headers fx) personal in
+  check int "owner can see their empty room" 200 status;
+  check string "no ordinary memories" "empty" (field (json_body empty) "state");
+  let calls = ref 0 in
+  let png = Base64.decode_exn
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" in
+  let draw revision during =
+    let render ~authority:_ ~base_path:_ ~keeper:_ ~reserve_dispatch ~read_claim () =
+      match reserve_dispatch () with
+      | Error reason -> Error (Keeper_generate_image.Dispatch_refused reason)
+      | Ok () ->
+        match read_claim () with
+        | Error reason -> Error (Keeper_generate_image.Memory_read_refused reason)
+        | Ok claim ->
+          check bool "ordinary remembered detail is sent" true (contains ~needle:ordinary_claim claim);
+          check bool "personal conversation claim excluded" false (contains ~needle:personal_claim claim);
+          incr calls;
+          during ();
+          Ok ("image/png", png)
+    in
+    let headers = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+    let request = Httpun.Request.create ~headers:(Httpun.Headers.of_list headers) `POST path in
+    let reauthorize () = Server_auth_gate_wrappers.decide_keeper_subpath
+      ~scope:Server_auth_context.Private_mutate ~keeper:keeper_name request in
+    let body = Yojson.Safe.to_string (`Assoc ["revision", `String revision]) in
+    exchange ~handler:(fun raw -> Scenes.handle_post ~render ~reauthorize state (Http_reqd.of_httpun raw) target body)
+      ("POST " ^ path ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nContent-Length: 0\r\n\r\n")
+  in
+  check int "scene generated" 200 (fst (draw revision Fun.id));
+  check string "ready for either client" "ready" (field (metadata ()) "state");
+  check int "a second display reuses the first edition" 200 (fst (draw revision Fun.id));
+  check int "one dispatch" 1 !calls;
+  let status, raw = get ~router ~headers:admin (image revision) in
+  check int "published image" 200 status;
+  check bool "private raster bypasses shared caches" true (contains ~needle:"cache-control: no-store" (String.lowercase_ascii raw));
+  check string "original model pixels" png (body_text raw);
+  check int "other user cannot read the pixels" 403 (fst (get ~router ~headers:worker (image revision)));
+  let remember claim =
+    let writers = Option.get (Keeper_memory_writers.find ~base_path) in
+    match Librarian_writers.write writers keeper_name ~by:Librarian_effects.Keeper ~trace:"scene"
+        (Remember { claim; category = Types.Preference; basis = Types.Observed Types.Transcript }) with
+    | Written _ -> ()
+    | _ -> fail "expected a new ordinary memory"
+  in
+  remember "a brass bell in the courtyard";
+  let changed = metadata () in
+  check string "new memory needs a new painting" "missing" (field changed "state");
+  let second = field changed "revision" in
+  check bool "different memory revision" false (String.equal revision second);
+  check int "withdrawn edition inaccessible" 409 (fst (get ~router ~headers:admin (image revision)));
+  check int "no dispatch for stale edition" 409 (fst (draw revision Fun.id));
+  check int "memory changes before publication" 409
+    (fst (draw second (fun () -> remember "a copper star appears in the bell")));
+  check int "no stale art served" 409 (fst (get ~router ~headers:admin (image second)));
+  check int "two calls in total" 2 !calls
+;;
+
 let test_memory_postcards () =
   let module Cards = Server_dashboard_http_keeper_memory_postcards in
   with_fixture @@ fun ~base_path ~router ~fx ~admin ~worker ->
@@ -703,6 +787,7 @@ let () =
             test_another_workspace_is_refused
         ; test_case "a row carries account, destination and evidence" `Quick
             test_the_row_carries_account_destination_and_evidence
+        ; test_case "private memory scene revisions and publication" `Quick test_memory_scenes
         ; test_case "memory postcard versions, privacy and retraction" `Quick test_memory_postcards
         ; test_case "the ordinary read does not carry it" `Quick
             test_the_ordinary_read_does_not_carry_it

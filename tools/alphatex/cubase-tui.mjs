@@ -6,7 +6,7 @@ import { basename, resolve } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { inspectCubaseProject } from './studio-web/cubase-project.mjs'
 import { TerminalScreen } from './terminal-screen.mjs'
-import { bold, cyan, dim, fitLine } from './terminal-style.mjs'
+import { bold, accent, muted, fitLine } from './terminal-style.mjs'
 
 const execute = promisify(execFile)
 const helper = fileURLToPath(new URL('./music-cubase', import.meta.url))
@@ -28,7 +28,7 @@ export async function viewCubaseProject(path, { signal, embedded = false } = {})
   let finish
   const done = new Promise(resolve => { finish = resolve })
   const body = [
-    ...info.tracks.map((track, index) => [[String(index + 1).padStart(2) + '  ', [dim]], [track.name || track.kind, [bold]], [track.name ? '   ' + track.kind : '', [cyan]]]),
+    ...info.tracks.map((track, index) => [[String(index + 1).padStart(2) + '  ', [muted]], [track.name || track.kind, [bold]], [track.name ? '   ' + track.kind : '', [accent]]]),
     ...info.sections.map(section => '· ' + section),
   ]
   function draw() {
@@ -37,7 +37,7 @@ export async function viewCubaseProject(path, { signal, embedded = false } = {})
     const height = Math.max(1, rows - 6)
     offset = Math.min(Math.max(0, offset), Math.max(0, body.length - height))
     const lines = [
-      [['Music › Studio', [bold, cyan]], ['  /  ', [dim]], [info.name, [bold]]],
+      [['Music › Studio', [bold, accent]], ['  /  ', [muted]], [info.name, [bold]]],
       `Cubase project   ${[info.application, info.applicationVersion].filter(Boolean).join(' ')}   ${info.byteLength.toLocaleString()} bytes`,
       info.trackListComplete ? `${info.tracks.length} tracks` : `Partial track information · ${info.tracks.length} identified`,
       ...body.slice(offset, offset + height),

@@ -16,7 +16,7 @@ import { sourceTickAtSeconds, sourceSecondsAtTick } from './midi-source-playback
 import { sourceExpressions, selectedExpression, sourceTempos, selectedTempo, sourceMeters, selectedMeter } from './midi-source-editor.mjs'
 import { safeText } from './terminal.mjs'
 import { barAt, isBarStart, beatText } from './meter-bars.mjs'
-import { fitLine, cellSegments, bold, dim, inverse, red, green, yellow, blue, magenta, cyan } from './terminal-style.mjs'
+import { fitLine, cellSegments, bold, dim, inverse, playheadInk, red, green, yellow, blue, magenta, cyan } from './terminal-style.mjs'
 import { StatusReader } from './status-reader.mjs'
 import { openPlayback } from './playback.mjs'
 import { InstrumentPicker, pickerFooter, projectSoundLabel } from './instruments.mjs'
@@ -331,7 +331,7 @@ export async function viewSequencer({ path, root = resolve('music-projects'), em
       [['Space', [bold, green]], [' play/pause  ', []], ['p', [bold, cyan]], [' from cursor  ', []], ['0', [bold, cyan]], [' restart  ', []],
         ['.', [bold, red]], [' stop  ', []], ['i', [bold, cyan]], [' instrument  ', []],
         ['f', [bold, cyan]], [' FluidSynth  ·  ', []], ['selected', [bold, yellow]], ['  ', []],
-        ['playing', [bold, green]], ['  ', []], ['cursor', [bold, magenta]]],
+        ['playing', [bold, playheadInk]], ['  ', []], ['cursor', [bold, magenta]]],
     ]
     if (sourcePicker.view) {
       lines.length = 0
@@ -413,7 +413,7 @@ export async function viewSequencer({ path, root = resolve('music-projects'), em
       const ruler = Array.from({ length: cols }, (_, x) => {
         const tick = first + x * editor.step
         if (tick >= project.length) return [' ', []]
-        const [glyph, styles] = x === playColumn ? ['▼', [bold, green]]
+        const [glyph, styles] = x === playColumn ? ['▼', [bold, playheadInk]]
           : barStart(tick) ? ['|', [bold]] : beatStart(tick) ? ['+', []] : ['·', [dim]]
         // The loop range is drawn on the ruler, bold while repetition is on.
         const inLoop = project.loop.start <= tick && tick < project.loop.end && x !== playColumn
@@ -448,8 +448,8 @@ export async function viewSequencer({ path, root = resolve('music-projects'), em
         }
         // A note under the playhead is sounding; empty cells draw its line.
         if (playColumn !== null && playColumn >= 0 && playColumn < cols && first + playColumn * editor.step < project.length) {
-          const [glyph, styles] = cells[playColumn]
-          cells[playColumn] = '█▬▓'.includes(glyph) ? [glyph, [bold, green, inverse]] : ['│', [green]]
+          const [glyph] = cells[playColumn]
+          cells[playColumn] = '█▬▓'.includes(glyph) ? [glyph, [bold, playheadInk]] : ['│', [playheadInk]]
         }
         const cursor = Math.floor((editor.tick - first) / editor.step)
         if (pitch === editor.pitch && cursor >= 0 && cursor < cols) cells[cursor] = [current ? '◆' : '◇', [bold, magenta, inverse]]

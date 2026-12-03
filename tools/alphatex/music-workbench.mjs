@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { emitKeypressEvents } from 'node:readline'
 import cliTruncate from 'cli-truncate'
 import { safeText } from './terminal.mjs'
+import { bold, accent, muted, selection, paint } from './terminal-style.mjs'
 import { StatusReader } from './status-reader.mjs'
 import { studioList, studioCommand } from './studio-command.mjs'
 import { inspectMusicEntry } from './music-library-info.mjs'
@@ -253,22 +254,23 @@ export async function viewMusic(options = {}) {
     const detail = details()
     const available = Math.max(1, rows - 10 - (detail.length ? detail.length + 1 : 0))
     const first = Math.max(0, model.cursor - available + 1)
-    const lines = ['Music › Library', 'Phrase · arrangement · audio / MIDI recording',
-      model.query ? `Search: ${model.query} · ${model.entries.length}/${model.inventory.length} entries` : '', '',
+    const fit = (text, styles = []) => paint(cliTruncate(safeText(text), Math.max(0, columns - 1)), styles)
+    const lines = [fit('Music › Library', [accent, bold]), fit('Phrase · arrangement · audio / MIDI recording', [muted]),
+      model.query ? fit(`Search: ${model.query} · ${model.entries.length}/${model.inventory.length} entries`) : '', '',
       ...model.entries.slice(first, first + available).map((entry, index) =>
-        `${first + index === model.cursor ? '›' : ' '} ${entry.name}${entry.kind === 'studio' ? '  · Studio' : entry.kind === 'project' ? '  · project' : entry.kind === 'session' ? '  · take' : ''}`),
-      ...(model.entries.length ? [] : ['No matching library entries']),
-      ...(detail.length ? ['', ...detail] : []), '', model.loading ? 'Reading library…' : model.status,
-      ...model.errors.map(error => `${error.root}: ${error.message}`),
-      `Projects: ${model.projectRoot}`, `Takes: ${model.sessionRoot}`]
-    const fit = text => cliTruncate(safeText(text), Math.max(0, columns - 1))
-    const frame = lines.slice(0, Math.max(0, rows - 2)).map(fit)
+        fit(`${first + index === model.cursor ? '›' : ' '} ${entry.name}${entry.kind === 'studio' ? '  · Studio' : entry.kind === 'project' ? '  · project' : entry.kind === 'session' ? '  · take' : ''}`,
+          first + index === model.cursor ? [bold, selection] : [])),
+      ...(model.entries.length ? [] : [fit('No matching library entries')]),
+      ...(detail.length ? ['', ...detail.map(line => fit(line))] : []), '', fit(model.loading ? 'Reading library…' : model.status),
+      ...model.errors.map(error => fit(`${error.root}: ${error.message}`)),
+      fit(`Projects: ${model.projectRoot}`, [muted]), fit(`Takes: ${model.sessionRoot}`, [muted])]
+    const frame = lines.slice(0, Math.max(0, rows - 2))
     const footer = model.search ? `/${model.query} · ↑/↓ choose · Enter open · Esc cancel · Ctrl-U clear`
       : prompt === null ? '↑/↓ choose · Enter open · / search · r refresh · :import FILE · :new TITLE · :open PATH · :session PATH' : ':' + prompt
     frame[Math.max(0, rows - 2)] = fit(footer)
     const statusKeys = model.search ? 'Ctrl-L:status'
       : model.query ? 'Ctrl-L:status · q: return · Esc: clear search' : 'Ctrl-L:status · q / Esc: return'
-    frame[rows - 1] = fit(statusKeys)
+    frame[rows - 1] = fit(statusKeys, [muted])
     screen.present(frame)
   }
   function selectEntry() {

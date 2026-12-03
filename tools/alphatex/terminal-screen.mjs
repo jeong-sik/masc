@@ -1,3 +1,5 @@
+import { baseStyle } from './terminal-style.mjs'
+
 // Each foreground view owns the terminal while it is visible. A child can
 // replace every cell, so returning to its parent starts a fresh frame.
 const owners = new WeakMap()
@@ -21,7 +23,7 @@ export class TerminalScreen {
         bytes += `\x1b[${index + 1};1H${line}\x1b[K`
       }
     }
-    if (bytes || graphics) this.output.write(`\x1b[?2026h${bytes}${graphics}\x1b[?2026l`)
+    if (bytes || graphics) this.output.write(`\x1b[?2026h${baseStyle}${bytes}${graphics}${baseStyle ? '\x1b[0m' : ''}\x1b[?2026l`)
     this.lines = next
     this.rows = rows
     this.columns = columns

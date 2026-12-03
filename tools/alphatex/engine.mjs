@@ -36,12 +36,19 @@ export function readScore(source) {
   return { score, settings }
 }
 
-export function renderScore(source, { width = 1000, scale = 1, tracks, page, bar, staff } = {}) {
+export function renderScore(source, { width = 1000, scale = 1, tracks, page, bar, staff, displayColors } = {}) {
   enableGraphics()
   const { score, settings } = readScore(source)
   settings.core.engine = 'skia'
   settings.core.enableLazyLoading = true
   settings.display.scale = scale
+  if (displayColors) {
+    const color = rgb => new alphaTab.model.Color(rgb >>> 16, rgb >>> 8 & 255, rgb & 255)
+    const r = settings.display.resources
+    r.mainGlyphColor = r.scoreInfoColor = color(displayColors.ink)
+    r.secondaryGlyphColor = r.staffLineColor = r.barSeparatorColor = color(displayColors.staff)
+    r.barNumberColor = color(displayColors.accent)
+  }
   if (bar !== undefined) {
     settings.display.startBar = bar + 1
     settings.display.barCount = 1
@@ -68,7 +75,8 @@ export function renderScore(source, { width = 1000, scale = 1, tracks, page, bar
     const height = Math.ceil(Math.max(...selectedParts.map(part => part.y + part.height)) - top)
     canvas = new alphaSkia.AlphaSkiaCanvas()
     canvas.beginRender(width, height)
-    canvas.color = alphaSkia.AlphaSkiaCanvas.rgbaToColor(255, 255, 255, 255)
+    const paper = displayColors?.paper ?? 0xffffff
+    canvas.color = alphaSkia.AlphaSkiaCanvas.rgbaToColor(paper >>> 16, paper >>> 8 & 255, paper & 255, 255)
     canvas.fillRect(0, 0, width, height)
     renderer.partialRenderFinished.on(result => {
       try { canvas.drawImage(result.renderResult, result.x, result.y - top, result.width, result.height) }

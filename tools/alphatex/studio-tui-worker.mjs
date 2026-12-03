@@ -1,3 +1,4 @@
+import { scoreColors } from './terminal-style.mjs'
 import { parentPort, workerData } from 'node:worker_threads'
 import { writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -9,7 +10,7 @@ import { importMidiSource, midiSourcePattern } from './midi-source.mjs'
 
 function scoreBar(job) {
   const source = Buffer.from(job.source, 'base64')
-  if (job.width) return renderScore(source, { width: job.width, tracks: [job.track], bar: job.bar, staff: job.staff }).pages[0]
+  if (job.width) return renderScore(source, { width: job.width, tracks: [job.track], bar: job.bar, staff: job.staff, displayColors: scoreColors }).pages[0]
   const { score } = readScore(source)
   const track = score.tracks[job.track]
   const lines = []

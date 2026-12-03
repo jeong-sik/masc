@@ -10,7 +10,7 @@ import { StudioNoteAudition } from './studio-tui-audition.mjs'
 import { StatusReader } from './status-reader.mjs'
 import { TerminalScreen } from './terminal-screen.mjs'
 import { studioViewport, pitchName, noteLength, musicTime, trackList, pianoRows, studioFrame } from './studio-tui-layout.mjs'
-import { bold, cyan, dim, green, magenta, yellow } from './terminal-style.mjs'
+import { bold, accent, muted as mutedInk, green, magenta, attention, playheadInk } from './terminal-style.mjs'
 import { transmit, retire, place } from './terminal.mjs'
 import { barSpan, meterSegments } from './meter-bars.mjs'
 
@@ -233,14 +233,14 @@ export async function viewStudio(project, options) {
     const meter = current.meters.findLast(m => m.tick <= position)
     const tempo = current.tempos.findLast(t => t.tick <= position)?.bpm
     const section = helping ? 'Keys' : score ? mode === 'score' ? 'Score' : 'Tablature' : t?.channel === 9 ? 'Drum editor' : 'Piano roll'
-    const title = [['Music › Studio', [bold, cyan]], ['  /  ', [dim]], [current.title, [bold]], [dirty() ? '  *' : '', [yellow]]]
+    const title = [['Music › Studio', [bold, accent]], ['  /  ', [mutedInk]], [current.title, [bold]], [dirty() ? '  *' : '', [attention]]]
     const state = playing?.state ?? 'stopped'
-    const transport = [[state === 'playing' ? '▶ PLAY' : state === 'paused' ? 'Ⅱ PAUSE' : state === 'preparing' ? '… PREPARE' : '■ STOP', state === 'playing' ? [bold, green] : [bold]],
+    const transport = [[state === 'playing' ? '▶ PLAY' : state === 'paused' ? 'Ⅱ PAUSE' : state === 'preparing' ? '… PREPARE' : '■ STOP', state === 'playing' ? [bold, playheadInk] : [bold]],
       ['  ' + time.label(position), [bold]], [`   ${Number.isFinite(tempo) ? Number(tempo.toFixed(2)) + ' BPM' : ''}   ${meter?.numerator ?? 4}/${meter?.denominator ?? 4}`, []],
-      [`   Loop ${loop ? time.label(loopStart) + '–' + time.label(loopEnd ?? endTick()) : 'off'}`, loop ? [yellow] : [dim]],
-      [pendingMix ? '   Preparing updated backing' : playing && !loop && playing.mixRevision !== mixRevision ? '   R apply edits' : '', [yellow]]]
-    const trackHeader = [['Tracks', trackFocus ? [bold, cyan] : [bold]], ['  ' + all.length, [dim]]]
-    const editorHeader = [[section, trackFocus ? [bold] : [bold, cyan]], [t ? '   ' + t.name : '', []], [!score && !helping ? `   1/${grid * 4} grid` : '', [dim]]]
+      [`   Loop ${loop ? time.label(loopStart) + '–' + time.label(loopEnd ?? endTick()) : 'off'}`, loop ? [attention] : [mutedInk]],
+      [pendingMix ? '   Preparing updated backing' : playing && !loop && playing.mixRevision !== mixRevision ? '   R apply edits' : '', [attention]]]
+    const trackHeader = [['Tracks', trackFocus ? [bold, accent] : [bold]], ['  ' + all.length, [mutedInk]]]
+    const editorHeader = [[section, trackFocus ? [bold] : [bold, accent]], [t ? '   ' + t.name : '', []], [!score && !helping ? `   1/${grid * 4} grid` : '', [mutedInk]]]
     let image, editor = []
     if (helping) editor = help
     else if (score && bar && (!trackFocus || view.sidebar)) {
@@ -266,20 +266,20 @@ export async function viewStudio(project, options) {
       if (placed !== placement) { graphics += placement; placed = placement }
     }
     const inspector = [['◆ Edit ', [magenta]], [time.label(tick), [bold]], [`   ${pitchName(pitch)}   Length ${noteLength(selected?.duration ?? length, current.ppq)}   Velocity ${selected?.velocity ?? velocity}`, []],
-      [`   Follow ${follow ? 'on' : 'off'}`, [dim]]]
+      [`   Follow ${follow ? 'on' : 'off'}`, [mutedInk]]]
     const feedback = prompt !== null ? ':' + prompt : status || inspector
     const controls = trackFocus ? '↑/↓ track   Enter edit   m mute   o solo   Space play/pause'
       : view.columns < 64 ? 'Space play   t tracks   v view   ? keys' : 'Space play/pause   t tracks   Tab next   v view   Enter note   f follow   s save   ? keys   q return'
     const count = current.warnings?.length ?? 0
-    const footer = count ? [[`! ${count} import warning${count === 1 ? '' : 's'}`, [yellow]], ['   ' + controls, []]] : controls
+    const footer = count ? [[`! ${count} import warning${count === 1 ? '' : 's'}`, [attention]], ['   ' + controls, []]] : controls
     const frame = studioFrame(view, { title, transport, trackHeader, editorHeader, trackFocus,
       tracks: trackList(all, t, trackFocus, isMuted, isSolo, view.body, view.sidebar && t ? [
         [['Inspector', [bold]]],
         current.parts.includes(t) ? 'MIDI part' : current.kind === 'gp' ? 'Guitar Pro track' : 'MIDI source',
         `Ch ${(t.channels ?? [t.channel]).map(ch => ch + 1).join(', ')}${t.program === undefined ? '' : '   Program ' + (t.program + 1)}`,
         `${t.notes.length} notes`,
-        [['m Mute ', [dim]], [isMuted(t) ? 'on' : 'off', isMuted(t) ? [yellow] : []],
-          ['   o Solo ', [dim]], [isSolo(t) ? 'on' : 'off', isSolo(t) ? [green] : []]],
+        [['m Mute ', [mutedInk]], [isMuted(t) ? 'on' : 'off', isMuted(t) ? [attention] : []],
+          ['   o Solo ', [mutedInk]], [isSolo(t) ? 'on' : 'off', isSolo(t) ? [green] : []]],
       ] : null), editor, status: feedback, footer })
     screen.present(frame, graphics)
   }

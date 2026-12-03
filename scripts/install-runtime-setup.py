@@ -1207,8 +1207,10 @@ def decode_browser_tools_readiness(value, program):
 
 
 # The container `masc prerequisite-actions searxng` runs, and its readiness
-# answer. `endpoint` is "answers" when a JSON search answered, which is what the
-# search tool asks for.
+# answer. `url` is the workspace's web_search.searxng_url, null when it is not
+# set, and `endpoint` is null with it: MASC asks no address it was not given.
+# `endpoint` is "answers" when a JSON search answered, which is what the search
+# tool asks for.
 SEARXNG_DEPENDENCY = 'searxng'
 SEARXNG_CONTAINER_STATES = ('absent', 'stopped', 'running', 'paused', 'restarting', 'unusable')
 # `Sandbox_prerequisites.searxng_container_name`; what `docker logs` is asked for.
@@ -1217,18 +1219,25 @@ SEARXNG_ENDPOINT_STATES = ('answers', 'refuses_json', 'unreachable')
 # A link a person could type: no whitespace and no control characters, so
 # nothing the binary sent can move the cursor or end the printed command.
 SEARXNG_URL_SHAPE = re.compile(r'https?://[^\s\x00-\x1f\x7f]+')
+# The address the wizard offers when the workspace names none. MASC keeps no
+# SearXNG address of its own: this is the wizard's suggestion, saved to
+# web_search.searxng_url before the start, and the start publishes the container
+# on it. 8888 is the host port SearXNG's Docker guide publishes; 127.0.0.1 and
+# not localhost, which may name [::1] first, where another program can answer.
+SEARXNG_PROPOSED_URL = 'http://127.0.0.1:8888'
 # Ids the catalog uses: lowercase words joined by underscores.
 CATALOG_ACTION_ID = re.compile(r'[a-z0-9_]+')
 
 
 @dataclass(frozen=True)
 class SearxngReadiness:
-    """MASC's answer about the local SearXNG, already read. [url] is where the
-    container publishes it."""
+    """MASC's answer about SearXNG, already read. [url] is the workspace's
+    web_search.searxng_url and [endpoint] what answered there; both are None
+    when the key is not set."""
     docker: bool
     container: str
-    endpoint: str
-    url: str
+    endpoint: Optional[str]
+    url: Optional[str]
     # Docker's own word, kept only for a container in a state with no name here.
     docker_status: str = ''
 
@@ -1238,14 +1247,19 @@ class SearxngReadiness:
 
 
 def decode_searxng_readiness(value):
-    if (not isinstance(value, dict) or value.get('schema') != 'masc.searxng_readiness.v1'
+    if (not isinstance(value, dict) or value.get('schema') != 'masc.searxng_readiness.v2'
             or value.get('status') not in ('ready', 'unavailable')
             or value.get('docker') not in ('ready', 'unavailable')
             or value.get('container') not in SEARXNG_CONTAINER_STATES
-            or value.get('endpoint') not in SEARXNG_ENDPOINT_STATES
-            or not isinstance(value.get('url'), str) or not SEARXNG_URL_SHAPE.fullmatch(value['url'])):
+            or 'endpoint' not in value or 'url' not in value
+            or (value['endpoint'] is not None and value['endpoint'] not in SEARXNG_ENDPOINT_STATES)
+            or (value['url'] is not None and (not isinstance(value['url'], str)
+                                              or not SEARXNG_URL_SHAPE.fullmatch(value['url'])))):
         raise SetupError('MASC returned unreadable SearXNG readiness')
-    if (value['status'] == 'ready') != (value['endpoint'] == 'answers'):
+    # An address and what answered there come together: the binary asks only
+    # the address it was given.
+    if ((value['url'] is None) != (value['endpoint'] is None)
+            or (value['status'] == 'ready') != (value['endpoint'] == 'answers')):
         raise SetupError('MASC returned inconsistent SearXNG readiness')
     # The binary only asks Docker about a container when Docker answers, and
     # only an unusable container carries Docker's own word for it.
@@ -2913,9 +2927,17 @@ PROVIDER_ORDER_SENTENCE = ('If web_search.provider_order is set it decides the o
                            'nothing.')
 # Where SearXNG stands once its address is saved: first among the providers
 # MASC tries without being told, and behind one named in web_search.provider.
-SEARXNG_ORDER_SENTENCE = ('Choosing it sets web_search.searxng_url, replacing an address set there. SearXNG is '
-                          'then tried before the providers that need a key, and behind a provider named in '
-                          'web_search.provider (z.ai, if you choose it too). ' + PROVIDER_ORDER_SENTENCE)
+SEARXNG_ORDER_SENTENCE = ('SearXNG is then tried before the providers that need a key, and behind a provider '
+                          'named in web_search.provider (z.ai, if you choose it too). ' + PROVIDER_ORDER_SENTENCE)
+# The row for a workspace that names no address writes one before anything
+# starts, because MASC starts SearXNG where web_search.searxng_url says it
+# answers. The key it fills is unset, so nothing is replaced.
+SEARXNG_SAVE_SENTENCE = ('Choosing it first saves ' + SEARXNG_PROPOSED_URL + ' as web_search.searxng_url, which '
+                         'this workspace does not set yet, and the container is published there. The address stays '
+                         'saved if the start fails. ' + SEARXNG_ORDER_SENTENCE)
+# The row for a workspace that already names a local address only starts.
+SEARXNG_SAVED_SENTENCE = ('web_search.searxng_url already names this address, and choosing it changes no '
+                          'setting.')
 # What SearXNG's answer to a JSON search can and cannot promise: it asks other
 # search engines, and they may refuse a server's requests. Measured on one
 # computer on 2026-10-14: every answer came through one engine while two
@@ -2923,7 +2945,7 @@ SEARXNG_ORDER_SENTENCE = ('Choosing it sets web_search.searxng_url, replacing an
 SEARXNG_NOTICE = ('\nSearXNG runs in Docker on this computer and needs no key. It asks other search engines for '
                   'results, and they can refuse a server\'s requests, so it can answer with few or no results. '
                   'The first start downloads an image of about 380 MB on disk, and Docker then restarts the '
-                  'container whenever it starts, until you stop it. ' + SEARXNG_ORDER_SENTENCE)
+                  'container whenever it starts, until you stop it. ')
 
 
 def zai_row(base):
@@ -2957,10 +2979,13 @@ def say_container_state(readiness):
     """Why a container that exists is not offered: what is wrong with it and the
     Docker command to run. The wizard starts, stops and removes nothing of it."""
     name = SEARXNG_CONTAINER_NAME
-    where = terminal_text(readiness.url)
     if readiness.container == 'running':
-        print('A SearXNG container is running but does not answer JSON searches at ' + where
-              + '. Look at its logs (docker logs ' + name + ').', file=sys.stderr)
+        # A container keeps the address it was created with, so one made for
+        # an address saved earlier does not answer at a new one.
+        print('A SearXNG container is running but does not answer JSON searches at '
+              + terminal_text(readiness.url) + '. Look at its logs (docker logs ' + name + '). A container '
+              'keeps the address it was created with: if it was made for another one, docker rm -f ' + name
+              + ' removes it, and this row then offers a fresh one.', file=sys.stderr)
     elif readiness.container == 'paused':
         print('The SearXNG container is paused. Run docker unpause ' + name + ', then set this up again.',
               file=sys.stderr)
@@ -2972,27 +2997,55 @@ def say_container_state(readiness):
               + (' (' + terminal_text(readiness.docker_status) + ')' if readiness.docker_status else '')
               + '. Look at it with docker inspect ' + name + '. If you do not need it, docker rm -f '
               + name + ' removes it, and this row then offers a fresh one.', file=sys.stderr)
+    elif readiness.url is not None:
+        # An absent or stopped container has a start only on an address of
+        # this computer, so a saved address with none is somewhere else.
+        print('SearXNG does not answer JSON searches at ' + terminal_text(readiness.url)
+              + '. MASC starts SearXNG only on an http address of this computer (127.0.0.0/8) that '
+              'writes its port out and has no path, so there is nothing to start for that address.',
+              file=sys.stderr)
+
+
+def searxng_effort(container):
+    """What marking the row costs, said first in its label. Only a container
+    that is not there needs the image pulled."""
+    if container == 'absent':
+        return 'pulls an image'
+    if container == 'stopped':
+        return 'starts the stopped ' + SEARXNG_CONTAINER_NAME + ' container'
+    return 'uses the running ' + SEARXNG_CONTAINER_NAME + ' container'
 
 
 def searxng_row(binary, base):
     """The SearXNG row, or None. Docker is the reader's to have: a computer
-    where it is not running gets no row and no advice to install it here."""
+    where it is not running gets no row and no advice to install it here.
+
+    A workspace that names no address is offered SEARXNG_PROPOSED_URL, saved
+    before the start; its plan has no action yet, so the command is the save
+    and the look that then names one. A workspace that names an address is
+    offered the start there, and one whose address answers needs nothing.
+    """
     readiness, action_id = searxng_plan(binary, base)
+    if readiness.url is None:
+        if not readiness.docker:
+            return None
+        if readiness.container not in ('absent', 'stopped', 'running'):
+            say_container_state(readiness)
+            return None
+        return ToolRow(SEARXNG_TOOL, 'SearXNG in Docker · ' + searxng_effort(readiness.container)
+                       + ' · key-free search on ' + SEARXNG_PROPOSED_URL,
+                       searxng_url_command(base, SEARXNG_PROPOSED_URL) + ' && ' + searxng_look_command(base),
+                       checked=False, notice=SEARXNG_NOTICE + SEARXNG_SAVE_SENTENCE)
     if readiness.available:
-        return ToolRow(SEARXNG_TOOL, 'Use the SearXNG that already answers at ' + terminal_text(readiness.url)
-                       + ' for web search', searxng_url_command(base, readiness.url), checked=False,
-                       notice='\nAn instance is already answering JSON searches there. ' + SEARXNG_ORDER_SENTENCE)
+        return None
     if not readiness.docker or action_id is None:
         if readiness.docker:
             say_container_state(readiness)
         return None
-    # Only a container that is not there needs the image pulled.
-    effort = ('pulls an image' if readiness.container == 'absent'
-              else 'starts the stopped ' + SEARXNG_CONTAINER_NAME + ' container')
-    return ToolRow(SEARXNG_TOOL, 'SearXNG in Docker · ' + effort + ' · key-free search on '
-                   + terminal_text(readiness.url),
-                   searxng_start_command(base, action_id) + ' && ' + searxng_url_command(base, readiness.url),
-                   checked=False, notice=SEARXNG_NOTICE)
+    return ToolRow(SEARXNG_TOOL, 'SearXNG in Docker · ' + searxng_effort(readiness.container)
+                   + ' · key-free search on ' + terminal_text(readiness.url),
+                   searxng_start_command(base, action_id), checked=False,
+                   notice=SEARXNG_NOTICE + SEARXNG_SAVED_SENTENCE)
 
 
 def imp_tool_rows(binary, base):
@@ -3148,40 +3201,54 @@ def searxng_look_command(base):
     return 'masc prerequisite-actions ' + SEARXNG_DEPENDENCY + ' --base-path ' + shlex.quote(str(base))
 
 
-def start_searxng(binary, base):
-    """Start the container if it is not answering, then write its address.
+def searxng_unset_command(base):
+    return 'masc web-search-setup --unset searxng-url --base-path ' + shlex.quote(str(base))
 
-    A fresh look first: the answer that built the row may be minutes old. The
-    address is written only when something answers there, so the search order
-    never names an instance that is not running.
+
+def start_searxng(binary, base):
+    """Save the proposed address when the workspace names none, then start the
+    container there unless it already answers.
+
+    A fresh look first: the answer that built the row may be minutes old. MASC
+    starts SearXNG where web_search.searxng_url says it answers, so an unset key
+    is saved before anything starts, and the look after the save is the one the
+    start follows. A start that fails leaves the saved address, and the reader
+    is told how to remove it.
     """
+    saved_now = ''
     try:
         readiness, action_id = searxng_plan(binary, base)
-        if not readiness.available:
-            # The catalog lists its action while Docker is down, so the action
-            # alone does not say a start can work.
-            if not readiness.docker or action_id is None:
-                print('There is nothing to start for SearXNG on this computer now' +
-                      ('' if readiness.docker else ' because Docker is not running') +
-                      '. Run ' + terminal_text(searxng_look_command(base)) + ' to see why.', file=sys.stderr)
-                print('SearXNG was not started.', file=sys.stderr)
+        if readiness.url is None and readiness.docker:
+            if not run_web_search_setup(binary, base, ['--searxng-url', SEARXNG_PROPOSED_URL]):
+                print('The SearXNG address was not saved, so nothing was started. Run '
+                      + terminal_text(searxng_url_command(base, SEARXNG_PROPOSED_URL)) + ', then '
+                      + terminal_text(searxng_look_command(base)) + '.', file=sys.stderr)
                 return
-            state = execute_prerequisite(binary, SEARXNG_DEPENDENCY, action_id, ['--base-path', str(base)], base)
-            if state != 'commands_completed':
-                # The container may exist now, and then the action that built
-                # the row is no longer offered: say where to look, not an id.
-                print('SearXNG did not come up. Run ' + terminal_text(searxng_look_command(base))
-                      + ' to see what is offered now, and docker logs ' + SEARXNG_CONTAINER_NAME
-                      + ' to see why.', file=sys.stderr)
-                return
+            saved_now = (' web_search.searxng_url stays ' + SEARXNG_PROPOSED_URL + '; '
+                         + terminal_text(searxng_unset_command(base)) + ' removes it.')
+            readiness, action_id = searxng_plan(binary, base)
+        if readiness.available:
+            print('SearXNG answers JSON searches at ' + terminal_text(readiness.url) + '.', file=sys.stderr)
+            return
+        # The catalog lists its action while Docker is down, so the action
+        # alone does not say a start can work.
+        if not readiness.docker or action_id is None:
+            print('There is nothing to start for SearXNG on this computer now' +
+                  ('' if readiness.docker else ' because Docker is not running') +
+                  '. Run ' + terminal_text(searxng_look_command(base)) + ' to see why.', file=sys.stderr)
+            print('SearXNG was not started.' + saved_now, file=sys.stderr)
+            return
+        state = execute_prerequisite(binary, SEARXNG_DEPENDENCY, action_id, ['--base-path', str(base)], base)
+        if state != 'commands_completed':
+            # The container may exist now, and then the action that built the
+            # row is no longer offered: say where to look, not an id.
+            print('SearXNG did not come up. Run ' + terminal_text(searxng_look_command(base))
+                  + ' to see what is offered now, and docker logs ' + SEARXNG_CONTAINER_NAME
+                  + ' to see why.' + saved_now, file=sys.stderr)
     except (SetupError, OSError, subprocess.SubprocessError) as error:
         print(terminal_text(str(error)) + '\nCould not tell whether SearXNG started. Run '
-              + terminal_text(searxng_look_command(base)) + ' to see where it stands.', file=sys.stderr)
-        return
-    url = readiness.url
-    if not run_web_search_setup(binary, base, ['--searxng-url', url]):
-        print('SearXNG answers, but its address was not saved for web search. Run '
-              + terminal_text(searxng_url_command(base, url)) + ' to save it.', file=sys.stderr)
+              + terminal_text(searxng_look_command(base)) + ' to see where it stands.' + saved_now,
+              file=sys.stderr)
 
 
 def choose_imp_tools(binary, base):
@@ -3297,7 +3364,8 @@ def show_imp_tools(binary, base):
     Quick setup has no screen where the reader marks anything, so nothing here
     is installed or written. It only looks: MASC runs `--version` of the
     browser programs, `gh auth status` asks GitHub about the token, and the
-    SearXNG look asks Docker for the container and the local address for an answer.
+    SearXNG look asks Docker for the container and the saved address, when the
+    workspace has one, for an answer.
     """
     rows = imp_tool_rows(binary, base)
     print("\n5 · imp's tools (quick setup leaves them for later; each line is followed by its command)\n"

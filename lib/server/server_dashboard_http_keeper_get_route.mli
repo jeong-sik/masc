@@ -32,6 +32,7 @@ type keeper_route =
   | Prompt_diff
   | Provider_input_part
   | Reply_memory_formation
+  | Reply_evidence
   | Provider_input
   | Cache_outcome
   | Raw_traces

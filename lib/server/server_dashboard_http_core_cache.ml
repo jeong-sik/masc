@@ -19,8 +19,8 @@ let workspace_memory_ledger_cache_key ~base_path =
   "workspace_memory_ledger:" ^ base_path
 ;;
 
-(** Deep dashboard surface cache TTL — 2 minutes. Used for mission
-    and execution surfaces that involve multi-step compute. *)
+(** Deep dashboard surface cache TTL — 2 minutes. Used for execution
+    surfaces that involve multi-step compute. *)
 let deep_surface_cache_ttl_s = 120.0
 
 (** Shell dashboard surface cache TTL — 60 seconds. Shell state
@@ -191,8 +191,6 @@ let invalidate_scheduled_automation ~base_path =
        Dashboard_cache.invalidate (scheduled_automation_cache_key ~base_path ~active_only))
     [ false; true ]
 ;;
-
-let dashboard_briefing_timeout_s = Env_config_runtime.Dashboard.briefing_timeout_sec
 
 let unique_diagnostic_fields fields =
   let rec collect seen reversed = function

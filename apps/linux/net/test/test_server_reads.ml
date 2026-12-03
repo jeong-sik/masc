@@ -73,8 +73,23 @@ let roster_over_http () =
   match requests () with
   | [ request ] ->
     Alcotest.(check string) "request line" "GET /base/api/v1/gate/keepers?detailed=false HTTP/1.1" request.line;
-    Alcotest.(check (option string)) "bearer" (Some "Bearer worker-token") (List.assoc_opt "authorization" request.headers)
+    Alcotest.(check (option string)) "bearer" (Some "Bearer worker-token") (List.assoc_opt "authorization" request.headers);
+    Alcotest.(check (option string)) "host with the port"
+      (Option.map (Printf.sprintf "127.0.0.1:%d") (Uri.port server.base_uri))
+      (List.assoc_opt "host" request.headers)
   | requests -> Alcotest.failf "%d requests" (List.length requests)
+
+(* The port goes in Host only when it is not the scheme's default. *)
+let host_header () =
+  let host address =
+    List.assoc_opt "host"
+      (Masc_desktop_net.Http_exchange.headers { base_uri = Uri.of_string address; token = "t" } ~accept:"a")
+  in
+  Alcotest.(check (option string)) "another port" (Some "127.0.0.1:65308") (host "http://127.0.0.1:65308/");
+  Alcotest.(check (option string)) "IPv6" (Some "[::1]:8935") (host "http://[::1]:8935/");
+  Alcotest.(check (option string)) "http's own port" None (host "http://masc.example:80/");
+  Alcotest.(check (option string)) "https's own port" None (host "https://masc.example:443/");
+  Alcotest.(check (option string)) "no port" None (host "https://masc.example/")
 
 let history_over_http () =
   with_server [ Close (answer "200 OK" (fixture [ "history_pages"; "terminal" ])) ] @@ fun env server requests _ ->
@@ -110,6 +125,7 @@ let () =
       ( "http",
         [
           Alcotest.test_case "roster" `Quick roster_over_http;
+          Alcotest.test_case "host header" `Quick host_header;
           Alcotest.test_case "history" `Quick history_over_http;
           Alcotest.test_case "failures" `Quick read_failures;
         ] );

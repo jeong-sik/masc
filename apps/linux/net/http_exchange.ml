@@ -31,7 +31,30 @@ let target server ?(query = []) segments =
   | [] -> path
   | _ :: _ -> path ^ "?" ^ String.concat "&" (List.map (fun (name, value) -> encode name ^ "=" ^ encode value) query)
 
-let headers server ~accept = [ ("authorization", "Bearer " ^ server.token); ("accept", accept) ]
+(* piaf 0.2.0 writes its own Host header with the bare host name, never
+   the port. masc reads a portless Host as the scheme's default port and
+   answers 400 when it serves another (seen from this app against a masc on
+   port 65308, 2026-12-03; lib/masc_http_client/pool.ml ensure_host_header
+   found the same). So the header carries the port when the address names
+   one other than the scheme's default, and piaf keeps a Host it is given.
+   Only then: over HTTP/2 the authority goes in :authority, and a request
+   that also sends Host is malformed (RFC 9113 §8.3.1). The schemes are the
+   two Settings takes. *)
+let default_port uri =
+  match Uri.scheme uri with
+  | Some "http" -> Some 80
+  | Some "https" -> Some 443
+  | Some _ | None -> None
+
+let host_header uri =
+  match (Uri.host uri, Uri.port uri) with
+  | Some host, Some port when Some port <> default_port uri ->
+    let host = if String.contains host ':' && not (String.starts_with ~prefix:"[" host) then "[" ^ host ^ "]" else host in
+    [ ("host", Printf.sprintf "%s:%d" host port) ]
+  | (Some _ | None), (Some _ | None) -> []
+
+let headers server ~accept =
+  host_header server.base_uri @ [ ("authorization", "Bearer " ^ server.token); ("accept", accept) ]
 
 let unreachable error = Error (Chat_operation.Unreachable (Piaf.Error.to_string error))
 

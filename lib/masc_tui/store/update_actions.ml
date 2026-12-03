@@ -654,17 +654,7 @@ let step_settings_pane_lr ~now (m : Model.t) (dir : Keymap.move_dir) =
 
 let open_custom_inline_modal ~(kind : Nav.inline_action_kind) (m : Model.t)
     (fields : Model.modal_form_field list) =
-  let modal : Model.inline_modal_state =
-    {
-      kind;
-      fields;
-      active_field = 0;
-      submitting = false;
-      submission_id = 0;
-      note_prefill_id = None;
-      error = None;
-    }
-  in
+  let modal = { (Model.inline_modal_for kind) with fields } in
   let nav =
     {
       m.nav with

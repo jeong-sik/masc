@@ -22,8 +22,8 @@ function response(receiver: string, peer: string, requests: readonly unknown[] =
   return json({ schema: 'masc.keeper_direct_requests.v1', receiver, peer, requests, next_cursor: nextCursor })
 }
 
-function history(access: DirectRequestAccess = 'available') {
-  return html`<${WorldMemoryDirectRequests} pair=${['atlas', 'bert']} access=${access} />`
+function history(access: DirectRequestAccess = 'available', refreshVersion = 0) {
+  return html`<${WorldMemoryDirectRequests} pair=${['atlas', 'bert']} access=${access} refreshVersion=${refreshVersion} />`
 }
 
 describe('World Memory Keeper-to-Keeper direct requests', () => {
@@ -38,6 +38,7 @@ describe('World Memory Keeper-to-Keeper direct requests', () => {
     const now = '2026-12-02T00:00:00.000Z'
     const prior = '2026-12-01T23:00:00.000Z'
     const cursor = 'c/+==& example'
+    let olderPageSettled = false
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const url = new URL(String(input), location.origin)
       if (url.pathname.endsWith('/atlas/chat/direct-requests')) {
@@ -48,7 +49,7 @@ describe('World Memory Keeper-to-Keeper direct requests', () => {
       expect(url.searchParams.get('peer')).toBe('atlas')
       if (url.searchParams.has('cursor')) {
         expect(url.searchParams.get('cursor')).toBe(cursor)
-        return response('bert', 'atlas', [request('earlier', 'Cancelled', '2026-11-30T20:00:00.000Z')])
+        return response('bert', 'atlas', [request('earlier', olderPageSettled ? 'Cancelled' : 'Running', '2026-11-30T20:00:00.000Z')])
       }
       return response('bert', 'atlas', [request('recent', 'Queued', now), request('older', 'Succeeded', prior)], cursor)
     })
@@ -70,9 +71,23 @@ describe('World Memory Keeper-to-Keeper direct requests', () => {
     const next = view.getByRole('button', { name: '더 이전' })
     next.focus()
     fireEvent.click(next)
-    await view.findByText('취소됨')
+    await view.findByText('처리 중')
     expect(document.activeElement).toBe(next)
     expect(view.queryByText('완료')).toBeNull()
+    const earlier = view.getByRole('listitem').querySelector('details')!
+    fireEvent.click(earlier.querySelector('summary')!)
+    expect(earlier.open).toBe(true)
+
+    olderPageSettled = true
+    view.rerender(history('available', 1))
+    await view.findByText('취소됨')
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(new URL(String(fetchMock.mock.calls[2]?.[0]), location.origin).searchParams.get('cursor')).toBe(cursor)
+    expect(earlier.isConnected && earlier.open).toBe(true)
+    expect(earlier.querySelector('code')?.textContent).toBe('earlier')
+    expect(earlier.querySelectorAll('time')[2]?.dateTime).toBe('2026-11-30T20:00:20.000Z')
+    expect(document.activeElement).toBe(next)
+
     const back = view.getByRole('button', { name: '더 최근' })
     back.focus()
     fireEvent.click(back)
@@ -82,7 +97,7 @@ describe('World Memory Keeper-to-Keeper direct requests', () => {
     fireEvent.click(view.getByRole('button', { name: 'bert에서 atlas(으)로 보낸 요청' }))
     await view.findByText('이 방향으로 기록된 직접 요청이 없습니다.')
     expect(view.queryByText('완료')).toBeNull()
-    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(fetchMock).toHaveBeenCalledTimes(5)
   })
 
   it('discards the previous direction on permission failure and on late responses', async () => {

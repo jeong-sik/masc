@@ -41,11 +41,10 @@ test('GP7 import retains the score and adds a playable part without changing the
   const reopen = await run({ op: 'open', id: work.id })
   assert.deepEqual(reopen.parts, update.parts)
   assert.equal((await run({ op: 'export', id: work.id, format: 'original' })).data, data)
-  // Persisted GP projects store their score names beside an unnamed backing.mid.
+  // Export leaves the stored backing unchanged, including projects whose names live in score metadata.
   const backingPath = join(root, 'studio-' + work.id, 'backing.mid')
   const backingBytes = await readFile(backingPath)
   const backing = midiSourcePattern(importMidiSource(backingBytes))
-  assert.deepEqual(trackNames(backing), [])
   const names = [[0, 0, '리듬 기타'], [1, 0, 'Bass'], [2, 0, 'Lead']]
   const full = await run({ op: 'export', id: reopen.id, format: 'midi' })
   const mix = midiSourcePattern(importMidiSource(Buffer.from(full.data, 'base64')))

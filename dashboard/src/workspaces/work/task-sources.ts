@@ -15,7 +15,7 @@ import {
 
 export interface PlanningTasks {
   readonly tasks: readonly TaskItem[]
-  readonly goals: readonly GoalItem[]
+  readonly goals: readonly Pick<GoalItem, 'id' | 'title' | 'phase'>[]
 }
 
 export interface ExecutionTasks {
@@ -81,7 +81,7 @@ export function loadTaskSources(reason: FetchReason, selection: 'all' | 'retryab
     return resourceCache.fetch(key, signal => apiGet(url, { signal, decode }), options)
   }
   return Promise.all([
-    read(planningKey, '/api/v1/dashboard/planning', decodePlanningTasks),
+    read(planningKey, '/api/v1/dashboard/planning?view=work', decodePlanningTasks),
     read(executionKey, '/api/v1/dashboard/execution?light=true&view=tasks', decodeExecutionTasks),
   ])
 }

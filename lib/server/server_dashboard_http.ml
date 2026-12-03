@@ -656,11 +656,9 @@ let dashboard_schedule_prune_http_json
     ~operator_name
 ;;
 
-let dashboard_planning_http_json ~(config : Workspace.config) : Yojson.Safe.t =
-  match Goal_store.list_goals_result config () with
-  | Error detail -> Goal_unavailable_envelope.to_yojson detail
-  | Ok goals ->
-  let rollup = Goal_store.compute_rollup goals in
+type planning_view = Full_planning | Work_planning
+
+let full_planning_goal_fields config =
   (* The verification ledger joins each goal at the API boundary
      (goal_to_yojson is the persistence codec and stays untouched).
      The ledger is loaded ONCE per request and joined in memory; a store that
@@ -672,7 +670,7 @@ let dashboard_planning_http_json ~(config : Workspace.config) : Yojson.Safe.t =
   in
   let verifier_observations = Goal_verification_agent.capture_observations () in
   let criterion_review_for_goal = Goal_criterion_review.projector (Goal_criterion_review.load config) in
-  let goal_json (goal : Goal_store.goal) =
+  fun (goal : Goal_store.goal) ->
     let record =
       match records_by_goal_id with
       | Error _ -> None
@@ -688,16 +686,26 @@ let dashboard_planning_http_json ~(config : Workspace.config) : Yojson.Safe.t =
          | None -> Goal_verification.default_record ~goal_id:goal.id)
         |> Goal_verification.record_to_yojson_for_goal ~with_confirmation_timing:true ~goal
     in
+    [ "verification", verification
+    ; "criterion_review", criterion_review_for_goal goal
+    ; "verifier_unreconciled",
+      Goal_verification_agent.unreconciled_from_snapshot_to_yojson
+        verifier_observations ~config ~record goal ]
+;;
+
+let planning_json ~(config : Workspace.config) view : Yojson.Safe.t =
+  match Goal_store.list_goals_result config () with
+  | Error detail -> Goal_unavailable_envelope.to_yojson detail
+  | Ok goals ->
+  let rollup = Goal_store.compute_rollup goals in
+  let goal_fields = match view with
+    | Full_planning -> full_planning_goal_fields config
+    | Work_planning ->
+      let current_review = Goal_criterion_review.summary_projector (Goal_criterion_review.load config) in
+      fun goal -> ["criterion_review", current_review goal] in
+  let goal_json goal =
     match Goal_store.goal_to_yojson goal with
-    | `Assoc fields ->
-      `Assoc
-        (fields
-         @ [ "verification", verification
-           ; "criterion_review", criterion_review_for_goal goal
-           ; "verifier_unreconciled",
-             Goal_verification_agent.unreconciled_from_snapshot_to_yojson
-               verifier_observations ~config ~record goal
-           ])
+    | `Assoc fields -> `Assoc (fields @ goal_fields goal)
     | json -> json
   in
   (* A Task awaiting verification is finished work waiting on a verifier, and
@@ -731,13 +739,13 @@ let dashboard_planning_http_json ~(config : Workspace.config) : Yojson.Safe.t =
     =
     task_rollup
   in
+  let history = match view with
+    | Full_planning -> ["goal_history", Dashboard_goals.unlisted_goal_history_json ~config ~goals]
+    | Work_planning -> [] in
   `Assoc
-    [ "generated_at", `String (Masc_domain.now_iso ())
-    ; "goals", `List (List.map goal_json goals)
-    (* [goals] above is the current set only, so a goal that completed and left
-       it disappeared from every planning surface. The log still remembers it. *)
-    ; "goal_history", Dashboard_goals.unlisted_goal_history_json ~config ~goals
-    ; "rollup", Goal_store.rollup_to_yojson rollup
+    ([ "generated_at", `String (Masc_domain.now_iso ())
+     ; "goals", `List (List.map goal_json goals) ] @ history @
+    [ "rollup", Goal_store.rollup_to_yojson rollup
     ; ( "task_backlog"
       , `Assoc
           [ "todo", `Int todo_count
@@ -747,23 +755,30 @@ let dashboard_planning_http_json ~(config : Workspace.config) : Yojson.Safe.t =
           ; "done", `Int done_count
           ; "cancelled", `Int cancelled_count
           ] )
-    ]
+    ])
 ;;
 
 let planning_cache_key = Server_dashboard_http_core_cache.planning_cache_key
+let work_planning_cache_key = Server_dashboard_http_core_cache.work_planning_cache_key
 
-let cached_planning_payload ~(config : Workspace.config) =
+let dashboard_planning_http_json ~config = planning_json ~config Full_planning
+
+let cached_planning ~(config : Workspace.config) view =
+  let key = match view with Full_planning -> planning_cache_key | Work_planning -> work_planning_cache_key in
   Dashboard_cache.get_or_compute_payload
     ~preparation:Dashboard_cache.Http_encodings
-    (planning_cache_key ~base_path:config.base_path)
+    (key ~base_path:config.base_path)
     ~ttl:Server_dashboard_http_core_cache.standard_cache_ttl_s
     (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-       dashboard_planning_http_json ~config))
+       planning_json ~config view))
 ;;
+
+let cached_planning_payload ~config = cached_planning ~config Full_planning
+let cached_work_planning_payload ~config = cached_planning ~config Work_planning
 
 let install_goal_projection_observer () =
   Atomic.set Workspace_hooks.on_goal_projection_mutation_fn (fun ~base_path ->
-    Dashboard_cache.invalidate (planning_cache_key ~base_path);
+    Server_dashboard_http_core_cache.invalidate_planning_projections ~base_path ();
     Goal_projection_broadcast.changed ())
 ;;
 

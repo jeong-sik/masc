@@ -658,21 +658,41 @@ export interface LaneAddonInstanceRow {
   }
 }
 
+/** `Lane_addon_application.to_json`: what the last configuration pass did with one declaration. */
+export type LaneAddonApplication =
+  | { readonly kind: 'starting' }
+  | { readonly kind: 'cleaning' }
+  | { readonly kind: 'applied'; readonly instance_id: string }
+  | { readonly kind: 'inactive' }
+  | { readonly kind: 'failed'; readonly messages: readonly string[] }
+  | { readonly kind: 'unknown'; readonly messages: readonly string[] }
+
+/** A declaration file the configuration pass refused. `id` is null when the file named none it could read. */
+export interface LaneAddonConfigurationIssue {
+  readonly source_path: string
+  readonly id: string | null
+  readonly message: string
+}
+
+export interface LaneAddonDeclaration {
+  readonly id: string
+  readonly source_path: string
+  readonly enabled: boolean
+  readonly instance_id: string | null
+  readonly application: LaneAddonApplication
+  /** The package's `ui_category`, which the Add-on menu groups by; null when the package declares none and the server omits it. */
+  readonly ui_category: string | null
+}
+
+export interface LaneAddonConfiguration {
+  readonly directory: string
+  readonly complete: boolean
+  readonly issues: readonly LaneAddonConfigurationIssue[]
+  readonly declarations: readonly LaneAddonDeclaration[]
+}
+
 export interface LaneAddonsPayload {
-  readonly configuration: {
-    readonly directory: string
-    readonly complete: boolean
-    readonly issues: readonly { readonly source_path: string; readonly id: string | null; readonly message: string }[]
-    readonly declarations: readonly {
-      readonly id: string
-      readonly source_path: string
-      readonly enabled: boolean
-      readonly instance_id: string | null
-      readonly title?: string
-      readonly ui_category?: string
-      readonly application: { readonly kind: string; readonly messages?: readonly string[] }
-    }[]
-  } | null
+  readonly configuration: LaneAddonConfiguration | null
   readonly instances: readonly LaneAddonInstanceRow[]
   readonly rows: readonly Record<string, unknown>[]
   readonly coverage: readonly Record<string, unknown>[]

@@ -1384,7 +1384,7 @@ describe('workspaces/runtime', () => {
 
   it('opens the Add-on installation named by #/runtime/addons/<installation_id> instead of the first instance', async () => {
     const declaration = (id: string, instanceId: string | null, title: string, category: string) =>
-      ({ id, source_path: `/cfg/lane-addons/${id}.toml`, enabled: true, instance_id: instanceId, title, ui_category: category, application: { kind: 'valid' } })
+      ({ id, source_path: `/cfg/lane-addons/${id}.toml`, enabled: true, instance_id: instanceId, title, ui_category: category, application: instanceId === null ? { kind: 'inactive' } : { kind: 'applied', instance_id: instanceId } })
     const instance = (instanceId: string, title: string, presence: 'live' | 'retained' = 'live') =>
       ({ instance_id: instanceId, addon_id: instanceId, title, revision: 'r1', incarnation: 'i1', run_id: 'run', runtime_presence: presence, phase: { kind: presence === 'live' ? 'attached' : 'retained' }, observation_seq: 1, rows_count: 0, action_schema: null })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -1431,8 +1431,8 @@ describe('workspaces/runtime', () => {
           configuration: {
             directory: '/cfg/lane-addons', complete: true, issues: [],
             declarations: [
-              { id: 'live-one', source_path: '/cfg/lane-addons/live.toml', enabled: true, instance_id: 'worker-live', title: 'Live', application: { kind: 'valid' } },
-              { id: 'old-one', source_path: '/cfg/lane-addons/old.toml', enabled: true, instance_id: 'worker-old', title: 'Old', application: { kind: 'valid' } },
+              { id: 'live-one', source_path: '/cfg/lane-addons/live.toml', enabled: true, instance_id: 'worker-live', title: 'Live', application: { kind: 'applied', instance_id: 'worker-live' } },
+              { id: 'old-one', source_path: '/cfg/lane-addons/old.toml', enabled: true, instance_id: 'worker-old', title: 'Old', application: { kind: 'applied', instance_id: 'worker-old' } },
             ],
           },
           instances: [
@@ -1463,7 +1463,7 @@ describe('workspaces/runtime', () => {
 
   it('follows the addressed installation between the live and past lists when the cached value changes', async () => {
     const declaration = (id: string, instanceId: string | null) =>
-      ({ id, source_path: `/cfg/lane-addons/${id}.toml`, enabled: true, instance_id: instanceId, title: id, application: { kind: 'valid' } })
+      ({ id, source_path: `/cfg/lane-addons/${id}.toml`, enabled: true, instance_id: instanceId, title: id, application: instanceId === null ? { kind: 'inactive' } : { kind: 'applied', instance_id: instanceId } })
     const instance = (id: string, presence: 'live' | 'retained') =>
       ({ instance_id: id, addon_id: 'one', title: 'One', revision: 'r1', incarnation: 'i1', run_id: 'run', runtime_presence: presence, phase: { kind: presence }, observation_seq: 1, rows_count: 0, action_schema: null })
     let payload: unknown = { configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [declaration('one', 'w1')] }, instances: [instance('w1', 'live')], rows: [], coverage: [] }

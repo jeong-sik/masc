@@ -40,5 +40,5 @@ let of_yojson json : (t, string) result =
     | Some (`Int cost_usd) when cost_usd >= 0 -> Ok (Some (float_of_int cost_usd))
     | Some _ -> Error "field cost_usd must be a non-negative finite float"
   in
-  Ok { input_tokens; output_tokens; cache_creation_input_tokens; cache_read_input_tokens; cost_usd }
+  Ok ({ input_tokens; output_tokens; cache_creation_input_tokens; cache_read_input_tokens; cost_usd } : t)
 ;;

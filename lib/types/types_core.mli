@@ -178,6 +178,10 @@ val task_status_of_yojson : Yojson.Safe.t -> (task_status, string) result
     [completed_at], [cancelled_at]) must be present and RFC 3339. A missing or
     malformed value is an [Error], never an empty or substituted time. *)
 
+(** Latest recorded execution references. A Keeper session is the trace;
+    direct operations can change within one trace. A batch records its
+    execution owner, through which the operation store lists the members.
+    Fields are independent and are not a per-Task usage ledger. *)
 type task_execution_links =
   { operation_id : string option [@default None]
   ; session_id : string option [@default None]

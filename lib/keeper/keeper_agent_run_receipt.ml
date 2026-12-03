@@ -66,6 +66,7 @@ let degraded_retry_taken_up
 ;;
 
 let finalize
+    ~execution_scope
     ~config
     ~meta
     ~manifest_keeper_turn_id
@@ -282,7 +283,8 @@ let finalize
           ~site:"receipt_appended"
           Keeper_runtime_manifest.Receipt_appended)
   in
-  Keeper_agent_run_phase5_task_link.run ~config ~meta ~acc ();
+  Keeper_agent_run_phase5_task_link.run ~config ~keeper_name:meta.name
+    ~trace_id:meta.runtime.trace_id ~task_id:acc.meta.current_task_id ~execution_scope;
   let final_result =
     match turn_result_with_operator_disposition, receipt_append_outcome with
     | Error _, _ -> turn_result_with_operator_disposition

@@ -2163,6 +2163,7 @@ let run_turn
        in
        let receipt_result =
          Keeper_agent_run_receipt.finalize
+           ~execution_scope:(Option.map Keeper_repetition_scope.Execution.scope repetition_execution)
            ~config
            ~meta
            ~manifest_keeper_turn_id

@@ -1,10 +1,5 @@
 (** Small helpers used by [Keeper_agent_run.run_turn]. *)
 
-val mark_task_link : keeper:string -> task_id:string -> trace_id:string -> unit
-
-val task_link_already_recorded :
-  keeper:string -> task_id:string -> trace_id:string -> bool
-
 val sse_event_progress_kind : Agent_core.Types.sse_event -> string option
 (** A low-cardinality label for what a stream event is, for the turn's
     [last_progress_kind]; [None] for a ping. *)

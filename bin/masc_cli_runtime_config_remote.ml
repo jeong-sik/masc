@@ -393,6 +393,16 @@ let with_client f =
       Masc_http_client.with_scoped_pool ~sw ~env (fun () -> f ~clock:(Eio.Stdenv.clock env))))
 
 let sample ~clock server ~request ~emit =
+  let open Result.Syntax in
+  (* Refresh the cached cookie on a read before sending the paid request.
+     A lost or refused sample POST is never submitted again. *)
+  let* status, _ =
+    get_with_session_refresh ~clock ~url:(server.origin ^ "/auth/session") server
+  in
+  let* () =
+    if status = 200 then Ok ()
+    else Error (Printf.sprintf "The workspace server did not confirm the local operator session (HTTP %d)." status)
+  in
   let decoder = Sse_wire.create_decoder () in
   let terminal = ref None in
   let exception Invalid_sample_stream in
@@ -409,7 +419,7 @@ let sample ~clock server ~request ~emit =
       match Masc_http_client.request_stream ~clock ~idle_timeout_sec:Float.infinity
         ~retention:Masc_http_client.Pool.Discard_body ~method_:`POST
         ~url:(server.origin ^ Masc.Runtime_token_sample.path)
-        ~headers:(("content-type", "application/json") :: ("accept", "text/event-stream") :: server.headers)
+        ~headers:(("accept", "text/event-stream") :: server.headers)
         ~body:(Yojson.Safe.to_string (Masc.Runtime_token_sample.to_json request))
         ~on_chunk:receive () with
       | Ok (Streamed _) ->

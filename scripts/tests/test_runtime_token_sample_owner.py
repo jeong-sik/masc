@@ -131,8 +131,18 @@ class WorkspaceSampling(unittest.TestCase):
             with rejected.exception as answer:
                 self.assertEqual(answer.status, 409)
             self.assertEqual(starts, [])
-            inventory = Request(origin + "/api/v1/providers", headers=session_headers)
+            # Keep the revoked cookie on disk so the first CLI must refresh
+            # its operator session before making any provider request.
+            logout = Request(origin + "/auth/logout", data=b"",
+                             headers={**session_headers, "x-masc-csrf-token": csrf})
+            with urlopen(logout, timeout=5) as answer:
+                self.assertEqual(answer.status, 204)
+            session_path = base / ".masc/auth/local-operator.session"
+            self.assertEqual(session_path.read_text().strip(), cookie)
             def waiting():
+                current_cookie = session_path.read_text().strip()
+                inventory = Request(origin + "/api/v1/providers",
+                                    headers={"Cookie": "__Host-masc_session=" + current_cookie, "Origin": origin})
                 with urlopen(inventory, timeout=5) as answer:
                     providers = json.load(answer)["providers"]
                 for row in providers:
@@ -144,6 +154,7 @@ class WorkspaceSampling(unittest.TestCase):
             one = launch(sample, subprocess.PIPE)
             try:
                 self.assertTrue(first.wait(timeout=60))
+                self.assertNotEqual(session_path.read_text().strip(), cookie)
                 two = launch(sample, subprocess.PIPE)
                 until(waiting)
                 self.assertEqual(starts, [False])

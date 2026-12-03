@@ -87,7 +87,7 @@ let test_phase_token_total_and_lowercase () =
     Telemetry_query; Telemetry_summary_aggregate;
     Health_build_identity; Health_paths; Health_internal_auth;
     Health_dashboard_surface; Health_response;
-    Json_serialize; Mcp_http_auth; Mcp_identity; Mcp_dispatch;
+    Json_serialize; Mcp_identity; Mcp_dispatch;
   ] in
   List.iter (fun p ->
     let tok = Server_timing.phase_token p in

@@ -162,7 +162,9 @@ let test_decline_and_cancel_refuse () =
           ~arguments:args
           ~request_state:(Some pending.id)
           ~input_responses:(Some answer)
-      with Refuse { decision = Some _; _ } -> ()
+      with Refuse { decision = Some decision; _ } ->
+        check string_ "refusal preserves the user's action" action
+          (E.decision_to_string decision)
       | _ -> Alcotest.fail (Printf.sprintf "%s did not refuse" action))
     [ "decline"; "cancel" ]
 
@@ -251,8 +253,7 @@ let test_malformed_answers_refuse () =
       with Refuse _ -> ()
       | _ -> Alcotest.fail "malformed answer did not refuse")
     [
-      (fun request_id ->
-        `Assoc [ (request_id, `Assoc [ ("action", `String "accept") ]) ]);
+      (fun request_id -> `Assoc [ (request_id, `Assoc []) ]);
       (fun request_id -> `Assoc [ (request_id, `String "accept") ]);
       (fun _ -> accept_answer "confirm_wrong");
       (fun _ -> `Assoc []);
@@ -269,11 +270,10 @@ let test_input_requests_shape () =
          (List.assoc_opt "method" fields |> Option.value ~default:`Null);
        (match List.assoc_opt "params" fields with
         | Some (`Assoc params) ->
-          check bool_
-            "params uses the spec field"
-            true
-            (List.mem_assoc "requestedSchema" params
-             && not (List.mem_assoc "schema" params))
+          check yojson "requestedSchema asks for no fields"
+            (`Assoc [ "type", `String "object"; "properties", `Assoc [] ])
+            (List.assoc_opt "requestedSchema" params |> Option.value ~default:`Null);
+          check bool_ "no schema alias" false (List.mem_assoc "schema" params)
         | Some _ | None -> Alcotest.fail "params must be an object")
    | _ -> Alcotest.fail "inputRequests is not a one-entry object")
 

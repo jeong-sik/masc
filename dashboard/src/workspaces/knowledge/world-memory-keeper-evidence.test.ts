@@ -56,11 +56,11 @@ describe('World Memory Keeper evidence', () => {
     expect(result).toEqual({
       sharedClaimIds: [],
       relations: [
-        { kind: 'directed', relation: 'refines', sourceClaimId: 'wf-source', resultClaimId: 'wf-result', reason: 'Recorded reason', createdSeq: 4 },
-        { kind: 'directed', relation: 'synthesizes_from', sourceClaimId: 'wf-source', resultClaimId: 'wf-result', reason: 'Recorded reason', createdSeq: 8 },
-        { kind: 'directed', relation: 'supersedes', sourceClaimId: 'wf-result', resultClaimId: 'wf-source', reason: 'Recorded reason', createdSeq: 10 },
-        { kind: 'conflict', leftClaimId: 'wf-result', rightClaimId: 'wf-source', reason: 'Recorded reason', createdSeq: 11 },
-        { kind: 'conflict', leftClaimId: 'wf-result', rightClaimId: 'wf-source', reason: 'A separate reason', createdSeq: 12 },
+        { kind: 'directed', relation: 'refines', sourceClaimId: 'wf-source', resultClaimId: 'wf-result', reason: 'Recorded reason', createdSeq: 4, recordedFactId: 'wf-result' },
+        { kind: 'directed', relation: 'synthesizes_from', sourceClaimId: 'wf-source', resultClaimId: 'wf-result', reason: 'Recorded reason', createdSeq: 8, recordedFactId: 'wf-result' },
+        { kind: 'directed', relation: 'supersedes', sourceClaimId: 'wf-result', resultClaimId: 'wf-source', reason: 'Recorded reason', createdSeq: 10, recordedFactId: 'wf-source' },
+        { kind: 'conflict', leftClaimId: 'wf-result', rightClaimId: 'wf-source', reason: 'Recorded reason', createdSeq: 11, recordedFactId: 'wf-source' },
+        { kind: 'conflict', leftClaimId: 'wf-result', rightClaimId: 'wf-source', reason: 'A separate reason', createdSeq: 12, recordedFactId: 'wf-result' },
       ],
     })
     expect(projectWorldMemoryKeeperEvidence(participation, edges, ['beta', 'atlas'])).toEqual(result)

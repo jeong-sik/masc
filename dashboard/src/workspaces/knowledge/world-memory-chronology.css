@@ -280,6 +280,22 @@
 
 .wc-entry .wc-entry-id { font-family: var(--font-mono); font-size: 0.74rem; }
 
+.wc-entry-relation {
+  display: grid;
+  gap: 0.32rem;
+  margin: 0.5rem 0 0;
+  font-size: 0.83rem;
+}
+
+.wc-entry-relation > div {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.55rem;
+}
+
+.wc-entry-relation dt { color: var(--fg-2); font-size: 0.76rem; }
+.wc-entry-relation dd { margin: 0; color: var(--fg-1); overflow-wrap: anywhere; }
+
 .wc-entry-before { margin-block-start: 0.42rem; }
 .wc-entry-before summary { width: fit-content; color: var(--info-fg); cursor: pointer; font-size: 0.79rem; }
 .wc-entry-before summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
@@ -335,6 +351,7 @@
     gap: 0.38rem 0.88rem;
   }
   .wc-entries { --wc-time-col: 3.45rem; }
+  .wc-chosen :is(.wc-entries, .wc-entry) { --wc-time-col: 4.2rem; }
   .wc-entry-actions {
     grid-column: 2;
     display: flex;

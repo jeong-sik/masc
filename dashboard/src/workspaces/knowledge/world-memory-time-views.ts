@@ -45,6 +45,10 @@ function keeperLabel(keeper: string | null): string {
 }
 
 function changeTitle(event: Change): string {
+  if (event.relation) {
+    const { kind, sourceTitle, resultTitle } = event.relation
+    return `${sourceTitle} ${kind === 'contradicts' ? '↔' : '→'} ${resultTitle}`
+  }
   return event.claimLabel ?? event.summary ?? event.factId ?? CHANGE_LABELS[event.kind]
 }
 

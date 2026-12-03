@@ -50,9 +50,12 @@ import { indexWorldMemoryBundles } from './world-memory-bundles'
 import { WorldMemoryCategoryExplorer, type WorldMemoryCategoryPosition } from './world-memory-category-explorer'
 import {
   WorldMemoryChronology, WorldMemoryHistoryCoverage, WorldMemoryPeriodPicker, WorldMemorySelectionCaption,
-  type WorldMemoryChronologySelection, type WorldMemoryChronologyView,
+  type WorldMemoryChronologySelection, type WorldMemoryChronologyView, type WorldMemoryRelationLookupStatus,
 } from './world-memory-chronology'
-import { buildWorldMemoryChronology, sameChronicleRecord, type WorldMemoryChronicleEvent } from './world-memory-chronology-model'
+import {
+  buildWorldMemoryChronology, describeWorldMemoryRelation, findDatedWorldMemoryRelation, sameChronicleRecord,
+  type WorldMemoryChronicleEvent, type WorldMemoryRelationRevisionRef,
+} from './world-memory-chronology-model'
 import { WorldMemoryRelationMatrix, type WorldMemoryMatrixPosition } from './world-memory-relation-matrix'
 import { WorldMemoryKeeperComparison, type WorldMemoryKeeperComparisonState } from './world-memory-keeper-comparison'
 import { indexWorldMemoryParticipation } from './world-memory-participation'
@@ -80,6 +83,20 @@ import {
 
 type MemorySection = 'claims' | 'conflicts' | 'diff' | 'writers'
 type RecoveryActKind = 'resume' | 'adopt' | 'restart_reading' | 'skip_item' | 'skip_line'
+
+interface WorldMemoryRelationLookup {
+  readonly status: WorldMemoryRelationLookupStatus
+  readonly ref: WorldMemoryRelationRevisionRef
+  readonly epoch: number
+}
+
+interface WorldMemorySelection {
+  readonly claimId: string | null
+  readonly dated: WorldMemoryChronologySelection | null
+  readonly lookup?: WorldMemoryRelationLookup
+}
+
+const EMPTY_WORLD_EDGES: readonly WorldMemoryEdge[] = []
 
 const MEMORY_FLOW_SERIES: readonly UPlotSeriesSpec[] = [
   { label: 'Added ▲', colorToken: '--ok-fg', width: 1.75, fillAlpha: 0.14 },
@@ -164,7 +181,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const worldLate = useLateRead(worldObs)
   const diffLate = useLateRead(diffObs)
   const world = worldObs.kind === 'value' ? worldObs.data.world : null
-  const worldEdges = worldObs.kind === 'value' ? worldObs.data.edges : []
+  const worldEdges = worldObs.kind === 'value' ? worldObs.data.edges : EMPTY_WORLD_EDGES
   const diffData = diffObs.kind === 'value' ? diffObs.data : null
   const [section, setSection] = useState<MemorySection>('claims')
   const visibleSection = world === null ? 'diff' : section
@@ -174,14 +191,12 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const [keeperComparison, setKeeperComparison] = useState<WorldMemoryKeeperComparisonState | null>(null)
   const [focusClaimReq, setFocusClaimReq] = useState<MemoryGraphFocusRequest | null>(null)
   const [chronologyView, setChronologyView] = useState<WorldMemoryChronologyView>('list')
+  const [chronologyRequest, setChronologyRequest] = useState(0)
   const browsePosition = useMemo(() => ({
     categories: { current: null as WorldMemoryCategoryPosition | null },
     matrix: { current: null as WorldMemoryMatrixPosition | null },
   }), [epoch])
-  const [memorySelection, setMemorySelection] = useState<{
-    readonly claimId: string | null
-    readonly dated: WorldMemoryChronologySelection | null
-  }>({ claimId: null, dated: null })
+  const [memorySelection, setMemorySelection] = useState<WorldMemorySelection>({ claimId: null, dated: null })
 
   // Librarian Recovery Act panel state
   const [actKeeper, setActKeeper] = useState<string | null>(null)
@@ -344,9 +359,10 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     setMemorySelection((selection) => selection.claimId === claimId ? selection : { claimId, dated: null })
   }, [])
   const selectWorldEvent = (event: WorldMemoryChronicleEvent) => {
-    setMemorySelection({
-      claimId: event.currentClaimId,
-      dated: { event, snapshot: event.seq === null ? diffData : null },
+    setMemorySelection((current) => {
+      if (current.dated?.origin === 'relation' && sameChronicleRecord(event, current.dated.event)) return current
+      const recorded = event.relation ? { ...event, relation: undefined } : event
+      return { claimId: event.currentClaimId, dated: { event: recorded, snapshot: event.seq === null ? diffData : null } }
     })
   }
   const focusGraphClaim = useCallback((claimId: string) => {
@@ -360,14 +376,57 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     focusGraphClaim(claimId)
   }, [focusGraphClaim, selectWorldClaim])
   const openChronologyClaim = (event: WorldMemoryChronicleEvent) => {
-    if (event.currentClaimId === null) return
+    if (event.currentClaimId === null || !world?.claims.some((claim) => claim.claimId === event.currentClaimId)) return
     selectWorldEvent(event)
     focusGraphClaim(event.currentClaimId)
   }
   const chronology = useMemo(
-    () => diffData ? buildWorldMemoryChronology(diffData, world?.claims ?? []) : null,
-    [diffData, world?.claims],
+    () => diffData ? buildWorldMemoryChronology(diffData, world?.claims ?? [], worldEdges) : null,
+    [diffData, world?.claims, worldEdges],
   )
+  const openWorldRelation = (ref: WorldMemoryRelationRevisionRef) => {
+    const edge = worldEdges.find(({ createdSeq, fromFactId }) => createdSeq === ref.seq && fromFactId === ref.factId)
+    if (!edge || !world || !describeWorldMemoryRelation(edge, (id) => world.claims.find((claim) => claim.claimId === id))) return
+    const event = chronology && findDatedWorldMemoryRelation(chronology.events, ref)
+    setMemorySelection(event
+      ? { claimId: ref.factId, dated: { event: { ...event, relation: undefined }, snapshot: null, origin: 'relation' } }
+      : { claimId: ref.factId, dated: null, lookup: { status: 'loading', ref, epoch } })
+    setFocusClaimReq(null)
+    setChronologyRequest((request) => request + 1)
+  }
+  const relationLookup = memorySelection.lookup
+  useEffect(() => {
+    if (!relationLookup || relationLookup.status !== 'loading' || relationLookup.epoch !== epoch) return
+    const { ref } = relationLookup
+    const abort = new AbortController()
+    const revision = String(ref.seq)
+    const params = new URLSearchParams({ scope: 'world', from_rev: revision, to_rev: revision })
+    void apiGetV2(`/api/v1/memory/diff?${params}`, {
+      signal: abort.signal,
+      decode: (raw) => {
+        const decoded = decodeWorldDiff(raw)
+        if (!decoded.ok) throw new Error(decoded.error)
+        return findDatedWorldMemoryRelation(buildWorldMemoryChronology(decoded.value, []).events, ref)
+      },
+    }).then((response) => {
+      if (abort.signal.aborted || !isEpochCurrent(epoch)) return
+      setMemorySelection((current) => {
+        if (current.lookup !== relationLookup) return current
+        if (!response.ok || !response.value) {
+          return { ...current, lookup: { ...relationLookup, status: response.ok ? 'unavailable' : 'failed' } }
+        }
+        return {
+          claimId: current.claimId,
+          dated: {
+            event: response.value,
+            snapshot: null,
+            origin: 'relation',
+          },
+        }
+      })
+    })
+    return () => abort.abort()
+  }, [relationLookup, epoch])
   const changedClaimIds = useMemo(() => {
     if (!chronology) return null
     const ids = new Set<string>()
@@ -378,13 +437,31 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   }, [chronology])
   const selectedClaimId = memorySelection.claimId
   const selectedClaim = selectedClaimId === null ? undefined : world?.claims.find((claim) => claim.claimId === selectedClaimId)
-  const selectedDatedEvent = useMemo(() => {
+  const datedSelection = useMemo(() => {
     const selection = memorySelection.dated
-    if (!selection) return undefined
+    if (!selection) return null
     const { event, snapshot } = selection
-    if (event.seq === null && snapshot !== diffData) return event
-    return chronology?.events.find((current) => sameChronicleRecord(event, current)) ?? event
-  }, [memorySelection.dated, chronology, diffData])
+    if (event.seq === null && snapshot !== diffData) return selection
+    const inWindow = chronology?.events.find((current) => sameChronicleRecord(event, current))
+    if (inWindow) return { ...selection, event: inWindow }
+    if (event.kind !== 'edge_added') return selection
+    const findClaim = (id: string | null) => world?.claims.find((claim) => claim.claimId === id)
+    const current = findClaim(event.factId)
+    const edge = event.seq === null ? undefined
+      : worldEdges.find(({ createdSeq, fromFactId }) => createdSeq === event.seq && fromFactId === event.factId)
+    const relation = edge && describeWorldMemoryRelation(edge, findClaim)
+    return {
+      ...selection,
+      event: {
+        ...event,
+        factId: current?.claimId ?? null,
+        relation,
+        currentClaimId: current?.claimId ?? null,
+        category: current?.category ?? null,
+      },
+    }
+  }, [memorySelection.dated, chronology, diffData, world, worldEdges])
+  const selectedDatedEvent = datedSelection?.event
   const selectionContext = selectedClaim || selectedDatedEvent ? {
     content: html`<${WorldMemorySelectionCaption} claim=${selectedClaim} event=${selectedDatedEvent} />`,
     onClear: () => setMemorySelection({ claimId: null, dated: null }),
@@ -403,8 +480,9 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       onOpenEventClaim=${openChronologyClaim}
       view=${chronologyView}
       onViewChange=${setChronologyView}
-      selectedChange=${memorySelection.dated}
+      selectedChange=${datedSelection}
       selectedClaimId=${selectedClaimId}
+      relationLookup=${relationLookup && { status: relationLookup.status, seq: relationLookup.ref.seq }}
       onSelectEvent=${selectWorldEvent}
     />
   `
@@ -633,6 +711,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
         <${MemoryGraphView}
           primaryLayout=${worldGraphLayout}
           chronologyPane=${chronologyPane}
+          chronologyRequest=${chronologyRequest}
           worldSelection=${{ claimId: selectedClaimId, onChange: selectWorldClaim, onReveal: openGraphClaim, context: selectionContext }}
           matrixPane=${fullWorldGraph && html`
             <div class="wc-matrix-period">
@@ -676,6 +755,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
                       setKeeperComparison((current) => current && update(current))
                     }}
                     onOpenClaim=${openGraphClaim}
+                    onOpenRelation=${openWorldRelation}
                   />
                 `,
               } : undefined}

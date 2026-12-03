@@ -5,6 +5,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { labelForWorldEdgeKind, type WorldMemoryEdge } from './memory-graph-model'
 import { asNonEmptyString, type WorldClaimRow } from './types'
 import { projectWorldMemoryKeeperEvidence, type WorldMemoryKeeperRelation } from './world-memory-keeper-evidence'
+import type { WorldMemoryRelationRevisionRef } from './world-memory-chronology-model'
 import type { indexWorldMemoryParticipation } from './world-memory-participation'
 
 interface KeeperComparisonProps {
@@ -16,6 +17,7 @@ interface KeeperComparisonProps {
   readonly state: WorldMemoryKeeperComparisonState
   readonly onChange: (update: (state: WorldMemoryKeeperComparisonState) => WorldMemoryKeeperComparisonState) => void
   readonly onOpenClaim: (claimId: string) => void
+  readonly onOpenRelation: (ref: WorldMemoryRelationRevisionRef) => void
 }
 
 type KeeperPair = readonly [first: string, second: string]
@@ -58,17 +60,19 @@ function ClaimCard({ claim, pair, selectedClaimId, onOpenClaim }: {
   `
 }
 
-function ClaimRelation({ record, claims, pair, selectedClaimId, onOpenClaim }: {
+function ClaimRelation({ record, claims, pair, selectedClaimId, onOpenClaim, onOpenRelation }: {
   readonly record: WorldMemoryKeeperRelation
   readonly claims: ReadonlyMap<string, WorldClaimRow>
   readonly pair: KeeperPair
   readonly selectedClaimId: string | null
   readonly onOpenClaim: (claimId: string) => void
+  readonly onOpenRelation: (ref: WorldMemoryRelationRevisionRef) => void
 }) {
   const directed = record.kind === 'directed'
   const leftId = directed ? record.sourceClaimId : record.leftClaimId
   const rightId = directed ? record.resultClaimId : record.rightClaimId
   const kind = directed ? record.relation : 'contradicts'
+  const seq = record.createdSeq
   return html`
     <li class=${`wk-comparison-record wk-comparison-record--${kind}`}>
       <div class="wk-comparison-path">
@@ -79,12 +83,18 @@ function ClaimRelation({ record, claims, pair, selectedClaimId, onOpenClaim }: {
         <${ClaimCard} claim=${claims.get(rightId)} pair=${pair} selectedClaimId=${selectedClaimId} onOpenClaim=${onOpenClaim} />
       </div>
       ${record.reason && html`<p class="wk-comparison-reason">${record.reason}</p>`}
+      ${seq !== null && Number.isSafeInteger(seq) && seq > 0 && html`
+        <button class="wk-comparison-revision" type="button"
+          onClick=${() => onOpenRelation({ seq, factId: record.recordedFactId })}>
+          관계 기록 r${seq} 보기 <span aria-hidden="true">↗</span>
+        </button>
+      `}
     </li>
   `
 }
 
 export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
-  const { participation, edges, visibleClaimIds, claims, selectedClaimId, onOpenClaim, onChange, state } = props
+  const { participation, edges, visibleClaimIds, claims, selectedClaimId, onOpenClaim, onOpenRelation, onChange, state } = props
   const { pair, evidenceView, page } = state
   const [first, second] = pair
   const firstAvailable = participation.byKeeper.has(first) ? first : ''
@@ -156,9 +166,10 @@ export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
                     <${ClaimCard} claim=${claimById.get(claimId)} pair=${pair}
                       selectedClaimId=${selectedClaimId} onOpenClaim=${onOpenClaim} />
                   </li>`)
-              : evidence.relations.slice(start, end).map((record, index) => html`
-                  <${ClaimRelation} key=${start + index} record=${record} claims=${claimById} pair=${pair}
-                    selectedClaimId=${selectedClaimId} onOpenClaim=${onOpenClaim} />`)}
+              : evidence.relations.slice(start, end).map((record) => html`
+                  <${ClaimRelation} key=${record.createdSeq === null ? JSON.stringify(record) : JSON.stringify([record.recordedFactId, record.createdSeq])}
+                    record=${record} claims=${claimById} pair=${pair}
+                    selectedClaimId=${selectedClaimId} onOpenClaim=${onOpenClaim} onOpenRelation=${onOpenRelation} />`)}
           </ul>
           ${records > PAGE_SIZE && html`
             <div class="wk-comparison-pages" role="group" aria-label="관계 근거 페이지">

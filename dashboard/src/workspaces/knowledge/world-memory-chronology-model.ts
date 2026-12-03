@@ -1,3 +1,4 @@
+import type { WorldEdgeKind, WorldMemoryEdge } from './memory-graph-model'
 import {
   asFiniteNumber,
   asNonEmptyString,
@@ -11,6 +12,13 @@ const CLAIM_KINDS = ['added', 'updated', 'retracted'] as const
 type ClaimKind = typeof CLAIM_KINDS[number]
 type SystemKind = 'edge_added' | 'index_upserted' | 'digest_committed'
 
+export interface WorldMemoryChronicleRelation {
+  readonly kind: WorldEdgeKind
+  readonly sourceTitle: string
+  readonly resultTitle: string
+  readonly reason: string
+}
+
 export interface WorldMemoryChronicleEvent {
   readonly key: string
   readonly kind: ClaimKind | SystemKind
@@ -23,6 +31,7 @@ export interface WorldMemoryChronicleEvent {
   readonly seq: number | null
   readonly category: string | null
   readonly currentClaimId: string | null
+  readonly relation?: WorldMemoryChronicleRelation
 }
 
 export function sameChronicleRecord(left: WorldMemoryChronicleEvent, right: WorldMemoryChronicleEvent): boolean {
@@ -42,6 +51,12 @@ export interface WorldMemoryChronology {
   readonly events: readonly WorldMemoryChronicleEvent[]
   readonly rangeStartSec: number | null
   readonly rangeEndSec: number | null
+}
+
+export interface WorldMemoryRelationRevisionRef {
+  readonly seq: number
+  /** The ledger's raw from_fact_id, before display direction is applied. */
+  readonly factId: string
 }
 
 const MAX_DATE_SECONDS = 8_640_000_000_000
@@ -122,11 +137,72 @@ function claimEvent(
   }
 }
 
+function revisionEvent(
+  revision: WorldDiffViewModel['revisions'][number],
+  index: number,
+  claimsById: ReadonlyMap<string, WorldClaimRow>,
+  edgesBySeq: ReadonlyMap<number, WorldMemoryEdge>,
+): WorldMemoryChronicleEvent | null {
+  const kind = revision.op
+  // Claim revisions are already emitted above with version evidence.
+  if (kind !== 'edge_added' && kind !== 'index_upserted' && kind !== 'digest_committed') return null
+  const factId = asNonEmptyString(revision.factId)
+  const seq = readSequence(revision.rev)
+  const current = kind === 'edge_added' && factId !== null ? claimsById.get(factId) : undefined
+  const edge = kind === 'edge_added' && seq !== null ? edgesBySeq.get(seq) : undefined
+  const relation = edge && edge.fromFactId === factId ? describeWorldMemoryRelation(edge, (id) => claimsById.get(id)) : undefined
+  return {
+    key: seq === null ? `${kind}:row:${index}` : `${kind}:seq:${seq}`,
+    kind,
+    timestampSec: parseRecordedTime(revision.recordedAt),
+    factId,
+    claimLabel: null,
+    previousClaimText: null,
+    summary: null,
+    authorKeeper: null,
+    seq,
+    category: current?.category ?? null,
+    currentClaimId: current?.claimId ?? null,
+    ...(relation && { relation }),
+  }
+}
+
+export function describeWorldMemoryRelation(
+  edge: WorldMemoryEdge,
+  findClaim: (id: string) => WorldClaimRow | undefined,
+): WorldMemoryChronicleRelation | undefined {
+  const from = findClaim(edge.fromFactId)
+  const to = findClaim(edge.toFactId)
+  if (!from || !to) return undefined
+  const [source, result] = edge.kind === 'contradicts' ? [from, to] : [to, from]
+  return { kind: edge.kind, sourceTitle: source.claim, resultTitle: result.claim, reason: edge.reason }
+}
+
+export function findDatedWorldMemoryRelation(
+  events: readonly WorldMemoryChronicleEvent[],
+  ref: WorldMemoryRelationRevisionRef,
+): WorldMemoryChronicleEvent | undefined {
+  return events.find((event) => event.kind === 'edge_added' && event.seq === ref.seq
+    && event.factId === ref.factId && event.timestampSec !== null)
+}
+
 export function buildWorldMemoryChronology(
   diff: WorldDiffViewModel,
   claims: readonly WorldClaimRow[],
+  edges: readonly WorldMemoryEdge[] = [],
 ): WorldMemoryChronology {
   const claimsById = new Map(claims.map((claim) => [claim.claimId, claim]))
+  const edgesBySeq = new Map<number, WorldMemoryEdge>()
+  const relationSequences = new Set<number>()
+  for (const { op, rev } of diff.revisions) {
+    if (op === 'edge_added' && rev > 0) relationSequences.add(rev)
+  }
+  if (relationSequences.size > 0) {
+    for (const edge of edges) {
+      const seq = readSequence(edge.createdSeq)
+      if (seq !== null && relationSequences.has(seq)) edgesBySeq.set(seq, edge)
+    }
+  }
   const events: WorldMemoryChronicleEvent[] = []
   for (const kind of CLAIM_KINDS) {
     diff[kind].forEach((raw, index) => {
@@ -136,26 +212,8 @@ export function buildWorldMemoryChronology(
   }
 
   diff.revisions.forEach((revision, index) => {
-    const kind = revision.op
-    // Claim revisions are the same operations already emitted with version evidence above.
-    if (kind !== 'edge_added' && kind !== 'index_upserted' && kind !== 'digest_committed') return
-    const factId = asNonEmptyString(revision.factId)
-    // The edge event stores from_fact_id as its target. Index and digest IDs are separate domains.
-    const current = kind === 'edge_added' && factId !== null ? claimsById.get(factId) : undefined
-    const seq = readSequence(revision.rev)
-    events.push({
-      key: seq === null ? `${kind}:row:${index}` : `${kind}:seq:${seq}`,
-      kind,
-      timestampSec: parseRecordedTime(revision.recordedAt),
-      factId,
-      claimLabel: null,
-      previousClaimText: null,
-      summary: null,
-      authorKeeper: null,
-      seq,
-      category: current?.category ?? null,
-      currentClaimId: current?.claimId ?? null,
-    })
+    const event = revisionEvent(revision, index, claimsById, edgesBySeq)
+    if (event) events.push(event)
   })
 
   events.sort((left, right) => {

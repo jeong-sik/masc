@@ -66,6 +66,7 @@ export interface MemoryGraphViewProps {
   readonly worldScope?: WorldMemoryScope
   readonly scopeControls?: ComponentChildren
   readonly chronologyPane?: ComponentChildren
+  readonly chronologyRequest?: number
   readonly categoryPane?: ComponentChildren
   readonly matrixPane?: ComponentChildren
   readonly worldSelection?: {
@@ -771,6 +772,16 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const hasMergeTab = props.mergeLayout !== undefined && props.mergeLayout !== null
   const [tab, setTab] = useState<MemoryGraphTab>(props.defaultTab ?? (props.chronologyPane ? 'chronology' : 'categories'))
   const [chronologyVisited, setChronologyVisited] = useState(tab === 'chronology')
+  const chronologyTabRef = useRef<HTMLButtonElement>(null)
+  const lastChronologyRequest = useRef(props.chronologyRequest)
+  useLayoutEffect(() => {
+    const request = props.chronologyRequest
+    if (request === undefined || request === lastChronologyRequest.current) return
+    lastChronologyRequest.current = request
+    setChronologyVisited(true)
+    setTab('chronology')
+    chronologyTabRef.current?.focus()
+  }, [props.chronologyRequest])
   const [graphSource, setGraphSource] = useState<'categories' | 'merge'>(
     props.defaultTab === 'merge' && hasMergeTab ? 'merge' : 'categories',
   )
@@ -1746,7 +1757,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
         <div class=${`mg-segmented${props.chronologyPane ? ' mg-segmented--world' : ''}${props.matrixPane ? ' mg-segmented--matrix' : ''}`} role="tablist" aria-label="메모리 시각화 모드">
           ${props.chronologyPane && html`
-            <button type="button" role="tab" class="mg-seg-btn" data-testid="mg-tab-chronology"
+            <button type="button" role="tab" class="mg-seg-btn" ref=${chronologyTabRef} data-testid="mg-tab-chronology"
               aria-selected=${tab === 'chronology'} onClick=${() => selectTab('chronology')}>연대기</button>
           `}
           ${props.categoryPane && html`
@@ -1825,11 +1836,20 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       `)}
 
       ${graphVisible && !showAtlasIndex && html`
-        <div class="mg-controls-row">
+        <div class=${isAtlas ? 'mg-controls-row mg-atlas-controls' : 'mg-controls-row'}>
           ${isAtlas ? html`<span class="mg-atlas-caption">
-            ${namedTerritory ? html`<strong class="mg-atlas-caption-territory">${namedTerritory.label}</strong>` : html`
+            ${namedTerritory ? html`<strong class="mg-atlas-caption-territory" title=${namedTerritory.label}>${namedTerritory.label}</strong>` : html`
               기억 묶음 <strong>${activeGraphLayout.clusters.length.toLocaleString()}</strong>`}
-          </span>` : html`
+          </span>
+          <div class="mg-zoom-bar mg-atlas-selection-actions" role="group" aria-label="선택한 기억 탐색"
+            onFocusIn=${keepFocusedAtlasSurface}>
+            <button type="button" class="mg-zoom-btn" disabled=${!selectedNode || !selectedOutsideView} onClick=${() => {
+              if (!selectedNode) return
+              centerNode(selectedNode, Math.max(zoomRef.current, READABLE_ZOOM))
+              canvasRef.current?.focus({ preventScroll: true })
+            }}>선택 위치로</button>
+            <button type="button" class="mg-zoom-btn" disabled=${!selectedNode} onClick=${revealInspector}>기억 상세</button>
+          </div>` : html`
           <div class="mg-cat-chips" role="group" aria-label="카테고리 필터">
             ${props.availableCategories && props.availableCategories.length > 0 && props.onCategoryFilterChange && tab === 'categories' && html`
               <button
@@ -1856,7 +1876,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
           </div>
           `}
 
-          <div class="mg-zoom-bar" role="group" aria-label="그래프 탐색 및 확대/축소" onFocusIn=${keepFocusedAtlasSurface}>
+          <div class=${isAtlas ? 'mg-zoom-bar mg-atlas-viewport-controls' : 'mg-zoom-bar'} role="group" aria-label="그래프 탐색 및 확대/축소"
+            onFocusIn=${keepFocusedAtlasSurface}>
             ${!isAtlas && html`<div class="mg-node-search">
               <input
                 type="search"
@@ -1904,15 +1925,6 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             <span class="mg-seg-count">${Math.round(zoom * 100)}%</span>
             <button type="button" class="mg-zoom-btn" aria-label="확대" onClick=${() => changeZoom(ZOOM_STEP)}>+</button>
             <button type="button" class="mg-zoom-btn" onClick=${resetCamera}>전체 맞춤</button>
-            ${isAtlas && selectedNode && selectedOutsideView && html`
-              <button type="button" class="mg-zoom-btn" onClick=${() => {
-                centerNode(selectedNode, Math.max(zoomRef.current, READABLE_ZOOM))
-                canvasRef.current?.focus({ preventScroll: true })
-              }}>선택 위치로</button>
-            `}
-            ${isAtlas && selectedNode && !showAtlasIndex && html`
-              <button type="button" class="mg-zoom-btn" onClick=${revealInspector}>기억 상세</button>
-            `}
           </div>
         </div>
       `}

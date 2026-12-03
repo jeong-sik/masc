@@ -6,7 +6,7 @@ import { render } from 'preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
-import { resetTimeWindowForTests } from '../../core/time-window'
+import { resetTimeWindowForTests, timeWindow } from '../../core/time-window'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { MemoryTab } from './memory-tab'
 
@@ -260,6 +260,8 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   })
 
   it('renders World synthesis/conflict graph from additive edges and structured Before/After diff cards', async () => {
+    const exactReads: string[] = []
+    let sourceIsPublic = true
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString()
       if (url.includes('/api/v1/memory/world')) {
@@ -297,15 +299,16 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
                 facets: ['graph'],
                 revision: 4,
               },
-            ],
-            edges: [
+            ].filter(({ claim_id }) => sourceIsPublic || claim_id !== 'wf-1'),
+            edges: sourceIsPublic ? [
               {
                 from_fact_id: 'wf-2',
                 to_fact_id: 'wf-1',
                 kind: 'synthesizes_from',
                 reason: 'Derived UI spec from OKLCH policy',
+                created_seq: 12,
               },
-            ],
+            ] : [],
             active_conflicts: [],
             briefing: { status: 'current', text: 'World synced', source_ids_count: 2, error: null, building_pass: null },
             recent_batches: { status: 'available', error: null, last_committed_seq: 17, committed_changes_count: 1, incomplete_batches_count: 0, aborted_batches_count: 0, recent_changes: [] },
@@ -314,6 +317,20 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
         })
       }
       if (url.includes('/api/v1/memory/diff')) {
+        const params = new URL(url, window.location.origin).searchParams
+        if (params.has('from_rev')) {
+          exactReads.push(params.toString())
+          return jsonResponse({
+            schema_version: 1,
+            instance_id: 'inst-1',
+            generated_at_unix: 1_794_700_000,
+            data: {
+              scope: { kind: 'world' },
+              range: { window: null, from_rev: 12, to_rev: 12 },
+              revisions: [{ rev: 12, fact_id: 'wf-2', op: 'edge_added', recorded_at: '2026-11-01T14:12:36Z' }],
+            },
+          })
+        }
         return jsonResponse({
           schema_version: 1,
           instance_id: 'inst-1',
@@ -450,6 +467,31 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       expect(document.activeElement).toBe(inspector?.querySelector('.mg-inspector-claim'))
       expect(endpoints[0]?.getAttribute('aria-current')).toBe('true')
       expect(endpoints[1]?.getAttribute('aria-current')).toBeNull()
+    })
+
+    const revisionLink = [...comparison()!.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('관계 기록 r12 보기'))!
+    revisionLink.click()
+    await vi.waitFor(() => {
+      const record = container.querySelector('[aria-label="선택한 관계 기록"]')
+      expect(record?.querySelector('time')?.getAttribute('datetime')).toBe('2026-11-01T14:12:36.000Z')
+      expect(record?.textContent).toContain('Derived UI spec from OKLCH policy')
+      expect(record?.textContent).toContain('Synthesized multi-node memory visualization contract')
+      expect(record?.textContent).toContain('Use strict OKLCH tokens across Dashboard CSS')
+    })
+    expect(exactReads).toEqual(['scope=world&from_rev=12&to_rev=12'])
+    expect(container.querySelector('[data-testid="mg-tab-chronology"]')?.getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(container.querySelector('[data-testid="mg-tab-chronology"]'))
+    expect(timeWindow.peek()).toBe('24h')
+
+    sourceIsPublic = false
+    container.querySelector<HTMLButtonElement>('.wm-provenance .refresh-btn')!.click()
+    await vi.waitFor(() => {
+      const record = container.querySelector('[aria-label="선택한 관계 기록"]')
+      expect(record?.querySelector('time')?.getAttribute('datetime')).toBe('2026-11-01T14:12:36.000Z')
+      expect(record?.textContent).not.toContain('Use strict OKLCH tokens across Dashboard CSS')
+      expect(record?.textContent).not.toContain('Derived UI spec from OKLCH policy')
+      expect(record?.querySelector('button')?.textContent).toContain('현재 기억을 지도에서 보기')
     })
   })
 

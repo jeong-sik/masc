@@ -178,6 +178,24 @@
 .mg-shell--atlas .mg-heading .mg-subtitle { font-family: inherit; }
 .mg-shell--atlas .mg-world-renderers { justify-self: end; }
 
+.mg-atlas-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content max-content;
+}
+
+.mg-atlas-controls .mg-zoom-btn { white-space: nowrap; }
+
+.mg-atlas-selection-actions .mg-zoom-btn:disabled {
+  border-color: var(--line-1);
+  color: var(--fg-3);
+  cursor: default;
+}
+
+.mg-atlas-viewport-controls .mg-seg-count {
+  min-inline-size: 4ch;
+  text-align: center;
+}
+
 .mg-atlas-caption {
   align-self: center;
   display: flex;
@@ -546,6 +564,17 @@
   }
   .mg-segmented--matrix .mg-seg-btn { white-space: normal; }
   .mg-shell--atlas .mg-zoom-bar { flex-wrap: wrap; }
+  .mg-atlas-controls { grid-template-columns: minmax(0, 1fr) max-content; }
+  .mg-atlas-controls .mg-zoom-bar { flex-wrap: nowrap; }
+  .mg-atlas-controls .mg-zoom-btn { min-inline-size: 2rem; min-block-size: 2rem; }
+  .mg-atlas-viewport-controls { grid-column: 1 / -1; }
+  .mg-atlas-controls .mg-atlas-caption,
+  .mg-atlas-controls .mg-atlas-caption-territory {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .mg-atlas-index { justify-content: flex-start; }
   .mg-atlas-index-tools { width: 100%; }
   .mg-atlas-index-list { grid-template-columns: minmax(0, 1fr); }

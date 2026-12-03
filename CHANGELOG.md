@@ -10,6 +10,9 @@
 - A `[providers.<id>.healthcheck]` table that declares both `path` and `url`, any other key, or a `url` that is not an absolute `https://` URL without whitespace is refused at load. Earlier releases ignored every key except `path` (#56702).
 - Run `scripts/install.sh` from the same release as the `masc` binary it installs. The provider wizard catalog now carries each provider's full healthcheck URL instead of a path, so an installer from an earlier release stops with `provider <id> healthcheck.path must start with /` (#56702).
 - `GET /api/v1/providers` and `GET /api/v1/dashboard/runtime-probe` send `auth_kind` as `env`, `file`, `inline` or `none`. They no longer name the environment variable or the key file path; an admin reads those as `credential_source` on `GET /api/v1/runtime/accounts` (#56704).
+- A build from before #56807 fails every turn of a Keeper whose `official-client-runtime/undelivered-tools/` holds a host tool result (a receipt with `host_producer_id`) that has no producer lease file, as in #56760, and this build writes no lease files. Roll back past #56807 only once those receipts are gone, or after creating an empty owner-only (mode `0600`) `official-client-runtime/tool-result-producer-leases/<host_producer_id>.lock` for each of them (#56807).
+- Each Keeper's `official-client-runtime/tool-result-producer-leases/` and `.tool-result-lease-staging/` directories are no longer read or written. Delete them once no rollback past #56807 is planned (#56807).
+- The server no longer reads `MASC_SIDECAR_CONTROL_TIMEOUT_SEC`. The deadline of each command the server runs against a Lane Add-on container engine is `[lane_addons] control_command_timeout_sec` in runtime.toml. A runtime.toml without the key uses the value in the runtime.toml the server binary carries, 5 seconds as before. A value below 1 fails the boot load and the server does not start, where the variable was raised to 1 (#56817).
 
 ### Fixed
 
@@ -65,6 +68,23 @@
   outage when the SSH workspace is ready. Keeper Up verifies provisioned
   endpoint logins during admission (#56821).
 - The Dashboard recognizes the account server’s readiness response, stops retrying when it is ready, and keeps sign-in and reconnect available during recovery (#56834).
+- Coding evaluations sign in as the isolated workspace operator, register each Keeper through the lifecycle API, and preserve the original experiment when the first assignment creates its TOML table. (#56749)
+- Preserve the World Memory map position, chronology controls and Keeper comparison across views. Draw territory contours from the memories they contain, group dense relationships when zoomed out, and wrap long titles inside their cards. The selected memory, its relationships and its territory are highlighted. Touch users can drag from a card and pinch to zoom (#56781).
+- Read the selected World Memory and its source evidence beside the map on wide screens, without moving the map on selection. On narrow screens the full record follows the map. The selection marker and its return control use the same view bounds (#56781).
+- The 3D chronology highlights the selected change at its recorded time and keeps its dated evidence beside the time slices on wide screens. Clicks follow the frontmost visible slice. The open period and rotation survive switching chronology views (#56781).
+- Keeper time lanes build markers for the visible page and reuse their labels while browsing its evidence. On refresh, a lane keeps the same recorded group and returns keyboard focus to the lane if its focused marker now refers to other evidence (#56781).
+- Carry the selected memory or exact dated change across World Memory views. Restore browsed category, matrix, and Keeper time lane pages. The relation matrix reveals the selected memory's actual evidence and reports when it has no qualifying relation in the current period (#56781).
+- Open the exact dated revision of a public relationship from Keeper comparison, including records outside the active time window when history retains them. Keep the map fixed when selection enables the detail and recenter controls. A reopened Keeper lane follows an unchanged recorded group to its current page after refresh (#56781).
+- Read the selected memory title above its revision and timestamp across World Memory views. The chronology axis marks the exact selected record within the visible filters, and the map distinguishes selection from keyboard focus (#56781).
+- Recover a selected relationship when a wider period supplies its exact revision. During a refresh, relationship history displays public endpoint titles only while they are available in the current World snapshot (#56781).
+- Music Studio keeps Guitar Pro track names when exporting an arrangement or a selected mix as MIDI. (#56792).
+- Coding benchmark workers now receive the exact check command declared by their case and the working directory to run it in after editing (#56795).
+- A tool call that finishes after its Keeper turn has ended no longer makes every later turn of that Keeper fail with `phase=open_lock_file ... No such file or directory`; the next turn receives its result. Whether a turn's tool-result producer is still running is now kept in the server's memory instead of in a lock file per producer (#56807).
+- Coding benchmark reports include elapsed time, tokens and cost per episode that passed grading and its requested worker check. Failed attempts contribute to the totals (#56814).
+- Preserve benchmark results from older receipts when the system clock moved backwards, with measured elapsed-time coverage in both reports (#56814).
+- Releasing a Keeper source-memory observer leaves later registrations active and prevents a retired callback from being restored. (#56849)
+- Keep inference spend attached to its observed Task across Keeper restarts and recover interrupted readings across manual cost entries. (#56855)
+- Keep unavailable Task durations distinct from measured zero milliseconds in approval and cancellation telemetry. (#56857)
 
 ### Internal
 
@@ -101,6 +121,13 @@
 - Share the SQLite transaction lifecycle between Keeper chat store initialization and writes so both release failed transactions consistently (#56729).
 - Remove five duplicate Keeper chat reducer checks already exercised by the exhaustive state and command matrix (#56736).
 - Removes 34 dashboard TypeScript declarations that nothing imports (the mission briefing and operator digest types and their helpers) and renames `types/dashboard-mission.ts` to `types/operator-action.ts`. Nothing changes on screen (#56756).
+- The TUI Work screen's Candle sub-tab renderer moves from `work_views.ml` into the new `work_candle_view.ml` (five items, 940 lines, byte-identical). `work_views.ml` goes from 6,023 to 5,083 lines and nothing changes on screen (#56711).
+- A language-server question takes the document its caller read (the path
+  the server knows it by, and its bytes) instead of reading the file on the
+  host, and the line a symbol is searched on comes from that same document.
+  The host callers read the host file once; a sandbox session is given the
+  endpoint's project root and document (#56788).
+- The server startup phase is one type: `Server_startup_state.phase` is `Server_state_product.phase`, so its four values, its derivation and its wire string exist once. (#56833)
 
 ### Changed
 
@@ -146,6 +173,31 @@
 - Keeper rosters now read pending approvals once per workspace projection when showing trust and attention for the fleet (#56819).
 - Check the scheduled-tool inventory, the operator recorded on completed tasks, and reloaded Board metadata through their public interfaces. Cover whitespace and distinct Keeper names in chat timelines. (#56836)
 - Exercise default and configured body deadlines through the Agent API and verify the timeout reported by a delayed HTTP completion. Remove the separate test executable that formatted its own timeout message. (#56840)
+- A language server for Markdown, Bash, JSON, YAML or C# is rooted at the
+  file's nearest `.git` (a clone's directory or a git worktree's file)
+  instead of the Keeper root, which sits above every clone. A file of those
+  languages outside every checkout is refused with "not inside a project",
+  as a Python file with no project already was. Python also takes `.git` as
+  a root marker: a nearer `pyproject.toml`, `setup.py` or `setup.cfg` still
+  wins, and a checkout with none of them is answered instead of refused.
+  This holds for `keeper_code_query` and the operator's `lsp/question`
+  (#56769).
+- The `Execute` approval input of an SSH route carries the endpoint's name and declaration, so an approval for one account on a host no longer matches a request for another account on the same host. An SSH `Execute` approval left pending across the upgrade is refused once with `approval_input_drifted` and asked again. An exact always-allow rule saved for an SSH `Execute` before the upgrade, or before an edit to its endpoint's declaration, no longer matches, so that call is asked again (#56791).
+- A call that names an endpoint treats an SSH account as private when any `[exec.ssh.endpoints]` entry for the same host, port and user declares `private_home = true`, so another name for that account is refused to a Keeper whose own endpoint is not on it. A call that names no endpoint resolves as before (#56791).
+- `Read`, `Write`, `Edit` and `Grep` explicitly refuse endpoint selection before dispatch. Their calls run in the Keeper's sandbox when the selector is omitted (#56791).
+- `keeper_code_query` runs its language server inside the Keeper's sandbox,
+  one session per question, instead of on the host for the whole turn. The
+  file, its project root and the reference index are read on the endpoint,
+  and a path may be given relative to the Keeper root, as the endpoint path,
+  or as the Keeper's host path for the same file. The Gate judges each
+  question as an effect (`keeper_code_query`), and a parked question is
+  replayed by the host once it is approved. A Docker Keeper is refused: its
+  sandbox has no session to run a server in. A failed question says whether
+  the server exited, the shim refused, or the session budget ran out
+  (#56826).
+- Source-backed Keeper memory uses a shared dispatch path for write notifications. A committed revision's notification completes before the write-attempt observer runs. (#56847)
+- Use one form-ownership check for successful and failed TUI action acknowledgements, including Harness notes hashes and add-on instance IDs. (#56852)
+- Move generic TUI action acknowledgements into a dedicated reducer that settles the form, applies view refreshes and records HTTP failures. (#56853)
 
 ### Added
 
@@ -170,6 +222,15 @@
 - DOS press, type, step and pass (including `/play/pad`) and MSX press write a `machine input:` system-log line; typed text is recorded by length only (#56748).
 - Open connector bindings and edit live runtime parameters from Dashboard settings. #56743
 - The Dashboard shows the server start: a top-bar pill and a gate card that name the boot step, and the gate tries again as soon as the server serves (#56765).
+- Keeper portrait PNGs can place the current or previewed outfit on a chapel altar or beneath a red eclipse in a 16:9 landscape. (#56716)
+- Switch scenes in the Dashboard and TUI Keeper wardrobes and save the selected landscape as a PNG from the Dashboard. (#56717)
+- Coding evaluations report how many graded solutions included the worker’s requested post-edit check and the observed cost per accepted episode. (#56727)
+- Prepare an editable purchase or equip request for the selected Keeper from the Dashboard and TUI wardrobes. The draft keeps the observed price ceiling and existing text and attachments. (#56735)
+- The World Memory map shows a selected memory's predecessors, successors, and original evidence. Paged relationship lists keep individual connections and their recorded reasons reachable (#56745).
+- `Execute` takes an optional `endpoint`: a Keeper whose own sandbox is `remote_ssh` runs that one call on another SSH endpoint registered in `[exec.ssh.endpoints]`, in its own folder there. An unregistered name and another Keeper's `private_home` account are refused before anything connects, a Docker or microVM Keeper that names an endpoint is refused with `endpoint_requires_remote_ssh_sandbox`, and an `argv` whose program is `masc` on a call that names an endpoint is refused with `endpoint_does_not_support_delegated_tool`, because that line is a tool call in the Keeper's own turn (#56791).
+- The TUI account overlay (`@`) lists the operator accounts for an admin under their own provider accounts, with each account's providers, credential location and state, and usage windows. `Enter` opens an account's detail with its runtimes, the Keepers assigned to them directly or through a lane, the login email and plan from the setup inventory, and the time left to each window's reset; `Esc` returns to the list (#56813).
+- `[exec.ssh.endpoints.<name>]` takes an optional `note`: the operator's words for whoever picks an endpoint, such as its OS, CPU architecture or installed tools. It is shown as written and nothing branches on it. Editing a note restarts no probe record, session limit or approval for the endpoint (#56824).
+- `keeper_lane_status` answers a `remote_ssh` Keeper with `endpoints`: its own endpoint and every registered endpoint one of its calls may name, each with `name`, `home`, `note` and what this process has observed there for that Keeper. A name a call would be refused on is not listed. When the list cannot be read, `endpoints` is null and `endpoints_unavailable` says why (#56824).
 
 ### Removed
 
@@ -180,10 +241,14 @@
   are gone, with their code defaults. A guest's PATH and read roots are its
   image's `path` and `read_roots` in `config/sandbox-images.toml`; a host that
   set either variable now gets the shipped values (#56706).
+- `GET /api/v1/dashboard/briefing` and `GET /api/v1/dashboard/health-line` are gone. No dashboard or TUI screen reads them; the TUI dropped its reader in 0.80.0. `scripts/release-evidence.sh` no longer captures the briefing (#56804).
+- The server no longer runs the mission refresh loop. It stops sending the `mission_snapshot` SSE event, the `workspace_health` dataset notice and the `health` observation notice derived from it, and `/health` no longer lists `mission_refresh` under `auxiliary_startup`. No dashboard or TUI screen showed mission data. The TUI answered the two health notices by re-reading the dashboard shell; it still re-reads on the `health` observation that follows a full-health snapshot and on each finished Keeper turn (#56838).
 
 ### Performance
 
 - Music playback updates changed terminal rows and keeps the score image in place while the transport advances. (#56498).
+- Rotating the World Memory time slices keeps dense histories responsive. Nearby changes share a density marker, and each event remains available in the detail list (#56730).
+- The Memory Formation Tree pages memories and relationships, keeps the current page when the same view refreshes, and opens the page containing a newly selected memory (#56732).
 
 ### Documentation
 

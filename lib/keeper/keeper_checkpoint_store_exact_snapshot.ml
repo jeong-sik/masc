@@ -40,17 +40,17 @@ let exact_snapshot_of_checkpoint ~expected_session_id ~content checkpoint =
   | Ok reference -> Ok { checkpoint; reference }
 ;;
 
-(* A value's content digest. A turn's checkpoint begins with the messages
-   its load for a save or its last save proved, so it is digested from that
-   proof's chain and only the turn's new messages are encoded. A value no
-   kept proof covers is digested in full, which encodes every message. *)
+(* Reuse a proven prefix only when its chain covers the current encoding.
+   Older stored encodings still load and can be saved onto, but a value
+   without a matching canonical proof needs a fresh digest. *)
 let content_of_value checkpoint =
   let rec onto = function
     | [] -> Objects.content_digest (Objects.create_memo ()) checkpoint
     | proof :: proofs ->
       (match Objects.content_digest_onto proof checkpoint with
        | Ok content -> Ok content
-       | Error Objects.Digest_prefix_not_proven -> onto proofs
+       | Error (Objects.Digest_prefix_not_proven | Objects.Digest_chain_not_canonical) ->
+         onto proofs
        | Error (Objects.Digest_unencodable error) -> Error error)
   in
   onto (Keeper_checkpoint_store_proofs.kept_proofs ())

@@ -2465,16 +2465,21 @@ let run_turn
              } ->
            let reply_request_node_id =
              match receipt_result.Keeper_agent_result.result, !reply_request_ref with
-             | Ok { runtime_id; turn_outcome = Keeper_turn_outcome.Visible_reply
-                  ; stop_reason = Runtime_agent.Completed { provider_turn_ordinal }; _ },
-               Some (observed_runtime, attempt, node_id, provider_turn, observed_wire)
-               when String.equal runtime_id observed_runtime
-                 && attempt = !receipt_lane_attempt_index_ref
-                 && provider_turn = provider_turn_ordinal
-                 && observed_wire == wire ->
-               (* Both consumers received the same serialization observation.
-                  Equal bytes on a different request do not bind this capture. *)
-               Some node_id
+             | Ok { runtime_id; turn_outcome; stop_reason; _ },
+               Some (observed_runtime, attempt, node_id, provider_turn, observed_wire) ->
+               (match stop_reason with
+                | Runtime_agent.Completed { provider_turn_ordinal } ->
+                  if Keeper_turn_outcome.equal turn_outcome Keeper_turn_outcome.Visible_reply
+                     && String.equal runtime_id observed_runtime
+                     && attempt = !receipt_lane_attempt_index_ref
+                     && provider_turn = provider_turn_ordinal
+                     && observed_wire == wire
+                  then
+                    (* Both consumers received the same serialization observation.
+                       Equal bytes on a different request do not bind this capture. *)
+                    Some node_id
+                  else None
+                | Yielded_to_durable_stimulus _ | InputRequired _ -> None)
              | Ok _, _ | Error _, _ -> None in
            let write () = Keeper_provider_input_snapshot.write_best_effort
              ~config

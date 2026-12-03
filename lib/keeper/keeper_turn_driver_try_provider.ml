@@ -4084,12 +4084,17 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
        that request, even when their serialized bodies happen to match. *)
     let reply_request =
       match result, !serialized_request, !request_invocation_evidence with
-      | Ok { Runtime_agent.stop_reason = Completed { provider_turn_ordinal }; response; _ },
-        Some (observed_turn, wire), Some evidence
-        when observed_turn = provider_turn_ordinal
-          && response.stop_reason <> Agent_core.Types.StopToolUse ->
-        Keeper_attempt_request_evidence.reply_request
-          ~provider_turn:provider_turn_ordinal ~wire evidence
+      | Ok { Runtime_agent.stop_reason; response; _ },
+        Some (observed_turn, wire), Some evidence ->
+        (match stop_reason with
+         | Completed { provider_turn_ordinal } ->
+           if observed_turn = provider_turn_ordinal
+              && response.stop_reason <> Agent_core.Types.StopToolUse
+           then
+             Keeper_attempt_request_evidence.reply_request
+               ~provider_turn:provider_turn_ordinal ~wire evidence
+           else None
+         | Yielded_to_durable_stimulus _ | InputRequired _ -> None)
       | Ok _, _, _ | Error _, _, _ -> None in
     let execution =
       match result with

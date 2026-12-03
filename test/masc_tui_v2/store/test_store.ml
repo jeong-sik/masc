@@ -1173,6 +1173,21 @@ let test_identity_check_waits_for_a_starting_server () =
   let rate_limited, _ = health ~ms:5_010 ~retry_after_s:8.0 advertised (Error limited) in
   let rate_limited = check_health ~ms:13_009 rate_limited false "waits for advertised 429 delay" in
   ignore (check_health ~ms:13_010 rate_limited true "checks once the 429 delay elapses" : Model.t);
+  let zero_wait, _ = identity ~ms:0 ~retry_after_s:0.0 probing (Error refusal) in
+  let zero_wait = check_health ~ms:999 zero_wait false "zero boot hint respects minimum cadence" in
+  let polled = check_health ~ms:1_000 zero_wait true "zero boot hint retries after one second" in
+  let expired_wait, _ = health ~ms:1_000 ~retry_after_s:0.0 polled (Error limited) in
+  let expired_wait =
+    check_health ~ms:1_999 expired_wait false "expired 429 hint respects minimum cadence"
+  in
+  let polled =
+    check_health ~ms:2_000 expired_wait true "expired 429 hint retries after one second"
+  in
+  let short_wait, _ = health ~ms:2_000 ~retry_after_s:0.25 polled (Error limited) in
+  let short_wait =
+    check_health ~ms:2_999 short_wait false "subsecond 429 hint respects minimum cadence"
+  in
+  ignore (check_health ~ms:3_000 short_wait true "short 429 hint retries after one second" : Model.t);
   let manual, manual_cmds = Update.step ~now:(at 500) waiting (Msg.Key_event (char_key "r")) in
   Alcotest.(check bool) "manual refresh owns a new health request" true
     (has_get_health manual_cmds && not (Epoch.equal manual.epoch waiting.epoch));
@@ -1231,14 +1246,25 @@ let test_identity_check_waits_for_a_starting_server () =
     | Ok api_error -> Msg.Http_error { status = 503; body; api_error = Some api_error }
     | Error detail -> Alcotest.fail detail
   in
+  let account_failure_visible (m : Model.t) =
+    match m.auth_session with
+    | Rbac.Auth_unavailable { reason } ->
+        String.equal reason (Msg.http_error_detail accounts_failure)
+    | Rbac.Probing_health | Rbac.Probing_identity _ | Rbac.Signed_in _ | Rbac.Signed_out _ -> false
+  in
+  let fresh = Model.initial () in
+  let generic_health_failure, _ = health ~ms:0 fresh (Error unavailable) in
+  Alcotest.(check bool) "an initial generic 5xx records an incident while probing" true
+    (generic_health_failure.auth_session = Rbac.Probing_health
+     && generic_health_failure.incidents <> fresh.incidents);
+  let fresh_unavailable, _ = health ~ms:0 fresh (Error accounts_failure) in
+  Alcotest.(check bool) "first health reports the typed account failure in the auth gate" true
+    (ended ~before:fresh fresh_unavailable
+     && account_failure_visible fresh_unavailable
+     && fresh_unavailable.nav.overlay = Some (Nav.System_gate Nav.Auth_gate));
   let account_unavailable, _ = identity ~ms:3_110 reprobe (Error accounts_failure) in
   Alcotest.(check bool) "account store refusal ends the startup wait and keeps its reason" true
-    (ended ~before:reprobe account_unavailable
-     && match account_unavailable.auth_session with
-        | Rbac.Auth_unavailable { reason } ->
-            String.equal reason (Msg.http_error_detail accounts_failure)
-        | Rbac.Probing_health | Rbac.Probing_identity _ | Rbac.Signed_in _ | Rbac.Signed_out _ ->
-            false);
+    (ended ~before:reprobe account_unavailable && account_failure_visible account_unavailable);
   ignore (check_health ~ms:4_110 account_unavailable false "account store refusal has no startup retry"
           : Model.t);
   let transient_identity, _ = identity ~ms:3_110 reprobe (Error unavailable) in

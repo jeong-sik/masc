@@ -2095,7 +2095,9 @@ let test_sse_hub_and_http_client () =
       (Http_client.retry_after_of_headers ~now:784111677.0 headers)
   in
   check_header "delay-seconds" [ "Retry-After", " 4 " ] (Some 4.0);
+  check_header "zero delay-seconds" [ "Retry-After", "0" ] (Some 0.0);
   check_header "HTTP-date" [ "rEtRy-AfTeR", "Sun, 06 Nov 1994 08:49:37 GMT" ] (Some 100.0);
+  check_header "past HTTP-date" [ "Retry-After", "Sun, 06 Nov 1994 08:47:56 GMT" ] (Some 0.0);
   check_header "duplicate header" [ "Retry-After", "4"; "retry-after", "5" ] None;
   check_header "invalid value" [ "Retry-After", "-1" ] None;
   let check_retry status body expected =

@@ -181,6 +181,11 @@ let server_starting_of_error = function
       | Some Observed.Workspace_precondition | None -> None)
   | Transport _ | Workspace_mismatch _ | Decode_error _ -> None
 
+let is_authorization_zone_uncertain = function
+  | Http_error { status = 503; api_error = Some err; _ } ->
+      err.code = Wire_common.Authorization_zone_uncertain
+  | Http_error _ | Transport _ | Workspace_mismatch _ | Decode_error _ -> false
+
 let http_error_detail = function
   | Transport te -> Chat_transcript.scrub_secrets_in_text (transport_error_detail te)
   | Workspace_mismatch { expected_instance; observed_instance; message; _ } ->

@@ -36,6 +36,9 @@ val server_starting_of_error : http_error -> Server_boot.step option option
     because it is still starting; [step] is the boot step the refusal names,
     [None] if it names none this build knows. [None] for every other error. *)
 
+val is_authorization_zone_uncertain : http_error -> bool
+(** [true] for the typed 503 refusal from an unavailable account store. *)
+
 val http_error_detail : http_error -> string
 
 val http_error_retryable : http_error -> bool

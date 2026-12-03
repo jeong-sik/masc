@@ -4,7 +4,7 @@ import { authSession, currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl, 
 import { observerConnected } from './observer'
 import { decodeReadiness, serverBoot, setServerBoot, type ServerBoot } from './server-boot'
 
-/** Retry cadence when the probe provides no usable Retry-After. */
+/** Minimum wait before an automatic readiness retry. */
 export const SERVER_BOOT_POLL_MS = 1_000
 export const SERVER_BOOT_PROBE_TIMEOUT_MS = 3_000
 
@@ -79,7 +79,7 @@ export function startServerBootWatch(): () => void {
       if (request !== controller) return
       request = undefined
       if (boot.kind === 'serving' || boot.kind === 'degraded') return
-      scheduleProbe(retryAfterMs ?? SERVER_BOOT_POLL_MS)
+      scheduleProbe(Math.max(SERVER_BOOT_POLL_MS, retryAfterMs ?? SERVER_BOOT_POLL_MS))
     })
   }
 

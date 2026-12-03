@@ -90,6 +90,32 @@ it.each([
   expect(serverBoot.peek()).toEqual({ kind: 'serving' })
 })
 
+it.each([
+  [503, '0'],
+  [429, 'Wed, 31 Dec 2025 23:59:59 GMT'],
+] as const)('paces repeated HTTP %s responses with Retry-After %s', async (status, retryAfter) => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+  const refusal = () => Response.json(
+    status === 503 ? { ready: false, phase: 'blocking' } : { error: 'rate limited' },
+    { status, headers: { 'Retry-After': retryAfter } },
+  )
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(refusal())
+    .mockResolvedValueOnce(refusal())
+    .mockResolvedValueOnce(Response.json({ ready: true }))
+  vi.stubGlobal('fetch', fetch)
+  stop = startServerBootWatch()
+
+  for (const attempt of [1, 2]) {
+    await vi.advanceTimersByTimeAsync(SERVER_BOOT_POLL_MS - 1)
+    expect(fetch).toHaveBeenCalledTimes(attempt)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(fetch).toHaveBeenCalledTimes(attempt + 1)
+  }
+  expect(serverBoot.peek()).toEqual({ kind: 'serving' })
+})
+
 it('stops retries when the shell is disposed', async () => {
   vi.useFakeTimers()
   const fetch = vi.fn<typeof globalThis.fetch>()

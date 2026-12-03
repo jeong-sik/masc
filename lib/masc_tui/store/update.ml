@@ -359,8 +359,8 @@ let apply_server_health ~now (m : Model.t)
                ~context:(Say.make ~ko:"서버 헬스 확인" ~en:"Server health check") err m
            in
            (match m.server_starting with
-            | None -> (recorded, cmds)
-            | Some _ ->
+            | None when not (Msg.is_authorization_zone_uncertain err) -> (recorded, cmds)
+            | None | Some _ ->
                 let next_session =
                   Rbac.Auth_unavailable { reason = Msg.http_error_detail err }
                 in

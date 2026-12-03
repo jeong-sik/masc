@@ -25,8 +25,8 @@ type probe = { url : string; endpoint : endpoint }
 type check = {
   docker : bool;  (** [docker info] succeeded: the engine is up. *)
   container : Sandbox_prerequisites.searxng_container;
-      (** What [docker inspect] says about the named container. [Searxng_absent]
-          when Docker is down: it cannot be asked. *)
+      (** What [docker inspect] says about the named container and its
+          binding. [Searxng_absent] when Docker is down: it cannot be asked. *)
   probe : probe option;
       (** [None] when [web_search.searxng_url] is not set: there is no
           address to ask. *)
@@ -80,9 +80,12 @@ val wait_until_available :
 
 val to_json : check -> Yojson.Safe.t
 (** [{schema = "masc.searxng_readiness.v2", status, docker, container,
-    docker_status, setting, url, endpoint}]. [status] is ["ready"] or
+    docker_status, container_binding_issue, setting, url, endpoint}].
+    [status] is ["ready"] or
     ["unavailable"]. [container] is one of ["absent"], ["stopped"],
     ["running"], ["paused"], ["restarting"] and ["unusable"]; [docker_status]
-    is Docker's own word for ["unusable"] and null otherwise. [setting] names
-    the key the address is read from, [web_search.searxng_url]. [url] and
-    [endpoint] are null together, when that key is not set. *)
+    describes ["unusable"] and is null otherwise. [container_binding_issue]
+    describes any conflict between an existing Docker binding and the local
+    configured URL, and is null otherwise. [setting] names the key the
+    address is read from, [web_search.searxng_url]. [url] and [endpoint] are
+    null together, when that key is not set. *)

@@ -121,21 +121,12 @@ let id = function Standard action -> action.Prerequisites.id
   | Verified_apple_install -> "apple_container_verified_install"
   | Verified_docker_install -> "docker_desktop_verified_install"
   | Verified_docker_launch -> "docker_desktop_verified_launch"
-let actions ?searxng_container host dependency =
+let actions ~searxng_container host dependency =
   let distribution = try
     In_channel.with_open_text "/etc/os-release" In_channel.input_all
     |> Prerequisites.distribution_of_os_release
     with Sys_error _ -> Prerequisites.Other in
   let apple_builder = apple_builder host dependency in
-  (* Docker is asked only for the dependency that is a container, and not
-     again when the caller already looked. *)
-  let searxng_container = match dependency, searxng_container with
-    | Prerequisites.Searxng _, Some container -> container
-    | Prerequisites.Searxng _, None -> Masc.Searxng_runtime_dependency.container ()
-    | (Prerequisites.Sandbox _ | Prerequisites.Codex_cli | Prerequisites.Claude_cli
-      | Prerequisites.Antigravity_cli | Prerequisites.Vibe_cli | Prerequisites.Kimi_cli | Prerequisites.Pdf_tools
-      | Prerequisites.Presentation_tools _ | Prerequisites.Whisper_cli
-      | Prerequisites.Ego_browser), _ -> Prerequisites.Searxng_absent in
   let standard =
     Prerequisites.catalog ?model_dir:(model_dir ()) ~apple_builder ~searxng_container ~host ~distribution dependency
     |> List.map (fun action -> Standard action)
@@ -236,13 +227,14 @@ let searxng_address_key = Web_search_provider.address_key Web_search_provider.Se
 (* Why a SearXNG start is not offered, for a person who asked for one with
    --execute. The catalog says the same to a program with [url] in its
    readiness. *)
-let searxng_no_start = function
+let searxng_no_start ~container = function
   | Prerequisites.Searxng { url = None; config_dir = (_ : string) } ->
     Some (Printf.sprintf "%s is not set in runtime.toml, so SearXNG has no address to start on. Save one with masc web-search-setup --searxng-url <address>, then look again."
             searxng_address_key)
   | Prerequisites.Searxng { url = Some url; config_dir = (_ : string) } ->
     (match Prerequisites.searxng_address_of_url url with
-     | Some (_ : Prerequisites.searxng_address) -> None
+     | Some (_ : Prerequisites.searxng_address) ->
+       Prerequisites.searxng_binding_issue ~url:(Some url) container
      | None ->
        Some (Printf.sprintf "%s is %s. masc starts SearXNG only on an http address of this computer (127.0.0.0/8) that writes its port out and has no path."
                searxng_address_key url))
@@ -262,11 +254,12 @@ let searxng_receipt ~url receipt =
     ("status",`String "commands_completed") :: List.remove_assoc "status" fields
   else
     ("status",`String "failed") ::
-    ("reason",`String (match url with
-       | Some url ->
+    ("reason",`String (match Prerequisites.searxng_binding_issue ~url check.container, url with
+       | Some issue, _ -> issue
+       | None, Some url ->
          Printf.sprintf "The steps finished, but SearXNG did not answer a JSON search at %s. Inspect dependency_readiness and `docker logs %s`, then refresh detection."
            url Prerequisites.searxng_container_name
-       | None ->
+       | None, None ->
          Printf.sprintf "The steps finished, but %s is not set in runtime.toml, so there is no address to look at."
            searxng_address_key)) ::
     List.remove_assoc "status" fields in
@@ -279,18 +272,20 @@ let run ~base_path ~dependency:name ~action =
   | Some (Error detail) -> prerr_endline detail; 1
   | Some (Ok dependency) ->
     let host = Sandbox.detect_host ~run:Sandbox.system_runner in
-    (* Printing the catalog looks at Docker once, for the plan and for the
-       readiness it carries. Executing an action asks only for the plan: its
-       receipt looks again after the steps. *)
-    let searxng_check = match dependency, action with
-      | Prerequisites.Searxng {url; _}, None -> Some (Masc.Searxng_runtime_dependency.observe ~url ())
-      | (Prerequisites.Searxng _ | Prerequisites.Sandbox _ | Prerequisites.Codex_cli
+    (* A catalog shares one Docker observation with readiness. Execution
+       obtains a fresh observation to plan the action and binds a start to
+       that container ID. Its receipt looks again after the steps. *)
+    let searxng_check, searxng_container = match dependency, action with
+      | Prerequisites.Searxng {url; _}, None ->
+        let check = Masc.Searxng_runtime_dependency.observe ~url () in
+        Some check, check.container
+      | Prerequisites.Searxng _, Some _ ->
+        None, Masc.Searxng_runtime_dependency.container ()
+      | (Prerequisites.Sandbox _ | Prerequisites.Codex_cli
         | Prerequisites.Claude_cli | Prerequisites.Antigravity_cli | Prerequisites.Vibe_cli | Prerequisites.Kimi_cli
         | Prerequisites.Pdf_tools | Prerequisites.Presentation_tools _ | Prerequisites.Whisper_cli
-        | Prerequisites.Ego_browser), _ -> None in
-    let actions =
-      actions ?searxng_container:(Option.map (fun (check : Masc.Searxng_runtime_dependency.check) -> check.container) searxng_check)
-        host dependency in
+        | Prerequisites.Ego_browser), _ -> None, Prerequisites.Searxng_absent in
+    let actions = actions ~searxng_container host dependency in
     match action with
     | None ->
       let catalog = to_json actions in
@@ -314,7 +309,7 @@ let run ~base_path ~dependency:name ~action =
     | Some requested ->
       (match List.find_opt (fun action -> id action = requested) actions with
        | None ->
-         Option.iter prerr_endline (searxng_no_start dependency);
+         Option.iter prerr_endline (searxng_no_start ~container:searxng_container dependency);
          prerr_endline "This prerequisite action is not offered on the current host."; 1
        | Some action ->
          let outcome = execute host action in

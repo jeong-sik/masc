@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -374,12 +375,30 @@ class WebBenchTokens(Workdir):
 
 class SearxngLocal(Workdir):
     SCRIPT = "searxng-local.sh"
+    CONTAINER_ID = "a" * 64
 
     def setUp(self):
         super().setUp()
-        # A docker whose container exists and is stopped.
+        self.docker_calls = self.bin / "docker-calls"
+        self.curl_calls = self.bin / "curl-calls"
+        self.mock_docker()
+        curl = self.bin / "curl"
+        curl.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" >> "
+                        + shlex.quote(str(self.curl_calls))
+                        + "\nprintf '%s\\n' '{\"results\":[{\"title\":\"fixture\",\"url\":\"about:blank\"}]}'\n")
+        curl.chmod(0o755)
+
+    def mock_docker(self, *, exists=True, running=False, host="127.0.0.1", port=8888):
         docker = self.bin / "docker"
-        docker.write_text('#!/bin/sh\nif [ "$1" = inspect ] && [ "$2" = -f ]; then echo false; fi\n')
+        docker.write_text(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + shlex.quote(str(self.docker_calls))
+            + "\nif [ \"$1\" = inspect ]; then\n"
+            + ("  exit 1\n" if not exists else
+               "  case \"$2\" in\n"
+               + "    -f) echo " + ("true" if running else "false") + " ;;\n"
+               + "    --type) printf '%s\\n' " + self.CONTAINER_ID + " " + shlex.quote(f"{host}|{port}") + " ;;\n"
+               + "  esac\n")
+            + "fi\n")
         docker.chmod(0o755)
 
     def test_start_stops_when_no_config_folder_is_named(self):
@@ -393,6 +412,7 @@ class SearxngLocal(Workdir):
         result = self.run_shell(self.SCRIPT, "start", XDG_DATA_HOME=str(xdg))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((xdg / "masc-searxng/settings.yml").is_file())
+        self.assertIn(f"start {self.CONTAINER_ID}", self.docker_calls.read_text().splitlines())
 
     def test_start_falls_back_to_home_local_share(self):
         result = self.run_shell(self.SCRIPT, "start", XDG_DATA_HOME="")
@@ -424,6 +444,41 @@ class SearxngLocal(Workdir):
         for command in ("status", "logs", "stop"):
             result = self.run_shell(self.SCRIPT, command)
             self.assertEqual(result.returncode, 0, f"{command}: {result.stderr}")
+
+    def test_the_configured_binding_is_used_for_the_link_and_both_probes(self):
+        for requested, bind_ip, docker_ip, endpoint in (
+                ("127.0.0.2", "127.0.0.2", "127.0.0.2", "http://127.0.0.2:18888"),
+                ("0.0.0.0", "0.0.0.0", "0.0.0.0", "http://127.0.0.1:18888"),
+                ("[::1]", "::1", "[::1]", "http://[::1]:18888"),
+                ("0:0:0:0:0:0:0:1", "::1", "[0:0:0:0:0:0:0:1]", "http://[0:0:0:0:0:0:0:1]:18888"),
+                ("::", "::", "[::]", "http://[::1]:18888")):
+            with self.subTest(host=requested):
+                self.docker_calls.write_text("")
+                self.curl_calls.write_text("")
+                config = dict(MASC_SEARXNG_HOST=requested, MASC_SEARXNG_PORT="18888")
+                self.mock_docker(exists=False)
+                start = self.run_shell(self.SCRIPT, "start", **config)
+                self.assertEqual(start.returncode, 0, start.stderr)
+                self.assertIn(f"-p {docker_ip}:18888:8080", self.docker_calls.read_text())
+                self.assertIn(endpoint, shlex.split(start.stdout))
+                self.mock_docker(running=True, host=bind_ip, port=18888)
+                for command in ("status", "smoke"):
+                    result = self.run_shell(self.SCRIPT, command, **config)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                requests = self.curl_calls.read_text().splitlines()
+                self.assertIn(f"{endpoint}/healthz", requests)
+                self.assertIn(f"{endpoint}/search", requests)
+
+    def test_start_does_not_reuse_a_container_with_a_different_binding(self):
+        config = self.root / "missing-config"
+        result = self.run_shell(self.SCRIPT, "start", MASC_SEARXNG_CONFIG_DIR=str(config),
+                                MASC_SEARXNG_HOST="127.0.0.2", MASC_SEARXNG_PORT="18888")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("127.0.0.2:18888", result.stderr)
+        docker_commands = [line.split()[0] for line in self.docker_calls.read_text().splitlines()]
+        self.assertNotIn("start", docker_commands)
+        self.assertNotIn("run", docker_commands)
+        self.assertFalse(config.exists())
 
 
 class BoardSlo(Workdir):

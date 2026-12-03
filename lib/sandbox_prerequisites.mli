@@ -1,11 +1,18 @@
 (** User-selected prerequisite actions. Catalog inspection never installs or
     starts anything; successful action execution still requires readiness checks. *)
 type distribution = Debian | Ubuntu | Other
+type searxng_binding = { host_ip : Ipaddr.t option; host_port : int option }
+(** One Docker TCP port binding. [None] is an engine-selected address
+    or a port without a fixed host value, respectively. *)
+type searxng_bindings = (searxng_binding list, unit) result
+(** An empty list means no mapping and [Error ()] means it was unreadable. *)
 type searxng_container =
   | Searxng_absent  (** No such container. *)
-  | Searxng_stopped
-      (** [created] or [exited]: [docker start] runs it. *)
-  | Searxng_running
+  | Searxng_stopped of { container_id : string; bindings : searxng_bindings }
+      (** [created] or [exited]. The bindings are the ones Docker will use
+          on start, and the ID identifies exactly the inspected container. *)
+  | Searxng_running of searxng_bindings
+      (** Uses the currently published bindings. *)
   | Searxng_paused
       (** [docker start] is refused for a paused container; [docker unpause]
           is the step, and no action here takes it. *)
@@ -13,10 +20,9 @@ type searxng_container =
       (** Docker reports it running while it restarts, so [docker start] does
           nothing. Its logs say why it keeps stopping. *)
   | Searxng_unusable of string
-      (** [removing], [dead], or a status word this code does not know; the
-          word is Docker's own. No action starts it. *)
+      (** Docker's status or an unreadable inspection. No action starts it. *)
 (** What Docker reports for the container [searxng_container_name]
-    ([{{.State.Status}}]), as far as an action can tell. *)
+    and its SearXNG port, as far as an action can tell. *)
 type searxng_address = private { host : Ipaddr.V4.t; port : int }
 (** Where a started container is published: an IPv4 loopback address of this
     computer and a port, both from [web_search.searxng_url]. Made only by
@@ -44,11 +50,9 @@ type action_effect = Open_official_installer of { url : string; argv : string li
       (** No container exists: write [config_dir]/settings.yml unless it
           exists (a generated secret key, JSON output on, no limiter), then
           pull the pinned image and run it, published on [address] only. *)
-  | Start_existing_searxng
-      (** A stopped container exists: [docker start] and nothing else, because
-          the container keeps the publish address, mount and image it was
-          created with. No other container state has an effect, so none can be
-          written here. *)
+  | Start_existing_searxng of { container_id : string }
+      (** An inspected stopped container maps the configured endpoint.
+          Start that ID with the bindings, mount and image it already has. *)
 type apple_builder =
   | Builder_unchecked
   | Needs_missing_rosetta of { user_config : string option }
@@ -75,6 +79,7 @@ val distribution_of_os_release : string -> distribution
     that would need a path open the downloads page instead of offering a
     command that has nowhere to write. *)
 val searxng_container_name : string
+val searxng_container_port : int
 val searxng_image : string
 (** The image reference the run action pulls: a dated tag and the digest it
     resolved to when it was measured, so a re-pointed tag is not followed. *)
@@ -90,6 +95,10 @@ val searxng_address_of_url : string -> searxng_address option
     it on this computer only, and the published port is the one the URL
     names. *)
 
+val searxng_binding_issue : url:string option -> searxng_container -> string option
+(** Explain a missing, mismatched or unreadable binding for a stopped or
+    running container when the URL is eligible for local Docker setup. *)
+
 val catalog :
   ?model_dir:string ->
   ?apple_builder:apple_builder ->
@@ -100,7 +109,8 @@ val catalog :
     build without Rosetta, or install it -- instead of its installers. When it
     is [Needs_default_kernel], it offers installing the recommended kernel.
     [searxng_container] defaults to [Searxng_absent] and only [Searxng] reads
-    it: an absent container is created and a stopped one is started. Running,
+    it: an absent container is created and a stopped one is started when a
+    known binding serves the configured address. Running,
     paused, restarting and unusable ones have no action: the first has nothing
     left to do, and for the others the reason is in the readiness the caller
     reports. [Searxng] offers no action at all when its [url] is unset or is

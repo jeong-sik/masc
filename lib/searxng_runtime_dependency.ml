@@ -1,10 +1,12 @@
+module Prerequisites = Sandbox_prerequisites
+
 type endpoint = Answers | Refuses_json | Unreachable
 
 type probe = { url : string; endpoint : endpoint }
 
 type check = {
   docker : bool;
-  container : Sandbox_prerequisites.searxng_container;
+  container : Prerequisites.searxng_container;
   probe : probe option;
 }
 
@@ -36,28 +38,82 @@ let docker_up ~run =
   | Ok _ -> true
   | Error () -> false
 
+let ( let* ) = Result.bind
+
+let parse_binding : Yojson.Safe.t -> (Prerequisites.searxng_binding, unit) result =
+  function
+  | `Assoc fields ->
+    (match List.assoc_opt "HostIp" fields, List.assoc_opt "HostPort" fields with
+     | Some (`String host), Some (`String port) ->
+       let* host_ip =
+         if String.equal host "" then Ok None
+         else Ipaddr.of_string host |> Result.map Option.some |> Result.map_error (fun _ -> ())
+       in
+       let* host_port = match port with
+         | "" | "0" -> Ok None
+         | text ->
+           (match int_of_string_opt text with
+            | Some port when port > 0 && port <= 65535 -> Ok (Some port)
+            | Some _ | None -> Error ()) in
+       Ok { Prerequisites.host_ip; host_port }
+     | _ -> Error ())
+  | _ -> Error ()
+
+let parse_bindings fields key =
+  let rec parse acc = function
+    | [] -> Ok (List.rev acc)
+    | item :: rest ->
+      let* binding = parse_binding item in
+      parse (binding :: acc) rest
+  in
+  match List.assoc_opt key fields with
+  | Some `Null -> Ok []
+  | Some (`List items) -> parse [] items
+  | _ -> Error ()
+
+let is_container_id id =
+  String.length id = 64
+  && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) id
+
+let container_of_inspection output =
+  (* These are Docker API status words. A stopped container has only its
+     creation-time mapping. For a running one use the actual published port,
+     including ports Docker chose dynamically. *)
+  match Yojson.Safe.from_string output with
+  | `Assoc fields ->
+    (match List.assoc_opt "status" fields with
+     | Some (`String "running") -> Prerequisites.Searxng_running (parse_bindings fields "published")
+     | Some (`String ("created" | "exited")) ->
+       (match List.assoc_opt "id" fields with
+        | Some (`String container_id) when is_container_id container_id ->
+          Prerequisites.Searxng_stopped { container_id; bindings = parse_bindings fields "configured" }
+        | _ -> Prerequisites.Searxng_unusable "Docker inspection returned an invalid container ID")
+     | Some (`String "paused") -> Prerequisites.Searxng_paused
+     | Some (`String "restarting") -> Prerequisites.Searxng_restarting
+     | Some (`String status) when status <> "" -> Prerequisites.Searxng_unusable status
+     | _ -> Prerequisites.Searxng_unusable "Docker inspection returned no container status")
+  | _ | (exception Yojson.Json_error _) ->
+    Prerequisites.Searxng_unusable "Docker inspection was unreadable"
+
+let inspect_format =
+  let port = Printf.sprintf "%d/tcp" Prerequisites.searxng_container_port in
+  Printf.sprintf
+    {|{"id":{{json .Id}},"status":{{json .State.Status}},"configured":{{with .HostConfig.PortBindings}}{{json (index . %S)}}{{else}}null{{end}},"published":{{with .NetworkSettings.Ports}}{{json (index . %S)}}{{else}}null{{end}}}|}
+    port port
+
 let container_state ~run =
   match
     run
-      [ "docker"; "inspect"; "--format"; "{{.State.Status}}"
-      ; Sandbox_prerequisites.searxng_container_name ]
+      [ "docker"; "inspect"; "--type"; "container"; "--format"; inspect_format
+      ; Prerequisites.searxng_container_name ]
   with
-  | Ok output ->
-    (* Docker's [State.Status] words. Only [created] and [exited] can be
-       started; a status this code does not know is kept as Docker's word and
-       has no action, rather than being read as one that can. *)
-    (match String.trim output with
-     | "running" -> Sandbox_prerequisites.Searxng_running
-     | "created" | "exited" -> Sandbox_prerequisites.Searxng_stopped
-     | "paused" -> Sandbox_prerequisites.Searxng_paused
-     | "restarting" -> Sandbox_prerequisites.Searxng_restarting
-     | other -> Sandbox_prerequisites.Searxng_unusable other)
-  | Error () -> Sandbox_prerequisites.Searxng_absent
+  | Ok output -> container_of_inspection output
+  | Error () -> Prerequisites.Searxng_absent
 
 (* Docker is asked about the container only when it answers at all. *)
 let look_at_docker ~run =
   let docker = docker_up ~run in
-  docker, (if docker then container_state ~run else Sandbox_prerequisites.Searxng_absent)
+  docker, (if docker then container_state ~run else Prerequisites.Searxng_absent)
 
 let container ?(run = capture) () = snd (look_at_docker ~run)
 
@@ -104,12 +160,12 @@ let wait_until_available ?(attempts = default_attempts) ?(pause_sec = default_pa
   look (max 1 attempts)
 
 let container_label = function
-  | Sandbox_prerequisites.Searxng_absent -> "absent"
-  | Sandbox_prerequisites.Searxng_stopped -> "stopped"
-  | Sandbox_prerequisites.Searxng_running -> "running"
-  | Sandbox_prerequisites.Searxng_paused -> "paused"
-  | Sandbox_prerequisites.Searxng_restarting -> "restarting"
-  | Sandbox_prerequisites.Searxng_unusable _ -> "unusable"
+  | Prerequisites.Searxng_absent -> "absent"
+  | Prerequisites.Searxng_stopped _ -> "stopped"
+  | Prerequisites.Searxng_running _ -> "running"
+  | Prerequisites.Searxng_paused -> "paused"
+  | Prerequisites.Searxng_restarting -> "restarting"
+  | Prerequisites.Searxng_unusable _ -> "unusable"
 
 let endpoint_label = function
   | Answers -> "answers"
@@ -117,6 +173,8 @@ let endpoint_label = function
   | Unreachable -> "unreachable"
 
 let to_json check =
+  let url = Option.map (fun probe -> probe.url) check.probe in
+  let json_text = function Some text -> `String text | None -> `Null in
   `Assoc
     [ ("schema", `String "masc.searxng_readiness.v2")
     ; ("status", `String (if available check then "ready" else "unavailable"))
@@ -124,12 +182,13 @@ let to_json check =
     ; ("container", `String (container_label check.container))
     ; ("docker_status",
        (match check.container with
-        | Sandbox_prerequisites.Searxng_unusable status -> `String status
-        | Sandbox_prerequisites.Searxng_absent | Sandbox_prerequisites.Searxng_stopped
-        | Sandbox_prerequisites.Searxng_running | Sandbox_prerequisites.Searxng_paused
-        | Sandbox_prerequisites.Searxng_restarting -> `Null))
+        | Prerequisites.Searxng_unusable status -> `String status
+        | Prerequisites.Searxng_absent | Prerequisites.Searxng_stopped _
+        | Prerequisites.Searxng_running _ | Prerequisites.Searxng_paused
+        | Prerequisites.Searxng_restarting -> `Null))
+    ; ("container_binding_issue", json_text (Prerequisites.searxng_binding_issue ~url check.container))
     ; ("setting", `String (Web_search_provider.address_key Web_search_provider.Searxng))
-    ; ("url", (match check.probe with Some { url; _ } -> `String url | None -> `Null))
+    ; ("url", json_text url)
     ; ("endpoint",
        (match check.probe with
         | Some { endpoint; _ } -> `String (endpoint_label endpoint)

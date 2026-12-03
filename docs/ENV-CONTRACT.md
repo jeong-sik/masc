@@ -194,9 +194,30 @@ names that key in `setting`. It reports the address in `url`, and what
 answered a JSON search there in `endpoint`. Both are `null` when the key is not
 set: masc then asks no address and offers no start.
 
+The installed CLI offers a Docker start for an `http` address on
+`127.0.0.0/8` with an explicit port and no path, such as
+`http://127.0.0.1:8888`. Run the action reported by the catalog with
+`--execute <id>`.
+
+- `searxng_docker_run` creates `masc-searxng` when it is absent. It writes
+  `settings.yml` if needed in `$MASC_SEARXNG_CONFIG_DIR`,
+  `$XDG_DATA_HOME/masc-searxng`, or `~/.local/share/masc-searxng`, in that
+  order. It mounts the directory at `/etc/searxng`, pulls the pinned image,
+  sets `--restart unless-stopped`, and publishes the saved address and port.
+- `searxng_docker_start_existing` resumes the specific stopped container
+  whose Docker port binding matches the saved address. The CLI checks the
+  binding again before starting. A mismatch is reported in
+  `dependency_readiness.container_binding_issue`.
+
+Both actions read the existing setting. Use
+`masc web-search-setup --searxng-url http://127.0.0.1:8888` to save your
+address. Use the IPv4 address explicitly because `localhost` can resolve to
+`::1`. The checkout helper `scripts/searxng-local.sh start` prints the URL
+selected from its Docker bind host and port.
+
 | Key or variable | Default | Effect |
 | --- | --- | --- |
-| `[web_search] searxng_url` | `(none)` | Base address of a SearXNG instance. Setting it admits the `searxng` provider and gives it first priority in the default order. Unset, a search that names `searxng` fails with this key in the error. Use `scripts/searxng-local.sh start` from a checkout, or `masc prerequisite-actions searxng` from an installed binary, to run a Docker-backed local instance with JSON output enabled. The second starts SearXNG only where this key says it answers: an `http` address on `127.0.0.0/8` with its port written out and no path, such as `http://127.0.0.1:8888`. With the key unset, or naming another computer, it offers no action. Otherwise it prints the one action that fits the container: `searxng_docker_run` when there is none, `searxng_docker_start_existing` when one is stopped (`--execute <id>`); a running, paused, restarting or unusable container has none, and `dependency_readiness` says which it is. `searxng_docker_run` writes `settings.yml` in the SearXNG settings directory unless a file is there (`$MASC_SEARXNG_CONFIG_DIR`, else `$XDG_DATA_HOME/masc-searxng`, else `~/.local/share/masc-searxng`), bind-mounts that directory at `/etc/searxng`, pulls an image fixed by tag and digest, and starts the container `masc-searxng` with `--restart unless-stopped`, published on this key's address and port only. `searxng_docker_start_existing` starts that name as Docker created it and writes nothing, so a container the script made keeps the address and directory the script gave it. Neither writes `web_search.searxng_url`; `masc web-search-setup --searxng-url http://127.0.0.1:8888` does. Write `127.0.0.1`, not `localhost`: a program listening on `[::1]:8888` answers `localhost` and the container does not. |
+| `[web_search] searxng_url` | `(none)` | Base address of a SearXNG instance. Setting it admits the `searxng` provider and gives it first priority in the default order. An explicit search through `searxng` reports this key when its address is unset. |
 | `[web_search] provider` | `auto` | Pins one provider instead of auto order selection. |
 | `[web_search] provider_order` | built-in order | Sets the provider order for auto mode. |
 | `[web_search] fallbacks` | built-in fallback order | Sets the fallback providers after the primary provider fails. |

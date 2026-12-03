@@ -1472,3 +1472,698 @@ public enum Frame: Equatable, Sendable, WireValue, WireWritable {
         }
     }
 }
+
+public struct KeeperChatHistoryRow: Equatable, Sendable, WireValue, WireWritable {
+    public let id: String
+    public let role: String
+    public let content: String
+    public let ts: Double
+    public let toolCallId: String?
+    public let executionId: String?
+    public let toolCallName: String?
+    public let surface: JSONValue?
+    public let conversationId: String?
+    public let externalMessageId: String?
+    public let workspaceId: String?
+    public let speakerId: String?
+    public let speakerName: String?
+    public let speakerAuthority: String?
+    public let attachments: [JSONValue]?
+    public let audio: JSONValue?
+    public let blocks: [JSONValue]?
+    public let turnRef: String?
+    public let failureKind: String?
+    public let approvalLifecycle: JSONValue?
+    public let deliveryKey: JSONValue?
+    public let transcriptSlot: JSONValue?
+
+    public init(
+        id: String,
+        role: String,
+        content: String,
+        ts: Double,
+        toolCallId: String? = nil,
+        executionId: String? = nil,
+        toolCallName: String? = nil,
+        surface: JSONValue? = nil,
+        conversationId: String? = nil,
+        externalMessageId: String? = nil,
+        workspaceId: String? = nil,
+        speakerId: String? = nil,
+        speakerName: String? = nil,
+        speakerAuthority: String? = nil,
+        attachments: [JSONValue]? = nil,
+        audio: JSONValue? = nil,
+        blocks: [JSONValue]? = nil,
+        turnRef: String? = nil,
+        failureKind: String? = nil,
+        approvalLifecycle: JSONValue? = nil,
+        deliveryKey: JSONValue? = nil,
+        transcriptSlot: JSONValue? = nil
+    ) {
+        self.id = id
+        self.role = role
+        self.content = content
+        self.ts = ts
+        self.toolCallId = toolCallId
+        self.executionId = executionId
+        self.toolCallName = toolCallName
+        self.surface = surface
+        self.conversationId = conversationId
+        self.externalMessageId = externalMessageId
+        self.workspaceId = workspaceId
+        self.speakerId = speakerId
+        self.speakerName = speakerName
+        self.speakerAuthority = speakerAuthority
+        self.attachments = attachments
+        self.audio = audio
+        self.blocks = blocks
+        self.turnRef = turnRef
+        self.failureKind = failureKind
+        self.approvalLifecycle = approvalLifecycle
+        self.deliveryKey = deliveryKey
+        self.transcriptSlot = transcriptSlot
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.id = try wire.required("id")
+        self.role = try wire.required("role")
+        self.content = try wire.required("content")
+        self.ts = try wire.required("ts")
+        self.toolCallId = try wire.optional("tool_call_id")
+        self.executionId = try wire.optional("execution_id")
+        self.toolCallName = try wire.optional("tool_call_name")
+        self.surface = try wire.optional("surface")
+        self.conversationId = try wire.optional("conversation_id")
+        self.externalMessageId = try wire.optional("external_message_id")
+        self.workspaceId = try wire.optional("workspace_id")
+        self.speakerId = try wire.optional("speaker_id")
+        self.speakerName = try wire.optional("speaker_name")
+        self.speakerAuthority = try wire.optional("speaker_authority")
+        self.attachments = try wire.optional("attachments")
+        self.audio = try wire.optional("audio")
+        self.blocks = try wire.optional("blocks")
+        self.turnRef = try wire.optional("turn_ref")
+        self.failureKind = try wire.optional("failure_kind")
+        self.approvalLifecycle = try wire.optional("approval_lifecycle")
+        self.deliveryKey = try wire.optional("delivery_key")
+        self.transcriptSlot = try wire.optional("transcript_slot")
+    }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("id", .some(self.id)),
+            ("role", .some(self.role)),
+            ("content", .some(self.content)),
+            ("ts", .some(self.ts)),
+            ("tool_call_id", self.toolCallId),
+            ("execution_id", self.executionId),
+            ("tool_call_name", self.toolCallName),
+            ("surface", self.surface),
+            ("conversation_id", self.conversationId),
+            ("external_message_id", self.externalMessageId),
+            ("workspace_id", self.workspaceId),
+            ("speaker_id", self.speakerId),
+            ("speaker_name", self.speakerName),
+            ("speaker_authority", self.speakerAuthority),
+            ("attachments", self.attachments),
+            ("audio", self.audio),
+            ("blocks", self.blocks),
+            ("turn_ref", self.turnRef),
+            ("failure_kind", self.failureKind),
+            ("approval_lifecycle", self.approvalLifecycle),
+            ("delivery_key", self.deliveryKey),
+            ("transcript_slot", self.transcriptSlot),
+        ])
+    }
+}
+
+public struct KeeperChatHistoryPage: Equatable, Sendable, WireValue, WireWritable {
+    public let schema: String
+    public let messages: [KeeperChatHistoryRow]
+    public let hasMore: Bool
+    public let nextCursor: String?
+
+    public init(
+        schema: String,
+        messages: [KeeperChatHistoryRow],
+        hasMore: Bool,
+        nextCursor: String?
+    ) {
+        self.schema = schema
+        self.messages = messages
+        self.hasMore = hasMore
+        self.nextCursor = nextCursor
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.schema = try wire.required("schema")
+        self.messages = try wire.required("messages")
+        self.hasMore = try wire.required("has_more")
+        self.nextCursor = try wire.required("next_cursor")
+    }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("schema", .some(self.schema)),
+            ("messages", .some(self.messages)),
+            ("has_more", .some(self.hasMore)),
+            ("next_cursor", .some(self.nextCursor)),
+        ])
+    }
+}
+
+public struct KeeperChatAdmissionIntent: Equatable, Sendable, WireValue, WireWritable {
+    public let kind: String
+    public let controlToken: String
+    public let interruptToken: String?
+    public let operationId: String?
+
+    public init(
+        kind: String,
+        controlToken: String,
+        interruptToken: String?,
+        operationId: String?
+    ) {
+        self.kind = kind
+        self.controlToken = controlToken
+        self.interruptToken = interruptToken
+        self.operationId = operationId
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.kind = try wire.required("kind")
+        self.controlToken = try wire.required("control_token")
+        self.interruptToken = try wire.required("interrupt_token")
+        self.operationId = try wire.required("operation_id")
+    }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("kind", .some(self.kind)),
+            ("control_token", .some(self.controlToken)),
+            ("interrupt_token", .some(self.interruptToken)),
+            ("operation_id", .some(self.operationId)),
+        ])
+    }
+}
+
+public struct KeeperChatStreamRequest: Equatable, Sendable, WireValue, WireWritable {
+    public let requestId: String
+    public let name: String
+    public let message: String?
+    public let userBlocks: [JSONValue]?
+    public let turnInstructions: String?
+    public let surfaceContext: JSONValue?
+    public let channel: String?
+    public let channelUserId: String?
+    public let channelUserName: String?
+    public let channelWorkspaceId: String?
+    public let attachments: [JSONValue]?
+    public let sinceSeq: Int?
+    public let admissionIntent: KeeperChatAdmissionIntent?
+
+    public init(
+        requestId: String,
+        name: String,
+        message: String? = nil,
+        userBlocks: [JSONValue]? = nil,
+        turnInstructions: String? = nil,
+        surfaceContext: JSONValue? = nil,
+        channel: String? = nil,
+        channelUserId: String? = nil,
+        channelUserName: String? = nil,
+        channelWorkspaceId: String? = nil,
+        attachments: [JSONValue]? = nil,
+        sinceSeq: Int? = nil,
+        admissionIntent: KeeperChatAdmissionIntent? = nil
+    ) {
+        self.requestId = requestId
+        self.name = name
+        self.message = message
+        self.userBlocks = userBlocks
+        self.turnInstructions = turnInstructions
+        self.surfaceContext = surfaceContext
+        self.channel = channel
+        self.channelUserId = channelUserId
+        self.channelUserName = channelUserName
+        self.channelWorkspaceId = channelWorkspaceId
+        self.attachments = attachments
+        self.sinceSeq = sinceSeq
+        self.admissionIntent = admissionIntent
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.requestId = try wire.required("request_id")
+        self.name = try wire.required("name")
+        self.message = try wire.optional("message")
+        self.userBlocks = try wire.optional("user_blocks")
+        self.turnInstructions = try wire.optional("turn_instructions")
+        self.surfaceContext = try wire.optional("surface_context")
+        self.channel = try wire.optional("channel")
+        self.channelUserId = try wire.optional("channel_user_id")
+        self.channelUserName = try wire.optional("channel_user_name")
+        self.channelWorkspaceId = try wire.optional("channel_workspace_id")
+        self.attachments = try wire.optional("attachments")
+        self.sinceSeq = try wire.optional("since_seq")
+        self.admissionIntent = try wire.optional("admission_intent")
+    }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("request_id", .some(self.requestId)),
+            ("name", .some(self.name)),
+            ("message", self.message),
+            ("user_blocks", self.userBlocks),
+            ("turn_instructions", self.turnInstructions),
+            ("surface_context", self.surfaceContext),
+            ("channel", self.channel),
+            ("channel_user_id", self.channelUserId),
+            ("channel_user_name", self.channelUserName),
+            ("channel_workspace_id", self.channelWorkspaceId),
+            ("attachments", self.attachments),
+            ("since_seq", self.sinceSeq),
+            ("admission_intent", self.admissionIntent),
+        ])
+    }
+}
+
+public struct AttachmentMeta: Equatable, Sendable, WireValue, WireWritable {
+    public let id: String
+    public let attachmentId: String
+    public let url: String
+    public let mimeType: String
+    public let kind: String
+    public let bytes: Int
+    public let width: Int?
+    public let height: Int?
+    public let filename: String?
+    public let origin: String
+    public let retention: String
+    public let sha256: String
+    public let createdAtUnix: Double
+
+    public init(
+        id: String,
+        attachmentId: String,
+        url: String,
+        mimeType: String,
+        kind: String,
+        bytes: Int,
+        width: Int?,
+        height: Int?,
+        filename: String?,
+        origin: String,
+        retention: String,
+        sha256: String,
+        createdAtUnix: Double
+    ) {
+        self.id = id
+        self.attachmentId = attachmentId
+        self.url = url
+        self.mimeType = mimeType
+        self.kind = kind
+        self.bytes = bytes
+        self.width = width
+        self.height = height
+        self.filename = filename
+        self.origin = origin
+        self.retention = retention
+        self.sha256 = sha256
+        self.createdAtUnix = createdAtUnix
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.id = try wire.required("id")
+        self.attachmentId = try wire.required("attachment_id")
+        self.url = try wire.required("url")
+        self.mimeType = try wire.required("mime_type")
+        self.kind = try wire.required("kind")
+        self.bytes = try wire.required("bytes")
+        self.width = try wire.required("width")
+        self.height = try wire.required("height")
+        self.filename = try wire.required("filename")
+        self.origin = try wire.required("origin")
+        self.retention = try wire.required("retention")
+        self.sha256 = try wire.required("sha256")
+        self.createdAtUnix = try wire.required("created_at_unix")
+    }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("id", .some(self.id)),
+            ("attachment_id", .some(self.attachmentId)),
+            ("url", .some(self.url)),
+            ("mime_type", .some(self.mimeType)),
+            ("kind", .some(self.kind)),
+            ("bytes", .some(self.bytes)),
+            ("width", .some(self.width)),
+            ("height", .some(self.height)),
+            ("filename", .some(self.filename)),
+            ("origin", .some(self.origin)),
+            ("retention", .some(self.retention)),
+            ("sha256", .some(self.sha256)),
+            ("created_at_unix", .some(self.createdAtUnix)),
+        ])
+    }
+}
+
+public struct KeeperAttachment: Equatable, Sendable, WireValue, WireWritable {
+    public let id: String
+    public let attachmentId: String
+    public let url: String
+    public let mimeType: String
+    public let kind: String
+    public let bytes: Int
+    public let width: Int?
+    public let height: Int?
+    public let filename: String?
+    public let origin: String
+    public let retention: String
+    public let sha256: String?
+    public let createdAtUnix: Double?
+    public let role: String
+    public let toolCallId: String?
+    public let blockIndex: Int?
+    public let response: ResponseIdentity?
+    public let caption: String?
+
+    public init(
+        id: String,
+        attachmentId: String,
+        url: String,
+        mimeType: String,
+        kind: String,
+        bytes: Int,
+        width: Int?,
+        height: Int?,
+        filename: String?,
+        origin: String,
+        retention: String,
+        sha256: String? = nil,
+        createdAtUnix: Double? = nil,
+        role: String,
+        toolCallId: String?,
+        blockIndex: Int? = nil,
+        response: ResponseIdentity? = nil,
+        caption: String? = nil
+    ) {
+        self.id = id
+        self.attachmentId = attachmentId
+        self.url = url
+        self.mimeType = mimeType
+        self.kind = kind
+        self.bytes = bytes
+        self.width = width
+        self.height = height
+        self.filename = filename
+        self.origin = origin
+        self.retention = retention
+        self.sha256 = sha256
+        self.createdAtUnix = createdAtUnix
+        self.role = role
+        self.toolCallId = toolCallId
+        self.blockIndex = blockIndex
+        self.response = response
+        self.caption = caption
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.id = try wire.required("id")
+        self.attachmentId = try wire.required("attachment_id")
+        self.url = try wire.required("url")
+        self.mimeType = try wire.required("mime_type")
+        self.kind = try wire.required("kind")
+        self.bytes = try wire.required("bytes")
+        self.width = try wire.required("width")
+        self.height = try wire.required("height")
+        self.filename = try wire.required("filename")
+        self.origin = try wire.required("origin")
+        self.retention = try wire.required("retention")
+        self.sha256 = try wire.optional("sha256")
+        self.createdAtUnix = try wire.optional("created_at_unix")
+        self.role = try wire.required("role")
+        self.toolCallId = try wire.required("tool_call_id")
+        self.blockIndex = try wire.optional("block_index")
+        self.response = try wire.optional("response")
+        self.caption = try wire.optional("caption")
+    }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("id", .some(self.id)),
+            ("attachment_id", .some(self.attachmentId)),
+            ("url", .some(self.url)),
+            ("mime_type", .some(self.mimeType)),
+            ("kind", .some(self.kind)),
+            ("bytes", .some(self.bytes)),
+            ("width", .some(self.width)),
+            ("height", .some(self.height)),
+            ("filename", .some(self.filename)),
+            ("origin", .some(self.origin)),
+            ("retention", .some(self.retention)),
+            ("sha256", self.sha256),
+            ("created_at_unix", self.createdAtUnix),
+            ("role", .some(self.role)),
+            ("tool_call_id", .some(self.toolCallId)),
+            ("block_index", self.blockIndex),
+            ("response", self.response),
+            ("caption", self.caption),
+        ])
+    }
+}
+
+public struct KeeperTurnFailed: Equatable, Sendable, WireValue, WireWritable {
+    public let message: String
+    public let code: String
+
+    public init(
+        message: String,
+        code: String
+    ) {
+        self.message = message
+        self.code = code
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.message = try wire.required("message")
+        self.code = try wire.required("code")
+    }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("message", .some(self.message)),
+            ("code", .some(self.code)),
+        ])
+    }
+}
+
+public struct KeeperRosterPathRest: Equatable, Sendable, WireValue, WireWritable {
+    public let status: String
+    public let runtimeId: String
+    public let releaseAt: Double?
+    public let releaseBasis: String?
+
+    public init(
+        status: String,
+        runtimeId: String,
+        releaseAt: Double? = nil,
+        releaseBasis: String? = nil
+    ) {
+        self.status = status
+        self.runtimeId = runtimeId
+        self.releaseAt = releaseAt
+        self.releaseBasis = releaseBasis
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.status = try wire.required("status")
+        self.runtimeId = try wire.required("runtime_id")
+        self.releaseAt = try wire.optional("release_at")
+        self.releaseBasis = try wire.optional("release_basis")
+    }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("status", .some(self.status)),
+            ("runtime_id", .some(self.runtimeId)),
+            ("release_at", self.releaseAt),
+            ("release_basis", self.releaseBasis),
+        ])
+    }
+}
+
+public struct KeeperRosterRow: Equatable, Sendable, WireValue, WireWritable {
+    public let name: String
+    public let status: String
+    public let phase: String
+    public let health: String
+    public let paused: Bool
+    public let runtimePathRest: KeeperRosterPathRest
+
+    public init(
+        name: String,
+        status: String,
+        phase: String,
+        health: String,
+        paused: Bool,
+        runtimePathRest: KeeperRosterPathRest
+    ) {
+        self.name = name
+        self.status = status
+        self.phase = phase
+        self.health = health
+        self.paused = paused
+        self.runtimePathRest = runtimePathRest
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.name = try wire.required("name")
+        self.status = try wire.required("status")
+        self.phase = try wire.required("phase")
+        self.health = try wire.required("health")
+        self.paused = try wire.required("paused")
+        self.runtimePathRest = try wire.required("runtime_path_rest")
+    }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("name", .some(self.name)),
+            ("status", .some(self.status)),
+            ("phase", .some(self.phase)),
+            ("health", .some(self.health)),
+            ("paused", .some(self.paused)),
+            ("runtime_path_rest", .some(self.runtimePathRest)),
+        ])
+    }
+}
+
+public struct KeeperRosterMetaError: Equatable, Sendable, WireValue, WireWritable {
+    public let keeper: String
+    public let message: String
+    public let terminalReason: String
+    public let severity: String
+    public let operatorActionRequired: Bool
+    public let nextAction: String
+
+    public init(
+        keeper: String,
+        message: String,
+        terminalReason: String,
+        severity: String,
+        operatorActionRequired: Bool,
+        nextAction: String
+    ) {
+        self.keeper = keeper
+        self.message = message
+        self.terminalReason = terminalReason
+        self.severity = severity
+        self.operatorActionRequired = operatorActionRequired
+        self.nextAction = nextAction
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.keeper = try wire.required("keeper")
+        self.message = try wire.required("message")
+        self.terminalReason = try wire.required("terminal_reason")
+        self.severity = try wire.required("severity")
+        self.operatorActionRequired = try wire.required("operator_action_required")
+        self.nextAction = try wire.required("next_action")
+    }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("keeper", .some(self.keeper)),
+            ("message", .some(self.message)),
+            ("terminal_reason", .some(self.terminalReason)),
+            ("severity", .some(self.severity)),
+            ("operator_action_required", .some(self.operatorActionRequired)),
+            ("next_action", .some(self.nextAction)),
+        ])
+    }
+}
+
+public struct KeeperRosterUnreadableRow: Equatable, Sendable, WireValue, WireWritable {
+    public let name: String
+    public let status: String
+    public let effectiveMetaError: KeeperRosterMetaError
+
+    public init(
+        name: String,
+        status: String,
+        effectiveMetaError: KeeperRosterMetaError
+    ) {
+        self.name = name
+        self.status = status
+        self.effectiveMetaError = effectiveMetaError
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.name = try wire.required("name")
+        self.status = try wire.required("status")
+        self.effectiveMetaError = try wire.required("effective_meta_error")
+    }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("name", .some(self.name)),
+            ("status", .some(self.status)),
+            ("effective_meta_error", .some(self.effectiveMetaError)),
+        ])
+    }
+}

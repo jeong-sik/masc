@@ -623,3 +623,142 @@ object FrameSerializer : KSerializer<Frame> {
         output.encodeJsonElement(element)
     }
 }
+
+@Serializable
+data class KeeperChatHistoryRow(
+    @SerialName("id") val id: String,
+    @SerialName("role") val role: String,
+    @SerialName("content") val content: String,
+    @SerialName("ts") val ts: Double,
+    @SerialName("tool_call_id") val toolCallId: String? = null,
+    @SerialName("execution_id") val executionId: String? = null,
+    @SerialName("tool_call_name") val toolCallName: String? = null,
+    @SerialName("surface") val surface: @Serializable(with = WireJsonElementSerializer::class) JsonElement? = null,
+    @SerialName("conversation_id") val conversationId: String? = null,
+    @SerialName("external_message_id") val externalMessageId: String? = null,
+    @SerialName("workspace_id") val workspaceId: String? = null,
+    @SerialName("speaker_id") val speakerId: String? = null,
+    @SerialName("speaker_name") val speakerName: String? = null,
+    @SerialName("speaker_authority") val speakerAuthority: String? = null,
+    @SerialName("attachments") val attachments: List<@Serializable(with = WireJsonElementSerializer::class) JsonElement>? = null,
+    @SerialName("audio") val audio: @Serializable(with = WireJsonElementSerializer::class) JsonElement? = null,
+    @SerialName("blocks") val blocks: List<@Serializable(with = WireJsonElementSerializer::class) JsonElement>? = null,
+    @SerialName("turn_ref") val turnRef: String? = null,
+    @SerialName("failure_kind") val failureKind: String? = null,
+    @SerialName("approval_lifecycle") val approvalLifecycle: @Serializable(with = WireJsonElementSerializer::class) JsonElement? = null,
+    @SerialName("delivery_key") val deliveryKey: @Serializable(with = WireJsonElementSerializer::class) JsonElement? = null,
+    @SerialName("transcript_slot") val transcriptSlot: @Serializable(with = WireJsonElementSerializer::class) JsonElement? = null,
+)
+
+@Serializable
+data class KeeperChatHistoryPage(
+    @SerialName("schema") val schema: String,
+    @SerialName("messages") val messages: List<KeeperChatHistoryRow>,
+    @SerialName("has_more") val hasMore: Boolean,
+    @SerialName("next_cursor") val nextCursor: String?,
+)
+
+@Serializable
+data class KeeperChatAdmissionIntent(
+    @SerialName("kind") val kind: String,
+    @SerialName("control_token") val controlToken: String,
+    @SerialName("interrupt_token") val interruptToken: String?,
+    @SerialName("operation_id") val operationId: String?,
+)
+
+@Serializable
+data class KeeperChatStreamRequest(
+    @SerialName("request_id") val requestId: String,
+    @SerialName("name") val name: String,
+    @SerialName("message") val message: String? = null,
+    @SerialName("user_blocks") val userBlocks: List<@Serializable(with = WireJsonElementSerializer::class) JsonElement>? = null,
+    @SerialName("turn_instructions") val turnInstructions: String? = null,
+    @SerialName("surface_context") val surfaceContext: @Serializable(with = WireJsonElementSerializer::class) JsonElement? = null,
+    @SerialName("channel") val channel: String? = null,
+    @SerialName("channel_user_id") val channelUserId: String? = null,
+    @SerialName("channel_user_name") val channelUserName: String? = null,
+    @SerialName("channel_workspace_id") val channelWorkspaceId: String? = null,
+    @SerialName("attachments") val attachments: List<@Serializable(with = WireJsonElementSerializer::class) JsonElement>? = null,
+    @SerialName("since_seq") val sinceSeq: Long? = null,
+    @SerialName("admission_intent") val admissionIntent: KeeperChatAdmissionIntent? = null,
+)
+
+@Serializable
+data class AttachmentMeta(
+    @SerialName("id") val id: String,
+    @SerialName("attachment_id") val attachmentId: String,
+    @SerialName("url") val url: String,
+    @SerialName("mime_type") val mimeType: String,
+    @SerialName("kind") val kind: String,
+    @SerialName("bytes") val bytes: Long,
+    @SerialName("width") val width: Long?,
+    @SerialName("height") val height: Long?,
+    @SerialName("filename") val filename: String?,
+    @SerialName("origin") val origin: String,
+    @SerialName("retention") val retention: String,
+    @SerialName("sha256") val sha256: String,
+    @SerialName("created_at_unix") val createdAtUnix: Double,
+)
+
+@Serializable
+data class KeeperAttachment(
+    @SerialName("id") val id: String,
+    @SerialName("attachment_id") val attachmentId: String,
+    @SerialName("url") val url: String,
+    @SerialName("mime_type") val mimeType: String,
+    @SerialName("kind") val kind: String,
+    @SerialName("bytes") val bytes: Long,
+    @SerialName("width") val width: Long?,
+    @SerialName("height") val height: Long?,
+    @SerialName("filename") val filename: String?,
+    @SerialName("origin") val origin: String,
+    @SerialName("retention") val retention: String,
+    @SerialName("sha256") val sha256: String? = null,
+    @SerialName("created_at_unix") val createdAtUnix: Double? = null,
+    @SerialName("role") val role: String,
+    @SerialName("tool_call_id") val toolCallId: String?,
+    @SerialName("block_index") val blockIndex: Long? = null,
+    @SerialName("response") val response: ResponseIdentity? = null,
+    @SerialName("caption") val caption: String? = null,
+)
+
+@Serializable
+data class KeeperTurnFailed(
+    @SerialName("message") val message: String,
+    @SerialName("code") val code: String,
+)
+
+@Serializable
+data class KeeperRosterPathRest(
+    @SerialName("status") val status: String,
+    @SerialName("runtime_id") val runtimeId: String,
+    @SerialName("release_at") val releaseAt: Double? = null,
+    @SerialName("release_basis") val releaseBasis: String? = null,
+)
+
+@Serializable
+data class KeeperRosterRow(
+    @SerialName("name") val name: String,
+    @SerialName("status") val status: String,
+    @SerialName("phase") val phase: String,
+    @SerialName("health") val health: String,
+    @SerialName("paused") val paused: Boolean,
+    @SerialName("runtime_path_rest") val runtimePathRest: KeeperRosterPathRest,
+)
+
+@Serializable
+data class KeeperRosterMetaError(
+    @SerialName("keeper") val keeper: String,
+    @SerialName("message") val message: String,
+    @SerialName("terminal_reason") val terminalReason: String,
+    @SerialName("severity") val severity: String,
+    @SerialName("operator_action_required") val operatorActionRequired: Boolean,
+    @SerialName("next_action") val nextAction: String,
+)
+
+@Serializable
+data class KeeperRosterUnreadableRow(
+    @SerialName("name") val name: String,
+    @SerialName("status") val status: String,
+    @SerialName("effective_meta_error") val effectiveMetaError: KeeperRosterMetaError,
+)

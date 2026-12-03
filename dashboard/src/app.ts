@@ -34,6 +34,7 @@ import {
   navigate,
 } from './routes/router'
 import { getWorkspaceComponent, preloadEntrySubroute, preloadWorkspace, WorkspaceLoadError } from './workspaces/registry'
+import { WorkspaceLoading } from './workspaces/workspace-loading'
 import { ShellIcon } from './shell/icons'
 import { MobileNav } from './shell/mobile-nav'
 import { NavRail } from './shell/nav-rail'
@@ -414,7 +415,7 @@ function WorkspaceHost(): VNode {
   const ActiveWorkspace = getWorkspaceComponent(route.workspace)
   return html`
     <${WorkspaceErrorBoundary} resetKey=${`${epoch}:${route.path}`}>
-      <${Suspense} fallback=${html`<section class="ap-gate" role="status"><div class="ap-card"><p class="ap-muted">워크스페이스 불러오는 중…</p></div></section>`}>
+      <${Suspense} fallback=${html`<${WorkspaceLoading} />`}>
         <${ActiveWorkspace}
           key=${epoch}
           subroute=${route.subroute}

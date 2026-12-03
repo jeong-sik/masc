@@ -11,6 +11,7 @@ import './work.css'
 import { sessionEpoch } from '../../core/auth'
 import { observerConnected } from '../../core/observer'
 import { currentRoute } from '../../routes/router'
+import { WorkspaceLoading } from '../workspace-loading'
 import { useWorkTaskSources } from './task-sources'
 import { workTabs } from './subroutes'
 import {
@@ -24,7 +25,14 @@ export { preloadWorkSubroute } from './subroutes'
 
 export type { WorkspaceInspectPayload, WorkspaceViewProps, WorkSubroute }
 export * from './types'
-export const GoalsTab = workTabs.goals.Component
+
+export function GoalsTab(props: WorkspaceViewProps) {
+  return html`
+    <${Suspense} fallback=${html`<${WorkspaceLoading} />`}>
+      <${workTabs.goals.Component} ...${props} />
+    <//>
+  `
+}
 
 export function WorkWorkspace(props: WorkspaceViewProps) {
   const activeTab = normalizeWorkSubroute(props.subroute)
@@ -41,13 +49,14 @@ export function WorkWorkspace(props: WorkspaceViewProps) {
   return html`
     <section class="wk-root" aria-label="Work workspace">
       <div class="wk-body">
-        <${Suspense} fallback=${null}>
-          ${activeTab === 'goals' && html`<${GoalsTab} key=${epoch} ...${props} />`}
-          ${activeTab === 'music' && html`<${workTabs.music.Component} key=${epoch} ...${props} />`}
-          ${activeTab === 'tasks' && html`<${workTabs.tasks.Component} ...${props} readsOwnedByWorkspace=${readsOwnedByWorkspace} />`}
-          ${activeTab === 'inbox' && html`<${workTabs.inbox.Component} ...${props} />`}
-          ${activeTab === 'candle' && html`<${workTabs.candle.Component} ...${props} />`}
-        <//>
+        ${activeTab === 'goals' ? html`<${GoalsTab} key=${epoch} ...${props} />` : html`
+          <${Suspense} fallback=${null}>
+            ${activeTab === 'music' && html`<${workTabs.music.Component} key=${epoch} ...${props} />`}
+            ${activeTab === 'tasks' && html`<${workTabs.tasks.Component} ...${props} readsOwnedByWorkspace=${readsOwnedByWorkspace} />`}
+            ${activeTab === 'inbox' && html`<${workTabs.inbox.Component} ...${props} />`}
+            ${activeTab === 'candle' && html`<${workTabs.candle.Component} ...${props} />`}
+          <//>
+        `}
       </div>
     </section>
   `

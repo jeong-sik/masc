@@ -38,6 +38,7 @@ type t = {
      (SWE-bench keeps test files fixed for the same reason). Defaults to
      ["check.sh"] when the key is absent, which is the corpus convention. *)
   test_files : string list;
+  worker_check : (string * string) option;
   (* Optional PASS_TO_PASS guard: a case-relative script that must exit 0 both
      on the pristine workspace and after the candidate. It catches a run that
      makes verify green while breaking behaviour that already worked -- the
@@ -63,6 +64,7 @@ let declared_keys =
   ; "prompt"
   ; "description"
   ; "test_files"
+  ; "worker_check"
   ; "regression"
   ; "build"
   ]
@@ -143,6 +145,14 @@ let of_json json =
          | other -> other)
       | Some _ -> Error "test_files must be an array of strings"
     in
+    let* worker_check =
+      match List.assoc_opt "worker_check" fields with
+      | None -> Ok None
+      | Some (`List [`String program; `String file])
+        when String.trim program <> "" && Filename.basename program = program
+             && List.mem file test_files -> Ok (Some (program, file))
+      | Some _ -> Error "worker_check must name an interpreter and a protected workspace file"
+    in
     let* regression =
       match List.assoc_opt "regression" fields with
       | None | Some `Null -> Ok None
@@ -172,6 +182,7 @@ let of_json json =
       ; prompt
       ; description
       ; test_files
+      ; worker_check
       ; regression
       ; build
       }

@@ -718,6 +718,25 @@ let test_tokens_per_solved_episode () =
      && field "observed_episodes" partial = `Int 2
      && field "unreported_episodes" partial = `Int 1
      && field "solved_episodes" partial = `Int 2);
+  let timeout = row_json ~run_index:4 ~status:"timeout" ~verify_exit:(Some 1) ~passed:false () in
+  let partial_json owner =
+    `Assoc ["operation_id", `String owner; "responses", `Int 2;
+            "input_tokens", `Int 11; "output_tokens", `Int 7]
+  in
+  let timeout_row owner = with_fields
+      ["operation_id", `String "op-timeout"; "usage_scope", `Null;
+       "observed_response_usage", partial_json owner] timeout in
+  let observed = tokens [success; failed; decode_report_row (timeout_row "op-timeout")] in
+  check bool "timeout responses contribute only to known usage" true
+    (field "known_input_tokens" observed = `Int 61 && field "known_output_tokens" observed = `Int 17
+     && field "partial_input_tokens" observed = `Int 11 && field "partial_output_tokens" observed = `Int 7
+     && field "partial_responses" observed = `Int 2 && field "partial_episodes" observed = `Int 1
+     && field "unreported_episodes" observed = `Int 1 && field "input_tokens_per_solved_episode" observed = `Null);
+  check bool "a different operation cannot contribute partial usage" true
+    (Result.is_error (Coding_eval_report.row_of_json (timeout_row "other")));
+  check bool "a settled row cannot also claim partial responses" true
+    (Result.is_error (Coding_eval_report.row_of_json
+       (row 1 "ok" 30 6 scoped |> with_fields ["observed_response_usage", partial_json "kmsg-observed"])));
   let earlier = row 4 "ok" 100 20 [] |> with_fields ["cost_usd", `Float 9.] |> decode_report_row in
   let cohorts = report_of_rows [success; earlier] |> Coding_eval_report.report_json
     |> field "cohorts" |> Yojson.Safe.Util.to_list in

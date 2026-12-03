@@ -17,6 +17,7 @@ from urllib.error import URLError
 from urllib.request import urlopen
 
 import coding_eval_inputs as inputs
+import coding_eval_usage as usage
 
 
 DATASET = "princeton-nlp/SWE-bench_Verified"
@@ -265,8 +266,26 @@ def message_identity(run):
     return inputs.file_identity(path, path.name) if os.path.lexists(path) else None
 
 
+def partial_usage_for(run, episode):
+    partial = usage.checked_partial(episode.get("observed_response_usage"), episode["operation_id"])
+    if partial is None:
+        return None
+    if (episode["usage_scope"] is not None
+            or any(episode[k] is not None for k in ("input_tokens", "output_tokens", "cost_usd"))):
+        raise ValueError("episode mixes settled and partial usage")
+    request = read_json(run / "msg-request.json")
+    admission = read_json(run / "msg-submit.json")
+    if (request["name"] != "coding-eval-" + run.name or not request.get("message")
+            or admission["operation_id"] != partial["operation_id"]):
+        raise ValueError("response subtotal lacks matching Keeper admission")
+    return partial
+
+
 def finish(run, playground, episode):
     receipt = {key: episode[key] for key in RECEIPT_FIELDS}
+    partial = partial_usage_for(run, episode)
+    if partial is not None:
+        receipt["observed_response_usage"] = partial
     patch = ""
     reason = None
     if receipt["status"] == "ok":
@@ -316,6 +335,7 @@ def cohort_episodes(out, frozen, case_ids, provider, model, repeat):
             raise ValueError(f"submission without a completed episode for {run_id}")
         else:
             require_settlement(run, row["operation_id"])
+        partial_usage_for(run, row)
         yield row
 
 

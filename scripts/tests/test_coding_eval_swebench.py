@@ -19,10 +19,20 @@ sys.path.insert(0, str(ROOT / "scripts/harness/lib"))
 import coding_eval_inputs as inputs
 import coding_eval_swebench as bench
 import coding_eval_swebench_grade as grading
+import coding_eval_usage as usage
 
 
 REVISION = "a" * 40
 OPERATION = "op_fixture"
+
+
+def response_row(keeper, operation, ordinal, incoming, outgoing):
+    return dict(agent=keeper, operation_id=operation, source="auto_trajectory", usage_projection="raw_observation",
+                usage_scope="per_request", usage_missing=False, trace_id="trace", keeper_turn_id=1,
+                routing_run_id="route", runtime_id="fixture.runtime", lane_attempt_index=0,
+                agent_core_turn_ordinal=ordinal, input_tokens=incoming, output_tokens=outgoing,
+                spend_observation=dict(kind="agent_core_response", ordinal=ordinal, response_id="",
+                                       usage=dict(input_tokens=incoming, output_tokens=outgoing)))
 
 
 def public_row(index):
@@ -181,6 +191,7 @@ class PublicCodingBoundary(unittest.TestCase):
 
     def test_normal_runner_retains_failed_and_settled_episodes(self):
         digest, (case,) = self.freeze(1, repeats=3)
+        save(self.root / "returned.json", response_row("", OPERATION, 0, 11, 7))
         driver = r'''
 source "$1/scripts/harness_coding_eval.sh" --benchmark swebench-verified --models configured:fixture \
   --cases "$2/cases" --out "$2/out"
@@ -214,6 +225,10 @@ call_mcp_tool() {
   case "$2" in
     masc_keeper_msg)
       printf '%s' "$3" > "$fixture_root/$fixture_state-request.json"
+      if [[ "$fixture_state" == expires ]]; then
+        mkdir -p "$TARGET_DIR/.masc/costs/2026-12"
+        jq -c --arg name "$keeper_name" '.agent = $name' "$fixture_root/returned.json" >> "$TARGET_DIR/.masc/costs/2026-12/01.jsonl"
+      fi
       # The wire call itself has a 30-second timeout. An acknowledgment at
       # 25 seconds leaves the full solving window on an admitted operation.
       fixture_clock_ns=$((fixture_clock_ns + 25000000000))
@@ -262,6 +277,11 @@ run_one configured fixture "$case_dir" 3 "$request"
         self.assertEqual((expired["status"], expired["operation_id"], expired["duration_ms"]),
                          ("timeout", OPERATION, 146000))
         self.assertEqual(expired["submission"]["state"], "episode_failed")
+        self.assertEqual(expired["observed_response_usage"],
+                         dict(operation_id=OPERATION, responses=1, input_tokens=11, output_tokens=7))
+        self.assertIsNone(expired["input_tokens"])
+        self.assertIsNone(expired["cost_usd"])
+        self.assertNotIn("observed_response_usage", row)
         expected_polls = [f"{state} {seconds}000000000" for state in ("admitted", "expires")
                           for seconds in (87, 107, 127)]
         self.assertEqual((self.root / "polls").read_text().splitlines(), expected_polls)
@@ -274,7 +294,32 @@ run_one configured fixture "$case_dir" 3 "$request"
         self.assertEqual(keeper["network_mode"], "none")
         self.assertEqual(keeper["tools"]["attached_allow"], [])
 
-    def export_grading_fixture(self, *, missing_price=True):
+    def test_response_log_rotation_replay_and_conflicting_identity(self):
+        root = self.root / "costs"
+        old = root / "2026-11/30.jsonl"
+        row = response_row("keeper", OPERATION, 0, 11, 7)
+        save(old, {"unrelated": True})
+        mark = usage.cursor(root)
+        with old.open("ab") as stream:
+            stream.write(inputs.encode(row) + b"\n")
+        old.rename(old.with_name("30.001.jsonl"))
+        new = root / "2026-12/01.jsonl"
+        new.parent.mkdir()
+        rows = [row, {**row, "operation_id": "someone-else"}, {**row, "agent": "someone-else"},
+                {**row, "usage_projection": "resolved_attempt_delta"}, {**row, "usage_scope": "conversation_cumulative"},
+                {**row, "usage_missing": True}, {**row, "operation_id": None},
+                response_row("keeper", OPERATION, 1, 0, 2)]
+        with new.open("wb") as stream:
+            for item in rows:
+                stream.write(inputs.encode(item) + b"\n")
+            stream.write(b'{"unfinished":')
+        partial = usage.response_subtotal(usage.appended_rows(root, mark), "keeper", OPERATION)
+        self.assertEqual(partial, dict(operation_id=OPERATION, responses=2, input_tokens=11, output_tokens=9))
+        with self.assertRaisesRegex(ValueError, "conflicting usage"):
+            usage.response_subtotal([row, response_row("keeper", OPERATION, 0, 12, 7)], "keeper", OPERATION)
+        self.assertIsNone(usage.response_subtotal(rows[1:-1], "keeper", OPERATION))
+
+    def export_grading_fixture(self, *, missing_price=True, interrupted=False):
         digest, cases = self.freeze(3)
         for i, case in enumerate(cases):
             identity = dict(provider="configured", model="fixture", case_id=case["instance_id"], run_index=1,
@@ -293,6 +338,10 @@ run_one configured fixture "$case_dir" 3 "$request"
                        duration_ms=(i + 1) * 10, started_at=1, recorded_at=2,
                        usage_scope="settled_keeper_turn", input_tokens=(5, 7, 11)[i], output_tokens=(2, 3, 4)[i],
                        cost_usd=(0, None if missing_price else 0, 1 if missing_price else 0)[i], tool_calls=[])
+            if interrupted and i == 2:
+                row.update(status="timeout", input_tokens=None, output_tokens=None, cost_usd=None, usage_scope=None,
+                           observed_response_usage=dict(operation_id=op, responses=2, input_tokens=11, output_tokens=4))
+                (run / "operation-final.json").unlink()
             bench.finish(run, playground, row)
         with redirect_stdout(StringIO()):
             bench.export(self.out)
@@ -352,6 +401,24 @@ run_one configured fixture "$case_dir" 3 "$request"
         (receipt.parent / "results.json").write_text("{}")
         with self.assertRaises(ValueError):
             grading.report(self.out, receipt.parent)
+
+    def test_grader_retains_partial_spend_without_pricing_an_incomplete_episode(self):
+        predictions = self.export_grading_fixture(interrupted=True)
+        _, data, run = self.fixture_grader()
+        with data, run:
+            bundle = grading.grade(predictions, self.root, self.root / "grading", 1).parent
+        result = grading.report(self.out, bundle)
+        expected = dict(measured_episodes=2, partial_episodes=1, partial_responses=2, total=None, per_resolved=None)
+        self.assertEqual(result["metrics"]["input_tokens"], dict(expected, known_subtotal=23, partial_subtotal=11))
+        self.assertEqual(result["metrics"]["output_tokens"], dict(expected, known_subtotal=9, partial_subtotal=4))
+        self.assertIsNone(result["metrics"]["cost_usd"]["total"])
+        path = next(f for f in (self.out / "runs").glob("*/evidence.json")
+                    if "observed_response_usage" in bench.read_json(f))
+        row = bench.read_json(path)
+        wrong = {**row["observed_response_usage"], "operation_id": "another-op"}
+        save(path, {**row, "observed_response_usage": wrong})
+        with self.assertRaisesRegex(ValueError, "operation identity"):
+            grading.report(self.out, bundle)
 
     def test_zero_resolutions_and_prediction_or_outcome_mismatch(self):
         predictions = self.export_grading_fixture(missing_price=False)

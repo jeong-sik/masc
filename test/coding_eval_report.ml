@@ -55,6 +55,7 @@ type token_counts = { input : int; output : int }
 type receipt_usage =
   | Unscoped_keeper_snapshot of float option
   | No_settled_measurement
+  | Partial_responses of { responses : int; tokens : token_counts }
   | Accounted of { tokens : token_counts; cost_usd : float option }
 
 (** The external grader and the worker's check have different producers. An
@@ -149,9 +150,21 @@ let row_keys =
   ; "input_tokens"
   ; "output_tokens"
   ; "usage_scope"
+  ; "observed_response_usage"
   ; "cost_usd"
   ; "error"
   ]
+;;
+
+let partial_response_usage operation_id fields =
+  match operation_id, List.sort (fun (a, _) (b, _) -> String.compare a b) fields with
+  | Some operation,
+    [ "input_tokens", `Int input; "operation_id", `String owner;
+      "output_tokens", `Int output; "responses", `Int responses ]
+    when String.equal owner (Keeper_operation_id.to_string operation)
+         && responses > 0 && input >= 0 && output >= 0 ->
+    Ok (Partial_responses {responses; tokens = {input; output}})
+  | _ -> Error "response subtotal needs its admitted operation, response count and token counts"
 ;;
 
 let row_of_json json =
@@ -292,11 +305,14 @@ let row_of_json json =
       | Some _ -> Error "cost_usd must be finite and nonnegative, or null"
     in
     let* usage =
-      match List.assoc_opt "usage_scope" fields with
-      | None -> Ok (Unscoped_keeper_snapshot cost_usd)
-      | Some `Null when input_tokens = None && output_tokens = None && cost_usd = None ->
-        Ok No_settled_measurement
-      | Some (`String "settled_keeper_turn") ->
+      match List.assoc_opt "usage_scope" fields, List.assoc_opt "observed_response_usage" fields with
+      | None, (None | Some `Null) -> Ok (Unscoped_keeper_snapshot cost_usd)
+      | Some `Null, partial when input_tokens = None && output_tokens = None && cost_usd = None ->
+        (match partial with
+         | None | Some `Null -> Ok No_settled_measurement
+         | Some (`Assoc observed) -> partial_response_usage operation_id observed
+         | Some _ -> Error "observed_response_usage must be an object or null")
+      | Some (`String "settled_keeper_turn"), (None | Some `Null) ->
         let can_have_settled =
           match status with Run_timeout -> false | Run_ok | Run_provider_error | Run_transport_error -> true
         in
@@ -304,7 +320,7 @@ let row_of_json json =
          | Some _, Some input, Some output when can_have_settled && input >= 0 && output >= 0 ->
            Ok (Accounted {tokens = {input; output}; cost_usd})
          | _ -> Error "settled_keeper_turn needs an admitted, settled episode and both token counts")
-      | Some _ -> Error "invalid usage_scope or unscoped token or cost measurement"
+      | _ -> Error "invalid usage_scope or overlapping or unscoped measurements"
     in
     let* error = opt_str "error" in
     (* A run passes only when verify is green AND, if the case declares a
@@ -421,7 +437,7 @@ let eval_run_of_row (row : row) : Eval_harness.eval_run =
   ; total_turns = 1 (* one keeper_msg episode is one turn; tool rounds live inside it *)
   ; total_cost_usd = (match row.usage with
       | Accounted {cost_usd; _} -> cost_usd
-      | No_settled_measurement | Unscoped_keeper_snapshot _ -> None)
+      | No_settled_measurement | Partial_responses _ | Unscoped_keeper_snapshot _ -> None)
   (* The generic run retains the source delta. Its score and cost calculations
      do not use that field. The elapsed-time report below uses [row.duration]. *)
   ; duration_ms = (match row.duration with Elapsed_ms ms | Legacy_reversed_clock ms -> ms)
@@ -524,7 +540,7 @@ type usage_basis = Keeper_snapshot | Settled_episode
 
 let usage_basis_of_row row = match row.usage with
   | Unscoped_keeper_snapshot _ -> Keeper_snapshot
-  | No_settled_measurement | Accounted _ -> Settled_episode
+  | No_settled_measurement | Partial_responses _ | Accounted _ -> Settled_episode
 
 type cohort_prices =
   | Settled_episode_prices
@@ -550,6 +566,9 @@ end)
 
 type token_summary = {
   observed_episodes : int;
+  partial_episodes : int;
+  partial_responses : int;
+  partial_tokens : token_counts;
   unreported_episodes : int;
   solved_episodes : int;
   known_tokens : token_counts;
@@ -648,18 +667,35 @@ let summarize_costs (runs : Eval_harness.eval_run list) =
 ;;
 
 let summarize_tokens rows ~solved_episodes =
-  let rec sum observed input output = function
-    | [] ->
-      Ok { observed_episodes = observed; unreported_episodes = List.length rows - observed;
-           solved_episodes; known_tokens = {input; output} }
-    | {usage = (Unscoped_keeper_snapshot _ | No_settled_measurement); _} :: rest ->
-      sum observed input output rest
-    | {usage = Accounted {tokens; _}; _} :: rest ->
-      if tokens.input > max_int - input || tokens.output > max_int - output then
-        Error "cohort token sum exceeds the supported integer range"
-      else sum (observed + 1) (input + tokens.input) (output + tokens.output) rest
+  let add summary tokens =
+    let known = summary.known_tokens in
+    if tokens.input > max_int - known.input || tokens.output > max_int - known.output then
+      Error "cohort token sum exceeds the supported integer range"
+    else
+      Ok { summary with known_tokens = {input = known.input + tokens.input; output = known.output + tokens.output} }
   in
-  sum 0 0 0 rows
+  let rec sum summary = function
+    | [] -> Ok summary
+    | row :: rest ->
+      let open Result.Syntax in
+      let* next =
+        match row.usage with
+        | Unscoped_keeper_snapshot _ | No_settled_measurement -> Ok summary
+        | Partial_responses {responses; tokens} ->
+          let* next = add summary tokens in
+          if responses > max_int - next.partial_responses then Error "cohort response count exceeds the supported integer range"
+          else Ok { next with partial_episodes = next.partial_episodes + 1;
+                              partial_responses = next.partial_responses + responses;
+                              partial_tokens = {input = next.partial_tokens.input + tokens.input;
+                                                output = next.partial_tokens.output + tokens.output} }
+        | Accounted {tokens; _} ->
+          add { summary with observed_episodes = summary.observed_episodes + 1;
+                             unreported_episodes = summary.unreported_episodes - 1 } tokens
+      in
+      sum next rest
+  in
+  sum { observed_episodes = 0; unreported_episodes = List.length rows; partial_episodes = 0;
+        partial_responses = 0; partial_tokens = {input = 0; output = 0}; solved_episodes; known_tokens = {input = 0; output = 0} } rows
 ;;
 
 let tokens_per_solved tokens count =
@@ -757,7 +793,7 @@ let build_cohort ~cases ~rows ~k (cohort, usage_basis) =
       let reported_episodes, reported_usd_subtotal =
         List.fold_left (fun (count, subtotal) row -> match row.usage with
         | Unscoped_keeper_snapshot (Some value) -> count + 1, subtotal +. value
-        | Unscoped_keeper_snapshot None | No_settled_measurement | Accounted _ -> count, subtotal)
+        | Unscoped_keeper_snapshot None | No_settled_measurement | Partial_responses _ | Accounted _ -> count, subtotal)
         (0, 0.) rows in
       if Float.is_finite reported_usd_subtotal then
         Ok (Earlier_snapshot_prices {reported_episodes; reported_usd_subtotal})
@@ -825,7 +861,7 @@ let render_report (report : suite_report) =
          (Printf.sprintf "Provider: `%s`; model: `%s`; memory: `%s`; experiment: `%s`.\n\n"
             report.cohort.provider report.cohort.model
             (memory_mode_to_string report.cohort.memory_mode) report.cohort.experiment_digest);
-       Buffer.add_string buffer (Printf.sprintf "Usage source is `%s`.\n\n" (usage_basis_name report.prices));
+       Buffer.add_string buffer (Printf.sprintf "Source for whole-episode usage is `%s`.\n\n" (usage_basis_name report.prices));
        (match report.prices with
         | Settled_episode_prices -> ()
         | Earlier_snapshot_prices {reported_episodes; reported_usd_subtotal} ->
@@ -860,8 +896,9 @@ let render_report (report : suite_report) =
        in
        Buffer.add_string buffer
          (Printf.sprintf
-            "\nKeeper tokens from %d measured episodes (%d unreported) total %d input and %d output. Across %d passing artifacts, input per passing artifact is %s and output per passing artifact is %s.\n"
-            tokens.observed_episodes tokens.unreported_episodes
+            "\nKeeper usage is complete for %d episodes. Of %d episodes without complete usage, %d have a subtotal from %d reported responses (%d input and %d output tokens). Across all observations, known usage is %d input and %d output tokens. Across %d passing artifacts, input per passing artifact is %s and output per passing artifact is %s.\n"
+            tokens.observed_episodes tokens.unreported_episodes tokens.partial_episodes tokens.partial_responses
+            tokens.partial_tokens.input tokens.partial_tokens.output
             tokens.known_tokens.input tokens.known_tokens.output tokens.solved_episodes
             (per_solved tokens.known_tokens.input) (per_solved tokens.known_tokens.output));
        Buffer.add_string buffer "\n### Failure taxonomy (RFC-0396 D5)\n\n";
@@ -948,6 +985,10 @@ let report_json (report : suite_report) : Yojson.Safe.t =
       ; "keeper_tokens", `Assoc
           [ "observed_episodes", `Int tokens.observed_episodes
           ; "unreported_episodes", `Int tokens.unreported_episodes
+          ; "partial_episodes", `Int tokens.partial_episodes
+          ; "partial_responses", `Int tokens.partial_responses
+          ; "partial_input_tokens", `Int tokens.partial_tokens.input
+          ; "partial_output_tokens", `Int tokens.partial_tokens.output
           ; "solved_episodes", `Int tokens.solved_episodes
           ; "known_input_tokens", `Int tokens.known_tokens.input
           ; "known_output_tokens", `Int tokens.known_tokens.output

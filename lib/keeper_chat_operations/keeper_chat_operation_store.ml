@@ -91,6 +91,22 @@ type native_history =
   ; calls : Keeper_native_call.history_ref list
   }
 
+type request_history_cursor =
+  { created_at : float
+  ; operation_id : Id.t
+  }
+
+type request_history_entry =
+  { cursor : request_history_cursor
+  ; state : Operation.State_name.t
+  ; completed_at : float option
+  }
+
+type request_history_page =
+  { entries : request_history_entry list
+  ; next_cursor : request_history_cursor option
+  }
+
 let table_column_counts =
   [ "metadata", 3; "operations", 13; "semantic_executions", 4
   ; "operation_batch_members", 5; "input_checkpoints", 3; "input_history", 2 ]
@@ -790,6 +806,95 @@ let inspect_file ~path inspect =
     in absent_companions
       [ Common.sqlite_journal_suffix; Common.sqlite_wal_suffix; Common.sqlite_shm_suffix ]
   | exception Unix.Unix_error (error, _, _) -> Error (Store_unavailable (Unix.error_message error))
+;;
+
+let request_history_row ~validate_source stmt =
+  let integrity detail = Integrity_error detail in
+  let* operation_id = Id.of_string (Sqlite3.column_text stmt 0) |> Result.map_error integrity in
+  let created_at = Sqlite3.column_double stmt 1 in
+  let* () = Operation.validate_timestamp ~field:"created_at" created_at |> Result.map_error integrity in
+  let* source = Rows.json_of_stored "source_json" (Sqlite3.column_text stmt 2)
+    |> Result.map_error (fun _ -> integrity "direct request source is not canonical") in
+  let* () = validate_source source in
+  let* state = Rows.operation_state_name stmt 3 in
+  let completed_at = Rows.float_option stmt 4 in
+  let* () =
+    match state, completed_at with
+    | (Queued | Running), None -> Ok ()
+    | (Succeeded | Failed | Cancelled), Some time ->
+      Operation.validate_timestamp ~field:"completed_at" time |> Result.map_error integrity
+    | (Queued | Running), Some _ | (Succeeded | Failed | Cancelled), None ->
+      Error (Integrity_error "direct request completion disagrees with its state")
+  in
+  Ok { cursor = { created_at; operation_id }; state; completed_at }
+;;
+
+let inspect_request_history ~path ~sender ~validate_source ~before ~limit =
+  let* () =
+    if limit >= 1 && limit <= 1_000 then Ok ()
+    else Error (Invalid_input "limit must be in 1..1000")
+  in
+  let* () =
+    match before with
+    | None -> Ok ()
+    | Some cursor ->
+      Operation.validate_timestamp ~field:"before.created_at" cursor.created_at
+      |> Result.map_error (fun detail -> Invalid_input detail)
+  in
+  let operation = "read direct request history" in
+  let before_filter =
+    match before with
+    | None -> ""
+    | Some _ -> " AND (request.created_at, request.operation_id) < (?2, ?3)"
+  in
+  (* Sequence changes when a queued request is moved to the end. Admission
+     time and identity are immutable. A coalesced request keeps its own
+     identity and follows the state of the batch's execution leader. The SQL
+     sender prefilter mirrors the typed decoder's ASCII lowercase and trim
+     for stored text. The full source decoder still must verify every match. *)
+  let sql =
+    "SELECT request.operation_id, request.created_at, request.source_json, \
+     CASE WHEN member.operation_id IS NULL THEN request.state ELSE leader.state END, \
+     CASE WHEN member.operation_id IS NULL THEN request.completed_at ELSE leader.completed_at END \
+     FROM operations AS request \
+     LEFT JOIN operation_batch_members AS member ON member.operation_id = request.operation_id \
+     LEFT JOIN operations AS leader ON leader.operation_id = member.execution_id \
+     WHERE json_type(request.source_json, '$.sender_keeper') = 'text' \
+     AND lower(trim(json_extract(request.source_json, '$.sender_keeper'), char(32, 12, 10, 13, 9))) = ?1"
+    ^ before_filter ^ " ORDER BY request.created_at DESC, request.operation_id DESC LIMIT ?4"
+  in
+  let inspect db =
+    let* () = exec db ~operation:"begin direct request history inspection" "BEGIN" in
+    let* () = Schema.validate_schema db in
+    let* page =
+      with_statement db ~operation sql (fun stmt ->
+        let* () = bind_text db stmt ~operation 1 sender in
+        let* () =
+          match before with
+          | None -> Ok ()
+          | Some { created_at; operation_id } ->
+            let* () = bind_float db stmt ~operation 2 created_at in
+            bind_text db stmt ~operation 3 (Id.to_string operation_id)
+        in
+        let* () = bind_int64 db stmt ~operation 4 (Int64.of_int (limit + 1)) in
+        let rec loop remaining entries =
+          match Sqlite3.step stmt with
+          | Sqlite3.Rc.DONE -> Ok { entries = List.rev entries; next_cursor = None }
+          | Sqlite3.Rc.ROW ->
+            let* latest = request_history_row ~validate_source stmt in
+            (match remaining, entries with
+             | 0, previous :: _ ->
+               Ok { entries = List.rev entries; next_cursor = Some previous.cursor }
+             | _, _ -> loop (remaining - 1) (latest :: entries))
+          | rc -> Error (Store_unavailable (sqlite_error db operation rc))
+        in
+        loop limit [])
+    in
+    let* () = exec db ~operation:"end direct request history inspection" "COMMIT" in
+    Ok (Some page)
+  in
+  let* page = inspect_file ~path inspect in
+  Ok (Option.value page ~default:{ entries = []; next_cursor = None })
 ;;
 
 let inspect_store_with ~scope ~path =

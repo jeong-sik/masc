@@ -44,6 +44,16 @@ let required_option field = function
   | None -> Error (Integrity_error (field ^ " is missing"))
 ;;
 
+let operation_state_name stmt index =
+  match Sqlite3.column_text stmt index with
+  | "queued" -> Ok Operation.State_name.Queued
+  | "running" -> Ok Operation.State_name.Running
+  | "succeeded" -> Ok Operation.State_name.Succeeded
+  | "failed" -> Ok Operation.State_name.Failed
+  | "cancelled" -> Ok Operation.State_name.Cancelled
+  | value -> Error (Integrity_error (Printf.sprintf "unknown state %S" value))
+;;
+
 let operation stmt =
   let* operation_id =
     Id.of_string (Sqlite3.column_text stmt 0)
@@ -73,7 +83,6 @@ let operation stmt =
           if String.equal actual execution_digest then Ok ()
           else Error (Integrity_error "input_json does not match execution_digest")
     in
-    let state_name = Sqlite3.column_text stmt 6 in
     let created_at = Sqlite3.column_double stmt 7 in
     let started_at = float_option stmt 8 in
     let completed_at = float_option stmt 9 in
@@ -92,16 +101,17 @@ let operation stmt =
           |> Result.map_error (fun detail -> Integrity_error detail))
       (Ok ()) ["started_at", started_at; "completed_at", completed_at] in
     let* state =
+      let* state_name = operation_state_name stmt 6 in
       match state_name with
-      | "queued" -> Ok Operation.Queued
-      | "running" ->
+      | Queued -> Ok Operation.Queued
+      | Running ->
         let* started_at = required_option "started_at" started_at in
         Ok (Operation.Running { started_at })
-      | "succeeded" ->
+      | Succeeded ->
         let* completed_at = required_option "completed_at" completed_at in
         let* outcome_ref = required_option "outcome_ref" outcome_ref in
         Ok (Operation.Succeeded { completed_at; outcome_ref })
-      | "failed" ->
+      | Failed ->
         let* completed_at = required_option "completed_at" completed_at in
         let* kind = required_option "failure_kind" failure_kind in
         let* kind =
@@ -114,10 +124,9 @@ let operation stmt =
              { completed_at
              ; failure = { kind; detail; outcome_ref }
              })
-      | "cancelled" ->
+      | Cancelled ->
         let* completed_at = required_option "completed_at" completed_at in
         Ok (Operation.Cancelled { completed_at })
-      | value -> Error (Integrity_error (Printf.sprintf "unknown state %S" value))
     in
     Ok
       { Operation.operation_id

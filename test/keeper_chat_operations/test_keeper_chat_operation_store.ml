@@ -595,6 +595,76 @@ let test_batch_claim_freezes_inputs_and_settles_members () =
   check bool "follower cannot execute again" true (Id.equal next.operation_id third)
 ;;
 
+let test_direct_request_history_pages_original_admissions () =
+  with_store "direct-request-history" @@ fun path store ->
+  let lead = id "request-a" and member = id "request-z" in
+  let admit ~at operation_id source =
+    ignore (store_ok (Store.submit store ~now:at ~operation_id ~source
+      ~input:(input "private request input")) : Store.admission)
+  in
+  let keeper_source sender =
+    `Assoc ["sender_keeper", `String sender; "tag", `String "source-evidence"]
+  in
+  admit ~at:2. lead (keeper_source "sender");
+  let earlier_spelling = "\t SeNDer\012\r\n" in
+  admit ~at:2. member (keeper_source earlier_spelling);
+  admit ~at:3. (id "other-peer") (keeper_source "another");
+  admit ~at:4. (id "named-caller")
+    (`Assoc ["submitted_by", `String "sender"; "sender_keeper", `Null]);
+  let validate_source source =
+    if source = keeper_source "sender" || source = keeper_source earlier_spelling
+    then Ok ()
+    else Error (Store.Integrity_error "no sender authority")
+  in
+  let read ?before ~limit () =
+    Store.inspect_request_history ~path ~sender:"sender" ~validate_source ~before ~limit
+    |> store_ok
+  in
+  let entries (page : Store.request_history_page) =
+    List.map (fun (entry : Store.request_history_entry) ->
+      ( Id.to_string entry.cursor.operation_id
+      , Operation.State_name.to_wire entry.state
+      , entry.completed_at )) page.entries
+  in
+  let rows = list (triple string string (option (float 0.))) in
+  let first = read ~limit:1 () in
+  check rows "same-time admissions use the original id as tiebreaker"
+    ["request-z", "Queued", None] (entries first);
+  let next = match first.next_cursor with
+    | Some cursor -> cursor
+    | None -> fail "the older same-time request was lost"
+  in
+  ignore (store_ok (Store.move_queued_to_end store ~operation_id:lead) : Operation.t);
+  let second = read ~before:next ~limit:1 () in
+  check rows "queue reorder leaves the cursor stable"
+    ["request-a", "Queued", None] (entries second);
+  check bool "named caller and other peer did not create a page" true
+    (Option.is_none second.next_cursor);
+  ignore (store_ok (Store.move_queued_to_front store ~now:6. ~operation_id:lead) : Operation.t);
+  let batch _ _ = Ok (Some { Store.members = [lead; member]; input = input "shared input" }) in
+  ignore (store_ok (Store.claim_next ~batch store ~now:7.) : Operation.t option);
+  check rows "both original requests report execution from the batch leader"
+    ["request-z", "Running", None; "request-a", "Running", None] (read ~limit:3 () |> entries);
+  ignore (store_ok (Store.succeed_running store ~now:8. ~operation_id:lead ~outcome_ref:"turn:shared")
+    : Operation.t);
+  check rows "both original requests report the durable settlement"
+    ["request-z", "Succeeded", Some 8.; "request-a", "Succeeded", Some 8.]
+    (read ~limit:3 () |> entries);
+  let absent_path = path ^ ".absent" in
+  let absent = store_ok
+    (Store.inspect_request_history ~path:absent_path ~sender:"sender" ~validate_source
+      ~before:None ~limit:1)
+  in
+  check rows "absent receiver store is empty" [] (entries absent);
+  check bool "read does not create the absent database" false (Sys.file_exists absent_path);
+  admit ~at:9. (id "unverified-source") (`Assoc ["sender_keeper", `String "sender"]);
+  match Store.inspect_request_history ~path ~sender:"sender" ~validate_source
+    ~before:None ~limit:2 with
+  | Error (Store.Integrity_error "no sender authority") -> ()
+  | Error error -> fail (Store.error_to_string error)
+  | Ok _ -> fail "a raw sender candidate bypassed typed validation"
+;;
+
 let test_batch_restart_and_commit_failure () =
   with_store "batch-restart" @@ fun path store ->
   let first = id "restart-batch-first" and second = id "restart-batch-second" in
@@ -910,6 +980,8 @@ let () =
             test_operations_beginning_with_passes_over_unreadable_rows
         ; test_case "interactive admission preserves cohort order atomically" `Quick test_interactive_admission_prioritizes_cohort_atomically
         ; test_case "batch atomic dispatch and identity settlement" `Quick test_batch_claim_freezes_inputs_and_settles_members
+        ; test_case "direct request history preserves identity across paging and settlement" `Quick
+            test_direct_request_history_pages_original_admissions
         ; test_case "batch restart and failed commit" `Quick test_batch_restart_and_commit_failure
         ; test_case "priority preserves other producers, replay and running boundary" `Quick
           test_priority_keeps_other_producers_and_survives_reopen

@@ -101,6 +101,37 @@ val inspect_pending_receipt_requests : path:string -> (string list, error) resul
     same read-only transaction as {!inspect_receipt_owners}. A missing database
     is an empty list. *)
 
+type request_history_cursor =
+  { created_at : float
+  ; operation_id : Operation.Operation_id.t
+  }
+
+type request_history_entry =
+  { cursor : request_history_cursor
+  ; state : Operation.State_name.t
+  ; completed_at : float option
+  }
+
+type request_history_page =
+  { entries : request_history_entry list
+  ; next_cursor : request_history_cursor option
+  }
+
+val inspect_request_history
+  : path:string
+  -> sender:string
+  -> validate_source:(Yojson.Safe.t -> (unit, error) result)
+  -> before:request_history_cursor option
+  -> limit:int
+  -> (request_history_page, error) result
+(** Read direct request metadata at the recipient's store in descending
+    [(created_at, operation_id)] order. [sender] is the canonical source
+    scalar used to find candidates; [validate_source] must confirm each
+    matching durable source with the current typed decoder. [before] is
+    exclusive and [next_cursor] is absent on the final page. Missing
+    databases return an empty page. The read never creates or modifies a
+    store and reads no request inputs or replies. *)
+
 type native_history =
   { execution_operation_id : Operation.Operation_id.t
       (** The execution leader, including when a batch member was requested. *)

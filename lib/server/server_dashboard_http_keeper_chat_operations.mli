@@ -2,6 +2,11 @@
 
 type get_route =
   | Operation_list of { keeper_name : string }
+  | Direct_requests of { keeper_name : string }
+      (** [GET /api/v1/keepers/:receiver/chat/direct-requests?peer=:sender&cursor=].
+          Requires private read access to both Keepers. Returns admitted request
+          IDs, creation times and current states, without request or reply
+          content. An absent [cursor] starts at the newest request. *)
   | Operation_exact of
       { keeper_name : string
       ; raw_operation_id : string
@@ -119,6 +124,18 @@ val handle_mutation
   -> unit
 
 module For_testing : sig
+  val direct_requests_page_of_request
+    :  receiver:string
+    -> can_read:(string -> bool)
+    -> read:(sender:Keeper_identity.Keeper_id.t
+             -> before:Keeper_direct_request_history.cursor option
+             -> limit:int
+             -> (Keeper_direct_request_history.page, Keeper_chat_operation_store.error) result)
+    -> Httpun.Request.t
+    -> (Yojson.Safe.t, Httpun.Status.t * string) result
+  (** The permission, query and response logic used by the HTTP handler.
+      [read] is called only after both Keepers pass the supplied access check. *)
+
   val public_operation_json :
     redaction:Keeper_secret_redaction.t -> Keeper_owner.Chat_operation.t -> Yojson.Safe.t
   (** The HTTP operation projection, including source redaction provenance. *)

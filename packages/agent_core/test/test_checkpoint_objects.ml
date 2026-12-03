@@ -1467,12 +1467,53 @@ let test_digest_onto_refuses_what_its_proof_does_not_hold () =
   let refused label messages =
     match O.content_digest_onto proof (checkpoint messages) with
     | Error O.Digest_prefix_not_proven -> ()
+    | Error O.Digest_chain_not_canonical -> Alcotest.fail "the fixture used the current encoding"
     | Error (O.Digest_unencodable error) -> Alcotest.fail (label ^ ": " ^ Error.to_string error)
     | Ok (_ : O.digest) -> Alcotest.fail (label ^ ": digested")
   in
   refused "one message short" (first_n (List.length loaded.messages - 1) loaded.messages);
   refused "another value with the same text at a proven position"
     (replace_at 1 (assistant "answer 0") loaded.messages)
+;;
+
+let test_digest_onto_refuses_a_stored_byte_chain () =
+  let store = store () in
+  let cp = checkpoint [ user "loaded from alternate JSON" ] in
+  let plan = plan_ok (O.create_memo ()) O.Turn_continues cp in
+  write store plan;
+  let original = List.hd plan.head.history.open_messages in
+  let original_bytes = List.assoc original plan.objects in
+  let bytes = " " ^ original_bytes in
+  let digest = O.digest_of_bytes bytes in
+  Hashtbl.replace store (digest :> string) bytes;
+  let head_bytes =
+    with_head_edited plan.head_bytes (function
+      | "history", `Assoc fields ->
+        "history", `Assoc (List.map (set_field "open" (`List [ `String (digest :> string) ])) fields)
+      | field -> field)
+  in
+  let head = Result.get_ok (O.head_of_string head_bytes) in
+  let loaded, proof = load_proven_ok store head in
+  same_messages "alternate JSON remains readable" cp.messages loaded;
+  let next = checkpoint (loaded.messages @ [ assistant "new" ]) in
+  let refused label proof checkpoint =
+    match O.content_digest_onto proof checkpoint with
+    | Error O.Digest_chain_not_canonical -> ()
+    | Error error -> Alcotest.fail (label ^ ": " ^ O.digest_onto_error_to_string error)
+    | Ok digest -> Alcotest.failf "%s reused stored chain %s" label (digest :> string)
+  in
+  refused "a load proof" proof loaded;
+  let saved =
+    Result.get_ok (O.plan_onto ~read_object:(read store) ~onto:head proof O.Turn_continues next)
+  in
+  refused "an incremental save carrying the stored prefix" saved.written next;
+  let memo = O.create_memo () in
+  let loaded_through_memo = Result.get_ok (O.load memo ~read_object:(read store) head) in
+  let saved_through_memo = plan_ok memo O.Turn_continues loaded_through_memo in
+  refused "a save carrying bytes from the load memo" saved_through_memo.written loaded_through_memo;
+  let canonical = plan_ok (O.create_memo ()) O.Turn_continues next in
+  Alcotest.(check string) "fresh encoding computes the value digest" (digest_ok "fresh digest" next)
+    (digest_onto_ok "canonical proof" canonical.written next)
 ;;
 
 (* The proven messages are not encoded: a digest onto a loaded proof of a
@@ -1579,6 +1620,8 @@ let () =
       , [ Alcotest.test_case "it is the content digest" `Quick test_digest_onto_is_the_content_digest
         ; Alcotest.test_case "it refuses what its proof does not hold" `Quick
             test_digest_onto_refuses_what_its_proof_does_not_hold
+        ; Alcotest.test_case "it refuses a chain over alternate JSON bytes" `Quick
+            test_digest_onto_refuses_a_stored_byte_chain
         ; Alcotest.test_case "it encodes only the new messages" `Quick
             test_digest_onto_encodes_only_the_new_messages
         ] )

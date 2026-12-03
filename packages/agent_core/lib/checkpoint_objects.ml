@@ -404,16 +404,20 @@ type boundary =
    so it costs a word per message, not the history it names. A message a
    caller no longer holds cannot begin a checkpoint the caller saves, so a
    cleared cell only ends the proven prefix there. *)
+type digest_chain =
+  | Canonical_chain of chain
+  | Stored_bytes_only
+
 type proof =
   { proof_content : digest
-  ; proof_chain : chain  (** over every message the proven head holds *)
+  ; digest_chain : digest_chain
   ; proof_messages : Types.message Weak.t
   }
 
-let proof_of ~content ~chain (messages : Types.message array) =
+let proof_of ~content ~digest_chain (messages : Types.message array) =
   let held = Weak.create (Array.length messages) in
   Array.iteri (fun index message -> Weak.set held index (Some message)) messages;
-  { proof_content = content; proof_chain = chain; proof_messages = held }
+  { proof_content = content; digest_chain; proof_messages = held }
 ;;
 
 let proof_message_count proof = Weak.length proof.proof_messages
@@ -648,7 +652,14 @@ let plan_save memo ?previous ?(absent = []) boundary (cp : Checkpoint_types.t) =
     ; head_bytes = Yojson.Safe.to_string (head_json head)
     ; head
     ; content
-    ; written = proof_of ~content ~chain:chains.(length) messages
+    ; written =
+        let digest_chain =
+          (* A memo populated by [load] can supply stored bytes unchanged. *)
+          if Array.for_all (fun entry -> Option.is_some entry.original) entries
+          then Canonical_chain chains.(length)
+          else Stored_bytes_only
+        in
+        proof_of ~content ~digest_chain messages
     }
 ;;
 
@@ -1210,8 +1221,7 @@ let load_with ~decode_open ~decode_bundle ~entry_digest ~finish_loaded ~read_obj
       head.history.open_messages
   in
   let* header = decode_header ~system_prompt ~tools head in
-  let messages = finish_loaded rev_loaded in
-  Ok { header with messages }
+  Ok (finish_loaded header rev_loaded)
 ;;
 
 let load memo ~read_object head =
@@ -1220,29 +1230,47 @@ let load memo ~read_object head =
       let+ decoded = decode_message ~digest bytes in
       { bytes; digest; decoded; original = None })
     ~entry_digest:(fun (entry : entry) -> entry.digest)
-    ~finish_loaded:(fun rev_loaded ->
+    ~finish_loaded:(fun header rev_loaded ->
       let loaded = Array.of_list (List.rev rev_loaded) in
       let entries = Array.map fst loaded in
       let chains = Array.make (Array.length loaded + 1) chain_start in
       Array.iteri (fun index (_, chain) -> chains.(index + 1) <- chain) loaded;
       let messages = Array.map (fun (entry : entry) -> entry.decoded) entries in
       memo.last <- Some { last_entries = entries; last_chains = chains };
-      Array.to_list messages)
+      { header with messages = Array.to_list messages })
+;;
+
+let read_only_open ~digest bytes =
+  let+ message = decode_message ~digest bytes in
+  digest, message
 ;;
 
 let load_read_only ~read_object head =
   load_with ~read_object head ~decode_bundle:bundle_messages
-    ~decode_open:(fun ~digest bytes -> let+ message = decode_message ~digest bytes in digest, message)
-    ~entry_digest:fst ~finish_loaded:(List.rev_map (fun ((_, message), _) -> message))
+    ~decode_open:read_only_open ~entry_digest:fst
+    ~finish_loaded:(fun header entries ->
+      { header with messages = List.rev_map (fun ((_, message), _) -> message) entries })
 ;;
 
-(* The load checked every message against the chain the head names, so the
-   head's content digest names what it returns. *)
+(* Storage checks alone do not prove what the current codec writes. Verify
+   each loaded message once without putting its new bytes in the cache. *)
 let load_proven ~read_object head =
-  let+ checkpoint = load_read_only ~read_object head in
-  checkpoint,
-  proof_of ~content:(head_content_digest head) ~chain:(history_chain head.history)
-    (Array.of_list checkpoint.messages)
+  load_with ~read_object head ~decode_bundle:bundle_messages
+    ~decode_open:read_only_open ~entry_digest:fst
+    ~finish_loaded:(fun header entries ->
+      let matches_current_codec ((digest, message), _) =
+        match Checkpoint_codec.validated_message_encoding message with
+        | Ok { bytes; _ } -> String.equal digest (digest_of_bytes bytes)
+        | Error _ -> false
+      in
+      let digest_chain =
+        if List.for_all matches_current_codec entries
+        then Canonical_chain (history_chain head.history)
+        else Stored_bytes_only
+      in
+      let messages = List.rev_map (fun ((_, message), _) -> message) entries in
+      { header with messages },
+      proof_of ~content:(head_content_digest head) ~digest_chain (Array.of_list messages))
 ;;
 
 (* ── Closing the open turn ──────────────────────────────── *)
@@ -1334,11 +1362,14 @@ let proven_prefix proof (messages : Types.message array) =
 
 type digest_onto_error =
   | Digest_prefix_not_proven
+  | Digest_chain_not_canonical
   | Digest_unencodable of Error.t
 
 let digest_onto_error_to_string = function
   | Digest_prefix_not_proven ->
     "the checkpoint's first messages are not every message the proof holds"
+  | Digest_chain_not_canonical ->
+    "the proof verifies stored bytes without verifying the current checkpoint encoding"
   | Digest_unencodable error -> Error.to_string error
 ;;
 
@@ -1361,6 +1392,11 @@ let content_digest_onto proof (cp : Checkpoint_types.t) =
          | Some proven when proven == message -> after_proven (index + 1) rest
          | Some _ | None -> None)
   in
+  let* chain =
+    match proof.digest_chain with
+    | Stored_bytes_only -> Error Digest_chain_not_canonical
+    | Canonical_chain chain -> Ok chain
+  in
   match after_proven 0 cp.messages with
   | None -> Error Digest_prefix_not_proven
   | Some newer ->
@@ -1377,7 +1413,7 @@ let content_digest_onto proof (cp : Checkpoint_types.t) =
           let* entry = encoded_entry message in
           chain_over (chain_step chain entry.digest) rest
       in
-      let* chain = chain_over proof.proof_chain newer in
+      let* chain = chain_over chain newer in
       let header_objects =
         { system_prompt = fst (object_of_json system_prompt_json)
         ; tools = fst (object_of_json tools_json)
@@ -1545,6 +1581,13 @@ let plan_onto ~read_object ~onto ?(absent = []) proof boundary (cp : Checkpoint_
         ; head_bytes = Yojson.Safe.to_string (head_json head)
         ; head
         ; content
-        ; written = proof_of ~content ~chain messages
+        ; written =
+            let digest_chain =
+              match proof.digest_chain with
+              | Canonical_chain _ -> Canonical_chain chain
+              | Stored_bytes_only when proven = 0 -> Canonical_chain chain
+              | Stored_bytes_only -> Stored_bytes_only
+            in
+            proof_of ~content ~digest_chain messages
         })
 ;;

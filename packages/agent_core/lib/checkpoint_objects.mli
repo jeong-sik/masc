@@ -193,24 +193,20 @@ type digest_onto_error =
       (** The checkpoint does not begin with every message the proof holds,
           by identity ([==]): it is shorter, or a message at a proven
           position is another value. *)
+  | Digest_chain_not_canonical
+      (** The proof covers the stored bytes, whose equality to the current
+          codec's output was not established. *)
   | Digest_unencodable of Error.t
       (** A message after the proven ones or the fields around the messages
           do not pass the checkpoint codec's checks, as for {!plan_save}. *)
 
 val digest_onto_error_to_string : digest_onto_error -> string
 
-(** [content_digest_onto proof checkpoint] is {!content_digest} of
-    [checkpoint] when [checkpoint] begins with every message [proof] holds.
-    The proof's chain covers those messages, so only the messages after them
-    are encoded; nothing is read. A refusal stops at the first message that is
-    not the proof's, so a caller can try several proofs.
-
-    A load proof's chain is over the digests of the bytes the head names. The
-    two digests agree when those bytes are what this build encodes for the
-    decoded messages, as for objects this build wrote; {!plan_onto} relies on
-    the same. Bytes a build with another encoding of the same
-    [checkpoint_version] wrote can name the same messages under other
-    digests. *)
+(** [content_digest_onto proof checkpoint] returns the value's fresh
+    {!content_digest} when [checkpoint] begins with every message [proof]
+    holds and the proof's chain covers their current encoding. Only the
+    messages after the proven prefix are encoded. A proof of stored bytes
+    can still be used by {!plan_onto} to carry those bytes forward. *)
 val content_digest_onto
   :  proof
   -> Checkpoint_types.t
@@ -298,7 +294,9 @@ val load_read_only
 
 (** {!load_read_only}, with the proof of [head] for the messages it returns,
     so a save of those messages and more can be planned onto [head]
-    ({!plan_onto}). *)
+    ({!plan_onto}). Checks the current encoding of each loaded message once,
+    without caching its bytes, to establish whether the same proof can also
+    digest an in-memory checkpoint value. *)
 val load_proven
   :  read_object:(digest -> (string option, string) result)
   -> head

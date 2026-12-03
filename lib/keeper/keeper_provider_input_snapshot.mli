@@ -70,7 +70,8 @@ val bind_world_recall :
     System context in the request's trailing carrier group. *)
 
 val world_recall_fact_to_json :
-  include_claim:bool -> Keeper_workspace_memory_host_recall.delivered_fact -> Yojson.Safe.t
+  include_details:bool -> Keeper_workspace_memory_host_recall.delivered_fact -> Yojson.Safe.t
+(** Details include the captured claim and the recorded selection use, if known. *)
 
 type t =
   { keeper : string
@@ -208,7 +209,7 @@ val part_schema : string
 val manifest_to_json : ?include_reply_evidence:bool -> manifest -> Yojson.Safe.t
 (** The existing manifest shape is the default. Clients that understand exact
     reply input may opt into the additional [reply_request] field. *)
-val part_content_to_json : part_content -> Yojson.Safe.t
+val part_content_to_json : ?memory_search_tool_use_id:string -> part_content -> Yojson.Safe.t
 
 (** {1 Payloads} *)
 

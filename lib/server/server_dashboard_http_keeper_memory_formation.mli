@@ -1,6 +1,15 @@
 (** Private memory evidence in a captured request that generated a finalized
     visible Keeper reply. *)
 
+val captured_search_tool_use_id :
+  config:Workspace.config ->
+  Keeper_provider_input_snapshot.manifest ->
+  Keeper_provider_input_snapshot.part_content ->
+  string option
+(** Verify the result's owning assistant called [keeper.memory.search] in the
+    same bound request. The manifest and result must already be resolved for
+    an authorized Keeper and turn. Missing or unverified evidence yields [None]. *)
+
 val handle_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
 (** The mounted Keeper route validates workspace and Keeper read authority

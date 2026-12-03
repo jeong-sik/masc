@@ -5,6 +5,9 @@ type candidate = { id : string; summary : string }
 
 type use = For_current_decision | For_comparison
 
+val use_to_string : use -> string
+val use_of_string : string -> use option
+
 type evaluation_error = Capacity_refused of string | Unavailable of string
 
 type deferred =

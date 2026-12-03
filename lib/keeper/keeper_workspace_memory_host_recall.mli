@@ -13,6 +13,8 @@ type delivered_fact =
   ; revision : int
   ; updated_seq : int
   ; claim : string
+  ; selection_use : Keeper_workspace_memory_selection.use option
+    (** The decision made after source inspection. Earlier captures may lack it. *)
   }
 
 type rendered = { text : string; world_facts : delivered_fact list }

@@ -20,6 +20,11 @@ export type ProviderInputPart =
   | { kind: 'message'; role: string; index: number; bytes: number; sha256: string }
   | { kind: 'tool_schema'; name: string; index: number; bytes: number; sha256: string }
 
+export type ReplyProviderInputPart = {
+  readonly text: string
+  readonly memorySearchToolUseId: string | null
+}
+
 export type AutomaticMemoryDigest = {
   readonly partIndex: number
   readonly snapshotRevision: number
@@ -292,21 +297,28 @@ export function decodeProviderInputSnapshot(raw: unknown): ProviderInputSnapshot
   }
 }
 
-// The answer must name the keeper, the turn and the part the list named, and
-// carry the byte count the list counted; anything else is another part.
-export function decodeProviderInputPart(
+type ExpectedProviderInputPart = { keeper: string; turnRef: string; part: ProviderInputPart }
+
+// The answer must name the keeper, turn and part from the manifest and carry
+// its recorded byte count. Reply evidence is optional and specific to tool results.
+function decodePartResponse(
   raw: unknown,
-  expected: { keeper: string; turnRef: string; part: ProviderInputPart },
-): string | null {
-  if (!isRecord(raw) || !hasExactKeys(raw, [
+  expected: ExpectedProviderInputPart,
+  replyEvidence: boolean,
+): ReplyProviderInputPart | null {
+  if (!isRecord(raw)) return null
+  const hasMemorySearch = Object.hasOwn(raw, 'memory_search_tool_use_id')
+  if (!hasExactKeys(raw, [
     'dashboard_surface',
     'schema',
     'keeper',
     'turn_ref',
     'part',
     'text',
+    ...(replyEvidence && hasMemorySearch ? ['memory_search_tool_use_id'] : []),
   ])) return null
   const part = decodePart(raw.part)
+  const memorySearchToolUseId = nonEmptyString(raw.memory_search_tool_use_id)
   if (
     raw.dashboard_surface !== '/api/v1/keepers/:name/provider-input/part'
     || raw.schema !== 'masc.provider-input-part.v1'
@@ -316,13 +328,26 @@ export function decodeProviderInputPart(
     || !samePart(part, expected.part)
     || typeof raw.text !== 'string'
     || new TextEncoder().encode(raw.text).length !== part.bytes
+    || (hasMemorySearch && (part.kind !== 'message' || part.role !== 'tool' || !memorySearchToolUseId?.trim()))
   ) return null
-  return raw.text
+  return { text: raw.text, memorySearchToolUseId }
+}
+
+export function decodeProviderInputPart(raw: unknown, expected: ExpectedProviderInputPart): string | null {
+  return decodePartResponse(raw, expected, false)?.text ?? null
+}
+
+export function decodeReplyProviderInputPart(raw: unknown, expected: ExpectedProviderInputPart): ReplyProviderInputPart | null {
+  return decodePartResponse(raw, expected, true)
 }
 
 export function keeperProviderInputManifestPath(keeper: string, turnRef: string): string {
   // Strict v1 clients without this opt-in still receive the original manifest.
   return `/api/v1/keepers/${encodeURIComponent(keeper)}/provider-input?turn_ref=${encodeURIComponent(turnRef)}&reply_evidence=1`
+}
+
+export function keeperProviderInputPartPath(keeper: string, turnRef: string, index: number, replyEvidence = false): string {
+  return `/api/v1/keepers/${encodeURIComponent(keeper)}/provider-input/part?turn_ref=${encodeURIComponent(turnRef)}&index=${index}${replyEvidence ? '&reply_evidence=1' : ''}`
 }
 
 export async function fetchKeeperProviderInput(
@@ -349,7 +374,7 @@ export async function fetchKeeperProviderInputPart(
   opts?: AbortableRequestOptions,
 ): Promise<string> {
   return get<Record<string, unknown>>(
-    `/api/v1/keepers/${encodeURIComponent(name)}/provider-input/part?turn_ref=${encodeURIComponent(turnRef)}&index=${part.index}`,
+    keeperProviderInputPartPath(name, turnRef, part.index),
     { signal: opts?.signal },
   ).then((raw) => {
     const text = decodeProviderInputPart(raw, { keeper: name, turnRef, part })

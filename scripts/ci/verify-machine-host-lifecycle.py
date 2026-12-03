@@ -2,7 +2,9 @@
 """Remote Linux CI proof of real host attachment; uses only synthetic media."""
 import argparse
 import base64
+from contextlib import closing
 import hashlib
+from http.client import HTTPConnection, HTTPException
 import http.server
 import json
 import os
@@ -15,9 +17,7 @@ import tempfile
 import threading
 import time
 import tomllib
-import urllib.error
 import urllib.parse
-import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from mcp_http_wire import response_for
@@ -47,9 +47,12 @@ def operator_session(binary, base, port, env):
     command([str(binary), 'login', '--base-path', str(base), '--port', str(port)], env=env)
     cookie = '__Host-masc_session=' + (base / '.masc/auth/local-operator.session').read_text().strip()
     origin = 'http://127.0.0.1:' + str(port)
-    request = urllib.request.Request(origin + '/auth/session', headers={'Cookie': cookie})
-    with urllib.request.urlopen(request, timeout=10) as response:
-        csrf = json.load(response)['csrf_token']
+    with closing(HTTPConnection('127.0.0.1', port, timeout=10)) as connection:
+        connection.request('GET', '/auth/session', headers={'Cookie': cookie})
+        with connection.getresponse() as response:
+            if not 200 <= response.status < 300:
+                raise RuntimeError(f'GET /auth/session returned HTTP {response.status}')
+            csrf = json.load(response)['csrf_token']
     assert cookie and csrf
     return {'Cookie': cookie, 'Origin': origin, 'x-masc-csrf-token': csrf}
 
@@ -91,7 +94,7 @@ class Sink(http.server.BaseHTTPRequestHandler):
 
 class Host:
     def __init__(self, port, session, artifact):
-        self.url = 'http://127.0.0.1:' + str(port)
+        self.port = port
         self.session_headers, self.artifact = session, artifact
         self.session = None
         self.version = None
@@ -99,7 +102,8 @@ class Host:
         self.journal = (artifact / 'http.jsonl').open('w')
 
     def http(self, path, payload=None, *, rpc_id=None):
-        headers = {**self.session_headers, 'Accept': 'application/json, text/event-stream'}
+        headers = {**self.session_headers, 'Accept': 'application/json, text/event-stream',
+                   'Connection': 'close'}
         if self.session:
             headers['Mcp-Session-Id'] = self.session
         if self.version:
@@ -107,21 +111,19 @@ class Host:
         data = None if payload is None else json.dumps(payload).encode()
         if data is not None:
             headers['Content-Type'] = 'application/json'
-        request = urllib.request.Request(self.url + path, data=data, headers=headers)
-        try:
-            response = urllib.request.urlopen(request, timeout=30)
-        except urllib.error.HTTPError as error:
-            response = error
-        with response:
-            status = response.status
-            session = response.headers.get('Mcp-Session-Id')
-            if session:
-                self.session = session
-            if rpc_id is not None and status == 200:
-                value = response_for(response, response.headers.items(), rpc_id)
-            else:
-                body = response.read()
-                value = json.loads(body) if body else None
+        method = 'GET' if data is None else 'POST'
+        with closing(HTTPConnection('127.0.0.1', self.port, timeout=30)) as connection:
+            connection.request(method, path, body=data, headers=headers)
+            with connection.getresponse() as response:
+                status = response.status
+                session = response.headers.get('Mcp-Session-Id')
+                if session:
+                    self.session = session
+                if rpc_id is not None and status == 200:
+                    value = response_for(response, response.headers.items(), rpc_id)
+                else:
+                    body = response.read()
+                    value = json.loads(body) if body else None
         # Credentials/session headers are deliberately never serialized.
         self.journal.write(json.dumps({'path': path, 'request': payload,
                                       'status': status, 'response': value}) + '\n')
@@ -248,9 +250,11 @@ def main():
                 '--base-path', str(base)], env=env, cwd=base, stdout=log, stderr=subprocess.STDOUT)
             def ready():
                 try:
-                    with urllib.request.urlopen('http://127.0.0.1:' + str(port) + '/health/ready', timeout=2) as response:
-                        return response.status == 200
-                except (urllib.error.URLError, TimeoutError):
+                    with closing(HTTPConnection('127.0.0.1', port, timeout=2)) as connection:
+                        connection.request('GET', '/health/ready')
+                        with connection.getresponse() as response:
+                            return response.status == 200
+                except (OSError, HTTPException):
                     return False
             wait_for('host readiness', ready, bool, server)
             session = operator_session(binary, base, port, env)

@@ -976,14 +976,14 @@ let test_shop_receipt_history () =
       let events = List.map (fun body -> { E.at; body }) bodies in
       require_ok (Candle_ledger.update_error_to_string Fun.id)
         (Candle_ledger.update ~base_path (fun _ -> Ok (events, ()))) in
-    let path name = "/api/v1/keepers/" ^ name ^ "/shop-receipts" in
+    let receipt_path name = "/api/v1/keepers/" ^ name ^ "/shop-receipts" in
     let operator = Masc_test_rbac_fixture.admin_headers fx in
     let person = Masc_test_rbac_fixture.worker_headers fx in
     let receipt_page ?before headers name =
       let query =
         match before with
-        | None -> path name
-        | Some seq -> path name ^ "?before_seq=" ^ string_of_int seq
+        | None -> receipt_path name
+        | Some seq -> receipt_path name ^ "?before_seq=" ^ string_of_int seq
       in
       let response = Candle_shop_receipts.For_testing.with_refreshed ~base_path
           (fun () -> get ~router ~headers query) in
@@ -995,7 +995,7 @@ let test_shop_receipt_history () =
       payload in
     let receipts headers name =
       Yojson.Safe.Util.(receipt_page headers name |> member "receipts" |> to_list) in
-    let cold = get ~router ~headers:operator (path keeper) in
+    let cold = get ~router ~headers:operator (receipt_path keeper) in
     check int "cold projection is unavailable" 503 cold.status;
     check string "cold cannot look like an empty history" "candle_receipts_rebuilding"
       Yojson.Safe.Util.(Yojson.Safe.from_string cold.body |> member "error" |> to_string);
@@ -1010,7 +1010,7 @@ let test_shop_receipt_history () =
               ; purchase other lantern 0 ]
               @ List.init 501 (fun _ -> E.Half_life_set Candle_decay.Off));
       (* A writer may have committed without this reader's append observer. *)
-      let stale = get ~router ~headers:operator (path keeper) in
+      let stale = get ~router ~headers:operator (receipt_path keeper) in
       check int "new ledger rows make the old empty projection stale" 503 stale.status;
       check string "a stale projection signals catch-up" "candle_receipts_rebuilding"
         Yojson.Safe.Util.(Yojson.Safe.from_string stale.body |> member "error" |> to_string));
@@ -1022,12 +1022,12 @@ let test_shop_receipt_history () =
     check bool "free purchase is a receipt; receiving a gift is not" true
       (receipts person other = [ row 7 "lantern" "0" ]);
     check int "operator cannot read private person's purchases" 403
-      (get ~router ~headers:operator (path other)).status;
+      (get ~router ~headers:operator (receipt_path other)).status;
     check int "person cannot read operator's purchases" 403
-      (get ~router ~headers:person (path keeper)).status;
+      (get ~router ~headers:person (receipt_path keeper)).status;
     check int "precondition rejects another workspace" 409
       (get ~router ~headers:operator
-         (path keeper ^ "?expected_base_path=/elsewhere&expected_masc_root=/elsewhere/.masc")).status;
+         (receipt_path keeper ^ "?expected_base_path=/elsewhere&expected_masc_root=/elsewhere/.masc")).status;
     append
       (List.init 45 (fun i ->
          [ E.Gifted_item { from_keeper = keeper; to_keeper = "gift-" ^ string_of_int i; item = crown }
@@ -1044,13 +1044,13 @@ let test_shop_receipt_history () =
       [518; 516; 514; 512; 510; 5; 3] (List.map seq (purchase_rows second));
     check bool "last page has no cursor" true (second |> member "next_before_seq" = `Null);
     check int "invalid cursor is refused before a ledger read" 400
-      (get ~router ~headers:operator (path keeper ^ "?before_seq=0")).status;
+      (get ~router ~headers:operator (receipt_path keeper ^ "?before_seq=0")).status;
     check int "ambiguous continuation is refused" 400
-      (get ~router ~headers:operator (path keeper ^ "?before_seq=9&before_seq=7")).status;
+      (get ~router ~headers:operator (receipt_path keeper ^ "?before_seq=9&before_seq=7")).status;
     append [ purchase keeper crown 1 ];
     check int "impossible duplicate ownership is not a receipt" 503
       (Candle_shop_receipts.For_testing.with_refreshed ~base_path
-         (fun () -> get ~router ~headers:operator (path keeper))).status)
+         (fun () -> get ~router ~headers:operator (receipt_path keeper))).status)
 ;;
 
 let test_router_leaves_keeper_metadata_untouched () =

@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { emitKeypressEvents } from 'node:readline'
 import { studioCommand } from './studio-command.mjs'
+import { saveStudioFromTui } from './studio-tui-commands.mjs'
 import { checkedAudioEdit } from './studio-audio.mjs'
 import { openPlayback } from './playback.mjs'
 import { TerminalScreen } from './terminal-screen.mjs'
@@ -152,7 +153,7 @@ export async function viewStudioAudio(project, { projectRoot, output, signal, em
   }
   async function save(title) {
     if (!title && !dirty()) return
-    project = await run({ ...request(), op: title ? 'save-as' : 'save', ...(title ? { title } : {}) })
+    project = await saveStudioFromTui(projectRoot, { ...request(), op: title ? 'save-as' : 'save', ...(title ? { title } : {}) })
     edit = saved = project.audio.edit
     status = 'Saved ' + project.title
   }

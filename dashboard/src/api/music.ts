@@ -107,16 +107,16 @@ export async function bindMusicStudio(signal?: AbortSignal) {
   // The private operator route addresses one exact incarnation. Tie that
   // identity to the workspace whose saved project is open in this editor.
   const scope = capability?.workspace
-  const keeperAccess = capability && scope?.base_path === expected_workspace.base_path && scope.masc_root === expected_workspace.masc_root
-    ? bindKeeperAccess(capability.lane, lifetime) : undefined
-  return { command, keeperAccess }
+  const operator = capability && scope?.base_path === expected_workspace.base_path && scope.masc_root === expected_workspace.masc_root
+    ? bindMusicOperator(capability.lane, lifetime) : undefined
+  return { command, keeperAccess: operator?.keeperAccess, recordDiagnostic: operator?.recordDiagnostic }
 }
 
 export async function bindMusicCommands(signal?: AbortSignal) {
   return (await bindMusicStudio(signal)).command
 }
 
-function bindKeeperAccess(lane: MusicLane, lifetime: (signal?: AbortSignal) => AbortSignal | undefined) {
+function bindMusicOperator(lane: MusicLane, lifetime: (signal?: AbortSignal) => AbortSignal | undefined) {
   const invoke = async (action: Record<string, unknown>, signal?: AbortSignal) => {
     const bound = lifetime(signal)
     const check = () => {
@@ -131,12 +131,12 @@ function bindKeeperAccess(lane: MusicLane, lifetime: (signal?: AbortSignal) => A
     if (!res.ok) throw new Error(res.error.message)
     const reply = res.value
     if (!isRecord(reply) || !isRecord(reply.result)) throw new Error('Music Lane의 처리 결과를 읽을 수 없습니다.')
-    if (reply.status === 'outcome_unknown') throw new Error('처리 여부가 불확실합니다. 권한 목록을 새로고침하세요.')
+    if (reply.status === 'outcome_unknown') throw new Error('Music Lane에서 요청의 처리 여부를 확인할 수 없습니다.')
     if (reply.status === 'failed_before_effect' && typeof reply.result.message === 'string') throw new Error(reply.result.message)
     if (reply.status !== 'confirmed') throw new Error('Music Lane이 처리를 확인하지 못했습니다.')
     return reply.result
   }
-  return {
+  const keeperAccess = {
     async list(project_id: string, offset: number, signal?: AbortSignal) {
       const result = await invoke({ kind: 'project_keepers', project_id, offset }, signal)
       const { items, total, next_offset } = result
@@ -151,6 +151,13 @@ function bindKeeperAccess(lane: MusicLane, lifetime: (signal?: AbortSignal) => A
       const result = await invoke({ kind: 'set_keeper_access', project_id, keeper, enabled }, signal)
       if (result.project_id !== project_id || result.keeper !== keeper || result.enabled !== enabled)
         throw new Error('요청한 곡과 Keeper의 권한 변경을 확인할 수 없습니다.')
+    },
+  }
+  return {
+    keeperAccess,
+    async recordDiagnostic(event: string, outcome: string, reason: string) {
+      const receipt = await invoke({ kind: 'record_diagnostic', event, outcome, reason })
+      if (receipt.recorded !== true) throw new Error('Music Lane 진단 기록을 확인할 수 없습니다.')
     },
   }
 }

@@ -52,7 +52,7 @@ export function MusicTab() {
     const url = asset.href
     setError('')
     void Promise.all([import(/* @vite-ignore */ url), loadAlphaTab(), bindMusicStudio(abort.signal)])
-      .then(([module, engine, { command, keeperAccess }]) => {
+      .then(([module, engine, { command, keeperAccess, recordDiagnostic }]) => {
         if (abort.signal.aborted || currentSessionEpoch() !== epoch) return
         cleanup = module.mountStudio(node, {
           project,
@@ -67,6 +67,7 @@ export function MusicTab() {
             studioNotePreview(engine, channel, program, pitch, velocity, timing),
           command,
           keeperAccess,
+          recordDiagnostic,
           playingState: engine.synth.PlayerState.Playing,
           score: (bytes: Uint8Array) => engine.importer.ScoreLoader.loadScoreFromBytes(bytes),
           drawScore: (

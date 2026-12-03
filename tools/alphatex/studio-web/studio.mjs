@@ -1,5 +1,5 @@
 import { keeperAccessPanel } from './keeper-access.mjs'
-import { pianoRoll, pitchName, arrangementView, trackColor, studioPalette, rhythmTicks, stepOccupancy, editOverlaps, tieTarget } from './piano-roll.mjs'
+import { pianoRoll, pitchName, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks, stepOccupancy, editOverlaps, tieTarget } from './piano-roll.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
@@ -224,6 +224,31 @@ export function mountStudio(host, bridge) {
   }
   function fail(error) {
     message(error?.message ?? String(error))
+  }
+  // Keep events from this editor in input order. A slow or unavailable Lane
+  // cannot delay editing, and its failure never replaces the musician's error.
+  let pendingDiagnostic = Promise.resolve()
+  function diagnostic(event, outcome, reason) {
+    if (!active()) return
+    pendingDiagnostic = pendingDiagnostic.then(() => {
+      if (bridge.signal.aborted) return
+      if (bridge.recordDiagnostic) return bridge.recordDiagnostic(event, outcome, reason)
+      return bridge.command({ op: 'record-diagnostic', event, outcome, reason })
+    }).catch(() => {})
+  }
+  const stopObservingGestures = observeStudioGestures(host, event =>
+    diagnostic(event, 'unsupported', 'not_implemented'))
+  async function saveProject(command) {
+    try {
+      const result = await bridge.command(command)
+      diagnostic('project_save', 'ok', 'saved')
+      return result
+    } catch (error) {
+      const conflict = error?.code === 'conflict' || error?.code === 'conflict_cas'
+      if (conflict) diagnostic('project_save', 'error', 'conflict')
+      else diagnostic('project_save', 'outcome_unknown', 'receipt_unconfirmed')
+      throw error
+    }
   }
   function listen(el, fn) {
     el.onclick = async () => {
@@ -488,11 +513,18 @@ export function mountStudio(host, bridge) {
     move: (dt, dp) => {
       if (busy || !track() || !writable()) return
       const n = track().notes[selected]
-      if (n) editNote({ ...n, tick: Math.max(0, n.tick + dt), pitch: clamp(n.pitch + dp, 0, 127) })
+      if (n) moveNote(n, dt, dp)
       else {
         const at = insertionPoint()
         placeEntry(Math.max(0, at.tick + dt), clamp(at.pitch + dp, 0, 127), at.velocity)
       }
+    },
+    dragNote: (dt, dp) => {
+      const n = track()?.notes[selected]
+      if (busy || !n) return
+      const reason = writable() ? moveNote(n, dt, dp) : 'read_only'
+      const outcome = reason === 'draft_changed' ? 'ok' : reason === 'invalid_edit' ? 'error' : 'ignored'
+      diagnostic('note_drag', outcome, reason)
     },
     enter: () => ui.insert.click(),
     rest: enterRest,
@@ -612,6 +644,11 @@ export function mountStudio(host, bridge) {
     else entry = null
     void previewNote(n)
   }
+  function moveNote(note, dt, dp) {
+    const tick = Math.max(0, note.tick + dt), pitch = clamp(note.pitch + dp, 0, 127)
+    if (tick === note.tick && pitch === note.pitch) return 'unchanged'
+    return editNote({ ...note, tick, pitch }) ? 'draft_changed' : 'invalid_edit'
+  }
   function editNote(n) {
     if (!busy && selected >= 0 && writable()) {
       const t = track(), old = t.notes[selected]
@@ -633,7 +670,9 @@ export function mountStudio(host, bridge) {
         notes[selected] = n
       })
       void previewNote(n)
+      return true
     }
+    return false
   }
   function removeNote() {
     if (selected >= 0)
@@ -1007,7 +1046,7 @@ export function mountStudio(host, bridge) {
   }
   async function open(command, { reload = false, signal } = {}) {
     const prior = command.op === 'open' && !reload ? bridge.recall(command.id) : null
-    const result = prior?.song ?? (await bridge.command(command, signal))
+    const result = prior?.song ?? (command.op === 'save-as' ? await saveProject(command) : await bridge.command(command, signal))
     if (!active() || signal?.aborted) return
     if (result.kind === 'audio' && !waveEditor) {
       const { audioEditor } = await import('./audio-editor.mjs')
@@ -1102,6 +1141,7 @@ export function mountStudio(host, bridge) {
         : ['확인된 트랙 없음'],
     )
     list(ui.cprSections, doc.sections.length ? doc.sections : ['확인된 섹션 없음'])
+    ui.cprTracks.toggleAttribute('data-has-tracks', doc.tracks.length > 0)
     ui.cprCoverage.hidden = doc.trackListComplete
     render()
   }
@@ -1116,13 +1156,24 @@ export function mountStudio(host, bridge) {
     ui.file.value = ''
     if (!file) return
     void operation(async () => {
-      const bytes = new Uint8Array(await file.arrayBuffer())
       if (file.name.toLowerCase().endsWith('.cpr')) {
-        const { inspectCubaseProject } = await import('./cubase-project.mjs')
-        const doc = inspectCubaseProject(bytes, file.name)
-        if (active()) showCubase(doc)
+        let parser, doc
+        try {
+          parser = await import('./cubase-project.mjs')
+          const bytes = new Uint8Array(await file.arrayBuffer())
+          doc = parser.inspectCubaseProject(bytes, file.name)
+        } catch (error) {
+          const reason = parser && error instanceof parser.CubaseProjectError ? error.code : 'read_failed'
+          diagnostic('cpr_open', 'error', reason)
+          throw error
+        }
+        if (active()) {
+          showCubase(doc)
+          diagnostic('cpr_open', doc.trackListComplete ? 'ok' : 'partial', doc.trackListComplete ? 'inspected' : 'partial_tracks')
+        }
       } else {
         try {
+          const bytes = new Uint8Array(await file.arrayBuffer())
           await open({ op: 'import', name: file.name, data: bridge.encode(bytes) })
         } catch (error) {
           if (error.status === 413 && /\.wave?$/i.test(file.name))
@@ -1137,7 +1188,7 @@ export function mountStudio(host, bridge) {
   })
   listen(ui.save, () =>
     operation(async () => {
-      const result = await bridge.command({ op: 'save', ...body() })
+      const result = await saveProject({ op: 'save', ...body() })
       if (active()) {
         // Saving commits this document without unloading the score or transport.
         const noteId = song.kind === 'audio' ? undefined : track()?.notes[selected]?.id
@@ -1325,6 +1376,7 @@ export function mountStudio(host, bridge) {
     theme.disconnect()
     contrast?.removeEventListener('change', repaintTheme)
     arrangement.close()
+    stopObservingGestures()
     window.removeEventListener('beforeunload', beforeUnload)
     endPreview()
     stop(false)

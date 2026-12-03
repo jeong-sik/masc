@@ -75,6 +75,45 @@ function overlay(className) {
   return el
 }
 
+// Ignore the small hand movement of a normal click when inferring a drag
+// on a surface that has no drag handler of its own.
+function movedPointer(x, y, endX, endY) {
+  return Math.hypot(endX - x, endY - y) >= 5
+}
+
+export function observeStudioGestures(host, unsupported) {
+  const trackRows = '.ms-track-row, [data-el=cprTracks][data-has-tracks] li'
+  let start
+  function down(event) {
+    if (event.button !== 0 || !event.target?.closest?.(trackRows) || event.target.closest('button[aria-pressed]')) return
+    start = { id: event.pointerId, x: event.clientX, y: event.clientY }
+  }
+  function up(event) {
+    if (!start || start.id !== event.pointerId) return
+    const from = start
+    start = null
+    if (movedPointer(from.x, from.y, event.clientX, event.clientY)) unsupported('track_drag')
+  }
+  function cancel(event) {
+    if (start?.id === event.pointerId) start = null
+  }
+  function menu(event) {
+    if (event.target?.closest?.(trackRows + ', [data-el=roll], [data-el=score]')) unsupported('context_menu')
+  }
+  // Listen at the window on release so a drag may end outside the row.
+  // Changing pointer capture would redirect existing select/seek clicks.
+  host.addEventListener('pointerdown', down)
+  host.addEventListener('contextmenu', menu)
+  window.addEventListener('pointerup', up, true)
+  window.addEventListener('pointercancel', cancel, true)
+  return () => {
+    host.removeEventListener('pointerdown', down)
+    host.removeEventListener('contextmenu', menu)
+    window.removeEventListener('pointerup', up, true)
+    window.removeEventListener('pointercancel', cancel, true)
+  }
+}
+
 // One row per actual track. The strip shows its sounding interval and pitches;
 // it does not synthesize clips or claim clip boundaries absent from the file.
 export function arrangementView(root, ruler, palette, actions) {
@@ -438,10 +477,11 @@ export function pianoRoll(container, palette, actions) {
       return
     }
     const delta = Math.round((p.time - start.time) / state.step) * state.step
-    if (delta || p.pitch !== start.pitch) actions.move(delta, p.pitch - start.pitch)
+    if (delta || p.pitch !== start.pitch || movedPointer(start.x, start.y, p.x, p.y))
+      actions.dragNote(delta, p.pitch - start.pitch)
   }
-  canvas.onpointercancel = () => {
-    drag = undefined
+  canvas.onpointercancel = (e) => {
+    if (drag?.id === e.pointerId) drag = undefined
   }
   canvas.onkeydown = (e) => {
     if (!state || e.ctrlKey || e.metaKey || e.altKey) return

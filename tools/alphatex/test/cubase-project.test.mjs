@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { inspectCubaseProject } from '../studio-web/cubase-project.mjs'
+import { CubaseProjectError, inspectCubaseProject } from '../studio-web/cubase-project.mjs'
 
 const text = s => Buffer.from(s)
 const concat = (...parts) => Buffer.concat(parts)
@@ -39,8 +39,8 @@ for (const width of [4, 8]) {
     assert.equal(result.applicationVersion, 'Version 14.0.32')
     assert.equal(result.trackListComplete, true)
     assert.deepEqual(result.sections, ['Version', 'Arrangement1', 'Devices'])
-    assert.throws(() => inspectCubaseProject(bytes.subarray(0, -1), 'cut.cpr'))
-    assert.throws(() => inspectCubaseProject(concat(bytes, uint(0)), 'tail.cpr'), /after Cubase project/)
+    assert.throws(() => inspectCubaseProject(bytes.subarray(0, -1), 'cut.cpr'), { code: 'unreadable_layout' })
+    assert.throws(() => inspectCubaseProject(concat(bytes, uint(0)), 'tail.cpr'), { code: 'unreadable_layout', message: /after Cubase project/ })
     const undercount = Buffer.from(bytes)
     const listStart = undercount.indexOf('MTrackList\0') + text('MTrackList\0').length + 2 + width
     undercount.writeUInt32BE(0, listStart + 4 + 14)
@@ -53,9 +53,11 @@ for (const width of [4, 8]) {
 
 test('refuses other RIFF forms and missing arrangement archives', () => {
   const bytes = project(4)
+  assert.throws(() => inspectCubaseProject(text('no music'), 'bad.cpr'), error =>
+    error instanceof CubaseProjectError && error.code === 'invalid_container')
   bytes.write('WAVE', 8)
-  assert.throws(() => inspectCubaseProject(bytes, 'renamed.cpr'), /project form/)
+  assert.throws(() => inspectCubaseProject(bytes, 'renamed.cpr'), { code: 'invalid_form', message: /project form/ })
   bytes.write('NUND', 8)
   bytes.write('QArrangement', bytes.indexOf('PArrangement'))
-  assert.throws(() => inspectCubaseProject(bytes, 'unknown.cpr'), /arrangement archive/)
+  assert.throws(() => inspectCubaseProject(bytes, 'unknown.cpr'), { code: 'missing_arrangement', message: /arrangement archive/ })
 })

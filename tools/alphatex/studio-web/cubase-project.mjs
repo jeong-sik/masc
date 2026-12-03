@@ -1,7 +1,16 @@
 // Cubase uses big-endian, unpadded chunks. ARCH references are relative to
 // their own chunk, even when the input is a view into a larger ArrayBuffer.
 const utf8 = new TextDecoder('utf-8', { fatal: true })
-class UnreadableLayout extends Error {}
+export class CubaseProjectError extends Error {
+  constructor(code, message) {
+    super(message)
+    this.code = code
+  }
+}
+
+class UnreadableLayout extends CubaseProjectError {
+  constructor(message) { super('unreadable_layout', message) }
+}
 
 class Reader {
   constructor(bytes, start = 0, end = bytes.byteLength) {
@@ -131,11 +140,11 @@ export function inspectCubaseProject(bytes, name) {
   const input = new Reader(bytes)
   const signature = input.text(4)
   const width = signature === 'RIF2' ? 8 : 4
-  if (signature !== 'RIFF' && signature !== 'RIF2') throw new Error('Not a Cubase CPR container')
+  if (signature !== 'RIFF' && signature !== 'RIF2') throw new CubaseProjectError('invalid_container', 'Not a Cubase CPR container')
   const size = Number(input.number(width))
-  if (input.text(4) !== 'NUND') throw new Error('Not a Cubase project form')
+  if (input.text(4) !== 'NUND') throw new CubaseProjectError('invalid_form', 'Not a Cubase project form')
   const chunks = input.block(size)
-  if (input.pos !== input.end) throw new Error('Unexpected data after Cubase project container')
+  if (input.pos !== input.end) throw new CubaseProjectError('unreadable_layout', 'Unexpected data after Cubase project container')
   let application = null, applicationVersion = null, pending, foundArrangement = false, complete = true
   const tracks = [], sections = []
   while (chunks.pos < chunks.end) {
@@ -163,7 +172,7 @@ export function inspectCubaseProject(bytes, name) {
       pending = undefined
     } else pending = undefined
   }
-  if (!foundArrangement) throw new Error('Missing Cubase arrangement archive')
+  if (!foundArrangement) throw new CubaseProjectError('missing_arrangement', 'Missing Cubase arrangement archive')
   return { name, format: 'CPR', byteLength: bytes.byteLength, application, applicationVersion,
     sections, tracks, trackListComplete: complete }
 }

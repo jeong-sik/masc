@@ -5,6 +5,7 @@ import { tmpdir, homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { normalizeParts, validatePartRoutes } from './studio-performance.mjs'
 import { studioCommand } from './studio-command.mjs'
+import { saveStudioFromTui } from './studio-tui-commands.mjs'
 import { projectClock, playStudio, studioWorker } from './studio-tui-playback.mjs'
 import { StudioNoteAudition } from './studio-tui-audition.mjs'
 import { rhythmTicks, tieTarget, stepOccupancy, editOverlaps } from './studio-web/piano-roll.mjs'
@@ -218,7 +219,7 @@ export async function viewStudio(project, options) {
   }
   async function save(asTitle) {
     if (!asTitle && !dirty()) return
-    const result = await run({ op: asTitle ? 'save-as' : 'save', ...request(), ...(asTitle ? { title: asTitle } : {}) })
+    const result = await saveStudioFromTui(projectRoot, { op: asTitle ? 'save-as' : 'save', ...request(), ...(asTitle ? { title: asTitle } : {}) })
     adopt(result); status = `Saved ${result.title}`
   }
   function sound(refresh = false, auto = false) {

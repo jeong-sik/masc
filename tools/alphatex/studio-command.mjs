@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util'
 import { checkedAudioEdit, fullAudioEdit, importStudioAudio, renderStudioAudio, zoomStudioAudio } from './studio-audio.mjs'
 import { importMidiSource } from './midi-source.mjs'
 import { nativeCommand, nativeEntries } from './studio-native.mjs'
+import { recordStudioDiagnostic } from './studio-diagnostics.mjs'
 import { applySourceEdits, blankBacking, describePerformance, importBacking, normalizeParts, performanceMidi, validatePartRoutes } from './studio-performance.mjs'
 
 const uuid = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/
@@ -208,6 +209,12 @@ async function audioCommand(root, state, request) {
 
 export async function studioCommand(projectRoot, request) {
   if (!request || typeof request !== 'object' || Array.isArray(request)) throw fault('invalid', 'Expected a Studio command')
+  if (request.op === 'record-diagnostic') {
+    if (Object.keys(request).some(key => !['op', 'event', 'outcome', 'reason'].includes(key))) {
+      throw fault('invalid', 'Unexpected Studio diagnostic fields')
+    }
+    return recordStudioDiagnostic(projectRoot, 'dashboard', request.event, request.outcome, request.reason)
+  }
   if (request.op === 'list') return { projects: await studioList(projectRoot) }
   if (['new', 'import'].includes(request.op)) {
     await mkdir(projectRoot, { recursive: true, mode: 0o700 })

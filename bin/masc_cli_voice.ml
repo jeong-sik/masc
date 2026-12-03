@@ -321,7 +321,7 @@ let voice_local_setup_locally ~refuse ~runtime_config_path_for_base_path ~base_p
    what the server holds, read from its voice route, because the server may
    resolve a different configuration file than this process would; they go
    back to the same route with the revision they were decided on. *)
-let voice_local_setup_exit ~runtime_config_path_for_base_path base_path ~port ~agent
+let voice_local_setup_exit ~runtime_config_path_for_base_path base_path ~port
     speak_voice hear_model =
   let base_path = Env_config.normalize_masc_base_path_input base_path in
   let refuse message = prerr_endline message; 1 in
@@ -331,7 +331,7 @@ let voice_local_setup_exit ~runtime_config_path_for_base_path base_path ~port ~a
     | real_base_path ->
       Masc_cli_runtime_config_remote.with_client (fun ~clock ->
         match
-          Masc_cli_runtime_config_remote.find ~clock ~base_path:real_base_path ~port ~agent
+          Masc_cli_runtime_config_remote.find ~clock ~base_path:real_base_path ~port
         with
         | Error message -> Error message
         | Ok Masc_cli_runtime_config_remote.No_server -> Ok `Local

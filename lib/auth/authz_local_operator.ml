@@ -185,6 +185,13 @@ let write_session ~base_path cookie =
     (Authz_browser_session.Cookie.to_value cookie ^ "\n")
 ;;
 
+let write_pat ~base_path pat =
+  write_private_file
+    ~base_path
+    ~filename:"local-operator.pat"
+    (Authz_credential_token.Pat.to_string pat ^ "\n")
+;;
+
 type verify_error =
   | Key_absent
   | Key_unreadable of string
@@ -297,6 +304,128 @@ let read_session ~base_path =
     (match Authz_browser_session.Cookie.of_value (String.trim raw) with
      | Some cookie -> Ok cookie
      | None -> Error Session_malformed)
+;;
+
+type pat_read_error =
+  | Pat_absent
+  | Pat_unreadable of string
+  | Pat_malformed
+
+let pat_read_error_to_string = function
+  | Pat_absent -> "no local operator PAT file is installed"
+  | Pat_unreadable detail -> "the local operator PAT file cannot be read: " ^ detail
+  | Pat_malformed -> "the local operator PAT file does not hold a valid personal access token"
+;;
+
+let read_pat ~base_path =
+  match read_private_file ~base_path ~filename:"local-operator.pat" with
+  | Error detail -> Error (Pat_unreadable detail)
+  | Ok None -> Error Pat_absent
+  | Ok (Some raw) ->
+    (match Authz_credential_token.read (String.trim raw) with
+     | Authz_credential_token.Pat_token pat -> Ok pat
+     | Authz_credential_token.Service_credential_token _
+     | Authz_credential_token.Player_credential_token _
+     | Authz_credential_token.Pat_malformed
+     | Authz_credential_token.Service_credential_malformed
+     | Authz_credential_token.Player_credential_malformed
+     | Authz_credential_token.No_prefix -> Error Pat_malformed)
+;;
+
+let mcp_pat_scope =
+  { Authz_types.Authorization_scope.runtimes = Authz_types.Runtime_scope.all
+  ; channels =
+      Authz_types.Channel_scope.only
+        (Authz_types.Channel.Set.singleton Authz_types.Channel.Direct)
+  ; allowed_effects =
+      Authz_types.Effect_scope.only
+        (Authz_types.Effect.Set.of_list
+           [ Authz_types.Effect.Read_state
+           ; Authz_types.Effect.Invoke_model
+           ; Authz_types.Effect.Use_tool
+           ; Authz_types.Effect.Manage_own_keeper
+           ])
+  }
+;;
+
+let mcp_pat_issue_body ~expires_at_ms =
+  let scope_json =
+    match Authz_scope_body.to_body mcp_pat_scope with
+    | Ok body -> Authz_body.to_yojson body
+    | Error error ->
+      invalid_arg
+        ("Authz_local_operator.mcp_pat_issue_body: " ^ Authz_body.error_to_string error)
+  in
+  let expiry_json =
+    match expires_at_ms with
+    | None -> `Null
+    | Some at_ms -> `Int at_ms
+  in
+  Yojson.Safe.to_string (`Assoc [ "scope", scope_json; "expires_at_ms", expiry_json ])
+;;
+
+type mcp_client =
+  | Env
+  | Codex
+  | Claude_desktop
+
+let mcp_client_of_string = function
+  | "env" -> Some Env
+  | "codex" -> Some Codex
+  | "claude-desktop" -> Some Claude_desktop
+  | _ -> None
+;;
+
+let single_quote_shell value =
+  "'" ^ String.concat "'\\''" (String.split_on_char '\'' value) ^ "'"
+;;
+
+let render_mcp_client_config ~dashboard_url ~mcp_url ~token_env_var ~token client =
+  let raw_token = Authz_credential_token.Pat.to_string token in
+  match client with
+  | Env ->
+    String.concat
+      "\n"
+      [ Printf.sprintf "export %s=%s" token_env_var (single_quote_shell raw_token)
+      ; Printf.sprintf "export MASC_DASHBOARD_URL=%s" (single_quote_shell dashboard_url)
+      ]
+  | Codex ->
+    Printf.sprintf
+      {|# Add to your Codex / bearer-env MCP client config (TOML):
+[mcp_servers.masc]
+url = %s
+bearer_token_env_var = %s
+http_headers = { "Accept" = "application/json, text/event-stream" }
+
+# Then export the token in the shell that launches the client:
+export %s=%s|}
+      (Yojson.Safe.to_string (`String mcp_url))
+      (Yojson.Safe.to_string (`String token_env_var))
+      token_env_var
+      (single_quote_shell raw_token)
+  | Claude_desktop ->
+    let json =
+      `Assoc
+        [ ( "mcpServers"
+          , `Assoc
+              [ ( "masc"
+                , `Assoc
+                    [ "command", `String "npx"
+                    ; ( "args"
+                      , `List
+                          [ `String "-y"
+                          ; `String "mcp-remote"
+                          ; `String mcp_url
+                          ; `String "--header"
+                          ; `String (Printf.sprintf "Authorization: Bearer ${%s}" token_env_var)
+                          ] )
+                    ; "env", `Assoc [ token_env_var, `String raw_token ]
+                    ] )
+              ] )
+        ]
+    in
+    "# Add to claude_desktop_config.json (bridges over mcp-remote):\n"
+    ^ Yojson.Safe.pretty_to_string json
 ;;
 
 let initial_plan_file = "local-operator.initial-setup"

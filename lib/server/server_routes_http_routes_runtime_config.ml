@@ -446,7 +446,14 @@ let expected_imp_directory body =
     | Ok _ | Error _ -> Error "Expected an absolute imp configuration directory."
 ;;
 
-let resume_model_setup state agent_name req reqd =
+let is_local_setup_operator () =
+  match Server_auth_context.current () with
+  | Some { Server_auth_context.caller; state } ->
+    Server_auth_context.is_local_operator_session ~state caller
+  | None -> false
+;;
+
+let resume_model_setup state _agent_name req reqd =
   let base_path = (Mcp_server.workspace_config state).base_path in
   let refuse status message =
     Keeper_api_types.respond_error ~status ~request:req reqd message
@@ -467,7 +474,7 @@ let resume_model_setup state agent_name req reqd =
     match expected_imp_directory body with
     | Error detail -> refuse `Bad_request detail
     | Ok None -> resume false
-    | Ok (Some _) when not (String.equal agent_name Auth_login.local_operator_agent) ->
+    | Ok (Some _) when not (is_local_setup_operator ()) ->
       refuse `Forbidden "Only the local Setup operator can confirm imp's configuration directory."
     | Ok (Some expected) ->
       let actual = Filename.dirname (Sandbox_readiness.imp_declaration_path ~base_path) in

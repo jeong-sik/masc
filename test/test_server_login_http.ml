@@ -4924,6 +4924,252 @@ let play_events_sse_binding_revocation_and_expiry () =
           (Play_events.multi_account_binding_active ~binding:(Masc.Auth_gate.Session admin_sid))))))
 ;;
 
+let local_operator_setup_resume_imp_directory_authorization () =
+  let check_oauth_admin_refused () =
+    with_installation (fun t ->
+      Eio.Switch.run (fun sw ->
+        let clock = Eio.Stdenv.clock t.env in
+        let mono_clock = Eio.Stdenv.mono_clock t.env in
+        let net = Eio.Stdenv.net t.env in
+        Eio_context.with_test_env ~net ~clock ~mono_clock ~sw (fun () ->
+          let state =
+            Masc.Mcp_server_eio.create_state_eio
+              ~sw
+              ~proc_mgr:(Eio.Stdenv.process_mgr t.env)
+              ~fs:(Eio.Stdenv.fs t.env)
+              ~clock
+              ~mono_clock
+              ~net
+              ~base_path:t.base
+          in
+          ignore (Masc.Workspace.init (Masc.Mcp_server.workspace_config state) ~agent_name:None);
+          with_unified_router ~t ~sw ~state (fun router ->
+            let admin = fresh_browser () in
+            Alcotest.(check int)
+              "OAuth Admin signs in"
+              200
+              (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:901).status;
+            let admin_csrf = csrf_of t admin in
+            let admin_uid = user_of t admin in
+            let trusted_snap =
+              match Z.read t.routes.R.zone with
+              | Ok trusted -> (trusted :> Z.snapshot).Z.state
+              | Error err -> Alcotest.fail (Z.uncertain_to_string err)
+            in
+            let oauth_caller =
+              { Masc.Auth_gate.principal = Principal.Human admin_uid
+              ; binding = Masc.Auth_gate.Session (get_ok (Session_id.of_string "oauth-admin-sess"))
+              ; pat_binding = Pat_binding.Not_pat
+              ; role = Masc_domain.Admin
+              }
+            in
+            Alcotest.(check bool)
+              "GitHub OAuth Admin is not the local operator session"
+              false
+              (Server_auth_context.is_local_operator_session ~state:trusted_snap oauth_caller);
+            let reply =
+              send
+                admin
+                router
+                ~meth:"POST"
+                ~path:"/api/v1/runtime/setup/resume"
+                ~headers:(("Content-Type", "application/json") :: changing ~csrf:admin_csrf ())
+                ~body:{|{"expected_imp_directory":"/tmp/nonexistent-imp-dir"}|}
+            in
+            Alcotest.(check int)
+              ("OAuth Admin cannot confirm imp directory: " ^ reply.body)
+              403
+              reply.status;
+            Alcotest.(check bool)
+              "403 names local Setup operator"
+              true
+              (contains ~sub:"Only the local Setup operator" reply.body)))))
+  in
+  let check_local_operator_allowed () =
+    Eio_main.run (fun env ->
+      let root = Filename.temp_dir "server-login-local-op-" "" in
+      let previous = Sys.getenv_opt config_home in
+      Fun.protect
+        ~finally:(fun () ->
+          (match previous with
+           | Some value -> Unix.putenv config_home value
+           | None -> Unix.unsetenv config_home);
+          remove_tree root)
+        (fun () ->
+          Unix.putenv config_home (Filename.concat root "xdg");
+          let base = Filename.concat root "base" in
+          Unix.mkdir base 0o700;
+          let config = Filename.concat root "config" in
+          let now_ms () = start_ms in
+          let booted =
+            match
+              Authz_activation.auto_bootstrap
+                ~base_path:base
+                ~config_dir:(Some config)
+                ~external_store:None
+                ~operator_keepers:[]
+                ~anonymous_mutations:false
+                ~now_ms
+            with
+            | Ok booted -> booted
+            | Error err -> Alcotest.fail (Authz_activation.auto_bootstrap_error_to_string err)
+          in
+          let zone =
+            match
+              Z.open_at_start
+                ~now_ms
+                ~log_path:(Authz_log.path_of_base_path ~base_path:base)
+                ~store_path:booted.Authz_activation.external_store
+            with
+            | Ok zone -> zone
+            | Error err -> Alcotest.fail (Z.open_error_to_string err)
+          in
+          let local_cookie =
+            match Authz_local_operator.read_session ~base_path:base with
+            | Ok cookie -> cookie
+            | Error err -> Alcotest.fail (Authz_local_operator.session_read_error_to_string err)
+          in
+          let trusted =
+            match Z.read zone with
+            | Ok trusted -> trusted
+            | Error err -> Alcotest.fail (Z.uncertain_to_string err)
+          in
+          let authz_state = (trusted :> Z.snapshot).Z.state in
+          let local_sid =
+            match Authz_browser_session.authenticate trusted ~now_ms:start_ms local_cookie with
+            | Ok { Authz_browser_session.session_id; user_id = _; expires_at_ms = _ } -> session_id
+            | Error err -> Alcotest.fail (Authz_browser_session.refusal_to_string err)
+          in
+          let local_session_caller =
+            { Masc.Auth_gate.principal = Principal.Human booted.Authz_activation.user_id
+            ; binding = Masc.Auth_gate.Session local_sid
+            ; pat_binding = Pat_binding.Not_pat
+            ; role = Masc_domain.Admin
+            }
+          in
+          let local_pat_caller =
+            { Masc.Auth_gate.principal = Principal.Human booted.Authz_activation.user_id
+            ; binding = Masc.Auth_gate.Pat (get_ok (Pat_id.of_string "local-op-pat-1"))
+            ; pat_binding =
+                Pat_binding.Pat
+                  { Pat_scope.scope = Authz_local_operator.mcp_pat_scope; expires_at = None }
+            ; role = Masc_domain.Admin
+            }
+          in
+          Alcotest.(check bool)
+            "Local_operator Admin browser session satisfies is_local_operator_session"
+            true
+            (Server_auth_context.is_local_operator_session ~state:authz_state local_session_caller);
+          Alcotest.(check bool)
+            "Local_operator PAT never satisfies is_local_operator_session"
+            false
+            (Server_auth_context.is_local_operator_session ~state:authz_state local_pat_caller);
+          let pending_intent : Authz_external_store.intent =
+            { previous_record_hash = Authz_record.Hash.genesis
+            ; intended_next_record_digest =
+                (match Authz_record.Hash.of_hex (String.make 64 'b') with
+                 | Some h -> h
+                 | None -> Alcotest.fail "invalid hex hash")
+            ; change =
+                Authz_external_store.Change.Authz
+                  { event = Authz_external_store.Change.Revoke
+                  ; subject =
+                      Authz_records.Subject.Principal
+                        (Principal.Human booted.Authz_activation.user_id)
+                  }
+            }
+          in
+          let pending_state =
+            match Authz_state.held_of_intent pending_intent with
+            | Some held -> Authz_state.hold_revocations authz_state [ held ]
+            | None -> Alcotest.fail "Revoke intent must produce a held revocation"
+          in
+          Alcotest.(check bool)
+            "Local_operator Admin session with pending revocation is refused"
+            false
+            (Server_auth_context.is_local_operator_session ~state:pending_state local_session_caller);
+          let routes =
+            { R.zone
+            ; transactions = Oidc_login_transaction.create ()
+            ; google = None
+            ; github = None
+            ; get = (fun ~url:_ ~headers:_ -> answer "")
+            ; post = (fun ~url:_ ~headers:_ ~body:_ -> answer "")
+            ; now = (fun () -> start_instant)
+            ; draw
+            }
+          in
+          let t =
+            { router = Http.Router.create ()
+            ; routes
+            ; github = { grants = Hashtbl.create 1; tokens = Hashtbl.create 1; issued = ref 0 }
+            ; base
+            ; env
+            }
+          in
+          Eio.Switch.run (fun sw ->
+            let clock = Eio.Stdenv.clock env in
+            let mono_clock = Eio.Stdenv.mono_clock env in
+            let net = Eio.Stdenv.net env in
+            Eio_context.with_test_env ~net ~clock ~mono_clock ~sw (fun () ->
+              let state =
+                Masc.Mcp_server_eio.create_state_eio
+                  ~sw
+                  ~proc_mgr:(Eio.Stdenv.process_mgr env)
+                  ~fs:(Eio.Stdenv.fs env)
+                  ~clock
+                  ~mono_clock
+                  ~net
+                  ~base_path:base
+              in
+              ignore (Masc.Workspace.init (Masc.Mcp_server.workspace_config state) ~agent_name:None);
+              with_unified_router ~t ~sw ~state (fun router ->
+                let local_browser =
+                  { cookies = [ Q.session_cookie, Authz_browser_session.Cookie.to_value local_cookie ] }
+                in
+                let local_csrf = Authz_browser_session.csrf_token local_cookie in
+                let mismatch =
+                  send
+                    local_browser
+                    router
+                    ~meth:"POST"
+                    ~path:"/api/v1/runtime/setup/resume"
+                    ~headers:(("Content-Type", "application/json") :: changing ~csrf:local_csrf ())
+                    ~body:{|{"expected_imp_directory":"/tmp/nonexistent-imp-dir"}|}
+                in
+                Alcotest.(check int)
+                  ("Local_operator session passes auth check and gets 409 on mismatched imp dir: "
+                   ^ mismatch.body)
+                  409
+                  mismatch.status;
+                Alcotest.(check bool)
+                  "409 reports different configuration directory"
+                  true
+                  (contains ~sub:"a different configuration directory" mismatch.body);
+                let pat_reply =
+                  send
+                    local_browser
+                    router
+                    ~meth:"POST"
+                    ~path:Login_pat_routes.path
+                    ~headers:(("Content-Type", "application/json") :: changing ~csrf:local_csrf ())
+                    ~body:(Authz_local_operator.mcp_pat_issue_body ~expires_at_ms:None)
+                in
+                Alcotest.(check int)
+                  ("Local_operator session issues MCP PAT via HTTP: " ^ pat_reply.body)
+                  200
+                  pat_reply.status;
+                match member "token" pat_reply with
+                | Some (`String raw_tok) ->
+                  (match Authz_credential_token.read raw_tok with
+                   | Authz_credential_token.Pat_token (_ : Authz_credential_token.Pat.t) -> ()
+                   | _ -> Alcotest.failf "expected mpat_ token, got %S" raw_tok)
+                | _ -> Alcotest.failf "PAT response omitted token: %s" pat_reply.body)))))
+  in
+  check_oauth_admin_refused ();
+  check_local_operator_allowed ()
+;;
+
 let () =
   Alcotest.run
     "server_login_http"
@@ -4979,6 +5225,10 @@ let () =
             "play events SSE re-validates and expires Session, PAT, Service, and Player bindings"
             `Quick
             play_events_sse_binding_revocation_and_expiry
+        ; Alcotest.test_case
+            "local-operator setup resume imp directory authorization and MCP PAT issuance"
+            `Quick
+            local_operator_setup_resume_imp_directory_authorization
         ] )
     ]
 ;;

@@ -50,6 +50,13 @@ val write_session
   -> Authz_browser_session.Cookie.t
   -> (string, write_error) result
 
+(** Atomically writes [local-operator.pat] with mode [0600] via
+    [Fs_compat.save_file_atomic_strict_staged]. *)
+val write_pat
+  :  base_path:string
+  -> Authz_credential_token.Pat.t
+  -> (string, write_error) result
+
 type verify_error =
   | Key_absent
   | Key_unreadable of string
@@ -80,6 +87,43 @@ val session_read_error_to_string : session_read_error -> string
 
 (** Owner-checked read of [<base_path>/.masc/auth/local-operator.session]. *)
 val read_session : base_path:string -> (Authz_browser_session.Cookie.t, session_read_error) result
+
+type pat_read_error =
+  | Pat_absent
+  | Pat_unreadable of string
+  | Pat_malformed
+
+val pat_read_error_to_string : pat_read_error -> string
+
+(** Owner-checked read of [<base_path>/.masc/auth/local-operator.pat]. *)
+val read_pat : base_path:string -> (Authz_credential_token.Pat.t, pat_read_error) result
+
+(** Least-privilege non-admin PAT scope issued by [masc mcp-config]:
+    all runtimes, [Direct] channel, and
+    [{Read_state; Invoke_model; Use_tool; Manage_own_keeper}]. *)
+val mcp_pat_scope : Authz_types.Authorization_scope.t
+
+(** Canonical JSON request body for [POST /api/v1/auth/pats] carrying
+    {!mcp_pat_scope} and [expires_at_ms] in the member order required by
+    {!Login_pat_routes}. *)
+val mcp_pat_issue_body : expires_at_ms:int option -> string
+
+type mcp_client =
+  | Env
+  | Codex
+  | Claude_desktop
+
+val mcp_client_of_string : string -> mcp_client option
+
+(** Renders a ready MCP client configuration block carrying a Multi-Account
+    scoped PAT and a token-free [dashboard_url]. *)
+val render_mcp_client_config
+  :  dashboard_url:string
+  -> mcp_url:string
+  -> token_env_var:string
+  -> token:Authz_credential_token.Pat.t
+  -> mcp_client
+  -> string
 
 (** The initial setup plan is owner-readable and contains credential digests
     only. A completed installation returns [None]. *)

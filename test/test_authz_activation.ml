@@ -687,6 +687,158 @@ let auto_bootstrap_fails_closed_when_store_inside_base_path_or_not_fresh () =
      | Ok () | Error _ -> Alcotest.fail "verify_key followed a symlink at .masc/auth"))
 ;;
 
+let local_operator_pat_persistence_and_mcp_scope_config () =
+  with_dirs (fun dirs ->
+    (match Authz_local_operator.read_pat ~base_path:dirs.base with
+     | Error Authz_local_operator.Pat_absent -> ()
+     | Ok _ | Error (Authz_local_operator.Pat_unreadable _ | Authz_local_operator.Pat_malformed) ->
+       Alcotest.fail "fresh workspace must report Pat_absent");
+    match
+      A.auto_bootstrap
+        ~base_path:dirs.base
+        ~config_dir:(Some dirs.config)
+        ~external_store:None
+        ~operator_keepers:[]
+        ~anonymous_mutations:false
+        ~now_ms
+    with
+    | Error error ->
+      Alcotest.failf "auto_bootstrap refused: %s" (A.auto_bootstrap_error_to_string error)
+    | Ok result ->
+      (match Z.open_at_start ~now_ms ~log_path:(log_path dirs) ~store_path:result.A.external_store with
+       | Error err -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string err)
+       | Ok zone ->
+         let pat =
+           match
+             Authz_pat.issue
+               zone
+               ~user_id:result.A.user_id
+               ~draw:(fun () -> "0123456789abcdef0123456789abcdef")
+               ~scope:Authz_local_operator.mcp_pat_scope
+               ~expires_at_ms:None
+           with
+           | Ok pat -> pat
+           | Error err -> Alcotest.failf "mcp_pat_scope issue failed: %s" (Authz_pat.error_to_string err)
+         in
+         let raw_pat = Authz_credential_token.Pat.to_string pat in
+         Alcotest.(check bool) "issued PAT uses mpat_ prefix" true (String.starts_with ~prefix:"mpat_" raw_pat);
+         let pat_file =
+           match Authz_local_operator.write_pat ~base_path:dirs.base pat with
+           | Ok path -> path
+           | Error err -> Alcotest.failf "write_pat failed: %s" (Authz_local_operator.write_error_to_string err)
+         in
+         Alcotest.(check int) "pat file is 0600" 0o600 ((Unix.stat pat_file).Unix.st_perm land 0o777);
+         (match Authz_local_operator.read_pat ~base_path:dirs.base with
+          | Ok loaded ->
+            Alcotest.(check string)
+              "read_pat round-trips token"
+              raw_pat
+              (Authz_credential_token.Pat.to_string loaded)
+          | Error err ->
+            Alcotest.failf "read_pat failed: %s" (Authz_local_operator.pat_read_error_to_string err));
+         let check_issue_body expires_at_ms =
+           let body_str = Authz_local_operator.mcp_pat_issue_body ~expires_at_ms in
+           match Authz_body.of_yojson (Yojson.Safe.from_string body_str) with
+           | Ok (Authz_body.Object [ ("scope", scope_body); ("expires_at_ms", expiry_body) ]) ->
+             (match Authz_scope_body.of_body scope_body with
+              | Ok decoded ->
+                Alcotest.(check bool)
+                  "mcp_pat_issue_body round-trips mcp_pat_scope"
+                  true
+                  (Authz_types.Authorization_scope.equal decoded Authz_local_operator.mcp_pat_scope)
+              | Error err ->
+                Alcotest.failf "mcp_pat_issue_body scope invalid: %s" (Authz_scope_body.error_to_string err));
+             (match expires_at_ms, expiry_body with
+              | None, Authz_body.Null -> ()
+              | Some expected, Authz_body.Int actual ->
+                Alcotest.(check int) "expires_at_ms matches" expected actual
+              | (None | Some _), _ -> Alcotest.fail "unexpected expires_at_ms encoding")
+           | Ok _ | Error _ -> Alcotest.failf "mcp_pat_issue_body malformed: %s" body_str
+         in
+         check_issue_body None;
+         check_issue_body (Some (at_ms + 3_600_000));
+         let trusted =
+           match Z.read zone with
+           | Ok trusted -> trusted
+           | Error err -> Alcotest.failf "zone uncertain: %s" (Z.uncertain_to_string err)
+         in
+         let gate_req =
+           { Masc.Auth_gate.credentials =
+               { Authz_credential_presentation.authorization = [ "Bearer " ^ raw_pat ]
+               ; internal_token = []
+               ; session_cookies = []
+               ; query_credential = false
+               }
+           ; method_ = Authz_browser_request.Safe
+           ; origin = Authz_browser_request.No_origin
+           ; csrf = None
+           }
+         in
+         let check_allowed label access =
+           match Masc.Auth_gate.decide trusted ~now_ms:at_ms access gate_req with
+           | Ok (Masc.Auth_gate.Authenticated _) -> ()
+           | Ok (Masc.Auth_gate.Anonymous | Masc.Auth_gate.Judged_by_route) ->
+             Alcotest.failf "%s: expected Authenticated" label
+           | Error reason ->
+             Alcotest.failf "%s: refused (%s)" label (Masc.Auth_gate.reason_to_string reason)
+         in
+         check_allowed "Read_auth" Masc.Route_access.Read_auth;
+         check_allowed "CanReadState" (Masc.Route_access.Token_permission Masc_domain.CanReadState);
+         check_allowed "CanBroadcast" (Masc.Route_access.Token_permission Masc_domain.CanBroadcast);
+         check_allowed "Manage_own_keeper" Masc.Route_access.Manage_own_keeper;
+         (match
+            Masc.Auth_gate.decide
+              trusted
+              ~now_ms:at_ms
+              (Masc.Route_access.Token_permission Masc_domain.CanAdmin)
+              gate_req
+          with
+          | Error (Masc.Auth_gate.Pat_admin_permission Masc_domain.CanAdmin) -> ()
+          | Ok _ | Error _ -> Alcotest.fail "MCP PAT must never satisfy CanAdmin");
+         Alcotest.(check bool) "env client" true (Authz_local_operator.mcp_client_of_string "env" = Some Authz_local_operator.Env);
+         Alcotest.(check bool) "codex client" true (Authz_local_operator.mcp_client_of_string "codex" = Some Authz_local_operator.Codex);
+         Alcotest.(check bool) "claude-desktop client" true (Authz_local_operator.mcp_client_of_string "claude-desktop" = Some Authz_local_operator.Claude_desktop);
+         Alcotest.(check bool) "unknown client" true (Authz_local_operator.mcp_client_of_string "cursor" = None);
+         let dashboard_url = "http://127.0.0.1:8935/" in
+         let mcp_url = "http://127.0.0.1:8935/mcp" in
+         List.iter
+           (fun client ->
+             let rendered =
+               Authz_local_operator.render_mcp_client_config
+                 ~dashboard_url
+                 ~mcp_url
+                 ~token_env_var:"MASC_TOKEN"
+                 ~token:pat
+                 client
+             in
+             Alcotest.(check bool) "rendered block carries PAT" true (contains ~sub:raw_pat rendered);
+             Alcotest.(check bool) "no ?token= query string" false (contains ~sub:"?token=" rendered);
+             Alcotest.(check bool) "no ?agent= query string" false (contains ~sub:"?agent=" rendered))
+           [ Authz_local_operator.Env
+           ; Authz_local_operator.Codex
+           ; Authz_local_operator.Claude_desktop
+           ];
+         let claude_block =
+           Authz_local_operator.render_mcp_client_config
+             ~dashboard_url
+             ~mcp_url
+             ~token_env_var:"MASC_TOKEN"
+             ~token:pat
+             Authz_local_operator.Claude_desktop
+         in
+         let json_body =
+           match String.index_opt claude_block '\n' with
+           | Some idx -> String.sub claude_block (idx + 1) (String.length claude_block - idx - 1)
+           | None -> claude_block
+         in
+         ignore (Yojson.Safe.from_string json_body : Yojson.Safe.t);
+         write_file pat_file "not-a-valid-pat\n";
+         (match Authz_local_operator.read_pat ~base_path:dirs.base with
+          | Error Authz_local_operator.Pat_malformed -> ()
+          | Ok _ | Error (Authz_local_operator.Pat_absent | Authz_local_operator.Pat_unreadable _) ->
+            Alcotest.fail "malformed PAT file must report Pat_malformed")))
+;;
+
 let () =
   Alcotest.run
     "authz_activation"
@@ -699,6 +851,10 @@ let () =
             "auto_bootstrap provisions Local_operator, keepers, and 0600 files"
             `Quick
             auto_bootstrap_bootstraps_fresh_workspace_with_local_operator
+        ; Alcotest.test_case
+            "local-operator PAT persistence, scope gate, and MCP config rendering"
+            `Quick
+            local_operator_pat_persistence_and_mcp_scope_config
         ; Alcotest.test_case "retry a failed first credential write" `Quick credential_write_retry
         ; Alcotest.test_case "resume the enrolled operator after the initial invite deadline" `Quick resume_initial_admission
         ; Alcotest.test_case "missing credential or revoked enrollment cannot grant" `Quick revoked_or_missing_initial_credential

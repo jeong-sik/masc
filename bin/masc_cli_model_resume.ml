@@ -41,12 +41,11 @@ let response ~expected_imp_directory ~status body =
 
 module Upgrade = Server_upgrade_preparation
 
-(* The private operator token goes only to the server
-   of a single user that the kernel names as lease owner of [base_path] and
-   announcer of [port], asked again right before the POST. The port is read
-   without credentials only for [/health/ready]. *)
-let resume ~expected_imp_directory ~clock ~base_path ~port ~agent =
-  ignore (agent : string);
+(* The local-operator session cookie goes only to the workspace server that the
+   kernel names as lease owner of [base_path] and announcer of [port], asked
+   again right before the POST. The port is read without credentials only for
+   [/health/ready]. *)
+let resume ~expected_imp_directory ~clock ~base_path ~port =
   let refused_with tail sentence = Refused (sentence ^ tail) in
   let not_sent = " The saved model settings were not sent." in
   let root = (Host_config.host ()).base_path_lease_root in
@@ -119,7 +118,7 @@ let resume ~expected_imp_directory ~clock ~base_path ~port ~agent =
   | Ok ((Upgrade.Server_elsewhere _ | Upgrade.Owner_unannounced _) as owner) ->
     refused_with not_sent (Upgrade.owner_sentence ~lease_dir ~base_path ~port owner)
 
-let run ~expected_imp_directory ~base_path ~port ~agent =
+let run ~expected_imp_directory ~base_path ~port =
   try
     let base_path = Unix.realpath base_path in
     let outcome = Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
@@ -128,7 +127,7 @@ let run ~expected_imp_directory ~base_path ~port ~agent =
       Eio_context.set_net (Eio.Stdenv.net env);
       Eio_context.set_clock (Eio.Stdenv.clock env);
       Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
-        resume ~expected_imp_directory ~clock:(Eio.Stdenv.clock env) ~base_path ~port ~agent))) in
+        resume ~expected_imp_directory ~clock:(Eio.Stdenv.clock env) ~base_path ~port))) in
     match outcome with
     | Resumed {exact_output_available} ->
       print_endline "The running workspace has loaded your saved model settings.";

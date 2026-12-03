@@ -70,7 +70,7 @@ let report_server ~outcome changes =
     if List.exists Runtime_setting_set.requires_restart changes
     then print_endline "The running server applies these when it restarts."
 
-let run ~base_path ~port ~agent ~assignments =
+let run ~base_path ~port ~assignments =
   let refuse message = prerr_endline message; 1 in
   match changes_of assignments with
   | Error message -> refuse message
@@ -83,7 +83,7 @@ let run ~base_path ~port ~agent ~assignments =
      | real_base_path ->
        let route =
          Masc_cli_runtime_config_remote.with_client (fun ~clock ->
-           match Masc_cli_runtime_config_remote.find ~clock ~base_path:real_base_path ~port ~agent with
+           match Masc_cli_runtime_config_remote.find ~clock ~base_path:real_base_path ~port with
            | Error message -> `Refused message
            | Ok Masc_cli_runtime_config_remote.No_server -> `Local
            | Ok (Masc_cli_runtime_config_remote.Running_server server) ->

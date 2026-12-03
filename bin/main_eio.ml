@@ -245,63 +245,10 @@ let login_json =
   let doc = "Emit machine-readable JSON instead of text output" in
   Arg.(value & flag & info ["json"] ~doc)
 
-let parse_login_role value =
-  match Masc_domain.agent_role_of_string (String.lowercase_ascii value) with
-  | Ok role -> Ok role
-  | Error msg -> Error (`Msg msg)
-
-let login_role =
+let mcp_config_expiry_hours =
   let doc =
-    "Role for the minted bearer token: admin or worker."
-  in
-  let role_printer fmt role =
-    Format.pp_print_string fmt (Masc_domain.agent_role_to_string role)
-  in
-  let role_conv = Arg.conv (parse_login_role, role_printer) in
-  Arg.(value & opt role_conv Masc_domain.Admin & info ["role"] ~docv:"ROLE" ~doc)
-
-(* One spelling of the workspace's own operator identity for legacy bearer
-   commands ([masc login] / [masc runtime-resume]). *)
-let default_login_agent = Auth_login.local_operator_agent
-
-let login_agent =
-  let doc = "Agent identity bound to the minted bearer token" in
-  Arg.(
-    value
-    & opt string default_login_agent
-    & info ["agent"] ~docv:"AGENT" ~doc)
-
-let login_shell =
-  let doc = "Emit shell export commands only" in
-  Arg.(value & flag & info ["shell"] ~doc)
-
-let login_client_env =
-  let doc =
-    "Env var name your MCP client reads to pick up the minted bearer \
-     token. Required; the server holds no list of \"known\" MCP \
-     clients. Example: MASC_TOKEN or any \
-     operator-chosen name. The value is \
-     rendered verbatim into the shell exports and JSON output."
-  in
-  Arg.(
-    required
-    & opt (some string) None
-    & info ["client-env"] ~docv:"VAR" ~doc)
-
-let login_no_expiry =
-  let doc =
-    "Mint a long-lived token without an [expires_at] field. \
-     Appropriate for long-running local MCP daemons that cannot \
-     easily refresh on expiry. Omit for the default expiring policy."
-  in
-  Arg.(value & flag & info ["no-expiry"] ~doc)
-
-let login_expiry_hours =
-  let doc =
-    "Mint a token that expires this many hours from now, whatever window \
-     the workspace itself uses. For a client that outlives an operator \
-     session but should still lose its bearer eventually. Accepts 1..8760; \
-     cannot be combined with --no-expiry."
+    "Issue a scoped PAT that expires this many hours from now. Accepts \
+     1..8760; cannot be combined with --expiring."
   in
   Arg.(value & opt (some int) None & info ["expiry-hours"] ~docv:"HOURS" ~doc)
 
@@ -1116,249 +1063,6 @@ let run_cmd_exit host port base_path accept_store_quarantine provenance_path pro
       "all build provenance path, SHA-256, device, and inode fields must be provided together\n";
     Cmd.Exit.cli_error
 
-let login_cmd_exit base_path host port agent role client_env no_expiry
-    expiry_hours as_json as_shell =
-  match Auth_login.lifetime_of_flags ~no_expiry ~expiry_hours with
-  | Error message ->
-      Printf.eprintf "login failed: %s\n" message;
-      1
-  | Ok token_lifetime -> (
-  match
-    Auth_login.mint ~base_path ~host ~port ~agent_name:agent ~role
-      ~token_env_var:client_env ~token_lifetime ()
-  with
-  | Error err ->
-      Printf.eprintf "login failed: %s\n" (Masc_domain.masc_error_to_string err);
-      1
-  | Ok report ->
-      let output =
-        if as_shell then
-          Auth_login.render_shell report
-        else if as_json then
-          Auth_login.to_yojson report |> Yojson.Safe.pretty_to_string
-        else
-          Auth_login.render_text report
-      in
-      print_endline output;
-      0)
-
-(* [masc token] — what bearer credentials this workspace holds, and retiring
-   one. Auth.list_credentials and Auth.delete_credential have been here all
-   along with nothing reaching them from a command line, so an operator who
-   wanted to know what tokens existed, or to retire one, edited files under
-   .masc/auth/ by hand. *)
-let token_agent_arg =
-  let doc = "Agent whose credential to retire." in
-  Arg.(required & pos 0 (some string) None & info [] ~docv:"AGENT" ~doc)
-
-let token_list_cmd_exit base_path =
-  let base_path = Env_config.normalize_masc_base_path_input base_path in
-  let creds, failures = Auth.list_credential_results base_path |> List.partition_map
-      (function Ok credential -> Either.Left credential | Error error -> Either.Right error) in
-  let now = Unix.gettimeofday () in
-  if creds = [] && failures = []
-  then print_endline "no credentials in this workspace"
-  else begin
-    List.iter
-      (fun (c : Types_auth.agent_credential) ->
-         let raw_present =
-           Sys.file_exists (Auth.raw_token_file base_path c.agent_name)
-         in
-         print_endline (Auth_token_inventory.row ~now ~raw_present c))
-      (Auth_token_inventory.ordered ~now creds);
-    List.iter (fun error -> print_endline (Auth_token_inventory.error_row error)) failures;
-    let expired = List.length (Auth_token_inventory.expired ~now creds) in
-    Printf.printf
-      "\n%d credential(s), %d expired, %d unreadable.%s\n"
-      (List.length creds)
-      expired
-      (List.length failures)
-      (if expired > 0 then " `masc token prune` removes the expired ones." else "")
-  end;
-  Cmd.Exit.ok
-
-let token_revoke_cmd_exit base_path agent =
-  let base_path = Env_config.normalize_masc_base_path_input base_path in
-  let retired = Auth.with_credential_transaction base_path (fun transaction ->
-    let open Result.Syntax in
-    let* present = Auth.credential_exists_in_transaction transaction agent in
-    if not present then Ok false
-    else Auth.delete_credential_in_transaction transaction agent |> Result.map (fun () -> true))
-    |> Result.join in
-  match retired with
-  | Error error ->
-    Printf.eprintf "cannot retire %S: %s\n" agent (Masc_domain.masc_error_to_string error);
-    Cmd.Exit.some_error
-  | Ok false ->
-    Printf.eprintf
-      "no credential named %S; `masc token list` shows what this workspace holds\n" agent;
-    Cmd.Exit.some_error
-  | Ok true ->
-    let reissue = Printf.sprintf "masc login --agent %s" agent in
-    Printf.printf
-      "retired %s. Its bearer stops validating from the next request; anything \
-       still exporting it needs a new one from `%s`.\n"
-      agent reissue;
-    Cmd.Exit.ok
-
-(* Only expired credentials. Removing one that already authenticates nothing is
-   garbage collection rather than a security decision, which is why this needs
-   no confirmation while [revoke] names its target. *)
-let token_prune_cmd_exit base_path dry_run =
-  let base_path = Env_config.normalize_masc_base_path_input base_path in
-  let now = Unix.gettimeofday () in
-  let mode = if dry_run then Auth_token_prune.Preview else Auth_token_prune.Retire in
-  match Auth_token_prune.run ~base_path ~now ~mode with
-  | Error error ->
-    Printf.eprintf "could not prune credentials: %s\n" (Masc_domain.masc_error_to_string error);
-    Cmd.Exit.some_error
-  | Ok [] ->
-    print_endline "nothing to prune: no expired credentials, no orphaned stubs";
-    Cmd.Exit.ok
-  | Ok entries ->
-    let retired = ref 0 and previewed = ref 0 and failed = ref 0 in
-    List.iter
-      (fun { Auth_token_prune.agent_name; reason; outcome } ->
-         let why = match reason with
-           | Auth_token_prune.Expired -> "expired"
-           | Auth_token_prune.Orphaned_redirect -> "orphaned redirect" in
-         match outcome with
-         | Auth_token_prune.Would_retire ->
-           incr previewed;
-           Printf.printf "would retire %s (%s)\n" agent_name why
-         | Auth_token_prune.Retired ->
-           incr retired;
-           Printf.printf "retired %s (%s)\n" agent_name why
-         | Auth_token_prune.Failed error ->
-           incr failed;
-           Printf.eprintf "could not fully retire %s (%s; some files may already be removed): %s\n"
-             agent_name why (Masc_domain.masc_error_to_string error))
-      entries;
-    (match mode with
-     | Auth_token_prune.Preview -> Printf.printf "%d credential(s) would be retired (--dry-run)\n" !previewed
-     | Auth_token_prune.Retire -> Printf.printf "%d credential(s) retired, %d failed\n" !retired !failed);
-    if !failed = 0 then Cmd.Exit.ok else Cmd.Exit.some_error
-
-let token_cmd =
-  let list_cmd =
-    let doc = "List this workspace's bearer credentials." in
-    Cmd.v (Cmd.info "list" ~doc) Term.(const token_list_cmd_exit $ base_path)
-  in
-  let revoke_cmd =
-    let doc = "Retire one agent's bearer credential." in
-    Cmd.v (Cmd.info "revoke" ~doc)
-      Term.(const token_revoke_cmd_exit $ base_path $ token_agent_arg)
-  in
-  let prune_cmd =
-    let doc = "Retire every expired credential and every orphaned stub." in
-    let dry_run =
-      let doc = "List what would be retired without removing anything." in
-      Arg.(value & flag & info [ "dry-run" ] ~doc)
-    in
-    Cmd.v (Cmd.info "prune" ~doc)
-      Term.(const token_prune_cmd_exit $ base_path $ dry_run)
-  in
-  let doc = "Inspect and retire the workspace's bearer credentials." in
-  let man =
-    [ `S Manpage.s_description
-    ; `P
-        "`masc login` mints a bearer and replaces whatever that agent had, so \
-         minting again is how a token is rotated: the previous one stops \
-         validating. These are the other two halves -- seeing what exists, and \
-         retiring one without minting a replacement."
-    ; `P
-        "The store keeps a SHA-256 of each token, never the token, so a listing \
-         cannot show you a bearer you have lost. What it can show is whether \
-         the raw secret is still on disk at .masc/auth/<agent>.token, which is \
-         the only place it survives a mint."
-    ]
-  in
-  Cmd.group (Cmd.info "token" ~doc ~man)
-    [ list_cmd; revoke_cmd; prune_cmd ]
-
-let oauth_client_id_arg =
-  let doc = "Client id to revoke, as `masc oauth-client list` prints it." in
-  Arg.(required & pos 0 (some string) None & info [] ~docv:"CLIENT_ID" ~doc)
-
-(* A client chose these strings without a credential. Registration refuses
-   control characters, but an older record may still hold one, so it is
-   shown escaped and cannot rewrite the operator's terminal. *)
-let oauth_client_terminal_text value =
-  if Auth_oauth_client_metadata.has_control_character value
-  then String.escaped value
-  else value
-
-let oauth_client_list_cmd_exit base_path =
-  let base_path = Env_config.normalize_masc_base_path_input base_path in
-  let store = Auth_oauth.oauth_store_path base_path in
-  match Auth_oauth.list_clients ~base_path with
-  | Error error ->
-    Printf.eprintf "cannot read OAuth clients: %s\n" (Auth_oauth.show_error error);
-    Cmd.Exit.some_error
-  | Ok None ->
-    Printf.printf "no OAuth store at %s\n" store;
-    Cmd.Exit.ok
-  | Ok (Some listings) ->
-    List.iter
-      (fun { Auth_oauth.client = (client : Auth_oauth.client); live_families } ->
-         Printf.printf "%s  %s  live_token_families=%d  redirect_uris=%s\n"
-           client.client_id
-           (oauth_client_terminal_text
-              (Option.value ~default:"(no name)" client.client_name))
-           live_families
-           (String.concat "," (List.map oauth_client_terminal_text client.redirect_uris)))
-      listings;
-    Printf.printf
-      "%d registered clients stored in %s; this shell's MASC_OAUTH_MAX_CLIENTS \
-       allows %d (the server uses its own environment)\n"
-      (List.length listings)
-      store
-      (Env_config_runtime_services.OAuth.max_clients ());
-    Cmd.Exit.ok
-
-let oauth_client_revoke_cmd_exit base_path client_id =
-  let base_path = Env_config.normalize_masc_base_path_input base_path in
-  match Auth_oauth.revoke_client ~base_path ~client_id with
-  | Error error ->
-    Printf.eprintf "cannot revoke %S: %s\n" client_id (Auth_oauth.show_error error);
-    Cmd.Exit.some_error
-  | Ok None ->
-    Printf.eprintf
-      "no registered client %S in %s; `masc oauth-client list` shows what is stored\n"
-      client_id
-      (Auth_oauth.oauth_store_path base_path);
-    Cmd.Exit.some_error
-  | Ok (Some { Auth_oauth.revoked_families }) ->
-    Printf.printf "revoked %s and %d live token famil%s\n" client_id revoked_families
-      (if revoked_families = 1 then "y" else "ies");
-    Cmd.Exit.ok
-
-let oauth_client_cmd =
-  let list_cmd =
-    let doc = "List the clients Dynamic Client Registration stored." in
-    Cmd.v (Cmd.info "list" ~doc) Term.(const oauth_client_list_cmd_exit $ base_path)
-  in
-  let revoke_cmd =
-    let doc = "Revoke one registered client and every token issued to it." in
-    Cmd.v (Cmd.info "revoke" ~doc)
-      Term.(const oauth_client_revoke_cmd_exit $ base_path $ oauth_client_id_arg)
-  in
-  let doc = "Inspect and release the OAuth clients registered on this workspace." in
-  let man =
-    [ `S Manpage.s_description
-    ; `P
-        "Dynamic Client Registration needs no credential, and the store holds \
-         at most MASC_OAUTH_MAX_CLIENTS clients. Once it is full a new \
-         registration is refused until a client is revoked here. Revoking \
-         revokes the client's open token families first, so its access and \
-         refresh tokens stop working, then deletes its record."
-    ; `P
-        "Clients that sign in with a Client ID Metadata Document (an https \
-         client_id, as Claude Code does) are not stored and do not appear."
-    ]
-  in
-  Cmd.group (Cmd.info "oauth-client" ~doc ~man) [ list_cmd; revoke_cmd ]
-
 let auth_cmd =
   let external_store =
     let doc =
@@ -1587,43 +1291,32 @@ let auth_cmd =
 
 let login_cmd =
   let doc =
-    "Mint a local bearer token, persist its raw token file, and print \
-     dashboard / MCP auth exports. Requires --client-env <VAR> to \
-     name the env var your MCP client reads; the server itself is \
-     client-agnostic."
+    "Verify or exchange the host-local Multi-Account operator session \
+     (.masc/auth/local-operator.session) against this workspace, or \
+     auto-bootstrap a fresh workspace offline, and print dashboard / accounts \
+     / MCP URLs without exposing secret bytes."
   in
   let info = Cmd.info "login" ~doc in
-  Cmd.v info
-    Term.(
-      const login_cmd_exit $ base_path $ host $ port $ login_agent
-      $ login_role $ login_client_env $ login_no_expiry $ login_expiry_hours
-      $ login_json $ login_shell)
+  let run base_path port as_json = Masc_cli_login.login ~base_path ~port ~as_json in
+  Cmd.v info Term.(const run $ base_path $ port $ login_json)
 
-(* One-touch "connect your MCP client". [login] mints and persists the bearer;
-   this reuses that same local mint ([Auth_login.mint], no running server) and
-   wraps the result in a ready client-config block. It exists so a new user
-   pastes one block instead of assembling the URL, the bearer, and the header
-   by hand. The blocks are the two shapes the docs already document
-   (docs/MCP-TEMPLATE.md, README "MCP client setup"): a bearer-env TOML for
-   Codex-style clients, a mcp-remote JSON for Claude Desktop, and the shell
-   exports for anything that reads the token from the environment. *)
-let mcp_config_agent =
-  let doc = "Agent identity bound to the minted bearer token" in
-  Arg.(value & opt string "local-mcp-client" & info ["agent"] ~docv:"AGENT" ~doc)
-
+(* One-touch "connect your MCP client": issues a Multi-Account scoped PAT for
+   the workspace's local operator (online via POST /api/v1/auth/pats when the
+   server runs, or offline via Authz_pat.issue under the BasePath lease when
+   stopped), persists it at 0600 in .masc/auth/local-operator.pat, and wraps it
+   in a ready client-config block. *)
 let mcp_config_client_env =
   let doc =
-    "Env var name your MCP client reads to pick up the bearer token. Rendered \
-     verbatim into the emitted config."
+    "POSIX env var name your MCP client reads to pick up the issued scoped \
+     PAT. Rendered into the emitted config."
   in
   Arg.(value & opt string Env_config_core.client_token_env_key
        & info ["client-env"] ~docv:"VAR" ~doc)
 
 let mcp_config_expiring =
   let doc =
-    "Mint an expiring token instead of a long-lived one. A one-touch client \
-     config defaults to long-lived because a local MCP daemon cannot refresh \
-     on expiry; pass this for a session-scoped bearer."
+    "Issue a 24-hour expiring scoped PAT instead of a non-expiring one. \
+     Cannot be combined with --expiry-hours."
   in
   Arg.(value & flag & info ["expiring"] ~doc)
 
@@ -1634,44 +1327,20 @@ let mcp_config_client =
   in
   Arg.(value & opt string "env" & info ["client"] ~docv:"CLIENT" ~doc)
 
-let mcp_config_cmd_exit base_path host port agent client_env expiring client =
-  match Auth_login.mcp_client_of_string client with
-  | None ->
-      Printf.eprintf
-        "mcp-config: unknown client %S (use env, codex, or claude-desktop)\n"
-        client;
-      2
-  | Some mcp_client -> (
-      match
-        Auth_login.lifetime_of_flags ~no_expiry:(not expiring) ~expiry_hours:None
-      with
-      | Error message ->
-          Printf.eprintf "mcp-config failed: %s\n" message;
-          1
-      | Ok token_lifetime -> (
-          match
-            Auth_login.mint ~base_path ~host ~port ~agent_name:agent
-              ~role:Masc_domain.Worker ~token_env_var:client_env ~token_lifetime
-              ()
-          with
-          | Error err ->
-              Printf.eprintf "mcp-config failed: %s\n"
-                (Masc_domain.masc_error_to_string err);
-              1
-          | Ok report ->
-              print_endline (Auth_login.render_mcp_client_config report mcp_client);
-              0))
-
 let mcp_config_cmd =
   let doc =
-    "Mint a bearer and print a ready MCP client config so a client can connect \
-     without hand-wiring the URL, token, and header."
+    "Issue a Multi-Account scoped PAT and print a ready MCP client config so \
+     a client can connect without hand-wiring the URL, token, and header."
   in
   let info = Cmd.info "mcp-config" ~doc in
+  let run base_path host port client_env expiring expiry_hours client =
+    Masc_cli_login.mcp_config
+      ~base_path ~host ~port ~client_env ~expiring ~expiry_hours ~client
+  in
   Cmd.v info
     Term.(
-      const mcp_config_cmd_exit $ base_path $ host $ port $ mcp_config_agent
-      $ mcp_config_client_env $ mcp_config_expiring $ mcp_config_client)
+      const run $ base_path $ host $ port $ mcp_config_client_env
+      $ mcp_config_expiring $ mcp_config_expiry_hours $ mcp_config_client)
 
 (* `masc` with no subcommand is the product's front door, and the front door is
    the terminal: the TUI is where Keepers are watched and steered, and it starts
@@ -1804,7 +1473,7 @@ let runtime_default_id =
   let doc = "Concrete runtime id to write into [runtime].default" in
   Arg.(required & pos 0 (some string) None & info [] ~docv:"RUNTIME_ID" ~doc)
 
-let runtime_default_set_cmd_exit base_path port agent runtime_id setup_lanes fallback_runtime_ids bind_imp =
+let runtime_default_set_cmd_exit base_path port runtime_id setup_lanes fallback_runtime_ids bind_imp =
   let fail msg = Printf.eprintf "runtime-default-set failed: %s\n" msg; 1 in
   let runtime_config_path = runtime_config_path_for_base_path base_path in
   match
@@ -1845,7 +1514,7 @@ let runtime_default_set_cmd_exit base_path port agent runtime_id setup_lanes fal
     let route =
       Masc_cli_runtime_config_remote.with_client (fun ~clock ->
         match
-          Masc_cli_runtime_config_remote.find ~clock ~base_path:real_base_path ~port ~agent
+          Masc_cli_runtime_config_remote.find ~clock ~base_path:real_base_path ~port
         with
         | Error message -> `Refused message
         | Ok Masc_cli_runtime_config_remote.No_server -> `Local
@@ -1889,7 +1558,7 @@ let runtime_default_set_cmd =
     ~docv:"RUNTIME_ID" ~doc:"Append an enabled runtime to the primary lane in option order. Requires --setup-lanes; internal exact-output lanes stay primary-only.") in
   let bind_imp = Arg.(value & flag & info ["setup-imp"]
     ~doc:"Explicitly select this primary lane for imp, preserving other Keeper assignments. Requires --setup-lanes.") in
-  Cmd.v info Term.(const runtime_default_set_cmd_exit $ base_path $ port $ login_agent $ runtime_default_id $ setup_lanes $ fallback_runtime_ids $ bind_imp)
+  Cmd.v info Term.(const runtime_default_set_cmd_exit $ base_path $ port $ runtime_default_id $ setup_lanes $ fallback_runtime_ids $ bind_imp)
 
 let runtime_wizard_field ~field value =
   if String.exists (Char.equal '\000') value
@@ -2227,11 +1896,11 @@ let browser_lane_setup_cmd =
               with nothing holding the workspace it is written to the file. The server's \
               port is MASC_HTTP_PORT, the workspace's saved port or the default. While \
               the server is still starting, while the workspace is held by a process that \
-              does not announce that port as the server of a single user, or while no \
-              sign-in is stored for --agent (masc login), nothing is set up."
+              does not announce that port, or while no local-operator session is available \
+              (masc login), nothing is set up."
          ])
     Term.(
-      const (fun base_path requested_base_path named_agent modes no_addon
+      const (fun base_path requested_base_path modes no_addon
                   ego_command ego_space ->
         let base_path = Env_config.normalize_masc_base_path_input base_path in
         Masc_cli_browser_lane_setup.run
@@ -2245,16 +1914,9 @@ let browser_lane_setup_cmd =
             (resolve_connection_port requested_base_path None
              |> Result.map Workspace_connection.to_int
              |> Result.map_error Workspace_connection.error_message)
-          ~agent:(Option.value named_agent ~default:default_login_agent)
-          ~agent_named:(Option.is_some named_agent)
           ~modes ~no_addon ~ego_command ~ego_space)
       $ base_path
       $ run_base_path
-      $ Arg.(
-          value
-          & opt (some string) None
-          & info [ "agent" ] ~docv:"AGENT"
-              ~doc:"The sign-in an ego table is saved through the workspace's running server with (masc login --agent). Defaults to local-admin.")
       $ modes
       $ no_addon
       $ ego_command
@@ -2359,7 +2021,7 @@ let voice_local_setup_cmd =
               stops the command."
          ])
     Term.(
-      const (fun base_path requested_base_path cli_port agent voice model list_voices ->
+      const (fun base_path requested_base_path cli_port voice model list_voices ->
         if list_voices then Masc_cli_voice.voice_local_voices_exit ()
         else
           (* Resolved here rather than by the shared [port] term: listing
@@ -2372,11 +2034,10 @@ let voice_local_setup_cmd =
           | Ok port ->
               Masc_cli_voice.voice_local_setup_exit ~runtime_config_path_for_base_path base_path
                 ~port:(Workspace_connection.to_int port)
-                ~agent voice model)
+                voice model)
       $ base_path
       $ run_base_path
       $ port_argument
-      $ login_agent
       $ voice
       $ model
       $ list_voices)
@@ -2445,15 +2106,14 @@ let web_search_setup_cmd =
               environment of the process that starts the server."
          ])
     Term.(
-      const (fun base_path port agent searxng_url provider provider_order fallbacks timeout_sec
+      const (fun base_path port searxng_url provider provider_order fallbacks timeout_sec
                  cache_ttl_sec unset ->
         let base_path = Env_config.normalize_masc_base_path_input base_path in
-        Masc_cli_web_search_setup.run ~base_path ~port ~agent
+        Masc_cli_web_search_setup.run ~base_path ~port
           ~searxng_url ~provider ~provider_order ~fallbacks ~timeout_sec ~cache_ttl_sec
           ~unset)
       $ base_path
       $ port
-      $ login_agent
       $ searxng_url
       $ provider
       $ provider_order
@@ -2487,11 +2147,11 @@ let config_set_cmd =
          ; `P
              "When a server holds the workspace and announces the port, the keys are \
               saved through it: it is the one writer of runtime.toml while it runs, and \
-              it tells its readers. This needs the sign-in masc login keeps. With \
-              nothing holding the workspace, the file is written here. A workspace held \
-              by a process that does not announce the port as the server of a single \
-              user (another port, an account server, a server that announces none) \
-              stops the command, and nothing is written."
+              it tells its readers. This uses the local-operator session kept by \
+              masc login. With nothing holding the workspace, the file is written here. \
+              A workspace held by a process that does not announce the port (another \
+              port, or a server that announces none) stops the command, and nothing is \
+              written."
          ; `P
              "A workspace with no runtime.toml is seeded the way server start seeds \
               it, so a script can set a key before the first start. What a value \
@@ -2499,12 +2159,11 @@ let config_set_cmd =
               when the server starts, not here."
          ])
     Term.(
-      const (fun base_path port agent assignments ->
+      const (fun base_path port assignments ->
         let base_path = Env_config.normalize_masc_base_path_input base_path in
-        Masc_cli_config_set.run ~base_path ~port ~agent ~assignments)
+        Masc_cli_config_set.run ~base_path ~port ~assignments)
       $ base_path
       $ port
-      $ login_agent
       $ assignments)
 
 let config_cmd =
@@ -3381,15 +3040,15 @@ let runtime_setup_render_cmd =
 
 let runtime_setup_inventory_cmd =
   Cmd.v (Cmd.info "runtime-setup-inventory" ~doc:"Read setup choices and their configuration revision together, from the server that holds the workspace and announces the port while there is one.")
-    Term.(const (fun base_path port agent -> Masc_cli_runtime_setup.inventory ~base_path ~port ~agent)
-      $ base_path $ port $ login_agent)
+    Term.(const (fun base_path port -> Masc_cli_runtime_setup.inventory ~base_path ~port)
+      $ base_path $ port)
 
 let runtime_setup_batch_cmd =
   let request = Arg.(required & opt (some string) None & info ["request"] ~doc:"Private setup selection JSON file.") in
   Cmd.v (Cmd.info "runtime-setup-batch" ~doc:"Validate and save the selected runtimes against their original revision.")
-    Term.(const (fun base_path port agent request_path ->
-        Masc_cli_runtime_setup.configure ~base_path ~port ~agent ~request_path)
-      $ base_path $ port $ login_agent $ request)
+    Term.(const (fun base_path port request_path ->
+        Masc_cli_runtime_setup.configure ~base_path ~port ~request_path)
+      $ base_path $ port $ request)
 
 let runtime_discover_models_cmd =
   let spec = Arg.(required & opt (some string) None & info ["spec"]
@@ -3522,7 +3181,7 @@ let setup_cmd_exit base_path port no_tui sandbox_profile microvm_backend network
       Masc_cli_sandbox_image.sandbox_image_ensure_exit ~base_path runtime)
     ~login:(fun () -> ensure_local_operator_login ~base_path ~port)
     ~resume_models:(fun ~expected_imp_directory ->
-      Masc_cli_model_resume.run ~expected_imp_directory ~base_path ~port ~agent:default_login_agent)
+      Masc_cli_model_resume.run ~expected_imp_directory ~base_path ~port)
     ~start_keeper:(fun () ->
       keeper_lifecycle_post ~action:`Boot ~base_path ~host:"127.0.0.1" ~port
         ~keeper_name:"imp"
@@ -3534,10 +3193,10 @@ let setup_preflight_cmd =
   Cmd.v info Term.(const Masc_cli_setup.preflight_cmd_exit $ base_path)
 
 let runtime_resume_cmd =
-  let run base_path port agent =
-    Masc_cli_model_resume.run ~expected_imp_directory:None ~base_path ~port ~agent in
+  let run base_path port =
+    Masc_cli_model_resume.run ~expected_imp_directory:None ~base_path ~port in
   Cmd.v (Cmd.info "runtime-resume" ~doc:"Apply saved model settings to this running workspace after sign-in.")
-    Term.(const run $ base_path $ port $ login_agent)
+    Term.(const run $ base_path $ port)
 
 let antigravity_account_cmd =
   let cli_path = Arg.(value & opt string "agy" & info ["cli-path"] ~docv:"EXECUTABLE") in
@@ -3576,11 +3235,11 @@ let setup_server_cmd =
 
 let setup_stop_owner_cmd =
   let expected_version = Arg.(required & opt (some string) None & info ["expected-version"] ~docv:"VERSION") in
-  let stop base_path port _agent expected_version =
+  let stop base_path port expected_version =
     Masc_cli_owner_upgrade.stop ~base_path ~port ~expected_version
   in
   Cmd.v (Cmd.info "setup-stop-previous-owner" ~doc:"Gracefully stop the authenticated owner selected for workspace upgrade.")
-    Term.(const stop $ base_path $ port $ login_agent $ expected_version)
+    Term.(const stop $ base_path $ port $ expected_version)
 
 let restart_cmd =
   let log_path =
@@ -3588,13 +3247,13 @@ let restart_cmd =
       ~doc:"Append the replacement server's output to $(docv). Defaults to a new \
             masc-start-<UTC time>.log under the workspace's .masc/logs.")
   in
-  let restart base_path port host _agent log_path =
+  let restart base_path port host log_path =
     Masc_cli_restart.run ~base_path ~port ~host ~log_path
   in
   Cmd.v (Cmd.info "restart"
     ~doc:"Ask this workspace's running server to stop gracefully, start the installed build \
           in its place in the background, and wait until it is ready. Nothing is forced down.")
-    Term.(const restart $ base_path $ port $ host $ login_agent $ log_path)
+    Term.(const restart $ base_path $ port $ host $ log_path)
 
 let runtime_client_path_cmd =
   let client = Arg.(required & opt (some Masc_cli_client_path.client_arg) None & info ["client"]
@@ -3892,8 +3551,6 @@ let cmd =
     ; doctor_cmd
     ; sandbox_catalog_cmd
     ; runtime_client_path_cmd
-    ; token_cmd
-    ; oauth_client_cmd
     ; auth_cmd
     ; build_commit_cmd
     ]

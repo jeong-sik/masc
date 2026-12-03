@@ -308,8 +308,6 @@ let run
       ~base_path
       ~runtime_config_path
       ~server_port
-      ~agent
-      ~agent_named
       ~modes:requested
       ~no_addon
       ~ego_command
@@ -322,7 +320,6 @@ let run
       [ "--ego-command", Option.is_some ego_command, [ Ego ]
       ; "--ego-space", Option.is_some ego_space, [ Ego ]
       ; "--no-addon", no_addon, [ Ego ]
-      ; "--agent", agent_named, [ Ego ]
       ]
   with
   | Some message -> refuse message
@@ -363,7 +360,7 @@ let run
               Masc_cli_runtime_config_remote.with_client (fun ~clock ->
                 match
                   Masc_cli_runtime_config_remote.find ~clock ~base_path:real_base_path
-                    ~port:server_port ~agent
+                    ~port:server_port
                 with
                 | Error message -> `Refused message
                 | Ok Masc_cli_runtime_config_remote.No_server -> `Local

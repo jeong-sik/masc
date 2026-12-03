@@ -32,8 +32,7 @@ let voice_setup_path = "/api/v1/voice/setup"
    file is written locally only when nothing holds the lease; any other owner
    stops the command. The port is read without credentials only for
    [/health/ready]. *)
-let find ~clock ~base_path ~port ~agent =
-  ignore (agent : string);
+let find ~clock ~base_path ~port =
   let root = (Host_config.host ()).base_path_lease_root in
   match Upgrade.owner_without_making root ~base_path ~port with
   | Ok Upgrade.Unowned -> Ok No_server

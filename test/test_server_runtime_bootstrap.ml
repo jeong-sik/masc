@@ -5392,7 +5392,7 @@ let test_mcp_transport_requires_explicit_readiness () =
        Alcotest.(check bool) "dashboard rejects delayed owner" true
          (String.starts_with ~prefix:"HTTP/1.1 503" dashboard);
        Alcotest.(check bool) "dashboard error body is explicit" true
-         (String_util.contains_substring dashboard "engine_starting");
+         (String_util.contains_substring dashboard {|"code":"server_booting"|});
        Alcotest.(check bool) "dashboard gives retry hint" true
          (String_util.contains_substring (String.lowercase_ascii dashboard) "retry-after: 1");
        Server_startup_state.mark_state_ready ()

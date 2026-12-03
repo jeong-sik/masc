@@ -2882,9 +2882,9 @@ let dashboard_bridge_rbac_and_sse_matrix () =
           in
           Alcotest.(check int) (label ^ " GET /api/v1/auth/events while engine_state=None is 503") 503 reply.status;
           Alcotest.(check bool)
-            (label ^ " GET /api/v1/auth/events startup error is engine_starting")
+            (label ^ " GET /api/v1/auth/events startup refusal is server_booting")
             true
-            (Option.equal Yojson.Safe.equal (Some (`String "engine_starting")) (member "error" reply)))
+            (Option.equal Yojson.Safe.equal (Some (`String "server_booting")) (member "code" reply)))
         [ "Worker", a_member; "Admin", admin ];
       (* Admin_only RBAC tightening: logs, operator snapshots/digests, and fleet sandbox inventory
          are strictly Admin_only (Worker, PAT, and service credentials all receive 403). *)

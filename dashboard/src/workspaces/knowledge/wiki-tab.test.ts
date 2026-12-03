@@ -659,4 +659,14 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
     expect(labels).toContain('+ 새 페이지')
     expect(labels.some((label) => label.includes('CAS 편집'))).toBe(true)
   })
+
+  it('opens a shared Wiki page without showing editor or unsupported diagnostics', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' })
+    await openKnowledge('wiki')
+
+    expect(container.textContent).toContain('Body content for page A.')
+    expect(buttonLabels().some((label) => label.includes('새 페이지') || label.includes('CAS 편집'))).toBe(false)
+    expect(viewOptions()).toEqual(['pages'])
+    expect(requested.some((url) => /\/api\/v1\/wiki\/(lint|log)(?:\?|$)/.test(url))).toBe(false)
+  })
 })

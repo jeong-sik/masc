@@ -82,6 +82,27 @@ afterEach(() => {
 })
 
 describe('<DocumentPreviewCard>', () => {
+  it('downloads the original shared document without using rendition, draft, or HWP edit', async () => {
+    authSession.value = { ...makeSignedInSession({ role: 'admin' }), contentAccess: 'shared_read_only' }
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    vi.stubGlobal('URL', Object.assign(URL, {
+      createObjectURL: vi.fn(() => 'blob:shared-document'),
+      revokeObjectURL: vi.fn(),
+    }))
+    const attachment = makeDocAttachment({ filename: 'shared.hwpx', mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwpx })
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response('document bytes', { status: 200 }))
+    const view = render(html`<${DocumentPreviewCard} attachment=${attachment} fetchImpl=${fetchMock} />`)
+
+    expect(view.queryByRole('button', { name: '페이지 보기' })).toBeNull()
+    expect(view.queryByTestId('dpv-import-draft-btn')).toBeNull()
+    expect(view.queryByTestId('dpv-edit-hwp-btn')).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    fireEvent.click(view.getByRole('button', { name: '원본 다운로드' }))
+    await waitFor(() => expect(view.queryByRole('button', { name: '원본 다운로드' })).not.toBeNull())
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([`${window.location.origin}${ATT_URL}?download=1`])
+  })
+
   it('fetches /rendition + /pages/1?max_px=320 thumbnail, shows format badge & page count, and opens viewer on click', async () => {
     const requestedUrls: string[] = []
     const fetchMock = vi.fn<typeof fetch>(async (input) => {

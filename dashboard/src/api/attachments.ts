@@ -17,6 +17,7 @@ import {
   currentSessionEpoch,
   getActiveCsrfToken,
   isEpochCurrent,
+  isSharedWorkspaceReadOnly,
   refreshSessionCsrf,
   resolveWorkspaceUrl,
   sessionEpoch,
@@ -390,6 +391,15 @@ export async function uploadAttachment(
   file: File | Blob,
   opts: UploadAttachmentOptions = {},
 ): Promise<Result<AttachmentRef, ApiError>> {
+  if (isSharedWorkspaceReadOnly(authSession.peek())) {
+    return err({
+      kind: 'forbidden',
+      status: null,
+      code: 'shared_workspace_read_only',
+      message: '공유 콘텐츠의 첨부는 읽기 전용입니다.',
+      retryable: false,
+    })
+  }
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch
   const startEpoch = currentSessionEpoch()
   if (opts.signal?.aborted) {

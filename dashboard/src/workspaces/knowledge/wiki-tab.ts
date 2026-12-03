@@ -17,8 +17,9 @@ import { MarkdownContent, type LinkRewrite } from '../../components/common/markd
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   authSession,
-  canAccessAdmin,
   canAccessMemberWorkspace,
+  canManageWorkspaceContent,
+  isSharedWorkspaceReadOnly,
   currentSessionEpoch,
   isEpochCurrent,
   sessionEpoch,
@@ -356,9 +357,11 @@ export function WikiTab(props: WorkspaceViewProps) {
   const session = authSession.value
   const epoch = sessionEpoch.value
   const canReadMember = canAccessMemberWorkspace(session)
-  const editLocked = !canAccessAdmin(session)
+  const canReadDiagnostics = canReadMember && !isSharedWorkspaceReadOnly(session)
+  const editLocked = !canManageWorkspaceContent(session)
   const canUploadAttachments = !editLocked
-  const [leftView, setLeftView] = useState<WikiLeftView>('pages')
+  const [requestedLeftView, setLeftView] = useState<WikiLeftView>('pages')
+  const leftView = canReadDiagnostics ? requestedLeftView : 'pages'
   const [wikiIndex, setWikiIndex] = useState<WikiIndexData | null>(null)
   const lintObs = resourceCache.observe<WikiLintData>('kn:wiki:lint').value
   const logObs = resourceCache.observe<WikiLogData>('kn:wiki:log').value
@@ -575,7 +578,8 @@ export function WikiTab(props: WorkspaceViewProps) {
   }, [pickerReadsAllPages, loadIndex])
 
   const loadLint = useCallback((reason: 'mount' | 'manual') => {
-    if (!canAccessMemberWorkspace(authSession.peek())) return
+    const currentSession = authSession.peek()
+    if (!canAccessMemberWorkspace(currentSession) || isSharedWorkspaceReadOnly(currentSession)) return
     void resourceCache.fetch(
       'kn:wiki:lint',
       (signal) => apiGetV2<WikiLintData>('/api/v1/wiki/lint', { signal, decode: decodeWikiLintData }),
@@ -583,7 +587,8 @@ export function WikiTab(props: WorkspaceViewProps) {
     )
   }, [])
   const loadLog = useCallback((reason: 'mount' | 'manual') => {
-    if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
+    const currentSession = authSession.peek()
+    if (!canAccessMemberWorkspace(currentSession) || isSharedWorkspaceReadOnly(currentSession)) return Promise.resolve(undefined)
     return resourceCache.fetch(
       'kn:wiki:log',
       (signal) => apiGetV2<WikiLogData>('/api/v1/wiki/log?limit=100', { signal, decode: decodeWikiLogData }),
@@ -763,7 +768,7 @@ export function WikiTab(props: WorkspaceViewProps) {
   const refreshByHand = () => loadIndex('manual')
 
   const startEdit = (page: WikiPageData) => {
-    if (editLocked) return
+    if (!canManageWorkspaceContent(authSession.peek())) return
     const { summary, source } = page.frontmatter
     if (summary === null || source === null) {
       setSaveFeedback({ kind: 'err', message: '이 응답에는 summary 와 source 가 없어 편집할 수 없습니다.' })
@@ -783,7 +788,7 @@ export function WikiTab(props: WorkspaceViewProps) {
   }
 
   const startNewPage = () => {
-    if (editLocked) return
+    if (!canManageWorkspaceContent(authSession.peek())) return
     resetUploadUi()
     setSaveFeedback(null)
     if (newPageDraftRef.current === null) {
@@ -815,7 +820,7 @@ export function WikiTab(props: WorkspaceViewProps) {
   }
 
   const submitSave = async (overrideCas?: { sha256: string; revision: number }) => {
-    if (editLocked || savingRef.current) return
+    if (!canManageWorkspaceContent(authSession.peek()) || savingRef.current) return
     const wasCreatingNew = creatingNewRef.current
     const draftSlugKey = wasCreatingNew ? null : selectedSlugRef.current
     const draft = wasCreatingNew
@@ -985,8 +990,8 @@ export function WikiTab(props: WorkspaceViewProps) {
         <select class="ap-select" aria-label="Wiki 보기" value=${leftView}
           onChange=${(event: Event) => setLeftView((event.currentTarget as HTMLSelectElement).value as WikiLeftView)}>
           <option value="pages">Pages (${pageCount})</option>
-          <option value="lint">Lint (${wikiIndex?.lint.total_findings ?? (loading ? '…' : '—')})</option>
-          <option value="log">Log</option>
+          ${canReadDiagnostics && html`<option value="lint">Lint (${wikiIndex?.lint.total_findings ?? (loading ? '…' : '—')})</option>`}
+          ${canReadDiagnostics && html`<option value="log">Log</option>`}
         </select>
         <div class="kn-actions">
           ${!editLocked && html`<button type="button" class="btn-primary" data-opens-detail onClick=${startNewPage}>+ 새 페이지</button>`}

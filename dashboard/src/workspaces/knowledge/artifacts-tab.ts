@@ -35,8 +35,8 @@ import {
 import type { PublishedArtifact } from '../../api/published-artifacts'
 import {
   authSession,
-  canAccessAdmin,
   canAccessMemberWorkspace,
+  canManageWorkspaceContent,
   currentSessionEpoch,
   isEpochCurrent,
   sessionEpoch,
@@ -174,7 +174,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const epoch = sessionEpoch.value
   const routeQuery = currentRoute.value.query
   const canListArtifacts = canAccessMemberWorkspace(session)
-  const canManageArtifacts = canAccessAdmin(session)
+  const canManageArtifacts = canManageWorkspaceContent(session)
   const canImportDraft = canManageArtifacts
   const [bundle, setBundle] = useState<ArtifactListBundle>({ artifacts: [], diagnostics: [] })
   const [loading, setLoading] = useState(true)
@@ -267,7 +267,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const loadChecks = useCallback(async () => {
     checksAbortRef.current?.abort()
     const curSession = authSession.peek()
-    if (!canAccessAdmin(curSession)) {
+    if (!canManageWorkspaceContent(curSession)) {
       setChecksList(null)
       return
     }
@@ -417,7 +417,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   }, [checksList])
 
   const toggleCheck = useCallback(async (item: PublishedArtifactItem) => {
-    if (!canAccessAdmin(authSession.peek()) || !checksList || !item.sha256) return
+    if (!canManageWorkspaceContent(authSession.peek()) || !checksList || !item.sha256) return
     const state = resolveArtifactCheck(toPublishedArtifactWire(item), checksList)
     if (state.kind !== 'known') {
       pushShellToast(state.message, 'warning')
@@ -575,7 +575,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const runImportByAttachmentId = useCallback(
     async (attachmentId: string, explicitTitle?: string) => {
       const curSession = authSession.peek()
-      if (!canAccessAdmin(curSession)) return
+      if (!canManageWorkspaceContent(curSession)) return
       const trimmedId = attachmentId.trim()
       if (!trimmedId) {
         setImportNotice({ kind: 'error', message: '가져올 첨부 ID(att_...)를 입력하거나 문서 파일을 선택하세요.' })
@@ -635,7 +635,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       input.value = ''
       if (!file) return
       const curSession = authSession.peek()
-      if (!canAccessAdmin(curSession)) return
+      if (!canManageWorkspaceContent(curSession)) return
       setImportingDoc(true)
       setImportNotice(null)
       const uploaded = await uploadAttachment(file, {

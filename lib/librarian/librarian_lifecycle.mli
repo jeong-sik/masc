@@ -51,6 +51,9 @@ type world_promotion_source =
   ; fact_version : string
   ; turn_refs : Ids.Turn_ref.t list
     (** Exact retained source units available when the promotion was committed. *)
+  ; formation : Keeper_memory_formation_proof.t option
+    (** A verified source view committed with the promotion. [None] means
+        the formation was unproved or the receipt predates captured proofs. *)
   }
 
 type world_promotion_receipt =

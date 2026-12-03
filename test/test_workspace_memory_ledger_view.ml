@@ -370,7 +370,8 @@ let test_world_history_ends_and_writer_are_retained () = with_base (fun base_pat
     { question_id; snapshot_sha256 = Digest.digest_of_bytes "snapshot"; snapshot_revision = 8
     ; journal_seq = 9; journal_basis = Digest.digest_of_bytes "basis"
     ; journal_after = Digest.digest_of_bytes "after"; effect_index = 0
-    ; sources = [{ memory_id; fact_version = "sha256:" ^ String.make 64 'b'; turn_refs = [] }]
+    ; sources =
+        [{ memory_id; fact_version = "sha256:" ^ String.make 64 'b'; turn_refs = []; formation = None }]
     } in
   let promotion : Masc.Librarian_lifecycle.world_promotion =
     { source_fact_ids = [memory_id]; claim = "shared observation"

@@ -131,6 +131,7 @@ type world_promotion_source =
   { memory_id : string
   ; fact_version : string
   ; turn_refs : Ids.Turn_ref.t list
+  ; formation : Keeper_memory_formation_proof.t option
   }
 
 type world_promotion_receipt =
@@ -164,16 +165,21 @@ let f_sources = "sources"
 let f_memory_id = "memory_id"
 let f_fact_version = "fact_version"
 let f_turn_refs = "turn_refs"
+let f_formation = "formation"
 let f_receipt = "receipt"
 
 let world_promotion_receipt_to_json (receipt : world_promotion_receipt) =
   let digest (value : Digest.digest) = `String (value :> string) in
   let source (value : world_promotion_source) =
-    `Assoc
+    let fields =
       [ f_memory_id, `String value.memory_id
       ; f_fact_version, `String value.fact_version
       ; f_turn_refs, `List (List.map Ids.Turn_ref.to_yojson value.turn_refs)
       ]
+    in
+    match value.formation with
+    | None -> `Assoc fields
+    | Some proof -> `Assoc ((f_formation, Keeper_memory_formation_proof.to_json proof) :: fields)
   in
   `Assoc
     [ f_question_id, `List [ `String receipt.question_id.front; `String receipt.question_id.back ]
@@ -195,7 +201,11 @@ let ordinary_id_field name fields =
 
 let world_promotion_source_of_json = function
   | `Assoc fields ->
-    let* () = exact_field_names_result [ f_memory_id; f_fact_version; f_turn_refs ] fields in
+    let formation = List.assoc_opt f_formation fields in
+    let names = [ f_memory_id; f_fact_version; f_turn_refs ] in
+    let* () =
+      exact_field_names_result (if Option.is_some formation then f_formation :: names else names) fields
+    in
     let* memory_id = ordinary_id_field f_memory_id fields in
     let* fact_version = ordinary_id_field f_fact_version fields in
     let* turn_refs = wire_list_field f_turn_refs fields in
@@ -209,7 +219,16 @@ let world_promotion_source_of_json = function
         wire_at_element f_turn_refs index (wire_here Expected_string)
     in
     let* turn_refs = parse_refs 0 [] turn_refs in
-    Ok { memory_id; fact_version; turn_refs }
+    let* formation =
+      match formation with
+      | None -> Ok None
+      | Some raw ->
+        let* proof = wire_at (Wire_field f_formation) (Keeper_memory_formation_proof.of_json raw) in
+        if String.equal (memory_id_of_claim proof.claim) memory_id then Ok (Some proof)
+        else wire_fail [Wire_field f_formation; Wire_field wire_field_claim]
+            (Unknown_token "source claim does not match its memory ID")
+    in
+    Ok { memory_id; fact_version; turn_refs; formation }
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     wire_here Expected_object
 ;;

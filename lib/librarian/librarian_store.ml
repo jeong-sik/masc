@@ -338,30 +338,28 @@ let promotion_question ~id ~basis =
   Option.map (fun shown -> { question_id = id; snapshot_sha256 = basis; shown })
 ;;
 
-let promotion_turns location ~snapshot_sha256 ~snapshot_revision facts =
-  let turns = Hashtbl.create (List.length facts) in
+let promotion_formations location ~snapshot_sha256 ~snapshot_revision facts =
+  (* Molt can replace the active journal immediately after this commit. Save
+     the verified projection with the same promotion as its snapshot identity. *)
+  let proofs = Hashtbl.create (List.length facts) in
   let proven =
     Keeper_memory_formation.resolve_many
       ~keepers_dir:location.memory_dir ~turns_dir:location.turns_dir
       ~keeper_id:location.keeper_id ~facts ~snapshot_sha256 ~snapshot_revision
   in
   let add fact = function
-    | Some _, Ok (formation : Keeper_memory_formation.t) ->
-      let seen = Hashtbl.create 8 in
-      let turn_refs =
-        List.concat_map (fun (event : Keeper_memory_formation.event) ->
-          List.filter_map (function
-            | Keeper_memory_formation.Turn turn_ref ->
-              let id = Ids.Turn_ref.to_string turn_ref in
-              if Hashtbl.mem seen id then None
-              else (Hashtbl.add seen id (); Some turn_ref)
-            | Reset _ | Unit_unavailable -> None) event.units) formation.events
+    | Some claim, Ok formation ->
+      let proof : Keeper_memory_formation_proof.t =
+        { claim
+        ; coverage = Keeper_memory_formation.proof_coverage formation
+        ; events = List.map Keeper_memory_formation.proof_event formation.events
+        }
       in
-      Hashtbl.add turns fact turn_refs
+      Hashtbl.add proofs fact proof
     | None, _ | Some _, Error _ -> ()
   in
   List.iter2 add facts proven;
-  turns
+  proofs
 ;;
 
 let stamp_promotions location question (line : Log.commit) =
@@ -392,14 +390,24 @@ let stamp_promotions location question (line : Log.commit) =
           promotion, find_sources promotion.source_fact_ids) promotions in
         let facts = List.concat_map (fun (_, sources) -> Option.value ~default:[] sources) selected
           |> List.sort_uniq Stdlib.compare in
-        let turns = promotion_turns location ~snapshot_sha256 ~snapshot_revision:shown.snapshot_revision facts in
+        let formations =
+          promotion_formations location ~snapshot_sha256 ~snapshot_revision:shown.snapshot_revision facts
+        in
         List.mapi (fun effect_index ((promotion : Librarian_lifecycle.world_promotion), proven) ->
           let receipt =
             match proven with
             | Some (_ :: _ as proven) ->
               let sources = List.map (fun ((memory_id, fact_version) as fact) ->
-                let turn_refs = Option.value ~default:[] (Hashtbl.find_opt turns fact) in
-                ({ memory_id; fact_version; turn_refs } : Librarian_lifecycle.world_promotion_source)) proven in
+                let formation = Hashtbl.find_opt formations fact in
+                let turn_refs =
+                  Option.fold ~none:[] ~some:(fun (proof : Keeper_memory_formation_proof.t) ->
+                    List.concat_map (fun (event : Keeper_memory_formation_proof.event) -> event.turn_refs)
+                      proof.events
+                    |> List.sort_uniq (fun a b ->
+                      String.compare (Ids.Turn_ref.to_string a) (Ids.Turn_ref.to_string b))) formation
+                in
+                ({ memory_id; fact_version; turn_refs; formation }
+                  : Librarian_lifecycle.world_promotion_source)) proven in
               Some
                 ({ question_id
                  ; snapshot_sha256

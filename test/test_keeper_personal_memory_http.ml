@@ -1592,6 +1592,11 @@ let test_automatic_world_recall () =
     | Some version -> version
     | None -> fail "ordinary source version is missing" in
   let pinned_ref = Ids.Turn_ref.make ~trace_id:"original-contributor-chat" ~absolute_turn:1 in
+  let formation : Keeper_memory_formation_proof.t =
+    { claim = source_claim; coverage = Complete
+    ; events = [{ kind = Materialized; at = ordinary.first_seen; turn_refs = [pinned_ref] }]
+    }
+  in
   let question_id =
     match Librarian_question_id.of_halves ~front:(String.make 32 'c') ~back:(String.make 32 'd') with
     | Some id -> id
@@ -1600,7 +1605,7 @@ let test_automatic_world_recall () =
     { question_id; snapshot_sha256; snapshot_revision = snapshot.revision
     ; journal_seq = 3; journal_basis = Digest.digest_of_bytes "basis"
     ; journal_after = Digest.digest_of_bytes "after"; effect_index = 0
-    ; sources = [{ memory_id; fact_version; turn_refs = [pinned_ref] }] }
+    ; sources = [{ memory_id; fact_version; turn_refs = [pinned_ref]; formation = Some formation }] }
   in
   let promotion : Librarian_lifecycle.world_promotion =
     { source_fact_ids = [memory_id]; claim; category = Types.Fact; facets = []; scope
@@ -1633,6 +1638,8 @@ let test_automatic_world_recall () =
   let timeline = read_history 9 in
   check string "a real automatic selection has complete history" "complete"
     (timeline |> member "status" |> to_string);
+  check bool "World history keeps the local source claim private" false
+    (contains ~needle:source_claim (Yojson.Safe.to_string timeline));
   let events = timeline |> member "events" |> to_list in
   check (list int) "the writes retain both exact versions"
     [ first.updated_seq; second.updated_seq ]
@@ -1674,11 +1681,28 @@ let test_automatic_world_recall () =
     | [] | _ :: _ :: _ -> fail "expected one private source fact" in
   check string "the exact source memory version is retained" fact_version
     (resolved |> member "fact_version" |> to_string);
-  check string "the source claim comes from replay of the exact local version" source_claim
+  check string "the source claim comes from the proved local version" source_claim
     (resolved |> member "claim" |> to_string);
   check (list string) "exact turn references pinned at promotion remain available"
     [Ids.Turn_ref.to_string pinned_ref]
     (resolved |> member "source_turn_refs" |> to_list |> List.map to_string);
+  remember_memory config ~name:contributor ~claim:"a later inspection added a new constraint"
+    ~basis:(Types.Observed Types.Transcript);
+  let turns_dir = Workspace.keepers_runtime_dir config in
+  let store = require_ok (fun _ -> "read contributor memory store")
+      (Librarian_store.boot ~memory_dir:keepers_dir ~turns_dir ~keeper_id:contributor ~at:105.) in
+  ignore (require_ok (fun _ -> "compact contributor memory store")
+      (Librarian_store.compact_log store ~at:106.) : Librarian_store.t * int);
+  (match Keeper_memory_formation.resolve_many ~keepers_dir ~turns_dir ~keeper_id:contributor
+      ~facts:[memory_id, fact_version] ~snapshot_sha256 ~snapshot_revision:snapshot.revision with
+   | [None, Error Keeper_memory_formation.Snapshot_not_retained] -> ()
+   | [] | _ :: _ -> fail "the active journal still retains the question snapshot");
+  let status, after = get ~router ~headers:admin (source 9 fact.fact_id first.updated_seq) in
+  check int "promotion source remains available after real journal compaction" 200 status;
+  check bool "source claim, coverage, events, and turn links survive together" true
+    (Yojson.Safe.equal payload (json_body after));
+  check_status "compaction does not reveal another Keeper's source" admin
+    (source 9 fact.fact_id second.updated_seq) 404;
   let mismatched = read_history 10 in
   check string "the sequence of a different revision cannot supply the timeline" "unavailable"
     (mismatched |> member "status" |> to_string);

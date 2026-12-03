@@ -316,40 +316,10 @@ let read_world_fact ~config ~keeper ~turn_ref ~index =
   | None, _ | Some _, None -> Error Not_found
 ;;
 
-let formation_event_json (event : Formation.event) =
-  let kind = match event.kind with
-    | Materialized -> "recorded"
-    | Revised -> "revised"
-    | Merged -> "merged"
-    | Reobserved -> "confirmed"
-  in
-  let turns =
-    List.filter_map (function
-      | Formation.Turn turn -> Some (Ids.Turn_ref.to_string turn)
-      | Formation.Reset _ | Formation.Unit_unavailable -> None)
-      event.units
-    |> List.sort_uniq String.compare
-  in
-  `Assoc
-    [ "kind", `String kind
-    ; "at_unix", `Float event.at
-    ; "turn_refs", `List (List.map (fun turn -> `String turn) turns)
-    ]
-;;
+module Proof = Keeper_memory_formation_proof
 
-let formation_status (formation : Formation.t) =
-  match formation.coverage with
-  | Before_retained_history | After_adoption | After_journal_gap -> "partial"
-  | Retained ->
-    if List.exists
-         (fun (event : Formation.event) ->
-            List.exists (function
-              | Formation.Unit_unavailable -> true
-              | Formation.Turn _ | Formation.Reset _ -> false) event.units)
-         formation.events
-    then "partial"
-    else "complete"
-;;
+let formation_event_json event = Proof.event_to_json (Formation.proof_event event)
+let formation_status formation = Proof.coverage_to_string (Formation.proof_coverage formation)
 
 let response_json lookup ~status events =
   `Assoc
@@ -415,12 +385,7 @@ let verify_automatic_capture ~config ~keeper ~turn_ref ~index =
   | None, _ | Some _, None -> Error Not_found
 ;;
 
-let automatic_fact_json ?source_turn_refs (memory_id, fact_version) (claim, formation) =
-  let status, events =
-    match formation with
-    | Ok formation -> formation_status formation, List.map formation_event_json formation.events
-    | Error _ -> "unavailable", []
-  in
+let source_fact_json ?source_turn_refs (memory_id, fact_version) ~claim ~status ~events =
   let fields =
     [ "memory_id", `String memory_id
     ; "fact_version", `String fact_version
@@ -432,6 +397,15 @@ let automatic_fact_json ?source_turn_refs (memory_id, fact_version) (claim, form
   match source_turn_refs with
   | None -> `Assoc fields
   | Some refs -> `Assoc (fields @ [ "source_turn_refs", `List (List.map Ids.Turn_ref.to_yojson refs) ])
+;;
+
+let automatic_fact_json ?source_turn_refs identity (claim, formation) =
+  let status, events =
+    match formation with
+    | Ok formation -> formation_status formation, List.map formation_event_json formation.events
+    | Error _ -> "unavailable", []
+  in
+  source_fact_json ?source_turn_refs identity ~claim ~status ~events
 ;;
 
 let read_automatic ~(config : Workspace.config) ~keeper ~turn_ref ~index =
@@ -543,9 +517,11 @@ let read_world_source ~(config : Workspace.config) ~turn_ref ~index ~can_read_so
   match source with
   | None -> Error Not_found
   | Some (keeper, receipt) ->
-    let facts = List.map
+    let facts = List.filter_map
         (fun (source : Librarian_lifecycle.world_promotion_source) ->
-           source.memory_id, source.fact_version)
+           match source.formation with
+           | Some _ -> None
+           | None -> Some (source.memory_id, source.fact_version))
         receipt.sources in
     let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
     let turns_dir = Workspace.keepers_runtime_dir config in
@@ -555,17 +531,27 @@ let read_world_source ~(config : Workspace.config) ~turn_ref ~index ~can_read_so
     in
     if List.length facts <> List.length resolved then Error Unavailable
     else
+      let by_fact = List.combine facts resolved in
+      let source_json (source : Librarian_lifecycle.world_promotion_source) =
+        let identity = source.memory_id, source.fact_version in
+        let source_turn_refs = source.turn_refs in
+        match source.formation with
+        | Some proof ->
+          source_fact_json ~source_turn_refs identity ~claim:(Some proof.claim)
+            ~status:(Proof.coverage_to_string proof.coverage)
+            ~events:(List.map Proof.event_to_json proof.events)
+        | None ->
+          let result = Option.value (List.assoc_opt identity by_fact)
+              ~default:(None, Error Formation.Fact_version_unproved) in
+          automatic_fact_json ~source_turn_refs identity result
+      in
       Ok (world_capture_json ~schema:"masc.reply-world-promotion-source.v1" ~turn_ref ~index
         [ "fact_id", `String fact.fact_id
         ; "revision", `Int fact.revision
         ; "updated_seq", `Int fact.updated_seq
         ; "event_seq", `Int event_seq
         ; "keeper_id", `String keeper
-        ; "facts", `List (List.map2
-            (fun (source : Librarian_lifecycle.world_promotion_source) formation ->
-              automatic_fact_json ~source_turn_refs:source.turn_refs
-                (source.memory_id, source.fact_version) formation)
-            receipt.sources resolved)
+        ; "facts", `List (List.map source_json receipt.sources)
         ])
 ;;
 

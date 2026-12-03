@@ -8,14 +8,16 @@
 (** Why a request got no answer value. *)
 type request_failure =
   | Answered_error of string
-      (** The server answered with a JSON-RPC error; the text is the one
+      (** The server answered without a result: a JSON-RPC error, or a reply
+          with neither a result nor a well-formed error. The text is the one
           {!Lsp_jsonrpc} reads from that answer. *)
   | Disconnected of
       { lang_id : string
       ; reason : string  (** why the response reader stopped *)
       }
-      (** The server's stdout ended, or could not be read, before the answer
-          came. *)
+      (** The response reader stopped before the answer came: the server's
+          stdout ended, held output that could not be read, or the reader
+          was cancelled. *)
 
 (** The text a client is shown. [Disconnected] reads
     ["LSP process <lang_id> disconnected: <reason>"]. *)

@@ -419,10 +419,10 @@ let test_analysis_process_exit () = with_analysis_server (fun sw pool root path 
   ignore (analysis_control pool root "proof/check");
   Lsp_workspace_pool.notify pool ~language:Lsp_process_manager.Python ~workspace_root:root
     ~method_:"proof/crash" ~params:(`Assoc []) |> pool_result;
-  check bool "an exited server fails the waiting read as an exit" true
+  check bool "an exited server fails the waiting read as a disconnect" true
     (match Eio.Promise.await query with
      | Ok (Error (Lsp_questions.Server (Lsp_workspace_pool.Server_failed
-         { failure = Lsp_workspace_pool.Server_exited _; _ }))) -> true
+         { failure = Lsp_workspace_pool.Server_disconnected _; _ }))) -> true
      | Ok (Error (Lsp_questions.Server (Lsp_workspace_pool.Server_failed
          { failure = Lsp_workspace_pool.(Server_not_started _ | Request_timed_out _
                                     | Server_answered_error _); _ }
@@ -433,7 +433,7 @@ let test_analysis_process_exit () = with_analysis_server (fun sw pool root path 
 
 (* A JSON-RPC error answer is an answer: the server is still there, so the
    failure names the answer and the next question goes to the same process. *)
-let test_error_answer_is_not_an_exit () = with_analysis_server (fun _sw pool root _path ->
+let test_error_answer_is_not_a_disconnect () = with_analysis_server (fun _sw pool root _path ->
   let before=Lsp_workspace_pool.ensure pool ~language:Lsp_process_manager.Python
       ~workspace_root:root |> pool_result in
   check bool "an error answer is reported as the server's answer" true
@@ -443,13 +443,29 @@ let test_error_answer_is_not_an_exit () = with_analysis_server (fun _sw pool roo
          { failure = Lsp_workspace_pool.Server_answered_error _; _ }) -> true
      | Error (Lsp_workspace_pool.Server_failed
          { failure = Lsp_workspace_pool.(Server_not_started _ | Request_timed_out _
-                                    | Server_exited _); _ }
+                                    | Server_disconnected _); _ }
              | Lsp_workspace_pool.Server_unavailable _)
      | Ok _ -> false);
   ignore (analysis_control pool root "proof/state");
   let after=Lsp_workspace_pool.ensure pool ~language:Lsp_process_manager.Python
       ~workspace_root:root |> pool_result in
   check bool "the server that answered with an error keeps serving" true (before == after))
+;;
+
+(* The request itself is pending when the server's stdout ends: the server
+   reads it and exits without an answer. The router's reader rejects it, and
+   the pool names that a disconnect, not an answer. *)
+let test_unanswered_request_ends_as_a_disconnect () = with_analysis_server (fun _sw pool root _path ->
+  check bool "a request the server left unanswered ends as a disconnect" true
+    (match Lsp_workspace_pool.ask pool ~language:Lsp_process_manager.Python
+             ~workspace_root:root ~method_:"proof/crash" ~params:(`Assoc []) with
+     | Error (Lsp_workspace_pool.Server_failed
+         { failure = Lsp_workspace_pool.Server_disconnected _; _ }) -> true
+     | Error (Lsp_workspace_pool.Server_failed
+         { failure = Lsp_workspace_pool.(Server_not_started _ | Request_timed_out _
+                                    | Server_answered_error _); _ }
+             | Lsp_workspace_pool.Server_unavailable _)
+     | Ok _ -> false))
 ;;
 
 let test_concurrent_reference_documents () = with_analysis_server (fun sw pool root first_path ->
@@ -497,13 +513,13 @@ let test_other_process_exit_preserves_request () = with_analysis_server (fun sw 
   control_notification pool peer "proof/crash";
   (match Eio.Promise.await other with
    | Ok (Error (Lsp_questions.Server (Lsp_workspace_pool.Server_failed
-       { failure = Lsp_workspace_pool.Server_exited _; _ }))) -> ()
+       { failure = Lsp_workspace_pool.Server_disconnected _; _ }))) -> ()
    | Ok (Error (Lsp_questions.Server (Lsp_workspace_pool.Server_failed
        { failure = Lsp_workspace_pool.(Server_not_started _ | Request_timed_out _
                                     | Server_answered_error _); _ }
                | Lsp_workspace_pool.Server_unavailable _)
                | Unreadable_file _ | Unparsed_answer _) | Ok _)
-   | Error _ -> fail "peer exit must fail its own analysis read as an exit");
+   | Error _ -> fail "peer exit must fail its own analysis read as a disconnect");
   ignore (analysis_control pool root "proof/state");
   control_notification pool root "proof/releaseReferences";
   let locations=reference_answer original in
@@ -536,10 +552,10 @@ let test_blocked_writer_does_not_hold_other_process () = with_analysis_server (f
     (match Eio.Promise.await writing with
      | Error (Eio.Cancel.Cancelled _) -> true
      | Ok _ | Error _ -> false);
-  check bool "queued writer sees an owned closed transport as an exit" true
+  check bool "queued writer sees an owned closed transport as a disconnect" true
     (match Eio.Promise.await queued with
      | Ok (Error (Lsp_workspace_pool.Server_failed
-         { failure = Lsp_workspace_pool.Server_exited _; _ })) -> true
+         { failure = Lsp_workspace_pool.Server_disconnected _; _ })) -> true
      | Ok (Ok _ | Error (Lsp_workspace_pool.Server_failed
          { failure = Lsp_workspace_pool.(Server_not_started _ | Request_timed_out _
                                     | Server_answered_error _); _ }
@@ -680,7 +696,7 @@ let test_answer_that_never_arrives_is_a_timeout () =
       { stage = Lsp_workspace_pool.Awaiting_answer; what; after_sec = _ }) ->
     check string "the timeout names the wait it ended" "initialize" what
   | Error (Lsp_workspace_pool.Request_timed_out { stage = Lsp_workspace_pool.Writing; _ }
-          | Lsp_workspace_pool.Server_not_started _ | Lsp_workspace_pool.Server_exited _
+          | Lsp_workspace_pool.Server_not_started _ | Lsp_workspace_pool.Server_disconnected _
           | Lsp_workspace_pool.Server_answered_error _)
   | Ok _ -> fail "nothing answered, yet the wait did not end as an answer timeout"
 ;;
@@ -716,7 +732,8 @@ let () =
     ; ( "document analysis"
       , [ test_case "exact version, cancellation and fresh retry" `Quick test_versioned_analysis_and_cancel
         ; test_case "process exit fails the waiting read" `Quick test_analysis_process_exit
-        ; test_case "an error answer is not an exit" `Quick test_error_answer_is_not_an_exit
+        ; test_case "an error answer is not a disconnect" `Quick test_error_answer_is_not_a_disconnect
+        ; test_case "an unanswered request ends as a disconnect" `Quick test_unanswered_request_ends_as_a_disconnect
         ; test_case "concurrent References retain their document owners" `Quick test_concurrent_reference_documents
         ; test_case "peer EOF preserves another process request" `Quick test_other_process_exit_preserves_request
         ; test_case "a blocked writer does not hold another process" `Quick test_blocked_writer_does_not_hold_other_process

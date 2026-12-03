@@ -14,7 +14,7 @@ type failure =
       ; stage : stage
       ; after_sec : float
       }
-  | Server_exited of { reason : string }
+  | Server_disconnected of { reason : string }
   | Server_answered_error of { message : string }
 
 type error =
@@ -33,7 +33,7 @@ let pp_failure fmt = function
     Fmt.pf fmt "%s write timed out after %.0fs" what after_sec
   | Request_timed_out { what; stage = Awaiting_answer; after_sec } ->
     Fmt.pf fmt "%s timed out after %.0fs" what after_sec
-  | Server_exited { reason } -> Fmt.string fmt reason
+  | Server_disconnected { reason } -> Fmt.string fmt reason
   | Server_answered_error { message } -> Fmt.string fmt message
 ;;
 
@@ -47,7 +47,7 @@ let pp_error fmt = function
 let failure_of_request = function
   | Lsp_message_router.Answered_error message -> Server_answered_error { message }
   | Lsp_message_router.Disconnected _ as failure ->
-    Server_exited { reason = Lsp_message_router.request_failure_to_string failure }
+    Server_disconnected { reason = Lsp_message_router.request_failure_to_string failure }
 ;;
 
 (* [initialize] is the one request whose timeout this pool owns — the same 10s
@@ -122,7 +122,7 @@ let forget t ((language, workspace_root) as key) ~proc ~reason =
     let failed,remaining=List.partition (fun waiter -> waiter.process == proc) t.analysis_waiters in
     t.analysis_waiters <- remaining;
     List.iter (fun waiter -> Eio.Promise.resolve waiter.resolver
-      (Error (Server_exited { reason }))) failed);
+      (Error (Server_disconnected { reason }))) failed);
   Log.Server.info
     "LSP pool dropped %s for %s: %s"
     (Lsp_process_manager.lang_id_of_language language)
@@ -214,10 +214,10 @@ let transmit t proc ~timeout ~what f =
   | Eio.Time.Timeout ->
     Lsp_process_manager.shutdown proc;
     Error (Request_timed_out { what; stage = Writing; after_sec = timeout })
-  | Eio.Io _ as exn -> Error (Server_exited { reason = Printexc.to_string exn })
-  | End_of_file -> Error (Server_exited { reason = "Language server closed its input" })
+  | Eio.Io _ as exn -> Error (Server_disconnected { reason = Printexc.to_string exn })
+  | End_of_file -> Error (Server_disconnected { reason = "Language server closed its input" })
   | Lsp_process_manager.Closed_transport ->
-    Error (Server_exited { reason = "Language server transport is closed" })
+    Error (Server_disconnected { reason = "Language server transport is closed" })
 ;;
 
 let initialize_params ~workspace_root =
@@ -425,7 +425,7 @@ let close t =
       let waiters=t.analysis_waiters in
       t.analysis_waiters <- [];
       List.iter (fun waiter -> Eio.Promise.resolve waiter.resolver
-        (Error (Server_exited { reason = "Language server pool closed" }))) waiters;
+        (Error (Server_disconnected { reason = "Language server pool closed" }))) waiters;
       held)
   in
   List.iter

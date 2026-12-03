@@ -385,8 +385,11 @@ val onto_error_to_string : onto_error -> string
     itself, that turn's bundle is read and the turn written again from its
     bytes; when the turn closes, the open messages it keeps are read. Their
     bytes are checked against their digests and nothing read is decoded.
-    So the cost follows the messages after the proven ones and the last
-    turn, not the history.
+    Message encoding starts at the first unproven message. Object reads for
+    the turn depend on the bundle or open messages described above. Finding
+    the proven prefix still compares message identities from the start.
+    Building the message array and the new weak proof each takes time and
+    space proportional to the total number of messages.
 
     The plan names the content digest a {!plan_save} of [checkpoint] names,
     and its head loads back [checkpoint]'s messages. When [checkpoint] holds

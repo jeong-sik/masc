@@ -324,7 +324,7 @@ let start
   match Sealed.of_string (seal t (json_of flow ~started_at_ms:now_ms ~state taken)) with
   | None -> Error Too_long
   | Some sealed ->
-    Ok { sealed; state; code_challenge = Auth_oauth.pkce_s256 code_verifier; held }
+    Ok { sealed; state; code_challenge = Pkce.s256 code_verifier; held }
 ;;
 
 type open_error =

@@ -459,7 +459,7 @@ capture_last_prompt() {
   local declaration="${case_dir}/memory.json"
   local index_path="${run_dir}/prompt-captures.json"
   local capture_path="${run_dir}/last-prompt.json"
-  if ! curl -fsS -m 20 \
+  if ! harness_operator_curl -fsS -m 20 \
     "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/prompt-captures?limit=1" \
     -H "@${MCP_SESSION_HEADER_FILE}" > "${index_path}"; then
     return 1
@@ -469,7 +469,7 @@ capture_last_prompt() {
   if [[ -z "${latest_turn_ref}" ]]; then
     return 1
   fi
-  if ! curl -fsS -m 20 --get \
+  if ! harness_operator_curl -fsS -m 20 --get \
     --data-urlencode "turn_ref=${latest_turn_ref}" \
     "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/prompt-capture" \
     -H "@${MCP_SESSION_HEADER_FILE}" > "${capture_path}"; then
@@ -514,7 +514,7 @@ apply_live_probe() {
   fi
   printf '%s\n' "${note}" > "${run_dir}/live-probe.txt"
   if [[ "${MEMORY_MODE}" == "verified" ]]; then
-    curl -fsS -m 20 -X POST \
+    harness_operator_curl -fsS -m 20 -X POST \
       "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/operator-note" \
       -H "@${MCP_SESSION_HEADER_FILE}" \
       -H 'Content-Type: application/json' \
@@ -607,7 +607,7 @@ count_edited_source_files() {
 coding_keeper_up() {
   local name="$1" args="$2" response="$3" status
   : > "$response"
-  status="$(curl -sS -m 45 -X POST -H "@${MCP_SESSION_HEADER_FILE}" \
+  status="$(harness_operator_curl -sS -m 45 -X POST -H "@${MCP_SESSION_HEADER_FILE}" \
     -H 'Content-Type: application/json' --data-binary "$args" -o "$response" -w '%{http_code}' \
     "http://127.0.0.1:${PORT}/api/v1/keepers/${name}/up")" || return 1
   [[ "$status" == 200 ]] && jq -e --arg name "$name" \
@@ -739,7 +739,11 @@ run_one() {
     # product's explicit per-keeper, process-lifetime "stop asking in this
     # chat" stance; the durable Keeper_gate still decides external effects,
     # where the profile's always_allow answers.
-    if ! curl -fsS -m 20 -X POST       "http://127.0.0.1:${PORT}/api/v1/keepers/tool-approval-mode"       -H "@${MCP_SESSION_HEADER_FILE}" -H 'Content-Type: application/json'       -d "$(jq -cn --arg name "${keeper_name}" '{name:$name, mode:"yolo"}')"       >/dev/null 2>&1; then
+    if ! harness_operator_curl -fsS -m 20 -X POST \
+        "http://127.0.0.1:${PORT}/api/v1/keepers/tool-approval-mode" \
+        -H "@${MCP_SESSION_HEADER_FILE}" -H 'Content-Type: application/json' \
+        -d "$(jq -cn --arg name "${keeper_name}" '{name:$name, mode:"yolo"}')" \
+        >/dev/null 2>&1; then
       finish_status="transport_error"
       error_text="tool-approval-mode yolo set failed for ${keeper_name}"
     fi
@@ -923,7 +927,7 @@ ${worker_check}"
   # settled and the snapshot records exactly one committed turn.
   local accounted_usage
   if [[ "${operation_settled}" == true ]] && accounted_usage="$(
-    curl -fsS -m 10 "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/config" \
+    harness_operator_curl -fsS -m 10 "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/config" \
       -H "@${MCP_SESSION_HEADER_FILE}" | jq -cse --arg name "${keeper_name}" '
         def amount: type == "number" and isfinite and . >= 0;
         def count: amount and floor == . and . <= 9007199254740991;
@@ -945,7 +949,7 @@ ${worker_check}"
   if [[ "${worker_check}" != null && "${operation_settled}" == true && ! -s "${run_dir}/last-prompt.json" ]]; then
     local outcome
     if outcome="$(jq -er '.outcome_ref' "${run_dir}/operation-final.json")"; then
-      if curl -fsS -m 20 --get --data-urlencode "turn_ref=${outcome}" \
+      if harness_operator_curl -fsS -m 20 --get --data-urlencode "turn_ref=${outcome}" \
           -H "@${MCP_SESSION_HEADER_FILE}" \
           "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/prompt-capture" \
           | jq -e '{keeper, turn_ref, trace_id}' > "${run_dir}/.worker-turn"; then

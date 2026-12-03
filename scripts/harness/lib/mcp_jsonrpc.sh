@@ -236,8 +236,12 @@ mcp_jsonrpc_call() {
   local status=0
   local stderr_text=""
   local cumulative_time="0"
+  local -a curl_command=(curl)
   local -a extra_args=()
-  if [[ -n "${MCP_CURL_EXTRA_ARGS:-}" ]]; then
+  if [[ -z "$token" && -n "${MCP_SESSION_HEADER_FILE:-}" ]]; then
+    # The operator session is valid only at its admitted local origin.
+    curl_command+=(--disable --noproxy '*' --max-redirs 0)
+  elif [[ -n "${MCP_CURL_EXTRA_ARGS:-}" ]]; then
     read -r -a extra_args <<< "${MCP_CURL_EXTRA_ARGS}"
   fi
 
@@ -256,7 +260,7 @@ mcp_jsonrpc_call() {
 
     headers_file="$(mcp_mktemp_file "masc-jsonrpc-headers")"
     local -a cmd=(
-      curl -sS --max-time "$timeout_sec"
+      "${curl_command[@]}" -sS --max-time "$timeout_sec"
       -X POST "$endpoint"
       -o "$resp_file"
       -D "$headers_file" -w '%{time_total}'

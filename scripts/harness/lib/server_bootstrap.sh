@@ -271,6 +271,11 @@ harness_print_log_tail() {
   fi
 }
 
+# Keep the local operator request on a direct connection to its server.
+harness_operator_curl() {
+  curl --disable --noproxy '*' --max-redirs 0 "$@"
+}
+
 # Writes the operator session's request headers to header_file (mode 600), one
 # per line for `curl -H @file`: the session cookie, the server's Origin, and
 # the CSRF token from GET /auth/session that an unsafe request must echo.
@@ -284,7 +289,7 @@ harness_write_operator_session_headers() {
 
   session="$(<"$base_path/.masc/auth/local-operator.session")" && [[ -n "$session" ]] || return 1
   (umask 077 && printf 'Cookie: __Host-masc_session=%s\n' "$session" >"$header_file") || return 1
-  if ! csrf="$(curl -fsS --max-time 5 -H "@$header_file" "${origin}/auth/session" \
+  if ! csrf="$(harness_operator_curl -fsS --max-time 5 -H "@$header_file" "${origin}/auth/session" \
       | jq -er '.csrf_token | strings | select(length > 0)')" || [[ -z "$csrf" ]]; then
     echo "GET /auth/session gave no CSRF token on port $port" >&2
     rm -f "$header_file"

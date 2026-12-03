@@ -176,7 +176,7 @@ if ! harness_write_operator_session_headers "$PORT" "$BASE_PATH" "$MCP_SESSION_H
 fi
 # The server credits tasks and posts to the session's user, not to a name the
 # caller picks, so the contracts look for that user id.
-if ! MCP_AGENT_NAME="$(curl -fsS --max-time 5 -H "@$MCP_SESSION_HEADER_FILE" \
+if ! MCP_AGENT_NAME="$(harness_operator_curl -fsS --max-time 5 -H "@$MCP_SESSION_HEADER_FILE" \
     "http://127.0.0.1:${PORT}/auth/session" | jq -er '.user_id')"; then
   echo "FAIL: GET /auth/session gave no user_id on port ${PORT}" >&2
   exit 1

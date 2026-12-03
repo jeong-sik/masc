@@ -174,6 +174,32 @@ class CodingBoundary(unittest.TestCase):
             )
             self.assertEqual(header.read_text(), "fixture")
 
+    def test_operator_mcp_session_uses_direct_transport(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = self.driver(root, '''export TMPDIR="$2"
+unset MCP_TOKEN
+MCP_URL=http://127.0.0.1:32100/mcp
+MCP_SESSION_HEADER_FILE="$2/session.headers"
+printf '%s\\n' 'Origin: http://127.0.0.1:32100' 'Cookie: fixture' > "$MCP_SESSION_HEADER_FILE"
+MCP_CURL_EXTRA_ARGS=--ipv4
+CURL_RETRY_COUNT=1
+curl() {
+  printf '%s\\n' "$@" > "$argv_file"
+  return 7
+}
+argv_file="$2/operator.argv"
+mcp_jsonrpc_call 1 ping '{}' >/dev/null
+argv_file="$2/bearer.argv"
+mcp_jsonrpc_call 2 ping '{}' '' fixture-token >/dev/null
+''')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            operator = (root / "operator.argv").read_text().splitlines()
+            bearer = (root / "bearer.argv").read_text().splitlines()
+            self.assertEqual(operator[:5], ["--disable", "--noproxy", "*", "--max-redirs", "0"])
+            self.assertNotIn("--ipv4", operator)
+            self.assertIn("--ipv4", bearer)
+
     def test_on_demand_memory_is_visible_only_in_the_admitted_turn(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -281,6 +307,7 @@ harness_wait_for_health() {
 }
 export TMPDIR="$2"
 curl() {
+  [[ "$1" == --disable && "$2" == --noproxy && "$3" == '*' && "$4" == --max-redirs && "$5" == 0 ]] || return 1
   case "${!#}" in
     */auth/session) printf '%s' '{"csrf_token":"fixture-csrf"}' ;;
     *) return 1 ;;

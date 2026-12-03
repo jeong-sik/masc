@@ -662,8 +662,9 @@ run_one() {
     printf '"""\n'
   } > "${profile_dir}/${keeper_name}.toml"
   local runtime_id="${provider}.$(model_alias_of "${provider}" "${model}")"
-  local start_epoch end_epoch duration_ms recorded_at
-  start_epoch="$(date +%s)"
+  local start_ns end_ns started_at recorded_at duration_ms clock_reading
+  clock_reading="$(coding_eval_clock)" || return 1
+  read -r start_ns started_at <<< "${clock_reading}"
 
   local finish_status="ok" error_text="" verify_exit_json="null" regression_exit_json="null"
   local build_exit_json="null" edited_source_json="null" edited_target_json="null"
@@ -797,10 +798,16 @@ ${worker_check}"
           error_text="keeper_msg returned no operation_id string"
         else
           operation_id="$(printf '%s' "${operation_id_json}" | jq -r '.')"
-          local poll_deadline result_json op_state
-          poll_deadline=$(( start_epoch + timeout_sec ))
+          local now_ns result_json op_state
           result_json=""
-          while [[ "$(date +%s)" -lt "${poll_deadline}" ]]; do
+          while :; do
+            if ! clock_reading="$(coding_eval_clock)"; then
+              finish_status="transport_error"
+              error_text="failed to read the clock while polling the Keeper operation"
+              break
+            fi
+            read -r now_ns _ <<< "${clock_reading}"
+            (( (now_ns - start_ns) / 1000000000 < timeout_sec )) || break
             if [[ "${MEMORY_MODE}" == "source-bound" && ! -f "${run_dir}/memory-source-invalidated.json" ]]; then
               local source_state="${CONFIG_DIR}/keepers/${keeper_name}.memory-source-current.json"
               if [[ -f "${source_state}" ]] && jq -e \
@@ -952,9 +959,9 @@ ${worker_check}"
 
   stop_keeper_best_effort "${keeper_name}"
 
-  end_epoch="$(date +%s)"
-  duration_ms=$(( (end_epoch - start_epoch) * 1000 ))
-  recorded_at="${end_epoch}"
+  clock_reading="$(coding_eval_clock)" || return 1
+  read -r end_ns recorded_at <<< "${clock_reading}"
+  duration_ms=$(( (end_ns - start_ns) / 1000000 ))
 
   local row
   row="$(evidence_row \
@@ -964,7 +971,7 @@ ${worker_check}"
     "${cost_usd_json}" "$(json_string_or_null "${error_text}")" \
     "${regression_exit_json}" "${edited_source_json}" "${edited_target_json}" \
     "${build_exit_json}" "${operation_id_json}" "${EXPERIMENT_DIGEST}" "${MEMORY_MODE}" \
-    "${usage_scope_json}" "${worker_check_json}")"
+    "${usage_scope_json}" "${worker_check_json}" "${started_at}")"
   append_row "${row}" "${evidence_path}"
   echo "[coding-eval] ${run_id}: status=${finish_status} verify_exit=${verify_exit_json} regression_exit=${regression_exit_json} edited_target=${edited_target_json} build=${build_exit_json}" >&2
 }

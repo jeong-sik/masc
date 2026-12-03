@@ -17,6 +17,14 @@ CONFIG_DIR="${proof_dir}/config"
 export PORT=0 MCP_TOKEN=fixture-only
 EXPERIMENT_DIGEST="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 assert_experiment_inputs() { :; }
+if [[ -f "${proof_dir}/clock-readings" ]]; then
+  exec 3<"${proof_dir}/clock-readings"
+  coding_eval_clock() {
+    local reading
+    IFS= read -r reading <&3 || return 1
+    printf '%s\n' "${reading}"
+  }
+fi
 # Controlled transport fixtures do not exercise the Docker grader.
 grade_case_stages() {
   printf '%s\n' '{"verify":0,"regression":null,"build":null}' > "$3/grading.json"

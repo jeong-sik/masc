@@ -9,6 +9,10 @@ coding_eval_operation_id() {
     then . else error("keeper admission returned no operation_id string") end'
 }
 
+coding_eval_clock() {
+  python3 -I -S -c 'from time import monotonic_ns, time; print(monotonic_ns(), time())'
+}
+
 evidence_row() {
   jq -cn \
     --arg case_id "$1" \
@@ -20,6 +24,7 @@ evidence_row() {
     --argjson verify_exit "$7" \
     --argjson duration_ms "$8" \
     --argjson recorded_at "$9" \
+    --argjson started_at "${24:-null}" \
     --argjson tool_calls "${10}" \
     --argjson input_tokens "${11}" \
     --argjson output_tokens "${12}" \
@@ -60,5 +65,5 @@ evidence_row() {
       worker_check: $worker_check,
       cost_usd: $cost_usd,
       error: $error
-    }'
+    } + (if $started_at == null then {} else {started_at: $started_at} end)'
 }

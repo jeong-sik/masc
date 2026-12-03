@@ -133,6 +133,25 @@ Quality, cost and confidence intervals are calculated per cohort. Provider/model
 labels identify the configured request; they do not attest which provider a
 failover actually selected.
 
+Within each cohort, `acceptance_with_worker_check` counts episodes that passed
+artifact grading and any check the case asked the worker to run after its edit.
+Both reports show elapsed milliseconds, Keeper input and output tokens, and USD
+per accepted episode. Each numerator includes every recorded attempt. Zero
+accepted episodes or unknown check outcomes leave all four ratios unknown.
+Missing token or price coverage leaves the corresponding ratio unknown.
+
+`total_episode_ms` sums individual durations, including overlapping attempts.
+The driver measures elapsed time on a monotonic clock from before memory
+seeding and Keeper registration through grading and the stop request. The same
+clock governs the case polling deadline. The driver records wall-clock timestamps
+separately. Earlier receipts used the system clock. If it moved backwards,
+the report retains the episode's grading, token and cost evidence and counts its
+elapsed time as unknown. In that cohort `total_episode_ms` and time per accepted
+episode are null. `known_episode_ms` and `unmeasured_duration_episodes` show
+the available subtotal and the number of missing measurements.
+Server startup, gaps between runs, and interrupted attempts without a receipt
+are outside this sum.
+
 Focused boundary probes, without a model or MASC build:
 
 ```bash

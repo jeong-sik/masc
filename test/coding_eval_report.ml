@@ -88,6 +88,8 @@ let worker_check_of_json = function
   | Some _ -> Error "worker_check must be a receipt object or null"
 ;;
 
+type episode_duration = Elapsed_ms of int | Legacy_reversed_clock of int
+
 type row = {
   case_id : string;
   run_index : int;
@@ -115,7 +117,8 @@ type row = {
   build_exit : int option;
   passed : bool;
   worker_check : worker_check;
-  duration_ms : int;
+  duration : episode_duration;
+  started_at : float;
   recorded_at : float;
   tool_calls : string list;
   usage : receipt_usage;
@@ -140,6 +143,7 @@ let row_keys =
   ; "worker_check"
   ; "passed"
   ; "duration_ms"
+  ; "started_at"
   ; "recorded_at"
   ; "tool_calls"
   ; "input_tokens"
@@ -247,12 +251,24 @@ let row_of_json json =
       | None -> Error "passed is missing"
     in
     let* duration_ms = int "duration_ms" in
+    let* duration =
+      if duration_ms >= 0 then Ok (Elapsed_ms duration_ms)
+      else if not (List.mem_assoc "started_at" fields) then Ok (Legacy_reversed_clock duration_ms)
+      else Error "monotonic duration_ms must be nonnegative" in
     let* recorded_at =
       match List.assoc_opt "recorded_at" fields with
-      | Some (`Float value) -> Ok value
+      | Some (`Float value) when Float.is_finite value -> Ok value
       | Some (`Int value) -> Ok (float_of_int value)
-      | Some _ -> Error "recorded_at must be a number (unix epoch seconds)"
+      | Some _ -> Error "recorded_at must be a finite number (unix epoch seconds)"
       | None -> Error "recorded_at is missing"
+    in
+    let* start = opt_float "started_at" in
+    let* started_at =
+      match start with
+      | Some value when Float.is_finite value -> Ok value
+      | Some _ -> Error "started_at must be finite"
+      (* The earlier producer subtracted its whole-second start from this same end. *)
+      | None -> Ok (recorded_at -. (float_of_int duration_ms /. 1000.))
     in
     let* tool_calls =
       match List.assoc_opt "tool_calls" fields with
@@ -337,7 +353,8 @@ let row_of_json json =
       ; build_exit
       ; passed
       ; worker_check
-      ; duration_ms
+      ; duration
+      ; started_at
       ; recorded_at
       ; tool_calls
       ; usage
@@ -405,7 +422,9 @@ let eval_run_of_row (row : row) : Eval_harness.eval_run =
   ; total_cost_usd = (match row.usage with
       | Accounted {cost_usd; _} -> cost_usd
       | No_settled_measurement | Unscoped_keeper_snapshot _ -> None)
-  ; duration_ms = row.duration_ms
+  (* The generic run retains the source delta. Its score and cost calculations
+     do not use that field. The elapsed-time report below uses [row.duration]. *)
+  ; duration_ms = (match row.duration with Elapsed_ms ms | Legacy_reversed_clock ms -> ms)
   ; outcome
   ; error = row.error
   }
@@ -567,6 +586,11 @@ let count_acceptance counts = function
   | Unreported -> { counts with unreported = counts.unreported + 1 }
 ;;
 
+type duration_summary = { known_ms : int; unmeasured_episodes : int }
+
+let complete_duration timing =
+  if timing.unmeasured_episodes = 0 then Some timing.known_ms else None
+
 type cohort_report = {
   cohort : cohort;
   prices : cohort_prices;
@@ -575,6 +599,7 @@ type cohort_report = {
   unrun_case_ids : string list;
   tokens : token_summary;
   acceptance : acceptance_counts;
+  timing : duration_summary;
 }
 
 type suite_report = {
@@ -643,6 +668,29 @@ let tokens_per_solved tokens count =
   else None
 ;;
 
+type resources_per_accepted = {
+  episode_ms : float option;
+  input_tokens : float option;
+  output_tokens : float option;
+  usd : float option;
+}
+
+let resources_per_accepted (report : cohort_report) (costs : cost_summary) =
+  let per_accepted total =
+    if report.acceptance.accepted = 0 || report.acceptance.unreported > 0 then None
+    else Option.map (fun n -> n /. float_of_int report.acceptance.accepted) total
+  in
+  let tokens count =
+    if report.tokens.unreported_episodes = 0
+    then per_accepted (Some (float_of_int count))
+    else None
+  in
+  { episode_ms = per_accepted (Option.map float_of_int (complete_duration report.timing));
+    input_tokens = tokens report.tokens.known_tokens.input;
+    output_tokens = tokens report.tokens.known_tokens.output;
+    usd = per_accepted costs.total_cost_usd }
+;;
+
 let build_cohort ~cases ~rows ~k (cohort, usage_basis) =
   let open Result.Syntax in
   let* acceptance =
@@ -675,11 +723,15 @@ let build_cohort ~cases ~rows ~k (cohort, usage_basis) =
   let total_runs = List.length rows in
   let passed_runs = List.length (List.filter (fun (row : row) -> row.passed) rows) in
   let costs = summarize_costs (List.map eval_run_of_row rows) in
-  let started_at =
-    List.fold_left (fun acc (row : row) -> Float.min acc row.recorded_at) infinity rows
-  in
-  let ended_at =
-    List.fold_left (fun acc (row : row) -> Float.max acc row.recorded_at) neg_infinity rows
+  let* timing, started_at, ended_at =
+    List.fold_left (fun timing (row : row) ->
+      let* sum, first, last = timing in
+      let* sum = match row.duration with
+        | Legacy_reversed_clock _ -> Ok { sum with unmeasured_episodes = sum.unmeasured_episodes + 1 }
+        | Elapsed_ms ms when ms > max_int - sum.known_ms -> Error "cohort duration exceeds the supported integer range"
+        | Elapsed_ms ms -> Ok { sum with known_ms = sum.known_ms + ms } in
+      Ok (sum, Float.min first row.started_at, Float.max last row.recorded_at))
+      (Ok ({ known_ms = 0; unmeasured_episodes = 0 }, infinity, neg_infinity)) rows
   in
   let suite : Eval_harness.eval_suite_result =
     { suite_name = "coding-eval"
@@ -711,7 +763,7 @@ let build_cohort ~cases ~rows ~k (cohort, usage_basis) =
         Ok (Earlier_snapshot_prices {reported_episodes; reported_usd_subtotal})
       else Error "earlier Keeper snapshot price subtotal is not finite"
   in
-  Ok { cohort; prices; suite; bucket_counts; unrun_case_ids; tokens; acceptance }
+  Ok { cohort; prices; suite; bucket_counts; unrun_case_ids; tokens; acceptance; timing }
 ;;
 
 let build_suite ~(cases : Coding_eval_case.t list) ~(rows : row list) ~k =
@@ -784,13 +836,22 @@ let render_report (report : suite_report) =
        let costs = summarize_costs (runs_of_cohort report) in
        Buffer.add_string buffer
          (Printf.sprintf
-            "\nCost coverage: %d observed / %d unreported episodes. Known subtotal: USD %.6f. Full total: %s. Cost per solved acceptance: %s.\n"
+            "\n%d episodes reported cost, with %d unreported. The known subtotal is USD %.6f. Full cost in USD is %s. USD per passing artifact is %s.\n"
             costs.observed_runs costs.unreported_runs costs.known_cost_usd
             (cost_to_string costs.total_cost_usd) (cost_to_string costs.cost_per_solved_task_usd));
        let accepted = report.acceptance in
        Buffer.add_string buffer (Printf.sprintf
          "\nArtifact and requested post-edit check together yielded %d accepted, %d incomplete and %d unreported episodes.\n"
          accepted.accepted accepted.incomplete accepted.unreported);
+       let per = resources_per_accepted report costs in
+       let amount = Option.fold ~none:"unknown" ~some:(Printf.sprintf "%.2f") in
+       Buffer.add_string buffer (Printf.sprintf
+         "Measured episode durations sum to %d ms. Episodes with unknown elapsed time: %d.\n\n\
+          | Resource per accepted episode | Amount |\n| --- | ---: |\n\
+          | Episode time (ms) | %s |\n| Keeper input tokens | %s |\n\
+          | Keeper output tokens | %s |\n| Cost (USD) | %s |\n"
+         report.timing.known_ms report.timing.unmeasured_episodes (amount per.episode_ms) (amount per.input_tokens)
+         (amount per.output_tokens) (cost_to_string per.usd));
        let tokens = report.tokens in
        let per_solved count =
          match tokens_per_solved tokens count with
@@ -799,7 +860,7 @@ let render_report (report : suite_report) =
        in
        Buffer.add_string buffer
          (Printf.sprintf
-            "\nKeeper tokens from %d measured episodes (%d unreported) total %d input and %d output. Across %d solved episodes, input per solve is %s and output per solve is %s.\n"
+            "\nKeeper tokens from %d measured episodes (%d unreported) total %d input and %d output. Across %d passing artifacts, input per passing artifact is %s and output per passing artifact is %s.\n"
             tokens.observed_episodes tokens.unreported_episodes
             tokens.known_tokens.input tokens.known_tokens.output tokens.solved_episodes
             (per_solved tokens.known_tokens.input) (per_solved tokens.known_tokens.output));
@@ -855,6 +916,9 @@ let report_json (report : suite_report) : Yojson.Safe.t =
   in
   let cohort_json (report : cohort_report) =
     let tokens = report.tokens in
+    let costs = summarize_costs (runs_of_cohort report) in
+    let per = resources_per_accepted report costs in
+    let number = function Some value -> `Float value | None -> `Null in
     let per_solved count =
       match tokens_per_solved tokens count with Some value -> `Float value | None -> `Null
     in
@@ -871,20 +935,16 @@ let report_json (report : suite_report) : Yojson.Safe.t =
                     "reported_usd_subtotal", `Float reported_usd_subtotal])
       ; "total_runs", `Int report.suite.total_runs
       ; "acceptance_with_worker_check",
-        (let counts = report.acceptance in
-         let per_accepted value =
-           if counts.unreported = 0 && counts.accepted > 0
-           then Option.fold ~none:`Null
-               ~some:(fun n -> `Float (n /. float_of_int counts.accepted)) value
-           else `Null in
-         let count n = if tokens.unreported_episodes = 0 then Some (float_of_int n) else None in
-         let costs = summarize_costs (runs_of_cohort report) in
-         `Assoc (acceptance_fields counts @
-           [ "input_tokens_per_accepted_episode", per_accepted (count tokens.known_tokens.input);
-             "output_tokens_per_accepted_episode", per_accepted (count tokens.known_tokens.output);
-             "cost_usd_per_accepted_episode", per_accepted costs.total_cost_usd ]))
+        `Assoc (acceptance_fields report.acceptance @
+          [ "total_episode_ms", Option.fold ~none:`Null ~some:(fun ms -> `Int ms) (complete_duration report.timing);
+            "known_episode_ms", `Int report.timing.known_ms;
+            "unmeasured_duration_episodes", `Int report.timing.unmeasured_episodes;
+            "episode_ms_per_accepted_episode", number per.episode_ms;
+            "input_tokens_per_accepted_episode", number per.input_tokens;
+            "output_tokens_per_accepted_episode", number per.output_tokens;
+            "cost_usd_per_accepted_episode", number per.usd ])
       ; "overall_pass_rate", `Float report.suite.overall_pass_rate
-      ; "cost", cost_summary_json (summarize_costs (runs_of_cohort report))
+      ; "cost", cost_summary_json costs
       ; "keeper_tokens", `Assoc
           [ "observed_episodes", `Int tokens.observed_episodes
           ; "unreported_episodes", `Int tokens.unreported_episodes

@@ -50,7 +50,7 @@ canonical 크기는 상한이다. bundle 과 메시지 객체가 같은 바이�
 ### 2.3 memo 를 들던 캐시는 큰 Keeper 를 못 잡는다
 
 - 2026-10-17 의 P4b 2단계(RFC-main-domain-scheduler-latency)가 canonical 파일마다 lineage 를 두었다. lineage 는 memo 와 decode 값을 들었고, 처음엔 한도가 없었다. 하네스에서 파일 크기의 2.28배를 들었다.
-- #52454 는 이 상주가 RSS 를 수 GB 로 키운다고 적었다. #52497(11-16)이 전체 128 MiB 로, #54390(11-22)이 Keeper 당 32 MiB 로 묶었다(`keeper_checkpoint_store_lineage.ml:38-39`).
+- #52454 는 이 상주가 RSS 를 수 GB 로 키운다고 적었다. #52497(11-16)이 전체 128 MiB 로, #54390(11-22)이 Keeper 당 32 MiB 로 묶었다(`keeper_checkpoint_store_lineage.ml:36-37`).
 - Keeper 당 한도를 넘는 lineage 는 로그 없이 버린다(`shed_overweight_keepers`, `lineage.ml:125-132`). 나머지는 전체 한도 안에서 서로 밀어낸다.
 - 그래서 지금 이력 크기에서는 거의 모든 턴이 전체 decode 와 전체 재encode 를 한다.
 

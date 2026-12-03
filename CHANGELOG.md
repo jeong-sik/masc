@@ -1,5 +1,165 @@
 ## [Unreleased]
 
+## [0.83.27] - 2026-12-03
+
+### Upgrade notes
+
+- Existing `.masc/auth/config.json` files containing a deprecated `"shared_source"` key continue to load cleanly; the deprecated field is ignored on decode and omitted when config is next saved (#56529).
+- Legacy `"role": "reader"` credential files under `.masc/auth/agents/` are retired: they are skipped during credential listing instead of failing with `Unreadable_credential`, and direct token lookup/verification continues to reject them (#56529).
+- Before installing, remove from the live `runtime.toml` every `[models.<id>]`
+  entry whose `api-name` is one of the ten ids the seed dropped, together with
+  every `[<provider>.<id>]` binding table that names such an entry. A binding
+  table whose model entry is gone fails the load. The ids are `glm-4.7`,
+  `glm-4.6`, `glm-4.5`, `glm-4.5-air`, `kimi-k2.6`, `kimi-k2.7-code`,
+  `anthropic/claude-haiku-4.5`, `claude-haiku-4-5`, `claude-sonnet-4-6` and
+  `claude-opus-4-6-thinking` (#56602).
+- An entry left behind finds no catalog row and takes its provider's base
+  profile, so its limits differ: a `glm-coding` entry for `glm-4.5` gets a
+  200000-token window instead of 128000. An entry that ends up with no
+  positive context window, for example an OpenRouter entry for
+  `anthropic/claude-haiku-4.5` without `max-context`, makes `runtime.toml`
+  refuse to load, and the install preflight stops with
+  `runtime.toml is one this build refuses` (#56602).
+- A catalog TOML or capability manifest JSON that still declares
+  `preserve_thinking_control_format = "thinking_object_keep_all"` is rejected
+  at load (#56602).
+- The `keeper_skill` Available list now carries Skill names only. A Keeper
+  reads a Skill's description with `keeper_capability_search`. To keep the
+  earlier `name: description` rows, add `available-list = "names-and-descriptions"`
+  directly under `[skills]` in `runtime.toml`, above the first
+  `[[skills.sources]]`, then save it from the dashboard or call
+  `POST /api/v1/skills/refresh`. A key written below a `[[skills.sources]]`
+  line is read as that source's field and the `[skills]` table is refused
+  (#56619).
+- Official-client Keeper sessions start fresh once after the upgrade, and once
+  after each change of this key, because the tool description changed (#56619).
+- A build older than this change refuses a `[skills]` table that carries
+  `available-list`, and every Keeper then loads no Skill. The seed
+  `runtime.toml` of a new workspace carries the key, so remove that line from
+  `runtime.toml` before rolling back (#56619).
+- Run `masc init --skills-only` to receive the updated `skill-authoring` Skill
+  (#56619).
+
+### Added
+
+- Add `Session_cookie` HTTP transport (`Cookie`, `Origin`, and `x-masc-csrf-token` on unsafe methods, never combining `Cookie` and `Authorization`), `local-operator.session` discovery, server-advertised loopback `POST /api/v1/auth/local-login` refresh with `0600` persistence, and `/api/v1/auth/events` observer SSE wire support in MASC TUI (#56411).
+- Keep local host access through the existing `admin.token` and host Observer. Account sessions use the cookie Observer and account PATs keep their HTTP-only access (#56411).
+- Follow Memory dependencies and original evidence in the Dashboard, with a separate static Pele diagram. (#56417)
+- Explore World Memory across pinned memories, connected bundles, multiple
+  categories, and the shared memories that selected Keepers contributed to. (#56426)
+- Explore World Memory as a responsive atlas with connected territories,
+  searchable navigation, and recorded Keeper contribution markers. (#56437)
+- Compare two Keepers' joint contributions and recorded relationships between
+  their visible World Memory claims, and open either claim in the atlas. (#56442)
+- Explore World Memory through a dated change chronology, a category browser,
+  and a relationship map that opens the original visible claim. (#56457)
+- Explore World Memory changes in Keeper time lanes and rotatable time slices,
+  and trace directed category relationships while keeping the selected memory
+  across views. (#56468)
+- Auto-bootstrap fresh MASC workspaces into unified multi-account RBAC mode with an external high-water store strictly outside `base_path`, provisioning a host-local `Local_operator` Admin principal (`0600` `local-operator.key` and `local-operator.session`), enrolling existing `keepers/*.toml` manifests as `Operator` Keepers, formalizing the `Player` role (`CanPlayMachine` only), and exposing loopback-only `POST /api/v1/auth/local-login` (`HttpOnly` `Set-Cookie` only) plus `GET /health` `auth_methods.local_operator` discovery (#56520).
+
+### Changed
+
+- Decouple MASC TUI dual-mode Keepers (`Fleet_personal` alongside Operator Fleet tabs) from `account_mode` so Operator and Person Keepers coexist on one server under per-mode RBAC gating (#56412).
+- Unify MASC TUI authentication and authorization across host and account servers. Startup selects the server's identity and live observer endpoints, and the RBAC policy gates host-affecting actions and log streaming on admin access (#56413).
+- Preserve stored Memory relation direction and reasons for Dashboard dependency exploration. (#56416)
+- Give the World Memory map theme-aware surfaces and searchable navigation
+  for connected memory groups. (#56457)
+- Fleet snapshots capture Keeper profiles together and share one approval audit observation across current Keeper rows. (#56484)
+- Keeper history and checkpoints spend less CPU encoding tool results. (#56485)
+- The Dashboard refreshes changed Keeper rows and active turns independently. (#56486)
+- The TUI refreshes the affected Keeper row when a scoped notification arrives. (#56487)
+- Dashboard Keepers and Pulse workspaces now enforce unified Multi-Account RBAC with an Operator Fleet vs. My Personal Keepers scope switcher (issue #55931), fail-closed handling for missing or unknown Keeper ownership, Owner-only Person Keeper privacy for memory, chat, approvals, and asks, Admin-or-Owner sandbox telemetry and emergency shutdown controls, same-origin cookie portrait caching, and removal of the legacy `dashboard-auth-access` helper (#56509).
+- Dashboard Runtime, Work, Knowledge, Infra, Settings, and workspace media helpers now enforce unified Multi-Account RBAC with dual Personal + Host provider quotas, Admin-only host-login (`/api/v1/setup/host-accounts/login*`) and host-affecting mutation gates, unified `POST /mcp` transport in Work, zero-fetch `Player` guards, and CSRF-protected `apiMutate` calls across `api/dashboard-runtime.ts` mutators (#56510).
+- Dashboard core auth, transport, observer SSE, router, shell, `/account`, and `/accounts` bundles now run exclusively on unified Multi-Account RBAC with closed `admin | worker | player` roles, loopback `POST /api/v1/auth/local-login` sign-in, `{ provider: "local_operator" }` member decoding (keeping allowlist registration restricted to GitHub and Google), and CSRF-protected `api/published-artifact-checks.ts` mutations (#56512).
+- Support concurrent `Operator` and `Person` Keepers inside the unified multi-account engine by splitting host/native runtime authorization (`Runtime_account_access.authorize_host_for` / `authorize_native_for`), enforcing owner-only privacy for Person Keeper memory, addons, and SSE streams, and introducing the shared `Masc_test_rbac_fixture` test helper (#56523).
+- Route all HTTP and MCP endpoints through unified `Auth_gate.decide` wrappers (`POST /mcp` merging `masc_my_*` and `Tool_catalog.required_permission`, `/mcp/operator` Admin session, `/mcp/play` `CanPlayMachine`), elevate host-affecting mutations and `GET /health?full=1` to Admin browser sessions, enforce owner-only Person Keeper subpath privacy, port auxiliary startup loops into `start_engine`, and remove legacy dev-token and `/api/v1/shared/*` relay routes (#56525).
+- Migrate H2 gateway and core HTTP server/route test suites onto `Masc_test_rbac_fixture` with verified multi-account browser sessions, PATs, and service credentials (#56526).
+- Migrate dashboard, Keeper lifecycle/memory, and Play HTTP test suites onto `Masc_test_rbac_fixture` and unified `Auth_gate` cookie/PAT/Player credentials (#56527).
+- Migrate remaining REST/route API test suites onto `Masc_test_rbac_fixture` and unified `Auth_gate` authorization boundaries (#56528).
+- The repositories tab reads a clone's end from the `repositories` observer
+  event instead of re-reading the list every 5 seconds while a clone runs
+  (#56597).
+- The Dashboard Discord reply panel reads a sending receipt when the server announces that the reply settled, or after the observer reconnects, instead of re-reading it every 1.5 seconds. (#56601)
+- The Dashboard Keeper OAuth popup flow reads the attempt when the server announces a change to the Keeper's attempts, after an observer reconnect, and once the consent window has passed, instead of re-reading it every 1.5 seconds. The login start and the `awaiting_consent` status give that window as `expires_in` in seconds. (#56609)
+- The TUI reads a pending Keeper OAuth login once after the login answer, on the Keeper's `keeper_oauth_attempts` announcement, after an observer reconnect that did not resume from its cursor, at the end of the consent window and after a failed read, instead of every 2 seconds for up to 10 minutes. A failed read that can be retried (a transport error, a 5xx or a 429) is read again 2 seconds later, then after a wait that doubles up to 30 seconds, until a read answers, the login settles or the session changes; any other error ends the login's reads. In a run of failures that can be retried, only the first shows a toast and records an incident. An error that ends the reads always shows a toast; a 401 or 403 marks the login denied without recording an incident. (#56609)
+- The TUI tool card shows a Read result, a Write input and an Edit input as
+  code in the file's language: a Read result numbered from its offset, an
+  Edit as its removed rows, then its added rows. The code review screen
+  colours each diff line in the changed file's language and keeps its
+  indentation (#56610).
+- The dashboard Keeper chat tool card shows a Read result, a Write input
+  and an Edit input as code in the file's language, with a toggle back to
+  the raw text. Repos write diffs and runtime.toml diffs are coloured in the
+  file's language (#56611).
+- The Dashboard top bar no longer reads host disk usage on a 60-second timer. It reads the Shell each time the server announces a rebuilt Shell (`runtime_resolved`), after an observer reconnect or resync, and when the page becomes visible again. A Shell rebuilt for another reason also causes a read. A read that fails with a 5xx or a network error, or passes the 35-second GET deadline, is read again after the transport backoff; a 4xx is not read again. The backoff is one second, doubling to at most 30, plus up to one second of jitter. One server fiber per workspace measures the `.masc` filesystem every `MASC_KEEPER_DISK_SNAPSHOT_TTL_SEC` seconds and reports a `host_disk` Dashboard observation only when the health, a probe failure, the used share in half-percent steps or the ENOSPC count changes. (#56614)
+- The Dashboard top bar and Infra storage card show an ENOSPC as recent while the server's `health_status` is `exhausted_enospc`. They no longer time the 900-second window with the browser clock. `GET /api/v1/infra/sandboxes` adds `host_storage` to each answer that carries a snapshot (not the pending one) from the disk measurement that `host_disk` is announced from (kept up to `MASC_KEEPER_DISK_SNAPSHOT_TTL_SEC`), instead of keeping it with the sandbox probe. The Infra sandboxes tab reads the sandbox list again on `host_disk`, so the storage card follows a disk change between probes. The TUI reads that list on `host_disk` on any screen, because its top rail and Pulse draw the disk from it; it does not read each Keeper's sandbox detail again, which has no disk. The TUI disk badges, like the Dashboard, show an ENOSPC as recent from the server's `health_status` instead of a 900-second window on the terminal clock. (#56614)
+- `[skills] available-list` in `runtime.toml` chooses what a row of the
+  `keeper_skill` Available list carries: `"names"` (the default when the key
+  is absent) or `"names-and-descriptions"`. `GET /api/v1/skills` reports the
+  value in `snapshot.config.available_list` (#56619).
+
+### Removed
+
+- Removed legacy `Single_user` auth mode, `readsSharedSource` and `shared_source` UI gating, `local-operator-panel.ts`, `api/dev-token.ts`, `ensureDevToken` preflights, and `?token=` URL bearer parsing from the dashboard (#56512).
+- Remove legacy `shared_source` configuration, `Reader` role, and `CanReadShared` permission across auth, routes, CLI, and tests, and align per-agent rate-limit keying with multi-account principals (#56529).
+- Remove the legacy single-user server (`run_single_user`, `Single_user*` modes, `Authz_off`, `MASC_HTTP_AUTH_STRICT`, legacy `Server_auth.with_*` wrappers, `<lease>.single-user-server`, and the `MASC_ALLOW_ANONYMOUS_MUTATIONS` bypass while retaining fail-closed boot refusal), unify both HTTP (`main_eio`) and stdio (`main_stdio_eio`) startup onto unified multi-account RBAC with automatic local-operator workspace bootstrap and loopback local-operator sessions, and update CLI commands, onboarding scripts, docs, and tests (#56530).
+- `POST /api/v1/msx/tick` is gone. No client in the repository called it;
+  the MCP tool `masc_msx_step` advances the machine and returns the frame
+  (#56596).
+- `masc_msx_step` no longer takes `pixel_response` and `known_pixels`. They
+  let a client that kept pixels between tick polls skip unchanged bytes; that
+  client is gone, and no Keeper call to `masc_msx_step` from 2026-11-02 to
+  2026-12-03 used them. A step with `include_frame` always carries
+  `rgb_base64` (#56596).
+- The model catalog no longer carries the GLM 4.x rows (22), the Kimi K2.x
+  rows (8) and the OpenRouter `anthropic/claude-haiku-4.5` row, 31 rows in all.
+  The seed `runtime.toml` no longer defines the ten models that named GLM 4.x,
+  Claude Opus, Sonnet and Haiku 4.x and Kimi K2.x. The capability value
+  `thinking_object_keep_all`, which only a Kimi K2.6 row used, is gone together
+  with its `thinking.keep` request member (#56602).
+- The Keeper OAuth login start and attempt status no longer carry `expires_at`; `expires_in` gives the consent window without comparing clocks. (#56609)
+
+### Fixed
+
+- The Gate's read-only table and the Execute path judgment read the script of a shell argv (`bash -c S`) through one reader, `Masc_exec.Shell_invocation`, instead of two rules that disagreed with each other and with the shell. A shell option that takes a value is no longer read as `-c`, so the script behind the real `-c` reaches the judge; an option or `--` between `-c` and the script no longer hides the script from the path judgment; `ksh -c S` is opened like the other shells. Both take the text of a word from one function, `Shell_ir.literal_text`: a word written as adjacent quoted pieces (`'mkdir '/tmp/x`) is its joined text to the Gate, to the reader, and to the destination tables of the path judgment, which used to leave such a word unjudged (#55655).
+- A shell argv outside the reader's table (`-s`, `+c`, an `o` inside a cluster, an `-o` name other than `allexport`, `errexit`, `noglob`, `nounset`, `pipefail`, `verbose`, `xtrace`, any other option, a script file) is not classified by its script, so the Gate's read-only table leaves it unproven: under Auto Judge the Gate runs it in the observation box first and answers with that restricted result, and asks the judge when the call requests effects or the box gives no result. The path judgment still looks inside what such a call runs. When an option outside the table stands in front of an argument that may be `-c`, both readings are judged under any of the five names: every argument as a command string of its own, which `sh`, `bash`, `zsh` and `dash` may run, and the line `OPERAND "$@"`, which ksh runs (`/bin/sh +c 'rm -rf' x` is judged as `rm -rf x` too). Shells may hand their arguments down a chain (`ksh 'cd d; sh' +c …`) and open texts inside texts: a name is read both ways where such a call under it is first met, and each reading then holds that name to the kind of shell it took it for, down the chain and inside the texts, at any depth. One name that stands for two different shells along that way is read as one. Any other call with no command string (`ksh 'rm -rf' x`, `bash build.sh a b`, `/opt/sh 'mkdir x'`) is read by the options of ksh 93u+ (`-o`, `-R` and `-T` take a value; `+c` and `+s` switch nothing) under any of the five names, because the name does not say which shell the file is, and ksh 93u+ runs a first operand that names no file as the line `OPERAND "$@"`: the operand is judged as shell text and the arguments behind it as words. A script file and its arguments name nothing unless the file name, read as shell text with the arguments behind it as its words, names a destination (`bash 'build.sh;' mkdir /tmp/e` is the line `build.sh; mkdir /tmp/e`). A first argument behind the operand that holds a variable or a substitution is read as an argument whose text is not known; where it would name the program or a redirect target the line is not read. When the parser does not read the line (`eval`, a variable), the operand and each word behind are judged as texts of their own. A call is refused only for a destination it names, never for its length or the number of its arguments (#55655).
+- Display each linked Goal submission and distinguish a missing list of artifacts from a submission with no evidence. (#56483)
+- Show the completion contract, required artifacts, and submitted evidence beside each Task verification attempt in the Dashboard. (#56489)
+- The TUI counts actual review approvals and rejections, preserves unavailable submission evidence, and shows the exact submission of a Task awaiting verification. Required artifact names and notes stay visible without implying that a file passed verification (#56490).
+- When the HTTP server shuts down on SIGTERM or SIGINT, every open
+  `subscriptions/listen` stream that can still take messages, and any listen
+  opened during the shutdown, gets `notifications/cancelled` naming its
+  request and then the request's completion result, as MCP 2026-07-28 asks.
+  A client whose notification queue is full gets only
+  `notifications/cancelled`, saying how many notifications it fell behind,
+  before the stream closes (#56598).
+
+### Performance
+
+- Bound the World Claims scroll area so large tables render only nearby rows,
+  and use a spatial index to draw the visible atlas. (#56437)
+- The Keeper chat journals and the AG-UI stream now carry one
+  `model_content_activity` observed line per model content block, written when
+  the block produces its first content, instead of one per text or thinking
+  delta. In a two-day sample of 400 journals, 99.7% of the observed lines
+  repeated a block that was already observed, and the activity lines made up
+  52% of the bytes under `keeper_turn_events` and 46% under
+  `keeper_chat_events`. A journal written before this change keeps its repeated
+  lines, and every reader handles them as before. The TUI ranks output that
+  follows a closed tool above that tool's pending result by the text and
+  thinking deltas themselves, because a block that was already open when the
+  tool closed no longer repeats its activity line (#56620).
+
+### Internal
+
+- Add the third MASC core Rocq proof suite (`proofs/keeper_state_machine/KeeperStateMachineLaws.v`, 14 axiom-free theorems covering RFC-0002 Keeper lifecycle laws, authority invariants, universal set/clear completeness, and universal 512-state recovery/close reachability) to `proofs/verify.sh`, register `keeper_state_machine_laws` in `lib/keeper_registry/dune`, and commit the verified OCaml extraction at `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` (#56587).
+- Delegate `Keeper_state_machine_types` (`default_conditions`, `can_transition`, `can_execute_turn`) and `Keeper_state_machine` (`is_terminal`, `derive_phase`, `update_conditions`, `entry_actions_for`, `apply_event`) to the Rocq-extracted `Keeper_state_machine_laws` module without changing any `.mli` signatures, and add exhaustive 64-cell matrix, 512-condition x 14-event, universal reachability, and entry-action boundary tests in `test/test_keeper_state_machine.ml` (#56588).
+- Mechanize the pure `Turn_fsm` transition matrix, stop-signal framing, and TLA+ composite receipt laws in Rocq (`proofs/turn_fsm/`, 15/15 closed theorems) and commit its extracted OCaml module `lib/turn_fsm/turn_fsm_laws.{ml,mli}` (#56603).
+- Delegate `Turn_fsm` state classification, action enumeration, and transition classification in `lib/turn_fsm/turn_fsm.ml` to the Rocq-extracted `Turn_fsm_laws` module with zero `.mli` changes and add exhaustive 1,445-cell transition matrix tests (#56604).
+- Mechanize the pure `Keeper_receipt_wait_state` obligation reducer, 15-cell task projection, 56-cell transition matrix, store-projection commutation, and TLA+ composite slot/ownership safety laws (including 6 reachable bug-model refutations and 3 reachability guards) in Rocq (`proofs/receipt_wait_state/`, 15/15 closed theorems) and commit its extracted OCaml module `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` (#56615).
+- Delegate `Keeper_receipt_wait_state` (`awaiting`, `task`, `step`, `all_tasks`, `all_events`) in `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` to the Rocq-extracted `Keeper_receipt_wait_state_laws` module with zero `.mli` changes and add exhaustive non-circular laws tests in `test/keeper_chat_operations/test_keeper_receipt_wait_matrix.ml` (#56616).
+
 ## [0.83.26] - 2026-12-02
 
 ### Upgrade notes

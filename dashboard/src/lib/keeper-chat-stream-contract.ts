@@ -1,4 +1,7 @@
 import type { KeeperChatDeliveryKey } from '../keeper-delivery-provenance'
+// The CUSTOM event names whose value the decoder in schemas/sse.ts checks. A
+// name the server sends that is not listed here passes the decoder with its
+// value unchecked.
 export const KEEPER_CHAT_CUSTOM_EVENT_NAMES = [
   'masc.KEEPER_CONNECTED',
   'masc.KEEPER_RUNTIME_ATTEMPT_STARTED',
@@ -25,10 +28,6 @@ export const KEEPER_CHAT_CUSTOM_EVENT_NAMES = [
   'masc.KEEPER_CONTINUATION_CHECKPOINT',
   'masc.KEEPER_EXTERNAL_EFFECT_COMPLETED',
   'masc.KEEPER_REPLY_DETAILS',
-  // #29650 put the pre-tool-use decision in one place and gave it these two
-  // events. The OCaml side had them and this list did not, which the
-  // cross-language parity test reads as a broken binding: an event the server
-  // sends and the vocabulary does not name is dropped by the SSE decoder.
   'masc.KEEPER_TOOL_APPROVAL_REQUESTED',
   'masc.KEEPER_TOOL_APPROVAL_SETTLED',
   'masc.KEEPER_TOOL_CALL_ADMITTED',
@@ -38,10 +37,6 @@ export const KEEPER_CHAT_CUSTOM_EVENT_NAMES = [
   'masc.KEEPER_NATIVE_TOOL_START',
   'masc.KEEPER_NATIVE_TOOL_END',
   'masc.KEEPER_NATIVE_TOOL_PROGRESS',
-  // #29742 and #29744 both registered the two approval events for the same
-  // main-red and both merged, leaving them listed twice. A duplicate entry
-  // makes the contract array longer than the OCaml codec's vocabulary and
-  // fails the cross-language parity test the other way.
 ] as const
 
 /** The public failure of the interrupt an interactive submit asked for. */
@@ -96,15 +91,12 @@ export type KeeperStreamDeltaUsage = {
 }
 
 // One list for the wire kinds of KEEPER_STREAM_PROTOCOL_ERROR. The decoder in
-// schemas/sse.ts builds its accept set from it, and
-// keeper-stream-protocol-error-kind-parity.test.ts holds it equal to the
-// OCaml emitter (Keeper_chat_events.stream_protocol_error_kind_to_string). A
-// kind missing here is not "unknown": the decoder rejects the frame, and on
-// the operation-projection path (keeper_chat_operation_event frames) that
-// rejection is synthesised into a KEEPER_STREAM_PROTOCOL_ERROR (sse_parse_failed)
-// diagnostic on the matched operation bubble. The direct fetch stream in
-// api/keeper.ts decodes with the same schema (KeeperChatStreamEventSchema); a
-// rejected frame there ends the operation as failed (failKeeperStreamOperation).
+// schemas/sse.ts builds its accept set from it. It is kept by hand in step
+// with the OCaml emitter (Keeper_chat_events.stream_protocol_error_kind_to_string).
+// A kind missing here is not "unknown": the decoder rejects the frame. The
+// chat reads this notice through the decoder (dispatchContractNotice in
+// workspaces/keepers/keepers-api.ts) and reports a rejected one as a stream
+// protocol error.
 export const KEEPER_STREAM_PROTOCOL_ERROR_KINDS = [
   'tool_start_duplicate_index',
   'tool_start_missing_identity',

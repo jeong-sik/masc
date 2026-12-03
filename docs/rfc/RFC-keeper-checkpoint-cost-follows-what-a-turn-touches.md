@@ -116,7 +116,7 @@ keeper:
 판정:
 
 - 저장 job 의 7분 창 실행 합이 새 메시지 양을 따라간다. 이력 크기를 따라가지 않는다.
-- `route=full` 저장은 재시작 뒤 첫 저장과 다른 쓰는 쪽이 끼어든 저장만큼만 오른다. `reason=rewrites_closed_turns` 가 꾸준히 오르면 원인을 적는다.
+- `route=full` 은 trace 의 첫 저장(`reason=no_stored_head`)과 다른 쓰는 쪽이 끼어든 저장(`reason=not_proven`)만큼만 오른다. 재시작 뒤에도 턴은 for-save 로드로 증명을 얻으므로 `route=onto_head` 로 간다. `reason=no_proof` 나 `reason=rewrites_closed_turns` 가 꾸준히 오르면 원인을 적는다.
 - memprof live 에서 `validated_message_encoding` 경유가 약 2.0 GB 에서 0.2 GB 아래로 내려간다.
 - live 힙 합이 1절의 10 GB 보다 늘지 않는다.
 

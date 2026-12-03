@@ -48,8 +48,12 @@ let save_outcome_after_write
 let write_canonical_durably ~ownership_root path head_bytes =
   Keeper_fs.save_bytes_durable_atomic_stats ~ownership_root path head_bytes
 
-(* Why a save planned from every message instead of onto the stored head. *)
+(* Why a save planned from every message instead of onto the stored head.
+   [No_stored_head]: the session has no head this binary reads, because the
+   trace's first save or a superseded version is being replaced.
+   [No_proof]: there is a head, but no proof of it is kept for this save. *)
 type full_plan_reason =
+  | No_stored_head
   | No_proof
   | Onto_refused of Objects.onto_refusal
   | Onto_unencodable
@@ -68,6 +72,7 @@ let plan_route_labels = function
     [ "route", "full"
     ; ( "reason"
       , match reason with
+        | No_stored_head -> "no_stored_head"
         | No_proof -> "no_proof"
         | Onto_refused Objects.Onto_not_proven -> "not_proven"
         | Onto_refused Objects.Onto_objects_absent -> "objects_absent"
@@ -132,7 +137,8 @@ let validate_and_plan_on_pool ~session_dir ~proof ~previous ~absent ~boundary ck
           | Error (Objects.Onto_refused refusal) -> in_full (Onto_refused refusal)
           | Error (Objects.Onto_unencodable _) -> in_full Onto_unencodable
           | Error (Objects.Onto_unreadable _) -> in_full Onto_unreadable)
-       | None, (Some _ | None) | Some _, None -> in_full No_proof))
+       | Some _, None -> in_full No_proof
+       | None, (Some _ | None) -> in_full No_stored_head))
 
 let save_agent_core_classified_typed
     ~(write_canonical :

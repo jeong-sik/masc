@@ -21,7 +21,6 @@ module Render = Masc.Keeper_memory_os_render
 module Lifecycle = Masc.Librarian_lifecycle
 module Transcript_rows = Masc.Keeper_chat_store_transcript_rows
 module Transcript_index = Masc.Keeper_chat_store_transcript_index
-module Llm_types = Agent_core.Llm_provider.Types
 
 let rec rm_rf path =
   if Sys.file_exists path

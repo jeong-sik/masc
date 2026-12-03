@@ -2757,7 +2757,14 @@ let save_routes =
   Onto_head
   :: List.map
        (fun reason -> In_full reason)
-       [ "no_proof"; "not_proven"; "objects_absent"; "rewrites_closed_turns"; "unencodable"; "unreadable" ]
+       [ "no_stored_head"
+       ; "no_proof"
+       ; "not_proven"
+       ; "objects_absent"
+       ; "rewrites_closed_turns"
+       ; "unencodable"
+       ; "unreadable"
+       ]
 ;;
 
 let save_plans route =
@@ -2804,7 +2811,8 @@ let append (cp : Agent_core.Checkpoint.t) ~turn_count body =
 ;;
 
 (* A Keeper's save keeps the proof of the head it wrote, so its next save of
-   the same records and one more encodes that one. *)
+   the same records and one more encodes that one. The trace's first save has
+   no head to plan onto, and the counter says so apart from a missing proof. *)
 let test_a_save_after_its_own_save_encodes_only_the_new_messages () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
@@ -2812,7 +2820,8 @@ let test_a_save_after_its_own_save_encodes_only_the_new_messages () =
   let session_dir = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
   let first = fixture_checkpoint ~session_id:"after-own-save" ~turn_count:1 (fixture_history ()) in
-  save_kept_ok ~keeper_name:kept_keeper ~session_dir first "save turn 1";
+  check save_route "the trace's first save" (In_full "no_stored_head")
+    (save_route_of ~keeper_name:kept_keeper ~session_dir first "save turn 1");
   let second = append first ~turn_count:2 "turn two" in
   check save_route "the second save" Onto_head
     (save_route_of ~keeper_name:kept_keeper ~session_dir second "save turn 2");
@@ -3039,30 +3048,33 @@ let test_unregistering_a_keeper_drops_its_proof () =
        "save again")
 ;;
 
-(* A session store that does not resolve at the unregistration still loses the
-   Keeper's proof. The store is moved away for the unregistration and back
-   after it. *)
-let test_unregistering_a_keeper_whose_session_store_moved_drops_its_proof () =
+(* A session root this process never resolved and that no longer resolves
+   cannot name the keys its proofs sit under, so forgetting under it drops
+   every proof of the Keeper's name. Another Keeper's proof stays. *)
+let test_forgetting_under_a_root_that_does_not_resolve_drops_every_proof_of_the_name () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
   Eio.Switch.run @@ fun _sw ->
-  let scratch = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir scratch) @@ fun () ->
-  let base_path = Unix.realpath scratch in
-  let name = "moved-store-keeper" in
-  let trace = "moved-store-trace" in
-  let session_store = Keeper_fs.session_store_path_for_base_path base_path in
-  let session_dir = Filename.concat session_store trace in
-  let first = fixture_checkpoint ~session_id:trace ~turn_count:1 (fixture_history ()) in
-  save_kept_ok ~keeper_name:name ~session_dir first "save";
-  let entry = register_or_fail ~base_path name in
-  let moved = session_store ^ ".moved" in
-  Unix.rename session_store moved;
-  unregister_or_fail entry;
-  Unix.rename moved session_store;
-  check save_route "the save after the unregistration" (In_full "no_proof")
-    (save_route_of ~keeper_name:name ~session_dir (append first ~turn_count:2 "turn two")
-       "save again")
+  let session_dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
+  let forgotten = "forgotten-keeper" in
+  let other = "other-keeper" in
+  let forgotten_first =
+    fixture_checkpoint ~session_id:"unresolved-forgotten" ~turn_count:1 (fixture_history ())
+  in
+  let other_first =
+    fixture_checkpoint ~session_id:"unresolved-other" ~turn_count:1 (fixture_history ())
+  in
+  save_kept_ok ~keeper_name:forgotten ~session_dir forgotten_first "save the forgotten keeper's";
+  save_kept_ok ~keeper_name:other ~session_dir other_first "save the other keeper's";
+  let never_resolved = Filename.concat session_dir "store-that-was-never-here" in
+  Keeper_checkpoint_store.forget_turn_proofs ~session_root:never_resolved ~keeper_name:forgotten;
+  check save_route "the forgotten keeper's next save" (In_full "no_proof")
+    (save_route_of ~keeper_name:forgotten ~session_dir
+       (append forgotten_first ~turn_count:2 "turn two") "save the forgotten keeper's again");
+  check save_route "the other keeper's next save" Onto_head
+    (save_route_of ~keeper_name:other ~session_dir (append other_first ~turn_count:2 "turn two")
+       "save the other keeper's again")
 ;;
 
 let test_summary_follows_a_checkpoint_replaced_behind_it () =
@@ -3776,8 +3788,8 @@ let () =
             test_a_load_does_not_see_context_changes_made_after_the_save;
           test_case "unregistering a keeper drops its proof" `Quick
             test_unregistering_a_keeper_drops_its_proof;
-          test_case "unregistering after its session store moved drops its proof" `Quick
-            test_unregistering_a_keeper_whose_session_store_moved_drops_its_proof;
+          test_case "forgetting under a root that does not resolve drops the name's proofs" `Quick
+            test_forgetting_under_a_root_that_does_not_resolve_drops_every_proof_of_the_name;
           test_case "a save writes back an object a parsed head lost" `Quick
             test_a_save_writes_back_an_object_a_parsed_head_lost;
           test_case "an in-place rewrite is not the source" `Quick

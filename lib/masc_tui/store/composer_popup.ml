@@ -120,6 +120,30 @@ let slash_spec_requires_arg (spec : Slash.spec) =
   | Slash.Cmd_quit ->
       false
 
+let order_name_matches ?preferred ~query ~name rows =
+  match String.lowercase_ascii (String.trim query), preferred with
+  | "", None -> rows
+  | "", Some preferred ->
+      let first, rest =
+        List.partition (fun row -> String.equal (name row) preferred) rows
+      in
+      first @ rest
+  | query, _ ->
+      let with_rank row =
+        let folded = String.lowercase_ascii (name row) in
+        let rank =
+          if String.equal folded query then 0
+          else if String.starts_with ~prefix:query folded then 1
+          else if contains_ci ~needle:query folded then 2
+          else 3
+        in
+        (rank, row)
+      in
+      rows
+      |> List.map with_rank
+      |> List.stable_sort (fun (left, _) (right, _) -> Int.compare left right)
+      |> List.map snd
+
 let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
     ~arg_raw =
   let cmd_prefix = Option.value cmd_name ~default:spec.name in
@@ -206,24 +230,12 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
         | Slash.Cmd_quit ->
             None
       in
-      let rank_keeper (k : Wire_fleet.keeper_summary) =
-        let q = String.lowercase_ascii (String.trim arg_raw) in
-        let n = String.lowercase_ascii k.name in
-        let is_preferred =
-          Option.equal String.equal preferred_keeper (Some k.name)
-        in
-        if String.equal q "" then if is_preferred then 0 else 1
-        else if String.equal n q then 0
-        else if String.starts_with ~prefix:q n then 1
-        else if contains_ci ~needle:q k.name then 2
-        else 3
-      in
       Fleet_store.keepers_list m.fleet
       |> List.filter (fun (k : Wire_fleet.keeper_summary) ->
              contains_ci ~needle:arg_raw k.name
              || contains_ci ~needle:arg_raw k.company)
-      |> List.stable_sort (fun a b ->
-             Int.compare (rank_keeper a) (rank_keeper b))
+      |> order_name_matches ?preferred:preferred_keeper ~query:arg_raw
+           ~name:(fun (k : Wire_fleet.keeper_summary) -> k.name)
       |> List.map (fun (k : Wire_fleet.keeper_summary) ->
              let full_text = cmd_prefix ^ " " ^ k.name in
              {
@@ -233,15 +245,6 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
                detail = Some k.runtime_id;
              })
   | Slash.Cmd_model ->
-      let rank_model (r : Wire_runtime.runtime_option) =
-        let q = String.lowercase_ascii (String.trim arg_raw) in
-        let id = String.lowercase_ascii r.id in
-        if String.equal q "" then 0
-        else if String.equal id q then 0
-        else if String.starts_with ~prefix:q id then 1
-        else if contains_ci ~needle:q r.id then 2
-        else 3
-      in
       Runtime_store.runtime_options m.runtime
       |> List.filter (fun (r : Wire_runtime.runtime_option) ->
              contains_ci ~needle:arg_raw r.id
@@ -250,7 +253,8 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
              match r.model with
              | Some mdl -> contains_ci ~needle:arg_raw mdl
              | None -> false)
-      |> List.stable_sort (fun a b -> Int.compare (rank_model a) (rank_model b))
+      |> order_name_matches ~query:arg_raw
+           ~name:(fun (r : Wire_runtime.runtime_option) -> r.id)
       |> List.map (fun (r : Wire_runtime.runtime_option) ->
              let full_text = spec.name ^ " " ^ r.id in
              {
@@ -413,22 +417,13 @@ let resolve (m : Model.t) : t =
           if String.contains after ' ' || String.contains after '\n' then
             Composer_popup_none
           else
-            let rank_keeper (k : Wire_fleet.keeper_summary) =
-              let q = String.lowercase_ascii (String.trim after) in
-              let n = String.lowercase_ascii k.name in
-              if String.equal q "" then 0
-              else if String.equal n q then 0
-              else if String.starts_with ~prefix:q n then 1
-              else if contains_ci ~needle:q k.name then 2
-              else 3
-            in
             let keepers =
               Fleet_store.filtered_keepers { m.fleet with filter_query = "" }
               |> List.filter (fun (k : Wire_fleet.keeper_summary) ->
                      contains_ci ~needle:after k.name
                      || contains_ci ~needle:after k.company)
-              |> List.stable_sort (fun a b ->
-                     Int.compare (rank_keeper a) (rank_keeper b))
+              |> order_name_matches ~query:after
+                   ~name:(fun (k : Wire_fleet.keeper_summary) -> k.name)
             in
             let items =
               List.map

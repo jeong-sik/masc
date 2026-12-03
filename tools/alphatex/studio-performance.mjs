@@ -1,3 +1,4 @@
+import { importDawproject } from './dawproject.mjs'
 import * as alphaTab from '@coderline/alphatab'
 import { basename, extname } from 'node:path'
 import { editMidiSourceNotes, encodeMidiFile, exportMidiSource, importMidiSource, meterEvent, midiSourceFromEvents, midiSourceInfo, midiSourcePattern, tempoEvent } from './midi-source.mjs'
@@ -8,8 +9,9 @@ export function blankBacking() {
   return exportMidiSource(midiSourceFromEvents([endTrack(0)], { ppq: 960 }))
 }
 
-export function importBacking(name, original) {
+export async function importBacking(name, original) {
   const extension = extname(name).toLowerCase()
+  if (extension === '.dawproject') return importDawproject(name, original)
   if (['.mid', '.midi', '.rmi', '.rmid'].includes(extension)) {
     const source = importMidiSource(original)
     const info = midiSourceInfo(source)
@@ -18,7 +20,7 @@ export function importBacking(name, original) {
     }
     return { kind: 'midi', title: basename(name, extension) || name, bytes: original }
   }
-  if (!['.gp', '.gp3', '.gp4', '.gp5', '.gpx'].includes(extension)) throw new Error('Choose a Guitar Pro or Standard MIDI file')
+  if (!['.gp', '.gp3', '.gp4', '.gp5', '.gpx'].includes(extension)) throw new Error('Choose a Guitar Pro, Standard MIDI or DAWproject file')
   const settings = new alphaTab.Settings()
   const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(original, settings)
   const midi = new alphaTab.midi.MidiFile()
@@ -35,7 +37,7 @@ export function importBacking(name, original) {
 export function applySourceEdits(kind, source, edits) {
   if (!Array.isArray(edits)) throw new Error('Source edits must be a list')
   if (!edits.length) return source
-  if (kind !== 'midi') throw new Error('MIDI source note edits require an imported MIDI file')
+  if (!['midi', 'dawproject'].includes(kind)) throw new Error('Source edits require an editable MIDI track')
   // Each edit observes the result of the previous edit, including IDs assigned
   // to inserted notes. Only the final validated document is published.
   return edits.reduce((draft, { tick, ...edit }) =>
@@ -105,7 +107,7 @@ export function describePerformance(doc, source) {
   }
   if (!tempos.length || tempos[0].tick > 0) tempos.unshift({ tick: 0, bpm: 120 })
   if (!meters.length || meters[0].tick > 0) meters.unshift({ tick: 0, numerator: 4, denominator: 4 })
-  return { ppq: info.timing.ppq, ticks: performance.ticks, tempos, meters, tracks: [...tracks.values()], bars: doc.bars ?? [] }
+  return { ...(doc.warnings ? { warnings: doc.warnings } : {}), ppq: info.timing.ppq, ticks: performance.ticks, tempos, meters, tracks: [...tracks.values()], bars: doc.bars ?? [] }
 }
 
 // MIDI 1.0 shares program and key state within a port/channel. Preserve all

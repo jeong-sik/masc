@@ -1,4 +1,4 @@
-import { pianoRoll } from './piano-roll.mjs'
+import { pianoRoll, pitchName, arrangementView, trackColor } from './piano-roll.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
@@ -7,7 +7,7 @@ function noteValues(note) {
   return Object.fromEntries(fields.map((k) => [k, note[k]]))
 }
 function editList(source, edited) {
-  if (source.kind !== 'midi') return []
+  if (source.kind !== 'midi' && source.kind !== 'dawproject') return []
   const result = []
   for (let i = 0; i < source.tracks.length; ++i) {
     const before = source.tracks[i],
@@ -60,46 +60,89 @@ function meterAt(song, tick) {
   const beats = Math.floor((tick - start) / ((song.ppq * 4) / d))
   bar += Math.floor(beats / n)
   const beat = 1 + (beats % n)
-  return { bar, beat, label: bar + '.' + beat }
+  const barTicks = (song.ppq * 4 * n) / d
+  return {
+    bar,
+    beat,
+    barTicks,
+    barStart: start + Math.floor((tick - start) / barTicks) * barTicks,
+    label: bar + '.' + beat,
+  }
 }
 
 export function mountStudio(host, bridge) {
   host.innerHTML = `
   <section class="music-studio" aria-label="Music Studio">
-    <header><h2>Music Studio</h2><select data-el="library" aria-label="프로젝트"></select>
-      <input data-el="title" aria-label="새 프로젝트 제목" placeholder="새 프로젝트 제목">
-      <button data-el="create">새 곡</button><button data-el="import">GP · MIDI 열기</button>
-      <input data-el="file" type="file" accept=".gp,.gpx,.gp3,.gp4,.gp5,.mid,.midi,.rmi" hidden>
+    <header class="ms-appbar">
+      <h2>Music Studio</h2>
+      <span class="ms-app-rule"></span>
+      <h3 data-el="name"></h3><span class="ms-save-state" data-el="saved"></span>
+      <details class="ms-popover ms-library" data-el="libraryMenu"><summary>프로젝트</summary>
+        <div><label>저장한 프로젝트<select data-el="library" aria-label="프로젝트"></select></label>
+          <form data-el="newForm"><input data-el="title" aria-label="새 프로젝트 제목" placeholder="새 프로젝트 제목"><button data-el="create" type="submit">새 MIDI 곡</button></form></div></details>
+      <button data-el="import">파일 열기</button><input data-el="file" type="file" accept=".mid,.midi,.rmi,.rmid,.gp,.gpx,.gp3,.gp4,.gp5,.cpr,.dawproject" hidden>
+      <details class="ms-popover ms-import-details" data-el="warnings" hidden><summary>가져오기 정보</summary><div><ul data-el="warningList"></ul></div></details>
+      <button class="ms-primary" data-el="save">저장</button>
+      <details class="ms-popover ms-files" data-el="fileMenu"><summary aria-label="프로젝트 파일 작업" title="파일 작업">···</summary><div>
+        <button data-el="copy">다른 이름으로 저장</button><button data-el="reload">저장본 다시 열기</button>
+        <button data-el="export">MIDI 내보내기</button><button data-el="original">원본 다운로드</button></div></details>
     </header>
     <p class="ms-message" data-el="message" role="status"></p>
+    <div class="ms-start" data-el="start" hidden>
+      <div class="ms-start-grid" aria-hidden="true"></div>
+      <div class="ms-start-pane">
+        <h3>새 프로젝트</h3>
+        <form data-el="startForm"><label>곡 이름<input data-el="startTitle" type="text" placeholder="Untitled"></label>
+          <button class="ms-primary" type="submit">새 MIDI 곡</button></form>
+        <button data-el="startImport">파일에서 열기</button>
+      </div>
+      <section class="ms-start-library"><h3>저장한 프로젝트</h3><div data-el="recent"></div></section>
+    </div>
+    <section class="ms-cpr" data-el="inspect" hidden aria-label="Cubase 프로젝트">
+      <header><div><h3 data-el="cprTitle"></h3><p data-el="cprInfo"></p></div><button data-el="cprReturn">작업실로 돌아가기</button></header>
+      <div class="ms-cpr-body"><section><h4>트랙</h4><ul data-el="cprTracks"></ul><p data-el="cprCoverage">일부 중첩 트랙의 구조를 읽지 못해 확인된 트랙만 표시합니다.</p></section><section><h4>프로젝트 섹션</h4><ul data-el="cprSections"></ul></section></div>
+      <p>Cubase에서 내보낸 MIDI 또는 DAWproject를 열면 음표를 편집할 수 있습니다.</p>
+      <button data-el="cprImport" class="ms-primary">편집할 파일 열기</button>
+    </section>
     <section class="ms-document" data-el="document" hidden>
-      <div class="ms-bar ms-project"><h3 data-el="name"></h3><span data-el="saved"></span>
-        <button data-el="save">저장</button><button data-el="copy">다른 이름으로 저장</button><button data-el="reload">다시 열기</button>
-        <button data-el="export">MIDI 내보내기</button><button data-el="original">원본 다운로드</button>
+      <div class="ms-transport">
+        <div class="ms-controls"><button data-el="stop" title="정지">정지</button><button data-el="play" title="재생 / 일시정지 · Space">재생</button></div>
+        <output class="ms-position" data-el="time" aria-label="재생 위치 (마디.박)"></output>
+        <span class="ms-tempo" data-el="meter"></span><input data-el="seek" type="range" aria-label="재생 위치" min="0">
+        <div class="ms-loop"><button data-el="loop" aria-pressed="false">구간 반복</button>
+          <label>A<input data-el="loopA" type="number" min="0" step=".25" value="0" aria-label="반복 시작 (4분음표)"></label>
+          <label>B<input data-el="loopB" type="number" min=".25" step=".25" value="4" aria-label="반복 끝 (4분음표)"></label><span>박</span></div>
       </div>
-      <div class="ms-bar ms-transport"><button data-el="play">재생</button><button data-el="stop">정지</button>
-        <output class="ms-position" data-el="time"></output>
-        <span data-el="meter"></span><input data-el="seek" type="range" aria-label="재생 위치" min="0">
-        <div class="ms-loop"><button data-el="loop" aria-pressed="false">구간 반복</button><label>A <input data-el="loopA" type="number" min="0" step=".25" value="0" aria-label="반복 시작 (4분음표)"></label>
-        <label>B <input data-el="loopB" type="number" min=".25" step=".25" value="4" aria-label="반복 끝 (4분음표)"></label><span>박</span></div>
-      </div>
-      <div class="ms-layout"><aside class="ms-tracks"><div class="ms-bar"><h3>트랙</h3><select data-el="instrument" aria-label="새 파트 악기"><option value="bass">Bass</option><option value="drums">Drums</option><option value="piano">Piano</option><option value="guitar">Guitar</option></select><button data-el="addTrack">파트 추가</button></div><div data-el="tracks"></div></aside>
-        <div class="ms-main"><div class="ms-bar ms-view"><button data-el="rollView">피아노롤</button><button data-el="scoreView">악보 · TAB</button>
-          <select data-el="profile" aria-label="악보 형식"><option value="score-tab">악보 + TAB</option><option value="tab">TAB</option><option value="score">오선보</option></select></div>
-          <div data-el="score" class="ms-score" title="마디 클릭으로 이동, Shift+클릭으로 구간 반복" aria-label="악보 · TAB"></div>
-          <div data-el="editor"><div class="ms-bar ms-tools"><label>스냅 <select data-el="snap"><option value="1">1/4</option><option value="2">1/8</option><option value="4" selected>1/16</option></select></label>
-            <button data-el="prev" aria-label="이전 16박">← 16박</button><button data-el="next" aria-label="다음 16박">16박 →</button>
-            <button data-el="down" aria-label="낮은 옥타브">−8va</button><button data-el="up" aria-label="높은 옥타브">+8va</button>
-            <button data-el="undo">실행 취소</button><button data-el="redo">다시 실행</button></div>
-            <div class="ms-roll" data-el="roll"></div>
-            <div class="ms-inspector">
-              <label>음높이 <input data-el="pitch" type="number" min="0" max="127"></label>
-              <label>시작 박 <input data-el="tick" type="number" min="0" step="any"></label>
-              <label>길이(박) <input data-el="duration" type="number" min="0" step="any"></label>
-              <label>세기 <input data-el="velocity" type="number" min="1" max="127"></label>
-              <button data-el="insert">음표 입력</button><button data-el="apply">음표 변경</button><button data-el="delete">삭제</button>
-            </div></div>
-        </div></div>
+      <section class="ms-arrangement" aria-label="Arrangement">
+        <div class="ms-arr-title"><h3>Arrangement</h3><span data-el="count"></span>
+          <details class="ms-popover ms-add" data-el="addMenu"><summary aria-label="악기 트랙 추가" title="악기 트랙 추가">＋</summary>
+            <div><label>새 파트 악기<select data-el="instrument" aria-label="새 파트 악기"><option value="bass">Bass</option><option value="drums">Drums</option><option value="piano">Piano</option><option value="guitar">Guitar</option></select></label><button data-el="addTrack">파트 추가</button></div></details>
+        </div><div class="ms-arr-ruler" data-el="ruler"></div>
+        <div class="ms-arr-rows" data-el="tracks"></div>
+      </section>
+      <section class="ms-edit-zone">
+        <div class="ms-editor-bar">
+          <h3 data-el="trackName"></h3>
+          <div class="ms-view-tabs"><button data-el="rollView" title="MIDI 피아노롤">Key Editor</button><button data-el="scoreView">악보 · TAB</button></div>
+          <select data-el="profile" aria-label="악보 형식"><option value="score-tab">악보 + TAB</option><option value="tab">TAB</option><option value="score">오선보</option></select>
+          <div data-el="rollTools" class="ms-tools"><label>Snap <select data-el="snap"><option value="1">1/4</option><option value="2">1/8</option><option value="4" selected>1/16</option></select></label>
+            <div class="ms-group"><button data-el="prev" aria-label="이전 구간" title="이전 구간">‹</button><select data-el="zoom" aria-label="피아노롤 표시 범위"><option value="4">4박</option><option value="8">8박</option><option value="16" selected>16박</option><option value="32">32박</option><option value="64">64박</option></select><button data-el="next" aria-label="다음 구간" title="다음 구간">›</button></div>
+            <div class="ms-group"><button data-el="down" aria-label="낮은 옥타브" title="낮은 옥타브">−8va</button><button data-el="up" aria-label="높은 옥타브" title="높은 옥타브">+8va</button></div>
+            <div class="ms-group"><button data-el="undo" aria-label="실행 취소" title="실행 취소">↶</button><button data-el="redo" aria-label="다시 실행" title="다시 실행">↷</button></div>
+          </div>
+        </div>
+        <div data-el="score" class="ms-score" title="마디 클릭으로 이동, Shift+클릭으로 구간 반복" aria-label="악보 · TAB"></div>
+        <div data-el="editor" class="ms-editor">
+          <div class="ms-roll" data-el="roll"></div>
+          <div class="ms-inspector"><span class="ms-note-name" data-el="noteName"></span>
+            <label>음높이 <input data-el="pitch" type="number" min="0" max="127"></label>
+            <label>시작 박 <input data-el="tick" type="number" min="0" step="any"></label>
+            <label>길이(박) <input data-el="duration" type="number" min="0" step="any"></label>
+            <label>세기 <input data-el="velocity" type="number" min="1" max="127"></label>
+            <button data-el="insert">음표 입력</button><button data-el="apply">적용</button><button data-el="delete">삭제</button>
+          </div>
+        </div>
+      </section>
     </section>
   </section>`
   const ui = Object.fromEntries(Array.from(host.querySelectorAll('[data-el]'), (el) => [el.dataset.el, el]))
@@ -112,6 +155,8 @@ export function mountStudio(host, bridge) {
     future = [],
     score,
     view = 'roll'
+  let inspecting = false
+  const span = () => Number(ui.zoom.value)
   let first = 0,
     high = 78,
     tick = 0,
@@ -134,10 +179,13 @@ export function mountStudio(host, bridge) {
     audioOwner = 0,
     loop = false,
     mode = 'idle'
+  ui.fileMenu.onclick = (e) => {
+    if (e.target.tagName === 'BUTTON') ui.fileMenu.open = false
+  }
   const active = () => !bridge.signal.aborted
   const all = () => [...draft.tracks, ...draft.parts]
   const track = () => all().find((t) => t.id === selectedTrack)
-  const writable = () => draft.parts.includes(track()) || song.kind === 'midi'
+  const writable = () => draft.parts.includes(track()) || ['midi', 'dawproject'].includes(song.kind)
   const dirty = () => draft !== baseline
   const step = () => Math.max(1, Math.round(song.ppq / Number(ui.snap.value)))
   const message = (text) => {
@@ -168,7 +216,8 @@ export function mountStudio(host, bridge) {
     const gp = song.bars?.findLast((b) => b.tick <= tick)
     const tempo = song.tempos.findLast((t) => t.tick <= tick)
     const meter = song.meters.findLast((m) => m.tick <= tick)
-    ui.time.textContent = gp ? gp.index + 1 + '.' + beat.beat : beat.label
+    ui.time.textContent =
+      String(gp ? gp.index + 1 : beat.bar).padStart(3, '0') + '.' + String(beat.beat).padStart(2, '0')
     ui.meter.textContent = Math.round(tempo.bpm) + ' BPM · ' + meter.numerator + '/' + meter.denominator
     if (view === 'score' && gp && lastBar !== gp.index && scoreCursor) {
       lastBar = gp.index
@@ -188,9 +237,10 @@ export function mountStudio(host, bridge) {
           ui.score.scrollTop = box.y
       }
     }
+    arrangement.position(tick)
     ui.seek.value = String(tick)
-    if (follow && (tick < first || tick >= first + song.ppq * 16)) {
-      first = Math.floor(tick / (song.ppq * 16)) * song.ppq * 16
+    if (follow && (tick < first || tick >= first + song.ppq * span())) {
+      first = Math.floor(tick / (song.ppq * span())) * song.ppq * span()
       drawRoll()
     } else roll.position(tick)
   }
@@ -242,6 +292,7 @@ export function mountStudio(host, bridge) {
       }
     }
     ui.play.textContent = '재생'
+    ui.play.dataset.mode = 'idle'
     if (song && reset) updateTime(0, true)
   }
   function bounds() {
@@ -258,6 +309,7 @@ export function mountStudio(host, bridge) {
       transport.isLooping = loop
     }
     ui.loop.setAttribute('aria-pressed', String(loop))
+    updateArrangement()
     if (!loop && pendingMidi) usePendingMidi()
   }
   function body() {
@@ -296,6 +348,7 @@ export function mountStudio(host, bridge) {
       synth.stateChanged.on((event) => {
         if (token !== audioOwner || switching) return
         mode = event.state === bridge.playingState ? 'playing' : 'paused'
+        ui.play.dataset.mode = mode
         ui.play.textContent = mode === 'playing' ? '일시정지' : '재생'
       })
       synth.finished.on(() => {
@@ -366,13 +419,24 @@ export function mountStudio(host, bridge) {
       }
     })()
   }
+  const arrangement = arrangementView(ui.tracks, ui.ruler, {
+    choose: chooseTrack,
+    seek,
+    mix: (id, action) => {
+      const set = action === 'mute' ? mute : solo
+      if (set.has(id)) set.delete(id)
+      else set.add(id)
+      updateArrangement()
+      refreshSound()
+    },
+  })
   const roll = pianoRoll(ui.roll, {
     add: (t, p) => addNote({ tick: t, pitch: p, duration: step(), velocity: 96 }),
-    select: (i) => {
+    select: (i, audition = true) => {
       if (busy) return
       selected = i
       drawRoll()
-      void previewNote(track()?.notes[i])
+      if (audition) void previewNote(track()?.notes[i])
     },
     seek,
     move: (dt, dp) => {
@@ -381,6 +445,18 @@ export function mountStudio(host, bridge) {
         editNote({ ...n, tick: Math.max(0, n.tick + dt), pitch: clamp(n.pitch + dp, 0, 127) })
     },
     remove: removeNote,
+    key: (pitch) => {
+      if (busy || !track()) return
+      selected = -1
+      drawRoll()
+      ui.pitch.value = pitch
+      ui.noteName.textContent = pitchName(pitch)
+      void previewNote({ pitch, velocity: Number(ui.velocity.value) })
+    },
+    velocity: (value) => {
+      const n = track()?.notes[selected]
+      if (n && writable()) editNote({ ...n, velocity: value })
+    },
   })
   function mutate(fn) {
     if (busy) return
@@ -458,6 +534,8 @@ export function mountStudio(host, bridge) {
       n = t.notes[selected]
     roll.draw({
       ppq: song.ppq,
+      color: trackColor(all().indexOf(t)),
+      beats: span(),
       first,
       high,
       notes: t.notes,
@@ -466,6 +544,7 @@ export function mountStudio(host, bridge) {
       step: step(),
       meter: (v) => meterAt(song, v),
     })
+    ui.noteName.textContent = n ? pitchName(n.pitch) : 'Note'
     ui.pitch.value = n?.pitch ?? Math.min(high, 60)
     ui.tick.value = (n?.tick ?? tick) / song.ppq
     ui.velocity.value = n?.velocity ?? 96
@@ -496,40 +575,63 @@ export function mountStudio(host, bridge) {
     render()
     drawScore()
   }
-  function buttons() {
-    ui.tracks.replaceChildren(
-      ...all().map((t) => {
-        const row = document.createElement('div')
-        row.className = 'ms-track'
-        const name = labelButton(t.name, () => chooseTrack(t.id))
-        name.setAttribute('aria-current', String(t.id === selectedTrack))
-        row.append(name)
-        for (const [label, set] of [
-          ['M', mute],
-          ['S', solo],
-        ]) {
-          const b = labelButton(label, () => {
-            if (set.has(t.id)) set.delete(t.id)
-            else set.add(t.id)
-            buttons()
-            refreshSound()
-          })
-          b.setAttribute('aria-label', t.name + (label === 'M' ? ' 음소거' : ' 솔로'))
-          b.setAttribute('aria-pressed', String(set.has(t.id)))
-          row.append(b)
+  function updateArrangement() {
+    if (!song) return
+    const length = Math.max(song.ppq * 16, maxTick)
+    function marks(width) {
+      if (song.bars?.length) {
+        const labels = []
+        let lastX = -Infinity
+        for (const bar of song.bars) {
+          const x = (bar.tick / length) * width
+          if (x - lastX >= 52) {
+            labels.push({ tick: bar.tick, bar: bar.index + 1 })
+            lastX = x
+          }
         }
-        return row
-      }),
-    )
+        return labels
+      }
+      const items = [],
+        minTicks = (length * 60) / Math.max(1, width)
+      for (let i = 0; i < song.meters.length; i++) {
+        const meter = song.meters[i],
+          end = Math.min(length, song.meters[i + 1]?.tick ?? length)
+        const start = meterAt(song, meter.tick)
+        const stride = 2 ** Math.max(0, Math.ceil(Math.log2(minTicks / start.barTicks)))
+        for (let j = 0; meter.tick + j * start.barTicks < end; j += stride)
+          items.push({ tick: meter.tick + j * start.barTicks, bar: start.bar + j })
+      }
+      return items
+    }
+    const startTick = Number(ui.loopA.value) * song.ppq,
+      endTick = Number(ui.loopB.value) * song.ppq
+    arrangement.draw({
+      tracks: all(),
+      selected: selectedTrack,
+      solo,
+      mute,
+      length,
+      marks,
+      loop: loop ? { startTick, endTick } : null,
+    })
   }
   function render() {
-    ui.document.hidden = !song
-    if (!song) return
+    ui.document.hidden = !song || inspecting
+    ui.start.hidden = !!song || inspecting
+    ui.inspect.hidden = !inspecting
+    ui.save.disabled = !song || inspecting || busy || !dirty()
+    ui.fileMenu.hidden = !song || inspecting
+    ui.warnings.hidden = inspecting || !song?.warnings?.length
+    if (!song || inspecting) return
     if (!track()) {
       selectedTrack = all()[0]?.id
       selected = -1
     }
     ui.name.textContent = song.title
+    ui.trackName.textContent = track()?.name ?? ''
+    ui.trackName.style.setProperty('--track', trackColor(Math.max(0, all().indexOf(track()))))
+    ui.count.textContent = String(all().length)
+    ui.rollTools.hidden = view !== 'roll'
     ui.saved.textContent = dirty() ? '편집 중' : '저장됨'
     ui.save.disabled = busy || !dirty()
     ui.original.hidden = !song.source
@@ -545,7 +647,7 @@ export function mountStudio(host, bridge) {
     for (const t of all()) for (const n of t.notes) maxTick = Math.max(maxTick, n.tick + n.duration)
     ui.seek.max = maxTick
     ui.seek.step = 1
-    buttons()
+    updateArrangement()
     drawRoll()
     updateTime(tick)
   }
@@ -553,6 +655,7 @@ export function mountStudio(host, bridge) {
     endPreview()
     stop()
     song = s
+    inspecting = false
     baseline = { tracks: s.tracks, parts: s.parts }
     draft = baseline
     past = []
@@ -585,6 +688,14 @@ export function mountStudio(host, bridge) {
         fail(e)
       }
     }
+    ui.warningList.replaceChildren(
+      ...(s.warnings ?? []).map((warning) => {
+        const item = document.createElement('li')
+        item.textContent = warning
+        return item
+      }),
+    )
+    ui.warnings.open = false
     view = score ? 'score' : 'roll'
     chooseTrack(all()[0]?.id)
     ui.library.value = s.id
@@ -594,6 +705,7 @@ export function mountStudio(host, bridge) {
       selectedTrack,
       selected,
       noteId: track()?.notes[selected]?.id,
+      zoom: ui.zoom.value,
       first,
       high,
       view,
@@ -612,6 +724,7 @@ export function mountStudio(host, bridge) {
       : state.noteId === undefined
         ? -1
         : (track()?.notes.findIndex((note) => note.id === state.noteId) ?? -1)
+    ui.zoom.value = state.zoom ?? '16'
     first = state.first
     high = state.high
     view = score && song.tracks.some((t) => t.id === selectedTrack) ? state.view : 'roll'
@@ -660,6 +773,10 @@ export function mountStudio(host, bridge) {
       new Option('프로젝트 선택', ''),
       ...projects.map((p) => new Option(p.title, p.id)),
     )
+    ui.recent.replaceChildren(
+      ...projects.map((p) => labelButton(p.title, () => operation(() => open({ op: 'open', id: p.id })))),
+    )
+    if (!projects.length) ui.recent.textContent = '저장한 프로젝트가 없습니다.'
     if (song) ui.library.value = song.id
   }
   async function operation(fn) {
@@ -716,6 +833,7 @@ export function mountStudio(host, bridge) {
     await library()
   }
   ui.library.onchange = () => {
+    ui.libraryMenu.open = false
     const id = ui.library.value
     if (!id) {
       ui.library.value = song?.id ?? ''
@@ -723,21 +841,72 @@ export function mountStudio(host, bridge) {
     }
     void operation(() => open({ op: 'open', id }))
   }
-  listen(ui.create, () => {
-    return operation(() => open({ op: 'new', title: ui.title.value.trim() || 'Untitled' }))
-  })
+  function newSong(title) {
+    ui.libraryMenu.open = false
+    return operation(() => open({ op: 'new', title: title.trim() || 'Untitled' }))
+  }
+  ui.newForm.onsubmit = (e) => {
+    e.preventDefault()
+    void newSong(ui.title.value)
+  }
+  ui.startForm.onsubmit = (e) => {
+    e.preventDefault()
+    void newSong(ui.startTitle.value)
+  }
   listen(ui.import, () => ui.file.click())
+  listen(ui.startImport, () => ui.file.click())
+  function showCubase(doc) {
+    endPreview()
+    stop(false)
+    inspecting = true
+    ui.cprTitle.textContent = doc.name
+    const fileSize = new Intl.NumberFormat(undefined, {
+      style: 'unit',
+      unit: 'kilobyte',
+      maximumFractionDigits: 1,
+    }).format(doc.byteLength / 1000)
+    ui.cprInfo.textContent = [doc.application ?? 'Cubase', doc.applicationVersion, 'CPR', fileSize]
+      .filter(Boolean)
+      .join(' · ')
+    function list(target, values) {
+      target.replaceChildren(
+        ...values.map((text) => {
+          const li = document.createElement('li')
+          li.textContent = text
+          return li
+        }),
+      )
+    }
+    list(
+      ui.cprTracks,
+      doc.tracks.length
+        ? doc.tracks.map((t) =>
+            t.name && t.kind && t.name !== t.kind ? t.name + ' · ' + t.kind : t.name || t.kind,
+          )
+        : ['확인된 트랙 없음'],
+    )
+    list(ui.cprSections, doc.sections.length ? doc.sections : ['확인된 섹션 없음'])
+    ui.cprCoverage.hidden = doc.trackListComplete
+    render()
+  }
+  listen(ui.cprReturn, () => {
+    inspecting = false
+    render()
+    drawScore()
+  })
+  listen(ui.cprImport, () => ui.file.click())
   ui.file.onchange = () => {
     const file = ui.file.files[0]
     ui.file.value = ''
-    if (file)
-      void operation(async () =>
-        open({
-          op: 'import',
-          name: file.name,
-          data: bridge.encode(new Uint8Array(await file.arrayBuffer())),
-        }),
-      )
+    if (!file) return
+    void operation(async () => {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      if (file.name.toLowerCase().endsWith('.cpr')) {
+        const { inspectCubaseProject } = await import('./cubase-project.mjs')
+        const doc = inspectCubaseProject(bytes, file.name)
+        if (active()) showCubase(doc)
+      } else await open({ op: 'import', name: file.name, data: bridge.encode(bytes) })
+    })
   }
   listen(ui.reload, () => {
     if (discard()) return operation(() => open({ op: 'open', id: song.id }, { reload: true }))
@@ -753,7 +922,7 @@ export function mountStudio(host, bridge) {
         draft = baseline
         past = []
         future = []
-        selected = noteId === undefined ? -1 : (track()?.notes.findIndex(n => n.id === noteId) ?? -1)
+        selected = noteId === undefined ? -1 : (track()?.notes.findIndex((n) => n.id === noteId) ?? -1)
         render()
         remember()
         message('저장했습니다.')
@@ -793,6 +962,7 @@ export function mountStudio(host, bridge) {
       }
     }
   listen(ui.addTrack, () => {
+    ui.addMenu.open = false
     const channels = new Set(all().flatMap((t) => t.channels ?? [t.channel]))
     const instruments = {
       bass: ['Bass', 33],
@@ -825,11 +995,11 @@ export function mountStudio(host, bridge) {
   })
   ui.profile.onchange = drawScore
   listen(ui.prev, () => {
-    first = Math.max(0, first - song.ppq * 16)
+    first = Math.max(0, first - song.ppq * span())
     drawRoll()
   })
   listen(ui.next, () => {
-    first += song.ppq * 16
+    first += song.ppq * span()
     drawRoll()
   })
   listen(ui.up, () => {
@@ -841,6 +1011,10 @@ export function mountStudio(host, bridge) {
     drawRoll()
   })
   ui.snap.onchange = drawRoll
+  ui.zoom.onchange = () => {
+    first = Math.floor(tick / (song.ppq * span())) * song.ppq * span()
+    drawRoll()
+  }
   listen(ui.insert, () => addNote(values()))
   listen(ui.apply, () => editNote({ ...track().notes[selected], ...values() }))
   listen(ui.delete, removeNote)
@@ -856,7 +1030,7 @@ export function mountStudio(host, bridge) {
   listen(ui.undo, () => undo(past, future))
   listen(ui.redo, () => undo(future, past))
   host.onkeydown = (e) => {
-    if (!song || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return
+    if (!song || inspecting || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return
     if (e.code === 'Space' && e.target.tagName !== 'BUTTON') {
       e.preventDefault()
       void play().catch(fail)
@@ -885,6 +1059,7 @@ export function mountStudio(host, bridge) {
     remember()
     owner++
     resize.disconnect()
+    arrangement.close()
     window.removeEventListener('beforeunload', beforeUnload)
     endPreview()
     stop(false)

@@ -1,159 +1,414 @@
-// Draw a beat-aligned viewport. Its playhead is a separate DOM element so moving
-// the transport never repaints notes or steals a pointer drag.
+// Both timelines use source ticks. Playheads are DOM overlays so transport
+// updates leave the note canvases, keyboard focus and pointer captures alone.
 const ROWS = 25
-const BEATS = 16
+const RULER = 25
+const VELOCITY = 58
+const colors = ['#70b4cc', '#b59cde', '#e5ad75', '#78c4ab', '#bf9bb5', '#a6b879']
+export const trackColor = (index) => colors[index % colors.length]
 const drumNames = new Map([
   [35, 'Kick 2'],
   [36, 'Kick'],
   [37, 'Stick'],
   [38, 'Snare'],
+  [39, 'Clap'],
   [40, 'Snare 2'],
-  [41, 'Tom'],
+  [41, 'Low tom'],
   [42, 'HH closed'],
+  [43, 'Floor tom'],
   [44, 'HH pedal'],
+  [45, 'Mid tom'],
   [46, 'HH open'],
+  [47, 'Tom'],
+  [48, 'High tom'],
   [49, 'Crash'],
+  [50, 'High tom'],
   [51, 'Ride'],
 ])
-const HEADER = 25
-const pitchName = (value) =>
+export const pitchName = (value) =>
   ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'][value % 12] + (Math.floor(value / 12) - 1)
-export { pitchName }
+const blackKey = (n) => [1, 3, 6, 8, 10].includes(n % 12)
+const limit = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
+function paint(canvas) {
+  const { width, height } = canvas.getBoundingClientRect(),
+    ratio = devicePixelRatio || 1
+  if (!width || !height) return
+  const w = Math.round(width * ratio),
+    h = Math.round(height * ratio)
+  if (canvas.width !== w) canvas.width = w
+  if (canvas.height !== h) canvas.height = h
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+  ctx.clearRect(0, 0, width, height)
+  ctx.font = '10px "SFMono-Regular", Consolas, monospace'
+  return { ctx, width, height }
+}
+function button(text, label, fn) {
+  const b = document.createElement('button')
+  b.type = 'button'
+  b.textContent = text
+  b.setAttribute('aria-label', label)
+  b.title = label
+  b.onclick = fn
+  return b
+}
+function overlay(className) {
+  const el = document.createElement('i')
+  el.className = className
+  el.setAttribute('aria-hidden', 'true')
+  return el
+}
+
+// One row per actual track. The strip shows its sounding interval and pitches;
+// it does not synthesize clips or claim clip boundaries absent from the file.
+export function arrangementView(root, ruler, actions) {
+  const rows = new Map(),
+    head = overlay('ms-arr-head'),
+    range = overlay('ms-arr-loop')
+  const rulerCanvas = document.createElement('canvas')
+  ruler.append(rulerCanvas, range, head)
+  let state,
+    tick = 0
+  function locate(ev, element) {
+    const r = element.getBoundingClientRect()
+    return Math.round(limit((ev.clientX - r.left) / r.width, 0, 1) * state.length)
+  }
+  rulerCanvas.onpointerdown = (e) => {
+    if (state && e.button === 0) actions.seek(locate(e, rulerCanvas))
+  }
+  function paintRuler() {
+    if (!state) return
+    const result = paint(rulerCanvas)
+    if (!result) return
+    const { ctx, width, height } = result
+    for (const mark of state.marks(width)) {
+      const x = Math.round((mark.tick / state.length) * width) + 0.5
+      ctx.fillStyle = '#69757c'
+      ctx.fillRect(x, height - 7, 1, 7)
+      ctx.fillStyle = '#bdc4c9'
+      ctx.fillText(String(mark.bar), x + 4, height - 9)
+    }
+  }
+  function paintLane(row) {
+    const result = paint(row.canvas)
+    if (!result) return
+    const { ctx, width, height } = result,
+      { track, color } = row
+    const scale = width / state.length
+    ctx.fillStyle = '#343d42'
+    for (const mark of state.marks(width)) ctx.fillRect(Math.round(mark.tick * scale), 0, 1, height)
+    if (!track.notes.length) return
+    let low = 127,
+      high = 0,
+      start = Infinity,
+      end = 0
+    for (const n of track.notes) {
+      low = Math.min(low, n.pitch)
+      high = Math.max(high, n.pitch)
+      start = Math.min(start, n.tick)
+      end = Math.max(end, n.tick + n.duration)
+    }
+    const x = start * scale,
+      w = Math.max(1, (end - start) * scale)
+    ctx.globalAlpha = 0.17
+    ctx.fillStyle = color
+    ctx.fillRect(x, 3, w, height - 6)
+    ctx.globalAlpha = 0.85
+    ctx.fillRect(x, 3, Math.max(w, 1), 2)
+    for (const n of track.notes) {
+      const y = height - 7 - (high === low ? 0.5 : (n.pitch - low) / (high - low)) * (height - 15)
+      ctx.fillRect(n.tick * scale, Math.round(y), Math.max(1.5, n.duration * scale - 0.6), 2)
+    }
+    ctx.globalAlpha = 1
+  }
+  function create(track) {
+    const row = document.createElement('div')
+    row.className = 'ms-track-row'
+    const info = document.createElement('div')
+    info.className = 'ms-track-info'
+    const select = button(track.name, track.name, () => actions.choose(track.id))
+    const mute = button('M', track.name + ' 음소거', () => actions.mix(track.id, 'mute'))
+    const solo = button('S', track.name + ' 솔로', () => actions.mix(track.id, 'solo'))
+    const lane = document.createElement('div')
+    lane.className = 'ms-track-lane'
+    const canvas = document.createElement('canvas')
+    canvas.setAttribute('aria-hidden', 'true')
+    const cursor = overlay('ms-lane-head')
+    canvas.onpointerdown = (e) => {
+      if (e.button !== 0) return
+      const t = locate(e, canvas)
+      actions.choose(track.id)
+      actions.seek(t)
+    }
+    const number = document.createElement('span')
+    number.className = 'ms-track-number'
+    info.append(number, select, mute, solo)
+    lane.append(canvas, cursor)
+    row.append(info, lane)
+    return { row, number, select, mute, solo, canvas, cursor }
+  }
+  function draw(next) {
+    state = next
+    const live = new Set()
+    next.tracks.forEach((t, index) => {
+      let item = rows.get(t.id)
+      if (!item) {
+        item = create(t)
+        rows.set(t.id, item)
+      }
+      live.add(t.id)
+      Object.assign(item, { track: t, color: trackColor(index) })
+      item.number.textContent = String(index + 1).padStart(2, '0')
+      item.select.textContent = t.name
+      item.select.setAttribute('aria-label', t.name)
+      item.mute.title = t.name + ' 음소거'
+      item.mute.setAttribute('aria-label', item.mute.title)
+      item.solo.title = t.name + ' 솔로'
+      item.solo.setAttribute('aria-label', item.solo.title)
+      item.select.title = t.name + ' · MIDI Ch ' + (t.channel + 1)
+      item.row.style.setProperty('--track', item.color)
+      item.select.setAttribute('aria-current', String(next.selected === t.id))
+      item.mute.setAttribute('aria-pressed', String(next.mute.has(t.id)))
+      item.solo.setAttribute('aria-pressed', String(next.solo.has(t.id)))
+      item.row.classList.toggle('is-selected', next.selected === t.id)
+      item.row.classList.toggle('is-muted', next.mute.has(t.id) || (!!next.solo.size && !next.solo.has(t.id)))
+      if (root.children[index] !== item.row) root.insertBefore(item.row, root.children[index] ?? null)
+      paintLane(item)
+    })
+    for (const [id, item] of rows)
+      if (!live.has(id)) {
+        item.row.remove()
+        rows.delete(id)
+      }
+    paintRuler()
+    range.hidden = !next.loop
+    if (next.loop) {
+      range.style.left = (100 * next.loop.startTick) / next.length + '%'
+      range.style.width = (100 * (next.loop.endTick - next.loop.startTick)) / next.length + '%'
+    }
+    position(tick)
+  }
+  function position(value) {
+    tick = value
+    if (!state) return
+    const x = 100 * limit(tick / state.length, 0, 1) + '%'
+    ruler.style.setProperty('--song-position', x)
+    root.style.setProperty('--song-position', x)
+  }
+  const resize = new ResizeObserver(() => {
+    paintRuler()
+    for (const row of rows.values()) paintLane(row)
+  })
+  resize.observe(ruler)
+  return {
+    draw,
+    position,
+    close() {
+      resize.disconnect()
+    },
+  }
+}
+
 export function pianoRoll(container, actions) {
   const canvas = document.createElement('canvas')
   canvas.tabIndex = 0
   canvas.setAttribute(
     'aria-label',
-    '피아노롤. 빈 칸을 클릭하면 음표를 입력합니다. 선택한 음표는 방향키로 이동하고 Delete로 지웁니다.',
+    '피아노롤. 클릭해 음표를 입력하고, 선택한 음표는 방향키로 이동합니다. 아래 Velocity 레인에서 세기를 바꿀 수 있습니다.',
   )
-  const head = document.createElement('span')
-  head.className = 'ms-playhead'
+  const head = overlay('ms-roll-head')
   container.append(canvas, head)
   let state,
     drag,
     tick = 0
   function metrics() {
-    const rect = canvas.getBoundingClientRect()
-    const gutter = state?.drum ? 100 : 44
-    return { rect, gutter, beat: (rect.width - gutter) / BEATS, row: (rect.height - HEADER) / ROWS }
+    const rect = canvas.getBoundingClientRect(),
+      gutter = state?.drum ? 100 : 62
+    const bottom = rect.height - VELOCITY
+    return {
+      rect,
+      gutter,
+      bottom,
+      beat: (rect.width - gutter) / (state?.beats ?? 16),
+      row: (bottom - RULER) / ROWS,
+    }
   }
   function redraw() {
     if (!state) return
-    const { rect, beat, row, gutter } = metrics()
-    const ratio = devicePixelRatio || 1
-    canvas.width = Math.round(rect.width * ratio)
-    canvas.height = Math.round(rect.height * ratio)
-    const ctx = canvas.getContext('2d')
-    if (!ctx || beat <= 0) return
-    ctx.scale(ratio, ratio)
-    const css = getComputedStyle(container)
-    const color = (token, fallback) => css.getPropertyValue(token).trim() || fallback
-    const { ppq, first, high, notes, selected, step, meter } = state
-    const accent = color('--accent-brass-bright', '#d7a556')
-    ctx.fillStyle = color('--bg-1', '#191a1d')
-    ctx.fillRect(0, 0, rect.width, rect.height)
-    ctx.font = '11px monospace'
+    const result = paint(canvas)
+    if (!result) return
+    const { ctx, width, height } = result,
+      { gutter, bottom, beat, row } = metrics()
+    if (row <= 0 || beat <= 0) return
+    const { ppq, first, high, notes, selected, step, color } = state
+    ctx.fillStyle = '#1d252b'
+    ctx.fillRect(0, 0, width, height)
+    ctx.fillStyle = '#262e35'
+    ctx.fillRect(0, 0, width, RULER)
     for (let r = 0; r < ROWS; r++) {
-      const key = high - r,
-        y = HEADER + r * row
-      ctx.fillStyle = [1, 3, 6, 8, 10].includes(key % 12)
-        ? color('--bg-2', '#242528')
-        : color('--bg-1', '#191a1d')
-      ctx.fillRect(0, y, rect.width, row)
-      ctx.fillStyle = color('--line-1', '#343539')
-      ctx.fillRect(0, y, rect.width, 1)
-      const label = state.drum ? drumNames.get(key) : [0, 4, 7].includes(key % 12) && pitchName(key)
-      if (label) {
-        ctx.fillStyle = color('--fg-2', '#bdb9ae')
-        ctx.fillText(state.drum ? key + ' ' + label : label, 5, y + row * 0.78)
+      const pitch = high - r,
+        y = RULER + r * row,
+        isBlack = blackKey(pitch)
+      ctx.fillStyle = isBlack ? '#20282e' : '#262f36'
+      ctx.fillRect(gutter, y, width - gutter, row)
+      ctx.fillStyle = pitch % 12 === 0 ? '#48535a' : '#2f3940'
+      ctx.fillRect(gutter, y, width - gutter, 1)
+      if (state.drum) {
+        ctx.fillStyle = '#313941'
+        ctx.fillRect(0, y, gutter, row - 1)
+        const name = drumNames.get(pitch)
+        ctx.fillStyle = name ? '#e3e9ed' : '#89939a'
+        ctx.fillText(pitch + (name ? '  ' + name : ''), 6, y + row * 0.72)
+      } else {
+        ctx.fillStyle = '#aeb9bd'
+        ctx.fillRect(0, y, gutter, row - 1)
+        if (isBlack) {
+          ctx.fillStyle = '#303940'
+          ctx.fillRect(0, y, gutter * 0.63, row - 1)
+        }
+        if (pitch % 12 === 0) {
+          ctx.fillStyle = '#13202a'
+          ctx.fillText(pitchName(pitch), gutter - 23, y + row * 0.73)
+        }
       }
     }
-    for (let t = 0; t <= BEATS * ppq; t += step) {
-      const x = gutter + (t / ppq) * beat
-      ctx.fillStyle = t % ppq === 0 ? color('--line-2', '#62605c') : color('--line-1', '#35363a')
-      ctx.fillRect(x, HEADER, 1, rect.height)
-    }
-    for (let b = 0; b < BEATS; b++) {
-      const pos = meter(first + b * ppq)
-      if (b === 0 || pos.beat === 1) {
-        ctx.fillStyle = color('--fg-2', '#ccc')
-        ctx.fillText(pos.label, gutter + b * beat + 3, 17)
+    const velocityTop = bottom + 9
+    ctx.fillStyle = '#1e262c'
+    ctx.fillRect(0, bottom, width, VELOCITY)
+    ctx.fillStyle = '#aab6bc'
+    ctx.fillText('Velocity', 5, bottom + 20)
+    ctx.fillStyle = '#75838b'
+    ctx.fillText('127', 5, bottom + 36)
+    const lineStep = Math.max(step, Math.ceil(((4 / beat) * ppq) / step) * step)
+    for (let t = Math.ceil(first / lineStep) * lineStep; t <= first + state.beats * ppq; t += lineStep) {
+      const x = Math.round(gutter + ((t - first) / ppq) * beat),
+        pos = state.meter(t)
+      const boundary = t === pos.barStart
+      ctx.fillStyle = boundary ? '#61707a' : t % ppq === 0 ? '#3f4c54' : '#303a42'
+      ctx.fillRect(x, RULER, 1, height - RULER)
+      if (boundary || (t % ppq === 0 && beat >= 65)) {
+        ctx.fillStyle = boundary ? '#e3e8eb' : '#8e9aa3'
+        ctx.fillText(boundary ? String(pos.bar) : pos.label, x + 4, 16)
       }
     }
+    ctx.fillStyle = '#56626b'
+    ctx.fillRect(0, bottom, width, 1)
     ctx.save()
     ctx.beginPath()
-    ctx.rect(gutter, HEADER, rect.width - gutter, rect.height - HEADER)
+    ctx.rect(gutter, RULER, width - gutter, bottom - RULER)
     ctx.clip()
     notes.forEach((n, i) => {
       if (
         n.tick + n.duration <= first ||
-        n.tick >= first + BEATS * ppq ||
+        n.tick >= first + state.beats * ppq ||
         n.pitch > high ||
         n.pitch <= high - ROWS
       )
         return
       const x = gutter + ((n.tick - first) / ppq) * beat,
-        y = HEADER + (high - n.pitch) * row
-      ctx.fillStyle = i === selected ? accent : color('--fg-2', '#a4b7ac')
-      ctx.fillRect(x + 1, y + 1, Math.max(3, (n.duration / ppq) * beat - 1), row - 2)
+        y = RULER + (high - n.pitch) * row,
+        w = Math.max(3, (n.duration / ppq) * beat - 1)
+      ctx.globalAlpha = i === selected ? 1 : 0.58 + (0.4 * n.velocity) / 127
+      ctx.fillStyle = color
+      ctx.fillRect(x + 1, y + 1, w, Math.max(2, row - 2))
+      if (i === selected) {
+        ctx.strokeStyle = '#f7fcff'
+        ctx.strokeRect(x + 1.5, y + 1.5, w - 1, Math.max(1, row - 3))
+      }
+      if (w > 38 && row > 12) {
+        ctx.globalAlpha = 1
+        ctx.fillStyle = '#152126'
+        ctx.fillText(pitchName(n.pitch), x + 4, y + row * 0.74)
+      }
     })
     ctx.restore()
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i]
+      if (n.tick < first || n.tick >= first + state.beats * ppq) continue
+      const x = gutter + ((n.tick - first) / ppq) * beat + 2,
+        y = height - 5 - (n.velocity / 127) * (height - velocityTop - 5)
+      ctx.fillStyle = i === selected ? '#fff' : color
+      ctx.fillRect(x, y, 2, height - 5 - y)
+      ctx.fillRect(x - 2, y - 2, 6, 4)
+    }
     position(tick)
   }
   function point(event) {
-    const { rect, beat, row, gutter } = metrics()
-    const x = event.clientX - rect.left,
+    const { rect, gutter, beat, row, bottom } = metrics(),
+      x = event.clientX - rect.left,
       y = event.clientY - rect.top
     return {
       time: state.first + Math.max(0, (x - gutter) / beat) * state.ppq,
-      pitch: state.high - Math.floor((y - HEADER) / row),
+      pitch: state.high - Math.floor((y - RULER) / row),
       x,
       y,
+      velocity: limit(Math.round(((rect.height - 5 - y) / (rect.height - bottom - 14)) * 127), 1, 127),
     }
   }
-  canvas.onpointerdown = (event) => {
-    if (!state || event.button !== 0) return
+  canvas.onpointerdown = (e) => {
+    if (!state || e.button !== 0) return
+    const p = point(e),
+      { gutter, beat, bottom } = metrics()
     canvas.focus()
-    const pos = point(event)
-    if (pos.y < HEADER) {
-      actions.seek(Math.round(pos.time))
+    if (p.x < gutter) {
+      if (p.y >= RULER && p.y < bottom) actions.key(p.pitch)
       return
     }
-    if (pos.x < metrics().gutter) return
+    if (p.y < RULER) {
+      actions.seek(Math.round(p.time))
+      return
+    }
+    if (p.y >= bottom) {
+      const nearby = state.notes
+        .map((n, i) => ({ i, dx: Math.abs(((n.tick - p.time) / state.ppq) * beat) }))
+        .filter((n) => n.dx <= 8)
+      const nearest = nearby.find((n) => n.i === state.selected) ?? nearby.sort((a, b) => a.dx - b.dx)[0]
+      if (nearest) {
+        actions.select(nearest.i, false)
+        drag = { kind: 'velocity', id: e.pointerId }
+        canvas.setPointerCapture(e.pointerId)
+      }
+      return
+    }
     const note = state.notes.findLastIndex(
-      (n) => n.pitch === pos.pitch && n.tick <= pos.time && pos.time < n.tick + n.duration,
+      (n) => n.pitch === p.pitch && n.tick <= p.time && p.time < n.tick + n.duration,
     )
     if (note < 0) {
-      actions.add(Math.floor(pos.time / state.step) * state.step, pos.pitch)
+      actions.add(Math.floor(p.time / state.step) * state.step, p.pitch)
       return
     }
     actions.select(note)
-    drag = { ...pos, note, id: event.pointerId }
-    canvas.setPointerCapture(event.pointerId)
+    drag = { ...p, kind: 'note', id: e.pointerId }
+    canvas.setPointerCapture(e.pointerId)
   }
-  canvas.onpointerup = (event) => {
-    if (!drag || drag.id !== event.pointerId || !state) return
-    const start = drag
+  canvas.onpointerup = (e) => {
+    if (!drag || drag.id !== e.pointerId || !state) return
+    const start = drag,
+      p = point(e)
     drag = undefined
-    const end = point(event)
-    const delta = Math.round((end.time - start.time) / state.step) * state.step
-    if (delta || end.pitch !== start.pitch) actions.move(delta, end.pitch - start.pitch)
+    if (start.kind === 'velocity') {
+      actions.velocity(p.velocity)
+      return
+    }
+    const delta = Math.round((p.time - start.time) / state.step) * state.step
+    if (delta || p.pitch !== start.pitch) actions.move(delta, p.pitch - start.pitch)
   }
   canvas.onpointercancel = () => {
     drag = undefined
   }
-  canvas.onkeydown = (event) => {
+  canvas.onkeydown = (e) => {
+    if (!state) return
     const moves = {
       ArrowLeft: [-state.step, 0],
       ArrowRight: [state.step, 0],
       ArrowUp: [0, 1],
       ArrowDown: [0, -1],
     }
-    if (moves[event.key]) {
-      event.preventDefault()
-      actions.move(...moves[event.key])
-    } else if (event.key === 'Delete' || event.key === 'Backspace') {
-      event.preventDefault()
+    if (moves[e.key]) {
+      e.preventDefault()
+      actions.move(...moves[e.key])
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault()
       actions.remove()
     }
   }
@@ -161,7 +416,7 @@ export function pianoRoll(container, actions) {
     tick = value
     if (!state) return
     const { beat, gutter } = metrics()
-    head.hidden = tick < state.first || tick >= state.first + BEATS * state.ppq
+    head.hidden = tick < state.first || tick >= state.first + state.beats * state.ppq
     head.style.left = gutter + ((tick - state.first) / state.ppq) * beat + 'px'
   }
   const observer = new ResizeObserver(redraw)

@@ -1,6 +1,7 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import { writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { pitchName } from './studio-tui-layout.mjs'
 import { renderScore, readScore } from './engine.mjs'
 import { fluidRenderPlan } from './soundfont.mjs'
 import { sourceAudioClock, sourceAudioFrames } from './source-audio-clock.mjs'
@@ -20,10 +21,10 @@ function scoreBar(job) {
       if (job.staff === 'tab' && stave.tuning.length) {
         for (let string = stave.tuning.length; string > 0; string--) {
           const notes = beats.map(beat => beat.notes.find(note => note.string === string))
-          lines.push(`${stave.tuning[stave.tuning.length - string]} │${notes.map(note => (note ? String(note.fret) : '─').padStart(3, '─')).join('─')}│`)
+          lines.push(`${pitchName(stave.tuning[stave.tuning.length - string]).padStart(3)} │${notes.map(note => (note ? String(note.fret) : '─').padStart(3, '─')).join('─')}│`)
         }
       } else {
-        lines.push(...beats.map(beat => `1/${beat.duration}  ${beat.isRest ? 'Rest' : beat.notes.map(note => note.realValue).join(' + ')}`))
+        lines.push(...beats.map(beat => `1/${beat.duration}  ${beat.isRest ? 'Rest' : beat.notes.map(note => pitchName(note.realValue)).join(' + ')}`))
       }
     }
   }

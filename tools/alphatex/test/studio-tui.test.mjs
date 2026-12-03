@@ -9,11 +9,11 @@ import { studioCommand } from '../studio-command.mjs'
 import { exportMidiSource, midiSourceFromEvents, importMidiSource, midiSourcePattern } from '../midi-source.mjs'
 import { loadSubstituted } from './helpers/substituted-module.mjs'
 
-async function editor(t, root, project, positions = new Map(), owners = {}) {
+async function editor(t, root, project, positions = new Map(), owners = {}, columns = 80) {
   const played = [], process = new EventEmitter()
   process.env = {}
   process.stdin = Object.assign(new EventEmitter(), { setRawMode() {}, resume() {}, pause() {} })
-  process.stdout = Object.assign(new EventEmitter(), { columns: 80, rows: 24, write() {} })
+  process.stdout = Object.assign(new EventEmitter(), { columns, rows: 24, write() {} })
   const { viewStudio } = await loadSubstituted(new URL('../studio-tui.mjs', import.meta.url), {
     emitKeypressEvents() {}, mkdtemp, writeFile, join, resolve, tmpdir, homedir, randomUUID,
     ...owners,
@@ -109,4 +109,24 @@ test('entering a note over a loop updates the next pass without replacing the pl
   assert.equal(ended, false); assert.equal(owners, 1)
   assert.ok(notes.some(n => n.pitch === 61 && n.start === project.ppq / 4))
   ui.press('q','q'); await ui.done; assert.ok(ended)
+})
+
+test('track focus retains notes while applying track controls at compact and wide sizes', async t => {
+  for (const columns of [48, 110]) {
+    const root = await mkdtemp(join(tmpdir(), 'studio-track-keys-'))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const project = await studioCommand(root, { op: 'new', title: 'Retained notes' })
+    const parts = structuredClone(project.parts)
+    parts[0].notes = [{ tick: 0, duration: project.ppq, pitch: 60, velocity: 72 }]
+    const original = await studioCommand(root, { op: 'save', id: project.id, revision: project.revision, parts })
+    const ui = await editor(t, root, original, new Map(), {}, columns)
+    ui.press('t', 't')
+    ui.press('['); ui.press('+'); ui.press('', 'left', { shift: true })
+    ui.press('x', 'x'); ui.press('', 'delete')
+    ui.press('m', 'm'); ui.press('q', 'q')
+    await ui.done
+    const loaded = await studioCommand(root, { op: 'open', id: project.id })
+    assert.deepEqual(loaded.parts[0].notes, original.parts[0].notes)
+    assert.equal(loaded.parts[0].muted, true)
+  }
 })

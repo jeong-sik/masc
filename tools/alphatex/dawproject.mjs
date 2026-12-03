@@ -1,0 +1,295 @@
+import { basename, extname } from 'node:path'
+import { crc32 } from 'node:zlib'
+import { SaxesParser } from 'saxes'
+import yauzl from 'yauzl'
+import { encodeMidiFile } from './midi-source.mjs'
+
+// DAWproject 1.0 Project.xsd and the annotated timeline model are maintained at
+// https://github.com/bitwig/dawproject . Only the root arrangement is rendered.
+const PPQ = 960
+const maxXmlBytes = 16 * 1024 * 1024
+const fail = message => { throw new Error('DAWproject: ' + message) }
+const child = (node, name) => node?.children.find(item => item.name === name)
+const end = tick => ({ tick, kind: 'meta', type: 0x2f, data: [] })
+
+async function readManifest(bytes) {
+  const zip = await yauzl.fromBufferPromise(bytes, { strictFileNames: true })
+  let manifest
+  for await (const entry of zip.eachEntry()) {
+    if (entry.fileName !== 'project.xml') continue
+    if (manifest) fail('multiple project.xml entries')
+    if (entry.isEncrypted() || ((entry.externalFileAttributes >>> 16) & 0xf000) === 0xa000) fail('expected a regular project.xml')
+    if (entry.uncompressedSize > maxXmlBytes) fail('project.xml exceeds 16 MiB')
+    const chunks = []
+    let size = 0
+    for await (const chunk of await zip.openReadStreamPromise(entry)) {
+      size += chunk.length
+      if (size > maxXmlBytes) fail('project.xml exceeds 16 MiB')
+      chunks.push(chunk)
+    }
+    manifest = Buffer.concat(chunks)
+    if (size !== entry.uncompressedSize || crc32(manifest) !== entry.crc32) fail('damaged project.xml')
+  }
+  if (!manifest) fail('missing root project.xml')
+  return new TextDecoder('utf-8', { fatal: true }).decode(manifest)
+}
+
+function parseXml(xml) {
+  const parser = new SaxesParser(), stack = []
+  let root, count = 0
+  parser.on('doctype', () => fail('document types are unsupported'))
+  parser.on('opentag', ({ name, attributes }) => {
+    if (++count > 200000 || stack.length >= 128) fail('project.xml exceeds the supported element count or nesting depth')
+    const node = { name, a: attributes, children: [] }
+    if (stack.length) stack.at(-1).children.push(node)
+    else root = node
+    stack.push(node)
+  })
+  parser.on('closetag', () => stack.pop())
+  parser.write(xml).close()
+  if (root?.name !== 'Project' || root.a.version !== '1.0') fail('expected Project version 1.0')
+  return root
+}
+
+function numeric(raw, field, fallback) {
+  if (raw === undefined && fallback !== undefined) return fallback
+  if (typeof raw !== 'string' || !raw.trim() || !Number.isFinite(Number(raw))) fail('invalid ' + field)
+  return Number(raw)
+}
+function integer(raw, field, min, max, fallback) {
+  const value = numeric(raw, field, fallback)
+  if (!Number.isInteger(value) || value < min || value > max) fail('invalid ' + field)
+  return value
+}
+function beats(unit) {
+  if (unit !== undefined && unit !== 'beats') fail('seconds-based or unknown note/transport timing requires a beat-based DAW export')
+}
+function toTick(time) {
+  // Bound the number of overflow VLQs the SMF writer can emit for long rests.
+  const tick = Math.round(time * PPQ)
+  if (!Number.isSafeInteger(tick) || tick < 0 || tick > 0x0fffffff * 16384) fail('beat position outside the supported MIDI range')
+  return tick
+}
+
+function conductor(root, arrangement, warnings) {
+  const transport = child(root, 'Transport')
+  const baseTempo = child(transport, 'Tempo'), baseMeter = child(transport, 'TimeSignature')
+  const tempos = new Map(), meters = new Map()
+  const tempo = (tick, value) => {
+    const micros = Math.round(60e6 / numeric(value, 'tempo'))
+    if (!Number.isInteger(micros) || micros < 1 || micros > 0xffffff) fail('tempo outside the MIDI tempo range')
+    tempos.set(tick, { tick, kind: 'meta', type: 0x51, data: [micros >> 16, micros >> 8 & 255, micros & 255] })
+  }
+  const meter = (tick, a) => {
+    const numerator = integer(a.numerator, 'meter numerator', 1, 255)
+    const power = Math.log2(integer(a.denominator, 'meter denominator', 1, 128))
+    if (!Number.isInteger(power)) fail('meter denominator must be a power of two')
+    meters.set(tick, { tick, kind: 'meta', type: 0x58, data: [numerator, power, 24, 8] })
+  }
+  if (baseTempo?.a.unit && baseTempo.a.unit !== 'bpm') fail('expected tempo in BPM')
+  if (baseTempo?.a.value !== undefined) tempo(0, baseTempo.a.value)
+  if (baseMeter) meter(0, baseMeter.a)
+  for (const lane of arrangement.children) {
+    if (!['TempoAutomation', 'TimeSignatureAutomation'].includes(lane.name)) continue
+    beats(lane.a.timeUnit)
+    if (lane.name === 'TempoAutomation' && lane.a.unit && lane.a.unit !== 'bpm') fail('expected tempo automation in BPM')
+    const points = lane.children.filter(point => point.name !== 'Target')
+      .map(point => ({ ...point, time: numeric(point.a.time, 'automation time') })).sort((a, b) => a.time - b.time)
+    for (const [index, point] of points.entries()) {
+      const tick = toTick(point.time)
+      if (lane.name === 'TimeSignatureAutomation' && point.name === 'TimeSignaturePoint') meter(tick, point.a)
+      else if (lane.name === 'TempoAutomation' && point.name === 'RealPoint') {
+        const mode = point.a.interpolation ?? 'hold', next = points[index + 1]
+        if (!['hold', 'linear'].includes(mode)) fail('unknown tempo interpolation')
+        // Some DAWs encode a tempo step as two linear points at the same
+        // position. Flat segments and zero-length jumps are exact SMF steps.
+        if (mode === 'linear' && next && next.time > point.time && Number(point.a.value) !== Number(next.a.value)) {
+          fail('tempo ramps require a stepped-tempo or MIDI export')
+        }
+        tempo(tick, point.a.value)
+      } else fail('unsupported transport automation point ' + point.name)
+    }
+  }
+  if (!tempos.has(0)) { tempo(0, '120'); warnings.add('Initial tempo was unspecified. MIDI starts at 120 BPM.') }
+  if (!meters.has(0)) { meter(0, { numerator: '4', denominator: '4' }); warnings.add('Initial meter was unspecified. MIDI starts in 4/4.') }
+  return [...tempos.values(), ...meters.values()].sort((a, b) => a.tick - b.tick)
+}
+
+function inspectStructure(root, warnings) {
+  const tracks = new Map()
+  function register(node) {
+    if (node.name !== 'Track') return
+    const id = node.a.id
+    if (id !== undefined) {
+      if (tracks.has(id)) fail('duplicate track identifier')
+      tracks.set(id, { name: node.a.name || id, notes: [], horizon: 0 })
+    }
+    const channel = child(node, 'Channel')
+    if (channel) warnings.add('Mixer settings, sends, mute/solo and routing remain in the original project.')
+    if (child(channel, 'Devices')?.children.length) warnings.add('Plug-ins and device state remain in the original project. MIDI playback uses the Studio instrument.')
+    node.children.forEach(register)
+  }
+  child(root, 'Structure')?.children.forEach(register)
+  return tracks
+}
+
+function arrangementNotes(lanes, tracks, warnings) {
+  // Precompute note-bearing subtrees. Audio/warped-audio clips have independent
+  // units and loops and must not prevent a valid neighboring MIDI lane import.
+  const relevant = new Set()
+  function index(node) {
+    let musical = node.name === 'Note' || node.name === 'Clip' && node.a.reference !== undefined
+    for (const item of node.children) if (index(item)) musical = true
+    if (musical) relevant.add(node)
+    if (['Audio', 'Video'].includes(node.name)) warnings.add('Audio and video remain in the original project. Only arranged MIDI notes are audible.')
+    if (node.name === 'Points') warnings.add('Expression and non-transport automation remain in the original project.')
+    if (node.name === 'ClipSlot') warnings.add('Launcher slots remain in the original project.')
+    return musical
+  }
+  index(lanes)
+  let horizon = 0, visits = 0
+  function walk(node, trackId, origin, low, high, unit, wrapBoundary) {
+    if (++visits > 400000) fail('expanded arrangement exceeds 400,000 timeline elements; consolidate loops before import')
+    const { a } = node
+    if (node.name === 'Clip' && ['false', '0'].includes(a.enable)) return
+    if (!relevant.has(node)) return
+    const target = a.track ?? trackId
+    unit = a.timeUnit ?? unit
+    beats(unit)
+    if (node.name === 'Clip') {
+      if (a.reference !== undefined) fail('linked clips require consolidation before import')
+      if (a.enable !== undefined && !['true', '1'].includes(a.enable)) fail('invalid clip enable flag')
+      beats(a.contentTimeUnit ?? unit)
+      const at = origin + numeric(a.time, 'clip time')
+      const playStart = numeric(a.playStart, 'clip playback start', 0)
+      const playStop = numeric(a.playStop, 'clip playback stop', Infinity)
+      const duration = numeric(a.duration, 'clip duration', playStop - playStart)
+      if (!Number.isFinite(duration) || duration < 0 || playStop < playStart) fail('invalid or unspecified clip duration and playback bounds')
+      if (numeric(a.fadeInTime, 'clip fade-in', 0) || numeric(a.fadeOutTime, 'clip fade-out', 0)) fail('note clips with fades require consolidation before import')
+      const left = Math.max(low, at), right = Math.min(high, at + duration)
+      if (right <= left) return
+      horizon = Math.max(horizon, toTick(right))
+      const render = (from, until, offset, boundary) => {
+        if (until <= from) return
+        for (const item of node.children) walk(item, target, offset, from, until, a.contentTimeUnit ?? unit, boundary)
+      }
+      if (a.loopStart === undefined && a.loopEnd === undefined) {
+        render(left, Math.min(right, at + playStop - playStart), at - playStart, wrapBoundary)
+      } else {
+        const first = numeric(a.loopStart, 'clip loop start', 0), last = numeric(a.loopEnd, 'clip loop end')
+        if (last <= first || playStart >= last) fail('invalid clip loop bounds or playback start')
+        const firstWrap = at + last - playStart, period = last - first
+        if (right > firstWrap && playStop !== Infinity && playStop !== last) fail('ambiguous loop playback stop; consolidate the clip before import')
+        render(left, Math.min(right, firstWrap, at + playStop - playStart), at - playStart, wrapBoundary)
+        if (right > firstWrap) {
+          if (Math.round(period * PPQ) < 1) fail('loop is shorter than the 960 PPQ grid')
+          const firstPass = Math.max(0, Math.floor((left - firstWrap) / period))
+          const count = Math.ceil((right - firstWrap) / period)
+          if (count - firstPass > 400000 - visits) fail('expanded arrangement exceeds 400,000 timeline elements; consolidate loops before import')
+          for (let pass = firstPass; pass < count; pass++) {
+            const start = firstWrap + pass * period
+            render(Math.max(left, start), Math.min(right, firstWrap + (pass + 1) * period), start - first, start)
+          }
+        }
+      }
+      return
+    }
+    if (node.name === 'Note') {
+      const track = tracks.get(target)
+      if (!track) fail('note lane does not resolve to a structure track')
+      const start = origin + numeric(a.time, 'note time'), duration = numeric(a.duration, 'note duration')
+      if (duration <= 0) fail('note duration must be positive')
+      if (wrapBoundary !== undefined && start < wrapBoundary && start + duration > wrapBoundary) fail('a sustained note crosses the loop restart; consolidate the clip before import')
+      const clippedStart = Math.max(start, low), clippedEnd = Math.min(start + duration, high)
+      if (clippedEnd <= clippedStart) return
+      const tick = toTick(clippedStart), off = toTick(clippedEnd)
+      if (off <= tick) fail('note is shorter than the 960 PPQ grid')
+      const vel = numeric(a.vel, 'note velocity', 100 / 127), rel = numeric(a.rel, 'release velocity', 0)
+      if (vel < 0 || vel > 1 || rel < 0 || rel > 1) fail('velocity must be between 0 and 1')
+      if (a.vel === undefined) warnings.add('Notes without velocity use MIDI velocity 100.')
+      if (node.children.length) warnings.add('Per-note expression remains in the original project.')
+      if (vel === 0) { warnings.add('Silent zero-velocity notes remain in the original project.'); return }
+      track.notes.push({ tick, off, pitch: integer(a.key, 'note key', 0, 127), channel: integer(a.channel, 'note channel', 0, 15, 0),
+        velocity: Math.max(1, Math.round(vel * 127)), release: Math.round(rel * 127) })
+      track.horizon = Math.max(track.horizon, off)
+      return
+    }
+    if (!['Lanes', 'Notes', 'Clips'].includes(node.name)) fail('unsupported note timeline ' + node.name)
+    for (const item of node.children) walk(item, target, origin, low, high, unit, wrapBoundary)
+  }
+  walk(lanes, undefined, 0, 0, Infinity, 'beats')
+  return horizon
+}
+
+function midiTracks(tracks, warnings) {
+  const used = new Set(), requested = new Set(), output = [], drums = new Map()
+  for (const track of tracks.values()) for (const n of track.notes) requested.add(n.channel)
+  for (const { name, notes, horizon } of tracks.values()) {
+    if (!notes.length) continue
+    const events = [], mapping = new Map()
+    for (const note of notes) {
+      if (!mapping.has(note.channel)) {
+        let ch = note.channel
+        if (used.has(ch) && ch !== 9) {
+          ch = Array.from({ length: 16 }, (_, n) => n).find(n => n !== 9 && !requested.has(n) && !used.has(n))
+          if (ch === undefined) fail('track routing exceeds a single MIDI port')
+          warnings.add('Independent tracks sharing a MIDI channel were assigned separate playback channels.')
+        }
+        used.add(ch); mapping.set(note.channel, ch)
+      }
+      const ch = mapping.get(note.channel)
+      if (ch === 9) {
+        if (!drums.has(note.pitch)) drums.set(note.pitch, [])
+        drums.get(note.pitch).push({ tick: note.tick, off: note.off, track: output.length })
+      }
+      events.push({ tick: note.tick, kind: 'channel', bytes: [0x90 | ch, note.pitch, note.velocity] },
+        { tick: note.off, kind: 'channel', bytes: [0x80 | ch, note.pitch, note.release] })
+    }
+    events.sort((a, b) => a.tick - b.tick || a.bytes[0] - b.bytes[0])
+    const active = new Set()
+    for (const event of events) {
+      const key = (event.bytes[0] & 15) * 128 + event.bytes[1]
+      if (event.bytes[0] < 0x90) active.delete(key)
+      else if (active.has(key)) fail('overlapping notes on the same track, channel and key need separate MIDI channels')
+      else active.add(key)
+    }
+    output.push([{ tick: 0, kind: 'meta', type: 3, data: [...Buffer.from(name)] }, ...events, end(horizon)])
+  }
+  // General MIDI percussion keeps its reserved channel across independent
+  // drum tracks. Check key lifetimes across those tracks before publishing.
+  for (const spans of drums.values()) {
+    spans.sort((a, b) => a.tick - b.tick)
+    for (let i = 1; i < spans.length; i++) {
+      const before = spans[i - 1], after = spans[i]
+      if (after.tick < before.off) fail('simultaneous percussion voices on the same key need separate MIDI ports')
+      // At the same tick the Studio transport merges SMF1 tracks in track
+      // order. A release on a later track would stop the next drum attack.
+      if (after.tick === before.off && before.track > after.track) {
+        fail('same-key drum notes meet across tracks in an ambiguous MIDI release order; put those notes on one drum track before import')
+      }
+    }
+  }
+  if (!output.length) fail('the arrangement has no audible MIDI notes to import')
+  return output
+}
+
+export async function importDawproject(name, original) {
+  let root
+  try { root = parseXml(await readManifest(original)) }
+  catch (error) {
+    if (!error.code) throw error
+    throw new Error('DAWproject: unreadable project.xml (' + error.message + ')')
+  }
+  const warnings = new Set()
+  const arrangement = child(root, 'Arrangement'), lanes = child(arrangement, 'Lanes')
+  if (!lanes) fail('no arrangement lanes to import')
+  if (child(root, 'Scenes')?.children.length) warnings.add('Launcher scenes remain in the original project.')
+  if (child(arrangement, 'Markers')?.children.length) warnings.add('Arrangement markers remain in the original project.')
+  const tracks = inspectStructure(root, warnings)
+  const transport = conductor(root, arrangement, warnings)
+  const horizon = arrangementNotes(lanes, tracks, warnings)
+  const music = midiTracks(tracks, warnings)
+  transport.push(end(Math.max(horizon, transport.at(-1).tick)))
+  return { kind: 'dawproject', title: basename(name, extname(name)), warnings: [...warnings],
+    bytes: await encodeMidiFile({ division: PPQ, tracks: [transport, ...music] }) }
+}

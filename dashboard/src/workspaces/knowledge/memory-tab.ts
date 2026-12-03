@@ -756,10 +756,12 @@ export function MemoryTab(_props: WorkspaceViewProps) {
                 }),
                 content: keeperComparison && html`
                   <${WorldMemoryKeeperComparison}
+                    key=${epoch}
                     claims=${world.claims}
                     edges=${worldEdges}
                     participation=${worldParticipation}
                     visibleClaimIds=${graphProjection?.visible}
+                    directRequestAccess=${recoveryUnavailable ? 'shared' : canReadMember ? 'available' : 'unavailable'}
                     selectedClaimId=${selectedClaimId}
                     state=${keeperComparison}
                     onChange=${(update: (state: WorldMemoryKeeperComparisonState) => WorldMemoryKeeperComparisonState) => {

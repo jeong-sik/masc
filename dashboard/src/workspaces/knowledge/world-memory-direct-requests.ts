@@ -15,6 +15,11 @@ const STATUS_LABELS = {
 type RequestState = keyof typeof STATUS_LABELS
 type Cursor = string | null
 export type DirectRequestAccess = 'available' | 'shared' | 'unavailable'
+export type DirectRequestPair = readonly [string, string]
+
+type PeerResult =
+  | { readonly kind: 'loaded'; readonly keepers: readonly string[] }
+  | { readonly kind: 'failed'; readonly error: ApiError }
 
 interface DirectRequest {
   readonly operationId: string
@@ -141,6 +146,102 @@ function messageForError(error: ApiError): string {
   }
 }
 
+function decodePeers(raw: unknown): readonly string[] {
+  if (!isRecord(raw) || raw.schema !== 'masc.keeper_direct_request_peers.v1' || !Array.isArray(raw.keepers)) {
+    throw new Error('Invalid Keeper direct request peers response')
+  }
+  const names = new Set<string>()
+  for (const name of raw.keepers as unknown[]) {
+    if (typeof name !== 'string' || name === '' || name !== name.trim() || names.has(name)) {
+      throw new Error('Invalid Keeper name in direct request peers')
+    }
+    names.add(name)
+  }
+  return [...names]
+}
+
+function unavailableMessage(access: DirectRequestAccess): string {
+  return access === 'shared' ? '공유 조회 세션에서는 직접 요청 기록을 열 수 없습니다.' :
+    '현재 세션에서 직접 요청 기록을 열 수 없습니다.'
+}
+
+function DirectRequestPeerPicker({ pair, onChange }: {
+  readonly pair: DirectRequestPair
+  readonly onChange: (pair: DirectRequestPair) => void
+}) {
+  const resultRegion = useRef<HTMLDivElement>(null)
+  const [attempt, setAttempt] = useState(0)
+  const [result, setResult] = useState<PeerResult | null>(null)
+
+  useEffect(() => {
+    const abort = new AbortController()
+    void apiGet('/api/v1/keeper-relationships/direct-request-peers', {
+      cache: 'no-store',
+      decode: decodePeers,
+      signal: abort.signal,
+    }).then((response) => {
+      if (abort.signal.aborted) return
+      setResult(response.ok ? { kind: 'loaded', keepers: response.value } :
+        { kind: 'failed', error: response.error })
+    })
+    return () => abort.abort()
+  }, [attempt])
+
+  if (result === null) return html`<div ref=${resultRegion} tabIndex="-1">
+    <p class="wk-direct-message" role="status">조회할 수 있는 Keeper 목록을 불러오는 중…</p>
+  </div>`
+
+  if (result.kind === 'failed') return html`<div ref=${resultRegion} tabIndex="-1">
+    <p class="wk-direct-message" role="status">${result.error.kind === 'forbidden'
+      ? unavailableMessage('unavailable') : '직접 요청에 사용할 Keeper 목록을 불러오지 못했습니다.'}</p>
+    ${result.error.retryable && html`<button type="button" class="mg-zoom-btn wk-direct-retry"
+      onClick=${() => {
+        resultRegion.current?.focus({ preventScroll: true })
+        setResult(null)
+        setAttempt(attempt + 1)
+      }}>Keeper 목록 다시 불러오기</button>`}
+  </div>`
+
+  if (result.keepers.length < 2) return html`<p class="wk-direct-message" role="status">
+    직접 요청을 비교하려면 조회 권한이 있는 Keeper가 두 명 이상 필요합니다.
+  </p>`
+
+  const allowed = new Set(result.keepers)
+  const first = allowed.has(pair[0]) ? pair[0] : ''
+  const second = allowed.has(pair[1]) ? pair[1] : ''
+  return html`
+    <div class="wk-comparison-pair wk-direct-pair">
+      ${([first, second] as const).map((value, index) => html`
+        <label key=${index}>
+          <span>${index === 0 ? '첫 번째 Keeper' : '두 번째 Keeper'}</span>
+          <select value=${value} onChange=${(event: Event) => {
+            const next = (event.currentTarget as HTMLSelectElement).value
+            onChange(index === 0 ? [next, second] : [first, next])
+          }}>
+            <option value="">Keeper 선택</option>
+            ${result.keepers.map((name) => html`<option key=${name} value=${name}
+              disabled=${name === (index === 0 ? second : first)}>${name}</option>`)}
+          </select>
+        </label>
+      `)}
+    </div>
+    ${first && second && first !== second && html`
+      <${WorldMemoryDirectRequests} key=${JSON.stringify([first, second])} pair=${[first, second]} access="available" />
+    `}
+  `
+}
+
+export function WorldMemoryDirectRequestComparison({ access, pair, onChange }: {
+  readonly access: DirectRequestAccess
+  readonly pair: DirectRequestPair
+  readonly onChange: (pair: DirectRequestPair) => void
+}) {
+  return html`<section class="wk-direct" aria-label="두 Keeper의 비공개 직접 요청">
+    ${access === 'available' ? html`<${DirectRequestPeerPicker} pair=${pair} onChange=${onChange} />` :
+      html`<p class="wk-direct-message" role="status">${unavailableMessage(access)}</p>`}
+  </section>`
+}
+
 function DirectRequestHistory({ sender, receiver }: { readonly sender: string; readonly receiver: string }) {
   const results = useRef<HTMLDivElement>(null)
   const [address, setAddress] = useState<PageAddress>(() => ({ cursors: [null], hasPaged: false }))
@@ -197,14 +298,14 @@ function DirectRequestHistory({ sender, receiver }: { readonly sender: string; r
 }
 
 export function WorldMemoryDirectRequests({ pair, access }: {
-  readonly pair: readonly [string, string]
+  readonly pair: DirectRequestPair
   readonly access: DirectRequestAccess
 }) {
   const [direction, setDirection] = useState<0 | 1>(0)
   const sender = pair[direction]
   const receiver = pair[direction === 0 ? 1 : 0]
   return html`
-    <section class="wk-direct" aria-label="두 Keeper의 비공개 직접 요청">
+    <div class="wk-direct-content">
       ${access === 'available' ? html`
         <div class="wk-direct-directions" role="group" aria-label="직접 요청 방향">
           ${([0, 1] as const).map((index) => {
@@ -220,9 +321,7 @@ export function WorldMemoryDirectRequests({ pair, access }: {
           })}
         </div>
         <${DirectRequestHistory} key=${direction} sender=${sender} receiver=${receiver} />
-      ` : html`<p class="wk-direct-message" role="status">${access === 'shared'
-        ? '공유 조회 세션에서는 직접 요청 기록을 열 수 없습니다.'
-        : '현재 세션에서 직접 요청 기록을 열 수 없습니다.'}</p>`}
-    </section>
+      ` : html`<p class="wk-direct-message" role="status">${unavailableMessage(access)}</p>`}
+    </div>
   `
 }

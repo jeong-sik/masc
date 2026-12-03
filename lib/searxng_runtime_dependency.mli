@@ -45,6 +45,15 @@ val container :
 (** What Docker says about the named container, [Searxng_absent] when Docker
     does not answer. Cheaper than {!observe}: no HTTP. *)
 
+val check_connection :
+  ?get:(string -> (int option * string, string) result) ->
+  url:string option ->
+  unit ->
+  Yojson.Safe.t
+(** [{schema = "masc.searxng_connection.v1", url, endpoint}]. Check the
+    configured address with the same bounded JSON search as {!observe}, with
+    no Docker inspection. [url] and [endpoint] are both null when unset. *)
+
 val observe :
   ?run:(string list -> (string, unit) result) ->
   ?get:(string -> (int option * string, string) result) ->

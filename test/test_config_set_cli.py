@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
 import os
+import shlex
 import socket
 import subprocess
 import sys
@@ -109,7 +110,8 @@ class StandIn:
     """A server that answers readiness and serves RUNTIME_TOML as its
     runtime.toml, recording every request and what the command sends."""
 
-    def __init__(self, ready=True, save_status=200, speaking=None, before_source=None):
+    def __init__(self, ready=True, save_status=200, speaking=None, before_source=None,
+                 source_text=RUNTIME_TOML, searxng_response=None):
         self.ready, self.save_status = ready, save_status
         self.speaking = speaking
         # Runs once the command asked for runtime.toml, before it is answered.
@@ -142,7 +144,7 @@ class StandIn:
                     stand_in.cookies.append(self.headers.get("cookie"))
                     if stand_in.before_source is not None:
                         stand_in.before_source()
-                    self.answer(200, {"ok": True, "source_text": RUNTIME_TOML,
+                    self.answer(200, {"ok": True, "source_text": source_text,
                                       "source_revision": REVISION, "path": SERVER_PATH})
                 elif self.path == "/api/v1/voice/setup":
                     stand_in.cookies.append(self.headers.get("cookie"))
@@ -152,6 +154,8 @@ class StandIn:
                     tts = None if stand_in.speaking is None else {"endpoints": stand_in.speaking}
                     self.answer(200, {"revision": VOICE_REVISION, "source": None,
                                       "tts": tts, "stt": None})
+                elif self.path.startswith("/searxng/search?") and searxng_response is not None:
+                    self.answer(*searxng_response)
                 else:
                     self.answer(404, {"ok": False, "error": "not here"})
 
@@ -495,6 +499,79 @@ class ConfigSetCommand(unittest.TestCase):
         self.assertIn("timeout_sec = 30", server.saves[0]["source_text"])
         self.assertEqual(server.saves[0]["expected_source_revision"], REVISION)
         self.assertEqual(runtime_toml(base).read_text(), RUNTIME_TOML)
+
+    def check_searxng(self, root, base, *args):
+        tools = root / "tools"
+        tools.mkdir(exist_ok=True)
+        called = root / "docker-called"
+        docker = tools / "docker"
+        docker.write_text("#!/bin/sh\n: > " + shlex.quote(str(called)) + "\nexit 1\n")
+        docker.chmod(0o755)
+        env = environment(root)
+        env["PATH"] = str(tools) + os.pathsep + env["PATH"]
+        result = subprocess.run(
+            [str(MASC), "web-search-setup", "--check-searxng", "--base-path", str(base), *args],
+            env=env, capture_output=True, text=True, timeout=20)
+        self.assertFalse(called.exists(), "the connection check invoked Docker")
+        return result
+
+    def test_searxng_check_observes_the_saved_address_without_changes(self):
+        root = self.scratch()
+        base = workspace(root)
+        schema = "masc.searxng_connection.v1"
+        result = self.check_searxng(root, base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), dict(schema=schema, url=None, endpoint=None))
+
+        for status, body, expected in (
+            (200, {"query": "masc", "results": [], "unresponsive_engines": []}, "answers"),
+            (403, {}, "refuses_json"),
+            (500, {}, "unreachable"),
+        ):
+            with self.subTest(status=status):
+                endpoint = self.stand_in(root, base, kind=None, searxng_response=(status, body))
+                url = f"http://127.0.0.1:{endpoint.port}/searxng"
+                source = RUNTIME_TOML + f'[web_search]\nsearxng_url = "{url}/"\n'
+                runtime_toml(base).write_text(source)
+                result = self.check_searxng(root, base)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), dict(schema=schema, url=url, endpoint=expected))
+                self.assertEqual(endpoint.requests, [("GET", "/searxng/search?q=masc&format=json")])
+                self.assertEqual(runtime_toml(base).read_text(), source)
+
+    def test_searxng_check_reads_the_selected_servers_configuration(self):
+        root = self.scratch()
+        base = workspace(root)
+        sign_in(base)
+        endpoint = self.stand_in(root, base, kind=None, searxng_response=(
+            200, {"query": "masc", "results": [], "unresponsive_engines": []}))
+        url = f"http://127.0.0.1:{endpoint.port}/searxng"
+        server = self.stand_in(
+            root, base, source_text=RUNTIME_TOML + f'[web_search]\nsearxng_url = "{url}"\n')
+        result = self.check_searxng(root, base, "--port", str(server.port))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout),
+                         dict(schema="masc.searxng_connection.v1", url=url, endpoint="answers"))
+        self.assertEqual(server.requests, [("GET", "/health/ready"), ("GET", "/api/v1/runtime/config/raw")])
+        self.assertEqual(server.cookies, [EXPECTED_COOKIE_HEADER])
+        self.assertEqual(endpoint.requests, [("GET", "/searxng/search?q=masc&format=json")])
+        self.assertEqual(runtime_toml(base).read_text(), RUNTIME_TOML)
+
+    def test_searxng_check_rejects_writer_options(self):
+        root = self.scratch()
+        base = workspace(root)
+        for option, value in (
+            ("--searxng-url", "http://127.0.0.1:8888"),
+            ("--searxng-url-if-unset", "http://127.0.0.1:8888"),
+            ("--timeout-sec", "30"),
+            ("--unset", "searxng-url"),
+        ):
+            with self.subTest(option=option):
+                result = self.check_searxng(root, base, option, value)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("--check-searxng cannot be combined with changes", result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(runtime_toml(base).read_text(), RUNTIME_TOML)
 
     # voice-local-setup sends its changes to the server's voice route, with the
     # revision it decided them on, and leaves the file to the server.

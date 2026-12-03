@@ -188,6 +188,15 @@ addresses into a new workspace. A workspace whose `runtime.toml` was written
 before these keys existed needs them added. SearXNG's address ships unset:
 SearXNG takes no API key, so setting its address is what admits it.
 
+Use `masc web-search-setup --check-searxng` to check the saved SearXNG
+address with one JSON search. Use `--base-path` to select the workspace
+and `--port` to identify its running server. The command reads the
+workspace's configuration and prints `masc.searxng_connection.v1` JSON with
+`url` and `endpoint`. The endpoint is `answers`, `refuses_json`, or
+`unreachable`. Both fields are `null` when no address is saved. Any of
+these observations exits successfully. The check is independent of Docker
+and cannot be combined with settings edits.
+
 `masc prerequisite-actions searxng` reads `web_search.searxng_url` from the
 workspace's `runtime.toml`, as the server does. Its `dependency_readiness`
 names that key in `setting`. It reports the address in `url`, and what

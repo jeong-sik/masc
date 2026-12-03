@@ -132,10 +132,11 @@ let endpoint_of ~get url =
   | Ok (Some 403, _) -> Refuses_json
   | Ok _ | Error _ -> Unreachable
 
+let probe ~get = Option.map (fun url -> { url; endpoint = endpoint_of ~get url })
+
 let observe ?(run = capture) ?(get = get) ~url () =
   let docker, container = look_at_docker ~run in
-  { docker; container
-  ; probe = Option.map (fun url -> { url; endpoint = endpoint_of ~get url }) url }
+  { docker; container; probe = probe ~get url }
 
 let available check =
   match check.probe with
@@ -172,11 +173,18 @@ let endpoint_label = function
   | Refuses_json -> "refuses_json"
   | Unreachable -> "unreachable"
 
+let connection_fields = function
+  | Some { url; endpoint } -> [ "url", `String url; "endpoint", `String (endpoint_label endpoint) ]
+  | None -> [ "url", `Null; "endpoint", `Null ]
+
+let check_connection ?(get = get) ~url () =
+  `Assoc (("schema", `String "masc.searxng_connection.v1") :: connection_fields (probe ~get url))
+
 let to_json check =
   let url = Option.map (fun probe -> probe.url) check.probe in
   let json_text = function Some text -> `String text | None -> `Null in
   `Assoc
-    [ ("schema", `String "masc.searxng_readiness.v2")
+    ([ ("schema", `String "masc.searxng_readiness.v2")
     ; ("status", `String (if available check then "ready" else "unavailable"))
     ; ("docker", `String (if check.docker then "ready" else "unavailable"))
     ; ("container", `String (container_label check.container))
@@ -188,9 +196,5 @@ let to_json check =
         | Prerequisites.Searxng_restarting -> `Null))
     ; ("container_binding_issue", json_text (Prerequisites.searxng_binding_issue ~url check.container))
     ; ("setting", `String (Web_search_provider.address_key Web_search_provider.Searxng))
-    ; ("url", json_text url)
-    ; ("endpoint",
-       (match check.probe with
-        | Some { endpoint; _ } -> `String (endpoint_label endpoint)
-        | None -> `Null))
     ]
+    @ connection_fields check.probe)

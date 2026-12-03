@@ -80,7 +80,7 @@ let saved_records_resume () =
 let token_refused_once () =
   let t = connected () in
   let t, _ = A.select t "imp" in
-  let t, _ = A.act t "imp" (fun chat -> Chat_screen.send chat "hi") in
+  let t, _ = A.act t "imp" (fun chat -> Chat_screen.send (Chat_screen.edit_draft chat "hi")) in
   let t, _ = A.answer t (Chat_reply { keeper = "imp"; reply = Started { request_id = "op-1"; text = "hi" } }) in
   let t, _ =
     A.answer t (Chat_reply { keeper = "imp"; reply = Event { request_id = "op-1"; event = Sign_in Chat_operation.nothing_shown } })
@@ -90,7 +90,7 @@ let token_refused_once () =
   let t, _ =
     A.answer t
       (Chat_reply
-         { keeper = "imp"; reply = History { cursor = None; page = Error (No_answer Chat_operation.Went_quiet) } })
+         { keeper = "imp"; reply = History { read = Latest; page = Error (No_answer Chat_operation.Went_quiet) } })
   in
   Alcotest.(check bool) "a later reply does not send it back" false (is_form t)
 

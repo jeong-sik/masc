@@ -118,7 +118,26 @@ Quotas 줄 이름은 `account:1`~`account:31` 이다(`server_dashboard_runtime_r
 
 세 자리에서 `|| Runtime_account_access.is_multi_account ()` 를 지운다. `is_person_or_multi_account_scope` 는 `is_person_scope` 가 된다. 운영자 계정은 단일 사용자 서버 때와 같은 길로 간다. 사람 계정은 지금처럼 버린다.
 
-이 설계는 한 가지를 전제한다. 사람이 쓰는 credential 은 늘 사람 scope 로 들어온다. #56432 는 고른 credential 로 scope 를 정하고, 사람 계정은 `.masc/accounts/` 아래 home 을 갖는다. 2층 시험이 이 전제를 고정한다(§6).
+이 설계는 한 가지를 전제한다. 사람이 쓰는 credential 은 늘 사람 scope 로 들어온다.
+
+지금 코드는 이 전제를 한 곳에서 어긴다.
+
+- Claude·Codex CLI 의 사람 runtime 은 `.masc/accounts/` 아래 home 을 scope 로 갖는다. `is_person_home` 이 가른다.
+- 사람 API key runtime 은 `person_key_admission ~provider_id` 로 `Provider_row <template provider id>` scope 를 받는다(`runtime_credential_selection.ml:74-78`, `runtime_adapter.ml:1279-1283`). scope 에 경로가 없어서 `is_person_home` 으로 가를 수 없다.
+  - 같은 template 을 쓰는 사람 둘이 같은 scope 를 갖는다. 같은 id 의 운영자 행과도 겹칠 수 있다.
+  - 쿨다운과 credential 거절 표시는 scope 에 붙는다. 그래서 한 사람의 표시가 다른 runtime 으로 번진다.
+  - 이 scope 의 사용량이 지금 장부에 들어가지 않는 것은 HTTP 읽기 입구가 runtime 을 보고 막기 때문이다(`http_read_of_runtime` 의 `is_person_execution`). `record` 자신은 이 scope 를 사람 것으로 알아보지 못한다.
+
+결정(12-03): 2층은 scope 가 주인을 말하게 바꾼다.
+
+- `Runtime_quota_window.scope` 에 `Person_api_key of provider_account_id` 를 더한다. `person_key_admission` 이 이 scope 를 만든다.
+- `is_person_scope` 는 scope variant 를 모두 따지는 `match` 로 가른다.
+  - `Person_api_key` 는 사람이다.
+  - `Official_client_home`·`Credential_file` 은 경로가 `.masc/accounts/` 아래면 사람이다.
+  - `Provider_row`·`Credential_env` 는 운영자다.
+- 사람 계정마다 scope 가 따로라서 쿨다운과 거절 표시도 섞이지 않는다.
+
+2층 시험이 이 전제를 고정한다(§6).
 
 `is_multi_account ()` 를 쓰는 다른 자리는 그대로 둔다. 인증, MCP transport, internal keeper token 같은 자리는 정말 다계정 RBAC 를 묻는다.
 
@@ -135,11 +154,15 @@ Quotas 줄 이름은 `account:1`~`account:31` 이다(`server_dashboard_runtime_r
 
 - `GET /api/v1/runtime/accounts` 를 새로 둔다. 권한은 `Token_permission CanAdmin` 이다. `/api/v1/runtime/config/raw`, `/api/v1/setup/inventory` 와 같다.
 - 지금 `provider_usage_windows` 줄에 있는 필드는 그대로 준다. 두 필드를 더한다.
-  - `source`: 계정이 어디서 왔는지. 종류(`env`·`file`·`official_client_home`·`provider_row`)와 env 이름이나 파일 경로를 준다. credential 값은 보내지 않는다.
+  - `credential_source`: 계정이 어디서 왔는지. 종류(`env`·`file`·`official_client_home`·`provider_row`)와 env 이름이나 파일 경로를 준다. credential 값은 보내지 않는다.
   - `runtime_ids`: 이 계정을 쓰는 runtime id. 같은 snapshot 에서 계산한다. 그래서 TUI 와 대시보드는 응답마다 번호가 바뀌는 `account:N` 으로 잇지 않는다.
 - `/api/v1/runtime/resolved` 에서 `provider_usage_windows_since` 와 `provider_usage_windows` 를 뺀다.
 - `/api/v1/dashboard/provider-usage-history` 의 권한을 `CanAdmin` 으로 바꾼다.
-- TUI 와 대시보드는 admin 일 때만 두 route 를 읽는다. 다른 멤버의 Quotas 에는 "운영자 계정 한도는 admin 만 봅니다" 한 줄이 보인다.
+- TUI 와 대시보드는 admin 일 때만 두 route 를 읽는다. 다른 멤버의 Quotas 에는 읽지 못하는 이유가 한 줄로 보인다. 대시보드는 "운영자 계정 한도는 admin 만 봅니다" 라고 쓰고, TUI 는 RBAC 거절 이유를 쓴다.
+- 멤버가 읽는 route 는 credential 의 종류만 준다. `/api/v1/providers` 와 `/api/v1/dashboard/runtime-probe` 의 `auth_kind` 는 `env`·`file`·`inline`·`none` 이다. env 이름과 파일 경로는 이 admin route 에만 있다.
+- runtime 이 쉬는 이유와 풀리는 시각은 공개 문서에 남긴다(12-03 결정). `/api/v1/runtime/resolved` 의 `quota_rest` 와 Keeper roster 의 `release_at` 이다.
+  - 멤버도 자기 Keeper 가 그 runtime 을 언제 다시 쓰는지 알아야 한다.
+  - 사용률과 credential 출처는 여기에 보이지 않는다.
 - provider 로그인 email 과 plan 은 이미 `/api/v1/setup/inventory` 의 `account_emails` 에 있다. 새 route 에 다시 넣지 않는다. 화면이 `providers` 로 둘을 잇는다.
 
 고르지 않은 안: 공개 문서 안에서 role 마다 다르게 투영한다. Public_read handler 는 호출자를 받지 않아서 route 배선부터 바꿔야 한다. 공개 문서는 누가 읽든 같고, 사적인 내용은 권한이 있는 route 에만 두는 쪽이 단순하다.
@@ -178,6 +201,8 @@ Quotas 줄 이름은 `account:1`~`account:31` 이다(`server_dashboard_runtime_r
 - `.masc/accounts/<id>/` home 을 가진 사람 scope 의 보고는 버려진다.
 - 운영자 runtime 의 `http_read_of_runtime` 은 `Some` 이고, 사람 runtime 은 `None` 이다.
 - 운영자 runtime 의 `credential_state` 는 `configured`·`missing` 같은 실제 상태다. 사람 runtime 은 `person_scoped` 다.
+- 사람 API key runtime 의 scope 는 `Person_api_key` 다. 그 scope 로 `record` 를 불러도 버려진다.
+- 같은 template provider 를 쓰는 사람 둘은 scope 가 다르다. 한 사람의 쿨다운이 다른 사람의 runtime 을 막지 않는다.
 
 1층 시험:
 
@@ -193,14 +218,16 @@ Quotas 줄 이름은 `account:1`~`account:31` 이다(`server_dashboard_runtime_r
 ## 7. 위험
 
 - 사람 credential 이 운영자 scope 로 들어오면 사람 사용량이 운영자 장부에 섞인다. #53911 이 막으려던 것이다.
-  - credential 경로가 없는 scope(`Provider_row`, `Credential_env`)는 운영자로 본다. 사람 계정이 이 scope 로 들어오는 길이 없는지 2층에서 확인한다.
+  - credential 경로가 없는 scope(`Provider_row`, `Credential_env`)는 운영자로 본다.
+  - 사람 API key runtime 이 이 길로 들어온다(§4.1). 2층은 `Person_api_key` scope 로 이 길을 막는다.
+  - 그 뒤에 `Provider_row`·`Credential_env` 를 만드는 곳이 운영자 provider 행뿐인지 2층 PR 에서 호출처를 세어 확인한다.
   - 리뷰에서 credential 선택 → 호출 → 보고 경로를 다시 본다.
 - 2층은 시작할 때 디스크 기록을 복원한다. 12-03 09:48 까지의 관측이 돌아온다. 오래된 window 는 `observed_at` 으로 나이를 보인다.
-- 1층은 공개 문서의 모양을 바꾼다. 공개 문서의 `provider_usage_windows` 를 읽는 곳이 TUI 와 대시보드뿐인지 1층에서 다시 센다.
+- 1층은 공개 문서의 모양을 바꾼다. 공개 문서의 `provider_usage_windows` 를 읽는 곳이 TUI 와 대시보드뿐인지 다시 셌다. `lib/`·`bin/`·`scripts/`·`config/` 에 다른 독자는 없다(#56666 병합 뒤 독립 리뷰).
 
 ## 8. §2.5 전제로 다시 볼 자리
 
-TUI 밖에서 `is_multi_account ()`·`current_multi_account_zone ()` 를 부르는 곳은 16개 파일, 28곳이다(`origin/main` `0a1195800b4c6`). 전제에 따라 셋으로 나눈다.
+TUI 밖에서 `is_multi_account ()`·`current_multi_account_zone ()` 를 부르는 곳은 16개 파일, 28곳이다(`origin/main` `0a1195800b4c6`, 정의 3줄 제외). `origin/main` `6fa9a8638afd8` 에서 다시 세도 같다. 전제에 따라 셋으로 나눈다.
 
 | 무리 | 곳 | 지금 | 할 일 |
 |---|---|---|---|

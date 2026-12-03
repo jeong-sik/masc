@@ -206,6 +206,7 @@ let task_for_usage ~(meta : Keeper_meta_contract.keeper_meta) =
 ;;
 
 let emit_client_usage_report
+    ?operation_id
     ~(trajectory_acc : Trajectory.accumulator option)
     ~task_id
     ~agent_name
@@ -232,6 +233,7 @@ let emit_client_usage_report
   | Some acc ->
     raw_row_written
     @@ emit_cost_event
+      ?operation_id
       ~masc_root:acc.masc_root
       ~agent_name
       ~task_id
@@ -317,6 +319,7 @@ let observe_refused_call ~tool_name ~duration_ms ~error =
           }))
 
 let make_hooks
+    ?operation_id
     ?preview
     ?(tool_reach = fun (_ : string) -> None)
     ?observation_token
@@ -653,7 +656,7 @@ let make_hooks
             | None -> ()
             | Some usage_projection ->
               raw_row_written
-              @@ emit_cost_event ~masc_root:acc.masc_root
+              @@ emit_cost_event ?operation_id ~masc_root:acc.masc_root
                 ~agent_name:meta.name ~task_id
                 ~trace_id ~keeper_turn_id ~agent_core_turn_ordinal:turn ~model
                 ~usage_projection

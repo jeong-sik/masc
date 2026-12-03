@@ -1309,6 +1309,8 @@ let test_the_completion_hook_rows_by_attempt () =
     |> List.map (fun json ->
       match Cost_ledger.of_json json with
       | Ok { Cost_ledger.usage_projection = Cost_ledger.Raw_observation scope; usage; _ } ->
+        check bool "a hook without a direct operation names none" false
+          (Yojson.Safe.Util.to_assoc json |> List.mem_assoc "operation_id");
         ( Runtime_usage_scope.to_string scope
         , (match usage with
            | Cost_ledger.Usage_missing -> "missing"
@@ -1358,7 +1360,9 @@ let test_an_agent_core_reading_keeps_an_unreported_cache_write_unreported () =
   let meta = { (make_meta "ledger-keeper") with
     current_task_id = Some (Result.get_ok (Keeper_id.Task_id.of_string "task-042")) } in
   let meta_ref = ref meta in
+  let operation_id = Result.get_ok (Keeper_operation_id.of_string "kmsg-direct-reading") in
   let hooks = Masc.Keeper_hooks_agent_core.make_hooks
+      ~operation_id
       ~config
       ~meta_ref
       ~turn_ctx_cell:(Masc.Keeper_tool_call_log.create_turn_ctx_cell ())
@@ -1400,6 +1404,9 @@ let test_an_agent_core_reading_keeps_an_unreported_cache_write_unreported () =
     let field name =
       Yojson.Safe.to_string (Option.value (List.assoc_opt name fields) ~default:`Null)
     in
+    check string "the raw response names its admitted direct operation"
+      (Keeper_operation_id.to_string operation_id)
+      (Yojson.Safe.Util.(row |> member "operation_id" |> to_string));
     check (option string) "the durable observation has the same Task" (Some "task-042")
       (Result.get_ok (Cost_ledger.of_json row)).task_id;
     check (pair string string) "the raw row's cache write and read" ("null", "800")
@@ -1441,7 +1448,7 @@ let test_an_agent_core_reading_keeps_an_unreported_cache_write_unreported () =
 ;;
 
 (* The one raw row [emit_client_usage_report] writes for [report]. *)
-let client_report_row (report : Masc.Keeper_client_usage_report.t) =
+let client_report_row ?operation_id (report : Masc.Keeper_client_usage_report.t) =
   with_temp_base_path @@ fun base_path ->
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -1449,6 +1456,7 @@ let client_report_row (report : Masc.Keeper_client_usage_report.t) =
   let masc_root =
     Masc.Workspace.masc_dir (Masc.Workspace.default_config base_path) in
   Masc.Keeper_hooks_agent_core.emit_client_usage_report
+    ?operation_id
     ~task_id:None
     ~trajectory_acc:
       (Some
@@ -1483,7 +1491,12 @@ let client_counts cache_creation_input_tokens : Masc.Keeper_client_usage_report.
    row records the report as it was observed, a replaced count included. *)
 let test_a_client_report_row_records_the_report () =
   let row_for (report : Masc.Keeper_client_usage_report.t) =
-    match List.assoc_opt Masc.Keeper_spend_observation.field (client_report_row report) with
+    let operation_id = Result.get_ok (Keeper_operation_id.of_string "kmsg-client-reading") in
+    let fields = client_report_row ~operation_id report in
+    check (option string) "the client reading names its admitted operation"
+      (Some (Keeper_operation_id.to_string operation_id))
+      (Option.bind (List.assoc_opt "operation_id" fields) Yojson.Safe.Util.to_string_option);
+    match List.assoc_opt Masc.Keeper_spend_observation.field fields with
     | Some observation -> observation
     | None -> fail "the row has no spend observation field"
   in

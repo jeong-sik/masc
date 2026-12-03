@@ -425,11 +425,17 @@ let assemble_hooks
     in
     (* [client_reported_in_attempt] says the attempt's client reported on its
        stream; the completion hook reads it to leave its row to the stream. *)
+    let operation_id =
+      Option.bind repetition_execution (fun execution ->
+        Keeper_execution_scope_id.direct_operation_id
+          (Keeper_repetition_scope.Execution.scope execution))
+    in
     let observe_official_client_usage_report report =
       client_reported_in_attempt := true;
       let task_id = Keeper_hooks_agent_core.task_for_usage ~meta:!meta_ref in
       record_spend "an official client report" (Keeper_turn_spend.observe_client_report ?task_id !spend report);
       Keeper_hooks_agent_core.emit_client_usage_report
+        ?operation_id
         ~trajectory_acc
         ~task_id
         ~agent_name:(!meta_ref).name
@@ -440,6 +446,7 @@ let assemble_hooks
     in
     let base_hooks =
       Keeper_hooks_agent_core.make_hooks
+        ?operation_id
         ?preview
         ~tool_reach:ctx.tool_reach
         ?observation_token

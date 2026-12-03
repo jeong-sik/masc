@@ -93,6 +93,7 @@ val cost_event_payload :
   output_tokens:int ->
   cost_usd:float ->
   usage_projection:Cost_ledger.usage_projection ->
+  ?operation_id:Keeper_operation_id.t ->
   ?response_id:string ->
   ?runtime_attempt:(string * string * int) ->
   ?conversation:(string * Keeper_usage_resolution.cumulative_position) ->
@@ -104,7 +105,8 @@ val cost_event_payload :
   ?usage_missing:bool ->
   ?usage_trust:Keeper_usage_trust.t ->
   ?telemetry:Agent_core.Types.inference_telemetry -> unit -> Yojson.Safe.t
-(** Assemble the structured cost-ledger event without writing it.
+(** [operation_id] binds a raw observation to the direct request that owns
+    the execution, when its producer supplied that identity. Assemble the structured cost-ledger event without writing it.
     [response_id] is the opaque AGENT_CORE/CLI response identity, not necessarily
     a vendor request ID. [runtime_attempt] is (routing_run_id, runtime_id,
     lane_attempt_index), captured from the materialized candidate. Both identities
@@ -130,6 +132,7 @@ val emit_cost_event :
   output_tokens:int ->
   cost_usd:float ->
   usage_projection:Cost_ledger.usage_projection ->
+  ?operation_id:Keeper_operation_id.t ->
   ?response_id:string ->
   ?runtime_attempt:(string * string * int) ->
   ?conversation:(string * Keeper_usage_resolution.cumulative_position) ->
@@ -159,6 +162,7 @@ val task_for_usage : meta:Keeper_meta_contract.keeper_meta -> string option
     its durable row. [None] means the turn has no current Task. *)
 
 val emit_client_usage_report :
+  ?operation_id:Keeper_operation_id.t ->
   trajectory_acc:Trajectory.accumulator option ->
   task_id:string option ->
   agent_name:string ->
@@ -256,6 +260,7 @@ type tool_result_commit_policy = Require_commit | Observe_commit
 (** [observation_token] is captured for registry callbacks. Omission disables
     registry turn observation; it never adopts a currently active turn. *)
 val make_hooks :
+  ?operation_id:Keeper_operation_id.t ->
   ?preview:Keeper_turn_preview.writer ->
   ?tool_reach:(string -> Keeper_tool_reach.t option) ->
   ?observation_token:Keeper_turn_observation_token.t ->

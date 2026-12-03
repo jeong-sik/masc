@@ -68,6 +68,7 @@ let assemble_cost_event_payload
     ~(output_tokens : int)
     ~(cost_usd : float)
     ~(usage_projection : Cost_ledger.usage_projection)
+    ?operation_id
     ?response_id
     ?runtime_attempt
     ?conversation
@@ -245,6 +246,13 @@ let assemble_cost_event_payload
       [ "resolution_status", `String (Keeper_usage_resolution.status_to_string status) ]
     | None -> []
   in
+  let operation_fields =
+    match usage_projection, operation_id with
+    | Cost_ledger.Raw_observation _, Some id ->
+      [ "operation_id", `String (Keeper_operation_id.to_string id) ]
+    | Cost_ledger.Raw_observation _, None
+    | (Cost_ledger.Resolved_delta | Cost_ledger.Resolved_attempt_delta _), _ -> []
+  in
   (* What the turn's spend observed when it read this count. Only a raw row
      records one: a resolved row is already the spend. *)
   let spend_observation_fields =
@@ -332,6 +340,7 @@ let assemble_cost_event_payload
          (* Pricing-observation firewall: a usage-missing turn has no
             token or cost observation in the current row. *)
          ]
+         @ operation_fields
          @ attempt_fields
          @ conversation_fields
          @ spend_observation_fields
@@ -363,6 +372,7 @@ let cost_event_payload
     ~(output_tokens : int)
     ~(cost_usd : float)
     ~(usage_projection : Cost_ledger.usage_projection)
+    ?operation_id
     ?response_id
     ?runtime_attempt
     ?conversation
@@ -386,6 +396,7 @@ let cost_event_payload
      ~output_tokens
      ~cost_usd
      ~usage_projection
+     ?operation_id
      ?response_id
      ?runtime_attempt
      ?conversation
@@ -415,6 +426,7 @@ let emit_cost_event
     ~(output_tokens : int)
     ~(cost_usd : float)
     ~(usage_projection : Cost_ledger.usage_projection)
+    ?operation_id
     ?response_id
     ?runtime_attempt
     ?conversation
@@ -440,6 +452,7 @@ let emit_cost_event
       ~output_tokens
       ~cost_usd
       ~usage_projection
+      ?operation_id
       ?response_id
       ?runtime_attempt
       ?conversation

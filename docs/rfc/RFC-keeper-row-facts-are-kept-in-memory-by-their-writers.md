@@ -3,9 +3,9 @@ rfc: "keeper-row-facts-are-kept-in-memory-by-their-writers"
 title: "Keeper 행이 보여 주는 사실은 쓰는 곳이 메모리에도 고치고, 읽는 쪽은 그 사실 때문에 파일을 열지 않는다"
 status: Draft
 created: 2026-11-17
-updated: 2026-11-18
+updated: 2026-12-03
 author: vincent + claude
-related: ["0477", "0474", "0204", "http-transport-runs-on-its-own-domain-and-each-route-names-where-it-runs"]
+related: ["0477", "0474", "0204", "http-transport-runs-on-its-own-domain-and-each-route-names-where-it-runs", "one-snapshot-build-per-source-revision"]
 ---
 
 # RFC — Keeper 행이 보여 주는 사실은 쓰는 곳이 메모리에도 고친다
@@ -504,7 +504,7 @@ L2 는 W 에 기댄다. 규칙 11 없이 칸을 두면 실패한 쓰기 하나�
 ## 6. 고르지 않은 길
 
 1. **TTL 을 늘린다.** Current 는 10초 안의 커밋도 봐야 한다. TTL 은 그 커밋을 숨긴다.
-2. **루프 셋을 하나로 합친다.** 일은 1/3 로 줄지만 행 하나가 여전히 파일을 읽는다. health-line·gate/keepers 요청 경로는 그대로다.
+2. **루프 셋을 하나로 합친다.** 일은 1/3 로 줄지만 행 하나가 여전히 파일을 읽는다. health-line·gate/keepers 요청 경로는 그대로다. 이 RFC 는 행 하나가 읽는 파일을 없애는 것을 먼저 골랐다. 12-02 의 행 비용 측정과 빌드 수를 줄이는 제안은 `RFC-one-snapshot-build-per-source-revision.md` 에 있다.
 3. **보는 사람이 있을 때만 루프를 돌린다.** 볼 때 비용이 그대로 돌아오고, 요청이 루프를 기다린다.
 4. **읽는 쪽 증분 캐시를 더 만든다.** 읽을 때마다 목록과 stat 이 남는다. 서버 밖에서 쓰는 파일에는 맞는 모양이다. 여기 저장소들은 쓰는 곳이 모두 서버 안이다.
 5. **SQLite 로 옮긴다.** 저장소 모양을 바꾸는 하드컷이다. 읽기는 여전히 부른 fiber 를 막는다.

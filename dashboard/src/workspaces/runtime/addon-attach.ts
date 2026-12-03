@@ -21,7 +21,7 @@ export interface PackagePreview {
     /** `[interface] binding_schema`: an object schema, or null when the package gives none. */
     readonly binding_schema: Readonly<Record<string, unknown>> | null
   }
-  readonly execution: { readonly kind: string }
+  readonly execution: { readonly kind: string; readonly imageIssue: string | null }
 }
 
 const PREVIEW_CONTEXT = 'GET /api/v1/lane-addons/package-preview'
@@ -34,13 +34,17 @@ export function decodePackagePreview(raw: unknown): PackagePreview {
   if (schema !== null && !isJsonRecord(schema)) {
     throw new Error(`${PREVIEW_CONTEXT}: "package.binding_schema" 필드는 객체나 null 이어야 합니다 (${describeWireType(schema)} 수신).`)
   }
+  const image = execution.image
+  const imageIssue = isJsonRecord(image) && image.state === 'unverified'
+    ? expectRequiredStringField(image, 'detail', `${PREVIEW_CONTEXT} execution.image`)
+    : null
   return {
     manifest_path: expectRequiredStringField(record, 'manifest_path', PREVIEW_CONTEXT),
     package: {
       title: expectRequiredStringField(pkg, 'title', `${PREVIEW_CONTEXT} package`),
       binding_schema: schema,
     },
-    execution: { kind: expectRequiredStringField(execution, 'kind', `${PREVIEW_CONTEXT} execution`) },
+    execution: { kind: expectRequiredStringField(execution, 'kind', `${PREVIEW_CONTEXT} execution`), imageIssue },
   }
 }
 

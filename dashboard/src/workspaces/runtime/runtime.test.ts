@@ -1998,8 +1998,8 @@ describe('workspaces/runtime', () => {
           directory: '/w/.masc/packages',
           parent: null,
           entries: [
-            { kind: 'package', manifest_path: manifestPath, title: 'Workspace curator', revision: '0.1.7', description: null },
-            { kind: 'package', manifest_path: otherManifestPath, title: 'Alternate curator', revision: '1', description: null },
+            { kind: 'package', manifest_path: manifestPath, id: 'workspace-curator', title: 'Workspace curator', revision: '0.1.7', description: null },
+            { kind: 'package', manifest_path: otherManifestPath, id: 'workspace-curator', title: 'Workspace curator', revision: '0.1.7', description: null },
           ],
         })
       }
@@ -2008,7 +2008,12 @@ describe('workspaces/runtime', () => {
         return jsonResponse({
           manifest_path: path,
           package: { title: path === otherManifestPath ? 'Alternate curator' : 'Workspace curator', binding_schema: { type: 'object', required: ['sources'] } },
-          execution: { kind: 'container', image_name: 'masc-lane-workspace-curator:0.1.7' },
+          execution: {
+            kind: 'container',
+            image: path === otherManifestPath
+              ? { state: 'unverified', detail: 'No such image' }
+              : { state: 'available', digest: 'sha256:fixture' },
+          },
         })
       }
       if (url === '/api/v1/lane-addons') {
@@ -2081,6 +2086,14 @@ describe('workspaces/runtime', () => {
 
     ;(await button('미리보기', 1)).click()
     await vi.waitFor(() => expect(container.textContent).toContain('Alternate curator (container)'))
+    const matchingRows = [...container.querySelectorAll('.mono')]
+      .filter((node) => node.textContent === 'workspace-curator @ 0.1.7')
+    expect(matchingRows.map((node) => node.parentElement?.textContent)).toEqual([
+      expect.stringContaining(manifestPath),
+      expect.stringContaining(otherManifestPath),
+    ])
+    expect(matchingRows[0]?.parentElement?.textContent).not.toContain('No such image')
+    expect(matchingRows[1]?.parentElement?.textContent).toContain('No such image')
     const otherBinding = '{"sources": [], "language": "en"}'
     await write(await bindingInput(), otherBinding)
 

@@ -41,7 +41,7 @@ describe('decodePackagePreview', () => {
     expect(decodePackagePreview(preview(schema))).toEqual({
       manifest_path: manifestPath,
       package: { title: 'Workspace curator', binding_schema: schema },
-      execution: { kind: 'container' },
+      execution: { kind: 'container', imageIssue: null },
     })
   })
 

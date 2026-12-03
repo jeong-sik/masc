@@ -185,17 +185,6 @@ let a_quiet_lookup () =
   Alcotest.(check int) "the client closed the quiet lookup" 1 (closed_by_client ());
   Alcotest.(check (list interruption)) "says why" [ C.Went_quiet ] (interruptions events)
 
-(* An address where nothing listens: a port the system gave out and took
-   back. *)
-let closed_port env =
-  Eio.Switch.run @@ fun sw ->
-  let socket =
-    Eio.Net.listen ~sw ~backlog:1 ~reuse_addr:true (Eio.Stdenv.net env) (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
-  in
-  match Eio.Net.listening_addr socket with
-  | `Tcp (_, port) -> port
-  | `Unix _ -> Alcotest.fail "not a TCP socket"
-
 let connection_refused () =
   Eio_posix.run @@ fun env ->
   let server : Masc_desktop_net.Chat_transport.server =

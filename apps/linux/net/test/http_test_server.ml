@@ -87,3 +87,14 @@ let with_server script test =
     { base_uri = Uri.of_string (Printf.sprintf "http://127.0.0.1:%d/base/" port); credential = Bearer "worker-token" }
   in
   test (env :> Eio_unix.Stdenv.base) server (fun () -> !requests) (fun () -> !closed_by_client)
+
+(* An address where nothing listens: a port the system gave out and took
+   back. *)
+let closed_port env =
+  Eio.Switch.run @@ fun sw ->
+  let socket =
+    Eio.Net.listen ~sw ~backlog:1 ~reuse_addr:true (Eio.Stdenv.net env) (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+  in
+  match Eio.Net.listening_addr socket with
+  | `Tcp (_, port) -> port
+  | `Unix _ -> Alcotest.fail "not a TCP socket"

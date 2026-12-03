@@ -7,7 +7,8 @@
  (private_modules
   keeper_chat_operation_schema
   keeper_chat_operation_statement
-  keeper_chat_operation_stored_row)
+  keeper_chat_operation_stored_row
+  keeper_chat_request_index)
  (modules
   keeper_chat_operation
   keeper_chat_operation_read
@@ -17,6 +18,7 @@
   keeper_chat_operation_statement
   keeper_chat_operation_store
   keeper_chat_operation_stored_row
+  keeper_chat_request_index
   keeper_native_call
   keeper_receipt_wait_state
   keeper_receipt_wait_state_laws

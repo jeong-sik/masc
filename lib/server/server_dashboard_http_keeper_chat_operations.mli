@@ -6,7 +6,8 @@ type get_route =
       (** [GET /api/v1/keepers/:receiver/chat/direct-requests?peer=:sender&cursor=].
           Requires private read access to both Keepers. Returns admitted request
           IDs, creation times and current states, without request or reply
-          content. An absent [cursor] starts at the newest request. *)
+          content. An absent [cursor] starts at the newest request. Accepted
+          indexing responses have their own schema and no page data. *)
   | Operation_exact of
       { keeper_name : string
       ; raw_operation_id : string
@@ -109,7 +110,8 @@ val get_route : string -> get_route option
 val mutation_route : string -> mutation_route option
 
 val handle_get
-  :  Mcp_server.server_state
+  :  direct_request_index:Server_keeper_direct_request_index.t
+  -> Mcp_server.server_state
   -> Httpun.Request.t
   -> Http_reqd.t
   -> get_route
@@ -130,9 +132,9 @@ module For_testing : sig
     -> read:(sender:Keeper_identity.Keeper_id.t
              -> before:Keeper_direct_request_history.cursor option
              -> limit:int
-             -> (Keeper_direct_request_history.page, Keeper_chat_operation_store.error) result)
+             -> (Server_keeper_direct_request_index.observation, Keeper_chat_operation_store.error) result)
     -> Httpun.Request.t
-    -> (Yojson.Safe.t, Httpun.Status.t * string) result
+    -> (Httpun.Status.t * Yojson.Safe.t, Httpun.Status.t * string) result
   (** The permission, query and response logic used by the HTTP handler.
       [read] is called only after both Keepers pass the supplied access check. *)
 

@@ -117,20 +117,58 @@ type request_history_page =
   ; next_cursor : request_history_cursor option
   }
 
-val inspect_request_history
-  : path:string
+type request_index
+(** A candidate view of one pinned recipient journal. Older values from the
+    same generation may be discarded, but closing any value releases the
+    shared read-only pin. The caller owns that lifetime. *)
+
+type request_history_index_advance =
+  | Index_advance_behind of
+      { index : request_index
+      ; through_sequence : int64
+      ; observed_next_sequence : int64
+      }
+  | Index_advance_ready of request_index
+  | Index_advance_changed
+
+type covered_request_history =
+  | Covered_page of request_history_page
+  | Covered_behind
+  | Covered_source_changed
+
+val open_request_index : path:string -> (request_index option, error) result
+(** Open a process-local generation pin. [None] means the journal is absent
+    with no orphan sidecars. Never creates or changes it. *)
+
+val close_request_index : request_index -> (unit, error) result
+(** Release the pin. Idempotent. The caller retires and closes the generation
+    after either operation reports a source change. Both operations treat a
+    closed pin as a changed generation. *)
+
+val advance_request_history_index
+  : request_index
+  -> scan_limit:int
+  -> (request_history_index_advance, error) result
+(** Read at most [scan_limit] source rows from the recipient's v3 sequence
+    index to advance the candidate view. Keep the returned view for later
+    reads or advances. [Index_advance_ready] describes the inspected snapshot.
+    The next read verifies coverage against a current snapshot again. *)
+
+val read_covered_request_history
+  : request_index
   -> sender:string
   -> validate_source:(Yojson.Safe.t -> (unit, error) result)
   -> before:request_history_cursor option
   -> limit:int
-  -> (request_history_page, error) result
-(** Read direct request metadata at the recipient's store in descending
-    [(created_at, operation_id)] order. [sender] is the canonical source
-    scalar used to find candidates; [validate_source] must confirm each
-    matching durable source with the current typed decoder. [before] is
-    exclusive and [next_cursor] is absent on the final page. Missing
-    databases return an empty page. The read never creates or modifies a
-    store and reads no request inputs or replies. *)
+  -> (covered_request_history, error) result
+(** Check source generation and coverage without advancing the index. A
+    [Covered_page], even when empty, proves coverage in the same snapshot
+    used for bounded point reads of typed selected requests and their batch
+    states. No page is returned when coverage lags or the source changes.
+    [sender] is the canonical filter key. The caller authorizes both Keepers
+    before reading. [validate_source] must confirm each matching durable
+    source with the current typed decoder. The cursor is exclusive in
+    descending [(created_at, operation_id)] order. No input or reply is read. *)
 
 type native_history =
   { execution_operation_id : Operation.Operation_id.t

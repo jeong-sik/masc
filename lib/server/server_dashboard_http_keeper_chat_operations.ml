@@ -5,6 +5,7 @@ module Owner = Keeper_owner
 module Registry = Keeper_owner_registry
 module Public_error = Server_keeper_chat_public_error
 module Direct_history = Keeper_direct_request_history
+module Direct_request_index = Server_keeper_direct_request_index
 
 type get_route =
   | Operation_list of { keeper_name : string }
@@ -251,51 +252,58 @@ let direct_requests_page_of_request ~receiver ~can_read ~read request =
       | Some raw ->
         direct_request_cursor_of_wire ~receiver ~peer raw |> Result.map Option.some
     in
-    let* (page : Direct_history.page) =
+    let* result =
       read ~sender ~before ~limit:direct_request_page_size
       |> Result.map_error (fun error ->
         unavailable Public_error.Store_unreadable (Keeper_chat_operation_store.error_to_string error))
     in
-    let entry_json (entry : Direct_history.entry) =
-      `Assoc
-        [ "operation_id", `String (Operation_id.to_string entry.cursor.operation_id)
-        ; "created_at", `Float entry.cursor.created_at
-        ; "state", `String (Operation.State_name.to_wire entry.state)
-        ; "settled_at", (match entry.completed_at with Some at -> `Float at | None -> `Null)
-        ]
-    in
-    let cursor_json =
-      match page.next_cursor with
-      | Some cursor -> `String (direct_request_cursor_to_wire ~receiver ~peer cursor)
-      | None -> `Null
-    in
-    Ok (`Assoc
-          [ "schema", `String "masc.keeper_direct_requests.v1"
-          ; "receiver", `String receiver
-          ; "peer", `String peer
-          ; "requests", `List (List.map entry_json page.entries)
-          ; "next_cursor", cursor_json
-          ])
+    match result with
+    | Direct_request_index.Indexing ->
+      Ok (`Accepted, `Assoc
+        [ "schema", `String "masc.keeper_direct_request_indexing.v1"
+        ; "receiver", `String receiver
+        ; "peer", `String peer
+        ])
+    | Direct_request_index.Page page ->
+      let entry_json (entry : Direct_history.entry) =
+        `Assoc
+          [ "operation_id", `String (Operation_id.to_string entry.cursor.operation_id)
+          ; "created_at", `Float entry.cursor.created_at
+          ; "state", `String (Operation.State_name.to_wire entry.state)
+          ; "settled_at", (match entry.completed_at with Some at -> `Float at | None -> `Null)
+          ]
+      in
+      let cursor_json =
+        match page.next_cursor with
+        | Some cursor -> `String (direct_request_cursor_to_wire ~receiver ~peer cursor)
+        | None -> `Null
+      in
+      Ok (`OK, `Assoc
+        [ "schema", `String "masc.keeper_direct_requests.v1"
+        ; "receiver", `String receiver
+        ; "peer", `String peer
+        ; "requests", `List (List.map entry_json page.entries)
+        ; "next_cursor", cursor_json
+        ])
 ;;
 
-let respond_direct_requests state request reqd ~receiver =
+let respond_direct_requests ~direct_request_index state request reqd ~receiver =
   let can_read =
     match Server_auth_context.current () with
     | None -> fun _ -> false
     | Some { caller; state } ->
       fun keeper -> Server_auth_context.can_read_keeper_private ~state caller ~keeper
   in
-  let config = Mcp_server.workspace_config state in
+  let scope = Mcp_server.workspace_scope state in
   let read ~sender ~before ~limit =
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Direct_history.read ~config ~receiver ~sender ~before ~limit)
+    Direct_request_index.read direct_request_index ~state ~scope ~receiver ~sender ~before ~limit
   in
   let respond ?status body =
     Server_auth.respond_no_store_json_value ~cors:(Server_auth.admitted_cors_headers request)
       ?status request reqd body
   in
   match direct_requests_page_of_request ~receiver ~can_read ~read request with
-  | Ok body -> respond body
+  | Ok (status, body) -> respond ~status body
   | Error error -> respond ~status:error.status (error_json error)
 ;;
 
@@ -556,7 +564,7 @@ let events_page_of_rows ~path ~redact_text query rows =
   |> events_page_of_page ~redact_text query
 ;;
 
-let handle_get state request reqd = function
+let handle_get ~direct_request_index state request reqd = function
   | Turn_events { keeper_name; raw_turn_ref } ->
     let query =
       let open Result.Syntax in
@@ -758,7 +766,7 @@ let handle_get state request reqd = function
                | json -> json in
              Server_auth.respond_json_value_with_cors request reqd json)))
   | Direct_requests { keeper_name } ->
-    respond_direct_requests state request reqd ~receiver:keeper_name
+    respond_direct_requests ~direct_request_index state request reqd ~receiver:keeper_name
   | Operation_list { keeper_name } ->
     let state_filter = Server_utils.query_param request "state" in
     (match parse_after_sequence request with

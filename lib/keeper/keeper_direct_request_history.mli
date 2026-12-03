@@ -17,14 +17,17 @@ type page = Keeper_chat_operation_store.request_history_page =
   ; next_cursor : cursor option
   }
 
-val read
+val storage_path
   : config:Workspace.config
   -> receiver:string
+  -> (string, Keeper_chat_operation_store.error) result
+(** Resolve the receiver's existing ledger path after authorization. *)
+
+val read_covered
+  : Keeper_chat_operation_store.request_index
   -> sender:Keeper_identity.Keeper_id.t
   -> before:cursor option
   -> limit:int
-  -> (page, Keeper_chat_operation_store.error) result
-(** [receiver] is the authenticated route's registered receiver name.
-    [before] is exclusive; [None] starts at the newest admission.
-    Absence of the receiver's ledger is an empty page. The reader never
-    installs an Owner, opens a writer, or returns source or input contents. *)
+  -> (Keeper_chat_operation_store.covered_request_history, Keeper_chat_operation_store.error) result
+(** [before] is exclusive; [None] starts at the newest admission. Each
+    candidate is checked against its recorded, typed continuation source. *)

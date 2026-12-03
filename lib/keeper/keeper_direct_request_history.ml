@@ -18,20 +18,22 @@ type page = Store.request_history_page =
   ; next_cursor : cursor option
   }
 
-let read ~config ~receiver ~sender ~before ~limit =
+let storage_path ~config ~receiver =
   let* receiver = Keeper_id.Keeper_name.of_string receiver
     |> Result.map_error (fun detail -> Store.Invalid_input detail)
   in
-  let path = Store.path_for_keeper
+  Ok (Store.path_for_keeper
     ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config)
-    ~keeper_name:(Keeper_id.Keeper_name.to_string receiver)
-  in
+    ~keeper_name:(Keeper_id.Keeper_name.to_string receiver))
+;;
+
+let read_covered index ~sender ~before ~limit =
   let validate_source source =
     match Keeper_chat_operation_payload.source_of_json source with
     | Ok { sender_keeper = Some actual; _ } when Sender_id.equal actual sender -> Ok ()
     | Ok _ | Error _ ->
       Error (Store.Integrity_error "direct request source could not establish its sender")
   in
-  Store.inspect_request_history ~path ~sender:(Sender_id.to_string sender)
+  Store.read_covered_request_history index ~sender:(Sender_id.to_string sender)
     ~validate_source ~before ~limit
 ;;

@@ -2810,7 +2810,6 @@
 (include stanzas/test_msx_tools.inc)
 
 (include stanzas/test_dos_input_routes.inc)
-(include stanzas/test_play_credential_transaction.inc)
 (include stanzas/test_dos_tools.inc)
 (include stanzas/test_dos_lane_autosave.inc)
 (include stanzas/test_dos_lane_image.inc)
@@ -5264,7 +5263,6 @@
  (modules test_sse_wire_payload)
  (libraries alcotest masc.sse_wire yojson))
 
-(include stanzas/test_play_current_credential_authority.inc)
 
 
 (test

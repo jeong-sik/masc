@@ -658,9 +658,12 @@ let test_building_without_rosetta_writes_one_line_then_restarts () =
    and the settings file is the operator's once it exists. *)
 module R = Masc.Searxng_runtime_dependency
 
-let searxng ~config_dir = P.Searxng {config_dir}
-let searxng_actions ?(container = P.Searxng_absent) host config_dir =
-  P.catalog ~searxng_container:container ~host ~distribution:P.Other (searxng ~config_dir)
+(* A workspace whose web_search.searxng_url names this computer, which is the
+   only address a start can serve. *)
+let local_url = "http://127.0.0.1:8888"
+let searxng ?(url = Some local_url) ~config_dir () = P.Searxng {config_dir; url}
+let searxng_actions ?(container = P.Searxng_absent) ?url host config_dir =
+  P.catalog ~searxng_container:container ~host ~distribution:P.Other (searxng ?url ~config_dir ())
 
 let test_searxng_plan_follows_the_container () =
   List.iter (fun host ->
@@ -671,7 +674,11 @@ let test_searxng_plan_follows_the_container () =
        check (option string) "the file it leaves" (Some "/work/.masc/searxng/settings.yml") action.writes;
        check bool "no privilege" false action.requires_admin;
        (match action.action_effect with
-        | P.Run_searxng {config_dir} -> check string "dir" "/work/.masc/searxng" config_dir
+        | P.Run_searxng {config_dir; address} ->
+          check string "dir" "/work/.masc/searxng" config_dir;
+          check string "published on the address the URL names" "127.0.0.1"
+            (Ipaddr.V4.to_string address.host);
+          check int "and on its port" 8888 address.port
         | _ -> fail "expected the run effect for an absent container");
        let json = Yojson.Safe.to_string (P.to_json absent) in
        check bool "pinned image" true (String_util.contains_substring json P.searxng_image);
@@ -710,6 +717,49 @@ let test_searxng_plan_follows_the_container () =
     [mac 26; S.Linux S.X64];
   check int "an unsupported host is offered nothing" 0
     (List.length (searxng_actions S.Unsupported "/work/.masc/searxng"))
+
+let test_searxng_is_started_only_where_the_workspace_says_it_answers () =
+  let host = S.Linux S.X64 and dir = "/work/.masc/searxng" in
+  (match searxng_actions ~url:(Some "http://127.0.0.1:9191") host dir with
+   | [action] ->
+     check bool "the port the URL names is the one published" true
+       (String_util.contains_substring (Yojson.Safe.to_string (P.to_json [action])) "127.0.0.1:9191:8080");
+     check bool "the detail names it too" true (String_util.contains_substring action.detail "127.0.0.1:9191")
+   | _ -> fail "one action for an absent container at a local address");
+  List.iter (fun container ->
+    check int "without web_search.searxng_url there is nothing to start" 0
+      (List.length (searxng_actions ~url:None ~container host dir)))
+    [P.Searxng_absent; P.Searxng_stopped];
+  List.iter (fun url ->
+    check int (url ^ " is not an address a container here serves") 0
+      (List.length (searxng_actions ~url:(Some url) host dir));
+    check int (url ^ ": a stopped container is not started for it either") 0
+      (List.length (searxng_actions ~url:(Some url) ~container:P.Searxng_stopped host dir)))
+    [ "https://127.0.0.1:8888"; "http://localhost:8888"; "http://192.168.0.10:8888"
+    ; "http://127.0.0.1"; "http://[::1]:8888"; "http://search.example:8888"
+    ; "http://127.0.0.1:8888/searxng" ]
+
+let test_a_searxng_address_is_http_on_this_computer_with_a_port () =
+  let read url = Option.map (fun (address : P.searxng_address) ->
+    Ipaddr.V4.to_string address.host, address.port) (P.searxng_address_of_url url) in
+  check (option (pair string int)) "the loopback address and its port"
+    (Some ("127.0.0.1", 8888)) (read "http://127.0.0.1:8888");
+  check (option (pair string int)) "the scheme is read without case"
+    (Some ("127.0.0.1", 8888)) (read "HTTP://127.0.0.1:8888");
+  check (option (pair string int)) "any address of the loopback network"
+    (Some ("127.0.0.2", 8080)) (read "http://127.0.0.2:8080");
+  check (option (pair string int)) "a slash after the port is the root"
+    (Some ("127.0.0.1", 8888)) (read "http://127.0.0.1:8888/");
+  List.iter (fun (what, url) -> check (option (pair string int)) what None (read url))
+    [ "https: the container serves plain HTTP", "https://127.0.0.1:8888"
+    ; "a name, which may resolve to ::1 first", "http://localhost:8888"
+    ; "another computer", "http://192.168.0.10:8888"
+    ; "no port written out", "http://127.0.0.1"
+    ; "port zero cannot publish to the requested address", "http://127.0.0.1:0"
+    ; "a port above the TCP range", "http://127.0.0.1:65536"
+    ; "IPv6, which this start does not publish on", "http://[::1]:8888"
+    ; "a path, which the container does not serve under", "http://127.0.0.1:8888/searxng"
+    ; "not a URL", "127.0.0.1:8888" ]
 
 let test_searxng_settings_turn_json_on_and_hold_the_key () =
   let text = P.searxng_settings ~secret_key:"k-123" in
@@ -779,11 +829,13 @@ let test_searxng_readiness_reads_docker_container_and_endpoint () =
     | "docker" :: "inspect" :: _ -> (match status with Some s -> Ok (s ^ "\n") | None -> Error ())
     | _ -> Error () in
   let answers = fun _ -> Ok (Some 200, {|{"query":"masc","results":[],"unresponsive_engines":[]}|}) in
-  let check_of ?(run = run_up (Some "running")) ?(get = answers) () = R.observe ~run ~get () in
+  let check_of ?(run = run_up (Some "running")) ?(get = answers) () =
+    R.observe ~run ~get ~url:(Some local_url) () in
+  let endpoint (c : R.check) = Option.map (fun (probe : R.probe) -> probe.endpoint) c.probe in
   let c = check_of () in
   check bool "docker" true c.docker;
   check bool "running" true (c.container = P.Searxng_running);
-  check bool "an empty result list still answers" true (c.endpoint = R.Answers);
+  check bool "an empty result list still answers" true (endpoint c = Some R.Answers);
   check bool "available" true (R.available c);
   check bool "an exited container is stopped" true
     ((check_of ~run:(run_up (Some "exited")) ()).container = P.Searxng_stopped);
@@ -803,28 +855,32 @@ let test_searxng_readiness_reads_docker_container_and_endpoint () =
   check bool "docker down" false down.docker;
   check bool "an instance run another way still counts" true (R.available down);
   check bool "403 means JSON is off" true
-    ((check_of ~get:(fun _ -> Ok (Some 403, "")) ()).endpoint = R.Refuses_json);
+    (endpoint (check_of ~get:(fun _ -> Ok (Some 403, "")) ()) = Some R.Refuses_json);
   check bool "an HTML page is not a result object" true
-    ((check_of ~get:(fun _ -> Ok (Some 200, "<html></html>")) ()).endpoint = R.Refuses_json);
+    (endpoint (check_of ~get:(fun _ -> Ok (Some 200, "<html></html>")) ()) = Some R.Refuses_json);
   check bool "a JSON object without results is not an answer" true
-    ((check_of ~get:(fun _ -> Ok (Some 200, {|{"error":"nope"}|})) ()).endpoint = R.Refuses_json);
+    (endpoint (check_of ~get:(fun _ -> Ok (Some 200, {|{"error":"nope"}|})) ()) = Some R.Refuses_json);
   check bool "results without the envelope is another program answering" true
-    ((check_of ~get:(fun _ -> Ok (Some 200, {|{"results":[]}|})) ()).endpoint = R.Refuses_json);
+    (endpoint (check_of ~get:(fun _ -> Ok (Some 200, {|{"results":[]}|})) ()) = Some R.Refuses_json);
   check bool "dead engines still answer: the endpoint serves" true
-    ((check_of ~get:(fun _ -> Ok (Some 200, {|{"query":"masc","results":[],"unresponsive_engines":[["brave","suspended"]]}|})) ())
-       .endpoint
-     = R.Answers);
+    (endpoint (check_of ~get:(fun _ -> Ok (Some 200, {|{"query":"masc","results":[],"unresponsive_engines":[["brave","suspended"]]}|})) ())
+     = Some R.Answers);
   check bool "another status is unreachable" true
-    ((check_of ~get:(fun _ -> Ok (Some 500, "")) ()).endpoint = R.Unreachable);
+    (endpoint (check_of ~get:(fun _ -> Ok (Some 500, "")) ()) = Some R.Unreachable);
   check bool "a transport failure is unreachable" true
-    ((check_of ~get:(fun _ -> Error "curl exit 7") ()).endpoint = R.Unreachable);
+    (endpoint (check_of ~get:(fun _ -> Error "curl exit 7") ()) = Some R.Unreachable);
   let asked = ref "" in
-  ignore (R.observe ~run:(run_up (Some "running")) ~get:(fun url -> asked := url; Ok (Some 200, "{}")) ());
-  check string "asks the address the container is published on, for JSON"
-    "http://127.0.0.1:8888/search?q=masc&format=json" !asked;
-  check string "the address is the published one" "http://127.0.0.1:8888" R.default_url;
-  check string "the default URL names the published address, not localhost"
-    "http://127.0.0.1:8888" Masc_network_defaults.searxng_default_url;
+  ignore (R.observe ~run:(run_up (Some "running")) ~get:(fun url -> asked := url; Ok (Some 200, "{}"))
+            ~url:(Some "http://127.0.0.1:9191") ());
+  check string "asks the address the workspace names, for JSON"
+    "http://127.0.0.1:9191/search?q=masc&format=json" !asked;
+  let asks = ref 0 in
+  let unset = R.observe ~run:(run_up (Some "running")) ~get:(fun _ -> incr asks; answers "") ~url:None () in
+  check int "without web_search.searxng_url nothing is asked over HTTP" 0 !asks;
+  check bool "and there is no probe" true (Option.is_none unset.probe);
+  check bool "an instance at no address is not available" false (R.available unset);
+  check bool "Docker is still asked: the catalog plans from the container" true
+    (unset.docker && unset.container = P.Searxng_running);
   let unusable = R.to_json (check_of ~run:(run_up (Some "dead")) ()) in
   check bool "the container word is a closed one" true
     (Yojson.Safe.Util.member "container" unusable = `String "unusable");
@@ -835,15 +891,17 @@ let test_searxng_readiness_reads_docker_container_and_endpoint () =
   let json = R.to_json down in
   check bool "status words are the shared ones" true
     (Yojson.Safe.Util.member "status" json = `String "ready");
-  let json = R.to_json ~workspace_configuration:R.Needs_configuration down in
   let member = Yojson.Safe.Util.member in
-  let workspace = member "workspace_configuration" json in
-  check bool "an answering local endpoint is ready for setup" true
-    (member "status" json = `String "ready");
-  check bool "an answering local endpoint still needs the workspace address" true
-    (member "status" workspace = `String "needs_configuration");
-  check bool "the readiness names the missing setting" true
-    (member "setting" workspace = `String "web_search.searxng_url");
+  check bool "the schema is the one with a nullable address" true
+    (member "schema" json = `String "masc.searxng_readiness.v2");
+  check bool "the address looked at is said" true (member "url" json = `String local_url);
+  check bool "with what answered there" true (member "endpoint" json = `String "answers");
+  let unset_json = R.to_json unset in
+  check bool "an unset address is null" true (member "url" unset_json = `Null);
+  check bool "and so is its endpoint" true (member "endpoint" unset_json = `Null);
+  check bool "the readiness names the key the address comes from" true
+    (member "setting" unset_json = `String "web_search.searxng_url");
+  check bool "nothing to look at is not ready" true (member "status" unset_json = `String "unavailable");
   check bool "unavailable is spelled out" true
     (Yojson.Safe.Util.member "status" (R.to_json (check_of ~get:(fun _ -> Error "x") ())) = `String "unavailable")
 
@@ -924,16 +982,22 @@ let test_searxng_waits_for_a_container_that_is_still_starting () =
   let get = fun _ -> incr looks;
     if !looks < 3 then Error "curl exit 7"
     else Ok (Some 200, {|{"query":"masc","results":[],"unresponsive_engines":[]}|}) in
-  let c = R.wait_until_available ~attempts:10 ~pause_sec:0.0 ~sleep:(fun _ -> incr sleeps) ~run ~get () in
+  let c = R.wait_until_available ~attempts:10 ~pause_sec:0.0 ~sleep:(fun _ -> incr sleeps) ~run ~get
+      ~url:(Some local_url) () in
   check bool "answered" true (R.available c);
   check int "three looks" 3 !looks;
   check int "slept between looks only" 2 !sleeps;
   looks := 0; sleeps := 0;
   let never = R.wait_until_available ~attempts:4 ~pause_sec:0.0 ~sleep:(fun _ -> incr sleeps) ~run
-      ~get:(fun _ -> incr looks; Error "curl exit 7") () in
+      ~get:(fun _ -> incr looks; Error "curl exit 7") ~url:(Some local_url) () in
   check bool "gave up" false (R.available never);
   check int "bounded looks" 4 !looks;
-  check int "no sleep after the last look" 3 !sleeps
+  check int "no sleep after the last look" 3 !sleeps;
+  looks := 0; sleeps := 0;
+  let nowhere = R.wait_until_available ~attempts:4 ~pause_sec:0.0 ~sleep:(fun _ -> incr sleeps) ~run
+      ~get:(fun _ -> incr looks; Error "curl exit 7") ~url:None () in
+  check bool "no address, nothing to wait for" false (R.available nowhere);
+  check (pair int int) "nothing asked over HTTP and no sleep" (0, 0) (!looks, !sleeps)
 
 let test_searxng_settings_match_the_helper_script () =
   (* scripts/searxng-local.sh predates the catalog and writes its own copy of
@@ -1038,6 +1102,10 @@ let () = run "prerequisite actions" ["user-selected plans",[
     test_searxng_writes_the_settings_once_and_keeps_an_edit;
   test_case "a failing step stops the rest" `Quick
     test_searxng_stops_at_the_first_failing_step;
+  test_case "searxng is started only where the workspace says it answers" `Quick
+    test_searxng_is_started_only_where_the_workspace_says_it_answers;
+  test_case "a searxng address is http on this computer with a port" `Quick
+    test_a_searxng_address_is_http_on_this_computer_with_a_port;
   test_case "readiness reads docker, container and endpoint" `Quick
     test_searxng_readiness_reads_docker_container_and_endpoint;
   test_case "a container that is starting is waited for, within a bound" `Quick

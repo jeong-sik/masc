@@ -1,15 +1,12 @@
 type endpoint = Answers | Refuses_json | Unreachable
 
+type probe = { url : string; endpoint : endpoint }
+
 type check = {
   docker : bool;
   container : Sandbox_prerequisites.searxng_container;
-  endpoint : endpoint;
+  probe : probe option;
 }
-
-(* The address the container is published on, not [localhost]: a program
-   listening on [::1] at the same port answers [localhost] and the container
-   does not, which would read as a container that failed to start. *)
-let default_url = Masc_network_defaults.searxng_published_url
 
 (* A health probe, not a search worth reading: the query only has to be one a
    search accepts. *)
@@ -79,14 +76,15 @@ let endpoint_of ~get url =
   | Ok (Some 403, _) -> Refuses_json
   | Ok _ | Error _ -> Unreachable
 
-let observe ?(run = capture) ?(get = get) ?(url = default_url) () =
+let observe ?(run = capture) ?(get = get) ~url () =
   let docker, container = look_at_docker ~run in
-  { docker; container; endpoint = endpoint_of ~get url }
+  { docker; container
+  ; probe = Option.map (fun url -> { url; endpoint = endpoint_of ~get url }) url }
 
 let available check =
-  match check.endpoint with
-  | Answers -> true
-  | Refuses_json | Unreachable -> false
+  match check.probe with
+  | Some { endpoint = Answers; url = (_ : string) } -> true
+  | Some { endpoint = Refuses_json | Unreachable; url = (_ : string) } | None -> false
 
 (* A container takes a few seconds from start to listening. 30 looks, one a
    second, is a bound on that wait and not a measurement of it. *)
@@ -94,10 +92,10 @@ let default_attempts = 30
 let default_pause_sec = 1.0
 
 let wait_until_available ?(attempts = default_attempts) ?(pause_sec = default_pause_sec)
-    ?(sleep = Unix.sleepf) ?run ?get ?url () =
+    ?(sleep = Unix.sleepf) ?run ?get ~url () =
   let rec look remaining =
-    let check = observe ?run ?get ?url () in
-    if available check || remaining <= 1 then check
+    let check = observe ?run ?get ~url () in
+    if available check || Option.is_none check.probe || remaining <= 1 then check
     else begin
       sleep pause_sec;
       look (remaining - 1)
@@ -118,14 +116,9 @@ let endpoint_label = function
   | Refuses_json -> "refuses_json"
   | Unreachable -> "unreachable"
 
-type workspace_configuration =
-  | Configured
-  | Needs_configuration
-  | Configuration_unavailable
-
-let to_json ?workspace_configuration check =
-  let local =
-    [ ("schema", `String "masc.searxng_readiness.v1")
+let to_json check =
+  `Assoc
+    [ ("schema", `String "masc.searxng_readiness.v2")
     ; ("status", `String (if available check then "ready" else "unavailable"))
     ; ("docker", `String (if check.docker then "ready" else "unavailable"))
     ; ("container", `String (container_label check.container))
@@ -135,21 +128,10 @@ let to_json ?workspace_configuration check =
         | Sandbox_prerequisites.Searxng_absent | Sandbox_prerequisites.Searxng_stopped
         | Sandbox_prerequisites.Searxng_running | Sandbox_prerequisites.Searxng_paused
         | Sandbox_prerequisites.Searxng_restarting -> `Null))
-    ; ("endpoint", `String (endpoint_label check.endpoint))
-    ; ("url", `String default_url)
+    ; ("setting", `String (Web_search_provider.address_key Web_search_provider.Searxng))
+    ; ("url", (match check.probe with Some { url; _ } -> `String url | None -> `Null))
+    ; ("endpoint",
+       (match check.probe with
+        | Some { endpoint; _ } -> `String (endpoint_label endpoint)
+        | None -> `Null))
     ]
-  in
-  let workspace_configuration =
-    Option.map (fun state ->
-      let status = match state with
-        | Configured -> "configured"
-        | Needs_configuration -> "needs_configuration"
-        | Configuration_unavailable -> "unavailable"
-      in
-      "workspace_configuration",
-      `Assoc
-        [ "status", `String status
-        ; "setting", `String (Web_search_provider.address_key Searxng)
-        ]) workspace_configuration
-  in
-  `Assoc (local @ Option.to_list workspace_configuration)

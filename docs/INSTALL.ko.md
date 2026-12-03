@@ -444,23 +444,37 @@ z.ai 줄, SearXNG 줄은 해제된 채로 시작합니다. 확정하기 전에�
   한도가 줄어듭니다. 키는 저장하지 않고 서버가 자기 환경에서 읽습니다.
 - **SearXNG(체크 안 됨).** 키가 필요 없습니다. SearXNG 는 다른 검색 엔진에서 결과를 가져오고, 그
   엔진들이 서버의 요청을 거절할 수 있어서 결과가 적거나 없을 수 있습니다. 측정한 arm64 Mac
-  (2026-10-14)에서는 엔진 하나가 답했고 둘은 거절했습니다. 줄이 하는 일은 현재 상태에 따라 다릅니다.
-  - *컨테이너가 없고 Docker 가 응답할 때:* 버전을 고정한 이미지(디스크에서 약 380 MB)를 받고,
-    `masc-searxng` 컨테이너를 `--restart unless-stopped` 로 `127.0.0.1:8888` 에 띄웁니다. 설정은
-    `<워크스페이스>/.masc/searxng/` 아래에 쓰고, JSON 검색이 응답할 때까지 기다린 뒤
-    `web_search.searxng_url` 을 씁니다.
-  - *멈춘 `masc-searxng` 컨테이너가 있을 때:* `docker start` 만 합니다. 이미지를 받지 않고 아무것도
-    쓰지 않습니다. 그 뒤에 `web_search.searxng_url` 을 씁니다.
-  - *`http://127.0.0.1:8888` 에서 SearXNG 가 이미 응답할 때:* 주소만 씁니다. Docker 가 꺼져 있어도
-    나옵니다.
+  (2026-10-14)에서는 엔진 하나가 답했고 둘은 거절했습니다. masc 는 `web_search.searxng_url` 이
+  가리키는 주소에 SearXNG 를 띄우고, 따로 갖고 있는 주소는 없습니다. 이 줄은 Docker 가 응답할 때만
+  나옵니다.
+  - *워크스페이스에 주소가 없을 때:* setup 이 `http://127.0.0.1:8888` 을 제안합니다. 고르면 먼저
+    이 주소를 `web_search.searxng_url` 에 저장하고, 그 주소에 SearXNG 를 띄웁니다.
+    `masc-searxng` 컨테이너가 없으면 버전을 고정한 이미지(디스크에서 약 380 MB)를 받습니다.
+    설정은 `~/.local/share/masc-searxng/` 아래에 쓰고(`XDG_DATA_HOME` 이 있으면 그 아래),
+    컨테이너를 `--restart unless-stopped` 로 띄웁니다. 컨테이너가 멈춰 있으면 `docker start` 만
+    하고 아무것도 쓰지 않습니다. 컨테이너가 이미 돌고 있으면 그대로 씁니다. 그다음 JSON 검색이
+    응답할 때까지 기다립니다. 띄우기에 실패해도 주소는 저장된 채로 남고, setup 이 주소를 지우는
+    명령을 알려 줍니다.
+  - *워크스페이스에 이 컴퓨터의 주소가 있을 때:* 그 주소에 컨테이너를 띄우고 설정은 바꾸지
+    않습니다. 주소는 `127.0.0.0/8` 의 `http` 주소이고, 포트를 적고 경로는 없어야 합니다. 예를 들면
+    `http://127.0.0.1:9191` 입니다. Docker 는 컨테이너를 그 주소와 포트에만 엽니다. 이미 응답하는
+    주소에는 줄이 나오지 않습니다.
 
-  이 주소는 이미 적혀 있던 `web_search.searxng_url` 을 바꿉니다. 저장하면 SearXNG 는 키가 필요한
-  공급자보다 먼저 시도하고, `web_search.provider` 로 이름 붙인 공급자 뒤에 둡니다.
-  `web_search.provider_order` 가 있으면 둘 다 그 순서가 우선입니다. 그 밖의 경우에는 줄이 나오지
-  않습니다. Docker 가 꺼져 있고 응답하는 곳도 없을 때, 또는 `masc-searxng` 컨테이너가 실행 중인데
-  JSON 에 답하지 않거나, 일시정지, 재시작 중이거나, Docker 가 시작할 수 없는 상태일 때입니다.
-  컨테이너가 이런 상태면 다음에 실행할 Docker 명령(`docker logs`, `docker unpause`,
-  `docker inspect`)을 화면에 알려 줍니다.
+  컨테이너는 만들 때의 주소를 계속 씁니다. 다른 주소를 저장했다면 `docker rm -f masc-searxng` 로
+  옛 컨테이너를 지우세요. 그러면 이 줄이 새 주소에 새 컨테이너를 띄우자고 제안합니다.
+
+  주소를 저장하면 SearXNG 는 키가 필요한 공급자보다 먼저 시도하고, `web_search.provider` 로 이름
+  붙인 공급자 뒤에 둡니다. `web_search.provider_order` 가 있으면 둘 다 그 순서가 우선입니다.
+
+  Docker 가 꺼져 있을 때 말고도, 아래 경우에는 줄이 나오지 않고 setup 이 찾은 것을 알려 줍니다.
+  - `masc-searxng` 컨테이너가 일시정지나 재시작 중이거나, Docker 가 시작할 수 없는 상태일 때입니다.
+    다음에 실행할 Docker 명령(`docker unpause`, `docker logs`, `docker inspect`)을 알려 줍니다.
+  - `masc-searxng` 컨테이너가 돌고 있는데 저장된 주소에서 응답하지 않을 때입니다. `docker logs` 를
+    보라고 알려 줍니다.
+  - 저장된 주소가 응답하지 않고 이 컴퓨터의 주소도 아닐 때입니다. 그 주소에는 띄울 것이 없습니다.
+
+  masc 는 저장하지 않은 주소를 찾아보지 않습니다. 다른 방법으로 띄운 SearXNG 를 쓰려면
+  `masc web-search-setup --searxng-url` 로 주소를 저장하세요.
 - **ego lite(체크 안 됨).** `ego-browser` 가 `PATH` 나 `~/.local/bin`(ego lite 첫 실행이 두는 곳)에서
   답하면 [ego lite](https://lite.ego.app/) 를 연결하는 줄이 하나 더 나옵니다. 고르면
   `masc browser-lane-setup --mode ego` 를 실행해서 `runtime.toml` 에 `[browser.live.ego]` 표를 씁니다.
@@ -473,8 +487,9 @@ z.ai 줄, SearXNG 줄은 해제된 채로 시작합니다. 확정하기 전에�
   그렇게 알려 줍니다.
 
 빠른 설치는 모든 줄과 줄마다 명령, 체크됐을 줄인지를 보여 주기만 합니다. 프로그램의 `--version`과
-`gh auth status`를 실행하고, Docker 에 `masc-searxng` 컨테이너를 묻고, 로컬 주소가 응답하는지
-확인합니다. 설치하거나 쓰는 것은 없습니다. 나중에 직접 실행하려면 다음과 같이 합니다.
+`gh auth status`를 실행하고, Docker 에 `masc-searxng` 컨테이너를 묻고, 저장된 SearXNG 주소가 있으면
+그 주소가 응답하는지 확인합니다. 설치하거나 쓰는 것은 없습니다. 나중에 직접 실행하려면 다음과
+같이 합니다.
 
 ```bash
 # ego lite 줄: ego lite 안의 작업 공간
@@ -483,9 +498,9 @@ masc browser-lane-setup --mode ego --base-path "$HOME/masc-workspace"
 masc web-search-setup --base-path "$HOME/masc-workspace"
 # z.ai 줄: 웹 검색에서 z.ai 를 먼저 시도(서버 환경의 ZAI_API_KEY 를 읽음)
 masc web-search-setup --provider zai --base-path "$HOME/masc-workspace"
-# SearXNG 줄: 컨테이너를 시작(멈춘 컨테이너는 searxng_docker_start_existing)하고 주소를 저장
-masc prerequisite-actions searxng --execute searxng_docker_run --base-path "$HOME/masc-workspace"
+# SearXNG 줄: 주소를 저장하고 그 주소에 컨테이너를 시작(멈춘 컨테이너는 searxng_docker_start_existing)
 masc web-search-setup --searxng-url http://127.0.0.1:8888 --base-path "$HOME/masc-workspace"
+masc prerequisite-actions searxng --execute searxng_docker_run --base-path "$HOME/masc-workspace"
 # GitHub 줄, 로그인이 있을 때: gh 에 이미 있는 로그인을 imp 에게 줌(토큰은 표준 입력)
 gh auth token | masc keeper-github set-token --keeper imp --base-path "$HOME/masc-workspace"
 # GitHub 줄, 로그인이 없을 때: 직접 승인하는 일회용 코드

@@ -42,24 +42,6 @@ let vite_dev_default_origins =
     Printf.sprintf "http://[::1]:%d" vite_dev_default_port;
   ]
 
-(** Default port for SearXNG local search. *)
-let searxng_default_port = 8888
-
-(* The default names what masc itself publishes ([searxng_published_host]):
-   [localhost] may resolve to [::1] first, where a different program can
-   answer on the same port (#43181 item 7). An instance that only listens on
-   [::1] needs an explicit URL. *)
-let searxng_default_url =
-  Printf.sprintf "http://127.0.0.1:%d" searxng_default_port
-
-(** The host address the SearXNG container is published on. An address and
-    not [localhost], which can name [::1] first: a program listening on
-    [::1:8888] answers [localhost:8888] while the container does not. *)
-let searxng_published_host = "127.0.0.1"
-
-let searxng_published_url =
-  Printf.sprintf "http://%s:%d" searxng_published_host searxng_default_port
-
 (** Default port for OpenTelemetry OTLP HTTP exporter. *)
 let otel_default_port = 4318
 

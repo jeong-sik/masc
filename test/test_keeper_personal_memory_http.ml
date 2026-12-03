@@ -801,22 +801,22 @@ let test_reply_memory_formation () =
       ~system_prompt:"fixture system prompt" ~messages:[ assistant; result ] ~tools:[])
   in
   let exact_reply = Some "native-request-node" in
-  store_capture 1 ~result:tool_result ~name:memory_tool_name ~reply_request_node_id:exact_reply;
-  store_capture 2 ~result:tool_result ~name:memory_tool_name ~reply_request_node_id:None;
-  store_capture 3 ~result:tool_result ~name:"keeper_memory_select" ~reply_request_node_id:exact_reply;
-  store_capture 4 ~result:(Message.user_msg payload_text) ~name:memory_tool_name
-    ~reply_request_node_id:exact_reply;
+  ignore (store_capture 1 ~result:tool_result ~name:memory_tool_name ~reply_request_node_id:exact_reply);
+  ignore (store_capture 2 ~result:tool_result ~name:memory_tool_name ~reply_request_node_id:None);
+  ignore (store_capture 3 ~result:tool_result ~name:"keeper_memory_select" ~reply_request_node_id:exact_reply);
+  ignore (store_capture 4 ~result:(Message.user_msg payload_text) ~name:memory_tool_name
+    ~reply_request_node_id:exact_reply);
   let json_only =
     Message.tool_result_msg ~tool_use_id ~content:"text on the wire" ~json:payload ()
   in
-  store_capture 5 ~result:json_only ~name:memory_tool_name ~reply_request_node_id:exact_reply;
+  ignore (store_capture 5 ~result:json_only ~name:memory_tool_name ~reply_request_node_id:exact_reply);
   let structured_result =
     match tool_result.content with
     | [ ToolResult result ] ->
       { tool_result with content = [ ToolResult { result with content_blocks = Some [ Text payload_text ] } ] }
     | _ -> fail "expected one tool result in the fixture"
   in
-  store_capture 6 ~result:structured_result ~name:memory_tool_name ~reply_request_node_id:exact_reply;
+  ignore (store_capture 6 ~result:structured_result ~name:memory_tool_name ~reply_request_node_id:exact_reply);
   let path ?(index = "2") ?(version = fact_version) turn =
     let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:turn in
     Uri.with_query'
@@ -923,8 +923,47 @@ let test_reply_memory_formation () =
     (Yojson.Safe.equal (json_body exact) (json_body after));
   ignore (expect "compaction does not grant result access" worker (path 1) 403 : string);
   ignore (expect "compaction does not admit a different part" admin (path ~index:"1" 1) 404 : string);
+  let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:1 in
+  let bind_reply name capture_id =
+    let open Keeper_chat_store in
+    let operation = require_ok Fun.id (Keeper_chat_delivery_identity.Request_id.of_string name) in
+    let result = append_assistant_message_once ~base_dir:base_path ~keeper_name
+        ~delivery_key:(Keeper_chat_delivery_identity.Operation operation) ~content:name ~turn_ref
+        ~reply_capture:{ Keeper_reply_capture.turn_ref; availability = Captured capture_id } ()
+      |> require_ok Fun.id in
+    match result with Appended { row_id } | Already_present { row_id } -> row_id
+  in
+  let save_reply name tool_name =
+    match store_capture 1 ~result:tool_result ~name:tool_name ~reply_request_node_id:(Some name) with
+    | Some capture_id -> bind_reply name capture_id
+    | None -> fail "the reply capture fixture was not written" in
+  let older_reply = save_reply "older-answer" memory_tool_name in
+  let exact_path id = path 1 ^ "&reply_id=" ^ Uri.pct_encode id in
+  ignore (expect "unknown reply never falls back to the otherwise valid turn" admin
+            (exact_path "unknown-assistant") 404 : string);
+  let newer_reply = save_reply "newer-answer" "keeper_memory_select" in
+  ignore (expect "later capture has no verified search" admin (exact_path newer_reply) 404 : string);
+  ignore (expect "misdirected turn cannot use the selected reply" admin
+            (path 2 ^ "&reply_id=" ^ Uri.pct_encode older_reply) 404 : string);
+  let anchored = expect "earlier same-turn reply keeps its own explicit formation" admin
+      (exact_path older_reply) 200 |> json_body |> Yojson.Safe.Util.to_assoc in
+  check bool "exact formation identifies only its selected reply" true
+    (List.assoc_opt "reply_id" anchored = Some (`String older_reply));
+  check bool "exact earlier formation matches the original verified version" true
+    (Yojson.Safe.equal expected (`Assoc (List.remove_assoc "reply_id" anchored)));
+  let exact_part id =
+    Uri.with_query'
+      (Uri.of_string ("/api/v1/keepers/" ^ keeper_name ^ "/reply-evidence/part"))
+      [ "reply_id", id; "index", "2" ] |> Uri.to_string in
+  let tool_pointer id =
+    expect "exact raw part resolves the selected tool surface" admin (exact_part id) 200
+    |> json_body |> Yojson.Safe.Util.member "content" |> Yojson.Safe.Util.to_assoc
+    |> List.assoc_opt evidence_field |> Option.map Yojson.Safe.Util.to_string in
+  check (option string) "earlier exact part verifies its memory-search ToolUse" (Some tool_use_id)
+    (tool_pointer older_reply);
+  check (option string) "later exact part denies a different ToolUse" None (tool_pointer newer_reply);
   append ();
-  ignore (expect "ambiguous receipt" admin (path 1) 503 : string)
+  ignore (expect "ambiguous receipt" admin (exact_path older_reply) 503 : string)
 ;;
 
 let test_automatic_reply_memory_formation () =
@@ -1443,7 +1482,7 @@ let test_exact_reply_request_evidence () =
     match Keeper_provider_input_snapshot.write_best_effort ~config ~keeper:keeper_name
             ~trace_id ~absolute_turn ~runtime_profile:"local" ~wire
             ~reply_request_node_id:(Some node) ~automatic_memory_digest:None
-            ~automatic_world_recall:None ~system_prompt:"fixture system" ~messages:[] ~tools:[] with
+            ~automatic_world_recall:None ~system_prompt:("system for " ^ node) ~messages:[] ~tools:[] with
     | Some id -> id
     | None -> fail "bound capture fixture was not saved"
   in
@@ -1519,7 +1558,24 @@ let test_exact_reply_request_evidence () =
   List.iter (fun (id, status) ->
     check bool "no unrelated manifest is substituted" true (Yojson.Safe.equal (read id status) `Null))
     [ unobserved, "unobserved"; failed, "storage_failed"; legacy, "legacy"
-    ; wrong_turn, "capture_unavailable"; missing, "capture_unavailable" ]
+    ; wrong_turn, "capture_unavailable"; missing, "capture_unavailable" ];
+  let target_part id index =
+    Uri.with_query' (Uri.of_string (reply_path keeper_name ^ "/part"))
+      [ "reply_id", id; "index", index ] |> Uri.to_string in
+  check_status "part has the same private-read scope" worker (target_part first "0") 403;
+  check_status "missing part never falls through to a different capture" admin (target_part first "1") 404;
+  check_status "legacy row does not authorize generic part lookup" admin (target_part legacy "0") 404;
+  check_status "part rejects a second index" admin (target_part first "0" ^ "&index=1") 400;
+  List.iter (fun (id, node) ->
+    let status, raw = get ~router ~headers:admin (target_part id "0") in
+    check int "exact request part exists" 200 status;
+    let body = json_body raw in
+    check string "versioned exact part envelope" "masc.keeper-reply-evidence-part.v1"
+      (body |> member "schema" |> to_string);
+    check string "part echoes the selected reply" id (body |> member "reply_id" |> to_string);
+    check string "part body came from the same provider capture" ("system for " ^ node)
+      (body |> member "content" |> member "text" |> to_string))
+    [ first, "older-request"; second, "later-request" ]
 ;;
 
 let () =

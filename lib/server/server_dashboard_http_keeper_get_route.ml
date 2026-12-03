@@ -30,6 +30,7 @@ type keeper_route =
   | Provider_input_part
   | Reply_memory_formation
   | Reply_evidence
+  | Reply_evidence_part
   | Provider_input
   | Cache_outcome
   | Raw_traces
@@ -79,6 +80,7 @@ let suffix = function
   | Provider_input_part -> Types.keeper_suffix_provider_input_part
   | Reply_memory_formation -> "/provider-input/memory-formation"
   | Reply_evidence -> "/reply-evidence"
+  | Reply_evidence_part -> "/reply-evidence/part"
   | Provider_input -> Types.keeper_suffix_provider_input
   | Cache_outcome -> Types.keeper_suffix_cache_outcome
   | Raw_traces -> "/raw-traces"
@@ -148,6 +150,7 @@ let permission ?(include_thinking = false) =
      | Provider_input_part
      | Reply_memory_formation
      | Reply_evidence
+     | Reply_evidence_part
      | Prompt_captures
      | Prompt_capture
      | Prompt_diff

@@ -33,6 +33,7 @@ type keeper_route =
   | Provider_input_part
   | Reply_memory_formation
   | Reply_evidence
+  | Reply_evidence_part
   | Provider_input
   | Cache_outcome
   | Raw_traces

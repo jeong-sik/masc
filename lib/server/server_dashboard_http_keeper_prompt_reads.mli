@@ -46,6 +46,12 @@ val handle_reply_evidence_get :
     can provide a manifest. An invalid query answers 400, an unknown or
     ineligible reply 404, and unreadable or ambiguous evidence 503. *)
 
+val handle_reply_evidence_part_get :
+  Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
+(** Answer [GET /api/v1/keepers/<name>/reply-evidence/part?reply_id=...&index=...]
+    using the manifest bound to the selected assistant reply. A missing
+    capture or part answers 404; an unreadable part answers 503. *)
+
 val handle_cache_outcome_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
 (** Answer [GET /api/v1/keepers/<name>/cache-outcome?turn_ref=...] with

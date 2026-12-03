@@ -2678,10 +2678,23 @@ let dashboard_bridge_rbac_and_sse_matrix () =
         "anonymous GET /api/v1/dashboard/shell is 401"
         401
         (send (fresh_browser ()) router ~meth:"GET" ~path:"/api/v1/dashboard/shell").status;
+      let booting = send a_member router ~meth:"GET" ~path:"/api/v1/dashboard/shell" in
       Alcotest.(check int)
         "Worker GET /api/v1/dashboard/shell passes auth (503 engine_starting)"
         503
-        (send a_member router ~meth:"GET" ~path:"/api/v1/dashboard/shell").status;
+        booting.status;
+      Alcotest.(check (option string))
+        "the 503 carries the typed server_booting code"
+        (Some "server_booting")
+        (match member "code" booting with
+         | Some (`String code) -> Some code
+         | _ -> None);
+      Alcotest.(check bool)
+        "the 503 names the boot step"
+        true
+        (match member "step" booting with
+         | Some (`String (_ : string)) -> true
+         | _ -> false);
       Alcotest.(check int)
         "Admin GET /api/v1/dashboard/shell passes auth (503 engine_starting)"
         503
@@ -2856,8 +2869,8 @@ let dashboard_bridge_rbac_and_sse_matrix () =
            ~path:Server_account_dashboard_bridge.observer_events_path
            ~headers:(changing ~origin:(Some "https://evil.example") ()))
           .status;
-      (* Startup gate (P2): authenticated GET /api/v1/auth/events while engine_state () = None
-         must answer 503 engine_starting rather than opening a 200 stream without observer_instance_id. *)
+      (* A startup refusal carries the boot step before an observer can bind
+         to the live engine's instance. *)
       List.iter
         (fun (label, browser) ->
           let reply =
@@ -2868,10 +2881,19 @@ let dashboard_bridge_rbac_and_sse_matrix () =
               ~path:Server_account_dashboard_bridge.observer_events_path
           in
           Alcotest.(check int) (label ^ " GET /api/v1/auth/events while engine_state=None is 503") 503 reply.status;
-          Alcotest.(check bool)
-            (label ^ " GET /api/v1/auth/events startup error is engine_starting")
-            true
-            (Option.equal Yojson.Safe.equal (Some (`String "engine_starting")) (member "error" reply)))
+          let string_field name =
+            match member name reply with
+            | Some (`String value) -> Some value
+            | _ -> None
+          in
+          Alcotest.(check (option string))
+            (label ^ " observer startup refusal code")
+            (Some "server_booting")
+            (string_field "code");
+          Alcotest.(check (option string))
+            (label ^ " observer startup step")
+            (Some (Masc.Startup_progress.step_to_string (Masc.Startup_progress.current_step ())))
+            (string_field "step"))
         [ "Worker", a_member; "Admin", admin ];
       (* Admin_only RBAC tightening: logs, operator snapshots/digests, and fleet sandbox inventory
          are strictly Admin_only (Worker, PAT, and service credentials all receive 403). *)

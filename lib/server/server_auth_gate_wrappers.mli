@@ -27,7 +27,8 @@ val authorize_on_zone
   -> (Auth_gate.allowed -> Authz_state.t -> unit)
   -> unit
 
-(** Respond with 503 [{"error":"engine_starting"}] and [Retry-After: 1]. *)
+(** Respond with 503 [{"error": sentence, "code": "server_booting", "step": step}]
+    and [Retry-After: 1]. [step] is the current {!Startup_progress.step} word. *)
 val respond_engine_starting : Http_reqd.t -> unit
 
 (** Respond with 403 [{"error": message}] and [cache-control: no-store]. *)

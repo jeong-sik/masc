@@ -118,8 +118,13 @@ let endpoint_label = function
   | Refuses_json -> "refuses_json"
   | Unreachable -> "unreachable"
 
-let to_json check =
-  `Assoc
+type workspace_configuration =
+  | Configured
+  | Needs_configuration
+  | Configuration_unavailable
+
+let to_json ?workspace_configuration check =
+  let local =
     [ ("schema", `String "masc.searxng_readiness.v1")
     ; ("status", `String (if available check then "ready" else "unavailable"))
     ; ("docker", `String (if check.docker then "ready" else "unavailable"))
@@ -133,3 +138,18 @@ let to_json check =
     ; ("endpoint", `String (endpoint_label check.endpoint))
     ; ("url", `String default_url)
     ]
+  in
+  let workspace_configuration =
+    Option.map (fun state ->
+      let status = match state with
+        | Configured -> "configured"
+        | Needs_configuration -> "needs_configuration"
+        | Configuration_unavailable -> "unavailable"
+      in
+      "workspace_configuration",
+      `Assoc
+        [ "status", `String status
+        ; "setting", `String (Web_search_provider.address_key Searxng)
+        ]) workspace_configuration
+  in
+  `Assoc (local @ Option.to_list workspace_configuration)

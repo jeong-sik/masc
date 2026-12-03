@@ -26,7 +26,6 @@ Commands:
   stop           Stop the container without removing it.
 
 Environment:
-  MASC_SEARXNG_URL          URL MASC should use. Defaults to http://127.0.0.1:8888.
   MASC_SEARXNG_CONFIG_DIR   Config directory. Defaults to $XDG_DATA_HOME/masc-searxng,
                             else $HOME/.local/share/masc-searxng. Host-global on
                             purpose: the container name and published port are
@@ -68,7 +67,7 @@ require_docker() {
 searxng_url() {
   # 127.0.0.1 and not localhost: localhost may resolve to ::1 first, where a
   # different program can answer on the same port (#43181 item 7).
-  printf '%s\n' "${MASC_SEARXNG_URL:-http://127.0.0.1:$PORT}"
+  printf '%s\n' "http://127.0.0.1:$PORT"
 }
 
 generate_secret() {
@@ -147,7 +146,7 @@ cmd_start() {
     echo "[searxng-local] started new container: $CONTAINER"
   fi
 
-  echo "export MASC_SEARXNG_URL=$(searxng_url)"
+  echo "[searxng-local] save the address for masc: masc web-search-setup --searxng-url $(searxng_url)"
   echo "[searxng-local] run: $REPO_ROOT/scripts/searxng-local.sh smoke"
 }
 

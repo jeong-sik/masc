@@ -609,8 +609,9 @@ status: reference
 
 **SearXNG**
 : 웹 검색 제공자 가운데 하나. 런타임 `web_search` 절이 어디를 검색할지와 순서를
-  정하는데, SearXNG 위치는 `MASC_SEARXNG_URL`이 가리고 unset·빈 값이면 기본 URL을
-  쓴다. provider API 키는 서버 프로세스 환경에서만 읽고 runtime.toml에 쓰지 않는다
+  정한다. SearXNG 주소는 runtime.toml 의 `web_search.searxng_url` 에서만 읽고,
+  기본 주소는 없다. SearXNG 는 API 키가 없어서 이 주소가 있어야 기본 순서에 든다.
+  provider API 키는 서버 프로세스 환경에서만 읽고 runtime.toml에 쓰지 않는다
   — 이 파일은 커밋되기 때문이다. 카탈로그는 SearXNG를 Docker 컨테이너로 띄우는
   전제조건을 검사하고(#43168), 설치 마법사는 웹 검색을 z.ai나 SearXNG로 고르게
   한다(#43184). 설정 디렉터리는 호스트 전역이라 컨테이너 이름과 설정 경로를 설치,

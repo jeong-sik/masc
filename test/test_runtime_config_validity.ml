@@ -2757,7 +2757,7 @@ let test_toml_catalog_resolves_web_search_keys () =
   in
   check int "applied web search overrides" 6 count;
   check (option string) "searxng url" (Some "http://localhost:8888")
-    (List.assoc_opt "MASC_SEARXNG_URL" overrides);
+    (List.assoc_opt "MASC_WEB_SEARCH_SEARXNG_URL" overrides);
   check (option string) "provider" (Some "auto")
     (List.assoc_opt "MASC_WEB_SEARCH_PROVIDER" overrides);
   check (option string) "provider order" (Some "searxng,brave,tavily")
@@ -2768,17 +2768,21 @@ let test_toml_catalog_resolves_web_search_keys () =
     (List.assoc_opt "MASC_WEB_SEARCH_TIMEOUT_SEC" overrides);
   check (option string) "cache ttl" (Some "45.5")
     (List.assoc_opt "MASC_WEB_SEARCH_CACHE_TTL_SEC" overrides);
-  let preempt_searxng name =
-    if String.equal name "MASC_SEARXNG_URL"
+  (* No [web_search] key reads the environment: a shell that exports the
+     store name, or the variable SearXNG's address once came from, changes
+     nothing. *)
+  let exported name =
+    if List.mem name [ "MASC_WEB_SEARCH_SEARXNG_URL"; "MASC_SEARXNG_URL" ]
     then Some "http://operator.example"
     else None
   in
   let count, overrides =
-    Keeper_runtime_config.resolve_overrides ~env_lookup:preempt_searxng doc
+    Keeper_runtime_config.resolve_overrides ~env_lookup:exported doc
   in
-  check int "env preempts only searxng url" 5 count;
-  check (option string) "preempted searxng absent" None
-    (List.assoc_opt "MASC_SEARXNG_URL" overrides)
+  check int "the environment preempts no web search key" 6 count;
+  check (option string) "searxng url still comes from the file"
+    (Some "http://localhost:8888")
+    (List.assoc_opt "MASC_WEB_SEARCH_SEARXNG_URL" overrides)
 
 let test_runtime_toml_reserves_web_search_namespace () =
   let content =

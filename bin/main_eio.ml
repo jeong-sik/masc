@@ -2068,9 +2068,8 @@ let web_search_setup_cmd =
     Arg.(value & opt (some string) None
          & info [ "provider-order" ] ~docv:"NAMES"
              ~doc:"Comma separated providers, the whole chain in order. A provider named \
-                   here without its credential fails on every call, because only the \
-                   default order filters by credential. SearXNG is the exception: it \
-                   falls back to its default address.")
+                   here without what admits it, its API key or SearXNG's address, fails \
+                   on every call, because only the default order filters by that.")
   in
   let fallbacks =
     Arg.(value & opt (some string) None

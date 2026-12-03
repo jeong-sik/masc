@@ -220,10 +220,22 @@ let browser_receipt program receipt =
   `Assoc (("readiness",`String (if ready then "tools_available" else "unavailable")) ::
     ("dependency_readiness",Masc.Browser_runtime_dependencies.to_json program check) :: fields),
   (if ready then 0 else 1)
-(* A container that was started and does not answer JSON is not a prerequisite
-   that is met: the receipt waits for it to listen, and says which of Docker,
-   the container and the endpoint is the one that is not there. *)
-let searxng_receipt receipt =
+let searxng_readiness ~base_path check =
+  let base_path = Env_config.normalize_masc_base_path_input (base_path ()) in
+  let open Masc.Searxng_runtime_dependency in
+  let workspace_configuration =
+    match Keeper_runtime_config.load_and_apply ~base_path with
+    | Error _ -> Configuration_unavailable
+    | Ok _ ->
+      (match Web_search_provider.configured_address Searxng with
+       | Ok (Some _) -> Configured
+       | Ok None -> Needs_configuration
+       | Error _ -> Configuration_unavailable)
+  in
+  to_json ~workspace_configuration check
+(* Keep the start result about the local endpoint. Setup uses that result
+   before writing the address into the workspace. *)
+let searxng_receipt ~base_path receipt =
   let check = Masc.Searxng_runtime_dependency.wait_until_available () in
   let ready = Masc.Searxng_runtime_dependency.available check in
   let fields = match receipt with `Assoc fields -> fields
@@ -237,7 +249,7 @@ let searxng_receipt receipt =
        Masc.Searxng_runtime_dependency.default_url Prerequisites.searxng_container_name)) ::
     List.remove_assoc "status" fields in
   `Assoc (("readiness",`String (if ready then "tools_available" else "unavailable")) ::
-    ("dependency_readiness",Masc.Searxng_runtime_dependency.to_json check) :: fields),
+    ("dependency_readiness",searxng_readiness ~base_path check) :: fields),
   (if ready then 0 else 1)
 let run ~base_path ~dependency:name ~action =
   match dependency ~base_path name with
@@ -271,7 +283,7 @@ let run ~base_path ~dependency:name ~action =
           let check = match searxng_check with
             | Some check -> check
             | None -> Masc.Searxng_runtime_dependency.observe () in
-          `Assoc (("dependency_readiness", Masc.Searxng_runtime_dependency.to_json check) :: fields)
+          `Assoc (("dependency_readiness", searxng_readiness ~base_path check) :: fields)
         | (Sandbox _ | Codex_cli | Claude_cli | Antigravity_cli | Vibe_cli | Kimi_cli | Whisper_cli), _ -> catalog
         | (Pdf_tools | Presentation_tools _ | Ego_browser | Searxng _), _ ->
           invalid_arg "prerequisite catalog encoder must return an object" in
@@ -327,7 +339,7 @@ let run ~base_path ~dependency:name ~action =
            | Prerequisites.Ego_browser, Prerequisites.Commands_completed_recheck_required ->
              browser_receipt Masc.Browser_runtime_dependencies.Ego_browser receipt
            | Prerequisites.Searxng _, Prerequisites.Commands_completed_recheck_required ->
-             searxng_receipt receipt
+             searxng_receipt ~base_path receipt
            | (Prerequisites.Sandbox _, Prerequisites.Failed _)
            | (Prerequisites.Codex_cli, Prerequisites.Failed _)
            | (Prerequisites.Claude_cli, Prerequisites.Failed _)

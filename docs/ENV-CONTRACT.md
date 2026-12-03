@@ -186,6 +186,12 @@ addresses into a new workspace. A workspace whose `runtime.toml` was written
 before these keys existed needs them added. SearXNG's address ships unset:
 SearXNG takes no API key, so setting its address is what admits it.
 
+The `masc prerequisite-actions searxng` catalog and start receipt report the
+local Docker endpoint under `dependency_readiness`. Its
+`workspace_configuration` field reports the address setting separately.
+When it says `needs_configuration`, use `masc web-search-setup --searxng-url`
+to save the address for this workspace, even if the local endpoint answers.
+
 | Key or variable | Default | Effect |
 | --- | --- | --- |
 | `[web_search] searxng_url` | `(none)` | Base address of a SearXNG instance. Setting it admits the `searxng` provider and gives it first priority in the default order. Unset, a search that names `searxng` fails with this key in the error. Use `scripts/searxng-local.sh start` from a checkout, or `masc prerequisite-actions searxng` from an installed binary, to run a Docker-backed local instance with JSON output enabled. The second prints the one action that fits the container: `searxng_docker_run` when there is none, `searxng_docker_start_existing` when one is stopped (`--execute <id>`); a running, paused, restarting or unusable container has none, and `dependency_readiness` says which it is. `searxng_docker_run` writes `<base-path>/.masc/searxng/settings.yml` unless a file is there, bind-mounts `<base-path>/.masc/searxng:/etc/searxng`, pulls an image fixed by tag and digest, and starts the container `masc-searxng` with `--restart unless-stopped`, published on `127.0.0.1:8888` only. `searxng_docker_start_existing` starts that name as Docker created it and writes nothing, so a container the script made keeps the address and directory the script gave it. Neither writes `web_search.searxng_url`; `masc web-search-setup --searxng-url http://127.0.0.1:8888` does. Write `127.0.0.1`, not `localhost`: a program listening on `[::1]:8888` answers `localhost` and the container does not. |

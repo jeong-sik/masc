@@ -76,9 +76,17 @@ val wait_until_available :
     a few seconds to listen, and a receipt that looked once would call a
     working start a failure. Returns the last look. *)
 
-val to_json : check -> Yojson.Safe.t
+type workspace_configuration =
+  | Configured
+  | Needs_configuration
+  | Configuration_unavailable
+
+val to_json : ?workspace_configuration:workspace_configuration -> check -> Yojson.Safe.t
 (** [{schema = "masc.searxng_readiness.v1", status, docker, container,
     docker_status, endpoint, url}]. [status] is ["ready"] or ["unavailable"].
     [container] is one of ["absent"], ["stopped"], ["running"], ["paused"],
     ["restarting"] and ["unusable"]; [docker_status] is Docker's own word for
-    ["unusable"] and null otherwise. *)
+    ["unusable"] and null otherwise. [workspace_configuration], if supplied,
+    describes the workspace's address setting separately from the local probe.
+    [Configured] describes the file and makes no claim about a running server
+    or whether that address answers. *)

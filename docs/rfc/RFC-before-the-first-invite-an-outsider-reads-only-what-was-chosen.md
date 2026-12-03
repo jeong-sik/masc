@@ -43,6 +43,7 @@ related: []
 - 분류한 결과는 Dashboard GET(`/api/v1/dashboard/workspace-memory-ledger`, `CanReadState`)로 온다(소스). `/mcp` 의 `claims` resource 도 World Memory 저장소 파일이 없는 동안에는 같은 원장의 claim 글을 읽는다(§1.8). 구성원의 Keeper 가 읽는 길은 읽지 않았다.
 - 바깥에서 닿는 길은 지금 `/mcp` 와 그 하위 경로뿐이다. 터널이 나머지 경로를 404 로 막는다(§1.7). E 와 D 를 쓰려면 터널 설정을 먼저 바꿔야 한다.
 - scratch 서버의 `/mcp` 에서 `Worker`(Service 자격)는 `status`·`tasks`·`who`·`messages`·`events`·wiki resource 와 World Memory resource(변경 이력은 뺀다)를 읽었고, `masc_wiki_*` 도구로 wiki 를 읽고 썼다. `claims` resource 는 World Memory 저장소 파일이 있으면 저장소를, 없으면 원장을 읽는다(소스). 원장을 읽을 때 `Worker` 는 claim 글과 충돌 설명, 뒷받침한 Keeper 이름을 받는다(§1.8). scratch 서버는 저장소가 생긴 뒤에 쟀고 저장소 쪽을 읽었다(`backend` 가 `sqlite_wal_mvcc`, 실측). `tools/list` 의 62개는 호출 범위가 아니다(실측, §1.7).
+- 같은 서버에서 `Worker` 는 Board 도 `/mcp` 로 읽고 썼다. 글쓴이는 인자가 아니라 자격 이름으로 기록됐고, 투표는 인자 `voter` 를 바꿔도 한 번만 셌다. `masc_board_delete` 는 거절됐다(실측, §1.7). `keeper_artifact_publish`·`keeper_artifact_read`·`keeper_artifact_draft` 는 `/mcp` 에서 거절된다(실측, §1.7).
 - 사용자가 정할 것은 §6 에 넷이다. 1번은 2026-12-03 에 정해졌다(필요가 보일 때 연다).
 
 ## 1. 지금
@@ -180,7 +181,10 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
 - wiki: `masc_wiki_*` 도구는 `tools/list` 의 62개에 없다(쪽 크기 기본값이 512 라서 62개는 한 쪽에 든 전체다, `lib/config/env_config_runtime.ml`, 소스). 그런데 `masc_wiki_list`·`masc_wiki_read`·`masc_wiki_search` 가 성공했다. `masc_wiki_create` 는 페이지 한 장을 썼고(글쓴이 칸에 자격 이름이 들어갔다) 그 페이지가 `masc://wiki/<페이지>` 로 되읽혔다. 도구 여섯 가운데 `masc_wiki_update`·`masc_wiki_lint` 는 부르지 않았다. 도구의 권한은 `read_state_tool`(list·read·search·lint)과 `broadcast_tool`(create·update)이다(`lib/tool/tool_catalog.ml`, 소스).
 - `tools/list` 는 권한 경계가 아니다. 목록에 없는 쓰기 도구 `masc_wiki_create` 가 실행됐고, 목록에 있는 Admin 도구 `masc_keeper_down` 은 `[AuthError] Forbidden` 으로 거절됐다. 목록에 없는 `masc_board_cleanup`·`masc_gc` 도 `Forbidden` 이다. `masc_prompt_override` 는 이 MCP endpoint 에서 쓸 수 없다고 답했다(-32601).
 - 호출은 두 번 거른다. 먼저 이 endpoint 의 도구인지 본다(`tool_allowed_in_profile`, 아니면 -32601, `lib/mcp_server_eio_tool_profile.ml`, `lib/mcp_server_eio_protocol.ml`). 그다음 `required_permission` 을 본다(`authorize_tool_for_principal`, `lib/mcp_server_eio_execute.ml`, §1.8). `masc_prompt_override` 는 MCP 도구 목록(`Config.raw_all_tool_schemas`)에 없어서 첫 거름에서 떨어진다(`Config.is_raw_tool_name`, `lib/config.ml`). `config/tools/` 에 정의 파일이 없고 이름은 catalog(`lib/tool/tool_catalog.ml`)와 HTTP route(`lib/server/server_routes_http_routes_activity.ml`)에만 있다(`rg`). `masc_board_cleanup`·`masc_gc` 는 정의 파일이 있어서 첫 거름을 지나고 둘째 거름에서 `Forbidden` 이다(소스).
-- `tools/list` 는 같은 후보에 공개 목록(`is_public_mcp`)을 하나 더 건다. 그 목록(`public_mcp_surface_tools`, `lib/tool_catalog_surfaces/tool_catalog_surfaces.ml`)에 `masc_keeper_down` 은 들고 `masc_wiki_*` 는 들지 않는다. 요청 인자 `include_hidden` 은 호출자 권한을 따로 보지 않고 받는다(`lib/mcp_server_eio_protocol.ml`, 소스, 재지 않았다). 그 인자를 켜면 공개 목록 거름이 빠져서 첫 거름을 지나는 도구 전체가 나온다.
+- `tools/list` 는 같은 후보에 공개 목록(`is_public_mcp`)을 하나 더 건다. 그 목록(`public_mcp_surface_tools`, `lib/tool_catalog_surfaces/tool_catalog_surfaces.ml`)에 `masc_keeper_down` 은 들고 `masc_wiki_*` 는 들지 않는다. 요청 인자 `include_hidden` 은 호출자 권한을 따로 보지 않고 받는다(`lib/mcp_server_eio_protocol.ml`, 소스). `include_hidden: true` 로 부르면 공개 목록 거름이 빠져서 177개가 나왔다(첫 거름을 지나는 도구 전체다, 소스). 기본 62개에 없던 115개가 더 있고, `masc_wiki_*` 여섯과 Admin 도구 `masc_board_cleanup`·`masc_gc`·`masc_board_delete` 가 들어 있었다(실측). 기본 62개에 artifact 도구는 없다(실측). `masc_prompt_override` 는 두 목록에 모두 없다(실측).
+- 요청 인자 `include_usage: true` 도 `Worker` 에게 통한다. 응답 `_meta` 에 텔레메트리 폴더의 절대 경로(`usageTelemetryPath`)와 전체 호출 횟수(`usageTotalCalls`)가 실린다. 처음에는 `usageTelemetryAvailable: false`, `usageTotalCalls: 0` 이었고, 도구를 부른 뒤에는 `true` 와 14 였다(실측). Seat endpoint 만 이 인자를 거절한다(`lib/mcp_server_eio_protocol.ml`, 소스). 운영 서버의 값은 재지 않았다.
+- Board: `Worker` 는 `masc_board_stats`·`masc_board_list`·`masc_board_search`·`masc_board_post_get` 로 읽고 `masc_board_post`·`masc_board_comment`·`masc_board_vote` 로 썼다(실측). 글과 댓글의 글쓴이는 인자 `author` 로 준 다른 이름이 아니라 자격 이름(`scratch-reader`)으로 기록됐다. 투표는 인자 `voter` 를 바꿔도 같은 자격으로 한 번만 셌다. `masc_board_delete` 는 `Forbidden` 이었다. `masc_board_stats` 는 기본 목록에 없는데 실행됐다. 받는 사람을 지정한 글(`Direct`)이 그 사람이 아닌 `Worker` 에게 가려지는지는 재지 않았다.
+- `include_hidden` 목록에 있는 Keeper 전용 도구를 실제 인자로 부르면 거절된다. `keeper_artifact_publish`·`keeper_artifact_read`·`keeper_artifact_draft`(`find`·`open`·`read`)·`keeper_broadcast` 는 `keeper-internal; not available on this MCP endpoint` 라고 답했다(실측). 거절하는 곳은 `lib/mcp_server_eio_execute.ml` 이다(소스). 인자를 비워서 부르면 이 거름 앞의 인자 검사에서 멈춘다. 빈 인자의 응답으로는 권한을 알 수 없다.
 - World Memory 저장소 파일(`.masc/world_memory.db`)은 서버가 `started_at`(15:48:05)을 적은 4초 뒤에 생겼다. 서버 프로세스를 띄운 때(15:47:26)부터는 43초다.
 
 ### 1.8 못 본 것
@@ -348,4 +352,4 @@ S1 의 크기는 재지 않았다. 비교할 값으로, `Player` 와 `Local_oper
 - 2026-12-03: 사용자가 §6 의 1 을 「필요가 보일 때 연다」로 정했다.
 - 2026-12-03: 고정점을 main `997c288d9f51` 로 옮겼다. 경로 표에 `/api/v1/music/*` 3행이 더해졌다(자격 없음 GET 1, Admin GET 1·POST 1).
 - 2026-12-03: 병합 뒤 터널(§1.7)과 브라우저 lane(§1.6)을 쟀다. §1.5 의 「확인 필요」를 풀고 §6 에 4번을 더했다.
-- 2026-12-03: `/mcp` 위에서 `Worker` 가 읽는 resource 와 wiki 도구를 쟀다(§1.7). 독립 검토 5차~7차의 지적을 고쳤다.
+- 2026-12-03: `/mcp` 위에서 `Worker` 가 읽는 resource, wiki 도구, Board 도구를 쟀다(§1.7). 독립 검토의 지적을 고쳤다.

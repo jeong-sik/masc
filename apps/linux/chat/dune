@@ -1,0 +1,30 @@
+; The Linux app's chat logic without GTK (RFC-native-keeper-chat-clients D6,
+; stage 5-b): reading the chat/stream event stream, the live reply, and the
+; resume rules (D3). It ports the Swift client's rules
+; (apps/apple/MascClient), which follow the TUI's (lib/masc_tui).
+;
+; The wire types are generated here from the server's ATD file, as the Swift
+; and Kotlin clients generate theirs. Linking masc.keeper_chat_wire instead
+; would make masc-desktop's opam install build the whole masc package.
+
+(library
+ (name masc_desktop_chat)
+ (package masc-desktop)
+ (flags
+  (:standard -w +4 -w +33))
+ (libraries yojson atdgen-runtime))
+
+(copy_files
+ (files ../../../lib/keeper_chat_wire/keeper_chat_wire.atd))
+
+(rule
+ (targets keeper_chat_wire_t.ml keeper_chat_wire_t.mli)
+ (deps keeper_chat_wire.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets keeper_chat_wire_j.ml keeper_chat_wire_j.mli)
+ (deps keeper_chat_wire.atd)
+ (action
+  (run atdgen -j %{deps})))

@@ -2,11 +2,10 @@
  * Core Auth Session, Capability-Gated Bootstrap, Monotonic Epoch Fence & Workspace Registry.
  *
  * Invariants:
- * - Closed 5-variant union `AuthSession`.
- * - `/health`: accepts absent or `"Multi_account"` `account_mode`; rejects `"Single_user"` or unknown
- *   values as `unavailable`. Never probes `/api/v1/dashboard/dev-token` or `?token=` URL params.
- * - `/auth/session`: cookie-authenticated same-origin session with CSRF header protection.
- *   A shared source supports reading relayed content without changing the account role.
+ * - `AuthSession` has five states.
+ * - `/health` accepts an absent or `"Multi_account"` account mode. Unsupported modes are unavailable.
+ * - `/auth/session` authenticates with a same-origin browser cookie and supplies the CSRF token.
+ *   The Dashboard ignores `?token=` URL parameters.
  * - `/api/v1/auth/whoami`: strict closed `UserRole = 'admin' | 'worker' | 'player'` (unknown roles
  *   fail closed; `player` holds only `CanPlayMachine` and is denied workspace/admin access).
  * - Loopback `POST /api/v1/auth/local-login`: exchanges `local-operator.key` (`{"key": "..."}`) for

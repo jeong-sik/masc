@@ -13,6 +13,24 @@
 - A build from before #56807 fails every turn of a Keeper whose `official-client-runtime/undelivered-tools/` holds a host tool result (a receipt with `host_producer_id`) that has no producer lease file, as in #56760, and this build writes no lease files. Roll back past #56807 only once those receipts are gone, or after creating an empty owner-only (mode `0600`) `official-client-runtime/tool-result-producer-leases/<host_producer_id>.lock` for each of them (#56807).
 - Each Keeper's `official-client-runtime/tool-result-producer-leases/` and `.tool-result-lease-staging/` directories are no longer read or written. Delete them once no rollback past #56807 is planned (#56807).
 - The server no longer reads `MASC_SIDECAR_CONTROL_TIMEOUT_SEC`. The deadline of each command the server runs against a Lane Add-on container engine is `[lane_addons] control_command_timeout_sec` in runtime.toml. A runtime.toml without the key uses the value in the runtime.toml the server binary carries, 5 seconds as before. A value below 1 fails the boot load and the server does not start, where the variable was raised to 1 (#56817).
+- Brave, Tavily, Exa, Bing, Ollama web search and z.ai search are called at the address a `[web_search]` key of `runtime.toml` names, and masc keeps no address in code. A `runtime.toml` written before this release has none of these keys: a search that reaches one of these providers fails it with `config: web_search.<name>_url is not set in runtime.toml`. SearXNG is unchanged. A workspace that `masc init` creates already has the keys. For an existing one, stop the server, add them with the new binary and start it again (#56719, #56516):
+  ```sh
+  masc config set web_search.brave_url=https://api.search.brave.com \
+    web_search.tavily_url=https://api.tavily.com web_search.exa_url=https://api.exa.ai \
+    web_search.bing_url=https://api.bing.microsoft.com web_search.ollama_url=https://ollama.com \
+    web_search.zai_url=https://api.z.ai
+  ```
+  An older binary refuses these keys as unknown, so remove them before rolling back.
+- SearXNG's address is read from `web_search.searxng_url` in `runtime.toml` only, and masc keeps no SearXNG address in code. `MASC_SEARXNG_URL` in the environment is no longer read, and an unset address no longer falls back to `http://127.0.0.1:8888`: SearXNG then leaves the default order, and a search that names it fails with `config: web_search.searxng_url is not set in runtime.toml`. A workspace that set the variable, or relied on the old default, writes the address once; the server reads it when it restarts (#56772, #56516):
+  ```sh
+  masc web-search-setup --searxng-url http://127.0.0.1:8888
+  ```
+- A `web_search.searxng_url` with a query or a fragment is refused at load, as the hosted provider addresses are. masc appends `/search` to the address, so such a value never reached a search (#56772).
+- `masc prerequisite-actions searxng` starts SearXNG only at the address `web_search.searxng_url` names, and offers no start while that key is unset. Save the address before starting SearXNG this way; the install wizard saves it when its SearXNG row is chosen (#56812, #56516):
+  ```sh
+  masc web-search-setup --searxng-url http://127.0.0.1:8888
+  ```
+- The `dependency_readiness` that `masc prerequisite-actions searxng` prints is `masc.searxng_readiness.v2`. `url` is the saved address and `endpoint` is what answered there; both are null when the key is unset, and `setting` names the key. The `workspace_configuration` field is gone (#56812).
 
 ### Fixed
 
@@ -87,6 +105,9 @@
 - Keep unavailable Task durations distinct from measured zero milliseconds in approval and cancellation telemetry. (#56857)
 - A late Board post or goal proposal response leaves newer drafts and submissions intact. A failed submission keeps its original attachments for retry. (#56863)
 - Closing a Board draft retires its file and clipboard uploads. Late or duplicate completions leave subsequent drafts and their pending uploads intact. (#56864)
+- Pick Discord servers when creating connector bindings in the TUI (#56742).
+- Print the listening banner once the account server listeners bind (#56794).
+- Under multi-account access a DOS controller holder with no legacy credential file (an Admin under its User_id, an invited player under its Player credential name) is no longer read as departed, so a caller out of turn can no longer take the controller. The authorization log decides: an active person or Player credential keeps it, an ended credential is `credential_expired`, an unknown name is `no_credential`, and an unreadable zone keeps the holder. `test_lane_addon_live_route` faults on LOADALL instead of `lea ax, ax`, which the 80286 core now handles as INT 6. (#56848)
 
 ### Internal
 
@@ -130,6 +151,9 @@
   The host callers read the host file once; a sandbox session is given the
   endpoint's project root and document (#56788).
 - The server startup phase is one type: `Server_startup_state.phase` is `Server_state_product.phase`, so its four values, its derivation and its wire string exist once. (#56833)
+- `Route_access.Oauth_protocol` and `Loopback_dev_token`, which named routes that are no longer registered, are gone with the `Auth_gate` refusal that answered them. The account route table is made with `Server_account_table.make` without a kind check, so the `Route_of_another_kind` boot error is gone too (#56724).
+- Remove the mission read owner and its HTTP core (`Server_dashboard_mission_observation`, `Server_dashboard_http_core_mission`), the mission entries of the `Server_dashboard_http_core` facade (also reachable through `Server_dashboard_http`) and `dashboard_briefing_timeout_s`. Nothing called them after the briefing routes and the refresh loop were removed; the `masc.server` library interface no longer has them (#56867).
+- Supply the requested cost window in the model-metrics pricing fixtures so the protocol suite reaches the pricing assertions (#56884).
 
 ### Changed
 
@@ -200,6 +224,23 @@
 - Source-backed Keeper memory uses a shared dispatch path for write notifications. A committed revision's notification completes before the write-attempt observer runs. (#56847)
 - Use one form-ownership check for successful and failed TUI action acknowledgements, including Harness notes hashes and add-on instance IDs. (#56852)
 - Move generic TUI action acknowledgements into a dedicated reducer that settles the form, applies view refreshes and records HTTP failures. (#56853)
+- A hosted web search provider can be pointed at a proxy or another region by changing its `[web_search]` key: `brave_url` (Brave web search and LLM context), `tavily_url`, `exa_url`, `bing_url`, `ollama_url` or `zai_url`. masc adds the API path (#56719, #56516).
+- Music Studio follows the Dashboard and TUI themes for tracks, waveforms, selections and on-screen scores. Printed scores keep their paper colors. (#56770).
+- `masc web-search-setup` shows a provider as `ready` only when a call can reach it, and otherwise names what is missing: its API key variable, its `[web_search]` address key, or both (#56772, #56516).
+- A 401 from `DELETE /mcp` sends `WWW-Authenticate: Bearer` with no `resource_metadata`. Before, the challenge named a `/.well-known/oauth-protected-resource` URL this server does not serve (#56808).
+- The SearXNG container is published on the saved address and port. The address must be `http` on `127.0.0.0/8`, with its port written out and no path; for any other address no start is offered, and `--execute` says why (#56812).
+- The install wizard proposes `http://127.0.0.1:8888` when the workspace names no SearXNG address, saves it before the start, and keeps it when the start fails. It no longer finds a SearXNG answering on that port while no address is saved and Docker is not running; save the address with `masc web-search-setup --searxng-url` (#56812).
+- `scripts/bench-web-tools.py` takes SearXNG's address as `--searxng-url` instead of `MASC_SEARXNG_URL`, and records the SearXNG probe as skipped without it (#56812).
+- Opening Tasks from Pulse now starts loading the selected workspace's tasks while the tab opens, with one recovery read for a temporary failure during navigation (#56830).
+- The `Server-Timing` header of `POST /mcp` no longer carries an `mcp_http_auth` phase. `Auth_gate` admits the caller before the transport runs, and the transport no longer authenticates again (#56831).
+- Keeper Runtime Trace now renders the visible JSON page and avoids formatting rows outside the terminal when scrolling (#56858).
+- `keeper_code_query` refuses a question whose language server the sandbox
+  does not have, before the Gate and before any session, as
+  `server_unavailable`. The failure names the language, the missing program
+  or the missing `#!` interpreter, and the Keeper's `sandbox_image`. A `#!`
+  line with an `env` option or assignment is not read; the result says
+  `interpreter_unchecked` and the question is asked (#56870).
+- A Keeper `checkpoint_save` log line names how the save was planned: `plan=onto_head`, or `plan=full:<reason>` when it encoded every message, from the route the save now returns in its outcome. The `masc_keeper_checkpoint_save_plans_total` counter added in #56787 is removed; no endpoint served it. (#56894)
 
 ### Added
 
@@ -236,6 +277,13 @@
 - Render private Candle postcard editions from a current Keeper memory with its authorized image provider, and preserve the chosen image across redraws. (#56798)
 - Retrying the same postcard version reopens a saved edition. If an interrupted image request may already have reached the provider, retrying that version reports an unknown outcome without submitting it again. (#56798)
 - Choose a memory, draw and compare postcards in the dashboard. Open a selected personal memory’s gallery from the TUI with `o`. (#56799)
+- Edit a WAV recording's frame range, gain and fades in a revisioned Music Studio project, with separate exports for the edited audio and original file. (#56726).
+- Open a WAV in the Music Studio Lane from the terminal or Dashboard, select a region on its waveform, audition gain and fades, and export the edited recording. (#56737).
+- Dashboard settings connect to Discord bindings and live runtime parameters (#56743).
+- Enter dotted, double-dotted and triplet rhythms in the Music Studio piano roll, step over rests and tie adjacent notes into a single MIDI attack in the Dashboard and TUI (#56809).
+- Keepers can read their half of each Candle item gift as a historical window with the figure and item from that transaction. (#56827)
+- Open a sent or received item postcard in Portrait & Candle and fit its partner alongside it to reveal a single street scene. The terminal wardrobe opens the gallery with `*`. (#56828)
+- Recover hosted runtime token samples by request ID after a disconnect or restart and read their recorded verdict without repeating the provider call. (#56843)
 
 ### Removed
 
@@ -248,12 +296,21 @@
   set either variable now gets the shipped values (#56706).
 - `GET /api/v1/dashboard/briefing` and `GET /api/v1/dashboard/health-line` are gone. No dashboard or TUI screen reads them; the TUI dropped its reader in 0.80.0. `scripts/release-evidence.sh` no longer captures the briefing (#56804).
 - The server no longer runs the mission refresh loop. It stops sending the `mission_snapshot` SSE event, the `workspace_health` dataset notice and the `health` observation notice derived from it, and `/health` no longer lists `mission_refresh` under `auxiliary_startup`. No dashboard or TUI screen showed mission data. The TUI answered the two health notices by re-reading the dashboard shell; it still re-reads on the `health` observation that follows a full-health snapshot and on each finished Keeper turn (#56838).
+- `/health` no longer sends `auth_methods.dev_token`; it advertises `google`, `github` and `local_operator`. The dev-token route is gone, so the field was always `false`. The TUI read it as optional and stops reading it (#56724).
+- The MCP OAuth authorization server code (`Auth_oauth`, `Auth_oauth_client_metadata`, `Server_oauth_service`, `Server_oauth_metadata`, `Server_oauth_step_up`, `Server_oauth_client_metadata_fetch`). No route served it after RBAC, and `Auth_gate` already refused `mat_` bearers (#56808).
+- The `MASC_OAUTH_CODE_TTL_SEC`, `MASC_OAUTH_ACCESS_TOKEN_TTL_SEC`, `MASC_OAUTH_REFRESH_TOKEN_TTL_SEC`, `MASC_OAUTH_MAX_PENDING_CODES` and `MASC_OAUTH_MAX_CLIENTS` settings. The server no longer reads them (#56808).
+- Nothing reads `.masc/auth/oauth/` any more; an operator may delete it (#56808).
+- `Server_auth` checks no route called after RBAC: `verify_mcp_auth`, `verify_seat_mcp_auth`, `verify_mcp_observer_stream_auth`, `verify_operator_mcp_auth`, `authorize_read_request`, `authorize_tool_request`, `authorize_tool_request_with_actor`, `authorize_optional_token_bound_permission_request`, `ensure_same_origin_browser_request`, `ensure_same_origin_if_browser_request`, `http_auth_bind_is_loopback` and `ensure_strict_http_token_auth` (#56831).
 
 ### Performance
 
 - Music playback updates changed terminal rows and keeps the score image in place while the transport advances. (#56498).
 - Rotating the World Memory time slices keeps dense histories responsive. Nearby changes share a density marker, and each event remains available in the detail list (#56730).
 - The Memory Formation Tree pages memories and relationships, keeps the current page when the same view refreshes, and opens the page containing a newly selected memory (#56732).
+- Execution task views send the selected rows and preserve the workspace task counts. A later full read reuses the same observation and negotiates its compressed representation (#56721).
+- Work Tasks and Keeper task panels request their own task rows. TUI planning requests task rows, Keeper enrichments and Candle together (#56728).
+- The TUI can display a refreshed Keeper row sooner after a background frame wrote nothing to the terminal (#56753).
+- Repeated TUI planning reads reuse the prepared response and its ETag for the same execution observation (#56774).
 
 ### Documentation
 
@@ -266,6 +323,7 @@
 - Explain SSH workspace checks and GitHub admission errors in the English and
   Korean Keeper manuals and the SSH endpoint runbook (#56822).
 - Name the instance in the first Lane Add-on guide's slice queries: rows live under `<instance_id>/<lane>`, so a bare lane name returns no rows. (#56866)
+- The install guides name the SearXNG settings directory where masc puts it, `~/.local/share/masc-searxng/` (or under `XDG_DATA_HOME`), not the workspace's `.masc/searxng/` (#56812).
 
 ### Fresh state required
 

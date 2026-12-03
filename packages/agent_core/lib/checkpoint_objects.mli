@@ -380,7 +380,8 @@ val onto_error_to_string : onto_error -> string
     names [onto]'s content digest and message count. Only the messages after
     them are encoded. The rest of [onto] is kept as it names it: its
     segments, its closed turns up to where the messages differ, and its open
-    messages up to there. Nothing [onto] already stores is written again.
+    messages up to there. Closing a nonempty turn includes its bundle in the
+    write list even if an earlier turn names the same digest.
     When the messages differ inside the last closed turn [onto] names
     itself, that turn's bundle is read and the turn written again from its
     bytes; when the turn closes, the open messages it keeps are read. Their

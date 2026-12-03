@@ -1,4 +1,4 @@
-(** Mid-turn checkpoint writes for one Keeper dispatch. *)
+(** Mid-turn and closing checkpoint writes for one Keeper dispatch. *)
 type t
 
 type source =
@@ -18,8 +18,12 @@ val progress : t -> Keeper_checkpoint_progress.t
     same dispatch's progress. *)
 
 val last_persisted : t -> Agent_core.Checkpoint.t option
-(** The checkpoint returned by the latest successful write in this dispatch.
+(** The checkpoint returned by the latest successful mid-turn write.
     A stale or failed write leaves the previous value in place. *)
+
+val save_closing :
+  t -> Agent_core.Checkpoint.t -> (Keeper_checkpoint_store.save_agent_core_outcome, string) result
+(** Write the final replay checkpoint and close the turn's message bundle. *)
 
 val observe_stop_reason : t -> Agent_core.Hooks.hooks -> Agent_core.Hooks.hooks
 (** Observe the assistant's stop reason before the supplied hooks run. *)

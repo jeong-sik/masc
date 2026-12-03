@@ -102,7 +102,7 @@ val load_earlier : t -> t * request list
     read. *)
 
 val resume : t -> Chat_operation.record -> t * request list
-(** Picks up a saved message: one the app quit during, or one the token
-    refusal stopped. A record already running or waiting is ignored. *)
+(** Picks up a saved message: one the app quit during, or one a refusal
+    (401) stopped. A record already running or waiting is ignored. *)
 
 val handle : t -> reply -> t * request list

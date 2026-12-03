@@ -36,7 +36,8 @@ val make :
     as [Disconnected Stream_ended]), with [Disconnected] when it broke or
     stayed quiet past [idle_s], or after one [Malformed_event]. An answer
     that is not an event stream, or a connection that failed, gives one
-    input. Redirects are not followed: a 3xx is [Refused], so the bearer
-    goes only to the address the user gave. An exception raised while a
+    input. Redirects are not followed: a 3xx is [Refused], so the bearer,
+    the session cookie and its CSRF token go only to the address the user
+    gave. An exception raised while a
     connection closes reaches the caller; the record stays saved, and
     restoring it looks the operation up. *)

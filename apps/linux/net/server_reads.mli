@@ -66,5 +66,5 @@ val history_page :
     [next_cursor] of the page after it, to read the one before. *)
 
 val whoami : Eio_unix.Stdenv.base -> timeout_s:float -> Http_exchange.server -> (Whoami_t.principal, failure) result
-(** [GET api/v1/auth/whoami]: whom the token belongs to. The route lets
+(** [GET api/v1/auth/whoami]: whom the credential belongs to. The route lets
     every role that may read through (Read_auth), a Worker included. *)

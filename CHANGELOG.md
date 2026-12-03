@@ -64,6 +64,7 @@
 - SSH Keeper file operations and local commands continue during a GitHub
   outage when the SSH workspace is ready. Keeper Up verifies provisioned
   endpoint logins during admission (#56821).
+- The Dashboard recognizes the account server’s readiness response, stops retrying when it is ready, and keeps sign-in and reconnect available during recovery (#56834).
 
 ### Internal
 
@@ -139,6 +140,12 @@
 - The ACP runtime keeps token normalization and cumulative-count admission in one private accounting module. (#56803)
 - The dashboard's Lane Add-on menu uses the Add-ons tab's cached `GET /api/v1/lane-addons` read. The menu is hidden while the read is loading or has failed, or while the session cannot access the Add-ons route (#56805).
 - Decode ACP usage from one result envelope while preserving each driver's count and cache conventions. (#56806)
+- Read stored Keeper chat operations, semantic executions, checkpoints and batch inputs through their corresponding SQLite row decoders. (#56752)
+- Create and validate the Keeper chat database from one ordered definition of its tables, indexes and triggers. (#56757)
+- Keeper history and dashboard reads of dated ledgers now stop scanning at the oldest requested row. Blank lines, unfinished last rows, and byte offsets keep their existing behavior (#56801).
+- Keeper rosters now read pending approvals once per workspace projection when showing trust and attention for the fleet (#56819).
+- Check the scheduled-tool inventory, the operator recorded on completed tasks, and reloaded Board metadata through their public interfaces. Cover whitespace and distinct Keeper names in chat timelines. (#56836)
+- Exercise default and configured body deadlines through the Agent API and verify the timeout reported by a delayed HTTP completion. Remove the separate test executable that formatted its own timeout message. (#56840)
 
 ### Added
 

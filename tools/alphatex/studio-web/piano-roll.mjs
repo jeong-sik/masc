@@ -235,10 +235,12 @@ export function pianoRoll(container, palette, actions) {
   canvas.tabIndex = 0
   canvas.setAttribute(
     'aria-label',
-    '피아노롤. 클릭해 음표를 입력하고, 선택한 음표는 방향키로 이동합니다. 아래 Velocity 레인에서 세기를 바꿀 수 있습니다.',
+    '피아노롤. 클릭으로 입력, 방향키로 이동, Enter로 음표 입력 후 진행, R로 쉼표, T로 붙임줄. 아래 Velocity 레인에서 세기를 바꿀 수 있습니다.',
   )
   const head = overlay('ms-roll-head')
-  container.append(canvas, head)
+  const cursor = overlay('ms-entry-cursor')
+  cursor.hidden = true
+  container.append(canvas, cursor, head)
   let state,
     drag,
     tick = 0
@@ -303,16 +305,37 @@ export function pianoRoll(container, palette, actions) {
     ctx.fillStyle = colors.muted
     ctx.fillText('127', 5, bottom + 36)
     const lineStep = Math.max(step, Math.ceil(((4 / beat) * ppq) / step) * step)
-    for (let t = Math.ceil(first / lineStep) * lineStep; t <= first + state.beats * ppq; t += lineStep) {
-      const x = Math.round(gutter + ((t - first) / ppq) * beat),
-        pos = state.meter(t)
-      const boundary = t === pos.barStart
-      ctx.fillStyle = boundary ? colors.bar : t % ppq === 0 ? colors.beat : colors.grid
+    const last = first + state.beats * ppq
+    ctx.fillStyle = colors.grid
+    for (let t = Math.ceil(first / lineStep) * lineStep; t <= last; t += lineStep) {
+      ctx.fillRect(Math.round(gutter + ((t - first) / ppq) * beat), RULER, 1, height - RULER)
+    }
+    // Dotted grids can cross beat and bar lines. Keep the meter ruler independent.
+    for (let t = first; t <= last;) {
+      const pos = state.meter(t), boundary = t === pos.barStart
+      const x = Math.round(gutter + ((t - first) / ppq) * beat)
+      ctx.fillStyle = boundary ? colors.bar : colors.beat
       ctx.fillRect(x, RULER, 1, height - RULER)
-      if (boundary || (t % ppq === 0 && beat >= 65)) {
+      if (boundary || beat >= 65) {
         ctx.fillStyle = boundary ? colors.ink : colors.muted
         ctx.fillText(boundary ? String(pos.bar) : pos.label, x + 4, 16)
       }
+      const minTicks = (4 / beat) * ppq
+      const spacing = pos.beatTicks >= minTicks ? pos.beatTicks
+        : pos.barTicks * Math.max(1, Math.ceil(minTicks / pos.barTicks))
+      const next = Math.min(pos.nextMeter, pos.meterStart + (Math.floor((t - pos.meterStart) / spacing) + 1) * spacing)
+      if (!(next > t)) break
+      t = next
+    }
+    const at = state.entry
+    cursor.hidden = !at || at.tick < first || at.tick >= last || at.pitch > high || at.pitch <= high - ROWS
+    if (!cursor.hidden) {
+      Object.assign(cursor.style, {
+        left: gutter + ((at.tick - first) / ppq) * beat + 'px',
+        top: RULER + (high - at.pitch) * row + 'px',
+        width: Math.max(3, (step / ppq) * beat) + 'px',
+        height: row + 'px',
+      })
     }
     ctx.fillStyle = colors.bar
     ctx.fillRect(0, bottom, width, 1)
@@ -421,7 +444,7 @@ export function pianoRoll(container, palette, actions) {
     drag = undefined
   }
   canvas.onkeydown = (e) => {
-    if (!state) return
+    if (!state || e.ctrlKey || e.metaKey || e.altKey) return
     const moves = {
       ArrowLeft: [-state.step, 0],
       ArrowRight: [state.step, 0],
@@ -431,9 +454,12 @@ export function pianoRoll(container, palette, actions) {
     if (moves[e.key]) {
       e.preventDefault()
       actions.move(...moves[e.key])
-    } else if (e.key === 'Delete' || e.key === 'Backspace') {
-      e.preventDefault()
-      actions.remove()
+    } else {
+      const action = { Enter: actions.enter, r: actions.rest, t: actions.tie, Delete: actions.remove, Backspace: actions.remove }[e.key]
+      if (action) {
+        e.preventDefault()
+        action()
+      }
     }
   }
   function position(value) {
@@ -456,4 +482,48 @@ export function pianoRoll(container, palette, actions) {
       observer.disconnect()
     },
   }
+}
+
+// Both Studio editors use the source PPQ. An unavailable duration must not
+// accumulate rounding error when the musician repeats the same step.
+const rhythmRatios = new Map([
+  ['straight', [1, 1]], ['dotted', [3, 2]], ['double-dotted', [7, 4]], ['triplet', [2, 3]],
+])
+
+export function rhythmTicks(ppq, denominator, feel) {
+  const ratio = rhythmRatios.get(feel)
+  if (!ratio || !Number.isSafeInteger(ppq) || ppq <= 0 || ![1, 2, 4, 8, 16, 32, 64].includes(denominator)) return null
+  const ticks = (4 * ppq * ratio[0]) / (denominator * ratio[1])
+  return Number.isSafeInteger(ticks) && ticks > 0 ? ticks : null
+}
+
+// Step entry shares MIDI destinations across tracks. An occupied cursor can pass
+// over the sounding note; a later attack inside a proposed step must stay intact.
+export function stepOccupancy(tracks, note, channel, port) {
+  let occupiedUntil = note.tick
+  let laterAttack = false
+  for (const track of tracks) {
+    for (const other of track.notes) {
+      if (other.duration <= 0 || other.pitch !== note.pitch || (other.channel ?? track.channel) !== channel
+        || (other.port ?? 0) !== port) continue
+      const end = other.tick + other.duration
+      if (other.tick <= note.tick && note.tick < end) occupiedUntil = Math.max(occupiedUntil, end)
+      else if (note.tick < other.tick && other.tick < note.tick + note.duration) laterAttack = true
+    }
+  }
+  if (occupiedUntil > note.tick) return { kind: 'occupied', end: occupiedUntil }
+  return { kind: laterAttack ? 'overlap' : 'free' }
+}
+
+export function tieTarget(notes, first, defaultChannel) {
+  if (!first || first.duration <= 0) return null
+  const end = first.tick + first.duration
+  const channel = first.channel ?? defaultChannel
+  const sameKey = (n) => n.pitch === first.pitch && (n.channel ?? defaultChannel) === channel && (n.port ?? 0) === (first.port ?? 0)
+  const second = notes.find(n => n.tick === end && n.duration > 0 && sameKey(n))
+  if (!second || !Number.isSafeInteger(end + second.duration)) return null
+  // An overlapping attack on this key would leave the intended release ambiguous.
+  const overlaps = notes.some(n => n !== first && n !== second && sameKey(n)
+    && n.tick < end + second.duration && (n.tick + n.duration > first.tick || n.tick === first.tick))
+  return overlaps ? null : second
 }

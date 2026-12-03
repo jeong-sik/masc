@@ -82,7 +82,7 @@ function trackId(kind, index, channel) {
 
 export function describePerformance(doc, source) {
   const info = midiSourceInfo(source), performance = midiSourcePattern(source)
-  const tracks = new Map(), tempos = [], meters = []
+  const tracks = new Map(), tempos = [], meters = [], ports = new Map()
   const addTrack = (index, channel) => {
     const id = trackId(doc.kind, index, channel)
     if (!tracks.has(id)) tracks.set(id, { id, index, name: doc.trackNames?.[index] || info.tracks[index].name,
@@ -95,6 +95,10 @@ export function describePerformance(doc, source) {
     const tempo = tempoEvent(event), meter = meterEvent(event)
     if (tempo) tempos.push({ tick: event.tick, bpm: tempo.value })
     if (meter) meters.push({ tick: event.tick, numerator: meter.numerator, denominator: meter.denominator })
+    if (event.kind === 'meta' && event.type === 0x21) {
+      if (!ports.has(event.track)) ports.set(event.track, [])
+      ports.get(event.track).push({ tick: event.tick, port: event.port })
+    }
     if (event.kind === 'channel') {
       const channel = event.bytes[0] & 15, track = addTrack(event.track, channel)
       if (event.tick === 0 && (event.bytes[0] & 0xf0) === 0xc0) track.program = event.bytes[1]
@@ -103,7 +107,10 @@ export function describePerformance(doc, source) {
   for (const note of performance.notes) {
     const track = addTrack(note.track, note.channel)
     track.notes.push({ id: note.id, track: note.track, tick: note.start, duration: note.duration,
-      channel: note.channel, pitch: note.pitch, velocity: note.velocity })
+      port: note.port, channel: note.channel, pitch: note.pitch, velocity: note.velocity })
+  }
+  for (const track of tracks.values()) {
+    if (ports.has(track.index)) track.ports = ports.get(track.index)
   }
   if (!tempos.length || tempos[0].tick > 0) tempos.unshift({ tick: 0, bpm: 120 })
   if (!meters.length || meters[0].tick > 0) meters.unshift({ tick: 0, numerator: 4, denominator: 4 })
@@ -125,7 +132,9 @@ export function validatePartRoutes(parts, backingTracks) {
   }
   for (const track of backingTracks) {
     for (const channel of track.channels) onChannel(channel).source = true
-    for (const note of track.notes) insert(true, note.channel, note)
+    // New Studio parts play on MIDI port zero. Other source ports have
+    // independent key state even when their channel and pitch coincide.
+    for (const note of track.notes) if ((note.port ?? 0) === 0) insert(true, note.channel, note)
   }
   for (const part of parts) {
     const route = onChannel(part.channel)

@@ -100,13 +100,14 @@
 .ms-view-tabs button,.ms-tools button,.ms-tools select,.ms-editor-bar > select {min-height:23px;font-size:11px}
 .ms-view-tabs button {background:transparent;border-color:transparent}
 .ms-view-tabs button[aria-pressed=true] {background:var(--selection-bg);border-color:var(--selection-border);color:var(--fg-1)}
-.ms-tools {margin-left:auto;gap:10px}
+.ms-tools {margin-left:auto;gap:10px;flex-wrap:wrap}
 .ms-tools :is(select,input) {padding-block:2px}
 .ms-tools label {font-size:11px}
 .ms-tools .ms-group button {padding-inline:7px}
 .ms-editor {display:flex;flex:1;flex-direction:column;min-height:0}
 .ms-roll {flex:1 0 16rem;min-height:0;position:relative;overflow:hidden}
 .ms-roll canvas {display:block;width:100%;height:100%;position:absolute;inset:0;touch-action:none}
+.ms-entry-cursor {position:absolute;box-sizing:border-box;border:2px dashed var(--fg-1);pointer-events:none}
 .ms-roll-head {top:25px;bottom:0;background:var(--fg-1);box-shadow:0 0 0 1px var(--bg-1)}
 .ms-inspector {gap:10px;padding:5px 9px;flex-wrap:wrap;border-top:1px solid var(--line-1);background:var(--bg-2);min-height:36px}
 .ms-inspector label {font-size:11px}

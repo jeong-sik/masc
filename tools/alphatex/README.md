@@ -362,6 +362,27 @@ beat and enter notes in the piano roll. `:bass Bass` and `:drums Drums` create
 those parts in the TUI. The Dashboard supports pointer and keyboard entry,
 and sounds through the browser's SoundFont output.
 
+For step entry in the Dashboard Key Editor, choose a note value and **리듬**.
+Focus the piano roll and press **Enter** to write a note and advance. **R**
+rests for one step in an empty position. With a note selected, it silences
+that note and continues at its end. To tie two touching notes of the same
+pitch, select the first and press **T**. The inspector also has buttons for
+these actions.
+
+In the Studio TUI, **1** through **7** select whole through sixty-fourth
+notes (**4** for eighths, **5** for sixteenths). **d** selects dotted,
+**D** double-dotted and **j** triplet. Press the active modifier again for
+a straight note. **i** writes a step and advances, **r** enters a rest and
+**=** ties the note under the cursor to the next one. **a** applies the
+chosen duration to an existing note. For example, press **4**, **j**, then
+**i r i** to play the first and third notes of an eighth-note triplet.
+
+A dotted eighth followed by a sixteenth fills one quarter-note beat, as
+do three triplet eighths. Both editors use exact ticks at the project's MIDI
+resolution. A rest leaves a gap in the MIDI notes. A tie keeps the first attack
+and the last release, including across a bar line. Notes from a Guitar Pro
+score remain available as backing while you enter the MIDI part.
+
 Save the project to reopen the same edits on either surface. A stale save
 reports a conflict; save a separate copy to keep your version. Studio keeps
 the original score bytes. MIDI export contains the performed repeat order,

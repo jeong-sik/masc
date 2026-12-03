@@ -22,6 +22,7 @@ import {
   type ScoreProfileChoice,
 } from '../../components/common/alphatab-score'
 import { lastMusicProject, recallMusicDraft, rememberMusicDraft } from './music-drafts'
+import { studioNotePreview, type NoteTiming } from './music-preview'
 
 export function MusicTab() {
   const available = useMusicInstallation()
@@ -59,15 +60,8 @@ export function MusicTab() {
           remember: (id: string, snapshot: unknown, unsaved: boolean) => {
             if (epoch === currentSessionEpoch()) rememberMusicDraft(id, snapshot, unsaved)
           },
-          previewMidi: (channel: number, program: number, pitch: number, velocity: number) => {
-            const file = new engine.midi.MidiFile()
-            const writer = new engine.midi.AlphaSynthMidiFileHandler(file)
-            writer.addTempo(0, 120)
-            writer.addProgramChange(0, 0, channel, program)
-            writer.addNote(0, 0, file.division / 2, pitch, velocity, channel)
-            writer.finishTrack(0, file.division / 2)
-            return file
-          },
+          previewMidi: (channel: number, program: number, pitch: number, velocity: number, timing?: NoteTiming) =>
+            studioNotePreview(engine, channel, program, pitch, velocity, timing),
           command,
           playingState: engine.synth.PlayerState.Playing,
           score: (bytes: Uint8Array) => engine.importer.ScoreLoader.loadScoreFromBytes(bytes),

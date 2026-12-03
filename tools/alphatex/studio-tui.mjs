@@ -3,10 +3,11 @@ import { mkdtemp, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir, homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
-import { normalizeParts } from './studio-performance.mjs'
+import { normalizeParts, validatePartRoutes } from './studio-performance.mjs'
 import { studioCommand } from './studio-command.mjs'
 import { projectClock, playStudio, studioWorker } from './studio-tui-playback.mjs'
 import { StudioNoteAudition } from './studio-tui-audition.mjs'
+import { rhythmTicks, tieTarget } from './studio-web/piano-roll.mjs'
 import { StatusReader } from './status-reader.mjs'
 import { TerminalScreen } from './terminal-screen.mjs'
 import { studioViewport, pitchName, noteLength, musicTime, trackList, pianoRows, studioFrame } from './studio-tui-layout.mjs'
@@ -15,10 +16,19 @@ import { transmit, retire, place } from './terminal.mjs'
 import { barSpan, meterSegments } from './meter-bars.mjs'
 
 const targetPath = value => value.startsWith('~/') ? join(homedir(), value.slice(2)) : resolve(value)
+const noteValues = ['1/1', '1/2', '1/4', '1/8', '1/16', '1/32', '1/64']
 const help = [
   't  focus track list · arrows select · Enter edit · f follows the playhead',
   'Tab/Shift-Tab  select track     v  score / tab / piano roll     n  add MIDI part',
   '← →  grid position    ↑ ↓  pitch    Enter  insert    x  delete',
+  '1–7  step and grid (whole through 64th)',
+  'd dotted   D double-dotted   j triplet',
+  'Press the active modifier again for straight',
+  'g cycles straight grid without changing note length',
+  'i  enter note, then advance    r  rest, then advance',
+  'r on a note removes it and moves to its end',
+  '= tie next attack   a apply length to current note',
+  ':rhythm 1/8 triplet  choose value and modifier',
   'Shift+arrows  move note    [ ]  shorten/lengthen note    –/+  velocity    g  grid',
   'Loop edits join at the next available loop boundary · R forces a restart with the edited mix',
   'Space  play/pause    .  stop    { }  loop start/end    l  enable loop    0  song start',
@@ -37,7 +47,9 @@ export async function viewStudio(project, options) {
   const run = request => studioCommand(projectRoot, request)
   let base = project, current = project, draft = { parts: project.parts, edits: [] }, saved = draft
   let undo = [], redo = [], trackId = project.tracks[0]?.id ?? project.parts[0]?.id
-  let tick = 0, pitch = 60, velocity = 96, grid = 4, length = Math.max(1, Math.round(project.ppq / 4))
+  let tick = 0, pitch = 60, velocity = 96
+  const subdivision = project.ppq % 4 === 0 ? 4 : 1
+  let denominator = subdivision * 4, feel = 'straight', length = project.ppq / subdivision, gridTicks = length
   let mode = project.kind === 'gp' ? 'tab' : 'piano', loopStart = 0, loopEnd = null, loop = false
   let trackFocus = false, follow = true
   const trackPitches = new Map()
@@ -51,7 +63,6 @@ export async function viewStudio(project, options) {
   const tracks = () => [...current.tracks, ...current.parts]
   const track = () => tracks().find(t => t.id === trackId)
   const note = () => track()?.notes.find(n => n.pitch === pitch && n.tick <= tick && n.tick + n.duration > tick)
-  const step = () => Math.max(1, Math.round(current.ppq / grid))
   const cursorBar = t => current.bars.find(b => t >= b.tick && t < b.end)
   const endTick = () => current.parts.reduce((end, part) => part.notes.reduce((e, n) => Math.max(e, n.tick + n.duration), end), current.ticks)
   const dirty = () => draft !== saved
@@ -110,11 +121,19 @@ export async function viewStudio(project, options) {
     if (kind === 'drums') pitch = 36
     else if (kind === 'bass') pitch = 40
   }
+  function requireEditableTrack() {
+    if (!trackIsPart() && !['midi', 'dawproject'].includes(current.kind)) {
+      throw new Error('Choose n to add an editable part alongside the Guitar Pro score')
+    }
+  }
   async function changeNote(action, fields = {}) {
-    if (!track()) { await addPart('MIDI part 1') }
+    if (!track()) {
+      if (action !== 'insert') return
+      await addPart('MIDI part 1')
+    }
     const selected = note()
     if (action !== 'insert' && !selected) return
-    if (!trackIsPart() && !['midi','dawproject'].includes(current.kind)) throw new Error('Choose n to add an editable part alongside the Guitar Pro score')
+    requireEditableTrack()
     const value = action === 'insert' ? { tick, pitch, duration: length, velocity } : { ...selected, ...fields }
     if (action !== 'remove' && (value.tick < 0 || value.pitch < 0 || value.pitch > 127 || value.duration < 1 || value.velocity < 1 || value.velocity > 127)) return
     if (trackIsPart()) {
@@ -126,6 +145,7 @@ export async function viewStudio(project, options) {
           : part.notes.map((n, i) => i === index ? { ...n, ...fields } : n)
         return { ...part, notes }
       })
+      if (action !== 'remove') validatePartRoutes(parts, current.tracks)
       await edit({ ...draft, parts })
     } else {
       const command = action === 'insert' ? { kind: action, track: track().index, channel: track().channel, ...value }
@@ -134,6 +154,47 @@ export async function viewStudio(project, options) {
     }
     if (action === 'change') { tick = value.tick; pitch = value.pitch }
     if (action !== 'remove') auditionNote(value)
+  }
+  function chooseRhythm(base, modifier) {
+    const ticks = rhythmTicks(current.ppq, base, modifier)
+    if (ticks === null) throw new Error(`1/${base} ${modifier} does not fit whole ticks at PPQ ${current.ppq}`)
+    denominator = base
+    feel = modifier
+    length = gridTicks = ticks
+    status = ''
+  }
+  async function stepEntry(rest) {
+    const selected = note()
+    if (track()) requireEditableTrack()
+    const end = selected ? selected.tick + selected.duration : tick + length
+    if (!Number.isSafeInteger(end)) throw new Error('Step exceeds the MIDI tick range')
+    if (rest) {
+      if (selected) await changeNote('remove')
+    } else if (selected) auditionNote(selected)
+    else await changeNote('insert')
+    tick = end
+    status = ''
+    if (playing) follow = false
+  }
+  async function tie() {
+    if (!track()) throw new Error('Select a note to tie')
+    requireEditableTrack()
+    const first = note()
+    const t = track()
+    const next = first && tieTarget(t.notes, first, t.channel)
+    if (!next) throw new Error('Tie requires adjacent notes of the same pitch, channel and port')
+    const duration = first.duration + next.duration
+    if (trackIsPart()) {
+      const start = t.notes.indexOf(first), end = t.notes.indexOf(next)
+      const parts = draft.parts.map(part => part.id !== trackId ? part : {
+        ...part, notes: part.notes.map((n, i) => i === start ? { ...n, duration } : n).filter((_, i) => i !== end),
+      })
+      await edit({ ...draft, parts })
+    } else {
+      await edit({ ...draft, edits: [...draft.edits, { kind: 'tie', id: first.id, nextId: next.id }] })
+    }
+    tick = first.tick
+    status = 'Tied notes'
   }
   function auditionNote(n) {
     const t = track()
@@ -240,7 +301,13 @@ export async function viewStudio(project, options) {
       [`   Loop ${loop ? time.label(loopStart) + '–' + time.label(loopEnd ?? endTick()) : 'off'}`, loop ? [attention] : [mutedInk]],
       [pendingMix ? '   Preparing updated backing' : playing && !loop && playing.mixRevision !== mixRevision ? '   R apply edits' : '', [attention]]]
     const trackHeader = [['Tracks', trackFocus ? [bold, accent] : [bold]], ['  ' + all.length, [mutedInk]]]
-    const editorHeader = [[section, trackFocus ? [bold] : [bold, accent]], [t ? '   ' + t.name : '', []], [!score && !helping ? `   1/${grid * 4} grid` : '', [mutedInk]]]
+    const entryLabel = length === rhythmTicks(current.ppq, denominator, feel)
+      ? '1/' + denominator + (feel === 'straight' ? '' : ' ' + feel)
+      : noteLength(length, current.ppq)
+    const gridLabel = gridTicks === length ? `Input & grid ${entryLabel}` : `Input ${entryLabel}   Grid ${noteLength(gridTicks, current.ppq)}`
+    const scoreTrack = current.kind === 'gp' && !trackIsPart()
+    const editorHeader = [[section, trackFocus ? [bold] : [bold, accent]],
+      [!scoreTrack && !helping ? '   ' + gridLabel : '', [mutedInk]], [t ? '   ' + t.name : '', []]]
     let image, editor = []
     if (helping) editor = help
     else if (score && bar && (!trackFocus || view.sidebar)) {
@@ -249,7 +316,7 @@ export async function viewStudio(project, options) {
       else if (!owner.error && !owner.result && drawnScore) { image = drawnScore; editor = ['Reading next measure…'] }
       else editor = owner.result?.lines ?? [owner.error || 'Reading score…']
     } else if (!score && (!trackFocus || view.sidebar)) {
-      editor = pianoRows({ track: t, width: view.editor, height: view.body, pitch, tick, step: step(),
+      editor = pianoRows({ track: t, width: view.editor, height: view.body, pitch, tick, step: gridTicks,
         time, playhead: playing?.state === 'playing' || playing?.state === 'paused' ? playing.position : null,
         follow, loop, loopStart, loopEnd: loopEnd ?? endTick() })
     }
@@ -269,7 +336,8 @@ export async function viewStudio(project, options) {
       [`   Follow ${follow ? 'on' : 'off'}`, [mutedInk]]]
     const feedback = prompt !== null ? ':' + prompt : status || inspector
     const controls = trackFocus ? '↑/↓ track   Enter edit   m mute   o solo   Space play/pause'
-      : view.columns < 64 ? 'Space play   t tracks   v view   ? keys' : 'Space play/pause   t tracks   Tab next   v view   Enter note   f follow   s save   ? keys   q return'
+      : scoreTrack ? 'Space play   v view   n add part   ? keys'
+      : view.columns < 64 ? 'i step   r rest   = tie   Space play   ? keys' : 'i step   r rest   = tie   1–7 length   t tracks   Space play/pause   ? keys   s save   q return'
     const count = current.warnings?.length ?? 0
     const footer = count ? [[`! ${count} import warning${count === 1 ? '' : 's'}`, [attention]], ['   ' + controls, []]] : controls
     const frame = studioFrame(view, { title, transport, trackHeader, editorHeader, trackFocus,
@@ -293,6 +361,14 @@ export async function viewStudio(project, options) {
       case 'reload':
         if (value) throw new Error('Use :reload')
         stop(); adopt(await run({ op: 'open', id: base.id }), true); status = 'Reopened'; return
+      case 'rhythm': {
+        const [valueName, modifier = 'straight', ...extra] = value.split(/\s+/)
+        const index = noteValues.indexOf(valueName)
+        if (extra.length || index < 0 || !['straight', 'dotted', 'double-dotted', 'triplet'].includes(modifier)) {
+          throw new Error('Use :rhythm 1/1…1/64 [straight|dotted|double-dotted|triplet]')
+        }
+        return chooseRhythm(2 ** index, modifier)
+      }
       case 'part': return addPart(value || `MIDI part ${current.parts.length + 1}`)
       case 'bass': return addPart(value || 'Bass', 'bass')
       case 'drums': return addPart(value || 'Drums', 'drums')
@@ -387,8 +463,21 @@ export async function viewStudio(project, options) {
       }
     }
     if (trackFocus) return
+    if (/^[1-7]$/.test(text)) { chooseRhythm(2 ** (Number(text) - 1), feel); return }
+    if (text === 'd' || text === 'D' || text === 'j') {
+      const modifier = text === 'j' ? 'triplet' : text === 'D' ? 'double-dotted' : 'dotted'
+      chooseRhythm(denominator, feel === modifier ? 'straight' : modifier)
+      return
+    }
+    if (text === '=') { await tie(); return }
+    if (text === 'i' || text === 'r') { await stepEntry(text === 'r'); return }
+    if (text === 'a') {
+      const selected = note()
+      if (selected && selected.duration !== length) await changeNote('change', { duration: length })
+      return
+    }
     if (text === '[' || text === ']') {
-      const n = note(), duration = Math.max(1, (n?.duration ?? length) + (text === '[' ? -step() : step()))
+      const n = note(), duration = Math.max(1, (n?.duration ?? length) + (text === '[' ? -gridTicks : gridTicks))
       if (n) await changeNote('change', { duration })
       length = duration; return
     }
@@ -398,7 +487,12 @@ export async function viewStudio(project, options) {
       velocity = next; return
     }
     switch (key.name) {
-      case 'g': grid = [1,2,4,8,16].find(v => v > grid && current.ppq % v === 0) ?? 1; break
+      case 'g': {
+        const finer = [1, 2, 4, 8, 16].find(v => current.ppq % v === 0 && current.ppq / v < gridTicks)
+        gridTicks = current.ppq / (finer ?? 1)
+        status = ''
+        break
+      }
       case 'return':
         if (note()) { const selected = note(); auditionNote(selected); pitch = selected.pitch; tick = selected.tick; status = 'Selected note · Shift+arrows move · [ ] length · +/– velocity · x delete' }
         else await changeNote('insert')
@@ -406,7 +500,7 @@ export async function viewStudio(project, options) {
       case 'x': case 'delete': await changeNote('remove'); break
       case 'left': case 'right': case 'up': case 'down': {
         status = ''; if (playing) follow = false
-        const dx = key.name === 'left' ? -step() : key.name === 'right' ? step() : 0
+        const dx = key.name === 'left' ? -gridTicks : key.name === 'right' ? gridTicks : 0
         const dy = key.name === 'up' ? 1 : key.name === 'down' ? -1 : 0
         const selected = note()
         if (key.shift && selected) await changeNote('change', { tick: selected.tick + dx, pitch: selected.pitch + dy })
@@ -425,7 +519,11 @@ export async function viewStudio(project, options) {
   pitch = track()?.notes[0]?.pitch ?? (track()?.channel === 9 ? 36 : pitch)
   const last = options.studioPositions?.get(project.id)
   if (last) {
-    tick = last.tick; pitch = last.pitch; grid = last.grid; mode = last.mode
+    tick = last.tick; pitch = last.pitch; mode = last.mode
+    if (last.ppq === current.ppq) {
+      ({ denominator, feel, length } = last.rhythm)
+      gridTicks = last.gridTicks
+    } else if (current.ppq % last.grid === 0) gridTicks = current.ppq / last.grid
     loopStart = last.loopStart; loopEnd = last.loopEnd; loop = last.loop
     if (tracks().some(t => t.id === last.trackId)) trackId = last.trackId
   }
@@ -450,7 +548,7 @@ export async function viewStudio(project, options) {
     signal?.removeEventListener('abort', onEnd); stop(); cancelScore()
     try {
       await queue
-      options.studioPositions?.set(current.id, { tick, pitch, grid, mode, loopStart, loopEnd, loop, trackId })
+      options.studioPositions?.set(current.id, { tick, pitch, ppq: current.ppq, gridTicks, rhythm: { denominator, feel, length }, mode, loopStart, loopEnd, loop, trackId })
       audition.stop(); await audition.queue; await Promise.allSettled(jobs)
       if (dirty()) {
         try { await save() }

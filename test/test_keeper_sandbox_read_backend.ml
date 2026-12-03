@@ -459,7 +459,7 @@ let expected_guest_name ~config ~keeper_name ~network_mode =
 let test_microvm_without_a_turn_factory_routes_to_the_attached_guest () =
   let base, config, docker = setup_config "read-microvm-no-factory" in
   let microvm =
-    { docker with sandbox_profile = Keeper_types_profile_sandbox.Micro_vm }
+    { docker with sandbox_profile = Keeper_types_profile_sandbox.Micro_vm; sandbox_image = Some "base" }
   in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
   match
@@ -571,6 +571,13 @@ let this_source_declaration =
   | Some identity -> Source_identity.declaration identity
   | None -> failwith "this test build has no source identity"
 
+(* The shipped catalog's layouts: a started server writes one shim config
+   for each (RFC guest-shim-config-follows-its-image D3). *)
+let shipped_images () =
+  match Masc.Keeper_sandbox_image_resolver.shipped_layouts () with
+  | Ok images -> images
+  | Error error -> Alcotest.fail (Masc.Keeper_sandbox_image_catalog.load_error_to_string error)
+
 let initialize_apple_attached_read_fixture ~sw ~net
     ~base ~(config : Workspace.config) ~(meta : Masc.Keeper_meta_contract.keeper_meta) =
   let shim_dir = Config_dir_resolver.microvm_shim_dir ~base_path:base in
@@ -579,7 +586,7 @@ let initialize_apple_attached_read_fixture ~sw ~net
   write_file binary ("#!/bin/sh\nexit 0\n# " ^ this_source_declaration ^ "\n");
   Unix.chmod binary 0o700;
   let fs = match Fs_compat.get_fs_opt () with Some fs -> fs | None -> Alcotest.fail "fixture needs Eio FS" in
-  (match Masc.Keeper_microvm_shim_readiness.initialize ~fs ~base_path:base ~payload_path:"/usr/bin:/bin" with
+  (match Masc.Keeper_microvm_shim_readiness.initialize ~fs ~base_path:base ~images:(shipped_images ()) with
    | Ok () -> ()
    | Error error -> Alcotest.fail (Masc.Keeper_microvm_shim_readiness.error_message error));
   let captured =
@@ -650,6 +657,7 @@ let test_attached_guest_endpoint_names_the_derived_guest ~fs ~net () =
     { docker with
       sandbox_profile = Keeper_types_profile_sandbox.Micro_vm
     ; microvm_backend = Some Keeper_microvm_backend.Apple_container
+    ; sandbox_image = Some "base"
     }
   in
   let cli_path = Filename.concat bin_dir "container" in
@@ -683,7 +691,8 @@ let test_attached_guest_endpoint_names_the_derived_guest ~fs ~net () =
       | Ok None -> Alcotest.fail "microvm read authority was absent"
       | Error error -> Alcotest.fail error in
     let route = Keeper_sandbox_remote_lane.read_authority_route authority |> Yojson.Safe.to_string in
-    let config_path = Filename.concat (Config_dir_resolver.microvm_shim_dir ~base_path:base)
+    let config_path =
+      Filename.concat (Keeper_sandbox_microvm.shim_config_host_dir ~base_path:base ~image:"base")
         Keeper_sandbox_microvm.shim_config_name in
     Unix.unlink config_path;
     let other_backend = { microvm with microvm_backend = Some Keeper_microvm_backend.Nerdctl_kata } in

@@ -6,8 +6,8 @@
 
    - a Docker container mounts its playground, the configuration and the
      Board, task and goal stores;
-   - an Apple guest mounts the configuration, its GitHub identity and the
-     shim, and publishes the socket of its agent;
+   - an Apple guest mounts the configuration, its GitHub identity, the
+     shim and its image's shim config, and publishes the socket of its agent;
    - the MASC Read tool reads inside the sandbox roots of the Keeper.
 
    No mount source and no published socket is inside the accounts directory
@@ -162,7 +162,7 @@ let test_apple_guest_mounts () =
   with_base
   @@ fun ~base_path ~accounts ->
   let config = Workspace.default_config base_path in
-  let meta = keeper_meta Profile.Micro_vm "keeper-alice" in
+  let meta = { (keeper_meta Profile.Micro_vm "keeper-alice") with sandbox_image = Some "base" } in
   let runtime = Record.create ~config ~meta ~image:(Ok "fixture:image") () in
   let identity_host_dir =
     Identity.host_path
@@ -194,8 +194,8 @@ let test_apple_guest_mounts () =
         plan.mounts
     in
     Alcotest.(check int)
-      "the configuration, the identity and the shim are mounted"
-      3
+      "the configuration, the identity, the shim and its image's shim config are mounted"
+      4
       (List.length mounted);
     sources_stay_out
       ~base_path

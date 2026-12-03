@@ -8,6 +8,13 @@ module Microvm = Keeper_sandbox_microvm
 module Backend = Keeper_microvm_backend
 module Profile = Keeper_types_profile_sandbox
 
+(* The shipped catalog's layouts: a started server writes one shim config
+   for each (RFC guest-shim-config-follows-its-image D3). *)
+let shipped_images () =
+  match Keeper_sandbox_image_resolver.shipped_layouts () with
+  | Ok images -> images
+  | Error error -> Alcotest.fail (Keeper_sandbox_image_catalog.load_error_to_string error)
+
 let write path content = Out_channel.with_open_bin path (fun output -> output_string output content)
 let read path = In_channel.with_open_bin path In_channel.input_all
 (* A fixture shim this server will mount: it declares the relay version the
@@ -741,10 +748,10 @@ let process_step root operation =
       let binary = Filename.concat shim Microvm.shim_binary_name in
       write binary shim_fixture; Unix.chmod binary 0o700) [base; other]) other_base;
   let config = Workspace.default_config base in
-  value (Keeper_microvm_shim_readiness.initialize ~fs ~base_path:base ~payload_path:"/usr/bin:/bin"
+  value (Keeper_microvm_shim_readiness.initialize ~fs ~base_path:base ~images:(shipped_images ())
     |> Result.map_error Keeper_microvm_shim_readiness.error_message);
   Option.iter (fun other ->
-    value (Keeper_microvm_shim_readiness.initialize ~fs ~base_path:other ~payload_path:"/usr/bin:/bin"
+    value (Keeper_microvm_shim_readiness.initialize ~fs ~base_path:other ~images:(shipped_images ())
       |> Result.map_error Keeper_microvm_shim_readiness.error_message);
     Fs_compat.mkdir_p (Workspace.keepers_runtime_dir config);
     let directory = value (Keeper_github_identity.ensure_config_dir ~config ~keeper_name:keeper) in
@@ -1116,7 +1123,7 @@ let process_step root operation =
             let binary = Filename.concat shim Microvm.shim_binary_name in
             write binary shim_fixture; Unix.chmod binary 0o700;
             value (Keeper_microvm_shim_readiness.initialize ~fs ~base_path:next_base
-              ~payload_path:"/usr/bin:/bin" |> Result.map_error Keeper_microvm_shim_readiness.error_message);
+              ~images:(shipped_images ()) |> Result.map_error Keeper_microvm_shim_readiness.error_message);
             Workspace.default_config next_base, network_mode)
           else config, Profile.Network_inherit in
         let old_name = Turn.For_testing_microvm.microvm_container_name
@@ -1656,7 +1663,7 @@ let process_step root operation =
         Fs_compat.mkdir_p other_shim;
         let other_binary = Filename.concat other_shim Microvm.shim_binary_name in
         write other_binary shim_fixture; Unix.chmod other_binary 0o700;
-        value (Keeper_microvm_shim_readiness.initialize ~fs ~base_path:other_base ~payload_path:"/usr/bin:/bin"
+        value (Keeper_microvm_shim_readiness.initialize ~fs ~base_path:other_base ~images:(shipped_images ())
           |> Result.map_error Keeper_microvm_shim_readiness.error_message);
         let verify ~base_path ~backend = Keeper_microvm_shim_readiness.verify ~fs ~base_path ~backend ~guest_name:guest in
         value (verify ~base_path:other_base ~backend |> Result.map_error Keeper_microvm_shim_readiness.error_message);
@@ -1789,7 +1796,7 @@ let process_step root operation =
         let verify_name ~base_path ~backend ~guest_name =
           Keeper_microvm_shim_readiness.verify ~fs ~base_path ~backend ~guest_name in
         let verify ~base_path ~backend = verify_name ~base_path ~backend ~guest_name:guest in
-        value (Keeper_microvm_shim_readiness.initialize ~fs ~base_path:other_base ~payload_path:"/usr/bin:/bin"
+        value (Keeper_microvm_shim_readiness.initialize ~fs ~base_path:other_base ~images:(shipped_images ())
           |> Result.map_error Keeper_microvm_shim_readiness.error_message);
         value (verify ~base_path:other_base ~backend |> Result.map_error Keeper_microvm_shim_readiness.error_message);
         value (verify_name ~base_path:other_base ~backend ~guest_name:other_guest

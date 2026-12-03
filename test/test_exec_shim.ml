@@ -284,93 +284,57 @@ let test_parse_config_path_ok () =
       c.Exec_shim.payload_path
 
 (* The host writes a microVM guest's config itself (RFC
-   effect-mode-stays-inside-the-keeper-root, D6). A guest runs the shim built
-   from the host's own source, so every key it writes is a key this shim
-   reads, and the toolchain its [path] names has to lie in what it declares:
-   a config refused here fails every request on every guest. The lines are
-   written out, so the image's paths are read here and not looked up from the
-   module that writes them. A host that states its own payload path or read
-   roots in the environment is only required to write a config this shim
-   takes. *)
-let test_guest_config_is_accepted () =
+   effect-mode-stays-inside-the-keeper-root, D6), one per image from the
+   shipped catalog (RFC guest-shim-config-follows-its-image D2). A guest runs
+   the shim built from the host's own source, so every key it writes is a key
+   this shim reads, and the toolchain an image's [path] names has to lie in
+   what it declares: a config refused here fails every request on every guest
+   of that image. The catalog is read from the binary, the bytes the server
+   reads, and each config goes through the real writer. The two images' read
+   roots are spelt here, so a writer that gave every image one image's layout
+   is seen. *)
+let test_each_shipped_image_config_is_accepted () =
   let module Host = Masc.Keeper_sandbox_microvm_shim in
-  let stated name =
-    Array.exists
-      (fun binding -> String.starts_with ~prefix:(name ^ "=") binding)
-      (Unix.environment ())
-  in
-  let payload_path = Env_config_sandbox.Runtime.microvm_payload_path () in
-  let content = Host.shim_config_content ~payload_path in
-  if stated "MASC_KEEPER_MICROVM_PAYLOAD_PATH" || stated "MASC_KEEPER_MICROVM_SHIM_READ_ROOTS"
-  then
-    (match Exec_shim.parse_config content with
-     | Error e ->
-       fail ("the guest config this environment asks for was refused: "
-             ^ Exec_shim.Error.to_string e)
-     | Ok _ -> ())
-  else (
-    check bool "the guest's config starts with the jail root and the image's payload path"
-      true
-      (String.starts_with
-         ~prefix:
-           "remote_root=/masc-work\npath=/home/opam/.opam/5.5/bin:/usr/local/bin:/usr/bin:/bin\n"
-         content);
-    check bool "and ends with the image's toolchain root and the build volume" true
-      (String.ends_with
-         ~suffix:"\nread_roots=/home/opam/.opam\nwrite_roots=/masc-build\n"
-         content);
-    match Exec_shim.parse_config content with
-    | Error e -> fail ("the guest config was refused: " ^ Exec_shim.Error.to_string e)
-    | Ok c ->
-      check (list string) "the guest's read roots" [ "/home/opam/.opam" ] c.Exec_shim.read_roots;
-      check (list string) "the guest's write roots" [ "/masc-build" ] c.Exec_shim.write_roots;
-      check string "the jail root is the work volume" "/masc-work" c.Exec_shim.remote_root)
+  let module Catalog = Masc.Keeper_sandbox_image_catalog in
+  match Masc.Keeper_sandbox_image_resolver.shipped_layouts () with
+  | Error e -> fail ("the shipped catalog: " ^ Catalog.load_error_to_string e)
+  | Ok images ->
+    check (list string) "the shipped images" [ "base"; "ocaml" ] (List.map fst images);
+    List.iter
+      (fun (image, (layout : Catalog.layout)) ->
+         let content = Host.shim_config_content ~path:layout.path ~read_roots:layout.read_roots in
+         match Exec_shim.parse_config content with
+         | Error e ->
+           fail (image ^ ": the shim refused its guest config: " ^ Exec_shim.Error.to_string e)
+         | Ok c ->
+           check (list string) (image ^ ": the PATH the shim runs with") layout.path
+             c.Exec_shim.payload_path;
+           check (list string) (image ^ ": the write roots") [ "/masc-build" ] c.Exec_shim.write_roots;
+           check string (image ^ ": the jail root is the work volume") "/masc-work"
+             c.Exec_shim.remote_root;
+           check (list string) (image ^ ": the read roots")
+             (match image with
+              | "ocaml" -> [ "/home/opam/.opam" ]
+              | _ -> [])
+             c.Exec_shim.read_roots)
+      images
 
-(* One variable of this process's environment, put back as it was. A blank
-   value reads as unset to the settings' reader, so a variable that was not
-   set is restored blank. *)
-let with_environment name value f =
-  let prefix = name ^ "=" in
-  let before =
-    Array.to_list (Unix.environment ())
-    |> List.find_map (fun binding ->
-           if String.starts_with ~prefix binding
-           then Some (String.sub binding (String.length prefix) (String.length binding - String.length prefix))
-           else None)
-  in
-  Unix.putenv name value;
-  Fun.protect
-    ~finally:(fun () -> Unix.putenv name (Option.value before ~default:""))
-    f
-;;
-
-(* The read roots follow the payload path: the default pair was measured
-   together on the keeper image, and an image that states another payload
-   path states the read roots its toolchain needs, or nothing when all of it
-   is under the system roots. The three shapes go through the real writer,
-   with the settings in the environment as the server holds them, and what
-   it writes is both read as text and taken by the shim: a line the writer
-   adds or drops is seen here, not a line the test spells itself. *)
-let test_the_guest_config_follows_the_stated_image () =
+(* The lines the writer writes, for three layouts, read both as text and by
+   the shim: a line the writer adds or drops is seen here, not a line the test
+   spells itself. A layout with no read root writes no [read_roots=] line,
+   because the shim refuses an empty value. *)
+let test_the_guest_config_follows_the_image_layout () =
   let module Host = Masc.Keeper_sandbox_microvm_shim in
-  let payload_setting = "MASC_KEEPER_MICROVM_PAYLOAD_PATH" in
-  let roots_setting = "MASC_KEEPER_MICROVM_SHIM_READ_ROOTS" in
-  let keepers_image_path = "/home/opam/.opam/5.5/bin:/usr/local/bin:/usr/bin:/bin" in
   List.iter
-    (fun (label, payload_path, stated_roots, expected_roots) ->
-       let config =
-         with_environment payload_setting payload_path (fun () ->
-             with_environment roots_setting stated_roots (fun () ->
-                 Host.shim_config_content
-                   ~payload_path:(Env_config_sandbox.Runtime.microvm_payload_path ())))
-       in
+    (fun (label, path, read_roots) ->
+       let config = Host.shim_config_content ~path ~read_roots in
        let roots_line =
-         match expected_roots with
+         match read_roots with
          | [] -> ""
-         | _ -> "read_roots=" ^ String.concat ":" expected_roots ^ "\n"
+         | _ -> "read_roots=" ^ String.concat ":" read_roots ^ "\n"
        in
        check string (label ^ ": the lines the writer writes")
-         ("remote_root=/masc-work\npath=" ^ payload_path ^ "\n"
+         ("remote_root=/masc-work\npath=" ^ String.concat ":" path ^ "\n"
          ^ "env_allowlist=MASC_BASE_PATH,MASC_CONFIG_DIR,GIT_CONFIG_GLOBAL\n"
          ^ roots_line ^ "write_roots=/masc-build\n")
          config;
@@ -378,51 +342,31 @@ let test_the_guest_config_follows_the_stated_image () =
        | Error e ->
          fail (label ^ ": the shim refused what the writer wrote: " ^ Exec_shim.Error.to_string e)
        | Ok c ->
-         check (list string) (label ^ ": the read roots the shim reads") expected_roots
+         check (list string) (label ^ ": the read roots the shim reads") read_roots
            c.Exec_shim.read_roots;
          check (list string) (label ^ ": the write roots the shim reads") [ "/masc-build" ]
            c.Exec_shim.write_roots)
-    [ ("the keeper image: the default pair", keepers_image_path, "", [ "/home/opam/.opam" ])
+    [ ("an opam image", [ "/home/opam/.opam/5.5/bin"; "/usr/local/bin"; "/usr/bin"; "/bin" ],
+       [ "/home/opam/.opam" ])
     ; ("an image whose toolchain is all under the system roots: no read root, no line",
-      "/usr/local/bin:/usr/bin:/bin", "", [] )
-    ; ("an image with its toolchain elsewhere: both stated",
-      "/opt/sdk/bin:/opt/tools/bin:/usr/bin", "/opt/sdk:/opt/tools", [ "/opt/sdk"; "/opt/tools" ] )
+       [ "/usr/local/bin"; "/usr/bin"; "/bin" ], [])
+    ; ("an image with its toolchain in two places", [ "/opt/sdk/bin"; "/opt/tools/bin"; "/usr/bin" ],
+       [ "/opt/sdk"; "/opt/tools" ])
     ]
-  ; (* Roots that do not cover the payload path are the operator's mistake,
-       and the shim names the program it cannot run. *)
+  ; (* Read roots that do not cover the PATH are a catalog mistake, and the
+       shim names the entry it cannot run. *)
     let config =
-      with_environment payload_setting keepers_image_path (fun () ->
-          with_environment roots_setting "/opt/sdk" (fun () ->
-              Host.shim_config_content
-                ~payload_path:(Env_config_sandbox.Runtime.microvm_payload_path ())))
+      Host.shim_config_content
+        ~path:[ "/home/opam/.opam/5.5/bin"; "/usr/bin" ] ~read_roots:[ "/opt/sdk" ]
     in
     match Exec_shim.parse_config config with
-    | Ok _ -> fail "roots that do not cover the payload path were accepted"
+    | Ok _ -> fail "read roots that do not cover the PATH were accepted"
     | Error e ->
-      check error_kind "roots that do not cover the payload path are a config error"
+      check error_kind "read roots that do not cover the PATH are a config error"
         Exec_shim.Error.Config_error e.Exec_shim.Error.kind;
-      check string "roots that do not cover the payload path are refused"
+      check string "read roots that do not cover the PATH are refused"
         "path entry 1 is not under a system read root or a read_roots entry"
         e.Exec_shim.Error.detail
-
-(* The rule itself, apart from the environment: the same three shapes and the
-   spelling of a list, [:]-separated with empty entries dropped. *)
-let test_guest_read_roots_rule () =
-  let module Runtime = Env_config_sandbox.Runtime in
-  let roots_of ~payload_path ~stated =
-    Runtime.guest_read_roots ~payload_path ~stated
-    |> String.split_on_char ':'
-    |> List.filter (fun root -> root <> "")
-  in
-  let default_path = "/home/opam/.opam/5.5/bin:/usr/local/bin:/usr/bin:/bin" in
-  check (list string) "the default pair" [ "/home/opam/.opam" ]
-    (roots_of ~payload_path:default_path ~stated:None);
-  check (list string) "another payload path, nothing stated" []
-    (roots_of ~payload_path:"/usr/local/bin:/usr/bin:/bin" ~stated:None);
-  check (list string) "another payload path with its toolchain root stated"
-    [ "/opt/sdk"; "/opt/tools" ]
-    (roots_of ~payload_path:"/opt/sdk/bin:/opt/tools/bin:/usr/bin"
-       ~stated:(Some "/opt/sdk:/opt/tools"))
 
 
 let test_parse_config_rejects_bad_path () =
@@ -1870,11 +1814,10 @@ let () =
                 ; test_case "errors print no file text" `Quick
                     test_parse_config_errors_print_no_file_text
                 ; test_case "path entries" `Quick test_parse_config_path_ok
-                ; test_case "the microVM guest config is accepted" `Quick
-                    test_guest_config_is_accepted
-                ; test_case "the guest's config follows the stated image" `Quick
-                    test_the_guest_config_follows_the_stated_image
-                ; test_case "the guest's read roots rule" `Quick test_guest_read_roots_rule
+                ; test_case "each shipped image's guest config is accepted" `Quick
+                    test_each_shipped_image_config_is_accepted
+                ; test_case "the guest's config follows the image's layout" `Quick
+                    test_the_guest_config_follows_the_image_layout
                 ; test_case "rejects a bad path" `Quick test_parse_config_rejects_bad_path
                 ; test_case "env_file" `Quick test_parse_config_env_file
                 ; test_case "granted roots" `Quick test_parse_config_granted_roots

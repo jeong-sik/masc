@@ -283,8 +283,8 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
                 (* The working tree: the keeper's checkouts live
                    on the work volume, a block device rather than the
                    virtiofs share that pinned one host vnode per file, and
-                   the shim the remote lane drives is mounted read-only
-                   beside its config. *)
+                   the shim the remote lane drives is mounted read-only,
+                   with its image's config. *)
                 @ Keeper_sandbox_microvm.work_volume_mount_args
                     ~volume_name:provisions.work_volume_name
                 (* Derived build output, on its own disposable volume
@@ -297,7 +297,8 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
                      Keeper_sandbox_microvm.build_volume_mount_args ~volume_name
                    | None -> [])
                 @ Keeper_sandbox_microvm.shim_mount_args
-                    ~host_dir:provisions.shim_host_dir)
+                    ~host_dir:provisions.shim_host_dir
+                    ~config_host_dir:provisions.shim_config_host_dir)
              ~image
              (* Asked for by name, so a runtime with no flag for one of them
                 refuses the boot instead of running a keeper on a weaker

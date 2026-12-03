@@ -11,6 +11,16 @@
 
 - Mechanize the 2-axis Keeper per-turn observation state machines (`turn_phase` 6x6 resolver matrix, `decision_stage` classification and active embedding, unified `KeeperTurnCycle` + `KeeperDecisionPipeline` safety invariants, both TLA+ bug-model refutations, and exact 8-state reachability `<->`) in Rocq (`proofs/turn_phase/`, 15/15 closed theorems) and commit its extracted OCaml module `lib/keeper_registry/keeper_turn_phase_laws.{ml,mli}` (#56625).
 - Delegate `Keeper_registry_types_turn_phase` and `Keeper_registry_types_decision` state enumerations, TLA+ classifications, 36-cell transition resolution, and active decision embedding to the Rocq-extracted `Keeper_turn_phase_laws` module with zero `.mli` changes and add standalone exhaustive matrix tests in `test/keeper_turn_phase/` (#56626).
+- Host and address functions (loopback checks, IPv6 hosts in URLs, the address a client dials for a wildcard bind) move from Masc_network_defaults to Host_address, which holds no default; callers are renamed and behave the same (#56593, #56516).
+- The media and voice route prefixes move to Media_ref_scan and Voice_bridge_core, the modules that read those paths back; the server registers the same routes (#56594, #56516).
+- Ollama's API paths (`/api/ps`, `/api/generate`), the SystemOne path and the versionless chat-completions path move from Masc_network_defaults into the modules that call those APIs (#56608, #56516).
+- Parse existing and newly declared Codex accounts through the production runtime parser in `test_runtime_account_declaration`, preserving mixed string and `{ model, efforts }` model-set entries while comparing copied model IDs (#56618).
+
+### Changed
+
+- Share slash-command and Keeper mention completion between the TUI keyboard handler and renderer in a dedicated store module. (#56561)
+- The Ollama probe and the SystemOne tool read the local Ollama address from OLLAMA_HOST, then from the `[providers.ollama]` endpoint in runtime.toml, and Ollama Cloud from the `[providers.ollama_cloud]` endpoint. They no longer fall back to a built-in `127.0.0.1:11434` or `https://ollama.com`. A workspace that declares neither and sets no OLLAMA_HOST gets an error that names the table to declare. To keep a local Ollama, add `[providers.ollama]` with `protocol = "ollama-http"` and `endpoint = "http://127.0.0.1:11434"` (#56608, #56516).
+- An OLLAMA_HOST that is set but is not an Ollama address is an error instead of being ignored, and SystemOne's local backend follows OLLAMA_HOST like the probe (#56608, #56516).
 
 ## [0.83.27] - 2026-12-03
 

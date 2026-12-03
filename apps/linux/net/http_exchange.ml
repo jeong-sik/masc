@@ -127,7 +127,7 @@ let unreachable error = Error (Chat_operation.Unreachable (Piaf.Error.to_string 
    exception that a fiber raises while it is cancelled comes out with the
    answer as Eio.Exn.Multiple and is not caught here: a teardown that
    fails is a bug to see. *)
-let with_connection (type answer) env server ~timeout_s request (use : (_, Chat_operation.interruption) result -> answer)
+let with_connection (type answer) env base_uri ~timeout_s request (use : (_, Chat_operation.interruption) result -> answer)
     : answer =
   let exception Finished of answer in
   let clock = Eio.Stdenv.clock env in
@@ -135,7 +135,7 @@ let with_connection (type answer) env server ~timeout_s request (use : (_, Chat_
     Eio.Switch.run @@ fun sw ->
     let reached =
       Eio.Time.with_timeout clock timeout_s (fun () ->
-          match Piaf.Client.create ~config:client_config ~sw env server.base_uri with
+          match Piaf.Client.create ~config:client_config ~sw env base_uri with
           | Error error -> Ok (unreachable error)
           | Ok client -> Ok (request client))
     in
@@ -147,7 +147,7 @@ let with_connection (type answer) env server ~timeout_s request (use : (_, Chat_
   | exception Finished answer -> answer
 
 let get env server ~timeout_s target =
-  with_connection env server ~timeout_s
+  with_connection env server.base_uri ~timeout_s
     (fun client ->
       match Piaf.Client.get client ~headers:(headers server ~exchange:Read ~accept:"application/json") target with
       | Error error -> unreachable error

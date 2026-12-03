@@ -869,6 +869,26 @@
   margin-block: var(--space-3, 12px);
 }
 
+.mg-world-scope-picker {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--sp-2);
+}
+
+.mg-world-scope-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  padding: 2px;
+}
+
+.mg-world-scope-tools > input {
+  flex: 1 1 9.5rem;
+  min-inline-size: 0;
+  max-inline-size: 17rem;
+}
+
 .mg-world-scope-options {
   display: flex;
   flex-wrap: wrap;
@@ -882,6 +902,14 @@
 .mg-world-scope-options > button {
   min-inline-size: 0;
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 767px) {
+  .mg-world-scope-picker .mg-cat-chip,
+  .mg-world-scope-picker .mg-zoom-btn,
+  .mg-world-scope-tools > input {
+    min-block-size: var(--mobile-touch-target-min, 44px);
+  }
 }
 
 .mg-world-scope-count {

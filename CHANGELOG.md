@@ -157,6 +157,7 @@
 - Keeper status keeps the last recorded runtime turn and its timestamp across heartbeats. Unavailable transport attempt details and metrics read errors are reported explicitly. (#57019)
 - The Keeper waiting inventory now shows when an operator needs to start a stopped manual Keeper before its queued events can run. (#57017)
 - HTTP response-cache lookups bind the full credential identity and request using SHA-256. Existing cache entries become cold on upgrade. (#57025)
+- Keeper cost reads now return HTTP 503 when the server cannot list the workspace's Keepers. A successful empty read still reports zero turns. (#57033)
 
 ### Internal
 
@@ -351,6 +352,8 @@
   the cursor on the target line, and the cursor's row is highlighted
   (#56961).
 - Repeated Dashboard Work Tasks reads reuse the prepared response and its ETag while the same actor's execution snapshot is current (#57020).
+- Refreshing Work in the TUI revalidates the execution task list and reuses decoded tasks and Keeper observations when the server confirms they are current (#57023).
+- Dashboard Tasks and the TUI Work screen request current goals, criterion decisions and backlog counts in a smaller planning response (#57029).
 
 ### Added
 

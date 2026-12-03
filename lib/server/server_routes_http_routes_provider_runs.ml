@@ -54,8 +54,53 @@ let compute_keeper_costs_json ~config ~window =
   Dashboard_http_keeper.keeper_cost_aggregates_json ~config
     ~keepers ~window_minutes:window ~now_ts:(Unix.gettimeofday ())
 
-let add_routes ~sw:_ router =
+(* Sampling executes on the owner's active runtime table. A client receives
+   model output and usage through its private authenticated response only. *)
+let token_sample ~sw req reqd =
+  let error status detail =
+    Http.Response.json_value ~status ~request:req (`Assoc ["error", `String detail]) reqd in
+  let authorized = match Server_auth_context.current () with
+    | Some { Server_auth_context.caller; state } -> Server_auth_context.is_local_operator_session ~state caller
+    | None -> false in
+  if not authorized then error `Forbidden "Sampling requires the workspace's local operator session."
+  else match Runtime_account_access.host_access_for Operator_call, Eio_context.get_net_opt (), Eio_context.get_clock_opt () with
+  | Error Runtime_account_access.Host_not_shared, _, _ ->
+    error `Forbidden "The local operator cannot use the configured host accounts."
+  | Error Host_unpublished, _, _ | Ok _, None, _ | Ok _, Some _, None ->
+    error `Service_unavailable "The workspace runtime is not ready."
+  | Ok _, Some net, Some clock ->
+    Http.Request.read_body_async reqd (fun body ->
+      let parsed = try Runtime_token_sample.of_json (Yojson.Safe.from_string body)
+        with Yojson.Json_error message -> Error message in
+      match parsed with
+      | Error detail -> error `Bad_request detail
+      | Ok input ->
+        match Runtime_token_sample.check_published_source input with
+        | Error detail -> error `Conflict detail
+        | Ok revision ->
+        let headers = Httpun.Headers.of_list
+          (Http.Response.scoped_headers () @ Server_sse_headers.stream Private_no_store) in
+        let response = Server_sse_response.respond ~sw ~clock ~flush_headers_immediately:true
+            ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
+            reqd (Httpun.Response.create ~headers `OK) in
+        Server_sse_response.serve ~sw response (fun () ->
+          let exception Disconnected in
+          let send name payload =
+            match Server_sse_response.send response
+              (Sse_wire.format_event_yojson ~event_type:name payload) with
+            | Server_sse_response.Written -> ()
+            | Closed | Stalled -> raise Disconnected in
+          try
+            Eio.Switch.run (fun sample_sw ->
+              let success = Runtime_token_sample.run ~sw:sample_sw ~net
+                ~emit:(send "sample") ~owner:(Workspace_server revision) input in
+              send "finished" (`Bool success))
+          with Disconnected -> ()))
+
+let add_routes ~sw router =
   router
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin)
+       Runtime_token_sample.path (fun _state _actor req reqd -> token_sample ~sw req reqd)
   |> Server_route.get Server_route.Public_read "/api/v1/providers" (fun _state req reqd ->
          let json = Server_dashboard_http_runtime_info.runtime_inventory_json () in
          Http.Response.json_value ~compress:true ~request:req json reqd

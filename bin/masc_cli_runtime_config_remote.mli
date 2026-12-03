@@ -65,3 +65,9 @@ val table_store :
 
 val with_client :
   (clock:float Eio.Time.clock_ty Eio.Resource.t -> 'a) -> 'a
+
+val sample :
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server ->
+  request:Masc.Runtime_token_sample.request -> emit:(Yojson.Safe.t -> unit) -> (bool, string) result
+(** Run a capped sample on the confirmed owner's scheduler. A broken stream
+    after submission is never retried on another process. *)

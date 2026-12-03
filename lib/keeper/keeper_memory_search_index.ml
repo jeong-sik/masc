@@ -338,17 +338,18 @@ let create_table db texts =
 
 let no_work = { index_builds = 0; indexed_rows = 0; queries_executed = 0 }
 
-let rank_many_with ~queries ~texts =
+let rank_many_with ~queries ~texts_of rows =
   let compiled = List.map (fun (filter, query) -> filter, compile_query query) queries in
-  match texts, List.exists (fun (_, plan) -> Option.is_some plan) compiled with
+  match rows, List.exists (fun (_, plan) -> Option.is_some plan) compiled with
   | [], _ | _, false -> Ok (List.map (fun _ -> []) queries, no_work)
   | _ :: _, true ->
     (* Building and querying the table is one SQLite call per row, and a
        caller's fiber cannot yield inside it. The workspace curator ranks the
        whole workspace ledger: on domain 0 that held the server's HTTP answers
        and logs for tens of seconds (2026-10-07). *)
-    let claims = Array.of_list (List.map snd texts) in
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
+    let texts = texts_of rows in
+    let claims = Array.of_list (List.map snd texts) in
     (try
        with_database (Sqlite3.db_open ":memory:") (fun db ->
          let* () = create_table db texts in
@@ -368,12 +369,14 @@ let rank_many_with ~queries ~texts =
      | Sqlite3.Error detail | Sqlite3.SqliteError detail -> Error (Index_unavailable detail))
 ;;
 
-let rank_many ~queries texts =
+let rank_many_by ~queries ~claim_of rows =
   let queries = List.map (fun query -> All_rows, query) queries in
-  let texts = List.map (fun text -> "", text) texts in
-  let* ranked, _ = rank_many_with ~queries ~texts in
+  let texts_of rows = List.map (fun row -> "", claim_of row) rows in
+  let* ranked, _ = rank_many_with ~queries ~texts_of rows in
   Ok ranked
 ;;
+
+let rank_many ~queries texts = rank_many_by ~queries ~claim_of:Fun.id texts
 
 let rank_many_excluding_owners ~queries ~texts ~max_results =
   if max_results < 0 then Error (Index_unavailable "negative result limit")
@@ -381,7 +384,7 @@ let rank_many_excluding_owners ~queries ~texts ~max_results =
   else
     rank_many_with
       ~queries:(List.map (fun (owner, query) -> Excluding { owner; limit = max_results }, query) queries)
-      ~texts
+      ~texts_of:Fun.id texts
 ;;
 
 let close_table db =
@@ -482,12 +485,14 @@ let with_excluding_owners ~texts ~max_results f =
   value, !stats
 ;;
 
-let rank ~query texts =
-  let* results = rank_many ~queries:[query] texts in
+let rank_by ~query ~claim_of rows =
+  let* results = rank_many_by ~queries:[query] ~claim_of rows in
   match results with
   | [result] -> Ok result
   | [] | _ :: _ :: _ -> Error (Index_unavailable "memory index returned an invalid query count")
 ;;
+
+let rank ~query texts = rank_by ~query ~claim_of:Fun.id texts
 
 (* --- Persistent Per-Keeper SQLite WAL FTS5 Index --- *)
 
@@ -855,9 +860,8 @@ let rank_persistent_for_facts ~keepers_dir ~keeper_id ~query (facts : Keeper_mem
     | Error cache_error ->
       Log.Keeper.debug ~keeper_name:keeper_id "ranking the supplied memory snapshot after cache failure: %s"
         (error_to_string cache_error);
-      let claims = List.map (fun (fact : Keeper_memory_os_types.fact) -> fact.claim) facts in
       Result.map_error (fun transient_error ->
         Index_unavailable (Printf.sprintf "persistent index: %s; transient index: %s"
           (error_to_string cache_error) (error_to_string transient_error)))
-        (rank ~query claims)
+        (rank_by ~query ~claim_of:(fun (fact : Keeper_memory_os_types.fact) -> fact.claim) facts)
 ;;

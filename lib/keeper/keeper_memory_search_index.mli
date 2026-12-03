@@ -1,12 +1,12 @@
 (** Lexical ranking of memory texts for [keeper_memory_search].
 
-    Each call builds a private in-memory SQLite FTS5 table over the texts it
-    is given, asks it for every text holding any whitespace-separated term of
+    Transient ranking builds a private in-memory SQLite FTS5 table over the
+    supplied texts, asks it for every text holding any whitespace-separated term of
     the query, and drops the table. SQLite owns tokenization (the [trigram]
     tokenizer: case-insensitive substrings of three or more characters, so a
     Korean suffix does not hide a stem) and BM25 ranking; this module adds no
-    stop-word, stemming, regular-expression, or intent rules. There is no
-    persistent index, so nothing can disagree with the memory store.
+    stop-word, stemming, regular-expression, or intent rules. Per-Keeper cached
+    ranking checks the supplied facts against the stored content digest.
 
     The table is built and queried as one job on the process domain pool when
     one is installed ({!Domain_pool_ref.submit_cpu_or_inline}), so the
@@ -27,6 +27,10 @@ val rank : query:string -> string list -> ((int * float) list, error) result
 (** [rank ~query texts] is the positions in [texts] of the texts holding any
     term of [query], best first, each with its BM25 score (lower is better;
     ties keep input order). A query with no term ranks nothing. *)
+
+val rank_by : query:string -> claim_of:('a -> string) -> 'a list -> ((int * float) list, error) result
+(** Rank immutable rows as {!rank} would rank their claims. For a nonempty
+    query and rows, [claim_of] runs in the same CPU job as SQLite indexing. *)
 
 val rank_many : queries:string list -> string list -> ((int * float) list list, error) result
 (** Rank several queries against one transient FTS5 table, in query order.

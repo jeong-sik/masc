@@ -115,6 +115,18 @@
 - A Keeper that yields immediately after a tool completes now saves its pending result before finalization, so that result can survive a failed closing write. (#56905)
 - The OpenTelemetry collector probe dials the port the exporter sends to. For an address without a port that is its scheme's port, 80 or 443; the probe used 4318 (#56845).
 - Keep the exact World Memory revision selected when returning to the map or reopening its date in the Keeper lanes and 3D chronology. (#56919)
+- A tool call that named an endpoint is no longer recorded as work on the Keeper's own files. The tool-call row states the endpoint in `action_radius.endpoint`; the file-change projection places such a change at `kind: "endpoint"` with the endpoint's name, repository file activity and repository activity leave it out, and its observation is attributed to no workspace document. Before, an `Edit` or `Write` on another endpoint appeared as a change of the same path in the Keeper's repository clone. A call that spells out the Keeper's own endpoint is recorded as a call that names nothing, and its `Read`, `Edit` or `Write` carries its file target (#56908).
+- `masc_dos_screen` with no DOS machine loaded and nothing saved answers with
+  the plain refusal with or without frame or INT options, without a JSON `data` envelope. Since #54417 the
+  frame path attached the `core` field (and, with `include_ints`, the INT
+  trail) to that refusal (#56928).
+- The `test_dos_tools` case "a pass is refused when the credentials do not
+  list" makes one credential record unreadable instead of replacing the whole
+  agents directory with a file, which the credential transaction now refuses
+  before the pass gate runs (#56928).
+- A Lane Add-on instance that is detached, including by removing its declaration file, now leaves a LaneAddon line naming its instance and installation in the server log and system log (#56929).
+- Coding evaluations now request shutdown for their dedicated Keeper on early failures and retain its server acknowledgement before closing the operator session (#56930).
+- Dashboard Add-ons 카탈로그에서 설치 매니페스트 경로로 이름과 버전이 같은 패키지를 구별하고, 미리보기에서 컨테이너 이미지 확인에 실패하면 해당 패키지 행에 사유를 표시합니다. (#56934)
 
 ### Internal
 
@@ -275,6 +287,12 @@
   `masc login` and the TUI use still opens them. A `token` in the upgrade's
   query string is not read and the request is refused as a query
   credential (#56914).
+- A review is shown `Read` and `Grep` without `endpoint` and reads only where its producer runs. A review call that sends the argument is refused (#56869).
+- `Write` and `Edit` continue to reject an explicit `endpoint`. Omit the selector to run those tools in the Keeper's sandbox (#56869).
+- The approval of a write under an endpoint's declared root replays on the endpoint the approval names, whichever endpoint is the Keeper's own by then (#56899).
+- `Edit` and `Write` no longer answer `file_tool_endpoint_unsupported`. A Keeper whose sandbox is Docker or a microVM is refused with `endpoint_requires_remote_ssh_sandbox` when it names an endpoint (#56899).
+- A write that named an endpoint carries no file target: that endpoint holds its own copy of the Keeper's folder, so the TUI does not open the file of the same name in the Keeper's workspace (#56899).
+- Keepers now return to their own chapel and eclipse views in the Dashboard and TUI. Their name determines the painting, viewpoint and light while their outfit changes. (#56924)
 
 ### Added
 
@@ -330,6 +348,11 @@
 - Explore dated Keeper-to-Keeper requests from the World Memory comparison, with direction controls, status and exact request details (#56880).
 - Select direct-request participants from the account's private Keeper roster even when they have no public memory contributions (#56880).
 - Bind official SWE-bench Verified results to the original Keeper submissions and report elapsed time, tokens and cost per resolved issue, including failed attempts (#56912).
+- `Read` and `Grep` take an optional `endpoint`: a Keeper whose own sandbox is `remote_ssh` reads, for that one call, on another SSH endpoint registered in `[exec.ssh.endpoints]` — in its own folder there and in the paths that endpoint declares in `allowed_paths`. The rule `Execute` uses decides the endpoint, so an unregistered name and a `private_home` account the Keeper does not run on are refused before anything connects. Neither tool asks for approval, there as on the Keeper's own endpoint (#56869).
+- A `Read` that named an endpoint carries no file target: that endpoint holds its own copy of the Keeper's folder, so the TUI does not open the file of the same name in the Keeper's workspace (#56869).
+- `Edit` and `Write` take an optional `endpoint`: a Keeper whose own sandbox is `remote_ssh` writes, for that one call, in its own folder on another SSH endpoint registered in `[exec.ssh.endpoints]`. The rule `Execute`, `Read` and `Grep` use decides the endpoint, so an unregistered name and a `private_home` account the Keeper does not run on are refused before anything connects. A file in the Keeper's folder there is written without approval, as on its own endpoint, and a path under that endpoint's `allowed_paths` asks the Gate about that endpoint (#56899).
+- Musicians can invite a Keeper to a saved Music Studio project. The Keeper can read score tracks, add MIDI phrases and edit WAV clips from the same project in the Music Lane (#56920).
+- Look for the pattern of your Keeper’s chapel candles among the stars in its eclipse sky. (#56925)
 
 ### Removed
 

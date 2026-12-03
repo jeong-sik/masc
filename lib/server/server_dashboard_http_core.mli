@@ -1,7 +1,7 @@
 (** Server_dashboard_http_core — Dashboard HTTP handlers and background refresh loops.
 
     Includes cache management, executor pool offloading, batch API, operator
-    snapshot/digest, mission, and shell dashboard endpoints.
+    snapshot/digest, and shell dashboard endpoints.
 
     Re-exports from [Server_dashboard_http_cache], [Dashboard_http_helpers],
     and [Dashboard_http_keeper]. *)
@@ -36,9 +36,6 @@ val shell_warmed : bool Atomic.t
 val shell_warming : bool Atomic.t
 val last_good_shell : Yojson.Safe.t Atomic.t
 val last_good_shell_light : Yojson.Safe.t Atomic.t
-
-(** Captured-scope Mission read cache. *)
-val mission_cache : state:Mcp_server.server_state -> cached_surface
 
 (** {1 Dashboard Timeout} *)
 
@@ -96,28 +93,6 @@ val operator_digest_for_actor_http_json :
   actor:string ->
   Httpun.Request.t ->
   (Yojson.Safe.t, 'a) result
-
-(** {1 Mission} *)
-
-val start_mission_refresh_loop :
-  state:Mcp_server.server_state ->
-  sw:Eio.Switch.t ->
-  clock:float Eio.Time.clock_ty Eio.Resource.t ->
-  mono_clock:Eio.Time.Mono.ty Eio.Resource.t ->
-  unit
-
-type mission_http_request
-val mission_http_request : state:Mcp_server.server_state -> Httpun.Request.t -> mission_http_request
-(** Captured at the route entry before executor dispatch. *)
-val dashboard_briefing_for_request :
-  sw:Eio.Switch.t -> clock:float Eio.Time.clock_ty Eio.Resource.t ->
-  mission_http_request -> Yojson.Safe.t
-val dashboard_briefing_http_prepared :
-  sw:Eio.Switch.t -> clock:float Eio.Time.clock_ty Eio.Resource.t ->
-  mission_http_request -> Server_cached_read_http.prepared_http
-val dashboard_health_line_for_request :
-  sw:Eio.Switch.t -> clock:float Eio.Time.clock_ty Eio.Resource.t ->
-  mission_http_request -> Yojson.Safe.t
 
 (** {1 Shell and Data Helpers} *)
 

@@ -46,16 +46,6 @@ let operator_digest_http_json = Server_dashboard_http_core_operator_digest_http.
 let operator_digest_for_actor_http_json =
   Server_dashboard_http_core_operator_digest_http.operator_digest_for_actor_http_json
 
-(* Mission owns captured scope, read debt and canonical completion in its
-   sibling; the facade carries the same abstract request context. *)
-let mission_cache = Server_dashboard_http_core_mission.cache
-let start_mission_refresh_loop = Server_dashboard_http_core_mission.start
-type mission_http_request = Server_dashboard_http_core_mission.request
-let mission_http_request = Server_dashboard_http_core_mission.request
-let dashboard_briefing_for_request = Server_dashboard_http_core_mission.json
-let dashboard_briefing_http_prepared = Server_dashboard_http_core_mission.prepared
-let dashboard_health_line_for_request = Server_dashboard_http_core_mission.health_line
-
 let dashboard_shell_status_json =
   Server_dashboard_http_core_entities.dashboard_shell_status_json
 ;;

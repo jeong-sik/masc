@@ -67,7 +67,6 @@ val invalidate_scheduled_automation : base_path:string -> unit
     long. The schedule store's change observer calls it before it enqueues
     each write's invalidation, so a reader that answers
     [schedule_store_invalidated] reads the write. *)
-val dashboard_briefing_timeout_s : float
 
 val with_projection_diagnostics :
   surface:string ->

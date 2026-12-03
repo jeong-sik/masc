@@ -126,10 +126,10 @@ let try_handle_with_authority
   =
   (* The endpoint this search reaches is settled here, once: the call's own
      [endpoint] argument, or the authority its caller captured. *)
-  match Keeper_tool_call_endpoint.read_authority ~config ~meta ~args read_authority with
+  match Keeper_tool_call_endpoint.read_route ~config ~meta ~args read_authority with
   | Error { Keeper_tool_call_endpoint.class_; detail } ->
     Some (Keeper_tool_execution.failure ~class_ (error_json detail))
-  | Ok read_authority ->
+  | Ok { Keeper_tool_call_endpoint.authority = read_authority; named = _ } ->
   let args = match read_authority with
     | None -> args
     | Some authority -> Keeper_workspace_namespace.project_file_args

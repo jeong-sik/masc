@@ -10,9 +10,7 @@ offset, returned_lines, truncated; when truncated=true a next_offset field \
 gives the next line offset. If last_line_partial=true, the byte budget cut \
 inside the final returned line and next_offset intentionally skips that \
 line's unseen remainder rather than continuing byte-for-byte. Before Edit, \
-Read the target region so old_string matches current bytes. endpoint reads \
-from this Keeper's folder on another SSH endpoint the operator registered, \
-for this one call; files do not follow between endpoints."""
+Read the target region so old_string matches current bytes."""
 
 # Closed: the runtime handler reads exactly these five, and an unread key on a
 # read is a silent no-op the caller cannot see. Edit is closed too
@@ -59,4 +57,4 @@ sets truncated=true and next_offset for the follow-up call."""
 name = "endpoint"
 type = "string"
 min_length = 1
-description = "Name of a registered SSH endpoint to read from for this one call. Omit to read in the Keeper's own sandbox. An unregistered name is refused before anything connects, and only a Keeper whose own sandbox is remote_ssh can name one."
+description = "Name of a registered SSH endpoint to read from for this one call: the file is read in this Keeper's folder there, and files do not follow between endpoints. Omit to read in the Keeper's own sandbox. An unregistered name is refused before anything connects, and only a Keeper whose own sandbox is remote_ssh can name one."

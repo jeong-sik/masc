@@ -33,6 +33,10 @@ ACTIONS = {
     "list": action("list", {"offset": OFFSET}, optional=("offset",)),
     "inspect": action("inspect", {"project_id": TEXT, "offset": OFFSET}, optional=("offset",)),
     "create": action("create", {"title": {"type": "string", "minLength": 1, "maxLength": 192}}),
+    "edit_audio": action("edit_audio", {"project_id": TEXT, "revision": TEXT,
+                                      "start_frame": OFFSET, "end_frame": OFFSET,
+                                      "gain_db": {"type": "number"},
+                                      "fade_in_frames": OFFSET, "fade_out_frames": OFFSET}),
     "add_note": action("add_note", {"project_id": TEXT, "part_id": TEXT, "revision": TEXT, "tick": OFFSET,
                                     "duration": {**OFFSET, "minimum": 1},
                                     "pitch": {"type": "integer", "minimum": 0, "maximum": 127},
@@ -43,7 +47,7 @@ OBSERVE = closed({"binding": closed({"sources": SOURCES}), "sources": SOURCES})
 OPERATOR = closed({"action": {"type": "object", "oneOf": list(ACTIONS.values())}})
 TOOLS = [{"name": "lane_observe", "description": "Read the number of projects available in this Music Studio library.",
           "inputSchema": OBSERVE, "outputSchema": OUTPUT_SCHEMA, "annotations": {"readOnlyHint": True}},
-         {"name": "lane_operator", "description": "List or inspect projects, create a phrase, or append a note to an editable track at its expected revision.",
+         {"name": "lane_operator", "description": "List or inspect projects, create a phrase, add a note, or trim and adjust a WAV clip at its expected revision.",
           "inputSchema": OPERATOR, "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False}}]
 
 
@@ -55,6 +59,8 @@ def checked(obj, schema):
     for key, val in obj.items():
         f = fields[key]
         if f["type"] == "string" and (not isinstance(val, str) or not val.strip() or len(val) > f.get("maxLength", len(val))):
+            raise InvalidInput(f"Invalid {key}")
+        if f["type"] == "number" and type(val) not in (int, float):
             raise InvalidInput(f"Invalid {key}")
         if f["type"] == "integer" and (type(val) is not int or not f["minimum"] <= val <= f["maximum"]):
             raise InvalidInput(f"Invalid {key}")
@@ -123,7 +129,7 @@ class Worker:
             self.close()
             if observe:
                 raise InvalidInput("Music Studio companion unavailable") from error
-            status = "outcome_unknown" if request["kind"] in {"create", "add_note"} else "failed_before_effect"
+            status = "outcome_unknown" if request["kind"] in {"create", "add_note", "edit_audio"} else "failed_before_effect"
             return {"status": status, "result": {"code": "unavailable", "message": "Music Studio companion unavailable"}}
         if answer["status"] != "confirmed":
             if observe:

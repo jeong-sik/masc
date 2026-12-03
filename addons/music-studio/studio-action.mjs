@@ -30,6 +30,11 @@ function page(items, offset, describe) {
   return { total: items.length, offset, next_offset: next < items.length ? next : null, items: result }
 }
 function project(doc, offset = 0) {
+  if (doc.kind === 'audio') {
+    const { sampleRate, channels, frames, edit } = doc.audio
+    return { id: doc.id, title: display(doc.title), kind: doc.kind, revision: doc.revision,
+      audio: { sampleRate, channels, frames, edit } }
+  }
   const tracks = [...doc.parts.map(part => ({ ...part, editable: true })),
     ...doc.tracks.map(track => ({ ...track, editable: doc.kind === 'midi' || doc.kind === 'dawproject' }))]
   const targets = page(tracks, offset, track => ({ id: track.id, name: display(track.name), editable: track.editable,
@@ -54,6 +59,15 @@ async function dispatch(action) {
     const id = action.project_id
     const doc = await run({ op: 'open', id, revision: action.revision })
     if (action.kind === 'inspect') return { status: 'confirmed', result: project(doc, action.offset ?? 0) }
+    if (action.kind === 'edit_audio') {
+      if (doc.kind !== 'audio') throw new Error('Choose an audio project')
+      const audioEdit = { startFrame: action.start_frame, endFrame: action.end_frame,
+        gainDb: action.gain_db, fadeInFrames: action.fade_in_frames, fadeOutFrames: action.fade_out_frames }
+      await run({ op: 'open', id, revision: action.revision, audioEdit })
+      writing = true
+      return { status: 'confirmed', result: project(await run({ op: 'save', id, revision: action.revision, audioEdit })) }
+    }
+    if (doc.kind === 'audio') throw new Error('MIDI notes require a MIDI track')
     if (action.kind !== 'add_note') throw new Error('Unknown Studio action')
     const part = doc.parts.find(p => p.id === action.part_id)
     const note = { tick: action.tick, duration: action.duration, pitch: action.pitch, velocity: action.velocity }

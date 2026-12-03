@@ -1,9 +1,10 @@
 import { constants } from 'node:fs'
 import { link, lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
-import { basename, join, resolve } from 'node:path'
+import { basename, extname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
+import { checkedAudioEdit, fullAudioEdit, importStudioAudio, renderStudioAudio, zoomStudioAudio } from './studio-audio.mjs'
 import { importMidiSource } from './midi-source.mjs'
 import { nativeCommand, nativeEntries } from './studio-native.mjs'
 import { applySourceEdits, blankBacking, describePerformance, importBacking, normalizeParts, performanceMidi, validatePartRoutes } from './studio-performance.mjs'
@@ -19,13 +20,15 @@ async function directory(path) {
   return realpath(path)
 }
 
-async function readOwned(path) {
+async function withOwnedFile(path, read) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     if (!(await file.stat()).isFile()) throw fault('invalid', 'Expected a regular Studio project file')
-    return await file.readFile()
+    return await read(file)
   } finally { await file.close() }
 }
+
+function readOwned(path) { return withOwnedFile(path, file => file.readFile()) }
 
 function nameOf(name) {
   if (typeof name !== 'string' || !name.trim() || basename(name) !== name || /[\x00-\x1f\\/]/u.test(name)) {
@@ -43,7 +46,7 @@ async function loadMetadata(root, id) {
   if (typeof id !== 'string' || !uuid.test(id)) throw fault('invalid', 'Invalid Studio project ID')
   const folder = await directory(join(root, directoryName(id)))
   const info = JSON.parse(await readOwned(join(folder, 'info.json')))
-  if (info.id !== id || !['gp', 'midi', 'phrase', 'dawproject'].includes(info.kind) || typeof info.title !== 'string') {
+  if (info.id !== id || !['gp', 'midi', 'phrase', 'dawproject', 'audio'].includes(info.kind) || typeof info.title !== 'string') {
     throw fault('invalid', 'Invalid Studio project metadata')
   }
   return { folder, info }
@@ -64,6 +67,31 @@ export async function studioList(projectRoot) {
   return projects.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
 }
 
+async function publishProject(root, info, document, { original, backingMidi, waveform }) {
+  const staging = await mkdtemp(join(root, '.studio-import-'))
+  try {
+    await writeFile(join(staging, 'info.json'), JSON.stringify(info), { mode: 0o600 })
+    await writeFile(join(staging, 'document.json'), document, { mode: 0o600 })
+    await link(join(staging, 'document.json'), join(staging, 'revision-' + hash(document)))
+    if (original) await writeFile(join(staging, 'original'), original, { mode: 0o600 })
+    if (backingMidi) await writeFile(join(staging, 'backing.mid'), backingMidi, { mode: 0o600 })
+    if (waveform) await writeFile(join(staging, 'waveform.json'), JSON.stringify(waveform), { mode: 0o600 })
+    await rename(staging, join(root, directoryName(info.id)))
+  } finally { await rm(staging, { recursive: true, force: true }) }
+}
+
+function describeAudio(info, waveform, edit, revision) {
+  return { id: info.id, kind: info.kind, title: info.title, revision,
+    source: { name: info.sourceName }, audio: { ...waveform, edit } }
+}
+
+async function createAudioProject(root, title, sourceName, original, waveform, edit) {
+  const info = { id: randomUUID(), kind: 'audio', title, sourceName }
+  const document = Buffer.from(JSON.stringify({ audioEdit: edit }))
+  await publishProject(root, info, document, { original, waveform })
+  return describeAudio(info, waveform, edit, hash(document))
+}
+
 async function createProject(root, request, fork = null) {
   const id = randomUUID()
   let sourceName = null, original = null, backing
@@ -78,6 +106,11 @@ async function createProject(root, request, fork = null) {
   } else {
     sourceName = nameOf(request.name)
     original = originalBytes(request.data)
+    const extension = extname(sourceName)
+    if (extension.toLowerCase() === '.wav' || extension.toLowerCase() === '.wave') {
+      const waveform = await importStudioAudio(original)
+      return createAudioProject(root, basename(sourceName, extension), sourceName, original, waveform, fullAudioEdit(waveform.frames))
+    }
     backing = await importBacking(sourceName, original)
   }
   // Parse the generated performance before anything becomes visible in the library.
@@ -90,15 +123,7 @@ async function createProject(root, request, fork = null) {
   validatePartRoutes(parts, projection.tracks)
   const document = Buffer.from(JSON.stringify({ parts, changes: source.changes, insertions: source.insertions,
     ...(source.orders ? { orders: source.orders } : {}) }))
-  const staging = await mkdtemp(join(root, '.studio-import-'))
-  try {
-    await writeFile(join(staging, 'info.json'), JSON.stringify(info), { mode: 0o600 })
-    await writeFile(join(staging, 'document.json'), document, { mode: 0o600 })
-    await link(join(staging, 'document.json'), join(staging, 'revision-' + hash(document)))
-    if (original) await writeFile(join(staging, 'original'), original, { mode: 0o600 })
-    if (info.kind !== 'midi') await writeFile(join(staging, 'backing.mid'), backing.bytes, { mode: 0o600 })
-    await rename(staging, join(root, directoryName(id)))
-  } finally { await rm(staging, { recursive: true, force: true }) }
+  await publishProject(root, info, document, { original, backingMidi: info.kind === 'midi' ? null : backing.bytes })
   return { id, title: info.title, kind: info.kind, revision: hash(document), parts,
     source: original === null ? null : { name: sourceName, data: original.toString('base64') }, ...projection }
 }
@@ -124,6 +149,11 @@ async function readProject(root, id, historicalRevision) {
     }
   }
   const doc = JSON.parse(bytes)
+  if (info.kind === 'audio') {
+    const waveform = JSON.parse(await readOwned(join(folder, 'waveform.json')))
+    const audioEdit = checkedAudioEdit(doc.audioEdit, waveform.frames)
+    return { folder, info, revision: hash(bytes), waveform, audioEdit }
+  }
   const original = info.kind === 'phrase' ? null : await readOwned(join(folder, 'original'))
   const backing = info.kind === 'midi' ? original : await readOwned(join(folder, 'backing.mid'))
   const midi = { ...importMidiSource(backing), changes: doc.changes, insertions: doc.insertions, ...(doc.orders ? { orders: doc.orders } : {}) }
@@ -151,6 +181,31 @@ async function saveDraft(folder, expectedRevision, value) {
   } finally { await rm(temporary, { force: true }) }
 }
 
+async function audioCommand(root, state, request) {
+  const { folder, info, waveform } = state
+  if (request.parts !== undefined || request.edits !== undefined || request.audibleTracks !== undefined) {
+    throw fault('invalid', 'Audio projects accept an audioEdit')
+  }
+  if (request.op === 'waveform') {
+    return withOwnedFile(join(folder, 'original'), file => zoomStudioAudio(file, request.startFrame, request.endFrame, waveform))
+  }
+  const edit = request.audioEdit === undefined ? state.audioEdit : checkedAudioEdit(request.audioEdit, waveform.frames)
+  if (request.op === 'export') {
+    if (!['wav', 'original'].includes(request.format)) throw fault('invalid', 'Choose WAV or original export')
+    const original = await readOwned(join(folder, 'original'))
+    if (request.format === 'original') return { name: info.sourceName, data: original.toString('base64') }
+    const rendered = await renderStudioAudio(original, edit)
+    return { name: info.title.replace(/[\\/]/gu, '-') + '-edited.wav', data: rendered.toString('base64') }
+  }
+  if (request.op === 'save-as') {
+    if (typeof request.title !== 'string' || !request.title.trim()) throw fault('invalid', 'Name the new project')
+    const original = await readOwned(join(folder, 'original'))
+    return createAudioProject(root, request.title.trim(), info.sourceName, original, waveform, edit)
+  }
+  const revision = request.op === 'save' ? await saveDraft(folder, state.revision, { audioEdit: edit }) : state.revision
+  return describeAudio(info, waveform, edit, revision)
+}
+
 export async function studioCommand(projectRoot, request) {
   if (!request || typeof request !== 'object' || Array.isArray(request)) throw fault('invalid', 'Expected a Studio command')
   if (request.op === 'list') return { projects: await studioList(projectRoot) }
@@ -158,9 +213,10 @@ export async function studioCommand(projectRoot, request) {
     await mkdir(projectRoot, { recursive: true, mode: 0o700 })
     return createProject(await directory(projectRoot), request)
   }
-  if (!['open', 'save', 'save-as', 'export'].includes(request.op)) throw fault('invalid', 'Unknown Studio command')
+  if (!['open', 'save', 'save-as', 'export', 'waveform'].includes(request.op)) throw fault('invalid', 'Unknown Studio command')
   const root = await directory(projectRoot)
   if (typeof request.id === 'string' && request.id.startsWith('native-')) {
+    if (request.op === 'waveform' || request.audioEdit !== undefined) throw fault('invalid', 'Audio edits require a WAV project')
     return nativeCommand(root, request, { readOwned, fork: (midi, parts) => createProject(root, request, {
       midi, parts, info: { kind: 'midi', sourceName: basename(midi.name) }, original: Buffer.from(midi.original, 'base64'),
     }) })
@@ -170,6 +226,8 @@ export async function studioCommand(projectRoot, request) {
   if ((request.op === 'save' || request.revision !== undefined) && request.revision !== state.revision) {
     throw fault('conflict', 'Project changed in another editor; reopen to use its latest revision')
   }
+  if (info.kind === 'audio') return audioCommand(root, state, request)
+  if (request.op === 'waveform' || request.audioEdit !== undefined) throw fault('invalid', 'Audio edits require a WAV project')
   const parts = request.parts === undefined ? state.parts : normalizeParts(request.parts)
   const midi = applySourceEdits(info.kind, state.midi, request.edits ?? [])
   const projection = describePerformance(info, midi)

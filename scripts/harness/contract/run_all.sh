@@ -147,15 +147,8 @@ if ! build_server_exe; then
 fi
 echo "[bootstrap] server_exe=${SERVER_EXE}"
 
-if ! MCP_TOKEN="$(
-  harness_mint_admin_token "$SERVER_EXE" "$PORT" "$BASE_PATH" \
-    "$HARNESS_ADMIN_AGENT"
-)"; then
-  echo "FAIL: failed to mint contract harness admin token" >&2
-  exit 1
-fi
-if [[ -z "$MCP_TOKEN" ]]; then
-  echo "FAIL: contract harness admin token is empty" >&2
+if ! MCP_TOKEN="$(harness_issue_operator_pat "$SERVER_EXE" "$PORT" "$BASE_PATH")"; then
+  echo "FAIL: failed to issue the contract harness operator PAT" >&2
   exit 1
 fi
 export MCP_TOKEN

@@ -29,6 +29,6 @@ val sink : t -> Agent_core.Agent.checkpoint_sink
 
 val with_dispatch :
   t -> (unit -> ('a, Agent_core.Error.t) result) -> ('a, Agent_core.Error.t) result
-(** A failed input capture refuses dispatch. Flush a deferred write on failure
-    or cancellation. A successful dispatch hands the closing write to turn
-    finalization. *)
+(** A failed input capture refuses dispatch. On leaving the dispatch scope,
+    attempt to persist its latest deferred checkpoint. A successful yield may
+    still carry tool results that the separate closing write has yet to record. *)

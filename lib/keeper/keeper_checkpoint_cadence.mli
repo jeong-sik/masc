@@ -4,7 +4,7 @@
     should perform a durable store write or skip a redundant write while
     preserving crash-recovery, retry, and outbox-settlement invariants.
 
-    Turn-closing [finalize] writes live outside this sink and always persist. *)
+    Turn-closing writes belong to the finalizer. *)
 
 type skip_reason =
   | Context_only_after_persisted_messages
@@ -65,8 +65,8 @@ val observe_assistant_stop_reason :
     - The first [After_tool_results_appended] of a turn (or after a pacing
       reset) always returns [Persist]; subsequent ones require at least
       [min_interval_sec] seconds since the previous mid-turn tool/context save,
-      and skipped saves are retained for {!take_deferred} so an error return or
-      cancellation can flush them before resume. *)
+      and skipped saves are retained for {!take_deferred} until the next
+      successful write or the end of dispatch. *)
 val decide :
   state ->
   stage:Agent_core.Agent.checkpoint_stage ->
@@ -85,8 +85,8 @@ val record_persisted :
   now_s:float ->
   unit
 
-(** Take and clear the newest checkpoint skipped by interval pacing, if any, so
-    an error path can flush committed tool rounds before returning. *)
+(** Take and clear the newest checkpoint skipped by interval pacing, if any,
+    for the dispatch scope's final write. *)
 val take_deferred :
   state -> (Agent_core.Agent.checkpoint_stage * Agent_core.Checkpoint.t) option
 

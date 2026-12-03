@@ -97,18 +97,16 @@ let operation stmt =
           |> Result.map_error (fun detail -> Integrity_error detail))
       (Ok ()) ["started_at", started_at; "completed_at", completed_at] in
     let* state =
-      let* name = Operation.State_name.of_wire state_name
-        |> Result.map_error (fun _ -> Integrity_error (Printf.sprintf "unknown state %S" state_name)) in
-      match name with
-      | Operation.State_name.Queued -> Ok Operation.Queued
-      | Operation.State_name.Running ->
+      match state_name with
+      | "queued" -> Ok Operation.Queued
+      | "running" ->
         let* started_at = required_option "started_at" started_at in
         Ok (Operation.Running { started_at })
-      | Operation.State_name.Succeeded ->
+      | "succeeded" ->
         let* completed_at = required_option "completed_at" completed_at in
         let* outcome_ref = required_option "outcome_ref" outcome_ref in
         Ok (Operation.Succeeded { completed_at; outcome_ref })
-      | Operation.State_name.Failed ->
+      | "failed" ->
         let* completed_at = required_option "completed_at" completed_at in
         let* kind = required_option "failure_kind" failure_kind in
         let* kind =
@@ -121,9 +119,10 @@ let operation stmt =
              { completed_at
              ; failure = { kind; detail; outcome_ref }
              })
-      | Operation.State_name.Cancelled ->
+      | "cancelled" ->
         let* completed_at = required_option "completed_at" completed_at in
         Ok (Operation.Cancelled { completed_at })
+      | value -> Error (Integrity_error (Printf.sprintf "unknown state %S" value))
     in
     Ok
       { Operation.operation_id

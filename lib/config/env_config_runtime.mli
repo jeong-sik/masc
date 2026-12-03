@@ -131,6 +131,10 @@ module Tools : sig
       [Ok None]. A value that is not an http or https URL with a host, or that
       carries userinfo, is [Error], saying why without naming the setting. *)
 
+  val hosted_web_search_url_configured : string -> (string option, string) result
+  (** A hosted provider's HTTP base may contain a port and a path prefix.
+      It cannot contain a query or fragment because callers append a path. *)
+
   val searxng_url_configured : string -> (string option, string) result
   (** {!http_url_configured}, for a [web_search.searxng_url] value.
       runtime.toml validation and {!searxng_base_url} both decide by this. *)

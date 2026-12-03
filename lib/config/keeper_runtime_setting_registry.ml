@@ -147,7 +147,7 @@ let web_search_address_setting provider =
     ~meaning:(fun text ->
       Result.map
         (fun (_ : string option) -> ())
-        (Env_config_runtime.Tools.http_url_configured text))
+        (Env_config_runtime.Tools.hosted_web_search_url_configured text))
     ~effective:
       (Reader
          (fun () ->

@@ -57,8 +57,8 @@ https_port = 8938
 control_command_timeout_sec = 5.0
 
 [web_search]
-# Where each hosted search provider's API answers: scheme, host and any port.
-# masc adds the API path. A provider whose address is missing here fails only
+# Use an HTTP(S) base with an optional port and path prefix. Omit queries and
+# fragments so masc can append the API path. A missing address fails only
 # when a search reaches it, with the key it lacks in the error. Point one at a
 # proxy by changing its address. Brave's web search and LLM context share
 # brave_url.

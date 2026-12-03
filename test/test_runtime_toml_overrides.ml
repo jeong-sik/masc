@@ -356,11 +356,28 @@ let test_a_search_address_drops_trailing_slashes_and_refuses_a_bad_url () =
     | Ok (_ : string option) -> failf "%s was accepted" label
     | Error detail -> check bool (label ^ " names " ^ key) true (String_util.contains_substring detail key)
   in
-  check (result (option string) string) "trailing slashes are dropped"
-    (Ok (Some "https://proxy.example/tavily"))
-    (configured "https://proxy.example/tavily//");
+  check (result (option string) string) "port and path prefix survive normalization"
+    (Ok (Some "https://proxy.example:8443/tavily"))
+    (configured "https://proxy.example:8443/tavily//");
   check (result (option string) string) "blank is unset" (Ok None) (configured "  ");
   names_the_key "a non-http scheme" (configured "ftp://proxy.example");
+  let proxy_base = "https://proxy.example:8443/tavily" in
+  let validate_setting =
+    match Keeper_runtime_setting_registry.find_by_toml_key key with
+    | Some { value_meaning = Some validate; _ } -> validate
+    | Some _ | None -> failf "%s is missing its URL validator" key
+  in
+  check (result unit string) "TOML validation accepts a port and path prefix"
+    (Ok ()) (validate_setting proxy_base);
+  List.iter
+    (fun suffix ->
+       let base = proxy_base ^ suffix in
+       names_the_key "a query or fragment" (configured base);
+       check (result unit string) "TOML validation refuses a query or fragment"
+         (Error "must not contain a query or fragment") (validate_setting base);
+       check (result (option string) string) "SearXNG retains its URL rules"
+         (Ok (Some base)) (Env_config_runtime.Tools.searxng_url_configured base))
+    [ "?region=eu"; "#search"; "?"; "#" ];
   let with_userinfo = configured "https://operator:hunter2@proxy.example" in
   names_the_key "userinfo" with_userinfo;
   match with_userinfo with

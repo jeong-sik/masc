@@ -18,13 +18,14 @@ let reasoning ?summary ?full ?encrypted id = `Assoc
    @ (match encrypted with None->[]|Some value->["encrypted_content",`String value]))
 let call=`Assoc["type",`String "function_call";"id",`String "call-item";"call_id",`String "call"
   ;"name",`String "lookup";"arguments",`String "{}"]
-let wire output=`Assoc["id",`String "response";"model",`String "fixture";"status",`String "completed"
+let response_id = `String "response"
+let wire output=`Assoc["id",response_id;"model",`String "fixture";"status",`String "completed"
   ;"output",`List output]
 let feed (state,acc) event json =
   let events,_=Stream.responses_sse_to_events state (Some event) (Yojson.Safe.to_string json) in
   List.iter(Acc.accumulate_event acc)events
 let start () = let s=Stream.create_openai_stream_state(),Acc.create_stream_acc() in
-  feed s "response.created" (`Assoc["response",`Assoc["id",`String "response";"model",`String "fixture"]]);s
+  feed s "response.created" (`Assoc["response",`Assoc["id",response_id;"model",`String "fixture"]]);s
 let delta ?(output=0) ?(index=0) ?id s channel text =
   let event,index_key=match channel with `Full->"response.reasoning_text.delta","content_index"
     | `Summary->"response.reasoning_summary_text.delta","summary_index" in
@@ -32,7 +33,7 @@ let delta ?(output=0) ?(index=0) ?id s channel text =
     @ match id with None->[]|Some id->["item_id",`String id]))
 let done_item s index item=feed s "response.output_item.done" (`Assoc["output_index",`Int index;"item",item])
 let terminal s output=feed s "response.completed" (`Assoc["response",wire output])
-let omitted s=feed s "response.completed" (`Assoc["response",`Assoc["status",`String "completed"]])
+let omitted s=feed s "response.completed" (`Assoc["response",`Assoc["id",response_id;"status",`String "completed"]])
 let result (_,acc)=match Acc.finalize_stream_acc acc with
   | Ok response->response | Error _->Alcotest.fail "actual canonical stream failed"
 let fails s=match Acc.finalize_stream_acc(snd s)with

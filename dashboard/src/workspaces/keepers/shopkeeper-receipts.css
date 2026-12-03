@@ -1,0 +1,121 @@
+.kp-shopkeeper-trigger {
+  display: inline-flex;
+  gap: var(--sp-3);
+  align-items: center;
+  padding: var(--sp-1) var(--sp-3) var(--sp-1) 0;
+  background: transparent;
+  color: var(--fg-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font: inherit;
+  text-align: start;
+}
+
+.kp-shopkeeper-trigger strong,
+.kp-shopkeeper-trigger small {
+  display: block;
+}
+
+.kp-shopkeeper-trigger small { color: var(--brass-1); }
+.kp-shopkeeper-trigger:hover small { text-decoration: underline; }
+.kp-shopkeeper-trigger:focus-visible { outline: 2px solid var(--brass-1); }
+
+.kp-shopkeeper-wall {
+  display: block;
+  inline-size: 4.75rem;
+  block-size: 5.25rem;
+  object-fit: contain;
+}
+
+.kp-shop-receipt-book {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-3);
+  padding-block: var(--sp-3);
+}
+
+.kp-shop-receipt-picker { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
+.kp-shop-receipt-picker select { inline-size: auto; }
+
+.kp-shop-receipt-paper {
+  box-sizing: border-box;
+  position: relative;
+  inline-size: min(100%, 25rem);
+  padding: clamp(1rem, 4%, 1.5rem);
+  background: linear-gradient(105deg, #f5eedb, #e9ddbf);
+  color: #3f3327;
+  border-block-start: 3px double #927354;
+  border-block-end: 1px solid #b79f7a;
+  font-family: var(--font-mono);
+  box-shadow: 0 7px 13px rgb(0 0 0 / 23%);
+  overflow-wrap: anywhere;
+}
+
+.kp-shop-receipt-paper header,
+.kp-shop-receipt-sale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.kp-shop-receipt-paper h4 {
+  margin: 0;
+  color: inherit;
+  font: 600 1.35rem / 1.25 Georgia, var(--font-sans);
+}
+
+.kp-shop-receipt-paper header > span { font-size: .75rem; }
+
+.kp-shop-receipt-details {
+  margin: var(--sp-2) 0 var(--sp-3);
+  font-size: .75rem;
+  line-height: 1.5;
+}
+
+.kp-shop-receipt-sale {
+  padding-block: var(--sp-2);
+  border-block: 1px dashed #988264;
+  font-size: .95rem;
+}
+
+.kp-shop-receipt-print {
+  margin: var(--sp-3) 0 0;
+  text-align: center;
+}
+
+.kp-shop-receipt-press {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.kp-shop-receipt-ink {
+  display: block;
+  inline-size: min(62%, 11rem);
+  aspect-ratio: 1;
+  background: url('../../assets/candle/shopkeeper-receipt.webp') no-repeat;
+  background-size: 300% 200%;
+  filter: brightness(1.12);
+  mix-blend-mode: multiply;
+}
+
+.kp-shop-receipt-ink[data-slot="head"] { background-position: 0 0; }
+.kp-shop-receipt-ink[data-slot="face"] { background-position: 50% 0; }
+.kp-shop-receipt-ink[data-slot="neck"] { background-position: 100% 0; }
+.kp-shop-receipt-ink[data-slot="hand"] { background-position: 0 100%; }
+.kp-shop-receipt-ink[data-slot="back"] { background-position: 50% 100%; }
+.kp-shop-receipt-ink[data-slot="base"] { background-position: 100% 100%; }
+
+.kp-shop-receipt-press .kp-shop-item-mark {
+  inline-size: min(21%, 3.75rem);
+  margin-block-end: 8%;
+}
+
+.kp-shop-receipt-print figcaption {
+  margin-block-start: var(--sp-2);
+  font: .8rem / 1.55 Georgia, var(--font-sans);
+  color: #584735;
+}

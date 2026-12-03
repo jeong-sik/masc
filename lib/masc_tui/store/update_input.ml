@@ -1814,6 +1814,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                 | Some _ | None -> (m, []))
             | Nav.Keepers -> (
                 match printable_char with
+                | Some "%" -> Update_actions.toggle_shop_receipts m
                 | Some "A"
                   when (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
                        && Option.is_some (Model.selected_keeper_name m)

@@ -1,4 +1,5 @@
 module Operation_id = Keeper_operation_id
+module Laws = Keeper_chat_operation_reducer_laws
 
 type failure_kind =
   | Interrupted_by_restart
@@ -10,16 +11,38 @@ type failure_kind =
   | Turn_invariant
   | Delivery_failed
 
-let all_failure_kinds =
-  [ Interrupted_by_restart
-  ; Turn_cancelled
-  ; Turn_exception
-  ; Store_unavailable
-  ; No_queued_operation
-  ; Invalid_input
-  ; Turn_invariant
-  ; Delivery_failed
-  ]
+let failure_kind_of_laws = function
+  | Laws.Fk_interrupted_by_restart -> Interrupted_by_restart
+  | Laws.Fk_turn_cancelled -> Turn_cancelled
+  | Laws.Fk_turn_exception -> Turn_exception
+  | Laws.Fk_store_unavailable -> Store_unavailable
+  | Laws.Fk_no_queued_operation -> No_queued_operation
+  | Laws.Fk_invalid_input -> Invalid_input
+  | Laws.Fk_turn_invariant -> Turn_invariant
+  | Laws.Fk_delivery_failed -> Delivery_failed
+;;
+
+let failure_kind_to_laws = function
+  | Interrupted_by_restart -> Laws.Fk_interrupted_by_restart
+  | Turn_cancelled -> Laws.Fk_turn_cancelled
+  | Turn_exception -> Laws.Fk_turn_exception
+  | Store_unavailable -> Laws.Fk_store_unavailable
+  | No_queued_operation -> Laws.Fk_no_queued_operation
+  | Invalid_input -> Laws.Fk_invalid_input
+  | Turn_invariant -> Laws.Fk_turn_invariant
+  | Delivery_failed -> Laws.Fk_delivery_failed
+;;
+
+let all_failure_kinds = List.map failure_kind_of_laws Laws.all_failure_kinds
+
+let () =
+  assert (List.length all_failure_kinds = 8);
+  List.iter
+    (fun kind -> assert (failure_kind_of_laws (failure_kind_to_laws kind) = kind))
+    all_failure_kinds;
+  List.iter
+    (fun lk -> assert (failure_kind_to_laws (failure_kind_of_laws lk) = lk))
+    Laws.all_failure_kinds
 ;;
 
 let failure_kind_to_string = function
@@ -120,10 +143,15 @@ let state_to_string = function
   | Cancelled _ -> "cancelled"
 ;;
 
-let is_terminal = function
-  | Succeeded _ | Failed _ | Cancelled _ -> true
-  | Queued | Running _ -> false
+let state_to_laws = function
+  | Queued -> Laws.St_queued
+  | Running _ -> Laws.St_running
+  | Succeeded _ -> Laws.St_succeeded
+  | Failed _ -> Laws.St_failed
+  | Cancelled _ -> Laws.St_cancelled
 ;;
+
+let is_terminal state = Laws.is_terminal (state_to_laws state)
 
 let state_fields ~failure_fields operation =
   ("state", `String (State_name.to_wire (state_name operation.state)))

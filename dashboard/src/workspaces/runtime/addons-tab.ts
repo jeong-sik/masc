@@ -36,6 +36,7 @@ import {
   expectWireRecord,
 } from '../../lib/wire-decode'
 import { pushShellToast } from '../../shell/shell-state'
+import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, type PackagePreview } from './addon-attach'
 import { AddonConfigurationPanel, decodeLaneAddonConfiguration } from './addon-configuration'
 import { actionSchemaOf, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
 import { isActiveMusicLane, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
@@ -132,12 +133,6 @@ interface PackageCatalogPayload {
   )[]
 }
 
-interface PackagePreviewPayload {
-  readonly manifest_path: string
-  readonly package: { readonly title: string; readonly revision: string }
-  readonly execution: { readonly kind: string; readonly image_name?: string }
-}
-
 type BrowserLaneState =
   | { readonly kind: 'loading' }
   | { readonly kind: 'unattached_503'; readonly reason: string }
@@ -163,7 +158,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setSelectedId(null)
   }, [props.entityId])
   const [catalog, setCatalog] = useState<PackageCatalogPayload | null>(null)
-  const [preview, setPreview] = useState<PackagePreviewPayload | null>(null)
+  const [preview, setPreview] = useState<PackagePreview | null>(null)
   const [attachRunId, setAttachRunId] = useState('default')
   // `showPast` is derived on every render: a user toggle is an override that
   // lasts only while the same installation address stays open. The address
@@ -198,6 +193,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const addressedRetained = addressedRows.length > 0 ? addressedRows.every((i) => i.runtime_presence !== 'live') : undefined
   const showPast = pastOverride ?? addressedRetained ?? false
   const setShowPast = (next: boolean) => setPastOverride(next)
+  const [bindingText, setBindingText] = useState(EMPTY_BINDING_TEXT)
   const askPromptId = useId()
   const [askAnswersByKey, setAskAnswersByKey] = useState<Readonly<Record<string, string>>>({})
   const [banner, setBanner] = useState<{ kind: 'err'; text: string } | null>(null)
@@ -380,12 +376,15 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const ctrl = new AbortController()
     previewAbortRef.current = ctrl
     const startEpoch = currentSessionEpoch()
-    const res = await apiGet<PackagePreviewPayload>(
+    const res = await apiGet<PackagePreview>(
       `/api/v1/lane-addons/package-preview?manifest_path=${encodeURIComponent(manifestPath)}`,
-      { signal: ctrl.signal },
+      { signal: ctrl.signal, decode: decodePackagePreview },
     )
     if (!mountedRef.current || !isEpochCurrent(startEpoch) || ctrl.signal.aborted) return
-    if (res.ok) setPreview(res.value)
+    if (res.ok) {
+      setPreview(res.value)
+      setBindingText(EMPTY_BINDING_TEXT)
+    }
     else if (res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
       setBanner({ kind: 'err', text: `미리보기 실패: ${res.error.message}` })
     }
@@ -393,11 +392,16 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const handleAttach = async (manifestPath: string) => {
     if (!hasAdminAddonAccess()) return
+    const parsed = parseBindingText(bindingText)
+    if (parsed.kind === 'invalid') {
+      setBanner({ kind: 'err', text: `binding JSON 오류: ${parsed.reason}` })
+      return
+    }
     const startEpoch = currentSessionEpoch()
     const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/attach', {
       manifest_path: manifestPath,
       run_id: attachRunId.trim() || 'default',
-      binding: {},
+      binding: parsed.binding,
     })
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     if (!res.ok) {
@@ -790,6 +794,23 @@ export function AddonsTab(props: WorkspaceViewProps) {
               <div style=${{ fontSize: 'var(--fs-12)', fontWeight: 600 }}>${preview.package.title} (${preview.execution.kind})</div>
               ${canAdminAddons
                 ? html`
+                    <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
+                      <span>binding (JSON)</span>
+                      <textarea
+                        rows=${4}
+                        class="mono"
+                        data-testid="addon-attach-binding"
+                        value=${bindingText}
+                        onInput=${(e: Event) => setBindingText((e.target as HTMLTextAreaElement).value)}
+                        style=${{ padding: 'var(--sp-2)', fontSize: 'var(--fs-11)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)' }}
+                      />
+                    </label>
+                    ${preview.package.binding_schema !== null && html`
+                      <details>
+                        <summary style=${{ fontSize: 'var(--fs-12)', cursor: 'pointer' }}>binding_schema</summary>
+                        <pre class="mono" style=${{ margin: 0, maxHeight: '320px', overflow: 'auto', padding: 'var(--sp-2)', fontSize: 'var(--fs-11)', background: 'var(--bg-0)', borderRadius: 'var(--radius-sm)' }}>${JSON.stringify(preview.package.binding_schema, null, 2)}</pre>
+                      </details>
+                    `}
                     <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
                       <input
                         type="text"

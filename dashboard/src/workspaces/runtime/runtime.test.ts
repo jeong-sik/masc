@@ -1819,6 +1819,92 @@ describe('workspaces/runtime', () => {
     ac.abort()
   })
 
+  it('attaches a previewed package with the binding written in its input, starting again from no sources for each preview, and sends nothing for text that is not a JSON object (#56654)', async () => {
+    const attachBodies: Record<string, unknown>[] = []
+    let addonsRead = false
+    const manifestPath = '/w/.masc/packages/workspace-curator-0.1.7/lane.toml'
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (init?.method === 'POST' && url === '/api/v1/lane-addons/attach') {
+        attachBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+        return jsonResponse({ instance_id: 'i-new' })
+      }
+      if (url.startsWith('/api/v1/lane-addons/package-catalog')) {
+        return jsonResponse({
+          directory: '/w/.masc/packages',
+          parent: null,
+          entries: [{ kind: 'package', manifest_path: manifestPath, title: 'Workspace curator', revision: '0.1.7', description: null }],
+        })
+      }
+      if (url.startsWith('/api/v1/lane-addons/package-preview')) {
+        return jsonResponse({
+          manifest_path: manifestPath,
+          package: { title: 'Workspace curator', revision: '0.1.7', binding_schema: { type: 'object', required: ['sources'] } },
+          execution: { kind: 'container', image_name: 'masc-lane-workspace-curator:0.1.7' },
+        })
+      }
+      if (url === '/api/v1/lane-addons') {
+        addonsRead = true
+        return jsonResponse({ configuration: null, instances: [], rows: [], coverage: [] })
+      }
+      if (url.startsWith('/api/v1/lane-addons')) {
+        return jsonResponse({ configuration: null, instances: [], rows: [], coverage: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) {
+        return jsonResponse({ ok: false, error: 'not attached' }, 503)
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(
+      html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    // The mount pass clears the catalog; open it after that pass has read the instances.
+    await vi.waitFor(() => expect(addonsRead).toBe(true))
+    await flushUi(10)
+    const button = (text: string) => vi.waitFor(() => {
+      const buttons = Array.from(container.querySelectorAll('button'))
+      const found = buttons.find((b) => b.textContent?.trim() === text)
+      expect(found, `"${text}" button among ${JSON.stringify(buttons.map((b) => b.textContent?.trim()))}`).toBeInstanceOf(HTMLButtonElement)
+      return found as HTMLButtonElement
+    })
+    const bindingInput = () => vi.waitFor(() => {
+      const found = container.querySelector('[data-testid="addon-attach-binding"]')
+      expect(found).toBeInstanceOf(HTMLTextAreaElement)
+      return found as HTMLTextAreaElement
+    })
+    const write = async (input: HTMLTextAreaElement, text: string) => {
+      input.value = text
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await flushUi(10)
+    }
+
+    ;(await button('패키지 탐색')).click()
+    ;(await button('미리보기')).click()
+    await write(await bindingInput(), '{"sources": [')
+    ;(await button('Attach')).click()
+    await flushUi(30)
+    await write(await bindingInput(), '[]')
+    ;(await button('Attach')).click()
+    await flushUi(30)
+    expect(attachBodies).toEqual([])
+
+    await write(await bindingInput(), '{"sources": [], "language": "ko"}')
+    ;(await button('Attach')).click()
+    await vi.waitFor(() => expect(attachBodies).toHaveLength(1))
+    // A completed Attach closes the preview; the next one opens a fresh preview.
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-attach-binding"]')).toBeNull())
+
+    ;(await button('미리보기')).click()
+    ;(await button('Attach')).click()
+    await vi.waitFor(() => expect(attachBodies).toHaveLength(2))
+    expect(attachBodies).toEqual([
+      { manifest_path: manifestPath, run_id: 'default', binding: { sources: [], language: 'ko' } },
+      { manifest_path: manifestPath, run_id: 'default', binding: { sources: [] } },
+    ])
+  })
+
   it('paces metric retries by the server floor and increasing local backoff until the account changes', async () => {
     setObserverSseInstanceId(observerHeaders['x-masc-sse-instance-id'])
     const fetchImpl = vi.fn<typeof fetch>()

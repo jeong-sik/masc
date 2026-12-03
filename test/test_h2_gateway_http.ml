@@ -735,6 +735,20 @@ let test_goal_tree_bound_read_bypasses_stale_cache () =
       check_view "/api/v1/dashboard/goals?view=pulse" ~has_history:false;
       check_view "/api/v1/dashboard/goals" ~has_history:true;
       check_view (target base ^ "&view=pulse") ~has_history:false;
+      let check_work path =
+        let code, _, body = request_with_headers ~token:reader ~meth:`GET client path in
+        check int "Work tree accepted" 200 code;
+        let open Yojson.Safe.Util in
+        let json = Yojson.Safe.from_string body in
+        let row = List.find (fun r -> member "id" r = `String goal.id) (to_list (member "tree" json)) in
+        check bool "Work tree returns the selected Goal's proof" true (List.mem_assoc "verification" (to_assoc row));
+        check bool "Work tree omits lifecycle history" false (List.mem_assoc "goal_history" (to_assoc json))
+      in
+      check_work "/api/v1/dashboard/goals?view=work";
+      check_work (target base ^ "&view=work");
+      let wrong_workspace, _, _ = request_with_headers ~token:reader ~meth:`GET client
+        (target (base ^ "-elsewhere") ^ "&view=work") in
+      check int "Work tree refuses a foreign workspace" 409 wrong_workspace;
       let foreign, _, _ = request_with_headers ~token:reader ~meth:`GET client
         (target (base ^ "-elsewhere") ^ "&view=pulse") in
       check int "summary refuses a foreign workspace" 409 foreign;

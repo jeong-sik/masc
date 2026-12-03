@@ -171,7 +171,7 @@ function decodeVerificationList(raw: unknown): VerificationListRead {
 
 function refreshGoalList(reason: FetchReason) {
   return resourceCache.fetch<GoalListRead>(goalListKey, async (signal) => {
-    const tree = await apiGet('/api/v1/dashboard/goals', { signal, decode: (raw) => decodeGoalList(raw, 'tree') })
+    const tree = await apiGet('/api/v1/dashboard/goals?view=work', { signal, decode: (raw) => decodeGoalList(raw, 'tree') })
     if (tree.ok || signal.aborted || tree.error.kind === 'epoch_stale') return tree
     return apiGet('/api/v1/dashboard/planning', { signal, decode: (raw) => decodeGoalList(raw, 'goals') })
   }, { ttlMs: 10_000, topics: goalTopics, reason })

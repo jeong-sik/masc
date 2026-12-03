@@ -160,6 +160,8 @@ val dashboard_goals_tree_http_json :
 
 val direct_pulse_goals_payload : scope:Mcp_server.workspace_scope -> accept_encoding:string option ->
   (Yojson.Safe.t * string * (string * string) list, Yojson.Safe.t) result
+val direct_work_goals_payload : scope:Mcp_server.workspace_scope -> accept_encoding:string option ->
+  (Yojson.Safe.t * string * (string * string) list, Yojson.Safe.t) result
 val direct_goals_tree_payload : scope:Mcp_server.workspace_scope -> accept_encoding:string option ->
   (Yojson.Safe.t * string * (string * string) list, Yojson.Safe.t) result
 (** Generate, serialize and encode a fresh Goal tree on the CPU pool. Concurrent
@@ -171,6 +173,7 @@ val goal_cache_scope : config:Workspace.config -> string
 (** Cache scope including the current canonical Goal store root. *)
 
 val cached_pulse_goals_payload : config:Workspace.config -> Dashboard_cache.cached_payload
+val cached_work_goals_payload : config:Workspace.config -> Dashboard_cache.cached_payload
 val cached_goals_tree_payload :
   config:Workspace.config -> Dashboard_cache.cached_payload
 (** The goals tree as a cached read. Its key names the goal projection

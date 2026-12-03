@@ -882,6 +882,7 @@ let add_routes ~sw ~clock router =
          let config = scope.config in
          let cached, fresh = match Server_utils.query_param req "view" with
            | Some "pulse" -> cached_pulse_goals_payload, direct_pulse_goals_payload
+           | Some "work" -> cached_work_goals_payload, direct_work_goals_payload
            | Some _ | None -> cached_goals_tree_payload, direct_goals_tree_payload in
          match Server_auth.validate_read_workspace_precondition ~config req with
          | Ok Server_auth.Workspace_read_unbound ->

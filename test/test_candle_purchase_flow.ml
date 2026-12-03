@@ -634,25 +634,20 @@ let test_keeper_dispatch_and_mcp_use_trusted_self () =
     Fs_compat.save_file
       meta_path
       (Yojson.Safe.to_string (Keeper_meta_json.meta_to_json stored_meta));
-    let token =
-      match
-        Auth.create_token config.base_path ~agent_name:"keeper-a" ~role:Masc_domain.Worker
-      with
-      | Ok (token, _) -> token
-      | Error error -> fail (Masc_domain.masc_error_to_string error)
-    in
+    let keeper_a = Masc_test_deps.gate_principal "keeper-a" in
     let state = Mcp_server_eio.For_testing.create_state ~base_path:config.base_path () in
-    let mcp ?auth_token args =
+    (* A Worker no Keeper owns: it may name a Keeper, not hold its wallet. *)
+    let mcp ?(bearer = Masc_test_deps.gate_principal "unbound-caller") args =
       Mcp_server_eio.execute_tool_eio
         ~sw
         ~clock:(Eio.Stdenv.clock env)
         ~workspace_scope:(Mcp_server.workspace_scope state)
-        ~bearer:(Masc_test_deps.door_bearer ~base_path:config.base_path auth_token)
+        ~bearer
         state
         ~name:"keeper_candle_balance"
         ~arguments:args
     in
-    let own = mcp ~auth_token:token (`Assoc []) in
+    let own = mcp ~bearer:keeper_a (`Assoc []) in
     check
       bool
       ("authenticated Keeper reaches Candle: " ^ Tool_result.message own)
@@ -669,7 +664,7 @@ let test_keeper_dispatch_and_mcp_use_trusted_self () =
       "a self-declared name cannot select a wallet"
       false
       (Tool_result.is_success spoof);
-    let other = mcp ~auth_token:token (`Assoc [ "keeper", `String "keeper-b" ]) in
+    let other = mcp ~bearer:keeper_a (`Assoc [ "keeper", `String "keeper-b" ]) in
     check
       bool
       "wallet targets are not accepted arguments"

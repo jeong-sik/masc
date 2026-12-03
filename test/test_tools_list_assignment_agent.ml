@@ -1,5 +1,5 @@
 (* tools/list records a tool assignment for the caller. The caller is the
-   verified credential's owner, the name tools/call looks the assignment up
+   admitted credential's owner, the name tools/call looks the assignment up
    by; the bearer is a secret and never reaches the telemetry files. *)
 
 open Alcotest
@@ -20,7 +20,7 @@ let remove_tree path =
 
 (* The telemetry store follows MASC_BASE_PATH, so the workspace and the store
    share one temporary directory. *)
-let with_workspace ~auth f =
+let with_workspace f =
   let base_path = Filename.temp_dir "tools-list-agent-" "" in
   let previous = Sys.getenv_opt "MASC_BASE_PATH" in
   Unix.putenv "MASC_BASE_PATH" base_path;
@@ -36,9 +36,6 @@ let with_workspace ~auth f =
         let clock = Eio.Stdenv.clock env in
         Eio.Switch.run (fun sw ->
           let state = Mcp_eio.For_testing.create_state ~base_path () in
-          if auth then
-            Auth.save_auth_config base_path
-              { Masc_domain.default_auth_config with enabled = true; require_token = true };
           let token =
             match Auth.create_token base_path ~agent_name:"worker1" ~role:Masc_domain.Worker with
             | Ok (token, _) -> token
@@ -47,8 +44,8 @@ let with_workspace ~auth f =
           let list_tools () =
             ignore
               (Mcp_eio.handle_request ~clock ~sw
-                 ~sender:(Masc_test_deps.door_sender ~base_path (Some token))
-                 ~auth_token:token state
+                 ~sender:(Masc_test_deps.principal_of_issued_token ~base_path token)
+                 state
                  {|{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}|})
           in
           f ~base_path ~token list_tools)))
@@ -78,7 +75,7 @@ let contains ~sub text =
   at 0
 
 let test_the_assignment_names_the_credential_owner () =
-  with_workspace ~auth:true (fun ~base_path ~token list_tools ->
+  with_workspace (fun ~base_path ~token list_tools ->
     list_tools ();
     check (list string) "the assignment names the credential's owner" [ "worker1" ]
       (assigned_agents ());
@@ -87,20 +84,10 @@ let test_the_assignment_names_the_credential_owner () =
     check bool "the bearer is in no telemetry file" false
       (List.exists (contains ~sub:token) (file_contents (Filename.concat base_path "data"))))
 
-let test_without_auth_nothing_names_the_bearer () =
-  with_workspace ~auth:false (fun ~base_path ~token list_tools ->
-    list_tools ();
-    check bool "no assignment is keyed by the bearer" false
-      (List.mem token (assigned_agents ()));
-    check bool "the bearer is in no telemetry file" false
-      (List.exists (contains ~sub:token) (file_contents (Filename.concat base_path "data"))))
-
 let () =
   run "tools_list_assignment_agent"
     [ ( "tools/list"
       , [ test_case "the assignment names the credential owner" `Quick
             test_the_assignment_names_the_credential_owner
-        ; test_case "without auth nothing names the bearer" `Quick
-            test_without_auth_nothing_names_the_bearer
         ] )
     ]

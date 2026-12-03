@@ -46,7 +46,7 @@ For example, ask the invited Keeper, “기타 트랙 첫 마디를 읽고 점8�
 | `music_projects` | List the project IDs shared with this Keeper, paging with `next_offset`. |
 | `music_inspect` | Find the current revision, track IDs, PPQ and initial tempo/meter, or WAV frame settings. |
 | `music_read_notes` | Read a page of notes from one track at that revision, including pitch, tick, duration, velocity, channel, tempo and meter. |
-| `music_add_phrase` | Save a batch of notes atomically in an editable part or a new melodic part. Supply either `part_id` or `new_part` with a name and zero-based General MIDI program. |
+| `music_add_phrase` | Save a batch of notes atomically in an editable part or a new part. Supply either `part_id` or `new_part` with a name and a zero-based General MIDI program. For a drum part, supply a name and `percussion: true`. |
 | `music_edit_audio` | Save WAV clip range, gain and fades at the inspected revision. |
 
 Use a new part to arrange over a Guitar Pro score. At 480 PPQ a dotted eighth lasts 360 ticks and an eighth-note triplet lasts 160 ticks. After the Keeper saves, reopen the saved project in the editor to hear the arrangement and export MIDI. If a musician saved another change first, the Keeper receives a conflict and can reread the current version. After a lost write receipt, inspect the project before sending the phrase again.

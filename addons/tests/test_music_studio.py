@@ -184,6 +184,14 @@ process.stdout.write(Buffer.from(new alphaTab.exporter.Gp7Exporter().export(scor
         self.assertEqual(opened["parts"][0]["notes"], notes)
         self.assertEqual(opened["parts"][0]["program"], 33)
         self.assertNotIn(opened["parts"][0]["channel"], opened["tracks"][0]["channels"])
+        drums = self.music("music_add_phrase", **target, revision=opened["revision"],
+                           new_part={"name": "Drums", "percussion": True}, notes=[{**notes[0], "pitch": 36}])
+        self.assertFalse(drums["isError"], drums)
+        drum_id = drums["structuredContent"]["result"]["part_id"]
+        saved = self.editor("open", id=song["id"])
+        kit = next(p for p in saved["parts"] if p["id"] == drum_id)
+        self.assertEqual((kit["channel"], kit["notes"][0]["pitch"]), (9, 36))
+        self.assertNotIn("program", kit)
         self.assertEqual(self.editor("export", id=song["id"], format="original")["data"], gp)
 
     def test_public_observation_omits_private_contents_on_failure(self):

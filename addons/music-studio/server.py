@@ -50,7 +50,7 @@ ACTIONS = {
 READ_NOTES = closed({"project_id": TEXT, "part_id": TEXT, "revision": TEXT, "offset": OFFSET},
                     ["project_id", "part_id", "revision"])
 PHRASE = closed({"project_id": TEXT, "revision": TEXT, "part_id": TEXT,
-                 "new_part": closed({"name": NAME, "program": MIDI_BYTE}),
+                 "new_part": closed({"name": NAME, "program": MIDI_BYTE, "percussion": {"type": "boolean"}}, ["name"]),
                  "notes": {"type": "array", "items": NOTE, "minItems": 1}}, ["project_id", "revision", "notes"])
 
 
@@ -69,7 +69,7 @@ EXPORTS = {
     "music_read_notes": ("read_notes", READ_NOTES,
                          "Read one track's notes in tick order at the inspected revision. Follow next_offset for more notes."),
     "music_add_phrase": ("add_phrase", PHRASE,
-                         "Add MIDI notes in project ticks at the inspected revision. Supply exactly one of part_id or new_part (name and General MIDI program 0–127). For a Guitar Pro score use a new part. On conflict inspect again."),
+                         "Add MIDI notes in project ticks at the inspected revision. Supply exactly one of part_id or new_part (name plus either General MIDI program 0–127 or percussion:true for drums). For a Guitar Pro score use a new part. On conflict inspect again."),
     "music_edit_audio": ("edit_audio", arguments_of("edit_audio"),
                          "Set the edit of a shared WAV at its inspected revision. Frame range is [start_frame,end_frame); fades are in frames and gain in dB."),
 }

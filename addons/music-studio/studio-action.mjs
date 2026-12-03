@@ -67,10 +67,11 @@ function phraseDraft(doc, action) {
     if (doc.kind === 'midi' && doc.id.startsWith('native-')) {
       throw new Error('Save as a Studio project to add a MIDI part to this native MIDI file')
     }
+    const { name, program, percussion = false } = action.new_part
+    if (percussion === (program !== undefined)) throw new Error('Choose a MIDI program for a melodic part or percussion:true for drums')
     const used = new Set([...doc.parts, ...doc.tracks].flatMap(track => track.channels ?? [track.channel]))
-    const channel = Array.from({ length: 16 }, (_, i) => i).find(i => i !== 9 && !used.has(i))
+    const channel = percussion ? 9 : Array.from({ length: 16 }, (_, i) => i).find(i => i !== 9 && !used.has(i))
     if (channel === undefined) throw new Error('All melodic MIDI channels are in use')
-    const { name, program } = action.new_part
     const part = { id: randomUUID(), name, program, channel, notes }
     save.parts = [...doc.parts, part]
     return { save, partId: part.id, count: notes.length }

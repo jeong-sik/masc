@@ -162,26 +162,38 @@ function readMenu(payload: unknown): LaneAddonMenuState {
   }
 }
 
-let startedEpoch: number | null = null
+/**
+ * What the last start saw. Member access is part of it because the top bar
+ * first renders while the session check is still `probing`, and that check
+ * ends in `signed_in` without a new epoch.
+ */
+let started: { readonly epoch: number; readonly member: boolean } | null = null
+let stopObserving: (() => void) | null = null
 
 /**
  * Starts following the Add-on menu for the current session epoch. The read is
  * the same cached `/api/v1/lane-addons` resource the Add-ons tab observes, so
  * the rail adds no request of its own once that tab has loaded. Safe to call
- * on every render; it only (re)subscribes when the epoch changes.
+ * on every render; it only (re)subscribes when the epoch or the session's
+ * member access changes.
  */
 export function startLaneAddonMenu(): void {
   const epoch = sessionEpoch.value
-  if (startedEpoch === epoch) return
-  startedEpoch = epoch
+  const member = canAccessMemberWorkspace(authSession.value)
+  if (started !== null && started.epoch === epoch && started.member === member) return
+  stopObserving?.()
+  stopObserving = null
+  started = { epoch, member }
   publish(LOADING)
-  if (!canAccessMemberWorkspace(authSession.value)) {
+  if (!member) {
     publish({ kind: 'value', groups: [] })
     return
   }
   const observed = resourceCache.observe<unknown>('runtime:lane-addons')
-  const apply = (): void => {
-    const current = observed.value
+  stopObserving = observed.subscribe((current) => {
+    // The cache signal outlives this session observation. The route may
+    // be hidden when the session changes, so check before publishing.
+    if (sessionEpoch.peek() !== epoch || !canAccessMemberWorkspace(authSession.peek())) return
     if (current.kind === 'value') {
       try {
         publish(readMenu(current.data))
@@ -193,9 +205,7 @@ export function startLaneAddonMenu(): void {
     } else {
       publish(LOADING)
     }
-  }
-  apply()
-  observed.subscribe(apply)
+  })
   // Same key, TTL and topics as the Add-ons tab so the two reads coalesce into
   // one request and both follow `lane_addon` invalidations.
   void resourceCache
@@ -211,6 +221,8 @@ export function startLaneAddonMenu(): void {
 
 /** Test seam: forget the followed epoch so the next start re-reads. */
 export function resetLaneAddonMenuForTests(): void {
-  startedEpoch = null
+  stopObserving?.()
+  stopObserving = null
+  started = null
   publish(LOADING)
 }

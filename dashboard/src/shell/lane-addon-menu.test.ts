@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resourceCache, sessionEpoch } from '../core'
-import { authSession } from '../core/auth'
+import { authSession, bootstrapAuthSession } from '../core/auth'
 import { makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
 import {
   LANE_ADDON_CATEGORIES,
@@ -18,7 +18,7 @@ const declaration = (overrides: Record<string, unknown>) => ({
   enabled: true,
   instance_id: 'inst',
   title: 'Add-on',
-  application: { kind: 'valid' },
+  application: { kind: 'applied', instance_id: 'inst' },
   ...overrides,
 })
 
@@ -105,6 +105,72 @@ describe('startLaneAddonMenu', () => {
     startLaneAddonMenu()
     expect(laneAddonMenu.value.kind).toBe('value')
     expect(spy).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads the menu once the session check that was still probing ends in the same epoch', async () => {
+    // The top bar first renders while the session check is still probing, and
+    // probing -> signed_in keeps the epoch. A reload on #/runtime/addons lost
+    // the menu this way on 0.83.28 (#56660).
+    authSession.value = { kind: 'probing' }
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          configuration: {
+            directory: '/x',
+            complete: true,
+            issues: [],
+            declarations: [declaration({ id: 'memory', ui_category: 'memory_judgment' })],
+          },
+          instances: [],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    )
+    startLaneAddonMenu()
+    expect(spy).not.toHaveBeenCalled()
+    expect(laneAddonMenu.value).toEqual({ kind: 'value', groups: [] })
+
+    const epoch = sessionEpoch.value
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    startLaneAddonMenu()
+    expect(sessionEpoch.value).toBe(epoch)
+    await vi.waitFor(() => {
+      expect(laneAddonMenu.value.groups.map((g) => g.category)).toEqual(['memory_judgment'])
+    })
+    expect(spy).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the menu empty when a member read finishes after the session becomes unavailable', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const epoch = sessionEpoch.value
+    let finishRead!: (response: Response) => void
+    const response = new Promise<Response>((resolve) => { finishRead = resolve })
+    const fetchAddons = vi.spyOn(globalThis, 'fetch').mockReturnValue(response)
+    startLaneAddonMenu()
+    expect(fetchAddons).toHaveBeenCalledTimes(1)
+
+    await bootstrapAuthSession({ fetchImpl: vi.fn().mockResolvedValue(new Response(null, { status: 503 })) })
+    expect(authSession.value.kind).toBe('unavailable')
+    expect(sessionEpoch.value).toBe(epoch)
+    startLaneAddonMenu()
+
+    finishRead(new Response(
+      JSON.stringify({
+        configuration: {
+          directory: '/x',
+          complete: true,
+          issues: [],
+          declarations: [declaration({ id: 'memory', ui_category: 'memory_judgment' })],
+        },
+        instances: [],
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ))
+    await vi.waitFor(() => {
+      expect(resourceCache.peek('runtime:lane-addons')?.kind).toBe('value')
+    })
+    expect(laneAddonMenu.value).toEqual({ kind: 'value', groups: [] })
+    expect(fetchAddons).toHaveBeenCalledTimes(1)
   })
 
   it('publishes no groups while signed out without reading the network', () => {

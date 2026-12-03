@@ -75,6 +75,23 @@ let handle_dashboard_link_previews state req reqd body_str =
   with Yojson.Json_error message ->
     respond_error ("invalid json: " ^ message)
 
+let handle_dashboard_link_preview_thumbnail state req reqd =
+  let thumbnail =
+    Option.bind (Server_utils.query_param req "id") (fun id ->
+      Server_dashboard_http_link_preview.dashboard_link_preview_thumbnail ~state ~id)
+  in
+  match thumbnail with
+  | Some (content_type, body) ->
+      Http.Response.bytes ~content_type
+        ~headers:[ "cache-control", "private, max-age=300";
+                   "x-content-type-options", "nosniff";
+                   "cross-origin-resource-policy", "same-origin";
+                   "content-security-policy", "sandbox; default-src 'none'" ]
+        body reqd
+  | None ->
+      Http.Response.json_value ~status:`Not_found ~request:req
+        (`Assoc [ "error", `String "link preview thumbnail unavailable" ]) reqd
+
 let handle_dashboard_task_history state req reqd =
   let task_id =
     match Server_utils.query_param req "task_id" with

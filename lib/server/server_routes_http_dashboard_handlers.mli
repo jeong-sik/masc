@@ -8,6 +8,9 @@ val handle_dashboard_link_previews :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
 (** Handle dashboard link-preview POST bodies. *)
 
+val handle_dashboard_link_preview_thumbnail :
+  Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
+
 val handle_dashboard_task_history :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
 (** Handle dashboard task-history requests. *)

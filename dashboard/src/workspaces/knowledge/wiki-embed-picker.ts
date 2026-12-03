@@ -26,7 +26,7 @@ import {
   PUBLISHED_ARTIFACTS_LIST_KEY,
   readPublishedArtifactsList,
   type ArtifactListBundle,
-} from './artifacts-tab'
+} from './artifact-observations'
 import type { PublishedArtifactItem, WikiPageSummary } from './types'
 
 type EmbedPickerTab = 'wiki' | 'artifact'

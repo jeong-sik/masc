@@ -2,7 +2,19 @@
 
 module Http = Http_server_eio
 
-let escape = Server_oauth_service.html_escape
+let escape value =
+  let buffer = Buffer.create (String.length value) in
+  String.iter
+    (function
+      | '&' -> Buffer.add_string buffer "&amp;"
+      | '<' -> Buffer.add_string buffer "&lt;"
+      | '>' -> Buffer.add_string buffer "&gt;"
+      | '"' -> Buffer.add_string buffer "&quot;"
+      | '\'' -> Buffer.add_string buffer "&#39;"
+      | character -> Buffer.add_char buffer character)
+    value;
+  Buffer.contents buffer
+;;
 
 type completion_signal =
   { ok : bool

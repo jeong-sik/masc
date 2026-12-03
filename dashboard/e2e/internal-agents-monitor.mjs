@@ -131,7 +131,6 @@ const lane = (laneId, label, observed) => ({
 
 // Keyed by path and query exactly as the monitor requests them.
 const answers = new Map([
-  ['/api/v1/dashboard/dev-token', { token: 'fixture-admin-token', actor: 'dashboard', role: 'admin' }],
   ['/api/v1/dashboard/exact-lane-runs?run_kind=exact_output', {
     runs: [librarianSummary, judgeSummary], count: 2, total: 2, has_more: false, generated_at: GENERATED_AT,
   }],

@@ -235,10 +235,7 @@ try {
   await page.route(url => url.pathname.startsWith('/api/'), route => json(route, {}))
   await page.route(url => url.pathname === '/health', route => json(route, {
     account_mode: 'Single_user',
-    auth_methods: { dev_token: true },
-  }))
-  await page.route('**/api/v1/dashboard/dev-token', route => json(route, {
-    token: 'fixture-worker-token', actor: 'dashboard', role: 'worker',
+    auth_methods: {},
   }))
   await page.route(url => url.pathname === '/api/v1/dashboard/shell', route => json(route, {
     auth: { enabled: true, require_token: true, token_valid: true, effective_role: 'worker', effective_admin: false },

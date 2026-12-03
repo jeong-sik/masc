@@ -76,6 +76,7 @@ let question_of args =
 
 type request =
   { question : Lsp_questions.question
+  ; language : Lsp_process_manager.language
   ; raw_path : string
   ; line_index : int
   ; symbol : string
@@ -85,10 +86,11 @@ type request =
 let request_of args =
   let* question = question_of args in
   let* raw_path = required_string args "path" in
+  let* language = Lsp_position.language_of ~path:raw_path in
   let* line_index = required_one_based args "line" in
   let* symbol = required_string args "symbol" in
   let* occurrence = optional_occurrence args in
-  Ok { question; raw_path; line_index; symbol; occurrence }
+  Ok { question; language; raw_path; line_index; symbol; occurrence }
 ;;
 
 (* The Gate stores the call and what it would run. Replay reads the call
@@ -120,21 +122,27 @@ let call_summary request =
     (request.line_index + 1)
 ;;
 
+(* Classed the way Read classes the same refusal of the same path. *)
 let document_refusal ~(meta : Keeper_meta_contract.keeper_meta) ~raw_path = function
   | Document.Refused refusal ->
     let profile_label = Keeper_types_profile.sandbox_profile_to_string meta.sandbox_profile in
-    caller
-      (Keeper_sandbox_read_backend.read_error_to_string
-         (Keeper_sandbox_read_backend.read_error_of_refusal
-            ~profile_label
-            ~visible_path:raw_path
-            refusal))
+    let error =
+      Keeper_sandbox_read_backend.read_error_of_refusal ~profile_label ~visible_path:raw_path refusal
+    in
+    let class_ =
+      match error with
+      | Keeper_sandbox_read_backend.Missing_file _
+      | Keeper_sandbox_read_backend.Not_a_file _
+      | Keeper_sandbox_read_backend.Read_refused _ -> Tool_result.Policy_rejection
+      | Keeper_sandbox_read_backend.Read_failed _ -> Tool_result.Runtime_failure
+    in
+    { class_; message = Keeper_sandbox_read_backend.read_error_to_string error }
   | Document.Read_failed detail ->
     sandbox (Printf.sprintf "%s could not be read in the sandbox: %s" raw_path detail)
 ;;
 
 type prepared =
-  { language : Lsp_process_manager.language
+  { keeper_root : string
   ; document : Lsp_questions.document
   ; root : string
   ; character : int
@@ -144,10 +152,8 @@ type prepared =
    session holds the endpoint lease (D3). The refusals name the path the
    Keeper gave. *)
 let prepare ~endpoint ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta) request =
-  let keeper_root = Keeper_sandbox_remote.workspace_root endpoint in
-  let* language =
-    Lsp_position.language_of ~path:request.raw_path |> Result.map_error caller
-  in
+  (* Spelled as Read spells it, so the open checks the root the same way. *)
+  let keeper_root = Keeper_remote_path.normalize_remote (Keeper_sandbox_remote.workspace_root endpoint) in
   let* lane = Keeper_sandbox_remote_lane.path_lane meta |> Result.map_error sandbox in
   let* path =
     Keeper_remote_path.host_to_remote
@@ -170,7 +176,7 @@ let prepare ~endpoint ~(config : Workspace.config) ~(meta : Keeper_meta_contract
       endpoint
   in
   let* observed =
-    Document.read ~runner ~keeper_root ~path ~language ~question:request.question
+    Document.read ~runner ~keeper_root ~path ~language:request.language ~question:request.question
     |> Result.map_error (document_refusal ~meta ~raw_path:request.raw_path)
   in
   let document = observed.Document.document in
@@ -202,7 +208,7 @@ let prepare ~endpoint ~(config : Workspace.config) ~(meta : Keeper_meta_contract
         (Lsp_project_root.No_project_root { file = document.path; markers })
       |> Result.map_error caller
   in
-  Ok { language; document; root; character }
+  Ok { keeper_root; document; root; character }
 ;;
 
 (* --- the answer ---------------------------------------------------------- *)
@@ -218,19 +224,14 @@ let below ~root path =
 
 (* A definition often lands outside the Keeper's tree -- the standard
    library, an opam package. Saying which side it fell on beats a path the
-   Keeper cannot open and is not told why. The Keeper root is spelled as
-   the endpoint resolves it (the read refuses a root that is not), so a
-   location named below it is inside. Any other location is resolved on the
-   endpoint once, after the session has closed, because the server may name
-   a file through a link. *)
+   Keeper cannot open and is not told why. Read opens the file a name
+   resolves to, so that file decides the side: a link in the tree that
+   leads out is outside, and a link elsewhere that leads in is inside. The
+   names are resolved on the endpoint in one command, after the session has
+   closed. A name that does not resolve is placed as it is spelled. *)
 let placed ~endpoint ~keeper_root (locations : Lsp_questions.location list) =
-  let outside =
-    List.filter_map
-      (fun (location : Lsp_questions.location) ->
-         match below ~root:keeper_root location.path with
-         | Some _ -> None
-         | None -> Some location.path)
-      locations
+  let names =
+    List.map (fun (location : Lsp_questions.location) -> location.path) locations
     |> List.sort_uniq String.compare
   in
   let runner =
@@ -239,21 +240,19 @@ let placed ~endpoint ~keeper_root (locations : Lsp_questions.location list) =
       endpoint
   in
   let resolved, check =
-    match Document.realpaths ~runner outside with
+    match Document.realpaths ~runner names with
     | Ok pairs -> pairs, []
-    | Error detail -> [], [ "outside_check_failed", `String detail ]
+    | Error detail -> [], [ "locations_unresolved", `String detail ]
   in
   let place (location : Lsp_questions.location) =
-    let inside_as =
-      match below ~root:keeper_root location.path with
-      | Some shown -> Some shown
-      | None ->
-        (match List.assoc_opt location.path resolved with
-         | Some (Some real) -> below ~root:keeper_root real
-         | Some None | None -> None)
+    let file =
+      match List.assoc_opt location.path resolved with
+      | Some (Some real) -> real
+      | Some None | None -> location.path
     in
+    let inside_as = below ~root:keeper_root file in
     `Assoc
-      [ "path", `String (Option.value inside_as ~default:location.path)
+      [ "path", `String (Option.value inside_as ~default:file)
       ; "in_workspace", `Bool (Option.is_some inside_as)
       ; "line", `Int (location.line + 1)
       ; "character", `Int (location.character + 1)
@@ -334,8 +333,15 @@ let session_failure ~budget_sec = function
     , sandbox ("the sandbox could not start the language server: " ^ shim_error)
     , Tool_result.Effect_outcome_unknown )
   | Session.Question_failed error ->
+    let class_ =
+      match error with
+      | Lsp_questions.Server
+          (Lsp_workspace_pool.Server_unavailable _ | Lsp_workspace_pool.Server_failed _) ->
+        Tool_result.Dependency_unavailable
+      | Lsp_questions.Unparsed_answer _ -> Tool_result.Runtime_failure
+    in
     ( "question_failed"
-    , caller (Format.asprintf "%a" Lsp_questions.pp_error error)
+    , { class_; message = Format.asprintf "%a" Lsp_questions.pp_error error }
     , Tool_result.Effect_outcome_unknown )
 ;;
 
@@ -371,16 +377,12 @@ let answered ~start_time ~endpoint ~keeper_root ~question ~timing = function
     |> Keeper_tool_execution.of_tool_result
 ;;
 
-let handle_with_endpoint ~endpoint ~clock ~servers ~config ~meta ~(authorize : authorize) ~args =
-  let start_time = Tool_timing.start () in
-  match request_of args with
-  | Error message -> refused ~start_time (caller message)
-  | Ok request ->
-    (match prepare ~endpoint ~config ~meta request with
-     | Error refusal -> refused ~start_time refusal
-     | Ok { language; document; root; character } ->
+let ask ~start_time ~endpoint ~clock ~servers ~config ~meta ~(authorize : authorize) ~args request =
+  match prepare ~endpoint ~config ~meta request with
+  | Error refusal -> refused ~start_time refusal
+  | Ok { keeper_root; document; root; character } ->
+       let language = request.language in
        let _command, argv = servers language in
-       let keeper_root = Keeper_sandbox_remote.workspace_root endpoint in
        let budget_sec = Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io () in
        (* The Gate runs before the session, not as its [on_dispatch]: that
           hook runs under the endpoint lease, and a judge turn or an operator
@@ -412,7 +414,14 @@ let handle_with_endpoint ~endpoint ~clock ~servers ~config ~meta ~(authorize : a
               answered ~start_time ~endpoint ~keeper_root ~question:request.question ~timing answer
             | Error failure ->
               let kind, refusal, disposition = session_failure ~budget_sec failure in
-              failed ~start_time ~disposition ~fields:([ "failure", `String kind ] @ timing) refusal))
+              failed ~start_time ~disposition ~fields:([ "failure", `String kind ] @ timing) refusal)
+;;
+
+let handle_with_endpoint ~endpoint ~clock ~servers ~config ~meta ~authorize ~args =
+  let start_time = Tool_timing.start () in
+  match request_of args with
+  | Error message -> refused ~start_time (caller message)
+  | Ok request -> ask ~start_time ~endpoint ~clock ~servers ~config ~meta ~authorize ~args request
 ;;
 
 let docker_refusal =
@@ -428,24 +437,33 @@ let handle ~turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_me
     let start_time = Tool_timing.start () in
     let refuse refusal = Some (refused ~start_time refusal) in
     try
-      match meta.sandbox_profile, Eio_context.get_clock_opt () with
-      | Keeper_types_profile_sandbox.Docker, _ -> refuse (sandbox docker_refusal)
-      | (Remote_ssh | Micro_vm), None ->
-        refuse (sandbox "a language server needs the Eio clock, and none is set here")
-      | (Remote_ssh | Micro_vm), Some clock ->
-        let cwd = Keeper_sandbox_repo_path.playground_root_no_create ~config ~meta in
-        (match Keeper_sandbox_remote_lane.endpoint ?turn_sandbox_factory ~config ~meta ~cwd () with
-         | Error detail -> refuse (sandbox ("the Keeper's sandbox is not reachable: " ^ detail))
-         | Ok endpoint ->
-           Some
-             (handle_with_endpoint
-                ~endpoint
-                ~clock
-                ~servers:(Runtime.lsp_servers ())
-                ~config
-                ~meta
-                ~authorize
-                ~args))
+      (* The arguments are checked before the endpoint is reached: reaching
+         it may preflight an SSH endpoint or start a microVM guest. *)
+      match request_of args with
+      | Error message -> refuse (caller message)
+      | Ok request ->
+        (match meta.sandbox_profile, Eio_context.get_clock_opt () with
+         | Keeper_types_profile_sandbox.Docker, _ -> refuse (sandbox docker_refusal)
+         | (Remote_ssh | Micro_vm), None ->
+           refuse (sandbox "a language server needs the Eio clock, and none is set here")
+         | (Remote_ssh | Micro_vm), Some clock ->
+           let cwd = Keeper_sandbox_repo_path.playground_root_no_create ~config ~meta in
+           (match
+              Keeper_sandbox_remote_lane.endpoint ?turn_sandbox_factory ~config ~meta ~cwd ()
+            with
+            | Error detail -> refuse (sandbox ("the Keeper's sandbox is not reachable: " ^ detail))
+            | Ok endpoint ->
+              Some
+                (ask
+                   ~start_time
+                   ~endpoint
+                   ~clock
+                   ~servers:(Runtime.lsp_servers ())
+                   ~config
+                   ~meta
+                   ~authorize
+                   ~args
+                   request)))
     with
     | Eio.Cancel.Cancelled _ as cancelled -> raise cancelled
     | exn ->

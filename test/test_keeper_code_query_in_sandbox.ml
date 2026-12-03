@@ -235,9 +235,9 @@ let test_three_spellings_reach_one_file () =
     assert_server_gone spelling fixture)
     [ "relative", "a.py"; "endpoint", a_py; "host", Filename.concat fixture.host_root "a.py" ]
 
-(* A server may name a file through a link; the endpoint resolves it once,
-   after the session, and a file the link leads into the tree is inside. A
-   file elsewhere on the endpoint is outside and keeps its own name. *)
+(* A server may name a file through a link. The endpoint resolves every
+   name once, after the session, and the file it leads to decides the side,
+   as it decides what Read opens. *)
 let test_an_answer_is_placed_inside_or_outside () =
   with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
   python_project fixture;
@@ -246,6 +246,8 @@ let test_an_answer_is_placed_inside_or_outside () =
   Unix.symlink fixture.root alias;
   let outside = Filename.concat remote_root "outside.py" in
   save outside source;
+  let out_link = Filename.concat fixture.root "out-link.py" in
+  Unix.symlink outside out_link;
   List.iter (fun (what, target, expected) ->
     let _, authorize = gate ~allow:true in
     let answer =
@@ -253,45 +255,91 @@ let test_an_answer_is_placed_inside_or_outside () =
     check_locations what [ expected ] answer)
     [ ( "through a link into the tree", Filename.concat alias "a.py"
       , location ~path:"a.py" ~inside:true )
-    ; "outside the tree", outside, location ~path:outside ~inside:false ]
+    ; "outside the tree", outside, location ~path:outside ~inside:false
+    ; "through a link in the tree that leads out", out_link, location ~path:outside ~inside:false ]
 
 (* --- the Gate ------------------------------------------------------------ *)
 
 (* The real Gate, Manual: the question is parked as keeper_code_query with
-   the call the host replays, and no server has run. *)
-let test_the_gate_parks_the_question_before_a_server_runs () =
+   the call the host replays, and no server has run. Once approved, the grant
+   admits only the input approved: asked with another server it is parked
+   again and the approval is not spent; asked as approved it runs once. *)
+let test_the_gate_parks_and_admits_only_what_was_approved () =
   Keeper_approval_queue.For_testing.reset_runtime_state ();
-  Fun.protect ~finally:Keeper_approval_queue.For_testing.reset_runtime_state @@ fun () ->
+  Keeper_approval.Audit.For_testing.reset_store ();
+  Fun.protect ~finally:(fun () ->
+    Keeper_approval_queue.For_testing.reset_runtime_state ();
+    Keeper_approval.Audit.For_testing.reset_store ()) @@ fun () ->
   with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
   python_project fixture;
   let base_path = fixture.config.base_path in
-  (match Keeper_gate_mode.set fixture.config ~actor:"test" Keeper_gate_mode.Manual with
-   | Ok _ -> ()
-   | Error error -> fail ("failed to select manual Gate mode: " ^ error));
-  (match Keeper_approval_queue.install_persistence ~base_path with
-   | Ok _ -> ()
-   | Error error -> fail (Keeper_approval_queue_result.install_error_to_string error));
-  let authorize =
-    Keeper_tool_in_process_runtime.code_query_authorize ~config:fixture.config ~meta:fixture.meta ()
-  in
+  let ok show = function Ok value -> value | Error error -> fail (show error) in
+  ok Fun.id (Keeper_meta_store.replace_snapshot fixture.config fixture.meta);
+  ignore (ok Fun.id (Keeper_gate_mode.set fixture.config ~actor:"test" Keeper_gate_mode.Manual));
+  ignore (ok Keeper_approval_queue_result.install_error_to_string
+            (Keeper_approval_queue.install_persistence ~base_path));
   let args = call "a.py" in
-  let execution = ask fixture clock ~authorize args in
-  (match execution.disposition with
-   | Tool_result.Deferred () -> ()
-   | Tool_result.Completed () -> fail "a Manual Gate let the question run"
-   | Tool_result.Failed _ -> failf "the question failed instead of parking: %s" execution.raw_output);
-  check bool "no server ran" false (Sys.file_exists (payload_pid fixture));
-  match Keeper_approval_queue.list_pending_entries_for_workspace ~base_path with
-  | Ok [ pending ] ->
-    check string "parked as the tool's own operation" "keeper_code_query"
-      pending.Keeper_approval_queue_rules_types.tool_name;
-    check bool "the stored call reads back for the replay" true
-      (Code_query.call_of_gate_input pending.input = Ok args);
-    check string "the stored root is the one the server would get"
-      (Yojson.Safe.to_string (`String fixture.root))
-      (Yojson.Safe.to_string (member "root" (member "server" pending.input)))
-  | Ok pending -> failf "expected one parked question, found %d" (List.length pending)
-  | Error error -> fail (Keeper_approval_queue_result.storage_error_to_string error)
+  let asked ?gate_grant servers =
+    let authorize =
+      Keeper_tool_in_process_runtime.code_query_authorize ?gate_grant
+        ~config:fixture.config ~meta:fixture.meta ()
+    in
+    ask ~servers fixture clock ~authorize args
+  in
+  let parked what (execution : Keeper_tool_execution.t) =
+    (match execution.disposition with
+     | Tool_result.Deferred () -> ()
+     | Tool_result.Completed () -> failf "%s: the question ran" what
+     | Tool_result.Failed _ -> failf "%s: failed instead of parking: %s" what execution.raw_output);
+    check bool (what ^ ": no server ran") false (Sys.file_exists (payload_pid fixture))
+  in
+  let pending () =
+    ok Keeper_approval_queue_result.storage_error_to_string
+      (Keeper_approval_queue.list_pending_entries_for_workspace ~base_path)
+  in
+  parked "Manual" (asked (servers "answer"));
+  let approval_id =
+    match pending () with
+    | [ (entry : Keeper_approval_queue_rules_types.pending_approval) ] ->
+      check string "parked as the tool's own operation" "keeper_code_query" entry.tool_name;
+      check bool "the stored call reads back for the replay" true
+        (Code_query.call_of_gate_input entry.input = Ok args);
+      check string "the stored root is the one the server would get"
+        (Yojson.Safe.to_string (`String fixture.root))
+        (Yojson.Safe.to_string (member "root" (member "server" entry.input)));
+      entry.id
+    | entries -> failf "expected one parked question, found %d" (List.length entries)
+  in
+  ignore
+    (ok Keeper_approval_queue.resolve_error_to_string
+       (Keeper_approval_queue.resolve_with_policy ~base_path ~id:approval_id
+          ~decision:Keeper_approval_queue_rules_types.Decision.Approve
+          ~source:Keeper_approval_queue_rules_types.Human_operator ()));
+  let queue = ok Fun.id (Keeper_registry_event_queue.snapshot_result ~base_path keeper_name) in
+  let resolution =
+    Keeper_event_queue.to_list queue
+    |> List.find_map (fun (stimulus : Keeper_event_queue.stimulus) ->
+      match stimulus.payload with
+      | Keeper_event_queue.Hitl_resolved value when String.equal value.approval_id approval_id ->
+        Some value
+      | _ -> None)
+  in
+  let gate_grant =
+    match Option.bind resolution Keeper_gate.cycle_grant_of_resolution with
+    | Some grant -> grant
+    | None -> fail "the approval left no grant"
+  in
+  parked "another server under the grant" (asked ~gate_grant (servers ~target:"/elsewhere.py" "answer"));
+  (match
+     ok Keeper_approval_queue_result.grant_error_to_string
+       (Keeper_approval_queue.approved_resolution_state ~base_path ~id:approval_id)
+   with
+   | Keeper_approval_queue_result.Resolution_unconsumed -> ()
+   | Keeper_approval_queue_result.Resolution_consumed ->
+     fail "a question that was not approved spent the approval");
+  check_locations "the approved question runs under its grant" [ location ~path:"a.py" ~inside:true ]
+    (answer_of (asked ~gate_grant (servers "answer")));
+  assert_server_gone "approved" fixture
 
 (* --- the reference index, looked for on the endpoint --------------------- *)
 
@@ -332,6 +380,8 @@ let test_references_wait_on_the_index () =
 
 (* --- refusals name the next move, before the Gate ------------------------ *)
 
+(* Every path that leaves the tree names a file that is there, so a refusal
+   for a missing file cannot stand in for the one each case is about. *)
 let test_refusals_come_before_the_gate () =
   with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
   python_project fixture;
@@ -340,24 +390,32 @@ let test_refusals_come_before_the_gate () =
   Unix.mkdir (Filename.concat fixture.root "pkg.py") 0o700;
   let loose = Filename.concat (Filename.dirname fixture.root) "loose" in
   Unix.mkdir loose 0o700;
-  List.iter (fun (what, args, needle) ->
+  save (Filename.concat loose "a.py") source;
+  Unix.symlink (Filename.concat loose "a.py") (Filename.concat fixture.root "escape.py");
+  let caller = Tool_result.Workflow_rejection and policy = Tool_result.Policy_rejection in
+  List.iter (fun (what, args, class_, needle) ->
     let shown, authorize = gate ~allow:true in
     let execution = ask fixture clock ~authorize args in
-    check bool (what ^ ": refused") true (Option.is_some (failure_class execution));
+    check bool (what ^ ": refused with the class Read gives") true
+      (failure_class execution = Some class_);
     check bool (what ^ ": before any effect") true
       (execution.failure_effect_disposition = Tool_result.Proven_pre_effect);
     check bool (Printf.sprintf "%s: names %S -- got: %s" what needle execution.raw_output) true
       (contains ~sub:needle execution.raw_output);
     check int (what ^ ": the Gate is not asked") 0 (List.length !shown))
-    [ "line 0", call ~line:0 "a.py", "counted from 1"
-    ; "a symbol not on the line", call ~line:1 "a.py", "import os"
-    ; "a line past the end", call ~line:9 "a.py", "line 9"
-    ; "an occurrence past the count", call ~line:1 ~symbol:"run" ~occurrence:5 "twice.py", "2 time(s)"
-    ; "an unmapped extension", call "notes.txt", ".txt"
-    ; "a missing file", call "missing.py", "path_not_found"
-    ; "a directory", call "pkg.py", "path_is_not_a_file"
-    ; "a relative path that climbs out", call "../loose/a.py", "../loose/a.py"
-    ; "a path outside the Keeper", call "/etc/hosts.py", "/etc/hosts.py" ]
+    [ "line 0", call ~line:0 "a.py", caller, "counted from 1"
+    ; "a symbol not on the line", call ~line:1 "a.py", caller, "import os"
+    ; "a line past the end", call ~line:9 "a.py", caller, "line 9"
+    ; "an occurrence past the count", call ~line:1 ~symbol:"run" ~occurrence:5 "twice.py", caller
+    , "2 time(s)"
+    ; "an unmapped extension", call "notes.txt", caller, ".txt"
+    ; "a missing file", call "missing.py", policy, "path_not_found"
+    ; "a directory", call "pkg.py", policy, "path_is_not_a_file"
+    ; "a link in the tree to a file outside it", call "escape.py", policy
+    , "path_resolves_outside_sandbox"
+    ; "a relative path that climbs out", call "../loose/a.py", caller, "path_jail_violation"
+    ; "a path outside the Keeper", call (Filename.concat loose "a.py"), caller
+    , "path_jail_violation" ]
 
 let test_no_project_root_is_refused () =
   with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
@@ -394,8 +452,8 @@ let () =
                     test_three_spellings_reach_one_file
                 ; test_case "an answer is placed inside or outside the tree" `Quick
                     test_an_answer_is_placed_inside_or_outside ]
-      ; "gate", [ test_case "a Manual Gate parks the question before a server runs" `Quick
-                    test_the_gate_parks_the_question_before_a_server_runs ]
+      ; "gate", [ test_case "a Manual Gate parks, and its grant admits only what was approved" `Quick
+                    test_the_gate_parks_and_admits_only_what_was_approved ]
       ; "reference index", [ test_case "references wait on the index" `Quick
                                test_references_wait_on_the_index ]
       ; "refusals", [ test_case "refusals come before the Gate" `Quick

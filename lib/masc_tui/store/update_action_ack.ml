@@ -4,16 +4,16 @@ let ack_closes_modal = function
   | Msg.Ack_close_modal | Msg.Ack_close_modal_and_refresh -> true
   | Msg.Ack_toast_only | Msg.Ack_refresh_view | Msg.Ack_editor_saved -> false
 
-(* Harness acknowledgements carry the edited notes hash. The add-on forms
-   keep the same instance when their title or list of actions changes. *)
+(* Harness acknowledgements identify the notes hash. Add-on acknowledgements
+   identify the instance even when its title or available actions change. *)
 let ack_matches_modal ~for_modal (modal : Model.inline_modal_state) =
   modal.submitting
   &&
   match for_modal, modal.kind with
   | None, _ -> false
   | Some (Nav.Harness_overrule acknowledged), Nav.Harness_overrule initial ->
-      let edited = String.trim (Model.modal_field_value ~key:"notes_hash" modal) in
-      let current = if String.equal edited "" then String.trim initial else edited in
+      let field_hash = String.trim (Model.modal_field_value ~key:"notes_hash" modal) in
+      let current = if String.equal field_hash "" then String.trim initial else field_hash in
       String.equal current acknowledged
   | Some (Nav.Addon_detach_confirm { instance_id = acknowledged; _ }),
     Nav.Addon_detach_confirm { instance_id; _ }

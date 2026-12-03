@@ -49,6 +49,26 @@ class CodingBoundary(unittest.TestCase):
             )
             self.assertEqual(header.read_text(), "fixture")
 
+    def test_locale_check_preserves_the_graded_workspace(self):
+        case = ROOT / "benchmarks/coding/cases/l2-context-policy-adaptation"
+        command = json.loads((case / "case.json").read_text())["worker_check"]
+
+        def observe(workspace):
+            files = {}
+            sandbox.copy_tree(workspace, None, observation=files)
+            return files
+
+        for use_solution, expected_exit in [(False, 1), (True, 0)]:
+            with self.subTest(use_solution=use_solution), tempfile.TemporaryDirectory() as tmp:
+                workspace = Path(tmp) / "workspace"
+                shutil.copytree(case / "workspace", workspace)
+                if use_solution:
+                    shutil.copyfile(case / "solution/assistant.py", workspace / "assistant.py")
+                before = observe(workspace)
+                result = subprocess.run(command, cwd=workspace, capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected_exit, result.stderr)
+                self.assertEqual(observe(workspace), before)
+
     def test_post_edit_check_requires_the_workers_workspace_and_typed_exit(self):
         case_dir = ROOT / "benchmarks/coding/cases/l1-context-state-resolution"
         case = json.loads((case_dir / "case.json").read_text())

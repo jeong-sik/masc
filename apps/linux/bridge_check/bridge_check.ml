@@ -41,7 +41,7 @@ let () =
     "bridge_check [-count N] [-rate N] [-watchdog S] [-loop gmain|raw]"
 
 let worker mailbox () =
-  Eio_main.run @@ fun env ->
+  Eio_posix.run @@ fun env ->
   let clock = Eio.Stdenv.clock env in
   let started = Eio.Time.now clock in
   let rec push seq =

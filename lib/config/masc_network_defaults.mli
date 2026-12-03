@@ -20,20 +20,3 @@ val masc_http_default_max_connections : int
 
 (** String form of {!masc_http_default_max_connections} for the env snapshot. *)
 val masc_http_default_max_connections_s : string
-
-(** {1 Vite dev frontend} *)
-
-(** Ordered [127.0.0.1 → localhost → [::1]] on {!vite_dev_default_port};
-    matches the historical CORS allowlist. *)
-val vite_dev_default_origins : string list
-
-(** {1 OpenTelemetry} *)
-
-val otel_default_enabled : bool
-(** Whether OpenTelemetry span collection is on when nothing says otherwise.
-    Named here rather than at the reader because the operator snapshot states
-    this default too, and the two disagreed. *)
-
-val otel_default_port : int
-
-val otel_default_url : string

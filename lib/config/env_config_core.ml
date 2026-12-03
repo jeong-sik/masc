@@ -25,7 +25,7 @@ type resolved_value =
   | From_toml of Config_boot_overrides.typed_value
   | Unset
 
-let resolve_value name =
+let resolve ~ignore_blank_env name =
   let from_boot () =
     match Config_boot_overrides.get_typed_opt name with
     | Some value -> From_toml value
@@ -35,14 +35,19 @@ let resolve_value name =
   then from_boot ()
   else
     match Sys.getenv_opt name with
-    | Some value -> From_env value
-    | None -> from_boot ()
+    | Some value when not ignore_blank_env || String.trim value <> "" -> From_env value
+    | Some _ | None -> from_boot ()
 
-let raw_value_opt name =
-  match resolve_value name with
+let resolve_value = resolve ~ignore_blank_env:false
+
+let raw_value = function
   | From_env value -> Some value
   | From_toml value -> Some (Config_boot_overrides.typed_value_to_string value)
   | Unset -> None
+
+let raw_value_opt name = raw_value (resolve_value name)
+
+let raw_value_with_blank_env_fallback name = raw_value (resolve ~ignore_blank_env:true name)
 
 (* Strict fail-closed parsing: any non-empty env or boot value that does not
    parse to the expected type or violates its domain raises [Config_error]
@@ -158,18 +163,20 @@ let parse_bool_string ~name raw =
   | Some value -> value
   | None -> reject_malformed_env ~name ~raw ~type_name:"bool"
 
-let get_bool ~default name =
-  match resolve_value name with
-  | Unset -> default
-  | From_toml (Config_boot_overrides.Bool b) -> b
+let get_bool_opt ?(ignore_blank_env = false) name =
+  match resolve ~ignore_blank_env name with
+  | Unset -> None
+  | From_toml (Config_boot_overrides.Bool b) -> Some b
   | From_toml (Config_boot_overrides.String raw)
   | From_env raw ->
-    if String.trim raw = "" then default else parse_bool_string ~name raw
+    if String.trim raw = "" then None else Some (parse_bool_string ~name raw)
   | From_toml ((Config_boot_overrides.Int _ | Float _) as v) ->
     reject_malformed_env
       ~name
       ~raw:(Config_boot_overrides.typed_value_to_string v)
       ~type_name:"bool"
+
+let get_bool ~default name = Option.value (get_bool_opt name) ~default
 
 let trim_opt = function
   | Some raw ->

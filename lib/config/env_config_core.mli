@@ -42,6 +42,10 @@ val raw_value_opt : string -> string option
     A name declared file-owned ({!Config_boot_overrides.declare_file_owned})
     never reads the process environment: only the boot override store answers. *)
 
+val raw_value_with_blank_env_fallback : string -> string option
+(** As {!raw_value_opt}, with unset or whitespace-only process settings
+    falling through to the workspace's typed boot value. *)
+
 (** {1 Typed getters with defaults (strict fail-closed)} *)
 
 val get_string : default:string -> string -> string
@@ -64,6 +68,11 @@ val get_bool : default:bool -> string -> bool
 (** Read typed configuration values. Missing or blank values return [default].
     Any malformed, non-finite, or wrong-typed value raises {!Config_error}
     (fail-closed, no silent default substitution). *)
+
+val get_bool_opt : ?ignore_blank_env:bool -> string -> bool option
+(** As {!get_bool}, with [None] where {!get_bool} returns its [default].
+    [ignore_blank_env] allows a blank environment value to fall through to
+    a workspace boot value. *)
 
 val get_int_clamped : default:int -> min_v:int -> max_v:int -> string -> int
 (** {!get_int} clamped into [[min_v, max_v]]. Malformed values raise

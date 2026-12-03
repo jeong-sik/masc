@@ -8,10 +8,17 @@ let resolve_auth_config raw =
   | Error error -> fail (Server_auth_config.resolve_error_to_string error)
 ;;
 
+(* The origins a server reads when nothing names any: those of the shipped
+   config/runtime.toml. The "explicit Vite origin" case below needs them to
+   admit the dashboard's Vite dev server. *)
+let shipped_dev_origins = (Server_auth_config.read_env ()).loopback_dev_mutation_origins
+
 let default_auth_config =
   resolve_auth_config
     Server_auth_config.
-      { allow_anonymous_mutations = None; loopback_dev_mutation_origins = None }
+      { allow_anonymous_mutations = None
+      ; loopback_dev_mutation_origins = shipped_dev_origins
+      }
 ;;
 
 let () =
@@ -76,7 +83,7 @@ let test_auth_config_rejects_malformed_values () =
   (match
      Server_auth_config.resolve
        { allow_anonymous_mutations = Some "sometimes"
-       ; loopback_dev_mutation_origins = None
+       ; loopback_dev_mutation_origins = shipped_dev_origins
        }
    with
    | Error
@@ -87,7 +94,7 @@ let test_auth_config_rejects_malformed_values () =
   match
     Server_auth_config.resolve
       { allow_anonymous_mutations = None
-      ; loopback_dev_mutation_origins = Some "http://localhost:4173/path"
+      ; loopback_dev_mutation_origins = "http://localhost:4173/path"
       }
   with
   | Error
@@ -103,7 +110,7 @@ let test_auth_config_resolves_typed_policy () =
   let config =
     resolve_auth_config
       { allow_anonymous_mutations = Some "on"
-      ; loopback_dev_mutation_origins = Some ""
+      ; loopback_dev_mutation_origins = ""
       }
   in
   check
@@ -124,7 +131,7 @@ let test_auth_config_blank_anonymous_mutations_defaults_false () =
        let config =
          resolve_auth_config
            { allow_anonymous_mutations = Some raw
-           ; loopback_dev_mutation_origins = None
+           ; loopback_dev_mutation_origins = shipped_dev_origins
            }
        in
        check
@@ -621,7 +628,7 @@ let test_auth_config_is_resolved_once_before_origin_admission () =
   let configured =
     resolve_auth_config
       { allow_anonymous_mutations = None
-      ; loopback_dev_mutation_origins = Some "http://localhost:4173"
+      ; loopback_dev_mutation_origins = "http://localhost:4173"
       }
   in
   (match Server_auth.configure configured with

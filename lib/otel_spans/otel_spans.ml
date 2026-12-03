@@ -29,13 +29,13 @@ let status_emitter_override : (OT.Span_status.t -> unit) option Atomic.t = Atomi
 let enabled () =
   match Atomic.get enabled_override with
   | Some value -> value
-  | None -> Otel_config.enabled
+  | None -> Otel_config.enabled ()
 ;;
 
 let init () =
-  if Otel_config.enabled && not (Atomic.get initialized) then begin
+  if Otel_config.enabled () && not (Atomic.get initialized) then begin
     Atomic.set initialized true;
-    OT.Globals.service_name := Otel_config.service_name;
+    OT.Globals.service_name := Otel_config.service_name ();
     (* Disable the opentelemetry library's internal self-instrumentation
        ("encode-proto" spans emitted by Self_trace.with_ in client/signal.ml).
        When the exporter encodes a batch while running on a keeper fiber, the
@@ -63,7 +63,7 @@ let is_exporter_active () =
 let last_successful_export () = Atomic.get _last_successful_export
 let consecutive_failures () = Atomic.get _consecutive_failures
 
-let setup_exporter_with ?(enabled = Otel_config.enabled) ~endpoint ~setup () =
+let setup_exporter_with ?(enabled = Otel_config.enabled ()) ~endpoint ~setup () =
   if enabled then begin
     Opentelemetry_client_cohttp_eio.reset_tick_health ();
     try
@@ -81,11 +81,14 @@ let setup_exporter_with ?(enabled = Otel_config.enabled) ~endpoint ~setup () =
           endpoint (Printexc.to_string exn)
   end
 
-(** [port_of_uri uri] returns the explicit port of [uri], falling back to the
-    configured OTLP default ([Masc_network_defaults.otel_default_port]) when the
-    URI omits one. Keeps the OTLP port in a single source of truth. *)
-let port_of_uri uri =
-  Option.value (Uri.port uri) ~default:Masc_network_defaults.otel_default_port
+(* The exporter's HTTP client, cohttp-eio, connects to the port the URI
+   names and otherwise to the service its scheme names, which getaddrinfo
+   maps to 80 or 443. The probe asks for the same service, so it reaches the
+   address the exporter sends to. *)
+let service_of_uri uri =
+  match Uri.port uri with
+  | Some port -> string_of_int port
+  | None -> Option.value (Uri.scheme uri) ~default:"http"
 
 type probe_failure =
   | No_address
@@ -103,9 +106,8 @@ let probe_endpoint ~(env : Eio_unix.Stdenv.base) endpoint =
   try
     let uri = Uri.of_string endpoint in
     let host = Option.value (Uri.host uri) ~default:"localhost" in
-    let port = port_of_uri uri in
     let net = env#net in
-    let addrs = Eio.Net.getaddrinfo_stream net host ~service:(string_of_int port) in
+    let addrs = Eio.Net.getaddrinfo_stream net host ~service:(service_of_uri uri) in
     match addrs with
     | [] -> Error No_address
     | addr :: _ ->
@@ -136,12 +138,7 @@ let set_runtime_enabled (v : bool) =
   Atomic.set enabled_override (Some v)
 ;;
 
-let setup_exporter
-      ?(endpoint = Otel_config.endpoint)
-      ?(probe_interval = 30.0)
-      ~sw
-      (env : Eio_unix.Stdenv.base)
-  =
+let setup_exporter_at ~endpoint ~probe_interval ~sw (env : Eio_unix.Stdenv.base) =
   let clock = Eio.Stdenv.clock env in
   Opentelemetry_client_cohttp_eio.reset_tick_health ();
   (* Install an export backend against a probed-reachable collector. No fiber
@@ -153,7 +150,15 @@ let setup_exporter
     init ();
     let stop = Atomic.make false in
     let config =
-      Opentelemetry_client_cohttp_eio.Config.make ~url:endpoint ()
+      (* Upstream prefers its raw base environment value to [~url].
+         Pass the resolved base as signal fallbacks, while preserving
+         explicit per-signal environment overrides. *)
+      let base = Host_address.trim_trailing_slashes endpoint in
+      Opentelemetry_client_cohttp_eio.Config.make
+        ~url_traces:(base ^ "/v1/traces")
+        ~url_metrics:(base ^ "/v1/metrics")
+        ~url_logs:(base ^ "/v1/logs")
+        ()
     in
     Opentelemetry_client_cohttp_eio.setup ~sw ~stop ~config env;
     Atomic.set current_export_stop stop;
@@ -270,9 +275,21 @@ let setup_exporter
      handling and restarts regardless of which startup path ran above. *)
   Eio.Fiber.fork ~sw supervisor_loop
 
+let setup_exporter ?endpoint ?(probe_interval = 30.0) ~sw env =
+  let endpoint =
+    match endpoint with
+    | Some (_ : string) -> endpoint
+    | None -> Otel_config.endpoint ()
+  in
+  match endpoint with
+  | Some endpoint -> setup_exporter_at ~endpoint ~probe_interval ~sw env
+  (* No active collector when OTel is off or before [Otel_config.load]. *)
+  | None -> ()
+;;
+
 (** Flush pending spans and remove the OTLP backend.
     Safe to call when disabled (no-op). *)
-let shutdown ?(enabled = Otel_config.enabled) () =
+let shutdown ?(enabled = Otel_config.enabled ()) () =
   if enabled && Atomic.get exporter_active then begin
     Opentelemetry_client_cohttp_eio.remove_backend ();
     Log.Otel.info "OTLP exporter stopped"
@@ -289,7 +306,7 @@ let shutdown ?(enabled = Otel_config.enabled) () =
     of nesting under the ambient parent span. Use at operation boundaries
     (e.g. each tool dispatch) to keep traces small and readable. *)
 let with_span ~name ?(attrs = []) ?(force_new_trace_id = false) f =
-  if not Otel_config.enabled then f (fun () -> None)
+  if not (Otel_config.enabled ()) then f (fun () -> None)
   else
     OT.Trace.with_ ~force_new_trace_id name ~attrs (fun scope ->
       f (fun () ->
@@ -376,7 +393,7 @@ let with_test_event_emitter
 
 (** Get the current OTel trace ID as a hex string, or None if disabled / no active span. *)
 let current_trace_id () =
-  if not Otel_config.enabled then None
+  if not (Otel_config.enabled ()) then None
   else
     match OT.Scope.get_ambient_scope () with
     | Some scope ->

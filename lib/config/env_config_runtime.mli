@@ -100,6 +100,17 @@ module Transport : sig
 
   val serving_domain_enabled : unit -> bool
   val startup_stall_sec : unit -> float
+
+  val dev_mutation_origins_env : string
+  val dev_mutation_origins_toml_key : string
+
+  val dev_mutation_origins : unit -> string
+  (** Comma-separated origins of local development servers, such as the
+      dashboard's Vite server, that may send writes:
+      [MASC_HTTP_DEV_MUTATION_ORIGINS], then TOML
+      [transport.dev_mutation_origins], then the shipped config/runtime.toml
+      ({!Shipped_runtime_toml}). Blank names no origin. The origins are parsed
+      by [Server_auth_config.resolve], not here. *)
 end
 
 (** {1 Board persistence} *)
@@ -123,8 +134,31 @@ end
 (** {1 OpenTelemetry} *)
 
 module Otel : sig
+  val enabled_env : string
+  val enabled_toml_key : string
+  val endpoint_env : string
+  val endpoint_toml_key : string
+
   val enabled : unit -> bool
-  (** [MASC_OTEL_ENABLED], default {!Masc_network_defaults.otel_default_enabled}. *)
+  (** [MASC_OTEL_ENABLED], then TOML [otel.enabled], then the shipped
+      config/runtime.toml ({!Shipped_runtime_toml}). Blank counts as unset. A
+      malformed value raises {!Env_config_core.Config_error}. *)
+
+  val endpoint_configured : string -> (string option, string) result
+  (** What an [otel.endpoint] value names, without trailing slashes and with a
+      loopback name written as [127.0.0.1]
+      ({!Host_address.normalize_loopback_base_url}). Blank is [Ok None]. A
+      value must be an HTTP(S) address with a host, an optional port from
+      1 through 65535, and no userinfo, query or fragment. An optional
+      collector path is preserved. Invalid values return [Error] without
+      exposing the configured address. runtime.toml validation and
+      {!endpoint} both use this rule. *)
+
+  val endpoint : unit -> string option
+  (** [None] while export is disabled, without reading the collector
+      setting. While enabled, use [OTEL_EXPORTER_OTLP_ENDPOINT], then TOML
+      [otel.endpoint], then the shipped config/runtime.toml. Blank counts as
+      unset. A refused value raises {!Env_config_core.Config_error}. *)
 end
 
 (** {1 Rate limit bucket} *)

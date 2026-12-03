@@ -251,6 +251,17 @@ module Transport = struct
   let startup_stall_sec () =
     let v = get_float ~default:240.0 "MASC_STARTUP_STALL_SEC" in
     Float.max 30.0 (Float.min 600.0 v)
+
+  let dev_mutation_origins_env = "MASC_HTTP_DEV_MUTATION_ORIGINS"
+  let dev_mutation_origins_toml_key = "transport.dev_mutation_origins"
+
+  (* Blank is kept: it names no origin, which is how a workspace allows
+     none. *)
+  let dev_mutation_origins () =
+    match raw_value_opt dev_mutation_origins_env with
+    | Some origins -> origins
+    | None -> Shipped_runtime_toml.string dev_mutation_origins_toml_key
+  ;;
 end
 
 (** {1 Board Configuration} *)
@@ -309,8 +320,86 @@ module Tools = struct
 (** {1 OpenTelemetry Configuration} *)
 
 module Otel = struct
+  let enabled_env = "MASC_OTEL_ENABLED"
+  let enabled_toml_key = "otel.enabled"
+  let endpoint_env = "OTEL_EXPORTER_OTLP_ENDPOINT"
+  let endpoint_toml_key = "otel.endpoint"
+
   let enabled () =
-    get_bool ~default:Masc_network_defaults.otel_default_enabled "MASC_OTEL_ENABLED"
+    match get_bool_opt ~ignore_blank_env:true enabled_env with
+    | Some enabled -> enabled
+    | None -> Shipped_runtime_toml.bool enabled_toml_key
+  ;;
+
+  let has_valid_endpoint_origin url =
+    let length = String.length url in
+    match String.index_opt url ':' with
+    | Some scheme_end when scheme_end + 3 <= length ->
+      let origin_end =
+        String.index_from_opt url (scheme_end + 3) '/'
+        |> Option.value ~default:length
+      in
+      let scheme = String.sub url 0 scheme_end |> String.lowercase_ascii in
+      let origin_suffix = String.sub url scheme_end (origin_end - scheme_end) in
+      Public_base_url.is_http_origin (scheme ^ origin_suffix)
+    | Some _ | None -> false
+  ;;
+
+  (* Check the original origin: Uri can discard malformed explicit ports.
+     Reject even an empty query delimiter, since the exporter appends its
+     endpoint paths to the string. *)
+  let endpoint_configured raw =
+    let url = raw |> String.trim |> strip_trailing_slashes in
+    if String.equal url ""
+    then Ok None
+    else if
+      has_valid_endpoint_origin url
+      && String.for_all
+           (fun c -> c > ' ' && c <> '\127' && c <> '?' && c <> '#')
+           url
+    then Ok (Some (Host_address.normalize_loopback_base_url url))
+    else
+      Error
+        "must be an HTTP(S) collector address with a host, an optional port from \
+         1 to 65535, and no userinfo, query or fragment"
+  ;;
+
+  (* Blank counts as unset, as it does for [enabled]. *)
+  let resolve_endpoint () =
+    let shipped () =
+      match endpoint_configured (Shipped_runtime_toml.string endpoint_toml_key) with
+      | Ok (Some url) -> url
+      | Ok None ->
+        raise
+          (Config_error
+             (Printf.sprintf
+                "config/runtime.toml in this masc build leaves %s blank"
+                endpoint_toml_key))
+      | Error detail ->
+        raise
+          (Config_error
+             (Printf.sprintf
+                "%s in this masc build's config/runtime.toml %s"
+                endpoint_toml_key
+                detail))
+    in
+    match raw_value_with_blank_env_fallback endpoint_env with
+    | None -> shipped ()
+    | Some raw ->
+      (match endpoint_configured raw with
+       | Ok (Some url) -> url
+       | Ok None -> shipped ()
+       | Error detail ->
+         raise
+           (Config_error
+              (Printf.sprintf
+                 "%s (%s in the environment) %s"
+                 endpoint_toml_key
+                 endpoint_env
+                 detail)))
+  ;;
+
+  let endpoint () = if enabled () then Some (resolve_endpoint ()) else None
 end
 
 (** {1 Rate Limit Bucket Configuration} *)

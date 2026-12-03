@@ -801,13 +801,14 @@ let decode_written_slice ~decode bytes ~off ~len =
    element alone), so a message that passes here passes inside any checkpoint.
    The decode reads the written bytes, with the handlers of
    [decode_current_json]. *)
-let validated_message_encoding message =
-  let json = message_to_json message in
+let validated_message_encoding_of_json json =
   let* () = validate_checkpoint_json ~context:checkpoint_context json in
   let bytes = Yojson.Safe.to_string json in
   let+ decoded = decode_written_bytes ~decode:message_of_json bytes in
   { bytes; decoded }
 ;;
+
+let validated_message_encoding message = validated_message_encoding_of_json (message_to_json message)
 
 (* The header passes: the checkpoint with an empty message array goes through
    the same whole-object validation as [checkpoint_json_result], and the decode

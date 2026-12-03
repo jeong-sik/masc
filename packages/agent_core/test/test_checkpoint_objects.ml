@@ -1256,6 +1256,14 @@ let check_onto_is_a_save ~label ~store ~onto proof boundary (cp : Checkpoint.t) 
       (digests planned.objects);
     write store planned;
     same_messages (label "the head loads back the messages") cp.messages (load_ok store planned);
+    Alcotest.(check bool) (label "the plan's proof keeps the given proof's encoding") true
+      (O.proof_encoding planned.written = O.proof_encoding proof);
+    (match O.confirm_proof planned.written cp with
+     | Ok (full, Some (_ : O.proof)) ->
+       Alcotest.(check string) (label "the plan's proof confirms its content") (planned.content :> string)
+         (full :> string)
+     | Ok ((_ : O.digest), None) -> Alcotest.fail (label "the plan's proof was not confirmed")
+     | Error error -> Alcotest.fail (label (Error.to_string error)));
     planned
 ;;
 
@@ -1405,6 +1413,280 @@ let test_onto_reads_only_the_open_turn_or_the_last_bundle () =
     (reads O.Turn_continues (replace_at 5 (assistant "changed") loaded.messages))
 ;;
 
+let digest_ok label (cp : Checkpoint.t) =
+  match O.content_digest (O.create_memo ()) cp with
+  | Ok digest -> (digest :> string)
+  | Error error -> Alcotest.fail (label ^ ": " ^ Error.to_string error)
+;;
+
+let digest_onto_ok label proof (cp : Checkpoint.t) =
+  match O.content_digest_onto proof cp with
+  | Ok digest -> (digest :> string)
+  | Error error -> Alcotest.fail (label ^ ": " ^ O.digest_onto_error_to_string error)
+;;
+
+let confirm_ok label proof (cp : Checkpoint.t) =
+  match O.confirm_proof proof cp with
+  | Ok (full, Some confirmed) -> (full :> string), confirmed
+  | Ok ((_ : O.digest), None) -> Alcotest.fail (label ^ ": not confirmed")
+  | Error error -> Alcotest.fail (label ^ ": " ^ Error.to_string error)
+;;
+
+(* Over the same heads as the saves onto them: a load's proof is over stored
+   bytes, so a digest onto it waits for its confirmation, which these heads,
+   written by this build, pass. Then a checkpoint that begins with every
+   message a load or a plan proves has, from that proof, the content digest a
+   fresh memo gives it. *)
+let test_digest_onto_is_the_content_digest () =
+  List.iter
+    (fun (closed, open_count) ->
+       let store = store () in
+       let open_messages = List.init open_count (fun index -> user (Printf.sprintf "open %d" index)) in
+       let onto = stored_head ~store ~closed ~open_messages in
+       let loaded, stored = load_proven_ok store onto in
+       let label what = Printf.sprintf "%d closed, %d open: %s" closed open_count what in
+       (match O.content_digest_onto stored (checkpoint loaded.messages) with
+        | Error O.Digest_proof_not_confirmed -> ()
+        | Ok (_ : O.digest) | Error (O.Digest_prefix_not_proven | O.Digest_unencodable _) ->
+          Alcotest.fail (label "an unconfirmed load proof digested"));
+       let full, proof = confirm_ok (label "confirming") stored (checkpoint loaded.messages) in
+       Alcotest.(check string) (label "the confirmation's digest") (digest_ok (label "fresh") (checkpoint loaded.messages)) full;
+       List.iter
+         (fun (what, messages) ->
+            let cp = checkpoint messages in
+            Alcotest.(check string) (label what) (digest_ok (label what) cp)
+              (digest_onto_ok (label what) proof cp))
+         [ "the loaded messages", loaded.messages
+         ; "two more", loaded.messages @ [ user "new ask"; assistant "new answer" ]
+         ];
+       let saved = checkpoint (loaded.messages @ [ user "saved ask" ]) in
+       let plan = plan_ok ~previous:onto (O.create_memo ()) O.Turn_closes saved in
+       Alcotest.(check string) (label "the plan's own proof") (plan.content :> string)
+         (digest_onto_ok (label "the plan's own proof") plan.written saved);
+       let next = checkpoint (saved.messages @ [ assistant "saved answer" ]) in
+       Alcotest.(check string) (label "after the plan") (digest_ok (label "after the plan") next)
+         (digest_onto_ok (label "after the plan") plan.written next))
+    [ 0, 0
+    ; 0, 2
+    ; 2, 0
+    ; 2, 3
+    ; O.turns_per_segment - 1, 1
+    ; O.turns_per_segment, 0
+    ; O.turns_per_segment + 2, 3
+    ]
+;;
+
+(* A checkpoint shorter than the proof, or holding another value at a proven
+   position, even one with the same text, has no digest from that proof. *)
+let test_digest_onto_refuses_what_its_proof_does_not_hold () =
+  let store = store () in
+  let onto = stored_head ~store ~closed:2 ~open_messages:[ user "open" ] in
+  let loaded, proof = load_proven_ok store onto in
+  let refused label messages =
+    match O.content_digest_onto proof (checkpoint messages) with
+    | Error O.Digest_prefix_not_proven -> ()
+    | Error O.Digest_proof_not_confirmed -> Alcotest.fail (label ^ ": refused as unconfirmed")
+    | Error (O.Digest_unencodable error) -> Alcotest.fail (label ^ ": " ^ Error.to_string error)
+    | Ok (_ : O.digest) -> Alcotest.fail (label ^ ": digested")
+  in
+  refused "one message short" (first_n (List.length loaded.messages - 1) loaded.messages);
+  refused "another value with the same text at a proven position"
+    (replace_at 1 (assistant "answer 0") loaded.messages)
+;;
+
+(* The proven messages are not encoded: a digest onto a loaded proof of a
+   large history and one new message allocates a small part of the history,
+   where a fresh memo encodes all of it. *)
+let most_bytes_a_digest_onto_a_proof_may_allocate_per_document_byte = 0.25
+
+let test_digest_onto_encodes_only_the_new_messages () =
+  let store = store () in
+  let history =
+    List.init 200 (fun index ->
+      if index mod 2 = 0
+      then user (Printf.sprintf "%d %s" index (String.make 20_000 'q'))
+      else assistant (Printf.sprintf "%d %s" index (String.make 20_000 'a')))
+  in
+  let plan = plan_ok (O.create_memo ()) O.Turn_closes (checkpoint history) in
+  write store plan;
+  let loaded, stored = load_proven_ok store (head_of plan) in
+  let proof = O.with_encoding_of ~confirmed:plan.written stored in
+  let next = checkpoint (loaded.messages @ [ user "one more" ]) in
+  let document_bytes = float_of_int (String.length (Checkpoint.to_string next)) in
+  let before = Gc.allocated_bytes () in
+  let onto = digest_onto_ok "onto the proof" proof next in
+  let allocated = Gc.allocated_bytes () -. before in
+  Alcotest.(check string) "the same digest as a fresh memo" (digest_ok "fresh memo" next) onto;
+  Alcotest.(check bool)
+    (Printf.sprintf "allocated %.3f bytes per document byte" (allocated /. document_bytes))
+    true
+    (allocated /. document_bytes < most_bytes_a_digest_onto_a_proof_may_allocate_per_document_byte)
+;;
+
+let head_with_respaced_message () =
+  let store = store () in
+  let plan = plan_ok (O.create_memo ()) O.Turn_continues (checkpoint (turn 0 @ turn 1)) in
+  write store plan;
+  let first = List.hd plan.head.history.open_messages in
+  let bytes = Hashtbl.find store (first :> string) in
+  let respaced = Yojson.Safe.pretty_to_string (Yojson.Safe.from_string bytes) in
+  Alcotest.(check bool) "the respaced bytes differ" false (String.equal bytes respaced);
+  let respaced_digest = (O.digest_of_bytes respaced :> string) in
+  Hashtbl.replace store respaced_digest respaced;
+  let rename = function
+    | `String digest when String.equal digest (first :> string) -> `String respaced_digest
+    | other -> other
+  in
+  let head_bytes =
+    match Yojson.Safe.from_string plan.head_bytes with
+    | `Assoc fields ->
+      Yojson.Safe.to_string
+        (`Assoc
+           (List.map
+              (fun (key, value) ->
+                 match key, value with
+                 | "history", `Assoc history ->
+                   ( key
+                   , `Assoc
+                       (List.map
+                          (fun (name, field) ->
+                             match name, field with
+                             | "open", `List digests -> name, `List (List.map rename digests)
+                             | _, _ -> name, field)
+                          history) )
+                 | _, _ -> key, value)
+              fields))
+    | _ -> Alcotest.fail "the head is not an object"
+  in
+  let head =
+    match O.head_of_string head_bytes with
+    | Ok head -> head
+    | Error error -> Alcotest.fail (O.load_error_to_string error)
+  in
+  store, plan, head
+;;
+
+(* The stored bytes match their digest and decode, but give another chain
+   than encoding the same messages with this build. *)
+let test_a_proof_over_other_bytes_is_not_confirmed () =
+  let store, plan, head = head_with_respaced_message () in
+  let loaded, stored = load_proven_ok store head in
+  same_messages "the respaced head loads the same messages" (turn 0 @ turn 1) loaded;
+  let cp = checkpoint loaded.messages in
+  Alcotest.(check bool) "the stored content digest is not a fresh encoding's" false
+    (String.equal (O.head_content_digest head :> string) (digest_ok "fresh" cp));
+  (match O.content_digest_onto stored cp with
+   | Error O.Digest_proof_not_confirmed -> ()
+   | Ok (_ : O.digest) | Error (O.Digest_prefix_not_proven | O.Digest_unencodable _) ->
+     Alcotest.fail "a digest onto the unconfirmed proof");
+  (match O.confirm_proof stored cp with
+   | Ok (full, None) ->
+     Alcotest.(check string) "the confirmation gives the fresh digest" (digest_ok "fresh" cp) (full :> string)
+   | Ok ((_ : O.digest), Some (_ : O.proof)) -> Alcotest.fail "a proof over other bytes was confirmed"
+   | Error error -> Alcotest.fail (Error.to_string error));
+  Alcotest.(check bool) "another head's confirmed proof does not confirm it" true
+    (O.proof_encoding (O.with_encoding_of ~confirmed:plan.written stored) = O.Stored_bytes)
+;;
+
+let test_a_save_reusing_loaded_bytes_needs_confirmation () =
+  let store, _, head = head_with_respaced_message () in
+  let memo = O.create_memo () in
+  let loaded =
+    match O.load memo ~read_object:(read store) head with
+    | Ok checkpoint -> checkpoint
+    | Error error -> Alcotest.fail (O.load_error_to_string error)
+  in
+  let next = checkpoint (loaded.messages @ [ assistant "appended" ]) in
+  let saved = plan_ok memo ~previous:head O.Turn_continues next in
+  let fresh = digest_ok "fresh encoding" next in
+  Alcotest.(check string) "the plan names its written head" (O.head_content_digest saved.head :> string)
+    (saved.content :> string);
+  Alcotest.(check bool) "the saved chain still includes the respaced bytes" false
+    (String.equal fresh (saved.content :> string));
+  (match O.content_digest_onto saved.written next with
+   | Error O.Digest_proof_not_confirmed -> ()
+   | Error error -> Alcotest.fail (O.digest_onto_error_to_string error)
+   | Ok (_ : O.digest) -> Alcotest.fail "a save reused the stored chain as a fresh encoding");
+  (match O.confirm_proof saved.written next with
+   | Ok (full, None) ->
+     Alcotest.(check string) "confirmation returns the fresh digest" fresh (full :> string)
+   | Ok ((_ : O.digest), Some (_ : O.proof)) -> Alcotest.fail "a save confirmed the stored chain"
+   | Error error -> Alcotest.fail (Error.to_string error));
+  let replacement = checkpoint [ user "replaced the loaded prefix" ] in
+  let rewritten = plan_ok memo O.Turn_continues replacement in
+  Alcotest.(check string) "the same memo can prove newly encoded messages"
+    (digest_ok "replacement" replacement) (digest_onto_ok "newly encoded" rewritten.written replacement)
+;;
+
+let test_a_written_encoding_can_change_after_decode () =
+  let metadata literal =
+    { (user "metadata") with metadata = [ "number", `Intlit literal ] }
+  in
+  let tool_input literal =
+    { (assistant "tool") with content =
+        [ Types.ToolUse { id = "tool"; name = "number"; input = `Assoc [ "n", `Intlit literal ] } ] }
+  in
+  let check_written store label source (plan : O.plan) =
+    write store plan;
+    let loaded, stored = load_proven_ok store (head_of plan) in
+    let written, confirmed = confirm_ok label plan.written source in
+    let fresh = digest_ok label loaded in
+    Alcotest.(check bool) (label ^ ": decoding changes the value digest") false (String.equal written fresh);
+    let inherited = O.with_encoding_of ~confirmed stored in
+    (match O.content_digest_onto inherited loaded with
+     | Error O.Digest_proof_not_confirmed -> ()
+     | Error error -> Alcotest.fail (O.digest_onto_error_to_string error)
+     | Ok (_ : O.digest) -> Alcotest.fail (label ^ ": inherited the producer digest"));
+    match O.confirm_proof inherited loaded with
+    | Ok (content, None) -> Alcotest.(check string) (label ^ ": fresh digest") fresh (content :> string)
+    | Ok ((_ : O.digest), Some (_ : O.proof)) -> Alcotest.fail (label ^ ": confirmed after decode")
+    | Error error -> Alcotest.fail (Error.to_string error)
+  in
+  List.iter
+    (fun (label, message) ->
+       let store = store () in
+       let source = checkpoint [ message ] in
+       check_written store (label ^ " in a full save") source
+         (plan_ok (O.create_memo ()) O.Turn_continues source);
+       let prefix = plan_ok (O.create_memo ()) O.Turn_continues (checkpoint (turn 0)) in
+       write store prefix;
+       let loaded, stored = load_proven_ok store (head_of prefix) in
+       let _, verified = confirm_ok label stored loaded in
+       let appended = checkpoint (loaded.messages @ [ message ]) in
+       List.iter
+         (fun (stage, proof) ->
+            match O.plan_onto ~read_object:(read store) ~onto:prefix.head proof O.Turn_continues appended with
+            | Error error -> Alcotest.fail (O.onto_error_to_string error)
+            | Ok plan -> check_written store (label ^ stage) appended plan)
+         [ " appended to a confirmed prefix", verified; " confirmed after the append", stored ])
+    [ "negative integer zero", metadata "-0"; "integer with whitespace", tool_input " 1" ]
+;;
+
+let test_a_confirmed_read_proves_a_reload () =
+  let store = store () in
+  let source = { (user "integer") with metadata = [ "n", `Intlit "1" ] } in
+  let saved = plan_ok (O.create_memo ()) O.Turn_continues (checkpoint [ source ]) in
+  write store saved;
+  let head = head_of saved in
+  let witness = Weak.create 1 in
+  let[@inline never] confirm_read () =
+    let loaded, proof = load_proven_ok store head in
+    Weak.set witness 0 (Some (List.hd loaded.messages));
+    snd (confirm_ok "first read" proof loaded)
+  in
+  let confirmed = confirm_read () in
+  for _ = 1 to 8 do Gc.full_major () done;
+  Alcotest.(check bool) "the first read's message was released" false (Weak.check witness 0);
+  let loaded, proof = load_proven_ok store head in
+  (match O.content_digest_onto confirmed loaded with
+   | Error O.Digest_prefix_not_proven -> ()
+   | Error error -> Alcotest.fail (O.digest_onto_error_to_string error)
+   | Ok (_ : O.digest) -> Alcotest.fail "a dead message proved another read by identity");
+  let reread = O.with_encoding_of ~confirmed proof in
+  Alcotest.(check string) "the verified bytes still round-trip for the new read"
+    (digest_ok "fresh" loaded) (digest_onto_ok "read again" reread loaded)
+;;
+
 let test_a_proof_keeps_no_message_alive () =
   let store = store () in
   let onto = stored_head ~store ~closed:1 ~open_messages:[ user (String.make 4096 'h') ] in
@@ -1476,6 +1758,21 @@ let () =
             test_onto_reads_only_the_open_turn_or_the_last_bundle
         ; Alcotest.test_case "a proof keeps no message alive" `Quick
             test_a_proof_keeps_no_message_alive
+        ] )
+    ; ( "digesting onto a proof"
+      , [ Alcotest.test_case "it is the content digest" `Quick test_digest_onto_is_the_content_digest
+        ; Alcotest.test_case "it refuses what its proof does not hold" `Quick
+            test_digest_onto_refuses_what_its_proof_does_not_hold
+        ; Alcotest.test_case "it encodes only the new messages" `Quick
+            test_digest_onto_encodes_only_the_new_messages
+        ; Alcotest.test_case "a proof over other bytes is not confirmed" `Quick
+            test_a_proof_over_other_bytes_is_not_confirmed
+        ; Alcotest.test_case "a save reusing loaded bytes needs confirmation" `Quick
+            test_a_save_reusing_loaded_bytes_needs_confirmation
+        ; Alcotest.test_case "a written encoding can change after decode" `Quick
+            test_a_written_encoding_can_change_after_decode
+        ; Alcotest.test_case "a confirmed read proves a reload" `Quick
+            test_a_confirmed_read_proves_a_reload
         ] )
     ; ( "refusals"
       , [ Alcotest.test_case "a load refuses what it cannot prove" `Quick

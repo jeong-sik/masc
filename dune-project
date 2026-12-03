@@ -245,6 +245,7 @@
   (piaf (= 0.2.0))
   (eio (>= 1.0))
   (uri (>= 4.4))
+  ; The app runs its worker domain with Eio_main (apps/linux/session).
+  (eio_main (>= 1.0))
   (alcotest (and :with-test (>= 1.6)))
-  (eio_main (and :with-test (>= 1.0)))
   (cstruct (and :with-test (>= 6.3.0)))))

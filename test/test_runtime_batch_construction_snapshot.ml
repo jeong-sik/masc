@@ -198,7 +198,6 @@ let test_native_only () =
 [providers.native]
 protocol = "claude-code"
 command = "masc-no-spawn-fixture"
-is-non-interactive = true
 account-home = %S
 [models.native]
 api-name = "native-model"

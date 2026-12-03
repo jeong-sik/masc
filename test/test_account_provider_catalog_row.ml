@@ -289,7 +289,6 @@ let test_an_official_client_may_not_name_a_catalog_row () =
   let text = {|[providers.cli]
 protocol = "claude-code"
 command = "claude"
-is-non-interactive = true
 catalog-provider = "claude"
 |} in
   match Runtime_toml.parse_string text with
@@ -377,7 +376,6 @@ let test_install_check_names_a_disabled_binding () =
 let official = {|[providers.official]
 protocol = "claude-code"
 command = "fixture-not-executed"
-is-non-interactive = true
 
 [official.haiku]
 max-context = 200000

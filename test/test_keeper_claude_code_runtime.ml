@@ -365,7 +365,6 @@ let runtime_toml ?(tools_support = true) ?(reasoning_effort = None)
     "[providers.claude]\n\
      protocol = \"claude-code\"\n\
      command = %S\n\
-     is-non-interactive = true\n\
      \n\
      [models.%s]\n\
      api-name = \"claude-fixture\"\n\
@@ -6202,12 +6201,10 @@ let run_claude_failover_lane_with_stream
       "[providers.claude_first]\n\
        protocol = \"claude-code\"\n\
        command = %S\n\
-       is-non-interactive = true\n\
        \n\
        [providers.claude_second]\n\
        protocol = \"claude-code\"\n\
        command = %S\n\
-       is-non-interactive = true\n\
        \n\
        [models.claude]\n\
        api-name = \"claude-fixture\"\n\

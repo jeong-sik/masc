@@ -21,7 +21,6 @@ default = "agy.gemini"
 [providers.agy]
 protocol = "antigravity-cli"
 command = "/fixture/agy"
-is-non-interactive = true
 timeout-s = 10.0
 credentials = { type = "file", path = "%s" }
 
@@ -294,7 +293,6 @@ default = "fallback_lane"
 [providers.codex]
 protocol = "codex-app-server"
 command = "/fixture/codex"
-is-non-interactive = true
 
 [models.gpt5]
 api-name = "gpt-5-codex"
@@ -305,7 +303,6 @@ max-context = 128000
 [providers.agy]
 protocol = "antigravity-cli"
 command = "/fixture/agy"
-is-non-interactive = true
 timeout-s = 10.0
 credentials = { type = "file", path = "%s" }
 

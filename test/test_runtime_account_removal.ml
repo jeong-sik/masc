@@ -30,21 +30,18 @@ by_lane = "coding"
 display-name = "Codex"
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 
 # the account the review team signs in with
 [providers.codex_acct1]
 display-name = "Codex · account1"
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 account-home = "/home/op/.codex-account1"
 
 [providers.antigravity_subscription]
 display-name = "Antigravity"
 protocol = "antigravity-cli"
 command = "agy"
-is-non-interactive = true
 timeout-s = 180.0
 
 [providers.antigravity_subscription.credentials]
@@ -363,10 +360,9 @@ coding = { candidates = ["codex_acct1.gpt-5.6", "codex_subscription.gpt-5.6"] }|
 display-name = "Codex · account1"
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 account-home = "/home/op/.codex-account1"|}
           ~by:{|[providers]
-codex_acct1 = { display-name = "Codex · account1", protocol = "codex-app-server", command = "codex", is-non-interactive = true, account-home = "/home/op/.codex-account1" }|}
+codex_acct1 = { display-name = "Codex · account1", protocol = "codex-app-server", command = "codex", account-home = "/home/op/.codex-account1" }|}
           fixture )
     ; ( "an explicit binding written inline beside generated bindings"
       , shared_fixture ^ "\n[codex_acct1]\n\"gpt-5.6\" = { max-concurrent = 1 }\n" )

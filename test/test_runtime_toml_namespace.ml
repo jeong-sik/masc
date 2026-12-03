@@ -140,13 +140,11 @@ reasoning-effort = "high"
 let shared_providers = {|[providers.first]
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 account-home = "/tmp/codex-first"
 model-set = "codex"
 [providers.second]
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 account-home = "/tmp/codex-second"
 model-set = "codex"
 |}
@@ -282,7 +280,6 @@ let model_set_provider key =
   Printf.sprintf {|[providers.first]
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 %s = "codex"
 |} key
 
@@ -389,7 +386,6 @@ let test_provider_typos_do_not_hide_behind_explicit_bindings () =
   let config explicit field = shared_model ^ Printf.sprintf {|[providers.first]
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 account-home = "/tmp/codex-first"
 %s = "codex"
 [models.next]

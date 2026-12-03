@@ -468,7 +468,6 @@ let with_configured_verifier_cli f =
     Out_channel.with_open_bin path (fun out -> output_string out {|[providers.official]
 protocol = "claude-code"
 command = "fixture-not-executed"
-is-non-interactive = true
 [models.verifier]
 api-name = "verifier-fixture"
 max-context = 400000
@@ -1064,7 +1063,7 @@ require_lane_slots
        write_file runtime_path
          (runtime_toml replacement_target
           ^ Printf.sprintf
-              "\n[providers.first_cli]\nprotocol = %S\ncommand = %S\nis-non-interactive = true\n[models.verifier]\napi-name = \"verifier-fixture\"\nmax-context = 400000\ntools-support = true\n[first_cli.verifier]\nmax-concurrent = 1\n"
+              "\n[providers.first_cli]\nprotocol = %S\ncommand = %S\n[models.verifier]\napi-name = \"verifier-fixture\"\nmax-context = 400000\ntools-support = true\n[first_cli.verifier]\nmax-concurrent = 1\n"
               protocol command);
        create_server_state ();
        let runtime_id = "first_cli.verifier" in

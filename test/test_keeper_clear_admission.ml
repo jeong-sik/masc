@@ -37,7 +37,6 @@ default = "clear_fixture.model"
 [providers.clear_fixture]
 protocol = "claude-code"
 command = "/fixture-must-not-run-a-model"
-is-non-interactive = true
 [models.model]
 api-name = "clear-fixture"
 max-context = 200000

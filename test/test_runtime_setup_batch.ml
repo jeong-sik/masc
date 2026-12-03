@@ -167,7 +167,6 @@ default = "operator_account.old"
 [providers.operator_account]
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 [models.old]
 api-name = "old-model"
 max-context = 1024
@@ -199,11 +198,9 @@ default = "primary.main"
 [providers.primary]
 protocol = "claude-code"
 command = "claude"
-is-non-interactive = true
 [providers.operator_account]
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 |} ^ provider_fields ^ {|
 [models.main]
 api-name = "primary-model"

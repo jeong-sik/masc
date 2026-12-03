@@ -294,14 +294,12 @@ protocol = "acp"
 driver = "antigravity"
 command = "agy"
 args = ["acp"]
-is-non-interactive = true
 
 [providers.kimi_test]
 protocol = "acp"
 driver = "kimi_code"
 command = "kimi"
 args = ["acp"]
-is-non-interactive = true
 
 [providers.vibe_test]
 protocol = "acp"
@@ -309,7 +307,6 @@ driver = "mistral_vibe"
 command = "vibe-acp"
 strip-env = ["MISTRAL_API_KEY"]
 mode = "auto-approve"
-is-non-interactive = true
 
 [models.m_agy]
 api-name = "gemini-4-neon-high"
@@ -369,27 +366,23 @@ protocol = "acp"
 driver = "kimi_code"
 command = "kimi"
 args = ["acp"]
-is-non-interactive = true
 
 [providers.vibe_test]
 protocol = "acp"
 driver = "mistral_vibe"
 command = "vibe-acp"
-is-non-interactive = true
 
 [providers.agy_test]
 protocol = "acp"
 driver = "antigravity"
 command = "agy"
 args = ["acp"]
-is-non-interactive = true
 
 [providers.muse_test]
 protocol = "acp"
 driver = "muse_code"
 command = "muse"
 args = ["acp"]
-is-non-interactive = true
 
 [providers.http_test]
 protocol = "openai-compatible-http"
@@ -1546,7 +1539,6 @@ protocol = "acp"
 driver = "muse_code"
 command = "muse"
 args = ["acp", "-c", "reasoning_effort=\"low\""]
-is-non-interactive = true
 
 [models.m_muse]
 api-name = "muse-ember-1.0"
@@ -1590,7 +1582,6 @@ default = "muse_test.m_muse"
 protocol = "acp"
 driver = "muse_code"
 command = "muse"
-is-non-interactive = true
 effort = "low"
 [models.m]
 api-name = "m"
@@ -1615,7 +1606,6 @@ let test_muse_binding_effort_admission () =
 protocol = "acp"
 driver = "%s"
 command = "cli"
-is-non-interactive = true
 args = ["acp", "-c", "reasoning_effort=\"low\""]
 [models.m]
 api-name = "m"
@@ -1696,7 +1686,6 @@ let test_unknown_driver_rejected () =
 protocol = "acp"
 driver = "nonexistent"
 command = "foo"
-is-non-interactive = true
 [models.m]
 api-name = "m"
 max-context = 1000
@@ -1717,7 +1706,6 @@ let test_typed_acp_effort_and_model_selection_toml () =
 protocol = "acp"
 driver = "antigravity"
 command = "agy"
-is-non-interactive = true
 effort = "ultra"
 [models.def]
 api-name = "default"
@@ -1757,7 +1745,6 @@ default = "agy_eff.def"
 protocol = "acp"
 driver = "antigravity"
 command = "agy"
-is-non-interactive = true
 effort = "turbo"
 [models.m]
 api-name = "m"
@@ -1780,7 +1767,6 @@ default = "bad_eff.m"
 protocol = "acp"
 driver = "mistral_vibe"
 command = "vibe-acp"
-is-non-interactive = true
 effort = "off"
 [models.m]
 api-name = "m"
@@ -1811,7 +1797,6 @@ default = "vibe_off.m"
 protocol = "acp"
 driver = "kimi_code"
 command = "kimi"
-is-non-interactive = true
 effort = "off"
 [models.m]
 api-name = "m"
@@ -1835,7 +1820,6 @@ default = "kimi_off.m"
 protocol = "acp"
 driver = "mistral_vibe"
 command = "vibe-acp"
-is-non-interactive = true
 effort = "auto"
 [models.m]
 api-name = "m"
@@ -1881,7 +1865,6 @@ default = "vibe_auto.m"
 protocol = "acp"
 driver = "kimi_code"
 command = "kimi"
-is-non-interactive = true
 effort = "low"
 [models.m_high]
 api-name = "kimi-code/k3"
@@ -4717,20 +4700,17 @@ protocol = "acp"
 driver = "antigravity"
 command = "agy"
 args = ["acp"]
-is-non-interactive = true
 
 [providers.kimi_scope]
 protocol = "acp"
 driver = "kimi_code"
 command = "kimi"
 args = ["acp"]
-is-non-interactive = true
 
 [providers.vibe_scope]
 protocol = "acp"
 driver = "mistral_vibe"
 command = "vibe-acp"
-is-non-interactive = true
 
 [models.m]
 api-name = "m"

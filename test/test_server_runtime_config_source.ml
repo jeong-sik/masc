@@ -104,7 +104,6 @@ let runtime_home_expansion_remains_an_environment_effect () =
 [providers.agy]
 protocol = "antigravity-cli"
 command = "/usr/bin/true"
-is-non-interactive = true
 timeout-s = 10.0
 credentials = { type = "file", path = "~/synthetic-login.json" }
 [models.gemini]

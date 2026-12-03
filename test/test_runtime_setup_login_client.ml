@@ -105,7 +105,6 @@ default = "claude-code.claude-sonnet-5"
 [providers.claude-code]
 protocol = "claude-code"
 command = "/usr/bin/true"
-is-non-interactive = true
 account-home = %S
 
 [models."claude-sonnet-5"]

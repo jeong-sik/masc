@@ -931,7 +931,6 @@ let official_probes_preserve_selected_effort ~colliding_model ~stages cases () =
 protocol = %S
 command = %S
 account-home = %S
-is-non-interactive = true
 [models.selected]
 api-name = %S
 max-context = 272000
@@ -1048,7 +1047,6 @@ let test_capability_probe_retains_selected_idle ~protocol ~model ~selected_timeo
 protocol = %S
 command = %S
 account-home = %S
-is-non-interactive = true
 [models.%s]
 api-name = %S
 max-context = 272000
@@ -1204,7 +1202,6 @@ let claude_refusal_verifications ?(on_key_file = false) steps_per_case =
 protocol = "claude-code"
 command = %S
 account-home = %S
-is-non-interactive = true
 %s[models.selected]
 api-name = "claude-sonnet-5-5"
 max-context = 272000

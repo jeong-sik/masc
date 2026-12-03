@@ -738,7 +738,7 @@ let positive_int_opt_field ~(path : string) ~(key : string) (tbl : Otoml.t)
    is consumed later when bindings are materialized and still belongs here. *)
 let provider_keys =
   [ "enabled"; "display-name"; "provider-name"; "protocol"; "endpoint"; "command"
-  ; "is-non-interactive"; "credentials"; "capabilities"; "healthcheck"; "headers"
+  ; "credentials"; "capabilities"; "healthcheck"; "headers"
   ; "kind"; "max-context"; "account-home"; "request-path"; "model-set"; usage_read_key
   ; Runtime_schema.catalog_provider_key
   ; Runtime_schema.connect_timeout_s_key; Runtime_schema.exact_body_timeout_s_key

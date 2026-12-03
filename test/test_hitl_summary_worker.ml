@@ -2806,7 +2806,6 @@ endpoint = "http://127.0.0.1:9/v1"
 display-name = "Claude Code Max Subscription"
 protocol = "claude-code"
 command = "/usr/bin/true"
-is-non-interactive = true
 
 [models.stub-model]
 api-name = "gpt-5.4"
@@ -2837,7 +2836,6 @@ turn-timeout-s = 0
 [providers.agy]
 protocol = "antigravity-cli"
 command = "/usr/bin/true"
-is-non-interactive = true
 timeout-s = 10.0
 credentials = { type = "file", path = %S }
 [models.gemini]

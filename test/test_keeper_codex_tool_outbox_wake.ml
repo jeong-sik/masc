@@ -15,7 +15,6 @@ let with_workspace f =
   let toml = {|[providers.codex]
 protocol = "codex-app-server"
 command = "/bin/false"
-is-non-interactive = true
 [models.codex]
 api-name = "gpt-fixture"
 max-context = 400000
@@ -324,7 +323,6 @@ let test_multiple_codex_candidates_remain_recoverable () =
     Fs_compat.save_file path (Fs_compat.load_file path ^ {|[providers.backup]
 protocol = "codex-app-server"
 command = "/bin/false"
-is-non-interactive = true
 [backup.codex]
 [runtime.lanes.recovery]
 candidates = ["codex.codex", "backup.codex"]
@@ -355,12 +353,10 @@ endpoint = "http://127.0.0.1:1"
 [providers.claude]
 protocol = "claude-code"
 command = "/bin/false"
-is-non-interactive = true
 [providers.antigravity]
 protocol = "antigravity-cli"
 timeout-s = 60.0
 command = "/bin/false"
-is-non-interactive = true
 [providers.antigravity.credentials]
 type = "file"
 path = %S

@@ -48,7 +48,6 @@ key = "OPENROUTER_API_KEY"
 [providers.claude_code]
 protocol = "claude-code"
 command = "/usr/bin/true"
-is-non-interactive = true
 [models.fast]
 api-name = "z-ai/glm-5.3-flash"
 tools-support = true

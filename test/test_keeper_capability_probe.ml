@@ -247,7 +247,6 @@ let official_client_runtime_toml ~cli_path ~oauth_source =
     {|[providers.antigravity]
 protocol = "antigravity-cli"
 command = %S
-is-non-interactive = true
 timeout-s = 30.0
 
 [providers.antigravity.credentials]

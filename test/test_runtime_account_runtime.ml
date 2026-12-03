@@ -13,7 +13,6 @@ default = "claude_code.claude-sonnet-5"
 display-name = "Claude Code"
 protocol = "claude-code"
 command = "/usr/bin/true"
-is-non-interactive = true
 
 [models."claude-sonnet-5"]
 api-name = "claude-sonnet-5"

@@ -82,7 +82,6 @@ let runtime_toml cli_path =
     "[providers.codex]\n\
      protocol = \"codex-app-server\"\n\
      command = %S\n\
-     is-non-interactive = true\n\
      \n\
      [models.codex]\n\
      api-name = \"codex-fixture\"\n\

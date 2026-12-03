@@ -376,7 +376,6 @@ let codex_runtime_config =
   {|[providers.codex]
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 
 [models.codex]
 api-name = "gpt-5.6-sol"
@@ -1501,7 +1500,6 @@ let test_first_run_fallback_order_and_preservation () =
 [providers.codex]
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 
 [models.codex]
 api-name = "gpt-5.6-sol"
@@ -2214,7 +2212,6 @@ let undeclared_claude_code_bindings =
   {|[providers.claude_cli]
 protocol = "claude-code"
 command = "claude"
-is-non-interactive = true
 
 [models.sonnet]
 api-name = "claude-sonnet-5-5"
@@ -2229,7 +2226,6 @@ let official_client_bindings =
   {|[providers.codex]
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 
 [models.codex]
 api-name = "gpt-5.6-sol"
@@ -2251,25 +2247,21 @@ let test_multiple_official_client_accounts_are_distinct_runtimes () =
   let source = {|[providers.claude_one]
 protocol = "claude-code"
 command = "claude"
-is-non-interactive = true
 account-home = "/tmp/claude-one"
 
 [providers.claude_two]
 protocol = "claude-code"
 command = "claude"
-is-non-interactive = true
 account-home = "/tmp/claude-two"
 
 [providers.codex_one]
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 account-home = "/tmp/codex-one"
 
 [providers.codex_two]
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 account-home = "/tmp/codex-two"
 
 [models.shared]
@@ -2300,7 +2292,6 @@ tools-support = true
       {|[providers.bad]
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 account-home = "relative/codex-two"
 [models.shared]
 api-name = "shared-model"
@@ -2316,7 +2307,6 @@ tools-support = true
     let source = {|[providers.claude]
 protocol = "claude-code"
 command = "claude"
-is-non-interactive = true
 [models.shared]
 api-name = "shared-model"
 max-context = 100000
@@ -2342,7 +2332,6 @@ tools-support = true
         {|[providers.codex]
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 [providers.http]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
@@ -3437,14 +3426,12 @@ credentials = { type = "inline", value = "synthetic-no-network" }
 [providers.codex]
 protocol = "codex-app-server"
 command = "/usr/bin/true"
-is-non-interactive = true
 
 [providers.kimi_acp]
 protocol = "acp"
 driver = "kimi_code"
 command = "/usr/bin/true"
 args = ["acp"]
-is-non-interactive = true
 
 [models.claude-vis]
 api-name = "claude-sonnet-5"

@@ -123,7 +123,6 @@ default = "native.%s"
 [providers.native]
 protocol = %S
 command = %S
-is-non-interactive = true
 %s
 [models.%s]
 api-name = "timeout-fixture"

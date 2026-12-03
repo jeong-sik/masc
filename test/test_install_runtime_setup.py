@@ -1953,7 +1953,7 @@ class CompiledRuntimeSetup(unittest.TestCase):
             def provider_text(name):
                 return (
                     "[providers." + name + ']\nprotocol = "antigravity-cli"\n'
-                    "command = " + json.dumps(str(client)) + "\nis-non-interactive = true\ntimeout-s = 824.5\n"
+                    "command = " + json.dumps(str(client)) + "\ntimeout-s = 824.5\n"
                     "[providers." + name + '.credentials]\ntype = "file"\npath = ' + json.dumps(str(original)) + "\n"
                 )
             (config / 'runtime.toml').write_text('[runtime]\ndefault = "selected.existing"\n'

@@ -391,7 +391,6 @@ let test_configured_account_resolution () =
 protocol = "codex-app-server"
 command = "codex"
 account-home = "/fixture/account-a"
-is-non-interactive = true
 |} |> Result.get_ok in
   let provider = List.hd config.Runtime_schema.providers in
   let bound = Runtime_setup_spec.resolve_provider spec config.providers |> Result.get_ok in
@@ -430,19 +429,16 @@ let test_inventory_groups_existing_account_providers () =
 display-name = "Codex shared label"
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 account-home = "/fixture/account-one"
 [providers.first_wide]
 display-name = "Codex shared label"
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 account-home = "/fixture/account-one"
 [providers.second]
 display-name = "Codex shared label"
 protocol = "codex-app-server"
 command = "codex"
-is-non-interactive = true
 account-home = "/fixture/account-two"
 [models.luna]
 api-name = "gpt-6-luna"
@@ -526,7 +522,6 @@ let test_antigravity_inventory_keeps_declared_timeout () =
 [providers.saved]
 protocol = "antigravity-cli"
 command = "agy"
-is-non-interactive = true
 timeout-s = 824.5
 [providers.saved.credentials]
 type = "file"

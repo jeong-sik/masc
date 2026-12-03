@@ -30,7 +30,6 @@ endpoint = "http://127.0.0.1:9/v1"
 display-name = "Claude Code Max Subscription"
 protocol = "claude-code"
 command = "%s"
-is-non-interactive = true
 
 [models.stub-model]
 api-name = "gpt-5.4"
@@ -319,7 +318,6 @@ streaming = true
 [providers.agy]
 protocol = "antigravity-cli"
 command = %S
-is-non-interactive = true
 timeout-s = 10.0
 credentials = { type = "file", path = %S }
 
@@ -780,7 +778,6 @@ let test_all_official_client_failed_usage () =
 [providers.paid]
 protocol = %S
 command = %S
-is-non-interactive = true
 %s
 [models.fixture]
 api-name = "paid-fixture"

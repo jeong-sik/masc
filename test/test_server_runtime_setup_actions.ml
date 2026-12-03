@@ -66,21 +66,18 @@ display-name = "Mistral Vibe"
 protocol = "acp"
 driver = "mistral_vibe"
 command = "vibe-acp"
-is-non-interactive = true
 
 [providers.kimi_acp]
 display-name = "Kimi Code"
 protocol = "acp"
 driver = "kimi_code"
 command = "kimi"
-is-non-interactive = true
 
 [providers.antigravity_acp]
 display-name = "Antigravity ACP"
 protocol = "acp"
 driver = "antigravity"
 command = "agy"
-is-non-interactive = true
 |});
     let cfg = Runtime_toml.parse_file runtime |> Result.get_ok in
     let inv = Runtime_wizard_inventory.to_json cfg in

@@ -167,7 +167,6 @@ let cases =
         config
           ~provider_lines:
             "protocol = \"codex-app-server\"\ncommand = \"/usr/bin/true\"\n\
-             is-non-interactive = true\n\
              [providers.p.usage-read]\nshape = \"ollama-balance\"\n\
              url = \"https://example.invalid/usage\""
           ~model_lines:""
@@ -179,7 +178,6 @@ let cases =
         config
           ~provider_lines:
             "protocol = \"claude-code\"\ncommand = \"/usr/bin/true\"\n\
-             is-non-interactive = true\n\
              [providers.p.usage-read]\nshape = \"ollama-balance\"\n\
              url = \"https://example.invalid/usage\""
           ~model_lines:""

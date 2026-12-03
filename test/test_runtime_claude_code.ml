@@ -5105,7 +5105,6 @@ default = "claude_code.claude-sonnet-5"
 [providers.claude_code]
 protocol = "claude-code"
 command = "/usr/bin/true"
-is-non-interactive = true
 
 [models."claude-sonnet-5"]
 api-name = "claude-sonnet-5"

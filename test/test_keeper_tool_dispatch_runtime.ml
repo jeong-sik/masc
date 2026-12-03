@@ -6909,7 +6909,6 @@ for line in sys.stdin:
 [providers.official]
 protocol = "codex-app-server"
 command = %S
-is-non-interactive = true
 [models.gate]
 api-name = "gate-fixture"
 max-context = 400000

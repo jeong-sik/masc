@@ -825,7 +825,6 @@ let test_dispatched_image_capability_survives_runtime_replacement () =
         Out_channel.with_open_bin config_path (fun out -> Printf.fprintf out {|[providers.official]
 protocol = "claude-code"
 command = "/bin/true"
-is-non-interactive = true
 [models.image]
 api-name = "image-capability-fixture"
 max-context = 400000

@@ -694,9 +694,10 @@ export function mountStudio(host, bridge) {
   }
   function remember() {
     if (!song) return
+    const unsaved = dirty()
     const state = { viewport: viewport() }
-    if (dirty()) Object.assign(state, { song, baseline, draft, past, future })
-    bridge.remember(song.id, state)
+    if (unsaved) Object.assign(state, { song, baseline, draft, past, future })
+    bridge.remember(song.id, state, unsaved)
   }
   async function open(command, { reload = false } = {}) {
     const prior = command.op === 'open' && !reload ? bridge.recall(command.id) : null

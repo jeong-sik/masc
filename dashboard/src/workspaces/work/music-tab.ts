@@ -21,14 +21,7 @@ import {
   WebAudioSynthOutput,
   type ScoreProfileChoice,
 } from '../../components/common/alphatab-score'
-
-// Preserve open drafts across shell navigation within the authenticated workspace.
-const recoverable = new Map<string, unknown>()
-let lastProject: string | undefined
-sessionEpoch.subscribe(() => {
-  recoverable.clear()
-  lastProject = undefined
-})
+import { lastMusicProject, recallMusicDraft, rememberMusicDraft } from './music-drafts'
 
 export function MusicTab() {
   const available = useMusicInstallation()
@@ -61,12 +54,10 @@ export function MusicTab() {
           project,
           signal: abort.signal,
           encode: musicBytesToBase64,
-          lastProject,
-          recall: (id: string) => (epoch === currentSessionEpoch() ? recoverable.get(id) : undefined),
-          remember: (id: string, snapshot: unknown) => {
-            if (epoch !== currentSessionEpoch()) return
-            recoverable.set(id, snapshot)
-            lastProject = id
+          lastProject: lastMusicProject(),
+          recall: (id: string) => (epoch === currentSessionEpoch() ? recallMusicDraft(id) : undefined),
+          remember: (id: string, snapshot: unknown, unsaved: boolean) => {
+            if (epoch === currentSessionEpoch()) rememberMusicDraft(id, snapshot, unsaved)
           },
           previewMidi: (channel: number, program: number, pitch: number, velocity: number) => {
             const file = new engine.midi.MidiFile()

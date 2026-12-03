@@ -6,6 +6,13 @@ type server = {
   token : string;  (** The Worker bearer. *)
 }
 
+val same : server -> server -> bool
+(** The same address and the same token. *)
+
+val client_config : Piaf.Config.t
+(** piaf's defaults with HTTP/1.1 at most: the [host] header of [headers]
+    and HTTP/2's [:authority] would disagree. *)
+
 val target : server -> ?query:(string * string) list -> string list -> string
 (** The request target: the server's base path, then each segment with
     every byte outside RFC 3986's unreserved set percent-encoded, so a

@@ -17,6 +17,13 @@ type read_use =
 let keep_read_proof ~canonical_path ~identity_before ~keeper_name proof =
   match identity_before, canonical_identity_opt canonical_path with
   | Some before, Some after when canonical_identity_equal before after ->
+    (* Let the object store check whether the kept proof also covers the
+       current encoding of the messages this load decoded. *)
+    let proof =
+      match find_turn_proof ~canonical_path with
+      | Some kept -> Objects.with_encoding_of ~confirmed:kept proof
+      | None -> proof
+    in
     keep_turn_proof ~canonical_path ~keeper_name proof
   | Some _, (Some _ | None) | None, (Some _ | None) -> ()
 

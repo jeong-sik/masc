@@ -15,6 +15,19 @@
 
 val find_turn_proof : canonical_path:string -> Agent_core.Checkpoint_objects.proof option
 
+(** Every kept proof, the ones holding the most messages first. A value's
+    content digest depends on its messages, not on a file, so a value that
+    begins with all of any proof's messages can be digested from it
+    ({!Agent_core.Checkpoint_objects.content_digest_onto}). *)
+val kept_proofs : unit -> Agent_core.Checkpoint_objects.proof list
+
+(** Replace [was], wherever it is kept, with [confirmed]: the same proof
+    confirmed to be over this build's encoding
+    ({!Agent_core.Checkpoint_objects.confirm_proof}). A file whose proof has
+    changed since keeps the newer one. *)
+val confirm_kept_proof :
+  was:Agent_core.Checkpoint_objects.proof -> Agent_core.Checkpoint_objects.proof -> unit
+
 (** Keep [proof] for [canonical_path], for [keeper_name]'s next save. *)
 val keep_turn_proof :
   canonical_path:string -> keeper_name:string -> Agent_core.Checkpoint_objects.proof -> unit

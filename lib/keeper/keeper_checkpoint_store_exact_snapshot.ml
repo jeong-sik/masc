@@ -40,9 +40,38 @@ let exact_snapshot_of_checkpoint ~expected_session_id ~content checkpoint =
   | Ok reference -> Ok { checkpoint; reference }
 ;;
 
+(* A value's content digest, always the one a fresh encoding gives it. A
+   turn's checkpoint begins with the messages its load for a save or its
+   last save proved, so it is digested from that proof's chain and only the
+   turn's new messages are encoded. A load's proof is over the bytes the head
+   names until this build confirms it encodes them to the same bytes: the
+   first value it covers is digested in full once, and the kept proof is
+   confirmed for the saves and loads after it. A value no kept proof covers
+   is digested in full. *)
+let content_of_value checkpoint =
+  let rec onto = function
+    | [] -> Objects.content_digest (Objects.create_memo ()) checkpoint
+    | proof :: proofs ->
+      (match Objects.content_digest_onto proof checkpoint with
+       | Ok content -> Ok content
+       | Error Objects.Digest_prefix_not_proven -> onto proofs
+       | Error Objects.Digest_proof_not_confirmed ->
+         (match Objects.confirm_proof proof checkpoint with
+          | Error error -> Error error
+          | Ok (content, confirmed) ->
+            Option.iter
+              (fun confirmed ->
+                 Keeper_checkpoint_store_proofs.confirm_kept_proof ~was:proof confirmed)
+              confirmed;
+            Ok content)
+       | Error (Objects.Digest_unencodable error) -> Error error)
+  in
+  onto (Keeper_checkpoint_store_proofs.kept_proofs ())
+;;
+
 let exact_snapshot_of_value ~expected_session_id checkpoint =
   offload_checkpoint_cpu (fun () ->
-    match Objects.content_digest (Objects.create_memo ()) checkpoint with
+    match content_of_value checkpoint with
     | Error error -> Error (Ref_read_failed (classify_core_error error))
     | Ok content -> exact_snapshot_of_checkpoint ~expected_session_id ~content checkpoint)
 ;;

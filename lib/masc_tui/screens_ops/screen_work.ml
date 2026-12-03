@@ -24,7 +24,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         | Nav.Work_candle_scorecard ->
             Work_candle_view.render_candle_scorecard ~model ~cache ~rect grid
         | Nav.Work_harness ->
-            Work_views.render_harness ~model ~cache ~rect grid)
+            Work_harness_view.render_harness ~model ~cache ~rect grid)
 
 let render_verification ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
   Work_dive.render ~req_id ~model ~cache ~rect grid

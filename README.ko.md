@@ -307,7 +307,7 @@ MCP 클라이언트도 들어와 Task를 맡고 Board에 글을 쓰고 증거를
 Claude Desktop 연결에는 `npx mcp-remote`를 사용하므로 Node.js/npm이 필요합니다.
 
 다른 클라이언트 설정과 연결 확인은 [MCP 템플릿](docs/MCP-TEMPLATE.md),
-토큰 관리는 [인증 가이드](docs/LOCAL-DASHBOARD-AUTH-RUNBOOK.md)를 참고하세요.
+서버에 들어오는 모든 길은 [로그인하기](docs/guides/sign-in.ko.md)를 참고하세요.
 
 ## Keeper와 설정
 
@@ -357,14 +357,12 @@ Keeper는 Docker, 지원되는 microVM 백엔드 또는 설정된 원격 SSH 환
 어느 작업 공간을 사용하는지 확인하려면 다음을 실행하세요.
 
 ```bash
-curl -fsS 'http://127.0.0.1:8935/health?full=1' \
+curl -fsS -H "Authorization: Bearer $MASC_TOKEN" http://127.0.0.1:8935/health \
   | jq '.paths | {effective_base_path, effective_masc_root, roots_diverge}'
 ```
 
-기본 설정인 loopback 서버에서는 이 명령을 그대로 쓰면 됩니다. 토큰을 요구하는
-서버(`MASC_HTTP_AUTH_STRICT`를 켰거나 bind host·base URL이 loopback이 아닌 서버)는
-credential 없는 요청에 `paths`가 없는 짧은 공개 probe로 답합니다. 그런 서버에는
-`-H "Authorization: Bearer $MASC_TOKEN"`을 붙이세요.
+`MASC_TOKEN`은 `masc mcp-config`로 받은 PAT입니다([MCP 클라이언트 연결](#mcp-클라이언트-연결)).
+자격 없이 부르면 서버는 이름, 버전, 로그인 방법만 답합니다.
 
 직접 작성하는 설정과 스킬 외에 `.masc/`의 파일은 런타임이 관리합니다.
 작업, 기록과 승인 상태는 MASC 도구로 변경하세요.
@@ -377,6 +375,7 @@ credential 없는 요청에 `paths`가 없는 짧은 공개 probe로 답합니�
 | `masc setup --base-path <dir>` | 작업 공간을 설정하고 `imp`와 함께 시작 |
 | `masc start --base-path <dir>` | 서버를 명시적으로 실행 |
 | `masc-tui --base-path <dir>` | TUI를 명시적으로 실행 |
+| `masc dashboard --base-path <dir>` | 이 컴퓨터의 브라우저로 대시보드를 로그인된 채 열기 |
 | `masc doctor --base-path <dir>` | 실행하지 않고 작업 공간과 `imp` 준비 상태 확인 |
 | `masc --help` | 명령 목록. 자세한 옵션은 `<command> --help` |
 
@@ -406,6 +405,7 @@ Keeper가 작업을 이어갈 수 있으며, TUI가 자동 시작해 소유한 �
 | 하고 싶은 일 | 읽을 문서 |
 |---|---|
 | 설치, 업그레이드, 작업 공간 복구 | [설치 가이드](docs/INSTALL.ko.md) |
+| 대시보드·TUI·MCP 클라이언트에 로그인하기 | [로그인하기](docs/guides/sign-in.ko.md) |
 | 터미널 인터페이스 익히기 | [TUI 가이드](docs/TUI-GUIDE.md) |
 | 내 에이전트 연결하기 | [MCP 템플릿](docs/MCP-TEMPLATE.md) |
 | Keeper 설정과 운영 | [Keeper 매뉴얼](docs/KEEPER-USER-MANUAL.md) · [파일 모델](docs/KEEPER-FILE-MODEL.md) |

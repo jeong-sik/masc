@@ -364,7 +364,7 @@ Use the tool inventory returned by your session as the authoritative list.
 The Claude Desktop bridge uses `npx mcp-remote` and requires Node.js/npm.
 
 See [MCP templates](docs/MCP-TEMPLATE.md) for other clients and a connection
-probe, and the [auth runbook](docs/LOCAL-DASHBOARD-AUTH-RUNBOOK.md) for token handling.
+probe, and [Signing in](docs/guides/sign-in.md) for every way into the server.
 
 ## Keepers and configuration
 
@@ -420,14 +420,13 @@ The [Keeper manual](docs/KEEPER-USER-MANUAL.md) and
 workspace a running server actually owns:
 
 ```bash
-curl -fsS 'http://127.0.0.1:8935/health?full=1' \
+curl -fsS -H "Authorization: Bearer $MASC_TOKEN" http://127.0.0.1:8935/health \
   | jq '.paths | {effective_base_path, effective_masc_root, roots_diverge}'
 ```
 
-This works as written on the default loopback server. A server that requires
-a token (`MASC_HTTP_AUTH_STRICT`, or a bind host or base URL that is not
-loopback) answers a request without a credential with a short public probe
-that has no `paths`. Add `-H "Authorization: Bearer $MASC_TOKEN"` there.
+`MASC_TOKEN` is the PAT from `masc mcp-config` ([MCP client setup](#mcp-client-setup)).
+Without a credential the server answers only its name, version and sign-in
+methods.
 
 Apart from authored configuration and skills, `.masc/` is runtime-owned.
 Use MASC's tools to change tasks, records and approval state.
@@ -440,6 +439,7 @@ Use MASC's tools to change tasks, records and approval state.
 | `masc setup --base-path <dir>` | Configure and start a workspace with `imp` |
 | `masc start --base-path <dir>` | Run the server explicitly |
 | `masc-tui --base-path <dir>` | Open the TUI explicitly |
+| `masc dashboard --base-path <dir>` | Open the browser dashboard on this computer, signed in |
 | `masc doctor --base-path <dir>` | Check workspace and `imp` readiness without starting them |
 | `masc browser-lane-setup` | Configure the browser lane (`addon` or `ego`) |
 | `masc web-search-setup --base-path <dir>` | Inspect or configure workspace web search (`searxng`, `zai`, etc.) |
@@ -477,6 +477,7 @@ persistent server before closing the UI, use `masc_keeper_down`.
 | I want to… | Read |
 |---|---|
 | Install, upgrade or recover a workspace | [Installation](docs/INSTALL.md) |
+| Sign in to the dashboard, the TUI or an MCP client | [Signing in](docs/guides/sign-in.md) |
 | Let people sign in and run Keepers on their own subscriptions | [Account server setup](docs/guides/account-server-setup.md) · [Invitations](docs/guides/account-server-invitations.md) · [MCP of a person](docs/guides/account-server-mcp.md) |
 | Learn the terminal interface | [TUI guide](docs/TUI-GUIDE.md) |
 | Connect my own agent | [MCP templates](docs/MCP-TEMPLATE.md) |

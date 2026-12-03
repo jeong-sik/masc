@@ -1,0 +1,57 @@
+/* The server's start: the top-bar pill and the gate card (shell/server-boot-view.ts). */
+
+/* A pill that reports and takes no click: hold the tone it was given on hover. */
+.ap-pill--static {
+  cursor: default;
+}
+
+.ap-pill--static.ap-pill--synced:hover {
+  border-color: var(--info-border);
+  background: var(--info-soft);
+  color: var(--info-fg);
+}
+
+.ap-pill--static.ap-pill--warn:hover {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn-fg);
+}
+
+.ap-pill--static.ap-pill--err:hover {
+  border-color: var(--err-border);
+  background: var(--err-soft);
+  color: var(--err-fg);
+}
+
+.ap-boot-glyph,
+.ap-boot-dot {
+  display: inline-block;
+}
+
+/* Four steps of a quarter turn: ◐ reads as ◐ ◓ ◑ ◒, the TUI's working frames. */
+.ap-boot-glyph.is-working,
+.ap-boot-dot.is-working {
+  animation: masc-boot-turn 1.2s steps(4) infinite;
+}
+
+@keyframes masc-boot-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ap-boot-track {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  font-size: var(--fs-16);
+  color: var(--fg-3);
+}
+
+.ap-boot-dot.is-done {
+  color: var(--ok-fg);
+}
+
+.ap-boot-dot.is-working {
+  color: var(--brass-1);
+}

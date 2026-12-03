@@ -1560,7 +1560,9 @@ describe('Proposal A+ Shell components', () => {
     expect(playerCmds.find((c) => c.id === 'action:runtime-defaults-check')).toBeUndefined()
     await playerCmds.find((c) => c.id === 'action:operator-snapshot-check')!.run()
     await refreshPendingHitl(fetchSpy as unknown as typeof fetch)
-    expect(seenUrls).toEqual([])
+    // The boot watch asks the public /health/ready when the stubbed session
+    // cannot be read; that is not a request the Player's role could open.
+    expect(seenUrls.filter((u) => u !== '/health/ready')).toEqual([])
   })
 
   it('pauses shell toast auto-dismiss while keyboard focus or hover is inside the toast and resumes on leave', async () => {

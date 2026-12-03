@@ -10,6 +10,12 @@
 
 import { ok, err, type Result } from '../lib/result'
 import {
+  SERVER_BOOTING_CODE,
+  SERVER_BOOTING_MESSAGE,
+  decodeBootingRefusal,
+  setServerBoot,
+} from './server-boot'
+import {
   authSession,
   currentSessionEpoch,
   getActiveCsrfToken,
@@ -197,6 +203,25 @@ function classifyHttpError(status: number, body: unknown): ApiError {
     return { kind: 'validation', status, code, message, retryable: false, field, ...bodyField }
   }
   return { kind: 'server', status, code, message, retryable: status >= 500, field, ...bodyField }
+}
+
+/**
+ * The failure of an answer that is not a success. A `server_booting` refusal
+ * also tells the shell the server is starting, so it can say so once instead
+ * of every tab printing the refusal.
+ */
+function httpFailure(status: number, body: unknown): ApiError {
+  const booting = decodeBootingRefusal(status, body)
+  if (booting === null) return classifyHttpError(status, body)
+  setServerBoot(booting)
+  return {
+    kind: 'server',
+    status,
+    code: SERVER_BOOTING_CODE,
+    message: SERVER_BOOTING_MESSAGE,
+    retryable: true,
+    body,
+  }
 }
 
 export function unwrapV2Envelope<T>(raw: unknown): Result<T, ApiError> {
@@ -514,7 +539,7 @@ async function executeRequest<T>(
       if (!rawResult.ok) return rawResult
       const outcome = rawResult.value
       if (!outcome.ok) {
-        return err(classifyHttpError(outcome.status, outcome.parsedBody))
+        return err(httpFailure(outcome.status, outcome.parsedBody))
       }
       return decodeWirePayload(outcome.status, outcome.parsedBody, opts)
     } finally {
@@ -649,7 +674,7 @@ async function executeRequest<T>(
       }
 
       if (!response.ok) {
-        return err(classifyHttpError(response.status, parsedBody))
+        return err(httpFailure(response.status, parsedBody))
       }
 
       if (UNSAFE_METHODS.has(method)) {

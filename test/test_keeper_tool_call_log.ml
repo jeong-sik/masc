@@ -333,6 +333,47 @@ let test_a_logged_call_states_the_endpoint_it_named () =
       Alcotest.fail "a call that named no endpoint left the keeper's own tree")
 ;;
 
+let test_named_scope_survives_unretained_payload_or_outcome () =
+  with_tmp_log (fun () ->
+    let module Change = Keeper_tool_call_file_change in
+    let path = "repos/masc/notes.md" in
+    let record ?(endpoint = "build-box") ~keeper ~wire_outcome content =
+      let input = `Assoc [ "path", `String path; "content", `String content ] in
+      Keeper_tool_call_log.log_call
+        ~keeper_name:keeper ~tool_name:"Write" ~input ~output_text:"out"
+        ~wire_outcome ~duration_ms:1.0 ~endpoint ();
+      match read_recent ~keeper_name:keeper ~n:1 () with
+      | [ row ] -> row
+      | _ -> Alcotest.fail "expected exactly one durable row"
+    in
+    let check_unreadable_location label row =
+      match (Change.classify_all [ row ]).unreadable_rows with
+      | [ { ur_location = Some (Change.On_endpoint { endpoint; path = received }); _ } ] ->
+        Alcotest.(check (pair string string)) label ("build-box", path) (endpoint, received)
+      | _ -> Alcotest.failf "%s: expected one unreadable row at the requested endpoint" label
+    in
+    let large =
+      record ~keeper:"alice" ~wire_outcome:Tool_result.Ok
+        (String.make (2 * Keeper_tool_call_log.max_output_len) 'x')
+    in
+    check_unreadable_location "retains named scope when argument preview is truncated" large;
+    let unsettled = record ~keeper:"bob" ~wire_outcome:Tool_result.Unknown "small" in
+    check_unreadable_location "retains named scope for a call with unknown outcome" unsettled;
+    Alcotest.(check (option string)) "retains unknown outcome"
+      (Some "unknown") (Safe_ops.json_string_opt "wire_outcome" unsettled);
+    let synthetic_secret = "sk-proj-abcdefghijklmnopqrstuvwxyz" in
+    let supplied = synthetic_secret ^ " " ^ String.make 700 'x' in
+    let sanitized =
+      record ~endpoint:supplied ~keeper:"charlie" ~wire_outcome:Tool_result.Ok "small"
+    in
+    let radius = Yojson.Safe.Util.member "action_radius" sanitized in
+    let preview = Safe_ops.json_string ~default:"" "endpoint" radius in
+    Alcotest.(check bool) "retains a bounded endpoint preview" true
+      (String.length preview > 0 && String.length preview < String.length supplied);
+    Alcotest.(check bool) "does not retain secret-shaped endpoint text" false
+      (String_util.contains_substring (Yojson.Safe.to_string sanitized) synthetic_secret))
+;;
+
 let test_file_change_tally_matches_a_whole_read () =
   with_tmp_log (fun () ->
     let module Change = Keeper_tool_call_file_change in
@@ -3764,6 +3805,8 @@ let () =
     ; ( "file_change_tally",
         [ eio_test "a logged call states the endpoint it named"
             test_a_logged_call_states_the_endpoint_it_named
+        ; eio_test "named scope survives unretained payload or outcome"
+            test_named_scope_survives_unretained_payload_or_outcome
         ; eio_test "matches a whole read and sees appends"
             test_file_change_tally_matches_a_whole_read
         ; eio_test "carried tally does not recount rotated rows"

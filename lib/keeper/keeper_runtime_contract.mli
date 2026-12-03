@@ -32,10 +32,10 @@ val action_radius_json :
   unit ->
   Yojson.Safe.t
 (** [action_radius_json] states what a call reached: tool, action, target,
-    and observed paths. [endpoint] is the registered endpoint the call named,
-    stated by a caller that knows the tool routes by that argument; it is
-    never taken from [input] here, where another tool's [endpoint] key would
-    be read as one. It carries no outcome of its own; the enclosing row's
+    and observed paths. [endpoint] is the other endpoint the call requested,
+    supplied by the caller and recorded as a bounded, redacted preview. The
+    input may have an unrelated [endpoint] field for another tool.
+    The radius carries no outcome of its own. The enclosing row's
     typed outcome ([disposition]/[wire_outcome], a receipt's [outcome]) is the
     only verdict, so the two cannot disagree. [error] is the failure preview
     the producer attached to a failed call.

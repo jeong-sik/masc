@@ -144,6 +144,7 @@ let action_radius_json ~tool_name ~input ~duration_ms ?error
     |> Option.value ~default:tool_name
   in
   let target = first_target_field input in
+  let endpoint = Option.map Observability_redact.redact_preview endpoint in
   `Assoc
     [
       ("tool_name", `String tool_name);

@@ -227,7 +227,6 @@ let apply_resize ~now (m : Model.t) ~cols ~rows =
 
 let apply_server_health ~now (m : Model.t)
     (result : (Wire_common.server_health, Msg.http_error) result) =
-  let m = { m with server_starting_seen_mono = None } in
   match result with
   | Ok health ->
       let m =
@@ -289,6 +288,7 @@ let apply_server_health ~now (m : Model.t)
           last_auth_recheck_mono = None;
           nav = { m.nav with overlay };
         }
+        |> Update_session.mark_starting_check_in_flight
       in
       let guard_cmd =
         Cmd.Update_workspace_guard { instance_id; workspace_sha256 }
@@ -302,6 +302,7 @@ let apply_server_health ~now (m : Model.t)
       Update_incident.handle_workspace_mismatch ~now ~expected:expected_instance
         ~observed:observed_instance ~message m
   | Error (Msg.Transport Health.Connect_refused as err) ->
+      let m = { m with server_starting = None } in
       let freshness = { m.freshness with server_offline = true } in
       let nav =
         {
@@ -347,9 +348,23 @@ let apply_server_health ~now (m : Model.t)
            | Health.Other_io _ )
        | Msg.Http_error _
        | Msg.Decode_error _ ) as err) ->
-      Update_incident.record_http_incident ~now ~source:Health.Source_client_http
-        ~context:(Say.make ~ko:"서버 헬스 확인" ~en:"Server health check")
-        err m
+      (match Update_session.recover_server_starting ~now err m with
+       | Some recovery -> recovery
+       | None ->
+           let recorded, cmds =
+             Update_incident.record_http_incident ~now ~source:Health.Source_client_http
+               ~context:(Say.make ~ko:"서버 헬스 확인" ~en:"Server health check") err m
+           in
+           (match m.server_starting with
+            | None -> (recorded, cmds)
+            | Some _ ->
+                let next_session =
+                  Rbac.Auth_unavailable { reason = Msg.http_error_detail err }
+                in
+                let next, transition_cmds =
+                  Update_session.apply_auth_session_transition ~now ~next_session recorded
+                in
+                (next, cmds @ transition_cmds)))
 
 let apply_voice_event ~now (m : Model.t) = function
   | Msg.Voice_started ->
@@ -485,6 +500,7 @@ let step_raw ~now (m : Model.t) = function
           epoch = next_epoch;
           auth_session = Rbac.Probing_health;
           last_auth_recheck_mono = None;
+          server_starting = None;
           infra = Infra_store.forget_log_cursor m.infra;
         }
       in

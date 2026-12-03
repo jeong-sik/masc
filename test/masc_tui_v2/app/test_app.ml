@@ -3754,9 +3754,8 @@ let test_server_starting_retry_wakes_idle_app () =
     App.model_tick ~now_ns ~last_voice_tick_ns:0L ~voice_recording:false
   in
   let tick_result = Alcotest.(pair bool (option int64)) in
-  Alcotest.check tick_result "retry precedes toast expiry" (false, Some retry_ns)
+  Alcotest.check tick_result "startup itself schedules a retry" (false, Some retry_ns)
     (tick_at seen_ns waiting);
-  let waiting = { waiting with toast = None } in
   let early = Int64.pred retry_ns in
   let emit, next = tick_at early waiting in
   Alcotest.check tick_result "the retry remains scheduled without its toast"

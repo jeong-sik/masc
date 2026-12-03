@@ -334,6 +334,7 @@ let reset_identity_for_protocol_change (m : Model.t) =
   {
     m with
     epoch = Epoch.next m.epoch;
+    server_starting = None;
     server_identity;
     freshness;
     runtime = Runtime_store.close_machine_view m.runtime;
@@ -378,6 +379,7 @@ let apply_runtime_token_swap ~now ~(token : string option) (m : Model.t) =
       epoch = next_epoch;
       auth_session = Rbac.Probing_health;
       last_auth_recheck_mono = None;
+      server_starting = None;
       server_identity;
       account;
       personal_keepers = Personal_keepers_store.purge m.personal_keepers;
@@ -423,6 +425,7 @@ let revert_runtime_token_to_default ~now (m : Model.t) =
       epoch = next_epoch;
       auth_session = Rbac.Probing_health;
       last_auth_recheck_mono = None;
+      server_starting = None;
       server_identity;
       account;
       personal_keepers = Personal_keepers_store.purge m.personal_keepers;
@@ -443,9 +446,9 @@ let revert_runtime_token_to_default ~now (m : Model.t) =
   in
   (next, cmds)
 
-let apply_auth_session_transition ~now ~(next_session : Rbac.auth_session)
+let transition_auth_session ~server_starting ~now ~(next_session : Rbac.auth_session)
     (m : Model.t) =
-  let m = { m with server_starting_seen_mono = None } in
+  let m = { m with server_starting } in
   let prev = m.auth_session in
   let was_auth = Rbac.is_authenticated prev in
   let now_auth = Rbac.is_authenticated next_session in
@@ -472,10 +475,13 @@ let apply_auth_session_transition ~now ~(next_session : Rbac.auth_session)
         sidebar_focused = false;
       }
     in
+    let next = { base with nav; inline_modal = None; ask_modal = None } in
     let next =
-      { base with nav; inline_modal = None; ask_modal = None }
-      |> Model.with_toast ~now ~level:Model.Toast_warning
-           (Rbac.auth_gate_detail next_session)
+      match server_starting with
+      | Some _ -> next
+      | None ->
+          Model.with_toast ~now ~level:Model.Toast_warning
+            (Rbac.auth_gate_detail next_session) next
     in
     (next, [ Cmd.Sync_streams { epoch = next.epoch; streams = [] } ])
   else if demoted || changed then
@@ -545,6 +551,8 @@ let apply_auth_session_transition ~now ~(next_session : Rbac.auth_session)
     (next, sync_cmd :: boot_cmds)
   else ({ m with auth_session = next_session }, [])
 
+let apply_auth_session_transition = transition_auth_session ~server_starting:None
+
 let maybe_recheck_auth ~now (m : Model.t) =
   match m.server_identity.health with
   | Some health when Rbac.is_authenticated m.auth_session ->
@@ -565,19 +573,40 @@ let maybe_recheck_auth ~now (m : Model.t) =
 (* The server's own [Retry-After] on a start refusal is one second. *)
 let server_starting_retry_s = 1.0
 
+let recover_server_starting ~now err (m : Model.t) =
+  let retry_at = Some (Clock.Mono.after_s now server_starting_retry_s) in
+  match Msg.server_starting_of_error err, m.server_starting with
+  | Some step, None ->
+      let server_starting = Some { Model.step; retry_at } in
+      let reason =
+        Say.resolve m.lang (Observed.refusal_reason (Observed.Server_starting step))
+      in
+      Some
+        (transition_auth_session ~server_starting ~now
+           ~next_session:(Rbac.Auth_unavailable { reason }) m)
+  | Some step, Some _ ->
+      Some ({ m with server_starting = Some { step; retry_at } }, [])
+  | None, Some starting when Msg.http_error_retryable err ->
+      Some ({ m with server_starting = Some { starting with retry_at } }, [])
+  | None, (Some _ | None) -> None
+
 let server_starting_retry_deadline (m : Model.t) =
-  match m.server_starting_seen_mono, m.auth_session with
-  | None, _ -> None
-  | Some seen, Rbac.Auth_unavailable _ ->
-      Some (Clock.Mono.after_s seen server_starting_retry_s)
-  | Some _, (Rbac.Probing_health | Rbac.Probing_identity _ | Rbac.Signed_out _
-            | Rbac.Signed_in _) -> None
+  match m.auth_session with
+  | Rbac.Probing_health | Rbac.Auth_unavailable _ | Rbac.Probing_identity _ ->
+      Option.bind m.server_starting (fun starting -> starting.retry_at)
+  | Rbac.Signed_out _ | Rbac.Signed_in _ -> None
+
+let mark_starting_check_in_flight (m : Model.t) =
+  match m.server_starting with
+  | Some ({ retry_at = Some _; _ } as starting) ->
+      { m with server_starting = Some { starting with retry_at = None } }
+  | Some { retry_at = None; _ } | None -> m
 
 let retry_server_starting ~now (m : Model.t) =
-  match m.server_starting_seen_mono, server_starting_retry_deadline m with
-  | None, _ -> (m, [])
-  | Some _, Some deadline when Clock.Mono.compare now deadline < 0 -> (m, [])
-  | Some _, Some _ ->
-      ( { m with server_starting_seen_mono = None }
+  match m.server_starting, server_starting_retry_deadline m with
+  | Some _, Some deadline when Clock.Mono.compare now deadline >= 0 ->
+      ( mark_starting_check_in_flight m
       , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_health } ] )
-  | Some _, None -> ({ m with server_starting_seen_mono = None }, [])
+  | Some _, _ when Rbac.is_authenticated m.auth_session ->
+      ({ m with server_starting = None }, [])
+  | (Some _ | None), _ -> (m, [])

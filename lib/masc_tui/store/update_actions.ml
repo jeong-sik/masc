@@ -6577,6 +6577,7 @@ and execute_action ~now (m : Model.t) action =
             server_identity;
             account;
           }
+          |> Update_session.mark_starting_check_in_flight
           |> Model.mark_all_domains_stale
           |> Model.with_toast ~now ~level:Model.Toast_info
                (Say.make ~ko:"서버 핸드셰이크 재시도 중"

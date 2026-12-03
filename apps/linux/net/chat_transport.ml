@@ -28,13 +28,15 @@ let encode_segment segment =
     segment;
   Buffer.contents encoded
 
-let endpoint server segments =
+let lookup_path ~keeper ~request_id = [ "api"; "v1"; "keepers"; keeper; "chat"; "operations"; request_id ]
+
+(* Built as a string: Uri.with_path decodes the path and encodes it again
+   by its own rules, which sent a ":" out bare (review finding). Uri.path
+   gives the base path already encoded. *)
+let target server segments =
   let base = Uri.path server.base_uri in
-  let base =
-    if String.ends_with ~suffix:"/" base then String.sub base 0 (String.length base - 1) else base
-  in
-  let path = String.concat "/" (base :: List.map encode_segment segments) in
-  Uri.with_query (Uri.with_path server.base_uri path) []
+  let base = if String.ends_with ~suffix:"/" base then String.sub base 0 (String.length base - 1) else base in
+  String.concat "/" (base :: List.map encode_segment segments)
 
 let headers server ~accept =
   [ ("authorization", "Bearer " ^ server.token); ("accept", accept) ]
@@ -89,70 +91,71 @@ let one input =
       Some input
     end
 
-(* Runs [use] on a connection to [uri] opened within [timeout_s]; [None]
-   when it could not be opened. piaf keeps a fiber on the switch while a
-   response body is left unread (a run ended mid-stream, or a 401 whose
-   body nobody reads), and [Piaf.Client.shutdown] does not end it, so a
-   normal return would wait on that fiber forever. Raising the answer out
-   of the switch cancels every fiber on it and closes the socket; this is
-   how lib/masc_http_client/pool.ml closes a client's scope too
-   (Client_scope_closed). *)
-let with_connection (type answer) env ~timeout_s uri (use : (Piaf.Client.t, Chat_operation.interruption) result -> answer)
-    : answer =
+(* Opens a connection to the server and runs [request] on it, the two
+   within [timeout_s] together, then [use] on what came back.
+
+   piaf keeps a fiber on the switch while a response body is left unread
+   (a run ended mid-stream, or a 401 whose body nobody reads), and
+   [Piaf.Client.shutdown] does not end it, so a normal return would wait
+   on that fiber forever. Raising the answer out of the switch cancels
+   every fiber on it and closes the socket; lib/masc_http_client/pool.ml
+   closes a client's scope the same way (Client_scope_closed). An
+   exception that a fiber raises while it is cancelled comes out with the
+   answer as Eio.Exn.Multiple and is not caught here: a teardown that
+   fails is a bug to see. *)
+let with_connection (type answer) env server ~timeout_s request
+    (use : (_, Chat_operation.interruption) result -> answer) : answer =
   let exception Finished of answer in
   let clock = Eio.Stdenv.clock env in
   match
     Eio.Switch.run @@ fun sw ->
-    match Eio.Time.with_timeout clock timeout_s (fun () -> Ok (Piaf.Client.create ~sw env uri)) with
+    let reached =
+      Eio.Time.with_timeout clock timeout_s (fun () ->
+          match Piaf.Client.create ~sw env server.base_uri with
+          | Error error -> Ok (Error (Chat_operation.Unreachable (Piaf.Error.to_string error)))
+          | Ok client -> Ok (request client))
+    in
+    match reached with
     | Error `Timeout -> raise (Finished (use (Error Chat_operation.Went_quiet)))
-    | Ok (Error error) -> raise (Finished (use (Error (Chat_operation.Unreachable (Piaf.Error.to_string error)))))
-    | Ok (Ok client) -> raise (Finished (use (Ok client)))
+    | Ok reached -> raise (Finished (use reached))
   with
   | answer -> answer
   | exception Finished answer -> answer
 
+let unreachable error = Error (Chat_operation.Unreachable (Piaf.Error.to_string error))
+
 let post env ~timeouts server ~body pull_inputs =
   let clock = Eio.Stdenv.clock env in
-  let uri = endpoint server stream_path in
   let headers = ("content-type", "application/json") :: headers server ~accept:Http_answer.event_stream_type in
-  with_connection env ~timeout_s:timeouts.idle_s uri @@ function
+  with_connection env server ~timeout_s:timeouts.idle_s
+    (fun client ->
+      match Piaf.Client.post client ~headers ~body:(Piaf.Body.of_string body) (target server stream_path) with
+      | Ok response -> Ok response
+      | Error error -> unreachable error)
+  @@ function
   | Error why -> pull_inputs (one (Chat_operation.Disconnected why))
-  | Ok client -> (
-    let answer =
-      Eio.Time.with_timeout clock timeouts.idle_s (fun () ->
-          Ok (Piaf.Client.post client ~headers ~body:(Piaf.Body.of_string body) (Uri.path_and_query uri)))
-    in
-    match answer with
-    | Error `Timeout -> pull_inputs (one (Chat_operation.Disconnected Went_quiet))
-    | Ok (Error error) -> pull_inputs (one (Chat_operation.Disconnected (Unreachable (Piaf.Error.to_string error))))
-    | Ok (Ok response) -> (
-      let status = Piaf.Status.to_code (Piaf.Response.status response) in
-      let content_type = Piaf.Headers.get (Piaf.Response.headers response) "content-type" in
-      match Http_answer.stream_input ~status ~content_type with
-      | Some input -> pull_inputs (one input)
-      | None -> pull_inputs (event_inputs clock ~idle_s:timeouts.idle_s (Piaf.Response.body response))))
+  | Ok response -> (
+    let status = Piaf.Status.to_code (Piaf.Response.status response) in
+    let content_type = Piaf.Headers.get (Piaf.Response.headers response) "content-type" in
+    match Http_answer.stream_input ~status ~content_type with
+    | Some input -> pull_inputs (one input)
+    | None -> pull_inputs (event_inputs clock ~idle_s:timeouts.idle_s (Piaf.Response.body response)))
 
 let look_up env ~timeouts server ~keeper ~request_id =
-  let clock = Eio.Stdenv.clock env in
-  let uri = endpoint server [ "api"; "v1"; "keepers"; keeper; "chat"; "operations"; request_id ] in
-  with_connection env ~timeout_s:timeouts.read_s uri @@ function
+  with_connection env server ~timeout_s:timeouts.read_s
+    (fun client ->
+      match
+        Piaf.Client.get client ~headers:(headers server ~accept:"application/json")
+          (target server (lookup_path ~keeper ~request_id))
+      with
+      | Error error -> unreachable error
+      | Ok response -> (
+        match Piaf.Body.to_string (Piaf.Response.body response) with
+        | Error error -> unreachable error
+        | Ok body -> Ok (Piaf.Status.to_code (Piaf.Response.status response), body)))
+  @@ function
   | Error why -> Chat_operation.No_answer why
-  | Ok client -> (
-    let answer =
-      Eio.Time.with_timeout clock timeouts.read_s (fun () ->
-          match
-            Piaf.Client.get client ~headers:(headers server ~accept:"application/json") (Uri.path_and_query uri)
-          with
-          | Error error -> Ok (Error (Piaf.Error.to_string error))
-          | Ok response -> (
-            match Piaf.Body.to_string (Piaf.Response.body response) with
-            | Error error -> Ok (Error (Piaf.Error.to_string error))
-            | Ok body -> Ok (Ok (Piaf.Status.to_code (Piaf.Response.status response), body))))
-    in
-    match answer with
-    | Error `Timeout -> Chat_operation.No_answer Went_quiet
-    | Ok (Error message) -> Chat_operation.No_answer (Unreachable message)
-    | Ok (Ok (status, body)) -> Http_answer.lookup ~keeper ~request_id ~status ~body)
+  | Ok (status, body) -> Http_answer.lookup ~keeper ~request_id ~status ~body
 
 let make ?(timeouts = default_timeouts) env server : Operation_runner.transport =
   {

@@ -178,7 +178,19 @@ let handler_settles_endpoint = function
   | Descriptor.Tool_masc_agent_timeline_dispatch
   | Descriptor.Tool_masc_schedule_dispatch
   | Descriptor.Tool_keeper_job_dispatch
-  | Descriptor.Tool_keeper_code_query_dispatch -> false
+  | Descriptor.Tool_keeper_code_query_dispatch
+  | Descriptor.Tool_analyze_image
+  | Descriptor.Tool_generate_image
+  | Descriptor.Tool_masc_file_dispatch
+  | Descriptor.Tool_masc_fusion_decision
+  | Descriptor.Tool_masc_fusion_dispatch
+  | Descriptor.Tool_masc_fusion_status
+  | Descriptor.Tool_masc_keeper_dispatch
+  | Descriptor.Tool_masc_local_runtime_dispatch
+  | Descriptor.Tool_masc_wiki_dispatch
+  | Descriptor.Tool_music_render
+  | Descriptor.Tool_read_image
+  | Descriptor.Tool_receipt_wait -> false
 ;;
 
 let named_by_logged_call ~tool_name input =

@@ -461,43 +461,6 @@ let test_seed_stale_from_needs_an_empty_key_and_a_source () =
   Alcotest.(check bool) "no source seeds nothing" true
     (Option.is_none (Dashboard_cache.peek "seed-empty"))
 
-let test_projection_snapshot_cache_reuses_actor_key () =
-  Dashboard_cache.invalidate_all ();
-  let config = Workspace.default_config "/tmp/projection-cache-workspace" in
-  let counter = ref 0 in
-  let compute actor_name =
-    Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-      incr counter;
-      `Assoc [("actor", `String actor_name); ("count", `Int !counter)])
-  in
-  let v1 =
-    Dashboard_projection_cache.get_or_compute_snapshot_json
-      ~config ~actor:(Some "dashboard") compute
-  in
-  let v2 =
-    Dashboard_projection_cache.get_or_compute_snapshot_json
-      ~config ~actor:(Some "dashboard") compute
-  in
-  check_json "snapshot helper reuses cached actor entry" v1 v2;
-  Alcotest.(check int) "snapshot compute once per actor" 1 !counter
-
-let test_projection_digest_cache_separates_actors () =
-  Dashboard_cache.invalidate_all ();
-  let config = Workspace.default_config "/tmp/projection-cache-workspace-actors" in
-  let counter = ref 0 in
-  let compute actor_name =
-    Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-      incr counter;
-      `Assoc [("actor", `String actor_name); ("count", `Int !counter)])
-  in
-  ignore
-    (Dashboard_projection_cache.get_or_compute_digest_json
-       ~config ~actor:(Some "dashboard") compute);
-  ignore
-    (Dashboard_projection_cache.get_or_compute_digest_json
-       ~config ~actor:(Some "operator") compute);
-  Alcotest.(check int) "digest compute once per actor key" 2 !counter
-
 (* -- 4. Invalidate removes entry -------------------------------------------- *)
 
 let test_invalidate () =
@@ -2286,10 +2249,6 @@ let () =
             test_peek_payload;
           test_case "cached_surface_payload memoizes and invalidates" `Quick
             test_server_dashboard_cached_surface_payload;
-          test_case "projection snapshot helper reuses actor cache" `Quick
-            test_projection_snapshot_cache_reuses_actor_key;
-          test_case "projection digest helper separates actors" `Quick
-            test_projection_digest_cache_separates_actors;
           test_case "invalidate" `Quick test_invalidate;
           test_case "invalidate_prefix" `Quick test_invalidate_prefix;
           test_case "board write invalidates every board projection" `Quick

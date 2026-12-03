@@ -27,7 +27,7 @@ let tool_detail_json body =
    - Global execution surface object: [patch_keeper_dependent_caches] (covers
      [execution_cache] typed-surface invalidation)
    - Operator control snapshot cache: [Operator_control_snapshot.invalidate_snapshot_cache]
-   - Projection cache: [Dashboard_projection_cache.invalidate_snapshot_json] *)
+   - Snapshot publication generation: [Dashboard_projection_cache.invalidate_snapshot_json] *)
 (* Which prefixes a refresh could not drop. A caller that cannot leave a
    Keeper's caches half-dropped reads this instead of the warning text: the
    lifecycle listener invalidates every keeper-dependent cache when a refresh

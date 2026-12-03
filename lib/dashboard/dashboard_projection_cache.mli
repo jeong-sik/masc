@@ -1,9 +1,9 @@
-(** Shared actor-scoped projection caching for dashboard surfaces.
+(** Keeper observations and the snapshot publication generation for dashboard
+    surfaces.
 
-    Execution and mission both derive top-level summaries from the same
-    operator snapshot. This module funnels them through a short-lived
-    actor-scoped cache so warm refresh loops and repeated navigation
-    do not recompute identical reads. *)
+    Projects the current Keeper observations into operator and execution
+    envelopes, owns the process-local snapshot invalidation generation, and
+    holds the registered Operator Snapshot reader. *)
 
 val normalize_actor_name : string option -> string
 (** Trim and default a missing/empty actor to ["dashboard"]. *)
@@ -12,7 +12,7 @@ val with_current_keeper_observations :
   config:Workspace_utils.config -> Yojson.Safe.t -> Yojson.Safe.t
 (** Refresh current effective Board addresses, Keeper equipment, wallet balances, Item-account revisions and currency supply together in
     an operator/execution envelope.
-    Call after outer HTTP caches as well as the metadata snapshot cache.
+    Call after outer HTTP caches.
     [candle_observation_sequence] orders the combined fresh observations,
     including address changes, independently of cached metadata generations.
     Consecutive non-overlapping reads with identical inserted observations
@@ -31,19 +31,10 @@ val with_current_gate_keeper_observations :
     authorization. Supply the request's [candle] when the roster already
     observed it. Retain the Gate schema without execution sequence fields. *)
 
-val get_or_compute_snapshot_json :
-  config:Workspace_utils.config ->
-  actor:string option ->
-  (string -> Yojson.Safe.t Pool_work.t) ->
-  Yojson.Safe.t
-(** Cached metadata with fresh authoritative portrait equipment per response.
-    The callback receives the normalized actor name produced by
-    {!normalize_actor_name} and returns the work the cache submits. *)
-
 val invalidate_snapshot_json : config:Workspace_utils.config -> unit
-(** Drop every actor and HTTP operator-snapshot cache entry and advance the
-    publication generation so an in-flight older computation cannot republish
-    after this invalidation. *)
+(** Advance the publication generation so an in-flight older computation
+    cannot republish after this invalidation, then call the registered
+    generation observer. [config] is not read. *)
 
 val with_snapshot_publication_generation : (int -> 'a) -> 'a
 (** Run one short, non-yielding publication operation against the current
@@ -60,13 +51,6 @@ val snapshot_invalidation_generation : unit -> int
     callbacks out of order. It must ask the serialized publication owner for a
     current generation tombstone rather than fabricating one from a later
     read. *)
-
-val get_or_compute_digest_json :
-  config:Workspace_utils.config ->
-  actor:string option ->
-  (string -> Yojson.Safe.t Pool_work.t) ->
-  Yojson.Safe.t
-(** Cached read with TTL [5.0 s] for the heavier digest projection. *)
 
 type snapshot_read =
   | Cached_json of Yojson.Safe.t

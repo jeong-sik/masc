@@ -43,14 +43,9 @@ let test_confirm_rejects_expired_token () =
       ignore
         (Operator_control_snapshot_cache.get_or_compute "expired-sentinel"
            ~ttl:60.0 (fun () -> `String "stale"));
-      let projection_computes = ref 0 in
-      let projection () =
-        Dashboard_projection_cache.get_or_compute_snapshot_json ~config
-          ~actor:(Some "operator") (fun _ -> Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-            incr projection_computes;
-            `Int !projection_computes))
+      let generation_before =
+        Dashboard_projection_cache.snapshot_invalidation_generation ()
       in
-      ignore (projection ());
       match
         Operator_control.confirm_json ctx
           (`Assoc [ ("actor", `String "operator"); ("confirm_token", `String "expired-token") ])
@@ -62,9 +57,9 @@ let test_confirm_rejects_expired_token () =
             false
             (Option.is_some
                (Operator_control_snapshot_cache.peek "expired-sentinel"));
-          ignore (projection ());
-          Alcotest.(check int) "expired removal clears dashboard projection" 2
-            !projection_computes)
+          Alcotest.(check bool) "expired removal clears dashboard projection" true
+            (Dashboard_projection_cache.snapshot_invalidation_generation ()
+             > generation_before))
 
 let iso_in_minutes minutes =
   iso_of_unix (Unix.gettimeofday () +. (float_of_int minutes *. 60.0))

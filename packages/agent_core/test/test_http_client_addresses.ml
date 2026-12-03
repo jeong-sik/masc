@@ -180,7 +180,7 @@ let test_tls_failure_is_not_replayed = with_runtime (fun env sw ->
         socket) in
   let cache = Http_client.create_cache ~sw ~mono_clock:env#mono_clock () in
   let counts = Http_request_observer.Dispatch_counts.create () in
-  (match Http_request_observer.Dispatch_counts.with_counter counts (fun () ->
+  (match Http_request_observer.with_dispatch_counter counts (fun () ->
      Http_client.post_sync_once ~cache ~net ~url:"https://provider.test/request"
        ~headers:[] ~body:"one request" ()) with
    | Error (Http_client.Before_dispatch_error _) -> ()

@@ -1742,20 +1742,24 @@ let test_post_observers_are_owned_across_concurrent_fibers () =
       | Ok _ -> () | Error _ -> Alcotest.fail "concurrent observed POST failed" in
     let module Counts = Observe.Dispatch_counts in
     let all = Counts.create () and nested = Counts.create () and receiver = Counts.create () in
-    let transferred = Counts.with_counter all (fun () ->
+    let transferred = Observe.with_dispatch_counter all (fun () ->
       Observe.with_observer outer (fun () ->
         Observe.with_request_metadata ~body:"outer-first"
           ~metadata:(fun () -> {tool_inventory=No_tools_member;components=Components_unavailable}) (fun () ->
         Eio.Fiber.both (fun () -> post "outer-first")
-          (fun () -> Counts.with_counter nested (fun () ->
+          (fun () -> Observe.with_dispatch_counter nested (fun () ->
             Observe.with_observer inner (fun () -> post "inner"))));
         post "outer-second");
-      Counts.with_counter nested (fun () -> Counts.with_counter nested (fun () ->
+      Observe.with_dispatch_counter nested (fun () -> Observe.with_dispatch_counter nested (fun () ->
         Observe.capture (fun () ->
           Observe.with_request_metadata ~body:"unbound"
             ~metadata:(fun () -> Alcotest.fail "count-only HTTP evaluated request metadata")
             (fun () -> post "unbound"))))) in
-    Counts.with_counter receiver transferred;
+    let receiver_events = ref [] in
+    Observe.with_observer (make receiver_events) (fun () ->
+      Observe.with_dispatch_counter receiver transferred);
+    Alcotest.(check int) "count-only handoff keeps the receiving actor's diagnostics out"
+      0 (List.length !receiver_events);
     let phases count =
       let s = Counts.snapshot count in s.dispatched, s.response_headers_received
     in

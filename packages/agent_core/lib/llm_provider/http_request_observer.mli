@@ -65,12 +65,13 @@ module Dispatch_counts : sig
   val zero : snapshot
   val create : unit -> t
   val snapshot : t -> snapshot
-  val with_counter : t -> (unit -> 'a) -> 'a
-  (** Count native POST dispatch entries and received HTTP status/headers in
-      this scope. Nested counters each see the call once. Counting alone
-      never hashes the body or invokes request metadata producers. A dispatch
-      can still fail before the peer receives it. *)
 end
+
+val with_dispatch_counter : Dispatch_counts.t -> (unit -> 'a) -> 'a
+(** Count native POST dispatch entries and received HTTP status/headers in
+    this scope. Nested counters each see the call once. Counting alone
+    never hashes the body or invokes request metadata producers. A dispatch
+    can still fail before the peer receives it. *)
 
 val create : (event -> (unit, unit) result) -> t
 val with_observer : t -> (unit -> 'a) -> 'a

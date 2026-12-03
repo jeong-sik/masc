@@ -1,7 +1,7 @@
 # Observe native HTTP POST attempts
 
 For phase counts alone, bind a `Dispatch_counts.t` using
-`Dispatch_counts.with_counter`. Its snapshot reports POST dispatch entries and
+`Http_request_observer.with_dispatch_counter`. Its snapshot reports POST dispatch entries and
 received HTTP status/headers. Counting does not read the body or serialize tool
 metadata. Nested counters compose, and `capture` carries them across an actor
 handoff. Each HTTP call retains the counters bound at its entry.

@@ -180,7 +180,8 @@ HTTP POST dispatch. The second counts status/headers actually returned to the
 client. A credential refresh or provider cache setup can issue several POSTs in
 one transport attempt. A call that fails before POST can report zero. The
 sample result totals the turn, and each sampled `runtime_execution_terminal`
-row carries its own attempt's two counts. Upstream completion and billing
+row carries its own attempt's two counts. An older row without these fields has
+unknown counts. Upstream completion and billing
 require separate evidence.
 
 When Telemetry info logging is enabled, `runtime_sample_transport_started` and

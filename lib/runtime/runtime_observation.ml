@@ -169,7 +169,7 @@ let log_runtime_attempt_terminal (capture : attempt_capture) ~http_counts
 let with_attempt_http_counts handle invoke =
   match handle.http_counts with
   | None -> invoke ()
-  | Some counter -> Http_counts.with_counter counter invoke
+  | Some counter -> Llm_provider.Http_request_observer.with_dispatch_counter counter invoke
 
 type attempt_terminal =
   | Attempt_succeeded of { latency_ms : int option }

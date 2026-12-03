@@ -5797,8 +5797,10 @@ let test_gemini_401_invalidates_and_recovers_once () =
              let refreshes = ref 0 in
              let create_calls = ref 0 in
              let gen_calls = ref 0 in
+             let received_posts = ref 0 in
              let port = fresh_port () in
              let handler _conn req _body =
+               if Cohttp.Request.meth req = `POST then incr received_posts;
                let path = Cohttp.Request.uri req |> Uri.path in
                let auth =
                  Cohttp.Header.get (Cohttp.Request.headers req) "authorization"
@@ -5878,8 +5880,8 @@ let test_gemini_401_invalidates_and_recovers_once () =
                  }
                in
                let counts = Http_request_observer.Dispatch_counts.create () in
-               let before = !create_calls + !gen_calls in
-               let res = Http_request_observer.Dispatch_counts.with_counter counts (fun () ->
+               let before = !received_posts in
+               let res = Http_request_observer.with_dispatch_counter counts (fun () ->
                  if stream
                  then
                    (Complete.complete_stream
@@ -5896,7 +5898,7 @@ let test_gemini_401_invalidates_and_recovers_once () =
                      .Llm_provider.Completion_outcome.result
                ) in
                let snapshot = Http_request_observer.Dispatch_counts.snapshot counts in
-               let received = !create_calls + !gen_calls - before in
+               let received = !received_posts - before in
                check int "native POST entries match the HTTP receiver" received snapshot.dispatched;
                check int "every actual HTTP response supplied headers" received snapshot.response_headers_received;
                res, List.rev !statuses
@@ -5991,7 +5993,7 @@ let test_stream_non_cached_401_budget_and_knob_labels () =
             ()
         in
         let counts = Http_request_observer.Dispatch_counts.create () in
-        let res = Http_request_observer.Dispatch_counts.with_counter counts (fun () ->
+        let res = Http_request_observer.with_dispatch_counter counts (fun () ->
           (Complete.complete_stream
              ~sw
              ~net:env#net

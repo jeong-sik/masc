@@ -40,13 +40,6 @@ module Dispatch_counts = struct
   let create () = Atomic.make zero
   let snapshot = Atomic.get
 
-  let key : t list Eio.Fiber.key = Eio.Fiber.create_key ()
-  let current () = Option.value (Eio.Fiber.get key) ~default:[]
-  let with_counter counter run =
-    let enclosing = current () in
-    if List.exists (( == ) counter) enclosing then run ()
-    else Eio.Fiber.with_binding key (counter :: enclosing) run
-
   let rec update counter f =
     let before = Atomic.get counter in
     if not (Atomic.compare_and_set counter before (f before)) then update counter f
@@ -60,12 +53,22 @@ type diagnostic_call = { owner : t; id : int }
 type call = { diagnostic : diagnostic_call option; counters : Dispatch_counts.t list }
 type metadata_binding = { body_sha256 : string; metadata : request_metadata }
 
-let observer_key : t Eio.Fiber.key = Eio.Fiber.create_key ()
+type scope = { observer : t option; counters : Dispatch_counts.t list }
+let scope_key : scope Eio.Fiber.key = Eio.Fiber.create_key ()
+let empty_scope = { observer = None; counters = [] }
+let current_scope () = Option.value (Eio.Fiber.get scope_key) ~default:empty_scope
 let metadata_key : metadata_binding Eio.Fiber.key = Eio.Fiber.create_key ()
 let create observe = { observe; next_id = Atomic.make 0; delivery_failures = Atomic.make 0 }
-let with_observer observer run = Eio.Fiber.with_binding observer_key observer run
+let with_observer observer run =
+  let scope = current_scope () in
+  Eio.Fiber.with_binding scope_key { scope with observer = Some observer } run
+
+let with_dispatch_counter counter run =
+  let scope = current_scope () in
+  if List.exists (( == ) counter) scope.counters then run ()
+  else Eio.Fiber.with_binding scope_key { scope with counters = counter :: scope.counters } run
 let with_request_metadata ~body ~metadata run =
-  match Eio.Fiber.get observer_key with
+  match (current_scope ()).observer with
   | None -> run ()
   | Some _ ->
     let metadata = match metadata () with
@@ -76,13 +79,9 @@ let with_request_metadata ~body ~metadata run =
     let binding = {body_sha256=Agent_core_sha256.(digest_string body |> to_hex);metadata} in
     Eio.Fiber.with_binding metadata_key binding run
 let capture run =
-  let run = match Eio.Fiber.get observer_key with
-    | None -> run
-    | Some observer -> fun () -> with_observer observer run
-  in
-  match Dispatch_counts.current () with
-  | [] -> run
-  | counters -> fun () -> Eio.Fiber.with_binding Dispatch_counts.key counters run
+  match Eio.Fiber.get scope_key with
+  | None -> run
+  | Some scope -> fun () -> Eio.Fiber.with_binding scope_key scope run
 let delivery_failure_count observer = Atomic.get observer.delivery_failures
 
 let emit call phase =
@@ -107,8 +106,8 @@ let response_headers_received call ~status =
     Option.iter (fun call -> emit call (Response_headers_received { status })) diagnostic
 
 let with_call ~mode ~body run =
-  let counters = Dispatch_counts.current () in
-  match Eio.Fiber.get observer_key with
+  let { observer; counters } = current_scope () in
+  match observer with
   | None ->
     (match counters with [] -> run None | _ -> run (Some { diagnostic = None; counters }))
   | Some owner ->

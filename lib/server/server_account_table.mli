@@ -32,7 +32,7 @@ val stays_with_connection : t -> Httpun.Request.t -> bool
     route is a WebSocket route, whose upgrade hands the socket to the
     handler, or a [Serving] route, whose registration says its handler may
     run beside the owner's. This read lets the ingress keep such a request
-    on its connection domain without exposing the checked table's router. *)
+    on its connection domain without exposing the table's router. *)
 
 (** Answers the request from the table: the handler of its route, or the
     404 or the 405 of the router. *)

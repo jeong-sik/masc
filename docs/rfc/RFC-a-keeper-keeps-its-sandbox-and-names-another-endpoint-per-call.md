@@ -162,6 +162,10 @@ GitHub Actions 의 self-hosted runner 와 모양이 닮았다. 기기를 이름�
 - 집이 Docker·microVM 인 Keeper 가 SSH 기기를 부르는 길. 턴의 sandbox 종류 고정을 호출 단위로 바꾼다.
 - bootstrap 이 기기에 계정을 만들어 주는 길. 계정을 Keeper 마다 따로 두면 Landlock 이 없는 OS 에서도 OS 권한으로 Keeper 를 가른다. 계정을 만들려면 그 기기의 관리자 권한이 필요하다.
 - Windows 기기.
-- 명령을 돌리지 않고 보고 누르는 기기(Android 폰, iOS 시뮬레이터). Lane Add-on 으로 붙이는 길을 본다. 한 번에 한 Keeper 만 다루는 것은 DOS·MSX 기계의 controller 를 그대로 쓴다. 잡은 Keeper 만 조작하고 읽기는 누구나 한다. `pass` 로 다음 Keeper 에게 넘기거나 내려놓는다. 잡은 Keeper 가 멈추면 풀린다(`lib/dos_lane/dos_lane.mli` 의 `pass`, `release_left`). 기다리는 줄은 지금 없다. 잡힌 기기를 부른 Keeper 는 누가 잡고 있는지를 받는다.
+- 명령을 돌리지 않고 보고 누르는 기기(Android 폰, iOS 시뮬레이터). Lane Add-on 으로 붙인다. 한 번에 한 Keeper 만 다루는 것은 DOS 기계(Lane Add-on)의 controller 를 쓴다.
+  - 잡은 Keeper 만 조작하고 읽기는 누구나 한다. `pass` 로 다음 Keeper 에게 넘기거나 내려놓는다(`lib/dos_lane/dos_lane.mli`).
+  - 잡은 쪽이 떠나면 host 가 푼다. 떠난 이유는 닫힌 타입 넷이다(Keeper 가 멈춤, 자격 만료, 자격 없음, 참가자가 떠남). 시간이 지났다는 것은 이유가 아니다.
+  - 이 타입과 host 의 허가는 기계 종류와 무관하다(`lib/machine_controller_contract`, `lib/machine_addon_host.mli`). 도구 이름은 지금 DOS 것만 있다. 기기를 붙일 때 그 기기의 조작 도구를 더한다.
+  - 기다리는 줄은 지금 없다. 잡힌 기기를 부른 Keeper 는 누가 잡고 있는지를 받는다.
 - Candle 로 기기와 저장 공간을 더 배정해 보는 실험.
 - 서버의 blob 저장소를 바깥 저장소에 사본으로 두는 길.

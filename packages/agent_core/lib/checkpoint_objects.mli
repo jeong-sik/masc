@@ -100,10 +100,10 @@ val segment_objects : segment -> digest list
 (** {1 Content digest}
 
     The SHA-256 of a fixed tag, the head's checkpoint and header object
-    fields as written and the chain over every message. It names what a
-    checkpoint holds whatever turns its messages are split into, so a value
-    and every head written for it have the same content digest, and neither
-    needs an object read. *)
+    fields as written and the chain over every message. For a given header,
+    the same encoded messages give the same digest however they are split
+    into turns. A head may name bytes that encode its messages differently
+    from this build. Computing its digest needs no object read. *)
 
 val head_content_digest : head -> digest
 
@@ -149,11 +149,12 @@ type proof
 val proof_message_count : proof -> int
 
 (** Whether a proof's chain is over the bytes this build encodes for its
-    messages. A save's proof is ([Encoded_by_this_build]): it encoded them. A
-    load's proof is over the bytes the head names ([Stored_bytes]), which a
-    build with another encoding of the same [checkpoint_version] may have
-    written. {!plan_onto}'s proof keeps the encoding of the proof it was
-    given; {!confirm_proof} and {!with_encoding_of} confirm a load's. *)
+    messages. {!plan_save} gives [Encoded_by_this_build] when every entry
+    was encoded by this build. A load, or a save reusing entries from a
+    load's memo, gives [Stored_bytes]: another build of the same
+    [checkpoint_version] may have written those bytes. {!plan_onto} keeps
+    the given proof's encoding. {!confirm_proof} and {!with_encoding_of}
+    can confirm a stored proof. *)
 type proof_encoding =
   | Encoded_by_this_build
   | Stored_bytes
@@ -161,7 +162,7 @@ type proof_encoding =
 val proof_encoding : proof -> proof_encoding
 
 (** What a save writes: [objects] first, in order, each named by its digest,
-    then [head_bytes] in place of the head. [content] is the checkpoint's
+    then [head_bytes] in place of the head. [content] is the written head's
     content digest. [written] proves the written head for the checkpoint's
     messages, so the next save of those messages and more can be planned
     onto it ({!plan_onto}). *)
@@ -215,7 +216,7 @@ type digest_onto_error =
 val digest_onto_error_to_string : digest_onto_error -> string
 
 (** [content_digest_onto proof checkpoint] is {!content_digest} of
-    [checkpoint] when [checkpoint] begins with every message [proof] holds
+    [checkpoint] with a fresh memo when it begins with every message [proof] holds
     and [proof] is {!Encoded_by_this_build}. The proof's chain covers those
     messages, so only the messages after them are encoded; nothing is read.
     A refusal stops at the first message that is not the proof's, so a caller

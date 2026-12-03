@@ -1523,13 +1523,7 @@ let test_digest_onto_encodes_only_the_new_messages () =
     (allocated /. document_bytes < most_bytes_a_digest_onto_a_proof_may_allocate_per_document_byte)
 ;;
 
-(* A head naming a message stored under other bytes than this build writes
-   for it, here the same JSON with other whitespace, loads: the bytes match
-   their digest and decode. The load's proof is over those bytes, so the
-   stored head's content digest is not the one a fresh encoding gives the
-   loaded value. Its proof is not confirmed, a digest onto it is refused, and
-   a confirmed proof of another head does not confirm it. *)
-let test_a_proof_over_other_bytes_is_not_confirmed () =
+let head_with_respaced_message () =
   let store = store () in
   let plan = plan_ok (O.create_memo ()) O.Turn_continues (checkpoint (turn 0 @ turn 1)) in
   write store plan;
@@ -1569,6 +1563,13 @@ let test_a_proof_over_other_bytes_is_not_confirmed () =
     | Ok head -> head
     | Error error -> Alcotest.fail (O.load_error_to_string error)
   in
+  store, plan, head
+;;
+
+(* The stored bytes match their digest and decode, but give another chain
+   than encoding the same messages with this build. *)
+let test_a_proof_over_other_bytes_is_not_confirmed () =
+  let store, plan, head = head_with_respaced_message () in
   let loaded, stored = load_proven_ok store head in
   same_messages "the respaced head loads the same messages" (turn 0 @ turn 1) loaded;
   let cp = checkpoint loaded.messages in
@@ -1585,6 +1586,36 @@ let test_a_proof_over_other_bytes_is_not_confirmed () =
    | Error error -> Alcotest.fail (Error.to_string error));
   Alcotest.(check bool) "another head's confirmed proof does not confirm it" true
     (O.proof_encoding (O.with_encoding_of ~confirmed:plan.written stored) = O.Stored_bytes)
+;;
+
+let test_a_save_reusing_loaded_bytes_needs_confirmation () =
+  let store, _, head = head_with_respaced_message () in
+  let memo = O.create_memo () in
+  let loaded =
+    match O.load memo ~read_object:(read store) head with
+    | Ok checkpoint -> checkpoint
+    | Error error -> Alcotest.fail (O.load_error_to_string error)
+  in
+  let next = checkpoint (loaded.messages @ [ assistant "appended" ]) in
+  let saved = plan_ok memo ~previous:head O.Turn_continues next in
+  let fresh = digest_ok "fresh encoding" next in
+  Alcotest.(check string) "the plan names its written head" (O.head_content_digest saved.head :> string)
+    (saved.content :> string);
+  Alcotest.(check bool) "the saved chain still includes the respaced bytes" false
+    (String.equal fresh (saved.content :> string));
+  (match O.content_digest_onto saved.written next with
+   | Error O.Digest_proof_not_confirmed -> ()
+   | Error error -> Alcotest.fail (O.digest_onto_error_to_string error)
+   | Ok (_ : O.digest) -> Alcotest.fail "a save reused the stored chain as a fresh encoding");
+  (match O.confirm_proof saved.written next with
+   | Ok (full, None) ->
+     Alcotest.(check string) "confirmation returns the fresh digest" fresh (full :> string)
+   | Ok ((_ : O.digest), Some (_ : O.proof)) -> Alcotest.fail "a save confirmed the stored chain"
+   | Error error -> Alcotest.fail (Error.to_string error));
+  let replacement = checkpoint [ user "replaced the loaded prefix" ] in
+  let rewritten = plan_ok memo O.Turn_continues replacement in
+  Alcotest.(check string) "the same memo can prove newly encoded messages"
+    (digest_ok "replacement" replacement) (digest_onto_ok "newly encoded" rewritten.written replacement)
 ;;
 
 let test_a_proof_keeps_no_message_alive () =
@@ -1667,6 +1698,8 @@ let () =
             test_digest_onto_encodes_only_the_new_messages
         ; Alcotest.test_case "a proof over other bytes is not confirmed" `Quick
             test_a_proof_over_other_bytes_is_not_confirmed
+        ; Alcotest.test_case "a save reusing loaded bytes needs confirmation" `Quick
+            test_a_save_reusing_loaded_bytes_needs_confirmation
         ] )
     ; ( "refusals"
       , [ Alcotest.test_case "a load refuses what it cannot prove" `Quick

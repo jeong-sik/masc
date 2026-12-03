@@ -650,12 +650,18 @@ let plan_save memo ?previous ?(absent = []) boundary (cp : Checkpoint_types.t) =
       ~header_bytes:(content_header_bytes ~header_json ~header_objects)
       ~chain:chains.(length)
   in
+  (* The shared prefix can carry bytes from a load, even after an append. *)
+  let encoding =
+    if Array.for_all (fun entry -> Option.is_some entry.original) entries
+    then Encoded_by_this_build
+    else Stored_bytes
+  in
   Ok
     { objects = header_writes @ restored @ segments @ written
     ; head_bytes = Yojson.Safe.to_string (head_json head)
     ; head
     ; content
-    ; written = proof_of ~content ~chain:chains.(length) ~encoding:Encoded_by_this_build messages
+    ; written = proof_of ~content ~chain:chains.(length) ~encoding messages
     }
 ;;
 

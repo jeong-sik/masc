@@ -50,9 +50,20 @@ def cohort_binding(predictions):
                 empty.add(row["instance_id"])
     if seen != ids or patch_digest.hexdigest() != entry["sha256"]:
         raise ValueError("prediction bytes or instance order differ from the export")
+    try:
+        evidence = bench.read_json(bench.cohort_evidence_path(predictions))
+    except FileNotFoundError as error:
+        raise ValueError("cohort episode evidence is missing; rerun export in the original experiment") from error
+    if (evidence["schema"] != bench.COHORT_EVIDENCE_SCHEMA
+            or evidence["file"] != predictions.name
+            or evidence["experiment_digest"] != index["experiment_digest"]
+            or evidence["predictions_sha256"] != entry["sha256"]
+            or not re.fullmatch(r"[0-9a-f]{64}", evidence["episode_evidence_sha256"])):
+        raise ValueError("cohort episode evidence does not bind the exported predictions")
     return dict(dataset=bench.DATASET, split="test", revision=index["revision"], instance_ids=ids,
                 experiment_digest=index["experiment_digest"], provider=provider, model=model,
-                repeat=repeat, predictions_sha256=entry["sha256"]), empty
+                repeat=repeat, predictions_sha256=entry["sha256"],
+                episode_evidence_sha256=evidence["episode_evidence_sha256"]), empty
 
 
 def official_outcomes(report, ids, empty):
@@ -106,7 +117,7 @@ def run_official(checkout, directory, data, predictions, run_id, instance_ids, w
                         "--output=" + str(archive), GRADER_COMMIT], check=True)
         subprocess.run(["tar", "-xf", str(archive), "-C", str(source)], check=True)
         entry = """import pathlib, runpy, sys
-source = pathlib.Path(sys.argv.pop(1))
+source = pathlib.Path(sys.argv.pop(1)).resolve()
 sys.path.insert(0, str(source))
 import swebench
 if pathlib.Path(swebench.__file__).resolve() != source / 'swebench' / '__init__.py':
@@ -202,11 +213,13 @@ def report(out, directory):
         raise ValueError("graded selection differs from the original experiment")
 
     values = {key: [] for key in ("duration_ms", "input_tokens", "output_tokens", "cost_usd")}
-    digest = hashlib.sha256()
+    prediction_digest = hashlib.sha256()
+    evidence_digest = hashlib.sha256()
     measurements = hashlib.sha256()
     label = bench.model_label(provider, model)
     for row in bench.cohort_episodes(out, frozen, study["case_ids"], provider, model, repeat):
-        digest.update(bench.prediction_line(row, label))
+        prediction_digest.update(bench.prediction_line(row, label))
+        evidence_digest.update(bench.episode_evidence_line(row))
         observed = {key: row[key] for key in ("run_id", "operation_id", "status", "usage_scope", *values)}
         measurements.update(inputs.encode(observed) + b"\n")
         usage = row["usage_scope"]
@@ -221,8 +234,10 @@ def report(out, directory):
                     or key != "duration_ms" and usage is None):
                 raise ValueError("invalid or unscoped episode measurement: " + key)
             known.append(value)
-    if digest.hexdigest() != binding["predictions_sha256"]:
+    if prediction_digest.hexdigest() != binding["predictions_sha256"]:
         raise ValueError("original Keeper submissions differ from the graded predictions")
+    if evidence_digest.hexdigest() != binding["episode_evidence_sha256"]:
+        raise ValueError("original Keeper episode evidence differs from the graded cohort")
 
     planned = len(study["case_ids"])
     solved = len(groups["resolved"])

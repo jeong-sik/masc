@@ -21,6 +21,7 @@ import coding_eval_inputs as inputs
 
 DATASET = "princeton-nlp/SWE-bench_Verified"
 SCHEMA = "masc.swebench_verified.case.v1"
+COHORT_EVIDENCE_SCHEMA = "masc.swebench_verified.cohort_evidence.v1"
 WORKER_FIELDS = ("instance_id", "repo", "base_commit", "problem_statement")
 RECEIPT_FIELDS = (
     "case_id", "run_index", "run_id", "operation_id", "provider", "model",
@@ -240,7 +241,7 @@ def read_patch(playground):
         os.close(root)
 
 
-def require_settlement(run, op):
+def require_settlement(run, op, *, states=("Succeeded",)):
     request = read_json(run / "msg-request.json")
     admission = read_json(run / "msg-submit.json")
     final = read_json(run / "operation-final.json")
@@ -248,8 +249,15 @@ def require_settlement(run, op):
             or request.get("name") != "coding-eval-" + run.name
             or not isinstance(request.get("message"), str) or not request["message"]
             or not isinstance(op, str) or not op or admission.get("operation_id") != op
-            or final.get("operation_id") != op or final.get("state") != "Succeeded"):
-        raise ValueError("prediction lacks matching Keeper admission and successful settlement")
+            or final.get("operation_id") != op or final.get("state") not in states):
+        raise ValueError("episode lacks matching Keeper admission and terminal settlement")
+
+
+def require_failed_usage_settlement(run, episode):
+    if episode["usage_scope"] == "settled_keeper_turn":
+        if episode["status"] != "provider_error":
+            raise ValueError("unsettled episode cannot claim settled Keeper usage")
+        require_settlement(run, episode["operation_id"], states=("Failed", "Cancelled"))
 
 
 def message_identity(run):
@@ -269,6 +277,7 @@ def finish(run, playground, episode):
         except (OSError, ValueError) as error:
             state, reason = "patch_unavailable", str(error)
     elif receipt["status"] in ("provider_error", "timeout", "transport_error"):
+        require_failed_usage_settlement(run, receipt)
         state = "episode_failed"
     else:
         raise ValueError("unknown Keeper episode status")
@@ -302,6 +311,7 @@ def cohort_episodes(out, frozen, case_ids, provider, model, repeat):
         if state == "episode_failed":
             if row["status"] not in ("provider_error", "timeout", "transport_error"):
                 raise ValueError(f"invalid failure status for {run_id}")
+            require_failed_usage_settlement(run, row)
         elif row["status"] != "ok":
             raise ValueError(f"submission without a completed episode for {run_id}")
         else:
@@ -314,10 +324,19 @@ def prediction_line(row, label):
                               model_patch=row["submission"]["model_patch"])) + b"\n"
 
 
-def cohort_lines(out, frozen, case_ids, provider, model, repeat, counts):
+def episode_evidence_line(row):
+    return inputs.encode(row) + b"\n"
+
+
+def cohort_evidence_path(predictions):
+    return predictions.with_suffix(".evidence.json")
+
+
+def cohort_lines(out, frozen, case_ids, provider, model, repeat, counts, evidence_digest):
     label = model_label(provider, model)
     for row in cohort_episodes(out, frozen, case_ids, provider, model, repeat):
         counts[row["submission"]["state"]] += 1
+        evidence_digest.update(episode_evidence_line(row))
         yield prediction_line(row, label)
 
 
@@ -339,9 +358,14 @@ def export(out):
     for provider, model in study["models"]:
         for repeat in range(1, study["repeats"] + 1):
             counts = Counter()
+            evidence_digest = hashlib.sha256()
             name = inputs.digest_bytes(inputs.encode([provider, model, repeat])) + ".jsonl"
-            digest = publish(directory / name,
-                             cohort_lines(out, frozen, study["case_ids"], provider, model, repeat, counts))
+            predictions = directory / name
+            digest = publish(predictions, cohort_lines(
+                out, frozen, study["case_ids"], provider, model, repeat, counts, evidence_digest))
+            evidence = dict(schema=COHORT_EVIDENCE_SCHEMA, file=name, experiment_digest=frozen["experiment_digest"],
+                            predictions_sha256=digest, episode_evidence_sha256=evidence_digest.hexdigest())
+            publish(cohort_evidence_path(predictions), inputs.encode(evidence) + b"\n")
             cohorts.append(dict(provider=provider, model=model, repeat=repeat, file=name,
                                 sha256=digest, submissions=dict(counts)))
     index = {"dataset": DATASET, "revision": study["revision"], "split": study["split"],

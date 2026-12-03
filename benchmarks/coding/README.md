@@ -236,12 +236,15 @@ export --out "$study/run"`. This command only reads and writes artifacts.
 
 ### Grading and cost per resolved issue
 
-Transfer the predictions directory to a separate Linux grading host with
+Transfer the predictions directory, including each cohort's evidence digest
+file, to a separate Linux grading host with
 Docker, Hugging Face `datasets` and the dependencies of the official SWE-bench
 grader. Set `pred` to the transferred directory, `grader` to an upstream Git
 checkout containing commit `02e7a74ffd0b707aab73d203fe87bdc7c76afc8e` and
 `grade` to a private output directory for this cohort. The example selects
-the first model/repeat in the index.
+the first model/repeat in the index. For an earlier export that lacks the
+evidence digest files, rerun the file-only export from the original experiment
+before transferring the directory.
 
 ```bash
 file=$(jq -er '.cohorts[0].file' "${pred:?}/index.json")
@@ -255,7 +258,7 @@ specified commit. Each attempt receives a fresh grading cache. A completed
 retry reuses the published bundle. Private reference tests and full grading
 logs stay on the grading host. The portable `bundle/` contains the upstream
 `results.json` and a `grade.json` receipt identifying the grader, selected data,
-predictions and result digests. [Official report format](https://github.com/SWE-bench/SWE-bench/blob/02e7a74ffd0b707aab73d203fe87bdc7c76afc8e/swebench/harness/reporting.py)
+predictions, ordered Keeper episode receipts and result digests. [Official report format](https://github.com/SWE-bench/SWE-bench/blob/02e7a74ffd0b707aab73d203fe87bdc7c76afc8e/swebench/harness/reporting.py)
 
 Return those two files to the original experiment host. Set `bundle` to their
 directory and run the file-only report.
@@ -265,8 +268,8 @@ python3 scripts/harness/lib/coding_eval_swebench_grade.py report \
   --out "$study/run" --grade "${bundle:?}"
 ```
 
-The report verifies the prediction bytes against the original Keeper receipts
-and records a digest of the ordered episode IDs, statuses and measurements.
+The report verifies the original Keeper receipts and their prediction bytes.
+It records a digest of the ordered episode IDs, statuses and measurements.
 Its resolution rate uses every selected issue, including empty patches and
 grading errors. For elapsed milliseconds, scoped Keeper input/output tokens and
 USD, it sums all attempts and divides by the number the official grader

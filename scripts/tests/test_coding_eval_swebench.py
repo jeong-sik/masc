@@ -372,6 +372,43 @@ run_one configured fixture "$case_dir" 3 "$request"
             grading.grade(predictions, self.root, self.root / "grading", 1)
         self.assertEqual(len(attempts), 1)
 
+    def test_grading_cannot_join_changed_episode_measurements(self):
+        predictions = self.export_grading_fixture()
+        _, data, run = self.fixture_grader()
+        with data, run:
+            bundle = grading.grade(predictions, self.root, self.root / "grading", 1).parent
+        evidence = next((self.out / "runs").glob("*/evidence.json"))
+        observed = bench.read_json(evidence)
+        save(evidence, {**observed, "duration_ms": observed["duration_ms"] + 1})
+        with self.assertRaisesRegex(ValueError, "Keeper episode evidence differs"):
+            grading.report(self.out, bundle)
+
+    def test_settled_usage_requires_the_matching_terminal_operation(self):
+        predictions = self.export_grading_fixture()
+        _, data, run = self.fixture_grader()
+        with data, run:
+            bundle = grading.grade(predictions, self.root, self.root / "grading", 1).parent
+        failed = next(path for path in (self.out / "runs").glob("*/evidence.json")
+                      if bench.read_json(path)["status"] == "provider_error")
+        save(failed.parent / "operation-final.json", dict(operation_id="other-operation", state="Failed"))
+        with self.assertRaisesRegex(ValueError, "matching Keeper admission and terminal settlement"):
+            grading.report(self.out, bundle)
+
+    def test_export_adds_grading_evidence_to_an_older_index_without_rewriting_it(self):
+        predictions = self.export_grading_fixture()
+        companion = bench.cohort_evidence_path(predictions)
+        index_path = predictions.parent / "index.json"
+        original = {path: path.read_bytes() for path in (index_path, predictions, companion)}
+        companion.unlink()
+        with self.assertRaisesRegex(ValueError, "rerun export"):
+            grading.cohort_binding(predictions)
+        with redirect_stdout(StringIO()):
+            bench.export(self.out)
+        for path, content in original.items():
+            self.assertEqual(path.read_bytes(), content)
+        self.assertEqual(grading.cohort_binding(predictions)[0]["episode_evidence_sha256"],
+                         bench.read_json(companion)["episode_evidence_sha256"])
+
     def test_dataset_projection_uses_the_requested_revision_and_order(self):
         library = MagicMock()
         hub = MagicMock()

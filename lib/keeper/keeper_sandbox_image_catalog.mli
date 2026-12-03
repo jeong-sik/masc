@@ -1,14 +1,23 @@
 (** Which image a Keeper's [sandbox_image] name means on this host.
 
     A Keeper names an image by a short name ([base], [ocaml]). The catalog
-    repository's [config/sandbox-images.toml] supplies the names. The host's
+    repository's [config/sandbox-images.toml] supplies the names and, for each,
+    where its Dockerfile puts the toolchain ({!layout}). The host's
     [sandbox-image-builds.toml] stores only promoted builds: for each name and image
     store, the one tag that name starts from. A registry is not involved.
 
     {v
-    [images.ocaml.apple_container]      # built and promoted on this host
+    [images.ocaml]                      # shipped: the image's layout
+    path = ["/home/opam/.opam/5.5/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+    read_roots = ["/home/opam/.opam"]
+
+    [images.ocaml.apple_container]      # host: built and promoted on this host
     reference = "masc-sandbox-ocaml:20260924T1130Z-3f9a1c07"
     v}
+
+    The two files have separate grammars (RFC guest-shim-config-follows-its-image
+    D1). A shipped name carries [path] and [read_roots] and no build; a host
+    name carries builds and no layout.
 
     [masc sandbox-image] refuses a tag its store already has, so a build it
     makes arrives under a new reference, and the runtime tells a running
@@ -49,9 +58,25 @@ val is_reference : string -> bool
     hands a reference to an image store's CLI checks it first, so a value
     shaped like a flag never reaches that argv. *)
 
+type layout = private
+  { path : string list
+        (** The PATH a guest's shim runs commands with, in order. Never empty. *)
+  ; read_roots : string list
+        (** Where the toolchain lives outside the system's read roots: the
+            guest's Effect box reads and runs these. Empty when the toolchain is
+            all under the system roots. *)
+  }
+(** Where an image's Dockerfile puts its toolchain. Only the shipped catalog
+    states it, and only {!shipped_layouts} and {!load} make one, so every entry
+    is absolute and holds no [':'] and no control character: the guest shim's
+    config joins entries with [':'] on one line. *)
+
+type builds = (store * pinned) list
+
 type entry =
   { name : string
-  ; promoted : (store * pinned) list  (** Empty until this host builds one. *)
+  ; layout : layout
+  ; promoted : builds  (** Empty until this host builds one. *)
   }
 
 type t
@@ -60,7 +85,7 @@ val entries : t -> entry list
 (** Shipped names in file order. Host builds for names removed from the shipped
     catalog are excluded. *)
 
-val orphaned_builds : t -> entry list
+val orphaned_builds : t -> (string * builds) list
 (** Host builds whose names are no longer shipped. They cannot resolve or be
     promoted, but are retained on save so a catalog update cannot erase them.
     Operators can inspect and remove the stale entries deliberately. *)
@@ -77,10 +102,17 @@ type parse_error =
       (** Not [repository:tag] as {!pinned} describes it. *)
   | Shipped_build of { name : string }
   | Host_name_without_build of { name : string }
+  | Expected_string_list of { path : string list; field : string }
+  | Invalid_layout_entry of
+      { path : string list; field : string; value : string; problem : layout_problem }
+  | Empty_path of { path : string list }
+
+and layout_problem =
+  | Not_absolute
+  | Contains_colon
+  | Contains_control_character
 
 val parse_error_to_string : parse_error -> string
-
-val parse : string -> (t, parse_error) result
 
 type missing =
   | Unknown_image of { name : string; known : string list }
@@ -94,6 +126,9 @@ val shipped_file_name : string
 (** ["sandbox-images.toml"]: the image names, embedded from [config/] and read
     from the binary. *)
 
+val shipped_path : string
+(** How an error names the embedded shipped file. *)
+
 val file_name : string
 (** ["sandbox-image-builds.toml"], directly under the config root: this
     host's promoted builds. A different name from {!shipped_file_name}, so the
@@ -105,6 +140,14 @@ type load_error =
   | Invalid of { path : string; error : parse_error }
 
 val load_error_to_string : load_error -> string
+
+val parse : shipped:string -> host:string -> (t, load_error) result
+(** {!load} over texts already in hand: [shipped] in the shipped grammar and
+    [host] in the host file's. *)
+
+val shipped_layouts : shipped:string -> ((string * layout) list, load_error) result
+(** Every shipped name with its layout, in file order. Reads no host file: a
+    layout does not depend on what this host built. *)
 
 val load : config_root:string -> shipped:string -> (t, load_error) result
 (** Read names from [shipped] on every load, and promotions from the host

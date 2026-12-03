@@ -9,26 +9,30 @@ open Keeper_sandbox_image_catalog
 let apple = Microvm Keeper_microvm_backend.Apple_container
 let ocaml_now = "masc-sandbox-ocaml:20260924T1130Z-3f9a1c07"
 let ocaml_before = "masc-sandbox-ocaml:20260921T0517Z-9b04e6d1"
-let shipped_names = "[images.base]\n[images.ocaml]\n"
-
-let parsed text =
-  match parse text with
-  | Ok catalog -> catalog
-  | Error e -> fail (parse_error_to_string e)
-
-let refused label text =
-  match parse text with
-  | Ok _ -> fail (label ^ ": parsed")
-  | Error e -> e
-
-let promoted_ocaml =
-  Printf.sprintf
-    {|[images.base]
-
-[images.ocaml.apple_container]
-reference = "%s"
+let base_layout = {|path = ["/usr/local/bin", "/usr/bin", "/bin"]
+read_roots = []
 |}
-    ocaml_now
+
+let ocaml_layout = {|path = ["/home/opam/.opam/5.5/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+read_roots = ["/home/opam/.opam"]
+|}
+
+let shipped_base = "[images.base]\n" ^ base_layout
+let shipped_names = shipped_base ^ "\n[images.ocaml]\n" ^ ocaml_layout
+
+(* [host] in the host file's grammar, over [shipped]'s names. *)
+let parsed ?(shipped = shipped_names) host =
+  match parse ~shipped ~host with
+  | Ok catalog -> catalog
+  | Error e -> fail (load_error_to_string e)
+
+let refusal label = function
+  | Ok _ -> fail (label ^ ": parsed")
+  | Error (Invalid { error; _ }) -> error
+  | Error (Unreadable _ as e) -> fail (label ^ ": " ^ load_error_to_string e)
+
+let refused ?(shipped = shipped_names) label host = refusal label (parse ~shipped ~host)
+let shipped_refused label shipped = refusal label (parse ~shipped ~host:"")
 
 let host_promoted_ocaml =
   Printf.sprintf
@@ -36,6 +40,8 @@ let host_promoted_ocaml =
 reference = "%s"
 |}
     ocaml_now
+
+let promoted_ocaml = host_promoted_ocaml
 
 (* [pinned] is private, so expectations are spelt as text. *)
 let describe = function
@@ -72,7 +78,7 @@ let test_a_store_holds_one_tag () =
   | _ -> fail "two entries expected"
 
 let test_an_empty_catalog_knows_no_names () =
-  resolves "empty" "Unknown_image base []" (parsed "") ~name:"base" ~store:Docker_daemon
+  resolves "empty" "Unknown_image base []" (parsed ~shipped:"" "") ~name:"base" ~store:Docker_daemon
 
 let test_every_store_spelling_round_trips () =
   List.iter
@@ -109,7 +115,10 @@ let test_names_are_words_joined_by_single_dashes () =
   List.iter
     (fun name -> check error name (Invalid_name name) (refused name ("[images." ^ name ^ "]\n")))
     [ "Base"; "-x"; "a-"; "a--b" ];
-  check int "a-b is a name" 1 (List.length (entries (parsed "[images.a-b]\n")))
+  check int "a-b is a name" 1
+    (List.length (entries (parsed ~shipped:("[images.a-b]\n" ^ base_layout) "")));
+  check error "a shipped name is checked too" (Invalid_name "Base")
+    (shipped_refused "shipped" ("[images.Base]\n" ^ base_layout))
 
 (* A reference goes into a runtime's argv. Without a tag it would mean
    "latest", with a leading '-' it would read as a flag, and a digest
@@ -130,7 +139,13 @@ let test_references_are_repository_and_tag () =
     ; "x:tag with space"
     ];
   List.iter
-    (fun value -> check int value 1 (List.length (entries (parsed (with_reference value)))))
+    (fun value ->
+       let reference =
+         match resolve (parsed (with_reference value)) ~name:"ocaml" ~store:apple with
+         | Ok pinned -> Some pinned.reference
+         | Error _ -> None
+       in
+       check (option string) value (Some value) reference)
     [ "masc-sandbox:general"; "localhost:5000/team/img:v1.2_rc-3"; ocaml_now ];
   check bool "is_reference agrees" false (is_reference "--privileged:x");
   check bool "is_reference accepts a tag" true (is_reference "masc-sandbox:general")
@@ -153,9 +168,9 @@ let test_to_toml_writes_only_host_builds () =
   let catalog = parsed promoted_ocaml in
   let host = parsed (to_toml catalog) in
   check (list string) "host file lists only built names" [ "ocaml" ]
-    (List.map (fun entry -> entry.name) (entries host));
-  check bool "host builds round-trip" true
-    (entries host = List.filter (fun entry -> entry.promoted <> []) (entries catalog));
+    (List.filter_map (fun entry -> if entry.promoted = [] then None else Some entry.name)
+       (entries host));
+  check bool "host builds round-trip" true (entries host = entries catalog);
   check (list string) "a build is its store table and its tag"
     [ "[images.ocaml.apple_container]"; Printf.sprintf "reference = %S" ocaml_now ]
     (body_lines (to_toml catalog))
@@ -261,7 +276,7 @@ let test_load_reads_the_config_root () =
 
 let test_new_shipped_names_reach_an_existing_host () =
   with_dir (fun config_root ->
-    let shipped = "[images.base]\n" in
+    let shipped = shipped_base in
     let catalog, snapshot = for_change "shipped" ~config_root ~shipped in
     check (list string) "names" [ "base" ] (List.map (fun e -> e.name) (entries catalog));
     let next =
@@ -290,14 +305,14 @@ let test_host_and_shipped_catalogs_keep_their_own_roles () =
     (match load ~config_root ~shipped:shipped_names with
      | Ok catalog ->
        check (list string) "orphan is visible" [ "rogue" ]
-         (List.map (fun entry -> entry.name) (orphaned_builds catalog));
+         (List.map fst (orphaned_builds catalog));
        resolves "orphan cannot resolve" "Unknown_image rogue [base;ocaml]" catalog
          ~name:"rogue" ~store:Docker_daemon;
        (match promote catalog ~name:"rogue" ~store:Docker_daemon ~reference:"r:2" with
         | Error (No_such_image _) -> ()
         | _ -> fail "orphan was promoted");
        check (list string) "orphan is preserved for an operator" [ "rogue" ]
-         (List.map (fun entry -> entry.name) (entries (parsed (to_toml catalog))))
+         (List.map fst (orphaned_builds (parsed (to_toml catalog))))
      | Error error -> fail (load_error_to_string error));
     write_catalog config_root "[images.base]\n";
     (match load ~config_root ~shipped:shipped_names with
@@ -312,14 +327,14 @@ let test_host_and_shipped_catalogs_keep_their_own_roles () =
 let test_removed_shipped_name_does_not_stop_other_images_or_erase_build () =
   with_dir (fun config_root ->
     write_catalog config_root host_promoted_ocaml;
-    let shipped = "[images.base]\n" in
+    let shipped = shipped_base in
     let catalog, snapshot = for_change "removed name" ~config_root ~shipped in
     resolves "base still works" "Not_built_on_host base apple_container" catalog
       ~name:"base" ~store:apple;
     resolves "removed name cannot resolve" "Unknown_image ocaml [base]" catalog
       ~name:"ocaml" ~store:apple;
     check (list string) "removed build is reported" [ "ocaml" ]
-      (List.map (fun entry -> entry.name) (orphaned_builds catalog));
+      (List.map fst (orphaned_builds catalog));
     let next =
       changed "promote active name"
         (promote catalog ~name:"base" ~store:apple ~reference:"masc-sandbox:general")
@@ -329,7 +344,7 @@ let test_removed_shipped_name_does_not_stop_other_images_or_erase_build () =
     check (option string) "active build survives" (Some "masc-sandbox:general")
       (current reloaded "base" apple);
     check (list string) "orphan survives save" [ "ocaml" ]
-      (List.map (fun entry -> entry.name) (orphaned_builds reloaded));
+      (List.map fst (orphaned_builds reloaded));
     let restored, _ = for_change "restored name" ~config_root ~shipped:shipped_names in
     check (option string) "restored name gets its build back" (Some ocaml_now)
       (current restored "ocaml" apple))
@@ -469,7 +484,7 @@ let test_the_shipped_catalog_promotes_nothing () =
     let text =
       In_channel.with_open_bin (Filename.concat root "config/sandbox-images.toml") In_channel.input_all
     in
-    let catalog = parsed text in
+    let catalog = parsed ~shipped:text "" in
     check (list string) "names" [ "base"; "ocaml" ] (List.map (fun e -> e.name) (entries catalog));
     check bool "nothing promoted" true (List.for_all (fun e -> e.promoted = []) (entries catalog))
 
@@ -482,7 +497,8 @@ let test_the_shipped_catalog_names_every_recipe () =
     let text =
       In_channel.with_open_bin (Filename.concat root "config/sandbox-images.toml") In_channel.input_all
     in
-    let names = List.sort String.compare (List.map (fun e -> e.name) (entries (parsed text))) in
+    let names =
+      List.sort String.compare (List.map (fun e -> e.name) (entries (parsed ~shipped:text ""))) in
     let recipes_dir = Filename.concat root "sandbox-images" in
     let recipes =
       Sys.readdir recipes_dir |> Array.to_list
@@ -490,6 +506,64 @@ let test_the_shipped_catalog_names_every_recipe () =
       |> List.sort String.compare
     in
     check (list string) "catalog names = recipe directories" recipes names
+
+(* RFC guest-shim-config-follows-its-image D1: a shipped name states where its
+   image keeps its toolchain, and both keys are required: a missing one is an
+   error, not a default. *)
+let test_a_shipped_name_states_its_layout () =
+  (match shipped_layouts ~shipped:shipped_names with
+   | Error e -> fail (load_error_to_string e)
+   | Ok layouts ->
+     check (list string) "names" [ "base"; "ocaml" ] (List.map fst layouts);
+     let layout name = List.assoc name layouts in
+     check (list string) "base's PATH" [ "/usr/local/bin"; "/usr/bin"; "/bin" ] (layout "base").path;
+     check (list string) "base reads no root of its own" [] (layout "base").read_roots;
+     check (list string) "ocaml's PATH starts in its switch"
+       [ "/home/opam/.opam/5.5/bin"; "/usr/local/bin"; "/usr/bin"; "/bin" ] (layout "ocaml").path;
+     check (list string) "ocaml reads its opam root" [ "/home/opam/.opam" ] (layout "ocaml").read_roots);
+  let path = [ "images"; "base" ] in
+  check error "no path" (Missing_field { path; field = "path" })
+    (shipped_refused "no path" "[images.base]\nread_roots = []\n");
+  check error "no read_roots" (Missing_field { path; field = "read_roots" })
+    (shipped_refused "no read_roots" "[images.base]\npath = [\"/bin\"]\n");
+  check error "a PATH string, not a list" (Expected_string_list { path; field = "path" })
+    (shipped_refused "string" "[images.base]\npath = \"/usr/bin:/bin\"\nread_roots = []\n");
+  check error "a number in the list" (Expected_string_list { path; field = "read_roots" })
+    (shipped_refused "number" "[images.base]\npath = [\"/bin\"]\nread_roots = [1]\n");
+  check error "an empty PATH" (Empty_path { path })
+    (shipped_refused "empty" "[images.base]\npath = []\nread_roots = []\n");
+  check error "another key" (Unknown_key { path; key = "env" })
+    (shipped_refused "key" ("[images.base]\n" ^ base_layout ^ "env = []\n"))
+
+(* The guest shim's config joins entries with ':' on one line, so an entry
+   that holds ':' would become two, and one that holds a newline would write a
+   line of its own. *)
+let test_a_layout_entry_is_one_absolute_path () =
+  let path = [ "images"; "base" ] in
+  List.iter
+    (fun (label, field, value, problem) ->
+       let toml_value = String.concat "\\n" (String.split_on_char '\n' value) in
+       let text =
+         match field with
+         | "path" -> Printf.sprintf "[images.base]\npath = [\"%s\"]\nread_roots = []\n" toml_value
+         | _ -> Printf.sprintf "[images.base]\npath = [\"/bin\"]\nread_roots = [\"%s\"]\n" toml_value
+       in
+       check error label (Invalid_layout_entry { path; field; value; problem })
+         (shipped_refused label text))
+    [ ("a relative PATH entry", "path", "bin", Not_absolute)
+    ; ("an empty read root", "read_roots", "", Not_absolute)
+    ; ("a ':' in a PATH entry", "path", "/opt/a:/opt/b", Contains_colon)
+    ; ("a newline in a read root", "read_roots", "/opt/sdk\nenv_file=/x", Contains_control_character)
+    ]
+
+(* A host file holds builds only: the layout is what the shipped Dockerfile
+   makes, so a host cannot restate it. *)
+let test_a_host_file_cannot_state_a_layout () =
+  check error "path in the host file" (Unknown_key { path = [ "images"; "ocaml" ]; key = "path" })
+    (refused "host path" "[images.ocaml]\npath = [\"/bin\"]\n");
+  check error "read_roots in the host file"
+    (Unknown_key { path = [ "images"; "ocaml" ]; key = "read_roots" })
+    (refused "host read_roots" "[images.ocaml]\nread_roots = [\"/opt\"]\n")
 
 (* What a Keeper's container starts from: the catalog file as it is when the
    container starts, or a refusal that says what to do. *)
@@ -627,6 +701,12 @@ let () =
             test_references_are_repository_and_tag
         ; test_case "a store table holds only its tag" `Quick
             test_a_store_table_holds_only_its_tag
+        ; test_case "a shipped name states its layout" `Quick
+            test_a_shipped_name_states_its_layout
+        ; test_case "a layout entry is one absolute path" `Quick
+            test_a_layout_entry_is_one_absolute_path
+        ; test_case "a host file cannot state a layout" `Quick
+            test_a_host_file_cannot_state_a_layout
         ; test_case "the shipped catalog promotes nothing" `Quick
             test_the_shipped_catalog_promotes_nothing
         ; test_case "the shipped catalog names every recipe" `Quick

@@ -65,20 +65,26 @@ let error_to_string = function
     Printf.sprintf "keeper %s runs on sandbox_profile=%s, which starts no container image."
       keeper (Keeper_types_profile_sandbox.sandbox_profile_to_string profile)
 
+let embedded_shipped () =
+  match Embedded_config.read Catalog.shipped_file_name with
+  | None ->
+    Error
+      (Catalog.Unreadable
+         { path = Catalog.shipped_path
+         ; detail = "embedded image name catalog is unavailable"
+         })
+  | Some shipped -> Ok shipped
+
+let shipped_layouts () =
+  Result.bind (embedded_shipped ()) (fun shipped -> Catalog.shipped_layouts ~shipped)
+
 let resolve ~config_root ~store declared =
   match declared with
   | None -> Error Not_declared
   | Some name when String.equal (String.trim name) "" -> Error Not_declared
   | Some name ->
     let loaded =
-      match Embedded_config.read Catalog.shipped_file_name with
-      | None ->
-        Error
-          (Catalog.Unreadable
-             { path = "config/sandbox-images.toml (shipped)"
-             ; detail = "embedded image name catalog is unavailable"
-             })
-      | Some shipped -> Catalog.load ~config_root ~shipped
+      Result.bind (embedded_shipped ()) (fun shipped -> Catalog.load ~config_root ~shipped)
     in
     (match loaded with
      | Error error -> Error (Catalog_unreadable error)

@@ -25,6 +25,13 @@ val error_code : error -> string
 (** Stable category for localized presentation; the diagnostic text remains
     available separately. *)
 
+val shipped_layouts :
+  unit ->
+  ((string * Keeper_sandbox_image_catalog.layout) list, Keeper_sandbox_image_catalog.load_error) result
+(** Every name in the binary's shipped catalog with where its image keeps its
+    toolchain ({!Keeper_sandbox_image_catalog.shipped_layouts}). The server
+    writes each name's guest shim config from it at startup. *)
+
 val resolve :
   config_root:string ->
   store:Keeper_sandbox_image_catalog.store ->

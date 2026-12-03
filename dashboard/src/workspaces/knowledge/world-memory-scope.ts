@@ -141,6 +141,7 @@ function WorldMemoryScopeOptions({ group, id, label, options, selection, onToggl
   readonly onFocusTrigger: () => void
 }) {
   const [query, setQuery] = useState('')
+  const [searchFocused, setSearchFocused] = useState(false)
   const [selectedOnly, setSelectedOnly] = useState(false)
   const [page, setPage] = useState(0)
   const selectedToggle = useRef<HTMLButtonElement>(null)
@@ -155,8 +156,9 @@ function WorldMemoryScopeOptions({ group, id, label, options, selection, onToggl
   const activePage = Math.min(page, Math.max(0, Math.ceil(matches.length / SCOPE_OPTIONS_PER_PAGE) - 1))
   const offset = activePage * SCOPE_OPTIONS_PER_PAGE
   const hasMultiplePages = options.length > SCOPE_OPTIONS_PER_PAGE
-  const showSearch = hasMultiplePages || query !== ''
-  const showSelected = selectedOnly || (showSearch && selection.size > 0)
+  const searchNeeded = hasMultiplePages || query !== ''
+  const showSearch = searchNeeded || searchFocused
+  const showSelected = selectedOnly || (searchNeeded && selection.size > 0)
 
   return html`
     <div id=${id} class="mg-world-scope-picker" onKeyDown=${(event: KeyboardEvent) => {
@@ -169,6 +171,7 @@ function WorldMemoryScopeOptions({ group, id, label, options, selection, onToggl
         <div class="mg-world-scope-tools">
           ${showSearch && html`
             <input ref=${searchInput} class="mg-search-input" type="search" aria-label=${`${label} 검색`}
+              onFocus=${() => setSearchFocused(true)} onBlur=${() => setSearchFocused(false)}
               placeholder=${`${label} 검색`} value=${query} onInput=${(event: Event) => {
                 setQuery((event.currentTarget as HTMLInputElement).value)
                 setPage(0)

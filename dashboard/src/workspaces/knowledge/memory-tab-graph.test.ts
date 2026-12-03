@@ -177,15 +177,35 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
     fireEvent.click(choices().getByRole('button', { name: /^Bundle 00/, pressed: false }))
     toggle = view.getByRole('button', { name: /선택한 항목만/ })
+    toggle.focus()
     fireEvent.click(toggle)
     snapshotClaims = claims.slice(0, 2)
     container.querySelector<HTMLButtonElement>('[data-label="새로고침"]')!.click()
     await vi.waitFor(() => expect(view.queryByRole('searchbox', { name: '기억 묶음 검색' })).toBeNull())
-    toggle.focus()
     fireEvent.click(toggle)
     expect(view.queryByRole('button', { name: /선택한 항목만/ })).toBeNull()
     expect(document.activeElement).toBe(trigger)
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
+
+    snapshotClaims = claims
+    const refresh = container.querySelector<HTMLButtonElement>('[data-label="새로고침"]')!
+    refresh.click()
+    const reopenedSearch = await view.findByRole('searchbox', { name: '기억 묶음 검색' })
+    reopenedSearch.focus()
+    snapshotClaims = claims.slice(0, 2)
+    refresh.click()
+    await vi.waitFor(() => expect(choices().getAllByRole('button')).toHaveLength(2))
+    expect(document.activeElement).toBe(reopenedSearch)
+
+    fireEvent.input(reopenedSearch, { target: { value: 'Bundle 01' } })
+    expect(choices().getAllByRole('button')).toEqual([choices().getByRole('button', { name: /^Bundle 01/ })])
+    fireEvent.input(reopenedSearch, { target: { value: '' } })
+    expect(choices().getAllByRole('button')).toHaveLength(2)
+    expect(document.activeElement).toBe(reopenedSearch)
+    const nextChoice = choices().getByRole('button', { name: /^Bundle 00/ })
+    nextChoice.focus()
+    await vi.waitFor(() => expect(view.queryByRole('searchbox', { name: '기억 묶음 검색' })).toBeNull())
+    expect(document.activeElement).toBe(nextChoice)
   })
 
   it('shows Librarian status without offering recovery on a shared-source server', async () => {

@@ -677,6 +677,8 @@ export interface LaneAddonDeclaration {
   readonly enabled: boolean
   readonly instance_id: string | null
   readonly application: LaneAddonApplication
+  /** The package's `ui_category`, which the Add-on menu groups by; null when the package declares none and the server omits it. */
+  readonly ui_category: string | null
 }
 
 export interface LaneAddonConfiguration {

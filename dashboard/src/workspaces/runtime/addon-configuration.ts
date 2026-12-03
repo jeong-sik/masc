@@ -13,6 +13,7 @@
 import { html } from 'htm/preact'
 import {
   describeWireType,
+  expectOptionalStringField,
   expectRequiredArrayField,
   expectRequiredStringField,
   expectStringElements,
@@ -83,6 +84,8 @@ function decodeDeclaration(raw: unknown, context: string): LaneAddonDeclaration 
     enabled: expectBooleanField(record, 'enabled', context),
     instance_id: expectNullableStringField(record, 'instance_id', context),
     application: decodeApplication(record.application, `${context}.application`),
+    // The rail menu reads the same cached payload, so this field must survive decoding.
+    ui_category: expectOptionalStringField(record, 'ui_category', context),
   }
 }
 

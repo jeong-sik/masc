@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { LANE_ADDON_UNCATEGORIZED, laneAddonMenuEntriesFromInspect } from '../../shell/lane-addon-menu'
 import { configurationView, decodeLaneAddonConfiguration } from './addon-configuration'
 
 const ctx = 'GET /api/v1/lane-addons'
@@ -45,6 +46,13 @@ describe('decodeLaneAddonConfiguration', () => {
       { kind: 'applied', instance_id: 'i-1' },
       { kind: 'failed', messages: [hostProcess] },
     ])
+  })
+
+  it('keeps the package ui_category that the Add-on menu groups the same cached payload by', () => {
+    const configuration = decodeLaneAddonConfiguration(liveShape(), ctx)
+    expect(configuration?.declarations.map((d) => d.ui_category)).toEqual(['voice_media', null])
+    expect(laneAddonMenuEntriesFromInspect(configuration).map((entry) => entry.uiCategory))
+      .toEqual(['voice_media', LANE_ADDON_UNCATEGORIZED])
   })
 
   it('accepts an issue for a file that named no id', () => {

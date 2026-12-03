@@ -3,6 +3,20 @@
 
 type key = Lsp_process_manager.language * string (* language, workspace_root *)
 
+type stage =
+  | Writing
+  | Awaiting_answer
+
+type failure =
+  | Server_not_started of Lsp_process_manager.spawn_error
+  | Request_timed_out of
+      { what : string
+      ; stage : stage
+      ; after_sec : float
+      }
+  | Server_disconnected of { reason : string }
+  | Server_answered_error of { message : string }
+
 type error =
   | Server_unavailable of
       { lang_id : string
@@ -10,13 +24,30 @@ type error =
       }
   | Server_failed of
       { lang_id : string
-      ; reason : string
+      ; failure : failure
       }
+
+let pp_failure fmt = function
+  | Server_not_started err -> Lsp_process_manager.pp_spawn_error fmt err
+  | Request_timed_out { what; stage = Writing; after_sec } ->
+    Fmt.pf fmt "%s write timed out after %.0fs" what after_sec
+  | Request_timed_out { what; stage = Awaiting_answer; after_sec } ->
+    Fmt.pf fmt "%s timed out after %.0fs" what after_sec
+  | Server_disconnected { reason } -> Fmt.string fmt reason
+  | Server_answered_error { message } -> Fmt.string fmt message
+;;
 
 let pp_error fmt = function
   | Server_unavailable { lang_id; command } ->
     Fmt.pf fmt "language server for %s is not installed: %s not on PATH" lang_id command
-  | Server_failed { lang_id; reason } -> Fmt.pf fmt "language server %s: %s" lang_id reason
+  | Server_failed { lang_id; failure } ->
+    Fmt.pf fmt "language server %s: %a" lang_id pp_failure failure
+;;
+
+let failure_of_request = function
+  | Lsp_message_router.Answered_error message -> Server_answered_error { message }
+  | Lsp_message_router.Disconnected _ as failure ->
+    Server_disconnected { reason = Lsp_message_router.request_failure_to_string failure }
 ;;
 
 (* [initialize] is the one request whose timeout this pool owns — the same 10s
@@ -38,8 +69,8 @@ type analysis_waiter = {
   process : Lsp_process_manager.lsp_process;
   uri : string;
   version : int;
-  promise : (unit, string) result Eio.Promise.t;
-  resolver : (unit, string) result Eio.Promise.u;
+  promise : (unit, failure) result Eio.Promise.t;
+  resolver : (unit, failure) result Eio.Promise.u;
 }
 
 type t =
@@ -90,7 +121,8 @@ let forget t ((language, workspace_root) as key) ~proc ~reason =
      | None | Some _ -> ());
     let failed,remaining=List.partition (fun waiter -> waiter.process == proc) t.analysis_waiters in
     t.analysis_waiters <- remaining;
-    List.iter (fun waiter -> Eio.Promise.resolve waiter.resolver (Error reason)) failed);
+    List.iter (fun waiter -> Eio.Promise.resolve waiter.resolver
+      (Error (Server_disconnected { reason }))) failed);
   Log.Server.info
     "LSP pool dropped %s for %s: %s"
     (Lsp_process_manager.lang_id_of_language language)
@@ -148,18 +180,23 @@ let observe_analysis t proc ~method_ params =
 
 (* An answer that arrived as the window closed is the answer; the window's
    verdict stands only when none had. *)
-let await_answer ~clock ~timeout ~what promise =
+let await_within ~clock ~timeout ~what work =
   Watched_work.run
     ~watcher:(fun () ->
       Eio.Time.sleep clock timeout;
-      Error (Printf.sprintf "%s timed out after %.0fs" what timeout))
-    (fun () -> Eio.Promise.await promise)
+      Error (Request_timed_out { what; stage = Awaiting_answer; after_sec = timeout }))
+    work
+;;
+
+let await_answer ~clock ~timeout ~what promise =
+  await_within ~clock ~timeout ~what (fun () -> Eio.Promise.await promise)
 ;;
 
 let await_request ~clock ~timeout ~what (promise, cancel_pending) =
   Fun.protect
     ~finally:cancel_pending
-    (fun () -> await_answer ~clock ~timeout ~what promise)
+    (fun () -> await_within ~clock ~timeout ~what (fun () ->
+      Eio.Promise.await promise |> Result.map_error failure_of_request))
 ;;
 
 (* A frame the server has not taken within [timeout] retires the process. A
@@ -176,10 +213,11 @@ let transmit t proc ~timeout ~what f =
   try Ok (Eio.Time.with_timeout_exn t.clock timeout f) with
   | Eio.Time.Timeout ->
     Lsp_process_manager.shutdown proc;
-    Error (Printf.sprintf "%s write timed out after %.0fs" what timeout)
-  | Eio.Io _ as exn -> Error (Printexc.to_string exn)
-  | End_of_file -> Error "Language server closed its input"
-  | Lsp_process_manager.Closed_transport -> Error "Language server transport is closed"
+    Error (Request_timed_out { what; stage = Writing; after_sec = timeout })
+  | Eio.Io _ as exn -> Error (Server_disconnected { reason = Printexc.to_string exn })
+  | End_of_file -> Error (Server_disconnected { reason = "Language server closed its input" })
+  | Lsp_process_manager.Closed_transport ->
+    Error (Server_disconnected { reason = "Language server transport is closed" })
 ;;
 
 let initialize_params ~workspace_root =
@@ -218,10 +256,7 @@ let start_locked t ~key ~language ~workspace_root =
   match
     Lsp_process_manager.spawn ~sw:t.sw ~servers:t.commands ~lang_id ~workspace_root t.proc_mgr
   with
-  | Error err ->
-    Error
-      (Server_failed
-         { lang_id; reason = Format.asprintf "%a" Lsp_process_manager.pp_spawn_error err })
+  | Error err -> Error (Server_failed { lang_id; failure = Server_not_started err })
   | Ok proc ->
     let installed = ref false in
     Fun.protect
@@ -246,7 +281,7 @@ let start_locked t ~key ~language ~workspace_root =
           await_request ~clock:t.clock ~timeout:initialize_timeout_sec ~what:"initialize" req) in
         match initialized
         with
-        | Error reason -> Error (Server_failed { lang_id; reason })
+        | Error failure -> Error (Server_failed { lang_id; failure })
         | Ok _capabilities ->
           let sent=transmit t proc ~timeout:initialize_timeout_sec ~what:"initialized" (fun () ->
             Lsp_message_router.send_notification
@@ -255,7 +290,7 @@ let start_locked t ~key ~language ~workspace_root =
             ~method_:"initialized"
             ~params:(`Assoc [])) in
           match sent with
-          | Error reason -> Error (Server_failed {lang_id;reason})
+          | Error failure -> Error (Server_failed {lang_id;failure})
           | Ok () ->
           install t key proc;
           installed := true;
@@ -301,10 +336,10 @@ let ask t ~language ~workspace_root ~method_ ~params =
     let answered=Result.bind sent (fun req ->
       await_request ~clock:t.clock ~timeout:request_timeout_sec ~what:method_ req) in
     (match answered with
-     | Error reason ->
+     | Error failure ->
        Error
          (Server_failed
-            { lang_id = Lsp_process_manager.lang_id_of_language language; reason })
+            { lang_id = Lsp_process_manager.lang_id_of_language language; failure })
      | Ok json -> Ok json)
 ;;
 
@@ -314,8 +349,8 @@ let notify t ~language ~workspace_root ~method_ ~params =
   | Ok proc ->
     transmit t proc ~timeout:request_timeout_sec ~what:method_ (fun () ->
       Lsp_message_router.send_notification t.router proc ~method_ ~params)
-    |> Result.map_error (fun reason -> Server_failed
-      {lang_id=Lsp_process_manager.lang_id_of_language language;reason})
+    |> Result.map_error (fun failure -> Server_failed
+      {lang_id=Lsp_process_manager.lang_id_of_language language;failure})
 ;;
 
 let ask_document t ~language ~workspace_root ~uri ~text ~readiness ~method_ ~params =
@@ -326,7 +361,7 @@ let ask_document t ~language ~workspace_root ~uri ~text ~readiness ~method_ ~par
     | Error _ as error -> error
     | Ok proc ->
       let lang_id=Lsp_process_manager.lang_id_of_language language in
-      let failed reason=Error (Server_failed {lang_id;reason}) in
+      let failed failure=Error (Server_failed {lang_id;failure}) in
       let version=Atomic.fetch_and_add t.document_versions 1 in
       Eio.Switch.run (fun sw ->
         let waiter=match readiness with
@@ -359,7 +394,7 @@ let ask_document t ~language ~workspace_root ~uri ~text ~readiness ~method_ ~par
           | Some waiter -> await_answer ~clock:t.clock ~timeout:request_timeout_sec
               ~what:"versioned document analysis" waiter.promise) in
         match ready with
-        | Error reason -> failed reason
+        | Error failure -> failed failure
         | Ok () ->
           let sent=transmit t proc ~timeout:request_timeout_sec ~what:method_ (fun () ->
             Lsp_message_router.send_request_cancellable t.router proc ~method_ ~params ~client_id:pool_client_id) in
@@ -367,7 +402,7 @@ let ask_document t ~language ~workspace_root ~uri ~text ~readiness ~method_ ~par
             await_request ~clock:t.clock ~timeout:request_timeout_sec ~what:method_ req) in
           match answered with
           | Ok json -> Ok json
-          | Error reason -> failed reason)) in
+          | Error failure -> failed failure)) in
   match readiness with
   | Open_notification -> run ()
   | Versioned_diagnostics ->
@@ -389,7 +424,8 @@ let close t =
       Hashtbl.reset t.analysis_locks;
       let waiters=t.analysis_waiters in
       t.analysis_waiters <- [];
-      List.iter (fun waiter -> Eio.Promise.resolve waiter.resolver (Error "Language server pool closed")) waiters;
+      List.iter (fun waiter -> Eio.Promise.resolve waiter.resolver
+        (Error (Server_disconnected { reason = "Language server pool closed" }))) waiters;
       held)
   in
   List.iter

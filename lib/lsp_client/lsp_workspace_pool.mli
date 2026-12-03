@@ -22,6 +22,32 @@ type t
     command — which is why the pool checks [PATH] itself instead of reading
     that constructor. *)
 
+(** Which wait a deadline ended. *)
+type stage =
+  | Writing  (** the frame was not taken in time; the process is retired *)
+  | Awaiting_answer  (** the answer did not come in time; the process stays *)
+
+(** Why a server whose command {!ensure} found gave no answer value. *)
+type failure =
+  | Server_not_started of Lsp_process_manager.spawn_error
+      (** The process could not be started after {!ensure} found its
+          command. *)
+  | Request_timed_out of
+      { what : string  (** the method, or the protocol step waited on *)
+      ; stage : stage
+      ; after_sec : float
+      }
+  | Server_disconnected of { reason : string }
+      (** The pool can no longer talk to the process: its stdout ended or
+          held output that could not be read, a write found the transport
+          closed, or the pool retired the process. Whether the process
+          itself exited is not known here; the text says what was seen. *)
+  | Server_answered_error of { message : string }
+      (** The server answered the request without a result: a JSON-RPC
+          error, or a reply with neither a result nor a well-formed error. *)
+
+val pp_failure : Format.formatter -> failure -> unit
+
 type error =
   | Server_unavailable of
       { lang_id : string
@@ -32,10 +58,10 @@ type error =
           on, so this is an ordinary answer, not an incident. *)
   | Server_failed of
       { lang_id : string
-      ; reason : string
+      ; failure : failure
       }
-      (** The server started and then failed to initialize, to answer, or to
-          stay alive. *)
+      (** The command was found, and then the server did not start, did not
+          initialize, did not answer, or stopped being reachable. *)
 
 val pp_error : Format.formatter -> error -> unit
 
@@ -132,6 +158,6 @@ module For_testing : sig
     clock:float Eio.Time.clock_ty Eio.Resource.t ->
     timeout:float ->
     what:string ->
-    ('a, string) result Eio.Promise.t ->
-    ('a, string) result
+    ('a, failure) result Eio.Promise.t ->
+    ('a, failure) result
 end

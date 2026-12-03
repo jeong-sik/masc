@@ -233,10 +233,9 @@ let test_shutdown_signals_child_and_closes_held_pipes () =
      readable until [shutdown] closes them (see header comment). *)
   let lsp_proc =
     { Lsp_process_manager.lang_id = "test"
-    ; proc
-    ; stdin_w
-    ; stdout_r
-    ; stderr_r
+    ; session = Lsp_process_manager.Host_process { proc; stdin_w; stdout_r; stderr_r }
+    ; to_server = (stdin_w :> Eio.Flow.sink_ty Eio.Std.r)
+    ; from_server = (stdout_r :> Eio.Flow.source_ty Eio.Std.r)
     ; write_mutex=Eio.Mutex.create ()
     ; transport_state=Atomic.make Lsp_process_manager.Open
     }

@@ -5,12 +5,30 @@
     [reject_for_process], [answer_server_request]) are intentionally not
     exposed. {!Lsp_jsonrpc} reads each message the server sends. *)
 
+(** Why a request got no answer value. *)
+type request_failure =
+  | Answered_error of string
+      (** The server answered without a result: a JSON-RPC error, or a reply
+          with neither a result nor a well-formed error. The text is the one
+          {!Lsp_jsonrpc} reads from that answer. *)
+  | Disconnected of
+      { lang_id : string
+      ; reason : string  (** why the response reader stopped *)
+      }
+      (** The response reader stopped before the answer came: the server's
+          stdout ended, held output that could not be read, or the reader
+          was cancelled. *)
+
+(** The text a client is shown. [Disconnected] reads
+    ["LSP process <lang_id> disconnected: <reason>"]. *)
+val request_failure_to_string : request_failure -> string
+
 type pending_request = {
   process : Lsp_process_manager.lsp_process;
   client_id : int;
   method_ : string;
-  promise : (Yojson.Safe.t, string) result Eio.Promise.t;
-  resolver : (Yojson.Safe.t, string) result Eio.Promise.u;
+  promise : (Yojson.Safe.t, request_failure) result Eio.Promise.t;
+  resolver : (Yojson.Safe.t, request_failure) result Eio.Promise.u;
 }
 
 type t
@@ -22,7 +40,7 @@ val send_request : t ->
   method_:string ->
   params:Yojson.Safe.t ->
   client_id:int ->
-  (Yojson.Safe.t, string) result Eio.Promise.t
+  (Yojson.Safe.t, request_failure) result Eio.Promise.t
 
 (** Like {!send_request}, also returning a cancel-safe cleanup thunk that
     removes the pending table entry when the caller abandons the wait on
@@ -32,7 +50,7 @@ val send_request_cancellable : t ->
   method_:string ->
   params:Yojson.Safe.t ->
   client_id:int ->
-  (Yojson.Safe.t, string) result Eio.Promise.t * (unit -> unit)
+  (Yojson.Safe.t, request_failure) result Eio.Promise.t * (unit -> unit)
 
 val send_notification : t ->
   Lsp_process_manager.lsp_process ->

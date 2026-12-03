@@ -4,7 +4,8 @@
  * Two answers carry it, and both decode here so a screen never reads a wire
  * word itself:
  *
- * - `GET /health/ready` (no credential): `{ready, phase, step?}`. `503` while
+ * - `GET /health/ready` (no credential): the account server returns `{ready}`;
+ *   the engine adds `phase` and, while booting, `step`. `503` while
  *   the server is not ready, `200` once it serves. `phase` is `blocking`,
  *   `lazy`, `ready` or `degraded`.
  * - any other route while the server has not published its state: `503` with
@@ -45,6 +46,8 @@ export const SERVER_BOOTING_MESSAGE = '서버가 시작 중이에요'
 export type ServerBoot =
   /** The readiness probe reported that the server is ready. */
   | { readonly kind: 'serving' }
+  /** The account server cannot serve yet and gives no reason. */
+  | { readonly kind: 'not_ready' }
   /** Not ready: the server is working through its boot steps. */
   | { readonly kind: 'booting'; readonly step: ServerBootStep | null }
   /** Serving, with background start work still pending (`phase: lazy`). */
@@ -68,13 +71,16 @@ export function decodeReadiness(status: number, body: unknown): ServerBoot {
     return { kind: 'unreachable', reason: `GET /health/ready answered ${status} without a readiness body` }
   }
   if (!body.ready) {
-    return status === 503
-      ? { kind: 'booting', step: decodeStep(body.step) }
-      : { kind: 'unreachable', reason: `GET /health/ready answered ${status} for a server that is not ready` }
+    if (status !== 503) {
+      return { kind: 'unreachable', reason: `GET /health/ready answered ${status} for a server that is not ready` }
+    }
+    if (body.phase === undefined && body.step === undefined) return { kind: 'not_ready' }
+    return { kind: 'booting', step: decodeStep(body.step) }
   }
   if (status !== 200) {
     return { kind: 'unreachable', reason: `GET /health/ready answered ${status} for a server that is ready` }
   }
+  if (body.phase === undefined && body.step === undefined) return { kind: 'serving' }
   switch (body.phase) {
     case 'ready': return { kind: 'serving' }
     case 'lazy': return { kind: 'settling' }

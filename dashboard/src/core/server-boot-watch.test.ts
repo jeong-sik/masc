@@ -52,6 +52,22 @@ it('probes the new workspace and ignores an old workspace response', async () =>
   expect(fetch).toHaveBeenCalledTimes(2)
 })
 
+it('retries an account server until it reports ready without a phase, then stops', async () => {
+  vi.useFakeTimers()
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ ready: false }, { status: 503 }))
+    .mockResolvedValue(Response.json({ ready: true }))
+  vi.stubGlobal('fetch', fetch)
+  stop = startServerBootWatch()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(serverBoot.peek()).toEqual({ kind: 'not_ready' })
+
+  await vi.advanceTimersByTimeAsync(SERVER_BOOT_POLL_MS)
+  expect(serverBoot.peek()).toEqual({ kind: 'serving' })
+  await vi.advanceTimersByTimeAsync(2 * SERVER_BOOT_POLL_MS)
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
 it('stops retries when the shell is disposed', async () => {
   vi.useFakeTimers()
   const fetch = vi.fn<typeof globalThis.fetch>()

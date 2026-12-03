@@ -84,6 +84,14 @@ function pillMeta(boot: Exclude<ServerBoot, { readonly kind: 'serving' }>): Pill
         title: stepCopy(boot),
       }
     }
+    case 'not_ready':
+      return {
+        glyph: '△',
+        working: false,
+        tone: 'warn',
+        label: '서버 준비 안 됨',
+        title: '서버가 요청을 받을 준비가 되면 상태가 갱신돼요',
+      }
     case 'settling':
       return { glyph: '◐', working: true, tone: 'synced', label: '시작 마무리 중', title: stepCopy(boot) }
     case 'degraded':

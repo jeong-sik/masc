@@ -8,6 +8,7 @@
 open Server_auth
 open Server_routes_http_keeper_stream
 
+module Gift_windows = Server_dashboard_http_keeper_gift_windows
 module Http = Http_server_eio
 module Keeper_api = Server_dashboard_http_keeper_api
 module Keeper_chat_operations = Server_dashboard_http_keeper_chat_operations
@@ -159,6 +160,13 @@ let add_routes ~sw ~clock router =
            ~scope:Server_auth_context.Private_read
            ~keeper:name
            (fun state _actor req reqd -> Keeper_items.handle_get state req reqd name)
+           request reqd
+       | None ->
+       match Gift_windows.route path with
+       | Some target ->
+         Server_auth_gate_wrappers.with_keeper_subpath_auth
+           ~scope:Server_auth_context.Private_read ~keeper:(Gift_windows.keeper target)
+           (fun state _actor req reqd -> Gift_windows.handle_get state req reqd target)
            request reqd
        | None ->
        match Keeper_portrait.route path with

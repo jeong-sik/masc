@@ -19,8 +19,8 @@ ROOT = Path(__file__).resolve().parents[2]
 BINARY = Path(os.environ.get("MASC_SAMPLE_TEST_BINARY", ROOT / "_build/default/bin/main_eio.exe")).resolve()
 
 
-def until(ready):
-    deadline = time.monotonic() + 60
+def until(ready, *, timeout=60):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if ready():
             return
@@ -115,7 +115,8 @@ class WorkspaceSampling(unittest.TestCase):
                     return False
                 except (TimeoutError, URLError):
                     return False
-            until(ready)
+            # Match the live coding harness's allowance for starting a fresh server.
+            until(ready, timeout=180)
             subprocess.run([str(BINARY), "login", *common, "--json"], cwd=base, env=env,
                            capture_output=True, check=True, timeout=30)
             cookie = (base / ".masc/auth/local-operator.session").read_text().strip()

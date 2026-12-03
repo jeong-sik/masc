@@ -1,6 +1,8 @@
-(* App_screen: connecting, the Keeper list, and the chats it opens. *)
+(* App_screen: connecting, whom the token belongs to, the Keeper list, and
+   the chats each connection's scope opens. *)
 
 open Masc_desktop_chat
+open Masc_desktop_net
 open Masc_desktop_session
 open Masc_desktop_store
 module A = App_screen
@@ -8,36 +10,65 @@ module A = App_screen
 let settings : Settings.t = { server = Uri.of_string "http://127.0.0.1:8935/"; token = "t-1" }
 let server = Worker.server_of settings
 
+let scope_of (server : Http_exchange.server) id =
+  Connection_scope.make ~server:server.base_uri { kind = Human; id }
+
+(* The window's first connection: account u-1 on masc's own address. *)
+let mine : Worker.connection = { server; scope = scope_of server "u-1" }
+
 let command_names commands =
   List.map
     (function
       | Worker.Load_settings -> "load settings"
       | Connect _ -> "connect"
-      | Load_records -> "load records"
+      | Identify _ -> "identify"
+      | Load_records _ -> "load records"
       | Read_roster _ -> "roster"
-      | Chat { keeper; request = Read_history _; server = _ } -> "history " ^ keeper
-      | Chat { keeper; request = Send _; server = _ } -> "send " ^ keeper
-      | Chat { keeper; request = Run { record; _ }; server = _ } -> Printf.sprintf "run %s %s" keeper record.request_id
+      | Chat { keeper; request = Read_history _; connection = _ } -> "history " ^ keeper
+      | Chat { keeper; request = Send _; connection = _ } -> "send " ^ keeper
+      | Chat { keeper; request = Run { record; _ }; connection = _ } -> Printf.sprintf "run %s %s" keeper record.request_id
       | Quit -> "quit")
+    commands
+
+(* The token each chat command goes with. *)
+let chat_tokens commands =
+  List.filter_map
+    (function
+      | Worker.Chat { connection; keeper = _; request = _ } -> Some connection.server.token
+      | Load_settings | Connect _ | Identify _ | Load_records _ | Read_roster _ | Quit -> None)
     commands
 
 let check name expected (_, commands) = Alcotest.(check (list string)) name expected (command_names commands)
 
-let is_form (t : A.t) =
+let state t =
   match A.connection t with
-  | Disconnected _ -> true
-  | Loading | Connected _ -> false
+  | Loading -> "loading"
+  | Disconnected _ -> "form"
+  | Identifying _ -> "identifying"
+  | Unidentified _ -> "unidentified"
+  | Connected _ -> "connected"
 
-let problem (t : A.t) =
+let is_form t = state t = "form"
+
+let problem t =
   match A.connection t with
   | Disconnected { problem; server_text = _ } -> problem
-  | Loading | Connected _ -> None
+  | Loading | Identifying _ | Unidentified _ | Connected _ -> None
+
+(* Settings saved for [settings], then whoami names [id]. *)
+let connect_as ?(settings = settings) t id =
+  let t, asked = A.answer t (Settings_saved (Ok settings)) in
+  Alcotest.(check (list string)) "asks whom the token belongs to" [ "identify" ] (command_names asked);
+  let server = Worker.server_of settings in
+  A.answer t (Identified { server; scope = Ok (scope_of server id) })
 
 let connected () =
   let t, first = A.start () in
   Alcotest.(check (list string)) "reads the settings" [ "load settings" ] (command_names first);
-  let t, read = A.answer t (Settings_loaded (Ok settings)) in
-  Alcotest.(check (list string)) "reads the list" [ "roster" ] (command_names read);
+  let t, asked = A.answer t (Settings_loaded (Ok settings)) in
+  Alcotest.(check (list string)) "asks whom the token belongs to" [ "identify" ] (command_names asked);
+  let t, read = A.answer t (Identified { server; scope = Ok mine.scope }) in
+  Alcotest.(check (list string)) "reads the list and the records" [ "roster"; "load records" ] (command_names read);
   t
 
 let the_form () =
@@ -50,13 +81,13 @@ let the_form () =
   Alcotest.(check bool) "says so" true (problem t' <> None);
   check "a blank token" [] (A.connect t ~server_text:"http://h:1" ~token:"  ");
   check "both" [ "connect" ] (A.connect t ~server_text:" http://h:1 " ~token:" t ");
-  let t, _ = A.answer t (Connected (Ok settings)) in
-  Alcotest.(check bool) "connected" false (is_form t)
+  let t, _ = connect_as t "u-1" in
+  Alcotest.(check string) "connected" "connected" (state t)
 
-let form_address (t : A.t) =
+let form_address t =
   match A.connection t with
   | Disconnected { server_text; problem = _ } -> Some server_text
-  | Loading | Connected _ -> None
+  | Loading | Identifying _ | Unidentified _ | Connected _ -> None
 
 (* Without a token the form keeps the address that was saved. *)
 let saved_address_without_token () =
@@ -67,13 +98,34 @@ let saved_address_without_token () =
   let t, _ = A.answer t (Settings_loaded (Error No_server)) in
   Alcotest.(check (option string)) "masc's own without one" (Some A.default_server) (form_address t)
 
-let reply ?(server = server) keeper reply = Worker.Chat_reply { server; keeper; reply }
-let event ?server keeper request_id event = reply ?server keeper (Chat_screen.Event { request_id; event })
+(* whoami refuses the token, or does not answer; an answer for a connect
+   the window has left changes nothing. *)
+let identify_failures () =
+  let t, _ = A.start () in
+  let t, _ = A.answer t (Settings_loaded (Ok settings)) in
+  let t, _ = A.answer t (Identified { server; scope = Error (No_answer Chat_operation.Went_quiet) }) in
+  Alcotest.(check string) "the server did not say" "unidentified" (state t);
+  Alcotest.(check (option string)) "no list" None (Option.map (fun _ -> "list") (A.roster t));
+  let t, again = A.refresh_roster t in
+  Alcotest.(check (list string)) "refresh asks again" [ "identify" ] (command_names again);
+  let t, _ = A.answer t (Identified { server; scope = Error Token_refused }) in
+  Alcotest.(check bool) "a refused token goes back to the form" true (is_form t);
+  Alcotest.(check bool) "says why" true (problem t <> None);
+  let other : Settings.t = { server = Uri.of_string "http://127.0.0.1:9935/"; token = "t-9" } in
+  let t, _ = A.answer t (Settings_saved (Ok other)) in
+  let t, none = A.answer t (Identified { server; scope = Ok mine.scope }) in
+  Alcotest.(check (list string)) "the old connect's answer" [] (command_names none);
+  Alcotest.(check string) "still asking the new server" "identifying" (state t)
+
+let reply ?(connection = mine) keeper reply = Worker.Chat_reply { connection; keeper; reply }
+let event ?connection keeper request_id event = reply ?connection keeper (Chat_screen.Event { request_id; event })
 let send t keeper text = A.act t keeper (fun chat -> Chat_screen.send (Chat_screen.edit_draft chat text))
 
 let record keeper request_id : Chat_operation.record =
   let body = Stream_request.body (Stream_request.make ~keeper ~request_id ~message:"hi") ~since_seq:None in
   { keeper; request_id; body; accepted = true }
+
+let records scope list = Worker.Saved_records { scope; loaded = Ok { records = list; unreadable = [] } }
 
 let activity t keeper =
   match Option.map (fun (chat : Chat_screen.t) -> chat.activity) (A.chat t keeper) with
@@ -82,6 +134,8 @@ let activity t keeper =
   | Some (Running request_id) -> "running " ^ request_id
   | Some Reloading_after_end -> "reloading"
   | None -> "no chat"
+
+let draft t keeper = Option.map (fun (chat : Chat_screen.t) -> chat.draft) (A.chat t keeper)
 
 (* A chat with message [request_id] streaming. *)
 let streaming t keeper request_id =
@@ -98,9 +152,11 @@ let ended_while_disconnected () =
   let t, _ = A.disconnect t in
   let t, none = A.answer t (event "imp" "op-1" (Ended Finished)) in
   Alcotest.(check (list string)) "nothing goes without a connection" [] (command_names none);
+  Alcotest.(check string) "no chat shown on the form" "no chat" (activity t "imp");
+  let t, flushed = connect_as t "u-1" in
+  Alcotest.(check (list string))
+    "the page read goes with the connect" [ "roster"; "history imp"; "load records" ] (command_names flushed);
   Alcotest.(check string) "the chat took the end" "reloading" (activity t "imp");
-  let t, flushed = A.answer t (Connected (Ok settings)) in
-  Alcotest.(check (list string)) "the page read goes with the connect" [ "roster"; "history imp" ] (command_names flushed);
   let page =
     Keeper_chat_wire_j.keeper_chat_history_page_of_string
       {|{"schema":"masc.keeper_chat_history.page.v2","messages":[],"has_more":false,"next_cursor":null}|}
@@ -117,32 +173,76 @@ let two_refusals () =
   let t, _ = A.answer t (event "imp" "op-1" (Sign_in Chat_operation.nothing_shown)) in
   Alcotest.(check bool) "back to the form" true (is_form t);
   let t, _ = A.answer t (event "elf" "op-2" (Sign_in Chat_operation.nothing_shown)) in
+  let t, _ = connect_as t "u-1" in
   Alcotest.(check string) "the second chat stopped too" "idle" (activity t "elf");
-  let t, _ = A.answer t (Connected (Ok settings)) in
-  let _, resumed = A.answer t (Saved_records (Ok { records = [ record "imp" "op-1"; record "elf" "op-2" ]; unreadable = [] })) in
+  let _, resumed = A.answer t (records mine.scope [ record "imp" "op-1"; record "elf" "op-2" ]) in
   Alcotest.(check (list string)) "both resume" [ "run imp op-1"; "run elf op-2" ] (command_names resumed)
 
 (* Review P3: a refusal of the token the window left does not send it back
-   to the form; the stopped run resumes with the token it has now. *)
+   to the form; the stopped run resumes with the token of the same
+   account it has now. *)
 let old_token_refused () =
   let t = streaming (connected ()) "imp" "op-1" in
   let t, _ = A.disconnect t in
   let newer : Settings.t = { settings with token = "t-2" } in
-  let t, _ = A.answer t (Connected (Ok newer)) in
+  let t, _ = connect_as ~settings:newer t "u-1" in
+  Alcotest.(check string) "the same account's chat" "running op-1" (activity t "imp");
   let t, again = A.answer t (event "imp" "op-1" (Sign_in Chat_operation.nothing_shown)) in
   Alcotest.(check bool) "still connected" false (is_form t);
   Alcotest.(check (list string)) "reads the records again" [ "load records" ] (command_names again);
-  let t, _ = A.answer t (Roster { server; roster = Error Token_refused }) in
+  let t, _ = A.answer t (Roster { connection = mine; roster = Error Token_refused }) in
   Alcotest.(check bool) "an old list read does not either" false (is_form t);
-  let t, _ = A.answer t (event ~server:(Worker.server_of newer) "imp" "op-1" (Sign_in Chat_operation.nothing_shown)) in
+  let now : Worker.connection = { mine with server = Worker.server_of newer } in
+  let t, _ = A.answer t (event ~connection:now "imp" "op-1" (Sign_in Chat_operation.nothing_shown)) in
   Alcotest.(check bool) "the token in use does" true (is_form t)
+
+(* Review P2 of #56877: another server with a Keeper of the same name
+   shows none of the first one's chat, draft or records. The first one's
+   run goes on; its reply and its records stay with its chat, and come
+   back with that server. *)
+let another_server () =
+  let t = streaming (connected ()) "imp" "op-1" in
+  let t, _ = A.act t "imp" (fun chat -> (Chat_screen.edit_draft chat "half typed", [])) in
+  let t, _ = A.disconnect t in
+  let elsewhere : Settings.t = { server = Uri.of_string "http://127.0.0.1:9935/"; token = "t-9" } in
+  let t, _ = connect_as ~settings:elsewhere t "u-1" in
+  Alcotest.(check string) "no chat of the first server" "no chat" (activity t "imp");
+  let t, opened = A.select t "imp" in
+  Alcotest.(check (list string)) "a new chat reads this server's page" [ "history imp" ] (command_names opened);
+  Alcotest.(check (list string)) "with this server's token" [ "t-9" ] (chat_tokens opened);
+  Alcotest.(check (option string)) "an empty draft" (Some "") (draft t "imp");
+  let t, none = A.answer t (event "imp" "op-1" (Ended Finished)) in
+  Alcotest.(check (list string)) "the first server's page read waits for it" [] (command_names none);
+  Alcotest.(check string) "this server's chat did not take the end" "idle" (activity t "imp");
+  let t, none = A.answer t (records mine.scope [ record "imp" "op-2" ]) in
+  Alcotest.(check (list string)) "the first server's records do not run here" [] (command_names none);
+  let t, _ = A.disconnect t in
+  let t, back = connect_as t "u-1" in
+  Alcotest.(check (list string))
+    "back on the first server, its page read goes" [ "roster"; "history imp"; "load records" ] (command_names back);
+  Alcotest.(check (list string)) "with its token" [ "t-1" ] (chat_tokens back);
+  Alcotest.(check (option string)) "its draft" (Some "half typed") (draft t "imp");
+  Alcotest.(check string) "its chat" "reloading" (activity t "imp")
+
+(* Another account's token on the same server starts with none of the
+   first account's chats, and the first account's refusal neither sends
+   the window back nor reads this account's records. *)
+let another_account () =
+  let t = streaming (connected ()) "imp" "op-1" in
+  let t, _ = A.disconnect t in
+  let theirs : Settings.t = { settings with token = "t-other" } in
+  let t, _ = connect_as ~settings:theirs t "u-2" in
+  Alcotest.(check string) "no chat of the first account" "no chat" (activity t "imp");
+  let t, none = A.answer t (event "imp" "op-1" (Sign_in Chat_operation.nothing_shown)) in
+  Alcotest.(check bool) "still connected" false (is_form t);
+  Alcotest.(check (list string)) "nothing read for it" [] (command_names none)
 
 let saved_records_resume () =
   let t = connected () in
-  let body = Stream_request.body (Stream_request.make ~keeper:"imp" ~request_id:"op-1" ~message:"hi") ~since_seq:None in
-  let record : Chat_operation.record = { keeper = "imp"; request_id = "op-1"; body; accepted = true } in
   let unreadable : Operation_store.unreadable = { name = "bad.json"; problem = Not_read "EACCES" } in
-  let t, commands = A.answer t (Saved_records (Ok { records = [ record ]; unreadable = [ unreadable ] })) in
+  let t, commands =
+    A.answer t (Saved_records { scope = mine.scope; loaded = Ok { records = [ record "imp" "op-1" ]; unreadable = [ unreadable ] } })
+  in
   Alcotest.(check (list string)) "opens the chat and runs" [ "history imp"; "run imp op-1" ] (command_names commands);
   Alcotest.(check bool) "says what it left, and why" true
     (match A.notice t with
@@ -153,13 +253,13 @@ let token_refused_once () =
   let t = streaming (connected ()) "imp" "op-1" in
   let t, _ = A.answer t (event "imp" "op-1" (Sign_in Chat_operation.nothing_shown)) in
   Alcotest.(check bool) "back to the form" true (is_form t);
-  let t, _ = A.answer t (Connected (Ok settings)) in
+  let t, _ = connect_as t "u-1" in
   let t, _ = A.answer t (reply "imp" (History { read = Latest; page = Error (No_answer Chat_operation.Went_quiet) })) in
   Alcotest.(check bool) "a later reply does not send it back" false (is_form t)
 
 let roster_refused () =
   let t = connected () in
-  let t, _ = A.answer t (Roster { server; roster = Error Token_refused }) in
+  let t, _ = A.answer t (Roster { connection = mine; roster = Error Token_refused }) in
   Alcotest.(check bool) "back to the form" true (is_form t);
   Alcotest.(check bool) "says why" true (problem t <> None)
 
@@ -175,11 +275,14 @@ let () =
         [
           Alcotest.test_case "the form" `Quick the_form;
           Alcotest.test_case "saved address without a token" `Quick saved_address_without_token;
+          Alcotest.test_case "identify failures" `Quick identify_failures;
           Alcotest.test_case "saved records resume" `Quick saved_records_resume;
           Alcotest.test_case "token refused once" `Quick token_refused_once;
           Alcotest.test_case "ended while disconnected" `Quick ended_while_disconnected;
           Alcotest.test_case "two refusals" `Quick two_refusals;
           Alcotest.test_case "an old token refused" `Quick old_token_refused;
+          Alcotest.test_case "another server" `Quick another_server;
+          Alcotest.test_case "another account" `Quick another_account;
           Alcotest.test_case "roster refused" `Quick roster_refused;
           Alcotest.test_case "not connected" `Quick not_connected;
         ] );

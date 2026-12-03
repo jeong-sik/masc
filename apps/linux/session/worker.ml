@@ -2,24 +2,32 @@ open Masc_desktop_chat
 open Masc_desktop_net
 open Masc_desktop_store
 
+type connection = {
+  server : Http_exchange.server;
+  scope : Connection_scope.t;
+}
+
 type command =
   | Load_settings
   | Connect of Settings.t
-  | Load_records
-  | Read_roster of Http_exchange.server
-  | Chat of { server : Http_exchange.server; keeper : string; request : Chat_screen.request }
+  | Identify of Http_exchange.server
+  | Load_records of Connection_scope.t
+  | Read_roster of connection
+  | Chat of { connection : connection; keeper : string; request : Chat_screen.request }
   | Quit
 
 type answer =
   | Settings_loaded of (Settings.t, Settings.problem) result
-  | Connected of (Settings.t, string) result
-  | Saved_records of (Operation_store.loaded, string) result
-  | Roster of { server : Http_exchange.server; roster : (Server_reads.roster, Server_reads.failure) result }
-  | Chat_reply of { server : Http_exchange.server; keeper : string; reply : Chat_screen.reply }
+  | Settings_saved of (Settings.t, string) result
+  | Identified of { server : Http_exchange.server; scope : (Connection_scope.t, Server_reads.failure) result }
+  | Saved_records of { scope : Connection_scope.t; loaded : (Operation_store.loaded, string) result }
+  | Roster of { connection : connection; roster : (Server_reads.roster, Server_reads.failure) result }
+  | Chat_reply of { connection : connection; keeper : string; reply : Chat_screen.reply }
 
 let read_timeout_s = 30.0
 
 let server_of (settings : Settings.t) : Http_exchange.server = { base_uri = settings.server; token = settings.token }
+let store_of records scope = Operation_store.make Eio.Path.(records / Connection_scope.key scope)
 
 (* An exception a run raises would fail the worker's switch and stop
    every other read and run, with the window still up. It goes to the
@@ -32,9 +40,9 @@ let guarded ~on_error work () =
   | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
   | exception error -> on_error (Printexc.to_string error)
 
-let run_operation ~sw env store ~post ~server ~keeper (record : Chat_operation.record) start request =
+let run_operation ~sw env store ~post ~connection ~keeper (record : Chat_operation.record) start request =
   let request_id = record.request_id in
-  let reply reply = post (Chat_reply { server; keeper; reply }) in
+  let reply reply = post (Chat_reply { connection; keeper; reply }) in
   let report_store_error = function
     | Ok () -> ()
     | Error problem -> reply (Store_failed { request_id; problem })
@@ -49,7 +57,7 @@ let run_operation ~sw env store ~post ~server ~keeper (record : Chat_operation.r
          if !ended then Printf.eprintf "masc-desktop: run %s raised after it ended: %s\n%!" request_id problem
          else reply (Run_stopped { request_id; problem }))
        (fun () ->
-         Operation_runner.run (Chat_transport.make env server)
+         Operation_runner.run (Chat_transport.make env connection.server)
            ~body:(fun since_seq -> Stream_request.body request ~since_seq)
            ~on_event:(fun (event : Operation_runner.event) ->
              (match event with
@@ -61,8 +69,8 @@ let run_operation ~sw env store ~post ~server ~keeper (record : Chat_operation.r
              reply (Event { request_id; event }))
            start))
 
-let chat ~sw env store ~post ~server ~keeper (request : Chat_screen.request) =
-  let reply reply = post (Chat_reply { server; keeper; reply }) in
+let chat ~sw env store ~post ~connection ~keeper (request : Chat_screen.request) =
+  let reply reply = post (Chat_reply { connection; keeper; reply }) in
   match request with
   | Read_history read ->
     let cursor =
@@ -71,7 +79,8 @@ let chat ~sw env store ~post ~server ~keeper (request : Chat_screen.request) =
       | Earlier cursor -> Some cursor
     in
     Eio.Fiber.fork ~sw (fun () ->
-        reply (History { read; page = Server_reads.history_page env ~timeout_s:read_timeout_s server ~keeper ~cursor }))
+        reply
+          (History { read; page = Server_reads.history_page env ~timeout_s:read_timeout_s connection.server ~keeper ~cursor }))
   | Send { text } -> (
     let request_id = Request_id.make (Eio.Stdenv.secure_random env) in
     let request = Stream_request.make ~keeper ~request_id ~message:text in
@@ -83,34 +92,31 @@ let chat ~sw env store ~post ~server ~keeper (request : Chat_screen.request) =
     | Error problem -> reply (Send_refused problem)
     | Ok () ->
       reply (Started { request_id; text });
-      run_operation ~sw env store ~post ~server ~keeper record (Chat_operation.submit record) request)
+      run_operation ~sw env store ~post ~connection ~keeper record (Chat_operation.submit record) request)
   | Run { record; request; shown } ->
-    run_operation ~sw env store ~post ~server ~keeper record (Chat_operation.restore ?shown record) request
+    run_operation ~sw env store ~post ~connection ~keeper record (Chat_operation.restore ?shown record) request
 
 let run env ~getenv ~config ~records ~commands ~answers =
-  let store = Operation_store.make records in
   let post answer = Mailbox.push answers answer in
   let exception Quit_requested in
   match
     Eio.Switch.run @@ fun sw ->
     let handle = function
-      | Load_settings -> (
-        let loaded = Settings.load ~getenv config in
-        post (Settings_loaded loaded);
-        match loaded with
-        | Ok _ -> post (Saved_records (Operation_store.load store))
-        | Error _ -> ())
-      | Connect settings -> (
-        match Settings.save config settings with
-        | Ok () ->
-          post (Connected (Ok settings));
-          post (Saved_records (Operation_store.load store))
-        | Error problem -> post (Connected (Error problem)))
-      | Load_records -> post (Saved_records (Operation_store.load store))
-      | Read_roster server ->
+      | Load_settings -> post (Settings_loaded (Settings.load ~getenv config))
+      | Connect settings -> post (Settings_saved (Result.map (fun () -> settings) (Settings.save config settings)))
+      | Identify server ->
         Eio.Fiber.fork ~sw (fun () ->
-            post (Roster { server; roster = Server_reads.roster env ~timeout_s:read_timeout_s server }))
-      | Chat { server; keeper; request } -> chat ~sw env store ~post ~server ~keeper request
+            let scope =
+              Server_reads.whoami env ~timeout_s:read_timeout_s server
+              |> Result.map (Connection_scope.make ~server:server.base_uri)
+            in
+            post (Identified { server; scope }))
+      | Load_records scope -> post (Saved_records { scope; loaded = Operation_store.load (store_of records scope) })
+      | Read_roster connection ->
+        Eio.Fiber.fork ~sw (fun () ->
+            post (Roster { connection; roster = Server_reads.roster env ~timeout_s:read_timeout_s connection.server }))
+      | Chat { connection; keeper; request } ->
+        chat ~sw env (store_of records connection.scope) ~post ~connection ~keeper request
       | Quit -> raise Quit_requested
     in
     let rec serve () =

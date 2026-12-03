@@ -225,15 +225,23 @@ let draw_chat t (app : App_screen.t) =
     t.earlier_button#misc#set_sensitive (Chat_screen.can_load_earlier chat);
     t.send_button#misc#set_sensitive (not (Chat_screen.sending chat))
 
-(* A Keeper list that did not come says why above the list, with the
-   window's own notice. *)
+(* Above the list: a connect still asking whom the token belongs to, or
+   why the server did not say, the scope's own notice, and why a Keeper
+   list did not come. *)
 let window_notice (app : App_screen.t) =
+  let connection =
+    match App_screen.connection app with
+    | Identifying _ -> Some "서버에 연결하고 있어요."
+    | Unidentified { failure; server = _ } ->
+      Some ("연결 확인: " ^ Notice_text.read_failure failure ^ " 새로고침으로 다시 해 보세요.")
+    | Loading | Disconnected _ | Connected _ -> None
+  in
   let roster =
     match App_screen.roster app with
     | Some (Error failure) -> Some ("Keeper 목록: " ^ Notice_text.read_failure failure)
     | Some (Ok _) | None -> None
   in
-  match List.filter_map Fun.id [ App_screen.notice app; roster ] with
+  match List.filter_map Fun.id [ connection; App_screen.notice app; roster ] with
   | [] -> None
   | lines -> Some (String.concat "\n" lines)
 
@@ -248,7 +256,7 @@ let draw t (app : App_screen.t) =
     t.connect_box#misc#set_sensitive true;
     if t.server_entry#text = "" then t.server_entry#set_text server_text;
     set_label t.connect_problem problem
-  | Connected _ ->
+  | Identifying _ | Unidentified _ | Connected _ ->
     show_only t ~connect:false;
     draw_roster t app;
     draw_chat t app

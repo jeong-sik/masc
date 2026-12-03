@@ -158,11 +158,12 @@ let observation_attribution_for_tool_input ~config ~meta ~tool_name input =
       visible
   in
   match
-    Keeper_tool_call_endpoint.named_by_logged_call ~tool_name input
+    Keeper_tool_call_endpoint.named_by_logged_call ~base_path:config.Workspace.base_path
+      ~keeper_name:meta.Keeper_meta_contract.name ~tool_name input
     , Tool_input_path.tool_input_file_path input
   with
-  (* A call that named an endpoint works in the copy of the Keeper's tree
-     that endpoint holds, so it names no document of this workspace. *)
+  (* A call that named another endpoint works in the copy of the Keeper's
+     tree that endpoint holds, so it names no document of this workspace. *)
   | Some (_ : string), (Some _ | None) | None, None -> Agent_observation.Pathless
   | None, Some visible ->
     let host_cwd = host_path (Safe_ops.json_string ~default:"" "cwd" input) in

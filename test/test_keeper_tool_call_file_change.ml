@@ -269,7 +269,33 @@ let test_a_change_on_a_named_endpoint_is_not_a_change_of_the_keepers_clone () =
   check int "and is not an unreadable change of the repository file" 0
     (List.length
        (Change.unreadable_for_repo_file ~repo_id:"masc"
-          ~relative_path:"test/test_keeper_tool_call_file_change.ml" tally.Change.unreadable_rows))
+          ~relative_path:"test/test_keeper_tool_call_file_change.ml" tally.Change.unreadable_rows));
+  (* The writer states a name or null. Anything else is not placed anywhere. *)
+  let with_radius_endpoint value =
+    match row input with
+    | `Assoc fields ->
+      Change.classify
+        (`Assoc
+            (("action_radius"
+             , `Assoc
+                 [ ( "target_path"
+                   , `String "repos/masc/test/test_keeper_tool_call_file_change.ml" )
+                 ; ("endpoint", value)
+                 ])
+             :: List.remove_assoc "action_radius" fields))
+    | _ -> fail "the fixture row is not an object"
+  in
+  (match with_radius_endpoint `Null with
+   | Change.File_change { Change.location = Change.In_repo _; _ } -> ()
+   | Change.File_change _ | Change.Not_a_file_change | Change.Unreadable _ ->
+     fail "a null endpoint is a change in the keeper's own clone");
+  List.iter
+    (fun (label, value) ->
+       match with_radius_endpoint value with
+       | Change.Unreadable (Change.Malformed _) -> ()
+       | Change.Unreadable Change.Input_exceeded_log_budget | Change.File_change _
+       | Change.Not_a_file_change -> failf "%s was not reported as malformed" label)
+    [ "a blank endpoint", `String "  "; "a non-string endpoint", `Int 3 ]
 ;;
 
 (* A scratch file in the playground root is still a file the keeper wrote.

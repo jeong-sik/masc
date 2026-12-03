@@ -361,6 +361,9 @@ let record_runtime_mcp_keeper_trajectory
       ~duration_ms:(float_of_int duration_ms)
       ?error
       ?sandbox_target:ctx.sandbox_profile
+      ?endpoint:
+        (Keeper_tool_call_endpoint.named_by_logged_call ~base_path
+           ~keeper_name:ctx.keeper_name ~tool_name arguments)
       ()
   in
   let now = Time_compat.now () in
@@ -478,6 +481,9 @@ let record_runtime_mcp_keeper_tool_trace
     ?keeper_turn_id:ctx.keeper_turn_id
     ?task_id:ctx.task_id
     ?sandbox_profile:ctx.sandbox_profile
+    ?endpoint:
+      (Keeper_tool_call_endpoint.named_by_logged_call ~base_path:entry.base_path
+         ~keeper_name:ctx.keeper_name ~tool_name arguments)
     ?sandbox_root:ctx.sandbox_root
       ?sandbox_roots:ctx.sandbox_roots
       ?network_mode:ctx.network_mode

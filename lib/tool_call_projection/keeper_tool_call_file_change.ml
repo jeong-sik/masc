@@ -105,20 +105,21 @@ let target_path_of_row row =
       Error (Malformed (Printf.sprintf "action_radius is %s, expected %s" got expected))
   | Json_field.Found fields -> required_string (`Assoc fields) "target_path"
 
-(* The endpoint the call named, as the row's writer stated it in
+(* The other endpoint the call named, as the row's writer stated it in
    [action_radius.endpoint]. An absent key and [null] both say the call named
-   none and ran in the Keeper's own sandbox. A radius that is absent or
-   malformed is reported by [target_path_of_row]. *)
+   none and ran in the Keeper's own sandbox; the writer never states a blank
+   name. A radius that is absent or malformed is reported by
+   [target_path_of_row]. *)
 let named_endpoint_of_row row =
   match Json_field.assoc row "action_radius" with
   | Json_field.Field_absent | Json_field.Wrong_shape _ -> Ok None
   | Json_field.Found fields ->
-    (match Json_field.string (`Assoc fields) "endpoint" with
-     | Json_field.Found endpoint -> Ok (Some endpoint)
-     | Json_field.Field_absent | Json_field.Wrong_shape { got = "null"; _ } -> Ok None
-     | Json_field.Wrong_shape { expected; got } ->
-       Error
-         (Malformed (Printf.sprintf "action_radius.endpoint is %s, expected %s" got expected)))
+    (match List.assoc_opt "endpoint" fields with
+     | None | Some `Null -> Ok None
+     | Some (`String endpoint) when String.trim endpoint <> "" -> Ok (Some endpoint)
+     | Some (`String _) -> Error (Malformed "action_radius.endpoint is blank")
+     | Some (`Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _) ->
+       Error (Malformed "action_radius.endpoint is neither a string nor null"))
 
 let line_evidence_of_row row =
   match Json_field.assoc row "file_change_evidence" with

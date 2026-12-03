@@ -2476,10 +2476,19 @@ let test_journeys_tab_multipane_dives_safety () =
   (* J12: Work_tasks & Work_schedules are dedicated 1st-class tabs reachable via ']' *)
   record_case ();
   let m_ts =
+    (* The schedule list reads [schedule_page]. While that page is unread, a
+       tab change starts its read and the rows are empty. *)
+    let schedule_page : Wire_work.schedule_page =
+      { rows = Work_store.schedules_list base.work; next_cursor = None;
+        total = None; active = None; due = None; delivered = None;
+        dispatch_failed = None }
+    in
     {
       base with
       nav = { base.nav with workspace = Nav.Work };
-      work = Work_store.set_tab Nav.Work_tasks base.work;
+      work =
+        { (Work_store.set_tab Nav.Work_tasks base.work) with
+          schedule_page = obs schedule_page };
     }
   in
   let m_ts_next, _ = step m_ts (char_key "]") in

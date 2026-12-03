@@ -775,10 +775,19 @@ let complete_stream_http
         | None, Some body_s -> Some body_s
         | None, None -> None
       in
+      let effective = Provider_config.effective_request_headers config in
+      let headers =
+        (match config.kind with
+         | Provider_config.Anthropic -> Backend_anthropic.request_headers ~body:body_with_stream effective
+         | Kimi | OpenAI_compat | Ollama | Gemini | Glm -> effective) @ auth_headers
+      in
+      let shared_attempt = Generation_dispatch.prepare config.generation_authority
+        ~url ~headers ~body_sha256:serialized.body_sha256 in
       match
         try
           with_request_metadata ~body:body_with_stream (fun () ->
           Http_client.with_post_stream
+            ?before_send:(Complete_common.generation_before_send shared_attempt)
             ?cache:connection_cache
             ?clock
             ?connect_timeout_s:config.connect_timeout_s
@@ -786,13 +795,7 @@ let complete_stream_http
             ~on_response_status
             ~net
             ~url
-            ~headers:
-              (let effective_headers = Provider_config.effective_request_headers config in
-               (match config.kind with
-                | Provider_config.Anthropic ->
-                  Backend_anthropic.request_headers ~body:body_with_stream effective_headers
-                | Kimi | OpenAI_compat | Ollama | Gemini | Glm -> effective_headers)
-               @ auth_headers)
+            ~headers
             ~body:body_with_stream
             ~f:(fun ~pre_header_elapsed_s reader ->
             (* The first-event and body budgets both start when the request is
@@ -1075,6 +1078,9 @@ let complete_stream_http
                              dispatch
                                ([ Types.NDJSONError { message; error_type; raw } ], None)
                            | Ollama_wire.Ollama_chunk chunk ->
+                             if chunk.oll_is_done
+                                && Option.fold ~none:false ~some:(fun s -> not (Api_common.string_is_blank s)) chunk.oll_done_reason
+                             then Generation_dispatch.terminal shared_attempt ~evidence:line;
                              (match chunk.oll_timings with
                               | Some _ as t -> stream_timings := t
                               | None -> ());

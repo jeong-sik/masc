@@ -400,6 +400,48 @@ let with_server
   , List.rev (Atomic.get captures) )
 ;;
 
+let test_shared_native_generation_calls () =
+  let module G = Generation_dispatch in
+  let exercise mode ~grant ~done_ ~valid_output =
+    let content = if valid_output then {|{"name":"accepted"}|} else "invalid JSON" in
+    let response = Yojson.Safe.to_string (`Assoc ["model",`String "fixture";"done",`Bool done_;
+      "done_reason",`String "stop";"message",`Assoc ["role",`String "assistant";"content",`String content]]) in
+    let claims = ref 0 and terminals = ref [] in
+    let accepted, posts, _, _ = with_server ~response @@ fun ~sw ~net ~clock ~base_url ->
+      let generation_authority = G.authority ~identity:"fixture authority" ~claim:(fun ~request_sha256 ->
+        incr claims;
+        check int "frozen operation hash" 64 (String.length request_sha256);
+        if grant then Ok (fun ~evidence -> terminals := evidence :: !terminals; Ok ())
+        else Error G.At_capacity) in
+      let cap = capabilities ~native:false ~json:true in
+      let config = Provider_config.make ~kind:Ollama ~provider_id:"ollama" ~model_id:"fixture"
+        ~base_url ~request_path:"/api/chat" ~model_capabilities_override:cap ~connect_timeout_s:30.
+        ~admission_account:(Result.get_ok (Provider_config.Admission_account.of_string "shared"))
+        ~generation_authority () in
+      let messages = [msg "give a named object"] in
+      match mode with
+      | `Sync -> Result.is_ok (Complete.complete ~sw ~net ~clock ~config ~messages ()).result
+      | `Stream -> Result.is_ok
+          (Complete.complete_stream ~sw ~net ~clock ~config ~messages ~on_event:ignore ()).result
+      | `Exact ->
+        let declared : EO.declared_target = {target_ref="shared-slot";binding=config;
+          credential=EO.Credential_not_declared;body_timeout_s=Some fixture_body_timeout_s;
+          model_declaration=EO.Declared_model cap} in
+        let snapshot = Result.get_ok (EO.load_resolver_snapshot ~catalog:(EO.Embedded_with_targets [declared]) ()) in
+        Result.is_ok (execute_once ~net ~clock (attempt (flow snapshot "shared-slot" EO.Json_syntax)))
+    in
+    check int "one claim for the physical attempt" 1 !claims;
+    check int "actual upstream POSTs" (if grant then 1 else 0) posts;
+    check (list string) "only a decoded terminal settles" (if grant && done_ then [response] else []) !terminals;
+    check bool "answer result" (grant && done_ && (mode <> `Exact || valid_output)) accepted
+  in
+  List.iter (fun mode ->
+    exercise mode ~grant:false ~done_:true ~valid_output:true;
+    exercise mode ~grant:true ~done_:false ~valid_output:true;
+    exercise mode ~grant:true ~done_:true ~valid_output:true) [`Sync; `Stream; `Exact];
+  exercise `Exact ~grant:true ~done_:true ~valid_output:false
+;;
+
 let cancel_execute_once_after_dispatch ~sw ~net ~clock ~request_seen execution =
   let exception Caller_cancelled in
   let cancel_context, notify_cancel_context = Eio.Promise.create () in
@@ -2282,6 +2324,9 @@ let () =
             "Gemini nonempty request path rejected before resolution"
             `Quick
             test_gemini_nonempty_request_path_rejected_before_resolution
+        ; test_case
+            "shared permits cover sync, streaming and Exact physical POSTs"
+            `Quick test_shared_native_generation_calls
         ; test_case
             "no measure and one post"
             `Quick

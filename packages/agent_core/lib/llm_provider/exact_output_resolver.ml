@@ -225,9 +225,12 @@ let hash_parts parts =
 ;;
 
 let admission_account_material (config : PC.t) =
-  match config.max_concurrent_requests, config.admission_account with
-  | Some _, Some account -> [ "admission-account\000" ^ PC.Admission_account.to_string account ]
-  | None, _ | Some _, None -> []
+  let local = match config.max_concurrent_requests, config.admission_account with
+    | Some _, Some account -> [ "admission-account\000" ^ PC.Admission_account.to_string account ]
+    | None, _ | Some _, None -> [] in
+  match config.generation_authority with
+  | None -> local
+  | Some authority -> ("generation-authority\000" ^ Generation_dispatch.identity authority) :: local
 ;;
 
 let valid_target_ref value =
@@ -829,11 +832,11 @@ let load_resolver_snapshot
          let* () =
            validate_model_path ~target_ref:target.target_ref kind target.model_id
          in
-         let admission_account, max_concurrent_requests, admission_priority_run_limit =
+         let admission_account, generation_authority, max_concurrent_requests, admission_priority_run_limit =
            match target.wire with
-           | Catalog_provider_wire -> None, None, None
+           | Catalog_provider_wire -> None, None, None, None
            | Binding_wire { config = binding; _ } ->
-             binding.PC.admission_account,
+             binding.PC.admission_account, binding.PC.generation_authority,
              binding.PC.max_concurrent_requests,
              binding.PC.admission_priority_run_limit
          in
@@ -882,6 +885,7 @@ let load_resolver_snapshot
              ~reasoning_uncontrolled
              ?connect_timeout_s:target.connect_timeout_s
              ?admission_account
+             ?generation_authority
              ?max_concurrent_requests
              ?admission_priority_run_limit
              ()

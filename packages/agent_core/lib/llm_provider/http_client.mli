@@ -672,6 +672,7 @@ type post_sync_once_error =
     request decoding has succeeded. *)
 val dispatch_sync_request
   :  ?cache:cache
+  -> ?before_send:(unit -> (unit, http_error) result)
   -> ?clock:_ Eio.Time.clock
   -> ?connect_timeout_s:float
   -> ?body_timeout_s:float
@@ -784,6 +785,7 @@ val post_sync_once_with_evidence
     closed regardless of [f]'s return value. *)
 val with_post_stream
   :  ?cache:cache
+  -> ?before_send:(unit -> (unit, http_error) result)
   -> ?clock:_ Eio.Time.clock
   -> ?connect_timeout_s:float
   -> ?first_event_timeout_s:float

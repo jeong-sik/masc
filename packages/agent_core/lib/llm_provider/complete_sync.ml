@@ -802,9 +802,12 @@ let complete_http
                 then Api_common.max_image_response_body
                 else Api_common.max_response_body
               in
+              let dispatch = Generation_dispatch.prepare config.generation_authority
+                ~url ~headers:request_headers ~body_sha256:serialized.body_sha256 in
               let post_sync_call () =
                 with_request_metadata ~body:body_str @@ fun () ->
                 Http_client.dispatch_sync_request
+                  ?before_send:(generation_before_send dispatch)
                   ?cache:connection_cache
                   ?clock
                   ?connect_timeout_s:config.connect_timeout_s
@@ -871,12 +874,10 @@ let complete_http
                       | Some caps -> caps.Capabilities.content_inline_reasoning
                       | None -> Capabilities.No_content_inline_reasoning
                     in
-                    `Done
-                      (parse_sync_response
-                         ~content_inline_reasoning
-                         ~http_codec
-                         ~provider_kind:config.kind
-                         body))
+                    let result = parse_sync_response ~content_inline_reasoning
+                      ~http_codec ~provider_kind:config.kind body in
+                    Result.iter (fun _ -> Generation_dispatch.terminal dispatch ~evidence:body) result;
+                    `Done result)
                   else if code = 401
                           && allow_auth_retry
                           && Provider_config.invalidate_credential config

@@ -43,7 +43,7 @@ related: []
 - 분류한 결과는 Dashboard GET(`/api/v1/dashboard/workspace-memory-ledger`, `CanReadState`)로 온다(소스). `/mcp` 의 `claims` resource 도 World Memory 저장소 파일이 없는 동안에는 같은 원장의 claim 글을 읽는다(§1.8). 구성원의 Keeper 가 읽는 길은 읽지 않았다.
 - 바깥에서 닿는 길은 지금 `/mcp` 와 그 하위 경로뿐이다. 터널이 나머지 경로를 404 로 막는다(§1.7). E 와 D 를 쓰려면 터널 설정을 먼저 바꿔야 한다.
 - scratch 서버의 `/mcp` 에서 `Worker`(Service 자격)는 `status`·`tasks`·`who`·`messages`·`events`·wiki resource 와 World Memory resource(변경 이력은 뺀다)를 읽었고, `masc_wiki_*` 도구로 wiki 를 읽고 썼다. `claims` resource 는 World Memory 저장소 파일이 있으면 저장소를, 없으면 원장을 읽는다(소스). 원장을 읽을 때 `Worker` 는 claim 글과 충돌 설명, 뒷받침한 Keeper 이름을 받는다(§1.8). scratch 서버는 저장소가 생긴 뒤에 쟀고 저장소 쪽을 읽었다(`backend` 가 `sqlite_wal_mvcc`, 실측). `tools/list` 의 62개는 호출 범위가 아니다(실측, §1.7).
-- 같은 서버에서 `Worker` 는 Board 도 `/mcp` 로 읽고 썼다. 글쓴이는 인자가 아니라 자격 이름으로 기록됐고, 투표는 인자 `voter` 를 바꿔도 한 번만 셌다. `masc_board_delete` 는 거절됐다(실측, §1.7). `keeper_artifact_publish`·`keeper_artifact_read`·`keeper_artifact_draft` 는 `/mcp` 에서 거절된다(실측, §1.7).
+- 같은 설치 바이너리로 띄운 두 번째 scratch 서버에서 `Worker` 는 Board 도 `/mcp` 로 읽고 썼다. 글쓴이는 인자가 아니라 자격 이름으로 기록됐고, 투표는 인자 `voter` 를 바꿔도 한 번만 셌다. `masc_board_delete` 는 거절됐다(실측, §1.7). `keeper_artifact_publish`·`keeper_artifact_read`·`keeper_artifact_draft` 는 `/mcp` 에서 거절된다(실측, §1.7).
 - 사용자가 정할 것은 §6 에 넷이다. 1번은 2026-12-03 에 정해졌다(필요가 보일 때 연다).
 
 ## 1. 지금
@@ -51,7 +51,7 @@ related: []
 2026-12-03 에 main `997c288d9f51` 의 소스와 `~/me` 서버(0.83.26, 127.0.0.1:8935)로 쟀다.
 역할 표는 `permissions_for_role` 에서 읽었다. 경로 표는 `Server_route` 등록 호출 411곳(파일 53개)을 읽는 스크립트로 만들었다. 서버는 `curl` 로 불러 상태 코드만 봤다. 스크립트와 결과는 PR 본문에 있다.
 코드를 읽은 값은 먼저 main `a406ec48061b` 에서 읽었다. 그 뒤 main 이 23 commit 움직여서, 이름을 적은 `.ml`·`.mli` 20개가 바뀌었는지 `git diff` 로 확인했다. 바뀐 것은 `lib/server/server_ide_lsp_proxy.ml` 하나이고, 언어 서버 요청 실패를 문자열 대신 타입으로 나눈 줄이라 이 RFC 의 주장과 닿지 않는다. 같은 구간에 등록 3행이 더해졌다(`/api/v1/music/*`).
-§1.6 과 §1.7 은 이 RFC 를 병합한 뒤(main `b2ac3bc6814f`) 같은 날 더 쟀다. §1.6~§1.8 과 §6 의 4 가 경로로 적은 소스 파일은 main `30f433a6fcb6` 에서 읽었다. 그 가운데 `lib/` 아래 30개는 고정점과 이 main 사이에서 바뀌지 않았다(`git diff --name-status`). 고정점 뒤에 #56669 가 더한 파일은 `bin/masc_cli_dashboard.ml`, `lib/auth/local_login_link.ml` 이고, 고친 파일은 `lib/auth/login_routes.ml` 이다.
+§1.6 과 §1.7 은 이 RFC 를 병합한 뒤(main `b2ac3bc6814f`) 같은 날 더 쟀다. §1.6~§1.8 과 §6 의 4 가 경로로 적은 소스 파일은 main `30f433a6fcb6` 에서 읽었다. 그 가운데 `lib/` 아래 32개는 고정점과 이 main 사이에서 바뀌지 않았다(`git diff --name-status`). 고정점 뒤에 #56669 가 더한 파일은 `bin/masc_cli_dashboard.ml`, `lib/auth/local_login_link.ml` 이고, 고친 파일은 `lib/auth/login_routes.ml` 이다.
 
 ### 1.1 역할과 로그인
 
@@ -173,7 +173,7 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
 
 바깥에서 닿는 길은 지금 `/mcp` 와 그 하위 경로뿐이다. Dashboard 로그인(OAuth callback), artifact 공유 링크(`/api/v1/published-artifacts/`), HTTP 로 읽는 경로는 모두 바깥에서 404 다. 404 는 설정에서 읽었다. 직접 부른 GET 은 `/health`, `/`, `/api/v1/workspace/tree`(§1.5) 셋이다.
 
-그 길 위에서 `Worker` 가 읽는 것도 쟀다. 격리한 scratch 서버(지금 설치된 `masc` 0.83.28, 빈 작업 폴더, 127.0.0.1:18951)에서 Service 자격으로 `/mcp` 를 불렀다(2026-12-03 15:47~15:54 KST, 실측). 운영 서버가 아니라서 내용은 비어 있고, 무엇이 열리는지만 말한다.
+그 길 위에서 `Worker` 가 읽는 것도 쟀다. 격리한 scratch 서버(지금 설치된 `masc` 0.83.28, 빈 작업 폴더, 127.0.0.1:18951)에서 Service 자격으로 `/mcp` 를 불렀다(2026-12-03 15:47~15:54 KST, 실측). 운영 서버가 아니라서 내용은 비어 있고, 무엇이 열리는지만 말한다. `tools/list` 의 `include_hidden`·`include_usage` 인자, Board 도구, Keeper 전용 도구는 같은 바이너리로 띄운 두 번째 scratch 서버(빈 작업 폴더, 127.0.0.1:18952, HTTPS 끔, 2026-12-03 16:52~17:14 KST, 실측)에서 쟀다. 이 절 아래 scratch 서버 실측의 나머지는 첫 서버 값이다.
 
 - `resources/list` 가 138개, `resources/templates/list` 가 11개를 돌려준다.
 - 읽혔다: `masc://status`, `status.json`, `tasks`, `tasks.json`, `who`, `who.json`, `messages`, `messages.json`, `events`, `events.json`, `tool-help-index`, `world-memory/claims`·`digest`·`index`, `wiki`, `wiki.json`. `status.json` 의 최상위 키는 `backlog`·`base_path`·`connected_agents`·`state`·`state_read` 이고, `base_path` 는 작업 폴더의 절대 경로다.
@@ -184,7 +184,7 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
 - `tools/list` 는 같은 후보에 공개 목록(`is_public_mcp`)을 하나 더 건다. 그 목록(`public_mcp_surface_tools`, `lib/tool_catalog_surfaces/tool_catalog_surfaces.ml`)에 `masc_keeper_down` 은 들고 `masc_wiki_*` 는 들지 않는다. 요청 인자 `include_hidden` 은 호출자 권한을 따로 보지 않고 받는다(`lib/mcp_server_eio_protocol.ml`, 소스). `include_hidden: true` 로 부르면 공개 목록 거름이 빠져서 177개가 나왔다(첫 거름을 지나는 도구 전체다, 소스). 기본 62개에 없던 115개가 더 있고, `masc_wiki_*` 여섯과 Admin 도구 `masc_board_cleanup`·`masc_gc`·`masc_board_delete` 가 들어 있었다(실측). 기본 62개에 artifact 도구는 없다(실측). `masc_prompt_override` 는 두 목록에 모두 없다(실측).
 - 요청 인자 `include_usage: true` 도 `Worker` 에게 통한다. 응답 `_meta` 에 텔레메트리 폴더의 절대 경로(`usageTelemetryPath`)와 전체 호출 횟수(`usageTotalCalls`)가 실린다. 처음에는 `usageTelemetryAvailable: false`, `usageTotalCalls: 0` 이었고, 도구를 부른 뒤에는 `true` 와 14 였다(실측). Seat endpoint 만 이 인자를 거절한다(`lib/mcp_server_eio_protocol.ml`, 소스). 운영 서버의 값은 재지 않았다.
 - Board: `Worker` 는 `masc_board_stats`·`masc_board_list`·`masc_board_search`·`masc_board_post_get` 로 읽고 `masc_board_post`·`masc_board_comment`·`masc_board_vote` 로 썼다(실측). 글과 댓글의 글쓴이는 인자 `author` 로 준 다른 이름이 아니라 자격 이름(`scratch-reader`)으로 기록됐다. 투표는 인자 `voter` 를 바꿔도 같은 자격으로 한 번만 셌다. `masc_board_delete` 는 `Forbidden` 이었다. `masc_board_stats` 는 기본 목록에 없는데 실행됐다. 받는 사람을 지정한 글(`Direct`)이 그 사람이 아닌 `Worker` 에게 가려지는지는 재지 않았다.
-- `include_hidden` 목록에 있는 Keeper 전용 도구를 실제 인자로 부르면 거절된다. `keeper_artifact_publish`·`keeper_artifact_read`·`keeper_artifact_draft`(`find`·`open`·`read`)·`keeper_broadcast` 는 `keeper-internal; not available on this MCP endpoint` 라고 답했다(실측). 거절하는 곳은 `lib/mcp_server_eio_execute.ml` 이다(소스). 인자를 비워서 부르면 이 거름 앞의 인자 검사에서 멈춘다. 빈 인자의 응답으로는 권한을 알 수 없다.
+- `include_hidden` 목록에 있는 Keeper 전용 도구를 실제 인자로 부르면 두 거름을 지난 뒤 실행할 곳이 없어서 거절된다. `keeper_artifact_publish`·`keeper_artifact_read`·`keeper_artifact_draft`(`find`·`open`·`read`)·`keeper_broadcast` 는 `keeper-internal; not available on this MCP endpoint` 라고 답했다(실측). 거절하는 곳은 `lib/mcp_server_eio_execute.ml` 이다(소스). 필수 인자가 있는 도구를 비워서 부르면 권한 거름(`required_permission`)을 지난 뒤 인자 검사(`Tool_dispatch.run_pre_hooks`, 같은 파일)에서 멈춘다(소스). 첫 서버에서 빈 인자로 부른 `masc_keeper_down`·`masc_gc` 는 인자 오류가 아니라 `Forbidden` 을 받았다(실측). 그래서 빈 인자의 응답은 호출자가 권한을 지났다는 것만 말하고, 이 endpoint 가 실행하는지는 말하지 않는다.
 - World Memory 저장소 파일(`.masc/world_memory.db`)은 서버가 `started_at`(15:48:05)을 적은 4초 뒤에 생겼다. 서버 프로세스를 띄운 때(15:47:26)부터는 43초다.
 
 ### 1.8 못 본 것
@@ -192,7 +192,7 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
 - 로그인한 사람(Member)이 읽는 것은 실행해 보지 않았다. OAuth 가 없어서 Member 를 만들 수 없었다. Service 자격과 Member 는 둘 다 `Worker` 역할이다. `Public_read` 경로는 역할이 아니라 `CanReadState` 만 본다(`role_of`, `need_of`, 소스).
 - 그래서 이 측정은 구성원이 읽는 범위의 하한이다. 작업 폴더 핸들러는 호출자를 읽지 않아서(`server_routes_http_routes_workspace.ml` 코드에 `Server_auth_context`·`Principal.Human` 이 없다, `rg`) 구성원도 같은 11경로를 읽는다. 사람 전용 핸들러(구성원 artifact, Dashboard 의 `Member_read`, `with_human_member`)는 Service 자격을 거절해서 이 측정으로 보지 못했다. 구성원은 그 경로도 읽는다. PAT 로 들어오면 scope 에 `Read_state` 가 있어야 한다(`lib/auth_gate.ml` `holds`).
 - 경로 표는 `Server_route.<등록 함수>` 호출만 센다. 파일은 lib 와 bin 에서 `rg` 로 모았고, 등록 함수를 감싸는 별칭은 찾지 못했다. 경로를 상수로 풀지 못한 행이 42개다(`<이름>` 으로 표시하고, 구성원이 부르는 GET 7개를 포함한다). 시험이 `Http.Router.routes`(`lib/http_server_eio.mli`)로 등록 표를 직접 읽으면 이 한계가 없어진다.
-- MCP 도구는 하나씩 부르지 않았다. `/mcp` 는 `Read_auth` 로 들어오고 도구마다 `Tool_catalog` 의 `required_permission` 으로 판정한다(그 앞에 이 endpoint 의 도구인지 보는 거름이 하나 더 있다, §1.7). 읽기 도구는 기본이 `CanReadState` 라서(`readonly_tool`) 구성원이 부른다(`lib/tool/tool_catalog.ml`, 소스). Service 자격으로 `tools/list` 를 불렀더니 62개가 나왔다(서버 로그는 도구 178개 등록, 실측). 그 목록은 권한 경계가 아니다(§1.7). 브라우저 도구 여섯은 §1.6 에, wiki 도구와 MCP resource 는 §1.7 에 적었다. 나머지 도구가 구성원에게 무엇을 읽어 주는지는 이 하한에 들어 있지 않다.
+- MCP 도구는 하나씩 부르지 않았다. `/mcp` 는 `Read_auth` 로 들어오고 도구마다 `Tool_catalog` 의 `required_permission` 으로 판정한다(그 앞에 이 endpoint 의 도구인지 보는 거름이 하나 더 있다, §1.7). 읽기 도구는 기본이 `CanReadState` 라서(`readonly_tool`) 구성원이 부른다(`lib/tool/tool_catalog.ml`, 소스). Service 자격으로 `tools/list` 를 불렀더니 62개가 나왔다(서버 로그는 도구 178개 등록, 실측). 그 목록은 권한 경계가 아니다(§1.7). 브라우저 도구 여섯은 §1.6 에, wiki 도구와 MCP resource 는 §1.7 에 적었다. 나머지 도구가 구성원에게 무엇을 읽어 주는지는 이 하한에 들어 있지 않다. 사람 설치(`person_installation`)가 있는 Full `/mcp` 에서 호출자가 `Principal.Human`(Admin·Worker)이면 `tools/list` 응답에 사람용 도구 아홉(`masc_whoami` 와 `masc_my_*` 여덟)이 합쳐진다(`lib/server/server_routes_http_common.ml`, `lib/server/server_person_mcp.ml`, 소스). Service 자격은 이 아홉을 받지 못해서 §1.7 의 62개와 177개는 구성원이 받는 목록의 하한이다. 구성원이 자기 Keeper 의 turn 으로 `keeper_artifact_*` 에 닿는지는 읽지 않았다.
 - `GET /api/v1/ide/lsp`(websocket)는 핸들러가 `CanBroadcast` 를 요구해서 구성원이 연다(§1.2). language server 의 루트는 작업 폴더 안으로 막지만(`fpath_within`), 이 파일에서 비밀 이름 거부 목록을 찾지 못했다(`rg`). language server 가 파일 내용을 어디까지 돌려주는지는 실행해 보지 않았다.
 - 운영 서버에 대고 `masc auth service-credential list` 를 돌리지 않았다. Service 자격이 이미 있는지 모른다.
 - 재지 않은 가능성: lane 탭에 살아 있는 Admin 세션 쿠키가 실리면 `Worker` 가 §1.2 의 Admin 전용 GET 40개를 읽을 수 있다. 쿠키가 살아 있는 Admin 세션인지는 보지 않았다. 보려면 그 프로필 주인의 세션으로 운영 서버를 불러야 해서 재지 않았다. `act`·`interact` 로 그 화면을 조작하는 길은 읽지 않았다. 이 가능성의 근거는 넷이다.

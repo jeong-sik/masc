@@ -933,6 +933,7 @@ export function decodeWorkspaceInventoryFallback(raw: unknown): Result<WorldMemo
 
 export interface WorldDiffViewModel {
   readonly window: string | null
+  readonly sourceKind?: 'world_memory_db'
   readonly rangeStartSec?: number | null
   readonly rangeEndSec?: number | null
   readonly historyCoverage?: {
@@ -994,6 +995,7 @@ export function decodeWorldDiff(raw: unknown): Result<WorldDiffViewModel, string
   }
   return ok({
     window: asNonEmptyString(range.window),
+    ...(raw.source === 'world_memory_db' && { sourceKind: 'world_memory_db' }),
     rangeStartSec: asFiniteNumber(range.from_unix),
     rangeEndSec: asFiniteNumber(range.to_unix),
     ...(history && {

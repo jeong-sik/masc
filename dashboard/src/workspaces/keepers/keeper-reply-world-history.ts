@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'preact/hooks'
 import { decodeCapturedWorldFactVersion, type CapturedWorldFactVersion } from '../../api/dashboard-provider-input'
 import { isRecord } from '../../components/common/normalize'
 import { apiGet } from '../../core/transport'
+import { worldMemoryReplyHref } from '../../routes/world-memory-link'
 import { formationDay, FormationEventTime } from './keeper-reply-memory-formation'
 import { WorldPromotionSource } from './keeper-reply-world-promotion-source'
 
@@ -186,7 +187,7 @@ export function WorldFactActions({ source, claimId }: {
 }) {
   const regionId = useId()
   const [open, setOpen] = useState(false)
-  const href = `#/knowledge/memory?${new URLSearchParams({ claim: source.fact.factId })}`
+  const href = worldMemoryReplyHref(source.fact)
   return html`
     <div class="kpt-world-evidence-actions">
       <button type="button" class="btn-ghost kpt-formation-trigger"

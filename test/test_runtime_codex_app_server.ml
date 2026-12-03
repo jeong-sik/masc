@@ -4830,12 +4830,13 @@ let test_production_tool_result_durable_at_handoff () =
     | Error e -> fail (Keeper_checkpoint_store.checkpoint_load_error_to_string e)
     | Ok stored -> handoff := Some (successful_results produced, successful_results stored)
   in
+  with_fixture ~close_before_turn:true [init_result; account_chatgpt; thread_result] @@ fun cli_path ->
   let result = run_production_keeper_turn_as ~on_produced_checkpoint ~with_turn:with_interval ~keeper_turn_id:1
     ~history:direct_history ~input_speaker:(Keeper_input_speaker.Person Keeper_input_speaker.Owner)
     ~turn_kind:Turn_record.Direct ~write_cost_ledger:false ~after_turn:ignore
     ~dynamic_context_for_tools:None ~http_fixture:(Some { candidates = ["projection.http"]; respond })
     ~base_path ~trace_id ~user_message:"Post the result to the dashboard."
-    ~cli_path:Sys.executable_name ~model:"gpt-fixture" ~turn_instructions:None () in
+    ~cli_path ~model:"gpt-fixture" ~turn_instructions:None () in
   (match result with
    | Error e -> fail (Agent_core.Error.to_string e)
    | Ok turn -> check bool "the local dashboard delivery ended the turn" true

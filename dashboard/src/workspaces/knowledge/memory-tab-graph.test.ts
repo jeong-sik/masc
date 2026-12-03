@@ -4,9 +4,10 @@ import { act, fireEvent, within } from '@testing-library/preact'
 import { html } from 'htm/preact'
 import { render } from 'preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as clipboard from '../../components/common/copyable-code'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
-import { resetTimeWindowForTests, timeWindow } from '../../core/time-window'
+import { resetTimeWindowForTests, setTimeWindow, timeWindow } from '../../core/time-window'
 import { navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import * as memoryDependencyLayout from './memory-dependency-layout'
@@ -115,6 +116,7 @@ function keeperOptionValues(view: ReturnType<typeof within>, label = '첫 번째
 describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   let container: HTMLDivElement
   const origFetch = globalThis.fetch
+  const origLocation = window.location.href
 
   beforeEach(() => {
     container = document.createElement('div')
@@ -129,6 +131,8 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     resetRouterForTests()
     container.remove()
     globalThis.fetch = origFetch
+    history.replaceState(null, '', origLocation)
+    resetRouterForTests()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
@@ -483,6 +487,76 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(drawMap).toHaveBeenCalledTimes(firstMapCalls)
   })
 
+  it('opens a linked public claim by exact ID and copies only its date window', async () => {
+    stubWorldFlowCanvas()
+    const published = {
+      source: 'world_memory_db', ledger_state: 'available',
+      claims: [
+        { claim_id: 'wf-first', claim: '같은 문장의 기억', category: 'fact', stage: 'canonical' },
+        { claim_id: 'wf-second', claim: '같은 문장의 기억', category: 'decision', stage: 'canonical' },
+      ],
+    }
+    const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_796_200_000 }
+    let releaseWorld: (() => void) | undefined
+    const world = new Promise<void>((resolve) => { releaseWorld = resolve })
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input), window.location.origin)
+      if (url.pathname === '/api/v1/memory/world') {
+        await world
+        return jsonResponse({ ...envelope, data: published })
+      }
+      return jsonResponse({ ...envelope, data: { range: { window: url.searchParams.get('window') }, revisions: [] } })
+    })
+    globalThis.fetch = fetchMock
+    history.replaceState(null, '', '/dashboard/?token=discard-me')
+    setTimeWindow('7d')
+    navigate('/knowledge/memory?claim=wf-second')
+    const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(true)
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const view = within(container)
+    expect(view.queryByTestId('world-memory-link-unavailable')).toBeNull()
+    releaseWorld?.()
+    await view.findByRole('group', { name: '현재 선택' })
+    fireEvent.click(await view.findByRole('button', { name: '기억 링크 복사' }))
+    const link = new URL(copy.mock.calls[0]?.[0] ?? '')
+    expect(link.pathname).toBe('/dashboard/')
+    expect(link.hash).toBe('#/knowledge/memory?claim=wf-second')
+    expect(link.search).toBe('?win=7d')
+
+    const requestCount = fetchMock.mock.calls.length
+    navigate('/knowledge/memory?claim=wf-missing')
+    await view.findByTestId('world-memory-link-unavailable')
+    await vi.waitFor(() => expect(view.queryByRole('group', { name: '현재 선택' })).toBeNull())
+    expect(fetchMock).toHaveBeenCalledTimes(requestCount)
+  })
+
+  it('uses only published Keeper contributions for a keeper link', async () => {
+    stubWorldFlowCanvas()
+    stubDirectPicker(['atlas', 'moss'], () => [])
+    navigate('/knowledge/memory')
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await within(container).findAllByText('Public claim from atlas')
+    render(null, container)
+
+    navigate('/knowledge/memory?keeper=atlas')
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const view = within(container)
+    const scope = await view.findByTestId('world-memory-linked-keeper')
+    expect(scope.textContent).toContain('공개 기여 1건')
+    expect(view.getByRole('tab', { name: '관계도' }).getAttribute('aria-selected')).toBe('true')
+    expect(view.queryByRole('group', { name: '현재 선택' })).toBeNull()
+    fireEvent.click(view.getByRole('tab', { name: '연대기' }))
+    expect(view.queryByTestId('world-memory-linked-keeper')).toBeNull()
+    navigate('/knowledge/memory?keeper=moss')
+    await vi.waitFor(() => {
+      expect(view.getByRole('tab', { name: '관계도' }).getAttribute('aria-selected')).toBe('true')
+      expect(view.getByTestId('world-memory-linked-keeper').textContent).toContain('공개 기여 1건')
+    })
+    navigate('/knowledge/memory?keeper=unlisted')
+    expect((await view.findByTestId('world-memory-link-unavailable')).textContent)
+      .toContain('공개 월드 메모리 기여가 없습니다')
+  })
+
   it('shows Librarian status without offering recovery on a shared-source server', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' })
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
@@ -656,7 +730,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       expect(chronology()?.textContent).toContain('선택한 변경이 현재 조회 결과에 없습니다.')
     })
     expect(selected()).toBeNull()
-    context()?.querySelector('button')?.click()
+    context()?.querySelector<HTMLButtonElement>('[aria-label="선택한 기억 또는 변경 지우기"]')?.click()
     await vi.waitFor(() => expect(context()).toBeNull())
     expect(document.activeElement).toBe(container.querySelector('[data-testid="mg-tab-chronology"]'))
   })

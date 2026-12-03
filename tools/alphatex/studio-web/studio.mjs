@@ -258,6 +258,7 @@ export function mountStudio(host, bridge) {
       transport.isLooping = loop
     }
     ui.loop.setAttribute('aria-pressed', String(loop))
+    if (!loop && pendingMidi) usePendingMidi()
   }
   function body() {
     return { id: song.id, revision: song.revision, parts: draft.parts, edits: editList(song, draft.tracks) }
@@ -368,6 +369,7 @@ export function mountStudio(host, bridge) {
   const roll = pianoRoll(ui.roll, {
     add: (t, p) => addNote({ tick: t, pitch: p, duration: step(), velocity: 96 }),
     select: (i) => {
+      if (busy) return
       selected = i
       drawRoll()
       void previewNote(track()?.notes[i])
@@ -404,18 +406,19 @@ export function mountStudio(host, bridge) {
     })
   }
   function addNote(n) {
+    if (busy) return
     if (!writable()) {
       message('파트를 추가해 새 음표를 입력하세요.')
       return
     }
     modifyNotes((notes) => {
       selected = notes.length
-      notes.push(n)
+      notes.push(draft.parts.includes(track()) ? { ...n, id: crypto.randomUUID() } : n)
     })
     void previewNote(n)
   }
   function editNote(n) {
-    if (selected >= 0 && writable()) {
+    if (!busy && selected >= 0 && writable()) {
       modifyNotes((notes) => {
         notes[selected] = n
       })
@@ -590,6 +593,7 @@ export function mountStudio(host, bridge) {
     return {
       selectedTrack,
       selected,
+      noteId: track()?.notes[selected]?.id,
       first,
       high,
       view,
@@ -601,12 +605,16 @@ export function mountStudio(host, bridge) {
       solo: [...solo],
     }
   }
-  function restoreView(state) {
+  function restoreView(state, sameDraft = false) {
     if (all().some((t) => t.id === state.selectedTrack)) chooseTrack(state.selectedTrack)
-    selected = state.selected
+    selected = sameDraft
+      ? state.selected
+      : state.noteId === undefined
+        ? -1
+        : (track()?.notes.findIndex((note) => note.id === state.noteId) ?? -1)
     first = state.first
     high = state.high
-    view = state.view
+    view = score && song.tracks.some((t) => t.id === selectedTrack) ? state.view : 'roll'
     loop = state.loop
     ui.loopA.value = state.a
     ui.loopB.value = state.b
@@ -614,7 +622,8 @@ export function mountStudio(host, bridge) {
     solo = new Set(state.solo)
     render()
     drawScore()
-    updateTime(state.tick)
+    updateTime(Math.min(state.tick, maxTick))
+    if (loop && Number(ui.loopB.value) * song.ppq > maxTick) loop = false
     setLoop()
   }
   ui.score.onclick = (event) => {
@@ -656,6 +665,9 @@ export function mountStudio(host, bridge) {
   async function operation(fn) {
     if (busy || !active()) return
     busy = true
+    ui.editor.inert = true
+    ui.document.setAttribute('aria-busy', 'true')
+    render()
     const id = ++owner
     for (const el of [ui.create, ui.import, ui.library, ui.reload, ui.export, ui.addTrack]) el.disabled = true
     try {
@@ -672,34 +684,53 @@ export function mountStudio(host, bridge) {
     } finally {
       if (active() && id === owner) {
         busy = false
+        ui.editor.inert = false
+        ui.document.removeAttribute('aria-busy')
         for (const el of [ui.create, ui.import, ui.library, ui.reload, ui.export, ui.addTrack])
           el.disabled = false
         render()
       }
     }
   }
-  async function open(command) {
-    const result = await bridge.command(command)
+  function remember() {
+    if (!song) return
+    const unsaved = dirty()
+    const state = { viewport: viewport() }
+    if (unsaved) Object.assign(state, { song, baseline, draft, past, future })
+    bridge.remember(song.id, state, unsaved)
+  }
+  async function open(command, { reload = false } = {}) {
+    const prior = command.op === 'open' && !reload ? bridge.recall(command.id) : null
+    const result = prior?.song ?? (await bridge.command(command))
     if (!active()) return
+    remember()
     install(result)
+    if (prior?.draft) {
+      baseline = prior.baseline
+      draft = prior.draft
+      past = prior.past
+      future = prior.future
+    }
+    if (prior) restoreView(prior.viewport, !!prior.draft)
+    remember()
     await library()
   }
   ui.library.onchange = () => {
     const id = ui.library.value
-    if (!id || !discard()) {
+    if (!id) {
       ui.library.value = song?.id ?? ''
       return
     }
     void operation(() => open({ op: 'open', id }))
   }
   listen(ui.create, () => {
-    if (discard()) return operation(() => open({ op: 'new', title: ui.title.value.trim() || 'Untitled' }))
+    return operation(() => open({ op: 'new', title: ui.title.value.trim() || 'Untitled' }))
   })
   listen(ui.import, () => ui.file.click())
   ui.file.onchange = () => {
     const file = ui.file.files[0]
     ui.file.value = ''
-    if (file && discard())
+    if (file)
       void operation(async () =>
         open({
           op: 'import',
@@ -709,15 +740,22 @@ export function mountStudio(host, bridge) {
       )
   }
   listen(ui.reload, () => {
-    if (discard()) return operation(() => open({ op: 'open', id: song.id }))
+    if (discard()) return operation(() => open({ op: 'open', id: song.id }, { reload: true }))
   })
   listen(ui.save, () =>
     operation(async () => {
       const result = await bridge.command({ op: 'save', ...body() })
       if (active()) {
-        const state = viewport()
-        install(result)
-        restoreView(state)
+        // Saving commits this document without unloading the score or transport.
+        const noteId = track()?.notes[selected]?.id
+        song = result
+        baseline = { tracks: result.tracks, parts: result.parts }
+        draft = baseline
+        past = []
+        future = []
+        selected = noteId === undefined ? -1 : (track()?.notes.findIndex(n => n.id === noteId) ?? -1)
+        render()
+        remember()
         message('저장했습니다.')
       }
     }),
@@ -840,18 +878,11 @@ export function mountStudio(host, bridge) {
   void operation(async () => {
     await library()
     if (!active()) return
-    const prior = bridge.resume
-    if (prior && (!bridge.project || prior.song.id === bridge.project)) {
-      install(prior.song)
-      baseline = prior.baseline
-      draft = prior.draft
-      past = prior.past
-      future = prior.future
-      restoreView(prior.viewport)
-    } else if (bridge.project) await open({ op: 'open', id: bridge.project })
+    const id = bridge.project ?? bridge.lastProject
+    if (id) await open({ op: 'open', id })
   })
   return () => {
-    if (song) bridge.remember({ song, baseline, draft, past, future, viewport: viewport() })
+    remember()
     owner++
     resize.disconnect()
     window.removeEventListener('beforeunload', beforeUnload)

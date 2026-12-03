@@ -21,12 +21,7 @@ import {
   WebAudioSynthOutput,
   type ScoreProfileChoice,
 } from '../../components/common/alphatab-score'
-
-// Keep only the last workbench in this tab. Switching identity drops its private draft.
-let lastWorkbench: { epoch: number; snapshot: unknown } | undefined
-sessionEpoch.subscribe((epoch) => {
-  if (lastWorkbench?.epoch !== epoch) lastWorkbench = undefined
-})
+import { lastMusicProject, recallMusicDraft, rememberMusicDraft } from './music-drafts'
 
 export function MusicTab() {
   const available = useMusicInstallation()
@@ -59,9 +54,10 @@ export function MusicTab() {
           project,
           signal: abort.signal,
           encode: musicBytesToBase64,
-          resume: lastWorkbench?.epoch === epoch ? lastWorkbench.snapshot : undefined,
-          remember: (snapshot: unknown) => {
-            if (epoch === currentSessionEpoch()) lastWorkbench = { epoch, snapshot }
+          lastProject: lastMusicProject(),
+          recall: (id: string) => (epoch === currentSessionEpoch() ? recallMusicDraft(id) : undefined),
+          remember: (id: string, snapshot: unknown, unsaved: boolean) => {
+            if (epoch === currentSessionEpoch()) rememberMusicDraft(id, snapshot, unsaved)
           },
           previewMidi: (channel: number, program: number, pitch: number, velocity: number) => {
             const file = new engine.midi.MidiFile()

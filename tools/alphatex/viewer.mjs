@@ -2,7 +2,7 @@
 import { TerminalScreen } from './terminal-screen.mjs'
 import { readFileSync, mkdtempSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, basename } from 'node:path'
+import { join, basename, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { Worker } from 'node:worker_threads'
 import { spawn } from 'node:child_process'
@@ -39,6 +39,7 @@ const { values, positionals } = parseArgs({
     arrange: { type: 'boolean' },
     music: { type: 'boolean' },
     'midi-file': { type: 'string' },
+    'studio-file': { type: 'string' },
     'midi-pattern': { type: 'string' },
     project: { type: 'string' },
     'project-root': { type: 'string' },
@@ -52,7 +53,7 @@ if (values.help) {
     + '  i chooses instrument/preset, e opens its native sound browser, l toggles repeat.\n'
     + '  --state-dir stores native selection, saved presets, renders and Lane snapshot.\n'
     + '  --sequence opens a new phrase editor; --project song.json reopens one; --project-root sets its folder.\n'
-    + '  --music opens the terminal music library: phrases, arrangements and recorded takes.\n'
+    + '  --music opens Studio projects, phrases, arrangements and recorded takes. --studio-file PATH imports Guitar Pro or MIDI into Studio.\n'
     + '  --arrange opens MIDI/WAV region editing; --project also reopens saved arrangements.\n'
     + '  --midi-file song.mid imports SMF for editing/export/MIDI audition; --midi-pattern N selects an SMF2 pattern.\n'
     + '  --midi-file song.midi2 opens native MIDI2 Clip editing/export; --midi-output=ID selects native MIDI2 audition.\n'
@@ -69,13 +70,19 @@ if (values.help) {
 
 try {
   if (values.music && (positionals.length || [values.bundle, values.sequence, values.arrange, values.project,
-    values['midi-file'], values.record, values.session, values.devices, values.check, values.render, values.audio].some(Boolean))) {
+    values['midi-file'], values['studio-file'], values.record, values.session, values.devices, values.check, values.render, values.audio].some(Boolean))) {
     throw new Error('Choose --music or another entry mode')
   }
-  if ([values.sequence, values.arrange, values.project, values['midi-file']].filter(Boolean).length > 1) throw new Error('Choose --sequence, --arrange, --project or --midi-file')
-  if (values.music) {
+  if ([values.sequence, values.arrange, values.project, values['midi-file'], values['studio-file']].filter(Boolean).length > 1) throw new Error('Choose --sequence, --arrange, --project or --midi-file')
+  const studioOptions = { projectRoot: values['project-root'] ?? resolve('music-projects'), sessionRoot: values['session-root'],
+    cellWidth: Number(values['cell-width']), cellHeight: Number(values['cell-height']), soundfontPath: values.soundfont, output: values.output }
+  if (values['studio-file']) {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Studio requires a terminal')
+    const { openMusicEntry } = await import('./music-workbench.mjs')
+    await openMusicEntry({ kind: 'studio-import', path: values['studio-file'] }, studioOptions)
+  } else if (values.music) {
     const { viewMusic } = await import('./music-workbench.mjs')
-    await viewMusic({ projectRoot: values['project-root'], sessionRoot: values['session-root'],
+    await viewMusic({ ...studioOptions,
       soundfontPath: values.soundfont, stateDirectory: values['state-dir'], input: values.input,
       midi: values.midi, output: values.output, midiOutput: values['midi-output'] })
   } else if (values.arrange) {

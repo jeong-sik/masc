@@ -112,3 +112,20 @@ test('one concurrent editor wins and added notes cannot invalidate MIDI channel/
   assert.equal(saves.filter(result => result.status === 'fulfilled').length, 1)
   assert.equal(saves.find(result => result.status === 'rejected').reason.studioCode, 'conflict')
 })
+
+test('muting the longest added part preserves the full performance clock for an A/B loop', async t => {
+  const { run } = await setup(t)
+  const song = await run({ op: 'import', name: 'tempo.mid', data: source().toString('base64') })
+  const part = { ...lead, notes: [{ tick: 960, duration: 240, pitch: 56, velocity: 80 }] }
+  const exportFor = async ids => {
+    const file = await run({ op: 'export', format: 'midi', id: song.id, parts: [part], audibleTracks: ids })
+    return midiSourcePattern(importMidiSource(Buffer.from(file.data, 'base64')))
+  }
+  const onlyBacking = await exportFor(song.tracks.map(track => track.id))
+  const silence = await exportFor([])
+  assert.deepEqual(onlyBacking.notes.map(note => note.pitch), [67])
+  assert.deepEqual(silence.notes, [])
+  assert.equal(onlyBacking.ticks, 1200)
+  assert.equal(silence.ticks, onlyBacking.ticks)
+  assert.equal(silence.seconds, onlyBacking.seconds)
+})

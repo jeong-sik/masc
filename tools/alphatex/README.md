@@ -335,6 +335,32 @@ alphaTab is MPL-2.0, Bravura is OFL-1.1, alphaSkia is BSD-3-Clause. Their notice
 with the locked dependencies. The Sonivox license is in alphaTab's
 `dist/soundfont/LICENSE` and must remain with a redistributed installation.
 JZZ and JZZ MIDI SMF are MIT-licensed; their notices ship with the pinned packages.
+## Music Studio
+
+Run `scripts/install-alphatex.sh` to install the optional Studio companion.
+The TUI and the Dashboard server discover `masc-alphatex` on their own PATH.
+For a remote Dashboard, install it on the server. The music workspace is
+`<base-path>/.masc/music/projects`.
+
+In the TUI, enter `/music open /path/to/song.gp5` or choose a project with
+`/music`. In an operator Dashboard, choose **Work → Music** and import the
+file. Studio reads GP3–GP8 scores, including GPX, and single-performance
+PPQ MIDI. The TUI's `/music midi PATH` opens the native MIDI editor, including
+its SMPTE and independent-pattern workflows.
+
+Select a guitar track to see the score or tablature. Set a loop over the bars
+you want to arrange. In the terminal, `{` and `}` set the bounds, `l`
+enables looping and Space starts playback. Add a bass or drum part, select a
+beat and enter notes in the piano roll. `:bass Bass` and `:drums Drums` create
+those parts in the TUI. The Dashboard supports pointer and keyboard entry,
+and sounds through the browser's SoundFont output.
+
+Save the project to reopen the same edits on either surface. A stale save
+reports a conflict; save a separate copy to keep your version. Studio keeps
+the original score bytes. MIDI export contains the performed repeat order,
+tempo and time-signature events and the added MIDI tracks. Use **MIDI** in
+the browser or `:midi PATH` in the terminal to take the arrangement to a DAW.
+
 ## Music library
 
 `Ctrl-L` opens the full current status and source paths in the library, phrase

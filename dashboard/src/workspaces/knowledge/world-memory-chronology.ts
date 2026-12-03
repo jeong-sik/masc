@@ -105,7 +105,8 @@ export function WorldMemoryClaimDates({ claimId, chronology, status, window, sel
   const focusedDate = useRef<HTMLButtonElement | null>(null)
   const snapshotIndex = useRef(0)
   const snapshotKey = useMemo(() => ++snapshotIndex.current, [snapshot])
-  const selectedEvent = selectedChange && (selectedChange.event.seq !== null || selectedChange.snapshot === snapshot)
+  const selectedEvent = selectedChange && selectedChange.origin !== 'reply-link'
+    && (selectedChange.event.seq !== null || selectedChange.snapshot === snapshot)
     ? selectedChange.event : null
   useLayoutEffect(() => {
     const button = focusedDate.current
@@ -427,7 +428,7 @@ export function WorldMemoryChronology({
   )
   // Row-index keys only identify records within the response that contained them.
   const verifiedSelection = selectedRecord && (selectedRecord.seq !== null || selectedChange?.snapshot === diff)
-  const exactEvent = verifiedSelection
+  const exactEvent = verifiedSelection && selectedChange?.origin !== 'reply-link'
     ? matches.find((event) => sameChronicleRecord(event, selectedRecord))
     : undefined
   const filteredDate = selectedChange?.origin === 'claim-date' && !exactEvent && verifiedSelection

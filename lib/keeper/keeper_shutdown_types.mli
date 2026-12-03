@@ -38,6 +38,7 @@ type dashboard_purge_artifact =
   | Keeper_working_context_recall_artifact
   | Keeper_working_context_artifact
   | Keeper_memory_log_artifact
+  | Keeper_memory_formation_archive_artifact
   | Keeper_memory_log_lock_artifact
   | Keeper_memory_writer_lock_artifact
   | Keeper_memory_events_artifact

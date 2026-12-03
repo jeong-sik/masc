@@ -78,7 +78,7 @@ let next ~previous ~at (cause : Log.cause) effects =
   match cause with
   | Adopt { by = (_ : string); observed = (_ : Digest.digest) } -> Ok Unchanged
   | Skip { hole = (_ : Log.hole) } -> Ok Unchanged
-  | Checkpoint { compacted_lines = (_ : int); archived_entries = (_ : int) } -> Ok Unchanged
+  | Checkpoint _ -> Ok Unchanged
   | Direct { by = (_ : Effects.actor); trace; write } ->
     rewritten ~previous ~at ~effects ~source:(source_of_direct ~trace write)
   | Read

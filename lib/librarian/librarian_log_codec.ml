@@ -66,6 +66,7 @@ let f_row = "row"
 let f_trigger = "trigger"
 let f_compacted_lines = "compacted_lines"
 let f_archived_entries = "archived_entries"
+let f_formation_segment = "formation_segment"
 let f_promotions = "promotions"
 
 type line_kind =
@@ -463,12 +464,15 @@ let cause_to_json = function
       ; f_trace, `String trace
       ; f_trigger, Librarian_lifecycle.molt_trigger_to_json trigger
       ]
-  | Checkpoint { compacted_lines; archived_entries } ->
+  | Checkpoint { compacted_lines; archived_entries; formation_segment } ->
     `Assoc
-      [ kind (cause_kind_token Kind_checkpoint)
+      ([ kind (cause_kind_token Kind_checkpoint)
       ; f_compacted_lines, `Int compacted_lines
       ; f_archived_entries, `Int archived_entries
       ]
+      @ match formation_segment with
+        | None -> []
+        | Some digest -> [ f_formation_segment, digest_json digest ])
 ;;
 
 let within_to_json = function
@@ -829,10 +833,16 @@ let cause_of_json json =
     let* trigger = object_field f_trigger fields Librarian_lifecycle.molt_trigger_of_json in
     Ok (Molt_and_synthesize { question; slot; trace; trigger })
   | Kind_checkpoint ->
-    let* () = exact_field_names_result [ f_kind; f_compacted_lines; f_archived_entries ] fields in
+    let has_segment = List.mem_assoc f_formation_segment fields in
+    let names = [ f_kind; f_compacted_lines; f_archived_entries ] in
+    let* () = exact_field_names_result (if has_segment then f_formation_segment :: names else names) fields in
     let* compacted_lines = count_field f_compacted_lines fields in
     let* archived_entries = count_field f_archived_entries fields in
-    Ok (Checkpoint { compacted_lines; archived_entries })
+    let* formation_segment =
+      if has_segment then Result.map Option.some (digest_field f_formation_segment fields)
+      else Ok None
+    in
+    Ok (Checkpoint { compacted_lines; archived_entries; formation_segment })
 ;;
 
 let within_of_json json =

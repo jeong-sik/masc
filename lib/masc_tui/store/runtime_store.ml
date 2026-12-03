@@ -125,6 +125,13 @@ type machine_view = {
   publication : Wire_machine_stream.publication option;
 }
 
+(* A setup login the TUI started or polled, with whose login it is: its
+   status, input and cancel go to the route that started it. *)
+type setup_login = {
+  login_owner : Wire_runtime.setup_login_owner;
+  login_receipt : Wire_runtime.setup_login_receipt;
+}
+
 type t = {
   active_tab : Nav.runtime_tab;
   usage_windows : Wire_runtime.provider_usage_windows Observed.t;
@@ -138,7 +145,7 @@ type t = {
   runtime_standings_error : string option;
   runtime_config_raw : Wire_runtime.runtime_config_raw_meta Observed.t;
   setup_inventory : Wire_runtime.setup_inventory Observed.t;
-  setup_login_receipt : Wire_runtime.setup_login_receipt option;
+  setup_login : setup_login option;
   setup_login_auth_url : string option;
   setup_login_device_code : string option;
   setup_login_input_ready : bool;
@@ -355,7 +362,7 @@ let empty =
     runtime_standings_error = None;
     runtime_config_raw = Observed.unreported;
     setup_inventory = Observed.unreported;
-    setup_login_receipt = None;
+    setup_login = None;
     setup_login_auth_url = None;
     setup_login_device_code = None;
     setup_login_input_ready = false;
@@ -747,16 +754,29 @@ let is_terminal_setup_login_status status =
   Wire_runtime.is_terminal_setup_login_status
     (Wire_runtime.classify_setup_login_status status)
 
-let apply_setup_login_receipt (receipt : Wire_runtime.setup_login_receipt) t =
+let setup_login_receipt t =
+  Option.map (fun login -> login.login_receipt) t.setup_login
+
+let setup_login_owner ~login_id t =
+  match t.setup_login with
+  | Some { login_owner; login_receipt }
+    when String.equal login_receipt.login_id login_id ->
+      Some login_owner
+  | Some _ | None -> None
+
+let apply_setup_login_receipt ~owner (receipt : Wire_runtime.setup_login_receipt)
+    t =
   let same_session =
-    match t.setup_login_receipt with
-    | Some prev -> String.equal prev.login_id receipt.login_id
+    match t.setup_login with
+    | Some { login_owner; login_receipt = prev } ->
+        Wire_runtime.equal_setup_login_owner login_owner owner
+        && String.equal prev.login_id receipt.login_id
     | None -> false
   in
   let is_terminal = is_terminal_setup_login_status receipt.status in
   {
     t with
-    setup_login_receipt = Some receipt;
+    setup_login = Some { login_owner = owner; login_receipt = receipt };
     setup_login_auth_url = if same_session then t.setup_login_auth_url else None;
     setup_login_device_code =
       if same_session then t.setup_login_device_code else None;
@@ -767,13 +787,15 @@ let apply_setup_login_receipt (receipt : Wire_runtime.setup_login_receipt) t =
       if same_session then t.setup_login_output_lines else [];
   }
 
-let active_setup_login_id t =
-  match t.setup_login_receipt with
-  | Some r
+let active_setup_login t =
+  match t.setup_login with
+  | Some { login_owner; login_receipt = r }
     when (not (is_terminal_setup_login_status r.status))
          && not (String.equal (String.trim r.login_id) "") ->
-      Some r.login_id
+      Some (login_owner, r.login_id)
   | Some _ | None -> None
+
+let active_setup_login_id t = Option.map snd (active_setup_login t)
 
 let apply_setup_login_output ~text ~auth_url ~device_code t =
   let trimmed = String.trim text in

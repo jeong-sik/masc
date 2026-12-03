@@ -1495,7 +1495,13 @@ let apply_http_reply ~now (m : Model.t) reply =
           { m1 with runtime }
       in
       ( next
-      , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_setup_login_status { login_id } } ] )
+      , match Runtime_store.setup_login_owner ~login_id m.runtime with
+        | Some owner ->
+            [
+              Cmd.Http_get
+                { epoch = m.epoch; req = Cmd.Get_setup_login_status { owner; login_id } };
+            ]
+        | None -> [] )
   | Msg.Reply_setup_login_cancel
       { login_id; result = Error (Msg.Http_error { status = 403; _ } as err) }
     when Rbac.is_allowed m.auth_session Rbac.Manage_own_provider ->
@@ -5197,9 +5203,9 @@ let apply_http_reply ~now (m : Model.t) reply =
                    { x with setup_inventory = settle_failed_read x.setup_inventory })))
             ~source:(Health.Source_runtime "setup_inventory")
             ~ko:"셋업 인벤토리 조회" ~en:"Setup inventory fetch" err)
-  | Msg.Reply_setup_login_receipt (Ok receipt) ->
+  | Msg.Reply_setup_login_receipt { owner; result = Ok receipt } ->
       let runtime =
-        Runtime_store.apply_setup_login_receipt receipt m.runtime
+        Runtime_store.apply_setup_login_receipt ~owner receipt m.runtime
       in
       let login_status =
         Wire_runtime.classify_setup_login_status receipt.status
@@ -5237,6 +5243,15 @@ let apply_http_reply ~now (m : Model.t) reply =
         |> Model.with_toast ~now ~level
              (Say.make ~ko:("로그인 상태: " ^ detail) ~en:("Login: " ^ detail))
       in
+      (* An operator login adds an account Keepers run on, so the operator
+         accounts are read again too. *)
+      let operator_accounts =
+        match owner with
+        | Wire_runtime.Setup_login_operator
+          when Rbac_policy.can_fetch_get m.auth_session Cmd.Get_runtime_accounts ->
+            [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_accounts } ]
+        | Wire_runtime.Setup_login_operator | Wire_runtime.Setup_login_person -> []
+      in
       let refresh_cmds =
         if is_done then
           [
@@ -5245,6 +5260,7 @@ let apply_http_reply ~now (m : Model.t) reply =
             Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_setup_inventory };
             Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
           ]
+          @ operator_accounts
         else []
       in
       (next, refresh_cmds)
@@ -5254,7 +5270,7 @@ let apply_http_reply ~now (m : Model.t) reply =
         Option.fold ~none:false
           ~some:(fun (receipt : Wire_runtime.setup_login_receipt) ->
             String.equal receipt.login_id login_id)
-          m.runtime.setup_login_receipt
+          (Runtime_store.setup_login_receipt m.runtime)
       in
       if not owns_receipt && next == m then (m, [])
       else
@@ -5266,8 +5282,13 @@ let apply_http_reply ~now (m : Model.t) reply =
         in
         ( Model.with_toast ~now ~level:Model.Toast_error
             (Say.concat ~sep:": " [context; Msg.http_error_summary error]) next, cmds )
+  (* A person's own login refused with 403 means they may not manage their
+     own provider accounts; an operator login's 403 says nothing about that. *)
   | Msg.Reply_setup_login_receipt
-      (Error (Msg.Http_error { status = 403; _ } as err))
+      {
+        owner = Wire_runtime.Setup_login_person;
+        result = Error (Msg.Http_error { status = 403; _ } as err);
+      }
     when Rbac.is_allowed m.auth_session Rbac.Manage_own_provider ->
       let detail = Msg.http_error_detail err in
       let context = Say.make ~ko:"계정 로그인" ~en:"Account login" in
@@ -5283,7 +5304,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) { m with incidents; account }
       , [] )
-  | Msg.Reply_setup_login_receipt (Error err) ->
+  | Msg.Reply_setup_login_receipt { result = Error err; _ } ->
       let next, cmds =
         record_http_incident ~now ~source:(Health.Source_runtime "setup_login")
           ~context:(Say.make ~ko:"계정 로그인" ~en:"Account login")

@@ -6723,7 +6723,13 @@ let submit_inline_modal ~now (m : Model.t) =
                               };
                         };
                     ] ))
-          | Nav.Setup_login_input_form { login_id } ->
+          | Nav.Setup_login_input_form { login_id } -> (
+              (* The input goes to the route that started this login. *)
+              match Runtime_store.setup_login_owner ~login_id m.runtime with
+              | None ->
+                  set_modal_error
+                    "This login is no longer the latest one — start it again"
+              | Some owner ->
               let trimmed =
                 String.trim
                   (Model.modal_field_value ~key:"setup_login_input" modal)
@@ -6754,9 +6760,9 @@ let submit_inline_modal ~now (m : Model.t) =
                   Cmd.Http_post
                     {
                       epoch = m.epoch;
-                      req = Cmd.Post_setup_login_input { login_id; input };
+                      req = Cmd.Post_setup_login_input { owner; login_id; input };
                     };
-                ] )
+                ] ))
           | Nav.Keeper_control_confirm { keeper; action } -> (
               let typed = String.trim (Model.modal_field_value ~key:"confirm" modal) in
               if not (String.equal typed keeper) then
@@ -7291,6 +7297,7 @@ let submit_inline_modal ~now (m : Model.t) =
                         req =
                           Cmd.Post_setup_login_start
                             {
+                              owner = Wire_runtime.Setup_login_person;
                               integration_id;
                               account_ref;
                               terminal_size =
@@ -7320,6 +7327,7 @@ let submit_inline_modal ~now (m : Model.t) =
                         req =
                           Cmd.Post_setup_login_start
                             {
+                              owner = Wire_runtime.Setup_login_person;
                               integration_id;
                               account_ref = None;
                               terminal_size =

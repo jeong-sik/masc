@@ -3887,7 +3887,7 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
       | None -> ""
     in
     let login_part =
-      match rt.setup_login_receipt with
+      match Runtime_store.setup_login_receipt rt with
       | Some r -> Printf.sprintf "login:%s(%s)" r.integration_id r.status
       | None -> ""
     in

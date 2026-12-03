@@ -17,7 +17,6 @@ val auth_integrations_path : string
 val setup_accounts_verify_path : string
 val setup_accounts_key_path : string
 val setup_accounts_key_entry_path : provider_account_id:string -> string
-val setup_accounts_login_cancel_path : login_id:string -> string
 
 (** {1 Provider Accounts & Runtimes ([GET /api/v1/auth/provider-accounts])} *)
 

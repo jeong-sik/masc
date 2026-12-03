@@ -8049,6 +8049,7 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
                req =
                  (Cmd.Post_setup_login_start
                    {
+                     owner = Wire_runtime.Setup_login_person;
                      integration_id = "vibe_acp";
                      account_ref = None;
                      terminal_size = Some (36, 136);
@@ -8078,6 +8079,7 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
                req =
                  (Cmd.Post_setup_login_start
                    {
+                     owner = Wire_runtime.Setup_login_person;
                      integration_id = "vibe_acp";
                      account_ref = None;
                      terminal_size = Some (r, c);
@@ -8112,6 +8114,7 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
                req =
                  (Cmd.Post_setup_login_start
                    {
+                     owner = Wire_runtime.Setup_login_person;
                      integration_id = "vibe_acp";
                      account_ref = None;
                      terminal_size = Some (256, 256);
@@ -8139,7 +8142,10 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
            epoch = m_after_login.epoch;
            reply =
              Msg.Reply_setup_login_receipt
-               (Ok
+               {
+                 owner = Wire_runtime.Setup_login_person;
+                 result =
+                   Ok
                   {
                     Wire_runtime.login_id = "login-99";
                     integration_id = "vibe_acp";
@@ -8147,7 +8153,8 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
                     account = Some "keyring_host";
                     account_ref = None;
                     authentication = None;
-                  });
+                  };
+               };
          })
   in
   let _, poll_cmds =
@@ -8156,7 +8163,8 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
   Alcotest.(check bool) "[L] polls Get_setup_login_status for active login_id" true
     (List.exists
        (function
-         | Cmd.Http_get { req = Cmd.Get_setup_login_status { login_id = "login-99" }; _ } ->
+         | Cmd.Http_get { req = Cmd.Get_setup_login_status
+                     { owner = Wire_runtime.Setup_login_person; login_id = "login-99" }; _ } ->
              true
          | _ -> false)
        (Cmd.flatten poll_cmds))
@@ -23262,10 +23270,16 @@ let test_oauth_auto_open_input_and_event_reads () =
     "/api/v1/setup/accounts/login?auth_hints=1"
     (Cmd.post_request_path
        (Cmd.Post_setup_login_start
-          { integration_id = "codex_cli"; account_ref = None; terminal_size = None }));
+          {
+            owner = Wire_runtime.Setup_login_person;
+            integration_id = "codex_cli";
+            account_ref = None;
+            terminal_size = None;
+          }));
   let txt_req =
     Cmd.Post_setup_login_input
       {
+        owner = Wire_runtime.Setup_login_person;
         login_id = "login-9";
         input = Wire_runtime.Setup_login_text "123456";
       }
@@ -23279,6 +23293,7 @@ let test_oauth_auto_open_input_and_event_reads () =
   let key_req =
     Cmd.Post_setup_login_input
       {
+        owner = Wire_runtime.Setup_login_person;
         login_id = "login-9";
         input = Wire_runtime.Setup_login_key Wire_runtime.Login_key_enter;
       }
@@ -23333,7 +23348,10 @@ let test_oauth_auto_open_input_and_event_reads () =
            epoch = m1.epoch;
            reply =
              Msg.Reply_setup_login_receipt
-               (Ok
+               {
+                 owner = Wire_runtime.Setup_login_person;
+                 result =
+                   Ok
                   {
                     login_id = "login-9";
                     integration_id = "codex_cli";
@@ -23341,7 +23359,8 @@ let test_oauth_auto_open_input_and_event_reads () =
                     account = None;
                     account_ref = None;
                     authentication = None;
-                  });
+                  };
+               };
          })
   in
   let m_ack_ready, ack_ready_cmds =
@@ -23389,6 +23408,7 @@ let test_oauth_auto_open_input_and_event_reads () =
                req =
                  Cmd.Post_setup_login_input
                    {
+                     owner = Wire_runtime.Setup_login_person;
                      login_id = "login-9";
                      input = Wire_runtime.Setup_login_text "987654";
                    };
@@ -23408,6 +23428,7 @@ let test_oauth_auto_open_input_and_event_reads () =
                req =
                  Cmd.Post_setup_login_input
                    {
+                     owner = Wire_runtime.Setup_login_person;
                      login_id = "login-9";
                      input =
                        Wire_runtime.Setup_login_key Wire_runtime.Login_key_enter;
@@ -23424,7 +23445,10 @@ let test_oauth_auto_open_input_and_event_reads () =
            epoch = m_in_open.epoch;
            reply =
              Msg.Reply_setup_login_receipt
-               (Ok
+               {
+                 owner = Wire_runtime.Setup_login_person;
+                 result =
+                   Ok
                   {
                     login_id = "login-9";
                     integration_id = "codex_cli";
@@ -23432,7 +23456,8 @@ let test_oauth_auto_open_input_and_event_reads () =
                     account = None;
                     account_ref = None;
                     authentication = None;
-                  });
+                  };
+               };
          })
   in
   Alcotest.(check bool) "interrupted setup login receipt auto-closes modal with error toast"
@@ -23449,7 +23474,10 @@ let test_oauth_auto_open_input_and_event_reads () =
            epoch = m_in_open.epoch;
            reply =
              Msg.Reply_setup_login_receipt
-               (Ok
+               {
+                 owner = Wire_runtime.Setup_login_person;
+                 result =
+                   Ok
                   {
                     login_id = "login-9";
                     integration_id = "codex_cli";
@@ -23457,7 +23485,8 @@ let test_oauth_auto_open_input_and_event_reads () =
                     account = Some "keyring_host";
                     account_ref = None;
                     authentication = Some "login_completed";
-                  });
+                  };
+               };
          })
   in
   Alcotest.(check bool) "terminal setup login receipt auto-closes open input modal"

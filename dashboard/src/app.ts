@@ -237,7 +237,7 @@ function ServerUnreachableGate({ reason }: { readonly reason: string }): VNode {
   const attempt = useRef<Promise<void> | null>(null)
   const shown = useRef(true)
   const boot = serverBoot.value
-  const lastBootKind = useRef(boot.kind)
+  const lastBoot = useRef(boot)
 
   const reconnect = useCallback((): Promise<void> => {
     if (attempt.current) return attempt.current
@@ -269,12 +269,12 @@ function ServerUnreachableGate({ reason }: { readonly reason: string }): VNode {
 
   // The server says it started: try at once, not at the next 5 s tick.
   useEffect(() => {
-    const was = lastBootKind.current
-    lastBootKind.current = boot.kind
-    if (was !== 'serving' && boot.kind === 'serving') void reconnect()
-  }, [boot.kind, reconnect])
+    const changed = lastBoot.current !== boot
+    lastBoot.current = boot
+    if (changed && boot?.kind === 'serving') void reconnect()
+  }, [boot, reconnect])
 
-  if (boot.kind === 'booting' || boot.kind === 'settling') {
+  if (boot?.kind === 'booting' || boot?.kind === 'settling') {
     return html`<${ServerBootCard} boot=${boot} />`
   }
 

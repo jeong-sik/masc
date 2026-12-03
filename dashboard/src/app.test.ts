@@ -4,8 +4,9 @@ import { h, render } from 'preact'
 import { act, fireEvent, waitFor, within } from '@testing-library/preact'
 import { observerHeaders } from '../fixtures/observer/headers'
 import { App, RECONNECT_EVERY_MS, shouldBootstrapCommandPaletteShortcut } from './app'
-import { authSession, resetAuthStateForTests } from './core/auth'
+import { authSession, registerWorkspaceTargets, resetAuthStateForTests, selectWorkspace } from './core/auth'
 import { resetObserverStateForTests } from './core/observer'
+import { serverBoot } from './core/server-boot'
 import { currentRoute, navigate, resetRouterForTests } from './routes/router'
 import { WORKSPACE_LOADERS, getWorkspaceComponent, preloadWorkspace } from './workspaces/registry'
 import {
@@ -464,6 +465,7 @@ describe('the gate while the server cannot be reached', () => {
   let container: HTMLDivElement
   let healthReads: number
   let answerHealth: () => Promise<Response>
+  let answerReadiness: (url: string) => Promise<Response>
 
   const down = async (): Promise<Response> => jsonResponse({ status: 'initializing' }, 503)
   const signedOut = async (): Promise<Response> => jsonResponse({
@@ -484,12 +486,14 @@ describe('the gate while the server cannot be reached', () => {
     resetShellStateForTests()
     healthReads = 0
     answerHealth = down
+    answerReadiness = down
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url === '/health') {
         healthReads += 1
         return answerHealth()
       }
+      if (url.endsWith('/health/ready')) return answerReadiness(url)
       if (url === '/api/v1/auth/session' || url === '/auth/session') return jsonResponse({ authenticated: false }, 401)
       return jsonResponse({ error: 'unexpected' }, 500)
     })
@@ -502,6 +506,40 @@ describe('the gate while the server cannot be reached', () => {
     container.remove()
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  it('forgets the previous workspace boot state and reconnects on the new readiness answer', async () => {
+    let finishBeta!: (response: Response) => void
+    const betaReadiness = new Promise<Response>((resolve) => { finishBeta = resolve })
+    const readReadiness = vi.fn(async (url: string) => {
+      if (url === '/ws/beta/health/ready') return betaReadiness
+      return jsonResponse({ ready: false, step: 'starting_executors' }, 503)
+    })
+    answerReadiness = readReadiness
+
+    await act(async () => {
+      registerWorkspaceTargets([
+        { id: 'alpha', label: 'Alpha', baseUrl: '/ws/alpha' },
+        { id: 'beta', label: 'Beta', baseUrl: '/ws/beta' },
+      ])
+    })
+    await passTime(0)
+    expect(readReadiness).toHaveBeenCalledWith('/ws/alpha/health/ready')
+    expect(serverBoot.peek()).toEqual({ kind: 'booting', step: 'starting_executors' })
+    expect(gate('booting')).not.toBeNull()
+    expect(healthReads).toBe(1)
+
+    await act(async () => { selectWorkspace('beta') })
+    await passTime(0)
+    expect(readReadiness).toHaveBeenCalledWith('/ws/beta/health/ready')
+    expect(healthReads).toBe(1)
+    expect(serverBoot.peek()).toBeNull()
+    expect(gate('booting')).toBeNull()
+
+    await act(async () => { finishBeta(jsonResponse({ ready: true, phase: 'ready' })) })
+    await passTime(0)
+    expect(serverBoot.peek()).toEqual({ kind: 'serving' })
+    expect(healthReads).toBe(2)
   })
 
   it('tries again on its own and leaves once the server answers', async () => {

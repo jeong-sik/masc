@@ -105,10 +105,10 @@ function pillMeta(boot: Exclude<ServerBoot, { readonly kind: 'serving' }>): Pill
   }
 }
 
-/** The top-bar pill. Nothing renders while the server serves. */
+/** Show a boot status the active workspace reported. */
 export function ServerBootPill(): VNode | null {
   const boot = serverBoot.value
-  if (boot.kind === 'serving') return null
+  if (boot === null || boot.kind === 'serving') return null
   const meta = pillMeta(boot)
   return html`
     <span

@@ -8,6 +8,8 @@ vi.mock('./auth', async () => {
   const sessionEpoch = signal(0)
   return {
     sessionEpoch,
+    currentSessionEpoch: () => sessionEpoch.peek(),
+    isEpochCurrent: (epoch: number) => sessionEpoch.peek() === epoch,
     authSession: signal({ kind: 'unavailable', reason: 'fixture' }),
     resolveWorkspaceUrl: (path: string) => (sessionEpoch.peek() === 0 ? '/ws/alpha' : '/ws/beta') + path,
   }
@@ -40,9 +42,7 @@ it('probes the new workspace and ignores an old workspace response', async () =>
   stop = startServerBootWatch()
   expect(fetch.mock.calls[0]?.[0]).toBe('/ws/alpha/health/ready')
 
-  setServerBoot({ kind: 'booting', step: 'restoring_records' })
   sessionEpoch.value = 1
-  expect(serverBoot.peek()).toEqual({ kind: 'serving' })
   expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
   expect(fetch.mock.calls[1]?.[0]).toBe('/ws/beta/health/ready')
   finishOld(Response.json({ ready: false, step: 'starting_executors' }, { status: 503 }))

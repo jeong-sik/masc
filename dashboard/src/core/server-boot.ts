@@ -15,7 +15,8 @@
  * starting and names no step, rather than guessing one.
  */
 
-import { signal, type ReadonlySignal } from '@preact/signals'
+import { computed, signal } from '@preact/signals'
+import { currentSessionEpoch, sessionEpoch } from './auth'
 
 /** The server's boot steps in boot order (`Startup_progress.step_to_string`). */
 export const SERVER_BOOT_STEPS = [
@@ -42,7 +43,7 @@ export const SERVER_BOOTING_CODE = 'server_booting'
 export const SERVER_BOOTING_MESSAGE = '서버가 시작 중이에요'
 
 export type ServerBoot =
-  /** Ready, or nothing has said otherwise. */
+  /** The readiness probe reported that the server is ready. */
   | { readonly kind: 'serving' }
   /** Not ready: the server is working through its boot steps. */
   | { readonly kind: 'booting'; readonly step: ServerBootStep | null }
@@ -95,11 +96,18 @@ function sameBoot(a: ServerBoot, b: ServerBoot): boolean {
   return true
 }
 
-const bootSignal = signal<ServerBoot>({ kind: 'serving' })
+const bootObservation = signal<{ readonly epoch: number; readonly boot: ServerBoot } | null>(null)
 
-export const serverBoot: ReadonlySignal<ServerBoot> = bootSignal
+export const serverBoot = computed<ServerBoot | null>(() => {
+  const epoch = sessionEpoch.value
+  const observation = bootObservation.value
+  return observation?.epoch === epoch ? observation.boot : null
+})
 
 /** Record what the server said. An answer equal to the last one changes nothing on screen. */
 export function setServerBoot(next: ServerBoot): void {
-  if (!sameBoot(bootSignal.peek(), next)) bootSignal.value = next
+  const current = serverBoot.peek()
+  if (current === null || !sameBoot(current, next)) {
+    bootObservation.value = { epoch: currentSessionEpoch(), boot: next }
+  }
 }

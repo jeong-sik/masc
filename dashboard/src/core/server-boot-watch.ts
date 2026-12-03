@@ -1,6 +1,6 @@
 /** Track readiness probes for the selected workspace and the mounted shell. */
 import { effect } from '@preact/signals'
-import { authSession, resolveWorkspaceUrl, sessionEpoch } from './auth'
+import { authSession, currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl, sessionEpoch } from './auth'
 import { observerConnected } from './observer'
 import { decodeReadiness, serverBoot, setServerBoot, type ServerBoot } from './server-boot'
 
@@ -35,7 +35,7 @@ export async function probeServerBoot(
 
 export function startServerBootWatch(): () => void {
   let wasConnected = false
-  let epoch = sessionEpoch.peek()
+  let epoch = currentSessionEpoch()
   let request: AbortController | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -48,10 +48,11 @@ export function startServerBootWatch(): () => void {
 
   const probe = () => {
     if (request || timer !== undefined) return
+    const requestEpoch = currentSessionEpoch()
     const controller = new AbortController()
     request = controller
     void probeServerBoot(globalThis.fetch, controller.signal).then((next) => {
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || !isEpochCurrent(requestEpoch)) return
       setServerBoot(next)
       if (request !== controller) return
       request = undefined
@@ -68,16 +69,12 @@ export function startServerBootWatch(): () => void {
     const boot = serverBoot.value
     const connected = observerConnected.value
     const session = authSession.value
-    const changedWorkspace = currentEpoch !== epoch
+    const changedEpoch = currentEpoch !== epoch
     const streamDropped = wasConnected && !connected
     epoch = currentEpoch
     wasConnected = connected
-    if (changedWorkspace) {
-      cancel()
-      // A boot step describes the previous workspace until the new probe answers.
-      setServerBoot({ kind: 'serving' })
-    }
-    if (changedWorkspace || streamDropped || boot.kind !== 'serving' || session.kind === 'unavailable') {
+    if (changedEpoch) cancel()
+    if (changedEpoch || streamDropped || (boot !== null && boot.kind !== 'serving') || session.kind === 'unavailable') {
       probe()
     }
   })

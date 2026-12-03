@@ -322,7 +322,7 @@
 }
 
 .wt-slice-plane {
-  fill: color-mix(in oklch, var(--wt-paper) 29%, transparent);
+  fill: color-mix(in oklch, var(--wt-paper) 42%, transparent);
   stroke: var(--wt-line);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
@@ -331,7 +331,7 @@
 
 .wt-slice-plane:hover,
 .wt-slices-stage [data-active='true'] .wt-slice-plane {
-  fill: color-mix(in oklch, var(--wt-accent) 10%, transparent);
+  fill: color-mix(in oklch, var(--wt-accent) 12%, transparent);
   stroke: var(--wt-accent);
 }
 
@@ -346,17 +346,21 @@
 .wt-slice-highlight {
   fill: var(--wt-mark);
   stroke: var(--wt-mark);
-  stroke-width: 1.6px;
+  stroke-width: 1.3px;
   stroke-linecap: round;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
   pointer-events: none;
 }
 
+.wt-slice-marks[data-density='single'] { opacity: .74; }
+.wt-slice-marks[data-density='cluster'] { opacity: .88; }
+.wt-slice-marks[data-density='dense'] { stroke-width: 2.1px; }
+
 .wt-slice-highlight {
   fill: none;
   stroke: var(--fg-1);
-  stroke-width: 1px;
+  stroke-width: 1.4px;
 }
 
 .wt-slice-rail,
@@ -393,6 +397,13 @@
 }
 
 .wt-slice-controls .wt-stamp { margin-inline-start: auto; }
+
+.wt-density-key {
+  margin: -.35rem 0 .75rem;
+  color: var(--fg-2);
+  font-size: .75rem;
+  word-break: keep-all;
+}
 
 .wt-kind-legend {
   display: flex;

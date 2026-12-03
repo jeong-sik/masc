@@ -45,7 +45,7 @@ function changeTitle(event: Change): string {
   return event.claimLabel ?? event.summary ?? event.factId ?? CHANGE_LABELS[event.kind]
 }
 
-function changeSelected(event: Change, { selectedEventKey, selectedClaimId }: TimeViewProps): boolean {
+function changeSelected(event: Change, { selectedEventKey, selectedClaimId }: Pick<TimeViewProps, 'selectedEventKey' | 'selectedClaimId'>): boolean {
   return selectedEventKey !== null
     ? selectedEventKey === event.key
     : selectedClaimId !== null && selectedClaimId === event.currentClaimId
@@ -325,72 +325,108 @@ function sliceMark(kind: ChangeKind, [x, y]: Point): string {
 }
 
 const SLICE_TICK_FRACTIONS = [0.25, 0.5, 0.75]
+const SLICE_HALF_WIDTH = 173
+const SLICE_HALF_DEPTH = 70
+const SLICE_TIME_WIDTH = SLICE_HALF_WIDTH * 1.8
+// One bin per glyph width in the unrotated viewBox. The evidence list keeps every event.
+const SLICE_TIME_BINS = Math.ceil(SLICE_TIME_WIDTH / 8)
 
-function TimeSlicePlot({ slices, active, angle, props, onSlice }: {
+function sliceTimePosition(fraction: number): number {
+  return (fraction - 0.5) * SLICE_TIME_WIDTH
+}
+
+function sliceKindDepth(index: number): number {
+  return (index / (CHANGE_KINDS.length - 1) - 0.5) * (SLICE_HALF_DEPTH * 1.6)
+}
+
+function buildSliceMarks(slice: TimeSlice) {
+  const binsByKind = new Map<ChangeKind, Map<number, { count: number; positionSum: number }>>()
+  for (const { kind, timestampSec } of slice.changes) {
+    const fraction = relativeTime(timestampSec, slice)
+    const bin = Math.min(SLICE_TIME_BINS - 1, Math.floor(fraction * SLICE_TIME_BINS))
+    let bins = binsByKind.get(kind)
+    if (!bins) {
+      bins = new Map()
+      binsByKind.set(kind, bins)
+    }
+    const bucket = bins.get(bin)
+    if (bucket) {
+      bucket.count++
+      bucket.positionSum += fraction
+    } else {
+      bins.set(bin, { count: 1, positionSum: fraction })
+    }
+  }
+  return CHANGE_KINDS.flatMap((kind, index) => {
+    const bins = binsByKind.get(kind)
+    if (!bins) return []
+    const paths = { single: '', cluster: '', dense: '' }
+    const depth = sliceKindDepth(index)
+    for (const { count, positionSum } of bins.values()) {
+      const density = count === 1 ? 'single' : count < 4 ? 'cluster' : 'dense'
+      paths[density] += sliceMark(kind, [sliceTimePosition(positionSum / count), depth])
+    }
+    return Object.entries(paths).flatMap(([density, path]) => path ? [{ kind, density, path }] : [])
+  })
+}
+
+function TimeSlicePlot({ slices, active, props, onSlice }: {
   readonly slices: readonly TimeSlice[]
   readonly active: number
-  readonly angle: number
   readonly props: TimeViewProps
   readonly onSlice: (index: number) => void
 }) {
+  const [angle, setAngle] = useState(DEFAULT_ANGLE)
+  const marks = useMemo(() => slices.map(buildSliceMarks), [slices])
+  const { selectedEventKey, selectedClaimId } = props
+  const highlights = useMemo(() => slices.map((slice) => {
+    const paths = new Set<string>()
+    if (selectedEventKey === null && selectedClaimId === null) return ''
+    for (const change of slice.changes) {
+      if (!changeSelected(change, { selectedEventKey, selectedClaimId })) continue
+      const x = sliceTimePosition(relativeTime(change.timestampSec, slice))
+      const y = sliceKindDepth(CHANGE_KINDS.indexOf(change.kind))
+      paths.add(`M${(x - 6).toFixed(1)} ${(y - 9).toFixed(1)}h12v18h-12zM${(x - 2).toFixed(1)} ${y.toFixed(1)}h4`)
+    }
+    return [...paths].join('')
+  }), [slices, selectedEventKey, selectedClaimId])
+  if (slices.length === 0) return null
   const width = 620
   const height = 290
-  const halfWidth = 173
-  const halfDepth = 70
   const distance = slices.length > 1 ? 137 / (slices.length - 1) : 0
   const radians = angle * Math.PI / 180
   const cos = Math.cos(radians)
   const sin = Math.sin(radians)
-  const project = (x: number, depth: number, elevation: number): Point => [
-    width * 0.45 + x * cos + depth * sin,
-    height * (slices.length > 1 ? 0.73 : 0.5) + 0.37 * (-x * sin + depth * cos) - elevation,
-  ]
-  const timePosition = (fraction: number) => (fraction - 0.5) * halfWidth * 1.8
-  const levels = slices.map((slice, index) => ({ slice, y: project(0, 0, index * distance)[1] }))
+  const centerX = width * 0.45
+  const centerY = height * (slices.length > 1 ? 0.73 : 0.5)
+  const levels = slices.map((slice, index) => {
+    const y = centerY - index * distance
+    return { slice, y, transform: `matrix(${cos} ${-0.37 * sin} ${sin} ${0.37 * cos} ${centerX} ${y})` }
+  })
   const railX = width - 99
   return html`
     <svg class="wt-slices-stage" aria-hidden="true" viewBox=${`0 0 ${width} ${height}`}>
-      ${slices.map((slice, index) => {
-        const elevation = index * distance
-        const frame = [
-          project(-halfWidth, -halfDepth, elevation), project(halfWidth, -halfDepth, elevation),
-          project(halfWidth, halfDepth, elevation), project(-halfWidth, halfDepth, elevation),
-        ]
-        const marks = new Map<ChangeKind, Set<string>>()
-        const selectedMarks = new Set<string>()
-        for (const change of slice.changes) {
-          const kindIndex = CHANGE_KINDS.indexOf(change.kind)
-          const fraction = relativeTime(change.timestampSec, slice)
-          const depth = (kindIndex / (CHANGE_KINDS.length - 1) - 0.5) * (halfDepth * 1.6)
-          const point = project(timePosition(fraction), depth, elevation)
-          let kind = marks.get(change.kind)
-          if (!kind) {
-            kind = new Set()
-            marks.set(change.kind, kind)
-          }
-          kind.add(sliceMark(change.kind, point))
-          if (changeSelected(change, props)) {
-            const [x, y] = point
-            selectedMarks.add(`M${(x - 6).toFixed(1)} ${(y - 6).toFixed(1)}h4m4 0h4v4m0 4v4h-4m-4 0h-4v-4m0 -4v-4`)
-          }
-        }
-        return html`
-          <g key=${index} data-active=${active === index}>
-            <polygon class="wt-slice-plane" points=${frame.map((point) => point.join(',')).join(' ')}
-              onClick=${() => onSlice(index)} />
-            ${active === index && SLICE_TICK_FRACTIONS.map((fraction) => {
-              const x = timePosition(fraction)
-              const [x1, y1] = project(x, -halfDepth, elevation)
-              const [x2, y2] = project(x, halfDepth, elevation)
-              return html`<line key=${fraction} class="wt-slice-guide" x1=${x1} y1=${y1} x2=${x2} y2=${y2} />`
-            })}
-            ${selectedMarks.size > 0 && html`<path class="wt-slice-highlight" d=${[...selectedMarks].join('')} />`}
-            ${[...marks].map(([kind, paths]) => html`
-              <path key=${kind} class="wt-slice-marks" data-kind=${kind} d=${[...paths].join('')} />
-            `)}
-          </g>
-        `
-      })}
+      ${levels.map(({ transform }, index) => html`
+        <g key=${`plane-${index}`} data-active=${active === index} transform=${transform}>
+          <rect class="wt-slice-plane" x=${-SLICE_HALF_WIDTH} y=${-SLICE_HALF_DEPTH}
+            width=${SLICE_HALF_WIDTH * 2} height=${SLICE_HALF_DEPTH * 2} onClick=${() => onSlice(index)} />
+          ${active === index && SLICE_TICK_FRACTIONS.map((fraction) => {
+            const x = sliceTimePosition(fraction)
+            return html`<line key=${fraction} class="wt-slice-guide" x1=${x} y1=${-SLICE_HALF_DEPTH}
+              x2=${x} y2=${SLICE_HALF_DEPTH} />`
+          })}
+        </g>
+      `)}
+      ${levels.map(({ transform }, index) => html`
+        <g key=${`marks-${index}`} transform=${transform}>
+          ${marks[index]?.map(({ kind, density, path }) => html`
+            <path key=${`${kind}-${density}`} class="wt-slice-marks" data-kind=${kind} data-density=${density} d=${path} />
+          `)}
+        </g>
+      `)}
+      ${levels.map(({ transform }, index) => highlights[index] && html`
+        <path key=${`highlight-${index}`} class="wt-slice-highlight" transform=${transform} d=${highlights[index]} />
+      `)}
       <line class="wt-slice-rail" x1=${railX} y1=${levels[0]?.y} x2=${railX} y2=${levels.at(-1)?.y} />
       ${levels.map(({ slice, y }, index) => html`
         <g class="wt-slice-level" key=${index} data-active=${active === index}>
@@ -400,13 +436,18 @@ function TimeSlicePlot({ slices, active, angle, props, onSlice }: {
         </g>
       `)}
     </svg>
+    <div class="wt-slice-controls">
+      <label>좌우 회전 <input type="range" min="-60" max="60" value=${angle}
+        onInput=${(event: Event) => setAngle((event.currentTarget as HTMLInputElement).valueAsNumber)} /></label>
+      <button type="button" onClick=${() => setAngle(DEFAULT_ANGLE)}>기본 각도</button>
+      <span class="wt-stamp">${LOCAL_TIME_ZONE}</span>
+    </div>
   `
 }
 
 export function WorldMemoryTimeSlices(props: TimeViewProps) {
   const { dated, domain, undated } = useTimeData(props.chronology)
   const slices = useMemo(() => buildSlices(dated, domain, props.window), [dated, domain, props.window])
-  const [angle, setAngle] = useState(DEFAULT_ANGLE)
   const [draft, setDraft] = useState<{
     readonly window: TimeWindow
     readonly anchor: string | null
@@ -431,15 +472,10 @@ export function WorldMemoryTimeSlices(props: TimeViewProps) {
           <p>위로 갈수록 최근입니다. 각 단면의 가로축은 시각, 깊이는 변경 유형입니다.</p>
         </div>
       </figcaption>
+      <${TimeSlicePlot} slices=${slices} active=${active} props=${props} onSlice=${choose} />
       ${slices.length > 0 && html`
-        <${TimeSlicePlot} slices=${slices} active=${active} angle=${angle} props=${props} onSlice=${choose} />
-        <div class="wt-slice-controls">
-          <label>좌우 회전 <input type="range" min="-60" max="60" value=${angle}
-            onInput=${(event: Event) => setAngle((event.currentTarget as HTMLInputElement).valueAsNumber)} /></label>
-          <button type="button" onClick=${() => setAngle(DEFAULT_ANGLE)}>기본 각도</button>
-          <span class="wt-stamp">${LOCAL_TIME_ZONE}</span>
-        </div>
         <${ChangeKindLegend} dated=${dated} />
+        <p class="wt-density-key">표식이 진할수록 같은 유형의 기록이 가까운 시각에 많이 있습니다.</p>
         <div class="wt-slice-periods" role="group" aria-label="단면 시간 구간">
           ${slices.map((slice, index) => html`
             <button type="button" key=${index} aria-pressed=${index === active} onClick=${() => choose(index)}>

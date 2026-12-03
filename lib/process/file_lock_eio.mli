@@ -129,33 +129,16 @@ val try_with_durable_lock_observed :
 
 val acquire_liveness_lock :
   sw:Eio.Switch.t -> lock_path:string -> (unit, durable_lock_error) result
-(** Hold an existing stable private lease inode until [sw]'s release hooks run,
-    after all children and their protected settlement have drained. Acquisition
-    through release registration is cancellation-protected; registration failure
-    closes the descriptor and preserves the original exception. A conflicting
-    owner returns an acquisition error without waiting. The switch owns the
-    opaque descriptor, with idempotent close and no early-release operation.
-    Missing authority is never created or replaced. *)
-
-val try_with_liveness_lock_observed :
-  lock_path:string -> (unit -> 'a) -> 'a durable_lock_attempt
-(** Nonwaiting inspection of the same liveness lock across fibers/processes.
-    Separate opens in the same process conflict, and closing an inspection
-    descriptor does not release another owner's flock. The existing file must
-    be a private, uniquely linked regular file belonging to the effective uid;
-    symlinks, missing/replaced paths and unavailable locks return errors.
-    This callback also remains cancellable, with protected descriptor release.
-    A successful short callback observes an inactive owner, not execution or
-    replay authority. *)
-
-val try_with_shared_liveness_lock_observed :
-  lock_path:string -> (unit -> 'a) -> 'a durable_lock_attempt
-(** Read-only inspection under a shared nonwaiting flock on the same stable
-    private inode. Independent readers may overlap; an exclusive owner or
-    writer still refuses admission without waiting. This uses the same
-    no-follow identity checks, cancellable callback and protected descriptor
-    release as {!try_with_liveness_lock_observed}. The callback must not mutate
-    the protected operation or derive effect permission from a shared lease. *)
+(** Hold an exclusive flock on an existing lock file until [sw]'s release hooks
+    run, after all children and their protected settlement have drained. The
+    file must be a regular file owned by the effective uid, with mode 0600 and
+    a single link; a symlink, a missing path, a path replaced while locking or
+    any other file returns an error. Acquisition through release registration
+    is cancellation-protected; registration failure closes the descriptor and
+    preserves the original exception. A conflicting owner returns an
+    acquisition error without waiting. The switch owns the opaque descriptor,
+    with idempotent close and no early-release operation. Missing authority is
+    never created or replaced. *)
 
 val with_durable_lock :
   lock_path:string -> (unit -> 'a) -> ('a, durable_lock_error) result

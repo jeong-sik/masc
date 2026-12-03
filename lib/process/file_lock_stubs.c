@@ -17,10 +17,11 @@
    would silently truncate the lock path and lock the wrong file. The check
    itself is the runtime's caml_string_is_c_safe (mlvalues.h). */
 
-/* flock(2) is tied to the open-file description. An independent inspection
- * open/close cannot release the live producer's lock, even in one process.
+/* flock(2) is tied to the open-file description, so another open/close of
+ * the same file, such as the probe in unlink_if_unheld, cannot release the
+ * holder's lock, even in one process.
  * https://man7.org/linux/man-pages/man2/flock.2.html */
-static value try_open_private_lock(value path_value, int lock_mode) {
+CAMLprim value masc_try_open_liveness_lock(value path_value) {
   CAMLparam1(path_value);
   CAMLlocal1(result);
   if (!caml_string_is_c_safe(path_value))
@@ -40,7 +41,7 @@ static value try_open_private_lock(value path_value, int lock_mode) {
     failure = EINVAL;
   else {
     int locked;
-    do { locked = flock(fd, lock_mode | LOCK_NB); }
+    do { locked = flock(fd, LOCK_EX | LOCK_NB); }
     while (locked < 0 && errno == EINTR);
     if (locked < 0) {
       if (errno == EWOULDBLOCK || errno == EAGAIN) held = 1;
@@ -58,14 +59,6 @@ static value try_open_private_lock(value path_value, int lock_mode) {
   if (held) CAMLreturn(Val_none);
   result = caml_alloc_some(Val_int(fd));
   CAMLreturn(result);
-}
-
-CAMLprim value masc_try_open_liveness_lock(value path_value) {
-  return try_open_private_lock(path_value, LOCK_EX);
-}
-
-CAMLprim value masc_try_open_shared_liveness_lock(value path_value) {
-  return try_open_private_lock(path_value, LOCK_SH);
 }
 
 /* Acquire an exclusive non-blocking OS lock that excludes BOTH BSD flock(2)

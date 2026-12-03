@@ -420,46 +420,24 @@ let test_unlink_if_unheld_preserves_bsd_flock_liveness_holder () =
     ~finally:(fun () ->
       try Unix.unlink lock_path with Unix.Unix_error _ -> ())
     (fun () ->
-       (match
-          File_lock_eio.try_with_liveness_lock_observed ~lock_path (fun () ->
-            match
-              File_lock_eio.unlink_if_unheld
-                ~lock_path
-                ~target_absent:(fun () -> true)
-            with
-            | File_lock_eio.Stale_lock_kept_held ->
-              check bool "exclusive liveness lock file preserved on disk" true
-                (Sys.file_exists lock_path)
-            | File_lock_eio.Stale_lock_removed
-            | File_lock_eio.Stale_lock_kept_target_present
-            | File_lock_eio.Stale_lock_already_absent
-            | File_lock_eio.Stale_lock_cleanup_failed _ ->
-              fail "unlink_if_unheld must keep file held by exclusive BSD flock")
+       (Eio_main.run @@ fun _env ->
+        Eio.Switch.run @@ fun sw ->
+        (match File_lock_eio.acquire_liveness_lock ~sw ~lock_path with
+         | Ok () -> ()
+         | Error error -> fail (File_lock_eio.durable_lock_error_to_string error));
+        match
+          File_lock_eio.unlink_if_unheld
+            ~lock_path
+            ~target_absent:(fun () -> true)
         with
-        | File_lock_eio.Lock_attempted (File_lock_eio.Body_completed { value = (); release_error = None }) -> ()
-        | File_lock_eio.Lock_held_elsewhere
-        | File_lock_eio.Lock_attempted _ ->
-          fail "expected exclusive liveness lock acquisition to succeed");
-       (match
-          File_lock_eio.try_with_shared_liveness_lock_observed ~lock_path (fun () ->
-            match
-              File_lock_eio.unlink_if_unheld
-                ~lock_path
-                ~target_absent:(fun () -> true)
-            with
-            | File_lock_eio.Stale_lock_kept_held ->
-              check bool "shared liveness lock file preserved on disk" true
-                (Sys.file_exists lock_path)
-            | File_lock_eio.Stale_lock_removed
-            | File_lock_eio.Stale_lock_kept_target_present
-            | File_lock_eio.Stale_lock_already_absent
-            | File_lock_eio.Stale_lock_cleanup_failed _ ->
-              fail "unlink_if_unheld must keep file held by shared BSD flock")
-        with
-        | File_lock_eio.Lock_attempted (File_lock_eio.Body_completed { value = (); release_error = None }) -> ()
-        | File_lock_eio.Lock_held_elsewhere
-        | File_lock_eio.Lock_attempted _ ->
-          fail "expected shared liveness lock acquisition to succeed");
+        | File_lock_eio.Stale_lock_kept_held ->
+          check bool "liveness lock file preserved on disk" true
+            (Sys.file_exists lock_path)
+        | File_lock_eio.Stale_lock_removed
+        | File_lock_eio.Stale_lock_kept_target_present
+        | File_lock_eio.Stale_lock_already_absent
+        | File_lock_eio.Stale_lock_cleanup_failed _ ->
+          fail "unlink_if_unheld must keep file held by a BSD flock liveness lock");
        match File_lock_eio.unlink_if_unheld ~lock_path ~target_absent:(fun () -> true) with
        | File_lock_eio.Stale_lock_removed ->
          check bool "unheld lock removed after liveness flock release" false

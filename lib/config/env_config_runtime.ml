@@ -552,10 +552,55 @@ end
 
 (** {1 Lane add-on process control} *)
 
-module Sidecar = struct
-  (** Existing shared subprocess deadline for lane add-on stop/control calls. *)
-  let control_command_timeout_sec =
-    Float.max 1.0 (Env_setting.Float_knob.get Sidecar_control_timeout_sec)
+module Lane_addon_control = struct
+  let toml_table = "lane_addons"
+  let toml_field = "control_command_timeout_sec"
+  let toml_key = toml_table ^ "." ^ toml_field
+
+  (* The boot load leaves the workspace runtime.toml value in the boot store
+     under this name. Nothing reads it from the process environment: [masc
+     restart] hands the server the environment of the shell that ran it, and
+     the file, not that shell, sets the deadline. *)
+  let store_name = "MASC_LANE_ADDON_CONTROL_COMMAND_TIMEOUT_SEC"
+
+  (* A workspace runtime.toml without the key runs with the value in the
+     runtime.toml this binary carries, so no value is written in code. It is
+     read once, when this module is initialized. *)
+  let shipped_runtime_toml = "runtime.toml"
+
+  let shipped_command_timeout_sec =
+    match Embedded_config.read shipped_runtime_toml with
+    | None -> Error (Printf.sprintf "the server binary carries no %s" shipped_runtime_toml)
+    | Some contents ->
+      Result.bind (Otoml.Parser.from_string_result contents) (fun document ->
+        Otoml.find_result document (Otoml.get_float ~strict:true) [ toml_table; toml_field ])
+      |> Result.map_error (fun detail ->
+        Printf.sprintf
+          "%s in the %s the server binary carries: %s"
+          toml_key
+          shipped_runtime_toml
+          detail)
+  ;;
+
+  (* The range is the registry row's, judged when the file is loaded, and the
+     load stores a number row's value as [Float]. *)
+  let command_timeout_sec () =
+    match Config_boot_overrides.get_typed_opt store_name, shipped_command_timeout_sec with
+    | Some (Config_boot_overrides.Float seconds), (Ok _ | Error _) -> seconds
+    | ( Some
+          (( Config_boot_overrides.Int _
+           | Config_boot_overrides.Bool _
+           | Config_boot_overrides.String _ ) as stored)
+      , (Ok _ | Error _) ) ->
+      raise
+        (Config_error
+           (Printf.sprintf
+              "%s holds %s, which the runtime.toml load does not store for a number"
+              toml_key
+              (Config_boot_overrides.typed_value_to_string stored)))
+    | None, Ok shipped -> shipped
+    | None, Error message -> raise (Config_error message)
+  ;;
 end
 
 module Workspace_file = struct

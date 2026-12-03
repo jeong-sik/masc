@@ -374,10 +374,10 @@ let roster_response started_at body =
   let extras = ok (Wire_fleet.decode_keepers_roster_extras body) in
   Msg.Reply_keepers_roster { started_at; result = Ok (roster, Some extras, Wire_fleet.roster_observer_instance_id body) }
 
-let row_response ?(keeper="alpha") started_at body =
-  let result = Wire_fleet.decode_named_roster_row ~keeper ~observer_instance_id:"roster-owner" ~observed_at:started_at body
+let row_response ?(keeper="alpha") ?(observer_instance_id="roster-owner") started_at body =
+  let result = Wire_fleet.decode_named_roster_row ~keeper ~observer_instance_id ~observed_at:started_at body
       |> Result.map_error (fun detail -> Msg.Decode_error detail) in
-  Msg.Reply_keeper_row { started_at; keeper; observer_instance_id = "roster-owner"; result }
+  Msg.Reply_keeper_row { started_at; keeper; observer_instance_id; result }
 
 let receive (m : Model.t) reply =
   Update.step ~now:t0 m (Msg.Http_reply { epoch = m.epoch; reply })
@@ -439,6 +439,57 @@ let test_older_roster_and_newer_named_answers () =
   Alcotest.(check (option string)) "malformed answer keeps prior data" (Some "new") (runtime_of "beta" m);
   Alcotest.(check (list string)) "malformed answer schedules recovery" [Cmd.get_request_path Cmd.Get_keepers_roster]
     (roster_requests commands)
+
+let test_applied_keeper_row_receipts () =
+  let keeper = "alpha" and owner = "roster-owner" in
+  let t n = Clock.Mono.after_ms t0 n in
+  let initial = on_workspace Nav.Keepers in
+  let old_epoch = initial.epoch in
+  let current = { initial with epoch = Epoch.next old_epoch } in
+  let row runtime = [keeper_record keeper runtime] in
+  let roster = roster_body ~total:2 [keeper_record keeper "old"; keeper_record "beta" "old"] in
+  let current, _ = receive current (roster_response t0 roster) in
+  let answer ?(owner=owner) started_at rows =
+    let body = roster_body ~name:keeper ~owner ~total:(List.length rows) rows in
+    started_at, row_response ~keeper ~observer_instance_id:owner started_at body
+  in
+  let deliver ?epoch n (started_at, reply) expected label (before : Model.t) =
+    let epoch = Option.value ~default:before.epoch epoch in
+    let after, _ = Update.step ~now:(t n) before (Msg.Http_reply { epoch; reply }) in
+    Alcotest.(check bool) "receipt time advances even for ignored replies" true
+      (Clock.Mono.compare after.freshness.last_mono before.freshness.last_mono > 0);
+    Alcotest.(check bool) label expected
+      (Fleet_store.applied_keeper_row ~keeper ~started_at ~before:before.fleet after.fleet);
+    after
+  in
+  let same = answer (t 1) (row "old") in
+  let accepted = deliver 2 same true "same value is a settled observation" current in
+  let accepted = deliver 3 same true "an admitted equal timestamp installs a receipt" accepted in
+  let beta = row_response ~keeper:"beta" (t 1)
+      (roster_body ~name:"beta" ~total:1 [keeper_record "beta" "new"]) in
+  let other, _ = Update.step ~now:(t 4) accepted (Msg.Http_reply { epoch = accepted.epoch; reply = beta }) in
+  Alcotest.(check bool) "another row cannot settle this Keeper's existing read" false
+    (Fleet_store.applied_keeper_row ~keeper ~started_at:(t 1) ~before:accepted.fleet other.fleet);
+  let held = deliver ~epoch:old_epoch 4 same false "a stale epoch cannot reuse its receipt" accepted in
+  let held = deliver 5 (answer ~owner:"other" (t 1) (row "foreign")) false
+      "a different Observer cannot reuse the receipt" held in
+  let changed = deliver 6 (answer (t 5) (row "new")) true "new value is settled" held in
+  let held = deliver 7 same false "an older named read cannot settle again" changed in
+  Alcotest.(check (option string)) "the current row survived" (Some "new") (runtime_of keeper held);
+  let waiting = deliver 9 (answer (t 8) []) false
+      "membership recovery has no applied row" held in
+  Alcotest.(check bool) "confirmed removal awaits the complete roster" true
+    (Fleet_store.roster_refresh_required waiting.fleet);
+  let next_owner = "new-owner" in
+  let event = Msg.Sse_observer_handshake {
+    handshake = { instance_id = next_owner; replay = Fresh }; identity = None; needs_cold_resync = false } in
+  let switched, _ = Update.step ~now:(t 10) changed (Msg.Sse_event { epoch = changed.epoch; event }) in
+  let roster = roster_response (t 11) (roster_body ~owner:next_owner ~total:1 (row "new")) in
+  let switched, _ = Update.step ~now:(t 11) switched (Msg.Http_reply { epoch = switched.epoch; reply = roster }) in
+  let switched = deliver 13 (answer ~owner:next_owner (t 12) (row "new")) true
+      "the replacement Observer settles its own row" switched in
+  ignore (deliver 14 (answer (t 12) (row "old")) false
+    "a late reply from the previous Observer cannot settle the replacement's read" switched : Model.t)
 
 let fields extra = function
   | `Assoc members -> `Assoc (extra @ members)
@@ -721,6 +772,8 @@ let () =
         [ Alcotest.test_case "read scope follows the notice and bootstrap" `Quick test_keeper_notice_reads_one_row;
           Alcotest.test_case "crossed answers keep newer readable and unreadable rows" `Quick
             test_older_roster_and_newer_named_answers;
+          Alcotest.test_case "only applied row receipts settle a frame" `Quick
+            test_applied_keeper_row_receipts;
           Alcotest.test_case "rows stay with the workspace that supplied the roster" `Quick test_roster_owner_changes;
           Alcotest.test_case "active turns follow the Observer ownership boundary" `Quick test_turns_stay_with_roster_owner;
           Alcotest.test_case "turns start before the first Observer or roster reply" `Quick

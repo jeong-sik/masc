@@ -388,7 +388,18 @@ let test_scheduler_empty_diff_before_settlement () =
    | Skip_backpressure _ -> ()
    | Render_now | Sleep_idle | Wait_until _ -> Alcotest.fail "output is still backed up");
   deadline "an initially empty screen follows the normal cadence" next_slot
-    (next ~at:settled (mark_observation (record ~at:settled ~bytes:0 (create ()))))
+    (next ~at:settled (mark_observation (record ~at:settled ~bytes:0 (create ()))));
+  let initial = Model.initial ~auth_session:Rbac.admin_session () in
+  let before = { initial with epoch = Epoch.next initial.epoch;
+    nav = { initial.nav with workspace = Nav.Keepers } } in
+  let at = Clock.Mono.of_ns settled in
+  let reply = Msg.Reply_keeper_row { keeper = "alpha"; started_at = at;
+    observer_instance_id = "previous"; result = Ok (Masc_tui_protocol.Wire_fleet.Not_listed, None) } in
+  let message = Msg.Http_reply { epoch = initial.epoch; reply } in
+  let after, _ = Update.step ~now:at before message in
+  let frame = App.mark_updated_frame ~before ~after message empty in
+  deadline "an ignored HTTP success cannot spend the settled row's slot"
+    (Some (Int64.add now frame_interval_30fps_ns)) (next ~at:settled frame)
 
 (* -------------------------------------------------------------------------- *)
 (* 3. Wake_bell & Signals                                                     *)

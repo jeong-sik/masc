@@ -32,7 +32,7 @@ let test_credential_owned_name_is_not_rewritable () =
     bool
     "an alias cannot rewrite the name owned by the presented credential"
     false
-    (may_rewrite ~credential_owner:(Some "dashboard") ~agent_name:"dashboard")
+    (may_rewrite ~credential_owner:"dashboard" ~agent_name:"dashboard")
 
 (* Keeper transport aliases keep working: the caller names "beta" while the
    credential belongs to "keeper-beta-agent", so the alias is still the only
@@ -43,15 +43,8 @@ let test_unowned_name_stays_rewritable () =
     "an alias may still rewrite a name the credential does not own"
     true
     (may_rewrite
-       ~credential_owner:(Some "keeper-beta-agent")
+       ~credential_owner:"keeper-beta-agent"
        ~agent_name:"beta")
-
-let test_unauthenticated_request_stays_rewritable () =
-  check
-    bool
-    "without a resolvable credential the alias keeps its previous authority"
-    true
-    (may_rewrite ~credential_owner:None ~agent_name:"dashboard")
 
 (* Prefix-sharing is what the workspace scan matches on, and it is exactly
    what must not reach the authorization subject when the name is owned. *)
@@ -62,13 +55,13 @@ let test_prefix_sharing_owner_is_not_rewritable () =
         bool
         (Printf.sprintf "%S is credential-bound, so no alias rewrite" name)
         false
-        (may_rewrite ~credential_owner:(Some name) ~agent_name:name))
+        (may_rewrite ~credential_owner:name ~agent_name:name))
     [ "dashboard"; "dashboard-admin"; "keeper-beta-agent"; "delta" ]
 
 (* The live workspace lookup, as a stub: no [dashboard.json] record exists,
    so the prefix scan returns the first record sharing the "dashboard-"
    prefix. Injecting it pins the ordering between the guard and the lookup,
-   which is the part that decides what reaches [Auth.authorize_tool]. *)
+   which is the part that decides which agent the call acts as. *)
 let live_alias_scan = function
   | "dashboard" | "dashboard-admin" -> "dashboard-admin-deft-cobra"
   | "beta" -> "keeper-beta-agent"
@@ -85,21 +78,14 @@ let test_authorization_subject_is_the_presented_credential () =
     string
     "the dashboard's own credential authorizes as the dashboard"
     "dashboard"
-    (subject_for ~credential_owner:(Some "dashboard") "dashboard")
+    (subject_for ~credential_owner:"dashboard" "dashboard")
 
 let test_authorization_subject_keeps_transport_alias () =
   check
     string
     "a keeper transport alias still resolves to its bound record"
     "keeper-beta-agent"
-    (subject_for ~credential_owner:(Some "keeper-beta-agent") "beta")
-
-let test_authorization_subject_without_credential () =
-  check
-    string
-    "an unauthenticated caller keeps the previous alias behaviour"
-    "dashboard-admin-deft-cobra"
-    (subject_for ~credential_owner:None "dashboard")
+    (subject_for ~credential_owner:"keeper-beta-agent" "beta")
 
 let () =
   run
@@ -113,10 +99,6 @@ let () =
             "transport alias still resolves"
             `Quick
             test_authorization_subject_keeps_transport_alias
-        ; test_case
-            "no credential keeps alias behaviour"
-            `Quick
-            test_authorization_subject_without_credential
         ] )
     ; ( "alias vs credential"
       , [ test_case
@@ -127,10 +109,6 @@ let () =
             "unowned name stays rewritable"
             `Quick
             test_unowned_name_stays_rewritable
-        ; test_case
-            "unauthenticated request stays rewritable"
-            `Quick
-            test_unauthenticated_request_stays_rewritable
         ; test_case
             "prefix-sharing owners are not rewritable"
             `Quick

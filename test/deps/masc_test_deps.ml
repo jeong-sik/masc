@@ -534,50 +534,27 @@ let make_sse_auth workspace agent_name =
            agent_name
            (Masc_domain.masc_error_to_string e))
 
-(** The /mcp door's principal on a workspace with auth off, made by the door
-    itself since [Auth.request_principal] is private. Transport deps that
-    admit every request answer it, as such a workspace does. *)
-let auth_off_principal =
-  match
-    Auth.admit_request ""
-      ~auth_cfg:{ Masc_domain.default_auth_config with enabled = false }
-      ~token:None ~internal_keeper_agent:None
-  with
-  | Ok principal -> principal
-  | Error (Auth.Token_required | Auth.Bearer_refused _) ->
-      failwith "auth_off_principal: a workspace with auth off admits every request"
+(** The principal [Auth_gate] admits for [agent_name] holding [role], built
+    the way the gate builds every MCP principal. A test names the caller it
+    means; no token is minted or read. *)
+let gate_principal ?(role = Masc_domain.Worker)
+    ?(pat_binding = Authz_types.Pat_binding.Not_pat) agent_name =
+  Auth.request_principal_of_auth_gate ~agent_name ~role ~pat_binding
+    ~binding_id:("test-binding:" ^ agent_name)
 
-(** The dispatcher's sender for a request carrying [auth_token] on
-    [base_path]'s workspace, for a test that calls the dispatcher directly:
-    the principal the /mcp door admits. A request without a bearer, or one
-    whose bearer the door refuses, is one no door admitted: over HTTP the
-    door answers it, and the dispatcher keeps the methods that require auth
-    from it. Reads the auth store, so it runs inside Eio. *)
-let door_sender ~base_path auth_token =
-  match auth_token with
-  | None -> Masc.Mcp_server_eio.Unadmitted
-  | Some _ ->
-    (match
-       Auth.admit_request base_path ~auth_cfg:(Auth.load_auth_config base_path)
-         ~token:auth_token ~internal_keeper_agent:None
-     with
-     | Ok principal -> Masc.Mcp_server_eio.Admitted principal
-     | Error (Auth.Token_required | Auth.Bearer_refused _) ->
-       Masc.Mcp_server_eio.Unadmitted)
+(** An Admin the gate admitted, for a test that does not care who calls:
+    Admin holds every permission. *)
+let operator_principal = gate_principal ~role:Masc_domain.Admin "test-operator"
 
-(** What the executor knows about a bearer a test sends to it directly: the
-    bearer the /mcp door admits. With auth on a valid bearer arrives as the
-    credential the door found; with auth off, or a bearer the door refuses,
-    the executor reads the token itself. Reads the auth store, so it runs
-    inside Eio. *)
-let door_bearer ~base_path auth_token =
-  Masc.Mcp_server_eio_caller_identity.of_sender
-    (door_sender ~base_path auth_token)
-    ~auth_token ~internal_keeper_runtime:false
-
-(** A call that reaches the executor without a bearer. *)
-let no_bearer =
-  Masc.Mcp_server_eio_caller_identity.unread None ~internal_keeper_runtime:false
+(** The principal [Auth_gate] admits for a credential a test issued through
+    the workspace credential store (a Play invite, [Auth.create_token]): the
+    credential's owner holding its role. *)
+let principal_of_issued_token ~base_path token =
+  match Auth.find_credential_by_token base_path ~token with
+  | Ok credential ->
+    gate_principal ~role:credential.Masc_domain.role credential.Masc_domain.agent_name
+  | Error error ->
+    failwith ("principal_of_issued_token: " ^ Masc_domain.masc_error_to_string error)
 
 (* Which sandbox a fixture's keeper runs in.
 

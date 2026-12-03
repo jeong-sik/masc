@@ -17,7 +17,7 @@ let version_and_variant () =
       ignore (Request_id.of_random_bytes "short"))
 
 let from_the_system () =
-  Eio_main.run @@ fun env ->
+  Eio_posix.run @@ fun env ->
   let a = Request_id.make (Eio.Stdenv.secure_random env) and b = Request_id.make (Eio.Stdenv.secure_random env) in
   Alcotest.(check bool) "the server takes it" true (server_takes a);
   Alcotest.(check int) "36 bytes" 36 (String.length a);

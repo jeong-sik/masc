@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Decision tests for the first-turn checkpoint evidence consumer."""
+"""Tests for the first-turn smoke's operator transport and evidence."""
 import copy
+from email.message import Message
 import importlib.util
+from io import BytesIO
 import json
 from pathlib import Path
 import subprocess
@@ -10,6 +12,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
+from urllib.response import addinfourl
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/keeper-first-turn-smoke.py'
@@ -17,6 +20,53 @@ FRAMES = Path(__file__).resolve().parents[1] / 'apps/fixtures/keeper_chat/agui_f
 SPEC = importlib.util.spec_from_file_location('keeper_first_turn_smoke', SCRIPT)
 smoke = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(smoke)
+
+
+class OperatorTransportTest(unittest.TestCase):
+    def test_http_ignores_ambient_proxies_and_rejects_redirects(self):
+        url = 'http://127.0.0.1:8935/fixture'
+        headers = Message()
+        headers['Location'] = 'http://127.0.0.1:8935/another-fixture-route'
+        with addinfourl(BytesIO(), headers, url, 302) as response:
+            response.msg = 'Found'
+            with (
+                mock.patch.object(smoke.urllib.request, 'getproxies',
+                                  side_effect=AssertionError('ambient proxy settings consulted')),
+                mock.patch.object(smoke.urllib.request.HTTPHandler, 'http_open',
+                                  autospec=True, return_value=response) as open_http,
+                self.assertRaises(smoke.urllib.error.HTTPError) as rejected,
+            ):
+                smoke.request(url, {'Cookie': 'test=dummy'}, {'name': 'fixture'})
+            with rejected.exception as error:
+                self.assertEqual(error.code, 302)
+        open_http.assert_called_once()
+        self.assertEqual(open_http.call_args.args[1].full_url, url)
+
+    def test_sse_curl_uses_direct_unbuffered_transport(self):
+        url = 'http://127.0.0.1:8935/fixture'
+        body = {'name': 'fixture', 'request_id': 'op-1'}
+        raw_stream = b'data: {"type":"RUN_STARTED"}\n\n'
+
+        def capture_stream(argv, **kwargs):
+            kwargs['stdout'].write(raw_stream)
+            return subprocess.CompletedProcess(argv, 0, stderr=b'')
+
+        with (
+            tempfile.TemporaryDirectory(prefix='operator-transport-') as tmp,
+            mock.patch.object(smoke.subprocess, 'run', side_effect=capture_stream) as invoke,
+            mock.patch.object(smoke, 'require_chat_completion') as require_completion,
+        ):
+            output = Path(tmp) / 'chat.sse'
+            smoke.chat_request(url, {'Cookie': 'test=dummy'}, body, output, expected_reply='final')
+            self.assertEqual(output.read_bytes(), raw_stream)
+        argv, = invoke.call_args.args
+        self.assertEqual(argv[:2], ['curl', '--disable'])
+        self.assertEqual(argv[argv.index('--noproxy') + 1], '*')
+        self.assertIn('--no-location', argv)
+        self.assertIn('--no-buffer', argv)
+        self.assertEqual(argv[-1], url)
+        self.assertIn(b'header = "Cookie: test=dummy"\n', invoke.call_args.kwargs['input'])
+        require_completion.assert_called_once_with(output, 'final', 'fixture', 'op-1')
 
 
 class CheckpointProofTest(unittest.TestCase):

@@ -174,6 +174,167 @@ class CodingBoundary(unittest.TestCase):
             )
             self.assertEqual(header.read_text(), "fixture")
 
+    def test_operator_mcp_session_uses_direct_transport(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = self.driver(root, '''export TMPDIR="$2"
+unset MCP_TOKEN
+MCP_URL=http://127.0.0.1:32100/mcp
+MCP_SESSION_HEADER_FILE="$2/session.headers"
+printf '%s\\n' 'Origin: http://127.0.0.1:32100' 'Cookie: fixture' > "$MCP_SESSION_HEADER_FILE"
+MCP_CURL_EXTRA_ARGS=--ipv4
+CURL_RETRY_COUNT=1
+curl() {
+  printf '%s\\n' "$@" > "$argv_file"
+  return 7
+}
+argv_file="$2/operator.argv"
+mcp_jsonrpc_call 1 ping '{}' >/dev/null
+argv_file="$2/bearer.argv"
+mcp_jsonrpc_call 2 ping '{}' '' fixture-token >/dev/null
+''')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            operator = (root / "operator.argv").read_text().splitlines()
+            bearer = (root / "bearer.argv").read_text().splitlines()
+            self.assertEqual(operator[:5], ["--disable", "--noproxy", "*", "--max-redirs", "0"])
+            self.assertNotIn("--ipv4", operator)
+            self.assertIn("--ipv4", bearer)
+
+    def test_mcp_handshake_uses_transport_for_the_selected_credential(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = self.driver(root, '''export TMPDIR="$2"
+unset MCP_TOKEN
+MCP_URL=http://127.0.0.1:32100/mcp
+MCP_SESSION_HEADER_FILE="$2/session.headers"
+printf '%s\\n' 'Origin: http://127.0.0.1:32100' 'Cookie: fixture' > "$MCP_SESSION_HEADER_FILE"
+curl() {
+  local direct=false response_headers="" credential="" request=""
+  if [[ "$1" == --disable ]]; then
+    [[ "$2" == --noproxy && "$3" == '*' && "$4" == --max-redirs && "$5" == 0 ]] || return 1
+    direct=true
+    shift 5
+  fi
+  while [[ "$#" -gt 0 ]]; do
+    case "$1" in
+      -D) response_headers="$2"; shift ;;
+      -H)
+        if [[ "$2" == @* ]]; then credential="$(<"${2#@}")"; fi
+        shift ;;
+      -d) request="$2"; shift ;;
+    esac
+    shift
+  done
+  jq -cn --argjson direct "$direct" --arg credential "$credential" --argjson request "$request" \\
+    '{direct:$direct, credential:$credential, method:$request.method}' >> "$TMPDIR/handshake.jsonl"
+  if [[ -n "$response_headers" ]]; then
+    printf 'HTTP/1.1 200 OK\\r\\nMcp-Session-Id: fixture-mcp\\r\\n\\r\\n' > "$response_headers"
+  fi
+}
+initialize_mcp_session
+MCP_TOKEN=fixture-token initialize_mcp_session
+MCP_SESSION_HEADER_FILE=""
+initialize_mcp_session
+[[ "$MCP_SESSION_ID" == fixture-mcp ]]
+''')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = [json.loads(row) for row in (root / "handshake.jsonl").read_text().splitlines()]
+            self.assertEqual(calls, [
+                {"direct": direct, "credential": credential, "method": method}
+                for direct, credential in (
+                    (True, "Origin: http://127.0.0.1:32100\nCookie: fixture"),
+                    (False, "Authorization: Bearer fixture-token"),
+                    (False, ""),
+                )
+                for method in ("initialize", "notifications/initialized")
+            ])
+
+    def test_local_contract_bootstrap_uses_direct_transport(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = self.driver(root, r'''
+export TMPDIR="$2"
+unset MCP_TOKEN
+MCP_URL=http://127.0.0.1:32100/mcp
+MCP_SESSION_HEADER_FILE="$2/session.headers"
+printf '%s\n' 'Origin: http://127.0.0.1:32100' > "$MCP_SESSION_HEADER_FILE"
+source <(sed -n '/^wait_for_mcp_initialize_ready() {$/,/^}$/p' \
+  "$ROOT_DIR/scripts/harness/contract/run_all.sh")
+curl() {
+  printf '%s\n' "$1" >> "$TMPDIR/transport.argv"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -D) printf 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n' > "$2"; shift ;;
+      -o) printf '%s\n' '{"jsonrpc":"2.0","id":0,"result":{}}' > "$2"; shift ;;
+      -w) printf '%s' 200; shift ;;
+    esac
+    shift
+  done
+}
+harness_wait_for_health 32100 2
+wait_for_mcp_initialize_ready "$MCP_URL" 2
+''')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = (root / "transport.argv").read_text().splitlines()
+            self.assertEqual(calls, ["--disable", "--disable"])
+
+    def test_auth_denial_probes_use_the_contract_transport(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = self.driver(root, r'''
+export TMPDIR="$2"
+unset MCP_TOKEN
+MCP_URL=http://127.0.0.1:32100/mcp
+GRAPHQL_URL="${MCP_URL%/mcp}/graphql"
+QUERY='{}'
+MCP_SESSION_HEADER_FILE="$2/session.headers"
+AUTH_HEADER_FILE="$MCP_SESSION_HEADER_FILE"
+printf '%s\n' 'Origin: http://127.0.0.1:32100' 'Cookie: fixture' > "$AUTH_HEADER_FILE"
+source <(sed -n -e '/^curl_with_retry() {$/,/^}$/p' -e '/^post_with_accept_auth() {$/,/^}$/p' \
+  "$ROOT_DIR/scripts/harness/contract/streamable_http_contract.sh")
+source <(sed -n '/^unauthenticated_post() {$/,/^}$/p' \
+  "$ROOT_DIR/scripts/harness/contract/graphql_transport_auth_parity_contract.sh")
+curl() {
+  local direct=false auth="" protocol=""
+  if [[ "$1" == --disable ]]; then
+    direct=true
+    shift 5
+  fi
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -H) if [[ "$2" == Authorization:* || "$2" == @* ]]; then auth="$2"; fi; shift ;;
+      -w) printf '%s' 401; shift ;;
+      --http1.1|--http2-prior-knowledge) protocol="$1" ;;
+    esac
+    shift
+  done
+  jq -cn --argjson direct "$direct" --arg auth "$auth" --arg protocol "$protocol" \
+    '{direct:$direct, auth:$auth, protocol:$protocol}' >> "$TMPDIR/auth-probes.jsonl"
+}
+run_probes() {
+  local output_dir="$1"
+  AUTH_CURL_COMMAND="$(mcp_curl_command)"
+  CURL_COMMAND="$AUTH_CURL_COMMAND"
+  post_with_accept_auth application/json '{}' "$output_dir/h" "$output_dir/b" __NO_AUTH__
+  post_with_accept_auth application/json '{}' "$output_dir/h" "$output_dir/b" 'Basic fixture'
+  post_with_accept_auth application/json '{}' "$output_dir/h" "$output_dir/b" 'Bearer fixture-rejected'
+  [[ "$(unauthenticated_post h1 "$output_dir/b")" == 401 ]]
+  [[ "$(unauthenticated_post h2 "$output_dir/b")" == 401 ]]
+}
+run_probes "$2"
+MCP_TOKEN=fixture-token run_probes "$2"
+''')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = [json.loads(row) for row in (root / "auth-probes.jsonl").read_text().splitlines()]
+            self.assertEqual(calls, [
+                {"direct": direct, "auth": credential, "protocol": protocol}
+                for direct in (True, False)
+                for credential, protocol in (
+                    ("", ""), ("Authorization: Basic fixture", ""), ("Authorization: Bearer fixture-rejected", ""),
+                    ("", "--http1.1"), ("", "--http2-prior-knowledge"),
+                )
+            ])
+
     def test_on_demand_memory_is_visible_only_in_the_admitted_turn(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -281,6 +442,7 @@ harness_wait_for_health() {
 }
 export TMPDIR="$2"
 curl() {
+  [[ "$1" == --disable && "$2" == --noproxy && "$3" == '*' && "$4" == --max-redirs && "$5" == 0 ]] || return 1
   case "${!#}" in
     */auth/session) printf '%s' '{"csrf_token":"fixture-csrf"}' ;;
     *) return 1 ;;
@@ -636,6 +798,7 @@ run_fixture_episode ollama org-model "$2/case" 1
                 "scripts/harness/lib/coding_eval_evidence.sh", "scripts/harness/lib/coding_eval_inputs.py",
                 "scripts/harness/lib/coding_eval_sandbox.py", "scripts/harness/lib/coding_eval_memory.py",
                 "scripts/harness/lib/server_bootstrap.sh",
+                "scripts/harness/lib/local_operator_transport.sh",
                 "scripts/harness/lib/mcp_call.sh", "scripts/harness/lib/mcp_jsonrpc.sh",
                 "scripts/harness/lib/test_framework.sh", "scripts/lib/mcp_http_wire.py",
                 "scripts/harness/lib/coding_eval_worker_check.py",
@@ -655,7 +818,12 @@ run_fixture_episode ollama org-model "$2/case" 1
             inputs.capture(args)
             args.check = True
             inputs.capture(args)
-            for relative in ("cases/case/case.json", "config/runtime.toml", "runtime.toml", "masc", "scripts/harness/prompts/coding_keeper.txt", "scripts/harness/lib/coding_eval_memory.py"):
+            for relative in (
+                "cases/case/case.json", "config/runtime.toml", "runtime.toml", "masc",
+                "scripts/harness/prompts/coding_keeper.txt",
+                "scripts/harness/lib/coding_eval_memory.py",
+                "scripts/harness/lib/local_operator_transport.sh",
+            ):
                 with self.subTest(changed_input=relative):
                     path = root / relative
                     original = path.read_bytes()

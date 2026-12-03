@@ -31,6 +31,13 @@ class SmokeError(RuntimeError):
     pass
 
 
+class RejectRedirects(urllib.request.HTTPRedirectHandler):
+    """Keep operator credentials on the requested route."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class GuestIdentity(NamedTuple):
     boot_id: str
     challenge_file: str
@@ -296,7 +303,8 @@ def lifecycle_hook(path, keeper, env, timeout):
 def request(url, credential=None, body=None, timeout=30):
     headers = {'Content-Type': 'application/json', **(credential or {})}
     data = None if body is None else json.dumps(body).encode()
-    with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=timeout) as response:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), RejectRedirects())
+    with opener.open(urllib.request.Request(url, data=data, headers=headers), timeout=timeout) as response:
         return response.read()
 
 
@@ -361,10 +369,12 @@ def require_chat_completion(output, expected_reply, keeper, request_id):
 def chat_request(url, credential, body, output, *, expected_reply):
     # SSE heartbeats reset a socket read timeout indefinitely. Bound the
     # acceptance process itself and preserve partial events on failure.
+    # curl only skips its default config when --disable is the first argument.
     with output.open('wb') as stream:
         try:
             result = subprocess.run(
-                ['curl', '--silent', '--show-error', '--fail-with-body', '--no-buffer',
+                ['curl', '--disable', '--noproxy', '*', '--no-location',
+                 '--silent', '--show-error', '--fail-with-body', '--no-buffer',
                  '--config', '-', '--data-binary', json.dumps(body), url],
                 input=''.join('header = "' + name + ': ' + value + '"\n'
                               for name, value in {'Content-Type': 'application/json', **credential}.items()).encode(),

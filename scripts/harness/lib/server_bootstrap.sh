@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# shellcheck source=scripts/harness/lib/local_operator_transport.sh
+source "$(dirname "${BASH_SOURCE[0]}")/local_operator_transport.sh"
+
 # Implicit selection stays in the requested checkout, including through
 # symlinks. An external build is allowed only through the explicit argument.
 # Selection records paths; it does not establish the binary's source SHA.
@@ -141,7 +144,7 @@ harness_wait_for_health() {
   local timeout_sec="${2:-20}"
   local deadline=$(( $(date +%s) + timeout_sec ))
   while [[ "$(date +%s)" -lt "$deadline" ]]; do
-    if curl -fsS --max-time 2 "http://127.0.0.1:${port}/health/ready" >/dev/null 2>&1; then
+    if harness_operator_curl -fsS --max-time 2 "http://127.0.0.1:${port}/health/ready" >/dev/null 2>&1; then
       return 0
     fi
     sleep 1
@@ -284,7 +287,7 @@ harness_write_operator_session_headers() {
 
   session="$(<"$base_path/.masc/auth/local-operator.session")" && [[ -n "$session" ]] || return 1
   (umask 077 && printf 'Cookie: __Host-masc_session=%s\n' "$session" >"$header_file") || return 1
-  if ! csrf="$(curl -fsS --max-time 5 -H "@$header_file" "${origin}/auth/session" \
+  if ! csrf="$(harness_operator_curl -fsS --max-time 5 -H "@$header_file" "${origin}/auth/session" \
       | jq -er '.csrf_token | strings | select(length > 0)')" || [[ -z "$csrf" ]]; then
     echo "GET /auth/session gave no CSRF token on port $port" >&2
     rm -f "$header_file"

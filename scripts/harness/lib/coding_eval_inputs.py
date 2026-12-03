@@ -181,6 +181,7 @@ def experiment(args, original_runtime=None):
         "scripts/harness/lib/coding_eval_worker_check.py",
         "scripts/harness/lib/coding_eval_sandbox.py",
         "scripts/harness/lib/server_bootstrap.sh",
+        "scripts/harness/lib/local_operator_transport.sh",
         "scripts/harness/lib/mcp_call.sh", "scripts/harness/lib/mcp_jsonrpc.sh",
         "scripts/harness/lib/test_framework.sh", "scripts/lib/mcp_http_wire.py",
         "scripts/harness/prompts/coding_keeper.txt",

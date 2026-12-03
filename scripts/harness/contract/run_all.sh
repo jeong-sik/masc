@@ -82,12 +82,13 @@ wait_for_mcp_initialize_ready() {
   local deadline=$(( $(date +%s) + timeout_sec ))
   local body='{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"contract-bootstrap","version":"1.0"},"capabilities":{}}}'
   local last_status="000"
-  local auth_header_file
-  auth_header_file="$(_mcp_auth_header_file)" || auth_header_file=""
+  local auth_header_file curl_command
+  auth_header_file="$(_mcp_auth_header_file "" "$mcp_url")" || auth_header_file=""
   if [[ -z "$auth_header_file" ]]; then
     echo "FAIL: MCP initialize readiness requires the operator session" >&2
     return 1
   fi
+  curl_command="$(mcp_curl_command)"
 
   while [[ "$(date +%s)" -lt "$deadline" ]]; do
     local status normalized
@@ -104,7 +105,7 @@ wait_for_mcp_initialize_ready() {
     local header_file
     header_file="$(mcp_mktemp_file "masc-contract-ready-headers")"
     status="$(
-      curl -sS -D "$header_file" -o "$body_file" -w '%{http_code}' --max-time 2 \
+      "$curl_command" -sS -D "$header_file" -o "$body_file" -w '%{http_code}' --max-time 2 \
         -X POST "$mcp_url" \
         "${headers[@]}" \
         -d "$body" 2>"$stderr_file" || true
@@ -176,7 +177,7 @@ if ! harness_write_operator_session_headers "$PORT" "$BASE_PATH" "$MCP_SESSION_H
 fi
 # The server credits tasks and posts to the session's user, not to a name the
 # caller picks, so the contracts look for that user id.
-if ! MCP_AGENT_NAME="$(curl -fsS --max-time 5 -H "@$MCP_SESSION_HEADER_FILE" \
+if ! MCP_AGENT_NAME="$(harness_operator_curl -fsS --max-time 5 -H "@$MCP_SESSION_HEADER_FILE" \
     "http://127.0.0.1:${PORT}/auth/session" | jq -er '.user_id')"; then
   echo "FAIL: GET /auth/session gave no user_id on port ${PORT}" >&2
   exit 1

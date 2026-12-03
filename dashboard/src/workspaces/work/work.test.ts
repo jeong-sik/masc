@@ -2320,9 +2320,13 @@ describe('workspaces/work', () => {
               tasks: [],
               verification: {
                 goal_id: 'goal-proven-1',
-                updated_at: '2026-11-26T06:00:00Z',
+                updated_at: '2026-11-26T06:02:00Z',
+                confirmation_timing: { stage: 'confirmed', creation_to_proof_seconds: 1800,
+                  proof_to_confirmation_seconds: 120 },
                 completion: {
-                  state: 'proof_proven',
+                  state: 'human_confirmed',
+                  operator_id: 'operator',
+                  confirmed_at: '2026-11-26T06:02:00Z',
                   verdict: makeVerdict({
                     outcome: 'proven',
                     reason: null,
@@ -2387,6 +2391,18 @@ describe('workspaces/work', () => {
                 },
               },
             },
+            {
+              id: 'goal-awaiting', title: 'Awaiting Operator Goal', phase: 'Awaiting_confirmation',
+              priority: 4, tasks: [], linked_task_count: 0,
+              verification: {
+                goal_id: 'goal-awaiting', updated_at: '2026-11-26T06:00:00Z',
+                confirmation_timing: { stage: 'awaiting_operator', creation_to_proof_seconds: 0,
+                  proven_at: '2026-11-26T06:00:00Z' },
+                completion: { state: 'proof_proven', verdict: makeVerdict({ outcome: 'proven',
+                  reason: null, revision: 'crev-4', title: 'Awaiting Operator Goal',
+                  evidence: 'Waiting for the operator', actor: 'verifier' }) },
+              },
+            },
           ],
         })
       }
@@ -2406,6 +2422,9 @@ describe('workspaces/work', () => {
     const provenSummary = provenDisclosure?.querySelector('summary')?.textContent ?? ''
     expect(provenSummary).toContain('검증 증거')
     expect(provenSummary).not.toContain('이전')
+    const timingRows = [...container.querySelectorAll('.wk-kv')].map(row => row.textContent?.replace(/\s+/g, ''))
+    expect(timingRows).toContain('생성부터증명까지30분')
+    expect(timingRows).toContain('증명후운영자확인까지2분')
 
     // 2. Stale historical proof: explicitly labeled "이전 기준 검증 기록" and collapsed by default
     const staleRow = [...container.querySelectorAll<HTMLButtonElement>('button.wk-goal-row')]
@@ -2416,6 +2435,7 @@ describe('workspaces/work', () => {
     expect(staleDisclosure).not.toBeNull()
     expect(staleDisclosure?.open).toBe(false)
     expect(staleDisclosure?.querySelector('summary')?.textContent).toContain('이전 기준 검증 기록')
+    expect(container.textContent).not.toContain('증명 후 운영자 확인까지')
 
     // 3. Refuted proof: labeled "검증 반증 사유", defaults expanded (open=true) showing proof.reason immediately
     const refutedRow = [...container.querySelectorAll<HTMLButtonElement>('button.wk-goal-row')]
@@ -2429,6 +2449,15 @@ describe('workspaces/work', () => {
     expect(refutedSummary).toContain('검증 반증 사유')
     expect(refutedSummary).not.toContain('이전')
     expect(refutedDisclosure?.textContent).toContain('Regression in p95 latency (240ms exceeded 200ms threshold)')
+
+    const awaitingRow = [...container.querySelectorAll<HTMLButtonElement>('button.wk-goal-row')]
+      .find(button => button.textContent?.includes('Awaiting Operator Goal'))!
+    awaitingRow.click()
+    await flushUi(3)
+    const provenAt = [...container.querySelectorAll('.wk-kv')]
+      .find(row => row.textContent?.includes('증명 판정 시각'))
+    expect(provenAt?.querySelector('time')?.dateTime).toBe('2026-11-26T06:00:00.000Z')
+    expect(container.textContent).not.toContain('증명 후 운영자 확인까지')
   })
 
   it.each(['initial read', 'hidden schedule filter', 'unmounted route'] as const)(

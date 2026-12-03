@@ -415,6 +415,11 @@ export function GoalsTab(props: WorkspaceViewProps) {
     }
   }), [currentConfirmation, epoch])
   const verification = selectedGoal?.verification
+  const timing = verification?.state === 'current' ? verification.timing : undefined
+  const observedTiming = goalsCurrent && (
+    (selectedGoal?.phase === 'Completed' && timing?.stage === 'confirmed')
+    || (selectedGoal?.phase === 'Awaiting_confirmation' && timing?.stage === 'awaiting_operator')
+  ) ? timing : undefined
   const proof = verification?.state === 'stale' ? verification.historical
     : verification?.state === 'current' && selectedGoal?.phase !== 'Awaiting_confirmation'
       ? verification.completion : null
@@ -992,6 +997,19 @@ export function GoalsTab(props: WorkspaceViewProps) {
               <span class="wk-kv-k">기준 리비전</span>
               <span class="wk-kv-v mono">${selectedGoal.criterionRevision ?? '없음'}</span>
             </div>
+            ${observedTiming && html`
+              <div class="wk-kv">
+                <span class="wk-kv-k">생성부터 증명까지</span>
+                <span class="wk-kv-v tnum">${formatDuration(observedTiming.creationToProofSeconds)}</span>
+              </div>
+              <div class="wk-kv">
+                <span class="wk-kv-k">${observedTiming.stage === 'confirmed' ? '증명 후 운영자 확인까지' : '증명 판정 시각'}</span>
+                <span class="wk-kv-v tnum">${observedTiming.stage === 'confirmed'
+                  ? formatDuration(observedTiming.proofToConfirmationSeconds)
+                  : observedTiming.provenAt === null ? '확인 필요'
+                    : html`<${TimeAgo} timestamp=${observedTiming.provenAt} mode="both" />`}</span>
+              </div>
+            `}
             <div class="wk-kv">
               <span class="wk-kv-k">승인 대기</span>
               <span class="wk-kv-v tnum">${selectedGoal.pendingApprovalCount === null ? '확인 불가' : `${selectedGoal.pendingApprovalCount}건`}</span>

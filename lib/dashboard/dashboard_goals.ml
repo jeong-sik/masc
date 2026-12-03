@@ -364,7 +364,7 @@ let verification_projection ~config =
                  failures were returned above. *)
               Goal_verification.default_record ~goal_id:goal.id
         in
-        Goal_verification.record_to_yojson_for_goal ~goal record
+        Goal_verification.record_to_yojson_for_goal ~with_confirmation_timing:true ~goal record
 
 let measurement_projection ~config =
   Goal_measurement.projection (Goal_measurement.load config)

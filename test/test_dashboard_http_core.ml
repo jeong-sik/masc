@@ -2962,17 +2962,27 @@ let test_goal_proof_surfaces_share_persisted_criterion_truth () =
     ~request_id ~criterion ~verification_run_id:"dashboard-proof-run"
     ~decision:Lib.Workspace_goals.Proof_proven ~evidence:"10 passing cases observed" in
   check bool "internal verifier committed" true (Tool_result.is_success committed);
-  ignore (check_surfaces ~phase:"awaiting_confirmation" ~proof_state:"proof_proven");
+  let awaiting = check_surfaces ~phase:"awaiting_confirmation" ~proof_state:"proof_proven" in
+  let waiting = member "confirmation_timing" awaiting in
+  check string "operator is still being awaited" "awaiting_operator" (waiting |> member "stage" |> to_string);
+  check string "pending timing names the verdict instant for this request"
+    (awaiting |> member "completion" |> member "verdict" |> member "recorded_at" |> to_string)
+    (waiting |> member "proven_at" |> to_string);
   ignore (get_ok (Result.map_error Goal_store.write_error_to_string
     (Lib.Workspace_goals.confirm_completion config ~goal_id
       ~operator_id:"dashboard-operator" ~request_id
       ~verification_run_id:"dashboard-proof-run"
       ~criterion_revision:goal.criterion_revision)));
   let proven = check_surfaces ~phase:"completed" ~proof_state:"human_confirmed" in
+  let confirmed = member "confirmation_timing" proven in
+  check string "operator confirmed" "confirmed" (confirmed |> member "stage" |> to_string);
+  check bool "duration from proof through confirmation observed" true
+    ((confirmed |> member "proof_to_confirmation_seconds" |> to_float) >= 0.);
   ignore (get_ok (Result.map_error Goal_store.write_error_to_string
     (Goal_store.upsert_goal_with_events ~actor:"test" config ~id:goal_id
        ~title:"Measured dashboard Goal" ~measure:(Goal_measure_fixture.done_when "20") ())));
   let stale = check_surfaces ~phase:"executing" ~proof_state:"stale_criterion" in
+  check bool "a stale verdict cannot time the current Goal" true (member "confirmation_timing" stale = `Null);
   check string "stale projection preserves the original proof"
     (Yojson.Safe.to_string (member "completion" proven))
     (Yojson.Safe.to_string (stale |> member "completion" |> member "historical_completion"));

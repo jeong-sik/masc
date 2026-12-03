@@ -1,7 +1,7 @@
 import { isRecord } from '../components/common/normalize'
 import { isCanonicalGoalId } from '../lib/goal-identity'
 import { decodeGoalMeasure, isServerBlank } from './goal-measure'
-import type { GoalProof, GoalProofCompletion, GoalProofCriterion } from '../types/core'
+import type { GoalConfirmationTiming, GoalProof, GoalProofCompletion, GoalProofCriterion } from '../types/core'
 
 function nonblank(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0
@@ -58,6 +58,24 @@ function completion(raw: unknown): GoalProofCompletion | null {
   }
 }
 
+function isDuration(value: unknown): value is number | null {
+  return value === null || (typeof value === 'number' && Number.isFinite(value) && value >= 0)
+}
+
+function confirmationTiming(raw: unknown, proof: GoalProofCompletion): GoalConfirmationTiming | undefined {
+  if (!isRecord(raw) || proof.state !== 'proven' || !isDuration(raw.creation_to_proof_seconds)) return undefined
+  const creationToProofSeconds = raw.creation_to_proof_seconds
+  if (proof.confirmation && raw.stage === 'confirmed' && isDuration(raw.proof_to_confirmation_seconds)) {
+    return { stage: 'confirmed', creationToProofSeconds, proofToConfirmationSeconds: raw.proof_to_confirmation_seconds }
+  }
+  if (!proof.confirmation && raw.stage === 'awaiting_operator'
+    && (raw.proven_at === null || raw.proven_at === proof.recordedAt)) {
+    return { stage: 'awaiting_operator', creationToProofSeconds,
+      provenAt: raw.proven_at === null ? null : proof.recordedAt }
+  }
+  return undefined
+}
+
 export function decodeGoalProof(raw: unknown, goalId: string): GoalProof {
   if (!isRecord(raw)) return { state: 'unreadable', detail: '검증 원장이 응답에 없습니다' }
   if (raw.state === 'ledger_error' && nonblank(raw.detail))
@@ -69,7 +87,10 @@ export function decodeGoalProof(raw: unknown, goalId: string): GoalProof {
     if (historical && historical.state !== 'idle') return { state: 'stale', historical }
   } else {
     const current = completion(raw.completion)
-    if (current) return { state: 'current', completion: current }
+    if (current) {
+      const timing = confirmationTiming(raw.confirmation_timing, current)
+      return timing ? { state: 'current', completion: current, timing } : { state: 'current', completion: current }
+    }
   }
   return { state: 'unreadable', detail: '검증 상태 또는 판정 증거를 해석할 수 없습니다' }
 }

@@ -48,14 +48,6 @@ let snapshot config ~goal_id =
   | Error (Goal_source_unavailable problem) -> Error (Goal_store.unavailable_to_string problem)
   | Error (Goal_lock_failed error) -> Error (Masc_domain.masc_error_to_string error)
 
-let window receipt =
-  match Masc_domain.parse_iso8601_opt receipt.goal.created_at,
-        Masc_domain.parse_iso8601_opt receipt.verdict.recorded_at,
-        Masc_domain.parse_iso8601_opt receipt.confirmation.confirmed_at with
-  | Some since, Some proven, Some until when since <= proven && proven <= until ->
-    Ok (since, until)
-  | _ -> Error "Missing, invalid or out-of-order Goal creation, verdict or confirmation time"
-
 let unavailable message =
   `Assoc ["status", `String "unavailable"; "reason", `String message]
 
@@ -79,7 +71,11 @@ let task_usage ~base_path bounds = function
 let print ~goal_id ~json =
   let config = Workspace_utils.default_config (Config_dir_resolver.base_path_or_cwd ()) in
   let* receipt, links = snapshot config ~goal_id in
-  let bounds = window receipt in
+  let times = Goal_verification.confirmed_intervals ~goal:receipt.goal receipt.verdict receipt.confirmation in
+  let bounds = Option.to_result
+      ~none:"Missing, invalid or out-of-order Goal creation, verdict or confirmation time"
+      times.confirmation_window in
+  let seconds = function Some n -> `Float n | None -> `Null in
   let elapsed = match bounds with
     | Ok (since, until) -> `Float (until -. since) | Error _ -> `Null in
   let report = `Assoc [
@@ -88,7 +84,10 @@ let print ~goal_id ~json =
     "verification_request_id", `String receipt.verdict.request_id;
     "verification_run_id", `String receipt.verdict.verification_run_id;
     "created_at", `String receipt.goal.created_at;
+    "proven_at", `String receipt.verdict.recorded_at;
     "confirmed_at", `String receipt.confirmation.confirmed_at;
+    "creation_to_proof_seconds", seconds times.creation_to_proof_seconds;
+    "proof_to_confirmation_seconds", seconds times.proof_to_confirmation_seconds;
     "creation_to_confirmation_seconds", elapsed;
     "timing_error", (match bounds with Ok _ -> `Null | Error detail -> `String detail);
     "current_linked_task_usage", task_usage ~base_path:config.base_path bounds links;

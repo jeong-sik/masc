@@ -88,10 +88,25 @@ val classify_verifying_record : goal:Goal_store.goal -> record option -> verifyi
 
 val verifying_issue_to_string : verifying_issue -> string
 
-val record_to_yojson_for_goal : goal:Goal_store.goal -> record -> Yojson.Safe.t
+type confirmed_intervals = {
+  creation_to_proof_seconds : float option;
+  proof_to_confirmation_seconds : float option;
+  confirmation_window : (float * float) option;
+}
+
+val confirmed_intervals : goal:Goal_store.goal -> verdict -> confirmation -> confirmed_intervals
+(** Elapsed wall time for each independently ordered pair. The complete
+    Unix-time window requires all three instants in order. Callers establish
+    the current proven verdict and the operator confirmation first. *)
+
+val record_to_yojson_for_goal :
+  ?with_confirmation_timing:bool -> goal:Goal_store.goal -> record -> Yojson.Safe.t
 (** Current-Goal projection. A mismatched criterion is [stale_criterion], with
     its historical completion retained under [historical_completion]. It must
-    not be rendered as a current proven verdict. *)
+    not be rendered as a current proven verdict. With [with_confirmation_timing],
+    matching proof and phase also project time to proof and the operator stage.
+    In the awaiting stage, [proven_at] is when the verdict was recorded.
+    The persisted record uses {!record_to_yojson}. *)
 
 (** {1 Persistence} *)
 

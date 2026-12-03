@@ -51,6 +51,7 @@ import type {
   LaneAddonsPayload,
   WorkspaceViewProps,
 } from './types'
+import { LANE_ADDONS_CACHE_KEY } from './types'
 
 function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse {
   const ctx = 'GET /api/v1/lane-addons/asks'
@@ -146,7 +147,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // D4: host-affecting mutations (attach, detach, ask-answer) are strictly Admin-only.
   const canAdminAddons = canAccessAdmin(session)
 
-  const addonsObs = resourceCache.observe<LaneAddonsPayload>('runtime:lane-addons').value
+  const addonsObs = resourceCache.observe<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
   const asksObs = resourceCache.observe<LaneAddonAsksResponse>('runtime:lane-addons-asks').value
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // A new instance address clears an earlier click choice so the address wins.
@@ -212,7 +213,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     return Promise.all([
       refreshMusicInstallation(startEpoch, reason),
       resourceCache.fetch<LaneAddonsPayload>(
-        'runtime:lane-addons',
+        LANE_ADDONS_CACHE_KEY,
         (signal) => apiGet<LaneAddonsPayload>('/api/v1/lane-addons', {
           signal,
           decode: decodeLaneAddonsPayload,

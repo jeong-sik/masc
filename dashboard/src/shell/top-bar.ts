@@ -39,12 +39,13 @@ import {
   KEEPER_ENTITY_TABS,
   WORKSPACE_NAV_BY_ID,
   currentRoute,
+  evaluateRouteAccess,
   isRouteLockedForSession,
   navigate,
 } from '../routes/router'
 import { PopoverMenu } from '../components/primitives/popover-menu'
 import { preloadWorkspaceSubroute } from '../workspaces/registry'
-import { laneAddonMenu, startLaneAddonMenu } from './lane-addon-menu'
+import { laneAddonMenu } from './lane-addon-menu'
 import { ServerBootPill } from './server-boot-view'
 import { ShellIcon } from './icons'
 import {
@@ -534,11 +535,13 @@ export function TopBar(): VNode {
 
   // Attached Lane Add-ons grouped by `ui_category` (#56660). Each entry is an
   // instance address, so the menu opens the Add-on directly instead of only
-  // landing on the Add-ons tab. Entries are display metadata; the tab still
-  // judges authority and live state.
-  const showAddonMenu = route.workspace === 'runtime' && route.subroute === 'addons' && !mobile
-  if (showAddonMenu) startLaneAddonMenu()
-  const addonMenu = laneAddonMenu.value
+  // landing on the Add-ons tab. The top bar is outside the workspace host's
+  // route gate, so it applies the same decision before reading cached entries.
+  const showAddonMenu = route.workspace === 'runtime'
+    && route.subroute === 'addons'
+    && !mobile
+    && evaluateRouteAccess(route.access, session).allowed
+  const addonMenu = showAddonMenu ? laneAddonMenu.value : []
 
   return html`
     <${Fragment}>
@@ -555,9 +558,9 @@ export function TopBar(): VNode {
           ${subtabs.map(renderSubtabLink)}
         </nav>
       `}
-      ${showAddonMenu && addonMenu.groups.length > 0 && html`
+      ${addonMenu.length > 0 && html`
         <nav class="ap-subtabs ap-addon-menu" aria-label="붙은 Lane Add-on" data-testid="addon-instance-menu">
-          ${addonMenu.groups.map((group) => html`
+          ${addonMenu.map((group) => html`
             <div class="ap-addon-group" data-addon-category=${group.category} role="group" aria-label=${`Add-on 묶음: ${group.label}`}>
               <span class="ap-addon-group-label" aria-hidden="true">${group.label}</span>
               ${group.entries.map((entry) => {

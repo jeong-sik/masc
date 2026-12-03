@@ -423,6 +423,19 @@ let check_interruption = function
     outcome
 ;;
 
+let check_failed_cleanup ~cleanup_exn ~cleanup_backtrace failure =
+  match failure with
+  | Operation_failed (exn, backtrace) when Llm_provider.Reserved_exn.contains_reserved exn ->
+    Printexc.raise_with_backtrace exn backtrace
+  | Directory_chain_failed _ | Operation_failed _ ->
+    if Llm_provider.Reserved_exn.contains_reserved cleanup_exn
+    then Printexc.raise_with_backtrace cleanup_exn cleanup_backtrace;
+    Log.Keeper.warn
+      "filesystem_runtime: directory preparation ownership cleanup failed: %s"
+      (Printexc.to_string cleanup_exn);
+    check_interruption (Error failure)
+;;
+
 let completion_of_outcome = function
   | Ok () -> Prepared
   | Error (Operation_failed (exn, _)) when Llm_provider.Reserved_exn.contains_reserved exn -> Retry
@@ -625,11 +638,8 @@ let rec ensure_with
           | Error (cleanup_exn, cleanup_backtrace), Ok () ->
             check_interruption
               (Error (Operation_failed (cleanup_exn, cleanup_backtrace)))
-          | Error (cleanup_exn, _), Error failure ->
-            Log.Keeper.warn
-              "filesystem_runtime: directory preparation ownership cleanup failed: %s"
-              (Printexc.to_string cleanup_exn);
-            check_interruption (Error failure))))
+          | Error (cleanup_exn, cleanup_backtrace), Error failure ->
+            check_failed_cleanup ~cleanup_exn ~cleanup_backtrace failure)))
 ;;
 
 let ensure = ensure_with ~after_validation:(fun () -> ()) ~before_claim:(fun () -> ())

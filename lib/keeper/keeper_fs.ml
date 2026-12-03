@@ -310,18 +310,28 @@ let save_pieces_durable_atomic_core
     let temp_path = ref None in
     let channel = ref None in
     let renamed = ref false in
+    let unlink_unpublished_temp () =
+      match !temp_path with
+      | Some temp when not !renamed && Sys.file_exists temp ->
+        (try Sys.remove temp with
+         | exn ->
+           Llm_provider.Reserved_exn.reraise_if_reserved exn;
+           Log.Keeper.error
+             "filesystem_runtime: strict atomic temp cleanup failed path=%s error=%s"
+             temp
+             (Printexc.to_string exn))
+      | Some _ | None -> ()
+    in
+    let cleanup () =
+      Fun.protect ~finally:unlink_unpublished_temp (fun () ->
+        Option.iter
+          (fun oc ->
+             try close_out oc with
+             | exn -> Llm_provider.Reserved_exn.reraise_if_reserved exn)
+          !channel)
+    in
     Fun.protect
-      ~finally:(fun () ->
-        Option.iter close_out_noerr !channel;
-        match !temp_path with
-        | Some temp when not !renamed && Sys.file_exists temp ->
-          (try Sys.remove temp with
-           | exn -> (* cancel-guard-ok: Sys.remove performs no Eio operation, so Cancelled cannot originate in this body. *)
-             Log.Keeper.error
-               "filesystem_runtime: strict atomic temp cleanup failed path=%s error=%s"
-               temp
-               (Printexc.to_string exn))
-        | Some _ | None -> ())
+      ~finally:cleanup
       (fun () ->
          let temp, oc =
            run_durable_write_stage

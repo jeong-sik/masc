@@ -39,14 +39,19 @@ let resolve ~(config : Workspace.config) ~(meta : keeper_meta) ~requested =
       }
 ;;
 
-let read_authority ~config ~meta ~args captured =
+type read_route =
+  { authority : Keeper_sandbox_remote_lane.read_authority option
+  ; named : string option
+  }
+
+let read_route ~config ~meta ~args captured =
   let open Result.Syntax in
   let* requested =
     requested args
     |> Result.map_error (fun detail -> { class_ = Tool_result.Policy_rejection; detail })
   in
   match captured, requested with
-  | Some _, None -> Ok captured
+  | Some _, None -> Ok { authority = captured; named = None }
   | Some _, Some requested ->
     Error
       { class_ = Tool_result.Policy_rejection
@@ -58,10 +63,10 @@ let read_authority ~config ~meta ~args captured =
   | None, _ ->
     let* declaration = resolve ~config ~meta ~requested in
     (match declaration with
-     | None -> Ok None
+     | None -> Ok { authority = None; named = requested }
      | Some declaration ->
        Keeper_sandbox_remote_lane.ssh_read_authority ~config ~meta declaration
-       |> Result.map Option.some
+       |> Result.map (fun authority -> { authority = Some authority; named = requested })
        |> Result.map_error (fun detail ->
          { class_ = Tool_result.Dependency_unavailable; detail }))
 ;;

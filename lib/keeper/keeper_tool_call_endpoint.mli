@@ -29,15 +29,24 @@ val resolve :
     Keeper has no SSH endpoint and gets [None]; a name from one is refused.
     Reads the Keeper's manifest and runtime.toml, and contacts nothing. *)
 
-val read_authority :
+type read_route =
+  { authority : Keeper_sandbox_remote_lane.read_authority option
+        (** [None] is a shared Docker tree, or a microVM whose endpoint the
+            read backend finds. *)
+  ; named : string option
+        (** The endpoint the call named, when it named one. That endpoint
+            holds its own copy of the Keeper's folder, so a file read there
+            is not the file of the same name in the Keeper's workspace. *)
+  }
+
+val read_route :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
   args:Yojson.Safe.t ->
   Keeper_sandbox_remote_lane.read_authority option ->
-  (Keeper_sandbox_remote_lane.read_authority option, refusal) result
-(** The read authority of one Read or Grep call. With no captured authority
-    the call's own [endpoint] argument decides, through {!resolve}; [None] is
-    a shared Docker tree or a microVM whose endpoint the read backend finds.
-    A caller that already captured an authority keeps it, and a call that
-    names an endpoint on top of one is refused: the captured endpoint is the
-    only one that read may reach. *)
+  (read_route, refusal) result
+(** Where one Read or Grep call reads. With no captured authority the call's
+    own [endpoint] argument decides, through {!resolve}. A caller that
+    already captured an authority keeps it, and a call that names an endpoint
+    on top of one is refused: the captured endpoint is the only one that read
+    may reach. *)

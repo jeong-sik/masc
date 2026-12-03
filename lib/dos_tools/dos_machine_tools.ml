@@ -1156,16 +1156,23 @@ let image_capture_failed ~tool_name ~start_time message =
 let int_trail_field () = ("ints", off_domain Dos_lane.int_trail_json)
 
 let handle_screen ~tool_name ~start_time ~base_path args =
-  let extra = if get_bool args "include_ints" false then int_trail_field () :: [ core_field ] else [ core_field ] in
+  let extra () =
+    if get_bool args "include_ints" false then int_trail_field () :: [ core_field ]
+    else [ core_field ]
+  in
   if not (get_bool args "include_frame" true)
-  then of_lane ~base_path ~tool_name ~start_time ~extra (off_domain Dos_lane.screen)
+  then
+    match off_domain Dos_lane.screen with
+    | Ok observation ->
+      of_lane ~base_path ~tool_name ~start_time ~extra:(extra ()) (Ok observation)
+    | Error error -> of_lane ~base_path ~tool_name ~start_time (Error error)
   else
     match capture_png () with
-    | Error (Lane e) -> of_lane ~base_path ~tool_name ~start_time ~extra (Error e)
+    | Error (Lane error) -> of_lane ~base_path ~tool_name ~start_time (Error error)
     | Error (Encode message) -> image_capture_failed ~tool_name ~start_time message
     | Ok { observation; width; height; png } ->
       of_lane ~base_path ~tool_name ~start_time
-        ~extra:(png_fields ~width ~height ~png @ extra)
+        ~extra:(png_fields ~width ~height ~png @ extra ())
         ~png
         (Ok observation)
 ;;

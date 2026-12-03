@@ -1423,13 +1423,15 @@ let test_a_holder_departs_with_its_credential () =
 
 (* A credential listing that fails is not an empty list: nobody can say who
    sits at the machine, so a pass is refused as [Seats_unknown] and nothing
-   raises out of the gate. *)
+   raises out of the gate. The listing is made to fail on one record, a
+   directory where a credential file belongs, so the credential transaction
+   itself still opens: a file in place of the whole agents directory is
+   refused earlier, by the transaction's own directory setup, and the gate is
+   never reached. *)
 let test_a_pass_is_refused_when_the_credentials_do_not_list () =
   with_workspace (fun base_path ->
-    let agents = Filename.dirname (Auth.credential_file base_path "minsu") in
-    if Sys.file_exists agents then Fs_compat.remove_tree agents;
-    Fs_compat.mkdir_p (Filename.dirname agents);
-    Out_channel.with_open_bin agents (fun oc -> output_string oc "not a directory");
+    let record = Auth.credential_file base_path "minsu" in
+    Fs_compat.mkdir_p record;
     match Auth.with_credential_transaction base_path (fun transaction ->
       Keeper_machine_controller_authority.pass_refusal ~transaction
         ~config:(Workspace.default_config base_path) ~target:(Ok (Some "minsu"))) with
@@ -2379,15 +2381,20 @@ let test_an_exited_program_does_not_replace_the_autosave () =
 
 let test_no_autosave_offered_when_nothing_ever_ran () =
   with_workspace (fun base_path ->
-    let result = dispatch ~base_path "masc_dos_screen" [] in
-    check bool "no machine" false (is_completed result);
-    check bool "and nothing to offer" true (member "autosave" (Tool_result.data result) = None);
-    (* Tool_bridge drops only a `Null data field from the model-facing
-       message; an empty `Assoc [] is not the same to it, and every plain
-       No_machine refusal (no autosave to report) would carry a JSON
-       envelope where it used to carry the plain refusal text. *)
-    check bool "and the refusal carries no data envelope at all" true
-      (Tool_result.data result = `Null))
+    List.iter
+      (fun (include_frame, include_ints) ->
+         let args =
+           [ "include_frame", `Bool include_frame; "include_ints", `Bool include_ints ]
+         in
+         let result = dispatch ~base_path "masc_dos_screen" args in
+         check bool "no machine" false (is_completed result);
+         check bool "and nothing to offer" true
+           (member "autosave" (Tool_result.data result) = None);
+         (* Tool_bridge drops only a Null data field from the model-facing
+            message, so every plain refusal must leave it absent. *)
+         check bool "and the refusal carries no data envelope at all" true
+           (Tool_result.data result = `Null))
+      [ (true, false); (true, true); (false, false); (false, true) ])
 ;;
 
 let test_a_failed_autosave_does_not_fail_the_call () =

@@ -108,7 +108,7 @@ let test_advertised_host_folds_what_cannot_be_dialled () =
     (fun host ->
       check string
         (Printf.sprintf "%S is dialled as loopback" host)
-        Masc_network_defaults.masc_http_default_host
+        "127.0.0.1"
         (Host_address.normalize_advertised_host host))
     [ "0.0.0.0"; "::"; "  0.0.0.0  "; "localhost"; "LocalHost"; "::1" ]
 ;;

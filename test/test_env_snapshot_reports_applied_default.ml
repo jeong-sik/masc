@@ -181,35 +181,6 @@ let test_max_connections_matches_the_server () =
   | many -> failf "MASC_HTTP_MAX_CONNECTIONS appears %d times" (List.length many)
 ;;
 
-(* The two sites now name one constant instead of restating a number. This
-   fails if either re-inlines a literal. *)
-let test_both_sites_name_the_constant () =
-  check
-    int
-    "the reader resolves to the shared constant"
-    Masc_network_defaults.masc_http_default_max_connections
-    (applied_max_connections ());
-  check
-    string
-    "the string form the snapshot uses agrees with the int form"
-    (string_of_int Masc_network_defaults.masc_http_default_max_connections)
-    Masc_network_defaults.masc_http_default_max_connections_s
-;;
-
-(* The host entry is the precedent the fix followed; pinning it keeps the
-   example from rotting into a counter-example. *)
-let test_host_entry_still_names_its_constant () =
-  match entry_default ~env_name:"MASC_HTTP_HOST" with
-  | [ reported ] ->
-    check
-      string
-      "the snapshot reports the host constant"
-      Masc_network_defaults.masc_http_default_host
-      reported
-  | [] -> fail "MASC_HTTP_HOST is absent from the operator snapshot"
-  | many -> failf "MASC_HTTP_HOST appears %d times" (List.length many)
-;;
-
 let test_base_path_lease_directory_is_visible () =
   match entry_default ~env_name:"MASC_BASE_PATH_LEASE_DIR" with
   | [ reported ] ->
@@ -313,11 +284,6 @@ let () =
             "max connections matches the server"
             `Quick
             test_max_connections_matches_the_server
-        ; test_case "both sites name one constant" `Quick test_both_sites_name_the_constant
-        ; test_case
-            "the host precedent still holds"
-            `Quick
-            test_host_entry_still_names_its_constant
         ; test_case
             "base path lease directory is visible"
             `Quick

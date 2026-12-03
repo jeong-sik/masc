@@ -2688,6 +2688,7 @@
 (include stanzas/test_model_capability_presence.inc)
 (include stanzas/test_rfc3339_format_owner.inc)
 (include stanzas/test_env_snapshot_reports_applied_default.inc)
+(include stanzas/test_transport_listener_settings.inc)
 (include stanzas/test_verification_authority_tools.inc)
 
 (test

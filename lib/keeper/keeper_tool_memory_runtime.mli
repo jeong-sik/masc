@@ -41,6 +41,11 @@ val keeper_memory_search_with_outcome
     name the file, or one whitespace-delimited term may name it. Lookup uses
     the stored locator; the file's bytes are revalidated before returning a match.
 
+    Confirmed removals from this read are in [source_verification.invalidated_sources].
+    Each receipt has the previous digest, path, time and reason. A full receipt
+    larger than [limit] can be paged with [keeper_artifact_read]. A cursor
+    rejected after a committed invalidation also returns this evidence.
+
     [source=current] returns bounded pages. Pass [next_cursor] with the same
     query to continue; the cursor binds the Keeper, workspace and current corpus
     and answer ordering. A changed corpus/query is refused as stale. Historical

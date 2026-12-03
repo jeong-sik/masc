@@ -91,7 +91,7 @@ type durable_search_error =
   | Source_revalidate_failed of string
   | Memory_log_read_failed of string
   | Cursor_invalid
-  | Cursor_stale
+  | Cursor_stale of Keeper_memory_search_verification.t
   | Cursor_scope_unsupported
 
 let durable_search_error_kind_to_string = function
@@ -99,7 +99,7 @@ let durable_search_error_kind_to_string = function
   | Source_revalidate_failed _ -> "source_revalidate_failed"
   | Memory_log_read_failed _ -> "memory_log_read_failed"
   | Cursor_invalid -> "invalid_memory_search_cursor"
-  | Cursor_stale -> "stale_memory_search_cursor"
+  | Cursor_stale _ -> "stale_memory_search_cursor"
   | Cursor_scope_unsupported -> "unsupported_memory_search_cursor_scope"
 ;;
 
@@ -108,7 +108,7 @@ let durable_search_error_detail = function
   | Source_revalidate_failed detail
   | Memory_log_read_failed detail -> detail
   | Cursor_invalid -> "Pass the next_cursor returned by the previous current-memory page."
-  | Cursor_stale -> "Current memory or query changed. Restart the search without cursor."
+  | Cursor_stale _ -> "Current memory or query changed. Restart the search without cursor."
   | Cursor_scope_unsupported -> "Pagination is available only for source=current."
 ;;
 
@@ -219,7 +219,7 @@ let search_durable_facts
       ~(facts : Keeper_memory_os_types.fact list)
       ~(query : string)
       ~(limit : int option)
-  : (fact_match list * int * Keeper_memory_source_current.file_source list * (unit -> string),
+  : (fact_match list * int * Keeper_memory_search_verification.t * (unit -> string),
      durable_search_error) result
   =
   let selected_sources =
@@ -246,10 +246,6 @@ let search_durable_facts
   (* A retained claim is not a verified search result. Recall exposes only
      deferred source identities until this read boundary can validate bytes. *)
   let unverified_paths = StringSet.of_list source_projection.unverified_paths in
-  let source_facts = List.filter
-      (fun (fact : Keeper_memory_source_current.fact) ->
-        not (StringSet.mem fact.source.path unverified_paths))
-      source_projection.facts in
   let total_candidates = List.length facts + List.length source_projection.facts in
   let ordinary_whole, ordinary_fragments =
     answering_with_rank
@@ -265,17 +261,19 @@ let search_durable_facts
      path/digest stayed equal: withhold it until another query selects it. *)
   let current_by_path = List.fold_left
       (fun indexed (fact : Keeper_memory_source_current.fact) ->
-        StringMap.add fact.source.path fact indexed) StringMap.empty source_facts in
+        StringMap.add fact.source.path fact indexed) StringMap.empty source_projection.facts in
   let still_current (fact : Keeper_memory_source_current.fact) =
     match StringMap.find_opt fact.source.path current_by_path with
-    | Some current -> current = fact
+    | Some current -> current = fact && not (StringSet.mem fact.source.path unverified_paths)
     | None -> false in
   (* Only query-selected identities count as a deferred lookup. Other
      unverified paths were deliberately not read and are not search failures. *)
   let deferred_sources = List.filter_map
       (fun (fact : Keeper_memory_source_current.fact) ->
-        if StringSet.mem fact.source.path unverified_paths then Some fact.source
-        else None) (source_whole @ source_fragments) in
+        match StringMap.find_opt fact.source.path current_by_path with
+        | Some current when current.source = fact.source && StringSet.mem fact.source.path unverified_paths ->
+          Some fact.source
+        | Some _ | None -> None) (source_whole @ source_fragments) in
   let source_whole = List.filter still_current source_whole in
   let source_fragments = List.filter still_current source_fragments in
   let ordinary_match (fact : Keeper_memory_os_types.fact) : fact_match =
@@ -316,7 +314,7 @@ let search_durable_facts
            @ List.map source_match source_fragments) in
        match limit with None -> matches | Some limit -> take limit matches)
     , total_candidates
-    , deferred_sources
+    , { Keeper_memory_search_verification.deferred = deferred_sources; invalidated = source_projection.invalidated_sources }
     (* Only paged current search needs a corpus revision. Capture this read's
        immutable values; combined all-store search never serializes or hashes
        the corpus merely to discard its revision. *)
@@ -646,6 +644,7 @@ type search_answer =
   ; durable_candidates : int option
   ; read_errors : bool
   ; matched_memory_ids : string list
+  ; retained_artifacts : Tool_output.artifact_ref list
   }
 
 (* The cursor names a current corpus and a position in its ordered answer.
@@ -667,11 +666,10 @@ let current_cursor_of_json = function
   | _ -> Error Cursor_invalid
 ;;
 
-let current_page_offset ~revision ~count = function
+let current_page_offset ~revision ~count ~verification = function
   | None -> Ok 0
   | Some (previous, offset) ->
-    if not (String.equal previous revision) then Error Cursor_stale
-    else if offset >= count then Error Cursor_stale
+    if not (String.equal previous revision) || offset >= count then Error (Cursor_stale verification)
     else Ok offset
 ;;
 
@@ -776,22 +774,12 @@ let keeper_memory_search_with_outcome
               ] )
         ]
     in
-    let source_verification_fields deferred =
-      match deferred with
-      | [] -> []
-      | sources ->
-        [ "source_verification", `Assoc
-            [ "status", `String "incomplete"
-            ; "deferred_sources", `List (List.map
-                (fun (source : Keeper_memory_source_current.file_source) ->
-                  `Assoc ["source_path", `String source.path;
-                          "source_sha256", `String source.sha256]) sources)
-            ; "guidance", `String "Query-matching stored claims could not be verified and were withheld. Retry relevant retrieval before drawing a negative conclusion; no claim body is supplied."
-            ] ] in
+    let verification_fields = Keeper_memory_search_verification.fields
+      ~base_path:config.base_path ~keeper_name:meta.name ~limit in
     let current_stores cursor =
       match search_current ~config ~keepers_dir ~meta ~query ~limit:None with
       | Error _ as error -> error
-      | Ok (_facts, matches, fact_total, deferred_sources, corpus_revision) ->
+      | Ok (_facts, matches, fact_total, verification, corpus_revision) ->
         (* Rank the complete current answer before slicing. The per-page bound
            must not discard the facts later pages need. *)
         let revision = Snapshot_protocol.revision_of_json
@@ -801,7 +789,7 @@ let keeper_memory_search_with_outcome
                     ; "workspace", `String config.base_path
                     ; "query", `String query
                     ; "matches", `List (List.map fact_match_to_json matches) ]) in
-        (match current_page_offset ~revision ~count:(List.length matches) cursor with
+        (match current_page_offset ~revision ~count:(List.length matches) ~verification cursor with
          | Error _ as error -> error
          | Ok offset ->
            let fact_matches = take limit (List.drop offset matches) in
@@ -812,6 +800,7 @@ let keeper_memory_search_with_outcome
              @ (if truncated then
                   [ "next_cursor", `String (current_page_cursor ~revision ~offset:next_offset) ]
                 else []) in
+           let source_fields, retained_artifacts = verification_fields verification in
            Ok
              { output =
                  durable_json
@@ -819,11 +808,12 @@ let keeper_memory_search_with_outcome
                    ~fact_total
                    ~total_matches:(List.length fact_matches)
                    ~extra_matches:[]
-                   ~read_errors:(deferred_sources <> [])
-                   ~read_error_fields:(page_fields @ source_verification_fields deferred_sources)
+                   ~read_errors:(verification.deferred <> [])
+                   ~read_error_fields:(page_fields @ source_fields)
              ; match_count = List.length fact_matches
              ; durable_candidates = Some fact_total
-             ; read_errors = deferred_sources <> []
+             ; retained_artifacts
+             ; read_errors = verification.deferred <> []
              ; matched_memory_ids =
                  List.filter_map
                    (fun (matched : fact_match) ->
@@ -842,7 +832,7 @@ let keeper_memory_search_with_outcome
     let all_stores () =
       match search_current ~config ~keepers_dir ~meta ~query ~limit:(Some limit) with
       | Error _ as error -> error
-      | Ok (facts, fact_matches, fact_total, deferred_sources, _corpus_revision) ->
+      | Ok (facts, fact_matches, fact_total, verification, _corpus_revision) ->
         (
            (* An absorbed fact names the claim that now says it. When that
               claim answers this search too, the absorbed fact says the same
@@ -893,8 +883,9 @@ let keeper_memory_search_with_outcome
                ~claim_of:all_search_match_text ~query candidates
            in
            let selected = take limit (whole_query @ fragments) in
+           let source_fields, retained_artifacts = verification_fields verification in
            let read_errors =
-             deferred_sources <> []
+             verification.deferred <> []
              || history_has_read_errors history
              || (match left with Some { unreadable; _ } -> unreadable > 0 | None -> false)
              || unavailable <> None
@@ -911,10 +902,11 @@ let keeper_memory_search_with_outcome
                      ([ "left_guidance", `String left_guidance ]
                       @ left_fields ~left ~unavailable
                       @ history_read_error_fields history
-                      @ source_verification_fields deferred_sources)
+                      @ source_fields)
              ; match_count = List.length selected
              ; durable_candidates = Some (fact_total + left_total)
              ; read_errors
+             ; retained_artifacts
              ; matched_memory_ids = List.filter_map ordinary_memory_id_of_all_match selected
              })
     in
@@ -946,6 +938,7 @@ let keeper_memory_search_with_outcome
              ; durable_candidates = Some total
              ; read_errors
              ; matched_memory_ids = []
+             ; retained_artifacts = []
              })
     in
     let result =
@@ -973,6 +966,7 @@ let keeper_memory_search_with_outcome
           ; durable_candidates = None
           ; read_errors = history_has_read_errors history
           ; matched_memory_ids = []
+          ; retained_artifacts = []
           }
       | All -> all_stores ()
       | Dropped ->
@@ -1000,26 +994,33 @@ let keeper_memory_search_with_outcome
     match result with
     | Error error ->
       let rejection = match error with
-        | Cursor_invalid | Cursor_stale | Cursor_scope_unsupported -> true
+        | Cursor_invalid | Cursor_stale _ | Cursor_scope_unsupported -> true
         | Snapshot_read_failed _ | Source_revalidate_failed _
         | Memory_log_read_failed _ -> false in
       if not rejection then record_search_outcome Store_unavailable;
+      let effects, source_fields, artifacts = match error with
+        | Cursor_stale verification ->
+          let fields, artifacts = verification_fields verification in
+          let disposition = match verification.invalidated with
+            | [] -> Tool_result.Effect_outcome_unknown
+            | _ :: _ -> Tool_result.Proven_post_effect in
+          disposition, fields, artifacts
+        | Cursor_invalid | Cursor_scope_unsupported
+        | Snapshot_read_failed _ | Source_revalidate_failed _ | Memory_log_read_failed _ ->
+          Tool_result.Proven_pre_effect, [], [] in
       Keeper_tool_execution.failure
         ~class_:(if rejection then Tool_result.Policy_rejection else Tool_result.Dependency_unavailable)
-        ~effect_disposition:(match error with
-          | Cursor_stale -> Tool_result.Effect_outcome_unknown
-          | Cursor_invalid | Cursor_scope_unsupported
-          | Snapshot_read_failed _ | Source_revalidate_failed _
-          | Memory_log_read_failed _ -> Tool_result.Proven_pre_effect)
+        ~effect_disposition:effects
         (error_json
            ~fields:
-             [ "error_kind", `String (durable_search_error_kind_to_string error)
-             ; "source", `String source_label
-             ; "detail", `String (durable_search_error_detail error)
-             ]
+             ([ "error_kind", `String (durable_search_error_kind_to_string error)
+              ; "source", `String source_label
+              ; "detail", `String (durable_search_error_detail error)
+              ] @ source_fields)
            (if rejection then "keeper_memory_search refused the page cursor"
             else "keeper_memory_search could not read the durable memory store"))
-    | Ok { output = result; match_count; durable_candidates; read_errors; matched_memory_ids } ->
+      |> Keeper_tool_execution.with_retained_artifacts artifacts
+    | Ok { output = result; match_count; durable_candidates; read_errors; matched_memory_ids; retained_artifacts } ->
     record_search_outcome
       (match match_count > 0, read_errors with
        | true, (true | false) -> Matched
@@ -1071,6 +1072,7 @@ let keeper_memory_search_with_outcome
          "memory_search decision-log append failed: %s"
          (Printexc.to_string exn));
     Keeper_tool_execution.success (Yojson.Safe.to_string result)
+    |> Keeper_tool_execution.with_retained_artifacts retained_artifacts
 ;;
 
 let keeper_memory_search_json ~config ~meta ~ctx_work ~args =

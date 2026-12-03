@@ -37,6 +37,11 @@ type invalidation =
   ; reason : invalidation_reason
   }
 
+type observed_invalidation =
+  { invalidation : invalidation
+  ; previous_sha256 : string
+  }
+
 type t =
   { revision : int
   ; updated_at : float
@@ -49,6 +54,9 @@ type projection =
   { snapshot : t option
   ; facts : fact list
   ; invalidations : invalidation list
+  ; invalidated_sources : observed_invalidation list
+      (** Bindings removed and committed by this revalidation, in source order.
+          Earlier pending invalidations are only in [invalidations]. *)
   ; unverified_paths : string list
       (** Facts kept this time without a re-read: each one whose file could
           not be read ([Source_io_failed]); the one whose endpoint did not
@@ -208,6 +216,8 @@ val render_fact : ?verified:bool -> fact -> string
 (** [~verified:false] marks a fact whose source could not be re-read this
     turn. *)
 val render_invalidation : invalidation -> string
+val observed_invalidation_to_json : observed_invalidation -> Yojson.Safe.t
+(** File path, previous digest, observation time and reason. No former claim body. *)
 
 val budget_lines : t option -> string list
 (** The lines this store adds to the Memory OS facts payload that the commit

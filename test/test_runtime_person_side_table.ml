@@ -422,6 +422,22 @@ let test_person_side_table () =
               "http_read_of_runtime returns None for person runtime"
               true
               (Option.is_none (Runtime_provider_usage_read.http_read_of_runtime rt3));
+            (* RFC operator-quota-under-accounts §4.1: the operator's own scope
+               still records while the process serves several accounts. *)
+            let operator_scope =
+              Runtime_quota_window.scope_of_claude_code_home (Some operator_home)
+            in
+            Runtime_provider_usage_window.record
+              ~scope:operator_scope
+              ~observed_at:1_700_000_200.0
+              report;
+            Alcotest.(check int) "operator usage reaches the history sink" 1 !observer_calls;
+            Alcotest.(check bool)
+              "recorded_scopes holds the operator scope"
+              true
+              (List.exists
+                 (Runtime_quota_window.scope_equal operator_scope)
+                 (Runtime_provider_usage_window.recorded_scopes ()));
             (* Stopped/uncertain authz zone must fail closed without falling back to cached entries. *)
             Out_channel.with_open_gen
               [ Open_append; Open_binary ]

@@ -1505,6 +1505,56 @@ default = "claude_code.sonnet"
                    (Access.is_person_api sealed)
                | _ -> Alcotest.fail "expected Agent_core execution from HTTP of_person_binding");
               Alcotest.(check string) "HTTP binding keeps its template provider ID" "local" http_rt.provider.id;
+              (* RFC operator-quota-under-accounts §4.1: a person's API key
+                 carries its own quota scope, never the template row's. *)
+              let person_scope = Runtime_instance.quota_scope_of_runtime http_rt in
+              (match Runtime_quota_window.owner person_scope with
+               | Person_api_key_of account ->
+                 Alcotest.(check string) "a person's API key scope names the person's account"
+                   (Provider_account_id.to_string grace_key.account)
+                   (Provider_account_id.to_string account)
+               | Credential_at (_ : Runtime_quota_window.source) ->
+                 Alcotest.fail "a person's API key scope names a credential location");
+              Alcotest.(check bool) "a person's API key is a person scope"
+                true (Runtime_provider_usage_window.is_person_scope person_scope);
+              Alcotest.(check bool) "a person's API key does not share the template row's scope"
+                false
+                (Runtime_quota_window.scope_equal person_scope
+                   (Runtime_quota_window.scope_of_credential ~provider_id:"local" None));
+              let other_person = get (Provider_account_id.of_string "account-heidi-key") in
+              (match
+                 Runtime_instance.of_person_binding
+                   ~provider_account_id:other_person
+                   ~integration_id:claude_integration
+                   ~account_home:None
+                   template_cfg
+                   http_binding
+               with
+               | Error reason ->
+                 Alcotest.failf "second person's HTTP binding: %s"
+                   (Runtime_config_error.string_of_drop_reason reason)
+               | Ok other_rt ->
+                 Alcotest.(check bool) "two people on one template have different quota scopes"
+                   false
+                   (Runtime_quota_window.scope_equal person_scope
+                      (Runtime_instance.quota_scope_of_runtime other_rt)));
+              let report : Runtime_provider_usage_window.report =
+                { source = Runtime_provider_usage_window.Claude_code_rate_limit_event
+                ; windows =
+                    [ { limit_id = None
+                      ; kind = Runtime_provider_usage_window.Five_hour
+                      ; role = Runtime_provider_usage_window.Gates_model_calls
+                      ; utilization = Runtime_provider_usage_window.Fraction 0.75
+                      ; resets_at = Some 1_700_010_000
+                      }
+                    ]
+                }
+              in
+              Runtime_provider_usage_window.record ~scope:person_scope ~observed_at:1_700_000_100.0 report;
+              Alcotest.(check bool) "the operator table refuses a person's API key scope"
+                false
+                (List.exists (Runtime_quota_window.scope_equal person_scope)
+                   (Runtime_provider_usage_window.recorded_scopes ()));
               let attempt ~on_busy run =
                 Masc.Keeper_turn_account.with_call_slot
                   ~has_remaining_candidates:true ~runtime:http_rt ~on_busy run
@@ -1576,7 +1626,7 @@ default = "claude_code.sonnet"
         Alcotest.(check (option string)) "a person's quota keeps the account home"
           (Some grace_key.home) (Runtime_quota_window.official_client_home personal_scope);
         Alcotest.(check bool) "global usage never publishes the person's quota"
-          true (Runtime_provider_usage_window.is_person_or_multi_account_scope personal_scope);
+          true (Runtime_provider_usage_window.is_person_scope personal_scope);
         Alcotest.(check bool)
           "person seal differs when integration changes"
           false

@@ -910,7 +910,7 @@ let dispatch_token_editor_key ~now (m : Model.t)
                 m.account;
           }
         , [] )
-      else Update_http.apply_runtime_token_swap ~now ~token:(Some trimmed) m
+      else Update_session.apply_runtime_token_swap ~now ~token:(Some trimmed) m
   | Keymap.Input.Backspace ->
       ({ m with account = Account_store.backspace_token_text m.account }, [])
   | Keymap.Input.Char "u" when norm.mods.ctrl && not norm.mods.alt ->
@@ -976,7 +976,7 @@ let dispatch_account_overlay_key ~now (m : Model.t)
       | Keymap.Input.Char "c" when is_printable_key norm ->
           if was_armed then
             Some
-              (Update_http.apply_runtime_token_swap ~now ~token:None
+              (Update_session.apply_runtime_token_swap ~now ~token:None
                  {
                    m with
                    account = Account_store.disarm_clear_token m.account;
@@ -990,7 +990,7 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                   { m with account = Account_store.arm_clear_token m.account }
               , [] )
       | Keymap.Input.Char "f" when is_printable_key norm ->
-          Some (Update_http.revert_runtime_token_to_default ~now m)
+          Some (Update_session.revert_runtime_token_to_default ~now m)
       | Keymap.Input.Char "p" when is_printable_key norm -> (
           match Rbac.decide m.auth_session Rbac.Manage_own_keeper with
           | Rbac.Allowed ->
@@ -1217,7 +1217,7 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
   | Nav.Auth_gate, Keymap.Input.Char "c" when is_printable_key norm ->
       if was_armed then
         Some
-          (Update_http.apply_runtime_token_swap ~now ~token:None
+          (Update_session.apply_runtime_token_swap ~now ~token:None
              { m with account = Account_store.disarm_clear_token m.account })
       else
         Some
@@ -1228,7 +1228,7 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
               { m with account = Account_store.arm_clear_token m.account }
           , [] )
   | Nav.Auth_gate, Keymap.Input.Char "f" when is_printable_key norm ->
-      Some (Update_http.revert_runtime_token_to_default ~now m)
+      Some (Update_session.revert_runtime_token_to_default ~now m)
   | Nav.Server_offline, Keymap.Input.Char "s" when is_printable_key norm -> (
       match m.server_identity.mismatch_state with
       | Model.Mismatch_halted ->

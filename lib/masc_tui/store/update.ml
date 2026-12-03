@@ -187,7 +187,7 @@ let apply_server_health ~now (m : Model.t)
         match m.server_identity.health, health.identity_api with
         | Some { identity_api = Host_shell; _ }, Account_whoami
         | Some { identity_api = Account_whoami; _ }, Host_shell ->
-            Update_http.reset_identity_for_protocol_change m
+            Update_session.reset_identity_for_protocol_change m
         | Some { identity_api = Host_shell; _ }, Host_shell
         | Some { identity_api = Account_whoami; _ }, Account_whoami
         | None, (Host_shell | Account_whoami) ->
@@ -288,7 +288,7 @@ let apply_server_health ~now (m : Model.t)
       let next_session =
         Rbac.Auth_unavailable { reason = detail }
       in
-      Update_http.apply_auth_session_transition ~now ~next_session
+      Update_session.apply_auth_session_transition ~now ~next_session
         { m with incidents }
   | Error
       (( Msg.Transport

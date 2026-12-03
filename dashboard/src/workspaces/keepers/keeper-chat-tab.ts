@@ -323,11 +323,16 @@ function settleToolAtRunEnd(tc: ChatToolBlock): ChatToolBlock {
     : tc
 }
 
-function formatChatTime(ts: number): string | null {
+function chatInstant(ts: number): Date | null {
   if (!Number.isFinite(ts) || ts <= 0) return null
   const ms = ts < 1_000_000_000_000 ? ts * 1000 : ts
-  const d = new Date(ms)
-  if (Number.isNaN(d.getTime())) return null
+  const instant = new Date(ms)
+  return Number.isFinite(instant.getTime()) ? instant : null
+}
+
+function formatChatTime(ts: number): string | null {
+  const d = chatInstant(ts)
+  if (d === null) return null
   const hh = String(d.getHours()).padStart(2, '0')
   const mm = String(d.getMinutes()).padStart(2, '0')
   return `${hh}:${mm}`
@@ -667,7 +672,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
     readonly messageId: string
     readonly turnRef: string | null
     readonly preview: string
-    readonly time: string | null
+    readonly time: Date | null
   } | null>(null)
   const replyEvidenceId = useId()
   const replyEvidenceTrigger = useRef<HTMLButtonElement>(null)
@@ -3988,7 +3993,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                                   messageId: msg.id,
                                   turnRef: msg.turnRef ?? null,
                                   preview: summarizeCompact(blocks.bodyText, 200),
-                                  time: timeLabel,
+                                  time: chatInstant(msg.ts),
                                 })
                               }}
                             >

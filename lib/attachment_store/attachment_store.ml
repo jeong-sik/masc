@@ -2191,13 +2191,15 @@ let remove_temp_quietly path =
    directory even if the subprocess uses a more permissive file mode. *)
 let transform_raster_bytes ~blocking ~raw_bytes ~max_px ~src_raster ~out_raster =
   let ext raster = extension_of_mime (supported_mime_of_raster raster) in
+  let protected_io f =
+    let run () = blocking.run_blocking f in
+    if Eio_guard.is_eio_fiber () then Eio.Cancel.protect run else run ()
+  in
   try
-    let dir = Filename.temp_dir ~perms:0o700 "masc_raster_" "" in
+    let dir = protected_io (fun () -> Filename.temp_dir ~perms:0o700 "masc_raster_" "") in
     let in_file = Filename.concat dir ("src" ^ ext src_raster) in
     let out_file = Filename.concat dir ("view" ^ ext out_raster) in
-    Fun.protect ~finally:(fun () ->
-      Array.iter (fun file -> remove_temp_quietly (Filename.concat dir file)) (Sys.readdir dir);
-      Unix.rmdir dir)
+    Fun.protect ~finally:(fun () -> protected_io (fun () -> Fs_compat.remove_tree dir))
       (fun () ->
         blocking.run_blocking (fun () -> Out_channel.with_open_bin in_file (fun oc ->
           output_string oc raw_bytes));

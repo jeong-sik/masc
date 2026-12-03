@@ -487,7 +487,7 @@ let test_memory_scenes () =
   let calls = ref 0 in
   let png = Base64.decode_exn
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" in
-  let draw revision during =
+  let draw ?(ambiguous = false) revision during =
     let render ~authority:_ ~base_path:_ ~keeper:_ ~reserve_dispatch ~read_claim () =
       match reserve_dispatch () with
       | Error reason -> Error (Keeper_generate_image.Dispatch_refused reason)
@@ -499,7 +499,7 @@ let test_memory_scenes () =
           check bool "personal conversation claim excluded" false (contains ~needle:personal_claim claim);
           incr calls;
           during ();
-          Ok ("image/png", png)
+          if ambiguous then Error Keeper_generate_image.Generation_failed else Ok ("image/png", png)
     in
     let headers = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
     let request = Httpun.Request.create ~headers:(Httpun.Headers.of_list headers) `POST path in
@@ -509,7 +509,9 @@ let test_memory_scenes () =
     exchange ~handler:(fun raw -> Scenes.handle_post ~render ~reauthorize state (Http_reqd.of_httpun raw) target body)
       ("POST " ^ path ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nContent-Length: 0\r\n\r\n")
   in
-  check int "scene generated" 200 (fst (draw revision Fun.id));
+  check int "scene generated" 200 (fst (draw revision (fun () ->
+    check string "another view sees the active draw" "in_progress" (field (metadata ()) "state");
+    check int "concurrent POST cannot dispatch" 409 (fst (draw revision Fun.id)))));
   check string "ready for either client" "ready" (field (metadata ()) "state");
   check int "a second display reuses the first edition" 200 (fst (draw revision Fun.id));
   check int "one dispatch" 1 !calls;
@@ -535,7 +537,12 @@ let test_memory_scenes () =
   check int "memory changes before publication" 409
     (fst (draw second (fun () -> remember "a copper star appears in the bell")));
   check int "no stale art served" 409 (fst (get ~router ~headers:admin (image second)));
-  check int "two calls in total" 2 !calls
+  check int "two calls in total" 2 !calls;
+  let third = field (metadata ()) "revision" in
+  check int "a lost provider result is uncertain" 409 (fst (draw ~ambiguous:true third Fun.id));
+  check string "disconnected request stays uncertain" "outcome_unknown" (field (metadata ()) "state");
+  check int "another client cannot repeat a paid dispatch" 409 (fst (draw third Fun.id));
+  check int "uncertain call dispatched once" 3 !calls
 ;;
 
 let test_memory_postcards () =

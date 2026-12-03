@@ -8,7 +8,7 @@
 
 | 시나리오 | 권장 transport | 이유 | 대시보드에서 볼 것 |
 | --- | --- | --- | --- |
-| 단일 사용자 현황판·wallboard | `observer SSE` (`GET /mcp?sse_kind=observer`) | 브라우저 친화적이고 단방향 freshness에 충분함 | `SSE observer`, `queue max`, `broadcast avg` |
+| 대시보드·현황판 | `observer SSE` (`GET /api/v1/auth/events`) | 같은 출처의 세션 쿠키로 상태 변경을 구독함 | `SSE observer`, `queue max`, `broadcast avg` |
 | MCP 스크립트·worker 초기화 | `Streamable HTTP` (`POST /mcp`) | curl/harness에서 가장 단순하고 canonical | `primary path`, `recent messages`, `active ops` |
 | 브라우저 다중 탭 / 다중 stream | `HTTPS :8938` (TLS, ALPN h2) | 브라우저는 TLS 에서만 HTTP/2 를 말한다. 한 연결에 SSE 스트림 여럿, origin 당 6연결 상한 밖 | `https_listener.status`, `https_listener.alpn_h2_total` |
 | 스크립트·harness 의 HTTP/2 | `h2c` (8935, `--http2-prior-knowledge`) | TLS 없이 한 연결 멀티플렉스. 경로 표는 8938 과 같다 | `HTTP listener_mode` |
@@ -53,9 +53,9 @@ Use that output as the regression proof before and after transport truth fixes.
 
 ## Recipes
 
-인증을 켠 서버의 MCP 요청과 단일 사용자 observer 구독에는 발급받은 bearer를
-`-H "Authorization: Bearer ${MASC_TOKEN}"`으로 전달한다. 토큰 발급 방법은
-[Dashboard 인증 안내](LOCAL-DASHBOARD-AUTH-RUNBOOK.md)에 있다.
+MCP 요청에는 `masc mcp-config`가 발급한 PAT를
+`-H "Authorization: Bearer ${MASC_TOKEN}"`으로 보낸다. 발급 방법은
+[로그인하기](guides/sign-in.ko.md)에 있다.
 
 ### 1. Streamable HTTP POST
 
@@ -79,9 +79,11 @@ curl -sS http://127.0.0.1:8935/mcp \
 
 ### 2. Observer SSE for dashboard/wallboard
 
+서버가 실행 중인 컴퓨터에서 [로그인하기](guides/sign-in.ko.md#스크립트와-curl)의
+`admin_curl`을 준비한 뒤 대시보드의 관찰 스트림을 확인한다.
+
 ```bash
-curl -N 'http://127.0.0.1:8935/mcp?sse_kind=observer' \
-  -H 'Accept: text/event-stream'
+admin_curl -N -H 'Accept: text/event-stream' "$MASC/api/v1/auth/events"
 ```
 
 ### 3. HTTP/2 h2c path

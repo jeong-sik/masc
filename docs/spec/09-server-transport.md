@@ -364,36 +364,28 @@ typed authority만 소비한다. downstream에서 raw `Host`/`:authority`를 다
 
 | 경로 | 공개 probe 본문 | 상태 |
 |---|---|---|
-| `/health` | `server`(`"masc"`), `version`(release 버전), `live`, `ready`, `phase` 다섯 키 | 200 |
+| `/health` | `server`(`"masc"`), `version`(release 버전), `account_mode`, `auth_methods` 네 키 | 200 |
 | `/health/live` | `live` | 200 |
 | `/health/ready` | `ready`, `phase` | 준비됐으면 200, 아니면 503 |
 
-`phase` 는 `blocking`, `lazy`, `ready`, `degraded` 중 하나다. `/health` 의 `ready` 는
-`/health/ready` 가 200 을 주는 조건과 같다. `/health/live` 와 `/health/ready` 는
-credential 을 읽지 않고 모든 요청에 같은 본문을 준다.
+`phase` 는 `blocking`, `lazy`, `ready`, `degraded` 중 하나다. `/health/live` 와
+`/health/ready` 는 credential 을 읽지 않고 모든 요청에 같은 본문을 준다.
 
-`/health` 는 요청이 누구인지 한 번 판정한다(`Server_auth.board_access_for_request`).
-작업공간이 게시된 서버는 이렇게 답한다.
+`/health` 는 `Auth_gate` 로 요청이 누구인지 판정한다
+(`Server_routes_http_runtime.serve_multi_account_health`). credential 은 7.2 를 따른다.
 
-| 요청 | strict 아님 | strict |
+| 요청 | `/health` | `/health?full=1` |
 |---|---|---|
-| credential 없음 | 전체 본문 | 공개 probe |
-| 저장된 Admin bearer | 전체 본문 | 전체 본문 |
-| Worker bearer, 이름이 붙은 내부 Keeper token | 전체 본문 | 전체 본문 |
-| Player bearer | 403 | 403 |
-| bearer 가 아닌 헤더, 모르거나 만료된 bearer, 이름 없는 내부 token, workspace secret | 401 | 401 |
-| credential 저장소를 읽지 못함 | 503 | 503 |
+| credential 없음 | 공개 probe | 401 |
+| Admin 의 세션 | 전체 본문 | 캐시된 full health |
+| Worker 의 세션, `Read_state` 범위의 PAT, service credential | 전체 본문 | 403 |
+| Player credential | 403 | 403 |
+| 7.2 에서 거절되는 credential | 401 | 401 |
+| 권한 기록을 읽지 못함 | credential 이 없으면 공개 probe, 있으면 503 | 503 |
 
-전체 본문은 `paths`, `build`, `startup` 을 담은 `/health` 응답이고, `?full=1` 이면
-캐시된 full health 다. strict 는 7.3 의 Strict HTTP 다. `MASC_HTTP_AUTH_STRICT` 를
-켰거나, bind host 가 loopback 이 아니거나, 명시된 base URL(`MASC_HTTP_BASE_URL`, 없으면
-`transport.http_base_url`)의 host 가 loopback 이 아니면 strict 다.
-
-- 작업공간이 게시되기 전에는 credential 이 있든 없든 공개 probe 를 받는다.
-- 공개 probe 를 받는 요청은 `?full=1` 을 붙여도 같은 본문을 받는다. full health
-  snapshot 을 새로 만들라는 요청도 남기지 않는다.
-- 서버가 받을 수 없는 credential 은 credential 없음으로 보지 않는다. 위 표의
-  거절로 답하고 두 본문 중 어느 것도 주지 않는다.
+전체 본문은 공개 probe 의 네 키에 `paths`, `build`, `startup` 같은 서버 상태를 더한
+응답이다.
+작업공간이 게시되기 전에는 `/health` 가 공개 probe 를 준다.
 
 client 별 rate limit 은 credential 을 읽지 않는 probe 만 건너뛴다. `/health/live` 와
 `/health/ready` 는 늘 건너뛴다. `/health` 는 `Authorization` 과
@@ -449,68 +441,79 @@ credential 을 확인하므로 다른 요청처럼 센다
 
 ## 7. Authentication
 
-**소스**: `lib/auth/auth.ml`, `lib/server/server_auth.ml`
+**소스**: `lib/auth_gate.ml`, `lib/auth/authz_credential_presentation.ml`,
+`lib/auth/authz_browser_request.ml`, `lib/server/server_auth_context.ml`
 
 ### 7.1 인증 모델
 
-파일 기반 토큰 인증. `.masc/auth/` 디렉토리에 상태를 저장한다.
+모든 서버는 다계정 서버다. 누가 무엇을 할 수 있는지는 권한 기록
+`.masc/auth/authz.jsonl` 과 base path 밖의 외부 high-water 저장소가 정한다.
+요청마다 `Auth_gate` 가 credential 하나를 읽고, 경로의 `Route_access` 가 요구하는
+권한과 견준다. 거절은 `{"error":"<이유>"}` 로 답한다
+(`Server_auth_context.gate_error_answer`).
 
 ```
 .masc/auth/
-  config.json          -- auth_config (enabled, require_token, token_expiry_hours, account_mode)
-  authz.jsonl          -- 권한 기록. 첫 줄은 Fresh_bootstrap 모드 사건
-  workspace_secret.hash     -- workspace-level secret (SHA256 해시)
-  initial_admin        -- 최초 admin agent 이름
-  agents/
-    claude-code.json   -- credential JSON (agent_name, token(SHA-256 해시), role, created_at, expires_at)
-    codex.json
+  config.json                -- enabled·require_token(둘 다 true 여야 서버가 시작한다), account_mode, 로그인 클라이언트(github, google)
+  authz.jsonl                -- 권한 기록. 첫 줄은 Fresh_bootstrap 모드 사건
+  local-operator.key         -- 로컬 운영자의 비밀 값. loopback 의 POST /api/v1/auth/local-login 이 받는다
+  local-operator.session     -- 로컬 운영자의 세션 쿠키 값
+  local-operator.pat         -- masc mcp-config 가 마지막으로 발급한 PAT
+  local-operator-link.html   -- masc dashboard 가 마지막으로 연 일회용 로그인 페이지
 ```
 
-### 7.2 인증 흐름
+### 7.2 Credential
 
-1. **토큰 생성**: agent 이름과 role 을 바탕으로 raw token과 credential을 만든다. raw token은 한 번만 반환, 서버는 SHA256 해시만 저장한다.
-2. **요청 인증**: `Authorization: Bearer <raw_token>` 헤더로 전달. 서버가 해시 비교. 인메모리 토큰 인덱스에 없는 토큰이 들어오면 `.masc/auth/agents/` 디렉토리를 즉시 재로드(live reload)하여 외부 CLI(`masc login` 등)가 발급한 신규 토큰을 서버 재시작 없이 수용한다.
-3. **저장소 가용성**: `.masc/auth/` 또는 credential 스토어를 읽을 수 없는 I/O 장애는 `401 Unauthorized`로 위장하지 않고 `503 Service Unavailable`을 반환해 일시적 저장소 오류와 잘못된 자격 증명을 구분한다.
-4. **만료 검사**: `expires_at` 을 RFC 3339 시각으로 읽어 현재 시각과 비교한다 (`Types_auth.Credential_expiry.is_expired`).
+요청은 credential 을 하나만 낸다.
 
-### 7.3 인증 계층
+| Credential | 전달 | 주체와 role |
+|---|---|---|
+| 브라우저 세션 | 쿠키 `__Host-masc_session` | 사람. 권한 기록의 Admin, Worker, Player |
+| PAT | `Authorization: Bearer mpat_…` | 사람. 7.4 의 PAT 규칙을 따른다 |
+| Service credential | `Authorization: Bearer msvc_…` | 서비스. Worker |
+| Player credential | `Authorization: Bearer mplay_…` | Player 손님 |
 
-| 계층 | 조건 | 검증 함수 |
-|------|------|----------|
-| **비활성** | auth disabled | 모든 요청 허용 |
-| **선택 토큰** | auth enabled, `require_token=false` | 토큰 있으면 검증, 없으면 anonymous worker 권한으로 처리 |
-| **토큰 필수** | auth enabled, `require_token=true` | 토큰 없으면 401 |
-| **Strict HTTP** | `MASC_HTTP_AUTH_STRICT=1` 또는 non-loopback bind | `/mcp` 등 경로에 토큰 필수 |
+아래는 401 이다.
 
-`MASC_HTTP_AUTH_STRICT`는 서버가 non-loopback 주소(예: `0.0.0.0`)에 bind되면 자동 활성화된다.
+- 접두어가 없는 bearer 와 `x-masc-internal-token`: `multi-account mode refuses a legacy bearer`
+- `/mcp` 와 `/api/v1/auth/events` 의 query string credential: `multi-account mode reads no credential from a query string`
+- 두 개 이상의 credential(쿠키와 bearer 를 함께 보낸 요청 포함)
+- `mat_` 로 시작하는 MCP OAuth token
+- 읽을 수 없거나, 만료됐거나, 폐기된 credential
+
+권한 기록을 읽지 못하면 503 이다. 잘못된 credential 과 일시적 저장소 오류를
+같은 상태로 답하지 않는다.
+
+### 7.3 세션 요청
+
+`GET`·`HEAD` 는 같은 origin 이거나 `Origin` 이 없어야 한다. 그 밖의 method 는 같은
+origin 의 `Origin` 과, 세션의 CSRF token 을 담은 `x-masc-csrf-token` 을 보내야 한다.
+CSRF token 은 `GET /auth/session` 의 `csrf_token` 이다. 다른 origin 의 요청은
+method 와 상관없이 거절한다(`Authz_browser_request.unsafe_needs`).
 
 ### 7.4 권한 체계 (RBAC)
 
 | Role | 권한 범위 |
 |------|----------|
-| `Admin` | 모든 작업 (auth enable/disable 포함) |
-| `Worker` | 도구 호출, broadcast, task claim/complete |
+| `Admin` | 모든 권한 (`CanAdmin`, `CanInit`, `CanReset` 포함) |
+| `Worker` | 읽기, 도구 호출, broadcast, task 추가·claim·complete, vote, `CanPlayMachine` |
 | `Player` | 머신/게임 레인 조작 (`CanPlayMachine` 하나) |
 
-도구 호출은 `Tool_catalog` 에 등록된 도구별 `required_permission` 을 요구한다. 등록되지 않은 도구 이름은 접두사와 상관없이 거부한다 (`Auth.authorize_tool_for_role`).
+PAT 는 `CanAdmin`, `CanInit`, `CanReset` 을 받지 않는다(403,
+`a PAT does not get …`). 나머지 권한은 PAT 범위의 효과로 본다. `CanReadState` 는
+`Read_state`, task·broadcast·vote·`CanPlayMachine` 은 `Use_tool` 이다
+(`Auth_gate.pat_effect`).
+
+도구 호출은 `Tool_catalog` 에 등록된 도구별 `required_permission` 을 요구한다.
+등록되지 않은 도구 이름은 접두사와 상관없이 거부한다(`Auth_gate.tool_need`).
 
 ### 7.5 Admin 인증
 
-Admin 전용 HTTP 경로는 `with_token_permission_auth ~permission:CanAdmin`으로
-보호한다. Workspace auth가 enabled이고 `require_token=true`여야 하며,
-요청의 bearer를 저장된 credential로 해석한 뒤 그 role의 권한을 검사한다.
-요청마다 환경변수 값과 직접 비교하는 방식이 아니다
-(`Server_auth.authorize_token_bound_permission_request`).
-
-`MASC_ADMIN_TOKEN`은 서버 시작 시 credential 동기화 입력이다. 값이 있으면
-초기 admin 신원에 그 토큰을 Admin credential로 저장하고, 없으면 Admin
-토큰 발급을 시도한다. 미설정은 인증 비활성화를 뜻하지 않는다. 동기화·발급
-실패는 시작 로그에 남는다 (`Server_runtime_startup_credentials.sync_admin_token_env`).
-
-운영자 bearer 발급과 클라이언트 연결은
-[Local Dashboard Auth Runbook](../LOCAL-DASHBOARD-AUTH-RUNBOOK.md)을 따른다.
-`login --client-env VAR`는 발급된 토큰을 클라이언트가 읽을 환경변수 이름을
-선택하며, 서버의 요청 인증 방식을 변경하지 않는다.
+Admin 전용 HTTP 경로는 `Route_access.Permission CanAdmin`,
+`Token_permission CanAdmin`, `Private_token_permission CanAdmin` 이다. Admin 인 사람의 세션만 통과한다. 로컬 운영자는
+`local-operator.key` 로 받은 세션을 쓴다. `masc dashboard`, `masc login`, TUI 가
+그 세션을 받는다. 운영자 로그인과 클라이언트 연결은
+[로그인하기](../guides/sign-in.ko.md)를 따른다.
 
 ### 7.6 CORS
 
@@ -721,10 +724,12 @@ sequenceDiagram
 
 ### 13.3 인증 설정
 
+인증은 환경변수로 켜거나 끄지 않는다. 로그인 클라이언트 설정은
+[계정 서버 설정](../guides/account-server-setup.md)에 있다.
+
 | 환경변수 | 기본값 | 설명 |
 |---------|--------|------|
-| `MASC_HTTP_AUTH_STRICT` | non-loopback시 자동 | MCP 경로 토큰 인증 강제 |
-| `MASC_ADMIN_TOKEN` | 미설정 시 시작 단계에서 발급 시도 | 초기 Admin credential 동기화 입력 (§7.5); 요청은 저장된 bearer 신원·권한으로 검증 |
+| `MASC_ALLOW_ANONYMOUS_MUTATIONS` | `false` | `true` 이면 서버가 시작하지 않는다 |
 
 ### 13.4 SSE 설정
 
@@ -773,15 +778,15 @@ sequenceDiagram
 
 **INV-SERVER-007**: SSE event ID는 `Atomic.fetch_and_add`로 단조 증가한다. 동일 ID가 두 번 발급되지 않는다.
 
-**INV-SERVER-008**: Non-loopback bind 시 `MASC_HTTP_AUTH_STRICT`가 자동 활성화되어, 토큰 없는 MCP 접근을 차단한다.
+**INV-SERVER-008**: `POST /mcp` 는 bind 주소와 상관없이 7.2 의 credential 을 요구한다. credential 이 없으면 401 이다.
 
-**INV-SERVER-009**: Credential 검증 레코드는 토큰의 SHA256 해시를 저장한다. `login`과 file-backed credential 경로는 클라이언트가 읽을 raw token을 별도 private 파일에도 저장하므로, 그 파일과 bearer가 포함된 URL·출력은 비밀로 취급한다.
+**INV-SERVER-009**: 권한 기록은 PAT, service credential, Player credential 의 secret 을 SHA256 digest 로만 남긴다. `local-operator.key`, `local-operator.session`, `local-operator.pat` 은 raw 값이라 mode `0600` 으로 쓰고, 그 파일과 값이 담긴 출력은 비밀로 다룬다.
 
 **INV-SERVER-010**: SSE 레지스트리 밖의 소비자(play 방 이벤트, model·tool metrics 스트림)는 `Sse.subscribe_external`로 broadcast를 수신한다. SSE 레지스트리와 독립적인 세션 관리를 유지하면서 이벤트 통합은 external subscriber hook으로 달성한다.
 
 **INV-SERVER-011**: SIGTERM/SIGINT 수신 시 `force_timeout_s`(기본 10초) 안에 graceful shutdown을 마친다. 넘기면 exit code 124로 끝낸다. Shutdown notification이 모든 SSE 클라이언트에 broadcast된 후 종료한다.
 
-**INV-SERVER-012**: Admin 전용 HTTP 경로는 workspace auth enabled·`require_token=true`와 유효한 저장된 bearer credential의 `CanAdmin` 권한을 요구한다. `MASC_ADMIN_TOKEN` 미설정은 이 검증을 해제하지 않는다.
+**INV-SERVER-012**: Admin 전용 HTTP 경로는 Admin 인 사람의 세션만 통과시킨다. PAT, service credential, Player credential 은 403 이다.
 
 ---
 

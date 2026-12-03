@@ -200,4 +200,4 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
 | 문서 | 용도 |
 |---|---|
 | [`docs/KEEPER-USER-MANUAL.ko.md`](KEEPER-USER-MANUAL.ko.md) | Keeper 를 만들고 운영하기 |
-| [`docs/LOCAL-DASHBOARD-AUTH-RUNBOOK.md`](LOCAL-DASHBOARD-AUTH-RUNBOOK.md) | 대시보드 쓰기 권한 |
+| [`docs/guides/sign-in.ko.md`](guides/sign-in.ko.md) | 대시보드 로그인과 Admin 요청 |

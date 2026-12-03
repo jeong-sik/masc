@@ -71,7 +71,9 @@ workspace owner, it bootstraps or checks the workspace under its BasePath
 lease. Add `--json` for machine-readable status.
 
 External MCP clients use `masc mcp-config`, which issues a scoped non-admin PAT
-instead of exposing the operator session.
+instead of exposing the operator session. A browser on this computer signs in
+with `masc dashboard --base-path <base>`. Every way in is in
+[Signing in](sign-in.md).
 
 ## Explicit OAuth setup (remote multi-user installations)
 

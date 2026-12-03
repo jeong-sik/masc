@@ -402,6 +402,11 @@ missing. If a tool is waiting for approval, inspect its pending request in
 `Alt+N` while typing). Do not interpret a pending request or a listening HTTP
 server as successful model inference or tool execution.
 
+To open the browser dashboard on the same computer, run
+`masc dashboard --base-path "$HOME/masc-workspace"`. It opens the dashboard
+already signed in. Other ways in, and the errors people meet, are in
+[Signing in](guides/sign-in.md).
+
 ### Talking to `imp` by voice (macOS)
 
 The setup journey asks **3 · Give imp a voice (optional)** between the model

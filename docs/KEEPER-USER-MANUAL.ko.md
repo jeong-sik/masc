@@ -940,7 +940,7 @@ Keeper 11개, `.masc` 하나. 그 런타임을 설명할 뿐이고 다른 환경
 | [`docs/KEEPER-FILE-MODEL.md`](KEEPER-FILE-MODEL.md) | Keeper TOML 항목 규칙 전체 |
 | [`docs/TUI-GUIDE.md`](TUI-GUIDE.md) | 터미널 UI 화면과 키 |
 | [`docs/ENV-CONTRACT.md`](ENV-CONTRACT.md) | 런타임이 읽는 환경 변수 |
-| [`docs/LOCAL-DASHBOARD-AUTH-RUNBOOK.md`](LOCAL-DASHBOARD-AUTH-RUNBOOK.md) | bearer 토큰과 대시보드 쓰기 권한 |
+| [`docs/guides/sign-in.ko.md`](guides/sign-in.ko.md) | 대시보드·TUI·MCP 클라이언트 로그인과 Admin 요청 |
 | [`README.ko.md`](../README.ko.md) | 설치, MCP 클라이언트 설정, 대시보드 |
 
 `activation_mode`는 Keeper 실행 방식의 단일 설정입니다. `manual`은 owner를

@@ -80,7 +80,7 @@ PAT의 수명과 MCP 세션의 수명도 별개입니다. 연결이 끊겼거나
 세션을 받지 않으면 클라이언트는 같은 PAT로 새 `initialize`를 보내고,
 반환된 `Mcp-Session-Id`를 후속 요청에 사용합니다. 서버가 시작 중에 반환한
 `503`을 토큰 만료로 해석하지 않습니다. 준비 상태는 `/health/ready`, 실제
-작업 공간은 `/health?full=1`의 `paths`로 확인합니다.
+작업 공간은 PAT를 붙여 부른 `/health`의 `paths`로 확인합니다.
 
 ## 연결 확인
 
@@ -103,5 +103,4 @@ masc_start(path="/path/to/project", task_title="첫 작업 설명")
 masc_status()
 ```
 
-OAuth와 admin dashboard 인증은
-[`LOCAL-DASHBOARD-AUTH-RUNBOOK.md`](LOCAL-DASHBOARD-AUTH-RUNBOOK.md)를 참고하세요.
+대시보드·TUI 로그인과 Admin 요청은 [로그인하기](guides/sign-in.ko.md)를 참고하세요.

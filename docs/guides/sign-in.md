@@ -1,0 +1,145 @@
+# Signing in
+
+Every MASC server is a multi-account server. Each kind of client has one way
+in, and the server refuses anything else with `401`: a token from an old
+`masc login --agent` or an `admin.token` file.
+
+[한국어](sign-in.ko.md)
+
+## Which way in
+
+| Who and where | Run | What you get |
+|---|---|---|
+| You started the server; a browser on the same computer | `masc dashboard` | A browser session for 7 days |
+| You, in the terminal UI | `masc` or `masc-tui` | The TUI signs in by itself |
+| You, in an MCP client (Claude Code, Codex, Claude Desktop) | `masc mcp-config --client …` | A personal access token (PAT) |
+| You, in scripts and `curl` | `masc login` | A fresh session in `.masc/auth/local-operator.session` |
+| Someone on another computer | An invitation link, then GitHub or Google | A browser session |
+
+You are the *local operator*: the Admin that the first start of a workspace
+creates on this computer. People on other computers join through an
+invitation that an Admin makes.
+
+## The browser on this computer
+
+```bash
+masc dashboard
+```
+
+Add `--base-path` and `--port` when the workspace or the port is not the
+default one.
+
+1. The command asks the kernel which server owns the workspace. It sends the
+   key only to that server.
+2. The server answers with a sign-in link that works once, for two minutes.
+3. The command prints the link and opens it in your browser. The page signs
+   the browser in and moves on to `/dashboard`.
+
+If no dashboard appears, open the printed link yourself in Chrome or Firefox
+on this computer. After two minutes, run `masc dashboard` again.
+
+- **Safari** keeps no sign-in on a plain `http://` address. The page says so;
+  use Chrome or Firefox.
+- **Only from this computer.** The link works on `127.0.0.1` or `localhost`.
+  Through a tunnel or another host name the server refuses it; sign in with an
+  invitation there.
+- **Without the command.** Open `http://127.0.0.1:8935/dashboard#account` and
+  paste the contents of `.masc/auth/local-operator.key` into the Local operator key field.
+
+## The terminal UI
+
+`masc` (in a terminal, with no subcommand) and `masc-tui` sign in by
+themselves. They use the first of these that is set:
+
+1. `--token <token>` on `masc-tui`
+2. the `MASC_TOKEN` environment variable
+3. `.masc/auth/local-operator.session`
+4. `.masc/auth/local-operator.pat`
+
+The TUI reads the local files only for a loopback address. If you pass
+`--url` explicitly, also pass `--base-path` to use the workspace's files.
+When the local server offers sign-in, the TUI can renew a refused saved
+session with `.masc/auth/local-operator.key`.
+
+For a remote server, sign in to its dashboard and issue your own PAT. Pass
+it with `MASC_TOKEN` or `masc-tui --token`. Observer events require a
+session cookie, so the TUI uses the reads available to your PAT.
+
+## MCP clients
+
+```bash
+masc mcp-config --client codex           # or claude-desktop, env
+```
+
+The command issues a PAT to you, saves it in `.masc/auth/local-operator.pat`
+and prints the configuration for the client. A PAT reads and uses tools; it
+never holds Admin. The configuration for each client, including a
+`.mcp.json` entry for Claude Code, is in [MCP templates](../MCP-TEMPLATE.md).
+
+Revoke a PAT in the dashboard under Account, Personal Access Tokens.
+
+## Scripts and `curl`
+
+**Reads** take a PAT:
+
+```bash
+curl -fsS -H "Authorization: Bearer $MASC_TOKEN" \
+  http://127.0.0.1:8935/health | jq '.paths'
+```
+
+Without a credential, `/health` answers only `server`, `version`,
+`account_mode` and `auth_methods`.
+
+**Admin requests** (`/health?full=1`, Keeper directives, voice setup, settings)
+take the local operator's session, as the CLI does. Send the session cookie,
+the `Origin` of the server and the CSRF token of the session:
+
+```bash
+MASC=http://127.0.0.1:8935
+BASE=/path/to/workspace
+masc login --base-path "$BASE"   # with the server running: signs in with the key, saves a fresh session
+COOKIE="__Host-masc_session=$(cat "$BASE/.masc/auth/local-operator.session")"
+CSRF=$(curl -fsS -H "Cookie: $COOKIE" "$MASC/auth/session" | jq -er .csrf_token)
+admin_curl() {
+  curl -fsS -H "Cookie: $COOKIE" -H "Origin: $MASC" -H "x-masc-csrf-token: $CSRF" "$@"
+}
+
+admin_curl "$MASC/health?full=1" | jq '.paths'
+```
+
+The session lasts 7 days. `masc login` prints no secret.
+
+## Someone on another computer
+
+An Admin makes an invitation in the dashboard under Account, Invites, and
+sends the link. The person opens it and signs in with GitHub or Google. The
+server needs an https address and a GitHub or Google login client first; see
+[Setting up the account server](account-server-setup.md) and
+[Invitations](account-server-invitations.md).
+
+## Files under `.masc/auth/`
+
+All of them are mode `0600`, in a directory only you can read. None of them
+belongs in Git or in a message.
+
+| File | What it is |
+|---|---|
+| `local-operator.key` | The secret that signs the local operator in. The first start of the workspace writes it once. |
+| `local-operator.session` | The local operator's current session. The TUI and the CLI send it. |
+| `local-operator.pat` | The last PAT that `masc mcp-config` issued. |
+| `local-operator-link.html` | The page that `masc dashboard` opened last. Its link is dead once used or two minutes old. |
+
+## When it does not work
+
+| You see | Why | Do this |
+|---|---|---|
+| `401` `multi-account mode refuses a legacy bearer` | An old token: `masc login --agent`, `admin.token` | Use one of the ways above. For an MCP client, run `masc mcp-config` again. |
+| `401` `multi-account mode reads no credential from a query string` on `/mcp` | The address contains a token (`?token=`) | Send the PAT in the `Authorization` header. |
+| `401` for `?token=` or `403` for a PAT on `/api/v1/auth/events` | Observer events require a session cookie | Sign in to the dashboard on the same origin and let the browser send the session cookie. |
+| The home page `/` has no 「이 컴퓨터에서 로그인」 (sign in on this computer) card | The request did not come from this computer, the workspace has no `local-operator.key`, or the local operator is disabled or not an Admin | Open `http://127.0.0.1:8935/` on the computer that runs the server. Elsewhere, use an invitation. |
+| `masc dashboard`: `no local operator key is installed`, or `the server has no local operator sign-in` | The key file is gone. Only the first start writes it. | Sign in with an invitation from another Admin. |
+| `masc dashboard`: `refused the local operator: it is disabled or no longer an Admin` | The local operator is disabled or lost its Admin role | Another Admin enables it or grants Admin again under Account, Members. |
+| `masc dashboard` ends with `Nothing was sent.` | The kernel names no server of this workspace on that port | Start the server, or pass the `--base-path` and `--port` it runs with. |
+| The link page: the link expired or was already used | A link works once, for two minutes | Run `masc dashboard` again. |
+| The link page: the browser kept no sign-in | Safari on `http://` | Open the link in Chrome or Firefox. |
+| `403` with a PAT on an Admin route | PATs never hold Admin | Send the session, as in [Scripts and `curl`](#scripts-and-curl). |

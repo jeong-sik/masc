@@ -143,20 +143,21 @@ turn log continues cleanly from the recovery's `Reset` line (RFC
 ## Live resume after a purge
 
 `masc_keeper_down` marks the keeper operator-paused, so `…/boot` afterwards is
-refused with "commit Resume_owner through the directive endpoint". The working
-sequence against a local server:
+refused with "commit Resume_owner through the directive endpoint". The
+directive is Admin-only, so the request sends the local operator's session
+(`MASC`, `BASE` and `admin_curl` as in
+[Signing in](guides/sign-in.md#scripts-and-curl)):
 
 ```sh
 KEEPER=verifier
-TOKEN="$(curl -fsS http://127.0.0.1:8935/api/v1/dashboard/dev-token | jq -er '.token')"
 OPERATOR_OPERATION_ID='<stable-unique-op-id>'
 jq -cn \
   --arg operator_operation_id "$OPERATOR_OPERATION_ID" \
   '{action:"resume",operator_operation_id:$operator_operation_id}' |
-curl -fsS -X POST -H "Authorization: Bearer $TOKEN" \
+admin_curl -X POST \
   -H 'Content-Type: application/json' \
   --data-binary @- \
-  "http://127.0.0.1:8935/api/v1/keepers/$KEEPER/directive"
+  "$MASC/api/v1/keepers/$KEEPER/directive"
 ```
 
 A `committed` response with `projection=committed_followup_failed` still lifts

@@ -7,15 +7,17 @@ status: reference
 ## Base
 - Base URL: `http://127.0.0.1:8935`
 - REST Base: `/api/v1`
-- SSE observer: `/mcp?sse_kind=observer`
+- Dashboard Observer SSE uses `GET /api/v1/auth/events` with a same-origin session cookie
 - MCP: `/mcp`
 
 ## Auth
-- HTTP Header
-  - `Authorization: Bearer <token>`
-  - `X-MASC-Agent: <agent_name>`
-- SSE
-  - `/mcp?agent=<agent_name>&token=<token>&session_id=<session_id>&sse_kind=observer`
+- Browser
+  - Session cookie `__Host-masc_session`, from `masc dashboard`, an invitation or the Local operator key field
+  - Requests other than `GET` and `HEAD` come from the same origin and send `x-masc-csrf-token` with the `csrf_token` of `GET /auth/session`
+- Scripts
+  - `Authorization: Bearer <PAT>`; a PAT never reaches a `CanAdmin` route
+- An old bearer gets `401`. `/mcp` and `/api/v1/auth/events` also refuse a credential in the URL (`?token=`) with `401`
+- How each client gets its credential: [Signing in](guides/sign-in.md)
 
 ## Canonical Dashboard Read Models
 - `GET /api/v1/dashboard/shell`
@@ -114,10 +116,10 @@ status: reference
 - JSON responses only
 - Auth failure
   - `401 Unauthorized`
-  - `{"error":"unauthorized"}`
+  - `{"error":"<why>"}`, for example `{"error":"multi-account mode refuses a legacy bearer"}`
 - Permission failure
   - `403 Forbidden`
-  - `{"error":"forbidden"}`
+  - `{"error":"<why>"}`
 
 Settings Runtime configuration ownership (`Runtime > Accounts`, `Runtime > Cascade`, `Runtime > Check`) and navigation behavior are described in
 [Settings Runtime workspace changes](guides/settings-runtime-workspace.md).

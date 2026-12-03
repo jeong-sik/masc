@@ -60,7 +60,7 @@ Run `masc-tui --help` for the exact CLI flags (`lib/masc_tui/app/cli_args.ml`):
 | `--theme <midnight\|arcade\|paper\|mono\|muted\|muted_warm\|muted_green\|muted_dusk\|muted_graphite\|solarized_dark\|nord\|dracula\|gruvbox_dark\|catppuccin_mocha>` | Color theme preset (default `midnight`) |
 | `--themes-dir <path>` | Directory of `<preset>.toml` palette override files (default `<base-path>/.masc/config/themes`; see [TUI-THEMES.md](TUI-THEMES.md)) |
 | `--lang <ko\|en>` | UI language (default `ko`) |
-| `--token <token>` | Bearer token or PAT (overrides `MASC_TOKEN` and `<base-path>/.masc/auth/admin.token`) |
+| `--token <token>` | PAT (overrides `MASC_TOKEN` and the local operator files under `<base-path>/.masc/auth/`) |
 | `--no-auto-start` | Do not auto-start a local `masc` server when the port is offline |
 | `--version` | Print executable build version with embedded 8-char Git commit SHA (e.g. `0.81.0 (2a58dc57)`) and exit |
 | `--build-commit` | Print full embedded 40-char Git commit SHA and exit (exits `1` if unembedded) |
@@ -875,9 +875,21 @@ retry and data-retention policy.
 
 ## Server Connection & Auto-Start
 
-TUI v2.6 communicates with the MASC server over HTTP/SSE. If `MASC_TOKEN` is
-set in the environment, it is sent as a bearer token; otherwise the TUI reads
-`<base-path>/.masc/auth/admin.token` when present.
+TUI v2.6 communicates with the MASC server over HTTP/SSE. It signs in with the
+first of these that is set:
+
+1. `--token <token>` (a PAT, on `masc-tui`)
+2. the `MASC_TOKEN` environment variable (a PAT)
+3. `<base-path>/.masc/auth/local-operator.session`
+4. `<base-path>/.masc/auth/local-operator.pat`
+
+It reads the two files only for a loopback host, and not for an explicit
+`--url` without `--base-path`. When the server refuses the saved session and
+offers local operator sign-in, the TUI signs in again with
+`.masc/auth/local-operator.key`.
+When you connect to a remote server with a PAT, the TUI reads snapshots
+within your permissions. Observer SSE requires a session cookie.
+[Signing in](guides/sign-in.md) covers the other clients.
 
 - **Auto-start**: when `/health` fails with connection refused on initial boot
   (and `--no-auto-start` was not passed), the TUI attempts to start a local
@@ -954,13 +966,14 @@ Press `s` to start a local server (or run `masc start --base-path <dir> --port
 <port>`), check `.masc/logs/masc-server-<port>.log` if startup fails, and press
 `r` to retry `/health`.
 
-**`Auth_gate` appears.** The server requires bearer authentication and no valid
-token was found. Export `MASC_TOKEN` or ensure `<base-path>/.masc/auth/admin.token`
-is readable, then press `r` to retry.
+**`Auth_gate` appears.** The server refused every credential the TUI found.
+Press `t` to paste a PAT, or `f` to go back to the files and `MASC_TOKEN`. When
+`.masc/auth/local-operator.key` is gone, run `masc login --base-path <dir>` to
+see why, then press `r` to retry.
 
 **`Workspace_mismatch` halts streams.** The server listening on `--port`
 belongs to a different workspace instance than the one established at boot.
-Confirm the server's workspace via `curl -fsS 'http://127.0.0.1:8935/health?full=1' | jq '.paths'`,
+Confirm the server's workspace via `curl -fsS -H "Authorization: Bearer $MASC_TOKEN" http://127.0.0.1:8935/health | jq '.paths'` (a PAT from `masc mcp-config`),
 re-point `--base-path` or `--port`, and press `r` to re-run handshake.
 
 **A Keeper reply stops mid-stream.** When the chat stream drops after the

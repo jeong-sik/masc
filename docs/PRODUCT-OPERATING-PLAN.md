@@ -33,7 +33,7 @@ The front-door promise is level 1. Levels 2-3 are supported surfaces.
 | Keeper continuity | Working | Advanced | `docs/KEEPER-STATE-OWNERSHIP.md` | live restore and independent-lane evidence must remain observable | validate typed checkpoint restore and domain receipts |
 | Terminal UI | Working | Front door | `README.md`, `docs/TUI-GUIDE.md` | surfaces and keys still change on `main` | keep every operator action reachable from the TUI |
 | Dashboard core read models | Working | Maintained | `docs/DASHBOARD-INTEGRATION.md` | transport truth and config visibility gaps | keep it building, type-checked, and truthful; new operator features land in the TUI first |
-| Remote-safe operator | Working | Supporting | `docs/spec/09-server-transport.md`, `docs/LOCAL-DASHBOARD-AUTH-RUNBOOK.md` | auth and release posture still need tightening | keep surface reduced and explicit |
+| Remote-safe operator | Working | Supporting | `docs/spec/09-server-transport.md`, `docs/guides/sign-in.md` | auth and release posture still need tightening | keep surface reduced and explicit |
 | Multi-transport matrix | Working but not front-door | Experimental | implementation status appendix, live transport issues | reachable state and reported state can diverge | fix health truth before promotion |
 | Auth and API contract posture | Not done for product promise | Advanced / supporting | — | non-local default is still too weak, REST contract is not crisp | design + narrow hardening slices |
 | Config introspection | Working | Supporting | `masc_config`, `/api/v1/runtime/resolved`, `/api/v1/runtime/config/raw` | dashboard and MCP config read surfaces coexist | keep runtime config read/write contracts consistent |

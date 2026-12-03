@@ -15,7 +15,7 @@ const clip = (id: string) => ({
     edit: { startFrame: 0, endFrame: 2, gainDb: 0, fadeInFrames: 0, fadeOutFrames: 0 } },
 })
 
-describe('Music Studio library reads', () => {
+describe('Music Studio workspace', () => {
   let unmount: (() => void) | undefined
   beforeEach(() => {
     // happy-dom provides HTMLOptionElement but does not expose the Option constructor.
@@ -27,6 +27,54 @@ describe('Music Studio library reads', () => {
     })
   })
   afterEach(() => { unmount?.(); unmount = undefined; vi.unstubAllGlobals(); document.body.replaceChildren() })
+
+  it('projects a paused WAV playhead onto the visible source frame range', async () => {
+    let currentTime = 0
+    vi.stubGlobal('AudioContext', class {
+      state = 'suspended'
+      get currentTime() { return currentTime }
+      async resume() { this.state = 'running' }
+      async suspend() { this.state = 'suspended' }
+      async close() { this.state = 'closed' }
+      async decodeAudioData() { return {} }
+      createBufferSource() { return { connect() {}, start() {}, stop() {}, disconnect() {} } }
+    })
+    const song = clip('paused')
+    song.audio.frames = song.audio.edit.endFrame = 80000
+    const command = async (request: { op: string; startFrame?: number; endFrame?: number }) => {
+      switch (request.op) {
+        case 'list': return { projects: [song] }
+        case 'open': return song
+        case 'export': return { data: 'AA==' }
+        case 'waveform': return { ...request, peaks: song.audio.peaks }
+        default: throw new Error('Unexpected command')
+      }
+    }
+    const host = document.createElement('div')
+    document.body.append(host)
+    unmount = mountStudio(host, { command, project: song.id, signal: new AbortController().signal,
+      recall: () => undefined, remember: vi.fn() })
+    const field = <T extends HTMLElement>(key: string) => host.querySelector<T>('[data-a=' + key + ']')!
+    await vi.waitFor(() => expect(field('play')).toBeTruthy())
+    field('play').click()
+    await vi.waitFor(() => expect(field('play').textContent).toBe('일시정지'))
+    currentTime = 3
+    field('play').click()
+    await vi.waitFor(() => expect(field('play').textContent).toBe('계속 재생'))
+    const selectFrom = (frame: number) => {
+      field<HTMLInputElement>('from').value = String(frame)
+      field('from').dispatchEvent(new Event('change'))
+      field('zoom').click()
+    }
+    selectFrom(40000)
+    expect(field('head').hidden).toBe(true)
+    expect(field('position').textContent).toBe('0:03.000')
+    field('fit').click()
+    expect(field('head').hidden).toBe(false)
+    expect(field('head').style.left).toBe('30%')
+    selectFrom(10000)
+    expect(field('head').style.left).toBe('20%')
+  })
 
   it('lets a local file supersede the initial open and a newer list supersede a pending list', async () => {
     const firstList = deferred<{ projects: { id: string; title: string }[] }>()

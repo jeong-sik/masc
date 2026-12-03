@@ -132,7 +132,8 @@ export function audioEditor(host, actions) {
     el.reset.disabled = busy || (edit.startFrame === 0 && edit.endFrame === audio.frames)
     el.zoom.disabled = equalRange(selection, visible) && (peaks !== null || zoomRequest !== null)
     el.fit.disabled = visible.startFrame === 0 && visible.endFrame === audio.frames
-    if (!playing) setPosition(selection.startFrame, false)
+    if (playing?.showPosition) playing.showPosition()
+    else setPosition(selection.startFrame, false)
     draw()
   }
 
@@ -265,6 +266,7 @@ export function audioEditor(host, actions) {
           await previous.context.suspend()
           if (playing !== previous) return
           cancelAnimationFrame(animation)
+          previous.showPosition()
           button.textContent = '계속 재생'
         } else {
           await previous.context.resume()
@@ -306,10 +308,13 @@ export function audioEditor(host, actions) {
       source.start(0, (region.startFrame - edit.startFrame) / audio.sampleRate,
         (region.endFrame - region.startFrame) / audio.sampleRate)
       button.textContent = '일시정지'
-      function update() {
-        if (state !== playing) return
+      state.showPosition = () => {
         const frame = region.startFrame + Math.floor((state.context.currentTime - started) * audio.sampleRate)
         setPosition(Math.min(frame, region.endFrame), true)
+      }
+      function update() {
+        if (state !== playing) return
+        state.showPosition()
         animation = requestAnimationFrame(update)
       }
       state.update = update

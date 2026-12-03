@@ -72,7 +72,10 @@ class WorkspaceSampling(unittest.TestCase):
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(response)))
                 self.end_headers()
-                self.wfile.write(response)
+                try:
+                    self.wfile.write(response)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass  # The interrupted workspace may already have closed this connection.
 
         with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as cleanup:
             provider = cleanup.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Provider))
@@ -152,10 +155,42 @@ class WorkspaceSampling(unittest.TestCase):
                         return True
                 return False
             sample = ["runtime-token-sample", *common, "--scenario", str(scenario), "--runtime", "deepseek.smoke"]
-            one = launch(sample, subprocess.PIPE)
+            request_id = "019b0000-0000-7000-8000-000000000001"
+            def cli(args, exit_code):
+                result = subprocess.run([str(BINARY), *args], cwd=base, env=env, capture_output=True,
+                                        text=True, timeout=30)
+                self.assertEqual(result.returncode, exit_code, result.stderr)
+                return result.stdout
+
+            def status(id):
+                return json.loads(cli(["runtime-token-sample-status", *common, id], 0))
+
+            def duplicate(id):
+                return json.loads(cli([*sample, "--request-id", id], 3))
+
+            receipt_dir = base / ".masc/runtime-sample-receipts"
+            record = receipt_dir / f"{request_id}.jsonl"
+            cli(["runtime-token-sample-status", *common, request_id], 1)
+            self.assertFalse(record.exists())
+            one = launch([*sample, "--request-id", request_id], subprocess.PIPE)
             try:
                 self.assertTrue(first.wait(timeout=60))
                 self.assertNotEqual(session_path.read_text().strip(), cookie)
+                admission = status(request_id)
+                self.assertEqual(set(admission), {"kind", "request_id", "input_sha256", "state"})
+                self.assertEqual(admission["kind"], "sample_receipt")
+                self.assertEqual(admission["request_id"], request_id)
+                self.assertRegex(admission["input_sha256"], r"^[0-9a-f]{64}$")
+                self.assertEqual(admission["state"], "unsettled")
+                self.assertEqual(duplicate(request_id), admission)
+                # A changed prompt under the same ID must not join the provider queue.
+                original = scenario.read_text()
+                scenario.write_text(json.dumps({"system_prompt": "different", "prompts": ["another"]}))
+                try:
+                    cli([*sample, "--request-id", request_id], 1)
+                finally:
+                    scenario.write_text(original)
+                self.assertEqual(status(request_id), admission)
                 two = launch(sample, subprocess.PIPE)
                 until(waiting)
                 self.assertEqual(starts, [False])
@@ -171,7 +206,38 @@ class WorkspaceSampling(unittest.TestCase):
                 manifests.append(rows[0])
             self.assertEqual(starts, [False, True])
             self.assertEqual(manifests[0]["runtime_instance_id"], manifests[1]["runtime_instance_id"])
+            self.assertEqual(manifests[0]["run_id"], request_id)
             self.assertNotEqual(manifests[0]["run_id"], manifests[1]["run_id"])
+            completed = {**admission, "state": "succeeded"}
+            self.assertEqual(status(request_id), completed)
+            self.assertEqual(duplicate(request_id), completed)
+            self.assertEqual([json.loads(line) for line in record.read_text().splitlines()], [admission, completed])
+            self.assertEqual(record.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(starts, [False, True])
+
+            # Lose both the stream and the server while a provider request is in flight.
+            lost_id = "019b0000-0000-7000-8000-000000000002"
+            first.clear()
+            release.clear()
+            interrupted = launch([*sample, "--request-id", lost_id], subprocess.DEVNULL)
+            try:
+                self.assertTrue(first.wait(timeout=60))
+                server.kill()
+                server.wait(timeout=30)
+                self.assertNotEqual(interrupted.wait(timeout=30), 0)
+                # Even an explicitly keyed submission with a free workspace lease
+                # must not fall back to a standalone provider call.
+                cli([*sample, "--request-id", lost_id], 1)
+            finally:
+                release.set()
+            server = launch(["start", "--host", "127.0.0.1", *common], subprocess.DEVNULL)
+            until(ready, timeout=180)
+            self.assertEqual(status(request_id), completed)
+            self.assertEqual(duplicate(request_id), completed)
+            lost = status(lost_id)
+            self.assertEqual(lost, {**admission, "request_id": lost_id})
+            self.assertEqual(duplicate(lost_id), lost)
+            self.assertEqual(starts, [False, True, False])
 
 
 if __name__ == "__main__":

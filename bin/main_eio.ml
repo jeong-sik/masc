@@ -2316,14 +2316,26 @@ let runtime_token_sample_cmd =
     Arg.(required & opt (some file) None & info [ "scenario" ] ~docv:"JSON"
            ~doc:"JSON with system_prompt and a nonempty prompts array. Makes live model calls.")
   in
-  let run base_path port scenario_path runtime_ids =
-    Masc_cli_runtime_sample.run ~base_path ~port
+  let request_id =
+    Arg.(value & opt (some string) None & info [ "request-id" ] ~docv:"UUIDV7"
+           ~doc:"Submit once under this ID to the running workspace server. A repeated submission prints the original receipt and exits 3.")
+  in
+  let run base_path port scenario_path runtime_ids request_id =
+    Masc_cli_runtime_sample.run ~base_path ~port ~request_id
       ~config_path:(runtime_config_path_for_base_path base_path)
       ~scenario_path ~runtime_ids
   in
   Cmd.v (Cmd.info "runtime-token-sample"
            ~doc:"Record configured Agent Core conversation usage as JSONL. A running workspace server shares its provider permits across clients. Without a server, this process owns its permits.")
-    Term.(const run $ base_path $ port $ scenario_path $ runtime_ids)
+    Term.(const run $ base_path $ port $ scenario_path $ runtime_ids $ request_id)
+
+let runtime_token_sample_status_cmd =
+  let request_id = Arg.(required & pos 0 (some string) None & info [] ~docv:"UUIDV7"
+    ~doc:"Request ID printed by the original hosted sample.") in
+  let run base_path port request_id = Masc_cli_runtime_sample.status ~base_path ~port ~request_id in
+  Cmd.v (Cmd.info "runtime-token-sample-status"
+           ~doc:"Read a hosted sample receipt and its last recorded state without contacting a provider.")
+    Term.(const run $ base_path $ port $ request_id)
 
 let schedule_prune_cmd_exit base_path =
   let config = Workspace_utils.default_config base_path in
@@ -3516,6 +3528,7 @@ let cmd =
     ; runtime_wizard_catalog_cmd
     ; runtime_probe_cmd
     ; runtime_token_sample_cmd
+    ; runtime_token_sample_status_cmd
     ; runtime_verify_cmd
     ; Masc_cli_voice.voice_verify_cmd ~workspace_published:requested_workspace_published
     ; browser_lane_setup_cmd

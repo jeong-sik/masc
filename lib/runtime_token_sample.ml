@@ -129,12 +129,12 @@ let request ~(observation : Runtime.config_observation) ~scenario_source ~runtim
     make_request ~source_path ~source_revision:(Runtime.config_source_revision_to_string observation.source_revision)
       ~scenario_source ~runtime_ids)
 
-type owner = Standalone | Workspace_server
+type owner = Standalone | Workspace_server of Runtime_sample_receipt.id
 type dispatch = { request : request; catalogue_revision : int; owner : owner }
 
 let standalone request = { request; catalogue_revision = Runtime.catalogue_revision (); owner = Standalone }
 
-let check_published_source req =
+let check_published_source ~request_id req =
   let ( let* ) = Result.bind in
   let revision = Runtime.catalogue_revision () in
   match (Runtime.dashboard_runtime_resolved_snapshot ()).rs_config_path, Runtime.source_config () with
@@ -149,38 +149,47 @@ let check_published_source req =
       else
         (match Runtime_toml.parse_string observed.source_text with
          | Ok current when Runtime_schema.equal_config published current && Runtime.catalogue_revision () = revision ->
-           Ok { request = req; catalogue_revision = revision; owner = Workspace_server }
+           Ok { request = req; catalogue_revision = revision; owner = Workspace_server request_id }
          | Ok _ | Error _ -> Error "The workspace server has not published the selected runtime.toml.")
   | None, _ | Some _, None -> Error "The workspace server has no published runtime.toml."
 
 let path = "/api/v1/runtime/token-sample"
+let receipt_path = path ^ "/receipt"
+let receipt_url id = receipt_path ^ "?request_id=" ^ Runtime_sample_receipt.id_to_string id
 
-let to_json req =
-  `Assoc ["scenario_source", `String req.scenario_source;
-          "runtime_ids", `List (List.map (fun id -> `String id) req.runtime_ids);
-          "source_path", `String req.source_path; "source_revision", `String req.source_revision]
+let input_fields req =
+  ["scenario_source", `String req.scenario_source;
+   "runtime_ids", `List (List.map (fun id -> `String id) req.runtime_ids);
+   "source_path", `String req.source_path; "source_revision", `String req.source_revision]
 
-let of_json = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) =
-                         ["runtime_ids"; "scenario_source"; "source_path"; "source_revision"] ->
-    (match List.assoc_opt "scenario_source" fields, List.assoc_opt "runtime_ids" fields,
-           List.assoc_opt "source_path" fields, List.assoc_opt "source_revision" fields with
-     | Some (`String scenario_source), Some (`List values), Some (`String source_path), Some (`String source_revision) ->
-       let rec ids acc = function
-         | [] -> make_request ~source_path ~source_revision ~scenario_source ~runtime_ids:(List.rev acc)
-         | `String id :: rest -> ids (id :: acc) rest
-         | _ -> Error "runtime_ids must contain only strings."
-       in
-       ids [] values
-     | _ -> Error "Expected the sample source, runtime ids and runtime.toml identity.")
-  | _ -> Error "Expected the sample source, runtime ids and runtime.toml identity."
+let input_digest req = Agent_core_sha256.digest_string (Yojson.Safe.to_string (`Assoc (input_fields req)))
+
+let to_json ~request_id req =
+  `Assoc (("request_id", `String (Runtime_sample_receipt.id_to_string request_id)) :: input_fields req)
+
+let of_json json =
+  let module Json = Run_registry_core.Json in
+  let open Result.Syntax in
+  let* fields = Json.object_fields json in
+  let* () = Json.exact_fields ~required:["runtime_ids"; "scenario_source"; "source_path"; "source_revision"]
+    ~optional:["request_id"] fields in
+  let* raw_id = Json.optional_string_field "request_id" fields in
+  let* id = match raw_id with
+    | None -> Ok (Runtime_sample_receipt.fresh_id ())
+    | Some raw -> Runtime_sample_receipt.id_of_string raw in
+  let* scenario_source = Json.string_field "scenario_source" fields in
+  let* source_path = Json.string_field "source_path" fields in
+  let* source_revision = Json.string_field "source_revision" fields in
+  let* ids = Json.optional_string_list_field "runtime_ids" fields in
+  let* request = make_request ~source_path ~source_revision ~scenario_source ~runtime_ids:(Option.value ~default:[] ids) in
+  Ok (id, request)
 
 let run ~sw ~net ~emit { request; catalogue_revision; owner } =
   let { scenario_source; scenario; runtime_ids; source_revision; source_path = _ } = request in
   let identity = Build_identity.current () in
   let run_id, admission_owner, started_at = match owner with
     | Standalone -> identity.runtime_instance_id, "standalone", identity.started_at
-    | Workspace_server -> Random_id.uuid_v7 (), "workspace_server", Types_core.now_iso ()
+    | Workspace_server id -> Runtime_sample_receipt.id_to_string id, "workspace_server", Types_core.now_iso ()
   in
   emit (`Assoc
     [ "kind", `String "manifest"

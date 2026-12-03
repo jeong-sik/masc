@@ -4950,6 +4950,11 @@
  (libraries masc_test_deps eio eio_main eio.mock yojson))
 
 (test
+ (name test_runtime_sample_receipt)
+ (modules test_runtime_sample_receipt)
+ (libraries masc_test_deps))
+
+(test
  (name test_runtime_setup_spec)
  (modules test_runtime_setup_spec)
  (libraries alcotest otoml unix yojson masc.agent_core masc.agent_core.llm_provider masc.runtime masc.string_util)

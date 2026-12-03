@@ -451,7 +451,7 @@ export function pianoRoll(container, palette, actions) {
       const nearest = nearby.find((n) => n.i === state.selected) ?? nearby.sort((a, b) => a.dx - b.dx)[0]
       if (nearest) {
         actions.select(nearest.i, false)
-        drag = { kind: 'velocity', id: e.pointerId }
+        drag = { ...p, kind: 'velocity', id: e.pointerId }
         canvas.setPointerCapture(e.pointerId)
       }
       return
@@ -472,12 +472,13 @@ export function pianoRoll(container, palette, actions) {
     const start = drag,
       p = point(e)
     drag = undefined
+    const moved = movedPointer(start.x, start.y, p.x, p.y)
     if (start.kind === 'velocity') {
-      actions.velocity(p.velocity)
+      actions.velocity(p.velocity, p.velocity !== start.velocity || moved)
       return
     }
     const delta = Math.round((p.time - start.time) / state.step) * state.step
-    if (delta || p.pitch !== start.pitch || movedPointer(start.x, start.y, p.x, p.y))
+    if (delta || p.pitch !== start.pitch || moved)
       actions.dragNote(delta, p.pitch - start.pitch)
   }
   canvas.onpointercancel = (e) => {

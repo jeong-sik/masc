@@ -519,13 +519,7 @@ export function mountStudio(host, bridge) {
         placeEntry(Math.max(0, at.tick + dt), clamp(at.pitch + dp, 0, 127), at.velocity)
       }
     },
-    dragNote: (dt, dp) => {
-      const n = track()?.notes[selected]
-      if (busy || !n) return
-      const reason = writable() ? moveNote(n, dt, dp) : 'read_only'
-      const outcome = reason === 'draft_changed' ? 'ok' : reason === 'invalid_edit' ? 'error' : 'ignored'
-      diagnostic('note_drag', outcome, reason)
-    },
+    dragNote: (dt, dp) => finishNoteDrag(note => moveNote(note, dt, dp)),
     enter: () => ui.insert.click(),
     rest: enterRest,
     tie: tieNotes,
@@ -536,7 +530,8 @@ export function mountStudio(host, bridge) {
       placeEntry(at.tick, pitch, at.velocity)
       void previewNote({ pitch, velocity: at.velocity })
     },
-    velocity: (value) => {
+    velocity: (value, dragged) => {
+      if (dragged) return finishNoteDrag(note => applyNoteChange(note, { velocity: value }))
       const n = track()?.notes[selected]
       if (n && writable()) editNote({ ...n, velocity: value })
     },
@@ -644,10 +639,19 @@ export function mountStudio(host, bridge) {
     else entry = null
     void previewNote(n)
   }
+  function finishNoteDrag(edit) {
+    const note = track()?.notes[selected]
+    if (busy || !note) return
+    const reason = writable() ? edit(note) : 'read_only'
+    const outcome = reason === 'draft_changed' ? 'ok' : reason === 'invalid_edit' ? 'error' : 'ignored'
+    diagnostic('note_drag', outcome, reason)
+  }
+  function applyNoteChange(note, values) {
+    if (Object.keys(values).every(key => values[key] === note[key])) return 'unchanged'
+    return editNote({ ...note, ...values }) ? 'draft_changed' : 'invalid_edit'
+  }
   function moveNote(note, dt, dp) {
-    const tick = Math.max(0, note.tick + dt), pitch = clamp(note.pitch + dp, 0, 127)
-    if (tick === note.tick && pitch === note.pitch) return 'unchanged'
-    return editNote({ ...note, tick, pitch }) ? 'draft_changed' : 'invalid_edit'
+    return applyNoteChange(note, { tick: Math.max(0, note.tick + dt), pitch: clamp(note.pitch + dp, 0, 127) })
   }
   function editNote(n) {
     if (!busy && selected >= 0 && writable()) {

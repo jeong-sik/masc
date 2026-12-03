@@ -314,6 +314,29 @@ it('records read-only and unsupported gestures while leaving the browser context
   ])
 })
 
+it('reports velocity handle drags and keeps a click-to-set distinct from a drag', async () => {
+  const record = vi.fn(async (_event: string, _outcome: string, _reason: string) => {})
+  const { roll, field } = await editor(source, record)
+  pointer(roll, 'pointerdown', 64, 301)
+  pointer(roll, 'pointerup', 64, 301)
+  expect(field('velocity').value).toBe('78')
+  pointer(roll, 'pointerdown', 64, 301)
+  pointer(roll, 'pointerup', 80, 301)
+  pointer(roll, 'pointerdown', 64, 301)
+  pointer(roll, 'pointerup', 64, 291)
+  expect(field('velocity').value).toBe('107')
+  await vi.waitFor(() => expect(record.mock.calls).toEqual([
+    ['note_drag', 'ignored', 'unchanged'], ['note_drag', 'ok', 'draft_changed'],
+  ]))
+  close?.()
+  const gp = await editor({ ...source, kind: 'gp' }, record)
+  pointer(gp.roll, 'pointerdown', 64, 301)
+  pointer(gp.roll, 'pointerup', 64, 291)
+  await vi.waitFor(() => expect(record.mock.calls.at(-1)).toEqual(['note_drag', 'ignored', 'read_only']))
+  expect(gp.field('velocity').value).toBe('85')
+  expect(gp.field('save').disabled).toBe(true)
+})
+
 it('preserves the CPR error and save conflict when Lane diagnostics cannot be written', async () => {
   const { clickNote, command, key, field } = await editor()
   command.mockImplementation(async request => {

@@ -3853,6 +3853,67 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
   Alcotest.(check (option string)) "account keyring_host" (Some "keyring_host") recp.account;
   Alcotest.(check (option string)) "account_ref None" None recp.account_ref
 
+(* The shapes Runtime_account_removal_setup.preview answers with. *)
+let test_account_removal_preview_codec () =
+  let removable =
+    expect_ok "removable preview"
+      (Wire_runtime.decode_account_removal_preview
+         (parse_json
+            {|{"integration_id":"claude-2","revision":"rev-1","state":"removable",
+               "changes":[
+                 {"kind":"table","path":"providers.claude-2"},
+                 {"kind":"lane_candidate","lane":"fast","runtime":"rt-c2"},
+                 {"kind":"exact_lane_slot","lane":"quiz","runtime":"rt-c2"},
+                 {"kind":"media_override","key":"vision_reader","runtime":"rt-c2"},
+                 {"kind":"assignment","keeper":"nick","runtime":"rt-c2"}],
+               "login_store":null}|}))
+  in
+  Alcotest.(check string) "integration" "claude-2" removable.removal_integration_id;
+  Alcotest.(check string) "revision" "rev-1" removable.removal_revision;
+  (match removable.removal_state with
+   | Wire_runtime.Removal_removable { changes; login_store } ->
+       Alcotest.(check int) "every change kind" 5 (List.length changes);
+       Alcotest.(check bool) "kinds in order" true
+         (match changes with
+          | [ Wire_runtime.Removal_table "providers.claude-2";
+              Wire_runtime.Removal_lane_candidate { lane = "fast"; runtime = "rt-c2" };
+              Wire_runtime.Removal_exact_lane_slot { lane = "quiz"; runtime = "rt-c2" };
+              Wire_runtime.Removal_media_override { key = "vision_reader"; runtime = "rt-c2" };
+              Wire_runtime.Removal_assignment { keeper = "nick"; runtime = "rt-c2" } ] -> true
+          | _ -> false);
+       Alcotest.(check (option string)) "inherited home has no login store" None login_store
+   | Wire_runtime.Removal_refused _ -> Alcotest.fail "expected a removable preview");
+  let refused =
+    expect_ok "refused preview"
+      (Wire_runtime.decode_account_removal_preview
+         (parse_json
+            {|{"integration_id":"claude-2","revision":"rev-1","state":"refused",
+               "reason":"runtime.default is rt-c2"}|}))
+  in
+  (match refused.removal_state with
+   | Wire_runtime.Removal_refused reason ->
+       Alcotest.(check string) "reason" "runtime.default is rt-c2" reason
+   | Wire_runtime.Removal_removable _ -> Alcotest.fail "expected a refused preview");
+  ignore
+    (expect_err "an unknown state"
+       (Wire_runtime.decode_account_removal_preview
+          (parse_json {|{"integration_id":"a","revision":"r","state":"maybe"}|})));
+  ignore
+    (expect_err "an unknown change kind"
+       (Wire_runtime.decode_account_removal_preview
+          (parse_json
+             {|{"integration_id":"a","revision":"r","state":"removable",
+                "changes":[{"kind":"secret"}],"login_store":null}|})));
+  ignore
+    (expect_err "no revision"
+       (Wire_runtime.decode_account_removal_preview
+          (parse_json {|{"integration_id":"a","state":"refused","reason":"x"}|})));
+  Alcotest.(check string) "preview body" {|{"integration_id":"claude-2"}|}
+    (Yojson.Safe.to_string (Wire_runtime.encode_account_removal_preview ~integration_id:"claude-2"));
+  Alcotest.(check string) "remove body" {|{"integration_id":"claude-2","revision":"rev-1"}|}
+    (Yojson.Safe.to_string
+       (Wire_runtime.encode_account_remove ~integration_id:"claude-2" ~revision:"rev-1"))
+
 let test_chat_queue_pages () =
   let page = parse_json
       {|{"state":"Queued","operations":[{"operation_id":"op-x","sequence":"101","state":"Queued","input":{"message":"hello"}}]}|} in
@@ -10205,6 +10266,8 @@ let () =
             test_p1_7_wire_fleet_offline_vs_failing_ssot;
           Alcotest.test_case "Memory OS internals, effort labels, capability keys & setup codecs" `Quick
             test_tui_memory_os_and_runtime_setup_codecs;
+          Alcotest.test_case "Account removal preview codec" `Quick
+            test_account_removal_preview_codec;
           Alcotest.test_case "Keeper memory facts, activity (8 kinds) & v19 health fleet codecs" `Quick
             test_keeper_memory_facts_activity_and_health_decoders;
           Alcotest.test_case "Feature Wave 1: Artifacts, Browser clients/tabs, Lane Addons & observer routing" `Quick

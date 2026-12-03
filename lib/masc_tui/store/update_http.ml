@@ -5678,7 +5678,7 @@ let apply_http_reply ~now (m : Model.t) reply =
             String.equal removal_scope_id scope_id
         | Some
             {
-              removal_phase = Account_store.Removal_read _ | Account_store.Removal_removing _;
+              removal_phase = (Account_store.Removal_read _ | Account_store.Removal_removing _);
               _;
             }
         | None ->

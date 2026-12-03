@@ -20,7 +20,6 @@ val batch_member : Sqlite3.stmt ->
 val retained_batch_input : Sqlite3.stmt -> (Yojson.Safe.t, Keeper_chat_sqlite.Store_error.t) result
 
 val scope_key : Keeper_execution_scope_id.t -> string
-val canonical_json : string -> Yojson.Safe.t -> (string, Keeper_chat_sqlite.Store_error.t) result
 val json_of_stored : string -> string -> (Yojson.Safe.t, Keeper_chat_sqlite.Store_error.t) result
 val float_option : Sqlite3.stmt -> int -> float option
 val required_option : string -> 'a option -> ('a, Keeper_chat_sqlite.Store_error.t) result

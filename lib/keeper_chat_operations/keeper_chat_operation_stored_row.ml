@@ -7,11 +7,6 @@ open Result.Syntax
 
 let scope_key id = Yojson.Safe.to_string (Keeper_execution_scope_id.to_json id)
 
-let canonical_json field value =
-  Operation.canonical_json_string value
-  |> Result.map_error (fun detail -> Invalid_input (field ^ ": " ^ detail))
-;;
-
 let validate_digest field value =
   if String_util.is_lowercase_sha256_hex value
   then Ok value

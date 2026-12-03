@@ -5,7 +5,8 @@ optionally path/glob/type). To list a directory, read a file, or run \
 git status/log/diff, use the Execute tool (e.g. \
 argv=['ls','-la','<path>']). Patterns match within a single line; a \
 literal newline in `pattern` is rejected. To match across lines, run \
-`rg -U` through the Execute tool."""
+`rg -U` through the Execute tool. endpoint searches this Keeper's folder on \
+another SSH endpoint the operator registered, for this one call."""
 
 [[params]]
 name = "pattern"
@@ -33,3 +34,9 @@ description = "Ripgrep file-type filter, e.g. 'ml', 'py'."
 name = "-i"
 type = "boolean"
 description = "Case-insensitive search."
+
+[[params]]
+name = "endpoint"
+type = "string"
+min_length = 1
+description = "Name of a registered SSH endpoint to search on for this one call. Omit to search in the Keeper's own sandbox. An unregistered name is refused before anything connects, and only a Keeper whose own sandbox is remote_ssh can name one."

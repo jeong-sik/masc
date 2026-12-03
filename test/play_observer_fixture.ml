@@ -90,7 +90,6 @@ let with_fixture env ?(ready = fun () -> true) fn =
     (fun () -> Eio.Switch.run (fun sw ->
       let authority = match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
         | Ok authority -> authority | Error `Malformed -> Alcotest.fail "fixture authority" in
-      let admit ~base_path:_ _request = Ok Masc_test_deps.auth_off_principal in
       let runtime : Transport.runtime =
         { base_path = workspace
         ; sw
@@ -112,10 +111,7 @@ let with_fixture env ?(ready = fun () -> true) fn =
         ; get_runtime_result = (fun () -> Ok runtime)
         ; get_base_path = (fun () -> workspace)
         ; get_server_state = (fun () -> Some state)
-        ; verify_mcp_auth = admit
-        ; verify_mcp_observer_stream_auth = admit
-        ; verify_operator_mcp_auth = admit
-        ; verify_seat_mcp_auth = admit
+        ; principal = Masc_test_deps.auth_off_principal
         } in
       let handler (gluten_reqd : Httpun.Reqd.t Gluten.Reqd.t) =
         let request = Httpun.Reqd.request gluten_reqd.Gluten.Reqd.reqd in

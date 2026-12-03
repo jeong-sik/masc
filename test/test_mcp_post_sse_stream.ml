@@ -68,14 +68,13 @@ let with_session f =
     (fun () -> f ~workspace ~session_id)
 ;;
 
-(* The POST route over [runtime], with every auth check admitting. *)
+(* The POST route over [runtime], serving an admitted caller. *)
 let post_handler ~workspace (runtime : Server_mcp_transport_http.runtime) =
   let authority =
     match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
     | Ok authority -> authority
     | Error `Malformed -> Alcotest.fail "fixture authority"
   in
-  let admit ~base_path:_ _request = Ok Masc_test_deps.auth_off_principal in
   let deps : Server_mcp_transport_http.deps =
     { get_origin = (fun _ -> "")
     ; cors_headers = (fun _ -> [])
@@ -84,10 +83,7 @@ let post_handler ~workspace (runtime : Server_mcp_transport_http.runtime) =
     ; get_runtime_result = (fun () -> Ok runtime)
     ; get_base_path = (fun () -> workspace)
     ; get_server_state = (fun () -> None)
-    ; verify_mcp_auth = admit
-    ; verify_mcp_observer_stream_auth = admit
-    ; verify_operator_mcp_auth = admit
-    ; verify_seat_mcp_auth = admit
+    ; principal = Masc_test_deps.auth_off_principal
     }
   in
   fun (gluten_reqd : Httpun.Reqd.t Gluten.Reqd.t) ->

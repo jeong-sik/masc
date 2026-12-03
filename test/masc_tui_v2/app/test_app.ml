@@ -343,6 +343,43 @@ let test_scheduler_backpressure_and_animation () =
   Alcotest.(check int) "frames_skipped_backpressure" 1
     (Frame_scheduler.telemetry s_skipped).frames_skipped_backpressure
 
+let test_scheduler_work_task_selection () =
+  let open Frame_scheduler in
+  let open Masc_tui_protocol.Wire_work in
+  let now = Clock.Mono.of_ns 1L in
+  let task id = { id; title = id; description = None; priority = 1; status = Todo;
+    goal_link = Unlinked; created_at = None; updated_at = None } in
+  let m = Model.initial ~auth_session:Rbac.admin_session () in
+  let work = Work_store.apply_planning ~observed_at:now
+      { goals = []; tasks = [task "first"; task "second"] } m.work in
+  let before = { m with nav = { m.nav with workspace = Nav.Work; pane_index = 0 };
+    work = { work with active_tab = Nav.Work_tasks } } in
+  let down = Msg.Key_event { key = Down; mods = Masc_tui_term.Input_decoder.no_mods } in
+  let after, _ = Update.step ~now before down in
+  Alcotest.(check (option string)) "next Task selected" (Some "second")
+    (Option.map (fun (t : task) -> t.id) (Work_store.selected_task after.work));
+  let record at = record_rendered ~now_ns:at ~render_us:0 ~diff_us:0
+      ~dirty_cells:1 ~bytes_emitted:8 in
+  let displayed = record 0L (create ()) in
+  let next ~behind s =
+    let (Next_deadline_ns deadline) = next_deadline ~now_ns:1L ~output_behind:behind s in
+    deadline
+  in
+  let deadline = Alcotest.(check (option int64)) in
+  let frame = App.mark_updated_frame ~before ~after down (mark_observation displayed)
+      |> mark_observation in
+  deadline "present the selected Task after draining inputs" (Some 1L) (next ~behind:false frame);
+  deadline "a busy writer delays selection" (Some (Int64.succ backpressure_retry_ns))
+    (next ~behind:true frame);
+  let presented = record 1L frame in
+  deadline "a selection alone schedules no further frame" None (next ~behind:false presented);
+  deadline "subsequent observations keep their cadence"
+    (Some (Int64.succ frame_interval_30fps_ns)) (next ~behind:false (mark_observation presented));
+  let at_end, _ = Update.step ~now after down in
+  let unchanged = App.mark_updated_frame ~before:after ~after:at_end down presented in
+  deadline "a boundary key keeps the interactive cadence"
+    (Some (Int64.succ frame_interval_60fps_ns)) (next ~behind:false unchanged)
+
 let test_scheduler_empty_diff_before_settlement () =
   let open Frame_scheduler in
   let record ~at ~bytes =
@@ -5486,6 +5523,8 @@ let () =
             `Quick test_scheduler_60fps_burst_and_0hz_idle;
           Alcotest.test_case "30 FPS animation & backpressure frame skip" `Quick
             test_scheduler_backpressure_and_animation;
+          Alcotest.test_case "Work Task selection presentation and backpressure" `Quick
+            test_scheduler_work_task_selection;
           Alcotest.test_case "empty diff before a settled update" `Quick
             test_scheduler_empty_diff_before_settlement;
         ] );

@@ -1,4 +1,5 @@
 type pace =
+  | Pace_immediate
   | Pace_interactive
   | Pace_animation
 
@@ -7,6 +8,7 @@ let frame_interval_30fps_ns = 33_333_333L
 let backpressure_retry_ns = 8_000_000L
 
 let interval_ns = function
+  | Pace_immediate -> 0L
   | Pace_interactive -> frame_interval_60fps_ns
   | Pace_animation -> frame_interval_30fps_ns
 
@@ -83,7 +85,9 @@ let create ?(window_capacity = 60) () =
 
 let faster_pace a b =
   match a, b with
-  | Pace_interactive, _ | _, Pace_interactive -> Pace_interactive
+  | Pace_immediate, _ | _, Pace_immediate -> Pace_immediate
+  | Pace_interactive, Pace_interactive
+  | Pace_interactive, Pace_animation | Pace_animation, Pace_interactive -> Pace_interactive
   | Pace_animation, Pace_animation -> Pace_animation
 
 let mark_dirty ?(pace = Pace_interactive) t =

@@ -553,7 +553,16 @@ let msg_pace = function
       Frame_scheduler.Pace_animation
 
 let mark_updated_frame ~(before : Model.t) ~(after : Model.t) msg scheduler =
+  let work_tasks (m : Model.t) =
+    Nav.equal_workspace m.nav.workspace Nav.Work
+    && Nav.equal_work_tab m.work.active_tab Nav.Work_tasks
+  in
   (match msg with
+   | Msg.Key_event _ when before.work.selected_index <> after.work.selected_index
+       && Epoch.equal before.epoch after.epoch && work_tasks before && work_tasks after
+       && Option.is_none after.nav.overlay
+       && Option.is_none (Model.active_inspector after) ->
+       Frame_scheduler.mark_dirty ~pace:Frame_scheduler.Pace_immediate scheduler
    | Msg.Http_reply { reply = Msg.Reply_keeper_row { keeper; started_at; result = Ok _; _ }; _ }
      when Nav.equal_workspace after.nav.workspace Nav.Keepers
           && Fleet_store.applied_keeper_row ~keeper ~started_at ~before:before.fleet after.fleet ->

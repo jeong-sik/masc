@@ -1,13 +1,15 @@
 (** Pure monotonic frame-pacing state machine and rolling frame telemetry.
 
-    Drives 60 FPS (~16.67 ms) bursts during typing/streaming, 30 FPS (~33.33 ms)
-    cadence during animations/passive updates, backpressure frame-skipping when
-    {!Masc_tui_term.Terminal_out.behind} holds, and pure **0 Hz sleep**
-    ([Next_deadline_ns None]) with 0% CPU when the UI is idle. *)
+    Presents a local Work Task selection at the end of the current input batch.
+    Other interactive updates run at 60 FPS and animations at 30 FPS.
+    The scheduler skips frames while {!Masc_tui_term.Terminal_out.behind} holds
+    and sleeps without a frame timer when the UI is idle. *)
 
 type pace =
+  | Pace_immediate
+      (** A changed selection is ready as soon as stdout is free. *)
   | Pace_interactive
-      (** 60 FPS (~16.67 ms): keystrokes, scrolling, resize, active chat stream. *)
+      (** 60 FPS (~16.67 ms): typing, scrolling, resize, active chat stream. *)
   | Pace_animation
       (** 30 FPS (~33.33 ms): passive SSE updates, indicators, subtle transitions. *)
 
@@ -53,9 +55,8 @@ val create : ?window_capacity:int -> unit -> t
     [window_capacity] bounds the rolling telemetry window (default [60]). *)
 
 val mark_dirty : ?pace:pace -> t -> t
-(** Mark the framebuffer dirty. Defaults to {!Pace_interactive}; if already
-    dirty at {!Pace_interactive}, marking with {!Pace_animation} preserves the
-    faster interactive pace for the current frame. *)
+(** Mark the framebuffer dirty. Defaults to {!Pace_interactive}. The fastest
+    pending pace applies to the current frame. *)
 
 val mark_observation : t -> t
 (** Mark a settled observation for display. An empty background diff leaves

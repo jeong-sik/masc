@@ -998,7 +998,8 @@ let make_hooks
              ?turn:invocation_turn ?keeper_turn_id:tctx.keeper_turn_id
              ?task_id:tctx.task_id
              ?sandbox_profile:tctx.sandbox_profile
-             ?endpoint:(Keeper_tool_call_endpoint.named_by_logged_call ~tool_name input)
+             ?endpoint:(Keeper_tool_call_endpoint.named_by_logged_call ~base_path:config.base_path
+                          ~keeper_name:(!meta_ref).name ~tool_name input)
              ?sandbox_root:tctx.sandbox_root
              ?sandbox_roots:tctx.sandbox_roots
              ?network_mode:tctx.network_mode
@@ -1062,7 +1063,8 @@ let make_hooks
                ~input:safe_input
                ~duration_ms
                ?error:(if outcome = Tool_result.Ok then None else Some safe_output)
-               ?endpoint:(Keeper_tool_call_endpoint.named_by_logged_call ~tool_name input)
+               ?endpoint:(Keeper_tool_call_endpoint.named_by_logged_call ~base_path:config.base_path
+                          ~keeper_name:(!meta_ref).name ~tool_name input)
                ()
            in
            let now = Time_compat.now () in
@@ -1249,7 +1251,8 @@ let make_hooks
                ~answer_source_ids:tctx.answer_source_ids
                ?keeper_turn_id:tctx.keeper_turn_id
                ?task_id:tctx.task_id
-               ?endpoint:(Keeper_tool_call_endpoint.named_by_logged_call ~tool_name input)
+               ?endpoint:(Keeper_tool_call_endpoint.named_by_logged_call ~base_path:config.base_path
+                            ~keeper_name:meta.name ~tool_name input)
                ~result_bytes:(String.length error)
                ~on_committed:(fun () ->
                  log_committed := true;

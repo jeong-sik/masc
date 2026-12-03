@@ -34,11 +34,11 @@ type read_route =
         (** [None] is a shared Docker tree, or a microVM whose endpoint the
             read backend finds. *)
   ; named : string option
-        (** The endpoint the call named, when it named one. That endpoint
-            holds its own copy of the Keeper's folder, so a file read there
-            is not the file of the same name in the Keeper's workspace. A
-            call that spells out the Keeper's own endpoint is treated the
-            same: whether a name is the Keeper's own is not asked here. *)
+        (** The other endpoint the call named. That endpoint holds its own
+            copy of the Keeper's folder, so a file read there is not the file
+            of the same name in the Keeper's workspace. [None] when the call
+            named nothing or spelled out the Keeper's own endpoint
+            ({!Keeper_sandbox_ssh.is_own_endpoint}). *)
   }
 
 val read_route :
@@ -57,8 +57,8 @@ type write_route =
   { endpoint : Keeper_sandbox_remote.t
         (** Created and, when preflight is enabled, checked for writing. *)
   ; named : string option
-        (** The endpoint the call named, when it named one. A file written
-            there is not the file of the same name in the Keeper's
+        (** The other endpoint the call named, as in {!read_route}. A file
+            written there is not the file of the same name in the Keeper's
             workspace. *)
   }
 
@@ -84,10 +84,14 @@ val host_tree_write :
     call that names one is refused with the refusal {!resolve} gives a
     Keeper whose sandbox is not [remote_ssh]. *)
 
-val named_by_logged_call : tool_name:string -> Yojson.Safe.t -> string option
-(** The registered endpoint a logged call named, for a record of that call.
-    [Some] only when [tool_name] is a tool whose handler settles [endpoint]
-    for its own call (Execute, Read, Grep, Edit, Write) and the input names
-    one; another tool's [endpoint] key means something else and is not read.
-    A record with [Some] is about the copy of the Keeper's tree that endpoint
-    holds, not about the Keeper's workspace. *)
+val named_by_logged_call :
+  base_path:string -> keeper_name:string -> tool_name:string -> Yojson.Safe.t -> string option
+(** The other endpoint a logged call named, for a record of that call.
+    [Some] only when [tool_name] resolves, the way a tool call does
+    ({!Keeper_tool_descriptor_resolution.descriptor_for_tool_name}), to a
+    tool whose handler settles [endpoint] for its own call (Execute, Read,
+    Grep, Edit, Write) and the input names an endpoint that is not the
+    Keeper's own; another tool's [endpoint] key means something else and is
+    not read. A record with [Some] is about the copy of the Keeper's tree
+    that endpoint holds, not about the Keeper's workspace. The name is the
+    one the call gave: a call the handler then refused still named it. *)

@@ -46,6 +46,14 @@ let resolve ~(config : Workspace.config) ~(meta : keeper_meta) ~requested =
   | (Docker | Micro_vm), Some requested -> Error (requires_remote_ssh ~meta requested)
 ;;
 
+(* A call that spells out the Keeper's own endpoint runs where a call that
+   names nothing runs, so it names no other endpoint. *)
+let another_endpoint ~base_path ~keeper_name = function
+  | None -> None
+  | Some name ->
+    if Keeper_sandbox_ssh.is_own_endpoint ~base_path ~keeper_name name then None else Some name
+;;
+
 type read_route =
   { authority : Keeper_sandbox_remote_lane.read_authority option
   ; named : string option
@@ -66,11 +74,14 @@ let read_route ~config ~meta ~args captured =
       }
   | None, _ ->
     let* declaration = resolve ~config ~meta ~requested in
+    let named =
+      another_endpoint ~base_path:config.base_path ~keeper_name:meta.name requested
+    in
     (match declaration with
-     | None -> Ok { authority = None; named = requested }
+     | None -> Ok { authority = None; named }
      | Some declaration ->
        Keeper_sandbox_remote_lane.ssh_read_authority ~config ~meta declaration
-       |> Result.map (fun authority -> { authority = Some authority; named = requested })
+       |> Result.map (fun authority -> { authority = Some authority; named })
        |> Result.map_error (fun detail ->
          { class_ = Tool_result.Dependency_unavailable; detail }))
 ;;
@@ -111,7 +122,10 @@ let write_route ?turn_sandbox_factory ?approved_endpoint_matches ~(config : Work
       let cwd = Keeper_sandbox.host_root_abs_of_meta ~config meta in
       unavailable (Keeper_sandbox_remote_lane.endpoint ?turn_sandbox_factory ~config ~meta ~cwd ())
   in
-  Ok { endpoint; named = requested }
+  Ok
+    { endpoint
+    ; named = another_endpoint ~base_path:config.base_path ~keeper_name:meta.name requested
+    }
 ;;
 
 let host_tree_write ~(meta : keeper_meta) ~args =
@@ -193,16 +207,11 @@ let handler_settles_endpoint = function
   | Descriptor.Tool_receipt_wait -> false
 ;;
 
-let named_by_logged_call ~tool_name input =
-  let descriptor =
-    match Descriptor.descriptors_for_internal tool_name with
-    | descriptor :: _ -> Some descriptor
-    | [] -> Descriptor.find_public tool_name
-  in
-  match descriptor with
+let named_by_logged_call ~base_path ~keeper_name ~tool_name input =
+  match Keeper_tool_descriptor_resolution.descriptor_for_tool_name tool_name with
   | Some descriptor when handler_settles_endpoint descriptor.Descriptor.runtime_handler ->
     (match requested input with
-     | Ok named -> named
+     | Ok named -> another_endpoint ~base_path ~keeper_name named
      (* The handler refuses a malformed [endpoint] before it reaches
         anything, so that call named none. *)
      | Error (_ : string) -> None)

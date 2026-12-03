@@ -23,7 +23,7 @@ val store_error : Http_reqd.t -> Keeper_memory_postcard_store.error -> unit
 val with_authorized : Http_reqd.t -> reauthorize -> (Auth_gate.authenticated -> Authz_state.t -> unit) -> unit
 val in_progress : string * string * string * string -> bool
 val source_error : Http_reqd.t -> claim_refusal -> unit
-val generate : render:renderer -> reauthorize:reauthorize -> base_path:string -> keeper:string ->
+val generate : kind:[ `Postcard | `Scene ] -> render:renderer -> reauthorize:reauthorize -> base_path:string -> keeper:string ->
   source_id:string -> current:(unit -> (string, claim_refusal) result) ->
   completed:((Keeper_memory_postcard_store.inventory, Keeper_memory_postcard_store.error) result -> unit) ->
   Http_reqd.t -> Keeper_memory_postcard_store.t -> string -> unit

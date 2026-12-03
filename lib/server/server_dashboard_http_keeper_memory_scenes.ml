@@ -228,7 +228,7 @@ let handle_post ?(now = Time_compat.now) ?render ~reauthorize state reqd target 
             let completed = function
               | Ok _ -> descriptor ~now ~moment reqd "ready" source
               | Error e -> Shared.store_error reqd e in
-            Shared.generate ~render:(Option.value render ~default:configured) ~reauthorize
+            Shared.generate ~kind:`Scene ~render:(Option.value render ~default:configured) ~reauthorize
               ~base_path:config.base_path ~keeper:target.keeper ~source_id:revision
               ~current ~completed reqd store version_id))
       | Ok _ -> Shared.error reqd `Bad_request "invalid_revision"

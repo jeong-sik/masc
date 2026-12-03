@@ -11671,6 +11671,16 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
     (shows again = shows visible &&
      not (List.exists (function Cmd.Http_get {req = Cmd.Get_memory_scene_image _; _} -> true | _ -> false) (Cmd.flatten same_reads)));
   let next = {edition with revision = String.make 64 'b'; moment_ms = edition.moment_ms + 1000} in
+  let transient = Msg.Http_error {status = 503; body = {|{"error":"generator_temporarily_unavailable"}|}; api_error = None} in
+  let waiting, immediate = reply painting (Msg.Reply_memory_scene (pinned, Error transient)) in
+  let _, before_due = Update.step ~now:(Clock.Mono.after_ms t1 999) waiting (Msg.Tick {wall_unix = 0.}) in
+  let retrying, at_due = Update.step ~now:(Clock.Mono.after_ms t1 1000) waiting (Msg.Tick {wall_unix = 0.}) in
+  let new_visit = Option.get (read_scene at_due) in
+  let _, retry = reply retrying (Msg.Reply_memory_scene (new_visit, Ok (Wire_wardrobe.Scene_missing next))) in
+  Alcotest.(check bool) "a pre-dispatch refusal keeps the next scheduled capture and sends its new revision" true
+    (not (posts immediate) && read_scene before_due = None && new_visit.moment = None
+     && List.exists (function Cmd.Http_post {req = Cmd.Post_memory_scene (held, rev); _} ->
+          held.moment = Some next.moment_ms && rev = next.revision | _ -> false) (Cmd.flatten retry));
   let _, early = Update.step ~now:(Clock.Mono.after_ms t1 999) again (Msg.Tick {wall_unix = 0.}) in
   Alcotest.(check bool) "display ticks do not ask the painter before the next server boundary" true (read_scene early = None);
   let roll, at_boundary = Update.step ~now:(Clock.Mono.after_ms t1 1000) again (Msg.Tick {wall_unix = 0.}) in

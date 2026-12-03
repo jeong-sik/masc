@@ -580,14 +580,17 @@ supports-image-output = %b
   let other_claim = "I polished the obsidian lens in the observatory." in
   Masc_test_rbac_fixture.register_operator_keeper fx other_keeper;
   remember other_keeper other_claim;
-  let draw ?(name = keeper_name) ?(moment = first_moment) ?(ambiguous = false) revision during =
+  let draw ?(name = keeper_name) ?(moment = first_moment) ?(ambiguous = false) ?before_send_failure revision during =
     let target = Option.get (Scenes.route (room name)) in
     let render ~authority:_ ~base_path:_ ~keeper ~reserve_dispatch ~read_claim () =
       match reserve_dispatch () with
       | Error reason -> Error (Keeper_generate_image.Dispatch_refused reason)
       | Ok () ->
-        match read_claim () with
-        | Error reason -> Error (Keeper_generate_image.Memory_read_refused reason)
+        let claim = match before_send_failure with
+          | Some reason -> during (); Error reason
+          | None -> Result.map_error (fun e -> Keeper_generate_image.Memory_read_refused e) (read_claim ()) in
+        match claim with
+        | Error reason -> Error reason
         | Ok claim ->
           check string "render for the requested Keeper" name keeper;
           let brief = Yojson.Safe.from_string claim in
@@ -612,6 +615,15 @@ supports-image-output = %b
       ("POST " ^ path ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nContent-Length: 0\r\n\r\n")
   in
   clock := midnight -. 0.25;
+  List.iter (fun refusal ->
+    unavailable "generator_temporarily_unavailable" (draw ~before_send_failure:refusal revision Fun.id);
+    check string "a definite failure before sending releases the edition" "missing" (field (metadata ()) "state"))
+    [Keeper_generate_image.Generator_unavailable; Provider_not_dispatched];
+  unavailable "generator_unavailable"
+    (draw ~before_send_failure:Keeper_generate_image.Generator_unavailable revision
+       (fun () -> configure ~image_output:false));
+  configure ~image_output:true;
+  check int "no provider dispatch while temporarily unavailable" 0 !calls;
   let status, raw = draw revision (fun () ->
     clock := midnight +. 1.;
     check string "another view sees the active draw" "in_progress" (field (metadata ()) "state");

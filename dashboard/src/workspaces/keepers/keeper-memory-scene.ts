@@ -36,6 +36,8 @@ function failure(error: ApiError): View {
     case 'generator_unavailable':
     case 'personal_generator_unavailable':
       return { kind: 'unavailable', message: '이 Keeper가 사용할 수 있는 이미지 생성 모델이 없습니다.' }
+    case 'generator_temporarily_unavailable':
+      return { kind: 'error', message: '이미지 생성 모델이 잠시 요청을 받을 수 없습니다.' }
     case 'provider_account_busy':
       return { kind: 'error', message: '이미지 생성 계정이 사용 중입니다.' }
     case 'invalid_generated_image':

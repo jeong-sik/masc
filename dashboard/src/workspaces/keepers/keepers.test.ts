@@ -890,6 +890,40 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }
     })
 
+  it('captures the next quarter after a configured model temporarily refuses dispatch', async () => {
+    vi.useFakeTimers()
+    const quarter = Date.UTC(2026, 0, 2, 9, 15)
+    vi.setSystemTime(quarter - 1000)
+    const keeper = makeRosterKeeper()
+    const writes: number[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (!url.pathname.endsWith('/memory-scenes/chapel')) return Response.json({})
+      const moment = Number(url.searchParams.get('moment') ?? Date.now())
+      const post = init?.method === 'POST'
+      if (post) {
+        writes.push(moment)
+        if (writes.length === 1) return Response.json({ error: 'generator_temporarily_unavailable' }, { status: 503 })
+      }
+      return Response.json({ state: post ? 'ready' : 'missing', revision: moment.toString(16).padStart(64, '0'),
+        moment, source_revision: 'f'.repeat(64), refresh_after_ms: 900000 - moment % 900000 })
+    }))
+    const tab = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
+    const flush = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+    try {
+      fireEvent.click(tab.getByRole('button', { name: '예배당' }))
+      await flush(999)
+      expect(tab.getByText('이미지 생성 모델이 잠시 요청을 받을 수 없습니다.').getAttribute('role')).toBe('alert')
+      expect(writes).toEqual([quarter - 1000])
+      await flush(1)
+      expect(writes).toEqual([quarter - 1000, quarter])
+      expect(tab.getByRole('img', { name: `${keeper.name} · 예배당` }).getAttribute('src')).toContain('moment=' + quarter)
+    } finally {
+      tab.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps empty or uncertain memory scenes from dispatching a drawing on refresh', async () => {
     const keeper = makeRosterKeeper()
     const revision = 'c'.repeat(64)

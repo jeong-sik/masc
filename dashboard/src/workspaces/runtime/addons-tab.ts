@@ -36,6 +36,7 @@ import {
   expectWireRecord,
 } from '../../lib/wire-decode'
 import { pushShellToast } from '../../shell/shell-state'
+import { AddonConfigurationPanel, decodeLaneAddonConfiguration } from './addon-configuration'
 import { actionSchemaOf, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
 import { isActiveMusicLane, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
 import { MachineSpectator, machineStreamSources, type MachineStreamSource } from './machine-spectator'
@@ -55,6 +56,7 @@ function decodeLaneAddonsPayload(raw: unknown): LaneAddonsPayload {
   const rec = expectWireRecord(raw, ctx)
   return {
     ...(rec as unknown as LaneAddonsPayload),
+    configuration: decodeLaneAddonConfiguration(rec.configuration, ctx),
     instances: expectOptionalRecordArrayField<LaneAddonInstanceRow>(rec, 'instances', ctx),
     rows: expectOptionalRecordArrayField<Record<string, unknown>>(rec, 'rows', ctx),
     coverage: expectOptionalRecordArrayField<Record<string, unknown>>(rec, 'coverage', ctx),
@@ -563,6 +565,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
           <${RefreshButton} onRefresh=${() => loadAddons('manual')} />
         </div>
       </div>
+
+      ${addonsObs.kind === 'value' && html`<${AddonConfigurationPanel} configuration=${addonsObs.data.configuration} />`}
 
       <section class="wka-card" aria-label="Machine 스트림" tabIndex=${-1} ref=${spectatorPanel}>
         <div class="wka-h" style=${{ flexWrap: 'wrap' }}>

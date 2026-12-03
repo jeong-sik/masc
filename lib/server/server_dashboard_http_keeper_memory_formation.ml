@@ -278,10 +278,18 @@ let verify_automatic_capture ~config ~keeper ~turn_ref ~index =
     if index <> message_offset + digest.captured_message_index then Error Not_found
     else
       let* message = read_captured_message ~config ~keeper ~turn_ref ~index manifest in
-      (match message with
-       | { role = User; origin = Outside_context; name = None; tool_call_id = None
-         ; metadata = []; content = [ Text _ ] } -> Ok digest
-       | _ -> Error Not_found)
+      (match message.role, message.origin, message.content with
+       | User, Outside_context, [ Text _ ] ->
+         if message.name = None && message.tool_call_id = None && message.metadata = []
+         then Ok digest
+         else Error Not_found
+       | (Assistant | System | Tool), _, _
+       | User, (Conversation | System_context | Historical_system_context
+               | Recovery_instruction | Tool_result_followup | Agent_instruction), _
+       | User, Outside_context, ([] | _ :: _ :: _)
+       | User, Outside_context,
+         [ (Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _ | ToolResult _
+           | ToolReference _ | Image _ | Document _ | Audio _) ] -> Error Not_found)
   | None, _ | Some _, None -> Error Not_found
 ;;
 

@@ -382,24 +382,31 @@ let test_a_load_refuses_what_it_cannot_prove () =
 ;;
 
 (* A message is encoded once in the process: a plan made through another
-   memo answers with the records already decoded for those messages. Loaded
-   records are not taken as encoded: the first save through a memo the load
-   did not fill encodes them, and the next one does not. *)
+   memo writes the bytes already encoded for those messages, the same
+   strings. Loaded records are not taken as encoded: the first save through
+   a memo the load did not fill encodes them, and the next one does not. A
+   plan that continues the turn writes each message as an object of its own,
+   so its objects show the bytes. *)
 let test_a_value_is_encoded_once () =
+  let message_bytes (plan : O.plan) =
+    List.map
+      (fun (digest : O.digest) -> List.assoc digest plan.objects)
+      plan.head.history.open_messages
+  in
   let messages = turn 1 @ turn 2 in
-  let first = plan_ok (O.create_memo ()) O.Turn_closes (checkpoint messages) in
+  let first = plan_ok (O.create_memo ()) O.Turn_continues (checkpoint messages) in
   let second = plan_ok (O.create_memo ()) O.Turn_continues (checkpoint messages) in
-  Alcotest.(check bool) "another memo's plan decodes to the same records" true
-    (List.for_all2 ( == ) first.decoded.messages second.decoded.messages);
+  Alcotest.(check bool) "another memo's plan writes the same strings" true
+    (List.for_all2 ( == ) (message_bytes first) (message_bytes second));
   let store = store () in
   write store first;
   let loaded = load_ok store first in
-  let again = plan_ok (O.create_memo ()) O.Turn_closes loaded in
+  let again = plan_ok (O.create_memo ()) O.Turn_continues loaded in
   Alcotest.(check bool) "a loaded record is encoded before its bytes are kept" true
-    (List.for_all2 ( != ) loaded.messages again.decoded.messages);
+    (List.for_all2 ( != ) (message_bytes first) (message_bytes again));
   let third = plan_ok (O.create_memo ()) O.Turn_continues loaded in
   Alcotest.(check bool) "and encoded once" true
-    (List.for_all2 ( == ) again.decoded.messages third.decoded.messages)
+    (List.for_all2 ( == ) (message_bytes again) (message_bytes third))
 ;;
 
 (* A store can hold a message as other bytes than this build's encoder
@@ -602,7 +609,7 @@ let test_a_memo_gives_the_plan_a_fresh_memo_gives () =
             (match O.load memo ~read_object:(read store) head with
              | Ok loaded -> loaded.messages
              | Error error -> Alcotest.fail (O.load_error_to_string error)))
-        else planned.decoded.messages
+        else messages
       in
       step (index + 1) (Some planned.head) messages)
   in
@@ -619,7 +626,7 @@ let close_turns ~store ~memo count =
       let messages = messages @ turn index in
       let plan = plan_ok ?previous memo O.Turn_closes (checkpoint messages) in
       write store plan;
-      close (index + 1) (Some plan.head) plan.decoded.messages (plan :: plans))
+      close (index + 1) (Some plan.head) messages (plan :: plans))
   in
   close 1 None [] []
 ;;
@@ -937,20 +944,12 @@ let test_a_written_memo_releases_omitted_source_fields () =
     (Weak.check payload_witness 0);
   ignore (Sys.opaque_identity !source);
   source := None;
-  for _ = 1 to 8 do
-    (match O.content_digest memo plan.decoded with
-     | Ok _ -> ()
-     | Error error -> Alcotest.fail (Error.to_string error));
-    Gc.full_major ()
-  done;
+  collect ();
   Alcotest.(check bool) "the written memo releases its original message" false
     (Weak.check message_witness 0);
   Alcotest.(check bool) "the written memo releases JSON the writer omitted" false
     (Weak.check payload_witness 0);
-  let next = plan_ok memo ~previous:plan.head O.Turn_closes plan.decoded in
-  Alcotest.(check string) "the decoded history still writes the same head"
-    plan.head_bytes next.head_bytes;
-  ignore (Sys.opaque_identity (memo, plan, next))
+  ignore (Sys.opaque_identity (memo, plan))
 ;;
 
 let header_fixture () =

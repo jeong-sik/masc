@@ -235,11 +235,7 @@ type entry =
 
    A message is found by identity, as in [Checkpoint_codec]'s memo: value
    equality takes [0.0] and [-0.0] for one key and the bytes are durable. An
-   entry is found under two objects: the message it was encoded from, and the
-   record its bytes decode to, which is what a Keeper's lineage holds after a
-   save ([plan.decoded]). Each has a table of its own: the two have one
-   hash unless the wire drops something the hash reads, and a table holds
-   one message per hash.
+   entry is found under the message it was encoded from.
 
    A table holds one message per value hash: [equal] answers true, so a
    second message of that hash takes the cell of the first, and [found]
@@ -284,7 +280,6 @@ module Known = Ephemeron.K1.Make (struct
 type stripe =
   { lock : Stdlib.Mutex.t
   ; by_message : known Known.t
-  ; by_decoded : known Known.t
   }
 
 let stripe_count = 64
@@ -293,7 +288,6 @@ let stripes =
   Array.init stripe_count (fun _ ->
     { lock = Stdlib.Mutex.create ()
     ; by_message = Known.create 64
-    ; by_decoded = Known.create 64
     })
 ;;
 
@@ -313,11 +307,7 @@ let found table message =
 ;;
 
 (* Under the stripe's lock. *)
-let known_in stripe message =
-  match found stripe.by_message message with
-  | Some _ as hit -> hit
-  | None -> found stripe.by_decoded message
-;;
+let known_in stripe message = found stripe.by_message message
 
 let known_entry message =
   let stripe = stripe_of message in
@@ -325,24 +315,15 @@ let known_entry message =
 ;;
 
 (* [entry] for [message], unless another domain bound one while this one was
-   encoding: then that one, so a message has one entry. The decoded record
-   is bound under its own stripe's lock, after the first lock is released. *)
+   encoding: then that one, so a message has one entry. *)
 let keep_encoded message (entry : entry) =
   let stripe = stripe_of message in
-  let kept =
-    Stdlib.Mutex.protect stripe.lock (fun () ->
-      match known_in stripe message with
-      | Some kept -> kept
-      | None ->
-        Known.replace stripe.by_message message { for_message = message; entry };
-        entry)
-  in
-  if kept == entry
-  then (
-    let stripe = stripe_of entry.decoded in
-    Stdlib.Mutex.protect stripe.lock (fun () ->
-      Known.replace stripe.by_decoded entry.decoded { for_message = entry.decoded; entry }));
-  kept
+  Stdlib.Mutex.protect stripe.lock (fun () ->
+    match known_in stripe message with
+    | Some kept -> kept
+    | None ->
+      Known.replace stripe.by_message message { for_message = message; entry };
+      entry)
 ;;
 
 (* ── The memo ───────────────────────────────────────────── *)
@@ -441,7 +422,6 @@ type plan =
   ; head_bytes : string
   ; head : head
   ; content : digest
-  ; decoded : Checkpoint_types.t
   ; written : proof
   }
 
@@ -667,10 +647,6 @@ let plan_save memo ?previous ?(absent = []) boundary (cp : Checkpoint_types.t) =
     ; head_bytes = Yojson.Safe.to_string (head_json head)
     ; head
     ; content
-    ; decoded =
-        { decoded_header with
-          messages = Array.to_list (Array.map (fun (entry : entry) -> entry.decoded) entries)
-        }
     ; written = proof_of ~content messages
     }
 ;;
@@ -1510,12 +1486,6 @@ let plan_onto ~read_object ~onto ?(absent = []) proof boundary (cp : Checkpoint_
         ; head_bytes = Yojson.Safe.to_string (head_json head)
         ; head
         ; content
-        ; decoded =
-            { decoded_header with
-              messages =
-                Array.to_list (Array.sub messages 0 proven)
-                @ List.map (fun (entry : entry) -> entry.decoded) entries
-            }
         ; written = proof_of ~content messages
         })
 ;;

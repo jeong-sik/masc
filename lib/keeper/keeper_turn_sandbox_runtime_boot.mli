@@ -12,6 +12,7 @@
 type microvm_boot =
   { policy_port : int option
   ; image : string
+  ; shim_config_host_dir : string
   ; guest_size : Keeper_microvm_guest_size.t
   }
 
@@ -34,6 +35,7 @@ type microvm_replacement_reason =
       { booted : string
       ; target : string
       }
+  | Shim_config_changed
   | Memory_changed of
       { booted : Keeper_microvm_guest_size.memory
       ; target : Keeper_microvm_guest_size.memory
@@ -55,6 +57,7 @@ type microvm_adoption =
 val microvm_adoption :
   booted:microvm_boot option ->
   image:string ->
+  shim_config_host_dir:string ->
   guest_size:Keeper_microvm_guest_size.t ->
   network_mode:Keeper_types_profile_sandbox.network_mode ->
   bound_port:int option -> microvm_adoption

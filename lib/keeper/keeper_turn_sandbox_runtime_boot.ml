@@ -7,6 +7,7 @@ open Keeper_turn_sandbox_runtime_work_root
 type microvm_boot =
   { policy_port : int option
   ; image : string
+  ; shim_config_host_dir : string
   ; guest_size : Keeper_microvm_guest_size.t
   }
 
@@ -60,6 +61,7 @@ type microvm_replacement_reason =
       { booted : string
       ; target : string
       }
+  | Shim_config_changed
   | Memory_changed of
       { booted : Keeper_microvm_guest_size.memory
       ; target : Keeper_microvm_guest_size.memory
@@ -85,6 +87,7 @@ type microvm_adoption =
 let microvm_adoption
       ~booted
       ~image
+      ~shim_config_host_dir
       ~(guest_size : Keeper_microvm_guest_size.t)
       ~network_mode
       ~bound_port
@@ -100,6 +103,9 @@ let microvm_adoption
         [ differs
             (not (String.equal booted.image image))
             (Image_changed { booted = booted.image; target = image })
+        ; differs
+            (not (String.equal booted.shim_config_host_dir shim_config_host_dir))
+            Shim_config_changed
         ; differs
             (not
                (Int.equal
@@ -131,6 +137,7 @@ let microvm_replacement_reason_to_string reason =
   match reason with
   | Boot_not_recorded -> "this process has no record of booting it"
   | Image_changed { booted; target } -> Printf.sprintf "image %s -> %s" booted target
+  | Shim_config_changed -> "guest shim config mount changed"
   | Memory_changed { booted; target } ->
     Printf.sprintf
       "memory %s -> %s"

@@ -211,6 +211,8 @@ type microvm_boot =
       (** The egress proxy port in a [Network_policy] guest's environment;
           [None] in the other modes. *)
   ; image : string
+  ; shim_config_host_dir : string
+      (** The host directory mounted as the image-specific shim configuration. *)
   ; guest_size : Keeper_microvm_guest_size.t
   }
 
@@ -222,6 +224,7 @@ type microvm_replacement_reason =
       { booted : string
       ; target : string
       }
+  | Shim_config_changed
   | Memory_changed of
       { booted : Keeper_microvm_guest_size.memory
       ; target : Keeper_microvm_guest_size.memory
@@ -270,15 +273,16 @@ module For_testing : sig
   val microvm_adoption
     :  booted:microvm_boot option
     -> image:string
+    -> shim_config_host_dir:string
     -> guest_size:Keeper_microvm_guest_size.t
     -> network_mode:Keeper_types_profile_sandbox.network_mode
     -> bound_port:int option
     -> microvm_adoption
   (** Whether a running guest whose identity snapshot this process holds may
       be adopted, given what it was [booted] with and what the keeper asks
-      for now. No record, another image, another memory or CPU count, or a
-      policy route {!policy_route_holds} rejects each means replace, and every
-      one that applies is named. *)
+      for now. Replacement is required if the boot record is missing, the
+      image, shim config mount, memory or CPU count changed, or the policy
+      route is stale. The decision names every reason that applies. *)
 
   val microvm_boot_nameserver
     :  backend:Keeper_microvm_backend.t

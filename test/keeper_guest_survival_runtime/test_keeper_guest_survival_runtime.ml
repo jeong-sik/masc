@@ -1674,7 +1674,12 @@ let process_step root operation =
         let size : Keeper_microvm_guest_size.t =
           {memory=value (Keeper_microvm_guest_size.memory_of_string "512m");
            cpus=value (Keeper_microvm_guest_size.cpus_of_int 1)} in
-        let kata_boot : Turn.microvm_boot = {policy_port=None; image="kata-fixture"; guest_size=size} in
+        let kata_boot : Turn.microvm_boot =
+          { policy_port = None
+          ; image = "kata-fixture"
+          ; shim_config_host_dir = Microvm.shim_config_host_dir ~base_path:root ~image:"base"
+          ; guest_size = size
+          } in
         Turn.For_testing_microvm.record_process_boot ~container_name:guest kata_boot;
         let kata_identity_cleaned = ref false in
         check bool "Kata identity fixture is registered" true
@@ -1773,7 +1778,12 @@ let process_step root operation =
         let size : Keeper_microvm_guest_size.t =
           { memory=value (Keeper_microvm_guest_size.memory_of_string "512m");
             cpus=value (Keeper_microvm_guest_size.cpus_of_int 1) } in
-        let kata_boot : Turn.microvm_boot = {policy_port=None; image="kata-fixture"; guest_size=size} in
+        let kata_boot : Turn.microvm_boot =
+          { policy_port = None
+          ; image = "kata-fixture"
+          ; shim_config_host_dir = Microvm.shim_config_host_dir ~base_path:root ~image:"base"
+          ; guest_size = size
+          } in
         Turn.For_testing_microvm.record_process_boot ~container_name:guest kata_boot;
         let kata_identity_cleaned = ref false in
         check bool "same-name Kata identity fixture is registered" true

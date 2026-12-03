@@ -83,6 +83,7 @@ module For_testing :
     val microvm_adoption :
       booted:microvm_boot option ->
       image:string ->
+      shim_config_host_dir:string ->
       guest_size:Keeper_microvm_guest_size.t ->
       network_mode:Keeper_types_profile_sandbox.network_mode ->
       bound_port:int option ->

@@ -27,6 +27,11 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
     with
     | Error detail -> Error (Guest_size_invalid detail)
     | Ok guest_size ->
+    let open Result.Syntax in
+    let* shim_config_host_dir =
+      microvm_shim_config_host_dir t
+      |> Result.map_error (fun detail -> Guest_provisions_unavailable detail)
+    in
     let container_name = keeper_vm_name t in
     let adopt snapshot =
       bind_github_identity_snapshot t (Process_identity snapshot);
@@ -85,6 +90,7 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
               microvm_adoption
                 ~booted:(microvm_boot container_name)
                 ~image
+                ~shim_config_host_dir
                 ~guest_size
                 ~network_mode:t.network_mode
                 ~bound_port:(bound_egress_proxy_port t)
@@ -94,8 +100,8 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
               (* The guest is intact and its snapshot is ours, but it was not
                  booted with what the keeper asks for now: its one route
                  points at a port this process no longer holds, or it runs
-                 another image or size. Adopting it keeps the keeper on the
-                 old one with nothing said. Replace it. *)
+                 another image, shim config, or size. Adopting it keeps the
+                 keeper on the old configuration. Replace it. *)
               boot_after (fun () ->
                 Log.Keeper.info
                   "microvm guest replaced instead of adopted keeper=%s name=%s: %s"
@@ -317,6 +323,7 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
                  (fun (proxy : Keeper_sandbox_microvm.policy_proxy) -> proxy.port)
                  policy_proxy
            ; image
+           ; shim_config_host_dir = provisions.shim_config_host_dir
            ; guest_size
            }
          in

@@ -215,6 +215,7 @@
   The `Auth_off`, `Anonymous` and internal Keeper principals, the
   `Unadmitted` sender, the `Unread` bearer and `Auth.admit_request` are
   deleted; no request reached them (#56956).
+- Move the Schedules and Harness sub-tabs of the TUI Work screen out of `work_views.ml` into `work_schedules_view.ml` and `work_harness_view.ml`. The moved lines are byte-identical except for one banner comment (#56985).
 
 ### Changed
 
@@ -431,6 +432,7 @@
 - Coding evaluations show token subtotals from completed provider responses when a Keeper episode has incomplete usage, including in SWE-bench grading reports (#56996).
 - Exchange files between the host and an individual Keeper. `masc keeper-files NAME` locates the private host folder, and the Keeper can receive input files or return sandbox output through its file transfer tool. (#57000)
 - HTTP provider aliases can share one process-local concurrency allowance across API keys, URLs, and model bindings with `admission-account`. Ordinary and Exact calls share the account queue during a credential rotation. (#57021)
+- Runtime token samples and their per-attempt telemetry now report native HTTP POST dispatches and received response headers, including retries within one transport invocation. (#57030)
 
 ### Removed
 

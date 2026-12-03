@@ -3,8 +3,24 @@
 const ROWS = 25
 const RULER = 25
 const VELOCITY = 58
-const colors = ['#70b4cc', '#b59cde', '#e5ad75', '#78c4ab', '#bf9bb5', '#a6b879']
-export const trackColor = (index) => colors[index % colors.length]
+// Stable track hues are shared by the track list, clips, notes and velocity lane.
+const trackTokens = ['--k-8', '--k-11', '--k-3', '--k-6', '--k-1', '--k-5']
+export const trackColor = (index) => 'var(' + trackTokens[index % trackTokens.length] + ')'
+
+// Canvas stores painted pixels. Resolve the Dashboard palette once per theme change.
+export function studioPalette(host) {
+  const style = getComputedStyle(host)
+  const token = (name) => style.getPropertyValue(name).trim()
+  const light = style.colorScheme === 'light'
+  return {
+    page: token('--bg-0'), surface: token('--bg-1'), panel: token('--bg-2'), raised: token('--bg-3'),
+    grid: token('--line-1'), beat: token('--line-2'), bar: token('--line-3'),
+    ink: token('--fg-1'), secondary: token('--fg-2'), muted: token('--fg-3'),
+    accent: token('--brass-1'), selection: token('--brass-soft'),
+    naturalKey: token(light ? '--bg-1' : '--fg-2'), accidentalKey: token(light ? '--fg-2' : '--bg-2'),
+    keyLabel: token(light ? '--fg-1' : '--bg-0'), tracks: trackTokens.map(token),
+  }
+}
 const drumNames = new Map([
   [35, 'Kick 2'],
   [36, 'Kick'],
@@ -61,7 +77,7 @@ function overlay(className) {
 
 // One row per actual track. The strip shows its sounding interval and pitches;
 // it does not synthesize clips or claim clip boundaries absent from the file.
-export function arrangementView(root, ruler, actions) {
+export function arrangementView(root, ruler, palette, actions) {
   const rows = new Map(),
     head = overlay('ms-arr-head'),
     range = overlay('ms-arr-loop')
@@ -81,11 +97,12 @@ export function arrangementView(root, ruler, actions) {
     const result = paint(rulerCanvas)
     if (!result) return
     const { ctx, width, height } = result
+    const colors = palette()
     for (const mark of state.marks(width)) {
       const x = Math.round((mark.tick / state.length) * width) + 0.5
-      ctx.fillStyle = '#69757c'
+      ctx.fillStyle = colors.bar
       ctx.fillRect(x, height - 7, 1, 7)
-      ctx.fillStyle = '#bdc4c9'
+      ctx.fillStyle = colors.secondary
       ctx.fillText(String(mark.bar), x + 4, height - 9)
     }
   }
@@ -93,9 +110,11 @@ export function arrangementView(root, ruler, actions) {
     const result = paint(row.canvas)
     if (!result) return
     const { ctx, width, height } = result,
-      { track, color } = row
+      { track, index } = row
+    const colors = palette()
+    const color = colors.tracks[index % colors.tracks.length]
     const scale = width / state.length
-    ctx.fillStyle = '#343d42'
+    ctx.fillStyle = colors.grid
     for (const mark of state.marks(width)) ctx.fillRect(Math.round(mark.tick * scale), 0, 1, height)
     if (!track.notes.length) return
     let low = 127,
@@ -157,7 +176,7 @@ export function arrangementView(root, ruler, actions) {
         rows.set(t.id, item)
       }
       live.add(t.id)
-      Object.assign(item, { track: t, color: trackColor(index) })
+      Object.assign(item, { track: t, index })
       item.number.textContent = String(index + 1).padStart(2, '0')
       item.select.textContent = t.name
       item.select.setAttribute('aria-label', t.name)
@@ -166,7 +185,7 @@ export function arrangementView(root, ruler, actions) {
       item.solo.title = t.name + ' 솔로'
       item.solo.setAttribute('aria-label', item.solo.title)
       item.select.title = t.name + ' · MIDI Ch ' + (t.channel + 1)
-      item.row.style.setProperty('--track', item.color)
+      item.row.style.setProperty('--track', trackColor(index))
       item.select.setAttribute('aria-current', String(next.selected === t.id))
       item.mute.setAttribute('aria-pressed', String(next.mute.has(t.id)))
       item.solo.setAttribute('aria-pressed', String(next.solo.has(t.id)))
@@ -195,13 +214,15 @@ export function arrangementView(root, ruler, actions) {
     ruler.style.setProperty('--song-position', x)
     root.style.setProperty('--song-position', x)
   }
-  const resize = new ResizeObserver(() => {
+  function repaint() {
     paintRuler()
     for (const row of rows.values()) paintLane(row)
-  })
+  }
+  const resize = new ResizeObserver(repaint)
   resize.observe(ruler)
   return {
     draw,
+    repaint,
     position,
     close() {
       resize.disconnect()
@@ -209,7 +230,7 @@ export function arrangementView(root, ruler, actions) {
   }
 }
 
-export function pianoRoll(container, actions) {
+export function pianoRoll(container, palette, actions) {
   const canvas = document.createElement('canvas')
   canvas.tabIndex = 0
   canvas.setAttribute(
@@ -240,58 +261,60 @@ export function pianoRoll(container, actions) {
     const { ctx, width, height } = result,
       { gutter, bottom, beat, row } = metrics()
     if (row <= 0 || beat <= 0) return
-    const { ppq, first, high, notes, selected, step, color } = state
-    ctx.fillStyle = '#1d252b'
+    const { ppq, first, high, notes, selected, step, trackIndex } = state
+    const colors = palette()
+    const color = colors.tracks[trackIndex % colors.tracks.length]
+    ctx.fillStyle = colors.page
     ctx.fillRect(0, 0, width, height)
-    ctx.fillStyle = '#262e35'
+    ctx.fillStyle = colors.panel
     ctx.fillRect(0, 0, width, RULER)
     for (let r = 0; r < ROWS; r++) {
       const pitch = high - r,
         y = RULER + r * row,
         isBlack = blackKey(pitch)
-      ctx.fillStyle = isBlack ? '#20282e' : '#262f36'
+      ctx.fillStyle = isBlack ? colors.panel : colors.surface
       ctx.fillRect(gutter, y, width - gutter, row)
-      ctx.fillStyle = pitch % 12 === 0 ? '#48535a' : '#2f3940'
+      ctx.fillStyle = pitch % 12 === 0 ? colors.beat : colors.grid
       ctx.fillRect(gutter, y, width - gutter, 1)
       if (state.drum) {
-        ctx.fillStyle = '#313941'
+        ctx.fillStyle = colors.raised
         ctx.fillRect(0, y, gutter, row - 1)
         const name = drumNames.get(pitch)
-        ctx.fillStyle = name ? '#e3e9ed' : '#89939a'
+        ctx.fillStyle = name ? colors.ink : colors.muted
         ctx.fillText(pitch + (name ? '  ' + name : ''), 6, y + row * 0.72)
       } else {
-        ctx.fillStyle = '#aeb9bd'
+        ctx.fillStyle = colors.naturalKey
         ctx.fillRect(0, y, gutter, row - 1)
         if (isBlack) {
-          ctx.fillStyle = '#303940'
+          ctx.fillStyle = colors.accidentalKey
           ctx.fillRect(0, y, gutter * 0.63, row - 1)
         }
         if (pitch % 12 === 0) {
-          ctx.fillStyle = '#13202a'
+          ctx.fillStyle = colors.keyLabel
           ctx.fillText(pitchName(pitch), gutter - 23, y + row * 0.73)
         }
       }
     }
     const velocityTop = bottom + 9
-    ctx.fillStyle = '#1e262c'
+    ctx.fillStyle = colors.panel
     ctx.fillRect(0, bottom, width, VELOCITY)
-    ctx.fillStyle = '#aab6bc'
+    ctx.fillStyle = colors.secondary
     ctx.fillText('Velocity', 5, bottom + 20)
-    ctx.fillStyle = '#75838b'
+    ctx.fillStyle = colors.muted
     ctx.fillText('127', 5, bottom + 36)
     const lineStep = Math.max(step, Math.ceil(((4 / beat) * ppq) / step) * step)
     for (let t = Math.ceil(first / lineStep) * lineStep; t <= first + state.beats * ppq; t += lineStep) {
       const x = Math.round(gutter + ((t - first) / ppq) * beat),
         pos = state.meter(t)
       const boundary = t === pos.barStart
-      ctx.fillStyle = boundary ? '#61707a' : t % ppq === 0 ? '#3f4c54' : '#303a42'
+      ctx.fillStyle = boundary ? colors.bar : t % ppq === 0 ? colors.beat : colors.grid
       ctx.fillRect(x, RULER, 1, height - RULER)
       if (boundary || (t % ppq === 0 && beat >= 65)) {
-        ctx.fillStyle = boundary ? '#e3e8eb' : '#8e9aa3'
+        ctx.fillStyle = boundary ? colors.ink : colors.muted
         ctx.fillText(boundary ? String(pos.bar) : pos.label, x + 4, 16)
       }
     }
-    ctx.fillStyle = '#56626b'
+    ctx.fillStyle = colors.bar
     ctx.fillRect(0, bottom, width, 1)
     ctx.save()
     ctx.beginPath()
@@ -308,16 +331,17 @@ export function pianoRoll(container, actions) {
       const x = gutter + ((n.tick - first) / ppq) * beat,
         y = RULER + (high - n.pitch) * row,
         w = Math.max(3, (n.duration / ppq) * beat - 1)
-      ctx.globalAlpha = i === selected ? 1 : 0.58 + (0.4 * n.velocity) / 127
       ctx.fillStyle = color
       ctx.fillRect(x + 1, y + 1, w, Math.max(2, row - 2))
       if (i === selected) {
-        ctx.strokeStyle = '#f7fcff'
+        // The outside edge reads against the grid; the inside edge reads against the note.
+        ctx.strokeStyle = colors.ink
+        ctx.strokeRect(x + 0.5, y + 0.5, w + 1, Math.max(2, row - 1))
+        ctx.strokeStyle = colors.surface
         ctx.strokeRect(x + 1.5, y + 1.5, w - 1, Math.max(1, row - 3))
       }
       if (w > 38 && row > 12) {
-        ctx.globalAlpha = 1
-        ctx.fillStyle = '#152126'
+        ctx.fillStyle = colors.surface
         ctx.fillText(pitchName(n.pitch), x + 4, y + row * 0.74)
       }
     })
@@ -327,7 +351,7 @@ export function pianoRoll(container, actions) {
       if (n.tick < first || n.tick >= first + state.beats * ppq) continue
       const x = gutter + ((n.tick - first) / ppq) * beat + 2,
         y = height - 5 - (n.velocity / 127) * (height - velocityTop - 5)
-      ctx.fillStyle = i === selected ? '#fff' : color
+      ctx.fillStyle = i === selected ? colors.ink : color
       ctx.fillRect(x, y, 2, height - 5 - y)
       ctx.fillRect(x - 2, y - 2, 6, 4)
     }
@@ -422,6 +446,7 @@ export function pianoRoll(container, actions) {
   const observer = new ResizeObserver(redraw)
   observer.observe(canvas)
   return {
+    repaint: redraw,
     draw(next) {
       state = next
       redraw()

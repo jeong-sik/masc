@@ -350,6 +350,11 @@ file. Studio reads GP3–GP8 scores, including GPX, and single-performance
 PPQ MIDI. The TUI's `/music midi PATH` opens the native MIDI editor, including
 its SMPTE and independent-pattern workflows.
 
+Music Studio uses the current Dashboard theme for its controls, tracks, waveform
+and piano roll. Changing the Dashboard appearance updates the open editor.
+When opened from the MASC TUI, Studio inherits the active TUI palette, including
+custom theme colors. A standalone terminal launch uses the terminal palette.
+
 Select a guitar track to see the score or tablature. Set a loop over the bars
 you want to arrange. In the terminal, `{` and `}` set the bounds, `l`
 enables looping and Space starts playback. Add a bass or drum part, select a
@@ -1512,6 +1517,5 @@ substitute an engine or a different SoundFont.
 If AlphaSynth reports non-finite samples for a particular SF2, choose FluidSynth
 with `f` or select it in `i`. An SF2 compatible with one engine is not a guarantee
 of matching support in the other. Original MIDI notes and audio data are retained.
-Pitch colours distinguish note names, yellow marks selected notes, green marks
-playback and magenta marks the edit cursor. The terminal's own palette controls
-the exact shades.
+Pitch colors distinguish note names. Selected notes, the playhead and the edit
+cursor use their respective theme colors.

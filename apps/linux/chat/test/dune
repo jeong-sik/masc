@@ -3,10 +3,11 @@
 
 (tests
  (names test_sse test_received_frame test_live_reply test_chat_operation
-  test_http_answer test_operation_runner)
+  test_http_answer test_operation_runner test_stream_request)
  (package masc-desktop)
  (modules :standard)
  (deps
   ../../../fixtures/keeper_chat/agui_frames.sse
+  ../../../fixtures/keeper_chat/api_wire.json
   (glob_files ../../../fixtures/keeper_chat/agui_responses/*.sse))
- (libraries masc_desktop_chat atdgen-runtime alcotest))
+ (libraries masc_desktop_chat atdgen-runtime yojson alcotest))

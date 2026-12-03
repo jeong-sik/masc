@@ -23,15 +23,14 @@ type auth_methods =
   { google : bool
   ; github : bool
   ; local_operator : bool
-  ; dev_token : bool
   }
 
 val auth_methods_to_json : auth_methods -> Yojson.Safe.t
-(** [{"google": bool, "github": bool, "local_operator": bool, "dev_token": bool}]. *)
+(** [{"google": bool, "github": bool, "local_operator": bool}]. *)
 
 val default_auth_methods : auth_methods
 (** Default public authentication discovery ([google = false; github = false;
-    local_operator = false; dev_token = false]). *)
+    local_operator = false]). *)
 
 val health_json :
   ?auth_methods:auth_methods

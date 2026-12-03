@@ -668,6 +668,8 @@ val run_turn :
   (* Called after the result's session/turn identity is validated, before any
      result observers or state callbacks. It does not certify acceptance. *)
   ?on_stream_event:(stream_event -> unit) ->
+  (* An exception it raises, other than a cancellation or an operator
+     interrupt, is logged and the turn goes on. *)
   ?on_input_observation:(Runtime_claude_input_attribution.observation -> unit) ->
   (* Optional invocation-local ticket/write/response metadata, separate from
      authored content and native tasks. It does not extend receiver lifetime. *)

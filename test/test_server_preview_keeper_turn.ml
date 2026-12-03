@@ -952,6 +952,7 @@ let test_turn () =
         in
         let check_reply label expected actual = Alcotest.(check (pair int string)) label expected actual in
         (* The person's Keeper answers on the home of their own account. *)
+        let before_first_turn = Sse.current_id () in
         let first_reply =
           reply alice
             (turn_body ~keeper:"keeper-alice" ~message:"hello" [ "expected_conversation_id", `Null ])
@@ -965,6 +966,64 @@ let test_turn () =
             ~continued:false
             first_reply
         in
+        (* The turn tells the account observer stream of its two rows, and
+           of its progress between them; no hub session receives them. The
+           first progress is sent when the turn starts. Whether a later one
+           with the text is sent depends on the time between the frames. *)
+        let of_her_keeper (delivery : Sse.delivery) =
+          match delivery.Sse.payload with
+          | `Assoc fields ->
+            (match List.assoc_opt "type" fields, List.assoc_opt "name" fields with
+             | Some (`String event_type), Some (`String "kp-policy-keeper-alice") ->
+               Some (event_type, fields)
+             | _ -> None)
+          | _ -> None
+        in
+        let told =
+          List.filter_map
+            of_her_keeper
+            (Sse.replay_after_for_account_observer ~observer_instance_id:"turn-test" before_first_turn)
+              .Sse.deliveries
+        in
+        let appended = "keeper_chat_appended" in
+        let progress_event = Server_preview_keeper_turn_progress.changed_event in
+        let progress =
+          List.filter_map
+            (fun (event_type, fields) ->
+               if String.equal event_type progress_event then Some fields else None)
+            told
+        in
+        Alcotest.(check (list string))
+          "the asked row, the progress, then the answered row"
+          ((appended :: List.map (fun _ -> progress_event) progress) @ [ appended ])
+          (List.map fst told);
+        let activity_and_text fields = text_of fields "activity", text_of fields "text_tail" in
+        (match progress with
+         | [] -> Alcotest.fail "the turn told no progress"
+         | first :: later ->
+           Alcotest.(check (pair string string))
+             "the first progress waits for the answer"
+             ("waiting", "")
+             (activity_and_text first);
+           List.iter
+             (fun fields ->
+                Alcotest.(check (pair string string))
+                  "a later progress carries the text"
+                  ("streaming", "echo: hello")
+                  (activity_and_text fields))
+             later);
+        Alcotest.(check int)
+          "no hub session receives them"
+          0
+          (List.length
+             (List.filter_map
+                of_her_keeper
+                (Sse.replay_after_for_session
+                   ~observer_instance_id:"turn-test"
+                   ~session_id:"turn-test-hub-session"
+                   ~kind:Sse.Observer
+                   before_first_turn)
+                  .Sse.deliveries));
         let first_turn_id =
           Yojson.Safe.Util.(Yojson.Safe.from_string (snd first_reply) |> member "turn_id" |> to_string)
         in

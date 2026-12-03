@@ -177,12 +177,86 @@ let test_a_burst_is_sent_once_after_the_interval () =
         | Error err -> fail (Keeper_owner.error_to_string err)))
 ;;
 
+(* A person's Keeper turn tells the account observer stream its progress at
+   most once an interval. A change inside the interval waits for a later event
+   of the turn, and the text it tells is the end of the answer. *)
+let test_a_person_turn_tells_its_progress_once_an_interval () =
+  Eio_main.run @@ fun _env ->
+  let now = ref 1_000.0 in
+  let told = ref [] in
+  let unsubscribe =
+    Sse.subscribe_publication_inputs ~observer_instance_id:"person-turn-progress"
+      (fun (event : Sse.external_event) ->
+        match event.ext_payload with
+        | `Assoc fields
+          when List.assoc_opt "type" fields
+               = Some (`String Server_preview_keeper_turn_progress.changed_event) ->
+          told := fields :: !told
+        | _ -> ())
+  in
+  Fun.protect ~finally:unsubscribe (fun () ->
+    let engine_name =
+      match Authz_types.Engine_name.of_string "kp-progress" with
+      | Ok name -> name
+      | Error err -> fail (Authz_id.error_to_string err)
+    in
+    let progress =
+      Server_preview_keeper_turn_progress.start ~engine_name ~now:(fun () -> !now)
+    in
+    let observe = Server_preview_keeper_turn_progress.observe progress in
+    let delta ordinal text =
+      Runtime_claude_code.Text_delta
+        { message_id = None; block = Assistant_block { uuid = "answer"; ordinal }; text }
+    in
+    let field fields name =
+      match List.assoc_opt name fields with
+      | Some (`String value) -> value
+      | _ -> failf "the progress has no %s" name
+    in
+    let sent () =
+      List.rev_map (fun fields -> field fields "activity", field fields "text_tail") !told
+    in
+    let interval = Server_turn_preview_broadcast.post_interval_s in
+    let after seconds = now := !now +. seconds in
+    observe Runtime_claude_code.Conversation_compacted;
+    check (list (pair string string)) "nothing before the turn starts" [] (sent ());
+    observe (Runtime_claude_code.Turn_started { turn_id = "turn"; model = "model" });
+    check (list (pair string string)) "the start is told at once" [ "waiting", "" ] (sent ());
+    after (interval /. 2.0);
+    observe (delta 0 "Hello");
+    check (list (pair string string)) "text inside the interval waits" [ "waiting", "" ] (sent ());
+    after (interval /. 2.0);
+    observe Runtime_claude_code.Conversation_compacted;
+    check (list (pair string string))
+      "a later event of the turn tells it"
+      [ "waiting", ""; "streaming", "Hello" ]
+      (sent ());
+    after interval;
+    observe Runtime_claude_code.Conversation_compacted;
+    check int "a turn with nothing new tells nothing" 2 (List.length (sent ()));
+    let long = String.concat "" (List.init Keeper_turn_preview.tail_bytes (fun _ -> "\234\176\128")) in
+    observe (delta 1 long);
+    (match sent () with
+     | [ _; _; ("streaming", tail) ] ->
+       check bool "the tail holds at most the preview's bytes" true
+         (tail <> "" && String.length tail <= Keeper_turn_preview.tail_bytes);
+       check bool "the tail is whole UTF-8" true (String.is_valid_utf_8 tail);
+       check bool "the tail ends the answer" true (String.ends_with ~suffix:tail ("Hello" ^ long))
+     | sent -> failf "the long text was told as %d progress events" (List.length sent));
+    check bool "every progress names the Keeper's engine" true
+      (List.for_all (fun fields -> field fields "name" = "kp-progress") !told))
+;;
+
 let () =
   run "turn_preview_announce"
     [ ( "preview"
       , [ test_case "only the shown writer reports" `Quick test_only_the_shown_writer_reports
         ; test_case "a burst is sent once after the interval" `Quick
             test_a_burst_is_sent_once_after_the_interval
+        ] )
+    ; ( "person turn"
+      , [ test_case "a person's turn tells its progress once an interval" `Quick
+            test_a_person_turn_tells_its_progress_once_an_interval
         ] )
     ]
 ;;

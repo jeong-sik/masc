@@ -3153,6 +3153,25 @@ let dashboard_bridge_rbac_and_sse_matrix () =
                ]
            ]);
       check_sse
+        "a person's Keeper turn progress is owner-only"
+        ~admin_sees:false
+        ~worker_sees:true
+        (`Assoc
+           [ "type", `String Server_preview_keeper_turn_progress.changed_event
+           ; "name", `String "member-owned-keeper"
+           ; "activity", `String "streaming"
+           ; "text_tail", `String "private answer"
+           ]);
+      check_sse
+        "a turn progress that names no Keeper reaches no one"
+        ~admin_sees:false
+        ~worker_sees:false
+        (`Assoc
+           [ "type", `String Server_preview_keeper_turn_progress.changed_event
+           ; "activity", `String "waiting"
+           ; "text_tail", `String ""
+           ]);
+      check_sse
         "operator_snapshot is Admin-only"
         ~admin_sees:true
         ~worker_sees:false

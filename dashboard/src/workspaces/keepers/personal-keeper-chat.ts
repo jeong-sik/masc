@@ -107,7 +107,8 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
   }, [])
 
   // `refresh` rereads the conversation on screen after an event: the turns
-  // stay shown and the composer stays usable while it is read.
+  // stay shown and the composer stays usable while it is read, and a failed
+  // read shows its error above the turns it leaves on screen.
   const loadConversation = useCallback(async (
     targetConversationId: string | null,
     mode: 'show' | 'refresh' = 'show',
@@ -135,7 +136,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
     setLoading(false)
     if (!res.ok) {
       if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
-      setConversation(null)
+      if (mode === 'show') setConversation(null)
       setLoadError(formatPersonalKeeperError(res.error, 'read'))
       return
     }

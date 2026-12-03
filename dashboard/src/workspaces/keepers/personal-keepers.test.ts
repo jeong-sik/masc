@@ -820,8 +820,8 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     // The stream's first connection resyncs the list and the chat once, 450 ms later.
     await waitFor(() => {
       expect(keeperListCalls).toBe(2)
+      expect(reads.length).toBe(2)
     }, { timeout: 2000 })
-    await new Promise((resolve) => setTimeout(resolve, 150))
     const readsBefore = reads.length
     const listCallsBefore = keeperListCalls
     let emptyChatHidden = 0
@@ -864,6 +864,56 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     expect(view.getByTestId('ma-conversation-empty')).toBeTruthy()
     watcher.disconnect()
     expect(emptyChatHidden).toBe(0)
+
+    try { sseController.close() } catch { /* stream closed */ }
+    await streamPromise.catch(() => {})
+  })
+
+  it('keeps the turns on screen when a reread after an event fails', async () => {
+    authSession.value = makeMaSession('worker')
+    resetRouterForTests('/keepers/test1/chat?scope=personal')
+    let conversationReads = 0
+    let sseController!: ReadableStreamDefaultController<Uint8Array>
+    const sseStream = new ReadableStream<Uint8Array>({ start(controller) { sseController = controller } })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/auth/events') return new Response(sseStream, { status: 200, headers: observerHeaders })
+      if (url === '/api/v1/auth/keepers') {
+        return jsonResponse({ keepers: [{ keeper_id: 'test1', engine_name: 'kp-test1', runtime_id: null }] })
+      }
+      if (url === '/api/v1/auth/provider-accounts') return jsonResponse({ provider_accounts: [], runtimes: [] })
+      if (url.startsWith('/api/v1/auth/keepers/conversation?')) {
+        conversationReads += 1
+        if (conversationReads > 1) return jsonResponse({ error: 'Conversation temporarily unavailable.' }, 503)
+        return jsonResponse({
+          keeper_id: 'test1',
+          current_conversation_id: 'c-1',
+          conversations: [{ conversation_id: 'c-1', provider_account_id: 'pa-1', started_at_ms: 1_700_000_000_000 }],
+          conversation_id: 'c-1',
+          turns: [{
+            message: 'hello',
+            asked_at_ms: 1_700_000_001_000,
+            outcome: 'answered',
+            text: 'Shown answer',
+            model: 'claude-sonnet-4-6',
+            answered_at_ms: 1_700_000_002_000,
+          }],
+        })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    }))
+
+    const streamPromise = startObserverStream({ autoReconnect: false })
+    const view = render(html`<${KeepersWorkspace} subroute="" entityId="test1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    await waitFor(() => {
+      expect(view.container.textContent).toContain('Shown answer')
+    })
+    // The stream's first connection rereads the chat, and that read fails.
+    await waitFor(() => {
+      expect(view.getByTestId('ma-conversation-error')).toBeTruthy()
+    }, { timeout: 2000 })
+    expect(conversationReads).toBe(2)
+    expect(view.container.textContent).toContain('Shown answer')
 
     try { sseController.close() } catch { /* stream closed */ }
     await streamPromise.catch(() => {})

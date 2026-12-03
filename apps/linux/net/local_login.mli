@@ -17,8 +17,8 @@ type failure =
       path : string;
       why : string;
     }
-      (** Not a regular file of this user with one link (a symbolic link is
-          refused, as the TUI refuses it), blank, or the read failed. *)
+      (** A private regular file of this user with one link could not be
+          read or held no key. *)
   | Refused of {
       status : int;
       error : string option;  (** masc's sentence, when the body has one. *)

@@ -1634,23 +1634,15 @@ let run_turn
                   Mtime.Span.to_float_ns (Mtime.span save_started_mono save_finished_mono)
                   /. 1_000_000.
                 in
-                let outcome, canonical_bytes =
-                  match save_result with
-                  | Ok (Keeper_checkpoint_store.Saved { canonical_bytes; _ }) ->
-                    "saved", string_of_int canonical_bytes
-                  | Ok (Keeper_checkpoint_store.Stale_noop _) -> "stale_noop", "unknown"
-                  | Error _ -> "error", "unknown"
-                in
                 Log.Keeper.info ~keeper_name:meta.name ~turn_id:manifest_keeper_turn_id
-                  "checkpoint_save trace_id=%s stage=%s turn_count=%d start_s=%.6f end_s=%.6f duration_ms=%.3f canonical_bytes=%s outcome=%s"
+                  "checkpoint_save trace_id=%s stage=%s turn_count=%d start_s=%.6f end_s=%.6f duration_ms=%.3f %s"
                   trace_id
                   stage_label
                   checkpoint.turn_count
                   save_started_at
                   save_finished_at
                   duration_ms
-                  canonical_bytes
-                  outcome;
+                  (Keeper_checkpoint_store.save_result_log_fields save_result);
                 match save_result with
                 | Ok (Keeper_checkpoint_store.Saved { checkpoint = stored; _ }) ->
                   (* This save leaves the turn's messages open

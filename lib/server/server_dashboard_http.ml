@@ -834,17 +834,25 @@ let goal_tree_scope_current state (scope : Mcp_server.workspace_scope) =
    tree after generation 2's had been served. *)
 let goals_tree_filled = High_water_marks.create ()
 
-let goal_cache_prefix ~base_path =
-  let root = Common.masc_dir_from_base_path ~base_path in
-  let root = try "resolved:" ^ Unix.realpath root
-    with Unix.Unix_error _ -> "unresolved:" ^ root in
-  Printf.sprintf "goal_projection:%S:" root
+let goal_cache_namespace = "goal_projection:"
 
-let invalidate_task_linked_goals ~base_path =
-  Dashboard_cache.invalidate_prefix (goal_cache_prefix ~base_path)
+(* Cache keys can reach HTTP timeout diagnostics. An aliased task directory
+   can be outside the workspace whose path the reader already knows. *)
+let goal_cache_prefix tasks_dir = goal_cache_namespace ^ Auth.sha256_hash tasks_dir ^ ":"
+
+let invalidate_task_linked_goals ~base_path:_ ~committed_tasks_dir =
+  let prefix = match committed_tasks_dir with
+    | Some dir -> goal_cache_prefix ("resolved:" ^ dir)
+    | None -> goal_cache_namespace in
+  Dashboard_cache.invalidate_prefix prefix
+
+let goal_source_path path =
+  try "resolved:" ^ Unix.realpath path
+  with Unix.Unix_error _ -> "unresolved:" ^ path
 
 let goal_cache_scope ~(config : Workspace.config) =
-  Printf.sprintf "%s%S" (goal_cache_prefix ~base_path:config.base_path) config.base_path
+  let tasks = goal_cache_prefix (goal_source_path (Workspace.tasks_dir config)) in
+  Printf.sprintf "%s%S:%S" tasks config.base_path (goal_source_path (Workspace.masc_dir config))
 
 let goal_detail_cache_key ~config ~goal_id =
   Printf.sprintf "%s:detail:%S:%d" (goal_cache_scope ~config) goal_id

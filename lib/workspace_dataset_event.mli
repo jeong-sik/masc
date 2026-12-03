@@ -43,8 +43,8 @@ type dataset =
   | Backlog
       (** The task backlog and the Goal task links, at their commit
           boundary. The TUI's Work, Verification, Goal, Planning, tool
-          surface and open source Task reads carry them. The server expires
-          the affected Goal projections before the announcement. A file
+          surface and open source Task reads carry them. The server registers
+          an invalidator for the affected Goal projections. A file
           edited outside the server is not announced. *)
   | Verification_requests
       (** The verification request store, read by the Verification queue. *)
@@ -207,11 +207,17 @@ val announce_lane_addon : instance_id:string -> visibility:Yojson.Safe.t -> unit
     delivery rejects a missing or malformed visibility instead of exposing the
     instance. The failure metric and non-raising contract match {!announce}. *)
 
-val install_store_observers : ?before_backlog_announce:(base_path:string -> unit) -> unit -> unit
+val install_store_observers :
+  ?before_backlog_announce:(base_path:string -> committed_tasks_dir:string option -> unit) ->
+  unit -> unit
 (** Make the stores that live in libraries below this one report their writes
     to {!announce}. A backlog or Goal link commit first calls
-    [before_backlog_announce] for its workspace, so the notified readers
-    can observe the change. {!Repo_store} reports every catalog write attempt, under
+    [before_backlog_announce] with the logical workspace and the physical Task directory
+    proved by {!Workspace_backlog.install_scoped_committed_observer}, if known.
+    If this hook raises an ordinary
+    exception, the failure is logged and the committed change is still announced.
+    [Eio.Cancel.Cancelled] propagates to the caller.
+    {!Repo_store} reports every catalog write attempt, under
     the catalog file lock. {!Keeper_oauth_pending} reports each attempt
     change, under its table lock, as {!Keeper_oauth_attempts}.
     {!Workspace_agent_record} reports a changed roster row as {!Clients}. *)

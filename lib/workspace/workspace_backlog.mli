@@ -94,6 +94,13 @@ val install_committed_observer : (base_path:string -> unit) -> unit
     after the commit and the cache clear, before the task mutation hook. The
     dataset feed installs it to announce [Backlog]. *)
 
+val install_scoped_committed_observer :
+  (base_path:string -> committed_tasks_dir:string option -> unit) -> unit
+(** Replace the same observer with one that also needs the physical Task directory.
+    [Some dir] is the absolute canonical tasks directory whose primary file
+    matches the descriptor-backed backlog write. Without that proof, including
+    repairs and Goal link writes, the observer receives [None]. *)
+
 val announce_committed : Workspace_utils_backend_setup.config -> unit
 (** Tell the installed observer that [config]'s backlog or Goal links
     committed. The Goal link store calls it at its own commit boundary. *)

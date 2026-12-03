@@ -172,35 +172,18 @@ let test_execution_owner_rejects_a_retired_request () =
       (Option.is_none (Surfaces.last_good_shell_for_scope ~state (Mcp_server.workspace_scope state))))
 ;;
 
-let test_mission_dependency_matrix () =
-  let affects = Refresh.affects Refresh.Mission in
-  List.iter (fun input -> check bool "actual Mission input is admitted" true (affects input))
-    [Input.Workspace_agent_signal {agent = "source-agent"};
-     Input.Workspace_messages {request_id = "source-message"; mention_delivery = Masc_domain.Mention_passive};
-     Input.Execution_invalidated;
-     Input.Board_attention {keeper = "piano"; source = Keeper_board_attention_change.Candidate};
-     Input.Operator_judgment Operator_judgment.Command_namespace;
-     Input.Tool_host_attention];
-  List.iter (fun input -> check bool "unread or own output cannot wake Mission" false (affects input))
-    [Input.Operator_judgment Operator_judgment.Intervene; Input.Board;
-     Input.Keeper {keeper = "piano"; change = Input.Turn_preview};
-     Input.Dataset Workspace_dataset_event.Workspace_health;
-     Input.Dataset (Workspace_dataset_event.Dashboard_observation {topic = `Health; scope = `Workspace});
-     Input.Telemetry_sample]
-;;
-
 let test_digest_dependency_matrix () =
   let affects = Refresh.affects Refresh.Operator_digest in
   List.iter (fun input -> check bool "actual Digest input is admitted" true (affects input))
     [Input.Operator_judgment Operator_judgment.Command_namespace; Input.Tool_host_attention;
      Input.Keeper {keeper = "piano"; change = Input.Event_queue};
-     Input.Store Input.Pending_confirms];
+     Input.Store Input.Pending_confirms; Input.Execution_invalidated];
   List.iter (fun input -> check bool "unread source or own output does not scan Digest" false (affects input))
     [Input.Workspace_agent_signal {agent = "source-agent"};
      Input.Board_attention {keeper = "piano"; source = Keeper_board_attention_change.Partition};
      Input.Workspace_messages {request_id = "source-message"; mention_delivery = Masc_domain.Mention_passive};
      Input.Keeper {keeper = "piano"; change = Input.Turn_preview}; Input.Board;
-     Input.Operator_judgment Operator_judgment.Intervene; Input.Telemetry_sample;
+     Input.Operator_judgment Operator_judgment.Intervene; Input.Telemetry_sample; Input.Transport_state;
      Input.Dataset (Workspace_dataset_event.Dashboard_observation {topic = `Telemetry; scope = `Workspace})]
 ;;
 
@@ -612,7 +595,7 @@ let test_actual_commit_inputs_and_listener_failure () =
     check int "normal switch release removes the source listeners" count (List.length !inputs))
 ;;
 
-let test_actual_mission_source_inputs_preserve_writer_outcomes () =
+let test_actual_judgment_and_tool_host_inputs_preserve_writer_outcomes () =
   with_workspace (fun _env state ->
     let config = Mcp_server.workspace_config state in
     let other_base = Filename.concat config.base_path "other-judgment-store" in
@@ -657,8 +640,8 @@ let test_actual_mission_source_inputs_preserve_writer_outcomes () =
         | exn -> Some exn in
       check bool "an actual pre-append read failure retains its original exception" true (Option.is_some append_error);
       check int "a read rejected before append creates no writer notification" 0 (List.length !failed_inputs);
-      Log.legacy_stderr ~level:Log.Info ~module_name:"UnrelatedMissionLog" "unrelated source";
-      check int "unrelated process logging does not feed back to Mission" own_count (List.length !own);
+      Log.legacy_stderr ~level:Log.Info ~module_name:"UnrelatedLog" "unrelated source";
+      check int "unrelated process logging is not a source input" own_count (List.length !own);
       Log.legacy_stderr ~level:Log.Error
         ~module_name:Failure_envelope.tool_host_log_module_name "original process selection source";
       check bool "ToolHost ring selection is an actual process input" true
@@ -718,12 +701,11 @@ let () =
                     test_transport_health_dependency_matrix;
                   test_case "execution original dependencies" `Quick test_execution_dependency_matrix;
                   test_case "Snapshot original dependencies" `Quick test_snapshot_dependency_matrix]
-    ; "mission policy", [test_case "closed Mission source dependencies" `Quick test_mission_dependency_matrix;
-                         test_case "closed Digest source dependencies" `Quick test_digest_dependency_matrix]
+    ; "digest policy", [test_case "closed Digest source dependencies" `Quick test_digest_dependency_matrix]
     ; "consumer", [test_case "actual trust cache completion and scope cell" `Quick test_actual_cache_completion_and_scope_cell;
                     test_case "replacement cancels the retired read" `Quick test_replaced_read_is_cancelled_before_new_generation;
                     test_case "actual commits preserve writer outcomes" `Quick test_actual_commit_inputs_and_listener_failure;
-                    test_case "actual Mission inputs preserve original writer outcomes" `Quick test_actual_mission_source_inputs_preserve_writer_outcomes;
+                    test_case "actual judgment and ToolHost inputs preserve original writer outcomes" `Quick test_actual_judgment_and_tool_host_inputs_preserve_writer_outcomes;
                     test_case "async tool commit preserves its workspace owner" `Quick test_async_tool_commit_keeps_its_store_owner;
                     test_case "retired execution request cannot replace current scope" `Quick test_execution_owner_rejects_a_retired_request;
                     test_case "actual execution worker follows original store writes" `Quick test_actual_execution_worker_waits_for_original_store_writes;

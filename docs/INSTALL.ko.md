@@ -442,26 +442,15 @@ z.ai 줄, SearXNG 줄은 해제된 채로 시작합니다. 확정하기 전에�
   먼저 시도하고 나머지 공급자는 평소 순서로 시도합니다. `web_search.provider_order` 가 있으면 그
   순서가 우선이라 이 선택은 아무것도 바꾸지 않습니다. 검색할 때마다 그 GLM Coding Plan 의 검색
   한도가 줄어듭니다. 키는 저장하지 않고 서버가 자기 환경에서 읽습니다.
-- **SearXNG(체크 안 됨).** 키가 필요 없습니다. SearXNG 는 다른 검색 엔진에서 결과를 가져오고, 그
-  엔진들이 서버의 요청을 거절할 수 있어서 결과가 적거나 없을 수 있습니다. 측정한 arm64 Mac
-  (2026-10-14)에서는 엔진 하나가 답했고 둘은 거절했습니다. masc 는 `web_search.searxng_url` 이
-  가리키는 주소에 SearXNG 를 띄우고, 따로 갖고 있는 주소는 없습니다. 이 줄은 Docker 가 응답할 때만
-  나옵니다.
-  - *워크스페이스에 주소가 없을 때:* setup 이 `http://127.0.0.1:8888` 을 제안합니다. 고르면 먼저
-    이 주소를 `web_search.searxng_url` 에 저장하고, 그 주소에 SearXNG 를 띄웁니다.
-    `masc-searxng` 컨테이너가 없으면 버전을 고정한 이미지(디스크에서 약 380 MB)를 받습니다.
-    설정은 `~/.local/share/masc-searxng/` 아래에 쓰고(`XDG_DATA_HOME` 이 있으면 그 아래),
-    컨테이너를 `--restart unless-stopped` 로 띄웁니다. 컨테이너가 멈춰 있으면 `docker start` 만
-    하고 아무것도 쓰지 않습니다. 컨테이너가 이미 돌고 있으면 그대로 씁니다. 그다음 JSON 검색이
-    응답할 때까지 기다립니다. 띄우기에 실패해도 주소는 저장된 채로 남고, setup 이 주소를 지우는
-    명령을 알려 줍니다.
-  - *워크스페이스에 이 컴퓨터의 주소가 있을 때:* 그 주소에 컨테이너를 띄우고 설정은 바꾸지
-    않습니다. 주소는 `127.0.0.0/8` 의 `http` 주소이고, 포트를 적고 경로는 없어야 합니다. 예를 들면
-    `http://127.0.0.1:9191` 입니다. Docker 는 컨테이너를 그 주소와 포트에만 엽니다. 이미 응답하는
-    주소에는 줄이 나오지 않습니다.
+- **SearXNG(체크 안 됨).** **Use an HTTP(S) URL**을 고르고 JSON 검색이 가능한
+  SearXNG 기본 주소를 저장합니다. 주소를 비운 채 Enter를 누르면 저장된 주소를
+  확인합니다. 설치 마법사는 HTTP 검색 응답을 확인합니다. API 키는 필요 없습니다.
 
-  컨테이너는 만들 때의 주소를 계속 씁니다. 다른 주소를 저장했다면 `docker rm -f masc-searxng` 로
-  옛 컨테이너를 지우세요. 그러면 이 줄이 새 주소에 새 컨테이너를 띄우자고 제안합니다.
+  이 컴퓨터에 새로 띄우려면 **Start a local Docker instance**를 고릅니다.
+  워크스페이스에 주소가 있으면 그 주소를 쓰고, 비어 있으면
+  `http://127.0.0.1:8888`을 제안합니다.
+  [로컬 Docker 작업](ENV-CONTRACT.md#4-websearch-provider-selection-boot_static-seed-request-time-read)을
+  확인하고, 시작한 뒤 JSON 검색이 응답하는지 확인합니다.
 
   주소를 저장하면 SearXNG 는 키가 필요한 공급자보다 먼저 시도하고, `web_search.provider` 로 이름
   붙인 공급자 뒤에 둡니다. `web_search.provider_order` 가 있으면 둘 다 그 순서가 우선입니다.
@@ -498,9 +487,9 @@ masc browser-lane-setup --mode ego --base-path "$HOME/masc-workspace"
 masc web-search-setup --base-path "$HOME/masc-workspace"
 # z.ai 줄: 웹 검색에서 z.ai 를 먼저 시도(서버 환경의 ZAI_API_KEY 를 읽음)
 masc web-search-setup --provider zai --base-path "$HOME/masc-workspace"
-# SearXNG 줄은 비어 있는 주소를 채우고 저장된 주소에서 가능한 작업을 보여 줍니다.
-masc web-search-setup --searxng-url-if-unset http://127.0.0.1:8888 --base-path "$HOME/masc-workspace"
-masc prerequisite-actions searxng --base-path "$HOME/masc-workspace"
+# 기존 SearXNG 주소를 저장하고 연결을 확인합니다.
+masc web-search-setup --searxng-url https://search.example.com --base-path "$HOME/masc-workspace"
+masc web-search-setup --check-searxng --base-path "$HOME/masc-workspace"
 # GitHub 줄, 로그인이 있을 때: gh 에 이미 있는 로그인을 imp 에게 줌(토큰은 표준 입력)
 gh auth token | masc keeper-github set-token --keeper imp --base-path "$HOME/masc-workspace"
 # GitHub 줄, 로그인이 없을 때: 직접 승인하는 일회용 코드
@@ -509,8 +498,9 @@ masc keeper-github login --keeper imp --base-path "$HOME/masc-workspace"
 
 MASC HTTP 포트를 따로 골랐다면 `web-search-setup`에 해당 포트를 `--port`로
 넘깁니다. MASC가 SearXNG 추천 포트를 쓰는 경우 `web-search-setup --searxng-url`로
-다른 포트의 주소를 저장합니다. 목록에 Docker 작업이 있으면
-`prerequisite-actions searxng`에 `--execute`와 작업의 `id`를 붙여 실행합니다.
+다른 포트의 주소를 저장합니다. Docker로 설치할 때는
+`masc prerequisite-actions searxng --base-path <워크스페이스>`로 작업을 확인한 뒤
+`--execute`와 목록에 나온 작업의 `id`를 붙여 실행합니다.
 
 ## 이미지와 Linux/microVM의 경계
 

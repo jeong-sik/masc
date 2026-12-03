@@ -164,6 +164,7 @@ type inline_modal_state = {
   active_field : int;
   submitting : bool;
   submission_id : int;
+  setup_key_scope_id : string option;
   note_prefill_id : int option;
   error : string option;
 }
@@ -3893,6 +3894,7 @@ let inline_modal_for kind =
     active_field;
     submitting = false;
     submission_id = 0;
+    setup_key_scope_id = None;
     note_prefill_id = None;
     error = None;
   }
@@ -4786,6 +4788,7 @@ let open_wiki_edit_modal_for_detail (d : Wire_knowledge.wiki_page_detail) m =
       active_field = 0;
       submitting = false;
       submission_id = 0;
+      setup_key_scope_id = None;
       note_prefill_id = None;
       error = None;
     }

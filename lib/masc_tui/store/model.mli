@@ -184,6 +184,9 @@ type inline_modal_state = {
   active_field : int;
   submitting : bool;
   submission_id : int;
+  setup_key_scope_id : string option;
+  (** The account selected when opening the key form from Accounts. Plain
+      provider setup has no account selection. *)
   note_prefill_id : int option;
   (** [Some id] allows that note read to seed this open draft. [None] means
       there is no eligible prefill, including after an operator edit. *)

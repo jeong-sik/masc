@@ -652,7 +652,7 @@ let step_settings_pane_lr ~now (m : Model.t) (dir : Keymap.move_dir) =
               { m with config = cfg0 }
           , [] ))
 
-let open_custom_inline_modal ~(kind : Nav.inline_action_kind) (m : Model.t)
+let open_custom_inline_modal ?setup_key_scope_id ~(kind : Nav.inline_action_kind) (m : Model.t)
     (fields : Model.modal_form_field list) =
   let modal : Model.inline_modal_state =
     {
@@ -661,6 +661,7 @@ let open_custom_inline_modal ~(kind : Nav.inline_action_kind) (m : Model.t)
       active_field = 0;
       submitting = false;
       submission_id = 0;
+      setup_key_scope_id;
       note_prefill_id = None;
       error = None;
     }
@@ -1573,8 +1574,10 @@ let open_runtime_assign_modal (m : Model.t) ?(keeper_default = "")
       };
     ]
 
-let open_setup_account_key_modal (m : Model.t) ?(integration_default = "") () =
-  open_custom_inline_modal ~kind:Nav.Setup_account_key_form m
+let open_setup_account_key_modal (m : Model.t) ?(integration_default = "")
+    ?expected_scope_id () =
+  open_custom_inline_modal ?setup_key_scope_id:expected_scope_id
+    ~kind:Nav.Setup_account_key_form m
     [
       {
         key = "setup_key_integration";

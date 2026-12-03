@@ -7943,6 +7943,7 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
         integration_id = "gemini";
         key = "test-api-key-value";
         source_revision = "rev-cas-42";
+        expected_scope_id = None;
       }
   in
   Alcotest.(check bool) "Submitting [K] modal emits Post_setup_account_key with source_revision" true

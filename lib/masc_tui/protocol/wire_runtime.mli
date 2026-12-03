@@ -1325,7 +1325,8 @@ val extract_device_code : string -> string option
     in CLI login output/screen text. *)
 
 val encode_setup_credential :
-  provider_id:string -> secret:string -> source_revision:string -> Yojson.Safe.t
+  provider_id:string -> secret:string -> source_revision:string ->
+  ?expected_scope_id:string -> unit -> Yojson.Safe.t
 
 val clamp_setup_login_terminal_size :
   rows:int -> columns:int -> (int * int) option

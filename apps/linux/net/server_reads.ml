@@ -5,6 +5,7 @@ type failure =
   | No_answer of Chat_operation.interruption
   | Refused of int
   | Unreadable of string
+  | Raised of string
 
 type roster = {
   rows : Keeper_chat_wire_t.keeper_roster_row list;
@@ -79,7 +80,17 @@ let get_value env ~timeout_s server target of_body =
     | Unavailable -> Error (No_answer (Unavailable status))
     | Refused -> Error (Refused status))
 
+(* Http_exchange lets an exception raised while a connection closes reach
+   its caller. Left to fly, it would fail the worker's switch and stop
+   every other read and run with the window still up. *)
+let catching read =
+  match read () with
+  | result -> result
+  | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+  | exception error -> Error (Raised (Printexc.to_string error))
+
 let roster env ~timeout_s server =
+  catching @@ fun () ->
   get_value env ~timeout_s server
     (Http_exchange.target server ~query:[ ("detailed", "false") ] roster_path)
     roster_of_body
@@ -89,4 +100,5 @@ let history_page env ~timeout_s server ~keeper ~cursor =
     ("limit", string_of_int history_page_limit)
     :: (match cursor with Some cursor -> [ ("cursor", cursor) ] | None -> [])
   in
+  catching @@ fun () ->
   get_value env ~timeout_s server (Http_exchange.target server ~query (history_path ~keeper)) history_page_of_body

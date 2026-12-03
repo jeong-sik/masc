@@ -13,6 +13,9 @@ type failure =
   | Unreadable of string
       (** The body is not the shape keeper_chat_wire.atd names, with the
           reader's words. *)
+  | Raised of string
+      (** The read raised inside this app, with the exception's words: a
+          defect to fix, not the server's answer. *)
 
 type roster = {
   rows : Keeper_chat_wire_t.keeper_roster_row list;
@@ -37,6 +40,10 @@ val roster_of_body : string -> (roster, string) result
 
 val history_page_of_body : string -> (Keeper_chat_wire_t.keeper_chat_history_page, string) result
 (** Exactly one JSON value of the page's shape. *)
+
+val catching : (unit -> ('a, failure) result) -> ('a, failure) result
+(** Runs a read; an exception it raises comes back as [Raised], except
+    cancellation, which goes on. [roster] and [history_page] run in it. *)
 
 val roster : Eio_unix.Stdenv.base -> timeout_s:float -> Http_exchange.server -> (roster, failure) result
 (** [GET api/v1/gate/keepers?detailed=false]: the route reads a missing

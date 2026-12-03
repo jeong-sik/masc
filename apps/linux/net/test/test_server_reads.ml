@@ -56,11 +56,12 @@ let failure =
       | Reads.Token_refused -> Format.pp_print_string ppf "Token_refused"
       | No_answer _ -> Format.pp_print_string ppf "No_answer"
       | Refused status -> Format.fprintf ppf "Refused %d" status
-      | Unreadable message -> Format.fprintf ppf "Unreadable %S" message)
+      | Unreadable message -> Format.fprintf ppf "Unreadable %S" message
+      | Raised message -> Format.fprintf ppf "Raised %S" message)
     (fun a b ->
       match (a, b) with
       | Reads.Unreadable _, Reads.Unreadable _ -> true
-      | (Token_refused | No_answer _ | Refused _ | Unreadable _), _ -> a = b)
+      | (Token_refused | No_answer _ | Refused _ | Unreadable _ | Raised _), _ -> a = b)
 
 let roster_over_http () =
   let body = Printf.sprintf {|{"items":%s}|} (fixture [ "keeper_roster_mixed_items" ]) in
@@ -126,6 +127,16 @@ let read_failures () =
   Alcotest.(check (result unit failure)) "403" (Error (Refused 403)) (read ());
   Alcotest.(check (result unit failure)) "not the shape" (Error (Unreadable "")) (read ())
 
+(* An exception is a defect of the app, said so, and not a network
+   failure; cancellation still stops the read. *)
+let raised () =
+  (match Reads.catching (fun () -> failwith "boom") with
+   | Error (Raised message) -> Alcotest.(check bool) "with its words" true (String.length message > 0)
+   | Ok () | Error (Token_refused | No_answer _ | Refused _ | Unreadable _) -> Alcotest.fail "not said as raised");
+  match Reads.catching (fun () -> raise (Eio.Cancel.Cancelled Exit)) with
+  | exception Eio.Cancel.Cancelled _ -> ()
+  | Ok () | Error _ -> Alcotest.fail "cancellation was caught"
+
 let () =
   Alcotest.run "server_reads"
     [
@@ -142,5 +153,6 @@ let () =
           Alcotest.test_case "same server" `Quick same_server;
           Alcotest.test_case "history" `Quick history_over_http;
           Alcotest.test_case "failures" `Quick read_failures;
+          Alcotest.test_case "raised" `Quick raised;
         ] );
     ]

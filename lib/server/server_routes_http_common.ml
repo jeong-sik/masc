@@ -147,19 +147,10 @@ let respond_person_mcp reqd { Server_person_mcp.status; headers; body } =
     (Httpun.Response.create ~headers:(Httpun.Headers.of_list headers) status)
     body
 
-let mcp_transport_http_deps_with ?verified_principal ?handle_request_override ()
+(* [admitted] is the caller [Auth_gate] authenticated for this request; the
+   transport serves it and does not authenticate again. *)
+let mcp_transport_http_deps ~admitted ?handle_request_override ()
     : Server_mcp_transport_http.deps =
-  let verify_or_legacy legacy ~base_path request =
-    match verified_principal with
-    | Some principal -> Ok principal
-    | None ->
-      (match Server_auth_context.current () with
-       | Some ctx -> Ok (principal_of_auth_gate_caller ctx.caller)
-       | None ->
-         legacy ~base_path request
-         |> Result.map_error
-              Server_mcp_transport_http_types.auth_failure_of_masc_error)
-  in
   {
     get_origin =
       (fun request ->
@@ -237,14 +228,8 @@ let mcp_transport_http_deps_with ?verified_principal ?handle_request_override ()
         | Some state -> (Mcp_server.workspace_config state).base_path
         | None -> Server_mcp_transport_http.default_base_path ());
     get_server_state = current_server_state_opt;
-    verify_mcp_auth = verify_or_legacy verify_mcp_auth;
-    verify_mcp_observer_stream_auth = verify_or_legacy verify_mcp_observer_stream_auth;
-    verify_operator_mcp_auth = verify_or_legacy verify_operator_mcp_auth;
-    verify_seat_mcp_auth = verify_or_legacy verify_seat_mcp_auth;
+    principal = admitted;
   }
-
-let mcp_transport_http_deps () : Server_mcp_transport_http.deps =
-  mcp_transport_http_deps_with ()
 
 let with_multi_account_mcp_gate ~access request reqd ~on_authorized =
   match Runtime_account_access.current_multi_account_zone () with
@@ -275,7 +260,7 @@ let handle_get_mcp ?(profile = Server_mcp_transport_http.Full) ?sse_kind
     request
     reqd
     ~on_authorized:(fun ~principal ->
-      let deps = mcp_transport_http_deps_with ~verified_principal:principal () in
+      let deps = mcp_transport_http_deps ~admitted:principal () in
       Server_mcp_transport_http.handle_get_mcp ~deps ~profile ?sse_kind request reqd)
 
 let handle_unified_post_mcp
@@ -379,8 +364,8 @@ let handle_unified_post_mcp
                      default body_str)
                in
                let deps =
-                 mcp_transport_http_deps_with
-                   ~verified_principal:principal
+                 mcp_transport_http_deps
+                   ~admitted:principal
                    ~handle_request_override
                    ()
                in
@@ -412,7 +397,7 @@ let handle_delete_mcp ?(profile = Server_mcp_transport_http.Full) request reqd =
     request
     reqd
     ~on_authorized:(fun ~principal ->
-      let deps = mcp_transport_http_deps_with ~verified_principal:principal () in
+      let deps = mcp_transport_http_deps ~admitted:principal () in
       Server_mcp_transport_http.handle_delete_mcp ~deps ~profile request reqd)
 
 let handle_ag_ui_events request reqd =
@@ -421,7 +406,7 @@ let handle_ag_ui_events request reqd =
     request
     reqd
     ~on_authorized:(fun ~principal ->
-      let deps = mcp_transport_http_deps_with ~verified_principal:principal () in
+      let deps = mcp_transport_http_deps ~admitted:principal () in
       Server_mcp_transport_http.handle_ag_ui_events ~deps request reqd)
 
 let handle_presence_events request reqd =
@@ -430,7 +415,7 @@ let handle_presence_events request reqd =
     request
     reqd
     ~on_authorized:(fun ~principal ->
-      let deps = mcp_transport_http_deps_with ~verified_principal:principal () in
+      let deps = mcp_transport_http_deps ~admitted:principal () in
       Server_mcp_transport_http.handle_presence_events ~deps request reqd)
 
 (* Cached + offloaded dashboard read response.

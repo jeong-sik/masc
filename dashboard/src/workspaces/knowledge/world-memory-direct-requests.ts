@@ -76,11 +76,14 @@ function decodePage(raw: unknown, receiver: string, peer: string, visited: reado
       throw new Error('Direct request operation identity is invalid')
     }
     ids.add(operationId)
+    const settledAt = record.settled_at === null ? null : dateFromSeconds(record.settled_at)
+    const active = record.state === 'Queued' || record.state === 'Running'
+    if ((settledAt === null) !== active) throw new Error('Direct request settlement does not match its state')
     return {
       operationId,
       state: record.state,
       createdAt: dateFromSeconds(record.created_at),
-      settledAt: record.settled_at === null ? null : dateFromSeconds(record.settled_at),
+      settledAt,
     }
   })
   return { requests, next }
@@ -118,7 +121,7 @@ function RequestRecords({ requests, sender, receiver }: {
                 <dt>접수 시각</dt><dd><${Timestamp} absolute date=${request.createdAt} /></dd>
                 <dt>종료 시각</dt><dd>${request.settledAt
                   ? html`<${Timestamp} absolute date=${request.settledAt} />`
-                  : '기록 없음'}</dd>
+                  : '아직 종료되지 않음'}</dd>
                 <dt>요청 ID</dt><dd><code>${request.operationId}</code></dd>
               </dl>
             </details>

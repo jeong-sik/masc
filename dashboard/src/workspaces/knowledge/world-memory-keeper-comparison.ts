@@ -131,7 +131,8 @@ export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
       <div class="wk-comparison-head">
         <div>
           <h3>두 Keeper 비교</h3>
-          <p>현재 지도 범위에서 공동 기여와 기록된 기억 관계를 비교합니다.</p>
+          <p>${activeView === 'direct' ? '선택한 방향의 요청을 접수 시각순으로 봅니다.' :
+            '현재 지도 범위에서 공동 기여와 기록된 기억 관계를 비교합니다.'}</p>
         </div>
         <div class="wk-comparison-pair">
           ${[firstAvailable, secondAvailable].map((value, index) => html`

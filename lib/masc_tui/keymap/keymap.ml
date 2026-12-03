@@ -847,8 +847,8 @@ let bindings : binding list =
         ~hint_label:(Say.make ~ko:"정렬/풀설정" ~en:"Sort/Pools")
         ~help_desc:
           (Say.make
-             ~ko:"목표·보드 정렬 순환 / 샌드박스 탭에서 런타임 SSH 풀 설정 열기"
-             ~en:"Cycle Goals/Board sort / Open Runtime Sandbox & SSH Pools settings on Sandboxes")
+             ~ko:"목표·보드 정렬 / Keeper 옷장 화풍 / 샌드박스 SSH 풀 설정"
+             ~en:"Cycle Goals/Board sort or Keeper wardrobe style / Open Sandbox SSH pool settings")
         ~footer_priority:0 (bare_char 'S');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Cycle_hearth_or_overrule ~key_display:"h"

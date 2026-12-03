@@ -421,7 +421,7 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
     expect(filteredTs.data).toEqual([[1_700_000_000], [40]])
   })
 
-  it('builds Portrait preview URLs (bare item id + 5-key object) and decimal-string Candle values', () => {
+  it('builds Portrait preview URLs with the observed equipment and decimal-string Candle values', () => {
     const url = buildPortraitPreviewUrl('code-reviewer-sister', 256, 'crown', {
       face: 'glasses',
       neck: 'bare_neck',
@@ -434,6 +434,7 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
     expect(parsed.pathname).toBe('/api/v1/keepers/code-reviewer-sister/portrait.png')
     expect(parsed.searchParams.get('size')).toBe('256')
     expect(parsed.searchParams.get('preview')).toBe('crown')
+    expect(parsed.searchParams.has('style')).toBe(false)
     expect(JSON.parse(parsed.searchParams.get('expected_equipment') ?? '{}')).toEqual({
       face: 'glasses',
       neck: 'bare_neck',
@@ -2674,6 +2675,20 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(img?.getAttribute('src')).toMatch(/^blob:/)
     })
     expect(requestedUrls.some((u) => u.includes('preview=crown'))).toBe(true)
+    const autoImage = pc.container.querySelector('img.kp-portrait-preview')!
+    const autoSrc = autoImage.getAttribute('src')
+    const expectedOutfit = new URL(autoImage.getAttribute('data-portrait-url')!, 'http://localhost').searchParams.get('expected_equipment')
+    fireEvent.click(pc.getByRole('button', { name: '고딕' }))
+    await waitFor(() => {
+      const image = pc.container.querySelector('img.kp-portrait-preview')!
+      const styled = new URL(image.getAttribute('data-portrait-url')!, 'http://localhost')
+      expect(styled.searchParams.get('style')).toBe('gothic')
+      expect(styled.searchParams.get('preview')).toBe('crown')
+      expect(styled.searchParams.get('expected_equipment')).toBe(expectedOutfit)
+      expect(image.getAttribute('src')).not.toBe(autoSrc)
+    })
+    fireEvent.click(pc.getByRole('button', { name: '자동' }))
+    await waitFor(() => expect(pc.container.querySelector('img.kp-portrait-preview')?.getAttribute('src')).toBe(autoSrc))
     fireEvent.input(pc.getByRole('combobox', { name: '카탈로그 필터' }), { target: { value: 'back' } })
     await waitFor(() => expect(pc.queryByRole('button', { name: '왕관 미리보기' })).toBeNull())
     expect(pc.getByText(/0.001 C 부족/)).toBeTruthy()

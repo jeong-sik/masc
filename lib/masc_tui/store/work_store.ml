@@ -97,6 +97,7 @@ type t = {
   wardrobe : (Wire_wardrobe.target * Wire_wardrobe.t Observed.t) option;
   wardrobe_generation : int;
   preview_item : Keeper_portrait_item.t option;
+  portrait_style : Keeper_portrait_style.t option;
   candle_ledger : Wire_work.candle_ledger Observed.t;
   selected_index : int;
   scroll_offset : int;
@@ -165,6 +166,7 @@ let empty =
     wardrobe = None;
     wardrobe_generation = 0;
     preview_item = None;
+    portrait_style = None;
     candle_ledger = Observed.unreported;
     selected_index = 0;
     scroll_offset = 0;
@@ -329,6 +331,20 @@ let wardrobe_for target t =
   match t.wardrobe with
   | Some (held, obs) when held = target -> obs
   | Some _ | None -> Observed.unreported
+
+let cycle_wardrobe_style target t =
+  match Observed.to_option (wardrobe_for target t) with
+  | Some (Wire_wardrobe.Ready _
+         | Off (Keeper_portrait_equipment.Ready _)
+         | Disabled (_, Keeper_portrait_equipment.Ready _)) ->
+      let portrait_style = match t.portrait_style with
+        | None -> Some Keeper_portrait_style.Classic
+        | Some Classic -> Some Gothic
+        | Some Gothic -> Some Gore
+        | Some Gore -> None
+      in
+      { t with portrait_style }
+  | None | Some (Off (Unavailable _) | Disabled (_, Unavailable _)) -> t
 
 let step_wardrobe_preview target direction t =
   match wardrobe_for target t with
@@ -1647,6 +1663,7 @@ let mark_stale_all t =
     late_approval_auth_denied = false;
     wardrobe = None;
     preview_item = None;
+    portrait_style = None;
     candle_ledger = Observed.invalidate t.candle_ledger;
   }
 

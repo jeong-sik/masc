@@ -2,12 +2,12 @@
 
     A 2D renderer: every sample of a supersampled grid evaluates the candle's
     signed distance fields and asks which part of the candle it is on (wax,
-    flame, horn, eye, an item, ...). Parts are cel-shaded with a light from
-    the upper left using a bevel normal taken from the distance field near the
-    silhouette; the flame and the sparkles in the eyes give light instead of
-    taking it. Ink lines run round the silhouette and between parts. The
-    candle stands on a round backdrop in the body's colour and is not clipped
-    to it: the tallest flame's tip, the dish's rim and a scarf's tail on a
+    flame, horn, eye, an item, ...). Light from the upper left follows a
+    bevel normal derived from the silhouette. Classic uses a cel-shaded
+    finish; Gothic and Gore use continuous shading over illustrated wax
+    and a painted backdrop. The flame and eye glints emit light.
+    Ink follows the silhouette and the boundaries between parts. The
+    candle stands on a round backdrop and can extend outside it: the tallest flame's tip, the dish's rim and a scarf's tail on a
     short candle can reach past the backdrop's edge. Nothing reaches the
     image border, at any pose. The square frame fits the backdrop and the
     whole outfit with a pixel of clearance. Full flicker and bob swings are
@@ -36,11 +36,11 @@ type image = private {
   rgba : string;  (** [edge * edge * 4] bytes, rows top to bottom, straight alpha *)
 }
 
-val render : Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> size -> image
+val render : ?style:Keeper_portrait_style.t -> Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> size -> image
 (** The portrait: {!render_posed} with {!still}. Deterministic: the same
-    arguments always give the same bytes. *)
+    arguments always give the same bytes. The default illustration style is Classic. *)
 
-val render_icon : Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> size -> image
+val render_icon : ?style:Keeper_portrait_style.t -> Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> size -> image
 (** Face-centred identity thumbnail. Full outfit inspection uses [render]. *)
 
 (** {2 Motion}
@@ -67,10 +67,10 @@ val pose_at : milliseconds:int -> pose
     a moment, negative ones included. *)
 
 val render_posed :
-  Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> pose -> size -> image
+  ?style:Keeper_portrait_style.t -> Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> pose -> size -> image
 
 val render_compact_posed :
-  Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> pose -> size -> image
+  ?style:Keeper_portrait_style.t -> Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> pose -> size -> image
 (** A simpler candle silhouette for terminal mosaics at 24–40 pixels. It
     keeps the face and flame large enough to read and leaves the backdrop
     transparent. Placed pixel portraits continue to use [render_posed]. *)

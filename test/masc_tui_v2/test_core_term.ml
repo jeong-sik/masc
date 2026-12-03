@@ -120,6 +120,19 @@ let test_grapheme_sanitize_and_glyphs () =
     (Grapheme.truncate_to_width ~max_width:2 "🚀BC");
   Alcotest.(check string) "truncate emoji ellipsis wider than max_width" ""
     (Grapheme.truncate_to_width ~max_width:2 ~ellipsis:"..." "🚀BC");
+  (* The tail a width budget keeps, cut on a cluster boundary *)
+  Alcotest.(check string) "suffix keeps the ascii tail" "def"
+    (Grapheme.suffix_within_width ~limit:3 "abcdef");
+  Alcotest.(check string) "suffix does not split a wide cluster" "어"
+    (Grapheme.suffix_within_width ~limit:3 "한국어");
+  Alcotest.(check string) "suffix stops before a cluster wider than what is left" "B"
+    (Grapheme.suffix_within_width ~limit:2 "A🚀B");
+  Alcotest.(check string) "suffix returns a string that fits whole" "A🚀B"
+    (Grapheme.suffix_within_width ~limit:4 "A🚀B");
+  Alcotest.(check string) "suffix reads the sanitized text" "한A"
+    (Grapheme.suffix_within_width ~limit:3 "\x1b[31m한\x1b[0mA");
+  Alcotest.(check string) "suffix is empty at limit zero" ""
+    (Grapheme.suffix_within_width ~limit:0 "abcdef");
   (* Every closed Glyph.t must be strictly width 1 *)
   Alcotest.(check string) "Left_rail UTF-8" "▎" (Glyph.to_utf8 Glyph.Left_rail);
   Alcotest.(check string) "Ai_spark UTF-8" "✦" (Glyph.to_utf8 Glyph.Ai_spark);

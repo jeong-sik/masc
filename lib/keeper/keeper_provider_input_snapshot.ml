@@ -11,6 +11,7 @@ type artifact =
 type message =
   { msg_index : int
   ; msg_role : string
+  ; msg_origin : Agent_core.Types.message_origin option
   ; msg_artifact : artifact
   ; msg_media : (string * Agent_core.History.stored) list
   }
@@ -113,7 +114,10 @@ type t =
    position in that order, so a part request names one part of one row. *)
 type part_kind =
   | System_prompt
-  | Message of { role : string }
+  | Message of
+      { role : string
+      ; origin : Agent_core.Types.message_origin option
+      }
   | Tool_schema of { name : string }
 
 type part =
@@ -202,18 +206,24 @@ let artifact_to_json artifact =
     ]
 ;;
 
+let message_origin_fields = function
+  | None -> []
+  | Some origin -> [ "origin", `String (Agent_core.Types.message_origin_to_string origin) ]
+;;
+
 let message_to_json message =
+  let media =
+    List.map
+      (fun (media_type, stored) -> Agent_core.History.stored_source_to_json ~media_type stored)
+      message.msg_media
+  in
   `Assoc
-    [ "index", `Int message.msg_index
-    ; "role", `String message.msg_role
-    ; "artifact", artifact_to_json message.msg_artifact
-    ; ( "media"
-      , `List
-          (List.map
-             (fun (media_type, stored) ->
-                Agent_core.History.stored_source_to_json ~media_type stored)
-             message.msg_media) )
-    ]
+    ([ "index", `Int message.msg_index
+     ; "role", `String message.msg_role
+     ; "artifact", artifact_to_json message.msg_artifact
+     ; "media", `List media
+     ]
+     @ message_origin_fields message.msg_origin)
 ;;
 
 let tool_schema_to_json tool =
@@ -376,19 +386,41 @@ let stored_media_of_json = function
     Error "message.media must be a list"
 ;;
 
+let message_origin_of_fields fields =
+  match List.assoc_opt "origin" fields with
+  | None -> Ok None
+  | Some value ->
+    let* origin = nonempty_string "message.origin" value in
+    (match Agent_core.Types.message_origin_of_string origin with
+     | Some origin -> Ok (Some origin)
+     | None -> Error "message.origin is unknown")
+;;
+
+let exact_message_fields fields =
+  let required = [ "index"; "role"; "artifact"; "media" ] in
+  let expected = if List.mem_assoc "origin" fields then "origin" :: required else required in
+  exact_fields expected fields
+;;
+
 let message_of_json = function
-  | `Assoc fields when exact_fields [ "index"; "role"; "artifact"; "media" ] fields ->
+  | `Assoc fields when exact_message_fields fields ->
     let* index_json = field "index" fields in
     let* index = nonnegative_int "message.index" index_json in
     let* role_json = field "role" fields in
     let* role = nonempty_string "message.role" role_json in
+    let* origin = message_origin_of_fields fields in
     let* artifact_json = field "artifact" fields in
     let* artifact = artifact_of_json artifact_json in
     let* media_json = field "media" fields in
     let* media = stored_media_of_json media_json in
     Ok
       ( index
-      , { msg_index = index; msg_role = role; msg_artifact = artifact; msg_media = media } )
+      , { msg_index = index
+        ; msg_role = role
+        ; msg_origin = origin
+        ; msg_artifact = artifact
+        ; msg_media = media
+        } )
   | `Assoc _ -> Error "message fields are not exact"
   | _ -> Error "message must be an object"
 ;;
@@ -843,6 +875,7 @@ let write_best_effort
            ( (reusable, index + 1)
            , { msg_index = index
              ; msg_role = Agent_core.Types.role_to_string message.role
+             ; msg_origin = Some message.origin
              ; msg_artifact = artifact
              ; msg_media = List.concat_map Agent_core.History.stored_media message.content
              } ))
@@ -992,7 +1025,9 @@ let part_artifacts snapshot =
   in
   let messages =
     List.map
-      (fun message -> Message { role = message.msg_role }, message.msg_artifact)
+      (fun message ->
+         Message { role = message.msg_role; origin = message.msg_origin },
+         message.msg_artifact)
       snapshot.messages
   in
   let tool_schemas =
@@ -1077,11 +1112,13 @@ let read_manifest_part ~config ~keeper ~turn_ref ~index manifest =
 let manifest_schema = "masc.provider-input-manifest.v1"
 let part_schema = "masc.provider-input-part.v1"
 
-let part_to_json part =
+let part_to_json ~include_message_origin part =
   let kind =
     match part.part_kind with
     | System_prompt -> [ "kind", `String "system_prompt" ]
-    | Message { role } -> [ "kind", `String "message"; "role", `String role ]
+    | Message { role; origin } ->
+      [ "kind", `String "message"; "role", `String role ]
+      @ (if include_message_origin then message_origin_fields origin else [])
     | Tool_schema { name } -> [ "kind", `String "tool_schema"; "name", `String name ]
   in
   `Assoc
@@ -1125,7 +1162,11 @@ let public_wire_to_json
     ]
 ;;
 
-let manifest_to_json ?(include_reply_evidence = false) manifest =
+let manifest_to_json
+      ?(include_reply_evidence = false)
+      ?(include_message_origin = false)
+      manifest
+  =
   let snapshot = manifest.mf_snapshot in
   let prefix = if Option.is_some snapshot.system_prompt then 1 else 0 in
   let reply_request =
@@ -1158,19 +1199,19 @@ let manifest_to_json ?(include_reply_evidence = false) manifest =
      ; "runtime_profile", `String snapshot.runtime_profile
      ; "captured_at", `Float snapshot.captured_at
      ; "wire", public_wire_to_json snapshot.wire
-     ; "parts", `List (List.map part_to_json manifest.mf_parts)
+     ; "parts", `List (List.map (part_to_json ~include_message_origin) manifest.mf_parts)
      ]
      @ reply_request
      @ automatic
      @ automatic_world)
 ;;
 
-let part_content_to_json ?memory_search_tool_use_id content =
+let part_content_to_json ?memory_search_tool_use_id ?(include_message_origin = false) content =
   `Assoc
     ([ "schema", `String part_schema
     ; "keeper", `String content.pc_keeper
     ; "turn_ref", Ids.Turn_ref.to_yojson content.pc_turn_ref
-    ; "part", part_to_json content.pc_part
+    ; "part", part_to_json ~include_message_origin content.pc_part
     ; "text", `String content.pc_text
     ] @ Option.to_list (Option.map (fun id -> "memory_search_tool_use_id", `String id) memory_search_tool_use_id))
 ;;

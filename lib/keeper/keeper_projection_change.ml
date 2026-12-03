@@ -316,7 +316,7 @@ let digests_of_parts (parts : Keeper_provider_input_snapshot.part list) =
        | Keeper_provider_input_snapshot.System_prompt -> collect tools messages rest
        | Keeper_provider_input_snapshot.Tool_schema _ ->
          collect (part.part_sha256 :: tools) messages rest
-       | Keeper_provider_input_snapshot.Message { role } ->
+       | Keeper_provider_input_snapshot.Message { role; origin = _ } ->
          (match Agent_core.Types.role_of_string role with
           | Some role ->
             collect

@@ -12,12 +12,21 @@ export type ProviderInputWire = {
   bodySha256: string
 }
 
+export type ProviderInputMessageOrigin =
+  | 'conversation'
+  | 'system_context'
+  | 'historical_system_context'
+  | 'recovery_instruction'
+  | 'tool_result_followup'
+  | 'agent_instruction'
+  | 'outside_context'
+
 // One retained part of the request, in the order the request carries them:
 // the system prompt, the messages, the tool schemas. `index` is the position
 // the server numbers for /provider-input/part?index=.
 export type ProviderInputPart =
   | { kind: 'system_prompt'; index: number; bytes: number; sha256: string }
-  | { kind: 'message'; role: string; index: number; bytes: number; sha256: string }
+  | { kind: 'message'; role: string; origin?: ProviderInputMessageOrigin; index: number; bytes: number; sha256: string }
   | { kind: 'tool_schema'; name: string; index: number; bytes: number; sha256: string }
 
 export type ReplyProviderInputPart = {
@@ -185,6 +194,21 @@ function decodeWire(raw: unknown): ProviderInputWire | null {
   }
 }
 
+function isMessageOrigin(raw: unknown): raw is ProviderInputMessageOrigin {
+  switch (raw) {
+    case 'conversation':
+    case 'system_context':
+    case 'historical_system_context':
+    case 'recovery_instruction':
+    case 'tool_result_followup':
+    case 'agent_instruction':
+    case 'outside_context':
+      return true
+    default:
+      return false
+  }
+}
+
 function decodePart(raw: unknown): ProviderInputPart | null {
   if (!isRecord(raw)) return null
   const index = nonNegativeInteger(raw.index)
@@ -197,8 +221,11 @@ function decodePart(raw: unknown): ProviderInputPart | null {
   }
   if (raw.kind === 'message') {
     const role = nonEmptyString(raw.role)
-    if (!hasExactKeys(raw, ['index', 'kind', 'role', 'bytes', 'sha256']) || role === null) return null
-    return { kind: 'message', role, index, bytes, sha256: digest }
+    const hasOrigin = Object.hasOwn(raw, 'origin')
+    if (role === null || !hasExactKeys(raw, ['index', 'kind', 'role', 'bytes', 'sha256', ...(hasOrigin ? ['origin'] : [])])) return null
+    const part = { kind: 'message', role, index, bytes, sha256: digest } as const
+    if (!hasOrigin) return part
+    return isMessageOrigin(raw.origin) ? { ...part, origin: raw.origin } : null
   }
   if (raw.kind === 'tool_schema') {
     const name = nonEmptyString(raw.name)
@@ -229,7 +256,7 @@ function samePart(left: ProviderInputPart, right: ProviderInputPart): boolean {
     case 'system_prompt':
       return right.kind === 'system_prompt'
     case 'message':
-      return right.kind === 'message' && right.role === left.role
+      return right.kind === 'message' && right.role === left.role && right.origin === left.origin
     case 'tool_schema':
       return right.kind === 'tool_schema' && right.name === left.name
   }

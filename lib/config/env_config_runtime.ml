@@ -310,7 +310,7 @@ module Tools = struct
 
   (* Blank is unset; anything else must be an http(s) URL with a host and no
      userinfo. *)
-  let searxng_url_configured raw =
+  let http_url_configured raw =
     let url = raw |> String.trim |> strip_trailing_slashes in
     if String.equal url ""
     then Ok None
@@ -332,6 +332,8 @@ module Tools = struct
       | (Some _ | None), _, _ ->
         Error (Printf.sprintf "must use http or https scheme (got: %s)" redacted))
   ;;
+
+  let searxng_url_configured = http_url_configured
 
   (* Unset or blank is the local default instance. The value comes from
      runtime.toml or, when the variable is set, from the environment; a refusal

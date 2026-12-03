@@ -51,6 +51,20 @@ let the_form () =
   let t, _ = A.answer t (Connected (Ok settings)) in
   Alcotest.(check bool) "connected" false (is_form t)
 
+let form_address (t : A.t) =
+  match t.connection with
+  | Disconnected { server_text; problem = _ } -> Some server_text
+  | Loading | Connected _ -> None
+
+(* Without a token the form keeps the address that was saved. *)
+let saved_address_without_token () =
+  let t, _ = A.start () in
+  let t, _ = A.answer t (Settings_loaded (Error (No_token (Uri.of_string "https://masc.example:9443/")))) in
+  Alcotest.(check (option string)) "the saved address" (Some "https://masc.example:9443/") (form_address t);
+  let t, _ = A.start () in
+  let t, _ = A.answer t (Settings_loaded (Error No_server)) in
+  Alcotest.(check (option string)) "masc's own without one" (Some A.default_server) (form_address t)
+
 let saved_records_resume () =
   let t = connected () in
   let body = Stream_request.body (Stream_request.make ~keeper:"imp" ~request_id:"op-1" ~message:"hi") ~since_seq:None in
@@ -97,6 +111,7 @@ let () =
       ( "app",
         [
           Alcotest.test_case "the form" `Quick the_form;
+          Alcotest.test_case "saved address without a token" `Quick saved_address_without_token;
           Alcotest.test_case "saved records resume" `Quick saved_records_resume;
           Alcotest.test_case "token refused once" `Quick token_refused_once;
           Alcotest.test_case "roster refused" `Quick roster_refused;

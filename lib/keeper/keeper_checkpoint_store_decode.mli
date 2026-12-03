@@ -3,10 +3,11 @@
 
     [read_checkpoint_bytes] reads a file inside the owned chain below the
     parent of the session directory and reports a missing file as
-    [Not_found]. [head_of_bytes_off_scheduler] and
-    [decode_head_off_scheduler] decode a head, and for the second the messages
-    it names, on the CPU pool instead of the calling fiber;
-    [offload_checkpoint_cpu] runs any such conversion there.
+    [Not_found]. [head_of_bytes_off_scheduler] and the [decode_head_*]
+    functions decode a head, and for the second the messages it names, on
+    the CPU pool instead of the calling fiber; [offload_checkpoint_cpu] runs
+    any such conversion there, and [offload_checkpoint_save_cpu] a save's
+    validation and plan.
     [classify_core_error] and [classify_objects_error] map the decoders'
     errors onto [checkpoint_load_error]. [load_agent_core_history_file] loads
     one history snapshot by name and answers a name that is not a single
@@ -15,17 +16,23 @@
 
 val offload_checkpoint_cpu : (unit -> 'a) -> 'a
 
+val offload_checkpoint_save_cpu : (unit -> 'a) -> 'a
+
 val head_of_bytes_off_scheduler :
   string -> (Agent_core.Checkpoint_objects.head, Agent_core.Checkpoint_objects.load_error) result
 
-val decode_head_off_scheduler :
+(** Complete decode with the same checks, and the proof of the head for the
+    messages it returns ({!Agent_core.Checkpoint_objects.load_proven}). *)
+val decode_head_proven_off_scheduler :
   session_dir:string ->
-  memo:Agent_core.Checkpoint_objects.memo ->
   string ->
-  (Agent_core.Checkpoint_objects.head * Agent_core.Checkpoint.t, Agent_core.Checkpoint_objects.load_error) result
+  ( Agent_core.Checkpoint_objects.head
+    * Agent_core.Checkpoint.t
+    * Agent_core.Checkpoint_objects.proof
+  , Agent_core.Checkpoint_objects.load_error )
+  result
 
-(** Complete snapshot decode with the same checks, without populating an
-    encoding memo that the reader would discard. *)
+(** Complete snapshot decode with the same checks. *)
 val decode_head_read_only_off_scheduler :
   session_dir:string ->
   string ->

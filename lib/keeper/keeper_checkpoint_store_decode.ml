@@ -17,19 +17,23 @@ open Keeper_checkpoint_store_history_files
 let offload_checkpoint_cpu (f : unit -> 'a) : 'a =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ f
 
+(* A save's validation and plan under a name of their own, so the pool's
+   per-name counts tell what saves cost apart from what loads cost. *)
+let offload_checkpoint_save_cpu (f : unit -> 'a) : 'a =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ f
+
 let head_of_bytes_off_scheduler (content : string) =
   offload_checkpoint_cpu (fun () -> Objects.head_of_string content)
 
 (* The objects a head names are read and decoded in the same pool job as the
-   head. [memo] then holds the loaded messages. *)
-let decode_head_off_scheduler ~session_dir ~memo (content : string) :
-    (Objects.head * Agent_core.Checkpoint.t, Objects.load_error) result =
+   head, with the proof of that head for the turn's next save. *)
+let decode_head_proven_off_scheduler ~session_dir (content : string) =
   offload_checkpoint_cpu (fun () ->
     match Objects.head_of_string content with
     | Error _ as error -> error
     | Ok head ->
-      Objects.load memo ~read_object:(Keeper_checkpoint_object_store.read ~session_dir) head
-      |> Result.map (fun checkpoint -> head, checkpoint))
+      Objects.load_proven ~read_object:(Keeper_checkpoint_object_store.read ~session_dir) head
+      |> Result.map (fun (checkpoint, proof) -> head, checkpoint, proof))
 
 let decode_head_read_only_off_scheduler ~session_dir (content : string) =
   offload_checkpoint_cpu (fun () ->

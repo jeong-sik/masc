@@ -75,8 +75,7 @@ let exchange ~handler raw_request =
     status, raw)
 ;;
 
-(* One GET through the router. *)
-let get ~router ?(headers = []) path =
+let request ~router ?(headers = []) ?(body = "") meth path =
   let extra_headers =
     List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers
     |> String.concat ""
@@ -84,8 +83,12 @@ let get ~router ?(headers = []) path =
   exchange
     ~handler:(fun reqd ->
       Http.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd))
-    (Printf.sprintf "GET %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Length: 0\r\n\r\n"
-       path extra_headers)
+    (Printf.sprintf "%s %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Length: %d\r\n\r\n%s"
+       meth path extra_headers (String.length body) body)
+;;
+
+let get ~router ?headers path =
+  request ~router ?headers "GET" path
 ;;
 
 let body_text raw =
@@ -451,6 +454,109 @@ let test_the_terminal_client_reads_and_retracts () =
   | Tui_wire.Unconfirmed _ -> fail "sending it again does not read as not current"
 ;;
 
+let test_memory_postcards () =
+  let module Cards = Server_dashboard_http_keeper_memory_postcards in
+  with_fixture @@ fun ~base_path ~router ~fx ~admin ~worker ->
+  let state = Option.get (Server_auth.For_testing.snapshot_server_state ()) in
+  let memory_id =
+    let _, raw = get ~router ~headers:admin personal_path in
+    let open Yojson.Safe.Util in
+    json_body raw |> member "facts" |> index 0 |> member "memory_id" |> to_string
+  in
+  let postcard_path keeper id = "/api/v1/keepers/" ^ keeper ^ "/memory/" ^ Uri.pct_encode id ^ "/postcards" in
+  let path = postcard_path keeper_name memory_id in
+  let target = Option.get (Cards.route path) in
+  let first = "65bc6f80-4d6f-47cb-814d-406096c65431" in
+  let second = "0cd8e6a6-43c6-4e61-8ae8-92c4fbf8e3e6" in
+  let third = "532cc8f3-a2d6-43e6-83d0-5523d84ede17" in
+  let image id = path ^ "/" ^ id ^ "/image" in
+  let body id = Yojson.Safe.to_string (`Assoc [ "version_id", `String id ]) in
+  let png_a = Base64.decode_exn
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC" in
+  let png_b = Base64.decode_exn
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" in
+  let mutate = request ~router ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx) in
+  let render ?(target = target) ?(claim = personal_claim) id bytes during =
+    let drawn = ref false in
+    let render ~base_path:base ~keeper ~claim:resolved_claim () =
+      check string "workspace" base_path base;
+      check string "keeper" keeper_name keeper;
+      check string "selected memory" claim resolved_claim;
+      drawn := true;
+      during ();
+      Ok ("image/png", bytes)
+    in
+    let result = exchange
+        ~handler:(fun reqd ->
+          Cards.handle_post ~render ~reauthorize:(fun f -> f ()) state
+            (Http_reqd.of_httpun reqd) target (body id))
+        ("POST " ^ path ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nContent-Length: 0\r\n\r\n") in
+    check bool "renderer called" true !drawn;
+    result
+  in
+  let selected raw =
+    Yojson.Safe.Util.(json_body raw |> member "selected_version_id" |> to_string_option)
+  in
+  let ordinary_path = postcard_path keeper_name (Types.memory_id_of_claim ordinary_claim) in
+  let ordinary = Option.get (Cards.route ordinary_path) in
+  check int "ordinary memory can be rendered" 200
+    (fst (render ~target:ordinary ~claim:ordinary_claim first png_b Fun.id));
+  check int "ordinary artwork stays private" 403
+    (fst (get ~router ~headers:worker (ordinary_path ^ "/" ^ first ^ "/image")));
+  let status, missing = get ~router ~headers:admin (image first) in
+  check int "same version in a separate memory is not visible" 404 status;
+  check bool "other memory image not leaked" false (String.equal (body_text missing) png_b);
+  let status, gallery = render first png_a Fun.id in
+  check int "generated" 200 status;
+  check (option string) "explicit selection" None (selected gallery);
+  let status, gallery = mutate ~body:(body first) "POST" (path ^ "/selected") in
+  check int "selected" 200 status;
+  check (option string) "kept" (Some first) (selected gallery);
+  let _, gallery = render second png_b Fun.id in
+  check (option string) "redraw kept first" (Some first) (selected gallery);
+  let status, retry = mutate ~body:(body second) "POST" path in
+  check int "retry a committed version with the real renderer unavailable" 200 status;
+  check string "no extra edition" (body_text gallery) (body_text retry);
+  let status, raw = get ~router ~headers:admin (image first) in
+  check int "reopened" 200 status;
+  check string "exact saved bytes" png_a (body_text raw);
+  check bool "private image not cached" true (contains ~needle:"cache-control: no-store" (String.lowercase_ascii raw));
+  check bool "worker denied" true (fst (get ~router ~headers:worker (image first)) = 403);
+  check int "cannot select unknown version" 404 (fst (mutate ~body:(body third) "POST" (path ^ "/selected")));
+  let wrong_workspace = `Assoc [ "version_id", `String second; "expected_workspace",
+    `Assoc [ "base_path", `String "/another"; "masc_root", `String "/another/.masc" ] ] in
+  check int "wrong workspace cannot select" 409
+    (fst (mutate ~body:(Yojson.Safe.to_string wrong_workspace) "POST" (path ^ "/selected")));
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    ~keeper_id:"person-postcard-id" ~engine_name:"person-postcard";
+  let person_path = postcard_path "person-postcard" memory_id in
+  check int "admin cannot see person Keeper gallery" 403 (fst (get ~router ~headers:admin person_path));
+  check int "admin cannot generate for person Keeper" 403 (fst (mutate ~body:(body first) "POST" person_path));
+  check int "person owner's missing memory" 404
+    (fst (get ~router ~headers:(Masc_test_rbac_fixture.worker_headers fx) person_path));
+  let retract () =
+    let reason = Option.get (Tui_wire.reason_of_input "removed while drawing") in
+    let request : Tui_wire.retraction_request =
+      { keeper = keeper_name; plan_id = "retract-during-render"; memory_id; reason } in
+    match post_retraction ~state ~actor:(Masc_test_rbac_fixture.admin_actor fx) request with
+    | Tui_wire.Retracted _ -> ()
+    | _ -> fail "fixture retraction was not applied"
+  in
+  check int "removed while generating" 404 (fst (render third png_b retract));
+  check int "removed memory hides saved bytes" 404 (fst (get ~router ~headers:admin (image first)));
+  let open Keeper_memory_postcard_store in
+  let scoped base_path =
+    require_ok (fun _ -> "invalid memory") (scope ~base_path ~keeper:keeper_name ~memory_id)
+  in
+  let store = scoped base_path in
+  let stored = require_ok (fun _ -> "cannot read store") (Keeper_memory_postcard_store.list store) in
+  check (Alcotest.list string) "late raster was not committed" [first; second] stored.versions;
+  let other = Filename.temp_dir "postcard-workspace" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree other) (fun () ->
+    check bool "same owner and memory in a different workspace have no postcard" true
+      (Keeper_memory_postcard_store.image (scoped other) ~version_id:first = Error Missing_version))
+;;
+
 (* The client says nothing was written only for the codes it names. This holds
    one of them to what the route really answers. *)
 let test_the_terminal_client_reads_a_write_no_writer_got () =
@@ -496,6 +602,7 @@ let () =
             test_another_workspace_is_refused
         ; test_case "a row carries account, destination and evidence" `Quick
             test_the_row_carries_account_destination_and_evidence
+        ; test_case "memory postcard versions, privacy and retraction" `Quick test_memory_postcards
         ; test_case "the ordinary read does not carry it" `Quick
             test_the_ordinary_read_does_not_carry_it
         ; test_case "the terminal client reads and retracts" `Quick

@@ -1,0 +1,19 @@
+(** Private illustrated versions of a current ordinary or personal memory. All editions
+    require private Keeper access. Generating sends only
+    its claim and the Keeper's visual identity to the configured image service. *)
+
+type target
+val route : string -> target option
+val keeper : target -> string
+
+val handle_get : Mcp_server.server_state -> Http_reqd.t -> target -> unit
+
+type renderer =
+  base_path:string -> keeper:string -> claim:string -> unit ->
+  (string * string, Keeper_generate_image.postcard_error) result
+
+val handle_post :
+  ?render:renderer -> reauthorize:((unit -> unit) -> unit) ->
+  Mcp_server.server_state -> Http_reqd.t -> target -> string -> unit
+(** Generation, including retries, names a client-generated version UUID.
+    Reauthorize the original request after rendering and before storing bytes. *)

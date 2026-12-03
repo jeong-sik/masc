@@ -63,3 +63,25 @@ val handle_with_outcome
   -> args:Yojson.Safe.t
   -> unit
   -> Keeper_tool_execution.t
+
+type postcard_error =
+  | Generator_unavailable
+  | Generation_failed
+  | Invalid_image
+  | Equipment_unavailable
+
+val render_postcard
+  :  ?candidates:Runtime_agent.image_generator_target list
+  -> ?generate_endpoint:endpoint_generate_fn
+  -> ?complete_in_turn:Keeper_provider_subcall.complete_fn
+  -> ?net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+  -> ?clock:float Eio.Time.clock_ty Eio.Resource.t
+  -> base_path:string
+  -> keeper:string
+  -> claim:string
+  -> unit
+  -> (string * string, postcard_error) result
+(** Render one edition for an authorized, server-resolved claim, using the
+    Keeper's recorded outfit. General clients with machine-read tools are excluded.
+    Returns (sniffed MIME type, original bytes)
+    directly to the private caller. No chat attachment is created. *)

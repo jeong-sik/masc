@@ -452,6 +452,7 @@ let run_single_target
     ~clock
     ?generate_endpoint
     ?complete_in_turn
+    ?(portrait : Fusion_official_client.image_input option)
     (req : request)
     (target : Runtime_agent.image_generator_target)
   : (Llm_provider.Image_gen.generation_result, target_error) result
@@ -499,11 +500,13 @@ let run_single_target
       ; response_format = Llm_provider.Types.Off
       }
     in
-    let messages =
-      [ Llm_provider.Types.make_message
-          ~role:Llm_provider.Types.User
-          [ Llm_provider.Types.text_block req.prompt ]
-      ]
+    let blocks =
+      Llm_provider.Types.text_block req.prompt
+      :: (portrait |> Option.to_list |> List.map (fun image ->
+           Llm_provider.Types.image_block ~media_type:image.Fusion_official_client.media_type
+             ~source:(Llm_provider.Types.Base64 image.base64_data)))
+    in
+    let messages = [ Llm_provider.Types.make_message ~role:Llm_provider.Types.User blocks ]
     in
     match
       Keeper_provider_subcall.complete
@@ -575,7 +578,7 @@ let run_single_target
        (match
           Fusion_official_client.run_with_images
             ~host_tools:Fusion_official_client.Host_image_generation
-            ~images:[]
+            ~images:(Option.to_list portrait)
             ~base_dir
             ~runtime
             ~system_prompt:"Generate the requested image."
@@ -616,6 +619,13 @@ let resolve_base_path ?base_path () =
     let keepers = Config_dir_resolver.keepers_dir () in
     Filename.dirname (Filename.dirname keepers)
 
+let generated_bytes ~net ~clock ~max_bytes ~fetch_remote_url
+    (img : Llm_provider.Image_gen.generated_image) =
+  match img.data_bytes, img.remote_url with
+  | Some bytes, _ -> Ok bytes
+  | None, Some url -> fetch_remote_url ~net ~clock ~max_bytes url
+  | None, None -> Error "generated image entry contained neither bytes nor URL"
+
 let persist_generated_images
     ~store
     ~keeper_name
@@ -630,10 +640,7 @@ let persist_generated_images
     | [] -> List.rev persisted_rev, List.rev errors_rev
     | (img : Llm_provider.Image_gen.generated_image) :: rest ->
       let raw_res =
-        match img.data_bytes, img.remote_url with
-        | Some bytes, _ -> Ok bytes
-        | None, Some url -> fetch_remote_url ~net ~clock ~max_bytes url
-        | None, None -> Error "generated image entry contained neither bytes nor URL"
+        generated_bytes ~net ~clock ~max_bytes ~fetch_remote_url img
       in
       (match raw_res with
        | Error err ->
@@ -879,3 +886,106 @@ let handle_with_outcome
                     |> Keeper_tool_execution.of_tool_result))
           in
           walk None target_list))
+
+type postcard_error =
+  | Generator_unavailable
+  | Generation_failed
+  | Invalid_image
+  | Equipment_unavailable
+
+let complete_postcard_payload mime raw =
+  match mime with
+  | Attachment_store.Image_png -> Rgb_png.has_complete_chunks raw
+  | Attachment_store.Image_jpeg -> String.ends_with ~suffix:"\xff\xd9" raw
+  | Attachment_store.Image_gif -> String.ends_with ~suffix:"\x3b" raw
+  | Attachment_store.Image_webp ->
+    String.length raw >= 12 &&
+    Int32.unsigned_to_int (String.get_int32_le raw 4) = Some (String.length raw - 8)
+  | Attachment_store.Document _ | Attachment_store.Audio_mpeg
+  | Attachment_store.Audio_wav | Attachment_store.Audio_ogg | Attachment_store.Audio_midi
+  | Attachment_store.Audio_mp4 | Attachment_store.Audio_webm | Attachment_store.Video_mp4
+  | Attachment_store.Video_webm | Attachment_store.Video_quicktime -> false
+
+let postcard_bytes ~net ~clock (image : Llm_provider.Image_gen.generated_image) =
+  let max_bytes = Attachment_store.max_bytes () in
+  let* raw =
+    generated_bytes ~net ~clock ~max_bytes ~fetch_remote_url:default_fetch_remote_url image
+    |> Result.map_error (fun _ -> Invalid_image)
+  in
+  if String.length raw > max_bytes then Error Invalid_image
+  else
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      match Attachment_store.sniff_mime raw with
+      | Some mime when complete_postcard_payload mime raw ->
+        (match Attachment_store.detect_image_dimensions raw with
+         | Some _ -> Ok (Attachment_store.mime_to_string mime, raw)
+         | None -> Error Invalid_image)
+      | Some _ | None -> Error Invalid_image)
+
+(* A personal observation can contain another person's words. HTTP image
+   requests have no machine tools. The ACP adapter runs in an empty workspace
+   with denied tools or the image-only host grant. General official clients
+   that read local files would cross the authorized observation's boundary. *)
+let private_postcard_target = function
+  | Runtime_agent.Runtime_images_endpoint _
+  | Runtime_agent.Derived_sibling_images_endpoint _
+  | Runtime_agent.Derived_sibling_in_turn _ -> true
+  | Runtime_agent.Runtime_in_turn { runtime; _ } ->
+    match runtime.Runtime_instance.execution with
+    | Runtime_execution.Agent_core _ | Runtime_execution.Acp _ -> true
+    | Runtime_execution.Claude_code _ | Runtime_execution.Codex_app_server _
+    | Runtime_execution.Antigravity_cli _ -> false
+
+let configured_postcard_targets () =
+  let runtimes, media = Runtime.runtimes_and_media () in
+  let targets = Runtime_agent.image_generator_candidates_of ~runtimes ~media () in
+  match media.Runtime_schema.image_generator with
+  | None -> targets
+  | Some id ->
+    List.filter (fun t -> String.equal id (Runtime_agent.image_generator_target_label t)) targets
+
+(* The postcard caller owns private storage and does not receive provider
+   error bodies, revised prompts, or public chat attachment references. *)
+let render_postcard ?candidates ?generate_endpoint ?complete_in_turn ?net ?clock
+    ~base_path ~keeper ~claim () =
+  let net = match net with Some _ -> net | None -> Eio_context.get_net_opt () in
+  let clock = match clock with Some _ -> clock | None -> Eio_context.get_clock_opt () in
+  match net, clock with
+  | None, _ | _, None -> Error Generator_unavailable
+  | Some net, Some clock ->
+    let targets = match candidates with
+      | Some targets -> targets
+      | None -> configured_postcard_targets ()
+    in
+    match List.find_opt private_postcard_target targets with
+    | None -> Error Generator_unavailable
+    | Some target ->
+      let* equipment =
+        Candle_equipment.read_persisted ~now:Time_compat.now ~base_path ~keeper
+        |> Result.map_error (fun _ -> Equipment_unavailable)
+      in
+      let body = Keeper_portrait_look.body_of_name keeper in
+      let prompt = Keeper_postcard_art.prompt ~body ~equipment ~claim in
+      let request = Llm_provider.Image_gen.make_request ~count:1 ~aspect_ratio:"3:2" prompt in
+      let* reference = match target with
+        | Runtime_agent.Runtime_in_turn { runtime; _ }
+          when Runtime_agent.runtime_accepts_image_input ~runtime ->
+          Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+            Keeper_postcard_art.reference ~body ~equipment
+            |> Result.map (fun bytes ->
+                 Some { Fusion_official_client.media_type = "image/png"
+                      ; base64_data = Base64.encode_string bytes }))
+          |> Result.map_error (fun _ -> Invalid_image)
+        | Runtime_agent.Runtime_in_turn _
+        | Runtime_agent.Runtime_images_endpoint _
+        | Runtime_agent.Derived_sibling_images_endpoint _
+        | Runtime_agent.Derived_sibling_in_turn _ -> Ok None
+      in
+      (* An explicit generate action sends this memory to one provider. *)
+      Eio.Switch.run @@ fun sw ->
+      match run_single_target ~base_dir:base_path ~sw ~net ~clock ?generate_endpoint
+              ?complete_in_turn ?portrait:reference request target with
+      | Error {kind = Pre_dispatch_failover; _} -> Error Generator_unavailable
+      | Error {kind = Terminal_no_failover _; _} -> Error Generation_failed
+      | Ok {images = image :: _; _} -> postcard_bytes ~net ~clock image
+      | Ok {images = []; _} -> Error Invalid_image

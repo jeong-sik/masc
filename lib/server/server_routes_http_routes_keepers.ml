@@ -13,6 +13,7 @@ module Keeper_api = Server_dashboard_http_keeper_api
 module Keeper_chat_operations = Server_dashboard_http_keeper_chat_operations
 module Keeper_portrait = Server_dashboard_http_keeper_portrait
 module Keeper_items = Server_dashboard_http_keeper_items
+module Keeper_postcards = Server_dashboard_http_keeper_memory_postcards
 module Keeper_memory_personal = Server_dashboard_http_keeper_memory_personal
 module Keeper_event_queue_operator =
   Server_dashboard_http_keeper_event_queue_operator
@@ -138,6 +139,13 @@ let add_routes ~sw ~clock router =
   (* Keeper GET sub-routes: /config, /chat/history, /trajectory *)
   |> Server_route.prefix_get (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/" (fun request reqd ->
        let path = Http.Request.path request in
+       match Keeper_postcards.route path with
+       | Some target ->
+         Server_auth_gate_wrappers.with_keeper_subpath_auth
+           ~scope:Server_auth_context.Private_read ~keeper:(Keeper_postcards.keeper target)
+           (fun state _actor _req reqd -> Keeper_postcards.handle_get state reqd target)
+           request reqd
+       | None ->
        match Keeper_memory_personal.route path with
        | Some name ->
          (* Personal rows: Operator Keeper -> Admin; Person Keeper -> Owner-only (D4). *)
@@ -314,6 +322,19 @@ let add_routes ~sw ~clock router =
   (* Keeper POST sub-routes. *)
   |> Server_route.prefix_post (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/" (fun request reqd ->
        let path = Http.Request.path request in
+       match Keeper_postcards.route path with
+       | Some target ->
+         let keeper = Keeper_postcards.keeper target in
+         let scope = Server_auth_context.Private_mutate in
+         let reauthorize commit =
+           Server_auth_gate_wrappers.authorize_keeper_subpath ~scope ~keeper request reqd
+             (fun _caller _state -> commit ())
+         in
+         Server_auth_gate_wrappers.with_keeper_subpath_auth ~scope ~keeper
+           (fun state _actor _req reqd ->
+              Http.Request.read_body_async reqd (Keeper_postcards.handle_post ~reauthorize state reqd target))
+           request reqd
+       | None ->
        match
          Server_dashboard_http_hitl_recover.route path
        with

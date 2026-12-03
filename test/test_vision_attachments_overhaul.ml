@@ -497,6 +497,43 @@ supports-image-input = true
       ; ignored_options = []
       }
   in
+  let postcard_claim = "I wrapped the brass lantern in cobalt-blue paper." in
+  let postcard ?(candidates = [endpoint_target]) generate_endpoint =
+    Keeper_generate_image.render_postcard ~base_path:base_dir ~keeper:meta.name
+      ~claim:postcard_claim ~candidates ~generate_endpoint
+      ~clock:(Eio.Stdenv.clock env) ~net:(Eio.Stdenv.net env) ()
+  in
+  let png = match Rgb_png.encode ~width:1 ~height:1 ~rgb:"abc" with
+    | Ok png -> png
+    | Error detail -> fail detail
+  in
+  let postcard_endpoint ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ req =
+    check bool "one selected memory reaches the generator" true
+      (String_util.contains_substring req.Llm_provider.Image_gen.prompt postcard_claim);
+    Ok { Llm_provider.Image_gen.images =
+           [ { mime_type = Some "image/jpeg"; data_bytes = Some png;
+               remote_url = None; revised_prompt = None } ]; ignored_options = [] }
+  in
+  (match postcard postcard_endpoint with
+   | Ok (mime, bytes) ->
+     check string "postcard MIME comes from the bytes" "image/png" mime;
+     check string "original image returned by value" png bytes
+   | Error _ -> fail "private postcard generation failed");
+  check bool "postcard bytes stay out of shared chat attachments" false
+    (Sys.file_exists (Attachment_store.root_dir (Attachment_store.create ~base_path:base_dir)));
+  check bool "truncated image is rejected before it can be saved" true
+    (postcard generate_endpoint = Error Keeper_generate_image.Invalid_image);
+  let postcard_calls = ref 0 in
+  let unavailable ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _ =
+    incr postcard_calls;
+    Error (Llm_provider.Http_client.HttpError
+             { code = 429; body = Llm_provider.Http_client.Received "limited";
+               retry_after_header = None })
+  in
+  check bool "no implicit retry for a private claim" true
+    (postcard ~candidates:[endpoint_target; endpoint_target] unavailable =
+     Error Keeper_generate_image.Generator_unavailable);
+  check int "only one candidate received the claim" 1 !postcard_calls;
   let exec =
     Keeper_generate_image.handle_with_outcome
       ~base_path:base_dir
@@ -561,6 +598,34 @@ supports-image-input = true
       ; telemetry = None
       }
   in
+  let postcard_in_turn ~sw:_ ~net:_ ~clock:_ ~config:_ ~messages ?tools:_ () =
+    let body =
+      match messages with
+      | [ (msg : Llm_provider.Types.message) ] -> msg.content
+      | _ -> fail "postcard needs a single user message"
+    in
+    let reference = List.find_map (function
+      | Llm_provider.Types.Image {media_type; source = Base64 payload} ->
+        check string "portrait reference MIME" "image/png" media_type;
+        Some (Base64.decode_exn payload)
+      | _ -> None) body
+    in
+    check bool "in-turn provider receives rendered portrait" true
+      (Option.fold ~none:false ~some:Rgb_png.has_complete_chunks reference);
+    let reply = Llm_provider.Types.image_block ~media_type:"image/png"
+        ~source:(Llm_provider.Types.Base64 (Base64.encode_string png)) in
+    Ok { Agent_core.Types.id = "private-image"; model = "fixture";
+         unreadable_tool_uses = []; stop_reason = Agent_core.Types.EndTurn;
+         content = [ reply ]; usage = None; telemetry = None }
+  in
+  (match Keeper_generate_image.render_postcard
+           ~candidates:[in_turn_target] ~complete_in_turn:postcard_in_turn
+           ~base_path:base_dir ~keeper:meta.name ~claim:postcard_claim
+           ~clock:(Eio.Stdenv.clock env) ~net:(Eio.Stdenv.net env) () with
+   | Ok (mime, bytes) ->
+     check string "in-turn postcard MIME" "image/png" mime;
+     check string "in-turn postcard bytes" png bytes
+   | Error _ -> fail "in-turn postcard generation failed");
   let exec_in_turn =
     Keeper_generate_image.handle_with_outcome
       ~base_path:base_dir

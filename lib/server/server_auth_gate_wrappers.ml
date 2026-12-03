@@ -328,7 +328,7 @@ let pat_allows_keeper_mutation (caller : Auth_gate.authenticated) =
       scope.Authz_types.Authorization_scope.allowed_effects
 ;;
 
-let with_keeper_subpath_auth ~scope ~keeper handler request reqd =
+let authorize_keeper_subpath ~scope ~keeper request reqd on_allowed =
   match Runtime_account_access.current_multi_account_zone () with
   | None -> respond_engine_starting reqd
   | Some (zone, now_ms) ->
@@ -358,19 +358,22 @@ let with_keeper_subpath_auth ~scope ~keeper handler request reqd =
              Ctx.respond
                reqd
                (Ctx.gate_error_answer Auth_gate.Pat_scope_lacks_own_keeper)
-           else (
-             let actor = Ctx.actor_of_principal caller.Auth_gate.principal in
-             run_authorized_state
-               ~require_ready:false
-               ~quota:(Server_auth.read_request_quota request.Httpun.Request.meth)
-               ~check_read_precondition:true
-               ~allowed
-               ~authz_state
-               (fun state (_ : Auth_gate.authenticated option) req reqd -> handler state actor req reqd)
-               request
-               reqd)
+           else on_allowed caller authz_state
          | Auth_gate.Anonymous | Auth_gate.Judged_by_route ->
            Ctx.respond reqd (Ctx.gate_error_answer Auth_gate.Credential_required))
+;;
+
+let with_keeper_subpath_auth ~scope ~keeper handler request reqd =
+  authorize_keeper_subpath ~scope ~keeper request reqd (fun caller authz_state ->
+    let actor = Ctx.actor_of_principal caller.Auth_gate.principal in
+    run_authorized_state
+      ~require_ready:false
+      ~quota:(Server_auth.read_request_quota request.Httpun.Request.meth)
+      ~check_read_precondition:true
+      ~allowed:(Auth_gate.Authenticated caller)
+      ~authz_state
+      (fun state (_ : Auth_gate.authenticated option) req reqd -> handler state actor req reqd)
+      request reqd)
 ;;
 
 let with_keeper_body_mutation_auth handler request reqd =

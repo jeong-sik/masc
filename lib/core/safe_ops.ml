@@ -322,21 +322,21 @@ let json_of_text text =
     unconditional repair pass was a major allocation hot spot because nearly
     every JSON file we load is already valid UTF-8; the repair pass copied
     the whole string and rebuilt it even when nothing needed fixing. *)
-let parse_json_safe ~context str : (Yojson.Safe.t, string) result =
+let parse_json_as value ~context str =
   let trimmed = String.trim str in
-  if trimmed = "" then Ok (`Assoc [])
+  if trimmed = "" then Ok (value ~invalid_bytes:0 (`Assoc []))
   else
     let repaired = repair_utf8_text_with_stats ~surface:"json" ~path:context trimmed in
-    try
-      if repaired.changed then Ok (json_of_text repaired.text)
-      else Ok (json_of_text trimmed)
+    try Ok (value ~invalid_bytes:repaired.invalid_bytes (json_of_text repaired.text))
     with Yojson.Json_error msg ->
       let preview =
-        String_util.utf8_safe ~max_bytes:53 ~suffix:"..."
-          (if repaired.changed then repaired.text else trimmed)
+        String_util.utf8_safe ~max_bytes:53 ~suffix:"..." repaired.text
         |> String_util.to_string
       in
       Error (Printf.sprintf "[%s] JSON parse error: %s (input: %s)" context msg preview)
+
+let json_value ~invalid_bytes:_ json = json
+let parse_json_safe ~context str = parse_json_as json_value ~context str
 
 (** Read file contents with error handling.
     Uses Eio-native I/O via Fs_compat when available (after set_fs),
@@ -405,10 +405,16 @@ let float_of_string_with_default ~default str =
    than a tuned value. *)
 let json_parse_offload_min_bytes = 128 * 1024
 
-let parse_json_off_fiber ~context str : (Yojson.Safe.t, string) result =
+let offload_json_parse ~name value ~context str =
   if String.length str < json_parse_offload_min_bytes
-  then parse_json_safe ~context str
-  else Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () -> parse_json_safe ~context str)
+  then parse_json_as value ~context str
+  else Domain_pool_ref.submit_cpu_or_inline ~name (fun () -> parse_json_as value ~context str)
+
+let parse_json_off_fiber ~context str =
+  offload_json_parse ~name:__FUNCTION__ json_value ~context str
+
+let parse_json_off_fiber_with_repair_count ~context str =
+  offload_json_parse ~name:__FUNCTION__ (fun ~invalid_bytes json -> json, invalid_bytes) ~context str
 
 let read_json_file_safe path : (Yojson.Safe.t, string) result =
   match read_file_safe path with

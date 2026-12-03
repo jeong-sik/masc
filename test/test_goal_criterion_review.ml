@@ -249,13 +249,45 @@ let test_observed_reply_survives_one_retention_failure () = with_workspace (fun 
 
 let test_unreadable_ledger_is_not_unchecked () = with_workspace (fun config _ ->
   let goal_id = create config in
-  Out_channel.with_open_bin (R.path config) (fun out -> output_string out "{broken");
+  Alcotest.(check string) "original assessment is readable" "pending" (state config goal_id);
+  let file = R.path config in
+  let stat = Unix.stat file in
+  let original = In_channel.with_open_bin file In_channel.input_all in
+  (* An in-place edit can preserve the inode, size and recorded time. *)
+  let broken = "!" ^ String.sub original 1 (String.length original - 1) in
+  Out_channel.with_open_bin file (fun out -> output_string out broken);
+  Unix.utimes file stat.st_atime stat.st_mtime;
   (match Agent.For_testing.process config ~goal_id with
    | Error (R.Store_unavailable _) -> ()
    | Ok () | Error (R.Goal_unavailable _ | R.Conflict _) -> Alcotest.fail "corrupt ledger granted authority");
   Alcotest.(check string) "unreadable assessment is visible" "unavailable" (state config goal_id);
-  Alcotest.(check string) "broken bytes preserved" "{broken"
-    (In_channel.with_open_bin (R.path config) In_channel.input_all))
+  Alcotest.(check string) "broken bytes preserved" broken
+    (In_channel.with_open_bin file In_channel.input_all);
+  Out_channel.with_open_bin file (fun out -> output_string out original);
+  Alcotest.(check string) "restored ledger is readable again" "pending" (state config goal_id))
+
+let test_repaired_utf8_is_reported_on_every_read () = with_workspace (fun config _ ->
+  let goal_id = create config in
+  let file = R.path config in
+  let row = Yojson.Safe.Util.(
+    Yojson.Safe.from_file file |> member "records" |> index 0 |> to_assoc) in
+  let damaged = `Assoc (("requested_by", `String "actor\xff") :: List.remove_assoc "requested_by" row) in
+  Yojson.Safe.to_file file (`Assoc ["version", `Int 1; "records", `List [damaged]]);
+  let metric () =
+    Otel_metric_store.metric_value_or_zero Otel_metric_store.metric_persistence_utf8_repair () in
+  let before = Safe_ops.persistence_utf8_repair_stats () in
+  let metric_before = metric () in
+  List.iter (fun reads ->
+    Alcotest.(check string) "the reader returns the repaired actor" "actor\u{fffd}"
+      (current config goal_id).requested_by;
+    let stats = Safe_ops.persistence_utf8_repair_stats () in
+    Alcotest.(check int) "each read reports a repair"
+      (before.repaired_reads + reads) stats.repaired_reads;
+    Alcotest.(check int) "each read counts the invalid byte"
+      (before.repaired_bytes + reads) stats.repaired_bytes;
+    Alcotest.(check (float 0.0001)) "the repair metric counts each byte"
+      (metric_before +. float_of_int reads) (metric ()))
+    [1; 2])
 
 let test_missing_primary_cannot_replay_a_dispatched_original () = with_workspace (fun config _ ->
   let goal_id = create config in
@@ -415,6 +447,7 @@ let () = Alcotest.run "Goal criterion review" ["behavior", [
   Alcotest.test_case "unknown first slot with reasonless second slot stays execution_unknown" `Quick test_unknown_first_slot_with_reasonless_second_slot_stays_unknown;
   Alcotest.test_case "observed reply survives persistence refusal without replay" `Quick test_observed_reply_survives_one_retention_failure;
   Alcotest.test_case "unreadable ledger remains unavailable" `Quick test_unreadable_ledger_is_not_unchecked;
+  Alcotest.test_case "repaired UTF-8 is reported on every read" `Quick test_repaired_utf8_is_reported_on_every_read;
   Alcotest.test_case "missing primary never resets an uncertain original" `Quick test_missing_primary_cannot_replay_a_dispatched_original;
   Alcotest.test_case "list row leaves the reviewer evidence out" `Quick test_goal_list_row_leaves_the_reviewer_evidence_out;
   Alcotest.test_case "started application lane consumes public upsert" `Quick test_started_agent_consumes_public_upsert_wake;

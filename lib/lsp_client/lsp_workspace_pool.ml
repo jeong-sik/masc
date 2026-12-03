@@ -14,6 +14,7 @@ type failure =
       ; stage : stage
       ; after_sec : float
       }
+  | Server_output_ended
   | Server_disconnected of { reason : string }
   | Server_answered_error of { message : string }
 
@@ -33,6 +34,7 @@ let pp_failure fmt = function
     Fmt.pf fmt "%s write timed out after %.0fs" what after_sec
   | Request_timed_out { what; stage = Awaiting_answer; after_sec } ->
     Fmt.pf fmt "%s timed out after %.0fs" what after_sec
+  | Server_output_ended -> Fmt.string fmt "the server's output ended"
   | Server_disconnected { reason } -> Fmt.string fmt reason
   | Server_answered_error { message } -> Fmt.string fmt message
 ;;
@@ -44,9 +46,17 @@ let pp_error fmt = function
     Fmt.pf fmt "language server %s: %a" lang_id pp_failure failure
 ;;
 
+let failure_of_stop = function
+  | Lsp_message_router.Output_ended -> Server_output_ended
+  | Lsp_message_router.Reader_failed reason -> Server_disconnected { reason }
+;;
+
 let failure_of_request = function
   | Lsp_message_router.Answered_error message -> Server_answered_error { message }
-  | Lsp_message_router.Disconnected _ as failure ->
+  | Lsp_message_router.Disconnected { lang_id = _; stop = Lsp_message_router.Output_ended } ->
+    Server_output_ended
+  | Lsp_message_router.Disconnected { lang_id = _; stop = Lsp_message_router.Reader_failed _ }
+    as failure ->
     Server_disconnected { reason = Lsp_message_router.request_failure_to_string failure }
 ;;
 
@@ -123,20 +133,19 @@ let install t key proc = with_table t (fun () -> Hashtbl.replace t.servers key p
 (* The response reader calls this when the server's stdout ends. Without it a
    dead server stays in the table and every later question waits out
    [request_timeout_sec] against a process that will never answer. *)
-let forget t ((language, workspace_root) as key) ~proc ~reason =
+let forget t ((language, workspace_root) as key) ~proc ~failure =
   with_table t (fun () ->
     (match Hashtbl.find_opt t.servers key with
      | Some current when current == proc -> Hashtbl.remove t.servers key
      | None | Some _ -> ());
     let failed,remaining=List.partition (fun waiter -> waiter.process == proc) t.analysis_waiters in
     t.analysis_waiters <- remaining;
-    List.iter (fun waiter -> Eio.Promise.resolve waiter.resolver
-      (Error (Server_disconnected { reason }))) failed);
+    List.iter (fun waiter -> Eio.Promise.resolve waiter.resolver (Error failure)) failed);
   Log.Server.info
     "LSP pool dropped %s for %s: %s"
     (Lsp_process_manager.lang_id_of_language language)
     workspace_root
-    reason
+    (Fmt.str "%a" pp_failure failure)
 ;;
 
 let spawn_lock_for t key =
@@ -280,7 +289,7 @@ let initialize_and_install t ~key ~lang_id ~workspace_root proc =
         ~sw:t.sw
         t.router
         proc
-        ~on_exit:(Some (fun ~reason -> forget t key ~proc ~reason))
+        ~on_exit:(Some (fun ~stop -> forget t key ~proc ~failure:(failure_of_stop stop)))
         ~on_notification:(fun ~client_id:_ ~method_ params ->
           observe_analysis t proc ~method_ params);
       let sent = transmit t proc ~timeout:initialize_timeout_sec ~what:"initialize" (fun () ->
@@ -418,7 +427,8 @@ let ask_document t ~language ~workspace_root ~uri ~text ~readiness ~method_ ~par
             Lsp_message_router.send_notification t.router proc
               ~method_:"textDocument/didClose" ~params:(`Assoc ["textDocument",`Assoc ["uri",`String uri]]))
           with exn -> (* cancel-guard-ok: release-only teardown; no work resumes *)
-            forget t (language,workspace_root) ~proc ~reason:(Printexc.to_string exn);
+            forget t (language,workspace_root) ~proc
+              ~failure:(Server_disconnected { reason = Printexc.to_string exn });
             Lsp_process_manager.shutdown proc;
             Log.Server.debug "LSP document close for %s failed: %s" lang_id (Printexc.to_string exn));
         let opened=transmit t proc ~timeout:request_timeout_sec ~what:"textDocument/didOpen" (fun () ->

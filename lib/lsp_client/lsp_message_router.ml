@@ -4,17 +4,31 @@
     Maintains ID mapping between client request IDs and server-side sequential
     IDs, and resolves [Eio.Promise.t] values when responses arrive. *)
 
+type reader_stop =
+  | Output_ended
+  | Reader_failed of string
+
+let reader_stop_of_exn = function
+  | End_of_file -> Output_ended
+  | exn -> Reader_failed (Printexc.to_string exn)
+;;
+
+let reader_stop_to_string = function
+  | Output_ended -> Printexc.to_string End_of_file
+  | Reader_failed reason -> reason
+;;
+
 type request_failure =
   | Answered_error of string
   | Disconnected of
       { lang_id : string
-      ; reason : string
+      ; stop : reader_stop
       }
 
 let request_failure_to_string = function
   | Answered_error message -> message
-  | Disconnected { lang_id; reason } ->
-    Printf.sprintf "LSP process %s disconnected: %s" lang_id reason
+  | Disconnected { lang_id; stop } ->
+    Printf.sprintf "LSP process %s disconnected: %s" lang_id (reader_stop_to_string stop)
 ;;
 
 type pending_request =
@@ -211,17 +225,17 @@ let start_response_reader
         done
       with
       | exn -> (* cancel-guard-ok: the loop exits and the fiber ends here; cleanup runs under Cancel.protect so contended mutex locks never skip teardown *)
-        let reason = Printexc.to_string exn in
+        let stop = reader_stop_of_exn exn in
         Log.Server.debug
           "LSP router: response reader for %s ended: %s"
           proc.lang_id
-          reason;
+          (reader_stop_to_string stop);
         Eio.Cancel.protect (fun () ->
           reject_for_process
             router
             ~proc
-            (Disconnected { lang_id = proc.lang_id; reason });
-          Option.iter (fun f -> f ~reason) on_exit))
+            (Disconnected { lang_id = proc.lang_id; stop });
+          Option.iter (fun f -> f ~stop) on_exit))
   in
   Eio.Fiber.fork ~sw (fun () ->
     match Eio.Promise.await fiber_promise with

@@ -37,11 +37,14 @@ type failure =
       ; stage : stage
       ; after_sec : float
       }
+  | Server_output_ended
+      (** The server's stdout reached end of file before the answer: the
+          server exited or closed it. Where it ran under a sandbox session,
+          the session's own record says which. *)
   | Server_disconnected of { reason : string }
-      (** The pool can no longer talk to the process: its stdout ended or
-          held output that could not be read, a write found the transport
-          closed, or the pool retired the process. Whether the process
-          itself exited is not known here; the text says what was seen. *)
+      (** The pool stopped talking to the process for another reason: its
+          stdout held output that could not be read, a write found the
+          transport closed, or the pool retired the process. *)
   | Server_answered_error of { message : string }
       (** The server answered the request without a result: a JSON-RPC
           error, or a reply with neither a result nor a well-formed error. *)

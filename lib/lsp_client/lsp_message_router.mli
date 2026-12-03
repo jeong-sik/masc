@@ -5,6 +5,18 @@
     [reject_for_process], [answer_server_request]) are intentionally not
     exposed. {!Lsp_jsonrpc} reads each message the server sends. *)
 
+(** Why the response reader stopped. *)
+type reader_stop =
+  | Output_ended
+      (** The server's stdout reached end of file: the server exited, or
+          closed it. *)
+  | Reader_failed of string
+      (** Anything else: output it could not read, a released session,
+          cancellation. The text is the exception's. *)
+
+(** [Output_ended] reads ["End_of_file"], as the exception prints. *)
+val reader_stop_to_string : reader_stop -> string
+
 (** Why a request got no answer value. *)
 type request_failure =
   | Answered_error of string
@@ -13,14 +25,14 @@ type request_failure =
           {!Lsp_jsonrpc} reads from that answer. *)
   | Disconnected of
       { lang_id : string
-      ; reason : string  (** why the response reader stopped *)
+      ; stop : reader_stop
       }
       (** The response reader stopped before the answer came: the server's
           stdout ended, held output that could not be read, or the reader
           was cancelled. *)
 
 (** The text a client is shown. [Disconnected] reads
-    ["LSP process <lang_id> disconnected: <reason>"]. *)
+    ["LSP process <lang_id> disconnected: <reader_stop_to_string stop>"]. *)
 val request_failure_to_string : request_failure -> string
 
 type pending_request = {
@@ -67,6 +79,6 @@ val start_response_reader :
   sw:Eio.Switch.t ->
   t ->
   Lsp_process_manager.lsp_process ->
-  on_exit:(reason:string -> unit) option ->
+  on_exit:(stop:reader_stop -> unit) option ->
   on_notification:(client_id:int -> method_:string -> Yojson.Safe.t -> unit) ->
   unit

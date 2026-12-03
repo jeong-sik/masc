@@ -814,7 +814,9 @@ let ensure_lsp_process cs lang_id =
                ~sw:cs.sw
                cs.router
                proc
-               ~on_exit:(Some (fun ~reason -> note_process_exit cs proc ~reason))
+               ~on_exit:(Some (fun ~stop ->
+                 note_process_exit cs proc
+                   ~reason:(Lsp_message_router.reader_stop_to_string stop)))
                ~on_notification:(fun ~client_id:_ ~method_ params ->
                  send_client_notification cs method_ params);
              let init_params = language_server_initialize_params ~workspace_root in

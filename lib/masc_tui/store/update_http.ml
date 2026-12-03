@@ -6338,12 +6338,20 @@ let apply_http_reply ~now (m : Model.t) reply =
              ~en:("API key registered: " ^ integration_id))
           m
       in
+      (* The key moves the provider to another account, so the operator
+         accounts are read again too. *)
+      let accounts =
+        if Rbac_policy.can_fetch_get m.auth_session Cmd.Get_runtime_accounts then
+          [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_accounts } ]
+        else []
+      in
       ( next
       , [
           Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_setup_inventory };
           Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
           Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_config_raw };
-        ] )
+        ]
+        @ accounts )
   | Msg.Reply_setup_account_key { integration_id; result = Error err } ->
       let next, cmds =
         record_http_incident ~now ~source:(Health.Source_runtime "setup_key")

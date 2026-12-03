@@ -26,6 +26,21 @@ val detail_open : Model.t -> bool
 val move : delta:int -> Model.t -> Account_store.t
 (** Move between accounts, or scroll through the open detail. *)
 
+val selected : Model.t -> Wire_runtime.account_usage option
+(** The operator account under the cursor, on its row or in its open detail;
+    [None] on an own account row. *)
+
+(** Where [u] puts an operator account's API key. [/api/v1/setup/credential]
+    writes one provider's key, so the target is a provider. *)
+type key_target =
+  | Key_for_provider of string
+      (** the first provider on the account; the form lets the admin change it *)
+  | Key_by_login
+      (** the account signs in through an official client and has no key *)
+  | Key_without_provider  (** the account names no provider *)
+
+val key_target : Wire_runtime.account_usage -> key_target
+
 val keepers_of :
   keepers:Wire_fleet.keeper_summary list ->
   lanes:Wire_runtime.failover_lane list ->

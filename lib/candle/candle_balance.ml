@@ -379,7 +379,7 @@ let purchase ?(wear = false) state ~at ~keeper ~item ~amount_milli =
   if wear then equip state ~keeper ~slot:(Keeper_portrait_item.slot item) ~choice:(Candle_event.Item item)
   else Ok state
 
-let replay_uncached events =
+let replay_from initial events =
   List.fold_left
     (fun result (event : Candle_event.t) ->
        Result.bind result (fun state ->
@@ -402,7 +402,7 @@ let replay_uncached events =
          | Candle_event.Candidate_window_held _ | Candle_event.Candidate_window_released _
          | Candle_event.Unattributed _
          | Candle_event.Payout_failed _ -> Ok state))
-    (Ok empty)
+    (Ok initial)
     events
 
 let replay_cache_mu = Stdlib.Mutex.create ()
@@ -420,7 +420,7 @@ let replay events =
   match cached with
   | Some state -> Ok state
   | None ->
-    let* state = replay_uncached events in
+    let* state = replay_from empty events in
     Stdlib.Mutex.protect replay_cache_mu (fun () ->
       let rec take n acc = function
         | [] -> List.rev acc

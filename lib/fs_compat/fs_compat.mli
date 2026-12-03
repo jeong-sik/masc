@@ -1957,6 +1957,16 @@ val read_private_jsonl_durable_locked_result :
   after:Private_jsonl_cursor.t option ->
   (private_jsonl_snapshot, private_jsonl_transaction_error) result
 
+val read_private_jsonl_durable_locked_chunk_result :
+  string ->
+  after:Private_jsonl_cursor.t option ->
+  max_bytes:int ->
+  (private_jsonl_snapshot, private_jsonl_transaction_error) result
+(** Read at most [max_bytes] of an already committed file using the same stable
+    lock, identity and tail checks as the full snapshot. The returned cursor
+    marks the end of these bytes and can resume the next chunk. A shorter chunk
+    reached the committed tail. Chunk boundaries may divide a row. *)
+
 type owned_private_jsonl_permissions = Owned_regular | Private_0600
 type owned_private_jsonl_role = Owned_data | Owned_stable_lock
 type owned_private_jsonl_read_error =

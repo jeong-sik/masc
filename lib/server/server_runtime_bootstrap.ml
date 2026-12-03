@@ -1538,6 +1538,9 @@ let start_post_ready_owner_lanes
     ~resume:resume_model_configuration;
   Candle_status.install_appraiser_check (Server_candle_appraiser.available ~config:(Mcp_server.workspace_config state));
   Candle_status.report_at_start ~base_path:(Mcp_server.workspace_config state).base_path;
+  Candle_shop_receipts.start ~sw
+    ~base_path:(Mcp_server.workspace_config state).base_path
+    ~on_change:(fun () -> Workspace_dataset_event.announce Candle_ledger);
   let start_authority () =
     start_completion_authority ~sw ~clock state;
     start_goal_verifier ~sw ~clock state;

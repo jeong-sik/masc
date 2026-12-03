@@ -244,6 +244,74 @@ let recover_at_start ~base_path =
        snapshot_outcome ~path (Fs_compat.recover_private_jsonl_durable_locked_result path)))
 ;;
 
+type reader =
+  { position : Fs_compat.Private_jsonl_cursor.t option
+  ; pending_row : string list
+  ; next_line : int
+  ; goal_records : Candle_event.t list Goal_records.t
+  }
+
+let reader = { position = None; pending_row = []; next_line = 1; goal_records = Goal_records.empty }
+
+type read_chunk =
+  | More of reader * (int * Candle_event.t) list
+  | At_tip of reader * (int * Candle_event.t) list
+  | Source_changed
+
+let reader_chunk_bytes = 256 * 1024
+
+let stream_lines ~path (state : reader) bytes =
+  let rec advance state rows = function
+    | [] -> Ok (state, List.rev rows)
+    | [ tail ] ->
+      let pending_row =
+        if String.equal tail "" then state.pending_row else tail :: state.pending_row
+      in
+      Ok ({ state with pending_row }, List.rev rows)
+    | line :: rest ->
+      let line =
+        match state.pending_row with
+        | [] -> line
+        | parts -> String.concat "" (List.rev (line :: parts))
+      in
+      let line_number = state.next_line in
+      let decoded =
+        Result.bind (Candle_event.of_line line) (fun event ->
+          Result.map (fun records -> event, records)
+            (validate_record ~admission:Replay state.goal_records event))
+      in
+      (match decoded with
+       | Error detail -> Error (Row_rejected { path; line_number; detail })
+       | Ok (event, goal_records) ->
+         advance
+           { state with pending_row = []; next_line = line_number + 1; goal_records }
+           ((line_number, event) :: rows)
+           rest)
+  in
+  advance state [] (String.split_on_char '\n' bytes)
+;;
+
+let read_chunk ~base_path state =
+  let path = path ~base_path in
+  let raw =
+    run_blocking "candle-ledger-chunk" (fun () ->
+      Fs_compat.read_private_jsonl_durable_locked_chunk_result
+        path ~after:state.position ~max_bytes:reader_chunk_bytes)
+  in
+  match raw with
+  | Error (Fs_compat.Cursor_mismatch _) -> Ok Source_changed
+  | result ->
+    (match snapshot_outcome ~path result with
+     | Snapshot_locked -> Error (Locked { path })
+     | Snapshot_failed detail -> Error (Store_failed { path; detail })
+     | Snapshot_read snapshot ->
+       let position = Some snapshot.cursor in
+       let at_tip = String.length snapshot.bytes < reader_chunk_bytes in
+       stream_lines ~path { state with position } snapshot.bytes
+       |> Result.map (fun (state, rows) ->
+         if at_tip then At_tip (state, rows) else More (state, rows)))
+;;
+
 type append_outcome =
   | Appended
   | Appended_after_another_writer

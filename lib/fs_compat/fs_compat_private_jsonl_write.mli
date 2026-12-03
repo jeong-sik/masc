@@ -56,6 +56,12 @@ val read_private_jsonl_durable_locked_result :
   after:Private_jsonl_cursor.t option ->
   (private_jsonl_snapshot, private_jsonl_transaction_error) result
 
+val read_private_jsonl_durable_locked_chunk_result :
+  string ->
+  after:Private_jsonl_cursor.t option ->
+  max_bytes:int ->
+  (private_jsonl_snapshot, private_jsonl_transaction_error) result
+
 val read_private_jsonl_snapshot_locked :
   io:private_jsonl_transaction_io_for_testing ->
   string -> after:Private_jsonl_cursor.t option ->

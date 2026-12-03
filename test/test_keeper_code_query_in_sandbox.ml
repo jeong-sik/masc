@@ -571,6 +571,46 @@ let test_what_is_refused_first () =
   check string "no index and no server: the server" "\"server_unavailable\""
     (Yojson.Safe.to_string (member "failure" (failure_data execution)))
 
+
+(* The operator's route asks the same question on the same endpoint, without
+   the Gate: the route's CanAdmin judged the operator (RFC
+   keeper-lsp-runs-inside-the-sandbox B3, D5). Its query is text, so a word
+   where a number belongs is the route's to refuse; a failed question answers
+   with the status of the tool's failure class. *)
+let test_the_operators_route_asks_in_the_sandbox () =
+  with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
+  python_project fixture;
+  let route ?(servers = servers "answer") query =
+    Server_lsp_question.answer ~endpoint:fixture.endpoint ~clock ~servers
+      ~config:fixture.config ~meta:fixture.meta
+      ~uri:(Uri.make ~path:"/api/v1/lsp/question"
+              ~query:(List.map (fun (key, value) -> key, [ value ]) query) ())
+  in
+  let asked =
+    [ "keeper", fixture.meta.name; "question", "definition"; "path", "a.py"; "line", "3"
+    ; "symbol", "run" ]
+  in
+  (match route asked with
+   | Ok execution ->
+     check_locations "answered with no Gate asked" [ location ~path:"a.py" ~inside:true ]
+       (answer_of execution)
+   | Error message -> fail message);
+  (match route (asked @ [ "occurrence", "first" ]) with
+   | Error message ->
+     check bool ("a word for a number is refused by the route -- got: " ^ message) true
+       (contains ~sub:"occurrence must be a whole number" message)
+   | Ok _ -> fail "occurrence=first was asked");
+  match route ~servers:(program_only "masc-no-such-language-server") asked with
+  | Error message -> fail message
+  | Ok execution ->
+    (match execution.disposition with
+     | Tool_result.Failed class_ ->
+       check int "a missing server answers 503" 503
+         (Httpun.Status.to_code (Server_lsp_question.status_of_failure class_));
+       check string "and says which" "\"server_unavailable\""
+         (Yojson.Safe.to_string (member "failure" (failure_data execution)))
+     | Tool_result.Completed () | Tool_result.Deferred () -> fail "a missing server answered")
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--carrier" :: dir :: binary :: args -> carrier dir binary args
@@ -597,5 +637,7 @@ let () =
                       test_a_server_behind_env_is_asked
                   ; test_case "a relative server is read from the project root" `Quick
                       test_a_relative_server_is_read_from_the_project_root
-                  ; test_case "what is refused first" `Quick test_what_is_refused_first ] ]
+                  ; test_case "what is refused first" `Quick test_what_is_refused_first ]
+      ; "operator route", [ test_case "the operator's route asks in the sandbox" `Quick
+                              test_the_operators_route_asks_in_the_sandbox ] ]
   | _ -> failwith "expected real masc_exec_shim binary path"

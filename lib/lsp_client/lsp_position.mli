@@ -37,12 +37,3 @@ val not_in_a_project : path:string -> markers:string list -> string
 (** Why a file with no root marker above it is not asked about. [path] is
     the file as the caller named it. One owner for the sentence, whichever
     side of the sandbox walked the tree. *)
-
-val project_root_of :
-  language:Lsp_process_manager.language ->
-  path:string ->
-  boundary:string ->
-  (string, string) result
-(** The root the walk {!Lsp_project_root.resolve} takes on this host
-    chose, or the sentence that says why there is none. [path] is the file
-    as the caller named it. *)

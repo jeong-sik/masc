@@ -90,14 +90,3 @@ let not_in_a_project ~path ~markers =
     (String.concat " or " markers)
 ;;
 
-let root_of_resolution ~path = function
-  | Lsp_project_root.Project_root root -> Ok root
-  | Lsp_project_root.No_project_root { markers; _ } -> Error (not_in_a_project ~path ~markers)
-  | Lsp_project_root.Outside_boundary { boundary; _ } ->
-    Error
-      (Printf.sprintf "%s resolved outside the workspace root %s" path boundary)
-;;
-
-let project_root_of ~language ~path ~boundary =
-  root_of_resolution ~path (Lsp_project_root.resolve ~language ~file:path ~boundary)
-;;

@@ -47,12 +47,6 @@ let reference_index_answer ~question presence =
             searched))
 ;;
 
-let reference_index_ready ~question ~language ~project_root =
-  match question with
-  | Definition | Hover -> Ok ()
-  | References ->
-    reference_index_answer ~question (Lsp_reference_index.check ~language ~project_root)
-;;
 
 let method_of_question = function
   | References -> "textDocument/references"

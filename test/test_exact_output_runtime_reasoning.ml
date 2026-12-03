@@ -55,6 +55,106 @@ let test_missing_effort_has_typed_request_rejection () =
   | Error _ -> fail "missing effort had a different plan rejection"
   | Ok _ -> fail "missing effort unexpectedly reached a plan"
 
+let serialized_exact_body ~target_ref ~binding =
+  let module Ready = Llm_provider.Exact_output_ready_admission in
+  let target : Resolver.declared_target =
+    { target_ref
+    ; binding
+    ; credential =
+        Resolver.Credential_resolved
+          (Llm_provider.Secret.of_string "synthetic-no-network")
+    ; body_timeout_s = Some exact_body_timeout_s
+    ; model_declaration = Resolver.No_model_declaration }
+  in
+  let snapshot =
+    Resolver.load_resolver_snapshot
+      ~catalog:(Resolver.Embedded_with_targets [ target ])
+      ()
+    |> require_ok "exact-output resolver snapshot"
+  in
+  let selected =
+    Resolver.admit_target_ref snapshot target.target_ref
+    |> require_ok "exact-output admitted target"
+    |> Resolver.resolve_target
+    |> require_ok "exact-output selected target"
+  in
+  let requirement =
+    Ready.make_output_requirement
+      ~schema:(`Assoc [ "type", `String "object" ])
+      ~minimum_guarantee:Ready.Json_syntax
+  in
+  let ready =
+    Ready.admit ~target:selected ~messages requirement
+    |> require_ok "exact-output admission"
+  in
+  Yojson.Safe.from_string (Plan.request_body ready.plan)
+;;
+
+let test_openai_exact_output_keeps_repeated_prefix_cacheable () =
+  let binding =
+    Llm_provider.Provider_config.make
+      ~kind:Llm_provider.Provider_config.OpenAI_compat
+      ~provider_id:"openai-responses"
+      ~model_id:"gpt-6.2-sol"
+      ~base_url:"https://api.openai.com"
+      ~request_path:"/v1/responses"
+      ~connect_timeout_s:exact_body_timeout_s
+      ()
+  in
+  let body =
+    serialized_exact_body
+      ~target_ref:"openai-responses.gpt-6-2-sol-high"
+      ~binding
+  in
+  check string "exact-output selects the declared OpenAI model" "gpt-6.2-sol"
+    Yojson.Safe.Util.(body |> member "model" |> to_string);
+  check bool "exact-output does not disable automatic prompt caching" false
+    (List.mem_assoc "prompt_cache_options" (Yojson.Safe.Util.to_assoc body));
+  check bool "one-shot exact-output still omits prompt_cache_key" false
+    (List.mem_assoc "prompt_cache_key" (Yojson.Safe.Util.to_assoc body))
+;;
+
+let test_exact_output_preserves_binding_cache_policy () =
+  let binding =
+    Llm_provider.Provider_config.make
+      ~kind:Llm_provider.Provider_config.OpenAI_compat
+      ~provider_id:"openrouter"
+      ~model_id:"anthropic/claude-opus-5"
+      ~base_url:"https://openrouter.ai/api/v1"
+      ~request_path:"/chat/completions"
+      ~cache_system_prompt:true
+      ~connect_timeout_s:exact_body_timeout_s
+      ()
+  in
+  let body =
+    serialized_exact_body
+      ~target_ref:"openrouter.claude-cache-enabled"
+      ~binding
+  in
+  check string "the binding cache policy reaches exact-output" "ephemeral"
+    Yojson.Safe.Util.(body |> member "cache_control" |> member "type" |> to_string)
+;;
+
+let test_exact_output_chat_opt_out_is_unchanged () =
+  let binding =
+    Llm_provider.Provider_config.make
+      ~kind:Llm_provider.Provider_config.OpenAI_compat
+      ~provider_id:"openrouter"
+      ~model_id:"openai/gpt-5.6-sol"
+      ~base_url:"https://openrouter.ai/api/v1"
+      ~request_path:"/chat/completions"
+      ~connect_timeout_s:exact_body_timeout_s
+      ()
+  in
+  let body =
+    serialized_exact_body
+      ~target_ref:"openrouter.gpt-one-shot"
+      ~binding
+  in
+  check string "Chat exact-output keeps its explicit opt-out" "explicit"
+    Yojson.Safe.Util.(body |> member "prompt_cache_options" |> member "mode" |> to_string)
+;;
+
 let runtime_toml effort = Printf.sprintf {|[runtime]
 default = "openrouter.probe"
 [runtime.exact_output_lanes.librarian_exact]
@@ -510,6 +610,12 @@ let () =
     [ "preflight", [
         test_case "missing effort has the precise typed rejection" `Quick
           test_missing_effort_has_typed_request_rejection;
+        test_case "OpenAI exact-output keeps a repeated prefix cacheable" `Quick
+          test_openai_exact_output_keeps_repeated_prefix_cacheable;
+        test_case "exact-output preserves the binding cache policy" `Quick
+          test_exact_output_preserves_binding_cache_policy;
+        test_case "Chat exact-output keeps its explicit opt-out" `Quick
+          test_exact_output_chat_opt_out_is_unchanged;
         test_case "runtime effort reaches actual Exact preflight" `Quick
           test_runtime_effort_reaches_exact_preflight;
         test_case "effort changes frozen identity and preserves captured target" `Quick

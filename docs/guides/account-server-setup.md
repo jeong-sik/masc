@@ -55,6 +55,24 @@ prior authorization log or external high-water store:
   - `local-operator.session` — active loopback Admin session cookie used by
     local CLI commands and `masc-tui`.
 
+### Verify or refresh the local operator session
+
+Use the unified login command against the workspace's loopback server:
+
+```sh
+masc login --base-path <base> --port 8935
+```
+
+The command confirms the workspace listener before sending credentials. When a
+local key exists, it exchanges that key for a fresh Admin session and writes
+`<base>/.masc/auth/local-operator.session` with mode `0600`; otherwise it
+verifies the existing session. It prints no credential value. With no running
+workspace owner, it bootstraps or checks the workspace under its BasePath
+lease. Add `--json` for machine-readable status.
+
+External MCP clients use `masc mcp-config`, which issues a scoped non-admin PAT
+instead of exposing the operator session.
+
 ## Explicit OAuth setup (remote multi-user installations)
 
 ### Before you start

@@ -293,7 +293,19 @@ let exact_config (target : request_target) response_format =
   ; tool_choice = None
   ; disable_parallel_tool_use = false
   ; response_format
-  ; cache_system_prompt = false
+    (* Exact-output calls repeat their policy and schema across independent
+       requests. Responses rows with an explicit opt-out keep automatic caching
+       enabled so those shared prefixes remain reusable. *)
+  ; cache_system_prompt =
+      (match Provider_http_codec.of_config target.config with
+       | Provider_http_codec.Openai_responses ->
+         target.config.cache_system_prompt
+         || target.capabilities.Caps.supports_explicit_cache_opt_out
+       | Provider_http_codec.Anthropic_messages
+       | Provider_http_codec.Openai_chat
+       | Provider_http_codec.Ollama_chat
+       | Provider_http_codec.Gemini_generate_content
+       | Provider_http_codec.Glm_chat -> target.config.cache_system_prompt)
   ; cache_session_key = None
   ; keep_alive = None
   ; internal_model_rotation_count = None

@@ -38,12 +38,12 @@ import { StructuredPayloadView } from '../../components/primitives/structured-pa
 import { UPlotChart, formatBrushRangeLabel, type UPlotBrushRange, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { pushShellToast } from '../../shell/shell-state'
 import {
-  buildWorldSynthesisGraphLayout,
   computeWorldFlowBucketSizeSec,
   decodeWorldMemoryEdges,
   matchesWorldFlowBrushRange,
   normalizeCategory,
   parseStructuredDiffEntry,
+  prepareWorldSynthesisGraph,
   type WorldMemoryEdge,
 } from './memory-graph-model'
 import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-view'
@@ -325,14 +325,15 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       .sort((a, b) => b.count - a.count || a.category.localeCompare(b.category))
   }, [world])
 
-  const fullWorldGraph = useMemo(() => {
+  const worldGraphSnapshot = useMemo(() => {
     if (!world) return null
-    return buildWorldSynthesisGraphLayout({
+    return prepareWorldSynthesisGraph({
       claims: world.claims,
       edges: worldEdges,
       activeConflicts: world.activeConflicts,
     })
   }, [world, worldEdges])
+  const fullWorldGraph = worldGraphSnapshot?.layout ?? null
   const worldBundles = useMemo(() => fullWorldGraph ? indexWorldMemoryBundles(fullWorldGraph) : null, [fullWorldGraph])
   const worldParticipation = useMemo(() => world ? indexWorldMemoryParticipation(world.claims) : null, [world])
   useEffect(() => {
@@ -353,14 +354,9 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     [fullWorldGraph, graphScope, worldBundles, worldParticipation],
   )
   const worldGraphLayout = useMemo(() => {
-    if (!world || !graphProjection || graphProjection.visible.size === fullWorldGraph?.stats.nodes) return fullWorldGraph
-    return buildWorldSynthesisGraphLayout({
-      claims: world.claims,
-      edges: worldEdges,
-      activeConflicts: world.activeConflicts,
-      claimIds: graphProjection.visible,
-    })
-  }, [world, worldEdges, fullWorldGraph, graphProjection])
+    if (!worldGraphSnapshot) return null
+    return graphProjection ? worldGraphSnapshot.project(graphProjection.visible) : worldGraphSnapshot.layout
+  }, [worldGraphSnapshot, graphProjection])
   const selectWorldClaim = useCallback((claimId: string | null) => {
     setMemorySelection((selection) => selection.claimId === claimId ? selection : { claimId, dated: null })
   }, [])

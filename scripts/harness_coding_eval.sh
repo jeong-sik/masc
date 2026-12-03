@@ -284,19 +284,17 @@ start_live_server() {
     echo "coding eval failed: port ${PORT} already has a listener" >&2
     return 1
   fi
-  # Mint the workspace-local bearer BEFORE the server starts: the login CLI
-  # writes the credential into the base path's auth store for the server to
-  # read at boot, and running it against a base path a live server owns makes
-  # that server yield ownership and shut down (transport/common.sh carries the
-  # same ordering note).
-  local minted_token
-  if ! minted_token="$(harness_mint_admin_token \
-    "${SERVER_EXE}" "${PORT}" "${TARGET_DIR}" \
-    "coding-eval-harness")"; then
-    echo "coding eval failed: could not mint a harness bearer" >&2
+  # Issue the operator PAT before the server starts: `masc mcp-config` then
+  # bootstraps the workspace offline, and the server reads that auth store at
+  # boot. The PAT's Manage_own_keeper covers the keeper routes this harness
+  # changes.
+  local issued_token
+  if ! issued_token="$(harness_issue_operator_pat \
+    "${SERVER_EXE}" "${PORT}" "${TARGET_DIR}")"; then
+    echo "coding eval failed: could not issue the operator PAT" >&2
     exit 1
   fi
-  MCP_TOKEN="${minted_token}"
+  MCP_TOKEN="${issued_token}"
   export MCP_TOKEN
 
   # Launch the executable recorded in experiment.json. run-local builds again

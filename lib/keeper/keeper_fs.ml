@@ -274,6 +274,20 @@ let protect_durable_write f =
       }
 ;;
 
+(* Complete both staging-file cleanup steps. A cleanup interruption takes
+   precedence over an ordinary write failure. An earlier interruption keeps
+   its original exception and backtrace. *)
+let cleanup_failed_write ~on_error ((primary, _) as failure) cleanup =
+  match cleanup () with
+  | () -> failure
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    if Llm_provider.Reserved_exn.contains_reserved exn then
+      if Llm_provider.Reserved_exn.contains_reserved primary then failure
+      else exn, backtrace
+    else (on_error exn; failure)
+;;
+
 let save_pieces_durable_atomic_core
       ~before_stage
       ?before_directory_fsync
@@ -310,71 +324,74 @@ let save_pieces_durable_atomic_core
     let temp_path = ref None in
     let channel = ref None in
     let renamed = ref false in
-    Fun.protect
-      ~finally:(fun () ->
-        Option.iter close_out_noerr !channel;
+    try
+      let temp, oc =
+        run_durable_write_stage
+          ~renamed:false
+          ~before_stage
+          Temp_file_create
+          (fun () -> Fs_compat.open_atomic_temp_file ~temp_dir ())
+      in
+      temp_path := Some temp;
+      channel := Some oc;
+      run_durable_write_stage
+        ~renamed:false
+        ~before_stage
+        Payload_write
+        (fun () ->
+           List.iter (output_string oc) pieces;
+           flush oc);
+      (* The stats of the file written, from its own descriptor: the rename
+         below keeps the inode, size and mtime, so they name the installed
+         file even when another writer replaces the path afterwards. *)
+      let written =
+        run_durable_write_stage
+          ~renamed:false
+          ~before_stage
+          Payload_fsync
+          (fun () ->
+             let fd = Unix.descr_of_out_channel oc in
+             Unix.fsync fd;
+             Unix.fstat fd)
+      in
+      run_durable_write_stage
+        ~renamed:false
+        ~before_stage
+        Temp_file_close
+        (fun () -> close_out oc; channel := None);
+      run_durable_write_stage
+        ~renamed:false
+        ~before_stage
+        Atomic_rename
+        (fun () -> Unix.rename temp path; renamed := true);
+      run_durable_write_stage
+        ~renamed:true
+        ~before_stage
+        Parent_directory_fsync_after_rename
+        (fun () -> Keeper_fs_durable_directory.fsync_directory dir);
+      if not (String.equal temp_dir dir)
+      then
+        run_durable_write_stage
+          ~renamed:true
+          ~before_stage
+          Temp_directory_fsync_after_rename
+          (fun () -> Keeper_fs_durable_directory.fsync_directory temp_dir);
+      Ok written
+    with exn ->
+      let failure = exn, Printexc.get_raw_backtrace () in
+      let failure = cleanup_failed_write failure ~on_error:ignore
+        (fun () -> Option.iter close_out !channel) in
+      let cause, backtrace =
         match !temp_path with
-        | Some temp when not !renamed && Sys.file_exists temp ->
-          (try Sys.remove temp with
-           | exn -> (* cancel-guard-ok: Sys.remove performs no Eio operation, so Cancelled cannot originate in this body. *)
-             Log.Keeper.error
-               "filesystem_runtime: strict atomic temp cleanup failed path=%s error=%s"
-               temp
-               (Printexc.to_string exn))
-        | Some _ | None -> ())
-      (fun () ->
-         let temp, oc =
-           run_durable_write_stage
-             ~renamed:false
-             ~before_stage
-             Temp_file_create
-             (fun () -> Fs_compat.open_atomic_temp_file ~temp_dir ())
-         in
-         temp_path := Some temp;
-         channel := Some oc;
-         run_durable_write_stage
-           ~renamed:false
-           ~before_stage
-           Payload_write
-           (fun () ->
-              List.iter (output_string oc) pieces;
-              flush oc);
-         (* The stats of the file written, from its own descriptor: the rename
-            below keeps the inode, size and mtime, so they name the installed
-            file even when another writer replaces the path afterwards. *)
-         let written =
-           run_durable_write_stage
-             ~renamed:false
-             ~before_stage
-             Payload_fsync
-             (fun () ->
-                let fd = Unix.descr_of_out_channel oc in
-                Unix.fsync fd;
-                Unix.fstat fd)
-         in
-         run_durable_write_stage
-           ~renamed:false
-           ~before_stage
-           Temp_file_close
-           (fun () -> close_out oc; channel := None);
-         run_durable_write_stage
-           ~renamed:false
-           ~before_stage
-           Atomic_rename
-           (fun () -> Unix.rename temp path; renamed := true);
-         run_durable_write_stage
-           ~renamed:true
-           ~before_stage
-           Parent_directory_fsync_after_rename
-           (fun () -> Keeper_fs_durable_directory.fsync_directory dir);
-         if not (String.equal temp_dir dir)
-         then
-           run_durable_write_stage
-             ~renamed:true
-             ~before_stage
-             Temp_directory_fsync_after_rename
-             (fun () -> Keeper_fs_durable_directory.fsync_directory temp_dir);
-         Ok written))
+        | Some temp when not !renamed ->
+          cleanup_failed_write failure
+            ~on_error:(fun exn -> Log.Keeper.error
+              "filesystem_runtime: strict atomic temp cleanup failed path=%s error=%s"
+              temp (Printexc.to_string exn))
+            (fun () -> if Sys.file_exists temp then Sys.remove temp)
+        | Some _ | None -> failure
+      in
+      Printexc.raise_with_backtrace cause backtrace)
   in
   let rec confirm_directory_lease lease =
     if Keeper_fs_durable_directory.lease_is_current lease

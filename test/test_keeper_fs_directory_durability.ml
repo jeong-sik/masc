@@ -665,7 +665,22 @@ let test_owner_cancellation_wakes_waiter () =
   check_interruption "direct" cancelled;
   check_interruption "cleanup" ~cancel_owner:true (Fun.Finally_raised cancelled);
   let frames = Printexc.get_callstack 8 in
-  check_interruption "break" (Eio.Exn.Multiple [Sys.Break, frames; Failure "cleanup", frames])
+  check_interruption "break" (Eio.Exn.Multiple [Sys.Break, frames; Failure "cleanup", frames]);
+  let check_release label primary cleanup expected =
+    let dir = Filename.concat base label in
+    let ensure ~prepare ?after_claims_removed () =
+      KDD.For_testing.ensure ~ownership_root:base ~after_validation:ignore ~before_claim:ignore
+        ~before_prepare:prepare ~before_directory_fsync:ignore ?after_claims_removed dir
+    in
+    (match ensure ~prepare:(fun () -> raise primary)
+             ~after_claims_removed:(fun () -> raise cleanup) () with
+     | exception exn -> check bool label true (exn == expected)
+     | Ok _ | Error _ -> fail (label ^ " returned after an interruption"));
+    require_directory_lease "the interrupted claim was released" (ensure ~prepare:ignore ())
+  in
+  let secondary = Fun.Finally_raised (Eio.Cancel.Cancelled Synthetic_observer_cancel) in
+  check_release "cleanup-interrupts" (Failure "preparation") secondary secondary;
+  check_release "primary-interrupted-first" cancelled secondary cancelled
 ;;
 
 (* An ordinary owner failure is shared with whoever is already parked on that

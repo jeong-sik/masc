@@ -65,6 +65,7 @@ module For_testing : sig
     :  after_validation:(unit -> unit)
     -> before_claim:(unit -> unit)
     -> ?before_wait:(unit -> unit)
+    -> ?after_claims_removed:(unit -> unit)
     -> before_prepare:(unit -> unit)
     -> before_directory_fsync:(string -> unit)
     -> ?ownership_root:string
@@ -73,5 +74,7 @@ module For_testing : sig
   (** [before_wait] runs after claiming an outstanding preparation. In a
       system thread it runs with the completion mutex held immediately before
       [Condition.wait] releases that mutex. It must only signal the test;
-      it must not block, perform I/O or reenter directory preparation. *)
+      it must not block, perform I/O or reenter directory preparation.
+      [after_claims_removed] observes the release after removal from the shared
+      table and before the owner settles its waiters. *)
 end

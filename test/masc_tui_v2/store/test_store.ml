@@ -11326,8 +11326,14 @@ let test_shop_receipts_follow_the_buyer () =
     `Assoc [ "seq", `Int seq; "at", `String "2026-12-03T14:00:00Z";
              "item", `String id; "amount_milli", `String amount ] in
   let decode buyer rows =
-    Wire_wardrobe.decode_receipts target (`Assoc [ "keeper", `String buyer; "receipts", `List rows ]) in
+    Wire_wardrobe.decode_receipts target (`Assoc [ "keeper", `String buyer; "receipts", `List rows; "next_before_seq", `Null ]) in
   let free = row 8 "crown" "0" and paid = row 3 "lantern" "125" in
+  let malformed = `Assoc ["keeper", `String target.keeper; "receipts", `List [free]] in
+  Alcotest.(check bool) "a missing cursor cannot complete the history" true
+    (Result.is_error (Wire_wardrobe.decode_receipts target malformed));
+  Alcotest.(check bool) "an older page cannot repeat the boundary purchase" true
+    (Result.is_error (Wire_wardrobe.decode_receipts ~before_seq:8 target
+      (`Assoc ["keeper", `String target.keeper; "receipts", `List [free]; "next_before_seq", `Null])));
   let purchases = Result.get_ok (decode target.keeper [free; paid]) in
   Alcotest.(check bool) "another buyer or repeated receipt is refused" true
     (Result.is_error (decode "someone-else" [free]) && Result.is_error (decode target.keeper [paid; paid]));

@@ -24,6 +24,8 @@ type t =
 val receipts_path : ?before_seq:int -> target -> string
 val decode_receipts : ?before_seq:int -> target -> Yojson.Safe.t -> (receipt_page, string) result
 
+val receipts_rebuilding : string -> bool
+
 val path : target -> string
 val gift_windows_dashboard_path : keeper:string -> string
 val decode : target -> Yojson.Safe.t -> (t, string) result

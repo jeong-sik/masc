@@ -382,7 +382,7 @@ let settle_receipt_page ~observed_at ~before_seq (page : Wire_wardrobe.receipt_p
       let older =
         match List.rev page.rows with
         | (last : Wire_wardrobe.receipt) :: _
-          when List.mem last previous ->
+          when Option.is_some page.next_before_seq && List.mem last previous ->
           List.filter (fun (row : Wire_wardrobe.receipt) -> row.seq < last.seq) previous
         | _ -> []
       in

@@ -4,7 +4,7 @@ import { Schema } from '../../lib/wire-schema'
 
 const Envelope = Schema.Struct({
   keeper: Schema.String,
-  next_before_seq: Schema.optional(Schema.NullOr(Schema.NonNegativeInt)),
+  next_before_seq: Schema.NullOr(Schema.NonNegativeInt),
   receipts: Schema.Array(Schema.Struct({
     seq: Schema.NonNegativeInt,
     at: Schema.String.pipe(Schema.filter((at: string) => {
@@ -33,9 +33,9 @@ export interface ShopReceiptPage {
   readonly next: number | null
 }
 
-export function readShopReceipts(keeper: string, before: number | null, signal: AbortSignal) {
+export async function readShopReceipts(keeper: string, before: number | null, signal: AbortSignal) {
   const cursor = before === null ? '' : `?before_seq=${before}`
-  return apiGet(`/api/v1/keepers/${encodeURIComponent(keeper)}/shop-receipts${cursor}`, {
+  const result = await apiGet(`/api/v1/keepers/${encodeURIComponent(keeper)}/shop-receipts${cursor}`, {
     signal,
     cache: 'no-store',
     decode(raw): ShopReceiptPage {
@@ -51,11 +51,15 @@ export function readShopReceipts(keeper: string, before: number | null, signal: 
         previous = row.seq
         return { ...row, slot, item: row.item }
       })
-      const next = inventory.next_before_seq ?? null
+      const next = inventory.next_before_seq
       if (next !== null && (next < 1 || next !== rows.at(-1)?.seq)) {
         throw new Error('구매 영수증의 다음 페이지를 확인할 수 없습니다.')
       }
       return { rows, before, next }
     },
   })
+  if (!result.ok && result.error.status === 503 && result.error.message === 'candle_receipts_rebuilding') {
+    return { ok: false as const, error: { ...result.error, message: '영수증 이력을 복구하고 있습니다.' } }
+  }
+  return result
 }

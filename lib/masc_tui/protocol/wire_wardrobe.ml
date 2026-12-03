@@ -69,12 +69,12 @@ let decode_receipts ?before_seq target json =
     in
     let* next_before_seq =
       match assoc_member_opt "next_before_seq" json with
-      | None | Some `Null -> Ok None
+      | Some `Null -> Ok None
       | Some (`Int seq) when seq > 0 ->
         (match List.rev rows with
          | last :: _ when last.seq = seq -> Ok (Some seq)
          | _ -> Error "purchase cursor must match the final purchase")
-      | Some _ -> Error "invalid purchase cursor"
+      | None | Some _ -> Error "invalid purchase cursor"
     in
     let within_cursor =
       match before_seq, rows with
@@ -83,6 +83,12 @@ let decode_receipts ?before_seq target json =
     in
     if ordered rows && within_cursor then Ok { rows; next_before_seq }
     else Error "purchase sequences must descend uniquely before the requested cursor"
+
+let receipts_rebuilding body =
+  match Yojson.Safe.from_string body with
+  | `Assoc fields -> List.assoc_opt "error" fields = Some (`String "candle_receipts_rebuilding")
+  | _ -> false
+  | exception Yojson.Json_error _ -> false
 
 let catalog_entry json =
   let* id = required_string_field json "id" in

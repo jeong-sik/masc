@@ -2382,8 +2382,14 @@ let apply_http_reply ~now (m : Model.t) reply =
                      selected_receipt = None; next_before_seq = None }
                  | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ -> book
                in
-               let failure = Msg.read_failure
-                   ~request:(Say.make ~ko:"구매 영수증" ~en:"Purchase receipts") ~at:now err in
+               let failure = match err with
+                 | Msg.Http_error { status = 503; body; _ } when Wire_wardrobe.receipts_rebuilding body ->
+                     let reason = Say.resolve m.lang (Say.make ~ko:"영수증 이력을 복구하고 있습니다."
+                         ~en:"Purchase receipts are being rebuilt.") in
+                     Observed.failure ~reason ~retryable:true ~at:now
+                 | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ ->
+                     Msg.read_failure ~request:(Say.make ~ko:"구매 영수증" ~en:"Purchase receipts") ~at:now err
+               in
                { book with receipts = Observed.settle (Observed.answer_failed failure) book.receipts }
            in
            let next = { m with work = { m.work with receipt_book = Some book } } in

@@ -73,12 +73,14 @@ function ReceiptBook({ keeper }: { readonly keeper: Buyer }) {
     return () => { frames(); reconnect(); resync() }
   }, [refresh])
 
-  const entries = read.data?.rows
-  const next = read.data?.before === before ? read.data?.next ?? null : null
+  const page = read.data?.before === before ? read.data : null
+  const entries = page?.rows
+  const next = page?.next ?? null
   const receipt = entries?.find(row => row.seq === selected) ?? entries?.[0]
   return html`<section class="kp-shop-receipt-book" aria-label="구매 영수증">
-    <${KeeperReadNotice} read=${read} label="구매 영수증" />
-    ${entries?.length === 0 && html`<p class="kp-empty">아직 이 Keeper의 구매 영수증이 없습니다.</p>`}
+    <${KeeperReadNotice} read=${{ ...read, data: page }} label="구매 영수증" />
+    ${read.received && entries?.length === 0 && html`<p class="kp-empty">${before === null
+      ? '아직 이 Keeper의 구매 영수증이 없습니다.' : '이보다 오래된 영수증이 없습니다.'}</p>`}
     ${entries && entries.length > 1 && html`<label class="kp-shop-receipt-picker">지난 영수증
       <select class="kp-input" value=${String(receipt?.seq)} onChange=${(e: Event) =>
         setSelected(Number((e.currentTarget as HTMLSelectElement).value))}>
@@ -88,7 +90,7 @@ function ReceiptBook({ keeper }: { readonly keeper: Buyer }) {
       </select>
     </label>`}
     ${receipt && html`<${PrintedReceipt} keeper=${name} receipt=${receipt} />`}
-    ${(cursors.length > 1 || next !== null) && html`
+    ${read.data !== null && (cursors.length > 1 || next !== null) && html`
       <div class="kp-lifecycle-bar" aria-label="영수증 페이지">
         ${cursors.length > 1 && html`
           <button type="button" class="btn-ghost" disabled=${read.loading}

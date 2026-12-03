@@ -12,7 +12,7 @@ const lantern = { ...crown, seq: 18, item: 'lantern', amount_milli: '0' }
 const path = '/api/v1/keepers/lumen/shop-receipts'
 const trigger = { name: /상점 주인.*영수증 서랍/ }
 const page = (keeper = lumen) => html`<${ShopkeeperPortrait} keeper=${keeper} />`
-const reply = (receipts: unknown[], keeper = lumen.name as string) => Response.json({ keeper, receipts })
+const reply = (receipts: unknown[], keeper = lumen.name as string) => Response.json({ keeper, receipts, next_before_seq: null })
 
 describe('shopkeeper receipt drawer', () => {
   beforeEach(() => { resetAuthStateForTests(); authSession.value = makeSignedInSession({ role: 'admin' }) })
@@ -65,6 +65,41 @@ describe('shopkeeper receipt drawer', () => {
     expect(get).toHaveBeenCalledTimes(3)
   })
 
+  it('keeps the requested older page on retry after a new purchase arrives', async () => {
+    const replies = [
+      Response.json({ keeper: 'lumen', receipts: [lantern, another], next_before_seq: another.seq }),
+      Response.json({ error: 'candle_receipts_rebuilding' }, { status: 503 }),
+      reply([crown]),
+      reply([{ ...lantern, seq: 22 }, lantern]),
+    ]
+    const get = vi.fn(async (_url: string) => replies.shift()!)
+    vi.stubGlobal('fetch', get)
+    const view = render(page())
+    fireEvent.click(view.getByRole('button', trigger))
+    await view.findByRole('article', { name: '영수증 18' })
+    fireEvent.click(view.getByRole('button', { name: '이전 영수증' }))
+    expect((await view.findByRole('alert')).textContent).toContain('영수증 이력을 복구하고 있습니다.')
+    expect(view.queryByRole('article')).toBeNull()
+    expect(view.queryByText('아직 이 Keeper의 구매 영수증이 없습니다.')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '구매 영수증 다시 읽기' }))
+    await view.findByRole('article', { name: '영수증 7' })
+    fireEvent.click(view.getByRole('button', { name: '최근 영수증' }))
+    await view.findByRole('article', { name: '영수증 22' })
+    expect(get.mock.calls.map(([url]) => url)).toEqual([path, path + '?before_seq=12', path + '?before_seq=12', path])
+  })
+
+  it('withholds a previously empty observation while its projection is rebuilding', async () => {
+    const get = vi.fn().mockResolvedValueOnce(reply([]))
+      .mockResolvedValueOnce(Response.json({ error: 'candle_receipts_rebuilding' }, { status: 503 }))
+    vi.stubGlobal('fetch', get)
+    const view = render(page())
+    fireEvent.click(view.getByRole('button', trigger))
+    await view.findByText('아직 이 Keeper의 구매 영수증이 없습니다.')
+    view.rerender(html`<${ShopkeeperPortrait} keeper=${{ ...lumen, candle_account_revision: '2' }} />`)
+    await view.findByRole('alert')
+    expect(view.queryByText('아직 이 Keeper의 구매 영수증이 없습니다.')).toBeNull()
+  })
+
   it('leaves the drawer empty when the buyer has no purchase', async () => {
     vi.stubGlobal('fetch', () => Promise.resolve(reply([])))
     const view = render(page())
@@ -74,6 +109,8 @@ describe('shopkeeper receipt drawer', () => {
   })
 
   it.each([
+    ['missing continuation', () => Response.json({ keeper: 'lumen', receipts: [crown] })],
+    ['incorrect continuation', () => Response.json({ keeper: 'lumen', receipts: [crown], next_before_seq: 9 })],
     ['another buyer', () => reply([crown], 'vela')],
     ['a missing payment', () => reply([{ ...crown, amount_milli: null }])],
     ['an unknown item', () => reply([{ ...crown, item: 'fake' }])],

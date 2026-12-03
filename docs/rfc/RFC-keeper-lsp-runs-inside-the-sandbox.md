@@ -325,7 +325,7 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
   | 언어마다 다른 규칙 | 근거 |
   |---|---|
   | 서버 명령 기본값 | `lib/lsp_client/lsp_process_manager.ml:115-139` `command_of_language` |
-  | 프로젝트 root 마커 | `:152-172` `root_rule_of_language` |
+  | 프로젝트 root 마커 | `root_markers_of_language` |
   | 참조 색인(OCaml 만) | `:183-194` `reference_index_of_language` |
   | 확장자 | `:217-242` `extensions_of_language` |
   | `references` 전 진단 기다림(Python 만) | `lib/lsp_client/lsp_questions.ml:218` |

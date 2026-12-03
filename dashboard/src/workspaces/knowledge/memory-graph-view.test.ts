@@ -241,6 +241,37 @@ describe('MemoryGraphView', () => {
     button(hub, '마지막').click()
     await vi.waitFor(() => expect(hub.textContent).toContain('(fact-59)'))
 
+    const relationsPager = hub.querySelector('[aria-label="기억 fact-0의 관계 페이지"]')!
+    const lastRelationPage = button(relationsPager, '마지막')
+    const hubDetails = button(hub, '선택됨')
+    const withoutRelations = buildWorldSynthesisGraphLayout({ claims, edges: [], activeConflicts: [] })
+    lastRelationPage.focus()
+    mount('fact-0', withoutRelations)
+    expect(treeRows()[0]).toBe(hub)
+    expect(relationsPager.isConnected).toBe(false)
+    expect(document.activeElement === hubDetails).toBe(true)
+
+    mount('fact-0', refreshed)
+    expect(document.activeElement === hubDetails).toBe(true)
+    pager.querySelector<HTMLButtonElement>('button')!.focus()
+    const focusedBeforeRefresh = document.activeElement
+    mount('fact-0', withoutRelations)
+    expect(document.activeElement === focusedBeforeRefresh).toBe(true)
+    mount('fact-0', refreshed)
+
+    const regrouped = buildWorldSynthesisGraphLayout({
+      claims: claims.map((claim) => claim.claimId === 'fact-0' ? { ...claim, category: 'decision' } : claim),
+      edges: [],
+      activeConflicts: [],
+    })
+    button(hub.querySelector('[aria-label="기억 fact-0의 관계 페이지"]')!, '마지막').focus()
+    mount('fact-0', regrouped)
+    const movedHub = treeRows()[0]!
+    expect(movedHub).not.toBe(hub)
+    expect(movedHub.querySelector('p')?.textContent).toBe('Recorded claim 0')
+    expect(document.activeElement === button(movedHub, '선택됨')).toBe(true)
+    mount('fact-0', refreshed)
+
     button(pager, '마지막').click()
     await vi.waitFor(() => expect(treeRows()).toHaveLength(12))
     const lastRow = treeRows().at(-1)!

@@ -105,14 +105,14 @@ let voice_state_of_drafts (drafts : Drafts.t) =
 let contains_ci = Text_util.contains_ci
 
 let popup_of_draft (m : Model.t) (_draft : Drafts.keeper_draft) =
-  let to_item (c : Update_nav.popup_candidate) : Composer.popup_item =
+  let to_item (c : Composer_popup.candidate) : Composer.popup_item =
     { Composer.trigger = c.trigger; label = c.label; detail = c.detail }
   in
-  match Update_nav.resolve_composer_popup m with
-  | Update_nav.Composer_popup_none -> Composer.Popup_none
-  | Update_nav.Composer_popup_slash { query; items; selected; _ } ->
+  match Composer_popup.resolve m with
+  | Composer_popup.Composer_popup_none -> Composer.Popup_none
+  | Composer_popup.Composer_popup_slash { query; items; selected; _ } ->
       Composer.Popup_slash { query; items = List.map to_item items; selected }
-  | Update_nav.Composer_popup_mention { query; items; selected; _ } ->
+  | Composer_popup.Composer_popup_mention { query; items; selected; _ } ->
       Composer.Popup_mention { query; items = List.map to_item items; selected }
 
 let composer_state_of_model (m : Model.t) : Composer.state =

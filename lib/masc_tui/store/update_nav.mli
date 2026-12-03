@@ -25,60 +25,6 @@ val parse_bind_target :
     channel, [server] a Discord server, in any letter case. Anything else is an
     error for the form to show. *)
 
-(** {1 Shared Composer Slash & Mention Popup SSOT} *)
-
-type popup_candidate_kind =
-  | Popup_slash_cmd of Slash.spec
-  | Popup_slash_arg of {
-      spec : Slash.spec;
-      arg : string;
-      full_text : string;
-    }
-  | Popup_mention of Wire_fleet.keeper_summary
-
-type popup_candidate = {
-  kind : popup_candidate_kind;
-  trigger : string;
-  label : string;
-  detail : string option;
-}
-
-type composer_popup_menu = {
-  query : string;
-  items : popup_candidate list;
-  context : Drafts.popup_context;
-  selected : int option;
-  navigated : bool;
-}
-
-type composer_popup =
-  | Composer_popup_none
-  | Composer_popup_slash of composer_popup_menu
-  | Composer_popup_mention of composer_popup_menu
-
-val slash_spec_takes_arg : Slash.spec -> bool
-val slash_spec_requires_arg : Slash.spec -> bool
-
-val slash_draft_arguments : string -> string option
-(** The text after the first word of a trimmed slash draft, or [None] when
-    nothing follows that word. A slash popup completes the command word the
-    cursor is in; Tab on it keeps these arguments. *)
-
-(** What Enter does on a highlighted command popup item. *)
-type command_popup_enter =
-  | Submit_draft  (** submit the draft as written *)
-  | Complete_word of string
-      (** put the highlighted command before these arguments and submit
-          nothing *)
-  | Use_choice
-      (** run the highlighted command, or start its required argument *)
-
-val command_popup_enter : navigated:bool -> string -> command_popup_enter
-(** [command_popup_enter ~navigated trimmed] decides Enter for the trimmed
-    draft. [navigated] says the user moved the popup highlight. Unless the
-    user picked an item, a draft with arguments, or one that parses as a
-    whole command, is submitted as written. *)
-
 type queue_run_next = {
   keeper : string;
   request_id : string;
@@ -89,8 +35,6 @@ type queue_run_next = {
 val queue_run_next_target : Model.t -> queue_run_next option
 (** The visible first queued request owned by this TUI session, with the
     exact currently observed turn that its action can interrupt. *)
-val resolve_composer_popup : Model.t -> composer_popup
-val apply_popup_completion : popup_candidate -> Model.t -> Model.t
 
 (** {1 Unified Universal Palette SSOT} *)
 

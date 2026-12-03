@@ -28,11 +28,6 @@ let last_prune_day_by_base_dir : (string, string) Hashtbl.t = Hashtbl.create 64
    second spelling of the same key drifts silently — nothing compares them. *)
 let today_key () = Jsonl_writer.day_key ~ts:(Unix.gettimeofday ())
 
-let is_runtime_manifest_file name =
-  String.ends_with ~suffix:".jsonl" name
-  && not (String.equal name ".jsonl")
-  && String.equal (Filename.basename name) name
-
 let prune_old_trace_files ~base_dir ~days =
   if days <= 0 || not (Sys.file_exists base_dir) then 0
   else (
@@ -44,7 +39,7 @@ let prune_old_trace_files ~base_dir ~days =
     in
     Array.iter
       (fun name ->
-         if is_runtime_manifest_file name
+         if Keeper_log_rotation.is_current_jsonl name
          then (
            let path = Filename.concat base_dir name in
            try

@@ -254,19 +254,6 @@ let keeper_decision_log_path config name =
        ~keeper_name:name
        Keeper_runtime_root_entry.Decision_log)
 
-(** Parse exactly the numbered filenames this writer creates, not other
-    files sharing a prefix (e.g. .1.tmp, .01 or another keeper's log). *)
-let metrics_backup_number ~basename name =
-  let prefix = basename ^ "." in
-  if String.starts_with ~prefix name then
-    let suffix = String.sub name (String.length prefix)
-      (String.length name - String.length prefix) in
-    match int_of_string_opt suffix with
-    | Some number when number > 0 && String.equal suffix (string_of_int number) ->
-      Some number
-    | Some _ | None -> None
-  else None
-
 (* Whether a rotation renamed the file away or removed it. *)
 type rotation =
   | Rotated
@@ -286,7 +273,7 @@ let rotate_file_when_full path =
         else begin
           let backups =
             Fs_compat.read_dir (Filename.dirname path)
-            |> List.filter_map (metrics_backup_number ~basename:(Filename.basename path))
+            |> List.filter_map (Keeper_log_rotation.backup_number ~basename:(Filename.basename path))
             |> List.sort (fun a b -> Int.compare b a)
           in
           List.iter (fun number ->

@@ -67,7 +67,51 @@ def check_dated_evidence(binary, base):
     assert "[tool 03.jsonl]" in result.stdout
 
 
+def check_retained_manifests(binary, base):
+    directory = base / ".masc/keepers/sample/runtime-manifests"
+
+    def row(event, turn=17, keeper="sample"):
+        return {"keeper_name": keeper, "keeper_turn_id": turn, "event": event,
+                "status": "ok", "decision": {}}
+
+    expected = [("first.jsonl.2", "runtime_completed"), ("trace.jsonl.10", "turn_started"),
+                ("trace.jsonl.2", "runtime_failed"), ("trace.jsonl.1", "runtime_completed"),
+                ("trace.jsonl", "turn_finished")]
+    for name, event in reversed(expected):
+        write_rows(directory / name, row(event, turn=18), row(event, keeper="other"), row(event))
+    for name in ("trace.jsonl.01", "trace.jsonl.1.tmp", "trace.jsonl.0",
+                 "trace.jsonl.+1", ".jsonl", ".jsonl.1"):
+        write_rows(directory / name, row("decoy"))
+
+    result = trace(binary, base)
+    assert result.returncode == 0, result.stderr
+    header, *events = result.stdout.splitlines()
+    assert "manifest_rows=5" in header and "runtime_completed=2 runtime_failed=1" in header
+    assert len(events) == len(expected), result.stdout
+    for line, (name, event) in zip(events, expected):
+        assert f"[manifest {name}] event={event} " in line, line
+
+    incomplete = directory / "another.jsonl"
+    incomplete.write_text("null\n")
+    result = trace(binary, base)
+    assert result.returncode == 1 and "scan_complete=false" in result.stdout
+    assert "another.jsonl" in result.stderr and len(result.stdout.splitlines()) == 6
+    incomplete.write_text('{"event":')
+    result = trace(binary, base)
+    assert result.returncode == 1 and "incomplete trailing" in result.stderr
+    assert "manifest_rows=" not in result.stdout
+    assert "no runtime manifest found" not in result.stderr
+
+    incomplete.unlink()
+    (directory / "other.jsonl.4").symlink_to(directory / "first.jsonl.2")
+    result = trace(binary, base)
+    assert result.returncode == 1 and "other.jsonl.4" in result.stderr, result.stderr
+    assert "manifest_rows=" not in result.stdout and "no runtime manifest found" not in result.stderr
+
+
 if __name__ == "__main__":
     executable = str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory() as directory:
         check_dated_evidence(executable, Path(directory))
+    with tempfile.TemporaryDirectory() as directory:
+        check_retained_manifests(executable, Path(directory))

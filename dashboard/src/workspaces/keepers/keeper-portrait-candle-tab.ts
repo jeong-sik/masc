@@ -10,9 +10,10 @@ import {
 } from '../../core/auth'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { formatObserved } from '../../core/resource-cache'
-import { EQUIPMENT_IDS, PORTRAIT_SLOTS, isPortraitSlot, type KeeperEquipment, type KeeperPortraitStyle, type KeeperScene } from '../../lib/keeper-portrait'
+import { EQUIPMENT_IDS, PORTRAIT_ITEM_LABELS, PORTRAIT_SLOTS, isPortraitSlot, type KeeperEquipment, type KeeperPortraitStyle, type KeeperScene } from '../../lib/keeper-portrait'
 import { canFetchPortraitForSession, useAuthenticatedPortrait } from '../../lib/portrait-cache'
 import { kSigil } from '../../components/keeper-badge'
+import { ShopkeeperPortrait } from './shopkeeper-receipts'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import {
@@ -50,17 +51,6 @@ const PORTRAIT_STYLES = [
 
 const SLOT_NAMES: Record<PortraitSlot, string> = {
   face: '얼굴', neck: '목', head: '머리', hand: '손', base: '받침', back: '등',
-}
-
-const ITEM_NAMES: Record<KeeperEquipment[PortraitSlot], string> = {
-  bare_face: '없음', glasses: '안경', shades: '선글라스', eye_patch: '안대', plaster: '반창고',
-  freckles: '주근깨', beard: '수염', monocle: '외알안경',
-  bare_neck: '없음', scarf: '목도리', bow_tie: '나비넥타이', medal: '메달', pearl_collar: '진주 목걸이',
-  bare_head: '없음', bow: '리본', crown: '왕관', beanie: '비니', beret: '베레모', sprout: '새싹',
-  empty_hand: '없음', book: '책', mug: '머그잔', quill: '깃펜', lantern: '등불', hourglass: '모래시계',
-  no_dish: '없음', dish_gilt: '금빛 받침', dish_silver: '은빛 받침', dish_oak: '참나무 받침',
-  dish_jade: '옥 받침', dish_porcelain: '도자기 받침',
-  bare_back: '없음', leaf_wings: '나뭇잎 날개', moth_wings: '나방 날개', satchel: '어깨 가방',
 }
 
 export function KeeperPortraitCandleTab(props: KeeperPortraitCandleTabProps) {
@@ -262,7 +252,7 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
                 누적 감쇠 ${decayedDisplay} C
               </span>
               ${previewItemId !== null && html`
-                <span class="kp-pill" data-tone="info">미리보기 · ${ITEM_NAMES[previewItemId]}</span>
+                <span class="kp-pill" data-tone="info">미리보기 · ${PORTRAIT_ITEM_LABELS[previewItemId]}</span>
                 <button type="button" class="btn-ghost" onClick=${() => setPreviewItemId(null)}>
                   미리보기 초기화
                 </button>
@@ -300,7 +290,7 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
             ${PORTRAIT_SLOTS.map(slot => html`
               <div key=${slot} class="kp-kv-box">
                 <span class="kp-kv-k">${SLOT_NAMES[slot]}</span>
-                <span class="kp-kv-v">${equipped ? ITEM_NAMES[equipped[slot]] : '미확인'}</span>
+                <span class="kp-kv-v">${equipped ? PORTRAIT_ITEM_LABELS[equipped[slot]] : '미확인'}</span>
               </div>
             `)}
           </div>
@@ -312,7 +302,7 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
               }}>
                 <option value="">현재 착용</option>
                 ${PORTRAIT_SLOTS.map(slot => html`<optgroup key=${slot} label=${SLOT_NAMES[slot]}>
-                  ${EQUIPMENT_IDS[slot].slice(1).map(id => html`<option key=${id} value=${id}>${ITEM_NAMES[id]}</option>`)}
+                  ${EQUIPMENT_IDS[slot].slice(1).map(id => html`<option key=${id} value=${id}>${PORTRAIT_ITEM_LABELS[id]}</option>`)}
                 </optgroup>`)}
               </select>
             </label>
@@ -335,6 +325,8 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
           ${loadError && html`
             <div class="ap-error" role="alert">${loadError}</div>
           `}
+
+          <${ShopkeeperPortrait} keeper=${keeper} />
 
           <div class="kp-grid-2">
             <div class="kp-kv-box">
@@ -384,14 +376,14 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
                     return html`
                       <div key=${cat.id} class="kp-field-row">
                         <div>
-                          <div class="kp-roster-name">${ITEM_NAMES[cat.id]}</div>
+                          <div class="kp-roster-name">${PORTRAIT_ITEM_LABELS[cat.id]}</div>
                           <div class="kp-roster-sub">${SLOT_NAMES[cat.slot]} · ${priceText}
                             ${have ? ' · 보유' : shortfall !== null && shortfall > 0n
                               ? ` · ${formatObserved(formatCandleMilli(shortfall.toString()))} C 부족` : shortfall !== null ? ' · 구매 가능' : ''}
                             ${worn ? ' · 착용 중' : ''}
                           </div>
                         </div>
-                        <button type="button" class="btn-ghost" aria-label=${`${ITEM_NAMES[cat.id]} 미리보기`}
+                        <button type="button" class="btn-ghost" aria-label=${`${PORTRAIT_ITEM_LABELS[cat.id]} 미리보기`}
                           aria-pressed=${previewItemId === cat.id}
                           onClick=${() => setPreviewItemId(previewItemId === cat.id ? null : cat.id)}>
                           미리보기

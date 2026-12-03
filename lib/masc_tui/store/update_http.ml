@@ -2363,6 +2363,19 @@ let apply_http_reply ~now (m : Model.t) reply =
                { x with tool_approvals = settle_failed_read x.tool_approvals })))
         ~source:Health.Source_client_http ~ko:"도구 승인 대기 조회"
         ~en:"Tool approvals fetch" err
+  | Msg.Reply_shop_receipts { target; generation; result } ->
+      (match Work_store.receipt_book_for target m.work with
+       | Some book when generation = m.work.receipt_generation
+                        && Model.wardrobe_target ~keeper:target.keeper m = Some target ->
+           let answer = match result with
+             | Ok rows -> Observed.answer ~observed_at:now rows
+             | Error err -> Observed.answer_failed (Msg.read_failure
+                 ~request:(Say.make ~ko:"구매 영수증" ~en:"Purchase receipts") ~at:now err)
+           in
+           let receipts = Observed.settle answer (Observed.without_value book.receipts) in
+           let next = { m with work = { m.work with receipt_book = Some { book with receipts } } } in
+           next, (if Observed.is_stale receipts && Result.is_ok result then View_fetches.fetches_for_current_view next else [])
+       | Some _ | None -> m, [])
   | Msg.Reply_keeper_items { target; generation; result } ->
       (match m.work.wardrobe with
        | Some (held, obs) when target = held && generation = m.work.wardrobe_generation

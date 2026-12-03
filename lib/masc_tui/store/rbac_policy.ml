@@ -70,6 +70,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_schedule_page _
   | Cmd.Get_schedule_history _
   | Cmd.Get_candle_ledger _
+  | Cmd.Get_shop_receipts _
   | Cmd.Get_keeper_items _
   | Cmd.Get_wiki_index _
   | Cmd.Get_wiki_page _

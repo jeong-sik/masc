@@ -187,6 +187,7 @@ type http_reply =
   | Reply_asks of (Wire_work.ask_row list, http_error) result
   | Reply_tool_approvals of
       (Wire_work.held_tool_approval list, http_error) result
+  | Reply_shop_receipts of { target : Wire_wardrobe.target; generation : int; result : (Wire_wardrobe.receipt list, http_error) result }
   | Reply_keeper_items of { target : Wire_wardrobe.target; generation : int; result : (Wire_wardrobe.t, http_error) result }
   | Reply_candle_ledger of (Wire_work.candle_ledger, http_error) result
   | Reply_work_mutation of {

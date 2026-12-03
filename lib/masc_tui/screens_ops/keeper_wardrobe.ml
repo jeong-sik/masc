@@ -82,7 +82,7 @@ let draw ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~scene ~freshne
           line muted picture_controls
       | Keeper_portrait_equipment.Unavailable reason -> line normal reason
     in
-    Card.draw_hairline ~pad_x:0 ~bg ~label:(say ~ko:"캔들 · 옷장" ~en:"Candle wardrobe")
+    Card.draw_hairline ~pad_x:0 ~bg ~label:(say ~ko:"캔들 · 옷장   ☠  % 영수증" ~en:"Candle wardrobe   ☠  % Receipts")
       grid ~rect ~y:!y ~theme;
     incr y;
     (match account_read with

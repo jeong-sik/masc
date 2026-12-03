@@ -2907,18 +2907,22 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
             let request_available =
               Rbac_policy.can_chat_with_keeper model.auth_session = Rbac.Allowed
               && Option.is_some (Work_store.wardrobe_request target model.work) in
-            Ok (Work_store.wardrobe_for target model.work, request_available)
+            (match Work_store.receipt_book_for target model.work with
+             | Some book -> Ok (`Book book)
+             | None -> Ok (`Wardrobe (Work_store.wardrobe_for target model.work, request_available)))
         | Some _ ->
             let balance = Ops_common.keeper_candle_milli ~model name
               |> Option.fold ~none:"" ~some:(fun amount -> Ops_common.format_milli_candles amount ^ " · ") in
             Error (balance ^ say ~ko:"옷장 조회 권한 필요" ~en:"Wardrobe read access required")
       in
       let wardrobe_h = match read with
-        | Ok (Observed.Value { data; freshness; _ }, request_available) ->
+        | Ok (`Book book) ->
+            Keeper_shop_receipt.draw grid ~rect ~theme ~lang:model.lang book
+        | Ok (`Wardrobe (Observed.Value { data; freshness; _ }, request_available)) ->
             Keeper_wardrobe.draw ~name ~theme ~lang:model.lang ~preview:model.work.preview_item
               ~portrait_style:model.work.portrait_style ~scene:model.work.wardrobe_scene ~freshness ~request_available grid ~rect data
-        | Ok ((Observed.Loading _ | Observed.Absent | Observed.Unreported
-              | Observed.Failed _) as obs, _) ->
+        | Ok (`Wardrobe (((Observed.Loading _ | Observed.Absent | Observed.Unreported
+              | Observed.Failed _) as obs), _)) ->
             let h = min 2 rect.h in
             Ops_common.draw_observed_empty grid ~rect:{ rect with h } ~theme ~lang:model.lang obs
               ~empty_msg:(Say.make ~ko:"옷장 정보 없음" ~en:"Wardrobe unavailable");

@@ -59,6 +59,12 @@ type inbox_subview =
   | Inbox_rules
   | Inbox_history
 
+type receipt_book = {
+  buyer : Wire_wardrobe.target;
+  receipts : Wire_wardrobe.receipt list Observed.t;
+  selected_receipt : int option;
+}
+
 type t = {
   active_tab : Nav.work_tab;
   inbox_subview : inbox_subview;
@@ -95,6 +101,8 @@ type t = {
   late_approval_auth_denied : bool;
   recent_decisions_24h : decision_audit_entry list;
   wardrobe : (Wire_wardrobe.target * Wire_wardrobe.t Observed.t) option;
+  receipt_book : receipt_book option;
+  receipt_generation : int;
   wardrobe_generation : int;
   preview_item : Keeper_portrait_item.t option;
   portrait_style : Keeper_portrait_style.t option;
@@ -165,6 +173,8 @@ let empty =
     late_approval_auth_denied = false;
     recent_decisions_24h = [];
     wardrobe = None;
+    receipt_book = None;
+    receipt_generation = 0;
     wardrobe_generation = 0;
     preview_item = None;
     portrait_style = None;
@@ -334,7 +344,35 @@ let wardrobe_for target t =
   | Some (held, obs) when held = target -> obs
   | Some _ | None -> Observed.unreported
 
+let receipt_book_for target t =
+  match t.receipt_book with
+  | Some book when book.buyer = target -> Some book
+  | None | Some _ -> None
+
+let selected_receipt book =
+  match Observed.to_option book.receipts with
+  | None | Some [] -> None
+  | Some (first :: _ as lines) ->
+      match book.selected_receipt with
+      | None -> Some first
+      | Some seq -> List.find_opt (fun (r : Wire_wardrobe.receipt) -> r.seq = seq) lines
+
+let step_receipt direction book =
+  match Observed.to_option book.receipts with
+  | None | Some [] -> book
+  | Some rows ->
+      let current = match selected_receipt book with
+        | None -> 0
+        | Some chosen ->
+            Option.value ~default:0 (List.find_index (fun (r : Wire_wardrobe.receipt) -> r.seq = chosen.seq) rows)
+      in
+      let delta = match direction with Keymap.Prev -> 1 | Keymap.Next -> -1 in
+      let index = Store_scroll.clamp_index (List.length rows) (current + delta) in
+      let chosen = List.nth rows index in
+      { book with selected_receipt = Some chosen.seq }
+
 let wardrobe_request target t =
+  if Option.is_some (receipt_book_for target t) then None else
   match wardrobe_for target t, t.preview_item with
   | Observed.Value { data = Wire_wardrobe.Ready account; freshness = Observed.Fresh; _ }, Some item ->
       let entry = List.find_opt (fun (entry : Wire_wardrobe.entry) -> entry.item = item) account.catalog in
@@ -387,6 +425,9 @@ let cycle_wardrobe_scene target t =
     { t with wardrobe_scene }
 
 let step_wardrobe_preview target direction t =
+  match receipt_book_for target t with
+  | Some book -> { t with receipt_book = Some (step_receipt direction book) }
+  | None ->
   match wardrobe_for target t with
   | Observed.Value { data = Wire_wardrobe.Ready account; freshness = Observed.Fresh; _ } ->
       let choices = None :: List.map (fun (e : Wire_wardrobe.entry) -> Some e.item) account.catalog in
@@ -1705,6 +1746,7 @@ let mark_stale_all t =
     preview_item = None;
     portrait_style = None;
     wardrobe_scene = None;
+    receipt_book = None;
     candle_ledger = Observed.invalidate t.candle_ledger;
   }
 

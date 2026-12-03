@@ -46,15 +46,23 @@ let test_the_shipped_runtime_toml_fills_unset_keys () =
   start_from_an_empty_runtime_toml ();
   Otel_config.load ();
   check bool "export starts off" false (Otel_config.enabled ());
+  check (option string) "no active collector while disabled" None (Otel_config.endpoint ());
+  Config_boot_overrides.set_typed
+    Env_config_runtime.Otel.enabled_env
+    (Config_boot_overrides.Bool true);
+  Otel_config.load ();
   check
-    bool
-    "an address is named, so turning export on needs no other key"
-    true
-    (Option.is_some (Otel_config.endpoint ()))
+    (option string)
+    "turning export on uses the shipped collector"
+    (Some "http://127.0.0.1:4318")
+    (Otel_config.endpoint ())
 ;;
 
 let test_a_refused_endpoint_stops_the_load () =
   start_from_an_empty_runtime_toml ();
+  Config_boot_overrides.set_typed
+    Env_config_runtime.Otel.enabled_env
+    (Config_boot_overrides.Bool true);
   Config_boot_overrides.set_typed
     Env_config_runtime.Otel.endpoint_env
     (Config_boot_overrides.String "http://collector:4318/?token=x");
@@ -79,12 +87,43 @@ let test_environment_overrides_only_when_nonblank () =
        check bool "blank env keeps workspace enabled" true (Otel_config.enabled ());
        check (option string) "blank env keeps workspace collector"
          (Some "https://workspace-collector.example/otlp") (Otel_config.endpoint ());
-       Unix.putenv enabled "false";
+       Unix.putenv enabled "true";
        Unix.putenv endpoint "https://operator-collector.example";
        Otel_config.load ();
-       check bool "explicit env wins over workspace enabled" false (Otel_config.enabled ());
        check (option string) "explicit env wins over workspace collector"
          (Some "https://operator-collector.example") (Otel_config.endpoint ()))
+;;
+
+let test_malformed_environment_endpoint_is_ignored_only_while_disabled () =
+  start_from_an_empty_runtime_toml ();
+  let enabled = Env_config_runtime.Otel.enabled_env in
+  let endpoint = Env_config_runtime.Otel.endpoint_env in
+  let open Keeper_runtime_setting_registry in
+  let row = List.find (fun setting -> String.equal setting.env_name endpoint) toml_settings in
+  let expect_refusal read =
+    match read () with
+    | _ -> fail "enabled export accepted the malformed collector"
+    | exception Env_config_core.Config_error (_ : string) -> ()
+  in
+  Fun.protect
+    ~finally:(fun () -> Unix.unsetenv enabled; Unix.unsetenv endpoint)
+    (fun () ->
+       Unix.putenv endpoint "http://collector:0";
+       check string "pre-apply registry sees disabled shipped default" "(none)"
+         (effective_value row);
+       Config_boot_overrides.set_typed enabled (Config_boot_overrides.Bool true);
+       Unix.putenv enabled "false";
+       check string "boot registry ignores the inactive collector" "(none)" (effective_value row);
+       Otel_config.load ();
+       check bool "explicit env disables export" false (Otel_config.enabled ());
+       check (option string) "no active collector" None (Otel_config.endpoint ());
+       Unix.putenv enabled "true";
+       Config_boot_overrides.set_typed enabled (Config_boot_overrides.Bool false);
+       expect_refusal (fun () -> effective_value row);
+       expect_refusal Otel_config.load;
+       Unix.unsetenv enabled;
+       Config_boot_overrides.set_typed enabled (Config_boot_overrides.Bool true);
+       expect_refusal Otel_config.load)
 ;;
 
 let test_endpoint_authority () =
@@ -137,6 +176,10 @@ let () =
             test_a_refused_endpoint_stops_the_load
         ; test_case "blank env falls through to workspace TOML" `Quick
             test_environment_overrides_only_when_nonblank
+        ; test_case
+            "only enabled export validates a malformed environment collector"
+            `Quick
+            test_malformed_environment_endpoint_is_ignored_only_while_disabled
         ; test_case "collector authority and path" `Quick test_endpoint_authority
         ] )
     ]

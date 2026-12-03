@@ -998,7 +998,8 @@ let all =
         Result.map
           (fun (_ : string option) -> ())
           (Env_config_runtime.Otel.endpoint_configured text))
-      ~effective:(Reader Env_config_runtime.Otel.endpoint)
+      ~effective:
+        (Reader (fun () -> Option.value (Env_config_runtime.Otel.endpoint ()) ~default:"(none)"))
       ~env_name:Env_config_runtime.Otel.endpoint_env
       ~exposure:(Toml_and_env Env_config_runtime.Otel.endpoint_toml_key)
       ~value_kind:String

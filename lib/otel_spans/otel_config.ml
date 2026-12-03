@@ -1,6 +1,5 @@
 type t =
-  { enabled : bool
-  ; endpoint : string
+  { endpoint : string option
   ; service_name : string
   }
 
@@ -13,22 +12,16 @@ let default_service_name = "masc"
 let current : t option Atomic.t = Atomic.make None
 
 let load () =
-  let enabled = Env_config_runtime.Otel.enabled () in
   let endpoint = Env_config_runtime.Otel.endpoint () in
   let service_name =
     Env_config_core.raw_value_opt "OTEL_SERVICE_NAME"
     |> Option.value ~default:default_service_name
   in
-  Atomic.set current (Some { enabled; endpoint; service_name })
+  Atomic.set current (Some { endpoint; service_name })
 ;;
 
-let enabled () =
-  match Atomic.get current with
-  | Some settings -> settings.enabled
-  | None -> false
-;;
-
-let endpoint () = Option.map (fun settings -> settings.endpoint) (Atomic.get current)
+let endpoint () = Option.bind (Atomic.get current) (fun settings -> settings.endpoint)
+let enabled () = Option.is_some (endpoint ())
 
 let service_name () =
   match Atomic.get current with

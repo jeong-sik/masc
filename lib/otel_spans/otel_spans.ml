@@ -283,8 +283,7 @@ let setup_exporter ?endpoint ?(probe_interval = 30.0) ~sw env =
   in
   match endpoint with
   | Some endpoint -> setup_exporter_at ~endpoint ~probe_interval ~sw env
-  (* [Otel_config.load] has not run, so OTel is off and there is nothing to
-     export to. *)
+  (* No active collector when OTel is off or before [Otel_config.load]. *)
   | None -> ()
 ;;
 

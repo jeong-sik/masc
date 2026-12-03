@@ -365,7 +365,7 @@ module Otel = struct
   ;;
 
   (* Blank counts as unset, as it does for [enabled]. *)
-  let endpoint () =
+  let resolve_endpoint () =
     let shipped () =
       match endpoint_configured (Shipped_runtime_toml.string endpoint_toml_key) with
       | Ok (Some url) -> url
@@ -398,6 +398,8 @@ module Otel = struct
                  endpoint_env
                  detail)))
   ;;
+
+  let endpoint () = if enabled () then Some (resolve_endpoint ()) else None
 end
 
 (** {1 Rate Limit Bucket Configuration} *)

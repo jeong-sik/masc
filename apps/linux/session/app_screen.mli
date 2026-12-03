@@ -25,7 +25,8 @@ type connection =
   | Connected of { settings : Settings.t; connection : Worker.connection; after_refusal : bool }
       (** A refusal (401) of this connection signs in again when the
           credential is a workspace and [after_refusal] is false; otherwise
-          it goes to the form. *)
+          it goes to the form. A Keeper list read with this connection
+          that works sets [after_refusal] back to false. *)
 
 type t
 

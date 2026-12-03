@@ -359,6 +359,37 @@ let session_identify_failures () =
   let t, _ = A.answer t (Identified { settings = workspace; result = Error (Whoami Token_refused) }) in
   Alcotest.(check bool) "a new session refused goes to the form" true (is_form t)
 
+(* Sessions end a week after masc gives them. An app left running signs
+   in again each time, as long as the session it got last worked for a
+   Keeper list read; one that never worked goes to the form. *)
+let session_expires_again () =
+  let t, _ = A.start () in
+  let empty : Server_reads.roster = { rows = []; unreadable = [] } in
+  let refused t (connection : Worker.connection) =
+    A.answer t (Roster { connection; roster = Error Token_refused })
+  in
+  let t = signed_in t "c-1" in
+  let t, _ = refused t (session "c-1") in
+  Alcotest.(check string) "the first week's end signs in again" "identifying" (state t);
+  let t, _ = A.answer t (Identified { settings = workspace; result = Ok (session "c-2") }) in
+  let t, _ = A.answer t (Roster { connection = session "c-2"; roster = Ok empty }) in
+  let t, _ = refused t (session "c-2") in
+  Alcotest.(check string) "the second week's end, after a read worked, too" "identifying" (state t);
+  let t, _ = A.answer t (Identified { settings = workspace; result = Ok (session "c-3") }) in
+  let t, _ = refused t (session "c-3") in
+  Alcotest.(check bool) "a session refused before any read worked goes to the form" true (is_form t)
+
+(* A saved workspace for another computer's address: the sign-in refuses
+   it before reading the key, and trying again would give the same. *)
+let saved_remote_workspace () =
+  let remote : Settings.t = { server = Uri.of_string "http://masc.example:8935/"; credential = Workspace "/w" } in
+  let t, _ = A.start () in
+  let t, _ = A.answer t (Settings_loaded (Ok remote)) in
+  let t, _ = A.answer t (Identified { settings = remote; result = Error (Sign_in Not_loopback) }) in
+  Alcotest.(check bool) "the form" true (is_form t);
+  Alcotest.(check (option string)) "says why" (Some (Notice_text.sign_in_failure Not_loopback)) (problem t);
+  Alcotest.(check (option string)) "with the saved address" (Some "http://masc.example:8935/") (form_address t)
+
 let not_connected () =
   let t, _ = A.start () in
   check "no chat before connecting" [] (A.select t "imp");
@@ -383,5 +414,7 @@ let () =
           Alcotest.test_case "not connected" `Quick not_connected;
           Alcotest.test_case "a session refused signs in again" `Quick session_refused_signs_in_again;
           Alcotest.test_case "session identify failures" `Quick session_identify_failures;
+          Alcotest.test_case "a session expires again" `Quick session_expires_again;
+          Alcotest.test_case "a saved remote workspace" `Quick saved_remote_workspace;
         ] );
     ]

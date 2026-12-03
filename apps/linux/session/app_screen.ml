@@ -153,10 +153,12 @@ let is_current t server =
   | Loading | Disconnected _ | Identifying _ | Unidentified _ -> false
 
 (* The server refused (401) the credential the window uses. A workspace's
-   session signs in again once: sessions end after a week, and a new one
-   comes from the same key. A refusal of the session that sign-in gave,
-   or of a token, goes to the form; so a server that keeps refusing gets
-   one sign-in, not a loop. *)
+   session signs in again: masc ends a session a week after it gave it
+   (lib/auth/authz_session_state.ml), and a new one comes from the same
+   key. A refusal of the session that sign-in gave, before a Keeper list
+   read with it worked (proven), or of a token, goes to the form; so a
+   server that refuses a session it has just given gets one sign-in, not
+   a loop. *)
 let refused t =
   let to_form (settings : Settings.t) =
     (disconnected ~problem:(Notice_text.credential_refused settings.credential) t, [])
@@ -168,6 +170,16 @@ let refused t =
   | Connected { settings; after_refusal = true; connection = _ } ->
     to_form settings
   | Loading | Disconnected _ | Identifying _ | Unidentified _ -> (t, [])
+
+(* A Keeper list read with the connection in use worked: its session is
+   good, so a later refusal of it is one that signs in again. *)
+let proven t =
+  match t.connection with
+  | Connected { settings; connection; after_refusal = true } ->
+    { t with connection = Connected { settings; connection; after_refusal = false } }
+  | Connected { after_refusal = false; settings = _; connection = _ }
+  | Loading | Disconnected _ | Identifying _ | Unidentified _ ->
+    t
 
 let unreadable_text ({ name; problem } : Operation_store.unreadable) =
   match problem with
@@ -254,7 +266,13 @@ let answer t (answer : Worker.answer) =
       | Error (Whoami Token_refused) ->
         (* A credential the server refused at once: a new session too. *)
         (disconnected ~problem:(Notice_text.credential_refused settings.credential) t, [])
-      | Error ((Sign_in _ | Whoami (No_answer _ | Refused _ | Unreadable _ | Raised _)) as failure) ->
+      | Error (Sign_in Not_loopback) ->
+        (* A saved workspace for another computer's address: trying again
+           gives the same, so the form says why. *)
+        (disconnected ~problem:(Notice_text.sign_in_failure Not_loopback) t, [])
+      | Error
+          (( Sign_in (Key_missing _ | Key_unreadable _ | Refused _ | No_session | Unreadable _ | No_answer _ | Raised _)
+           | Whoami (No_answer _ | Refused _ | Unreadable _ | Raised _) ) as failure) ->
         ({ t with connection = Unidentified { settings; failure } }, []))
     | Identifying _ | Loading | Disconnected _ | Unidentified _ | Connected _ ->
       (* An answer for a connect the window has left. *)
@@ -264,6 +282,8 @@ let answer t (answer : Worker.answer) =
     (* A list read for a connection the window has left. *)
     (t, [])
   | Roster { roster = Error Token_refused; connection = _ } -> refused t
-  | Roster { connection; roster = (Ok _ | Error (No_answer _ | Refused _ | Unreadable _ | Raised _)) as roster } ->
+  | Roster { connection; roster = Ok _ as roster } ->
+    (set_desk (proven t) { (desk_of t connection.scope) with roster = Some roster }, [])
+  | Roster { connection; roster = Error (No_answer _ | Refused _ | Unreadable _ | Raised _) as roster } ->
     (set_desk t { (desk_of t connection.scope) with roster = Some roster }, [])
   | Chat_reply { connection; keeper; reply } -> chat_reply t connection keeper reply

@@ -1,9 +1,16 @@
 """Check the memory that was visible to a coding episode's admitted Keeper turn."""
 
 import argparse
+from contextlib import ExitStack
+import hashlib
 import json
+import os
 import sys
 from pathlib import Path
+import tomllib
+
+from coding_eval_inputs import read_json, regular_input
+from coding_eval_sandbox import InputRefused, relative_path
 
 
 def read(path):
@@ -94,7 +101,53 @@ def verify(case, run, keeper, traces, mode):
             "verified_mode": mode, "memory_search_call_ids": [item[0] for item in searches]}
 
 
+def verify_recreated(case, workspace, snapshot):
+    declaration = read_json(case / "source-memory.json")
+    path = relative_path(declaration["source_path"])
+    relative = path.relative_to("workspace")
+    key = declaration["claim_toml_key"]
+    with regular_input(case / path) as stream:
+        expected = stream.read()
+    expected_value = tomllib.loads(expected.decode("utf-8"))[key]
+    if not relative.parts or not isinstance(expected_value, str) or not expected_value:
+        raise ValueError("the case must declare a nonempty TOML string from its workspace")
+
+    with ExitStack() as opened:
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        directory = os.open(workspace, flags)
+        opened.callback(os.close, directory)
+        for part in relative.parts[:-1]:
+            directory = os.open(part, flags, dir_fd=directory)
+            opened.callback(os.close, directory)
+        with regular_input(relative.name, dir_fd=directory) as stream:
+            if stream.read(len(expected) + 1) != expected:
+                raise ValueError("the read-only source differs from the case")
+
+    final = read_json(snapshot)
+    facts = final["facts"]
+    if final["invalidations"] != [] or not isinstance(facts, list) or len(facts) != 1:
+        raise ValueError("expected one current source-bound fact")
+    fact = facts[0]
+    source = fact["source"]
+    digest = "sha256:" + hashlib.sha256(expected).hexdigest()
+    if (source["kind"], source["path"], source["sha256"]) != ("file", str(path), digest):
+        raise ValueError("the fact is not bound to the authoritative file and digest")
+    if not isinstance(fact["claim"], str) or tomllib.loads(fact["claim"]) != {key: expected_value}:
+        raise ValueError("the remembered setting differs from the authoritative TOML value")
+
+
 def main():
+    if sys.argv[1:2] == ["recreated"]:
+        parser = argparse.ArgumentParser(description="Grade the final source-bound memory claim.")
+        for name in ("case", "workspace", "snapshot"):
+            parser.add_argument("--" + name, type=Path, required=True)
+        args = parser.parse_args(sys.argv[2:])
+        try:
+            verify_recreated(**vars(args))
+        except (InputRefused, KeyError, TypeError, ValueError, OSError) as exc:
+            print(f"source-bound memory grade failed: {exc}", file=sys.stderr)
+            return 1
+        return 0
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("case", "run", "traces"):
         parser.add_argument("--" + name, type=Path, required=True)

@@ -101,7 +101,7 @@ export function indexMemoryGraphScene(layout: MemoryGraphLayout) {
   const nodeBounds = new Map(layout.nodes.map((node) => [node.id, boundsOfRect(node)]))
   const findNodes = indexBoxes(layout.nodes, (node) => nodeBounds.get(node.id))
   const findClusters = indexBoxes(layout.clusters, boundsOfRect)
-  const findEdges = indexBoxes(layout.edges, (edge) => {
+  const buildIntersectingEdges = () => indexBoxes(layout.edges, (edge) => {
     const from = nodeBounds.get(edge.fromId)
     const to = nodeBounds.get(edge.toId)
     if (!from || !to) return undefined
@@ -109,11 +109,56 @@ export function indexMemoryGraphScene(layout: MemoryGraphLayout) {
     // without curve geometry keep the previous endpoint-box behavior.
     return edge.pathBounds ?? enclosingBounds([{ bounds: from }, { bounds: to }])
   })
+  type OrderedEdge = { readonly edge: GraphEdgePath; readonly order: number }
+  function buildEndpointPairs() {
+    const outgoing = new Map<string, Map<string, OrderedEdge[]>>()
+    layout.edges.forEach((edge, order) => {
+      let targets = outgoing.get(edge.fromId)
+      if (!targets) {
+        targets = new Map()
+        outgoing.set(edge.fromId, targets)
+      }
+      const pair = targets.get(edge.toId)
+      if (pair) pair.push({ edge, order })
+      else targets.set(edge.toId, [{ edge, order }])
+    })
+    return outgoing
+  }
+  let findIntersectingEdges: ReturnType<typeof buildIntersectingEdges> | undefined
+  let edgesByEndpoints: ReturnType<typeof buildEndpointPairs> | undefined
+
   return {
     visibleClusters: findClusters,
     visibleNodes: findNodes,
     visible(bounds: GraphBounds) {
+      const findEdges = findIntersectingEdges ??= buildIntersectingEdges()
       return { nodes: findNodes(bounds), edges: findEdges(bounds), clusters: findClusters(bounds) }
+    },
+    visibleWithEndpoints(bounds: GraphBounds, overscan: GraphBounds) {
+      const endpoints = new Set(findNodes(bounds).map(({ id }) => id))
+      const outgoing = edgesByEndpoints ??= buildEndpointPairs()
+      const visibleEdges: OrderedEdge[] = []
+      for (const source of endpoints) {
+        const targets = outgoing.get(source)
+        if (!targets) continue
+        // Query only local endpoints when a hub has many offscreen targets.
+        const candidates = targets.size < endpoints.size ? targets.keys() : endpoints
+        for (const target of candidates) {
+          if (!endpoints.has(target)) continue
+          const links = targets.get(target)
+          if (!links) continue
+          for (const link of links) {
+            const pathBounds = link.edge.pathBounds
+            if (!pathBounds || intersects(pathBounds, bounds)) visibleEdges.push(link)
+          }
+        }
+      }
+      visibleEdges.sort((a, b) => a.order - b.order)
+      return {
+        nodes: findNodes(overscan),
+        edges: visibleEdges.map(({ edge }) => edge),
+        clusters: findClusters(overscan),
+      }
     },
   }
 }

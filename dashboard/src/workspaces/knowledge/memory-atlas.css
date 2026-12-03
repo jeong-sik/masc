@@ -248,6 +248,11 @@
 .mg-shell--atlas .mg-edge-path.is-dimmed { opacity: 0.26; }
 .mg-shell--atlas .mg-stage-svg.is-panning :is(.mg-node, .mg-node-rect, .mg-edge-path) { transition: none; }
 
+.mg-atlas-visible-relations {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+
 .mg-atlas-contributors {
   fill: none;
   stroke: var(--atlas-lilac);

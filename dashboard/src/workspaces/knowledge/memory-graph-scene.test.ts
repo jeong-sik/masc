@@ -50,4 +50,25 @@ describe('World Memory viewport scene', () => {
     expect(scene.visible({ left: 8, top: 4, right: 10, bottom: 6 }).edges.map(({ id }) => id))
       .toEqual(['curve', 'endpoint-box'])
   })
+
+  it('reveals Atlas links when both endpoints enter view while retaining overscan cards', () => {
+    const from = { ...sampleNode, id: 'from', x: 0, y: 0, w: 10, h: 10 }
+    const to = { ...sampleNode, id: 'to', x: 32, y: 0, w: 10, h: 10 }
+    const farther = { ...sampleNode, id: 'farther', x: 62, y: 0, w: 10, h: 10 }
+    const first: GraphEdgePath = {
+      id: 'first', fromId: from.id, toId: to.id, kind: 'refines', label: 'Refines',
+      dashed: false, tone: 'info', ...makeEdgePath(from, to, true),
+    }
+    const offscreen = { ...first, id: 'offscreen', toId: farther.id, ...makeEdgePath(from, farther, true) }
+    const reverse = { ...first, id: 'reverse', fromId: to.id, toId: from.id, ...makeEdgePath(to, from, true) }
+    const edges = [offscreen, reverse, first]
+    const scene = indexMemoryGraphScene({ ...worldLayout, nodes: [from, to, farther], edges })
+    const expectedOverscan = { left: -10, top: -10, right: 80, bottom: 20 }
+    const firstView = scene.visibleWithEndpoints({ ...expectedOverscan, right: 45 }, expectedOverscan)
+
+    expect(firstView.nodes).toEqual([from, to, farther])
+    expect(firstView.edges).toEqual([reverse, first])
+    expect(scene.visibleWithEndpoints(expectedOverscan, expectedOverscan).edges).toEqual(edges)
+    expect(scene.visibleWithEndpoints({ ...expectedOverscan, top: 8 }, expectedOverscan).edges).toEqual([])
+  })
 })

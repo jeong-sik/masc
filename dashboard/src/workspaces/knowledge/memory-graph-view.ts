@@ -19,6 +19,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { formatBrushRangeLabel, type UPlotBrushRange } from '../../components/primitives/uplot-chart'
 import { layoutMemoryDependencies } from './memory-dependency-layout'
 import { AtlasIndex } from './memory-atlas-index'
+import { ATLAS_EDGE_LABEL_BASELINE, planAtlasEdgeLabels } from './memory-atlas-edge-labels'
 import { AtlasTerritory, atlasOverviewPaths, atlasTerritoryLabelFits } from './memory-atlas-overview'
 import { prepareMemoryGraph } from './memory-graph-scene'
 import { GraphPageControls, MemoryRelationshipFlow } from './memory-graph-relations'
@@ -85,7 +86,6 @@ const CANVAS_OVERSCAN = 80
 const ATLAS_DETAIL_ZOOM = 0.58
 const ATLAS_COMPACT_WIDTH = 650
 const ATLAS_LABEL_MIN_ZOOM = 0.24
-const ATLAS_EDGE_LABEL_BASELINE = -5
 const NO_NODES: ReadonlyMap<string, GraphNodeBox> = new Map()
 const NO_EDGES: readonly GraphEdgePath[] = []
 
@@ -175,13 +175,6 @@ function relationLabel(edge: GraphEdgePath): string {
     case 'activity_unconfirmed': return '관계 미확인'
     default: return edge.kind
   }
-}
-
-function atlasEdgeLabelBounds({ labelX, labelY }: GraphEdgePath, text: string): GraphBounds {
-  // Reserve space for 10.5px glyphs and the text halo in world coordinates.
-  const halfWidth = text.length * 6 + 3
-  const baseline = labelY + ATLAS_EDGE_LABEL_BASELINE
-  return { left: labelX - halfWidth, top: baseline - 14, right: labelX + halfWidth, bottom: baseline + 5 }
 }
 
 function splitNodeTitleLines(text: string, maxChars = 34): readonly [string, string] {
@@ -1493,16 +1486,40 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     || selectedNode.y + selectedNode.h / 2 > viewportBox.y + viewportBox.h
   )
   const sceneIndex = canvasVisible && isDependencyMap ? preparedGraph?.spatialIndex : undefined
+  const visibleBounds = useMemo<GraphBounds>(() => ({
+    left: -pan.x / zoom,
+    top: -pan.y / zoom,
+    right: (viewport.w - pan.x) / zoom,
+    bottom: (viewport.h - pan.y) / zoom,
+  }), [pan, viewport, zoom])
   const visibleScene = useMemo(() => {
     if (!sceneIndex) return activeGraphLayout
-    const bounds = {
-      left: (-pan.x - CANVAS_OVERSCAN) / zoom,
-      top: (-pan.y - CANVAS_OVERSCAN) / zoom,
-      right: (viewport.w - pan.x + CANVAS_OVERSCAN) / zoom,
-      bottom: (viewport.h - pan.y + CANVAS_OVERSCAN) / zoom,
+    const padding = CANVAS_OVERSCAN / zoom
+    const overscan = {
+      left: visibleBounds.left - padding,
+      top: visibleBounds.top - padding,
+      right: visibleBounds.right + padding,
+      bottom: visibleBounds.bottom + padding,
     }
-    return atlasOverview ? { clusters: sceneIndex.visibleClusters(bounds), nodes: [], edges: [] } : sceneIndex.visible(bounds)
-  }, [activeGraphLayout, atlasOverview, sceneIndex, pan, viewport, zoom])
+    if (atlasOverview) return { clusters: sceneIndex.visibleClusters(overscan), nodes: [], edges: [] }
+    return isAtlas ? sceneIndex.visibleWithEndpoints(visibleBounds, overscan) : sceneIndex.visible(overscan)
+  }, [activeGraphLayout, atlasOverview, isAtlas, sceneIndex, visibleBounds, zoom])
+  const atlasRelationships = useMemo(() => {
+    if (!isAtlas || atlasOverview || !sceneIndex || selectedNode === null) return null
+    const background: GraphEdgePath[] = []
+    const direct: GraphEdgePath[] = []
+    for (const edge of visibleScene.edges) {
+      if (edge.fromId === selectedNode.id || edge.toId === selectedNode.id) direct.push(edge)
+      else background.push(edge)
+    }
+    // Keep a recorded conflict visible even when another kind shares its path.
+    direct.sort((a, b) => Number(a.kind === 'contradicts') - Number(b.kind === 'contradicts'))
+    return {
+      edges: background.concat(direct),
+      direct,
+      labels: planAtlasEdgeLabels(direct, visibleBounds, sceneIndex.visibleNodes),
+    }
+  }, [isAtlas, atlasOverview, sceneIndex, selectedNode, visibleScene.edges, visibleBounds])
   const overviewPaths = useMemo(
     () => drawOverviewPaths ? atlasOverviewPaths(activeGraphLayout, props.highlightedClaimIds) : null,
     [activeGraphLayout, drawOverviewPaths, props.highlightedClaimIds],
@@ -1790,13 +1807,11 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                         `)}
                       </g>
                     `}
-                    ${!atlasOverview && visibleScene.edges.map((edge) => {
+                    ${!atlasOverview && (atlasRelationships?.edges ?? visibleScene.edges).map((edge) => {
                       const isActive = selectedNode !== null && (edge.fromId === selectedNode.id || edge.toId === selectedNode.id)
                       const isDimmed = selectedNode !== null && !isActive
                       const label = !isDependencyMap || isActive ? edge.label : ''
                       const displayLabel = label.length > 14 ? `${label.slice(0, 13)}…` : label
-                      const showLabel = displayLabel && (!isAtlas
-                        || !sceneIndex?.visibleNodes(atlasEdgeLabelBounds(edge, displayLabel)).length)
                       return html`
                         <g key=${edge.id} data-testid="mg-edge">
                           <path
@@ -1805,16 +1820,23 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                             stroke-dasharray=${edge.dashed ? '6 4' : undefined}
                             marker-end=${edge.kind === 'contradicts' ? undefined : `url(#mg-arrow-${prefix}-${edge.tone})`}
                           />
-                          ${showLabel && html`
+                          ${!isAtlas && displayLabel && html`
                             <g transform=${`translate(${edge.labelX}, ${edge.labelY})`} opacity=${isDimmed ? 0.25 : 1}>
-                              ${!isAtlas && html`<rect x="-42" y="-10" width="84" height="18" rx="9" class="mg-edge-pill-bg" />`}
-                              <text x="0" y=${isAtlas ? ATLAS_EDGE_LABEL_BASELINE : 3} text-anchor="middle"
-                                class=${isAtlas ? 'mg-atlas-edge-label' : 'mg-edge-pill-text'}>
+                              <rect x="-42" y="-10" width="84" height="18" rx="9" class="mg-edge-pill-bg" />
+                              <text x="0" y="3" text-anchor="middle" class="mg-edge-pill-text">
                                 ${displayLabel}
                               </text>
                             </g>
                           `}
                         </g>
+                      `
+                    })}
+
+                    ${atlasRelationships?.direct.map((edge) => {
+                      const label = atlasRelationships.labels.get(edge.id)
+                      return label && html`
+                        <text key=${edge.id} x=${edge.labelX} y=${edge.labelY + ATLAS_EDGE_LABEL_BASELINE}
+                          text-anchor="middle" class="mg-atlas-edge-label">${label}</text>
                       `
                     })}
 
@@ -1919,6 +1941,11 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--gold" /> 종합</span>
                   <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--conflict" /> 충돌</span>
                   <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--people" /> 여러 Keeper 기여</span>
+                  ${atlasRelationships && atlasRelationships.direct.length < relatedEdges.length && html`
+                    <span class="mg-legend-item mg-atlas-visible-relations" data-testid="mg-visible-relations">
+                      선택 관계 화면에 ${atlasRelationships.direct.length.toLocaleString('ko-KR')} / ${relatedEdges.length.toLocaleString('ko-KR')}개
+                    </span>
+                  `}
                 </div>
               ` : html`<div class="mg-legend">
                 <span class="mg-legend-item"><i class="mg-dot mg-dot--ok" /> 정본 · 관측</span>

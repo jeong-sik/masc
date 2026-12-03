@@ -1732,29 +1732,29 @@ let iter_json_file_entries_result path f =
          loop 1)
 ;;
 
-let iter_all_entries_with_path_result t f =
+let fold_all_day_file_paths_result t ~init ~f =
   let open Result.Syntax in
-  let rec iter_days month_path = function
-    | [] -> Ok ()
+  let rec visit_days acc month_path = function
+    | [] -> Ok acc
     | day :: rest ->
-      let path = Filename.concat month_path day in
-      let* () = iter_json_file_entries_result path (f ~path) in
-      iter_days month_path rest
+      let* acc = f acc (Filename.concat month_path day) in
+      visit_days acc month_path rest
   in
-  let rec iter_months = function
-    | [] -> Ok ()
+  let rec visit_months acc = function
+    | [] -> Ok acc
     | month :: rest ->
       let month_path = Filename.concat t.base_dir month in
       let* days = list_day_files_result month_path in
-      let* () = iter_days month_path (List.rev days) in
-      iter_months rest
+      let* acc = visit_days acc month_path (List.rev days) in
+      visit_months acc rest
   in
   let* months = list_month_dirs_result t in
-  iter_months (List.rev months)
+  visit_months init (List.rev months)
 ;;
 
 let iter_all_entries_result t f =
-  iter_all_entries_with_path_result t (fun ~path:_ entry -> f entry)
+  fold_all_day_file_paths_result t ~init:()
+    ~f:(fun () path -> iter_json_file_entries_result path f)
 ;;
 
 let fold_range_file_paths_result t ~since ~until ~init ~f =
@@ -2335,9 +2335,8 @@ type 'a appended_read =
   | Appended of 'a * append_cursor
   | Cursor_invalidated
 
-let append_snapshot_result t ~since ~until =
+let inspect_snapshot_result paths =
   let open Result.Syntax in
-  let* paths = range_day_file_paths_result t ~since ~until in
   let rec inspect acc = function
     | [] -> Ok (List.rev acc)
     | path :: rest ->
@@ -2347,6 +2346,10 @@ let append_snapshot_result t ~since ~until =
        | None -> inspect ((path, stats) :: acc) rest)
   in
   inspect [] paths
+;;
+
+let append_snapshot_result t ~since ~until =
+  Result.bind (range_day_file_paths_result t ~since ~until) inspect_snapshot_result
 ;;
 
 let appended_read_changed path =
@@ -2416,9 +2419,9 @@ let fold_captured_entries_result channel ~path ~from ~until ~init ~f =
   | Ok () -> drive init from from (Buffer.create 256)
 ;;
 
-let fold_range_appended_result t ~since ~until ~cursor ~init ~f =
+let fold_snapshot_entries_result t ~snapshot_files ~require_complete_rows ~cursor ~init ~f =
   let open Result.Syntax in
-  let* snapshot = append_snapshot_result t ~since ~until in
+  let* snapshot = snapshot_files () in
   let previous = match cursor with Some cursor -> cursor | None -> [] in
   let invalidated =
     List.exists
@@ -2450,9 +2453,11 @@ let fold_range_appended_result t ~since ~until ~cursor ~init ~f =
           let* value, boundary, _ =
             fold_captured_entries_result channel ~path ~from
               ~until:captured.Unix.st_size ~init:acc
-              ~f:(fun acc -> function Parsed row -> f acc row | Malformed_json _ -> acc)
+              ~f:(f ~path)
           in
-          Ok (value, (path, captured, boundary)))
+          if require_complete_rows && boundary <> captured.Unix.st_size then
+            Error (Io_error { operation = Read_file; path; detail = "incomplete trailing JSONL row" })
+          else Ok (value, (path, captured, boundary)))
     in
     let rec read_all acc cursors = function
       | [] -> Ok (acc, List.rev cursors)
@@ -2461,18 +2466,37 @@ let fold_range_appended_result t ~since ~until ~cursor ~init ~f =
         read_all acc (cursor :: cursors) rest
     in
     let* value, next = read_all init [] snapshot in
-    let* after = append_snapshot_result t ~since ~until in
+    let* after = snapshot_files () in
     let stable =
-      List.map fst snapshot = List.map fst after
-      && List.for_all
-           (fun (path, captured) ->
-              match List.assoc_opt path after with
-              | Some current -> Fs_compat.jsonl_append_only_successor captured current
-              | None -> false)
-           snapshot
+      List.equal
+        (fun (path, captured) (name, current) ->
+           String.equal path name && Fs_compat.jsonl_append_only_successor captured current)
+        snapshot after
     in
     if stable then Ok (Appended (value, next))
     else Error (appended_read_changed t.base_dir)
+;;
+
+let fold_range_appended_result t ~since ~until ~cursor ~init ~f =
+  fold_snapshot_entries_result t
+    ~snapshot_files:(fun () -> append_snapshot_result t ~since ~until)
+    ~require_complete_rows:false ~cursor ~init
+    ~f:(fun ~path:_ acc -> function Parsed row -> f acc row | Malformed_json _ -> acc)
+;;
+
+let iter_all_entries_with_path_result t f =
+  let open Result.Syntax in
+  let snapshot_files () =
+    let* paths =
+      fold_all_day_file_paths_result t ~init:[] ~f:(fun acc path -> Ok (path :: acc))
+    in
+    inspect_snapshot_result (List.rev paths)
+  in
+  let* read = fold_snapshot_entries_result t ~snapshot_files ~require_complete_rows:true
+      ~cursor:None ~init:() ~f:(fun ~path () entry -> f ~path entry) in
+  match read with
+  | Appended ((), _) -> Ok ()
+  | Cursor_invalidated -> Error (appended_read_changed t.base_dir)
 ;;
 
 type incomplete_tail =

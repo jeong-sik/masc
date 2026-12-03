@@ -1469,6 +1469,22 @@ let test_iter_all_entries_result_surfaces_typed_io_error () =
   | Ok () -> fail "strict stream treated base file as an empty store"
 ;;
 
+let test_iter_all_entries_with_path_rejects_rotation () =
+  let location = temp_store "dated_jsonl_trace_read_rotation" in
+  let dir = Dated_jsonl.Store.dir location in
+  write_dated_file dir "2026-02" "01" [ {|{"i":1}|} ];
+  let result =
+    Dated_jsonl.iter_all_entries_with_path_result (Dated_jsonl.open_store location)
+      (fun ~path _ ->
+         Unix.rename path (Filename.concat (Filename.dirname path) "01.001.jsonl");
+         write_dated_file dir "2026-02" "01" [ {|{"i":2}|} ])
+  in
+  match result with
+  | Error (Dated_jsonl.Io_error { operation = Read_file; _ }) -> ()
+  | Error error -> fail (Dated_jsonl.read_error_to_string error)
+  | Ok () -> fail "changed inventory accepted as a complete turn trace"
+;;
+
 let test_iter_range_entries_result_reads_only_requested_days () =
   let location = temp_store "dated_jsonl_iter_range_entries_result" in
   let dir = Dated_jsonl.Store.dir location in
@@ -2354,6 +2370,8 @@ let () =
             test_iter_all_entries_result_continues_after_malformed;
           test_case "strict entry iteration surfaces typed I/O" `Quick
             test_iter_all_entries_result_surfaces_typed_io_error;
+          test_case "path-aware trace read rejects a concurrent rotation" `Quick
+            test_iter_all_entries_with_path_rejects_rotation;
           test_case "strict range reads only requested days" `Quick
             test_iter_range_entries_result_reads_only_requested_days;
           test_case "strict range rejects invalid range" `Quick

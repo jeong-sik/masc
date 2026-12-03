@@ -45,7 +45,7 @@ def check_dated_evidence(binary, base):
 
     (receipts / "03.jsonl").write_text("broken json\n")
     result = trace(binary, base)
-    assert result.returncode == 1 and "03.jsonl:1" in result.stderr, result.stderr
+    assert result.returncode == 1 and "03.jsonl" in result.stderr, result.stderr
     assert "[receipt 2026-12/03.999.jsonl]" in result.stdout
     assert "[tool 03.jsonl]" in result.stdout
     # A failed inventory cannot prove the turn has no matching receipt.

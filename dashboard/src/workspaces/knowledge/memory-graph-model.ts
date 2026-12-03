@@ -1363,7 +1363,7 @@ export function buildWorldSynthesisGraphLayout(input: {
   let synthCount = 0
 
   // The ledger presents edges in recorded order. Keep that order stable across refreshed snapshots.
-  const recordedEdges = input.edges.toSorted((left, right) =>
+  const recordedEdges = [...input.edges].sort((left, right) =>
     (left.createdSeq ?? Number.MAX_SAFE_INTEGER) - (right.createdSeq ?? Number.MAX_SAFE_INTEGER)
     || left.fromFactId.localeCompare(right.fromFactId)
     || left.toFactId.localeCompare(right.toFactId)

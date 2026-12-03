@@ -16,6 +16,12 @@ val call_shared :
     Without an export, a shared installation that declares [name] and cannot
     serve is named with its reason. *)
 
+val call_shared_for_account_seat :
+  config:Workspace.config -> who:string -> name:string -> arguments:Yojson.Safe.t ->
+  (Mcp_protocol.Mcp_types.tool_result, Lane_addon_runtime.tool_call_error) result
+(** As {!call_shared}, with durable participation admission for an already
+    authenticated multi-account Admin or Player seat. *)
+
 val shared_skill_owner :
   config:Workspace.config -> name:string -> Lane_addon_runtime.skill_export_owner option
 (** The owner whose package Skills belong to the attached shared installation

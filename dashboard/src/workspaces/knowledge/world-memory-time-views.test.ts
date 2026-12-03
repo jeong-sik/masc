@@ -73,6 +73,58 @@ describe('World Memory time views', () => {
     expect(within(evidence).getByRole('button', { name: /변경 12/ }).getAttribute('aria-pressed')).toBe('true')
   })
 
+  it('clears an opened group and returns focus to the lane when refreshed history reuses row keys', () => {
+    const control = change('updated:row:2', '독립 변경', from, 'a-control', null)
+    const first = { ...changes.near, key: 'updated:row:0', authorKeeper: 'z-original' }
+    const second = { ...changes.morning, key: 'updated:row:1', authorKeeper: 'z-original' }
+    const view = (events: readonly WorldMemoryChronicleEvent[]) => html`<${WorldMemoryKeeperLanes}
+      chronology=${{ ...chronology, events }} window="24h" selectedEventKey=${null} selectedClaimId=${null}
+      onSelectEvent=${vi.fn()} />`
+    const laneRegion = () => screen.getByRole('region', { name: 'Keeper와 변경 시각' })
+
+    const rendered = render(view([first, second, control]))
+    const original = within(laneRegion()).getByRole('button', { name: 'z-original, 인접 변경 2건' })
+    original.focus()
+    fireEvent.click(original)
+    expect(original.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('region', { name: 'z-original 변경 기록' })).toBeTruthy()
+
+    rendered.rerender(view([
+      { ...first, timestampSec: end, claimLabel: '새 기록 1' },
+      { ...second, timestampSec: end - 1, claimLabel: '새 기록 2' },
+      control,
+    ]))
+    const replacement = within(laneRegion()).getByRole('button', { name: 'z-original, 인접 변경 2건' })
+    expect(replacement.getAttribute('aria-pressed')).toBe('false')
+    expect(document.activeElement).toBe(laneRegion())
+    expect(screen.getByRole('region', { name: 'a-control 변경 기록' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'z-original 변경 기록' })).toBeNull()
+    fireEvent.click(replacement)
+    expect(replacement.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('region', { name: 'z-original 변경 기록' })).toBeTruthy()
+  })
+
+  it('keeps an opened group across refresh while the same stored revisions belong to it', () => {
+    const first = { ...changes.near, key: 'updated:seq:2', seq: 2 }
+    const second = { ...changes.morning, key: 'updated:seq:1', seq: 1 }
+    const view = (events: readonly WorldMemoryChronicleEvent[]) => html`<${WorldMemoryKeeperLanes}
+      chronology=${{ ...chronology, events }} window="24h" selectedEventKey=${null} selectedClaimId=${null}
+      onSelectEvent=${vi.fn()} />`
+    const group = (count: number) => screen.getByRole('button', { name: `record-keeper, 인접 변경 ${count}건` })
+    const rendered = render(view([first, second]))
+    group(2).focus()
+    fireEvent.click(group(2))
+
+    rendered.rerender(view([{ ...first }, { ...second, claimLabel: '보강된 근거' }]))
+    expect(group(2).getAttribute('aria-pressed')).toBe('true')
+    expect(document.activeElement).toBe(group(2))
+    expect(screen.getByText('보강된 근거')).toBeTruthy()
+
+    const third = { ...changes.morning, key: 'updated:seq:3', seq: 3, timestampSec: from + 5 * hour - 1 }
+    rendered.rerender(view([{ ...first }, { ...second }, third]))
+    expect(group(3).getAttribute('aria-pressed')).toBe('false')
+  })
+
   it('opens the slice containing the selected claim and includes the exact end of the requested range', () => {
     const select = vi.fn()
     render(html`<${WorldMemoryTimeSlices} chronology=${chronology} window="24h"

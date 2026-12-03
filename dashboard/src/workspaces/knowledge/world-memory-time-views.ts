@@ -1,10 +1,11 @@
 import './world-memory-time-views.css'
 import { html } from 'htm/preact'
 import type { ComponentChildren } from 'preact'
-import { useId, useMemo, useState } from 'preact/hooks'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { TimeWindow } from '../../core/time-window'
 import {
   WORLD_MEMORY_CHANGE_LABELS as CHANGE_LABELS,
+  sameChronicleRecord,
   type WorldMemoryChronicleEvent as Change,
   type WorldMemoryChronology,
 } from './world-memory-chronology-model'
@@ -21,6 +22,7 @@ type DatedChange = Change & { readonly timestampSec: number }
 type ChangeKind = Change['kind']
 const CHANGE_KINDS = Object.keys(CHANGE_LABELS) as ChangeKind[]
 const DATE_LOCALE = 'ko-KR'
+const KEEPER_ORDER = new Intl.Collator(DATE_LOCALE)
 const LOCAL_TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
 const AXIS_TIME = new Intl.DateTimeFormat(DATE_LOCALE, {
   month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -52,6 +54,10 @@ function changeSelected(event: Change, { selectedEventKey, selectedClaimId }: Pi
     : selectedClaimId !== null && selectedClaimId === event.currentClaimId
 }
 
+function isDatedChange(event: Change): event is DatedChange {
+  return event.timestampSec !== null
+}
+
 interface DateDomain {
   readonly start: number
   readonly end: number
@@ -64,13 +70,12 @@ function useTimeData(chronology: WorldMemoryChronology) {
     let first = Infinity
     let last = -Infinity
     for (const event of chronology.events) {
-      if (event.timestampSec === null) {
-        undated.push(event)
+      if (isDatedChange(event)) {
+        dated.push(event)
+        first = Math.min(first, event.timestampSec)
+        last = Math.max(last, event.timestampSec)
       } else {
-        const timestampSec = event.timestampSec
-        dated.push({ ...event, timestampSec })
-        first = Math.min(first, timestampSec)
-        last = Math.max(last, timestampSec)
+        undated.push(event)
       }
     }
     const domain = dated.length === 0 ? null : {
@@ -153,16 +158,15 @@ function ChangeList({ title, events, props }: {
 interface KeeperRow {
   readonly keeper: string | null
   readonly changes: readonly DatedChange[]
-  readonly marks: readonly LaneMark[]
 }
 
 interface LaneMark {
+  readonly first: DatedChange
   readonly position: number
   readonly changes: DatedChange[]
 }
 
-function buildLanes(dated: readonly DatedChange[], domain: DateDomain | null): KeeperRow[] {
-  if (domain === null) return []
+function groupByKeeper(dated: readonly DatedChange[]): KeeperRow[] {
   const groups = new Map<string | null, DatedChange[]>()
   for (const event of dated) {
     const existing = groups.get(event.authorKeeper)
@@ -172,16 +176,35 @@ function buildLanes(dated: readonly DatedChange[], domain: DateDomain | null): K
   return [...groups].sort(([left], [right]) => {
     if (left === null) return 1
     if (right === null) return -1
-    return left.localeCompare(right, DATE_LOCALE)
-  }).map(([keeper, changes]) => {
-    const marks: LaneMark[] = []
-    for (const event of changes) {
-      const position = relativeTime(event.timestampSec, domain)
-      const mark = marks.at(-1)
-      if (mark && mark.position - position < MIN_MARK_SPACING) mark.changes.push(event)
-      else marks.push({ position, changes: [event] })
-    }
-    return { keeper, changes, marks: marks.reverse() }
+    return KEEPER_ORDER.compare(left, right)
+  }).map(([keeper, changes]) => ({ keeper, changes }))
+}
+
+function buildLaneMarks({ keeper, changes }: KeeperRow, domain: DateDomain) {
+  const marks: LaneMark[] = []
+  for (const event of changes) {
+    const position = relativeTime(event.timestampSec, domain)
+    const mark = marks.at(-1)
+    if (mark && mark.position - position < MIN_MARK_SPACING) mark.changes.push(event)
+    else marks.push({ first: event, position, changes: [event] })
+  }
+  return marks.reverse().map((mark) => {
+    const { first, changes: samples } = mark
+    const count = samples.length > 1 ? NUMBER.format(samples.length) : null
+    const label = count === null
+      ? `${EXACT_TIME.format(first.timestampSec * 1000)} ${CHANGE_LABELS[first.kind]} ${changeTitle(first)}`
+      : `${keeperLabel(keeper)}, 인접 변경 ${count}건`
+    return { mark, count, label }
+  })
+}
+
+function sameLaneMark(current: LaneMark, opened: LaneMark): boolean {
+  if (current === opened) return true
+  if (current.first.authorKeeper !== opened.first.authorKeeper || current.changes.length !== opened.changes.length) return false
+  return current.changes.every((event, index) => {
+    const previous = opened.changes[index]
+    // Rows without revision sequences can only be matched inside the same history snapshot.
+    return event === previous || (event.seq !== null && previous?.seq === event.seq && sameChronicleRecord(event, previous))
   })
 }
 
@@ -203,27 +226,53 @@ function TimeTicks({ domain }: { readonly domain: DateDomain }) {
 
 export function WorldMemoryKeeperLanes(props: TimeViewProps) {
   const { dated, domain, undated } = useTimeData(props.chronology)
-  const lanes = useMemo(() => buildLanes(dated, domain), [dated, domain])
-  const selectedLaneIndex = lanes.findIndex(({ changes }) => changes.some((event) => changeSelected(event, props)))
+  const lanes = useMemo(() => groupByKeeper(dated), [dated])
+  const laneScroll = useRef<HTMLDivElement>(null)
+  const focusedMark = useRef<{ button: HTMLButtonElement; mark: LaneMark } | null>(null)
+  const { selectedEventKey, selectedClaimId } = props
+  const anchor = selectedEventKey ?? selectedClaimId
+  const selectedLaneIndex = useMemo(() => anchor === null ? -1 : lanes.findIndex(({ changes }) =>
+    changes.some((event) => changeSelected(event, { selectedEventKey, selectedClaimId }))),
+  [lanes, anchor, selectedEventKey, selectedClaimId])
   const selected = lanes[selectedLaneIndex]
-  const anchor = props.selectedEventKey ?? props.selectedClaimId
   const [draft, setDraft] = useState<{
     readonly window: TimeWindow
     readonly anchor: string | null
     readonly page: number
   } | null>(null)
-  const [explicitMark, setExplicitMark] = useState<{ key: string; window: TimeWindow; anchor: string | null } | null>(null)
-  const activeMark = explicitMark?.window === props.window && explicitMark.anchor === anchor ? explicitMark.key : null
+  const [explicitMark, setExplicitMark] = useState<{
+    readonly mark: LaneMark
+    readonly window: TimeWindow
+    readonly anchor: string | null
+  } | null>(null)
+  const activeMark = explicitMark?.window === props.window && explicitMark.anchor === anchor ? explicitMark.mark : null
   const total = Math.ceil(lanes.length / PAGE_SIZE)
   const targetPage = Math.floor(Math.max(0, selectedLaneIndex) / PAGE_SIZE)
   const userPaged = draft?.window === props.window && draft.anchor === anchor
   const page = Math.min(userPaged ? draft.page : targetPage, Math.max(0, total - 1))
-  const visibleLanes = lanes.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
-  const picked = visibleLanes.find(({ marks }) => marks.some(({ changes }) => changes[0]?.key === activeMark))
-  const keeper = picked ?? (selected && visibleLanes.includes(selected) ? selected : visibleLanes[0])
-  const currentBucket = keeper?.marks.find(({ changes }) => changes[0]?.key === activeMark)
-    ?? keeper?.marks.find(({ changes }) => changes.some((event) => changeSelected(event, props)))
-  const exactChanges = currentBucket?.changes ?? keeper?.changes ?? EMPTY_CHANGES
+  const visibleLanes = useMemo(() => domain === null ? [] : lanes
+    .slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
+    .map((lane) => ({ lane, marks: buildLaneMarks(lane, domain) })), [lanes, domain, page])
+  useLayoutEffect(() => {
+    const focused = focusedMark.current
+    if (!focused || focused.button.ownerDocument.activeElement !== focused.button) return
+    if (visibleLanes.some(({ marks }) => marks.some(({ mark }) => sameLaneMark(mark, focused.mark)))) return
+    // A reused row can describe different evidence after refresh. Return focus to the lane.
+    focusedMark.current = null
+    laneScroll.current?.focus({ preventScroll: true })
+  }, [visibleLanes])
+  const opened = useMemo(() => {
+    if (activeMark === null) return null
+    for (const row of visibleLanes) {
+      const bucket = row.marks.find(({ mark }) => sameLaneMark(mark, activeMark))
+      if (bucket) return { row, mark: bucket.mark }
+    }
+    return null
+  }, [activeMark, visibleLanes])
+  const keeper = opened?.row ?? visibleLanes.find(({ lane }) => lane === selected) ?? visibleLanes[0]
+  const currentBucket = opened?.mark ?? (anchor === null ? null
+    : keeper?.marks.find(({ mark }) => mark.changes.some((event) => changeSelected(event, props)))?.mark)
+  const exactChanges = currentBucket?.changes ?? keeper?.lane.changes ?? EMPTY_CHANGES
 
   return html`
     <figure class="wt-figure" aria-label="Keeper별 시간 레인">
@@ -236,33 +285,34 @@ export function WorldMemoryKeeperLanes(props: TimeViewProps) {
         <span class="wt-stamp">${LOCAL_TIME_ZONE}</span>
       </figcaption>
       ${domain && html`
-        <div class="wt-lane-scroll" role="region" aria-label="Keeper와 변경 시각" tabIndex=${0}>
+        <div class="wt-lane-scroll" ref=${laneScroll} role="region" aria-label="Keeper와 변경 시각" tabIndex=${0}>
           <div class="wt-lane-grid">
             <div class="wt-lane-row">
               <span class="wt-keeper wt-keeper-axis" aria-hidden="true">Keeper</span>
               <${TimeTicks} domain=${domain} />
             </div>
-            ${visibleLanes.map(({ keeper: laneKeeper, changes, marks }) => html`
+            ${visibleLanes.map(({ lane: { keeper: laneKeeper, changes }, marks }) => html`
               <div class="wt-lane-row" key=${laneKeeper === null ? 'unknown' : `keeper:${laneKeeper}`}>
-                <div class="wt-keeper" data-active=${laneKeeper === keeper?.keeper}>
+                <div class="wt-keeper" data-active=${laneKeeper === keeper?.lane.keeper}>
                   <strong>${keeperLabel(laneKeeper)}</strong><span>${NUMBER.format(changes.length)}건</span>
                 </div>
                 <div class="wt-lane-track">
-                  ${marks.map((mark) => {
-                    const { position, changes: samples } = mark
-                    const first = samples[0]
-                    if (!first) return null
-                    const isGroup = samples.length > 1
-                    const label = isGroup ? `${keeperLabel(laneKeeper)}, 인접 변경 ${NUMBER.format(samples.length)}건`
-                      : `${EXACT_TIME.format(first.timestampSec * 1000)} ${CHANGE_LABELS[first.kind]} ${changeTitle(first)}`
+                  ${marks.map(({ mark, count, label }) => {
+                    const { first, position } = mark
                     return html`
-                      <button class="wt-mark" type="button" key=${first.key} data-kind=${isGroup ? undefined : first.kind}
+                      <button class="wt-mark" type="button" key=${first.key} data-kind=${count === null ? first.kind : undefined}
                         style=${{ '--position': `${position * 100}%` }} aria-label=${label} title=${label}
                         aria-pressed=${mark === currentBucket}
+                        onFocus=${(event: FocusEvent) => {
+                          if (event.currentTarget instanceof HTMLButtonElement) {
+                            focusedMark.current = { button: event.currentTarget, mark }
+                          }
+                        }}
+                        onBlur=${() => { focusedMark.current = null }}
                         onClick=${() => {
-                          if (isGroup) setExplicitMark({ key: first.key, window: props.window, anchor })
+                          if (count !== null) setExplicitMark({ mark, window: props.window, anchor })
                           else props.onSelectEvent(first)
-                        }}>${isGroup ? NUMBER.format(samples.length) : ''}</button>
+                        }}>${count}</button>
                     `
                   })}
                 </div>
@@ -276,8 +326,8 @@ export function WorldMemoryKeeperLanes(props: TimeViewProps) {
             setExplicitMark(null)
             setDraft({ window: props.window, anchor, page: next })
           }} />
-        ${keeper && html`<${ChangeList} key=${currentBucket?.changes[0]?.key ?? keeper.keeper}
-          title=${`${keeperLabel(keeper.keeper)} 변경 기록`} events=${exactChanges} props=${props} />`}
+        ${keeper && html`<${ChangeList} key=${currentBucket?.first.key ?? keeper.lane.keeper}
+          title=${`${keeperLabel(keeper.lane.keeper)} 변경 기록`} events=${exactChanges} props=${props} />`}
       `}
       ${undated.length > 0 && html`<${ChangeList} title="시각 미상" events=${undated} props=${props} />`}
       ${dated.length === 0 && undated.length === 0 && html`<p class="wt-hint">이 보기에서 확인할 수 있는 변경 기록이 없습니다.</p>`}

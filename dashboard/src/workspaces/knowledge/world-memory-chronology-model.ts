@@ -25,6 +25,10 @@ export interface WorldMemoryChronicleEvent {
   readonly currentClaimId: string | null
 }
 
+export function sameChronicleRecord(left: WorldMemoryChronicleEvent, right: WorldMemoryChronicleEvent): boolean {
+  return left.key === right.key && left.factId === right.factId && left.timestampSec === right.timestampSec
+}
+
 export const WORLD_MEMORY_CHANGE_LABELS = {
   added: '추가',
   updated: '수정',

@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from 'preact/hooks'
 import { TIME_WINDOWS, type TimeWindow } from '../../core/time-window'
 import {
   WORLD_MEMORY_CHANGE_LABELS as KIND_LABELS,
+  sameChronicleRecord,
   type WorldMemoryChronicleEvent,
   type WorldMemoryChronology as WorldMemoryChronologyData,
 } from './world-memory-chronology-model'
@@ -270,8 +271,7 @@ export function WorldMemoryChronology({
   const selectedRecord = selectedChange?.event
   // Row-index keys only identify records within the response that contained them.
   const exactEvent = selectedRecord && (selectedRecord.seq !== null || selectedChange?.snapshot === diff)
-    ? matches.find((event) => event.key === selectedRecord.key && event.factId === selectedRecord.factId
-      && event.timestampSec === selectedRecord.timestampSec)
+    ? matches.find((event) => sameChronicleRecord(event, selectedRecord))
     : undefined
   const selectedEvent = selectedRecord || selectedClaimId === null ? exactEvent
     : matches.find((event) => event.currentClaimId === selectedClaimId && event.claimLabel !== null)

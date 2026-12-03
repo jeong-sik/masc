@@ -147,17 +147,19 @@ python3 scripts/keeper-cubesandbox-resume-smoke.py \
 Declare the guest's SSH port with a [repeated `--expose-port` flag](https://github.com/TencentCloud/CubeSandbox/blob/v0.8.0/docs/guide/tutorials/template-from-image.md)
 when building the template. The setup command receives the first sandbox ID
 and a path for its endpoint TOML. It prepares SSH with a test identity and
-reads the host public key through the CubeSandbox control session. Write the
-address MASC will dial and pin the guest's key at that address.
+reads the guest's ED25519 host public key through the CubeSandbox control
+session. Write the address MASC will dial and pin that key at the address.
 
 CubeSandbox can allocate a different host-port mapping on resume. Traffic
 to the host-port mapping enters through the node's network ingress. When
-running the smoke test on the owning Cubelet node, use the guest's
-`sandboxIP` and guest SSH port if the
+running the smoke test on the owning Cubelet node, take the guest's
+`sandboxIP` from the
 [exposed-port API](https://github.com/TencentCloud/CubeSandbox/blob/v0.8.0/docs/guide/sandbox-to-sandbox.md#option-2-node-host-port-mapping-hostiphostport)
-reports a TAP address that survives resume. If the address can move, give
-MASC a stable TCP address and have its forwarder look up the current mapping
-after resume. Keep the guest host-key pin for both turns.
+and verify that the address and guest SSH port survive resume. If the
+address can move, give MASC a stable TCP address through a forwarder. On
+the owning node, refresh `sandboxIP` after resume and forward to the guest
+SSH port. From another node, refresh and use the reported host-port
+mapping. Keep the guest host-key pin for both turns.
 
 Check the [SSH shim's Effect capability](ssh-endpoints-runbook.md#5-verify-and-upgrade)
 before running the smoke test. The CubeSandbox 0.8.0 ARM64 KVM kernel used

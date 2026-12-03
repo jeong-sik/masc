@@ -545,6 +545,11 @@ val is_multi_account : unit -> bool
 val get_default_runtime : unit -> t option
 val get_runtimes : unit -> t list
 
+val host_admission_capacity : Llm_provider.Provider_config.Admission_account.t -> int option
+(** The concurrency cap of a named host account in the currently published
+    configuration. Inactive, uncapped and person-owned bindings provide no cap.
+    Reads one immutable catalogue snapshot, including during hot reload. *)
+
 val catalogue_revision : unit -> int
 (** Monotonic revision of the published runtime catalogue. *)
 

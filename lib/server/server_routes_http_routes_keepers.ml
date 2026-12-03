@@ -326,7 +326,7 @@ let add_routes ~sw ~clock router =
        | Some target ->
          let keeper = Keeper_postcards.keeper target in
          let scope = Server_auth_context.Private_mutate in
-         let reauthorize = Server_auth_gate_wrappers.authorize_keeper_subpath ~scope ~keeper request reqd in
+         let reauthorize () = Server_auth_gate_wrappers.decide_keeper_subpath ~scope ~keeper request in
          Server_auth_gate_wrappers.with_keeper_subpath_auth ~scope ~keeper
            (fun state _actor _req reqd ->
               Http.Request.read_body_async reqd (Keeper_postcards.handle_post ~reauthorize state reqd target))

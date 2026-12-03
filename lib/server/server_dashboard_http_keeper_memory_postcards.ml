@@ -3,6 +3,7 @@ module Current = Keeper_memory_os_current
 module Types = Keeper_memory_os_types
 module Store = Keeper_memory_postcard_store
 module Renderer = Keeper_generate_image
+module Auth = Server_auth_gate_wrappers
 
 type view = Gallery | Selected | Image of string
 type target = { keeper : string; memory_id : string; view : view }
@@ -90,11 +91,15 @@ let handle_get state reqd target =
       | Ok (mime_type, bytes) ->
         Http.Response.bytes ~status:`OK ~headers ~content_type:mime_type bytes reqd)
 
+type claim_refusal =
+  | Keeper_access_refused of Auth.keeper_access_refusal
+  | Current_memory_refused of Renderer.postcard_memory_error
+
 type renderer =
   authority:Keeper_generate_image.postcard_authority -> base_path:string -> keeper:string ->
   reserve_dispatch:(unit -> (unit, Renderer.postcard_dispatch_error) result) ->
-  read_claim:(unit -> (string, Renderer.postcard_memory_error) result) -> unit ->
-  (string * string, Renderer.postcard_error) result
+  read_claim:(unit -> (string, claim_refusal) result) -> unit ->
+  (string * string, claim_refusal Renderer.postcard_error) result
 
 (* The in-process marker distinguishes a concurrent request from a
    durable reservation left by an interrupted request. *)
@@ -115,7 +120,7 @@ type provider_failure =
   | Not_permitted
   | Personal_generator_unavailable
   | Provider_account_busy
-  | Render_failed of Renderer.postcard_error
+  | Render_failed of claim_refusal Renderer.postcard_error
 
 let ( let* ) = Result.bind
 
@@ -162,6 +167,11 @@ let render_for_owner ~render ~base_path ~keeper ~reserve_dispatch ~read_claim
 
 let outcome_unknown reqd = error reqd `Conflict "generation_outcome_unknown"
 
+let with_authorized reqd reauthorize use =
+  match reauthorize () with
+  | Error reason -> Auth.respond_keeper_access_refusal reqd reason
+  | Ok (caller, state) -> use caller state
+
 let generate ~render ~reauthorize ~base_path ~keepers_dir reqd target store version_id =
   let reservation = ref None in
   let reserve_dispatch () =
@@ -173,16 +183,37 @@ let generate ~render ~reauthorize ~base_path ~keepers_dir reqd target store vers
     | Ok Store.Outcome_unknown -> Error Renderer.Outcome_unknown
     | Error _ -> Error Renderer.Reservation_unavailable
   in
-  let release_before_dispatch respond =
+  let release_before_dispatch () =
     match !reservation with
-    | None -> respond ()
-    | Some owned ->
-      match Store.release_before_dispatch owned with
-      | Ok () -> respond ()
-      | Error _ -> store_error reqd Store.Store_failure
+    | None -> Ok ()
+    | Some owned -> Store.release_before_dispatch owned
+  in
+  let release_then respond =
+    match release_before_dispatch () with
+    | Ok () -> respond ()
+    | Error reason -> store_error reqd reason
+  in
+  let authorize_claim () =
+    reauthorize ()
+    |> Result.map (fun _ -> ())
+    |> Result.map_error (fun reason -> Keeper_access_refused reason)
+  in
+  let checked_fact () =
+    let* () = authorize_claim () in
+    let current = current_fact ~keepers_dir target in
+    (* Reading the memory can yield. Check the published authorization a
+       second time before disclosing either the claim or its absence. *)
+    let* () = authorize_claim () in
+    Result.map_error (fun reason -> Current_memory_refused reason) current
   in
   let read_claim () =
-    current_fact ~keepers_dir target |> Result.map (fun (fact : Types.fact) -> fact.claim)
+    Result.map (fun (fact : Types.fact) -> fact.claim) (checked_fact ())
+  in
+  let with_checked_fact use =
+    match checked_fact () with
+    | Ok _ -> use ()
+    | Error (Keeper_access_refused reason) -> Auth.respond_keeper_access_refusal reqd reason
+    | Error (Current_memory_refused reason) -> memory_error reqd reason
   in
   let draw caller authz =
     match
@@ -190,35 +221,44 @@ let generate ~render ~reauthorize ~base_path ~keepers_dir reqd target store vers
         caller authz
     with
     | Error Not_permitted -> error reqd `Forbidden "generation_not_permitted"
-    | Error Personal_generator_unavailable -> error reqd `Service_unavailable "personal_generator_unavailable"
+    | Error Personal_generator_unavailable ->
+      release_then (fun () -> error reqd `Service_unavailable "personal_generator_unavailable")
     | Error Provider_account_busy -> error reqd `Conflict "provider_account_busy"
-    | Error (Render_failed Renderer.Generator_unavailable) -> error reqd `Service_unavailable "generator_unavailable"
+    | Error (Render_failed Renderer.Generator_unavailable) ->
+      release_then (fun () -> error reqd `Service_unavailable "generator_unavailable")
     | Error (Render_failed Renderer.Provider_not_dispatched) ->
-      release_before_dispatch (fun () -> error reqd `Service_unavailable "generator_unavailable")
+      release_then (fun () -> error reqd `Service_unavailable "generator_unavailable")
     | Error (Render_failed Renderer.Equipment_unavailable) -> error reqd `Service_unavailable "equipment_unavailable"
     | Error (Render_failed Renderer.Generation_failed) -> outcome_unknown reqd
     | Error (Render_failed Renderer.Invalid_image) -> error reqd `Bad_gateway "invalid_generated_image"
-    | Error (Render_failed (Renderer.Memory_read_refused reason)) ->
-      release_before_dispatch (fun () -> memory_error reqd reason)
+    | Error (Render_failed (Renderer.Memory_read_refused (Current_memory_refused reason))) ->
+      release_then (fun () -> memory_error reqd reason)
+    | Error (Render_failed (Renderer.Memory_read_refused (Keeper_access_refused reason))) ->
+      (* A failed release leaves the reservation on disk. Preserve the
+         authorization refusal for a caller who can no longer read it. *)
+      ignore (release_before_dispatch () : (unit, Store.error) result);
+      Auth.respond_keeper_access_refusal reqd reason
     | Error (Render_failed (Renderer.Dispatch_refused Renderer.Edition_already_completed)) ->
-      inventory reqd (Store.list store)
-    | Error (Render_failed (Renderer.Dispatch_refused Renderer.Outcome_unknown)) -> outcome_unknown reqd
+      let gallery = Store.list store in
+      with_checked_fact (fun () -> inventory reqd gallery)
+    | Error (Render_failed (Renderer.Dispatch_refused Renderer.Outcome_unknown)) ->
+      with_checked_fact (fun () -> outcome_unknown reqd)
     | Error (Render_failed (Renderer.Dispatch_refused Renderer.Reservation_unavailable)) ->
       store_error reqd Store.Store_failure
     | Ok (mime_type, bytes) ->
-      reauthorize (fun _caller _state ->
-        with_current ~keepers_dir reqd target (fun _ ->
-          match !reservation with
-          | None -> store_error reqd Store.Store_failure
-          | Some owned -> inventory reqd (Store.complete owned ~mime_type ~bytes)))
+      with_checked_fact (fun () ->
+        match !reservation with
+        | None -> store_error reqd Store.Store_failure
+        | Some owned -> inventory reqd (Store.complete owned ~mime_type ~bytes))
   in
   with_generation (base_path, target.keeper, target.memory_id, version_id) reqd (fun () ->
     with_current ~keepers_dir reqd target (fun _ ->
-      reauthorize (fun caller authz ->
+      with_authorized reqd reauthorize (fun caller authz ->
         match Store.generation_status store ~version_id with
         | Error reason -> store_error reqd reason
-        | Ok (Store.Completed gallery) -> inventory reqd (Ok gallery)
-        | Ok Store.Outcome_unknown -> outcome_unknown reqd
+        | Ok (Store.Completed gallery) ->
+          with_checked_fact (fun () -> inventory reqd (Ok gallery))
+        | Ok Store.Outcome_unknown -> with_checked_fact (fun () -> outcome_unknown reqd)
         | Ok (Store.Available ()) -> draw caller authz)))
 
 let handle_post ?render ~reauthorize state reqd target body =
@@ -231,7 +271,7 @@ let handle_post ?render ~reauthorize state reqd target body =
     | Error Workspace.Workspace_precondition_failed -> error reqd `Conflict "workspace_precondition_failed"
     | Ok (`Assoc [ "version_id", `String version_id ]) when Store.is_version_id version_id ->
       (* Header admission can precede delivery of the complete request body. *)
-      reauthorize (fun _caller _state ->
+      with_authorized reqd reauthorize (fun _caller _state ->
        with_store config reqd target (fun store keepers_dir _ ->
         match target.view with
         | Selected -> inventory reqd (Store.select store ~version_id)

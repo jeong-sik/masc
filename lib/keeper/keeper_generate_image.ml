@@ -446,6 +446,7 @@ let check_negative_prompt_supported ~target_label ~unsupported =
   else Ok ()
 
 type image_http_transport = Image_endpoint | Image_in_turn
+type in_turn_preparation = Before_provider_admission | After_provider_admission
 
 let run_single_target
     ~base_dir
@@ -456,6 +457,7 @@ let run_single_target
     ?complete_in_turn
     ?(account = Runtime_account_access.Operator_call)
     ?(portrait : Fusion_official_client.image_input option)
+    ~in_turn_preparation
     ~map_target_error
     ~map_http_error
     ~(read_request : unit -> (request, 'error) result)
@@ -493,47 +495,53 @@ let run_single_target
       Error (map_http_error Image_endpoint err)
   in
   let call_in_turn ~config ~contract =
-    let* req = read_request () in
-    let ignored_options =
-      Llm_provider.Image_gen.unsupported_options_for_contract ~contract req
-    in
-    let* () =
-      provider_result (check_negative_prompt_supported ~target_label ~unsupported:ignored_options)
-    in
     let config =
       { config with
-        Llm_provider.Provider_config.output_media = Some (image_options_of_request req)
-      ; tool_choice = None
+        Llm_provider.Provider_config.tool_choice = None
       ; disable_parallel_tool_use = true
       ; response_format = Llm_provider.Types.Off
       }
     in
-    let blocks =
-      Llm_provider.Types.text_block req.prompt
-      :: (portrait |> Option.to_list |> List.map (fun image ->
-           Llm_provider.Types.image_block ~media_type:image.Fusion_official_client.media_type
-             ~source:(Llm_provider.Types.Base64 image.base64_data)))
+    let prepare () =
+      let* req = read_request () in
+      let ignored_options =
+        Llm_provider.Image_gen.unsupported_options_for_contract ~contract req
+      in
+      let* () =
+        provider_result (check_negative_prompt_supported ~target_label ~unsupported:ignored_options)
+      in
+      let blocks =
+        Llm_provider.Types.text_block req.prompt
+        :: (portrait |> Option.to_list |> List.map (fun image ->
+             Llm_provider.Types.image_block ~media_type:image.Fusion_official_client.media_type
+               ~source:(Llm_provider.Types.Base64 image.base64_data)))
+      in
+      let messages = [ Llm_provider.Types.make_message ~role:Llm_provider.Types.User blocks ] in
+      Ok (image_options_of_request req, messages, ignored_options)
     in
-    let messages = [ Llm_provider.Types.make_message ~role:Llm_provider.Types.User blocks ]
+    let http_error = map_http_error Image_in_turn in
+    let* resp, ignored_options =
+      match in_turn_preparation with
+      | Before_provider_admission ->
+        let* options, messages, ignored_options = prepare () in
+        let config = { config with Llm_provider.Provider_config.output_media = Some options } in
+        Keeper_provider_subcall.complete ?override:complete_in_turn
+          ~sw ~net ~clock ~config ~messages ()
+        |> Result.map (fun resp -> resp, ignored_options)
+        |> Result.map_error http_error
+      | After_provider_admission ->
+        Keeper_provider_subcall.complete_image_after_admission ?override:complete_in_turn
+          ~sw ~net ~clock ~config ~prepare ()
+        |> Result.map_error (function
+          | Keeper_provider_subcall.Preparation_refused refusal -> refusal
+          | Keeper_provider_subcall.Before_transport error ->
+            map_target_error (pre_dispatch_error (format_http_error error))
+          | Keeper_provider_subcall.Call_failed error -> http_error error)
     in
-    match
-      Keeper_provider_subcall.complete
-        ?override:complete_in_turn
-        ~sw
-        ~net
-        ~clock
-        ~config
-        ~messages
-        ()
-    with
-    | Error err ->
-      Error (map_http_error Image_in_turn err)
-    | Ok resp ->
-      (match extracted_images_of_api_response resp with
-       | Ok images -> Ok { Llm_provider.Image_gen.images; ignored_options }
-       | Error detail ->
-         Error
-           (map_target_error (terminal_error ~failure_class:Tool_result.Runtime_failure detail)))
+    match extracted_images_of_api_response resp with
+    | Ok images -> Ok { Llm_provider.Image_gen.images; ignored_options }
+    | Error detail ->
+      Error (map_target_error (terminal_error ~failure_class:Tool_result.Runtime_failure detail))
   in
   match target with
   | Runtime_agent.Runtime_images_endpoint { runtime; dialect } ->
@@ -781,6 +789,7 @@ let handle_with_outcome
                    ~clock
                    ?generate_endpoint
                    ?complete_in_turn
+                   ~in_turn_preparation:Before_provider_admission
                    ~map_target_error:Fun.id
                    ~map_http_error:(fun _ err ->
                      { kind = classify_http_error err; detail = format_http_error err })
@@ -906,12 +915,12 @@ let handle_with_outcome
 type postcard_memory_error = Memory_not_found | Memory_unavailable
 type postcard_dispatch_error = Edition_already_completed | Outcome_unknown | Reservation_unavailable
 
-type postcard_error =
+type 'refusal postcard_error =
   | Generator_unavailable
   | Generation_failed
   | Invalid_image
   | Equipment_unavailable
-  | Memory_read_refused of postcard_memory_error
+  | Memory_read_refused of 'refusal
   | Dispatch_refused of postcard_dispatch_error
   | Provider_not_dispatched
 
@@ -1063,8 +1072,8 @@ let render_postcard ?candidates ?generate_endpoint ?complete_in_turn ?net ?clock
         Ok (Llm_provider.Image_gen.make_request ~count:1 ~aspect_ratio:"3:2" prompt)
       in
       match run_single_target ~base_dir:base_path ~sw ~net ~clock ~account ?generate_endpoint
-              ?complete_in_turn ?portrait:reference ~map_target_error ~map_http_error ~read_request
-              target with
+              ?complete_in_turn ?portrait:reference ~in_turn_preparation:After_provider_admission
+              ~map_target_error ~map_http_error ~read_request target with
       | Error reason -> Error reason
       | Ok {images = image :: _; _} -> postcard_bytes ~net ~clock image
       | Ok {images = []; _} -> Error Invalid_image

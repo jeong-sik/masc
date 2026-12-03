@@ -508,28 +508,29 @@ let test_memory_postcards () =
         ~handler:(fun reqd ->
           let reqd = Http_reqd.of_httpun reqd in
           let checks = ref 0 in
-          let reauthorize f =
+          let reauthorize () =
             incr checks;
-            if refuse_on = Some !checks then
-              Http.Response.bytes ~status:`Forbidden ~content_type:"text/plain" "denied" reqd
-            else
-              let headers = Httpun.Headers.of_list (Masc_test_rbac_fixture.admin_headers ~unsafe:true fx) in
-              let original = Httpun.Request.create ~headers `POST path in
-              Server_auth_gate_wrappers.authorize_keeper_subpath ~scope:Server_auth_context.Private_mutate
-                ~keeper:keeper_name original reqd f
+            let headers =
+              if refuse_on = Some !checks
+              then Masc_test_rbac_fixture.worker_headers ~unsafe:true fx
+              else Masc_test_rbac_fixture.admin_headers ~unsafe:true fx
+            in
+            let original = Httpun.Request.create ~headers:(Httpun.Headers.of_list headers) `POST path in
+            Server_auth_gate_wrappers.decide_keeper_subpath ~scope:Server_auth_context.Private_mutate
+              ~keeper:keeper_name original
           in
           Cards.handle_post ~render ~reauthorize state reqd target (body id))
         ("POST " ^ path ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nContent-Length: 0\r\n\r\n") in
-    let admitted = refuse_on = None || refuse_on = Some 3 in
+    let admitted = List.mem refuse_on [None; Some 3; Some 4; Some 6] in
     check bool "renderer called only after admission" admitted !drawn;
     check bool "provider called only with current memory" (admitted && expect_send) !sent;
     result
   in
   List.iter (fun refuse_on ->
     check int "revoked request is refused" 403
-      (fst (render ~refuse_on third png_b Fun.id));
+      (fst (render ~refuse_on ~expect_send:(refuse_on = 6) third png_b Fun.id));
     check int "revoked request has no saved image" 404
-      (fst (get ~router ~headers:admin (image third)))) [1; 2; 3];
+      (fst (get ~router ~headers:admin (image third)))) [1; 2; 3; 4; 6];
   let selected raw =
     Yojson.Safe.Util.(json_body raw |> member "selected_version_id" |> to_string_option)
   in

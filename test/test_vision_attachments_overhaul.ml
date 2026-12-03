@@ -670,6 +670,33 @@ supports-image-input = true
     (render_in_turn ~read_claim ~complete_in_turn:(in_turn_failure
        (Llm_provider.Http_client.TimeoutError { message = "fixture"; phase = Queue })) =
      Error Keeper_generate_image.Provider_not_dispatched);
+  let queued_config =
+    Llm_provider.Provider_config.make
+      ~kind:Llm_provider.Provider_config.OpenAI_compat ~model_id:"queued-postcard"
+      ~base_url:"http://postcard-queue.fixture.invalid" ~request_path:"/v1/chat/completions"
+      ~api_key:"fixture" ~max_concurrent_requests:1 ()
+  in
+  let prepared = ref false in
+  let current = ref true in
+  let result, publish = Eio.Promise.create () in
+  Llm_provider.Provider_admission.with_admission ~config:queued_config (fun () ->
+    Eio.Fiber.fork ~sw (fun () ->
+      let outcome = Keeper_provider_subcall.complete_image_after_admission
+          ~override:unexpected_send ~sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
+          ~config:queued_config
+          ~prepare:(fun () ->
+            prepared := true;
+            if !current then fail "read the claim before the permit was available";
+            Error Keeper_generate_image.Memory_not_found)
+          ()
+      in
+      Eio.Promise.resolve publish outcome);
+    check bool "read is deferred while the sole permit is held" false !prepared;
+    current := false);
+  check bool "retracting during admission returns the typed refusal" true
+    (Eio.Promise.await result =
+     Error (Keeper_provider_subcall.Preparation_refused Keeper_generate_image.Memory_not_found));
+  check bool "the claim was read after admission" true !prepared;
   let exec_in_turn =
     Keeper_generate_image.handle_with_outcome
       ~base_path:base_dir

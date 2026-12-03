@@ -2,7 +2,7 @@
 ; apps/fixtures/keeper_chat, the bytes the Swift client's tests read too.
 
 (tests
- (names test_sse test_received_frame test_live_reply)
+ (names test_sse test_received_frame test_live_reply test_chat_operation)
  (package masc-desktop)
  (modules :standard)
  (deps

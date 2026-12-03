@@ -123,10 +123,11 @@ Quotas 줄 이름은 `account:1`~`account:31` 이다(`server_dashboard_runtime_r
 지금 코드는 이 전제를 한 곳에서 어긴다.
 
 - Claude·Codex CLI 의 사람 runtime 은 `.masc/accounts/` 아래 home 을 scope 로 갖는다. `is_person_home` 이 가른다.
-- 사람 API key runtime 은 `person_key_admission ~provider_id` 로 `Provider_row <template provider id>` scope 를 받는다(`runtime_credential_selection.ml:74-78`, `runtime_adapter.ml:1279-1283`). scope 에 경로가 없어서 `is_person_home` 으로 가를 수 없다.
-  - 같은 template 을 쓰는 사람 둘이 같은 scope 를 갖는다. 같은 id 의 운영자 행과도 겹칠 수 있다.
-  - 쿨다운과 credential 거절 표시는 scope 에 붙는다. 그래서 한 사람의 표시가 다른 runtime 으로 번진다.
-  - 이 scope 의 사용량이 지금 장부에 들어가지 않는 것은 HTTP 읽기 입구가 runtime 을 보고 막기 때문이다(`http_read_of_runtime` 의 `is_person_execution`). `record` 자신은 이 scope 를 사람 것으로 알아보지 못한다.
+- 사람 API key runtime 은 `person_key_admission ~provider_id` 로 `Provider_row <provider id>` scope 를 받는다(`runtime_credential_selection.ml:74-78`, `runtime_adapter.ml:1279-1283`).
+  - 사람 template 은 그 provider id 를 사람의 계정 id 로 바꾼다(`runtime_person_template.ml:119-131`). 그래서 scope 에 계정 id 는 담기지만, 사람 것이라는 표시는 없다.
+  - scope 에 경로가 없어서 `is_person_home` 으로도 가를 수 없다.
+  - 사람끼리는 계정 id 가 달라 scope 가 겹치지 않는다. 계정 id 와 같은 id 의 운영자 행이 있으면 그 행과 겹친다.
+  - 이 scope 의 사용량이 지금 장부에 들어가지 않는 것은 두 가지 때문이다. HTTP 읽기 입구가 runtime 을 보고 막고(`http_read_of_runtime` 의 `is_person_execution`), `record` 가 다계정 서버의 모든 scope 를 버린다. `record` 자신은 이 scope 를 사람 것으로 알아보지 못한다. 그래서 `is_multi_account ()` 조건만 지우면 사람의 사용량이 운영자 장부에 들어갈 길이 생긴다.
 
 결정(12-03): 2층은 scope 가 주인을 말하게 바꾼다.
 
@@ -135,7 +136,7 @@ Quotas 줄 이름은 `account:1`~`account:31` 이다(`server_dashboard_runtime_r
   - `Person_api_key` 는 사람이다.
   - `Official_client_home`·`Credential_file` 은 경로가 `.masc/accounts/` 아래면 사람이다.
   - `Provider_row`·`Credential_env` 는 운영자다.
-- 사람 계정마다 scope 가 따로라서 쿨다운과 거절 표시도 섞이지 않는다.
+- scope 만 보고도 사람 것인지 안다. 계정 id 와 같은 id 의 운영자 행과도 겹치지 않는다.
 
 2층 시험이 이 전제를 고정한다(§6).
 
@@ -202,7 +203,7 @@ Quotas 줄 이름은 `account:1`~`account:31` 이다(`server_dashboard_runtime_r
 - 운영자 runtime 의 `http_read_of_runtime` 은 `Some` 이고, 사람 runtime 은 `None` 이다.
 - 운영자 runtime 의 `credential_state` 는 `configured`·`missing` 같은 실제 상태다. 사람 runtime 은 `person_scoped` 다.
 - 사람 API key runtime 의 scope 는 `Person_api_key` 다. 그 scope 로 `record` 를 불러도 버려진다.
-- 같은 template provider 를 쓰는 사람 둘은 scope 가 다르다. 한 사람의 쿨다운이 다른 사람의 runtime 을 막지 않는다.
+- 사람 API key scope 는 template 에서 만든 운영 경로(`of_person_template`)에서도 그 사람의 계정을 말한다. 같은 template 의 다른 사람, 계정 id 와 같은 id 의 운영자 행과 scope 가 다르다.
 
 1층 시험:
 

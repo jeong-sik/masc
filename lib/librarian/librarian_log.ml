@@ -75,6 +75,7 @@ type cause =
   | Checkpoint of
       { compacted_lines : int
       ; archived_entries : int
+      ; formation_segment : Digest.digest option
       }
 
 let memory_source (cause : cause) : Keeper_memory_os_current_types.source =

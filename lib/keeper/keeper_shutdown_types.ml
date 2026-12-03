@@ -55,6 +55,7 @@ type dashboard_purge_artifact =
   | Keeper_working_context_recall_artifact
   | Keeper_working_context_artifact
   | Keeper_memory_log_artifact
+  | Keeper_memory_formation_archive_artifact
   | Keeper_memory_log_lock_artifact
   | Keeper_memory_writer_lock_artifact
   | Keeper_memory_events_artifact
@@ -600,9 +601,10 @@ let dashboard_purge_artifact_plan ~keeper_name context =
   ; Keeper_working_context_artifact
     (* The commit log names the snapshot its last line left. Left behind, a
        later keeper with the same name boots against a snapshot that is gone
-       and its Memory store stops. The log's lock and the writer's lock go
-       with it, after the writer has ended. *)
+       and its Memory store stops. The retained formation segments and the
+       locks go with it, after the writer has ended. *)
   ; Keeper_memory_log_artifact
+  ; Keeper_memory_formation_archive_artifact
   ; Keeper_memory_log_lock_artifact
   ; Keeper_memory_writer_lock_artifact
   ; Keeper_memory_events_artifact

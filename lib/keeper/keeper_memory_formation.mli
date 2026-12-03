@@ -1,4 +1,5 @@
-(** History of one ordinary fact version, read from retained Librarian commits. *)
+(** History of one ordinary fact version, read from active Librarian commits and
+    the private replay segments selected by its live checkpoint. *)
 
 type unavailable =
   | Snapshot_not_retained

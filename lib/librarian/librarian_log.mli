@@ -135,6 +135,7 @@ type cause =
   | Checkpoint of
       { compacted_lines : int
       ; archived_entries : int
+      ; formation_segment : Digest.digest option
       }
   (** Finite-storage log compaction baseline: historical removals were flushed
       to the cold archive sidecar and the live commit log now starts here. *)

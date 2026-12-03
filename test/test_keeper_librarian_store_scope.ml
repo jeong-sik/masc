@@ -28,6 +28,8 @@ let test_purge_removes_memory_events () =
     (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:a.base_path));
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:a.base_path in
   let path = Events.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper_name in
+  let formation = Masc.Librarian_formation_archive.directory_for_keepers_dir
+      ~keepers_dir ~keeper_id:keeper_name in
   let retrieved trace_id : Events.event =
     { recorded_at = 1.0; memory_id = "sha256:" ^ String.make 64 'a'; trace_id
     ; kind = Events.Retrieved { query = "pdf pages" }; observed_version = None } in
@@ -41,6 +43,8 @@ let test_purge_removes_memory_events () =
         | Error error -> fail (Events.read_error_to_string error)) rows
     | Error error -> fail (Events.file_read_error_to_string error) in
   append "trace-before";
+  Fs_compat.mkdir_p formation;
+  Fs_compat.save_file (Filename.concat formation "segment.json") "kept private evidence";
   check bool "events sidecar written" true (Sys.file_exists path);
   (match Server_dashboard_http_delete_actions.For_testing.purge_keeper_artifacts
     a ~keeper_name ~remove_configuration:false
@@ -48,6 +52,7 @@ let test_purge_removes_memory_events () =
    | Ok () -> ()
    | Error detail -> failf "artifact purge: %s" detail);
   check bool "events sidecar removed" false (Sys.file_exists path);
+  check bool "formation archive removed with the Keeper's memory" false (Sys.file_exists formation);
   append "trace-after";
   check (list string) "a same-name keeper sees only its own events"
     [ "trace-after" ] (trace_ids ())

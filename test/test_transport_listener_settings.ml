@@ -1,4 +1,5 @@
-(** The HTTP listener's address and connection ceiling come from runtime.toml.
+(** The HTTP listener's address and connection ceiling, and the HTTPS
+    listener's port, come from runtime.toml.
 
     Without --host, a server binds MASC_HOST, then [transport] host of the
     workspace's runtime.toml, then the runtime.toml this masc build carries
@@ -140,6 +141,29 @@ let test_runtime_toml_refuses_what_the_listener_cannot_use () =
     ]
 ;;
 
+(* With no variable or workspace key, the HTTPS listener takes the port the
+   runtime.toml of this build names, and the settings surface shows it. *)
+let test_the_https_port_comes_from_the_shipped_file () =
+  match
+    Keeper_runtime_setting_registry.find_by_toml_key
+      Env_config_runtime.Transport.https_port_toml_key
+  with
+  | None -> fail "no registry row holds [transport] https_port"
+  | Some row ->
+    with_env row.env_name None
+    @@ fun () ->
+    let listener =
+      match Env_config_runtime.Transport.https_port () with
+      | Some port -> string_of_int port
+      | None -> "0"
+    in
+    check
+      string
+      "the advertised default"
+      listener
+      (Keeper_runtime_setting_registry.default_display row)
+;;
+
 let test_a_ceiling_below_one_refuses () =
   with_env connections_env (Some "0")
   @@ fun () ->
@@ -172,6 +196,12 @@ let () =
             "a host that is not a string refuses"
             `Quick
             test_a_host_that_is_not_a_string_refuses
+        ] )
+    ; ( "https"
+      , [ test_case
+            "the port comes from the shipped file"
+            `Quick
+            test_the_https_port_comes_from_the_shipped_file
         ] )
     ; ( "validation"
       , [ test_case

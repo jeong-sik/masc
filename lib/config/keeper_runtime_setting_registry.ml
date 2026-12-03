@@ -755,7 +755,7 @@ let all =
       ~consumers:["Server_bootstrap_http H2, Auto and HTTPS listeners"]
       ~category:Transport
       "Flow-control window each H2 stream starts with, in bytes"
-  ; setting
+  ; shipped_setting
       ~range:(int_range ~min:0 ~max:65535 ())
       ~effective:
         (Reader
@@ -764,9 +764,8 @@ let all =
                | Some port -> display_int port
                | None -> "0")))
       ~env_name:"MASC_HTTPS_PORT"
-      ~exposure:(Toml_and_env "transport.https_port")
+      ~toml_key:Env_config_runtime.Transport.https_port_toml_key
       ~value_kind:Integer
-      ~default:(display_int Env_config_runtime.Transport.https_port_default)
       ~consumers:["Server_bootstrap_http TLS listener"]
       ~category:Transport
       "HTTPS listener port (TLS 1.3, ALPN h2 and http/1.1); 0 turns the listener off"
@@ -822,7 +821,7 @@ let all =
         ]
       ~category:Transport
       "Public http(s) origin people open for this workspace; unset, the address the listener binds"
-  ; setting
+  ; shipped_setting
       ~meaning:(fun text ->
         match Http_origin.parse_csv text with
         | Ok _ -> Ok ()
@@ -830,9 +829,8 @@ let all =
           Error "expected comma-separated serialized HTTP(S) origins with no paths")
       ~effective:(Reader Env_config_runtime.Transport.dev_mutation_origins)
       ~env_name:Env_config_runtime.Transport.dev_mutation_origins_env
-      ~exposure:(Toml_and_env Env_config_runtime.Transport.dev_mutation_origins_toml_key)
+      ~toml_key:Env_config_runtime.Transport.dev_mutation_origins_toml_key
       ~value_kind:String
-      ~default:"(none)"
       ~consumers:[ "Server_auth_config.read_env" ]
       ~category:Transport
       "Comma-separated origins of local dev servers, such as the dashboard's Vite server, that may send writes; blank allows none"
@@ -1071,16 +1069,15 @@ let all =
       ~consumers:[ "Env_config_runtime.Inference"; "Tool_misc_web_search" ]
       ~category:Web_search
       "Web-search result cache TTL in seconds"
-  ; setting
+  ; shipped_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_runtime.Otel.enabled ())))
       ~env_name:Env_config_runtime.Otel.enabled_env
-      ~exposure:(Toml_and_env Env_config_runtime.Otel.enabled_toml_key)
+      ~toml_key:Env_config_runtime.Otel.enabled_toml_key
       ~value_kind:Boolean
-      ~default:"(none)"
       ~consumers:[ "Otel_config.load"; "Otel_spans" ]
       ~category:Otel
       "Export OpenTelemetry spans and metrics to the OTLP endpoint"
-  ; setting
+  ; shipped_setting
       ~meaning:(fun text ->
         Result.map
           (fun (_ : string option) -> ())
@@ -1088,9 +1085,8 @@ let all =
       ~effective:
         (Reader (fun () -> Option.value (Env_config_runtime.Otel.endpoint ()) ~default:"(none)"))
       ~env_name:Env_config_runtime.Otel.endpoint_env
-      ~exposure:(Toml_and_env Env_config_runtime.Otel.endpoint_toml_key)
+      ~toml_key:Env_config_runtime.Otel.endpoint_toml_key
       ~value_kind:String
-      ~default:"(none)"
       ~consumers:[ "Otel_config.load"; "Otel_spans.setup_exporter" ]
       ~category:Otel
       "OTLP/HTTP collector base address; the exporter appends /v1/traces, /v1/metrics and /v1/logs"

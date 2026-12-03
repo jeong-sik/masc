@@ -175,6 +175,14 @@ let add_routes ~sw ~clock router =
            (fun state req reqd -> Keeper_portrait.handle_get state req reqd name)
            request reqd
        | None ->
+       match Server_dashboard_http_keeper_shop_receipts.route path with
+       | Some name ->
+         Server_auth_gate_wrappers.with_keeper_subpath_auth
+           ~scope:Server_auth_context.Private_read ~keeper:name
+           (fun state _actor _req reqd ->
+             Server_dashboard_http_keeper_shop_receipts.handle_get state reqd name)
+           request reqd
+       | None ->
        match Keeper_shutdown_reconciliation.route path with
        | Some target ->
          with_subpath_keeper_or_admin

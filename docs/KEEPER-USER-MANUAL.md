@@ -1096,7 +1096,7 @@ memory for that request; it does not turn on automatic prompt injection.
 
 ### Illustrate a memory
 
-In **Keepers → Memory**, choose a current fact or open a Discord personal memory, then open its postcard. **Draw** sends the selected sentence to the workspace’s image generator. The illustration uses the Keeper’s Candle portrait and current outfit. Generators that accept image input can also receive the rendered portrait.
+In **Keepers → Memory**, choose a current fact or open a Discord personal memory, then open its postcard. **Draw** sends the selected sentence to the workspace’s image generator. The illustration uses the Keeper’s Candle portrait and current outfit. Generators that accept image input can also receive the rendered portrait. A personal Keeper uses its owner’s assigned HTTP runtime and provider account. It needs image output enabled.
 
 Use **Keep this edition** to choose the image that opens with the memory. Redrawing adds another edition. In the TUI personal-memory list, select a row and press `o` to open its gallery in your browser. The browser session needs access to that Keeper’s private memory.
 

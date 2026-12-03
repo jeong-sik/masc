@@ -70,8 +70,6 @@ let create_store_on_binding workspace_binding posts_source_io comments_source_io
   ; deletion_state = Deletion_unobserved
   ; dirty_post_ids = Hashtbl.create 256
   ; dirty_comment_ids = Hashtbl.create 512
-  ; post_rows = Hashtbl.create 1024
-  ; comment_rows = Hashtbl.create 4096
   ; last_flush = Time_compat.now ()
   ; flusher_inbox = Eio.Stream.create flusher_inbox_capacity
   ; sub_boards = Hashtbl.create 64

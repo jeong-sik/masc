@@ -573,7 +573,7 @@ let test_incomplete_queries_preserve_hidden_target_boundary base_path =
       no_private_fragment "MCP posts-source failure retains public redaction" (Tool_result.message result))
       [post_id; absent_post])
 
-let test_snapshot_reuse_keeps_row_caches_empty_and_preserves_top_k_order base_path =
+let test_snapshot_reuse_preserves_top_k_order_and_votes base_path =
   let store, post = seed base_path in
   let comments =
     List.init 30 (fun i ->
@@ -587,10 +587,6 @@ let test_snapshot_reuse_keeps_row_caches_empty_and_preserves_top_k_order base_pa
           ~comment_id:(Board.Comment_id.to_string first_comment.id)
           ~direction:Board.Up));
   Board.flush_dirty store;
-  Alcotest.(check int) "post_rows duplicate cache remains empty" 0
-    (Hashtbl.length store.post_rows);
-  Alcotest.(check int) "comment_rows duplicate cache remains empty" 0
-    (Hashtbl.length store.comment_rows);
   let top_5 = Board.list_comments store ~limit:5 () in
   let all_sorted = Board.list_comments store ~limit:100 () in
   let expected_5 = List.filteri (fun i _ -> i < 5) all_sorted in
@@ -605,11 +601,7 @@ let test_snapshot_reuse_keeps_row_caches_empty_and_preserves_top_k_order base_pa
       ~comment_id:(Board.Comment_id.to_string first_comment.id))
   in
   Alcotest.(check int) "mutated comment vote survives slice-reused flush" 1
-    reloaded_first.votes_up;
-  Alcotest.(check int) "reloaded post_rows stays empty" 0
-    (Hashtbl.length restarted.post_rows);
-  Alcotest.(check int) "reloaded comment_rows stays empty" 0
-    (Hashtbl.length restarted.comment_rows)
+    reloaded_first.votes_up
 
 let () = Alcotest.run "board comments source"
   ["persistence",
@@ -633,8 +625,8 @@ let () = Alcotest.run "board comments source"
        (with_fixture test_completed_recovery_survives_reserved_close);
      Alcotest.test_case "unfinished publication retains exact cleanup receipt" `Quick
        (with_fixture test_unfinished_publication_cannot_adopt_foreign_rows);
-     Alcotest.test_case "snapshot reuse keeps row caches empty and preserves top-K order" `Quick
-       (with_fixture test_snapshot_reuse_keeps_row_caches_empty_and_preserves_top_k_order)];
+     Alcotest.test_case "snapshot reuse preserves top-K order and mutated votes" `Quick
+       (with_fixture test_snapshot_reuse_preserves_top_k_order_and_votes)];
    "query consumers",
     [Alcotest.test_case "initial Missing is a complete empty thread" `Quick
        (with_fixture (test_query_boundary Initial_missing));

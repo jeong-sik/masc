@@ -78,5 +78,4 @@ val render_snapshot :
   (string, Board_types.post) Hashtbl.t ->
   string
 (** Render [table] (with optional [replacement]) into JSONL bytes, reusing
-    exact byte slices from [base_bytes] for physically unchanged posts instead
-    of retaining a second full copy in [store.post_rows]. *)
+    exact byte slices from [base_bytes] for physically unchanged posts. *)

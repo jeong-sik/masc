@@ -24,12 +24,12 @@ let command_names commands =
 let check name expected (_, commands) = Alcotest.(check (list string)) name expected (command_names commands)
 
 let is_form (t : A.t) =
-  match t.connection with
+  match A.connection t with
   | Disconnected _ -> true
   | Loading | Connected _ -> false
 
 let problem (t : A.t) =
-  match t.connection with
+  match A.connection t with
   | Disconnected { problem; server_text = _ } -> problem
   | Loading | Connected _ -> None
 
@@ -54,7 +54,7 @@ let the_form () =
   Alcotest.(check bool) "connected" false (is_form t)
 
 let form_address (t : A.t) =
-  match t.connection with
+  match A.connection t with
   | Disconnected { server_text; problem = _ } -> Some server_text
   | Loading | Connected _ -> None
 
@@ -145,7 +145,7 @@ let saved_records_resume () =
   let t, commands = A.answer t (Saved_records (Ok { records = [ record ]; unreadable = [ unreadable ] })) in
   Alcotest.(check (list string)) "opens the chat and runs" [ "history imp"; "run imp op-1" ] (command_names commands);
   Alcotest.(check bool) "says what it left, and why" true
-    (match t.notice with
+    (match A.notice t with
      | Some notice -> String.ends_with ~suffix:"bad.json(읽지 못했어요: EACCES)" notice
      | None -> false)
 

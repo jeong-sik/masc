@@ -1,27 +1,21 @@
 #!/usr/bin/env bash
 # Coding-outcome eval runner.
 #
-# For every selected case x model x repeat: boot nothing new per run — one
-# isolated MASC server serves the whole invocation — copy the case workspace
-# fresh, create one keeper, send it the task, wait for the episode to finish,
-# then run the case's verify script. The verify exit code is the entire pass
-# verdict; this script records evidence and never re-judges.
-#
-# Evidence: one JSON file per run plus runs.jsonl rebuilt before reporting, then
-# test/coding_eval_report_cli.exe turns rows into pass@k / buckets. A run
-# is resumed only when its receipt matches the frozen experiment inputs.
-# This driver supports Docker Keepers and Docker grading; it does not select
-# microVM or SSH backends.
+# One isolated server admits a dedicated Docker Keeper for each case, model
+# and repeat. The native corpus uses its local oracle. SWE-bench Verified
+# exports the Keeper's patch for independent upstream grading.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CASES_DIR="${CODING_EVAL_CASES_DIR:-${ROOT_DIR}/benchmarks/coding/cases}"
+BENCHMARK=corpus
+SWEBENCH_TOOL="${ROOT_DIR}/scripts/harness/lib/coding_eval_swebench.py"
 OUT_DIR="${CODING_EVAL_OUT_DIR:-}"
 MODELS="${CODING_EVAL_MODELS:-}"
 CASE_IDS="${CODING_EVAL_CASE_IDS:-}"
-REPEATS="${CODING_EVAL_REPEATS:-2}"
+REPEATS="${CODING_EVAL_REPEATS:-}"
 PASS_AT_K="${CODING_EVAL_K:-1}"
-MEMORY_MODE="${CODING_EVAL_MEMORY_MODE:-seeded}"
+MEMORY_MODE="${CODING_EVAL_MEMORY_MODE:-}"
 EXECUTION_MODE="${CODING_EVAL_EXECUTION_MODE:-live}"
 MANIFEST="${CODING_EVAL_MANIFEST:-}"
 PORT="${CODING_EVAL_PORT:-}"
@@ -46,17 +40,17 @@ usage() {
   cat >&2 <<'EOF'
 Usage:
   scripts/harness_coding_eval.sh --models provider:model[,provider:model]
+                                 [--benchmark corpus|swebench-verified]
                                  [--cases DIR] [--case-ids CSV] [--repeats N]
                                  [--out DIR] [--k N] [--port N]
                                  [--memory-mode seeded|verified|filtered|source-bound|off]
                                  [--execution-mode live|matrix]
                                  [--manifest FILE]
 
-Runs each selected coding case against each model, records one evidence row
-per run into <out>/runs.jsonl, and summarizes with coding_eval_report_cli.
-Docker is the supported execution and grading backend. Re-running the same
---out resumes only the same frozen corpus, prompts, runtime config, binaries
-and image. Changed inputs require a new --out directory.
+Runs each selected case on a dedicated Docker Keeper and records its receipt.
+The corpus produces runs.jsonl and a coding report. SWE-bench Verified
+produces swebench-predictions/index.json and one official predictions JSONL
+per model and repeat. A new experiment requires a new --out directory.
 Set CODING_EVAL_SKIP_BUILD=1 to use existing server and report executables.
 EOF
 }
@@ -79,6 +73,7 @@ trap cleanup EXIT
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --cases) CASES_DIR="$2"; shift 2 ;;
+    --benchmark) BENCHMARK="$2"; shift 2 ;;
     --out) OUT_DIR="$2"; shift 2 ;;
     --models) MODELS="$2"; shift 2 ;;
     --case-ids) CASE_IDS="$2"; shift 2 ;;
@@ -92,6 +87,19 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown argument: $1" >&2; usage; exit 2 ;;
   esac
 done
+
+case "${BENCHMARK}" in
+  corpus) REPEATS="${REPEATS:-2}"; MEMORY_MODE="${MEMORY_MODE:-seeded}" ;;
+  swebench-verified)
+    REPEATS="${REPEATS:-1}"
+    MEMORY_MODE="${MEMORY_MODE:-off}"
+    if [[ "${MEMORY_MODE}" != off ]]; then
+      echo "SWE-bench cases have no synthetic memory seed; use --memory-mode off" >&2
+      exit 2
+    fi
+    ;;
+  *) echo "unknown benchmark: ${BENCHMARK}" >&2; exit 2 ;;
+esac
 
 if [[ "${MEMORY_MODE}" != "seeded" && "${MEMORY_MODE}" != "verified" && "${MEMORY_MODE}" != "filtered" && "${MEMORY_MODE}" != "source-bound" && "${MEMORY_MODE}" != "off" ]]; then
   echo "--memory-mode must be seeded, verified, filtered, source-bound, or off, got: ${MEMORY_MODE}" >&2
@@ -139,6 +147,10 @@ ensure_cli_built() {
 
 selected_case_dirs() {
   local dir case_id
+  if [[ "${BENCHMARK}" == swebench-verified ]]; then
+    jq -r --arg root "${CASES_DIR}" '.case_ids[] | $root + "/" + .' "${OUT_DIR}/swebench-plan.json"
+    return
+  fi
   for dir in "${CASES_DIR}"/*/; do
     [[ -f "${dir}/case.json" ]] || continue
     case_id="$(jq -r '.id' "${dir}/case.json")"
@@ -154,6 +166,7 @@ selected_case_dirs() {
 }
 
 context_recovery_cases_selected() {
+  [[ "${BENCHMARK}" == corpus ]] || return 1
   local case_dir
   while IFS= read -r case_dir; do
     if [[ -f "${case_dir}/memory.json" || -f "${case_dir}/source-memory.json" ]]; then
@@ -255,6 +268,9 @@ experiment_inputs() {
   if [[ -n "${MANIFEST}" ]]; then
     arguments+=(--acceptance-manifest "${MANIFEST}")
   fi
+  if [[ "${BENCHMARK}" == swebench-verified ]]; then
+    arguments+=(--swebench-plan "${OUT_DIR}/swebench-plan.json")
+  fi
   python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_inputs.py" "${arguments[@]}" "$@"
 }
 
@@ -352,7 +368,10 @@ harness_prompt_asset() {
 }
 
 coding_keeper_instructions() {
-  harness_prompt_asset "coding_keeper"
+  case "${BENCHMARK}" in
+    corpus) harness_prompt_asset "coding_keeper" ;;
+    swebench-verified) harness_prompt_asset "coding_swebench_keeper" ;;
+  esac
 }
 
 keeper_tool_call_names() {
@@ -644,7 +663,14 @@ run_one() {
     echo "[coding-eval] skip ${run_id} (same experiment receipt)" >&2
     return 0
   fi
-  mkdir -p "${run_dir}"
+  if [[ "${BENCHMARK}" == swebench-verified ]]; then
+    if ! mkdir "${run_dir}"; then
+      echo "SWE-bench episode has no final receipt; inspect its saved Keeper admission before retrying: ${run_dir}" >&2
+      return 1
+    fi
+  else
+    mkdir -p "${run_dir}"
+  fi
 
   local keeper_name="coding-eval-${run_id}"
   workspace="${TARGET_DIR}/.masc/playground/docker/${keeper_name}/workspace"
@@ -657,7 +683,17 @@ run_one() {
   local profile_dir="${CONFIG_DIR}/keepers"
   mkdir -p "${profile_dir}"
   {
-    printf '[keeper]\nalways_allow = true\nsandbox_profile = "docker"\nsandbox_image = "base"\ninstructions = """\n'
+    printf '[keeper]\nalways_allow = true\nsandbox_profile = "docker"\nsandbox_image = "base"\n'
+    if [[ "${BENCHMARK}" == swebench-verified ]]; then
+      cat <<'TOML'
+network_mode = "none"
+skills.names = []
+tools.native = "none"
+tools.attached_allow = []
+tools.deny = ["WebSearch", "WebFetch", "BrowserTabs", "BrowserRead", "BrowserSession", "BrowserGoto", "BrowserAct", "BrowserInteract"]
+TOML
+    fi
+    printf 'instructions = """\n'
     coding_keeper_instructions
     printf '"""\n'
   } > "${profile_dir}/${keeper_name}.toml"
@@ -665,6 +701,7 @@ run_one() {
   local start_ns end_ns started_at recorded_at duration_ms clock_reading
   clock_reading="$(coding_eval_clock)" || return 1
   read -r start_ns started_at <<< "${clock_reading}"
+  local timeout_start_ns="${start_ns}"
 
   local finish_status="ok" error_text="" verify_exit_json="null" regression_exit_json="null"
   local build_exit_json="null" edited_source_json="null" edited_target_json="null"
@@ -758,17 +795,27 @@ run_one() {
     # root (keeper_sandbox_config.host_root_rel_of_profile) — the profile
     # segment keeps lanes from finding each other's trees. The profile is
     # pinned to docker in the keeper TOML above.
-    rm -rf "${workspace}"
-    mkdir -p "${workspace}"
-    cp -R "${case_dir}/workspace/." "${workspace}"
-    workspace_prepared=true
+    if [[ "${BENCHMARK}" == swebench-verified ]]; then
+      if python3 "${SWEBENCH_TOOL}" checkout "${case_dir}" "${workspace}" \
+          --plan "${OUT_DIR}/swebench-plan.json" >"${run_dir}/checkout.log" 2>&1; then
+        workspace_prepared=true
+      else
+        finish_status="transport_error"
+        error_text="public checkout failed before the Keeper message; see checkout.log"
+      fi
+    else
+      rm -rf "${workspace}"
+      mkdir -p "${workspace}"
+      cp -R "${case_dir}/workspace/." "${workspace}"
+      workspace_prepared=true
+    fi
     if [[ "${MEMORY_MODE}" == "verified" ]]; then
       if ! apply_live_probe "${case_dir}" "${keeper_name}" "${run_dir}" "${workspace}"; then
         finish_status="transport_error"
         error_text="failed to inject live context probe for ${keeper_name}"
       fi
     fi
-    local message request_json
+    local message message_args request_json
     message="$(printf '%s\n\nFor Read and Edit, set cwd to "workspace" and give the file name relative to that directory. For Write, give the path from the Keeper root as workspace/<file>. For Execute, set cwd to "workspace".' \
       "${prompt}")"
     if [[ "${memory_seeded}" == "1" ]]; then
@@ -783,9 +830,12 @@ After your final edit, call Execute with the following arguments. Read its exit 
 ${worker_check}"
     fi
     if [[ "${finish_status}" == "ok" ]]; then
-      if ! call_mcp_tool 4100 "masc_keeper_msg" \
-        "$(jq -cn --arg name "${keeper_name}" --arg message "${message}" \
-          '{name:$name, message:$message}')" 30; then
+      message_args="$(jq -cn --arg name "${keeper_name}" --arg message "${message}" \
+        '{name:$name, message:$message}')" || return 1
+      if [[ "${BENCHMARK}" == swebench-verified ]]; then
+        printf '%s' "${message_args}" > "${run_dir}/msg-request.json" || return 1
+      fi
+      if ! call_mcp_tool 4100 "masc_keeper_msg" "${message_args}" 30; then
         finish_status="transport_error"
         error_text="keeper_msg: $(tool_error_text)"
       else
@@ -803,15 +853,23 @@ ${worker_check}"
         else
           operation_id="$(printf '%s' "${operation_id_json}" | jq -r '.')"
           local now_ns result_json op_state
+          if [[ "${BENCHMARK}" == swebench-verified ]]; then
+            if clock_reading="$(coding_eval_clock)"; then
+              read -r timeout_start_ns _ <<< "${clock_reading}"
+            else
+              finish_status="transport_error"
+              error_text="failed to timestamp the admitted SWE-bench operation"
+            fi
+          fi
           result_json=""
-          while :; do
+          while [[ "${finish_status}" == ok ]]; do
             if ! clock_reading="$(coding_eval_clock)"; then
               finish_status="transport_error"
               error_text="failed to read the clock while polling the Keeper operation"
               break
             fi
             read -r now_ns _ <<< "${clock_reading}"
-            (( (now_ns - start_ns) / 1000000000 < timeout_sec )) || break
+            (( (now_ns - timeout_start_ns) / 1000000000 < timeout_sec )) || break
             if [[ "${MEMORY_MODE}" == "source-bound" && ! -f "${run_dir}/memory-source-invalidated.json" ]]; then
               local source_state="${CONFIG_DIR}/keepers/${keeper_name}.memory-source-current.json"
               if [[ -f "${source_state}" ]] && jq -e \
@@ -892,7 +950,7 @@ ${worker_check}"
   # the artifact state is diagnostic even when the episode never settled.
   # The pass verdict stays status=ok AND verify_exit=0 (an unsettled episode
   # is not a completed task), and the report CLI enforces that equation.
-  if [[ "${workspace_prepared}" == true ]]; then
+  if [[ "${workspace_prepared}" == true && "${BENCHMARK}" == corpus ]]; then
     # Deterministic trajectory signals for the D5 failure taxonomy: how many
     # pristine source files the candidate changed, and how many of them were the
     # reference-solution targets. Computed before the oracle restore below so a
@@ -957,11 +1015,12 @@ ${worker_check}"
       fi
     fi
   fi
-  local worker_check_json
-  worker_check_json="$("${worker_check_tool[@]}" score "${worker_check_args[@]}")" || return 1
-  printf '%s\n' "${worker_check_json}" > "${run_dir}/worker-check.json"
-
-  stop_keeper_best_effort "${keeper_name}"
+  local worker_check_json=null
+  if [[ "${BENCHMARK}" == corpus ]]; then
+    worker_check_json="$("${worker_check_tool[@]}" score "${worker_check_args[@]}")" || return 1
+    printf '%s\n' "${worker_check_json}" > "${run_dir}/worker-check.json"
+    stop_keeper_best_effort "${keeper_name}"
+  fi
 
   clock_reading="$(coding_eval_clock)" || return 1
   read -r end_ns recorded_at <<< "${clock_reading}"
@@ -976,11 +1035,21 @@ ${worker_check}"
     "${regression_exit_json}" "${edited_source_json}" "${edited_target_json}" \
     "${build_exit_json}" "${operation_id_json}" "${EXPERIMENT_DIGEST}" "${MEMORY_MODE}" \
     "${usage_scope_json}" "${worker_check_json}" "${started_at}")"
+  if [[ "${BENCHMARK}" == swebench-verified ]]; then
+    local capture_status=0
+    python3 "${SWEBENCH_TOOL}" finish "${run_dir}" "${workspace%/*}" <<< "${row}" || capture_status=$?
+    stop_keeper_best_effort "${keeper_name}"
+    return "${capture_status}"
+  fi
   append_row "${row}" "${evidence_path}"
   echo "[coding-eval] ${run_id}: status=${finish_status} verify_exit=${verify_exit_json} regression_exit=${regression_exit_json} edited_target=${edited_target_json} build=${build_exit_json}" >&2
 }
 
 main() {
+  if [[ "${BENCHMARK}" == swebench-verified ]]; then
+    python3 "${SWEBENCH_TOOL}" plan --cases "${CASES_DIR}" --case-ids "${CASE_IDS}" \
+      --models "${MODELS}" --repeats "${REPEATS}" --out "${OUT_DIR}/swebench-plan.json" || return 1
+  fi
   ensure_cli_built
   prepare_live_environment
   EXPERIMENT_DIGEST="$(experiment_inputs)" || exit 1
@@ -1005,7 +1074,11 @@ main() {
       exit 2
     fi
     while IFS= read -r case_dir; do
-      case_request="$("${CLI_EXE}" worker-request "${case_dir}")" || return 1
+      if [[ "${BENCHMARK}" == swebench-verified ]]; then
+        case_request="$(python3 "${SWEBENCH_TOOL}" worker-request "${case_dir}" --plan "${OUT_DIR}/swebench-plan.json")" || return 1
+      else
+        case_request="$("${CLI_EXE}" worker-request "${case_dir}")" || return 1
+      fi
       for (( repeat_index = 1; repeat_index <= REPEATS; repeat_index++ )); do
         run_one "${provider}" "${model}" "${case_dir}" "${repeat_index}" "${case_request}"
       done
@@ -1013,6 +1086,10 @@ main() {
   done
 
   assert_experiment_inputs >/dev/null || exit 1
+  if [[ "${BENCHMARK}" == swebench-verified ]]; then
+    python3 "${SWEBENCH_TOOL}" export --out "${OUT_DIR}"
+    return
+  fi
   python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_inputs.py" collect \
     --experiment "${OUT_DIR}/experiment.json" --runs "${OUT_DIR}/runs" --out "${RUNS_JSONL}"
   "${CLI_EXE}" --cases "${CASES_DIR}" --runs "${RUNS_JSONL}" --out "${OUT_DIR}" \

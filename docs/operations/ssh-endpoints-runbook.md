@@ -433,6 +433,26 @@ Recreating the remote instance changes its host key. `StrictHostKeyChecking=yes`
 is enforced, so the pin at `.masc/ssh/known_hosts.d/<name>` must be verified out
 of band and rewritten before the endpoint answers again.
 
+### A call that names another endpoint
+
+A Keeper whose own sandbox is `remote_ssh` can pass `endpoint` to `Execute`,
+`Read` and `Grep`. That one call goes to the named endpoint and works in the
+Keeper's folder there, `remote_root/<keeper>`. A call without `endpoint` goes
+to the Keeper's own endpoint. `Edit` and `Write` refuse the argument
+(`file_tool_endpoint_unsupported`).
+
+- Any registered endpoint can be named, with one exception: an account that
+  some entry declares `private_home = true` is named only by a Keeper whose
+  own endpoint is that account. `keeper_lane_status` lists the names a Keeper
+  can give.
+- Each endpoint holds its own copy of the Keeper's folder, and files do not
+  follow between them. Bootstrap the endpoint for that Keeper (section 3)
+  before its first call there; without the folder the call ends in
+  `remote_ssh_keeper_root_missing`.
+- `Read` and `Grep` ask for no approval on a named endpoint, as on the
+  Keeper's own. They read what that endpoint's declaration opens to a Keeper:
+  the Keeper's folder there and the endpoint's `allowed_paths`.
+
 ## 5. Verify and upgrade
 
 Run the live transport proof from the exact source head:

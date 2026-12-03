@@ -81,12 +81,12 @@ let confirms_absence ~keeper ~request_id body =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     false
 
-let lookup_input ~keeper ~request_id ~status ~body : Chat_operation.input =
+let lookup ~keeper ~request_id ~status ~body : Chat_operation.lookup =
   match of_status status with
-  | Success -> Looked_up { known = true }
-  | Unauthorized -> Unauthorized
-  | Unavailable -> Lookup_failed
+  | Success -> Known
+  | Unauthorized -> Token_refused
+  | Unavailable -> No_answer
   | Refused ->
     if status = not_found then
-      if confirms_absence ~keeper ~request_id body then Looked_up { known = false } else Lookup_failed
-    else Refused
+      if confirms_absence ~keeper ~request_id body then Unknown else No_answer
+    else Lookup_refused

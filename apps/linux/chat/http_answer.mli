@@ -26,7 +26,7 @@ val confirms_absence : keeper:string -> request_id:string -> string -> bool
     this operation. The envelope has no type in keeper_chat_wire.atd yet
     (RFC stage 2), so it is read here. *)
 
-val lookup_input : keeper:string -> request_id:string -> status:int -> body:string -> Chat_operation.input
+val lookup : keeper:string -> request_id:string -> status:int -> body:string -> Chat_operation.lookup
 (** The answer to [GET /api/v1/keepers/:k/chat/operations/:id]. A 404 is an
     unknown operation only when the body confirms that absence for this
     Keeper and operation; the server also answers 404 while the operation's

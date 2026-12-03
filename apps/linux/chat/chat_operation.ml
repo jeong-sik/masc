@@ -74,6 +74,13 @@ type phase =
   | Signed_out
   | Ended of ending
 
+type lookup =
+  | Known
+  | Unknown
+  | No_answer
+  | Token_refused
+  | Lookup_refused
+
 type input =
   | Frame of Received_frame.t
   | Unrecognized_frame of Received_frame.unrecognized
@@ -81,8 +88,7 @@ type input =
   | Disconnected
   | Unauthorized
   | Refused
-  | Looked_up of { known : bool }
-  | Lookup_failed
+  | Looked_up of lookup
 
 type command =
   | Post of { since_seq : int option; after_ms : int }
@@ -231,7 +237,7 @@ let handle t input =
        starts again. *)
     let failures = if attempt.journal_frame_arrived then 0 else attempt.failures + 1 in
     resume t ~failures ~after_ms:(retry_delay_ms ~failures)
-  | (Streaming _ | Looking_up _), Unauthorized -> ({ t with phase = Signed_out }, [ Sign_in ])
+  | Streaming _, Unauthorized -> ({ t with phase = Signed_out }, [ Sign_in ])
   | Streaming attempt, Refused -> (
     match attempt.since_seq with
     | None ->
@@ -239,33 +245,32 @@ let handle t input =
          operation: it refused the body, the token or the route. *)
       finish t Not_sent ~after:[]
     | Some _ -> ask_after_refusal t attempt ~showing:[])
-  | Streaming _, (Looked_up _ | Lookup_failed) ->
+  | Streaming _, Looked_up _ ->
     (* No lookup is open while a POST is. *)
     (t, [])
   (* Asking whether the server knows the operation. *)
-  | Looking_up { failures }, Looked_up { known = true } ->
+  | Looking_up { failures }, Looked_up Known ->
     (* The count goes on, so a POST refused again after each lookup waits
        longer each time. *)
     resume t ~failures ~after_ms:0
-  | Looking_up _, Looked_up { known = false } ->
+  | Looking_up _, Looked_up Unknown ->
     (* Sending again would start a new turn: the same words twice. *)
     if t.record.accepted then finish t Unconfirmed ~after:[ Reload_history ] else finish t Not_sent ~after:[]
-  | Looking_up { failures }, Lookup_failed ->
+  | Looking_up { failures }, Looked_up No_answer ->
     let failures = failures + 1 in
     ({ t with phase = Looking_up { failures } }, [ Look_up { after_ms = retry_delay_ms ~failures } ])
-  | Looking_up _, Refused ->
+  | Looking_up _, Looked_up Token_refused -> ({ t with phase = Signed_out }, [ Sign_in ])
+  | Looking_up _, Looked_up Lookup_refused ->
     (* The server will not say, so neither sending again nor 「보내지 않음」 is safe. *)
     finish t Unconfirmed ~after:[ Reload_history ]
-  | Looking_up _, (Frame _ | Unrecognized_frame _ | Malformed_event _ | Disconnected) ->
+  | Looking_up _, (Frame _ | Unrecognized_frame _ | Malformed_event _ | Disconnected | Unauthorized | Refused) ->
     (* No POST is open while looking up. *)
     (t, [])
   (* Waiting for sign-in; the app restores the record after it. *)
   | Signed_out,
-    ( Frame _ | Unrecognized_frame _ | Malformed_event _ | Disconnected | Unauthorized | Refused | Looked_up _
-    | Lookup_failed ) ->
+    (Frame _ | Unrecognized_frame _ | Malformed_event _ | Disconnected | Unauthorized | Refused | Looked_up _) ->
     (t, [])
   (* Over; the record is gone. *)
   | Ended _,
-    ( Frame _ | Unrecognized_frame _ | Malformed_event _ | Disconnected | Unauthorized | Refused | Looked_up _
-    | Lookup_failed ) ->
+    (Frame _ | Unrecognized_frame _ | Malformed_event _ | Disconnected | Unauthorized | Refused | Looked_up _) ->
     (t, [])

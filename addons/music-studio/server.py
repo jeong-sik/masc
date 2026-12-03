@@ -4,6 +4,7 @@ from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import time
@@ -13,6 +14,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 if not (HERE / "protocol.py").exists():
     sys.path.insert(0, str(HERE.parent))
+from keeper_access import KeeperAccess
 from protocol import InvalidInput, OUTPUT_SCHEMA, decode_json, encode_output, object_value, reply_id, validate_json
 
 TEXT = {"type": "string", "minLength": 1}
@@ -29,42 +31,96 @@ def action(kind, fields, *, optional=()):
     return closed(values, [key for key in values if key not in optional])
 
 
+MIDI_BYTE = {"type": "integer", "minimum": 0, "maximum": 127}
+NAME = {**TEXT, "maxLength": 192}
+NOTE = closed({"tick": OFFSET, "duration": {**OFFSET, "minimum": 1}, "pitch": MIDI_BYTE,
+               "velocity": {**MIDI_BYTE, "minimum": 1}})
 ACTIONS = {
     "list": action("list", {"offset": OFFSET}, optional=("offset",)),
     "inspect": action("inspect", {"project_id": TEXT, "offset": OFFSET}, optional=("offset",)),
-    "create": action("create", {"title": {"type": "string", "minLength": 1, "maxLength": 192}}),
+    "create": action("create", {"title": NAME}),
     "edit_audio": action("edit_audio", {"project_id": TEXT, "revision": TEXT,
                                       "start_frame": OFFSET, "end_frame": OFFSET,
                                       "gain_db": {"type": "number"},
                                       "fade_in_frames": OFFSET, "fade_out_frames": OFFSET}),
-    "add_note": action("add_note", {"project_id": TEXT, "part_id": TEXT, "revision": TEXT, "tick": OFFSET,
-                                    "duration": {**OFFSET, "minimum": 1},
-                                    "pitch": {"type": "integer", "minimum": 0, "maximum": 127},
-                                    "velocity": {"type": "integer", "minimum": 1, "maximum": 127}}),
+    "add_note": action("add_note", {"project_id": TEXT, "part_id": TEXT, "revision": TEXT, **NOTE["properties"]}),
+    "project_keepers": action("project_keepers", {"project_id": TEXT, "offset": OFFSET}, optional=("offset",)),
+    "set_keeper_access": action("set_keeper_access", {"project_id": TEXT, "keeper": NAME, "enabled": {"type": "boolean"}}),
 }
+READ_NOTES = closed({"project_id": TEXT, "part_id": TEXT, "revision": TEXT, "offset": OFFSET},
+                    ["project_id", "part_id", "revision"])
+PHRASE = closed({"project_id": TEXT, "revision": TEXT, "part_id": TEXT,
+                 "new_part": closed({"name": NAME, "program": MIDI_BYTE}),
+                 "notes": {"type": "array", "items": NOTE, "minItems": 1}}, ["project_id", "revision", "notes"])
+
+
+def arguments_of(kind):
+    schema = ACTIONS[kind]
+    return closed({k: v for k, v in schema["properties"].items() if k != "kind"},
+                  [k for k in schema["required"] if k != "kind"])
+
+
+# Names on the public catalog describe music operations. The private port supplies identity.
+EXPORTS = {
+    "music_projects": ("shared_projects", closed({"offset": OFFSET}, []),
+                       "List Studio project IDs shared with you. Use music_inspect for titles, tracks and revisions."),
+    "music_inspect": ("inspect", arguments_of("inspect"),
+                      "Open a shared Studio project to read its title, save revision, track IDs, PPQ and initial meter/tempo or WAV frame settings."),
+    "music_read_notes": ("read_notes", READ_NOTES,
+                         "Read one track's notes in tick order at the inspected revision. Follow next_offset for more notes."),
+    "music_add_phrase": ("add_phrase", PHRASE,
+                         "Add MIDI notes in project ticks at the inspected revision. Supply exactly one of part_id or new_part (name and General MIDI program 0–127). For a Guitar Pro score use a new part. On conflict inspect again."),
+    "music_edit_audio": ("edit_audio", arguments_of("edit_audio"),
+                         "Set the edit of a shared WAV at its inspected revision. Frame range is [start_frame,end_frame); fades are in frames and gain in dB."),
+}
+WRITE_ACTIONS = {"create", "edit_audio", "add_note", "add_phrase"}
 SOURCES = {"type": "array", "items": closed({}), "maxItems": 0}
 OBSERVE = closed({"binding": closed({"sources": SOURCES}), "sources": SOURCES})
 OPERATOR = closed({"action": {"type": "object", "oneOf": list(ACTIONS.values())}})
+OBJECT = {"type": "object", "properties": {}, "additionalProperties": True}
+CONTROL = closed({"tool": TEXT, "arguments": OBJECT, "caller": OBJECT})
 TOOLS = [{"name": "lane_observe", "description": "Read the number of projects available in this Music Studio library.",
           "inputSchema": OBSERVE, "outputSchema": OUTPUT_SCHEMA, "annotations": {"readOnlyHint": True}},
-         {"name": "lane_operator", "description": "List or inspect projects, create a phrase, add a note, or trim and adjust a WAV clip at its expected revision.",
-          "inputSchema": OPERATOR, "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False}}]
+         {"name": "lane_operator", "description": "Manage Music Studio projects, note and WAV edits, and per-project Keeper access.",
+          "inputSchema": OPERATOR},
+         {"name": "lane_call", "description": "Invoke a Music Studio tool with the principal admitted by the host.",
+          "inputSchema": CONTROL},
+         *[{"name": name, "description": description, "inputSchema": schema,
+            "annotations": {"readOnlyHint": kind not in WRITE_ACTIONS}}
+           for name, (kind, schema, description) in EXPORTS.items()]]
 
 
-def checked(obj, schema):
-    obj = object_value(obj, "arguments")
-    fields = schema["properties"]
-    if set(obj) - fields.keys() or not set(schema["required"]) <= obj.keys():
-        raise InvalidInput("Unexpected or missing Music Studio argument")
-    for key, val in obj.items():
-        f = fields[key]
-        if f["type"] == "string" and (not isinstance(val, str) or not val.strip() or len(val) > f.get("maxLength", len(val))):
+def checked(value, schema, key="arguments"):
+    kind = schema["type"]
+    if kind == "object":
+        obj = object_value(value, key)
+        fields = schema["properties"]
+        if (not schema["additionalProperties"] and set(obj) - fields.keys()
+                or not set(schema.get("required", [])) <= obj.keys()):
+            raise InvalidInput(f"Unexpected or missing Music Studio fields in {key}")
+        for field, child in obj.items():
+            if field in fields:
+                checked(child, fields[field], field)
+    elif kind == "array":
+        if not isinstance(value, list) or not schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", len(value)):
             raise InvalidInput(f"Invalid {key}")
-        if f["type"] == "number" and type(val) not in (int, float):
+        for child in value:
+            checked(child, schema["items"], key)
+    elif kind == "string":
+        if (not isinstance(value, str) or not value.strip() or len(value) > schema.get("maxLength", len(value))
+                or value != schema.get("const", value)):
             raise InvalidInput(f"Invalid {key}")
-        if f["type"] == "integer" and (type(val) is not int or not f["minimum"] <= val <= f["maximum"]):
-            raise InvalidInput(f"Invalid {key}")
-    return obj
+    elif kind == "boolean" and type(value) is not bool:
+        raise InvalidInput(f"Invalid {key}")
+    elif kind == "number" and type(value) not in (int, float):
+        raise InvalidInput(f"Invalid {key}")
+    elif kind == "integer" and (type(value) is not int or not schema["minimum"] <= value <= schema["maximum"]):
+        raise InvalidInput(f"Invalid {key}")
+    return value
+
+
+def refused(code, message, status="failed_before_effect"):
+    return {"status": status, "result": {"code": code, "message": message}}
 
 
 def output_row(lane, subject, title, fields):
@@ -79,6 +135,7 @@ class Worker:
         self.command = [str(options.node), str(HERE / "studio-action.mjs"), str(options.companion), str(options.project_root)]
         self.process = None
         self.library = None
+        self.access = KeeperAccess(options.project_root)
         self.limit = limit
 
     def close(self):
@@ -101,46 +158,86 @@ class Worker:
             raise OSError("Studio companion did not return a complete bounded reply")
         return object_value(decode_json(data.decode()), "Studio reply")
 
-    def call(self, name, args):
-        observe = name == "lane_observe"
-        if not observe and name != "lane_operator":
-            raise InvalidInput("Unknown Music Studio tool")
+    def keeper_call(self, args):
+        checked(args, CONTROL)
+        tool = args["tool"]
+        if tool not in EXPORTS:
+            raise InvalidInput("Unknown Music Studio export")
+        caller = args["caller"]
+        if set(caller) != {"kind", "name"} or caller["kind"] != "keeper" or not isinstance(caller["name"], str) or not caller["name"]:
+            return refused("forbidden", "This tool requires a Keeper admitted by the host")
+        kind, schema, _ = EXPORTS[tool]
+        fields = checked(args["arguments"], schema)
+        if kind == "shared_projects":
+            return {"status": "confirmed", "result": self.access.projects(caller["name"], fields.get("offset", 0))}
+        if not self.access.allows(fields["project_id"], caller["name"]):
+            return refused("forbidden", "This project is not shared with this Keeper")
+        if kind == "add_phrase" and ("part_id" in fields) == ("new_part" in fields):
+            raise InvalidInput("Choose either an existing part_id or a new_part")
+        return self.run_action({"kind": kind, **fields})
+
+    def run_action(self, request):
         try:
-            checked(args, OBSERVE if observe else OPERATOR)
-            if observe:
-                if args["sources"] != [] or args["binding"] != {"sources": []}:
-                    raise InvalidInput("Music Studio takes no external sources")
-                request = {"kind": "count"}
-            else:
-                # The host admits lane_operator against the current incarnation
-                # and an operator credential immediately before this call.
-                request = object_value(args["action"], "action")
-                kind = request.get("kind")
-                if not isinstance(kind, str) or kind not in ACTIONS:
-                    raise InvalidInput("Unknown Music Studio action")
-                checked(request, ACTIONS[kind])
-        except InvalidInput as error:
-            if observe:
-                raise
-            return {"status": "failed_before_effect", "result": {"code": "invalid", "message": str(error)}}
-        try:
-            answer = self.query(request)
-        except (OSError, ValueError, UnicodeError) as error:
+            return self.query(request)
+        except (OSError, ValueError, UnicodeError):
             self.close()
-            if observe:
-                raise InvalidInput("Music Studio companion unavailable") from error
-            status = "outcome_unknown" if request["kind"] in {"create", "add_note", "edit_audio"} else "failed_before_effect"
-            return {"status": status, "result": {"code": "unavailable", "message": "Music Studio companion unavailable"}}
+            status = "outcome_unknown" if request["kind"] in WRITE_ACTIONS else "failed_before_effect"
+            return refused("unavailable", "Music Studio companion unavailable", status)
+
+    def operator_call(self, args):
+        request = object_value(args.get("action"), "action")
+        kind = request.get("kind")
+        if not isinstance(kind, str) or kind not in ACTIONS:
+            raise InvalidInput("Unknown Music Studio action")
+        checked(args, closed({"action": ACTIONS[kind]}))
+        if kind == "project_keepers":
+            return {"status": "confirmed", "result": self.access.keepers(request["project_id"], request.get("offset", 0))}
+        if kind == "set_keeper_access":
+            project, keeper, enabled = request["project_id"], request["keeper"], request["enabled"]
+            if keeper != keeper.strip():
+                raise InvalidInput("Use the exact Keeper name without surrounding whitespace")
+            if enabled:
+                view = self.run_action({"kind": "inspect", "project_id": project})
+                if view["status"] != "confirmed":
+                    return view
+            try:
+                self.access.set_access(project, keeper, enabled)
+            except (OSError, sqlite3.Error):
+                return refused("unavailable", "Could not confirm the change. Read project_keepers before retrying.", "outcome_unknown")
+            return {"status": "confirmed", "result": {"project_id": project, "keeper": keeper, "enabled": enabled}}
+        return self.run_action(request)
+
+    def call(self, name, args):
+        if name in ("lane_call", "lane_operator"):
+            try:
+                return self.keeper_call(args) if name == "lane_call" else self.operator_call(args)
+            except InvalidInput as error:
+                return refused("invalid", str(error))
+            except (OSError, sqlite3.Error):
+                return refused("unavailable", "Music Studio sharing information is unavailable")
+        if name != "lane_observe":
+            raise InvalidInput("Use the host-admitted port for exported Music Studio tools")
+        checked(args, OBSERVE)
+        answer = self.run_action({"kind": "count"})
         if answer["status"] != "confirmed":
-            if observe:
-                raise InvalidInput("Music Studio library count is unavailable")
-            return answer
-        if not observe:
-            return answer
+            raise InvalidInput("Music Studio library count is unavailable")
         fields = answer["result"]
         if self.library is None or self.library["rows"][0]["fields"] != fields:
             self.library = output_row("music/library", "library", "Studio projects", fields)
         return self.library
+
+
+def tool_reply(name, out):
+    result = {"content": [], "structuredContent": out, "isError": False}
+    if name == "lane_call":
+        result["content"] = [{"type": "text", "text": encode_output(out)}]
+        if out["status"] != "confirmed":
+            known = out["status"] == "failed_before_effect"
+            result["isError"] = True
+            result["_meta"] = {"io.github.jeong-sik/masc.lane.failure": {
+                "class": "runtime_failure" if out["result"]["code"] == "unavailable" else "workflow_rejection",
+                "effect": "proven_pre_effect" if known else "effect_outcome_unknown"}}
+    return result
 
 
 def main():
@@ -175,8 +272,8 @@ def main():
                         params = object_value(msg.get("params"), "params")
                         args = object_value(params.get("arguments"), "arguments")
                         validate_json(args)
-                        out = worker.call(params.get("name"), args)
-                        result = {"content": [], "structuredContent": out, "isError": False}
+                        name = params.get("name")
+                        result = tool_reply(name, worker.call(name, args))
                     except InvalidInput as error:
                         result = {"isError": True, "content": [{"type": "text", "text": str(error)}]}
                 else:

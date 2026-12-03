@@ -53,6 +53,10 @@ class StudioLaneTest(unittest.TestCase):
         self.assertFalse(result["isError"])
         return result["structuredContent"]
 
+    def music(self, tool, *, keeper="arranger", **arguments):
+        return self.rpc("tools/call", name="lane_call", arguments={
+            "tool": tool, "caller": {"kind": "keeper", "name": keeper}, "arguments": arguments})
+
     def editor(self, op, **params):
         command = [NODE, str(COMPANION / "studio-command.mjs"), "--project-root", str(self.root)]
         proc = subprocess.run(command, input=json.dumps({"op": op, **params}), text=True, capture_output=True, check=True)
@@ -63,7 +67,9 @@ class StudioLaneTest(unittest.TestCase):
     def test_library_creation_note_revision_and_reopen(self):
         self.rpc("initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo={"name": "test", "version": "1"})
         tools = self.rpc("tools/list")["tools"]
-        self.assertEqual([tool["name"] for tool in tools], ["lane_observe", "lane_operator"])
+        self.assertEqual({tool["name"] for tool in tools}, {
+            "lane_observe", "lane_operator", "lane_call", "music_projects", "music_inspect",
+            "music_read_notes", "music_add_phrase", "music_edit_audio"})
         self.assertTrue(self.rpc("tools/call", name="lane_act", arguments={"action": {"kind": "create", "title": "hidden"}})["isError"])
         row = self.observe()["rows"][0]
         self.assertEqual(row["fields"]["total"], 0)
@@ -93,6 +99,93 @@ class StudioLaneTest(unittest.TestCase):
         self.assertEqual(original["parts"][0]["notes"], [{"pitch": 38, "tick": 80, "duration": 167, "velocity": 110}])
         self.assertEqual(self.act("inspect", project_id="../outside")["status"], "failed_before_effect")
 
+    def test_keeper_project_grant_is_scoped_to_the_host_caller_and_revocable(self):
+        shared = self.editor("new", title="Shared session")
+        private = self.editor("new", title="Unshared session")
+        target = {"project_id": shared["id"]}
+        self.assertEqual(self.music("music_projects")["structuredContent"]["result"]["items"], [])
+        self.assertTrue(self.music("music_inspect", **target)["isError"])
+        self.assertEqual(self.act("set_keeper_access", **target, keeper="arranger", enabled=True)["status"], "confirmed")
+        self.assertEqual(self.act("project_keepers", **target)["result"]["items"], ["arranger"])
+        self.assertEqual(self.music("music_projects")["structuredContent"]["result"]["items"], [shared["id"]])
+        self.assertEqual(self.music("music_inspect", **target)["structuredContent"]["result"]["title"], shared["title"])
+        self.assertEqual(self.observe()["rows"][0]["fields"], {"total": 2})
+
+        for args in ({"project_id": private["id"]}, {"project_id": "unknown"}):
+            denied = self.music("music_inspect", **args)
+            self.assertTrue(denied["isError"])
+            self.assertEqual(denied["structuredContent"]["result"]["code"], "forbidden")
+            self.assertNotIn(private["title"], json.dumps(denied))
+        self.assertTrue(self.music("music_inspect", **target, keeper="other",
+                                   caller={"kind": "keeper", "name": "arranger"})["isError"])
+        agent = self.rpc("tools/call", name="lane_call", arguments={
+            "tool": "music_inspect", "caller": {"kind": "agent", "name": "arranger"}, "arguments": target})
+        self.assertTrue(agent["isError"])
+        self.assertTrue(self.rpc("tools/call", name="music_inspect", arguments=target)["isError"])
+        self.assertTrue(self.music("music_inspect", **target, kind="list")["isError"])
+        self.assertTrue(self.music("set_keeper_access", **target, enabled=True)["isError"])
+        self.assertEqual(self.music("music_projects", keeper="other")["structuredContent"]["result"]["items"], [])
+        self.assertEqual(self.act("set_keeper_access", **target, keeper="arranger", enabled=False)["status"], "confirmed")
+        self.assertEqual(self.music("music_projects")["structuredContent"]["result"]["items"], [])
+        denied = self.music("music_add_phrase", **target, revision=shared["revision"],
+                            new_part={"name": "Bass", "program": 33},
+                            notes=[{"tick": 0, "duration": 360, "pitch": 40, "velocity": 85}])
+        self.assertTrue(denied["isError"])
+        self.assertEqual(self.editor("open", id=shared["id"])["revision"], shared["revision"])
+
+    def test_keeper_arranges_gp_score_and_editor_reopens_the_revision(self):
+        # The GP reader renders the score to MIDI. Exercise real track/channel
+        # projection and prove the added part is independent of the source.
+        make_score = r'''
+import * as alphaTab from '@coderline/alphatab'
+import { readScore } from './engine.mjs'
+const { score } = readScore(String.raw`\tempo 80 \track "Rhythm guitar" :4 0.6 r r r | 2.6 r r r`)
+process.stdout.write(Buffer.from(new alphaTab.exporter.Gp7Exporter().export(score)).toString('base64'))
+'''
+        gp = subprocess.run([NODE, "--input-type=module", "-e", make_score], cwd=COMPANION,
+                            capture_output=True, text=True, check=True).stdout
+        song = self.editor("import", name="rehearsal.gp", data=gp)
+        target = {"project_id": song["id"]}
+        self.assertEqual(self.act("set_keeper_access", **target, keeper="arranger", enabled=True)["status"], "confirmed")
+        inspected = self.music("music_inspect", **target)["structuredContent"]["result"]
+        backing = inspected["tracks"]["items"][0]
+        pinned = {**target, "revision": inspected["revision"]}
+        self.assertFalse(backing["editable"])
+        read = self.music("music_read_notes", **pinned, part_id=backing["id"])["structuredContent"]["result"]
+        first = read["notes"]["items"][0]
+        self.assertEqual((first["pitch"], first["tick"], first["tempo_bpm"]), (40, 0, 80))
+        self.assertEqual(first["meter"], {"numerator": 4, "denominator": 4})
+        self.assertNotIn(gp, json.dumps(read))
+
+        ppq = read["ppq"]
+        notes = [{"tick": 0, "duration": 3 * ppq // 4, "pitch": 40, "velocity": 85},
+                 {"tick": ppq, "duration": ppq // 3, "pitch": 43, "velocity": 80}]
+        self.assertTrue(self.music("music_add_phrase", **pinned, part_id=backing["id"], notes=notes)["isError"])
+        phrase = {**pinned, "new_part": {"name": "Bass", "program": 33}, "notes": notes}
+        saved = self.music("music_add_phrase", **phrase)
+        self.assertFalse(saved["isError"], saved)
+        receipt = saved["structuredContent"]["result"]
+        self.assertEqual(receipt["added_notes"], len(notes))
+        stale = self.music("music_add_phrase", **phrase)
+        self.assertTrue(stale["isError"])
+        self.assertEqual(stale["_meta"]["io.github.jeong-sik/masc.lane.failure"],
+                         {"class": "workflow_rejection", "effect": "proven_pre_effect"})
+        self.assertEqual(stale["structuredContent"]["result"]["code"], "conflict")
+
+        current = {**target, "revision": receipt["revision"], "part_id": receipt["part_id"]}
+        # The first note in this batch fits. Its sibling overlaps the existing
+        # bass note, so neither may become visible to the editor.
+        rejected = self.music("music_add_phrase", **current, notes=[{**notes[0], "tick": 4 * ppq}, notes[0]])
+        self.assertTrue(rejected["isError"])
+        roll = self.music("music_read_notes", **current, offset=1)["structuredContent"]["result"]["notes"]
+        self.assertEqual((roll["total"], [note["pitch"] for note in roll["items"]]), (2, [43]))
+        opened = self.editor("open", id=song["id"])
+        self.assertEqual(opened["revision"], receipt["revision"])
+        self.assertEqual(opened["parts"][0]["notes"], notes)
+        self.assertEqual(opened["parts"][0]["program"], 33)
+        self.assertNotIn(opened["parts"][0]["channel"], opened["tracks"][0]["channels"])
+        self.assertEqual(self.editor("export", id=song["id"], format="original")["data"], gp)
+
     def test_public_observation_omits_private_contents_on_failure(self):
         song = self.editor("new", title="Private project title")
         (self.root / ("studio-" + song["id"]) / "info.json").write_text("Private broken metadata")
@@ -109,13 +202,32 @@ class StudioLaneTest(unittest.TestCase):
         self.assertEqual(self.observe()["rows"][0]["fields"], {"total": 1})
         self.assertEqual(self.act("list")["result"]["items"][0]["title"], title)
 
-    def test_private_audio_edit_shares_revision_and_omits_sample_data(self):
+    def import_wav(self):
         source = io.BytesIO()
         with wave.open(source, "wb") as wav:
             wav.setparams((1, 2, 48000, 0, "NONE", ""))
             wav.writeframes(bytes(range(64)))
         encoded = base64.b64encode(source.getvalue()).decode()
-        song = self.editor("import", name="take.wav", data=encoded)
+        return encoded, self.editor("import", name="take.wav", data=encoded)
+
+    def test_keeper_wav_edit_is_visible_in_studio_and_preserves_the_recording(self):
+        encoded, song = self.import_wav()
+        target = {"project_id": song["id"]}
+        edit = dict(**target, revision=song["revision"], start_frame=4, end_frame=20,
+                    gain_db=-2.5, fade_in_frames=2, fade_out_frames=3)
+        self.assertTrue(self.music("music_edit_audio", **edit)["isError"])
+        self.assertEqual(self.act("set_keeper_access", **target, keeper="arranger", enabled=True)["status"], "confirmed")
+        applied = self.music("music_edit_audio", **edit)
+        self.assertFalse(applied["isError"])
+        audio = applied["structuredContent"]["result"]["audio"]
+        self.assertEqual((audio["edit"]["startFrame"], audio["edit"]["endFrame"]), (4, 20))
+        self.assertEqual(self.editor("open", id=song["id"])["audio"]["edit"], audio["edit"])
+        self.assertEqual(self.music("music_edit_audio", **edit)["structuredContent"]["result"]["code"], "conflict")
+        self.assertNotIn(encoded, json.dumps(applied))
+        self.assertEqual(self.editor("export", id=song["id"], format="original")["data"], encoded)
+
+    def test_private_audio_edit_shares_revision_and_omits_sample_data(self):
+        encoded, song = self.import_wav()
         before = self.act("inspect", project_id=song["id"])["result"]
         self.assertEqual(before["audio"]["frames"], 32)
         self.assertNotIn("peaks", before["audio"])

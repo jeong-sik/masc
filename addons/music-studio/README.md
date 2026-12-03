@@ -17,7 +17,7 @@ The second command installs a revisioned worker package under the selected works
 
 Check the applied `music-studio` installation and choose **Check observation** to read the library's project count. Use **Open Music Studio** to work on a song in the Dashboard, or select the Lane in the TUI. The native companion also opens local Guitar Pro, MIDI, DAWproject and Cubase CPR files.
 
-Project titles, track details and edits use the host's private operator port. An authenticated operator client sends a POST to `/api/v1/lane-addons/operator` with the exact active instance and incarnation from the installation. For example:
+Operators administer the library and project access through the host's private operator port. An authenticated operator client sends a POST to `/api/v1/lane-addons/operator` with the exact active instance and incarnation from the installation. For example:
 
 ```json
 {"mode":"invoke","instance_id":"<instance>","expected_incarnation":"<incarnation>","arguments":{"action":{"kind":"list"}}}
@@ -26,5 +26,29 @@ Project titles, track details and edits use the host's private operator port. An
 `list` returns a page of projects, `inspect` takes a `project_id` and returns track IDs and a save revision, and `create` takes a song title. `add_note` takes the project ID, that revision, a track ID (`part_id`), start and duration in project ticks, MIDI pitch (0–127) and velocity (1–127). The response reports whether the worker confirmed the operation. If another editor has saved since inspection, read the current revision before editing. If a write response is lost, inspect the library before repeating it.
 
 For a WAV project, `inspect` returns its sample rate, channels, original frame count and current edit. Use private `edit_audio` with `project_id`, `revision`, `start_frame` (inclusive), `end_frame` (exclusive), `gain_db`, `fade_in_frames` and `fade_out_frames`. The TUI and Dashboard render these settings against the original audio.
+
+## Arrange a song with a Keeper
+
+Save the project in Studio. In a Dashboard with **Keeper와 작업**, open that menu, enter the Keeper name (for example `music-sensei`) and choose **권한 주기**. The grant covers that Keeper and that saved project across Studio and TUI sessions. The same menu lists collaborators and lets you revoke access.
+
+The existing TUI operator command also works with the updated Add-on. Use the Music Lane's active instance ID and a project ID from the private `list` action:
+
+```text
+/addon operator <instance_id> {"action":{"kind":"set_keeper_access","project_id":"<project_id>","keeper":"music-sensei","enabled":true}}
+```
+
+Use `enabled:false` to revoke. The private action `project_keepers` takes a project ID and optional page offset. Existing projects start with an empty grant list. Public observation exposes only the library count.
+
+For example, ask the invited Keeper, “기타 트랙 첫 마디를 읽고 점8분음표를 써서 새 베이스 파트를 만들어줘.” It can use the following tools:
+
+| Tool | Operation |
+| --- | --- |
+| `music_projects` | List the project IDs shared with this Keeper, paging with `next_offset`. |
+| `music_inspect` | Find the current revision, track IDs, PPQ and initial tempo/meter, or WAV frame settings. |
+| `music_read_notes` | Read a page of notes from one track at that revision, including pitch, tick, duration, velocity, channel, tempo and meter. |
+| `music_add_phrase` | Save a batch of notes atomically in an editable part or a new melodic part. Supply either `part_id` or `new_part` with a name and zero-based General MIDI program. |
+| `music_edit_audio` | Save WAV clip range, gain and fades at the inspected revision. |
+
+Use a new part to arrange over a Guitar Pro score. At 480 PPQ a dotted eighth lasts 360 ticks and an eighth-note triplet lasts 160 ticks. After the Keeper saves, reopen the saved project in the editor to hear the arrangement and export MIDI. If a musician saved another change first, the Keeper receives a conflict and can reread the current version. After a lost write receipt, inspect the project before sending the phrase again.
 
 Disabling the Lane stops its worker. Songs stay in the workspace music library.

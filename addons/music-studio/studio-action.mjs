@@ -1,5 +1,6 @@
-// This private stdio bridge shares the installed editor's storage and CAS
-// writer. Its compact projection is also the boundary for musical source bytes.
+// The Lane worker shares the installed editor's storage and CAS writer.
+// Its compact projection is also the boundary for musical source bytes.
+import { randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -29,6 +30,11 @@ function page(items, offset, describe) {
   const next = offset + result.length
   return { total: items.length, offset, next_offset: next < items.length ? next : null, items: result }
 }
+function timingAt(doc, tick) {
+  const { bpm } = doc.tempos.findLast(event => event.tick <= tick)
+  const { numerator, denominator } = doc.meters.findLast(event => event.tick <= tick)
+  return { tempo_bpm: bpm, meter: { numerator, denominator } }
+}
 function project(doc, offset = 0) {
   if (doc.kind === 'audio') {
     const { sampleRate, channels, frames, edit } = doc.audio
@@ -40,7 +46,44 @@ function project(doc, offset = 0) {
   const targets = page(tracks, offset, track => ({ id: track.id, name: display(track.name), editable: track.editable,
     channel: track.channel, note_count: track.notes.length }))
   return { id: doc.id, title: display(doc.title), kind: doc.kind, revision: doc.revision,
-    ppq: doc.ppq, note_count: tracks.reduce((count, track) => count + track.notes.length, 0), tracks: targets }
+    ppq: doc.ppq, ...timingAt(doc, 0), note_count: tracks.reduce((count, track) => count + track.notes.length, 0), tracks: targets }
+}
+function readNotes(doc, action) {
+  const track = doc.parts.find(part => part.id === action.part_id) ?? doc.tracks.find(track => track.id === action.part_id)
+  if (!track) throw new Error('Choose a track ID from inspect')
+  const ordered = track.notes.toSorted((a, b) => a.tick - b.tick || a.pitch - b.pitch)
+  const notes = page(ordered, action.offset ?? 0, ({ tick, duration, pitch, velocity, channel }) => ({
+    tick, duration, pitch, velocity, channel: channel ?? track.channel, ...timingAt(doc, tick),
+  }))
+  return { id: doc.id, revision: doc.revision, part_id: track.id, ppq: doc.ppq, notes }
+}
+function noteFields({ tick, duration, pitch, velocity }) {
+  return { tick, duration, pitch, velocity }
+}
+function phraseDraft(doc, action) {
+  const notes = action.kind === 'add_note' ? [noteFields(action)] : action.notes.map(noteFields)
+  const save = { op: 'save', id: doc.id, revision: action.revision }
+  if (action.new_part) {
+    if (doc.kind === 'midi' && doc.id.startsWith('native-')) {
+      throw new Error('Save as a Studio project to add a MIDI part to this native MIDI file')
+    }
+    const used = new Set([...doc.parts, ...doc.tracks].flatMap(track => track.channels ?? [track.channel]))
+    const channel = Array.from({ length: 16 }, (_, i) => i).find(i => i !== 9 && !used.has(i))
+    if (channel === undefined) throw new Error('All melodic MIDI channels are in use')
+    const { name, program } = action.new_part
+    const part = { id: randomUUID(), name, program, channel, notes }
+    save.parts = [...doc.parts, part]
+    return { save, partId: part.id, count: notes.length }
+  }
+  const part = doc.parts.find(part => part.id === action.part_id)
+  if (part) {
+    save.parts = doc.parts.map(p => p === part ? { ...p, notes: [...p.notes, ...notes] } : p)
+  } else {
+    const track = doc.tracks.find(track => track.id === action.part_id)
+    if (!track || !['midi', 'dawproject'].includes(doc.kind)) throw new Error('Choose an editable track ID from inspect')
+    save.edits = notes.map(note => ({ kind: 'insert', track: track.index, channel: track.channel, ...note }))
+  }
+  return { save, partId: action.part_id, count: notes.length }
 }
 async function dispatch(action) {
   let writing = false
@@ -68,23 +111,17 @@ async function dispatch(action) {
       return { status: 'confirmed', result: project(await run({ op: 'save', id, revision: action.revision, audioEdit })) }
     }
     if (doc.kind === 'audio') throw new Error('MIDI notes require a MIDI track')
-    if (action.kind !== 'add_note') throw new Error('Unknown Studio action')
-    const part = doc.parts.find(p => p.id === action.part_id)
-    const note = { tick: action.tick, duration: action.duration, pitch: action.pitch, velocity: action.velocity }
-    const save = { op: 'save', id, revision: action.revision }
-    if (part) {
-      save.parts = doc.parts.map(p => p === part ? { ...p, notes: [...p.notes, note] } : p)
-    } else {
-      const track = doc.tracks.find(t => t.id === action.part_id)
-      if (!track || !['midi', 'dawproject'].includes(doc.kind)) throw new Error('Choose an editable track ID from inspect')
-      save.edits = [{ kind: 'insert', track: track.index, channel: track.channel, ...note }]
-    }
+    if (action.kind === 'read_notes') return { status: 'confirmed', result: readNotes(doc, action) }
+    if (!['add_note', 'add_phrase'].includes(action.kind)) throw new Error('Unknown Studio action')
+    const { save, partId, count } = phraseDraft(doc, action)
     // Draft validation exercises the same overlap/routing and native document
     // rules before entering the writer. A competing publish still loses CAS.
     await run({ ...save, op: 'open' })
     writing = true
     const saved = await run(save)
-    return { status: 'confirmed', result: project(saved) }
+    const result = action.kind === 'add_note' ? project(saved)
+      : { id, revision: saved.revision, part_id: partId, added_notes: count }
+    return { status: 'confirmed', result }
   } catch (error) {
     const code = error.studioCode ?? (error.code === 'ENOENT' ? 'missing' : error.code ? 'unavailable' : 'invalid')
     // A filesystem or process failure can occur after publication. Do not

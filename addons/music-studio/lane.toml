@@ -7,6 +7,11 @@ contributions = ["observe"]
 # The installer supplies the absolute interpreter, companion and project root.
 command = ["python3", "server.py"]
 
+[world.tools]
+invocation = "host_context"
+export = ["music_projects", "music_inspect", "music_read_notes", "music_add_phrase", "music_edit_audio"]
+hooks = ["validate_input"]
+
 [world.outputs.library]
 lanes = ["music/library"]
 

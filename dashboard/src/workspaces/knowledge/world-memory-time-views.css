@@ -486,7 +486,19 @@
   .wt-changes button { grid-template-columns: 4.4rem minmax(0, 1fr); }
   .wt-change-meta { grid-column: 2; }
   .wt-slices-stage { height: clamp(11rem, 58cqi, 15rem); }
-  .wt-slice-order { font-size: 19px; }
+  .wt-slice-order { font-size: 24px; }
+}
+
+@media (pointer: coarse) {
+  .wt-slice-controls :is(button, input),
+  .wt-slice-periods button,
+  .wt-slice-reading :is(.wc-link, .wc-entry-before summary),
+  .wt-slice-layout ~ .wt-evidence :is(.wt-changes button, .wt-pagination button) {
+    min-block-size: 2.75rem;
+  }
+
+  .wt-slice-periods button { align-items: center; }
+  .wt-slice-reading .wc-entry-before summary { align-content: center; }
 }
 
 @media (forced-colors: active) {

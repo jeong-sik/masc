@@ -14,20 +14,6 @@ MCP_LAST_TIME_TOTAL=""
 
 _HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-mcp_default_auth_token() {
-  # Contract harnesses use MCP_TOKEN as the canonical workspace-local token.
-  # MCP_AUTH_TOKEN and MASC_ADMIN_TOKEN are legacy aliases accepted only for
-  # older callers. Do not fall back to MASC_TOKEN: it can belong to a different
-  # base path and mask a broken bootstrap path.
-  if [[ -n "${MCP_TOKEN:-}" ]]; then
-    printf '%s' "$MCP_TOKEN"
-  elif [[ -n "${MCP_AUTH_TOKEN:-}" ]]; then
-    printf '%s' "$MCP_AUTH_TOKEN"
-  elif [[ -n "${MASC_ADMIN_TOKEN:-}" ]]; then
-    printf '%s' "$MASC_ADMIN_TOKEN"
-  fi
-}
-
 mcp_mktemp_file() {
   local prefix="$1"
   local suffix="${2:-}"

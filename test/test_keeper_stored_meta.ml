@@ -696,6 +696,55 @@ let asking_the_owners config name =
   Stored_meta.read config name ~read_file:(fun () -> Store.read_meta config name)
 ;;
 
+let test_persistent_profiles_preserve_discovery_and_canonical_files () =
+  with_workspace @@ fun ~clock:_ config ->
+  let directory =
+    Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path
+  in
+  mkdir_p directory;
+  let declare_file filename name mode =
+    write_file (Filename.concat directory (filename ^ ".toml"))
+      (Printf.sprintf "[keeper]\nname = %S\ninstructions = \"A fixture.\"\nactivation_mode = %S\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n" name mode)
+  in
+  let read_meta name =
+    match name with
+    | "unread" -> Error "synthetic unread meta"
+    | "route" | "route-z" -> Ok (Some (fixture_meta name))
+    | _ -> Ok None
+  in
+  let check label expected =
+    let snapshot, (names, unread) = Store.persistent_agent_names_with_profiles config ~read_meta in
+    let original_names, original_unread = Store.persistent_agent_names_with_unread config ~read_meta in
+    Alcotest.(check (list string)) (label ^ " names") expected names;
+    Alcotest.(check (list string)) (label ^ " canonical-file walk") original_names names;
+    Alcotest.(check bool) (label ^ " unread details") true (original_unread = unread);
+    Alcotest.(check (list string)) (label ^ " unread names") [ "unread" ]
+      (List.map (fun (r : Masc.Keeper_snapshot_unread.t) -> r.name) unread);
+    snapshot
+  in
+  List.iter (fun n -> declare_file n n "on_demand") [ "absent"; "route"; "route-z"; "unread" ];
+  let first = check "filename order" [ "route-z"; "route" ] in
+  let edit_during_read name =
+    if String.equal name "route-z" then declare_file name name "manual";
+    read_meta name
+  in
+  let _, (during, _) =
+    Store.persistent_agent_names_with_profiles config ~read_meta:edit_during_read
+  in
+  Alcotest.(check (list string)) "one scan keeps the profiles it observed"
+    [ "route-z"; "route" ] during;
+  ignore (check "next request reads the edit" [ "route" ]);
+  (match Masc.Keeper_types_profile.snapshot_profile_defaults first "route-z" with
+   | Ok defaults ->
+     Alcotest.(check bool) "earlier snapshot retains on-demand mode" true
+       (defaults.activation_mode = Some Masc.Keeper_activation_mode.On_demand)
+   | Error _ -> Alcotest.fail "the originally valid profile was refused");
+  declare_file "another" "route" "manual";
+  let ambiguous = check "canonical declaration still restores its owner" [ "route" ] in
+  Alcotest.(check bool) "fleet declaration still refuses duplicate claims" true
+    (Result.is_error (Masc.Keeper_types_profile.snapshot_keeper_declaration ambiguous "route"))
+;;
+
 (* With the Owners standing for the meta files the walk answers from them:
    its answer is the same with every file unreadable. Given the file read
    alone, as it read before, the same walk then names no Keeper. *)
@@ -1041,6 +1090,10 @@ let () =
             "the walk of owned Keepers needs no meta file"
             `Quick
             test_the_walk_of_owned_keepers_needs_no_meta_file
+        ; Alcotest.test_case
+            "the persistent profile scan preserves discovery and canonical file lookup"
+            `Quick
+            test_persistent_profiles_preserve_discovery_and_canonical_files
         ] )
     ; ( "the read-back is kept"
       , [ Alcotest.test_case

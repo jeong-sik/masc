@@ -728,6 +728,7 @@ let test_goal_reads_follow_task_commits () =
       |> member "status" |> to_string in
     let tree_status tree = goal_row tree |> member "tasks" |> task_status in
     let detail_status body = member "linked_tasks" body |> task_status in
+    let pulse_count body = goal_row body |> member "task_summary" |> member "total" |> to_int in
     Masc.Workspace_dataset_event.install_store_observers
       ~before_backlog_announce:Server_dashboard_http.invalidate_task_linked_goals ();
     Fun.protect ~finally:(fun () ->
@@ -737,7 +738,7 @@ let test_goal_reads_follow_task_commits () =
       check string "linked Task starts todo" "todo" (status body);
       path, status, tag) [work, tree_status; full, tree_status; detail, detail_status] in
     let pulse_tag, pulse_body = get pulse in
-    check int "Pulse starts with one link" 1 (goal_row pulse_body |> member "task_count" |> to_int);
+    check int "Pulse starts with one link" 1 (pulse_count pulse_body);
     (match Masc.Workspace.cancel_task_as_operator_r config ~operator_id:"operator" ~task_id:task.task_id
              ~reason:"fixture" () with Ok _ -> () | Error _ -> fail "Task cancel failed");
     List.iter (fun (path, status, tag) ->
@@ -746,7 +747,7 @@ let test_goal_reads_follow_task_commits () =
     (match Workspace_goal_index.unlink_task_from_goal_result config ~goal_id:goal.id ~task_id:task.task_id
      with Ok () -> () | Error _ -> fail "Goal link removal failed");
     let _, body = get ~headers:["if-none-match", pulse_tag] pulse in
-    check int "first Pulse read observes the link commit" 0 (goal_row body |> member "task_count" |> to_int);
+    check int "first Pulse read observes the link commit" 0 (pulse_count body);
     check (list string) "Work no longer includes the unlinked Task" []
       (goal_row (snd (get work)) |> member "tasks" |> to_list |> List.map (fun t -> t |> member "id" |> to_string)))
 

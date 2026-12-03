@@ -13,15 +13,7 @@ let canonical_json field value =
 ;;
 
 let validate_digest field value =
-  let rec lowercase_hex index =
-    if index = String.length value
-    then true
-    else
-      match value.[index] with
-      | '0' .. '9' | 'a' .. 'f' -> lowercase_hex (index + 1)
-      | _ -> false
-  in
-  if String.length value = 64 && lowercase_hex 0
+  if String_util.is_lowercase_sha256_hex value
   then Ok value
   else Error (Integrity_error (field ^ " is not lowercase SHA-256 hex"))
 ;;
@@ -105,16 +97,18 @@ let operation stmt =
           |> Result.map_error (fun detail -> Integrity_error detail))
       (Ok ()) ["started_at", started_at; "completed_at", completed_at] in
     let* state =
-      match state_name with
-      | "queued" -> Ok Operation.Queued
-      | "running" ->
+      let* name = Operation.State_name.of_wire state_name
+        |> Result.map_error (fun _ -> Integrity_error (Printf.sprintf "unknown state %S" state_name)) in
+      match name with
+      | Operation.State_name.Queued -> Ok Operation.Queued
+      | Operation.State_name.Running ->
         let* started_at = required_option "started_at" started_at in
         Ok (Operation.Running { started_at })
-      | "succeeded" ->
+      | Operation.State_name.Succeeded ->
         let* completed_at = required_option "completed_at" completed_at in
         let* outcome_ref = required_option "outcome_ref" outcome_ref in
         Ok (Operation.Succeeded { completed_at; outcome_ref })
-      | "failed" ->
+      | Operation.State_name.Failed ->
         let* completed_at = required_option "completed_at" completed_at in
         let* kind = required_option "failure_kind" failure_kind in
         let* kind =
@@ -127,10 +121,9 @@ let operation stmt =
              { completed_at
              ; failure = { kind; detail; outcome_ref }
              })
-      | "cancelled" ->
+      | Operation.State_name.Cancelled ->
         let* completed_at = required_option "completed_at" completed_at in
         Ok (Operation.Cancelled { completed_at })
-      | value -> Error (Integrity_error (Printf.sprintf "unknown state %S" value))
     in
     Ok
       { Operation.operation_id

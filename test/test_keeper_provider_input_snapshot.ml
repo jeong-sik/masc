@@ -67,7 +67,7 @@ let tool =
     (fun _ -> Ok { Agent_core.Types.content = "ok"; content_blocks = None; _meta = None })
 ;;
 
-let capture_for ?reply_request_node_id config keeper absolute_turn =
+let capture_for ?reply_request_node_id ?(messages = [ message ]) config keeper absolute_turn =
   Snapshot.write_best_effort
     ~config
     ~keeper
@@ -79,7 +79,7 @@ let capture_for ?reply_request_node_id config keeper absolute_turn =
     ~automatic_world_recall:None
     ~wire
     ~system_prompt:"exact system prompt"
-    ~messages:[ message ]
+    ~messages
     ~tools:[ tool ]
 ;;
 
@@ -157,9 +157,21 @@ let test_exact_turn_round_trip () =
       (Ids.Turn_ref.to_string manifest.mf_snapshot.turn_ref);
     check string "wire provider" "openai-compatible" manifest.mf_snapshot.wire.provider;
     check int "wire bytes" 8192 manifest.mf_snapshot.wire.body_bytes;
+    let manifest_origin json =
+      let open Yojson.Safe.Util in
+      json |> member "parts" |> index 1 |> member "origin"
+    in
+    check bool "the original manifest shape is the default" true
+      (manifest_origin (Snapshot.manifest_to_json manifest) = `Null);
+    check bool "an opted-in reader sees the recorded origin" true
+      (manifest_origin (Snapshot.manifest_to_json ~include_message_origin:true manifest)
+       = `String "conversation");
     (match manifest.mf_parts with
      | [ { part_index = 0; part_kind = Snapshot.System_prompt; _ }
-       ; { part_index = 1; part_kind = Snapshot.Message { role = "user" }; _ }
+       ; { part_index = 1
+         ; part_kind = Snapshot.Message { role = "user"; origin = Some Conversation }
+         ; _
+         }
        ; { part_index = 2; part_kind = Snapshot.Tool_schema { name = "masc_status" }; _ }
        ] -> ()
      | parts -> failf "expected prompt, message, schema; got %d parts" (List.length parts));
@@ -180,6 +192,12 @@ let test_exact_turn_round_trip () =
      | Error error -> failf "%s" (Snapshot.read_error_to_string error));
     match read_part config 7 1 with
     | Ok content ->
+      let part_origin json = Yojson.Safe.Util.(json |> member "part" |> member "origin") in
+      check bool "the original part shape is the default" true
+        (part_origin (Snapshot.part_content_to_json content) = `Null);
+      check bool "an opted-in exact part reports the same origin" true
+        (part_origin (Snapshot.part_content_to_json ~include_message_origin:true content)
+         = `String "conversation");
       check bool
         "message bytes are the serialised message"
         true
@@ -225,6 +243,20 @@ let test_exact_snapshot_field_sets () =
       (fun value -> replace "system_prompt" value snapshot);
     check_object "message" (first "messages")
       (fun value -> replace "messages" (`List [value]) snapshot);
+    let message_fields = fields (first "messages") in
+    let with_message fields = replace "messages" (`List [ `Assoc fields ]) snapshot in
+    let read_message_origin snapshot =
+      snapshot |> fields |> List.assoc "messages" |> Yojson.Safe.Util.to_list
+      |> List.hd |> fields |> List.assoc_opt "origin"
+    in
+    (match Snapshot.of_json (with_message (List.remove_assoc "origin" message_fields)) with
+     | Ok row ->
+       check bool "an old snapshot has no inferred origin" true
+         (Option.is_none (read_message_origin (Snapshot.to_json row)))
+     | Error reason -> failf "legacy snapshot was refused: %s" reason);
+    let unknown_origin = replace "origin" (`String "invented") (first "messages") in
+    check bool "an unknown recorded origin is refused" true
+      (Result.is_error (Snapshot.of_json (replace "messages" (`List [ unknown_origin ]) snapshot)));
     check_object "tool schema" (first "tool_schemas")
       (fun value -> replace "tool_schemas" (`List [value]) snapshot))
 ;;
@@ -283,12 +315,30 @@ let test_shared_pool_and_nested_worker_round_trip () =
    still listed, and only reading a part reports the absent blob. *)
 let test_the_list_reads_no_blob () =
   with_workspace (fun config ->
-    write config 7;
+    let runtime_message =
+      Agent_core.Types.make_message
+        ~origin:System_context
+        ~role:User
+        [ Agent_core.Types.text_block "runtime context" ]
+    in
+    ignore (capture_for ~messages:[ message; runtime_message ] config keeper 7);
     let store = Tool_blob_store.create ~base_path:config.base_path in
     List.iter
       (fun sha256 -> Sys.remove (blob_path store sha256))
       (Tool_blob_store.list_all store);
-    check int "parts listed" 3 (List.length (read config 7).mf_parts);
+    (match (read config 7).mf_parts with
+     | [ { part_kind = Snapshot.System_prompt; _ }
+       ; { part_index = 1
+         ; part_kind = Snapshot.Message { role = "user"; origin = Some Conversation }
+         ; _
+         }
+       ; { part_index = 2
+         ; part_kind = Snapshot.Message { role = "user"; origin = Some System_context }
+         ; _
+         }
+       ; { part_kind = Snapshot.Tool_schema _; _ }
+       ] -> ()
+     | _ -> fail "manifest should retain different origins for the same role without opening blobs");
     match read_part config 7 0 with
     | Error (Snapshot.Artifact_missing _) -> ()
     | Error error ->

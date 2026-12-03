@@ -39,7 +39,7 @@ const SEARCH_SCOPES = {
 
 const SEARCH_MATCH_REASONS = {
   unfiltered: '검색어 없이 저장 순서로 조회',
-  whole_query: '검색 문구 전체 일치',
+  whole_query: '검색 문구 전체 포함',
   query_terms: '검색어 일부 일치',
 } as const
 

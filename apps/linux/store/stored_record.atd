@@ -1,0 +1,8 @@
+(* One record of Operation_store on disk: Chat_operation.record as JSON.
+   body is the first POST's request body, kept as text. *)
+type stored_record = {
+  keeper : string;
+  request_id : string;
+  body : string;
+  accepted : bool;
+}

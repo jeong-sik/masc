@@ -127,7 +127,7 @@ let run_server ~sw ~runtime_sw ~env ~address ~port ~judged ~input_base_path ~on_
 (** CLI options *)
 let port_argument =
   Arg.(value & opt (some int) None & info ["p"; "port"] ~docv:"PORT"
-    ~doc:"HTTP port resolution order (explicit flag, MASC_HTTP_PORT, saved workspace port, then default).")
+    ~doc:"HTTP port resolution order (explicit flag, MASC_HTTP_PORT, saved workspace port, then the default port).")
 
 let host =
   let default = Env_config.masc_host () in
@@ -182,9 +182,12 @@ let selected_base_path requested =
 let resolve_connection_port requested cli =
   Workspace_connection.resolve ~base_path:(selected_base_path requested) ~cli
     ~environment:(Env_config_core.raw_value_opt Env_config_core.http_port_env_key)
-let port = Term.(ret (const (fun requested cli -> match resolve_connection_port requested cli with
+(* A port flag resolved in [Workspace_connection.resolve]'s order, so every
+   command that names a port finds the same server. *)
+let resolved_port argument = Term.(ret (const (fun requested cli -> match resolve_connection_port requested cli with
   | Ok value -> `Ok (Workspace_connection.to_int value)
-  | Error error -> `Error (false, Workspace_connection.error_message error)) $ run_base_path $ port_argument))
+  | Error error -> `Error (false, Workspace_connection.error_message error)) $ run_base_path $ argument))
+let port = resolved_port port_argument
 
 (* The spellings of the [masc start] flags a terminal's supervisor hands on
    to the server it starts (RFC-0470 §4.2). *)
@@ -2460,15 +2463,9 @@ let keeper_create_activation_mode =
        & info ["activation-mode"] ~docv:"MODE"
            ~doc:"Activation: manual, on_demand, or autonomous.")
 
-(* This command's own [--host] and [--port], not the server's. The shared
-   terms are [masc serve]'s bind address, and they render in this command's
-   [--help] as "Port to listen on" and "Host/IP to bind" -- true of the
-   server, false of a client, and an operator reading them as the scope of the
-   request is told the wrong thing by the help text itself. The defaults are
-   unchanged: the workspace's own server is the one this command usually
-   means. What decides which server is reached is these two terms alone --
-   [--base-path] only says where to look for the credential, and the manpage
-   now says so. *)
+(* These options name the request target. The workspace named by [--base-path]
+   supplies the local-operator credential and the saved port when the command
+   resolves its target through the workspace configuration. *)
 let keeper_create_host =
   let doc =
     "Loopback host of the running masc server this declaration is sent to \
@@ -2484,12 +2481,11 @@ let keeper_create_host =
 let keeper_create_port =
   let doc =
     "Port of the running masc server this declaration is sent to. This is a \
-     request target, not a port to listen on."
+     request target, not a port to listen on. Without it, the port is found \
+     as every other command finds it: MASC_HTTP_PORT, the workspace's saved \
+     port, then the default port."
   in
-  Arg.(
-    value
-    & opt int (Env_config_core.masc_http_port_int ())
-    & info [ "p"; "port" ] ~docv:"PORT" ~doc)
+  resolved_port Arg.(value & opt (some int) None & info [ "p"; "port" ] ~docv:"PORT" ~doc)
 
 let keeper_create_edit =
   let doc =
@@ -2739,13 +2735,12 @@ let keeper_create_cmd =
          inside the same call, and a create answers only once its keepalive \
          lane is running."
     ; `P
-        "--host and --port choose that server, and --host must be a loopback \
-         address (127.0.0.1, localhost, or ::1). --base-path does not choose \
-         the server: it locates the workspace's local-operator Admin \
-         credential under <base_path>/.masc/auth/local-operator.{session,key}. \
-         Scoping a create to a scratch workspace means pointing --host/--port \
-         at that workspace's loopback server and --base-path at its workspace \
-         directory."
+        "--host must be a loopback address (127.0.0.1, localhost, or ::1). \
+         --base-path selects the workspace whose local-operator Admin credential \
+         is under <base_path>/.masc/auth/local-operator.{session,key}. \
+         Without --port, the target port comes from MASC_HTTP_PORT, then the \
+         selected workspace's saved port, then the default port. Use --base-path \
+         for a scratch workspace and pass --port to select its server explicitly."
     ; `P
         "Operator Keeper creation requires an active Admin browser session. \
          This command authenticates strictly through the loopback \

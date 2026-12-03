@@ -309,6 +309,59 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     })
   })
 
+  it('only reads direct-request history after the user chooses two Keepers and opens the private view', async () => {
+    stubWorldFlowCanvas()
+    const privateReads = vi.fn()
+    const claims = ['atlas', 'bert', 'cedar'].map((keeper) => ({
+      claim_id: keeper, claim: `Public claim from ${keeper}`, category: 'fact',
+      stage: 'canonical', supporting_keepers: [keeper],
+    }))
+    const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_796_200_000 }
+    globalThis.fetch = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input), window.location.origin)
+      const receiver = url.pathname.match(/^\/api\/v1\/keepers\/([^/]+)\/chat\/direct-requests$/u)?.[1]
+      if (receiver) {
+        const peer = url.searchParams.get('peer')
+        privateReads(receiver, peer)
+        return jsonResponse({ schema: 'masc.keeper_direct_requests.v1', receiver, peer, next_cursor: null,
+          requests: [{ operation_id: `from-${peer}-to-${receiver}`, state: 'Running', created_at: 1_796_200_000, settled_at: null }],
+        })
+      }
+      if (url.pathname === '/api/v1/memory/world') {
+        return jsonResponse({ ...envelope, data: { source: 'world_memory_db', ledger_state: 'available', claims } })
+      }
+      return jsonResponse({ ...envelope, data: { range: { window: url.searchParams.get('window') }, revisions: [] } })
+    })
+
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const view = within(container)
+    fireEvent.click(await view.findByRole('tab', { name: '관계도' }))
+    fireEvent.click(await view.findByRole('button', { name: '두 Keeper 비교' }))
+    const comparison = within(await view.findByRole('region', { name: '두 Keeper 비교' }))
+    const chooseKeeper = (label: string, keeper: string) => {
+      const select = comparison.getByRole<HTMLSelectElement>('combobox', { name: label })
+      select.value = keeper
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    chooseKeeper('첫 번째 Keeper', 'atlas')
+    expect(comparison.queryByRole('button', { name: '직접 요청' })).toBeNull()
+    chooseKeeper('두 번째 Keeper', 'bert')
+    expect(privateReads).not.toHaveBeenCalled()
+    fireEvent.click(await comparison.findByRole('button', { name: '직접 요청' }))
+    await comparison.findByText('처리 중')
+    expect(privateReads).toHaveBeenCalledExactlyOnceWith('bert', 'atlas')
+    expect(comparison.queryByText('Public claim from atlas')).toBeNull()
+
+    chooseKeeper('두 번째 Keeper', 'cedar')
+    await vi.waitFor(() => expect(comparison.queryByRole('region', { name: '두 Keeper의 비공개 직접 요청' })).toBeNull())
+    expect(privateReads).toHaveBeenCalledTimes(1)
+    fireEvent.click(await comparison.findByRole('button', { name: '직접 요청' }))
+    await comparison.findByText('처리 중')
+    expect(privateReads.mock.calls).toEqual([['bert', 'atlas'], ['cedar', 'atlas']])
+    bumpSessionEpoch()
+    await vi.waitFor(() => expect(view.queryByRole('region', { name: '두 Keeper의 비공개 직접 요청' })).toBeNull())
+  })
+
   it('recovers a selected relation from dated history and follows current public visibility during refresh', async () => {
     stubWorldFlowCanvas()
     const claims = [
@@ -354,7 +407,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       const view = within(container)
       fireEvent.click(await view.findByRole('tab', { name: '관계도' }))
       fireEvent.click(await view.findByRole('button', { name: '두 Keeper 비교' }))
-      const comparison = within(await view.findByRole('region', { name: '두 Keeper의 공개 기억 비교' }))
+      const comparison = within(await view.findByRole('region', { name: '두 Keeper 비교' }))
       const chooseKeeper = (name: string, id: string) => {
         const select = comparison.getByRole<HTMLSelectElement>('combobox', { name })
         select.value = id
@@ -579,7 +632,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const openComparison = [...container.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.trim() === '두 Keeper 비교')!
     openComparison.click()
-    const comparison = () => container.querySelector('[aria-label="두 Keeper의 공개 기억 비교"]')
+    const comparison = () => container.querySelector('section[aria-label="두 Keeper 비교"]')
     await vi.waitFor(() => expect(comparison()).not.toBeNull())
     const choose = (index: number, value: string) => {
       const select = comparison()!.querySelectorAll<HTMLSelectElement>('select')[index]!

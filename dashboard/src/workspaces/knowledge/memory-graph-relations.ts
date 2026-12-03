@@ -14,19 +14,25 @@ export function GraphPageControls({ label, count, page, pageSize, onPage }: {
   readonly pageSize: number
   readonly onPage: (page: number) => void
 }) {
+  const [hasFocus, setHasFocus] = useState(false)
   const lastPage = Math.ceil(count / pageSize) - 1
-  if (lastPage < 1) return null
+  if (lastPage < 1 && !hasFocus) return null
 
   const pageButton = (text: string, target: number) => {
     const disabled = target === page || target < 0 || target > lastPage
-    return html`<button type="button" class="mg-zoom-btn" aria-disabled=${disabled} onClick=${() => {
+    return html`<button type="button" class="mg-zoom-btn" aria-disabled=${disabled} tabIndex=${lastPage < 1 ? -1 : undefined} onClick=${() => {
       if (!disabled) onPage(target)
     }}>${text}</button>`
   }
-  const start = page * pageSize + 1
+  const start = count === 0 ? 0 : page * pageSize + 1
   const end = Math.min((page + 1) * pageSize, count)
   return html`
-    <nav class="mg-tree-pages" aria-label=${label}>
+    <nav class="mg-tree-pages" aria-label=${label}
+      onFocusIn=${() => setHasFocus(true)}
+      onFocusOut=${(event: FocusEvent) => {
+        const next = event.relatedTarget
+        setHasFocus(next instanceof Node && (event.currentTarget as HTMLElement).contains(next))
+      }}>
       <span>${pageButton('처음', 0)} ${pageButton('이전', page - 1)}</span>
       <span role="status">${NUMBER.format(start)}–${NUMBER.format(end)} / ${NUMBER.format(count)}</span>
       <span>${pageButton('다음', page + 1)} ${pageButton('마지막', lastPage)}</span>

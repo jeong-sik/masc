@@ -11,6 +11,7 @@ let read_failure : Masc_desktop_net.Server_reads.failure -> string = function
   | No_answer why -> Printf.sprintf "서버에서 읽지 못했어요. %s." (interruption why)
   | Refused status -> Printf.sprintf "서버가 읽기를 거절했어요(HTTP %d)." status
   | Unreadable message -> Printf.sprintf "서버 답을 읽지 못했어요: %s" message
+  | Raised message -> Printf.sprintf "앱 안에서 오류가 나서 읽지 못했어요(앱의 결함이에요): %s" message
 
 let ending : Chat_operation.ending -> string = function
   | Finished -> "답이 끝났어요."

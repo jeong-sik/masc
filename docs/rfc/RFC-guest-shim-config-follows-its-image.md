@@ -113,11 +113,12 @@ read_roots = ["/home/opam/.opam"]
 
 ### D3. 호스트는 이미지마다 설정 디렉터리를 하나씩 쓴다
 
-- 서버가 시작할 때 카탈로그의 이름마다 `<shim 디렉터리>/images/<name>/masc-exec-shim.conf` 를 쓴다. 카탈로그 이름은 소문자·숫자·`-` 라 그대로 디렉터리 이름이 된다.
+- 서버가 시작할 때 카탈로그의 이름마다 `<base>/.masc/microvm/shim-config/<name>/masc-exec-shim.conf` 를 쓴다. 카탈로그 이름은 소문자·숫자·`-` 라 그대로 디렉터리 이름이 된다.
+  - shim 디렉터리(`<base>/.masc/microvm/shim`) 안에 두지 않는다. 그 디렉터리는 통째로 모든 guest 의 `/opt/masc-exec-shim` 에 붙는다(`keeper_sandbox_microvm_shim.ml:88-93`). 안에 두면 guest 가 `/opt/masc-exec-shim/images/` 에서 다른 이미지의 설정을 본다.
 - 지금 파일 하나에 하는 일을 파일마다 한다. 복구 lane, 소유자·권한 검사, sync 다(`keeper_microvm_shim_readiness.ml:203-324`).
   - lane owner 와 대상 leaf, `initialization` 기록, `recovery_required` 도 파일마다 둔다(`:179-185`, `:212`, `:217`).
   - `initialize` 의 충돌 검사(`Initialization_conflict`, `:371`)는 payload path 하나 대신 이미지별 설정 전체를 비교한다.
-- `verify` 와 `ensure_config` 는 모든 이미지의 파일을 본다(`:451-483`). 하나라도 정본이 아니면 모든 guest 가 거절된다.
+- `verify` 와 `ensure_config` 는 모든 이미지의 파일을 본다(`:451-483`). 하나라도 정본이 아니면 모든 guest 가 거절된다. 거절 문구에는 그 이미지 이름이 든다.
   - 이유: 파일들은 한 카탈로그에서 같이 쓰인다. 정본이 아닌 파일은 서버 밖에서 누가 디렉터리를 바꿨다는 뜻이고, 운영자가 봐야 한다.
   - 이미지별로 보려면 호출자가 guest 의 이미지를 알아야 한다. `ensure_config` 는 지금 base path 만 받는다(`lib/keeper/keeper_sandbox_remote_lane.ml:244`). D4 는 그 정보를 요구하지 않으려고 고른 길이다.
   - 단점: 한 이미지의 파일 문제로 다른 이미지의 guest 도 멈춘다.
@@ -125,7 +126,7 @@ read_roots = ["/home/opam/.opam"]
 
 ### D4. guest 는 부팅 때 자기 이미지의 설정 디렉터리를 붙인다
 
-- 부팅 plan 이 `<shim 디렉터리>/images/<name>` 을 guest 의 `/opt/masc-exec-shim-config` 에 읽기 전용으로 붙인다. 이름은 그 부팅이 푼 `sandbox_image` 다(`lib/keeper/keeper_sandbox_factory.ml:54-60`).
+- 부팅 plan 이 `shim-config/<name>` 을 guest 의 `/opt/masc-exec-shim-config` 에 읽기 전용으로 붙인다. 이름은 그 부팅이 푼 `sandbox_image` 다(`lib/keeper/keeper_sandbox_factory.ml:54-60`).
 - `MASC_EXEC_SHIM_CONFIG` 는 모든 guest 에서 `/opt/masc-exec-shim-config/masc-exec-shim.conf` 하나다.
   - endpoint 는 guest 의 이미지를 몰라도 된다. boot record 가 없는 attached endpoint 도, 나중에 다시 쓰는 exec prefix 도 그 guest 가 붙인 설정을 읽는다.
   - 요청마다 meta 를 다시 읽지 않는다. meta 로 이미지를 짐작하면 `ocaml` guest 가 `base` 설정을 읽을 수 있다(§4 (v)).
@@ -200,13 +201,13 @@ keeper-lsp-runs-inside-the-sandbox RFC 가 같은 질문에서 견준 넷과, �
      - 호스트 파일의 `path` 는 `Unknown_key` 다. 승격된 build 와 orphan build 가 있는 호스트 파일은 지금처럼 읽힌다.
   2. shim parser: shipped 카탈로그의 이미지마다 호스트가 쓸 설정을 `Exec_shim.parse_config` 가 받는다. 읽힌 `read_roots` 는 `base` 가 `[]`, `ocaml` 이 `["/home/opam/.opam"]` 이다.
   3. 부팅 plan
-     - `base` Keeper 의 plan 은 `images/base` 를 `/opt/masc-exec-shim-config` 에 붙인다.
-     - `ocaml` Keeper 는 `images/ocaml` 을 붙인다.
+     - `base` Keeper 의 plan 은 `shim-config/base` 를 `/opt/masc-exec-shim-config` 에 붙인다.
+     - `ocaml` Keeper 는 `shim-config/ocaml` 을 붙인다.
      - 두 plan 의 `MASC_EXEC_SHIM_CONFIG` 는 같은 값이다.
   4. readiness
      - 시작하면 이미지마다 파일이 하나씩 생긴다.
      - 한 이미지의 파일이 정본이 아니면 `verify` 가 거절한다.
-- 변이 확인: plan 이 이미지와 상관없이 `images/ocaml` 을 붙이게 바꾸면 3 이 실패해야 한다. writer 가 이미지와 상관없이 `ocaml` 의 값을 쓰게 바꾸면 2 가 실패해야 한다.
+- 변이 확인: plan 이 이미지와 상관없이 `shim-config/ocaml` 을 붙이게 바꾸면 3 이 실패해야 한다. writer 가 이미지와 상관없이 `ocaml` 의 값을 쓰게 바꾸면 2 가 실패해야 한다.
 - 운영 확인은 배포 뒤 사용자가 한다. §2 의 끝 조건 셋이다.
 
 ## 7. 남은 질문

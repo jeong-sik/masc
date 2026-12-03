@@ -450,11 +450,14 @@ let missing_admission_map_has_no_occurrence_identity () =
       check bool "unknown metadata does not block the tool" true !ran)
 
 (* #52969: the [runtime_execution_terminal] rows one capture emitted. *)
-let terminal_rows ~since_seq observation_id =
+let observation_rows ~since_seq observation_id event =
   Log.Ring.recent ~since_seq ~module_filter:"Telemetry" ~order:`Oldest_first ()
   |> List.filter (fun (row : Log.Ring.entry) ->
-    Yojson.Safe.Util.member "event" row.details = `String "runtime_execution_terminal"
+    Yojson.Safe.Util.member "event" row.details = `String event
     && Yojson.Safe.Util.member "observation_id" row.details = `String observation_id)
+
+let terminal_rows ~since_seq observation_id =
+  observation_rows ~since_seq observation_id "runtime_execution_terminal"
 
 let row_field key (row : Log.Ring.entry) = Yojson.Safe.Util.member key row.details
 
@@ -551,7 +554,16 @@ let sequential_requests_close_their_own_attempts () =
   Log.set_level Log.Info;
   let since_seq = (Log.Ring.bounds ()).total - 1 in
   let config = fixture_config ~name:"sequential-attempts" "http://127.0.0.1:9" in
-  let capture = Runtime_agent.execution_capture config in
+  let sample : Runtime_observation.sample_turn =
+    { run_id = "019b0000-0000-7000-8000-000000000008"; sample_index = 2; turn = 7 } in
+  let capture = Runtime_agent.execution_capture ~sample_turn:sample config in
+  let observation_id, opened = Runtime_agent.execution_progress capture in
+  check int "no transport entered yet" 0 opened;
+  let check_sample row =
+    check bool "the attempt identifies its sample and turn" true
+      (row_field "sample_run_id" row = `String sample.run_id
+       && row_field "sample_index" row = `Int sample.sample_index
+       && row_field "sample_turn" row = `Int sample.turn) in
   let response : Agent_core.Types.api_response =
     { id = "reply-1"; model = model_id; unreadable_tool_uses = []; stop_reason = EndTurn
     ; usage = None; content = [ Agent_core.Types.Text answer ]; telemetry = None } in
@@ -561,6 +573,13 @@ let sequential_requests_close_their_own_attempts () =
     (Llm_provider.Llm_transport.custom
        { complete_sync = (fun _ ->
            incr calls;
+           let id, count = Runtime_agent.execution_progress capture in
+           check string "original observation" observation_id id;
+           check int "entered transport count" !calls count;
+           let started = observation_rows ~since_seq id "runtime_sample_transport_started" in
+           check (list int) "starts existed on entry" (List.init count Fun.id)
+             (List.map (fun row -> Yojson.Safe.Util.to_int (row_field "attempt_index" row)) started);
+           List.iter check_sample started;
            (match !calls with
             | 1 -> Eio.Promise.resolve enter_first (); Eio.Fiber.await_cancel ()
             | _ -> ());
@@ -587,7 +606,9 @@ let sequential_requests_close_their_own_attempts () =
          (returned.attempt_index = 1 && Option.is_none returned.error
           && Option.is_some returned.latency_ms)
      | attempts -> failf "two requests, %d attempts" (List.length attempts));
-    let rows = terminal_rows ~since_seq runtime_observation.observation_id in
+    check string "run kept its capture" observation_id runtime_observation.observation_id;
+    let rows = terminal_rows ~since_seq observation_id in
+    List.iter check_sample rows;
     check bool "one terminal per request, in request order" true
       (List.map (fun row -> row_field "attempt_index" row, row_field "outcome" row) rows
        = [ `Int 0, `String "cancelled"; `Int 1, `String "success" ])

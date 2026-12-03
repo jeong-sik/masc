@@ -24,9 +24,13 @@ let sample ~emit ~sw ~net ~scenario ~run_id ~sample_index ~runtime_id ~catalogue
     emit (`Assoc (("run_id", `String run_id) :: ("sample_index", `Int sample_index) :: ("runtime_id", `String runtime_id)
           :: ("status", `String status) :: fields))
   in
-  let failure ?turn kind detail =
+  let execution_fields capture =
+    let observation_id, attempts = Runtime_agent.execution_progress capture in
+    [ "observation_id", `String observation_id; "transport_attempt_count", `Int attempts ] in
+  let failure ?turn ?capture kind detail =
     report "failed"
       ([ "failure_kind", `String kind; "detail", `String detail ]
+       @ Option.fold ~none:[] ~some:execution_fields capture
        @ (match turn with None -> [] | Some index -> [ "turn", `Int index ]));
     false
   in
@@ -64,24 +68,26 @@ let sample ~emit ~sw ~net ~scenario ~run_id ~sample_index ~runtime_id ~catalogue
                     failure ~turn:index "runtime_changed" "The published runtime changed before this turn was sent."
                 | prompt :: rest ->
                     let failure = failure ~turn:index in
-                    report "started" [ "turn", `Int index; "prompt", `String prompt ];
-                    match Runtime_agent.run ~sw ~net
-                            ~config:{ config with initial_messages = history }
-                            ~execution_capture:(Runtime_agent.execution_capture config)
-                            prompt
-                          |> Result.map_error Runtime_agent.run_failure_error with
-                    | Error err -> failure "agent_core" (Agent_core.Error.to_string err)
+                    let capture = Runtime_agent.execution_capture
+                        ~sample_turn:{ run_id; sample_index; turn = index } config in
+                    let observation_id, _ = Runtime_agent.execution_progress capture in
+                    report "started" [ "turn", `Int index; "prompt", `String prompt;
+                                       "observation_id", `String observation_id ];
+                    match Runtime_agent.run ~sw ~net ~execution_capture:capture
+                            ~config:{ config with initial_messages = history } prompt with
+                    | Error err ->
+                        failure ~capture "agent_core" (Agent_core.Error.to_string (Runtime_agent.run_failure_error err))
                     | Ok result ->
                         let response = result.response in
                         report "response"
-                          [ "turn", `Int index
+                          ([ "turn", `Int index
                           ; "response_id", `String response.id
                           ; "model", `String response.model
                           ; "stop_reason", `String (T.stop_reason_to_string response.stop_reason)
                           ; "usage", nullable T.api_usage_to_yojson response.usage
                           ; "telemetry", nullable T.inference_telemetry_to_yojson response.telemetry
                           ; "output", `String (T.text_of_response response)
-                          ];
+                          ] @ execution_fields capture);
                         (match result.stop_reason, response.stop_reason with
                          | Runtime_agent.Completed _, (T.EndTurn | T.StopSequence) ->
                              (match T.assistant_message_of_response response with

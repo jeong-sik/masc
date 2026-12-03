@@ -160,6 +160,22 @@ configuration path or revision under that ID returns a conflict. A submission
 with `--request-id` requires the workspace server. A fresh ID starts a new
 sample and can incur another provider charge.
 
+## Trace one token sample to its transport attempts
+
+Each `started` sample row identifies the turn by `run_id`, `sample_index`, and
+`turn`, and includes its `observation_id`. The corresponding `response` or
+Agent Core `failed` row reports how many times that turn entered the provider
+transport in `transport_attempt_count`. A run that fails inside Agent Core
+before reaching the transport reports zero. Errors before the sampler starts a
+turn have no capture.
+
+When Telemetry info logging is enabled, `runtime_sample_transport_started` and
+`runtime_execution_terminal` entries carry `sample_run_id`, `sample_index`,
+`sample_turn`, `observation_id`, and `attempt_index`. The indexes start at
+zero for each observation. A terminal carries the transport outcome and its
+observed elapsed time. Provider acceptance and billing require evidence from
+the provider. The response's `usage` still belongs to the reported response.
+
 ## Several accounts of one catalog provider
 
 Give each account its own `[providers.<id>]` table and credential, and name

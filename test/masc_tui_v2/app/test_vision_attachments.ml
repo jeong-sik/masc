@@ -1367,10 +1367,11 @@ let test_slash_and_mention_preserve_attachments () =
 (* --- 11. P2-1 & P2-2: Block submit while uploading + preserve board attachments on failure --- *)
 
 let board_submission_id cmds =
-  match Cmd.flatten cmds with
-  | [ Cmd.Http_post { req = Cmd.Post_board_create { modal_submission_id; _ }; _ } ] ->
-      modal_submission_id
-  | _ -> fail "expected one Board POST"
+  (match Cmd.flatten cmds with
+   | [ Cmd.Http_post { req = Cmd.Post_board_create { modal_submission_id; _ }; _ } ] ->
+       modal_submission_id
+   | _ -> fail "expected one Board POST")
+  [@warning "-4"]
 
 let board_reply (m : Model.t) modal_submission_id result =
   Update.step ~now:t0 m
@@ -1581,7 +1582,8 @@ let test_board_reply_owns_the_submitted_form () =
       check bool "own success closes this form" true (Option.is_none saved.inline_modal);
       check bool "committed Board post refreshes the active view" true (Cmd.flatten cmds <> []);
       check bool "committed Board post shows the success toast" true
-        (match saved.toast with Some { level = Model.Toast_success; _ } -> true | _ -> false))
+        (Option.fold ~none:false ~some:(fun (toast : Model.toast) -> toast.level = Model.Toast_success)
+           saved.toast))
       cases)
     cases
 

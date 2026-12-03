@@ -197,17 +197,18 @@ let apply ~now ~label ~ack_scope ~for_modal result (m : Model.t) =
 
 let board_create ~now ~modal_submission_id result (m : Model.t) =
   let for_modal =
-    match m.inline_modal with
-    | Some { kind = (Nav.Board_new_post | Nav.Board_goal_proposal) as kind;
-             submitting = true; submission_id; _ }
-      when Int.equal submission_id modal_submission_id -> Some kind
-    | _ -> None
+    Option.bind m.inline_modal (fun (modal : Model.inline_modal_state) ->
+      if modal.submitting && Int.equal modal.submission_id modal_submission_id
+         && (Nav.equal_inline_action_kind modal.kind Nav.Board_new_post
+             || Nav.equal_inline_action_kind modal.kind Nav.Board_goal_proposal)
+      then Some modal.kind
+      else None)
   in
   let m =
-    match result, for_modal with
-    | Ok (), Some Nav.Board_new_post ->
-        { m with drafts = Drafts.clear_board_attachments m.drafts }
-    | _ -> m
+    if Result.is_ok result
+       && Option.equal Nav.equal_inline_action_kind for_modal (Some Nav.Board_new_post)
+    then { m with drafts = Drafts.clear_board_attachments m.drafts }
+    else m
   in
   apply ~now ~label:(Say.make ~ko:"게시글 작성 완료" ~en:"Board post created")
     ~ack_scope:Msg.Ack_close_modal_and_refresh ~for_modal result m

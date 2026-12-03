@@ -2107,9 +2107,10 @@ let test_verifier_regressions () =
     { modal_submission_id = 42; title = "t"; body = "b"; hearth = Some "goals"; attachment_ids = ["att-1"] } in
   Alcotest.(check string) "Post_board_create path" "/api/v1/tools/masc_board_post"
     (Cmd.post_request_path board_post);
-  Alcotest.(check string) "Board payload contains only the server fields"
-    {|{"title":"t","body":"b","hearth":"goals","attachment_ids":["att-1"]}|}
-    (Yojson.Safe.to_string (Cmd.post_request_body board_post));
+  Alcotest.(check bool) "Board payload contains only the server fields" true
+    (Yojson.Safe.equal (Cmd.post_request_body board_post)
+       (`Assoc ["title", `String "t"; "body", `String "b"; "hearth", `String "goals";
+                "attachment_ids", `List [`String "att-1"]]));
   Alcotest.(check string) "Post_task_cancel path"
     "/api/v1/dashboard/tasks/cancel"
     (Cmd.post_request_path

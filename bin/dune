@@ -112,12 +112,14 @@
 
 (executable
  (name masc_cost)
- (modules masc_cost)
+ (modules masc_cost masc_cost_goal masc_cost_goal_usage)
  (public_name masc-cost)
  (package masc)
  (libraries
   masc.config_dir_resolver
   masc.cost_ledger
+  masc.masc_goal
+  masc.masc_workspace
   dated_jsonl
   yojson
   masc_types

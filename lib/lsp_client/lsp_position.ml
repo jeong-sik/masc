@@ -81,8 +81,7 @@ let language_of ~path =
          (String.concat ", " (Lsp_process_manager.covered_extensions ())))
 ;;
 
-let project_root_of ~language ~path ~boundary =
-  match Lsp_project_root.resolve ~language ~file:path ~boundary with
+let root_of_resolution ~path = function
   | Lsp_project_root.Project_root root -> Ok root
   | Lsp_project_root.No_project_root { markers; _ } ->
     Error
@@ -95,4 +94,8 @@ let project_root_of ~language ~path ~boundary =
   | Lsp_project_root.Outside_boundary { boundary; _ } ->
     Error
       (Printf.sprintf "%s resolved outside the workspace root %s" path boundary)
+;;
+
+let project_root_of ~language ~path ~boundary =
+  root_of_resolution ~path (Lsp_project_root.resolve ~language ~file:path ~boundary)
 ;;

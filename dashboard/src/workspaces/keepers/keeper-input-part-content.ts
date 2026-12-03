@@ -2,6 +2,7 @@ import { html } from 'htm/preact'
 import type { ProviderInputPart } from '../../api/dashboard-provider-input'
 import { isRecord } from '../../components/common/normalize'
 import { KeeperReplyMemoryFormation, type CapturedReply } from './keeper-reply-memory-formation'
+import { capturedWorldFact, KeeperReplyWorldMemory, type CapturedWorldFact } from './keeper-reply-world-memory'
 
 function parseJson(text: string): unknown {
   try {
@@ -30,6 +31,7 @@ type MemoryMatch =
 type ReadableBlock =
   | { readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'json'; readonly text: string }
+  | { readonly kind: 'world'; readonly fact: CapturedWorldFact; readonly text: string }
   | {
       readonly kind: 'memory'
       readonly matches: readonly MemoryMatch[]
@@ -113,7 +115,7 @@ function readMemoryBlock(payload: unknown, toolTextPayload: unknown): Extract<Re
   return { kind: 'memory', matches, retrievalId, toolTextMatches }
 }
 
-function readContentBlock(block: unknown): ReadableBlock | null {
+function readContentBlock(block: unknown, soleToolCallId: string | null): ReadableBlock | null {
   if (!isRecord(block)) return null
   if (block.type === 'text' && typeof block.text === 'string') {
     return { kind: 'text', text: block.text }
@@ -123,6 +125,8 @@ function readContentBlock(block: unknown): ReadableBlock | null {
   const text = typeof block.content === 'string' ? block.content : block.text_content
   const textPayload = typeof text === 'string' ? parseJson(text) : undefined
   const payload = block.tool_result_json ?? textPayload
+  const world = soleToolCallId === null ? null : capturedWorldFact(block, textPayload, soleToolCallId)
+  if (world !== null) return { kind: 'world', fact: world, text: JSON.stringify(payload, null, 2) }
   const memory = readMemoryBlock(payload, block.tool_result_json === null ? undefined : textPayload)
   if (memory !== null) return memory
   if (isRecord(payload) || Array.isArray(payload)) {
@@ -135,9 +139,11 @@ function readMessage(part: ProviderInputPart, text: string): readonly ReadableBl
   if (part.kind !== 'message') return []
   const message = parseJson(text)
   if (!isRecord(message) || message.role !== part.role || !Array.isArray(message.content_blocks)) return []
+  const soleToolCallId = part.role === 'tool' && message.content_blocks.length === 1 && typeof message.tool_call_id === 'string'
+    ? message.tool_call_id : null
   const blocks: ReadableBlock[] = []
   for (const block of message.content_blocks) {
-    const readable = readContentBlock(block)
+    const readable = readContentBlock(block, soleToolCallId)
     if (readable !== null) blocks.push(readable)
   }
   return blocks
@@ -230,6 +236,11 @@ function ReadablePartBlock({ block, capturedReply, index }: {
       return html`<p class="kpt-input-excerpt">${block.text}</p>`
     case 'json':
       return html`<pre class="mono kpt-pre">${block.text}</pre>`
+    case 'world':
+      return capturedReply !== undefined ? html`<${KeeperReplyWorldMemory}
+        key=${JSON.stringify([capturedReply.keeper, capturedReply.turnRef, index, block.fact])}
+        keeper=${capturedReply.keeper} turnRef=${capturedReply.turnRef} index=${index} expected=${block.fact}
+      />` : html`<pre class="mono kpt-pre">${block.text}</pre>`
     case 'memory': {
       const formation = capturedReply && block.retrievalId !== null
         ? { ...capturedReply, index, retrievalId: block.retrievalId }

@@ -3109,18 +3109,21 @@ class ImpToolsAgainstTheBinary(unittest.TestCase):
                                            if path.name != 'stderr.txt'), 'no file appeared')
         self.assertIn('Web search settings in', printed)
         self.assertIn('Providers, as this shell and runtime.toml leave them:', printed)
-        # The isolated environment holds no key, so the table says what to export.
+        # The isolated environment holds no key and this runtime.toml names no
+        # address, so the table names both: a key alone does not reach Tavily.
         line = next(line for line in printed.splitlines() if line.lstrip().startswith('tavily'))
         self.assertIn('missing', line)
         self.assertIn('TAVILY_API_KEY', line)
+        self.assertIn('web_search.tavily_url', line)
         self.assertNotIn('Web search was not checked', printed)
 
     def test_a_key_exported_where_the_wizard_runs_is_the_one_the_check_sees(self):
         # `masc setup` starts the server from this environment, so a key here
-        # is the key the server will have.
+        # is the key the server will have. The address is in runtime.toml, as
+        # `masc init` writes it, so the key is all that differs.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            tools, base = self.workspace(root)
+            tools, base = self.workspace(root, extra='[web_search]\ntavily_url = "https://tavily.fixture.invalid"\n')
             printed = self.run_web_search_check(root, base, tools, TAVILY_API_KEY='tvly-fixture')
         line = next(line for line in printed.splitlines() if line.lstrip().startswith('tavily'))
         self.assertIn('ready', line)

@@ -12,14 +12,15 @@ fi
 PORT="${PORT:-$(harness_pick_free_port)}"
 BASE_PATH="${BASE_PATH:-$(harness_mktemp_dir "masc-contract-workspace")}"
 LOG_FILE="${LOG_FILE:-$(harness_mktemp_file "masc-contract-server" ".log")}"
+# The contracts call Init and Admin tools (masc_start), which a PAT never
+# reaches, so the harness signs in as the local operator.
+MCP_SESSION_HEADER_FILE="$(harness_mktemp_file "masc-contract-operator" ".headers")"
+export MCP_SESSION_HEADER_FILE
 KEEP_BASE_PATH="${KEEP_BASE_PATH:-0}"
 KEEP_LOG_FILE="${KEEP_LOG_FILE:-0}"
 STOP_WAIT_SEC="${STOP_WAIT_SEC:-10}"
 
 export MCP_URL="${MCP_URL:-http://127.0.0.1:${PORT}/mcp}"
-export MCP_TOKEN="${MCP_TOKEN:-}"
-HARNESS_ADMIN_AGENT="${MASC_HARNESS_ADMIN_AGENT:-contract-harness-admin}"
-export MCP_AGENT_NAME="${MCP_AGENT_NAME:-$HARNESS_ADMIN_AGENT}"
 export CURL_RETRY_COUNT="${CURL_RETRY_COUNT:-12}"
 export CURL_RETRY_DELAY_SEC="${CURL_RETRY_DELAY_SEC:-1}"
 export CURL_TIMEOUT_SEC="${CURL_TIMEOUT_SEC:-80}"
@@ -31,6 +32,7 @@ SERVER_PID=""
 
 cleanup() {
   harness_stop_server "$SERVER_PID" "$STOP_WAIT_SEC"
+  rm -f "$MCP_SESSION_HEADER_FILE"
   if [[ "$KEEP_BASE_PATH" != "1" ]]; then
     rm -rf "$BASE_PATH"
   fi
@@ -68,15 +70,11 @@ wait_for_mcp_initialize_ready() {
   local deadline=$(( $(date +%s) + timeout_sec ))
   local body='{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"contract-bootstrap","version":"1.0"},"capabilities":{}}}'
   local last_status="000"
-  local auth_token
-  auth_token="$(mcp_default_auth_token)"
-  if [[ -z "$auth_token" ]]; then
-    echo "FAIL: MCP initialize readiness requires a workspace-local auth token" >&2
+  local auth_header_file
+  auth_header_file="$(_mcp_auth_header_file)" || auth_header_file=""
+  if [[ -z "$auth_header_file" ]]; then
+    echo "FAIL: MCP initialize readiness requires the operator session" >&2
     return 1
-  fi
-  local auth_header_file=""
-  if [[ -n "$auth_token" ]]; then
-    auth_header_file="$(_mcp_auth_header_file "$auth_token")" || auth_header_file=""
   fi
 
   while [[ "$(date +%s)" -lt "$deadline" ]]; do
@@ -125,7 +123,6 @@ run_contract() {
   if ! (
     cd "$ROOT_DIR"
     MCP_URL="$MCP_URL" \
-      MCP_TOKEN="${MCP_TOKEN:-}" \
       MCP_AGENT_NAME="$MCP_AGENT_NAME" \
       BASE_PATH="$BASE_PATH" \
       bash "scripts/harness/contract/${script_name}"
@@ -147,14 +144,12 @@ if ! build_server_exe; then
 fi
 echo "[bootstrap] server_exe=${SERVER_EXE}"
 
-if ! MCP_TOKEN="$(harness_issue_operator_pat "$SERVER_EXE" "$PORT" "$BASE_PATH")"; then
-  echo "FAIL: failed to issue the contract harness operator PAT" >&2
+unset MCP_TOKEN
+if ! harness_login_operator "$SERVER_EXE" "$PORT" "$BASE_PATH"; then
+  echo "FAIL: the contract harness could not sign in as the local operator" >&2
   exit 1
 fi
-export MCP_TOKEN
-unset MCP_AUTH_TOKEN
-unset MASC_ADMIN_TOKEN
-echo "[bootstrap] auth_token=workspace-local admin token minted"
+echo "[bootstrap] auth=local operator session"
 
 SERVER_PID="$(harness_start_server "$SERVER_EXE" "$PORT" "$BASE_PATH" "$LOG_FILE")"
 if ! harness_wait_for_health "$PORT" 25; then
@@ -162,6 +157,19 @@ if ! harness_wait_for_health "$PORT" 25; then
   harness_print_log_tail "$LOG_FILE"
   exit 1
 fi
+if ! harness_write_operator_session_headers "$PORT" "$BASE_PATH" "$MCP_SESSION_HEADER_FILE"; then
+  echo "FAIL: the operator session was refused on port ${PORT}" >&2
+  harness_print_log_tail "$LOG_FILE"
+  exit 1
+fi
+# The server credits tasks and posts to the session's user, not to a name the
+# caller picks, so the contracts look for that user id.
+if ! MCP_AGENT_NAME="$(curl -fsS --max-time 5 -H "@$MCP_SESSION_HEADER_FILE" \
+    "http://127.0.0.1:${PORT}/auth/session" | jq -er '.user_id')"; then
+  echo "FAIL: GET /auth/session gave no user_id on port ${PORT}" >&2
+  exit 1
+fi
+export MCP_AGENT_NAME
 if ! wait_for_mcp_initialize_ready "$MCP_URL" 25; then
   echo "FAIL: MCP endpoint did not become initialize-ready at ${MCP_URL}" >&2
   harness_print_log_tail "$LOG_FILE"

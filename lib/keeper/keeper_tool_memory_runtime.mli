@@ -20,6 +20,10 @@ type memory_search_source =
 val memory_search_source_of_string_opt : string -> memory_search_source option
 val valid_memory_search_source_strings : string list
 
+val ordinary_fact_version : Keeper_memory_os_types.fact -> string option
+(** The same fingerprint emitted in search results, for proving a replayed
+    fact matches the captured version. Personal facts have no fingerprint. *)
+
 val keeper_memory_search_json
   :  config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta

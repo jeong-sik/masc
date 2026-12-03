@@ -5757,19 +5757,33 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
   it('opens only the selected answer’s bound model input and leaves older snapshots unbound', async () => {
     const keeper = makeRosterKeeper()
+    const sourceTurn = JSON.parse(readFileSync(
+      resolve(__dirname, '../../api/fixtures/turn-record-writer.jsonl'), 'utf8',
+    ).split('\n')[0]!) as Record<string, unknown>
+    const memoryId = 'sha256:' + 'c'.repeat(64)
+    const factVersion = 'sha256:' + 'd'.repeat(64)
+    const retrievalId = '019abc01-e34a-7500-b8d9-94de1ca1c79a'
+    const toolResult = {
+      query: 'tolerance', source: 'current', retrieval_id: retrievalId,
+      matches: [{
+        memory_id: memoryId,
+        text: 'Current tolerance is 9121µs.',
+        store: 'current_memory_snapshot',
+        fact_version: factVersion,
+      }],
+    }
     const text = JSON.stringify({
       role: 'tool',
       content_blocks: [{
         type: 'tool_result',
-        tool_result_json: {
-          query: 'tolerance', source: 'current',
-          matches: [{ memory_id: 'memory-9121', text: 'Current tolerance is 9121µs.', store: 'current_memory_snapshot' }],
-        },
+        content: JSON.stringify(toolResult),
+        tool_result_json: toolResult,
       }],
     })
     const part = { index: 0, kind: 'message', role: 'tool', bytes: new TextEncoder().encode(text).length, sha256: 'a'.repeat(64) }
     const observedTurns: string[] = []
     const readParts: string[] = []
+    const exactTurnReads: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost')
       const reply = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } })
@@ -5816,6 +5830,27 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           keeper: keeper.name, turn_ref: turnRef, part, text,
         })
       }
+      if (url.pathname.endsWith('/provider-input/memory-formation')) {
+        return reply({
+          schema: 'masc.reply-memory-formation.v1', retrieval_id: retrievalId, memory_id: memoryId,
+          fact_version: factVersion, status: 'complete',
+          events: [{ kind: 'recorded', at_unix: 1_800_000_100, turn_refs: ['trace#1'] }],
+        })
+      }
+      if (url.pathname.endsWith('/turn-records') && turnRef === 'trace#1') {
+        exactTurnReads.push(turnRef)
+        return reply({
+          keeper: keeper.name, turn_ref: turnRef, source: 'turn_record', count: 1, skipped_rows: 0,
+          entries: [{
+            diff_vs_prev: null,
+            record: {
+              ...sourceTurn, keeper: keeper.name, trace_id: 'trace', absolute_turn: 1, turn_ref: turnRef,
+              usage_scope: 'per_request', input_tokens: 100_000, output_tokens: 1_000,
+              cache_read_input_tokens: 85_000, cache_creation_input_tokens: undefined,
+            },
+          }],
+        })
+      }
       return reply({ rows: [] })
     }))
 
@@ -5847,13 +5882,28 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.keyDown(pane.querySelector('h2')!, { key: 'Escape' })
     expect(chat.queryByTestId('keeper-reply-evidence')).toBeNull()
     expect(document.activeElement).toBe(latest)
+    fireEvent.click(latest!)
+    const reopened = await chat.findByTestId('keeper-reply-evidence-confirmed')
+    const reopenedPart = within(reopened).getByTestId('keeper-prompt-part') as HTMLDetailsElement
+    reopenedPart.open = true
+    fireEvent.click(await within(reopened).findByRole('button', { name: '형성 기록' }))
+    fireEvent.click(await within(reopened).findByRole('button', { name: '근거 대화' }))
+    const context = await chat.findByRole('tab', { name: 'Context' })
+    expect(context.getAttribute('aria-selected')).toBe('true')
+    expect(chat.queryByTestId('keeper-reply-evidence')).toBeNull()
+    await waitFor(() => {
+      expect(exactTurnReads).toEqual(['trace#1'])
+      expect((chat.getByTestId('companion-turn-select') as HTMLSelectElement).value).toBe('trace#1')
+      expect(chat.container.textContent).toContain('Prompt Cache (4-Segment) · #1')
+    })
     chat.unmount()
+    const readBeforeWorker = [...observedTurns]
 
     authSession.value = makeSignedInSession({ role: 'worker' })
     const workerChat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
     await workerChat.findByText('Earlier reply')
     expect(workerChat.queryByTestId('chat-reply-evidence')).toBeNull()
-    expect(observedTurns).toEqual(['trace#1', 'trace#2'])
+    expect(observedTurns).toEqual(readBeforeWorker)
   })
 
   it('renders honest per-turn cache hit pills in KeeperChatTab, hides unavailable scopes, and opens Debug Context on click', async () => {

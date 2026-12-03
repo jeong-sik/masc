@@ -1,6 +1,7 @@
 (* Memory history events. See the interface for the contract. *)
 
 module W = Keeper_memory_os_types
+module Digest = Agent_core.Checkpoint_objects
 
 let ( let* ) = Result.bind
 let ( let+ ) r f = Result.map f r
@@ -17,6 +18,7 @@ type observed_version =
   ; fact_version : string
   ; snapshot_revision : int
   ; snapshot_updated_at : float
+  ; snapshot_sha256 : Digest.digest option
   }
 
 type event =
@@ -37,6 +39,7 @@ let field_retrieval_id = "retrieval_id"
 let field_fact_version = "fact_version"
 let field_snapshot_revision = "snapshot_revision"
 let field_snapshot_updated_at = "snapshot_updated_at"
+let field_snapshot_sha256 = "snapshot_sha256"
 let observed_fields =
   [ field_retrieval_id; field_fact_version; field_snapshot_revision; field_snapshot_updated_at ]
 let kind_retrieved = "retrieved"
@@ -52,11 +55,14 @@ let payload = function
 
 let observed_version_to_json version =
   `Assoc
-    [ field_retrieval_id, `String version.retrieval_id
+    ([ field_retrieval_id, `String version.retrieval_id
     ; field_fact_version, `String version.fact_version
     ; field_snapshot_revision, `Int version.snapshot_revision
     ; field_snapshot_updated_at, `Float version.snapshot_updated_at
     ]
+     @ match version.snapshot_sha256 with
+       | None -> []
+       | Some sha256 -> [ field_snapshot_sha256, `String (sha256 :> string) ])
 ;;
 
 let event_to_json (e : event) : Yojson.Safe.t =
@@ -92,12 +98,25 @@ let validate_observed_version version =
 
 let observed_version_of_json = function
   | `Assoc fields ->
-    let* () = W.exact_field_names_result observed_fields fields in
+    let has_digest = List.mem_assoc field_snapshot_sha256 fields in
+    let expected =
+      if has_digest then field_snapshot_sha256 :: observed_fields else observed_fields
+    in
+    let* () = W.exact_field_names_result expected fields in
     let* retrieval_id = W.wire_string_field field_retrieval_id fields in
     let* fact_version = W.wire_string_field field_fact_version fields in
     let* snapshot_revision = W.wire_int_field field_snapshot_revision fields in
-    let+ snapshot_updated_at = W.wire_number_field field_snapshot_updated_at fields in
-    { retrieval_id; fact_version; snapshot_revision; snapshot_updated_at }
+    let* snapshot_updated_at = W.wire_number_field field_snapshot_updated_at fields in
+    let+ snapshot_sha256 =
+      if has_digest
+      then (
+        let* value = W.wire_string_field field_snapshot_sha256 fields in
+        match Digest.digest_of_hex value with
+        | Ok digest -> Ok (Some digest)
+        | Error _ -> W.wire_fail [ W.Wire_field field_snapshot_sha256 ] (W.Not_a_sha256 value))
+      else Ok None
+    in
+    { retrieval_id; fact_version; snapshot_revision; snapshot_updated_at; snapshot_sha256 }
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     W.wire_here W.Expected_object
 ;;
@@ -305,6 +324,44 @@ let read ~keepers_dir ~keeper_id :
   | Some contents ->
     Ok (String.split_on_char '\n' contents |> List.filter non_blank
         |> List.mapi (fun index line -> index, decode_line line))
+;;
+
+type receipt_lookup_error =
+  | Receipt_scan_failed of Private_jsonl_scan.from_error
+  | Malformed_receipt of read_error
+  | Duplicate_receipt
+
+let find_observed_version ~keepers_dir ~keeper_id ~retrieval_id ~memory_id =
+  let path = path_for_keepers_dir ~keepers_dir ~keeper_id in
+  let names field value fields =
+    List.exists (fun (name, json) -> String.equal name field && json = `String value) fields
+  in
+  let matches fields =
+    names field_memory_id memory_id fields
+    && List.exists
+         (function
+           | (name, `Assoc version) when String.equal name field_observed_version ->
+             names field_retrieval_id retrieval_id version
+           | _ -> false)
+         fields
+  in
+  let scan found ~at:_ row : (_, receipt_lookup_error) Private_jsonl_scan.step =
+    if not (non_blank row)
+    then Continue found
+    else
+      match Yojson.Safe.from_string row with
+      | `Assoc fields as json when matches fields ->
+        (match event_of_json json, found with
+         | Error error, _ -> Stop (Malformed_receipt (Malformed error))
+         | Ok event, None -> Continue (Some event)
+         | Ok _, Some _ -> Stop Duplicate_receipt)
+      | _ -> Continue found
+      | exception Yojson.Json_error reason -> Stop (Malformed_receipt (Not_json reason))
+  in
+  match Private_jsonl_scan.fold_from path ~from:0 ~rows_per_read:256 ~init:None ~f:scan with
+  | Error error -> Error (Receipt_scan_failed error)
+  | Ok (Reached_end found) -> Ok found
+  | Ok (Stopped error) -> Error error
 ;;
 
 type summary =

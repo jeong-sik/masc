@@ -100,6 +100,13 @@ val read_with_snapshot_sha256 :
 (** Read one atomically replaced snapshot and return its ordinary projection
     alongside the SHA-256 of the exact stored bytes. *)
 
+val read_with_deferred_snapshot_digest
+  :  keepers_dir:string
+  -> keeper_id:string
+  -> ((t * (unit -> Agent_core.Checkpoint_objects.digest)) option, string) result
+(** Return the ordinary projection with a digest function over the bytes of
+    this read. Use it after a search emits an ordinary fact. It does no I/O. *)
+
 val keeper_id_of_filename : string -> string option
 (** Parse this store's filename suffix without filesystem access. *)
 

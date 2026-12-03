@@ -92,8 +92,6 @@ let meta : Masc.Keeper_meta_contract.keeper_meta =
         ("trace_id", `String "test-trace-wake-context");
       ])
 
-let prompt_config = lazy (Masc.Workspace.default_config "/tmp/unused")
-
 (* The autonomous trigger section requires a configured default runtime. *)
 let runtime_toml =
   {|

@@ -123,12 +123,17 @@ module Tools : sig
   (** [MASC_SEARXNG_URL]; also the credential name the SearXNG provider
       answers with. *)
 
+  val searxng_url_toml_key : string
+  (** ["web_search.searxng_url"]. *)
+
+  val http_url_configured : string -> (string option, string) result
+  (** What a configured URL names, without trailing slashes. Blank is unset,
+      [Ok None]. A value that is not an http or https URL with a host, or that
+      carries userinfo, is [Error], saying why without naming the setting. *)
+
   val searxng_url_configured : string -> (string option, string) result
-  (** What a [web_search.searxng_url] value names, without trailing slashes.
-      Blank is unset, [Ok None]. A value that is not an http or https URL with
-      a host, or that carries userinfo, is [Error], saying why without naming
-      the setting. runtime.toml validation and {!searxng_base_url} both decide
-      by this. *)
+  (** {!http_url_configured}, for a [web_search.searxng_url] value.
+      runtime.toml validation and {!searxng_base_url} both decide by this. *)
 
   val searxng_base_url : unit -> (string, string) result
   (** runtime.toml [web_search.searxng_url] or [MASC_SEARXNG_URL] without

@@ -302,6 +302,11 @@ export function WorldMemoryChronology({
   const axis = useMemo(() => chronology && view === 'list' ? buildAxis(chronology, matches) : null, [chronology, matches, view])
   const selectedRecord = selectedChange?.event
   const pinnedRelation = selectedChange?.origin === 'relation' ? selectedChange.event : null
+  const pinnedTime = pinnedRelation?.timestampSec ?? null
+  const outsidePeriod = pinnedTime !== null && chronology !== null && (
+    (chronology.rangeStartSec !== null && pinnedTime < chronology.rangeStartSec)
+    || (chronology.rangeEndSec !== null && pinnedTime > chronology.rangeEndSec)
+  )
   // Row-index keys only identify records within the response that contained them.
   const exactEvent = selectedRecord && (selectedRecord.seq !== null || selectedChange?.snapshot === diff)
     ? matches.find((event) => sameChronicleRecord(event, selectedRecord))
@@ -351,7 +356,7 @@ export function WorldMemoryChronology({
       `}
       ${pinnedRelation && html`
         <section class="wc-chosen" aria-label="선택한 관계 기록">
-          <h5>선택한 관계 기록</h5>
+          <h5>선택한 관계 기록${outsidePeriod ? ' · 조회 기간 밖' : ''}</h5>
           <ul class="wc-entries" role="list">
             <${ChronicleEntry} event=${pinnedRelation} onOpenEventClaim=${onOpenEventClaim} showDate=${true} selected=${true} />
           </ul>

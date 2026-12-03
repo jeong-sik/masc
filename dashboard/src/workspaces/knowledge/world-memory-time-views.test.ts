@@ -111,6 +111,60 @@ describe('World Memory time views', () => {
     expect(within(lanes()).queryByText('keeper-12')).toBeNull()
   })
 
+  it('follows the same stored group to its new Keeper page after a refresh in another view', () => {
+    const position = { current: {} as WorldMemoryKeeperLanePosition }
+    const otherKeepers = Array.from({ length: 24 }, (_, index) => {
+      const keeper = `keeper-${String(index).padStart(2, '0')}`
+      return change(keeper, `변경 ${index}`, from, keeper, keeper)
+    })
+    const first = { ...changes.near, key: 'updated:seq:2', seq: 2, authorKeeper: 'keeper-23' }
+    const second = { ...changes.morning, key: 'updated:seq:1', seq: 1, authorKeeper: 'keeper-23' }
+    const data = { ...chronology, events: [first, second, ...otherKeepers] }
+    const refreshed = {
+      ...chronology,
+      events: [{ ...first }, { ...second, claimLabel: '보강된 근거' }, ...otherKeepers,
+        change('new-keeper', '새 Keeper 변경', from, 'keeper-11a', 'new-keeper')],
+    }
+    const changed = {
+      ...refreshed,
+      events: [{ ...first }, { ...second, key: 'updated:seq:3', seq: 3 }, ...refreshed.events.slice(2)],
+    }
+    const select = vi.fn()
+    const view = (snapshot: WorldMemoryChronology) => html`<${WorldMemoryKeeperLanes}
+      chronology=${snapshot} window="24h" selectedEventKey=${null} selectedClaimId="keeper-00"
+      position=${position} onSelectEvent=${select} />`
+    const slices = (snapshot: WorldMemoryChronology) => html`<${WorldMemoryTimeSlices}
+      chronology=${snapshot} window="24h" selectedEventKey=${null} selectedClaimId="keeper-00"
+      onSelectEvent=${select} />`
+    const pages = () => screen.getByRole('navigation', { name: 'Keeper 레인 페이지' })
+    const group = () => screen.getByRole('button', { name: 'keeper-23, 인접 변경 2건' })
+
+    const rendered = render(view(data))
+    fireEvent.click(within(pages()).getByRole('button', { name: '다음' }))
+    expect(within(pages()).getByText('2 / 2')).toBeTruthy()
+    fireEvent.click(group())
+    rendered.rerender(slices(data))
+    rendered.rerender(slices(refreshed))
+    rendered.rerender(view(refreshed))
+
+    expect(within(pages()).getByText('3 / 3')).toBeTruthy()
+    expect(group().getAttribute('aria-pressed')).toBe('true')
+    const evidence = screen.getByRole('region', { name: 'keeper-23 변경 기록' })
+    expect(within(evidence).getByRole('button', { name: /보강된 근거/ })).toBeTruthy()
+    expect(within(evidence).queryByRole('button', { name: /변경 23/ })).toBeNull()
+
+    rendered.rerender(slices(changed))
+    rendered.rerender(view(changed))
+
+    expect(within(pages()).getByText('1 / 3')).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'keeper-00 변경 기록' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'keeper-23 변경 기록' })).toBeNull()
+
+    fireEvent.click(within(pages()).getByRole('button', { name: '다음' }))
+    rendered.rerender(view({ ...changed, events: [...changed.events] }))
+    expect(within(pages()).getByText('2 / 3')).toBeTruthy()
+  })
+
   it('does not restore a remembered group from an unrelated history snapshot with reused row keys', () => {
     const position = { current: {} as WorldMemoryKeeperLanePosition }
     const first = { ...changes.near, key: 'updated:row:0', authorKeeper: 'z-original' }

@@ -1,16 +1,13 @@
 import { html } from 'htm/preact'
-import { useEffect, useId, useState } from 'preact/hooks'
+import { useEffect, useId, useRef, useState } from 'preact/hooks'
 import { decodeCapturedWorldFactVersion, type CapturedWorldFactVersion } from '../../api/dashboard-provider-input'
 import { isRecord } from '../../components/common/normalize'
 import { apiGet } from '../../core/transport'
+import { formationDay, FormationEventTime } from './keeper-reply-memory-formation'
 import { WorldPromotionSource } from './keeper-reply-world-promotion-source'
 
 const LABEL = '형성 기록'
 const ACTION_LABELS = { recorded: '최초 기록', revised: '변경', retracted: '철회' } as const
-const DAY = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium' })
-const TIME = new Intl.DateTimeFormat('ko-KR', {
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-})
 
 interface HistoryEvent {
   readonly seq: number
@@ -82,9 +79,31 @@ type HistoryRead =
   | { readonly kind: 'failed'; readonly retryable: boolean }
   | { readonly kind: 'ready'; readonly history: FactHistory }
 
+function WorldWordingChange({ previous, next, captured }: {
+  readonly previous: HistoryEvent
+  readonly next: HistoryEvent
+  readonly captured: string
+}) {
+  const [open, setOpen] = useState(false)
+  return html`
+    <details class="kpt-world-wording-change" onToggle=${(event: Event) => {
+      setOpen((event.currentTarget as HTMLDetailsElement).open)
+    }}>
+      <summary>문구 비교 <span class="tnum">${previous.revision} → ${next.revision}</span></summary>
+      ${open && html`
+        <dl aria-label="이전과 변경된 문구">
+          <div><dt>버전 ${previous.revision}</dt><dd>${previous.claim ?? captured}</dd></div>
+          <div><dt>버전 ${next.revision}</dt><dd>${next.claim ?? captured}</dd></div>
+        </dl>
+      `}
+    </details>
+  `
+}
+
 function WorldHistoryReadout({ source }: { readonly source: HistorySource }) {
   const [read, setRead] = useState<HistoryRead>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
+  const answerEvent = useRef<HTMLLIElement>(null)
   const { endpoint, index, turnRef, fact } = source
 
   useEffect(() => {
@@ -117,12 +136,17 @@ function WorldHistoryReadout({ source }: { readonly source: HistorySource }) {
   return html`
     ${read.history.status === 'partial'
       && html`<p class="kpt-formation-note" role="status">확인된 기록만 표시합니다.</p>`}
+    ${read.history.events.length > 1 && html`
+      <button type="button" class="btn-ghost kpt-formation-source kpt-world-history-jump" onClick=${() => {
+        answerEvent.current?.focus({ preventScroll: true })
+        answerEvent.current?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
+      }}>답변 당시 버전으로 이동</button>
+    `}
     <ol class="kpt-formation-timeline" role="list" aria-label="월드 메모리 형성 연대기">
       ${read.history.events.map(event => {
         const { seq, revision, instant, action, keeperId, claim, sourceAvailable } = event
-        const day = DAY.format(instant)
+        const day = formationDay(instant)
         const dayChanged = day !== previousDay
-        const time = TIME.format(instant)
         const isAnswerVersion = seq === fact.updatedSeq
         const startsLaterVersions = previousEvent?.seq === fact.updatedSeq
         const consecutive = previousEvent?.revision === revision - 1
@@ -130,21 +154,22 @@ function WorldHistoryReadout({ source }: { readonly source: HistorySource }) {
         const repeatsWording = consecutive && previousClaim === claim
         const revertedToAnswer = consecutive && previousClaim !== null && claim === null && !isAnswerVersion
         const wording = revertedToAnswer ? fact.claim : repeatsWording ? null : claim
+        const change = consecutive && !repeatsWording ? previousEvent : null
         previousDay = day
         previousEvent = event
         return html`
-          <li key=${seq} class="kpt-formation-event" data-new-day=${dayChanged} aria-current=${isAnswerVersion || undefined}>
+          <li key=${seq} class="kpt-formation-event" data-event-kind=${action} data-new-day=${dayChanged}
+            aria-current=${isAnswerVersion || undefined}
+            tabIndex=${isAnswerVersion ? -1 : undefined} ref=${isAnswerVersion ? answerEvent : undefined}>
             ${startsLaterVersions && html`<p class="kpt-world-history-later">입력에 포함된 버전 이후</p>`}
-            <time datetime=${instant.toISOString()} aria-label=${`${day} ${time}`}>
-              ${dayChanged && html`<span class="kpt-formation-day" aria-hidden="true">${day}</span>`}
-              <span class="kpt-formation-time" aria-hidden="true">${time}</span>
-            </time>
+            <${FormationEventTime} instant=${instant} day=${day} showDay=${dayChanged} />
             <div class="kpt-world-history-event-label">
               <span>${ACTION_LABELS[action]} · 버전 ${revision}</span>
               ${isAnswerVersion && html`<strong>이 답변에 포함</strong>`}
               ${keeperId !== null && html`<span class="kpt-world-history-keeper">Keeper ${keeperId}</span>`}
               ${wording !== null && html`<p class="kpt-world-history-claim">${wording}</p>`}
             </div>
+            ${change && html`<${WorldWordingChange} previous=${change} next=${event} captured=${fact.claim} />`}
             ${sourceAvailable && keeperId !== null && html`
               <${WorldPromotionSource} endpoint=${endpoint} turnRef=${turnRef} index=${index}
                 fact=${fact} eventSeq=${seq} keeper=${keeperId} />`}

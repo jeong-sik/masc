@@ -379,6 +379,22 @@ describe('core/observer & core/time-window', () => {
     }
   })
 
+  it('marks what was read before a fresh stream stale, and keeps reads after a clean resume', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const loader = vi.fn(async () => ok('snapshot'))
+    const read = () => resourceCache.fetch('fresh:entry', loader, { ttlMs: 60_000, topics: ['fresh_entry'], reason: 'sse' })
+    await read()
+    serveOpenObserverStream('id: 1\ndata: {}\n\n', observerHeaders)
+    await vi.waitFor(() => expect(observerLastEventId.value).toBe('1'))
+    await read()
+    expect(loader).toHaveBeenCalledTimes(2)
+
+    serveOpenObserverStream('id: 2\ndata: {}\n\n', resumedHeaders)
+    await vi.waitFor(() => expect(observerLastEventId.value).toBe('2'))
+    await read()
+    expect(loader).toHaveBeenCalledTimes(2)
+  })
+
   it('tells views to read again when the stream starts fresh after a session change', async () => {
     const session = makeSignedInSession({ accountId: 'first', role: 'worker', displayName: 'First', csrfToken: 'csrf-1' })
     authSession.value = session

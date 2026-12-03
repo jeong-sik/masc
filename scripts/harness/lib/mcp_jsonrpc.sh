@@ -14,6 +14,10 @@ MCP_LAST_TIME_TOTAL=""
 
 _HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+mcp_default_auth_token() {
+  printf '%s' "${MCP_TOKEN:-}"
+}
+
 mcp_mktemp_file() {
   local prefix="$1"
   local suffix="${2:-}"
@@ -37,7 +41,7 @@ mcp_mktemp_file() {
 # broken bootstrap path. Prints nothing when there is no credential. Caller
 # must remove the file when done.
 _mcp_auth_header_file() {
-  local token="${1:-${MCP_TOKEN:-}}" endpoint="${2:-${MCP_URL:-}}"
+  local token="${1:-$(mcp_default_auth_token)}" endpoint="${2:-${MCP_URL:-}}"
   local f origin
   if [[ -z "$token" && -z "${MCP_SESSION_HEADER_FILE:-}" ]]; then
     return 0
@@ -238,7 +242,10 @@ mcp_jsonrpc_call() {
   fi
 
   local auth_header_file
-  auth_header_file="$(_mcp_auth_header_file "$token" "$endpoint")" || return 1
+  if ! auth_header_file="$(_mcp_auth_header_file "$token" "$endpoint")"; then
+    _mcp_build_transport_error "credential unavailable for this endpoint" "$endpoint" local "" "$timeout_sec"
+    return 0
+  fi
 
   while :; do
     local body_file stderr_file resp_file headers_file

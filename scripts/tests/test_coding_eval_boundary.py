@@ -36,17 +36,6 @@ DOCKER_IMAGE = None
 
 
 class CodingBoundary(unittest.TestCase):
-    def test_help_preserves_caller_session_file(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            header = Path(tmp) / "caller.headers"
-            header.write_text("fixture")
-            subprocess.run(
-                ["bash", str(ROOT / "scripts/harness_coding_eval.sh"), "--help"],
-                env={**os.environ, "MCP_SESSION_HEADER_FILE": str(header)},
-                check=True, capture_output=True,
-            )
-            self.assertEqual(header.read_text(), "fixture")
-
     def test_coverage_belongs_to_one_settled_episode(self):
         usage = {"input_tokens": 24, "output_tokens": 6, "cost_usd": 0.25}
         fixture = ROOT / "test/fixtures/coding_eval_operation_response.sh"
@@ -75,6 +64,17 @@ class CodingBoundary(unittest.TestCase):
                 self.assertFalse(receipt["passed"])
                 self.assertEqual(tuple(receipt[k] for k in ("input_tokens", "output_tokens", "cost_usd")), expected)
                 self.assertEqual(receipt["usage_scope"], "settled_keeper_turn" if expected[0] is not None else None)
+
+    def test_help_preserves_caller_session_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            header = Path(tmp) / "caller.headers"
+            header.write_text("fixture")
+            subprocess.run(
+                ["bash", str(ROOT / "scripts/harness_coding_eval.sh"), "--help"],
+                env={**os.environ, "MCP_SESSION_HEADER_FILE": str(header)},
+                check=True, capture_output=True,
+            )
+            self.assertEqual(header.read_text(), "fixture")
 
     def test_on_demand_memory_is_visible_only_in_the_admitted_turn(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -156,8 +156,10 @@ assert_experiment_inputs() { :; }
             server = root / "server"
             server.write_text('''#!/bin/sh
 if [ "$1" = login ]; then
+  [ "$2" = --base-path ] && [ "$4" = --port ] && [ "$6" = --json ] && [ "$#" = 6 ] || exit 2
   mkdir -p "$3/.masc/auth"
-  printf '%s\\n' fixture > "$3/.masc/auth/local-operator.session"
+  printf 'fixture-session\\n' > "$3/.masc/auth/local-operator.session"
+  printf '{"session_file":"%s/.masc/auth/local-operator.session"}\\n' "$3"
   exit 0
 fi
 printf '%s\\n' "$0" "$@" "$MASC_BASE_PATH" "$MASC_CONFIG_DIR" "$MASC_KEEPER_AUTONOMOUS_ENABLED" \
@@ -174,8 +176,22 @@ harness_wait_for_health() {
   for _ in 1 2 3 4 5; do [[ -s "$TARGET_DIR/launched" ]] && return 0; sleep 0.1; done
   return 1
 }
-harness_write_operator_session_headers() { :; }
-initialize_mcp_session() { :; }
+export TMPDIR="$2"
+curl() {
+  case "${!#}" in
+    */auth/session) printf '%s' '{"csrf_token":"fixture-csrf"}' ;;
+    *) return 1 ;;
+  esac
+}
+initialize_mcp_session() {
+  local copy
+  copy="$(_mcp_auth_header_file)" || return 1
+  cmp "$copy" "$MCP_SESSION_HEADER_FILE" || return 1
+  rm -f "$copy"
+  if _mcp_auth_header_file "" "http://127.0.0.1:1/mcp"; then return 1; fi
+  [[ -s "$MCP_SESSION_HEADER_FILE" ]] || return 1
+  [[ "$(sed -n '3p' "$MCP_SESSION_HEADER_FILE")" = 'x-masc-csrf-token: fixture-csrf' ]] || return 1
+}
 start_live_server
 printf '%s' "$PORT"
 ''')

@@ -49,6 +49,10 @@ val generate_session_key : unit -> string
 (** Generate a 32-character cryptographically random hex key. Its random
     prefix remains suitable for fallback display-name derivation. *)
 val from_mcp_params : Yojson.Safe.t -> t
+(** The identity named by [_agent_name], then [agent_name], trimmed. A name
+    that is blank after trimming is absent: the next key or the system
+    fallback ([`System_fallback], ["agent-<session prefix>"]) names the
+    caller, never an empty supplied name. *)
 
 (** {1 Utilities} *)
 

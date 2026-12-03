@@ -39,32 +39,7 @@ let visibility_of_string = Board_votes_json.visibility_of_string
 let post_of_yojson = Board_votes_json.post_of_yojson
 let comment_of_yojson = Board_votes_json.comment_of_yojson
 
-(** {1 Hearth (topic) operations} *)
-
 module String_map = Set_util.StringMap
-
-(** List active hearths with post counts for the requested post-kind axis. *)
-let list_hearths store ?(exclude_system = false) ?(exclude_automation = false) ()
-    : (string * int) list =
-  with_lock store (fun () ->
-    let counts : (string, int ref) Hashtbl.t = Hashtbl.create 32 in
-    Hashtbl.iter
-      (fun _ (p : post) ->
-         if Board_core_classify.post_matches_filters
-              ~exclude_system ~exclude_automation p
-         then
-           match p.hearth with
-           | Some h ->
-             (match Hashtbl.find_opt counts h with
-              | Some r -> incr r
-              | None -> Hashtbl.add counts h (ref 1))
-           | None -> ())
-      store.posts;
-    Hashtbl.fold (fun k r acc -> (k, !r) :: acc) counts []
-    |> List.sort (fun (kl, a) (kr, b) ->
-         let c = Int.compare b a in
-         if c <> 0 then c else String.compare kl kr)
-  )
 
 (** Update a post's thread_id (for linking Board post → Conversation thread) *)
 let set_thread_id store ~post_id ~thread_id : (unit, board_error) Result.t =

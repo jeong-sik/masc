@@ -63,6 +63,31 @@ let test_from_mcp_params_blank_session_key () =
   check bool "regenerated blank session agent_name starts with agent-" true
     (String.sub identity.agent_name 0 6 = "agent-")
 
+(* A blank name is no identity. Read as a supplied name it reached the Board's
+   caller check as an empty trusted name, which then kept whatever author the
+   caller wrote. *)
+let test_from_mcp_params_blank_agent_name_is_absent () =
+  let identity =
+    Client_identity.from_mcp_params
+      (`Assoc [ ("_session_key", `String "abcdefghijk"); ("_agent_name", `String "  \t ") ])
+  in
+  check string "the system fallback names the caller" "agent-abcdefgh" identity.agent_name;
+  check bool "and says so" true (identity.agent_name_origin = `System_fallback);
+  let identity =
+    Client_identity.from_mcp_params
+      (`Assoc [ ("_agent_name", `String " "); ("agent_name", `String "  ") ])
+  in
+  check bool "both keys blank is still the fallback" true
+    (identity.agent_name_origin = `System_fallback)
+
+let test_from_mcp_params_blank_marker_falls_to_agent_name () =
+  let identity =
+    Client_identity.from_mcp_params
+      (`Assoc [ ("_agent_name", `String "   "); ("agent_name", `String " named-agent ") ])
+  in
+  check string "the next key names the caller, trimmed" "named-agent" identity.agent_name;
+  check bool "as a supplied name" true (identity.agent_name_origin = `Supplied)
+
 let test_from_mcp_params_short_session_key () =
   let params = `Assoc [("_session_key", `String "abc")] in
   let identity = Client_identity.from_mcp_params params in
@@ -184,6 +209,10 @@ let () =
         test_generated_fallback_agent_names_are_distinct;
       test_case "from_mcp_params_empty_session_key" `Quick test_from_mcp_params_empty_session_key;
       test_case "from_mcp_params_blank_session_key" `Quick test_from_mcp_params_blank_session_key;
+      test_case "a blank agent name is absent" `Quick
+        test_from_mcp_params_blank_agent_name_is_absent;
+      test_case "a blank marker falls to agent_name" `Quick
+        test_from_mcp_params_blank_marker_falls_to_agent_name;
       test_case "from_mcp_params_short_session_key" `Quick test_from_mcp_params_short_session_key;
       test_case "from_mcp_params_long_session_key_prefix" `Quick test_from_mcp_params_long_session_key_prefix;
       test_case "channel_roundtrip" `Quick test_channel_roundtrip;

@@ -39,7 +39,15 @@ val keeper_memory_search_with_outcome
 (** [source=current] returns bounded pages. Pass [next_cursor] with the same
     query to continue; the cursor binds the Keeper, workspace and current corpus
     and answer ordering. A changed corpus/query is refused as stale. Historical
-    scopes do not accept cursors. Only facts emitted on a page get Retrieved events.
+    scopes do not accept cursors. Only ordinary facts emitted on a page get
+    Retrieved events.
+
+    Emitted ordinary facts retain a query-independent [fact_version] of the
+    visible claim and its precise observation times. When the retrieval
+    sidecar records the search, [retrieval_id] joins those versions to the
+    server's record of the snapshot it actually read. The tool result carries neither
+    the mixed-visibility snapshot's revision nor its update time.
+
     [turn_ref] names the Keeper turn that searched, for the decision log;
     a call outside a Keeper turn leaves it out. *)
 

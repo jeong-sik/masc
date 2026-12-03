@@ -1411,6 +1411,8 @@ let test_source_bound_write_discards_stale_claim_and_recreates () =
            ])
     |> Yojson.Safe.from_string
   in
+  Alcotest.(check bool) "a source-only read has no ordinary snapshot receipt" true
+    (Yojson.Safe.Util.member "retrieval_id" source_search = `Null);
   (match json_field "matches" source_search with
    | `List [ (`Assoc fields as matched) ] ->
      Alcotest.(check string) "source search names its store"
@@ -1418,6 +1420,8 @@ let test_source_bound_write_discards_stale_claim_and_recreates () =
        (string_field "store" matched);
      Alcotest.(check bool) "source identity is not mislabeled as memory_id" true
        (Option.is_none (List.assoc_opt "memory_id" fields));
+     Alcotest.(check bool) "source-bound matches carry no ordinary fact version" true
+       (Option.is_none (List.assoc_opt "fact_version" fields));
      Alcotest.(check string) "source receipt and search share exact identity"
        (string_field "source_sha256" first_write)
        (string_field "source_sha256" matched);
@@ -3146,6 +3150,156 @@ let test_current_search_pages_all_matching_memory () =
     (refused.failure_effect_disposition = Tool_result.Effect_outcome_unknown)
 ;;
 
+let test_search_versions_the_ordinary_fact_observed_by_each_call () =
+  with_temp_dir @@ fun base_path ->
+  let module Types = Masc.Keeper_memory_os_types in
+  let module Store = Masc.Librarian_store in
+  let module Direct = Masc.Librarian_direct in
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "search-versions" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let turns_dir = Masc.Workspace.keepers_runtime_dir config in
+  let trace = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+  ignore
+    (Masc_test_deps.write_closed_turn_log ~keepers_dir:turns_dir
+       ~keeper_name:meta.name ~trace_id:trace []);
+  let store =
+    match Store.boot ~memory_dir:keepers_dir ~turns_dir ~keeper_id:meta.name ~at:100.0 with
+    | Ok store -> store
+    | Error _ -> Alcotest.fail "could not start the fixture Memory store"
+  in
+  let remember store ~at ~basis claim =
+    let by = Masc.Librarian_effects.Keeper in
+    let write = Direct.Remember { claim; category = Types.Fact; basis } in
+    match Direct.plan ~by ~at ~trace_id:trace (Store.memory store).facts write with
+    | Direct.Writes { effects; _ } ->
+      (match Store.commit_direct store ~by ~at ~trace write effects with
+       | Store.Committed { store; _ } -> store
+       | Store.Committed_without_snapshot _ | Store.Stopped _ | Store.Not_a_snapshot _ ->
+         Alcotest.fail "the fixture update did not publish Memory")
+    | Direct.Already_held | Direct.Already_done | Direct.Already_absent | Direct.Refused _ ->
+      Alcotest.fail "the fixture update was not planned"
+  in
+  let transcript = Types.Observed Types.Transcript in
+  let first_claim = "deployment tolerance is 8397 microseconds" in
+  let second_claim = "deployment also records the measurement date" in
+  let store = remember store ~at:100.125 ~basis:transcript first_claim in
+  let store = remember store ~at:100.25 ~basis:transcript second_claim in
+  let ctx_work = Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"" in
+  let search ?cursor source =
+    Runtime.keeper_memory_search_json ~config ~meta ~ctx_work
+      ~args:(`Assoc
+        ([ "query", `String "deployment"; "source", `String source; "limit", `Int 1 ]
+         @ match cursor with None -> [] | Some cursor -> [ "cursor", cursor ]))
+  in
+  let sole_match response =
+    match json_field "matches" (Yojson.Safe.from_string response) with
+    | `List [ matched ] -> matched
+    | _ -> Alcotest.fail "expected one Memory match"
+  in
+  let fact_version matched =
+    let version = string_field "fact_version" matched in
+    let prefix = "sha256:" in
+    let prefix_bytes = String.length prefix in
+    let is_hex = function '0' .. '9' | 'a' .. 'f' -> true | _ -> false in
+    Alcotest.(check bool) "fact version is a SHA-256 identifier" true
+      (String.length version = prefix_bytes + 64
+       && String.starts_with ~prefix version
+       && String.for_all is_hex (String.sub version prefix_bytes 64));
+    version
+  in
+  let check_receipt response matched (snapshot : Current.t) =
+    let response = Yojson.Safe.from_string response in
+    let retrieval_id = string_field "retrieval_id" response in
+    Alcotest.(check bool) "model input omits exact whole-store snapshot metadata" true
+      (Yojson.Safe.Util.member "observed_snapshot" response = `Null);
+    let decisions =
+      Fs_compat.load_jsonl (Masc.Keeper_types_support.keeper_decision_log_path config meta.name)
+      |> List.filter (fun row ->
+        Yojson.Safe.Util.member "retrieval_id" row = `String retrieval_id)
+    in
+    (match decisions with
+     | [ decision ] ->
+       Alcotest.(check bool) "the generic decision record contains no private snapshot metadata" true
+         (Yojson.Safe.Util.member "observed_snapshot" decision = `Null)
+     | _ -> Alcotest.fail "expected one decision for this retrieval");
+    let receipts =
+      events_for ~keepers_dir ~keeper_id:meta.name
+      |> List.filter_map (fun (event : Events.event) ->
+        match event.observed_version with
+        | Some version when String.equal version.retrieval_id retrieval_id ->
+          Some (event.memory_id, version)
+        | Some _ | None -> None)
+    in
+    (match receipts with
+     | [ memory_id, observed ] ->
+       Alcotest.(check int) "receipt names the revision read by this call" snapshot.revision
+         observed.snapshot_revision;
+       Alcotest.(check bool) "receipt records that snapshot's exact write time" true
+         (Float.equal snapshot.updated_at observed.snapshot_updated_at);
+       Alcotest.(check string) "receipt binds the emitted ordinary fact"
+         (string_field "memory_id" matched) memory_id;
+       Alcotest.(check string) "receipt binds the emitted fact version"
+         (string_field "fact_version" matched) observed.fact_version
+     | _ -> Alcotest.fail "expected one stored receipt for this retrieval");
+    retrieval_id
+  in
+  let captured_snapshot = Store.memory store in
+  let captured = search "current" in
+  let first = sole_match captured in
+  let prior_version = fact_version first in
+  let retrieval_id = check_receipt captured first captured_snapshot in
+  let cursor = json_field "next_cursor" (Yojson.Safe.from_string captured) in
+  let all = search "all" in
+  let all_match = sole_match all in
+  Alcotest.(check string) "all and current identify the same observed fact version"
+    prior_version (fact_version all_match);
+  Alcotest.(check bool) "repeated searches each name their own exact read" true
+    (not (String.equal retrieval_id (check_receipt all all_match captured_snapshot)));
+  let personal_basis =
+    let scope_json =
+      `Assoc
+        [ "account", `Assoc
+            [ "kind", `String "discord_user"; "version", `Int 1
+            ; "user_id", `String "900000000000000001" ]
+        ; "destination", `Assoc
+            [ "kind", `String "discord"; "channel_id", `String "900000000000000002"
+            ; "guild_id", `String "900000000000000003" ] ]
+    in
+    let scope =
+      match Masc.Connector_memory_scope.of_json scope_json with
+      | Ok scope -> scope
+      | Error error -> Alcotest.fail error
+    in
+    match Types.personal_observation ~scope ~message_ids:[ "900000000000000004" ] with
+    | Some personal -> Types.Observed (Types.Personal personal)
+    | None -> Alcotest.fail "could not create a personal observation"
+  in
+  let store = remember store ~at:100.5 ~basis:personal_basis "deployment private note" in
+  let after_private = search "current" in
+  let private_match = sole_match after_private in
+  ignore (check_receipt after_private private_match (Store.memory store) : string);
+  Alcotest.(check string) "a personal-only commit leaves the ordinary version stable"
+    prior_version (fact_version private_match);
+  Alcotest.(check bool) "a personal-only commit leaves the ordinary cursor stable"
+    true (cursor = json_field "next_cursor" (Yojson.Safe.from_string after_private));
+  Alcotest.(check string) "the old cursor still reads its ordinary second page"
+    second_claim (string_field "text" (sole_match (search ~cursor "current")));
+  ignore (remember store ~at:100.875 ~basis:transcript first_claim : Store.t);
+  let touched = sole_match (search "current") in
+  Alcotest.(check string) "touch keeps the memory identity"
+    (string_field "memory_id" first) (string_field "memory_id" touched);
+  Alcotest.(check string) "touch within one second keeps the displayed timestamp"
+    (string_field "last_seen" first) (string_field "last_seen" touched);
+  Alcotest.(check bool) "touch changes the version despite the same displayed timestamp"
+    true (not (String.equal prior_version (fact_version touched)));
+  let rejected = Yojson.Safe.from_string (search ~cursor "current") in
+  Alcotest.(check string) "touch makes the previous page cursor stale"
+    "stale_memory_search_cursor" (string_field "error_kind" rejected);
+  Alcotest.(check string) "the captured pre-touch input still opens its original receipt"
+    retrieval_id (check_receipt captured (sole_match captured) captured_snapshot)
+;;
+
 let test_search_records_a_retrieval_per_ordinary_match () =
   with_temp_dir
   @@ fun base_path ->
@@ -4030,6 +4184,8 @@ let () =
             test_history_complete_query_outranks_retained_fragments
         ; tool_case "current search pages every matching fact and refuses stale cursors" `Quick
             test_current_search_pages_all_matching_memory
+        ; tool_case "search preserves the ordinary fact version each call observed" `Quick
+            test_search_versions_the_ordinary_fact_observed_by_each_call
         ; tool_case "history search limits distinct matches" `Quick
             test_history_search_limits_distinct_matches
         ; tool_case "history search orders selected messages" `Quick

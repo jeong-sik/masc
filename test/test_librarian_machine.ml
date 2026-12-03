@@ -289,7 +289,7 @@ let cause_text : Log.cause -> string = function
   | Skip { hole = Operator_skipped { by; missing } } ->
     Printf.sprintf "skip by %s, %d units missing parts" by (List.length missing)
   | Molt_and_synthesize { slot; _ } -> "molt by " ^ slot
-  | Checkpoint { compacted_lines; archived_entries } ->
+  | Checkpoint { compacted_lines; archived_entries; formation_segment = _ } ->
     Printf.sprintf "checkpoint %d/%d" compacted_lines archived_entries
 ;;
 

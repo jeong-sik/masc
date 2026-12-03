@@ -129,19 +129,50 @@ let observation () =
   | None -> fail "invalid personal observation fixture"
 ;;
 
-let remember_memory (config : Workspace.config) ~name ~claim ~basis =
+let write_fixture_memory (config : Workspace.config) ~name write =
   let writers =
     match Keeper_memory_writers.find ~base_path:config.base_path with
     | Some writers -> writers
     | None -> fail "the workspace has no Memory writers"
   in
-  match
-    Librarian_writers.write writers name ~by:Librarian_effects.Keeper ~trace:"turn-1"
-      (Remember { claim; category = Types.Preference; basis })
-  with
+  match Librarian_writers.write writers name ~by:Librarian_effects.Keeper ~trace:"turn-1" write with
   | Written (_ : Librarian_log.commit) -> ()
   | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _
-  | Unavailable _ -> fail ("the fixture was not written: " ^ claim)
+  | Unavailable _ -> fail ("the fixture memory write failed for " ^ name)
+;;
+
+let remember_memory config ~name ~claim ~basis =
+  write_fixture_memory config ~name (Remember { claim; category = Types.Preference; basis })
+;;
+
+let supersede_fixture_memory config ~name ~old ~claim =
+  write_fixture_memory config ~name
+    (Supersede { old; claim; category = Types.Preference; basis = Types.Observed Types.Transcript })
+;;
+
+let compact_past_snapshot (config : Workspace.config) ~name ~snapshot_sha256 ~snapshot_revision =
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
+  let turns_dir = Workspace.keepers_runtime_dir config in
+  let now = Time_compat.now () in
+  let store = require_ok (fun _ -> "read fixture memory store")
+      (Librarian_store.boot ~memory_dir:keepers_dir ~turns_dir ~keeper_id:name ~at:now) in
+  let _, compacted_lines = require_ok (fun _ -> "compact fixture memory store")
+      (Librarian_store.compact_log store ~at:now) in
+  check bool "compaction rewrote multiple journal rows" true (compacted_lines > 1);
+  let log_path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:name in
+  match require_ok (fun _ -> "read compacted active journal") (Librarian_log_store.read_tail log_path) with
+  | Nothing_written -> fail "compaction must write a checkpoint"
+  | Written { last_at; last; _ } ->
+    check int "the checkpoint is the only active journal row" 0 last_at;
+    match last with
+    | Started _ -> fail "compaction must write a committed checkpoint"
+    | Committed checkpoint ->
+      check bool "the active journal holds a checkpoint" true
+        (match checkpoint.cause with
+         | Checkpoint _ -> true
+         | Direct _ | Adopt _ | Read _ | Make_room _ | Skip _ | Molt_and_synthesize _ -> false);
+      check bool "the checkpoint replaced the captured generation with a newer one" true
+        (checkpoint.revision > snapshot_revision && checkpoint.after <> snapshot_sha256)
 ;;
 
 (* One ordinary and one personal fact, written by the Keeper's Memory writer. *)
@@ -836,6 +867,14 @@ let test_reply_memory_formation () =
   in
   check bool "only the exact ordinary formation summary is returned" true
     (Yojson.Safe.equal expected (json_body exact));
+  supersede_fixture_memory config ~name:keeper_name ~old:memory_id ~claim:"the port is 8996";
+  compact_past_snapshot config ~name:keeper_name ~snapshot_sha256:digest
+    ~snapshot_revision:snapshot.revision;
+  let after = expect "the previous search is still evidenced after compaction" admin (path 1) 200 in
+  check bool "the previous search keeps the same exact formation" true
+    (Yojson.Safe.equal (json_body exact) (json_body after));
+  ignore (expect "compaction does not grant result access" worker (path 1) 403 : string);
+  ignore (expect "compaction does not admit a different part" admin (path ~index:"1" 1) 404 : string);
   append ();
   ignore (expect "ambiguous receipt" admin (path 1) 503 : string)
 ;;
@@ -894,6 +933,15 @@ let test_automatic_reply_memory_formation () =
   let reply = Some "native-automatic-reply-node" in
   let system_prompt = "fixture system prompt" in
   let digest = bind proof in
+  (* The original request was projected before compaction and its capture
+     completes afterward, as when the provider is still running. *)
+  supersede_fixture_memory config ~name:keeper_name ~old:(Types.memory_id_of_claim ordinary_claim)
+    ~claim:"the port is 8997";
+  let updated = current () in
+  check bool "the old digest claim is no longer current" false
+    (List.exists (fun (fact : Types.fact) -> String.equal fact.claim ordinary_claim) updated.facts);
+  compact_past_snapshot config ~name:keeper_name ~snapshot_sha256:(proof.snapshot_digest ())
+    ~snapshot_revision:snapshot.revision;
   store 1 ~automatic_memory_digest:digest ~reply_request_node_id:reply ~system_prompt;
   store 2 ~automatic_memory_digest:digest ~reply_request_node_id:None ~system_prompt;
   store 3 ~automatic_memory_digest:None ~reply_request_node_id:reply ~system_prompt;
@@ -905,9 +953,6 @@ let test_automatic_reply_memory_formation () =
     | [] -> fail "automatic digest has no facts"
   in
   store 5 ~automatic_memory_digest:(bind wrong_proof) ~reply_request_node_id:reply ~system_prompt;
-  remember "a newer unrelated fact";
-  check bool "the current snapshot advanced beyond the captured one" true
-    ((current ()).revision > snapshot.revision);
   let turn_ref turn = Ids.Turn_ref.make ~trace_id ~absolute_turn:turn in
   let path ?(index = "2") turn =
     Uri.with_query'
@@ -1314,15 +1359,7 @@ let test_automatic_world_recall () =
     (resolved |> member "source_turn_refs" |> to_list |> List.map to_string);
   remember_memory config ~name:contributor ~claim:"a later inspection added a new constraint"
     ~basis:(Types.Observed Types.Transcript);
-  let turns_dir = Workspace.keepers_runtime_dir config in
-  let store = require_ok (fun _ -> "read contributor memory store")
-      (Librarian_store.boot ~memory_dir:keepers_dir ~turns_dir ~keeper_id:contributor ~at:105.) in
-  ignore (require_ok (fun _ -> "compact contributor memory store")
-      (Librarian_store.compact_log store ~at:106.) : Librarian_store.t * int);
-  check bool "the active journal no longer retains the question snapshot" true
-    (Keeper_memory_formation.resolve_many ~keepers_dir ~turns_dir ~keeper_id:contributor
-       ~facts:[memory_id, fact_version] ~snapshot_sha256 ~snapshot_revision:snapshot.revision
-     = [None, Error Keeper_memory_formation.Snapshot_not_retained]);
+  compact_past_snapshot config ~name:contributor ~snapshot_sha256 ~snapshot_revision:snapshot.revision;
   let status, after = get ~router ~headers:admin (source 9 fact.fact_id first.updated_seq) in
   check int "promotion source remains available after real journal compaction" 200 status;
   check bool "source claim, coverage, events, and turn links survive together" true

@@ -382,6 +382,13 @@ let keeper_artifact_path config keeper_name artifact =
            (Config_dir_resolver.keepers_dir_for_base_path
               ~base_path:config.Workspace.base_path)
          ~keeper_id:keeper_name)
+  | Keeper_memory_formation_archive_artifact ->
+    Some
+      (Librarian_formation_archive.directory_for_keepers_dir
+         ~keepers_dir:
+           (Config_dir_resolver.keepers_dir_for_base_path
+              ~base_path:config.Workspace.base_path)
+         ~keeper_id:keeper_name)
   | Keeper_memory_log_lock_artifact ->
     Some
       (Librarian_log_store.path_for_keepers_dir
@@ -706,6 +713,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
          | Keeper_working_context_recall_artifact
          | Keeper_working_context_artifact
          | Keeper_memory_log_artifact
+         | Keeper_memory_formation_archive_artifact
          | Keeper_memory_log_lock_artifact
          | Keeper_memory_writer_lock_artifact
          | Keeper_memory_events_artifact
@@ -730,6 +738,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
             | Keeper_working_context_recall_artifact
             | Keeper_working_context_artifact
             | Keeper_memory_log_artifact
+            | Keeper_memory_formation_archive_artifact
             | Keeper_memory_log_lock_artifact
             | Keeper_memory_writer_lock_artifact
             | Keeper_memory_events_artifact
@@ -757,6 +766,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
              | Keeper_memory_source_current_artifact | Keeper_working_context_recall_artifact
              | Keeper_working_context_artifact
              | Keeper_memory_log_artifact
+             | Keeper_memory_formation_archive_artifact
              | Keeper_memory_log_lock_artifact
              | Keeper_memory_writer_lock_artifact
              | Keeper_memory_events_artifact | Keeper_playground_bundles_artifact
@@ -780,6 +790,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
                | Keeper_working_context_recall_artifact
                | Keeper_working_context_artifact
                | Keeper_memory_log_artifact
+               | Keeper_memory_formation_archive_artifact
                | Keeper_memory_log_lock_artifact
                | Keeper_memory_writer_lock_artifact
                | Keeper_memory_events_artifact

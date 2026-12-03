@@ -400,6 +400,43 @@ let test_formation_uses_only_the_captured_generation () =
   check bool "a complete malformed row invalidates every result in the batch" true
     (older_batch () = List.map (fun _ -> None, Error Formation.Journal_unreadable) original_batch);
   Fs_compat.save_file journal_path complete_journal;
+  let open_store at =
+    match Store.boot ~memory_dir:place.memory_dir ~turns_dir:place.turns_dir ~keeper_id ~at with
+    | Ok store -> store
+    | Error _ -> fail "the fixture could not reopen the memory store"
+  in
+  let compact store at =
+    match Store.compact_log store ~at with
+    | Ok (store, _) -> store
+    | Error _ -> fail "the fixture could not compact the live journal"
+  in
+  let store = open_store 147. in
+  let before_checkpoint = captured store in
+  let store = compact store 148. in
+  check bool "a checkpoint preserves past captures and checks mismatched versions" true
+    (older_batch () = original_batch);
+  check bool "a checkpoint preserves the current lifecycle without a new formation event" true
+    ((formation (captured store)).events = [ revised; reobserved; merged ]);
+  let store = direct 149. store (remember updated_claim) in
+  let latest = captured store in
+  let latest_events = [ revised; reobserved; merged; { reobserved with at = 149. } ] in
+  let store = compact store 149.5 in
+  ignore (open_store 149.6 : Store.t);
+  check bool "linked segments and a restart preserve both exact versions and cited turns" true
+    ((formation before_checkpoint).events = [ revised; reobserved; merged ]
+     && (formation latest).events = latest_events);
+  let archive_dir = Masc.Librarian_formation_archive.directory_for_keepers_dir
+      ~keepers_dir:place.memory_dir ~keeper_id in
+  let segment =
+    match Masc.Librarian_formation_archive.previous_segment (Store.tail store) with
+    | None -> fail "the new checkpoint lost its formation segment"
+    | Some digest -> Filename.concat archive_dir ((digest :> string) ^ ".json")
+  in
+  let bytes = file_bytes segment in
+  Fs_compat.save_file segment (bytes ^ " ");
+  check bool "a substituted segment cannot prove historical versions" true
+    (older () = Error Formation.Journal_unreadable);
+  Fs_compat.save_file segment bytes;
   Fs_compat.save_file (snapshot_path place) older_bytes;
   (match Store.adopt ~memory_dir:place.memory_dir ~turns_dir:place.turns_dir ~keeper_id ~at:150.
            ~by:"fixture.operator" ~observed:(Digest.digest_of_bytes older_bytes) with
@@ -441,6 +478,12 @@ let test_the_blob_sweep_has_a_rule_for_each_file () =
   check bool "the commit log is there" true (Sys.file_exists (log_path place));
   check bool "the writer's lock is there" true
     (Sys.file_exists (Filename.concat place.memory_dir (keeper_id ^ Writer.lock_suffix)));
+  (match Masc.Librarian_store.boot ~memory_dir:place.memory_dir ~turns_dir:place.turns_dir ~keeper_id ~at:201. with
+   | Error _ -> fail "the fixture could not reopen the memory store"
+   | Ok store ->
+     match Masc.Librarian_store.compact_log store ~at:202. with
+     | Error _ -> fail "the fixture could not publish a formation segment"
+     | Ok _ -> ());
   let (Tool_output.Stored (_ : Tool_output.artifact_ref)) =
     Tool_blob_store.put (Tool_blob_store.create ~base_path) ~bytes:"an output" ~mime:"text/plain"
   in

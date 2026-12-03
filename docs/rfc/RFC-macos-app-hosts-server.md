@@ -88,7 +88,7 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 
 ### D1. 앱은 서버를 싣지 않고, 같은 tag 를 설치한다
 
-- **[제안]** 앱은 자기 tag 의 `install.sh` 하나만 싣고, hash 를 앱에 고정한다. 처음 열었을 때 `masc` 가 없으면 `install.sh --version <tag> --base-path <b> --prefix <p> --no-wizard` 를 돌린다. 자식 환경에서 `MASC_ALLOW_UNVERIFIED` 를 지운다(§1.1).
+- **[제안]** 앱은 자기 tag 의 `install.sh` 하나만 싣고, hash 를 앱에 고정한다. 처음 열었을 때 `masc` 가 없으면 `install.sh --version <tag> --base-path <b> --prefix <p> --no-wizard` 를 돌린다. 자식 환경에서 `MASC_ALLOW_UNVERIFIED` 를 지우고 설치 인자에서 `--allow-unverified` 를 제외한다(§1.1).
 - 앱은 고른 base path 와 prefix 를 user defaults 에 남기고, 이후 모든 CLI 호출에 `--base-path` 를 붙인다. Finder 로 연 앱의 지금 폴더는 workspace 가 아니기 때문이다(§1.1).
 - 설치가 `needs_attention` 으로 멈추면, 앱은 그 점검 결과를 보이고 사용자가 다시 시도할 때만 돌린다. 열 때마다 다시 돌리지 않는다.
 - 이유:
@@ -117,7 +117,8 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 
 ### D3. 서버는 `masc restart` 가 띄운다
 
-- **[제안]** 앱은 `<prefix>/masc restart --base-path <b> --port <p>` 를 부른다. 주인이 없으면 새로 띄우고, 주인이 있으면 멈추게 한 뒤 바꾼다(§1.3). 이 길은 모델·sandbox 를 묻지 않으므로 새 workspace 에서도 서버가 뜬다.
+- 사용자가 시작을 누르면 앱은 선택한 base path와 port로 `setup-server`를 다시 읽는다. 여전히 `free`일 때만 시작하고, 결과가 바뀌면 D2 표의 해당 동작을 따른다. 조회와 실행 사이에도 주인이 생길 수 있다. 시작 경로에는 그 경우 기존 서버를 교체하지 않는 CLI 동작이 필요하다. 현재 `restart`는 그 보장을 제공하지 않는다(§1.3).
+- **[제안]** 이 조건을 충족한 뒤 앱은 `<prefix>/masc restart --base-path <b> --port <p>` 를 부른다. 주인이 없으면 새로 띄우고, 주인이 있으면 멈추게 한 뒤 바꾼다(§1.3). 이 길은 모델·sandbox 를 묻지 않으므로 새 workspace 에서도 서버가 뜬다.
 - `masc setup --no-tui` 를 쓰지 않는 이유: 새 workspace 에서는 서버를 띄우기 전에 모델 확인에서 멈춘다(§1.3).
 - 서버는 detached 로 돈다. 앱을 꺼도 서버는 남는다.
 - `restart` 의 준비 확인에는 기한이 없다. 앱은 기다리는 동안 서버 로그 끝 줄을 보이고, 사용자가 기다림을 그만둘 수 있게 한다. 서버가 멈춰 있으면 시작 watchdog(기본 240초)이 서버를 끝낸다.

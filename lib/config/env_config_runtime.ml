@@ -500,16 +500,6 @@ module Dashboard = struct
       (get_float ~default:30.0
          "MASC_DASHBOARD_EXECUTION_TRUST_TIMEOUT_SEC")
 
-  (** Mission card compute timeout.
-
-      Wraps three [Dashboard_cache.get_or_compute_with_timeout] sites at
-      [server_dashboard_http_core.ml:624,633,678] (mission projections).
-      Default 25s preserves the pre-extraction inline literal. Floor 1s
-      protects against degenerate operator config. *)
-  let briefing_timeout_sec =
-    Float.max 1.0
-      (get_float ~default:25.0 "MASC_DASHBOARD_MISSION_TIMEOUT_SEC")
-
   (** Shell render compute timeout (full path).
 
       Used by [Dashboard_cache.get_or_compute_with_timeout] for the full

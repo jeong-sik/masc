@@ -154,8 +154,6 @@ let dashboard_entries =
       "Execution-trust surface compute timeout (floor 1)";
     entry ~default:"3600.0" "MASC_DASHBOARD_KEEPER_ACTION_STALE_SEC"
       "Keeper action-age threshold (seconds, 1 hour)";
-    entry ~default:"25" "MASC_DASHBOARD_MISSION_TIMEOUT_SEC"
-      "Mission card compute timeout (floor 1)";
     entry ~default:"300.0" "MASC_DASHBOARD_SIGNAL_LIVE_SEC"
       "Duration for signal to count as live (seconds, 5 min)";
     entry ~default:"600.0" "MASC_DASHBOARD_SIGNAL_QUIET_SEC"

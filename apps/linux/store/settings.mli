@@ -11,9 +11,10 @@ val config_folder : getenv:(string -> string option) -> (string, string) result
     neither is set. *)
 
 val state_folder : getenv:(string -> string option) -> (string, string) result
-(** Where Operation_store keeps the records:
+(** Where the records are kept:
     [$XDG_STATE_HOME/masc-desktop/operations] when that is absolute, else
-    [$HOME/.local/state/masc-desktop/operations]. *)
+    [$HOME/.local/state/masc-desktop/operations]. Each connection scope's
+    Operation_store is a folder below it, named by [Connection_scope.key]. *)
 
 val server_file : string
 val token_file : string

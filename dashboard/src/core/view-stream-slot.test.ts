@@ -22,6 +22,7 @@ import {
   resolveObserverEndpoint,
   startObserverStream,
   subscribeObserverFrames,
+  subscribeObserverReconnect,
   subscribeObserverResync,
   viewProvenance,
 } from './observer'
@@ -45,6 +46,21 @@ import {
   releaseAllViewStreams,
   viewStreamPaused,
 } from './view-stream-slot'
+
+const encoder = new TextEncoder()
+
+/** Serves an observer stream that stays open, so the next start resumes it without a gap. */
+function serveOpenObserverStream(body: string, headers: HeadersInit): void {
+  void startObserverStream({
+    fetchImpl: async () => new Response(
+      new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(encoder.encode(body)) } }),
+      { headers },
+    ),
+    autoReconnect: false,
+  })
+}
+
+const resumedHeaders = { ...observerHeaders, 'x-masc-sse-replay': 'resumed' }
 
 function setDocumentHidden(hidden: boolean): void {
   Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
@@ -169,13 +185,22 @@ describe('core/observer & core/time-window', () => {
     const fleet = vi.fn(async () => ok('fleet slots'))
     const gateRead = () => resourceCache.fetch('gate:queue', gate, { topics: ['gate'], reason: 'sse' })
     const fleetRead = () => resourceCache.fetch('keepers:roster', fleet, { topics: ['keeper', 'keeper_turn'], reason: 'sse' })
+    // The stream is live before the reads, and each later batch resumes it from
+    // its cursor, so only the frames themselves invalidate.
+    serveOpenObserverStream('id: 1\ndata: {}\n\n', observerHeaders)
+    await vi.waitFor(() => expect(observerLastEventId.value).toBe('1'))
     await Promise.all([gateRead(), fleetRead()])
 
     const observation = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'gate', scope: 'workspace' }
     const preview = { type: 'keeper_turn_preview_changed', name: 'alpha', observation: { owner_key: 'owner', preview: { revision: 3 } } }
+    let lastId = 1
     const send = async (...payloads: unknown[]) => {
-      const body = payloads.map((data) => `data: ${JSON.stringify(data)}\n\n`).join('')
-      await startObserverStream({ fetchImpl: async () => new Response(body, { headers: observerHeaders }), autoReconnect: false })
+      const body = payloads.map((data) => {
+        lastId += 1
+        return `id: ${lastId}\ndata: ${JSON.stringify(data)}\n\n`
+      }).join('')
+      serveOpenObserverStream(body, resumedHeaders)
+      await vi.waitFor(() => expect(observerLastEventId.value).toBe(String(lastId)))
     }
     await send(preview, preview, { jsonrpc: '2.0', method: 'notifications/message', params: observation })
     await Promise.all([gateRead(), fleetRead()])
@@ -329,6 +354,51 @@ describe('core/observer & core/time-window', () => {
     expect(headers.has('Last-Event-ID')).toBe(false)
     expect(headers.has(OBSERVER_INSTANCE_HEADER)).toBe(false)
     expect(observerLastEventId.value).toBe('41')
+  })
+
+  it('tells views that read before a fresh stream to read again, and not after a clean resume', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const reads = vi.fn()
+    const unsubscribe = subscribeObserverReconnect(reads)
+    try {
+      serveOpenObserverStream('id: 1\ndata: {}\n\n', observerHeaders)
+      await vi.waitFor(() => expect(observerLastEventId.value).toBe('1'))
+      expect(reads).toHaveBeenCalledTimes(1)
+
+      serveOpenObserverStream('id: 2\ndata: {}\n\n', resumedHeaders)
+      await vi.waitFor(() => expect(observerLastEventId.value).toBe('2'))
+      expect(reads).toHaveBeenCalledTimes(1)
+
+      serveOpenObserverStream('id: 6\ndata: {}\n\n', {
+        ...observerHeaders, 'x-masc-sse-replay': 'resumed-after-gap', 'x-masc-sse-replay-missed-through': '5',
+      })
+      await vi.waitFor(() => expect(observerLastEventId.value).toBe('6'))
+      expect(reads).toHaveBeenCalledTimes(2)
+    } finally {
+      unsubscribe()
+    }
+  })
+
+  it('tells views to read again when the stream starts fresh after a session change', async () => {
+    const session = makeSignedInSession({ accountId: 'first', role: 'worker', displayName: 'First', csrfToken: 'csrf-1' })
+    authSession.value = session
+    serveOpenObserverStream('id: 41\ndata: {}\n\n', observerHeaders)
+    await vi.waitFor(() => expect(observerLastEventId.value).toBe('41'))
+
+    const reads = vi.fn()
+    const unsubscribe = subscribeObserverReconnect(reads)
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
+      new Response('id: 7\ndata: {}\n\n', { headers: observerHeaders }))
+    try {
+      bumpSessionEpoch()
+      expect(viewProvenance.value).toBe('SNAPSHOT')
+      authSession.value = { ...session, accountId: 'second', csrfToken: 'csrf-2' }
+      await startObserverStream({ fetchImpl: fetchMock, autoReconnect: false })
+      expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).has('Last-Event-ID')).toBe(false)
+      expect(reads).toHaveBeenCalledTimes(1)
+    } finally {
+      unsubscribe()
+    }
   })
 
   it('captures x-masc-sse-instance-id response header from observer stream, clears it on EOF/idle-timeout and sessionEpoch bump', async () => {
@@ -620,6 +690,9 @@ describe('core/observer & core/time-window', () => {
 
   it('batches SSE burst frames into one signal flush and prevents same-topic refetch abort storms', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
+    // Read after the stream is live; the burst resumes it, so only the frames invalidate.
+    serveOpenObserverStream('id: 1\ndata: {}\n\n', observerHeaders)
+    await vi.waitFor(() => expect(observerLastEventId.value).toBe('1'))
     let fetchCount = 0
     let abortedCount = 0
     const loader = (sig: AbortSignal) => {
@@ -647,7 +720,7 @@ describe('core/observer & core/time-window', () => {
 
     // Deliver 10 same-topic frames in a single SSE chunk
     const burstPayload = Array.from({ length: 10 }, (_, idx) =>
-      `id: ${idx + 1}\nevent: keeper_turn_changed\ndata: {"type":"keeper_turn_changed","seq":${idx + 1}}\n\n`,
+      `id: ${idx + 2}\nevent: keeper_turn_changed\ndata: {"type":"keeper_turn_changed","seq":${idx + 1}}\n\n`,
     ).join('')
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -659,7 +732,7 @@ describe('core/observer & core/time-window', () => {
     await startObserverStream({
       fetchImpl: async () => new Response(stream, {
         status: 200,
-        headers: observerHeaders,
+        headers: resumedHeaders,
       }),
       autoReconnect: false,
     })
@@ -669,7 +742,7 @@ describe('core/observer & core/time-window', () => {
     // Burst invalidates ONCE before listeners run -> 1 coalesced refresh, 0 aborts!
     expect(fetchCount).toBe(2)
     expect(abortedCount).toBe(0)
-    expect(observerLastEventId.value).toBe('10')
+    expect(observerLastEventId.value).toBe('11')
     // Effect ran once for the batched burst (+ at most 1 for the async loader completion), NOT 10+ times!
     expect(effectRuns - initialRuns).toBeLessThanOrEqual(2)
   })

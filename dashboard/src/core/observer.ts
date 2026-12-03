@@ -478,9 +478,13 @@ export async function startObserverStream(
           return
         }
         const resetCursor = handshake.replay === 'reset-cursor-ahead' || handshake.replay === 'reset-instance-changed'
-        const wasGapOrReconnect =
-          provenanceSignal.peek() === 'STREAM_GAP' || reconnectAttempt > 0
-          || resetCursor || handshake.replay === 'resumed-after-gap'
+        // A view that read before this stream went live may have missed a
+        // change, unless the server resumed the stream from our cursor with
+        // nothing lost. A fresh stream (the first one, or the first after a
+        // session change) starts after the views that mounted with it read.
+        const readersMayBeBehind =
+          handshake.replay !== 'resumed'
+          || provenanceSignal.peek() === 'STREAM_GAP' || reconnectAttempt > 0
 
         reconnectAttempt = 0
         batch(() => {
@@ -488,12 +492,12 @@ export async function startObserverStream(
           cursorInstance = handshake.instance
           setObserverSseInstanceId(handshake.instance)
           connectedSignal.value = true
-          // Wait for mounted views to complete recovery reads before declaring LIVE SSE
-          // after a STREAM_GAP/reconnect; when no views subscribe, restore LIVE SSE directly.
+          // Wait for mounted views to complete recovery reads before declaring
+          // LIVE SSE; when no views subscribe, declare it directly.
           provenanceSignal.value =
-            wasGapOrReconnect && reconnectListeners.size > 0 ? 'SYNCED' : 'LIVE SSE'
+            readersMayBeBehind && reconnectListeners.size > 0 ? 'SYNCED' : 'LIVE SSE'
 
-          if (wasGapOrReconnect) {
+          if (readersMayBeBehind) {
             resourceCache.invalidateAll()
             const listeners = getReconnectListenersSnapshot()
             for (let i = 0; i < listeners.length; i++) {

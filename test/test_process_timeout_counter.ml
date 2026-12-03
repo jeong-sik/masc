@@ -24,9 +24,11 @@ let record_process_timeout ~program ~timeout_sec ~origin =
   (Atomic.get Process_eio.process_timeout_observer_fn) ~program ~timeout_sec ~origin
 ;;
 
+let metric_name = "masc_process_timeout_total"
+
 let counter_for ?(origin = Timeout_origin.Command) ~program ~timeout_sec () =
   Masc.Otel_metric_store.metric_value_or_zero
-    Masc.Otel_metric_store.metric_process_timeout
+    metric_name
     ~labels:
       [ "program", program
       ; ("timeout_bucket", Masc.Timeout_bucket.(to_label (of_seconds timeout_sec)))
@@ -35,18 +37,10 @@ let counter_for ?(origin = Timeout_origin.Command) ~program ~timeout_sec () =
     ()
 ;;
 
-let test_metric_name_stable () =
-  Alcotest.(check string)
-    "process timeout canonical metric name"
-    Masc.Otel_metric_store.metric_process_timeout
-    Masc.Otel_metric_store.metric_process_timeout
-;;
-
 let test_metric_registered_at_init () =
   let metric =
-    Masc.Otel_metric_store.snapshot ()
-    |> List.find_opt (fun (m : Masc.Otel_metric_store.metric) ->
-      String.equal m.name Masc.Otel_metric_store.metric_process_timeout && m.labels = [])
+    Masc.Otel_metric_store.snapshot_named metric_name
+    |> List.find_opt (fun (m : Masc.Otel_metric_store.metric) -> m.labels = [])
   in
   Alcotest.(check bool)
     "process timeout registered"
@@ -188,8 +182,7 @@ let () =
   Alcotest.run
     "process_timeout_counter_9632"
     [ ( "metric_name"
-      , [ Alcotest.test_case "canonical name stable" `Quick test_metric_name_stable
-        ; Alcotest.test_case
+      , [ Alcotest.test_case
             "registered in Otel_metric_store init"
             `Quick
             test_metric_registered_at_init

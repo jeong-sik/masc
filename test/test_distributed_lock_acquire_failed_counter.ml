@@ -15,15 +15,9 @@ let record_distributed_lock_acquire_failed ~key ~attempts =
 
 let counter_for ~key ~attempts =
   Masc.Otel_metric_store.metric_value_or_zero
-    Masc.Otel_metric_store.metric_distributed_lock_acquire_failed
+    "masc_distributed_lock_acquire_failed_total"
     ~labels:[ ("key", key); ("attempts", string_of_int attempts) ]
     ()
-
-let test_metric_name_stable () =
-  Alcotest.(check string)
-    "distributed lock acquire failed canonical name"
-    Masc.Otel_metric_store.metric_distributed_lock_acquire_failed
-    Masc.Otel_metric_store.metric_distributed_lock_acquire_failed
 
 let test_record_increments () =
   let key = "tasks:.backlog-9645-test" in
@@ -62,10 +56,6 @@ let test_attempts_label_carried () =
 
 let () =
   Alcotest.run "distributed_lock_acquire_failed_counter_9645" [
-    "metric_name", [
-      Alcotest.test_case "canonical name stable" `Quick
-        test_metric_name_stable;
-    ];
     "record", [
       Alcotest.test_case "increments on call" `Quick
         test_record_increments;

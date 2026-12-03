@@ -140,6 +140,26 @@ class KeeperCreateExitTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('cannot be combined', result.stderr)
 
+    def test_saved_workspace_port_is_the_target_without_a_port_flag(self):
+        """Without --port the declaration goes where every other command looks:
+        the workspace's saved port, not a port written in code."""
+        with fixture_server(200, {'name': 'fixture'}) as (port, received, login_requests):
+            with tempfile.TemporaryDirectory() as base:
+                self.seed_local_operator(base)
+                config = Path(base) / '.masc' / 'config'
+                config.mkdir(parents=True, exist_ok=True)
+                (config / 'connection.toml').write_text(
+                    f'[server]\nhttp_port = {port}\n', encoding='utf-8')
+                env = {key: value for key, value in os.environ.items() if key != 'MASC_HTTP_PORT'}
+                result = subprocess.run(
+                    [BINARY, 'keeper-create', '--base-path', base, '--host', '127.0.0.1',
+                     '--name', 'fixture', '--network-mode', 'none',
+                     '--instructions', 'Read the fixture.', '--sandbox-profile', 'docker'],
+                    text=True, capture_output=True, timeout=15, env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([path for path, *_ in received], ['/api/v1/keepers/fixture/up'])
+        self.assertEqual(received[0][2], f'http://127.0.0.1:{port}')
+
     def test_unauthorized_response_exits_with_idle_connection(self):
         self.exercise(401, {'error': 'fixture refusal'}, 'fixture refusal')
 

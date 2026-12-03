@@ -127,7 +127,7 @@ let run_server ~sw ~runtime_sw ~env ~address ~port ~judged ~input_base_path ~on_
 (** CLI options *)
 let port_argument =
   Arg.(value & opt (some int) None & info ["p"; "port"] ~docv:"PORT"
-    ~doc:"HTTP port resolution order (explicit flag, MASC_HTTP_PORT, saved workspace port, then default).")
+    ~doc:"HTTP port resolution order (explicit flag, MASC_HTTP_PORT, saved workspace port, then the port shipped in config/connection.toml).")
 
 let host =
   let default = Env_config.masc_host () in
@@ -182,9 +182,12 @@ let selected_base_path requested =
 let resolve_connection_port requested cli =
   Workspace_connection.resolve ~base_path:(selected_base_path requested) ~cli
     ~environment:(Env_config_core.raw_value_opt Env_config_core.http_port_env_key)
-let port = Term.(ret (const (fun requested cli -> match resolve_connection_port requested cli with
+(* A port flag resolved in [Workspace_connection.resolve]'s order, so every
+   command that names a port finds the same server. *)
+let resolved_port argument = Term.(ret (const (fun requested cli -> match resolve_connection_port requested cli with
   | Ok value -> `Ok (Workspace_connection.to_int value)
-  | Error error -> `Error (false, Workspace_connection.error_message error)) $ run_base_path $ port_argument))
+  | Error error -> `Error (false, Workspace_connection.error_message error)) $ run_base_path $ argument))
+let port = resolved_port port_argument
 
 (* The spellings of the [masc start] flags a terminal's supervisor hands on
    to the server it starts (RFC-0470 §4.2). *)
@@ -2492,12 +2495,11 @@ let keeper_create_host =
 let keeper_create_port =
   let doc =
     "Port of the running masc server this declaration is sent to. This is a \
-     request target, not a port to listen on."
+     request target, not a port to listen on. Without it, the port is found \
+     as every other command finds it: MASC_HTTP_PORT, the workspace's saved \
+     port, then the port shipped in config/connection.toml."
   in
-  Arg.(
-    value
-    & opt int (Env_config_core.masc_http_port_int ())
-    & info [ "p"; "port" ] ~docv:"PORT" ~doc)
+  resolved_port Arg.(value & opt (some int) None & info [ "p"; "port" ] ~docv:"PORT" ~doc)
 
 let keeper_create_edit =
   let doc =

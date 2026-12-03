@@ -3806,6 +3806,8 @@
   masc_keeper_types_profile_sandbox
   yojson))
 
+(include stanzas/test_keeper_create_cli_exit.inc)
+
 (test
  (name test_tui_server_lifecycle)
  (modules test_tui_server_lifecycle)

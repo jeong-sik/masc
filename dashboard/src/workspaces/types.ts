@@ -40,4 +40,5 @@ export interface WorkspaceLoaderEntry {
   readonly id: WorkspaceId
   readonly title: string
   readonly load: () => Promise<{ readonly default: WorkspaceComponent }>
+  readonly preloadSubroute?: (subroute: string) => Promise<void>
 }

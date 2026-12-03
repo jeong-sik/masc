@@ -116,13 +116,16 @@ val save_agent_core_classified :
   (save_agent_core_outcome, string) result
 
 (** {!save_agent_core_classified} for a save of [keeper_name]'s own
-    checkpoint. Saves of one canonical file share the store's encoding memo for
-    it, so a save encodes only the messages that no earlier save in this
-    process wrote and no {!load_agent_core_for_save} read
-    ({!Agent_core.Checkpoint_objects.plan_save}). After the save, a load
-    answers from the value the save wrote while the head keeps the identity
-    sampled after the write. The Keeper is named here because a
-    checkpoint's [agent_name] names the runtime its turn ran on. *)
+    checkpoint. The save is planned onto the head it reads under the session
+    lock from the proof of [keeper_name]'s last {!load_agent_core_for_save}
+    or save of this file ({!Agent_core.Checkpoint_objects.plan_onto}), so it
+    encodes only the messages after the proven ones. Without a proof, or
+    when the head moved since, it plans from every message
+    ({!Agent_core.Checkpoint_objects.plan_save}); the
+    [masc_keeper_checkpoint_save_plans_total] counter tells the two apart.
+    The written head's proof is kept for the next save. The Keeper is named
+    here because a checkpoint's [agent_name] names the runtime its turn ran
+    on. *)
 val save_agent_core_for_keeper :
   keeper_name:string ->
   session_dir:string ->
@@ -219,30 +222,22 @@ val turn_history_of_load :
   (Agent_core.Checkpoint.t, checkpoint_load_error) result ->
   (turn_history, checkpoint_load_error) result
 
-(** Load the canonical AGENT_CORE checkpoint for [session_id]. While the file
-    has the (device, inode, size, mtime) it had when {!save_agent_core_for_keeper}
-    in this process wrote it, or when {!load_agent_core_for_save} read it, the
-    answer is the value kept then and the file is not read; the [context] is a
-    fresh copy. Such an answer
-    also skips the owner and mode checks of the read: a chmod, chown or hard
-    link leaves the identity as it was, and the value is what this process
-    wrote or read, not what the file holds now. Otherwise one read path for Eio
-    and non-Eio contexts: the owned-file read distinguishes an absent file from
-    a read failure, and the read and JSON decode run off the calling fiber when
-    the Eio capability is installed. A [session_id] that is not one real path
-    segment is refused as [Store_error] (the same rejection agent core store
-    applied). *)
+(** Load the canonical AGENT_CORE checkpoint for [session_id]. One read path
+    for Eio and non-Eio contexts: the owned-file read distinguishes an absent
+    file from a read failure, and the read and JSON decode run off the
+    calling fiber when the Eio capability is installed. A [session_id] that
+    is not one real path segment is refused as [Store_error] (the same
+    rejection agent core store applied). *)
 val load_agent_core :
   session_dir:string ->
   session_id:string ->
   (Agent_core.Checkpoint.t, checkpoint_load_error) result
 
-(** {!load_agent_core} for [keeper_name]'s turn, which saves this lineage next
-    with {!save_agent_core_for_keeper}. When it reads the file it also keeps
-    what it read, with the encoding memo the load filled
-    ({!Agent_core.Checkpoint_objects.load}), so that save writes only the new
-    messages and the next load answers without a read. A read
-    during which the file changed keeps nothing. *)
+(** {!load_agent_core} for [keeper_name]'s turn, which saves this file next
+    with {!save_agent_core_for_keeper}. It also keeps the proof of the head
+    it read ({!Agent_core.Checkpoint_objects.load_proven}), so that save
+    encodes only the messages after the loaded ones. The proof holds the
+    messages weakly. A read during which the file changed keeps no proof. *)
 val load_agent_core_for_save :
   keeper_name:string ->
   session_dir:string ->
@@ -252,9 +247,8 @@ val load_agent_core_for_save :
 module Read_observation : sig
   (** Process-local evidence for reusing a derived read result. The witness
       retains only file identities and typed graph references, never
-      checkpoint messages, header JSON or bodies.
-      Cold reads witness every fully verified object; written-lineage hits
-      remain valid only while that existing lineage is still eligible. *)
+      checkpoint messages, header JSON or bodies. A load witnesses every
+      fully verified object. *)
   type t
   type revalidation =
     | Unchanged
@@ -282,14 +276,12 @@ module Read_observation : sig
   end
 end
 
-(** Drops what the store keeps for [keeper_name]'s checkpoints under
+(** Drops the proofs the store keeps for [keeper_name]'s checkpoints under
     [session_root], or for every Keeper of that name when [session_root]
-    was never resolved by this process and no longer resolves. The store
-    resolves a session root once per spelling and keys what it keeps under
-    that resolution. A save still running keeps its value again afterwards:
-    the decode of the bytes it wrote, handed out only while the file keeps
-    that identity (#43575). *)
-val forget_written_lineages : session_root:string -> keeper_name:string -> unit
+    no longer resolves. The store resolves a session root once per spelling
+    and keys what it keeps under that resolution. A save still running keeps
+    its proof again afterwards, which only names the head it wrote. *)
+val forget_turn_proofs : session_root:string -> keeper_name:string -> unit
 
 (** Message count of the canonical checkpoint for [session_id]. Answered
     without reading the file while the file on disk is the one the store's
@@ -478,13 +470,7 @@ val saved_history_ref_error_to_string : Saved_history.ref_error -> string
     content digest ({!Agent_core.Checkpoint_objects.head_content_digest}): the
     same for the value and for every head written for it, whatever turns its
     messages are split into. The value, and the trace and turn of the
-    reference, are the load of one head, with one exception: when a canonical
-    loader ({!with_agent_core_exact_snapshot}, {!load_agent_core_exact_snapshot},
-    {!load_agent_core_with_ref}) reads a head whose (device, inode, size, mtime)
-    identity is the one a Keeper's lineage wrote or read, they are that
-    lineage's value, which is what loading that head gave or gives, as
-    {!load_agent_core} answers. A file rewritten in place that keeps its size
-    and mtime defeats that rule (#43575). A snapshot carries no bytes: a store
+    reference, are the load of one head. A snapshot carries no bytes: a store
     that keeps one writes it through {!persist_exact_snapshot} or
     {!retain_exact_snapshot}. *)
 type exact_checkpoint_snapshot
@@ -653,11 +639,8 @@ val require_confirmed_installation : checkpoint_installation ->
     the current head is read, and an equal-turn checkpoint with different
     content is rejected as [Source_changed]. The candidate's objects are
     written before its head, laid out against the canonical head read before
-    the lock; [boundary] says whether the install ends a Keeper turn. A source reference
-    taken from an exact snapshot can carry a session and turn from a Keeper
-    lineage ({!exact_checkpoint_snapshot}), so for those two fields admission
-    is as strong as that (device, inode, size, mtime) identity rule (#43575);
-    the digest is always compared with the head read now. On success the
+    the lock; [boundary] says whether the install ends a Keeper turn. The
+    digest is always compared with the head read now. On success the
     returned ref is the content digest of the head passed to the durable
     atomic writer. A writer error after atomic rename is an [Installed] result
     carrying [Commit_durability_unknown], never a retryable not-installed
@@ -941,13 +924,4 @@ module For_testing : sig
   (** {!save_agent_core_for_keeper} with [before_stage] run just before each
       filesystem step of the canonical write. *)
 
-  val default_max_retained_lineage_bytes : int
-
-  val default_max_retained_lineage_bytes_per_keeper : int
-
-  val with_written_lineage_limits :
-    max_entries:int -> max_bytes:int -> (unit -> 'a) -> 'a
-
-  val with_per_keeper_lineage_limit :
-    max_bytes_per_keeper:int -> max_bytes:int -> (unit -> 'a) -> 'a
 end

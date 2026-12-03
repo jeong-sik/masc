@@ -188,13 +188,17 @@ TARGET_DIR="$2/runtime"
 CONFIG_DIR="$TARGET_DIR/config"
 EXPERIMENT_DIGEST="$3"
 fixture_root="$2"
+fixture_clock_ns=1000000000
 assert_experiment_inputs() { :; }
 stop_keeper_best_effort() { :; }
 coding_keeper_up() { [[ "$fixture_state" == admitted ]]; }
+coding_eval_clock() { printf '%s 1\n' "$fixture_clock_ns"; }
 curl() { :; }
 python3() {
   if [[ "$1" == "$SWEBENCH_TOOL" && "$2" == checkout ]]; then
     mkdir -p "$4"
+    # A slow host checkout can exceed the 60-second solver allowance.
+    fixture_clock_ns=$((fixture_clock_ns + 61000000000))
   else
     command python3 "$@"
   fi
@@ -233,6 +237,8 @@ run_one configured fixture "$case_dir" 2 "$request"
         self.assertIsNone(row["operation_id"])
         self.assertIsNone(row["request"])
         settled = receipts[2]
+        self.assertEqual(settled["status"], "ok")
+        self.assertEqual(settled["duration_ms"], 61000)
         self.assertEqual(settled["submission"]["model_patch"], "fixture patch\n")
         self.assertEqual(settled["operation_id"], OPERATION)
         received = self.root / "received.json"

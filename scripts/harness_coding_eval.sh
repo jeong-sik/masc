@@ -701,6 +701,7 @@ TOML
   local start_ns end_ns started_at recorded_at duration_ms clock_reading
   clock_reading="$(coding_eval_clock)" || return 1
   read -r start_ns started_at <<< "${clock_reading}"
+  local timeout_start_ns="${start_ns}"
 
   local finish_status="ok" error_text="" verify_exit_json="null" regression_exit_json="null"
   local build_exit_json="null" edited_source_json="null" edited_target_json="null"
@@ -829,6 +830,9 @@ ${worker_check}"
         '{name:$name, message:$message}')" || return 1
       if [[ "${BENCHMARK}" == swebench-verified ]]; then
         printf '%s' "${message_args}" > "${run_dir}/msg-request.json" || return 1
+        # The solver allowance starts with dispatch after the host checkout.
+        clock_reading="$(coding_eval_clock)" || return 1
+        read -r timeout_start_ns _ <<< "${clock_reading}"
       fi
       if ! call_mcp_tool 4100 "masc_keeper_msg" "${message_args}" 30; then
         finish_status="transport_error"
@@ -856,7 +860,7 @@ ${worker_check}"
               break
             fi
             read -r now_ns _ <<< "${clock_reading}"
-            (( (now_ns - start_ns) / 1000000000 < timeout_sec )) || break
+            (( (now_ns - timeout_start_ns) / 1000000000 < timeout_sec )) || break
             if [[ "${MEMORY_MODE}" == "source-bound" && ! -f "${run_dir}/memory-source-invalidated.json" ]]; then
               local source_state="${CONFIG_DIR}/keepers/${keeper_name}.memory-source-current.json"
               if [[ -f "${source_state}" ]] && jq -e \

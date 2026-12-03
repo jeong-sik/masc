@@ -3314,9 +3314,9 @@ let execute_post t ~epoch req =
             in
             Some
               (Msg.Reply_setup_account_verify { provider_account_id; result })
-        | Cmd.Post_setup_login_cancel { login_id; _ } ->
+        | Cmd.Post_setup_login_cancel { owner; login_id } ->
             let result = post_ack t ~path ~body in
-            Some (Msg.Reply_setup_login_cancel { login_id; result })
+            Some (Msg.Reply_setup_login_cancel { owner; login_id; result })
         | Cmd.Post_auth_keeper_create { keeper_id } ->
             let result =
               post_and_decode t ~path ~body

@@ -253,6 +253,7 @@ type http_reply =
       result : (Wire_account.key_remove_response, http_error) result;
     }
   | Reply_setup_login_cancel of {
+      owner : Wire_runtime.setup_login_owner;
       login_id : string;
       result : (unit, http_error) result;
     }

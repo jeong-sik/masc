@@ -10,12 +10,16 @@ if ! SERVER_EXE="$(harness_find_server_exe "$ROOT_DIR" "${SERVER_EXE_HINT}")"; t
   SERVER_EXE=""
 fi
 PORT="${PORT:-$(harness_pick_free_port)}"
+if [[ ! "$PORT" =~ ^[0-9]{1,5}$ ]] || (( 10#$PORT < 1 || 10#$PORT > 65535 )); then
+  echo "FAIL: the contract harness needs a local TCP port from 1 through 65535" >&2
+  exit 2
+fi
 # The operator session below is minted for the server this script starts, so
 # the contracts reach only that server. Another MCP_URL would carry the
 # session's cookie and CSRF header elsewhere; refuse it before creating files.
 LOCAL_MCP_URL="http://127.0.0.1:${PORT}/mcp"
 if [[ -n "${MCP_URL:-}" && "${MCP_URL}" != "${LOCAL_MCP_URL}" ]]; then
-  echo "FAIL: MCP_URL=${MCP_URL} is not the server this harness starts (${LOCAL_MCP_URL})" >&2
+  echo "FAIL: MCP_URL must match the contract harness's local MCP endpoint" >&2
   exit 2
 fi
 BASE_PATH="${BASE_PATH:-$(harness_mktemp_dir "masc-contract-workspace")}"

@@ -16,23 +16,25 @@ type authorize =
   (unit -> Keeper_tool_execution.t) ->
   Keeper_tool_execution.t
 
-(* Why a question was not asked, and whose it is to fix. *)
+(* Why a question was not asked, and whose it is to fix. [fields] are what
+   a reader sorts the failure by, beside the message. *)
 type refusal =
   { class_ : Tool_result.tool_failure_class
   ; message : string
+  ; fields : (string * Yojson.Safe.t) list
   }
 
-let caller message = { class_ = Tool_result.Workflow_rejection; message }
-let sandbox message = { class_ = Tool_result.Dependency_unavailable; message }
+let caller message = { class_ = Tool_result.Workflow_rejection; message; fields = [] }
+let sandbox message = { class_ = Tool_result.Dependency_unavailable; message; fields = [] }
 
 (* [disposition] says whether the server may have run: a refusal before the
    session proves it did not, and a session that failed cannot say. *)
-let failed ~start_time ~disposition ?(fields = []) { class_; message } =
+let failed ~start_time ~disposition ?(fields = []) { class_; message; fields = own } =
   Tool_result.make_err
     ~tool_name
     ~class_
     ~start_time
-    ~data:(Tool_args.error_assoc ([ "message", `String message ] @ fields))
+    ~data:(Tool_args.error_assoc ([ "message", `String message ] @ own @ fields))
     message
   |> Keeper_tool_execution.of_tool_result ~failure_effect_disposition:disposition
 ;;
@@ -122,8 +124,66 @@ let call_summary request =
     (request.line_index + 1)
 ;;
 
+(* Where a missing program has to be put, for the Keeper and for the
+   operator who reads the refusal (D8). *)
+let where_to_install (meta : Keeper_meta_contract.keeper_meta) =
+  match meta.sandbox_profile, meta.sandbox_image with
+  | Keeper_types_profile_sandbox.Micro_vm, Some image ->
+    Printf.sprintf
+      "The microVM image %S does not have it: the operator installs it in that image or \
+       gives this Keeper another sandbox_image."
+      image
+  | Keeper_types_profile_sandbox.Micro_vm, None ->
+    "This Keeper's microVM image does not have it: the operator installs it in the image \
+     or gives this Keeper another sandbox_image."
+  | Keeper_types_profile_sandbox.Remote_ssh, _ ->
+    "The operator installs it on this Keeper's endpoint."
+  | Keeper_types_profile_sandbox.Docker, _ ->
+    "The operator installs it where this Keeper's sandbox runs."
+;;
+
+(* Known before the session opens, so it is told apart from a server that
+   started and died (D2); the fields are what a week of refusals is counted
+   by -- the language, what was missing, and the image (D8). *)
+let server_unavailable ~(meta : Keeper_meta_contract.keeper_meta) ~language missing =
+  let lang = Lsp_process_manager.lang_id_of_language language in
+  let what, missing_json =
+    match missing with
+    | Document.Program { program } ->
+      let where =
+        if not (String.contains program '/')
+        then "is not on this sandbox's PATH"
+        else if Filename.is_relative program
+        then "is not an executable file under the question's project root"
+        else "is not an executable file in this sandbox"
+      in
+      ( Printf.sprintf "The %s language server %s %s." lang program where
+      , `Assoc [ "program", `String program ] )
+    | Document.Interpreter { executable; interpreter } ->
+      ( Printf.sprintf
+          "The %s language server %s needs the interpreter %s, which this sandbox does not \
+           have."
+          lang
+          executable
+          interpreter
+      , `Assoc [ "executable", `String executable; "interpreter", `String interpreter ] )
+  in
+  { class_ = Tool_result.Dependency_unavailable
+  ; message = what ^ " " ^ where_to_install meta
+  ; fields =
+      [ "failure", `String "server_unavailable"
+      ; "language", `String lang
+      ; "missing", missing_json
+      ; ( "sandbox_image"
+        , match meta.sandbox_image with
+          | Some image -> `String image
+          | None -> `Null )
+      ]
+  }
+;;
+
 (* Classed the way Read classes the same refusal of the same path. *)
-let document_refusal ~(meta : Keeper_meta_contract.keeper_meta) ~raw_path = function
+let document_refusal ~(meta : Keeper_meta_contract.keeper_meta) ~language ~raw_path = function
   | Document.Refused refusal ->
     let profile_label = Keeper_types_profile.sandbox_profile_to_string meta.sandbox_profile in
     let error =
@@ -136,9 +196,10 @@ let document_refusal ~(meta : Keeper_meta_contract.keeper_meta) ~raw_path = func
       | Keeper_sandbox_read_backend.Read_refused _ -> Tool_result.Policy_rejection
       | Keeper_sandbox_read_backend.Read_failed _ -> Tool_result.Runtime_failure
     in
-    { class_; message = Keeper_sandbox_read_backend.read_error_to_string error }
+    { class_; message = Keeper_sandbox_read_backend.read_error_to_string error; fields = [] }
   | Document.Document_too_large { limit_bytes } ->
     caller (Printf.sprintf "%s exceeds the LSP document limit of %d bytes" raw_path limit_bytes)
+  | Document.Server_missing missing -> server_unavailable ~meta ~language missing
   | Document.Read_failed detail ->
     sandbox (Printf.sprintf "%s could not be read in the sandbox: %s" raw_path detail)
 ;;
@@ -148,12 +209,19 @@ type prepared =
   ; document : Lsp_questions.document
   ; root : string
   ; character : int
+  ; server : Document.server
   }
 
 (* Everything the question needs, read on the sandbox side before the
    session holds the endpoint lease (D3). The refusals name the path the
    Keeper gave. *)
-let prepare ~endpoint ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta) request =
+let prepare
+      ~endpoint
+      ~(config : Workspace.config)
+      ~(meta : Keeper_meta_contract.keeper_meta)
+      ~program
+      request
+  =
   (* Spelled as Read spells it, so the open checks the root the same way. *)
   let keeper_root = Keeper_remote_path.normalize_remote (Keeper_sandbox_remote.workspace_root endpoint) in
   let* lane = Keeper_sandbox_remote_lane.path_lane meta |> Result.map_error sandbox in
@@ -178,8 +246,15 @@ let prepare ~endpoint ~(config : Workspace.config) ~(meta : Keeper_meta_contract
       endpoint
   in
   let* observed =
-    Document.read ~runner ~keeper_root ~path ~language:request.language ~question:request.question
-    |> Result.map_error (document_refusal ~meta ~raw_path:request.raw_path)
+    Document.read
+      ~runner
+      ~keeper_root
+      ~path
+      ~language:request.language
+      ~question:request.question
+      ~program
+    |> Result.map_error
+         (document_refusal ~meta ~language:request.language ~raw_path:request.raw_path)
   in
   let document = observed.Document.document in
   let* line =
@@ -196,21 +271,18 @@ let prepare ~endpoint ~(config : Workspace.config) ~(meta : Keeper_meta_contract
       ~line_number:(request.line_index + 1)
     |> Result.map_error caller
   in
-  let* root =
+  let* root, server =
     match observed.Document.project with
-    | Document.Project { root; reference_index } ->
+    | Document.Project { root; reference_index; server } ->
       let* () =
         Lsp_questions.reference_index_answer ~question:request.question reference_index
         |> Result.map_error caller
       in
-      Ok root
+      Ok (root, server)
     | Document.No_project { markers } ->
-      Lsp_position.root_of_resolution
-        ~path:request.raw_path
-        (Lsp_project_root.No_project_root { file = document.path; markers })
-      |> Result.map_error caller
+      Error (caller (Lsp_position.not_in_a_project ~path:request.raw_path ~markers))
   in
-  Ok { keeper_root; document; root; character }
+  Ok { keeper_root; document; root; character; server }
 ;;
 
 (* --- the answer ---------------------------------------------------------- *)
@@ -343,7 +415,7 @@ let session_failure ~budget_sec = function
       | Lsp_questions.Unparsed_answer _ -> Tool_result.Runtime_failure
     in
     ( "question_failed"
-    , { class_; message = Format.asprintf "%a" Lsp_questions.pp_error error }
+    , { class_; message = Format.asprintf "%a" Lsp_questions.pp_error error; fields = [] }
     , Tool_result.Effect_outcome_unknown )
 ;;
 
@@ -379,12 +451,30 @@ let answered ~start_time ~endpoint ~keeper_root ~question ~timing = function
     |> Keeper_tool_execution.of_tool_result
 ;;
 
+(* An interpreter the check did not read is said in the result, answered or
+   not, so a server that then exits is not read as a missing one (D2). *)
+let server_note = function
+  | Document.Found -> []
+  | Document.Interpreter_unchecked { first_line } -> [ "interpreter_unchecked", `String first_line ]
+  | Document.Interpreter_header_incomplete ->
+    [ "interpreter_unchecked", `String "The preflight could not read a complete interpreter line." ]
+;;
+
 let ask ~start_time ~endpoint ~clock ~servers ~config ~meta ~(authorize : authorize) ~args request =
-  match prepare ~endpoint ~config ~meta request with
-  | Error refusal -> refused ~start_time refusal
-  | Ok { keeper_root; document; root; character } ->
-       let language = request.language in
-       let _command, argv = servers language in
+  let language = request.language in
+  let _command, argv = servers language in
+  match argv with
+  | [] ->
+    refused
+      ~start_time
+      (sandbox
+         (Printf.sprintf
+            "no command is configured for the %s language server"
+            (Lsp_process_manager.lang_id_of_language language)))
+  | program :: _ ->
+    (match prepare ~endpoint ~config ~meta ~program request with
+     | Error refusal -> refused ~start_time refusal
+     | Ok { keeper_root; document; root; character; server } ->
        let budget_sec = Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io () in
        (* The Gate runs before the session, not as its [on_dispatch]: that
           hook runs under the endpoint lease, and a judge turn or an operator
@@ -410,13 +500,16 @@ let ask ~start_time ~endpoint ~clock ~servers ~config ~meta ~(authorize : author
                 ~question:request.question
                 ~on_dispatch:(fun () -> (Ok () : (unit, string) result))
             in
-            let timing = elapsed ~gate_ms ~session_ms:(Tool_timing.elapsed_ms session_started) in
+            let timing =
+              elapsed ~gate_ms ~session_ms:(Tool_timing.elapsed_ms session_started)
+              @ server_note server
+            in
             match asked with
             | Ok answer ->
               answered ~start_time ~endpoint ~keeper_root ~question:request.question ~timing answer
             | Error failure ->
               let kind, refusal, disposition = session_failure ~budget_sec failure in
-              failed ~start_time ~disposition ~fields:([ "failure", `String kind ] @ timing) refusal)
+              failed ~start_time ~disposition ~fields:([ "failure", `String kind ] @ timing) refusal))
 ;;
 
 let handle_with_endpoint ~endpoint ~clock ~servers ~config ~meta ~authorize ~args =
@@ -475,5 +568,6 @@ let handle ~turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_me
            ~disposition:Tool_result.Effect_outcome_unknown
            { class_ = Tool_result.Runtime_failure
            ; message = Printf.sprintf "code query failed: %s" (Printexc.to_string exn)
+           ; fields = []
            }))
 ;;

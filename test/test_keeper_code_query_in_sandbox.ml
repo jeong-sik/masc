@@ -442,6 +442,135 @@ let test_a_server_that_exits_is_named () =
        (member "failure" (Option.value execution.data ~default:`Null)));
   assert_server_gone "exit" fixture
 
+(* --- a server the sandbox does not have ---------------------------------- *)
+
+(* An executable file in the Keeper tree, named by the server argv's first
+   word as a configured server path would be. *)
+let script fixture name text =
+  let path = Filename.concat fixture.root name in
+  save path text;
+  Unix.chmod path 0o755;
+  path
+
+let program_only program _language = program, [ program ]
+
+let failure_data (execution : Keeper_tool_execution.t) =
+  Option.value execution.data ~default:`Null
+
+(* Inside the session a missing program and a missing interpreter both end
+   with 127, as a server that died does. They are known before it opens: the
+   Gate is not asked, nothing runs, and the failure names what is missing. *)
+let test_a_missing_server_is_refused_before_the_gate () =
+  with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
+  python_project fixture;
+  let named = script fixture "named-interpreter" "#!/nonexistent/masc-interpreter\n" in
+  let looked_up =
+    script fixture "env-interpreter" "#!/usr/bin/env masc-no-such-interpreter\n" in
+  List.iter (fun (what, program, missing, name) ->
+    let shown, authorize = gate ~allow:true in
+    let execution =
+      ask ~servers:(program_only program) fixture clock ~authorize (call "a.py") in
+    check bool (what ^ ": a dependency the sandbox lacks") true
+      (failure_class execution = Some Tool_result.Dependency_unavailable);
+    check bool (what ^ ": proven before any effect") true
+      (execution.failure_effect_disposition = Tool_result.Proven_pre_effect);
+    check int (what ^ ": the Gate is not asked") 0 (List.length !shown);
+    check bool (what ^ ": no server ran") false (Sys.file_exists (payload_pid fixture));
+    let data = failure_data execution in
+    check string (what ^ ": sorted as server_unavailable") "\"server_unavailable\""
+      (Yojson.Safe.to_string (member "failure" data));
+    check string (what ^ ": the language") "\"python\""
+      (Yojson.Safe.to_string (member "language" data));
+    check string (what ^ ": what is missing") (Yojson.Safe.to_string missing)
+      (Yojson.Safe.to_string (member "missing" data));
+    check bool (what ^ ": the message names it -- got: " ^ execution.raw_output) true
+      (contains ~sub:name execution.raw_output))
+    [ ( "a program not on the PATH", "masc-no-such-language-server"
+      , `Assoc [ "program", `String "masc-no-such-language-server" ]
+      , "masc-no-such-language-server" )
+    ; ( "an interpreter named by its path", named
+      , `Assoc [ "executable", `String named
+               ; "interpreter", `String "/nonexistent/masc-interpreter" ]
+      , "/nonexistent/masc-interpreter" )
+    ; ( "an interpreter env looks up", looked_up
+      , `Assoc [ "executable", `String looked_up
+               ; "interpreter", `String "masc-no-such-interpreter" ]
+      , "masc-no-such-interpreter" ) ]
+
+(* The servers installed with npm start with [#!/usr/bin/env node]: an
+   interpreter on the PATH is found and the question is asked. A line the
+   check does not read is not refused either; the result says it was not
+   checked. The check reads a bounded prefix of the file, so a first line
+   that does not end inside it is one it does not read. Linux reads that line
+   from its own shorter buffer and trims the trailing blanks, so the server
+   still runs. *)
+let test_a_server_behind_env_is_asked () =
+  with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
+  python_project fixture;
+  List.iter (fun (what, first_line, unchecked) ->
+    let program = script fixture "server" (first_line ^ "\n" ^ server) in
+    let _, authorize = gate ~allow:true in
+    let answer =
+      answer_of
+        (ask ~servers:(fun _ -> program, [ program; "answer" ]) fixture clock ~authorize
+           (call "a.py")) in
+    check_locations (what ^ ": answered") [ location ~path:"a.py" ~inside:true ] answer;
+    check string (what ^ ": whether the interpreter went unchecked")
+      (Yojson.Safe.to_string unchecked)
+      (Yojson.Safe.to_string (member "interpreter_unchecked" answer)))
+    [ "looked up by env", "#!/usr/bin/env python3", `Null
+    ; "an env option", "#!/usr/bin/env -S python3", `String "#!/usr/bin/env -S python3"
+    ; ( "a first line past the bounded read"
+      , "#!/usr/bin/env python3" ^ String.make 5000 ' '
+      , `String "The preflight could not read a complete interpreter line." ) ]
+
+(* The session runs in the project root, so a relative server path is read
+   from there and not from the Keeper root: here the project is a
+   subdirectory, where the two differ. *)
+let test_a_relative_server_is_read_from_the_project_root () =
+  with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
+  let web = Filename.concat fixture.root "web" in
+  Unix.mkdir web 0o700;
+  Unix.mkdir (Filename.concat web "bin") 0o700;
+  save (Filename.concat web "pyproject.toml") "[project]\nname = \"web\"\n";
+  save (Filename.concat web "a.py") source;
+  ignore (script fixture "web/bin/server" ("#!/usr/bin/env python3\n" ^ server));
+  let _, authorize = gate ~allow:true in
+  let answer =
+    answer_of
+      (ask ~servers:(fun _ -> "bin/server", [ "bin/server"; "answer" ]) fixture clock ~authorize
+         (call "web/a.py")) in
+  check_locations "found from the project root" [ location ~path:"web/a.py" ~inside:true ] answer;
+  let shown, authorize = gate ~allow:true in
+  let execution =
+    ask ~servers:(program_only "bin/absent") fixture clock ~authorize (call "web/a.py") in
+  check int "a relative path that is not there: the Gate is not asked" 0 (List.length !shown);
+  check string "and it names the path as configured"
+    (Yojson.Safe.to_string (`Assoc [ "program", `String "bin/absent" ]))
+    (Yojson.Safe.to_string (member "missing" (failure_data execution)))
+
+(* What is refused first when two things are wrong. A file in no project is
+   not asked about whatever the server: the session would run in a root
+   there is none of. A missing server comes before a missing reference
+   index, which a Keeper could build and still not be answered. *)
+let test_what_is_refused_first () =
+  with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
+  let missing = program_only "masc-no-such-language-server" in
+  save (Filename.concat fixture.root "a.py") source;
+  let _, authorize = gate ~allow:true in
+  let execution = ask ~servers:missing fixture clock ~authorize (call "a.py") in
+  check bool ("no project: the project is named -- got: " ^ execution.raw_output) true
+    (contains ~sub:"pyproject.toml" execution.raw_output);
+  check string "no project: not sorted as server_unavailable" "null"
+    (Yojson.Safe.to_string (member "failure" (failure_data execution)));
+  save (Filename.concat fixture.root "dune-project") "(lang dune 3.22)\n";
+  save (Filename.concat fixture.root "a.ml") "let value = 1\n";
+  let execution =
+    ask ~servers:missing fixture clock ~authorize
+      (call ~question:"references" ~line:1 ~symbol:"value" "a.ml") in
+  check string "no index and no server: the server" "\"server_unavailable\""
+    (Yojson.Safe.to_string (member "failure" (failure_data execution)))
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--carrier" :: dir :: binary :: args -> carrier dir binary args
@@ -461,5 +590,12 @@ let () =
                     ; test_case "a file with no project root is refused" `Quick
                         test_no_project_root_is_refused ]
       ; "session", [ test_case "a server that exits is named" `Quick
-                       test_a_server_that_exits_is_named ] ]
+                       test_a_server_that_exits_is_named ]
+      ; "server", [ test_case "a missing server is refused before the Gate" `Quick
+                      test_a_missing_server_is_refused_before_the_gate
+                  ; test_case "a server behind env is asked" `Quick
+                      test_a_server_behind_env_is_asked
+                  ; test_case "a relative server is read from the project root" `Quick
+                      test_a_relative_server_is_read_from_the_project_root
+                  ; test_case "what is refused first" `Quick test_what_is_refused_first ] ]
   | _ -> failwith "expected real masc_exec_shim binary path"

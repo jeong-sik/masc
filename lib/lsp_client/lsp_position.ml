@@ -81,16 +81,18 @@ let language_of ~path =
          (String.concat ", " (Lsp_process_manager.covered_extensions ())))
 ;;
 
+let not_in_a_project ~path ~markers =
+  Printf.sprintf
+    "%s is in the workspace but not inside a project: no %s above it. A \
+     language server rooted at the workspace would answer about unrelated \
+     trees."
+    path
+    (String.concat " or " markers)
+;;
+
 let root_of_resolution ~path = function
   | Lsp_project_root.Project_root root -> Ok root
-  | Lsp_project_root.No_project_root { markers; _ } ->
-    Error
-      (Printf.sprintf
-         "%s is in the workspace but not inside a project: no %s above it. A \
-          language server rooted at the workspace would answer about \
-          unrelated trees."
-         path
-         (String.concat " or " markers))
+  | Lsp_project_root.No_project_root { markers; _ } -> Error (not_in_a_project ~path ~markers)
   | Lsp_project_root.Outside_boundary { boundary; _ } ->
     Error
       (Printf.sprintf "%s resolved outside the workspace root %s" path boundary)

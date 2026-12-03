@@ -531,9 +531,6 @@ module InternalTimers = struct
   (** Dashboard label "stuck" threshold (seconds, 15 min). *)
   let label_stuck_threshold_sec = 900.0
 
-  (** Dashboard mission briefing cache TTL (seconds, 5 min). *)
-  let briefing_cache_ttl_sec = 300.0
-
   (** SSE buffer TTL (seconds, 5 min). *)
   let sse_buffer_ttl_sec = 300.0
 

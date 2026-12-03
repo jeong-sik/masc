@@ -1858,7 +1858,6 @@
   test_dashboard_workspace
   test_dashboard_briefing
   test_dashboard_tool_failure_parity
-  test_dashboard_briefing_sections
   test_dashboard_cache
   test_eval_feed
   test_dashboard_verification
@@ -1993,7 +1992,6 @@
   test_dashboard_workspace
   test_dashboard_briefing
   test_dashboard_tool_failure_parity
-  test_dashboard_briefing_sections
   test_dashboard_cache
   test_eval_feed
   test_dashboard_verification
@@ -2749,14 +2747,6 @@
 (include stanzas/test_board_persistence_schema.inc)
 
 (include stanzas/test_board_sse_canonical_event_type.inc)
-
-(include stanzas/test_briefing_compactors.inc)
-
-(include stanzas/test_briefing_gaps.inc)
-
-(include stanzas/test_briefing_json_helpers.inc)
-
-(include stanzas/test_briefing_sections.inc)
 
 (include stanzas/test_candle_event.inc)
 (include stanzas/test_candle_time.inc)

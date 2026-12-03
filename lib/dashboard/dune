@@ -31,7 +31,6 @@
   masc.runtime_model
   masc.runtime
   masc.json_field
-  masc.briefing_compactors
   masc.telemetry_coverage_gap
   masc.telemetry_unified
   masc.keeper_contract

@@ -183,7 +183,6 @@ end
 module InternalTimers : sig
   val label_quiet_threshold_sec : float
   val label_stuck_threshold_sec : float
-  val briefing_cache_ttl_sec : float
   val sse_buffer_ttl_sec : float
   val repo_sync_interval_sec : float
   val rate_limit_bucket_ttl_sec : int

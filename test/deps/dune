@@ -123,8 +123,6 @@
   (re_export masc.keeper_tooling)
   ;; Host_config leaf utility sub-library.
   (re_export masc.host_config)
-  ;; Briefing_compactors leaf utility sub-library.
-  (re_export masc.briefing_compactors)
   ;; Dashboard_eval_feed leaf module sub-library.
   (re_export masc.dashboard_eval_feed)
   ;; Dashboard_tla_specs leaf module sub-library.

@@ -350,6 +350,21 @@ let () =
       test_case "none" `Quick (fun () ->
         check yojson "None" `Null (Json_util.string_opt_to_json None));
     ];
+    "string_opt_to_json_trimmed", [
+      test_case "some keeps the text" `Quick (fun () ->
+        check yojson "Some s" (`String "hello")
+          (Json_util.string_opt_to_json_trimmed (Some "hello")));
+      test_case "empty and whitespace-only are null" `Quick (fun () ->
+        check yojson "whitespace" `Null
+          (Json_util.string_opt_to_json_trimmed (Some "   "));
+        check yojson "empty" `Null
+          (Json_util.string_opt_to_json_trimmed (Some "")));
+      test_case "none is null" `Quick (fun () ->
+        check yojson "None" `Null (Json_util.string_opt_to_json_trimmed None));
+      test_case "surrounding whitespace is trimmed" `Quick (fun () ->
+        check yojson "trimmed" (`String "trimmed")
+          (Json_util.string_opt_to_json_trimmed (Some "  trimmed  ")));
+    ];
     "float_opt_to_json", [
       test_case "some" `Quick (fun () ->
         check yojson "Some f" (`Float 3.14) (Json_util.float_opt_to_json (Some 3.14)));

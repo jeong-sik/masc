@@ -108,6 +108,7 @@ note = "macOS, arm64. Xcode 와 iOS 시뮬레이터가 있다"
 | 서버가 라벨을 맞춰 기기를 골라 준다 | 다음 행동은 Keeper 가 고른다. `note` 를 코드가 맞춰 보면 문자열 비교로 흐름을 정하게 된다 |
 | 부른 기기가 실패하면 다른 기기로 넘긴다 | SSH lane 은 실패하면 멈춘다(runbook 첫 문단). 조용히 다른 곳에서 돌면 결과가 어디 있는지 알 수 없다 |
 | 집과 기기 사이에 파일을 맞춘다 | Keeper 가 git 이나 artifact 참조로 옮긴다. 기기 사이 저장소는 따로 RFC 로 다룬다(§9) |
+| SSH 기기를 한 Keeper 가 잡아 두고 넘겨준다 | 명령 실행은 Keeper 마다 폴더가 따로라 같이 돌 수 있다. 동시에 받는 요청 수는 `max_concurrent_sessions` 가 이미 줄을 세운다. 한 번에 한 Keeper 만 다룰 수 있는 것(화면, 시뮬레이터, 폰)은 §9 의 기기 lane 에서 다룬다 |
 | 집이 아닌 기기의 폴더 청소와 GitHub 로그인 | 둘 다 지금은 집 기기에서만 돈다. 다른 기기의 GitHub 로그인은 운영자가 bootstrap 으로 넣는다. 폴더는 쌓인다. 쌓이는 양을 재고 나서 정한다 |
 
 ## 4. 층
@@ -133,7 +134,7 @@ L1 만으로는 Keeper 가 기기 이름을 알 길이 없다. L2 까지 병합�
 |---|---|---|
 | D1 | 인자 이름. 등록부의 말을 따라 `endpoint` 로 적었다 | `endpoint` |
 | D2 | L1 에서 인자를 받는 도구 | 다섯 다. 다른 기기에서 일하려면 읽고 쓰는 도구도 그 기기로 가야 한다 |
-| D3 | `private_home = true` 기기를 다른 Keeper 가 부를 수 있게 할지 | 못 부른다. 부르면 judge 없이 주인 Keeper 의 토큰을 읽는다. 운영자 의견(2026-12-03)도 "주인이 있으면 계정을 만들어 쓴다"다. 확정은 아니다 |
+| D3 | `private_home = true` 기기를 다른 Keeper 가 부를 수 있게 할지 | 못 부른다. 부르면 judge 없이 그 Keeper 의 토큰을 읽는다. 운영자가 바라는 것은 고정된 주인이 아니라 잠깐 잡았다가 넘겨주는 것이다(2026-12-03). 그것은 이 선언과 별개이고 §9 의 기기 lane 에서 다룬다 |
 
 ## 7. 확인하지 못한 것
 
@@ -161,6 +162,6 @@ GitHub Actions 의 self-hosted runner 와 모양이 닮았다. 기기를 이름�
 - 집이 Docker·microVM 인 Keeper 가 SSH 기기를 부르는 길. 턴의 sandbox 종류 고정을 호출 단위로 바꾼다.
 - bootstrap 이 기기에 계정을 만들어 주는 길. 계정을 Keeper 마다 따로 두면 Landlock 이 없는 OS 에서도 OS 권한으로 Keeper 를 가른다. 계정을 만들려면 그 기기의 관리자 권한이 필요하다.
 - Windows 기기.
-- 명령을 돌리지 않고 보고 누르는 기기(Android 폰, iOS 시뮬레이터). Lane Add-on 으로 붙이는 길을 본다.
+- 명령을 돌리지 않고 보고 누르는 기기(Android 폰, iOS 시뮬레이터). Lane Add-on 으로 붙이는 길을 본다. 한 번에 한 Keeper 만 다루는 것은 DOS·MSX 기계의 controller 를 그대로 쓴다. 잡은 Keeper 만 조작하고 읽기는 누구나 한다. `pass` 로 다음 Keeper 에게 넘기거나 내려놓는다. 잡은 Keeper 가 멈추면 풀린다(`lib/dos_lane/dos_lane.mli` 의 `pass`, `release_left`). 기다리는 줄은 지금 없다. 잡힌 기기를 부른 Keeper 는 누가 잡고 있는지를 받는다.
 - Candle 로 기기와 저장 공간을 더 배정해 보는 실험.
 - 서버의 blob 저장소를 바깥 저장소에 사본으로 두는 길.

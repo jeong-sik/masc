@@ -51,7 +51,9 @@ let retry (m : Model.t) =
   | Some (request, ({phase = Retryable_scene; _} as state)) ->
       let m, _ = update m request {state with attempt = None} [] in
       refresh m
-  | Some _ | None -> refresh m
+  | Some (_, {phase = Loading_scene _ | Empty_scene | Other_painter _ | Uncertain_scene
+                      | Scene_error _ | Painted_scene; _})
+  | None -> refresh m
 
 let reconcile ~now ~(before : Model.t) (m : Model.t) =
   let close () =

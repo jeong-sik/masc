@@ -1107,12 +1107,12 @@ let manifest_to_json ?(include_reply_evidence = false) manifest =
      @ automatic_world)
 ;;
 
-let part_content_to_json content =
+let part_content_to_json ?memory_search_tool_use_id content =
   `Assoc
-    [ "schema", `String part_schema
+    ([ "schema", `String part_schema
     ; "keeper", `String content.pc_keeper
     ; "turn_ref", Ids.Turn_ref.to_yojson content.pc_turn_ref
     ; "part", part_to_json content.pc_part
     ; "text", `String content.pc_text
-    ]
+    ] @ Option.to_list (Option.map (fun id -> "memory_search_tool_use_id", `String id) memory_search_tool_use_id))
 ;;

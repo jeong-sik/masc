@@ -6,6 +6,7 @@ vi.mock('./core', () => ({ get: getMock }))
 
 import {
   decodeProviderInputPart,
+  decodeReplyProviderInputPart,
   decodeProviderInputSnapshot,
   fetchKeeperProviderInput,
   fetchKeeperProviderInputPart,
@@ -216,6 +217,19 @@ describe('keeper provider input', () => {
     expect(decodeProviderInputPart(partPayload({
       part: { index: 1, kind: 'message', role: 'user', bytes: promptPart.bytes, sha256: 'b'.repeat(64) },
     }), expected)).toBeNull()
+  })
+
+  it('reads opt-in search evidence only for the named tool part', () => {
+    const toolPart: ProviderInputPart = { ...promptPart, kind: 'message', role: 'tool' }
+    const body = partPayload({ part: toolPart, memory_search_tool_use_id: 'search-call' })
+    const expected = { keeper: 'albini', turnRef: 'trace-one#7', part: toolPart }
+    expect(decodeReplyProviderInputPart(body, expected)).toEqual({ text: systemPrompt, memorySearchToolUseId: 'search-call' })
+    expect(decodeReplyProviderInputPart(partPayload({ part: toolPart }), expected))
+      .toEqual({ text: systemPrompt, memorySearchToolUseId: null })
+    expect(decodeProviderInputPart(body, expected)).toBeNull()
+    expect(decodeReplyProviderInputPart({ ...body, turn_ref: 'trace-one#8' }, expected)).toBeNull()
+    expect(decodeReplyProviderInputPart({ ...body, memory_search_tool_use_id: ' ' }, expected)).toBeNull()
+    expect(decodeReplyProviderInputPart({ ...body, part: promptPart }, { ...expected, part: promptPart })).toBeNull()
   })
 
   it('requests one part by the turn_ref and its listed index', async () => {

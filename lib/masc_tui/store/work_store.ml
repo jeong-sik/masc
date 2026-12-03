@@ -353,7 +353,10 @@ let wardrobe_request target t =
                 ~ko:(Printf.sprintf "%s 장신구를 최대 %d milli-Candle에 구매하고 %s 부위에 착용해 줘." id price part)
                 ~en:(Printf.sprintf "Please buy %s for at most %d milli-Candle and equip it in the %s slot." id price part))
           | Some _ | None -> None)
-  | _ -> None
+  | _, None
+  | (Observed.Loading _ | Absent | Unreported | Failed _), Some _
+  | Observed.Value { freshness = Stale; _ }, Some _
+  | Observed.Value { data = (Off _ | Disabled _); freshness = Fresh; _ }, Some _ -> None
 
 let wardrobe_portrait_available target t =
   match Observed.to_option (wardrobe_for target t) with

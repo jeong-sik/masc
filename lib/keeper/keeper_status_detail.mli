@@ -3,8 +3,7 @@
     Owns the [keeper_status] tool dispatch; this module handles the
     per-keeper detail view.
 
-    Selective .mli — internal helpers ([latest_metrics_json],
-    [model_observability_json], dispatch helpers, etc.) stay private. *)
+    Runtime diagnostics and dispatch helpers stay private. *)
 
 type tool_result = Keeper_types_profile.tool_result
 

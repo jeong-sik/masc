@@ -1105,7 +1105,7 @@ let test_model_observability_uses_runtime_trust_selected_model () =
       ~current_runtime_id:"runtime-test"
       ~runtime_blocker_class:None
       ~runtime_trust
-      None
+      (Ok None)
   in
   let open Yojson.Safe.Util in
   Alcotest.(check bool)
@@ -1142,7 +1142,7 @@ let test_model_observability_uses_runtime_trust_execution_selected_model () =
       ~current_runtime_id:"runtime-test"
       ~runtime_blocker_class:None
       ~runtime_trust
-      None
+      (Ok None)
   in
   let open Yojson.Safe.Util in
   Alcotest.(check bool)
@@ -1168,21 +1168,15 @@ let test_model_observability_uses_runtime_trust_execution_selected_model () =
 ;;
 
 let test_model_observability_missing_runtime_id_is_unscoped () =
-  let latest_metrics =
-    Some
-      (`Assoc
-        [ ( "runtime"
-          , `Assoc
-              [ "attempts", `List [ `Assoc [ "status", `String "ok" ] ]
-              ] )
-        ])
+  let sample : O.runtime_sample =
+    { runtime_id = None; turn_id = Some 1; observed_at = None; attempts_observed = Some 1 }
   in
   let json =
     O.model_observability_json
       ~current_runtime_id:"runtime-test"
       ~runtime_blocker_class:None
       ~runtime_trust:(`Assoc [])
-      latest_metrics
+      (Ok (Some sample))
   in
   let open Yojson.Safe.Util in
   Alcotest.(check bool)
@@ -1199,26 +1193,39 @@ let test_model_observability_missing_runtime_id_is_unscoped () =
     (json |> member "runtime_contract" |> member "verified" |> to_bool)
 ;;
 
-let test_model_observability_runtime_match_does_not_promote_model_hint () =
-  let latest_metrics =
-    Some
-      (`Assoc
-        [ ( "runtime"
-          , `Assoc
-              [ "runtime_id", `String "runtime-test"
-              ; "attempts", `List [ `Assoc [ "status", `String "ok" ] ]
-              ] )
-        ])
-  in
+let test_model_observability_follows_recorded_turn () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> remove_tree base_dir) @@ fun () ->
+  let root = Dated_jsonl.Store.root_of_base_path ~base_path:base_dir in
+  let store = Dated_jsonl.open_store (Dated_jsonl.Store.keeper root ~keeper:"status-observation" Metrics) in
   let runtime_trust = `Assoc [ "selected_model", `String "receipt-model" ] in
-  let json =
+  let status reading =
     O.model_observability_json
-      ~current_runtime_id:"runtime-test"
-      ~runtime_blocker_class:None
-      ~runtime_trust
-      latest_metrics
+      ~current_runtime_id:"runtime-test" ~runtime_blocker_class:None ~runtime_trust reading
   in
+  let read () = status (O.latest_runtime_sample ~metrics_store:store) in
+  let append turn_id runtime_id details attempts =
+    Dated_jsonl.append store
+      (`Assoc (Masc.Keeper_metrics_record.fields Turn @
+        [ "ts", `String "2026-12-03T04:08:55Z"; "keeper_turn_id", `Int turn_id
+        ; "runtime", `Assoc ["runtime_id", `String runtime_id;
+            "attempt_details_available", `Bool details; "attempts", `List attempts] ]))
+  in
+  append 1 "runtime-test" true [`Assoc []];
+  let before = read () in
+  for _ = 1 to 28 do
+    Dated_jsonl.append store (`Assoc (Masc.Keeper_metrics_record.fields Heartbeat))
+  done;
+  let json = read () in
   let open Yojson.Safe.Util in
+  Alcotest.(check bool) "heartbeats preserve the recorded turn" true (before = json);
+  Alcotest.(check int) "the turn behind the observation" 1 (json |> member "runtime_observation_turn_id" |> to_int);
+  Alcotest.(check string) "time of the turn, not the heartbeat" "2026-12-03T04:08:55Z"
+    (json |> member "runtime_observation_at" |> to_string);
+  let count json = json |> member "attempt_summary" |> member "attempts_observed" in
+  Alcotest.(check int) "one captured attempt" 1 (json |> count |> to_int);
   Alcotest.(check bool)
     "matched runtime row is a scoped runtime observation"
     true
@@ -1234,7 +1241,17 @@ let test_model_observability_runtime_match_does_not_promote_model_hint () =
   Alcotest.(check bool)
     "weak selected-model hint is not promoted to actual model"
     true
-    (json |> member "runtime_contract" |> member "actual_model_id" = `Null)
+    (json |> member "runtime_contract" |> member "actual_model_id" = `Null);
+  append 2 "runtime-test" false [];
+  Alcotest.(check bool) "uncaptured attempts are unknown" true (count (read ()) = `Null);
+  append 3 "runtime-test" true [];
+  Alcotest.(check int) "an observed empty attempt list is zero" 0 (count (read ()) |> to_int);
+  append 4 "other-runtime" true [];
+  Alcotest.(check string) "a newer runtime supersedes the previous sample" "mismatched_runtime_id"
+    (read () |> member "runtime_observation_scope" |> to_string);
+  let unavailable = status (Error (Dated_jsonl.Not_a_directory { path = base_dir })) in
+  Alcotest.(check string) "read failure stays visible" "unreadable"
+    (unavailable |> member "runtime_observation_scope" |> to_string)
 ;;
 
 let test_pending_approval_overrides_previous_success_until_resolved () =
@@ -1604,9 +1621,9 @@ let () =
             `Quick
             test_model_observability_missing_runtime_id_is_unscoped
         ; Alcotest.test_case
-            "status model observability keeps matched weak model hint non-actual"
+            "status keeps the last recorded runtime observation across heartbeats"
             `Quick
-            test_model_observability_runtime_match_does_not_promote_model_hint
+            test_model_observability_follows_recorded_turn
         ] )
     ; ( "approval_queue_projection"
       , [ Alcotest.test_case

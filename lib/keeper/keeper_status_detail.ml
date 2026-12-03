@@ -309,8 +309,6 @@ let chat_operation_status_to_json ~base_path ~keeper_name =
 ;;
 
 let json_string_opt_member = Json_util.get_string_nonempty
-let latest_metrics_json = Keeper_status_detail_observability.latest_metrics_json
-let model_observability_json = Keeper_status_detail_observability.model_observability_json
 
 let next_request_projection ~fast ~include_context ~forecast =
   if fast || not include_context then
@@ -678,18 +676,15 @@ let handle_keeper_status_config ~(config : Workspace.config) ~(agent_name : stri
            Keeper_runtime_trust_snapshot.snapshot_json
              ~config:config ~meta:m
          in
-         let latest_metrics =
-           latest_metrics_json ~metrics_store
-         in
          let model_observability =
-           model_observability_json
+           Keeper_status_detail_observability.model_observability_json
              ~current_runtime_id:(runtime_id_of_meta m)
              ~runtime_blocker_class:
                (Option.map
                   (fun (blocker : runtime_blocker_surface) -> blocker.blocker_class)
                   runtime_blocker)
              ~runtime_trust
-             latest_metrics
+             (Keeper_status_detail_observability.latest_runtime_sample ~metrics_store)
          in
          let attention_fields =
            attention_fields_with_runtime_trust attention_fields runtime_trust

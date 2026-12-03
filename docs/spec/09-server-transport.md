@@ -611,8 +611,8 @@ stdin의 첫 줄을 읽어 Content-Length 프레이밍 여부를 판단한다:
 sequenceDiagram
     participant C as MCP Client
     participant H as main_eio (httpun)
+    participant A as Auth_gate
     participant T as server_mcp_transport_http
-    participant A as server_auth
     participant M as mcp_server_eio
     participant D as tool_dispatch
     participant S as Sse
@@ -620,16 +620,16 @@ sequenceDiagram
     C->>H: POST /mcp (JSON-RPC body)
     H->>H: Origin 검증
     H->>H: Protocol version 검증
-    H->>T: handle_post_mcp(request, reqd)
-    T->>T: Session ID 추출/생성
-    T->>T: Profile 검증 (Full/Managed/Operator)
-    T->>A: verify_mcp_auth(request)
-    A-->>T: Ok / Error
+    H->>A: decide(route access, request)
+    A-->>H: Authenticated caller / Error
 
     alt Auth 실패
-        T-->>C: 401 Unauthorized
+        H-->>C: 401 Unauthorized
     end
 
+    H->>T: handle_post_mcp(deps ~admitted:principal, request, reqd)
+    T->>T: Session ID 추출/생성
+    T->>T: Profile 검증 (Full/Managed/Operator)
     T->>T: Accept header 분류 (Json / Sse / Rejected)
     T->>M: handle_request(state, body_str)
     M->>M: JSON-RPC 파싱

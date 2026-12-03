@@ -51,7 +51,7 @@ def freeze_executable(source, destination):
     destination.chmod(0o500)
 
 
-def runtime_identity(path, owned_assignments):
+def runtime_identity(path, owned_assignments, original=None):
     if not owned_assignments:
         return file_identity(path, "runtime.toml")
     with regular_input(path) as stream:
@@ -75,6 +75,18 @@ def runtime_identity(path, owned_assignments):
     remaining = tomllib.loads(frozen.decode()).get("runtime", {}).get("assignments", {})
     if any(keeper in remaining for keeper, _ in owned_assignments):
         raise ValueError("runtime assignment occurs outside the expected table")
+    if original and len(frozen) > original["bytes"]:
+        # The production TOML editor appends a header when the first Keeper
+        # creates this table. Accept only its exact suffix on the frozen bytes.
+        prefix = frozen[:original["bytes"]]
+        if digest_bytes(prefix) == original["sha256"]:
+            lines = prefix.removesuffix(b"\n").split(b"\n")
+            separator = b"" if not prefix or prefix.endswith(b"\n") else b"\n"
+            if lines[-1].strip():
+                separator += b"\n"
+            if (frozen[len(prefix):] == separator + b"[runtime.assignments]\n"
+                    and "assignments" not in tomllib.loads(prefix.decode()).get("runtime", {})):
+                frozen = prefix
     return {"path": "runtime.toml", "bytes": len(frozen), "sha256": digest_bytes(frozen)}
 
 
@@ -161,7 +173,7 @@ def check_receipt(args):
         raise ValueError("run receipt identity differs from the requested run: " + str(args.receipt))
 
 
-def experiment(args):
+def experiment(args, original_runtime=None):
     scripts = [
         "scripts/harness_coding_eval.sh",
         "scripts/harness/lib/coding_eval_evidence.sh",
@@ -184,7 +196,7 @@ def experiment(args):
         "grader_image_id": args.image,
         "corpus": tree_identity(args.cases),
         "source_config": tree_identity(args.root / "config"),
-        "runtime_config": runtime_identity(args.runtime_config, getattr(args, "keeper_assignment", [])),
+        "runtime_config": runtime_identity(args.runtime_config, getattr(args, "keeper_assignment", []), original_runtime),
         "scripts": [file_identity(args.root / path, path) for path in scripts],
         "binaries": [
             file_identity(args.binary, "masc"),
@@ -208,16 +220,17 @@ def write_new(path, data):
 
 
 def capture(args):
-    current = experiment(args)
     if args.out.exists() or args.out.is_symlink():
         if args.out.is_symlink():
             raise ValueError("experiment manifest must not be a symlink")
         existing = read_json(args.out)
+        current = experiment(args, existing["inputs"]["runtime_config"])
         if existing != current:
             raise ValueError("experiment inputs differ from --out; use a new output directory")
     elif args.check:
         raise ValueError("experiment manifest is missing")
     else:
+        current = experiment(args)
         old_receipts = list((args.out.parent / "runs").glob("*/evidence.json"))
         old_index = args.out.parent / "runs.jsonl"
         if old_receipts or (old_index.exists() and old_index.stat().st_size):

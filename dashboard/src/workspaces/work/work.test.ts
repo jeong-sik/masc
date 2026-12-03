@@ -349,7 +349,7 @@ describe('workspaces/work', () => {
         postCalls.push({ url, body: JSON.parse(String(init.body)) })
         return jsonResponse({ ok: true })
       }
-      if (url.startsWith('/api/v1/dashboard/goals')) {
+      if (url === '/api/v1/dashboard/goals?view=work') {
         return jsonResponse({
           tree: [
             {

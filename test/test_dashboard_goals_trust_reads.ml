@@ -230,6 +230,46 @@ let phase_row ~goal_id ~ts phase =
     ]
 ;;
 
+let test_work_tree_keeps_verdict_proof_and_linked_task () =
+  with_goal_events @@ fun config goal ->
+  let module Review = Goal_criterion_review in
+  let review result = get_ok Review.error_to_string result in
+  let request = review (Review.request config ~goal_id:goal.id ~actor:"test" ~retry:false) in
+  let original : Review.original =
+    { prompt = "test criterion"; system_prompt = "read evidence"; lookup_binding = String.make 64 '0' } in
+  let dispatch = review (Review.begin_dispatch config request original) in
+  let tool : Verification_run_registry.tool_observation =
+    { tool_name = "read"; input = `Assoc []; disposition = Tool_result.Completed ()
+    ; output_excerpt = "criterion evidence"; output_truncated = false
+    ; duration_ms = 1.; finished_at = 1. } in
+  review (Review.retain_unknown config dispatch original ~detail:"verdict pending" ~tools:[tool]);
+  ignore (get_ok Fun.id (Goal_verification.mark_proof_pending config ~goal_id:goal.id
+    ~criterion:(Goal_store.criterion_of_goal goal)));
+  let task = get_ok Workspace.add_task_error_to_string
+    (Workspace.add_task_with_result ~goal_id:goal.id config ~title:"Linked task" ~priority:3 ~description:"") in
+  let now = Masc_domain.now_iso () in
+  set_task_status config ~task_id:task.task_id (Masc_domain.InProgress { assignee = "alpha"; started_at = now });
+  let open Yojson.Safe.Util in
+  let row doc = List.find (fun r -> member "id" r = `String goal.id) (to_list (member "tree" doc)) in
+  let full = row (Dashboard_goals.dashboard_goals_tree_for_view ~config Full_tree) in
+  let work = row (Dashboard_goals.dashboard_goals_tree_for_view ~config Work_tree) in
+  check string "uncertain review explains its state" "verdict pending"
+    (work |> member "criterion_review" |> member "detail" |> to_string);
+  check int "full review keeps its evidence" 1
+    (full |> member "criterion_review" |> member "tools" |> to_list |> List.length);
+  check bool "Work omits the review's tool evidence" false
+    (List.mem_assoc "tools" (to_assoc (member "criterion_review" work)));
+  check bool "verification proof and revision are preserved" true
+    (Yojson.Safe.equal (member "verification" full) (member "verification" work));
+  let task_row = match to_list (member "tasks" work) with
+    | [row] -> row | _ -> fail "expected the Goal's one linked Task" in
+  check string "linked Task identity" task.task_id (to_string (member "id" task_row));
+  check string "linked Task performer" "alpha" (to_string (member "assignee" task_row));
+  check bool "activity comes from the same source" true
+    (member "activity_observation" full = member "activity_observation" work
+     && member "last_activity_at" full = member "last_activity_at" work)
+;;
+
 let test_pulse_preserves_authoritative_link_errors () =
   with_goal_events @@ fun config _goal ->
   write_file (Workspace_goal_index.goal_task_links_path config) "{invalid";
@@ -237,7 +277,9 @@ let test_pulse_preserves_authoritative_link_errors () =
   let pulse = Dashboard_goals.dashboard_goals_tree_for_view ~config Pulse_summary in
   check string "Pulse reports the authoritative source failure" "goal_task_links_unavailable"
     Yojson.Safe.Util.(pulse |> member "error_code" |> to_string);
-  check bool "both views return the same error" true (Yojson.Safe.equal full pulse)
+  check bool "Pulse returns the link failure" true (Yojson.Safe.equal full pulse);
+  check bool "Work returns the link failure" true
+    (Yojson.Safe.equal full (Dashboard_goals.dashboard_goals_tree_for_view ~config Work_tree))
 ;;
 
 let write_events config rows =
@@ -360,6 +402,9 @@ let () =
         ; test_case "preserves authoritative link errors" `Quick
             test_pulse_preserves_authoritative_link_errors
         ] )
+    ; ( "work"
+      , [ test_case "keeps the criterion verdict, proof and linked Task" `Quick
+            test_work_tree_keeps_verdict_proof_and_linked_task ] )
     ; ( "event_reads"
       , [ test_case "preserves rows and diagnoses each malformed row once" `Quick
             test_event_capture_preserves_rows_and_diagnostics

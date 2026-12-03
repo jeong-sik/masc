@@ -562,7 +562,7 @@ let goal_detail_json ~(config : Workspace.config) ~goal_id =
       Keeper_approval_queue.list_pending_dashboard_json_for_workspace
     ~config ~goal_id
 
-type tree_view = Full_tree | Pulse_summary
+type tree_view = Full_tree | Work_tree | Pulse_summary
 
 let pulse_goal_node_json (goal : Goal_store.goal) links =
   `Assoc
@@ -641,6 +641,38 @@ let full_goals_tree_renderer ~config ~goals ~pending_approvals =
           ~rows:goal_events ~malformed_lines );
     ]
 
+let work_goals_tree_json ~config forest =
+  let verification = verification_projection ~config in
+  let criterion_review =
+    Goal_criterion_review.summary_projector (Goal_criterion_review.load config)
+  in
+  let task_ref (task : Masc_domain.task) =
+    `Assoc
+      [ "id", `String task.id
+      ; "title", `String task.title
+      ; "status", `String (Masc_domain.task_status_to_string task.task_status)
+      ; "assignee", Json_util.string_opt_to_json (task_assignee task)
+      ; "priority", `Int task.priority ]
+  in
+  let rec work_node (node : tree_node) =
+    let goal = node.goal in
+    let fields = Yojson.Safe.Util.to_assoc (Goal_store.goal_to_yojson goal) in
+    `Assoc (fields @
+      [ "criterion_review", criterion_review goal
+      ; "verification", verification goal
+      ; "tasks", `List (List.map task_ref node.tasks)
+      ; "task_count", `Int (List.length node.tasks)
+      ; "pending_approval_count", `Int node.pending_approval_count
+      ; "activity_observation", `String node.activity_observation
+      ; "last_activity_at", `String node.last_activity_at
+      ; "stagnation_seconds", Json_util.int_opt_to_json node.stagnation_seconds
+      ; "children", `List (List.map work_node node.children) ])
+  in
+  `Assoc
+    [ "generated_at", `String (Masc_domain.now_iso ())
+    ; "approval_queue_state", Keeper_approval_queue_result.approval_queue_ready_state_json
+    ; "tree", `List (List.map work_node forest) ]
+
 let pulse_goals_tree_json ~config ~goals ~tasks ~pending_approvals =
   let* goal_task_index, keeper_metas = read_forest_sources ~config in
   let links_for = select_goal_links ~tasks ~pending_approvals ~keeper_metas ~goal_task_index in
@@ -662,6 +694,9 @@ let dashboard_goals_tree_json_ready ~build_full_forest ~(config : Workspace.conf
       | Full_tree ->
         let render = full_goals_tree_renderer ~config ~goals ~pending_approvals in
         Result.map render (build_full_forest ~config ~goals ~tasks ~pending_approvals)
+      | Work_tree ->
+        Result.map (work_goals_tree_json ~config)
+          (build_full_forest ~config ~goals ~tasks ~pending_approvals)
       | Pulse_summary -> pulse_goals_tree_json ~config ~goals ~tasks ~pending_approvals
     in
     match projected with

@@ -788,6 +788,7 @@ let dashboard_goals_tree_http_json ~(config : Workspace.config) : Yojson.Safe.t 
 
 let goals_view_scope scope = function
   | Dashboard_goals.Full_tree -> scope
+  | Work_tree -> "work:" ^ scope
   | Pulse_summary -> "pulse:" ^ scope
 ;;
 
@@ -810,6 +811,7 @@ let direct_goals_view_payload ~(scope : Mcp_server.workspace_scope) ~accept_enco
 ;;
 
 let direct_goals_tree_payload ~scope ~accept_encoding = direct_goals_view_payload ~scope ~accept_encoding Full_tree
+let direct_work_goals_payload ~scope ~accept_encoding = direct_goals_view_payload ~scope ~accept_encoding Work_tree
 let direct_pulse_goals_payload ~scope ~accept_encoding = direct_goals_view_payload ~scope ~accept_encoding Pulse_summary
 
 let goal_tree_scope_current state (scope : Mcp_server.workspace_scope) =
@@ -861,6 +863,7 @@ let cached_goals_view_payload ~(config : Workspace.config) view =
 ;;
 
 let cached_goals_tree_payload ~config = cached_goals_view_payload ~config Full_tree
+let cached_work_goals_payload ~config = cached_goals_view_payload ~config Work_tree
 let cached_pulse_goals_payload ~config = cached_goals_view_payload ~config Pulse_summary
 
 (* Composite keeper JSON, goal collect_* helpers, and error taxonomy are

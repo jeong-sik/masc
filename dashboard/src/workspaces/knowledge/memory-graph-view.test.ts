@@ -81,6 +81,54 @@ describe('MemoryGraphView', () => {
     container.remove()
   })
 
+  it('cancels stale World warm-up and skips incompatible geometry in a narrow pane', async () => {
+    let sequence = 0
+    const pending = new Map<number, IdleRequestCallback>()
+    vi.stubGlobal('innerWidth', 1200)
+    vi.stubGlobal('requestIdleCallback', (callback: IdleRequestCallback) => {
+      pending.set(++sequence, callback)
+      return sequence
+    })
+    vi.stubGlobal('cancelIdleCallback', (id: number) => pending.delete(id))
+    const layout = (claimId: string) => buildWorldSynthesisGraphLayout({
+      claims: [{ claimId, claim: `Recorded ${claimId}`, stage: 'canonical', category: 'fact',
+        scope: 'workspace', supportingKeepers: [], supportCount: 1, hasSourceBound: false, facets: [], revision: 1 }],
+      edges: [], activeConflicts: [],
+    })
+    const chronologyPane = html`<p>Time record</p>`
+    const mount = (claimId: string, prewarmWorldBundles: () => void) => render(html`
+      <${MemoryGraphView} primaryLayout=${layout(claimId)} chronologyPane=${chronologyPane}
+        prewarmWorldBundles=${prewarmWorldBundles} />`, container)
+    const runNextIdle = () => {
+      const [id, run] = [...pending.entries()][0]!
+      pending.delete(id)
+      run({ didTimeout: false, timeRemaining: () => 50 })
+    }
+    const oldSnapshot = vi.fn()
+    const newSnapshot = vi.fn()
+    try {
+      mount('old', oldSnapshot)
+      const shell = container.querySelector('[data-testid="mg-shell"]')!
+      Object.defineProperty(shell, 'clientWidth', { value: 500 })
+      await vi.waitFor(() => expect(pending.size).toBe(1))
+      const stale = [...pending.keys()][0]!
+      mount('new', newSnapshot)
+      expect(pending.has(stale)).toBe(false)
+      await vi.waitFor(() => expect(pending.size).toBe(1))
+      runNextIdle()
+      expect(newSnapshot).toHaveBeenCalledOnce()
+      expect(oldSnapshot).not.toHaveBeenCalled()
+      runNextIdle()
+      expect(pending.size).toBe(0)
+      const graphTab = container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-categories"]')!
+      act(() => graphTab.click())
+      expect(container.querySelector('[data-testid="mg-svg-canvas"]')).not.toBeNull()
+    } finally {
+      render(null, container)
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('keeps a manually positioned World map on a passive return and honors a new chronology focus', async () => {
     const layout = buildWorldSynthesisGraphLayout({
       claims: ['anchor', 'destination'].map((claimId) => ({

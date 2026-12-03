@@ -176,7 +176,7 @@ export interface GraphClusterBox {
   readonly nodeIds: readonly string[]
 }
 
-export interface GraphNodeBox {
+export interface GraphNode {
   readonly id: string
   readonly rawId: string
   readonly kind: 'fact' | 'event' | 'claim'
@@ -200,6 +200,9 @@ export interface GraphNodeBox {
   readonly evidence?:
     | { readonly kind: 'keeper'; readonly origin: string | null; readonly basis: KeeperFactBasis }
     | { readonly kind: 'world'; readonly provenance: WorldClaimProvenance }
+}
+
+export interface GraphNodeBox extends GraphNode {
   readonly x: number
   readonly y: number
   readonly w: number
@@ -213,7 +216,7 @@ export interface GraphBounds {
   readonly bottom: number
 }
 
-export interface GraphEdgePath {
+export interface GraphEdge {
   readonly id: string
   readonly fromId: string
   readonly toId: string
@@ -223,6 +226,9 @@ export interface GraphEdgePath {
   readonly replacementRevision?: { readonly seq: number; readonly factId: string }
   readonly dashed: boolean
   readonly tone: GraphTone
+}
+
+export interface GraphEdgePath extends GraphEdge {
   readonly pathD: string
   readonly pathBounds?: GraphBounds
   readonly labelX: number
@@ -248,6 +254,12 @@ export interface MemoryGraphLayout {
   readonly edges: readonly GraphEdgePath[]
   readonly notes: readonly string[]
   readonly stats: MemoryGraphStats
+}
+
+export interface WorldMemoryTopology extends Omit<MemoryGraphLayout, 'mode' | 'edges' | 'nodes'> {
+  readonly mode: 'world'
+  readonly nodes: readonly GraphNode[]
+  readonly edges: readonly GraphEdge[]
 }
 
 export interface WorldDiffStructuredEntry {
@@ -1263,7 +1275,7 @@ interface WorldSynthesisSnapshot {
   readonly activeConflicts: readonly MemoryConflictRow[]
 }
 
-function layoutWorldSynthesisClaims(claims: readonly WorldClaimRow[]) {
+function groupWorldSynthesisClaims(claims: readonly WorldClaimRow[]) {
   const grouped = new Map<string, WorldClaimRow[]>()
   for (const claim of claims) {
     const cat = normalizeCategory(claim.category ?? 'fact')
@@ -1271,28 +1283,10 @@ function layoutWorldSynthesisClaims(claims: readonly WorldClaimRow[]) {
     arr.push(claim)
     grouped.set(cat, arr)
   }
-  const sortedGroups = [...grouped.entries()].sort((a, b) => a[0].localeCompare(b[0]))
-
-  const colCount = sortedGroups.length >= 3 ? 3 : Math.max(1, sortedGroups.length)
-  const clusterW = CARD_W + CLUSTER_PAD_X * 2
-  const colHeights = new Array<number>(colCount).fill(LAYOUT_PAD)
-  const clusters: GraphClusterBox[] = []
-  const nodes: GraphNodeBox[] = []
-  const nodeByClaimId = new Map<string, GraphNodeBox>()
-
   let seq = 1
-  for (const [cat, items] of sortedGroups) {
-    let bestCol = 0
-    for (let c = 1; c < colCount; c += 1) {
-      if (colHeights[c]! < colHeights[bestCol]!) bestCol = c
-    }
-    const cx = LAYOUT_PAD + bestCol * (clusterW + CLUSTER_GAP_X)
-    const cy = colHeights[bestCol]!
-    const ch = CLUSTER_HEAD_H + items.length * CARD_H + Math.max(0, items.length - 1) * CARD_GAP_Y + CLUSTER_PAD_BOTTOM
+  return [...grouped.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([cat, claims]) => {
     const cid = `wcat:${cat}`
-    const nodeIds: string[] = []
-
-    items.forEach((c, idx) => {
+    const items = claims.map((c): GraphNode => {
       const stageLower = c.stage.toLowerCase()
       const status: GraphNodeStatus = stageLower === 'canonical'
         ? 'canonical'
@@ -1300,7 +1294,7 @@ function layoutWorldSynthesisClaims(claims: readonly WorldClaimRow[]) {
           ? 'working'
           : 'consolidated'
       const tone: GraphTone = status === 'canonical' ? 'ok' : status === 'working' ? 'warn' : 'info'
-      const placed: GraphNodeBox = {
+      return {
         id: `wc:${c.claimId}`,
         rawId: c.claimId,
         kind: 'claim',
@@ -1322,16 +1316,30 @@ function layoutWorldSynthesisClaims(claims: readonly WorldClaimRow[]) {
         revisedFrom: [],
         hasSourceBound: c.hasSourceBound,
         evidence: c.provenance ? { kind: 'world', provenance: c.provenance } : undefined,
-        x: cx + CLUSTER_PAD_X,
-        y: cy + CLUSTER_HEAD_H + idx * (CARD_H + CARD_GAP_Y),
-        w: CARD_W,
-        h: CARD_H,
       }
-      nodes.push(placed)
-      nodeIds.push(placed.id)
-      nodeByClaimId.set(c.claimId, placed)
     })
+    return { cat, cid, items }
+  })
+}
 
+function layoutWorldSynthesisClaims(groups: ReturnType<typeof groupWorldSynthesisClaims>) {
+  const colCount = Math.max(1, Math.min(3, groups.length))
+  const clusterW = CARD_W + CLUSTER_PAD_X * 2
+  const colHeights = new Array<number>(colCount).fill(LAYOUT_PAD)
+  const clusters: GraphClusterBox[] = []
+  const nodes: GraphNodeBox[] = []
+  for (const { cat, cid, items } of groups) {
+    let bestCol = 0
+    for (let c = 1; c < colCount; c += 1) {
+      if (colHeights[c]! < colHeights[bestCol]!) bestCol = c
+    }
+    const cx = LAYOUT_PAD + bestCol * (clusterW + CLUSTER_GAP_X)
+    const cy = colHeights[bestCol]!
+    const ch = CLUSTER_HEAD_H + items.length * CARD_H + Math.max(0, items.length - 1) * CARD_GAP_Y + CLUSTER_PAD_BOTTOM
+    items.forEach((node, idx) => nodes.push({
+      ...node, x: cx + CLUSTER_PAD_X, y: cy + CLUSTER_HEAD_H + idx * (CARD_H + CARD_GAP_Y),
+      w: CARD_W, h: CARD_H,
+    }))
     clusters.push({
       id: cid,
       label: cat,
@@ -1342,7 +1350,7 @@ function layoutWorldSynthesisClaims(claims: readonly WorldClaimRow[]) {
       y: cy,
       w: clusterW,
       h: ch,
-      nodeIds,
+      nodeIds: items.map(({ id }) => id),
     })
     colHeights[bestCol] = cy + ch + CLUSTER_GAP_Y
   }
@@ -1350,37 +1358,44 @@ function layoutWorldSynthesisClaims(claims: readonly WorldClaimRow[]) {
   const width = Math.max(640, LAYOUT_PAD * 2 + colCount * clusterW + Math.max(0, colCount - 1) * CLUSTER_GAP_X)
   const height = Math.max(300, Math.max(...colHeights, LAYOUT_PAD) + LAYOUT_PAD)
 
-  return { width, height, clusters, nodes, nodeByClaimId }
+  return { width, height, clusters, nodes }
 }
 
-export function buildWorldSynthesisGraphLayout(input: WorldSynthesisSnapshot & {
-  readonly categoryFilter?: string | null
-  readonly claimIds?: ReadonlySet<string>
-}): MemoryGraphLayout {
-  const catFilter = input.categoryFilter ? normalizeCategory(input.categoryFilter) : null
-  const claimsById = new Set(input.claims.map((claim) => claim.claimId))
-  const conflicts = input.activeConflicts.flatMap((conflict) => {
+function worldConflictEndpoints(activeConflicts: WorldSynthesisSnapshot['activeConflicts']) {
+  return activeConflicts.flatMap((conflict) => {
     const [fromId, toId] = conflict.conflictId.split(':')
     return fromId && toId ? [{ conflict, fromId, toId }] : []
   })
-  const visibleIds = input.claimIds ?? (catFilter ? connectedMemoryIds(
-    new Set(input.claims.filter((claim) => normalizeCategory(claim.category ?? 'fact') === catFilter)
-      .map((claim) => claim.claimId)),
-    [...input.edges.map(({ fromFactId, toFactId }) => [fromFactId, toFactId] as const),
-      ...conflicts.map(({ fromId, toId }) => [fromId, toId] as const)]
-      .filter(([fromId, toId]) => claimsById.has(fromId) && claimsById.has(toId)),
-  ) : null)
-  const claims = visibleIds ? input.claims.filter((claim) => visibleIds.has(claim.claimId)) : input.claims
+}
 
-  const geometry = layoutWorldSynthesisClaims(claims)
-  const { nodeByClaimId } = geometry
-  const edges: GraphEdgePath[] = []
+interface EncodedWorldNodeId {
+  readonly id: string
+  readonly quoted: string
+}
+
+function worldConflictKey(from: EncodedWorldNodeId, to: EncodedWorldNodeId): string {
+  return from.id < to.id ? `[${from.quoted},${to.quoted}]` : `[${to.quoted},${from.quoted}]`
+}
+
+function admitWorldRelations(
+  claims: readonly WorldClaimRow[],
+  relations: WorldSynthesisSnapshot['edges'],
+  conflicts: ReturnType<typeof worldConflictEndpoints>,
+) {
+  // The graph ID remains the JSON tuple of the endpoints and kind. Encode
+  // each endpoint once even when many relations refer to it.
+  const claimsById = new Map<string, EncodedWorldNodeId>()
+  for (const { claimId } of claims) {
+    const id = `wc:${claimId}`
+    claimsById.set(claimId, { id, quoted: JSON.stringify(id) })
+  }
+  const edges: GraphEdge[] = []
   const seen = new Set<string>()
   const declaredConflicts = new Set<string>()
   let conflictsCount = 0
 
   // The ledger presents edges in recorded order. Keep that order stable across refreshed snapshots.
-  const recordedEdges = [...input.edges].sort((left, right) =>
+  const recordedEdges = [...relations].sort((left, right) =>
     (left.createdSeq ?? Number.MAX_SAFE_INTEGER) - (right.createdSeq ?? Number.MAX_SAFE_INTEGER)
     || left.fromFactId.localeCompare(right.fromFactId)
     || left.toFactId.localeCompare(right.toFactId)
@@ -1389,17 +1404,16 @@ export function buildWorldSynthesisGraphLayout(input: WorldSynthesisSnapshot & {
     const isConflict = e.kind === 'contradicts'
     // World records which fact refines, supersedes or synthesizes another.
     // The map points from the earlier/source fact to the resulting fact.
-    const from = nodeByClaimId.get(isConflict ? e.fromFactId : e.toFactId)
-    const to = nodeByClaimId.get(isConflict ? e.toFactId : e.fromFactId)
+    const from = claimsById.get(isConflict ? e.fromFactId : e.toFactId)
+    const to = claimsById.get(isConflict ? e.toFactId : e.fromFactId)
     if (!from || !to) continue
-    const key = JSON.stringify([from.id, to.id, e.kind])
+    const key = `[${from.quoted},${to.quoted},"${e.kind}"]`
     if (seen.has(key)) continue
     seen.add(key)
     if (isConflict) {
-      declaredConflicts.add(JSON.stringify([from.id, to.id].sort()))
+      declaredConflicts.add(worldConflictKey(from, to))
       conflictsCount += 1
     }
-    const geom = makeEdgePath(from, to)
     edges.push({
       id: `we:${key}`,
       fromId: from.id,
@@ -1412,20 +1426,18 @@ export function buildWorldSynthesisGraphLayout(input: WorldSynthesisSnapshot & {
         : {}),
       dashed: isConflict,
       tone: isConflict ? 'err' : e.kind === 'synthesizes_from' ? 'brass' : 'info',
-      ...geom,
     })
   }
 
   // Fallback for legacy ledgers without MVCC edges: link competing claims from activeConflicts
   for (const { conflict, fromId, toId } of conflicts) {
-    const from = nodeByClaimId.get(fromId)
-    const to = nodeByClaimId.get(toId)
+    const from = claimsById.get(fromId)
+    const to = claimsById.get(toId)
     if (!from || !to) continue
-    const key = JSON.stringify([from.id, to.id].sort())
+    const key = worldConflictKey(from, to)
     if (declaredConflicts.has(key)) continue
     declaredConflicts.add(key)
     conflictsCount += 1
-    const geom = makeEdgePath(from, to)
     edges.push({
       id: `we-cf:${key}`,
       fromId: from.id,
@@ -1435,60 +1447,97 @@ export function buildWorldSynthesisGraphLayout(input: WorldSynthesisSnapshot & {
       reason: conflict.description || undefined,
       dashed: true,
       tone: 'err',
-      ...geom,
     })
   }
 
-  return formatWorldSynthesisGraph(geometry, edges, conflictsCount)
+  return { edges, conflictsCount }
 }
 
-function formatWorldSynthesisGraph(
-  { width, height, clusters, nodes }: ReturnType<typeof layoutWorldSynthesisClaims>,
-  edges: readonly GraphEdgePath[],
-  conflictsCount: number,
-): MemoryGraphLayout {
+function formatWorldTopology(
+  claims: readonly WorldClaimRow[],
+  readRelations: () => { readonly edges: readonly GraphEdge[]; readonly conflictsCount: number },
+): WorldMemoryTopology {
+  let geometry: ReturnType<typeof layoutWorldSynthesisClaims> | undefined
+  let groups: ReturnType<typeof groupWorldSynthesisClaims> | undefined
+  let nodes: readonly GraphNode[] | undefined
+  const readGroups = () => groups ??= groupWorldSynthesisClaims(claims)
+  const readGeometry = () => geometry ??= layoutWorldSynthesisClaims(readGroups())
   return {
     mode: 'world',
     title: '월드 메모리 종합 · 충돌 그래프',
-    subtitle: `주장 ${nodes.length}건 · 관계 ${edges.length}건 · 충돌 ${conflictsCount}건`,
-    width,
-    height,
-    clusters,
-    nodes,
-    edges,
+    get subtitle() {
+      const { edges, conflictsCount } = readRelations()
+      return `주장 ${claims.length}건 · 관계 ${edges.length}건 · 충돌 ${conflictsCount}건`
+    },
+    get width() { return readGeometry().width },
+    get height() { return readGeometry().height },
+    get clusters() { return readGeometry().clusters },
+    get nodes() { return nodes ??= readGroups().flatMap(({ items }) => items) },
+    get edges() { return readRelations().edges },
     notes: [],
-    stats: {
-      clusters: clusters.length,
-      nodes: nodes.length,
-      edges: edges.length,
-      conflictsOrInvalidations: conflictsCount,
-      mergesOrRevisions: edges.length - conflictsCount,
+    get stats() {
+      const { edges, conflictsCount } = readRelations()
+      return {
+        clusters: readGroups().length,
+        nodes: claims.length,
+        edges: edges.length,
+        conflictsOrInvalidations: conflictsCount,
+        mergesOrRevisions: edges.length - conflictsCount,
+      }
     },
   }
 }
 
-/** Reframe a subset of the same immutable snapshot using its admitted relations. */
+export function buildWorldSynthesisGraphLayout(input: WorldSynthesisSnapshot & {
+  readonly categoryFilter?: string | null
+  readonly claimIds?: ReadonlySet<string>
+}): MemoryGraphLayout {
+  const catFilter = input.categoryFilter ? normalizeCategory(input.categoryFilter) : null
+  const prepared = prepareWorldSynthesisGraph(input)
+  let source = prepared.layout
+  if (input.claimIds) source = prepared.project(input.claimIds)
+  else if (catFilter) {
+    const connected = connectedMemoryIds(
+      new Set(input.claims.filter((claim) => normalizeCategory(claim.category ?? 'fact') === catFilter)
+        .map((claim) => `wc:${claim.claimId}`)),
+      prepared.layout.edges.map(({ fromId, toId }) => [fromId, toId] as const),
+    )
+    source = prepared.project(new Set(input.claims.filter((claim) => connected.has(`wc:${claim.claimId}`))
+      .map((claim) => claim.claimId)))
+  }
+  const visible = new Set(source.nodes.map((node) => node.rawId))
+  const geometry = layoutWorldSynthesisClaims(groupWorldSynthesisClaims(input.claims.filter((claim) => visible.has(claim.claimId))))
+  const nodes = new Map(geometry.nodes.map((node) => [node.id, node]))
+  return {
+    mode: source.mode, title: source.title, subtitle: source.subtitle, notes: source.notes, stats: source.stats,
+    ...geometry,
+    edges: source.edges.map((edge) => ({ ...edge, ...makeEdgePath(nodes.get(edge.fromId)!, nodes.get(edge.toId)!) })),
+  }
+}
+
+/** Admit each public relation once. Drawing surfaces add their own paths. */
 export function prepareWorldSynthesisGraph(snapshot: WorldSynthesisSnapshot) {
   const { claims } = snapshot
-  const layout = buildWorldSynthesisGraphLayout(snapshot)
+  let admitted: ReturnType<typeof admitWorldRelations> | undefined
+  const layout = formatWorldTopology(claims, () => admitted ??= admitWorldRelations(
+    claims, snapshot.edges, worldConflictEndpoints(snapshot.activeConflicts),
+  ))
   return {
     layout,
-    project(visible: ReadonlySet<string>): MemoryGraphLayout {
+    project(visible: ReadonlySet<string>): WorldMemoryTopology {
       const selected = claims.filter((claim) => visible.has(claim.claimId))
       if (selected.length === claims.length) return layout
-      const geometry = layoutWorldSynthesisClaims(selected)
-      if (selected.length === 0) return formatWorldSynthesisGraph(geometry, [], 0)
-      const nodeById = new Map(geometry.nodes.map((node) => [node.id, node]))
-      const edges: GraphEdgePath[] = []
+      if (selected.length === 0) return formatWorldTopology(selected, () => ({ edges: [], conflictsCount: 0 }))
+      const nodeIds = new Set(selected.map((claim) => `wc:${claim.claimId}`))
+      const edges: GraphEdge[] = []
       let conflictsCount = 0
       for (const edge of layout.edges) {
-        const from = nodeById.get(edge.fromId)
-        const to = nodeById.get(edge.toId)
-        if (!from || !to) continue
+        if (!nodeIds.has(edge.fromId) || !nodeIds.has(edge.toId)) continue
         if (edge.kind === 'contradicts') conflictsCount += 1
-        edges.push({ ...edge, ...makeEdgePath(from, to) })
+        edges.push(edge)
       }
-      return formatWorldSynthesisGraph(geometry, edges, conflictsCount)
+      const relations = { edges, conflictsCount }
+      return formatWorldTopology(selected, () => relations)
     },
   }
 }
@@ -1503,7 +1552,7 @@ function escapeMermaid(text: string): string {
     .trim()
 }
 
-export function generateMemoryMermaid(layout: MemoryGraphLayout, highlightedClaimIds?: ReadonlySet<string>): string {
+export function generateMemoryMermaid(layout: MemoryGraphLayout | WorldMemoryTopology, highlightedClaimIds?: ReadonlySet<string>): string {
   const lines: string[] = ['flowchart TD']
   if (layout.nodes.length === 0) {
     lines.push('  Empty["관측된 메모리 노드가 없습니다"]')
@@ -1515,7 +1564,7 @@ export function generateMemoryMermaid(layout: MemoryGraphLayout, highlightedClai
     idToMermaid.set(n.id, `N${idx}`)
   })
 
-  const grouped = new Map<string, GraphNodeBox[]>()
+  const grouped = new Map<string, GraphNode[]>()
   for (const n of layout.nodes) {
     const cid = n.clusterId ?? '__root'
     const arr = grouped.get(cid) ?? []
@@ -1523,7 +1572,7 @@ export function generateMemoryMermaid(layout: MemoryGraphLayout, highlightedClai
     grouped.set(cid, arr)
   }
 
-  const formatNodeLine = (n: GraphNodeBox, indent: string): string => {
+  const formatNodeLine = (n: GraphNode, indent: string): string => {
     const mid = idToMermaid.get(n.id)!
     const scopeLabel = highlightedClaimIds ? highlightedClaimIds.has(n.rawId) ? ' · 직접 일치' : ' · 연결된 기억' : ''
     const label = escapeMermaid(`${n.tag} · ${n.badge}${scopeLabel}: ${truncateText(n.fullClaim, 46)}`)

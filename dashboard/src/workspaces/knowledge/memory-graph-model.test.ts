@@ -234,7 +234,8 @@ describe('memory-graph-model', () => {
   })
 
   it('projects a snapshot without changing ordered relation evidence or borrowing it across snapshots', () => {
-    const claims = ['a', 'b', 'c', 'hidden'].map((claimId) => ({
+    const quotedId = 'c"\\눈'
+    const claims = ['a', 'b', quotedId, 'hidden'].map((claimId) => ({
       claimId, claim: `Original ${claimId}`, category: claimId === 'b' ? 'decision' : 'fact',
       stage: 'canonical', supportingKeepers: ['atlas'], supportCount: 1,
       hasSourceBound: true, scope: 'workspace', facets: [], revision: 1,
@@ -242,27 +243,31 @@ describe('memory-graph-model', () => {
     }))
     const edges = decodeWorldMemoryEdges({ edges: [
       { from_fact_id: 'b', to_fact_id: 'a', kind: 'synthesizes_from', created_seq: 22, reason: 'Later duplicate' },
-      { from_fact_id: 'c', to_fact_id: 'a', kind: 'contradicts', created_seq: 7, reason: 'Recorded contradiction' },
+      { from_fact_id: quotedId, to_fact_id: 'a', kind: 'contradicts', created_seq: 7, reason: 'Recorded contradiction' },
       { from_fact_id: 'b', to_fact_id: 'a', kind: 'synthesizes_from', created_seq: 3, reason: 'Original reason' },
       { from_fact_id: 'hidden', to_fact_id: 'a', kind: 'refines', created_seq: 4, reason: 'Outside scope' },
     ] })
     const activeConflicts = [
-      { conflictId: 'a:c', description: 'Suppressed fallback', memberCount: 2, competingClaims: [] },
-      { conflictId: 'b:c', description: 'Legacy evidence', memberCount: 2, competingClaims: [] },
+      { conflictId: 'a:' + quotedId, description: 'Suppressed fallback', memberCount: 2, competingClaims: [] },
+      { conflictId: 'b:' + quotedId, description: 'Legacy evidence', memberCount: 2, competingClaims: [] },
     ]
     const input = { claims, edges, activeConflicts }
     const snapshot = prepareWorldSynthesisGraph(input)
-    const visible = new Set(['a', 'b', 'c', 'unknown'])
+    const visible = new Set(['a', 'b', quotedId, 'unknown'])
     const projected = snapshot.project(visible)
-    expect(projected).toEqual(buildWorldSynthesisGraphLayout({ ...input, claimIds: visible }))
+    expect(layoutMemoryDependencies(projected)).toEqual(layoutMemoryDependencies(buildWorldSynthesisGraphLayout({ ...input, claimIds: visible })))
     expect(projected.edges).toMatchObject([
       { fromId: 'wc:a', toId: 'wc:b', reason: 'Original reason' },
-      { fromId: 'wc:c', toId: 'wc:a', reason: 'Recorded contradiction' },
-      { fromId: 'wc:b', toId: 'wc:c', reason: 'Legacy evidence' },
+      { id: 'we:' + JSON.stringify(['wc:' + quotedId, 'wc:a', 'contradicts']),
+        fromId: 'wc:' + quotedId, toId: 'wc:a', reason: 'Recorded contradiction' },
+      { id: 'we-cf:' + JSON.stringify(['wc:b', 'wc:' + quotedId]),
+        fromId: 'wc:b', toId: 'wc:' + quotedId, reason: 'Legacy evidence' },
     ])
+    expect(projected.nodes.every((node) => !('x' in node))).toBe(true)
+    expect(projected.edges.every((edge) => !('pathD' in edge))).toBe(true)
     expect(snapshot.project(new Set(claims.map(({ claimId }) => claimId)))).toBe(snapshot.layout)
     const empty = new Set<string>()
-    expect(snapshot.project(empty)).toEqual(buildWorldSynthesisGraphLayout({ ...input, claimIds: empty }))
+    expect(layoutMemoryDependencies(snapshot.project(empty))).toEqual(buildWorldSynthesisGraphLayout({ ...input, claimIds: empty }))
 
     const refreshed = prepareWorldSynthesisGraph({
       ...input, edges: edges.map((edge) => edge.createdSeq === 3 ? { ...edge, reason: 'Refreshed reason' } : edge),

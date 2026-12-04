@@ -568,6 +568,25 @@ let edit_message ?clock ?(timeout_sec = Masc_http_client.default_request_timeout
     | Ok (status, body) ->
       parse_empty_response ~request_id:(next_request_id "edit") ~status ~body ()
 
+let build_delete_request ~token ~channel_id ~message_id () =
+  let url =
+    Printf.sprintf
+      "%s/channels/%s/messages/%s"
+      api_base (snowflake_to_string channel_id) (snowflake_to_string message_id)
+  in
+  (url, auth_headers ~token)
+
+let delete_message ?clock ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
+    ~token ~channel_id ~message_id () =
+  match snowflake_of_string channel_id, snowflake_of_string message_id with
+  | Error message, _ | _, Error message -> Error (Network message)
+  | Ok channel_id, Ok message_id ->
+    let (url, headers) = build_delete_request ~token ~channel_id ~message_id () in
+    match Masc_http_client.delete_sync ?clock ~timeout_sec ~url ~headers () with
+    | Error msg -> Error (Network msg)
+    | Ok (status, body) ->
+      parse_empty_response ~request_id:(next_request_id "delete") ~status ~body ()
+
 let trigger_typing ?clock ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~token ~channel_id () =
   match snowflake_of_string channel_id with

@@ -377,12 +377,16 @@ let render ?(max_rows = default_max_rows) t =
     Some (String.concat "\n" rows)
 ;;
 
+let fenced ?max_rows t =
+  Option.map (fun rows -> Printf.sprintf "```\n%s\n```" rows) (render ?max_rows t)
+;;
+
 let append_to ?max_rows t ~text =
   if String.length text = 0
   then text
   else (
-    match render ?max_rows t with
+    match fenced ?max_rows t with
     | None -> text
-    | Some rows -> Printf.sprintf "%s\n```\n%s\n```" text rows)
+    | Some block -> Printf.sprintf "%s\n%s" text block)
 ;;
 

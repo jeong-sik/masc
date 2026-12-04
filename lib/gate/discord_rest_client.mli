@@ -142,6 +142,22 @@ val edit_message :
 
     @raise nothing — failures are surfaced as typed {!error}. *)
 
+val delete_message :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  channel_id:string ->
+  message_id:string ->
+  unit ->
+  (unit, error) result
+(** [delete_message ~token ~channel_id ~message_id ()] sends
+    [DELETE /api/v10/channels/{channel_id}/messages/{message_id}]. Discord
+    answers 204 on success. Deleting a message the bot did not author in a
+    guild channel needs MANAGE_MESSAGES; the bot's own message needs no extra
+    permission. A keeper reply removes its own streaming draft with this.
+
+    @raise nothing — failures are surfaced as typed {!error}. *)
+
 type thread_name
 
 val thread_name_of_string : string -> (thread_name, string) result
@@ -534,6 +550,15 @@ val build_edit_request :
 (** [(url, headers, body) = build_edit_request ~token ~channel_id
     ~message_id ~content ()].  Content exceeding {!message_content_limit}
     is silently truncated. *)
+
+val build_delete_request :
+  token:string ->
+  channel_id:snowflake ->
+  message_id:snowflake ->
+  unit ->
+  string * (string * string) list
+(** [(url, headers) = build_delete_request ~token ~channel_id ~message_id ()].
+    The request has no body; headers include Authorization and User-Agent. *)
 
 val build_embed_request :
   token:string ->

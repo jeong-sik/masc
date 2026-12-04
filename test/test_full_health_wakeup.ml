@@ -449,9 +449,9 @@ let test_schedule_publication_wakes_its_workspace () =
         ignore (Workspace_core.init current ~agent_name:(Some "test"));
         ignore (Workspace_core.init other ~agent_name:(Some "test"));
         let register path session_id =
-          let auth = Masc_test_deps.make_sse_auth path "schedule-invalidation-test" in
+          let auth = Masc_test_deps.sse_credential "schedule-invalidation-test" in
           ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
-          match Masc.Sse.register ~kind:Observer ~on_disconnect:ignore ~auth session_id ~last_event_id:0 with
+          match Masc.Sse.register ~kind:Observer ~on_disconnect:ignore ~credential:auth session_id ~last_event_id:0 with
           | Ok (_, stream) -> stream
           | Error error -> fail (Masc.Sse.registration_error_to_string error)
         in

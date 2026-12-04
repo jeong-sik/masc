@@ -23,18 +23,18 @@ let run_domains_together count fn =
 
 let with_test_workspace f =
   let workspace = Masc_test_deps.setup_test_workspace () in
-  let auth = Masc_test_deps.make_sse_auth workspace "sse-test-agent" in
+  let auth = Masc_test_deps.sse_credential "sse-test-agent" in
   Fun.protect
     ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace workspace)
-    (fun () -> f ~workspace ~auth)
+    (fun () -> f ~workspace ~credential:auth)
 
-let register_exn ?kind ?(on_disconnect = ignore) ~auth session_id ~last_event_id =
+let register_exn ?kind ?(on_disconnect = ignore) ~credential:auth session_id ~last_event_id =
   (* Pre-create the MCP session so registration validates an existing
      session rather than auto-bootstrapping one (security/sse-auth-validation). *)
   let (_ : Session.McpSessionStore.mcp_session) =
     Session.McpSessionStore.get_or_create ~id:session_id ()
   in
-  match Sse.register ?kind ~on_disconnect ~auth session_id ~last_event_id with
+  match Sse.register ?kind ~on_disconnect ~credential:auth session_id ~last_event_id with
   | Ok result -> result
   | Error e ->
       fail
@@ -42,16 +42,16 @@ let register_exn ?kind ?(on_disconnect = ignore) ~auth session_id ~last_event_id
            (Sse.registration_error_to_string e))
 
 let test_unregister_if_current () =
-  with_test_workspace (fun ~workspace:_ ~auth ->
+  with_test_workspace (fun ~workspace:_ ~credential:auth ->
     let open Masc.Sse in
     let session_id = "test_session" in
     let _noop _ = () in
 
-    let (id1, _) = register_exn ~auth session_id ~last_event_id:0 in
+    let (id1, _) = register_exn ~credential:auth session_id ~last_event_id:0 in
     check bool "registered" true (exists session_id);
 
     (* Re-register same session_id (simulates reconnect) *)
-    let (id2, _) = register_exn ~auth session_id ~last_event_id:0 in
+    let (id2, _) = register_exn ~credential:auth session_id ~last_event_id:0 in
     check bool "still registered" true (exists session_id);
 
     (* Old connection cleanup must not unregister the new connection *)
@@ -64,13 +64,13 @@ let test_unregister_if_current () =
     ())
 
 let test_cleanup_stale_respects_touch () =
-  with_test_workspace (fun ~workspace:_ ~auth ->
+  with_test_workspace (fun ~workspace:_ ~credential:auth ->
     let open Masc.Sse in
     let stale_sid = "stale_session_" ^ string_of_int (Random.int 1000000) in
     let alive_sid = "alive_session_" ^ string_of_int (Random.int 1000000) in
     let _noop _ = () in
-    let (_id1, _) = register_exn ~auth stale_sid ~last_event_id:0 in
-    let (_id2, _) = register_exn ~auth alive_sid ~last_event_id:0 in
+    let (_id1, _) = register_exn ~credential:auth stale_sid ~last_event_id:0 in
+    let (_id2, _) = register_exn ~credential:auth alive_sid ~last_event_id:0 in
 
     Unix.sleepf 0.05;
     touch alive_sid;
@@ -85,7 +85,7 @@ let test_cleanup_stale_respects_touch () =
 let test_concurrent_register_unregister () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
-  with_test_workspace (fun ~workspace:_ ~auth ->
+  with_test_workspace (fun ~workspace:_ ~credential:auth ->
     let open Masc.Sse in
     let n = 50 in
     let prefix = "conc_" ^ string_of_int (Random.int 1000000) ^ "_" in
@@ -97,7 +97,7 @@ let test_concurrent_register_unregister () =
       for i = 0 to n - 1 do
         Eio.Fiber.fork ~sw (fun () ->
           let sid = prefix ^ string_of_int i in
-          let (_id, _) = register_exn ~auth sid ~last_event_id:0 in
+          let (_id, _) = register_exn ~credential:auth sid ~last_event_id:0 in
           Eio.Fiber.yield ();
           unregister sid)
       done);
@@ -107,7 +107,7 @@ let test_concurrent_register_unregister () =
     ())
 
 let test_client_count_linearized_under_domain_contention () =
-  with_test_workspace (fun ~workspace:_ ~auth ->
+  with_test_workspace (fun ~workspace:_ ~credential:auth ->
     let open Masc.Sse in
     let worker_count = 24 in
     let prefix = "count_linearized_" ^ string_of_int (Random.int 1_000_000) ^ "_" in
@@ -121,7 +121,7 @@ let test_client_count_linearized_under_domain_contention () =
         done)
       (fun () ->
         run_domains_together worker_count (fun index ->
-          ignore (register_exn ~auth (session_id index) ~last_event_id:0));
+          ignore (register_exn ~credential:auth (session_id index) ~last_event_id:0));
         check int "count after concurrent register" (count_before + worker_count)
           (client_count ());
         run_domains_together worker_count (fun index ->
@@ -154,7 +154,7 @@ let open_conn ~sw ~clock ~session_id ~client_id =
 (* Registers and publishes a connection the way the SSE transports do, with
    [Conn.stop_removed_sse_conn] as its hook. [before_close] runs inside the
    hook: after the registry removed the client, before anything is closed. *)
-let connect ~sw ~clock ~auth ?(before_close = fun () -> ()) session_id =
+let connect ~sw ~clock ~credential:auth ?(before_close = fun () -> ()) session_id =
   ignore (Session.McpSessionStore.get_or_create ~id:session_id ());
   let owned = Atomic.make None in
   let on_disconnect removal =
@@ -162,7 +162,7 @@ let connect ~sw ~clock ~auth ?(before_close = fun () -> ()) session_id =
     Conn.stop_removed_sse_conn ~session_id owned removal
   in
   match
-    Sse.register_with_client ~kind:Sse.Observer ~on_disconnect ~auth session_id
+    Sse.register_with_client ~kind:Sse.Observer ~on_disconnect ~credential:auth session_id
       ~last_event_id:0
   with
   | Error e -> fail (Sse.registration_error_to_string e)
@@ -179,7 +179,7 @@ let connect ~sw ~clock ~auth ?(before_close = fun () -> ()) session_id =
 let test_successor_survives_removal ~prepare ~remove () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
-  with_test_workspace (fun ~workspace:_ ~auth ->
+  with_test_workspace (fun ~workspace:_ ~credential:auth ->
     Eio.Switch.run @@ fun sw ->
     let clock = Eio.Stdenv.clock env in
     ignore (Sse.close_all_clients () : int);
@@ -187,17 +187,17 @@ let test_successor_survives_removal ~prepare ~remove () =
     let successor = ref None in
     let reconnect () =
       if Option.is_none !successor then
-        successor := Some (connect ~sw ~clock ~auth session_id)
+        successor := Some (connect ~sw ~clock ~credential:auth session_id)
     in
-    let _, removed = connect ~sw ~clock ~auth ~before_close:reconnect session_id in
-    let others = prepare ~auth session_id in
+    let _, removed = connect ~sw ~clock ~credential:auth ~before_close:reconnect session_id in
+    let others = prepare ~credential:auth session_id in
     Fun.protect ~finally:(fun () -> List.iter Sse.unregister (session_id :: others))
       (fun () ->
         check bool "the guard admits the first connect" true
           (Result.is_ok (Conn.check_sse_connect_guard session_id));
         check bool "the guard holds back a second connect" true
           (Result.is_error (Conn.check_sse_connect_guard session_id));
-        remove ~auth session_id;
+        remove ~credential:auth session_id;
         match !successor with
         | None -> fail "no successor registered inside the removal hook"
         | Some (successor_id, next) ->
@@ -212,9 +212,9 @@ let test_successor_survives_removal ~prepare ~remove () =
           check bool "the removal cleared the session's guard" true
             (Result.is_ok (Conn.check_sse_connect_guard session_id))))
 
-let no_others ~auth:_ _session_id = []
+let no_others ~credential:_ _session_id = []
 
-let remove_idle ~auth:_ _session_id =
+let remove_idle ~credential:_ _session_id =
   Unix.sleepf 0.05;
   Sse.cleanup_stale ~max_age_s:0.02 ()
 
@@ -222,16 +222,16 @@ let newcomer session_id = session_id ^ "-newcomer"
 
 (* The removed connection is the oldest. The fillers bring the registry to
    the cap, so the newcomer evicts it. *)
-let fill_to_cap ~auth session_id =
+let fill_to_cap ~credential:auth session_id =
   Unix.sleepf 0.01;
   newcomer session_id
   :: List.init (Sse.max_clients - Sse.client_count ()) (fun index ->
     let filler = session_id ^ "-filler-" ^ string_of_int index in
-    ignore (register_exn ~auth filler ~last_event_id:0);
+    ignore (register_exn ~credential:auth filler ~last_event_id:0);
     filler)
 
-let evict_at_cap ~auth session_id =
-  ignore (register_exn ~auth (newcomer session_id) ~last_event_id:0)
+let evict_at_cap ~credential:auth session_id =
+  ignore (register_exn ~credential:auth (newcomer session_id) ~last_event_id:0)
 
 let () =
   run "sse"

@@ -17,27 +17,19 @@ let ag_ui_event_of_masc_event (delivery : Sse.delivery) =
 
 let presence_session_id raw_session_id = "presence:" ^ raw_session_id
 
-let verified_credential_of_principal principal =
-  if Runtime_account_access.is_multi_account () then
-    Some principal.Auth.credential
-  else None
-
 let handle_ag_ui_events ~deps request reqd =
   let origin = deps.get_origin request in
   let session_id = Mcp_session.get_or_generate (get_session_id_any request) in
   let protocol_version = get_protocol_version_for_session ~session_id request in
-  let base_path = deps.get_base_path () in
   let last_event_id = Server_mcp_transport_http_headers.get_last_event_id request in
   let principal = deps.principal in
-      let verified_credential = verified_credential_of_principal principal in
+      let credential = principal.Auth.credential in
       (match last_event_id with
       | Error error ->
           respond_mcp_error ~code:Mcp_error_code.Invalid_request ~deps
             request reqd ~session_id ~protocol_version
             (Server_mcp_transport_http_headers.last_event_id_error_to_string error)
       | Ok last_event_id ->
-          let token = Server_auth.observer_sse_auth_token_from_request request in
-          let auth = { Sse.config = base_path; token } in
           (match check_sse_connect_guard session_id with
           | Error (reason, retry_after_s) ->
               respond_sse_rate_limited ~deps ~origin ~session_id:(Some session_id) ~protocol_version
@@ -50,7 +42,7 @@ let handle_ag_ui_events ~deps request reqd =
               let owned_info : sse_conn_info option Atomic.t = Atomic.make None in
               let disconnected = Atomic.make false in
               (match
-                 Sse.register ~kind:Sse.Observer ?verified_credential ~auth session_id
+                 Sse.register ~kind:Sse.Observer ~credential session_id
                    ~last_event_id:(Option.value ~default:0 last_event_id)
                    ~on_disconnect:(fun removal ->
                      Atomic.set disconnected true;
@@ -132,11 +124,8 @@ let handle_presence_events ~deps request reqd =
   let protocol_version =
     get_protocol_version_for_session ~session_id:raw_session_id request
   in
-  let base_path = deps.get_base_path () in
   let principal = deps.principal in
-      let verified_credential = verified_credential_of_principal principal in
-      let token = Server_auth.observer_sse_auth_token_from_request request in
-      let auth = { Sse.config = base_path; token } in
+      let credential = principal.Auth.credential in
       (match check_sse_connect_guard session_id with
       | Error (reason, retry_after_s) ->
           respond_sse_rate_limited ~deps ~origin ~session_id:(Some session_id)
@@ -147,7 +136,7 @@ let handle_presence_events ~deps request reqd =
           let owned_info : sse_conn_info option Atomic.t = Atomic.make None in
           let disconnected = Atomic.make false in
           (match
-             Sse.register ~kind:Sse.Presence ?verified_credential ~auth session_id ~last_event_id:0
+             Sse.register ~kind:Sse.Presence ~credential session_id ~last_event_id:0
                ~on_disconnect:(fun removal ->
                  Atomic.set disconnected true;
                  stop_removed_sse_conn ~session_id owned_info removal)

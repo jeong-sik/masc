@@ -93,15 +93,6 @@ let observer_sse_query_credential_from_request request =
             | None -> Malformed_credential raw))
   | _ -> Absent_credential
 
-let observer_sse_auth_credential_from_request request =
-  match request_auth_credential_from_request request with
-  | (Parsed_credential _ | Malformed_credential _) as credential -> credential
-  | Absent_credential -> observer_sse_query_credential_from_request request
-
-let observer_sse_auth_token_from_request request =
-  observer_sse_auth_credential_from_request request
-  |> token_of_request_auth_credential
-
 let ide_lsp_upgrade_path = "/api/v1/ide/lsp"
 
 (* The page an invite link opens.

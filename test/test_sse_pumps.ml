@@ -286,12 +286,12 @@ let with_registered_session prefix f =
   Fun.protect
     ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace workspace)
     (fun () ->
-       let auth = Masc_test_deps.make_sse_auth workspace "sse-drain-test-agent" in
+       let auth = Masc_test_deps.sse_credential "sse-drain-test-agent" in
        let session_id = fresh_session prefix in
        let (_ : Masc.Session.McpSessionStore.mcp_session) =
          Masc.Session.McpSessionStore.get_or_create ~id:session_id ()
        in
-       match Sse.register ~on_disconnect:ignore ~auth session_id ~last_event_id:0 with
+       match Sse.register ~on_disconnect:ignore ~credential:auth session_id ~last_event_id:0 with
        | Error error -> fail (Sse.registration_error_to_string error)
        | Ok (client_id, event_stream) ->
          f ~session_id ~client_id ~event_stream)

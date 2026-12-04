@@ -673,11 +673,7 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller request reqd =
             ~protocol_version
             failure
       | Ok principal ->
-          let verified_credential =
-            if Runtime_account_access.is_multi_account ()
-            then Some principal.Auth.credential
-            else None
-          in
+          let credential = principal.Auth.credential in
           (match last_event_id with
           | Error error ->
               respond_mcp_error ~code:Mcp_error_code.Invalid_request ~deps
@@ -744,17 +740,9 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller request reqd =
              (Server_mcp_transport_http_session.admit_mcp_profile
                 ~otel_transport_context session_id profile
                 (fun ~session_is_known -> if session_is_known then Ok () else Error ())));
-      let token =
-        match sse_kind with
-        | `Observer ->
-            Server_auth.observer_sse_auth_token_from_request request
-        | `Agent_stream ->
-            Server_auth.auth_token_from_request request
-      in
-      let auth = { Sse.config = base_path; token } in
       (* Reconnect cooldown is checked inside registration after
-         validate_registration confirms credential and session existence, so
-         unknown or unauthenticated session ids return 404/401 without
+         validate_registration confirms the session exists and belongs to the
+         admitted credential, so unknown session ids return 404 without
          mutating guard state. *)
       (match standalone_observer_instance with
        | Some _ -> ()
@@ -857,13 +845,13 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller request reqd =
              (let last_event_id = Option.value ~default:0 last_event_id in
                match standalone_observer_instance with
                | Some observer_instance_id ->
-                 Sse.register_standalone_observer_with_client ?verified_credential ~auth
+                 Sse.register_standalone_observer_with_client ~credential
                     ~observer_instance_id
                     ~admit:(fun credential ->
                       check_standalone_observer_connect_guard ~observer_instance_id ~credential)
                     ~on_disconnect session_id ~last_event_id
                | None ->
-                 Sse.register_session_with_client ~kind:session_kind ?verified_credential ~auth ?observer_instance_id
+                 Sse.register_session_with_client ~kind:session_kind ~credential ?observer_instance_id
                     ~admit:(fun _credential -> check_sse_connect_guard session_id)
                     ~on_disconnect session_id ~last_event_id)
            with

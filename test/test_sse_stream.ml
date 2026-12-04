@@ -34,13 +34,13 @@ let test_format_event_preserves_multiline_data () =
   | Error Sse.Missing_data_payload ->
       Alcotest.fail "format_event emitted a frame without a data field"
 
-let register_exn ~auth ?kind ?(on_disconnect = ignore) ?observer_instance_id session_id ~last_event_id =
+let register_exn ~credential:auth ?kind ?(on_disconnect = ignore) ?observer_instance_id session_id ~last_event_id =
   (* Pre-create the MCP session so registration validates an existing
      session rather than auto-bootstrapping one (security/sse-auth-validation). *)
   let (_ : Session.McpSessionStore.mcp_session) =
     Session.McpSessionStore.get_or_create ~id:session_id ()
   in
-  match Sse.register ?kind ~on_disconnect ?observer_instance_id ~auth session_id ~last_event_id with
+  match Sse.register ?kind ~on_disconnect ?observer_instance_id ~credential:auth session_id ~last_event_id with
   | Ok result -> result
   | Error e ->
       Alcotest.fail
@@ -50,7 +50,7 @@ let register_exn ~auth ?kind ?(on_disconnect = ignore) ?observer_instance_id ses
 (* Both old mailboxes overflow in one broadcast. Removing the first wakes its
    transport, which reconnects the second session before its old failure is
    handled. That old failure must not remove the new client. *)
-let test_failed_broadcast_keeps_reconnected_successor ~auth () =
+let test_failed_broadcast_keeps_reconnected_successor ~credential:auth () =
   reset ();
   let successor_session = "overflow-race-a" in
   let first_session = "overflow-race-z" in
@@ -58,10 +58,10 @@ let test_failed_broadcast_keeps_reconnected_successor ~auth () =
   Fun.protect
     ~finally:(fun () -> List.iter Sse.unregister [first_session; successor_session])
     (fun () ->
-      ignore (register_exn ~auth ~kind:Observer successor_session ~last_event_id:0);
-      ignore (register_exn ~auth ~kind:Observer first_session ~last_event_id:0
+      ignore (register_exn ~credential:auth ~kind:Observer successor_session ~last_event_id:0);
+      ignore (register_exn ~credential:auth ~kind:Observer first_session ~last_event_id:0
         ~on_disconnect:(fun _ ->
-          ignore (register_exn ~auth ~kind:Observer successor_session ~last_event_id:0);
+          ignore (register_exn ~credential:auth ~kind:Observer successor_session ~last_event_id:0);
           reconnected := true));
       (* The configured stream capacity is clamped to at most 1024. *)
       for _ = 0 to 1024 do
@@ -83,16 +83,16 @@ let test_try_pop_empty () =
   let result = Sse.try_pop "nonexistent" in
   Alcotest.(check bool) "None for missing session" true (result = None)
 
-let test_try_pop_no_events ~auth () =
+let test_try_pop_no_events ~credential:auth () =
   reset ();
-  ignore (register_exn ~auth "s-pop-empty" ~last_event_id:0);
+  ignore (register_exn ~credential:auth "s-pop-empty" ~last_event_id:0);
   let result = Sse.try_pop "s-pop-empty" in
   Alcotest.(check bool) "None when stream empty" true (result = None);
   Sse.unregister "s-pop-empty"
 
-let test_broadcast_popable ~auth () =
+let test_broadcast_popable ~credential:auth () =
   reset ();
-  ignore (register_exn ~auth ~kind:Observer "s-pop-bc" ~last_event_id:0);
+  ignore (register_exn ~credential:auth ~kind:Observer "s-pop-bc" ~last_event_id:0);
   Sse.broadcast (`Assoc [("key", `String "val")]);
   let ev = Sse.try_pop "s-pop-bc" in
   Alcotest.(check bool) "got event from stream" true (ev <> None);
@@ -101,11 +101,11 @@ let test_broadcast_popable ~auth () =
   Alcotest.(check bool) "no more events" true (ev2 = None);
   Sse.unregister "s-pop-bc"
 
-let test_broadcast_multiple_clients_streams ~auth () =
+let test_broadcast_multiple_clients_streams ~credential:auth () =
   reset ();
-  ignore (register_exn ~auth ~kind:Observer "s-mc-1" ~last_event_id:0);
-  ignore (register_exn ~auth ~kind:Observer "s-mc-2" ~last_event_id:0);
-  ignore (register_exn ~auth ~kind:Observer "s-mc-3" ~last_event_id:0);
+  ignore (register_exn ~credential:auth ~kind:Observer "s-mc-1" ~last_event_id:0);
+  ignore (register_exn ~credential:auth ~kind:Observer "s-mc-2" ~last_event_id:0);
+  ignore (register_exn ~credential:auth ~kind:Observer "s-mc-3" ~last_event_id:0);
   Sse.broadcast (`Assoc [("multi", `Bool true)]);
   let got1 = Sse.try_pop "s-mc-1" in
   let got2 = Sse.try_pop "s-mc-2" in
@@ -117,7 +117,7 @@ let test_broadcast_multiple_clients_streams ~auth () =
   Sse.unregister "s-mc-2";
   Sse.unregister "s-mc-3"
 
-let test_send_to_popable ~auth () =
+let test_send_to_popable ~credential:auth () =
   reset ();
   let original_buffer = Sse.event_buffer_events_for_test () in
   Fun.protect
@@ -127,8 +127,8 @@ let test_send_to_popable ~auth () =
       Sse.set_event_buffer_for_test original_buffer)
     (fun () ->
       Sse.set_event_buffer_for_test [];
-      ignore (register_exn ~auth "s-st-1" ~last_event_id:0);
-      ignore (register_exn ~auth "s-st-2" ~last_event_id:0);
+      ignore (register_exn ~credential:auth "s-st-1" ~last_event_id:0);
+      ignore (register_exn ~credential:auth "s-st-2" ~last_event_id:0);
       let before_id = Sse.current_id () in
       Sse.send_to "s-st-1" (jsonrpc_notification "notifications/test");
       let got1 = Sse.try_pop "s-st-1" in
@@ -151,7 +151,7 @@ let test_send_to_popable ~auth () =
 (* The replay filter reads the delivery's parsed payload rather than parsing
    the frame text again. Both must reach the same verdict: a JSON-RPC
    broadcast replays into an Agent_stream session, anything else does not. *)
-let test_agent_stream_replay_filters_non_jsonrpc ~auth () =
+let test_agent_stream_replay_filters_non_jsonrpc ~credential:auth () =
   reset ();
   let original_buffer = Sse.event_buffer_events_for_test () in
   Fun.protect
@@ -160,7 +160,7 @@ let test_agent_stream_replay_filters_non_jsonrpc ~auth () =
       Sse.set_event_buffer_for_test original_buffer)
     (fun () ->
       Sse.set_event_buffer_for_test [];
-      ignore (register_exn ~auth ~kind:Agent_stream "s-replay-filter" ~last_event_id:0);
+      ignore (register_exn ~credential:auth ~kind:Agent_stream "s-replay-filter" ~last_event_id:0);
       let before_id = Sse.current_id () in
       Sse.broadcast (jsonrpc_notification "notifications/replay_test");
       Sse.broadcast (`Assoc [ ("type", `String "activity"); ("detail", `String "not jsonrpc") ]);
@@ -174,9 +174,9 @@ let test_agent_stream_replay_filters_non_jsonrpc ~auth () =
            ((Sse.replay_after_for_session ~session_id:"s-replay-filter"
               ~kind:Observer before_id).Sse.deliveries)))
 
-let test_pop_blocks_then_receives ~auth () =
+let test_pop_blocks_then_receives ~credential:auth () =
   reset ();
-  ignore (register_exn ~auth ~kind:Observer "s-block" ~last_event_id:0);
+  ignore (register_exn ~credential:auth ~kind:Observer "s-block" ~last_event_id:0);
   (* pop in a sub-fiber, broadcast from main fiber *)
   Eio.Fiber.both
     (fun () ->
@@ -192,17 +192,17 @@ let test_pop_blocks_then_receives ~auth () =
    restored, so a reconnecting client can carry a cursor far above it. A new
    event always gets an id above any cursor this process handed out, so such
    a cursor cannot mean "already seen"; the client still receives it. *)
-let test_a_cursor_from_an_earlier_process_does_not_hold_back_events ~auth () =
+let test_a_cursor_from_an_earlier_process_does_not_hold_back_events ~credential:auth () =
   reset ();
-  ignore (register_exn ~auth ~kind:Observer "s-earlier-process" ~last_event_id:999_999_999);
+  ignore (register_exn ~credential:auth ~kind:Observer "s-earlier-process" ~last_event_id:999_999_999);
   Sse.broadcast (`Assoc [("after_restart", `Bool true)]);
   let ev = Sse.try_pop "s-earlier-process" in
   Alcotest.(check bool) "the new event arrives" true (ev <> None);
   Sse.unregister "s-earlier-process"
 
-let test_broadcast_event_contains_data ~auth () =
+let test_broadcast_event_contains_data ~credential:auth () =
   reset ();
-  ignore (register_exn ~auth ~kind:Observer "s-data" ~last_event_id:0);
+  ignore (register_exn ~credential:auth ~kind:Observer "s-data" ~last_event_id:0);
   Sse.broadcast (`Assoc [("payload", `Int 42)]);
   match Sse.try_pop "s-data" with
   | None -> Alcotest.fail "expected an event"
@@ -222,10 +222,10 @@ let test_broadcast_event_contains_data ~auth () =
    broadcast_to targeting (session_kind separation)
    ============================================================ *)
 
-let test_broadcast_to_observers_only ~auth () =
+let test_broadcast_to_observers_only ~credential:auth () =
   reset ();
-  ignore (register_exn ~auth ~kind:Observer "s-obs" ~last_event_id:0);
-  ignore (register_exn ~auth ~kind:Agent_stream "s-workspace" ~last_event_id:0);
+  ignore (register_exn ~credential:auth ~kind:Observer "s-obs" ~last_event_id:0);
+  ignore (register_exn ~credential:auth ~kind:Agent_stream "s-workspace" ~last_event_id:0);
   Sse.broadcast_to Observers (`Assoc [("target", `String "observers")]);
   let got_obs = Sse.try_pop "s-obs" in
   let got_workspace = Sse.try_pop "s-workspace" in
@@ -234,10 +234,10 @@ let test_broadcast_to_observers_only ~auth () =
   Sse.unregister "s-obs";
   Sse.unregister "s-workspace"
 
-let test_broadcast_to_all ~auth () =
+let test_broadcast_to_all ~credential:auth () =
   reset ();
-  ignore (register_exn ~auth ~kind:Observer "s-all-obs" ~last_event_id:0);
-  ignore (register_exn ~auth ~kind:Agent_stream "s-all-workspace" ~last_event_id:0);
+  ignore (register_exn ~credential:auth ~kind:Observer "s-all-obs" ~last_event_id:0);
+  ignore (register_exn ~credential:auth ~kind:Agent_stream "s-all-workspace" ~last_event_id:0);
   Sse.broadcast_to All (jsonrpc_notification "notifications/test");
   let got_obs = Sse.try_pop "s-all-obs" in
   let got_workspace = Sse.try_pop "s-all-workspace" in
@@ -246,10 +246,10 @@ let test_broadcast_to_all ~auth () =
   Sse.unregister "s-all-obs";
   Sse.unregister "s-all-workspace"
 
-let test_broadcast_equals_broadcast_to_all ~auth () =
+let test_broadcast_equals_broadcast_to_all ~credential:auth () =
   reset ();
-  ignore (register_exn ~auth ~kind:Observer "s-eq-obs" ~last_event_id:0);
-  ignore (register_exn ~auth ~kind:Agent_stream "s-eq-workspace" ~last_event_id:0);
+  ignore (register_exn ~credential:auth ~kind:Observer "s-eq-obs" ~last_event_id:0);
+  ignore (register_exn ~credential:auth ~kind:Agent_stream "s-eq-workspace" ~last_event_id:0);
   (* broadcast (no target) should reach everyone, same as broadcast_to All *)
   Sse.broadcast (jsonrpc_notification "notifications/test");
   let got_obs = Sse.try_pop "s-eq-obs" in
@@ -259,10 +259,10 @@ let test_broadcast_equals_broadcast_to_all ~auth () =
   Sse.unregister "s-eq-obs";
   Sse.unregister "s-eq-workspace"
 
-let test_broadcast_all_excludes_presence_sessions ~auth () =
+let test_broadcast_all_excludes_presence_sessions ~credential:auth () =
   reset ();
-  ignore (register_exn ~auth ~kind:Presence "s-all-presence" ~last_event_id:0);
-  ignore (register_exn ~auth ~kind:Observer "s-all-observer-only" ~last_event_id:0);
+  ignore (register_exn ~credential:auth ~kind:Presence "s-all-presence" ~last_event_id:0);
+  ignore (register_exn ~credential:auth ~kind:Observer "s-all-observer-only" ~last_event_id:0);
   Sse.broadcast (`Assoc [("durable", `Bool true)]);
   let got_presence = Sse.try_pop "s-all-presence" in
   let got_observer = Sse.try_pop "s-all-observer-only" in
@@ -272,7 +272,7 @@ let test_broadcast_all_excludes_presence_sessions ~auth () =
   Sse.unregister "s-all-presence";
   Sse.unregister "s-all-observer-only"
 
-let test_broadcast_presence_is_live_only ~auth () =
+let test_broadcast_presence_is_live_only ~credential:auth () =
   reset ();
   let original_buffer = Sse.event_buffer_events_for_test () in
   Fun.protect
@@ -282,8 +282,8 @@ let test_broadcast_presence_is_live_only ~auth () =
       Sse.unregister "s-observer")
     (fun () ->
       Sse.set_event_buffer_for_test [];
-      ignore (register_exn ~auth ~kind:Presence "s-presence" ~last_event_id:0);
-      ignore (register_exn ~auth ~kind:Observer "s-observer" ~last_event_id:0);
+      ignore (register_exn ~credential:auth ~kind:Presence "s-presence" ~last_event_id:0);
+      ignore (register_exn ~credential:auth ~kind:Observer "s-observer" ~last_event_id:0);
       let before_id = Sse.current_id () in
       Sse.broadcast_presence (`Assoc [("type", `String "keeper_heartbeat")]);
       let got_presence = Sse.try_pop "s-presence" in
@@ -307,27 +307,27 @@ let test_broadcast_presence_is_live_only ~auth () =
    registered loses a delivery and shows up only as "presence went quiet",
    while never skipping means the fanout mutex keeps paying for a broadcast
    nobody can read. *)
-let test_presence_broadcast_skipped_without_a_presence_session ~auth () =
+let test_presence_broadcast_skipped_without_a_presence_session ~credential:auth () =
   reset ();
   Fun.protect
     ~finally:(fun () -> Sse.unregister "s-skip-observer")
     (fun () ->
-      ignore (register_exn ~auth ~kind:Observer "s-skip-observer" ~last_event_id:0);
+      ignore (register_exn ~credential:auth ~kind:Observer "s-skip-observer" ~last_event_id:0);
       let before_id = Sse.current_id () in
       Sse.broadcast_presence (`Assoc [("type", `String "keeper_heartbeat")]);
       Alcotest.(check int) "no event id consumed" before_id (Sse.current_id ());
       Alcotest.(check bool) "observer got nothing" true
         (Sse.try_pop "s-skip-observer" = None))
 
-let test_presence_broadcast_not_skipped_with_a_presence_session ~auth () =
+let test_presence_broadcast_not_skipped_with_a_presence_session ~credential:auth () =
   reset ();
   Fun.protect
     ~finally:(fun () ->
       Sse.unregister "s-noskip-presence";
       Sse.unregister "s-noskip-observer")
     (fun () ->
-      ignore (register_exn ~auth ~kind:Presence "s-noskip-presence" ~last_event_id:0);
-      ignore (register_exn ~auth ~kind:Observer "s-noskip-observer" ~last_event_id:0);
+      ignore (register_exn ~credential:auth ~kind:Presence "s-noskip-presence" ~last_event_id:0);
+      ignore (register_exn ~credential:auth ~kind:Observer "s-noskip-observer" ~last_event_id:0);
       let before_id = Sse.current_id () in
       Sse.broadcast_presence (`Assoc [("type", `String "keeper_heartbeat")]);
       Alcotest.(check bool) "event id advanced" true (Sse.current_id () > before_id);
@@ -336,11 +336,11 @@ let test_presence_broadcast_not_skipped_with_a_presence_session ~auth () =
       Alcotest.(check bool) "observer still excluded" true
         (Sse.try_pop "s-noskip-observer" = None))
 
-let test_non_jsonrpc_broadcast_does_not_reach_agent_stream_sessions ~auth () =
+let test_non_jsonrpc_broadcast_does_not_reach_agent_stream_sessions ~credential:auth () =
   reset ();
   let before_id = Sse.current_id () in
-  ignore (register_exn ~auth ~kind:Observer "s-nonjson-obs" ~last_event_id:0);
-  ignore (register_exn ~auth ~kind:Agent_stream "s-nonjson-workspace" ~last_event_id:0);
+  ignore (register_exn ~credential:auth ~kind:Observer "s-nonjson-obs" ~last_event_id:0);
+  ignore (register_exn ~credential:auth ~kind:Agent_stream "s-nonjson-workspace" ~last_event_id:0);
   Sse.broadcast (`Assoc [("type", `String "keeper_tool_call")]);
   let got_obs = Sse.try_pop "s-nonjson-obs" in
   let got_workspace = Sse.try_pop "s-nonjson-workspace" in
@@ -360,10 +360,10 @@ let test_non_jsonrpc_broadcast_does_not_reach_agent_stream_sessions ~auth () =
   Sse.unregister "s-nonjson-obs";
   Sse.unregister "s-nonjson-workspace"
 
-let test_register_defaults_to_agent_stream ~auth () =
+let test_register_defaults_to_agent_stream ~credential:auth () =
   reset ();
   (* Register without explicit kind *)
-  ignore (register_exn ~auth "s-default" ~last_event_id:0);
+  ignore (register_exn ~credential:auth "s-default" ~last_event_id:0);
   Alcotest.(check int) "default kind is Agent_stream" 1
     (Sse.client_count_by_kind Agent_stream);
   Alcotest.(check int) "default kind is not Observer" 0
@@ -374,9 +374,9 @@ let test_register_defaults_to_agent_stream ~auth () =
   Alcotest.(check bool) "default does not receive Observers" true (got2 = None);
   Sse.unregister "s-default"
 
-let test_idle_session_is_not_hot ~auth () =
+let test_idle_session_is_not_hot ~credential:auth () =
   reset ();
-  ignore (register_exn ~auth ~kind:Observer "s-idle-hot-probe" ~last_event_id:0);
+  ignore (register_exn ~credential:auth ~kind:Observer "s-idle-hot-probe" ~last_event_id:0);
   Fun.protect
     ~finally:(fun () -> Sse.unregister "s-idle-hot-probe")
     (fun () ->
@@ -399,10 +399,10 @@ let check_queue ~label ~max_depth ~hot_count =
   Alcotest.(check int) (label ^ " hot count") hot_count
     (sse |> U.member "hot_sessions" |> U.to_list |> List.length)
 
-let test_queue_metrics_follow_delivery ~auth () =
+let test_queue_metrics_follow_delivery ~credential:auth () =
   reset ();
   let _, stream =
-    register_exn ~auth ~kind:Observer "queue-metrics-drain" ~last_event_id:0 in
+    register_exn ~credential:auth ~kind:Observer "queue-metrics-drain" ~last_event_id:0 in
   Fun.protect ~finally:(fun () -> Sse.unregister "queue-metrics-drain") (fun () ->
     Sse.broadcast_to Observers (`Assoc ["type", `String "queued"]);
     check_queue ~label:"enqueued" ~max_depth:1 ~hot_count:1;
@@ -413,15 +413,15 @@ let test_queue_metrics_follow_delivery ~auth () =
     ignore (Sse.take_delivery stream);
     check_queue ~label:"after blocking take" ~max_depth:0 ~hot_count:0)
 
-let test_retired_stream_cannot_change_successor_metrics ~auth () =
+let test_retired_stream_cannot_change_successor_metrics ~credential:auth () =
   reset ();
   let session_id = "queue-metrics-reconnect" in
   let old_id, old_stream =
-    register_exn ~auth ~kind:Observer session_id ~last_event_id:0 in
+    register_exn ~credential:auth ~kind:Observer session_id ~last_event_id:0 in
   Fun.protect ~finally:(fun () -> Sse.unregister session_id) (fun () ->
     Sse.broadcast_to Observers (`Assoc ["type", `String "old"]);
     let new_id, new_stream =
-      register_exn ~auth ~kind:Observer session_id ~last_event_id:0 in
+      register_exn ~credential:auth ~kind:Observer session_id ~last_event_id:0 in
     Alcotest.(check bool) "replacement has a new owner" true (old_id <> new_id);
     Sse.broadcast_to Observers (`Assoc ["type", `String "new"]);
     check_queue ~label:"successor queued" ~max_depth:1 ~hot_count:1;
@@ -430,11 +430,11 @@ let test_retired_stream_cannot_change_successor_metrics ~auth () =
     ignore (Sse.take_delivery new_stream);
     check_queue ~label:"after successor drains" ~max_depth:0 ~hot_count:0)
 
-let test_concurrent_enqueue_and_drain_metrics ~auth () =
+let test_concurrent_enqueue_and_drain_metrics ~credential:auth () =
   reset ();
   let session_id = "queue-metrics-domains" in
   let _, stream =
-    register_exn ~auth ~kind:Observer session_id ~last_event_id:0 in
+    register_exn ~credential:auth ~kind:Observer session_id ~last_event_id:0 in
   let produced = Atomic.make 0 and acknowledged = Atomic.make 0 in
   let stop = Atomic.make false and failure = Atomic.make None in
   let worker = Domain.spawn (fun () ->
@@ -468,7 +468,7 @@ let test_concurrent_enqueue_and_drain_metrics ~auth () =
         Atomic.set acknowledged n
       done)
 
-let test_observer_instance_scope ~auth () =
+let test_observer_instance_scope ~credential:auth () =
   reset ();
   let original_buffer = Sse.event_buffer_events_for_test () in
   let sessions = ["scope-old"; "scope-current"; "scope-unbound"; "scope-agent"] in
@@ -476,10 +476,10 @@ let test_observer_instance_scope ~auth () =
     ~finally:(fun () -> List.iter Sse.unregister sessions; Sse.set_event_buffer_for_test original_buffer)
     (fun () ->
       Sse.set_event_buffer_for_test [];
-      ignore (register_exn ~auth ~kind:Observer ~observer_instance_id:"old" "scope-old" ~last_event_id:0);
-      ignore (register_exn ~auth ~kind:Observer ~observer_instance_id:"current" "scope-current" ~last_event_id:0);
-      ignore (register_exn ~auth ~kind:Observer "scope-unbound" ~last_event_id:0);
-      ignore (register_exn ~auth ~kind:Agent_stream ~observer_instance_id:"old"
+      ignore (register_exn ~credential:auth ~kind:Observer ~observer_instance_id:"old" "scope-old" ~last_event_id:0);
+      ignore (register_exn ~credential:auth ~kind:Observer ~observer_instance_id:"current" "scope-current" ~last_event_id:0);
+      ignore (register_exn ~credential:auth ~kind:Observer "scope-unbound" ~last_event_id:0);
+      ignore (register_exn ~credential:auth ~kind:Agent_stream ~observer_instance_id:"old"
                 "scope-agent" ~last_event_id:0);
       let before = Sse.current_id () in
       Sse.broadcast_to (Sse.Instance_observers "old") (`Assoc ["type", `String "scope-change"]);
@@ -503,10 +503,9 @@ let test_observer_instance_scope ~auth () =
         [true; true; true; false] (List.map received sessions))
 ;;
 
-let test_keeper_composite_reaches_observer_and_presence ~auth () =
+let test_keeper_composite_reaches_observer_and_presence ~workspace:base ~credential:auth () =
   reset ();
   let original_buffer = Sse.event_buffer_events_for_test () in
-  let base = auth.Sse.config in
   let meta =
     match Masc_test_deps.meta_of_json_fixture
       (`Assoc [ "name", `String "alpha"; "trace_id", `String "trace-alpha" ]) with
@@ -524,8 +523,8 @@ let test_keeper_composite_reaches_observer_and_presence ~auth () =
       Sse.set_event_buffer_for_test original_buffer)
     (fun () ->
       Sse.set_event_buffer_for_test [];
-      ignore (register_exn ~auth ~kind:Observer "composite-observer" ~last_event_id:before);
-      ignore (register_exn ~auth ~kind:Presence "composite-presence" ~last_event_id:before);
+      ignore (register_exn ~credential:auth ~kind:Observer "composite-observer" ~last_event_id:before);
+      ignore (register_exn ~credential:auth ~kind:Presence "composite-presence" ~last_event_id:before);
       Sse.subscribe_external ~id:"composite-external"
         ~callback:(fun event -> external_events := event :: !external_events) ();
       let check_composite session ~presence =
@@ -562,7 +561,7 @@ let () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let workspace = Masc_test_deps.setup_test_workspace () in
-  let auth = Masc_test_deps.make_sse_auth workspace "sse-stream-agent" in
+  let auth = Masc_test_deps.sse_credential "sse-stream-agent" in
   Fun.protect
     ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace workspace)
     (fun () ->
@@ -578,56 +577,56 @@ let () =
           ( "try_pop",
             [
               Alcotest.test_case "nonexistent session" `Quick test_try_pop_empty;
-              Alcotest.test_case "empty stream" `Quick (test_try_pop_no_events ~auth);
+              Alcotest.test_case "empty stream" `Quick (test_try_pop_no_events ~credential:auth);
             ] );
           ( "broadcast_stream",
             [
-              Alcotest.test_case "broadcast popable" `Quick (test_broadcast_popable ~auth);
-              Alcotest.test_case "multiple clients" `Quick (test_broadcast_multiple_clients_streams ~auth);
+              Alcotest.test_case "broadcast popable" `Quick (test_broadcast_popable ~credential:auth);
+              Alcotest.test_case "multiple clients" `Quick (test_broadcast_multiple_clients_streams ~credential:auth);
               Alcotest.test_case "a cursor from an earlier process does not hold back events" `Quick
-                (test_a_cursor_from_an_earlier_process_does_not_hold_back_events ~auth);
-              Alcotest.test_case "event contains data" `Quick (test_broadcast_event_contains_data ~auth);
+                (test_a_cursor_from_an_earlier_process_does_not_hold_back_events ~credential:auth);
+              Alcotest.test_case "event contains data" `Quick (test_broadcast_event_contains_data ~credential:auth);
               Alcotest.test_case "stale failure leaves a reconnected client" `Quick
-                (test_failed_broadcast_keeps_reconnected_successor ~auth);
+                (test_failed_broadcast_keeps_reconnected_successor ~credential:auth);
             ] );
           ( "send_to_stream",
             [
-              Alcotest.test_case "send_to popable" `Quick (test_send_to_popable ~auth);
+              Alcotest.test_case "send_to popable" `Quick (test_send_to_popable ~credential:auth);
               Alcotest.test_case "agent_stream replay filters non-jsonrpc" `Quick
-                (test_agent_stream_replay_filters_non_jsonrpc ~auth);
+                (test_agent_stream_replay_filters_non_jsonrpc ~credential:auth);
             ] );
           ( "pop_blocking",
             [
-              Alcotest.test_case "blocks then receives" `Quick (test_pop_blocks_then_receives ~auth);
+              Alcotest.test_case "blocks then receives" `Quick (test_pop_blocks_then_receives ~credential:auth);
             ] );
           ( "broadcast_to_targeting",
             [
               Alcotest.test_case "observer instance live and replay" `Quick
-                (test_observer_instance_scope ~auth);
+                (test_observer_instance_scope ~credential:auth);
               Alcotest.test_case "keeper composite reaches observer and presence" `Quick
-                (test_keeper_composite_reaches_observer_and_presence ~auth);
-              Alcotest.test_case "observers only" `Quick (test_broadcast_to_observers_only ~auth);
-              Alcotest.test_case "all targets" `Quick (test_broadcast_to_all ~auth);
-              Alcotest.test_case "broadcast = broadcast_to All" `Quick (test_broadcast_equals_broadcast_to_all ~auth);
-              Alcotest.test_case "broadcast All excludes presence" `Quick (test_broadcast_all_excludes_presence_sessions ~auth);
-              Alcotest.test_case "presence live-only" `Quick (test_broadcast_presence_is_live_only ~auth);
+                (test_keeper_composite_reaches_observer_and_presence ~workspace ~credential:auth);
+              Alcotest.test_case "observers only" `Quick (test_broadcast_to_observers_only ~credential:auth);
+              Alcotest.test_case "all targets" `Quick (test_broadcast_to_all ~credential:auth);
+              Alcotest.test_case "broadcast = broadcast_to All" `Quick (test_broadcast_equals_broadcast_to_all ~credential:auth);
+              Alcotest.test_case "broadcast All excludes presence" `Quick (test_broadcast_all_excludes_presence_sessions ~credential:auth);
+              Alcotest.test_case "presence live-only" `Quick (test_broadcast_presence_is_live_only ~credential:auth);
               Alcotest.test_case "presence broadcast skipped with no presence session" `Quick
-                (test_presence_broadcast_skipped_without_a_presence_session ~auth);
+                (test_presence_broadcast_skipped_without_a_presence_session ~credential:auth);
               Alcotest.test_case "presence broadcast delivered with a presence session" `Quick
-                (test_presence_broadcast_not_skipped_with_a_presence_session ~auth);
+                (test_presence_broadcast_not_skipped_with_a_presence_session ~credential:auth);
               Alcotest.test_case "non-JSON-RPC skips agent_stream sessions" `Quick
-                (test_non_jsonrpc_broadcast_does_not_reach_agent_stream_sessions ~auth);
-              Alcotest.test_case "default kind is Agent_stream" `Quick (test_register_defaults_to_agent_stream ~auth);
+                (test_non_jsonrpc_broadcast_does_not_reach_agent_stream_sessions ~credential:auth);
+              Alcotest.test_case "default kind is Agent_stream" `Quick (test_register_defaults_to_agent_stream ~credential:auth);
             ] );
           ( "transport_snapshot",
             [
               Alcotest.test_case "idle session is not hot" `Quick
-                (test_idle_session_is_not_hot ~auth);
+                (test_idle_session_is_not_hot ~credential:auth);
               Alcotest.test_case "queue metrics follow delivery" `Quick
-                (test_queue_metrics_follow_delivery ~auth);
+                (test_queue_metrics_follow_delivery ~credential:auth);
               Alcotest.test_case "retired stream cannot alter successor metrics" `Quick
-                (test_retired_stream_cannot_change_successor_metrics ~auth);
+                (test_retired_stream_cannot_change_successor_metrics ~credential:auth);
               Alcotest.test_case "concurrent enqueue and drain metrics" `Quick
-                (test_concurrent_enqueue_and_drain_metrics ~auth);
+                (test_concurrent_enqueue_and_drain_metrics ~credential:auth);
             ] );
         ])

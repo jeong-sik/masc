@@ -227,7 +227,7 @@ let test_http_read_say_and_idempotent_join () = workspace (fun base_path ->
 
 let test_registration_cas_rejects_older_commit () = workspace (fun base_path ->
   let session_id = "play-room-cas-" ^ Random_id.hex ~bytes:4 in
-  let auth = Masc_test_deps.make_sse_auth base_path "cas-observer" in
+  let auth = Masc_test_deps.sse_credential "cas-observer" in
   ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
   let previous_hook = Atomic.get Masc.Sse.register_commit_test_hook in
   Fun.protect
@@ -237,10 +237,10 @@ let test_registration_cas_rejects_older_commit () = workspace (fun base_path ->
     (fun () ->
       Atomic.set Masc.Sse.register_commit_test_hook (Some (fun () ->
         Atomic.set Masc.Sse.register_commit_test_hook None;
-        match Masc.Sse.register_with_client ~kind:Masc.Sse.Observer ~on_disconnect:ignore ~auth session_id ~last_event_id:0 with
+        match Masc.Sse.register_with_client ~kind:Masc.Sse.Observer ~on_disconnect:ignore ~credential:auth session_id ~last_event_id:0 with
         | Ok _ -> ()
         | Error error -> fail (Masc.Sse.registration_error_to_string error)));
-      (match Masc.Sse.register_with_client ~kind:Masc.Sse.Observer ~on_disconnect:ignore ~auth session_id ~last_event_id:0 with
+      (match Masc.Sse.register_with_client ~kind:Masc.Sse.Observer ~on_disconnect:ignore ~credential:auth session_id ~last_event_id:0 with
        | Error (Masc.Sse.Registration_stale _) -> ()
        | Error error -> fail (Masc.Sse.registration_error_to_string error)
        | Ok _ -> fail "the older registration commit replaced its successor");
@@ -248,9 +248,9 @@ let test_registration_cas_rejects_older_commit () = workspace (fun base_path ->
 
 let test_register_returns_exact_client_identity () = workspace (fun base_path ->
   let session_id = "play-room-register-" ^ Random_id.hex ~bytes:4 in
-  let auth = Masc_test_deps.make_sse_auth base_path "registered-keeper" in
+  let auth = Masc_test_deps.sse_credential "registered-keeper" in
   ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
-  match Masc.Sse.register_with_client ~kind:Masc.Sse.Observer ~on_disconnect:ignore ~auth session_id ~last_event_id:0 with
+  match Masc.Sse.register_with_client ~kind:Masc.Sse.Observer ~on_disconnect:ignore ~credential:auth session_id ~last_event_id:0 with
   | Error error -> fail (Masc.Sse.registration_error_to_string error)
   | Ok (client, _) ->
     Fun.protect ~finally:(fun () -> Masc.Sse.unregister_if_current session_id client.id) (fun () ->

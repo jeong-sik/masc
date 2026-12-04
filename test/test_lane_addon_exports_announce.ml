@@ -26,10 +26,10 @@ let with_workspace f =
 
 let observing ~(config : Masc.Workspace.config) f =
   let session_id = Printf.sprintf "lane-addon-exports-announce-%d" (Unix.getpid ()) in
-  let auth = Masc_test_deps.make_sse_auth config.base_path "lane-addon-exports-announce" in
+  let auth = Masc_test_deps.sse_credential "lane-addon-exports-announce" in
   ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
   match
-    Masc.Sse.register ~kind:Observer ~on_disconnect:ignore ~auth session_id ~last_event_id:(Masc.Sse.current_id ())
+    Masc.Sse.register ~kind:Observer ~on_disconnect:ignore ~credential:auth session_id ~last_event_id:(Masc.Sse.current_id ())
   with
   | Error error -> fail (Masc.Sse.registration_error_to_string error)
   | Ok (_, stream) ->

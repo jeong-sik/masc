@@ -751,6 +751,17 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     expect(decodePersonalKeeperObserverFrame(
       frameOf({ type: 'keeper_chat_appended', name: 'kp-alice-keeper' }), own,
     )?.keeperId).toBe('alice-keeper')
+    // A personal turn's progress carries its activity and rereads nothing.
+    expect(decodePersonalKeeperObserverFrame(
+      frameOf({ type: 'person_keeper_turn_changed', name: 'kp-alice-keeper', activity: 'waiting', text_tail: '' }), own,
+    )).toMatchObject({
+      eventType: 'person_keeper_turn_changed',
+      keeperId: 'alice-keeper',
+      activity: 'waiting',
+      textTail: null,
+      refreshKeepers: false,
+      refreshConversation: false,
+    })
 
     // Start a slow turn, then simulate sign-out + sessionEpoch bump -> aborts in-flight turn & purges Alice's state
     fireEvent.input(view.getByLabelText('개인 Keeper 메시지 입력'), { target: { value: 'In-flight turn before logout' } })
@@ -848,11 +859,19 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     await waitFor(() => {
       expect(view.getByTestId('ma-keeper-observer-signal').textContent).toContain('Own preview')
     })
+    // A personal turn's progress shows its text and rereads nothing; another Keeper's is not shown.
+    push({ type: 'person_keeper_turn_changed', name: 'kp-test1', activity: 'streaming', text_tail: 'Own partial answer' })
+    push({ type: 'person_keeper_turn_changed', name: 'kp-test2', activity: 'streaming', text_tail: 'Other Keeper answer' })
+    await waitFor(() => {
+      expect(view.getByTestId('ma-keeper-observer-signal').textContent).toContain('Own partial answer')
+    })
     // Past the 450 ms debounce a reread would have started.
     await new Promise((resolve) => setTimeout(resolve, 600))
     expect(reads.length).toBe(readsBefore)
     expect(keeperListCalls).toBe(listCallsBefore)
-    expect(view.getByTestId('ma-keeper-observer-signal').textContent).not.toContain('code-reviewer-father')
+    const strip = view.getByTestId('ma-keeper-observer-signal').textContent
+    expect(strip).not.toContain('code-reviewer-father')
+    expect(strip).not.toContain('Other Keeper answer')
 
     // The shown Keeper's own row rereads its chat once, and the chat stays on screen.
     push({ type: 'keeper_chat_appended', name: 'kp-test1' })

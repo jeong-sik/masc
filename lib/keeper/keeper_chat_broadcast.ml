@@ -29,7 +29,7 @@ let audio_clip_to_json (clip : Keeper_chat_types.audio_clip) =
   in
   with_optional base
 
-let chat_appended ~keeper_name ?connector ?server_name ?channel_name ?audio () =
+let chat_appended ~target ~keeper_name ?connector ?server_name ?channel_name ?audio () =
   try
     (* Field is named [connector], not [source]: the dashboard SSE
        vocabulary already reserves [source] for the journal origin
@@ -67,7 +67,7 @@ let chat_appended ~keeper_name ?connector ?server_name ?channel_name ?audio () =
       | None -> fields
       | Some clip -> fields @ [ ("audio", `Assoc (audio_clip_to_json clip)) ]
     in
-    Sse.broadcast (`Assoc fields)
+    Sse.broadcast_to target (`Assoc fields)
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->

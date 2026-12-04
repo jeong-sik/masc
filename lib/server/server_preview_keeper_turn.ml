@@ -10,6 +10,7 @@ let ( let* ) = Result.bind
 let max_message_bytes = 4096
 let turn_timeout_s = 120.0
 let ms_per_second = 1000.
+let ns_per_second = 1e9
 let shape =
   {|Send "keeper_id" and "message" as strings. "expected_conversation_id" may be an id or null.|}
 let unexpected_refusal = "The turn was refused for a reason this preview does not expect."
@@ -43,35 +44,37 @@ let keeper_id_of name =
   Auth_preview_keeper.keeper_id_of name |> Result.map_error (fun sentence -> E.Invalid_request sentence)
 ;;
 
-(* The Keeper of the person and the Runtime they gave it, with the state it
-   was read in, which the zone can be trusted for. A Keeper of another person
-   is answered as one that is not there, as the other Keeper routes answer
-   it. *)
+(* The Keeper of the person, its engine name and the Runtime they gave it,
+   with the state it was read in, which the zone can be trusted for. A Keeper
+   of another person is answered as one that is not there, as the other Keeper
+   routes answer it. *)
 let owned_in (person : Login.person) keeper_id =
   match Authz_zone.read person.zone with
   | Error uncertain -> Error (E.Server_unavailable (R.zone_uncertain_message uncertain))
   | Ok trusted ->
     let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
     (match Ks.find state.Authz_state.keepers ~owner:person.user_id keeper_id with
-     | Some { Ks.runtime; owner = _; engine_name = _; policy_id = _; turn_scope = _ } ->
-       Ok (state, runtime)
+     | Some { Ks.runtime; engine_name; owner = _; policy_id = _; turn_scope = _ } ->
+       Ok (state, engine_name, runtime)
      | None -> Error E.Unknown_keeper)
 ;;
 
 let owned person keeper_id =
-  Result.map (fun ((_ : Authz_state.t), runtime) -> runtime) (owned_in person keeper_id)
+  Result.map
+    (fun ((_ : Authz_state.t), (_ : Authz_types.Engine_name.t), runtime) -> runtime)
+    (owned_in person keeper_id)
 ;;
 
-(* The Runtime the person gave the Keeper, and the account that Runtime
-   spends. *)
-let assigned person keeper_id =
-  let* state, runtime = owned_in person keeper_id in
+(* The Runtime the person gave the Keeper, the account that Runtime spends,
+   and the engine name the Keeper's events carry. *)
+let assigned_named person keeper_id =
+  let* state, engine_name, runtime = owned_in person keeper_id in
   match runtime with
   | None -> Error E.Keeper_has_no_runtime
   | Some runtime_id ->
     (match Authz_runtime_state.find state.Authz_state.runtimes runtime_id with
      | Some { Authz_runtime_state.provider_account_id; owner = _; self_grant = _; self_effects = _ }
-       -> Ok (runtime_id, provider_account_id)
+       -> Ok (runtime_id, provider_account_id, engine_name)
      | None ->
        (* The log gives a Keeper only a Runtime it made, and a Runtime it made
           stays. *)
@@ -80,6 +83,13 @@ let assigned person keeper_id =
          (Authz_types.Keeper_id.to_string keeper_id)
          (Authz_types.Runtime_id.to_string runtime_id);
        Error (E.Internal "The Runtime of this Keeper is not in the log."))
+;;
+
+let assigned person keeper_id =
+  Result.map
+    (fun (runtime_id, provider_account_id, (_ : Authz_types.Engine_name.t)) ->
+       runtime_id, provider_account_id)
+    (assigned_named person keeper_id)
 ;;
 
 let login_error = function
@@ -277,6 +287,7 @@ type answered =
 let call_claude
       ~env
       ~keeper_id
+      ~engine_name
       ~runtime
       ~(execution : Runtime_execution.claude_code)
       ~account
@@ -328,6 +339,23 @@ let call_claude
     | Some session_id -> Runtime_claude_code.Resume { session_id }
   in
   let* asked = Conversation.ask turn ~message ~draw ~now_ms |> recorded in
+  (* The owner's other screens read the rows as they are written, and the
+     answer as it streams; no hub session receives either. *)
+  let row_written () =
+    Keeper_chat_broadcast.chat_appended
+      ~target:Sse.Account_observers
+      ~keeper_name:(Authz_types.Engine_name.to_string engine_name)
+      ()
+  in
+  row_written ();
+  let mono_clock = Eio.Stdenv.mono_clock env in
+  let progress =
+    Server_preview_keeper_turn_progress.start
+      ~engine_name
+      ~wall:(fun () -> Eio.Time.now clock)
+      ~elapsed_s:(fun () ->
+        Int64.to_float (Mtime.to_uint64_ns (Eio.Time.Mono.now mono_clock)) /. ns_per_second)
+  in
   match
     Runtime_claude_code.run_turn
       ~mgr:(client_mgr clock)
@@ -335,10 +363,16 @@ let call_claude
       ~cwd:Eio.Path.(Eio.Stdenv.fs env / cwd)
       ~account
       ~session_mode
+      ~on_stream_event:(Server_preview_keeper_turn_progress.observe progress)
       config
       ~prompt:message
       ~images:[]
   with
+  | exception exn ->
+    (* No row ends this turn, so its owner's screens hear that it failed. *)
+    let backtrace = Printexc.get_raw_backtrace () in
+    Server_preview_keeper_turn_progress.failed progress;
+    Printexc.raise_with_backtrace exn backtrace
   | Ok (answer : Runtime_claude_code.turn_result) ->
     (* The next turn resumes the session this row names, so an answer that is
        not recorded is not given as the answer of the conversation. *)
@@ -351,6 +385,7 @@ let call_claude
          ~now_ms
      with
      | Ok () ->
+       row_written ();
        Ok
          { model = answer.model
          ; text = answer.text
@@ -363,6 +398,7 @@ let call_claude
          }
      | Error failure ->
        logged ~keeper_id (Conversation.error_to_string failure);
+       Server_preview_keeper_turn_progress.failed progress;
        Error E.Answer_unrecorded)
   | Error failure ->
     logged ~keeper_id (Runtime_claude_code.error_to_string failure);
@@ -370,8 +406,10 @@ let call_claude
     (* A [failed] row that is not written leaves the turn with its [asked]
        row alone, which reads as a turn with no recorded answer. *)
     (match Conversation.failed asked kind ~now_ms with
-     | Ok () -> ()
-     | Error failure -> logged ~keeper_id (Conversation.error_to_string failure));
+     | Ok () -> row_written ()
+     | Error failure ->
+       logged ~keeper_id (Conversation.error_to_string failure);
+       Server_preview_keeper_turn_progress.failed progress);
     Error (E.of_failure kind ~silent_after_s:turn_timeout_s ~in_conversation:true)
 ;;
 
@@ -418,7 +456,7 @@ let run ~env ~(person : Login.person) ~pat ~base_path ~body =
   let answer =
     let* name, message, expected = request_of body in
     let* keeper_id = keeper_id_of name in
-    let* runtime_id, provider_account_id = assigned person keeper_id in
+    let* runtime_id, provider_account_id, engine_name = assigned_named person keeper_id in
     let request =
       Runtime_account_access.Keeper_turn
         { owner = person.user_id
@@ -462,6 +500,7 @@ let run ~env ~(person : Login.person) ~pat ~base_path ~body =
                call_claude
                  ~env
                  ~keeper_id
+                 ~engine_name
                  ~runtime:prepared.Login.runtime
                  ~execution
                  ~account

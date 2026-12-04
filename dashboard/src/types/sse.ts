@@ -56,6 +56,7 @@ export type SSEEventType =
   | 'keeper_turn_changed'
   | 'keeper_turn_succeeded'
   | 'keeper_turn_preview_changed'
+  | 'person_keeper_turn_changed'
   | 'workspace_dataset_changed'
   | 'keeper_event_queue_changed'
   // Nonhierarchical Gate mode transitions (#24332 governance->gate refactor).

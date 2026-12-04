@@ -73,7 +73,7 @@ let announce_appended ?base_dir ~keeper_name ?surface ?audio () =
       let loc = Keeper_chat_projection.resolve_connector_location ?base_dir s in
       loc.server_name, loc.channel_name
   in
-  Keeper_chat_broadcast.chat_appended ~keeper_name
+  Keeper_chat_broadcast.chat_appended ~target:Sse.All ~keeper_name
     ?connector:(Option.map Surface_ref.lane_label surface)
     ?server_name
     ?channel_name

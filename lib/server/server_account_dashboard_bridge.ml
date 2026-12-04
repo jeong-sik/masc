@@ -156,7 +156,15 @@ let observer_event_visible_to ~state caller payload =
   if is_board_notification payload
   then is_opaque_board_changed payload
   else (
+    let keeper_private () =
+      match event_keeper_name_of payload with
+      | Some keeper -> can_read_keeper_private ~state caller ~keeper
+      | None -> false
+    in
     match non_empty_string_field "type" payload with
+    | Some event_type
+      when String.equal event_type Server_preview_keeper_turn_progress.changed_event ->
+      keeper_private ()
     | Some
         ( "keeper_chat_operation_event"
         | "keeper_chat_appended"
@@ -166,10 +174,7 @@ let observer_event_visible_to ~state caller payload =
         | "keeper_lifecycle"
         | "keeper_compaction"
         | "keeper_handoff"
-        | "keeper_guardrail" ) ->
-      (match event_keeper_name_of payload with
-       | Some keeper -> can_read_keeper_private ~state caller ~keeper
-       | None -> false)
+        | "keeper_guardrail" ) -> keeper_private ()
     | Some
         ( "operator_snapshot"
         | "operator_digest"

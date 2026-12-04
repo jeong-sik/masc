@@ -186,6 +186,7 @@ export const MA_KEEPER_OBSERVER_EVENTS = [
   'keeper_chat_operation_event',
   'keeper_chat_appended',
   'keeper_turn_preview_changed',
+  'person_keeper_turn_changed',
   'keeper_tool_call',
   'keeper_tool_approval_waits_changed',
   'keeper_lifecycle',

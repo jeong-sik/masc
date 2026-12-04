@@ -74,6 +74,7 @@ let write
     match turn_kind with
     | Turn_record.Autonomous ->
       Keeper_chat_broadcast.chat_appended
+        ~target:Sse.All
         ~keeper_name
         ~connector:(Surface_ref.lane_label Surface_ref.Agent)
         ()

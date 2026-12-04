@@ -85,9 +85,11 @@ val can_read_keeper_sandbox
   -> bool
 
 (** Per-principal SSE visibility predicate for {!observer_events_path}.
-    Private Keeper chat/AG-UI/turn-preview events are restricted strictly to
-    the Keeper's owner (or active [Admin] session for [Operator] Keepers) in
-    [state]; operator-only events require an active [Admin] session;
+    Private Keeper chat/AG-UI/turn-preview events, and the progress of a
+    person's Keeper turn ({!Server_preview_keeper_turn_progress}), are
+    restricted strictly to the Keeper's owner (or active [Admin] session for
+    [Operator] Keepers) in [state]; operator-only events require an active
+    [Admin] session;
     [lane_addons] visibility fields are enforced fail-closed; raw
     [notifications/board] payloads (anything richer than opaque
     [board_changed]) return [false] fail-closed so [Direct] titles and previews

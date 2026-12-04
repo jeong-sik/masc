@@ -1,5 +1,23 @@
 ## [Unreleased]
 
+## [0.83.31] - 2026-12-04
+
+### Added
+
+- A Keeper’s image model paints each chapel or eclipse visit from its memories, outfit, and the local date and time. Retrying that moment reuses its generation receipt. (#56949)
+
+### Changed
+
+- Visit a Keeper’s chapel or eclipse at different hours in the Dashboard or terminal. The light moves as you watch and each quarter hour brings a new painting. (#56950)
+
+### Fixed
+
+- A Keeper’s chapel and eclipse draw on that Keeper’s current memories only when an eligible image-generation model is configured. The wardrobe clears the scene when the model is removed and can resume when one is connected. (#56971)
+
+### Internal
+
+- The HTTP/2 listener limits (`[transport] h2_max_concurrent_streams`, `h2_max_pending_response_bytes` and `h2_initial_window_size`) take their defaults from the runtime.toml this build carries instead of constants in `H2_response_limits`. A workspace file without the keys gets the same values as before (#57147, #57145).
+
 ## [0.83.30] - 2026-12-04
 
 ### Upgrade notes

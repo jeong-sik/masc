@@ -160,6 +160,9 @@ val preview_of_message : Agent_core.Types.message -> string option
 val is_valid_keeper_name : String.t -> bool
 (** [true] when [name] passes {!Keeper_config.validate_name}. *)
 
+val trace_identity_matches :
+  ?turn_id:int -> string -> string -> Keeper_runtime_manifest.row_identity -> bool
+
 val manifest_row_matches :
   ?turn_id:int ->
   string ->

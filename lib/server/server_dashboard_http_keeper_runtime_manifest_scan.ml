@@ -322,16 +322,6 @@ let update_runtime_manifest_scan scan (row : Keeper_runtime_manifest.t) =
   | Keeper_runtime_manifest_types.Checkpoint_loaded | Keeper_runtime_manifest_types.Checkpoint_saved
   | Keeper_runtime_manifest_types.Receipt_appended -> scan
 
-let manifest_identity_matches ?turn_id keeper_name trace_id
-    (identity : Keeper_runtime_manifest.row_identity) =
-  String.equal identity.keeper_name keeper_name
-  && String.equal identity.trace_id trace_id
-  &&
-  match turn_id with
-  | None -> true
-  | Some wanted -> identity.keeper_turn_id = Some wanted
-;;
-
 let read_runtime_manifest_scan ~config ~keeper_name ~trace_id ?turn_id ~limit () =
   let path =
     Keeper_runtime_manifest.path_for_trace config ~keeper_name ~trace_id
@@ -355,7 +345,7 @@ let read_runtime_manifest_scan ~config ~keeper_name ~trace_id ?turn_id ~limit ()
               when manifest_row_matches ?turn_id keeper_name trace_id row ->
               update_runtime_manifest_scan scan row
             | Ok (Keeper_runtime_manifest.Unsupported_row (identity, unsupported))
-              when manifest_identity_matches ?turn_id keeper_name trace_id identity ->
+              when trace_identity_matches ?turn_id keeper_name trace_id identity ->
               record_manifest_scan_diagnostic scan (Unsupported_event_row unsupported)
             | Ok (Keeper_runtime_manifest.Active_row _ | Keeper_runtime_manifest.Unsupported_row _) -> scan
             | Error detail ->

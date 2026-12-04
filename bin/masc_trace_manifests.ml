@@ -23,9 +23,10 @@ let inventory dir =
   in
   try
     let* names =
-      match Unix.lstat dir with
-      | { Unix.st_kind = Unix.S_DIR; _ } -> Ok (Array.to_list (Sys.readdir dir))
-      | _ -> Error (dir ^ " is not a directory")
+      match (Unix.lstat dir).Unix.st_kind with
+      | Unix.S_DIR -> Ok (Array.to_list (Sys.readdir dir))
+      | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
+        Error (dir ^ " is not a directory")
       | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
     in
     names

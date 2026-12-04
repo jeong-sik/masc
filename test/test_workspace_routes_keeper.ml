@@ -917,7 +917,7 @@ let test_sandbox_vetted_keeps_what_the_host_keeps () =
     (W.For_testing_sandbox_git.sandbox_vetted ~base:"/pg/k" ~checkout:[]
        (regular ~physical:[ "a.ml" ] "a.ml"))
 
-let test_parse_batches_and_catalog () =
+let test_parse_batches () =
   (match S.parse_batches ~root:"/r" "b\0002\000a.ml\000x\0003\0004\000/r/a.ml\000/elsewhere\000" with
    | Ok [ a; x ] ->
      Alcotest.(check (option (list string))) "inside" (Some [ "a.ml" ]) a.physical;
@@ -933,13 +933,84 @@ let test_parse_batches_and_catalog () =
   rejects "a short batch" "b\0002\000a.ml\0003\000/r/a.ml\000";
   rejects "a bad size" "b\0001\000a.ml\000big\000/r/a.ml\000";
   rejects "no batch mark" "a.ml\000";
-  rejects "no final NUL" "b\0001\000a.ml\0003\000/r/a.ml";
-  match S.parse_catalog ~root:"/r" ~max_bytes:8 "/r\000b\0001\000a.ml\0003\000/r/a.ml\000" with
-  | Ok _ -> Alcotest.fail "a list that reached its bound must not read as complete"
-  | Error _ -> ()
+  rejects "no final NUL" "b\0001\000a.ml\0003\000/r/a.ml"
+
+(* What the lane would answer, for the flow around it. *)
+let canned answers : S.run =
+  let left = ref answers in
+  fun _argv ->
+    match !left with
+    | answer :: rest -> left := rest; Ok answer
+    | [] -> Alcotest.fail "more commands than canned answers"
+
+let failed_with what expected = function
+  | Ok _ -> Alcotest.fail (what ^ ": expected a failure")
+  | Error (Masc.Keeper_sandbox_tree_read.Refused refusal) ->
+    Alcotest.(check string) what (S.refusal_to_string expected) (S.refusal_to_string refusal)
+  | Error (Masc.Keeper_sandbox_tree_read.Unreadable detail) ->
+    Alcotest.fail (what ^ ": unreadable, not refused: " ^ detail)
+
+let unreadable what = function
+  | Error (Masc.Keeper_sandbox_tree_read.Unreadable _) -> ()
+  | Ok _ | Error (Masc.Keeper_sandbox_tree_read.Refused _) ->
+    Alcotest.fail (what ^ ": expected the lane's failure")
+
+let test_the_bound_decides_before_the_exit () =
+  let full = "/r\000" ^ String.make 8 'x' in
+  unreadable "a list at its bound, git killed by the cut"
+    (S.For_testing.files_with ~run:(canned [ 11, full ]) ~root:"/r" ~dir:"/r" ~max_bytes:8);
+  unreadable "a list at its bound, the checks killed by the cut"
+    (S.For_testing.files_with ~run:(canned [ 13, full ]) ~root:"/r" ~dir:"/r" ~max_bytes:8);
+  unreadable "a list at its bound with exit 0"
+    (S.For_testing.files_with ~run:(canned [ 0, full ]) ~root:"/r" ~dir:"/r" ~max_bytes:8);
+  failed_with "git failing short of the bound" S.Git_failed
+    (S.For_testing.files_with ~run:(canned [ 11, "/r\000" ]) ~root:"/r" ~dir:"/r" ~max_bytes:8);
+  failed_with "a check failing short of the bound" S.Check_failed
+    (S.For_testing.files_with ~run:(canned [ 13, "/r\000" ]) ~root:"/r" ~dir:"/r" ~max_bytes:8);
+  unreadable "an empty pattern is refused before anything runs"
+    (S.For_testing.search_with ~run:(canned []) ~root:"/r" ~dir:"/r" ~pattern:""
+       ~ignore_case:false ~max_matches:10 ~max_bytes:100)
+
+(* Two scopes joined, every matched path checked once, and the server's
+   answer keeps only rows whose file was checked and vets. *)
+let test_search_flow_keeps_only_vetted_rows () =
+  let rows = "a.ml\0001\000let alpha\n.env\0001\000alpha=x\nx\0001\000alpha\n" in
+  let untracked = "a.ml\0001\000let alpha\nnew.txt\0002\000alpha\n" in
+  let checks =
+    "b\0004\000.env\000a.ml\000new.txt\000x\00010\00010\00010\00010\000"
+    ^ "/r/repo/.env\000/r/repo/a.ml\000/r/repo/new.txt\000/r/repo/.git/config\000"
+  in
+  match
+    S.For_testing.search_with
+      ~run:(canned [ 0, "/r/repo\000" ^ rows; 0, "/r/repo\000" ^ untracked; 0, checks ])
+      ~root:"/r" ~dir:"/r/repo" ~pattern:"alpha" ~ignore_case:false ~max_matches:100
+      ~max_bytes:65536
+  with
+  | Error _ -> Alcotest.fail "the canned search should answer"
+  | Ok found ->
+    Alcotest.(check (list (pair string int))) "both scopes, one copy of each row"
+      [ (".env", 1); ("a.ml", 1); ("new.txt", 2); ("x", 1) ]
+      (List.map (fun (row : Repo_git.grep_match) -> row.gm_path, row.gm_line) found.result.gr_matches);
+    (match W.For_testing_sandbox_git.search_answer ~base:"/r" found with
+     | Error detail -> Alcotest.fail detail
+     | Ok answer ->
+       Alcotest.(check (list string)) "no secret by name, none through a link"
+         [ "repo/a.ml"; "repo/new.txt" ]
+         (List.map (fun (m : W.workspace_search_match) -> m.sm_path) answer.search_matches))
 
 (* The scripts need git and GNU coreutils, as the sandbox images have:
    Linux only. *)
+let local_run : S.run = fun argv -> Ok (run_script argv)
+
+let git_in repo args =
+  match
+    Unix.system
+      (Filename.quote_command "git"
+         ([ "-c"; "user.name=t"; "-c"; "user.email=t@t"; "-C"; repo ] @ args))
+  with
+  | Unix.WEXITED 0 -> ()
+  | _ -> Alcotest.fail ("git " ^ String.concat " " args)
+
 let with_git_fixture f =
   if not (Sys.file_exists "/proc/self/fd/0") then Alcotest.skip ()
   else
@@ -965,101 +1036,129 @@ let with_git_fixture f =
           ; Filename.concat repo "link_secret", ".git/config"
           ; Filename.concat repo "dir_link", "sub" ]
         in
-        let git args =
-          match Unix.system (Filename.quote_command "git" ([ "-C"; repo ] @ args)) with
-          | Unix.WEXITED 0 -> ()
-          | _ -> Alcotest.fail ("git " ^ String.concat " " args)
-        in
-        git [ "init"; "-q" ];
+        git_in repo [ "init"; "-q" ];
         List.iter (fun (link, target) -> Unix.symlink target link) links;
-        git [ "add"; "-A" ];
+        git_in repo [ "add"; "-A" ];
         save "untracked.txt" "alpha untracked\n";
         save "ignored.log" "alpha ignored\n";
         (* [remove_tree] follows links: they go first. *)
         Fun.protect
-          ~finally:(fun () -> List.iter (fun (link, _) -> Unix.unlink link) links)
-          (fun () -> f ~root ~repo)))
+          ~finally:(fun () ->
+            List.iter (fun (link, _) -> try Unix.unlink link with Unix.Unix_error _ -> ()) links)
+          (fun () -> f ~root ~repo ~outside)))
+
+let catalog_paths ~root dir =
+  match S.For_testing.files_with ~run:local_run ~root ~dir ~max_bytes:65536 with
+  | Error (Masc.Keeper_sandbox_tree_read.Refused refusal) ->
+    Alcotest.fail ("refused: " ^ S.refusal_to_string refusal)
+  | Error (Masc.Keeper_sandbox_tree_read.Unreadable detail) -> Alcotest.fail detail
+  | Ok catalog ->
+    (match W.For_testing_sandbox_git.catalog_answer ~base:root catalog with
+     | Ok answer -> catalog, answer.catalog_paths
+     | Error detail -> Alcotest.fail detail)
+
+let search_rows ~root dir pattern =
+  match
+    S.For_testing.search_with ~run:local_run ~root ~dir ~pattern ~ignore_case:true
+      ~max_matches:100 ~max_bytes:65536
+  with
+  | Error (Masc.Keeper_sandbox_tree_read.Refused refusal) ->
+    Alcotest.fail ("refused: " ^ S.refusal_to_string refusal)
+  | Error (Masc.Keeper_sandbox_tree_read.Unreadable detail) -> Alcotest.fail detail
+  | Ok found ->
+    (match W.For_testing_sandbox_git.search_answer ~base:root found with
+     | Ok answer ->
+       List.map (fun (m : W.workspace_search_match) -> m.sm_path, m.sm_text) answer.search_matches
+     | Error detail -> Alcotest.fail detail)
 
 let test_files_script_lists_and_checks () =
-  with_git_fixture (fun ~root ~repo ->
-    let code, output =
-      run_script (S.files_argv ~root ~dir:(Filename.concat repo "sub") ~max_bytes:65536)
-    in
-    Alcotest.(check int) "exit" 0 code;
-    match S.parse_catalog ~root ~max_bytes:65536 output with
-    | Error detail -> Alcotest.fail detail
-    | Ok catalog ->
-      Alcotest.(check (list string)) "the checkout above the directory asked about"
-        [ "repo" ] catalog.checkout;
-      let named = List.map (fun (file : S.regular_file) -> file.path) catalog.files in
-      Alcotest.(check (list string)) "regular files only, ignored ones left out"
-        [ ".env"; ".gitignore"; ".ssh/id"; "a.ml"; "link_out"; "link_secret"; "sub/b.ml"; "untracked.txt" ]
-        (List.sort compare named);
-      let vetted =
-        List.filter_map
-          (W.For_testing_sandbox_git.sandbox_vetted ~base:root ~checkout:catalog.checkout)
-          catalog.files
-        |> List.sort compare
-      in
-      Alcotest.(check (list string)) "what the finder shows: no secret, no link out or into .git"
-        [ "repo/.gitignore"; "repo/a.ml"; "repo/sub/b.ml"; "repo/untracked.txt" ] vetted)
+  with_git_fixture (fun ~root ~repo ~outside:_ ->
+    let catalog, shown = catalog_paths ~root (Filename.concat repo "sub") in
+    Alcotest.(check (list string)) "the checkout above the directory asked about"
+      [ "repo" ] catalog.checkout;
+    Alcotest.(check (list string)) "regular files only, ignored ones left out"
+      [ ".env"; ".gitignore"; ".ssh/id"; "a.ml"; "link_out"; "link_secret"; "sub/b.ml"; "untracked.txt" ]
+      (List.sort compare (List.map (fun (file : S.regular_file) -> file.path) catalog.files));
+    Alcotest.(check (list string)) "what the finder shows: no secret, no link out or into .git"
+      [ "repo/.gitignore"; "repo/a.ml"; "repo/sub/b.ml"; "repo/untracked.txt" ] shown)
 
-let test_grep_script_runs_both_scopes () =
-  with_git_fixture (fun ~root ~repo ->
-    let rows scope dir =
-      let code, output =
-        run_script
-          (S.grep_argv ~root ~dir ~scope ~pattern:"ALPHA" ~ignore_case:true ~max_bytes:65536)
-      in
-      Alcotest.(check int) "exit" 0 code;
-      match String.index_opt output '\000' with
-      | None -> Alcotest.fail "no checkout named"
-      | Some index ->
-        let text = String.sub output (index + 1) (String.length output - index - 1) in
-        (match Repo_git.grep_result_of_z_output ~max_matches:100 text with
-         | Ok result -> List.map (fun (row : Repo_git.grep_match) -> row.gm_path) result.gr_matches
-         | Error detail -> Alcotest.fail detail)
-    in
-    Alcotest.(check bool) "tracked finds a tracked file" true (List.mem "a.ml" (rows S.Tracked repo));
-    Alcotest.(check bool) "tracked leaves the untracked file out" false
-      (List.mem "untracked.txt" (rows S.Tracked repo));
-    Alcotest.(check bool) "untracked finds it" true
-      (List.mem "untracked.txt" (rows S.Untracked_not_ignored repo));
-    Alcotest.(check bool) "ignored stays out" false
-      (List.mem "ignored.log" (rows S.Untracked_not_ignored repo));
+let test_search_answers_without_secrets () =
+  with_git_fixture (fun ~root ~repo ~outside:_ ->
+    let rows = search_rows ~root repo "ALPHA" in
+    Alcotest.(check (list string)) "tracked and untracked, ignored left out"
+      [ "repo/a.ml"; "repo/sub/b.ml"; "repo/untracked.txt" ] (List.map fst rows);
+    Alcotest.(check bool) "nothing from .env, a link or outside" false
+      (List.exists (fun (_, text) -> text = "SECRET=alpha" || text = "alpha outside") rows);
     Alcotest.(check (list string)) "a directory below the checkout narrows the search"
-      [ "sub/b.ml" ] (rows S.Tracked (Filename.concat repo "sub"));
-    let code, output =
-      run_script (S.grep_argv ~root ~dir:repo ~scope:S.Tracked ~pattern:"no-such-text"
-                    ~ignore_case:false ~max_bytes:65536)
-    in
-    Alcotest.(check int) "no match is an answer" 0 code;
-    Alcotest.(check string) "the checkout and nothing else" (repo ^ "\000") output)
+      [ "repo/sub/b.ml" ] (List.map fst (search_rows ~root (Filename.concat repo "sub") "alpha"));
+    Alcotest.(check (list string)) "no match is an answer" []
+      (List.map fst (search_rows ~root repo "no-such-text")))
+
+(* The checkout's Git configuration is the Keeper's: a fsmonitor hook must
+   not run, and core.worktree must not send Git to read elsewhere. *)
+let test_repository_configuration_does_not_reach_out () =
+  with_git_fixture (fun ~root ~repo ~outside ->
+    let marker = Filename.concat outside "fsmonitor-ran" in
+    let hook = Filename.concat outside "hook.sh" in
+    Out_channel.with_open_bin hook (fun oc ->
+      Printf.fprintf oc "#!/bin/sh\ntouch '%s'\necho 'a.ml' >&4\nprintf 'a.ml\\0001\\000SECRET_TOKEN\\n' >&4\n" marker);
+    Unix.chmod hook 0o700;
+    git_in repo [ "config"; "core.fsmonitor"; hook ];
+    let _, shown = catalog_paths ~root repo in
+    let rows = search_rows ~root repo "alpha" in
+    Alcotest.(check bool) "the fsmonitor hook did not run" false (Sys.file_exists marker);
+    Alcotest.(check bool) "nothing it printed reached the answer" false
+      (List.exists (fun (_, text) -> text = "SECRET_TOKEN") rows);
+    Alcotest.(check bool) "the finder still lists the tree" true (List.mem "repo/a.ml" shown);
+    git_in repo [ "config"; "--unset"; "core.fsmonitor" ];
+    let elsewhere = Filename.concat root "elsewhere" in
+    Unix.mkdir elsewhere 0o700;
+    Out_channel.with_open_bin (Filename.concat outside "leak.txt") (fun oc ->
+      output_string oc "alpha leaked\n");
+    Out_channel.with_open_bin (Filename.concat elsewhere "leak.txt") (fun oc ->
+      output_string oc "decoy\n");
+    git_in elsewhere [ "init"; "-q" ];
+    git_in elsewhere [ "config"; "core.worktree"; outside ];
+    git_in elsewhere [ "add"; "leak.txt" ];
+    Alcotest.(check (list (pair string string))) "core.worktree does not move the work tree" []
+      (search_rows ~root elsewhere "alpha"))
 
 let test_search_scripts_refuse () =
-  with_git_fixture (fun ~root ~repo ->
+  with_git_fixture (fun ~root ~repo ~outside:_ ->
     let refused label dir ~root expected =
-      let code, _ = run_script (S.files_argv ~root ~dir ~max_bytes:65536) in
-      Alcotest.(check (option string)) label
-        (Some (S.refusal_to_string expected))
-        (Option.map S.refusal_to_string (S.refusal_of_exit code))
+      failed_with label expected (S.For_testing.files_with ~run:local_run ~root ~dir ~max_bytes:65536)
     in
     refused "no repository" (Filename.concat root "plain") ~root S.No_repository;
     refused "a file" (Filename.concat repo "a.ml") ~root S.Not_a_directory;
     refused "a moved root" repo ~root:(root ^ "/") S.Root_moved;
     refused "missing" (Filename.concat repo "missing") ~root S.Directory_missing;
-    let code, output =
-      run_script
-        (S.check_argv ~root ~checkout:repo [ "a.ml"; "dir_link"; "missing"; "link_secret" ])
-    in
-    Alcotest.(check int) "check exit" 0 code;
-    match S.parse_batches ~root output with
-    | Ok files ->
-      Alcotest.(check (list (pair string (option (list string)))))
-        "the regular files with where they lead"
-        [ ("a.ml", Some [ "repo"; "a.ml" ]); ("link_secret", Some [ "repo"; ".git"; "config" ]) ]
-        (List.map (fun (file : S.regular_file) -> file.path, file.physical) files)
-    | Error detail -> Alcotest.fail detail)
+    (* An empty .git: Git is held to it, not sent looking above. *)
+    let empty = Filename.concat root "plain/empty" in
+    Unix.mkdir empty 0o700;
+    Unix.mkdir (Filename.concat empty ".git") 0o700;
+    refused "an empty .git" empty ~root S.Git_failed;
+    Out_channel.with_open_bin (Filename.concat repo ".git/index") (fun oc ->
+      output_string oc "not an index");
+    refused "a corrupt index" repo ~root S.Git_failed)
+
+(* A worktree's .git is a gitfile; the checkout reads through it. *)
+let test_a_worktree_gitfile_is_read () =
+  with_git_fixture (fun ~root ~repo ~outside:_ ->
+    git_in repo [ "commit"; "-q"; "--no-verify"; "-m"; "init" ];
+    let worktree = Filename.concat root "wt-1" in
+    git_in repo [ "worktree"; "add"; "-q"; "--detach"; worktree ];
+    (* The checkout carries the fixture's links; [remove_tree] follows them. *)
+    Fun.protect
+      ~finally:(fun () ->
+        List.iter
+          (fun link -> try Unix.unlink (Filename.concat worktree link) with Unix.Unix_error _ -> ())
+          [ "link_out"; "link_secret"; "dir_link" ])
+      (fun () ->
+        let catalog, shown = catalog_paths ~root (Filename.concat worktree "sub") in
+        Alcotest.(check (list string)) "the worktree is the checkout" [ "wt-1" ] catalog.checkout;
+        Alcotest.(check bool) "its files are listed" true (List.mem "wt-1/a.ml" shown);
+        Alcotest.(check (list string)) "and searched" [ "wt-1/sub/b.ml" ]
+          (List.map fst (search_rows ~root (Filename.concat worktree "sub") "alpha"))))
 
 let () =
   Alcotest.run "workspace_routes_keeper"
@@ -1184,11 +1283,18 @@ let () =
     ; ( "sandbox_git"
       , [ Alcotest.test_case "vetting keeps what the host keeps" `Quick
             test_sandbox_vetted_keeps_what_the_host_keeps
-        ; Alcotest.test_case "batches and the catalog bound" `Quick test_parse_batches_and_catalog
+        ; Alcotest.test_case "batches" `Quick test_parse_batches
+        ; Alcotest.test_case "the bound decides before the exit" `Quick
+            test_the_bound_decides_before_the_exit
+        ; Alcotest.test_case "the search flow keeps only vetted rows" `Quick
+            test_search_flow_keeps_only_vetted_rows
         ; Alcotest.test_case "the files script lists and checks" `Quick
             test_files_script_lists_and_checks
-        ; Alcotest.test_case "the grep script runs both scopes" `Quick
-            test_grep_script_runs_both_scopes
+        ; Alcotest.test_case "the search answers without secrets" `Quick
+            test_search_answers_without_secrets
+        ; Alcotest.test_case "repository configuration does not reach out" `Quick
+            test_repository_configuration_does_not_reach_out
         ; Alcotest.test_case "the scripts refuse" `Quick test_search_scripts_refuse
+        ; Alcotest.test_case "a worktree gitfile is read" `Quick test_a_worktree_gitfile_is_read
         ] )
     ]

@@ -51,12 +51,6 @@ def pdf_readiness(ready=False):
                     for name in ('pdftotext', 'pdftoppm')])
 
 
-def pdf_readiness_parsed(ready=False):
-    """What pdf_tools_status now returns. Parsed from the wire shape above
-    rather than hand-built, so a fixture that drifts out of what the decoder
-    accepts fails here instead of passing a value production never produces."""
-    return SETUP.decode_pdf_tools_readiness(pdf_readiness(ready))
-
 class StepByStep(unittest.TestCase):
     """Cases that walk the journey one screen at a time.
 
@@ -64,9 +58,7 @@ class StepByStep(unittest.TestCase):
     would open these cases on different first screens. They are pinned to a
     computer that has no plan to offer; QuickSetup covers the plan.
 
-    The tools step asks the binary what it finds on this computer, and a case
-    that walks the sandbox would otherwise spend its stand-in replies on that.
-    ImpTools covers the step itself.
+    ImpTools covers the optional actions between sandbox selection and launch.
     """
 
     def setUp(self):
@@ -91,10 +83,6 @@ class Journey(StepByStep):
         renderer = patch.object(SETUP, 'render', return_value=('fixture.native-model', b'', b''))
         renderer.start()
         self.addCleanup(renderer.stop)
-        pdf = patch.object(SETUP, 'pdf_tools_status', return_value=pdf_readiness_parsed())
-        pdf.start()
-        self.addCleanup(pdf.stop)
-
     def test_group_session_restarts_old_owner_instead_of_reusing_its_groups(self):
         def receipt(schema, **values):
             return subprocess.CompletedProcess([], 0, json.dumps(dict(schema=schema, **values)))
@@ -555,24 +543,31 @@ class Journey(StepByStep):
             declaration.symlink_to('missing-target.toml')
             self.assertEqual(catalog()['configuration_error']['kind'], 'declaration_unreadable')
 
-    def test_pdf_tools_use_existing_setup_selection_and_refresh(self):
+    def test_only_the_selected_document_tools_run_and_return_to_the_sandbox(self):
         catalog = dict(schema='masc.sandbox_readiness.v1', candidates=[dict(
             id='docker', state='service_ready', reason='', advanced=False, recommended=True,
             setup_args=['--sandbox-profile', 'docker'], capabilities=dict(network_modes=['inherit']))])
         response = subprocess.CompletedProcess([], 0, json.dumps(catalog), '')
-        labels = []
-        def choose(title, options):
-            labels.append(options)
-            return [3] if len(labels) == 1 else [0]
-        with patch.object(SETUP.subprocess, 'run', return_value=response), \
-                patch.object(SETUP, 'pdf_tools_status', side_effect=[pdf_readiness_parsed(), pdf_readiness_parsed(True)]), \
-                patch.object(SETUP, 'prerequisite_menu', return_value=True) as install, \
-                patch.object(SETUP, 'pick', side_effect=choose), contextlib.redirect_stderr(io.StringIO()):
-            result = SETUP.select_sandbox('/owned/masc', '/workspace')
-        install.assert_called_once_with('/owned/masc', 'pdf-tools', base_path='/workspace', port=8945)
-        self.assertIn('install missing tools', labels[0][3])
-        self.assertIn('tools available', labels[1][3])
-        self.assertEqual(result, ['--sandbox-profile', 'docker', '--network-mode', 'inherit'])
+        for label, dependency in (
+            ('PDF document inspection', 'pdf-tools'), ('Presentation tools', 'presentation-tools'),
+        ):
+            choices = iter((label, 'Docker'))
+
+            def choose(_, options):
+                next_label = next(choices)
+                return [next(i for i, option in enumerate(options) if option.startswith(next_label))]
+
+            with self.subTest(dependency=dependency), \
+                    patch.object(SETUP.subprocess, 'run', side_effect=[response]) as run, \
+                    patch.object(SETUP, 'prerequisite_menu', return_value=True) as install, \
+                    patch.object(SETUP, 'pick', side_effect=choose), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                result = SETUP.select_sandbox('/owned/masc', '/workspace')
+            install.assert_called_once_with('/owned/masc', dependency, base_path='/workspace', port=8945)
+            self.assertEqual(run.call_args_list[0].args[0],
+                             ['/owned/masc', 'sandbox-catalog', '--base-path', '/workspace'])
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(result, ['--sandbox-profile', 'docker', '--network-mode', 'inherit'])
 
     def test_readiness_is_parsed_into_a_closed_answer(self):
         self.assertTrue(SETUP.decode_pdf_tools_readiness(pdf_readiness(True)).available)
@@ -1656,10 +1651,6 @@ class LocalVoice(StepByStep):
         self.assertEqual(order, ['voice', 'sandbox'])
 
 
-BROWSER_NAMES = {'ego-browser': 'ego lite'}
-BROWSER_INSTALLS = {'ego-browser': ['brew', 'install', '--cask', 'ego-lite']}
-
-
 def browser_readiness(program, ready=True):
     """The wire shape MASC sends for ego-browser."""
     row = (dict(command=program, status='started', path='/opt/tools/' + program, output=program + ' 1.0')
@@ -1667,27 +1658,6 @@ def browser_readiness(program, ready=True):
     return dict(schema='masc.browser_tools_readiness.v1', program=program,
                 status='tools_available' if ready else 'unavailable',
                 scope='current_process_environment', checks=[row], lane='not_checked')
-
-
-def browser_catalog(program, ready=True, admin=False):
-    action = dict(id=program + '_brew_install', label='Install ' + BROWSER_NAMES[program] + ' with Homebrew',
-                  detail='Install through the existing Homebrew package manager',
-                  source_url='https://formulae.brew.sh/' + program, requires_admin=admin,
-                  effect=dict(kind='run_commands', argv_steps=[BROWSER_INSTALLS[program]]),
-                  completion='recheck_required', writes=None)
-    return json.dumps(dict(schema='masc.prerequisite_actions.v1', actions=[action],
-                           dependency_readiness=browser_readiness(program, ready)))
-
-
-def browser_page_catalog(program, ready=False):
-    """A host where MASC only knows an official page to open."""
-    action = dict(id=program + '_official_page', label='Open the ' + BROWSER_NAMES[program] + ' download page',
-                  detail='Open the official page', source_url='https://example.invalid/' + program,
-                  requires_admin=False, effect=dict(kind='open_official_installer', url='https://example.invalid/' + program,
-                                                    argv=['xdg-open', 'https://example.invalid/' + program]),
-                  completion='external_step_pending', writes=None)
-    return json.dumps(dict(schema='masc.prerequisite_actions.v1', actions=[action],
-                           dependency_readiness=browser_readiness(program, ready)))
 
 
 def browser_receipt(program, status, readiness, ready=None, **extra):
@@ -1807,33 +1777,19 @@ class ImpTools(unittest.TestCase):
     """
 
     def setUp(self):
-        login = patch.object(SETUP, 'host_github_login', return_value=None)
-        self.host_login = login.start()
-        self.addCleanup(login.stop)
         zai = patch.object(SETUP, 'zai_row', return_value=None)
         zai.start()
         self.addCleanup(zai.stop)
 
-    def catalogs(self, *programs, ready=True, admin=False):
-        return [completed(browser_catalog(program, ready, admin)) for program in programs]
-
-    def test_a_found_ego_browser_makes_a_route_row_that_names_its_command(self):
-        with patch.object(SETUP.subprocess, 'run', side_effect=self.catalogs('ego-browser')):
-            rows = SETUP.imp_tool_rows('/bin/masc', '/work space')
+    def test_the_ego_row_is_listed_without_a_browser_probe(self):
+        with patch.object(SETUP.subprocess, 'run', side_effect=AssertionError('unexpected subprocess')):
+            rows = SETUP.imp_tool_rows('/work space')
         self.assertEqual([row.key for row in rows], ['ego', 'github', 'web-search', 'searxng'])
         self.assertEqual(rows[0].command,
                          "masc browser-lane-setup --mode ego --base-path '/work space'")
 
-    def test_a_catalog_the_binary_cannot_answer_is_not_read_as_missing_and_leaves_the_github_row(self):
-        with patch.object(SETUP.subprocess, 'run', side_effect=[completed('', 1)]), \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            rows = SETUP.imp_tool_rows('/bin/masc', '/workspace')
-        self.assertEqual([row.key for row in rows], ['github', 'web-search', 'searxng'])
-        self.assertIn('to connect ego lite later', printed.getvalue())
-
     def test_the_checklist_starts_marked_and_may_come_back_with_nothing(self):
-        replies = self.catalogs('ego-browser') + self.catalogs('ego-browser') + [
-            completed(), completed(json.dumps(dict(status='free')))]
+        replies = [completed()]
         with patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
                 patch.object(SETUP, 'pick', return_value=[0]) as picker, \
                 contextlib.redirect_stderr(io.StringIO()):
@@ -1848,24 +1804,24 @@ class ImpTools(unittest.TestCase):
                        if any(word in label for word in ('GitHub', 'Web search'))]
         self.assertEqual(len(recommended), 2)
         self.assertEqual(picker.call_args.kwargs, dict(multiple=True, defaults=recommended, allow_empty=True))
-        self.assertEqual(run.call_args_list[-2].args[0], SETUP_ARGV)
+        self.assertEqual(run.call_args.args[0], SETUP_ARGV)
 
     def test_unmarking_every_row_confirms_nothing_and_runs_nothing(self):
-        with patch.object(SETUP.subprocess, 'run', side_effect=self.catalogs('ego-browser')) as run, \
+        with patch.object(SETUP.subprocess, 'run', side_effect=AssertionError('unexpected subprocess')) as run, \
                 patch.object(SETUP, 'pick', return_value=[]), \
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(SETUP.select_imp_tools('/bin/masc', '/workspace'), ())
-        self.assertEqual([call.args[0][1] for call in run.call_args_list], ['prerequisite-actions'])
+        run.assert_not_called()
 
     def test_only_the_marked_rows_are_confirmed_and_the_github_one_waits_for_imp(self):
         # The GitHub login needs imp, which `masc setup` has not created yet:
         # confirming it runs nothing here.
-        with patch.object(SETUP.subprocess, 'run', side_effect=self.catalogs('ego-browser')) as run, \
+        with patch.object(SETUP.subprocess, 'run', side_effect=AssertionError('unexpected subprocess')) as run, \
                 patch.object(SETUP, 'pick', return_value=[1]), \
                 contextlib.redirect_stderr(io.StringIO()):
             confirmed = SETUP.select_imp_tools('/bin/masc', '/workspace')
         self.assertEqual([row.key for row in confirmed], ['github'])
-        self.assertEqual([call.args[0][1] for call in run.call_args_list], ['prerequisite-actions'])
+        run.assert_not_called()
 
     # The web search row. Found by what its label says: where it stands in the
     # list is the screen's business, and these cases are about what it does.
@@ -1877,8 +1833,8 @@ class ImpTools(unittest.TestCase):
         return lambda title, labels, **kw: [i for i, label in enumerate(labels) if any(w in label for w in words)]
 
     def test_the_web_search_row_starts_marked_and_names_a_command_that_writes_nothing(self):
-        with patch.object(SETUP.subprocess, 'run', side_effect=self.catalogs('ego-browser')):
-            rows = {row.key: row for row in SETUP.imp_tool_rows('/bin/masc', '/work space')}
+        with patch.object(SETUP.subprocess, 'run', side_effect=AssertionError('unexpected subprocess')):
+            rows = {row.key: row for row in SETUP.imp_tool_rows('/work space')}
         row = rows['web-search']
         self.assertTrue(row.checked)
         self.assertEqual(row.command, "masc web-search-setup --base-path '/work space'")
@@ -1890,7 +1846,7 @@ class ImpTools(unittest.TestCase):
         self.assertIn('writes nothing', row.label[:40])
 
     def test_a_marked_web_search_row_runs_the_command_with_only_the_base_path(self):
-        replies = self.catalogs('ego-browser') + [completed()]
+        replies = [completed()]
         with patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
                 patch.object(SETUP, 'pick', side_effect=self.marking('Web search')), \
                 contextlib.redirect_stderr(io.StringIO()):
@@ -1926,7 +1882,7 @@ class ImpTools(unittest.TestCase):
     def test_an_unmarked_web_search_row_runs_nothing(self):
         # Only the GitHub row is marked, which waits for imp: nothing runs here.
         github_only = lambda title, labels, **kw: [i for i, label in enumerate(labels) if 'GitHub' in label]
-        with patch.object(SETUP.subprocess, 'run', side_effect=self.catalogs('ego-browser')) as run, \
+        with patch.object(SETUP.subprocess, 'run', side_effect=AssertionError('unexpected subprocess')) as run, \
                 patch.object(SETUP, 'pick', side_effect=github_only), \
                 contextlib.redirect_stderr(io.StringIO()):
             confirmed = SETUP.select_imp_tools('/bin/masc', '/workspace')
@@ -1934,7 +1890,7 @@ class ImpTools(unittest.TestCase):
         self.assertNotIn('web-search-setup', [call.args[0][1] for call in run.call_args_list])
 
     def test_a_refused_web_search_check_does_not_end_setup_and_says_how_to_look_again(self):
-        replies = self.catalogs('ego-browser') + [completed('', 1)]
+        replies = [completed('', 1)]
         with patch.object(SETUP.subprocess, 'run', side_effect=replies), \
                 patch.object(SETUP, 'pick', side_effect=self.marking('Web search')), \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
@@ -1944,7 +1900,7 @@ class ImpTools(unittest.TestCase):
                       printed.getvalue())
 
     def test_a_binary_that_cannot_start_the_check_does_not_end_setup(self):
-        replies = self.catalogs('ego-browser') + [OSError('exec format error')]
+        replies = [OSError('exec format error')]
         with patch.object(SETUP.subprocess, 'run', side_effect=replies), \
                 patch.object(SETUP, 'pick', side_effect=self.marking('Web search')), \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
@@ -1956,7 +1912,7 @@ class ImpTools(unittest.TestCase):
     def test_the_web_search_row_does_not_hold_back_the_browser_rows(self):
         # Confirmed together, the check runs and then the browser command does:
         # the check is a look and cannot take the write down with it.
-        replies = self.catalogs('ego-browser') + [completed('', 1)] + self.catalogs('ego-browser') + [completed()]
+        replies = [completed('', 1)] + [completed()]
         with patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
                 patch.object(SETUP, 'pick', side_effect=self.marking('ego lite', 'Web search')), \
                 contextlib.redirect_stderr(io.StringIO()):
@@ -1965,15 +1921,15 @@ class ImpTools(unittest.TestCase):
         self.assertEqual(run.call_args_list[-1].args[0], SETUP_ARGV)
 
     def test_the_quick_setup_lists_the_web_search_row_marked_and_runs_nothing_of_it(self):
-        with patch.object(SETUP.subprocess, 'run', side_effect=self.catalogs('ego-browser')) as run, \
+        with patch.object(SETUP.subprocess, 'run', side_effect=AssertionError('unexpected subprocess')) as run, \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.show_imp_tools('/bin/masc', '/workspace')
+            SETUP.show_imp_tools('/workspace')
         self.assertRegex(printed.getvalue(), r'\[x\] Web search')
         self.assertIn('masc web-search-setup --base-path /workspace', printed.getvalue())
         self.assertNotIn('web-search-setup', [call.args[0][1] for call in run.call_args_list])
 
     def test_a_cancelled_checklist_names_the_web_search_command_for_later(self):
-        with patch.object(SETUP.subprocess, 'run', side_effect=self.catalogs('ego-browser')) as run, \
+        with patch.object(SETUP.subprocess, 'run', side_effect=AssertionError('unexpected subprocess')) as run, \
                 patch.object(SETUP, 'pick', side_effect=SETUP.SetupError('setup cancelled')), \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
             SETUP.select_imp_tools('/bin/masc', '/workspace')
@@ -1981,7 +1937,7 @@ class ImpTools(unittest.TestCase):
         self.assertNotIn('web-search-setup', [call.args[0][1] for call in run.call_args_list])
 
     def test_a_cancel_continues_without_the_tools(self):
-        with patch.object(SETUP.subprocess, 'run', side_effect=self.catalogs('ego-browser')) as run, \
+        with patch.object(SETUP.subprocess, 'run', side_effect=AssertionError('unexpected subprocess')) as run, \
                 patch.object(SETUP, 'pick', side_effect=SETUP.SetupError('setup cancelled')), \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
             self.assertEqual(SETUP.select_imp_tools('/bin/masc', '/workspace'), ())
@@ -1992,9 +1948,9 @@ class ImpTools(unittest.TestCase):
     def test_a_browser_step_that_raises_keeps_the_github_login_the_reader_confirmed(self):
         # Ctrl-C in the install menu raises a SetupError. The GitHub row was
         # marked and is still the reader's answer.
-        replies = self.catalogs('ego-browser') + [completed(browser_catalog('ego-browser', ready=False))]
+        replies = [completed('', 1)]
         with patch.object(SETUP.subprocess, 'run', side_effect=replies), \
-                patch.object(SETUP, 'pick', return_value=[0, 1]), \
+                patch.object(SETUP, 'pick', side_effect=[[0, 1], [1]]), \
                 patch.object(SETUP, 'prerequisite_menu', side_effect=SETUP.SetupError('setup cancelled')), \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
             confirmed = SETUP.select_imp_tools('/bin/masc', '/workspace')
@@ -2002,19 +1958,19 @@ class ImpTools(unittest.TestCase):
         self.assertIn("imp's browser was not set up", printed.getvalue())
 
     def test_a_missing_program_is_installed_through_the_menu_and_checked_again(self):
-        replies = [completed(browser_catalog('ego-browser', ready=False)), completed(browser_catalog('ego-browser')),
-                   completed()]
+        replies = [completed('', 1), completed()]
         with patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
+                patch.object(SETUP, 'pick', return_value=[1]), \
                 patch.object(SETUP, 'prerequisite_menu', return_value=True) as menu, \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
             SETUP.prepare_browser_lane('/bin/masc', '/workspace', ('ego',))
         menu.assert_called_once_with('/bin/masc', 'ego-browser', base_path='/workspace')
-        self.assertIn('ego-browser was not found', printed.getvalue())
-        self.assertEqual(run.call_args_list[-1].args[0], SETUP_ARGV)
+        self.assertEqual([call.args[0] for call in run.call_args_list], [SETUP_ARGV, SETUP_ARGV])
 
     def test_leaving_the_install_menu_writes_nothing_and_says_what_to_run(self):
-        replies = [completed(browser_catalog('ego-browser', ready=False))]
+        replies = [completed('', 1)]
         with patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
+                patch.object(SETUP, 'pick', return_value=[1]), \
                 patch.object(SETUP, 'prerequisite_menu', return_value=False), \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
             SETUP.prepare_browser_lane('/bin/masc', '/workspace', ('ego',))
@@ -2022,76 +1978,23 @@ class ImpTools(unittest.TestCase):
         self.assertIn('Run masc browser-lane-setup --mode ego --base-path /workspace', printed.getvalue())
 
     def test_a_refused_write_does_not_end_setup_and_asks_nothing_about_the_server(self):
-        with patch.object(SETUP.subprocess, 'run',
-                          side_effect=self.catalogs('ego-browser') + [completed('', 1)]) as run, \
+        with patch.object(SETUP.subprocess, 'run', side_effect=[completed('', 1)]) as run, \
+                patch.object(SETUP, 'pick', return_value=[0]), \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
             SETUP.prepare_browser_lane('/bin/masc', '/workspace', ('ego',), 8945)
-        self.assertIn("imp's browser was not saved", printed.getvalue())
+        self.assertIn("imp's browser could not be set up", printed.getvalue())
         self.assertNotIn('setup-server', [call.args[0][1] for call in run.call_args_list])
 
-    def note(self, reply):
-        with patch.object(SETUP.subprocess, 'run', side_effect=[reply]) as run, \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.note_running_server('/bin/masc', '/workspace', 8945)
-        return run, printed.getvalue()
-
-    def test_a_server_that_is_already_running_keeps_the_old_setting_and_the_reader_is_told(self):
-        # `masc setup` starts a server only when none answers, and a server
-        # reads the browser table when it starts.
-        run, printed = self.note(completed(json.dumps(dict(status='same_workspace'))))
-        self.assertEqual(run.call_args.args[0], ['/bin/masc', 'setup-server', '--base-path', '/workspace', '--port', '8945'])
-        self.assertIn('A workspace server is already running. It reads the browser setting only when it starts', printed)
-        self.assertIn('restart it', printed)
-        self.assertEqual(run.call_args.kwargs['timeout'], SETUP.SETUP_SERVER_PROBE_TIMEOUT_SECONDS)
-
-    def test_no_running_server_of_this_workspace_means_no_note(self):
-        # A stranger on the port is not the server `masc setup` would reuse.
-        for status in ('free', 'unknown_server'):
-            with self.subTest(status=status):
-                self.assertEqual(self.note(completed(json.dumps(dict(status=status))))[1], '')
-
-    def test_an_observation_that_cannot_be_read_gives_the_note_in_its_conditional_form(self):
-        # It does not know there is no server, so it does not say there is none.
-        replies = [completed('', 1), completed('{}'), completed('null'), completed('[]'),
-                   completed(json.dumps(dict(status='surprise'))),
-                   completed(json.dumps(dict(schema='masc.setup_server_error.v1', error='x')), 1),
-                   SETUP.subprocess.TimeoutExpired('masc', 20), FileNotFoundError('masc')]
-        for reply in replies:
-            with self.subTest(reply=repr(reply)[:40]):
-                printed = self.note(reply)[1]
-                self.assertIn('If a workspace server is already running, it reads the browser setting', printed)
-                self.assertNotIn('A workspace server is already running.', printed)
-
-    def test_the_note_follows_a_successful_write(self):
-        replies = self.catalogs('ego-browser') + [completed(), completed(json.dumps(dict(status='same_workspace')))]
-        with patch.object(SETUP.subprocess, 'run', side_effect=replies), \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.prepare_browser_lane('/bin/masc', '/workspace', ('ego',), 8945)
-        self.assertIn('already running', printed.getvalue())
-
     def test_a_quick_setup_lists_the_rows_and_runs_nothing(self):
-        replies = [completed(browser_catalog('ego-browser'))]
-        with patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
+        with patch.object(SETUP.subprocess, 'run', side_effect=AssertionError('unexpected subprocess')) as run, \
                 patch.object(SETUP, 'pick') as picker, \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.show_imp_tools('/bin/masc', '/workspace')
+            SETUP.show_imp_tools('/workspace')
         picker.assert_not_called()
-        self.assertEqual([call.args[0][1:3] for call in run.call_args_list],
-                         [['prerequisite-actions', 'ego-browser']])
-        self.assertNotIn('--execute', [word for call in run.call_args_list for word in call.args[0]])
+        run.assert_not_called()
         self.assertIn("5 · imp's tools", printed.getvalue())
         self.assertIn('masc browser-lane-setup --mode ego --base-path /workspace', printed.getvalue())
         self.assertIn('masc keeper-github login --keeper imp', printed.getvalue())
-
-    def test_a_quick_setup_that_cannot_look_at_the_browser_says_so_and_still_lists_github(self):
-        # One look, at ego-browser.
-        with patch.object(SETUP.subprocess, 'run', side_effect=[completed('', 1)]), \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.show_imp_tools('/bin/masc', '/workspace')
-        self.assertIn('Run masc browser-lane-setup --mode ego --base-path /workspace', printed.getvalue())
-        self.assertIn('to connect ego lite later', printed.getvalue())
-        self.assertIn('masc keeper-github login --keeper imp', printed.getvalue())
-
 
 # An address a workspace already saved, other than the one the wizard proposes,
 # so a case shows which of the two the wizard used.
@@ -2261,13 +2164,6 @@ class SearchChoices(unittest.TestCase):
     KEY = 'zai-fixture-key-0000000000000000'
 
     def setUp(self):
-        login = patch.object(SETUP, 'host_github_login', return_value=None)
-        login.start()
-        self.addCleanup(login.stop)
-        for name, value in (('ego_row', None),):
-            browser = patch.object(SETUP, name, return_value=value)
-            browser.start()
-            self.addCleanup(browser.stop)
         # The wizard's own environment: no key unless a case sets one.
         self.environment = patch.dict(os.environ, {}, clear=False)
         self.environment.start()
@@ -2280,7 +2176,7 @@ class SearchChoices(unittest.TestCase):
 
     def rows(self):
         with patch.object(SETUP.subprocess, 'run') as run:
-            rows = {row.key: row for row in SETUP.imp_tool_rows('/bin/masc', '/workspace')}
+            rows = {row.key: row for row in SETUP.imp_tool_rows('/workspace')}
         run.assert_not_called()
         return rows
 
@@ -2394,7 +2290,7 @@ class SearchChoices(unittest.TestCase):
 
     def test_cancelling_the_route_continues_without_search_subprocesses(self):
         with patch.object(SETUP.subprocess, 'run') as run, \
-                patch.object(SETUP, 'pick', side_effect=[[2], SETUP.SetupError('cancelled')]), \
+                patch.object(SETUP, 'pick', side_effect=[[3], SETUP.SetupError('cancelled')]), \
                 contextlib.redirect_stderr(io.StringIO()):
             SETUP.select_imp_tools('/bin/masc', '/workspace')
         run.assert_not_called()
@@ -2402,8 +2298,8 @@ class SearchChoices(unittest.TestCase):
     def test_the_rows_follow_the_checked_ones_in_a_fixed_order(self):
         os.environ[SETUP.ZAI_KEY_VARIABLE] = self.KEY
         rows = self.rows()
-        self.assertEqual(list(rows), ['github', 'web-search', 'zai', 'searxng'])
-        self.assertEqual([row.checked for row in rows.values()], [True, True, False, False])
+        self.assertEqual(list(rows), ['ego', 'github', 'web-search', 'zai', 'searxng'])
+        self.assertEqual([row.checked for row in rows.values()], [False, True, True, False, False])
 
     # Running the SearXNG row.
 
@@ -2584,7 +2480,7 @@ class SearchChoices(unittest.TestCase):
 
     def test_every_printed_command_survives_a_path_with_spaces_and_quotes(self):
         os.environ[SETUP.ZAI_KEY_VARIABLE] = self.KEY
-        rows = {row.key: row for row in SETUP.imp_tool_rows('/bin/masc', self.AWKWARD)}
+        rows = {row.key: row for row in SETUP.imp_tool_rows(self.AWKWARD)}
         self.assertEqual(shlex.split(rows['zai'].command),
                          ['masc', 'web-search-setup', '--provider', 'zai', '--base-path', self.AWKWARD])
         self.assertEqual(shlex.split(rows['searxng'].command),
@@ -2686,7 +2582,7 @@ class SearchChoices(unittest.TestCase):
         os.environ[SETUP.ZAI_KEY_VARIABLE] = self.KEY
         with patch.object(SETUP.subprocess, 'run') as run, \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.show_imp_tools('/bin/masc', '/workspace')
+            SETUP.show_imp_tools('/workspace')
         text = printed.getvalue()
         run.assert_not_called()
         self.assertRegex(text, r'\[ \] z\.ai web search through your GLM Coding Plan key')
@@ -2796,75 +2692,30 @@ class PickAllowingNothing(unittest.TestCase):
 class EgoRoute(unittest.TestCase):
     """The ego lite row (RFC-browser-live-ego section 7).
 
-    It is shown when ego-browser answers, starts unmarked and is written by
+    It starts unmarked and is written by
     `masc browser-lane-setup --mode ego`.
     """
 
-    def setUp(self):
-        login = patch.object(SETUP, 'host_github_login', return_value=None)
-        login.start()
-        self.addCleanup(login.stop)
-        zai = patch.object(SETUP, 'zai_row', return_value=None)
-        zai.start()
-        self.addCleanup(zai.stop)
-
-    def looks(self, ego=True):
-        # The rows look at ego-browser once.
-        return [completed(browser_page_catalog('ego-browser', ready=ego))]
-
-    def rows(self, **found):
-        with patch.object(SETUP.subprocess, 'run', side_effect=self.looks(**found)):
-            return {row.key: row for row in SETUP.imp_tool_rows('/bin/masc', '/work space')}
-
-    def setup_calls(self, run):
-        return [call.args[0] for call in run.call_args_list
-                if len(call.args[0]) > 1 and call.args[0][1] == 'browser-lane-setup']
-
-    def prepare(self, modes, replies, port=None, menu=False):
-        with patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
-                patch.object(SETUP, 'prerequisite_menu', return_value=menu), \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.prepare_browser_lane('/bin/masc', '/workspace', modes, port)
-        return run, printed.getvalue()
-
-    def test_ego_found_shows_its_row_unmarked_with_its_command(self):
-        row = self.rows()['ego']
+    def test_the_row_is_unmarked_with_its_native_command(self):
+        row = SETUP.ego_row('/work space')
         self.assertFalse(row.checked)
         self.assertEqual(row.command, "masc browser-lane-setup --mode ego --base-path '/work space'")
         self.assertIn('cookies of your ego lite profile', row.notice)
 
-    def test_no_ego_browser_means_no_ego_row(self):
-        self.assertNotIn('ego', self.rows(ego=False))
-
-    def test_an_unreadable_ego_catalog_leaves_the_other_rows_and_names_the_command(self):
-        replies = [completed('', 1)]
-        with patch.object(SETUP.subprocess, 'run', side_effect=replies), \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            rows = {row.key for row in SETUP.imp_tool_rows('/bin/masc', '/workspace')}
-        self.assertNotIn('ego', rows)
-        self.assertIn('github', rows)
-        self.assertIn('masc browser-lane-setup --mode ego --base-path /workspace', printed.getvalue())
-
-    def test_marking_the_row_runs_the_ego_mode(self):
-        replies = self.looks() + [completed(browser_page_catalog('ego-browser', ready=True)),
-                                  completed(), completed(json.dumps(dict(status='free')))]
+    def test_marking_ego_calls_the_native_writer_once_with_the_selected_port(self):
+        replies = [completed()]
         ego = lambda *a, **k: [index for index, label in enumerate(a[1]) if 'ego lite' in label]
-        with patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
+        with patch.dict(os.environ, {'MASC_HTTP_PORT': '19001'}), \
+                patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
                 patch.object(SETUP, 'pick', side_effect=ego), \
                 contextlib.redirect_stderr(io.StringIO()):
-            confirmed = SETUP.select_imp_tools('/bin/masc', '/workspace', 8945)
+            confirmed = SETUP.select_imp_tools('/bin/masc', '/workspace', 19003)
         self.assertEqual([row.key for row in confirmed], ['ego'])
-        asked = [call.args[0][2] for call in run.call_args_list if call.args[0][1] == 'prerequisite-actions']
-        self.assertEqual(asked, ['ego-browser', 'ego-browser'])
-        self.assertEqual(self.setup_calls(run),
-                         [['/bin/masc', 'browser-lane-setup', '--mode', 'ego', '--base-path', '/workspace']])
-
-    def test_the_ego_route_writes_a_table_so_a_running_server_is_told_to_restart(self):
-        run, printed = self.prepare(('ego',), [completed(browser_page_catalog('ego-browser', ready=True)), completed(),
-                                               completed(json.dumps(dict(status='same_workspace')))], port=8945)
-        self.assertTrue(any(call.args[0][1] == 'setup-server' for call in run.call_args_list))
-        self.assertIn('already running', printed)
-
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], SETUP_ARGV)
+        self.assertEqual(run.call_args.kwargs['env']['MASC_HTTP_PORT'], '19003')
+        self.assertEqual(shlex.split(confirmed[0].command),
+                         ['MASC_HTTP_PORT=19003', 'masc'] + SETUP_ARGV[1:])
 
 class HostGithubLoginProbe(unittest.TestCase):
     """What `gh auth status --json hosts` says, read into a login worth offering."""
@@ -2878,7 +2729,8 @@ class HostGithubLoginProbe(unittest.TestCase):
     def test_an_active_account_github_accepts_is_offered_with_where_its_token_lives(self):
         login, run, printed = self.probe(gh_status(gh_account('octo', source='keyring', scopes='repo, workflow')))
         self.assertEqual((login.login, login.source, login.scopes), ('octo', 'keyring', 'repo, workflow'))
-        self.assertEqual(run.call_args.args[0], ['gh', 'auth', 'status', '--hostname', 'github.com', '--json', 'hosts'])
+        self.assertEqual(run.call_args.args[0],
+                         ['gh', 'auth', 'status', '--active', '--hostname', 'github.com', '--json', 'hosts'])
         # A gh that hangs on the network must not hold the wizard.
         self.assertEqual(run.call_args.kwargs['timeout'], SETUP.GH_PROBE_TIMEOUT_SECONDS)
         self.assertEqual(printed, '')
@@ -2908,12 +2760,12 @@ class HostGithubLoginProbe(unittest.TestCase):
         run.assert_not_called()
 
     def test_output_that_is_not_the_json_says_so(self):
-        # An older gh has no --json: the reader is told why imp gets a code.
+        # An older gh has no --json: the selected host login cannot be read.
         for output in ('unknown flag: --json', '[]', json.dumps(dict(hosts=[]))):
             with self.subTest(output=output):
                 login, _, printed = self.probe(output, code=1)
                 self.assertIsNone(login)
-                self.assertIn('one-time code', printed)
+                self.assertIn("Could not read gh's login", printed)
 
     def test_a_gh_that_does_not_answer_in_time_is_not_waited_for(self):
         with patch.object(SETUP.shutil, 'which', return_value='/usr/bin/gh'), \
@@ -2935,8 +2787,7 @@ class ImpGithubLogin(unittest.TestCase):
     """The GitHub row and its hand-over, once imp exists."""
 
     def row(self, login):
-        with patch.object(SETUP, 'host_github_login', return_value=login):
-            return SETUP.github_row('/work space')
+        return SETUP.github_row('/work space', login)
 
     def test_a_login_on_this_computer_is_offered_and_the_reader_is_told_what_it_means(self):
         row = self.row(SETUP.HostGithubLogin('octo', 'repo, workflow', 'keyring'))
@@ -2959,20 +2810,29 @@ class ImpGithubLogin(unittest.TestCase):
             self.row(None)
         run.assert_not_called()
 
-    def test_the_notice_is_shown_before_the_checklist_asks(self):
-        # The mark is the reader's consent to hand imp a copy of the token, so
-        # what that means has to be on the screen when the question is asked.
+    def test_gh_status_and_account_details_precede_explicit_consent_to_copy(self):
         shown = []
-        login = SETUP.HostGithubLogin('octo', 'repo, workflow', 'keyring')
-        with patch.object(SETUP, 'host_github_login', return_value=login), \
-                patch.object(SETUP, 'zai_row', return_value=None), \
-                patch.object(SETUP, 'ego_row', return_value=None), \
-                patch.object(SETUP, 'pick', side_effect=lambda *a, **k: shown.append(sys.stderr.getvalue()) or [0]), \
-                contextlib.redirect_stderr(io.StringIO()):
-            SETUP.choose_imp_tools('/bin/masc', '/workspace')
-        self.assertEqual(len(shown), 1)
-        self.assertIn('copy of the token', shown[0])
-        self.assertIn('account octo on github.com', shown[0])
+        def choose(title, _):
+            shown.append(sys.stderr.getvalue())
+            return [1] if title == 'Connect imp to GitHub' else [2]
+
+        status = completed(gh_status(gh_account('octo', scopes='repo, workflow')))
+        with patch.object(SETUP.shutil, 'which', return_value='/usr/bin/gh'), \
+                patch.object(SETUP.subprocess, 'run', side_effect=[status]) as run, \
+                patch.object(SETUP, 'pick', side_effect=choose), contextlib.redirect_stderr(io.StringIO()):
+            SETUP.finish_imp_tools('/bin/masc', '/workspace', (self.row(None),))
+        self.assertEqual([call.args[0][1:3] for call in run.call_args_list], [['auth', 'status']])
+        self.assertNotIn('account octo', shown[0])
+        self.assertIn('account octo on github.com', shown[1])
+        self.assertIn('copy of the token', shown[1])
+
+    def test_a_device_code_does_not_check_gh_even_when_installed(self):
+        with patch.object(SETUP.shutil, 'which', return_value='/usr/bin/gh'), \
+                patch.object(SETUP.subprocess, 'run', side_effect=[completed()]) as run, \
+                patch.object(SETUP, 'pick', return_value=[0]), contextlib.redirect_stderr(io.StringIO()):
+            SETUP.finish_imp_tools('/bin/masc', '/workspace', (self.row(None),))
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0][1:3], ['keeper-github', 'login'])
 
     def test_without_a_login_the_row_is_the_one_time_code(self):
         row = self.row(None)
@@ -2982,7 +2842,8 @@ class ImpGithubLogin(unittest.TestCase):
                                       "--base-path '/work space'")
 
     def hand_over(self, row, replies):
-        with patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
+        with patch.object(SETUP, 'choose_github_login', return_value=row), \
+                patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
             SETUP.finish_imp_tools('/bin/masc', '/workspace', (row,))
         return run, printed.getvalue()
@@ -3023,7 +2884,8 @@ class ImpGithubLogin(unittest.TestCase):
 
     def test_the_token_is_not_printed_to_standard_output_either(self):
         row = self.row(SETUP.HostGithubLogin('octo', 'repo', 'keyring'))
-        with patch.object(SETUP.subprocess, 'run', side_effect=[completed(GH_TOKEN_FIXTURE), completed()]), \
+        with patch.object(SETUP, 'choose_github_login', return_value=row), \
+                patch.object(SETUP.subprocess, 'run', side_effect=[completed(GH_TOKEN_FIXTURE), completed()]), \
                 contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
             SETUP.finish_imp_tools('/bin/masc', '/workspace', (row,))
         self.assertEqual(out.getvalue(), '')
@@ -3237,7 +3099,7 @@ class ImpToolsAgainstTheBinary(unittest.TestCase):
             tools.mkdir()
             (tools / 'gh').write_text(
                 "#!/bin/sh\ncase \"$*\" in\n"
-                "  'auth status --hostname github.com --json hosts') echo '" + status + "';;\n"
+                "  'auth status --active --hostname github.com --json hosts') echo '" + status + "';;\n"
                 "  'auth token --hostname github.com --user octo') echo '" + token + "';;\n"
                 "  *) echo \"unexpected: $*\" >&2; exit 2;;\nesac\n")
             (tools / 'gh').chmod(0o755)
@@ -3261,7 +3123,9 @@ class ImpToolsAgainstTheBinary(unittest.TestCase):
                 with patch.dict(os.environ, isolated_environment(root, tools), clear=True):
                     login = SETUP.host_github_login()
                     for offered in (login, None):
-                        with patch.object(SETUP, 'host_github_login', return_value=offered):
+                        choices = [[0]] if offered is None else [[1], [1]]
+                        with patch.object(SETUP, 'pick', side_effect=choices), \
+                                patch.object(SETUP, 'host_github_login', return_value=offered):
                             SETUP.finish_imp_tools(BINARY, str(base), (SETUP.github_row(str(base)),))
             finally:
                 # Python buffers what it prints: without this a token printed by
@@ -3305,9 +3169,6 @@ class SearchChoicesAgainstTheBinary(unittest.TestCase):
         (self.base / '.masc/config/runtime.toml').write_text(ImpToolsAgainstTheBinary.RUNTIME)
         (self.root / 'home').mkdir()
         self.record = self.root / 'docker-calls.txt'
-        login = patch.object(SETUP, 'host_github_login', return_value=None)
-        login.start()
-        self.addCleanup(login.stop)
 
     def docker(self, info_ok=True, inspect=None, others_ok=True, binding=None):
         """`inspect` is Docker's lifecycle state, or None for no such container."""
@@ -3399,10 +3260,9 @@ class SearchChoicesAgainstTheBinary(unittest.TestCase):
 
     def test_the_searxng_row_is_offered_without_probing_docker(self):
         self.docker()
-        with self.environment(**{SETUP.ZAI_KEY_VARIABLE: 'zai-fixture-key'}), \
-                patch.object(SETUP, 'ego_row', return_value=None), contextlib.redirect_stderr(io.StringIO()):
-            rows = {row.key: row for row in SETUP.imp_tool_rows(BINARY, str(self.base))}
-        self.assertEqual(list(rows), ['github', 'web-search', 'zai', 'searxng'])
+        with self.environment(**{SETUP.ZAI_KEY_VARIABLE: 'zai-fixture-key'}), contextlib.redirect_stderr(io.StringIO()):
+            rows = {row.key: row for row in SETUP.imp_tool_rows(str(self.base))}
+        self.assertEqual(list(rows), ['ego', 'github', 'web-search', 'zai', 'searxng'])
         self.assertEqual(shlex.split(rows['searxng'].command),
                          ['masc', 'web-search-setup', '--searxng-url', '<url>', '--base-path', str(self.base)])
         self.assertFalse(rows['zai'].checked or rows['searxng'].checked)
@@ -3444,20 +3304,6 @@ class SearchChoicesAgainstTheBinary(unittest.TestCase):
         # The pull was tried, so the receipt that came back is one the wizard read.
         self.assertIn('pull', self.record.read_text())
         self.assertNotIn('could not return a readable result', printed)
-
-
-class PdfToolsProbe(unittest.TestCase):
-    # Journey replaces pdf_tools_status for every case, so the probe itself is
-    # exercised here, without that stand-in.
-    def test_readiness_probe_that_never_answers_is_a_setup_error(self):
-        # The sandbox menu asks before every draw, so an unbounded probe would
-        # hold the setup screen. The bound reaches subprocess.run, and running
-        # out of it is refused rather than read as some readiness.
-        expired = subprocess.TimeoutExpired(['/owned/masc'], SETUP.PDF_TOOLS_PROBE_TIMEOUT_SECONDS)
-        with patch.object(SETUP.subprocess, 'run', side_effect=expired) as run, \
-                self.assertRaisesRegex(SETUP.SetupError, 'did not answer about PDF tool availability in time'):
-            SETUP.pdf_tools_status('/owned/masc')
-        self.assertEqual(run.call_args.kwargs['timeout'], SETUP.PDF_TOOLS_PROBE_TIMEOUT_SECONDS)
 
 
 class InvalidWorkspaceDiagnostic(StepByStep):
@@ -3772,11 +3618,13 @@ class QuickSetup(unittest.TestCase):
         catalog.assert_not_called()
 
     def test_the_plan_goes_to_apple_container_wherever_the_host_supports_it(self):
-        catalog = sandbox_catalog_of(sandbox_row('apple_container', 'missing_prerequisite'),
-                                     sandbox_row('docker', 'service_ready'))
+        catalog = sandbox_catalog_of(sandbox_row('apple_container', 'missing_prerequisite'))
         with patch.object(SETUP, 'official_client_path', return_value='/bin/claude'), \
-                patch.object(SETUP, 'sandbox_catalog', return_value=catalog):
+                patch.object(SETUP.subprocess, 'run', return_value=completed(json.dumps(catalog))) as run:
             plan = SETUP.quick_plan('masc', '/workspace')
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0],
+                         ['masc', 'sandbox-catalog', '--base-path', '/workspace', '--backend', 'apple_container'])
         self.assertEqual(plan, dict(model='claude-sonnet-5-5', sandbox='apple_container', sandbox_ready=False))
 
     def test_elsewhere_the_plan_takes_a_running_docker_or_leaves_the_sandbox_to_step_4(self):
@@ -3784,8 +3632,11 @@ class QuickSetup(unittest.TestCase):
         for docker, expected in ((sandbox_row('docker', 'service_ready'), 'docker'),
                                  (sandbox_row('docker', 'probe_failed'), None)):
             with patch.object(SETUP, 'official_client_path', return_value='/bin/claude'), \
-                    patch.object(SETUP, 'sandbox_catalog', return_value=sandbox_catalog_of(unsupported, docker)):
+                    patch.object(SETUP, 'sandbox_catalog', side_effect=[
+                        sandbox_catalog_of(unsupported), sandbox_catalog_of(docker)]) as catalog:
                 self.assertEqual(SETUP.quick_plan('masc', '/workspace')['sandbox'], expected)
+            self.assertEqual([call.kwargs['backend'] for call in catalog.call_args_list],
+                             ['apple_container', 'docker'])
 
     def test_an_unreadable_sandbox_catalog_offers_no_plan(self):
         with patch.object(SETUP, 'official_client_path', return_value='/bin/claude'), \
@@ -3885,12 +3736,15 @@ class QuickSetup(unittest.TestCase):
                              (['rid'], [dict(model='claude-sonnet-5')], {'rid': 'Claude Code / claude-sonnet-5'}))
 
     def quick_sandbox(self, catalogs, actions, which, outcome='commands_completed_recheck_required'):
-        with patch.object(SETUP, 'sandbox_catalog', side_effect=catalogs), \
+        with patch.object(SETUP, 'sandbox_catalog', side_effect=catalogs) as catalog, \
                 patch.object(SETUP, 'prerequisite_catalog', side_effect=actions), \
                 patch.object(SETUP.shutil, 'which', side_effect=which), \
                 patch.object(SETUP, 'execute_prerequisite', return_value=outcome) as execute, \
                 contextlib.redirect_stderr(io.StringIO()):
             arguments = SETUP.quick_sandbox('/bin/masc', '/workspace', 'apple_container')
+        self.assertTrue(catalog.call_args_list)
+        for call in catalog.call_args_list:
+            self.assertEqual(call.kwargs, {'backend': 'apple_container'})
         return arguments, [call.args[2] for call in execute.call_args_list]
 
     def test_a_fresh_mac_gets_apple_container_installed_started_and_building_without_rosetta(self):

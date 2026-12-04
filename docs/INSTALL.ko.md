@@ -227,11 +227,11 @@ bash /tmp/masc-install.sh --version "$TAG" \
   --base-path "$HOME/masc-workspace" --wizard
 ```
 
-`masc setup`은 imp를 준비하기 전에 선택한 모델을 다시 검사합니다.
-모델·도구 검사 통과와 Docker·Keeper sandbox 준비는 별도 단계로 표시합니다.
-자동화의 `MASC_INSTALL_NO_PING=1`은 공급자 연결 probe만 생략하며 모델 응답을
-검증한 것으로 처리하지 않습니다. `--sandbox`는 `--team`과 함께 사용하며
-기존 Keeper 설정을 일괄 변경하지 않습니다.
+`masc setup`은 imp의 샌드박스를 준비하기 전에 선택한 모델을 확인합니다.
+`--provider`로 공급자를 지정한 설치는 그 공급자의 연결만 확인합니다.
+`--dry-run`은 선택을 미리 보여 주고, 비대화형 설치에서는
+`MASC_INSTALL_NO_PING=1`로 연결 확인을 생략할 수 있습니다.
+`--sandbox`는 `--team`과 함께 사용해 새 팀의 Keeper를 설정합니다.
 
 ## 기본 설치 내용
 
@@ -332,6 +332,7 @@ Apple Container는 이미지를 따로 띄운 VM 안에서 빌드합니다. 이 
 masc setup                     # 연결·샌드박스 선택 다시 열기
 masc doctor                    # 읽기 전용 준비 상태 보고
 masc sandbox-catalog           # 호스트 샌드박스 선택지를 JSON으로 확인
+masc sandbox-catalog --backend apple_container  # Apple Container만 확인
 masc runtime-client-path --client claude-code   # 공식 클라이언트를 어디서 실행할지 JSON으로 확인
 ```
 
@@ -424,11 +425,10 @@ GitHub, 웹 검색 줄은 체크된 채로, ego lite 줄,
 z.ai 줄, SearXNG 줄은 해제된 채로 시작합니다. 확정하기 전에는 아무것도 설치하거나 쓰지 않습니다.
 모든 줄의 체크를 해제하면 아무것도 하지 않고 넘어갑니다(번호로 고르는 화면에서는 `0`을 입력하세요).
 
-- **GitHub.** 이 컴퓨터의 `gh`에 로그인이 있으면 계정, 토큰의 scope, 토큰이 있는 곳을 보여 주고
-  `imp`가 그 로그인을 써도 되는지 묻습니다. 그러면 `imp`는 그 계정 이름으로 push하고 PR을 엽니다.
-  토큰은 복사본이 넘어가므로, 이 컴퓨터에서 토큰을 폐기하거나 갱신하면 `imp`가 끊깁니다.
-  로그인이 없으면 `masc keeper-github login`이 일회용 코드를 보여 주고, 직접 승인하면 됩니다.
-  이 줄은 `masc setup`이 끝난 뒤에 실행합니다. 로그인에는 `imp`가 먼저 있어야 하기 때문입니다.
+- **GitHub.** `masc setup`이 `imp`를 만든 후 일회용 코드를 승인하거나
+  **Use a login from gh**를 선택합니다. 후자를 고르면 현재 로그인한 계정,
+  토큰의 권한과 저장 위치를 보여 주고 공유 동의를 받습니다. `imp`는 그 계정으로
+  push하고 PR을 엽니다. 이 컴퓨터에서 복사한 토큰을 폐기하거나 갱신하면 `imp`의 연결이 끊깁니다.
 - **웹 검색.** `masc web-search-setup --base-path <워크스페이스>` 를 실행합니다. 아무것도 쓰지
   않고 공급자별 상태, 지금 호출이 쓸 검색 순서, 키가 없는 공급자에 export 해야 하는 변수를 보여
   줍니다. 키를 만들거나 저장하지는 않습니다. 서버는 자기 환경에서 키를 읽습니다. `masc setup` 이
@@ -455,18 +455,9 @@ z.ai 줄, SearXNG 줄은 해제된 채로 시작합니다. 확정하기 전에�
   주소를 저장하면 SearXNG 는 키가 필요한 공급자보다 먼저 시도하고, `web_search.provider` 로 이름
   붙인 공급자 뒤에 둡니다. `web_search.provider_order` 가 있으면 둘 다 그 순서가 우선입니다.
 
-  Docker 가 꺼져 있을 때 말고도, 아래 경우에는 줄이 나오지 않고 setup 이 찾은 것을 알려 줍니다.
-  - `masc-searxng` 컨테이너가 일시정지나 재시작 중이거나, Docker 가 시작할 수 없는 상태일 때입니다.
-    다음에 실행할 Docker 명령(`docker unpause`, `docker logs`, `docker inspect`)을 알려 줍니다.
-  - `masc-searxng` 컨테이너가 돌고 있는데 저장된 주소에서 응답하지 않을 때입니다. `docker logs` 를
-    보라고 알려 줍니다.
-  - 저장된 주소가 응답하지 않고 이 컴퓨터의 주소도 아닐 때입니다. 그 주소에는 띄울 것이 없습니다.
-
-  masc 는 저장하지 않은 주소를 찾아보지 않습니다. 다른 방법으로 띄운 SearXNG 를 쓰려면
-  `masc web-search-setup --searxng-url` 로 주소를 저장하세요.
-- **ego lite(체크 안 됨).** `ego-browser` 가 `PATH` 나 `~/.local/bin`(ego lite 첫 실행이 두는 곳)에서
-  답하면 [ego lite](https://lite.ego.app/) 를 연결하는 줄이 하나 더 나옵니다. 고르면
-  `masc browser-lane-setup --mode ego` 를 실행해서 `runtime.toml` 에 `[browser.live.ego]` 표를 씁니다.
+- **ego lite(체크 안 됨).** 고르면 `masc browser-lane-setup --mode ego`를
+  실행합니다. `[browser.live.ego]`에 저장된 브라우저를 사용하고, 새로 연결할 때는
+  `ego-browser`를 찾습니다. 연결이 실패하면 **Install or update ego lite**를 선택할 수 있습니다.
   그러면 browser Add-on 이 ego lite 에 `masc-keepers` 라는 작업 공간을 열고 live 연결로 붙입니다.
   ego lite 에 사용자가 만든 같은 이름의 공간이 있으면 setup 이 거절하고, ego lite 가 공간 목록을
   주지 않으면 아무것도 쓰지 않습니다. ego lite 를 켜 두세요. `imp` 는
@@ -475,10 +466,7 @@ z.ai 줄, SearXNG 줄은 해제된 채로 시작합니다. 확정하기 전에�
   서버는 시작할 때 이 표를 읽어서, 이미 떠 있는 서버는 다시 시작해야 하고 여정이
   그렇게 알려 줍니다.
 
-빠른 설치는 모든 줄과 줄마다 명령, 체크됐을 줄인지를 보여 주기만 합니다. 프로그램의 `--version`과
-`gh auth status`를 실행하고, Docker 에 `masc-searxng` 컨테이너를 묻고, 저장된 SearXNG 주소가 있으면
-그 주소가 응답하는지 확인합니다. 설치하거나 쓰는 것은 없습니다. 나중에 직접 실행하려면 다음과
-같이 합니다.
+빠른 설치는 나중에 사용할 도구와 실행 명령을 보여 줍니다.
 
 ```bash
 # ego lite 줄: ego lite 안의 작업 공간
@@ -490,9 +478,9 @@ masc web-search-setup --provider zai --base-path "$HOME/masc-workspace"
 # 기존 SearXNG 주소를 저장하고 연결을 확인합니다.
 masc web-search-setup --searxng-url https://search.example.com --base-path "$HOME/masc-workspace"
 masc web-search-setup --check-searxng --base-path "$HOME/masc-workspace"
-# GitHub 줄, 로그인이 있을 때: gh 에 이미 있는 로그인을 imp 에게 줌(토큰은 표준 입력)
+# GitHub 줄: 고른 gh 로그인을 imp에 공유(토큰은 표준 입력)
 gh auth token | masc keeper-github set-token --keeper imp --base-path "$HOME/masc-workspace"
-# GitHub 줄, 로그인이 없을 때: 직접 승인하는 일회용 코드
+# GitHub 줄: 직접 승인하는 일회용 코드
 masc keeper-github login --keeper imp --base-path "$HOME/masc-workspace"
 ```
 

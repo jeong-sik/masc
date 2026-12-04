@@ -762,6 +762,11 @@ invalid request나 response parse failure처럼 fallback이 관측되지 않은 
 오류도 `retry_later`를 씁니다. 사유는 `provider_runtime_error`로 유지해 transient network
 recovery로 가장하지 않습니다.
 
+영수증에 재시도 레인(`degraded_retry_applied`, `degraded_retry_deferred`)이 없는 최종
+내부 오류와 accept 거절도 `retry_later`를 씁니다. 사유는 `internal_error`,
+`accept_rejected` 그대로입니다. 현재 턴은 끝났고 Keeper는 살아 있어 이후 keepalive
+주기에 다시 시도할 수 있습니다.
+
 실패의 대부분은 버그가 아니었습니다. 가장 많았던 사유는 `config_error`,
 `api_error_invalid_request`, `api_error_payment_required`,
 `api_error_rate_limited` 입니다. 전부 후보가 하나뿐인 레인이 못 버티는 상황입니다.

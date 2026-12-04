@@ -438,7 +438,14 @@ let frozen_operator_disposition (receipt : R.t)
     || String.equal terminal_reason "internal_bridge_exception"
     || String.equal terminal_reason "internal_contract_rejected"
     || String.equal terminal_reason "host_stopped_turn"
-  then R.Disp_fail_open_next_runtime, R.Reason_internal_error
+  then (
+    (* The reason is the internal error whatever the lanes did; the kind names
+       a next runtime only with a degraded-retry lane on the receipt. *)
+    if
+      Option.is_some receipt.degraded_retry_applied
+      || Option.is_some receipt.degraded_retry_deferred
+    then R.Disp_fail_open_next_runtime, R.Reason_internal_error
+    else R.Disp_retry_later, R.Reason_internal_error)
   else if
     Option.is_some receipt.degraded_retry_applied
     || Option.is_some receipt.degraded_retry_deferred
@@ -456,7 +463,7 @@ let frozen_operator_disposition (receipt : R.t)
     | `Ok when receipt.runtime_outcome = R.Runtime_not_dispatched ->
       R.Disp_pass, R.Reason_healthy
     | _ when String.equal terminal_reason "accept_rejected" ->
-      R.Disp_fail_open_next_runtime, R.Reason_accept_rejected
+      R.Disp_retry_later, R.Reason_accept_rejected
     | _ -> R.Disp_unknown, R.Reason_unmapped_runtime_state)
 ;;
 
@@ -909,6 +916,9 @@ let () =
     !mismatches
 ;;
 
+(* How many failing receipts a walk below spells out in its check name. *)
+let shown_failures = 10
+
 (* [Disp_unknown] means the classifier had no arm for the receipt, and the arm
    that returns it is the one that pairs it with [Reason_unmapped_runtime_state]
    and counts [ReceiptUnmappedDisposition]. So for every receipt the three
@@ -917,7 +927,6 @@ let () =
    walk covers every receipt field the classifier branches on. *)
 let () =
   let unmapped_metric = Keeper_metrics.(to_string ReceiptUnmappedDisposition) in
-  let shown_disagreements = 10 in
   let disagreements = ref [] in
   List.iter
     (fun code ->
@@ -983,8 +992,108 @@ let () =
        (List.length disagreements)
        (String.concat
           "; "
-          (List.filteri (fun index _ -> index < shown_disagreements) disagreements)))
+          (List.filteri (fun index _ -> index < shown_failures) disagreements)))
     (disagreements = [])
+;;
+
+(* The classifier returns [Disp_fail_open_next_runtime] on two grounds only: a
+   degraded-retry lane on the receipt (taken up or deferred), or a terminal
+   reason that is a fact of one runtime alone ([Runtime_exhausted], and the
+   official-client refusals the lane walk moves past). The matrix above pins
+   the arms that exist today. This walk bounds the ones added later: it fails
+   when an arm returns the kind without either ground. It covers every receipt
+   field the classifier branches on, and adds the official-client refusals,
+   which the corpus does not hold. *)
+let () =
+  let module Refusal = Keeper_official_client_session_refusal in
+  let is_a_fact_of_one_runtime = function
+    | Tr.Failed err ->
+      (match Tr.failure_class err with
+       | Tr.Runtime_exhausted -> true
+       | Tr.Official_client_session_refused refusal ->
+         (match Refusal.lane_step refusal with
+          | Refusal.Next_candidate -> true
+          | Refusal.Stop_lane -> false)
+       | Tr.Config_invalid
+       | Tr.Authorization_refused
+       | Tr.Provider_runtime_failure _
+       | Tr.Transcript_corruption
+       | Tr.Official_client_recovery_required
+       | Tr.Provider_attempt_effect_fenced
+       | Tr.Tool_correction_lost
+       | Tr.Accept_rejected
+       | Tr.Terminal_effect_failed
+       | Tr.Internal_error
+       | Tr.No_failure_policy -> false)
+    | Tr.Completed
+    | Tr.Checkpoint
+    | Tr.Input_required
+    | Tr.Supervisor_stop
+    | Tr.External_cancel
+    | Tr.Phase_not_executable _
+    | Tr.Registry_phase_missing -> false
+  in
+  let refusal_codes =
+    List.map (fun refusal -> Tr.Failed (Refusal.core_error refusal)) Refusal.all
+  in
+  let ungrounded = ref [] in
+  List.iter
+    (fun code ->
+       List.iter
+         (fun outcome ->
+            List.iter
+              (fun runtime_outcome ->
+                 List.iter
+                   (fun degraded ->
+                      List.iter
+                        (fun runtime_fallback_applied ->
+                           let degraded_retry_applied, degraded_retry_deferred =
+                             degraded_lanes_of_case degraded
+                           in
+                           let receipt =
+                             { base_receipt with
+                               terminal_reason = code
+                             ; outcome
+                             ; runtime_outcome
+                             ; degraded_retry_applied
+                             ; degraded_retry_deferred
+                             ; runtime_fallback_applied
+                             }
+                           in
+                           let grounded =
+                             Option.is_some degraded_retry_applied
+                             || Option.is_some degraded_retry_deferred
+                             || is_a_fact_of_one_runtime code
+                           in
+                           let disposition, reason = R.operator_disposition receipt in
+                           if
+                             disposition = R.Disp_fail_open_next_runtime
+                             && not grounded
+                           then
+                             ungrounded
+                             := Printf.sprintf
+                                  "code=%S out=%s ro=%s fb=%b got=%s"
+                                  (Tr.to_wire code)
+                                  (R.outcome_kind_to_string outcome)
+                                  (R.runtime_outcome_to_string runtime_outcome)
+                                  runtime_fallback_applied
+                                  (disp_pair_to_string (disposition, reason))
+                                :: !ungrounded)
+                        fallback_bools)
+                   degraded_cases)
+              runtime_outcomes)
+         outcomes)
+    (codes @ refusal_codes);
+  let ungrounded = List.rev !ungrounded in
+  check
+    (Printf.sprintf
+       "fail_open_next_runtime needs a degraded-retry lane or a failure of one \
+        runtime alone (%d without): %s"
+       (List.length ungrounded)
+       (String.concat
+          "; "
+          (List.filteri (fun index _ -> index < shown_failures) ungrounded)))
+    (ungrounded = [])
 ;;
 
 (* The class of a failure, with no wildcard, so a class added later is

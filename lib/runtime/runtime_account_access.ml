@@ -191,7 +191,7 @@ type request =
       }
   | Operator_keeper_turn of
       { keeper_name : string
-      ; runtime_id : string
+      ; runtime_id : string option
       }
   | Own_account of
       { user_id : Authz_types.User_id.t
@@ -545,13 +545,16 @@ let active_authz_keeper_names () =
        List.sort_uniq String.compare (person_names @ operator_names))
 ;;
 
-let check_not_person_runtime (state : Authz_state.t) runtime_id =
-  match Authz_types.Runtime_id.of_string runtime_id with
-  | Error (_ : Authz_id.error) -> Ok ()
-  | Ok rt_id ->
-    (match Authz_runtime_state.find state.Authz_state.runtimes rt_id with
-     | Some (_ : Authz_runtime_state.runtime) -> Error (Operator_cannot_use_person_runtime rt_id)
-     | None -> Ok ())
+(* An id that is no id of the log names no person's Runtime. *)
+let check_not_person_runtime (state : Authz_state.t) = function
+  | None -> Ok ()
+  | Some runtime_id ->
+    (match Authz_types.Runtime_id.of_string runtime_id with
+     | Error (_ : Authz_id.error) -> Ok ()
+     | Ok rt_id ->
+       (match Authz_runtime_state.find state.Authz_state.runtimes rt_id with
+        | Some (_ : Authz_runtime_state.runtime) -> Error (Operator_cannot_use_person_runtime rt_id)
+        | None -> Ok ()))
 ;;
 
 let is_person_declared_home ~base_path claim =

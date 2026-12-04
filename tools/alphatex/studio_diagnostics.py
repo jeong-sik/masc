@@ -13,7 +13,14 @@ import uuid
 
 # This whole history fits in one Music Lane observation (manifest frame 256 KiB).
 HISTORY_SIZE = 256
+ARRANGEMENTS = {
+    "request_arrangement": ("lane", "Request arrangement"),
+    "propose_arrangement": ("keeper", "Submit arrangement"),
+    "apply_arrangement": ("lane", "Apply arrangement"),
+    "discard_arrangement": ("lane", "Discard arrangement"),
+}
 LABELS = {
+    **{event: label for event, (_, label) in ARRANGEMENTS.items()},
     "cpr_open": "Open Cubase project",
     "note_drag": "Drag note",
     "track_drag": "Drag track",
@@ -21,6 +28,8 @@ LABELS = {
     "project_save": "Save project",
 }
 REASONS = {
+    **{event: {"ok": {"confirmed"}, "error": {"conflict", "rejected"}, "outcome_unknown": {"receipt_unconfirmed"}}
+       for event in ARRANGEMENTS},
     "cpr_open": {
         "ok": {"inspected"},
         "partial": {"partial_tracks"},
@@ -28,7 +37,7 @@ REASONS = {
     },
     "note_drag": {"ok": {"draft_changed"}, "ignored": {"read_only", "unchanged"}, "error": {"invalid_edit"}},
     "track_drag": {"unsupported": {"not_implemented"}},
-    "context_menu": {"unsupported": {"not_implemented"}},
+    "context_menu": {"unsupported": {"not_implemented"}, "ok": {"arrangement_selection"}},
     "project_save": {"ok": {"saved"}, "error": {"conflict", "save_rejected"}, "outcome_unknown": {"receipt_unconfirmed"}},
 }
 FIELDS = ("surface", "event", "outcome", "reason")
@@ -38,8 +47,11 @@ def validate(fields):
     if not isinstance(fields, dict) or set(fields) != set(FIELDS) or not all(isinstance(v, str) for v in fields.values()):
         raise ValueError("Invalid Studio diagnostic fields")
     surface, event, outcome, reason = (fields[key] for key in FIELDS)
-    if (surface not in {"dashboard", "tui"} or reason not in REASONS.get(event, {}).get(outcome, ())
-            or surface == "tui" and event not in {"cpr_open", "project_save"}):
+    if event in ARRANGEMENTS:
+        allowed_surface = surface == ARRANGEMENTS[event][0]
+    else:
+        allowed_surface = surface == "dashboard" or surface == "tui" and event in {"cpr_open", "project_save"}
+    if not allowed_surface or reason not in REASONS.get(event, {}).get(outcome, ()):
         raise ValueError("Unsupported Studio diagnostic")
     return surface, event, outcome, reason
 

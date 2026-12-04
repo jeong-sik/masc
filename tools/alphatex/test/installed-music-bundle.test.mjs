@@ -24,6 +24,9 @@ test('declared installed music bundle loads its real editors and cannot borrow m
   for (const entry of await readdir(join(source, 'native'), { withFileTypes: true }).catch(() => [])) {
     if (entry.isFile() && entry.name.endsWith('.swift') && !entry.name.startsWith('test-')) files.push(join('native', entry.name))
   }
+  for (const entry of await readdir(join(source, 'studio-web'), { withFileTypes: true })) {
+    if (entry.isFile() && entry.name.endsWith('.mjs')) files.push(join('studio-web', entry.name))
+  }
   const root = await mkdtemp(join(tmpdir(), 'masc-installed-music-'))
   const run = () => spawnSync(process.execPath, ['--input-type=module', '--eval', `
     import assert from 'node:assert/strict';

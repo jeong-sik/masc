@@ -228,3 +228,16 @@
   .ms-keeper {position:static}
   .ms-keeper > div {right:4px;max-width:calc(100% - 8px)}
 }
+.ms-lane-selection {position:absolute;inset-block:0;pointer-events:none;background:var(--selection-bg);border-inline:1px solid var(--selection-border)}
+.ms-track-lane canvas[data-range]{touch-action:pan-y}
+.ms-arrange-panel {border-bottom:1px solid var(--line-2);background:var(--bg-1);font-size:12px}
+.ms-arrange-panel > summary {display:list-item;padding:6px 12px;border:0;background:var(--bg-2);font-weight:600}
+.ms-proposal-body {display:grid;gap:6px;padding:8px 12px;color:var(--fg-2)}
+.ms-proposal-body form,.ms-proposal-list,.ms-proposal-actions {display:flex;flex-wrap:wrap;align-items:end;gap:7px}
+.ms-proposal-body form label {display:grid;gap:3px}
+.ms-proposal-body output {padding-block:6px;color:var(--fg-1)}
+.ms-phrase-prompt {flex:1;min-width:min(100%,16rem)}
+.ms-proposal-list select {max-width:min(26rem,60vw)}
+.ms-proposal-body [data-k=detail]{margin-bottom:5px;overflow-wrap:anywhere}
+.ms-proposal-body [role=status]:empty{display:none}
+.ms-proposal-actions [aria-pressed=true]{background:var(--selection-bg);border-color:var(--selection-border)}

@@ -16,7 +16,8 @@ if not (HERE / "protocol.py").exists():
     sys.path.insert(0, str(HERE.parent))
     sys.path.append(str(HERE.parents[1] / "tools" / "alphatex"))
 from keeper_access import KeeperAccess
-from studio_diagnostics import StudioDiagnostics
+from arrangement_requests import ArrangementRequests
+from studio_diagnostics import ARRANGEMENTS, StudioDiagnostics
 from protocol import InvalidInput, OUTPUT_SCHEMA, decode_json, encode_output, object_value, reply_id, validate_json
 
 TEXT = {"type": "string", "minLength": 1}
@@ -37,7 +38,14 @@ MIDI_BYTE = {"type": "integer", "minimum": 0, "maximum": 127}
 NAME = {**TEXT, "maxLength": 192}
 NOTE = closed({"tick": OFFSET, "duration": {**OFFSET, "minimum": 1}, "pitch": MIDI_BYTE,
                "velocity": {**MIDI_BYTE, "minimum": 1}})
+ARRANGEMENT_ID = {"project_id": TEXT, "request_id": NAME}
+ARRANGEMENT_PART = closed({"name": NAME, "program": MIDI_BYTE})
+ARRANGEMENT_NOTES = {"type": "array", "items": NOTE, "minItems": 1}
 ACTIONS = {
+    "request_arrangement": action("request_arrangement", {**ARRANGEMENT_ID, "expected_revision": TEXT, "part_id": TEXT,
+                                  "start_tick": OFFSET, "end_tick": OFFSET, "keeper": NAME, "instruction": TEXT}),
+    **{kind: action(kind, ARRANGEMENT_ID) for kind in ("get_arrangement", "apply_arrangement", "discard_arrangement")},
+    "list_arrangements": action("list_arrangements", {"project_id": TEXT, "offset": OFFSET}, optional=("offset",)),
     "list": action("list", {"offset": OFFSET}, optional=("offset",)),
     "inspect": action("inspect", {"project_id": TEXT, "offset": OFFSET}, optional=("offset",)),
     "create": action("create", {"title": NAME}),
@@ -66,6 +74,10 @@ def arguments_of(kind):
 
 # Names on the public catalog describe music operations. The private port supplies identity.
 EXPORTS = {
+    "music_get_arrangement": ("arrangement_source", closed({**ARRANGEMENT_ID, "offset": OFFSET, "timing_offset": OFFSET, "bars_offset": OFFSET}, list(ARRANGEMENT_ID)),
+                              "Read the assigned range and instructions. source.notes are overlapping notes in project ticks; source.timing gives active tempo/meter and changes; source.bars gives Guitar Pro score bars in playback order. Page each via its next_offset using offset, timing_offset, or bars_offset respectively."),
+    "music_propose_arrangement": ("propose_arrangement", closed({**ARRANGEMENT_ID, "new_part": ARRANGEMENT_PART, "notes": ARRANGEMENT_NOTES}),
+                                  "Submit a new melodic MIDI part for audition. Supply absolute ticks wholly inside the assigned half-open range and a GM program. This does not save the song."),
     "music_projects": ("shared_projects", closed({"offset": OFFSET}, []),
                        "List Studio project IDs shared with you. Use music_inspect for titles, tracks and revisions."),
     "music_inspect": ("inspect", arguments_of("inspect"),
@@ -77,7 +89,7 @@ EXPORTS = {
     "music_edit_audio": ("edit_audio", arguments_of("edit_audio"),
                          "Set the edit of a shared WAV at its inspected revision. Frame range is [start_frame,end_frame); fades are in frames and gain in dB."),
 }
-WRITE_ACTIONS = {"create", "edit_audio", "add_note", "add_phrase"}
+WRITE_ACTIONS = {"create", "edit_audio", "add_note", "add_phrase", "propose_arrangement", "apply_phrase"}
 SOURCES = {"type": "array", "items": closed({}), "maxItems": 0}
 OBSERVE = closed({"binding": closed({"sources": SOURCES}), "sources": SOURCES})
 OPERATOR = closed({"action": {"type": "object", "oneOf": list(ACTIONS.values())}})
@@ -140,6 +152,7 @@ class Worker:
         self.process = None
         self.library = None
         self.access = KeeperAccess(options.project_root)
+        self.arrangements = ArrangementRequests(options.project_root, limit, self.run_action)
         self.diagnostics = StudioDiagnostics(options.project_root)
         self.diagnostic_error = None
         self.limit = limit
@@ -178,9 +191,27 @@ class Worker:
             return {"status": "confirmed", "result": self.access.projects(caller["name"], fields.get("offset", 0))}
         if not self.access.allows(fields["project_id"], caller["name"]):
             return refused("forbidden", "This project is not shared with this Keeper")
+        if kind in ("arrangement_source", "propose_arrangement"):
+            return self.record_arrangement(kind, self.arrangements.call(kind, fields, caller["name"]))
         if kind == "add_phrase" and ("part_id" in fields) == ("new_part" in fields):
             raise InvalidInput("Choose either an existing part_id or a new_part")
         return self.run_action({"kind": kind, **fields})
+
+    def record_arrangement(self, kind, reply):
+        if kind in ARRANGEMENTS:
+            status = reply["status"]
+            if status == "confirmed":
+                outcome, reason = "ok", "confirmed"
+            elif status == "outcome_unknown":
+                outcome, reason = "outcome_unknown", "receipt_unconfirmed"
+            else:
+                outcome = "error"
+                reason = "conflict" if reply["result"].get("code") == "conflict" else "rejected"
+            try:
+                self.diagnostics.record({"surface": ARRANGEMENTS[kind][0], "event": kind, "outcome": outcome, "reason": reason})
+            except (OSError, sqlite3.Error, ValueError):
+                print("Music Lane could not record arrangement diagnostics", file=sys.stderr)
+        return reply
 
     def run_action(self, request):
         try:
@@ -202,6 +233,10 @@ class Worker:
         if not isinstance(kind, str) or kind not in ACTIONS:
             raise InvalidInput("Unknown Music Studio action")
         checked(args, closed({"action": ACTIONS[kind]}))
+        if kind == "request_arrangement" and not self.access.allows(request["project_id"], request["keeper"]):
+            return self.record_arrangement(kind, refused("forbidden", "Share this saved project with the selected Keeper first"))
+        if kind in ("request_arrangement", "get_arrangement", "list_arrangements", "apply_arrangement", "discard_arrangement"):
+            return self.record_arrangement(kind, self.arrangements.call(kind, {k: v for k, v in request.items() if k != "kind"}))
         if kind == "record_diagnostic":
             try:
                 self.diagnostics.record({"surface": "dashboard", "event": request["event"],

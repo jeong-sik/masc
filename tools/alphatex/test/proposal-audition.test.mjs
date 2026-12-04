@@ -1,0 +1,81 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { encodeMidiFile, importMidiSource, midiSourcePattern, tempoEvent } from '../midi-source.mjs'
+import { studioCommand } from '../studio-command.mjs'
+import { selectionBar, selectionSpan, proposalAudition } from '../studio-web/proposal-audition.mjs'
+
+test('selects a performed GP occurrence or MIDI bars, including silence after the last MIDI note', () => {
+  const song = { ppq: 480, meters: [{ tick: 2400, numerator: 3, denominator: 8 }] }
+  assert.deepEqual(selectionSpan(song, 2900, 1930, 3000),
+    { firstBar: 2, lastBar: 3, startTick: 1920, endTick: 3120 })
+  assert.equal(selectionSpan({ ppq: 1, meters: [{ tick: 0, numerator: 1, denominator: 8 }] }, 0, 2, 3), null)
+  song.bars = [{ tick: 0, end: 240, index: 0 }, { tick: 240, end: 2160, index: 1 }, { tick: 2160, end: 2400, index: 0 }]
+  assert.deepEqual(selectionBar(song, 2400, 2400), { startTick: 2160, endTick: 2400, bar: 1 })
+})
+
+test('auditions a saved range with the entering guitar, exact tempo changes and a transient bass, without saving', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-audition-'))
+  const meta = (tick, type, data) => ({ tick, kind: 'meta', type, data })
+  const ch = (tick, ...bytes) => ({ tick, kind: 'channel', bytes })
+  const stop = new AbortController()
+  try {
+    const original = await encodeMidiFile({ division: 480, tracks: [[
+      meta(0, 0x51, [0x07, 0xa1, 0x20]), ch(0, 0xc0, 29), ch(30, 0x90, 50, 105), ch(35, 0x80, 50, 1),
+      meta(48, 0x51, [0x0f, 0x42, 0x40]), ch(50, 0x90, 57, 89), ch(100, 0x80, 57, 90),
+      meta(115, 0x51, [0x07, 0xa1, 0x20]), ch(120, 0x90, 60, 80), ch(155, 0x80, 60, 59),
+      meta(160, 0x2f, []),
+    ]] })
+    const song = await studioCommand(root, { op: 'import', name: 'Guitar.mid', data: original.toString('base64') })
+    const proposal = { project_id: song.id, expected_revision: song.revision, part_id: song.tracks[0].id,
+      start_tick: 80, end_tick: 150, new_part: { name: 'Bass', program: 34 }, channel: 1,
+      notes: [{ tick: 81, duration: 69, pitch: 40, velocity: 90 }] }
+    const synths = []
+    const audition = proposalAudition({
+      signal: stop.signal, command: request => studioCommand(root, request),
+      loadSoundFont: async () => new Uint8Array(),
+      readSmf: bytes => midiSourcePattern(importMidiSource(bytes)),
+      createSynth() {
+        const synth = { loadSoundFont() {}, loadMidiFile(midi) { this.midi = midi }, play: () => true,
+          stop() { this.stopped = true }, destroy() { this.destroyed = true } }
+        synths.push(synth)
+        return synth
+      },
+    })
+    assert.equal(await audition.play({ song, proposal, proposed: false, audibleTracks: [] }), true)
+    assert.equal(synths[0].midi.ticks, 70)
+    assert.deepEqual(synths[0].midi.notes.map(n => [n.pitch, n.start, n.duration]), [[57, 0, 20], [60, 40, 30]])
+    assert.deepEqual(synths[0].midi.events.filter(e => tempoEvent(e)).map(e => [e.tick, tempoEvent(e).value]), [[0, 60], [35, 120]])
+    assert.equal(await audition.play({ song, proposal, proposed: true }), true)
+    assert.equal(synths[0].destroyed, true)
+    assert(synths[1].midi.notes.some(n => n.channel === 1 && n.pitch === 40 && n.start === 1 && n.duration === 69))
+    assert(synths[1].midi.events.some(event => event.bytes?.[0] === 0xc1 && event.bytes[1] === 34))
+    assert.deepEqual(synths[1].playbackRange, { startTick: 0, endTick: 70 })
+    assert.equal(synths[1].isLooping, true)
+    stop.abort()
+    assert.equal(synths[1].stopped, true)
+    assert.equal((await studioCommand(root, { op: 'open', id: song.id })).revision, song.revision)
+  } finally {
+    stop.abort()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a late export cannot restart an audition after stop or an A/B switch', async () => {
+  const exports = [], plays = [], stop = new AbortController()
+  const bridge = { signal: stop.signal, loadSoundFont: async () => [], readSmf: x => x,
+    command: (_request, signal) => new Promise(resolve => exports.push({ signal, resolve })),
+    createSynth() { return { stop() {}, destroy() {}, loadMidiFile() {}, loadSoundFont() {}, play() { plays.push(true); return true } } } }
+  const player = proposalAudition(bridge), song = { id: 'song', revision: 'r', parts: [], tracks: [] }
+  const request = { song, proposal: { project_id: song.id, expected_revision: song.revision, start_tick: 4, end_tick: 8 }, proposed: false }
+  const first = player.play(request), second = player.play(request)
+  assert.equal(exports[0].signal.aborted, true)
+  exports[1].resolve({ data: 'AQ==' })
+  assert.equal(await second, true)
+  player.stop()
+  exports[0].resolve({ data: 'AQ==' })
+  assert.equal(await first, false)
+  assert.equal(plays.length, 1)
+})

@@ -85,7 +85,7 @@ export function observeStudioGestures(host, unsupported) {
   const trackRows = '.ms-track-row, [data-el=cprTracks][data-has-tracks] li'
   let start
   function down(event) {
-    if (event.button !== 0 || !event.target?.closest?.(trackRows) || event.target.closest('button[aria-pressed]')) return
+    if (event.button !== 0 || !event.target?.closest?.(trackRows) || event.target.closest('button[aria-pressed], canvas[data-range]')) return
     start = { id: event.pointerId, x: event.clientX, y: event.clientY }
   }
   function up(event) {
@@ -98,7 +98,7 @@ export function observeStudioGestures(host, unsupported) {
     if (start?.id === event.pointerId) start = null
   }
   function menu(event) {
-    if (event.target?.closest?.(trackRows + ', [data-el=roll], [data-el=score]')) unsupported('context_menu')
+    if (!event.defaultPrevented && event.target?.closest?.(trackRows + ', [data-el=roll], [data-el=score]')) unsupported('context_menu')
   }
   // Listen at the window on release so a drag may end outside the row.
   // Changing pointer capture would redirect existing select/seek clicks.
@@ -192,18 +192,52 @@ export function arrangementView(root, ruler, palette, actions) {
     const canvas = document.createElement('canvas')
     canvas.setAttribute('aria-hidden', 'true')
     const cursor = overlay('ms-lane-head')
+    const selection = overlay('ms-lane-selection')
+    selection.hidden = true
+    let drag
+    if (actions.range) {
+      canvas.dataset.range = ''
+      canvas.tabIndex = 0
+      canvas.removeAttribute('aria-hidden')
+      canvas.setAttribute('aria-label', track.name + ' 구간 선택. 방향키로 마디 이동, Shift+방향키로 선택, Enter로 편곡 요청.')
+      canvas.onpointermove = event => {
+        if (drag?.id === event.pointerId && movedPointer(drag.x, drag.y, event.clientX, event.clientY))
+          actions.range(track.id, drag.tick, locate(event, canvas))
+      }
+      canvas.onpointerup = event => {
+        if (drag?.id !== event.pointerId) return
+        actions.range(track.id, drag.tick, locate(event, canvas))
+        drag = null
+      }
+      canvas.onpointercancel = canvas.onlostpointercapture = () => { drag = null }
+      canvas.onkeydown = event => {
+        if (!['ArrowLeft', 'ArrowRight', 'Enter', 'ContextMenu'].includes(event.key)) return
+        event.preventDefault()
+        if (event.key === 'Enter' || event.key === 'ContextMenu') actions.rangeMenu(track.id)
+        else actions.rangeKey(track.id, event.key === 'ArrowLeft' ? -1 : 1, event.shiftKey)
+      }
+      row.oncontextmenu = event => {
+        event.preventDefault()
+        actions.rangeMenu(track.id, event.target === canvas ? locate(event, canvas) : undefined)
+      }
+    }
     canvas.onpointerdown = (e) => {
       if (e.button !== 0) return
       const t = locate(e, canvas)
       actions.choose(track.id)
       actions.seek(t)
+      if (actions.range) {
+        drag = { id: e.pointerId, x: e.clientX, y: e.clientY, tick: t }
+        actions.range(track.id, t, t)
+        canvas.setPointerCapture?.(e.pointerId)
+      }
     }
     const number = document.createElement('span')
     number.className = 'ms-track-number'
     info.append(number, select, mute, solo)
-    lane.append(canvas, cursor)
+    lane.append(canvas, selection, cursor)
     row.append(info, lane)
-    return { row, number, select, mute, solo, canvas, cursor }
+    return { row, number, select, mute, solo, canvas, cursor, selection }
   }
   function draw(next) {
     state = next
@@ -228,6 +262,11 @@ export function arrangementView(root, ruler, palette, actions) {
       item.select.setAttribute('aria-current', String(next.selected === t.id))
       item.mute.setAttribute('aria-pressed', String(next.mute.has(t.id)))
       item.solo.setAttribute('aria-pressed', String(next.solo.has(t.id)))
+      item.selection.hidden = next.selected !== t.id || !next.range
+      if (!item.selection.hidden) {
+        item.selection.style.left = (100 * next.range.startTick / next.length) + '%'
+        item.selection.style.width = (100 * (next.range.endTick - next.range.startTick) / next.length) + '%'
+      }
       item.row.classList.toggle('is-selected', next.selected === t.id)
       item.row.classList.toggle('is-muted', next.mute.has(t.id) || (!!next.solo.size && !next.solo.has(t.id)))
       if (root.children[index] !== item.row) root.insertBefore(item.row, root.children[index] ?? null)

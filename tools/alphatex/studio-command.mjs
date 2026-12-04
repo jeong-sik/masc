@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { checkedAudioEdit, fullAudioEdit, importStudioAudio, renderStudioAudio, zoomStudioAudio } from './studio-audio.mjs'
 import { importMidiSource } from './midi-source.mjs'
+import { auditionMidi } from './studio-audition-midi.mjs'
 import { nativeCommand, nativeEntries } from './studio-native.mjs'
 import { recordStudioDiagnostic } from './studio-diagnostics.mjs'
 import { applySourceEdits, blankBacking, describePerformance, importBacking, normalizeParts, performanceMidi, validatePartRoutes } from './studio-performance.mjs'
@@ -163,6 +164,20 @@ async function readProject(root, id, historicalRevision) {
   return { folder, info, revision: hash(bytes), original, midi, parts: normalizeParts(doc.parts) }
 }
 
+// The first committed successor permanently identifies which writer won the CAS,
+// including when that writer stopped before returning its receipt.
+export async function savedArrangementRevision(root, id, revision, partId) {
+  if (!/^[0-9a-f]{64}$/.test(revision) || !uuid.test(partId)) throw fault('invalid', 'Invalid arrangement receipt')
+  const { folder } = await loadMetadata(await directory(root), id)
+  let bytes
+  try { bytes = await readOwned(join(folder, 'next-' + revision)) }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error }
+  const doc = JSON.parse(bytes)
+  if (doc.parent !== revision || !Array.isArray(doc.parts)) throw fault('invalid', 'Damaged Studio revision history')
+  if (!doc.parts.some(part => part.id === partId)) throw fault('conflict', 'Another editor already saved this revision')
+  return hash(bytes)
+}
+
 async function saveDraft(folder, expectedRevision, value, markSaveEffect) {
   // Exactly one successor can claim this revision. The successful link is
   // the commit point even if the process exits before updating document.json.
@@ -212,6 +227,12 @@ async function audioCommand(root, state, request, markSaveEffect) {
 }
 
 export async function studioCommand(projectRoot, request) {
+  if (request?.auditionRange !== undefined) {
+    if (request.op !== 'export' || request.format !== 'midi') throw fault('invalid', 'An audition range requires MIDI export')
+    const file = await dispatch(projectRoot, request)
+    const bytes = await auditionMidi(Buffer.from(file.data, 'base64'), request.auditionRange)
+    return { ...file, data: bytes.toString('base64') }
+  }
   if (request?.op !== 'save' && request?.op !== 'save-as') return dispatch(projectRoot, request)
   // A failed publication syscall or a lost receipt after publication can
   // leave the user's edit visible. Keep the boundary local to this invocation.

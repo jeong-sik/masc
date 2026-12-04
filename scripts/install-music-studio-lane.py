@@ -41,6 +41,7 @@ def package_files(companion, project_root):
         raise ValueError("Cannot encode worker paths in the Lane manifest")
     return {"lane.toml": manifest.encode(), "protocol.py": (source / "protocol.py").read_bytes(),
             "server.py": (package / "server.py").read_bytes(),
+            "arrangement_requests.py": (package / "arrangement_requests.py").read_bytes(),
             "keeper_access.py": (package / "keeper_access.py").read_bytes(),
             "studio_diagnostics.py": diagnostic_module,
             "studio-action.mjs": (package / "studio-action.mjs").read_bytes()}

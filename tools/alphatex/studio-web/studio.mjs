@@ -1,3 +1,6 @@
+import { bindArrangementPort } from './arrangement-port.mjs'
+import { arrangementPanel } from './arrangement-panel.mjs'
+import { selectionBar, selectionSpan, proposalAudition } from './proposal-audition.mjs'
 import { keeperAccessPanel } from './keeper-access.mjs'
 import { pianoRoll, pitchName, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks, stepOccupancy, editOverlaps, tieTarget } from './piano-roll.mjs'
 
@@ -128,6 +131,7 @@ export function mountStudio(host, bridge) {
         </div><div class="ms-arr-ruler" data-el="ruler"></div>
         <div class="ms-arr-rows" data-el="tracks"></div>
       </section>
+      <details class="ms-arrange-panel" data-el="arrangePanel" hidden></details>
       <section class="ms-edit-zone">
         <div class="ms-editor-bar">
           <h3 data-el="trackName"></h3>
@@ -199,6 +203,43 @@ export function mountStudio(host, bridge) {
   let disposed = false, libraryRequest = null, initialOpen = null
   const active = () => !disposed && !bridge.signal.aborted
   const selectAccess = bridge.keeperAccess && keeperAccessPanel(ui.keeperMenu, bridge.keeperAccess, active)
+  const arrangements = bridge.arrangements ?? bindArrangementPort(import.meta.url, bridge.signal)
+  const takePlayer = arrangements && proposalAudition(bridge)
+  let range, rangeAnchor, rangeFocus
+  const proposals = arrangements && arrangementPanel(ui.arrangePanel, arrangements, {
+    active,
+    rangeLabel(row) {
+      if (!song || song.revision !== row.expected_revision) return ''
+      const span = selectionSpan(song, row.start_tick, row.end_tick - 1, Math.max(row.end_tick, maxTick))
+      return span ? span.firstBar + '–' + span.lastBar + '마디' : ''
+    },
+    stopAudition: stopTake,
+    audition: async (row, proposed) => {
+      if (busy || dirty() || row.expected_revision !== song.revision || row.project_id !== song.id)
+        throw new Error('제안의 저장본을 열어 미리 들어주세요.')
+      stop(false)
+      endPreview()
+      return takePlayer.play({ song, proposal: row, proposed, audibleTracks: audibleTrackIds() })
+    },
+    apply: async row => {
+      if (busy || dirty() || row.project_id !== song.id) throw new Error('현재 편집을 먼저 저장하세요.')
+      const state = viewport()
+      return operation(async () => {
+        stopTake()
+        const applied = await arrangements.action('apply_arrangement', { project_id: row.project_id, request_id: row.request_id })
+        if (applied.state !== 'applied') throw new Error('편곡의 적용 결과를 다시 확인하세요.')
+        if (active()) {
+          await open({ op: 'open', id: row.project_id }, { reload: true })
+          if (active()) { restoreView(state); remember() }
+        }
+        return applied
+      }, true)
+    },
+  })
+  function stopTake() {
+    takePlayer?.stop()
+    proposals?.listening(null)
+  }
   const all = () => [...draft.tracks, ...draft.parts]
   const track = () => all().find((t) => t.id === selectedTrack)
   const writable = () => draft.parts.includes(track()) || ['midi', 'dawproject'].includes(song.kind)
@@ -308,6 +349,7 @@ export function mountStudio(host, bridge) {
     if (previous) previous.destroy()
   }
   async function previewNote(n) {
+    stopTake()
     endPreview()
     if (!n || mute.has(selectedTrack) || (solo.size && !solo.has(selectedTrack))) return
     const token = previewOwner,
@@ -338,6 +380,7 @@ export function mountStudio(host, bridge) {
     if (selected < 0) drawRoll()
   }
   function stop(reset = true) {
+    stopTake()
     ++audioOwner
     ++editVersion
     pendingMidi = null
@@ -386,6 +429,7 @@ export function mountStudio(host, bridge) {
   }
   async function play() {
     if (!song || busy) return
+    stopTake()
     if (mode === 'loading') {
       stop(false)
       return
@@ -436,11 +480,13 @@ export function mountStudio(host, bridge) {
       }
     }
   }
-  async function prepareMidi() {
-    const audibleTracks = all()
+  function audibleTrackIds() {
+    return all()
       .filter((t) => !mute.has(t.id) && (!solo.size || solo.has(t.id)))
       .map((t) => t.id)
-    const file = await bridge.command({ op: 'export', format: 'midi', ...body(), audibleTracks })
+  }
+  async function prepareMidi() {
+    const file = await bridge.command({ op: 'export', format: 'midi', ...body(), audibleTracks: audibleTrackIds() })
     return bridge.readSmf(decode(file.data))
   }
   function usePendingMidi() {
@@ -493,6 +539,17 @@ export function mountStudio(host, bridge) {
   const arrangement = arrangementView(ui.tracks, ui.ruler, palette, {
     choose: chooseTrack,
     seek,
+    range: proposals && ((id, start, end) => { if (!busy) selectRange(id, start, end) }),
+    rangeMenu: openRangeMenu,
+    rangeKey(id, direction, extend) {
+      if (busy) return
+      if (selectedTrack !== id) chooseTrack(id)
+      const previous = selectionBar(song, rangeFocus ?? tick, maxTick)
+      if (!previous) return
+      const target = direction > 0 ? previous.endTick : Math.max(0, previous.startTick - 1)
+      selectRange(id, extend ? rangeAnchor ?? previous.startTick : target, target)
+      if (range) seek(selectionBar(song, rangeFocus, maxTick).startTick)
+    },
     mix: (id, action) => {
       const set = action === 'mute' ? mute : solo
       if (set.has(id)) set.delete(id)
@@ -544,6 +601,7 @@ export function mountStudio(host, bridge) {
     commit(next)
   }
   function commit(next) {
+    stopTake()
     past.push(draft)
     future = []
     draft = next
@@ -747,7 +805,40 @@ export function mountStudio(host, bridge) {
       updateTime(tick)
     }
   }
+  function updateProposalPanel() {
+    proposals?.update(song && !inspecting && song.kind !== 'audio' ? song : undefined,
+      song && !inspecting && song.kind !== 'audio' ? track() : undefined, range, song && dirty(), busy)
+  }
+  function selectRange(id, start, end) {
+    if (!proposals || !song || !track() || selectedTrack !== id) return
+    const next = selectionSpan(song, start, end, maxTick)
+    if (!next) {
+      range = rangeAnchor = rangeFocus = undefined
+      updateProposalPanel()
+      updateArrangement()
+      return
+    }
+    rangeAnchor = start
+    rangeFocus = end
+    if (range?.startTick === next.startTick && range.endTick === next.endTick) return
+    range = next
+    updateProposalPanel()
+    updateArrangement()
+  }
+  function openRangeMenu(id, at) {
+    if (busy || !song) return
+    if (selectedTrack !== id) chooseTrack(id)
+    if (!range || (at != null && (at < range.startTick || at >= range.endTick))) selectRange(id, at ?? tick, at ?? tick)
+    if (range && proposals) {
+      proposals.open()
+      diagnostic('context_menu', 'ok', 'arrangement_selection')
+    }
+  }
   function chooseTrack(id) {
+    if (selectedTrack !== id) {
+      range = rangeAnchor = rangeFocus = undefined
+      stopTake()
+    }
     selectedTrack = id
     selected = -1
     entry = null
@@ -789,6 +880,7 @@ export function mountStudio(host, bridge) {
     const startTick = Number(ui.loopA.value) * song.ppq,
       endTick = Number(ui.loopB.value) * song.ppq
     arrangement.draw({
+      range,
       tracks: all(),
       selected: selectedTrack,
       solo,
@@ -808,6 +900,7 @@ export function mountStudio(host, bridge) {
     ui.fileMenu.hidden = !song || inspecting
     selectAccess?.(inspecting || busy ? undefined : song)
     ui.warnings.hidden = inspecting || !song?.warnings?.length
+    if (!song || inspecting || audio) updateProposalPanel()
     if (!song || inspecting) return
     ui.name.textContent = song.title
     ui.saved.textContent = dirty() ? '편집 중' : '저장됨'
@@ -835,6 +928,11 @@ export function mountStudio(host, bridge) {
     ui.rollView.setAttribute('aria-pressed', String(view === 'roll'))
     maxTick = Math.max(song.ticks ?? 0, 4 * song.ppq)
     for (const t of all()) for (const n of t.notes) maxTick = Math.max(maxTick, n.tick + n.duration)
+    if (proposals && track() && !range) {
+      rangeFocus = rangeAnchor = tick
+      range = selectionSpan(song, tick, tick, maxTick)
+    }
+    updateProposalPanel()
     ui.seek.max = maxTick
     ui.seek.step = 1
     updateArrangement()
@@ -848,6 +946,7 @@ export function mountStudio(host, bridge) {
     endPreview()
     stop(false)
     waveEditor?.deactivate()
+    if (song?.id !== s.id || song.revision !== s.revision) range = rangeAnchor = rangeFocus = undefined
     song = s
     inspecting = false
     baseline = initialDraft(s)
@@ -904,6 +1003,7 @@ export function mountStudio(host, bridge) {
     if (song.kind === 'audio') return waveEditor.viewport()
     return {
       selectedTrack,
+      rangeAnchor, rangeFocus,
       selected,
       noteId: track()?.notes[selected]?.id,
       zoom: ui.zoom.value,
@@ -925,7 +1025,10 @@ export function mountStudio(host, bridge) {
       waveEditor.restore(state)
       return
     }
-    if (all().some((t) => t.id === state.selectedTrack)) chooseTrack(state.selectedTrack)
+    if (all().some((t) => t.id === state.selectedTrack)) {
+      chooseTrack(state.selectedTrack)
+      if (Number.isFinite(state.rangeAnchor) && Number.isFinite(state.rangeFocus)) selectRange(selectedTrack, state.rangeAnchor, state.rangeFocus)
+    }
     selected = sameDraft
       ? state.selected
       : state.noteId === undefined
@@ -950,19 +1053,28 @@ export function mountStudio(host, bridge) {
     if (loop && Number(ui.loopB.value) * song.ppq > maxTick) loop = false
     setLoop()
   }
-  ui.score.onclick = (event) => {
-    if (!song || view !== 'score') return
+  function scoreBarAt(event) {
+    if (!song || busy || view !== 'score') return
     const r = ui.score.getBoundingClientRect()
     const x = event.clientX - r.left + ui.score.scrollLeft,
       y = event.clientY - r.top + ui.score.scrollTop
     const cell = [...barBoxes].find(([, b]) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h)
     if (!cell) return
     const occurrences = song.bars.filter((b) => b.index === cell[0])
-    const bar =
-      occurrences.find((b) => b.tick <= tick && tick < b.end) ??
-      occurrences.find((b) => b.tick >= tick) ??
-      occurrences[0]
+    return occurrences.find((b) => b.tick <= tick && tick < b.end) ??
+      occurrences.find((b) => b.tick >= tick) ?? occurrences[0]
+  }
+  if (proposals) ui.score.oncontextmenu = event => {
+    const bar = scoreBarAt(event)
+    if (bar) {
+      event.preventDefault()
+      openRangeMenu(selectedTrack, bar.tick)
+    }
+  }
+  ui.score.onclick = event => {
+    const bar = scoreBarAt(event)
     if (!bar) return
+    if (proposals) selectRange(selectedTrack, event.shiftKey && anchor ? anchor.tick : bar.tick, bar.tick)
     if (event.shiftKey && anchor) {
       ui.loopA.value = Math.min(anchor.tick, bar.tick) / song.ppq
       ui.loopB.value = Math.max(anchor.end, bar.end) / song.ppq
@@ -1011,7 +1123,7 @@ export function mountStudio(host, bridge) {
     initialOpen?.abort()
     initialOpen = null
   }
-  async function operation(fn) {
+  async function operation(fn, propagate = false) {
     if (busy || !active()) return
     cancelInitialOpen()
     busy = true
@@ -1023,8 +1135,9 @@ export function mountStudio(host, bridge) {
     for (const el of commands) el.disabled = true
     try {
       message('')
-      await fn()
+      return await fn()
     } catch (e) {
+      if (propagate) throw e
       if (active() && id === owner) {
         if (e.code === 'conflict' || e.code === 'conflict_cas')
           message(
@@ -1313,6 +1426,7 @@ export function mountStudio(host, bridge) {
   listen(ui.delete, removeNote)
   function undo(from, to) {
     if (!busy && from.length) {
+      stopTake()
       to.push(draft)
       draft = from.pop()
       selected = -1
@@ -1376,6 +1490,7 @@ export function mountStudio(host, bridge) {
     cancelInitialOpen()
     libraryRequest?.abort()
     selectAccess?.(undefined)
+    proposals?.close()
     owner++
     resize.disconnect()
     theme.disconnect()

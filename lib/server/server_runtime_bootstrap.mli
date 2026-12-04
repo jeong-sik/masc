@@ -137,8 +137,6 @@ val restore_persisted_sessions : Mcp_server.server_state -> unit
 val bootstrap_server_state_blocking : Mcp_server.server_state -> unit
 (** {1 Startup Tasks} *)
 
-val sync_bootable_keeper_credentials : ?export_env:bool -> Mcp_server.server_state -> unit
-
 type lazy_startup_task = Restore_sessions
 
 type lazy_startup_group = {
@@ -172,7 +170,6 @@ type owner_initialization_error =
   | Native_execution_runtime_unavailable
   | Domain_budget_exceeded of Domain_budget.error
   | Keeper_config_recovery_failed of Keeper_config_journal.report
-  | Admin_credential_bootstrap_failed of Masc_domain.masc_error
   | Run_registry_already_installed of
       [ `Exact_lane | `Fusion | `Goal_verification | `Verification ]
   | Account_access_already_published

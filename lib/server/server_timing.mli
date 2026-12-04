@@ -37,7 +37,6 @@ type phase =
   | Telemetry_summary_aggregate
   | Health_build_identity (** Request-local [Build_identity.current]. *)
   | Health_paths (** Request-local base-path diagnostics. *)
-  | Health_internal_auth (** Internal credential readiness JSON. *)
   | Health_dashboard_surface (** Dashboard artifact health JSON. *)
   | Health_response
       (** Entire request health JSON builder, overlapping its child phases;

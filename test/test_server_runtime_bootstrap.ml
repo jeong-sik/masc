@@ -369,20 +369,6 @@ let write_config_root_keeper_toml ?(autoboot_enabled = true) config_root name =
        name
        (if autoboot_enabled then "autonomous" else "manual"))
 
-let write_basepath_keeper_toml base_path name =
-  let keepers_dir =
-    Filename.concat (Filename.concat (Filename.concat base_path Common.masc_dirname) "config")
-      "keepers"
-  in
-  mkdir_p keepers_dir;
-  write_file
-    (Filename.concat keepers_dir (name ^ ".toml"))
-{|[keeper]
-instructions = "example"
-activation_mode = "on_demand"
-sandbox_profile = "docker"
-sandbox_image = "base"
-|}
 let find_free_port_from start =
   let rec loop attempts port =
     if attempts <= 0 then
@@ -3684,76 +3670,6 @@ let test_health_json_surfaces_log_ring_summary () =
     (latest |> member "details" = `Null);
   ignore (logs |> member "file_sink" |> member "enabled" |> to_bool)
 
-let test_health_json_surfaces_internal_mcp_auth_diagnostics () =
-  with_temp_dir "health-internal-mcp-auth" @@ fun dir ->
-  with_env Auth.internal_keeper_token_env_key None @@ fun () ->
-  with_cwd dir @@ fun () ->
-  Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path:dir;
-  let request = Httpun.Request.create `GET "/health" in
-  let open Yojson.Safe.Util in
-  let degraded =
-    Server_routes_http_runtime.make_health_json request
-    |> member "internal_mcp_auth"
-  in
-  let missing_names json =
-    json |> member "missing" |> to_list |> List.map to_string
-  in
-  Alcotest.(check string) "auth schema" "masc.internal_mcp_auth.v1"
-    (degraded |> member "schema" |> to_string);
-  Alcotest.(check string) "missing token degrades" "degraded"
-    (degraded |> member "status" |> to_string);
-  Alcotest.(check (list string)) "missing token reasons"
-    [ "env_token"; "token_hash_file" ]
-    (missing_names degraded);
-  Alcotest.(check bool) "env token absent" false
-    (degraded |> member "env_token_present" |> to_bool);
-  Alcotest.(check bool) "hash file absent" false
-    (degraded |> member "token_hash_file_present" |> to_bool);
-  Alcotest.(check bool) "not ready" false
-    (degraded |> member "keeper_internal_runtime_mcp_ready" |> to_bool);
-  let raw_token = Auth.ensure_internal_keeper_token dir in
-  let ready =
-    Server_routes_http_runtime.make_health_json request
-    |> member "internal_mcp_auth"
-  in
-  Alcotest.(check string) "verified token is ok" "ok"
-    (ready |> member "status" |> to_string);
-  Alcotest.(check bool) "env token present" true
-    (ready |> member "env_token_present" |> to_bool);
-  Alcotest.(check bool) "hash file present" true
-    (ready |> member "token_hash_file_present" |> to_bool);
-  Alcotest.(check bool) "env token verifies" true
-    (ready |> member "env_token_verifies" |> to_bool);
-  Alcotest.(check bool) "ready" true
-    (ready |> member "keeper_internal_runtime_mcp_ready" |> to_bool);
-  Alcotest.(check bool) "no operator action when ready" false
-    (ready |> member "operator_action_required" |> to_bool);
-  Alcotest.(check string) "ready operator next action" "none"
-    (ready |> member "operator_next_action" |> to_string);
-  Alcotest.(check bool) "raw token not exposed" false
-    (String_util.contains_substring (Yojson.Safe.to_string ready) raw_token);
-  let hash_file = Auth.internal_keeper_token_hash_file dir in
-  write_file hash_file " \n";
-  let empty_hash =
-    Server_routes_http_runtime.make_health_json request
-    |> member "internal_mcp_auth"
-  in
-  Alcotest.(check bool) "empty hash is absent" false
-    (empty_hash |> member "token_hash_file_present" |> to_bool);
-  Alcotest.(check bool) "empty hash asks for hash file" true
-    (List.mem "token_hash_file" (missing_names empty_hash));
-  Alcotest.(check bool) "empty hash is not mismatch" false
-    (List.mem "token_hash_mismatch" (missing_names empty_hash));
-  write_file hash_file (Auth.sha256_hash (raw_token ^ "-stale"));
-  let mismatch =
-    Server_routes_http_runtime.make_health_json request
-    |> member "internal_mcp_auth"
-  in
-  Alcotest.(check bool) "mismatch keeps hash present" true
-    (mismatch |> member "token_hash_file_present" |> to_bool);
-  Alcotest.(check bool) "mismatch reason is explicit" true
-    (List.mem "token_hash_mismatch" (missing_names mismatch))
-
 let check_otel_health_shape label json =
   let open Yojson.Safe.Util in
   let otel = json |> member "otel" in
@@ -3803,8 +3719,7 @@ let check_health_request_timing value =
     | _ -> Alcotest.failf "malformed health timing entry: %s" entry) in
   Alcotest.(check (list string)) "each request phase appears exactly once"
     (List.sort String.compare ["health_build_identity"; "health_paths";
-      "health_internal_auth"; "health_dashboard_surface"; "health_response";
-      "json_serialize"])
+      "health_dashboard_surface"; "health_response"; "json_serialize"])
     (List.sort String.compare phases)
 
 let timed_health_body ~listener request =
@@ -3853,8 +3768,6 @@ let test_health_response_default_is_light_probe () =
     (match json |> member "startup" with `Assoc _ -> true | _ -> false);
   Alcotest.(check bool) "paths stay on default health" true
     (match json |> member "paths" with `Assoc _ -> true | _ -> false);
-  Alcotest.(check bool) "internal mcp auth stays on default health" true
-    (match json |> member "internal_mcp_auth" with `Assoc _ -> true | _ -> false);
   check_otel_health_shape "default health" json;
   Alcotest.(check bool) "default health skips reaction ledger" true
     (json |> member "keeper_reaction_ledger" = `Null)
@@ -6491,321 +6404,6 @@ let test_main_eio_preserves_cli_agent_mcp_token_file () =
              Alcotest.failf "seeded raw token should verify: %s"
                (Masc_domain.masc_error_to_string err)))
 
-let test_sync_bootable_keeper_credentials_mints_keeper_token () =
-  with_server_state_dir "startup-keeper-credential-sync" (fun dir ->
-      with_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
-      with_env "MASC_CONFIG_DIR" None @@ fun () ->
-      with_cwd (project_root ()) @@ fun () ->
-      Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path:dir;
-      write_basepath_keeper_toml dir "omicron-improver";
-      Eio_main.run @@ fun env ->
-      Fs_compat.set_fs (Eio.Stdenv.fs env);
-      let clock, mono_clock, net, _domain_mgr, proc_mgr, fs =
-        Server_runtime_bootstrap.init_runtime_context env
-      in
-      Eio.Switch.run @@ fun sw ->
-      let state =
-        Server_runtime_bootstrap.create_server_state ~sw ~base_path:dir ~clock
-          ~mono_clock ~net ~proc_mgr ~fs ()
-      in
-      Server_runtime_bootstrap.bootstrap_server_state_blocking state;
-      Server_runtime_bootstrap.sync_bootable_keeper_credentials state;
-      let internal_raw_token =
-        match Sys.getenv_opt "MASC_INTERNAL_MCP_TOKEN" with
-        | Some raw when String.trim raw <> "" -> String.trim raw
-        | _ -> Alcotest.fail "missing internal keeper token after startup sync"
-      in
-      let raw_token_path =
-        Filename.concat (Auth.auth_dir dir) "omicron-improver.token"
-      in
-      let raw_token = String.trim (read_file raw_token_path) in
-      let credential =
-        match Auth.load_credential dir "omicron-improver" with
-        | Some cred -> cred
-        | None ->
-            Alcotest.fail
-              "missing omicron-improver credential after startup sync"
-      in
-      Alcotest.(check bool) "internal keeper token hash persisted" true
-        (Sys.file_exists (Auth.internal_keeper_token_hash_file dir));
-      Alcotest.(check string) "raw token hashes to keeper credential"
-        credential.token (Auth.sha256_hash raw_token);
-      Alcotest.(check bool) "keeper bearer separated from internal token" false
-        (String.equal raw_token internal_raw_token);
-      match
-        Auth.verify_token dir ~agent_name:"omicron-improver"
-          ~token:raw_token
-      with
-      | Ok resolved_cred ->
-          Alcotest.(check string) "keeper credential resolves exact agent"
-            "omicron-improver" resolved_cred.agent_name
-      | Error err ->
-          Alcotest.failf "bootable keeper token should verify exactly: %s"
-            (Masc_domain.masc_error_to_string err))
-
-let test_sync_admin_token_env_repairs_raw_token_file () =
-  with_temp_dir "startup-admin-token-sync" (fun dir ->
-      let stale_token = "stale-admin-token" in
-      let current_token = "current-admin-token" in
-      (match
-         Auth.save_raw_token_credential dir ~agent_name:"admin"
-           ~role:Masc_domain.Admin ~raw_token:stale_token
-       with
-       | Ok _ -> ()
-       | Error error ->
-           Alcotest.failf "failed to seed stale admin credential: %s"
-             (Masc_domain.masc_error_to_string error));
-      let token_file = Filename.concat (Auth.auth_dir dir) "admin.token" in
-      Auth.save_private_text_file token_file stale_token;
-      with_env "MASC_ADMIN_TOKEN" (Some current_token) @@ fun () ->
-      let state = Mcp_server.For_testing.create_state ~base_path:dir in
-      (match Server_runtime_startup_credentials.sync_admin_token_env state with
-       | Ok () -> ()
-       | Error error ->
-         Alcotest.failf "startup Admin env publication failed: %s"
-           (Masc_domain.masc_error_to_string error));
-      Alcotest.(check (option string)) "raw token file follows startup env"
-        (Some current_token) (Auth.load_raw_token dir ~agent_name:"admin");
-      Alcotest.(check int) "startup raw token file is private" 0o600
-        ((Unix.stat token_file).Unix.st_perm land 0o777);
-      match Auth.verify_token dir ~agent_name:"admin" ~token:current_token with
-      | Ok credential ->
-          Alcotest.(check bool) "startup token keeps admin role" true
-            (credential.role = Masc_domain.Admin)
-      | Error error ->
-          Alcotest.failf "startup admin bearer should verify: %s"
-            (Masc_domain.masc_error_to_string error))
-
-let startup_admin_fixture dir ~lifetime =
-  let agent_name = "startup-admin-client" in
-  let auth_config = Auth.load_auth_config dir in
-  Auth.save_auth_config dir { auth_config with enabled = false };
-  match Auth_login.mint ~base_path:dir ~host:"127.0.0.1" ~port:8935
-      ~agent_name ~role:Masc_domain.Admin ~token_env_var:"MASC_TOKEN"
-      ~token_lifetime:lifetime () with
-  | Error error ->
-    Alcotest.failf "startup Admin fixture mint failed: %s"
-      (Masc_domain.masc_error_to_string error)
-  | Ok report ->
-    Alcotest.(check bool) "fixture uses Admin auth bootstrap" true
-      (report.auth_change = Auth_login.Auth_enabled);
-    Alcotest.(check (option string)) "fixture login owns the startup identity"
-      (Some agent_name) (Auth.read_initial_admin dir);
-    report
-
-let startup_admin_path_snapshot paths =
-  List.map (fun path ->
-    match Unix.lstat path with
-    | stat ->
-      Alcotest.(check bool) "fixture path has a material inode" true (stat.Unix.st_ino <> 0);
-      let content = match stat.Unix.st_kind with
-        | Unix.S_REG -> Some (read_file path)
-        | Unix.S_LNK -> Some (Unix.readlink path)
-        | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> None in
-      Some (stat.Unix.st_kind, stat.Unix.st_dev, stat.Unix.st_ino, stat.Unix.st_perm, content)
-    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None) paths
-
-let test_sync_admin_token_env_reuses_current_pair () =
-  List.iter (fun lifetime ->
-    with_temp_dir "startup-admin-reuse" (fun dir ->
-      with_config_input "MASC_ADMIN_TOKEN" None @@ fun () ->
-      let report = startup_admin_fixture dir ~lifetime in
-      let credential = match Auth.load_credential dir report.agent_name with
-        | Some credential -> credential
-        | None -> Alcotest.fail "fixture credential missing" in
-      let id = Masc_domain.Credential_id.generate () in
-      let credential = { credential with id = Some id } in
-      Auth.save_credential dir credential;
-      let paths =
-        [ Auth.credential_file dir report.agent_name
-        ; Auth.credential_file dir (Masc_domain.Credential_id.to_string id)
-        ; report.raw_token_file
-        ; Filename.concat (Auth.auth_dir dir) "initial_admin" ] in
-      let state = Mcp_server.For_testing.create_state ~base_path:dir in
-      let before = startup_admin_path_snapshot paths in
-      (match Server_runtime_startup_credentials.sync_admin_token_env state with
-       | Ok () -> ()
-       | Error error ->
-         Alcotest.failf "stored Admin pair refused: %s"
-           (Masc_domain.masc_error_to_string error));
-      Alcotest.(check bool) "reuse preserves bytes, permissions and inodes" true
-        (before = startup_admin_path_snapshot paths);
-      match Auth.verify_token dir ~agent_name:report.agent_name ~token:report.bearer_token with
-      | Ok current ->
-        Alcotest.(check bool) "reuse preserves complete credential identity and expiry" true
-          (current = credential)
-      | Error error ->
-        Alcotest.failf "persisted client bearer stopped verifying: %s"
-          (Masc_domain.masc_error_to_string error)))
-    [ Auth_login.Long_lived; Auth_login.Expires_in_hours 720 ]
-
-let test_sync_admin_token_env_mints_absent_pair () =
-  with_temp_dir "startup-admin-absent" (fun dir ->
-    with_config_input "MASC_ADMIN_TOKEN" None @@ fun () ->
-    let state = Mcp_server.For_testing.create_state ~base_path:dir in
-    (match Server_runtime_startup_credentials.sync_admin_token_env state with
-     | Ok () -> ()
-     | Error error ->
-       Alcotest.failf "absent Admin pair could not be prepared: %s"
-         (Masc_domain.masc_error_to_string error));
-    let raw = match Auth.load_raw_token dir ~agent_name:"admin" with
-      | Some raw -> raw
-      | None -> Alcotest.fail "minted Admin bearer was not persisted" in
-    Alcotest.(check int) "minted bearer is private" 0o600
-      ((Unix.stat (Auth.raw_token_file dir "admin")).Unix.st_perm land 0o777);
-    (match Auth.verify_token dir ~agent_name:"admin" ~token:raw with
-     | Ok credential ->
-       Alcotest.(check bool) "minted credential is Admin" true (credential.role = Masc_domain.Admin)
-     | Error error ->
-       Alcotest.failf "minted Admin bearer did not verify: %s"
-         (Masc_domain.masc_error_to_string error));
-    let paths = [ Auth.credential_file dir "admin"; Auth.raw_token_file dir "admin" ] in
-    let before = startup_admin_path_snapshot paths in
-    with_config_input "MASC_ADMIN_TOKEN" None (fun () ->
-      match Server_runtime_startup_credentials.sync_admin_token_env state with
-      | Ok () -> ()
-      | Error _ -> Alcotest.fail "second startup Admin preparation failed");
-    Alcotest.(check bool) "second preparation preserves the published pair" true
-      (before = startup_admin_path_snapshot paths))
-
-let test_sync_admin_token_env_refuses_invalid_authority () =
-  let validation = function
-    | Masc_domain.System (Masc_domain.System_error.ValidationError _) -> true
-    | _ -> false in
-  let io = function
-    | Masc_domain.System (Masc_domain.System_error.IoError _) -> true
-    | _ -> false in
-  let invalid_token = function
-    | Masc_domain.Auth (Masc_domain.Auth_error.InvalidToken _) -> true
-    | _ -> false in
-  let expired = function
-    | Masc_domain.Auth (Masc_domain.Auth_error.TokenExpired _) -> true
-    | _ -> false in
-  let forbidden = function
-    | Masc_domain.Auth (Masc_domain.Auth_error.Forbidden _) -> true
-    | _ -> false in
-  let update_credential dir (report : Auth_login.t) change =
-    match Auth.load_credential dir report.agent_name with
-    | Some credential -> Auth.save_credential dir (change credential)
-    | None -> Alcotest.fail "fixture credential missing" in
-  let cases =
-    [ "missing raw", None, (fun _dir report _owner -> Sys.remove report.Auth_login.raw_token_file), validation
-    ; "missing credential", None,
-      (fun dir report _owner -> Sys.remove (Auth.credential_file dir report.Auth_login.agent_name)), validation
-    ; "blank raw", None, (fun _dir report _owner -> write_file report.Auth_login.raw_token_file " \n"), validation
-    ; "corrupt credential", None,
-      (fun dir report _owner -> write_file (Auth.credential_file dir report.Auth_login.agent_name) "{"), validation
-    ; "mismatched raw", None,
-      (fun _dir report _owner -> write_file report.Auth_login.raw_token_file "replacement-admin-bearer"), invalid_token
-    ; "expired credential", None,
-      (fun dir report _owner -> update_credential dir report
-        (fun credential -> { credential with expires_at = Some "2000-01-01T00:00:00Z" })), expired
-    ; "non-Admin credential", None,
-      (fun dir report _owner -> update_credential dir report
-        (fun credential -> { credential with role = Masc_domain.Worker })), forbidden
-    ; "raw read failure", None,
-      (fun _dir report _owner -> Sys.remove report.Auth_login.raw_token_file;
-        Unix.symlink report.raw_token_file report.raw_token_file), io
-    ; "blank owner", None, (fun _dir _report owner -> write_file owner " \n"), validation
-    ; "owner read failure", None,
-      (fun _dir _report owner -> Sys.remove owner; Unix.symlink owner owner), io
-    ; "supplied bearer cannot read current raw", Some "supplied-startup-admin-bearer",
-      (fun _dir report _owner -> Sys.remove report.Auth_login.raw_token_file;
-        Unix.mkdir report.raw_token_file 0o700), validation
-    ] in
-  List.iter (fun (label, supplied, change, expected_error) ->
-    with_temp_dir "startup-admin-refusal" (fun dir ->
-      with_config_input "MASC_ADMIN_TOKEN" supplied @@ fun () ->
-      let report = startup_admin_fixture dir ~lifetime:Auth_login.Long_lived in
-      let owner = Filename.concat (Auth.auth_dir dir) "initial_admin" in
-      let paths = [ Auth.credential_file dir report.agent_name; report.raw_token_file; owner ] in
-      Fun.protect ~finally:(fun () ->
-        (* The fixture owns these loop links; unlink without following them so
-           the enclosing temp-directory cleanup can always finish. *)
-        List.iter (fun path ->
-          match Unix.lstat path with
-          | stat when stat.Unix.st_kind = Unix.S_LNK -> Unix.unlink path
-          | _ -> ()
-          | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()) paths)
-        (fun () ->
-          change dir report owner;
-          let state = Mcp_server.For_testing.create_state ~base_path:dir in
-          let before = startup_admin_path_snapshot paths in
-          (match Server_runtime_startup_credentials.sync_admin_token_env state with
-           | Error error -> Alcotest.(check bool) (label ^ " preserves typed refusal") true
-               (expected_error error)
-           | Ok () -> Alcotest.fail (label ^ " was accepted"));
-          Alcotest.(check bool) (label ^ " preserves occupied state") true
-            (before = startup_admin_path_snapshot paths)))) cases
-
-let test_sync_bootable_keeper_credentials_rotates_shared_keeper_tokens () =
-  with_server_state_dir "startup-keeper-credential-rotate" (fun dir ->
-      with_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
-      with_env "MASC_CONFIG_DIR" None @@ fun () ->
-      with_cwd (project_root ()) @@ fun () ->
-      Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path:dir;
-      write_basepath_keeper_toml dir "delta";
-      write_basepath_keeper_toml dir "omega";
-      let shared_raw_token = "shared-keeper-bootstrap-token" in
-      let seed agent_name =
-        match
-          Auth.save_raw_token_credential dir ~agent_name
-            ~role:Masc_domain.Worker ~raw_token:shared_raw_token
-        with
-        | Ok _ ->
-            Auth.save_private_text_file
-              (Filename.concat (Auth.auth_dir dir) (agent_name ^ ".token"))
-              shared_raw_token
-        | Error err ->
-            Alcotest.failf "failed to seed shared credential for %s: %s"
-              agent_name (Masc_domain.masc_error_to_string err)
-      in
-      seed "delta";
-      seed "omega";
-      Alcotest.(check int) "seeded one duplicate group"
-        1 (List.length (Auth.audit_token_uniqueness dir));
-      Eio_main.run @@ fun env ->
-      Fs_compat.set_fs (Eio.Stdenv.fs env);
-      let clock, mono_clock, net, _domain_mgr, proc_mgr, fs =
-        Server_runtime_bootstrap.init_runtime_context env
-      in
-      Eio.Switch.run @@ fun sw ->
-      let state =
-        Server_runtime_bootstrap.create_server_state ~sw ~base_path:dir ~clock
-          ~mono_clock ~net ~proc_mgr ~fs ()
-      in
-      Server_runtime_bootstrap.bootstrap_server_state_blocking state;
-      Server_runtime_bootstrap.sync_bootable_keeper_credentials state;
-      let delta =
-        match Auth.load_credential dir "delta" with
-        | Some cred -> cred
-        | None -> Alcotest.fail "missing delta credential"
-      in
-      let executor =
-        match Auth.load_credential dir "omega" with
-        | Some cred -> cred
-        | None -> Alcotest.fail "missing omega credential"
-      in
-      Alcotest.(check bool) "boot repair made keeper tokens unique" false
-        (String.equal delta.token executor.token);
-      Alcotest.(check int) "audit clean after boot repair"
-        0 (List.length (Auth.audit_token_uniqueness dir));
-      [ "delta"; "omega" ]
-      |> List.iter (fun agent_name ->
-             let raw_token_path =
-               Filename.concat (Auth.auth_dir dir) (agent_name ^ ".token")
-             in
-             let raw_token = String.trim (read_file raw_token_path) in
-             match Auth.verify_token dir ~agent_name ~token:raw_token with
-             | Ok cred ->
-                 Alcotest.(check string)
-                   (agent_name ^ " rotated raw token verifies")
-                   agent_name cred.agent_name
-             | Error err ->
-                 Alcotest.failf
-                   "%s rotated raw token should verify after boot repair: %s"
-                   agent_name (Masc_domain.masc_error_to_string err)))
-
 let test_main_eio_rejects_same_base_path_on_second_server () =
   with_temp_dir "startup-base-path-owner-lock" (fun dir ->
       let canonical_base_path = Unix.realpath dir in
@@ -7578,39 +7176,6 @@ let install_suite_watchdog () =
   end
 ;;
 
-(* #45358: nothing in the server retired an expired bearer credential, so each
-   one stayed in the store until an operator ran `masc token prune`. The 24h
-   maintenance block now retires them. The live credential beside it must
-   keep authenticating. *)
-let test_daily_retention_retires_only_expired_credentials () =
-  with_temp_dir "daily-credential-prune" (fun dir ->
-    let config = Workspace.default_config dir in
-    ignore (Workspace.init config ~agent_name:None);
-    let mint name =
-      match Auth.create_token dir ~agent_name:name ~role:Masc_domain.Worker with
-      | Ok minted -> minted
-      | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error)
-    in
-    let _, expired_credential = mint "claude-expired" in
-    Auth.save_credential dir
-      { expired_credential with expires_at = Some "2000-01-01T00:00:00Z" };
-    let live_token, _ = mint "claude-live" in
-    let stored name = Option.is_some (Auth.load_credential dir name) in
-    Alcotest.(check bool) "expired credential is stored before the pass"
-      true (stored "claude-expired");
-    Server_bootstrap_maintenance.run_daily_retention config
-      ~task_archive_retention_days:30 ~now:(Time_compat.now ());
-    Alcotest.(check bool) "expired credential left the store"
-      false (stored "claude-expired");
-    match Auth.find_static_credential_by_token dir ~token:live_token with
-    | Ok (credential : Masc_domain.agent_credential) ->
-      Alcotest.(check string) "live bearer still authenticates its agent"
-        "claude-live" credential.agent_name
-    | Error error ->
-      Alcotest.failf "live bearer was refused after the pass: %s"
-        (Masc_domain.masc_error_to_string error))
-;;
-
 (* F-06 / D6-11: the 24h maintenance block runs one archive-first task-only
    GC pass, so the backlog shrinks without an operator running the manual
    masc_gc tool. The pass archives terminal tasks past the retention window
@@ -7750,10 +7315,6 @@ let () =
       ( "periodic task gc",
         [ Alcotest.test_case "archives only stale terminal tasks" `Quick
             test_periodic_task_gc_archives_only_stale_terminal_tasks
-        ] );
-      ( "daily credential prune",
-        [ Alcotest.test_case "retires only expired credentials" `Quick
-            test_daily_retention_retires_only_expired_credentials
         ] );
       ( "manual configuration health",
         let configuration = Keeper_registry.Turn_configuration_error
@@ -8018,10 +7579,6 @@ let () =
             `Quick test_health_json_owner_unavailable_shape;
           Alcotest.test_case "health json surfaces log ring summary" `Quick
             test_health_json_surfaces_log_ring_summary;
-          Alcotest.test_case
-            "health json surfaces internal mcp auth diagnostics"
-            `Quick
-            test_health_json_surfaces_internal_mcp_auth_diagnostics;
           Alcotest.test_case "default health response is light probe" `Quick
             test_health_response_default_is_light_probe;
           Alcotest.test_case "listener label names the request protocol" `Quick
@@ -8171,22 +7728,6 @@ let () =
           Alcotest.test_case
             "main_eio preserves unmanaged mcp client token file"
             `Slow test_main_eio_preserves_cli_agent_mcp_token_file;
-          Alcotest.test_case
-            "startup sync mints bootable keeper credentials"
-            `Quick test_sync_bootable_keeper_credentials_mints_keeper_token;
-          Alcotest.test_case
-            "startup admin env sync repairs raw token file"
-            `Quick test_sync_admin_token_env_repairs_raw_token_file;
-          Alcotest.test_case "startup Admin reuses the complete current pair" `Quick
-            test_sync_admin_token_env_reuses_current_pair;
-          Alcotest.test_case "startup Admin mints only an absent pair" `Quick
-            test_sync_admin_token_env_mints_absent_pair;
-          Alcotest.test_case "startup Admin refuses invalid occupied authority" `Quick
-            test_sync_admin_token_env_refuses_invalid_authority;
-          Alcotest.test_case
-            "startup sync rotates shared bootable keeper tokens"
-            `Quick
-            test_sync_bootable_keeper_credentials_rotates_shared_keeper_tokens;
           Alcotest.test_case
             "main_eio rejects second server on same base path"
             `Slow test_main_eio_rejects_same_base_path_on_second_server;

@@ -85,7 +85,7 @@ let test_phase_token_total_and_lowercase () =
     Project_snapshot_runtime;
     Tools_compute;
     Telemetry_query; Telemetry_summary_aggregate;
-    Health_build_identity; Health_paths; Health_internal_auth;
+    Health_build_identity; Health_paths;
     Health_dashboard_surface; Health_response;
     Json_serialize; Mcp_identity; Mcp_dispatch;
   ] in
@@ -111,11 +111,11 @@ let test_health_phase_header_contract () =
   let timing = Server_timing.create () in
   List.iter (fun (phase, ms) -> Server_timing.record_ms timing phase ms)
     [ Server_timing.Health_build_identity, 1.; Health_paths, 2.;
-      Health_internal_auth, 3.; Health_dashboard_surface, 4.;
+      Health_dashboard_surface, 4.;
       Health_response, 11.; Json_serialize, 0.5 ];
   Alcotest.(check (list (pair string string))) "health phases retain distinct wire tokens"
     [ "server-timing",
-      "health_build_identity;dur=1.000, health_paths;dur=2.000, health_internal_auth;dur=3.000, health_dashboard_surface;dur=4.000, health_response;dur=11.000, json_serialize;dur=0.500" ]
+      "health_build_identity;dur=1.000, health_paths;dur=2.000, health_dashboard_surface;dur=4.000, health_response;dur=11.000, json_serialize;dur=0.500" ]
     (Server_timing.extra_header timing)
 ;;
 

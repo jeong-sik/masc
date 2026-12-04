@@ -4905,16 +4905,6 @@ let test_dashboard_keeper_purge_finalizes_artifacts_and_receipt () =
         Filename.concat (Workspace.agents_dir config) "unrelated.json"
       in
       write_file unrelated_path "{}";
-      Auth.save_credential
-        config.base_path
-        { id = None
-        ; agent_id = None
-        ; agent_name = meta.name
-        ; token = Auth.sha256_hash "dashboard-purge-token"
-        ; role = Masc_domain.Worker
-        ; created_at = Masc_domain.now_iso ()
-        ; expires_at = None
-        };
       ignore
         (Workspace.update_state config (fun state ->
            { state with
@@ -5024,7 +5014,6 @@ let test_dashboard_keeper_purge_finalizes_artifacts_and_receipt () =
         ; working_context_recall_path
         ; agent_path
         ; agent_metrics_dir
-        ; Auth.credential_file config.base_path meta.name
         ]
         @ sidecar_paths
         @ playground_paths

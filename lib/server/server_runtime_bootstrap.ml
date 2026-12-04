@@ -557,10 +557,6 @@ let restore_persisted_sessions (state : Mcp_server.server_state) =
    [Server_runtime_startup_maintenance] (godfile decomp). *)
 include Server_runtime_startup_maintenance
 
-(* Credential sync and egress audit extracted to
-   [Server_runtime_startup_credentials] (godfile decomp). *)
-include Server_runtime_startup_credentials
-
 let bootstrap_server_state_blocking (state : Mcp_server.server_state) =
   (* [create_server_state] normally resets this after config bootstrap, but
      direct state constructors used by tests and execute contexts can leave a
@@ -600,7 +596,6 @@ type owner_initialization_error =
   | Native_execution_runtime_unavailable
   | Domain_budget_exceeded of Domain_budget.error
   | Keeper_config_recovery_failed of Keeper_config_journal.report
-  | Admin_credential_bootstrap_failed of Masc_domain.masc_error
   | Run_registry_already_installed of
       [ `Exact_lane | `Fusion | `Goal_verification | `Verification ]
   | Account_access_already_published
@@ -652,8 +647,6 @@ let owner_initialization_error_to_string = function
       | No_journal | Recovered_rolled_back _ -> "recovery completion was not accepted"
     in
     "keeper configuration recovery failed: " ^ detail
-  | Admin_credential_bootstrap_failed error ->
-    "Admin credential bootstrap failed: " ^ Masc_domain.masc_error_to_string error
   | Run_registry_already_installed `Fusion ->
     "Fusion run registry already has a process owner"
   | Run_registry_already_installed `Verification ->
@@ -1019,13 +1012,6 @@ let initialize_owner_state_blocking
   let t1 = Eio.Time.now clock in
   Log.Server.info "State created (runtime state) in %.1fs" (t1 -. t0);
   bootstrap_server_state_blocking state;
-  let export_operator_tokens = false in
-  (match sync_admin_token_env ~export_env:export_operator_tokens state with
-    | Ok () -> ()
-    | Error error ->
-      raise (Owner_initialization_failed (Admin_credential_bootstrap_failed error)));
-  sync_internal_keeper_token_env ~export_env:export_operator_tokens state;
-  sync_bootable_keeper_credentials ~export_env:export_operator_tokens state;
   Startup_progress.enter Startup_progress.Installing_keeper_owners;
   (* Shutdown admission restore below is mailbox-linearized by the Keeper
      Owner. Install the inventory before persistence preparation so a durable
@@ -1069,24 +1055,6 @@ let initialize_owner_state_blocking
   Runtime_params.restore ~base_path;
   Log.Server.info "Runtime_params restored from %s" base_path;
   Keeper_crash_persistence.start_drain_fiber ~sw ~clock;
-  (try
-     Auth.audit_token_uniqueness base_path
-     |> List.iter (fun (token_hash_prefix, agent_names) ->
-       Otel_metric_store.inc_counter
-         Otel_metric_store.metric_auth_credential_token_duplicate
-         ~labels:[ "token_hash_prefix", token_hash_prefix ]
-         ();
-       Log.Server.warn
-         "#9786 credential token shared by %d agents [%s] (token_hash_prefix=%s) — rotate via Auth.create_token to prevent bearer-token routing ambiguity"
-         (List.length agent_names)
-         (String.concat ", " agent_names)
-         token_hash_prefix)
-   with
-   | Eio.Cancel.Cancelled _ as exn -> raise exn
-   | exn ->
-     Log.Server.error
-       "boot: credential token uniqueness audit failed: %s"
-       (Printexc.to_string exn));
   Log.Server.info "Bootstrap completed in %.1fs" (Eio.Time.now clock -. t1);
   let stale_threshold_hours = 12 in
   let build = Build_identity.current () in

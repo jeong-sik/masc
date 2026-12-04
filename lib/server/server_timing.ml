@@ -16,7 +16,6 @@ type phase =
   | Telemetry_summary_aggregate
   | Health_build_identity
   | Health_paths
-  | Health_internal_auth
   | Health_dashboard_surface
   | Health_response
   | Json_serialize
@@ -52,7 +51,6 @@ let phase_token = function
   | Telemetry_summary_aggregate -> "telemetry_summary_aggregate"
   | Health_build_identity -> "health_build_identity"
   | Health_paths -> "health_paths"
-  | Health_internal_auth -> "health_internal_auth"
   | Health_dashboard_surface -> "health_dashboard_surface"
   | Health_response -> "health_response"
   | Json_serialize -> "json_serialize"

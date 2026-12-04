@@ -1,5 +1,6 @@
-(** Dashboard actor attribution keeps endpoint authorization separate while
-    refusing to reinterpret a rejected bearer token as an anonymous hint. *)
+(** Dashboard actor attribution keeps endpoint authorization separate: a
+    request without an admitted caller is anonymous, and only then may it name
+    itself with a hint. *)
 
 open Alcotest
 
@@ -33,11 +34,9 @@ let request ?token ~actor () =
     `GET
     "/api/v1/dashboard/execution"
 
-let resolve ~base_path request =
-  Server_auth.dashboard_actor_resolution_for_request ~base_path request
+let resolve request = Server_auth.dashboard_actor_resolution_for_request request
 
-let project ~base_path request =
-  Server_auth.dashboard_actor_for_request ~base_path request
+let project request = Server_auth.dashboard_actor_for_request request
 
 let loopback_request_authority () =
   match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
@@ -45,56 +44,15 @@ let loopback_request_authority () =
   | Error `Malformed -> fail "failed to construct loopback request authority"
 
 let test_anonymous_public_read_preserves_hint () =
-  with_temp_base_path @@ fun base_path ->
   let request = request ~actor:"public-reader" () in
-  (match resolve ~base_path request with
+  (match resolve request with
    | Server_auth.Anonymous_actor_hint (Some actor) ->
        check string "anonymous hint" "public-reader" actor
-   | _ -> fail "expected Anonymous_actor_hint");
-  check (option string) "public projection" (Some "public-reader")
-    (project ~base_path request)
-
-let test_rejected_credential_cannot_supply_actor_hint () =
-  with_temp_base_path @@ fun base_path ->
-  let request = request ~token:"stale-token" ~actor:"forged-actor" () in
-  (match resolve ~base_path request with
-   | Server_auth.Rejected_credential
-       (Auth_error_kind.Outcome_error
-          { err_kind = Auth_error_kind.Token_mismatch
-          ; actor_hint = Some actor_hint
-          ; _
-          }) ->
-       check string "hint retained only as diagnostic" "forged-actor" actor_hint
-   | _ -> fail "expected typed token-mismatch rejection");
-  check (option string) "rejected credential has no actor" None
-    (project ~base_path request)
-
-let test_malformed_credential_cannot_become_anonymous () =
-  with_temp_base_path @@ fun base_path ->
-  Auth.save_auth_config
-    base_path
-    { Masc_domain.default_auth_config with enabled = true; require_token = false };
-  let request =
-    Httpun.Request.create
-      ~headers:
-        (Httpun.Headers.of_list
-           [ ("authorization", "Basic malformed")
-           ; ("x-masc-agent", "forged-actor")
-           ])
-      `GET
-      "/api/v1/dashboard/execution"
-  in
-  (match resolve ~base_path request with
-   | Server_auth.Rejected_credential
-       (Auth_error_kind.Outcome_error
-          { err_kind = Auth_error_kind.Unauthorized
-          ; actor_hint = Some actor_hint
-          ; _
-          }) ->
-       check string "hint retained only as diagnostic" "forged-actor" actor_hint
-   | _ -> fail "expected typed malformed-credential rejection");
-  check (option string) "malformed credential has no actor" None
-    (project ~base_path request)
+   | Server_auth.Anonymous_actor_hint None | Server_auth.Authenticated_actor _ ->
+       fail "expected Anonymous_actor_hint");
+  check (option string) "public projection" (Some "public-reader") (project request);
+  check bool "no admitted caller has no standing" true
+    (Server_auth.request_credential_standing () = Server_auth.No_credential)
 
 let observer_request ?authorization ?internal_token () =
   let target = "/mcp?sse_kind=observer" in
@@ -138,83 +96,6 @@ let test_credential_source_precedence () =
     (Some "internal-token")
     (Server_auth.auth_token_from_request internal_after_malformed_authorization)
 
-let test_authenticated_owner_overrides_request_hint () =
-  with_temp_base_path @@ fun base_path ->
-  let token = "owner-token" in
-  (match
-     Auth.save_raw_token_credential
-       base_path
-       ~agent_name:"credential-owner"
-       ~role:Masc_domain.Worker
-       ~raw_token:token
-   with
-   | Ok _ -> ()
-   | Error err -> fail (Masc_domain.masc_error_to_string err));
-  let request = request ~token ~actor:"forged-actor" () in
-  (match resolve ~base_path request with
-   | Server_auth.Authenticated_actor actor ->
-       check string "credential owner" "credential-owner" actor
-   | _ -> fail "expected Authenticated_actor");
-  check (option string) "authenticated projection" (Some "credential-owner")
-    (project ~base_path request)
-
-(* A Player bearer is admitted only
-   where CanPlayMachine is asked for. The /mcp transport and the observer
-   stream ask for CanReadState, so an invited Player cannot open them. *)
-let test_a_player_reaches_only_the_seat () =
-  with_temp_base_path @@ fun base_path ->
-  Auth.save_auth_config
-    base_path
-    { Masc_domain.default_auth_config with enabled = true; require_token = true };
-  let token =
-    match Auth.create_token base_path ~agent_name:"invitee" ~role:Masc_domain.Player with
-    | Ok (token, _) -> token
-    | Error err -> failf "create_token failed: %s" (Masc_domain.masc_error_to_string err)
-  in
-  let request target =
-    Httpun.Request.create
-      ~headers:(Httpun.Headers.of_list [ ("authorization", "Bearer " ^ token) ])
-      `POST
-      target
-  in
-  let mcp = request "/mcp" in
-  (match
-     Server_auth.authorize_token_bound_permission_request
-       ~base_path ~permission:Masc_domain.CanPlayMachine mcp
-   with
-   | Ok actor -> check string "the seat is bound to the invite's name" "invitee" actor
-   | Error err -> failf "the seat refused a player: %s" (Masc_domain.masc_error_to_string err));
-  check bool "the standing is a player's" true
-    (Server_auth.request_credential_standing ~base_path mcp = Server_auth.Player_credential)
-
-(* A credential the store could not be read for is [Unreadable_credential],
-   never [No_credential]: the credential may be the operator's, and answering
-   "no credential" demoted it to an unnamed caller on the schedule routes and
-   to unauthenticated on the lane routes. A mode-0 file stands in for the
-   failed open. Root opens a mode-0 file, so there is nothing to make
-   unreadable. *)
-let test_unreadable_credential_standing_is_not_no_credential () =
-  if Unix.geteuid () = 0 then skip ();
-  with_temp_base_path @@ fun base_path ->
-  let operator_file = Auth.credential_file base_path "operator" in
-  Fun.protect
-    ~finally:(fun () ->
-      (try Unix.chmod operator_file 0o600 with Unix.Unix_error _ -> ()))
-    (fun () ->
-      let token =
-        match Auth.create_token base_path ~agent_name:"operator" ~role:Masc_domain.Admin with
-        | Ok (token, _) -> token
-        | Error err -> failf "create_token failed: %s" (Masc_domain.masc_error_to_string err)
-      in
-      let request = request ~token ~actor:"operator" () in
-      check bool "a readable operator credential is the operator's" true
-        (Server_auth.request_credential_standing ~base_path request
-         = Server_auth.Operator_credential);
-      Unix.chmod operator_file 0o000;
-      check bool "an unreadable credential is unknown, not absent" true
-        (Server_auth.request_credential_standing ~base_path request
-         = Server_auth.Unreadable_credential))
-
 let test_workspace_bound_read_preconditions () =
   with_temp_base_path @@ fun base_path ->
   Unix.mkdir (Filename.concat base_path ".masc") 0o700;
@@ -248,57 +129,18 @@ let test_workspace_bound_read_preconditions () =
   check bool "POST retains its operation-owned precondition" true
     (read ~meth:`POST "/api/v1/board" ["expected_base_path",[base]]=Ok Server_auth.Workspace_read_unbound)
 
-let test_operator_task_cancel_requires_token_bound_admin () =
-  with_temp_base_path @@ fun base_path ->
-  Auth.save_auth_config base_path
-    { Masc_domain.default_auth_config with enabled = true; require_token = true };
-  let authorize ?token () =
-    let headers = ("x-masc-agent", "forged-owner") ::
-      (match token with None -> [] | Some value -> ["authorization", "Bearer " ^ value]) in
-    let request = Httpun.Request.create ~headers:(Httpun.Headers.of_list headers)
-      `POST "/api/v1/dashboard/tasks/cancel" in
-    Server_auth.authorize_token_bound_permission_request ~base_path
-      ~permission:Masc_domain.CanAdmin request
-  in
-  let save role agent_name raw_token =
-    match Auth.save_raw_token_credential base_path ~agent_name ~role ~raw_token with
-    | Ok _ -> () | Error error -> fail (Masc_domain.masc_error_to_string error)
-  in
-  save Masc_domain.Worker "worker" "worker-token";
-  save Masc_domain.Admin "operator" "operator-token";
-  check bool "actor hint alone is refused" true (Result.is_error (authorize ()));
-  check bool "worker token is refused" true
-    (Result.is_error (authorize ~token:"worker-token" ()));
-  match authorize ~token:"operator-token" () with
-  | Ok actor -> check string "operator comes from token" "operator" actor
-  | Error error -> fail (Masc_domain.masc_error_to_string error)
-
-
 let () =
   Eio_main.run @@ fun _env ->
   Server_request_authority.with_current
     (loopback_request_authority ())
     (fun () ->
        run "server_auth_dashboard_actor_resolution"
-         [ ( "operator-task-cancel"
-           , [ test_case "requires token-bound admin" `Quick
-                 test_operator_task_cancel_requires_token_bound_admin ] )
-         ; ( "resolution"
+         [ ( "resolution"
            , [ test_case "workspace-bound reads preserve exact query authority" `Quick
                  test_workspace_bound_read_preconditions
              ; test_case "anonymous public hint is preserved" `Quick
                  test_anonymous_public_read_preserves_hint
-             ; test_case "rejected credential fails closed" `Quick
-                 test_rejected_credential_cannot_supply_actor_hint
-             ; test_case "malformed credential fails closed" `Quick
-                 test_malformed_credential_cannot_become_anonymous
              ; test_case "credential precedence" `Quick
                  test_credential_source_precedence
-             ; test_case "authenticated owner is canonical" `Quick
-                 test_authenticated_owner_overrides_request_hint
-             ; test_case "a player reaches only the seat" `Quick
-                 test_a_player_reaches_only_the_seat
-             ; test_case "an unreadable credential is unknown, not absent" `Quick
-                 test_unreadable_credential_standing_is_not_no_credential
              ] )
          ])

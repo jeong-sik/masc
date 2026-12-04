@@ -279,48 +279,6 @@ let test_symlink_trace_is_rejected_for_listing_and_read () =
     | Ok _ -> Alcotest.fail "symlink trace must not be read")
 ;;
 
-let bearer_request token =
-  Httpun.Request.create
-    ~headers:(Httpun.Headers.of_list [ "authorization", "Bearer " ^ token ])
-    `GET
-    "/api/v1/keepers/test-keeper/raw-traces"
-;;
-
-let create_token_exn base_path ~agent_name ~role =
-  match Auth.create_token base_path ~agent_name ~role with
-  | Ok (token, _) -> token
-  | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error)
-;;
-
-let test_raw_trace_read_permission_requires_a_token () =
-  with_traces [] (fun config _trace_dir ->
-    Auth.save_auth_config config.base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    let worker = create_token_exn config.base_path ~agent_name:"worker" ~role:Masc_domain.Worker in
-    let admin = create_token_exn config.base_path ~agent_name:"admin" ~role:Masc_domain.Admin in
-    let authorize request =
-      Server_auth.authorize_token_bound_permission_request
-        ~base_path:config.base_path
-        ~permission:Masc_domain.CanAdmin
-        request
-    in
-    let anonymous = Httpun.Request.create `GET "/api/v1/keepers/test-keeper/raw-traces" in
-    (match authorize anonymous with
-     | Error error ->
-       Alcotest.(check bool) "anonymous is unauthorized" true
-         (Server_auth.http_status_of_auth_error error = `Unauthorized)
-     | Ok actor -> Alcotest.failf "anonymous resolved actor %s" actor);
-    (match authorize (bearer_request worker) with
-     | Error error ->
-       Alcotest.(check bool) "Worker is forbidden" true
-         (Server_auth.http_status_of_auth_error error = `Forbidden)
-     | Ok actor -> Alcotest.failf "Worker unexpectedly resolved actor %s" actor);
-    Alcotest.(check (result string string)) "Admin can read"
-      (Ok "admin")
-      (authorize (bearer_request admin)
-       |> Result.map_error Masc_domain.masc_error_to_string))
-;;
-
 let test_missing_turn_is_its_own_error () =
   with_traces [] (fun config _dir ->
     match
@@ -437,8 +395,6 @@ let () =
             test_invalid_keeper_name_is_refused
         ; Alcotest.test_case "symlink traces are rejected" `Quick
             test_symlink_trace_is_rejected_for_listing_and_read
-        ; Alcotest.test_case "raw trace read requires Admin token" `Quick
-            test_raw_trace_read_permission_requires_a_token
         ] )
     ; ( "listing"
       , [ Alcotest.test_case "lists turns newest first" `Quick

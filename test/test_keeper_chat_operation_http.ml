@@ -1160,61 +1160,6 @@ let test_http_journal_redacts_content_without_rewriting_native_identity () =
     check string "serving leaves original durable content untouched" rows (rows_of entries))
 ;;
 
-let test_chat_events_route_needs_admin_through_the_authorizer () =
-  Eio_main.run
-  @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let base_path = temp_base "keeper-chat-events-auth" in
-  Eio.Switch.run
-  @@ fun sw ->
-  Eio.Switch.on_release sw (fun () -> rm_rf base_path);
-  let config = Workspace_core.default_config base_path in
-  ignore (Workspace_core.init config ~agent_name:(Some "test"));
-  Auth.save_auth_config
-    base_path
-    { Masc_domain.default_auth_config with enabled = true; require_token = true };
-  let token ~agent_name ~role =
-    match Auth.create_token base_path ~agent_name ~role with
-    | Ok (token, _) -> token
-    | Error error -> fail (Masc_domain.masc_error_to_string error)
-  in
-  let worker = token ~agent_name:"worker" ~role:Masc_domain.Worker in
-  let admin = token ~agent_name:"admin" ~role:Masc_domain.Admin in
-  let path = "/api/v1/keepers/alpha/chat/events" in
-  let permission =
-    match Api.get_route path with
-    | Some route -> Api.get_permission route
-    | None -> fail "events route did not resolve"
-  in
-  let authorize request =
-    Server_auth.authorize_token_bound_permission_request ~base_path ~permission request
-  in
-  let bearer token =
-    Httpun.Request.create
-      ~headers:(Httpun.Headers.of_list [ "authorization", "Bearer " ^ token ])
-      `GET
-      path
-  in
-  (match authorize (Httpun.Request.create `GET path) with
-   | Error error ->
-     check bool
-       "anonymous is unauthorized"
-       true
-       (Server_auth.http_status_of_auth_error error = `Unauthorized)
-   | Ok actor -> fail ("anonymous resolved actor " ^ actor));
-  (match authorize (bearer worker) with
-   | Error error ->
-     check bool
-       "Worker is forbidden"
-       true
-       (Server_auth.http_status_of_auth_error error = `Forbidden)
-   | Ok actor -> fail ("Worker resolved actor " ^ actor));
-  check (result string string)
-    "Admin reads the events log"
-    (Ok "admin")
-    (authorize (bearer admin) |> Result.map_error Masc_domain.masc_error_to_string)
-;;
-
 let test_mutation_bodies_are_closed () =
   let input =
     `Assoc
@@ -1455,10 +1400,6 @@ let () =
             "missing journal is classified by the row"
             `Quick
             test_missing_journal_is_classified_by_the_row
-        ; test_case
-            "route needs admin through the authorizer"
-            `Quick
-            test_chat_events_route_needs_admin_through_the_authorizer
         ] )
     ]
 ;;

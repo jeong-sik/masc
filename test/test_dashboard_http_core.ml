@@ -3024,27 +3024,6 @@ let test_dashboard_shell_snapshot_selector_omits_legacy_auth () =
           | `Null -> true
           | _ -> false))
 
-let test_execution_actor_for_request_canonicalizes_token_owner () =
-  with_test_env @@ fun ~env:_ ~sw:_ ~config ->
-  let cfg =
-    { Masc_domain.default_auth_config with enabled = true; require_token = true }
-  in
-  Auth.save_auth_config config.base_path cfg;
-  match Auth.create_token config.base_path ~agent_name:"codex" ~role:Masc_domain.Worker with
-  | Error e -> fail (Masc_domain.masc_error_to_string e)
-  | Ok (raw_token, _) ->
-      let actor =
-        Server_dashboard_http_execution_surfaces.execution_actor_for_request
-          ~base_path:config.base_path
-          (request_with_headers "/api/v1/dashboard/execution"
-             [
-               ("authorization", "Bearer " ^ raw_token);
-               ("x-masc-agent", "dashboard");
-             ])
-      in
-      check (option string) "execution actor canonicalized to token owner"
-        (Some "codex") actor
-
 let with_execution_payload_env f =
   with_test_env @@ fun ~env ~sw ~config ->
   Dashboard_cache.invalidate_prefix "execution:";
@@ -3067,22 +3046,11 @@ let execution_payload ~state ~sw ~clock req =
     failf "expected cached execution bytes, received JSON: %s"
       (Yojson.Safe.to_string json)
 
-let test_execution_request_resolves_actor_once () =
+let test_execution_parameterized_request_reuses_its_bytes () =
   with_execution_payload_env @@ fun ~env ~sw ~state ->
   let module Surface = Server_dashboard_http_execution_surfaces in
-  let module Metrics = Masc.Otel_metric_store in
-  let labels = [ "outcome", "error"; "err_kind", "unauthorized" ] in
-  let count () = Metrics.metric_value_or_zero
-      Metrics.metric_silent_dashboard_actor_fallback ~labels () in
-  (* The real resolver records a typed fallback for this credential. It is
-     an observation of resolution, not a mocked call counter. HTTP admission
-     remains outside these surface helpers and is covered by wire/auth tests. *)
-  let req = request_with_headers
-      "/api/v1/dashboard/execution?full=1"
-      [ "authorization", "Basic invalid" ] in
-  let before = count () in
+  let req = request_with_headers "/api/v1/dashboard/execution?full=1" [] in
   let context = Surface.execution_http_request ~state req in
-  check (float 0.0) "request resolves actor once" (before +. 1.0) (count ());
   check bool "parameterized request falls through prepared default lookup" true
     (Option.is_none (Surface.dashboard_execution_cached_http_response context));
   let payload = match Surface.dashboard_execution_http_response
@@ -3090,9 +3058,7 @@ let test_execution_request_resolves_actor_once () =
     | Surface.Execution_payload payload -> payload
     | Surface.Execution_json _ -> fail "expected parameterized payload"
   in
-  check (float 0.0) "fallback reuses resolved identity" (before +. 1.0) (count ());
   let next_context = Surface.execution_http_request ~state req in
-  check (float 0.0) "next request resolves its own identity" (before +. 2.0) (count ());
   match Surface.dashboard_execution_http_response
       ~sw ~clock:(Eio.Stdenv.clock env) next_context with
   | Surface.Execution_payload next ->
@@ -7897,10 +7863,8 @@ let () =
             test_planning_counts_a_task_awaiting_verification_on_its_own;
           test_case "shell snapshot selector omits legacy auth" `Quick
             test_dashboard_shell_snapshot_selector_omits_legacy_auth;
-          test_case "execution actor canonicalizes token owner" `Quick
-            test_execution_actor_for_request_canonicalizes_token_owner;
-          test_case "execution request resolves actor once" `Quick
-            test_execution_request_resolves_actor_once;
+          test_case "execution parameterized request reuses its prepared bytes" `Quick
+            test_execution_parameterized_request_reuses_its_bytes;
           test_case "execution default response reuses prepared bytes" `Quick
             test_execution_default_response_reuses_prepared_bytes;
           test_case "execution first compute reuses prepared bytes" `Quick

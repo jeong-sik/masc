@@ -213,12 +213,9 @@ module Agent_core_sse : sig
   val drain_interval_sec : float
 end
 
-(** {1 Dashboard signal thresholds + render budgets} *)
+(** {1 Dashboard thresholds + render budgets} *)
 
 module Dashboard : sig
-  val signal_stale_sec : float
-  val signal_quiet_sec : float
-  val signal_live_sec : float
   val keeper_action_stale_sec : float
   val shell_prewarm_inner_timeout_sec : float
   val shell_prewarm_outer_timeout_sec : float

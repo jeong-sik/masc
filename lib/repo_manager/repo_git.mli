@@ -224,6 +224,11 @@ val branch_list_of_for_each_ref :
     ahead/behind field, or counts without an upstream is an [Error _]; none is
     skipped or read as "in step". *)
 
+(** The [for-each-ref] arguments {!branches_at} runs, after Git's global
+    options, for a caller that runs Git elsewhere and reads the output with
+    {!branch_list_of_for_each_ref}. *)
+val branches_for_each_ref_args : string list
+
 val branches_at :
   ?timeout_sec:float ->
   local_path:string ->
@@ -264,6 +269,9 @@ val worktree_list_of_porcelain :
     records at an empty field. A record without a path, without a checkout
     state, with two states, with an unknown field, or cut short is an
     [Error _]; none is skipped. *)
+
+(** The arguments {!worktrees_at} runs, for {!worktree_list_of_porcelain}. *)
+val worktree_list_args : string list
 
 val worktrees_at :
   ?timeout_sec:float ->

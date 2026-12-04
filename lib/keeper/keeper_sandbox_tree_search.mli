@@ -1,4 +1,5 @@
-(** A Keeper's checkout, listed and searched where it lives (#57136).
+(** A Keeper's checkout, listed, searched and asked read-only Git questions
+    where it lives (#57136).
 
     The host's file finder and content search ask Git about a checkout on
     this host. A microVM or remote_ssh Keeper's checkout is on its endpoint,
@@ -46,6 +47,7 @@ type refusal =
       (** The checkout's [.git] is a link, or neither a directory nor a
           readable gitfile. *)
   | Check_failed  (** Checking the files Git named failed. *)
+  | File_missing  (** A Git question about a file that must exist found none. *)
 
 val exit_of_refusal : refusal -> int
 val refusal_of_exit : int -> refusal option
@@ -139,6 +141,49 @@ val search :
   unit ->
   (found, refusal Keeper_sandbox_tree_read.error) result
 
+(** {1 One read-only Git question}
+
+    The branch list, the worktree list, a file's log, blame and diff: one
+    Git command in the checkout owning a directory, with the environment
+    and switches described at the top, the caller's arguments, and the
+    output bounded. *)
+
+(** What the command is about: the checkout as a whole, or one file in the
+    directory, given to Git as its literal path below the checkout. *)
+type pathspec =
+  | No_path
+  | File of { name : string; must_exist : bool }
+      (** [name] is one path component. With [must_exist], a missing file is
+          {!File_missing} rather than Git's own answer. *)
+
+type git_answer = {
+  git_checkout : string list;  (** The checkout, as physical components under the root. *)
+  git_directory : string list;
+      (** The directory asked about, physical: where a link on the way led. *)
+  git_output : string;  (** Git's standard output, below the bound. *)
+}
+
+(** The [sh] argv that finds the checkout owning [dir] under [root] and runs
+    [git --no-pager --literal-pathspecs -c core.fsmonitor=false] with
+    [args], then [-- <path>] for a {!File}. The output is the checkout's
+    physical path and a NUL, the directory's and a NUL, then Git's standard
+    output, stopped at [max_bytes]. *)
+val git_argv :
+  root:string -> dir:string -> pathspec:pathspec -> max_bytes:int -> string list -> string list
+
+(** Ask Git in the checkout owning [host_path], a directory under the
+    Keeper's playground. Output that reaches [max_bytes] fails: a cut log or
+    diff reads as a complete one. *)
+val git :
+  config:Workspace.config ->
+  meta:Keeper_meta_contract.keeper_meta ->
+  host_path:string ->
+  pathspec:pathspec ->
+  max_bytes:int ->
+  timeout_sec:float ->
+  string list ->
+  (git_answer, refusal Keeper_sandbox_tree_read.error) result
+
 (** A command's run: its exit code (0 or a refusal's) and its output. *)
 type run = string list -> (int * string, refusal Keeper_sandbox_tree_read.error) result
 
@@ -162,4 +207,13 @@ module For_testing : sig
     max_matches:int ->
     max_bytes:int ->
     (found, refusal Keeper_sandbox_tree_read.error) result
+
+  val git_with :
+    run:run ->
+    root:string ->
+    dir:string ->
+    pathspec:pathspec ->
+    max_bytes:int ->
+    string list ->
+    (git_answer, refusal Keeper_sandbox_tree_read.error) result
 end

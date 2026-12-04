@@ -10,10 +10,10 @@ type keeper_tree =
   | Sandbox_tree of string
 
 (** How a request's workspace was resolved. [`Sandbox name] is a Keeper
-    whose tree is in its sandbox: the tree, children, file, files and search
-    routes read it there, git status answers as for a playground (404), the
-    Git routes that read only a host checkout answer 501, and a save is
-    refused. *)
+    whose tree is in its sandbox: the tree, children, file, files, search,
+    branches, worktrees, log, blame and diff routes read it there, git status
+    answers as for a playground (404), the tree carries no diff badges, and a
+    save is refused. *)
 type source =
   [ `Project
   | `Repository of string
@@ -400,6 +400,13 @@ module For_testing_sandbox_git : sig
     checkout:string list ->
     Keeper_sandbox_tree_search.regular_file ->
     string option
+
+  (** A sandbox Git view's file path below its checkout: the directory's
+      physical components past the checkout's, then [file_name]. *)
+  val sandbox_git_rel : Keeper_sandbox_tree_search.git_answer -> string -> string
+
+  (** Git's output as the host runner gives it: lines, empty ones dropped. *)
+  val git_output_lines : string -> string list
 
   (** The finder's answer from a sandbox listing: every file vetted, paths
       relative to [base]. [Error] when the checkout itself names a secret. *)

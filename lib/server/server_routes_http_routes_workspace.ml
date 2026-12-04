@@ -697,6 +697,38 @@ let git_diff_args ~target ~rel =
   | Commit_changes commit ->
       [ "show"; "--format="; "--diff-merges=first-parent"; commit; "--"; rel ]
 
+(* The same comparisons in a Keeper's sandbox checkout, with the switches
+   that keep the checkout's configuration from choosing a program to run.
+   The path goes last, from the sandbox's own pathspec. *)
+let sandbox_git_diff_args = function
+  | Worktree_against base_ref -> [ "diff"; "--no-ext-diff"; "--no-textconv"; base_ref ]
+  | Commit_changes commit ->
+      [ "show"; "--no-ext-diff"; "--no-textconv"; "--no-show-signature"; "--format="
+      ; "--diff-merges=first-parent"; commit ]
+
+(* The diff route's answer from Git's lines, wherever Git ran. *)
+let git_diff_payload diff_lines =
+  match diff_lines with
+  | [] -> Ok (`Assoc [("unified", `List []); ("has_changes", `Bool false)])
+  | _ :: _ ->
+    (match Git_unified_diff.parse diff_lines with
+     | Error detail -> Error detail
+     | Ok rows ->
+       let metadata =
+         match rows with
+         | [] ->
+             Option.to_list
+               (Option.map
+                  (fun change ->
+                    ("no_hunk_change", Git_unified_diff.no_hunk_change_to_json change))
+                  (Git_unified_diff.classify_no_hunk_change diff_lines))
+         | _ :: _ -> []
+       in
+       Ok
+         (`Assoc
+            ([ ("unified", `List (List.map Git_unified_diff.row_to_json rows))
+             ; ("has_changes", `Bool true) ] @ metadata)))
+
 (* --- Recursive file tree --- *)
 
 let file_tree_node ~diff_by_path ~path ~label ~depth ~parent ~has_children =
@@ -830,17 +862,6 @@ let respond_sandbox_unreadable ~site ~path request reqd detail =
     (sanitize_log_value ~max_bytes:read_failure_log_max_bytes detail);
   json_response ~status:`Service_unavailable request reqd
     (json_error "The Keeper's sandbox could not be read")
-
-(* A route that reads only a host tree says so for a Keeper whose tree is in
-   its sandbox, instead of answering about the empty host playground. *)
-let refuse_sandbox_tree ~source name request reqd =
-  json_response_with_source ~status:`Not_implemented ~source request reqd
-    (Server_refusal.json
-       ~code:Server_refusal.Code.(Workspace Workspace_tree_in_sandbox)
-       ~fields:[ "ok", `Bool false ]
-       (Printf.sprintf
-          "Keeper %s keeps its tree in its sandbox, and this view reads only a tree on this host"
-          name))
 
 let sandbox_keeper ~state name =
   let config = Mcp_server.workspace_config state in
@@ -1375,6 +1396,8 @@ type sandbox_read_failure =
   | Sandbox_repository_unavailable
   | Sandbox_no_git
   | Sandbox_keeper_unavailable
+  | Sandbox_file_missing
+  | Sandbox_git_failed of string
   | Sandbox_unreadable of string
 
 (* The catalog's byte bound: a hundred thousand files of a long path each.
@@ -1393,7 +1416,9 @@ let sandbox_failure_of_error = function
      | S.No_repository -> Sandbox_repository_unavailable
      | S.Outside_root -> Sandbox_invalid_path
      | S.Git_missing -> Sandbox_no_git
-     | ( S.Enter_failed | S.Unresolved | S.Root_moved | S.Git_failed | S.Repository_unreadable
+     | S.File_missing -> Sandbox_file_missing
+     | S.Git_failed -> Sandbox_git_failed (S.refusal_to_string S.Git_failed)
+     | ( S.Enter_failed | S.Unresolved | S.Root_moved | S.Repository_unreadable
        | S.Check_failed ) as refusal ->
        Sandbox_unreadable (S.refusal_to_string refusal))
   | Keeper_sandbox_tree_read.Unreadable detail -> Sandbox_unreadable detail
@@ -1487,6 +1512,83 @@ let sandbox_search ~state ~name ~base ~path ~query ~ignore_case =
       | Error error -> Error (sandbox_failure_of_error error)
       | Ok found -> sandbox_search_answer ~base found)
 
+(* --- Git views of a Keeper's sandbox checkout (#57136) --- *)
+
+(* Bounds on Git's output for one view. Reaching one fails the view: a cut
+   list, log or diff would read as a complete one. *)
+let sandbox_git_list_max_bytes = 4 * 1024 * 1024
+let sandbox_git_log_max_bytes = 1024 * 1024
+let sandbox_git_text_max_bytes = 32 * 1024 * 1024
+
+(* Git's lines as the host runner gives them: empty lines dropped. *)
+let git_output_lines output =
+  String.split_on_char '\n' output |> List.filter (fun line -> line <> "")
+
+(* A Git view asked in the sandbox checkout owning [host_dir]. The directory
+   is where a link on the way led; one naming a secret is refused as the
+   host refuses the spelling. *)
+let sandbox_git ~state ~name ~host_dir ~pathspec ~max_bytes args =
+  sandbox_keeper_read ~state ~name (fun ~config ~meta ->
+    match
+      Keeper_sandbox_tree_search.git ~config ~meta ~host_path:host_dir ~pathspec ~max_bytes
+        ~timeout_sec:(sandbox_read_timeout_sec ()) args
+    with
+    | Error error -> Error (sandbox_failure_of_error error)
+    | Ok (answer : Keeper_sandbox_tree_search.git_answer) ->
+      if sandbox_place_shown answer.git_directory then Ok answer else Error Sandbox_invalid_path)
+
+let sandbox_directory ~base path =
+  match resolve_workspace_file base path with
+  | Error _ -> Error Sandbox_invalid_path
+  | Ok directory -> Ok directory.lexical_path
+
+(* A file a view is about: its directory and its name. The root itself
+   names no file. *)
+let sandbox_file ~base path =
+  match resolve_workspace_file base path with
+  | Error _ -> Error Sandbox_invalid_path
+  | Ok file when String.equal file.lexical_path base -> Error Sandbox_invalid_path
+  | Ok file -> Ok (Filename.dirname file.lexical_path, Filename.basename file.lexical_path)
+
+(* The file's path below the checkout, as Git names it: the directory's
+   physical components past the checkout's, then the name. *)
+let sandbox_git_rel (answer : Keeper_sandbox_tree_search.git_answer) file_name =
+  let below = List.filteri (fun index _ -> index >= List.length answer.git_checkout) answer.git_directory in
+  String.concat "/" (below @ [ file_name ])
+
+let sandbox_branches ~state ~name ~base ~path =
+  let ( let* ) = Result.bind in
+  let* host_dir = sandbox_directory ~base path in
+  let* answer =
+    sandbox_git ~state ~name ~host_dir ~pathspec:Keeper_sandbox_tree_search.No_path
+      ~max_bytes:sandbox_git_list_max_bytes Repo_git.branches_for_each_ref_args
+  in
+  match Repo_git.branch_list_of_for_each_ref ~max_entries:branches_max_entries answer.git_output with
+  | Ok branches_list -> Ok { branches_root = String.concat "/" answer.git_checkout; branches_list }
+  | Error detail -> Error (Sandbox_unreadable detail)
+
+let sandbox_worktrees ~state ~name ~base ~path =
+  let ( let* ) = Result.bind in
+  let* host_dir = sandbox_directory ~base path in
+  let* answer =
+    sandbox_git ~state ~name ~host_dir ~pathspec:Keeper_sandbox_tree_search.No_path
+      ~max_bytes:sandbox_git_list_max_bytes Repo_git.worktree_list_args
+  in
+  match Repo_git.worktree_list_of_porcelain ~max_entries:worktrees_max_entries answer.git_output with
+  | Ok worktrees_list -> Ok { worktrees_root = String.concat "/" answer.git_checkout; worktrees_list }
+  | Error detail -> Error (Sandbox_unreadable detail)
+
+(* A view of one file: Git's lines and the file's path below the checkout. *)
+let sandbox_file_view ~state ~name ~base ~path ~must_exist ~max_bytes args =
+  let ( let* ) = Result.bind in
+  let* host_dir, file_name = sandbox_file ~base path in
+  let* answer =
+    sandbox_git ~state ~name ~host_dir
+      ~pathspec:(Keeper_sandbox_tree_search.File { name = file_name; must_exist })
+      ~max_bytes args
+  in
+  Ok (git_output_lines answer.git_output, sandbox_git_rel answer file_name)
+
 let respond_sandbox_failure ~site ~path ~repository_message request reqd = function
   | Sandbox_invalid_path -> json_response ~status:`Bad_request request reqd (json_error "Invalid path")
   | Sandbox_directory_unavailable ->
@@ -1498,10 +1600,14 @@ let respond_sandbox_failure ~site ~path ~repository_message request reqd = funct
       (json_error "The Keeper's sandbox has no git to read its checkout with")
   | Sandbox_keeper_unavailable ->
     json_response ~status:`Not_found request reqd (json_error "The selected workspace is unavailable")
-  | Sandbox_unreadable detail -> respond_sandbox_unreadable ~site ~path request reqd detail
+  | Sandbox_file_missing -> json_response ~status:`Not_found request reqd (json_error "File not found")
+  | Sandbox_git_failed detail | Sandbox_unreadable detail ->
+    respond_sandbox_unreadable ~site ~path request reqd detail
 
 module For_testing_sandbox_git = struct
   let sandbox_vetted = sandbox_vetted
+  let sandbox_git_rel = sandbox_git_rel
+  let git_output_lines = git_output_lines
 
   let catalog_answer ~base catalog =
     Result.map_error (fun _ -> "refused") (sandbox_catalog_answer ~base catalog)
@@ -1653,6 +1759,9 @@ end
    integer, is dropped rather than filled in. The epoch rides out as
    [timestamp_ms] so the TUI can weave commits and recorded keeper edits
    into one timeline without parsing a date string. *)
+(* The format [git_log_row_of_line] reads. *)
+let git_log_pretty = "--pretty=format:%h%x09%at%x09%an%x09%s"
+
 let git_log_row_of_line line =
   match String.split_on_char '\t' line with
   | hash :: at :: author :: subject_first :: subject_rest -> (
@@ -1816,14 +1925,24 @@ let handle_git_branches_get
   | `PlaygroundMissing _ | `KeeperUnknown _ ->
       json_response ~status:`Not_found request reqd
         (json_error "The selected workspace is unavailable")
-  | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
   | `Playground _ -> refuse_keeper_git ~source request reqd
-  | `Project | `Repository _ ->
+  | (`Project | `Repository _ | `Sandbox _) as source ->
       match Uri.get_query_param uri "path" with
       | None ->
           json_response ~status:`Bad_request request reqd
             (json_error "Missing path parameter")
       | Some path ->
+          match source with
+          | `Sandbox name ->
+              (match sandbox_branches ~state ~name ~base ~path with
+               | Ok found ->
+                   json_response_with_source ~status:`OK ~source request reqd
+                     (workspace_branches_json found)
+               | Error failure ->
+                   respond_sandbox_failure ~site:"sandbox_branches" ~path
+                     ~repository_message:"Open a Git repository directory to list branches" request
+                     reqd failure)
+          | (`Project | `Repository _) as source ->
           let result =
             Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
               workspace_branches ~base ~path)
@@ -1856,14 +1975,24 @@ let handle_git_worktrees_get
   | `PlaygroundMissing _ | `KeeperUnknown _ ->
       json_response ~status:`Not_found request reqd
         (json_error "The selected workspace is unavailable")
-  | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
   | `Playground _ -> refuse_keeper_git ~source request reqd
-  | `Project | `Repository _ ->
+  | (`Project | `Repository _ | `Sandbox _) as source ->
       match Uri.get_query_param uri "path" with
       | None ->
           json_response ~status:`Bad_request request reqd
             (json_error "Missing path parameter")
       | Some path ->
+          match source with
+          | `Sandbox name ->
+              (match sandbox_worktrees ~state ~name ~base ~path with
+               | Ok found ->
+                   json_response_with_source ~status:`OK ~source request reqd
+                     (workspace_worktrees_json found)
+               | Error failure ->
+                   respond_sandbox_failure ~site:"sandbox_worktrees" ~path
+                     ~repository_message:"Open a Git repository directory to list worktrees" request
+                     reqd failure)
+          | (`Project | `Repository _) as source ->
           let result =
             Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
               workspace_worktrees ~base ~path)
@@ -2232,9 +2361,8 @@ let handle_git_blame_get
   | `PlaygroundMissing _ | `KeeperUnknown _ ->
     json_response ~status:`Not_found request reqd
       (json_error "The selected workspace is unavailable")
-  | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
   | `Playground _ -> refuse_keeper_git ~source request reqd
-  | `Project | `Repository _ ->
+  | (`Project | `Repository _ | `Sandbox _) as source ->
   let file_path =
     match Uri.get_query_param uri "path" with
     | Some p -> p
@@ -2243,6 +2371,27 @@ let handle_git_blame_get
   if file_path = "" then
     json_response ~status:`Bad_request request reqd (json_error "Missing path parameter")
   else
+    match source with
+    | `Sandbox name ->
+      (match
+         sandbox_file_view ~state ~name ~base ~path:file_path ~must_exist:true
+           ~max_bytes:sandbox_git_text_max_bytes [ "blame"; "--porcelain"; "--no-textconv" ]
+       with
+       | Ok (lines, rel) ->
+         json_response_with_source ~status:`OK ~source request reqd
+           (`List (group_blame_entries rel (parse_blame_porcelain lines)))
+       | Error (Sandbox_git_failed detail) ->
+         (* As on the host: a file Git cannot blame has no attribution. *)
+         observe_workspace_route_failure ~site:"sandbox_blame" ~path:file_path (Failure detail);
+         json_response_with_source ~status:`OK ~source request reqd (`List [])
+       | Error
+           (( Sandbox_invalid_path | Sandbox_directory_unavailable | Sandbox_repository_unavailable
+            | Sandbox_no_git | Sandbox_keeper_unavailable | Sandbox_file_missing
+            | Sandbox_unreadable _ ) as failure) ->
+         respond_sandbox_failure ~site:"sandbox_blame" ~path:file_path
+           ~repository_message:"No git repository under this scope owns that path" request reqd
+           failure)
+    | (`Project | `Repository _) as source ->
     (match resolve_workspace_file base file_path with
      | Error _ ->
        json_response ~status:`Bad_request request reqd (json_error "Invalid path")
@@ -2288,9 +2437,8 @@ let handle_git_log_get
   | `PlaygroundMissing _ | `KeeperUnknown _ ->
     json_response ~status:`Not_found request reqd
       (json_error "The selected workspace is unavailable")
-  | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
   | `Playground _ -> refuse_keeper_git ~source request reqd
-  | `Project | `Repository _ ->
+  | (`Project | `Repository _ | `Sandbox _) as source ->
   let limit =
     match
       Option.bind (Uri.get_query_param uri "limit") int_of_string_opt
@@ -2303,6 +2451,27 @@ let handle_git_log_get
     json_response ~status:`Bad_request request reqd
       (json_error "Missing path parameter")
   | Some p ->
+    match source with
+    | `Sandbox name ->
+      let commits lines = `Assoc [ ("ok", `Bool true); ("commits", `List (List.filter_map git_log_row_of_line lines)) ] in
+      (match
+         sandbox_file_view ~state ~name ~base ~path:p ~must_exist:true
+           ~max_bytes:sandbox_git_log_max_bytes
+           [ "log"; Printf.sprintf "-n%d" limit; "--no-show-signature"; git_log_pretty ]
+       with
+       | Ok (lines, _rel) -> json_response_with_source ~status:`OK ~source request reqd (commits lines)
+       | Error (Sandbox_git_failed detail) ->
+         (* As on the host: a log Git cannot read has no commits. *)
+         observe_workspace_route_failure ~site:"sandbox_log" ~path:p (Failure detail);
+         json_response_with_source ~status:`OK ~source request reqd (commits [])
+       | Error
+           (( Sandbox_invalid_path | Sandbox_directory_unavailable | Sandbox_repository_unavailable
+            | Sandbox_no_git | Sandbox_keeper_unavailable | Sandbox_file_missing
+            | Sandbox_unreadable _ ) as failure) ->
+         respond_sandbox_failure ~site:"sandbox_log" ~path:p
+           ~repository_message:"No git repository under this scope owns that path" request reqd
+           failure)
+    | (`Project | `Repository _) as source ->
     (match resolve_workspace_file base p with
      | Error _ ->
        json_response ~status:`Bad_request request reqd
@@ -2332,7 +2501,7 @@ let handle_git_log_get
                      git_run_lines ~cwd:repo_root
                        [ "log"
                        ; Printf.sprintf "-n%d" limit
-                       ; "--pretty=format:%h%x09%at%x09%an%x09%s"
+                       ; git_log_pretty
                        ; "--"
                        ; rel
                        ]
@@ -2358,9 +2527,8 @@ let handle_git_diff_get
   | `PlaygroundMissing _ | `KeeperUnknown _ ->
     json_response ~status:`Not_found request reqd
       (json_error "The selected workspace is unavailable")
-  | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
   | `Playground _ -> refuse_keeper_git ~source request reqd
-  | `Project | `Repository _ ->
+  | (`Project | `Repository _ | `Sandbox _) as source ->
   let file_path =
     match Uri.get_query_param uri "path" with
     | Some p -> p
@@ -2377,6 +2545,29 @@ let handle_git_diff_get
     | Error message ->
       json_response ~status:`Bad_request request reqd (json_error message)
     | Ok target ->
+    match source with
+    | `Sandbox name ->
+      (match
+         sandbox_file_view ~state ~name ~base ~path:file_path ~must_exist:false
+           ~max_bytes:sandbox_git_text_max_bytes (sandbox_git_diff_args target)
+       with
+       | Ok (lines, rel) ->
+         (match git_diff_payload lines with
+          | Ok payload -> json_response_with_source ~status:`OK ~source request reqd payload
+          | Error detail ->
+            observe_workspace_route_failure ~site:"git_diff_parse" ~path:rel (Failure detail);
+            json_response ~status:`Bad_request request reqd (json_error "git diff failed"))
+       | Error (Sandbox_git_failed detail) ->
+         observe_workspace_route_failure ~site:"sandbox_diff" ~path:file_path (Failure detail);
+         json_response ~status:`Bad_request request reqd (json_error "git diff failed")
+       | Error
+           (( Sandbox_invalid_path | Sandbox_directory_unavailable | Sandbox_repository_unavailable
+            | Sandbox_no_git | Sandbox_keeper_unavailable | Sandbox_file_missing
+            | Sandbox_unreadable _ ) as failure) ->
+         respond_sandbox_failure ~site:"sandbox_diff" ~path:file_path
+           ~repository_message:"No git repository under this scope owns that path" request reqd
+           failure)
+    | (`Project | `Repository _) as source ->
     (match resolve_workspace_file base file_path with
      | Error _ ->
        json_response ~status:`Bad_request request reqd (json_error "Invalid path")
@@ -2412,28 +2603,13 @@ let handle_git_diff_get
                        ~site:"git_run" ~path:rel
                        (Failure "git diff failed");
                      raise Git_diff_failed
-                   | Ok [] ->
-                     `Assoc [("unified", `List []); ("has_changes", `Bool false)]
                    | Ok diff_lines ->
-                     (match Git_unified_diff.parse diff_lines with
+                     (match git_diff_payload diff_lines with
+                      | Ok payload -> payload
                       | Error detail ->
                         observe_workspace_route_failure
                           ~site:"git_diff_parse" ~path:rel (Failure detail);
-                        raise Git_diff_failed
-                      | Ok rows ->
-                        let metadata =
-                          match rows with
-                          | [] ->
-                              Option.to_list
-                                (Option.map
-                                   (fun change ->
-                                     ("no_hunk_change", Git_unified_diff.no_hunk_change_to_json change))
-                                   (Git_unified_diff.classify_no_hunk_change diff_lines))
-                          | _ :: _ -> []
-                        in
-                        `Assoc
-                          ([ ("unified", `List (List.map Git_unified_diff.row_to_json rows))
-                           ; ("has_changes", `Bool true) ] @ metadata)))))
+                        raise Git_diff_failed))))
          with
          | Git_diff_failed -> Error ()
        in

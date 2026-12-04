@@ -1190,6 +1190,129 @@ let test_a_worktree_gitfile_is_read () =
         Alcotest.(check (list string)) "and searched" [ "wt-1/sub/b.ml" ]
           (List.map fst (search_rows ~root (Filename.concat worktree "sub") "alpha"))))
 
+(* --- Git views in a sandbox checkout --- *)
+
+let git_question ~run ?(pathspec = S.No_path) ?(max_bytes = 8) args =
+  S.For_testing.git_with ~run ~root:"/r" ~dir:"/r/repo/sub" ~pathspec ~max_bytes args
+
+(* The script's operands are positional, in the order it reads them. *)
+let test_git_question_argv () =
+  match
+    S.git_argv ~root:"/r" ~dir:"/r/d" ~pathspec:(S.File { name = "a.ml"; must_exist = true })
+      ~max_bytes:5 [ "log"; "-n1" ]
+  with
+  | "sh" :: "-c" :: _script :: rest ->
+    Alcotest.(check (list string)) "root, dir, bound, mode, name, must, then Git's own"
+      [ "sh"; "/r"; "/r/d"; "5"; "file"; "a.ml"; "1"; "log"; "-n1" ] rest;
+    (match S.git_argv ~root:"/r" ~dir:"/r" ~pathspec:S.No_path ~max_bytes:5 [ "worktree" ] with
+     | "sh" :: "-c" :: _ :: whole ->
+       Alcotest.(check (list string)) "no file" [ "sh"; "/r"; "/r"; "5"; "none"; ""; "0"; "worktree" ] whole
+     | _ -> Alcotest.fail "argv shape")
+  | _ -> Alcotest.fail "argv shape"
+
+let test_git_question_bound_and_refusals () =
+  let named = "/r/repo\000/r/repo/sub\000" in
+  unreadable "output at its bound with exit 0"
+    (git_question ~run:(canned [ 0, named ^ String.make 8 'x' ]) []);
+  unreadable "output at its bound, git cut short by it"
+    (git_question ~run:(canned [ 11, named ^ String.make 8 'x' ]) []);
+  failed_with "git failing short of the bound" S.Git_failed
+    (git_question ~run:(canned [ 11, named ^ "x" ]) []);
+  failed_with "a file that must exist and does not" S.File_missing
+    (git_question ~run:(canned [ 14, named ]) []);
+  failed_with "no repository" S.No_repository (git_question ~run:(canned [ 10, "" ]) []);
+  unreadable "exit 0 without the directory" (git_question ~run:(canned [ 0, "/r/repo\000" ]) []);
+  unreadable "a directory outside the root"
+    (git_question ~run:(canned [ 0, "/r/repo\000/elsewhere\000out" ]) [])
+
+let test_git_question_names_the_places () =
+  match git_question ~run:(canned [ 0, "/r/repo\000/r/repo/sub\000a\n\nb\n" ]) ~max_bytes:100 [] with
+  | Error _ -> Alcotest.fail "the canned answer should read"
+  | Ok answer ->
+    Alcotest.(check (list string)) "the checkout" [ "repo" ] answer.git_checkout;
+    Alcotest.(check (list string)) "the directory" [ "repo"; "sub" ] answer.git_directory;
+    Alcotest.(check string) "Git's output as it came" "a\n\nb\n" answer.git_output;
+    Alcotest.(check string) "a file's path below its checkout" "sub/a.ml"
+      (W.For_testing_sandbox_git.sandbox_git_rel answer "a.ml");
+    Alcotest.(check (list string)) "lines as the host runner gives them" [ "a"; "b" ]
+      (W.For_testing_sandbox_git.git_output_lines answer.git_output)
+
+let git_view ~root ~dir ?(pathspec = S.No_path) ?(max_bytes = 1_000_000) args =
+  S.For_testing.git_with ~run:local_run ~root ~dir ~pathspec ~max_bytes args
+
+let viewed what = function
+  | Ok (answer : S.git_answer) -> answer
+  | Error (Masc.Keeper_sandbox_tree_read.Refused refusal) ->
+    Alcotest.fail (what ^ ": refused: " ^ S.refusal_to_string refusal)
+  | Error (Masc.Keeper_sandbox_tree_read.Unreadable detail) -> Alcotest.fail (what ^ ": " ^ detail)
+
+(* The host's commands, run as the sandbox runs them, read by the host's
+   readers. *)
+let test_git_views_on_a_checkout () =
+  with_git_fixture (fun ~root ~repo ~outside:_ ->
+    git_in repo [ "commit"; "-q"; "--no-verify"; "-m"; "first" ];
+    Out_channel.with_open_bin (Filename.concat repo "sub/b.ml") (fun oc ->
+      output_string oc "let beta = alpha + 1\n");
+    let sub = Filename.concat repo "sub" in
+    let file = S.File { name = "b.ml"; must_exist = true } in
+    let branches = viewed "branches" (git_view ~root ~dir:repo Repo_git.branches_for_each_ref_args) in
+    (match Repo_git.branch_list_of_for_each_ref ~max_entries:10 branches.git_output with
+     | Ok list ->
+       Alcotest.(check (list bool)) "one branch, checked out" [ true ]
+         (List.map (fun (entry : Repo_git.branch_entry) -> entry.be_current) list.bl_entries)
+     | Error detail -> Alcotest.fail detail);
+    let worktrees = viewed "worktrees" (git_view ~root ~dir:sub Repo_git.worktree_list_args) in
+    (match Repo_git.worktree_list_of_porcelain ~max_entries:10 worktrees.git_output with
+     | Ok list -> Alcotest.(check int) "the main worktree" 1 (List.length list.wl_entries)
+     | Error detail -> Alcotest.fail detail);
+    let log =
+      viewed "log"
+        (git_view ~root ~dir:sub ~pathspec:file
+           [ "log"; "-n5"; "--no-show-signature"; "--pretty=format:%h%x09%at%x09%an%x09%s" ])
+    in
+    Alcotest.(check int) "the file's one commit" 1
+      (List.length
+         (List.filter_map W.For_testing_log.git_log_row_of_line
+            (W.For_testing_sandbox_git.git_output_lines log.git_output)));
+    let blame = viewed "blame" (git_view ~root ~dir:sub ~pathspec:file [ "blame"; "--porcelain"; "--no-textconv" ]) in
+    Alcotest.(check string) "the path below the checkout" "sub/b.ml"
+      (W.For_testing_sandbox_git.sandbox_git_rel blame "b.ml");
+    Alcotest.(check int) "its one line attributed" 1
+      (List.length (B.parse_blame_porcelain (W.For_testing_sandbox_git.git_output_lines blame.git_output)));
+    let diff =
+      viewed "diff"
+        (git_view ~root ~dir:sub ~pathspec:(S.File { name = "b.ml"; must_exist = false })
+           [ "diff"; "--no-ext-diff"; "--no-textconv"; "HEAD" ])
+    in
+    Alcotest.(check bool) "the work tree's change" true (contains "+let beta = alpha + 1" diff.git_output);
+    unreadable "a blame past its bound"
+      (git_view ~root ~dir:sub ~pathspec:file ~max_bytes:10 [ "blame"; "--porcelain"; "--no-textconv" ]);
+    failed_with "a file that is not there" S.File_missing
+      (git_view ~root ~dir:sub ~pathspec:(S.File { name = "gone.ml"; must_exist = true }) [ "log" ]);
+    failed_with "blame of an untracked file" S.Git_failed
+      (git_view ~root ~dir:repo ~pathspec:(S.File { name = "untracked.txt"; must_exist = true })
+         [ "blame"; "--porcelain"; "--no-textconv" ]);
+    failed_with "no repository under the root" S.No_repository
+      (git_view ~root ~dir:(Filename.concat root "plain") Repo_git.worktree_list_args))
+
+(* A directory reached through a link names where it led, for the routes
+   to refuse a secret as they refuse its spelling. *)
+let test_a_git_view_names_where_a_link_led () =
+  with_git_fixture (fun ~root ~repo ~outside:_ ->
+    git_in repo [ "commit"; "-q"; "--no-verify"; "-m"; "first" ];
+    let keys = Filename.concat repo "keys" in
+    Unix.symlink ".ssh" keys;
+    Fun.protect
+      ~finally:(fun () -> try Unix.unlink keys with Unix.Unix_error _ -> ())
+      (fun () ->
+        let answer =
+          viewed "log through a link"
+            (git_view ~root ~dir:keys ~pathspec:(S.File { name = "id"; must_exist = true }) [ "log"; "-n1" ])
+        in
+        Alcotest.(check (list string)) "the directory it reached" [ "repo"; ".ssh" ] answer.git_directory;
+        Alcotest.(check bool) "which the routes refuse" false
+          (W.For_testing_sandbox.sandbox_place_shown answer.git_directory)))
+
 let () =
   Alcotest.run "workspace_routes_keeper"
     [ ( "classify_keeper_query"
@@ -1328,5 +1451,14 @@ let () =
         ; Alcotest.test_case "a directory link out is not shown" `Quick
             test_a_directory_link_out_is_not_shown
         ; Alcotest.test_case "a worktree gitfile is read" `Quick test_a_worktree_gitfile_is_read
+        ] )
+    ; ( "sandbox_git_views"
+      , [ Alcotest.test_case "the script's operands" `Quick test_git_question_argv
+        ; Alcotest.test_case "the bound and the refusals" `Quick test_git_question_bound_and_refusals
+        ; Alcotest.test_case "the places it names" `Quick test_git_question_names_the_places
+        ; Alcotest.test_case "branches, worktrees, log, blame and diff on a checkout" `Quick
+            test_git_views_on_a_checkout
+        ; Alcotest.test_case "a view names where a link led" `Quick
+            test_a_git_view_names_where_a_link_led
         ] )
     ]

@@ -202,7 +202,8 @@ val handle
     [host] is the caller's answer from
     {!Runtime_account_access.authorize_host_for} [Web_search]: a keyed
     provider sends only with [Ok]. An answer kept in the cache is served
-    only to a caller with the same answer.
+    only to a caller with the same answer, and a refused caller only an
+    answer kept for the same refusal.
     Required: [query] (string).  Optional: [limit] (int,
     clamped to [\[1, 10\]], default 5).
     [Tool_misc_web_enrichment.handle] also accepts [includeContent=true] to

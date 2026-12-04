@@ -1044,14 +1044,14 @@ let test_multi_account () =
           (match systemone_cloud (Masc.Lane_addon_sources.Keeper op_keeper_name) with
            | Error message ->
              Alcotest.(check bool)
-               "the cloud backend of SystemOne is not refused to an Operator Keeper"
-               false
-               (List.mem
+               "the cloud backend of SystemOne stops at its address for an Operator Keeper"
+               true
+               (String.equal
                   message
-                  [ systemone_refusal
-                  ; Access.refusal_to_string (Access.No_operator_keeper op_keeper_name)
-                  ; "cloud backend needs " ^ Systemone.cloud_key_env ^ " in the environment"
-                  ])
+                  "no runtime configuration is loaded, so no Ollama address is known"
+                || String.starts_with
+                     ~prefix:"runtime.toml declares no [providers.ollama_cloud]"
+                     message)
            | Ok (_ : Yojson.Safe.t) ->
              Alcotest.fail "the cloud backend of SystemOne answered without an address");
           let voice_endpoint =

@@ -815,12 +815,14 @@ let fetch_provider ~host ~query ~limit provider =
 
 (* An answer asked with the keys of the host is not an answer for a caller
    refused them, nor the other way round: the keyed providers of the plan
-   answered for one and failed for the other. *)
+   answered for one and failed for the other. A refused answer keeps its
+   refusal among the provider errors, and a refusal can name the caller's
+   Keeper, so each refusal has its own entries. *)
 let cache_key ~host ~query ~limit =
   let keys_of_host =
     match (host : (Runtime_account_access.host_account, Runtime_account_access.refusal) result) with
     | Ok (_ : Runtime_account_access.host_account) -> "host-keys"
-    | Error (_ : Runtime_account_access.refusal) -> "no-host-keys"
+    | Error refusal -> "refused:" ^ Runtime_account_access.refusal_to_string refusal
   in
   String.concat "|"
     [ query; Int.to_string limit; String.concat "," (provider_plan ()); keys_of_host ]

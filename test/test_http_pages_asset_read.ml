@@ -130,7 +130,7 @@ let http2_dashboard_asset_response path =
   Eio.Switch.run @@ fun sw ->
   let ledger =
     Masc.Http_h2_response_ledger.create
-      ~max_pending_bytes:H2_response_limits.default_max_pending_bytes
+      ~max_pending_bytes:(H2_response_limits.max_pending_bytes ())
   in
   Masc.Http_h2_response_ledger.with_request ledger ~sw @@ fun () ->
   let router =

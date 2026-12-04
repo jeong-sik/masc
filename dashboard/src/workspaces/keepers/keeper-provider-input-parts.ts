@@ -1,5 +1,5 @@
 import { html } from 'htm/preact'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { ProviderInputMessageOrigin, ProviderInputPart, ProviderInputSnapshot, ReplyProviderInputPart } from '../../api/dashboard-provider-input'
 import { fetchKeeperProviderInputPartApi, fetchKeeperReplyEvidencePartApi } from './keepers-api'
 import { KeeperInputPartContent } from './keeper-input-part-content'
@@ -48,7 +48,7 @@ function RawSystemContext({ state, onRead }: { readonly state: PartText | undefi
   `
 }
 
-function partLabel(part: ProviderInputPart): string {
+export function providerInputPartLabel(part: ProviderInputPart): string {
   switch (part.kind) {
     case 'system_prompt':
       return '시스템 프롬프트'
@@ -67,24 +67,28 @@ function partLabel(part: ProviderInputPart): string {
   }
 }
 
-type WireMessageRow = { readonly number: number; readonly parts: readonly ProviderInputPart[] }
+export type WireMessageRow = {
+  readonly number: number
+  readonly parts: readonly Extract<ProviderInputPart, { kind: 'message' }>[]
+}
 
-function wireRowsByPart({ parts, wireMessageRows }: ProviderInputSnapshot): ReadonlyMap<number, WireMessageRow> | undefined {
+export function recordedWireMessages({ parts, wireMessageRows }: ProviderInputSnapshot) {
   if (wireMessageRows === undefined) return undefined
   const messages = parts.filter((part) => part.kind === 'message')
   const byPart = new Map<number, WireMessageRow>()
-  wireMessageRows.forEach((sourceIndexes, rowIndex) => {
-    const sources = sourceIndexes.map((index) => messages[index]!)
-    const row = { number: rowIndex + 1, parts: sources }
-    for (const part of sources) byPart.set(part.index, row)
+  const rows = wireMessageRows.map((indexes, rowIndex): WireMessageRow => {
+    const row = { number: rowIndex + 1, parts: indexes.map((index) => messages[index]!) }
+    for (const part of row.parts) byPart.set(part.index, row)
+    return row
   })
-  return byPart
+  return { rows, byPart, omitted: messages.length - byPart.size }
 }
 
-function WireMessagePlacement({ row, index, onOpenInput }: {
+function WireMessagePlacement({ row, index, onOpenInput, onOpenRow }: {
   readonly row: WireMessageRow | null | undefined
   readonly index: number
   readonly onOpenInput: (index: number) => void
+  readonly onOpenRow?: (rowNumber: number, partIndex: number) => void
 }) {
   return html`
     <div class="kpt-wire-placement">
@@ -93,7 +97,10 @@ function WireMessagePlacement({ row, index, onOpenInput }: {
         : row === null ? html`<span>요청 메시지에 포함되지 않음</span>`
         : html`
           <div class="kpt-wire-row">
-            <span class="kpt-wire-row-number tnum">요청 메시지 ${String(row.number).padStart(2, '0')}</span>
+            ${onOpenRow ? html`
+              <button type="button" class="kp-reply-evidence-position tnum"
+                onClick=${() => onOpenRow(row.number, index)}>요청 메시지 ${String(row.number).padStart(2, '0')}에서 보기</button>
+            ` : html`<span class="kpt-wire-row-number tnum">요청 메시지 ${String(row.number).padStart(2, '0')}</span>`}
             ${row.parts.length === 1 ? html`<span>이 입력만 포함</span>` : html`
               <span class="kpt-wire-row-sources">
                 <span>다른 입력과 합쳐짐</span>
@@ -101,7 +108,7 @@ function WireMessagePlacement({ row, index, onOpenInput }: {
                   const label = `입력 ${String(part.index + 1).padStart(2, '0')}`
                   return html`
                     <button type="button" key=${part.index} class="kp-reply-evidence-position tnum"
-                      aria-label=${`${label} · ${partLabel(part)} 열기`}
+                      aria-label=${`${label} · ${providerInputPartLabel(part)} 열기`}
                       onClick=${() => onOpenInput(part.index)}>${label}</button>
                   `
                 })}
@@ -113,7 +120,10 @@ function WireMessagePlacement({ row, index, onOpenInput }: {
   `
 }
 
-export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, replyId, onOpenSourceTurn, onOpenMemory, onOpenInput, focusedIndex }: {
+export function KeeperProviderInputParts({
+  snapshot, showReplyEvidence = false, replyId, onOpenSourceTurn, onOpenMemory, onOpenInput,
+  focusedIndex, wireRows, onOpenWireRow,
+}: {
   readonly snapshot: ProviderInputSnapshot
   readonly showReplyEvidence?: boolean
   readonly replyId?: string
@@ -121,6 +131,8 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
   readonly onOpenMemory?: (index: number) => void
   readonly onOpenInput?: (index: number) => void
   readonly focusedIndex?: number
+  readonly wireRows?: ReadonlyMap<number, WireMessageRow>
+  readonly onOpenWireRow?: (rowNumber: number, partIndex: number) => void
 }) {
   const inFlight = useRef(new Map<number, AbortController>())
   const focusedSummary = useRef<HTMLElement>(null)
@@ -131,7 +143,6 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
     : undefined
   const automaticMemory = capturedReply ? snapshot.automaticMemoryDigest : null
   const automaticWorld = capturedReply ? snapshot.automaticWorldRecall : null
-  const wireRows = useMemo(() => replyId === undefined ? undefined : wireRowsByPart(snapshot), [replyId, snapshot])
   useEffect(() => () => {
     for (const controller of inFlight.current.values()) controller.abort()
   }, [])
@@ -168,6 +179,7 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
         const state = texts.get(part.index)
         const includesAutomaticMemory = automaticMemory?.partIndex === part.index
         const includesAutomaticWorld = automaticWorld?.partIndex === part.index
+        const messageOmitted = wireRows !== undefined && !wireRows.has(part.index)
         const openReply = openPartIndices.has(part.index) ? capturedReply : undefined
         const readPart = () => void loadPart(part)
         return html`
@@ -193,7 +205,7 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
                 <span class="tnum kpt-provider-part-index" aria-hidden="true">${String(part.index + 1).padStart(2, '0')}</span>
                 <span class="kpt-provider-part-label">
                   ${includesAutomaticWorld ? '월드 메모리가 포함된 시스템 컨텍스트'
-                    : includesAutomaticMemory ? '자동 기억이 포함된 컨텍스트' : partLabel(part)}
+                    : includesAutomaticMemory ? '자동 기억이 포함된 컨텍스트' : providerInputPartLabel(part)}
                   ${includesAutomaticWorld && html`
                     <span class="kpt-provider-part-memory tnum">${automaticWorld.facts.length}개</span>
                   `}
@@ -209,9 +221,9 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
               </summary>
               ${openReply && replyId !== undefined && onOpenInput && part.kind === 'message' && html`
                 <${WireMessagePlacement} row=${wireRows === undefined ? undefined : wireRows.get(part.index) ?? null}
-                  index=${part.index} onOpenInput=${onOpenInput} />
+                  index=${part.index} onOpenInput=${onOpenInput} onOpenRow=${onOpenWireRow} />
               `}
-              ${openReply && (includesAutomaticWorld || includesAutomaticMemory) && onOpenMemory && html`
+              ${openReply && !messageOmitted && (includesAutomaticWorld || includesAutomaticMemory) && onOpenMemory && html`
                 <button type="button" class="kp-reply-evidence-position" onClick=${() => onOpenMemory(part.index)}>
                   <span aria-hidden="true">↖</span>
                   ${includesAutomaticWorld ? '답변 당시 월드 메모리 보기' : '자동 기억 형성 보기'}

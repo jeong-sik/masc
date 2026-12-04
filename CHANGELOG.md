@@ -1,5 +1,62 @@
 ## [Unreleased]
 
+## [0.83.29] - 2026-12-04
+
+### Added
+
+- In the TUI account overlay (`@`), an admin's `u` on an operator account opens the setup API key form with the account's provider filled in and posts the key to `/api/v1/setup/credential`; the form returns to the overlay, and a saved key rereads the operator accounts. A login account opens no form (#56835).
+- In the TUI account overlay (`@`), an admin's `o` on an operator account starts the operator's login through `/api/v1/setup/host-accounts/login` for the setup integration that configures the account's runtimes; the login's `e`/`x`/`L` and status polls go to the same route, and a finished operator login rereads the operator accounts (#56871).
+- In the TUI account overlay (`@`), an admin's `d` on an operator sign-in account shows what removing it changes in runtime.toml (or why the server refuses), and a second `d` removes it through `/api/v1/setup/accounts/remove` at the revision that preview was read at (#56922).
+- `Checkpoint_objects.content_digest_onto` gives a checkpoint's content digest from a load or save proof, encoding only the messages after the proven ones; a proof carries the chain over its messages. (#56940)
+- A workspace can grant one provider send per call ID to specifically delegated services. A separate commit witness catches single-file rollback, and the local operator can inspect outstanding calls after a restart (#57039).
+- Exact run details retain the usage reported by each HTTP provider attempt, including candidates whose output failed validation. Earlier attempts with no recorded usage remain unreported (#57048).
+- Exact run details in the Dashboard show the input and output tokens reported across observed HTTP generation attempts, how many reported usage, and the selected response’s own usage when needed (#57050).
+- Native Ollama generation can require a fresh shared-account grant for each synchronous, streaming and Exact HTTP request. A decoded terminal response carries its own settlement evidence (#57058).
+- Native Ollama providers can coordinate their named account across MASC hosts using a delegated HTTPS authority. Workers retain terminal evidence locally until settlement is confirmed and keep uncertain calls outstanding after reconnects (#57059).
+- Keeper Read can return the whole-file digest and workspace-relative path alongside a line window for a version-checked memory write. (#57078).
+
+### Changed
+
+- The source-memory coding case now joins the admitted Keeper’s file observation and guarded write to the final stored revision. (#57079).
+
+### Fixed
+
+- A TUI operator login refused with 403 no longer marks the person's own provider accounts as forbidden (#56871).
+- The Keeper artifact transfer tool now describes the sandbox-relative paths that export and materialize accept (#56980).
+- Native Ollama delivers synchronous text and tool calls only after one boolean `done: true`. An unfinished or malformed frame reports a parser failure, and an explicit provider error retains its own diagnostic (#57044).
+- Show the workspace loading status while the Goals tab opens and expose retry if the tab cannot load. (#57054)
+- Foreground OpenAI Responses calls reject pending or mismatched responses. Named host accounts can settle shared generation slots using identified terminal responses and matching stream events (#57068).
+- The source-bound memory coding case now grades the remembered TOML setting against the unchanged case file and its recorded digest (#57071).
+- Keeper memory search now returns the verified file path with its digest, so identical files remain distinguishable. (#57076).
+- Keeper memory writes can require the file digest observed when a claim was formed. A changed file leaves current memory and pending invalidations intact. (#57077).
+- A Keeper lane no longer runs a second turn for a Board post or comment its queue already took. The write hook and the lane's cursor read both queue Board events, and queue admission only held back the second copy while the first row was still pending. The cursor read now asks an in-memory record of the events the queue accepted before it queues one, and the record is dropped when the cursor reaches the event. A Board row an operator cancelled or transferred is no longer queued again by the cursor read (#57097).
+- Dashboard Goals now show committed changes to linked Tasks on the first refresh after the server announces the change. (#57098)
+
+### Performance
+
+- A Keeper turn's exact checkpoint snapshot is digested from the proof its load for a save or last save kept, so it encodes only the turn's new messages instead of the whole history. (#56941)
+- Release in-flight Keeper portraits when their last Dashboard reader leaves, so opening Work can use the connection for its Tasks. (#57049)
+- Start loading the selected Work tab alongside its Dashboard workspace so Tasks can begin reading before the Goals editor finishes loading. (#57053)
+- Pulse reads Goal and Task records, Keeper metadata and pending approvals to show counts and attribution. It skips Goal event, verification, measurement and criterion-review ledgers, Keeper execution receipts and runtime trust snapshots. Its response omits procedures and individual Task details. (#57055)
+- Keeper metadata reads reuse the resolved file path, saving a directory check for each named Keeper in fleet and Goal reads. (#57063)
+- Work's Goals tab reads linked Tasks, activity, verification and the current criterion verdict in a compact response. Review tool records and lifecycle timelines stay available in the full Goal tree. (#57073)
+- When keyboard navigation selects a different task in the TUI's Work Tasks tab, the selected row and its details update as soon as the terminal can accept output after the input batch. (#57075)
+- Repeated reads of an unchanged Goal criterion review ledger reuse its validated records when the file contains valid UTF-8. Work Goals and TUI Planning still read the current primary file and report any UTF-8 repairs on each read. (#57083)
+- The Dashboard starts loading Goals and their verification requests as soon as the authorized Work tab mounts, shortening the wait for its first row. (#57086)
+
+### Internal
+
+- Remove the dashboard's SSE message parser (`parseSSEMessage` in `schemas/sse.ts`) and the four modules only it imported. Neither dashboard entry reached them; tests were their only callers. The Keeper chat stream decoder stays, and the tests that asserted its frame validation through the parser now call it directly (#57041).
+- Remove `Dashboard_briefing`, `Dashboard_briefing_assembly` and `Dashboard_briefing_agents`. Nothing in `lib` or `bin` reached them after the briefing route, the mission code and the alias were removed; a test file was their only caller. Its tests of the execution render stay (#57042).
+- Move the TUI's `suffix_within_width` from `overlays.ml` into `Grapheme`, beside `truncate_to_width`. The settings overlay and the incident drawer both call it, and it has to sit below both before the settings overlay can move to its own module. The body is unchanged; `Grapheme`'s test now calls it directly (#57047).
+- Move the TUI settings overlay out of `overlays.ml` into its own module, `overlay_settings.ml`: 26 top-level items, 1,898 lines, bodies unchanged. `overlays.ml` goes from 6,664 to 4,767 lines and its dispatcher calls `Overlay_settings.render_settings`. `Overlays.settings_form_of_model` leaves the interface; nothing outside the file called it. A comment pair in `update_input.ml` and a line in the config field kind RFC now name the new file (#57057).
+- Remove the operator digest observer registration and the two JSON facades (`operator_snapshot_json`, `operator_digest_json`) from `Dashboard_projection_cache`. The briefing surface removed in #57042 was their only reader; `Operator_tool` and two tests still registered an observer nobody read (#57064).
+- Remove the dashboard's old route table (`config/navigation.ts`, `config/connector-ids.ts`, their tests) and the `RouteState`/`VALID_TABS`/`TabId` declarations in `types/sse.ts`. Routing has lived in `routes/router.ts` since the 2026-11-24 conversion and nothing imported the old table (#57066).
+- Remove three Keeper helpers that nothing calls since the briefing surface was removed in #57042: `Keeper_tools_agent_core.tool_usage_for_keeper`, `Keeper_registry_lookup.tool_usage_of_by_name`, and `Keeper_runtime.autoboot_exclusion_reason_opt_to_yojson`. Comments in `Keeper_registry` that named those and other absent functions now name the ones that exist (#57069).
+- Remove the `Dashboard_utils` values nothing reads since the briefing surface was removed in #57042 (the health level wrappers, `status_rank`, and five small helpers), together with `Types_core.agent_status_rank` and `all_agent_statuses`, which only fed that ranker. The two tests that asserted only those values go with them, and comments that named the removed functions are corrected (#57072).
+- Remove `Dashboard_projection_cache.get_or_compute_snapshot_json` and `get_or_compute_digest_json`, which only tests called, with their TTL constants and key helpers. `invalidate_snapshot_json` no longer drops the `snapshot:`, `digest:` and `operator_snapshot:` cache prefixes, which nothing fills now; it still advances the publication generation and calls the registered observer. Tests that counted cache recomputation to observe an invalidation compare the generation before and after the mutation instead (#57084).
+- Removed the keeper-observation projection arms for two snapshot keys that no code produces (`keeper_briefs`, `operator_targets`), and the type comment that named one of them as a source. (#57105)
+
 ## [0.83.28] - 2026-12-03
 
 ### Upgrade notes

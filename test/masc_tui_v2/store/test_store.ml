@@ -8023,9 +8023,7 @@ let test_keepers_views_request_active_schedules () =
                {
                  cursor = Some 1;
                  decoded =
-                   Wire_observer.Event
-                     (Wire_observer.Dataset_changed
-                        Wire_observer.Dataset_scheduled_automation);
+                   Wire_observer.Event Wire_observer.Schedule_store_changed;
                };
          })
   in
@@ -9522,7 +9520,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
        (Knowledge_store.keeper_memory_activity_for ~keeper:"alpha"
           m_health_err.knowledge));
 
-  (* 4. SSE invalidation: Keeper_memory_journal_appended & Dataset_memory_health refetch scoped keeper *)
+  (* 4. SSE invalidation: Keeper_memory_journal_appended & a memory_health notice refetch scoped keeper *)
   let m_sse1, cmds_sse1 =
     Update.step ~now:t0 m_loaded
       (Msg.Sse_event
@@ -10027,11 +10025,11 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
                  decoded =
                    Wire_observer.Event
                      (Wire_observer.Dataset_changed
-                        (Wire_observer.Dataset_memory_health (Some "other")));
+                        { dataset = `Memory_health; keeper = Some "other" });
                };
          })
   in
-  Alcotest.(check bool) "other-keeper Dataset_memory_health keeps alpha facts fresh" false
+  Alcotest.(check bool) "other-keeper memory_health notice keeps alpha facts fresh" false
     (Observed.is_stale
        (Knowledge_store.keeper_memory_facts_for ~keeper:"alpha"
           m_sse_other_health.knowledge));
@@ -10421,7 +10419,7 @@ let test_sandbox_probe_reopens_named_absence () =
     (named_requests unrelated_cmds);
   Alcotest.(check bool) "another keeper leaves alpha's absence intact" true
     (Infra_store.keeper_sandbox_for ~keeper:"alpha" unchanged.infra = Observed.absent);
-  let probe = Wire_observer.Dataset_changed Wire_observer.Dataset_infra_sandboxes in
+  let probe = Wire_observer.Tui_dataset_changed Wire_observer.Tui_infra_sandboxes in
   let pending, first = observe t1 unchanged probe in
   Alcotest.(check (list string)) "sandbox probe rereads the visible keeper" [ "alpha" ]
     (named_requests first);
@@ -10488,7 +10486,7 @@ let test_sandbox_infra_probe_reads_selected_detail_with_fleet () =
         { cursor = None;
           decoded =
             Wire_observer.Event
-              (Wire_observer.Dataset_changed Wire_observer.Dataset_infra_sandboxes) }
+              (Wire_observer.Tui_dataset_changed Wire_observer.Tui_infra_sandboxes) }
     in
     Update.step ~now m (Msg.Sse_event { epoch = m.epoch; event })
   in
@@ -11729,7 +11727,7 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   Alcotest.(check bool) "decoded server pixels reach the selected wardrobe" true
     (shows visible = Some Work_store.{edition; pixels});
   let refreshed, reads = Update.step ~now:t1 visible (Msg.Sse_event {epoch = visible.epoch;
-    event = Sse_observer_delivery {cursor = None; decoded = Event (Dataset_changed (Dataset_memory_health (Some keeper)))}}) in
+    event = Sse_observer_delivery {cursor = None; decoded = Event (Dataset_changed { dataset = `Memory_health; keeper = Some keeper })}}) in
   let read_scene cmds = List.find_map (function Cmd.Http_get {req = Cmd.Get_memory_scene r; _} -> Some r
       | _ -> None) (Cmd.flatten cmds) in
   let expired = {edition with refresh_after_ms = 0} in
@@ -11752,7 +11750,7 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
     reply poll (Msg.Reply_memory_scene (Option.get (read_scene reads), Ok (Wire_wardrobe.Scene_missing edition))) in
   let retryable, poll_cmds = after competing in
   let passive = Msg.Sse_event {epoch=painting.epoch; event=Sse_observer_delivery
-    {cursor=None; decoded=Event (Dataset_changed (Dataset_memory_health (Some keeper)))}} in
+    {cursor=None; decoded=Event (Dataset_changed { dataset = `Memory_health; keeper = Some keeper })}} in
   let still_retryable, passive_cmds = recheck retryable passive in
   let retry_key = Msg.Key_event (char_key "r") in
   let busy = Msg.Http_error {status=409; body={|{"error":"provider_account_busy"}|}; api_error=None} in
@@ -11843,7 +11841,7 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   let hidden_open, _ = focus chapel t1 "\x1b[O" in
   let _, hidden_reply = reply hidden_open (Msg.Reply_memory_scene (manifest, Ok (Wire_wardrobe.Scene_missing edition))) in
   let _, hidden_event = Update.step ~now:t1 hidden (Msg.Sse_event {epoch = hidden.epoch;
-    event = Sse_observer_delivery {cursor = None; decoded = Event (Dataset_changed (Dataset_memory_health (Some keeper)))}}) in
+    event = Sse_observer_delivery {cursor = None; decoded = Event (Dataset_changed { dataset = `Memory_health; keeper = Some keeper })}}) in
   let _, quick_return = focus background (Clock.Mono.after_ms t1 100) "\x1b[I" in
   let back, late_return = focus hidden (Clock.Mono.after_ms t1 1002) "\x1b[I" in
   Alcotest.(check bool) "background terminal preserves the room but emits no metadata or model requests across a quarter" true
@@ -12397,7 +12395,7 @@ let test_feature_wave1_store_and_polish_nits () =
     (has_cmd
        (function Cmd.Open_external_url "https://example.com/docs" -> true | _ -> false)
        cmds_tab_o);
-  (* SSE Dataset_lane_addons triggers Get_lane_addons refetch when viewing Runtime *)
+  (* SSE lane_addons notice triggers Get_lane_addons refetch when viewing Runtime *)
   let _, cmds_sse_addon =
     Update.step ~now:t1 m_ab
       (Msg.Sse_event
@@ -12409,11 +12407,12 @@ let test_feature_wave1_store_and_polish_nits () =
                  cursor = Some 10;
                  decoded =
                    Wire_observer.Event
-                     (Wire_observer.Dataset_changed Wire_observer.Dataset_lane_addons);
+                     (Wire_observer.Dataset_changed
+                        { dataset = `Lane_addons; keeper = None });
                };
          })
   in
-  Alcotest.(check bool) "SSE Dataset_lane_addons refetches Get_lane_addons on Runtime"
+  Alcotest.(check bool) "SSE lane_addons notice refetches Get_lane_addons on Runtime"
     true
     (has_cmd
        (function Cmd.Http_get { req = Cmd.Get_lane_addons; _ } -> true | _ -> false)
@@ -14133,7 +14132,8 @@ let test_a_newer_verification_generation_takes_the_slot () =
                { cursor = None;
                  decoded =
                    Wire_observer.Event
-                     (Wire_observer.Dataset_changed Wire_observer.Dataset_backlog) } })
+                     (Wire_observer.Dataset_changed
+                        { dataset = `Backlog; keeper = None }) } })
   in
   let sent (m, cmds) =
     match
@@ -20830,7 +20830,8 @@ let test_active_turn_preview_visibility_and_queued_followup () =
     false (queue_fetches_turns "unrelated-keeper");
   Alcotest.(check bool) "queue refreshes Task and Goal observations outside Work"
     true
-    (queue_event (Wire_observer.Dataset_changed Wire_observer.Dataset_backlog)
+    (queue_event
+       (Wire_observer.Dataset_changed { dataset = `Backlog; keeper = None })
      |> List.exists (function
           | Cmd.Http_get { req = Cmd.Get_planning; _ } -> true
           | _ -> false));
@@ -21032,7 +21033,7 @@ let test_host_disk_rereads_infra_sandboxes () =
   in
   let sandboxes_changed =
     announce
-      [ "type", `String "workspace_dataset_changed"; "dataset", `String "infra_sandboxes" ]
+      [ "type", `String "tui_v2_dataset_changed"; "dataset", `String "infra_sandboxes" ]
   in
   let reads_sandboxes cmds =
     List.exists
@@ -24382,7 +24383,7 @@ let test_oauth_auto_open_input_and_event_reads () =
     Update.step ~now:t10 m_oauth (Msg.Tick { wall_unix = 110.0 })
   in
   Alcotest.(check int) "a Tick before the deadline reads nothing" 0 (reads quiet_cmds);
-  let delivery dataset =
+  let delivery keeper =
     Msg.Sse_event
       {
         epoch = m_oauth.epoch;
@@ -24390,18 +24391,21 @@ let test_oauth_auto_open_input_and_event_reads () =
           Msg.Sse_observer_delivery
             {
               cursor = Some 11;
-              decoded = Wire_observer.Event (Wire_observer.Dataset_changed dataset);
+              decoded =
+                Wire_observer.Event
+                  (Wire_observer.Dataset_changed
+                     { dataset = `Keeper_oauth_attempts; keeper });
             };
       }
   in
   let _, other_cmds =
     Update.step ~now:t1 m_oauth
-      (delivery (Wire_observer.Dataset_keeper_oauth_attempts (Some "keeper-b")))
+      (delivery (Some "keeper-b"))
   in
   Alcotest.(check int) "another Keeper's announcement reads nothing" 0 (reads other_cmds);
   let _, named_cmds =
     Update.step ~now:t1 m_oauth
-      (delivery (Wire_observer.Dataset_keeper_oauth_attempts (Some "keeper-a")))
+      (delivery (Some "keeper-a"))
   in
   Alcotest.(check int) "this Keeper's announcement reads the attempt" 1 (reads named_cmds);
   let reconnect replay =
@@ -24427,7 +24431,7 @@ let test_oauth_auto_open_input_and_event_reads () =
   Alcotest.(check int) "a reset stream may have lost the announcement" 1
     (reads (snd (reconnect (Reset Instance_changed))));
   let _, all_cmds =
-    Update.step ~now:t1 m_oauth (delivery (Wire_observer.Dataset_keeper_oauth_attempts None))
+    Update.step ~now:t1 m_oauth (delivery None)
   in
   Alcotest.(check int) "an announcement for every Keeper reads this one too" 1 (reads all_cmds);
   let m_awaiting, _ =
@@ -24465,7 +24469,7 @@ let test_oauth_auto_open_input_and_event_reads () =
        (Cmd.flatten settled_cmds));
   let _, after_settled_cmds =
     Update.step ~now:at_deadline m_settled
-      (delivery (Wire_observer.Dataset_keeper_oauth_attempts (Some "keeper-a")))
+      (delivery (Some "keeper-a"))
   in
   Alcotest.(check int) "a settled login is not read again" 0 (reads after_settled_cmds);
   List.iter
@@ -24503,7 +24507,7 @@ let test_oauth_auto_open_input_and_event_reads () =
     (Incidents.count m_second.incidents - Incidents.count m_oauth.incidents);
   let _, after_failures_cmds =
     Update.step ~now:at_retry m_second
-      (delivery (Wire_observer.Dataset_keeper_oauth_attempts (Some "keeper-a")))
+      (delivery (Some "keeper-a"))
   in
   Alcotest.(check int) "the login is still read when the server announces a change" 1
     (reads after_failures_cmds);
@@ -31369,7 +31373,9 @@ let () =
               let late = receive late pending_before (Error (Msg.Decode_error "superseded request")) in
               let invalidated, next_read =
                 let dataset_changed =
-                  Wire_observer.Event (Wire_observer.Dataset_changed Wire_observer.Dataset_backlog)
+                  Wire_observer.Event
+                    (Wire_observer.Dataset_changed
+                       { dataset = `Backlog; keeper = None })
                 in
                 request_from (Update.step ~now:t0 late
                   (Msg.Sse_event { epoch = late.epoch; event = Msg.Sse_observer_delivery
@@ -38254,7 +38260,7 @@ let () =
                 (Runtime_store.is_keeper_waiting_inventory_absent ~keeper:"alpha"
                    rt_404));
           Alcotest.test_case
-            "R6: wire_observer decodes dashboard_observation, workspace_health, schedule & pending-confirm invalidations"
+            "R6: wire_observer decodes dashboard_observation, schedule & pending-confirm invalidations"
             `Quick
             (fun () ->
               let check_ok label json pred =
@@ -38272,15 +38278,6 @@ let () =
                    ])
                 (function
                   | Wire_observer.Observation_changed { topic = `Health; _ } -> true
-                  | _ -> false);
-              check_ok "workspace_health maps to Dataset_health"
-                (`Assoc
-                   [
-                     ("type", `String "workspace_dataset_changed");
-                     ("dataset", `String "workspace_health");
-                   ])
-                (function
-                  | Wire_observer.Dataset_changed Wire_observer.Dataset_health -> true
                   | _ -> false);
               check_ok "schedule_store_invalidated maps to Schedule_store_changed"
                 (`Assoc [ ("type", `String "schedule_store_invalidated") ])

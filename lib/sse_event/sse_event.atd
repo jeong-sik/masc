@@ -167,13 +167,13 @@ type agent_cancelled_payload = {
   elapsed_s: float;
 }
 
-(* The [dataset] word of a [workspace_dataset_changed] frame.
-   [Workspace_dataset_event] writes and reads it through this type. The
-   readers that spell names by hand, and have to follow a rename made here,
-   are listed at [Workspace_dataset] in sse_event.mli.
-   [dashboard_observation] rides the same frame type and carries a topic and
-   a scope instead of naming a dataset to read again. *)
-type workspace_dataset_kind = [
+(* The names of a [workspace_dataset_changed] frame that say a dataset was
+   written, so a reader reads that dataset again. [Workspace_dataset_event]
+   writes and reads the frame through [workspace_dataset_kind], which adds
+   [dashboard_observation] to these. The readers that spell names by hand, and
+   have to follow a rename made here, are listed at [Workspace_dataset] in
+   sse_event.mli. *)
+type workspace_dataset_named = [
   | Repositories <json name="repositories">
   | Candle_ledger <json name="candle_ledger">
   | Candle_shop_receipts <json name="candle_shop_receipts">
@@ -196,8 +196,16 @@ type workspace_dataset_kind = [
   | Memory_health <json name="memory_health">
   | World_memory <json name="world_memory">
   | Play_seats <json name="play_seats">
-  | Dashboard_observation <json name="dashboard_observation">
   | Play_room <json name="play_room">
   | Lane_addons <json name="lane_addons">
   | Browser_observation <json name="browser_observation">
+]
+
+(* The [dataset] word of a [workspace_dataset_changed] frame.
+   [dashboard_observation] rides the same frame type and carries a topic and
+   a scope instead of naming a dataset to read again; every other name is in
+   [workspace_dataset_named]. *)
+type workspace_dataset_kind = [
+  | inherit workspace_dataset_named
+  | Dashboard_observation <json name="dashboard_observation">
 ]

@@ -176,399 +176,402 @@ let reread_runtime_resolved (m : Model.t) =
   in
   ({ m with runtime }, cmds)
 
-let apply_dataset_invalidation_raw (m : Model.t) ds =
-  let e = m.epoch in
-  let ws = m.nav.workspace in
-  let reload_verifications work =
-    let work = Work_store.invalidate_verifications work in
-    let cmds =
-      match ws with
-      | Nav.Work | Nav.Pulse -> [ get_cmd e (View_fetches.verification_requests_read work) ]
-      | Nav.Knowledge | Nav.Keepers | Nav.Runtime | Nav.Infra -> []
-    in
-    work, cmds
-  in
-  match ds with
-  | Wire_observer.Dataset_goals | Wire_observer.Dataset_backlog ->
-      let work = Work_store.invalidate_planning m.work in
-      let wants_planning =
-        Option.is_some (keeper_queue_target m)
-        || (match ws with
-            | Nav.Work | Nav.Pulse -> true
-            | Nav.Knowledge | Nav.Keepers | Nav.Runtime | Nav.Infra -> false)
-      in
-      let cmds =
-        if wants_planning then [ get_cmd e Cmd.Get_planning ] else []
-      in
-      let work, verification_cmds =
-        if ds = Wire_observer.Dataset_backlog && work.verification_view = `Pending
-        then reload_verifications work
-        else work, []
-      in
-      ({ m with work }, cmds @ verification_cmds)
-  | Wire_observer.Dataset_board ->
-      let knowledge =
-        { m.knowledge with board = Observed.invalidate m.knowledge.board }
-      in
-      let cmds =
-        match ws with
-        | Nav.Knowledge | Nav.Pulse ->
-            [
-              get_cmd e
-                (Cmd.Get_board_feed
-                   {
-                     sort_by =
-                       Wire_knowledge.board_sort_to_string
-                         knowledge.board_sort_by;
-                     hearth = knowledge.board_hearth;
-                     signal_only = knowledge.board_signal_only;
-                     limit = Some 50;
-                     offset = None;
-                   });
-            ]
-        | Nav.Work | Nav.Keepers | Nav.Runtime | Nav.Infra -> []
-      in
-      ({ m with knowledge }, cmds)
-  | Wire_observer.Dataset_memory_health keeper_opt ->
-      (* The named keeper's slots turn stale; with no keeper named, every
-         keeper's slots do. *)
-      let mark_scoped slots =
-        match keeper_opt with
-        | None -> Knowledge_store.String_map.map Observed.invalidate slots
-        | Some target ->
-            Knowledge_store.String_map.update target
-              (Option.map Observed.invalidate)
-              slots
-      in
-      let knowledge =
-        {
-          m.knowledge with
-          world_memory = Observed.invalidate m.knowledge.world_memory;
-          keeper_memory_health =
-            Observed.invalidate m.knowledge.keeper_memory_health;
-          keeper_memory_facts = mark_scoped m.knowledge.keeper_memory_facts;
-          memory_os_internals = mark_scoped m.knowledge.memory_os_internals;
-        }
-      in
-      let base_cmds =
-        match ws with
-        | Nav.Knowledge | Nav.Pulse -> [ get_cmd e Cmd.Get_world_memory ]
-        | Nav.Work | Nav.Keepers | Nav.Runtime | Nav.Infra -> []
-      in
-      let mem_cmds =
-        if not (is_viewing_memory m) then []
-        else
-          let keeper_cmds =
-            match active_memory_keeper m, keeper_opt with
-            | Some kp, None ->
-                [
-                  get_cmd e (Cmd.Get_keeper_memory_facts { keeper = kp });
-                  get_cmd e (Cmd.Get_keeper_memory_os_internals { keeper = kp });
-                ]
-            | Some kp, Some target when String.equal kp target ->
-                [
-                  get_cmd e (Cmd.Get_keeper_memory_facts { keeper = kp });
-                  get_cmd e (Cmd.Get_keeper_memory_os_internals { keeper = kp });
-                ]
-            | Some _, Some _ | None, (Some _ | None) -> []
-          in
-          get_cmd e (Cmd.Get_keeper_memory_health { keeper = None }) :: keeper_cmds
-      in
-      ({ m with knowledge }, base_cmds @ mem_cmds)
-  | Wire_observer.Dataset_world_memory ->
-      let knowledge =
-        {
-          m.knowledge with
-          world_memory = Observed.invalidate m.knowledge.world_memory;
-        }
-      in
-      let cmds =
-        match ws with
-        | Nav.Knowledge | Nav.Pulse -> [ get_cmd e Cmd.Get_world_memory ]
-        | Nav.Work | Nav.Keepers | Nav.Runtime | Nav.Infra -> []
-      in
-      ({ m with knowledge }, cmds)
-  | Wire_observer.Dataset_memory_diff ->
-      let knowledge =
-        {
-          m.knowledge with
-          memory_diffs =
-            Knowledge_store.Memory_diff_map.map Observed.invalidate
-              m.knowledge.memory_diffs;
-          keeper_memory_activity =
-            Knowledge_store.String_map.map Observed.invalidate
-              m.knowledge.keeper_memory_activity;
-          keeper_memory_facts =
-            Knowledge_store.String_map.map Observed.invalidate
-              m.knowledge.keeper_memory_facts;
-          keeper_memory_health =
-            Observed.invalidate m.knowledge.keeper_memory_health;
-          memory_os_internals =
-            Knowledge_store.String_map.map Observed.invalidate
-              m.knowledge.memory_os_internals;
-        }
-      in
-      let cmds =
-        if not (is_viewing_memory m) then
-          match ws with
-          | Nav.Knowledge ->
-              [
-                get_cmd e
-                  (Cmd.Get_memory_diff
-                     {
-                       keeper = knowledge.memory_diff_keeper;
-                       window = knowledge.memory_diff_window;
-                     });
-              ]
-          | Nav.Pulse | Nav.Work | Nav.Keepers | Nav.Runtime | Nav.Infra -> []
-        else
-          match active_memory_keeper m with
-          | Some kp ->
-              [
-                get_cmd e
-                  (Cmd.Get_memory_diff
-                     { keeper = Some kp; window = knowledge.memory_diff_window });
-                get_cmd e
-                  (Cmd.Get_keeper_memory_activity { keeper = kp; limit = 50 });
-                get_cmd e (Cmd.Get_keeper_memory_facts { keeper = kp });
-                get_cmd e (Cmd.Get_keeper_memory_os_internals { keeper = kp });
-                get_cmd e (Cmd.Get_keeper_memory_health { keeper = None });
-              ]
-          | None ->
-              [
-                get_cmd e
-                  (Cmd.Get_memory_diff
-                     {
-                       keeper = knowledge.memory_diff_keeper;
-                       window = knowledge.memory_diff_window;
-                     });
-                get_cmd e (Cmd.Get_keeper_memory_health { keeper = None });
-              ]
-      in
-      ({ m with knowledge }, cmds)
-  | Wire_observer.Dataset_runtime_config ->
-      (* A config change adds, drops or re-points accounts, so the account
-         read moves with the runtime document. *)
-      let runtime =
-        {
-          m.runtime with
-          runtime_resolved = Observed.invalidate m.runtime.runtime_resolved;
-          usage_windows = Observed.invalidate m.runtime.usage_windows;
-        }
-      in
-      let config =
-        { m.config with schema = Observed.invalidate m.config.schema }
-      in
-      let view_cmds =
-        match ws with
-        | Nav.Pulse | Nav.Runtime ->
-            get_cmd e Cmd.Get_runtime_resolved
-            :: admin_usage_cmds m e [ Cmd.Get_runtime_accounts ]
-        | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
-      in
-      let cmds =
-        match m.nav.overlay with
-        | Some (Nav.Settings _) ->
-            get_cmd e (Cmd.Get_config_schema config.target) :: view_cmds
-        | Some
-            ( Nav.Palette
-            | Nav.Account
-            | Nav.Incidents
-            | Nav.Queue_context _
-            | Nav.Inline_action _
-            | Nav.Ask_answer
-            | Nav.Help
-            | Nav.System_gate _ )
-        | None -> view_cmds
-      in
-      ({ m with runtime; config }, cmds)
-  | Wire_observer.Dataset_provider_usage ->
-      (* A recorded report moves the account windows and the history; the
-         runtime document holds no windows (RFC operator-quota-under-accounts
-         §4.2). *)
-      let runtime =
-        {
-          m.runtime with
-          usage_windows = Observed.invalidate m.runtime.usage_windows;
-          usage_history = Observed.invalidate m.runtime.usage_history;
-        }
-      in
-      let cmds =
-        match ws with
-        | Nav.Runtime ->
-            admin_usage_cmds m e
-              [ Cmd.Get_runtime_accounts; Cmd.Get_provider_usage { days = 7 } ]
-        | Nav.Pulse -> admin_usage_cmds m e [ Cmd.Get_runtime_accounts ]
-        | Nav.Keepers | Nav.Work | Nav.Knowledge | Nav.Infra -> []
-      in
-      ({ m with runtime }, cmds)
-  | Wire_observer.Dataset_provider_standing -> reread_runtime_resolved m
-  | Wire_observer.Dataset_runtime_probe ->
-      let runtime =
-        {
-          m.runtime with
-          runtime_probe = Observed.invalidate m.runtime.runtime_probe;
-        }
-      in
-      let cmds =
-        match ws with
-        | Nav.Runtime ->
-            [ get_cmd e (Cmd.Get_runtime_probe { force = false }) ]
-        | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
-      in
-      ({ m with runtime }, cmds)
-  | Wire_observer.Dataset_tool_metrics ->
-      let runtime =
-        {
-          m.runtime with
-          tool_series = Observed.invalidate m.runtime.tool_series;
-          tool_series_summary =
-            Observed.invalidate m.runtime.tool_series_summary;
-          tool_quality = Observed.invalidate m.runtime.tool_quality;
-          tools_catalog = Observed.invalidate m.runtime.tools_catalog;
-          tools_dashboard = Observed.invalidate m.runtime.tools_dashboard;
-        }
-      in
-      let cmds =
-        match ws with
-        | Nav.Runtime ->
-            let keeper_names =
-              match Observed.to_option m.fleet.keepers with
-              | Some ks ->
-                  List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) ks
-              | None -> []
-            in
-            let surface_keeper =
-              Runtime_store.selected_tools_surface_keeper ~keeper_names runtime
-            in
-            let bucket, since_hours =
-              Runtime_store.tools_window_params runtime.tools_window
-            in
-            let series_cmds =
-              if not (Int.equal since_hours 24) then
-                [
-                  get_cmd e
-                    (Cmd.Get_tool_series_filtered
-                       { bucket; since_hours; tool = None });
-                ]
-              else []
-            in
-            get_cmd e (Cmd.Get_tools_catalog { keeper = surface_keeper })
-            :: series_cmds
-        | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
-      in
-      ({ m with runtime }, cmds)
-  | Wire_observer.Dataset_verification_requests ->
-      let work, cmds = reload_verifications m.work in
-      ({ m with work }, cmds)
-  | Wire_observer.Dataset_scheduled_automation ->
-      let work =
-        Work_store.invalidate_schedule_observations
-          { m.work with schedules = Observed.invalidate m.work.schedules }
-      in
-      let next = { m with work } in
-      let cmds =
-        if Nav.equal_workspace m.nav.workspace Nav.Work
-           && Nav.equal_work_tab work.active_tab Nav.Work_schedules
-        then View_fetches.fetches_for_current_view next
-        else if reads_schedules m then [ get_cmd e (Cmd.Get_schedules { cursor = None }) ]
-        else []
-      in
-      (next, cmds)
-  | Wire_observer.Dataset_wiki ->
-      let knowledge =
-        {
-          m.knowledge with
-          wiki_index = Observed.invalidate m.knowledge.wiki_index;
-          wiki_lint = Observed.invalidate m.knowledge.wiki_lint;
-        }
-      in
-      let cmds =
-        match ws with
-        | Nav.Knowledge ->
-            [
-              get_cmd e
-                (Cmd.Get_wiki_index { tag = None; source = None; sort = None });
-            ]
-        | Nav.Pulse | Nav.Work | Nav.Keepers | Nav.Runtime | Nav.Infra -> []
-      in
-      ({ m with knowledge }, cmds)
-  | Wire_observer.Dataset_infra_sandboxes -> apply_sandbox_invalidation m
-  | Wire_observer.Dataset_candle_ledger ->
-      let work =
-        { m.work with candle_ledger = Observed.invalidate m.work.candle_ledger;
-          wardrobe = Option.map (fun (target, obs) -> target, Observed.invalidate obs) m.work.wardrobe }
-      in
-      let cmds =
-        match ws with
-        | Nav.Work -> [ get_cmd e (Cmd.Get_candle_ledger { limit = Some 50 }) ]
-        | Nav.Keepers when Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_work_sandbox ->
-            View_fetches.candle_account_fetches { m with work }
-        | Nav.Pulse | Nav.Knowledge | Nav.Keepers | Nav.Runtime | Nav.Infra -> []
-      in
-      ({ m with work }, cmds)
-  | Wire_observer.Dataset_candle_shop_receipts ->
-      (match m.work.receipt_book with
-       | None -> m, []
-       | Some book ->
-           let book = { book with receipts = Observed.invalidate book.receipts } in
-           let next = { m with work = { m.work with receipt_book = Some book } } in
-           next, View_fetches.shop_receipt_fetches next)
-  | Wire_observer.Dataset_gate ->
-      (* Global attention surface always stays fresh. *)
-      let work = Work_store.invalidate_gate m.work in
-      ({ m with work }, [ get_cmd e Cmd.Get_gate_pending ])
-  | Wire_observer.Dataset_keepers ->
-      let fleet = Fleet_store.mark_keepers_stale m.fleet in
-      ({ m with fleet }, [ get_cmd e Cmd.Get_keepers_roster ])
-  | Wire_observer.Dataset_health ->
-      (m, [ get_cmd e Cmd.Get_dashboard_shell ])
-  | Wire_observer.Dataset_lane_addons ->
-      let runtime =
-        {
-          m.runtime with
-          lane_addons = Observed.invalidate m.runtime.lane_addons;
-          lane_addon_asks = Observed.invalidate m.runtime.lane_addon_asks;
-          browser_lane = Observed.invalidate m.runtime.browser_lane;
-        }
-      in
-      let cmds =
-        match ws with
-        | Nav.Runtime ->
-            [
-              get_cmd e Cmd.Get_lane_addons;
-              get_cmd e (Cmd.Get_lane_addon_asks { include_resolved = false });
-              get_cmd e Cmd.Get_browser_lane;
-            ]
-        | Nav.Pulse ->
-            [ get_cmd e (Cmd.Get_lane_addon_asks { include_resolved = false }) ]
-        | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
-      in
-      ({ m with runtime }, cmds)
-  | Wire_observer.Dataset_keeper_oauth_attempts keeper ->
-      (m, read_oauth_attempts ?keeper m)
-  | Wire_observer.Dataset_logs
-  | Wire_observer.Dataset_activity
-  | Wire_observer.Dataset_other _ ->
-      (m, [])
-
-(* efficiency and runtime_metrics keep the rule every metrics notice had: RFC
-   tui-rereads-what-the-notice-names did not measure which notices change
-   them. *)
 let refresh_scene (m, reads) =
   let next, scene_reads = Memory_scene_view.refresh m in
   next, reads @ scene_reads
 
-let apply_dataset_invalidation m dataset =
-  let changed = apply_dataset_invalidation_raw m dataset in
-  (* Only datasets whose authoritative values feed the painting invalidate it. *)
-  (match dataset with
-  | Wire_observer.Dataset_candle_ledger | Dataset_memory_diff | Dataset_runtime_config
-  | Dataset_memory_health None | Dataset_keepers | Dataset_provider_standing -> refresh_scene changed
-  | Dataset_memory_health (Some keeper) when Model.selected_keeper_name m = Some keeper ->
-      refresh_scene changed
-  | _ -> changed) [@warning "-4"]
+let reload_verifications (m : Model.t) work =
+  let work = Work_store.invalidate_verifications work in
+  let cmds =
+    match m.nav.workspace with
+    | Nav.Work | Nav.Pulse ->
+        [ get_cmd m.epoch (View_fetches.verification_requests_read work) ]
+    | Nav.Knowledge | Nav.Keepers | Nav.Runtime | Nav.Infra -> []
+  in
+  work, cmds
 
+(* Goals and the backlog are one planning read. *)
+let reread_planning (m : Model.t) =
+  let e = m.epoch in
+  let ws = m.nav.workspace in
+  let work = Work_store.invalidate_planning m.work in
+  let wants_planning =
+    Option.is_some (keeper_queue_target m)
+    || (match ws with
+        | Nav.Work | Nav.Pulse -> true
+        | Nav.Knowledge | Nav.Keepers | Nav.Runtime | Nav.Infra -> false)
+  in
+  let cmds = if wants_planning then [ get_cmd e Cmd.Get_planning ] else [] in
+  ({ m with work }, cmds)
+
+(* A backlog change also moves the pending verification list. *)
+let reread_backlog (m : Model.t) =
+  let planned, cmds = reread_planning m in
+  if planned.work.verification_view = `Pending then
+    let work, verification_cmds = reload_verifications planned planned.work in
+    ({ planned with work }, cmds @ verification_cmds)
+  else (planned, cmds)
+
+let reread_board (m : Model.t) =
+  let e = m.epoch in
+  let ws = m.nav.workspace in
+  let knowledge =
+    { m.knowledge with board = Observed.invalidate m.knowledge.board }
+  in
+  let cmds =
+    match ws with
+    | Nav.Knowledge | Nav.Pulse ->
+        [
+          get_cmd e
+            (Cmd.Get_board_feed
+               {
+                 sort_by =
+                   Wire_knowledge.board_sort_to_string
+                     knowledge.board_sort_by;
+                 hearth = knowledge.board_hearth;
+                 signal_only = knowledge.board_signal_only;
+                 limit = Some 50;
+                 offset = None;
+               });
+        ]
+    | Nav.Work | Nav.Keepers | Nav.Runtime | Nav.Infra -> []
+  in
+  ({ m with knowledge }, cmds)
+
+(* The named Keeper's slots turn stale; with no Keeper named, every Keeper's
+   slots do. *)
+let invalidate_memory_health ?keeper (m : Model.t) =
+  let e = m.epoch in
+  let ws = m.nav.workspace in
+  let mark_scoped slots =
+    match keeper with
+    | None -> Knowledge_store.String_map.map Observed.invalidate slots
+    | Some target ->
+        Knowledge_store.String_map.update target
+          (Option.map Observed.invalidate)
+          slots
+  in
+  let knowledge =
+    {
+      m.knowledge with
+      world_memory = Observed.invalidate m.knowledge.world_memory;
+      keeper_memory_health =
+        Observed.invalidate m.knowledge.keeper_memory_health;
+      keeper_memory_facts = mark_scoped m.knowledge.keeper_memory_facts;
+      memory_os_internals = mark_scoped m.knowledge.memory_os_internals;
+    }
+  in
+  let base_cmds =
+    match ws with
+    | Nav.Knowledge | Nav.Pulse -> [ get_cmd e Cmd.Get_world_memory ]
+    | Nav.Work | Nav.Keepers | Nav.Runtime | Nav.Infra -> []
+  in
+  let mem_cmds =
+    if not (is_viewing_memory m) then []
+    else
+      let keeper_cmds =
+        match active_memory_keeper m, keeper with
+        | Some kp, None ->
+            [
+              get_cmd e (Cmd.Get_keeper_memory_facts { keeper = kp });
+              get_cmd e (Cmd.Get_keeper_memory_os_internals { keeper = kp });
+            ]
+        | Some kp, Some target when String.equal kp target ->
+            [
+              get_cmd e (Cmd.Get_keeper_memory_facts { keeper = kp });
+              get_cmd e (Cmd.Get_keeper_memory_os_internals { keeper = kp });
+            ]
+        | Some _, Some _ | None, (Some _ | None) -> []
+      in
+      get_cmd e (Cmd.Get_keeper_memory_health { keeper = None }) :: keeper_cmds
+  in
+  ({ m with knowledge }, base_cmds @ mem_cmds)
+
+(* The painting is invalidated by a change that names no Keeper, or the Keeper
+   it shows. *)
+let reread_memory_health ?keeper (m : Model.t) =
+  let changed = invalidate_memory_health ?keeper m in
+  match keeper with
+  | None -> refresh_scene changed
+  | Some named
+    when Option.equal String.equal (Model.selected_keeper_name m) (Some named) ->
+      refresh_scene changed
+  | Some _ -> changed
+
+let reread_world_memory (m : Model.t) =
+  let e = m.epoch in
+  let ws = m.nav.workspace in
+  let knowledge =
+    {
+      m.knowledge with
+      world_memory = Observed.invalidate m.knowledge.world_memory;
+    }
+  in
+  let cmds =
+    match ws with
+    | Nav.Knowledge | Nav.Pulse -> [ get_cmd e Cmd.Get_world_memory ]
+    | Nav.Work | Nav.Keepers | Nav.Runtime | Nav.Infra -> []
+  in
+  ({ m with knowledge }, cmds)
+
+let reread_runtime_config (m : Model.t) =
+  let e = m.epoch in
+  let ws = m.nav.workspace in
+  (* A config change adds, drops or re-points accounts, so the account
+     read moves with the runtime document. *)
+  let runtime =
+    {
+      m.runtime with
+      runtime_resolved = Observed.invalidate m.runtime.runtime_resolved;
+      usage_windows = Observed.invalidate m.runtime.usage_windows;
+    }
+  in
+  let config =
+    { m.config with schema = Observed.invalidate m.config.schema }
+  in
+  let view_cmds =
+    match ws with
+    | Nav.Pulse | Nav.Runtime ->
+        get_cmd e Cmd.Get_runtime_resolved
+        :: admin_usage_cmds m e [ Cmd.Get_runtime_accounts ]
+    | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
+  in
+  let cmds =
+    match m.nav.overlay with
+    | Some (Nav.Settings _) ->
+        get_cmd e (Cmd.Get_config_schema config.target) :: view_cmds
+    | Some
+        ( Nav.Palette
+        | Nav.Account
+        | Nav.Incidents
+        | Nav.Queue_context _
+        | Nav.Inline_action _
+        | Nav.Ask_answer
+        | Nav.Help
+        | Nav.System_gate _ )
+    | None -> view_cmds
+  in
+  refresh_scene ({ m with runtime; config }, cmds)
+
+let reread_provider_usage (m : Model.t) =
+  let e = m.epoch in
+  let ws = m.nav.workspace in
+  (* A recorded report moves the account windows and the history; the
+     runtime document holds no windows (RFC operator-quota-under-accounts
+     §4.2). *)
+  let runtime =
+    {
+      m.runtime with
+      usage_windows = Observed.invalidate m.runtime.usage_windows;
+      usage_history = Observed.invalidate m.runtime.usage_history;
+    }
+  in
+  let cmds =
+    match ws with
+    | Nav.Runtime ->
+        admin_usage_cmds m e
+          [ Cmd.Get_runtime_accounts; Cmd.Get_provider_usage { days = 7 } ]
+    | Nav.Pulse -> admin_usage_cmds m e [ Cmd.Get_runtime_accounts ]
+    | Nav.Keepers | Nav.Work | Nav.Knowledge | Nav.Infra -> []
+  in
+  ({ m with runtime }, cmds)
+
+let reread_runtime_probe (m : Model.t) =
+  let e = m.epoch in
+  let ws = m.nav.workspace in
+  let runtime =
+    {
+      m.runtime with
+      runtime_probe = Observed.invalidate m.runtime.runtime_probe;
+    }
+  in
+  let cmds =
+    match ws with
+    | Nav.Runtime ->
+        [ get_cmd e (Cmd.Get_runtime_probe { force = false }) ]
+    | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
+  in
+  ({ m with runtime }, cmds)
+
+let reread_tool_metrics (m : Model.t) =
+  let e = m.epoch in
+  let ws = m.nav.workspace in
+  let runtime =
+    {
+      m.runtime with
+      tool_series = Observed.invalidate m.runtime.tool_series;
+      tool_series_summary =
+        Observed.invalidate m.runtime.tool_series_summary;
+      tool_quality = Observed.invalidate m.runtime.tool_quality;
+      tools_catalog = Observed.invalidate m.runtime.tools_catalog;
+      tools_dashboard = Observed.invalidate m.runtime.tools_dashboard;
+    }
+  in
+  let cmds =
+    match ws with
+    | Nav.Runtime ->
+        let keeper_names =
+          match Observed.to_option m.fleet.keepers with
+          | Some ks ->
+              List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) ks
+          | None -> []
+        in
+        let surface_keeper =
+          Runtime_store.selected_tools_surface_keeper ~keeper_names runtime
+        in
+        let bucket, since_hours =
+          Runtime_store.tools_window_params runtime.tools_window
+        in
+        let series_cmds =
+          if not (Int.equal since_hours 24) then
+            [
+              get_cmd e
+                (Cmd.Get_tool_series_filtered
+                   { bucket; since_hours; tool = None });
+            ]
+          else []
+        in
+        get_cmd e (Cmd.Get_tools_catalog { keeper = surface_keeper })
+        :: series_cmds
+    | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
+  in
+  ({ m with runtime }, cmds)
+
+let reread_verification_requests (m : Model.t) =
+  let work, cmds = reload_verifications m m.work in
+  ({ m with work }, cmds)
+
+let reread_scheduled_automation (m : Model.t) =
+  let e = m.epoch in
+  let work =
+    Work_store.invalidate_schedule_observations
+      { m.work with schedules = Observed.invalidate m.work.schedules }
+  in
+  let next = { m with work } in
+  let cmds =
+    if Nav.equal_workspace m.nav.workspace Nav.Work
+       && Nav.equal_work_tab work.active_tab Nav.Work_schedules
+    then View_fetches.fetches_for_current_view next
+    else if reads_schedules m then [ get_cmd e (Cmd.Get_schedules { cursor = None }) ]
+    else []
+  in
+  (next, cmds)
+
+let reread_wiki (m : Model.t) =
+  let e = m.epoch in
+  let ws = m.nav.workspace in
+  let knowledge =
+    {
+      m.knowledge with
+      wiki_index = Observed.invalidate m.knowledge.wiki_index;
+      wiki_lint = Observed.invalidate m.knowledge.wiki_lint;
+    }
+  in
+  let cmds =
+    match ws with
+    | Nav.Knowledge ->
+        [
+          get_cmd e
+            (Cmd.Get_wiki_index { tag = None; source = None; sort = None });
+        ]
+    | Nav.Pulse | Nav.Work | Nav.Keepers | Nav.Runtime | Nav.Infra -> []
+  in
+  ({ m with knowledge }, cmds)
+
+let reread_candle_ledger (m : Model.t) =
+  let e = m.epoch in
+  let ws = m.nav.workspace in
+  let work =
+    { m.work with candle_ledger = Observed.invalidate m.work.candle_ledger;
+      wardrobe = Option.map (fun (target, obs) -> target, Observed.invalidate obs) m.work.wardrobe }
+  in
+  let cmds =
+    match ws with
+    | Nav.Work -> [ get_cmd e (Cmd.Get_candle_ledger { limit = Some 50 }) ]
+    | Nav.Keepers when Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_work_sandbox ->
+        View_fetches.candle_account_fetches { m with work }
+    | Nav.Pulse | Nav.Knowledge | Nav.Keepers | Nav.Runtime | Nav.Infra -> []
+  in
+  refresh_scene ({ m with work }, cmds)
+
+let reread_candle_shop_receipts (m : Model.t) =
+  match m.work.receipt_book with
+  | None -> m, []
+  | Some book ->
+      let book = { book with receipts = Observed.invalidate book.receipts } in
+      let next = { m with work = { m.work with receipt_book = Some book } } in
+      next, View_fetches.shop_receipt_fetches next
+
+let reread_gate (m : Model.t) =
+  let e = m.epoch in
+  (* Global attention surface always stays fresh. *)
+  let work = Work_store.invalidate_gate m.work in
+  ({ m with work }, [ get_cmd e Cmd.Get_gate_pending ])
+
+let reread_lane_addons (m : Model.t) =
+  let e = m.epoch in
+  let ws = m.nav.workspace in
+  let runtime =
+    {
+      m.runtime with
+      lane_addons = Observed.invalidate m.runtime.lane_addons;
+      lane_addon_asks = Observed.invalidate m.runtime.lane_addon_asks;
+      browser_lane = Observed.invalidate m.runtime.browser_lane;
+    }
+  in
+  let cmds =
+    match ws with
+    | Nav.Runtime ->
+        [
+          get_cmd e Cmd.Get_lane_addons;
+          get_cmd e (Cmd.Get_lane_addon_asks { include_resolved = false });
+          get_cmd e Cmd.Get_browser_lane;
+        ]
+    | Nav.Pulse ->
+        [ get_cmd e (Cmd.Get_lane_addon_asks { include_resolved = false }) ]
+    | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
+  in
+  ({ m with runtime }, cmds)
+
+(* Every name a [workspace_dataset_changed] frame can carry. The names that
+   start no read here are listed one by one, so a name added to
+   [Sse_event.Types.workspace_dataset_named] stops the build here. *)
+let apply_dataset_notice (m : Model.t)
+    ({ dataset; keeper } : Wire_observer.dataset_notice) =
+  match dataset with
+  | `Goals -> reread_planning m
+  | `Backlog -> reread_backlog m
+  | `Memory_health -> reread_memory_health ?keeper m
+  | `World_memory -> reread_world_memory m
+  | `Runtime_config -> reread_runtime_config m
+  | `Provider_usage -> reread_provider_usage m
+  | `Provider_standing -> refresh_scene (reread_runtime_resolved m)
+  | `Runtime_probe -> reread_runtime_probe m
+  | `Verification_requests -> reread_verification_requests m
+  | `Candle_ledger -> reread_candle_ledger m
+  | `Candle_shop_receipts -> reread_candle_shop_receipts m
+  | `Lane_addons | `Browser_observation -> reread_lane_addons m
+  | `Keeper_oauth_attempts -> (m, read_oauth_attempts ?keeper m)
+  | `Repositories
+  | `Keeper_metrics
+  | `Harness_verdicts
+  | `Clients
+  | `Account_emails
+  | `Keeper_costs
+  | `Runtime_metrics
+  | `Lanes
+  | `Machine_live
+  | `Play_seats
+  | `Play_room ->
+      (m, [])
+
+let apply_tui_dataset (m : Model.t) = function
+  | Wire_observer.Tui_infra_sandboxes -> apply_sandbox_invalidation m
+  | Wire_observer.Tui_wiki -> reread_wiki m
+
+(* efficiency and runtime_metrics keep the rule every metrics notice had: RFC
+   tui-rereads-what-the-notice-names did not measure which notices change
+   them. *)
 let invalidate_efficiency_and_runtime_metrics (rt : Runtime_store.t) =
   {
     rt with
@@ -604,9 +607,8 @@ let apply_observation_changed ~now (m : Model.t)
   let e = m.epoch in
   match payload.topic with
   | `Logs -> (m, [])
-  | `Health -> apply_dataset_invalidation m Wire_observer.Dataset_health
-  | `Runtime_probe ->
-      apply_dataset_invalidation m Wire_observer.Dataset_runtime_probe
+  | `Health -> (m, [ get_cmd e Cmd.Get_dashboard_shell ])
+  | `Runtime_probe -> reread_runtime_probe m
   | `Runtime_resolved -> refresh_scene (reread_runtime_resolved m)
   | `Model_metrics ->
       (* The server sends model_metrics with each decision or cost row it
@@ -679,12 +681,9 @@ let apply_observation_changed ~now (m : Model.t)
       | `Workspace -> apply_sandbox_invalidation m
       | `Artifact _ -> (m, []))
   | `Host_disk -> apply_host_disk_invalidation m
-  | `Keeper_memory_health ->
-      apply_dataset_invalidation m (Wire_observer.Dataset_memory_health None)
-  | `Scheduled_automation ->
-      apply_dataset_invalidation m Wire_observer.Dataset_scheduled_automation
-  | `Tools | `Tool_metrics ->
-      apply_dataset_invalidation m Wire_observer.Dataset_tool_metrics
+  | `Keeper_memory_health -> reread_memory_health m
+  | `Scheduled_automation -> reread_scheduled_automation m
+  | `Tools | `Tool_metrics -> reread_tool_metrics m
   | `Published_artifacts | `Artifact_checks ->
       let knowledge = Knowledge_store.invalidate_artifacts m.knowledge in
       let cmds =
@@ -695,9 +694,8 @@ let apply_observation_changed ~now (m : Model.t)
       in
       ({ m with knowledge }, cmds)
   | `Verification_requests | `Verification_specs ->
-      apply_dataset_invalidation m Wire_observer.Dataset_verification_requests
-  | `Gate | `Gate_tool_events ->
-      apply_dataset_invalidation m Wire_observer.Dataset_gate
+      reread_verification_requests m
+  | `Gate | `Gate_tool_events -> reread_gate m
   | `Chat_operation -> (
       match payload.scope with
       | `Operation { keeper_name; _ } | `Keeper keeper_name ->
@@ -945,7 +943,7 @@ let apply_internal_agent_runs_changed (m : Model.t)
   let m, queue_cmds =
     match registry with
     | Sse_event.Internal_agent_runs.Verification ->
-        apply_dataset_invalidation m Wire_observer.Dataset_verification_requests
+        reread_verification_requests m
     | Sse_event.Internal_agent_runs.Goal_verification
     | Sse_event.Internal_agent_runs.Exact_lane ->
         (m, [])
@@ -976,7 +974,8 @@ let apply_internal_agent_runs_changed (m : Model.t)
 let apply_observer_event ~now (m : Model.t) = function
   | Wire_observer.Observation_changed payload ->
       apply_observation_changed ~now m payload
-  | Wire_observer.Dataset_changed ds -> apply_dataset_invalidation m ds
+  | Wire_observer.Dataset_changed notice -> apply_dataset_notice m notice
+  | Wire_observer.Tui_dataset_changed dataset -> apply_tui_dataset m dataset
   | Wire_observer.Agent_core ev -> apply_agent_core m ev
   | Wire_observer.Keeper_heartbeat { keeper; in_turn; at_unix; _ } ->
       let fleet = Fleet_store.apply_heartbeat ~keeper ~in_turn ~at_unix m.fleet in
@@ -1329,8 +1328,7 @@ let apply_observer_event ~now (m : Model.t) = function
         | Some name when String.equal name keeper -> Memory_scene_view.refresh next
         | _ -> next, [] in
       (next, cmds @ scene)
-  | Wire_observer.Board_changed _ ->
-      apply_dataset_invalidation m Wire_observer.Dataset_board
+  | Wire_observer.Board_changed _ -> reread_board m
   | Wire_observer.Approval_changed ev -> (
       match ev with
       | Wire_observer.Approval_queue_changed
@@ -1391,14 +1389,12 @@ let apply_observer_event ~now (m : Model.t) = function
          && Nav.equal_work_tab work.active_tab Nav.Work_schedules
       then (next, View_fetches.fetches_for_current_view next)
       else (next, [])
-  | Wire_observer.Schedule_store_changed ->
-      apply_dataset_invalidation m Wire_observer.Dataset_scheduled_automation
+  | Wire_observer.Schedule_store_changed -> reread_scheduled_automation m
   | Wire_observer.Pending_confirms_changed
   | Wire_observer.Goal_projection_changed ->
       ( { m with work = Work_store.invalidate_planning m.work }
       , [ get_cmd m.epoch Cmd.Get_planning ] )
-  | Wire_observer.Runtime_config_changed ->
-      apply_dataset_invalidation m Wire_observer.Dataset_runtime_config
+  | Wire_observer.Runtime_config_changed -> reread_runtime_config m
   | Wire_observer.Internal_agent_runs_changed registry ->
       apply_internal_agent_runs_changed m registry
   | Wire_observer.Transport_health_snapshot ->

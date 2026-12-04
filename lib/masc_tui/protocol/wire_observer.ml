@@ -26,32 +26,18 @@ let validate_handshake ~cursor ~headers =
           in
           Ok { handshake; identity; needs_cold_resync })
 
-type dataset_invalidation =
-  | Dataset_goals
-  | Dataset_backlog
-  | Dataset_board
-  | Dataset_memory_health of string option
-  | Dataset_world_memory
-  | Dataset_runtime_config
-  | Dataset_provider_usage
-  | Dataset_provider_standing
-  | Dataset_runtime_probe
-  | Dataset_tool_metrics
-  | Dataset_verification_requests
-  | Dataset_scheduled_automation
-  | Dataset_wiki
-  | Dataset_infra_sandboxes
-  | Dataset_candle_ledger
-  | Dataset_candle_shop_receipts
-  | Dataset_memory_diff
-  | Dataset_logs
-  | Dataset_health
-  | Dataset_activity
-  | Dataset_gate
-  | Dataset_keepers
-  | Dataset_lane_addons
-  | Dataset_keeper_oauth_attempts of string option
-  | Dataset_other of string
+(* A [workspace_dataset_changed] frame that names a dataset to read again.
+   [keeper] is the frame's optional [keeper] member. *)
+type dataset_notice = {
+  dataset : Sse_event.Types.workspace_dataset_named;
+  keeper : string option;
+}
+
+(* The two names a [tui_v2_dataset_changed] frame carries. The server writes
+   them as plain strings. *)
+type tui_dataset =
+  | Tui_infra_sandboxes
+  | Tui_wiki
 
 type agent_core_kind =
   | Tool_called
@@ -100,7 +86,8 @@ type approval_event =
 
 type event =
   | Observation_changed of Sse_event.Types.dashboard_observation_changed_payload
-  | Dataset_changed of dataset_invalidation
+  | Dataset_changed of dataset_notice
+  | Tui_dataset_changed of tui_dataset
   | Agent_core of agent_core_event
   | Keeper_heartbeat of {
       keeper : string;
@@ -183,33 +170,12 @@ let is_lane_addon_event_type t =
   String.starts_with ~prefix:"lane_addon" t
   || String.starts_with ~prefix:"masc:lane:" t
 
-let dataset_of_wire ~keeper name =
-  match String.lowercase_ascii (String.trim name) with
-  | "goals" -> Dataset_goals
-  | "backlog" | "tasks" -> Dataset_backlog
-  | "board" -> Dataset_board
-  | "memory_health" | "keeper_memory_health" -> Dataset_memory_health keeper
-  | "world_memory" | "workspace_memory" -> Dataset_world_memory
-  | "runtime_config" | "runtime_resolved" -> Dataset_runtime_config
-  | "provider_usage" -> Dataset_provider_usage
-  | "provider_standing" -> Dataset_provider_standing
-  | "runtime_probe" -> Dataset_runtime_probe
-  | "tool_metrics" -> Dataset_tool_metrics
-  | "verification_requests" -> Dataset_verification_requests
-  | "scheduled_automation" -> Dataset_scheduled_automation
-  | "wiki" -> Dataset_wiki
-  | "infra_sandboxes" | "sandboxes" -> Dataset_infra_sandboxes
-  | "candle_shop_receipts" -> Dataset_candle_shop_receipts
-  | "candle_ledger" | "candle" -> Dataset_candle_ledger
-  | "memory_diff" -> Dataset_memory_diff
-  | "logs" -> Dataset_logs
-  | "health" | "workspace_health" -> Dataset_health
-  | "activity" -> Dataset_activity
-  | "gate" -> Dataset_gate
-  | "keepers" | "keeper_composite" -> Dataset_keepers
-  | "lane_addons" | "lane_addon" | "browser_observation" -> Dataset_lane_addons
-  | "keeper_oauth_attempts" -> Dataset_keeper_oauth_attempts keeper
-  | other -> Dataset_other other
+let tui_dataset_event_type = "tui_v2_dataset_changed"
+
+let tui_dataset_of_wire = function
+  | "infra_sandboxes" -> Some Tui_infra_sandboxes
+  | "wiki" -> Some Tui_wiki
+  | _ -> None
 
 (* Custom agent-core payloads are not typed on the wire: sse_event.atd types
    only native events, and agent-core telemetry arrives as a [ctor, object]
@@ -267,7 +233,7 @@ let decode_agent_core_kind ~event_type payload =
 let decode_agent_core json =
   let* event_type = required_nonblank_string json "event_type" in
   if is_lane_addon_event_type event_type then
-    Ok (Dataset_changed Dataset_lane_addons)
+    Ok (Dataset_changed { dataset = `Lane_addons; keeper = None })
   else
     let* at_unix = required_finite_float json "ts_unix" in
     let* agent = optional_nonblank_string json "agent_name" in
@@ -308,40 +274,48 @@ let decode_internal_agent_runs json =
   in
   Ok (Internal_agent_runs_changed registry)
 
+let decode_observation json =
+  let payload_json =
+    if has_field json "payload" then member "payload" json else json
+  in
+  let* payload =
+    Sse_event.dashboard_observation_changed_payload_of_json payload_json
+  in
+  Ok (Observation_changed payload)
+
+(* The server adds dataset names over time. A name this build does not know
+   names nothing it can read again, so the frame is passed over like a frame
+   type this build does not know. A frame without a [dataset] string is
+   malformed and stays an error. *)
+let decode_workspace_dataset ~type_name json =
+  let* name = required_string_field json "dataset" in
+  match Sse_event.Workspace_dataset.kind_of_wire name with
+  | None -> Ok (Other type_name)
+  | Some `Dashboard_observation -> decode_observation json
+  | Some (#Sse_event.Types.workspace_dataset_named as dataset) ->
+      let* keeper = optional_nonblank_string json "keeper" in
+      Ok (Dataset_changed { dataset; keeper })
+
+let decode_tui_dataset ~type_name json =
+  let* name = required_string_field json "dataset" in
+  match tui_dataset_of_wire name with
+  | None -> Ok (Other type_name)
+  | Some dataset -> Ok (Tui_dataset_changed dataset)
+
 let decode_typed_event type_name json =
   if is_lane_addon_event_type type_name then
-    Ok (Dataset_changed Dataset_lane_addons)
+    Ok (Dataset_changed { dataset = `Lane_addons; keeper = None })
   else if String.starts_with ~prefix:"agent_core:" type_name then
     decode_agent_core json
   else if String.equal type_name Sse_event.Internal_agent_runs.event_type then
     decode_internal_agent_runs json
+  else if String.equal type_name Sse_event.Workspace_dataset.event_type then
+    decode_workspace_dataset ~type_name json
+  else if String.equal type_name tui_dataset_event_type then
+    decode_tui_dataset ~type_name json
   else
     match type_name with
-    | "dashboard_observation_changed" ->
-        let payload_json =
-          if has_field json "payload" then member "payload" json else json
-        in
-        let* payload =
-          Sse_event.dashboard_observation_changed_payload_of_json payload_json
-        in
-        Ok (Observation_changed payload)
-    | "workspace_dataset_changed" | "tui_v2_dataset_changed" ->
-        let* dataset_name = required_nonblank_string json "dataset" in
-        if
-          String.equal
-            (String.lowercase_ascii (String.trim dataset_name))
-            "dashboard_observation"
-        then
-          let payload_json =
-            if has_field json "payload" then member "payload" json else json
-          in
-          let* payload =
-            Sse_event.dashboard_observation_changed_payload_of_json payload_json
-          in
-          Ok (Observation_changed payload)
-        else
-          let* keeper = optional_nonblank_string json "keeper" in
-          Ok (Dataset_changed (dataset_of_wire ~keeper dataset_name))
+    | "dashboard_observation_changed" -> decode_observation json
     | "keeper_event_queue_changed" ->
         let* keeper = required_nonblank_string json "keeper" in
         Ok (Keeper_event_queue_changed keeper)

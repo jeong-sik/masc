@@ -65,14 +65,18 @@ end
 (** The name a [workspace_dataset_changed] frame carries in its [dataset]
     field.
 
-    The names are the [workspace_dataset_kind] variant of [sse_event.atd].
-    [Workspace_dataset_event] writes a frame's name with [kind_to_wire] and
-    reads it back with [kind_of_wire], so a reader that decodes the name with
-    [kind_of_wire] has a constructor to answer for every name the server can
-    write. These readers do not use this type and spell names by hand: the two
-    visibility gates for [lane_addons] ([Sse.event_visibility] and
-    [Server_account_dashboard_bridge]), the TUI decoder ([Wire_observer]) and
-    the dashboard. A name changed here has to be changed in each of them. *)
+    The names are the [workspace_dataset_kind] variant of [sse_event.atd]:
+    [workspace_dataset_named] (the names that say a dataset was written) and
+    [dashboard_observation]. [Workspace_dataset_event] writes a frame's name
+    with [kind_to_wire] and reads it back with [kind_of_wire], and the TUI
+    decoder ([Wire_observer]) reads it the same way, so those readers have a
+    constructor to answer for every name the server can write. These readers
+    do not use this type and spell names by hand: the two visibility gates for
+    [lane_addons] ([Sse.event_visibility] and
+    [Server_account_dashboard_bridge]) and the dashboard. A name changed here
+    has to be changed in each of them. The two names of the
+    [tui_v2_dataset_changed] frame are not in this type; the server and the
+    TUI decoder each spell them. *)
 module Workspace_dataset : sig
   val event_type : string
   (** The [type] field the frame carries. *)

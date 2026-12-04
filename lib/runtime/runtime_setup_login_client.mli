@@ -27,10 +27,14 @@ val browser_command : browser -> string option
 (** The command a child is handed in place of the browser of this machine, and
     [None] for {!host_browser}. *)
 
-val prepare : browser:browser -> runtime_root:string -> account_id:string ->
-  client:client -> existing:Runtime_setup_accounts.binding option -> (t, string) result
+val prepare : account_request:Runtime_account_access.request -> browser:browser ->
+  runtime_root:string -> account_id:string -> client:client ->
+  existing:Runtime_setup_accounts.binding option -> (t, string) result
 (** The login of a sign-in whose browser is [browser]. For an account that is
-    not there yet it makes the home the login runs in. *)
+    not there yet it makes the home the login runs in. A client that signs in
+    on an account of the host (Antigravity, an ACP keyring) asks
+    {!Runtime_account_access.authorize_host_for} [account_request] first: the
+    operator's sign-in is allowed, a person's is refused. *)
 val selected_native : browser:browser -> native -> account_home:string -> (t, string) result
 (** A login on an account home the operator already declared, as the
     installer's sign-in has it: the exact spelling, which must name an owned

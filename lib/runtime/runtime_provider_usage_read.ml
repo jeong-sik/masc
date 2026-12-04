@@ -111,11 +111,15 @@ let read_codex ~mgr ~clock ~cwd ~scope (codex : Runtime_execution.codex_app_serv
       (read_codex_report ~mgr ~clock ~cwd ~scope ~account codex)
 ;;
 
-(* The read starts the client on a credential of the
-   host, which a multi-account process shares with no person (plan D3b). A
-   refusal starts no process. *)
+(* The read starts the client on a credential of the host. Like the Codex
+   read, it is a call of the operator for the operator projection (plan
+   D2-6). A refusal starts no process. *)
 let read_antigravity ~scope (antigravity : Runtime_execution.antigravity_cli) =
-  match Runtime_account_access.authorize_host Runtime_account_access.Antigravity with
+  match
+    Runtime_account_access.authorize_host_for
+      Runtime_account_access.Operator_call
+      Runtime_account_access.Antigravity
+  with
   | Error refusal -> Error (Runtime_account_access.refusal_to_string refusal)
   | Ok host ->
   match
@@ -136,13 +140,13 @@ let read_antigravity ~scope (antigravity : Runtime_execution.antigravity_cli) =
   | Error error -> Error (Runtime_antigravity_usage.error_to_string error)
 ;;
 
-(* The read runs the CLI on the operator's own Muse sign-in, which a
-   multi-account process shares with no person. A refusal starts no
-   process. The windows are recorded at the moment the host says it took
-   them. *)
+(* The read runs the CLI on the operator's own Muse sign-in, a call of the
+   operator for the operator projection. A refusal starts no process. The
+   windows are recorded at the moment the host says it took them. *)
 let read_muse ~scope (muse : Runtime_execution.acp_client) =
   match
-    Runtime_account_access.authorize_host
+    Runtime_account_access.authorize_host_for
+      Runtime_account_access.Operator_call
       (Runtime_account_access.Acp_client Runtime_acp_client.Muse_code)
   with
   | Error refusal -> Error (Runtime_account_access.refusal_to_string refusal)

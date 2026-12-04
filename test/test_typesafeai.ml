@@ -464,7 +464,7 @@ let test_only_destinations_with_a_key_are_armed () =
       ()
   in
   let armed () =
-    match C.lane_destinations () with
+    match C.lane_destinations ~account_request:Runtime_account_access.Operator_call with
     | Error reason -> [ C.unavailable_reason_to_string reason ]
     | Ok (first, rest) ->
       List.map
@@ -535,7 +535,10 @@ let test_config_readiness_is_typed_and_credential_free () =
 (* Each gate has its own switch on top of the lane's: a key turns the lane
    on, and a gate can still be turned off by name without touching the other. *)
 let test_each_gate_has_its_own_switch () =
-  let gates () = C.is_board_attention_enabled (), Result.is_ok (C.context_review_destinations ~keeper_id:"polisher") in
+  let gates () =
+    ( Result.is_ok (C.board_attention_destinations ~keeper_id:"polisher")
+    , Result.is_ok (C.context_review_destinations ~keeper_id:"polisher") )
+  in
   with_key (Some "synthetic-jev-key") (fun () ->
     with_policy (policy ()) (fun () ->
       Alcotest.(check (pair bool bool))

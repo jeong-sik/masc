@@ -79,7 +79,7 @@ let test_published_once () =
           requests;
         List.iter
           (fun (label, client) ->
-            match Access.authorize_host client with
+            match Access.authorize_host_without_request client with
             | Error Access.Not_published -> ()
             | Error refusal ->
               Alcotest.failf
@@ -89,7 +89,7 @@ let test_published_once () =
             | Ok (_ : Access.host_account) ->
               Alcotest.failf "%s was allowed before the publication" label)
           hosts;
-        (match Access.host_access () with
+        (match Access.host_access_for Access.Operator_call with
          | Error Access.Host_unpublished -> ()
          | Error Access.Host_not_shared ->
            Alcotest.fail "the accounts of the host were not shared before the publication"
@@ -143,12 +143,12 @@ let test_published_once () =
                (Access.refusal_to_string refusal));
           List.iter
             (fun (label, client) ->
-              match Access.authorize_host client with
+              match Access.authorize_host_without_request client with
               | Ok (_ : Access.host_account) -> ()
               | Error refusal ->
                 Alcotest.failf "%s was refused: %s" label (Access.refusal_to_string refusal))
             hosts;
-          (match Access.host_access () with
+          (match Access.host_access_for Access.Operator_call with
            | Ok (_ : Access.host_account) -> ()
            | Error (Access.Host_unpublished | Access.Host_not_shared) ->
              Alcotest.fail "Host_tool does not share the accounts of the host")

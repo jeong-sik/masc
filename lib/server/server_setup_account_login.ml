@@ -273,7 +273,16 @@ let start ~owner ~base_path ~body request reqd =
            here. The home is made only with the answer. *)
         let* browser = sign_in_browser owner in
         let* runtime_root = runtime_root_of ~base_path owner in
-        let* home = Client.prepare ~browser ~runtime_root
+        (* A person signs in to their own account, which the log links to
+           them only once the check is done. *)
+        let* account_request = match owner with
+          | Operator _ -> Ok Runtime_account_access.Operator_call
+          | Person { user_id; _ } ->
+            Authz_types.Provider_account_id.of_string (Session.id session)
+            |> Result.map (fun provider_account_id ->
+              Runtime_account_access.Own_account { user_id; provider_account_id })
+            |> Result.map_error (fun _ -> account_failure) in
+        let* home = Client.prepare ~account_request ~browser ~runtime_root
           ~account_id:(Session.id session) ~client ~existing in
         let* () = match client, existing with
           | Client.Antigravity, Some _ -> Ok ()
@@ -289,7 +298,7 @@ let start ~owner ~base_path ~body request reqd =
           account; status = Receipt.Running } in
         let* () = Receipt.save ~workspace:base_path ~actor receipt
           |> Result.map_error (fun _ -> receipt_failure) in
-        Ok (home, child_env, receipt) in
+        Ok (home, child_env, receipt, account_request) in
       match prepared with
       | Error detail ->
         (* The caller is told only that the account was not prepared. Why is
@@ -297,7 +306,7 @@ let start ~owner ~base_path ~body request reqd =
            this machine stays refused until the operator changes it. *)
         Log.Server.warn "Setup login was not prepared: %s" detail;
         respond ~status:`Service_unavailable ~request reqd account_failure; Ok ()
-      | Ok (home, child_env, initial_receipt) ->
+      | Ok (home, child_env, initial_receipt, account_request) ->
         let receipt = ref initial_receipt in
         let headers = Httpun.Headers.of_list
           (Server_sse_headers.stream No_store
@@ -325,15 +334,6 @@ let start ~owner ~base_path ~body request reqd =
           let clock = Eio.Stdenv.clock env in
           let mgr = Posix_spawn_process_mgr.foreground_mgr ~clock
             ~grace_seconds:Process_eio.child_exit_grace_seconds in
-          (* A person checks the account of their own login, which the log
-             links to them only once the check is done. *)
-          let* account_request = match owner with
-            | Operator _ -> Ok Runtime_account_access.Operator_call
-            | Person { user_id; _ } ->
-              Authz_types.Provider_account_id.of_string (Session.id session)
-              |> Result.map (fun provider_account_id ->
-                Runtime_account_access.Own_account { user_id; provider_account_id })
-              |> Result.map_error (fun _ -> account_failure) in
           Client.observe ~mgr ~clock
             ~cwd:Eio.Path.(Eio.Stdenv.fs env / Client.home_dir home) ~cli_path:spawn_path
             ~account_request home in

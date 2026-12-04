@@ -26,8 +26,8 @@ type unavailable_reason =
       (** the process has not published its account access, so it cannot tell
           whether it may send with the keys of its host *)
   | Host_account_not_shared
-      (** a multi-account process shares no account of its host, and the key
-          each destination names is one (plan D4c) *)
+      (** the host shares its accounts only with a call of its operator, and
+          the key each destination names is one (plan D4c) *)
 
 val unavailable_reason_to_string : unavailable_reason -> string
 
@@ -42,14 +42,16 @@ val unarmed_destinations : unit -> Runtime_schema.typesafeai_destination list
     reports each. Empty when no destination is armed at all: the lane is then
     off, which is not a misconfiguration. *)
 
-val lane_destinations : unit -> (destinations, unavailable_reason) result
+val lane_destinations :
+  account_request:Runtime_account_access.request -> (destinations, unavailable_reason) result
 (** The lane switch, the account access, then the armed destinations:
     [Error Lane_disabled] when the table turns the lane off,
-    [Error Access_unpublished] or [Error Host_account_not_shared] when the
-    process may not send with the keys of its host
-    ({!Runtime_account_access.host_access}), [Error No_armed_destination]
-    when no named variable holds a key. Used by the continuity measurement
-    CLI, independently of any gate. *)
+    [Error Access_unpublished] or [Error Host_account_not_shared] when
+    [account_request] may not send with the keys of the host
+    ({!Runtime_account_access.host_access_for}), [Error No_armed_destination]
+    when no named variable holds a key. The health section and the readiness
+    ask as {!Runtime_account_access.Operator_call}; a gate asks as its
+    Keeper. *)
 
 val workspace_memory_selection_destinations :
   keeper_id:string -> (destinations, unavailable_reason) result
@@ -70,14 +72,6 @@ val skill_applicability_destinations :
   keeper_id:string -> (destinations, unavailable_reason) result
 (** Opt-in applicability advice for an already authorized Skill read.
     Disabled by default; advice does not grant execution permission. *)
-
-val is_enabled : unit -> bool
-(** Whether [\[typesafeai\].enabled] permits use and a named variable holds a
-    key. *)
-
-val is_board_attention_enabled : unit -> bool
-(** {!is_enabled} and [\[typesafeai\].board_attention] does not say
-    otherwise, before any keeper's exclusion. *)
 
 val is_excluded : keeper_id:string -> bool
 (** The keeper is named in [\[typesafeai\].excluded_keepers]. *)

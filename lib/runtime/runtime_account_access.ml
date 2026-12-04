@@ -301,12 +301,12 @@ let refusal_to_string = function
        | Voice_endpoint ) as client) ->
     Printf.sprintf
       "%s sends with the credential its operator declared, which is an account of the \
-       host, and a multi-account process shares no account of its host"
+       host, and the host shares it only with a call of its operator"
       (host_client_name client)
   | Host_account ((Antigravity | Acp_client _) as client) ->
     Printf.sprintf
-      "%s starts on an account of the host, and a multi-account process shares no \
-       account of its host"
+      "%s starts on an account of the host, and the host shares it only with a call of \
+       its operator"
       (host_client_name client)
 ;;
 
@@ -866,15 +866,6 @@ type host_refusal =
   | Host_unpublished
   | Host_not_shared
 
-(* Request-blind fallback: fails closed in Multi_account so context-free
-   callers cannot spend operator host credentials on behalf of a person. *)
-let host_access () =
-  match Atomic.get state with
-  | Unpublished -> Error Host_unpublished
-  | Published (Host_tool _) | Test_operator _ -> Ok Shared_by_host
-  | Published (Multi_account { zone = _; base_path = _; now = _ }) -> Error Host_not_shared
-;;
-
 let host_access_for request =
   match Atomic.get state with
   | Unpublished -> Error Host_unpublished
@@ -934,9 +925,10 @@ let authorize_host_for request client =
 
 let keeper_tool_request ~keeper_name = Operator_keeper_turn { keeper_name; runtime_id = None }
 
-(* Request-blind fallback: fails closed in Multi_account so context-free tool
-   callers cannot spend operator host credentials on behalf of a person. *)
-let authorize_host client =
+(* A call that names no request cannot be told apart from a person's, so
+   only a process with one caller shares the host with it: a multi-account
+   process cannot say whose call spends it. *)
+let authorize_host_without_request client =
   match Atomic.get state with
   | Unpublished -> Error Not_published
   | Published (Host_tool _) | Test_operator _ -> Ok Shared_by_host

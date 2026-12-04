@@ -513,9 +513,11 @@ let remove_antigravity_panel_root root =
 ;;
 
 (* A host client starts on an account of the host, whoever asks for the
-   panelist: only a single-user process shares it (plan D3b). *)
+   panelist: only a single-user process shares it (plan D3b). A run of this
+   client does not carry who started it, and the owner of a Keeper may start
+   a fusion run on that Keeper, so it names no request. *)
 let authorize_host client =
-  Runtime_account_access.authorize_host client
+  Runtime_account_access.authorize_host_without_request client
   |> Result.map_error (fun refusal ->
     Setup_failure (Runtime_account_access.refusal_to_string refusal))
 ;;
@@ -865,9 +867,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~imag
       |> Result.map_error (fun detail -> Acp_failure (Runtime_acp_client.Invalid_config detail))
     in
     let* (_host : Runtime_account_access.host_account) =
-      Runtime_account_access.authorize_host (Runtime_account_access.Acp_client execution.driver)
-      |> Result.map_error (fun refusal ->
-        Setup_failure (Runtime_account_access.refusal_to_string refusal))
+      authorize_host (Runtime_account_access.Acp_client execution.driver)
     in
     let profile = Runtime_acp_client.profile_of_driver execution.driver in
     let effective_effort =

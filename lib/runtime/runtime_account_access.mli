@@ -81,9 +81,11 @@ val account : 'client authorized -> 'client Runtime_official_account.t
     credential of Antigravity is a copy in the setup registry, which has no
     owner. An API provider
     of the runtime table sends with the credential its operator declared, and
-    so do the requests outside the table that {!host_client} names. A
-    multi-account process shares no account of its host (plans D3b and D4),
-    so only a single-user process starts them. *)
+    so do the requests outside the table that {!host_client} names. The host
+    shares its accounts only with a call of its operator: {!Operator_call}, or
+    a turn of a Keeper the authorization log registers as the operator's
+    ({!authorize_host_for}). A person's request, and a call that names no
+    request in a multi-account process, are refused (plans D3b and D4). *)
 
 (** A client that starts on an account of the host. *)
 type host_client =
@@ -109,7 +111,7 @@ type host_client =
           ElevenLabs (plan D4d). An endpoint that names none needs no key. *)
 
 (** A start of a host client that the published access allows. Only
-    {!authorize_host} makes one. *)
+    {!authorize_host_for} and {!authorize_host_without_request} make one. *)
 type host_account
 
 (** The access of a process. *)
@@ -402,13 +404,6 @@ type host_refusal =
   | Host_unpublished  (** The process has not published its access. *)
   | Host_not_shared  (** The process cannot share host accounts for this caller. *)
 
-(** Request-blind check for the accounts of the host. Succeeds in a
-    host-tool or test-operator process; fails closed with {!Host_not_shared}
-    in a multi-account process so context-free callers cannot spend operator
-    host credentials on behalf of a person. Explicit operator callers use
-    {!host_access_for}. *)
-val host_access : unit -> (host_account, host_refusal) result
-
 (** Authorizes the accounts of the host for [request]. [Keeper_turn] and
     [Own_account] are ALWAYS refused with {!Host_not_shared}.
     [Operator_keeper_turn] requires the keeper to be registered as [Operator]
@@ -433,12 +428,15 @@ val authorize_host_for : request -> host_client -> (host_account, refusal) resul
     {!No_operator_keeper}. *)
 val keeper_tool_request : keeper_name:string -> request
 
-(** Request-blind host-client authorization. Succeeds in a host-tool or
-    test-operator process; fails closed with {!Host_account} in a
-    multi-account process so context-free callers cannot spend operator host
-    credentials on behalf of a person. Explicit operator callers use
-    {!authorize_host_for}. *)
-val authorize_host : host_client -> (host_account, refusal) result
+(** Authorizes a host client for a call that names no request. Two kinds
+    remain: the full replacement catalog the exact-output registry is built
+    from, which every caller of the process shares at once, and an official
+    client run that does not carry who started it (a fusion panelist and its
+    web search, an image read, an exact lane slot). Succeeds in a host-tool or
+    test-operator process; a multi-account process refuses it with
+    {!Host_account}, because it cannot tell the operator from a person. A
+    caller that knows who asks uses {!authorize_host_for}. *)
+val authorize_host_without_request : host_client -> (host_account, refusal) result
 
 (** {1 API providers}
 
@@ -492,15 +490,15 @@ val api_credential_kind : api_sealed -> api_credential_kind
 val api_declaration : api_sealed -> Llm_provider.Provider_config.t
 
 (** Authorizes [api_sealed] for a specific [request]. A host configuration
-    requires a single-user process ({!authorize_host} [Api_provider]). A person
+    requires {!authorize_host_for} [request] [Api_provider]. A person
     configuration requires [Keeper_turn] or [Own_account] via {!Authz_zone.read},
     verifies owner, active principal, account availability and key-account kind,
     reads the current-generation key file ({!Runtime_api_key_file.read}), and
     injects the person's key and wire-default headers into the template. *)
 val authorize_api_for : request -> api_sealed -> (Llm_provider.Provider_config.t, refusal) result
 
-(** The configuration to send with, by {!authorize_host} [Api_provider] (for
-    host-only callers). Refuses person-owned configurations via
+(** The configuration to send with, by {!authorize_host_for} {!Operator_call}
+    [Api_provider] (for host-only callers). Refuses person-owned configurations via
     {!Operator_call}. *)
 val authorize_api : api_sealed -> (Llm_provider.Provider_config.t, refusal) result
 

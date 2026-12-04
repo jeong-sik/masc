@@ -3691,6 +3691,7 @@ let test_acp_overflow_shrink_handoff_and_vibe_operator_login () =
     let home =
       match
         Runtime_setup_login_client.prepare
+          ~account_request:Runtime_account_access.Operator_call
           ~browser:Runtime_setup_login_client.host_browser
           ~runtime_root
           ~account_id:"vibe-op-login-1"

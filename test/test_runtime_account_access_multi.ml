@@ -677,13 +677,13 @@ let test_multi_account () =
             | _ -> false);
         List.iter
           (fun client ->
-            (match Access.authorize_host client with
+            (match Access.authorize_host_without_request client with
              | Ok (_ : Access.host_account) ->
-               Alcotest.fail "request-blind authorize_host allowed a host client in Multi_account"
+               Alcotest.fail "a host client asked with no request was allowed in Multi_account"
              | Error (Access.Host_account refused_client) when refused_client = client -> ()
              | Error refusal ->
                Alcotest.failf
-                 "request-blind authorize_host refused for another reason: %s"
+                 "a host client asked with no request was refused for another reason: %s"
                  (Access.refusal_to_string refusal));
             List.iter
               (fun (label, req) ->
@@ -710,12 +710,16 @@ let test_multi_account () =
                  (Access.refusal_to_string refusal)
              | Ok (_ : Access.host_account) ->
                Alcotest.fail "unregistered operator keeper got host access");
-            (match Access.authorize_host_for op_turn client with
-             | Ok (_ : Access.host_account) -> ()
-             | Error refusal ->
-               Alcotest.failf
-                 "registered Operator Keeper refused host client: %s"
-                 (Access.refusal_to_string refusal)))
+            List.iter
+              (fun (label, req) ->
+                match Access.authorize_host_for req client with
+                | Ok (_ : Access.host_account) -> ()
+                | Error refusal ->
+                  Alcotest.failf
+                    "%s refused host client: %s"
+                    label
+                    (Access.refusal_to_string refusal))
+              [ "registered Operator Keeper", op_turn; "Operator_call", Access.Operator_call ])
           Access.
             [ Antigravity
             ; Acp_client Runtime_acp_client.Antigravity
@@ -729,11 +733,6 @@ let test_multi_account () =
             ; Systemone_cloud
             ; Voice_endpoint
             ];
-        (match Access.host_access () with
-         | Error Access.Host_not_shared -> ()
-         | Error Access.Host_unpublished -> Alcotest.fail "the multi-account access was not published"
-         | Ok (_ : Access.host_account) ->
-           Alcotest.fail "request-blind host_access shared host accounts in Multi_account");
         List.iter
           (fun (label, req) ->
             match Access.host_access_for req with
@@ -876,12 +875,12 @@ let test_multi_account () =
                (Access.refusal_to_string refusal)
            | Ok (_ : Runtime.exact_output_catalog) ->
              Alcotest.fail "the replacement catalog was allowed");
-          (* TypeSafe AI gates: request-blind lane_destinations and Person
-             Keepers are refused with Host_account_not_shared, while registered
-             Operator Keepers are admitted via host_access_for. *)
+          (* TypeSafe AI: a person's turn and Person Keepers' gates are refused
+             with Host_account_not_shared; the operator's view of the lane and
+             registered Operator Keepers are admitted via host_access_for. *)
           let jev_key_variable = "MASC_TEST_D4C_JEV_KEY" in
           let found_policy = Runtime_typesafeai_policy.current () in
-          let lane, person_gates, health, op_gate =
+          let lane, operator_lane, person_gates, health, op_gate =
             with_env jev_key_variable "jev-key" (fun () ->
               Runtime_typesafeai_policy.publish
                 { Runtime_schema.default_typesafeai with
@@ -896,7 +895,8 @@ let test_multi_account () =
               Fun.protect
                 ~finally:(fun () -> Runtime_typesafeai_policy.publish found_policy)
                 (fun () ->
-                  ( Masc.Typesafeai_config.lane_destinations ()
+                  ( Masc.Typesafeai_config.lane_destinations ~account_request:(turn alice ())
+                  , Masc.Typesafeai_config.lane_destinations ~account_request:Access.Operator_call
                   , [ ( "Person Board attention"
                       , Masc.Typesafeai_config.board_attention_destinations ~keeper_id:"kp-alice" )
                     ; ( "Person context review"
@@ -916,16 +916,22 @@ let test_multi_account () =
                   (Masc.Typesafeai_config.unavailable_reason_to_string reason)
               | Ok (_ : Masc.Typesafeai_config.destinations) ->
                 Alcotest.failf "%s was given a destination with the key of the host" label)
-            (("the request-blind lane", lane) :: person_gates);
-          Alcotest.(check (option string))
-            "the health of the request-blind lane names the reason"
-            (Some "host_account_not_shared")
+            (("a person's view of the lane", lane) :: person_gates);
+          (match operator_lane with
+           | Ok (_ : Masc.Typesafeai_config.destinations) -> ()
+           | Error reason ->
+             Alcotest.failf
+               "the operator's view of the lane was refused: %s"
+               (Masc.Typesafeai_config.unavailable_reason_to_string reason));
+          Alcotest.(check bool)
+            "the health of the lane is the operator's view and is not disabled"
+            true
             (match health with
              | `Assoc fields ->
-               (match List.assoc_opt "reason" fields with
-                | Some (`String reason) -> Some reason
-                | Some _ | None -> None)
-             | _ -> None);
+               (match List.assoc_opt "status" fields, List.assoc_opt "reason" fields with
+                | Some (`String status), None -> not (String.equal status "disabled")
+                | _ -> false)
+             | _ -> false);
           (match op_gate with
            | Ok (_ : Masc.Typesafeai_config.destinations) -> ()
            | Error reason ->
@@ -1006,6 +1012,61 @@ let test_multi_account () =
             (String.starts_with
                ~prefix:"all web search providers failed: tavily: config:"
                (Tool_result.message operator_web_search));
+          (* An answer is kept per access to the keys of the host: the
+             operator's answer is not served to a refused caller, nor one
+             refused caller's answer to a caller refused for another reason,
+             whose refusal names another Keeper. The simulator answers with
+             [title], so an answer served from the cache keeps the title of
+             the call that stored it. *)
+          let searched_title ~host ~title =
+            let result =
+              with_env "MASC_WEB_SEARCH_CACHE_TTL_SEC" "900" (fun () ->
+                Masc.Tool_misc_web_search.with_simulated_search_for_test
+                  ~outcomes:[ "brave", `Hits [ title, "https://example.com/" ^ title, "row" ] ]
+                  (fun () ->
+                    Masc.Tool_misc_web_search.handle
+                      ~host
+                      ~tool_name:"masc_web_search"
+                      ~start_time:(Tool_timing.start ())
+                      (`Assoc [ "query", `String "an answer kept per access" ])))
+            in
+            let data = Yojson.Safe.to_string (Tool_result.data result) in
+            let has title =
+              let n = String.length title in
+              let rec at i =
+                i + n <= String.length data && (String.equal (String.sub data i n) title || at (i + 1))
+              in
+              at 0
+            in
+            List.filter has [ "operator-row"; "refused-row"; "other-keeper-row"; "never-asked-row" ]
+          in
+          let operator_host =
+            Masc.Lane_addon_sources.host_account_for
+              Masc.Lane_addon_sources.Operator_configuration
+              Access.Web_search
+          in
+          Alcotest.(check (list string))
+            "the operator is answered by the provider"
+            [ "operator-row" ]
+            (searched_title ~host:operator_host ~title:"operator-row");
+          Alcotest.(check (list string))
+            "a refused caller is not served the operator's answer"
+            [ "refused-row" ]
+            (searched_title
+               ~host:(Error (Access.No_operator_keeper alice.keeper))
+               ~title:"refused-row");
+          Alcotest.(check (list string))
+            "a caller refused for another Keeper is not served that answer"
+            [ "other-keeper-row" ]
+            (searched_title
+               ~host:(Error (Access.No_operator_keeper "another-keeper"))
+               ~title:"other-keeper-row");
+          Alcotest.(check (list string))
+            "the same refusal is served the answer kept for it"
+            [ "refused-row" ]
+            (searched_title
+               ~host:(Error (Access.No_operator_keeper alice.keeper))
+               ~title:"never-asked-row");
           let module Systemone = Masc.Tool_local_runtime_systemone in
           let systemone_cloud caller =
             with_env Systemone.cloud_key_env "cloud-key" (fun () ->

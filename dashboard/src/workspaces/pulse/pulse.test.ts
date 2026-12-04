@@ -6,6 +6,7 @@ import { render, fireEvent, waitFor, cleanup } from '@testing-library/preact'
 import {
   formatObserved,
   observedAbsent,
+  observedFailed,
   observedValue,
   resourceCache,
 } from '../../core/resource-cache'
@@ -24,7 +25,7 @@ import {
   formatRelativeAge,
   observeKeeperContextPct,
 } from './pulse-model'
-import { loadPulseBundle } from './pulse-data'
+import { loadPulseBundle, readPulseBundle } from './pulse-data'
 import {
   hitlLoading,
   hitlSourceStatus,
@@ -413,6 +414,90 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(kpis[2]!.label).toBe('Turns / 24h')
     expect(kpis[3]!.label).toBe('Spend / 24h')
     expect(kpis[3]!.secondary).toContain('비용 24h')
+  })
+
+  it('says on the Spend and Turns KPIs that the Keeper costs refresh failed while keeping the last figures', () => {
+    const shell = observedValue({
+      generated_at: null,
+      project: 'masc',
+      version: '0.81.0',
+      counts: { agents: 1, tasks: 1, tasks_done_24h: 1, keepers: 1, configured_keepers: 1, total_runtimes: 1 },
+      scorecard: {
+        tasks_done_24h: 1,
+        tasks_awaiting_verification: 0,
+        tasks_in_progress: 0,
+        turns_24h: 10,
+        cost_24h_usd: null,
+        verifications_passed_24h: 1,
+        verifications_rejected_24h: 0,
+        goals_completed_24h: 0,
+      },
+      groups: [],
+    })
+    const rows = [
+      { keeper_name: 'k1', total_cost_usd: 14.25, cost_reported_samples: 10, cost_unreported_samples: 0, total_tokens: 400_000, sample_count: 10 },
+    ]
+    const refreshError = {
+      kind: 'server' as const,
+      status: 504,
+      code: null,
+      message: 'costs computation timed out',
+      retryable: true,
+    }
+    type KpiInput = Parameters<typeof buildPulseKpis>[0]
+    const build = (costs: KpiInput['costs'], usage: KpiInput['usage'] = observedAbsent()) => {
+      const kpis = buildPulseKpis({
+        shell,
+        keepers: observedValue([makeKeeper()]),
+        costs,
+        usage,
+        window: '24h',
+        nowSec: USAGE_NOW,
+      })
+      return { turns: kpis[2]!, spend: kpis[3]! }
+    }
+
+    const fresh = build(observedValue(rows))
+    expect(fresh.spend.secondary).not.toContain('갱신 실패')
+    expect(fresh.spend.tone).toBe('default')
+    expect(fresh.turns.secondary).toContain('tokens')
+    expect(fresh.turns.secondary).not.toContain('갱신 실패')
+
+    const retained = build({ kind: 'value', data: rows, stale: true, updatedAt: 0, refreshError })
+    expect(retained.spend.value).toMatchObject({ kind: 'value', data: '$14.25' })
+    expect(retained.spend.secondary).toContain('마지막 조회 · 갱신 실패')
+    expect(retained.spend.exactTooltip).toContain('costs computation timed out')
+    expect(retained.spend.exactTooltip).toContain(fresh.spend.exactTooltip!)
+    expect(retained.spend.tone).toBe('warn')
+    // The token sum on the Turns card comes from the same retained answer.
+    expect(retained.turns.value).toEqual(fresh.turns.value)
+    expect(retained.turns.secondary).toContain(fresh.turns.secondary!)
+    expect(retained.turns.secondary).toContain('마지막 조회 · 갱신 실패')
+    expect(retained.turns.exactTooltip).toContain('마지막 조회 · 갱신 실패')
+    // Rows that carry no token count came from the retained answer too.
+    const retainedNoTokens = build({
+      kind: 'value',
+      data: rows.map((row) => ({ ...row, total_tokens: null })),
+      stale: true,
+      updatedAt: 0,
+      refreshError,
+    })
+    expect(retainedNoTokens.turns.secondary).toBe('토큰 미보고 (마지막 조회 · 갱신 실패)')
+
+    // A first read that failed is a failure on both cards, not unreported spend or tokens.
+    const failed = build(observedFailed(refreshError))
+    expect(failed.spend.value).toMatchObject({ kind: 'failed' })
+    expect(failed.spend.secondary).toContain('조회 실패')
+    expect(failed.spend.tone).toBe('bad')
+    expect(failed.turns.secondary).toBe('토큰 조회 실패')
+    // The reason the usage read gave stays on the failed card beside the costs error.
+    const failedNoUsage = build(
+      observedFailed(refreshError),
+      observedValue({ state: 'unavailable', reason: 'ledger store offline' }),
+    )
+    expect(failedNoUsage.spend.value).toMatchObject({ kind: 'failed' })
+    expect(failedNoUsage.spend.exactTooltip).toContain('costs computation timed out')
+    expect(failedNoUsage.spend.exactTooltip).toContain('ledger store offline')
   })
 
   it('extracts multi-keeper team handoff & succession entries without Cytoscape', () => {
@@ -1029,6 +1114,50 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(requestedUrls).toContain('/api/v1/dashboard/keeper-costs?window=1440')
     expect(requestedUrls.some((u) => u.includes('keeper-costs?window=43200'))).toBe(false)
     expect(requestedUrls).toContain('/api/v1/dashboard/provider-usage-history?days=14')
+  })
+
+  it('keeps the last Keeper costs in the Pulse bundle through a retryable refresh failure; a failed first read stays failed', async () => {
+    let costsDown = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.includes('/api/v1/dashboard/keeper-costs')) {
+          if (costsDown) {
+            return new Response(JSON.stringify({ error: 'costs computation timed out' }), {
+              status: 504,
+              headers: { 'Content-Type': 'application/json' },
+            })
+          }
+          return new Response(
+            JSON.stringify({ keepers: [{ keeper_name: 'k1', total_cost_usd: 3.5, cost_reported_samples: 4, cost_unreported_samples: 0, total_tokens: 1000, sample_count: 4 }] }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        return new Response(JSON.stringify({ keepers: [], pending: [], asks: [], tree: [], posts: [], data: {} }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }),
+    )
+
+    costsDown = true
+    await loadPulseBundle('24h', 'manual')
+    expect(readPulseBundle('24h').costs).toMatchObject({ kind: 'failed', retryable: true })
+
+    resourceCache.clearAll()
+    costsDown = false
+    await loadPulseBundle('24h', 'manual')
+    expect(readPulseBundle('24h').costs).toMatchObject({ kind: 'value', stale: false })
+
+    costsDown = true
+    await loadPulseBundle('24h', 'manual')
+    const retained = readPulseBundle('24h').costs
+    expect(retained).toMatchObject({ kind: 'value', stale: true, refreshError: { status: 504 } })
+    if (retained.kind === 'value') {
+      expect(retained.data).toHaveLength(1)
+      expect(retained.data[0]!.total_cost_usd).toBe(3.5)
+    }
   })
 
   it('loads all unified Pulse feeds for signed-in members, blocks player sessions, and surfaces partial missing sources honestly', async () => {

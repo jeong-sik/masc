@@ -68,6 +68,9 @@ export function formatObserved<T>(
   }
 }
 
+/** What a view writes beside a `value` that was kept through a failed refresh (`refreshError`). */
+export const RETAINED_VALUE_NOTE = '마지막 조회 · 갱신 실패'
+
 export type FetchReason = 'mount' | 'route' | 'sse' | 'manual'
 
 export interface CacheFetchOptions {

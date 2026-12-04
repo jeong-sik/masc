@@ -32,6 +32,7 @@ import {
   markViewSynced,
   refreshSessionCsrf,
   resourceCache,
+  RETAINED_VALUE_NOTE,
   sendSetupLoginInput,
   sessionEpoch,
   setupLoginBasePath,
@@ -2145,7 +2146,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
         `}
         ${accountsRefreshError !== undefined && html`
           <div class="wka-card dtable-absent" data-testid="quota-accounts-refresh-failed" role="status">
-            마지막 조회 · 갱신 실패: ${accountsRefreshError.message}
+            ${RETAINED_VALUE_NOTE}: ${accountsRefreshError.message}
           </div>
         `}
         ${rowsView.kind === 'unread' && html`

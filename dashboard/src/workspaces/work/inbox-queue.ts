@@ -11,6 +11,7 @@
 // after the rows that do.
 
 import { html } from 'htm/preact'
+import { earliestFirst } from '../../lib/earliest-first'
 import { formatDuration } from '../../lib/format-time'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { toolApprovalTimeout, type GatePendingItem, type InboxEntry } from './types'
@@ -36,15 +37,7 @@ export function waitingSinceGateRead(
 
 /** Longest wait first. An entry with no time comes after those, in the place it had. */
 export function orderByWait(entries: readonly InboxEntry[]): InboxEntry[] {
-  const timed: { readonly entry: InboxEntry; readonly since: number }[] = []
-  const untimed: InboxEntry[] = []
-  for (const entry of entries) {
-    if (entry.waitingSinceMs === null) untimed.push(entry)
-    else timed.push({ entry, since: entry.waitingSinceMs })
-  }
-  // Array.prototype.sort is stable: two entries asked at the same moment keep their order.
-  timed.sort((a, b) => a.since - b.since)
-  return [...timed.map((each) => each.entry), ...untimed]
+  return earliestFirst(entries, (entry) => entry.waitingSinceMs)
 }
 
 /** What a row says of its wait at `nowMs`, or null for an entry with no time.

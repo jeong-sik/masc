@@ -79,6 +79,7 @@ import {
   executionKey, loadTaskSources, planningKey, useWorkTaskSources,
   type ExecutionTasks, type PlanningTasks,
 } from './task-sources'
+import { orderTasksForChip, TaskStateAge } from './task-state-age'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
 
 interface TaskReadOwner {
@@ -436,7 +437,7 @@ export function TasksTab(props: TasksTabProps) {
   const counts = useMemo(() => computeTaskFilterCounts(tasks), [tasks])
 
   const filteredTasks = useMemo(() => {
-    const base = filterTasksByChip(tasks, chip)
+    const base = orderTasksForChip(filterTasksByChip(tasks, chip), chip)
     const q = query.trim().toLowerCase()
     if (!q) return base
     return base.filter((t) =>
@@ -1087,6 +1088,7 @@ export function TasksTab(props: TasksTabProps) {
                     <div class="wk-row-top">
                       <span class="wk-row-title">${t.title}</span>
                       <span class=${`wk-badge wk-badge--${taskStatusTone(t.status)}`}>${t.status}</span>
+                      <${TaskStateAge} task=${t} />
                     </div>
                     <div class="wk-row-meta">
                       <span class="mono">${t.id}</span>

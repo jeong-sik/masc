@@ -539,6 +539,15 @@
   flex-shrink: 0;
 }
 
+/* How long the row has been in the state its badge names. It keeps its width;
+   the title beside it is what gives way. */
+.wk-row-age {
+  flex: 0 0 auto;
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  white-space: nowrap;
+}
+
 .wk-row-title {
   font-size: var(--fs-13);
   font-weight: 600;

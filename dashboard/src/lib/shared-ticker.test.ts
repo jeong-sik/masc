@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effect } from '@preact/signals'
 import { html } from 'htm/preact'
 import { cleanup, render } from '@testing-library/preact'
+import { render as renderWithoutAct } from 'preact'
 import { createSharedTicker, type SharedTicker } from './shared-ticker'
 
 const TICK_MS = 5_000
@@ -46,6 +47,23 @@ describe('createSharedTicker', () => {
 
     render(html`<${Clock} ticker=${ticker} />`)
     expect(ticker.signal.value).toBe(Date.now())
+  })
+
+  it('shows the current clock before the first paint after an idle stretch', async () => {
+    const ticker = createSharedTicker(TICK_MS)
+    const first = render(html`<${Clock} ticker=${ticker} />`)
+    first.unmount()
+    vi.advanceTimersByTime(HOUR_MS)
+
+    // No `act` and no timer advance: nothing that waits for a painted frame runs.
+    const host = document.createElement('div')
+    document.body.append(host)
+    renderWithoutAct(html`<${Clock} ticker=${ticker} />`, host)
+    await Promise.resolve()
+
+    expect(host.querySelector('[data-now]')?.textContent).toBe(String(Date.now()))
+    renderWithoutAct(null, host)
+    host.remove()
   })
 
   it('ticks on the interval while a consumer is mounted and stops after the last one leaves', () => {

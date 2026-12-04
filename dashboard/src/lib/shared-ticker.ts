@@ -9,11 +9,13 @@
 // Returns a `signal` (callers `.value` it from render) and a `use()`
 // hook (callers call it from a component to participate in refcounting).
 // SSR no-op, lazy start, refcount can never go negative. The value is read
-// again when the interval starts, so a consumer that mounts after an idle
-// stretch does not render the moment the last consumer left.
+// again when the interval starts, and the interval starts in a layout effect:
+// a consumer that mounts after an idle stretch is drawn again with the current
+// clock before the browser paints, so the moment the last consumer left is
+// never on screen.
 
 import { batch, signal, type Signal } from '@preact/signals'
-import { useEffect } from 'preact/hooks'
+import { useLayoutEffect } from 'preact/hooks'
 
 export interface SharedTicker {
   signal: Signal<number>
@@ -95,7 +97,7 @@ export function createSharedTicker(
   }
 
   function use(active = true): void {
-    useEffect(() => {
+    useLayoutEffect(() => {
       if (!active) return
       consumerCount += 1
       start()

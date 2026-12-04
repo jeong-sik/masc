@@ -1,0 +1,91 @@
+/* A Keeper file's text with its outline beside it (keeper-code-outline.ts). */
+
+.kp-source-outline-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-1);
+}
+
+.kp-source-outline-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-2);
+}
+
+.kp-source-outline.is-open .kp-source-outline-body {
+  grid-template-columns: minmax(0, 1fr) minmax(12rem, 18rem);
+}
+
+.kp-outline {
+  max-height: 28rem;
+  overflow: auto;
+  border: 1px solid var(--line-1);
+  border-radius: 6px;
+  background: var(--bg-1);
+}
+
+.kp-outline-list {
+  list-style: none;
+  margin: 0;
+  padding: var(--sp-1) 0;
+}
+
+.kp-outline-row {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+  gap: var(--sp-1);
+  width: 100%;
+  padding: 2px var(--sp-2) 2px calc(var(--sp-2) + var(--outline-depth, 0) * 0.9rem);
+  border: 0;
+  background: transparent;
+  color: var(--fg-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.kp-outline-row:hover:not(:disabled),
+.kp-outline-row.is-picked {
+  background: color-mix(in oklch, var(--accent-brass, var(--accent)) 14%, transparent);
+}
+
+.kp-outline-row:disabled {
+  cursor: default;
+}
+
+.kp-outline-mark {
+  color: var(--fg-3);
+  text-align: center;
+}
+
+.kp-outline-row[data-kind='function'] .kp-outline-mark,
+.kp-outline-row[data-kind='method'] .kp-outline-mark {
+  color: var(--accent-brass, var(--accent));
+}
+
+.kp-outline-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kp-outline-line {
+  color: var(--fg-3);
+}
+
+.kp-outline-note {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: var(--sp-2);
+  color: var(--fg-2);
+  font-size: 0.85em;
+}
+
+@media (max-width: 720px) {
+  .kp-source-outline.is-open .kp-source-outline-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

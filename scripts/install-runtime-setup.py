@@ -2456,32 +2456,24 @@ def local_voices(binary, base):
     languages picks one of them. Measured on macOS 26: "Eddy" read Korean in
     English at 4.7KB where "Eddy (한국어(한국))" gave 72KB.
     """
-    # --base-path because every masc command resolves a workspace before it
-    # runs, the listing included, even though it reads `say` and nothing under
-    # the workspace. Measured 2026-09-13 with no MASC_BASE_PATH and no recorded
-    # default: exit 1 and an empty stdout. This step runs before the one that
-    # records a default, so without the flag the list depended on whatever the
-    # launcher happened to export.
+    # Give the native command the workspace chosen in this setup session.
     result = subprocess.run([str(binary), 'voice-local-setup', '--base-path', base, '--list-voices'],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                             env=workspace_child_env())
     if result.returncode != 0:
-        # Said rather than swallowed: an empty list here skips the voice
-        # question without a word, and the reader cannot tell that from a
-        # computer that has no voices. The reason is the last line, after the
-        # binary's own start-up log.
         lines = [line for line in (result.stderr or '').splitlines() if line.strip()]
-        print('Could not list the voices on this computer, so voice is skipped: {}'.format(
-                  terminal_text(lines[-1]) if lines else 'exit {}'.format(result.returncode)),
-              file=sys.stderr)
-        return []
+        detail = lines[-1] if lines else 'exit {}'.format(result.returncode)
+        raise SetupError('Could not list the voices on this computer: ' + detail)
     try:
         listing = json.loads(result.stdout)
-    except ValueError:
-        print('The voice listing was not JSON, so voice is skipped.', file=sys.stderr)
-        return []
-    voices = listing.get('voices')
-    return voices if isinstance(voices, list) else []
+    except ValueError as error:
+        raise SetupError('MASC returned an invalid voice list.') from error
+    voices = listing.get('voices') if isinstance(listing, dict) else None
+    if not isinstance(voices, list) or any(
+            not isinstance(voice, dict) or not isinstance(voice.get('id'), str) or not voice['id']
+            for voice in voices):
+        raise SetupError('MASC returned an invalid voice list.')
+    return voices
 
 
 def whisper_model_path(binary):
@@ -2520,23 +2512,15 @@ def preferred_language():
     return 'en'
 
 
-def select_local_voice(binary, base):
-    """Ask for a voice, and never take the journey down with it.
-
-    An optional step cannot fail the thing it is optional to. By the time this
-    runs the workspace is initialized and the model connection is saved, and
-    the sandbox step is still ahead, so a cancel here means "not this" rather
-    than "abandon setup" -- which is what it meant before, complete with a
-    `runtime setup failed` line about a step nobody had to take.
-    """
+def select_local_voice(binary, base, port):
+    """Continue to the sandbox if the optional voice step stops."""
     try:
-        ask_local_voice(binary, base)
-    except SetupError as error:
-        print(terminal_text(str(error)) + '\nContinuing without voice. '
-              'Run masc voice-local-setup to turn it on later.', file=sys.stderr)
+        ask_local_voice(binary, base, port)
+    except (SetupError, OSError) as error:
+        print(terminal_text(str(error)) + '\nContinuing with sandbox setup.', file=sys.stderr)
 
 
-def ask_local_voice(binary, base):
+def ask_local_voice(binary, base, port):
     """Turn on voice, which on a fresh mac needs nothing downloaded to speak.
 
     `say` is in the base system and runs once per utterance, so speaking is a
@@ -2544,10 +2528,11 @@ def ask_local_voice(binary, base):
     and nothing to install. Hearing needs whisper-cli and a model, which is
     why it is asked separately and only after the answer to the first is yes.
     """
+    if pick('3 · Give imp a voice (optional)', ['Skip voice setup', 'Choose a local voice'])[0] == 0:
+        return
     voices = local_voices(binary, base)
     if not voices:
-        # Not an error to report: a computer whose `say` publishes no
-        # catalogue has no voice to offer, and the journey continues.
+        print('No local voices are available. Continuing with sandbox setup.', file=sys.stderr)
         return
     language = preferred_language()
     mine = [voice for voice in voices if str(voice.get('language', '')).lower().startswith(language)]
@@ -2556,7 +2541,7 @@ def ask_local_voice(binary, base):
         labels = [terminal_text(voice.get('name') or voice.get('id')) + ' — ' + terminal_text(voice.get('language', ''))
                   for voice in shortlist]
         extra = ['Show every voice on this computer ({})'.format(len(voices))] if len(shortlist) < len(voices) else []
-        choice = pick('3 · Give imp a voice (optional)', labels + extra + ['Stay text only'])[0]
+        choice = pick('Choose a local voice', labels + extra + ['Skip voice setup'])[0]
         if choice == len(labels) + len(extra):
             return
         if extra and choice == len(labels):
@@ -2564,7 +2549,8 @@ def ask_local_voice(binary, base):
             continue
         voice = shortlist[choice]
         break
-    arguments = ['--voice', voice.get('id')]
+    command = [str(binary), 'voice-local-setup', '--base-path', base, '--port', str(port)]
+    arguments = ['--voice', voice['id']]
     # Hearing is the half that needs a download, so it is a separate question
     # rather than a consequence of answering the first one.
     if pick('Let imp hear you too? whisper-cli transcribes locally; the model it reads is 1.6GB.',
@@ -2586,15 +2572,12 @@ def ask_local_voice(binary, base):
                       "sox's rec, which is not installed. Install sox (masc prerequisite-actions whisper "
                       'names the command) before speaking into the TUI.', file=sys.stderr)
         else:
-            print('Listening needs both whisper-cli and a model file, so imp will speak but not listen. '
-                  'Run masc voice-local-setup --model <file> once both are ready.', file=sys.stderr)
-    result = subprocess.run([str(binary), 'voice-local-setup', '--base-path', base] + arguments,
-                            stdout=sys.stderr, env=workspace_child_env())
+            print('Listening needs both whisper-cli and a model file. To add listening later, run:\n  '
+                  + terminal_text(shlex.join(command + ['--model'])) + ' <file>', file=sys.stderr)
+    result = subprocess.run(command + arguments, stdout=sys.stderr, env=workspace_child_env())
     if result.returncode != 0:
-        # The writer already said why on stderr, and every reason for it is a
-        # configuration one. Voice is optional, so this does not end setup.
-        print('Voice was not saved. Everything else is. Run masc voice-local-setup to try again.',
-              file=sys.stderr)
+        print('Voice settings could not be saved. Retry with:\n  '
+              + terminal_text(shlex.join(command + arguments)), file=sys.stderr)
 
 
 # Quick setup's model when Claude Code is on this computer. Chosen 2026-09-16:
@@ -3370,7 +3353,7 @@ def journey(binary, base_path, port, timeout, resume=False):
     if quick:
         print('imp stays text only. Run masc voice-local-setup to give it a voice later.', file=sys.stderr)
     else:
-        select_local_voice(binary, base)
+        select_local_voice(binary, base, port)
     return sandbox_journey(binary, base, port, quick_backend=plan['sandbox'] if quick else None, quick=quick)
 
 

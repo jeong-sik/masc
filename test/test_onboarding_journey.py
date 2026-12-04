@@ -1474,37 +1474,50 @@ class LocalVoice(StepByStep):
     """
 
     def test_a_voice_is_saved_by_the_name_the_listing_printed(self):
-        with patch.object(SETUP, 'pick', side_effect=[[1], [1]]) as picker, \
+        with patch.object(SETUP, 'pick', side_effect=[[1], [1], [1]]) as picker, \
                 patch.object(SETUP.subprocess, 'run',
                              side_effect=[completed(VOICES), completed()]) as run, \
                 korean_terminal(), \
                 contextlib.redirect_stderr(io.StringIO()):
-            SETUP.select_local_voice('/bin/masc', '/workspace')
+            SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
         # ko_KR first because the terminal says Korean, and the parenthesised
         # name is kept whole: dropping the parenthesis selects another
         # language's voice of the same name.
-        self.assertEqual(picker.call_args_list[0].args[1][:2],
+        self.assertEqual(picker.call_args_list[1].args[1][:2],
                          ['Yuna \u2014 ko_KR', 'Eddy (\ud55c\uad6d\uc5b4(\ud55c\uad6d)) \u2014 ko_KR'])
         self.assertEqual(run.call_args_list[-1].args[0],
-                         ['/bin/masc', 'voice-local-setup', '--base-path', '/workspace',
+                         ['/bin/masc', 'voice-local-setup', '--base-path', '/workspace', '--port', '9876',
                           '--voice', 'Eddy (\ud55c\uad6d\uc5b4(\ud55c\uad6d))'])
 
-    def test_staying_text_only_writes_nothing(self):
-        with patch.object(SETUP, 'pick', return_value=[3]), \
+    def test_skipping_voice_setup_starts_no_voice_command(self):
+        with patch.object(SETUP, 'pick', return_value=[0]) as picker, \
                 patch.object(SETUP.subprocess, 'run', side_effect=[completed(VOICES)]) as run, \
                 korean_terminal(), \
                 contextlib.redirect_stderr(io.StringIO()):
-            SETUP.select_local_voice('/bin/masc', '/workspace')
-        self.assertEqual([call.args[0][1] for call in run.call_args_list], ['voice-local-setup'])
+            SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
+        run.assert_not_called()
+        picker.assert_called_once_with('3 · Give imp a voice (optional)',
+                                       ['Skip voice setup', 'Choose a local voice'])
 
-    def test_a_computer_with_no_catalogue_is_not_asked(self):
-        # Not a failure to report: a computer whose say publishes no voices
-        # has none to offer, and the journey carries on to the sandbox.
-        with patch.object(SETUP, 'pick') as picker, \
-                patch.object(SETUP.subprocess, 'run', side_effect=[completed('', 1)]), \
-                contextlib.redirect_stderr(io.StringIO()):
-            SETUP.select_local_voice('/bin/masc', '/workspace')
-        picker.assert_not_called()
+    def test_an_empty_voice_list_continues_to_the_sandbox(self):
+        with patch.object(SETUP, 'pick', return_value=[1]) as picker, \
+                patch.object(SETUP.subprocess, 'run', return_value=completed('{"voices": []}')) as run, \
+                contextlib.redirect_stderr(io.StringIO()) as printed:
+            SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
+        self.assertIn('No local voices are available', printed.getvalue())
+        self.assertEqual(picker.call_count, 1)
+        self.assertEqual(run.call_count, 1)
+
+    def test_unreadable_voice_lists_continue_to_the_sandbox(self):
+        for listing in (completed('null'), completed('{"voices": [{}]}'), OSError('cannot run masc')):
+            with self.subTest(listing=listing), \
+                    patch.object(SETUP, 'pick', return_value=[1]) as picker, \
+                    patch.object(SETUP.subprocess, 'run', side_effect=[listing]) as run, \
+                    contextlib.redirect_stderr(io.StringIO()) as printed:
+                SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
+            self.assertIn('Continuing with sandbox setup', printed.getvalue())
+            self.assertEqual(picker.call_count, 1)
+            self.assertEqual(run.call_count, 1)
 
     def test_hearing_names_the_file_the_download_wrote(self):
         # The path is read from the action that writes it, so the section
@@ -1530,16 +1543,16 @@ class LocalVoice(StepByStep):
         # Saying nothing about the model is not the same as saying nothing at
         # all: a keeper that speaks and does not listen is the better half of
         # the feature, and refusing the whole write would lose it.
-        with patch.object(SETUP, 'pick', side_effect=[[0], [0]]), \
+        with patch.object(SETUP, 'pick', side_effect=[[1], [0], [0]]), \
                 patch.object(SETUP, 'prerequisite_menu', return_value=False), \
                 patch.object(SETUP, 'whisper_model_path', return_value='/nowhere/ggml.bin'), \
                 patch.object(SETUP.subprocess, 'run',
                              side_effect=[completed(VOICES), completed()]) as run, \
                 korean_terminal(), \
                 contextlib.redirect_stderr(io.StringIO()):
-            SETUP.select_local_voice('/bin/masc', '/workspace')
+            SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
         self.assertEqual(run.call_args_list[-1].args[0],
-                         ['/bin/masc', 'voice-local-setup', '--base-path', '/workspace',
+                         ['/bin/masc', 'voice-local-setup', '--base-path', '/workspace', '--port', '9876',
                           '--voice', 'Yuna'])
 
     def test_listening_requires_both_cli_and_a_regular_model_file(self):
@@ -1551,7 +1564,7 @@ class LocalVoice(StepByStep):
                     ('/fixture/whisper-cli', directory, False),
                     ('/fixture/whisper-cli', str(model), True)):
                 with self.subTest(executable=executable, model=model_path), \
-                        patch.object(SETUP, 'pick', side_effect=[[0], [0]]), \
+                        patch.object(SETUP, 'pick', side_effect=[[1], [0], [0]]), \
                         patch.object(SETUP, 'prerequisite_menu', return_value=False), \
                         patch.object(SETUP, 'whisper_model_path', return_value=model_path), \
                         patch.object(SETUP.shutil, 'which', return_value=executable), \
@@ -1559,7 +1572,7 @@ class LocalVoice(StepByStep):
                                      side_effect=[completed(VOICES), completed()]) as run, \
                         korean_terminal(), \
                         contextlib.redirect_stderr(io.StringIO()):
-                    SETUP.select_local_voice('/bin/masc', '/workspace')
+                    SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
                     arguments = run.call_args_list[-1].args[0]
                     self.assertIn('--voice', arguments)
                     self.assertEqual('--model' in arguments, expected)
@@ -1567,17 +1580,15 @@ class LocalVoice(StepByStep):
                         self.assertEqual(arguments[-2:], ['--model', str(model)])
 
     def test_the_listing_is_asked_about_the_workspace_being_set_up(self):
-        # Every masc command resolves a workspace first, the listing included.
-        # This step runs before the one that records a default, so the list
-        # must name the workspace rather than depend on the launcher's env.
-        with patch.object(SETUP, 'pick', side_effect=[[1], [1]]), \
+        with patch.object(SETUP, 'pick', side_effect=[[1], [3]]), \
                 patch.object(SETUP.subprocess, 'run',
-                             side_effect=[completed(VOICES), completed()]) as run, \
+                             side_effect=[completed(VOICES)]) as run, \
                 korean_terminal(), \
                 contextlib.redirect_stderr(io.StringIO()):
-            SETUP.select_local_voice('/bin/masc', '/workspace')
-        self.assertEqual(run.call_args_list[0].args[0],
-                         ['/bin/masc', 'voice-local-setup', '--base-path', '/workspace', '--list-voices'])
+            SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.args[0], ['/bin/masc', 'voice-local-setup', '--base-path',
+                                               '/workspace', '--list-voices'])
 
     def test_a_listing_that_fails_says_why_instead_of_skipping_silently(self):
         # Measured: with no workspace to resolve the listing exits 1 with its
@@ -1587,15 +1598,15 @@ class LocalVoice(StepByStep):
             [], 1, stdout='',
             stderr='[2026-09-13] [INFO] [MCP] Tag registry initialized\n'
                    '[2026-09-13] [ERROR] [Backend] MASC_BASE_PATH is not set.\n')
-        with patch.object(SETUP, 'pick') as picker, \
+        with patch.object(SETUP, 'pick', return_value=[1]) as picker, \
                 patch.object(SETUP.subprocess, 'run', side_effect=[failed]) as run, \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.select_local_voice('/bin/masc', '/workspace')
+            SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
         self.assertIn('Could not list the voices on this computer', printed.getvalue())
         self.assertIn('MASC_BASE_PATH is not set', printed.getvalue())
         self.assertNotIn('Tag registry', printed.getvalue())
-        picker.assert_not_called()
-        self.assertEqual(len(run.call_args_list), 1)
+        self.assertEqual(picker.call_count, 1)
+        self.assertEqual(run.call_count, 1)
 
     def test_hearing_without_a_recorder_is_configured_and_says_so(self):
         # Transcribing needs whisper-cli and a model; recording from the
@@ -1608,7 +1619,7 @@ class LocalVoice(StepByStep):
             for recorder, warned in ((None, True), ('/fixture/rec', False)):
                 which = {'whisper-cli': '/fixture/whisper-cli', 'rec': recorder}
                 with self.subTest(recorder=recorder), \
-                        patch.object(SETUP, 'pick', side_effect=[[0], [0]]), \
+                        patch.object(SETUP, 'pick', side_effect=[[1], [0], [0]]), \
                         patch.object(SETUP, 'prerequisite_menu', return_value=False), \
                         patch.object(SETUP, 'whisper_model_path', return_value=str(model)), \
                         patch.object(SETUP.shutil, 'which', side_effect=which.get), \
@@ -1616,7 +1627,7 @@ class LocalVoice(StepByStep):
                                      side_effect=[completed(VOICES), completed()]) as run, \
                         korean_terminal(), \
                         contextlib.redirect_stderr(io.StringIO()) as printed:
-                    SETUP.select_local_voice('/bin/masc', '/workspace')
+                    SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
                     self.assertEqual(run.call_args_list[-1].args[0][-2:], ['--model', str(model)])
                     self.assertEqual("sox's rec" in printed.getvalue(), warned)
 
@@ -1625,15 +1636,14 @@ class LocalVoice(StepByStep):
         # this runs the workspace and the model are saved and the sandbox step
         # is still ahead, so `q` here means "not this", not "abandon setup".
         with patch.object(SETUP, 'pick', side_effect=SETUP.SetupError('setup cancelled')), \
-                patch.object(SETUP.subprocess, 'run', side_effect=[completed(VOICES)]) as run, \
+                patch.object(SETUP.subprocess, 'run') as run, \
                 korean_terminal(), \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
-            SETUP.select_local_voice('/bin/masc', '/workspace')
-        self.assertIn('Continuing without voice', printed.getvalue())
-        # Asked for the listing, wrote nothing.
-        self.assertEqual([call.args[0][1] for call in run.call_args_list], ['voice-local-setup'])
+            SETUP.select_local_voice('/bin/masc', '/workspace', 9876)
+        self.assertIn('Continuing with sandbox setup', printed.getvalue())
+        run.assert_not_called()
 
-    def test_the_journey_asks_before_the_sandbox(self):
+    def test_the_journey_passes_the_selected_port_to_voice_before_the_sandbox(self):
         # A reader who leaves at the sandbox step still leaves with a keeper
         # that can speak.
         order = []
@@ -1641,14 +1651,15 @@ class LocalVoice(StepByStep):
                 patch.object(SETUP, 'pick', return_value=[0]), \
                 patch.object(SETUP, 'workspace_check', return_value=dict(base_path='/workspace')), \
                 patch.object(SETUP, 'workspace_port', return_value=8945), \
-                patch.object(SETUP, 'select_setup_server', return_value=8945), \
+                patch.object(SETUP, 'select_setup_server', return_value=9876), \
                 patch.object(SETUP, 'wizard', return_value=dict(readiness='verified')), \
-                patch.object(SETUP, 'select_local_voice', side_effect=lambda *_: order.append('voice')), \
+                patch.object(SETUP, 'select_local_voice', side_effect=lambda *_: order.append('voice')) as voice, \
                 patch.object(SETUP, 'select_sandbox', side_effect=lambda *a, **k: order.append('sandbox')), \
                 patch.object(SETUP.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)), \
                 contextlib.redirect_stderr(io.StringIO()):
             SETUP.journey('/bin/masc', None, 8945, 10)
         self.assertEqual(order, ['voice', 'sandbox'])
+        voice.assert_called_once_with('/bin/masc', '/workspace', 9876)
 
 
 def browser_readiness(program, ready=True):

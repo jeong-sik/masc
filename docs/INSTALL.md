@@ -409,11 +409,11 @@ already signed in. Other ways in, and the errors people meet, are in
 
 ### Talking to `imp` by voice (macOS)
 
-The setup journey asks **3 · Give imp a voice (optional)** between the model
-connection and the sandbox. Speaking uses `say`, which every Mac has, so it
-downloads nothing. Hearing is a second question and needs `whisper-cli`, a
-1.6GB model file, and `sox` for the microphone; the journey offers all three.
-Choosing **Stay text only** leaves the voice settings untouched.
+The setup journey offers **3 · Give imp a voice (optional)** between the model
+connection and the sandbox. **Skip voice setup** goes straight to the sandbox
+step. **Choose a local voice** loads the system voices. Speaking uses `say`,
+which every Mac has. Hearing is a separate choice and needs `whisper-cli`, a
+1.6GB model file, and `sox` for the microphone. Setup offers all three.
 
 Outside the journey, choose the voice from the list `say` prints. A name that
 is not in that list is refused and nothing is written:

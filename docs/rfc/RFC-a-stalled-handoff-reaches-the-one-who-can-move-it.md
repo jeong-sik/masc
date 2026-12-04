@@ -3,7 +3,7 @@ rfc: "a-stalled-handoff-reaches-the-one-who-can-move-it"
 title: "멈춘 전달은 그것을 움직일 수 있는 쪽에 닿는다"
 status: Draft
 created: 2026-11-12
-updated: 2026-11-13
+updated: 2026-12-04
 author: claude
 supersedes: []
 superseded_by: null
@@ -458,7 +458,7 @@ walk 는 리뷰 한 번이 검증 칸을 차례로 도는 걸음이에요(`Anti_
 
 - 운영자 목록(`Operator_task_attention.item`)에 판정을 기다리는 제출을 모두 실어요. 오래 기다린 순이에요.
 - 목록은 backlog 에서 만들어요. 실행 원장에서 만들지 않아요(3.2 의 64개 보존).
-- **[제안]** 항목에 그 제출의 attempt 번호를 싣자고 그 RFC 에 제안해요. 재시작마다 다시 도는 리뷰는 번호가 커지는 것으로 보여요. 번호로 행동을 막지는 않아요(헌법의 `budget_gate`). backlog 의 `AwaitingVerification` 에는 attempt 가 없어요(`lib/types/types_core.ml:210-214`). 번호를 보이려면 항목마다 검증 요청 저장소를 읽어야 해요.
+- **[제안]** 항목에 그 제출의 attempt 번호를 싣자고 그 RFC 에 제안해요. 재시작마다 다시 도는 리뷰는 번호가 커지는 것으로 보여요. 번호로 행동을 막지는 않아요(헌법의 `budget_gate`). backlog 의 `AwaitingVerification` 에는 attempt 가 없어요(`lib/types/types_core.ml` 의 `task_status`). 번호를 보이려면 항목마다 검증 요청 저장소를 읽어야 해요.
 - "멈춘 것"을 가려내는 기준을 두지 않아요. L2a 뒤에는 오래 기다리는 제출이 곧 사람이 볼 제출이에요.
 - **[사실]** PR #51525 가 이 항목을 넣었어요. attempt 번호와 마지막 결과는 싣지 않았어요. TUI 프로세스가 검증 요청 저장소와 실행 원장을 읽지 않아요.
 - 그 RFC 는 이 항목을 3단계에 뒀어요. **[추정]** 항목 하나를 더하는 일은 1단계(저장 형식 변경)에 기대지 않아서 먼저 낼 수 있어요. 순서를 바꿀지는 그 RFC 의 소유자가 정해요(10절).

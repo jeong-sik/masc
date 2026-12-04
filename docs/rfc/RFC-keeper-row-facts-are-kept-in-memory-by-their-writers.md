@@ -3,7 +3,7 @@ rfc: "keeper-row-facts-are-kept-in-memory-by-their-writers"
 title: "Keeper 행이 보여 주는 사실은 쓰는 곳이 메모리에도 고치고, 읽는 쪽은 그 사실 때문에 파일을 열지 않는다"
 status: Draft
 created: 2026-11-17
-updated: 2026-12-03
+updated: 2026-12-04
 author: vincent + claude
 related: ["0477", "0474", "0204", "http-transport-runs-on-its-own-domain-and-each-route-names-where-it-runs", "one-snapshot-build-per-source-revision"]
 ---
@@ -67,7 +67,7 @@ related: ["0477", "0474", "0204", "http-transport-runs-on-its-own-domain-and-eac
 
 행 하나에서 registry phase 와 receipt 를 여러 번 읽는다. quarantine inventory 는 snapshot 하나에 한 번 읽는다(`operator_control_snapshot.ml:668-689`). 승인 audit 와 quarantine 원장은 이 RFC 밖이다.
 
-응답마다 더하는 관측도 있다. `with_current_keeper_observations` 는 응답 하나에 candle ledger 를 한 번 읽고, Keeper 마다 meta 파일을 한 번 더 읽는다(board address, `dashboard_projection_cache.ml:113-135`, `keeper_board_address.ml:14-24`). 이 읽기는 system thread 에서 돈다(`dashboard_projection_cache.ml:127-134`).
+응답마다 더하는 관측도 있다. `with_current_keeper_observations` 는 응답 하나에 candle ledger 를 한 번 읽는다. board address 는 Keeper 마다 캐시에 먼저 묻는다(`Keeper_board_address.read_cached_opt`). 캐시는 meta(Owner 가 든 값이나 meta 파일의 stat)와 TOML 파일의 stat 이 그대로일 때만 답한다. 캐시가 답하지 못한 Keeper 만 meta 파일을 읽고, 그 읽기는 system thread 하나에서 한꺼번에 돈다(`Dashboard_projection_cache.project_keeper_observations` 의 `board_addresses`).
 
 `/gate/keepers?detailed=true` 는 다른 몸체(`masc_keeper_list`, `server_routes_http_routes_channel_gate.ml:567-569`)로 Keeper 행을 만든다. 그 행도 meta 와 최근 receipt 를 읽는다(연구 노트 5절).
 

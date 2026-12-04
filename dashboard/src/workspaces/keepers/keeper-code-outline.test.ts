@@ -119,7 +119,7 @@ describe('KeeperSourcePayload', () => {
 
   it('asks for the outline only when opened, then marks the picked line in the text', async () => {
     answer(200, { ok: true, data: tree })
-    const { getByTestId, container } = render(html`<${KeeperSourcePayload} keeper="ocaml-dev" payload=${readPayload(1)} />`)
+    const { getByTestId, container } = render(html`<${KeeperSourcePayload} keeper="ocaml-dev" payload=${readPayload(1)} offerOutline=${true} />`)
     expect(asked).toEqual([])
     fireEvent.click(getByTestId('code-outline-toggle'))
     await waitFor(() => expect(getByTestId('code-outline-list')).toBeTruthy())
@@ -133,30 +133,47 @@ describe('KeeperSourcePayload', () => {
 
   it('says there are no symbols when the server found none', async () => {
     answer(200, { ok: true, data: { question: 'symbols', symbols: [] } })
-    const { getByTestId } = render(html`<${KeeperSourcePayload} keeper="ocaml-dev" payload=${readPayload(1)} />`)
+    const { getByTestId } = render(html`<${KeeperSourcePayload} keeper="ocaml-dev" payload=${readPayload(1)} offerOutline=${true} />`)
     fireEvent.click(getByTestId('code-outline-toggle'))
     await waitFor(() => expect(getByTestId('code-outline-empty').textContent).toBe('심볼이 없어요.'))
   })
 
   it('says a refused outline is the operator’s', async () => {
     answer(403, { ok: false, error: 'Forbidden' })
-    const { getByTestId } = render(html`<${KeeperSourcePayload} keeper="ocaml-dev" payload=${readPayload(1)} />`)
+    const { getByTestId } = render(html`<${KeeperSourcePayload} keeper="ocaml-dev" payload=${readPayload(1)} offerOutline=${true} />`)
     fireEvent.click(getByTestId('code-outline-toggle'))
     await waitFor(() => expect(getByTestId('code-outline-failed').textContent).toContain('운영자 세션'))
   })
 
   it('keeps the picks off when the preview does not number its rows', async () => {
     answer(200, { ok: true, data: tree })
-    const { getByTestId, container } = render(html`<${KeeperSourcePayload} keeper="ocaml-dev" payload=${readPayload()} />`)
+    const { getByTestId, container } = render(html`<${KeeperSourcePayload} keeper="ocaml-dev" payload=${readPayload()} offerOutline=${true} />`)
     fireEvent.click(getByTestId('code-outline-toggle'))
     await waitFor(() => expect(getByTestId('code-outline-list')).toBeTruthy())
     expect(Array.from(container.querySelectorAll<HTMLButtonElement>('.kp-outline-row')).every((row) => row.disabled)).toBe(true)
   })
 
+  it('offers no outline for a tool input, whose text was not read from the file', () => {
+    answer(200, { ok: true, data: tree })
+    const write = decodeSourcePayload(JSON.stringify({ file_path: 'lib/a.ml', content: 'let x = 1\n' }))
+    if (write === null) throw new Error('fixture is not a source payload')
+    const { queryByTestId } = render(html`<${KeeperSourcePayload} keeper="ocaml-dev" payload=${write} offerOutline=${false} />`)
+    expect(queryByTestId('code-outline-toggle')).toBeNull()
+    expect(queryByTestId('source-payload')).not.toBeNull()
+    expect(asked).toEqual([])
+  })
+
+  it('says the outline is the file as it is now', async () => {
+    answer(200, { ok: true, data: tree })
+    const { getByTestId } = render(html`<${KeeperSourcePayload} keeper="ocaml-dev" payload=${readPayload(1)} offerOutline=${true} />`)
+    fireEvent.click(getByTestId('code-outline-toggle'))
+    await waitFor(() => expect(getByTestId('code-outline-now').textContent).toContain('지금 파일'))
+  })
+
   it('offers no outline to a session the route does not admit', () => {
     authSession.value = makeSignedInSession({ role: 'worker' })
     answer(200, { ok: true, data: tree })
-    const { queryByTestId } = render(html`<${KeeperSourcePayload} keeper="ocaml-dev" payload=${readPayload(1)} />`)
+    const { queryByTestId } = render(html`<${KeeperSourcePayload} keeper="ocaml-dev" payload=${readPayload(1)} offerOutline=${true} />`)
     expect(queryByTestId('code-outline-toggle')).toBeNull()
     expect(queryByTestId('source-payload')).not.toBeNull()
   })

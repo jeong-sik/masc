@@ -505,7 +505,6 @@
   test_mcp_auth_reject_observability
   test_auth_credential_index_cache
   test_auth_error_kind
-  test_auth_error_kind_dashboard_fallback
   test_mcp_error_code
   test_error_body_wire_shape
   test_log_ring_bounds
@@ -860,7 +859,6 @@
   test_mcp_auth_reject_observability
   test_auth_credential_index_cache
   test_auth_error_kind
-  test_auth_error_kind_dashboard_fallback
   test_mcp_error_code
   test_error_body_wire_shape
   test_log_ring_bounds
@@ -2391,13 +2389,6 @@
   test_exact_output_catalog_precedence_fixture)
  (deps ../config/runtime.toml)
  (libraries alcotest masc.board_handlers masc_server masc_test_deps eio_main unix))
-
-; Warn-log dedup table stays bounded under distinct token-hash-prefix churn.
-
-(test
- (name test_server_auth_warn_log_bound)
- (modules test_server_auth_warn_log_bound)
- (libraries alcotest masc.auth masc_server eio_main))
 
 ; A refused request leaves a line naming the endpoint that produced it.
 

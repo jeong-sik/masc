@@ -10,4 +10,3 @@ val metric_auth_credential_hash_collision : string
 val metric_auth_credential_index_cache_hits : string
 val metric_auth_credential_index_cache_misses : string
 val metric_auth_credential_unreadable_index_miss : string
-val metric_silent_dashboard_actor_fallback : string

@@ -1,0 +1,165 @@
+/**
+ * Runtime → Add-ons: the rack and the facts of one module, drawn from the
+ * model in `addon-rack.ts`. A lamp is always written out next to its colour.
+ */
+
+import { html } from 'htm/preact'
+import { DECLARATION_STATE_LABEL } from './addon-configuration'
+import type { Rack, RackCable, RackContribution, RackLamp, RackModule, RackRecordKind, RackSourceKind, RackWiring } from './addon-rack'
+import type { LaneAddonConfiguration } from './types'
+
+type JoinState = Extract<RackCable, { kind: 'lane_output' }>['state']
+
+const LAMP_LABEL: Readonly<Record<RackLamp, string>> = { on: '켜짐', busy: '바뀌는 중', off: '꺼짐', trouble: '문제 있음' }
+const CONTRIBUTION_LABEL: Readonly<Record<RackContribution, string>> = { observe: '관측', derive: '가공', act: '조작' }
+const SOURCE_LABEL: Readonly<Record<Exclude<RackSourceKind, 'lane_output'>, string>> = {
+  snapshot_file: '파일', msx_capture: 'MSX 화면', dos_capture: 'DOS 화면', browser_document: '브라우저 문서', fusion_run: 'Fusion 실행',
+}
+const RECORD_LABEL: Readonly<Record<RackRecordKind, string>> = { board: 'Board', repository: '저장소', wiki: 'Wiki', github_pulls: 'GitHub PR' }
+const JOIN_LABEL: Readonly<Record<JoinState, string>> = {
+  connected: '이어짐',
+  other_run: '다른 묶음이라 받지 못함',
+  producer_unplaced: '보내는 모듈이 붙은 기록이 없음',
+  producer_missing: '보내는 모듈이 없음',
+}
+const REFRESH_LABEL: Readonly<Record<RackWiring['refreshPolicy'], string>> = { every_hint: '신호가 올 때마다', source_changes: '소스가 바뀐 때만' }
+const VISIBILITY_LABEL: Readonly<Record<RackWiring['visibility'], string>> = { shared: '모두', operator: '운영자만', keeper: 'Keeper 하나만' }
+
+function fileName(path: string): string {
+  const slash = path.lastIndexOf('/')
+  return slash < 0 ? path : path.slice(slash + 1)
+}
+
+function readableWiring(module: RackModule): RackWiring | null {
+  return module.wiring !== null && module.wiring.ok ? module.wiring.value : null
+}
+
+function ModulePanel(props: { readonly module: RackModule; readonly selected: boolean; readonly onSelect: (id: string) => void }) {
+  const { module } = props
+  const wiring = readableWiring(module)
+  return html`
+    <button type="button" class="rack-module" data-module-id=${module.id} data-instance-id=${module.instance?.instance_id}
+      data-lamp=${module.lamp} aria-pressed=${props.selected} onClick=${() => props.onSelect(module.id)}>
+      <span class="rack-module-top">
+        <span class="rack-lamp" aria-hidden="true"></span>
+        <span>${LAMP_LABEL[module.lamp]}</span>
+        ${module.openAsks > 0 && html`<span class="rack-module-ask">질문 ${module.openAsks}</span>`}
+      </span>
+      <span class="rack-module-title">${module.title}</span>
+      ${module.title !== module.id && html`<span class="rack-module-id mono">${module.id}</span>`}
+      <span class="rack-module-jacks">
+        ${wiring !== null
+          ? `받음 ${wiring.inputs.length + wiring.records.length} · 냄 ${wiring.outputs.length} · 도구 ${wiring.exportedTools.length}`
+          : module.wiring === null ? '연결 모름' : '연결 읽기 실패'}
+      </span>
+    </button>
+  `
+}
+
+export interface AddonRackViewProps {
+  readonly rack: Rack
+  readonly configuration: LaneAddonConfiguration | null
+  readonly selectedModuleId: string | null
+  readonly onSelect: (moduleId: string) => void
+}
+
+export function AddonRackView(props: AddonRackViewProps) {
+  const { rack, configuration } = props
+  const section = (label: string, name: string | null, modules: readonly RackModule[]) => html`
+    <section key=${name ?? label} class="rack-group" data-run-id=${name ?? undefined} aria-label=${name === null ? label : `${label} ${name}`}>
+      <header class="rack-group-h">
+        <span>${label}</span>
+        ${name !== null && html`<span class="mono">${name}</span>`}
+      </header>
+      <div class="rack-row">
+        ${modules.map((module) => html`
+          <${ModulePanel} key=${module.id} module=${module} selected=${module.id === props.selectedModuleId} onSelect=${props.onSelect} />
+        `)}
+      </div>
+    </section>
+  `
+  const moduleCount = rack.shared.reduce((count, group) => count + group.modules.length, 0) + rack.solo.length + rack.unplaced.length
+  return html`
+    <div class="rack" data-testid="addon-rack">
+      ${configuration !== null && !configuration.complete && html`
+        <div class="ap-error" role="status">선언 폴더를 다 읽지 못했습니다. 랙에 빠진 모듈이 있습니다.</div>
+      `}
+      ${rack.shared.map((group) => section('묶음', group.runId, group.modules))}
+      ${rack.solo.length > 0 && section('혼자 도는 모듈', null, rack.solo)}
+      ${rack.unplaced.length > 0 && section('지금 선언으로 붙은 기록이 없는 모듈', null, rack.unplaced)}
+      ${rack.refusedFiles.map((line) => html`
+        <div key=${line.sourcePath} class="rack-refused" data-testid="addon-rack-refused" title=${line.sourcePath}>
+          <span>${fileName(line.sourcePath)} · 읽히지 않음</span>
+          ${line.reasons.map((reason) => html`<span key=${reason} class="rack-reason">${reason}</span>`)}
+        </div>
+      `)}
+      ${moduleCount === 0 && rack.refusedFiles.length === 0 && html`<div class="dtable-absent">선언된 Add-on 이 없습니다.</div>`}
+      ${configuration !== null && html`<div class="rack-directory mono">${configuration.directory}</div>`}
+    </div>
+  `
+}
+
+function incomingLine(cable: RackCable) {
+  switch (cable.kind) {
+    case 'lane_output':
+      return html`<span class="mono">${cable.installationId}${cable.outputId === null ? '' : `.${cable.outputId}`}</span> · ${JOIN_LABEL[cable.state]}`
+    case 'source':
+      return html`${SOURCE_LABEL[cable.source]} <span class="mono">${cable.sourceId}</span>`
+    case 'record':
+      return html`${RECORD_LABEL[cable.record]} <span class="mono">${cable.sourceId}</span> · 운영자만 읽음`
+  }
+}
+
+export function AddonModuleFacts({ module, rack }: { readonly module: RackModule; readonly rack: Rack }) {
+  const wiring = readableWiring(module)
+  const peers = rack.shared.find((group) => group.runId === module.runId)?.modules.filter((peer) => peer.id !== module.id) ?? []
+  const incoming = rack.cables.filter((cable) => cable.toModuleId === module.id)
+  const readers = (output: string) => rack.cables.flatMap((cable) =>
+    cable.kind === 'lane_output' && cable.installationId === module.id && (cable.outputId === output || cable.outputId === null)
+      ? [cable.toModuleId]
+      : [])
+  return html`
+    <section class="wka-card rack-facts" aria-label=${`${module.title} 모듈`} data-testid="addon-module-facts" data-lamp=${module.lamp}>
+      <div class="wka-h">
+        <h3>${module.title}</h3>
+        <span class="rack-module-top"><span class="rack-lamp" aria-hidden="true"></span>${LAMP_LABEL[module.lamp]}</span>
+      </div>
+      ${module.reasons.map((reason, idx) => html`<div key=${idx} class="rack-reason">${reason}</div>`)}
+      <dl class="rack-facts-list">
+        <dt>선언</dt>
+        <dd title=${module.sourcePath ?? undefined}>
+          ${module.sourcePath === null
+            ? '없음 · 직접 붙인 worker'
+            : html`<span class="mono">${fileName(module.sourcePath)}</span>${module.application !== null && ` · ${DECLARATION_STATE_LABEL[module.application]}`}${module.enabled === false && ' · enabled = false'}`}
+        </dd>
+        <dt>묶음</dt>
+        <dd>
+          ${module.runId === null
+            ? '모름'
+            : html`<span class="mono">${module.runId}</span>${peers.length > 0 && html` · 같이 있는 모듈 ${peers.map((peer) => peer.id).join(', ')}`}`}
+        </dd>
+        ${module.wiring !== null && !module.wiring.ok && html`
+          <dt>연결</dt><dd class="rack-reason">읽지 못함 · ${module.wiring.error}</dd>
+        `}
+        ${wiring !== null && html`
+          <dt>하는 일</dt><dd>${wiring.contributions.map((name) => CONTRIBUTION_LABEL[name]).join(' · ')}</dd>
+          <dt>받는 것</dt>
+          <dd>${incoming.length === 0 ? '없음' : incoming.map((cable) => html`<div key=${`${cable.kind}:${cable.sourceId}`}>${incomingLine(cable)}</div>`)}</dd>
+          <dt>내보내는 것</dt>
+          <dd>
+            ${wiring.outputs.length === 0 ? '없음' : wiring.outputs.map((output) => html`
+              <div key=${output}><span class="mono">${output}</span>${readers(output).length > 0 && ` → ${readers(output).join(', ')}`}</div>
+            `)}
+          </dd>
+          <dt>Keeper 도구</dt>
+          <dd>${wiring.exportedTools.length === 0 ? '없음' : html`<span class="mono">${wiring.exportedTools.join(' ')}</span>`}</dd>
+          <dt>모델에 묻는 것</dt>
+          <dd>${wiring.exactOutputs.length === 0 ? '없음' : html`<span class="mono">${wiring.exactOutputs.join(' ')}</span>`}</dd>
+          <dt>다시 읽는 때</dt><dd>${REFRESH_LABEL[wiring.refreshPolicy]}</dd>
+          <dt>읽을 수 있는 사람</dt><dd>${VISIBILITY_LABEL[wiring.visibility]}</dd>
+        `}
+        ${module.pastRecords > 0 && html`<dt>지난 기록</dt><dd>${module.pastRecords}건</dd>`}
+      </dl>
+    </section>
+  `
+}

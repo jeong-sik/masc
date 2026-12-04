@@ -16,7 +16,7 @@
 import { err, ok, type Result } from '../../lib/result'
 import { describeWireType, isJsonRecord } from '../../lib/wire-decode'
 import { configurationView, type DeclarationLine, type RefusedFileLine } from './addon-configuration'
-import type { LaneAddonAskRow, LaneAddonDeclaration, LaneAddonInstanceRow, LaneAddonsPayload } from './types'
+import type { LaneAddonApplication, LaneAddonAskRow, LaneAddonDeclaration, LaneAddonInstanceRow, LaneAddonsPayload } from './types'
 
 /** Mirrors `Lane_addon_sources.kind_to_string`. */
 const SOURCE_KINDS = ['lane_output', 'snapshot_file', 'msx_capture', 'dos_capture', 'browser_document', 'fusion_run'] as const
@@ -67,6 +67,8 @@ export interface RackModule {
   /** The declaration's `enabled`; null for a worker no declaration names. */
   readonly enabled: boolean | null
   readonly lamp: RackLamp
+  /** What the last configuration pass did with the declaration; null for a worker no declaration names. */
+  readonly application: LaneAddonApplication['kind'] | null
   readonly reasons: readonly string[]
   /** The record run and wiring were read from. */
   readonly instance: LaneAddonInstanceRow | null
@@ -255,6 +257,7 @@ function moduleOf(
     sourcePath: declaration?.source_path ?? null,
     enabled: declaration?.enabled ?? null,
     lamp: lampOf(line, live, workerHidden),
+    application: line?.state ?? null,
     reasons: [...new Set([...(line?.reasons ?? []), ...phaseMessage])],
     instance: record,
     live: live !== null,

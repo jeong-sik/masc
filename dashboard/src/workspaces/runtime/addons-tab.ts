@@ -1,12 +1,12 @@
 /**
- * Runtime L1 Tab 5: Lane-Addons & Browser
+ * Runtime L1 Tab 5: the Lane Add-on rack
  *
- * - 2-pane MasterDetail inspector:
- *   Left = /api/v1/lane-addons live/retained instances + package catalog/preview + attach/detach
- *          + invoke actions + live host requests / asks.
- *   Right = Browser Lane Clients & On-Demand Open Tabs (/api/v1/dashboard/browser-lane/clients
- *           & POST /api/v1/dashboard/browser-lane/read), gracefully handling HTTP 503 unattached
- *           state per #36.
+ * - 2-pane MasterDetail:
+ *   Left = the rack: one module per declaration and per live worker, grouped by run
+ *          (`addon-rack.ts`), or the list of retained records.
+ *   Right = the picked module's facts, control, readings and action, then what belongs to
+ *           the whole rack: open asks, package catalog/preview/attach, Machine streams, and
+ *           Browser Lane clients & on-demand open tabs (HTTP 503 unattached state per #36).
  */
 
 import { html } from 'htm/preact'
@@ -37,7 +37,9 @@ import {
 } from '../../lib/wire-decode'
 import { pushShellToast } from '../../shell/shell-state'
 import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, type PackagePreview } from './addon-attach'
-import { AddonConfigurationPanel, decodeLaneAddonsPayload } from './addon-configuration'
+import { decodeLaneAddonsPayload } from './addon-configuration'
+import { rackOf } from './addon-rack'
+import { AddonModuleFacts, AddonRackView } from './addon-rack-view'
 import { actionSchemaOf, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
 import { isActiveMusicLane, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
 import { MachineSpectator, machineStreamSources, type MachineStreamSource } from './machine-spectator'
@@ -149,9 +151,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const addonsObs = resourceCache.observe<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
   const asksObs = resourceCache.observe<LaneAddonAsksResponse>('runtime:lane-addons-asks').value
+  // A click picks a module in the rack, or a record in the past list.
+  const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // A new instance address clears an earlier click choice so the address wins.
   useEffect(() => {
+    setSelectedModuleId(null)
     setSelectedId(null)
   }, [props.entityId])
   const [catalog, setCatalog] = useState<PackageCatalogPayload | null>(null)
@@ -282,6 +287,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   useEffect(() => {
     mountedRef.current = true
+    setSelectedModuleId(null)
     setSelectedId(null)
     setSpectator(null)
     spectatorOpener.current = null
@@ -351,17 +357,28 @@ export function AddonsTab(props: WorkspaceViewProps) {
     addonsObs.kind === 'value' && Array.isArray(addonsObs.data?.instances)
       ? addonsObs.data.instances
       : []
-  // Attached workers and retained records are separate lists: only the former
-  // can be observed, detached or sent an action.
-  const attached = instances.filter((i) => i.runtime_presence === 'live')
   const past = instances.filter((i) => i.runtime_presence !== 'live')
-  const listed = showPast ? past : attached
-  // An explicit click wins; otherwise the address names the instance (#56660).
-  const selectedInstance =
-    listed.find((i) => i.instance_id === selectedId)
-    ?? listed.find((i) => i.instance_id === addressedInstanceId)
-    ?? listed[0]
-    ?? null
+  const configuration = addonsObs.kind === 'value' ? addonsObs.data.configuration ?? null : null
+  const rack = addonsObs.kind === 'value'
+    ? rackOf({ ...addonsObs.data, configuration, instances }, asksObs.kind === 'value' ? asksObs.data.asks ?? [] : [])
+    : null
+  const modules = rack === null ? [] : [...rack.shared.flatMap((group) => group.modules), ...rack.solo, ...rack.unplaced]
+  // The rack holds every declared module and every live worker; a retained
+  // record is reached from the past list. An explicit click wins; otherwise
+  // the address names the module (#56660), then the first live one.
+  const selectedModule = showPast
+    ? null
+    : modules.find((module) => module.id === selectedModuleId)
+      ?? modules.find((module) => module.id === props.entityId)
+      ?? modules.find((module) => module.live)
+      ?? modules[0]
+      ?? null
+  const selectedInstance = showPast
+    ? past.find((i) => i.instance_id === selectedId)
+      ?? past.find((i) => i.instance_id === addressedInstanceId)
+      ?? past[0]
+      ?? null
+    : selectedModule?.instance ?? null
   const selectedAttached = selectedInstance?.runtime_presence === 'live'
   const selectedSchema = selectedAttached ? actionSchemaOf(selectedInstance?.action_schema) : null
   const rows = addonsObs.kind === 'value' ? addonsObs.data.rows ?? [] : []
@@ -557,41 +574,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
     spectatorOpener.current = null
   }
 
-  const leftPane = html`
+  const masterPane = html`
     <div style=${{ padding: 'var(--sp-3)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
       <div class="wka-h">
-        <h3>Lane-Addons 인스턴스 (${instances.length})</h3>
+        <h3>Add-on 랙 · 모듈 ${modules.length}</h3>
         <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
           <button type="button" class="btn-ghost" onClick=${() => void loadCatalog()}>패키지 탐색</button>
           <${RefreshButton} onRefresh=${() => loadAddons('manual')} />
         </div>
-      </div>
-
-      ${addonsObs.kind === 'value' && html`<${AddonConfigurationPanel} configuration=${addonsObs.data.configuration} />`}
-
-      <section class="wka-card" aria-label="Machine 스트림" tabIndex=${-1} ref=${spectatorPanel}>
-        <div class="wka-h" style=${{ flexWrap: 'wrap' }}>
-          <h3>Machine 스트림</h3>
-          <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
-            <div role="group" aria-label="출력 소스" style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-              ${machineStreamSources.map((source) => html`
-                <button key=${source.id} type="button" class="btn-ghost" aria-pressed=${spectator === source}
-                  onClick=${(event: MouseEvent) => {
-                    if (spectator === null) spectatorOpener.current = event.currentTarget as HTMLButtonElement
-                    setSpectator(source)
-                  }}>${source.label}</button>
-              `)}
-            </div>
-            ${spectator !== null && html`<button type="button" class="btn-ghost" onClick=${closeSpectator}>관전 닫기</button>`}
-            <a class="btn-ghost" href="/play" target="_blank" rel="noopener noreferrer">게임룸</a>
-          </div>
-        </div>
-        ${spectator !== null && html`<${MachineSpectator} key=${epoch + ':' + spectator.id} source=${spectator} epoch=${epoch} />`}
-      </section>
-
-      <div role="group" aria-label="인스턴스 구분" style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-        <button type="button" class="btn-ghost" aria-pressed=${!showPast} onClick=${() => setShowPast(false)}>붙어 있음 (${attached.length})</button>
-        <button type="button" class="btn-ghost" aria-pressed=${showPast} onClick=${() => setShowPast(true)}>지난 기록 (${past.length})</button>
       </div>
 
       ${props.entityId && addonsObs.kind === 'value' && html`
@@ -604,16 +594,26 @@ export function AddonsTab(props: WorkspaceViewProps) {
           </div>`}
       `}
 
+      <div role="group" aria-label="보기" style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+        <button type="button" class="btn-ghost" aria-pressed=${!showPast} onClick=${() => setShowPast(false)}>랙</button>
+        <button type="button" class="btn-ghost" aria-pressed=${showPast} onClick=${() => setShowPast(true)}>지난 기록 (${past.length})</button>
+      </div>
+
       ${addonsObs.kind === 'failed'
         ? html`<div class="ap-error" role="alert">Lane-Addons 조회 실패: ${addonsObs.error.message}</div>`
-        : listed.length === 0
-          ? html`<div class="dtable-absent">${addonsObs.kind === 'loading' ? '불러오는 중…' : showPast ? '지난 기록이 없습니다.' : '연결된 Lane-Addon 인스턴스가 없습니다.'}</div>`
-          : html`
+        : !showPast
+          ? rack === null
+            ? html`<div class="dtable-absent">불러오는 중…</div>`
+            : html`<${AddonRackView} rack=${rack} configuration=${configuration}
+                selectedModuleId=${selectedModule?.id ?? null} onSelect=${setSelectedModuleId} />`
+          : past.length === 0
+            ? html`<div class="dtable-absent">${addonsObs.kind === 'loading' ? '불러오는 중…' : '지난 기록이 없습니다.'}</div>`
+            : html`
             <${VirtualList}
-              key=${showPast ? 'past' : 'attached'}
-              items=${listed}
+              key="past"
+              items=${past}
               estimateSize=${64}
-              height=${Math.min(260, Math.max(120, listed.length * 68))}
+              height=${Math.min(520, Math.max(120, past.length * 68))}
               ariaLabel="Lane-Addon 인스턴스 목록"
               renderItem=${(inst: LaneAddonInstanceRow) => {
                 const isSel = selectedInstance?.instance_id === inst.instance_id
@@ -652,6 +652,87 @@ export function AddonsTab(props: WorkspaceViewProps) {
               }}
             />
           `}
+    </div>
+  `
+
+  const detailPane = html`
+    <div style=${{ padding: 'var(--sp-3)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
+      ${catalog && html`
+        <div class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+          <div class="wka-h">
+            <h3>설치된 패키지 (${catalogPackages(catalog).length})</h3>
+            <button type="button" class="btn-ghost" onClick=${() => { setCatalog(null); setPreview(null) }}>닫기</button>
+          </div>
+          <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
+            ${catalogPackages(catalog).map((entry) => html`
+              <div key=${entry.manifest_path} style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
+                <span style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                  <span class="mono">${entry.id} @ ${entry.revision}</span>
+                  <span style=${{ color: 'var(--fg-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${entry.title}</span>
+                  <span class="mono" style=${{ color: 'var(--fg-2)', overflowWrap: 'anywhere' }}>${entry.manifest_path}</span>
+                  ${preview?.manifest_path === entry.manifest_path && preview.execution.imageIssue && html`
+                    <span role="status" style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>
+                      이미지 확인 실패 · ${preview.execution.imageIssue}
+                    </span>
+                  `}
+                </span>
+                <button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', flexShrink: 0, whiteSpace: 'nowrap' }} onClick=${() => void handlePreviewManifest(entry.manifest_path)}>
+                  미리보기
+                </button>
+              </div>
+            `)}
+            ${catalogPackages(catalog).length === 0 ? html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>설치된 패키지가 없습니다.</div>` : ''}
+          </div>
+          ${catalogIssues(catalog).length > 0 && html`
+            <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)' }}>
+              <div style=${{ fontSize: 'var(--fs-11)', fontWeight: 600 }}>거절된 매니페스트 (${catalogIssues(catalog).length})</div>
+              ${catalogIssues(catalog).map((entry, idx) => html`<div key=${`i-${idx}`} style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)' }}>⚠ ${entry.path}: ${entry.message}</div>`)}
+            </div>
+          `}
+          ${preview && html`
+            <div style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+              <div style=${{ fontSize: 'var(--fs-12)', fontWeight: 600 }}>${preview.package.title} (${preview.execution.kind})</div>
+              ${canAdminAddons
+                ? html`
+                    <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
+                      <span>binding (JSON)</span>
+                      <textarea
+                        rows=${4}
+                        class="mono"
+                        data-testid="addon-attach-binding"
+                        value=${bindingText}
+                        onInput=${(e: Event) => setBindingText((e.target as HTMLTextAreaElement).value)}
+                        style=${{ padding: 'var(--sp-2)', fontSize: 'var(--fs-11)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)' }}
+                      />
+                    </label>
+                    ${preview.package.binding_schema !== null && html`
+                      <details>
+                        <summary style=${{ fontSize: 'var(--fs-12)', cursor: 'pointer' }}>binding_schema</summary>
+                        <pre class="mono" style=${{ margin: 0, maxHeight: '320px', overflow: 'auto', padding: 'var(--sp-2)', fontSize: 'var(--fs-11)', background: 'var(--bg-0)', borderRadius: 'var(--radius-sm)' }}>${JSON.stringify(preview.package.binding_schema, null, 2)}</pre>
+                      </details>
+                    `}
+                    <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
+                      <input
+                        type="text"
+                        value=${attachRunId}
+                        onInput=${(e: Event) => setAttachRunId((e.target as HTMLInputElement).value)}
+                        placeholder="run_id"
+                        style=${{ flex: 1, minWidth: 0, padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+                      />
+                      <button type="button" class="btn-primary" onClick=${() => void handleAttach(preview)}>Attach</button>
+                    </div>
+                  `
+                : html`
+                    <div class="dtable-absent" data-testid="addon-attach-admin-locked" role="status">
+                      애드온 Attach/Detach는 관리자 전용입니다.
+                    </div>
+                  `}
+            </div>
+          `}
+        </div>
+      `}
+
+      ${selectedModule !== null && rack !== null && html`<${AddonModuleFacts} module=${selectedModule} rack=${rack} />`}
 
       ${selectedInstance && html`
         <div class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', background: 'var(--bg-2)' }}>
@@ -756,84 +837,26 @@ export function AddonsTab(props: WorkspaceViewProps) {
         </div>
       `}
 
-      ${catalog && html`
-        <div class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-          <div class="wka-h">
-            <h3>설치된 패키지 (${catalogPackages(catalog).length})</h3>
-          </div>
-          <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-            ${catalogPackages(catalog).map((entry) => html`
-              <div key=${entry.manifest_path} style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
-                <span style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                  <span class="mono">${entry.id} @ ${entry.revision}</span>
-                  <span style=${{ color: 'var(--fg-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${entry.title}</span>
-                  <span class="mono" style=${{ color: 'var(--fg-2)', overflowWrap: 'anywhere' }}>${entry.manifest_path}</span>
-                  ${preview?.manifest_path === entry.manifest_path && preview.execution.imageIssue && html`
-                    <span role="status" style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>
-                      이미지 확인 실패 · ${preview.execution.imageIssue}
-                    </span>
-                  `}
-                </span>
-                <button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', flexShrink: 0, whiteSpace: 'nowrap' }} onClick=${() => void handlePreviewManifest(entry.manifest_path)}>
-                  미리보기
-                </button>
-              </div>
-            `)}
-            ${catalogPackages(catalog).length === 0 ? html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>설치된 패키지가 없습니다.</div>` : ''}
-          </div>
-          ${catalogIssues(catalog).length > 0 && html`
-            <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)' }}>
-              <div style=${{ fontSize: 'var(--fs-11)', fontWeight: 600 }}>거절된 매니페스트 (${catalogIssues(catalog).length})</div>
-              ${catalogIssues(catalog).map((entry, idx) => html`<div key=${`i-${idx}`} style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)' }}>⚠ ${entry.path}: ${entry.message}</div>`)}
+      <section class="wka-card" aria-label="Machine 스트림" tabIndex=${-1} ref=${spectatorPanel}>
+        <div class="wka-h" style=${{ flexWrap: 'wrap' }}>
+          <h3>Machine 스트림</h3>
+          <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
+            <div role="group" aria-label="출력 소스" style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+              ${machineStreamSources.map((source) => html`
+                <button key=${source.id} type="button" class="btn-ghost" aria-pressed=${spectator === source}
+                  onClick=${(event: MouseEvent) => {
+                    if (spectator === null) spectatorOpener.current = event.currentTarget as HTMLButtonElement
+                    setSpectator(source)
+                  }}>${source.label}</button>
+              `)}
             </div>
-          `}
-          ${preview && html`
-            <div style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-              <div style=${{ fontSize: 'var(--fs-12)', fontWeight: 600 }}>${preview.package.title} (${preview.execution.kind})</div>
-              ${canAdminAddons
-                ? html`
-                    <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
-                      <span>binding (JSON)</span>
-                      <textarea
-                        rows=${4}
-                        class="mono"
-                        data-testid="addon-attach-binding"
-                        value=${bindingText}
-                        onInput=${(e: Event) => setBindingText((e.target as HTMLTextAreaElement).value)}
-                        style=${{ padding: 'var(--sp-2)', fontSize: 'var(--fs-11)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)' }}
-                      />
-                    </label>
-                    ${preview.package.binding_schema !== null && html`
-                      <details>
-                        <summary style=${{ fontSize: 'var(--fs-12)', cursor: 'pointer' }}>binding_schema</summary>
-                        <pre class="mono" style=${{ margin: 0, maxHeight: '320px', overflow: 'auto', padding: 'var(--sp-2)', fontSize: 'var(--fs-11)', background: 'var(--bg-0)', borderRadius: 'var(--radius-sm)' }}>${JSON.stringify(preview.package.binding_schema, null, 2)}</pre>
-                      </details>
-                    `}
-                    <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
-                      <input
-                        type="text"
-                        value=${attachRunId}
-                        onInput=${(e: Event) => setAttachRunId((e.target as HTMLInputElement).value)}
-                        placeholder="run_id"
-                        style=${{ flex: 1, minWidth: 0, padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
-                      />
-                      <button type="button" class="btn-primary" onClick=${() => void handleAttach(preview)}>Attach</button>
-                    </div>
-                  `
-                : html`
-                    <div class="dtable-absent" data-testid="addon-attach-admin-locked" role="status">
-                      애드온 Attach/Detach는 관리자 전용입니다.
-                    </div>
-                  `}
-            </div>
-          `}
+            ${spectator !== null && html`<button type="button" class="btn-ghost" onClick=${closeSpectator}>관전 닫기</button>`}
+            <a class="btn-ghost" href="/play" target="_blank" rel="noopener noreferrer">게임룸</a>
+          </div>
         </div>
-      `}
-    </div>
-  `
+        ${spectator !== null && html`<${MachineSpectator} key=${epoch + ':' + spectator.id} source=${spectator} epoch=${epoch} />`}
+      </section>
 
-  const rightPane = html`
-    <div style=${{ padding: 'var(--sp-3)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
       <div class="wka-h">
         <h3>Browser Lane 클라이언트 & 온디맨드 탭</h3>
         <${RefreshButton} onRefresh=${() => loadBrowserLane()} />
@@ -932,8 +955,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
     <div class="ov ov--split" data-testid="runtime-addons-tab">
       <header class="ov-head" style=${{ flexShrink: 0 }}>
         <div>
-          <span class="ov-eyebrow">5 RUNTIME · LANE-ADDONS & BROWSER</span>
-          <h1>Lane-Addons 인스턴스 & Browser Lane 클라이언트</h1>
+          <span class="ov-eyebrow">5 RUNTIME · LANE ADD-ONS</span>
+          <h1>Lane Add-on 랙</h1>
         </div>
       </header>
 
@@ -956,11 +979,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
         : html`
             <div style=${{ flex: '1 1 0%', minHeight: 0 }}>
               <${MasterDetail}
-                splitId="runtime-addons"
-                masterLabel="Lane-Addons 인스턴스"
-                detailLabel="Browser Lane 클라이언트"
-                master=${leftPane}
-                detail=${rightPane}
+                splitId="runtime-addons-rack"
+                masterLabel="Add-on 랙"
+                detailLabel="고른 모듈과 랙 전체"
+                defaultMasterWidth=${560}
+                maxMasterWidth=${1100}
+                master=${masterPane}
+                detail=${detailPane}
               />
             </div>
           `}

@@ -16,7 +16,6 @@ open Masc_tui_protocol
 module Stream_spec : sig
   type kind =
     | Observer
-    | Host_observer
     | Fleet
     | Model_metrics
     | Tool_metrics_series
@@ -36,7 +35,6 @@ module Stream_spec : sig
   val equal : t -> t -> bool
 
   val default_observer : t
-  val host_observer : t
   val default_fleet : t
   val model_metrics : t
   val tool_metrics_series : t
@@ -103,13 +101,9 @@ val create :
   endpoint:Http_client.endpoint ->
   t
 
-val update_endpoint :
-  ?account_observer_endpoint:Http_client.endpoint ->
-  ?host_endpoint:Http_client.endpoint ->
-  t -> Http_client.endpoint -> unit
-(** Update the target endpoint / workspace guard headers for subsequent stream
-    connections. The optional endpoints scope account Observer, and host
-    Observer and Machine streams, to their respective credentials. *)
+val update_endpoint : t -> Http_client.endpoint -> unit
+(** Update the target endpoint, its credential and workspace guard headers for
+    subsequent stream connections. *)
 
 val sync_streams :
   t -> on_event:(hub_event -> unit) -> Stream_spec.t list -> (sync_diff, string) result

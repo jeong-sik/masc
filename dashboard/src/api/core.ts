@@ -774,12 +774,9 @@ function bootstrapInitializingPayload(path: string): unknown | null {
       return {
         generated_at: generatedAt,
         status: bootstrapStatusEnvelope(generatedAt),
-        summary: {},
         execution_queue: [],
         operation_briefs: [],
-        worker_support_briefs: [],
         continuity_briefs: [],
-        offline_worker_briefs: [],
         agents: [],
         tasks: [],
         messages: [],

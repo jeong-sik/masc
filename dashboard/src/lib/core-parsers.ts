@@ -7,7 +7,7 @@
 // silently rejected by a hand-written OR-chain. Mirrors the lib/agent-status.ts
 // precedent and closes the completeness gap that precedent left open.
 
-import type { Task, ExecutionSignalTruth, EvidenceSourceCore } from '../types/core'
+import type { Task } from '../types/core'
 import type { DashboardExecutionQueueItem } from '../types/dashboard-execution'
 
 type TaskStatus = NonNullable<Task['status']>
@@ -61,46 +61,4 @@ const EXECUTION_TONE_SET: ReadonlySet<string> = new Set(EXECUTION_TONE_VALUES)
 export function parseExecutionTone(value: unknown): ExecutionTone | undefined {
   const raw = typeof value === 'string' ? value.toLowerCase() : ''
   return EXECUTION_TONE_SET.has(raw) ? (raw as ExecutionTone) : undefined
-}
-
-// ── ExecutionSignalTruth ─────────────────────────────────────
-export const SIGNAL_TRUTH_VALUES = [
-  'live',
-  'stale',
-  'absent',
-] as const satisfies ReadonlyArray<ExecutionSignalTruth>
-export type _SignalTruthComplete = NoMissingVariant<
-  Exclude<ExecutionSignalTruth, (typeof SIGNAL_TRUTH_VALUES)[number]>
->
-const SIGNAL_TRUTH_SET: ReadonlySet<string> = new Set(SIGNAL_TRUTH_VALUES)
-
-/** ExecutionSignalTruth parser over an already-coerced string (the callsite
- *  applies `asString`). Case-sensitive, matching the original OR-chain. */
-export function parseSignalTruth(
-  raw: string | undefined,
-): ExecutionSignalTruth | undefined {
-  return raw != null && SIGNAL_TRUTH_SET.has(raw)
-    ? (raw as ExecutionSignalTruth)
-    : undefined
-}
-
-// ── EvidenceSourceCore ───────────────────────────────────────
-export const EVIDENCE_SOURCE_VALUES = [
-  'message',
-  'presence',
-  'none',
-] as const satisfies ReadonlyArray<EvidenceSourceCore>
-export type _EvidenceSourceComplete = NoMissingVariant<
-  Exclude<EvidenceSourceCore, (typeof EVIDENCE_SOURCE_VALUES)[number]>
->
-const EVIDENCE_SOURCE_SET: ReadonlySet<string> = new Set(EVIDENCE_SOURCE_VALUES)
-
-/** EvidenceSourceCore parser over an already-coerced string (the callsite
- *  applies `asString`). Case-sensitive, matching the original OR-chain. */
-export function parseEvidenceSource(
-  raw: string | undefined,
-): EvidenceSourceCore | undefined {
-  return raw != null && EVIDENCE_SOURCE_SET.has(raw)
-    ? (raw as EvidenceSourceCore)
-    : undefined
 }

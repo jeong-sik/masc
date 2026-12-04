@@ -130,69 +130,8 @@ let release_fields = function
   | Release_failed message ->
     [ ("released_controller", `Bool false); ("release_error", `String message) ]
 
-let revoke_response ~config ~by ~raw_name =
-  match Play_invite.Name.of_string raw_name with
-  | Error message -> refuse Server_refusal.Code.Invalid_request message
-  | Ok name ->
-    let holder = Play_invite.Name.to_string name in
-    let events = Machine_addon_host.dos_event_batch ~author:by in
-    let no_such_invite () =
-      refuse Server_refusal.Code.(Play No_such_invite) ("no invite is named " ^ raw_name) in
-    let after_revoke = function
-     | Play_invite.Deleted ->
-       ( `OK
-       , `Assoc
-           (("name", `String holder) :: ("revoked", `Bool true)
-            :: release_fields (release_controller ~config ~events ~holder ~by)) )
-     (* Revoked before, or never issued. A request the invitee sent before
-        the delete can take the freed controller after it, and a release can
-        fail; revoking again frees it then. A keeper's name is left alone:
-        its controller is the keeper's, and [Keeper_dos_controller] decides
-        when that one is let go. *)
-     | Play_invite.Already_gone ->
-       (match Play_seat.keeper_names config with
-        | Error detail -> refuse Server_refusal.Code.(Play Keepers_unreadable) detail
-        | Ok keepers when Play_invite.is_keeper_name ~keepers name -> no_such_invite ()
-        | Ok _ ->
-          (match release_controller ~config ~events ~holder ~by with
-           | Released ->
-             ( `OK
-             , `Assoc
-                 (("name", `String holder) :: ("revoked", `Bool false) :: release_fields Released) )
-           | Not_held -> no_such_invite ()
-           | Release_failed message as failed ->
-             refuse
-               ~fields:(("name", `String holder) :: release_fields failed)
-               Server_refusal.Code.(Play Release_failed)
-               (Printf.sprintf "%s holds the DOS controller and it could not be released: %s"
-                  holder message)))
-    in
-    let revoked =
-      Fun.protect ~finally:(fun () -> Machine_addon_events.ready events) (fun () ->
-        Play_invite.revoke ~base_path:config.Workspace.base_path ~name ~after_revoke)
-    in
-    Machine_addon_events.drain ();
-    (match revoked with
-     | Ok response -> response
-     | Error (Play_invite.Not_an_invite role) ->
-       refuse Server_refusal.Code.(Play Not_an_invite)
-         (Printf.sprintf "%s is a %s credential, not an invite" raw_name
-            (Masc_domain.agent_role_to_string role))
-     | Error (Play_invite.Credential_not_deleted error) ->
-       refuse Server_refusal.Code.(Play Not_deleted) (Masc_domain.masc_error_to_string error)
-     | Error Play_invite.Credential_unreadable ->
-       refuse Server_refusal.Code.(Play Credential_unreadable)
-         ("the credential for " ^ raw_name ^ " could not be read")
-     | Error (Play_invite.Credential_identity_mismatch owner) ->
-       refuse Server_refusal.Code.(Play Credential_identity_mismatch)
-         (Printf.sprintf "the credential for %s resolves to %s" raw_name owner))
-
-module For_testing = struct
-  let revoke_response = revoke_response
-end
-
-(* Serialize invite routes. Auth's credential transaction owns the name-file
-   check and publication, also excluding credential writers outside these routes. *)
+(* One issue or revoke runs at a time, so two requests for one name cannot
+   both find it free and both be issued. *)
 let invites_lock = Eio.Mutex.create ()
 let one_at_a_time f = Eio.Mutex.use_ro invites_lock f
 

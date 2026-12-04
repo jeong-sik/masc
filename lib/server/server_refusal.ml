@@ -71,15 +71,10 @@ module Code = struct
     | Keepers_unreadable
     | Not_saved
     | Credentials_unreadable
-    | Invalid_credential_expiry
     | No_such_invite
     | Release_failed
-    | Not_an_invite
     | Not_deleted
-    | Credential_unreadable
-    | Credential_identity_mismatch
     | Machine_unavailable
-    | Credential_changed
     | Not_a_seat
     | Participation_unavailable
     | No_machine
@@ -416,15 +411,10 @@ module Code = struct
     | Keepers_unreadable -> "keepers_unreadable"
     | Not_saved -> "not_saved"
     | Credentials_unreadable -> "credentials_unreadable"
-    | Invalid_credential_expiry -> "invalid_credential_expiry"
     | No_such_invite -> "no_such_invite"
     | Release_failed -> "release_failed"
-    | Not_an_invite -> "not_an_invite"
     | Not_deleted -> "not_deleted"
-    | Credential_unreadable -> "credential_unreadable"
-    | Credential_identity_mismatch -> "credential_identity_mismatch"
     | Machine_unavailable -> "machine_unavailable"
-    | Credential_changed -> "credential_changed"
     | Not_a_seat -> "not_a_seat"
     | Participation_unavailable -> "participation_unavailable"
     | No_machine -> "no_machine"
@@ -744,10 +734,10 @@ module Code = struct
 
   let play_default_status : play -> Httpun.Status.t = function
     | Unbound | Invalid_play_observation | Invalid_room_request -> `Bad_request
-    | Credential_changed | Play_bearer_required | Invalid_play_credential -> `Unauthorized
+    | Play_bearer_required | Invalid_play_credential -> `Unauthorized
     | Not_a_seat -> `Forbidden
     | No_such_invite | No_layout | Skill_not_found -> `Not_found
-    | Name_taken | Not_an_invite | No_machine | Program_changed | Room_message_conflict ->
+    | Name_taken | No_machine | Program_changed | Room_message_conflict ->
       `Conflict
     | Not_saved
     | Release_failed
@@ -760,10 +750,7 @@ module Code = struct
     | Reference_too_large -> `Internal_server_error
     | Keepers_unreadable
     | Credentials_unreadable
-    | Invalid_credential_expiry
     | Not_deleted
-    | Credential_unreadable
-    | Credential_identity_mismatch
     | Machine_unavailable
     | Participation_unavailable
     | Skills_unpublished

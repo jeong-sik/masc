@@ -1583,6 +1583,11 @@ let controller_json ~transaction ~config = function
 let refuse code message =
   Server_refusal.to_status_and_json (Server_refusal.make code message)
 
+(* The gate admits every caller of these routes before the handler runs, so
+   a missing caller is answered as a missing bearer. *)
+let bearer_required () =
+  refuse Server_refusal.Code.(Auth Masc_domain.Auth_error_code.Missing_token) "a bearer is required"
+
 (* Every guest page reads the seat every few seconds and again on each
    machine activity, so it reads only the caller's participation and the
    observed holder. The handoff roster reads every seat and each one's
@@ -1592,27 +1597,27 @@ let seat_response ~config ~name =
   match seat_observation ~config with
   | Error detail -> refuse Server_refusal.Code.(Play Machine_unavailable) detail
   | Ok observation ->
-    let snapshot = Auth.with_credential_transaction config.Workspace.base_path (fun transaction ->
-      let open Result.Syntax in
-      let* participation =
-        match Server_auth_context.current () with
-        | Some { Server_auth_context.caller; _ } ->
-          (match Server_auth_context.effective_tool_role caller with
+    (match Server_auth_context.current () with
+     | None -> bearer_required ()
+     | Some { Server_auth_context.caller; _ } ->
+       let snapshot = Auth.with_credential_transaction config.Workspace.base_path (fun transaction ->
+         let open Result.Syntax in
+         let* participation =
+           match Server_auth_context.effective_tool_role caller with
            | Masc_domain.Admin | Masc_domain.Player ->
              Play_participation.read_for_seat ~transaction ~base_path:config.base_path ~name
-           | Masc_domain.Worker -> Ok Play_participation.Connected)
-        | None -> Play_participation.current ~transaction ~base_path:config.base_path ~name
-      in
-      Ok (participation, controller_json ~transaction ~config observation))
-      |> Result.map_error Masc_domain.masc_error_to_string |> Result.join in
-    (match snapshot with
-     | Error detail ->
-       refuse Server_refusal.Code.(Play Keepers_unreadable) detail
-     | Ok (participation, controller) ->
-       `OK
-       , `Assoc
-           ((("name", `String name) :: controller)
-            @ [ ("connected", `Bool (participation = Play_participation.Connected)) ]))
+           | Masc_domain.Worker -> Ok Play_participation.Connected
+         in
+         Ok (participation, controller_json ~transaction ~config observation))
+         |> Result.map_error Masc_domain.masc_error_to_string |> Result.join in
+       (match snapshot with
+        | Error detail ->
+          refuse Server_refusal.Code.(Play Keepers_unreadable) detail
+        | Ok (participation, controller) ->
+          `OK
+          , `Assoc
+              ((("name", `String name) :: controller)
+               @ [ ("connected", `Bool (participation = Play_participation.Connected)) ])))
 
 let participants_response ~config =
   match Play_seat.hand_to config with
@@ -1628,23 +1633,13 @@ let decode_session_connected body =
 
 let session_result_response ~connected = function
   | Ok () -> `OK, `Assoc ["ok", `Bool true; "connected", `Bool connected]
-  | Error Keeper_dos_controller.Credential_changed ->
-    refuse Server_refusal.Code.(Play Credential_changed) "the invitation is no longer current"
   | Error Keeper_dos_controller.Not_a_seat ->
     refuse Server_refusal.Code.(Play Not_a_seat)
       "a Worker credential is an agent's MCP client, not a play seat"
   | Error (Keeper_dos_controller.Participation_unavailable detail) ->
     refuse Server_refusal.Code.(Play Participation_unavailable) detail
 
-let session_response ~config ~name ~token body =
-  match decode_session_connected body with
-  | Error detail -> refuse Server_refusal.Code.Invalid_request detail
-  | Ok connected ->
-    let participation = if connected then Play_participation.Connected else Departed in
-    session_result_response ~connected
-      (Keeper_dos_controller.set_participation ~config ~who:name ~token participation)
-
-let session_response_multi_account ~config ~name ~role body =
+let session_response ~config ~name ~role body =
   match decode_session_connected body with
   | Error detail -> refuse Server_refusal.Code.Invalid_request detail
   | Ok connected ->
@@ -1667,17 +1662,11 @@ let add_routes router =
              let status, json =
                match Server_auth_context.current () with
                | Some { Server_auth_context.caller; _ } ->
-                 session_response_multi_account
+                 session_response
                    ~config:(Mcp_server.workspace_config state)
                    ~name
                    ~role:(Server_auth_context.effective_tool_role caller)
                    body
-               | None ->
-                 (match auth_token_from_request request with
-                  | Some token -> session_response ~config:(Mcp_server.workspace_config state) ~name ~token body
-                  | None ->
-                    refuse
-                      Server_refusal.Code.(Auth Masc_domain.Auth_error_code.Missing_token)
-                      "a bearer is required")
+               | None -> bearer_required ()
              in
              respond_json_value_with_cors ~status request reqd json))

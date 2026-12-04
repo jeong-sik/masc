@@ -290,29 +290,6 @@ let test_invite_routes () =
           (status_of (call ~headers:worker "POST" invites ~body:issue_body));
         detach ())))
 
-let test_invalid_persisted_invite_is_unavailable () =
-  with_dir "play-invalid-expiry-route-" (fun base_path ->
-    Auth.save_auth_config base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    let player =
-      match Auth.create_token base_path ~agent_name:"visitor" ~role:Masc_domain.Player with
-      | Ok (token, _) -> token
-      | Error err -> failf "create_token failed: %s" (Masc_domain.masc_error_to_string err)
-    in
-    let credential = match Auth.load_credential base_path "visitor" with
-      | Some value -> value | None -> fail "fixture Player is missing" in
-    Auth.save_credential base_path { credential with expires_at = Some "invalid-expiry" };
-    Eio_main.run (fun env ->
-      Masc_test_deps.init_eio_clock env;
-      (match Masc.Play_invite.list ~base_path ~now:(Time_compat.now ()) with
-       | Error (Masc.Play_invite.Invalid_expiry (Masc_domain.Credential_expiry.Invalid_timestamp "invalid-expiry")) -> ()
-       | Error (Masc.Play_invite.Invalid_expiry _) -> fail "unexpected invalid expiry detail"
-       | Error (Masc.Play_invite.Credentials_unavailable err) ->
-         failf "unexpected credentials unavailable: %s" (Masc_domain.masc_error_to_string err)
-       | Ok _ -> fail "persisted malformed invite must fail closed");
-      check bool "invalid bearer remains denied" true
-        (Result.is_error (Auth.find_static_credential_by_token base_path ~token:player))))
-
 (* With no DOS add-on attached the machine cannot be asked at all. The
    invites stay listed and the list says why the controller is unknown. *)
 let test_list_without_machine_worker_is_unobserved () =
@@ -342,7 +319,6 @@ let test_list_without_machine_worker_is_unobserved () =
 
 let () =
   run "play-invite-routes"
-    [ ("routes", [ test_case "persisted malformed invite returns 503" `Quick test_invalid_persisted_invite_is_unavailable
-      ; test_case "list without a machine worker reports why" `Quick
+    [ ("routes", [ test_case "list without a machine worker reports why" `Quick
           test_list_without_machine_worker_is_unobserved
       ; test_case "issue, list and revoke through the router" `Quick test_invite_routes ]) ]

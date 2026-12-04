@@ -259,6 +259,15 @@ let account_request walk_owner ~runtime_id =
       { owner; keeper_id; channel; stored_scope; pat; runtime_id }
   | One_shot_walk -> Runtime_account_access.Operator_call
 
+(* The request of a reading the walk makes on no Runtime, such as an
+   attachment it transcribes: a Keeper's turn asks as that Keeper, and a
+   one-shot walk as the operator, as the walk itself does. *)
+let reading_account_request walk_owner ~keeper_name =
+  match walk_owner with
+  | Fleet_keeper_turn _ | Person_keeper_turn _ ->
+    Runtime_account_access.keeper_tool_request ~keeper_name
+  | One_shot_walk -> Runtime_account_access.Operator_call
+
 (* How long a rate observation holds its path back: the provider's usable
    wait, or the throttle floor (RFC-provider-path-rest §3.3). The walk order
    and the path's release read this one rule, so a path rejoins its declared
@@ -2392,7 +2401,10 @@ let run_named
         (fun (readers : Keeper_media_reading.source_readers) -> readers.observe) media_readers)
       ~media_store
       ~keeper_name
-      ~resolve:(Keeper_media_reading.production_readers ~base_path)
+      ~resolve:
+        (Keeper_media_reading.production_readers
+           ~base_path
+           ~account_request:(reading_account_request walk_owner ~keeper_name))
       ()
   in
   let read_retained_media = Keeper_turn_media.retained_media_reader

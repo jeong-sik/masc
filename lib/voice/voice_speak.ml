@@ -10,8 +10,16 @@ include Voice_bridge_core
 open Result.Syntax
 
 let make_audio_file = Voice_bridge_transport.make_audio_file
-let speak_via_http_tts_to_file endpoint ~agent_id ~message ~voice ~model ~output_file =
-  let* api_key = Voice_endpoint_key.resolve endpoint in
+let speak_via_http_tts_to_file
+      endpoint
+      ~account_request
+      ~agent_id
+      ~message
+      ~voice
+      ~model
+      ~output_file
+  =
+  let* api_key = Voice_endpoint_key.resolve ~account_request endpoint in
   Voice_bridge_transport.speak_via_http_tts_to_file
     endpoint
     ~api_key
@@ -68,7 +76,13 @@ let available_tts_endpoints ?provider (tts : Voice_config.tts_config) =
     This is used as a parallel fallback when the active transport is
     [Voice_mcp], which produces audio through a local/MCP path but does not
     write a browser-fetchable file. *)
-let try_http_tts_for_dashboard ~(tts : Voice_config.tts_config) ~agent_id ~message () =
+let try_http_tts_for_dashboard
+      ~account_request
+      ~(tts : Voice_config.tts_config)
+      ~agent_id
+      ~message
+      ()
+  =
   (* The dashboard's own attempt, which only knows the HTTP endpoints. Each is
      asked for its own model; one that has none is passed over rather than
      asked with a blank name. *)
@@ -91,6 +105,7 @@ let try_http_tts_for_dashboard ~(tts : Voice_config.tts_config) ~agent_id ~messa
         match
           speak_via_http_tts_to_file
             endpoint
+            ~account_request
             ~agent_id
             ~message
             (* Resolved per endpoint, not once for the chain: a voice id is
@@ -284,6 +299,7 @@ let mcp_spoke_detail ~voice =
     has an audio clip even though the MCP server owns local playback.
     Returns [None] when no HTTP endpoint is configured or all fail. *)
 let try_http_tts_for_browser_audio
+      ~account_request
       ~(tts : Voice_config.tts_config)
       ~agent_id
       ~message
@@ -312,6 +328,7 @@ let try_http_tts_for_browser_audio
       (match
          speak_via_http_tts_to_file
            endpoint
+           ~account_request
            ~message
              (* Resolved per endpoint (#24068): see the dashboard chain. *)
            ~voice:(Voice_config.voice_for_agent_at_endpoint tts endpoint agent_id)
@@ -358,7 +375,7 @@ type probe_attempt = Voice_probe.probe_attempt = {
   outcome : probe_outcome;
 }
 
-let probe_tts ?(agent_id = "probe") ~message () =
+let probe_tts ~account_request ?(agent_id = "probe") ~message () =
   match Voice_config.load_detailed () with
   | Error error -> Error (Voice_config.load_error_to_string error)
   | Ok config ->
@@ -425,7 +442,13 @@ let probe_tts ?(agent_id = "probe") ~message () =
                            nor [voice.tts] names one"
                       | Some model ->
                         speak_via_http_tts_to_file
-                          endpoint ~agent_id ~message ~voice ~model ~output_file)
+                          endpoint
+                          ~account_request
+                          ~agent_id
+                          ~message
+                          ~voice
+                          ~model
+                          ~output_file)
                   (* Through agent_speak, the tool a turn calls. Skipping it
                      reported a configuration whose only speaker is an MCP
                      tool as nothing answering, and voice-verify exited 1 for
@@ -471,6 +494,7 @@ let attempt_tts_endpoint
       ~sw
       ~clock
       ~net
+      ~account_request
       ~agent_id
       ~message
       ~voice
@@ -518,6 +542,7 @@ let attempt_tts_endpoint
            | Some model ->
              speak_via_http_tts_to_file
                endpoint
+               ~account_request
                ~message
                ~voice
                ~model
@@ -635,6 +660,7 @@ let attempt_tts_endpoint
            let data =
              match
                try_http_tts_for_dashboard
+                 ~account_request
                  ~tts
                  ~agent_id
                  ~message
@@ -665,6 +691,7 @@ let agent_speak_json
       ~sw
       ~clock
       ~net
+      ~account_request
       ~agent_id
       ~message
       ?provider
@@ -726,6 +753,7 @@ let agent_speak_json
                ~sw
                ~clock
                ~net
+               ~account_request
                ~agent_id
                ~message
                ~voice
@@ -763,6 +791,7 @@ let agent_speak_json
              still stands and the dashboard simply shows no audio player. *)
           (match
              try_http_tts_for_browser_audio
+               ~account_request
                ~tts
                ~agent_id
                ~message
@@ -797,6 +826,7 @@ let agent_speak
       ~sw
       ~clock
       ~net
+      ~account_request
       ~agent_id
       ~message
       ?provider
@@ -809,6 +839,7 @@ let agent_speak
       ~sw
       ~clock
       ~net
+      ~account_request
       ~agent_id
       ~message
       ?provider

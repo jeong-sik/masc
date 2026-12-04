@@ -95,7 +95,12 @@ let contains ~needle haystack =
 
 let test_a_capture_under_an_invalid_config_is_refused_by_name () =
   with_explicit_voice_config wrong_typed_capture_config (fun () ->
-    match Bridge.record_and_transcribe ~agent_id:"tester" () with
+    match
+      Bridge.record_and_transcribe
+        ~account_request:Runtime_account_access.Operator_call
+        ~agent_id:"tester"
+        ()
+    with
     | Ok _ -> fail "a capture under a config that does not parse must not start"
     | Error message ->
       check bool "the refusal says the config is invalid" true

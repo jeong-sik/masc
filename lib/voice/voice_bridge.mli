@@ -33,8 +33,18 @@ val say_catalogue_of_output : string -> catalogue_voice list
 
 (** Ask one endpoint which voices it has. ElevenLabs answers over HTTP and
     [say] answers a command; the resolved endpoint adapter selects its transport.
-    [Error] explains why an endpoint has no catalogue or could not answer. *)
-val list_voices : Voice_config.endpoint -> (catalogue_voice list, string) result
+    [Error] explains why an endpoint has no catalogue or could not answer.
+
+    Every function here that may send a key takes [account_request], the
+    request of whoever asks: {!Voice_endpoint_key.resolve} sends the key of
+    the host only when {!Runtime_account_access.authorize_host_for} shares
+    the accounts of the host with it. A Keeper's tool asks as its turn
+    ([Operator_keeper_turn]); an admin route or a command of the operator asks
+    as [Operator_call]. *)
+val list_voices
+  :  account_request:Runtime_account_access.request
+  -> Voice_config.endpoint
+  -> (catalogue_voice list, string) result
 
 (** Whether a say catalogue has a voice. say does not fail on a name it does
     not have -- it speaks in another voice and exits 0 -- so this is the only
@@ -131,7 +141,8 @@ val probe_attempt_json : probe_attempt -> Yojson.Safe.t
 val catalogue_voices_of_json : Yojson.Safe.t -> (catalogue_voice list, string) result
 
 val probe_tts
-  :  ?agent_id:string
+  :  account_request:Runtime_account_access.request
+  -> ?agent_id:string
   -> message:string
   -> unit
   -> (probe_attempt list, string) result
@@ -171,7 +182,8 @@ val transcript_of_stt_json : Yojson.Safe.t -> (string, string) result
     on purpose. *)
 
 val probe_stt
-  :  audio_file:string
+  :  account_request:Runtime_account_access.request
+  -> audio_file:string
   -> unit
   -> (probe_attempt list, string) result
 (** Ask every configured STT endpoint to transcribe [audio_file], and report
@@ -188,6 +200,7 @@ val agent_speak :
   sw:Eio.Switch.t ->
   clock:_ Eio.Time.clock ->
   net:_ Eio.Net.t ->
+  account_request:Runtime_account_access.request ->
   agent_id:string ->
   message:string ->
   ?provider:string ->
@@ -273,16 +286,18 @@ val transcription_identity : prepared_transcription -> string
 
 val transcribe_prepared :
   prepared_transcription ->
+  account_request:Runtime_account_access.request ->
   audio_file:string ->
   ?language_code:string ->
   unit ->
   (transcription, transcription_error) result
 (** Execute the captured endpoint/model chain. HTTP calls still recheck host
-    account access and resolve the captured credential reference immediately
-    before sending; preparation grants neither. The existing transport and
+    account access for [account_request] and resolve the captured credential
+    reference immediately before sending; preparation grants neither. The existing transport and
     process resource bounds still apply. *)
 
 val transcribe_audio :
+  account_request:Runtime_account_access.request ->
   audio_file:string ->
   ?language_code:string ->
   unit ->
@@ -429,6 +444,7 @@ val resolved_audio_device :
     (the panel probes the platform; a capture opens the default). *)
 
 val record_and_transcribe :
+  account_request:Runtime_account_access.request ->
   agent_id:string ->
   ?timeout_sec:float ->
   ?language_code:string ->

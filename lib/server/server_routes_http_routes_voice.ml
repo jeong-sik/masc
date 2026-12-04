@@ -147,7 +147,13 @@ let handle_transcribe _state request reqd body =
         try Sys.remove tmp with
         | Sys_error _ -> ());
       Fs_compat.save_file tmp body;
-      match Voice_bridge.transcribe_audio ~audio_file:tmp () with
+      (* An admin route: the operator asks, so the key of the host may be sent. *)
+      match
+        Voice_bridge.transcribe_audio
+          ~account_request:Runtime_account_access.Operator_call
+          ~audio_file:tmp
+          ()
+      with
       | Ok json -> respond_json ~request reqd json
       | Error err ->
         respond_json ~status:`Bad_request ~request reqd
@@ -226,7 +232,11 @@ let handle_voice_catalogue request reqd body =
      | Error error ->
        catalogue_failed request reqd (Server_voice_setup_actions.error_message error)
      | Ok endpoint ->
-       (match Voice_bridge.list_voices endpoint with
+       (match
+          Voice_bridge.list_voices
+            ~account_request:Runtime_account_access.Operator_call
+            endpoint
+        with
         | Error reason -> catalogue_failed request reqd reason
         | Ok voices ->
           respond_json ~request reqd

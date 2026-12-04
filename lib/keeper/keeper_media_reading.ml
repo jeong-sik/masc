@@ -167,7 +167,7 @@ let audio_extension media_type =
    trip through a temporary file that is removed whether the call answers or
    not. Cancellation is not caught: [Fun.protect] removes the file and the
    exception continues. *)
-let transcribe_bytes prepared ~media_type ~bytes =
+let transcribe_bytes prepared ~account_request ~media_type ~bytes =
   match Filename.temp_file "keeper-media-" (audio_extension media_type) with
   | exception Sys_error detail ->
     Log.Keeper.warn "media reading: temp file failed: %s" detail;
@@ -184,7 +184,9 @@ let transcribe_bytes prepared ~media_type ~bytes =
           Log.Keeper.warn "media reading: temp write failed: %s" detail;
           Error Temporary_write_failed
         | () ->
-          (match Voice_bridge.transcribe_prepared prepared ~audio_file:path () with
+          (match
+             Voice_bridge.transcribe_prepared prepared ~account_request ~audio_file:path ()
+           with
            | Error detail ->
              Log.Keeper.warn "media reading: STT failed: %s"
                (Voice_bridge.transcription_error_to_string detail);
@@ -255,7 +257,7 @@ let document_unavailable_reason : Document_renderer.unavailable -> string = func
   | Document_renderer.Cancelled -> "document_renderer_cancelled"
 ;;
 
-let production_readers_with_runner ~document_runner ~base_path ~kind ~media_type =
+let production_readers_with_runner ~document_runner ~base_path ~account_request ~kind ~media_type =
   match kind with
   | Audio ->
     (match Voice_bridge.prepare_transcription () with
@@ -266,7 +268,7 @@ let production_readers_with_runner ~document_runner ~base_path ~kind ~media_type
          ; revision = Voice_bridge.transcription_identity prepared
          }
        in
-       Ok (reader ~identity ~read:(transcribe_bytes prepared ~media_type)))
+       Ok (reader ~identity ~read:(transcribe_bytes prepared ~account_request ~media_type)))
   | Document ->
     (match Attachment_store.mime_of_string media_type with
      | Some (Attachment_store.Document Document_format.Pdf) ->
@@ -317,10 +319,11 @@ let production_readers_with_runner ~document_runner ~base_path ~kind ~media_type
      | None -> Error No_matching_reader)
 ;;
 
-let production_readers ~base_path ~kind ~media_type =
+let production_readers ~base_path ~account_request ~kind ~media_type =
   production_readers_with_runner
     ~document_runner:(Document_renderer.default_docker_runner ())
     ~base_path
+    ~account_request
     ~kind
     ~media_type
 ;;

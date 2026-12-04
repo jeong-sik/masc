@@ -932,6 +932,8 @@ let authorize_host_for request client =
            Result.map (fun () -> Shared_by_host) (check_not_person_runtime state runtime_id)))
 ;;
 
+let keeper_tool_request ~keeper_name = Operator_keeper_turn { keeper_name; runtime_id = None }
+
 (* Request-blind fallback: fails closed in Multi_account so context-free tool
    callers cannot spend operator host credentials on behalf of a person. *)
 let authorize_host client =

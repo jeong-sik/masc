@@ -36,7 +36,10 @@ let tts_report ~body =
   match message_of_body body with
   | Error reason -> Error reason
   | Ok message ->
-    (match Voice_bridge.probe_tts ~message () with
+    (* Both route tables gate the probe to admins: the operator asks. *)
+    (match
+       Voice_bridge.probe_tts ~account_request:Runtime_account_access.Operator_call ~message ()
+     with
      | Ok attempts -> Ok (report attempts)
      | Error reason -> Error reason)
 
@@ -53,6 +56,11 @@ let stt_report ~content_type ~body =
         try Sys.remove tmp with
         | Sys_error _ -> ());
       Fs_compat.save_file tmp body;
-      match Voice_bridge.probe_stt ~audio_file:tmp () with
+      match
+        Voice_bridge.probe_stt
+          ~account_request:Runtime_account_access.Operator_call
+          ~audio_file:tmp
+          ()
+      with
       | Ok attempts -> Ok (report attempts)
       | Error reason -> Error reason)

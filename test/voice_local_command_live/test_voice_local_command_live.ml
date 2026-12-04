@@ -107,7 +107,9 @@ let test_an_unknown_voice_does_not_fail () =
    sibling suite pins the parse against six captured lines; this one runs the
    command and checks the parse survives all 184 of them. *)
 let test_the_installed_voices_can_be_listed () =
-  match Masc.Voice_bridge.list_voices endpoint with
+  match
+    Masc.Voice_bridge.list_voices ~account_request:Runtime_account_access.Operator_call endpoint
+  with
   | Error message -> Alcotest.fail message
   | Ok voices ->
     Alcotest.(check bool)
@@ -230,7 +232,11 @@ let test_an_unknown_espeak_voice_fails_loudly () =
    English_(America) -- without which a bare -v en would fail the catalogue
    check while the command itself answers to it. *)
 let test_the_installed_espeak_voices_can_be_listed () =
-  match Masc.Voice_bridge.list_voices espeak_endpoint with
+  match
+    Masc.Voice_bridge.list_voices
+      ~account_request:Runtime_account_access.Operator_call
+      espeak_endpoint
+  with
   | Error message -> Alcotest.fail message
   | Ok voices ->
     Alcotest.(check bool)

@@ -502,6 +502,7 @@ let resolved_audio_device ?(env = Unix.environment ()) ~pick () =
   | _ -> pick
 
 let record_and_transcribe
+      ~account_request
       ~agent_id
       ?(timeout_sec = default_capture_timeout_seconds)
       ?language_code
@@ -633,8 +634,8 @@ let record_and_transcribe
          if capture.Voice_config.noise_reduction
          then
            with_noise_reduced_audio ~audio_file ~f:(fun audio_file ->
-               transcribe_audio ~audio_file ?language_code ())
-         else transcribe_audio ~audio_file ?language_code ()))
+               transcribe_audio ~account_request ~audio_file ?language_code ())
+         else transcribe_audio ~account_request ~audio_file ?language_code ()))
 ;;
 
 module For_testing = struct

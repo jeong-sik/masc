@@ -70,11 +70,18 @@ rate_burst = 150
 agent_rate_limit_per_sec = 20.0
 agent_rate_burst = 50
 # Every rate_limit_cleanup_interval_sec seconds, buckets unused for
-# rate_limit_entry_max_age_sec seconds are dropped.
-# MASC_RATE_LIMIT_CLEANUP_INTERVAL_SEC and MASC_RATE_LIMIT_ENTRY_MAX_AGE_SEC in
-# the environment come before these keys.
+# rate_limit_entry_max_age_sec seconds are dropped. A dropped bucket starts
+# full at its next request, so with a rate above zero dropping it changes
+# memory, not the limit. MASC_RATE_LIMIT_CLEANUP_INTERVAL_SEC and
+# MASC_RATE_LIMIT_ENTRY_MAX_AGE_SEC in the environment come before these keys.
 rate_limit_cleanup_interval_sec = 300.0
 rate_limit_entry_max_age_sec = 3600.0
+# One limiter holds at most rate_limit_max_entries buckets. A new client
+# address or agent that finds the table full first drops the buckets unused
+# for rate_limit_full_entry_max_age_sec seconds, then the one unused longest.
+# No variable in the environment sets these two.
+rate_limit_max_entries = 10000
+rate_limit_full_entry_max_age_sec = 60.0
 
 # OpenTelemetry export. No collector ships with masc, so export starts off.
 # endpoint is the OTLP/HTTP collector's base address; the exporter appends

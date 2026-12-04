@@ -166,3 +166,38 @@ type agent_cancelled_payload = {
   reason: string;
   elapsed_s: float;
 }
+
+(* The [dataset] word of a [workspace_dataset_changed] frame.
+   [Workspace_dataset_event] writes and reads it through this type. The
+   readers that spell names by hand, and have to follow a rename made here,
+   are listed at [Workspace_dataset] in sse_event.mli.
+   [dashboard_observation] rides the same frame type and carries a topic and
+   a scope instead of naming a dataset to read again. *)
+type workspace_dataset_kind = [
+  | Repositories <json name="repositories">
+  | Candle_ledger <json name="candle_ledger">
+  | Candle_shop_receipts <json name="candle_shop_receipts">
+  | Backlog <json name="backlog">
+  | Verification_requests <json name="verification_requests">
+  | Keeper_metrics <json name="keeper_metrics">
+  | Harness_verdicts <json name="harness_verdicts">
+  | Goals <json name="goals">
+  | Runtime_config <json name="runtime_config">
+  | Keeper_oauth_attempts <json name="keeper_oauth_attempts">
+  | Clients <json name="clients">
+  | Account_emails <json name="account_emails">
+  | Provider_usage <json name="provider_usage">
+  | Provider_standing <json name="provider_standing">
+  | Keeper_costs <json name="keeper_costs">
+  | Runtime_probe <json name="runtime_probe">
+  | Runtime_metrics <json name="runtime_metrics">
+  | Lanes <json name="lanes">
+  | Machine_live <json name="machine_live">
+  | Memory_health <json name="memory_health">
+  | World_memory <json name="world_memory">
+  | Play_seats <json name="play_seats">
+  | Dashboard_observation <json name="dashboard_observation">
+  | Play_room <json name="play_room">
+  | Lane_addons <json name="lane_addons">
+  | Browser_observation <json name="browser_observation">
+]

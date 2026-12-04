@@ -1,8 +1,7 @@
-(** Typed Agent Core payloads, observation invalidations and the run-registry
-    push carried by SSE.
+(** Typed Agent Core payloads, observation invalidations, the run-registry
+    push and the workspace dataset names carried by SSE.
 
-    [Types] and [Json] are generated from [sse_event.atd]. The dashboard's
-    TypeScript decoders are generated from the same file. The envelope around a
+    [Types] and [Json] are generated from [sse_event.atd]. The envelope around a
     payload is built by [Keeper_event_bridge.wrap_event]. *)
 
 (** The generated payload types and their JSON readers and writers. A decoder
@@ -61,4 +60,31 @@ module Internal_agent_runs : sig
   val registry_of_wire : string -> registry option
   (** The registry a frame's [registry] field names. [None] for a word this
       build does not know. *)
+end
+
+(** The name a [workspace_dataset_changed] frame carries in its [dataset]
+    field.
+
+    The names are the [workspace_dataset_kind] variant of [sse_event.atd].
+    [Workspace_dataset_event] writes a frame's name with [kind_to_wire] and
+    reads it back with [kind_of_wire], so a reader that decodes the name with
+    [kind_of_wire] has a constructor to answer for every name the server can
+    write. These readers do not use this type and spell names by hand: the two
+    visibility gates for [lane_addons] ([Sse.event_visibility] and
+    [Server_account_dashboard_bridge]), the TUI decoder ([Wire_observer]) and
+    the dashboard. A name changed here has to be changed in each of them. *)
+module Workspace_dataset : sig
+  val event_type : string
+  (** The [type] field the frame carries. *)
+
+  type kind = Types.workspace_dataset_kind
+  (** Every name the frame can carry. *)
+
+  val kind_to_wire : kind -> string
+  (** The word the frame's [dataset] field carries for [kind]. Every kind is
+      a bare name today. @raise Invalid_argument for a kind that carries an
+      argument, which has no single word. *)
+
+  val kind_of_wire : string -> kind option
+  (** [None] for a name this build does not know. *)
 end

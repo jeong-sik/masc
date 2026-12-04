@@ -135,40 +135,7 @@ type dataset =
 
 val event_type : string
 
-module Kind : sig
-  type t =
-    | Repositories
-    | Candle_ledger
-    | Candle_shop_receipts
-    | Backlog
-    | Verification_requests
-    | Keeper_metrics
-    | Harness_verdicts
-    | Goals
-    | Runtime_config
-    | Keeper_oauth_attempts
-    | Clients
-    | Account_emails
-    | Provider_usage
-    | Provider_standing
-    | Keeper_costs
-    | Runtime_probe
-    | Runtime_metrics
-    | Lanes
-    | Machine_live
-    | Memory_health
-    | World_memory
-    | Play_seats
-    | Dashboard_observation
-    | Play_room
-    | Lane_addons
-    | Browser_observation
-
-  val to_wire : t -> string
-  val of_wire : string -> t option
-end
-
-val kind : dataset -> Kind.t
+val kind : dataset -> Sse_event.Workspace_dataset.kind
 val dataset_to_wire : dataset -> string
 val dataset_name : dataset -> string
 (** The ["dataset"] value the event carries. *)

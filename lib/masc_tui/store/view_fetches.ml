@@ -43,7 +43,11 @@ let read_memory_transcript (m : Model.t) =
           (Knowledge_store.Turn_failed reason) m.knowledge in
         {m with knowledge}, []
 
-let refresh_memory_reading ~keeper (m : Model.t) =
+let refresh_memory_reading ~keeper ~(previous : Model.t) (m : Model.t) =
+  let captures model = Observed.to_option (Model.memory_prompt_captures ~keeper model) in
+  let knowledge = Knowledge_store.retain_memory_fact_selection ~keeper
+      ~previous:previous.knowledge ~previous_captures:(captures previous) ~captures:(captures m) m.knowledge in
+  let m = { m with knowledge } in
   match m.knowledge.memory_reading, Knowledge_store.memory_facts_for_keeper ~keeper m.knowledge with
   | Some (Knowledge_store.Reading_ordinary_fact row), Some facts
     when String.equal keeper row.keeper && Model.has_active_memory_reading m ->

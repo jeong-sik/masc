@@ -3394,6 +3394,25 @@ let selected_memory_fact_row ?captures ~keeper t =
   let rows = filtered_memory_fact_rows ?captures ~keeper t in
   List.nth_opt rows (clamp_index (List.length rows) t.selected_fact_index)
 
+let retain_memory_fact_selection ~keeper ~previous ~previous_captures ~captures t =
+  if t.memory_diff_keeper <> Some keeper || not (equal_memory_view_mode t.memory_view_mode View_facts) then t
+  else
+    match selected_memory_fact_row ?captures:previous_captures ~keeper previous with
+    | None -> t
+    | Some selected ->
+        let same_row row = match selected, row with
+          | Fact_ordinary a, Fact_ordinary b -> String.equal a.fact.memory_id b.fact.memory_id
+          | Fact_source a, Fact_source b -> a = b
+          | Fact_source_invalidation a, Fact_source_invalidation b -> a = b
+          | (Fact_ordinary _ | Fact_source _ | Fact_source_invalidation _), _ -> false
+        in
+        let rows = filtered_memory_fact_rows ?captures ~keeper t in
+        let selected_fact_index = match List.find_index same_row rows with
+          | Some index -> index
+          | None -> clamp_index (List.length rows) previous.selected_fact_index
+        in
+        { t with selected_fact_index }
+
 let move_memory_activity ~keeper ?viewport_rows ~delta t =
   let len = List.length (filtered_memory_activity_events ~keeper t) in
   let selected_activity_index =

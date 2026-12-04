@@ -9319,6 +9319,23 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     (match diagram.knowledge.memory_diagram with
      | Some {source = Knowledge_store.Diagram_source_category_graph (Some "f-rec"); _} -> true | _ -> false);
   let m_scene = accepted m_scene (Msg.Reply_keeper_prompt_captures {keeper = "alpha"; result = Ok index}) in
+  let kept, _ = enter m_scene in
+  Alcotest.(check bool) "Enter opens the same highlighted fact after a later capture promotes another fact" true
+    (match kept.knowledge.memory_reading with
+     | Some (Knowledge_store.Reading_ordinary_fact {fact; _}) -> String.equal fact.memory_id "f-rec"
+     | _ -> false);
+  let remaining = {scoped with ordinary =
+    (match scoped.ordinary with
+     | Wire_knowledge.Memory_store_present store -> Memory_store_present {store with facts = [fact]}
+     | _ -> Alcotest.fail "missing ordinary store")} in
+  let removed = accepted m_scene (Msg.Reply_keeper_memory_facts {keeper = "alpha"; result = Ok remaining}) in
+  let fallback, _ = enter removed in
+  Alcotest.(check bool) "when the highlighted fact is removed Enter opens the nearest surviving row" true
+    (match fallback.knowledge.memory_reading with
+     | Some (Knowledge_store.Reading_ordinary_fact {fact; _}) -> String.equal fact.memory_id "f-hot"
+     | _ -> false);
+  (* The promoted fact is now the preceding row. *)
+  let m_scene, _ = Update.step ~now:t0 m_scene (Msg.Key_event (char_key "k")) in
   let opened, requests = Update.step ~now:t0 m_scene
     (Msg.Key_event { Keymap.Input.key = Keymap.Input.Enter; mods = Keymap.Input.no_mods }) in
   let turns model = match model.Model.knowledge.memory_reading with

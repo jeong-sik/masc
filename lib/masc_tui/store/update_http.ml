@@ -3195,7 +3195,7 @@ let apply_http_reply ~now (m : Model.t) reply =
         let knowledge = Knowledge_store.set_keeper_memory_facts ~keeper
           (Observed.settle (Observed.answer ~observed_at:now facts)
              (Knowledge_store.keeper_memory_facts_for ~keeper m.knowledge)) m.knowledge in
-        View_fetches.refresh_memory_reading ~keeper {m with knowledge}
+        View_fetches.refresh_memory_reading ~keeper ~previous:m {m with knowledge}
       else (m, [])
   | Msg.Reply_keeper_memory_facts { keeper; result = Error err } -> (
       match err with
@@ -3535,20 +3535,20 @@ let apply_http_reply ~now (m : Model.t) reply =
       if not (String.equal keeper idx.pci_keeper) then m, []
       else
         let keeper_context = Keeper_context_store.apply_prompt_captures ~observed_at:now ~keeper idx m.keeper_context in
-        let next, transcript = View_fetches.refresh_memory_reading ~keeper {m with keeper_context} in
+        let next, transcript = View_fetches.refresh_memory_reading ~keeper ~previous:m {m with keeper_context} in
         next, transcript @ View_fetches.fetches_for_current_view next
   | Msg.Reply_keeper_prompt_captures { keeper; result = Error err } -> (
       match err with
       | Msg.Http_error { status = 401 | 403; _ } ->
           let keeper_context = Keeper_context_store.mark_prompt_capture_denied ~at:now ~keeper
             ~reason:(Msg.http_error_detail err) m.keeper_context in
-          View_fetches.refresh_memory_reading ~keeper {m with keeper_context}
+          View_fetches.refresh_memory_reading ~keeper ~previous:m {m with keeper_context}
       | Msg.Http_error { status = 404; _ } ->
           let keeper_context = Keeper_context_store.mark_prompt_captures_absent ~keeper m.keeper_context in
-          View_fetches.refresh_memory_reading ~keeper {m with keeper_context}
+          View_fetches.refresh_memory_reading ~keeper ~previous:m {m with keeper_context}
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          read_err_reply
+          let next, effects = read_err_reply
             ~fail:(fun { settle_failed_read } m ->
               let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
               let by_keeper =
@@ -3558,7 +3558,9 @@ let apply_http_reply ~now (m : Model.t) reply =
               in
               { m with keeper_context = { m.keeper_context with by_keeper } })
             ~source:(Health.Source_keeper keeper) ~ko:"프롬프트 기록 목록 조회"
-            ~en:"Prompt captures index fetch" err)
+            ~en:"Prompt captures index fetch" err in
+          let next, transcript = View_fetches.refresh_memory_reading ~keeper ~previous:m next in
+          next, effects @ transcript)
   | Msg.Reply_keeper_prompt_capture { keeper; turn_ref; result = Ok capture } ->
       ( {
           m with

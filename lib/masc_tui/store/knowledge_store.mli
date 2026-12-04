@@ -706,6 +706,15 @@ val selected_memory_fact_row :
   ?captures:Wire_keeper_context.prompt_capture_index ->
   keeper:string -> t -> memory_fact_row option
 
+val retain_memory_fact_selection :
+  keeper:string ->
+  previous:t ->
+  previous_captures:Wire_keeper_context.prompt_capture_index option ->
+  captures:Wire_keeper_context.prompt_capture_index option ->
+  t -> t
+(** Relocate the selected row after its Keeper's facts or captured turns
+    change. If the row disappeared, select the nearest remaining index. *)
+
 val filtered_memory_diff_items_for :
   keeper_opt:string option -> t -> memory_diff_item list
 (** Filtered items of [keeper_opt]'s diff over [memory_diff_window]

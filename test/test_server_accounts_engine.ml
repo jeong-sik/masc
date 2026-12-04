@@ -305,23 +305,6 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
     (Some [])
     (Keeper_types_profile_toml_io.keeper_toml_files
        (Config_dir_resolver.keepers_dir_for_base_path ~base_path:base));
-  (* A multi-account boot does not export MASC_ADMIN_TOKEN into the process
-     environment, and the old bearers stay refused (401
-     Legacy_credential_forbidden) on the routes of a person. test/dune starts
-     the case with the name empty, so the check below sees what the boot
-     exported. A value the shell set would stay
-     in the process; the builders of the children filter it
-     (test_person_child_environment). *)
-  let is_blank_env key =
-    match Sys.getenv_opt key with
-    | None -> true
-    | Some raw -> String.equal (String.trim raw) ""
-  in
-  Alcotest.(check bool)
-    "MASC_ADMIN_TOKEN is absent/blank in process env in multi-account mode"
-    true
-    (Option.is_none (Env_config_core.admin_token_opt ())
-     && is_blank_env Env_config_core.admin_token_env_key);
   Alcotest.(check bool)
     "Runtime.source_config retains parsed configuration after boot"
     true
@@ -341,6 +324,7 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
     "the readiness of the account server once its engine is ready"
     (200, {|{"ready":true}|})
     (status, Yojson.Safe.to_string (Yojson.Safe.from_string body));
+  (* The old bearers stay refused on the routes of a person. *)
   let legacy = Auth_gate.reason_to_string Auth_gate.Legacy_credential_forbidden in
   List.iter
     (fun (label, header) ->

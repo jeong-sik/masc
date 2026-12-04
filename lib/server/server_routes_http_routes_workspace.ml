@@ -1393,7 +1393,8 @@ let sandbox_failure_of_error = function
      | S.No_repository -> Sandbox_repository_unavailable
      | S.Outside_root -> Sandbox_invalid_path
      | S.Git_missing -> Sandbox_no_git
-     | (S.Enter_failed | S.Unresolved | S.Root_moved | S.Git_failed) as refusal ->
+     | ( S.Enter_failed | S.Unresolved | S.Root_moved | S.Git_failed | S.Repository_unreadable
+       | S.Check_failed ) as refusal ->
        Sandbox_unreadable (S.refusal_to_string refusal))
   | Keeper_sandbox_tree_read.Unreadable detail -> Sandbox_unreadable detail
 
@@ -1418,6 +1419,17 @@ let sandbox_keeper_read ~state ~name f =
   | None -> Error Sandbox_keeper_unavailable
   | Some (config, meta) -> f ~config ~meta
 
+(* The finder's answer from what the sandbox listed: every file vetted. *)
+let sandbox_catalog_answer ~base (catalog : Keeper_sandbox_tree_search.catalog) =
+  if not (sandbox_place_shown catalog.checkout) then Error Sandbox_invalid_path
+  else
+    Ok
+      { catalog_root = String.concat "/" catalog.checkout
+      ; catalog_paths =
+          List.filter_map (sandbox_vetted ~base ~checkout:catalog.checkout) catalog.files
+          |> List.sort_uniq String.compare
+      }
+
 let sandbox_file_catalog ~state ~name ~base ~path =
   match resolve_workspace_file base path with
   | Error _ -> Error Sandbox_invalid_path
@@ -1428,14 +1440,39 @@ let sandbox_file_catalog ~state ~name ~base ~path =
           ~max_bytes:sandbox_catalog_max_bytes ~timeout_sec:(sandbox_read_timeout_sec ()) ()
       with
       | Error error -> Error (sandbox_failure_of_error error)
-      | Ok catalog when not (sandbox_place_shown catalog.checkout) -> Error Sandbox_invalid_path
-      | Ok catalog ->
-        Ok
-          { catalog_root = String.concat "/" catalog.checkout
-          ; catalog_paths =
-              List.filter_map (sandbox_vetted ~base ~checkout:catalog.checkout) catalog.files
-              |> List.sort_uniq String.compare
-          })
+      | Ok catalog -> sandbox_catalog_answer ~base catalog)
+
+(* The search's answer from what the sandbox found: a row is kept only where
+   its file was checked and vets. *)
+let sandbox_search_answer ~base (found : Keeper_sandbox_tree_search.found) =
+  if not (sandbox_place_shown found.checkout) then Error Sandbox_invalid_path
+  else
+    let by_path = Hashtbl.create 64 in
+    List.iter
+      (fun (file : Keeper_sandbox_tree_search.regular_file) -> Hashtbl.replace by_path file.path file)
+      found.files;
+    let readable =
+      List.filter_map
+        (fun (row : Repo_git.grep_match) ->
+          match Hashtbl.find_opt by_path row.gm_path with
+          | None -> None
+          | Some file ->
+            Option.map
+              (fun relative ->
+                { sm_path = relative
+                ; sm_line = row.gm_line
+                ; sm_text = utf8_lossy_prefix ~max_bytes:search_line_max_bytes row.gm_text
+                })
+              (sandbox_vetted ~max_bytes:workspace_file_read_max_bytes ~base
+                 ~checkout:found.checkout file))
+        found.result.gr_matches
+    in
+    Ok
+      { search_root = String.concat "/" found.checkout
+      ; search_matches = take_first search_result_matches readable
+      ; search_truncated =
+          found.result.gr_truncated || List.length readable > search_result_matches
+      }
 
 let sandbox_search ~state ~name ~base ~path ~query ~ignore_case =
   match resolve_workspace_file base path with
@@ -1448,34 +1485,7 @@ let sandbox_search ~state ~name ~base ~path ~query ~ignore_case =
           ~max_bytes:sandbox_search_max_bytes ~timeout_sec:(sandbox_read_timeout_sec ()) ()
       with
       | Error error -> Error (sandbox_failure_of_error error)
-      | Ok found when not (sandbox_place_shown found.checkout) -> Error Sandbox_invalid_path
-      | Ok found ->
-        let by_path = Hashtbl.create 64 in
-        List.iter
-          (fun (file : Keeper_sandbox_tree_search.regular_file) -> Hashtbl.replace by_path file.path file)
-          found.files;
-        let readable =
-          List.filter_map
-            (fun (row : Repo_git.grep_match) ->
-              match Hashtbl.find_opt by_path row.gm_path with
-              | None -> None
-              | Some file ->
-                Option.map
-                  (fun relative ->
-                    { sm_path = relative
-                    ; sm_line = row.gm_line
-                    ; sm_text = utf8_lossy_prefix ~max_bytes:search_line_max_bytes row.gm_text
-                    })
-                  (sandbox_vetted ~max_bytes:workspace_file_read_max_bytes ~base
-                     ~checkout:found.checkout file))
-            found.result.gr_matches
-        in
-        Ok
-          { search_root = String.concat "/" found.checkout
-          ; search_matches = take_first search_result_matches readable
-          ; search_truncated =
-              found.result.gr_truncated || List.length readable > search_result_matches
-          })
+      | Ok found -> sandbox_search_answer ~base found)
 
 let respond_sandbox_failure ~site ~path ~repository_message request reqd = function
   | Sandbox_invalid_path -> json_response ~status:`Bad_request request reqd (json_error "Invalid path")
@@ -1492,6 +1502,12 @@ let respond_sandbox_failure ~site ~path ~repository_message request reqd = funct
 
 module For_testing_sandbox_git = struct
   let sandbox_vetted = sandbox_vetted
+
+  let catalog_answer ~base catalog =
+    Result.map_error (fun _ -> "refused") (sandbox_catalog_answer ~base catalog)
+
+  let search_answer ~base found =
+    Result.map_error (fun _ -> "refused") (sandbox_search_answer ~base found)
 end
 
 module For_testing = struct

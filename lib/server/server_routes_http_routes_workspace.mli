@@ -400,6 +400,16 @@ module For_testing_sandbox_git : sig
     checkout:string list ->
     Keeper_sandbox_tree_search.regular_file ->
     string option
+
+  (** The finder's answer from a sandbox listing: every file vetted, paths
+      relative to [base]. [Error] when the checkout itself names a secret. *)
+  val catalog_answer :
+    base:string -> Keeper_sandbox_tree_search.catalog -> (workspace_file_catalog, string) result
+
+  (** The search's answer from a sandbox search: a row is kept only where its
+      file was checked and vets. *)
+  val search_answer :
+    base:string -> Keeper_sandbox_tree_search.found -> (workspace_search, string) result
 end
 
 module For_testing_blame : sig

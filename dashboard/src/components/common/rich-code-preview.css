@@ -637,6 +637,12 @@
   background: var(--info-soft);
 }
 
+/* A row a reader asked for, e.g. by picking a symbol in a file outline. */
+.rich-code-row.is-marked {
+  background: color-mix(in oklch, var(--accent-brass, var(--accent)) 18%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent-brass, var(--accent));
+}
+
 .rich-code-gutter {
   user-select: none;
   text-align: right;

@@ -35,6 +35,7 @@ import {
 } from '../core/observer'
 import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
 import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS, WORK_PLANNING_PATH } from '../config/constants'
+import type { ReviewObservation } from '../lib/review-observation'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
 
 export {
@@ -703,6 +704,9 @@ export interface PendingVerificationItem {
   readonly taskId: string
   readonly title: string
   readonly worker: string | null
+  /** When the request was made, in epoch ms. Null when the row names no instant. */
+  readonly waitingSinceMs: number | null
+  readonly review: ReviewObservation
   readonly workspaceId: string
 }
 

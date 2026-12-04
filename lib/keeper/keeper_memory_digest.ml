@@ -7,6 +7,7 @@ type digest =
   ; digest_sha256 : string
   ; fact_count : int
   ; derived_count : int
+  ; inline_memory_ids : string list
   ; rendered : string
   }
 
@@ -89,9 +90,9 @@ let content_sha256 ~max_bytes ~keeper_id ~revision facts =
 let render_bounded_lines ~header ~max_bytes facts =
   let footer_reserve = 96 in
   let budget = max (String.length header + footer_reserve) max_bytes in
-  let rec loop acc used remaining =
+  let rec loop acc ids used remaining =
     match remaining with
-    | [] -> List.rev acc
+    | [] -> List.rev acc, List.rev ids
     | (id, (fact : Types.fact)) :: rest ->
       let line =
         Printf.sprintf "- [%s memory_id=%s] %s%s"
@@ -103,7 +104,7 @@ let render_bounded_lines ~header ~max_bytes facts =
       let next_used = used + 1 + String.length line in
       let reserve_needed = if rest = [] then 0 else footer_reserve in
       if next_used + reserve_needed <= budget
-      then loop (line :: acc) next_used rest
+      then loop (line :: acc) (id :: ids) next_used rest
       else
         let omitted = 1 + List.length rest in
         let overflow_line =
@@ -111,10 +112,10 @@ let render_bounded_lines ~header ~max_bytes facts =
             "- ... (+%d more fact(s) in this epoch; query with keeper_memory_search)"
             omitted
         in
-        List.rev (overflow_line :: acc)
+        List.rev (overflow_line :: acc), List.rev ids
   in
-  let lines = loop [] (String.length header) facts in
-  header ^ "\n" ^ String.concat "\n" lines
+  let lines, ids = loop [] [] (String.length header) facts in
+  header ^ "\n" ^ String.concat "\n" lines, ids
 ;;
 
 let compile_canonical ~max_bytes ~keeper_id ~revision ~digest_sha256 sorted =
@@ -136,11 +137,11 @@ let compile_canonical ~max_bytes ~keeper_id ~revision ~digest_sha256 sorted =
       "Current ordinary memory digest (epoch revision=%d; %d stored facts; %d derived; sha256=%s; frozen until next Librarian commit):"
       revision fact_count derived_count short_hash
   in
-  let rendered =
+  let rendered, inline_memory_ids =
     match sorted with
     | [] ->
       header
-      ^ "\nNo ordinary facts are current; earlier ordinary Recall facts are historical."
+      ^ "\nNo ordinary facts are current; earlier ordinary Recall facts are historical.", []
     | facts -> render_bounded_lines ~header ~max_bytes facts
   in
   { keeper_id
@@ -148,6 +149,7 @@ let compile_canonical ~max_bytes ~keeper_id ~revision ~digest_sha256 sorted =
   ; digest_sha256
   ; fact_count
   ; derived_count
+  ; inline_memory_ids
   ; rendered
   }
 ;;
@@ -170,6 +172,7 @@ let to_json (d : digest) =
     ; "digest_sha256", `String d.digest_sha256
     ; "fact_count", `Int d.fact_count
     ; "derived_count", `Int d.derived_count
+    ; "inline_memory_ids", `List (List.map (fun id -> `String id) d.inline_memory_ids)
     ; "rendered", `String d.rendered
     ]
 ;;
@@ -192,7 +195,19 @@ let of_json = function
        , Some (`Int fact_count)
        , Some (`Int derived_count)
        , Some (`String rendered) ) when version = format_version ->
-       Some { keeper_id; revision; digest_sha256; fact_count; derived_count; rendered }
+       let make inline_memory_ids =
+         { keeper_id; revision; digest_sha256; fact_count; derived_count; rendered; inline_memory_ids }
+       in
+       (match List.assoc_opt "inline_memory_ids" fields with
+        | None -> Some (make [], false)
+        | Some (`List values) ->
+          let rec decode ids = function
+            | [] -> Some (make (List.rev ids), true)
+            | `String id :: rest when Types.is_ordinary_memory_id id -> decode (id :: ids) rest
+            | _ :: _ -> None
+          in
+          decode [] values
+        | Some _ -> None)
      | _ -> None)
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> None
 ;;
@@ -221,22 +236,15 @@ let save_cached_sync path (d : digest) =
 ;;
 
 let load_or_compile ~keepers_dir ~keeper_id ~revision ~facts =
-  let max_bytes = default_max_rendered_bytes in
   let path = path_for_keepers_dir ~keepers_dir ~keeper_id in
-  let canonical = canonical_facts facts in
-  let expected_sha = content_sha256 ~max_bytes ~keeper_id ~revision canonical in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    match load_cached_sync path with
-    | Some cached
-      when String.equal cached.keeper_id keeper_id
-           && Int.equal cached.revision revision
-           && String.equal cached.digest_sha256 expected_sha -> cached
-    | Some _ | None ->
-      let fresh =
-        compile_canonical ~max_bytes ~keeper_id ~revision ~digest_sha256:expected_sha canonical
-      in
-      save_cached_sync path fresh;
-      fresh)
+    let digest = compile ~keeper_id ~revision ~facts in
+    (* The epoch hash identifies the source snapshot. Inclusion depends on
+       which formatted rows fit, so return both observations from that render. *)
+    (match load_cached_sync path with
+     | Some (cached, true) when cached = digest -> ()
+     | Some _ | None -> save_cached_sync path digest);
+    digest)
 ;;
 
 let render_for_snapshot ~keepers_dir ~keeper_id ~revision ~facts =
@@ -264,7 +272,7 @@ let read_cached_meta ~keepers_dir ~keeper_id =
       ; fact_count = 0
       ; derived_count = 0
       }
-    | Some cached ->
+    | Some (cached, _) ->
       { present = true
       ; revision = Some cached.revision
       ; digest_sha256 = Some cached.digest_sha256

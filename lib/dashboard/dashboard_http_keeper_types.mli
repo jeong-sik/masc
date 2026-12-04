@@ -56,5 +56,8 @@ val keeper_decisions_dashboard_surface : string
 val k2_feed_limit : int -> int
 (** Pure: clamp the feed limit to [1, 200]. *)
 
+val decision_tail_max_bytes : int
+(** Maximum bytes one dashboard read takes from a Keeper's active decision log. *)
+
 val keeper_decisions_retention_json : keeper_count:int -> Yojson.Safe.t
 (** Pure: retention metadata JSON for the keeper-decisions feed. *)

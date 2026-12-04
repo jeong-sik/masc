@@ -45,6 +45,7 @@ type index_entry =
   ; ie_turn_ref : Ids.Turn_ref.t
   ; ie_captured_at : float
   ; ie_blocks : index_block list
+  ; ie_ordinary_memory_ids : string list option
   ; ie_total_block_bytes : int
   ; ie_assembled_bytes : int
   ; ie_has_assembled : bool
@@ -221,6 +222,7 @@ type stored_row =
   ; row_turn_ref : Ids.Turn_ref.t
   ; row_captured_at : float
   ; row_blocks : stored_block list
+  ; row_ordinary_memory_ids : string list option
   ; row_assembled : artifact option
   ; row_system_prompt : artifact option
   ; row_system_prompt_partition : Yojson.Safe.t option
@@ -370,6 +372,24 @@ let stored_block_of_json = function
     Error "block must be an object"
 ;;
 
+let ordinary_memory_ids_to_json = function
+  | None -> `Null
+  | Some ids -> `List (List.map (fun id -> `String id) ids)
+
+let validate_ordinary_memory_ids ~has_recall = function
+  | None | Some [] -> Ok ()
+  | Some (_ :: _) when not has_recall ->
+    Error "ordinary memory IDs require a nonempty memory_os_recall block"
+  | Some ids ->
+    let rec check seen = function
+      | [] -> Ok ()
+      | id :: rest when Keeper_memory_os_types.is_ordinary_memory_id id
+                     && not (String_set.mem id seen) ->
+        check (String_set.add id seen) rest
+      | _ :: _ -> Error "invalid or duplicate ordinary memory id in prompt capture"
+    in
+    check String_set.empty ids
+
 let row_to_json row =
   `Assoc
     [ "schema", `String row_schema
@@ -379,6 +399,7 @@ let row_to_json row =
     ; "turn_ref", Ids.Turn_ref.to_yojson row.row_turn_ref
     ; "captured_at", `Float row.row_captured_at
     ; "blocks", `List (List.map stored_block_to_json row.row_blocks)
+    ; "ordinary_memory_ids", ordinary_memory_ids_to_json row.row_ordinary_memory_ids
     ; ( "assembled"
       , match row.row_assembled with
         | None -> `Null
@@ -425,7 +446,7 @@ let row_of_json = function
            ; "system_prompt"
            ; "system_prompt_partition"
            ]
-           fields ->
+           (List.remove_assoc "ordinary_memory_ids" fields) ->
     let* schema_json = field "schema" fields in
     let* schema = nonempty_string "schema" schema_json in
     let* () =
@@ -459,6 +480,21 @@ let row_of_json = function
     in
     let* blocks_json = field "blocks" fields in
     let* row_blocks = decode_stored_blocks blocks_json in
+    let* row_ordinary_memory_ids =
+      match List.assoc_opt "ordinary_memory_ids" fields with
+      | None | Some `Null -> Ok None
+      | Some (`List ids) ->
+        let rec decode acc = function
+          | [] -> Ok (Some (List.rev acc))
+          | `String id :: rest -> decode (id :: acc) rest
+          | _ :: _ -> Error "ordinary_memory_ids must contain strings"
+        in
+        decode [] ids
+      | Some _ -> Error "ordinary_memory_ids must be a list or null"
+    in
+    let* () = validate_ordinary_memory_ids row_ordinary_memory_ids
+        ~has_recall:(List.exists (fun block -> Prompt_block_id.equal block.sb_id Memory_os_recall
+          && block.sb_artifact.art_bytes > 0) row_blocks) in
     let* assembled_json = field "assembled" fields in
     let* row_assembled =
       match assembled_json with
@@ -486,6 +522,7 @@ let row_of_json = function
       ; row_turn_ref
       ; row_captured_at
       ; row_blocks
+      ; row_ordinary_memory_ids
       ; row_assembled
       ; row_system_prompt
       ; row_system_prompt_partition
@@ -604,14 +641,18 @@ let fetch_artifact blob_store artifact =
 (* The turn this describes is already proceeding. Losing its capture is an
    observation gap, not a reason to fail dispatch. Cancellation is never
    absorbed. *)
-let write ~config ~keeper ~trace_id ~absolute_turn ~blocks ~assembled ~system_prompt =
+let write ~config ~keeper ~trace_id ~absolute_turn ~ordinary_memory_ids ~blocks ~assembled ~system_prompt =
   if not (Keeper_config.validate_name keeper)
   then
     Log.Keeper.warn
       ~keeper_name:keeper
       "prompt capture write skipped: invalid keeper name=%s"
       keeper
-  else
+  else match validate_ordinary_memory_ids ordinary_memory_ids
+      ~has_recall:(List.exists (fun (id, text) -> Prompt_block_id.equal id Memory_os_recall
+        && String.length text > 0) blocks) with
+  | Error detail -> Log.Keeper.warn ~keeper_name:keeper "prompt capture write skipped: %s" detail
+  | Ok () ->
   let write_inner () =
     let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn in
     let redact = Observability_redact.redact_text in
@@ -681,6 +722,7 @@ let write ~config ~keeper ~trace_id ~absolute_turn ~blocks ~assembled ~system_pr
       ; row_turn_ref = turn_ref
       ; row_captured_at = Time_compat.now ()
       ; row_blocks
+      ; row_ordinary_memory_ids = ordinary_memory_ids
       ; row_assembled
       ; row_system_prompt
       ; row_system_prompt_partition = system_prompt_partition
@@ -738,6 +780,7 @@ let index_entry_of_row row =
     ; ie_turn_ref = row.row_turn_ref
     ; ie_captured_at = row.row_captured_at
     ; ie_blocks
+    ; ie_ordinary_memory_ids = row.row_ordinary_memory_ids
     ; ie_total_block_bytes
     ; ie_assembled_bytes
     ; ie_has_assembled
@@ -1362,6 +1405,7 @@ let index_entry_to_json entry =
     ; "system_prompt_bytes", `Int entry.ie_system_prompt_bytes
     ; "has_system_prompt", `Bool entry.ie_has_system_prompt
     ; "blocks", `List (List.map index_block_to_json entry.ie_blocks)
+    ; "ordinary_memory_ids", ordinary_memory_ids_to_json entry.ie_ordinary_memory_ids
     ]
 ;;
 

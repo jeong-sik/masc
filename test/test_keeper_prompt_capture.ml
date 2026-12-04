@@ -7,6 +7,7 @@
    different answer from "captured and malformed". *)
 
 module Capture = Masc.Keeper_prompt_capture
+module Memory = Masc.Keeper_memory_os_types
 module Block_id = Prompt_block_id
 
 let keeper = "test-keeper"
@@ -70,6 +71,55 @@ let write_single_row_fields path fields =
   | Error detail -> Alcotest.failf "rewrite failed: %s" detail
 ;;
 
+let test_capture_membership_requires_a_recall_block () =
+  with_workspace (fun config ->
+    let id = Memory.memory_id_of_claim "unrelated" in
+    let write ordinary_memory_ids =
+      Capture.write ~ordinary_memory_ids ~config ~keeper ~trace_id:"capture-membership" ~absolute_turn:1
+        ~blocks:[Block_id.Dynamic_context, "turn context"] ~assembled:(Some "turn context")
+        ~system_prompt:None
+    in
+    write (Some [id]);
+    (match Capture.read ~config ~keeper with
+     | Error Capture.Not_captured -> ()
+     | Ok _ | Error _ -> Alcotest.fail "a membership claim without a recall block was written");
+    write (Some []);
+    let path, fields = read_single_row_json config keeper in
+    let without_membership = List.remove_assoc "ordinary_memory_ids" fields in
+    write_single_row_fields path without_membership;
+    (match Capture.list_recent ~config ~keeper ~limit:1 with
+     | Ok { ip_entries = [{ ie_ordinary_memory_ids = None; _ }]; ip_skipped_rows = 0; _ } -> ()
+     | Ok _ | Error _ -> Alcotest.fail "a pre-membership capture must report unknown membership");
+    write_single_row_fields path (("ordinary_memory_ids", `List [`String id]) :: without_membership);
+    (match Capture.read ~config ~keeper with
+     | Error (Capture.Malformed _) -> ()
+     | Ok _ | Error _ -> Alcotest.fail "a persisted membership without a recall block was read"))
+;;
+
+let test_digest_membership_and_text_share_the_same_render () =
+  with_workspace (fun config ->
+    let module Digest = Masc.Keeper_memory_digest in
+    let origin : Memory.origin = { kind = Authored; trace_id = "digest-membership" } in
+    let first = Memory.observed ~claim:"remember this" ~category:Fact ~now:0. ~origin in
+    let large = Memory.observed ~claim:(String.make Digest.default_max_rendered_bytes 'x')
+        ~category:Preference ~now:0. ~origin in
+    let keepers_dir = Masc.Workspace.keepers_runtime_dir config in
+    let project () = Digest.load_or_compile ~keepers_dir ~keeper_id:keeper ~revision:1 ~facts:[first; large] in
+    let original = project () in
+    Alcotest.(check (list string)) "only the fact fitting the prompt is included"
+      [Memory.memory_id first] original.inline_memory_ids;
+    let path = Digest.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper in
+    let fields = Fs_compat.load_file path |> Yojson.Safe.from_string |> Yojson.Safe.Util.to_assoc in
+    let forged = ("inline_memory_ids", `List [`String (Memory.memory_id large)])
+      :: ("rendered", `String large.claim)
+      :: List.remove_assoc "inline_memory_ids" (List.remove_assoc "rendered" fields) in
+    Fs_compat.save_file path (Yojson.Safe.to_string (`Assoc forged));
+    let repaired = project () in
+    Alcotest.(check string) "source render survives a damaged cache" original.rendered repaired.rendered;
+    Alcotest.(check (list string)) "the cache cannot add an omitted fact to a turn"
+      original.inline_memory_ids repaired.inline_memory_ids)
+;;
+
 (* A recall block with the shape a live keeper writes, including the newlines
    and the leading rule that a naive JSON round trip would be tempted to trim. *)
 let recall_text =
@@ -80,7 +130,7 @@ let recall_text =
 
 let test_text_survives_the_round_trip () =
   with_workspace (fun config ->
-    Capture.write ~system_prompt:None
+    Capture.write ~ordinary_memory_ids:None ~system_prompt:None
       ~config
       ~keeper
       ~trace_id:"trace-a"
@@ -116,15 +166,18 @@ let test_text_survives_the_round_trip () =
    enumerates turns newest-first with shared content-addressed digests. *)
 let test_multi_turn_history_and_read_turn () =
   with_workspace (fun config ->
-    Capture.write ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:1
+    let fact = Memory.observed ~claim:"included" ~category:Fact ~now:0.
+        ~origin:{ kind = Authored; trace_id = "trace-a" } in
+    let recall = Masc.Keeper_memory_digest.compile ~keeper_id:keeper ~revision:1 ~facts:[fact] in
+    Capture.write ~ordinary_memory_ids:None ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:1
       ~blocks:[ Block_id.Keeper_instructions, "shared" ] ~assembled:(Some "shared");
-    Capture.write ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:2
+    Capture.write ~ordinary_memory_ids:(Some recall.inline_memory_ids) ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:2
       ~blocks:
         [ Block_id.Keeper_instructions, "shared"
-        ; Block_id.Dynamic_context, "turn-2"
+        ; Block_id.Memory_os_recall, recall.rendered
         ]
-      ~assembled:(Some "shared\nturn-2");
-    Capture.write ~system_prompt:None ~config ~keeper ~trace_id:"trace-b" ~absolute_turn:3
+      ~assembled:(Some ("shared\n" ^ recall.rendered));
+    Capture.write ~ordinary_memory_ids:None ~system_prompt:None ~config ~keeper ~trace_id:"trace-b" ~absolute_turn:3
       ~blocks:[ Block_id.Keeper_instructions, "third" ] ~assembled:(Some "third");
     (match Capture.read ~config ~keeper with
      | Error error -> Alcotest.failf "read failed: %s" (Capture.read_error_to_string error)
@@ -157,6 +210,10 @@ let test_multi_turn_history_and_read_turn () =
         (List.map (fun (e : Capture.index_entry) -> e.ie_absolute_turn) page.ip_entries);
       (match page.ip_entries with
        | [ _; e2; e1 ] ->
+         Alcotest.(check (option (list string))) "included fact identity belongs to turn 2"
+           (Some [Memory.memory_id fact]) e2.ie_ordinary_memory_ids;
+         Alcotest.(check (option (list string))) "unrecorded membership stays unknown"
+           None e1.ie_ordinary_memory_ids;
          let sha_of entry id =
            match List.find_opt (fun (b : Capture.index_block) -> Block_id.equal b.ib_id id) entry.Capture.ie_blocks with
            | Some b -> b.ib_sha256
@@ -174,9 +231,9 @@ let test_multi_turn_history_and_read_turn () =
    that rendered to nothing — a different observation. *)
 let test_no_blocks_is_none_not_empty_string () =
   with_workspace (fun config ->
-    Capture.write ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:1 ~blocks:[]
+    Capture.write ~ordinary_memory_ids:None ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:1 ~blocks:[]
       ~assembled:None;
-    Capture.write ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:2
+    Capture.write ~ordinary_memory_ids:None ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:2
       ~blocks:[ Block_id.Dynamic_context, "" ] ~assembled:(Some "");
     let ref_1 = Ids.Turn_ref.make ~trace_id:"trace-a" ~absolute_turn:1 in
     let ref_2 = Ids.Turn_ref.make ~trace_id:"trace-a" ~absolute_turn:2 in
@@ -235,14 +292,14 @@ let test_diff_turns_structural_and_line_hunks () =
         ~observations:[ A.Active_goals "goal-1: done" ] extra_2
     in
     let stable_instructions = "You are a disciplined keeper.\nNever fabricate results.\n" in
-    Capture.write ~config ~keeper ~trace_id:"trace-diff" ~absolute_turn:10
+    Capture.write ~ordinary_memory_ids:None ~config ~keeper ~trace_id:"trace-diff" ~absolute_turn:10
       ~blocks:
         [ Block_id.Keeper_instructions, stable_instructions
         ; Block_id.Memory_os_recall, base_memory
         ; Block_id.Dynamic_context, "turn 10 dynamic\n"
         ]
       ~assembled:issued_1.extra_system_context ~system_prompt:issued_1.system_prompt;
-    Capture.write ~config ~keeper ~trace_id:"trace-diff" ~absolute_turn:11
+    Capture.write ~ordinary_memory_ids:None ~config ~keeper ~trace_id:"trace-diff" ~absolute_turn:11
       ~blocks:
         [ Block_id.Keeper_instructions, stable_instructions
         ; Block_id.Memory_os_recall, updated_memory
@@ -309,7 +366,7 @@ let test_system_observation_has_a_separate_physical_capture () =
         previous (A.system_prompt_override ~previous unchanged)) [None;Some "";Some "prior override"];
     let issued = A.with_system_observations ~base_text:"prior override"
         ~observations:[A.Active_goals "Goal observation: 1/3"] extra in
-    Capture.write ~config ~keeper ~trace_id:"trace-system" ~absolute_turn:2
+    Capture.write ~ordinary_memory_ids:None ~config ~keeper ~trace_id:"trace-system" ~absolute_turn:2
       ~blocks:((Block_id.Keeper_instructions,"prior override") :: A.logical_blocks issued)
       ~assembled:issued.extra_system_context ~system_prompt:issued.system_prompt;
     let capture = match Capture.read ~config ~keeper with
@@ -361,7 +418,7 @@ let test_invalid_keeper_name_is_refused () =
    operator comparing block counts is the one who would be misled. *)
 let test_unknown_block_id_is_malformed_not_dropped () =
   with_workspace (fun config ->
-    Capture.write ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:1
+    Capture.write ~ordinary_memory_ids:None ~system_prompt:None ~config ~keeper ~trace_id:"trace-a" ~absolute_turn:1
       ~blocks:[ Block_id.Keeper_instructions, "text" ] ~assembled:(Some "text");
     let path = latest_day_file config keeper in
     let contents =
@@ -478,7 +535,7 @@ let test_secrets_are_redacted_before_persistence () =
   with_workspace (fun config ->
     let synthetic_token = "ghp_" ^ String.make 36 'a' in
     let body = "Authorization: Bearer " ^ synthetic_token ^ "\n" in
-    Capture.write ~system_prompt:None ~config ~keeper ~trace_id:"trace-secret" ~absolute_turn:3
+    Capture.write ~ordinary_memory_ids:None ~system_prompt:None ~config ~keeper ~trace_id:"trace-secret" ~absolute_turn:3
       ~blocks:[ Block_id.Dynamic_context, body ]
       ~assembled:(Some body);
     match Capture.read ~config ~keeper with
@@ -521,6 +578,10 @@ let () =
     ; ( "boundaries"
       , [ Alcotest.test_case "never captured is its own error" `Quick
             test_never_captured_is_its_own_error
+        ; Alcotest.test_case "capture membership requires a recall block" `Quick
+            test_capture_membership_requires_a_recall_block
+        ; Alcotest.test_case "digest membership agrees with rendered facts on cache reuse" `Quick
+            test_digest_membership_and_text_share_the_same_render
         ; Alcotest.test_case "invalid keeper name is refused" `Quick
             test_invalid_keeper_name_is_refused
         ; Alcotest.test_case "unknown block id is malformed, not dropped" `Quick

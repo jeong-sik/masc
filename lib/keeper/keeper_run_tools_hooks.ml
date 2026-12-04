@@ -623,6 +623,7 @@ let assemble_hooks
                    new injection site without a recording a compile
                    error at the snapshot below. *)
                 let recorded_blocks = ref [] in
+                let ordinary_recall_evidence = ref None in
                 let record_block block text =
                   recorded_blocks := (block, text) :: !recorded_blocks
                 in
@@ -776,6 +777,7 @@ let assemble_hooks
                    | None ->
                      Keeper_run_tools_hook_accumulator.set_delivered_source_invalidations acc []
                    | Some rendered ->
+                     ordinary_recall_evidence := Some rendered;
                      Keeper_run_tools_hook_accumulator.set_delivered_source_invalidations
                        acc
                        rendered.Keeper_memory_os_recall.delivered_invalidations;
@@ -860,7 +862,15 @@ let assemble_hooks
                    let capture_assembly = Keeper_context_assembly.without_connector_personal_memory
                      extra_system_context_assembly in
                    let blocks = Keeper_context_assembly.logical_blocks capture_assembly in
+                   let ordinary_memory_ids =
+                     match List.assoc_opt Prompt_block_id.Memory_os_recall blocks, !ordinary_recall_evidence with
+                     | None, _ -> Some []
+                     | Some text, Some rendered when String.equal text rendered.text ->
+                       Some rendered.inline_memory_ids
+                     | Some _, _ -> None
+                   in
                    Keeper_prompt_capture.write
+                     ~ordinary_memory_ids
                      ~config
                      ~keeper:meta.name
                      ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)

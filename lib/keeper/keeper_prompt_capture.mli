@@ -74,6 +74,9 @@ type index_entry =
   ; ie_turn_ref : Ids.Turn_ref.t
   ; ie_captured_at : float
   ; ie_blocks : index_block list
+  ; ie_ordinary_memory_ids : string list option
+    (** Exact ordinary fact bodies in the first-round assembly. [None] for captures
+        that predate per-fact observation. *)
   ; ie_total_block_bytes : int
   ; ie_assembled_bytes : int
   ; ie_has_assembled : bool
@@ -214,6 +217,8 @@ type read_error =
 val read_error_to_string : read_error -> string
 
 (** Append this keeper's assembled prompt capture for [(trace_id, absolute_turn)].
+    A nonempty [ordinary_memory_ids] requires a nonempty [Memory_os_recall]
+    block. Its entries must be distinct ordinary fact IDs from the renderer.
     Failure to write degrades to a warning: the capture is an observation of a
     turn that is already proceeding, and losing it must not fail the turn.
     Cancellation is never absorbed. *)
@@ -222,6 +227,7 @@ val write :
   -> keeper:string
   -> trace_id:string
   -> absolute_turn:int
+  -> ordinary_memory_ids:string list option
   -> blocks:(Prompt_block_id.t * string) list
   -> assembled:string option
   -> system_prompt:Keeper_context_assembly.system_prompt option

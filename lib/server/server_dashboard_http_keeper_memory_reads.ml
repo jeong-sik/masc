@@ -409,7 +409,10 @@ let handle_facts_get state req reqd name =
               | Error _ -> true)
            event_rows)
     in
+    let search_history = Server_keeper_memory_search_history.read ~config ~keeper:name in
     let fact_json (memory_id, (fact : Keeper_memory_os_types.fact)) event_summary =
+      let turns = Server_keeper_memory_search_history.turns_json search_history ~memory_id in
+      let event_fields = Yojson.Safe.Util.to_assoc (Keeper_memory_os_events.summary_to_json event_summary) in
       `Assoc
         [ "claim", `String fact.claim
         ; ( "category"
@@ -425,8 +428,7 @@ let handle_facts_get state req reqd name =
         ; "basis", Keeper_memory_os_types.basis_to_json fact.basis
         ; ( "merged_from"
           , `List (List.map (fun id -> `String id) (merged_from_for memory_id)) )
-        ; ( "events"
-          , Keeper_memory_os_events.summary_to_json event_summary )
+        ; "events", `Assoc (("search_turns", turns) :: event_fields)
         ]
     in
     let support_invalidation_json
@@ -523,6 +525,7 @@ let handle_facts_get state req reqd name =
          ; "dashboard_surface", `String "/api/v1/keepers/:name/memory-facts"
          ; "ordinary", ordinary
          ; "source_bound", source_bound
+         ; "search_history", Server_keeper_memory_search_history.coverage_json search_history
          ; "events_unreadable_lines", `Int events_unreadable_lines
          ; ( "events_read_error"
            , match events_read_error with

@@ -17,7 +17,9 @@ val handle_facts_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
 (** Answer [GET /api/v1/keepers/<name>/memory-facts] with the ordinary and the
     source-bound fact stores, each with its own read error, and the count of
-    event lines that could not be decoded. An invalid keeper name answers 400. *)
+    event lines that could not be decoded. Ordinary facts carry per-turn search
+    counts from the current decision log, with its coverage in [search_history].
+    An invalid keeper name answers 400. *)
 
 val handle_journal_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit

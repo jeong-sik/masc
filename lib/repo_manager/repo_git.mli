@@ -58,7 +58,12 @@ val run_git :
   string list ->
   (string list, string) result
 (** [run_git ~cwd args] runs [git -C cwd args] through the repo-manager Git
-    execution wrapper and returns non-empty stdout lines. Callers must pass
+    execution wrapper and returns non-empty stdout lines. Every git this
+    module starts runs no program a repository's configuration names, as far
+    as an option can say so: [core.fsmonitor] is off, the pager is off, and
+    diff, show, log and blame do not run textconv or external diff drivers.
+    A filter driver named by attributes still runs when git reads a
+    work-tree file to compare it. Callers must pass
     argv tokens, never shell text. A failure names the arguments, the exit
     status and standard error, never standard output: a run stopped part-way
     leaves there what it had read. *)

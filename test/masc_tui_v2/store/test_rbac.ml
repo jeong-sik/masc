@@ -30,8 +30,8 @@ let has_get_req pred cmds =
     (function Cmd.Http_get { req; _ } -> pred req | _ -> false)
     cmds
 
-let sample_health ?(instance = "inst-rbac-1") ?(local_operator = true)
-    ?(identity_api = Wire_common.Account_whoami) () : Wire_common.server_health =
+let sample_health ?(instance = "inst-rbac-1") ?(local_operator = true) () :
+    Wire_common.server_health =
   {
     ok = true;
     live = Some true;
@@ -42,7 +42,6 @@ let sample_health ?(instance = "inst-rbac-1") ?(local_operator = true)
     binary_commit = Some "deadbeef";
     uptime_display = Some "10m";
     uptime_sec = Some 600.0;
-    identity_api;
     auth_methods =
       {
         Rbac.google = true;
@@ -233,9 +232,6 @@ let test_exhaustive_decision_matrix () =
       Rbac.Identity_probe;
       Rbac.Workspace_read;
       Rbac.Workspace_write;
-      Rbac.Host_workspace_read;
-      Rbac.Host_workspace_write;
-      Rbac.Host_admin;
       Rbac.Member_read;
       Rbac.Admin_only;
       Rbac.Manage_own_provider;
@@ -303,13 +299,10 @@ let test_exhaustive_decision_matrix () =
       check_verdict "admin_session" Rbac.Allowed (Rbac.decide Rbac.admin_session r))
     all_routes;
 
-  (* Admin PAT: denied Admin_only/Host_admin (Pat_cannot_admin) & Observer_sse (Session_credential_required) *)
+  (* Admin PAT: denied Admin_only (Pat_cannot_admin) & Observer_sse (Session_credential_required) *)
   check_verdict "admin_pat Admin_only"
     (Rbac.Denied Rbac.Pat_cannot_admin)
     (Rbac.decide Rbac.admin_pat Rbac.Admin_only);
-  check_verdict "admin_pat Host_admin"
-    (Rbac.Denied Rbac.Pat_cannot_admin)
-    (Rbac.decide Rbac.admin_pat Rbac.Host_admin);
   check_verdict "admin_pat Observer_sse"
     (Rbac.Denied Rbac.Session_credential_required)
     (Rbac.decide Rbac.admin_pat Rbac.Observer_sse);
@@ -322,8 +315,6 @@ let test_exhaustive_decision_matrix () =
       Rbac.Identity_probe;
       Rbac.Workspace_read;
       Rbac.Workspace_write;
-      Rbac.Host_workspace_read;
-      Rbac.Host_workspace_write;
       Rbac.Member_read;
       Rbac.Manage_own_provider;
       Rbac.Manage_own_keeper;
@@ -435,62 +426,42 @@ let test_exhaustive_decision_matrix () =
 (* -------------------------------------------------------------------------- *)
 
 let test_streams_and_d4_elevations () =
-  let host_session ~role ~effective_admin =
-    Rbac.Signed_in
-      {
-        principal = { kind = Host_agent; id = "operator" };
-        role;
-        binding = { kind = Host (Host_required_bearer { effective_admin }); id = "operator" };
-        auth_methods = Rbac.default_auth_methods;
-      }
-  in
-  let host_admin = host_session ~role:Rbac.Admin ~effective_admin:true in
-  let host_worker = host_session ~role:Rbac.Worker ~effective_admin:false in
-  let logs_model identity_api session =
+  let logs_model session =
     let m0 = Model.initial ~auth_session:session () in
     {
       m0 with
       nav = { m0.nav with workspace = Nav.Infra };
       infra = { m0.infra with active_tab = Nav.Infra_activity_logs };
-      server_identity = { m0.server_identity with health = Some (sample_health ~identity_api ()) };
+      server_identity = { m0.server_identity with health = Some (sample_health ()) };
     }
   in
-  let check_plan label identity session expected =
+  let check_plan label session expected =
     Alcotest.(check bool) label true
-      (Subscriptions.equal_plan expected (Subscriptions.plan (logs_model identity session)))
+      (Subscriptions.equal_plan expected (Subscriptions.plan (logs_model session)))
   in
-  check_plan "host Worker can subscribe to Activity Logs" Wire_common.Host_shell
-    host_worker [ Subscriptions.Stream_host_observer; Subscriptions.Stream_fleet;
-                  Subscriptions.Stream_logs { since_seq = None } ];
   check_plan "account Admin cookie subscribes to Observer, Fleet, and Activity Logs"
-    Wire_common.Account_whoami Rbac.admin_session
+    Rbac.admin_session
     [ Subscriptions.Stream_observer; Subscriptions.Stream_fleet;
       Subscriptions.Stream_logs { since_seq = None } ];
   check_plan "account Worker cookie subscribes to Observer and Fleet (no Admin log stream)"
-    Wire_common.Account_whoami Rbac.worker_session
+    Rbac.worker_session
     [ Subscriptions.Stream_observer; Subscriptions.Stream_fleet ];
   List.iter
     (fun session ->
       check_plan "account PAT and service worker keep Read_auth Fleet stream without Observer/Logs"
-        Wire_common.Account_whoami session [ Subscriptions.Stream_fleet ])
+        session [ Subscriptions.Stream_fleet ])
     [ Rbac.admin_pat; Rbac.service_worker ];
   List.iter
     (fun session ->
       check_plan "player and unresolved identities have no streams"
-        Wire_common.Account_whoami session [])
+        session [])
     [ Rbac.player_session; Rbac.Probing_health ];
   let logs = Cmd.Get_system_logs { limit = None; level = None } in
-  check_verdict "host Worker can read the log snapshot" Rbac.Allowed
-    (Rbac_policy.decide_get host_worker logs);
   check_verdict "account Worker cannot read the log snapshot"
     (Rbac.Denied Rbac.Requires_admin) (Rbac_policy.decide_get Rbac.worker_session logs);
   check_verdict "account Admin can read the log snapshot" Rbac.Allowed
     (Rbac_policy.decide_get Rbac.admin_session logs);
   let catalog = Cmd.Get_artifacts { generation = 1 } in
-  check_verdict "host Admin can read the published catalog" Rbac.Allowed
-    (Rbac_policy.decide_get host_admin catalog);
-  check_verdict "host Worker cannot read the published catalog"
-    (Rbac.Denied Rbac.Requires_admin) (Rbac_policy.decide_get host_worker catalog);
   check_verdict "account Worker can read the published catalog" Rbac.Allowed
     (Rbac_policy.decide_get Rbac.worker_session catalog);
   let schedule =
@@ -498,8 +469,6 @@ let test_streams_and_d4_elevations () =
       { keeper_name = "alpha"; message = "Scheduled wake"; first_due_in_sec = 60;
         repeat = Wire_work.Repeat_once }
   in
-  check_verdict "host Worker can create a Schedule" Rbac.Allowed
-    (Rbac_policy.decide_post host_worker schedule);
   check_verdict "account Worker can create a Schedule on unified server" Rbac.Allowed
     (Rbac_policy.decide_post Rbac.worker_session schedule);
   check_verdict "account Player cannot create a Schedule"
@@ -664,22 +633,6 @@ let test_streams_and_d4_elevations () =
     (Rbac.Denied Rbac.Requires_admin)
     (Rbac_policy.decide_infra_tab Rbac.worker_session Nav.Infra_activity_logs);
 
-  let host_player binding =
-    Rbac.Signed_in
-      {
-        principal = { kind = Host_agent; id = "host-player" };
-        role = Player;
-        binding = { kind = Host binding; id = "host-player" };
-        auth_methods = Rbac.default_auth_methods;
-      }
-  in
-  check_verdict "validated host player can watch the machine" Rbac.Allowed
-    (Rbac.decide
-       (host_player (Host_required_bearer { effective_admin = false }))
-       Rbac.Machine_play);
-  check_verdict "a host without required bearer auth cannot watch the machine"
-    (Rbac.Denied (Rbac.Auth_required Rbac.Token_required))
-    (Rbac.decide (host_player (Host_local No_local_admin)) Rbac.Machine_play);
   Alcotest.(check bool) "player denied Get_keepers_roster" false
     (Rbac_policy.is_cmd_allowed Rbac.player_session
        (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_keepers_roster }));
@@ -867,70 +820,6 @@ let test_unified_bootstrap_and_demotion_cleanup () =
   check_whoami_err "whoami 503" 503 (function
     | Rbac.Auth_unavailable _ -> true
     | _ -> false)
-
-let test_host_bootstrap_and_protocol_change () =
-  let initial = Model.initial () in
-  let start_probe model health =
-    Update.step ~now:t0 model
-      (Msg.Server_health_result { epoch = model.Model.epoch; result = Ok health })
-  in
-  let host_health = sample_health ~identity_api:Wire_common.Host_shell () in
-  let probing, probe_cmds = start_probe initial host_health in
-  let host_probe = function Cmd.Get_host_identity -> true | _ -> false in
-  let account_probe = function Cmd.Get_auth_whoami -> true | _ -> false in
-  Alcotest.(check bool) "host health selects host identity" true
-    (has_get_req host_probe probe_cmds);
-  Alcotest.(check bool) "host health skips account identity" false
-    (has_get_req account_probe probe_cmds);
-  Alcotest.(check bool) "host health leaves streams closed" true
-    (has_cmd (function Cmd.Sync_streams { streams = []; _ } -> true | _ -> false)
-       probe_cmds);
-  let shell =
-    Yojson.Safe.from_string
-      {|{"auth":{"enabled":true,"require_token":true,"token_present":true,"token_valid":true,"effective_agent":"tui","effective_role":"admin","effective_admin":true}}|}
-  in
-  let identity =
-    match Wire_common.decode_host_identity shell with
-    | Ok (Some identity) -> identity
-    | Ok None -> Alcotest.fail "host shell did not admit the fixture operator"
-    | Error err -> Alcotest.fail err
-  in
-  let identity_reply epoch =
-    Msg.Http_reply { epoch; reply = Msg.Reply_auth_whoami (Ok identity) }
-  in
-  let signed_in, commands =
-    Update.step ~now:t0 probing (identity_reply probing.epoch)
-  in
-  Alcotest.(check bool) "verified host operator can use the workspace" true
-    (Rbac.can_admin signed_in.auth_session);
-  Alcotest.(check bool) "verified host starts host observer and Fleet" true
-    (has_cmd
-       (function
-         | Cmd.Sync_streams { streams; _ } ->
-             Subscriptions.equal_plan streams
-               [ Subscriptions.Stream_host_observer; Subscriptions.Stream_fleet ]
-         | _ -> false)
-       commands);
-  let t_after_cooldown = Clock.Mono.of_ns 7_000_000_000L in
-  let _, recheck_cmds =
-    Update.step ~now:t_after_cooldown signed_in
-      (Msg.Sse_freshness
-         {
-           epoch = signed_in.epoch;
-           stream = Subscriptions.Stream_host_observer;
-           freshness =
-             Health.Disconnected
-               { reason = Health.Http_status 403; since_ns = t_after_cooldown };
-         })
-  in
-  Alcotest.(check bool) "host rejection rechecks host identity" true
-    (has_get_req host_probe recheck_cmds && not (has_get_req account_probe recheck_cmds));
-  let switched, switch_cmds = start_probe signed_in (sample_health ()) in
-  Alcotest.(check bool) "server protocol switch selects account identity" true
-    (has_get_req account_probe switch_cmds && not (has_get_req host_probe switch_cmds));
-  let stale, _ = Update.step ~now:t1 switched (identity_reply signed_in.epoch) in
-  Alcotest.(check bool) "previous host reply cannot sign in to account mode"
-    false (Rbac.is_authenticated stale.auth_session)
 
 (* -------------------------------------------------------------------------- *)
 (* 5. Dual-Mode Keepers (Operator Fleet + Fleet_personal) & Account Flows     *)
@@ -2078,8 +1967,6 @@ let () =
       , [
           Alcotest.test_case "unified /health -> whoami bootstrap & demotion cleanup"
             `Quick test_unified_bootstrap_and_demotion_cleanup;
-          Alcotest.test_case "host bootstrap, observer, and protocol change" `Quick
-            test_host_bootstrap_and_protocol_change;
         ] );
       ( "dual_mode_keepers_and_account"
       , [

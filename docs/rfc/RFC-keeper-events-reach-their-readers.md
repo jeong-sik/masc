@@ -136,7 +136,7 @@ TUI 는 `/mcp` Observer 세션을 연다. 자격은 `--token`, `MASC_TOKEN`, 디
 - `Keeper_event_bridge` 는 에이전트 사건 버스 둘을 허브로 옮긴다(`lib/server/server_bootstrap_loops.ml:1691`).
   - 버스 사건 14종은 `"agent_core:" ^ event_type` 이 된다(`lib/keeper/keeper_event_bridge.ml:195`).
   - Custom 사건도 옮긴다. 이름이 `masc.` 로 시작하면 점을 쌍점으로 바꾼다(`lib/keeper/keeper_event_bridge.ml:234`). Keeper 가 내는 Custom 은 `masc.keeper.lifecycle` 과 `masc.keeper.native_posture_degraded` 다(`lib/keeper/keeper_event_publisher.ml:70`, `:102`).
-  - 에이전트가 Keeper 이면 `agent_name` 이 그 Keeper 의 엔진 이름이다.
+  - 사건의 `agent_name` 은 Keeper 의 엔진 이름이 아닐 수 있다. Keeper 의 native 턴은 에이전트를 `agent_core-<runtime>` 으로 부른다(`lib/keeper/keeper_turn_driver.ml:3612`). 그 턴의 사건이 어느 Keeper 의 것인지는 사건의 caller scope(`Keeper_turn_scope`)가 말한다.
 - Gate 사건(`approval_rules_changed`, `gate_mode_changed`)과 `agent_core:relay_dropped` 는 Keeper 하나에 대한 사건이 아니다.
 
 세 모듈은 `Sse.broadcast` 를 함수 값으로 받아 둔다. 그래서 위 41개 파일 밖에서도 허브로 사건이 나간다.
@@ -242,7 +242,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - 운영 보기와 `operator_*` 사건은 `Operators` 다.
   - 명단·Gate·작업·보드 사건과 `masc/broadcast` 는 `Workspace` 다.
 - 이름을 `Engine_name.t` 로 읽지 못하면 보내지 않고 오류 로그를 남긴다. 그런 이름은 지금도 아무도 못 읽는다(§1.7).
-- `Keeper_event_bridge` 는 사건의 에이전트가 엔진이 돌리는 Keeper 이면 `Keeper k` 를 단다. 사건 이름 문자열로 가르지 않는다.
+- `Keeper_event_bridge` 는 Keeper 를 사건의 caller scope 에서 읽는다. `Keeper_turn_scope` 는 그 턴의 Keeper 를 엔진 이름으로 싣고, 범위가 있는 사건은 그 Keeper 의 `Keeper k` 다. `Workspace` 로 보내지 않는다. Keeper 가 턴 밖에서 일으킨 사건(감사 기록)은 Keeper 만 싣는 범위를 단다. 범위가 없는 사건만 에이전트 이름이 엔진이 돌리는 Keeper 인지로 고른다. 사건 이름 문자열로 가르지 않는다.
 - 사건 JSON 꼴은 바꾸지 않는다. TUI 와 대시보드는 지금처럼 읽는다.
 - 화면 쪽 고침의 `Account_observers` 대상(#57118)은 지운다. 사람 Keeper 미리보기 턴 사건은 `Keeper k` 를 단다.
 

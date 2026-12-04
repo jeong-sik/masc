@@ -15,8 +15,9 @@
    repository and the work tree itself ([GIT_DIR], [GIT_WORK_TREE], which
    win over [core.worktree] and stop the search for a repository above the
    checkout), reads no system or global configuration, and turns off what
-   these two commands could run or reshape: the fsmonitor hook, textconv,
-   the pager, and grep's column and full-name output. *)
+   these two commands could run or reshape: the fsmonitor hook, lazy
+   fetch, textconv, submodule recursion, the pager, and grep's column and
+   full-name output. The threat model is in the interface. *)
 
 type refusal =
   | Directory_missing
@@ -110,8 +111,14 @@ let checkout_prelude =
     ; {|cd -P -- "$c" || |} ^ exit_with Enter_failed
     ; {|GIT_DIR=$c/.git; GIT_WORK_TREE=$c|}
     ; {|GIT_CONFIG_NOSYSTEM=1; GIT_CONFIG_GLOBAL=/dev/null; GIT_OPTIONAL_LOCKS=0; GIT_TERMINAL_PROMPT=0|}
-    ; {|export GIT_DIR GIT_WORK_TREE GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL GIT_OPTIONAL_LOCKS GIT_TERMINAL_PROMPT|}
+    (* GIT_NO_LAZY_FETCH keeps a promisor remote from being fetched; Git
+       reads it from 2.44, and an older Git ignores it. *)
+    ; {|GIT_NO_LAZY_FETCH=1|}
+    ; {|export GIT_DIR GIT_WORK_TREE GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL GIT_OPTIONAL_LOCKS GIT_TERMINAL_PROMPT GIT_NO_LAZY_FETCH|}
     ; {|unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE|}
+    ; {|unset GIT_EXEC_PATH GIT_SSH GIT_SSH_COMMAND GIT_ASKPASS SSH_ASKPASS GIT_ATTR_SOURCE GIT_EXTERNAL_DIFF GIT_PAGER GIT_EDITOR|}
+    ; {|unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS|}
+    ; {|unset GIT_TRACE GIT_TRACE2 GIT_TRACE2_EVENT GIT_TRACE2_PERF GIT_TRACE_PACKET GIT_TRACE_PERFORMANCE GIT_TRACE_SETUP|}
     ; {|printf '%s\0' "$c"|}
     ]
 ;;
@@ -167,7 +174,7 @@ let grep_script =
     [ checkout_prelude
     ; {|case "$d" in "$c") ps=;; *) case "$c" in /) ps=${d#/};; *) ps=${d#"$c"/};; esac;; esac|}
     ; {|b=$3; scope=$4; ic=$5; q=$6|}
-    ; {|set -- --no-pager --literal-pathspecs -c core.fsmonitor=false -c grep.column=false -c grep.fullName=false grep -n -I -z -F --no-color --no-textconv|}
+    ; {|set -- --no-pager --literal-pathspecs -c core.fsmonitor=false -c grep.column=false -c grep.fullName=false grep -n -I -z -F --no-color --no-textconv --no-recurse-submodules|}
     ; {|if [ "$scope" = untracked ]; then set -- "$@" --untracked --exclude-standard; fi|}
     ; {|set -- "$@" -m |} ^ string_of_int Repo_git.grep_max_matches_per_file
     ; {|if [ "$ic" = 1 ]; then set -- "$@" -i; fi|}

@@ -13,18 +13,23 @@
     components under the root. A caller drops a file whose physical path
     names a secret the host would refuse ({!Keeper_sandbox_tree_read}).
 
-    The checkout's Git configuration is the Keeper's. Each Git command names
-    the repository and the work tree itself, reads no system or global
-    configuration, and runs with the fsmonitor hook, textconv and the pager
-    off, so the configuration can neither run a command nor point Git at a
-    work tree elsewhere.
+    What this is and is not: on a guest or an SSH endpoint Git runs as the
+    Keeper's own identity, so whatever it runs or reads the Keeper could
+    already run or read itself. That is not a privilege boundary. The
+    confidential-name filter is a policy that keeps secrets sitting in the
+    tree out of the operator's answers; it is not a defense against the
+    Keeper. Each command still names the repository and the work tree
+    ([GIT_DIR], [GIT_WORK_TREE]), reads no system or global configuration,
+    and turns off the fsmonitor hook, lazy fetch ([GIT_NO_LAZY_FETCH], read
+    from Git 2.44; Ubuntu 24.04's 2.43 ignores it), textconv, submodule
+    recursion and the pager, so an ordinary checkout answers about itself.
 
-    What still holds: reading and checking are separate commands, so a
-    Keeper changing its own tree between them can show a line from a file
-    that a link then replaced, and an index or object store the Keeper wrote
-    can still name content Git reads from objects (a skip-worktree entry, an
-    alternates file). Both are bounded by what the lane's identity can read
-    on the endpoint, which the Keeper reads through its own tools anyway. *)
+    What stays possible, all bounded by what the lane's identity can read
+    on the endpoint: repository data that points outside the root (an
+    index, alternates, a commondir or a gitfile) can serve text from there;
+    a program the repository configures can still run where Git calls one;
+    and reading and checking are separate commands, so a file can change
+    between the grep and the check. *)
 
 (** Why the endpoint answered nothing, each with its own exit code. *)
 type refusal =

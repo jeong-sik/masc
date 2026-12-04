@@ -83,6 +83,8 @@ type t =
   ; runtime_profile : string
   ; captured_at : float
   ; wire : Llm_provider.Request_wire_observer.observation
+    (** When present, [wire.message_rows] is indexed by the archived
+        [messages] and belongs to the single captured reply request. *)
   ; reply_request_node_id : string option
     (** [Some] binds this capture to the native journal request that generated
         the Keeper's finalized visible reply for [turn_ref]. [None] leaves
@@ -227,10 +229,12 @@ val part_schema : string
 val manifest_to_json
   :  ?include_reply_evidence:bool
   -> ?include_message_origin:bool
+  -> ?include_wire_message_rows:bool
   -> manifest
   -> Yojson.Safe.t
-(** The existing manifest shape is the default. Clients may request reply
-    evidence and the recorded message origin explicitly. *)
+(** The existing manifest shape is the default. The opt-in wire rows are
+    only for bound reply evidence and refer to zero-based archived message
+    ordinals, excluding system prompt and tool-schema parts. *)
 
 val part_content_to_json
   :  ?memory_search_tool_use_id:string

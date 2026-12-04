@@ -315,8 +315,9 @@ let test_checkpoint_compaction_and_digest_and_fts () =
      check bool "lossless hit found" true (List.length ha >= 1);
      check bool "Domain_pool hit found" true (List.length hb >= 1)
    | _ -> fail "concurrent persistent WAL FTS5 reads failed");
-  (* "on" is too short for a trigram, so it scans with LIKE and word bounds;
-     "lossless" goes through MATCH. Each finds the fact the other misses (#57194). *)
+  (* The persistent mixed branch: "on" is too short for a trigram, so it scans
+     with LIKE and word bounds; "lossless" goes through MATCH. Each finds the
+     fact the other misses. This checks rows, not how often MATCH runs. *)
   (match Search_idx.search_persistent ~keepers_dir ~keeper_id ~query:"on lossless" ~limit:5 with
    | Ok hits ->
      check (list string) "mixed short and trigram query finds both facts"

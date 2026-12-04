@@ -917,14 +917,6 @@ ${worker_check}"
             fi
             read -r now_ns _ <<< "${clock_reading}"
             (( (now_ns - timeout_start_ns) / 1000000000 < timeout_sec )) || break
-            if [[ "${MEMORY_MODE}" == "source-bound" && ! -f "${run_dir}/memory-source-invalidated.json" ]]; then
-              local source_state="${CONFIG_DIR}/keepers/${keeper_name}.memory-source-current.json"
-              if [[ -f "${source_state}" ]] && jq -e \
-                  'select(any(.invalidations[]; .reason == "source_changed"))' \
-                  "${source_state}" > "${run_dir}/.source-observation"; then
-                mv "${run_dir}/.source-observation" "${run_dir}/memory-source-invalidated.json"
-              fi
-            fi
             if [[ "${worker_check}" != null ]]; then
               "${worker_check_tool[@]}" observe "${worker_check_args[@]}"
             fi

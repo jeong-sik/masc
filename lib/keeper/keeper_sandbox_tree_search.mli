@@ -11,7 +11,20 @@
     file Git names is then checked on the endpoint: only a regular file
     counts, with its size and the physical path it resolves to, as
     components under the root. A caller drops a file whose physical path
-    names a secret the host would refuse ({!Keeper_sandbox_tree_read}). *)
+    names a secret the host would refuse ({!Keeper_sandbox_tree_read}).
+
+    The checkout's Git configuration is the Keeper's. Each Git command names
+    the repository and the work tree itself, reads no system or global
+    configuration, and runs with the fsmonitor hook, textconv and the pager
+    off, so the configuration can neither run a command nor point Git at a
+    work tree elsewhere.
+
+    What still holds: reading and checking are separate commands, so a
+    Keeper changing its own tree between them can show a line from a file
+    that a link then replaced, and an index or object store the Keeper wrote
+    can still name content Git reads from objects (a skip-worktree entry, an
+    alternates file). Both are bounded by what the lane's identity can read
+    on the endpoint, which the Keeper reads through its own tools anyway. *)
 
 (** Why the endpoint answered nothing, each with its own exit code. *)
 type refusal =
@@ -24,6 +37,10 @@ type refusal =
   | Git_missing  (** The endpoint has no [git]. *)
   | No_repository  (** No [.git] between the directory and the Keeper's root. *)
   | Git_failed  (** Git exited with an error. *)
+  | Repository_unreadable
+      (** The checkout's [.git] is a link, or neither a directory nor a
+          readable gitfile. *)
+  | Check_failed  (** Checking the files Git named failed. *)
 
 val exit_of_refusal : refusal -> int
 val refusal_of_exit : int -> refusal option
@@ -52,10 +69,6 @@ type catalog = {
     physical paths, each ended by NUL. The batches stop at [max_bytes]. *)
 val files_argv : root:string -> dir:string -> max_bytes:int -> string list
 
-(** Read {!files_argv}'s output. Output that reached [max_bytes] is an
-    [Error]: a cut list would read as a complete one. *)
-val parse_catalog : root:string -> max_bytes:int -> string -> (catalog, string) result
-
 val files :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
@@ -71,6 +84,8 @@ type scope =
   | Tracked
   | Untracked_not_ignored
 
+(** A search's answer. Built after the listing's types, so [checkout] and
+    [files] name this record unless the type says otherwise. *)
 type found = {
   checkout : string list;  (** As in {!catalog}. *)
   result : Repo_git.grep_result;
@@ -83,7 +98,8 @@ type found = {
     fixed string, line numbers, text files only, NUL-framed rows,
     {!Repo_git.grep_max_matches_per_file} per file. The output is the
     checkout's physical path and a NUL, then Git's rows, stopped at
-    [max_bytes]. No match is not a failure. *)
+    [max_bytes]. No match (exit 1 with nothing on stderr) is not a
+    failure. *)
 val grep_argv :
   root:string ->
   dir:string ->
@@ -117,3 +133,28 @@ val search :
   timeout_sec:float ->
   unit ->
   (found, refusal Keeper_sandbox_tree_read.error) result
+
+(** A command's run: its exit code (0 or a refusal's) and its output. *)
+type run = string list -> (int * string, refusal Keeper_sandbox_tree_read.error) result
+
+(** The listing and the search with the command run by [run] instead of the
+    Keeper's lane, so a test runs the scripts on a local tree. An empty
+    [pattern] is refused before anything runs. *)
+module For_testing : sig
+  val files_with :
+    run:run ->
+    root:string ->
+    dir:string ->
+    max_bytes:int ->
+    (catalog, refusal Keeper_sandbox_tree_read.error) result
+
+  val search_with :
+    run:run ->
+    root:string ->
+    dir:string ->
+    pattern:string ->
+    ignore_case:bool ->
+    max_matches:int ->
+    max_bytes:int ->
+    (found, refusal Keeper_sandbox_tree_read.error) result
+end

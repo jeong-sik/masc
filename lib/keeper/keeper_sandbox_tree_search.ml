@@ -4,9 +4,19 @@
    spliced into a script, refusals are exit codes the script chooses, and
    output is NUL-framed.
 
-   Git's own exit status crosses a pipe through fd 3 into [s], while its
-   output goes on to the bound through fd 4; a pipeline's status is only its
-   last command's, and the bound would otherwise hide Git failing. *)
+   A pipeline's status is only its last command's, and the bound is the
+   last command. So every stage that can fail writes its own status, tagged,
+   to fd 3, which [$( )] collects, while the output reaches the bound and fd
+   4. Git and the checks run with fds 3, 4 and 5 closed: nothing they start
+   can write past the bound or hold the collection open.
+
+   The checkout's Git is the Keeper's to configure, and Git's configuration
+   can run commands and redirect what Git reads. Each command names the
+   repository and the work tree itself ([GIT_DIR], [GIT_WORK_TREE], which
+   win over [core.worktree] and stop the search for a repository above the
+   checkout), reads no system or global configuration, and turns off what
+   these two commands could run or reshape: the fsmonitor hook, textconv,
+   the pager, and grep's column and full-name output. *)
 
 type refusal =
   | Directory_missing
@@ -18,6 +28,8 @@ type refusal =
   | Git_missing
   | No_repository
   | Git_failed
+  | Repository_unreadable
+  | Check_failed
 
 let exit_of_refusal = function
   | Directory_missing -> 3
@@ -29,6 +41,8 @@ let exit_of_refusal = function
   | Git_missing -> 9
   | No_repository -> 10
   | Git_failed -> 11
+  | Repository_unreadable -> 12
+  | Check_failed -> 13
 ;;
 
 let refusals =
@@ -41,6 +55,8 @@ let refusals =
   ; Git_missing
   ; No_repository
   ; Git_failed
+  ; Repository_unreadable
+  ; Check_failed
   ]
 ;;
 
@@ -56,6 +72,8 @@ let refusal_to_string = function
   | Git_missing -> "the sandbox has no git"
   | No_repository -> "no Git repository holds the directory inside the Keeper's tree"
   | Git_failed -> "git exited with an error"
+  | Repository_unreadable -> "the checkout's .git is a link, or neither a directory nor a readable gitfile"
+  | Check_failed -> "checking the files git named failed"
 ;;
 
 let exit_with refusal = "exit " ^ string_of_int (exit_of_refusal refusal)
@@ -85,10 +103,28 @@ let checkout_prelude =
     ; {|  if [ "$c" = "$1" ] || [ "$c" = / ]; then |} ^ exit_with No_repository ^ {|; fi|}
     ; {|  c=${c%/*}; [ -n "$c" ] || c=/|}
     ; {|done|}
+    ; {|if [ -L "$c/.git" ]; then |} ^ exit_with Repository_unreadable ^ {|; fi|}
+    ; {|if [ -d "$c/.git" ]; then :; elif [ -f "$c/.git" ] && [ -r "$c/.git" ]; then :; else |}
+      ^ exit_with Repository_unreadable
+      ^ {|; fi|}
     ; {|cd -P -- "$c" || |} ^ exit_with Enter_failed
+    ; {|GIT_DIR=$c/.git; GIT_WORK_TREE=$c|}
+    ; {|GIT_CONFIG_NOSYSTEM=1; GIT_CONFIG_GLOBAL=/dev/null; GIT_OPTIONAL_LOCKS=0; GIT_TERMINAL_PROMPT=0|}
+    ; {|export GIT_DIR GIT_WORK_TREE GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL GIT_OPTIONAL_LOCKS GIT_TERMINAL_PROMPT|}
+    ; {|unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE|}
     ; {|printf '%s\0' "$c"|}
     ]
 ;;
+
+(* Collected statuses: [g] for git, [x] for the checks, [e] for the bytes
+   git wrote to stderr. Each line is one tag and a number. *)
+let read_statuses =
+  {|g=; x=; e=; for l in $st; do case "$l" in g*) g=${l#g};; x*) x=${l#x};; e*) e=${l#e};; esac; done|}
+;;
+
+(* A git that the bound cut short dies of SIGPIPE (128 + 13). The caller
+   sees the output at its bound and says so; here it is not a failure. *)
+let git_ran = {|case "$g" in 0|141) ;; *) |} ^ exit_with Git_failed ^ {|;; esac|}
 
 (* The paths in ["$@"], relative to the working directory: the regular ones
    (after following a link) kept, then one batch: [b], their count, the
@@ -101,7 +137,7 @@ let check_body =
     ; {|printf 'b\0%d\0' "$#"|}
     ; {|printf '%s\0' "$@"|}
     ; {|stat -L -c '%s' -- "$@" | tr '\n' '\0'|}
-    ; {|realpath -z -e -- "$@"|}
+    ; {|realpath -z -e -- "$@" || |} ^ exit_with Check_failed
     ]
 ;;
 
@@ -111,8 +147,10 @@ let files_script =
     "\n"
     [ checkout_prelude
     ; "exec 4>&1"
-    ; {|s=$( { { git --no-optional-locks ls-files --cached --others --exclude-standard --full-name -z --; echo "$?" >&3; } | xargs -0 -r sh -c "$4" sh | head -c "$3" >&4; } 3>&1 )|}
-    ; {|[ "$s" = 0 ] || |} ^ exit_with Git_failed
+    ; {|st=$( { { git --no-pager -c core.fsmonitor=false ls-files --cached --others --exclude-standard --full-name -z -- 3>&- 4>&-; echo "g$?" >&3; } | { xargs -0 -r sh -c "$4" sh 3>&- 4>&-; echo "x$?" >&3; } | head -c "$3" >&4; } 3>&1 )|}
+    ; read_statuses
+    ; git_ran
+    ; {|[ "$x" = 0 ] || |} ^ exit_with Check_failed
     ]
 ;;
 
@@ -129,15 +167,19 @@ let grep_script =
     [ checkout_prelude
     ; {|case "$d" in "$c") ps=;; *) case "$c" in /) ps=${d#/};; *) ps=${d#"$c"/};; esac;; esac|}
     ; {|b=$3; scope=$4; ic=$5; q=$6|}
-    ; {|set -- --no-optional-locks --literal-pathspecs grep -n -I -z -F --no-color|}
+    ; {|set -- --no-pager --literal-pathspecs -c core.fsmonitor=false -c grep.column=false -c grep.fullName=false grep -n -I -z -F --no-color --no-textconv|}
     ; {|if [ "$scope" = untracked ]; then set -- "$@" --untracked --exclude-standard; fi|}
     ; {|set -- "$@" -m |} ^ string_of_int Repo_git.grep_max_matches_per_file
     ; {|if [ "$ic" = 1 ]; then set -- "$@" -i; fi|}
     ; {|set -- "$@" -e "$q"|}
     ; {|if [ -n "$ps" ]; then set -- "$@" -- "$ps"; fi|}
     ; "exec 4>&1"
-    ; {|s=$( { { git "$@"; echo "$?" >&3; } | head -c "$b" >&4; } 3>&1 )|}
-    ; {|case "$s" in 0|1) ;; *) |} ^ exit_with Git_failed ^ {|;; esac|}
+    ; {|st=$( { { { git "$@" 3>&- 4>&- 5>&-; echo "g$?" >&3; } 2>&1 1>&5 5>&- | { n=$(wc -c); echo "e${n##* }" >&3; }; } 5>&1 | head -c "$b" >&4; } 3>&1 )|}
+    ; read_statuses
+    (* No match exits 1 with nothing on stderr; 1 with a complaint is a
+       failure, as Repo_git reads it. *)
+    ; {|if [ "$g" = 1 ] && [ "$e" = 0 ]; then g=0; fi|}
+    ; git_ran
     ]
 ;;
 
@@ -247,20 +289,99 @@ let parse_batches ~root text =
 ;;
 
 type catalog = { checkout : string list; files : regular_file list }
-
-let parse_catalog ~root ~max_bytes output =
-  let* place, batches = split_place output in
-  let* checkout = place_under ~root place in
-  if String.length batches >= max_bytes
-  then Error (Printf.sprintf "the file list reached its bound of %d bytes" max_bytes)
-  else
-    let* files = parse_batches ~root batches in
-    Ok { checkout; files }
-;;
+type found = { checkout : string list; result : Repo_git.grep_result; files : regular_file list }
 
 (* --- running it --- *)
 
-let run ~config ~meta ~timeout_sec argv =
+type run = string list -> (int * string, refusal Keeper_sandbox_tree_read.error) result
+
+let unreadable result = Result.map_error (fun detail -> Keeper_sandbox_tree_read.Unreadable detail) result
+
+let refused code =
+  match refusal_of_exit code with
+  | Some refusal -> Error (Keeper_sandbox_tree_read.Refused refusal)
+  | None -> Error (Keeper_sandbox_tree_read.Unreadable (Printf.sprintf "the command exited %d" code))
+;;
+
+(* What a bounded command answered. Once Git or the checks ran, output at
+   the bound is the answer whatever the exit: the bound cut them short, and
+   a cut list or a cut set of rows would read as a complete one. *)
+let bounded_answer ~max_bytes ~what (code, output) =
+  let ran =
+    code = 0 || code = exit_of_refusal Git_failed || code = exit_of_refusal Check_failed
+  in
+  match split_place output with
+  | Ok (_, body) when ran && String.length body >= max_bytes ->
+    Error
+      (Keeper_sandbox_tree_read.Unreadable
+         (Printf.sprintf "%s reached its bound of %d bytes" what max_bytes))
+  | Ok (place, body) when code = 0 -> Ok (place, body)
+  | (Ok _ | Error _) when code <> 0 -> refused code
+  | Ok _ | Error _ ->
+    (* Exit 0 without the checkout's name. *)
+    Error (Keeper_sandbox_tree_read.Unreadable "the endpoint did not name the checkout it reached")
+;;
+
+let files_with ~(run : run) ~root ~dir ~max_bytes =
+  let* answer = run (files_argv ~root ~dir ~max_bytes) in
+  let* place, batches = bounded_answer ~max_bytes ~what:"the file list" answer in
+  (let* checkout = place_under ~root place in
+   let* files = parse_batches ~root batches in
+   Ok ({ checkout; files } : catalog))
+  |> unreadable
+;;
+
+let check_group = 200
+
+let rec groups items =
+  match items with
+  | [] -> []
+  | _ :: _ ->
+    let group = List.filteri (fun index _ -> index < check_group) items in
+    group :: groups (List.filteri (fun index _ -> index >= check_group) items)
+;;
+
+let search_with ~(run : run) ~root ~dir ~pattern ~ignore_case ~max_matches ~max_bytes =
+  if String.equal pattern ""
+  then Error (Keeper_sandbox_tree_read.Unreadable "git grep needs a non-empty pattern")
+  else (
+    let scope_rows scope =
+      let* answer = run (grep_argv ~root ~dir ~scope ~pattern ~ignore_case ~max_bytes) in
+      let* place, rows = bounded_answer ~max_bytes ~what:"git grep's rows" answer in
+      let* result = Repo_git.grep_result_of_z_output ~max_matches rows |> unreadable in
+      Ok (place, result)
+    in
+    let* place, tracked = scope_rows Tracked in
+    let* untracked_place, untracked = scope_rows Untracked_not_ignored in
+    if not (String.equal place untracked_place)
+    then
+      Error
+        (Keeper_sandbox_tree_read.Unreadable
+           "the checkout moved between the tracked and the untracked search")
+    else
+      let* checkout = place_under ~root place |> unreadable in
+      let result = Repo_git.join_grep_results ~max_matches tracked untracked in
+      let paths =
+        List.map (fun (row : Repo_git.grep_match) -> row.gm_path) result.gr_matches
+        |> List.sort_uniq String.compare
+      in
+      let rec checked acc = function
+        | [] -> Ok (List.concat (List.rev acc))
+        | group :: rest ->
+          let* answer = run (check_argv ~root ~checkout:place group) in
+          let* files =
+            match answer with
+            | 0, output -> parse_batches ~root output |> unreadable
+            | code, _ -> refused code
+          in
+          checked (files :: acc) rest
+      in
+      let* files = checked [] (groups paths) in
+      Ok { checkout; result; files })
+;;
+
+let lane_run ~config ~meta ~timeout_sec : run =
+  fun argv ->
   match
     Keeper_sandbox_read_backend.run_command_with_capture
       ~ok_exit_codes:(0 :: List.map exit_of_refusal refusals)
@@ -272,39 +393,18 @@ let run ~config ~meta ~timeout_sec argv =
       ()
   with
   | Error detail -> Error (Keeper_sandbox_tree_read.Unreadable detail)
-  | Ok (Unix.WEXITED 0, output) -> Ok output
-  | Ok (Unix.WEXITED code, _) ->
-    (match refusal_of_exit code with
-     | Some refusal -> Error (Keeper_sandbox_tree_read.Refused refusal)
-     (* [ok_exit_codes] admits only 0 and the refusal exits. *)
-     | None -> Error (Keeper_sandbox_tree_read.Unreadable (Printf.sprintf "the command exited %d" code)))
+  | Ok (Unix.WEXITED code, output) -> Ok (code, output)
   | Ok ((Unix.WSIGNALED _ | Unix.WSTOPPED _), _) ->
     Error (Keeper_sandbox_tree_read.Unreadable "the command was stopped by a signal")
 ;;
 
-let unreadable result = Result.map_error (fun detail -> Keeper_sandbox_tree_read.Unreadable detail) result
-
 let confined ~config ~meta ~host_path =
-  Keeper_sandbox_read_backend.confined_path_of_host ~config ~meta ~host_path
-  |> unreadable
+  Keeper_sandbox_read_backend.confined_path_of_host ~config ~meta ~host_path |> unreadable
 ;;
 
 let files ~config ~(meta : Keeper_meta_contract.keeper_meta) ~host_path ~max_bytes ~timeout_sec () =
   let* { Keeper_sandbox_read_backend.path; root } = confined ~config ~meta ~host_path in
-  let* output = run ~config ~meta ~timeout_sec (files_argv ~root ~dir:path ~max_bytes) in
-  parse_catalog ~root ~max_bytes output |> unreadable
-;;
-
-type found = { checkout : string list; result : Repo_git.grep_result; files : regular_file list }
-
-let check_group = 200
-
-let rec groups items =
-  match items with
-  | [] -> []
-  | _ :: _ ->
-    let group = List.filteri (fun index _ -> index < check_group) items in
-    group :: groups (List.filteri (fun index _ -> index >= check_group) items)
+  files_with ~run:(lane_run ~config ~meta ~timeout_sec) ~root ~dir:path ~max_bytes
 ;;
 
 let search
@@ -319,40 +419,17 @@ let search
       ()
   =
   let* { Keeper_sandbox_read_backend.path; root } = confined ~config ~meta ~host_path in
-  let scope_rows scope =
-    let* output =
-      run ~config ~meta ~timeout_sec
-        (grep_argv ~root ~dir:path ~scope ~pattern ~ignore_case ~max_bytes)
-    in
-    (let* place, rows = split_place output in
-     if String.length rows >= max_bytes
-     then Error (Printf.sprintf "git grep's rows reached their bound of %d bytes" max_bytes)
-     else
-       let* result = Repo_git.grep_result_of_z_output ~max_matches rows in
-       Ok (place, result))
-    |> unreadable
-  in
-  let* place, tracked = scope_rows Tracked in
-  let* untracked_place, untracked = scope_rows Untracked_not_ignored in
-  if not (String.equal place untracked_place)
-  then
-    Error
-      (Keeper_sandbox_tree_read.Unreadable
-         "the checkout moved between the tracked and the untracked search")
-  else
-    let* checkout = place_under ~root place |> unreadable in
-    let result = Repo_git.join_grep_results ~max_matches tracked untracked in
-    let paths =
-      List.map (fun (found : Repo_git.grep_match) -> found.gm_path) result.gr_matches
-      |> List.sort_uniq String.compare
-    in
-    let rec checked acc = function
-      | [] -> Ok (List.concat (List.rev acc))
-      | group :: rest ->
-        let* output = run ~config ~meta ~timeout_sec (check_argv ~root ~checkout:place group) in
-        let* files = parse_batches ~root output |> unreadable in
-        checked (files :: acc) rest
-    in
-    let* files = checked [] (groups paths) in
-    Ok { checkout; result; files }
+  search_with
+    ~run:(lane_run ~config ~meta ~timeout_sec)
+    ~root
+    ~dir:path
+    ~pattern
+    ~ignore_case
+    ~max_matches
+    ~max_bytes
 ;;
+
+module For_testing = struct
+  let files_with = files_with
+  let search_with = search_with
+end

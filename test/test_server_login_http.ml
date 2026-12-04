@@ -5504,8 +5504,17 @@ let hub_keeper_events_reach_only_their_readers () =
               ~headers:(("Mcp-Session-Id", session_id) :: as_browser browser)
               "/mcp?sse_kind=observer"
           in
-          let agui label headers = open_stream ~label:(label ^ " AG-UI") ~headers "/ag-ui/events" in
-          let presence label headers = open_stream ~label:(label ^ " presence") ~headers "/events/presence" in
+          (* /ag-ui/events and /events/presence back a hub session only for a
+             known MCP session, so each stream rides on its own initialized one;
+             sharing one with the session observer would replace that client. *)
+          let on_own_session ~label browser csrf path =
+            let session_id = mcp_session browser csrf label in
+            open_stream ~label ~headers:(("Mcp-Session-Id", session_id) :: as_browser browser) path
+          in
+          let agui label browser csrf = on_own_session ~label:(label ^ " AG-UI") browser csrf "/ag-ui/events" in
+          let presence label browser csrf =
+            on_own_session ~label:(label ^ " presence") browser csrf "/events/presence"
+          in
           let owner_observer = observer "owner" (as_browser owner) in
           let other_observer = observer "other Member" (as_browser other) in
           let admin_observer = observer "Admin" (as_browser admin) in
@@ -5513,19 +5522,19 @@ let hub_keeper_events_reach_only_their_readers () =
           let observers =
             [ `Owner, owner_observer
             ; `Owner, session_observer "owner" owner owner_csrf
-            ; `Owner, agui "owner" (as_browser owner)
+            ; `Owner, agui "owner" owner owner_csrf
             ; `Other, other_observer
             ; `Other, session_observer "other Member" other other_csrf
-            ; `Other, agui "other Member" (as_browser other)
+            ; `Other, agui "other Member" other other_csrf
             ; `Admin, admin_observer
-            ; `Admin, agui "Admin" (as_browser admin)
+            ; `Admin, agui "Admin" admin admin_csrf
             ; `Admin_pat, pat_observer
             ]
           in
           let presences =
-            [ `Owner, presence "owner" (as_browser owner)
-            ; `Other, presence "other Member" (as_browser other)
-            ; `Admin, presence "Admin" (as_browser admin)
+            [ `Owner, presence "owner" owner owner_csrf
+            ; `Other, presence "other Member" other other_csrf
+            ; `Admin, presence "Admin" admin admin_csrf
             ]
           in
           let await (label, _, output, drain) marker =

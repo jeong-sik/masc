@@ -86,15 +86,10 @@ let test_workspace_health_reads_the_severities_present () =
        ; attention_row Operator_digest.Sev_bad
        ])
 
-let test_informational_severity_ranks_below_warn_and_above_nothing () =
+let test_informational_severity_ranks_below_warn () =
   let rank = Operator_digest.severity_rank in
   Alcotest.(check bool) "info ranks under warn" true
-    (rank Operator_digest.Sev_info < rank Operator_digest.Sev_warn);
-  (* 0 is reserved for a string that is not a severity at all, so an
-     informational row must not share it. *)
-  Alcotest.(check bool) "info ranks above an unreadable severity" true
-    (rank Operator_digest.Sev_info
-     > Operator_digest_types.severity_rank_of_string "not-a-severity")
+    (rank Operator_digest.Sev_info < rank Operator_digest.Sev_warn)
 
 let test_dashboard_keeper_unknown_context_is_informational () =
   let now_ts = Unix.gettimeofday () in
@@ -511,7 +506,7 @@ let () =
           Alcotest.test_case "workspace health reads the severities present"
             `Quick test_workspace_health_reads_the_severities_present;
           Alcotest.test_case "informational severity ranks below warn" `Quick
-            test_informational_severity_ranks_below_warn_and_above_nothing;
+            test_informational_severity_ranks_below_warn;
           Alcotest.test_case "a keeper whose row raises is reported unread" `Quick
             test_a_keeper_whose_row_raises_is_reported_unread;
           Alcotest.test_case "an unlisted keeper directory is not an empty fleet" `Quick

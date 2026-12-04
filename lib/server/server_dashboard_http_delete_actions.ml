@@ -170,7 +170,6 @@ let plain_agent_artifacts_exist config agent_name =
   any_path_exists
     [ agent_file_path config agent_name
     ; Metrics_store_eio.agent_metrics_dir config agent_name
-    ; Auth.credential_file config.base_path agent_name
     ]
 ;;
 
@@ -209,64 +208,6 @@ let agent_purge_cleanup_result_to_json
     ]
 ;;
 
-let validate_credentials config aliases =
-  let owner_matches (credential : Masc_domain.agent_credential) =
-    List.exists (String.equal credential.agent_name) aliases
-  in
-  let rec validate = function
-    | [] -> Ok ()
-    | alias :: rest ->
-      let alias_path = Auth.credential_file config.Workspace.base_path alias in
-      (match lstat_path alias_path with
-       | Error _ as error -> error
-       | Ok None -> validate rest
-       | Ok (Some _) ->
-         let loaded =
-           try Ok (Auth.load_credential config.base_path alias) with
-           | Eio.Cancel.Cancelled _ as exn -> raise exn
-           | exn -> Error (path_error "credential read" alias_path exn)
-         in
-         (match loaded with
-          | Error _ as error -> error
-          | Ok None ->
-            Error
-              (Printf.sprintf
-                 "credential artifact is present but unreadable: owner=%s path=%s"
-                 alias
-                 alias_path)
-          | Ok (Some credential) when owner_matches credential ->
-            validate rest
-          | Ok (Some credential) ->
-            Error
-              (Printf.sprintf
-                 "credential artifact owner mismatch: requested=%s persisted=%s path=%s"
-                 alias
-                 credential.agent_name
-                 alias_path)))
-  in
-  validate aliases
-;;
-
-let delete_credentials config aliases =
-  Auth.with_credential_transaction config.Workspace.base_path (fun transaction ->
-    (* Revalidate after admission: the earlier preflight preceded workspace
-       cleanup and must not authorize deleting a different credential. Auth
-       owns the complete alias/UUID/raw-token deletion; no stale paths remain. *)
-    Result.bind (validate_credentials config aliases) (fun () ->
-      let rec delete_aliases = function
-        | [] -> Ok ()
-        | alias :: rest ->
-          (match Auth.delete_credential_in_transaction transaction alias with
-           | Ok () -> delete_aliases rest
-           | Error error ->
-             Error (Printf.sprintf "credential deletion failed for exact owner %s: %s"
-               alias (Masc_domain.masc_error_to_string error)))
-      in
-      delete_aliases aliases))
-  |> Result.map_error Masc_domain.masc_error_to_string
-  |> Result.join
-;;
-
 let unbind_exact_workspace_agents config aliases =
   try
     let state = Workspace.read_state config in
@@ -300,49 +241,43 @@ let purge_agent_filesystem_artifacts ~validate_alias config agent_names =
   match exact_agent_aliases ~validate_alias agent_names with
   | Error _ as error -> error
   | Ok aliases ->
-    (match validate_credentials config aliases with
+    (match unbind_exact_workspace_agents config aliases with
      | Error _ as error -> error
-     | Ok () ->
-       (match unbind_exact_workspace_agents config aliases with
+     | Ok unbound ->
+       let cleanup_results =
+         List.map
+           (fun agent_name ->
+              { agent_name
+              ; workspace_unbound =
+                  List.exists (String.equal agent_name) unbound
+              })
+           aliases
+       in
+       let filesystem_paths =
+         aliases
+         |> List.concat_map (fun alias ->
+              [ agent_file_path config alias
+              ; Metrics_store_eio.agent_metrics_dir config alias
+              ])
+         |> List.sort_uniq String.compare
+       in
+       let removal = remove_paths_strict filesystem_paths in
+       (* Reported once the records are gone or their removal has been
+          attempted: the state list was already pruned above, so a reader
+          has to be told either way, and one that woke before the removal
+          could still see the rows and settle. *)
+       Workspace_agent_record.report_roster_changed config;
+       (match removal with
         | Error _ as error -> error
-        | Ok unbound ->
-          let cleanup_results =
-            List.map
-              (fun agent_name ->
-                 { agent_name
-                 ; workspace_unbound =
-                     List.exists (String.equal agent_name) unbound
-                 })
-              aliases
-          in
-          let filesystem_paths =
-            aliases
-            |> List.concat_map (fun alias ->
-                 [ agent_file_path config alias
-                 ; Metrics_store_eio.agent_metrics_dir config alias
-                 ])
-            |> List.sort_uniq String.compare
-          in
-          let removal = remove_paths_strict filesystem_paths in
-          (* Reported once the records are gone or their removal has been
-             attempted: the state list was already pruned above, so a reader
-             has to be told either way, and one that woke before the removal
-             could still see the rows and settle. *)
-          Workspace_agent_record.report_roster_changed config;
-          (match removal with
-           | Error _ as error -> error
-           | Ok () ->
-             (match delete_credentials config aliases with
-              | Error _ as error -> error
-              | Ok () ->
-                List.iter
-                  (fun result ->
-                     Log.Misc.info
-                       "[agent_purge] exact owner=%s workspace_unbound=%b"
-                       result.agent_name
-                       result.workspace_unbound)
-                  cleanup_results;
-                Ok cleanup_results))))
+        | Ok () ->
+          List.iter
+            (fun result ->
+               Log.Misc.info
+                 "[agent_purge] exact owner=%s workspace_unbound=%b"
+                 result.agent_name
+                 result.workspace_unbound)
+            cleanup_results;
+          Ok cleanup_results))
 ;;
 
 let keeper_artifact_path config keeper_name artifact =

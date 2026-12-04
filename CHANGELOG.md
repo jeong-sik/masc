@@ -10,6 +10,10 @@
 ### Changed
 
 - Visit a Keeper’s chapel or eclipse at different hours in the Dashboard or terminal. The light moves as you watch and each quarter hour brings a new painting. (#56950)
+- `keeper_code_query` rides in every Keeper request instead of waiting until
+  a Keeper asks for it by name. Its description and the shared Keeper prompt
+  say that Grep finds text and this tool answers about the symbol the text
+  names: its definition, type and uses (#57161).
 
 ### Fixed
 

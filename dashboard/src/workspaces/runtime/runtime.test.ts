@@ -3043,6 +3043,8 @@ describe('workspaces/runtime', () => {
       expect(container.textContent).toContain('Keeper 비용 조회 실패')
       expect(container.textContent).toContain('도구 시계열 조회 실패')
     })
+    expect(container.textContent).toContain('Keeper 비용을 읽지 못했습니다.')
+    expect(container.textContent).not.toContain('기록된 Keeper 비용 데이터가 없습니다.')
 
     render(null, container)
     resourceCache.clearAll()
@@ -3796,6 +3798,55 @@ describe('workspaces/runtime', () => {
         .toContain('accounts store restarting')
     })
     expect(container.querySelector('[data-testid="quota-scope-card-acme"]')).not.toBeNull()
+  })
+
+  it('keeps the last Keeper costs on Efficiency through a retryable refresh failure and says the refresh failed', async () => {
+    let costsDown = false
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/dashboard/keeper-costs')) {
+        if (costsDown) return jsonResponse({ error: 'costs computation timed out' }, 504)
+        return jsonResponse({
+          window_minutes: 1440,
+          keepers: [{
+            keeper_name: 'cost-keeper-a',
+            total_cost_usd: 2.5,
+            cost_reported_samples: 3,
+            cost_unreported_samples: 0,
+            total_input_tokens: 3000,
+            total_output_tokens: 600,
+            total_tokens: 3600,
+            tokens_reported_samples: 3,
+            p50_latency_ms: 400,
+            p95_latency_ms: 900,
+            sample_count: 3,
+          }],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/cache-stats')) return jsonResponse({ hit_ratio: 0.5, entries: 1, max_entries: 10, fresh: 1 })
+      if (url.startsWith('/api/v1/models/metrics')) return jsonResponse({ models: [] })
+      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (url.startsWith('/api/v1/keeper-efficiency')) return jsonResponse({ keepers: [] })
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('cost-keeper-a')
+    })
+    expect(container.querySelector('[data-testid="efficiency-costs-refresh-failed"]')).toBeNull()
+
+    costsDown = true
+    const refresh = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === '새로고침')
+    expect(refresh).toBeDefined()
+    refresh!.click()
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="efficiency-costs-refresh-failed"]')?.textContent)
+        .toContain('마지막 조회 · 갱신 실패')
+    })
+    expect(container.textContent).toContain('cost-keeper-a')
+    expect(container.textContent).not.toContain('Keeper 비용 조회 실패')
+    expect(container.textContent).not.toContain('기록된 Keeper 비용 데이터가 없습니다.')
   })
 
   it('says a passed soonest release once, as a time that has passed', () => {

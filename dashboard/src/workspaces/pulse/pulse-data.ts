@@ -553,7 +553,7 @@ export async function loadPulseBundle(
     resourceCache.fetch<readonly PulseKeeperCostRow[]>(
       PULSE_CACHE_KEYS.costs,
       (signal) => wrapResult(apiGet(`/api/v1/dashboard/keeper-costs?window=${KEEPER_COSTS_MAX_WINDOW_MINUTES}`, { signal, decode: decodeCosts })),
-      { ttlMs: 30_000, topics: PULSE_RESOURCE_TOPICS.costs, reason },
+      { ttlMs: 30_000, topics: PULSE_RESOURCE_TOPICS.costs, reason, retainOnRetryableError: true },
     ),
     canReadAccounts
       ? resourceCache.fetch<PulseProviderUsageSnapshot>(

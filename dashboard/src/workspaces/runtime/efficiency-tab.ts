@@ -34,6 +34,7 @@ import {
   observedValue,
   observerSseInstanceId,
   resourceCache,
+  RETAINED_VALUE_NOTE,
   sessionEpoch,
   subscribeObserverFrames,
   subscribeObserverReconnect,
@@ -184,7 +185,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
           signal,
           decode: decodeKeeperCostsPayload,
         }),
-        { ttlMs: 20_000, topics: ['keeper_costs', 'model_metrics', 'keeper_turn_complete', 'cost'], reason },
+        { ttlMs: 20_000, topics: ['keeper_costs', 'model_metrics', 'keeper_turn_complete', 'cost'], reason, retainOnRetryableError: true },
       ),
       resourceCache.fetch<KeeperEfficiencyPayload>(
         effKey,
@@ -688,6 +689,11 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
             ${effObs.kind === 'failed' ? `Keeper 효율 조회 실패: ${effObs.error.message}` : ''}
           </div>
         `}
+        ${costsObs.kind === 'value' && costsObs.refreshError && html`
+          <div class="wka-card dtable-absent" data-testid="efficiency-costs-refresh-failed" role="status">
+            ${RETAINED_VALUE_NOTE}: ${costsObs.refreshError.message}
+          </div>
+        `}
         <${DataTable}
           data=${joinedKeepers}
           columns=${keeperColumns}
@@ -695,7 +701,9 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
           virtualizeThreshold=${30}
           maxHeight=${420}
           caption="Keeper 비용 및 프롬프트 캐시 효율"
-          emptyLabel=${costsObs.kind === 'loading' ? '불러오는 중…' : '기록된 Keeper 비용 데이터가 없습니다.'}
+          emptyLabel=${costsObs.kind === 'loading' ? '불러오는 중…'
+            : costsObs.kind === 'failed' ? 'Keeper 비용을 읽지 못했습니다.'
+            : '기록된 Keeper 비용 데이터가 없습니다.'}
         />
       </section>
     </div>

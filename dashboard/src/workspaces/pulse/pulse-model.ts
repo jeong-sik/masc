@@ -14,6 +14,7 @@ import {
   observedLoading,
   observedUnreported,
   observedValue,
+  RETAINED_VALUE_NOTE,
   type Observed,
 } from '../../core/resource-cache'
 import type { TimeWindow } from '../../core/time-window'
@@ -258,7 +259,7 @@ export function buildPulseKpis(params: {
     if (failing > 0) subParts.push(`${failing} 주의 필요`)
     if (resting > 0) subParts.push(`${resting} 경로 휴식`)
     if (subParts.length === 0) subParts.push(`${total - active} 대기/정지`)
-    if (keepers.refreshError) subParts.unshift('마지막 조회 · 갱신 실패')
+    if (keepers.refreshError) subParts.unshift(RETAINED_VALUE_NOTE)
     activeKpi = {
       id: 'active_keepers',
       label: 'Active Keepers',
@@ -409,12 +410,16 @@ export function buildPulseKpis(params: {
       : (() => {
           const turnsFmt = formatCompactCount(turnsTotal)
           const tokFmt = totalTokens !== null ? formatCompactCount(totalTokens) : null
+          // The turn count does not come from the costs answer; the token sum does.
+          const tokNote = costs.kind === 'value' && costs.refreshError ? ` (${RETAINED_VALUE_NOTE})` : ''
           return {
             id: 'turns_24h',
             label: 'Turns / 24h',
             value: observedValue(turnsFmt.short),
-            exactTooltip: `24h 턴 ${turnsFmt.exact}${tokFmt ? ` · 24h 토큰 ${tokFmt.exact}` : ''}`,
-            secondary: tokFmt ? `${tokFmt.short} tokens` : '토큰 미보고',
+            exactTooltip: `24h 턴 ${turnsFmt.exact}${tokFmt ? ` · 24h 토큰 ${tokFmt.exact}${tokNote}` : ''}`,
+            secondary: tokFmt ? `${tokFmt.short} tokens${tokNote}`
+              : costs.kind === 'failed' ? '토큰 조회 실패'
+              : `토큰 미보고${tokNote}`,
             tone: 'brass',
             route: '/runtime/efficiency',
           }
@@ -436,12 +441,15 @@ export function buildPulseKpis(params: {
       tone: 'default',
       route: '/runtime/quotas',
     }
-  } else if (costs.kind === 'failed' && shell.kind === 'failed' && usage.kind !== 'value') {
+  } else if (costs.kind === 'failed' && cls.kind === 'unreported') {
+    // No other source gave a figure. A costs read that failed is not spend nobody reported.
     spendKpi = {
       id: 'spend_24h',
       label: 'Spend / 24h',
       value: observedFailed(costs.error),
-      exactTooltip: costs.error.message,
+      exactTooltip: usage.kind === 'value' && usage.data.state === 'unavailable'
+        ? `${costs.error.message} · ${usage.data.reason}`
+        : costs.error.message,
       secondary: `조회 실패${scopeNote}`,
       tone: 'bad',
       route: '/runtime/quotas',
@@ -517,6 +525,16 @@ export function buildPulseKpis(params: {
           route: '/runtime/quotas',
         }
         break
+    }
+    // The last costs answer decided what this card shows, and the refresh after it failed.
+    if (costs.kind === 'value' && costs.refreshError) {
+      const failedDetail = `${RETAINED_VALUE_NOTE}: ${costs.refreshError.message}`
+      spendKpi = {
+        ...spendKpi,
+        exactTooltip: spendKpi.exactTooltip ? `${failedDetail} · ${spendKpi.exactTooltip}` : failedDetail,
+        secondary: spendKpi.secondary ? `${RETAINED_VALUE_NOTE} · ${spendKpi.secondary}` : RETAINED_VALUE_NOTE,
+        tone: spendKpi.tone === 'bad' ? 'bad' : 'warn',
+      }
     }
   }
 

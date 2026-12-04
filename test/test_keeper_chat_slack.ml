@@ -409,11 +409,17 @@ let test_response_owner_survives_stream_and_retry () =
     Masc.Keeper_chat_events.Observed_response
       {response_generation=generation; response_scope=scope} in
   let finals = ref [] in
+  let posts = ref [] in
+  let edits = ref [] in
+  (* Four seconds pass between reads of the clock, past Slack's interval, so
+     every change the adapter admits is edited in; a stale delta that got
+     through would be. *)
+  let clock = ref 0. in
   let outcomes =
-    run_adapter ~now:(fun () -> 0.) ~sleep:(fun _ -> ())
+    run_adapter ~now:(fun () -> clock := !clock +. 4.; !clock) ~sleep:(fun _ -> ())
       ~streaming_transport:
-        { S.post_stream = (fun ~content:_ -> Ok "stream-message")
-        ; edit_stream = (fun ~message_id:_ ~content:_ -> Ok ())
+        { S.post_stream = (fun ~content -> posts := content :: !posts; Ok "stream-message")
+        ; edit_stream = (fun ~message_id:_ ~content -> edits := content :: !edits; Ok ())
         ; edit_blocks =
             (fun ~message_id:_ ~content ~blocks:_ ->
               finals := content :: !finals;
@@ -435,8 +441,10 @@ let test_response_owner_survives_stream_and_retry () =
       ~send_plain:(fun ~content:_ -> fail "the streamed message must be edited")
       ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "the streamed message must be edited") in
   check bool "streaming settles successfully" true (outcomes = [Ok ()]);
-  check (list string) "retired response bytes do not return after retry" ["fresh"]
-    (List.rev !finals);
+  check (list string) "the first response opens the draft" ["old "] (List.rev !posts);
+  check (list string) "retired response bytes are never edited in" ["newer "]
+    (List.rev !edits);
+  check (list string) "the answer is the final edit" ["fresh"] (List.rev !finals);
   let finals = ref [] in
   let outcomes =
     run_adapter
@@ -672,7 +680,9 @@ let test_completed_external_effect_settles_without_duplicate_send () =
   let sends = ref 0 in
   let outcomes =
     run_adapter
-      [ Masc.Keeper_chat_events.External_effect_completed
+      [ reply_details
+          ~turn_outcome:Masc.Keeper_turn_outcome.Terminal_effect_settled ""
+      ; Masc.Keeper_chat_events.External_effect_completed
           { target =
               Masc.Keeper_surface_post.Delivered_to_slack
                 { channel_id = "C-effect"; thread_ts = None }
@@ -705,7 +715,14 @@ let test_completed_external_effect_deletes_streamed_draft () =
               deleted := message_id :: !deleted;
               Ok ())
         }
-      [ Masc.Keeper_chat_events.Text_delta {text="partial "; response=Unobserved_scope (None)}
+      [ Masc.Keeper_chat_events.Text_delta
+          { text = "partial "
+          ; response =
+              Masc.Keeper_chat_events.Observed_response
+                { response_generation = 1; response_scope = 0 }
+          }
+      ; reply_details
+          ~turn_outcome:Masc.Keeper_turn_outcome.Terminal_effect_settled ""
       ; Masc.Keeper_chat_events.External_effect_completed
           { target =
               Masc.Keeper_surface_post.Delivered_to_slack
@@ -1069,16 +1086,16 @@ let trail_of name = "```\n\xe2\x94\x94 " ^ name ^ "\n```"
 
 (* Every Slack call of one run, in order. Each [now] is four seconds after the
    last, past Slack's edit interval, so pacing never hides a draft change. *)
-let slack_calls_of_run events =
+let slack_calls_of_run ?(tick = 4.) events =
   let calls = ref [] in
   let note call = calls := call :: !calls in
   let clock = ref 0. in
   let outcomes =
     run_adapter
       ~now:(fun () ->
-        clock := !clock +. 4.;
+        clock := !clock +. tick;
         !clock)
-      ~sleep:(fun _ -> ())
+      ~sleep:(fun seconds -> note (Printf.sprintf "sleep: %.1f" seconds))
       ~streaming_transport:
         { S.post_stream =
             (fun ~content ->
@@ -1194,6 +1211,118 @@ let test_an_error_replaces_the_draft () =
        ; Masc.Keeper_chat_events.Text_message_end
        ; Masc.Keeper_chat_events.Event_error { message = "Prompt is too long" }
        ])
+
+(* The effect delivered the turn, so what the turn produced on the way stays
+   out of this channel too. *)
+let test_a_settled_external_effect_keeps_its_blocks_out () =
+  check (list string) "only the draft is deleted"
+    [ "post: Posting the link. "; "delete: draft" ]
+    (slack_calls_of_run
+       [ said 0 "Posting the link. "
+       ; Masc.Keeper_chat_events.Link_block
+           { url = "https://example.com"; title = "example"; description = None
+           ; image = None }
+       ; reply_details
+           ~turn_outcome:Masc.Keeper_turn_outcome.Terminal_effect_settled ""
+       ; Masc.Keeper_chat_events.External_effect_completed
+           { target =
+               Masc.Keeper_surface_post.Delivered_to_slack
+                 { channel_id = "C-effect"; thread_ts = None }
+           }
+       ; run_finished
+       ])
+
+(* With the clock held inside one interval, the narration on screen still
+   leaves when its tool call starts: the edit waits out the interval. *)
+let test_shown_narration_leaves_after_the_interval () =
+  check (list string) "the removal waits, then edits"
+    [ "post: Let me read. "
+    ; "sleep: 3.0"
+    ; "edit: " ^ read_trail
+    ; "sleep: 3.0"
+    ; "final: Done.\n" ^ read_trail
+    ]
+    (slack_calls_of_run ~tick:0.
+       [ said 0 "Let me read. "
+       ; tool_started 0 "Read"
+       ; tool_ended 0 "Read"
+       ; said 1 "Done. "
+       ; reply_details "Done."
+       ; run_finished
+       ])
+
+(* Narration that pacing never put on screen needs no edit to take out: the
+   second tool call starts with only the trail in Slack. *)
+let test_narration_never_shown_needs_no_edit () =
+  check (list string) "one removal, then the answer"
+    [ "post: Look. "
+    ; "sleep: 3.0"
+    ; "edit: " ^ read_trail
+    ; "sleep: 3.0"
+    ; "final: Done.\n```\n\xe2\x94\x9c Read\n\xe2\x94\x94 Grep\n```"
+    ]
+    (slack_calls_of_run ~tick:0.
+       [ said 0 "Look. "
+       ; tool_started 0 "Read"
+       ; tool_ended 0 "Read"
+       ; said 1 "Then grep. "
+       ; tool_started 1 "Grep"
+       ; tool_ended 1 "Grep"
+       ; reply_details "Done."
+       ; run_finished
+       ])
+
+(* A checkpoint whose turn also posted elsewhere still leaves its status
+   here, under the trail: the post's receipt does not settle the turn. *)
+let test_a_checkpoint_with_a_post_receipt_keeps_its_status () =
+  let final_edits = ref [] in
+  let trail = trail_of "keeper_surface_post" in
+  let clock = ref 0. in
+  let outcomes =
+    run_adapter
+      ~now:(fun () -> clock := !clock +. 4.; !clock)
+      ~sleep:(fun _ -> ())
+      ~streaming_transport:
+        { S.post_stream = (fun ~content:_ -> Ok "slack-message-ckpt")
+        ; edit_stream = (fun ~message_id:_ ~content:_ -> Ok ())
+        ; edit_blocks =
+            (fun ~message_id:_ ~content ~blocks ->
+              final_edits := (content, blocks) :: !final_edits;
+              Ok ())
+        ; delete_stream =
+            (fun ~message_id:_ ->
+              fail "a checkpointed reply must not be deleted")
+        }
+      [ Masc.Keeper_chat_events.Run_started
+          { run_id = "run-ckpt"; thread_id = "thread-ckpt" }
+      ; said 0 "Posting progress. "
+      ; tool_started 0 "keeper_surface_post"
+      ; tool_ended 0 "keeper_surface_post"
+      ; reply_details
+          ~turn_outcome:Masc.Keeper_turn_outcome.Continuation_checkpoint ""
+      ; Masc.Keeper_chat_events.External_effect_completed
+          { target =
+              Masc.Keeper_surface_post.Delivered_to_slack
+                { channel_id = "C-effect"; thread_ts = None }
+          }
+      ; Masc.Keeper_chat_events.Status_block
+          { kind = Masc.Keeper_chat_blocks.Continuation_checkpoint }
+      ; Masc.Keeper_chat_events.Text_message_end
+      ; run_finished
+      ]
+      ~send_plain:(fun ~content:_ -> fail "the status needs no side message")
+      ~send_blocks:(fun ~content:_ ~blocks:_ ->
+        fail "the streaming message is edited, not replaced")
+  in
+  check bool "terminal callback succeeds" true (outcomes = [ Ok () ]);
+  match List.rev !final_edits with
+  | [ (content, blocks) ] ->
+      check string "the trail is the text" trail content;
+      check bool "the checkpoint status is the last block" true
+        (match List.rev blocks with
+         | last :: _ -> contains (json_string last) "체크포인트"
+         | [] -> false)
+  | _ -> fail "a checkpointed reply must receive one terminal rich edit"
 
 let test_a_live_draft_shortens_text_for_the_trail () =
   let trail = Some read_trail in
@@ -1317,6 +1446,14 @@ let () =
             test_blocks_of_a_turn_without_an_answer_still_go_out
         ; test_case "an error replaces the draft" `Quick
             test_an_error_replaces_the_draft
+        ; test_case "a settled external effect keeps its blocks out" `Quick
+            test_a_settled_external_effect_keeps_its_blocks_out
+        ; test_case "shown narration leaves after the interval" `Quick
+            test_shown_narration_leaves_after_the_interval
+        ; test_case "narration never shown needs no edit" `Quick
+            test_narration_never_shown_needs_no_edit
+        ; test_case "a checkpoint with a post receipt keeps its status" `Quick
+            test_a_checkpoint_with_a_post_receipt_keeps_its_status
         ; test_case "a live draft shortens text for the trail" `Quick
             test_a_live_draft_shortens_text_for_the_trail
         ] )

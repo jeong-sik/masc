@@ -563,9 +563,11 @@ let adapter_loop_with_transport
     ?set_activity_status
     ?base_url
     ?(on_send_result = fun _ -> ()) () =
-  let external_effect_completed = ref false in
   let tool_trail = ref (Keeper_chat_tool_trail.create ()) in
-  let external_effect_cleanup_result = ref (Ok ()) in
+  (* Reply_details said an external effect settled the turn: the effect
+     delivered it, so the links, images and audio the turn produced stay out
+     of this channel too. *)
+  let settled_by_effect = ref false in
   let activity_error_logged = ref false in
   let last_activity_status = ref None in
   let update_activity status =
@@ -589,25 +591,30 @@ let adapter_loop_with_transport
     let remaining = min_edit_interval_s -. (now () -. last_edit_time) in
     if remaining > 0.0 then sleep remaining
   in
+  (* [held_narration]: what Slack holds for the draft includes preview text,
+     so a tool call start has narration to take out. *)
   let rec loop ~draft ~acc_blocks ~run_id_opt ~message_id
-      ~last_edit_time ~last_edited_text ~post_attempts_left ~ownership =
+      ~last_edit_time ~last_edited_text ~held_narration ~post_attempts_left
+      ~ownership =
     let continue ?(draft = draft) ?(acc_blocks = acc_blocks)
         ?(run_id_opt = run_id_opt) ?(message_id = message_id)
         ?(last_edit_time = last_edit_time)
         ?(last_edited_text = last_edited_text)
+        ?(held_narration = held_narration)
         ?(post_attempts_left = post_attempts_left)
         ?(ownership = ownership) () =
       loop ~draft ~acc_blocks ~run_id_opt ~message_id ~last_edit_time
-        ~last_edited_text ~post_attempts_left ~ownership
+        ~last_edited_text ~held_narration ~post_attempts_left ~ownership
     in
     (* Bring the Slack draft in line with [draft]'s preview and the trail.
        The draft is posted only once the preview holds stable text, so a turn
        that only calls tools posts nothing. Edits are paced by
-       [min_edit_interval_s]; [~now_edit:true] waits out the interval instead
-       of skipping, for the edit that takes narration out when its tool call
-       starts. *)
-    let show ?(now_edit = false) ~ownership ~draft () =
+       [min_edit_interval_s]; [~wait_for_turn:true] waits out the interval
+       instead of skipping, for the edit that takes narration out when its
+       tool call starts. *)
+    let show ?(wait_for_turn = false) ~ownership ~draft () =
       let preview = Keeper_chat_reply_draft.preview draft in
+      let shows_preview = String.length (stable_stream_prefix preview) > 0 in
       let content =
         live_content ~preview ~trail:(Keeper_chat_tool_trail.fenced !tool_trail)
       in
@@ -619,7 +626,8 @@ let adapter_loop_with_transport
         (match post_stream ~content with
          | Ok created_id ->
            continue ~ownership ~draft ~message_id:(Some created_id)
-             ~last_edit_time:(now ()) ~last_edited_text:content ()
+             ~last_edit_time:(now ()) ~last_edited_text:content
+             ~held_narration:true ()
          | Error error ->
            (* A failed POST may still have landed server-side (network
               error after send, or ok=true with a missing ts), and Slack
@@ -640,14 +648,14 @@ let adapter_loop_with_transport
         let elapsed = now () -. last_edit_time in
         if String.length content = 0
            || String.equal content last_edited_text
-           || ((not now_edit) && elapsed < min_edit_interval_s)
+           || ((not wait_for_turn) && elapsed < min_edit_interval_s)
         then continue ~ownership ~draft ()
         else begin
-          if now_edit then pace_edit last_edit_time;
+          if wait_for_turn then pace_edit last_edit_time;
           match edit_stream ~message_id ~content with
           | Ok () ->
             continue ~ownership ~draft ~last_edit_time:(now ())
-              ~last_edited_text:content ()
+              ~last_edited_text:content ~held_narration:shows_preview ()
           | Error error ->
             Log.Keeper.warn
               "keeper_chat_slack: streaming PATCH failed (message_id=%s): %s"
@@ -663,16 +671,14 @@ let adapter_loop_with_transport
         end
     in
     (* The open response turned into a tool call: its text was narration and
-       leaves the draft now, not after the tool has run. Only that removal
-       waits out the interval; a call whose response held no text is paced
-       like any other edit. A native tool adds no trail row, and Slack refuses
-       an empty text, so after a native tool start with no trail the narration
-       stays until the next response or Run_finished replaces it. *)
+       leaves the draft now, not after the tool has run. When Slack holds
+       narration, that edit waits out the interval instead of being skipped;
+       otherwise the call is paced like any other edit. A native tool adds no
+       trail row, and Slack refuses an empty text, so after a native tool
+       start with no trail the narration stays until the next response or
+       Run_finished replaces it. *)
     let take_out_narration ~ownership ~draft =
-      let narration_shown =
-        String.length (stable_stream_prefix (Keeper_chat_reply_draft.preview draft)) > 0
-      in
-      show ~now_edit:narration_shown ~ownership
+      show ~wait_for_turn:held_narration ~ownership
         ~draft:(Keeper_chat_reply_draft.tool_call_started draft) ()
     in
     match Keeper_chat_events.subscribe events with
@@ -702,11 +708,16 @@ let adapter_loop_with_transport
         (* The reply is settled once, at Run_finished, from Reply_details. *)
         continue ()
     | Reply_details details ->
+        (settled_by_effect :=
+           match details.turn_outcome with
+           | Keeper_turn_outcome.Terminal_effect_settled -> true
+           | Keeper_turn_outcome.Visible_reply
+           | Keeper_turn_outcome.No_visible_reply
+           | Keeper_turn_outcome.Continuation_checkpoint
+           | Keeper_turn_outcome.Awaiting_gate_approval -> false);
         continue ~draft:(Keeper_chat_reply_draft.settle draft details) ()
     | Run_finished { run_id = _ } ->
-        if !external_effect_completed
-        then on_send_result !external_effect_cleanup_result
-        else begin
+        begin
           let deliver ~text ~event_blocks =
             let blocks = final_message_blocks ~content:text ~event_blocks in
             match streaming_transport, message_id with
@@ -729,18 +740,20 @@ let adapter_loop_with_transport
                 ~event_blocks
             | Some (Keeper_chat_blocks.Connector_status status) ->
               (* The status stands in for the turn's text as a block of its
-                 own; the draft's text is cleared. *)
-              deliver ~text:""
+                 own, under the trail of the work the turn did. *)
+              deliver
+                ~text:(Option.value ~default:"" (Keeper_chat_tool_trail.fenced !tool_trail))
                 ~event_blocks:(event_blocks @ [ status_block_json status ])
             | Some Keeper_chat_blocks.Connector_no_visible_reply | None ->
-              (match event_blocks with
-               | _ :: _ ->
+              (match !settled_by_effect, event_blocks with
+               | false, _ :: _ ->
                  (* Links, images and audio the turn produced still go out,
                     as Discord sends them when they arrive. *)
                  deliver ~text:"" ~event_blocks
-               | [] ->
-                 (* The turn left no answer here (matching iMessage and
-                    Telegram): a draft holding narration goes away. *)
+               | true, _ | false, [] ->
+                 (* The turn left no answer here: an external effect
+                    delivered it, the Keeper chose silence, or the run ended
+                    without one. A draft holding narration goes away. *)
                  (match streaming_transport, message_id with
                   | Some { delete_stream; _ }, Some draft_id ->
                     delete_stream ~message_id:draft_id
@@ -751,11 +764,9 @@ let adapter_loop_with_transport
         clear_activity ();
         Keeper_chat_events.reader_gone events
     | External_effect_completed _ ->
-        external_effect_completed := true;
-        (match streaming_transport, message_id with
-         | Some { delete_stream; _ }, Some message_id ->
-           external_effect_cleanup_result := delete_stream ~message_id
-         | _ -> ());
+        (* Reply_details names what the run delivers. A settled effect left
+           nothing for this channel; a checkpoint that also posted still
+           leaves its status here. *)
         continue ()
     | Event_error { message } ->
         let content = "Keeper error: " ^ message in
@@ -780,8 +791,7 @@ let adapter_loop_with_transport
                 prior_message_id
                 (Format.asprintf "%a" pp_error error))
          | _ -> ());
-        external_effect_completed := false;
-        external_effect_cleanup_result := Ok ();
+        settled_by_effect := false;
         update_activity "답변을 준비하고 있어요…";
         (* A new run's work is its own; the previous run's trail went out with
            the previous run's reply. *)
@@ -789,7 +799,7 @@ let adapter_loop_with_transport
         loop ~draft:Keeper_chat_reply_draft.empty ~acc_blocks:[]
           ~run_id_opt:(Some run_id)
           ~message_id:None ~last_edit_time:0.0 ~last_edited_text:""
-          ~post_attempts_left:2
+          ~held_narration:false ~post_attempts_left:2
           ~ownership:(Keeper_chat_response_ownership.create ())
     | Agent_core_runtime_attempt_started _ ->
         let ownership = Keeper_chat_response_ownership.retire_attempt ownership in
@@ -891,7 +901,8 @@ let adapter_loop_with_transport
   in
   loop ~draft:Keeper_chat_reply_draft.empty ~acc_blocks:[] ~run_id_opt:None
     ~message_id:None
-    ~last_edit_time:0.0 ~last_edited_text:"" ~post_attempts_left:2
+    ~last_edit_time:0.0 ~last_edited_text:"" ~held_narration:false
+    ~post_attempts_left:2
     ~ownership:(Keeper_chat_response_ownership.create ())
 
 let adapter_loop ~clock ~token ~channel ?thread_ts ~events ?base_url

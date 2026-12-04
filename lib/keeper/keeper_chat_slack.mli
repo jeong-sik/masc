@@ -60,15 +60,17 @@ val adapter_loop :
 (** [adapter_loop ~token ~channel ~events ?base_url ?on_send_result ()]
     blocks on the event stream until [Run_finished] or [Error]. Stable
     preview text creates one Slack message and updates that same message no
-    more frequently than Slack's documented streaming interval, except the
-    edit that takes narration out at a tool call start, which waits the
-    interval out. Terminal delivery commits the answer, or the status of a
-    checkpointed or pending turn, with rich blocks to the same message.
+    more frequently than Slack's documented streaming interval. When Slack
+    holds narration at a tool call start, the edit taking it out waits the
+    interval out instead of being skipped. Terminal delivery commits the
+    answer, or the status of a checkpointed or pending turn, with rich blocks
+    to the same message.
 
     Rich events ([Link_block], [Image_block], [Audio_block]) are rendered as
-    Slack Block Kit sections and included alongside the final message, and
-    go out on their own when the turn has no answer. A status outcome is a
-    block in place of the text. [Tool_call_start], [Tool_call_args], [Tool_call_args_snapshot],
+    Slack Block Kit sections and included alongside the final message. They
+    go out on their own when the turn has no answer, unless an external
+    effect settled the turn. A status outcome is a block in place of the
+    text, under the tool trail. [Tool_call_start], [Tool_call_args], [Tool_call_args_snapshot],
     and [Tool_call_end] create no message of their own: they show as native
     activity while the run is open, and {!Keeper_chat_tool_trail} collects them
     into one fenced block appended to the terminal reply, so the delivered
@@ -84,10 +86,9 @@ val adapter_loop :
     [on_send_result] is invoked exactly once for the terminal
     [Run_finished]/[Event_error] delivery. Interim protocol diagnostics do not
     settle the callback, so an earlier diagnostic cannot hide a later final
-    send failure. A turn that finishes with no answer and no blocks settles
-    [Ok ()] without sending an empty message, deleting its draft if it
-    posted one. The callback defaults to a
-    no-op.
+    send failure. A turn that finishes with no answer and no blocks to send
+    deletes its draft and settles with that delete's result, or [Ok ()] when
+    it posted none. The callback defaults to a no-op.
 
     The loop exits after one turn. *)
 

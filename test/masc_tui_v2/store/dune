@@ -167,3 +167,11 @@
   masc_tui_protocol
   masc_tui_store
   alcotest))
+
+(test
+ (name test_attention_reads)
+ (modules test_attention_reads)
+ (libraries
+  masc_tui_core
+  masc_tui_store
+  alcotest))

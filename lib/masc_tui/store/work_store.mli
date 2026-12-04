@@ -481,6 +481,15 @@ val inbox_subview_rects : Rect.t -> Rect.t * Rect.t
 type inbox_source = Inbox_approvals | Inbox_asks | Inbox_gate | Inbox_goals
 
 val inbox_queue_reads : t -> (inbox_source * unit Observed.t) list
+(** The four reads the rows of the attention queue are built from
+    ([Model.rebuild_attention]), each with the kind of row it answers for. *)
+
+val attention_queue_reads : epoch:Epoch.t -> now:Clock.Mono.t -> t -> Attention_reads.t
+(** [inbox_queue_reads] taken together: whether the rows the attention queue
+    lists can be taken as all there is. A read outside those four, such as the
+    schedules, does not change it. [epoch] and [now] are the model's
+    ([Attention_reads.source]). *)
+
 val inbox_queue_rects : Rect.t -> t -> Rect.t * Rect.t
 (** The Queue/Rules/History tab bar and the content viewport beneath it. *)
 

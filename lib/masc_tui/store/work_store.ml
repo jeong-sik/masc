@@ -2068,6 +2068,12 @@ let inbox_queue_reads t =
     Inbox_goals, as_unit (goals_read t);
   ]
 
+let attention_queue_reads ~epoch ~now t =
+  Attention_reads.of_sources
+    (List.map
+       (fun (_source, read) -> Attention_reads.source ~epoch ~now read)
+       (inbox_queue_reads t))
+
 let inbox_queue_rects (rect : Rect.t) t =
   let current (_, observed) =
     match observed with

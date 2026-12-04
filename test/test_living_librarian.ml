@@ -315,6 +315,17 @@ let test_checkpoint_compaction_and_digest_and_fts () =
      check bool "lossless hit found" true (List.length ha >= 1);
      check bool "Domain_pool hit found" true (List.length hb >= 1)
    | _ -> fail "concurrent persistent WAL FTS5 reads failed");
+  (* "on" is too short for a trigram, so it scans with LIKE and word bounds;
+     "lossless" goes through MATCH. Each finds the fact the other misses (#57194). *)
+  (match Search_idx.search_persistent ~keepers_dir ~keeper_id ~query:"on lossless" ~limit:5 with
+   | Ok hits ->
+     check (list string) "mixed short and trigram query finds both facts"
+       [ "Anchored compaction and off-domain SQLite WAL form a lossless non-blocking loop"
+       ; "SQLite WAL runs off-domain on Domain_pool"
+       ]
+       (List.sort String.compare
+          (List.map (fun (hit : Search_idx.persistent_hit) -> hit.claim) hits))
+   | Error e -> fail (Search_idx.error_to_string e));
   (* rank_persistent_for_facts reuses synced index on RO MVCC path without revision-0 thrashing *)
   (match Search_idx.rank_persistent_for_facts ~keepers_dir ~keeper_id ~query:"lossless" snap.facts with
    | Ok (_ :: _) -> ()

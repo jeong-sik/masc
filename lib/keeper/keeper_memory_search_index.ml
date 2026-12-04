@@ -171,6 +171,23 @@ let column_opt_double statement col =
     Error (Index_unavailable "memory index returned non-numeric BM25 score")
 ;;
 
+(* The rows a mixed query (trigram terms and short LIKE terms) takes from
+   MATCH, as the CTE [f] with columns [rowid] and [score], to be LEFT JOINed on
+   [rowid]. As a plain [LEFT JOIN (SELECT ... MATCH ...)] SQLite 3.53/3.54
+   plans [SCAN m] then [SCAN <table> ... =M LEFT-JOIN]: it pushes [rowid = ?]
+   into FTS5 and runs the whole MATCH again for every outer row, so one query
+   costs rows times one full-text search (#57194). MATERIALIZED runs it once
+   into an ephemeral table (https://sqlite.org/lang_with.html §4, SQLite
+   3.35.0+; masc already needs 3.37.0+ for its STRICT tables). *)
+let matched_once ~table ~match_param =
+  Printf.sprintf
+    "WITH f AS MATERIALIZED (SELECT rowid, bm25(%s) AS score FROM %s WHERE %s MATCH ?%d) "
+    table
+    table
+    table
+    match_param
+;;
+
 let search db ~claims ~filter compiled =
   let count = Array.length claims in
   let like_count = List.length compiled.short_terms in
@@ -206,23 +223,22 @@ let search db ~claims ~filter compiled =
       in
       let where_like = String.concat " OR " like_terms in
       let match_param = like_count + 1 in
+      let matched = matched_once ~table:"memory_search" ~match_param in
       Ok
         (match filter with
          | All_rows ->
            Printf.sprintf
-             "SELECT m.ordinal, f.score FROM memory_search AS m \
-              LEFT JOIN (SELECT rowid, bm25(memory_search) AS score FROM memory_search WHERE memory_search MATCH ?%d) AS f \
-              ON m.rowid = f.rowid \
+             "%sSELECT m.ordinal, f.score FROM memory_search AS m \
+              LEFT JOIN f ON m.rowid = f.rowid \
               WHERE (f.rowid IS NOT NULL OR %s)"
-             match_param
+             matched
              where_like
          | Excluding _ ->
            Printf.sprintf
-             "SELECT m.ordinal, f.score FROM memory_search AS m \
-              LEFT JOIN (SELECT rowid, bm25(memory_search) AS score FROM memory_search WHERE memory_search MATCH ?%d) AS f \
-              ON m.rowid = f.rowid \
+             "%sSELECT m.ordinal, f.score FROM memory_search AS m \
+              LEFT JOIN f ON m.rowid = f.rowid \
               WHERE (f.rowid IS NOT NULL OR %s) AND m.owner != ?%d"
-             match_param
+             matched
              where_like
              (match_param + 1))
   in
@@ -717,13 +733,11 @@ let query_persistent_db db ~query ~limit =
         let match_param = like_count + 1 in
         Ok
           (Printf.sprintf
-             "SELECT m.ordinal, m.memory_id, m.category, m.claim, f.score \
+             "%sSELECT m.ordinal, m.memory_id, m.category, m.claim, f.score \
               FROM keeper_memory_fts AS m \
-              LEFT JOIN (SELECT rowid, bm25(keeper_memory_fts) AS score \
-                         FROM keeper_memory_fts WHERE keeper_memory_fts MATCH ?%d) AS f \
-              ON m.rowid = f.rowid \
+              LEFT JOIN f ON m.rowid = f.rowid \
               WHERE (f.rowid IS NOT NULL OR %s)"
-             match_param
+             (matched_once ~table:"keeper_memory_fts" ~match_param)
              (String.concat " OR " like_terms))
     in
     with_statement db sql (fun stmt ->

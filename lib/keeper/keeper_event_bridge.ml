@@ -157,8 +157,11 @@ let emit_native_event_log (evt : Agent_core.Event_bus.event) (json : Yojson.Safe
 let caller_scope_fields = function
   | None -> [ "keeper_turn_id", `Null ]
   | Some scope ->
-    (match Keeper_turn_scope.keeper_turn_id scope with
-     | Ok keeper_turn_id -> [ "keeper_turn_id", `Int keeper_turn_id ]
+    (match Keeper_turn_scope.decode scope with
+     | Ok (Keeper_turn_scope.Turn { keeper_turn_id; keeper = _ }) ->
+       [ "keeper_turn_id", `Int keeper_turn_id ]
+     (* An event a Keeper caused outside a turn, such as its audit entry. *)
+     | Ok (Keeper_turn_scope.Actor _) -> [ "keeper_turn_id", `Null ]
      | Error detail ->
        Log.Server.error "keeper event bridge: %s; the row carries no keeper turn" detail;
        [ "keeper_turn_id", `Null ])
@@ -629,20 +632,37 @@ let event_agent_name (evt : Agent_core.Event_bus.event) =
   | Agent_core.Event_bus.InferenceTelemetry _ -> None
 ;;
 
-(* An event of a Keeper the engine runs is about that Keeper (RFC
-   keeper-events-reach-their-readers D1); any other agent's, or none's, is
-   about the workspace. When the access state cannot be trusted, the event is
-   treated as a Keeper's, so only that Keeper's readers can get it. *)
-let relay_about evt =
-  match event_agent_name evt with
-  | None -> Some Sse_about.Workspace
-  | Some agent_name ->
-    (match Runtime_account_access.engine_keeper_admission agent_name with
-     | Runtime_account_access.Registered_operator_keeper
-     | Runtime_account_access.Active_person_keeper _
-     | Runtime_account_access.Owner_disabled _
-     | Runtime_account_access.Authz_uncertain -> Keeper_event_topic.of_keeper_name agent_name
-     | Runtime_account_access.Unregistered_keeper -> Some Sse_about.Workspace)
+(* What a relayed event is about (RFC keeper-events-reach-their-readers D1).
+
+   Only [Keeper_turn_scope] scopes the bus, so a scoped event is the scope's
+   Keeper's, never the workspace's: a native turn names its agent
+   [agent_core-<runtime>], which no access rule knows. A scope that names no
+   Keeper, or does not decode, names no reader, so the event is not sent.
+
+   An unscoped event is about the Keeper the engine runs under its agent name,
+   or else about the workspace. When the access state cannot be trusted, the
+   event is treated as a Keeper's, so only that Keeper's readers can get it. *)
+let relay_about (evt : Agent_core.Event_bus.event) =
+  match evt.meta.caller_scope with
+  | Some scope ->
+    (match Keeper_turn_scope.decode scope with
+     | Ok (Keeper_turn_scope.Turn { keeper = Some keeper; keeper_turn_id = _ })
+     | Ok (Keeper_turn_scope.Actor keeper) -> Some (Sse_about.Keeper keeper)
+     (* [Keeper_turn_scope.create] logged the name. *)
+     | Ok (Keeper_turn_scope.Turn { keeper = None; keeper_turn_id = _ }) -> None
+     | Error detail ->
+       Log.Server.error "keeper event bridge: %s; the event is not sent" detail;
+       None)
+  | None ->
+    (match event_agent_name evt with
+     | None -> Some Sse_about.Workspace
+     | Some agent_name ->
+       (match Runtime_account_access.engine_keeper_admission agent_name with
+        | Runtime_account_access.Registered_operator_keeper
+        | Runtime_account_access.Active_person_keeper _
+        | Runtime_account_access.Owner_disabled _
+        | Runtime_account_access.Authz_uncertain -> Keeper_event_topic.of_keeper_name agent_name
+        | Runtime_account_access.Unregistered_keeper -> Some Sse_about.Workspace))
 ;;
 
 let prepare_pending_event evt =
@@ -987,4 +1007,5 @@ let start ~sw ~clock ~(config : Workspace.config) ~bus =
 module For_testing = struct
   let emit_native_event_log = emit_native_event_log
   let start_with_preparation_hook = start_impl
+  let relay_about = relay_about
 end

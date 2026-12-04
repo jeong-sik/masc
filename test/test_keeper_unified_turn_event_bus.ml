@@ -99,7 +99,7 @@ let test_record_fsm_tool_transitions_is_pure () =
 
 let test_drain_cancel_exchange () =
   let open EB.For_testing in
-  let scope = Scope.create ~keeper_turn_id:1 in
+  let scope = Scope.create ~keeper_turn_id:1 ~keeper_name:"keeper-a" in
   let t = EB.create ~keeper_name:"k" ~scope () in
   check
     bool
@@ -127,7 +127,7 @@ let test_drain_cancel_exchange () =
 
 let test_unsubscribe_closes_lifecycle_before_fiber_claims () =
   let open EB.For_testing in
-  let scope = Scope.create ~keeper_turn_id:1 in
+  let scope = Scope.create ~keeper_turn_id:1 ~keeper_name:"keeper-a" in
   let t = EB.create ~keeper_name:"k" ~scope () in
   (* Simulate [unsubscribe] running before a freshly-forked background fiber
      reaches [Atomic.compare_and_set]. The lifecycle must be [Closed] so the
@@ -148,7 +148,7 @@ let test_unsubscribe_closes_lifecycle_before_fiber_claims () =
 
 let test_state_pending_count_integrity_under_concurrent_updates () =
   let open EB.For_testing in
-  let scope = Scope.create ~keeper_turn_id:1 in
+  let scope = Scope.create ~keeper_turn_id:1 ~keeper_name:"keeper-a" in
   let t = EB.create ~keeper_name:"k" ~scope () in
   let n = 100 in
   let domains =
@@ -186,7 +186,7 @@ let test_turn_event_bus_uses_creation_bus_after_fallback_changes () =
   let captured_bus = Agent_core.Event_bus.create () in
   let later_bus = Agent_core.Event_bus.create () in
   Event_bus_slots.set_keeper captured_bus;
-  let scope = Scope.create ~keeper_turn_id:1 in
+  let scope = Scope.create ~keeper_turn_id:1 ~keeper_name:"keeper-a" in
   let t = EB.create ~keeper_name:"a" ~scope () in
   let unsubscribed = ref false in
   let unsubscribe_once () =
@@ -237,7 +237,7 @@ let test_turn_event_bus_prefers_injected_bus_over_fallback () =
   let injected_bus = Agent_core.Event_bus.create () in
   let fallback_bus = Agent_core.Event_bus.create () in
   Event_bus_slots.set_keeper fallback_bus;
-  let scope = Scope.create ~keeper_turn_id:1 in
+  let scope = Scope.create ~keeper_turn_id:1 ~keeper_name:"keeper-a" in
   let t = EB.create ~event_bus:injected_bus ~keeper_name:"a" ~scope () in
   Fun.protect
     ~finally:(fun () ->
@@ -257,7 +257,7 @@ let test_turn_event_bus_prefers_injected_bus_over_fallback () =
 
 let test_take_drain_cancel_clears_active_without_spin () =
   let open EB.For_testing in
-  let scope = Scope.create ~keeper_turn_id:1 in
+  let scope = Scope.create ~keeper_turn_id:1 ~keeper_name:"keeper-a" in
   let t = EB.create ~keeper_name:"k" ~scope () in
   set_drain_cancel t (Active (Obj.magic 42));
   (* The previous [unsubscribe] reconstructed [Active cc] as the CAS [seen]
@@ -287,7 +287,7 @@ let test_background_drain_continues_across_multiple_polls () =
   @@ fun () ->
   let bus = Agent_core.Event_bus.create () in
   Event_bus_slots.set_keeper bus;
-  let scope = Scope.create ~keeper_turn_id:1 in
+  let scope = Scope.create ~keeper_turn_id:1 ~keeper_name:"keeper-a" in
   let t = EB.create ~keeper_name:"a" ~scope () in
   let interval = Masc.Keeper_turn_helpers.turn_event_bus_drain_interval_sec () in
   let rec wait_for_event_count expected attempts =
@@ -325,8 +325,8 @@ let test_execution_scope_isolates_queue_tracker_and_fsm () =
      | None -> Unix.unsetenv "MASC_KEEPER_TRANSITION_LOG");
     Sys.remove path) (fun () ->
     let bus = Agent_core.Event_bus.create () in
-    let scope_a = Scope.create ~keeper_turn_id:1 in
-    let scope_b = Scope.create ~keeper_turn_id:1 in
+    let scope_a = Scope.create ~keeper_turn_id:1 ~keeper_name:"keeper-a" in
+    let scope_b = Scope.create ~keeper_turn_id:1 ~keeper_name:"keeper-a" in
     let published_a = Scope.bus bus ~scope:scope_a in
     let published_b = Scope.bus bus ~scope:scope_b in
     let a_counts = ref [] and b_counts = ref [] in
@@ -387,7 +387,7 @@ let test_concurrent_drains_preserve_tool_order_and_count () =
     ~sw
   @@ fun () ->
   let bus = Agent_core.Event_bus.create () in
-  let scope = Scope.create ~keeper_turn_id:1 in
+  let scope = Scope.create ~keeper_turn_id:1 ~keeper_name:"keeper-a" in
   let t = EB.create ~event_bus:bus ~keeper_name:"a" ~scope () in
   let scoped_bus = Scope.bus bus ~scope in
   Fun.protect
@@ -423,7 +423,7 @@ let test_background_drain_cancelled_switch_unsubscribe_does_not_deadlock () =
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env in
   let bus = Agent_core.Event_bus.create () in
-  let scope = Scope.create ~keeper_turn_id:99 in
+  let scope = Scope.create ~keeper_turn_id:99 ~keeper_name:"keeper-a" in
   let t = EB.create ~event_bus:bus ~keeper_name:"cancelled-sw" ~scope () in
   let failed_sw = ref None in
   (try

@@ -114,8 +114,7 @@ let test_round_trip_well_known () =
 
 let test_of_wire_unknown_returns_none () =
   (* Unknown integer codes must return [None] rather than collapsing to
-     [Internal_error]. Callers rely on this to detect contract drift —
-     the same rationale as [Auth_error_kind.of_string]. *)
+     [Internal_error]. Callers rely on this to detect contract drift. *)
   let unknowns = [ 0; -1; -32100; -31999; -32500; 200 ] in
   List.iter
     (fun code ->

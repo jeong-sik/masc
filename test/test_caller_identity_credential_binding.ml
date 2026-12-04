@@ -11,8 +11,8 @@
       .masc/agents/dashboard.json                    absent
       .masc/agents/dashboard-admin-deft-cobra.json   present
       Workspace.resolve_agent_name "dashboard"    -> "dashboard-admin-deft-cobra"
-      Auth.verify_token ~agent_name:"dashboard"                  -> Ok
-      Auth.verify_token ~agent_name:"dashboard-admin-deft-cobra" -> Error
+      token check for "dashboard"                    -> Ok
+      token check for "dashboard-admin-deft-cobra"   -> Error
                                         (InvalidToken "Token mismatch")
 
     The alias is a display-layer prefix scan over a directory listing; it was

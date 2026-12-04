@@ -1,7 +1,7 @@
 (* Auth-boundary canary for official-client hosts (#39314).
 
-   A Keeper's raw bearer sits at [Auth.raw_token_file], which is
-   <base_path>/.masc/auth/<agent>.token, mode 0600. Official clients run as
+   MASC's private auth files sit under <base_path>/.masc/auth/, mode 0600.
+   Official clients run as
    host processes under the server's own uid, so the file mode does not keep
    them out. What keeps a host out is what MASC hands it: the cwd it starts
    in, the built-in tools it may use, the permission profile or rules it runs
@@ -67,8 +67,8 @@ let with_canary f =
     (fun () ->
        let runtime_root = Common.masc_dir_from_base_path ~base_path:base in
        Unix.mkdir runtime_root 0o700;
-       let token = Auth.raw_token_file base "canary" in
-       let auth_dir = Filename.dirname token in
+       let auth_dir = Filename.concat runtime_root "auth" in
+       let token = Filename.concat auth_dir "canary.token" in
        Unix.mkdir auth_dir 0o700;
        write_file ~mode:0o600 token
          (Printf.sprintf "masc-auth-canary-%08x%08x" (Random.bits ()) (Random.bits ()));

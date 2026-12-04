@@ -144,18 +144,50 @@ for (const width of [4, 8]) {
     assert.equal(result.timelineComplete, true)
   })
 
-  test('reads an event listed twice once and reports the list as partial' + bits, () => {
-    const result = song(width, {}, w => {
+  test('stops a list at a member another list already holds' + bits, () => {
+    // An event named twice: the list stops there, before the event after it.
+    const events = song(width, {}, w => {
       w.a.put(uint(1))
       let once
       w.track('MAudioTrackEvent', 'Twice', [
         () => { once = w.audio(0, second, 0, () => w.clip('C', 'c.wav')) },
         () => w.a.ref(once),
+        () => w.audio(960, second, 0, () => w.clip('D', 'd.wav')),
       ])
     })
-    assert.deepEqual(result.tracks[0].events.map(e => e.clip.file), ['c.wav'])
-    assert.equal(result.trackListComplete, true)
-    assert.equal(result.timelineComplete, false)
+    assert.deepEqual(events.tracks[0].events.map(e => e.clip.file), ['c.wav'])
+    assert.equal(events.trackListComplete, true)
+    assert.equal(events.timelineComplete, false)
+    // A track named twice in the track list: the tracks after it are not listed.
+    const tracks = song(width, {}, w => {
+      w.a.put(uint(3))
+      const first = w.track('MAudioTrackEvent', 'First', [])
+      w.a.ref(first)
+      w.track('MAudioTrackEvent', 'Last', [])
+    })
+    assert.deepEqual(tracks.tracks.map(t => t.name), ['First'])
+    assert.equal(tracks.trackListComplete, false)
+    // A clip whose hit points name one of another clip's cannot be read.
+    const hits = song(width, {}, w => {
+      w.a.put(uint(1))
+      let hit
+      w.track('MAudioTrackEvent', 'Hits', [
+        () => w.audio(0, second, 0, () => w.a.object('PAudioClip', () => {
+          w.a.put(string('A'), uint(10), float(1 / 48000), uint(1))
+          hit = w.a.object('MHitPointEvent', () => w.a.put(Buffer.alloc(26)))
+          w.a.object('FNPath', () => w.a.put(string('a.wav'), Buffer.from('WAVE'), string('wav'), string('wav'),
+            string('Wave File'), uint(2), uint(0, 2), string('/Audio/')))
+        })),
+        () => w.audio(960, second, 0, () => w.a.object('PAudioClip', () => {
+          w.a.put(string('B'), uint(10), float(1 / 48000), uint(1))
+          w.a.ref(hit)
+          w.a.object('FNPath', () => w.a.put(string('b.wav'), Buffer.from('WAVE'), string('wav'), string('wav'),
+            string('Wave File'), uint(2), uint(0, 2), string('/Audio/')))
+        })),
+      ])
+    })
+    assert.deepEqual(hits.tracks[0].events.map(e => e.clip.file), ['a.wav'])
+    assert.equal(hits.timelineComplete, false)
   })
 
   test('reads markers, ranges, shared MIDI parts and audio parts' + bits, () => {
@@ -271,7 +303,7 @@ for (const width of [4, 8]) {
     assert.equal(result.timelineComplete, false)
   })
 
-  test('reads a shared clip or class once, even when it cannot be read' + bits, () => {
+  test('reads a shared object or list member once, even when it cannot be read' + bits, () => {
     // Every reference to one object must cost about as much as reading the
     // reference, however large the object or its class name. Count the
     // archive numbers the reader decodes rather than time it.
@@ -306,6 +338,30 @@ for (const width of [4, 8]) {
       }, bytes)
       assert.deepEqual(brokenClip.tracks[0].events, [])
       assert.equal(brokenClip.timelineComplete, false)
+      // Track nodes whose list bodies overlap: each of `lists` names its own
+      // node, and every node's events run on into one shared tail.
+      const readsBefore = reads, own = []
+      const lists = 200, tail = 200, overlapping = song(width, {}, w => {
+        const a = w.a, word = n => uint(n, width), highBit = 1n << BigInt(width * 8 - 1)
+        const nodes = []
+        w.a.put(uint(1 + lists))
+        w.track('MAudioTrackEvent', 'Holder', [() => a.object('MBlob', () => {
+          const declared = name => BigInt(a.bytes.indexOf(Buffer.concat([Buffer.alloc(width, 255), string(name), uint(0, 2)])))
+          const node = word(highBit | declared('MListNode')), blob = word(highBit | declared('MBlob'))
+          const frame = 6 * width + 14, base = a.bytes.length, shared = base + lists * frame, end = shared + tail * 2 * width
+          for (let j = 0; j < lists; j++) {
+            const at = base + j * frame
+            nodes.push(at + width)
+            a.put(node, word(end - at - 2 * width), string('F'), uint(0), word(w.conductor.tempo), word(w.conductor.signatures),
+              uint(1 + tail), blob, word(shared - at - frame))
+          }
+          for (let i = 0; i < tail; i++) a.put(blob, word(0))
+        })])
+        for (const at of nodes) a.object('MAudioTrackEvent', () => { a.put(Buffer.alloc(26)); a.ref(at) })
+      }, own)
+      assert.equal(overlapping.tracks.length, 1 + lists)
+      assert.equal(overlapping.timelineComplete, false)
+      assert.ok(reads - readsBefore < own[0].length, `${reads - readsBefore} numbers decoded from ${own[0].length} bytes of overlapping lists`)
       const size = bytes.reduce((sum, b) => sum + b.length, 0)
       assert.ok(reads < size, `${reads} numbers decoded from ${size} bytes`)
     } finally { Reader.prototype.number = number }

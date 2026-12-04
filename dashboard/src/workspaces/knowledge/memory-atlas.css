@@ -93,7 +93,9 @@
   background: color-mix(in oklch, var(--atlas-lilac) 7%, transparent);
 }
 
-.mg-replacement-endpoint:is(:hover, :focus-visible) { border-color: var(--atlas-lilac); }
+button.mg-replacement-endpoint:is(:hover, :focus-visible) { border-color: var(--atlas-lilac); }
+.mg-replacement-endpoint--retired { cursor: inherit; }
+.mg-replacement-endpoint--retired span { color: var(--fg-2); }
 .mg-replacement-endpoint span { color: var(--atlas-lilac); font-size: 0.75rem; }
 .mg-replacement-endpoint strong { overflow-wrap: anywhere; font-size: clamp(0.88rem, 1.55cqi, 1.12rem); line-height: 1.4; font-weight: 620; }
 

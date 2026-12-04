@@ -3844,6 +3844,92 @@ let test_world_diff_uses_event_time_classification_and_scope () =
       (json_int_exn "missing_evidence" full_history))
 ;;
 
+let test_world_diff_retains_public_replacements () =
+  with_temp_workspace (fun config ->
+    let base_path = config.Workspace.base_path in
+    let now = 1_760_000_000.0 in
+    let require = function
+      | Ok value -> value
+      | Error error -> Alcotest.fail (World_memory_store.error_to_string error)
+    in
+    let upsert ~at ~id ~scope claim =
+      World_memory_store.upsert_fact ~base_path ~now:at ~actor:"alpha"
+        ~fact_id:id ~claim ~scope ~category:Keeper_memory_os_types.Fact ~facets:[]
+        ~provenance:(Proposed_by { keeper_id = "alpha"; source_fact_ids = [] })
+        ~lifecycle:Working
+      |> require
+    in
+    let old_id = "wf-retired" and next_id = "wf-successor" in
+    let old_text = "First public observation" and next_text = "Corrected public observation" in
+    let replaced_at = now -. 20. in
+    ignore (upsert ~at:(now -. 40.) ~id:old_id ~scope:"workspace" old_text);
+    ignore (upsert ~at:(now -. 35.) ~id:next_id ~scope:"workspace" next_text);
+    ignore
+      (World_memory_store.supersede_fact ~base_path ~now:replaced_at ~actor:"alpha"
+         ~old_fact_id:old_id ~new_fact_id:next_id ~reason:"raw reason stays out of the diff"
+       |> require);
+    let world_data () =
+      Memory_api.world_json ~now ~config ()
+      |> ok_or_fail "current World Memory"
+      |> json_member_exn "data"
+    in
+    let latest_world_rev data =
+      json_member_exn "recent_batches" data |> json_int_exn "last_committed_seq"
+    in
+    let read range =
+      Memory_api.diff_json ~now ~config ~scope:Scope_world ~range ()
+      |> ok_or_fail "public replacement history"
+      |> json_member_exn "data"
+    in
+    let revision_rows data = json_list_exn "revisions" data in
+    let replacement_rows data =
+      revision_rows data
+      |> List.filter_map (function
+        | `Assoc fields as row -> Option.map (fun replacement -> row, replacement) (List.assoc_opt "replacement" fields)
+        | _ -> None)
+    in
+    let world = world_data () in
+    let claims = json_list_exn "claims" world |> List.map (json_string_exn "claim_id") in
+    Alcotest.(check (list string)) "map admits only active successor" [next_id] claims;
+    Alcotest.(check int) "retired predecessor has no active edge" 0
+      (List.length (json_list_exn "edges" world));
+    let period = read (Range_window Window_24h) in
+    let row, replacement =
+      match replacement_rows period with
+      | [pair] -> pair
+      | _ -> Alcotest.fail "expected one typed replacement for the atomic store operation"
+    in
+    let seq = json_int_exn "rev" row in
+    Alcotest.(check string) "revision is the recorded edge" "edge_added" (json_string_exn "op" row);
+    Alcotest.(check string) "edge records the replacement date" "2025-10-09T08:53:00Z"
+      (json_string_exn "recorded_at" row);
+    let endpoint field id claim =
+      let entry = json_member_exn field replacement in
+      Alcotest.(check string) (field ^ " id") id (json_string_exn "fact_id" entry);
+      Alcotest.(check string) (field ^ " claim") claim (json_string_exn "claim" entry)
+    in
+    endpoint "predecessor" old_id old_text;
+    endpoint "successor" next_id next_text;
+    let exact_range = Memory_api.Range_revs { from_rev = seq; to_rev = Some seq } in
+    let exact = read exact_range in
+    Alcotest.(check (list string)) "exact and period project the same edge"
+      [Yojson.Safe.to_string row]
+      (List.map (fun (row, _) -> Yojson.Safe.to_string row) (replacement_rows exact));
+    Alcotest.(check int) "exact diff carries its snapshot cursor, independent of range"
+      (latest_world_rev world) (json_int_exn "observed_rev" exact);
+    Alcotest.(check bool) "the exact edge projection omits raw prose" false
+      (contains_substr ~needle:"raw reason stays out of the diff" (Yojson.Safe.to_string exact));
+
+    let revoked = upsert ~at:(now -. 10.) ~id:next_id ~scope:"keeper:alpha" "Private correction" in
+    let later_exact = read exact_range in
+    Alcotest.(check int) "old exact range now observes the revocation"
+      revoked.updated_seq (json_int_exn "observed_rev" later_exact);
+    Alcotest.(check int) "exact range discloses no previously public edge" 0
+      (List.length (revision_rows later_exact));
+    Alcotest.(check int) "period contains no typed replacement after revocation" 0
+      (List.length (replacement_rows (read (Range_window Window_24h)))))
+;;
+
 let test_world_diff_tracks_retrieval_changes () =
   with_temp_workspace (fun config ->
     let module Current = Keeper_memory_os_current in
@@ -4517,6 +4603,8 @@ let () =
         ; Alcotest.test_case "Track A4 human-readable claim text in world diff" `Quick test_track_a_memory_diff_human_claim_text
         ; Alcotest.test_case "World diff counts event-time facts with typed scope" `Quick
             test_world_diff_uses_event_time_classification_and_scope
+        ; Alcotest.test_case "World diff retains public replacement history" `Quick
+            test_world_diff_retains_public_replacements
         ; Alcotest.test_case "World diff heat follows clock and file changes" `Quick
             test_world_diff_tracks_retrieval_changes
         ; Alcotest.test_case "World_memory_store MVCC + keeper Memory OS internals + program_absorption" `Quick

@@ -767,6 +767,7 @@ export interface WorldMemoryViewModel {
   readonly conflictsCount: number
   readonly excludedCount: number
   readonly worldMvcc: WorldMvccSummary | null
+  readonly observedRev?: number
   readonly claims: readonly WorldClaimRow[]
   readonly activeConflicts: readonly MemoryConflictRow[]
   readonly briefing: {
@@ -791,6 +792,9 @@ export function decodeWorldMemory(raw: unknown): Result<WorldMemoryViewModel, st
 
   const sourceKind = raw.source === 'world_memory_db' ? 'world_memory_db' : 'legacy_ledger'
   const inv = isRecord(raw.inventory) ? raw.inventory : {}
+  const recent = isRecord(raw.recent_batches) ? raw.recent_batches : null
+  const observedRev = sourceKind === 'world_memory_db' && ledgerState === 'available' && recent?.status === 'available'
+    ? asSafeInt(recent.last_committed_seq) : null
 
   let worldMvcc: WorldMvccSummary | null = null
   if (isRecord(raw.world_mvcc)) {
@@ -895,6 +899,7 @@ export function decodeWorldMemory(raw: unknown): Result<WorldMemoryViewModel, st
     conflictsCount: asSafeInt(inv.conflicts_count) ?? activeConflicts.length,
     excludedCount: asSafeInt(inv.excluded_count) ?? 0,
     worldMvcc,
+    ...(observedRev !== null && observedRev >= 0 && { observedRev }),
     claims,
     activeConflicts,
     briefing: {
@@ -946,9 +951,17 @@ export function decodeWorkspaceInventoryFallback(raw: unknown): Result<WorldMemo
   })
 }
 
+type PublicReplacementEndpoint = { readonly factId: string; readonly claim: string }
+
+export interface PublicReplacement {
+  readonly predecessor: PublicReplacementEndpoint
+  readonly successor: PublicReplacementEndpoint
+}
+
 export interface WorldDiffViewModel {
   readonly window: string | null
   readonly sourceKind?: 'world_memory_db'
+  readonly observedRev?: number
   readonly rangeStartSec?: number | null
   readonly rangeEndSec?: number | null
   readonly historyCoverage?: {
@@ -977,6 +990,7 @@ export interface WorldDiffViewModel {
     readonly factId: string
     readonly recordedAt: string
     readonly op: string
+    readonly replacement?: PublicReplacement
   }[]
   readonly added: readonly unknown[]
   readonly updated: readonly unknown[]
@@ -995,6 +1009,21 @@ export function buildWorldMemoryDiffUrl(win: TimeWindow): string {
   return `/api/v1/memory/diff?${params.toString()}`
 }
 
+function decodePublicReplacement(raw: unknown, successorId: string): PublicReplacement | null {
+  if (!isRecord(raw)) return null
+  const endpoint = (value: unknown): PublicReplacementEndpoint | null => {
+    if (!isRecord(value)) return null
+    const factId = asNonEmptyString(value.fact_id)
+    const claim = typeof value.claim === 'string' && value.claim.trim() ? value.claim : null
+    return factId && claim ? { factId, claim } : null
+  }
+  const predecessor = endpoint(raw.predecessor)
+  const successor = endpoint(raw.successor)
+  return predecessor && successor && successor.factId === successorId && predecessor.factId !== successorId
+    ? { predecessor, successor }
+    : null
+}
+
 export function decodeWorldDiff(raw: unknown): Result<WorldDiffViewModel, string> {
   if (!isRecord(raw)) return err('World Diff 응답이 JSON 객체가 아닙니다.')
   const range = isRecord(raw.range) ? raw.range : {}
@@ -1003,21 +1032,29 @@ export function decodeWorldDiff(raw: unknown): Result<WorldDiffViewModel, string
   const history = isRecord(raw.history) ? raw.history : null
   const unparseable = asSafeInt(raw.unparseable_timestamps)
   const undated = unparseable !== null && unparseable >= 0 ? unparseable : undefined
+  const observedRev = raw.source === 'world_memory_db' ? asSafeInt(raw.observed_rev) : null
   const revisionsRaw = Array.isArray(raw.revisions) ? raw.revisions : []
   const revisions: WorldDiffViewModel['revisions'][number][] = []
   for (const r of revisionsRaw) {
     if (!isRecord(r)) continue
+    const rev = asSafeInt(r.rev) ?? 0
+    const factId = asString(r.fact_id, '')
+    const op = asString(r.op, '')
+    const replacement = observedRev !== null && rev > 0 && rev <= observedRev && op === 'edge_added'
+      ? decodePublicReplacement(r.replacement, factId) : null
     revisions.push({
-      rev: asSafeInt(r.rev) ?? 0,
+      rev,
       batchId: asString(r.batch_id, ''),
-      factId: asString(r.fact_id, ''),
+      factId,
       recordedAt: asString(r.recorded_at, ''),
-      op: asString(r.op, ''),
+      op,
+      ...(replacement && { replacement }),
     })
   }
   return ok({
     window: asNonEmptyString(range.window),
     ...(raw.source === 'world_memory_db' && { sourceKind: 'world_memory_db' }),
+    ...(observedRev !== null && observedRev >= 0 && { observedRev }),
     rangeStartSec: asFiniteNumber(range.from_unix),
     rangeEndSec: asFiniteNumber(range.to_unix),
     ...((history || undated !== undefined) && {

@@ -39,7 +39,7 @@ let source_clock_of_event = function
 module StringSet = Set_util.StringSet
 
 let schema_version = 1
-let manifest_file_suffix = ".jsonl"
+let manifest_file_suffix = Keeper_log_rotation.jsonl_suffix
 
 
 let safe_segment value =

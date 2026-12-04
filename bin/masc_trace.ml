@@ -49,15 +49,12 @@ let turn_fsm_transition_detail json =
          Keeper_transition_audit_types.turn_fsm_transition_of_json
   | _ -> None
 
-let decision_string_field json key =
-  Yojson.Safe.Util.member "decision" json |> fun decision ->
-  string_field decision key
-
 let masc_root ~base_path = Config_dir_resolver.masc_root ~base_path
 
 let runtime_manifests_dir ~base_path ~keeper =
   List.fold_left Filename.concat (masc_root ~base_path)
-    [ "keepers"; keeper; "runtime-manifests" ]
+    [ Common.keepers_runtime_dirname; keeper;
+      Common.keeper_runtime_store_dirname Common.Keeper_runtime_manifests ]
 
 let logs_dir ~base_path =
   Filename.concat (masc_root ~base_path) Common.logs_dirname
@@ -120,49 +117,26 @@ let dump_receipts ~base_path ~keeper ~turn_id =
     ~empty_message:(Printf.sprintf "[masc-trace] no receipt found for keeper=%s turn_id=%d"
                       keeper turn_id)
 
-(** Scan [.masc/keepers/<keeper>/runtime-manifests/<trace_id>.jsonl]
-    for manifest rows matching [keeper_turn_id].  This is the causal
-    chain source: phase gate, runtime routing, provider attempts, context
-    checkpoints, receipts, and terminal outcome. *)
+(** Read the current and retained segments of each runtime trace. *)
 let dump_runtime_manifests ~base_path ~keeper ~turn_id =
   let dir = runtime_manifests_dir ~base_path ~keeper in
-  if not (Sys.file_exists dir) then
-    Printf.eprintf "[masc-trace] no runtime-manifests dir: %s\n" dir
-  else
-    let files =
-      Sys.readdir dir
-      |> Array.to_list
-      |> List.filter (fun f -> Filename.check_suffix f ".jsonl")
-      |> List.sort String.compare
-    in
-    let matches =
-      List.concat_map
-        (fun f ->
-          let path = Filename.concat dir f in
-          read_lines path
-          |> List.filter_map (fun line ->
-                 try
-                   let json = Yojson.Safe.from_string line in
-                   let keeper_match =
-                     string_field json "keeper_name" = Some keeper
-                   in
-                   let turn_match =
-                     int_field json "keeper_turn_id" = Some turn_id
-                   in
-                   if keeper_match && turn_match then Some (f, json)
-                   else None
-                 with exn ->
-                   Printf.eprintf
-                     "[masc-trace] warning: skipping malformed line in %s: %s\n"
-                     f (Printexc.to_string exn);
-                   None))
-        files
-    in
-    if matches = [] then
-      Printf.eprintf
-        "[masc-trace] no runtime manifest found for keeper=%s turn_id=%d\n"
-        keeper turn_id
-    else
+  let matches json =
+    string_field json "keeper_name" = Some keeper
+    && int_field json "keeper_turn_id" = Some turn_id
+  in
+  let warn ~path detail =
+    Printf.eprintf "[masc-trace] incomplete evidence in %s: %s\n" path detail
+  in
+  match Masc_trace_manifests.read ~dir ~matches ~warn with
+  | Error detail ->
+    Printf.eprintf "[masc-trace] incomplete manifest evidence: %s\n" detail;
+    false
+  | Ok { rows = []; complete } ->
+    if complete then
+      Printf.eprintf "[masc-trace] no runtime manifest found for keeper=%s turn_id=%d\n"
+        keeper turn_id;
+    complete
+  | Ok { rows = matches; complete } ->
       let json_rows = List.map snd matches in
       let count_event event =
         json_rows
@@ -191,7 +165,7 @@ let dump_runtime_manifests ~base_path ~keeper ~turn_id =
         match
           event_bus_rows
           |> List.filter_map (fun json ->
-               decision_string_field json "correlation_id")
+               nested_string_field json "decision" "correlation_id")
         with
         | first :: _ -> first
         | [] -> "-"
@@ -200,7 +174,7 @@ let dump_runtime_manifests ~base_path ~keeper ~turn_id =
         "=== turn identity === keeper=%s keeper_turn_id=%d manifest_rows=%d \
          max_agent_core_turn_count=%s runtime_completed=%d runtime_failed=%d provider_lanes=%d \
          checkpoints_saved=%d receipts_appended=%d turn_finished=%d \
-         event_bus=%d correlation_id=%s\n"
+         event_bus=%d correlation_id=%s%s\n"
         keeper turn_id (List.length matches)
         (match max_agent_core_turn_count with
          | None -> "-"
@@ -212,7 +186,7 @@ let dump_runtime_manifests ~base_path ~keeper ~turn_id =
         (count_event "receipt_appended")
         (count_event "turn_finished")
         (List.length event_bus_rows)
-        event_bus_correlation;
+        event_bus_correlation (if complete then "" else " scan_complete=false");
       List.iter
         (fun (f, json) ->
           let ts = Option.value (string_field json "ts") ~default:"-" in
@@ -229,7 +203,8 @@ let dump_runtime_manifests ~base_path ~keeper ~turn_id =
           Printf.printf
             "%s [manifest %s] event=%s status=%s runtime=%s decision=%s\n"
             ts f event status runtime decision)
-        matches
+        matches;
+      complete
 
 (** Scan [.masc/logs/system_log_*.jsonl] for typed FSM transition details
     matching the given [(keeper, turn_id)]. *)
@@ -384,10 +359,10 @@ let () =
       match int_of_string_opt turn_id_str with
       | Some turn_id ->
           let receipts_complete = dump_receipts ~base_path ~keeper ~turn_id in
-          dump_runtime_manifests ~base_path ~keeper ~turn_id;
+          let manifests_complete = dump_runtime_manifests ~base_path ~keeper ~turn_id in
           dump_fsm_transitions ~base_path ~keeper ~turn_id;
           let tools_complete = dump_tool_calls ~base_path ~keeper ~turn_id in
-          if not (receipts_complete && tools_complete) then exit 1
+          if not (receipts_complete && manifests_complete && tools_complete) then exit 1
       | None ->
           prerr_endline "turn_id must be an integer";
           usage_and_exit ())

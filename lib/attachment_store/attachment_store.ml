@@ -2187,6 +2187,44 @@ let remove_temp_quietly path =
   | Sys_error _ | Unix.Unix_error _ -> ()
 ;;
 
+(* The converter creates its output itself. Keep both paths below a private
+   directory even if the subprocess uses a more permissive file mode. *)
+let transform_raster_bytes ~blocking ~raw_bytes ~max_px ~src_raster ~out_raster =
+  let ext raster = extension_of_mime (supported_mime_of_raster raster) in
+  let protected_io f =
+    let run () = blocking.run_blocking f in
+    if Eio_guard.is_eio_fiber () then Eio.Cancel.protect run else run ()
+  in
+  try
+    let dir = protected_io (fun () -> Filename.temp_dir ~perms:0o700 "masc_raster_" "") in
+    let in_file = Filename.concat dir ("src" ^ ext src_raster) in
+    let out_file = Filename.concat dir ("view" ^ ext out_raster) in
+    Fun.protect ~finally:(fun () -> protected_io (fun () -> Fs_compat.remove_tree dir))
+      (fun () ->
+        blocking.run_blocking (fun () -> Out_channel.with_open_bin in_file (fun oc ->
+          output_string oc raw_bytes));
+        run_transform_argv ~blocking ~in_file ~out_file ~max_px ~src_raster ~out_raster)
+  with
+  | Sys_error detail -> Error detail
+  | Unix.Unix_error (code, fn, _) -> Error (fn ^ ": " ^ Unix.error_message code)
+;;
+
+let private_png_thumbnail ?(blocking = inline_blocking) ~max_px ~bytes () =
+  if max_px <= 0 then Error (Invalid_max_px max_px)
+  else
+    let mime = Option.map mime_to_string (sniff_mime bytes) in
+    match Option.bind mime raster_mime_of_string with
+    | None -> Error (Not_an_image (Option.value mime ~default:"application/octet-stream"))
+    | Some src_raster ->
+      let px = quantize_thumb_px max_px in
+      match src_raster, detect_image_dimensions bytes with
+      | R_png, Some (w, h) when w > 0 && h > 0 && max w h <= px -> Ok bytes
+      | (R_png | R_jpeg | R_webp | R_gif), _ ->
+        transform_raster_bytes ~blocking ~raw_bytes:bytes ~max_px:(Some px)
+          ~src_raster ~out_raster:R_png
+        |> Result.map snd |> Result.map_error (fun detail -> Transform_failed detail)
+;;
+
 let run_ffmpeg_poster_argv ~blocking ~input_demuxer ~in_file ~out_file ~max_px =
   blocking.run_blocking (fun () ->
     try remove_file_if_exists out_file with Unix.Unix_error _ -> ());
@@ -2366,33 +2404,8 @@ let get_image_derivative
          in
          let cache_path = thumb_path t ~sha256:meta.sha256 ~variant_key ~ext:out_ext in
          let generate () =
-           let src_ext = extension_of_mime (supported_mime_of_raster src_raster) in
-           let in_file, out_file =
-             blocking.run_blocking (fun () ->
-               let in_file, in_oc =
-                 Filename.open_temp_file ~mode:[ Open_binary ] "masc_att_in_" src_ext
-               in
-               Fun.protect
-                 ~finally:(fun () -> close_out_noerr in_oc)
-                 (fun () -> output_string in_oc raw_bytes);
-               let out_file = Filename.temp_file "masc_att_out_" out_ext in
-               in_file, out_file)
-           in
-           let res =
-             Fun.protect
-               ~finally:(fun () ->
-                 blocking.run_blocking (fun () ->
-                   (try Sys.remove in_file with Sys_error _ | Unix.Unix_error _ -> ());
-                   (try Sys.remove out_file with Sys_error _ | Unix.Unix_error _ -> ())))
-               (fun () ->
-                 run_transform_argv
-                   ~blocking
-                   ~in_file
-                   ~out_file
-                   ~max_px:quantized_px
-                   ~src_raster
-                   ~out_raster)
-           in
+           let res = transform_raster_bytes ~blocking ~raw_bytes ~max_px:quantized_px
+               ~src_raster ~out_raster in
            match res with
            | Error detail -> Error (Transform_failed detail)
            | Ok (actual_mime, out_bytes) ->

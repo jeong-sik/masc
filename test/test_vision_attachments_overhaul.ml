@@ -495,9 +495,9 @@ supports-image-input = true
   let postcard_claim = "I wrapped the brass lantern in cobalt-blue paper." in
   let read_claim () = Ok postcard_claim in
   let reserve_dispatch () = Ok () in
-  let postcard ?(authority = Keeper_generate_image.Operator) ?(candidates = [endpoint_target])
+  let postcard ?scene ?check_inputs ?(authority = Keeper_generate_image.Operator) ?(candidates = [endpoint_target])
       ?(reserve_dispatch = reserve_dispatch) ?(read_claim = read_claim) generate_endpoint =
-    Keeper_generate_image.render_postcard ~authority ~base_path:base_dir ~keeper:meta.name
+    Keeper_generate_image.render_postcard ?scene ?check_inputs ~authority ~base_path:base_dir ~keeper:meta.name
       ~reserve_dispatch ~read_claim ~candidates ~generate_endpoint
       ~clock:(Eio.Stdenv.clock env) ~net:(Eio.Stdenv.net env) ()
   in
@@ -517,6 +517,42 @@ supports-image-input = true
      check string "postcard MIME comes from the bytes" "image/png" mime;
      check string "original image returned by value" png bytes
    | Error _ -> fail "private postcard generation failed");
+  (* The model receives semantic memory content for each new scene. *)
+  let seen = ref [] in
+  let scene_endpoint ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ req =
+    seen := req.Llm_provider.Image_gen.prompt :: !seen;
+    check (option string) "landscape request" (Some "16:9") req.aspect_ratio;
+    Ok { Llm_provider.Image_gen.images =
+           [{ mime_type = Some "image/png"; data_bytes = Some png; remote_url = None; revised_prompt = None }];
+         ignored_options = [] }
+  in
+  let later_claim = "The flooded observatory reopened under a roof of blue glass." in
+  let evening = "2026-12-03T23:59:59.750+09:00" and morning = "2026-12-04T08:15:11.231+09:00" in
+  let paint scene at memory =
+    let claim = Yojson.Safe.to_string (`Assoc ["local_time", `String at; "memories", `List [`String memory]]) in
+    let check_inputs identity _equipment =
+      check (list string) "provider model was bound before dispatch"
+        [rt_openai.id; rt_openai.provider.id; rt_openai.model.api_name] identity;
+      Ok () in
+    match postcard ~scene ~check_inputs ~read_claim:(fun () -> Ok claim) scene_endpoint with
+    | Ok (mime, image) -> check string "scene MIME" "image/png" mime; check string "scene bytes" png image
+    | Error _ -> fail "scene dispatch failed"
+  in
+  paint Keeper_portrait_scene.Chapel evening postcard_claim;
+  paint Keeper_portrait_scene.Chapel morning postcard_claim;
+  paint Keeper_portrait_scene.Chapel morning later_claim;
+  paint Keeper_portrait_scene.Eclipse morning later_claim;
+  (match !seen with
+   | [eclipse; later; next_day; first] ->
+     check bool "evening reaches the configured model" true (String_util.contains_substring first evening);
+     check bool "another day's interpretation uses its morning" true (String_util.contains_substring next_day morning);
+     check bool "the next day retains the same memory" true (String_util.contains_substring next_day postcard_claim);
+     check bool "the next day produces a different model request" false (String.equal next_day first);
+     check bool "new memory entered the scene prompt" true (String_util.contains_substring later later_claim);
+     check bool "original memory entered the first prompt" true (String_util.contains_substring first postcard_claim);
+     check bool "previous memory no longer sent" false (String_util.contains_substring later postcard_claim);
+     check bool "same memory gives the model a different scene brief" false (String.equal eclipse later)
+   | _ -> fail "each scene must reach its bound model exactly once");
   check bool "postcard bytes stay out of shared chat attachments" false
     (Sys.file_exists (Attachment_store.root_dir (Attachment_store.create ~base_path:base_dir)));
   check bool "truncated image is rejected before it can be saved" true

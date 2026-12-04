@@ -1,7 +1,8 @@
 module Sql = Keeper_sqlite_observation_io
 
-type t = { root : string; directory : string; database : string; memory_id : string }
-type error = Invalid_id | Missing_version | Store_failure
+type collection = Postcards | Scenes
+type t = { root : string; directory : string; database : string; memory_id : string; collection : collection }
+type error = Invalid_id | Missing_version | Scene_retired | Store_failure
 type inventory = { selected_version_id : string option; versions : string list }
 type 'a generation = Available of 'a | Completed of inventory | Outcome_unknown
 
@@ -12,12 +13,25 @@ let empty = { selected_version_id = None; versions = [] }
 
 let dirname = "memory-postcards"
 
+let media_scope ~base_path ~keeper ~collection ~memory_id =
+  let root = Common.masc_dir_from_base_path ~base_path in
+  let name = match collection with Postcards -> dirname | Scenes -> "memory-scenes" in
+  let directory = Filename.concat (Filename.concat root name) keeper in
+  { root; directory; database = Filename.concat directory "editions.sqlite3"; memory_id; collection }
+
 let scope ~base_path ~keeper ~memory_id =
   if Keeper_config.validate_name keeper && Keeper_memory_os_types.is_memory_id memory_id
-  then
-    let root = Common.masc_dir_from_base_path ~base_path in
-    let directory = Filename.concat (Filename.concat root dirname) keeper in
-    Ok { root; directory; database = Filename.concat directory "editions.sqlite3"; memory_id }
+  then Ok (media_scope ~base_path ~keeper ~collection:Postcards ~memory_id)
+  else Error Invalid_id
+
+let is_scene_revision revision =
+  String.length revision = 64 &&
+  String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) revision
+
+let scene_scope ~base_path ~keeper ~revision =
+  if Keeper_config.validate_name keeper && is_scene_revision revision then
+    let scope = media_scope ~base_path ~keeper ~collection:Scenes ~memory_id:revision in
+    Ok (scope, Uuidm.(to_string (v5 ns_url revision)))
   else Error Invalid_id
 
 let is_version_id text =
@@ -44,13 +58,14 @@ let write db sql values =
   statement db sql values (fun stmt -> Sql.done_ ~error db stmt ~operation:"write postcard")
 
 let rows scope db =
-  let sql = {|SELECT v.version, s.version IS NOT NULL
+  let sql = {|SELECT v.version, s.version IS NOT NULL, length(v.image)
               FROM versions v LEFT JOIN selection s
               ON s.memory = v.memory AND s.version = v.version
               WHERE v.memory = ? ORDER BY v.rowid|} in
   statement db sql [Sqlite3.Data.TEXT scope.memory_id] (fun stmt ->
     let rec next selected acc =
       match Sql.step stmt with
+      | Row when scope.collection = Scenes && Sqlite3.column_int stmt 2 = 0 -> Error Scene_retired
       | Row ->
         let id = Sqlite3.column_text stmt 0 in
         next (if Sqlite3.column_int stmt 1 = 1 then Some id else selected) (id :: acc)
@@ -213,10 +228,27 @@ let with_reservation ({ scope; _ } as reservation) work =
 
 let release_before_dispatch reservation = with_reservation reservation (fun _ -> Ok ())
 
+(* A zero-length scene blob records a successful dispatch whose raster has
+   been evicted. A model image is always nonempty. Keep these receipts so a
+   retry of the same moment cannot spend again. Postcards have their own DB. *)
+let trim_scene_rasters db =
+  let sql = {|WITH newest AS (
+    SELECT rowid AS id, row_number() OVER by_age AS position,
+           sum(length(image)) OVER by_age AS byte_count
+    FROM versions WHERE length(image) > 0
+    WINDOW by_age AS (ORDER BY rowid DESC ROWS UNBOUNDED PRECEDING)
+  ) UPDATE versions SET image=x'' WHERE rowid IN
+    (SELECT id FROM newest WHERE position > 1 AND (position > ? OR byte_count > ?))|} in
+  write db sql Sqlite3.Data.[
+    INT (Int64.of_int Attachment_store.default_ephemeral_max_entries);
+    INT (Int64.of_int Attachment_store.default_ephemeral_max_bytes)]
+
 let complete ({ scope; version_id; _ } as reservation) ~mime_type ~bytes =
+  if scope.collection = Scenes && String.length bytes = 0 then Error Store_failure else
   with_reservation reservation (fun db ->
     let* () = write db "INSERT INTO versions(memory,version,mime,image) VALUES (?,?,?,?)"
         Sqlite3.Data.[TEXT scope.memory_id; TEXT version_id; TEXT mime_type; BLOB bytes] in
+    let* () = match scope.collection with Postcards -> Ok () | Scenes -> trim_scene_rasters db in
     rows scope db)
 
 let select scope ~version_id =
@@ -235,6 +267,9 @@ let image scope ~version_id =
       statement db "SELECT mime,image FROM versions WHERE memory=? AND version=?"
         Sqlite3.Data.[TEXT scope.memory_id; TEXT version_id] (fun stmt ->
           match Sql.step stmt with
-          | Row -> Ok (Sqlite3.column_text stmt 0, Sqlite3.column_blob stmt 1)
+          | Row ->
+            let image = Sqlite3.column_blob stmt 1 in
+            if scope.collection = Scenes && String.length image = 0 then Error Scene_retired
+            else Ok (Sqlite3.column_text stmt 0, image)
           | Done -> Error Missing_version
           | Failed rc -> Error (Sql.failure ~error db ~operation:"read postcard image" rc)))

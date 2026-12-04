@@ -200,6 +200,9 @@ Dashboard의 **Portrait & Candle**에서 상점 주인의 초상화를 누르면
 | keeper_candle_gift | to + (amount_milli와 reason 또는 item); item에는 reason 불가 | 송수신자·이전 내역·양쪽 잔액. 두 이전 종류를 한 요청에 섞지 않음 |
 | GET /api/v1/keepers/{name}/items | 선택적 expected_workspace, CanReadState | ready/off/disabled 계정 또는 오류. ready는 account_revision/balance_milli/equipment/owned_items/catalog |
 | GET /api/v1/keepers/{name}/portrait.png | 정사각 초상화 size(16–512, 기본 160). scene=chapel 또는 eclipse는 16:9 전경이며 size는 너비(64–960, 기본 960). style(classic/gothic/gore, 생략하면 Keeper 이름으로 결정), preview, expected_equipment와 서버 read 정책 | PNG/ETag/304 또는 refusal. Item API와 파라미터·fallback 계약이 다름 |
+| GET /api/v1/keepers/{name}/memory-scenes/{chapel 또는 eclipse} | Keeper 비공개 읽기 권한. 일반 기억·착용 장비·이미지 런타임에서 현재 판본을 조회 | empty, missing, in_progress, ready 또는 outcome_unknown. 그림 생성 호출은 POST에서 수행 |
+| POST /api/v1/keepers/{name}/memory-scenes/{chapel 또는 eclipse} | 직전에 조회한 revision, 해당 Keeper의 이미지 생성 권한 | 해당 판본의 모델 그림을 한 번 요청. 기억이나 모델이 바뀐 판본은 409로 거절 |
+| GET /api/v1/keepers/{name}/memory-scenes/{scene}/{revision}/image | 현재 판본과 비공개 읽기 권한을 다시 확인. TUI는 `format=png&max_px=320` 사용 | 대시보드와 TUI에 같은 그림 제공 |
 | masc-candle-grant | --keeper, --amount-milli, --reason, 선택적 --base DIR | 로컬 grant와 stdout 영수증. 다른 CLI의 --base-path가 아닌 --base 사용 |
 
 예배당과 일식 전경은 공개 Keeper 이름과 장면 종류로 구도와 빛깔을 정한다. 같은 Keeper의 전경은 옷을 갈아입히거나 화풍을 바꿔도 같은 장소를 보여 준다. 대시보드와 TUI는 같은 렌더러를 사용한다.

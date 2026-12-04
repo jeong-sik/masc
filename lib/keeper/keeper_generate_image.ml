@@ -1017,7 +1017,18 @@ let postcard_target ~keeper ~candidates = function
 
 (* The postcard caller owns private storage and does not receive provider
    error bodies, revised prompts, or public chat attachment references. *)
-let render_postcard ?candidates ?generate_endpoint ?complete_in_turn ?net ?clock
+let target_identity target =
+  match target with
+  | Runtime_agent.Runtime_images_endpoint {runtime; _} | Runtime_agent.Runtime_in_turn {runtime; _} ->
+    [runtime.id; runtime.provider.id; runtime.model.api_name]
+  | Runtime_agent.Derived_sibling_images_endpoint {source_runtime; provider_id; model_id; _}
+  | Runtime_agent.Derived_sibling_in_turn {source_runtime; provider_id; model_id; _} ->
+    [source_runtime.id; provider_id; model_id]
+
+let operator_image_identity () =
+  configured_postcard_targets () |> List.find_opt private_postcard_target |> Option.map target_identity
+
+let render_postcard ?scene ?check_inputs ?candidates ?generate_endpoint ?complete_in_turn ?net ?clock
     ~base_path ~keeper ~authority ~reserve_dispatch ~read_claim () =
   let net = match net with Some _ -> net | None -> Eio_context.get_net_opt () in
   let clock = match clock with Some _ -> clock | None -> Eio_context.get_clock_opt () in
@@ -1082,8 +1093,14 @@ let render_postcard ?candidates ?generate_endpoint ?complete_in_turn ?net ?clock
       let read_request () =
         let* () = reserve_dispatch () |> Result.map_error (fun reason -> Dispatch_refused reason) in
         let* claim = read_claim () |> Result.map_error (fun reason -> Memory_read_refused reason) in
-        let prompt = Keeper_postcard_art.prompt ~body ~equipment ~claim in
-        Ok (Llm_provider.Image_gen.make_request ~count:1 ~aspect_ratio:"3:2" prompt)
+        let* () = match check_inputs with
+          | None -> Ok ()
+          | Some check -> check (target_identity target) equipment
+              |> Result.map_error (fun reason -> Memory_read_refused reason) in
+        let aspect_ratio, prompt = match scene with
+          | None -> "3:2", Keeper_postcard_art.prompt ~body ~equipment ~claim
+          | Some scene -> "16:9", Keeper_postcard_art.scene_prompt scene ~body ~equipment ~claim in
+        Ok (Llm_provider.Image_gen.make_request ~count:1 ~aspect_ratio ?output_format:(Option.map (fun _ -> "png") scene) prompt)
       in
       match run_single_target ~base_dir:base_path ~sw ~net ~clock ~account ?generate_endpoint
               ?complete_in_turn ?portrait:reference ~in_turn_preparation:After_provider_admission

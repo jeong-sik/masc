@@ -469,8 +469,10 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(retained.spend.exactTooltip).toContain('costs computation timed out')
     expect(retained.spend.exactTooltip).toContain(fresh.spend.exactTooltip!)
     expect(retained.spend.tone).toBe('warn')
+    // The turn count does not come from the costs answer. Each build stamps its
+    // own `updatedAt` on the value, so compare what the card shows.
+    expect(retained.turns.value).toMatchObject({ kind: 'value', data: '10' })
     // The token sum on the Turns card comes from the same retained answer.
-    expect(retained.turns.value).toEqual(fresh.turns.value)
     expect(retained.turns.secondary).toContain(fresh.turns.secondary!)
     expect(retained.turns.secondary).toContain('마지막 조회 · 갱신 실패')
     expect(retained.turns.exactTooltip).toContain('마지막 조회 · 갱신 실패')

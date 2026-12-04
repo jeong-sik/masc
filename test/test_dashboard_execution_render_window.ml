@@ -105,7 +105,7 @@ let test_current_observation_reads_current_and_keeps_failure () =
         let observed = ref None in
         Dashboard_projection_cache.register_operator_snapshot_json {
           snapshot = (fun ?read_policy ?actor:_ ?view:_ ?include_messages:_
-              ?include_keepers:_ ?include_summary_fields:_ ?lightweight_summary:_ _ctx ->
+              ?include_keepers:_ ?include_summary_fields:_ ?lightweight_summary:_ ~audience:_ _ctx ->
             observed := read_policy;
             raise Current_source_read_failed) };
         (match Execution.observe_current ~config ~sw ~clock:(Eio.Stdenv.clock env)

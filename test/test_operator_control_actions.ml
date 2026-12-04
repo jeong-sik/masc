@@ -169,7 +169,7 @@ let test_pending_confirmation_mutations_invalidate_snapshot_views () =
       Operator_control.invalidate_snapshot_cache ();
       Dashboard_projection_cache.invalidate_snapshot_json ~config;
       let snapshot () =
-        Operator_control.snapshot_json ~actor:"operator" ~view:"summary"
+        Operator_control.snapshot_json ~audience:Dashboard_projection_read.Admin_sessions ~actor:"operator" ~view:"summary"
           ~include_messages:false ~include_keepers:false ctx
       in
       let pending snapshot =

@@ -6,11 +6,15 @@ type target =
   | Every_row
 
 let announce target =
-  let event, fields, keeper_label =
+  let event, fields, keeper_label, about =
     match target with
     | One_row keeper_name ->
-      row_changed_event, [ "name", `String keeper_name ], [ "keeper", keeper_name ]
-    | Every_row -> roster_changed_event, [], []
+      ( row_changed_event
+      , [ "name", `String keeper_name ]
+      , [ "keeper", keeper_name ]
+      , Keeper_event_topic.of_keeper_name keeper_name )
+    (* The roster names no Keeper. *)
+    | Every_row -> roster_changed_event, [], [], Some Sse_about.Workspace
   in
   let report exn =
     Otel_metric_store.inc_counter
@@ -28,10 +32,13 @@ let announce target =
      raised here would skip that bookkeeping, so it is reported like any
      failure; the caller's next suspension point still sees it. *)
   match
-    Sse.broadcast_to Sse.Observers
-      (`Assoc
-        (("type", `String event) :: fields
-         @ [ "ts_unix", `Float (Time_compat.now ()) ]))
+    Option.iter
+      (fun about ->
+        Sse.broadcast_to ~about Sse.Observers
+          (`Assoc
+            (("type", `String event) :: fields
+             @ [ "ts_unix", `Float (Time_compat.now ()) ])))
+      about
   with
   | () -> ()
   | exception exn -> report exn

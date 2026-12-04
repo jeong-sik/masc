@@ -191,7 +191,7 @@ let () =
 
 let broadcast_tools_list_changed () =
   let notification = jsonrpc_notification "notifications/tools/list_changed" in
-  Sse.broadcast notification;
+  Sse.broadcast ~about:Sse_about.Workspace notification;
   (* 2026-07-28 clients receive this on a subscriptions/listen stream instead
      of the GET endpoint, and only if they asked for toolsListChanged. Both go
      out: the older revisions this server still speaks read the SSE broadcast. *)

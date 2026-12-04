@@ -809,7 +809,7 @@ let initialize_owner_state_blocking
        (Owner_initialization_failed
           (Run_registry_already_installed `Exact_lane)));
   let broadcast_internal_agent_runs_changed registry () =
-    Sse.broadcast (Sse_event.Internal_agent_runs.to_json registry)
+    Sse.broadcast ~about:Sse_about.Workspace (Sse_event.Internal_agent_runs.to_json registry)
   in
   Atomic.set
     Verification_run_registry.change_observer_fn

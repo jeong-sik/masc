@@ -31,13 +31,15 @@ let announce ~base_path ~keeper_name =
   match
     observation ~base_path ~keeper_name
     |> Option.iter (fun observation ->
-      Sse.broadcast_to Sse.Observers
+      Keeper_event_topic.of_keeper_name keeper_name
+      |> Option.iter (fun about ->
+      Sse.broadcast_to ~about Sse.Observers
         (`Assoc
            [ "type", `String Keeper_turn_preview_signal.changed_event
            ; "name", `String keeper_name
            ; "ts_unix", `Float (Time_compat.now ())
            ; "observation", observation
-           ]))
+           ])))
   with
   | () -> ()
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn

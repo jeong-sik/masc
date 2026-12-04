@@ -151,8 +151,11 @@ let emit_in_turn_liveness_pulse ~(ctx : _ context) ~(meta : keeper_meta) =
              `Float (since_last_progress_ms ~now_ts ~last_progress_at:obs.last_progress_at)
            ]
        in
-       Sse.broadcast json;
-       Sse.broadcast_presence json
+       Option.iter
+         (fun about ->
+           Sse.broadcast ~about json;
+           Sse.broadcast_presence ~about json)
+         (Keeper_event_topic.of_keeper_name meta.name)
      with
      | Eio.Cancel.Cancelled _ as e -> raise e
      | exn ->

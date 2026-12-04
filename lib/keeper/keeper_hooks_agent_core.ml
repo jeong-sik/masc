@@ -58,7 +58,9 @@ let broadcast_resolved_turn_complete
     | Some { cost_usd = Some cost; _ } -> `Float cost
     | Some { cost_usd = None; _ } | None -> `Null
   in
-  Sse.broadcast
+  Keeper_event_topic.of_keeper_name keeper_name
+  |> Option.iter (fun about ->
+  Sse.broadcast ~about
     (`Assoc
       [ key_type, `String sse_turn_complete
       ; key_name, `String keeper_name
@@ -80,7 +82,7 @@ let broadcast_resolved_turn_complete
       ; key_total_turns, `Int total_turns
       ; "usage_resolution", Keeper_usage_resolution.to_json usage_resolution
       ; key_ts_unix, `Float (Time_compat.now ())
-      ])
+      ]))
 ;;
 
 let trajectory_duration_ms duration_ms =
@@ -692,7 +694,9 @@ let make_hooks
                Option.fold ~none:`Null ~some:(fun n -> `Int n) (field t)
              | Some { timings = None; _ } | None -> `Null
            in
-           Sse.broadcast
+           Keeper_event_topic.of_keeper_name meta.name
+           |> Option.iter (fun about ->
+           Sse.broadcast ~about
              (`Assoc
                [
                  (key_type, `String sse_turn_observation);
@@ -722,7 +726,7 @@ let make_hooks
                  (key_total_turns, `Int meta.runtime.usage.total_turns);
                  (key_keeper_turn_id, `Int keeper_turn_id);
                  (key_ts_unix, `Float (Unix.gettimeofday ()));
-               ])
+               ]))
          with
          | Eio.Cancel.Cancelled _ as e -> raise e
          | exn ->

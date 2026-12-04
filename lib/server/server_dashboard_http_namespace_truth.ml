@@ -445,7 +445,7 @@ let broadcast_namespace_truth_snapshot (state : Mcp_server.server_state) : unit 
         in
         (* A failed replay insertion leaves completion owed. Advancing dedup
            before a receipt would turn the publisher's retry into a no-op. *)
-        if is_current () then Sse.broadcast_encoded_to_with_receipts target
+        if is_current () then Sse.broadcast_encoded_to_with_receipts ~about:Sse_about.Workspace target
           ~on_fanout:(fun _ -> ()) ~on_committed encoded)
 
 let () =

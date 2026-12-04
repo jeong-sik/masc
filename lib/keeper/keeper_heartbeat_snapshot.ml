@@ -79,8 +79,11 @@ let write_heartbeat_snapshot
            ; "ts_unix", `Float now_ts
            ]
        in
-       Sse.broadcast json;
-       Sse.broadcast_presence json
+       Option.iter
+         (fun about ->
+           Sse.broadcast ~about json;
+           Sse.broadcast_presence ~about json)
+         (Keeper_event_topic.of_keeper_name meta_current.name)
      with
      | Eio.Cancel.Cancelled _ as e -> raise e
      | exn ->

@@ -513,15 +513,18 @@ let record_runtime_mcp_keeper_tool_trace
     ~success
     ~duration_ms
     ~execution_id;
-  Sse.broadcast
-    (runtime_mcp_keeper_tool_call_sse_payload
-       ~keeper_name:ctx.keeper_name
-       ~keeper_turn_id:ctx.keeper_turn_id
-       ~tool_name
-       ~duration_ms
-       ~disposition
-       ~arguments
-       ~message)
+  Option.iter
+    (fun about ->
+      Sse.broadcast ~about
+        (runtime_mcp_keeper_tool_call_sse_payload
+           ~keeper_name:ctx.keeper_name
+           ~keeper_turn_id:ctx.keeper_turn_id
+           ~tool_name
+           ~duration_ms
+           ~disposition
+           ~arguments
+           ~message))
+    (Keeper_event_topic.of_keeper_name ctx.keeper_name)
    with Eio.Cancel.Cancelled _ as exn -> raise exn | exn ->
      Mcp_server_eio_helpers.log_mcp_exn ~label:"runtime MCP post-commit telemetry failed" exn)
 

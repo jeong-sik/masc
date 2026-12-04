@@ -500,6 +500,9 @@ type pending_relay =
   ; appended : bool
   ; broadcasted : bool
   ; relay_class : relay_class
+  ; about : Sse_about.t option
+      (** What the relayed event is about. [None]: its agent is a Keeper whose
+          name is not an engine name; the event is stored but not sent. *)
   }
 
 type relay_result =
@@ -585,7 +588,9 @@ let broadcast_drop_marker
       ; "attempts", `Int attempts
       ]
   in
-  try Sse.broadcast_to All marker with
+  (* RFC keeper-events-reach-their-readers §1.3: a relay drop is not about one
+     Keeper. *)
+  try Sse.broadcast_to ~about:Sse_about.Workspace All marker with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->
     (* P2 silent-failure fix: previously only logged.  The drop
@@ -601,6 +606,45 @@ let broadcast_drop_marker
       (Printexc.to_string exn)
 ;;
 
+(* The agent an event is attributed to, read from its typed constructor. A
+   [Custom] event's publisher keeps the attribution in its payload. *)
+let event_agent_name (evt : Agent_core.Event_bus.event) =
+  match evt.payload with
+  | Agent_core.Event_bus.AgentStarted { agent_name; _ }
+  | Agent_core.Event_bus.AgentCompleted { agent_name; _ }
+  | Agent_core.Event_bus.AgentYielded { agent_name; _ }
+  | Agent_core.Event_bus.AgentInputRequired { agent_name; _ }
+  | Agent_core.Event_bus.AgentFailed { agent_name; _ }
+  | Agent_core.Event_bus.AgentCancelled { agent_name; _ }
+  | Agent_core.Event_bus.ToolCalled { agent_name; _ }
+  | Agent_core.Event_bus.ToolCompleted { agent_name; _ }
+  | Agent_core.Event_bus.ToolApprovalCompleted { agent_name; _ }
+  | Agent_core.Event_bus.TurnStarted { agent_name; _ }
+  | Agent_core.Event_bus.TurnCompleted { agent_name; _ }
+  | Agent_core.Event_bus.TurnReady { agent_name; _ } -> Some agent_name
+  | Agent_core.Event_bus.HandoffRequested { from_agent; _ }
+  | Agent_core.Event_bus.HandoffCompleted { from_agent; _ } -> Some from_agent
+  | Agent_core.Event_bus.Custom (_, payload) -> payload_agent_name payload
+  | Agent_core.Event_bus.ElicitationCompleted _
+  | Agent_core.Event_bus.InferenceTelemetry _ -> None
+;;
+
+(* An event of a Keeper the engine runs is about that Keeper (RFC
+   keeper-events-reach-their-readers D1); any other agent's, or none's, is
+   about the workspace. When the access state cannot be trusted, the event is
+   treated as a Keeper's, so only that Keeper's readers can get it. *)
+let relay_about evt =
+  match event_agent_name evt with
+  | None -> Some Sse_about.Workspace
+  | Some agent_name ->
+    (match Runtime_account_access.engine_keeper_admission agent_name with
+     | Runtime_account_access.Registered_operator_keeper
+     | Runtime_account_access.Active_person_keeper _
+     | Runtime_account_access.Owner_disabled _
+     | Runtime_account_access.Authz_uncertain -> Keeper_event_topic.of_keeper_name agent_name
+     | Runtime_account_access.Unregistered_keeper -> Some Sse_about.Workspace)
+;;
+
 let prepare_pending_event evt =
   match native_event_to_json evt with
   | None -> None
@@ -612,7 +656,7 @@ let prepare_pending_event evt =
     let json = Inference_utils.sanitize_json_utf8 json in
     emit_native_event_log evt json;
     Some { json; attempts = 0; appended = false; broadcasted = false
-         ; relay_class = Source_event }
+         ; relay_class = Source_event; about = relay_about evt }
 ;;
 
 let subscription_loss_notice ~source_id ~sequence count =
@@ -626,8 +670,9 @@ let subscription_loss_notice ~source_id ~sequence count =
                            ; "sequence", `Int sequence ]
       ]
   in
+  (* A subscription loss names no agent. *)
   { json; attempts = 0; appended = false; broadcasted = false
-  ; relay_class = Subscription_loss }
+  ; relay_class = Subscription_loss; about = Some Sse_about.Workspace }
 ;;
 
 let deliver_pending_with
@@ -709,7 +754,11 @@ let deliver_pending ?store_ref (pending : pending_relay) =
     | Subscription_loss -> Sse.Observers
   in
   let broadcast_json ~on_committed json =
-    Sse.broadcast_to_with_commit target ~on_committed json
+    match pending.about with
+    | Some about -> Sse.broadcast_to_with_commit ~about target ~on_committed json
+    (* [Keeper_event_topic] logged the name; the event is kept in the store and
+       not sent (D1), which completes its broadcast stage. *)
+    | None -> on_committed ()
   in
   try deliver_pending_with ~append_json ~broadcast_json pending with
   | Eio.Cancel.Cancelled _ as e -> raise e

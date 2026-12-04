@@ -41,13 +41,16 @@ let changed ~base_path ~keeper_name ~source =
    | Approval_count -> notify_health_change ~base_path
    | Chat_operation | Event_queue | Approval_detail -> ());
   try
-    Sse.broadcast_to Sse.Observers
-      (`Assoc
-        [ "type", `String "keeper_waiting_inventory_changed"
-        ; "keeper_name", `String keeper_name
-        ; "queue_kind", `String (source_to_string source)
-        ; "ts_unix", `Float (Time_compat.now ())
-        ])
+    Option.iter
+      (fun about ->
+        Sse.broadcast_to ~about Sse.Observers
+          (`Assoc
+            [ "type", `String "keeper_waiting_inventory_changed"
+            ; "keeper_name", `String keeper_name
+            ; "queue_kind", `String (source_to_string source)
+            ; "ts_unix", `Float (Time_compat.now ())
+            ]))
+      (Keeper_event_topic.of_keeper_name keeper_name)
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->

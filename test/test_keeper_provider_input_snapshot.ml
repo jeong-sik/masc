@@ -563,14 +563,16 @@ let test_reply_capture_selects_the_original_append () =
     check bool "the turn-level reader still points to the newest capture" true
       (Option.exists (Keeper_reply_capture.equal_id retry) (read config 7).mf_snapshot.reply_capture_id);
     check bool "malformed positions do not taint the retry's retained input" true
-      (Option.is_none (read config 7).mf_snapshot.wire.message_rows);
+      (Option.is_none (Snapshot.read_reply_message_rows ~config (read config 7)));
     let first_manifest =
       match read_exact ~turn:7 first with
       | Ok manifest -> manifest
       | Error error -> failf "exact read: %s" (Snapshot.read_error_to_string error)
     in
+    check bool "the base snapshot remains readable without supplemental evidence" true
+      (Option.is_none first_manifest.mf_snapshot.wire.message_rows);
     check bool "durable positions remain attached to the original reply" true
-      (match first_manifest.mf_snapshot.wire.message_rows with
+      (match Snapshot.read_reply_message_rows ~config first_manifest with
        | Some rows -> rows.source_indices_by_wire_row = [ [ 0 ] ]
        | None -> false);
     let first_input =
@@ -580,6 +582,18 @@ let test_reply_capture_selects_the_original_append () =
     in
     check string "the first delivered reply still points to the original input"
       "first reply input" first_input;
+    let supplement = Keeper_types_support.keeper_provider_input_message_rows_store config keeper in
+    Dated_jsonl.append_at supplement ~ts:first_manifest.mf_snapshot.captured_at
+      (`Assoc
+         [ "reply_capture_id", Keeper_reply_capture.id_to_json first
+         ; "body_sha256", `String (String.make 64 'b')
+         ; "message_rows", `Assoc
+             [ "input_message_count", `Int 1
+             ; "source_indices_by_wire_row", `List [ `List [ `Int 0 ] ] ]
+         ]);
+    check bool "a mismatched supplement leaves the exact archive readable" true
+      (Result.is_ok (read_exact ~turn:7 first)
+       && Option.is_none (Snapshot.read_reply_message_rows ~config first_manifest));
     check bool "a capture cannot authorize another turn or a missing capture" true
       (Result.is_error (read_exact ~turn:6 first)
        && Result.is_error (read_exact ~turn:7 (Keeper_reply_capture.mint_id ()))))

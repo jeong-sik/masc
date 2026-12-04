@@ -126,6 +126,10 @@ val append : t -> Yojson.Safe.t -> unit
     handler for, killing the thread before the row lands.
     Writer failures carry the original evidence in [Fs_compat.Append_io_error]. *)
 
+val append_at : t -> ts:float -> Yojson.Safe.t -> unit
+(** As {!append}, using the UTC day of a timestamp already recorded by the
+    owner. Readers can open that same day without scanning other days. *)
+
 exception Append_guard_skipped
 (** The append guard returned without allowing a commit-aware append. *)
 

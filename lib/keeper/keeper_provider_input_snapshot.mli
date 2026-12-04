@@ -83,8 +83,6 @@ type t =
   ; runtime_profile : string
   ; captured_at : float
   ; wire : Llm_provider.Request_wire_observer.observation
-    (** When present, [wire.message_rows] is indexed by the archived
-        [messages] and belongs to the single captured reply request. *)
   ; reply_request_node_id : string option
     (** [Some] binds this capture to the native journal request that generated
         the Keeper's finalized visible reply for [turn_ref]. [None] leaves
@@ -199,6 +197,13 @@ val read_reply_manifest :
 (** Resolve only the immutable snapshot named on the delivered reply.
     Other snapshots of the same turn never satisfy this read. *)
 
+val read_reply_message_rows :
+  config:Workspace.config ->
+  manifest ->
+  Llm_provider.Request_wire_observer.message_rows option
+(** The serialized positions for a bound reply's exact archive. Missing or
+    invalid supplemental evidence leaves the archive itself readable. *)
+
 val read_part :
   config:Workspace.config ->
   keeper:string ->
@@ -229,7 +234,7 @@ val part_schema : string
 val manifest_to_json
   :  ?include_reply_evidence:bool
   -> ?include_message_origin:bool
-  -> ?include_wire_message_rows:bool
+  -> ?wire_message_rows:Llm_provider.Request_wire_observer.message_rows
   -> manifest
   -> Yojson.Safe.t
 (** The existing manifest shape is the default. The opt-in wire rows are

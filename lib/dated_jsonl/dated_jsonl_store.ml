@@ -47,6 +47,7 @@ module Keeper = struct
     | Execution_receipts
     | Turn_records
     | Provider_inputs
+    | Provider_input_message_rows
     | Prompt_captures
     | Memory_recall_artifacts
     | Crash_events
@@ -61,6 +62,8 @@ module Keeper = struct
     | Turn_records -> Common.keeper_runtime_store_dirname Common.Keeper_turn_records
     | Provider_inputs ->
       Common.keeper_runtime_store_dirname Common.Keeper_provider_inputs
+    | Provider_input_message_rows ->
+      Common.keeper_runtime_store_dirname Common.Keeper_provider_input_message_rows
     | Prompt_captures ->
       Common.keeper_runtime_store_dirname Common.Keeper_prompt_captures
     | Memory_recall_artifacts ->
@@ -162,6 +165,7 @@ let keeper_retention = function
   | Keeper.Execution_receipts
   | Keeper.Turn_records
   | Keeper.Provider_inputs
+  | Keeper.Provider_input_message_rows
   | Keeper.Prompt_captures
   | Keeper.Memory_recall_artifacts
   | Keeper.Crash_events -> Operator_window
@@ -223,6 +227,7 @@ let keeper_facts = function
      both in that process. No command line tool appends to this store. *)
   | Keeper.Metrics -> Kept_by_the_lease_holder
   | Keeper.Provider_inputs
+  | Keeper.Provider_input_message_rows
   | Keeper.Prompt_captures
   | Keeper.Memory_recall_artifacts
   | Keeper.Crash_events -> Read_from_the_files
@@ -265,6 +270,7 @@ let keeper_side_file store (_ : string) =
   | Keeper.Execution_receipts
   | Keeper.Turn_records
   | Keeper.Provider_inputs
+  | Keeper.Provider_input_message_rows
   | Keeper.Prompt_captures
   | Keeper.Memory_recall_artifacts
   | Keeper.Crash_events -> false

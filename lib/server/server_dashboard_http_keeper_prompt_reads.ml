@@ -562,9 +562,12 @@ let read_reply_evidence
     | Storage_failed turn_ref -> Some turn_ref, "storage_failed", []
     | Capture_unavailable turn_ref -> Some turn_ref, "capture_unavailable", []
     | Captured { turn_ref; manifest } ->
+      let wire_message_rows =
+        if include_wire_message_rows then Snapshot.read_reply_message_rows ~config manifest else None
+      in
       let json =
         Snapshot.manifest_to_json ~include_reply_evidence:true ~include_message_origin
-          ~include_wire_message_rows manifest
+          ?wire_message_rows manifest
         |> with_dashboard_surface "/api/v1/keepers/:name/provider-input"
       in
       Some turn_ref, "captured", [ "manifest", json ]

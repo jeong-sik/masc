@@ -120,10 +120,8 @@ let provider_input_store_cache : (string, Dated_jsonl.t) Hashtbl.t =
 
 let provider_input_store_mu = Eio.Mutex.create ()
 
-let keeper_provider_input_store config name : Dated_jsonl.t =
-  let location =
-    keeper_store_location config name Dated_jsonl.Store.Keeper.Provider_inputs
-  in
+let provider_input_store config name kind : Dated_jsonl.t =
+  let location = keeper_store_location config name kind in
   let dir = Dated_jsonl.Store.dir location in
   let lookup () =
     match Hashtbl.find_opt provider_input_store_cache dir with
@@ -134,6 +132,12 @@ let keeper_provider_input_store config name : Dated_jsonl.t =
       store
   in
   Eio_guard.with_mutex provider_input_store_mu lookup
+
+let keeper_provider_input_store config name =
+  provider_input_store config name Dated_jsonl.Store.Keeper.Provider_inputs
+
+let keeper_provider_input_message_rows_store config name =
+  provider_input_store config name Dated_jsonl.Store.Keeper.Provider_input_message_rows
 
 let prompt_capture_store_cache : (string, Dated_jsonl.t) Hashtbl.t =
   Hashtbl.create 8

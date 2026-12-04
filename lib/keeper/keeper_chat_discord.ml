@@ -7,8 +7,10 @@
     is deleted when the turn left no answer here. Tool activity stays on
     Discord's native typing surface and never creates standalone messages. *)
 
-(* Minimum seconds between PATCH edits. Discord allows 5 edits per 5 s;
-   1.0 s is 80 % of that budget, leaving headroom for the final edit. *)
+(* Minimum seconds between PATCH edits. Discord allows 5 edits per 5 s, and
+   every live edit waits for this interval, so live edits alone stay within
+   that budget. The terminal edit or delete also waits out a 429 once
+   ({!Discord_rest_client.with_rate_limit_wait}). *)
 let min_edit_interval_s = 1.0
 
 type error = Discord_rest_client.error
@@ -296,12 +298,24 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     (* NDT-OK: wall time only paces external Discord edits; tests inject
        [now]. *)
     ?(now = Unix.gettimeofday)
+    ?sleep
     (* NDT-OK: a nonce is an opaque Discord dedupe key; nothing branches on
        its value. Tests inject [fresh_nonce]. *)
     ?(fresh_nonce = Discord_rest_client.fresh_nonce)
     ?(on_send_result = fun _ -> ()) () =
   let post_reply = post_message ~reply_to_message_id in
   let send_reply = send_message ~reply_to_message_id in
+  (* Waiting out the edit interval needs a clock. Without one (and without an
+     injected [sleep]) an edit that must happen goes out at once. *)
+  let sleep =
+    match sleep, clock with
+    | Some sleep, _ -> sleep
+    | None, Some clock -> Eio.Time.sleep clock
+    | None, None -> fun _ -> ()
+  in
+  (* A terminal write is the last one this reply gets, so it waits out one
+     429 instead of leaving a live preview in the channel. *)
+  let finally_write request = Discord_rest_client.with_rate_limit_wait ?clock request in
   let rich_delivery = ref (Ok ()) in
   let note_rich_delivery outcome =
     rich_delivery := combine_delivery_results !rich_delivery outcome;
@@ -329,22 +343,26 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
                (Format.asprintf "%a" Discord_rest_client.pp_error err)
          | Error _ -> ())
   in
+  (* [held_narration]: what Discord holds for the draft includes preview
+     text, so a tool call start has narration to take out. *)
   let rec loop ~draft ~message ~nonce ~last_edit_time ~last_edited_text
-      ~ownership =
+      ~held_narration ~ownership =
     let continue ?(draft = draft) ?(message = message)
         ?(last_edit_time = last_edit_time)
         ?(last_edited_text = last_edited_text)
+        ?(held_narration = held_narration)
         ?(ownership = ownership) () =
       loop ~draft ~message ~nonce ~last_edit_time ~last_edited_text
-        ~ownership
+        ~held_narration ~ownership
     in
     (* Bring the Discord draft in line with [draft]'s preview and the trail.
        The draft message is created only once the preview holds text a reader
        can see, so a turn that only calls tools posts nothing (#54933). Edits
-       are paced by [min_edit_interval_s]; [~now_edit:true] skips the pacing
-       for the edit that takes narration out when its tool call starts, which
-       otherwise could stay up for a whole tool run. *)
-    let show ?(now_edit = false) ~ownership ~draft () =
+       are paced by [min_edit_interval_s]. A paced edit inside the interval is
+       skipped; one made with [~wait_for_turn:true] waits out the rest of the
+       interval instead. That is the edit taking narration out when its tool
+       call starts, which a skip could leave up for a whole tool run. *)
+    let show ?(wait_for_turn = false) ~ownership ~draft () =
       let preview_text = stable_stream_prefix (Keeper_chat_reply_draft.preview draft) in
       let content =
         live_content ~preview:(Keeper_chat_reply_draft.preview draft)
@@ -370,7 +388,8 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
           (match post_reply ~nonce ~content with
            | Ok created_id ->
                continue ~ownership ~draft ~message:(Created created_id)
-                 ~last_edit_time:(now ()) ~last_edited_text:content ()
+                 ~last_edit_time:(now ()) ~last_edited_text:content
+                 ~held_narration:true ()
            | Error err -> post_failed err ~next:Retry_available)
       | Unanswered Retry_available ->
           (match post_reply ~nonce ~content with
@@ -383,28 +402,33 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
                (match edit_message ~message_id:created_id ~content with
                 | Ok () ->
                     continue ~ownership ~draft ~message:(Created created_id)
-                      ~last_edit_time:(now ()) ~last_edited_text:content ()
+                      ~last_edit_time:(now ()) ~last_edited_text:content
+                      ~held_narration:true ()
                 | Error err ->
                     Log.Keeper.warn
                       "keeper_chat_discord: retried POST PATCH failed \
                        (msg=%s): %s"
                       created_id
                       (Format.asprintf "%a" Discord_rest_client.pp_error err);
+                    (* The landed attempt carried preview text too. *)
                     continue ~ownership ~draft ~message:(Created created_id)
-                      ~last_edit_time:(now ()) ())
+                      ~last_edit_time:(now ()) ~held_narration:true ())
            | Error err -> post_failed err ~next:Retry_spent)
       | Unanswered Retry_spent -> continue ~ownership ~draft ()
       | Created mid ->
           let elapsed = now () -. last_edit_time in
           if String.length content = 0 || String.equal content last_edited_text
           then continue ~ownership ~draft ()
-          else if (not now_edit) && elapsed < min_edit_interval_s
+          else if (not wait_for_turn) && elapsed < min_edit_interval_s
           then continue ~ownership ~draft ()
-          else
-            (match edit_message ~message_id:mid ~content with
+          else (
+            if elapsed < min_edit_interval_s
+            then sleep (min_edit_interval_s -. elapsed);
+            match edit_message ~message_id:mid ~content with
              | Ok () ->
                  continue ~ownership ~draft ~last_edit_time:(now ())
-                   ~last_edited_text:content ()
+                   ~last_edited_text:content
+                   ~held_narration:(String.length preview_text > 0) ()
              | Error err ->
                  Log.Keeper.warn
                    "keeper_chat_discord: streaming PATCH failed (msg=%s): %s"
@@ -473,7 +497,8 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
                  second message. *)
               let head_result =
                 match post_reply ~nonce ~content:head with
-                | Ok mid -> edit_message ~message_id:mid ~content:head
+                | Ok mid ->
+                    finally_write (fun () -> edit_message ~message_id:mid ~content:head)
                 | Error err ->
                     Log.Keeper.warn
                       "keeper_chat_discord: final POST failed: %s"
@@ -484,7 +509,9 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
           | Created mid, head :: rest ->
               (* Bound first: OCaml evaluates arguments right to left, and
                  the rest must not reach the channel before its head. *)
-              let head_result = edit_message ~message_id:mid ~content:head in
+              let head_result =
+                finally_write (fun () -> edit_message ~message_id:mid ~content:head)
+              in
               combine_delivery_results head_result (send_rest rest)
         in
         let final_result, reply_text =
@@ -506,7 +533,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
                  it. *)
               let cleanup =
                 match message with
-                | Created mid -> delete_message ~message_id:mid
+                | Created mid -> finally_write (fun () -> delete_message ~message_id:mid)
                 | Not_requested | Unanswered (Retry_available | Retry_spent) ->
                     Ok ()
               in
@@ -525,8 +552,9 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
          | Some _ | None -> ());
         Keeper_chat_events.reader_gone events
     | External_effect_completed _ ->
-        (* Reply_details already carries Terminal_effect_settled, which says
-           the effect owns delivery. *)
+        (* Reply_details names what the run delivers. A settled effect left
+           nothing for this channel; a checkpoint that also posted still
+           leaves its status here. *)
         continue ()
     | Event_error { message = error_message } ->
         let content = "Keeper error: " ^ error_message in
@@ -535,7 +563,8 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
           | Created mid ->
               (* The draft becomes the error notice, so narration does not
                  stay above it. *)
-              edit_message ~message_id:mid ~content:(truncate content)
+              finally_write (fun () ->
+                edit_message ~message_id:mid ~content:(truncate content))
           | Not_requested | Unanswered (Retry_available | Retry_spent) ->
               send_reply ~content
         in
@@ -549,6 +578,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         tool_trail := Keeper_chat_tool_trail.create ();
         loop ~draft:Keeper_chat_reply_draft.empty ~message:Not_requested
           ~nonce:(fresh_nonce ()) ~last_edit_time:0.0 ~last_edited_text:""
+          ~held_narration:false
           ~ownership:(Keeper_chat_response_ownership.create ())
     | Agent_core_runtime_attempt_started _ ->
         let ownership = Keeper_chat_response_ownership.retire_attempt ownership in
@@ -599,16 +629,13 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     | Tool_call_start _ | Native_tool_start _ ->
         refresh_activity ();
         (* The open response turned into a tool call: its text was narration
-           and leaves the draft now, not after the tool has run. Only that
-           removal skips the edit pacing; a batch of calls whose response held
-           no text waits its turn like any other edit. A native tool adds no
-           trail row, and Discord refuses an empty body, so after a native
-           tool start with no trail the narration stays until the next
-           response or Run_finished replaces it. *)
-        let narration_shown =
-          String.length (stable_stream_prefix (Keeper_chat_reply_draft.preview draft)) > 0
-        in
-        show ~now_edit:narration_shown ~ownership
+           and leaves the draft now, not after the tool has run. When Discord
+           holds narration, that edit waits out the interval instead of being
+           skipped; otherwise the call is paced like any other edit. A native
+           tool adds no trail row, and Discord refuses an empty body, so after
+           a native tool start with no trail the narration stays until the
+           next response or Run_finished replaces it. *)
+        show ~wait_for_turn:held_narration ~ownership
           ~draft:(Keeper_chat_reply_draft.tool_call_started draft) ()
     | Tool_call_admitted _ ->
         refresh_activity ();
@@ -653,6 +680,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
   let run () =
     loop ~draft:Keeper_chat_reply_draft.empty ~message:Not_requested
       ~nonce:(fresh_nonce ()) ~last_edit_time:0.0 ~last_edited_text:""
+      ~held_narration:false
       ~ownership:(Keeper_chat_response_ownership.create ())
   in
   match clock, show_activity with

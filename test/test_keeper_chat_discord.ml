@@ -5,7 +5,7 @@ module D = Masc.Keeper_chat_discord.For_testing
 let contains haystack needle =
   String_util.contains_substring haystack needle
 
-let run_adapter ?show_activity ?now ?fresh_nonce ?reply_to_message_id
+let run_adapter ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
     ?(note_target = fun _ -> ()) ?(send_embed = fun ~reply_to_message_id:_ _ -> Ok ())
     ?(delete_message = fun ~message_id -> failf "unexpected delete of %s" message_id)
     events ~post_message
@@ -25,7 +25,7 @@ let run_adapter ?show_activity ?now ?fresh_nonce ?reply_to_message_id
     ~send_message:(fun ~reply_to_message_id ~content ->
       note_target reply_to_message_id;
       send_message ~content)
-    ?show_activity ?now ?fresh_nonce
+    ?show_activity ?now ?sleep ?fresh_nonce
     ~on_send_result:(fun result -> outcomes := result :: !outcomes) ();
   List.rev !outcomes
 
@@ -306,8 +306,12 @@ let test_streamed_response_owner_survives_retry () =
   let response generation scope =
     Masc.Keeper_chat_events.Observed_response
       {response_generation=generation; response_scope=scope} in
+  let posts = ref [] in
+  (* Ten seconds pass between reads of the clock, so every change the
+     adapter admits is edited in; a stale delta that got through would be. *)
+  let clock = ref 0. in
   let outcomes =
-    run_adapter ~now:(fun () -> 0.)
+    run_adapter ~now:(fun () -> clock := !clock +. 10.; !clock)
       [ Masc.Keeper_chat_events.Run_started {run_id="run-owner";thread_id="thread-owner"}
       ; Masc.Keeper_chat_events.Text_delta {text="old ";response=response 1 1}
       ; Masc.Keeper_chat_events.Text_delta {text="newer ";response=response 1 2}
@@ -318,12 +322,14 @@ let test_streamed_response_owner_survives_retry () =
       ; reply_details "fresh"
       ; Masc.Keeper_chat_events.Run_finished {run_id="run-owner"}
       ]
-      ~post_message:(fun ~nonce:_ ~content:_ -> Ok "stream-message")
+      ~post_message:(fun ~nonce:_ ~content ->
+        posts := content :: !posts; Ok "stream-message")
       ~edit_message:(fun ~message_id:_ ~content -> edits := content :: !edits; Ok ())
       ~send_message:(fun ~content:_ -> fail "the streamed message must be edited") in
   check_single_ok "response ownership terminal result" outcomes;
-  check (list string) "retired response bytes do not return after retry" ["fresh"]
-    (List.rev !edits)
+  check (list string) "the first response opens the draft" ["old "] (List.rev !posts);
+  check (list string) "retired response bytes do not return after retry"
+    ["newer "; "fresh"] (List.rev !edits)
 
 let test_a_settled_adapter_delivers_nothing_the_turn_publishes_after_it () =
   let sends = ref [] in
@@ -880,24 +886,29 @@ type discord_call =
   | Edited of string
   | Deleted of string
   | Sent of string
+  | Slept of float
 
 let discord_call_to_string = function
   | Posted content -> "post: " ^ content
   | Edited content -> "edit: " ^ content
   | Deleted message_id -> "delete: " ^ message_id
   | Sent content -> "send: " ^ content
+  | Slept seconds -> Printf.sprintf "sleep: %.1f" seconds
 
-(* Every Discord call of one run, in order. Each [now] is ten seconds after
-   the last, so edit pacing never hides a draft change. *)
-let discord_calls_of_run events =
+(* Every Discord call of one run, in order, with the adapter's waits. Each
+   [now] is [tick] seconds after the last: the default ten keeps edit pacing
+   from hiding a draft change, and zero holds the clock inside one edit
+   interval. *)
+let discord_calls_of_run ?(tick = 10.) events =
   let calls = ref [] in
   let note call = calls := call :: !calls in
   let clock = ref 0. in
   let outcomes =
     run_adapter
       ~now:(fun () ->
-        clock := !clock +. 10.;
+        clock := !clock +. tick;
         !clock)
+      ~sleep:(fun seconds -> note (Slept seconds))
       (Masc.Keeper_chat_events.Run_started
          { run_id = "run-answer"; thread_id = "thread-answer" }
        :: events)
@@ -968,12 +979,116 @@ let test_a_settled_external_effect_deletes_the_draft () =
        ; run_finished
        ])
 
-let test_no_visible_reply_deletes_the_draft () =
-  check (list string) "a silent turn leaves nothing"
-    [ "post: thinking out loud "; "delete: draft" ]
+(* The server finishes a turn without text quietly only when the turn made
+   media; the media went out as embeds when it arrived. *)
+let test_a_media_only_turn_deletes_the_draft () =
+  check (list string) "the narration goes; the media stays"
+    [ "post: Drawing the chart. "; "delete: draft" ]
+    (discord_calls_of_run
+       [ said 0 "Drawing the chart. "
+       ; Masc.Keeper_chat_events.Image_block
+           { url = "https://example.invalid/chart.png"; caption = None }
+       ; reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""
+       ; run_finished
+       ])
+
+(* Without text or media the server ends the turn with an error after
+   Reply_details; the draft becomes that notice. *)
+let test_a_silent_turn_ends_in_the_error_notice () =
+  check (list string) "the narration is replaced by the notice"
+    [ "post: thinking out loud "; "edit: Keeper error: The Keeper turn failed." ]
     (discord_calls_of_run
        [ said 0 "thinking out loud "
        ; reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""
+       ; Masc.Keeper_chat_events.Event_error { message = "no visible reply" }
+       ])
+
+(* With the clock held inside one interval, the narration on screen still
+   leaves when its tool call starts: the edit waits out the interval. *)
+let test_shown_narration_leaves_after_the_interval () =
+  check (list string) "the removal waits, then edits"
+    [ "post: Let me read. "
+    ; "sleep: 1.0"
+    ; "edit: " ^ read_trail
+    ; "edit: Done.\n" ^ read_trail
+    ]
+    (discord_calls_of_run ~tick:0.
+       [ said 0 "Let me read. "
+       ; tool_started 0 "Read"
+       ; tool_ended 0 "Read"
+       ; said 1 "Done. "
+       ; reply_details "Done."
+       ; run_finished
+       ])
+
+(* Narration that pacing never put on screen needs no edit to take out: the
+   second tool call starts with only the trail in Discord. *)
+let test_narration_never_shown_needs_no_edit () =
+  check (list string) "one removal, then the answer"
+    [ "post: Look. "
+    ; "sleep: 1.0"
+    ; "edit: " ^ read_trail
+    ; "edit: Done.\n```\n\xe2\x94\x9c Read\n\xe2\x94\x94 Grep\n```"
+    ]
+    (discord_calls_of_run ~tick:0.
+       [ said 0 "Look. "
+       ; tool_started 0 "Read"
+       ; tool_ended 0 "Read"
+       ; said 1 "Then grep. "
+       ; tool_started 1 "Grep"
+       ; tool_ended 1 "Grep"
+       ; reply_details "Done."
+       ; run_finished
+       ])
+
+let test_a_native_tool_start_takes_narration_out () =
+  check (list string) "the native call removes the narration above the trail"
+    [ "post: Reading. "
+    ; "edit: " ^ read_trail
+    ; "edit: Running a shell. \n" ^ read_trail
+    ; "edit: " ^ read_trail
+    ; "edit: Done.\n" ^ read_trail
+    ]
+    (discord_calls_of_run
+       [ said 0 "Reading. "
+       ; tool_started 0 "Read"
+       ; tool_ended 0 "Read"
+       ; said 1 "Running a shell. "
+       ; Masc.Keeper_chat_events.Native_tool_start
+           { occurrence = tool_occurrence 1
+           ; tool_call_id = Some "native-call"
+           ; tool_call_name = Some "Bash"
+           }
+       ; reply_details "Done."
+       ; run_finished
+       ])
+
+(* A checkpoint whose turn also posted elsewhere still leaves its status
+   here: the post's receipt does not settle the turn. *)
+let test_a_checkpoint_with_a_post_receipt_keeps_its_status () =
+  let trail = Option.get (trail_of "keeper_surface_post") in
+  check (list string) "the status replaces the preface"
+    [ "post: Posting progress. "
+    ; "edit: " ^ trail
+    ; "edit: "
+      ^ Masc.Keeper_chat_blocks.status_kind_connector_text
+          Masc.Keeper_chat_blocks.Continuation_checkpoint
+      ^ "\n" ^ trail
+    ]
+    (discord_calls_of_run
+       [ said 0 "Posting progress. "
+       ; tool_started 0 "keeper_surface_post"
+       ; tool_ended 0 "keeper_surface_post"
+       ; reply_details
+           ~turn_outcome:Masc.Keeper_turn_outcome.Continuation_checkpoint ""
+       ; Masc.Keeper_chat_events.External_effect_completed
+           { target =
+               Masc.Keeper_surface_post.Delivered_to_discord
+                 { channel_id = "channel-effect" }
+           }
+       ; Masc.Keeper_chat_events.Status_block
+           { kind = Masc.Keeper_chat_blocks.Continuation_checkpoint }
+       ; Masc.Keeper_chat_events.Text_message_end
        ; run_finished
        ])
 
@@ -1019,6 +1134,66 @@ let test_an_error_replaces_the_draft () =
        ; Masc.Keeper_chat_events.Text_message_end
        ; Masc.Keeper_chat_events.Event_error { message = "Prompt is too long" }
        ])
+
+module Draft = Masc.Keeper_chat_reply_draft
+
+let observed scope =
+  Masc.Keeper_chat_events.Observed_response
+    { response_generation = 1; response_scope = scope }
+
+let draft_final draft =
+  match Draft.final draft with
+  | Some (Masc.Keeper_chat_blocks.Connector_text text) -> "text: " ^ text
+  | Some (Masc.Keeper_chat_blocks.Connector_status _) -> "status"
+  | Some Masc.Keeper_chat_blocks.Connector_no_visible_reply -> "no reply"
+  | None -> "none"
+
+let test_draft_same_response_extends_another_replaces () =
+  let draft =
+    Draft.append_text
+      (Draft.append_text
+         (Draft.append_text Draft.empty ~response:(observed 0) "a")
+         ~response:(observed 0) "b")
+      ~response:(observed 1) "c"
+  in
+  check string "only the newest response is previewed" "c" (Draft.preview draft)
+
+let test_draft_unsettled_text_is_the_answer_only_when_the_server_wrote_it () =
+  let server_note =
+    Draft.append_text Draft.empty
+      ~response:(Masc.Keeper_chat_events.Unobserved_scope None)
+      "Reconciliation needed."
+  in
+  check string "server-written text is the answer" "text: Reconciliation needed."
+    (draft_final server_note);
+  check string "a tool call takes it back" "none"
+    (draft_final (Draft.tool_call_started server_note));
+  check string "model text before Reply_details is no answer" "none"
+    (draft_final (Draft.append_text Draft.empty ~response:(observed 0) "narration"));
+  check string "scoped unobserved text is no answer" "none"
+    (draft_final
+       (Draft.append_text Draft.empty
+          ~response:(Masc.Keeper_chat_events.Unobserved_scope (Some 3))
+          "narration"))
+
+let test_draft_attempt_restart_keeps_the_settled_answer () =
+  let settled =
+    Draft.settle
+      (Draft.append_text Draft.empty ~response:(observed 0) "The answer.")
+      { Masc.Keeper_chat_events.reply = "The answer."
+      ; turn_outcome = Masc.Keeper_turn_outcome.Visible_reply
+      ; turn_ref = Ids.Turn_ref.make ~trace_id:"draft-reply" ~absolute_turn:1
+      ; terminal_stream_scope = None
+      }
+  in
+  let restarted =
+    Draft.attempt_restarted
+      (Draft.append_text settled ~response:(observed 1) "retired text")
+  in
+  check string "the retired attempt's text leaves the preview" ""
+    (Draft.preview restarted);
+  check string "the settled answer stays" "text: The answer."
+    (draft_final restarted)
 
 let () =
   run "keeper_chat_discord"
@@ -1089,8 +1264,10 @@ let () =
             test_a_new_response_replaces_the_preview
         ; test_case "a settled external effect deletes the draft" `Quick
             test_a_settled_external_effect_deletes_the_draft
-        ; test_case "no visible reply deletes the draft" `Quick
-            test_no_visible_reply_deletes_the_draft
+        ; test_case "a media-only turn deletes the draft" `Quick
+            test_a_media_only_turn_deletes_the_draft
+        ; test_case "a silent turn ends in the error notice" `Quick
+            test_a_silent_turn_ends_in_the_error_notice
         ; test_case "a run without reply details deletes the draft" `Quick
             test_a_run_without_reply_details_deletes_the_draft
         ; test_case "a tool-only turn calls Discord never" `Quick
@@ -1099,6 +1276,23 @@ let () =
             test_a_long_answer_splits_only_its_text
         ; test_case "an error replaces the draft" `Quick
             test_an_error_replaces_the_draft
+        ; test_case "shown narration leaves after the interval" `Quick
+            test_shown_narration_leaves_after_the_interval
+        ; test_case "narration never shown needs no edit" `Quick
+            test_narration_never_shown_needs_no_edit
+        ; test_case "a native tool start takes narration out" `Quick
+            test_a_native_tool_start_takes_narration_out
+        ; test_case "a checkpoint with a post receipt keeps its status" `Quick
+            test_a_checkpoint_with_a_post_receipt_keeps_its_status
+        ] )
+    ; ( "reply-draft"
+      , [ test_case "the same response extends, another replaces" `Quick
+            test_draft_same_response_extends_another_replaces
+        ; test_case "unsettled text is the answer only when the server wrote it"
+            `Quick
+            test_draft_unsettled_text_is_the_answer_only_when_the_server_wrote_it
+        ; test_case "an attempt restart keeps the settled answer" `Quick
+            test_draft_attempt_restart_keeps_the_settled_answer
         ] )
     ; ( "rich-blocks"
       , [ test_case "audio URL uses base URL" `Quick

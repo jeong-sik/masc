@@ -5,10 +5,11 @@
     model writes, calls a tool, and writes again in the next response. The
     text before a tool call is narration on the way to the answer. The server
     already names the answer: {!Keeper_chat_events.Reply_details} carries the
-    turn's reply and outcome, and {!Keeper_chat_blocks.connector_projection}
-    turns them into what a connector delivers. Telegram and iMessage send only
-    that. {!Keeper_chat_discord} and {!Keeper_chat_slack} stream, so they also
-    need a live preview; this module keeps both.
+    turn's reply and outcome. Telegram and iMessage send only a visible reply
+    ({!Keeper_chat_run_signal.visible_text}). {!Keeper_chat_discord} and
+    {!Keeper_chat_slack} stream, so they also need a live preview; this module
+    keeps the preview and, through {!Keeper_chat_blocks.connector_projection},
+    the answer or status they leave.
 
     The preview is the text of the provider response that is still open.
     Text of a new response replaces it. A tool call start means the open

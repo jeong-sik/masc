@@ -1575,11 +1575,12 @@ let draw_world_stories ~grid ~(rect : Rect.t) ~theme ~lang ~bg ~(k : Knowledge_s
   coverage k.world_memory;
   let diff = Knowledge_store.memory_diff_for ~keeper:None ~window:k.memory_diff_window k in
   coverage diff;
-  (match Observed.to_option diff with
-   | Some {body = Wire_knowledge.World_diff {history = Some h; _}; _}
+  (match Option.map (fun (d : Wire_knowledge.memory_diff) -> d.body) (Observed.to_option diff) with
+   | Some (Wire_knowledge.World_diff {history = Some h; _})
      when h.missing_evidence > 0 || Option.fold ~none:false ~some:(fun rev -> rev > 1) h.retained_from_seq ->
        notice (say lang ~ko:"보존된 변경 기록 기준" ~en:"Retained change records")
-   | Some _ | None -> ());
+   | Some (Wire_knowledge.World_diff {history = Some _ | None; _} | Wire_knowledge.Keeper_diff _)
+   | None -> ());
   let stories = Knowledge_store.world_stories k in
   if stories = [] then
     notice (match k.world_order with

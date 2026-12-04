@@ -3471,17 +3471,28 @@ let world_stories t =
           Some {current_claim = None; latest = item; seq = Some seq; claim; recorded_at = Some recorded_at; changes; authors}) map in
   let change to_item map (e : Wire_knowledge.world_change_entry) =
     let item = to_item e in
-    match t.world_order, item with
-    | World_changes, World_added _ when Option.is_none (world_support_change item) -> map
-    | _ -> record map item e.claim_id e.fact_id e.seq e.recorded_at e.claim_text e.summary e.author_keeper in
+    let unsupported_addition = match t.world_order with
+      | World_recent | World_contributors -> false
+      | World_changes ->
+          (match item with
+           | World_added _ -> Option.is_none (world_support_change item)
+           | Keeper_added _ | Keeper_updated _ | Keeper_retracted _ | Keeper_invalidated _
+           | World_current _ | World_updated _ | World_retracted _ -> false) in
+    if unsupported_addition then map
+    else record map item e.claim_id e.fact_id e.seq e.recorded_at e.claim_text e.summary e.author_keeper in
   let changes = match Observed.to_option (memory_diff_for ~keeper:None ~window:t.memory_diff_window t) with
-    | Some {scope = Wire_knowledge.Scope_world; body = Wire_knowledge.World_diff {added; updated; retracted; _}; _} ->
-        let map = List.fold_left (change (fun e -> World_added e)) String_map.empty added in
-        let map = List.fold_left (fun map (e : Wire_knowledge.world_updated_entry) ->
-          record map (World_updated e) e.claim_id e.fact_id e.seq e.recorded_at e.claim_text e.summary e.author_keeper)
-          map updated in
-        List.fold_left (change (fun e -> World_retracted e)) map retracted
-    | Some _ | None -> String_map.empty in
+    | None -> String_map.empty
+    | Some {scope; body; _} ->
+        (match scope, body with
+         | Wire_knowledge.Scope_world, Wire_knowledge.World_diff {added; updated; retracted; _} ->
+             let map = List.fold_left (change (fun e -> World_added e)) String_map.empty added in
+             let map = List.fold_left (fun map (e : Wire_knowledge.world_updated_entry) ->
+               record map (World_updated e) e.claim_id e.fact_id e.seq e.recorded_at e.claim_text e.summary e.author_keeper)
+               map updated in
+             List.fold_left (change (fun e -> World_retracted e)) map retracted
+         | Wire_knowledge.Scope_world, Wire_knowledge.Keeper_diff _
+         | Wire_knowledge.Scope_keeper _, (Wire_knowledge.World_diff _ | Wire_knowledge.Keeper_diff _) ->
+             String_map.empty) in
   let map = match Observed.to_option t.world_memory with
     | None -> changes
     | Some world ->

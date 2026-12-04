@@ -3786,7 +3786,10 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
                      {facts; internals = effective_internals_for ~keeper m.knowledge;
                       focus_id = Some row.fact.memory_id}) in
                 target, true, Say.make ~ko:"이 기억의 관계를 확인할 수 없습니다" ~en:"Relations for this memory are unavailable"
-            | _ when is_keeper_surface -> (
+            | Some (Knowledge_store.Reading_ordinary_fact _ | Knowledge_store.Reading_activity _
+                    | Knowledge_store.Reading_source_fact _ | Knowledge_store.Reading_source_invalidation _
+                    | Knowledge_store.Reading_diff_item _)
+            | None when is_keeper_surface -> (
               match m.knowledge.keeper_memory_subview with
               | Knowledge_store.Kmem_diff_flow -> resolve_diff_flow ()
               | Knowledge_store.Kmem_facts_tree -> (
@@ -3808,7 +3811,10 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
                       ~en:"No memory evolution event available for diagram"
                   )
               )
-            | _ ->
+            | Some (Knowledge_store.Reading_ordinary_fact _ | Knowledge_store.Reading_activity _
+                    | Knowledge_store.Reading_source_fact _ | Knowledge_store.Reading_source_invalidation _
+                    | Knowledge_store.Reading_diff_item _)
+            | None ->
               match m.knowledge.memory_subview with
               | Knowledge_store.Mem_diff_flow -> resolve_diff_flow ()
               | Knowledge_store.Mem_health_ledger | Knowledge_store.Mem_context

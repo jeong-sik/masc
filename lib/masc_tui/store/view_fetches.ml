@@ -48,9 +48,12 @@ let refresh_memory_reading ~keeper ~(previous : Model.t) (m : Model.t) =
   let knowledge = Knowledge_store.retain_memory_fact_selection ~keeper
       ~previous:previous.knowledge ~previous_captures:(captures previous) ~captures:(captures m) m.knowledge in
   let m = { m with knowledge } in
-  match m.knowledge.memory_reading, Knowledge_store.memory_facts_for_keeper ~keeper m.knowledge with
-  | Some (Knowledge_store.Reading_ordinary_fact row), Some facts
+  match m.knowledge.memory_reading with
+  | Some (Knowledge_store.Reading_ordinary_fact row)
     when String.equal keeper row.keeper && Model.has_active_memory_reading m ->
+    (match Knowledge_store.memory_facts_for_keeper ~keeper m.knowledge with
+     | None -> m, []
+     | Some facts ->
       let current = match facts.ordinary with
         | Wire_knowledge.Memory_store_present store ->
             List.find_map (fun (fact : Wire_knowledge.keeper_ordinary_fact) ->
@@ -70,8 +73,11 @@ let refresh_memory_reading ~keeper ~(previous : Model.t) (m : Model.t) =
              turn_index = Option.value ~default:0 preserved;
              transcript = if Option.is_some preserved then row.transcript else Turn_loading} in
            let next = {m with knowledge = {m.knowledge with memory_reading = Some entry}} in
-           if Option.is_some preserved || turns = [] then next, [] else read_memory_transcript next)
-  | _ -> m, []
+           if Option.is_some preserved || turns = [] then next, [] else read_memory_transcript next))
+  | Some (Knowledge_store.Reading_ordinary_fact _ | Knowledge_store.Reading_activity _
+          | Knowledge_store.Reading_source_fact _ | Knowledge_store.Reading_source_invalidation _
+          | Knowledge_store.Reading_diff_item _)
+  | None -> m, []
 
 let open_personal_memory ~keeper (m : Model.t) =
   (* The view takes the tab's body, and a diagram left open would be drawn

@@ -31,6 +31,8 @@ export type ProviderInputSnapshot = {
   capturedAt: number
   wire: ProviderInputWire
   parts: ProviderInputPart[]
+  // The server supplies this only when the prepared request is bound to the delivered answer.
+  replyRequest: { nodeId: string } | null
 }
 
 function hasExactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
@@ -151,7 +153,9 @@ function samePart(left: ProviderInputPart, right: ProviderInputPart): boolean {
 }
 
 export function decodeProviderInputSnapshot(raw: unknown): ProviderInputSnapshot | null {
-  if (!isRecord(raw) || !hasExactKeys(raw, [
+  if (!isRecord(raw)) return null
+  const hasReplyRequest = Object.hasOwn(raw, 'reply_request')
+  if (!hasExactKeys(raw, [
     'dashboard_surface',
     'schema',
     'keeper',
@@ -162,7 +166,10 @@ export function decodeProviderInputSnapshot(raw: unknown): ProviderInputSnapshot
     'captured_at',
     'wire',
     'parts',
+    ...(hasReplyRequest ? ['reply_request'] : []),
   ])) return null
+  const request = raw.reply_request
+  const nodeId = isRecord(request) && hasExactKeys(request, ['node_id']) ? nonEmptyString(request.node_id) : null
   const keeper = nonEmptyString(raw.keeper)
   const traceId = nonEmptyString(raw.trace_id)
   const absoluteTurn = nonNegativeInteger(raw.absolute_turn)
@@ -183,6 +190,7 @@ export function decodeProviderInputSnapshot(raw: unknown): ProviderInputSnapshot
     || capturedAt === null
     || wire === null
     || parts === null
+    || (hasReplyRequest && nodeId === null)
   ) return null
   return {
     keeper,
@@ -193,6 +201,7 @@ export function decodeProviderInputSnapshot(raw: unknown): ProviderInputSnapshot
     capturedAt,
     wire,
     parts,
+    replyRequest: nodeId === null ? null : { nodeId },
   }
 }
 
@@ -224,17 +233,24 @@ export function decodeProviderInputPart(
   return raw.text
 }
 
+export function keeperProviderInputManifestPath(keeper: string, turnRef: string): string {
+  // Strict v1 clients without this opt-in still receive the original manifest.
+  return `/api/v1/keepers/${encodeURIComponent(keeper)}/provider-input?turn_ref=${encodeURIComponent(turnRef)}&reply_evidence=1`
+}
+
 export async function fetchKeeperProviderInput(
   name: string,
   turnRef: string,
   opts?: AbortableRequestOptions,
 ): Promise<ProviderInputSnapshot> {
   return get<Record<string, unknown>>(
-    `/api/v1/keepers/${encodeURIComponent(name)}/provider-input?turn_ref=${encodeURIComponent(turnRef)}`,
+    keeperProviderInputManifestPath(name, turnRef),
     { signal: opts?.signal },
   ).then((raw) => {
     const decoded = decodeProviderInputSnapshot(raw)
-    if (!decoded) throw new Error('유효하지 않은 keeper provider-input payload')
+    if (decoded === null || decoded.keeper !== name || decoded.turnRef !== turnRef) {
+      throw new Error('유효하지 않은 keeper provider-input payload')
+    }
     return decoded
   })
 }

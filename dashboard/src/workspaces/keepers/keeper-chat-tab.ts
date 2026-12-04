@@ -35,7 +35,7 @@ import { shouldDefaultCollapse, StructuredPayloadView } from '../../components/p
 
 const TOOL_UTF8_ENCODER = new TextEncoder()
 import { lazy, Suspense } from 'preact/compat'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { contextSeverityTone } from '../../api/keeper-diagnostics'
 import {
   decodeAttachmentRef,
@@ -177,6 +177,10 @@ import type { DebugCompanionFocusTurn } from './keeper-debug-companion'
 
 const LazyKeeperDebugCompanion = lazy(async () => ({
   default: (await import('./keeper-debug-companion')).KeeperDebugCompanion,
+}))
+
+const LazyKeeperReplyEvidence = lazy(async () => ({
+  default: (await import('./keeper-reply-evidence')).KeeperReplyEvidence,
 }))
 
 type TurnSnapshot = ReturnType<typeof readKeeperRosterSources>['turns']
@@ -657,20 +661,43 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const [controlToken, setControlToken] = useState<string | null>(keeper.chat_control_token)
   const [companionOpen, setCompanionOpen] = useState(false)
   const [companionFocusTurn, setCompanionFocusTurn] = useState<DebugCompanionFocusTurn | null>(null)
+  const [replyEvidence, setReplyEvidence] = useState<{
+    readonly keeperName: string
+    readonly epoch: number
+    readonly messageId: string
+    readonly turnRef: string | null
+    readonly preview: string
+    readonly time: string | null
+  } | null>(null)
+  const replyEvidenceId = useId()
+  const replyEvidenceTrigger = useRef<HTMLButtonElement>(null)
+  const activeReplyEvidence = replyEvidence !== null
+    && canReadPrivateContent
+    && replyEvidence.keeperName === keeper.name
+    && replyEvidence.epoch === discordEpoch
+    ? replyEvidence : null
+  const sidePanelOpen = companionOpen || activeReplyEvidence !== null
   const companionFocusSeqRef = useRef(0)
   useEffect(() => {
     setCompanionFocusTurn(null)
+    setReplyEvidence(null)
   }, [keeper.name, discordEpoch])
+  const closeReplyEvidence = useCallback(() => {
+    setReplyEvidence(null)
+    replyEvidenceTrigger.current?.focus({ preventScroll: true })
+  }, [])
   const closeCompanion = useCallback(() => {
     setCompanionOpen(false)
     setCompanionFocusTurn(null)
   }, [])
   const toggleCompanion = useCallback(() => {
+    setReplyEvidence(null)
     setCompanionFocusTurn(null)
     setCompanionOpen((prev) => !prev)
   }, [])
   const openCompanionForTurn = useCallback((turnRef: string) => {
     companionFocusSeqRef.current += 1
+    setReplyEvidence(null)
     setCompanionFocusTurn({ turnRef, tab: 'context', seq: companionFocusSeqRef.current })
     setCompanionOpen(true)
   }, [])
@@ -3602,9 +3629,10 @@ function KeeperChatView(props: KeeperChatTabProps) {
     <div
       ref=${chatShellRef}
       class="kp-chat-shell"
-      data-companion-open=${companionOpen ? 'true' : 'false'}
+      data-companion-open=${sidePanelOpen ? 'true' : 'false'}
+      data-reply-evidence-open=${activeReplyEvidence !== null ? 'true' : undefined}
       data-companion-resizable="true"
-      style=${companionOpen ? { '--kp-companion-w': `${companionWidth}px` } : undefined}
+      style=${sidePanelOpen ? { '--kp-companion-w': `${companionWidth}px` } : undefined}
     >
       <div class="kp-chat-main">
         <div class="kp-chat-toolbar">
@@ -3742,6 +3770,11 @@ function KeeperChatView(props: KeeperChatTabProps) {
                     const timeLabel = formatChatTime(msg.ts)
                     const surfaceLabel = msg.surface ? formatChatSurfaceLabel(msg.surface) : null
                     const turnCacheHit = msg.role === 'assistant' && msg.turnRef ? (turnCacheHits.get(msg.turnRef) ?? null) : null
+                    const canOpenReplyEvidence = canReadPrivateContent && msg.role === 'assistant' && blocks.bodyText.trim().length > 0
+                      && (msg.kind === undefined || msg.kind === 'chat' || msg.kind === 'autonomous')
+                      && (msg.deliveryState === undefined || msg.deliveryState === 'Delivered' || msg.deliveryState === 'Cut_recovered')
+                      && !msg.errorDetail
+                    const isEvidenceOpen = activeReplyEvidence?.messageId === msg.id
                     const showThinking = Boolean(blocks.thinkingText && blockPrefs.thinking !== 'hidden')
                     const showTools = blocks.toolBlocks.length > 0 && blockPrefs.tools !== 'hidden'
                     const showMemory = blocks.memoryItems.length > 0 && blockPrefs.internal === 'shown'
@@ -3934,6 +3967,35 @@ function KeeperChatView(props: KeeperChatTabProps) {
                             />
                           `
                         })()}
+                        ${canOpenReplyEvidence && html`
+                          <div class="kp-reply-evidence-actions">
+                            <button
+                              type="button"
+                              class="kp-reply-evidence-trigger"
+                              data-testid="chat-reply-evidence"
+                              aria-expanded=${isEvidenceOpen}
+                              aria-controls=${isEvidenceOpen ? replyEvidenceId : undefined}
+                              onClick=${(event: MouseEvent) => {
+                                if (isEvidenceOpen) {
+                                  closeReplyEvidence()
+                                  return
+                                }
+                                replyEvidenceTrigger.current = event.currentTarget as HTMLButtonElement
+                                closeCompanion()
+                                setReplyEvidence({
+                                  keeperName: keeper.name,
+                                  epoch: discordEpoch,
+                                  messageId: msg.id,
+                                  turnRef: msg.turnRef ?? null,
+                                  preview: summarizeCompact(blocks.bodyText, 200),
+                                  time: timeLabel,
+                                })
+                              }}
+                            >
+                              답변의 근거
+                            </button>
+                          </div>
+                        `}
                         ${msg.providerRetry && html`
                           <div class="kp-stream-notice" data-kind="retry" role="status">
                             ${providerRetryLabel(msg.providerRetry)}
@@ -4221,7 +4283,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         <//>
       </div>
 
-      ${companionOpen && html`
+      ${sidePanelOpen && html`
         <${SplitHandle}
           id="keeper-debug-companion"
           orientation="vertical"
@@ -4237,6 +4299,34 @@ function KeeperChatView(props: KeeperChatTabProps) {
           className="kp-companion-split-handle"
           testId="keeper-companion-split-handle"
         />
+      `}
+      ${activeReplyEvidence !== null && html`
+        <${ErrorBoundary} label="답변의 근거" fallback=${() => html`
+          <aside class="kp-companion">
+            <div class="kp-companion-head">
+              <span role="alert">답변의 근거를 불러오지 못했어요.</span>
+              <button type="button" class="btn-ghost" onClick=${closeReplyEvidence}>닫기</button>
+            </div>
+          </aside>
+        `}>
+          <${Suspense} fallback=${html`
+            <aside class="kp-companion" role="status">
+              <div class="kp-companion-head">답변의 근거 불러오는 중…</div>
+            </aside>
+          `}>
+            <${LazyKeeperReplyEvidence}
+              key=${activeReplyEvidence.messageId}
+              id=${replyEvidenceId}
+              keeperName=${activeReplyEvidence.keeperName}
+              turnRef=${activeReplyEvidence.turnRef}
+              replyPreview=${activeReplyEvidence.preview}
+              replyTime=${activeReplyEvidence.time}
+              onClose=${closeReplyEvidence}
+            />
+          </${Suspense}>
+        </${ErrorBoundary}>
+      `}
+      ${companionOpen && html`
         <${ErrorBoundary} label="Keeper Debug" fallback=${() => html`
           <aside class="kp-companion" aria-label="Debug Companion (⌘.)">
             <div class="kp-companion-head">

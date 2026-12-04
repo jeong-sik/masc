@@ -92,6 +92,14 @@ describe('keeper provider input', () => {
     })
   })
 
+  it('recognizes only a well-formed binding to the generating request', () => {
+    expect(decodeProviderInputSnapshot(payload())?.replyRequest).toBeNull()
+    expect(decodeProviderInputSnapshot(payload({ reply_request: { node_id: 'request-3' } }))?.replyRequest)
+      .toEqual({ nodeId: 'request-3' })
+    expect(decodeProviderInputSnapshot(payload({ reply_request: { node_id: '' } }))).toBeNull()
+    expect(decodeProviderInputSnapshot(payload({ reply_request: { node_id: 'request-3', guessed: true } }))).toBeNull()
+  })
+
   it('rejects a parts list with a missing index or a part carrying text', () => {
     const parts = payload().parts
     expect(decodeProviderInputSnapshot(payload({ parts: [parts[0], parts[2]] }))).toBeNull()
@@ -108,7 +116,7 @@ describe('keeper provider input', () => {
       turnRef: 'trace-one#7',
     })
     expect(getMock).toHaveBeenCalledWith(
-      '/api/v1/keepers/albini/provider-input?turn_ref=trace-one%237',
+      '/api/v1/keepers/albini/provider-input?turn_ref=trace-one%237&reply_evidence=1',
       { signal: undefined },
     )
   })

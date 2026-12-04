@@ -242,7 +242,7 @@ const CAPTURES_INDEX = '/api/v1/keepers/albini/prompt-captures?limit=60'
 const CAPTURE_7 = '/api/v1/keepers/albini/prompt-capture?turn_ref=trace-one%237'
 const CAPTURE_6 = '/api/v1/keepers/albini/prompt-capture?turn_ref=trace-one%236'
 const DIFF_6_7 = '/api/v1/keepers/albini/prompt-diff?from=trace-one%236&to=trace-one%237'
-const PROVIDER_7 = '/api/v1/keepers/albini/provider-input?turn_ref=trace-one%237'
+const PROVIDER_7 = '/api/v1/keepers/albini/provider-input?turn_ref=trace-one%237&reply_evidence=1'
 const PART_ZERO = '/api/v1/keepers/albini/provider-input/part?turn_ref=trace-one%237&index=0'
 
 function makeTurnRecordRow(opts: {

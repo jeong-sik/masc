@@ -23,6 +23,7 @@ interface WorkerShape {
   readonly sources?: readonly Record<string, unknown>[]
   readonly records?: readonly Record<string, unknown>[]
   readonly packageId?: string
+  readonly phase?: LaneAddonInstanceRow['phase']
 }
 
 /** A worker record with the fields a 0.83 server sends for every instance. */
@@ -34,7 +35,7 @@ function worker(shape: WorkerShape): LaneAddonInstanceRow {
     title: shape.packageId ?? shape.declarationId ?? 'Manual',
     revision: 'pkg-rev', incarnation: shape.instanceId, run_id: shape.run,
     runtime_presence: live ? 'live' : 'retained',
-    phase: { kind: live ? 'attached' : 'detached' },
+    phase: shape.phase ?? { kind: live ? 'attached' : 'detached' },
     observation_seq: 1, rows_count: 0, action_schema: null,
     configuration: shape.declarationId === null
       ? null
@@ -43,7 +44,7 @@ function worker(shape: WorkerShape): LaneAddonInstanceRow {
     visibility: { kind: 'shared' },
     package: {
       outputs: { screen: { lanes: ['dos/screen'] } }, exported_tools: ['tool_a'], contributions: ['observe'],
-      exact_outputs: null, refresh_policy: 'every_hint',
+      refresh_policy: 'every_hint',
     },
   }
 }
@@ -83,13 +84,15 @@ describe('rackOf', () => {
       [declaration('pbp'), declaration('edited')],
       [
         worker({ instanceId: 'i-old', declarationId: 'pbp', run: 'old-run', live: false, revision: 'rev-before-edit' }),
+        worker({ instanceId: 'i-first', declarationId: 'pbp', run: 'game-1', live: false }),
         worker({ instanceId: 'i-now', declarationId: 'pbp', run: 'game-1', live: false }),
         worker({ instanceId: 'i-stale', declarationId: 'edited', run: 'old-run', live: false, revision: 'rev-before-edit' }),
       ],
     ), [])
     expect(find(rack, 'pbp').runId).toBe('game-1')
+    expect(find(rack, 'pbp').instance?.instance_id).toBe('i-now')
     expect(find(rack, 'pbp').live).toBe(false)
-    expect(find(rack, 'pbp').pastRecords).toBe(2)
+    expect(find(rack, 'pbp').pastRecords).toBe(3)
     expect(rack.unplaced.map((module) => module.id)).toEqual(['edited'])
     expect(find(rack, 'edited').wiring).toBeNull()
   })
@@ -126,8 +129,24 @@ describe('rackOf', () => {
     ), [])
     const states = rack.cables.flatMap((cable) => cable.kind === 'lane_output' ? [[cable.installationId, cable.state]] : [])
     expect(states).toEqual([
-      ['producer', 'connected'], ['far', 'other_run'], ['stopped', 'producer_unplaced'], ['gone', 'producer_missing'],
+      ['producer', 'connected'], ['far', 'other_run'], ['stopped', 'producer_stopped'], ['gone', 'producer_missing'],
     ])
+  })
+
+  it('calls an output joined only while one worker of its producer runs', () => {
+    const consumer = worker({ instanceId: 'i-c', declarationId: 'consumer', run: 'r1', sources: [laneOutput('producer', 'screen')] })
+    const stateWith = (declarations: readonly LaneAddonDeclaration[], producers: readonly LaneAddonInstanceRow[]) =>
+      rackOf(payload([...declarations, declaration('consumer', { instance_id: 'i-c' })], [...producers, consumer]), [])
+        .cables.flatMap((cable) => cable.kind === 'lane_output' ? [cable.state] : [])
+    // Its last record names the same run, and no worker runs.
+    expect(stateWith([declaration('producer')], [worker({ instanceId: 'i-p', declarationId: 'producer', run: 'r1', live: false })]))
+      .toEqual(['producer_stopped'])
+    // The declaration is no longer listed while the worker started from it still runs.
+    expect(stateWith([], [worker({ instanceId: 'i-p', declarationId: 'producer', run: 'r1' })])).toEqual(['connected'])
+    expect(stateWith([], [
+      worker({ instanceId: 'i-p1', declarationId: 'producer', run: 'r1' }),
+      worker({ instanceId: 'i-p2', declarationId: 'producer', run: 'r1' }),
+    ])).toEqual(['producer_ambiguous'])
   })
 
   it('lists file sources and records as cables into the module that reads them', () => {
@@ -150,8 +169,30 @@ describe('rackOf', () => {
     const rack = rackOf(payload([], [worker({ instanceId: 'i-manual', declarationId: null, run: 'default' })]), [])
     const module = find(rack, 'i-manual')
     expect(module.declared).toBe(false)
+    expect(module.installationId).toBeNull()
     expect(module.enabled).toBeNull()
     expect(module.live).toBe(true)
+  })
+
+  it('keeps the installation name and asks of a running worker whose declaration is no longer listed', () => {
+    const rack = rackOf(payload([], [worker({ instanceId: 'i-quiz', declarationId: 'quiz', run: 'quiz' })]), [
+      { declaration_id: 'quiz', title: 'Q', ask_id: 'ask-1', asked_at: 0, context: null, questions: [], resolution: {} },
+    ])
+    const module = find(rack, 'i-quiz')
+    expect(module.declared).toBe(false)
+    expect(module.installationId).toBe('quiz')
+    expect(module.openAsks).toBe(1)
+  })
+
+  it('lights a worker by its phase and keeps the message of a failed one', () => {
+    const lit = (phase: LaneAddonInstanceRow['phase']) => find(rackOf(payload(
+      [declaration('m', { instance_id: 'i-m' })], [worker({ instanceId: 'i-m', declarationId: 'm', run: 'm', phase })],
+    ), []), 'm')
+    expect(lit({ kind: 'observing' }).lamp).toBe('on')
+    expect(lit({ kind: 'detaching' }).lamp).toBe('busy')
+    expect(lit({ kind: 'detached' }).lamp).toBe('busy')
+    expect(lit({ kind: 'failed', message: 'worker exited' }).lamp).toBe('trouble')
+    expect(lit({ kind: 'failed', message: 'worker exited' }).reasons).toEqual(['worker exited'])
   })
 
   it('keeps the reason of a declaration that did not attach and counts its open questions', () => {

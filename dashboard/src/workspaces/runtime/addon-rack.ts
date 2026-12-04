@@ -54,8 +54,13 @@ export interface RackWiring {
 export type RackLamp = 'on' | 'busy' | 'off' | 'trouble'
 
 export interface RackModule {
-  /** Declaration id; the instance id for a worker no declaration names. */
+  /** Unique in the rack: the declaration id; the instance id for a worker no declaration names. */
   readonly id: string
+  /**
+   * The name a `lane_output` source, an ask and the address use: the declaration id, or the id of the
+   * declaration a worker was started from when that declaration is no longer listed. Null for a manual attach.
+   */
+  readonly installationId: string | null
   readonly declared: boolean
   readonly title: string
   readonly sourcePath: string | null
@@ -86,8 +91,12 @@ export type RackCable =
       readonly sourceId: string
       readonly installationId: string
       readonly outputId: string | null
-      /** `other_run` and `producer_missing` are what the server refuses; `producer_unplaced` is a producer whose run no record states. */
-      readonly state: 'connected' | 'other_run' | 'producer_unplaced' | 'producer_missing'
+      /**
+       * As `Lane_addon_runtime.resolve_lane_output` decides among running workers: only `connected` is served.
+       * `producer_stopped` is a listed installation with no running worker, `producer_missing` one nothing lists,
+       * and `producer_ambiguous` several running workers under one installation id.
+       */
+      readonly state: 'connected' | 'other_run' | 'producer_stopped' | 'producer_missing' | 'producer_ambiguous'
     }
   | { readonly kind: 'source'; readonly toModuleId: string; readonly sourceId: string; readonly source: Exclude<RackSourceKind, 'lane_output'> }
   | { readonly kind: 'record'; readonly toModuleId: string; readonly sourceId: string; readonly record: RackRecordKind }
@@ -173,7 +182,7 @@ export function decodeWiring(instance: LaneAddonInstanceRow): Result<RackWiring,
   if (!exportedTools.ok) return exportedTools
   const contributions = names('package.contributions', CONTRIBUTIONS, pkg.contributions)
   if (!contributions.ok) return contributions
-  // A package that asks the host for no model answer sends null.
+  // A package that asks the host for no model answer leaves the field out.
   const exact = pkg.exact_outputs ?? {}
   if (!isJsonRecord(exact)) return err('package.exact_outputs is not an object')
   const refreshPolicy = oneOf(REFRESH_POLICIES, pkg.refresh_policy)
@@ -209,6 +218,7 @@ function lampOf(line: DeclarationLine | null, live: LaneAddonInstanceRow | null)
       case 'observing':
         return 'on'
       case 'detaching':
+      case 'detached':
         return 'busy'
       default:
         return 'trouble'
@@ -227,9 +237,11 @@ function moduleOf(
 ): RackModule {
   const { id, declaration, line } = identity
   const live = record !== null && isLive(record) ? record : null
+  const installationId = declaration !== null ? id : record === null ? null : configurationOf(record)?.id ?? null
   const phaseMessage = live !== null && live.phase.kind === 'failed' && live.phase.message !== undefined ? [live.phase.message] : []
   return {
     id,
+    installationId,
     declared: declaration !== null,
     title: declaration?.title ?? record?.title ?? id,
     sourcePath: declaration?.source_path ?? null,
@@ -241,13 +253,25 @@ function moduleOf(
     runId: record?.run_id ?? null,
     wiring: record === null ? null : decodeWiring(record),
     uiCategory: declaration?.ui_category ?? null,
-    openAsks: asks.filter((ask) => ask.declaration_id === id).length,
-    pastRecords: instances.filter((instance) => !isLive(instance) && configurationOf(instance)?.id === id).length,
+    openAsks: installationId === null ? 0 : asks.filter((ask) => ask.declaration_id === installationId).length,
+    pastRecords: installationId === null
+      ? 0
+      : instances.filter((instance) => !isLive(instance) && configurationOf(instance)?.id === installationId).length,
   }
 }
 
+function joinState(consumer: RackModule, installationId: string, modules: readonly RackModule[]): Extract<RackCable, { kind: 'lane_output' }>['state'] {
+  const named = modules.filter((module) => module.installationId === installationId)
+  const running = named.filter((module) => module.live)
+  if (running.length > 1) return 'producer_ambiguous'
+  const producer = running[0] ?? named[0]
+  if (producer === undefined) return 'producer_missing'
+  // A run mismatch stays after the producer starts, so it is named before a stopped producer.
+  if (producer.runId !== null && producer.runId !== consumer.runId) return 'other_run'
+  return producer.live ? 'connected' : 'producer_stopped'
+}
+
 function cablesOf(modules: readonly RackModule[]): readonly RackCable[] {
-  const byId = new Map(modules.map((module) => [module.id, module]))
   return modules.flatMap((module): readonly RackCable[] => {
     const wiring = module.wiring
     if (wiring === null || !wiring.ok) return []
@@ -255,15 +279,10 @@ function cablesOf(modules: readonly RackModule[]): readonly RackCable[] {
       if (input.kind !== 'lane_output') {
         return { kind: 'source', toModuleId: module.id, sourceId: input.sourceId, source: input.kind }
       }
-      const producer = byId.get(input.installationId)
-      const state =
-        producer === undefined ? 'producer_missing'
-          : producer.runId === null ? 'producer_unplaced'
-            : producer.runId === module.runId ? 'connected'
-              : 'other_run'
       return {
         kind: 'lane_output', toModuleId: module.id, sourceId: input.sourceId,
-        installationId: input.installationId, outputId: input.outputId, state,
+        installationId: input.installationId, outputId: input.outputId,
+        state: joinState(module, input.installationId, modules),
       }
     })
     const records = wiring.value.records.map((record): RackCable => ({
@@ -285,12 +304,13 @@ export function rackOf(payload: LaneAddonsPayload, asks: readonly LaneAddonAskRo
     const named = declaration.instance_id === null
       ? undefined
       : instances.find((instance) => instance.instance_id === declaration.instance_id)
+    // Records are listed oldest first; the newest one of the asked revision is what the declaration last ran as.
     const record = named ?? (declaration.desired_revision === null
       ? undefined
-      : instances.find((instance) => {
+      : instances.filter((instance) => {
           const configuration = configurationOf(instance)
           return configuration?.id === declaration.id && configuration.revision === declaration.desired_revision
-        }))
+        }).at(-1))
     if (record !== undefined) claimed.add(record.instance_id)
     return moduleOf({ id: declaration.id, declaration, line: lines.get(declaration.id) ?? null }, record ?? null, instances, asks)
   })

@@ -131,9 +131,9 @@ describe('rackOf', () => {
         }),
       ],
     ), [])
-    const states = rack.cables.flatMap((cable) => cable.kind === 'lane_output' ? [[cable.installationId, cable.state]] : [])
+    const states = rack.cables.flatMap((cable) => cable.kind === 'lane_output' ? [[cable.installationId, cable.state, cable.fromModuleId]] : [])
     expect(states).toEqual([
-      ['producer', 'connected'], ['far', 'other_run'], ['stopped', 'producer_stopped'], ['gone', 'producer_missing'],
+      ['producer', 'connected', 'producer'], ['far', 'other_run', 'far'], ['stopped', 'producer_stopped', 'stopped'], ['gone', 'producer_missing', null],
     ])
   })
 
@@ -141,16 +141,16 @@ describe('rackOf', () => {
     const consumer = worker({ instanceId: 'i-c', declarationId: 'consumer', run: 'r1', sources: [laneOutput('producer', 'screen')] })
     const stateWith = (declarations: readonly LaneAddonDeclaration[], producers: readonly LaneAddonInstanceRow[]) =>
       rackOf(payload([...declarations, declaration('consumer', { instance_id: 'i-c' })], [...producers, consumer]), [])
-        .cables.flatMap((cable) => cable.kind === 'lane_output' ? [cable.state] : [])
+        .cables.flatMap((cable) => cable.kind === 'lane_output' ? [[cable.state, cable.fromModuleId]] : [])
     // Its last record names the same run, and no worker runs.
     expect(stateWith([declaration('producer')], [worker({ instanceId: 'i-p', declarationId: 'producer', run: 'r1', live: false })]))
-      .toEqual(['producer_stopped'])
-    // The declaration is no longer listed while the worker started from it still runs.
-    expect(stateWith([], [worker({ instanceId: 'i-p', declarationId: 'producer', run: 'r1' })])).toEqual(['connected'])
+      .toEqual([['producer_stopped', 'producer']])
+    // The declaration is no longer listed while the worker started from it still runs: the cable starts at that worker's module.
+    expect(stateWith([], [worker({ instanceId: 'i-p', declarationId: 'producer', run: 'r1' })])).toEqual([['connected', 'i-p']])
     expect(stateWith([], [
       worker({ instanceId: 'i-p1', declarationId: 'producer', run: 'r1' }),
       worker({ instanceId: 'i-p2', declarationId: 'producer', run: 'r1' }),
-    ])).toEqual(['producer_ambiguous'])
+    ])).toEqual([['producer_ambiguous', null]])
   })
 
   it('lists file sources and records as cables into the module that reads them', () => {

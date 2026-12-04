@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { CubaseProjectError, inspectCubaseProject } from '../studio-web/cubase-project.mjs'
 
 const text = s => Buffer.from(s)
+// These tests cover the track list; cubase-timeline.test.mjs covers events.
+const inventory = result => result.tracks.map(({ name, kind, depth }) => ({ name, kind, depth }))
 const concat = (...parts) => Buffer.concat(parts)
 function uint(n, width = 4) {
   const b = Buffer.alloc(width)
@@ -34,7 +36,7 @@ for (const width of [4, 8]) {
   test('inspects only objects inside the CPR arrangement (' + width * 8 + '-bit container)', () => {
     const bytes = project(width)
     const result = inspectCubaseProject(bytes, '곡.cpr')
-    assert.deepEqual(result.tracks, [{ name: '베이스', kind: 'MIDI', depth: 0 }])
+    assert.deepEqual(inventory(result), [{ name: '베이스', kind: 'MIDI', depth: 0 }])
     assert.equal(result.application, 'Cubase')
     assert.equal(result.applicationVersion, 'Version 14.0.32')
     assert.equal(result.trackListComplete, true)
@@ -100,7 +102,7 @@ for (const width of [4, 8]) {
     shared.fill(3, shared.guide)
     shared.fill(4, shared.click)
     const result = inspectCubaseProject(shared.bytes, 'shared.cpr')
-    assert.deepEqual(result.tracks, [
+    assert.deepEqual(inventory(result), [
       { name: 'Input/Output', kind: 'Folder', depth: 0 },
       { name: 'Stereo Out', kind: 'Channel', depth: 1 },
       { name: '', kind: 'Tempo', depth: 0 },

@@ -20,7 +20,7 @@ prefix=$(CDPATH= cd -- "$prefix" && pwd)
 # native/ except the test-* harnesses that alphatex-native.yml runs. A
 # hand-kept list leaves a new module behind, as install-pele.sh did with
 # chart.mjs (#55344, #55516).
-runtime_files='package.json pnpm-lock.yaml native/Info.plist studio-web/studio.mjs studio-web/keeper-access.mjs studio-web/audio-editor.mjs studio-web/piano-roll.mjs studio-web/cubase-project.mjs studio-web/studio.css'
+runtime_files='package.json pnpm-lock.yaml native/Info.plist studio-web/studio.mjs studio-web/keeper-access.mjs studio-web/audio-editor.mjs studio-web/piano-roll.mjs studio-web/cubase-project.mjs studio-web/cubase-archive.mjs studio-web/cubase-timeline.mjs studio-web/studio.css'
 for path in "$repo_root"/tools/alphatex/*.mjs "$repo_root"/tools/alphatex/*.py "$repo_root"/tools/alphatex/native/*.swift; do
   name=${path#"$repo_root/tools/alphatex/"}
   case $name in

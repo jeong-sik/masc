@@ -22,6 +22,15 @@
   to operator sessions: the file's symbols from the Keeper's language
   server with a mark per kind, nesting and line numbers. Clicking a symbol
   marks and scrolls to its line when the preview holds it (#57168).
+- The dashboard Tasks list shows on each row how long the Task has been in
+  its current state, and lists Active and AwaitingVerify work longest first
+  (#57181).
+- The dashboard quick peek shows on each verification row how long the
+  request has waited and what the server last saw of its review, oldest
+  first (#57182).
+- The TUI verification summary on the Work tab and the Inbox banner counts
+  reviews that stopped before a decision was committed, beside the approved,
+  rejected and pending counts (#57187).
 
 ### Changed
 
@@ -31,11 +40,16 @@
 - The bucket table bound that was a constant is now `[transport] rate_limit_max_entries` (10000) and `rate_limit_full_entry_max_age_sec` (60): a new client address or agent that finds the table full first drops the buckets unused for that many seconds, then the one unused longest. No variable sets these two (#57157, #57145).
 - The server no longer writes the old credential store under `.masc/auth/`. Boot does not prepare an Admin credential, an internal Keeper token or per-Keeper credentials, and a damaged Admin credential no longer stops the boot. The daily maintenance pass no longer prunes the store, and purge no longer deletes its files. Files already on disk stay and are not read (#57167).
 - SSE registration takes the credential the gate admitted and checks only the session it names. It no longer reads the bearer or internal token, so it no longer looks anything up in the old credential store (#57180).
+- A request that reaches a route handler without an admitted caller is treated as anonymous. The dashboard actor, credential standing, Board access and channel gate checks no longer look its bearer or internal token up in the old credential store; the gate admits or refuses every credential before the handler runs. The lane and schedule routes no longer answer 503 "credential store is unavailable; retry" (#57171).
+- The dashboard Task detail and Goals tab name a verification review with the
+  same words as the quick peek instead of the server state name, and keep the
+  reason the server recorded for every state (#57183).
 
 ### Removed
 
 - `Runtime_account_access.host_access`, `Typesafeai_config.is_enabled` and `Typesafeai_config.is_board_attention_enabled`. `Runtime_account_access.authorize_host` is now `authorize_host_without_request`. Only calls that do not know who asks use it: the full replacement catalog, and official client runs that do not carry who started them (fusion panelists and their web search, image reads, exact lane slots). A multi-account server still refuses them. Every other caller uses `authorize_host_for` with its request (#57163).
 - `/health` drops the `internal_mcp_auth` section and `Server-Timing` drops `health_internal_auth`: the internal Keeper token they reported is refused by the gate and sent by nothing. The metrics `masc_auth_credential_token_duplicate_total`, `masc_auth_credential_token_rotated_total` and `masc_startup_internal_keeper_token_sync_total` are gone with their producers (#57167).
+- The `masc_silent_dashboard_actor_fallback_total` metric and its warn log, which reported bearers the old store could not resolve for a dashboard actor (#57171).
 
 ### Fixed
 
@@ -59,6 +73,17 @@
 - The Keeper fleet scan treats a task held by a person or a Service the authorization log knows as client work, shown as an advisory row, instead of a blocker that degraded the fleet. When the log cannot be read, the scan reports an `authorization log` error and counts such owners neither way (#57159).
 - In a multi-account server, operator work on host accounts runs again. This covers the provider usage read of Antigravity and Muse, the Antigravity capability probe, a host client sign-in started by the operator, and the TypeSafe AI health and readiness views. A person's sign-in to a host client is still refused (#57163).
 - The refusal of a host account no longer says that a multi-account server shares no account of its host. It says that the host shares the account only with a call of its operator (#57163).
+- Git that masc runs on this host no longer starts a program a repository
+  names in its configuration (fsmonitor, pager, external diff, textconv,
+  signature checks, lazy fetch). A Keeper's playground is not read with git
+  on the host at all: its files, search, branches, worktrees, log, blame and
+  diff routes answer 501 `workspace_keeper_git_not_run`, and its tree has no
+  diff badges; the tree and files still read as before (#57172).
+- Dashboard clocks that share the ticker show the current time on their first
+  paint after an idle stretch, and a duration no longer reads as sixty minutes
+  or twenty-four hours where it rounds up to the next unit (#57181).
+- The dashboard Pulse attention list keeps its ages and expiry countdowns
+  current between reads, and offers the rows past the first ten (#57184).
 
 ### Internal
 

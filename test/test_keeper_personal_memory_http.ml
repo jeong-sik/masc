@@ -764,6 +764,7 @@ let test_reply_memory_formation () =
     ; stream = true
     ; body_bytes = 1024
     ; body_sha256 = String.make 64 'a'
+    ; message_rows = None
     }
   in
   let payload =
@@ -1009,6 +1010,7 @@ let test_automatic_reply_memory_formation () =
     ; stream = true
     ; body_bytes = 1024
     ; body_sha256 = String.make 64 'a'
+    ; message_rows = None
     }
   in
   let store turn ~automatic_memory_digest ~reply_request_node_id ~system_prompt =
@@ -1142,6 +1144,7 @@ let test_world_fact_reply_evidence () =
     ; stream = true
     ; body_bytes = 1024
     ; body_sha256 = String.make 64 'a'
+    ; message_rows = None
     }
   in
   let store turn ?(bound = true) calls result =
@@ -1285,7 +1288,8 @@ let test_automatic_world_recall () =
   let wire : Llm_provider.Request_wire_observer.observation =
     { phase = Pre_dispatch_serialization; capture_id = Some "world-recall-capture"
     ; provider = "openai-compatible"; model = "fixture"; http_codec = "chat"
-    ; stream = true; body_bytes = 128; body_sha256 = String.make 64 'c' } in
+    ; stream = true; body_bytes = 128; body_sha256 = String.make 64 'c'
+    ; message_rows = None } in
   let write turn fact reply_request_node_id =
     let recall = Snapshot.bind_world_recall ~system_text [ fact ] messages in
     ignore (Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id ~absolute_turn:turn
@@ -1478,7 +1482,8 @@ let test_exact_reply_request_evidence () =
     let wire : Llm_provider.Request_wire_observer.observation =
       { phase = Pre_dispatch_serialization; capture_id = None
       ; provider = "fixture-provider"; model = "fixture-model"; http_codec = "chat"
-      ; stream = false; body_bytes = 100; body_sha256 = String.make 64 'a' } in
+      ; stream = false; body_bytes = 100; body_sha256 = String.make 64 'a'
+      ; message_rows = None } in
     match Keeper_provider_input_snapshot.write_best_effort ~config ~keeper:keeper_name
             ~trace_id ~absolute_turn ~runtime_profile:"local" ~wire
             ~reply_request_node_id:(Some node) ~automatic_memory_digest:None

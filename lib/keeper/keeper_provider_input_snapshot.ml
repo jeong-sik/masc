@@ -307,7 +307,10 @@ let to_json snapshot =
     ; "runtime_profile", `String snapshot.runtime_profile
     ; "captured_at", `Float snapshot.captured_at
     ; ( "wire"
-      , Llm_provider.Request_wire_observer.observation_to_yojson snapshot.wire )
+      (* Serializer-local positions still need an exact binding to these
+         archived message rows. Keep the existing on-disk wire schema. *)
+      , Llm_provider.Request_wire_observer.observation_to_yojson
+          { snapshot.wire with message_rows = None } )
     ; ( "reply_request_node_id"
       , match snapshot.reply_request_node_id with
         | Some node_id -> `String node_id
@@ -1148,6 +1151,7 @@ let public_wire_to_json
     ; stream
     ; body_bytes
     ; body_sha256
+    ; message_rows = _
     }
   =
   `Assoc

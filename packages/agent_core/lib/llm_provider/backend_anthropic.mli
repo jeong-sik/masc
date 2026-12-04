@@ -89,6 +89,9 @@ val request_payload : request_artifact -> string
 (** [Yojson.Safe.to_string] of {!request_json}, encoded on every call. *)
 val request_output_token_receipt : request_artifact -> Types.output_token_receipt
 
+val request_message_rows : request_artifact -> Request_wire_observer.message_rows option
+(** Row ancestry captured by the serializer that built this artifact. *)
+
 (** Which thinking wire a request is built for. Two providers share this codec
     and do not share a thinking contract: Anthropic carries the adaptive policy
     its catalog entry declares, and Kimi carries an on/off flag because

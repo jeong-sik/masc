@@ -5,7 +5,8 @@
     admission check. This is pre-dispatch serialization evidence: it proves
     which bytes AGENT_CORE prepared at that boundary, but does not claim that a
     transport started or completed dispatch. The observation contains only
-    structural identity, byte length, and a SHA-256 digest; the request body,
+    structural identity, byte length, a SHA-256 digest and, for supported
+    serializers, input message positions; the request body,
     prompts, tool arguments, headers, and credentials are never exposed.
 
     Observation is diagnostic and non-authoritative. Caller rejection or an
@@ -18,6 +19,18 @@
 
 type phase = Pre_dispatch_serialization [@@deriving yojson, show]
 
+(** Native Anthropic Messages row ancestry. Entry [n] lists zero-based
+    occurrences from the serializer's input [messages] that formed
+    [messages[n]] in this body. Multiple origins share a row after merges.
+    An omitted occurrence has no serialized row. A carried row may have
+    transformed or removed blocks. The top-level [system] and [tools]
+    fields are outside these coordinates. *)
+type message_rows =
+  { input_message_count : int
+  ; source_indices_by_wire_row : int list list
+  }
+[@@deriving yojson, show]
+
 type observation =
   { phase : phase
   ; capture_id : string option
@@ -27,6 +40,7 @@ type observation =
   ; stream : bool
   ; body_bytes : int
   ; body_sha256 : string
+  ; message_rows : message_rows option [@default None] [@opaque]
   }
 [@@deriving yojson, show]
 

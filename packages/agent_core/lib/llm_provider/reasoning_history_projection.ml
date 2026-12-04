@@ -21,6 +21,7 @@ type reasoning_block_kind =
 
 type 'source projection =
   { messages : 'source Types.message_with list
+  ; source_indices : int list
   ; reasoning_target : Types.Reasoning_source.t
   ; reasoning_replay_drops : reasoning_replay_drop list
   ; removed_empty_assistant_indices : int list
@@ -512,10 +513,11 @@ let project
   | Error _ as error -> error
   | Ok classified_messages ->
     let latest_user_message_index = find_latest_user_message_index classified_messages in
-    let rec loop projected replay_drops removed_empty = function
+    let rec loop projected sources replay_drops removed_empty = function
       | [] ->
         Ok
           { messages = List.rev projected
+          ; source_indices = List.rev sources
           ; reasoning_target
           ; reasoning_replay_drops = List.rev replay_drops
           ; removed_empty_assistant_indices = List.rev removed_empty
@@ -606,22 +608,22 @@ let project
              | Error detail -> Error (Invalid_response_replay {message_index; detail})
              | Ok inline_replay ->
            let message = { message with content; metadata } in
-           let projected, removed_empty =
+           let projected, sources, removed_empty =
               (* A retained, validated scalar carrier is wire payload even when
                  its canonical text/reasoning is blank and there is no tool. *)
               match message.role, (assistant_has_payload content || Option.is_some inline_replay) with
-             | Assistant, false -> projected, message_index :: removed_empty
+             | Assistant, false -> projected, sources, message_index :: removed_empty
              | (System | User | Tool), _ | Assistant, true ->
-               message :: projected, removed_empty
+               message :: projected, message_index :: sources, removed_empty
            in
            let replay_drops =
              match replay_drop with
              | Some drop -> drop :: replay_drops
              | None -> replay_drops
            in
-            loop projected replay_drops removed_empty rest)))
+            loop projected sources replay_drops removed_empty rest)))
     in
-    loop [] [] [] classified_messages
+    loop [] [] [] [] classified_messages
 ;;
 
 let project_for_provider_config

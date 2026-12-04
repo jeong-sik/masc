@@ -734,15 +734,17 @@ type serialized_http_request =
   ; body : string
   ; body_sha256 : string
   ; output_token_receipt : Types.output_token_receipt
+  ; message_rows : Request_wire_observer.message_rows option
   }
 
 (* The digest is taken here, once, from the bytes the record keeps. Every
    later fact about this body reads the field. *)
-let seal_serialized ~http_codec ~body ~output_token_receipt =
+let seal_serialized ~http_codec ~body ~output_token_receipt ~message_rows =
   { http_codec
   ; body
   ; body_sha256 = Agent_core_sha256.(to_hex (digest_string body))
   ; output_token_receipt
+  ; message_rows
   }
 ;;
 
@@ -773,7 +775,8 @@ let serialize_http_request_parts
          with
          | Ok artifact ->
            Ok (Backend_anthropic.request_json artifact,
-               Backend_anthropic.request_output_token_receipt artifact)
+               Backend_anthropic.request_output_token_receipt artifact,
+               Backend_anthropic.request_message_rows artifact)
          | Error rejection ->
            Error
              (Http_client.AcceptRejected
@@ -784,34 +787,34 @@ let serialize_http_request_parts
         (match Backend_ollama.build_request_artifact_result ~stream ~config ~messages ~tools () with
          | Ok artifact ->
            Ok (Backend_ollama.request_json artifact,
-               Backend_ollama.request_output_token_receipt artifact)
+               Backend_ollama.request_output_token_receipt artifact, None)
          | Error reason -> Error (Http_client.AcceptRejected { reason }))
       | Provider_http_codec.Openai_responses ->
         let artifact = Backend_openai_responses.build_request_artifact
             ~stream ~config ~messages ~tools () in
         Ok (Backend_openai_responses.request_json artifact,
-            Backend_openai_responses.request_output_token_receipt artifact)
+            Backend_openai_responses.request_output_token_receipt artifact, None)
       | Provider_http_codec.Openai_chat ->
         let artifact = Backend_openai.build_request_artifact
             ~stream ~config ~messages ~tools () in
         Ok (Backend_openai.request_json artifact,
-            Backend_openai.request_output_token_receipt artifact)
+            Backend_openai.request_output_token_receipt artifact, None)
       | Provider_http_codec.Gemini_generate_content ->
         (match Backend_gemini.build_request_artifact_result ~stream ~config ~messages ~tools () with
          | Ok artifact ->
            Ok (Backend_gemini.request_json artifact,
-               Backend_gemini.request_output_token_receipt artifact)
+               Backend_gemini.request_output_token_receipt artifact, None)
          | Error reason -> Error (Http_client.AcceptRejected { reason }))
       | Provider_http_codec.Glm_chat ->
         let artifact = Backend_glm.build_request_artifact
             ~stream ~config ~messages ~tools () in
         Ok (Backend_glm.request_json artifact,
-            Backend_glm.request_output_token_receipt artifact)
+            Backend_glm.request_output_token_receipt artifact, None)
     with
     | Invalid_argument reason -> Error (Http_client.AcceptRejected { reason })
   in
-  Result.map (fun (json, output_token_receipt) ->
-    http_codec, json, output_token_receipt) request_result
+  Result.map (fun (json, output_token_receipt, message_rows) ->
+    http_codec, json, output_token_receipt, message_rows) request_result
 ;;
 
 let serialize_http_request_body_with_thinking_control
@@ -828,7 +831,7 @@ let serialize_http_request_body_with_thinking_control
     ~config
     ~messages
     ~tools
-  |> Result.map (fun (_http_codec, json, _output_token_receipt) ->
+  |> Result.map (fun (_http_codec, json, _output_token_receipt, _message_rows) ->
     Yojson.Safe.to_string json)
 ;;
 
@@ -839,7 +842,7 @@ let serialize_http_request_body ~stream ~(config : Provider_config.t) ~messages 
     ~config
     ~messages
     ~tools
-  |> Result.map (fun (_http_codec, json, _output_token_receipt) ->
+  |> Result.map (fun (_http_codec, json, _output_token_receipt, _message_rows) ->
     Yojson.Safe.to_string json)
 ;;
 
@@ -864,6 +867,7 @@ let serialize_gemini_cached_http_request
       (seal_serialized
          ~http_codec:(Provider_http_codec.of_config config)
          ~body:(Backend_gemini.request_payload artifact)
+         ~message_rows:None
          ~output_token_receipt:(Backend_gemini.request_output_token_receipt artifact))
   | Error reason -> Error (Http_client.AcceptRejected { reason })
 ;;
@@ -875,8 +879,9 @@ let serialize_http_request ~stream ~(config : Provider_config.t) ~messages ~tool
     ~config
     ~messages
     ~tools
-  |> Result.map (fun (http_codec, json, output_token_receipt) ->
-    seal_serialized ~http_codec ~body:(Yojson.Safe.to_string json) ~output_token_receipt)
+  |> Result.map (fun (http_codec, json, output_token_receipt, message_rows) ->
+    seal_serialized ~http_codec ~body:(Yojson.Safe.to_string json)
+      ~output_token_receipt ~message_rows)
 ;;
 
 (* The one place a request tree becomes the bytes the transport sends.
@@ -951,9 +956,10 @@ let serialize_final_http_request_unadmitted
        ~config
        ~messages
        ~tools)
-    (fun (http_codec, json, output_token_receipt) ->
+    (fun (http_codec, json, output_token_receipt, message_rows) ->
        encode_final_body ~stream ~http_codec json
-       |> Result.map (fun body -> seal_serialized ~http_codec ~body ~output_token_receipt))
+       |> Result.map (fun body ->
+         seal_serialized ~http_codec ~body ~output_token_receipt ~message_rows))
 ;;
 
 let serialization_observation
@@ -970,6 +976,7 @@ let serialization_observation
   ; stream
   ; body_bytes = String.length serialized.body
   ; body_sha256 = serialized.body_sha256
+  ; message_rows = serialized.message_rows
   }
 ;;
 

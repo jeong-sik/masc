@@ -57,6 +57,7 @@
 - `Runtime_account_access.host_access`, `Typesafeai_config.is_enabled` and `Typesafeai_config.is_board_attention_enabled`. `Runtime_account_access.authorize_host` is now `authorize_host_without_request`. Only calls that do not know who asks use it: the full replacement catalog, and official client runs that do not carry who started them (fusion panelists and their web search, image reads, exact lane slots). A multi-account server still refuses them. Every other caller uses `authorize_host_for` with its request (#57163).
 - `/health` drops the `internal_mcp_auth` section and `Server-Timing` drops `health_internal_auth`: the internal Keeper token they reported is refused by the gate and sent by nothing. The metrics `masc_auth_credential_token_duplicate_total`, `masc_auth_credential_token_rotated_total` and `masc_startup_internal_keeper_token_sync_total` are gone with their producers (#57167).
 - The `masc_silent_dashboard_actor_fallback_total` metric and its warn log, which reported bearers the old store could not resolve for a dashboard actor (#57171).
+- Remove the `connectors`, `skill_activations` and `skill_catalog` dataset kinds of `workspace_dataset_changed`. No code announces them: a connector change is sent as `gate_connector_changed` and a published skill catalog as `skill_catalog_published`. An event that names one of them is now an unknown dataset to the server (#57212).
 
 ### Fixed
 
@@ -105,6 +106,7 @@
   language server questions moved into the sandbox, are removed. Their root
   rules are now tested on the sandbox walk (#57162).
 - Fixed the type error in `test/test_keeper_code_query_in_sandbox.ml` that failed `dune build @check` on `main` after #57162 and #57165 merged 22 minutes apart: the root walk test now passes its question to `Keeper_lsp_sandbox_document.read` as an option. (#57192)
+- Removed 23 dashboard constants with no reader, the Vite environment helpers that only fed them, and `dashboard/.env.example`, whose values no build or dev step read. (#57188)
 
 ## [0.83.31] - 2026-12-04
 

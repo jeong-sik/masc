@@ -226,6 +226,9 @@ let test_unresolved_workspace_refuses_connection () =
   refused (`RepositoryMissing "gone") "repository_missing";
   refused (`KeeperUnknown "nobody") "keeper_unknown";
   refused (`PlaygroundMissing "analyst") "playground_missing";
+  (* A Keeper whose tree is in its sandbox has no tree on this host for a
+     host language server to read (#57136). *)
+  refused (`Sandbox "analyst") "workspace_tree_in_sandbox";
   let authority ~scope source =
     match Lsp.anchor_authority_of_source ~scope source with
     | Ok authority -> authority

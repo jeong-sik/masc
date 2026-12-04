@@ -1,5 +1,5 @@
 import { useLayoutEffect } from 'preact/hooks'
-import { WORK_PLANNING_PATH } from '../../config/constants'
+import { WORK_PLANNING_PATH, WORK_READ_COALESCE_MS } from '../../config/constants'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import {
   extractObserverTopics,
@@ -31,7 +31,6 @@ const taskTopics = [
   'task', 'tasks', 'task_updated', 'planning', 'backlog',
   'verification', 'verification_requests', 'goal_projection_changed',
 ]
-export const workReadCoalesceMs = 450
 
 function decodeTasks(raw: unknown): TaskItem[] {
   if (!isRecord(raw) || !Array.isArray(raw.tasks)) {
@@ -99,7 +98,7 @@ export function useWorkTaskSources(active: boolean): void {
       timer = setTimeout(() => {
         timer = null
         if (isEpochCurrent(epoch)) void loadTaskSources('sse')
-      }, workReadCoalesceMs)
+      }, WORK_READ_COALESCE_MS)
     }
     const unsubFrame = subscribeObserverFrames(frame => {
       if (!isEpochCurrent(epoch)) return

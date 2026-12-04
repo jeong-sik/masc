@@ -499,8 +499,8 @@ describe('workspaces/work', () => {
     expect(container.textContent).toContain('목표 목록 불러오는 중')
   })
 
-  it.each(['fresh connection', 'projection change', 'leave before refresh'] as const)(
-    'observes changes during the first Goals read: %s', async (visit) => {
+  it.each(['fresh connection', 'projection change', 'changes after mount', 'duplicate frames', 'leave before refresh'] as const)(
+    'follows Goal observer changes across the first read: %s', async (visit) => {
       authSession.value = makeSignedInSession({ role: 'worker' })
       let release!: () => void
       const firstReads = new Promise<void>((resolve) => { release = resolve })
@@ -515,6 +515,7 @@ describe('workspaces/work', () => {
         }
         if (url.startsWith('/api/v1/verification/requests')) {
           if (++reads.verification === 1) await firstReads
+          if (visit === 'duplicate frames' && reads.verification > 1) return jsonResponse({}, 404)
           return jsonResponse({ requests: [] })
         }
         return jsonResponse({}, 404)
@@ -531,11 +532,12 @@ describe('workspaces/work', () => {
         await connected
         off()
       }
-      const notify = async () => {
+      const notify = async (...eventsInBurst: string[]) => {
         const delivered = new Promise<void>((resolve) => {
           const off = subscribeObserverFrames(() => { off(); resolve() })
         })
-        events.enqueue(new TextEncoder().encode('event: goal_projection_changed\ndata: {}\n\n'))
+        const names = eventsInBurst.length ? eventsInBurst : ['goal_projection_changed']
+        events.enqueue(new TextEncoder().encode(names.map(name => `event: ${name}\ndata: {}\n\n`).join('')))
         await delivered
       }
       try {
@@ -544,6 +546,29 @@ describe('workspaces/work', () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
         render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
         expect(reads).toEqual({ goals: 1, verification: 1 })
+        if (visit === 'changes after mount' || visit === 'duplicate frames') {
+          release()
+          await vi.waitFor(() => expect(container.textContent).toContain('Goal revision 1'))
+          await vi.waitFor(() => expect(resourceCache.peek('work:goals:verification')).toMatchObject({ kind: 'value' }))
+          if (visit === 'duplicate frames') {
+            await notify('verification', 'verification')
+            await vi.waitFor(() => expect(resourceCache.peek('work:goals:verification')).toMatchObject({ kind: 'absent' }))
+            await vi.runOnlyPendingTimersAsync()
+            expect(reads).toEqual({ goals: 1, verification: 2 })
+            return
+          }
+          await notify('goals')
+          expect(reads).toEqual({ goals: 2, verification: 1 })
+          await notify('verification')
+          expect(reads).toEqual({ goals: 2, verification: 2 })
+          await notify('goals')
+          await notify('goals')
+          expect(reads).toEqual({ goals: 2, verification: 2 })
+          await vi.runOnlyPendingTimersAsync()
+          await vi.waitFor(() => expect(container.textContent).toContain('Goal revision 3'))
+          expect(reads).toEqual({ goals: 3, verification: 2 })
+          return
+        }
         if (visit === 'fresh connection') await connect()
         else await notify()
         if (visit === 'leave before refresh') {

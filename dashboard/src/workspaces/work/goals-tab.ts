@@ -22,6 +22,7 @@ import { extractObserverTopics, markViewSynced, subscribeObserverFrames, subscri
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet, apiMutate } from '../../core/transport'
+import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { TimeAgo } from '../../components/common/time-ago'
 import { VerificationSubmission } from './verification-submission'
@@ -184,6 +185,45 @@ function refreshVerificationList(reason: FetchReason) {
   { ttlMs: 10_000, topics: verificationTopics, reason })
 }
 
+function goalObserverRead(key: string, epoch: number, refresh: (reason: FetchReason) => Promise<unknown>) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let pending = false
+  let active = true
+
+  function read() {
+    pending = false
+    timer = setTimeout(endWindow, WORK_READ_COALESCE_MS)
+    void refresh('sse')
+  }
+
+  function endWindow() {
+    timer = undefined
+    if (!active || !pending || !isEpochCurrent(epoch)) return
+    pending = false
+    const current = resourceCache.peek(key)
+    if (current?.kind !== 'value' || current.stale) read()
+  }
+
+  return {
+    schedule() {
+      if (!active || pending || !isEpochCurrent(epoch)) return
+      pending = true
+      if (timer !== undefined) return
+      // The Observer invalidates a whole burst before delivering its frames.
+      // Start one read for that burst after every listener has run.
+      queueMicrotask(() => {
+        if (!active || !isEpochCurrent(epoch)) return
+        if (resourceCache.peek(key)?.kind === 'value') read()
+        else timer = setTimeout(endWindow, WORK_READ_COALESCE_MS)
+      })
+    },
+    cancel() {
+      active = false
+      clearTimeout(timer)
+    },
+  }
+}
+
 // This view is keyed by auth epoch. Keep data already shown when a scoped
 // reread fails, without treating it as the current response.
 function useLastRead<T>(observation: Observed<T>): T | null {
@@ -313,23 +353,11 @@ export function GoalsTab(props: WorkspaceViewProps) {
 
   useLayoutEffect(() => {
     if (!canReadMember) return undefined
-    let timer: ReturnType<typeof setTimeout> | null = null
-    let pendingGoals = false
-    let pendingVerification = false
-    const schedule = (goals: boolean, verification: boolean) => {
-      if (!isEpochCurrent(epoch)) return
-      pendingGoals ||= goals
-      pendingVerification ||= verification
-      if (timer !== null || (!pendingGoals && !pendingVerification)) return
-      timer = setTimeout(() => {
-        timer = null
-        if (isEpochCurrent(epoch)) {
-          if (pendingGoals) void refreshGoalList('sse')
-          if (pendingVerification) void refreshVerificationList('sse')
-        }
-        pendingGoals = false
-        pendingVerification = false
-      }, 450)
+    const goalUpdates = goalObserverRead(goalListKey, epoch, refreshGoalList)
+    const verificationUpdates = goalObserverRead(verificationListKey, epoch, refreshVerificationList)
+    const refreshBoth = () => {
+      goalUpdates.schedule()
+      verificationUpdates.schedule()
     }
     const invalidateReads = () => {
       if (!isEpochCurrent(epoch)) return
@@ -338,13 +366,13 @@ export function GoalsTab(props: WorkspaceViewProps) {
     }
     const unsubscribe = subscribeObserverFrames((frame) => {
       const topics = extractObserverTopics(frame)
-      schedule(topics.some((topic) => goalTopics.includes(topic)),
-        topics.some((topic) => verificationTopics.includes(topic)))
+      if (topics.some((topic) => goalTopics.includes(topic))) goalUpdates.schedule()
+      if (topics.some((topic) => verificationTopics.includes(topic))) verificationUpdates.schedule()
     })
-    const unsubscribeReconnect = subscribeObserverReconnect(() => schedule(true, true))
+    const unsubscribeReconnect = subscribeObserverReconnect(refreshBoth)
     const unsubscribeResync = subscribeObserverResync((reason) => {
       invalidateReads()
-      if (reason === 'observer_resync_required') schedule(true, true)
+      if (reason === 'observer_resync_required') refreshBoth()
     })
     // Observe changes before starting the reads they can invalidate.
     void loadData('mount')
@@ -352,7 +380,8 @@ export function GoalsTab(props: WorkspaceViewProps) {
       unsubscribe()
       unsubscribeReconnect()
       unsubscribeResync()
-      if (timer !== null) clearTimeout(timer)
+      goalUpdates.cancel()
+      verificationUpdates.cancel()
     }
   }, [epoch, canReadMember, loadData])
 

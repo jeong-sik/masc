@@ -62,10 +62,21 @@ type lsp_request = {
           counts them, by substring and not by word. *)
 }
 
-type lsp_attempt = { request : lsp_request; generation : int }
+(** What one request to the route asks: a question about a name at a
+    place, or the outline of a whole file (its symbols), which needs no
+    place. *)
+type lsp_ask =
+  | Lsp_at of lsp_request
+  | Lsp_outline of { keeper : string; path : string  (** Relative to the Keeper root. *) }
+
+type lsp_attempt = { request : lsp_ask; generation : int }
 
 val equal_lsp_request : lsp_request -> lsp_request -> bool
-val lsp_question_path : lsp_request -> string
+val equal_lsp_ask : lsp_ask -> lsp_ask -> bool
+val lsp_ask_keeper : lsp_ask -> string
+
+val lsp_question_path : lsp_ask -> string
+(** An outline sends [question=symbols] and the path only. *)
 val git_log_path :
   scope:workspace_scope -> path:string -> ?limit:int -> unit -> string
 val git_diff_path : scope:workspace_scope -> path:string -> unit -> string
@@ -598,12 +609,56 @@ type lsp_location = {
   character : int;  (** From 1. *)
 }
 
+(** The LSP SymbolKind, by the route's word for it. [Symbol_other] keeps the
+    number of a kind the route does not name. *)
+type lsp_symbol_kind =
+  | Symbol_file
+  | Symbol_module
+  | Symbol_namespace
+  | Symbol_package
+  | Symbol_class
+  | Symbol_method
+  | Symbol_property
+  | Symbol_field
+  | Symbol_constructor
+  | Symbol_enum
+  | Symbol_interface
+  | Symbol_function
+  | Symbol_variable
+  | Symbol_constant
+  | Symbol_string
+  | Symbol_number
+  | Symbol_boolean
+  | Symbol_array
+  | Symbol_object
+  | Symbol_key
+  | Symbol_null
+  | Symbol_enum_member
+  | Symbol_struct
+  | Symbol_event
+  | Symbol_operator
+  | Symbol_type_parameter
+  | Symbol_other of int
+
+type lsp_symbol = {
+  name : string;
+  kind : lsp_symbol_kind;
+  detail : string option;
+  line : int;  (** From 1: where the name is, the place to jump to. *)
+  character : int;  (** From 1. *)
+  end_line : int;  (** From 1: the last line of the whole symbol. *)
+  children : lsp_symbol list;  (** Empty when the server answered a flat list. *)
+}
+
 type lsp_answer =
   | Lsp_locations of lsp_location list
   | Lsp_hover_text of string option  (** [None]: the server had nothing to say. *)
+  | Lsp_symbols of lsp_symbol list  (** [[]]: the server found none. *)
 
 val decode_lsp_answer : Yojson.Safe.t -> (lsp_answer, string) result
-(** The [data] of an [{ok; data}] answer: [locations], or [text] for hover. *)
+(** The [data] of an [{ok; data}] answer: [symbols] for an outline,
+    [locations], or [text] for hover. A symbol kind the route does not name
+    is an [Error]. *)
 val decode_git_log : Yojson.Safe.t -> (git_log_commit list, string) result
 val decode_git_diff : Yojson.Safe.t -> (git_diff_snapshot, string) result
 

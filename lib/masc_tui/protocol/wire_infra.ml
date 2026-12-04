@@ -1286,7 +1286,11 @@ type lsp_request = {
   occurrence : int;
 }
 
-type lsp_attempt = { request : lsp_request; generation : int }
+type lsp_ask =
+  | Lsp_at of lsp_request
+  | Lsp_outline of { keeper : string; path : string }
+
+type lsp_attempt = { request : lsp_ask; generation : int }
 
 let equal_lsp_question a b =
   match (a, b) with
@@ -1306,16 +1310,36 @@ let equal_lsp_request a b =
   && String.equal a.symbol b.symbol
   && Int.equal a.occurrence b.occurrence
 
-let lsp_question_path r =
-  with_query "/api/v1/lsp/question"
-    [
-      "keeper=" ^ percent_encode r.keeper;
-      "question=" ^ lsp_question_to_string r.question;
-      "path=" ^ percent_encode r.path;
-      "line=" ^ string_of_int r.line;
-      "symbol=" ^ percent_encode r.symbol;
-      "occurrence=" ^ string_of_int r.occurrence;
-    ]
+let equal_lsp_ask a b =
+  match (a, b) with
+  | Lsp_at x, Lsp_at y -> equal_lsp_request x y
+  | Lsp_outline x, Lsp_outline y ->
+      String.equal x.keeper y.keeper && String.equal x.path y.path
+  | Lsp_at _, Lsp_outline _ | Lsp_outline _, Lsp_at _ -> false
+
+let lsp_ask_keeper = function
+  | Lsp_at r -> r.keeper
+  | Lsp_outline o -> o.keeper
+
+(* An outline asks about the whole file: no line, name or occurrence. *)
+let lsp_question_path = function
+  | Lsp_at r ->
+      with_query "/api/v1/lsp/question"
+        [
+          "keeper=" ^ percent_encode r.keeper;
+          "question=" ^ lsp_question_to_string r.question;
+          "path=" ^ percent_encode r.path;
+          "line=" ^ string_of_int r.line;
+          "symbol=" ^ percent_encode r.symbol;
+          "occurrence=" ^ string_of_int r.occurrence;
+        ]
+  | Lsp_outline o ->
+      with_query "/api/v1/lsp/question"
+        [
+          "keeper=" ^ percent_encode o.keeper;
+          "question=symbols";
+          "path=" ^ percent_encode o.path;
+        ]
 
 let git_log_path ~scope ~path ?(limit = 50) () =
   with_query "/api/v1/git/log"
@@ -1763,9 +1787,49 @@ type lsp_location = {
   character : int;
 }
 
+type lsp_symbol_kind =
+  | Symbol_file
+  | Symbol_module
+  | Symbol_namespace
+  | Symbol_package
+  | Symbol_class
+  | Symbol_method
+  | Symbol_property
+  | Symbol_field
+  | Symbol_constructor
+  | Symbol_enum
+  | Symbol_interface
+  | Symbol_function
+  | Symbol_variable
+  | Symbol_constant
+  | Symbol_string
+  | Symbol_number
+  | Symbol_boolean
+  | Symbol_array
+  | Symbol_object
+  | Symbol_key
+  | Symbol_null
+  | Symbol_enum_member
+  | Symbol_struct
+  | Symbol_event
+  | Symbol_operator
+  | Symbol_type_parameter
+  | Symbol_other of int
+
+type lsp_symbol = {
+  name : string;
+  kind : lsp_symbol_kind;
+  detail : string option;
+  line : int;
+  character : int;
+  end_line : int;
+  children : lsp_symbol list;
+}
+
 type lsp_answer =
   | Lsp_locations of lsp_location list
   | Lsp_hover_text of string option
+  | Lsp_symbols of lsp_symbol list
 
 let decode_lsp_location json =
   let* path = required_nonblank_string json "path" in
@@ -1777,16 +1841,67 @@ let decode_lsp_location json =
 (* The route answers the Keeper tool's own data: [locations] for definition
    and references, [text] (a string, or null when the server had none) for
    hover. Anything else is not read as an empty answer. *)
+(* The route names each kind by the LSP SymbolKind's own word; a word it does
+   not name is a different route, not a kind to guess. [other] carries the
+   number the server sent. *)
+let decode_lsp_symbol_kind json =
+  let* word = required_nonblank_string json "kind" in
+  let* code = required_int_field json "kind_code" in
+  match word with
+  | "file" -> Ok Symbol_file
+  | "module" -> Ok Symbol_module
+  | "namespace" -> Ok Symbol_namespace
+  | "package" -> Ok Symbol_package
+  | "class" -> Ok Symbol_class
+  | "method" -> Ok Symbol_method
+  | "property" -> Ok Symbol_property
+  | "field" -> Ok Symbol_field
+  | "constructor" -> Ok Symbol_constructor
+  | "enum" -> Ok Symbol_enum
+  | "interface" -> Ok Symbol_interface
+  | "function" -> Ok Symbol_function
+  | "variable" -> Ok Symbol_variable
+  | "constant" -> Ok Symbol_constant
+  | "string" -> Ok Symbol_string
+  | "number" -> Ok Symbol_number
+  | "boolean" -> Ok Symbol_boolean
+  | "array" -> Ok Symbol_array
+  | "object" -> Ok Symbol_object
+  | "key" -> Ok Symbol_key
+  | "null" -> Ok Symbol_null
+  | "enum_member" -> Ok Symbol_enum_member
+  | "struct" -> Ok Symbol_struct
+  | "event" -> Ok Symbol_event
+  | "operator" -> Ok Symbol_operator
+  | "type_parameter" -> Ok Symbol_type_parameter
+  | "other" -> Ok (Symbol_other code)
+  | unknown -> Error (Printf.sprintf "lsp/question: unknown symbol kind %S" unknown)
+
+let rec decode_lsp_symbol json =
+  let* name = required_string_field json "name" in
+  let* kind = decode_lsp_symbol_kind json in
+  let* detail = required_nullable_string_field json "detail" in
+  let* line = required_int_field json "line" in
+  let* character = required_int_field json "character" in
+  let* end_line = required_int_field json "end_line" in
+  let* items = required_list_field json "children" in
+  let* children = decode_list "children" decode_lsp_symbol items in
+  Ok { name; kind; detail; line; character; end_line; children }
+
 let decode_lsp_answer json =
   let* data = required_object_field json "data" in
-  if has_field data "locations" then
+  if has_field data "symbols" then
+    let* items = required_list_field data "symbols" in
+    let* symbols = decode_list "symbols" decode_lsp_symbol items in
+    Ok (Lsp_symbols symbols)
+  else if has_field data "locations" then
     let* items = required_list_field data "locations" in
     let* locations = decode_list "locations" decode_lsp_location items in
     Ok (Lsp_locations locations)
   else if has_field data "text" then
     let* text = required_nullable_string_field data "text" in
     Ok (Lsp_hover_text text)
-  else Error "lsp/question: the answer has neither locations nor text"
+  else Error "lsp/question: the answer has neither symbols, locations nor text"
 
 let decode_git_log_commit json =
   let* hash = required_nonblank_string json "hash" in

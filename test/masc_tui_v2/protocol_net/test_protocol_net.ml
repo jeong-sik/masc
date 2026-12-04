@@ -7617,7 +7617,7 @@ let test_wave3_live_wire_codecs () =
          [ (inside.path, inside.in_workspace); (outside.path, outside.in_workspace) ];
        Alcotest.(check (pair int int)) "lsp place is 1-based" (3, 5)
          (inside.line, inside.character)
-   | Wire_infra.Lsp_locations _ | Wire_infra.Lsp_hover_text _ ->
+   | Wire_infra.Lsp_locations _ | Wire_infra.Lsp_hover_text _ | Wire_infra.Lsp_symbols _ ->
        Alcotest.fail "decode_lsp_answer: expected two places");
   (match
      expect_ok "decode_lsp_answer (hover)"
@@ -7626,7 +7626,7 @@ let test_wave3_live_wire_codecs () =
    with
    | Wire_infra.Lsp_hover_text (Some text) ->
        Alcotest.(check string) "lsp hover text" "val run : unit -> string" text
-   | Wire_infra.Lsp_hover_text None | Wire_infra.Lsp_locations _ ->
+   | Wire_infra.Lsp_hover_text None | Wire_infra.Lsp_locations _ | Wire_infra.Lsp_symbols _ ->
        Alcotest.fail "decode_lsp_answer: expected hover text");
   (match
      expect_ok "decode_lsp_answer (hover with nothing to say)"
@@ -7634,8 +7634,48 @@ let test_wave3_live_wire_codecs () =
           (parse_json {|{ "ok": true, "data": { "question": "hover", "text": null } }|}))
    with
    | Wire_infra.Lsp_hover_text None -> ()
-   | Wire_infra.Lsp_hover_text (Some _) | Wire_infra.Lsp_locations _ ->
+   | Wire_infra.Lsp_hover_text (Some _) | Wire_infra.Lsp_locations _ | Wire_infra.Lsp_symbols _ ->
        Alcotest.fail "decode_lsp_answer: a null hover is None");
+  (* An outline: symbols with their kind, a name place to jump to, the last
+     line of the whole symbol, and children when the server nests them. *)
+  let symbols json =
+    match expect_ok "decode_lsp_answer (symbols)" (Wire_infra.decode_lsp_answer (parse_json json)) with
+    | Wire_infra.Lsp_symbols symbols -> symbols
+    | Wire_infra.Lsp_locations _ | Wire_infra.Lsp_hover_text _ ->
+        Alcotest.fail "decode_lsp_answer: expected symbols"
+  in
+  (match
+     symbols
+       {|{ "ok": true, "data": { "question": "symbols", "symbols": [
+            { "name": "Worker", "kind": "module", "kind_code": 2, "detail": null,
+              "line": 1, "character": 8, "end_line": 9, "children": [
+                { "name": "run", "kind": "function", "kind_code": 12, "detail": "unit -> unit",
+                  "line": 3, "character": 7, "end_line": 5, "children": [] } ] },
+            { "name": "x", "kind": "other", "kind_code": 27, "detail": null,
+              "line": 11, "character": 5, "end_line": 11, "children": [] } ],
+          "elapsed_ms": { "gate": 0.0, "session": 195.2 } } }|}
+   with
+   | [ worker; odd ] -> (
+       Alcotest.(check (list (pair string int))) "lsp symbols keep name and line"
+         [ ("Worker", 1); ("x", 11) ] [ (worker.name, worker.line); (odd.name, odd.line) ];
+       Alcotest.(check int) "end_line is the whole symbol's" 9 worker.end_line;
+       Alcotest.(check bool) "a named kind and an other kind with its number" true
+         (worker.kind = Wire_infra.Symbol_module && odd.kind = Wire_infra.Symbol_other 27);
+       match worker.children with
+       | [ run ] ->
+           Alcotest.(check (option string)) "a child keeps its detail" (Some "unit -> unit")
+             run.detail
+       | [] | _ :: _ :: _ -> Alcotest.fail "decode_lsp_answer: expected one child")
+   | [] | [ _ ] | _ :: _ :: _ :: _ -> Alcotest.fail "decode_lsp_answer: expected two symbols");
+  Alcotest.(check int) "no symbols is an answer" 0
+    (List.length (symbols {|{ "ok": true, "data": { "question": "symbols", "symbols": [] } }|}));
+  ignore
+    (expect_err "decode_lsp_answer refuses a symbol kind the route does not name"
+       (Wire_infra.decode_lsp_answer
+          (parse_json
+             {|{ "ok": true, "data": { "question": "symbols", "symbols": [
+                  { "name": "x", "kind": "gadget", "kind_code": 12, "detail": null,
+                    "line": 1, "character": 1, "end_line": 1, "children": [] } ] } }|})));
   ignore
     (expect_err "decode_lsp_answer refuses an answer with neither places nor text"
        (Wire_infra.decode_lsp_answer

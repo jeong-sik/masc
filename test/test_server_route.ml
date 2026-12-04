@@ -638,6 +638,36 @@ let test_memprof_query_identity_refusals () =
   check bool "reset rejects reused registry" true (D.counters_json ~query:identity=Error D.Profile_changed)
 ;;
 
+(* No report is read here, so only the loop can make room. Without an
+   executor pool the fold runs where the loop submits it, so one yield lets
+   it finish. *)
+let test_memprof_drain_loop_reopens_an_unread_stack () =
+  let module D = Server_diagnostics_memprof in
+  let module T = Alloc_profile.For_testing in
+  let tracks_a_new_block () = Option.is_some (T.admit_alloc ~key:"probe" ~n_samples:1) in
+  T.reset ();
+  Fun.protect ~finally:T.reset @@ fun () ->
+  Executor_pool_ref.For_testing.with_pool_option None @@ fun () ->
+  Eio_mock.Backend.run @@ fun () ->
+  let clock = Eio_mock.Clock.make () in
+  try
+    Eio.Switch.run @@ fun sw ->
+    D.run_drain_loop ~sw ~clock;
+    for _ = 1 to Alloc_profile.max_pending_events do
+      ignore (T.observe_alloc ~key:"waiting" ~n_samples:1)
+    done;
+    check bool "an unread stack is full" false (tracks_a_new_block ());
+    Eio_mock.Clock.set_time clock (D.drain_interval_s -. 1.0);
+    Eio.Fiber.yield ();
+    check bool "still full before the interval ends" false (tracks_a_new_block ());
+    Eio_mock.Clock.set_time clock D.drain_interval_s;
+    Eio.Fiber.yield ();
+    check bool "the loop made room" true (tracks_a_new_block ());
+    Eio.Switch.fail sw Exit
+  with
+  | Exit -> ()
+;;
+
 (* RFC operator-quota-under-accounts §4.2: the operator's account usage and
    its history are admin reads, pinned at the registered routes rather than
    at the permission constant they share. *)
@@ -1430,6 +1460,8 @@ let () =
             test_memprof_numeric_routes_preserve_operator_read_authority
         ; test_case "numeric memprof wire and selective stacks" `Quick test_memprof_counter_wire_and_selective_stacks
         ; test_case "numeric memprof query and identity refusals" `Quick test_memprof_query_identity_refusals
+        ; test_case "memprof drain loop reopens an unread stack" `Quick
+            test_memprof_drain_loop_reopens_an_unread_stack
         ; test_case "music routes protect songs and serve versioned assets" `Quick
             test_music_studio_routes
         ; test_case "music admits the canonical ready Lane and companion revision" `Quick test_music_lane_selection

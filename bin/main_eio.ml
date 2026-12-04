@@ -680,6 +680,9 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
     (try
       Server_session_switch.run @@ fun ~runtime_sw sw ->
       let clock = Eio.Stdenv.clock env in
+      (* The profile started above folds its event stack only when something
+         drains it. This loop does, for as long as the session runs. *)
+      Server_diagnostics_memprof.run_drain_loop ~sw ~clock;
       let rec await_shutdown_signal () =
         match Atomic.exchange pending_shutdown_signal None with
         | None ->

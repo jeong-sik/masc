@@ -290,6 +290,23 @@ let test_counter_snapshot_preserves_overflow_and_zero_live_rows () =
       snapshot.counters)
 ;;
 
+let test_draining_reopens_a_full_stack () =
+  with_clean @@ fun () ->
+  for _ = 1 to P.max_pending_events do
+    ignore (T.observe_alloc ~key:"waiting" ~n_samples:1)
+  done;
+  check bool "a full stack refuses a new block" true
+    (Option.is_none (T.admit_alloc ~key:"refused" ~n_samples:2));
+  P.drain_pending ();
+  check bool "a drained stack tracks the next block" true
+    (Option.is_some (T.admit_alloc ~key:"tracked" ~n_samples:3));
+  let report = P.report ~top:10 in
+  check int "the refused block is counted as dropped" 2 report.dropped_samples;
+  check int "what waited and the tracked block reached the table"
+    (P.max_pending_events + 3) report.allocated_samples;
+  check (list string) "the refused block has no site" [ "waiting"; "tracked" ] (keys report.allocated)
+;;
+
 let test_counter_reads_serialize_with_real_profile_transitions () =
   with_clean @@ fun () ->
   let running=Atomic.make true and failure=Atomic.make None in
@@ -336,6 +353,7 @@ let () =
         ; test_case "complete numeric counters and stable IDs" `Quick test_complete_counters_keep_unranked_sites_and_ids
         ; test_case "counter identity guards" `Quick test_counter_lookup_rejects_stale_identity_and_unknown_ids
         ; test_case "complete overflow and zero-live rows" `Quick test_counter_snapshot_preserves_overflow_and_zero_live_rows
+        ; test_case "draining reopens a full stack" `Quick test_draining_reopens_a_full_stack
         ] )
     ; ( "profile"
       , [ test_case "report under sampling" `Quick test_report_under_a_live_profile_does_not_raise

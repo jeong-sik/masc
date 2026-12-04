@@ -30,11 +30,14 @@
     onto a lock-free stack and returns. The reader drains the stack under a
     lock only it takes, and folds the events into the site table there.
 
-    The stack is bounded. When [max_pending_events] events wait undrained,
+    The stack is bounded. When {!max_pending_events} events wait undrained,
     new allocations stop being tracked and {!report} counts them in
     [dropped_samples]; blocks already tracked always report their promotion
-    and deallocation, so the live table never inflates. Read the report at
-    least every few minutes while the profile runs.
+    and deallocation, so the live table never inflates. A block refused
+    there is never tracked: the cumulative tables miss it for good, and the
+    live table misses it for as long as it lives. Whatever keeps the profile
+    running therefore calls {!drain_pending} on a timer, more often than the
+    stack can fill; the server does. Reading a report drains too.
 
     The site table is bounded too: past {!max_sites} distinct call stacks,
     further sites fold into one overflow site named in the report.
@@ -46,6 +49,7 @@
     before the domain pool exists covers the pool. *)
 
 val default_sampling_rate : float
+val max_pending_events : int
 val max_sites : int
 val overflow_site_key : string
 
@@ -92,6 +96,11 @@ val report : top:int -> report
     entries plus the totals they were cut from. *)
 
 val report_to_yojson : report -> Yojson.Safe.t
+
+val drain_pending : unit -> unit
+(** Fold the events waiting on the stack into the site table, as {!report}
+    does before it reads the table. Takes the reader mutex, so it is never
+    called from a callback. *)
 
 type site_id = private int
 val site_id_of_int : int -> site_id option
@@ -161,6 +170,11 @@ module For_testing : sig
 
   val observe_alloc_on_starting_domain : key:string -> n_samples:int -> block
   val observe_alloc_in_major : key:string -> n_samples:int -> block
+
+  val admit_alloc : key:string -> n_samples:int -> block option
+  (** What an allocation callback does with a new block: [None] once the
+      event stack is full, after counting the block in [dropped_samples]. *)
+
   val observe_promote : block -> unit
   val observe_dealloc : block -> unit
   val set_sampling_rate : float -> unit

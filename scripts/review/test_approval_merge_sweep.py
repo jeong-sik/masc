@@ -173,6 +173,37 @@ class Selection(unittest.TestCase):
         partial = row(20, files={'totalCount': 2, 'nodes': [None, {'path': 'lib/a.ml'}]})
         self.assertEqual(SWEEP.select([truncated, unavailable, partial], never), [18, 19, 20])
 
+    def test_an_approval_from_the_pull_request_opener_does_not_count(self):
+        # GitHub refuses the opener's own approval with 422, but the sweep must
+        # not count it if a row ever carries one.
+        opened = row(40, approvals=1)
+        opened['author'] = {'login': 'reviewer-0'}
+        self.assertEqual(SWEEP.select([opened], never), [])
+
+    def test_an_approval_from_a_commit_committer_does_not_count(self):
+        # #57111 family: head e8b13b27 had committer be-sleepers and uncle's
+        # approval on that same account merged the stack through the sweep.
+        committed = row(41, approvals=1)
+        committed['commits'] = {'nodes': [{
+            'commit': {'author': {'user': {'login': 'someone-else'}},
+                        'committer': {'user': {'login': 'reviewer-0'}}}}]}
+        self.assertEqual(SWEEP.select([committed], never), [])
+
+    def test_an_approval_from_a_commit_author_does_not_count(self):
+        authored = row(42, approvals=1)
+        authored['commits'] = {'nodes': [{
+            'commit': {'author': {'user': {'login': 'reviewer-0'}},
+                        'committer': {'user': None}}}]}
+        self.assertEqual(SWEEP.select([authored], never), [])
+
+    def test_an_approval_from_an_unrelated_account_still_counts(self):
+        plain = row(43, approvals=1)
+        plain['author'] = {'login': 'opener-43'}
+        plain['commits'] = {'nodes': [{
+            'commit': {'author': {'user': {'login': 'author-43'}},
+                        'committer': {'user': {'login': 'be-sleepers'}}}}]}
+        self.assertEqual(SWEEP.select([plain], never), [43])
+
     def test_a_reserved_pull_request_is_left_to_github(self):
         self.assertEqual(SWEEP.select([row(1, autoMergeRequest={'enabledAt': 't'})], never), [])
 

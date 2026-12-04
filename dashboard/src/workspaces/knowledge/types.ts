@@ -639,6 +639,9 @@ export interface ArtifactShareSnapshot {
   readonly version: number
 }
 
+/** `'unknown'` when the server's answer did not carry a share state that could be read. */
+export type ArtifactShareState = ArtifactShareSnapshot | 'unknown'
+
 export interface ArtifactRevisionRef {
   readonly revision: number
   readonly sha256: string
@@ -653,8 +656,7 @@ export interface ArtifactDocumentData {
     readonly createdAt: string
     readonly sha256: string
   }[]
-  /** `null` when the answer did not say. */
-  readonly share: ArtifactShareSnapshot | null
+  readonly share: ArtifactShareState
 }
 
 export function decodePublishedArtifactItem(raw: unknown): PublishedArtifactItem | null {

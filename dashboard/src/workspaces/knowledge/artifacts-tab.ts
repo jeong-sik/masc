@@ -71,6 +71,7 @@ import {
   isRecord,
   type ArtifactDocumentData,
   type ArtifactRevisionRef,
+  type ArtifactShareState,
   type PublishedArtifactItem,
   type WorkspaceViewProps,
 } from './types'
@@ -375,13 +376,28 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     }
     if (signal?.aborted) return
     const shareVersion = asSafeInt(res.value.share_version)
-    const share = typeof res.value.shared === 'boolean' && shareVersion !== null
+    const share: ArtifactShareState = typeof res.value.shared === 'boolean' && shareVersion !== null
       ? { shared: res.value.shared, version: shareVersion }
-      : null
+      : 'unknown'
     setDoc({ artifact, content, revisions, share })
   }, [])
 
+  // The artifact and revision on screen now. A change made through the share control can settle after
+  // the reader moved on, so the tab reads this, not the render the control was made in.
+  const shownRef = useRef<{ readonly id: string | null; readonly revision: string | null }>({
+    id: selectedId, revision: selectedRevision,
+  })
+  const rereadShown = useCallback((artifactId: string) => {
+    const shown = shownRef.current
+    if (shown.id !== artifactId) return // the reader is elsewhere; that document reads its own state
+    const ctrl = new AbortController()
+    docAbortRef.current?.abort()
+    docAbortRef.current = ctrl
+    void loadDocument(artifactId, shown.revision, ctrl.signal)
+  }, [loadDocument])
+
   useEffect(() => {
+    shownRef.current = { id: selectedId, revision: selectedRevision }
     docAbortRef.current?.abort()
     setDoc(null)
     setHtmlHydration(null)
@@ -980,16 +996,14 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                 `}
               </div>
               <div class="kn-actions">
-                ${doc.share && html`
-                  <${ArtifactShareControl}
-                    key=${`${doc.artifact.id}:${doc.share.version}:${doc.share.shared}`}
-                    artifactId=${doc.artifact.id}
-                    latestShown=${latestShownRevision(doc)}
-                    initial=${doc.share}
-                    canManage=${canManageArtifacts}
-                    onNewerRevision=${() => void loadDocument(doc.artifact.id, selectedRevision)}
-                  />
-                `}
+                <${ArtifactShareControl}
+                  key=${`${doc.artifact.id}:${doc.share === 'unknown' ? 'unknown' : `${doc.share.version}:${doc.share.shared}`}`}
+                  artifactId=${doc.artifact.id}
+                  latestShown=${latestShownRevision(doc)}
+                  initial=${doc.share}
+                  canManage=${canManageArtifacts}
+                  onReread=${rereadShown}
+                />
                 ${canManageArtifacts && activeCheckState && activeCheckState.kind === 'known' && html`
                   <button
                     type="button"

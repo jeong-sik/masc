@@ -167,17 +167,18 @@ let storage_and_manifest_gaps () = with_source (fun config ->
     (project config () |> member "reason" |> to_string))
 
 let receipts_belong_to_requested_turn () = with_source (fun config ->
-  let store = Keeper_types_support.keeper_execution_receipt_store config keeper_name in
-  let record owner trace turn =
-    Dated_jsonl.append store
-      (`Assoc ["keeper_name", `String owner; "trace_id", `String trace; "turn_count", turn])
-  in
-  record keeper_name trace_id (`Int 7);
-  record keeper_name trace_id (`Int 8);
-  record keeper_name "another-trace" (`Int 7);
-  record "another-keeper" trace_id (`Int 7);
-  record keeper_name trace_id `Null;
-  let receipt_path = Manifest.execution_receipt_path_for_today config ~keeper_name in
+  let location = Keeper_types_support.keeper_store_location config keeper_name Dated_jsonl.Store.Keeper.Execution_receipts in
+  let receipt_path = (Dated_jsonl.Store.dated_path location ~ts:0.).path in
+  Fs_compat.mkdir_p (Filename.dirname receipt_path);
+  Out_channel.with_open_bin receipt_path (fun out ->
+    let record owner trace turn =
+      let row = `Assoc ["keeper_name", `String owner; "trace_id", `String trace; "turn_count", turn] in
+      output_string out (Yojson.Safe.to_string row); output_char out '\n' in
+    record keeper_name trace_id (`Int 7);
+    record keeper_name trace_id (`Int 8);
+    record keeper_name "another-trace" (`Int 7);
+    record "another-keeper" trace_id (`Int 7);
+    record keeper_name trace_id `Null);
   Manifest.make ~keeper_name ~trace_id ~keeper_turn_id:7 ~event:Turn_finished ~receipt_path ()
   |> Manifest.append_best_effort config;
   let query ?turn_id limit =

@@ -6,12 +6,14 @@ let contains haystack needle =
   String_util.contains_substring haystack needle
 
 let run_adapter ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
+    ?(real_clock = false)
     ?(note_target = fun _ -> ()) ?(send_embed = fun ~reply_to_message_id:_ _ -> Ok ())
     ?(delete_message = fun ~message_id -> failf "unexpected delete of %s" message_id)
     events ~post_message
     ~edit_message ~send_message =
   Eio_main.run
-  @@ fun _env ->
+  @@ fun env ->
+  let clock = if real_clock then Some (Eio.Stdenv.clock env) else None in
   let stream = Masc.Keeper_chat_events.create () in
   List.iter (Masc.Keeper_chat_events.publish stream) events;
   (* The turn closes its bus when it returns; the adapter reads to that close. *)
@@ -25,7 +27,7 @@ let run_adapter ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
     ~send_message:(fun ~reply_to_message_id ~content ->
       note_target reply_to_message_id;
       send_message ~content)
-    ?show_activity ?now ?sleep ?fresh_nonce
+    ?show_activity ?clock ?now ?sleep ?fresh_nonce
     ~on_send_result:(fun result -> outcomes := result :: !outcomes) ();
   List.rev !outcomes
 
@@ -403,6 +405,7 @@ let test_publisher_is_not_wedged_behind_the_settled_adapter () =
     !publisher_finished
 
 let test_adapter_settles_when_the_bus_closes_without_a_terminal () =
+  let deleted = ref [] in
   let outcomes =
     run_adapter
       [ Masc.Keeper_chat_events.Run_started
@@ -411,8 +414,13 @@ let test_adapter_settles_when_the_bus_closes_without_a_terminal () =
       ]
       ~post_message:(fun ~nonce:_ ~content:_ -> Ok "stream-message")
       ~edit_message:(fun ~message_id:_ ~content:_ -> Ok ())
+      ~delete_message:(fun ~message_id ->
+        deleted := message_id :: !deleted;
+        Ok ())
       ~send_message:(fun ~content:_ -> fail "no terminal event, no final send")
   in
+  (* The turn has no reply, so its preview does not stay in the channel. *)
+  check (list string) "the draft is deleted" [ "stream-message" ] (List.rev !deleted);
   match outcomes with
   | [ Error (Discord_rest_client.Other { reason; _ }) ] ->
       check bool "the settlement names the missing terminal" true
@@ -708,7 +716,8 @@ let test_checkpoint_outcome_delivers_its_status () =
    attempt created, and a PATCH writes the intended text over the partial text
    that message may hold. The fixture answers the create-message requests
    with [post_results] in order and fails a reply posted as a fresh message. *)
-let run_reply_with_unanswered_posts ?reply_to_message_id ?note_target ~post_results events =
+let run_reply_with_unanswered_posts ?reply_to_message_id ?note_target ?delete_message
+    ~post_results events =
   let nonces_made = ref 0 in
   let fresh_nonce () =
     incr nonces_made;
@@ -722,7 +731,7 @@ let run_reply_with_unanswered_posts ?reply_to_message_id ?note_target ~post_resu
   let posts = ref [] in
   let edits = ref [] in
   let outcomes =
-    run_adapter ~fresh_nonce ?reply_to_message_id ?note_target
+    run_adapter ~fresh_nonce ?reply_to_message_id ?note_target ?delete_message
       ~post_message:(fun ~nonce ~content ->
         posts := (Discord_rest_client.nonce_to_string nonce, content) :: !posts;
         match !post_results with
@@ -839,11 +848,17 @@ let test_unanswered_posts_that_all_fail_settle_the_final_error () =
    holding "a ". The retry's text is written over it at once, so a turn that
    ends without a terminal event does not leave the shorter text behind. *)
 let test_answered_retry_writes_its_text_over_the_returned_message () =
+  let deleted = ref [] in
   let outcomes, posts, edits =
     run_reply_with_unanswered_posts
+      ~delete_message:(fun ~message_id ->
+        deleted := message_id :: !deleted;
+        Ok ())
       ~post_results:[ lost_post; Ok "discord-landed" ]
       [ reply_started; reply_text "a "; reply_text "b " ]
   in
+  check (list string) "the bus closes without a terminal, so the draft goes"
+    [ "discord-landed" ] (List.rev !deleted);
   check_one_reply_nonce "the retry carries the reply's nonce" [ "a "; "a b " ]
     posts;
   check (list (pair string string)) "the retry's text is on the message"
@@ -1040,6 +1055,63 @@ let test_narration_never_shown_needs_no_edit () =
        ; reply_details "Done."
        ; run_finished
        ])
+
+(* A runtime attempt that ends early leaves its text on screen until the
+   next attempt writes. The restart takes it out by the tool-call rule. *)
+let test_a_restarted_attempt_takes_its_narration_out () =
+  check (list string) "the interrupted text leaves before the next attempt"
+    [ "post: Let me read. "
+    ; "edit: " ^ read_trail
+    ; "edit: Interrupted thought \n" ^ read_trail
+    ; "edit: " ^ read_trail
+    ; "edit: Done. \n" ^ read_trail
+    ; "edit: Done.\n" ^ read_trail
+    ]
+    (discord_calls_of_run
+       [ said 0 "Let me read. "
+       ; tool_started 0 "Read"
+       ; tool_ended 0 "Read"
+       ; said 1 "Interrupted thought "
+       ; Masc.Keeper_chat_events.Agent_core_runtime_attempt_started
+           { runtime_id = Some "next-runtime"; attempt_index = Some 1 }
+       ; Masc.Keeper_chat_events.Text_delta
+           { text = "Done. "
+           ; response =
+               Masc.Keeper_chat_events.Observed_response
+                 { response_generation = 2; response_scope = 0 }
+           }
+       ; reply_details "Done."
+       ; run_finished
+       ])
+
+(* The final edit is the reply's last write, so one 429 on it is waited out
+   and the edit sent again, rather than leaving the preview as the reply. *)
+let test_a_rate_limited_final_edit_is_sent_again () =
+  let edits = ref [] in
+  let limited = ref true in
+  let outcomes =
+    run_adapter ~real_clock:true
+      [ Masc.Keeper_chat_events.Run_started
+          { run_id = "run-limited"; thread_id = "thread-limited" }
+      ; said 0 "Hello there "
+      ; reply_details "Hello there."
+      ; run_finished
+      ]
+      ~post_message:(fun ~nonce:_ ~content:_ -> Ok "draft")
+      ~edit_message:(fun ~message_id:_ ~content ->
+        edits := content :: !edits;
+        if !limited then begin
+          limited := false;
+          Error
+            (Discord_rest_client.Rate_limited
+               { request_id = "discord-edit-limited"; retry_after_sec = 0.01 })
+        end
+        else Ok ())
+      ~send_message:(fun ~content:_ -> fail "the draft is edited, not posted again")
+  in
+  check_single_ok "the final edit lands after the wait" outcomes;
+  check (list string) "the same final edit is sent twice"
+    [ "Hello there."; "Hello there." ] (List.rev !edits)
 
 let test_a_native_tool_start_takes_narration_out () =
   check (list string) "the native call removes the narration above the trail"
@@ -1282,6 +1354,10 @@ let () =
             test_narration_never_shown_needs_no_edit
         ; test_case "a native tool start takes narration out" `Quick
             test_a_native_tool_start_takes_narration_out
+        ; test_case "a restarted attempt takes its narration out" `Quick
+            test_a_restarted_attempt_takes_its_narration_out
+        ; test_case "a rate-limited final edit is sent again" `Quick
+            test_a_rate_limited_final_edit_is_sent_again
         ; test_case "a checkpoint with a post receipt keeps its status" `Quick
             test_a_checkpoint_with_a_post_receipt_keeps_its_status
         ] )

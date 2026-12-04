@@ -445,7 +445,21 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     match Keeper_chat_events.subscribe events with
     | Keeper_chat_events.Closed ->
         (* The turn closed the bus before any terminal event: there is no
-           reply to deliver, and the turn layer is waiting on this result. *)
+           reply to deliver, so a draft holding its preview goes away, and the
+           turn layer is waiting on this result. The settlement names the
+           missing terminal whatever the cleanup returns; a failed cleanup is
+           logged. *)
+        (match message with
+         | Created mid ->
+             (match finally_write (fun () -> delete_message ~message_id:mid) with
+              | Ok () -> ()
+              | Error err ->
+                  Log.Keeper.warn
+                    "keeper_chat_discord: draft cleanup after a closed bus \
+                     failed (msg=%s): %s"
+                    mid
+                    (Format.asprintf "%a" Discord_rest_client.pp_error err))
+         | Not_requested | Unanswered (Retry_available | Retry_spent) -> ());
         on_send_result
           (Error
              (Discord_rest_client.Other
@@ -581,8 +595,11 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
           ~held_narration:false
           ~ownership:(Keeper_chat_response_ownership.create ())
     | Agent_core_runtime_attempt_started _ ->
+        (* The interrupted attempt's text leaves the screen now, by the same
+           rule as a tool call start, rather than when the next attempt
+           first writes or calls a tool. *)
         let ownership = Keeper_chat_response_ownership.retire_attempt ownership in
-        continue ~ownership
+        show ~wait_for_turn:held_narration ~ownership
           ~draft:(Keeper_chat_reply_draft.attempt_restarted draft) ()
     | Reply_details details ->
         continue ~draft:(Keeper_chat_reply_draft.settle draft details) ()

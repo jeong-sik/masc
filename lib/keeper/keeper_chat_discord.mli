@@ -43,6 +43,8 @@ val adapter_loop :
       the draft. When Discord holds that text, the edit waits out the rest of
       the edit interval rather than being skipped. Tool argument events
       update the trail rows.
+    - [Agent_core_runtime_attempt_started]: the interrupted attempt's text
+      leaves the draft by the same rule.
     - [Reply_details]: settles what the run delivers, through
       {!Keeper_chat_blocks.connector_projection}.
     - [Run_finished]: an answer or a status is written over the draft (or
@@ -51,6 +53,8 @@ val adapter_loop :
       Standalone links, images, code and Mermaid blocks in the answer become
       embeds. With no answer the draft is deleted.
     - [Event_error]: the draft becomes the error notice, or one is posted.
+    - The bus closing before [Run_finished] or [Event_error]: the draft is
+      deleted, and the settlement is an error naming the missing terminal.
     - [Link_block], [Image_block], [Audio_block]: rich block embeds.
 
     [base_url] is used to build public voice-audio URLs; when omitted the

@@ -87,8 +87,7 @@ val warm_shell_cache : Mcp_server.server_state -> unit
 
 (** {1 Dashboard actor resolution} *)
 
-val execution_actor_for_request :
-  base_path:string -> Httpun.Request.t -> string option
+val execution_actor_for_request : Httpun.Request.t -> string option
 (** Returns the dashboard actor name attributed to a
     request via [Server_auth.sanitized_dashboard_actor_for_request].
     Threaded into compute calls so the operator audit

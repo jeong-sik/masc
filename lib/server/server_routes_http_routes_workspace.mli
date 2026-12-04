@@ -67,6 +67,22 @@ val classify_workspace_query :
     fallback") without parsing the JSON body. Exposed for unit
     testing. *)
 
+(** Whether git may read this source's work-tree files on the host to
+    compare them. [false] for a Keeper playground: its attributes can name a
+    filter driver git runs for every compared file. The blame and work-tree
+    diff routes refuse it, and its tree carries no diff badges. [false] for a
+    sandbox Keeper's tree too: its files live in the sandbox, not on the host. *)
+val host_compares_work_tree :
+  [< `Project
+  | `Repository of string
+  | `RepositoryMissing of string
+  | `RepositoryUnknown of string
+  | `Playground of string
+  | `PlaygroundMissing of string
+  | `KeeperUnknown of string
+  | `Sandbox of string ] ->
+  bool
+
 val source_header : source -> (string * string) list
 
 (** [rel_under base safe] returns the path of [safe] relative to [base],

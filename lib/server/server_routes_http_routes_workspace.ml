@@ -1000,6 +1000,26 @@ let git_diff_badges ~base =
 let git_run_lines_or_error ~cwd args =
   Repo_git.run_git ~cwd ("--no-optional-locks" :: args)
 
+(* Whether git may read this tree's work-tree files on the host to compare
+   them. A Keeper playground is written by the Keeper's sandbox, and its
+   attributes can name a filter driver that git runs for every file it
+   compares; no option turns all drivers off (see Repo_git's note on what
+   it does turn off). Reading commits only -- log, a commit's changes --
+   runs no driver, so those stay. *)
+let host_compares_work_tree = function
+  | `Playground _ | `Sandbox _ -> false
+  | `Project | `Repository _ | `RepositoryMissing _ | `RepositoryUnknown _
+  | `PlaygroundMissing _ | `KeeperUnknown _ -> true
+
+let refuse_work_tree_compare ~source ~what request reqd =
+  json_response_with_source ~status:`Not_implemented ~source request reqd
+    (Server_refusal.json
+       ~code:Server_refusal.Code.(Workspace Workspace_work_tree_not_compared)
+       ~fields:[ "ok", `Bool false ]
+       (Printf.sprintf
+          "A Keeper playground's work tree is not compared on this host, so %s is not shown; a commit's changes and the log are."
+          what))
+
 (* The repository that owns [path], searched upward from the file and stopped
    at [base].
 
@@ -1573,7 +1593,8 @@ let handle_workspace_tree_get
            if not (Sys.file_exists base) then []
            else
              let diff_by_path =
-               if include_diff then Some (git_diff_badges ~base)
+               if include_diff && host_compares_work_tree source
+               then Some (git_diff_badges ~base)
                else None
              in
              scan_dir ?diff_by_path ~base ~depth:0
@@ -2040,7 +2061,9 @@ let handle_git_blame_get
     json_response ~status:`Not_found request reqd
       (json_error "The selected workspace is unavailable")
   | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
-  | `Project | `Repository _ | `Playground _ ->
+  | `Playground _ ->
+    refuse_work_tree_compare ~source ~what:"blame of the working copy" request reqd
+  | `Project | `Repository _ ->
   let file_path =
     match Uri.get_query_param uri "path" with
     | Some p -> p
@@ -2180,6 +2203,8 @@ let handle_git_diff_get
     with
     | Error message ->
       json_response ~status:`Bad_request request reqd (json_error message)
+    | Ok (Worktree_against _) when not (host_compares_work_tree source) ->
+      refuse_work_tree_compare ~source ~what:"the working copy's diff" request reqd
     | Ok target ->
     (match resolve_workspace_file base file_path with
      | Error _ ->

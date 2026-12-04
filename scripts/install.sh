@@ -371,25 +371,22 @@ compute_provider_availability() {
   done
 }
 
-# "green" = ready to serve a turn right now: a reachable local server, a signed-in
-# subscription, or a cloud provider whose API key is already in the environment
-# (a keyless cloud entry counts as ready). Everything else needs a step first.
+provider_connection_observed() {
+  case "$1" in
+    reachable | "installed, signed in") return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# A successful observation makes a candidate ready for automatic selection.
+# Cloud providers qualify when the credentials they require are present.
 provider_is_green() {
   local idx="$1"
-  case "${PROVIDER_AVAIL[$idx]}" in
-    reachable | "installed, signed in")
-      return 0
-      ;;
-    cloud)
-      local key_var="${PROVIDER_KEYS[$idx]}"
-      [ -z "$key_var" ] && return 0
-      provider_env_key "$key_var" >/dev/null 2>&1 && return 0
-      return 1
-      ;;
-    *)
-      return 1
-      ;;
-  esac
+  local status="${PROVIDER_AVAIL[$idx]}"
+  provider_connection_observed "$status" && return 0
+  [ "$status" = cloud ] || return 1
+  local key_var="${PROVIDER_KEYS[$idx]}"
+  [ -z "$key_var" ] || provider_env_key "$key_var" >/dev/null 2>&1
 }
 
 report_provider_availability() {
@@ -602,7 +599,7 @@ finish_setup_journey() {
 
 run_wizard() {
   local base_path="$1"
-  local provider_idx key
+  local provider_idx key observed=""
   if [ -z "$WIZARD_PROVIDER" ] && is_tty; then
     RUN_SETUP_JOURNEY=1
     return
@@ -621,6 +618,7 @@ run_wizard() {
     green_idx="$(single_green_index)"
     if [ -n "$green_idx" ]; then
       provider_idx="$green_idx"
+      observed="${PROVIDER_AVAIL[$provider_idx]}"
       log "no terminal and no --provider; using the only ready source: ${PROVIDER_NAMES[$provider_idx]}"
     elif [ "$WIZARD" = "1" ]; then
       die "no terminal, no --provider, and not exactly one ready source; pass --provider or --no-wizard"
@@ -651,16 +649,15 @@ run_wizard() {
   fi
 
   if ! is_tty; then
-    # No terminal to prompt, so run the same connectivity check the interactive
-    # path offers below -- but report-only. A first-run install must not fail on
-    # an unreachable provider; it only surfaces the result so the operator learns
-    # it here rather than at the first turn. This is the connectivity signal the
-    # zero-config auto-select and any scripted --provider install
-    # otherwise never got: the interactive path pinged, the non-TTY path returned
-    # blind. A cloud provider is the case this most helps -- its "green" is only
-    # "key is present", never "key works", so a wrong key used to surface only at
-    # the first turn. Opt out with MASC_INSTALL_NO_PING=1 (air-gapped installs).
+    # A connectivity check failure is report-only on scripted installs.
     if [ "${MASC_INSTALL_NO_PING:-0}" = "1" ]; then
+      return 0
+    fi
+    # Automatic selection already checked the CLI login or the public URL.
+    # An authenticated check still needs to send the selected provider's key.
+    if provider_connection_observed "$observed" &&
+       { [ "${PROVIDER_KINDS[$provider_idx]}" = subscription ] || [ -z "$key_var" ]; }; then
+      log "provider connectivity: ok"
       return 0
     fi
     if ! provider_ping_possible "$provider_idx" "$key"; then

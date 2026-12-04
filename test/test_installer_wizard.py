@@ -426,6 +426,41 @@ WIZARD_PROVIDER=two
                     expected,
                 )
 
+    def test_automatic_selection_reuses_connectivity_already_observed(self):
+        fixture = '''
+exec 3>&1
+DRY_RUN=0
+MASC_INSTALL_NO_PING=0
+PROVIDER_KEYS=("" SETUP_TEST_UNSET_KEY)
+unset SETUP_TEST_UNSET_KEY
+DEST=masc
+masc() { printf 'probe=%s\\n' "$*" >&3; }
+curl() {
+  local mode=public arg
+  for arg in "$@"; do
+    if [ "$arg" = -H ]; then mode=authenticated; fi
+  done
+  printf 'probe=%s %s\\n' "$mode" "${!#}" >&3
+  printf 200
+}
+'''
+        local_endpoint = 'PROVIDER_ENDPOINTS=(http://127.0.0.1:11 https://two.invalid)\n'
+        public_probe = 'probe=public https://one.invalid/health'
+        for source, catalog, expected in (
+            ('local', local_endpoint, [public_probe]),
+            ('subscription', 'PROVIDER_KINDS=(subscription provider)\nPROVIDER_COMMANDS=(bash "")\n',
+             ['probe=runtime-probe --base-path /fixture one.model']),
+            ('authenticated', local_endpoint + 'PROVIDER_KEYS[0]=SETUP_TEST_KEY\nexport SETUP_TEST_KEY=fixture\n',
+             [public_probe, 'probe=authenticated https://one.invalid/health']),
+        ):
+            with self.subTest(source=source):
+                result, _ = run_shell(fixture + catalog + 'run_wizard "$BASE_PATH"\n')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('selected=one.model', result.stdout)
+                self.assertIn('provider connectivity: ok', result.stdout)
+                self.assertEqual([line for line in result.stdout.splitlines() if line.startswith('probe=')],
+                                 expected)
+
     def test_subscription_cli_without_login_is_not_connectivity_success(self):
         result, _ = run_shell('''
 PROVIDER_KINDS=(subscription subscription)

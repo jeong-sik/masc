@@ -94,9 +94,9 @@ export function cubaseProject(width, { tempo = [[120, 0, 0, 0]], signatures = [[
     },
     midi: (status, start, data1, data2, channel = 0) => a.put(uint(status, 1), midiFields(start, channel, data1, data2, ['GLFX'])),
     smf: () => { a.put(uint(0, 1)); return a.object('MSmfEvent', () => a.put(Buffer.alloc(45))) },
-    track: (type, name, events) => a.object(type, () => {
+    track: (type, name, events, node = 'MListNode') => a.object(type, () => {
       a.put(Buffer.alloc(26))
-      a.object('MListNode', () => {
+      a.object(node, () => {
         a.put(string(name))
         domain()
         a.put(uint(events.length))

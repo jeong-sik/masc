@@ -149,6 +149,20 @@ for (const width of [4, 8]) {
     assert.equal(result.timelineComplete, false)
   })
 
+  test('reads an empty chord track as complete and one with chords as partial' + bits, () => {
+    const chords = events => song(width, {}, w => {
+      w.a.put(uint(2))
+      w.track('MChordTrackEvent', 'Chords', events(w), 'MChordTrackNode')
+      w.track('MMarkerTrackEvent', 'Markers', [() => w.marker('MMarkerEvent', 'Verse', 1, 0, 0)])
+    })
+    const empty = chords(() => [])
+    assert.deepEqual(empty.tracks.map(t => [t.kind, t.events.length]), [['Chord', 0], ['Marker', 1]])
+    assert.equal(empty.timelineComplete, true)
+    const filled = chords(w => [() => w.a.object('MChordEvent', () => w.place(0, 1920))])
+    assert.deepEqual(filled.tracks.map(t => [t.kind, t.events.length]), [['Chord', 0], ['Marker', 1]])
+    assert.equal(filled.timelineComplete, false)
+  })
+
   test('reads tempo jumps and ramps and converts ticks and seconds both ways' + bits, () => {
     // 60 BPM ramps to 120 BPM over four beats, then jumps to 90 BPM.
     const rampEnd = 4 * Math.log(2)

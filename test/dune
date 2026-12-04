@@ -3301,6 +3301,7 @@
 (include stanzas/test_masc_error_dashboard_auth_code.inc)
 
 (include stanzas/test_masc_error_is_retryable.inc)
+(include stanzas/test_workspace_keyed_lock_wait.inc)
 
 (include stanzas/test_runtime_account_declaration.inc)
 (include stanzas/test_runtime_account_removal.inc)

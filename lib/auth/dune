@@ -7,7 +7,6 @@
  (private_modules
   account_page_css
   auth_credential_base
-  auth_credential_batch_projection
   auth_metric_store)
  (libraries
   yojson

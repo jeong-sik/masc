@@ -1,236 +1,9 @@
-(** MASC Authentication & Authorization Module *)
+(** MASC authorization: the caller the gate admitted and the permission
+    checks the dispatcher runs for it. *)
 
 open Masc_domain
 
-(* Crypto utilities, file I/O, config, credential CRUD, token
-   verification. *)
-
 include Auth_credential_base
-include Auth_credential_token
-
-module Credential_batch = Auth_credential_batch_projection
-
-let keeper_credential_write_authority config ~credentials ~agent_name stored
-    (credential : agent_credential) =
-  let open Result.Syntax in
-  let refused detail = Error (System (System_error.ValidationError
-      (Printf.sprintf "Keeper credential storage authority for %s: %s" agent_name detail))) in
-  if not (String.equal credential.agent_name agent_name) then
-    refused "requested name is not the credential's canonical owner"
-  else
-    (* A noncanonical UUID on an unselected owner can still alias this write
-       target on a case-insensitive store, including before either file exists. *)
-    let* () = List.fold_left (fun checked (owner_stored, owner) ->
-      let* () = checked in
-      let* _target = credential_owned_uuid_target ~leaf_policy:Follow_regular_symlink config owner.agent_name owner_stored owner in
-      Ok ()) (Ok ()) credentials in
-    let* _target = credential_owned_uuid_target ~leaf_policy:Follow_regular_symlink config agent_name stored credential in
-    match credential.id with
-    | None -> Ok ()
-    | Some id ->
-        if String.equal (credential_uuid_file config id) (credential_file config agent_name) then
-          refused "UUID payload and named credential share a path"
-        else if List.exists (fun (_, (owner : agent_credential)) ->
-          not (String.equal owner.agent_name agent_name)
-          && Option.equal Credential_id.equal owner.id credential.id) credentials then
-          refused "another current owner has the same UUID"
-        else Ok ()
-;;
-
-let ensure_keeper_credential_in_transaction
-    ?(export_env = true)
-    ((Credential_transaction config) as transaction) ~credentials ~find_token ~agent_name =
-  let create_fresh_keeper_token transaction existing =
-    let raw_token = generate_token () in
-    let id, agent_id =
-      match existing with
-      | Some cred ->
-        ( (match cred.id with
-           | Some id -> id
-           | None -> Credential_id.generate ())
-        , cred.agent_id )
-      | None -> Credential_id.generate (), None
-    in
-    let cred =
-      { id = Some id
-      ; agent_id
-      ; agent_name
-      ; token = sha256_hash raw_token
-      ; role = Worker
-      ; created_at = now_iso ()
-      ; expires_at = None
-      }
-    in
-    let open Result.Syntax in
-    let* () = keeper_credential_write_authority config ~credentials ~agent_name
-        (Stored_credential cred) cred in
-    publish_file_backed_credential_in_transaction transaction cred ~raw_token
-    |> Result.map_error file_backed_publication_error
-    |> Result.map (fun () -> raw_token, cred)
-  in
-    let open Result.Syntax in
-    let* present = credential_path_exists (credential_file config agent_name) in
-    let* () = if not present then Ok () else
-      let* stored = read_stored_credential ~leaf_policy:Follow_regular_symlink config agent_name (credential_file config agent_name) in
-      let* resolved = resolve_stored_credential ~leaf_policy:Follow_regular_symlink config agent_name stored in
-      match resolved with
-      | None -> Error (System (System_error.ValidationError
-          (Printf.sprintf "Keeper credential storage authority for %s cannot be resolved" agent_name)))
-      | Some credential -> keeper_credential_write_authority config ~credentials ~agent_name stored credential in
-    let* current = current_credential_in_transaction transaction agent_name in
-    let* raw = raw_token_in_transaction transaction agent_name in
-    let* () = match current, raw with
-      | Some credential, Some raw_token
-        when constant_time_string_equal credential.token (sha256_hash raw_token) ->
-          validate_file_backed_bearer raw_token
-      | Some _, Some _ | Some _, None | None, Some _ | None, None -> Ok () in
-    let* _internal = credential_read_result (fun () -> ensure_internal_keeper_token ~export_env config) in
-    match current, raw with
-    | Some credential, Some raw_token
-      when constant_time_string_equal credential.token (sha256_hash raw_token) ->
-      (match find_token ~token:raw_token with
-       | Ok credential when String.equal credential.agent_name agent_name -> Ok (raw_token, credential)
-       | Ok _ | Error (Auth _) -> create_fresh_keeper_token transaction current
-       | (Error (Task _) as error) | (Error (Agent _) as error) | (Error (System _) as error) -> error)
-    | Some _, Some _ | Some _, None | None, Some _ | None, None ->
-      create_fresh_keeper_token transaction current
-;;
-
-let ensure_keeper_credential ?(export_env = true) config ~agent_name =
-  with_credential_transaction config (fun transaction ->
-    let open Result.Syntax in
-    let* snapshot = credential_store_snapshot_in_transaction ~leaf_policy:Follow_regular_symlink transaction in
-    ensure_keeper_credential_in_transaction ~export_env transaction ~agent_name
-      ~credentials:snapshot.current_credentials
-      ~find_token:(find_static_credential_in_transaction ~leaf_policy:Follow_regular_symlink transaction))
-  |> Result.join
-;;
-
-let ensure_keeper_credentials ?(export_env = true) config ~agent_names =
-  with_credential_transaction config (fun transaction ->
-    let open Result.Syntax in
-    let* snapshot = credential_store_snapshot_in_transaction ~leaf_policy:Follow_regular_symlink transaction in
-    let admitted_shared, current = Credential_batch.admit snapshot.current_credentials in
-    let rec sync current = function
-      | [] -> []
-      | agent_name :: rest ->
-        let find_token ~token =
-          if Credential_batch.was_shared admitted_shared (sha256_hash token) then
-            Error (Auth (Auth_error.InvalidToken "Credential bearer was shared at batch admission"))
-          else find_static_credential_with_lookup
-              ~lookup:(Credential_batch.owners_for_hash current) ~token in
-        let result = ensure_keeper_credential_in_transaction ~export_env transaction ~agent_name
-            ~credentials:(Credential_batch.ownership current)
-            ~find_token in
-        (agent_name, result) ::
-        (match result with
-         | Ok (_, credential) ->
-             let stored = match credential.id with
-               | None -> Stored_credential credential
-               | Some id -> Stored_redirect (credential_uuid_file config id) in
-             sync (Credential_batch.published current ~stored credential) rest
-         | Error _ ->
-             (* Preflight failures leave other Keepers independent. After any
-                failure, re-read admitted authority before deciding whether
-                the remaining names can safely use a rebuilt index. *)
-             (match credential_store_snapshot_in_transaction ~leaf_policy:Follow_regular_symlink transaction with
-              | Error error -> List.map (fun name -> name, Error error) rest
-              | Ok snapshot ->
-                  sync (Credential_batch.refreshed snapshot.current_credentials) rest)) in
-    Ok (sync current agent_names))
-  |> Result.join
-;;
-
-(* ============================================ *)
-(* Authorization                                *)
-(* ============================================ *)
-
-(** Check if agent has permission for an action *)
-let verify_optional_token config ~agent_name ~token
-  : (agent_credential option, masc_error) result
-  =
-  match token with
-  | None -> Ok None
-  | Some raw ->
-    (match verify_token config ~agent_name ~token:raw with
-     | Ok cred -> Ok (Some cred)
-     | Error e -> Error e)
-;;
-
-(** Verify a caller-presented secret against the workspace root secret
-    minted once by [init_workspace_secret] (and shown to the operator at
-    that time). This is the only proof-of-possession the bootstrap/recovery
-    grace below accepts.
-
-    Compares against [cached_hash] (the [auth_config.workspace_secret_hash]
-    the caller already loaded via [load_auth_config]/[resolve_role_with_
-    auth_config]) instead of re-reading [workspace_secret_file] on every
-    call - this sits on the hot path for every authenticated request, and a
-    per-call blocking read can raise on a permission error or a partial
-    write, turning an auth check into a request failure. Falls back to a
-    guarded on-disk read only when the config predates the cache (or a
-    concurrent write raced this read); that read fails closed (verification
-    fails) rather than raising. *)
-let verify_workspace_secret config ~cached_hash secret : bool =
-  let hash = sha256_hash secret in
-  match cached_hash with
-  | Some stored_hash -> constant_time_string_equal hash stored_hash
-  | None ->
-    (match read_regular_auth_file (workspace_secret_file config) with
-     | Error _ -> false
-     | Ok content -> constant_time_string_equal hash (String.trim content))
-;;
-
-(** Resolve the effective role for an agent from auth context.
-    Returns Error for invalid tokens (no silent downgrade). *)
-let resolve_role_with_auth_config config ~auth_cfg ~agent_name ~token
-  : (agent_role, masc_error) result
-  =
-  if not auth_cfg.enabled
-  then Ok Admin (* Auth disabled = full access *)
-  else if
-    match token with
-    | Some raw ->
-      verify_workspace_secret config ~cached_hash:auth_cfg.workspace_secret_hash raw
-    | None -> false
-  then
-    (* Recovery grace: presenting the workspace secret proves possession of
-       the root credential minted at [enable_auth] time, so the caller can
-       always regain admin access when the bootstrap admin's own token has
-       expired or been lost (BUG-025's circular permission deadlock). *)
-    Ok Admin
-  else if
-    match token with
-    | Some raw -> verify_internal_keeper_token config ~token:raw
-    | None -> false
-  then Ok Worker
-  else (
-    match verify_optional_token config ~agent_name ~token with
-    | Error e -> Error e
-    | Ok (Some cred) -> Ok cred.role
-    | Ok None ->
-      if auth_cfg.require_token
-      then Error (Auth (Auth_error.Unauthorized
-        { reason = Missing_token; message = "Token required" }))
-      else
-        (* Optional-token mode: anonymous callers are non-admin workers. *)
-        Ok Worker)
-;;
-
-let resolve_role config ~agent_name ~token : (agent_role, masc_error) result =
-  let auth_cfg = load_auth_config config in
-  resolve_role_with_auth_config config ~auth_cfg ~agent_name ~token
-;;
-
-type resolved_bearer =
-  | Internal_keeper_bearer
-  | Token_credential of token_credential
-
-let internal_keeper_bearer config ~token =
-  if verify_internal_keeper_token config ~token then Some Internal_keeper_bearer else None
-;;
-
-let token_credential_bearer credential = Token_credential credential
 
 let authorize_permission_for_role ~agent_name ~role ~permission
   : (unit, masc_error) result
@@ -242,12 +15,6 @@ let authorize_permission_for_role ~agent_name ~role ~permission
       (Auth
          (Auth_error.Forbidden
             { agent = agent_name; action = permission_to_string permission }))
-;;
-
-let check_permission config ~agent_name ~token ~permission : (unit, masc_error) result =
-  match resolve_role config ~agent_name ~token with
-  | Error e -> Error e
-  | Ok role -> authorize_permission_for_role ~agent_name ~role ~permission
 ;;
 
 (* Who a request is: the caller [Auth_gate] admitted, as the MCP transport
@@ -279,28 +46,6 @@ let request_principal_of_auth_gate
     }
   in
   { agent_name; role; pat_binding; credential; token = "" }
-;;
-
-let identify_bearer config ~token ~internal_keeper_agent
-  : (string * resolved_bearer, masc_error) result
-  =
-  match internal_keeper_bearer config ~token with
-  | Some internal ->
-    (match internal_keeper_agent with
-     | Some agent_name -> Ok (agent_name, internal)
-     | None ->
-       Error
-         (Auth
-            (Auth_error.Unauthorized
-               { reason = Missing_token
-               ; message = "Internal keeper auth requires x-masc-keeper-name header."
-               })))
-  | None ->
-    Result.map
-      (fun credential ->
-        ( (token_credential_agent_credential credential).agent_name
-        , token_credential_bearer credential ))
-      (find_token_credential config ~token)
 ;;
 
 let pat_effect_of_permission : permission -> Authz_types.Effect.t option = function
@@ -358,22 +103,6 @@ let record_strict_unknown_tool_denial ~agent_name ~tool_name =
     ()
 ;;
 
-(** Each registered tool requires its catalog-owned typed permission; every
-    unregistered name is forbidden, whatever its prefix. *)
-let authorize_tool_for_role ~agent_name ~role ~tool_name : (unit, masc_error) result =
-  match Tool_catalog.registered_metadata tool_name with
-  | Some metadata ->
-    if has_permission role metadata.required_permission
-    then Ok ()
-    else Error (Auth (Auth_error.Forbidden { agent = agent_name; action = tool_name }))
-  | None ->
-    let () = record_strict_unknown_tool_denial ~agent_name ~tool_name in
-    Error
-      (Auth
-         (Auth_error.Forbidden
-            { agent = agent_name; action = "use unregistered tool: " ^ tool_name }))
-;;
-
 let authorize_tool_for_principal ~agent_name ~role ~pat_binding ~tool_name
   : (unit, masc_error) result
   =
@@ -394,49 +123,10 @@ let authorize_tool_for_principal ~agent_name ~role ~pat_binding ~tool_name
             { agent = agent_name; action = "use unregistered tool: " ^ tool_name }))
 ;;
 
-(** Resolves the caller role, then checks it against the tool's catalog
-    permission. Invalid/expired tokens are rejected (not silently
-    downgraded). *)
-let authorize_tool config ~agent_name ~token ~tool_name : (unit, masc_error) result =
-  match resolve_role config ~agent_name ~token with
-  | Error e -> Error e
-  | Ok role -> authorize_tool_for_role ~agent_name ~role ~tool_name
-;;
-
-(* ============================================ *)
-(* High-level auth operations                   *)
-(* ============================================ *)
-
-(** Enable authentication for a workspace.
-    Creates a bootstrap admin token for the enabling agent to prevent
-    circular permission deadlock (BUG-025). *)
-let enable_auth config ~require_token ~agent_name : string * string option =
-  let secret = init_workspace_secret config in
-  let cfg = load_auth_config_uncached config in
-  save_auth_config config { cfg with enabled = true; require_token };
-  let bootstrap_token =
-    if agent_name <> ""
-    then (
-      write_initial_admin config agent_name;
-      match create_token config ~agent_name ~role:Admin with
-      | Ok (token, _cred) -> Some token
-      | Error e ->
-        Log.Auth.warn
-          "[enable_auth] bootstrap token creation failed for %s: %s"
-          agent_name
-          (Masc_domain.show_masc_error e);
-        None)
-    else None
-  in
-  secret, bootstrap_token
-;;
-
 (** Disable authentication *)
 let disable_auth config =
   let cfg = load_auth_config_uncached config in
-  save_auth_config config { cfg with enabled = false };
-  let file = initial_admin_file config in
-  if Sys.file_exists file then Sys.remove file
+  save_auth_config config { cfg with enabled = false }
 ;;
 
 (** Check if auth is enabled *)

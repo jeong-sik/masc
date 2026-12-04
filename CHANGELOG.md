@@ -84,6 +84,10 @@
   or twenty-four hours where it rounds up to the next unit (#57181).
 - The dashboard Pulse attention list keeps its ages and expiry countdowns
   current between reads, and offers the rows past the first ten (#57184).
+- For a microVM or remote_ssh Keeper, `/api/v1/workspace/files` (the TUI's
+  file finder) and `/api/v1/workspace/search` answer from the Keeper's
+  sandbox instead of 501, with the same shapes and bounds as for a host tree
+  and secret names left out (#57173).
 
 ### Internal
 

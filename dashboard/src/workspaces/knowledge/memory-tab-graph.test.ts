@@ -923,6 +923,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   })
 
   it('keeps the dated replacement selected while switching map endpoints and returning to its record', async () => {
+    stubWorldFlowCanvas()
     const now = 1_796_200_000
     const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: now }
     const recordedAt = '2026-12-02T03:04:05Z'

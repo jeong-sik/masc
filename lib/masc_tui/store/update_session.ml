@@ -114,9 +114,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
       if Rbac.can_admin session then
         {
           m.runtime with
-          setup_inventory =
-            (if Rbac.is_host_session session then m.runtime.setup_inventory
-             else Observed.unreported);
+          setup_inventory = Observed.unreported;
           async_requests_auth_denied = false;
           skill_editor_sources_auth_denied = false;
           skill_editor_tools_auth_denied = false;
@@ -344,31 +342,6 @@ let purge_session_scoped_state (m : Model.t) : Model.t =
   let personal_keepers = Personal_keepers_store.purge m.personal_keepers in
   { m with fleet; work; knowledge; account; personal_keepers }
 
-let reset_identity_for_protocol_change (m : Model.t) =
-  let server_identity = { m.server_identity with observer_instance_id = None } in
-  let freshness =
-    {
-      m.freshness with
-      observer = Health.Connecting;
-      fleet = Health.Connecting;
-      view_stream = None;
-    }
-  in
-  {
-    m with
-    epoch = Epoch.next m.epoch;
-    server_starting = None;
-    server_identity;
-    freshness;
-    runtime = Runtime_store.close_machine_view m.runtime;
-    infra = Infra_store.forget_log_cursor m.infra;
-    inline_modal = None;
-    ask_modal = None;
-  }
-  |> purge_session_scoped_state
-  |> purge_disallowed_state ~session:Rbac.Probing_health
-  |> Model.mark_all_domains_stale
-
 let apply_runtime_token_swap ~now ~(token : string option) (m : Model.t) =
   let next_epoch = Epoch.next m.epoch in
   let account =
@@ -588,7 +561,7 @@ let maybe_recheck_auth ~now (m : Model.t) =
       in
       if not cooldown_ok then (m, [])
       else
-        let req = Cmd.identity_probe health.identity_api in
+        let req = Cmd.Get_auth_whoami in
         ( { m with last_auth_recheck_mono = Some now }
         , [ Cmd.Http_get { epoch = m.epoch; req } ] )
   | Some _ | None -> (m, [])

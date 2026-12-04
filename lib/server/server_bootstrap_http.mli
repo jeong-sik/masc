@@ -21,11 +21,25 @@ val parse_bind_address : string -> (Ipaddr.t, bind_address_error) result
 
 val bind_address_error_to_string : bind_address_error -> string
 
+val resolve_host :
+  flag:string option -> base_path:string option -> (string, string) result
+(** The address a server binds: [flag] (its --host), else [MASC_HOST], else
+    [transport.host] in the runtime.toml of the workspace at [base_path], else
+    the runtime.toml this masc build carries. A blank variable or key counts as
+    unset. It reads the workspace's key without applying the file, since a
+    server needs the address before it applies that file, and a command
+    resolves the address the same way. A workspace runtime.toml that does not
+    read or parse, or holds a non-string at the key, is [Error] with the
+    message [Keeper_runtime_config.load_and_apply] gives. *)
+
 val make_http_config :
   address:Ipaddr.t -> port:int -> Http_server_eio.config
 (** [make_http_config ~address ~port] builds the listener config. Its [host]
     is [address] written out by {!Ipaddr.to_string}. Other config fields
-    default via {!Http_server_eio.default_config}. When no base URL is
+    default via {!Http_server_eio.default_config}. It writes that host into
+    [MASC_HOST], recorded as written by the process
+    ({!Config_boot_overrides.put_process_env}) unless the variable already
+    holds it, so a shell that exported it keeps it as its own. When no base URL is
     configured ([MASC_HTTP_BASE_URL] unset or blank, and no
     [transport.http_base_url] in the loaded runtime.toml) it writes
     {!advertised_base_url} into [MASC_HTTP_BASE_URL]. A configured base URL

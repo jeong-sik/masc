@@ -93,11 +93,25 @@ let missing_sandbox_profile_message =
 
 let string_list_json values = `List (List.map (fun value -> `String value) values)
 
+(* Without --host the command finds the address the server binds. A server
+   bound to 0.0.0.0 holds 127.0.0.1 at its port, so it is reached there, as
+   restart reaches it. An IPv6 wildcard leaves 127.0.0.1 at that port to
+   whichever process binds it ([Server_startup_takeover.loopback_listener]),
+   so [::] is refused with the other addresses: the credential sent here is
+   an Admin session. *)
+let dialed_host host =
+  match Unix.inet_addr_of_string (String.trim host) with
+  | address when address = Unix.inet_addr_any -> Host_address.loopback_peer
+  | (_ : Unix.inet_addr) -> host
+  | exception Failure (_ : string) -> host
+;;
+
 let target_origin ~host ~port =
+  let dialed = dialed_host host in
   let origin =
     Printf.sprintf
       "http://%s:%d"
-      Host_address.(url_host_to_string (url_host_of_string host))
+      Host_address.(url_host_to_string (url_host_of_string dialed))
       port
   in
   let uri = Uri.of_string origin in
@@ -109,12 +123,12 @@ let target_origin ~host ~port =
     && Uri.query uri = []
     && Option.is_none (Uri.fragment uri)
   in
-  if port > 0 && port <= 65535 && Host_address.is_loopback_host host && is_loopback_origin
+  if port > 0 && port <= 65535 && Host_address.is_loopback_host dialed && is_loopback_origin
   then Ok origin
   else
     Error
       (Printf.sprintf
-         "masc keeper-create: --host %S is not a loopback address. \
+         "masc keeper-create: host %S is not a loopback address. \
           Operator Keeper creation requires an active Admin session, and \
           local-operator credentials are only sent to loopback (127.0.0.1, \
           localhost, or ::1). Nothing was created."

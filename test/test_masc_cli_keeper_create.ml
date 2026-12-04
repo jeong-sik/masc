@@ -399,6 +399,9 @@ let test_target_origin_enforces_loopback_only () =
     [ "127.0.0.1", "http://127.0.0.1:8935"
     ; "localhost", "http://localhost:8935"
     ; "::1", "http://[::1]:8935"
+      (* A server bound to 0.0.0.0 holds 127.0.0.1 at its port; a workspace
+         whose [transport] host is 0.0.0.0 names it this way. *)
+    ; "0.0.0.0", "http://127.0.0.1:8935"
     ];
   List.iter
     (fun host ->
@@ -410,7 +413,9 @@ let test_target_origin_enforces_loopback_only () =
            ("non-loopback refusal for " ^ host ^ " says Nothing was created.")
            true
            (contains "Nothing was created." message))
-    [ "example.com"; "192.168.1.10"; "0.0.0.0" ]
+    (* An IPv6 wildcard leaves 127.0.0.1 at its port to another process, so
+       the Admin credential is not sent there. *)
+    [ "example.com"; "192.168.1.10"; "::" ]
 ;;
 
 let () =
@@ -418,7 +423,7 @@ let () =
     "masc_cli_keeper_create"
     [ ( "target_origin"
       , [ test_case
-            "accepts loopback hosts and refuses non-loopback hosts"
+            "accepts loopback hosts and 0.0.0.0 and refuses the others"
             `Quick
             test_target_origin_enforces_loopback_only
         ] )

@@ -62,6 +62,14 @@ type category =
   | Otel
   | Lane_addons
 
+(** Where the operator surface reads a row's default from. [Shown] restates it
+    here: a value, or a phrase such as ["(none)"]. [Shipped key] is the value
+    the config/runtime.toml of this masc build holds at [key], read when it is
+    shown, so the value lives in that file alone. *)
+type default =
+  | Shown of string
+  | Shipped of string
+
 type setting =
   { env_name : string
   ; exposure : exposure
@@ -73,7 +81,7 @@ type setting =
             of the text the boot load stores for the key, with the reason it
             refuses. The row's reader decides by the same function, so
             validating the file's text and reading the value agree. *)
-  ; default_display : string
+  ; default : default
   ; reload_class : reload_class
   ; consumers : string list
   ; category : category
@@ -100,6 +108,11 @@ val find_by_toml_key : string -> setting option
 val reads_process_env : setting -> bool
 (** [false] only for a [Toml_only] row: the process environment does not feed
     it, so a variable of the same name is not a caller override. *)
+
+val default_display : setting -> string
+(** The row's default as the operator surface shows it. A [Shipped] key that
+    this build's runtime.toml does not hold raises
+    {!Env_config_core.Config_error}: the build is broken. *)
 
 val provider_default_display : string
 (** Rendering of a setting left unset so the selected runtime keeps its

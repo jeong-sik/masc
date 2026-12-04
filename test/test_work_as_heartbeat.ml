@@ -32,7 +32,7 @@ let test_keepalive_registry_defaults_match_runtime () =
   let interval = keeper_setting "MASC_KEEPER_HEARTBEAT_INTERVAL_SEC" in
   check string "interval registry default matches runtime"
     (string_of_int (Cfg.KeeperKeepalive.interval_sec ()))
-    interval.default_display
+    (Keeper_runtime_setting_registry.default_display interval)
 ;;
 
 (* ── KeeperKeepalive config defaults ───────────────────── *)

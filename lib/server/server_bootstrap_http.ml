@@ -17,11 +17,36 @@ let parse_bind_address host =
 let bind_address_error_to_string = function
   | Invalid_host host ->
     Printf.sprintf
-      "Cannot bind host %S: it is not an IPv4 or IPv6 address. --host, or \
-       MASC_HOST when the flag is absent, takes an IP address such as %s; a \
-       name such as localhost is not resolved."
+      "Cannot bind host %S: it is not an IPv4 or IPv6 address. --host, \
+       MASC_HOST and [transport] host of runtime.toml take an IP address such \
+       as 127.0.0.1 or ::1; a name such as localhost is not resolved."
       host
-      Masc_network_defaults.masc_http_default_host
+;;
+
+let non_blank = function
+  | Some value when String.trim value <> "" -> Some (String.trim value)
+  | Some _ | None -> None
+;;
+
+let resolve_host ~flag ~base_path =
+  match flag with
+  | Some host -> Ok host
+  | None ->
+    (match Env_config_core.masc_host_opt () with
+     | Some host -> Ok host
+     | None ->
+       let workspace_host =
+         match base_path with
+         | None -> Ok None
+         | Some base_path ->
+           Keeper_runtime_config.workspace_string
+             ~base_path
+             Env_config_runtime.Transport.host_toml_key
+       in
+       (match Result.map non_blank workspace_host with
+        | Ok (Some host) -> Ok host
+        | Ok None -> Ok (Shipped_runtime_toml.string Env_config_runtime.Transport.host_toml_key)
+        | Error failure -> Error (Keeper_runtime_config.load_failure_to_string failure)))
 ;;
 
 let advertised_base_url ~address ~port =
@@ -33,7 +58,14 @@ let advertised_base_url ~address ~port =
 let make_http_config ~address ~port : Http.config =
   let config = Http.make_config ~port ~host:(Ipaddr.to_string address) in
   let base_url = advertised_base_url ~address ~port in
-  Unix.putenv Env_config_core.host_env_key config.host;
+  (* The bound address, for this process's readers and its children. A shell
+     that exported this very address keeps it as its own. Any other write is
+     recorded as the process's, so the settings panel does not report the
+     workspace's [transport] host, or a --host, as an export of the shell. *)
+  (match Sys.getenv_opt Env_config_core.host_env_key with
+   | Some exported when String.equal exported config.host -> ()
+   | Some (_ : string) | None ->
+     Config_boot_overrides.put_process_env Env_config_core.host_env_key config.host);
   Unix.putenv Env_config_core.http_port_env_key (string_of_int config.port);
   Unix.putenv
     Env_config_core.mcp_url_env_key

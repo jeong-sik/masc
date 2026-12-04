@@ -62,6 +62,9 @@ val get_retention_days : default:retention -> string -> retention
     positive value prunes after that many days. Zero or negative keeps
     everything. A malformed non-empty value raises {!Config_error}. *)
 
+val get_int_opt : string -> int option
+(** As {!get_int}, with [None] for a missing or blank value. *)
+
 val get_int : default:int -> string -> int
 val get_float : default:float -> string -> float
 val get_bool : default:bool -> string -> bool
@@ -140,11 +143,9 @@ val masc_http_port : unit -> string
 
 val masc_host_opt : unit -> string option
 (** Return the trimmed [MASC_HOST] value, or [None] when it is unset or blank.
-    {!masc_host} maps [None] to {!default_host}; callers that must tell an
-    unconfigured host from an explicit one read this instead. *)
-
-val default_host : string
-val masc_host : unit -> string
+    [Env_config_runtime.Transport.host] continues with runtime.toml; callers
+    that must tell an unconfigured host from an explicit one read this
+    instead. *)
 
 (** {1 HTTP base URL} *)
 

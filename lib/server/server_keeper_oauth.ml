@@ -48,7 +48,7 @@ let callback_path = "/api/v1/keepers/oauth/callback"
    operator's browser runs on this machine, which is the case the Identity
    tab and the manual tell the operator they need. *)
 let loopback_redirect_uri () =
-  let host = Env_config_core.masc_host () in
+  let host = Env_config_runtime.Transport.host () in
   let port = Env_config_core.masc_http_port () in
   let literal =
     match Ipaddr.of_string host with

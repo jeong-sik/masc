@@ -58,9 +58,11 @@ type source =
 
 val source : string -> source
 (** The layer that would supply [name]. A variable that holds the value this
-    process wrote with {!put_process_env} is not counted as the environment's:
-    the layer is then [Default], since readers take that derived value before
-    any boot value, which waits for a restart. *)
+    process wrote with {!put_process_env} is not counted as the environment's.
+    When that value is the boot value, the layer is [Boot_override]: the
+    runtime file's value is the one in effect. Otherwise it is [Default],
+    since readers take that derived value before any boot value, which waits
+    for a restart. *)
 
 val put_process_env : string -> string -> unit
 (** [put_process_env name value] writes [value] into the variable [name] of

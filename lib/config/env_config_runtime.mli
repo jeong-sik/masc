@@ -78,13 +78,14 @@ module Transport : sig
   val effective_h2_mode : unit -> h2_mode
   val h2_snapshot_entry : Env_config_snapshot_collector.t
 
-  val https_port_default : int
-  (** 8938. *)
+  val https_port_toml_key : string
+  (** ["transport.https_port"]. *)
 
   val https_port : unit -> int option
   (** The HTTPS listener port (TLS 1.3, ALPN [h2] and [http/1.1]), from
       [MASC_HTTPS_PORT] or TOML [transport.https_port]. [None] when the value
-      is ["0"]: no HTTPS listener. Unset or blank is {!https_port_default}.
+      is ["0"]: no HTTPS listener. Unset or blank is [transport] https_port of
+      the runtime.toml this build carries.
       Any other value that is not a port in [\[1, 65535\]] raises
       {!Env_config_core.Config_error}. *)
 
@@ -111,6 +112,24 @@ module Transport : sig
       [transport.dev_mutation_origins], then the shipped config/runtime.toml
       ({!Shipped_runtime_toml}). Blank names no origin. The origins are parsed
       by [Server_auth_config.resolve], not here. *)
+
+  val host_toml_key : string
+
+  val host : unit -> string
+  (** The address a server binds and a command reaches it at: [MASC_HOST],
+      then TOML [transport.host] once the workspace's runtime.toml is
+      applied, then the shipped config/runtime.toml. A server takes its bind
+      address before that file is applied, so
+      [Server_bootstrap_http.resolve_host] reads the workspace's key itself. *)
+
+  val max_connections_env : string
+  val max_connections_toml_key : string
+
+  val max_connections : unit -> int
+  (** Connections the HTTP listener serves at once:
+      [MASC_HTTP_MAX_CONNECTIONS], then TOML [transport.max_connections], then
+      the shipped config/runtime.toml. A malformed value or one below 1 raises
+      {!Env_config_core.Config_error}. *)
 end
 
 (** {1 Board persistence} *)

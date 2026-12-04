@@ -325,6 +325,7 @@
   masc.config
   masc_core
   masc_keeper_types_profile_sandbox
+  unix
   uri
   yojson))
 

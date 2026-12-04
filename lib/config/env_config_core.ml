@@ -75,16 +75,19 @@ let parse_int_string ~name raw =
   | Some n -> n
   | None -> reject_malformed_env ~name ~raw ~type_name:"int"
 
-let get_int ~default name =
+let get_int_opt name =
   match resolve_value name with
-  | Unset -> default
-  | From_toml (Config_boot_overrides.Int n) -> n
-  | From_toml (Config_boot_overrides.String v) ->
-    if String.trim v = "" then default else parse_int_string ~name v
+  | Unset -> None
+  | From_toml (Config_boot_overrides.Int n) -> Some n
+  | From_toml (Config_boot_overrides.String v) | From_env v ->
+    if String.trim v = "" then None else Some (parse_int_string ~name v)
   | From_toml ((Config_boot_overrides.Bool _ | Float _) as v) ->
     reject_malformed_env ~name ~raw:(Config_boot_overrides.typed_value_to_string v) ~type_name:"int"
-  | From_env v ->
-    if String.trim v = "" then default else parse_int_string ~name v
+
+let get_int ~default name =
+  match get_int_opt name with
+  | Some n -> n
+  | None -> default
 
 type retention =
   | Retain_forever
@@ -310,16 +313,6 @@ let masc_http_port () =
 
 let masc_host_opt () =
   raw_value_opt host_env_key |> trim_opt
-
-let default_host = Masc_network_defaults.masc_http_default_host
-
-(** Centralized MASC_HOST reader.
-    Reads MASC_HOST env var.
-    Default: {!default_host}. *)
-let masc_host () =
-  match masc_host_opt () with
-  | Some host -> host
-  | None -> default_host
 
 (** SSOT for the MASC_HTTP_BASE_URL env-var name (issue 8352).
     Defined here (above [masc_http_base_url]) so the constant is in scope

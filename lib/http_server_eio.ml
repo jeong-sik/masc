@@ -18,10 +18,7 @@ type config = {
 let make_config ~port ~host = {
   port;
   host;
-  max_connections =
-    Env_config_core.get_int
-      ~default:Masc_network_defaults.masc_http_default_max_connections
-      "MASC_HTTP_MAX_CONNECTIONS";
+  max_connections = Env_config_runtime.Transport.max_connections ();
   listen_backlog = Env_setting.Int_knob.get Tcp_listen_backlog;
 }
 

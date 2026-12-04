@@ -154,10 +154,11 @@ module Transport = struct
     | H2_only -> "h2_only"
 
   (** HTTPS listener port: TLS 1.3 with ALPN [h2] and [http/1.1] on one
-      port. Unset or blank uses 8938, and ["0"] turns the listener off. Any
-      other value that is not a port in [\[1, 65535\]] raises
+      port. Unset or blank uses [transport] https_port of the runtime.toml
+      this build carries, and ["0"] turns the listener off. Any other value
+      that is not a port in [\[1, 65535\]] raises
       {!Env_config_core.Config_error}. Read once at boot. *)
-  let https_port_default = 8938
+  let https_port_toml_key = "transport.https_port"
 
   let https_port () =
     let validate_port port =
@@ -170,12 +171,13 @@ module Transport = struct
                 "malformed env MASC_HTTPS_PORT=%d (expected 0 or TCP port in [1, 65535])"
                 port))
     in
+    let shipped () = validate_port (Shipped_runtime_toml.int https_port_toml_key) in
     match resolve_value "MASC_HTTPS_PORT" with
-    | Unset -> Some https_port_default
+    | Unset -> shipped ()
     | From_toml (Config_boot_overrides.Int port) -> validate_port port
     | From_toml (Config_boot_overrides.String raw) | From_env raw ->
       (match trim_opt (Some raw) with
-       | None -> Some https_port_default
+       | None -> shipped ()
        | Some s ->
          (match Safe_ops.int_of_string_safe s with
           | Some port -> validate_port port
@@ -261,6 +263,37 @@ module Transport = struct
     match raw_value_opt dev_mutation_origins_env with
     | Some origins -> origins
     | None -> Shipped_runtime_toml.string dev_mutation_origins_toml_key
+  ;;
+
+  let host_toml_key = "transport.host"
+
+  let host () =
+    match Env_config_core.masc_host_opt () with
+    | Some host -> host
+    | None -> Shipped_runtime_toml.string host_toml_key
+  ;;
+
+  let max_connections_env = "MASC_HTTP_MAX_CONNECTIONS"
+  let max_connections_toml_key = "transport.max_connections"
+
+  (* Below 1 the listener would serve no one, so the value is refused rather
+     than reaching it. *)
+  let max_connections () =
+    let connections =
+      match Env_config_core.get_int_opt max_connections_env with
+      | Some connections -> connections
+      | None -> Shipped_runtime_toml.int max_connections_toml_key
+    in
+    if connections >= 1
+    then connections
+    else
+      raise
+        (Env_config_core.Config_error
+           (Printf.sprintf
+              "%s or %s of runtime.toml must be at least 1, not %d"
+              max_connections_env
+              max_connections_toml_key
+              connections))
   ;;
 end
 

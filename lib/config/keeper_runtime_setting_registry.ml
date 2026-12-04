@@ -55,6 +55,10 @@ type category =
   | Otel
   | Lane_addons
 
+type default =
+  | Shown of string
+  | Shipped of string
+
 type setting =
   { env_name : string
   ; exposure : exposure
@@ -62,7 +66,7 @@ type setting =
   ; value_kind : value_kind
   ; value_range : value_range
   ; value_meaning : (string -> (unit, string) result) option
-  ; default_display : string
+  ; default : default
   ; reload_class : reload_class
   ; consumers : string list
   ; category : category
@@ -111,7 +115,7 @@ let display_credential_presence = function
   | Some _ | None -> "(none)"
 ;;
 
-let setting
+let row
     ?(range = Unbounded)
     ?meaning
     ?(reload_class = Process_restart)
@@ -130,12 +134,60 @@ let setting
   ; value_kind
   ; value_range = range
   ; value_meaning = meaning
-  ; default_display = default
+  ; default
   ; reload_class
   ; consumers
   ; category
   ; description
   }
+;;
+
+let setting
+    ?range
+    ?meaning
+    ?reload_class
+    ~effective
+    ~env_name
+    ~exposure
+    ~value_kind
+    ~default
+    ~consumers
+    ~category
+    description
+  =
+  row ?range ?meaning ?reload_class ~effective ~env_name ~exposure ~value_kind
+    ~default:(Shown default) ~consumers ~category description
+;;
+
+(* A [Toml_and_env] row whose default is the value the runtime.toml of this
+   build holds at [toml_key]. One argument names both, so the key the row
+   reads and the key its default is shown from cannot differ. *)
+let shipped_setting
+    ?range
+    ?meaning
+    ?reload_class
+    ~effective
+    ~env_name
+    ~toml_key
+    ~value_kind
+    ~consumers
+    ~category
+    description
+  =
+  row ?range ?meaning ?reload_class ~effective ~env_name
+    ~exposure:(Toml_and_env toml_key) ~value_kind ~default:(Shipped toml_key)
+    ~consumers ~category description
+;;
+
+let default_display row =
+  match row.default with
+  | Shown text -> text
+  | Shipped key ->
+    (match row.value_kind with
+     | Boolean -> display_bool (Shipped_runtime_toml.bool key)
+     | Integer -> display_int (Shipped_runtime_toml.int key)
+     | Float -> display_file_float (Shipped_runtime_toml.float key)
+     | String -> Shipped_runtime_toml.string key)
 ;;
 
 (* A web-search provider's API address. Brave's LLM context reads Brave's
@@ -703,7 +755,7 @@ let all =
       ~consumers:["Server_bootstrap_http H2, Auto and HTTPS listeners"]
       ~category:Transport
       "Flow-control window each H2 stream starts with, in bytes"
-  ; setting
+  ; shipped_setting
       ~range:(int_range ~min:0 ~max:65535 ())
       ~effective:
         (Reader
@@ -712,9 +764,8 @@ let all =
                | Some port -> display_int port
                | None -> "0")))
       ~env_name:"MASC_HTTPS_PORT"
-      ~exposure:(Toml_and_env "transport.https_port")
+      ~toml_key:Env_config_runtime.Transport.https_port_toml_key
       ~value_kind:Integer
-      ~default:(display_int Env_config_runtime.Transport.https_port_default)
       ~consumers:["Server_bootstrap_http TLS listener"]
       ~category:Transport
       "HTTPS listener port (TLS 1.3, ALPN h2 and http/1.1); 0 turns the listener off"
@@ -770,7 +821,7 @@ let all =
         ]
       ~category:Transport
       "Public http(s) origin people open for this workspace; unset, the address the listener binds"
-  ; setting
+  ; shipped_setting
       ~meaning:(fun text ->
         match Http_origin.parse_csv text with
         | Ok _ -> Ok ()
@@ -778,12 +829,44 @@ let all =
           Error "expected comma-separated serialized HTTP(S) origins with no paths")
       ~effective:(Reader Env_config_runtime.Transport.dev_mutation_origins)
       ~env_name:Env_config_runtime.Transport.dev_mutation_origins_env
-      ~exposure:(Toml_and_env Env_config_runtime.Transport.dev_mutation_origins_toml_key)
+      ~toml_key:Env_config_runtime.Transport.dev_mutation_origins_toml_key
       ~value_kind:String
-      ~default:"(none)"
       ~consumers:[ "Server_auth_config.read_env" ]
       ~category:Transport
       "Comma-separated origins of local dev servers, such as the dashboard's Vite server, that may send writes; blank allows none"
+  ; (* Judged as [Env_config_core.masc_host_opt] reads it: trimmed, with
+       blank meaning unset. A server takes its bind address before the
+       workspace's file is applied, so [Server_bootstrap_http.resolve_host]
+       reads the key itself; this row is what lets the file hold it. *)
+    shipped_setting
+      ~meaning:(fun text ->
+        match String.trim text with
+        | "" -> Ok ()
+        | host ->
+          (match Ipaddr.of_string host with
+           | Ok (_ : Ipaddr.t) -> Ok ()
+           | Error (`Msg (_ : string)) ->
+             Error
+               "expected an IPv4 or IPv6 address such as 127.0.0.1 or ::1; a \
+                name such as localhost is not resolved"))
+      ~effective:(Reader Env_config_runtime.Transport.host)
+      ~env_name:Env_config_core.host_env_key
+      ~toml_key:Env_config_runtime.Transport.host_toml_key
+      ~value_kind:String
+      ~consumers:
+        [ "Server_bootstrap_http.resolve_host"; "Server_keeper_oauth loopback redirect" ]
+      ~category:Transport
+      "Address the HTTP server binds when --host is not given"
+  ; shipped_setting
+      ~range:(int_range ~min:1 ())
+      ~effective:
+        (Reader (fun () -> display_int (Env_config_runtime.Transport.max_connections ())))
+      ~env_name:Env_config_runtime.Transport.max_connections_env
+      ~toml_key:Env_config_runtime.Transport.max_connections_toml_key
+      ~value_kind:Integer
+      ~consumers:[ "Http_server_eio.make_config" ]
+      ~category:Transport
+      "Connections the HTTP server serves at once"
   ;(* The workspace default for a microVM guest's size. A keeper's own
        [microvm_memory] / [microvm_cpus] wins per dimension. runtime.toml is
        the only input and the process environment is not read: [masc restart]
@@ -967,16 +1050,15 @@ let all =
       ~consumers:[ "Env_config_runtime.Inference"; "Tool_misc_web_search" ]
       ~category:Web_search
       "Web-search result cache TTL in seconds"
-  ; setting
+  ; shipped_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_runtime.Otel.enabled ())))
       ~env_name:Env_config_runtime.Otel.enabled_env
-      ~exposure:(Toml_and_env Env_config_runtime.Otel.enabled_toml_key)
+      ~toml_key:Env_config_runtime.Otel.enabled_toml_key
       ~value_kind:Boolean
-      ~default:"(none)"
       ~consumers:[ "Otel_config.load"; "Otel_spans" ]
       ~category:Otel
       "Export OpenTelemetry spans and metrics to the OTLP endpoint"
-  ; setting
+  ; shipped_setting
       ~meaning:(fun text ->
         Result.map
           (fun (_ : string option) -> ())
@@ -984,9 +1066,8 @@ let all =
       ~effective:
         (Reader (fun () -> Option.value (Env_config_runtime.Otel.endpoint ()) ~default:"(none)"))
       ~env_name:Env_config_runtime.Otel.endpoint_env
-      ~exposure:(Toml_and_env Env_config_runtime.Otel.endpoint_toml_key)
+      ~toml_key:Env_config_runtime.Otel.endpoint_toml_key
       ~value_kind:String
-      ~default:"(none)"
       ~consumers:[ "Otel_config.load"; "Otel_spans.setup_exporter" ]
       ~category:Otel
       "OTLP/HTTP collector base address; the exporter appends /v1/traces, /v1/metrics and /v1/logs"
@@ -1150,7 +1231,7 @@ let setting_to_yojson row =
            | Env_only -> "env_only") )
     ; "type", `String (value_kind_label row.value_kind)
     ; "range", range_to_yojson row.value_range
-    ; "default", `String row.default_display
+    ; "default", `String (default_display row)
     ; "reload_class", `String (reload_class_label row.reload_class)
     ; "requires_restart", `Bool (requires_restart row)
     ; "consumers", `List (List.map (fun value -> `String value) row.consumers)

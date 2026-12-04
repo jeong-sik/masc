@@ -5,9 +5,8 @@
     Paths keep their root, because ["/"] there names a directory and ["")
     names nothing.
 
-    Four copies of the URL rule existed before this suite (in
-    [Masc_network_defaults], [Env_config_core], [Transport_read_model]
-    and [Tool_local_runtime_probe]); two of them were byte-identical. The
+    Four copies of the URL rule existed before this suite; two of them were
+    byte-identical. The
     copies are gone, and these cases are what made collapsing them safe:
     they pin the behaviour the survivor has to keep, including the empty
     and all-slash inputs where the two rules visibly disagree. *)
@@ -108,7 +107,7 @@ let test_advertised_host_folds_what_cannot_be_dialled () =
     (fun host ->
       check string
         (Printf.sprintf "%S is dialled as loopback" host)
-        Masc_network_defaults.masc_http_default_host
+        "127.0.0.1"
         (Host_address.normalize_advertised_host host))
     [ "0.0.0.0"; "::"; "  0.0.0.0  "; "localhost"; "LocalHost"; "::1" ]
 ;;

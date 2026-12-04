@@ -1,13 +1,13 @@
-(** Dashboard_execution_builders — agent / keeper brief builders
+(** Dashboard_execution_builders — operation / keeper brief builders
     for the execution dashboard.
 
     {b Runtime chain}: starts with [include Dashboard_execution_helpers].
     {!Dashboard_execution} does
-    [include Dashboard_execution_builders] to make the four brief
+    [include Dashboard_execution_builders] to make the brief
     builders visible bare in the dashboard JSON dispatcher.
 
-    Lifecycle types, threshold constants and task/message indexes stay
-    private to the projection. *)
+    Lifecycle types and threshold constants stay private to the
+    projection. *)
 
 include module type of struct
   include Dashboard_execution_helpers
@@ -26,19 +26,6 @@ val build_operation_contexts : tasks:Masc_domain.task list -> operation_context 
 (** [build_operation_contexts ~tasks] projects non-terminal tasks into
     operation rows. Task contracts may provide an operation id; otherwise
     the task id is used as the stable operation id. *)
-
-val build_worker_support_briefs :
-  now_ts:float ->
-  tasks:Masc_domain.task list ->
-  agents:Masc_domain.agent list ->
-  messages:Masc_domain.message list ->
-  worker_context list
-(** [build_worker_support_briefs ~now_ts ~tasks ~agents ~messages]
-    returns attention-needing {!worker_context} rows, cross-referencing
-    current tasks and messages. Claimed/in-progress task counts are built
-    once per call for the supplied agents, using exact assignee names.
-    The index is not retained across renders. Used by
-    {!Dashboard_execution}'s worker-support section. *)
 
 val continuity_row_of_keeper :
   now_ts:float ->
@@ -75,11 +62,8 @@ val build_continuity_briefs :
     briefs here. *)
 
 val next_policy_change_unix :
-  now_ts:float -> agents:Masc_domain.agent list ->
-  messages:Masc_domain.message list -> keepers:Yojson.Safe.t list ->
-  float option
-(** The next signal/continuity/startup policy transition in these exact rows.
-    [agents] must contain only source-dated records, not registry rows whose
-    [last_seen] was fabricated at read time. Display-only age growth is not a
-    reason to reread. A still-published [Starting_up] keeps its deadline owed
-    even when rendering the other rows crossed it. *)
+  now_ts:float -> keepers:Yojson.Safe.t list -> float option
+(** The next continuity/startup policy transition in these exact rows.
+    Display-only age growth is not a reason to reread. A still-published
+    [Starting_up] keeps its deadline owed even when rendering the other rows
+    crossed it. *)

@@ -83,12 +83,6 @@ let tasks_safe config =
   if Workspace.is_initialized config then Workspace.get_tasks_safe config else []
 ;;
 
-let agent_sources_safe config =
-  if Workspace.is_initialized config then
-    fst (Workspace.get_active_agent_sources_observed config)
-  else []
-;;
-
 let messages_safe config =
   if Workspace.is_initialized config
   then Workspace.get_messages_raw config ~since_seq:0 ~limit:20
@@ -814,30 +808,18 @@ let observe_current ?actor ?(light = true) ~config ~sw ~clock ~proc_mgr () =
     n_keepers_emitted := List.length keepers;
     let execution_queue = build_keeper_execution_queue keepers in
     Eio.Fiber.yield ();
-    (* Load tasks/agents/messages — needed for worker_support_briefs.
-         In light mode, tasks and messages are NOT serialized in the
-         response payload (saves ~143KB) but are still loaded for
-         worker_support_briefs computation. *)
-    let agent_sources = agent_sources_safe config in
-    let agents = List.map fst agent_sources in
-    let messages = messages_safe config in
+    (* Agents feed the [agents] section. Only full mode reads messages and
+         carries them. *)
+    let agents = Workspace.get_active_agents config in
+    let message_fields =
+      if light
+      then []
+      else [ "messages", `List (List.map message_json (messages_safe config)) ]
+    in
     t_after_data_load := Some (Time_compat.now ());
     let now_ts = Time_compat.now () in
-    let worker_rows =
-      build_worker_support_briefs ~now_ts ~tasks ~agents ~messages
-    in
-    let offline_worker_briefs, worker_support_briefs =
-      List.partition
-        (fun (row : worker_context) -> string_field "state" row.json = "offline")
-        worker_rows
-    in
     let continuity_rows = build_continuity_briefs ~now_ts keepers in
-    let source_dated_agents = List.filter_map (fun (agent, source) ->
-      match source with
-      | Workspace.Agent_record | Workspace_state -> Some agent
-      | Keeper_registry -> None) agent_sources in
-    let policy_deadline = next_policy_change_unix ~now_ts
-        ~agents:source_dated_agents ~messages ~keepers in
+    let policy_deadline = next_policy_change_unix ~now_ts ~keepers in
     (* Operations: only active/paused, max 20 *)
     let active_ops =
       List.filter
@@ -871,14 +853,8 @@ let observe_current ?actor ?(light = true) ~config ~sw ~clock ~proc_mgr () =
       ; "execution_queue", `List limited_queue
       ; ( "operation_briefs"
         , `List (List.map (fun (row : operation_context) -> row.json) limited_ops) )
-      ; ( "worker_support_briefs"
-        , `List (List.map (fun (row : worker_context) -> row.json) worker_support_briefs)
-        )
       ; ( "continuity_briefs"
         , `List (List.map (fun (row : continuity_context) -> row.json) continuity_rows) )
-      ; ( "offline_worker_briefs"
-        , `List (List.map (fun (row : worker_context) -> row.json) offline_worker_briefs)
-        )
       ; "agents", agents_json ~keepers ~agents
       ; (* pipeline_stage is now included in the snapshot keepers_json,
              so no redundant read_meta is needed here. *)
@@ -938,12 +914,7 @@ let observe_current ?actor ?(light = true) ~config ~sw ~clock ~proc_mgr () =
          surface partial render telemetry.  The slow-render WARN is also
          emitted from there, off the same captured timings. *)
     emit_render_timings ();
-    let json = if light then `Assoc (base_fields @ task_fields) else
-      (* Full mode: include messages in addition to tasks *)
-      `Assoc
-        (base_fields
-         @ task_fields
-         @ [ "messages", `List (List.map message_json messages) ]) in
+    let json = `Assoc (base_fields @ task_fields @ message_fields) in
     { json; next_deadline_unix; completeness = snapshot_observation.completeness })
 ;;
 

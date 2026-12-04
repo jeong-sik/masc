@@ -322,3 +322,82 @@
   margin-block: var(--sp-2);
   max-width: 100%;
 }
+
+/* Link Preview Card: a chat line that is one bare URL shows the page's title,
+   description and image, read through the server's link-previews endpoint. */
+.masc-link-preview-slot {
+  display: block;
+  margin-block: var(--sp-2);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.masc-link-preview-slot[data-masc-link-preview-state="loading"] > a {
+  color: var(--fg-3);
+}
+
+.masc-link-preview {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: stretch;
+  max-width: min(560px, 100%);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  color: inherit;
+  text-decoration: none;
+  transition: border-color var(--t-fast) var(--ease);
+}
+
+.masc-link-preview:hover,
+.masc-link-preview:focus-visible {
+  border-color: var(--line-3);
+}
+
+.masc-link-preview-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--sp-0);
+  min-width: 0;
+}
+
+.masc-link-preview-site {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+}
+
+.masc-link-preview-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--fs-13);
+  color: var(--fg-1);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.masc-link-preview-desc {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.masc-link-preview-media {
+  flex: 0 0 auto;
+  width: 72px;
+  height: 72px;
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+  background: var(--bg-3);
+}
+
+.masc-link-preview-media img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

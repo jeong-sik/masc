@@ -17,6 +17,7 @@ import {
   hydrateYoutubeSlots,
   type MarkdownLightboxRequest,
 } from './markdown-embed-runtime'
+import { hydrateLinkPreviewSlots } from './link-preview-runtime'
 import { MediaLightbox, type MediaLightboxContent } from './media-lightbox'
 import { sessionEpoch } from '../../core/auth'
 import { sanitizeHtml } from '../../lib/dompurify'
@@ -82,6 +83,7 @@ const MASC_EMBED_DATA_ATTRS = [
   'data-masc-youtube-start',
   'data-masc-math-mode',
   'data-masc-math-tex',
+  'data-masc-link-preview-url',
 ] as const
 
 function renderWorkspaceMediaSlotHtml(path: string, alt: string, isBlockEmbed: boolean): string {
@@ -273,6 +275,20 @@ function tryStandaloneYoutubeParagraph(token: Tokens.Paragraph): string | null {
   return renderYoutubeSlotHtml(parsed.videoId, parsed.startSec, null, true, raw)
 }
 
+// A chat line that is one bare http(s) URL gets a link preview slot that keeps
+// the plain link; a card mounts into it after render. A URL inside a sentence
+// or written as a markdown link stays an ordinary paragraph.
+const STANDALONE_LINK_RE = /^https?:\/\/[^\s<>"'`]+$/i
+const MAX_PREVIEW_URL_LENGTH = 2048
+
+export function isStandaloneLinkUrl(raw: string): boolean {
+  return raw.length <= MAX_PREVIEW_URL_LENGTH && STANDALONE_LINK_RE.test(raw)
+}
+
+function renderLinkPreviewSlotHtml(url: string): string {
+  return `<div class="masc-link-preview-slot" data-masc-link-preview-url="${escapeHtml(url)}"><a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a></div>`
+}
+
 const documentRenderer = {
   image(this: Renderer, token: Tokens.Image) {
     const href = token.href?.trim() ?? ''
@@ -320,6 +336,18 @@ const documentRenderer = {
   // wrap only between words. The table itself keeps its display and semantics.
   table(this: Renderer, token: Tokens.Table) {
     return `<div class="markdown-table-scroll">${Renderer.prototype.table.call(this, token)}</div>`
+  },
+}
+
+// Chat with link previews keeps every document override and adds the slot.
+const chatRendererWithLinkPreviews = {
+  ...documentRenderer,
+  paragraph(this: Renderer, token: Tokens.Paragraph) {
+    const youtubeHtml = tryStandaloneYoutubeParagraph(token)
+    if (youtubeHtml) return youtubeHtml
+    const raw = token.text.trim()
+    if (isStandaloneLinkUrl(raw)) return renderLinkPreviewSlotHtml(raw)
+    return Renderer.prototype.paragraph.call(this, token)
   },
 }
 
@@ -422,11 +450,24 @@ function allDocumentLinksAlreadyNormalized(sanitizedHtml: string): boolean {
 function normalizeSanitizedHtml(sanitizedHtml: string, normalizeLinks: boolean): string {
   const needsImgPass = sanitizedHtml.includes('<img')
   const needsDataPass = sanitizedHtml.includes('data-masc-')
+  const needsLinkPreviewPass = sanitizedHtml.includes('masc-link-preview-slot')
   const needsLinkPass = normalizeLinks && sanitizedHtml.includes('<a') && !allDocumentLinksAlreadyNormalized(sanitizedHtml)
-  if (!needsImgPass && !needsDataPass && !needsLinkPass) return sanitizedHtml
+  if (!needsImgPass && !needsDataPass && !needsLinkPreviewPass && !needsLinkPass) return sanitizedHtml
 
   const template = window.document.createElement('template')
   template.innerHTML = sanitizedHtml
+
+  // DOMPurify drops a data attribute whose value is not an allowed URL, which
+  // leaves a forged slot with only its class. A slot without a valid URL is
+  // not a slot.
+  if (needsLinkPreviewPass) {
+    for (const el of template.content.querySelectorAll('.masc-link-preview-slot')) {
+      if (!isStandaloneLinkUrl(el.getAttribute('data-masc-link-preview-url')?.trim() ?? '')) {
+        el.removeAttribute('data-masc-link-preview-url')
+        el.classList.remove('masc-link-preview-slot')
+      }
+    }
+  }
 
   if (needsImgPass) {
     for (const img of [...template.content.querySelectorAll('img')]) {
@@ -475,6 +516,12 @@ function normalizeSanitizedHtml(sanitizedHtml: string, normalizeLinks: boolean):
         el.removeAttribute('data-masc-math-mode')
         el.removeAttribute('data-masc-math-tex')
         el.classList.remove('masc-math-slot', 'masc-math-slot--inline', 'masc-math-slot--display')
+      }
+    }
+    for (const el of template.content.querySelectorAll('[data-masc-link-preview-url]')) {
+      if (!isStandaloneLinkUrl(el.getAttribute('data-masc-link-preview-url')?.trim() ?? '')) {
+        el.removeAttribute('data-masc-link-preview-url')
+        el.classList.remove('masc-link-preview-slot')
       }
     }
     for (const el of template.content.querySelectorAll('[data-masc-embed-kind]')) {
@@ -548,6 +595,20 @@ function renderMarkdownUncached(text: string): string {
 
 const MARKDOWN_CACHE_MAX = 256
 export const renderMarkdown = memoizeLru(renderMarkdownUncached, { max: MARKDOWN_CACHE_MAX })
+
+// The same chat grammar, with a link preview slot for a line that is one bare
+// URL. Text inside a <think> block still renders through `chatMarkdown`, so
+// those lines keep the plain link.
+const chatMarkdownWithLinkPreviews = new Marked({ gfm: true, breaks: true }).use({
+  tokenizer: blockTokenizer,
+  renderer: chatRendererWithLinkPreviews,
+  extensions: [thinkBlock, blockMathExtension, inlineMathExtension, obsidianEmbedExtension],
+})
+
+export const renderMarkdownWithLinkPreviews = memoizeLru(
+  (text: string) => sanitize(chatMarkdownWithLinkPreviews.parse(text, { async: false })),
+  { max: MARKDOWN_CACHE_MAX },
+)
 
 const renderMarkdownDocument = memoizeLru(
   (text: string) => normalizeSanitizedHtml(
@@ -659,6 +720,7 @@ export function MarkdownContent({
   class: className,
   document = false,
   streaming = false,
+  linkPreviews = false,
   linkRewrites,
   onNavigate,
 }: {
@@ -666,6 +728,8 @@ export function MarkdownContent({
   class?: string
   document?: boolean
   streaming?: boolean
+  /** Chat: a line that is one bare URL shows a link preview card. */
+  linkPreviews?: boolean
   /** Links whose written target is a key open the value instead, in this tab. */
   linkRewrites?: ReadonlyMap<string, LinkRewrite>
   onNavigate?: (path: string) => void
@@ -720,8 +784,10 @@ export function MarkdownContent({
   }, [closeLightbox, epoch])
 
   const htmlStr = useMemo(
-    () => (document ? renderMarkdownDocument : renderMarkdown)(text),
-    [document, text],
+    () => (document
+      ? renderMarkdownDocument
+      : linkPreviews ? renderMarkdownWithLinkPreviews : renderMarkdown)(text),
+    [document, linkPreviews, text],
   )
 
   useEffect(() => {
@@ -740,6 +806,9 @@ export function MarkdownContent({
     const restoreEmbeds = !streaming && htmlStr.includes('masc-embed-card')
       ? hydrateEmbedCards(element, epoch)
       : undefined
+    const restoreLinkPreviews = linkPreviews && !streaming && htmlStr.includes('masc-link-preview-slot')
+      ? hydrateLinkPreviewSlots(element)
+      : undefined
     const restoreFences = !streaming && htmlStr.includes('<pre')
       ? enhanceRichCode(element)
       : undefined
@@ -750,6 +819,7 @@ export function MarkdownContent({
       restoreYoutube?.()
       restoreMath?.()
       restoreEmbeds?.()
+      restoreLinkPreviews?.()
       restoreFences?.()
       restoreColors()
     }

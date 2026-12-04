@@ -42,9 +42,6 @@ val request_carries_auth_credential : Httpun.Request.t -> bool
 
 val mcp_stream_kind : Httpun.Request.t -> ([ `Agent_stream | `Observer ], unit) result
 
-val observer_sse_auth_token_from_request : Httpun.Request.t -> string option
-(** Combined header-or-query lookup for the SSE observer endpoint. *)
-
 val authorization_header_name : string
 (** [authorization]: the header field of a bearer. *)
 

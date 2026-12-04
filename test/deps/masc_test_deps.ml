@@ -522,17 +522,6 @@ let ensure_rng_initialized () =
   if Atomic.compare_and_set rng_initialized false true then
     Mirage_crypto_rng_unix.use_default ()
 
-(** Create a valid bearer token for [agent_name] in [workspace] and return
-    the [Masc.Sse.registration_auth] record used by {!Masc.Sse.register}. *)
-let make_sse_auth workspace agent_name =
-  ensure_rng_initialized ();
-  match Auth.create_token workspace ~agent_name ~role:Masc_domain.Worker with
-  | Ok (raw_token, _cred) -> { Masc.Sse.config = workspace; token = Some raw_token }
-  | Error e ->
-      failwith
-        (Printf.sprintf "make_sse_auth failed for %s: %s"
-           agent_name
-           (Masc_domain.masc_error_to_string e))
 
 (** The principal [Auth_gate] admits for [agent_name] holding [role], built
     the way the gate builds every MCP principal. A test names the caller it
@@ -541,6 +530,11 @@ let gate_principal ?(role = Masc_domain.Worker)
     ?(pat_binding = Authz_types.Pat_binding.Not_pat) agent_name =
   Auth.request_principal_of_auth_gate ~agent_name ~role ~pat_binding
     ~binding_id:("test-binding:" ^ agent_name)
+
+(** The credential the gate admits for [agent_name] holding [role] (a Worker
+    unless named), as the transport hands it to {!Masc.Sse.register}. *)
+let sse_credential ?(role = Masc_domain.Worker) agent_name =
+  (gate_principal ~role agent_name).Auth.credential
 
 (** An Admin the gate admitted, for a test that does not care who calls:
     Admin holds every permission. *)

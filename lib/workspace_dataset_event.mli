@@ -7,9 +7,11 @@
     the observers and carries no dataset rows: a reader that shows the named
     dataset reads it again from its own path.
 
-    The server announces through this type. The TUI does not use it:
-    [Masc_tui_protocol.Wire_observer] decodes the dataset name with its own
-    table of names, where a name the table lacks becomes [Dataset_other]. *)
+    The server announces through this type. [Masc_tui_protocol.Wire_observer]
+    does not use this module; it decodes the dataset name with
+    [Sse_event.Workspace_dataset.kind_of_wire], the reader this type reads
+    names with, and passes over a frame whose name that function does not
+    know. *)
 
 type browser_view =
   | Read

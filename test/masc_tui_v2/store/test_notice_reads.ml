@@ -13,7 +13,7 @@ let on_workspace ?(auth_session = Rbac.admin_session) ws =
   let m = Model.initial ~auth_session ~cols:140 ~rows:40 () in
   { m with nav = { m.nav with workspace = ws } }
 
-let after_notice dataset (m : Model.t) =
+let after_notice ?keeper dataset (m : Model.t) =
   let _, cmds =
     Update.step ~now:t0 m
       (Msg.Sse_event
@@ -24,7 +24,8 @@ let after_notice dataset (m : Model.t) =
                {
                  cursor = Some 1;
                  decoded =
-                   Wire_observer.Event (Wire_observer.Dataset_changed dataset);
+                   Wire_observer.Event
+                     (Wire_observer.Dataset_changed { dataset; keeper });
                };
          })
   in
@@ -40,7 +41,7 @@ let reads_runtime_resolved cmds =
 (* The Pulse quota strip reads the same standings as Quotas. A usage report
    moves the account windows, not the runtime document. *)
 let test_provider_notices_read_runtime_resolved () =
-  let standing = Wire_observer.Dataset_provider_standing in
+  let standing = `Provider_standing in
   Alcotest.(check bool)
     "Pulse reads runtime/resolved for its quota strip" true
     (reads_runtime_resolved (after_notice standing (on_workspace Nav.Pulse)));
@@ -55,7 +56,7 @@ let test_provider_notices_read_runtime_resolved () =
       Alcotest.(check bool)
         "a usage report leaves runtime/resolved alone" false
         (reads_runtime_resolved
-           (after_notice Wire_observer.Dataset_provider_usage (on_workspace ws))))
+           (after_notice `Provider_usage (on_workspace ws))))
     [ Nav.Pulse; Nav.Keepers; Nav.Runtime ]
 
 let test_the_pulse_plan_reads_runtime_resolved () =
@@ -67,7 +68,7 @@ let test_the_pulse_plan_reads_runtime_resolved () =
   Alcotest.(check bool)
     "a runtime config notice refreshes the Pulse quota strip" true
     (reads_runtime_resolved
-       (after_notice Wire_observer.Dataset_runtime_config (on_workspace Nav.Pulse)))
+       (after_notice `Runtime_config (on_workspace Nav.Pulse)))
 
 let reads_runtime_accounts cmds =
   List.exists
@@ -93,13 +94,13 @@ let test_usage_notices_read_accounts_for_admins_only () =
                (after_notice dataset
                   (on_workspace ~auth_session:Rbac.worker_session ws))))
         [ Nav.Pulse; Nav.Runtime ])
-    [ Wire_observer.Dataset_provider_usage; Wire_observer.Dataset_runtime_config ];
+    [ `Provider_usage; `Runtime_config ];
   List.iter
     (fun ws ->
       Alcotest.(check bool)
         "a standing notice leaves the accounts alone" false
         (reads_runtime_accounts
-           (after_notice Wire_observer.Dataset_provider_standing (on_workspace ws))))
+           (after_notice `Provider_standing (on_workspace ws))))
     [ Nav.Pulse; Nav.Runtime ];
   Alcotest.(check bool)
     "a forced Pulse plan reads the accounts for an admin" true
@@ -771,7 +772,7 @@ let test_work_entry_shares_the_current_planning_read () =
   Alcotest.(check int) "Tasks joins its outstanding call after Goals land" 0 (count cmds);
   let check label expected cmds = Alcotest.(check int) label expected (count cmds) in
   check "explicit refresh still reads" 1 (View_fetches.fetches_for_current_view ~force:true tasks);
-  check "the named backlog notice still reads" 1 (after_notice Wire_observer.Dataset_backlog tasks);
+  check "the named backlog notice still reads" 1 (after_notice `Backlog tasks);
   check "a notice during the call permits another read" 1
     (View_fetches.fetches_for_current_view { tasks with work = Work_store.invalidate_planning tasks.work });
   check "first key after an idle deadline rereads" 1 (snd (work_key ~now:read.deadline_ns goals));

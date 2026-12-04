@@ -18,33 +18,22 @@ val validate_handshake :
     {!Sse_wire.decode_observer_identity}. Sets [needs_cold_resync = true] when
     replay experienced a gap ([Resumed_after_gap]) or reset ([Reset]). *)
 
-type dataset_invalidation =
-  | Dataset_goals
-  | Dataset_backlog
-  | Dataset_board
-  | Dataset_memory_health of string option
-  | Dataset_world_memory
-  | Dataset_runtime_config
-  | Dataset_provider_usage
-  | Dataset_provider_standing
-  | Dataset_runtime_probe
-  | Dataset_tool_metrics
-  | Dataset_verification_requests
-  | Dataset_scheduled_automation
-  | Dataset_wiki
-  | Dataset_infra_sandboxes
-  | Dataset_candle_ledger
-  | Dataset_candle_shop_receipts
-  | Dataset_memory_diff
-  | Dataset_logs
-  | Dataset_health
-  | Dataset_activity
-  | Dataset_gate
-  | Dataset_keepers
-  | Dataset_lane_addons
-  | Dataset_keeper_oauth_attempts of string option
-      (** A Keeper's OAuth login attempts changed; [None] names no Keeper. *)
-  | Dataset_other of string
+type dataset_notice = {
+  dataset : Sse_event.Types.workspace_dataset_named;
+  keeper : string option;
+      (** The frame's optional [keeper] member. *)
+}
+(** A [workspace_dataset_changed] frame that names a dataset to read again. A
+    frame that names [dashboard_observation] is an [Observation_changed]. A
+    name outside [Sse_event.Types.workspace_dataset_kind], the empty string
+    included, is an [Other], like a frame type this build does not know; a
+    frame without a [dataset] string is an [Undecodable]. *)
+
+type tui_dataset =
+  | Tui_infra_sandboxes
+  | Tui_wiki
+(** The two names a [tui_v2_dataset_changed] frame carries. Any other name is
+    an [Other]. *)
 
 type agent_core_kind =
   | Tool_called
@@ -93,7 +82,8 @@ type approval_event =
 
 type event =
   | Observation_changed of Sse_event.Types.dashboard_observation_changed_payload
-  | Dataset_changed of dataset_invalidation
+  | Dataset_changed of dataset_notice
+  | Tui_dataset_changed of tui_dataset
   | Agent_core of agent_core_event
   | Keeper_heartbeat of {
       keeper : string;

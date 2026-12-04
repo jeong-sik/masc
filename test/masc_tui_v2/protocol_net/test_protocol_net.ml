@@ -1817,19 +1817,19 @@ let test_wire_observer_agent_core_payload_shapes () =
       Alcotest.fail
         "telemetry tuple decodes; a kind that reads fields still needs an object"
 
-(* 8. Wire_observer: tui_v2_dataset_changed & workspace_dataset_changed *)
+(* 8. Wire_observer: tui_v2_dataset_changed & dashboard_observation_changed *)
 let test_wire_observer () =
   let dec = Wire_observer.create_stream_decoder () in
   let chunk =
     "id: 100\ndata: {\"type\":\"tui_v2_dataset_changed\",\"dataset\":\"infra_sandboxes\",\"ts_unix\":1795252090.0}\n\n"
-    ^ "id: 101\ndata: {\"type\":\"workspace_dataset_changed\",\"dataset\":\"wiki\"}\n\n"
+    ^ "id: 101\ndata: {\"type\":\"tui_v2_dataset_changed\",\"dataset\":\"wiki\"}\n\n"
     ^ "id: 103\ndata: {\"type\":\"dashboard_observation_changed\",\"payload\":{\"topic\":\"tool_metrics\",\"scope\":\"workspace\"}}\n\n"
   in
   let deliveries = Wire_observer.feed_chunk dec chunk in
   Alcotest.(check int) "3 deliveries" 3 (List.length deliveries);
   (match List.map (fun (d : Wire_observer.delivery) -> (d.cursor, d.decoded)) deliveries with
-  | [ (Some 100, Wire_observer.Event (Wire_observer.Dataset_changed Wire_observer.Dataset_infra_sandboxes))
-    ; (Some 101, Wire_observer.Event (Wire_observer.Dataset_changed Wire_observer.Dataset_wiki))
+  | [ (Some 100, Wire_observer.Event (Wire_observer.Tui_dataset_changed Wire_observer.Tui_infra_sandboxes))
+    ; (Some 101, Wire_observer.Event (Wire_observer.Tui_dataset_changed Wire_observer.Tui_wiki))
     ; (Some 103, Wire_observer.Event (Wire_observer.Observation_changed payload))
     ] ->
       Alcotest.(check bool) "observation topic tool_metrics" true (payload.topic = `Tool_metrics)
@@ -1842,6 +1842,58 @@ let test_wire_observer () =
   match Wire_observer.validate_handshake ~cursor:req_cursor ~headers with
   | Ok res -> Alcotest.(check bool) "gap triggers cold resync" true res.needs_cold_resync
   | Error _ -> Alcotest.fail "expected valid gap handshake"
+
+(* A [workspace_dataset_changed] frame is read with the closed type the server
+   writes it with. A name the server writes decodes to its constructor. A name
+   this build does not know, the empty string included, another spelling, or a
+   name under the other frame type is passed over like an unknown frame type.
+   A frame without a [dataset] string is undecodable. *)
+let test_wire_observer_dataset_names () =
+  let decode data =
+    (Wire_observer.decode_frame { Sse_wire.id = Some "10"; data }).decoded
+  in
+  (match decode {|{"type":"workspace_dataset_changed","dataset":"backlog"}|} with
+  | Wire_observer.Event
+      (Wire_observer.Dataset_changed { dataset = `Backlog; keeper = None }) -> ()
+  | _ -> Alcotest.fail "expected backlog to decode to its constructor");
+  (match
+     decode
+       {|{"type":"workspace_dataset_changed","dataset":"memory_health","keeper":"alpha"}|}
+   with
+  | Wire_observer.Event
+      (Wire_observer.Dataset_changed
+         { dataset = `Memory_health; keeper = Some "alpha" }) -> ()
+  | _ -> Alcotest.fail "expected memory_health to carry its Keeper");
+  List.iter
+    (fun (frame_type, data) ->
+      match decode data with
+      | Wire_observer.Event (Wire_observer.Other seen) ->
+          Alcotest.(check string) "passed over under its frame type" frame_type seen
+      | _ -> Alcotest.fail ("expected the frame to be passed over: " ^ data))
+    [
+      ( "workspace_dataset_changed",
+        {|{"type":"workspace_dataset_changed","dataset":"no_such_dataset"}|} );
+      ( "workspace_dataset_changed",
+        {|{"type":"workspace_dataset_changed","dataset":""}|} );
+      ( "workspace_dataset_changed",
+        {|{"type":"workspace_dataset_changed","dataset":"tasks"}|} );
+      ( "workspace_dataset_changed",
+        {|{"type":"workspace_dataset_changed","dataset":" Goals "}|} );
+      ( "workspace_dataset_changed",
+        {|{"type":"workspace_dataset_changed","dataset":"wiki"}|} );
+      ( "tui_v2_dataset_changed",
+        {|{"type":"tui_v2_dataset_changed","dataset":"goals"}|} );
+    ];
+  List.iter
+    (fun data ->
+      match decode data with
+      | Wire_observer.Undecodable _ -> ()
+      | _ -> Alcotest.fail ("expected an undecodable frame for " ^ data))
+    [
+      {|{"type":"workspace_dataset_changed"}|};
+      {|{"type":"workspace_dataset_changed","dataset":7}|};
+      {|{"type":"tui_v2_dataset_changed"}|};
+    ]
 
 let test_wire_observer_keeper_chat_operation_event () =
   let decode_op ?(cursor = "10") ~seq ag_ui_json =
@@ -6034,20 +6086,20 @@ let test_feature_wave1_wire_decoders () =
      Wire_observer.event_of_json
        (parse_json {|{"type":"lane_addon_changed","addon_id":"browser-ego"}|})
    with
-  | Ok (Wire_observer.Dataset_changed Wire_observer.Dataset_lane_addons) -> ()
-  | _ -> Alcotest.fail "expected lane_addon_changed -> Dataset_lane_addons");
+  | Ok (Wire_observer.Dataset_changed { dataset = `Lane_addons; keeper = None }) -> ()
+  | _ -> Alcotest.fail "expected lane_addon_changed -> Lane_addons");
   (match
      Wire_observer.event_of_json
        (parse_json {|{"type":"masc:lane:updated"}|})
    with
-  | Ok (Wire_observer.Dataset_changed Wire_observer.Dataset_lane_addons) -> ()
-  | _ -> Alcotest.fail "expected masc:lane:updated -> Dataset_lane_addons");
+  | Ok (Wire_observer.Dataset_changed { dataset = `Lane_addons; keeper = None }) -> ()
+  | _ -> Alcotest.fail "expected masc:lane:updated -> Lane_addons");
   (match
      Wire_observer.event_of_json
        (parse_json {|{"type":"workspace_dataset_changed","dataset":"browser_observation"}|})
    with
-  | Ok (Wire_observer.Dataset_changed Wire_observer.Dataset_lane_addons) -> ()
-  | _ -> Alcotest.fail "expected browser_observation -> Dataset_lane_addons");
+  | Ok (Wire_observer.Dataset_changed { dataset = `Browser_observation; keeper = None }) -> ()
+  | _ -> Alcotest.fail "expected browser_observation -> Browser_observation");
   (* Workspace_dataset_event puts the Keeper beside the dataset name. *)
   (match
      Wire_observer.event_of_json
@@ -6056,13 +6108,13 @@ let test_feature_wave1_wire_decoders () =
    with
   | Ok
       (Wire_observer.Dataset_changed
-         (Wire_observer.Dataset_keeper_oauth_attempts (Some "keeper-a"))) -> ()
+         { dataset = `Keeper_oauth_attempts; keeper = Some "keeper-a" }) -> ()
   | _ -> Alcotest.fail "expected keeper_oauth_attempts with its Keeper");
   (match
      Wire_observer.event_of_json
        (parse_json {|{"type":"workspace_dataset_changed","dataset":"keeper_oauth_attempts"}|})
    with
-  | Ok (Wire_observer.Dataset_changed (Wire_observer.Dataset_keeper_oauth_attempts None)) -> ()
+  | Ok (Wire_observer.Dataset_changed { dataset = `Keeper_oauth_attempts; keeper = None }) -> ()
   | _ -> Alcotest.fail "expected keeper_oauth_attempts without a Keeper to name none")
 
 (* A page the TUI cannot read in full is refused, never read around: a new
@@ -10489,6 +10541,8 @@ let () =
           Alcotest.test_case "wire_infra" `Quick test_wire_infra;
           Alcotest.test_case "wire_config" `Quick test_wire_config;
           Alcotest.test_case "wire_observer" `Quick test_wire_observer;
+          Alcotest.test_case "wire_observer dataset names" `Quick
+            test_wire_observer_dataset_names;
           Alcotest.test_case "wire_observer keeper_chat_operation_event" `Quick
             test_wire_observer_keeper_chat_operation_event;
           Alcotest.test_case "wire_observer agent_core payload shapes" `Quick

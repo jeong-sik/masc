@@ -369,20 +369,6 @@ let write_config_root_keeper_toml ?(autoboot_enabled = true) config_root name =
        name
        (if autoboot_enabled then "autonomous" else "manual"))
 
-let write_basepath_keeper_toml base_path name =
-  let keepers_dir =
-    Filename.concat (Filename.concat (Filename.concat base_path Common.masc_dirname) "config")
-      "keepers"
-  in
-  mkdir_p keepers_dir;
-  write_file
-    (Filename.concat keepers_dir (name ^ ".toml"))
-{|[keeper]
-instructions = "example"
-activation_mode = "on_demand"
-sandbox_profile = "docker"
-sandbox_image = "base"
-|}
 let find_free_port_from start =
   let rec loop attempts port =
     if attempts <= 0 then

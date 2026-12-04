@@ -676,7 +676,8 @@ let route_access_of_keymap_action : Keymap.action -> Rbac.route_access =
   | Keymap.Keeper_stop_armed
   (* The question it leads to is Admin_only (Cmd.Get_lsp_question). *)
   | Keymap.Ask_code_name
-  | Keymap.Ask_code_question _ ->
+  | Keymap.Ask_code_question _
+  | Keymap.Ask_code_outline ->
       Rbac.Admin_only
 
 let edit_or_export_access (m : Model.t) : Rbac.route_access =
@@ -1125,6 +1126,7 @@ let route_access_of_keymap_action_in_model (m : Model.t) (act : Keymap.action) :
   | Keymap.Keeper_stop_armed
   | Keymap.Ask_code_name
   | Keymap.Ask_code_question _
+  | Keymap.Ask_code_outline
   | Keymap.Quit_app ->
       route_access_of_keymap_action act
 

@@ -9949,9 +9949,34 @@ and execute_action ~now (m : Model.t) action =
       match Infra_store.picked_lsp_request ~question m.infra with
       | None -> ({ m with infra = Infra_store.close_name_picker m.infra }, [])
       | Some request ->
-          let infra, attempt = Infra_store.ask_lsp request m.infra in
+          let infra, attempt = Infra_store.ask_lsp (Wire_infra.Lsp_at request) m.infra in
           ( { m with infra }
           , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lsp_question attempt } ] ))
+  | Keymap.Ask_code_outline ->
+      if
+        not
+          (Option.is_none m.nav.overlay
+          && Option.is_none (Model.active_inspector m)
+          && Nav.equal_workspace m.nav.workspace Nav.Infra
+          && Nav.equal_infra_tab m.infra.active_tab Nav.Infra_code)
+      then (m, [])
+      else (
+        match Infra_store.outline_ask m.infra with
+        | Ok ask ->
+            let infra, attempt = Infra_store.ask_lsp ask m.infra in
+            ( { m with infra; nav = { m.nav with pane_index = 1 } }
+            , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lsp_question attempt } ] )
+        | Error refusal ->
+            let say =
+              match refusal with
+              | Infra_store.Outline_not_a_keeper_tree ->
+                  Say.make
+                    ~ko:"언어 서버는 Keeper 트리에서만 물을 수 있어요. [s] 로 Keeper 를 고르세요"
+                    ~en:"A language server answers only in a Keeper's tree; press [s] to pick a Keeper"
+              | Infra_store.Outline_no_open_file ->
+                  Say.make ~ko:"먼저 파일을 여세요" ~en:"Open a file first"
+            in
+            (Model.with_toast ~now ~level:Model.Toast_info say m, []))
   | Keymap.Probe_sandbox -> (
       if Option.is_none m.nav.overlay && Option.is_some (selected_board_post_for_crud m)
       then toggle_board_pin ~now m

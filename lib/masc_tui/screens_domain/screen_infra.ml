@@ -3173,14 +3173,40 @@ let lsp_question_label = function
   | Wire_infra.Lsp_hover -> Say.make ~ko:"설명" ~en:"Hover"
   | Wire_infra.Lsp_references -> Say.make ~ko:"참조" ~en:"References"
 
-let lsp_asked_label ~lang (request : Wire_infra.lsp_request) =
-  Printf.sprintf "%s · %s (%s)"
-    (Say.resolve lang (lsp_question_label request.question))
-    request.symbol
-    (Say.resolve lang
-       (Say.make
-          ~ko:(Printf.sprintf "%d행" request.line)
-          ~en:(Printf.sprintf "line %d" request.line)))
+let lsp_asked_label ~lang = function
+  | Wire_infra.Lsp_at (request : Wire_infra.lsp_request) ->
+      Printf.sprintf "%s · %s (%s)"
+        (Say.resolve lang (lsp_question_label request.question))
+        request.symbol
+        (Say.resolve lang
+           (Say.make
+              ~ko:(Printf.sprintf "%d행" request.line)
+              ~en:(Printf.sprintf "line %d" request.line)))
+  | Wire_infra.Lsp_outline { path; _ } ->
+      Printf.sprintf "%s · %s"
+        (Say.resolve lang (Say.make ~ko:"개요" ~en:"Outline"))
+        (H.sanitize_single_line path)
+
+(* One mark per family of kinds: what a reader scans for in an outline is
+   where the functions, the types and the modules are. *)
+let lsp_symbol_mark = function
+  | Wire_infra.Symbol_function | Wire_infra.Symbol_method
+  | Wire_infra.Symbol_constructor | Wire_infra.Symbol_operator ->
+      "ƒ"
+  | Wire_infra.Symbol_class | Wire_infra.Symbol_interface | Wire_infra.Symbol_struct
+  | Wire_infra.Symbol_enum | Wire_infra.Symbol_type_parameter ->
+      "τ"
+  | Wire_infra.Symbol_module | Wire_infra.Symbol_namespace | Wire_infra.Symbol_package
+  | Wire_infra.Symbol_file ->
+      "M"
+  | Wire_infra.Symbol_variable | Wire_infra.Symbol_field | Wire_infra.Symbol_property
+  | Wire_infra.Symbol_constant | Wire_infra.Symbol_enum_member | Wire_infra.Symbol_key
+  | Wire_infra.Symbol_event ->
+      "v"
+  | Wire_infra.Symbol_string | Wire_infra.Symbol_number | Wire_infra.Symbol_boolean
+  | Wire_infra.Symbol_array | Wire_infra.Symbol_object | Wire_infra.Symbol_null ->
+      "·"
+  | Wire_infra.Symbol_other _ -> "?"
 
 let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~bp grid =
@@ -3354,7 +3380,8 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Infra_store.Code_review ->
         Some (workspace_scope_label code.scope)
   in
-  (* A Keeper's open file can be asked about ([q], the name picker). *)
+  (* A Keeper's open file can be asked about ([q], the name picker) and
+     outlined ([o]). *)
   let asks_names =
     Infra_store.equal_code_right_mode code.right_mode Infra_store.Code_file
     &&
@@ -3372,11 +3399,11 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                  Say.make ~ko:"[{/}] 덩어리 · [Enter] 이 줄 열기 · [v] Git"
                    ~en:"[{/}] Hunk · [Enter] Open line · [v] Git"
                else if asks_names && Model.is_zoomed_active model then
-                 Say.make ~ko:"[↑↓] 줄 · [q] 이름 묻기 · [z/Esc] 확대 해제"
-                   ~en:"[↑↓] Line · [q] Ask a name · [z/Esc] Unzoom"
+                 Say.make ~ko:"[↑↓] 줄 · [q] 이름 묻기 · [o] 개요 · [z/Esc] 확대 해제"
+                   ~en:"[↑↓] Line · [q] Ask a name · [o] Outline · [z/Esc] Unzoom"
                else if asks_names then
-                 Say.make ~ko:"[q] 이름 묻기 · [Tab] 줄 · [z] 확대"
-                   ~en:"[q] Ask a name · [Tab] Lines · [z] Zoom"
+                 Say.make ~ko:"[q] 이름 묻기 · [o] 개요 · [Tab] 줄 · [z] 확대"
+                   ~en:"[q] Ask a name · [o] Outline · [Tab] Lines · [z] Zoom"
                else if Model.is_zoomed_active model then
                  Say.make ~ko:"[↑↓] 스크롤 · [y] 복사 · [z/Esc] 확대 해제"
                    ~en:"[↑↓] Scroll · [y] Copy · [z/Esc] Unzoom"
@@ -3714,6 +3741,63 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     incr y
                   end)
                 (Store_scroll.drop start_i locations)
+        | Some request, Some (Wire_infra.Lsp_symbols _) ->
+            let rows = Infra_store.lsp_symbol_rows inf in
+            let total = List.length rows in
+            header
+              (Printf.sprintf "%s · %s"
+                 (lsp_asked_label ~lang request)
+                 (Say.resolve lang
+                    (Say.make
+                       ~ko:(Printf.sprintf "%d개 · [Enter] 이동 · [Esc] 파일" total)
+                       ~en:(Printf.sprintf "%d symbols · [Enter] go · [Esc] file" total))));
+            if total = 0 then
+              H.draw_empty_notice ~grid ~rect:vis_rect ~theme
+                (Say.resolve lang
+                   (Say.make ~ko:"언어 서버가 찾은 심볼이 없어요"
+                      ~en:"The language server found no symbol"))
+            else
+              let sel = H.clamp_index total code.lsp_selected_index in
+              let start_i, _ =
+                Table.compute_viewport ~total_rows:total
+                  ~viewport_rows:(Int.max 1 vis_rect.h)
+                  ~scroll:code.git_scroll_offset ~selected:(Some sel)
+              in
+              let focused = Model.detail_pane_focused ~detail_index:1 model in
+              let y = ref vis_rect.y and bot = Rect.bottom vis_rect in
+              List.iteri
+                (fun local_i (depth, (symbol : Wire_infra.lsp_symbol)) ->
+                  if !y < bot then begin
+                    let is_sel = Int.equal (start_i + local_i) sel in
+                    let row_rect = Rect.make ~x:vis_rect.x ~y:!y ~w:vis_rect.w ~h:1 in
+                    let row_bg =
+                      if is_sel then H.selected_row_bg ~theme ~focused else theme.surface_1
+                    in
+                    if is_sel then
+                      H.paint_selected_row_bg ~grid ~clip:vis_rect ~row_rect ~theme ~focused ();
+                    let line_label = Printf.sprintf "%d" symbol.line in
+                    let line_w = String.length line_label in
+                    let name_w = Int.max 0 (vis_rect.w - 3 - line_w) in
+                    ignore
+                      (H.put_clipped ~grid ~clip:row_rect
+                         ~x:(vis_rect.x + 1) ~y:!y ~max_w:name_w
+                         ~style:(H.row_text_style ~theme ~selected:is_sel ~focused ~bg:row_bg)
+                         (Printf.sprintf "%s%s %s%s"
+                            (String.make (2 * depth) ' ')
+                            (lsp_symbol_mark symbol.kind)
+                            (H.sanitize_single_line symbol.name)
+                            (match symbol.detail with
+                             | Some detail when String.trim detail <> "" ->
+                                 "  " ^ H.sanitize_single_line detail
+                             | Some _ | None -> "")));
+                    ignore
+                      (H.put_clipped ~grid ~clip:row_rect
+                         ~x:(vis_rect.x + vis_rect.w - 1 - line_w) ~y:!y ~max_w:line_w
+                         ~style:(H.whisper_style ~theme ~bg:row_bg ())
+                         line_label);
+                    incr y
+                  end)
+                (Store_scroll.drop start_i rows)
         | Some request, Some (Wire_infra.Lsp_hover_text text) -> (
             header (lsp_asked_label ~lang request);
             match text with
@@ -3745,8 +3829,8 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         | None, _ ->
             header ~style:(H.whisper_style ~theme ())
               (Say.resolve lang
-                 (Say.make ~ko:"Keeper 파일의 이름을 골라 물어요"
-                    ~en:"Pick a name in a Keeper's file to ask about it"));
+                 (Say.make ~ko:"Keeper 파일의 이름을 골라 묻거나 [o] 로 개요를 봐요"
+                    ~en:"Pick a name in a Keeper's file to ask about it, or [o] for its outline"));
             H.draw_observed_placeholder ~grid ~rect:vis_rect ~theme ~lang code.lsp_answer)
     | Infra_store.Code_git_status -> (
         match Observed.to_option code.git_status with

@@ -80,7 +80,7 @@ type code_state = {
   search_result :
     (Wire_infra.workspace_scope * Wire_infra.workspace_search_result) Observed.t;
   search_selected_index : int;
-  lsp_asked : Wire_infra.lsp_request option;
+  lsp_asked : Wire_infra.lsp_ask option;
   lsp_answer : Wire_infra.lsp_answer Observed.t;
   lsp_selected_index : int;
   name_picker : name_picker option;
@@ -1146,6 +1146,19 @@ let keep_a_review_selection t =
       _ ) ->
       t
 
+(* An outline's symbols in reading order, each with its depth: a parent
+   before its children, so the pane reads like the file. *)
+let rec flatten_symbols depth (symbols : Wire_infra.lsp_symbol list) =
+  List.concat_map
+    (fun (symbol : Wire_infra.lsp_symbol) ->
+      (depth, symbol) :: flatten_symbols (depth + 1) symbol.children)
+    symbols
+
+let lsp_symbol_rows t =
+  match Observed.to_option t.code.lsp_answer with
+  | Some (Wire_infra.Lsp_symbols symbols) -> flatten_symbols 0 symbols
+  | Some (Wire_infra.Lsp_locations _ | Wire_infra.Lsp_hover_text _) | None -> []
+
 let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t =
   match t.active_tab with
   | Nav.Infra_sandboxes ->
@@ -1326,12 +1339,18 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
               code = { t.code with search_selected_index; git_scroll_offset };
             }
         | Code_lsp_results -> (
-            match Observed.to_option t.code.lsp_answer with
-            | Some (Wire_infra.Lsp_locations locations) ->
-                (* A list of places: the keys select one, as in search. *)
+            let selectable_rows =
+              match Observed.to_option t.code.lsp_answer with
+              | Some (Wire_infra.Lsp_locations locations) -> Some (List.length locations)
+              | Some (Wire_infra.Lsp_symbols _) -> Some (List.length (lsp_symbol_rows t))
+              | Some (Wire_infra.Lsp_hover_text _) | None -> None
+            in
+            match selectable_rows with
+            | Some rows ->
+                (* A list of places or of symbols: the keys select one, as in
+                   search. *)
                 let lsp_selected_index =
-                  clamp_index (List.length locations)
-                    (t.code.lsp_selected_index + delta)
+                  clamp_index rows (t.code.lsp_selected_index + delta)
                 in
                 let git_scroll_offset =
                   adjust_scroll ?viewport_rows ~scroll:t.code.git_scroll_offset
@@ -1341,7 +1360,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
                   t with
                   code = { t.code with lsp_selected_index; git_scroll_offset };
                 }
-            | Some (Wire_infra.Lsp_hover_text _) | None ->
+            | None ->
                 (* Hover is text: the keys scroll it, as in the git views. *)
                 let max_scroll =
                   match max_detail_scroll with Some ms -> max 0 ms | None -> 0
@@ -1691,7 +1710,7 @@ let code_right_pane_selects t =
   | Code_search_results -> true
   | Code_lsp_results -> (
       match Observed.to_option t.code.lsp_answer with
-      | Some (Wire_infra.Lsp_locations _) -> true
+      | Some (Wire_infra.Lsp_locations _ | Wire_infra.Lsp_symbols _) -> true
       | Some (Wire_infra.Lsp_hover_text _) | None -> false)
   | Code_file | Code_git_status | Code_git_branches | Code_git_worktrees
   | Code_git_blame | Code_git_log | Code_review ->
@@ -1701,7 +1720,10 @@ let code_right_pane_selects t =
 let lsp_hover_lines t =
   match Observed.to_option t.code.lsp_answer with
   | Some (Wire_infra.Lsp_hover_text (Some text)) -> String.split_on_char '\n' text
-  | Some (Wire_infra.Lsp_hover_text None) | Some (Wire_infra.Lsp_locations _) | None -> []
+  | Some (Wire_infra.Lsp_hover_text None)
+  | Some (Wire_infra.Lsp_locations _ | Wire_infra.Lsp_symbols _)
+  | None ->
+      []
 
 let set_code_right_mode right_mode t =
   keep_a_review_selection
@@ -1955,6 +1977,16 @@ let open_name_picker t =
 
 let close_name_picker t = { t with code = { t.code with name_picker = None } }
 
+type outline_refusal = Outline_not_a_keeper_tree | Outline_no_open_file
+
+let outline_ask t =
+  match t.code.scope with
+  | Wire_infra.Ws_project | Wire_infra.Ws_repo _ -> Error Outline_not_a_keeper_tree
+  | Wire_infra.Ws_keeper keeper -> (
+      match open_file_for_current t with
+      | None -> Error Outline_no_open_file
+      | Some f -> Ok (Wire_infra.Lsp_outline { keeper; path = f.Wire_infra.path }))
+
 let picked_lsp_request ~question t =
   match t.code.scope, t.code.name_picker, open_file_for_current t with
   | Wire_infra.Ws_keeper keeper, Some picker, Some f -> (
@@ -2105,7 +2137,7 @@ let ask_lsp request t =
 
 let lsp_attempt_is_current (attempt : Wire_infra.lsp_attempt) t =
   Int.equal attempt.generation t.lsp_generation
-  && Option.equal Wire_infra.equal_lsp_request (Some attempt.request) t.code.lsp_asked
+  && Option.equal Wire_infra.equal_lsp_ask (Some attempt.request) t.code.lsp_asked
 
 let clear_lsp t =
   let code = t.code in
@@ -2138,12 +2170,25 @@ let apply_lsp_answer ~observed_at ~attempt answer t =
    opened. *)
 let selected_lsp_location t =
   match t.code.lsp_asked, Observed.to_option t.code.lsp_answer with
-  | Some request, Some (Wire_infra.Lsp_locations locations) -> (
+  | Some ask, Some (Wire_infra.Lsp_locations locations) -> (
       match List.nth_opt locations (clamp_index (List.length locations) t.code.lsp_selected_index) with
       | Some (location : Wire_infra.lsp_location) when location.in_workspace ->
-          Some (request.keeper, location)
+          Some (Wire_infra.lsp_ask_keeper ask, location)
       | Some _ | None -> None)
-  | Some _, (Some (Wire_infra.Lsp_hover_text _) | None) | None, _ -> None
+  | Some (Wire_infra.Lsp_outline { keeper; path }), Some (Wire_infra.Lsp_symbols _) -> (
+      (* A symbol is in the file the outline was asked about. *)
+      let rows = lsp_symbol_rows t in
+      match List.nth_opt rows (clamp_index (List.length rows) t.code.lsp_selected_index) with
+      | Some (_, (symbol : Wire_infra.lsp_symbol)) ->
+          Some
+            ( keeper,
+              { Wire_infra.path; in_workspace = true; line = symbol.line;
+                character = symbol.character } )
+      | None -> None)
+  | Some (Wire_infra.Lsp_at _), Some (Wire_infra.Lsp_symbols _)
+  | Some _, (Some (Wire_infra.Lsp_hover_text _) | None)
+  | None, _ ->
+      None
 
 let apply_git_blame ~observed_at ~scope ~path entries t =
   if

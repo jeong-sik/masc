@@ -89,6 +89,9 @@ type action =
           a Keeper's language server about one. *)
   | Ask_code_question of [ `Definition | `Hover | `References ]
       (** In that list: ask this about the selected name. *)
+  | Ask_code_outline
+      (** [o] on Infra -> Code: ask a Keeper's language server for the open
+          file's outline, its symbols. *)
   | Refresh_browser_tabs
   | Open_memory_recovery
   | Open_personal_memory
@@ -271,6 +274,7 @@ let action_tag = function
   | Draft_wardrobe_request -> 78
   | Ask_code_name -> 79
   | Ask_code_question _ -> 80
+  | Ask_code_outline -> 81
 
 let equal_action a b =
   if not (Int.equal (action_tag a) (action_tag b)) then false
@@ -351,6 +355,7 @@ let equal_action a b =
     | Copy_public_url, Copy_public_url
     | Probe_sandbox, Probe_sandbox
     | Ask_code_name, Ask_code_name
+    | Ask_code_outline, Ask_code_outline
     | Refresh_browser_tabs, Refresh_browser_tabs
     | Open_memory_recovery, Open_memory_recovery
     | Open_personal_memory, Open_personal_memory
@@ -432,6 +437,7 @@ let equal_action a b =
       | Probe_sandbox
       | Ask_code_name
       | Ask_code_question _
+      | Ask_code_outline
       | Refresh_browser_tabs
       | Open_memory_recovery
       | Open_personal_memory
@@ -1051,6 +1057,11 @@ let bindings : binding list =
         ~hint_label:(Say.make ~ko:"이름 묻기" ~en:"Ask name")
         ~help_desc:(Say.make ~ko:"[코드] 커서 줄의 이름을 골라 Keeper 언어 서버에 정의·설명·참조 묻기" ~en:"[Code] Pick a name on the cursor's line and ask the Keeper's language server for its definition, hover or references")
         ~footer_priority:0 (bare_char 'q');
+      bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
+        ~action:Ask_code_outline ~key_display:"o"
+        ~hint_label:(Say.make ~ko:"개요" ~en:"Outline")
+        ~help_desc:(Say.make ~ko:"[코드] 열린 Keeper 파일의 심볼 개요를 언어 서버에 묻고, 고른 심볼로 이동" ~en:"[Code] Ask the Keeper's language server for the open file's symbols and jump to one")
+        ~footer_priority:0 (bare_char 'o');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Link_task_goal ~key_display:"g"
         ~hint_label:(Say.make ~ko:"목표 연결" ~en:"Link Goal")
@@ -1825,6 +1836,7 @@ let compact_help_group ~lang (grp : help_group) : help_group =
         | Probe_sandbox
         | Ask_code_name
         | Ask_code_question _
+        | Ask_code_outline
         | Refresh_browser_tabs
         | Open_memory_recovery
         | Open_personal_memory
@@ -1925,6 +1937,7 @@ let palette_commands ~lang =
           | Copy_public_url
           | Probe_sandbox
           | Ask_code_name
+          | Ask_code_outline
           | Refresh_browser_tabs
           | Open_memory_recovery
           | Open_personal_memory

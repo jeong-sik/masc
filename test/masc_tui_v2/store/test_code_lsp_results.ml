@@ -1,6 +1,7 @@
 (** Infra › Code › language-server results: only the question last asked
     fills the pane, Up and Down select a place, and Enter opens a place in
-    the Keeper's tree but only shows one outside it. *)
+    the Keeper's tree but only shows one outside it. [o] asks for the open
+    file's outline, whose symbols select and jump the same way. *)
 
 open Masc_tui_core
 open Masc_tui_keymap
@@ -22,15 +23,16 @@ let file_reads cmds =
       | _ -> None)
     (Cmd.flatten cmds)
 
-let request ?(symbol = "run") () : Wire_infra.lsp_request =
-  {
-    keeper = "alpha";
-    question = Wire_infra.Lsp_definition;
-    path = "lib/a.ml";
-    line = 3;
-    symbol;
-    occurrence = 1;
-  }
+let request ?(symbol = "run") () : Wire_infra.lsp_ask =
+  Wire_infra.Lsp_at
+    {
+      keeper = "alpha";
+      question = Wire_infra.Lsp_definition;
+      path = "lib/a.ml";
+      line = 3;
+      symbol;
+      occurrence = 1;
+    }
 
 let place ?(inside = true) path line : Wire_infra.lsp_location =
   { path; in_workspace = inside; line; character = 5 }
@@ -153,6 +155,12 @@ let lsp_attempts cmds =
 
 let lsp_questions cmds = List.map (fun (a : Wire_infra.lsp_attempt) -> a.request) (lsp_attempts cmds)
 
+let asked = function
+  | Wire_infra.Lsp_at (r : Wire_infra.lsp_request) ->
+      Printf.sprintf "%s %s %s %d %s %d" r.keeper
+        (Wire_infra.lsp_question_to_string r.question) r.path r.line r.symbol r.occurrence
+  | Wire_infra.Lsp_outline { keeper; path } -> Printf.sprintf "%s outline %s" keeper path
+
 let picked (p : Infra_store.name_pick) = (p.name, p.occurrence)
 
 (* The server finds a name's start by substring, so the [ask] after [task] is
@@ -192,11 +200,7 @@ let test_q_then_d_asks_about_the_picked_name () =
   let m, cmds = step m (char_key "d") in
   Alcotest.(check (list string)) "d asks the definition of ask, its second start on line 2"
     [ "alpha definition lib/a.ml 2 ask 2" ]
-    (List.map
-       (fun (r : Wire_infra.lsp_request) ->
-         Printf.sprintf "%s %s %s %d %s %d" r.keeper
-           (Wire_infra.lsp_question_to_string r.question) r.path r.line r.symbol r.occurrence)
-       (lsp_questions cmds));
+    (List.map asked (lsp_questions cmds));
   Alcotest.(check bool) "the list closes and the results pane opens" true
     (Option.is_none m.infra.code.name_picker
     && Infra_store.equal_code_right_mode m.infra.code.right_mode Infra_store.Code_lsp_results)
@@ -212,7 +216,7 @@ let test_picker_attempts_reject_stale_answers () =
   let m, first = from_picker (file_model (Wire_infra.Ws_keeper "alpha")) "d" in
   let m, _ = from_picker m "h" in
   let m, latest = from_picker m "d" in
-  Alcotest.(check bool) "same question" true (Wire_infra.equal_lsp_request first.request latest.request);
+  Alcotest.(check bool) "same question" true (Wire_infra.equal_lsp_ask first.request latest.request);
   Alcotest.(check bool) "separate attempts" false (Int.equal first.generation latest.generation);
   let m, _ = reply m (answered first [ place "lib/old.ml" 1 ]) in
   let m, _ = reply m (rejected first) in
@@ -249,6 +253,79 @@ let test_esc_closes_the_list_and_r_keeps_its_meaning () =
   let _, cmds = step m (char_key "r") in
   Alcotest.(check int) "r with no list asks nothing" 0 (List.length (lsp_questions cmds))
 
+(* --- outline --- *)
+
+let symbol ?(children = []) ?(kind = Wire_infra.Symbol_function) name line :
+    Wire_infra.lsp_symbol =
+  { name; kind; detail = None; line; character = 5; end_line = line + 1; children }
+
+let outlined attempt symbols =
+  Msg.Reply_lsp_question { attempt; result = Ok (Wire_infra.Lsp_symbols symbols) }
+
+let ask_outline m =
+  let m, cmds = step m (char_key "o") in
+  match lsp_attempts cmds with
+  | [ attempt ] -> (m, attempt)
+  | [] | _ :: _ :: _ -> Alcotest.fail "o must send one LSP attempt"
+
+let test_o_asks_for_the_open_files_outline () =
+  let m, attempt = ask_outline (file_model (Wire_infra.Ws_keeper "alpha")) in
+  Alcotest.(check string) "o asks for the outline of the open file" "alpha outline lib/a.ml"
+    (asked attempt.request);
+  let path = Wire_infra.lsp_question_path attempt.request in
+  let contains affix =
+    let n = String.length affix and len = String.length path in
+    let rec at i = i + n <= len && (String.equal (String.sub path i n) affix || at (i + 1)) in
+    at 0
+  in
+  Alcotest.(check bool) "the route is asked for symbols, with no place" true
+    (contains "question=symbols" && not (contains "line="));
+  Alcotest.(check bool) "the results pane opens" true
+    (Infra_store.equal_code_right_mode m.infra.code.right_mode Infra_store.Code_lsp_results)
+
+let test_o_outside_a_keeper_tree_asks_nothing () =
+  let _, cmds = step (file_model Wire_infra.Ws_project) (char_key "o") in
+  Alcotest.(check int) "no outline in the project tree" 0 (List.length (lsp_questions cmds))
+
+let test_outline_symbols_select_and_jump () =
+  let m, attempt = ask_outline (file_model (Wire_infra.Ws_keeper "alpha")) in
+  let m, _ =
+    reply m
+      (outlined attempt
+         [
+           symbol ~kind:Wire_infra.Symbol_module ~children:[ symbol "run" 3 ] "Worker" 1;
+           symbol "main" 10;
+         ])
+  in
+  Alcotest.(check (list (pair int string))) "a parent before its children, with depth"
+    [ (0, "Worker"); (1, "run"); (0, "main") ]
+    (List.map (fun (depth, (s : Wire_infra.lsp_symbol)) -> (depth, s.name))
+       (Infra_store.lsp_symbol_rows m.infra));
+  let m, _ = step m (key Keymap.Input.Down) in
+  Alcotest.(check int) "Down selects the child" 1 m.infra.code.lsp_selected_index;
+  let m, _ = step m (key Keymap.Input.Enter) in
+  Alcotest.(check int) "Enter puts the cursor on its line" 2 m.infra.code.file_cursor_line;
+  Alcotest.(check bool) "back in the file view" true
+    (Infra_store.equal_code_right_mode m.infra.code.right_mode Infra_store.Code_file)
+
+let test_an_empty_outline_is_an_answer () =
+  let m, attempt = ask_outline (file_model (Wire_infra.Ws_keeper "alpha")) in
+  let m, _ = reply m (outlined attempt []) in
+  Alcotest.(check bool) "no symbols is an answer, not a failure" true
+    (Observed.is_value m.infra.code.lsp_answer);
+  Alcotest.(check bool) "with nothing to jump to" true
+    (Option.is_none (Infra_store.selected_lsp_location m.infra))
+
+let test_an_outline_for_an_earlier_ask_is_dropped () =
+  let m, first = ask_outline (file_model (Wire_infra.Ws_keeper "alpha")) in
+  let m, latest = ask_outline m in
+  let m, _ = reply m (outlined first [ symbol "stale" 1 ]) in
+  Alcotest.(check bool) "the earlier outline is dropped" false
+    (Observed.is_value m.infra.code.lsp_answer);
+  let m, _ = reply m (outlined latest [ symbol "fresh" 1 ]) in
+  Alcotest.(check (list string)) "the latest fills the pane" [ "fresh" ]
+    (List.map (fun (_, (s : Wire_infra.lsp_symbol)) -> s.name) (Infra_store.lsp_symbol_rows m.infra))
+
 let () =
   Alcotest.run "code_lsp_results"
     [
@@ -280,5 +357,18 @@ let () =
             test_file_refresh_closes_a_picker_from_the_old_revision;
           Alcotest.test_case "Esc closes the list and r keeps its meaning" `Quick
             test_esc_closes_the_list_and_r_keeps_its_meaning;
+        ] );
+      ( "outline",
+        [
+          Alcotest.test_case "o asks for the open file's outline" `Quick
+            test_o_asks_for_the_open_files_outline;
+          Alcotest.test_case "o outside a Keeper tree asks nothing" `Quick
+            test_o_outside_a_keeper_tree_asks_nothing;
+          Alcotest.test_case "symbols select and Enter jumps" `Quick
+            test_outline_symbols_select_and_jump;
+          Alcotest.test_case "an empty outline is an answer" `Quick
+            test_an_empty_outline_is_an_answer;
+          Alcotest.test_case "an outline for an earlier ask is dropped" `Quick
+            test_an_outline_for_an_earlier_ask_is_dropped;
         ] );
     ]

@@ -34,7 +34,8 @@ related: ["a-persons-keeper-runs-on-the-engine"]
 | 대상 | 사건을 보낼 때 고르는 세션 종류. `Sse.broadcast_target` |
 | 주제 | 사건이 작업 공간 전체, Keeper 하나, 운영 보기 중 무엇에 대한 것인지. 이 RFC 가 더한다(D1) |
 | 읽는 사람 | 한 Keeper 의 채팅·턴·도구 사건을 볼 수 있는 사람. 규칙은 §1.7 |
-| 권한표 | 역할마다 가진 권한과 PAT 가 가질 수 있는 권한. `Masc_domain.has_permission` 과 `Auth_gate.holds` 가 판정한다 |
+| 권한표 | 역할마다 가진 권한과 PAT 가 가질 수 있는 권한. `Masc_domain.has_permission` 이 역할을 보고, `Auth_gate.decide` 가 PAT 범위까지 본다 |
+| 실행 화면 | 대시보드가 읽는 실행 현황. `/api/v1/dashboard/execution` 과 그 publication. Keeper 행은 운영 보기 행으로 만든다 |
 
 ## 0. 요약
 
@@ -46,6 +47,7 @@ related: ["a-persons-keeper-runs-on-the-engine"]
   - 채팅, 턴 미리보기, 도구 호출, 승인을 기다리는 도구 입력(§1.3).
   - fusion 답의 앞부분(§1.3).
   - 운영 보기에 실린 모든 Keeper 의 자율 턴 답 앞부분과 최근 도구 이름. 사람 Keeper 도 들어 있다(§1.5).
+- Member 는 같은 칸을 실행 화면 HTTP 로도 읽는다(§1.5).
 - 운영자 TUI 는 사람 Keeper 사건을 받는다.
 - 서버는 Keeper 사건을 받아 `workspace_dataset_changed` 로 다시 낸다(§1.4). 이 사건은 Keeper 이름과 채팅 operation id 를 싣고 모두에게 간다.
 - 브리지는 사람마다 거르지만 문자열로 거른다(§1.6). 허브에는 lane_addons 만 보는 둘째 규칙도 있다(§1.7).
@@ -54,7 +56,7 @@ related: ["a-persons-keeper-runs-on-the-engine"]
   2. 사건을 받는 길은 등록할 때 읽는 사람 함수를 낸다(D2). 함수는 권한표와 Keeper 읽기 규칙으로 판정한다. 실시간 전달과 다시 보내기 모두 이 함수로 거른다. 전달 잠금 안에서는 부르지 않는다.
   3. 서버가 다시 내는 데이터셋 사건은 데이터셋 값에서 주제를 고른다(D3).
   4. 브리지는 주제로 거른다(D4). 사건 이름 목록과 필드 이름 찾기를 지운다.
-  5. 운영 보기는 사람 Keeper 행에서 사적인 칸을 뺀다(D5). HTTP 와 SSE 가 같이 맞는다.
+  5. 운영 보기는 운영자 Keeper 행에만 사적인 칸을 싣는다. 실행 화면은 어느 행에도 싣지 않는다(D5).
 - Member 를 처음 들이기 전에 끝낸다.
 
 ## 1. 지금 서버가 하는 일
@@ -157,12 +159,20 @@ TUI 는 `/mcp` Observer 세션을 연다. 자격은 `--token`, `MASC_TOKEN`, 디
 - `operator_snapshot` 은 그 작업 공간의 Observer 세션 모두에게 간다(`lib/server/server_dashboard_http_core_snapshot_refresh.ml:16`, `:35`). Keeper 를 넣어 만든다(`~include_keepers:true`, `:67`).
 - Keeper 목록은 Keeper 폴더의 meta 파일 전부다. 권한으로 거르지 않는다(`lib/keeper/keeper_meta_store.ml:332`). 사람 Keeper 도 meta 파일이 있어서 들어간다. 엔진은 그 파일을 읽어 사람 Keeper 를 부팅한다(`lib/keeper/keeper_runtime.ml:182`).
 - 행마다 `last_proactive_preview` 가 있다(`lib/operator/operator_control_snapshot.ml:473`). Keeper 가 예약 주기로 스스로 돈 마지막 턴의 답 앞부분이다(`lib/keeper/keeper_unified_metrics_result.ml:176`, `lib/keeper/keeper_unified_metrics_support.ml:272`).
-- 행마다 최근 도구 이름(`latest_tool_names`)도 싣는다(`lib/operator/operator_control_snapshot_tool_audit.ml:66`).
+- 행마다 최근 도구 이름(`latest_tool_names`, `recent_tool_names`)도 싣는다(`lib/operator/operator_control_snapshot_tool_audit.ml:66`).
+- 행마다 자율 턴의 까닭(`last_proactive_reason`, `lib/operator/operator_control_snapshot.ml:467`)과 최근 지표 줄 원문(`recent_activity`, `:418`)도 싣는다. 까닭은 `unified:tools=[...]` 꼴로 도구 이름을 싣는다(`lib/keeper/keeper_unified_metrics_result.ml:153`).
 - Keeper 의 단계·행·턴·채팅이 바뀌면 다시 만들어 보낸다(`lib/server/server_observation_refresh.ml:87`).
-- `operator_digest` 도 같은 목록으로 Keeper 마다 주의 항목을 싣는다(`lib/operator/operator_digest.ml:293`).
+- `operator_digest` 도 같은 목록으로 Keeper 마다 주의 항목을 싣는다(`lib/operator/operator_digest.ml:293`). 답 앞부분과 도구 이름은 싣지 않는다.
 - 브리지는 `operator_*` 를 Admin 에게만 보낸다. 허브는 거르지 않는다.
-- 운영 보기는 HTTP 로도 나간다. `/api/v1/operator` 는 `CanAdmin` 을 본다(`lib/server/server_routes_http_routes_dashboard.ml:773`). 판정은 `Auth_gate.holds` 가 한다(`lib/auth_gate.ml:322`). 따로 묻지 않으면 Keeper 행을 넣는다(`lib/server/server_dashboard_http_core_operator_snapshot_http.ml:48`).
+- 운영 보기는 HTTP 로도 나간다. `/api/v1/operator` 는 `CanAdmin` 을 본다(`lib/server/server_routes_http_routes_dashboard.ml:773`). 판정은 `Auth_gate.decide` 가 하고, 안에서 `holds` 를 부른다(`lib/auth_gate.ml:313`, `:326`).
+  - 이 요청은 부를 때마다 새로 만드는 갈래로 간다(`lib/server/server_dashboard_http_core_operator_snapshot_http.ml:64`~`:78`). 따로 묻지 않으면 Keeper 행을 넣는다(`:67`~`:68`).
+  - 새로 만들어도 Keeper 행은 부른 사람에 따라 달라지지 않는다.
+- 실행 화면도 같은 칸을 싣는다.
+  - `/api/v1/dashboard/execution` 과 `/api/v1/dashboard/execution/publication` 은 `Public_read` 라서 `CanReadState` 만 본다(`lib/server/server_routes_http_routes_dashboard.ml:615`, `:648`). Member 도 읽는다.
+  - Keeper 행은 운영 보기 행으로 만든다(`lib/dashboard/dashboard_execution.ml:763`, `continuity_row_of_keeper` `lib/dashboard/dashboard_execution_builders.ml:225`). 도구 이름 두 칸과 `last_proactive_preview` 를 옮긴다(`:357`~`:358`, `:365`). `recent_output_preview` 에도 `last_proactive_preview` 를 넣는다(`:320`).
+  - 이 칸을 그리는 화면은 없다. 대시보드에서 이 칸 이름을 읽는 `normalizeKeepers`·`keeperWorkPreview` 는 부르는 곳이 없다. TUI(`lib/masc_tui`)와 `apps/` 에는 읽는 곳이 없다.
 - 운영 보기를 만드는 곳은 Keeper 종류를 가르지 않는다. 그래서 사람 Keeper 행에도 답 앞부분과 도구 이름 칸이 있다. Admin 은 지금도 그 칸을 읽는다. 사람 Keeper 의 사적인 내용은 주인만 읽는다는 규칙(§1.7)과 다르다(D5).
+- Member 는 실행 화면으로 운영자 Keeper 의 칸도 읽는다. 운영자 Keeper 의 사적인 내용은 Admin 세션만 읽는다는 규칙(§1.7)과도 다르다(D5).
 
 ### 1.6 브리지는 거르지만 문자열로 거른다
 
@@ -180,7 +190,7 @@ TUI 는 `/mcp` Observer 세션을 연다. 자격은 `--token`, `MASC_TOKEN`, 디
 `Server_auth_context.check_keeper_access`(`lib/server/server_auth_context.ml:107`)가 정한다. 브리지는 `Private_read` 범위(`can_read_keeper_private`, `:118`)로 부른다.
 
 - 운영자 Keeper 는 Admin 세션만 읽는다(`is_admin_session`, `:19`). Admin 이 PAT 로 오면 Admin 세션이 아니다.
-  - 이 판정은 권한표의 `Auth_gate.holds caller CanAdmin` 과 같다. `CanAdmin` 은 Admin 역할만 가진다(`lib/types/types_auth.ml:499`). PAT 는 `CanAdmin` 을 가질 수 없다(`pat_effect`, `lib/auth_gate.ml:247`).
+  - 이 판정은 권한표의 `CanAdmin` 판정(`Auth_gate.holds`, `lib/auth_gate.ml:260`)과 같다. `CanAdmin` 은 Admin 역할만 가진다(`lib/types/types_auth.ml:499`). PAT 는 `CanAdmin` 을 가질 수 없다(`pat_effect`, `lib/auth_gate.ml:247`).
 - 사람 Keeper 는 주인만 읽는다(`caller_owns_person_keeper`, `:95`). Admin 도 서비스 자격도 못 읽는다.
 - 권한 상태에 없는 이름은 아무도 못 읽는다.
 - 멈추기 범위(`Sandbox_or_stop`)에서는 사람 Keeper 도 Admin 이 다룬다.
@@ -245,10 +255,12 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - 세션 등록 네 곳: `/mcp` 독립 Observer(`lib/server/server_mcp_transport_http.ml:860`), `/mcp` 의 MCP 세션 스트림(`:866`, Observer 이거나 에이전트 스트림), `/ag-ui/events` Observer, `/events/presence`(§1.1 표).
   - 외부 구독자 네 곳: play 사건, 기계 스트림(`lib/server/server_routes_http_routes_machine_stream.ml:69`), tool 지표(`lib/server/server_tool_metrics_series_stream.ml:55`), model 지표(`lib/server/server_model_metrics_stream.ml:319`).
 - 세션 길은 서버가 함수를 만든다.
-  - 통과한 `Auth_gate.authenticated` 를 잡아 둔다. 부를 때마다 zone 을 다시 읽는다. 브리지가 프레임마다 하는 일과 같다.
-  - `Keeper k` 는 `can_read_keeper_private` 로 판정한다.
-  - `Operators` 는 권한표로 판정한다. 그 자격이 `Auth_gate.holds caller CanAdmin` 을 통과해야 한다(`lib/auth_gate.ml:260`). 운영 보기를 HTTP 로 주는 `/api/v1/operator` 와 같은 권한이다(§1.5). Member 는 `CanAdmin` 이 없어서 받지 못하고, 권한표가 바뀌면 그대로 따라간다.
-  - zone 을 믿을 수 없으면 거짓이다.
+  - 연결할 때 판정한 요청(`Auth_gate.request`)을 잡아 둔다. 부를 때마다 zone 을 다시 읽고 그 요청을 다시 판정해 지금의 자격을 얻는다. 브리지의 `active_auth` 와 같다(`lib/server/server_account_dashboard_bridge.ml:285`).
+  - 연결할 때 받은 `Auth_gate.authenticated` 는 쓰지 않는다. 그 안의 역할은 연결한 때의 것이다. 그것으로 판정하면 Admin 에서 내려온 사람이 다시 붙을 때까지 운영 보기를 받는다.
+  - `Keeper k` 는 다시 얻은 자격으로 `can_read_keeper_private` 를 불러 판정한다.
+  - `Operators` 는 권한표로 판정한다. `Auth_gate.decide` 에 `Permission CanAdmin` 을 넘겨 `Ok` 면 참이다(`lib/auth_gate.ml:313`). 운영 보기를 HTTP 로 주는 `/api/v1/operator` 와 같은 판정이다(§1.5). Member 는 `CanAdmin` 이 없어서 받지 못하고, 권한표가 바뀌면 그대로 따라간다.
+  - `Auth_gate.holds`(`lib/auth_gate.ml:260`)는 `.mli` 에 없고 `(allowed, reason) result` 를 돌려준다. 그래서 내보낸 `decide` 를 쓴다.
+  - zone 을 믿을 수 없거나 요청이 판정을 통과하지 못하면 거짓이다.
 - 허브는 `Workspace` 사건에는 이 함수를 부르지 않는다.
 - play 길은 그 토큰이 놀 수 있는 기계의 자리를 쥔 Keeper 만 참으로 한다(§6-4). `Operators` 는 거짓이다.
 - 지표 스트림 둘은 사건을 깨우는 신호로만 쓴다(`is_invalidation`). 그래도 같은 함수를 받는다. 나중에 payload 를 넘겨도 새지 않는다.
@@ -270,7 +282,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 
 ### D4. 브리지는 주제로 거른다
 
-- 브리지는 연결한 사람마다 세션 길과 같은 `may_read` 를 만든다(D2). `Keeper k` 는 `can_read_keeper_private ~keeper:k` 로, `Operators` 는 `Auth_gate.holds caller CanAdmin` 으로 판정한다.
+- 브리지는 연결한 사람마다 세션 길과 같은 `may_read` 를 만든다(D2). `Keeper k` 는 `can_read_keeper_private ~keeper:k` 로, `Operators` 는 `Auth_gate.decide` 에 `Permission CanAdmin` 을 넘겨 판정한다. 브리지는 지금도 프레임마다 zone 을 다시 읽고 요청을 다시 판정한다(§1.7).
 - 실시간 사건은 publication input 이 받는 `external_event`(`lib/sse.ml:778`)의 주제로 거른다. 그래서 `external_event` 에도 주제를 싣는다.
 - 다시 보내기는 그 `may_read` 를 `replay_after_for_session` 에 넘긴다(`lib/server/server_account_dashboard_bridge.ml:316`).
 - Keeper 사건 이름 9개 목록과 `event_keeper_name_of` 를 지운다. `operator_*` 이름 목록도 주제로 바뀐다.
@@ -279,16 +291,26 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 - 주인은 지금 못 받던 16종과 `agent_core:*` 를 받는다(§6-2). 승인 사건은 §6-3 을 따른다.
 - 대시보드는 사건 `type` 으로 topic 을 나눠, 그 topic 을 구독한 곳에만 넘긴다(`dashboard/src/core/observer.ts:285`). 모든 사건을 받는 구독자가 새 이름을 어떻게 다루는지는 층 3 에서 확인한다.
 
-### D5. 운영 보기는 사람 Keeper 행에서 사적인 칸을 뺀다
+### D5. 운영 보기는 운영자 Keeper 행에만 사적인 칸을 싣고, 실행 화면은 싣지 않는다
 
-- 운영자가 정했다(2026-12-04). `CanAdmin` 은 사람 Keeper 의 사적인 내용을 읽는 권한이 아니다(§1.7).
-- 운영 보기를 만드는 곳은 받는 사람을 모른다. 작업 공간마다 하나를 만들고, 받는 사람 모두가 같은 내용을 받는다(§3.5). 그래서 받는 Admin 모두가 읽을 수 있는 칸만 싣는다. 운영자 Keeper 의 사적인 내용은 Admin 세션 모두가 읽는다. 사람 Keeper 의 것은 주인만 읽는다.
-- 운영 보기와 digest 를 만드는 곳에서 Keeper 마다 `Runtime_account_access.engine_keeper_admission` 으로 종류를 가른다. 엔진이 부팅을 판정할 때 쓰는 것과 같은 판정이다(`lib/keeper/keeper_runtime.ml:176`).
+- 운영자가 정했다(2026-12-04). 운영 보기의 사람 Keeper 행에서 사적인 칸만 뺀다. `CanAdmin` 은 사람 Keeper 의 사적인 내용을 읽는 권한이 아니다(§1.7).
+- 사적인 칸은 Keeper 가 스스로 한 일과 말이다. 다섯이다(§1.5).
+  - `latest_tool_names`, `recent_tool_names`: 최근 턴의 도구 이름.
+  - `last_proactive_reason`: 마지막 자율 턴의 까닭. 도구 이름을 싣는다.
+  - `last_proactive_preview`: 마지막 자율 턴의 답 앞부분.
+  - `recent_activity`: 최근 지표 줄 원문.
+- 나머지 칸은 둔다. 찾아서 멈추는 데 쓰는 칸(이름, 상태, 단계, 멈춤, 시간)과 런타임 측정값(턴 수, 문맥, `blocker`, 주의, `runtime_trust`, 도구 호출 수, 도구 기록의 출처와 시각)이다. `Sandbox_or_stop` 범위에서는 Admin 이 사람 Keeper 도 다룬다(§1.7).
+- SSE 는 작업 공간마다 운영 보기 하나를 만들어 받는 사람 모두에게 보낸다(§3.5). HTTP `/api/v1/operator` 는 요청마다 만들지만 Keeper 행은 부른 사람에 따라 달라지지 않는다(§1.5). 그래서 Keeper 행에는 받는 Admin 모두가 읽을 수 있는 칸만 싣는다. 운영자 Keeper 의 사적인 내용은 Admin 세션 모두가 읽는다. 사람 Keeper 의 것은 주인만 읽는다.
+- 운영 보기를 만드는 곳에서 Keeper 마다 `Runtime_account_access.engine_keeper_admission` 으로 종류를 가른다. 엔진이 부팅을 판정할 때 쓰는 것과 같은 판정이다(`lib/keeper/keeper_runtime.ml:176`).
 - 사적인 칸은 `Registered_operator_keeper` 만 싣는다. 나머지 네 갈래는 모두 뺀다. 사람 Keeper(`Active_person_keeper`, `Owner_disabled`), 등록되지 않은 이름(`Unregistered_keeper`), 권한 상태를 믿을 수 없을 때(`Authz_uncertain`)다. 다섯 갈래를 모두 적는 `match` 로 쓴다.
-  - 지금 아는 칸은 `last_proactive_preview`(`lib/operator/operator_control_snapshot.ml:473`)와 `latest_tool_names`·`recent_tool_names`(`lib/operator/operator_control_snapshot_tool_audit.ml:66`)다.
-  - 나머지 칸은 층 4 에서 하나씩 보고 정한다. 정한 목록은 시험에 적는다.
-- 찾아서 멈추는 데 쓰는 칸(이름, 단계, 시간)은 둔다. `Sandbox_or_stop` 범위에서는 Admin 이 사람 Keeper 도 다룬다(§1.7).
+  - 권한 상태를 아직 싣지 않았거나 호스트 도구로 실었으면 모든 이름이 `Unregistered_keeper` 다(`lib/runtime/runtime_account_access.ml:502`). 호스트 도구로 싣는 것은 CLI 명령뿐이고, 운영 보기는 계정 권한 상태를 싣는 서버가 만든다.
+- 뺀 칸은 빈 값으로 두지 않고 행에서 없앤다. 빈 도구 목록은 「도구를 부르지 않았다」로 읽힌다.
 - 만드는 곳 한 곳에서 빼므로 HTTP `/api/v1/operator` 와 SSE `operator_snapshot` 이 같이 맞는다.
+- 실행 화면의 Keeper 행은 사적인 칸을 하나도 싣지 않는다.
+  - Member 가 읽는 길이라서 운영자 Keeper 의 칸도 실을 수 없다(§1.7).
+  - `last_proactive_preview` 만 옮기던 `recent_output_preview` 와, 원천이 없는 `recent_input_preview` 도 뺀다.
+  - 이 칸을 그리는 화면이 없어서(§1.5) 화면은 바뀌지 않는다.
+- `operator_digest` 는 사적인 칸을 싣지 않아서 그대로 둔다.
 
 ## 3. 고르지 않은 길
 
@@ -339,6 +361,12 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 - 그대로 두면 Admin 이 남의 사람 Keeper 가 한 일을 계속 읽는다. §1.7 규칙과 어긋난다.
 - 운영자는 사적인 칸만 빼기로 정했다(D5).
 
+### 3.9 실행 화면이 부른 사람에 따라 운영자 Keeper 의 칸을 싣는다
+
+- Admin 이 부르면 운영자 Keeper 의 사적인 칸을 싣고, Member 가 부르면 빼는 길이다.
+- 하지만 그 칸을 그리는 화면이 없다(§1.5). 얻는 것 없이 부른 사람을 실행 화면 만드는 곳까지 넘겨야 한다.
+- 그 칸이 필요한 화면이 생기면 Admin 만 받는 운영 보기에서 읽는다.
+
 ## 4. 층
 
 층 1~3 을 한 native stack 으로 낸다. 맨 위 PR 을 병합해 세 층이 함께 들어간다. 층 1 만으로는 동작이 바뀌지 않는다. 층 4 는 따로 낸다. 다른 층과 상관없고, HTTP 길은 층 4 만으로 맞는다.
@@ -348,7 +376,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 | 1 | `About.t`, 주제를 받는 보내기 함수와 훅 타입, `Sse.delivery` 의 주제를 더한다. 세션 등록·외부 구독·다시 보내기가 `may_read` 를 받는다 | `lib/sse.{ml,mli}`, 세션 등록 두 파일, 외부 구독자 네 파일, 브리지, `lib/server/server_routes_http_common.ml` | 허브 단위 시험(새 파일) |
 | 2 | 보내는 곳이 모두 주제를 단다. 옛 보내기 함수와 옛 훅 타입을 지운다. 데이터셋 사건이 주제를 고른다 | `Sse.broadcast*` 를 부르는 41개 파일과 훅을 부르는 곳 | `test/test_server_login_http.ml` 의 Observer·Presence 세션 시험 |
 | 3 | 브리지가 주제로 거른다. 이름 목록, `event_keeper_name_of`, `Account_observers` 를 지운다 | `lib/sse.{ml,mli}`, 브리지, 사람 Keeper 미리보기 턴 | `check_sse` 표 |
-| 4 | 운영 보기와 digest 가 사람 Keeper 행에서 사적인 칸을 뺀다(D5) | `lib/operator/operator_control_snapshot.ml`, `lib/operator/operator_control_snapshot_tool_audit.ml`, `lib/operator/operator_digest.ml` | Admin 으로 `/api/v1/operator` 를 읽는 시험 |
+| 4 | 운영 보기는 운영자 Keeper 행에만 사적인 칸을 싣는다. 실행 화면 행은 싣지 않는다(D5) | `lib/operator/operator_view_private_fields.{ml,mli}`(새 파일), `lib/operator/operator_control_snapshot.ml`, `lib/operator/operator_control_snapshot_tool_audit.{ml,mli}`, `lib/dashboard/dashboard_execution_builders.ml` | `test/test_server_dashboard_operator_snapshot_flow.ml`(Admin 의 `/api/v1/operator` 와 SSE 로 내는 요약), `test/test_dashboard_continuity_briefs.ml`(실행 화면 행) |
 
 - 층 2 의 세션 시험은 고치기 전 코드에서 먼저 돌린다. 실패한 hosted run 을 PR 본문에 적고 나서 고친다.
 - 층 2 는 41개 파일과 훅을 부르는 곳을 바꾼다. 대부분 `~about:Workspace` 한 줄이다. 훅 타입을 바꾸면 컴파일러가 훅을 부르는 곳을 모두 짚는다.
@@ -356,12 +384,14 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 
 ## 5. 운영자에게 보이는 변화
 
-- 로컬 운영자 세션 쿠키로 띄운 TUI: 사람 Keeper 사건이 오지 않는다. 운영자 Keeper 사건과 운영 보기는 그대로 온다.
-- 세션 쿠키 파일이 없어 `local-operator.pat` 로 띄운 TUI: 운영자 Keeper 사건과 운영 보기가 끊긴다. PAT 는 `CanAdmin` 을 가질 수 없어서다(D2). HTTP 의 `/api/v1/operator` 도 같은 까닭으로 PAT 를 받지 않는다.
-- Member 가 PAT 로 띄운 TUI: 자기 사람 Keeper 사건만 온다. 운영 보기는 오지 않는다(D2).
+- TUI 는 운영 보기를 그리지 않는다. 그래서 아래 TUI 변화는 Keeper 사건뿐이다.
+- 로컬 운영자 세션 쿠키로 띄운 TUI: 사람 Keeper 사건이 오지 않는다. 운영자 Keeper 사건은 그대로 온다.
+- 세션 쿠키 파일이 없어 `local-operator.pat` 로 띄운 TUI: 운영자 Keeper 사건이 끊긴다. PAT 는 `CanAdmin` 을 가질 수 없어서다(D2). HTTP 의 `/api/v1/operator` 도 같은 까닭으로 PAT 를 받지 않는다.
+- Member 가 PAT 로 띄운 TUI: 자기 사람 Keeper 사건만 온다.
 - 대시보드: 자기 Keeper 의 행·단계·heartbeat 사건이 새로 온다(§6-2).
 - play 화면: 기계의 자리를 쥔 Keeper 의 변화만 온다(§6-4). 화면은 이 알림으로 기계 자리를 다시 읽는다(`lib/server/server_routes_http_routes_play_page.ml` 의 `observed`).
-- 운영 보기(TUI 와 `/api/v1/operator`): 사람 Keeper 행에서 답 앞부분과 도구 이름이 빠진다(D5).
+- 운영 보기(SSE `operator_snapshot` 과 `/api/v1/operator`): 사람 Keeper 와 등록되지 않은 이름의 행에서 D5 의 다섯 칸이 빠진다.
+- 실행 화면: 모든 Keeper 행에서 도구 이름 두 칸, `last_proactive_preview`, 미리보기 두 칸이 빠진다. 이 칸을 그리는 화면이 없어서 대시보드는 그대로다(D5).
 - 사건 JSON 꼴은 그대로다.
 
 ## 6. 운영자가 정한 것
@@ -389,6 +419,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 
 ## 8. 검증
 
+- 시험 실행 파일은 `masc_test_deps` 를 링크해 모든 이름을 운영자 Keeper 로 보는 권한 상태를 싣고 시작한다(`Runtime_account_access.For_testing.publish_test_operator_access`). 읽는 사람을 가르는 시험은 `Masc_test_rbac_fixture.with_fixture` 로 계정이 있는 권한 상태를 싣는다(`Runtime_account_access.For_testing.with_published`).
 - 허브 단위:
   - 가짜 `may_read` 를 준 Observer 세션 둘과 Presence 세션 하나를 등록한다. `Keeper k` 와 `Operators` 사건이 읽는 세션에만 가는지 본다. 실시간 전달과 다시 보내기를 둘 다 본다.
   - 외부 구독자 둘에 다른 함수를 준다. 콜백이 읽는 쪽에만 불리는지 본다.
@@ -398,8 +429,11 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - 주인 `kp-` Keeper 의 채팅 행, 승인 대기, `fusion_run_status`, 그 Keeper 범위의 데이터셋 사건을 보낸다. 주인만 받아야 한다.
   - 운영자 Keeper 사건과 `operator_snapshot` 은 Admin 쿠키 세션만 받아야 한다.
   - 끊었다가 Last-Event-ID 로 다시 붙은 세션도 같은 결과여야 한다.
+  - 연결한 채로 Admin 을 Worker 로 내린다. 그 세션은 다음 운영자 Keeper 사건과 `operator_snapshot` 을 받지 않아야 한다(D2).
 - play: Player 토큰이 자리를 쥐지 않은 Keeper 의 변화를 받지 않는다.
-- 운영 보기: Admin 쿠키로 `/api/v1/operator` 를 읽고 SSE 의 `operator_snapshot` 을 받는다. 사람 Keeper 행에는 D5 의 칸이 없고, 운영자 Keeper 행에는 있어야 한다. 권한 상태를 못 읽는 경우도 본다.
+- 운영 보기: Admin 으로 `/api/v1/operator` 를 읽고, SSE 로 내는 요약을 읽는다. 운영자 Keeper 행에는 다섯 칸이 있고, 사람 Keeper 와 등록되지 않은 이름의 행에는 없어야 한다. 사람 Keeper 행에는 이름·상태·단계·멈춤이 남아야 한다.
+  - `Authz_uncertain` 갈래는 시험하지 않는다. zone 을 그 상태로 만들려면 권한 로그 파일을 직접 망가뜨려야 한다. 다섯 갈래를 모두 적는 `match` 라서 갈래를 지우면 컴파일이 실패한다.
+- 실행 화면: Keeper 행을 만드는 함수에 사적인 칸과 미리보기 두 칸을 넣어도 행에 없어야 한다.
 - 브리지: `check_sse` 표에 `keeper_row_changed`, `fusion_run_status`, Keeper 범위 데이터셋 줄을 더한다. 실시간과 다시 연결 모두 주인만 받는지 본다.
 - 실측(골라서 한다): 계정 둘인 scratch 서버에서 Member PAT 로 세 길을 연다. 다른 사람 Keeper 가 턴을 도는 동안 받은 Keeper 사건 수를 센다. 고치기 전과 뒤를 둘 다 적는다.
 

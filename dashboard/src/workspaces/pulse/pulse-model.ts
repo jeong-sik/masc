@@ -607,10 +607,28 @@ export function buildAttentionQueue(params: {
     }
   }
 
-  // Most severe first. Within a severity the row that began earliest is first,
-  // and a row with no time comes after those: the sort is stable.
-  const rank: Record<PulseAttentionItem['severity'], number> = { critical: 0, warn: 1, info: 2 }
-  return earliestFirst(items, (item) => item.sinceSec).sort((a, b) => rank[a.severity] - rank[b.severity])
+  return orderAttentionRows(items)
+}
+
+/** A row's second line: the Keeper it is about, when it names one, and its detail. */
+export function attentionDetailLine(item: Pick<PulseAttentionItem, 'keeper' | 'detail'>): string {
+  return item.keeper === null ? item.detail : `${item.keeper} · ${item.detail}`
+}
+
+const ATTENTION_SEVERITY_RANK: Record<PulseAttentionItem['severity'], number> = { critical: 0, warn: 1, info: 2 }
+
+/** Most severe first. Within a severity a row with a deadline comes before
+ *  one without, nearest deadline first: a held tool call lapses, and a row
+ *  that can sit for hours must not push it out of the rows the closed queue
+ *  shows. The rows without a deadline follow, earliest first, and a row with
+ *  no time comes after those. The sort by severity is stable. */
+export function orderAttentionRows(items: readonly PulseAttentionItem[]): readonly PulseAttentionItem[] {
+  const withDeadline = items.filter((item) => item.expiresAtSec !== null)
+  const withoutDeadline = items.filter((item) => item.expiresAtSec === null)
+  return [
+    ...earliestFirst(withDeadline, (item) => item.expiresAtSec),
+    ...earliestFirst(withoutDeadline, (item) => item.sinceSec),
+  ].sort((a, b) => ATTENTION_SEVERITY_RANK[a.severity] - ATTENTION_SEVERITY_RANK[b.severity])
 }
 
 /**

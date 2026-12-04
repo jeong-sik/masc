@@ -277,9 +277,12 @@ export type AttentionSeverity = 'critical' | 'warn' | 'info'
 
 export interface PulseAttentionItem {
   readonly id: string
-  readonly kind: 'approval' | 'ask' | 'keeper_failure'
+  readonly kind: 'approval' | 'ask' | 'keeper_failure' | 'gate' | 'goal_confirmation' | 'verification'
   readonly severity: AttentionSeverity
-  readonly keeper: string
+  /** The Keeper the row is about; `null` for a row that names none: a Goal
+   *  waiting for its completion to be confirmed, or a verification request,
+   *  whose submitter can be a session that is not a Keeper. */
+  readonly keeper: string | null
   readonly title: string
   readonly detail: string
   /** When the row began to wait or to fail, in unix seconds; `null` when unknown.

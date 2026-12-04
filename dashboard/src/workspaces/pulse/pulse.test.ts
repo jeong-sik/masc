@@ -21,9 +21,20 @@ import {
   classifySpendStatus,
   formatCompactCount,
   formatMilliCandle,
+  formatRelativeAge,
   observeKeeperContextPct,
 } from './pulse-model'
 import { loadPulseBundle } from './pulse-data'
+import {
+  hitlLoading,
+  hitlSourceStatus,
+  pendingGateApprovals,
+  pendingGoalConfirmations,
+  pendingVerifications,
+  resetShellStateForTests,
+  type HitlSourceStatusMap,
+} from '../../shell/shell-state'
+import type { ReviewObservation } from '../../lib/review-observation'
 import { buildPulseRuntimeUsage } from './pulse-runtime-usage'
 import { PulseWorkspace } from './index'
 import type { PulseKeeperRow } from './types'
@@ -695,11 +706,23 @@ describe('Pulse Workspace — Model & Formatters', () => {
   })
 })
 
+// The shell's own poll has read its queues, as it has in the running app
+// before Pulse is looked at. These tests do not start that poll.
+const SHELL_SOURCES_READ: HitlSourceStatusMap = {
+  approvals: { kind: 'ok' },
+  asks: { kind: 'ok' },
+  gate: { kind: 'ok' },
+  planning: { kind: 'ok' },
+  verification: { kind: 'ok' },
+}
+
 describe('PulseWorkspace DOM Integration', () => {
   beforeEach(() => {
     resetAuthStateForTests()
     resetTimeWindowForTests('24h')
     resetObserverStateForTests()
+    resetShellStateForTests()
+    hitlSourceStatus.value = SHELL_SOURCES_READ
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'admin' })
   })
@@ -707,6 +730,7 @@ describe('PulseWorkspace DOM Integration', () => {
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
+    resetShellStateForTests()
   })
 
   it('renders 4-KPI Hero Strip, Attention Queue, Fleet Groups, and navigates on click with <1200 DOM nodes', async () => {
@@ -944,6 +968,10 @@ describe('PulseWorkspace DOM Integration', () => {
       if (path.includes('/api/v1/runtime/metrics')) {
         return json({ state: 'ready', window_minutes: 1440, observed_at: 1_795_200_000, attributed_entries: 0, unattributed_entries: 0, runtimes: [] })
       }
+      // The refresh button also asks the shell to read its three queues again.
+      if (path.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
+      if (path.includes('/api/v1/dashboard/planning')) return json({ goals: [] })
+      if (path.includes('/api/v1/verification/requests')) return json({ requests: [] })
       return json({})
     }))
 
@@ -1111,6 +1139,191 @@ describe('PulseWorkspace DOM Integration', () => {
 
     fireEvent.click(more()!)
     await waitFor(() => expect(rows()).toHaveLength(10))
+  })
+
+  // Pulse's own sources, and the three queues the shell reads.
+  const queueFetch = (own: { readonly pending?: readonly unknown[]; readonly asks?: readonly unknown[] } = {}) =>
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const json = (data: unknown) =>
+        new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/api/v1/keepers/tool-approvals')) return json({ pending: own.pending ?? [] })
+      if (url.includes('/api/v1/keepers/asks')) return json({ asks: own.asks ?? [] })
+      if (url.includes('/api/v1/runtime/resolved')) return json(EMPTY_RESOLVED)
+      if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
+      if (url.includes('/api/v1/dashboard/planning')) return json({ goals: [] })
+      if (url.includes('/api/v1/verification/requests')) return json({ requests: [] })
+      return json({ keepers: [], points: [], tree: [], posts: [], data: {} })
+    })
+
+  const heldGate = (id: string, phase: string, requestedAt: number) => ({
+    id,
+    keeper: 'sample-keeper',
+    toolName: 'masc_git_push',
+    phase,
+    waitingSec: null,
+    requestedAt,
+    workspaceId: 'default',
+  })
+  const submitted = (id: string, review: ReviewObservation, waitingSinceMs: number) => ({
+    requestId: id,
+    taskId: `task-${id}`,
+    title: 'Verify the fix',
+    worker: 'other-keeper',
+    waitingSinceMs,
+    review,
+    workspaceId: 'default',
+  })
+
+  it('lists the shell rows that rest on a person among its own rows, in one order, and goes to where each is decided', async () => {
+    const nowSec = Date.now() / 1000
+    const isoAt = (sec: number): string => new Date(sec * 1000).toISOString().replace(/\.\d+Z$/, 'Z')
+    pendingGateApprovals.value = [
+      heldGate('gate-human', 'human_required', nowSec - 7200),
+      // Auto Judge is deciding this one: nobody is asked.
+      heldGate('gate-judging', 'judging', nowSec - 9000),
+    ]
+    pendingGoalConfirmations.value = [{
+      goalId: 'goal-1',
+      title: 'Ship the release',
+      updatedAt: isoAt(nowSec - 3600),
+      workspaceId: 'default',
+    }]
+    pendingVerifications.value = [
+      submitted('stopped', { kind: 'stopped', cause: 'not_reviewed', detail: 'no evaluator runtime' }, (nowSec - 600) * 1000),
+      // Under review: on the quick peek, not here.
+      submitted('running', { kind: 'running', detail: null }, (nowSec - 8000) * 1000),
+    ]
+    vi.stubGlobal('fetch', queueFetch({
+      // Asked a moment ago and lapses in five minutes: ahead of the Gate row that has sat for two hours.
+      pending: [{
+        approval_id: 'ap-1', keeper: 'sample-keeper', tool_call_id: 'tc-1', tool: 'bash',
+        question: 'Run the step?', asked_at: nowSec - 20, timeout_sec: 300,
+      }],
+      // Older than the Goal's last change: between the held calls and the Goal.
+      asks: [{ ask_id: 'ask-1', keeper: 'sample-keeper', question: 'Which branch?', created_at: nowSec - 5400 }],
+    }))
+    const onNavigate = vi.fn()
+    const view = render(
+      html`<${PulseWorkspace} subroute="" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
+    )
+    const rows = (): HTMLElement[] => [...view.container.querySelectorAll<HTMLElement>('.pulse-attn-row')]
+    const text = (row: HTMLElement, selector: string): string => row.querySelector(selector)?.textContent?.trim() ?? ''
+
+    await waitFor(() => expect(rows()).toHaveLength(5))
+    expect(rows().map((row) => text(row, '.pulse-attn-title').replace(/\s*\(\d+\)$/, ''))).toEqual([
+      '⚠ 도구 승인 요청 · bash',
+      '⚠ Channel Gate 승인 요청 · masc_git_push',
+      'Keeper 질문',
+      'Goal 완료 확인 · Ship the release',
+      '검증이 판정 없이 멈춤 · Verify the fix',
+    ])
+    expect(rows().slice(1).map((row) => text(row, '.pulse-attn-detail'))).toEqual([
+      'sample-keeper · Auto Judge 완료 · Human 판단 필요',
+      'sample-keeper · Which branch?',
+      'goal-1 · 시간은 마지막 변경부터',
+      'task-stopped · by=other-keeper · 판정을 받지 못함 · no evaluator runtime',
+    ])
+    // Every row has an instant, so no age pill is the one a row without a time shows.
+    const ages = [...view.container.querySelectorAll('[data-testid="pulse-attn-age"]')].map((el) => el.textContent?.trim())
+    expect(ages).toHaveLength(5)
+    expect(ages).not.toContain(formatRelativeAge(null))
+    // Only the tool approval has a deadline.
+    expect(view.container.querySelectorAll('[data-testid="pulse-attn-expiry"]')).toHaveLength(1)
+    // The two rows left out are counted beside the list.
+    expect(view.container.querySelector('[data-attention-elsewhere="true"]')?.textContent?.trim())
+      .toBe('목록 밖: 판정 중인 Channel Gate 1건 · 판정을 기다리는 검증 1건 (Inbox · Tasks 에 있음)')
+
+    const go = (row: HTMLElement): void => {
+      fireEvent.click([...row.querySelectorAll('button')].find((button) => button.textContent?.trim() === '이동')!)
+    }
+    for (const row of rows().slice(1)) go(row)
+    expect(onNavigate.mock.calls.map(([route]) => route))
+      .toEqual(['/work/inbox', '/work/inbox', '/work/inbox', '/work/tasks'])
+  })
+
+  it('follows the shell queues after it is on screen', async () => {
+    vi.stubGlobal('fetch', queueFetch())
+    const view = render(
+      html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+    const titles = (): string[] =>
+      [...view.container.querySelectorAll('.pulse-attn-row .pulse-attn-title')].map((el) => el.textContent?.trim() ?? '')
+    const empty = (): Element | null => view.container.querySelector('[data-testid="pulse-attn-empty"]')
+    await waitFor(() => expect(empty()).not.toBeNull())
+
+    pendingGateApprovals.value = [heldGate('gate-1', 'blocked', Date.now() / 1000 - 30)]
+    await waitFor(() => expect(titles()).toEqual(['⚠ Channel Gate 승인 요청 · masc_git_push']))
+    expect(empty()).toBeNull()
+
+    // A row Auto Judge is deciding is not in the list, and the queue says one is elsewhere.
+    pendingGateApprovals.value = [heldGate('gate-1', 'judging', Date.now() / 1000 - 30)]
+    await waitFor(() => expect(titles()).toEqual([]))
+    expect(view.container.querySelector('[data-attention-elsewhere="true"]')?.textContent?.trim())
+      .toBe('목록 밖: 판정 중인 Channel Gate 1건 (Inbox · Tasks 에 있음)')
+
+    pendingGateApprovals.value = []
+    await waitFor(() => expect(view.container.querySelector('[data-attention-elsewhere="true"]')).toBeNull())
+    expect(titles()).toEqual([])
+    expect(empty()?.textContent).toBe('도구 승인·Keeper 질문·사람 판단을 기다리는 Channel Gate·Goal 확인·멈춘 검증·Keeper 오류 없음.')
+  })
+
+  it('does not call the queue empty while a shell source is unread, and reports one that failed', async () => {
+    hitlSourceStatus.value = {
+      ...SHELL_SOURCES_READ,
+      gate: { kind: 'unread' },
+      planning: { kind: 'failed', message: 'HTTP 503' },
+      verification: { kind: 'partial', message: '읽기 불가 3건' },
+    }
+    // The shell's first read is out: the unread queue is loading, not unchecked.
+    hitlLoading.value = true
+    vi.stubGlobal('fetch', queueFetch())
+    const view = render(
+      html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+    const unchecked = (): string =>
+      view.container.querySelector('[data-attention-unchecked="true"]')?.textContent ?? ''
+    const alerts = (): string =>
+      [...view.container.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent ?? '').join('\n')
+    await waitFor(() => expect(unchecked()).toContain('검증 대기 (일부만 확인: 읽기 불가 3건)'))
+    expect(unchecked()).not.toContain('Channel Gate')
+    expect(alerts()).toContain('Goal 확인 조회 실패: HTTP 503')
+    expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')).toBeNull()
+
+    // The read came back without that queue: now it is unchecked.
+    hitlLoading.value = false
+    await waitFor(() => expect(unchecked()).toContain('Channel Gate (조회 대기)'))
+    expect(view.container.querySelector('.pulse-attn-list')).toBeNull()
+    expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')).toBeNull()
+
+    // Once the shell has read all three, the queue says what it covers.
+    hitlSourceStatus.value = SHELL_SOURCES_READ
+    await waitFor(() =>
+      expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')?.textContent)
+        .toBe('도구 승인·Keeper 질문·사람 판단을 기다리는 Channel Gate·Goal 확인·멈춘 검증·Keeper 오류 없음.'))
+  })
+
+  it('reads the shell queues again from its refresh button', async () => {
+    hitlSourceStatus.value = { ...SHELL_SOURCES_READ, gate: { kind: 'failed', message: 'HTTP 503' } }
+    const fetchMock = queueFetch()
+    vi.stubGlobal('fetch', fetchMock)
+    const view = render(
+      html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+    const alerts = (): string =>
+      [...view.container.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent ?? '').join('\n')
+    const asked = (path: string): number =>
+      fetchMock.mock.calls.filter(([input]) => String(input).includes(path)).length
+    await waitFor(() => expect(alerts()).toContain('Channel Gate 조회 실패: HTTP 503'))
+    // Coming on screen reads Pulse's own sources and leaves the shell's alone.
+    expect(asked('/api/v1/dashboard/gate')).toBe(0)
+
+    fireEvent.click(await view.findByRole('button', { name: '새로고침' }))
+    await waitFor(() => expect(hitlSourceStatus.value.gate).toEqual({ kind: 'ok' }))
+    expect(asked('/api/v1/dashboard/gate')).toBe(1)
+    expect(asked('/api/v1/dashboard/planning')).toBe(1)
+    expect(asked('/api/v1/verification/requests')).toBe(1)
+    await waitFor(() => expect(alerts()).not.toContain('Channel Gate 조회 실패'))
   })
 
   // The server refuses both Admin reads with 403; the whoami the transport

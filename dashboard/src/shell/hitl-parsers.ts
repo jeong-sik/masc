@@ -10,6 +10,7 @@ import {
   decodeGateQueueStrict,
   decodeKeeperAsksWire,
   decodeToolApprovalsWire,
+  type DecodedGateQueueRow,
 } from '../api/hitl-decoders'
 import { earliestFirst } from '../lib/earliest-first'
 import { readInstantMs } from '../lib/format-time'
@@ -72,20 +73,29 @@ export function parseKeeperAsksPayload(
   }))
 }
 
-export function parseGateQueuePayload(
-  raw: unknown,
+/** The shell's Gate rows from decoded queue rows. `refreshPendingHitl` and
+ *  `parseGateQueuePayload` both build them here. */
+export function gateItemsOfRows(
+  rows: readonly DecodedGateQueueRow[],
   workspaceId: string,
 ): readonly PendingGateItem[] {
-  const decoded = decodeGateQueueStrict(raw)
-  if (!decoded.ok) return []
-  return decoded.rows.map((row) => ({
+  return rows.map((row) => ({
     id: row.id,
     keeper: row.keeper,
     toolName: row.toolName,
     phase: row.phase ?? 'unknown',
     waitingSec: row.waitingSec,
+    requestedAt: row.requestedAt,
     workspaceId,
   }))
+}
+
+export function parseGateQueuePayload(
+  raw: unknown,
+  workspaceId: string,
+): readonly PendingGateItem[] {
+  const decoded = decodeGateQueueStrict(raw)
+  return decoded.ok ? gateItemsOfRows(decoded.rows, workspaceId) : []
 }
 
 export function parseAwaitingGoalsPayload(

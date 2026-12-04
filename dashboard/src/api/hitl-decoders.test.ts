@@ -131,6 +131,16 @@ describe('Shared HITL wire decoders (SSOT)', () => {
     expect(decodeGateQueueStrict({ approval_queue: [{ id: 'g1', keeper_name: 'k', tool_name: 'bash' }] }).ok).toBe(false)
     expect(decodeGateQueueStrict({ approval_queue: [{ id: 'g1', keeper_name: 'k', tool_name: 'bash', sequence: 0 }] }).ok).toBe(false)
     expect(parseGateQueuePayload({ approval_queue: [{ id: 'g1', keeper_name: 'k', tool_name: 'bash' }] }, 'default')).toEqual([])
+    // The shell keeps that instant too: Pulse counts a Gate row's wait from it.
+    expect(
+      parseGateQueuePayload(
+        { approval_queue: [{ id: 'g1', keeper_name: 'k', tool_name: 'bash', sequence: 2, requested_at: 1800000000.5, waiting_s: 90 }] },
+        'default',
+      )[0],
+    ).toMatchObject({ requestedAt: 1800000000.5, waitingSec: 90 })
+    expect(
+      parseGateQueuePayload({ approval_queue: [{ id: 'g1', keeper_name: 'k', tool_name: 'bash', sequence: 2 }] }, 'default')[0]?.requestedAt,
+    ).toBeNull()
 
     expect(decodeKeeperAsksWire({ asks: [{ ask_id: 'a1', keeper: 'k1', question: 'ok?' }, { ask_id: 'a2' }] })).toMatchObject({
       ok: true,

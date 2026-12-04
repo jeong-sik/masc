@@ -560,7 +560,7 @@ describe('Proposal A+ Shell components', () => {
       }
       if (url.includes('/api/v1/keepers/tool-approvals')) return json({ pending: [] })
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
-      if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [{ id: 'g-1', keeper_name: 'sangsu', tool_name: 'masc_git_push', sequence: 1, phase: 'human_required', waiting_s: 42 }] })
+      if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [{ id: 'g-1', keeper_name: 'sangsu', tool_name: 'masc_git_push', sequence: 1, phase: 'human_required', waiting_s: 42, requested_at: 1800000000.5 }] })
       if (url.endsWith('/api/v1/dashboard/planning?view=work')) return json({ goals: [
         { id: 'goal-1', title: 'Release v0.83', phase: 'awaiting_confirmation', updated_at: '2026-11-25T00:00:00Z' },
         { id: 'goal-2', title: 'Active goal', phase: 'executing' },
@@ -576,6 +576,10 @@ describe('Proposal A+ Shell components', () => {
       await new Promise((r) => setTimeout(r, 30))
     })
     expect(container.textContent).toContain('Channel Gate Approvals (1)')
+    // The read keeps the instant the row began to wait, beside the server's count of seconds.
+    expect(pendingGateApprovals.value).toMatchObject([
+      { id: 'g-1', phase: 'human_required', waitingSec: 42, requestedAt: 1800000000.5 },
+    ])
     expect(container.textContent).toContain('Goal Confirmations (1)')
     expect(pendingGoalConfirmations.value).toMatchObject([
       { goalId: 'goal-1', title: 'Release v0.83', updatedAt: '2026-11-25T00:00:00Z' },

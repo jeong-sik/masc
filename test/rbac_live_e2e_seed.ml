@@ -165,7 +165,7 @@ let seed_ma ~root =
          })
   in
   place_runtime_toml ~base_path:base;
-  let ma_auth_config = {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|} in
+  let ma_auth_config = {|{}|} in
   write_private_file (Auth.auth_config_file base) ma_auth_config;
   let log_path = Authz_log.path_of_base_path ~base_path:base in
   let zone =

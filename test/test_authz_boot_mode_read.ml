@@ -140,69 +140,33 @@ let test_config_dir () =
   check "empty HOME" None ~xdg_config_home:None ~home:(Some " ")
 ;;
 
-(* ---- the member, from parsed JSON ---- *)
-
-let requested = Alcotest.testable (fun fmt r -> Format.pp_print_string fmt (match r with
-  | B.Not_set -> "not set"
-  | B.Requested mode -> Masc_domain.account_mode_label mode
-  | B.Unknown_value text -> "unknown " ^ text)) ( = )
-
-let test_member_shapes () =
-  let check name expected text =
-    Alcotest.check requested name expected (Read.requested_of_json (Yojson.Safe.from_string text))
-  in
-  check "absent" B.Not_set {|{"enabled":true}|};
-  check "Multi_account" (B.Requested Masc_domain.Multi_account) {|{"account_mode":"Multi_account"}|};
-  check "null" (B.Unknown_value "null") {|{"account_mode":null}|};
-  check "number" (B.Unknown_value "1") {|{"account_mode":1}|};
-  check "object" (B.Unknown_value {|{"mode":"Multi_account"}|}) {|{"account_mode":{"mode":"Multi_account"}}|};
-  check "other case" (B.Unknown_value {|"multi_account"|}) {|{"account_mode":"multi_account"}|};
-  (* A reader that took the first member would boot this as a single user. *)
-  check
-    "twice"
-    (B.Unknown_value {|"Single_user", "Multi_account"|})
-    {|{"account_mode":"Single_user","account_mode":"Multi_account"}|};
-  check "top-level array" B.Not_set {|[{"account_mode":"Multi_account"}]|};
-  check "top-level null" B.Not_set {|null|}
-;;
-
 (* ---- config.json on disk ---- *)
 
-let settings_label = function
-  | B.Settings_read { enabled; require_token } -> Printf.sprintf "read enabled=%b require_token=%b" enabled require_token
-  | B.Settings_unreadable _ -> "unreadable"
+let config_label = function
+  | B.Decoded -> "decoded"
+  | B.Not_decoded _ -> "unreadable"
 ;;
 
-let check_config name (expected_requested, expected_settings) dirs =
-  let got_requested, got_settings = Read.read_config ~base_path:dirs.base in
-  Alcotest.check requested (name ^ ", member") expected_requested got_requested;
-  Alcotest.(check string) (name ^ ", settings") expected_settings (settings_label got_settings)
-;;
-
-let default_settings =
-  settings_label
-    (B.Settings_read
-       { enabled = Masc_domain.default_auth_config.enabled
-       ; require_token = Masc_domain.default_auth_config.require_token
-       })
+let check_config name expected dirs =
+  Alcotest.(check string) name expected (config_label (Read.read_config ~base_path:dirs.base))
 ;;
 
 let test_config_file () =
   with_dirs (fun dirs ->
-    check_config "missing file" (B.Not_set, default_settings) dirs;
-    write_config dirs {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|};
-    check_config "Multi_account" (B.Requested Masc_domain.Multi_account, "read enabled=true require_token=true") dirs;
+    check_config "missing file" "decoded" dirs;
+    write_config dirs {|{}|};
+    check_config "no login client" "decoded" dirs;
     write_config dirs {|{"enabled":true,"account_m|};
-    check_config "cut file" (B.Not_set, "unreadable") dirs;
+    check_config "cut file" "unreadable" dirs;
     write_config dirs {|[1]|};
-    check_config "top-level array" (B.Not_set, "unreadable") dirs;
-    (* The member is read even when the decoder refuses the other fields. *)
-    write_config dirs {|{"enabled":"yes","account_mode":"multi"}|};
-    check_config "unknown value, wrong fields" (B.Unknown_value {|"multi"|}, "unreadable") dirs;
-    check_refused_by "unknown value refuses" (function B.Unknown_account_mode _ -> true | _ -> false) dirs)
+    check_config "top-level array" "unreadable" dirs;
+    (* The keys the account settings had before are unknown fields now. *)
+    write_config dirs {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|};
+    check_config "the removed keys" "unreadable" dirs;
+    check_refused_by "the removed keys refuse" (function B.Config_unreadable _ -> true | _ -> false) dirs)
 ;;
 
-(* What a command that holds no lease reads: validates config.json account_mode. *)
+(* What a command that holds no lease reads: whether config.json decodes. *)
 let test_check_config_without_the_lease () =
   with_dirs (fun dirs ->
     let check name expected =
@@ -213,22 +177,19 @@ let test_check_config_without_the_lease () =
       Alcotest.(check string) name (shown expected) (shown (Read.check_config ~base_path:dirs.base))
     in
     check "missing file" (Ok ());
-    write_config dirs {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|};
-    check "Multi_account" (Ok ());
-    write_config dirs {|{"enabled":false,"require_token":false,"account_mode":"Multi_account"}|};
-    check "Multi_account with auth off" (Ok ());
-    write_config dirs {|{"account_mode":"Single_user"}|};
-    check "legacy Single_user refused" (Error (B.Unknown_account_mode {|"Single_user"|}));
-    write_config dirs {|{"account_mode":"multi_account"}|};
-    check "a value the table does not know" (Error (B.Unknown_account_mode {|"multi_account"|}));
+    write_config dirs {|{}|};
+    check "no login client" (Ok ());
+    write_config dirs {|{"account_mode":"Multi_account"}|};
+    let unknown = B.Config_unreadable {|auth_config_of_yojson: unknown field "account_mode"|} in
+    check "a removed key" (Error unknown);
     check_decision
       "and the boot refuses it with the same reason"
-      (Read.Stop (Read.Refuse (B.Unknown_account_mode {|"multi_account"|}, [])))
+      (Read.Stop (Read.Refuse (unknown, [])))
       dirs;
-    write_config dirs {|{"account_mode":"Single_user","account_mode":"Multi_account"}|};
-    check "twice" (Error (B.Unknown_account_mode {|"Single_user", "Multi_account"|}));
-    write_config dirs {|{"enabled":true,"account_m|};
-    check "cut file" (Ok ()))
+    write_config dirs {|{"google":{"client_id":"x"},"google":{"client_id":"y"}}|};
+    check
+      "twice"
+      (Error (B.Config_unreadable {|auth_config_of_yojson: duplicate field "google"|})))
 ;;
 
 (* ---- the table, on real installations ---- *)
@@ -236,25 +197,25 @@ let test_check_config_without_the_lease () =
 let test_nothing_set_up () =
   with_dirs (fun dirs ->
     check_decision "no files -> auto bootstrap" Read.Boot_auto_bootstrap dirs;
-    write_config dirs {|{"enabled":true,"require_token":true,"account_mode":"Single_user"}|};
-    check_decision
-      "legacy Single_user refused"
-      (Read.Stop (Read.Refuse (B.Unknown_account_mode {|"Single_user"|}, [])))
+    write_config dirs {|{"account_mode":"Single_user"}|};
+    check_refused_by
+      "a removed key refuses"
+      (function B.Config_unreadable _ -> true | _ -> false)
       dirs;
-    write_config dirs {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|};
-    check_decision "Multi_account fresh -> auto bootstrap" Read.Boot_auto_bootstrap dirs)
+    write_config dirs {|{}|};
+    check_decision "fresh, with a config -> auto bootstrap" Read.Boot_auto_bootstrap dirs)
 ;;
 
 let test_bootstrapped () =
   with_dirs (fun dirs ->
     bootstrap dirs;
-    write_config dirs {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|};
+    write_config dirs {|{}|};
     check_decision "active multi-account" Read.Boot_multi_account dirs;
-    (* A cut config fails closed as unreadable settings. *)
+    (* A cut config fails closed. *)
     write_config dirs {|{"enabled":true,"acc|};
     check_refused_by
       "cut config fails closed"
-      (function B.Auth_settings_unreadable_in_multi_account _ -> true | _ -> false)
+      (function B.Config_unreadable _ -> true | _ -> false)
       dirs)
 ;;
 
@@ -265,7 +226,7 @@ let test_restored_before_bootstrap () =
        config, and the record and the store outside the base path. *)
     Sys.remove (L.path_of_base_path ~base_path:dirs.base);
     check_decision "rewind without config" (Read.Stop (Read.Refuse (B.Rewound_before_bootstrap, []))) dirs;
-    write_config dirs {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|};
+    write_config dirs {|{}|};
     check_decision "rewind with Multi_account" (Read.Stop (Read.Refuse (B.Rewound_before_bootstrap, []))) dirs)
 ;;
 
@@ -306,23 +267,23 @@ let test_turned_off () =
       (fun config ->
          write_config dirs config;
          check_decision "historical Off refuses boot" (Read.Stop (Read.Refuse (B.Accounts_turned_off, []))) dirs)
-      [ {|{"enabled":true,"require_token":true}|}
-      ; {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|}
+      [ {|{}|}
+      ; {|{}|}
       ];
     Sys.remove dirs.store;
     List.iter
       (fun config ->
          write_config dirs config;
          check_decision "historical Off without store refuses boot" (Read.Stop (Read.Refuse (B.Accounts_turned_off, []))) dirs)
-      [ {|{"enabled":true,"require_token":true}|}
-      ; {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|}
+      [ {|{}|}
+      ; {|{}|}
       ])
 ;;
 
 let test_install_record_lost () =
   with_dirs (fun dirs ->
     bootstrap dirs;
-    write_config dirs {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|};
+    write_config dirs {|{}|};
     Sys.remove (install_record_file dirs);
     (* Row 8: the log made Multi_account and the high-water mark is absent. *)
     check_decision "row 8" (Read.Stop Read.Authorization_uncertain) dirs)
@@ -334,11 +295,11 @@ let test_install_record_lost () =
 let test_everything_deleted () =
   with_dirs (fun dirs ->
     bootstrap dirs;
-    write_config dirs {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|};
+    write_config dirs {|{}|};
     Sys.remove (L.path_of_base_path ~base_path:dirs.base);
     Sys.remove dirs.store;
     Sys.remove (install_record_file dirs);
-    write_config dirs {|{"enabled":true,"require_token":true}|};
+    write_config dirs {|{}|};
     check_decision "fresh again -> auto bootstrap" Read.Boot_auto_bootstrap dirs)
 ;;
 
@@ -380,7 +341,7 @@ let test_boot_writes_nothing () =
     let auth_dir = Filename.dirname (L.path_of_base_path ~base_path:dirs.base) in
     check_decision "no files" Read.Boot_auto_bootstrap dirs;
     Alcotest.(check bool) "no auth directory" false (Sys.file_exists auth_dir);
-    write_config dirs {|{"enabled":true,"require_token":true}|};
+    write_config dirs {|{}|};
     check_decision "a config" Read.Boot_auto_bootstrap dirs;
     Alcotest.(check (list string)) "only the config" [ "config.json" ] (Array.to_list (Sys.readdir auth_dir)))
 ;;
@@ -407,7 +368,7 @@ let test_corrupt_store () =
 let test_store_gone () =
   with_dirs (fun dirs ->
     bootstrap dirs;
-    write_config dirs {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|};
+    write_config dirs {|{}|};
     let store_dir = Filename.dirname dirs.store in
     (* The store, its lock file, and the directory that held them. *)
     remove_tree store_dir;
@@ -419,7 +380,7 @@ let test_store_gone () =
 let test_log_of_another_bootstrap () =
   with_dirs (fun dirs ->
     bootstrap dirs;
-    write_config dirs {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|};
+    write_config dirs {|{}|};
     (* The log of another installation: its first record is not the one the
        store committed. *)
     let body =
@@ -471,13 +432,13 @@ let test_boot_entry () =
        Alcotest.(check string) "fresh base path needs auto bootstrap" dirs.base base_path
      | Ok (Read.Multi_account _) -> Alcotest.fail "fresh workspace booted Multi_account directly"
      | Error (first, _) -> Alcotest.failf "fresh workspace refused: %s" first);
-    write_config dirs {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|};
+    write_config dirs {|{}|};
     (match boot ~anonymous_mutations:false with
      | Ok (Read.Needs_auto_bootstrap { base_path; login_clients = _ }) ->
        Alcotest.(check string) "Multi_account fresh needs auto bootstrap" dirs.base base_path
      | Ok (Read.Multi_account _) -> Alcotest.fail "unbootstrapped Multi_account booted directly"
      | Error (first, _) -> Alcotest.failf "refused: %s" first);
-    write_config dirs {|{"enabled":true,"require_token":true}|};
+    write_config dirs {|{}|};
     match boot ~anonymous_mutations:true with
     | Ok (Read.Needs_auto_bootstrap _ | Read.Multi_account _) ->
       Alcotest.fail "anonymous_mutations=true must be refused on fresh workspace too"
@@ -491,7 +452,7 @@ let test_boot_entry () =
 let test_boot_multi_account () =
   with_dirs (fun dirs ->
     bootstrap dirs;
-    write_config dirs {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|};
+    write_config dirs {|{}|};
     (match Read.boot ~base_path:dirs.base ~config_dir:(Some dirs.config) ~anonymous_mutations:false with
      | Error (first, _) -> Alcotest.failf "refused: %s" first
      | Ok (Read.Needs_auto_bootstrap _) -> Alcotest.fail "bootstrapped workspace asked for auto bootstrap"
@@ -509,14 +470,15 @@ let test_boot_multi_account () =
           Alcotest.failf "booted with %s" label
         | Error (first, (_ : string list)) ->
           Alcotest.(check string) ("the reason of " ^ label) (B.refusal_to_string refusal) first)
-      [ ( "the authentication off"
-        , {|{"enabled":false,"require_token":true,"account_mode":"Multi_account"}|}
-        , B.Auth_disabled_in_multi_account )
-      ; ( "no token required"
-        , {|{"enabled":true,"require_token":false,"account_mode":"Multi_account"}|}
-        , B.Token_not_required_in_multi_account )
+      [ ( "a removed key"
+        , {|{"enabled":false}|}
+        , B.Config_unreadable {|auth_config_of_yojson: unknown field "enabled"|} )
+      ; ( "a login client that does not decode"
+        , {|{"github":{"client_id":""}}|}
+        , B.Config_unreadable
+            {|auth_config_of_yojson: field "github": field "client_id" is empty|} )
       ];
-    write_config dirs {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|};
+    write_config dirs {|{}|};
     match Read.boot ~base_path:dirs.base ~config_dir:(Some dirs.config) ~anonymous_mutations:true with
     | Ok (Read.Needs_auto_bootstrap _ | Read.Multi_account (_ : Read.multi_account)) ->
       Alcotest.fail "booted with anonymous mutations on"
@@ -528,22 +490,23 @@ let test_boot_multi_account () =
 ;;
 
 (* A host tool works on both fresh and active Multi_account workspaces without
-   opening authz.jsonl, and still refuses invalid account_mode or config_dir. *)
+   opening authz.jsonl, and still refuses a config.json that does not decode or
+   an invalid config_dir. *)
 let test_tool () =
   with_dirs (fun dirs ->
     let tool () = Read.tool ~base_path:dirs.base ~config_dir:(Some dirs.config) in
     let auth_dir = Filename.dirname (L.path_of_base_path ~base_path:dirs.base) in
     Alcotest.(check bool) "nothing set up" true (Result.is_ok (tool ()));
     Alcotest.(check bool) "no auth directory" false (Sys.file_exists auth_dir);
-    write_config dirs {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|};
-    Alcotest.(check bool) "Multi_account workspace admitted for host tool" true (Result.is_ok (tool ()));
+    write_config dirs {|{}|};
+    Alcotest.(check bool) "a workspace with a config admitted for host tool" true (Result.is_ok (tool ()));
     bootstrap dirs;
     let listing () = List.sort String.compare (Array.to_list (Sys.readdir auth_dir)) in
     let before = listing () in
     Alcotest.(check bool) "bootstrapped workspace admitted without opening log" true (Result.is_ok (tool ()));
     Alcotest.(check (list string)) "no file opened or made" before (listing ());
-    write_config dirs {|{"enabled":true,"require_token":true,"account_mode":"Single_user"}|};
-    Alcotest.(check bool) "legacy Single_user config refused by tool" true (Result.is_error (tool ())))
+    write_config dirs {|{"account_mode":"Single_user"}|};
+    Alcotest.(check bool) "a config that does not decode refused by tool" true (Result.is_error (tool ())))
 ;;
 
 let test_log_without_mode_event () =
@@ -597,7 +560,7 @@ let append_by_hand dirs ~at_ms ~kind ~body =
 let test_record_after_the_bootstrap () =
   with_dirs (fun dirs ->
     bootstrap dirs;
-    write_config dirs {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|};
+    write_config dirs {|{}|};
     let body =
       match Authz_body.of_yojson (`Assoc [ "note", `String "repair" ]) with
       | Ok body -> body
@@ -629,8 +592,7 @@ let append_mode_event dirs ~at_ms event =
   | Ok body -> append_by_hand dirs ~at_ms ~kind:R.Kind.Mode_event ~body
 ;;
 
-let asks_multi_account = {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|}
-let asks_nothing = {|{"enabled":true,"require_token":true}|}
+let a_config = {|{}|}
 
 let test_mode_event_appended_by_hand () =
   with_dirs (fun dirs ->
@@ -641,27 +603,19 @@ let test_mode_event_appended_by_hand () =
      | B.Made_multi_account -> ()
      | B.Log_unreadable _ | B.No_mode_event | B.Made_off (_ : Authz_state.t) ->
        Alcotest.fail "the log does not end in Multi_account");
-    write_config dirs asks_multi_account;
+    write_config dirs a_config;
     check_decision
       "a Reactivate that the store did not answer"
-      (Read.Stop Read.Authorization_uncertain)
-      dirs;
-    write_config dirs asks_nothing;
-    check_decision
-      "the same, for a config that omits account_mode"
       (Read.Stop Read.Authorization_uncertain)
       dirs);
   with_dirs (fun dirs ->
     bootstrap dirs;
     append_mode_event dirs ~at_ms:(at_ms + 1) Authz_mode_event.Off;
-    List.iter
-      (fun config ->
-         write_config dirs config;
-         check_decision
-           "an Off that the store did not answer"
-           (Read.Stop (Read.Refuse (B.Accounts_turned_off, [])))
-           dirs)
-      [ asks_nothing; asks_multi_account ])
+    write_config dirs a_config;
+    check_decision
+      "an Off that the store did not answer"
+      (Read.Stop (Read.Refuse (B.Accounts_turned_off, [])))
+      dirs)
 ;;
 
 (* ---- whether a file is there ---- *)
@@ -727,7 +681,7 @@ let test_log_behind_a_dangling_link () =
 let test_log_cannot_be_checked () =
   if Unix.geteuid () = 0 then Alcotest.skip ();
   with_dirs (fun dirs ->
-    write_config dirs {|{"enabled":true,"require_token":true}|};
+    write_config dirs {|{}|};
     Unix.chmod (Filename.dirname (L.path_of_base_path ~base_path:dirs.base)) 0o000;
     check_refused_by "an auth directory that cannot be searched" log_unreadable dirs)
 ;;
@@ -797,8 +751,7 @@ let () =
     [ "config dir", [ Alcotest.test_case "XDG rules" `Quick test_config_dir ]
     ; "presence", [ Alcotest.test_case "of_path" `Quick test_presence ]
     ; ( "config.json"
-      , [ Alcotest.test_case "member shapes" `Quick test_member_shapes
-        ; Alcotest.test_case "file" `Quick test_config_file
+      , [ Alcotest.test_case "file" `Quick test_config_file
         ; Alcotest.test_case "config check, without the lease" `Quick test_check_config_without_the_lease
         ] )
     ; ( "installations"

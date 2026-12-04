@@ -101,8 +101,7 @@ let storage_entries =
   [
     (* Named through Env_config_core's own constants rather than restated here.
        Env_setting cannot declare these: it reads through Env_config_core, so a
-       knob that module reads for itself would be a dependency cycle. This is
-       the shape MASC_ADMIN_TOKEN already uses. *)
+       knob that module reads for itself would be a dependency cycle. *)
     entry ~default:"30" Env_config_core.jsonl_retention_days_env_key
       "Days of dated JSONL kept before pruning";
   ]

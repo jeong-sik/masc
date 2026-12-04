@@ -696,21 +696,9 @@ let config_dir_env_key = "MASC_CONFIG_DIR"
 
 (** {1 Auth} *)
 
-(** SSOT for auth env-var names (issue 8352). *)
-let admin_token_env_key = "MASC_ADMIN_TOKEN"
-
 (** The bearer a client (masc-tui, masc-stdio, an emitted MCP config) reads
     when the operator sets it; [masc login --client-env] defaults to it. *)
 let client_token_env_key = "MASC_TOKEN"
-
-(** Optional startup input for the stored Admin credential. Without an input,
-    startup reuses a valid persisted Admin pair and mints only when both paths
-    are verified absent; invalid or unreadable authority refuses startup.
-    An explicit input retains its credential publication semantics.
-    This does not change HTTP auth enablement; requests resolve their bearer
-    against the credential store. *)
-let admin_token_opt () =
-  raw_value_opt admin_token_env_key |> trim_opt
 
 (** {1 Logging / Telemetry} *)
 

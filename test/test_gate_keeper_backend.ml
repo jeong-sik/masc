@@ -179,6 +179,16 @@ let test_agent_name_for_channel_actor_separates_workspaces () =
   check bool "different external workspaces should not share keeper session"
     true (left <> right)
 
+(* The delivery paragraph is prose an operator may rewrite, so the envelope
+   tests read it from config/prompts/keeper.md instead of copying it. *)
+let reply_delivery () =
+  match
+    Prompt_registry.render_prompt_template
+      Prompt_names.keeper_context_reply_delivery []
+  with
+  | Ok text -> String.trim text
+  | Error detail -> failwith ("context.reply_delivery did not render: " ^ detail)
+
 let test_contextualize_message_includes_external_metadata () =
   let rendered =
     Gate_keeper_backend.contextualize_message
@@ -191,14 +201,16 @@ let test_contextualize_message_includes_external_metadata () =
       ~content:"hello keeper"
   in
   check string "message envelope"
-    {|[External channel context]
+    ({|[External channel context]
 channel: discord
 workspace_id: workspace-9
 user_id: user-42
 user_name: Alice
 
+|} ^ reply_delivery () ^ {|
+
 [User message]
-hello keeper|}
+hello keeper|})
     rendered
 
 let test_contextualize_message_sanitizes_context_lines () =
@@ -213,14 +225,16 @@ let test_contextualize_message_sanitizes_context_lines () =
       ~content:"hello keeper"
   in
   check string "sanitized context"
-    {|[External channel context]
+    ({|[External channel context]
 channel: discord bot
 workspace_id: workspace-9 thread
 user_id: user-42
 user_name: Alice Ops
 
+|} ^ reply_delivery () ^ {|
+
 [User message]
-hello keeper|}
+hello keeper|})
     rendered
 
 let test_contextualize_message_includes_channel_metadata () =
@@ -240,7 +254,7 @@ let test_contextualize_message_includes_channel_metadata () =
       ~content:"hello from a thread"
   in
   check string "metadata envelope"
-    {|[External channel context]
+    ({|[External channel context]
 channel: discord
 workspace_id: thread-9
 user_id: user-42
@@ -251,8 +265,10 @@ discord.guild_id: guild-1
 discord.bound_channel_id: parent-1
 discord.binding_via_parent: true
 
+|} ^ reply_delivery () ^ {|
+
 [User message]
-hello from a thread|}
+hello from a thread|})
     rendered
 
 let test_contextualize_message_preserves_content () =
@@ -264,8 +280,26 @@ let test_contextualize_message_preserves_content () =
   in
   check string "context remains separate from verbatim message"
     ("[External channel context]\nchannel: discord\nworkspace_id: thread-9\n"
-     ^ "user_id: user-42\nuser_name: Alice\n\n[User message]\n" ^ content)
+     ^ "user_id: user-42\nuser_name: Alice\n\n" ^ reply_delivery ()
+     ^ "\n\n[User message]\n" ^ content)
     rendered
+
+(* The rule sits after everything the connector supplied, so it is the last
+   thing the Keeper reads before the person's own words. *)
+let test_contextualize_message_states_reply_delivery_before_the_message () =
+  let rendered =
+    Gate_keeper_backend.contextualize_message
+      ~channel:"discord" ~channel_user_id:"user-42" ~channel_user_name:"Alice"
+      ~channel_workspace_id:"thread-9" ~metadata:[ ("discord.guild_id", "guild-1") ]
+      ~quoted:[ "> earlier line" ] ~content:"hello"
+  in
+  let delivery = reply_delivery () in
+  check bool "the section opens with its heading" true
+    (String.starts_with ~prefix:"[Reply delivery]\n" delivery);
+  check bool "the rule comes after the quote and right before the message" true
+    (String.ends_with
+       ~suffix:("> earlier line\n\n" ^ delivery ^ "\n\n[User message]\nhello")
+       rendered)
 
 let test_parse_keeper_chat_stream_request_accepts_connector_context () =
   let body =
@@ -4460,6 +4494,8 @@ let () =
             test_contextualize_message_includes_channel_metadata;
           test_case "context envelope preserves message whitespace" `Quick
             test_contextualize_message_preserves_content;
+          test_case "context envelope states reply delivery before the message" `Quick
+            test_contextualize_message_states_reply_delivery_before_the_message;
           test_case "chat input preserves text whitespace" `Quick
             test_chat_input_preserves_text_whitespace;
           test_case "blank chat input remains rejected" `Quick

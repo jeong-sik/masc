@@ -43,6 +43,7 @@
 - When keyboard navigation selects a different task in the TUI's Work Tasks tab, the selected row and its details update as soon as the terminal can accept output after the input batch. (#57075)
 - Repeated reads of an unchanged Goal criterion review ledger reuse its validated records when the file contains valid UTF-8. Work Goals and TUI Planning still read the current primary file and report any UTF-8 repairs on each read. (#57083)
 - The Dashboard starts loading Goals and their verification requests as soon as the authorized Work tab mounts, shortening the wait for its first row. (#57086)
+- The Dashboard refreshes visible Work Goals and verification requests on the first change notification. Repeated changes to the same list share a refresh. (#57108)
 
 ### Internal
 

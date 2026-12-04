@@ -20,14 +20,11 @@
 
 
 let receipt_row_matches ?turn_id keeper_name trace_id json =
-  let keeper_matches = Json_util.get_string json "keeper_name" = Some keeper_name in
-  let trace_matches = Json_util.get_string json "trace_id" = Some trace_id in
-  let turn_matches =
-    match turn_id with
-    | None -> false
-    | Some wanted -> Json_util.get_int json "turn_count" = Some wanted
-  in
-  keeper_matches && (trace_matches || turn_matches)
+  match Json_util.get_string json "keeper_name", Json_util.get_string json "trace_id" with
+  | Some row_keeper, Some row_trace ->
+    Server_dashboard_http_keeper_api_types.trace_identity_matches ?turn_id keeper_name trace_id
+      { keeper_name = row_keeper; trace_id = row_trace; keeper_turn_id = Json_util.get_int json "turn_count" }
+  | _ -> false
 ;;
 
 let read_receipt_rows ~keeper_name ~trace_id ?turn_id paths =

@@ -166,10 +166,40 @@ let storage_and_manifest_gaps () = with_source (fun config ->
   check string "damaged manifest cannot authorize a unique intake join" "incomplete_manifest"
     (project config () |> member "reason" |> to_string))
 
+let receipts_belong_to_requested_turn () = with_source (fun config ->
+  let location = Keeper_types_support.keeper_store_location config keeper_name Dated_jsonl.Store.Keeper.Execution_receipts in
+  let receipt_path = (Dated_jsonl.Store.dated_path location ~ts:0.).path in
+  Fs_compat.mkdir_p (Filename.dirname receipt_path);
+  Out_channel.with_open_bin receipt_path (fun out ->
+    let record owner trace turn =
+      let row = `Assoc ["keeper_name", `String owner; "trace_id", `String trace; "turn_count", turn] in
+      output_string out (Yojson.Safe.to_string row); output_char out '\n' in
+    record keeper_name trace_id (`Int 7);
+    record keeper_name trace_id (`Int 8);
+    record keeper_name "another-trace" (`Int 7);
+    record "another-keeper" trace_id (`Int 7);
+    record keeper_name trace_id `Null);
+  Manifest.make ~keeper_name ~trace_id ~keeper_turn_id:7 ~event:Turn_finished ~receipt_path ()
+  |> Manifest.append_best_effort config;
+  let query ?turn_id limit =
+    let status, response = Server_dashboard_http_keeper_api.keeper_runtime_trace_json
+        config keeper_name ~trace_id ?turn_id ~limit () in
+    check bool "trace response is available" true (status = `OK);
+    response |> member "receipts" |> to_list
+  in
+  (match query ~turn_id:7 1 with
+   | [row] ->
+     check string "receipt belongs to the trace" trace_id (row |> member "trace_id" |> to_string);
+     check int "the last unrelated row cannot displace the requested receipt" 7
+       (row |> member "turn_count" |> to_int)
+   | _ -> fail "expected just the requested turn receipt");
+  check int "trace-only lookup also returns its unnumbered receipt" 3 (List.length (query 10)))
+
 let () = run "keeper turn source outcomes"
   [ "exact source lifecycle",
       [ test_case "reinsertion and reprioritization retain exact selection fences" `Quick exact_source_incarnation
       ; test_case "partial reads preserve positives and repeated starts remain ambiguous" `Quick partial_ledger_and_manifest
+      ; test_case "receipts match the requested turn within its trace" `Quick receipts_belong_to_requested_turn
       ; test_case "cancelled source is not a completed turn" `Quick cancelled_source
       ; test_case "storage and manifest gaps remain unavailable" `Quick storage_and_manifest_gaps
       ]

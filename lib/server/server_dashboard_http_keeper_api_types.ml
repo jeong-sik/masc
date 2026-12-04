@@ -246,14 +246,15 @@ let preview_of_message (message : Agent_core.Types.message) =
     |> trim_to_opt
     |> Option.map (truncate_text ~max_chars:180)
 
-let manifest_row_matches ?turn_id keeper_name trace_id
-    (row : Keeper_runtime_manifest.t) =
-  String.equal row.keeper_name keeper_name
-  && String.equal row.trace_id trace_id
-  &&
-  match turn_id with
-  | None -> true
-  | Some wanted -> row.keeper_turn_id = Some wanted
+let trace_identity_matches ?turn_id keeper_name trace_id
+    (identity : Keeper_runtime_manifest.row_identity) =
+  String.equal identity.keeper_name keeper_name
+  && String.equal identity.trace_id trace_id
+  && (match turn_id with None -> true | Some wanted -> identity.keeper_turn_id = Some wanted)
+
+let manifest_row_matches ?turn_id keeper_name trace_id (row : Keeper_runtime_manifest.t) =
+  trace_identity_matches ?turn_id keeper_name trace_id
+    { keeper_name = row.keeper_name; trace_id = row.trace_id; keeper_turn_id = row.keeper_turn_id }
 
 let unique_present_paths paths =
   paths

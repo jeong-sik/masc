@@ -5,8 +5,8 @@
     reading the receipt files in {!read_receipt_rows}. *)
 
 (** [read_receipt_rows ~keeper_name ~trace_id ?turn_id paths] reads
-    every JSONL receipt under [paths] and returns the rows that match
-    {!receipt_row_matches}. Result is in file order; subsequent
+    receipts with the requested Keeper and trace. If [turn_id] is supplied,
+    the receipt must also name that exact turn. Result is in file order; subsequent
     [paths] are concatenated. *)
 val read_receipt_rows
   :  keeper_name:string

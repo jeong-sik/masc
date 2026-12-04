@@ -1,5 +1,74 @@
 ## [Unreleased]
 
+## [0.83.32] - 2026-12-04
+
+### Upgrade notes
+
+- `MASC_RATE_LIMIT_BUCKET_TTL_SEC` is no longer read. The maintenance pass no longer drops idle per-client rate limit buckets after 300 seconds; the rate limit cleanup drops them with agent buckets once they sit unused for `rate_limit_entry_max_age_sec` (3600 seconds by default). A dropped bucket starts full at its next request, so with a rate above zero the limits are unchanged (#57157).
+
+### Added
+
+- Keeper input captures identify the ordinary memory statements included on each turn. Memory facts expose observed search counts with exact turn references and history coverage (#57009).
+- `keeper_code_query` and `/api/v1/lsp/question` answer `question=symbols`
+  with the path alone: the file's outline from its language server, each
+  symbol's name, kind (by name and LSP number), detail, line and column
+  from 1, last line and children. Definition, hover and references still
+  take a line and a name (#57165).
+- In the TUI's Infra → Code view of a Keeper's file, `o` shows the file's
+  outline in the results pane: a mark per kind, nesting by indent and the
+  line of each symbol. Up/Down picks one and Enter moves the cursor to its
+  line. Elsewhere `o` still opens externally (#57166).
+- In Keepers → chat, a Read result's file preview offers an outline toggle
+  to operator sessions: the file's symbols from the Keeper's language
+  server with a mark per kind, nesting and line numbers. Clicking a symbol
+  marks and scrolls to its line when the preview holds it (#57168).
+
+### Changed
+
+- The TUI opens memory statements before relationship diagrams, groups public revisions, and lets operators read conversations for a Keeper memory across 10 or 100 captured turns (#57010).
+- The Dashboard opens World and Keeper Memory on readable statements, recorded changes, and linked conversations. Open Dive to explore their relationships (#57011).
+- The request rate limits can be set in `runtime.toml` under `[transport]`: `rate_limit_per_sec`, `rate_burst`, `agent_rate_limit_per_sec`, `agent_rate_burst`, `rate_limit_cleanup_interval_sec` and `rate_limit_entry_max_age_sec`. The `MASC_RATE_LIMIT`, `MASC_RATE_BURST`, `MASC_AGENT_RATE_LIMIT`, `MASC_AGENT_RATE_BURST`, `MASC_RATE_LIMIT_CLEANUP_INTERVAL_SEC` and `MASC_RATE_LIMIT_ENTRY_MAX_AGE_SEC` variables still come first. Without either, the values come from the runtime.toml this build carries and are unchanged. The config snapshot lists them under `transport`, and the `masc_config` category `rate_limiting` is gone (#57157, #57145).
+- The bucket table bound that was a constant is now `[transport] rate_limit_max_entries` (10000) and `rate_limit_full_entry_max_age_sec` (60): a new client address or agent that finds the table full first drops the buckets unused for that many seconds, then the one unused longest. No variable sets these two (#57157, #57145).
+- The server no longer writes the old credential store under `.masc/auth/`. Boot does not prepare an Admin credential, an internal Keeper token or per-Keeper credentials, and a damaged Admin credential no longer stops the boot. The daily maintenance pass no longer prunes the store, and purge no longer deletes its files. Files already on disk stay and are not read (#57167).
+- SSE registration takes the credential the gate admitted and checks only the session it names. It no longer reads the bearer or internal token, so it no longer looks anything up in the old credential store (#57180).
+
+### Removed
+
+- `Runtime_account_access.host_access`, `Typesafeai_config.is_enabled` and `Typesafeai_config.is_board_attention_enabled`. `Runtime_account_access.authorize_host` is now `authorize_host_without_request`. Only calls that do not know who asks use it: the full replacement catalog, and official client runs that do not carry who started them (fusion panelists and their web search, image reads, exact lane slots). A multi-account server still refuses them. Every other caller uses `authorize_host_for` with its request (#57163).
+- `/health` drops the `internal_mcp_auth` section and `Server-Timing` drops `health_internal_auth`: the internal Keeper token they reported is refused by the gate and sent by nothing. The metrics `masc_auth_credential_token_duplicate_total`, `masc_auth_credential_token_rotated_total` and `masc_startup_internal_keeper_token_sync_total` are gone with their producers (#57167).
+
+### Fixed
+
+- Keeper memory search ranks the original claims when its derived SQLite cache cannot be read (#57094).
+- Keeper memory search keeps matching terms and reports incomplete results when full-text ranking is unavailable (#57095).
+- `masc-trace`가 날짜별 실행 영수증과 도구 호출을 기록 순서대로 읽고, 불완전한 조회를 표시합니다 (#57101).
+- `masc-trace`가 교체된 실행 기록까지 조회해 이전 턴의 종료 이벤트를 복원합니다 (#57102).
+- 대시보드의 턴 추적이 같은 트레이스의 다른 턴이나 같은 번호를 쓴 다른 트레이스의 영수증을 제외합니다 (#57110).
+- Dashboard의 선택한 턴과 TUI의 턴 흐름에서 보관된 실행 기록을 앞뒤로 넘길 수 있습니다. 보관 파일이 교체되면 최신 기록으로 다시 시작합니다 (#57111).
+- A microVM or remote_ssh Keeper's tree now shows in the TUI Code view and
+  the Dashboard: with `keeper=`, `/api/v1/workspace/tree`, `children` and
+  `file` read the Keeper's sandbox instead of the empty host playground, and
+  a stopped guest answers 503 rather than an empty tree. A symlink in that
+  tree that reaches a secret name (`.git`, `.env`, `.ssh`, credentials) is
+  refused as on the host. Routes that still read only a host tree answer 501
+  `workspace_tree_in_sandbox`, a save to such a Keeper is refused, and the
+  IDE LSP proxy refuses its connection (#57150).
+- A registered Operator Keeper speaks and transcribes with the voice key of the host again in a multi-account server; a person's Keeper is still refused, and the admin voice routes and `masc voice-*` ask as the operator (#57152).
+- In a multi-account server, a registered Operator Keeper can use the host keys for the Files API (`masc_file_*`), keyed web search providers and the SystemOne cloud backend again. A person's Keeper is still refused. A web search answer cached for one caller is no longer served to a caller with different access to the host keys (#57158).
+- `masc_status` no longer tells a caller its lifecycle actions are credential-blocked. It looked the caller up in the old credential store, where no person, PAT or Service has a file, though the gate had already admitted the caller (#57159).
+- The Keeper fleet scan treats a task held by a person or a Service the authorization log knows as client work, shown as an advisory row, instead of a blocker that degraded the fleet. When the log cannot be read, the scan reports an `authorization log` error and counts such owners neither way (#57159).
+- In a multi-account server, operator work on host accounts runs again. This covers the provider usage read of Antigravity and Muse, the Antigravity capability probe, a host client sign-in started by the operator, and the TypeSafe AI health and readiness views. A person's sign-in to a host client is still refused (#57163).
+- The refusal of a host account no longer says that a multi-account server shares no account of its host. It says that the host shares the account only with a call of its operator (#57163).
+
+### Internal
+
+- `Runtime_account_access.Operator_keeper_turn` names its Runtime as an option: `None` is a tool of the turn that asks for a host client and runs on no Runtime (#57151).
+- The host-side project root walk (`Lsp_project_root`) and
+  `Lsp_reference_index.check`, called only by tests since the operator's
+  language server questions moved into the sandbox, are removed. Their root
+  rules are now tested on the sandbox walk (#57162).
+- Fixed the type error in `test/test_keeper_code_query_in_sandbox.ml` that failed `dune build @check` on `main` after #57162 and #57165 merged 22 minutes apart: the root walk test now passes its question to `Keeper_lsp_sandbox_document.read` as an option. (#57192)
+
 ## [0.83.31] - 2026-12-04
 
 ### Added

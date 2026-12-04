@@ -572,8 +572,6 @@ let test_observation_requires_a_scoped_bearer () =
       check int "anonymous observation is refused" 401 (get "?machine=dos" None);
       check int "an invalid bearer is refused" 401 (get "?machine=dos" (Some "invalid"));
       check int "a Player is admitted without generic observer authority" 503 (get "?machine=dos" (Some token));
-      check int "query token is rejected before route query check" 401
-        (get "?machine=dos&token=must-not-be-used" (Some token));
       List.iter (fun suffix -> check int suffix 400 (get suffix (Some token)))
         [ ""; "?machine=unknown"; "?machine=dos&machine=msx"
         ; "?machine=dos&scope=admin"

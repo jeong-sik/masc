@@ -1,32 +1,51 @@
 (** Who sits at the shared machine: the names a player can hand the
-    controller to. *)
+    controller to, and whether a name still sits there. Seats come from the
+    authorization log the server published. *)
 
 val keeper_names : Workspace.config -> (string list, string) result
 (** The persisted fleet and the keepers declared in TOML that have not booted
     yet, sorted and deduplicated. A fleet that does not list is an [Error],
     not an empty fleet. *)
 
-val participants :
-  base_path:string -> keepers:string list -> now:float ->
-  (string list, Masc_domain.masc_error) result
-(** [keepers] plus unexpired operator ([Admin]) and invite ([Player])
-    credentials, sorted and deduplicated. [Worker]
-    credentials are agents' MCP clients, not seats at the machine. Credentials
-    come from current named authority; explicitly departed credential
-    generations are excluded. Only role/expiry-eligible credentials have their
-    participation read, including credentials matching independently listed
-    Keepers. Unavailable eligible participation or credential storage
-    returns [Error]. *)
+(** Whether a seated person can use the browser play page: an Admin or a
+    Player can, a Member cannot. *)
+type account_participation = Browser_seat | No_browser_seat
 
-val hand_to : Workspace.config -> now:float -> (string list, string) result
+type account_presence =
+  | Not_multi_account  (** No multi-account access is published. *)
+  | Account_zone_uncertain of string  (** The authorization log cannot be read. *)
+  | Account_holder_present of account_participation
+      (** An active person under its User_id, or an invited player with an
+          active Player credential under its player name. *)
+  | Account_holder_expired
+      (** An invited player whose open Player credentials have all expired. *)
+  | Account_holder_absent  (** Neither a person nor an invited player. *)
+
+val account_presence : string -> account_presence
+(** What the authorization log says about a seat name. Revoked people and
+    credentials are absent. *)
+
+val next_seat_expiry : unit -> (float option, string) result
+(** The earliest time, in seconds, at which an active Player credential
+    expires; [None] when none will. [Ok None] when no multi-account access is
+    published; [Error] when the authorization log cannot be read. *)
+
+val participants :
+  base_path:string -> keepers:string list -> (string list, string) result
+(** [keepers] plus every active person (by User_id) and the player of every
+    active Player credential, sorted and deduplicated. A seat whose browser
+    session explicitly departed is left out, as is a Keeper of the same name.
+    An unreadable authorization log or participation record is an [Error]. *)
+
+val hand_to : Workspace.config -> (string list, string) result
 (** The names a pass may hand the controller to: {!participants} over
-    {!keeper_names}. [Error] when the fleet or the credentials do not list,
-    since then nobody can say who sits at the machine. The play page lists these names and
-    [masc_dos_pass] accepts only them. *)
+    {!keeper_names}. [Error] when the fleet or the seats do not list, since
+    then nobody can say who sits at the machine. The play page lists these
+    names and [masc_dos_pass] accepts only them. *)
 
 val hand_to_in_transaction :
-  transaction:Auth.credential_transaction -> Workspace.config -> now:float ->
+  transaction:Auth.credential_transaction -> Workspace.config ->
   (string list, string) result
-(** The same participant projection as {!hand_to}, without a second Auth
+(** The same participant projection as {!hand_to}, without a second
     admission. [transaction] must belong to [config]'s workspace. The caller
     keeps it through the actual controller handoff. *)

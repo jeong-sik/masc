@@ -25,7 +25,7 @@ let mediation ~config ~principal ~participation ~arguments ~handoff ~release_con
             | Ok observed_holder ->
                 let release = match observed_holder with
                   | Some holder when not (String.equal holder who) ->
-                      Authority.holder_left ~transaction ~config ~now:(Time_compat.now ()) holder
+                      Authority.holder_left ~transaction ~config holder
                   | Some _ | None -> None in
                 match target with
                 | Error message -> Error (refusal (Authority.Refused message))

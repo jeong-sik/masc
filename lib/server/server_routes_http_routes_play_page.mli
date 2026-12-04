@@ -82,12 +82,12 @@ val seat_path : string
 
 val participants_path : string
 (** [GET /api/v1/play/participants] needs [CanPlayMachine] from a bearer and
-    answers [{participants}]: every connected keeper, operator and unexpired
-    invite ({!Play_seat.hand_to}), the names [pass] accepts. It reads every
-    credential and each one's participation, so it is not part of the seat
-    poll; the page reads it when it opens and when a player opens the handoff
-    selector. A fleet that does not list answers
-    [503 {code: "keepers_unreadable"}]. *)
+    answers [{participants}]: every connected keeper, active person and
+    invited player with an active credential ({!Play_seat.hand_to}), the
+    names [pass] accepts. It reads every seat and each one's participation,
+    so it is not part of the seat poll; the page reads it when it opens and
+    when a player opens the handoff selector. A fleet or authorization log
+    that does not list answers [503 {code: "keepers_unreadable"}]. *)
 
 val session_path : string
 (** [POST /api/v1/play/session] with exactly [{connected: boolean}]. False

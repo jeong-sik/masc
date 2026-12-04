@@ -1568,7 +1568,7 @@ let nullable_json = function None -> `Null | Some value -> `String value
    credential expiry and play participation under the caller's credential
    transaction but releases nothing; the next actual move rechecks departure
    through its own host admission. *)
-let controller_json ~transaction ~config ~now = function
+let controller_json ~transaction ~config = function
   | Seat_no_machine ->
       [ "machine", `Bool false; "controller", `Null
       ; "controller_recoverable", `Bool false; "saves_name", `Null ]
@@ -1576,7 +1576,7 @@ let controller_json ~transaction ~config ~now = function
       let recoverable = match controller with
         | None -> false
         | Some holder ->
-          Option.is_some (Keeper_machine_controller_authority.holder_left ~transaction ~config ~now holder) in
+          Option.is_some (Keeper_machine_controller_authority.holder_left ~transaction ~config holder) in
       [ "machine", `Bool true; "controller", nullable_json controller
       ; "controller_recoverable", `Bool recoverable; "saves_name", nullable_json saves_name ]
 
@@ -1585,15 +1585,14 @@ let refuse code message =
 
 (* Every guest page reads the seat every few seconds and again on each
    machine activity, so it reads only the caller's participation and the
-   observed holder. The handoff roster reads every credential and each
-   one's participation; it has its own route, read when a page opens and
-   when a player opens the handoff selector. *)
+   observed holder. The handoff roster reads every seat and each one's
+   participation; it has its own route, read when a page opens and when a
+   player opens the handoff selector. *)
 let seat_response ~config ~name =
   match seat_observation ~config with
   | Error detail -> refuse Server_refusal.Code.(Play Machine_unavailable) detail
   | Ok observation ->
     let snapshot = Auth.with_credential_transaction config.Workspace.base_path (fun transaction ->
-      let now = Time_compat.now () in
       let open Result.Syntax in
       let* participation =
         match Server_auth_context.current () with
@@ -1604,7 +1603,7 @@ let seat_response ~config ~name =
            | Masc_domain.Worker -> Ok Play_participation.Connected)
         | None -> Play_participation.current ~transaction ~base_path:config.base_path ~name
       in
-      Ok (participation, controller_json ~transaction ~config ~now observation))
+      Ok (participation, controller_json ~transaction ~config observation))
       |> Result.map_error Masc_domain.masc_error_to_string |> Result.join in
     (match snapshot with
      | Error detail ->
@@ -1616,7 +1615,7 @@ let seat_response ~config ~name =
             @ [ ("connected", `Bool (participation = Play_participation.Connected)) ]))
 
 let participants_response ~config =
-  match Play_seat.hand_to config ~now:(Time_compat.now ()) with
+  match Play_seat.hand_to config with
   | Error detail -> refuse Server_refusal.Code.(Play Keepers_unreadable) detail
   | Ok participants ->
     `OK, `Assoc [ ("participants", `List (List.map (fun p -> `String p) participants)) ]

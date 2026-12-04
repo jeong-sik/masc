@@ -118,7 +118,27 @@ related: []
 
 ### 3.5 옛 credential 명부를 authz 상태로 옮긴다
 
-(조사 결과를 반영해 채운다.)
+옛 저장소는 `.masc/auth/` 의 credential 파일, token 파일, 그 transaction 과 색인이다. 이제 아무도 이 저장소로 인증하지 않는다. 입구는 legacy bearer 를 받지 않는다. 그래도 아래 자리는 여전히 이 저장소를 읽거나 쓴다. 부팅이 읽는 `config.json` 은 옛 저장소가 아니라서 남긴다.
+
+| 자리 | 지금 하는 일 | 옮길 곳 |
+|---|---|---|
+| Play 명부(`Play_seat.hand_to`) | 옛 Admin·Player credential 이름을 넘겨받을 사람으로 센다 | Keeper, 활성 사람(User_id), 활성 Player credential 의 손님 |
+| DOS 보유자 이탈·호출자 참여 | 저장소에 credential 파일이 있으면 그것으로 판정한다 | 권한 기록의 사람·Player credential |
+| Play SSE 좌석 만료 | 옛 credential 의 만료 시각으로 깬다 | 활성 Player credential 의 가장 이른 만료 |
+| `masc_status` 의 credential 줄 | PAT·사람 호출자를 credential-blocked 로 보고한다 | 지운다. 입구가 이미 받아들였다 |
+| fleet scan, 대시보드 purge | 저장소 파일로 외부 클라이언트를 가르고 지운다 | 권한 기록 또는 지움 |
+| `/health` 의 `internal_mcp_auth`, 부팅의 credential 쓰기·감사·prune | 내부 Keeper token 과 Admin credential 을 만든다 | 지운다 |
+| `Server_auth` 의 `None` 갈래, `sse.ml` 의 token 읽기, 옛 `Play_invite` 함수 | 입구가 bearer 를 받지 않아 닿지 않는다 | 지운다 |
+
+결정:
+
+- 넘겨받을 사람 명부에는 Keeper, 활성 사람, 활성 Player credential 의 손님이 든다. 사람은 User_id 로 보인다. 권한 기록에는 표시 이름이 없다. Member 도 사람이라 든다(사용자 결정 2026-12-04). 브라우저 좌석에서 나간 이름은 지금처럼 다시 들어올 때까지 빠진다.
+- 보유자 이탈은 #56848 의 판정을 따른다. 활성 사람과 활성 Player credential 은 컨트롤러를 지킨다. 열려 있지만 모두 만료된 Player credential 은 `Credential_expired` 다. 권한 기록이 모르는 이름은 `No_credential` 이다. 기록을 읽을 수 없으면 보유자를 지킨다.
+- 브라우저에서 나간 좌석은 MCP 로도 기계를 움직이지 못한다. 어느 길로 오든 같은 참여 기록을 읽는다.
+- 지운 운영자 Keeper 의 엔진 이름 예약은 이 일의 범위 밖이다. 권한 기록에 예약을 푸는 기록이 없다.
+- 디스크에 남은 옛 파일은 지우지 않는다. 읽는 코드가 없어진다는 것을 CHANGELOG 에 적는다.
+
+PR 순서는 C1(Play 명부·보유자·좌석 만료) → C2(닿지 않는 Play 경로) → C7(Play 좌석 잠금)이 한 줄이다. C3(status·fleet·purge), C4(부팅 쓰기·`/health`), C5(`Server_auth` 의 `None` 갈래), C6(SSE)은 따로 간다. C8 은 fixture 를 옮긴 뒤 저장소 모듈과 그 시험을 지운다. C9 는 남은 타입·스크립트·문서를 정리한다. C8 에서 `config.json` 의 `workspace_secret_hash`·`token_expiry_hours` 를 어떻게 할지 묻는다. 디코더가 모르는 필드를 거절하기 때문이다.
 
 ### 3.6 문서
 

@@ -5,9 +5,9 @@
 open Alcotest
 
 let seats ~base_path =
-  match Masc.Play_seat.participants ~base_path ~keepers:[] ~now:(Time_compat.now ()) with
+  match Masc.Play_seat.participants ~base_path ~keepers:[] with
   | Ok names -> names
-  | Error error -> fail (Masc_domain.masc_error_to_string error)
+  | Error detail -> fail detail
 
 let remove_tree path =
   let rec go path =
@@ -130,11 +130,6 @@ let message_of response =
   | `Assoc fields ->
     (match List.assoc_opt "message" fields with Some (`String m) -> m | _ -> "")
   | _ -> ""
-
-let token_for base_path ~agent_name ~role =
-  match Auth.create_token base_path ~agent_name ~role with
-  | Ok (token, _) -> token
-  | Error err -> failf "create_token failed: %s" (Masc_domain.masc_error_to_string err)
 
 (* Waits for a key, then exits: every press runs until it is ready again. *)
 let hello_com = "\xb4\x09\xba\x11\x01\xcd\x21\xb4\x00\xcd\x16\x09\xc0\x74\xf8\xcd\x20HI$"
@@ -290,12 +285,10 @@ let test_a_person_plays_in_turn () =
         Masc_test_rbac_fixture.player_credential_headers
           (Masc_test_rbac_fixture.issue_player_credential fx ~player_name:"minsu")
       in
-      (* Play_seat and Keeper_machine_controller_authority still read the seat
-         roster from the Auth credential store (same dual fixture as test_play_page). *)
+      (* [create_state] turns workspace auth off; the controller checks seats
+         only with it on. *)
       Auth.save_auth_config base_path
         { Masc_domain.default_auth_config with enabled = true; require_token = true };
-      let _operator_seat = token_for base_path ~agent_name:operator_actor ~role:Masc_domain.Admin in
-      let _player_seat = token_for base_path ~agent_name:"minsu" ~role:Masc_domain.Player in
       let post ?(headers = []) target body = dispatch ~state ~target ~headers ~body () in
       let dir = Filename.temp_dir "dos-input-machine-" "" in
       Fun.protect
@@ -360,8 +353,10 @@ let test_a_person_plays_in_turn () =
             (status_of (post ~headers:operator "/api/v1/dos/step" {|{"steps":1}|}));
           check int "host does not fall back to the process-local machine" before_detach (change_count ()))))
 
-let test_expired_credential_releases_controller_on_next_move role () =
-  with_dir "dos-expired-credential-" (fun base_path ->
+(* A machine loaded by the operator, with [holder_headers] for "minsu" and
+   the clock the authorization log reads. *)
+let with_loaded_machine ~prefix ~role f =
+  with_dir prefix (fun base_path ->
     let clock_ms = ref Masc_test_rbac_fixture.default_now_ms in
     let state = Masc.Mcp_server.For_testing.create_state ~base_path in
     with_worker ~now_ms:(fun () -> !clock_ms) ~base_path (fun ~fx ~detach ->
@@ -370,22 +365,20 @@ let test_expired_credential_releases_controller_on_next_move role () =
         Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
       in
       let holder_headers =
-        issue_expiring_holder_headers
-          fx
-          ~role
-          ~name:"minsu"
+        issue_expiring_holder_headers fx ~role ~name:"minsu"
           ~expires_at_ms:(!clock_ms + (60 * 60 * 1000))
       in
       Auth.save_auth_config base_path
         { Masc_domain.default_auth_config with enabled = true; require_token = true };
-      let _operator_seat = token_for base_path ~agent_name:operator_actor ~role:Masc_domain.Admin in
-      let _holder_seat =
-        match Auth.create_token_expiring_in base_path ~agent_name:"minsu" ~role ~hours:1 with
-        | Ok (token, _) -> token
+      let post ~headers target body = dispatch ~state ~target ~headers ~body () in
+      let holder_left () =
+        match Auth.with_credential_transaction base_path (fun transaction ->
+          Masc.Keeper_machine_controller_authority.holder_left ~transaction
+            ~config:(Masc.Mcp_server.workspace_config state) "minsu") with
+        | Ok departure -> departure
         | Error error -> fail (Masc_domain.masc_error_to_string error)
       in
-      let post ~headers target body = dispatch ~state ~target ~headers ~body () in
-      let dir = Filename.temp_dir "dos-expired-machine-" "" in
+      let dir = Filename.temp_dir "dos-expiry-machine-" "" in
       Fun.protect
         ~finally:(fun () ->
           Dos_lane.install_activity_observer None;
@@ -399,80 +392,69 @@ let test_expired_credential_releases_controller_on_next_move role () =
                ~saves_dir:(Filename.concat dir "saves")
                ~checkpoint_dir:(Filename.concat dir "checkpoints") ~previous_autosave:Dos_lane.Keep_previous_autosave ~program_name:"game.com"
                ~program_bytes:hello_com ~files:[] ~announce:ignore);
-          (match role with
-           | Masc_domain.Admin | Masc_domain.Player ->
-             check int "the operator passes to a valid credential holder" 200
-               (status_of (post ~headers:operator "/api/v1/dos/pass" {|{"to":"minsu"}|}))
-           | Masc_domain.Worker ->
-             check bool "a live Worker is not a handoff target" false
-               (List.mem "minsu" (seats ~base_path));
-             check int "the operator frees the controller" 200
-               (status_of (post ~headers:operator "/api/v1/dos/pass" {|{}|}));
-             check (option string) "the controller is free" None (controller ());
-             check int "a live Worker takes the free controller through a move" 200
-               (status_of (post ~headers:holder_headers "/api/v1/dos/step" {|{"steps":1,"until_ready":false}|})));
+          check int "the operator passes to minsu" 200
+            (status_of (post ~headers:operator "/api/v1/dos/pass" {|{"to":"minsu"}|}));
+          check int "minsu moves on its turn" 200
+            (status_of (post ~headers:holder_headers "/api/v1/dos/step" {|{"steps":1,"until_ready":false}|}));
           check int "the valid holder still owns the controller" 400
             (status_of
                (post ~headers:operator "/api/v1/dos/pass" (Printf.sprintf {|{"to":%S}|} operator_actor)));
           check (option string) "the valid holder keeps its turn" (Some "minsu") (controller ());
-          let credential =
-            match Auth.load_credential base_path "minsu" with
-            | Some credential -> credential
-            | None -> fail "the holder credential disappeared"
-          in
-          let expiry = "2030-01-01T00:00:00Z" in
-          Auth.save_credential base_path { credential with expires_at = Some expiry };
-          let expiry_second =
-            match Time_codec.parse_rfc3339_opt expiry with
-            | Some at -> at
-            | None -> fail "the fixed expiry did not parse"
-          in
-          let holder_left ~now =
-            match Auth.with_credential_transaction base_path (fun transaction ->
-              Masc.Keeper_machine_controller_authority.holder_left ~transaction
-                ~config:(Masc.Mcp_server.workspace_config state) ~now "minsu") with
-            | Ok departure -> departure
-            | Error error -> fail (Masc_domain.masc_error_to_string error)
-          in
-          check bool "the holder is still eligible during its expiry second" true
-            (Option.is_none (holder_left ~now:(expiry_second +. 0.5)));
-          check bool "the holder has left once that second ends" true
-            (match holder_left ~now:(expiry_second +. 1.) with
-             | Some Machine_controller_contract.Credential_expired -> true
-             | Some (Machine_controller_contract.Keeper_stopped | Machine_controller_contract.No_credential
-                    | Machine_controller_contract.Participant_departed)
-             | None -> false);
-          Auth.save_credential base_path
-            { credential with expires_at = Some "2000-01-01T00:00:00Z" };
+          check bool "the holder has not left" true (Option.is_none (holder_left ()));
           clock_ms := !clock_ms + (2 * 60 * 60 * 1000);
           check int "the router rejects the expired bearer" 401
             (status_of (post ~headers:holder_headers "/api/v1/dos/step" {|{"steps":1,"until_ready":false}|}));
-          check bool "the expired credential is absent from handoff targets" false
-            (List.mem "minsu" (seats ~base_path));
-          check int "a stale handoff to the expired holder is refused" 400
-            (status_of (post ~headers:operator "/api/v1/dos/pass" {|{"to":"minsu"}|}));
-          check (option string) "refusing the stale target leaves ownership unchanged"
-            (Some "minsu") (controller ());
-          check int "the operator moves after expiry without a manual revoke" 200
-            (status_of
-               (post ~headers:operator "/api/v1/dos/pass" (Printf.sprintf {|{"to":%S}|} operator_actor)));
-          check (option string) "the operator now holds the controller" (Some operator_actor) (controller ());
-          check bool "the expired turn was released in the lane ledger" true
-            (List.exists
-               (fun entry ->
-                 String.equal entry.Machine_action_feed.who "minsu"
-                 && String.equal entry.Machine_action_feed.action "released (idle)")
-               (Dos_lane.recent_activity ()));
+          f ~base_path ~operator ~operator_actor ~post ~holder_left;
           detach ())))
+
+let test_an_expired_invite_releases_its_turn_on_the_next_move () =
+  with_loaded_machine ~prefix:"dos-expired-invite-" ~role:Masc_domain.Player
+    (fun ~base_path ~operator ~operator_actor ~post ~holder_left ->
+      check bool "the invite has left once its credential expired" true
+        (match holder_left () with
+         | Some Machine_controller_contract.Credential_expired -> true
+         | Some (Machine_controller_contract.Keeper_stopped | Machine_controller_contract.No_credential
+                | Machine_controller_contract.Participant_departed)
+         | None -> false);
+      check bool "the expired invite is absent from handoff targets" false
+        (List.mem "minsu" (seats ~base_path));
+      check int "a stale handoff to the expired invite is refused" 400
+        (status_of (post ~headers:operator "/api/v1/dos/pass" {|{"to":"minsu"}|}));
+      check (option string) "refusing the stale target leaves ownership unchanged"
+        (Some "minsu") (controller ());
+      check int "the operator moves after expiry without a manual revoke" 200
+        (status_of
+           (post ~headers:operator "/api/v1/dos/pass" (Printf.sprintf {|{"to":%S}|} operator_actor)));
+      check (option string) "the operator now holds the controller" (Some operator_actor) (controller ());
+      check bool "the expired turn was released in the lane ledger" true
+        (List.exists
+           (fun entry ->
+             String.equal entry.Machine_action_feed.who "minsu"
+             && String.equal entry.Machine_action_feed.action "released (idle)")
+           (Dos_lane.recent_activity ())))
+
+(* A person does not expire with its PAT: an active person keeps the
+   controller until it is disabled or deleted (#56848). A Member is a seat a
+   pass can reach, as an Admin is. *)
+let test_a_person_keeps_its_turn_after_its_pat_expires role () =
+  with_loaded_machine ~prefix:"dos-person-turn-" ~role
+    (fun ~base_path ~operator ~operator_actor ~post ~holder_left ->
+      check bool "the person has not left" true (Option.is_none (holder_left ()));
+      check bool "the person is still a handoff target" true
+        (List.mem "minsu" (seats ~base_path));
+      check int "the operator cannot take the person's turn" 400
+        (status_of
+           (post ~headers:operator "/api/v1/dos/pass" (Printf.sprintf {|{"to":%S}|} operator_actor)));
+      check (option string) "the person keeps the controller" (Some "minsu") (controller ()))
 
 let () =
   run "dos-input-routes"
     [ ("routes",
        [ test_case "a person presses, types, steps and passes in turn" `Quick test_a_person_plays_in_turn
        ; test_case "an expired invite releases its turn on the next move" `Quick
-           (test_expired_credential_releases_controller_on_next_move Masc_domain.Player)
-       ; test_case "an expired operator releases its turn on the next move" `Quick
-           (test_expired_credential_releases_controller_on_next_move Masc_domain.Admin)
-       ; test_case "an expired Worker releases a controller taken by a direct move" `Quick
-           (test_expired_credential_releases_controller_on_next_move Masc_domain.Worker)
+           test_an_expired_invite_releases_its_turn_on_the_next_move
+       ; test_case "an Admin keeps its turn after its PAT expires" `Quick
+           (test_a_person_keeps_its_turn_after_its_pat_expires Masc_domain.Admin)
+       ; test_case "a Member keeps its turn after its PAT expires" `Quick
+           (test_a_person_keeps_its_turn_after_its_pat_expires Masc_domain.Worker)
        ]) ]

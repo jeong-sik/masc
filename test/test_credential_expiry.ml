@@ -7,7 +7,6 @@ let () = Mirage_crypto_rng_unix.use_default ()
 module Expiry = Types_auth.Credential_expiry
 module Inventory = Auth_token_inventory
 module Invite = Masc.Play_invite
-module Seat = Masc.Play_seat
 
 let expiry_second = 1893456000. (* 2030-01-01T00:00:00Z *)
 let canonical = "2030-01-01T00:00:00Z"
@@ -54,8 +53,6 @@ let test_representations_share_auth_and_prune_boundary () =
     check (result bool string) "the same in-memory representation remains seated" (Ok false)
       (Invite.expired ~now:(Time_compat.now ()) credential |> Result.map_error
         (fun (Expiry.Invalid_timestamp stamp) -> stamp));
-    check (list string) "the live credential remains a handoff target" [ "operator" ]
-      (auth_ok (Seat.participants ~base_path ~keepers:[] ~now:(Time_compat.now ())));
     check int "prune excludes the still authenticating bearer" 0
       (List.length (Inventory.expired ~now:(Time_compat.now ()) [ credential ]));
     Eio_mock.Clock.set_time clock (expiry_second +. 1.);
@@ -66,8 +63,6 @@ let test_representations_share_auth_and_prune_boundary () =
     check (result bool string) "the expired in-memory representation leaves the seat" (Ok true)
       (Invite.expired ~now:(Time_compat.now ()) credential |> Result.map_error
         (fun (Expiry.Invalid_timestamp stamp) -> stamp));
-    check (list string) "expired credentials are not handoff targets" []
-      (auth_ok (Seat.participants ~base_path ~keepers:[] ~now:(Time_compat.now ())));
     check int "prune includes it only after authentication ends" 1
       (List.length (Inventory.expired ~now:(Time_compat.now ()) [ credential ])))
     [ canonical
@@ -99,8 +94,6 @@ let test_malformed_expiry_denies_a_known_bearer () =
     (match Invite.expired ~now:(Time_compat.now ()) invalid with
      | Error (Expiry.Invalid_timestamp value) -> check string "Play preserves the parse error" stamp value
      | Ok _ -> fail "an unknown expiry is not an expired or live credential");
-    check (list string) "the invalid persisted credential is not seated" []
-      (auth_ok (Seat.participants ~base_path ~keepers:[] ~now:(Time_compat.now ())));
     (match Inventory.classify ~now:(Time_compat.now ()) invalid with
      | Inventory.Invalid_expiry value -> check string "inventory reports invalid explicitly" stamp value
      | Inventory.Never | Inventory.Valid_until _ | Inventory.Expired_at _ ->
@@ -108,18 +101,6 @@ let test_malformed_expiry_denies_a_known_bearer () =
     check int "automatic prune does not delete malformed evidence" 0
       (List.length (Inventory.expired ~now:(Time_compat.now ()) [ invalid ])))
     invalid_expiries
-
-let test_malformed_expiry_does_not_authorize_release () =
-  List.iter (fun stamp ->
-    with_workspace (fun base_path _ ->
-      let _, credential = auth_ok (Auth.create_token_without_expiry base_path
-        ~agent_name:"operator" ~role:Masc_domain.Admin) in
-      Auth.save_credential base_path {credential with expires_at=Some stamp};
-      let departure = auth_ok (Auth.with_credential_transaction base_path (fun transaction ->
-        Masc.Keeper_machine_controller_authority.holder_left ~transaction
-          ~config:(Masc.Workspace.default_config base_path) ~now:(Time_compat.now ()) "operator")) in
-      check bool "invalid expiry cannot authorize releasing the worker controller" true
-        (Option.is_none departure))) invalid_expiries
 
 let test_persisted_invalid_invite_reaches_diagnostic_projections () =
   List.iter (fun use_uuid ->
@@ -298,6 +279,4 @@ let () =
       ; test_case "offsets and fractions share the whole-second boundary" `Quick
           test_representations_share_auth_and_prune_boundary
       ; test_case "malformed expiry denies a known bearer" `Quick
-          test_malformed_expiry_denies_a_known_bearer
-      ; test_case "malformed expiry cannot authorize controller release" `Quick
-          test_malformed_expiry_does_not_authorize_release ] ]
+          test_malformed_expiry_denies_a_known_bearer ] ]

@@ -343,6 +343,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - Keeper GET 길. 이 길은 `Private_read` 로만 판정한다(`lib/server/server_routes_http_routes_keepers.ml:263`). 그래서 `CanAdmin` 표(`lib/server/server_dashboard_http_keeper_get_route.ml:124`)의 raw trace, 프롬프트 캡처, 도구 호출과 결과, 기억 기록도 풀에 열린다.
   - 셸 출력(`/api/v1/dashboard/execute-output/:keeper`, `lib/server/server_routes_http_routes_dashboard.ml:146`).
 - 도구 결과에 비밀값이 섞이면 풀 전체가 본다. 설정 주석, 사람 Keeper 스위치 설명, changelog 에 이것을 적는다.
+- Keeper composite 의 `secret_projection` 도 같은 판정을 따른다. 이 칸은 비밀값 없이 env 이름과 비밀 폴더·파일 mount 경로를 싣는다(`lib/keeper/keeper_secret_projection.ml:420`). 여러 Keeper 를 한 번에 싣는 fleet composite(`/api/v1/keepers/composite`)는 부른 사람이 `Private_read` 로 읽지 못하는 Keeper 의 이 칸을 뺀다. 운영자가 정했다(2026-12-04).
 
 #### 운영자 Keeper — 설치 설정
 
@@ -485,7 +486,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 | 2 | 보내는 곳이 모두 주제를 단다. 옛 보내기 함수와 옛 훅 타입을 지운다. 데이터셋 사건이 주제를 고른다 | `Sse.broadcast*` 를 부르는 41개 파일과 훅을 부르는 곳 | `test/test_server_login_http.ml` 의 Observer·Presence 세션 시험 |
 | 3 | 브리지가 주제로 거른다. 이름 목록, `event_keeper_name_of`, `Account_observers` 를 지운다 | `lib/sse.{ml,mli}`, 브리지, 사람 Keeper 미리보기 턴 | `check_sse` 표 |
 | 4 | 운영 보기는 운영자 Keeper 행에만 사적인 칸을 싣는다. 실행 화면 행은 싣지 않는다(D5) | `lib/operator/operator_view_private_fields.{ml,mli}`(새 파일), `lib/operator/operator_control_snapshot.ml`, `lib/operator/operator_control_snapshot_tool_audit.{ml,mli}`, `lib/dashboard/dashboard_execution_builders.ml` | `test/test_server_dashboard_operator_snapshot_flow.ml`(Admin 의 `/api/v1/operator` 와 SSE 로 내는 요약), `test/test_dashboard_continuity_briefs.ml`(실행 화면 행) |
-| 5 | 공유 풀 판정과 운영자 Keeper 설정. `check_keeper_access` 가 범위마다 풀을 본다. `[keeper_readers] operator_keepers` 를 runtime 설정과 같이 싣고 저장할 때 검사한다(D6) | `lib/server/server_auth_context.{ml,mli}`, `lib/auth_gate.mli`(`holds` 내보내기), `config/runtime.toml`, `lib/runtime/runtime.ml`(싣기와 저장 검사), 설정 모듈(새 파일) | `test/test_server_login_http.ml`(풀의 Member 와 `Read_state` 없는 PAT), 설정 시험(바이너리 값, 저장 검사) |
+| 5 | 공유 풀 판정과 운영자 Keeper 설정. `check_keeper_access` 가 범위마다 풀을 본다. fleet composite 가 행마다 `secret_projection` 을 같은 판정으로 거른다. `[keeper_readers] operator_keepers` 를 runtime 설정과 같이 싣고 저장할 때 검사한다(D6) | `lib/server/server_auth_context.{ml,mli}`, `lib/auth_gate.mli`(`holds` 내보내기), `config/runtime.toml`, `lib/runtime/runtime.ml`(싣기와 저장 검사), 설정 모듈(새 파일) | `test/test_server_login_http.ml`(풀의 Member 와 `Read_state` 없는 PAT), 설정 시험(바이너리 값, 저장 검사) |
 | 6 | 사람 Keeper 스위치. Keeper 기록의 `readers`, `Readers_set` 사건, 주인이 쓰는 HTTP·MCP·대시보드 길, 주인 상태 판정(D6) | `lib/auth/authz_keeper_event.{ml,mli}`, `lib/auth/authz_keeper_state.{ml,mli}`, `lib/auth/authz_keeper.{ml,mli}`, `lib/server/server_auth_context.ml`, `lib/auth_preview_keeper.ml`, `lib/server/server_person_mcp.ml`, 대시보드 개인 Keeper 화면 | 권한 로그 시험(주인만 쓴다), `test/test_server_login_http.ml`(넣고 빼기, 꺼진 주인) |
 
 - 층 2 의 세션 시험은 고치기 전 코드에서 먼저 돌린다. 실패한 hosted run 을 PR 본문에 적고 나서 고친다.

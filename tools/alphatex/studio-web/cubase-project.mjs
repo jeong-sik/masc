@@ -3,6 +3,15 @@ import { readArrangement } from './cubase-timeline.mjs'
 
 export { CubaseProjectError }
 
+// How opening a project is reported to the Music Lane: an outcome and its
+// reason, from whether every track was listed and everything placed on the
+// tracks was read.
+export function openedOutcome(project) {
+  if (!project.trackListComplete) return ['partial', 'partial_tracks']
+  if (!project.timelineComplete) return ['partial', 'partial_timeline']
+  return ['ok', 'inspected']
+}
+
 export function inspectCubaseProject(bytes, name) {
   if (!(bytes instanceof Uint8Array)) throw new TypeError('Expected Cubase project bytes')
   const input = new Reader(bytes)

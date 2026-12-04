@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { basename } from 'node:path'
-import { CubaseProjectError, inspectCubaseProject } from './studio-web/cubase-project.mjs'
+import { CubaseProjectError, inspectCubaseProject, openedOutcome } from './studio-web/cubase-project.mjs'
 import { studioCommand } from './studio-command.mjs'
 import { recordStudioDiagnostic } from './studio-diagnostics.mjs'
 
@@ -25,8 +25,7 @@ export async function readStudioCpr(projectRoot, path, signal) {
     await record(projectRoot, 'cpr_open', 'error', error instanceof CubaseProjectError ? error.code : 'unreadable_layout')
     throw error
   }
-  if (info.trackListComplete) await record(projectRoot, 'cpr_open', 'ok', 'inspected')
-  else await record(projectRoot, 'cpr_open', 'partial', 'partial_tracks')
+  await record(projectRoot, 'cpr_open', ...openedOutcome(info))
   return info
 }
 

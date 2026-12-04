@@ -32,7 +32,7 @@ REASONS = {
        for event in ARRANGEMENTS},
     "cpr_open": {
         "ok": {"inspected"},
-        "partial": {"partial_tracks"},
+        "partial": {"partial_tracks", "partial_timeline"},
         "error": {"invalid_container", "invalid_form", "missing_arrangement", "unreadable_layout", "read_failed"},
     },
     "note_drag": {"ok": {"draft_changed"}, "ignored": {"read_only", "unchanged"}, "error": {"invalid_edit"}},

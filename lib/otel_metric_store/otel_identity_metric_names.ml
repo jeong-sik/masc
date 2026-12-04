@@ -9,14 +9,6 @@ let metric_auth_strict_unknown_tool_denials =
   Otel_metric_store_core.declare_counter "masc_auth_strict_unknown_tool_denials_total"
 ;;
 
-let metric_auth_credential_token_duplicate =
-  Otel_metric_store_core.declare_counter "masc_auth_credential_token_duplicate_total"
-;;
-
-let metric_auth_credential_token_rotated =
-  Otel_metric_store_core.declare_counter "masc_auth_credential_token_rotated_total"
-;;
-
 let metric_auth_credential_ambiguous_lookup =
   Otel_metric_store_core.declare_counter "masc_auth_credential_ambiguous_lookup_total"
 ;;
@@ -39,8 +31,4 @@ let metric_auth_credential_unreadable_index_miss =
 
 let metric_silent_dashboard_actor_fallback =
   Otel_metric_store_core.declare_counter "masc_silent_dashboard_actor_fallback_total"
-;;
-
-let metric_startup_internal_keeper_token_sync =
-  Otel_metric_store_core.declare_counter "masc_startup_internal_keeper_token_sync_total"
 ;;

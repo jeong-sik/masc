@@ -81,7 +81,7 @@ val operator_summary :
     response carries comes from the probe pass; the value judged here is the
     snapshot's. The two can disagree, and #34893 is where that belongs.
 
-    Three sections carry a grade and are outside the rollup entirely, because
-    only the probe pass computes them: [internal_mcp_auth],
-    [dashboard_surface], [schedule_runner]. Moving the rollup or moving those
+    Two sections carry a grade and are outside the rollup entirely, because
+    only the probe pass computes them: [dashboard_surface],
+    [schedule_runner]. Moving the rollup or moving those
     sections is the open decision in #34893; nothing here can reach them. *)

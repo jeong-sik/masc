@@ -159,6 +159,15 @@ let identify_failures () =
   Alcotest.(check string) "still asking the new server" "identifying" (state t)
 
 let reply ?(connection = mine) keeper reply = Worker.Chat_reply { connection; keeper; reply }
+let asked_history kind commands =
+  match List.filter_map (function
+    | Worker.Chat { request = Read_history read; connection; keeper } when read.page_kind = kind ->
+      Some (fun page -> reply ~connection keeper (History { read; page }))
+    | Chat { request = Read_history _ | Send _ | Run _; _ }
+    | Load_settings | Connect _ | Identify _ | Load_records _ | Read_roster _ | Quit -> None) commands with
+  | [ answer ] -> answer
+  | _ -> Alcotest.fail "expected exactly one request for this history page"
+
 let event ?connection keeper request_id event = reply ?connection keeper (Chat_screen.Event { request_id; event })
 let send t keeper text = A.act t keeper (fun chat -> Chat_screen.send (Chat_screen.edit_draft chat text))
 
@@ -202,7 +211,7 @@ let ended_while_disconnected () =
     Keeper_chat_wire_j.keeper_chat_history_page_of_string
       {|{"schema":"masc.keeper_chat_history.page.v2","messages":[],"has_more":false,"next_cursor":null}|}
   in
-  let t, _ = A.answer t (reply "imp" (History { read = After_end; page = Ok page })) in
+  let t, _ = A.answer t (asked_history After_end flushed (Ok page)) in
   Alcotest.(check string) "idle again" "idle" (activity t "imp");
   check "and it sends" [ "send imp" ] (send t "imp" "next")
 
@@ -294,8 +303,8 @@ let token_refused_once () =
   let t = streaming (connected ()) "imp" "op-1" in
   let t, _ = A.answer t (event "imp" "op-1" (Sign_in (Replay_after_lookup Chat_operation.nothing_shown))) in
   Alcotest.(check bool) "back to the form" true (is_form t);
-  let t, _ = connect_as t "u-1" in
-  let t, _ = A.answer t (reply "imp" (History { read = Latest; page = Error (No_answer Chat_operation.Went_quiet) })) in
+  let t, commands = connect_as t "u-1" in
+  let t, _ = A.answer t (asked_history Latest commands (Error (No_answer Chat_operation.Went_quiet))) in
   Alcotest.(check bool) "a later reply does not send it back" false (is_form t)
 
 let roster_refused () =
@@ -331,7 +340,7 @@ let session_refused_signs_in_again () =
   Alcotest.(check string) "signs in again, not the form" "identifying" (state t);
   Alcotest.(check (list string)) "asks the worker" [ "identify" ] (command_names again);
   let t, read = A.answer t (Identified { settings = workspace; result = Ok second }) in
-  Alcotest.(check (list string)) "the same scope reads its records again" [ "roster"; "load records" ] (command_names read);
+  Alcotest.(check (list string)) "the same scope resumes the pending page and reads its records" [ "roster"; "history imp"; "load records" ] (command_names read);
   let t, resumed = A.answer t (records second.scope [ { (record "imp" "op-1") with accepted = false } ]) in
   Alcotest.(check (list string)) "the stopped run resumes" [ "run imp op-1" ] (command_names resumed);
   Alcotest.(check (list string)) "with the new session" [ "c-2" ] (chat_tokens resumed);
@@ -407,10 +416,10 @@ let saved_remote_workspace () =
   Alcotest.(check (option string)) "with the saved address" (Some "http://masc.example:8935/") (form_address t)
 
 let history_refused_signs_in_again () =
-  let verify read t =
-    let first = session "c-1" and second = session "c-2" in
+  let verify read (t, issued) =
+    let second = session "c-2" in
     let t, commands =
-      A.answer t (reply ~connection:first "imp" (History { read; page = Error Token_refused }))
+      A.answer t (asked_history read issued (Error Token_refused))
     in
     Alcotest.(check (list string)) "only re-identifies with the stale credential" ["identify"] (command_names commands);
     let t, commands = A.answer t (Identified { settings = workspace; result = Ok second }) in
@@ -419,7 +428,7 @@ let history_refused_signs_in_again () =
     let paired =
       List.exists (function
         | Worker.Chat { request = Read_history retried; connection; _ } ->
-          retried = read && Http_exchange.same connection.server second.server
+          retried.page_kind = read && Http_exchange.same connection.server second.server
         | Chat { request = Send _ | Run _; _ }
         | Load_settings | Connect _ | Identify _ | Load_records _ | Read_roster _ | Quit -> false) commands
     in
@@ -428,17 +437,15 @@ let history_refused_signs_in_again () =
       Keeper_chat_wire_j.keeper_chat_history_page_of_string
         {|{"schema":"masc.keeper_chat_history.page.v2","messages":[],"has_more":false,"next_cursor":null}|}
     in
-    let t, _ = A.answer t (reply ~connection:second "imp" (History { read; page = Ok page })) in
+    let t, _ = A.answer t (asked_history read commands (Ok page)) in
     Alcotest.(check bool) "recovered history clears its notice" true
       (Option.exists (fun (chat : Chat_screen.t) -> chat.notice = None && chat.activity = Idle) (A.chat t "imp"))
   in
   let initial, _ = A.start () in
   let connected = signed_in initial "c-1" in
-  let opened, _ = A.select connected "imp" in
-  verify Latest opened;
+  verify Latest (A.select connected "imp");
   let streaming = streaming connected "imp" "op-1" in
-  let after_end, _ = A.answer streaming (event ~connection:(session "c-1") "imp" "op-1" (Ended Finished)) in
-  verify After_end after_end
+  verify After_end (A.answer streaming (event ~connection:(session "c-1") "imp" "op-1" (Ended Finished)))
 
 (* Review P2 (#56877): a sign-in refusal for an earlier page that a newer
    page made stale neither signs in again nor drops the connection, and the
@@ -450,21 +457,59 @@ let stale_earlier_refusal_keeps_the_session () =
       (Printf.sprintf {|{"schema":"masc.keeper_chat_history.page.v2","messages":[],"has_more":%b,"next_cursor":"%s"}|}
          more cursor)
   in
-  let latest cursor = reply ~connection:first "imp" (History { read = Latest; page = Ok (page ~more:true cursor) }) in
+  let latest commands cursor = asked_history Latest commands (Ok (page ~more:true cursor)) in
   let initial, _ = A.start () in
   let t = signed_in initial "c-1" in
-  let t, _ = A.select t "imp" in
-  let t, _ = A.answer t (latest "c1") in
+  let t, opened = A.select t "imp" in
+  let t, _ = A.answer t (latest opened "c1") in
   let t, earlier = A.act t "imp" Chat_screen.load_earlier in
   Alcotest.(check (list string)) "asks for the earlier page" [ "history imp" ] (command_names earlier);
-  let t, _ = A.answer t (latest "c2") in
+  let t = streaming t "imp" "op-1" in
+  let t, refresh = A.answer t (event ~connection:first "imp" "op-1" Reload_history) in
+  let t, _ = A.answer t (latest refresh "c2") in
   let t, commands =
-    A.answer t (reply ~connection:first "imp" (History { read = Earlier "c1"; page = Error Token_refused }))
+    A.answer t (asked_history (Earlier "c1") earlier (Error Token_refused))
   in
   Alcotest.(check (list string)) "the stale refusal asks nothing" [] (command_names commands);
   Alcotest.(check string) "the session stays connected" "connected" (state t);
   Alcotest.(check bool) "the earlier button is back" true
     (Option.exists Chat_screen.can_load_earlier (A.chat t "imp"))
+
+(* A roster refusal renews the connection while the initial page is in flight.
+   Exercise both a fresh cookie and a re-identification with identical credentials. *)
+let late_history_after_reconnect renewed_cookie () =
+  let original = session "c-1" and renewed = session renewed_cookie in
+  let page id cursor =
+    Keeper_chat_wire_j.keeper_chat_history_page_of_string (Printf.sprintf
+      {|{"schema":"masc.keeper_chat_history.page.v2","messages":[{"id":%S,"role":"assistant","content":"reply","ts":1.0}],"has_more":true,"next_cursor":%S}|}
+      id cursor)
+  in
+  let t, _ = A.start () in
+  let t, issued = A.select (signed_in t "c-1") "imp" in
+  let first = asked_history Latest issued in
+  let t, _ = A.answer t (Roster { connection = original; roster = Error Token_refused }) in
+  let t, resumed = A.answer t (Identified { settings = workspace; result = Ok renewed }) in
+  let second = asked_history Latest resumed in
+  let stale t answer =
+    let next, commands = A.answer t answer in
+    Alcotest.(check (list string)) "a superseded read issues no commands" [] (command_names commands);
+    Alcotest.(check bool) "rows, cursor, notice and connection are unchanged" true (next = t);
+    next
+  in
+  let t = stale t (first (Error Token_refused)) in
+  let t = stale t (first (Ok (page "old" "before"))) in
+  let t, _ = send t "imp" "message" in
+  let t, _ = A.answer t (reply ~connection:renewed "imp" (Started { request_id = "op"; text = "message" })) in
+  let t, finished = A.answer t (event ~connection:renewed "imp" "op" (Ended Finished)) in
+  let t, _ = A.answer t (asked_history After_end finished (Ok (page "new" "after"))) in
+  Alcotest.(check bool) "the completed page is shown" true
+    (Option.exists (fun (chat : Chat_screen.t) ->
+       List.map (fun (row : Keeper_chat_wire_t.keeper_chat_history_row) -> row.id) chat.rows = [ "new" ]
+       && chat.next_cursor = Some "after" && chat.notice = None && chat.activity = Idle) (A.chat t "imp"));
+  let t = stale t (first (Ok (page "old" "before"))) in
+  let t = stale t (first (Error Token_refused)) in
+  let t = stale t (second (Ok (page "before-end" "obsolete"))) in
+  ignore (stale t (second (Error Token_refused)))
 
 let not_connected () =
   let t, _ = A.start () in
@@ -490,6 +535,8 @@ let () =
           Alcotest.test_case "not connected" `Quick not_connected;
           Alcotest.test_case "a session refused signs in again" `Quick session_refused_signs_in_again;
           Alcotest.test_case "history refused signs in and reads again" `Quick history_refused_signs_in_again;
+          Alcotest.test_case "late history after session renewal" `Quick (late_history_after_reconnect "c-2");
+          Alcotest.test_case "late history after identical credentials are reissued" `Quick (late_history_after_reconnect "c-1");
           Alcotest.test_case "a stale earlier refusal keeps the session" `Quick stale_earlier_refusal_keeps_the_session;
           Alcotest.test_case "session identify failures" `Quick session_identify_failures;
           Alcotest.test_case "a session expires again" `Quick session_expires_again;

@@ -15,14 +15,16 @@ type history_read =
   | After_end
   | Earlier of string
 
+type history_request = { id : int; page_kind : history_read }
+
 type request =
-  | Read_history of history_read
+  | Read_history of history_request
   | Send of { text : string }
   | Run of { record : Chat_operation.record; request : Stream_request.t; after_sign_in : Chat_operation.after_sign_in option }
 
 type reply =
   | History of {
-      read : history_read;
+      read : history_request;
       page : (Keeper_chat_wire_t.keeper_chat_history_page, Masc_desktop_net.Server_reads.failure) result;
     }
   | Started of { request_id : string; text : string }
@@ -42,7 +44,9 @@ type t = {
   rows : Keeper_chat_wire_t.keeper_chat_history_row list;
   has_more : bool;
   next_cursor : string option;
-  reading_earlier : string option;
+  last_read_id : int;
+  newest_read : history_request option;
+  earlier_read : history_request option;
   draft : string;
   sent_text : string option;
   live : Live_reply.t option;
@@ -52,13 +56,33 @@ type t = {
   after_sign_in : (string * Chat_operation.after_sign_in) list;
 }
 
+let issue_read t page_kind =
+  let id = t.last_read_id + 1 in
+  let read = { id; page_kind } in
+  let t = match page_kind with
+    | Latest | After_end -> { t with last_read_id = id; newest_read = Some read }
+    | Earlier _ -> { t with last_read_id = id; earlier_read = Some read }
+  in
+  (t, [ Read_history read ])
+
+let reconnect t =
+  let reissue t = function
+    | None -> (t, [])
+    | Some read -> issue_read t read.page_kind
+  in
+  let t, newest = reissue t t.newest_read in
+  let t, earlier = reissue t t.earlier_read in
+  (t, newest @ earlier)
+
 let create ~keeper =
-  ( {
+  issue_read {
       keeper;
       rows = [];
       has_more = false;
       next_cursor = None;
-      reading_earlier = None;
+      last_read_id = 0;
+      newest_read = None;
+      earlier_read = None;
       draft = "";
       sent_text = None;
       live = None;
@@ -66,15 +90,14 @@ let create ~keeper =
       activity = Idle;
       saved = [];
       after_sign_in = [];
-    },
-    [ Read_history Latest ] )
+    } Latest
 
 let sending t =
   match t.activity with
   | Idle -> false
   | Saving _ | Running _ | Reloading_after_end -> true
 
-let can_load_earlier t = t.has_more && Option.is_none t.reading_earlier
+let can_load_earlier t = t.has_more && Option.is_none t.earlier_read
 let edit_draft t draft = { t with draft }
 
 let send t =
@@ -84,8 +107,8 @@ let send t =
   | trimmed, Idle -> ({ t with activity = Saving trimmed; draft = "" }, [ Send { text = trimmed } ])
 
 let load_earlier t =
-  match (t.next_cursor, t.reading_earlier) with
-  | Some cursor, None -> ({ t with reading_earlier = Some cursor }, [ Read_history (Earlier cursor) ])
+  match (t.next_cursor, t.earlier_read) with
+  | Some cursor, None -> issue_read t (Earlier cursor)
   | Some _, Some _ | None, (Some _ | None) -> (t, [])
 
 (* The oldest saved message runs once the chat is idle. After sign-in the
@@ -142,7 +165,7 @@ let handle_event t ~request_id (event : Operation_runner.event) =
     (* A frame means the stream is back. *)
     ( { t with live = Option.map (fun live -> Live_reply.apply live frame) t.live; notice = without_interruption t.notice },
       [] )
-  | Reload_history -> (t, [ Read_history Latest ])
+  | Reload_history -> issue_read t Latest
   | Record_changed _ -> (t, [])
   | Sign_in resume ->
     ( {
@@ -158,7 +181,7 @@ let handle_event t ~request_id (event : Operation_runner.event) =
       | Finished -> without_interruption t.notice
       | Not_sent | Unconfirmed | Other_operation _ | Malformed _ -> Some (Ended ending)
     in
-    ({ t with activity = Reloading_after_end; notice }, [ Read_history After_end ])
+    issue_read { t with activity = Reloading_after_end; notice } After_end
   | Interrupted why -> ({ t with notice = Some (Interrupted why) }, [])
 
 let clear_read_failure t =
@@ -169,52 +192,38 @@ let clear_read_failure t =
 
 let with_latest t = function
   | Ok (page : Keeper_chat_wire_t.keeper_chat_history_page) ->
-    clear_read_failure { t with rows = page.messages; has_more = page.has_more; next_cursor = page.next_cursor }
+    let earlier_read = Option.bind t.earlier_read (fun read ->
+      match read.page_kind with
+      | Earlier cursor when Some cursor = page.next_cursor -> Some read
+      | Earlier _ | Latest | After_end -> None)
+    in
+    clear_read_failure { t with rows = page.messages; has_more = page.has_more; next_cursor = page.next_cursor; earlier_read }
   | Error failure -> { t with notice = Some (Read_failed failure) }
 
-let reads_current t = function
-  | Latest -> true
-  | After_end -> t.activity = Reloading_after_end
-  | Earlier cursor -> t.reading_earlier = Some cursor && t.next_cursor = Some cursor
+let reads_current t read =
+  match read.page_kind with
+  | Latest | After_end -> t.newest_read = Some read
+  | Earlier _ -> t.earlier_read = Some read
 
 let handle t = function
-  | History { read; page } when page = Error Masc_desktop_net.Server_reads.Token_refused ->
-    let current = reads_current t read in
-    (* The earlier read this screen waits on, refused after a newer page
-       replaced the rows it was before: it is over, and sign-in does not ask
-       it again, so the button comes back for the new cursor. *)
-    let t = match read with
-      | Earlier cursor when t.reading_earlier = Some cursor && t.next_cursor <> Some cursor ->
-        { t with reading_earlier = None }
-      | Earlier _ | Latest | After_end -> t
-    in
-    if current then ({ t with notice = Some (Read_failed Token_refused) }, [ Read_history read ]) else (t, [])
-  | History { read = Latest; page } -> (with_latest t page, [])
-  | History { read = After_end; page } -> (
-    let t = with_latest t page in
-    match t.activity with
-    | Reloading_after_end ->
-      (* The page holds the reply as rows; without it the live reply stays. *)
-      let t =
-        match page with
-        | Ok _ -> { t with live = None; sent_text = None; activity = Idle }
-        | Error _ -> { t with activity = Idle }
-      in
-      run_next_saved t
-    | Idle | Saving _ | Running _ -> (t, []))
-  | History { read = Earlier cursor; page = _ } when t.reading_earlier <> Some cursor ->
-    (* An answer for an earlier read this screen no longer waits on. *)
-    (t, [])
-  | History { read = Earlier cursor; page } -> (
-    let t = { t with reading_earlier = None } in
+  | History { read; page = _ } when not (reads_current t read) -> (t, [])
+  | History { read = _; page } when page = Error Masc_desktop_net.Server_reads.Token_refused ->
+    (* The app is identifying again. Keep the logical read so reconnect
+       assigns it a new ID with the renewed credential. *)
+    ({ t with notice = Some (Read_failed Token_refused) }, [])
+  | History { read = { page_kind = Latest; _ }; page } ->
+    (with_latest { t with newest_read = None } page, [])
+  | History { read = { page_kind = After_end; _ }; page } ->
+    let t = with_latest { t with newest_read = None; activity = Idle } page in
+    (* The page holds the reply as rows; without it the live reply stays. *)
+    let t = match page with Ok _ -> { t with live = None; sent_text = None } | Error _ -> t in
+    run_next_saved t
+  | History { read = { page_kind = Earlier _; _ }; page } -> (
+    let t = { t with earlier_read = None } in
     match page with
     | Error failure -> ({ t with notice = Some (Read_failed failure) }, [])
     | Ok page ->
-      (* A newer latest page may have replaced the rows the cursor was
-         before; the page then belongs to nothing shown. *)
-      if t.next_cursor = Some cursor then
-        (clear_read_failure { t with rows = page.messages @ t.rows; has_more = page.has_more; next_cursor = page.next_cursor }, [])
-      else (t, []))
+      (clear_read_failure { t with rows = page.messages @ t.rows; has_more = page.has_more; next_cursor = page.next_cursor }, []))
   | Started { request_id; text } ->
     (* The worker saved the record and runs it. *)
     ({ t with activity = Running request_id; sent_text = Some text; live = Some Live_reply.empty; notice = None }, [])

@@ -95,7 +95,7 @@ let chat ~sw env store ~post ~connection ~keeper (request : Chat_screen.request)
   match request with
   | Read_history read ->
     let cursor =
-      match read with
+      match read.page_kind with
       | Latest | After_end -> None
       | Earlier cursor -> Some cursor
     in

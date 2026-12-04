@@ -108,7 +108,11 @@ let route t desk ~keeper requests =
   | Connected { connection; settings = _; after_refusal = _ } when Connection_scope.equal connection.scope desk.scope ->
     (desk, List.map (fun request -> Worker.Chat { connection; keeper; request }) requests)
   | Connected _ | Loading | Disconnected _ | Identifying _ | Unidentified _ ->
-    ({ desk with waiting = desk.waiting @ List.map (fun request -> (keeper, request)) requests }, [])
+    (* Outstanding history lives in the chat and is reissued on connection. *)
+    let waiting = List.filter_map (function
+      | Chat_screen.Read_history _ -> None
+      | (Send _ | Run _) as request -> Some (keeper, request)) requests in
+    ({ desk with waiting = desk.waiting @ waiting }, [])
 
 (* The chat takes every change, connected or not: a reply of a run that
    goes on after a disconnect still moves it on. A chat opened here reads
@@ -138,14 +142,14 @@ let act t keeper action =
 
 type refusal =
   | Not_refused
-  | Read_refused of Chat_screen.history_read
+  | Read_refused
   | Run_progress of string
   | Run_refused of string  (** The run stopped for sign-in; its record waits on disk. *)
 
 let refusal : Chat_screen.reply -> refusal = function
   | Event { event = Sign_in _; request_id } -> Run_refused request_id
   | Event { event = Show _ | Record_changed _ | Ended _; request_id } -> Run_progress request_id
-  | History { page = Error Token_refused; read } -> Read_refused read
+  | History { page = Error Token_refused; read = _ } -> Read_refused
   | History { page = Ok _ | Error (No_answer _ | Refused _ | Unreadable _ | Raised _); read = _ }
   | Event { event = Reload_history | Interrupted _; request_id = _ }
   | Started _ | Send_refused _ | Store_failed _ | Run_stopped _ ->
@@ -198,8 +202,12 @@ let unreadable_text ({ name; problem } : Operation_store.unreadable) =
    the app quit during, or one a refused token stopped, resumes. *)
 let connected t ~settings ~after_refusal (connection : Worker.connection) =
   let desk = desk_of t connection.scope in
-  let waited = List.map (fun (keeper, request) -> Worker.Chat { connection; keeper; request }) desk.waiting in
-  ( set_desk { t with connection = Connected { settings; connection; after_refusal } } { desk with waiting = [] },
+  let chats, reads = List.split (List.map (fun (keeper, chat) ->
+    let chat, reads = Chat_screen.reconnect chat in
+    ((keeper, chat), List.map (fun request -> (keeper, request)) reads)) desk.chats) in
+  let waited = List.map (fun (keeper, request) -> Worker.Chat { connection; keeper; request })
+      (List.concat reads @ desk.waiting) in
+  ( set_desk { t with connection = Connected { settings; connection; after_refusal } } { desk with chats; waiting = [] },
     (Worker.Read_roster connection :: waited) @ [ Worker.Load_records connection.scope ] )
 
 let saved_records t scope = function
@@ -230,24 +238,20 @@ let saved_records t scope = function
 
 let chat_reply t (connection : Worker.connection) keeper reply =
   let desk = desk_of t connection.scope in
-  if not (List.mem_assoc keeper desk.chats) then (t, [])
-  else
-    (* Re-identify before routing a retry so the desk can hold its read
-       until this scope has working credentials again. *)
+  match List.assoc_opt keeper desk.chats, reply with
+  | None, _ -> (t, [])
+  | Some chat, Chat_screen.History { read; page = _ }
+    when not (is_current t connection.server && is_shown t connection.scope && Chat_screen.reads_current chat read) ->
+    (t, [])
+  | Some _, (History _ | Started _ | Send_refused _ | Event _ | Store_failed _ | Run_stopped _) ->
     let t, recovery =
       match refusal reply with
       | Run_progress id when is_current t connection.server && t.renewed_run = Some (keeper, id) ->
         (proven { t with renewed_run = None }, [])
       | Run_refused id when is_current t connection.server -> refused ~run:(keeper, id) t
-      | Read_refused read
-        when is_current t connection.server
-             && Option.fold ~none:false ~some:(fun chat -> Chat_screen.reads_current chat read)
-                  (List.assoc_opt keeper desk.chats) ->
-        (* Only a read the chat still waits on; a stale page's refusal says
-           nothing about the credential in use. *)
-        refused t
+      | Read_refused -> refused t
       | Run_refused _ when is_shown t connection.scope -> (t, [ Worker.Load_records connection.scope ])
-      | Not_refused | Read_refused _ | Run_refused _ | Run_progress _ -> (t, [])
+      | Not_refused | Run_refused _ | Run_progress _ -> (t, [])
     in
     let desk, commands = with_chat t desk keeper (fun chat -> Chat_screen.handle chat reply) in
     (set_desk t desk, recovery @ commands)

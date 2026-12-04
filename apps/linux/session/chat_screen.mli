@@ -28,9 +28,14 @@ type history_read =
           as rows, so the live reply goes when it comes. *)
   | Earlier of string  (** The page before this cursor. *)
 
+(** An issued read of one page in this chat. Renewing the connection
+    reissues pending reads with fresh IDs, including when the credential
+    itself stays the same. The worker returns the request unchanged. *)
+type history_request = private { id : int; page_kind : history_read }
+
 (** What the worker is asked to do for this chat. *)
 type request =
-  | Read_history of history_read
+  | Read_history of history_request
   | Send of { text : string }
       (** Make the request, save its record, then run it: [Started] or
           [Send_refused] comes back. *)
@@ -40,7 +45,7 @@ type request =
 (** What the worker answers. *)
 type reply =
   | History of {
-      read : history_read;
+      read : history_request;
       page : (Keeper_chat_wire_t.keeper_chat_history_page, Masc_desktop_net.Server_reads.failure) result;
     }
   | Started of { request_id : string; text : string }
@@ -68,9 +73,9 @@ type t = {
   rows : Keeper_chat_wire_t.keeper_chat_history_row list;  (** Oldest first. *)
   has_more : bool;
   next_cursor : string option;
-  reading_earlier : string option;
-      (** The cursor of the [Earlier] page asked for that has not come. Only
-          the answer for this cursor settles it. *)
+  last_read_id : int;
+  newest_read : history_request option;
+  earlier_read : history_request option;
   draft : string;  (** What the entry holds; it stays when the message is not taken. *)
   sent_text : string option;  (** The message sent, shown until the history page holds it. *)
   live : Live_reply.t option;
@@ -88,11 +93,11 @@ val create : keeper:string -> t * request list
 val sending : t -> bool
 (** Not [Idle]: the send button waits. *)
 
-val reads_current : t -> history_read -> bool
-(** Whether an answer for [read] is one this screen waits on: the newest
-    page, the page after a run's end while it reloads, or the earlier page it
-    asked for while that cursor is still shown. A sign-in refusal of any
-    other read is old news; the app does not sign in again for it. *)
+val reads_current : t -> history_request -> bool
+(** Whether this exact outstanding read can still change the displayed page. *)
+
+val reconnect : t -> t * request list
+(** Reissue each outstanding page once, superseding replies from the previous connection. *)
 
 val can_load_earlier : t -> bool
 (** There is an earlier page and none is being read. *)

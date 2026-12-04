@@ -10,6 +10,7 @@ import {
 
 const CLAIM_KINDS = ['added', 'updated', 'retracted'] as const
 type ClaimKind = typeof CLAIM_KINDS[number]
+type SupportKind = 'claim_joined' | 'claim_shrank'
 type SystemKind = 'edge_added' | 'index_upserted' | 'digest_committed'
 
 export interface WorldMemoryChronicleRelation {
@@ -21,7 +22,7 @@ export interface WorldMemoryChronicleRelation {
 
 export interface WorldMemoryChronicleEvent {
   readonly key: string
-  readonly kind: ClaimKind | SystemKind
+  readonly kind: ClaimKind | SupportKind | SystemKind
   readonly timestampSec: number | null
   readonly factId: string | null
   readonly claimLabel: string | null
@@ -47,6 +48,8 @@ export function chronicleDisplayFactId(event: WorldMemoryChronicleEvent): string
 
 export const WORLD_MEMORY_CHANGE_LABELS = {
   added: '추가',
+  claim_joined: '지지 추가',
+  claim_shrank: '지지 감소',
   updated: '수정',
   retracted: '철회',
   edge_added: '관계 추가',
@@ -132,12 +135,17 @@ function claimEvent(
   const seq = readSequence(record?.seq)
   if (factId === null && claimLabel === null && summary === null && authorKeeper === null
     && timestampSec === null && seq === null) return null
-  const targetId = readClaimTarget(claimId, factId, record?.payload)
+  const payload = record?.payload ?? (kind === 'updated' ? record?.after : null)
+  const targetId = readClaimTarget(claimId, factId, payload)
   const current = targetId === null ? undefined : claimsById.get(targetId)
+  // The legacy ledger groups a new supporter with additions and a lost supporter with updates.
+  const detail = isRecord(payload) ? payload.kind : null
+  const eventKind = kind !== 'retracted' && (detail === 'claim_joined' || detail === 'claim_shrank')
+    ? detail : kind
 
   return {
     key: seq === null ? `${kind}:row:${index}` : `${kind}:seq:${seq}`,
-    kind, timestampSec, factId, claimLabel, summary, authorKeeper, seq,
+    kind: eventKind, timestampSec, factId, claimLabel, summary, authorKeeper, seq,
     previousClaimText: kind === 'updated' && afterText !== null && beforeText !== afterText ? beforeText : null,
     recordedClaimId: targetId,
     category: current?.category ?? null,

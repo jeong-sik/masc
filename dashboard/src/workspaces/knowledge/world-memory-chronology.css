@@ -10,6 +10,8 @@
 }
 
 .wc-chronology [data-kind='added'] { --wc-kind-ink: var(--ok-fg); }
+.wc-chronology [data-kind='claim_joined'] { --wc-kind-ink: var(--ok-fg); }
+.wc-chronology [data-kind='claim_shrank'] { --wc-kind-ink: var(--stalled-fg); }
 .wc-chronology [data-kind='updated'] { --wc-kind-ink: var(--brass-1); }
 .wc-chronology [data-kind='retracted'] { --wc-kind-ink: var(--err-fg); }
 .wc-chronology [data-kind='edge_added'] { --wc-kind-ink: var(--info-fg); }

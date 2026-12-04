@@ -24,6 +24,7 @@ interface Memory {
 
 function isRevision(event: WorldMemoryChronicleEvent) {
   return event.kind === 'updated' || event.kind === 'edge_added' || event.kind === 'retracted'
+    || event.kind === 'claim_joined' || event.kind === 'claim_shrank'
 }
 
 function collectMemories(claims: readonly WorldClaimRow[], participation: ReadonlyMap<string, ReadonlySet<string>> | undefined,
@@ -142,7 +143,7 @@ export function WorldMemoryReading(props: {
     ${currentFallback && html`<h4>현재 공유된 기억 · 참여 키퍼순</h4>`}
     ${status === 'ready' && (rows.length === 0 || currentFallback) && html`<p class="wc-empty" role="status">${lens === 'participants' ? '현재 조회된 공유 기억이 없습니다.'
         : partial ? '확인 가능한 변경 기록에서 이 조건에 맞는 기억을 찾지 못했습니다.'
-        : lens === 'changed' ? '조회한 기간의 기록에 수정·철회·공개 관계 추가가 없습니다.' : '조회한 기간의 기록에 공유 기억의 변화가 없습니다.'}</p>`}
+        : lens === 'changed' ? '조회한 기간에 기억의 수정, 지지 변화, 철회 또는 공개 관계 추가가 없습니다.' : '조회한 기간의 기록에 공유 기억의 변화가 없습니다.'}</p>`}
     ${rows.length > 0 && html`<ol class="wm-reading-list">
         ${rows.slice(start, start + PAGE_SIZE).map(row => {
           const event = ranking === 'changed' ? row.changes.find(isRevision) : row.changes[0]

@@ -232,7 +232,9 @@ unmeasured capture. On current facts, `events.search_turns` counts delivered
 `search_history` reports coverage of the active decision log. Selecting a
 turn reads its stored conversation through `turn-transcript` with that exact
 Keeper and turn reference. The World reader groups public changes by memory
-identity and opens the existing relationship views through Dive.
+identity. A recorded support gain or loss counts as a change to an existing
+claim. An initial creation appears under recent activity. Dive opens the
+existing relationship views.
 
 ## Shared Wiki System
 

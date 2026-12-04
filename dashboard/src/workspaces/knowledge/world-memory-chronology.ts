@@ -129,7 +129,7 @@ export function WorldMemoryClaimDates({ claimId, chronology, status, window, sel
     if (!chronology || status !== 'ready') return days
     for (const event of chronology.events) {
       if (event.currentClaimId !== claimId || event.timestampSec === null
-        || (event.kind !== 'added' && event.kind !== 'updated' && event.kind !== 'retracted')
+        || event.kind === 'index_upserted' || event.kind === 'digest_committed' || event.kind === 'edge_added'
         || (chronology.rangeStartSec !== null && event.timestampSec < chronology.rangeStartSec)
         || (chronology.rangeEndSec !== null && event.timestampSec > chronology.rangeEndSec)) continue
       const date = recordDate(event.timestampSec)

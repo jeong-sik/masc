@@ -182,6 +182,41 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(reading.getByText('현재 참여 2명 · alpha, beta')).toBeTruthy()
   })
 
+  it('ranks recorded support changes on an existing claim and opens the exact legacy record', async () => {
+    const envelope = { schema_version: 1, instance_id: 'test', generated_at_unix: 1000 }
+    const change = (id: string, claim: string, seq: number) => ({
+      claim_id: id, fact_id: 'claim:' + id, claim_text: claim, seq, ts: seq,
+    })
+    globalThis.fetch = vi.fn<typeof fetch>(async input => {
+      const url = new URL(String(input), window.location.origin)
+      if (url.pathname === '/api/v1/memory/world') return jsonResponse({ ...envelope, data: {
+        source: 'world_memory_db', ledger_state: 'available', claims: [], edges: [],
+      } })
+      return jsonResponse({ ...envelope, data: {
+        range: { window: url.searchParams.get('window') },
+        added: [
+          { ...change('fresh', '처음 등록한 문장', 5), payload: { kind: 'claim_created' } },
+          { ...change('supported', '공유된 문장', 4), payload: { kind: 'claim_joined' } },
+        ],
+        updated: [{ ...change('supported', '공유된 문장', 2), after: { kind: 'claim_shrank' } }],
+      } })
+    })
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const view = within(container)
+    const reading = within(await view.findByRole('region', { name: '세계 기억 읽기' }))
+    await reading.findByRole('heading', { name: '처음 등록한 문장' })
+    fireEvent.click(reading.getByRole('button', { name: '변화가 잦은 기억' }))
+    expect(reading.queryByRole('heading', { name: '처음 등록한 문장' })).toBeNull()
+    const row = within(reading.getByRole('heading', { name: '공유된 문장' }).closest('li')!)
+    expect(row.getByText('이 기간에 기록된 변화 2건')).toBeTruthy()
+    expect(row.getByText(/지지 추가/)).toBeTruthy()
+    fireEvent.click(row.getByRole('button', { name: /기록 2건/ }))
+    const previous = row.getByText(/지지 감소/).closest('li')!
+    fireEvent.click(within(previous).getByRole('button', { name: '변경 원문' }))
+    const chronology = await view.findByRole('region', { name: '월드 메모리 연대기' })
+    await vi.waitFor(() => expect(chronology.querySelector('[aria-current="true"]')?.textContent).toContain('지지 감소'))
+  })
+
   it.each([
     {
       source: 'legacy changes without a readable timestamp',

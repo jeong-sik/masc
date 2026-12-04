@@ -23,6 +23,7 @@
   keeper_microvm_build_plan
   keeper_connector_post_replay
   keeper_memory_search_verification
+  keeper_memory_search_match
   keeper_tool_memory_validation
   keeper_tool_filesystem_runtime_shared
   keeper_tool_filesystem_runtime_read

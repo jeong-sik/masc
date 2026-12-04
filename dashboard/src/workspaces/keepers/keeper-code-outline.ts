@@ -161,7 +161,7 @@ export function outlineFailureText(error: ApiError): string {
   return error.message
 }
 
-function OutlinePanel(props: {
+export function OutlinePanel(props: {
   readonly observed: Observed<readonly OutlineSymbol[]>
   readonly picked: number | null
   readonly canJump: boolean

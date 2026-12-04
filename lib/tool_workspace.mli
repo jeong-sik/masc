@@ -8,8 +8,7 @@
     Callers can interleave these types freely with the source
     modules' types.
 
-    Internal: ~50+ helpers stay private — [unique_trimmed_nonblank], [credential_state],
-    [safe_resolve_agent_name] / [safe_current_task],
+    Internal: ~50+ helpers stay private — [safe_resolve_agent_name] / [safe_current_task],
     [resolve_current_binding],
     [assertion_kind_to_string], plus per-tool handlers
     ([handle_status], [handle_check], [handle_heartbeat]).

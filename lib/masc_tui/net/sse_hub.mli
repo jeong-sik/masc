@@ -1,6 +1,6 @@
 (** Declarative GET SSE subscription hub running on {!Io_domain}.
 
-    Manages an account or host observer and {!Stream_spec.Fleet} plus at most 1
+    Manages the account observer and {!Stream_spec.Fleet} plus at most 1
     view-scoped GET stream (model metrics, tool series, system logs, or a machine
     screen; POST-only keeper chat streaming runs via
     {!Http_client.post_stream}). Each stream runs in its own child [Eio.Switch]

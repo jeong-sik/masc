@@ -823,7 +823,7 @@ reflects the **actual** data mode of the active view in the top bar and footer:
 
 - **2 Persistent SSE Streams (`max_persistent_streams = 2`)** — open whenever
   the server is healthy and not gated:
-  1. `Stream_observer`: `GET /mcp?sse_kind=observer` (dataset invalidations,
+  1. `Stream_observer`: `GET /api/v1/auth/events` (dataset invalidations,
      heartbeats, turn completions, tool calls, approvals, board/memory/config
      notifications).
   2. `Stream_fleet`: `GET /api/v1/stream/fleet` (live fleet roster/status

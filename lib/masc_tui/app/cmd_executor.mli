@@ -62,8 +62,7 @@ val allow_local_credential_discovery : Cli_args.config -> bool
     [<base_path>/.masc/auth/] is permitted
     for [cli]: requires {!is_local_host} [cli.host], and refuses explicit
     [--url] targets unless [--base-path] was also explicitly supplied. Never
-    gates explicit [--token] or [$MASC_TOKEN]. Discovery of [admin.token]
-    additionally requires a host identity API in the health response. *)
+    gates explicit [--token] or [$MASC_TOKEN]. *)
 
 val endpoint_of_cli :
   ?getenv:(string -> string option) ->

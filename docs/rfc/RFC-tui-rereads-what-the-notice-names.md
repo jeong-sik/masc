@@ -3,9 +3,9 @@ rfc: "tui-rereads-what-the-notice-names"
 title: "A TUI Re-reads Only What a Notice Names"
 status: Draft
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-05
 author: vincent
-related: ["tui-slot-knows-the-read-it-waits-for", "#56039", "#56018", "#55562", "#55532"]
+related: ["tui-slot-knows-the-read-it-waits-for", "#56039", "#56018", "#55562", "#55532", "#57231", "#57232", "#57233"]
 ---
 
 # RFC tui-rereads-what-the-notice-names: TUI 는 알림이 말한 것만 다시 읽는다
@@ -166,6 +166,47 @@ Pulse 계획은 다른 화면의 시작 읽기도 맡았다. TUI 는 Pulse 에�
 
 - 줄 크기 5.7 KB 는 175.5 KB ÷ 31 로 어림한 값이에요. 3층을 만들 때 잰다.
 - 3층에서는 요청 수가 257 → 최대 357 로 늘 수 있어요. 대신 요청 하나가 작아져요(6절).
+
+### 3.6 dataset 알림: 이름 하나에 읽기 하나 (2026-12-05 덧붙임)
+
+세 층은 알림이 말한 것보다 넓게 읽던 것을 좁혔다. 이 절은 반대쪽이다. 서버가 `workspace_dataset_changed` 프레임으로 이름을 알려도 TUI 가 다시 읽지 않던 데이터가 있었다. 그 화면을 열어 둔 채 기다리면 옛 값이 남았다. #57231 이 TUI 가 그 이름을 `sse_event` 타입으로 읽게 했고, #57232 가 빠져 있던 일곱 이름을 이었다.
+
+규칙:
+
+- 알림이 오면 그 이름의 칸을 stale 로 만든다.
+- 그 칸을 그리는 화면이 떠 있으면 GET 하나를 보낸다. 떠 있지 않으면 stale 표시만 하고, 그 화면을 열 때 읽는다.
+- 알림 하나에 GET 은 많아야 하나다. 같은 GET 이 이미 나가 있으면 실행기가 끝난 뒤 한 번만 더 보낸다(1.2절).
+- `Update_sse.apply_dataset_notice` 가 `Sse_event.Types.workspace_dataset_named` 의 이름을 하나씩 모두 적는다. 이름을 더하면 빌드가 그 자리에서 멈춘다.
+
+#57232 가 이은 일곱 이름:
+
+| 알림 이름 | stale 로 만드는 것 | 읽기 | 알림 때 읽는 화면 |
+|---|---|---|---|
+| `repositories` | 저장소 목록과 저장소별 상세 | `Cmd.Get_repositories` | Infra 의 Repos 탭. 목록만 읽고, 답이 오면 고른 저장소의 상세를 읽는다 |
+| `harness_verdicts` | harness 판정 | `Cmd.Get_harness_health` | Work 의 Harness 탭 |
+| `clients` | MCP 클라이언트 목록 | `Cmd.Get_mcp_clients` | Runtime 의 Connectors 탭 |
+| `account_emails` | setup inventory | `Cmd.Get_setup_inventory` | Account 창, Keepers 목록, Runtime 의 Quotas·Failover lanes 탭 |
+| `lanes` | Lane 목록 | `Cmd.Get_lanes_inventory` | Runtime 의 Failover lanes 탭 |
+| `keeper_costs` | Keeper 비용 | `Cmd.Get_keeper_costs` | Pulse, Keepers 목록, Runtime 의 Quotas·Efficiency 탭, 대상 Keeper 가 있는 context drawer |
+| `keeper_metrics` | 알림이 이름을 준 Keeper 의 지표. 이름이 없으면 모든 Keeper 의 지표 | `Cmd.Get_keeper_metrics` | 그 Keeper 를 골랐고 Trace 의 지표 구역이 보일 때 |
+
+- Keepers 목록은 개인 모드가 아닐 때만 해당한다.
+- Lane 목록은 서버가 404 로 답했거나 세션을 거절한 뒤에는 알림이 와도 다시 묻지 않는다.
+
+읽기를 시작하지 않는 네 이름:
+
+- `runtime_metrics`: 서버가 이 알림마다 `model_metrics` 와 `telemetry` 관찰 알림을 같이 보낸다. TUI 는 그 관찰 알림으로 runtime 지표 칸을 stale 로 만든다. 3.2절이 그대로 둔 규칙이다.
+- `machine_live`: machine 화면은 frame 을 자기 stream 으로 받는다.
+- `play_seats`·`play_room`: TUI 에 그 화면이 없다.
+
+알림 뒤의 읽기가 쓰기 전의 답을 받지 않게 하는 짝:
+
+- 일곱 GET 가운데 서버의 응답 캐시(`Dashboard_cache`)를 거치는 것은 harness 판정과 Keeper 비용 둘이다.
+- 둘 다 쓰는 쪽이 캐시를 먼저 비우고 그다음 알린다. harness 판정은 `Eval_calibration.install_written_observer`, Keeper 비용은 `Keeper_types_support.install_cost_row_written_observer` 로 잇는다(#57233).
+
+3.3절을 쓴 뒤 바뀐 이름:
+
+- 3.3절이 말한 `keepers` dataset 알림은 지금 없다. Keeper 목록 전체를 다시 읽게 하는 것은 이름 없이 오는 `keeper_roster_changed` 프레임과 workspace 범위의 `keeper_composite`·`keeper_runtime_trace` 알림이다. `keeper_row_changed` 프레임은 그 Keeper 한 줄을 읽는다.
 
 ## 4. 대안
 

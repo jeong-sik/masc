@@ -6,6 +6,10 @@
 
 val fetches_for_current_view : ?force:bool -> Model.t -> Cmd.t list
 
+val keeper_costs_window_minutes : int
+(** The window every [Get_keeper_costs] asks for, so one response serves each
+    view that draws the costs. *)
+
 val read_memory_transcript : Model.t -> Model.t * Cmd.t list
 val refresh_memory_reading : keeper:string -> previous:Model.t -> Model.t -> Model.t * Cmd.t list
 

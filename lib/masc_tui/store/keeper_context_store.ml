@@ -2160,6 +2160,17 @@ let mark_keeper_tool_calls_stale ~keeper t =
       })
     t
 
+(* Turns the metrics stale for the named Keeper, or for every Keeper when none
+   is named. A Keeper without an entry stays without one. *)
+let mark_metrics_stale ?keeper t =
+  let stale ks = { ks with metrics = Observed.invalidate ks.metrics } in
+  let by_keeper =
+    match keeper with
+    | None -> String_map.map stale t.by_keeper
+    | Some name -> String_map.update name (Option.map stale) t.by_keeper
+  in
+  { t with by_keeper }
+
 let flow_request_current ~keeper ~turn_ref ~generation t =
   let ks = get_keeper ~keeper t in
   Int.equal ks.flow_generation generation && equal_context_subtab ks.subtab Ctx_flow

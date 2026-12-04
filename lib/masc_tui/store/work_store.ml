@@ -354,6 +354,14 @@ let invalidate_planning t =
     planning_goals = Observed.invalidate t.planning_goals;
   }
 
+(* The planner reads [harness_read] and the screen draws [harness_health], so
+   both turn stale together. *)
+let invalidate_harness t =
+  { t with
+    harness_health = Observed.invalidate t.harness_health;
+    harness_read = Observed.invalidate t.harness_read;
+  }
+
 let apply_schedules ~observed_at schedules t =
   {
     t with

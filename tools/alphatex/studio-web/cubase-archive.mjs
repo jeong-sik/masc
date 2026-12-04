@@ -64,15 +64,29 @@ const classNameByte = byte => byte > 0x20 && byte < 0x7f
 //   high bit clear      points back at an object already written, by the
 //                       offset of its length field from origin
 // An object is known by the offset of its length field, given back as `at`.
-// A reference points at an object that starts earlier, and that object may
-// enclose the reference itself. Callers that walk structures therefore keep
-// their own record of the objects they have entered, so that neither a loop
-// nor an object named twice repeats their work.
+// A reference must point at an object that ends before the reference; one
+// that would enclose it is refused, so references cannot loop. They can still
+// name one object many times, so callers that walk structures keep their own
+// record of the objects they have used. The reader remembers each class it
+// has found, so naming an object again costs no more than reading its body.
 export function archiveReader(chunk, width) {
   const origin = chunk.pos
   const bytes = chunk.bytes
   const highBit = 1n << BigInt(width * 8 - 1)
   const inline = (highBit << 1n) - 1n
+  const declarations = new Map(), classes = new Map()
+  // A lookup that failed fails again the same way without redoing its work.
+  function once(cache, key, find) {
+    if (!cache.has(key)) {
+      try { cache.set(key, { value: find() }) } catch (error) {
+        if (!(error instanceof UnreadableLayout)) throw error
+        cache.set(key, { error })
+      }
+    }
+    const known = cache.get(key)
+    if (known.error) throw known.error
+    return known.value
+  }
   function declaration(input) {
     const name = input.string()
     const version = Number(input.number(2))
@@ -86,11 +100,16 @@ export function archiveReader(chunk, width) {
   function classAt(token, before) {
     const target = origin + Number(token ^ highBit)
     if (target < origin || target >= before) throw new UnreadableLayout('Unknown Cubase class reference')
-    return declared(target, before, [inline, inline - 1n]).type
+    const found = once(declarations, target, () => declared(target, bytes.length, [inline, inline - 1n]))
+    if (found.end > before) throw new UnreadableLayout('Invalid Cubase class reference')
+    return found.type
   }
   // The type of an earlier object sits right before its length field: either
   // a class reference or the tail of an inline declaration.
   function classBefore(length) {
+    return once(classes, length, () => findClassBefore(length))
+  }
+  function findClassBefore(length) {
     if (length - width >= origin) {
       const token = new Reader(bytes, length - width, length).number(width)
       if (token & highBit && token !== inline && token !== inline - 1n) return classAt(token, length - width)
@@ -116,6 +135,7 @@ export function archiveReader(chunk, width) {
     if (token === inline || token & highBit) {
       const type = token === inline ? declaration(input) : classAt(token, start)
       const at = input.pos
+      classes.set(at, { value: type })
       return { ...type, at, body: input.block(Number(input.number(width))) }
     }
     const at = origin + Number(token)

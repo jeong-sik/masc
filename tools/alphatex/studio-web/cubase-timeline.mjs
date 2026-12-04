@@ -26,20 +26,19 @@ function unreadable(message) { throw new UnreadableLayout(message) }
 export const barTicks = ({ numerator, denominator }) => numerator * ticksPerQuarter * 4 / denominator
 
 // Seconds from point a to `ticks` past it. A point marked as a ramp is reached
-// from the point before it by a tempo that moves linearly in beats.
+// from the point before it by a tempo that moves linearly in beats. Before the
+// first point the first tempo holds.
 function secondsAcross(a, b, ticks) {
   const beats = ticks / ticksPerQuarter
-  if (!b?.ramp || b.bpm === a.bpm) return beats * 60 / a.bpm
-  const span = (b.tick - a.tick) / ticksPerQuarter
-  const slope = (b.bpm - a.bpm) / span
-  return 60 / slope * Math.log((a.bpm + slope * beats) / a.bpm)
+  if (!b?.ramp || b.bpm === a.bpm || ticks < 0) return beats * 60 / a.bpm
+  const slope = (b.bpm - a.bpm) / ((b.tick - a.tick) / ticksPerQuarter)
+  return 60 / slope * Math.log1p(slope * beats / a.bpm)
 }
 
 function ticksAcross(a, b, seconds) {
-  if (!b?.ramp || b.bpm === a.bpm) return seconds * a.bpm / 60 * ticksPerQuarter
-  const span = (b.tick - a.tick) / ticksPerQuarter
-  const slope = (b.bpm - a.bpm) / span
-  return (a.bpm * Math.exp(seconds * slope / 60) - a.bpm) / slope * ticksPerQuarter
+  if (!b?.ramp || b.bpm === a.bpm || seconds < 0) return seconds * a.bpm / 60 * ticksPerQuarter
+  const slope = (b.bpm - a.bpm) / ((b.tick - a.tick) / ticksPerQuarter)
+  return a.bpm * Math.expm1(seconds * slope / 60) / slope * ticksPerQuarter
 }
 
 function segment(points, key, value) {
@@ -67,18 +66,19 @@ function tempoTrack(body) {
   if (!count) unreadable('Empty Cubase tempo track')
   for (let i = 0; i < count; i++) {
     const secondsPerQuarter = f32(body), seconds = f64(body), tick = f64(body), ramp = Number(body.number(2))
-    if (!(secondsPerQuarter > 0) || !Number.isFinite(seconds) || !Number.isFinite(tick) || ramp > 1) {
+    if (!(secondsPerQuarter > 0) || ![secondsPerQuarter, seconds, tick].every(Number.isFinite) || ramp > 1) {
       unreadable('Unknown Cubase tempo point')
     }
     points.push({ tick, seconds, bpm: 60 / secondsPerQuarter, ramp: ramp === 1 })
   }
   const rehearsalBpm = f32(body)
+  if (!(rehearsalBpm > 0) || !Number.isFinite(rehearsalBpm)) unreadable('Invalid Cubase rehearsal tempo')
   points.forEach((point, i) => {
     const before = points[i - 1]
+    // A ramp needs room to move in; a jump may share the tick of the point before.
+    const order = before ? point.tick > before.tick || (point.tick === before.tick && !point.ramp) : point.tick === 0
     const expected = before ? before.seconds + secondsAcross(before, point, point.tick - before.tick) : 0
-    if ((before ? point.tick < before.tick : point.tick !== 0) || Math.abs(point.seconds - expected) > tempoTolerance) {
-      unreadable('Inconsistent Cubase tempo map')
-    }
+    if (!order || !(Math.abs(point.seconds - expected) <= tempoTolerance)) unreadable('Inconsistent Cubase tempo map')
   })
   return { points, rehearsalBpm }
 }
@@ -107,7 +107,7 @@ function signatureTrack(body) {
 function placement(body) {
   body.take(2)
   const start = f64(body), length = f64(body), offset = f64(body)
-  if (!Number.isFinite(start) || !(length >= 0) || !Number.isFinite(offset)) unreadable('Invalid Cubase event placement')
+  if (![start, length, offset].every(Number.isFinite) || length < 0) unreadable('Invalid Cubase event placement')
   return { start, length, offset }
 }
 
@@ -119,6 +119,17 @@ export function readArrangement(archive, width) {
   function partial(error) {
     if (!(error instanceof UnreadableLayout)) throw error
     result.timelineComplete = false
+  }
+  // Clips and parts are shared. Each is read once, and one that cannot be read
+  // fails every event that names it without being read again.
+  function remembered(cache, object, read) {
+    if (!cache.has(object.at)) {
+      cache.set(object.at, null)
+      cache.set(object.at, read(object))
+    }
+    const value = cache.get(object.at)
+    if (value === null) unreadable('Unreadable shared Cubase object')
+    return value
   }
 
   function conductor(object) {
@@ -155,12 +166,14 @@ export function readArrangement(archive, width) {
   // hit points, then its file path: the file name, a file type (a
   // four-character code and three strings), u32 path kind, u16, and folder.
   function clip(object) {
-    if (clips.has(object.at)) return clips.get(object.at)
+    return remembered(clips, object, readClip)
+  }
+  function readClip(object) {
     if (object.name !== 'PAudioClip') unreadable('Unknown Cubase audio clip')
     const body = object.body, name = body.string()
     if (body.u32() !== 10) unreadable('Unknown Cubase clip time domain')
     const secondsPerSample = f64(body)
-    if (!(secondsPerSample > 0)) unreadable('Invalid Cubase sample period')
+    if (!(secondsPerSample > 0) || !Number.isFinite(secondsPerSample)) unreadable('Invalid Cubase sample period')
     for (let hits = body.u32(); hits; hits--) next(body)
     const path = next(body)
     if (path.name !== 'FNPath') unreadable('Unknown Cubase file path')
@@ -169,9 +182,7 @@ export function readArrangement(archive, width) {
     for (let i = 0; i < 3; i++) path.body.string()
     path.body.take(4 + 2)
     const folder = path.body.string()
-    const value = { name, file, folder, secondsPerSample }
-    clips.set(object.at, value)
-    return value
+    return { name, file, folder, secondsPerSample }
   }
 
   function audioEvent(object) {
@@ -180,16 +191,18 @@ export function readArrangement(archive, width) {
     return { type: 'audio', ...placement(body), clip: clip(next(body)) }
   }
 
-  // Shared copies of a part name one part node; it is read once.
+  // Shared copies of a part name one part node; it is read once. The node's
+  // class, kept with what was read, decides which kind of part event it fits.
   function part(type, object) {
-    const body = object.body, place = placement(body), node = next(body)
-    if (!parts.has(node.at)) {
-      const expected = type === 'midi' ? 'MMidiPart' : 'MAudioPart'
-      if (node.name !== expected) unreadable('Unknown Cubase part')
-      const name = node.body.string()
-      parts.set(node.at, { name, ...(type === 'audio' ? { events: timedEvents(node.body, audioEvent) } : {}) })
-    }
-    return { type: type + '-part', ...place, ...parts.get(node.at) }
+    const body = object.body, place = placement(body)
+    const found = remembered(parts, next(body), node => ({
+      name: node.name, value: {
+        name: node.body.string(),
+        ...(node.name === 'MAudioPart' ? { events: timedEvents(node.body, audioEvent) } : {}),
+      },
+    }))
+    if (found.name !== (type === 'midi' ? 'MMidiPart' : 'MAudioPart')) unreadable('Unknown Cubase part')
+    return { type: type + '-part', ...place, ...found.value }
   }
 
   function marker(object) {

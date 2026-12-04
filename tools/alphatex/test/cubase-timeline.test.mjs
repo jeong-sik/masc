@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { inspectCubaseProject } from '../studio-web/cubase-project.mjs'
 import { secondsAtTick, tickAtSeconds } from '../studio-web/cubase-timeline.mjs'
+import { Reader } from '../studio-web/cubase-archive.mjs'
 
 function uint(n, size = 4) {
   const b = Buffer.alloc(size)
@@ -42,7 +43,8 @@ function archive(width) {
 
 // One arrangement. The first track's list node writes the tempo and signature
 // tracks; later nodes point back at them, as in a saved project.
-function song(width, { tempo = [[120, 0, 0, 0]], signatures = [[0, 4, 4]] } = {}, tracks) {
+// `files`, if given, collects the bytes written.
+function song(width, { tempo = [[120, 0, 0, 0]], signatures = [[0, 4, 4]], rehearsal = 120 } = {}, tracks, files) {
   const a = archive(width)
   const conductor = { tempo: undefined, signatures: undefined }
   function domain() {
@@ -51,7 +53,7 @@ function song(width, { tempo = [[120, 0, 0, 0]], signatures = [[0, 4, 4]] } = {}
       conductor.tempo = a.object('MTempoTrackEvent', () => {
         a.put(uint(tempo.length))
         for (const [bpm, tick, seconds, ramp] of tempo) a.put(float(60 / bpm, 4), float(seconds), float(tick), uint(ramp, 2))
-        a.put(float(120, 4), uint(0, 2), uint(0))
+        a.put(float(rehearsal, 4), uint(0, 2), uint(0))
       })
     } else a.ref(conductor.tempo)
     if (conductor.signatures === undefined) {
@@ -64,7 +66,7 @@ function song(width, { tempo = [[120, 0, 0, 0]], signatures = [[0, 4, 4]] } = {}
   }
   const place = (start, length, offset = 0) => a.put(uint(0, 2), float(start), float(length), float(offset))
   const w = {
-    a, place, conductor,
+    a, place, conductor, domain,
     track: (type, name, events) => a.object(type, () => {
       a.put(Buffer.alloc(26))
       a.object('MListNode', () => {
@@ -99,6 +101,7 @@ function song(width, { tempo = [[120, 0, 0, 0]], signatures = [[0, 4, 4]] } = {}
   const chunk = (tag, data) => Buffer.concat([Buffer.from(tag), word(data.length), data])
   const content = Buffer.concat([chunk('ROOT', Buffer.concat([string('Arrangement1'), string('PArrangement')])), chunk('ARCH', a.bytes)])
   const bytes = Buffer.concat([Buffer.from(width === 4 ? 'RIFF' : 'RIF2'), word(content.length), Buffer.from('NUND'), content])
+  files?.push(bytes)
   return inspectCubaseProject(bytes, 'song.cpr')
 }
 
@@ -124,11 +127,11 @@ for (const width of [4, 8]) {
     assert.equal(result.timelineComplete, true)
   })
 
-  test('reads an event first written inside its neighbour, and an event listed twice once' + bits, () => {
+  test('reads an event first written inside its neighbour' + bits, () => {
     // A crossfade stores the next event inside the previous one; the list then
     // points back at it.
     const result = song(width, {}, w => {
-      w.a.put(uint(2))
+      w.a.put(uint(1))
       let inner
       w.track('MAudioTrackEvent', 'Bass', [
         () => w.audio(0, second, 0, () => w.clip('A', 'a.wav'), () => {
@@ -136,14 +139,21 @@ for (const width of [4, 8]) {
         }),
         () => w.a.ref(inner),
       ])
+    })
+    assert.deepEqual(result.tracks[0].events.map(e => [e.start, e.clip.file]), [[0, 'a.wav'], [960, 'b.wav']])
+    assert.equal(result.timelineComplete, true)
+  })
+
+  test('reads an event listed twice once and reports the list as partial' + bits, () => {
+    const result = song(width, {}, w => {
+      w.a.put(uint(1))
       let once
       w.track('MAudioTrackEvent', 'Twice', [
         () => { once = w.audio(0, second, 0, () => w.clip('C', 'c.wav')) },
         () => w.a.ref(once),
       ])
     })
-    assert.deepEqual(result.tracks[0].events.map(e => [e.start, e.clip.file]), [[0, 'a.wav'], [960, 'b.wav']])
-    assert.deepEqual(result.tracks[1].events.map(e => e.clip.file), ['c.wav'])
+    assert.deepEqual(result.tracks[0].events.map(e => e.clip.file), ['c.wav'])
     assert.equal(result.trackListComplete, true)
     assert.equal(result.timelineComplete, false)
   })
@@ -216,7 +226,9 @@ for (const width of [4, 8]) {
     // Halfway up the ramp the tempo is 90 BPM.
     assert.ok(Math.abs(secondsAtTick(result.tempo, 960) - 4 * Math.log(1.5)) < 1e-9)
     assert.ok(Math.abs(secondsAtTick(result.tempo, 3840 + 960) - (rampEnd + 2 + 2 * 60 / 90)) < 1e-6)
-    for (const tick of [0, 300, 960, 1920, 2500, 3840, 10000]) {
+    // Before the first point its tempo holds.
+    assert.equal(secondsAtTick(result.tempo, -480), -1)
+    for (const tick of [-480, 0, 300, 960, 1920, 2500, 3840, 10000]) {
       assert.ok(Math.abs(tickAtSeconds(result.tempo, secondsAtTick(result.tempo, tick)) - tick) < 1e-6, String(tick))
     }
     assert.equal(result.timelineComplete, true)
@@ -231,5 +243,95 @@ for (const width of [4, 8]) {
     assert.equal(offBar.signatures, null)
     assert.equal(offBar.timelineComplete, false)
     assert.equal(offBar.trackListComplete, true)
+  })
+
+  test('shares one audio part between copies and refuses a part event of the other kind' + bits, () => {
+    const result = song(width, {}, w => {
+      w.a.put(uint(2))
+      let fill
+      w.track('MAudioTrackEvent', 'Drums', [
+        () => w.a.object('MAudioPartEvent', () => {
+          w.place(0, 3840)
+          fill = w.a.object('MAudioPart', () => {
+            w.a.put(string('Fill'), uint(0))
+            w.a.ref(w.conductor.tempo)
+            w.a.ref(w.conductor.signatures)
+            w.a.put(uint(1))
+            w.audio(480, second / 2, 0, () => w.clip('Snare', 'snare.wav'))
+          })
+        }),
+        () => w.a.object('MAudioPartEvent', () => { w.place(3840, 3840); w.a.ref(fill) }),
+      ])
+      w.track('MInstrumentTrackEvent', 'Keys', [
+        () => w.a.object('MMidiPartEvent', () => { w.place(0, 3840); w.a.ref(fill) }),
+      ])
+    })
+    assert.deepEqual(result.tracks[0].events.map(e => [e.type, e.start, e.events.length]), [['audio-part', 0, 1], ['audio-part', 3840, 1]])
+    assert.deepEqual(result.tracks[1].events, [])
+    assert.equal(result.timelineComplete, false)
+  })
+
+  test('reads a shared clip or class once, even when it cannot be read' + bits, () => {
+    // Every reference to one object must cost about as much as reading the
+    // reference, however large the object or its class name. Count the
+    // archive numbers the reader decodes rather than time it.
+    let reads = 0
+    const number = Reader.prototype.number
+    Reader.prototype.number = function (size) { reads++; return number.call(this, size) }
+    try {
+      const copies = 300
+      const bytes = []
+      const longName = song(width, {}, w => {
+        w.a.put(uint(1 + copies))
+        const track = w.a.object('M' + 'Z'.repeat(20000), () => {
+          w.a.put(Buffer.alloc(26))
+          w.a.object('MListNode', () => { w.a.put(string('Long')); w.domain(); w.a.put(uint(0)) })
+        })
+        for (let i = 0; i < copies; i++) w.a.ref(track)
+      }, bytes)
+      assert.equal(longName.trackListComplete, false)
+      const brokenClip = song(width, {}, w => {
+        w.a.put(uint(1))
+        let clip
+        w.track('MAudioTrackEvent', 'Broken', [
+          () => w.audio(0, second, 0, () => {
+            clip = w.a.object('PAudioClip', () => {
+              w.a.put(string('Bad'), uint(10), float(1 / 48000), uint(2000))
+              for (let i = 0; i < 2000; i++) w.a.object('MHitPointEvent', () => w.a.put(Buffer.alloc(26)))
+              w.a.object('XPath', () => {})
+            })
+          }),
+          ...Array.from({ length: copies }, (_, i) => () => w.audio(i, second, 0, () => w.a.ref(clip))),
+        ])
+      }, bytes)
+      assert.deepEqual(brokenClip.tracks[0].events, [])
+      assert.equal(brokenClip.timelineComplete, false)
+      const size = bytes.reduce((sum, b) => sum + b.length, 0)
+      assert.ok(reads < size, `${reads} numbers decoded from ${size} bytes`)
+    } finally { Reader.prototype.number = number }
+  })
+
+  test('refuses tempo maps with an endless tempo, a ramp on one tick or no rehearsal tempo' + bits, () => {
+    const empty = w => { w.a.put(uint(1)); w.track('MAudioTrackEvent', 'Click', []) }
+    for (const conductor of [
+      { tempo: [[0, 0, 0, 0]] },
+      { tempo: [[60, 0, 0, 0], [120, 0, 999, 1]] },
+      { rehearsal: NaN },
+    ]) {
+      const result = song(width, conductor, empty)
+      assert.equal(result.tempo, null, JSON.stringify(conductor))
+      assert.equal(result.timelineComplete, false)
+    }
+    // A jump may share the tick of the point before.
+    assert.notEqual(song(width, { tempo: [[60, 0, 0, 0], [120, 0, 0, 0]] }, empty).tempo, null)
+  })
+
+  test('refuses an event of endless length' + bits, () => {
+    const result = song(width, {}, w => {
+      w.a.put(uint(1))
+      w.track('MAudioTrackEvent', 'Endless', [() => w.audio(0, Infinity, 0, () => w.clip('A', 'a.wav'))])
+    })
+    assert.deepEqual(result.tracks[0].events, [])
+    assert.equal(result.timelineComplete, false)
   })
 }

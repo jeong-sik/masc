@@ -31,7 +31,7 @@ type sent_sample =
 let multi_account_caller_active (caller : Auth_gate.authenticated) =
   Server_auth_context.multi_account_binding_active ~permission caller.Auth_gate.binding
 
-let serve ~sw ~clock ~state ~owner ~machine reqd =
+let serve ~sw ~clock ~state ~owner ~machine ~may_read reqd =
   let config = Scope.stream_config owner in
   let caller_opt = Server_auth_context.current () in
   let current () =
@@ -66,7 +66,7 @@ let serve ~sw ~clock ~state ~owner ~machine reqd =
     in
     (* Install the wake before sampling, including on a fresh connection. A
        newer commit during the read or socket flush keeps the wake pending. *)
-    Sse.subscribe_external ~id ~callback
+    Sse.subscribe_external ~id ~may_read ~callback
       ~observer_instance_id:(Scope.stream_instance owner) ();
     let rec send event sample =
       match Response.send response event with
@@ -130,4 +130,11 @@ let add_routes ~sw ~clock router =
           | Ok fields ->
               match decode_machine fields with
               | Error detail -> refuse `Bad_request detail
-              | Ok machine -> serve ~sw ~clock ~state ~owner ~machine reqd)
+              | Ok machine ->
+                (* The route gate bound the request it admitted; this
+                   handler's request has lost its credentials. *)
+                (match Server_keeper_event_readers.current () with
+                 | None -> Server_auth_gate_wrappers.respond_engine_starting reqd
+                 | Some admission ->
+                   serve ~sw ~clock ~state ~owner ~machine
+                     ~may_read:(Server_keeper_event_readers.may_read admission) reqd))

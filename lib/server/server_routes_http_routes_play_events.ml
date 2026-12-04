@@ -82,7 +82,8 @@ let multi_account_binding_active ~binding =
     ~permission:Masc_domain.CanPlayMachine
     binding
 
-let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence (credential : sse_credential) =
+let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence ~may_read
+    (credential : sse_credential) =
   let scope = Mcp_server.workspace_scope state in
   let config = scope.config in
   let current () =
@@ -143,7 +144,7 @@ let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence (credential : sse_cre
       let wake_expiry () = Stdlib.Mutex.protect expiry_mu (fun () ->
         if Eio.Stream.is_empty expiry_wake then Eio.Stream.add expiry_wake ()) in
       Sse.subscribe_external
-        ~observer_instance_id:(Server_observer_scope.instance_id scope) ~id
+        ~observer_instance_id:(Server_observer_scope.instance_id scope) ~id ~may_read
         ~is_alive:(fun () -> not (Server_sse_response.is_closed response))
         ~callback:(fun event -> Option.iter (fun change ->
           Server_sse_pump.Queue.push queue change;
@@ -217,8 +218,8 @@ let add_routes router =
       | Error detail ->
           respond_refusal request reqd Server_refusal.Code.(Play Invalid_play_observation) detail
       | Ok (machine, presence) ->
-        (match Server_auth_context.current () with
-         | Some { Server_auth_context.caller; state = authz_state } ->
+        (match Server_auth_context.current (), Server_keeper_event_readers.current () with
+         | Some { Server_auth_context.caller; state = authz_state }, Some admission ->
            (match state.Mcp_server.sw, state.clock with
             | None, _ | _, None ->
               respond_refusal request reqd Server_refusal.Code.Not_ready
@@ -226,8 +227,10 @@ let add_routes router =
             | Some sw, Some clock ->
               let expires_at = expires_at_of_multi_account ~authz_state caller in
               serve ~state ~name ~reqd ~sw ~clock ~machine ~presence
+                ~may_read:(Server_keeper_event_readers.may_read admission)
                 { role = caller.Auth_gate.role; binding = caller.Auth_gate.binding; expires_at })
-         | None -> Server_auth_gate_wrappers.respond_engine_starting reqd))
+         | None, (Some _ | None) | Some _, None ->
+           Server_auth_gate_wrappers.respond_engine_starting reqd))
 
 module For_testing = struct
   let observe_seat_expiry = observe_seat_expiry

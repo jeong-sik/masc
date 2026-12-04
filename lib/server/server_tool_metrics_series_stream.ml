@@ -31,7 +31,7 @@ let response_headers owner =
   Server_observer_scope.response_headers ~instance:(Server_observer_scope.stream_instance owner)
 ;;
 
-let serve ~sw ~clock ~owner ~request reqd =
+let serve ~sw ~clock ~owner ~request ~may_read reqd =
   let config = Server_observer_scope.stream_config owner in
   let current () = Server_observer_scope.stream_is_current owner in
   let response = Httpun.Response.create ~headers:(response_headers owner) `OK in
@@ -52,7 +52,7 @@ let serve ~sw ~clock ~owner ~request reqd =
         [ (fun () -> Atomic.set active false; Sse.unsubscribe_external id) ];
       (* Register before the pool read. A write during that read retains
          one wake, so the first snapshot cannot swallow the newest commit. *)
-      Sse.subscribe_external ~id ~callback
+      Sse.subscribe_external ~id ~may_read ~callback
         ~observer_instance_id:(Server_observer_scope.stream_instance owner)
         ~is_alive:(fun () -> Atomic.get active && current ()) ();
       let send frame = current () && (match Server_sse_response.send output frame with
@@ -95,5 +95,10 @@ let add_routes ~sw ~clock router =
     | Ok request ->
         (match Server_observer_scope.admit_stream ~state req with
          | Error error -> Server_observer_scope.refuse_stream error reqd
-         | Ok owner -> serve ~sw ~clock ~owner ~request reqd)))
+         | Ok owner ->
+             (match Server_keeper_event_readers.current () with
+             | None -> Server_auth_gate_wrappers.respond_engine_starting reqd
+             | Some admission ->
+               serve ~sw ~clock ~owner ~request
+                 ~may_read:(Server_keeper_event_readers.may_read admission) reqd))))
 ;;

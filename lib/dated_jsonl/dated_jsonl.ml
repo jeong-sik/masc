@@ -2428,6 +2428,36 @@ let fold_captured_entries_result channel ~path ~from ~until ~init ~f =
   | Ok () -> drive init from from (Buffer.create 256)
 ;;
 
+let read_captured_file_entries path ~captured ~from ~require_complete_rows ~init ~f =
+  let open Result.Syntax in
+  Fs_compat.Input.with_open_result ~path ~open_input:open_regular_input_result (fun channel ->
+    let* opened =
+      match Unix.fstat (Unix.descr_of_in_channel channel) with
+      | stats -> Ok stats
+      | exception Unix.Unix_error (error, _, _) ->
+        Error (Io_error { operation = Inspect; path; detail = Unix.error_message error })
+    in
+    if not (Fs_compat.jsonl_append_only_successor captured opened)
+    then Error (appended_read_changed path)
+    else
+      let* value, boundary, _ =
+        fold_captured_entries_result channel ~path ~from ~until:captured.Unix.st_size ~init ~f
+      in
+      if require_complete_rows && boundary <> captured.Unix.st_size then
+        Error (Io_error { operation = Read_file; path; detail = "incomplete trailing JSONL row" })
+      else Ok (value, boundary))
+;;
+
+let fold_file_snapshot_entries_result path ~captured ~init ~f =
+  let open Result.Syntax in
+  let* value, _ =
+    read_captured_file_entries path ~captured ~from:0 ~require_complete_rows:true ~init ~f
+  in
+  let* after = inspect_path_result path in
+  if Fs_compat.jsonl_append_only_successor captured after then Ok value
+  else Error (appended_read_changed path)
+;;
+
 let fold_snapshot_entries_result t ~snapshot_files ~require_complete_rows ~cursor ~init ~f =
   let open Result.Syntax in
   let* snapshot = snapshot_files () in
@@ -2443,30 +2473,16 @@ let fold_snapshot_entries_result t ~snapshot_files ~require_complete_rows ~curso
   if invalidated then Ok Cursor_invalidated
   else
     let read_file acc (path, captured) =
-      Fs_compat.Input.with_open_result ~path ~open_input:open_regular_input_result (fun channel ->
-        let* opened =
-          match Unix.fstat (Unix.descr_of_in_channel channel) with
-          | stats -> Ok stats
-          | exception Unix.Unix_error (error, _, _) ->
-            Error (Io_error { operation = Inspect; path;
-                              detail = Unix.error_message error })
-        in
-        if not (Fs_compat.jsonl_append_only_successor captured opened)
-        then Error (appended_read_changed path)
-        else
-          let from =
-            match List.find_opt (fun (name, _, _) -> String.equal name path) previous with
-            | Some (_, _, boundary) -> boundary
-            | None -> 0
-          in
-          let* value, boundary, _ =
-            fold_captured_entries_result channel ~path ~from
-              ~until:captured.Unix.st_size ~init:acc
-              ~f:(f ~path)
-          in
-          if require_complete_rows && boundary <> captured.Unix.st_size then
-            Error (Io_error { operation = Read_file; path; detail = "incomplete trailing JSONL row" })
-          else Ok (value, (path, captured, boundary)))
+      let from =
+        match List.find_opt (fun (name, _, _) -> String.equal name path) previous with
+        | Some (_, _, boundary) -> boundary
+        | None -> 0
+      in
+      let* value, boundary =
+        read_captured_file_entries path ~captured ~from ~require_complete_rows
+          ~init:acc ~f:(f ~path)
+      in
+      Ok (value, (path, captured, boundary))
     in
     let rec read_all acc cursors = function
       | [] -> Ok (acc, List.rev cursors)

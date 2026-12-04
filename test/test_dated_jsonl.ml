@@ -1485,6 +1485,31 @@ let test_iter_all_entries_with_path_rejects_rotation () =
   | Ok () -> fail "changed inventory accepted as a complete turn trace"
 ;;
 
+let test_snapshot_file_reads_only_observed_identity_and_extent () =
+  let location = temp_store "dated_jsonl_captured_file" in
+  let dir = Dated_jsonl.Store.dir location in
+  write_dated_file dir "2026-02" "01" [ {|{"i":1}|} ];
+  write_dated_file dir "2026-02" "02" [ {|{"i":2}|} ];
+  let month = Filename.concat dir "2026-02" in
+  let first = Filename.concat month "01.jsonl" and other = Filename.concat month "02.jsonl" in
+  let captured = Unix.lstat first in
+  let seen = ref [] in
+  let read path = Dated_jsonl.fold_file_snapshot_entries_result path ~captured ~init:()
+      ~f:(fun () -> function
+        | Dated_jsonl.Parsed json -> seen := json_i json :: !seen
+        | Dated_jsonl.Malformed_json _ -> fail "unexpected malformed row") in
+  (match read other with
+   | Error (Dated_jsonl.Io_error { operation = Read_file; _ }) -> ()
+   | Error error -> fail (Dated_jsonl.read_error_to_string error)
+   | Ok () -> fail "read a different file from the observed one");
+  check (list int) "refuse the other file before visiting rows" [] !seen;
+  Out_channel.with_open_gen [Open_append; Open_binary] 0 first
+    (fun out -> output_string out {|{"i":3}|}; output_char out '\n');
+  (match read first with
+   | Ok () -> check (list int) "even a valid append is outside the observation" [1] !seen
+   | Error error -> fail (Dated_jsonl.read_error_to_string error))
+;;
+
 let test_iter_range_entries_result_reads_only_requested_days () =
   let location = temp_store "dated_jsonl_iter_range_entries_result" in
   let dir = Dated_jsonl.Store.dir location in
@@ -2372,6 +2397,8 @@ let () =
             test_iter_all_entries_result_surfaces_typed_io_error;
           test_case "path-aware trace read rejects a concurrent rotation" `Quick
             test_iter_all_entries_with_path_rejects_rotation;
+          test_case "a captured extent belongs to its original physical file" `Quick
+            test_snapshot_file_reads_only_observed_identity_and_extent;
           test_case "strict range reads only requested days" `Quick
             test_iter_range_entries_result_reads_only_requested_days;
           test_case "strict range rejects invalid range" `Quick

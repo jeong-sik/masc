@@ -45,7 +45,7 @@ let same_segment ((segment : Keeper_log_rotation.segment), before)
 
 let read ~dir ~matches ~warn =
   let open Result.Syntax in
-  let read_segment history (segment : Keeper_log_rotation.segment) =
+  let read_segment history ((segment : Keeper_log_rotation.segment), captured) =
     let path = Filename.concat dir segment.filename in
     let add acc entry =
       let malformed detail =
@@ -59,14 +59,12 @@ let read ~dir ~matches ~warn =
       | Dated_jsonl.Parsed _ -> malformed "expected a JSON object"
       | Dated_jsonl.Malformed_json { detail; _ } -> malformed detail
     in
-    match Dated_jsonl.fold_file_appended_entries_result path ~cursor:None ~init:history ~f:add with
-    | Ok (Dated_jsonl.Appended (history, _)) -> Ok history
-    | Ok Dated_jsonl.Cursor_invalidated -> Error (path ^ " changed during the scan")
-    | Error error -> Error (Dated_jsonl.read_error_to_string error)
+    Dated_jsonl.fold_file_snapshot_entries_result path ~captured ~init:history ~f:add
+    |> Result.map_error Dated_jsonl.read_error_to_string
   in
   let rec scan history = function
     | [] -> Ok history
-    | (segment, _) :: rest ->
+    | segment :: rest ->
       let* history = read_segment history segment in
       scan history rest
   in

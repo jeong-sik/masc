@@ -520,6 +520,14 @@ val fold_range_appended_result :
     authorizes retaining the returned cursor. Malformed JSON rows are skipped
     as in {!fold_range_appended}; callback exceptions propagate unchanged. *)
 
+val fold_file_snapshot_entries_result :
+  string -> captured:Unix.stats -> init:'a ->
+  f:('a -> recent_entry -> 'a) -> ('a, read_error) result
+(** Read exactly the captured extent of a regular file. The opened descriptor
+    must match the caller's observed file before a row reaches [f]. Replacement,
+    shrinkage or an incomplete last row is an error. As with the range snapshot,
+    discard the accumulator after an error. *)
+
 val fold_file_appended_entries_result :
   string -> cursor:append_cursor option -> init:'a ->
   f:('a -> recent_entry -> 'a) -> ('a appended_read, read_error) result

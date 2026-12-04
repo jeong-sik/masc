@@ -720,10 +720,7 @@ let handle_gate_keepers ~read_candle ~sw ~clock state request reqd =
   let is_admin =
     match Server_auth_context.current () with
     | Some { Server_auth_context.caller; _ } -> Server_auth_context.is_admin_session caller
-    | None ->
-      Result.is_ok
-        (authorize_token_bound_permission_request ~base_path:config.base_path
-           ~permission:Masc_domain.CanAdmin request)
+    | None -> false
   in
   let authz_state, authz_head, authz_cacheable = current_authz_snapshot () in
   let read ~(config : Workspace.config) ~sw:_ =
@@ -1000,8 +997,7 @@ let handle_bind_for_connector ~sw ~clock state request reqd ~connector_name
                 (Channel_gate.error_json ("unknown keeper: " ^ keeper_name))
           | Ok true -> (
               let actor_name =
-                sanitized_dashboard_actor_for_request
-                  ~base_path:(Mcp_server.workspace_config state).base_path request
+                sanitized_dashboard_actor_for_request request
                 |> Option.value ~default:"dashboard"
                 |> String.trim
               in
@@ -1036,8 +1032,7 @@ let handle_unbind_for_connector state request reqd ~connector_name
            (Channel_gate.error_json message)
        | Ok unbind_request ->
          let actor_name =
-           sanitized_dashboard_actor_for_request
-             ~base_path:(Mcp_server.workspace_config state).base_path request
+           sanitized_dashboard_actor_for_request request
            |> Option.value ~default:"dashboard"
            |> String.trim
          in

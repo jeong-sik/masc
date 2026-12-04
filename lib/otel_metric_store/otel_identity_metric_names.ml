@@ -29,6 +29,3 @@ let metric_auth_credential_unreadable_index_miss =
   Otel_metric_store_core.declare_counter "masc_auth_credential_unreadable_index_miss_total"
 ;;
 
-let metric_silent_dashboard_actor_fallback =
-  Otel_metric_store_core.declare_counter "masc_silent_dashboard_actor_fallback_total"
-;;

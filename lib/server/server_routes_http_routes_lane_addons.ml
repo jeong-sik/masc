@@ -48,26 +48,12 @@ let dispatch ?caller ?access state operation args =
   Runtime.dispatch ?caller ?access ~config:(Mcp_server.workspace_config state) ~operation args
   |> Result.map_error Runtime.error_to_string
 
-(* Route errors share [Server_auth.request_error] with the schedule routes.
-   Access resolution only ever fails one way, so it carries its own
-   single-constructor error and the call sites map it. *)
-type source_access_error = Source_credential_unreadable
-
-let respond_unavailable request reqd =
-  respond_json_value_with_cors ~status:`Service_unavailable request reqd
-    (error_json "credential store is unavailable; retry")
-
-let source_access state request caller =
-  let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-  match request_credential_standing ~base_path request with
-  | Operator_credential -> Ok Lane_addon_sources.Operator_configuration
-  | Agent_credential -> Ok (Lane_addon_sources.Keeper caller)
-  | Player_credential | No_credential ->
-    Ok Lane_addon_sources.Unauthenticated
-  (* The route admitted the request on an earlier read; narrowing an
-     operator to Unauthenticated on a later read failure would silently
-     shrink what they may see or change. Callers answer 503. *)
-  | Unreadable_credential -> Error Source_credential_unreadable
+(* Route errors share [Server_auth.request_error] with the schedule routes. *)
+let source_access caller =
+  match request_credential_standing () with
+  | Operator_credential -> Lane_addon_sources.Operator_configuration
+  | Agent_credential -> Lane_addon_sources.Keeper caller
+  | Player_credential | No_credential -> Lane_addon_sources.Unauthenticated
 
 let broadcast_principal_for_standing standing caller =
   match standing with
@@ -78,61 +64,15 @@ let broadcast_principal_for_standing standing caller =
   | Operator_credential | Agent_credential
   | Player_credential | No_credential ->
       Error "Broadcast recovery requires an authenticated operator or Keeper principal"
-  (* Fail closed for direct callers. The route screens this standing first
-     and answers 503 (see [broadcast_principal]), so this arm never sets
-     the route's status. *)
-  | Unreadable_credential -> Error "credential store is unavailable; retry"
 
-let broadcast_principal ~base_path request caller =
-  match request_credential_standing ~base_path request with
-  | Unreadable_credential -> Error Credential_store_unreadable
-  | Operator_credential | Agent_credential | Player_credential
-  | No_credential as standing ->
-    broadcast_principal_for_standing standing caller
-    |> Result.map_error (fun detail -> Bad_request_detail detail)
+let broadcast_principal caller =
+  broadcast_principal_for_standing (request_credential_standing ()) caller
+  |> Result.map_error (fun detail -> Bad_request_detail detail)
 
-let read_context state request =
-  let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-  match dashboard_actor_resolution_for_request ~base_path request with
-  | Authenticated_actor caller ->
-    let* access =
-      source_access state request caller
-      |> Result.map_error (fun Source_credential_unreadable -> Credential_store_unreadable)
-    in
-    Ok (Some caller, access)
-  | Anonymous_actor_hint _ -> Ok (None, Lane_addon_sources.Unauthenticated)
-  (* A credential the store could not read is the server's failure, not a
-     bad request: answer 503 so the client retries. Only a store that
-     failed to answer qualifies; a refused or absent credential stays a
-     400. Every outcome is named: no catch-all may silently adopt a future
-     rejection. *)
-  | Rejected_credential
-      (Auth_error_kind.Outcome_error
-         { err =
-             Masc_domain.System
-               (Masc_domain.System_error.IoError _
-               | Masc_domain.System_error.LockContention _
-               | Masc_domain.System_error.StorageUnavailable _)
-         ; _
-         }) ->
-      Error Credential_store_unreadable
-  (* The complement names every remaining error constructor, mirroring
-     [Server_auth.request_credential_standing]: a wildcard over [err]
-     here would silently adopt future errors (warning 4). *)
-  | Rejected_credential
-      (Auth_error_kind.Outcome_none
-      | Auth_error_kind.Outcome_error
-          { err =
-              Masc_domain.System
-                (Masc_domain.System_error.NotInitialized
-                | Masc_domain.System_error.ValidationError _
-                | Masc_domain.System_error.StructuredValidation _)
-              | Masc_domain.Task _
-              | Masc_domain.Agent _
-              | Masc_domain.Auth _
-          ; _
-          }) ->
-      Error (Bad_request_detail "Lane read credential is unavailable")
+let read_context request =
+  match dashboard_actor_resolution_for_request request with
+  | Authenticated_actor caller -> (Some caller, source_access caller)
+  | Anonymous_actor_hint _ -> (None, Lane_addon_sources.Unauthenticated)
 
 let query_fields request =
   Uri.query (Uri.of_string request.Httpun.Request.target)
@@ -145,10 +85,7 @@ let decode_inspect_query = function
   | _ -> Error "inspect accepts one non-blank instance_id or no parameters"
 
 let get_inspect = (fun state request reqd ->
-    match read_context state request with
-    | Error Credential_store_unreadable -> respond_unavailable request reqd
-    | Error (Bad_request_detail detail) -> respond request reqd (Error detail)
-    | Ok (caller, access) ->
+    let caller, access = read_context request in
       let result = let* args = decode_inspect_query (query_fields request) in
         dispatch ?caller ~access state Runtime.Inspect args in
       respond request reqd result)
@@ -219,18 +156,12 @@ let get_package_preview = (fun state request reqd ->
     respond request reqd (package_preview_payload state (query_fields request)))
 
 let get_slice = (fun state request reqd ->
-    match read_context state request with
-    | Error Credential_store_unreadable -> respond_unavailable request reqd
-    | Error (Bad_request_detail detail) -> respond request reqd (Error detail)
-    | Ok (caller, access) ->
+    let caller, access = read_context request in
       let result = let* args = decode_slice_query (query_fields request) in dispatch ?caller ~access state Runtime.Slice args in
       respond request reqd result)
 
 let get_action = (fun state request reqd ->
-    match read_context state request with
-    | Error Credential_store_unreadable -> respond_unavailable request reqd
-    | Error (Bad_request_detail detail) -> respond request reqd (Error detail)
-    | Ok (caller, access) ->
+    let caller, access = read_context request in
       let result =
         let fields = query_fields request |> List.sort (fun (a, _) (b, _) -> String.compare a b) in
         let* args = match fields with
@@ -597,9 +528,7 @@ let get_live = (fun state request reqd ->
 
 let post ~operation state caller request reqd =
     Http.Request.read_body_async reqd (fun body ->
-      match source_access state request caller with
-      | Error Source_credential_unreadable -> respond_unavailable request reqd
-      | Ok access ->
+      let access = source_access caller in
         let result = let* args = decode_body body in dispatch ~caller ~access state operation args in
         respond request reqd result)
 
@@ -613,15 +542,12 @@ let respond_declaration request reqd = function
 
 let read_declaration state caller request reqd =
     let args = `Assoc (List.map (fun (key,value) -> key,`String value) (query_fields request)) in
-    match source_access state request caller with
-    | Error Source_credential_unreadable -> respond_unavailable request reqd
-    | Ok access -> respond_declaration request reqd (Runtime.read_declaration ~access ~config:(Mcp_server.workspace_config state) args)
+    let access = source_access caller in
+    respond_declaration request reqd (Runtime.read_declaration ~access ~config:(Mcp_server.workspace_config state) args)
 
 let save_declaration state caller request reqd =
     Http.Request.read_body_async reqd (fun body ->
-      match source_access state request caller with
-      | Error Source_credential_unreadable -> respond_unavailable request reqd
-      | Ok access ->
+      let access = source_access caller in
         let result = match decode_body body with
           | Error message -> Error {Lane_addon_declaration.code=Invalid_request;message;current=None}
           | Ok args -> Runtime.save_declaration ~access ~config:(Mcp_server.workspace_config state) args in
@@ -713,9 +639,8 @@ let operator_control state _actor request reqd =
       | Single_origin {admission=(Allowed_dev_origin|Rejected);_}
       | Multiple_origins | Malformed_origin -> false in
     let config = Mcp_server.workspace_config state in
-    match allowed, request_credential_standing ~base_path:config.Workspace.base_path request with
+    match allowed, request_credential_standing () with
     | false, _ -> reply ~status:`Forbidden (error_json "private operator origin refused")
-    | true, Unreadable_credential -> reply ~status:`Service_unavailable (error_json "operator credential unavailable")
     | true, (Agent_credential | Player_credential | No_credential) ->
         reply ~status:`Forbidden (error_json "operator credential required")
     | true, Operator_credential ->
@@ -867,19 +792,15 @@ let add_routes ~sw ~clock router =
   router
   |> Server_route.get (Server_route.Tool_actor { tool_name = "masc_lane_evidence" }) "/api/v1/lane-addons/broadcast-principal"
        (fun state caller request reqd ->
-         let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-         match broadcast_principal ~base_path request caller with
+         match broadcast_principal caller with
          | Ok principal -> respond request reqd (Ok (`Assoc ["principal",`String principal]))
-         | Error (Bad_request_detail detail) -> respond request reqd (Error detail)
-         | Error Credential_store_unreadable -> respond_unavailable request reqd)
+         | Error (Bad_request_detail detail) -> respond request reqd (Error detail))
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/package-catalog" get_package_catalog
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/package-preview" get_package_preview
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_updates" }) "/api/v1/lane-addons/subscriptions"
        (fun state caller request reqd ->
          Http.Request.read_body_async reqd (fun body ->
-           match source_access state request caller with
-           | Error Source_credential_unreadable -> respond_unavailable request reqd
-           | Ok access ->
+           let access = source_access caller in
              let result = let* args=decode_body body in
                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                  Lane_addon_subscription.handle ~access ~config:(Mcp_server.workspace_config state) ~caller args) in

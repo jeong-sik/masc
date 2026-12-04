@@ -243,11 +243,6 @@ let test_opaque_bearer_and_name_roundtrip () = with_workspace @@ fun base_path -
     (Auth_login.read_persisted_token ~base_path ~agent_name = Some supplied);
   let verified = auth_ok (Auth.verify_token base_path ~agent_name ~token:supplied) in
   check bool "opaque file client authenticates the current record" true (verified = credential);
-  let request = Httpun.Request.create
-      ~headers:(Httpun.Headers.of_list [ "Authorization", "Bearer " ^ supplied ])
-      `POST "/mcp" in
-  check (option string) "production HTTP bearer parsing resolves the exact file-backed owner"
-    (Some agent_name) (Server_auth.dashboard_actor_for_request ~base_path request);
   let report = auth_ok (Auth_login.mint ~base_path ~host:"127.0.0.1" ~port:8935 ~agent_name ~role:D.Worker
       ~token_env_var:"FILE_BACKED_FIXTURE_TOKEN" ~token_lifetime:Auth_login.Long_lived ()) in
   check bool "login report names Auth's encoded path" true (report.raw_token_file = Auth.raw_token_file base_path agent_name);
@@ -434,11 +429,7 @@ let test_keeper_reuse_repairs_unselected_collision () = with_workspace @@ fun ba
   check bool "keeper remints its ambiguous bearer" false (String.equal token (raw base_path "other"));
   check bool "unselected owner is preserved" true (current base_path "other" = other_before);
   check bool "returned credential is current" true (current base_path "keeper" = credential);
-  List.iter (check_pair base_path) [ "keeper"; "other" ];
-  let request = Httpun.Request.create
-      ~headers:(Httpun.Headers.of_list [ "Authorization", "Bearer " ^ token ]) `POST "/mcp" in
-  check (option string) "repaired keeper bearer reaches HTTP actor resolution"
-    (Some "keeper") (Server_auth.dashboard_actor_for_request ~base_path request)
+  List.iter (check_pair base_path) [ "keeper"; "other" ]
 
 let test_formatted_admin_reaches_http_without_rotation () =
   List.iter (fun suffix -> with_workspace @@ fun base_path ->
@@ -459,10 +450,6 @@ let test_formatted_admin_reaches_http_without_rotation () =
       | Some token -> token | None -> fail "reused Admin has no HTTP bearer" in
     check bool "wire bearer is the originally minted bearer" true
       (String.equal token report.bearer_token);
-    let request = Httpun.Request.create ~headers:(Httpun.Headers.of_list
-        [ "Authorization", "Bearer " ^ token; "x-masc-agent", agent_name ]) `POST "/mcp" in
-    check (option string) "production parser resolves the same Admin owner"
-      (Some agent_name) (Server_auth.dashboard_actor_for_request ~base_path request);
     check bool "HTTP authentication keeps persisted auth bytes unchanged" true (snapshot paths = before);
     check bool "same bearer still verifies as Admin" true
       ((auth_ok (Auth.verify_token base_path ~agent_name ~token)).role = D.Admin))

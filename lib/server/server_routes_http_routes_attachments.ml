@@ -434,7 +434,7 @@ let handle_upload state request reqd =
     if is_multipart then max_upload + multipart_overhead_bytes else max_upload
   in
   let created_by =
-    sanitized_dashboard_actor_for_request ~base_path request
+    sanitized_dashboard_actor_for_request request
     |> Option.value ~default:"operator"
   in
   Http.Request.read_body_async_with_limit

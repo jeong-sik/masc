@@ -88,7 +88,7 @@ let operator_snapshot_with_scope_and_actor ~state ~scope ~sw ~clock ~actor reque
 
 let operator_snapshot_http_json ~state ~sw ~clock request =
   let scope = Mcp_server.workspace_scope state in
-  let actor = dashboard_actor_for_request ~base_path:scope.config.base_path request in
+  let actor = dashboard_actor_for_request request in
   operator_snapshot_with_scope_and_actor ~state ~scope ~sw ~clock ~actor request
 
 let operator_snapshot_for_actor_http_json ~state ~sw ~clock ~actor request =

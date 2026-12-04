@@ -129,8 +129,8 @@ let broadcast_cached_surface ?(target = Sse.Observers) ~encoding ~event_type (js
           | Encode_on_pool { on_superseded; _ } -> on_superseded ()))
 ;;
 
-let execution_actor_for_request ~base_path request =
-  Server_auth.sanitized_dashboard_actor_for_request ~base_path request
+let execution_actor_for_request request =
+  Server_auth.sanitized_dashboard_actor_for_request request
 ;;
 
 let broadcast_operator_digest json =
@@ -1676,7 +1676,7 @@ type execution_parameters =
   }
 
 let execution_parameters ~(config : Workspace.config) request =
-  let actor = execution_actor_for_request ~base_path:config.base_path request in
+  let actor = execution_actor_for_request request in
   let full_mode = bool_query_param request "full" ~default:false in
   let force = bool_query_param request "force" ~default:false in
   { actor; full_mode; force }

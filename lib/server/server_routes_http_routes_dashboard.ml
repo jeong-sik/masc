@@ -309,9 +309,7 @@ let add_routes ~sw ~clock router =
      in-memory, so no Dashboard_cache layer; each run serializes through the shared
      Fusion_run_registry.run_to_yojson so the shape matches the SSE delta. *)
   |> Server_route.get Server_route.Public_read "/api/v1/dashboard/fusion-runs" (fun state req reqd ->
-         Server_auth.with_board_access
-           ~base_path:(Mcp_server.workspace_config state).base_path req reqd
-           (fun reader _actor ->
+         Server_auth.with_board_access (fun reader _actor ->
          let json =
            fusion_run_list_response ~reader ~registry:(Fusion_run_registry.global ())
          in
@@ -320,9 +318,7 @@ let add_routes ~sw ~clock router =
   |> Server_route.prefix_get Server_route.Public_read
        Server_dashboard_fusion_run_projection.detail_prefix
        (fun state req reqd ->
-         Server_auth.with_board_access
-           ~base_path:(Mcp_server.workspace_config state).base_path req reqd
-           (fun reader _actor ->
+         Server_auth.with_board_access (fun reader _actor ->
          let status, json =
            fusion_run_detail_response
              ~reader
@@ -666,8 +662,7 @@ let add_routes ~sw ~clock router =
        )
   |> Server_route.get Server_route.Public_read "/api/v1/dashboard/board" (fun state req reqd ->
          let config = Mcp_server.workspace_config state in
-         Server_auth.with_board_access ~base_path:config.base_path req reqd
-           (fun reader actor ->
+         Server_auth.with_board_access (fun reader actor ->
          Server_cached_read_http.respond ~request:req reqd
            (dashboard_memory_http_payload ~config ~reader ~actor req)
        ))

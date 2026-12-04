@@ -72,64 +72,24 @@ val agent_from_request : Httpun.Request.t -> string option
 val request_actor_hint : Httpun.Request.t -> string option
 (** Caller-supplied actor hint for dashboard audit attribution. *)
 
-val record_dashboard_actor_fallback :
-  Auth_error_kind.dashboard_actor_fallback -> unit
-(** Emit the [silent:dashboard_actor_fallback] warn log + increment
-    [metric_silent_dashboard_actor_fallback] for a typed fallback event.
-
-    Consolidates the two prior inline warn sites (Ok None / Error err
-    arms in [dashboard_actor_for_request]) onto a single helper. The
-    historical [silent:dashboard_actor_fallback] event key remains stable
-    for existing otel_metric_store log alerts.
-
-    The metric name is retained as an observability compatibility key,
-    but the actor resolver now rejects the hint instead of using it. *)
-
-val stale_token_warn_log_max_entries : int
-(** Ceiling on distinct token-hash prefixes retained for warn-log dedup.
-    Exposed for testing the bound. *)
-
-val stale_token_warn_log_entry_count : unit -> int
-(** Current number of tracked token-hash prefixes. Exposed for testing that
-    [record_dashboard_actor_fallback] keeps the dedup table bounded. *)
-
 type dashboard_actor_resolution =
   | Authenticated_actor of string
-      (** Actor canonically owned by the request bearer token. *)
+      (** The actor of the caller the gate admitted. *)
   | Anonymous_actor_hint of string option
       (** Caller-supplied hint on a request that carries no credential.
           Public dashboard reads deliberately preserve this namespace. *)
-  | Rejected_credential of Auth_error_kind.dashboard_actor_fallback_outcome
-      (** The request carried a credential header, but it was malformed or
-          did not resolve. The accompanying request hint is diagnostic only
-          and must not become the effective actor. Endpoint authorization
-          remains a separate gate. *)
 
 val dashboard_actor_resolution_for_request :
-  base_path:string -> Httpun.Request.t -> dashboard_actor_resolution
-(** Resolve authenticated ownership, anonymous attribution, or explicit
-    credential rejection without collapsing the three states into [option]. *)
+  Httpun.Request.t -> dashboard_actor_resolution
+(** The caller the gate admitted, or the hint of an anonymous request. A
+    request that carries a credential reaches its handler only once the gate
+    has admitted it. *)
 
-type dashboard_actor_bearer_resolution =
-  | Authenticated_actor_bearer of string * Auth.resolved_bearer
-  | Anonymous_actor_hint_bearer of string option
-  | Rejected_credential_bearer of Auth_error_kind.dashboard_actor_fallback_outcome
+val dashboard_actor_for_request : Httpun.Request.t -> string option
+(** Project a dashboard actor from {!dashboard_actor_resolution_for_request}.
+    This is actor attribution, not endpoint authorization. *)
 
-val dashboard_actor_bearer_resolution_for_request :
-  base_path:string -> Httpun.Request.t -> dashboard_actor_bearer_resolution
-(** Same resolution as {!dashboard_actor_resolution_for_request}, retaining the
-    already-resolved {!Auth.resolved_bearer} so callers can derive the role
-    without reading the credential store a second time. *)
-
-val dashboard_actor_for_request :
-  base_path:string -> Httpun.Request.t -> string option
-(** Project a dashboard actor from [dashboard_actor_resolution_for_request].
-    Invalid/expired/rejected credentials return [None]; only requests without
-    credentials may use a request actor hint. This is actor attribution, not
-    endpoint authorization. *)
-
-val sanitized_dashboard_actor_for_request :
-  base_path:string -> Httpun.Request.t -> string option
+val sanitized_dashboard_actor_for_request : Httpun.Request.t -> string option
 (** [dashboard_actor_for_request] piped through
     [sanitize_dashboard_actor_name]. *)
 
@@ -319,63 +279,32 @@ val agent_rl_key_of_request : Httpun.Request.t -> string option
     a structured auth error via [respond_auth_error].  All combinators
     apply per-agent rate limiting after successful auth. *)
 
-(** Route error for credential-standing failures: a bad request detail, or
-    a credential store that could not be read (answer 503 so the client
-    retries). Shared by the schedule and lane routes so the two mappings
-    cannot drift apart. *)
-type request_error =
-  | Bad_request_detail of string
-  | Credential_store_unreadable
+(** Route error for a request the schedule and lane routes cannot use. Shared
+    so the two mappings cannot drift apart. *)
+type request_error = Bad_request_detail of string
 
-(** What the request's credential says about who is calling. *)
+(** Who the caller the gate admitted is. *)
 type request_credential_standing =
-  | Operator_credential
-      (** A bearer whose stored credential has the [Admin] role, the one
-          [masc login] and the TUI's workspace credential carry. The
-          internal keeper token is never this. *)
-  | Agent_credential
-      (** The internal keeper token with its keeper name header, or a bearer
-          whose credential has the [Worker] role. The name is verified; the
-          caller is not the operator. *)
+  | Operator_credential  (** An admitted caller with the [Admin] role. *)
+  | Agent_credential  (** An admitted caller with the [Worker] role. *)
   | Player_credential
-      (** A bearer whose credential has the [Player] role: an invited
-          outsider who may play the shared machine and nothing else. The
-          name is verified; the caller is neither the operator nor a
-          keeper. *)
+      (** An admitted caller with the [Player] role: an invited outsider who
+          may play the shared machine and nothing else. *)
   | No_credential
-      (** No bearer, or one that resolves to no credential: any name on the
-          request is the caller's own claim. A bearer the store could not
-          be read for is never this; see [Unreadable_credential]. *)
-  | Unreadable_credential
-      (** A bearer is present but the credential store could not be read
-          (an I/O failure or lock contention), so the role is unknown.
-          Callers must not treat this as an unauthenticated request: the
-          credential may be the operator's. Answer 503 so the client
-          retries. *)
+      (** No admitted caller: the request carried no credential, so any name
+          on it is the caller's own claim. *)
 
-val request_credential_standing :
-  base_path:string -> Httpun.Request.t -> request_credential_standing
-
-val authorize_token_bound_permission_request :
-  base_path:string ->
-  permission:Masc_domain.permission ->
-  Httpun.Request.t -> (string, Masc_domain.masc_error) result
-(** Check that the request carries [permission] and return the credential's
-    canonical agent name, for operations that must be bound to an actor. *)
+val request_credential_standing : unit -> request_credential_standing
 
 val board_access_for_request :
-  base_path:string -> Httpun.Request.t ->
-  (Masc_board_handlers.Board_access.reader * string option, Masc_domain.masc_error) result
-(** Resolve Board readership and the authenticated reaction actor from the
-    same credential observation. Only a verified Admin or an uncredentialled
-    non-strict local request is Operator. Verified workers and internal Keeper
-    callers are Named; request hints and query parameters grant no readership.
-    Credential rejection never falls back to local operator access. *)
+  unit -> Masc_board_handlers.Board_access.reader * string option
+(** Board readership and the reaction actor of the caller the gate admitted.
+    A request without an admitted caller reads as [Anonymous] with no actor;
+    request hints and query parameters grant no readership. *)
 
 val with_board_access :
-  base_path:string -> Httpun.Request.t -> Http_reqd.t ->
   (Masc_board_handlers.Board_access.reader -> string option -> unit) -> unit
-(** Run the handler with the above access, or send the ordinary auth error. *)
+(** Run the handler with {!board_access_for_request}. *)
 
 val not_initialized_status : [ `Service_unavailable ]
 (** HTTP 503 until the startup readiness barrier and state publication agree. *)

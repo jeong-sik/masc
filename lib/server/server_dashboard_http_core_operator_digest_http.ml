@@ -79,7 +79,7 @@ let operator_digest_http_json ~state ~sw ~clock request =
   (* Entry capture precedes auth resolution, cache waiting and actual compute. *)
   let scope = Mcp_server.workspace_scope state in
   let owner = Owner.owner_for_scope ~state scope in
-  let actor = Server_auth.dashboard_actor_for_request ~base_path:scope.config.base_path request in
+  let actor = Server_auth.dashboard_actor_for_request request in
   operator_digest_with_scope_and_actor ~state ~scope ~owner ~sw ~clock ~actor request
 
 let operator_digest_for_actor_http_json ~state ~sw ~clock ~actor request =

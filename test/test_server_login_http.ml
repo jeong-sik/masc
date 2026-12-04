@@ -5343,6 +5343,15 @@ let hub_keeper_events_reach_only_their_readers () =
     Fs_compat.set_fs (Eio.Stdenv.fs t.env);
     Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some t.base)
     @@ fun () ->
+    (* The board binds one workspace per process, and every test here has its
+       own installation: release a binding an earlier test left, as the play
+       events test does, and release ours when done. *)
+    Fun.protect ~finally:Masc.Board.reset_global_for_test
+    @@ fun () ->
+    Fun.protect ~finally:Masc.Board_dispatch.reset_for_test
+    @@ fun () ->
+    Masc.Board.reset_global_for_test ();
+    Masc.Board_dispatch.reset_for_test ();
     Eio.Switch.run (fun sw ->
       let clock = Eio.Stdenv.clock t.env in
       let mono_clock = Eio.Stdenv.mono_clock t.env in

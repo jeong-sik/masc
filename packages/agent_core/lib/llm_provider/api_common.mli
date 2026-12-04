@@ -220,8 +220,9 @@ val content_block_of_json
    content. *)
 val merge_tool_result_followup_user_messages_with_source_indices
   :  Types.message list -> (Types.message * int list) list
-(** The same merge, with each output's exact ordered input occurrence indices.
-    Assistant messages are never merged. Repeated identical input records keep
+(** The same merge, with the ordered occurrence indices that supply each
+    output row's header or blocks. An empty merged follow-up can carry
+    metadata but contributes neither. Repeated identical input records keep
     distinct coordinates. *)
 
 val merge_tool_result_followup_user_messages : Types.message list -> Types.message list

@@ -57,6 +57,7 @@ export type MemoryGraphTab = 'chronology' | 'browse' | 'matrix' | 'categories' |
 export interface MemoryGraphFocusRequest {
   readonly rawId: string
   readonly seq: number
+  readonly destination?: 'replacement' | 'preserve'
 }
 
 export interface MemoryGraphViewProps {
@@ -80,6 +81,7 @@ export interface MemoryGraphViewProps {
   readonly worldAtlasSnapshot?: WorldSynthesisSnapshot | null
   readonly overviewSubtitle?: string
   readonly chronologyRequest?: number
+  readonly focusChronologyRecord?: () => void
   readonly onSelectView?: () => void
   readonly categoryPane?: ComponentChildren
   readonly matrixPane?: () => ComponentChildren
@@ -89,6 +91,10 @@ export interface MemoryGraphViewProps {
     readonly onReveal: (claimId: string) => void
     readonly inspectorDates?: ComponentChildren
     readonly replacement?: ReplacementRecords
+    readonly replacementRoute?: {
+      readonly content: ComponentChildren
+      readonly focus: () => void
+    }
     readonly context?: {
       readonly content: ComponentChildren
       readonly onClear: () => void
@@ -824,14 +830,21 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const [chronologyVisited, setChronologyVisited] = useState(tab === 'chronology')
   const chronologyTabRef = useRef<HTMLButtonElement>(null)
   const lastChronologyRequest = useRef(props.chronologyRequest)
+  const pendingChronologyFocus = useRef<(() => void) | undefined>(undefined)
   useLayoutEffect(() => {
     const request = props.chronologyRequest
     if (request === undefined || request === lastChronologyRequest.current) return
     lastChronologyRequest.current = request
     setChronologyVisited(true)
     setTab('chronology')
-    chronologyTabRef.current?.focus()
-  }, [props.chronologyRequest])
+    pendingChronologyFocus.current = props.focusChronologyRecord
+    if (!pendingChronologyFocus.current) chronologyTabRef.current?.focus()
+  }, [props.chronologyRequest, props.focusChronologyRecord])
+  useLayoutEffect(() => {
+    if (tab !== 'chronology') return
+    pendingChronologyFocus.current?.()
+    pendingChronologyFocus.current = undefined
+  }, [tab, props.chronologyRequest])
   const [graphSource, setGraphSource] = useState<'categories' | 'merge'>(
     props.defaultTab === 'merge' && hasMergeTab ? 'merge' : 'categories',
   )
@@ -1069,6 +1082,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const selectionContext = props.worldSelection?.context
   const replyContext = props.worldSelection?.replyContext
   const replacementDate = props.worldSelection?.replacement?.dateFor
+  const replacementRoute = tab === 'categories' ? props.worldSelection?.replacementRoute : undefined
   const focusSelectedView = () => shellRef.current?.querySelector<HTMLButtonElement>('.mg-header [role="tab"][aria-selected="true"]')
     ?.focus({ preventScroll: true })
   const selectedNodeId = props.worldSelection
@@ -1347,10 +1361,16 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
   const focusSeq = props.focusRequest?.seq ?? null
   const focusRawId = props.focusRequest?.rawId ?? null
+  const focusDestination = props.focusRequest?.destination
+  const focusReplacementRoute = props.worldSelection?.replacementRoute?.focus
   useLayoutEffect(() => {
     if (focusSeq === null || !focusRawId || focusSeq === lastHandledFocusSeqRef.current) return
     if (tab !== 'categories') {
       selectTab('categories')
+      return
+    }
+    if (focusDestination && showAtlasIndex) {
+      setAtlasSurface('map')
       return
     }
     if (!mapViewportReady()) return
@@ -1363,14 +1383,16 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     if (match) {
       const scale = Math.max(zoomRef.current, READABLE_ZOOM)
       rememberTerritory(match)
-      if (isAtlas) {
+      if (focusDestination === 'replacement' && focusReplacementRoute) {
+        focusReplacementRoute()
+      } else if (isAtlas && focusDestination !== 'preserve') {
         if (!showAtlasIndex && selectedNodeId === match.id) revealInspector()
         else focusInspectorRef.current = true
       }
       selectNode(match)
       centerNode(match, scale)
     }
-  }, [focusSeq, focusRawId, tab, activeMapLayout, viewport, compactAtlas])
+  }, [focusSeq, focusRawId, focusDestination, focusReplacementRoute, tab, activeMapLayout, viewport, compactAtlas, showAtlasIndex])
 
   const relatedEdges = selectedNode ? preparedGraph?.incidentEdges.get(selectedNode.id) ?? NO_EDGES : NO_EDGES
   const connectedIds = useMemo(() => selectedNode
@@ -2041,6 +2063,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         <div key=${idx} class="mg-note-banner" role="note">${note}</div>
       `)}
 
+      ${replacementRoute?.content}
+
       ${graphVisible && !showAtlasIndex && html`
         <div class=${isAtlas ? 'mg-controls-row mg-atlas-controls' : 'mg-controls-row'}>
           ${isAtlas ? html`<span class="mg-atlas-caption">
@@ -2049,11 +2073,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
           </span>
           <div class="mg-zoom-bar mg-atlas-selection-actions" role="group" aria-label="선택한 기억 탐색"
             onFocusIn=${keepFocusedAtlasSurface}>
-            <button type="button" class="mg-zoom-btn" disabled=${!selectedNode || !selectedOutsideView} onClick=${() => {
+            <button type="button" class="mg-zoom-btn" disabled=${!selectedNode || (!selectedOutsideView && !replacementRoute)} onClick=${() => {
               if (!selectedNode) return
               centerNode(selectedNode, Math.max(zoomRef.current, READABLE_ZOOM))
               canvasRef.current?.focus({ preventScroll: true })
-            }}>선택 위치로</button>
+              if (replacementRoute) canvasRef.current?.scrollIntoView?.({ block: 'center', behavior: 'instant' })
+            }}>${replacementRoute ? '지도에서 선택 위치로' : '선택 위치로'}</button>
             <button type="button" class="mg-zoom-btn" disabled=${!selectedNode} onClick=${revealInspector}>기억 상세</button>
           </div>` : html`
           <div class="mg-cat-chips" role="group" aria-label="카테고리 필터">

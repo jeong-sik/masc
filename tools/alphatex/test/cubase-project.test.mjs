@@ -53,7 +53,7 @@ for (const width of [4, 8]) {
 
 // Cubase can archive a track inside another track's data and later list it by
 // pointing back at that object's length field.
-function sharedProject(width) {
+function sharedProject(width, tail = 'named') {
   const word = n => uint(n, width)
   const chunk = (tag, data) => concat(text(tag), word(data.length), data)
   const declare = type => concat(Buffer.alloc(width, 255), string(type + '\0'), uint(0, 2))
@@ -68,7 +68,10 @@ function sharedProject(width) {
   const channel = record('MDeviceTrackEvent', concat(Buffer.alloc(26),
     record('MListNode', concat(string('Stereo Out'), tempo, guide, click))))
   const folder = record('MFolderTrack', concat(Buffer.alloc(26), record('MTrackList', concat(string('Input/Output'), Buffer.alloc(14), uint(1), channel))))
-  const list = record('MTrackList', listOf(folder, hole(2), hole(3), hole(4), named('MMarkerTrackEvent', 'Markers')))
+  // The last track either names itself or points its node at one already read.
+  const last = tail === 'named' ? named('MMarkerTrackEvent', 'Markers')
+    : record('MMidiTrackEvent', concat(Buffer.alloc(26), hole(5)))
+  const list = record('MTrackList', listOf(folder, hole(2), hole(3), hole(4), last))
   const archive = record('PArrangement', record('MRoot', concat(Buffer.alloc(26), list)))
   const content = concat(chunk('ROOT', concat(string('Arrangement1'), string('PArrangement'))), chunk('ARCH', archive))
   const bytes = concat(text(width === 4 ? 'RIFF' : 'RIF2'), word(content.length), text('NUND'), content)
@@ -77,7 +80,7 @@ function sharedProject(width) {
   const midi = bytes.indexOf('MMidiTrackEvent\0', origin) - 4 - width - origin
   // Find every placeholder before writing one, so a written value cannot
   // be mistaken for a later placeholder.
-  const holes = [1, 2, 3, 4].map(n => bytes.indexOf(hole(n)))
+  const holes = [1, 2, 3, 4, 5].map(n => bytes.indexOf(hole(n)))
   const fill = (n, value) => {
     const at = holes[n - 1]
     if (width === 8) bytes.writeBigUInt64BE(BigInt(value), at)
@@ -86,7 +89,8 @@ function sharedProject(width) {
   const highBit = 1n << BigInt(width * 8 - 1)
   fill(1, highBit | BigInt(midi))
   const clickLength = bytes.indexOf(concat(word(clickBody.length), clickBody)) - origin
-  return { bytes, fill, tempo: lengthAfter('MTempoTrackEvent'), guide: lengthAfter('MMidiTrackEvent'), click: clickLength }
+  return { bytes, fill, tempo: lengthAfter('MTempoTrackEvent'), guide: lengthAfter('MMidiTrackEvent'), click: clickLength,
+    folder: lengthAfter('MFolderTrack'), stereoOutNode: lengthAfter('MListNode') }
 }
 
 for (const width of [4, 8]) {
@@ -113,6 +117,25 @@ for (const width of [4, 8]) {
     const repeated = inspectCubaseProject(twice.bytes, 'twice.cpr')
     assert.equal(repeated.trackListComplete, false)
     assert.deepEqual(repeated.tracks.map(t => t.name), ['Input/Output', 'Stereo Out', '', 'Guide', 'Markers'])
+
+    // An object the list already read inline cannot be listed again.
+    const again = sharedProject(width)
+    again.fill(2, again.tempo)
+    again.fill(3, again.folder)
+    again.fill(4, again.click)
+    const relisted = inspectCubaseProject(again.bytes, 'again.cpr')
+    assert.equal(relisted.trackListComplete, false)
+    assert.deepEqual(relisted.tracks.map(t => t.name), ['Input/Output', 'Stereo Out', '', 'Click', 'Markers'])
+
+    // Nor can a track borrow the node of a track already read.
+    const borrowed = sharedProject(width, 'borrowed')
+    borrowed.fill(2, borrowed.tempo)
+    borrowed.fill(3, borrowed.guide)
+    borrowed.fill(4, borrowed.click)
+    borrowed.fill(5, borrowed.stereoOutNode)
+    const lent = inspectCubaseProject(borrowed.bytes, 'borrowed.cpr')
+    assert.equal(lent.trackListComplete, false)
+    assert.deepEqual(lent.tracks.map(t => t.name), ['Input/Output', 'Stereo Out', '', 'Guide', 'Click'])
 
     const astray = sharedProject(width)
     astray.fill(2, astray.tempo)

@@ -67,6 +67,23 @@ val classify_workspace_query :
     fallback") without parsing the JSON body. Exposed for unit
     testing. *)
 
+(** Whether git runs on the host over this source's tree. [false] for a
+    Keeper playground, whose repository the Keeper's sandbox writes: files,
+    search, branches, worktrees, log, blame and diff refuse it with 501
+    [workspace_keeper_git_not_run] before any git runs, and its tree carries
+    no diff badges. Its tree and files are still read as files. [false] for a
+    sandbox Keeper's tree too: its files live in the sandbox, not on the host. *)
+val host_runs_git :
+  [< `Project
+  | `Repository of string
+  | `RepositoryMissing of string
+  | `RepositoryUnknown of string
+  | `Playground of string
+  | `PlaygroundMissing of string
+  | `KeeperUnknown of string
+  | `Sandbox of string ] ->
+  bool
+
 val source_header : source -> (string * string) list
 
 (** [rel_under base safe] returns the path of [safe] relative to [base],

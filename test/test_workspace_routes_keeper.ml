@@ -871,6 +871,26 @@ let test_read_prefix_names_the_opened_file () =
       Alcotest.(check bool) "which the routes refuse" false
         (W.For_testing_sandbox.sandbox_place_shown through_link.opened))
 
+(* A Keeper playground's repository is written by its sandbox: git does not
+   run over it on the host, and every git route refuses it before git runs.
+   A sandbox Keeper's tree is not on the host at all. Every other source is
+   the operator's. *)
+let test_git_does_not_run_over_a_keeper_tree () =
+  Alcotest.(check bool) "a Keeper playground" false
+    (W.host_runs_git (`Playground "alpha"));
+  Alcotest.(check bool) "a sandbox Keeper's tree" false
+    (W.host_runs_git (`Sandbox "alpha"));
+  List.iter
+    (fun (label, source) ->
+       Alcotest.(check bool) label true (W.host_runs_git source))
+    [ ("project", `Project)
+    ; ("repository", `Repository "masc")
+    ; ("missing repository falls back to the project", `RepositoryMissing "masc")
+    ; ("unknown repository falls back to the project", `RepositoryUnknown "ghost")
+    ; ("missing playground falls back to the project", `PlaygroundMissing "alpha")
+    ; ("unknown keeper falls back to the project", `KeeperUnknown "ghost")
+    ]
+
 let () =
   Alcotest.run "workspace_routes_keeper"
     [ ( "classify_keeper_query"
@@ -956,6 +976,10 @@ let () =
             test_blame_porcelain_omits_incomplete_metadata
         ; Alcotest.test_case "groups adjacent same-author lines" `Quick
             test_blame_group_adjacent
+        ] )
+    ; ( "host git"
+      , [ Alcotest.test_case "git does not run over a Keeper tree" `Quick
+            test_git_does_not_run_over_a_keeper_tree
         ] )
     ; ( "valid_git_ref"
       , [ Alcotest.test_case "main"              `Quick test_valid_ref_main

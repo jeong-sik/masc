@@ -210,9 +210,58 @@ let status_summary_of_porcelain_lines lines =
     lines
 ;;
 
+(* A repository's configuration and attributes can name programs for git to
+   run, and the trees masc reads are not all the operator's: a Keeper's
+   playground is a directory its sandbox writes. So no git that masc starts
+   runs a program a repository names, as far as an option can say so.
+
+   Measured with git 2.54 on a repository naming a marker program each way:
+   - [core.fsmonitor] (set directly or through [include.path]) ran for
+     ls-files, grep, diff, blame and status; [-c core.fsmonitor=false] stops
+     it, since the command line outranks every configuration file.
+   - [diff.<driver>.textconv] and [diff.external] ran for patch output and
+     blame; [--no-textconv] and [--no-ext-diff] stop them.
+   - [core.pager] did not run: git pages only a terminal, and [--no-pager]
+     says so outright.
+   - A [filter.<driver>.clean]/[.process] named by attributes ran for every
+     command that reads a work-tree file to compare it (diff, blame), with
+     every option above. No option turns all drivers off.
+   ls-files, grep, for-each-ref, worktree list and log ran nothing once
+   [core.fsmonitor] was off. A repository can still reach further (a
+   promisor remote's transport, alternates, a gitfile pointing elsewhere), so
+   these options protect the operator's own repositories; the workspace
+   routes do not run git over a Keeper's playground at all. *)
+let no_repository_programs = [ "--no-pager"; "-c"; "core.fsmonitor=false" ]
+
+(* A partial clone fetches a missing object on demand from its promisor
+   remote, through whatever transport the configuration names, from inside a
+   read. GIT_NO_LAZY_FETCH=1 refuses that (git 2.44 and later; an older git
+   ignores the variable). An explicit fetch is not affected. *)
+let git_env env = merge_env (("GIT_NO_LAZY_FETCH", "1") :: env)
+
+let subcommand_options = function
+  | "diff" -> [ "--no-ext-diff"; "--no-textconv" ]
+  | "show" | "log" -> [ "--no-ext-diff"; "--no-textconv"; "--no-show-signature" ]
+  | "blame" -> [ "--no-textconv" ]
+  | "grep" -> [ "--no-recurse-submodules" ]
+  | _ -> []
+
+(* [args] can open with git's own options ([--no-optional-locks],
+   [--literal-pathspecs], [-c key=value]); the subcommand is the first word
+   after them, and its options go right behind it. *)
+let git_argv ~cwd args =
+  let rec place before = function
+    | ("-c" | "-C") as option :: value :: rest -> place (value :: option :: before) rest
+    | option :: rest when String.length option > 1 && Char.equal option.[0] '-' ->
+      place (option :: before) rest
+    | subcommand :: rest -> List.rev_append before (subcommand :: subcommand_options subcommand @ rest)
+    | [] -> List.rev before
+  in
+  "git" :: "-C" :: cwd :: no_repository_programs @ place [] args
+
 let run_git_raw ~cwd ?(env = []) ?timeout_sec args : (string, string) result =
-  let argv = "git" :: "-C" :: cwd :: args in
-  let envp = merge_env env in
+  let argv = git_argv ~cwd args in
+  let envp = git_env env in
   let status, stdout, stderr =
     Process_eio.run_argv_with_status_split
       ~env:envp ?timeout_sec argv
@@ -351,10 +400,10 @@ let get_branches ~repository =
    a lock that a keeper's own git command then waits on. *)
 let get_origin_url ?(timeout_sec = inspection_timeout_sec) ~local_path () =
   let args = [ "remote"; "get-url"; "origin" ] in
-  let argv = "git" :: "-C" :: local_path :: args in
+  let argv = git_argv ~cwd:local_path args in
   let status, stdout, stderr =
     Process_eio.run_argv_with_status_split
-      ~env:(merge_env read_only_git_env)
+      ~env:(git_env read_only_git_env)
       ~timeout_sec
       argv
   in
@@ -1008,9 +1057,9 @@ let grep_in_scope ~timeout_sec ~local_path ~pathspec ~pattern ~ignore_case ~max_
   in
   let status, stdout, stderr =
     Process_eio.run_argv_with_status_split_captured_stdout
-      ~env:(merge_env read_only_git_env)
+      ~env:(git_env read_only_git_env)
       ~timeout_sec
-      ("git" :: "-C" :: local_path :: args)
+      (git_argv ~cwd:local_path args)
   in
   match status with
   | Unix.WEXITED 0 ->

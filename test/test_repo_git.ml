@@ -257,6 +257,131 @@ let test_get_origin_url_uses_read_only_git_env () =
              true
              (String_util.contains_substring joined "\"GIT_OPTIONAL_LOCKS\"")))
 
+(* --- a repository's configuration names no program git runs ------------- *)
+
+(* A program a fixture repository names each way; every run appends to the
+   marker. fsmonitor gets no stdin to read and is told to fall back, textconv
+   prints its file, the rest just exit. *)
+let write_marker_program ~dir =
+  let marker = Filename.concat dir "marker" in
+  let program = Filename.concat dir "named-program.sh" in
+  write_file program
+    (Printf.sprintf
+       "#!/bin/sh\necho \"ran $*\" >> %s\ncase \"$1\" in\n  textconv) exec cat \"$2\" ;;\n  clean) exec cat ;;\n  *) exec </dev/null; exit 1 ;;\nesac\n"
+       (Filename.quote marker));
+  Unix.chmod program 0o755;
+  program, marker
+
+let configure ~repo pairs =
+  List.iter
+    (fun (key, value) ->
+       match run_cmd ~cwd:repo [ "git"; "config"; key; value ] with
+       | Ok () -> ()
+       | Error e -> Alcotest.fail ("git config " ^ key ^ " failed: " ^ e))
+    pairs
+
+(* A tracked file changed after its commit, an untracked one, and attributes
+   naming the drivers: what a work-tree read would see. *)
+let repository_naming_programs ~tmp ~config =
+  let repo = Filename.concat tmp "repo" in
+  init_local_repo repo;
+  write_file (Filename.concat repo "a.txt") "hello\n";
+  (match run_cmd ~cwd:repo [ "git"; "add"; "a.txt" ] with
+   | Ok () -> ()
+   | Error e -> Alcotest.fail e);
+  (match run_cmd ~cwd:repo [ "git"; "commit"; "-q"; "-m"; "a" ] with
+   | Ok () -> ()
+   | Error e -> Alcotest.fail e);
+  write_file (Filename.concat repo "a.txt") "hello world\n";
+  write_file (Filename.concat repo "b.txt") "hello untracked\n";
+  let info = Filename.concat repo ".git/info" in
+  if not (Sys.file_exists info) then Unix.mkdir info 0o755;
+  write_file (Filename.concat repo ".git/info/attributes") "* diff=named filter=named\n";
+  let program, marker = write_marker_program ~dir:tmp in
+  configure ~repo (config program);
+  repo, marker
+
+let ran marker = Sys.file_exists marker
+
+let read_only_reads ~repo =
+  let ok what = function
+    | Ok _ -> ()
+    | Error e -> Alcotest.fail (what ^ ": " ^ e)
+  in
+  ok "ls-files" (Repo_git.file_paths_at ~local_path:repo ());
+  ok "grep"
+    (Result.map ignore
+       (Repo_git.grep_at ~local_path:repo ~pathspec:"" ~pattern:"hello"
+          ~ignore_case:false ~max_matches:10 ()));
+  ok "branches" (Result.map ignore (Repo_git.branches_at ~local_path:repo ~max_entries:10 ()));
+  ok "worktrees" (Result.map ignore (Repo_git.worktrees_at ~local_path:repo ~max_entries:10 ()));
+  ok "diff" (Repo_git.run_git_read_only_raw ~cwd:repo [ "diff"; "HEAD"; "--"; "a.txt" ]);
+  ok "log -p" (Repo_git.run_git_read_only_raw ~cwd:repo [ "log"; "-p"; "--format=%h"; "--"; "a.txt" ]);
+  ok "show" (Repo_git.run_git_read_only_raw ~cwd:repo [ "show"; "--format="; "HEAD"; "--"; "a.txt" ]);
+  ok "blame" (Repo_git.run_git_read_only_raw ~cwd:repo [ "blame"; "--porcelain"; "--"; "a.txt" ])
+
+(* fsmonitor (directly and through include.path), textconv, an external diff
+   and a pager, each named by the repository: none runs. Without the
+   options, fsmonitor alone runs for every one of these reads. *)
+let test_read_only_git_runs_no_named_program () =
+  List.iter
+    (fun (label, config) ->
+       with_temp_dir (fun tmp ->
+         let repo, marker = repository_naming_programs ~tmp ~config in
+         read_only_reads ~repo;
+         Alcotest.(check bool) (label ^ ": the named program did not run") false (ran marker)))
+    [ ("fsmonitor", fun program -> [ "core.fsmonitor", program ])
+    ; ( "fsmonitor through include.path"
+      , fun program ->
+          let included = Filename.concat (Filename.dirname program) "included.gitconfig" in
+          write_file included (Printf.sprintf "[core]\n\tfsmonitor = %s\n" program);
+          [ "include.path", included ] )
+    ; ("textconv", fun program -> [ "diff.named.textconv", program ^ " textconv" ])
+    ; ("external diff", fun program -> [ "diff.external", program ])
+    ; ("pager", fun program -> [ "core.pager", program ])
+    ]
+
+(* What the options cannot reach, one reason git does not run over a Keeper
+   playground on the host: a clean filter named by attributes still runs for
+   a work-tree diff. Reading commits runs none. *)
+let test_a_filter_driver_runs_only_for_a_work_tree_compare () =
+  with_temp_dir (fun tmp ->
+    let repo, marker =
+      repository_naming_programs ~tmp ~config:(fun program ->
+        [ "filter.named.clean", program ^ " clean" ])
+    in
+    (match Repo_git.run_git_read_only_raw ~cwd:repo [ "log"; "-p"; "--format=%h" ] with
+     | Ok _ -> ()
+     | Error e -> Alcotest.fail e);
+    Alcotest.(check bool) "reading commits runs no driver" false (ran marker);
+    ignore (Repo_git.run_git_read_only_raw ~cwd:repo [ "diff"; "HEAD"; "--"; "a.txt" ]);
+    Alcotest.(check bool) "a work-tree diff runs the clean driver" true (ran marker))
+
+(* Every git the runner starts carries the switches, whatever the caller
+   passed: the on-demand fetch refused, fsmonitor off, and grep kept out of
+   submodules. *)
+let test_the_runner_carries_its_switches () =
+  with_temp_dir (fun tmp ->
+    let repo = Filename.concat tmp "repo" in
+    init_local_repo repo;
+    let captured = ref [] in
+    Fun.protect
+      ~finally:(fun () -> Exec_tap.disable ())
+      (fun () ->
+         Exec_tap.enable ~writer:(fun line -> captured := line :: !captured);
+         ignore (Repo_git.file_paths_at ~local_path:repo ());
+         ignore
+           (Repo_git.grep_at ~local_path:repo ~pathspec:"" ~pattern:"x" ~ignore_case:false
+              ~max_matches:1 ());
+         ignore (Repo_git.run_git ~cwd:repo [ "log"; "--format=%h" ]));
+    let joined = String.concat "\n" (List.rev !captured) in
+    List.iter
+      (fun needle ->
+         Alcotest.(check bool) ("carries " ^ needle) true
+           (String_util.contains_substring joined needle))
+      [ "\"GIT_NO_LAZY_FETCH\""; "core.fsmonitor=false"; "--no-recurse-submodules"
+      ; "--no-show-signature" ])
+
 let test_fetch () =
   with_temp_dir (fun tmp ->
       let source = Filename.concat tmp "source" in
@@ -1062,6 +1187,14 @@ let () =
             test_get_origin_url_uses_read_only_git_env
         ] );
       ( "fetch", [ Alcotest.test_case "returns remotes" `Quick test_fetch ] );
+      ( "repository programs",
+        [ Alcotest.test_case "read-only git runs no program a repository names" `Quick
+            test_read_only_git_runs_no_named_program
+        ; Alcotest.test_case "the runner carries its switches" `Quick
+            test_the_runner_carries_its_switches
+        ; Alcotest.test_case "a filter driver runs only for a work-tree compare" `Quick
+            test_a_filter_driver_runs_only_for_a_work_tree_compare
+        ] );
       ( "file_paths",
         [ Alcotest.test_case "preserves exact names and ignore policy" `Quick
             test_file_paths_preserve_exact_names_and_ignore_policy

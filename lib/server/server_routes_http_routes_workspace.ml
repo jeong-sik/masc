@@ -1000,6 +1000,26 @@ let git_diff_badges ~base =
 let git_run_lines_or_error ~cwd args =
   Repo_git.run_git ~cwd ("--no-optional-locks" :: args)
 
+(* Whether git runs on the host over this source's tree. Not over a Keeper
+   playground: its repository is written by the Keeper's sandbox, and a
+   repository can make git run programs or read data from elsewhere in more
+   ways than options turn off (configuration, attributes, alternates,
+   promisor remotes, gitfiles). Proving each git command safe over a tree
+   someone else writes is a moving target, so git does not read it here;
+   the tree and its files are still read as files. A sandbox Keeper's tree is
+   not on the host at all. *)
+let host_runs_git = function
+  | `Playground _ | `Sandbox _ -> false
+  | `Project | `Repository _ | `RepositoryMissing _ | `RepositoryUnknown _
+  | `PlaygroundMissing _ | `KeeperUnknown _ -> true
+
+let refuse_keeper_git ~source request reqd =
+  json_response_with_source ~status:`Not_implemented ~source request reqd
+    (Server_refusal.json
+       ~code:Server_refusal.Code.(Workspace Workspace_keeper_git_not_run)
+       ~fields:[ "ok", `Bool false ]
+       "A Keeper's repository is not read by git on this host; its tree and files open as files.")
+
 (* The repository that owns [path], searched upward from the file and stopped
    at [base].
 
@@ -1573,7 +1593,8 @@ let handle_workspace_tree_get
            if not (Sys.file_exists base) then []
            else
              let diff_by_path =
-               if include_diff then Some (git_diff_badges ~base)
+               if include_diff && host_runs_git source
+               then Some (git_diff_badges ~base)
                else None
              in
              scan_dir ?diff_by_path ~base ~depth:0
@@ -1597,7 +1618,8 @@ let handle_workspace_files_get
       json_response ~status:`Not_found request reqd
         (json_error "The selected workspace is unavailable")
   | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
-  | `Project | `Repository _ | `Playground _ ->
+  | `Playground _ -> refuse_keeper_git ~source request reqd
+  | `Project | `Repository _ ->
       match Uri.get_query_param uri "path" with
       | None ->
           json_response ~status:`Bad_request request reqd
@@ -1640,7 +1662,8 @@ let handle_git_branches_get
       json_response ~status:`Not_found request reqd
         (json_error "The selected workspace is unavailable")
   | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
-  | `Project | `Repository _ | `Playground _ ->
+  | `Playground _ -> refuse_keeper_git ~source request reqd
+  | `Project | `Repository _ ->
       match Uri.get_query_param uri "path" with
       | None ->
           json_response ~status:`Bad_request request reqd
@@ -1679,7 +1702,8 @@ let handle_git_worktrees_get
       json_response ~status:`Not_found request reqd
         (json_error "The selected workspace is unavailable")
   | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
-  | `Project | `Repository _ | `Playground _ ->
+  | `Playground _ -> refuse_keeper_git ~source request reqd
+  | `Project | `Repository _ ->
       match Uri.get_query_param uri "path" with
       | None ->
           json_response ~status:`Bad_request request reqd
@@ -1722,7 +1746,8 @@ let handle_workspace_search_get
       json_response ~status:`Not_found request reqd
         (json_error "The selected workspace is unavailable")
   | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
-  | `Project | `Repository _ | `Playground _ ->
+  | `Playground _ -> refuse_keeper_git ~source request reqd
+  | `Project | `Repository _ ->
       let ignore_case =
         match Uri.get_query_param uri "ignore_case" with
         | None | Some "0" -> Ok false
@@ -2040,7 +2065,8 @@ let handle_git_blame_get
     json_response ~status:`Not_found request reqd
       (json_error "The selected workspace is unavailable")
   | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
-  | `Project | `Repository _ | `Playground _ ->
+  | `Playground _ -> refuse_keeper_git ~source request reqd
+  | `Project | `Repository _ ->
   let file_path =
     match Uri.get_query_param uri "path" with
     | Some p -> p
@@ -2095,7 +2121,8 @@ let handle_git_log_get
     json_response ~status:`Not_found request reqd
       (json_error "The selected workspace is unavailable")
   | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
-  | `Project | `Repository _ | `Playground _ ->
+  | `Playground _ -> refuse_keeper_git ~source request reqd
+  | `Project | `Repository _ ->
   let limit =
     match
       Option.bind (Uri.get_query_param uri "limit") int_of_string_opt
@@ -2164,7 +2191,8 @@ let handle_git_diff_get
     json_response ~status:`Not_found request reqd
       (json_error "The selected workspace is unavailable")
   | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
-  | `Project | `Repository _ | `Playground _ ->
+  | `Playground _ -> refuse_keeper_git ~source request reqd
+  | `Project | `Repository _ ->
   let file_path =
     match Uri.get_query_param uri "path" with
     | Some p -> p

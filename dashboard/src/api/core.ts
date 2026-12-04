@@ -329,17 +329,16 @@ const CSRF_HEADER = 'x-masc-csrf-token'
 // `lib/server/server_auth_gate_wrappers.ml`).
 const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD'])
 
-// Any origin does as the base: a path that resolves to another host against it
-// leaves the page's own origin as well.
-const PROBE_ORIGIN = 'http://same-origin.invalid'
-
 /**
  * The URL parser decides where a request goes, not the first characters of the path:
  * `/\host/x`, and `/` followed by a tab or newline and `/host/x`, all resolve to another host.
+ * The base is the page's own origin, so an absolute URL passes only when it names that origin.
+ * A value the parser refuses, or a page without an origin to compare with, does not pass.
  */
 function staysOnThisOrigin(path: string): boolean {
+  const origin = window.location.origin
   try {
-    return new URL(path, PROBE_ORIGIN).origin === PROBE_ORIGIN
+    return new URL(path, origin).origin === origin
   } catch {
     return false
   }

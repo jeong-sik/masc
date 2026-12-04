@@ -109,6 +109,7 @@ describe('CSRF token on the legacy writers', () => {
     '/\n/elsewhere.example/api',
     '/\\/elsewhere.example/api',
     'javascript:void(0)',
+    'http://same-origin.invalid/api',
   ])('never leaves the origin of the page: %j', async (path) => {
     signIn()
     const sent = stubFetch()
@@ -120,6 +121,7 @@ describe('CSRF token on the legacy writers', () => {
     '/api/v1/a//b',
     '/api/v1/x?next=//elsewhere.example',
     '/api/v1/x?next=/\\elsewhere.example',
+    `${window.location.origin}/api/v1/example`,
   ])('still goes with a path on this origin that holds a slash pair later on: %j', async (path) => {
     signIn()
     const sent = stubFetch()

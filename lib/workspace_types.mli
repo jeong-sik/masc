@@ -16,15 +16,6 @@ type context =
   ; agent_name : string
   }
 
-(** Credential availability snapshot used by status rendering /
-    runtime gating.  [credential_candidates] enumerates env-var
-    names probed during resolution. *)
-type credential_state =
-  { credential_required : bool
-  ; credential_available : bool
-  ; credential_candidates : string list
-  }
-
 (** Resolved binding between [current_task] and the assignee /
     planning state.
 

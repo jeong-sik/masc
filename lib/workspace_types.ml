@@ -5,12 +5,6 @@ type context =
   ; agent_name : string
   }
 
-type credential_state =
-  { credential_required : bool
-  ; credential_available : bool
-  ; credential_candidates : string list
-  }
-
 type current_binding =
   { assigned_task_ids : string list
   ; primary_owned : string option

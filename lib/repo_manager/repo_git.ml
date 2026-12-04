@@ -225,17 +225,25 @@ let status_summary_of_porcelain_lines lines =
      says so outright.
    - A [filter.<driver>.clean]/[.process] named by attributes ran for every
      command that reads a work-tree file to compare it (diff, blame), with
-     every option above. No option turns all drivers off, so a tree masc does
-     not own is not compared on the host at all; the workspace routes refuse
-     that for a Keeper playground.
+     every option above. No option turns all drivers off.
    ls-files, grep, for-each-ref, worktree list and log ran nothing once
-   [core.fsmonitor] was off. *)
+   [core.fsmonitor] was off. A repository can still reach further (a
+   promisor remote's transport, alternates, a gitfile pointing elsewhere), so
+   these options protect the operator's own repositories; the workspace
+   routes do not run git over a Keeper's playground at all. *)
 let no_repository_programs = [ "--no-pager"; "-c"; "core.fsmonitor=false" ]
+
+(* A partial clone fetches a missing object on demand from its promisor
+   remote, through whatever transport the configuration names, from inside a
+   read. GIT_NO_LAZY_FETCH=1 refuses that (git 2.44 and later; an older git
+   ignores the variable). An explicit fetch is not affected. *)
+let git_env env = merge_env (("GIT_NO_LAZY_FETCH", "1") :: env)
 
 let subcommand_options = function
   | "diff" -> [ "--no-ext-diff"; "--no-textconv" ]
   | "show" | "log" -> [ "--no-ext-diff"; "--no-textconv"; "--no-show-signature" ]
   | "blame" -> [ "--no-textconv" ]
+  | "grep" -> [ "--no-recurse-submodules" ]
   | _ -> []
 
 (* [args] can open with git's own options ([--no-optional-locks],
@@ -253,7 +261,7 @@ let git_argv ~cwd args =
 
 let run_git_raw ~cwd ?(env = []) ?timeout_sec args : (string, string) result =
   let argv = git_argv ~cwd args in
-  let envp = merge_env env in
+  let envp = git_env env in
   let status, stdout, stderr =
     Process_eio.run_argv_with_status_split
       ~env:envp ?timeout_sec argv
@@ -395,7 +403,7 @@ let get_origin_url ?(timeout_sec = inspection_timeout_sec) ~local_path () =
   let argv = git_argv ~cwd:local_path args in
   let status, stdout, stderr =
     Process_eio.run_argv_with_status_split
-      ~env:(merge_env read_only_git_env)
+      ~env:(git_env read_only_git_env)
       ~timeout_sec
       argv
   in
@@ -1049,7 +1057,7 @@ let grep_in_scope ~timeout_sec ~local_path ~pathspec ~pattern ~ignore_case ~max_
   in
   let status, stdout, stderr =
     Process_eio.run_argv_with_status_split_captured_stdout
-      ~env:(merge_env read_only_git_env)
+      ~env:(git_env read_only_git_env)
       ~timeout_sec
       (git_argv ~cwd:local_path args)
   in

@@ -61,9 +61,12 @@ val run_git :
     execution wrapper and returns non-empty stdout lines. Every git this
     module starts runs no program a repository's configuration names, as far
     as an option can say so: [core.fsmonitor] is off, the pager is off, and
-    diff, show, log and blame do not run textconv or external diff drivers.
-    A filter driver named by attributes still runs when git reads a
-    work-tree file to compare it. Callers must pass
+    diff, show, log and blame do not run textconv or external diff drivers,
+    grep does not enter submodules, and [GIT_NO_LAZY_FETCH=1] refuses a
+    partial clone's on-demand fetch (git 2.44+; older git ignores it). A
+    filter driver named by attributes still runs when git reads a work-tree
+    file to compare it, so this protects the operator's own repositories,
+    not a tree someone else writes. Callers must pass
     argv tokens, never shell text. A failure names the arguments, the exit
     status and standard error, never standard output: a run stopped part-way
     leaves there what it had read. *)

@@ -2102,6 +2102,9 @@ let test_turn () =
          | Ok (_ : Login.prepared) -> Alcotest.fail "another person got the runtime of the account");
         (* The home and the key file of the account. *)
         login_home
+          ~account_request:
+            (Access.Own_account
+               { user_id = dave.person.user_id; provider_account_id = dave_account })
           ~base_path
           ~namespace:dave.person.namespace
           ~account_id:dave.account_id

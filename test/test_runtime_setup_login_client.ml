@@ -28,9 +28,13 @@ let values env key =
 
 let value env key = List.nth_opt (values env key) 0
 
-(* The sign-in a terminal of this machine starts. *)
+(* Codex and Claude sign in on a home of their own and ask for no account of
+   the host, so the request of the sign-in does not change what these tests
+   read. A terminal of this machine is the operator's. *)
+let operator = Runtime_account_access.Operator_call
+
 (* The login of a sign-in that a terminal of this machine starts. *)
-let at_this_machine = Login.prepare ~browser:Login.host_browser
+let at_this_machine = Login.prepare ~account_request:operator ~browser:Login.host_browser
 
 let isolated_native_login () = fixture (fun root _ ->
   List.iter (fun (client, id, variable, argv) ->
@@ -67,7 +71,8 @@ let a_remote_sign_in_is_handed_no_browser_of_this_machine () = fixture (fun root
     (Login.browser_command Login.host_browser);
   List.iter (fun (client, id) ->
     let remote =
-      Login.prepare ~browser ~runtime_root:root ~account_id:(id ^ "-remote") ~client
+      Login.prepare ~account_request:operator ~browser ~runtime_root:root
+        ~account_id:(id ^ "-remote") ~client
         ~existing:None |> ok in
     check (list string) "the child is handed that command once" [ command ]
       (values (Login.environment remote |> ok) "BROWSER");

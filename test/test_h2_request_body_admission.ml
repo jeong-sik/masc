@@ -912,7 +912,7 @@ let with_request_scope test () =
     Eio.Time.with_timeout_exn clock case_timeout_s (fun () ->
       Eio.Switch.run (fun sw ->
         let resources=Masc.Http_h2_response_ledger.create
-          ~max_pending_bytes:H2_response_limits.default_max_pending_bytes in
+          ~max_pending_bytes:(H2_response_limits.max_pending_bytes ()) in
         Masc.Http_h2_response_ledger.with_request resources ~sw (fun () -> test ~clock sw))))
 
 (* The linked manifest above is a file link inside the tree the cleanup removes;

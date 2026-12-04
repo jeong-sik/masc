@@ -27,6 +27,9 @@ jsonl_retention_days = 30
 # connections of one listener, including streaming queues. These do not limit
 # process RSS, serialization temporaries, cache/source values or protocol frames.
 # Slow consumers within capacity retain whole responses without an idle timeout.
+# RFC 9113 §6.5.2 recommends allowing at least 100 concurrent streams. At 100
+# streams the #37956 blocked-response experiment retained 25.8 MB of payload,
+# which 64 MiB holds.
 h2_max_concurrent_streams = 100
 h2_max_pending_response_bytes = 67108864
 # h2 flow-control window each stream starts with, in bytes (RFC 9113 §6.9.2).

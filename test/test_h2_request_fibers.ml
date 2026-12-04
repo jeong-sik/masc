@@ -115,7 +115,7 @@ let with_connection ?streams ?resources ?(client_window = 65535l) ?pace dispatch
               match dispatch with
               | Inline_reader ->
                 let resources = Masc.Http_h2_response_ledger.create
-                  ~max_pending_bytes:H2_response_limits.default_max_pending_bytes in
+                  ~max_pending_bytes:(H2_response_limits.max_pending_bytes ()) in
                 H2_eio.Server.create_connection_handler ~sw:conn_sw
                   ~request_handler:(fun client_addr reqd ->
                     Masc.Http_h2_response_ledger.with_request resources ~sw:conn_sw
@@ -394,7 +394,7 @@ let test_reset_sent_ends_stream_scope () =
 let test_failure_after_headers_releases_the_stream () =
   let streams = registry () in
   let resources = Masc.Http_h2_response_ledger.create
-    ~max_pending_bytes:H2_response_limits.default_max_pending_bytes in
+    ~max_pending_bytes:(H2_response_limits.max_pending_bytes ()) in
   let partial = "partial" in
   let failure = "fixture failure after the headers" in
   let reserved = ref 0 in
@@ -553,7 +553,7 @@ let ping_until client ready =
 
 let stalled_ledger () =
   Masc.Http_h2_response_ledger.create
-    ~max_pending_bytes:H2_response_limits.default_max_pending_bytes
+    ~max_pending_bytes:(H2_response_limits.max_pending_bytes ())
 
 (* The error h2 reports to the client for RST_STREAM(INTERNAL_ERROR). *)
 let reset_with_internal_error reset =

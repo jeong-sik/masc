@@ -5,7 +5,7 @@ module Wire = Sse_wire
 
 let with_observer f =
   let workspace = Masc_test_deps.setup_test_workspace () in
-  let auth = Masc_test_deps.make_sse_auth workspace "epoch-observer" in
+  let auth = Masc_test_deps.sse_credential "epoch-observer" in
   let session_id = "epoch-observer-" ^ string_of_int (Random.bits ()) in
   let original_buffer = Sse.event_buffer_events_for_test () in
   ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
@@ -20,7 +20,7 @@ let with_observer f =
           Wire.negotiate_observer ~instance_id ~current_event_id:(Sse.current_id ())
             ~headers ~last_event_id
         in
-        match Sse.register ~kind:Sse.Observer ~on_disconnect:ignore ~auth session_id
+        match Sse.register ~kind:Sse.Observer ~on_disconnect:ignore ~credential:auth session_id
                 ~last_event_id:(Option.value ~default:0 cursor) with
         | Error error -> fail (Sse.registration_error_to_string error)
         | Ok (_, stream) -> handshake, cursor, stream

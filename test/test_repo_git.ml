@@ -341,9 +341,9 @@ let test_read_only_git_runs_no_named_program () =
     ; ("pager", fun program -> [ "core.pager", program ])
     ]
 
-(* Why the workspace routes do not compare a Keeper playground on the host:
-   a clean filter named by attributes still runs for a work-tree diff, and
-   no option turns every driver off. Reading commits runs none. *)
+(* What the options cannot reach, one reason git does not run over a Keeper
+   playground on the host: a clean filter named by attributes still runs for
+   a work-tree diff. Reading commits runs none. *)
 let test_a_filter_driver_runs_only_for_a_work_tree_compare () =
   with_temp_dir (fun tmp ->
     let repo, marker =
@@ -356,6 +356,31 @@ let test_a_filter_driver_runs_only_for_a_work_tree_compare () =
     Alcotest.(check bool) "reading commits runs no driver" false (ran marker);
     ignore (Repo_git.run_git_read_only_raw ~cwd:repo [ "diff"; "HEAD"; "--"; "a.txt" ]);
     Alcotest.(check bool) "a work-tree diff runs the clean driver" true (ran marker))
+
+(* Every git the runner starts carries the switches, whatever the caller
+   passed: the on-demand fetch refused, fsmonitor off, and grep kept out of
+   submodules. *)
+let test_the_runner_carries_its_switches () =
+  with_temp_dir (fun tmp ->
+    let repo = Filename.concat tmp "repo" in
+    init_local_repo repo;
+    let captured = ref [] in
+    Fun.protect
+      ~finally:(fun () -> Exec_tap.disable ())
+      (fun () ->
+         Exec_tap.enable ~writer:(fun line -> captured := line :: !captured);
+         ignore (Repo_git.file_paths_at ~local_path:repo ());
+         ignore
+           (Repo_git.grep_at ~local_path:repo ~pathspec:"" ~pattern:"x" ~ignore_case:false
+              ~max_matches:1 ());
+         ignore (Repo_git.run_git ~cwd:repo [ "log"; "--format=%h" ]));
+    let joined = String.concat "\n" (List.rev !captured) in
+    List.iter
+      (fun needle ->
+         Alcotest.(check bool) ("carries " ^ needle) true
+           (String_util.contains_substring joined needle))
+      [ "\"GIT_NO_LAZY_FETCH\""; "core.fsmonitor=false"; "--no-recurse-submodules"
+      ; "--no-show-signature" ])
 
 let test_fetch () =
   with_temp_dir (fun tmp ->
@@ -1165,6 +1190,8 @@ let () =
       ( "repository programs",
         [ Alcotest.test_case "read-only git runs no program a repository names" `Quick
             test_read_only_git_runs_no_named_program
+        ; Alcotest.test_case "the runner carries its switches" `Quick
+            test_the_runner_carries_its_switches
         ; Alcotest.test_case "a filter driver runs only for a work-tree compare" `Quick
             test_a_filter_driver_runs_only_for_a_work_tree_compare
         ] );

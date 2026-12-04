@@ -538,7 +538,11 @@ let test_reply_link_stays_with_its_turn () =
 let test_reply_capture_selects_the_original_append () =
   with_workspace (fun config ->
     let node_id = "provider-request-3" in
-    let capture prompt =
+    let capture prompt rows =
+      let wire =
+        { wire with message_rows = Some
+          { input_message_count = 1; source_indices_by_wire_row = rows } }
+      in
       match
         Snapshot.write_best_effort ~config ~keeper ~trace_id:"trace-provider-input"
           ~absolute_turn:7 ~runtime_profile:"local" ~reply_request_node_id:(Some node_id)
@@ -551,18 +555,24 @@ let test_reply_capture_selects_the_original_append () =
     let read_exact ~turn id =
       Snapshot.read_reply_manifest ~config ~keeper ~turn_ref:(turn_ref turn) ~id
     in
-    let first = capture "first reply input" in
+    let first = capture "first reply input" [ [ 0 ] ] in
     write config 6;
-    let retry = capture "retry input" in
+    let retry = capture "retry input" [ [] ] in
     check bool "an identical provider receipt cannot reuse the archive id" false
       (Keeper_reply_capture.equal_id first retry);
     check bool "the turn-level reader still points to the newest capture" true
       (Option.exists (Keeper_reply_capture.equal_id retry) (read config 7).mf_snapshot.reply_capture_id);
+    check bool "malformed positions do not taint the retry's retained input" true
+      (Option.is_none (read config 7).mf_snapshot.wire.message_rows);
     let first_manifest =
       match read_exact ~turn:7 first with
       | Ok manifest -> manifest
       | Error error -> failf "exact read: %s" (Snapshot.read_error_to_string error)
     in
+    check bool "durable positions remain attached to the original reply" true
+      (match first_manifest.mf_snapshot.wire.message_rows with
+       | Some rows -> rows.source_indices_by_wire_row = [ [ 0 ] ]
+       | None -> false);
     let first_input =
       match Snapshot.read_manifest_part ~config ~keeper ~turn_ref:(turn_ref 7) ~index:0 first_manifest with
       | Ok part -> part.pc_text

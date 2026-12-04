@@ -210,6 +210,7 @@ val with_request_metadata : body:String.t -> (unit -> 'a) -> 'a
 
 val observe_pre_dispatch_serialization
   :  ?request_wire_observer:Request_wire_observer.try_observe
+  -> messages:Types.message list
   -> Request_wire_observer.observation
   -> unit
 

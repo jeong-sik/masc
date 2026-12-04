@@ -546,7 +546,13 @@ let reply_evidence_json ~schema ~keeper ~reply_id ~turn_ref fields =
      ] @ fields)
 ;;
 
-let read_reply_evidence ~include_message_origin ~config ~keeper reply_id =
+type reply_representation =
+  { include_message_origin : bool
+  ; include_wire_message_rows : bool
+  }
+
+let read_reply_evidence
+    { include_message_origin; include_wire_message_rows } ~config ~keeper reply_id =
   let open Result.Syntax in
   let+ capture = resolve_exact_reply ~config ~keeper ~reply_id in
   let turn_ref, status, fields =
@@ -557,7 +563,8 @@ let read_reply_evidence ~include_message_origin ~config ~keeper reply_id =
     | Capture_unavailable turn_ref -> Some turn_ref, "capture_unavailable", []
     | Captured { turn_ref; manifest } ->
       let json =
-        Snapshot.manifest_to_json ~include_reply_evidence:true ~include_message_origin manifest
+        Snapshot.manifest_to_json ~include_reply_evidence:true ~include_message_origin
+          ~include_wire_message_rows manifest
         |> with_dashboard_surface "/api/v1/keepers/:name/provider-input"
       in
       Some turn_ref, "captured", [ "manifest", json ]
@@ -566,7 +573,7 @@ let read_reply_evidence ~include_message_origin ~config ~keeper reply_id =
     (("status", `String status) :: fields)
 ;;
 
-let read_reply_evidence_part ~include_message_origin ~config ~keeper (reply_id, index) =
+let read_reply_evidence_part { include_message_origin; _ } ~config ~keeper (reply_id, index) =
   let open Result.Syntax in
   let* capture = resolve_exact_reply ~config ~keeper ~reply_id in
   match capture with
@@ -589,17 +596,23 @@ let read_reply_evidence_part ~include_message_origin ~config ~keeper (reply_id, 
              | Artifact_missing _ | Artifact_length_mismatch _) -> Error Reply_evidence_unavailable)
 ;;
 
-let accepts_reply_message_origin (req : Httpun.Request.t) =
-  match Httpun.Headers.get req.headers "accept" with
-  | None -> false
-  | Some accept ->
-    String.split_on_char ',' accept
-    |> List.exists (fun entry ->
-      String.equal (String.trim entry) "application/vnd.masc.reply-message-origin+json")
+let reply_representation (req : Httpun.Request.t) =
+  let types =
+    Httpun.Headers.get req.headers "accept"
+    |> Option.fold ~none:[]
+         ~some:(fun accept -> List.map String.trim (String.split_on_char ',' accept))
+  in
+  let include_wire_message_rows =
+    List.mem "application/vnd.masc.reply-wire-message-rows+json" types
+  in
+  let include_message_origin =
+    include_wire_message_rows || List.mem "application/vnd.masc.reply-message-origin+json" types
+  in
+  { include_message_origin; include_wire_message_rows }
 ;;
 
 let handle_reply_evidence_read ~parse ~read state req reqd keeper =
-  let include_message_origin = accepts_reply_message_origin req in
+  let representation = reply_representation req in
   let extra_headers =
     [ "cache-control", "no-store"; "referrer-policy", "no-referrer"; "vary", "Accept" ]
     @ Server_auth.admitted_cors_headers req
@@ -617,7 +630,7 @@ let handle_reply_evidence_read ~parse ~read state req reqd keeper =
       let config = Mcp_server.workspace_config state in
       (match
          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-           read ~include_message_origin ~config ~keeper coordinate)
+           read representation ~config ~keeper coordinate)
        with
        | Ok json -> Http.Response.json_value_on_cpu ~compress:true ~request:req ~extra_headers json reqd
        | Error Unknown_reply -> respond_error ~status:`Not_found "reply not found"

@@ -3259,7 +3259,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
   let observed_provider_turn_ordinal = ref None in
   let saved_provider_turn_ordinal = ref None in
   let retained_results_projected = ref false in
-  let final_projected_messages = ref None in
+  let prepared_input = ref None in
   let request_invocation_evidence = ref None in
   let preparing_provider_turn = ref None in
   let serialized_request = ref None in
@@ -3555,7 +3555,14 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                             observation
                               .Llm_provider.Request_wire_observer.body_bytes
                           ~serialized:(Some observation)
-                          ~projected_messages:!final_projected_messages)
+                          ~projected_messages:
+                            (Option.bind !prepared_input (fun (archive, input) ->
+                               match observation.Llm_provider.Request_wire_observer.message_rows with
+                               | None -> Some archive
+                               | Some _ when
+                                   Llm_provider.Request_wire_observer.matches_input observation input ->
+                                 Some archive
+                               | Some _ -> None)))
                      ctx.on_request_wire_observation;
                    Ok ())
           ; raw_trace = ctx.raw_trace
@@ -3629,7 +3636,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
           | Keeper_client_tool_outbox.By_address -> Lazy.force by_address
     in
     let compose messages =
-      final_projected_messages := None;
+      prepared_input := None;
       resolved_history := None;
       let open Result.Syntax in
       let retained_message = retained_carrier () in
@@ -3654,14 +3661,17 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
               {request with request={request.request with
                 tail_bytes=request.request.tail_bytes + retained_bytes}}) !(state.last_request);
             Keeper_client_tool_outbox.place_carrier message messages in
-        (* The recorded input is the history this request was resolved
-           from, with the retained-result carrier where the wire puts
-           it, so its media stay [Stored] references. *)
-        final_projected_messages := Option.map (fun history ->
-          match retained_message with
-          | None -> history
-          | Some (retained, (_ : int)) ->
-            Keeper_client_tool_outbox.place_carrier retained history) !resolved_history;
+        (* Both lists come from the same composition. Media resolution keeps
+           positions, and each list gets the retained-result carrier at the
+           same position. The observer checks the prepared list's identity. *)
+        prepared_input := Option.map (fun history ->
+          let archive =
+            match retained_message with
+            | None -> history
+            | Some (retained, (_ : int)) ->
+              Keeper_client_tool_outbox.place_carrier retained history
+          in
+          archive, messages) !resolved_history;
         messages) (project messages)
     in
     let rungs =

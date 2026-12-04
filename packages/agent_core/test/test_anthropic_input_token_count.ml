@@ -722,10 +722,7 @@ let check_pre_dispatch_serialization ~label ~body observations =
 
 let test_serialized_message_rows ~stream () =
   let observations = ref [] in
-  let request_wire_observer observation =
-    observations := observation :: !observations;
-    Ok ()
-  in
+  let input_binding = ref None in
   let context origin text = { (msg User [ Text text ]) with origin } in
   let repeated = msg User [ Text "repeated user text" ] in
   let inputs config =
@@ -766,16 +763,36 @@ let test_serialized_message_rows ~stream () =
         reasoning_replay_override = Force_turn_scoped_system_context_preserve_always }
     in
     let config = config ~model_capabilities_override base_url in
+    let inputs = inputs config in
+    let request_wire_observer observation =
+      observations := observation :: !observations;
+      let equal_observation =
+        Request_wire_observer.observation_to_yojson observation
+        |> Request_wire_observer.observation_of_yojson
+        |> Result.get_ok
+      in
+      input_binding := Some
+        ( Request_wire_observer.matches_input observation inputs
+        , Request_wire_observer.matches_input observation (List.map Fun.id inputs)
+        , Request_wire_observer.matches_input equal_observation inputs );
+      Ok ()
+    in
     let serialized =
-      match Complete.prepare_request ~config ~messages:(inputs config) ~tools:[ tool ] ()
+      match Complete.prepare_request ~config ~messages:inputs ~tools:[ tool ] ()
             |> Complete.admit_request_body ~stream with
       | Ok serialized -> serialized
       | Error _ -> fail "could not serialize the fixture"
     in
-    if stream
-    then Complete.complete_stream_serialized ~sw ~net serialized
-           ~request_wire_observer ~on_event:(fun _ -> ()) ()
-    else Complete.complete_serialized ~sw ~net serialized ~request_wire_observer ()
+    let outcome =
+      if stream
+      then Complete.complete_stream_serialized ~sw ~net serialized
+             ~request_wire_observer ~on_event:(fun _ -> ()) ()
+      else Complete.complete_serialized ~sw ~net serialized ~request_wire_observer ()
+    in
+    check bool "binding ends with the observer callback" false
+      (List.exists (fun observation -> Request_wire_observer.matches_input observation inputs)
+        !observations);
+    outcome
   in
   (match outcome.Completion_outcome.result with
    | Ok _ -> ()
@@ -785,6 +802,8 @@ let test_serialized_message_rows ~stream () =
     | None -> fail "serialized request never reached the server"
   in
   check_pre_dispatch_serialization ~label:"wire occurrence" ~body !observations;
+  check bool "only the callback's actual observation and selected input bind" true
+    (!input_binding = Some (true, false, false));
   let open Yojson.Safe.Util in
   let rows = Yojson.Safe.from_string body |> member "messages" |> to_list in
   check int "serialized row count" 7 (List.length rows);

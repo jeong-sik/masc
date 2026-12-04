@@ -276,6 +276,22 @@ let world_recall_to_json ~index_key ~index ~include_details recall =
     ]
 ;;
 
+let message_rows_match_archive ~message_count
+    ({ input_message_count; source_indices_by_wire_row } :
+      Llm_provider.Request_wire_observer.message_rows) =
+  let rec check_rows previous = function
+    | [] -> true
+    | [] :: _ -> false
+    | (source :: group) :: rows -> check_source previous source group rows
+  and check_source previous source group rows =
+    source > previous && source < message_count
+    && (match group with
+        | [] -> check_rows source rows
+        | next :: rest -> check_source source next rest rows)
+  in
+  input_message_count = message_count && check_rows (-1) source_indices_by_wire_row
+;;
+
 let to_json snapshot =
   let ordinary =
     match snapshot.automatic_memory_digest with
@@ -295,8 +311,13 @@ let to_json snapshot =
   let schema, automatic =
     match snapshot.reply_capture_id with
     | None -> schema, automatic
-    | Some id -> "masc.provider-input-snapshot.v5",
-      ("reply_capture_id", Keeper_reply_capture.id_to_json id) :: automatic
+    | Some id ->
+      let schema =
+        match snapshot.wire.message_rows with
+        | Some _ -> "masc.provider-input-snapshot.v6"
+        | None -> "masc.provider-input-snapshot.v5"
+      in
+      schema, ("reply_capture_id", Keeper_reply_capture.id_to_json id) :: automatic
   in
   `Assoc
     ([ "schema", `String schema
@@ -307,10 +328,7 @@ let to_json snapshot =
     ; "runtime_profile", `String snapshot.runtime_profile
     ; "captured_at", `Float snapshot.captured_at
     ; ( "wire"
-      (* Serializer-local positions still need an exact binding to these
-         archived message rows. Keep the existing on-disk wire schema. *)
-      , Llm_provider.Request_wire_observer.observation_to_yojson
-          { snapshot.wire with message_rows = None } )
+      , Llm_provider.Request_wire_observer.observation_to_yojson snapshot.wire )
     ; ( "reply_request_node_id"
       , match snapshot.reply_request_node_id with
         | Some node_id -> `String node_id
@@ -567,8 +585,9 @@ let of_json = function
       let* digest = field "automatic_memory_digest" fields in
       ordinary_digest_of_json digest
     in
+    let has_wire_rows = String.equal schema "masc.provider-input-snapshot.v6" in
     let* reply_capture_id, fields, schema =
-      if String.equal schema "masc.provider-input-snapshot.v5" then
+      if has_wire_rows || String.equal schema "masc.provider-input-snapshot.v5" then
         let* id_json = field "reply_capture_id" fields in
         let* id = Keeper_reply_capture.id_of_json id_json in
         let fields = List.remove_assoc "reply_capture_id" fields in
@@ -660,6 +679,14 @@ let of_json = function
       | json -> Result.map Option.some (artifact_of_json json)
     in
     let* messages = list_field "messages" message_of_json fields in
+    let* () =
+      match has_wire_rows, wire.message_rows with
+      | false, None -> Ok ()
+      | true, Some rows when message_rows_match_archive ~message_count:(List.length messages) rows ->
+        Ok ()
+      | true, (None | Some _) | false, Some _ ->
+        Error "wire message rows do not match the snapshot"
+    in
     let* () =
       match automatic_memory_digest with
       | None -> Ok ()
@@ -904,6 +931,18 @@ let write_best_effort
         (List.combine tools tool_payloads)
     in
     let reply_capture_id = Option.map (fun _ -> Keeper_reply_capture.mint_id ()) reply_request_node_id in
+    let wire =
+      let rows =
+        match reply_capture_id with
+        | None -> None
+        | Some _ ->
+          Option.bind wire.Llm_provider.Request_wire_observer.message_rows (fun rows ->
+            if message_rows_match_archive ~message_count:(List.length messages) rows
+            then Some rows
+            else None)
+      in
+      { wire with message_rows = rows }
+    in
     let snapshot =
       { keeper
       ; trace_id
@@ -1169,6 +1208,7 @@ let public_wire_to_json
 let manifest_to_json
       ?(include_reply_evidence = false)
       ?(include_message_origin = false)
+      ?(include_wire_message_rows = false)
       manifest
   =
   let snapshot = manifest.mf_snapshot in
@@ -1177,6 +1217,14 @@ let manifest_to_json
     match include_reply_evidence, snapshot.reply_request_node_id with
     | true, Some node_id -> [ "reply_request", `Assoc [ "node_id", `String node_id ] ]
     | false, _ | true, None -> [] in
+  let wire_message_rows =
+    match include_reply_evidence, include_wire_message_rows, snapshot.wire.message_rows with
+    | true, true, Some rows ->
+      [ "wire_message_rows",
+        `List (List.map (fun group -> `List (List.map (fun index -> `Int index) group))
+          rows.source_indices_by_wire_row) ]
+    | _ -> []
+  in
   let automatic =
     match include_reply_evidence, snapshot.automatic_memory_digest with
     | true, Some digest ->
@@ -1206,6 +1254,7 @@ let manifest_to_json
      ; "parts", `List (List.map (part_to_json ~include_message_origin) manifest.mf_parts)
      ]
      @ reply_request
+     @ wire_message_rows
      @ automatic
      @ automatic_world)
 ;;

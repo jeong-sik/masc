@@ -1852,21 +1852,29 @@ let test_exact_reply_request_evidence () =
   let config = Workspace.default_config base_path in
   let trace_id = "exact-chat-reply" in
   let turn = Ids.Turn_ref.make ~trace_id ~absolute_turn:7 in
-  let capture ~absolute_turn node =
+  let capture ?wire_rows ~absolute_turn node =
+    let messages =
+      [ Agent_core.Types.text_message User "Repeated original prompt"
+      ; Agent_core.Types.text_message User "Repeated original prompt" ]
+    in
     let wire : Llm_provider.Request_wire_observer.observation =
       { phase = Pre_dispatch_serialization; capture_id = None
-      ; provider = "fixture-provider"; model = "fixture-model"; http_codec = "chat"
+      ; provider = "fixture-provider"; model = "fixture-model"; http_codec = "anthropic"
       ; stream = false; body_bytes = 100; body_sha256 = String.make 64 'a'
-      ; message_rows = None } in
+      ; message_rows = Option.map
+          (fun source_indices_by_wire_row ->
+             { Llm_provider.Request_wire_observer.input_message_count = List.length messages
+             ; source_indices_by_wire_row })
+          wire_rows } in
     match Keeper_provider_input_snapshot.write_best_effort ~config ~keeper:keeper_name
             ~trace_id ~absolute_turn ~runtime_profile:"local" ~wire
             ~reply_request_node_id:(Some node) ~automatic_memory_digest:None
-            ~automatic_world_recall:None ~system_prompt:("system for " ^ node) ~messages:[] ~tools:[] with
+            ~automatic_world_recall:None ~system_prompt:("system for " ^ node) ~messages ~tools:[] with
     | Some id -> id
     | None -> fail "bound capture fixture was not saved"
   in
-  let older = capture ~absolute_turn:7 "older-request" in
-  let latest = capture ~absolute_turn:7 "later-request" in
+  let older = capture ~wire_rows:[ [ 1 ] ] ~absolute_turn:7 "older-request" in
+  let latest = capture ~wire_rows:[ [ 0; 1 ] ] ~absolute_turn:7 "later-request" in
   let another_turn = capture ~absolute_turn:8 "different-turn-request" in
   let delivery_key name =
     Keeper_chat_delivery_identity.Operation
@@ -1916,8 +1924,8 @@ let test_exact_reply_request_evidence () =
     (target first ^ "&expected_base_path=%2Fother&expected_masc_root=%2Fother%2F.masc") 409;
   check_status "unknown row does not use most recent turn" admin (target "unseen") 404;
   check_status "user row never supplies a manifest" admin (target user) 404;
-  let read id expected_status =
-    let status, raw = get ~router ~headers:admin (target id) in
+  let read ?(headers = admin) id expected_status =
+    let status, raw = get ~router ~headers (target id) in
     check int "the requested reply exists" 200 status;
     let body = json_body raw in
     check string "versioned envelope" "masc.keeper-reply-evidence.v1" (body |> member "schema" |> to_string);
@@ -1934,6 +1942,21 @@ let test_exact_reply_request_evidence () =
     check string "two replies on one turn resolve their own request node" node_id
       (manifest |> member "reply_request" |> member "node_id" |> to_string))
     [ first, "older-request"; second, "later-request" ];
+  let accept mime = ("accept", mime) :: admin in
+  let origin_only = accept "application/vnd.masc.reply-message-origin+json, application/json" in
+  let row_headers = accept "application/vnd.masc.reply-wire-message-rows+json, application/json" in
+  check bool "default and previous opt-in keep their existing shape" true
+    (List.for_all (fun headers ->
+       member "wire_message_rows" (read ~headers first "captured") = `Null)
+       [ admin; origin_only ]);
+  List.iter (fun (id, rows) ->
+    let manifest = read ~headers:row_headers id "captured" in
+    check bool "selected reply owns its distinct serialized rows" true
+      (member "wire_message_rows" manifest = rows);
+    check string "new opt-in includes message origins" "conversation"
+      (manifest |> member "parts" |> index 1 |> member "origin" |> to_string))
+    [ first, `List [ `List [ `Int 1 ] ]
+    ; second, `List [ `List [ `Int 0; `Int 1 ] ] ];
   List.iter (fun (id, status) ->
     check bool "no unrelated manifest is substituted" true (Yojson.Safe.equal (read id status) `Null))
     [ unobserved, "unobserved"; failed, "storage_failed"; legacy, "legacy"
@@ -1942,7 +1965,7 @@ let test_exact_reply_request_evidence () =
     Uri.with_query' (Uri.of_string (reply_path keeper_name ^ "/part"))
       [ "reply_id", id; "index", index ] |> Uri.to_string in
   check_status "part has the same private-read scope" worker (target_part first "0") 403;
-  check_status "missing part never falls through to a different capture" admin (target_part first "1") 404;
+  check_status "missing part never falls through to a different capture" admin (target_part first "3") 404;
   check_status "legacy row does not authorize generic part lookup" admin (target_part legacy "0") 404;
   check_status "part rejects a second index" admin (target_part first "0" ^ "&index=1") 400;
   List.iter (fun (id, node) ->

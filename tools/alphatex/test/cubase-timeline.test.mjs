@@ -106,7 +106,7 @@ for (const width of [4, 8]) {
       ])
       let shared
       w.track('MInstrumentTrackEvent', 'Keys', [
-        () => w.a.object('MMidiPartEvent', () => { w.place(0, 7680); shared = w.a.object('MMidiPart', () => w.a.put(string('Riff'))) }),
+        () => w.a.object('MMidiPartEvent', () => { w.place(0, 7680); shared = w.midiPart('Riff', []) }),
         () => w.a.object('MMidiPartEvent', () => { w.place(7680, 7680); w.a.ref(shared) }),
       ])
       w.track('MAudioTrackEvent', 'Drums', [
@@ -127,8 +127,8 @@ for (const width of [4, 8]) {
       { type: 'range', id: 3, name: 'Chorus', start: 7680, length: 3840, offset: 0 },
     ])
     assert.deepEqual(result.tracks[1].events, [
-      { type: 'midi-part', name: 'Riff', start: 0, length: 7680, offset: 0 },
-      { type: 'midi-part', name: 'Riff', start: 7680, length: 7680, offset: 0 },
+      { type: 'midi-part', name: 'Riff', start: 0, length: 7680, offset: 0, notes: [], otherEvents: 0 },
+      { type: 'midi-part', name: 'Riff', start: 7680, length: 7680, offset: 0, notes: [], otherEvents: 0 },
     ])
     const [fill] = result.tracks[2].events
     assert.equal(fill.type, 'audio-part')
@@ -147,6 +147,20 @@ for (const width of [4, 8]) {
     })
     assert.deepEqual(result.tracks[0].events.map(e => e.clip.file), ['a.wav'])
     assert.equal(result.timelineComplete, false)
+  })
+
+  test('reads an empty chord track as complete and one with chords as partial' + bits, () => {
+    const chords = events => song(width, {}, w => {
+      w.a.put(uint(2))
+      w.track('MChordTrackEvent', 'Chords', events(w), 'MChordTrackNode')
+      w.track('MMarkerTrackEvent', 'Markers', [() => w.marker('MMarkerEvent', 'Verse', 1, 0, 0)])
+    })
+    const empty = chords(() => [])
+    assert.deepEqual(empty.tracks.map(t => [t.kind, t.events.length]), [['Chord', 0], ['Marker', 1]])
+    assert.equal(empty.timelineComplete, true)
+    const filled = chords(w => [() => w.a.object('MChordEvent', () => w.place(0, 1920))])
+    assert.deepEqual(filled.tracks.map(t => [t.kind, t.events.length]), [['Chord', 0], ['Marker', 1]])
+    assert.equal(filled.timelineComplete, false)
   })
 
   test('reads tempo jumps and ramps and converts ticks and seconds both ways' + bits, () => {

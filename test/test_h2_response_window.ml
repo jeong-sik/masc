@@ -58,7 +58,7 @@ let transfer lane next_write report_write read =
    with a short body; a server that never sends the rest, or never ends the
    stream, stops making progress and the pump fails instead of hanging. *)
 let exchange ?error_handler
-    ?(capacity=H2_response_limits.default_max_pending_bytes) ~handler target =
+    ?(capacity=H2_response_limits.max_pending_bytes ()) ~handler target =
   Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
   let resources=Masc.Http_h2_response_ledger.create
     ~max_pending_bytes:capacity in

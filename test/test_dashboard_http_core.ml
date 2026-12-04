@@ -4599,7 +4599,7 @@ let tools_h2_wire_response ~handler ~headers target =
 let test_h2_cached_payload_timeout_is_504 () =
   with_test_env @@ fun ~env ~sw ~config:_ ->
   let resources=Masc.Http_h2_response_ledger.create
-    ~max_pending_bytes:H2_response_limits.default_max_pending_bytes in
+    ~max_pending_bytes:(H2_response_limits.max_pending_bytes ()) in
   let payload origin json =
     { Dashboard_cache.json
     ; raw_json = Yojson.Safe.to_string json

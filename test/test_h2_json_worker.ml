@@ -7,7 +7,7 @@ let stalled_after_s = 90.0
 let wire_response ~clock ~handler ~headers target =
   Eio.Switch.run (fun sw ->
   let resources = Masc.Http_h2_response_ledger.create
-    ~max_pending_bytes:H2_response_limits.default_max_pending_bytes in
+    ~max_pending_bytes:(H2_response_limits.max_pending_bytes ()) in
   Masc.Http_h2_response_ledger.with_request resources ~sw (fun () ->
   let response = ref None in
   let body = Buffer.create 4096 in

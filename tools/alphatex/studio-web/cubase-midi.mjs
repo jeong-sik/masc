@@ -7,7 +7,8 @@
 //              or a Standard MIDI File event (MSmfEvent)
 //   0xa0-0xe0  poly pressure, controller, program change, aftertouch or pitch
 //              bend: start, channel, two data bytes, five flag bytes, then
-//              tagged attributes (a four-character tag, u16 type, 8 bytes)
+//              a count byte and that many tagged attributes (a
+//              four-character tag, u16 type, 8 bytes)
 //   0x90       a note: the same, then its length, 16 bytes and its release
 //              velocity
 // Starts and lengths are f64 ticks in the part's own time.

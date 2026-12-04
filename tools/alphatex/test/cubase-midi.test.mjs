@@ -45,24 +45,39 @@ for (const width of [4, 8]) {
   test('places a MIDI part whose events cannot be read, without notes' + bits, () => {
     const broken = [
       ['an unknown status', w => [() => w.note(0, 60, 100, 480), () => w.a.put(uint(0x70, 1))]],
-      ['more events counted than written', w => [() => w.note(0, 60, 100, 480)], 1],
+      ['more events counted than written', w => [() => w.note(0, 60, 100, 480)], { extra: 1 }],
       ['an unknown object', w => [() => { w.a.put(uint(0, 1)); w.a.object('MMidiMystery', () => {}) }]],
       ['a note listed twice', w => {
         let once
         return [() => { once = w.noteObject(0, 60, 100, 480) }, () => { w.a.put(uint(0, 1)); w.a.ref(once) }]
       }],
       ['a pitch past 127', w => [() => w.note(0, 128, 100, 480)]],
+      ['a velocity past 127', w => [() => w.note(0, 60, 128, 480)]],
       ['an endless note', w => [() => w.note(0, 60, 100, Infinity)]],
+      ['a length that is not a number', w => [() => w.note(0, 60, 100, NaN)]],
+      ['a negative length', w => [() => w.note(0, 60, 100, -1)]],
+      ['a start that is not a number', w => [() => w.note(NaN, 60, 100, 480)]],
+      ['a channel past 16', w => [() => w.midi(0xb0, 0, 7, 100, 16)]],
+      ['bytes after the last event', w => [() => w.note(0, 60, 100, 480), () => w.a.put(uint(0x90, 1))], { extra: -1 }],
+      ['an event class that holds data', w => [() => w.note(0, 60, 100, 480)], {
+        classes: w => { w.a.put(uint(1, 1)); w.a.object('MMidiNote', () => w.a.put(uint(1, 1))) },
+      }],
+      ['an unknown time domain', w => [() => w.note(0, 60, 100, 480)], {
+        domain: w => { w.a.put(uint(1)); w.a.ref(w.conductor.tempo); w.a.ref(w.conductor.signatures) },
+      }],
     ]
-    for (const [what, events, extra = 0] of broken) {
+    const head = { extra: 0, classes: w => w.a.put(uint(0, 1)), domain: w => w.domain() }
+    for (const [what, events, options] of broken) {
+      const { extra, classes, domain } = { ...head, ...options }
       const result = song(width, w => {
         w.a.put(uint(1))
         keys(w, [[0, () => w.a.object('MMidiPart', () => {
           // The name and list head of a MIDI part, as w.midiPart writes them.
           const list = events(w)
           w.a.put(string('Part'))
-          w.domain()
-          w.a.put(uint(list.length + extra), uint(0, 1))
+          domain(w)
+          w.a.put(uint(list.length + extra))
+          classes(w)
           for (const event of list) event()
         })]])
       })
@@ -71,6 +86,35 @@ for (const width of [4, 8]) {
       assert.equal(part.notes, null, what)
       assert.equal(result.timelineComplete, false, what)
     }
+  })
+
+  test('shares a part between its copies and refuses a part inside another' + bits, () => {
+    let riff, inner, broken
+    const result = song(width, w => {
+      w.a.put(uint(1))
+      keys(w, [
+        [0, () => {
+          riff = w.midiPart('Riff', [
+            () => w.note(0, 60, 100, 480),
+            // A MIDI file event whose bytes hold what looks like another part.
+            () => { w.a.put(uint(0, 1)); w.a.object('MSmfEvent', () => { inner = w.midiPart('Inner', [() => w.note(0, 72, 100, 480)]) }) },
+          ])
+        }],
+        // A copy names the same part node, which is read once.
+        [7680, () => w.a.ref(riff)],
+        // A part node inside the first part's bytes would read them again.
+        [15360, () => w.a.ref(inner)],
+        [23040, () => { broken = w.midiPart('Broken', [() => w.a.put(uint(0x70, 1))]) }],
+        [30720, () => w.a.ref(broken)],
+      ])
+    })
+    const [first, copy, ...rest] = result.tracks[0].events
+    assert.deepEqual([first.start, copy.start], [0, 7680])
+    assert.equal(copy.notes, first.notes)
+    assert.deepEqual([first.notes.map(n => n.pitch), first.otherEvents], [[60], 1])
+    // Both copies of a part that cannot be read are placed without notes.
+    assert.deepEqual(rest.map(e => [e.start, e.notes]), [[23040, null], [30720, null]])
+    assert.equal(result.timelineComplete, false)
   })
 }
 

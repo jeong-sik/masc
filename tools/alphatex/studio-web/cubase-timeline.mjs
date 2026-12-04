@@ -119,7 +119,7 @@ function placement(body) {
 }
 
 export function readArrangement(archive, width) {
-  const next = archiveReader(archive, width)
+  const next = archiveReader(archive, width), origin = archive.pos, size = archive.end - origin
   const result = { tracks: [], tempo: null, signatures: null, trackListComplete: true, timelineComplete: true }
   // Every track, event and hit point belongs to one list. A list that names
   // one another list already holds is broken and stops there: lists whose
@@ -209,6 +209,20 @@ export function readArrangement(archive, width) {
     return { type: 'audio', ...placement(body), clip: clip(next(body)) }
   }
 
+  // A part node never holds another part, so in a file Cubase wrote no two
+  // part bodies share a byte. A body that overlaps one already read would read
+  // those bytes again, once for every node that claims them, so it is refused.
+  // A refused body's bytes up to the overlap are claimed as well: each byte is
+  // looked at once, however many nodes overlap.
+  let claimed = null
+  function claim(body) {
+    claimed ??= new Uint8Array(size)
+    const from = body.pos - origin, to = body.end - origin
+    const overlap = claimed.subarray(from, to).indexOf(1)
+    claimed.fill(1, from, overlap === -1 ? to : from + overlap)
+    if (overlap !== -1) unreadable('Overlapping Cubase parts')
+  }
+
   // A MIDI part whose events cannot be read is still placed, without notes.
   function midiPart(body) {
     try {
@@ -223,13 +237,16 @@ export function readArrangement(archive, width) {
   // class, kept with what was read, decides which kind of part event it fits.
   function part(type, object) {
     const body = object.body, place = placement(body)
-    const found = remembered(parts, next(body), node => ({
-      name: node.name, value: {
-        name: node.body.string(),
-        ...(node.name === 'MAudioPart' ? { events: timedEvents(node.body, audioEvent) } : {}),
-        ...(node.name === 'MMidiPart' ? midiPart(node.body) : {}),
-      },
-    }))
+    const found = remembered(parts, next(body), node => {
+      claim(node.body)
+      return {
+        name: node.name, value: {
+          name: node.body.string(),
+          ...(node.name === 'MAudioPart' ? { events: timedEvents(node.body, audioEvent) } : {}),
+          ...(node.name === 'MMidiPart' ? midiPart(node.body) : {}),
+        },
+      }
+    })
     if (found.name !== (type === 'midi' ? 'MMidiPart' : 'MAudioPart')) unreadable('Unknown Cubase part')
     return { type: type + '-part', ...place, ...found.value }
   }

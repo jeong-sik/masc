@@ -106,26 +106,41 @@ export function layoutRows(tracks, tempo) {
 // A part's notes spread over at least an octave, so a few notes do not fill
 // the box.
 const minimumPitchSpan = 12
-// Pitch range and longest note of a part's notes, worked out once per part.
-const notesInfos = new WeakMap()
-function notesInfo(notes) {
-  if (!notes?.length) return null
-  if (!notesInfos.has(notes)) {
-    let longest = 0
-    for (const n of notes) if (n.length > longest) longest = n.length
-    notesInfos.set(notes, { range: pitchRange(notes), longest })
+// A part's notes as pixel runs, per pitch, at one scale: pixels from the
+// part's own zero, notes of a pitch that meet within a pixel joined into one
+// run. Copies of a part share its notes and so its runs, worked out once per
+// zoom; a copy then draws only the runs in its window, at most one per pitch
+// for every pixel it shows.
+const noteRuns = new WeakMap()
+export function notesAt(notes, scale) {
+  const known = noteRuns.get(notes)
+  if (known?.scale === scale) return known
+  const byPitch = new Map()
+  for (const n of notes) {
+    const a = Math.round(n.start * scale), b = Math.max(a + 1, Math.round((n.start + n.length) * scale))
+    const runs = byPitch.get(n.pitch)
+    if (!runs) byPitch.set(n.pitch, [a, b])
+    else if (a <= runs[runs.length - 1]) runs[runs.length - 1] = Math.max(runs[runs.length - 1], b)
+    else runs.push(a, b)
   }
-  return notesInfos.get(notes)
+  const found = { scale, byPitch, range: pitchRange(notes) }
+  noteRuns.set(notes, found)
+  return found
 }
-// The first note, of notes sorted by start, that starts at or after `tick`.
-function firstNoteFrom(notes, tick) {
-  let low = 0, high = notes.length
-  while (low < high) {
-    const middle = (low + high) >> 1
-    if (notes[middle].start < tick) low = middle + 1
-    else high = middle
+// Calls `draw(pitch, a, b)` for each run, clipped to pixels `from`..`to` of
+// the part's own zero. Runs of a pitch are [start, end, start, end, ...] in
+// order, so the first one in view is found by halving.
+export function visibleNoteRuns(byPitch, from, to, draw) {
+  if (from >= to) return
+  for (const [pitch, runs] of byPitch) {
+    let low = 0, high = runs.length / 2
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (runs[middle * 2 + 1] <= from) low = middle + 1
+      else high = middle
+    }
+    for (let i = low * 2; i < runs.length && runs[i] < to; i += 2) draw(pitch, Math.max(runs[i], from), Math.min(runs[i + 1], to))
   }
-  return low
 }
 
 // A loop, not Math.min(...values): a tempo map may hold more points than a
@@ -309,29 +324,20 @@ export function arrangeView(host, palette) {
   // A MIDI part's notes inside its box: time across, pitch up, the part's
   // pitch range spread over the box. `origin` is the tick of the part's own
   // zero; notes before its offset or past its length stay in the part but do
-  // not play, and are not drawn. A pixel run already drawn for a pitch is not
-  // drawn again, so a dense part costs no more than its pixels.
+  // not play, and are not drawn.
   function paintNotes(ctx, color, row, event, origin, boxStart, boxEnd, left, width) {
-    const info = notesInfo(event.notes)
-    if (!info) return
+    if (!event.notes?.length) return
+    const { byPitch, range } = notesAt(event.notes, scale)
     const top = row.y + 17, bottom = row.y + row.height - 5
-    const used = info.range.high - info.range.low + 1, span = Math.max(used, minimumPitchSpan)
+    const used = range.high - range.low + 1, span = Math.max(used, minimumPitchSpan)
     const step = (bottom - top) / span, height = Math.max(1, Math.floor(step) - (step >= 3 ? 1 : 0))
     const base = bottom - ((span - used) / 2) * step
-    const from = Math.max(event.offset, left / scale - origin), to = Math.min(event.offset + event.length, (left + width) / scale - origin)
-    const drawnTo = new Map()
+    // Runs are in pixels from the part's zero; `shift` puts that zero on the canvas.
+    const shift = Math.round(origin * scale - left)
+    const from = Math.max(Math.round(event.offset * scale), Math.floor(boxStart) - shift, -shift)
+    const to = Math.min(Math.round((event.offset + event.length) * scale), Math.ceil(boxEnd) - shift, width - shift)
     ctx.fillStyle = color
-    for (let i = firstNoteFrom(event.notes, from - info.longest); i < event.notes.length; i++) {
-      const n = event.notes[i]
-      if (n.start >= to) break
-      if (n.start < from && n.start + n.length <= from) continue
-      const a = Math.max(Math.round((origin + Math.max(n.start, event.offset)) * scale - left), Math.floor(boxStart))
-      const b = Math.min(Math.round((origin + Math.min(n.start + n.length, event.offset + event.length)) * scale - left), Math.ceil(boxEnd))
-      const end = Math.max(a + 1, b), done = drawnTo.get(n.pitch) ?? -Infinity
-      if (end <= done) continue
-      ctx.fillRect(Math.max(a, done), base - (n.pitch - info.range.low + 1) * step, end - Math.max(a, done), height)
-      drawnTo.set(n.pitch, end)
-    }
+    visibleNoteRuns(byPitch, from, to, (pitch, a, b) => ctx.fillRect(shift + a, base - (pitch - range.low + 1) * step, b - a, height))
   }
 
   // Each pixel column covers a span of ticks, which the tempo map turns into
@@ -460,9 +466,11 @@ export function arrangeView(host, palette) {
       parts.push(waveNotes[waves.get(event.clip)?.status] ?? '')
     }
     if (event.type === 'midi-part') {
-      const range = pitchRange(event.notes)
       if (event.notes === null) parts.push('음표를 읽지 못함')
-      else parts.push(`음표 ${event.notes.length}개`, range ? `${noteName(range.low)}–${noteName(range.high)}` : '')
+      else {
+        const range = event.notes.length ? notesAt(event.notes, scale).range : null
+        parts.push(`음표 ${event.notes.length}개`, range ? `${noteName(range.low)}–${noteName(range.high)}` : '')
+      }
       if (event.otherEvents) parts.push(`다른 MIDI 이벤트 ${event.otherEvents}개`)
     }
     return parts.filter(Boolean).join(' · ')

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { barGrid, clockText, eventSpan, layoutRows } from '../studio-web/cubase-arrange.mjs'
+import { barGrid, clockText, eventSpan, layoutRows, notesAt, visibleNoteRuns } from '../studio-web/cubase-arrange.mjs'
 
 const tempo120 = { points: [{ tick: 0, seconds: 0, bpm: 120, ramp: false }], rehearsalBpm: 120 }
 const clip = { name: 'Take', file: 'take.wav', folder: '/Audio/', secondsPerSample: 1 / 48000 }
@@ -72,6 +72,49 @@ test('stacks rows and labels one of the events that share a position', () => {
   assert.equal(height, 72)
   assert.equal(last, 1920 + 1920)
   assert.deepEqual(rows[0].events.map(e => e.next), [3840, 0, Infinity])
+})
+
+test('draws a part\'s notes as pixel runs per pitch, clipped to each copy', () => {
+  const notes = [
+    { start: 0, length: 960, pitch: 60 },
+    // Starts inside the note before and ends sooner: the same run.
+    { start: 480, length: 96, pitch: 60 },
+    // A note with no length still takes a pixel.
+    { start: 1000, length: 0, pitch: 62 },
+    { start: 1100, length: 100, pitch: 60 },
+    // Starts inside the note before and ends later: the run grows.
+    { start: 1150, length: 100, pitch: 60 },
+  ]
+  const at = notesAt(notes, 0.5)
+  assert.deepEqual([...at.byPitch], [[60, [0, 480, 550, 625]], [62, [500, 501]]])
+  assert.deepEqual(at.range, { low: 60, high: 62 })
+  // Copies share the notes, so they share the runs until the zoom changes.
+  assert.equal(notesAt(notes, 0.5), at)
+  assert.notEqual(notesAt(notes, 0.25), at)
+  const drawn = (runs, from, to) => {
+    const out = []
+    visibleNoteRuns(runs.byPitch, from, to, (pitch, a, b) => out.push([pitch, a, b]))
+    return out
+  }
+  const runs = notesAt(notes, 0.5)
+  assert.deepEqual(drawn(runs, 0, 1000), [[60, 0, 480], [60, 550, 625], [62, 500, 501]])
+  // A copy that plays pixels 400 to 560 cuts the runs it crosses.
+  assert.deepEqual(drawn(runs, 400, 560), [[60, 400, 480], [60, 550, 560], [62, 500, 501]])
+  assert.deepEqual(drawn(runs, 501, 550), [])
+  assert.deepEqual(drawn(runs, 300, 300), [])
+})
+
+test('keeps a dense part\'s runs to its pixels', () => {
+  // 100,000 notes over four octaves in a part 1,000 pixels wide.
+  const notes = Array.from({ length: 100000 }, (_, i) => ({ start: i * 10, length: 10, pitch: 36 + (i % 48) }))
+  const at = notesAt(notes, 1000 / 1e6)
+  let runs = 0
+  for (const list of at.byPitch.values()) runs += list.length / 2
+  assert.equal(runs, 48)
+  // A thousand copies a pixel wide draw a pixel per pitch each.
+  let rects = 0
+  for (let copy = 0; copy < 1000; copy++) visibleNoteRuns(at.byPitch, copy, copy + 1, () => rects++)
+  assert.equal(rects, 48 * 1000)
 })
 
 test('prints clock time to the millisecond', () => {

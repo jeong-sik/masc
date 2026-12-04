@@ -19,6 +19,7 @@ import {
   type ApiError,
   type Observed,
 } from '../../core'
+import { SERVER_BOOTING_CODE } from '../../core/server-boot'
 import {
   describeWireType,
   expectRequiredNumberField,
@@ -124,27 +125,75 @@ export function loadFile(
   )
 }
 
-/** What a failed tree read says. A sandbox that is not running is a fact
- *  about the Keeper, not an empty tree. */
-export function treeFailureText(error: ApiError): string {
+/* A 404 never reaches these: the cache keeps it as `absent` (see
+   resource-cache.ts), and the tab says what is missing there. */
+
+/** A tree or file read the sandbox did not serve: the guest is not running
+ *  or the endpoint failed. The server's own start-up refusal is also a 503,
+ *  told apart by its code. */
+function sandboxUnreadable(error: ApiError): string | null {
+  if (error.code === SERVER_BOOTING_CODE) return error.message
   if (error.status === 503) {
     return 'Keeper 의 sandbox 가 떠 있지 않거나 닿지 않아요. Keeper 가 turn 을 돌면 다시 읽을 수 있어요.'
   }
-  if (error.code === 'workspace_tree_in_sandbox') {
-    return '이 Keeper 의 트리는 sandbox 안에 있어서, 이 화면은 아직 읽지 못해요.'
-  }
-  if (error.kind === 'not_found') return '이 Keeper 의 작업 폴더를 찾지 못했어요.'
+  return null
+}
+
+/** What a failed tree read says. A sandbox that is not running is a fact
+ *  about the Keeper, not an empty tree. */
+export function treeFailureText(error: ApiError): string {
+  const unreadable = sandboxUnreadable(error)
+  if (unreadable !== null) return unreadable
   if (error.status === 400) return '경로가 올바르지 않아요.'
   return error.message
 }
 
 /** What a failed file read says. */
 export function fileFailureText(error: ApiError): string {
-  if (error.status === 503) return treeFailureText(error)
-  if (error.kind === 'not_found') return '파일이 없어요.'
+  const unreadable = sandboxUnreadable(error)
+  if (unreadable !== null) return unreadable
   if (error.status === 413) return '파일이 읽기 한도보다 커요.'
   if (error.status === 400) return '경로가 올바르지 않아요.'
   return error.message
+}
+
+/** The text a 404 leaves behind as `absent`, said for what was read. */
+export const TREE_ABSENT_TEXT = '이 Keeper 의 작업 폴더를 찾지 못했어요.'
+export const FILE_ABSENT_TEXT = '파일이 없어요.'
+
+/* --- which files a language server answers about ----------------------- */
+
+/** The extensions a Keeper's language server covers. Mirrors
+ *  `extensions_of_language` / `covered_extensions` in
+ *  lib/lsp_client/lsp_process_manager.ml; the server refuses any other with
+ *  "no language server covers .x", so the tab does not ask. */
+export const LSP_COVERED_EXTENSIONS = [
+  '.ml', '.mli', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.pyi', '.rs', '.go',
+  '.c', '.h', '.cc', '.cpp', '.cxx', '.hpp', '.hh', '.hxx', '.swift', '.java', '.kt', '.kts',
+  '.rb', '.php', '.lua', '.sh', '.bash', '.zsh', '.json', '.yml', '.yaml', '.zig', '.hs',
+  '.ex', '.exs', '.dart', '.scala', '.sc', '.cs', '.md', '.markdown',
+] as const
+
+/** A path's extension as the server reads it (OCaml `Filename.extension`,
+ *  lowercased): from the last dot of the base name, empty for none and for
+ *  a name that only starts with a dot. */
+export function fileExtension(path: string): string {
+  const base = path.slice(path.lastIndexOf('/') + 1)
+  const dot = base.lastIndexOf('.')
+  if (dot <= 0 || dot === base.length - 1) return ''
+  return base.slice(dot).toLowerCase()
+}
+
+export function languageServerCovers(path: string): boolean {
+  return (LSP_COVERED_EXTENSIONS as readonly string[]).includes(fileExtension(path))
+}
+
+/** What the tab says instead of asking about a file no server covers. */
+export function noLanguageServerText(path: string): string {
+  const extension = fileExtension(path)
+  return extension === ''
+    ? '확장자가 없는 파일은 언어 서버가 없어요.'
+    : `${extension} 파일은 언어 서버가 없어요.`
 }
 
 /* --- the names on a line, and what is asked about one ------------------ */
@@ -172,8 +221,10 @@ export function startsBefore(line: string, needle: string, upto: number): number
 }
 
 /** Each name once, at its first start as a whole word, in the order the
- *  line gives them: the TUI's name picker rule. A name is an ASCII
- *  identifier (`_` and, inside it, digits and `'`). */
+ *  line gives them: the TUI's name picker rule (`names_on_line` in
+ *  lib/masc_tui/store/infra_store.ml). A name is an ASCII identifier (`_`
+ *  and, inside it, digits and `'`); the TUI is ASCII-only too, so a
+ *  non-ASCII letter ends a name in both (`café` → `caf`). */
 export function namesOnLine(line: string): readonly LineName[] {
   const names: LineName[] = []
   const seen = new Set<string>()

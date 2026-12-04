@@ -6,6 +6,12 @@
  * asked about (definition, hover, references) of the Keeper's language
  * server. A definition or reference inside the tree opens there.
  *
+ * The language server is asked only when the operator asks: the outline
+ * when its button is pressed, a name when a question is pressed. Each
+ * question starts a server in the Keeper's sandbox and holds the endpoint
+ * while it runs, so opening files does not ask, and a file no server covers
+ * is not asked about at all.
+ *
  * Reads: see keeper-files-api.ts and keeper-code-outline.ts. The tree,
  * file and children reads are open to a session that reads the workspace;
  * the language server's questions are the operator's.
@@ -18,15 +24,19 @@ import { languageTagOfPath } from '../../components/common/source-payload'
 import { authSession, canAccessAdmin, resourceCache, sessionEpoch, type Observed } from '../../core'
 import { OutlinePanel, loadOutline, outlineKey, type OutlineSymbol } from './keeper-code-outline'
 import {
+  FILE_ABSENT_TEXT,
+  TREE_ABSENT_TEXT,
   answerFailureText,
   answerKey,
   fileFailureText,
   fileKey,
+  languageServerCovers,
   levelKey,
   loadFile,
   loadLevel,
   loadNameAnswer,
   namesOnLine,
+  noLanguageServerText,
   treeFailureText,
   type FilesFileRead,
   type FilesTreeNode,
@@ -72,6 +82,14 @@ function TreeLevel(props: {
     case 'loading':
       return html`<p class="kp-files-note" role="status">읽는 중…</p>`
     case 'absent':
+      // A 404: the Keeper's workspace is not there (a missing directory
+      // under it answers an empty level instead).
+      return html`
+        <div class="kp-files-note" role="alert" data-testid="files-tree-absent">
+          <span>${TREE_ABSENT_TEXT}</span>
+          <button type="button" class="rich-code-btn" onClick=${retry}>다시</button>
+        </div>
+      `
     case 'unreported':
       return html`
         <p class="kp-files-note">
@@ -172,6 +190,9 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
   const [cursorLine, setCursorLine] = useState<number | null>(null)
   const [pickedName, setPickedName] = useState<LineName | null>(null)
   const [ask, setAsk] = useState<NameAsk | null>(null)
+  // The file whose outline the operator asked for; another file shows the
+  // button again.
+  const [outlineAskedFor, setOutlineAskedFor] = useState<string | null>(null)
 
   // The cache is the system kept in step with; it dedupes and keeps the TTL.
   useEffect(() => {
@@ -188,7 +209,11 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
     setOpenPath(path)
     pickLine(line)
     void loadFile(keeperName, path, 'mount')
-    if (isOperator) void loadOutline(keeperName, path, 'mount')
+  }
+
+  const askOutline = (path: string) => {
+    setOutlineAskedFor(path)
+    void loadOutline(keeperName, path, 'mount')
   }
 
   const toggleDir = (path: string) => {
@@ -214,6 +239,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
   const lines = file?.kind === 'value' ? fileLines(file.data.content) : null
   const cursorText = lines !== null && cursorLine !== null ? lines[cursorLine - 1] ?? null : null
   const names = cursorText === null ? [] : namesOnLine(cursorText)
+  const covered = openPath !== null && languageServerCovers(openPath)
 
   // A click on a row of the code block picks its line; the block numbers
   // rows from 1 and marks the picked one.
@@ -251,7 +277,13 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                   <button type="button" class="rich-code-btn" onClick=${() => void loadFile(keeperName, openPath, 'manual')}>다시</button>
                 </div>
               `}
-              ${(file.kind === 'absent' || file.kind === 'unreported') && html`<p class="kp-files-note">${file.reason ?? '읽지 못했어요.'}</p>`}
+              ${file.kind === 'absent' && html`
+                <div class="kp-files-note" role="alert" data-testid="files-file-absent">
+                  <span>${FILE_ABSENT_TEXT}</span>
+                  <button type="button" class="rich-code-btn" onClick=${() => void loadFile(keeperName, openPath, 'manual')}>다시</button>
+                </div>
+              `}
+              ${file.kind === 'unreported' && html`<p class="kp-files-note">${file.reason ?? '읽지 못했어요.'}</p>`}
               ${file.kind === 'value' && html`
                 <div class="kp-files-code" onClick=${onCodeClick} data-testid="files-code">
                   <${HighlightedCodeBlock}
@@ -276,8 +308,11 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                             onClick=${() => { setPickedName(name); setAsk(null) }}
                           >${name.name}</button>
                         `)}
-                    ${isOperator
-                      ? QUESTIONS.map(({ question, label }) => html`
+                    ${!isOperator
+                      ? html`<span class="kp-files-note">이름 묻기는 운영자 세션에서만 할 수 있어요.</span>`
+                      : !covered
+                        ? html`<span class="kp-files-note" data-testid="files-no-language-server">${noLanguageServerText(openPath)}</span>`
+                        : QUESTIONS.map(({ question, label }) => html`
                           <button
                             key=${question}
                             type="button"
@@ -286,8 +321,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                             data-question=${question}
                             onClick=${() => askName(question)}
                           >${label}</button>
-                        `)
-                      : html`<span class="kp-files-note">이름 묻기는 운영자 세션에서만 할 수 있어요.</span>`}
+                        `)}
                   </div>
                 `}
                 ${ask !== null && html`
@@ -306,15 +340,21 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
       <aside class="kp-files-pane kp-files-outline-pane kp-outline" aria-label="파일 개요">
         ${openPath === null
           ? html`<p class="kp-outline-note">파일을 열면 개요가 보여요.</p>`
-          : isOperator
-            ? html`<${OutlinePanel}
-                observed=${resourceCache.observe<readonly OutlineSymbol[]>(outlineKey(keeperName, openPath)).value}
-                picked=${cursorLine}
-                canJump=${true}
-                onPick=${pickLine}
-                onRetry=${() => void loadOutline(keeperName, openPath, 'manual')}
-              />`
-            : html`<p class="kp-outline-note" data-testid="files-outline-operator-only">개요는 운영자 세션에서만 볼 수 있어요.</p>`}
+          : !isOperator
+            ? html`<p class="kp-outline-note" data-testid="files-outline-operator-only">개요는 운영자 세션에서만 볼 수 있어요.</p>`
+            : !covered
+              ? html`<p class="kp-outline-note" data-testid="files-outline-no-server">${noLanguageServerText(openPath)}</p>`
+              : outlineAskedFor !== openPath
+                ? html`<p class="kp-outline-note">
+                    <button type="button" class="rich-code-btn" data-testid="files-outline-ask" onClick=${() => askOutline(openPath)}>개요 보기</button>
+                  </p>`
+                : html`<${OutlinePanel}
+                    observed=${resourceCache.observe<readonly OutlineSymbol[]>(outlineKey(keeperName, openPath)).value}
+                    picked=${cursorLine}
+                    canJump=${true}
+                    onPick=${pickLine}
+                    onRetry=${() => void loadOutline(keeperName, openPath, 'manual')}
+                  />`}
       </aside>
     </div>
   `

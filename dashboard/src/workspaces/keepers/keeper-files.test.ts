@@ -6,10 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache, type ApiError } from '../../core'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
+  FILE_ABSENT_TEXT,
+  TREE_ABSENT_TEXT,
   decodeFileRead,
   decodeNameAnswer,
   decodeTreeLevel,
+  fileExtension,
   fileFailureText,
+  languageServerCovers,
   namesOnLine,
   startsBefore,
   treeFailureText,
@@ -82,18 +86,31 @@ describe('failure texts', () => {
     expect(fileFailureText(error({ status: 503 }))).toContain('sandbox 가 떠 있지 않거나')
   })
 
-  it('names a view the sandbox tree does not have yet', () => {
-    expect(treeFailureText(error({ status: 501, code: 'workspace_tree_in_sandbox' }))).toContain('아직 읽지 못해요')
+  it('tells the server starting up from a sandbox that is not running', () => {
+    const booting = error({ status: 503, code: 'server_booting', message: '서버가 시작 중이에요' })
+    expect(treeFailureText(booting)).toBe('서버가 시작 중이에요')
+    expect(fileFailureText(booting)).toBe('서버가 시작 중이에요')
   })
 
   it('says what a file read was refused for', () => {
-    expect(fileFailureText(error({ kind: 'not_found', status: 404 }))).toBe('파일이 없어요.')
     expect(fileFailureText(error({ kind: 'validation', status: 413 }))).toBe('파일이 읽기 한도보다 커요.')
     expect(fileFailureText(error({ kind: 'validation', status: 400 }))).toBe('경로가 올바르지 않아요.')
   })
 
   it('numbers lines as the code block does', () => {
     expect(fileLines('a\r\nb\nc')).toEqual(['a', 'b', 'c'])
+  })
+})
+
+describe('language server coverage', () => {
+  it('reads an extension as the server does', () => {
+    expect(['lib/a.ML', 'x/.bashrc', 'Makefile', 'a.tar.gz', 'b.'].map(fileExtension))
+      .toEqual(['.ml', '', '', '.gz', ''])
+  })
+
+  it('covers the server’s extensions and nothing else', () => {
+    expect(['a.ml', 'b.tsx', 'c.md', 'd.yaml', 'e.cs'].every(languageServerCovers)).toBe(true)
+    expect(['notes.txt', 'Makefile', 'a.tar.gz', 'x.toml'].some(languageServerCovers)).toBe(false)
   })
 })
 
@@ -169,8 +186,11 @@ describe('KeeperFilesTab', () => {
     fireEvent.click(view.container.querySelector('[data-path="lib"]')!)
     await waitFor(() => expect(view.container.querySelector('[data-path="lib/b.py"]')).not.toBeNull())
     fireEvent.click(view.container.querySelector('[data-path="a.py"]')!)
-    await waitFor(() => expect(view.getByTestId('code-outline-list')).toBeTruthy())
+    await waitFor(() => expect(view.getByTestId('files-code')).toBeTruthy())
     expect(view.getByTestId('files-open-path').textContent).toBe('a.py')
+    expect(asked.some((url) => url.includes('question=symbols'))).toBe(false)
+    fireEvent.click(view.getByTestId('files-outline-ask'))
+    await waitFor(() => expect(view.getByTestId('code-outline-list')).toBeTruthy())
     fireEvent.click(view.container.querySelector('.kp-outline-row')!)
     await waitFor(() => expect(view.container.querySelector('.rich-code-row.is-marked')?.getAttribute('data-row')).toBe('2'))
     expect(view.getByTestId('files-ask').textContent).toContain('3줄')
@@ -200,6 +220,55 @@ describe('KeeperFilesTab', () => {
     fireEvent.click(view.container.querySelector('button.kp-files-location')!)
     await waitFor(() => expect(view.getByTestId('files-open-path').textContent).toBe('lib/b.py'))
     await waitFor(() => expect(view.container.querySelector('.rich-code-row.is-marked')?.getAttribute('data-row')).toBe('0'))
+  })
+
+  it('asks no language server while files are opened, nor about a file none covers', async () => {
+    serve((url) => {
+      if (url.startsWith('/api/v1/workspace/children')) {
+        return { status: 200, body: [node('a.py', false), node('notes.txt', false)] }
+      }
+      if (url.startsWith('/api/v1/workspace/file?keeper=ocaml-dev&path=notes.txt')) {
+        return { status: 200, body: { ok: true, content: 'run the tests\n', revision: 'r3' } }
+      }
+      return workspace(url)
+    })
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    await waitFor(() => expect(view.container.querySelector('[data-path="notes.txt"]')).not.toBeNull())
+    for (const path of ['a.py', 'notes.txt', 'a.py', 'notes.txt']) {
+      fireEvent.click(view.container.querySelector(`[data-path="${path}"]`)!)
+      await waitFor(() => expect(view.getByTestId('files-open-path').textContent).toBe(path))
+    }
+    await waitFor(() => expect(view.getByTestId('files-code')).toBeTruthy())
+    expect(view.getByTestId('files-outline-no-server').textContent).toBe('.txt 파일은 언어 서버가 없어요.')
+    expect(view.queryByTestId('files-outline-ask')).toBeNull()
+    fireEvent.click(view.container.querySelector('[data-row="0"] .rich-code-line')!)
+    await waitFor(() => expect(view.getByTestId('files-no-language-server')).toBeTruthy())
+    expect(view.container.querySelector('[data-question]')).toBeNull()
+    expect(asked.some((url) => url.startsWith('/api/v1/lsp/'))).toBe(false)
+  })
+
+  it('says a missing workspace and a missing file in its own words, with a retry', async () => {
+    serve((url) => {
+      if (url.startsWith('/api/v1/workspace/children?keeper=gone')) {
+        return { status: 404, body: { ok: false, error: 'The selected workspace is unavailable' } }
+      }
+      if (url.startsWith('/api/v1/workspace/file?keeper=ocaml-dev&path=a.py')) {
+        return { status: 404, body: { ok: false, error: 'File not found' } }
+      }
+      return workspace(url)
+    })
+    const gone = render(html`<${KeeperFilesTab} keeperName="gone" />`)
+    await waitFor(() => expect(gone.getByTestId('files-tree-absent').textContent).toContain(TREE_ABSENT_TEXT))
+    gone.unmount()
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    await waitFor(() => expect(view.container.querySelector('[data-path="a.py"]')).not.toBeNull())
+    fireEvent.click(view.container.querySelector('[data-path="a.py"]')!)
+    const absent = await waitFor(() => view.getByTestId('files-file-absent'))
+    expect(absent.textContent).toContain(FILE_ABSENT_TEXT)
+    expect(absent.textContent).not.toContain('File not found')
+    const before = asked.length
+    fireEvent.click(absent.querySelector('button')!)
+    await waitFor(() => expect(asked.length).toBe(before + 1))
   })
 
   it('shows a sandbox that is not running as a fact with a retry, not an empty tree', async () => {

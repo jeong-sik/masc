@@ -92,9 +92,9 @@ type code_state = {
   search_result :
     (Wire_infra.workspace_scope * Wire_infra.workspace_search_result) Observed.t;
   search_selected_index : int;
-  lsp_asked : Wire_infra.lsp_request option;
-      (** The question last asked. Only its answer fills [lsp_answer]: one
-          that arrives for an earlier question is dropped. *)
+  lsp_asked : Wire_infra.lsp_ask option;
+      (** The question or outline last asked. Only its answer fills
+          [lsp_answer]: one that arrives for an earlier ask is dropped. *)
   lsp_answer : Wire_infra.lsp_answer Observed.t;
   lsp_selected_index : int;
   name_picker : name_picker option;
@@ -501,6 +501,10 @@ val code_right_pane_selects : t -> bool
 val lsp_hover_lines : t -> string list
 (** The lines of a hover answer, as the results pane draws them. *)
 
+val lsp_symbol_rows : t -> (int * Wire_infra.lsp_symbol) list
+(** An outline answer's symbols in reading order, a parent before its
+    children, each with its depth from 0. Up and Down select among these. *)
+
 val names_on_line : string -> name_pick list
 (** Each ASCII identifier on [line] once, at its first whole-word start, with
     the occurrence the server counts for that start. *)
@@ -517,11 +521,20 @@ val open_name_picker : t -> (t, name_picker_refusal) result
 
 val close_name_picker : t -> t
 
+type outline_refusal =
+  | Outline_not_a_keeper_tree
+      (** A language server runs in a Keeper's sandbox: a project or
+          repository tree has none. *)
+  | Outline_no_open_file
+
+val outline_ask : t -> (Wire_infra.lsp_ask, outline_refusal) result
+(** The outline of the open file in a Keeper's tree. *)
+
 val picked_lsp_request :
   question:Wire_infra.lsp_question -> t -> Wire_infra.lsp_request option
 (** The question about the selected name, at the line the list opened on. *)
 
-val ask_lsp : Wire_infra.lsp_request -> t -> t * Wire_infra.lsp_attempt
+val ask_lsp : Wire_infra.lsp_ask -> t -> t * Wire_infra.lsp_attempt
 (** Opens an empty results pane and returns the attempt to send. *)
 
 val lsp_attempt_is_current : Wire_infra.lsp_attempt -> t -> bool
@@ -536,7 +549,7 @@ val apply_lsp_answer :
 
 val selected_lsp_location : t -> (string * Wire_infra.lsp_location) option
 (** The Keeper and the selected place, when that place is in the Keeper's
-    tree. *)
+    tree. A selected outline symbol is a place in the outlined file. *)
 
 val apply_git_blame :
   observed_at:Clock.Mono.t ->

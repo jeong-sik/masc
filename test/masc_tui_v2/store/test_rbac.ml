@@ -594,14 +594,15 @@ let test_streams_and_d4_elevations () =
       {
         generation = 1;
         request =
-          {
-            keeper = "alpha";
-            question = Wire_infra.Lsp_definition;
-            path = "lib/a.ml";
-            line = 3;
-            symbol = "run";
-            occurrence = 1;
-          };
+          Wire_infra.Lsp_at
+            {
+              keeper = "alpha";
+              question = Wire_infra.Lsp_definition;
+              path = "lib/a.ml";
+              line = 3;
+              symbol = "run";
+              occurrence = 1;
+            };
       }
   in
   check_verdict "lsp question allowed for admin_session" Rbac.Allowed
@@ -609,6 +610,16 @@ let test_streams_and_d4_elevations () =
   check_verdict "lsp question denied for worker_session"
     (Rbac.Denied Rbac.Requires_admin)
     (Rbac_policy.decide_get Rbac.worker_session lsp_question);
+  (* An outline lists the same file's symbols: the operator's too. *)
+  let lsp_outline =
+    Cmd.Get_lsp_question
+      { generation = 1; request = Wire_infra.Lsp_outline { keeper = "alpha"; path = "lib/a.ml" } }
+  in
+  check_verdict "lsp outline allowed for admin_session" Rbac.Allowed
+    (Rbac_policy.decide_get Rbac.admin_session lsp_outline);
+  check_verdict "lsp outline denied for worker_session"
+    (Rbac.Denied Rbac.Requires_admin)
+    (Rbac_policy.decide_get Rbac.worker_session lsp_outline);
 
   (* Member_read denies Service credentials *)
   List.iter

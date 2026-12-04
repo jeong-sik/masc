@@ -162,10 +162,10 @@ let test_disconnect_reentry_preserves_latest_commit ~env () =
   let nonce = string_of_int (Random.bits ()) in
   let probe_session = "dashboard-capacity-probe-" ^ nonce in
   let session = "dashboard-disconnect-reentry-" ^ nonce in
-  let auth = Masc_test_deps.make_sse_auth workspace "dashboard-cache-test" in
+  let auth = Masc_test_deps.sse_credential "dashboard-cache-test" in
   let register ?(on_disconnect = ignore) session_id =
     ignore (Session.McpSessionStore.get_or_create ~id:session_id ());
-    match Sse.register ~kind:Observer ~on_disconnect ~auth session_id
+    match Sse.register ~kind:Observer ~on_disconnect ~credential:auth session_id
             ~last_event_id:(Sse.current_id ()) with
     | Ok _ -> ()
     | Error error -> Alcotest.fail (Sse.registration_error_to_string error)

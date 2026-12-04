@@ -289,7 +289,7 @@ let test_transport_health_json () =
   let config = Masc.Workspace.default_config base_dir in
   ignore (Masc.Workspace.init config ~agent_name:(Some "tester"));
   let auth =
-    Masc_test_deps.make_sse_auth base_dir "transport-metrics-agent"
+    Masc_test_deps.sse_credential "transport-metrics-agent"
   in
   let register_exn ?kind session_id ~last_event_id =
     (* Pre-create the MCP session so registration validates an existing
@@ -297,7 +297,7 @@ let test_transport_health_json () =
     let (_ : Masc.Session.McpSessionStore.mcp_session) =
       Masc.Session.McpSessionStore.get_or_create ~id:session_id ()
     in
-    match Masc.Sse.register ?kind ~on_disconnect:ignore ~auth session_id ~last_event_id with
+    match Masc.Sse.register ?kind ~on_disconnect:ignore ~credential:auth session_id ~last_event_id with
     | Ok result -> result
     | Error e ->
         fail

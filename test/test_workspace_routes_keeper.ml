@@ -1132,14 +1132,44 @@ let test_search_scripts_refuse () =
     refused "a file" (Filename.concat repo "a.ml") ~root S.Not_a_directory;
     refused "a moved root" repo ~root:(root ^ "/") S.Root_moved;
     refused "missing" (Filename.concat repo "missing") ~root S.Directory_missing;
-    (* An empty .git: Git is held to it, not sent looking above. *)
-    let empty = Filename.concat root "plain/empty" in
-    Unix.mkdir empty 0o700;
-    Unix.mkdir (Filename.concat empty ".git") 0o700;
-    refused "an empty .git" empty ~root S.Git_failed;
+    (* An empty .git under a Keeper root that sits inside another
+       repository: Git is held to the empty one instead of climbing to the
+       outer one and answering from it. *)
+    let outer = Filename.concat root "outer" in
+    let keeper_root = Filename.concat outer "keeper" in
+    let empty = Filename.concat keeper_root "empty" in
+    List.iter (fun dir -> Unix.mkdir dir 0o700) [ outer; keeper_root; empty; Filename.concat empty ".git" ];
+    Out_channel.with_open_bin (Filename.concat outer "top.txt") (fun oc -> output_string oc "top\n");
+    git_in outer [ "init"; "-q" ];
+    git_in outer [ "add"; "top.txt" ];
+    refused "an empty .git inside an outer repository" empty ~root:keeper_root S.Git_failed;
     Out_channel.with_open_bin (Filename.concat repo ".git/index") (fun oc ->
       output_string oc "not an index");
     refused "a corrupt index" repo ~root S.Git_failed)
+
+(* A tracked directory replaced by a link out of the tree: Git still names
+   the file under it, and neither the finder nor the search shows it. *)
+let test_a_directory_link_out_is_not_shown () =
+  with_git_fixture (fun ~root ~repo ~outside ->
+    let tracked = Filename.concat repo "d" in
+    Unix.mkdir tracked 0o700;
+    Out_channel.with_open_bin (Filename.concat tracked "s") (fun oc -> output_string oc "alpha in tree\n");
+    git_in repo [ "add"; "d/s" ];
+    Sys.remove (Filename.concat tracked "s");
+    Unix.rmdir tracked;
+    let away = Filename.concat outside "away" in
+    Unix.mkdir away 0o700;
+    Out_channel.with_open_bin (Filename.concat away "s") (fun oc ->
+      output_string oc "alpha via dir link\n");
+    Unix.symlink away tracked;
+    Fun.protect
+      ~finally:(fun () -> try Unix.unlink tracked with Unix.Unix_error _ -> ())
+      (fun () ->
+        let _, shown = catalog_paths ~root repo in
+        Alcotest.(check bool) "the finder leaves it out" false (List.mem "repo/d/s" shown);
+        let rows = search_rows ~root repo "alpha" in
+        Alcotest.(check bool) "the search shows nothing through it" false
+          (List.exists (fun (path, text) -> path = "repo/d/s" || text = "alpha via dir link") rows)))
 
 (* A worktree's .git is a gitfile; the checkout reads through it. *)
 let test_a_worktree_gitfile_is_read () =
@@ -1295,6 +1325,8 @@ let () =
         ; Alcotest.test_case "repository configuration does not reach out" `Quick
             test_repository_configuration_does_not_reach_out
         ; Alcotest.test_case "the scripts refuse" `Quick test_search_scripts_refuse
+        ; Alcotest.test_case "a directory link out is not shown" `Quick
+            test_a_directory_link_out_is_not_shown
         ; Alcotest.test_case "a worktree gitfile is read" `Quick test_a_worktree_gitfile_is_read
         ] )
     ]

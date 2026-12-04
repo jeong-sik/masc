@@ -79,3 +79,21 @@ test('a late export cannot restart an audition after stop or an A/B switch', asy
   assert.equal(await first, false)
   assert.equal(plays.length, 1)
 })
+
+test('a released pedal-held key sounds at entry, yields to a retrigger and releases on pedal-up', async () => {
+  const { auditionMidi } = await import('../studio-audition-midi.mjs')
+  const ch = (tick, ...bytes) => ({ tick, kind: 'channel', bytes })
+  const original = await encodeMidiFile({ division: 480, tracks: [[
+    ch(0, 0x90, 50, 80), ch(1, 0xb0, 64, 127), ch(2, 0x80, 50, 79),
+    ch(2, 0x91, 52, 100), ch(3, 0x81, 52, 78), // same port, separate channel has no sustain
+    ch(7, 0x90, 50, 96), ch(8, 0x90, 50, 0), ch(9, 0xb0, 64, 0),
+    ch(10, 0xb0, 64, 127), ch(10, 0x90, 55, 77), ch(11, 0x80, 55, 76),
+    { tick: 20, kind: 'meta', type: 0x2f, data: [] },
+  ]] })
+  const clip = midiSourcePattern(importMidiSource(await auditionMidi(original, { startTick: 5, endTick: 15 })))
+  assert.deepEqual(clip.notes.map(note => [note.pitch, note.start, note.duration, note.velocity]), [
+    [50, 0, 2, 80], [50, 2, 2, 96], [55, 5, 5, 77],
+  ])
+  assert.deepEqual(clip.events.filter(e => e.bytes?.[0] === 0x80).map(e => e.bytes[2]), [79, 76])
+  await assert.rejects(auditionMidi(original, { startTick: 0, endTick: Number.MAX_SAFE_INTEGER }), /final bar/)
+})

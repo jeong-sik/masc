@@ -24,7 +24,7 @@ let workspace =
 ;;
 
 let at_ms = 1_700_000_000_000
-let no_login_client = {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|}
+let no_login_client = {|{}|}
 
 let rec remove_tree path =
   match Unix.lstat path with

@@ -101,13 +101,10 @@ with `masc dashboard --base-path <base>`. Every way in is in
 ## 1. Configure OAuth login clients in config.json
 
 Write `<base>/.masc/auth/config.json`, or add the members to the file that is
-there:
+there. The file holds the login clients and nothing else:
 
 ```json
 {
-  "enabled": true,
-  "require_token": true,
-  "account_mode": "Multi_account",
   "github": {
     "client_id": "<client ID of the OAuth App>",
     "redirect_uri": "https://<host>/auth/github/callback",
@@ -116,11 +113,9 @@ there:
 }
 ```
 
-- `account_mode` defaults to `"Multi_account"` when omitted; setting any other
-  value (including legacy `"Single_user"`) stops the boot.
+- Any other member stops the boot.
 - `client_secret_env` names the environment variable that holds the client
-  secret. The secret is not written in the file: the server rewrites the
-  file, and backups copy it.
+  secret. The secret is not written in the file, because backups copy it.
 - `google` takes the same three members, with the redirect
   `https://<host>/auth/oidc/callback`.
 - The server does not start when `client_id` is empty, when the variable

@@ -14,6 +14,8 @@
 - Native Ollama generation can require a fresh shared-account grant for each synchronous, streaming and Exact HTTP request. A decoded terminal response carries its own settlement evidence (#57058).
 - Native Ollama providers can coordinate their named account across MASC hosts using a delegated HTTPS authority. Workers retain terminal evidence locally until settlement is confirmed and keep uncertain calls outstanding after reconnects (#57059).
 - Keeper Read can return the whole-file digest and workspace-relative path alongside a line window for a version-checked memory write. (#57078).
+- Read each Keeper’s committed Candle shop purchases and original prices, including free purchases and purchases made again after a gift. (#56896)
+- Open the skeleton shopkeeper’s portrait in Portrait & Candle or press `%` in the terminal wardrobe to browse illustrated purchase receipts. (#56897)
 
 ### Changed
 

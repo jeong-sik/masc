@@ -703,6 +703,150 @@ instructions = "Answer the operator's language server questions."
   check int ("a malformed occurrence is refused with 400 before the guest -- got: " ^ text) 400
     code
 
+(* --- where a language server gets rooted ------------------------------- *)
+
+(* The walk in [Keeper_lsp_sandbox_document.read] finds a question's project
+   root on the endpoint: from the opened file up to the Keeper root
+   inclusive, nearest marker first. The carrier adds nothing to the walk, so
+   these run its one [sh] here, on a local tree that stands for the
+   endpoint's. *)
+module Document = Keeper_lsp_sandbox_document
+
+let local_runner : Masc_exec.Sandbox_target.runner =
+ fun ~on_stdout_chunk ~on_stderr_chunk:_ ~stdin_content:_ ~argv ~env:_ ~cwd:_ ->
+  let ic = Unix.open_process_args_in (List.hd argv) (Array.of_list argv) in
+  let stdout = In_channel.input_all ic in
+  let status = Unix.close_process_in ic in
+  Option.iter (fun chunk -> chunk stdout) on_stdout_chunk;
+  Masc_exec.Sandbox_target.Ran { status; stdout; stderr = ""; output_files = None }
+
+(* The Keeper root must be spelled as it resolves, as on an endpoint. *)
+let walk_dir prefix = Unix.realpath (Filename.temp_dir prefix "")
+
+let rec mkdir_tree dir =
+  if not (Sys.file_exists dir) then (mkdir_tree (Filename.dirname dir); Unix.mkdir dir 0o700)
+
+let touch_file path =
+  mkdir_tree (Filename.dirname path);
+  save path ""
+
+(* What the walk answered for [file] under the Keeper root [keeper_root]:
+   [Some root], or [None] with the markers it looked for. *)
+let walk ~language ~keeper_root file =
+  touch_file file;
+  match
+    Document.read ~runner:local_runner ~keeper_root ~path:file ~language
+      ~question:Lsp_questions.Hover ~program:"/bin/sh"
+  with
+  | Ok { Document.project = Document.Project { root; _ }; _ } -> Ok root
+  | Ok { Document.project = Document.No_project { markers }; _ } -> Error markers
+  | Error (Document.Refused refusal) ->
+    failf "the open was refused: exit %d" (Keeper_sandbox_read_backend.confined_open_exit refusal)
+  | Error (Document.Document_too_large _ | Document.Server_missing _ | Document.Read_failed _) ->
+    fail "the walk did not answer"
+
+let rooted ~language ~keeper_root file =
+  match walk ~language ~keeper_root file with
+  | Ok root -> Some root
+  | Error _ -> None
+
+let ocaml = Lsp_process_manager.Ocaml
+
+let test_root_is_the_clone_not_the_keeper_root () =
+  (* A Keeper keeps its clones under repos/<id>/. Rooting a language server
+     at the Keeper root puts it one level above every project in it. *)
+  let keeper_root = walk_dir "walk-keeper" in
+  let clone = Filename.concat keeper_root "repos/some-repo" in
+  touch_file (Filename.concat clone "dune-project");
+  check (option string) "rooted at the clone" (Some clone)
+    (rooted ~language:ocaml ~keeper_root (Filename.concat clone "lib/thing.ml"))
+
+let test_root_is_the_nearest_marker () =
+  let keeper_root = walk_dir "walk-keeper" in
+  touch_file (Filename.concat keeper_root "dune-project");
+  let inner = Filename.concat keeper_root "vendor/dep" in
+  touch_file (Filename.concat inner "dune-project");
+  check (option string) "nearest wins" (Some inner)
+    (rooted ~language:ocaml ~keeper_root (Filename.concat inner "src/dep.ml"))
+
+let test_no_marker_is_not_the_keeper_root () =
+  (* Answering the Keeper root here would start a server that indexes a
+     directory of unrelated clones and answers every question badly. *)
+  let keeper_root = walk_dir "walk-keeper" in
+  match walk ~language:ocaml ~keeper_root (Filename.concat keeper_root "loose/script.ml") with
+  | Error markers -> check bool "names the markers it looked for" true (List.mem "dune-project" markers)
+  | Ok root -> failf "rooted at %s with no marker anywhere" root
+
+let test_a_marker_above_the_keeper_root_is_out_of_reach () =
+  let outer = walk_dir "walk-outer" in
+  touch_file (Filename.concat outer "dune-project");
+  let keeper_root = Filename.concat outer "keeper" in
+  mkdir_tree keeper_root;
+  check (option string) "the walk stops at the Keeper root" None
+    (rooted ~language:ocaml ~keeper_root (Filename.concat keeper_root "a.ml"))
+
+let test_a_file_outside_the_keeper_root_is_refused () =
+  let keeper_root = walk_dir "walk-keeper" in
+  let file = Filename.concat (walk_dir "walk-elsewhere") "a.ml" in
+  touch_file file;
+  match
+    Document.read ~runner:local_runner ~keeper_root ~path:file ~language:ocaml
+      ~question:Lsp_questions.Hover ~program:"/bin/sh"
+  with
+  | Error (Document.Refused Keeper_sandbox_read_backend.Outside_root) -> ()
+  | Error _ -> fail "refused for another reason"
+  | Ok _ -> fail "answered for a file outside the Keeper root"
+
+(* RFC keeper-lsp-runs-inside-the-sandbox D8: a language with no project file
+   of its own is rooted at its checkout, not at the Keeper root above every
+   clone. [.git] is a directory in a clone and a file in a git worktree. *)
+let checkout_rooted_languages =
+  Lsp_process_manager.[ Bash, "run.sh"; Json, "data.json"; Yaml, "config.yaml"; Csharp, "App.cs"; Markdown, "README.md" ]
+
+let test_a_language_without_a_project_file_is_rooted_at_its_checkout () =
+  let keeper_root = walk_dir "walk-keeper" in
+  let clone = Filename.concat keeper_root "repos/clone" in
+  mkdir_tree (Filename.concat clone ".git");
+  let worktree = Filename.concat keeper_root "repos/clone-worktree" in
+  touch_file (Filename.concat worktree ".git");
+  List.iter
+    (fun (language, name) ->
+      let lang_id = Lsp_process_manager.lang_id_of_language language in
+      List.iter
+        (fun (kind, checkout) ->
+          check (option string)
+            (Printf.sprintf "%s in a %s is rooted at it" lang_id kind)
+            (Some checkout)
+            (rooted ~language ~keeper_root (Filename.concat checkout ("docs/deep/" ^ name))))
+        [ "clone", clone; "git worktree", worktree ])
+    checkout_rooted_languages
+
+let test_a_file_outside_every_checkout_has_no_root () =
+  (* Rooting it at the Keeper root would give its server every clone at
+     once, so it is refused like a Python file with no project. *)
+  let keeper_root = walk_dir "walk-keeper" in
+  mkdir_tree (Filename.concat keeper_root "repos/clone/.git");
+  List.iter
+    (fun (language, name) ->
+      match walk ~language ~keeper_root (Filename.concat keeper_root ("deploy/" ^ name)) with
+      | Error markers -> check (list string) "names the checkout marker" [ ".git" ] markers
+      | Ok root -> failf "rooted %s at %s with no checkout above it" name root)
+    checkout_rooted_languages
+
+let test_python_is_rooted_at_its_project_or_else_its_checkout () =
+  let keeper_root = walk_dir "walk-keeper" in
+  let clone = Filename.concat keeper_root "repos/clone" in
+  mkdir_tree (Filename.concat clone ".git");
+  let language = Lsp_process_manager.Python in
+  check (option string) "a checkout with no Python project file is the root" (Some clone)
+    (rooted ~language ~keeper_root (Filename.concat clone "scripts/tool.py"));
+  let package = Filename.concat clone "packages/svc" in
+  touch_file (Filename.concat package "pyproject.toml");
+  check (option string) "a nearer pyproject.toml wins over the checkout" (Some package)
+    (rooted ~language ~keeper_root (Filename.concat package "svc/main.py"));
+  check (option string) "a Python file with neither is refused" None
+    (rooted ~language ~keeper_root (Filename.concat keeper_root "loose/tool.py"))
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--carrier" :: dir :: binary :: args -> carrier dir binary args
@@ -730,6 +874,21 @@ let () =
                   ; test_case "a relative server is read from the project root" `Quick
                       test_a_relative_server_is_read_from_the_project_root
                   ; test_case "what is refused first" `Quick test_what_is_refused_first ]
+      ; "project root", [ test_case "the clone, not the Keeper root" `Quick
+                            test_root_is_the_clone_not_the_keeper_root
+                        ; test_case "the nearest marker" `Quick test_root_is_the_nearest_marker
+                        ; test_case "no marker is not the Keeper root" `Quick
+                            test_no_marker_is_not_the_keeper_root
+                        ; test_case "a marker above the Keeper root is out of reach" `Quick
+                            test_a_marker_above_the_keeper_root_is_out_of_reach
+                        ; test_case "a file outside the Keeper root is refused" `Quick
+                            test_a_file_outside_the_keeper_root_is_refused
+                        ; test_case "a language without a project file is rooted at its checkout"
+                            `Quick test_a_language_without_a_project_file_is_rooted_at_its_checkout
+                        ; test_case "a file outside every checkout has no root" `Quick
+                            test_a_file_outside_every_checkout_has_no_root
+                        ; test_case "python is rooted at its project or else its checkout" `Quick
+                            test_python_is_rooted_at_its_project_or_else_its_checkout ]
       ; "operator route", [ test_case "the operator's route asks in the sandbox" `Quick
                               test_the_operators_route_asks_in_the_sandbox
                           ; test_case "the route refuses a malformed query before the guest"

@@ -131,7 +131,8 @@ val reference_index_of_language : language -> reference_index option
     nearest ancestor holding any one of them is the root, so their order
     decides nothing. A language with no project file of its own is rooted at
     its checkout ([.git], a directory in a clone and a file in a git
-    worktree). Never empty. {!Lsp_project_root} applies it. *)
+    worktree). Never empty. The Keeper's sandbox read walks up from the
+    opened file to the Keeper root with them. *)
 val root_markers_of_language : language -> string list
 
 (** The extensions a language owns, lower-case with the dot. *)

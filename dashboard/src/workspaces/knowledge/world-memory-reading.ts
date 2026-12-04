@@ -1,6 +1,7 @@
 import { html } from 'htm/preact'
 import { useMemo, useState } from 'preact/hooks'
 import type { TimeWindow } from '../../core/time-window'
+import { currentUiLang } from '../../lib/copy'
 import { labelForWorldEdgeKind } from './memory-graph-model'
 import { WorldMemoryHistoryCoverage, WorldMemoryPeriodPicker } from './world-memory-chronology'
 import { WORLD_MEMORY_CHANGE_LABELS, type WorldMemoryChronicleEvent, type WorldMemoryChronology } from './world-memory-chronology-model'
@@ -11,7 +12,8 @@ const LENSES = [
   ['recent', '최근 변화'], ['changed', '변화가 잦은 기억'], ['participants', '현재 참여 키퍼순'],
 ] as const
 type Lens = typeof LENSES[number][0]
-const DATE = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })
+const dateStyle = { dateStyle: 'medium', timeStyle: 'short' } as const
+const recordDates = { ko: new Intl.DateTimeFormat('ko', dateStyle), en: new Intl.DateTimeFormat('en', dateStyle) }
 const PAGE_SIZE = 8
 
 interface Memory {
@@ -72,7 +74,7 @@ function RecordText({ event, heading }: { event: WorldMemoryChronicleEvent; head
   const statement = event.claimLabel ?? event.summary
   return html`<div class="wm-reading-record">
     <p class="wm-reading-meta">
-      ${when ? html`<time dateTime=${when.toISOString()}>${DATE.format(when)}</time>` : '시각 미상'}
+      ${when ? html`<time dateTime=${when.toISOString()}>${recordDates[currentUiLang()].format(when)}</time>` : '시각 미상'}
       · ${event.relation ? labelForWorldEdgeKind(event.relation.kind) : WORLD_MEMORY_CHANGE_LABELS[event.kind]}
       ${event.authorKeeper && html` · ${event.authorKeeper}`}
     </p>

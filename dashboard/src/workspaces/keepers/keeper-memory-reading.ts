@@ -2,6 +2,7 @@ import { html } from 'htm/preact'
 import { createContext } from 'preact'
 import { useCallback, useContext, useLayoutEffect, useMemo, useState } from 'preact/hooks'
 import { apiGet, type ApiError } from '../../core/transport'
+import { currentUiLang } from '../../lib/copy'
 import type { Result } from '../../lib/result'
 import { decodeTurnTranscript } from '../../api/dashboard-turn-records'
 import { boardMemorySourceHref, labelForActivityKind, type KeeperGraphEvent } from '../knowledge/memory-graph-model'
@@ -108,7 +109,7 @@ function TurnScene({ keeper, turn, canReadChat }: { keeper: string; turn: Prompt
 function ChangeEvidence({ event }: { event: KeeperGraphEvent }) {
   return html`<div class="km-scene">
     <span class="kp-roster-sub">${labelForActivityKind(event.kind)} · 개정 ${event.revision}
-      ${event.recordedAt > 0 && ` · ${new Date(event.recordedAt * 1000).toLocaleString('ko-KR')}`}</span>
+      ${event.recordedAt > 0 && ` · ${new Date(event.recordedAt * 1000).toLocaleString(currentUiLang())}`}</span>
     ${event.before.map(ref => ref.claim && html`<div class="km-line" key=${ref.memoryId}><span>이전</span><p>${ref.claim}</p></div>`)}
     ${event.after.map(ref => ref.claim && html`<div class="km-line" key=${ref.memoryId}><span>이후</span><p>${ref.claim}</p></div>`)}
     ${event.reason && html`<p>${event.reason}</p>`}
@@ -125,7 +126,7 @@ function FallbackTurnBrowser({ keeper, turns, canReadChat }: {
       <select aria-label="기억별 연결 없이 볼 턴" value=${turn.turn_ref}
         onChange=${(e: Event) => setRef((e.currentTarget as HTMLSelectElement).value)}>
         ${turns.map(t => html`<option key=${t.turn_ref} value=${t.turn_ref}>
-          ${t.absolute_turn}턴 · ${new Date(t.captured_at * 1000).toLocaleString('ko-KR')}
+          ${t.absolute_turn}턴 · ${new Date(t.captured_at * 1000).toLocaleString(currentUiLang())}
         </option>`)}
       </select></label>
     <${TurnScene} key=${turn.turn_ref} keeper=${keeper} turn=${turn} canReadChat=${canReadChat} />`
@@ -262,7 +263,7 @@ export function KeeperMemoryReading({ keeper, facts, journal, captures, query, c
           ${storedFallback.map(fact => html`<div class="km-item" key=${fact.memory_id}>
             <button type="button" class="km-claim" onClick=${() => dive(fact.memory_id)}>${fact.claim}</button>
             <div class="kp-roster-sub">${order === 'search' ? `누적 조회 ${fact.retrieved_count}회`
-              : `${new Date(fact.last_seen * 1000).toLocaleString('ko-KR')} · 사실 저장소`}</div>
+              : `${new Date(fact.last_seen * 1000).toLocaleString(currentUiLang())} · 사실 저장소`}</div>
           </div>`)}`}
         ${order === 'recent' && turns.length > 0 && !query.trim() && html`
           <${FallbackTurnBrowser} keeper=${keeper} turns=${turns} canReadChat=${canReadChat} />`}`}

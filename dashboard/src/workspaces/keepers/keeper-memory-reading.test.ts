@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/preact'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/preact'
 import { html } from 'htm/preact'
 import { afterEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 import { KeeperMemoryTab } from './keeper-memory-tab'
 import { KeeperMemoryReading } from './keeper-memory-reading'
 import { decodeKeeperMemoryFactsGraph } from './keeper-memory-graph-api'
@@ -12,6 +13,27 @@ const a = 'sha256:' + 'a'.repeat(64)
 const b = 'sha256:' + 'b'.repeat(64)
 
 afterEach(() => { cleanup(); resetAuthStateForTests(); vi.unstubAllGlobals() })
+
+it('updates the stored fact date when the reader language changes', async () => {
+  const previous = userPrefs.peek().language
+  const disposePrefs = initUserPrefs()
+  const date = new Date('2026-12-02T18:00:00.000Z')
+  const facts = decodeKeeperMemoryFactsGraph({ keeper: 'test', ordinary: { present: true, facts: [
+    { memory_id: a, claim: 'Stored memory', last_seen: date.getTime() / 1000 },
+  ] } }, 'test')
+  try {
+    updateUserPrefs({ language: 'ko' })
+    const view = render(html`<${KeeperMemoryReading} keeper="test" facts=${facts} journal=${null}
+      captures=${null} query="" canReadChat=${false} dive=${vi.fn()} />`)
+    const dateLine = view.getByText(/사실 저장소/, { selector: '.kp-roster-sub' })
+    expect(dateLine.textContent).toContain(date.toLocaleString('ko'))
+    await act(() => { updateUserPrefs({ language: 'en' }) })
+    expect(dateLine.textContent).toContain(date.toLocaleString('en'))
+  } finally {
+    updateUserPrefs({ language: previous })
+    disposePrefs()
+  }
+})
 
 it('retains an explicit fact and turn across windows and shares the turn read across facts', async () => {
   authSession.value = makeSignedInSession({ role: 'admin' })

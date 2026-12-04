@@ -68,31 +68,50 @@ let optional_occurrence args =
   | Some value -> Error (Printf.sprintf "occurrence is counted from 1, got %d" value)
 ;;
 
-let question_of args =
+(* The outline is asked of a whole file; the other three of a name on a
+   line, which the caller has to give. *)
+let symbols_question = "symbols"
+
+type asked =
+  | At_name of
+      { question : Lsp_questions.question
+      ; line_index : int
+      ; symbol : string
+      ; occurrence : int
+      }
+  | Outline
+
+let asked_of args =
   let* raw = required_string args "question" in
   match Lsp_questions.question_of_string raw with
-  | Some question -> Ok question
+  | Some question ->
+    let* line_index = required_one_based args "line" in
+    let* symbol = required_string args "symbol" in
+    let* occurrence = optional_occurrence args in
+    Ok (At_name { question; line_index; symbol; occurrence })
+  | None when String.equal raw symbols_question -> Ok Outline
   | None ->
-    Error (Printf.sprintf "question must be definition, hover or references, got %S" raw)
+    Error
+      (Printf.sprintf "question must be definition, hover, references or %s, got %S"
+         symbols_question raw)
+;;
+
+let string_of_asked = function
+  | At_name { question; _ } -> Lsp_questions.string_of_question question
+  | Outline -> symbols_question
 ;;
 
 type request =
-  { question : Lsp_questions.question
+  { asked : asked
   ; language : Lsp_process_manager.language
   ; raw_path : string
-  ; line_index : int
-  ; symbol : string
-  ; occurrence : int
   }
 
 let request_of args =
-  let* question = question_of args in
+  let* asked = asked_of args in
   let* raw_path = required_string args "path" in
   let* language = Lsp_position.language_of ~path:raw_path in
-  let* line_index = required_one_based args "line" in
-  let* symbol = required_string args "symbol" in
-  let* occurrence = optional_occurrence args in
-  Ok { question; language; raw_path; line_index; symbol; occurrence }
+  Ok { asked; language; raw_path }
 ;;
 
 (* The Gate stores the call and what it would run. Replay reads the call
@@ -116,12 +135,15 @@ let call_of_gate_input = function
 ;;
 
 let call_summary request =
-  Printf.sprintf
-    "%s of %s at %s:%d"
-    (Lsp_questions.string_of_question request.question)
-    request.symbol
-    request.raw_path
-    (request.line_index + 1)
+  match request.asked with
+  | At_name { question; line_index; symbol; occurrence = _ } ->
+    Printf.sprintf
+      "%s of %s at %s:%d"
+      (Lsp_questions.string_of_question question)
+      symbol
+      request.raw_path
+      (line_index + 1)
+  | Outline -> Printf.sprintf "%s of %s" symbols_question request.raw_path
 ;;
 
 (* Where a missing program has to be put, for the Keeper and for the
@@ -208,7 +230,7 @@ type prepared =
   { keeper_root : string
   ; document : Lsp_questions.document
   ; root : string
-  ; character : int
+  ; lsp_request : Lsp_questions.request
   ; server : Document.server
   }
 
@@ -251,38 +273,46 @@ let prepare
       ~keeper_root
       ~path
       ~language:request.language
-      ~question:request.question
+      ~question:
+        (match request.asked with
+         | At_name { question; _ } -> Some question
+         | Outline -> None)
       ~program
     |> Result.map_error
          (document_refusal ~meta ~language:request.language ~raw_path:request.raw_path)
   in
   let document = observed.Document.document in
-  let* line =
-    Lsp_position.line_of_document
-      { document with Lsp_questions.path = request.raw_path }
-      ~line_index:request.line_index
-    |> Result.map_error caller
-  in
-  let* character =
-    Lsp_position.column_of
-      ~line
-      ~symbol:request.symbol
-      ~occurrence:request.occurrence
-      ~line_number:(request.line_index + 1)
-    |> Result.map_error caller
+  let* lsp_request =
+    match request.asked with
+    | Outline -> Ok Lsp_questions.Outline
+    | At_name { question; line_index; symbol; occurrence } ->
+      let* line =
+        Lsp_position.line_of_document
+          { document with Lsp_questions.path = request.raw_path }
+          ~line_index
+        |> Result.map_error caller
+      in
+      let* character =
+        Lsp_position.column_of ~line ~symbol ~occurrence ~line_number:(line_index + 1)
+        |> Result.map_error caller
+      in
+      Ok (Lsp_questions.At { question; line = line_index; character })
   in
   let* root, server =
     match observed.Document.project with
     | Document.Project { root; reference_index; server } ->
       let* () =
-        Lsp_questions.reference_index_answer ~question:request.question reference_index
-        |> Result.map_error caller
+        match lsp_request with
+        | Lsp_questions.At { question; _ } ->
+          Lsp_questions.reference_index_answer ~question reference_index
+          |> Result.map_error caller
+        | Lsp_questions.Outline -> Ok ()
       in
       Ok (root, server)
     | Document.No_project { markers } ->
       Error (caller (Lsp_position.not_in_a_project ~path:request.raw_path ~markers))
   in
-  Ok { keeper_root; document; root; character; server }
+  Ok { keeper_root; document; root; lsp_request; server }
 ;;
 
 (* --- the answer ---------------------------------------------------------- *)
@@ -419,7 +449,36 @@ let session_failure ~budget_sec = function
     , Tool_result.Effect_outcome_unknown )
 ;;
 
+(* An outline entry as the other answers spell positions: lines and
+   columns from 1. The kind goes out by name with its LSP number, so a kind
+   newer than the name list is still told apart. *)
+let rec symbol_json (symbol : Lsp_questions.symbol) =
+  `Assoc
+    [ "name", `String symbol.name
+    ; "kind", `String (Lsp_questions.Symbol_kind.to_string symbol.kind)
+    ; "kind_code", `Int (Lsp_questions.Symbol_kind.code symbol.kind)
+    ; ( "detail"
+      , match symbol.detail with
+        | Some detail -> `String detail
+        | None -> `Null )
+    ; "line", `Int (symbol.line + 1)
+    ; "character", `Int (symbol.character + 1)
+    ; "end_line", `Int (symbol.end_line + 1)
+    ; "children", `List (List.map symbol_json symbol.children)
+    ]
+;;
+
 let answered ~start_time ~endpoint ~keeper_root ~question ~timing = function
+  | Lsp_questions.Symbols symbols ->
+    Tool_result.make_ok
+      ~tool_name
+      ~start_time
+      ~data:
+        (`Assoc
+            ([ "question", `String question; "symbols", `List (List.map symbol_json symbols) ]
+             @ timing))
+      ()
+    |> Keeper_tool_execution.of_tool_result
   | Lsp_questions.Locations locations ->
     let locations, check = placed ~endpoint ~keeper_root locations in
     Tool_result.make_ok
@@ -427,7 +486,7 @@ let answered ~start_time ~endpoint ~keeper_root ~question ~timing = function
       ~start_time
       ~data:
         (`Assoc
-            ([ "question", `String (Lsp_questions.string_of_question question)
+            ([ "question", `String question
              ; "locations", `List locations
              ]
              @ check
@@ -440,7 +499,7 @@ let answered ~start_time ~endpoint ~keeper_root ~question ~timing = function
       ~start_time
       ~data:
         (`Assoc
-            ([ "question", `String (Lsp_questions.string_of_question question)
+            ([ "question", `String question
              ; ( "text"
                , match text with
                  | Some text -> `String text
@@ -474,7 +533,7 @@ let ask ~start_time ~endpoint ~clock ~servers ~config ~meta ~(authorize : author
   | program :: _ ->
     (match prepare ~endpoint ~config ~meta ~program request with
      | Error refusal -> refused ~start_time refusal
-     | Ok { keeper_root; document; root; character; server } ->
+     | Ok { keeper_root; document; root; lsp_request; server } ->
        let budget_sec = Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io () in
        (* The Gate runs before the session, not as its [on_dispatch]: that
           hook runs under the endpoint lease, and a judge turn or an operator
@@ -495,9 +554,7 @@ let ask ~start_time ~endpoint ~clock ~servers ~config ~meta ~(authorize : author
                 ~language
                 ~workspace_root:root
                 ~document
-                ~line:request.line_index
-                ~character
-                ~question:request.question
+                ~request:lsp_request
                 ~on_dispatch:(fun () -> (Ok () : (unit, string) result))
             in
             let timing =
@@ -506,7 +563,8 @@ let ask ~start_time ~endpoint ~clock ~servers ~config ~meta ~(authorize : author
             in
             match asked with
             | Ok answer ->
-              answered ~start_time ~endpoint ~keeper_root ~question:request.question ~timing answer
+              answered ~start_time ~endpoint ~keeper_root ~question:(string_of_asked request.asked)
+                ~timing answer
             | Error failure ->
               let kind, refusal, disposition = session_failure ~budget_sec failure in
               failed ~start_time ~disposition ~fields:([ "failure", `String kind ] @ timing) refusal))

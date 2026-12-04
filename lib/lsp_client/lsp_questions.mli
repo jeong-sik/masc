@@ -1,8 +1,9 @@
-(** The three questions a caller can ask a language server about a position.
+(** The three questions a caller can ask a language server about a position,
+    and the one it can ask about a whole file: what it holds.
 
     Not a protocol client. Completion, formatting and code actions belong to an
     editor; rename writes files. What is left is: where is this used, where
-    does it come from, what is it. *)
+    does it come from, what is it, and what is in this file. *)
 
 type question =
   | References
@@ -37,6 +38,60 @@ type location =
   ; character : int
   }
 
+(** The LSP [SymbolKind]s, 1 to 26, by name. A number outside them is
+    kept as [Other]: a server may use a kind newer than this list. *)
+module Symbol_kind : sig
+  type t =
+    | File
+    | Module
+    | Namespace
+    | Package
+    | Class
+    | Method
+    | Property
+    | Field
+    | Constructor
+    | Enum
+    | Interface
+    | Function
+    | Variable
+    | Constant
+    | String
+    | Number
+    | Boolean
+    | Array
+    | Object
+    | Key
+    | Null
+    | Enum_member
+    | Struct
+    | Event
+    | Operator
+    | Type_parameter
+    | Other of int
+
+  val of_code : int -> t
+  val code : t -> int
+
+  (** The lowercase LSP name, [enum_member] and [type_parameter] with an
+      underscore, and ["other"] for [Other]. *)
+  val to_string : t -> string
+end
+
+(** One entry of a file's outline. Positions are 0-based, as the server
+    spells them. *)
+type symbol =
+  { name : string
+  ; kind : Symbol_kind.t
+  ; detail : string option  (** A type or signature, where the server gives one. *)
+  ; line : int
+      (** Where a reader jumps to: the name's line in a tree answer, the
+          declaration's first line in a flat one. *)
+  ; character : int
+  ; end_line : int  (** The last line of the whole symbol, body included. *)
+  ; children : symbol list  (** Empty in a flat answer. *)
+  }
+
 type answer =
   | Locations of location list
       (** [[]] means the language server looked and found nothing. That is a
@@ -45,6 +100,8 @@ type answer =
           this way. *)
   | Hover_text of string option
       (** [None] where the server has nothing to say at that position. *)
+  | Symbols of symbol list
+      (** A file's outline. [[]] means the server found no symbol in it. *)
 
 type error =
   | Server of Lsp_workspace_pool.error
@@ -64,6 +121,12 @@ val pp_error : Format.formatter -> error -> unit
     be markup, a bare string, or a list. *)
 val answer_of_json : question -> Yojson.Safe.t -> (answer, string) result
 
+(** Read a server's answer to [textDocument/documentSymbol]: a tree of
+    [DocumentSymbol] or a flat list of [SymbolInformation], each read as it
+    came, or [null]. One unreadable symbol fails the whole answer rather than
+    leaving a hole in the outline. *)
+val symbols_of_json : Yojson.Safe.t -> (symbol list, string) result
+
 (** A file as a language server is shown it: the path the server knows it
     by, which its answers' locations are spelled against, and the bytes it is
     given. A host pool knows a host path; a sandbox session knows the
@@ -78,8 +141,18 @@ type document =
     The error names the path and why it could not be read. *)
 val host_document : path:string -> (document, string) result
 
-(** [ask pool ~language ~workspace_root ~document ~line ~character ~question]
-    opens [document], asks, and closes it again.
+(** What is asked about [document]: a question at a position, or its outline.
+    The outline takes no position, so it has none to get wrong. *)
+type request =
+  | At of
+      { question : question
+      ; line : int
+      ; character : int
+      }
+  | Outline
+
+(** [ask pool ~language ~workspace_root ~document ~request] opens
+    [document], asks, and closes it again.
 
     Opening every time rather than tracking which documents a server holds:
     the file on disk is the truth here — nothing edits a buffer in memory —
@@ -92,7 +165,5 @@ val ask
   -> language:Lsp_process_manager.language
   -> workspace_root:string
   -> document:document
-  -> line:int
-  -> character:int
-  -> question:question
+  -> request:request
   -> (answer, error) result

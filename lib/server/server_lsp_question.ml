@@ -1,5 +1,6 @@
 (* GET /api/v1/lsp/question: the operator asks a Keeper's language server
-   about a name, the question keeper_code_query asks for the Keeper itself.
+   about a name, or for a file's outline ([question=symbols], path only), the
+   questions keeper_code_query asks for the Keeper itself.
    The server runs in that Keeper's sandbox, for this one question (RFC
    keeper-lsp-runs-inside-the-sandbox D6, B3). Nothing runs on the host. *)
 

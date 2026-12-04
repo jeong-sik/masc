@@ -169,10 +169,13 @@ let fields text ~from ~count =
   take [] from count
 ;;
 
+(* Only references needs the index; the outline ([None]) asks no question
+   at a position. *)
 let index_of ~language ~question =
   match question, Lsp_process_manager.reference_index_of_language language with
-  | Lsp_questions.References, Some index -> Some index
-  | Lsp_questions.(Definition | Hover), _ | Lsp_questions.References, None -> None
+  | Some Lsp_questions.References, Some index -> Some index
+  | Some Lsp_questions.(Definition | Hover), _ | Some Lsp_questions.References, None | None, _ ->
+    None
 ;;
 
 (* The server's state is [None] exactly when the walk found no root. *)

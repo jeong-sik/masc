@@ -1358,22 +1358,14 @@ let issue_invite (fx : Masc_test_rbac_fixture.t) ~name ~expires_at_ms =
   | Error error -> fail (Authz_player_credential.error_to_string error)
 ;;
 
-let enforce_auth base_path =
-  Auth.save_auth_config base_path
-    { Masc_domain.default_auth_config with enabled = true; require_token = true }
-;;
-
-(* Under enforced auth, a holder that is not a Keeper is judged by the
-   authorization log: an invited player whose credential ran out has left, a
-   name the log does not know has left, and an active person stays, as a
-   running Keeper does. Where requests need no token a name may be
-   self-declared, and it keeps the controller. *)
+(* A holder that is not a Keeper is judged by the authorization log: an
+   invited player whose credential ran out has left, a name the log does not
+   know has left, and an active person stays, as a running Keeper does. *)
 let test_a_holder_departs_with_its_account () =
   with_workspace (fun base_path ->
     let clock_ms = ref Masc_test_rbac_fixture.default_now_ms in
     Masc_test_rbac_fixture.with_fixture_eio ~base_path ~now_ms:(fun () -> !clock_ms) (fun fx ->
       let config = Workspace.default_config base_path in
-      enforce_auth base_path;
       let departure name =
         match Masc.Play_participation.with_lock ~base_path (fun lock ->
           Keeper_machine_controller_authority.holder_left ~lock ~config name) with
@@ -1400,23 +1392,7 @@ let test_a_holder_departs_with_its_account () =
           (reason (departure "running-operator")));
       check string "a name the authorization log does not know has left" "no credential"
         (reason (departure "ghost"));
-      Auth.save_auth_config base_path
-        { Masc_domain.default_auth_config with enabled = true; require_token = false };
-      check string "where a request needs no token a name may be self-declared, so it stays"
-        "still here" (reason (departure "ghost"));
-      check string "an expired invite can still act in self-declared mode" "still here"
-        (reason (departure "minsu"));
-      Auth.save_auth_config base_path { Masc_domain.default_auth_config with enabled = false };
-      check string "without auth it stays too" "still here" (reason (departure "ghost"));
-      check string "without auth an expired invite does not establish that the holder left"
-        "still here" (reason (departure "minsu"));
-      Out_channel.with_open_bin
-        (Filename.concat (Filename.concat (Filename.concat base_path ".masc") "auth") "config.json")
-        (fun oc -> output_string oc "{ not json");
-      check string "an unreadable auth config says nothing, so the holder stays" "still here"
-        (reason (departure "ghost"));
-      check string "expiry with unreadable auth config does not release the holder" "still here"
-        (reason (departure "minsu"));
+
       (match Masc.Play_participation.with_lock ~base_path (fun lock ->
          Keeper_machine_controller_authority.pass_refusal ~lock ~config
            ~target:(Ok (Some admin))) with
@@ -1434,7 +1410,6 @@ let test_a_holder_departs_with_its_account () =
 let test_a_pass_is_refused_when_the_seats_do_not_list () =
   with_workspace (fun base_path ->
     Masc_test_rbac_fixture.with_fixture_eio ~base_path (fun fx ->
-      enforce_auth base_path;
       issue_invite fx ~name:"minsu" ~expires_at_ms:(fx.now_ms () + (60 * 60 * 1000));
       Fs_compat.mkdir_p
         (Filename.concat (Filename.concat (Filename.concat base_path ".masc") "play")
@@ -1478,14 +1453,7 @@ let test_a_keeper_passes_only_to_someone_at_the_machine () =
           let to_invite = keeper_pass ~base_path "liu-bei" "minsu" in
           check bool "a pass to an invite goes through" false
             (match to_invite.disposition with Tool_result.Failed _ -> true | _ -> false));
-        check (option string) "the invite holds it" (Some "minsu") (current_controller ());
-        (* Without auth a name may be self-declared: there is no list, and the
-           pass goes through as it did before. *)
-        Auth.save_auth_config base_path { Masc_domain.default_auth_config with enabled = false };
-        let self_declared = keeper_pass ~base_path "minsu" "somebody" in
-        check bool "without auth a pass to any name goes through" false
-          (match self_declared.disposition with Tool_result.Failed _ -> true | _ -> false);
-        check (option string) "and that name holds it" (Some "somebody") (current_controller ()))))
+        check (option string) "the invite holds it" (Some "minsu") (current_controller ()))))
 ;;
 
 (* A pass to a name no caller can ever have -- "@liu-bei", "liu bei" --

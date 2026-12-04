@@ -285,10 +285,6 @@ let test_a_person_plays_in_turn () =
         Masc_test_rbac_fixture.player_credential_headers
           (Masc_test_rbac_fixture.issue_player_credential fx ~player_name:"minsu")
       in
-      (* [create_state] turns workspace auth off; the controller checks seats
-         only with it on. *)
-      Auth.save_auth_config base_path
-        { Masc_domain.default_auth_config with enabled = true; require_token = true };
       let post ?(headers = []) target body = dispatch ~state ~target ~headers ~body () in
       let dir = Filename.temp_dir "dos-input-machine-" "" in
       Fun.protect
@@ -368,8 +364,6 @@ let with_loaded_machine ~prefix ~role f =
         issue_expiring_holder_headers fx ~role ~name:"minsu"
           ~expires_at_ms:(!clock_ms + (60 * 60 * 1000))
       in
-      Auth.save_auth_config base_path
-        { Masc_domain.default_auth_config with enabled = true; require_token = true };
       let post ~headers target body = dispatch ~state ~target ~headers ~body () in
       let holder_left () =
         match Masc.Play_participation.with_lock ~base_path (fun lock ->

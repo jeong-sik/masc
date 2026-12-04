@@ -1152,8 +1152,6 @@ let test_activity_from_another_domain_reaches_the_owner () =
 let test_mcp_attribution_does_not_authorize_private_lane () =
   with_fixture (fun env sw config dir _state ->
     ignore (Workspace.init config ~agent_name:(Some "fixture-operator"));
-    Auth.disable_auth config.base_path;
-    check bool "fixture has authentication disabled" false (Auth.is_auth_enabled config.base_path);
     let owner = "lane-private-owner" in
     let meta = unwrap (Masc_test_deps.meta_of_json_fixture
       (`Assoc ["name",`String owner;"trace_id",`String "trace-lane-owner"])) in
@@ -1324,7 +1322,6 @@ let test_mcp_attributed_name_is_not_private_lane_authority () =
   with_fixture (fun env sw config dir _state ->
     let owner = "mcp-private-owner" and foreign = "mcp-foreign-owner" in
     ignore (Workspace.init config ~agent_name:(Some owner));
-    Auth.disable_auth dir;
     let register name =
       let meta = match Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String name]) with
         | Ok meta -> meta | Error reason -> fail reason in
@@ -1339,8 +1336,6 @@ let test_mcp_attributed_name_is_not_private_lane_authority () =
     Fun.protect ~finally:(fun () ->
       List.iter Client_registry_eio.unregister_mcp_session
         [anonymous_session; owner_session; foreign_session; operator_session]) (fun () ->
-      check bool "fixture runs with workspace auth disabled" false
-        (Auth.is_auth_enabled dir);
       let run_id = "mcp-private-" ^ Store.digest dir in
       Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id
         ~keeper:owner ~preset:"default" ~roster:Fusion_types.preset_roster
@@ -1940,7 +1935,6 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
     unwrap (dispatch config Runtime.Attach ["manifest_path",`String path;
       "run_id",`String "world";"binding",`Assoc ["sources",`List []]]) |> text "instance_id" in
   ignore (Workspace.init config ~agent_name:(Some "fixture-operator"));
-  Auth.disable_auth config.base_path;
   let server = Mcp_server_eio.For_testing.create_state ~base_path:config.base_path () in
   let request ?(sender = Masc_test_deps.operator_principal) ?(profile=Mcp_server_eio.Full)
       method_ params =
@@ -2235,7 +2229,6 @@ let test_http_caller_marker_stays_out_of_export_arguments () = with_fixture (fun
   let clock = Eio.Stdenv.clock env in
   let access = Lane_addon_sources.Operator_configuration in
   ignore (Workspace.init config ~agent_name:(Some "fixture-operator"));
-  Auth.disable_auth config.base_path;
   let path = manifest dir "closed-export" in
   let original = In_channel.with_open_bin path In_channel.input_all in
   write path (original ^ "\n[world.tools]\nexport = [\"masc_msx_step\"]\n");
@@ -2343,9 +2336,7 @@ let test_machine_activity_applies_to_worker_calls () = with_fixture (fun env _sw
 let test_machine_export_host_admission () = with_fixture (fun env _sw config dir state ->
   let clock = Eio.Stdenv.clock env in
   ignore (Workspace.init config ~agent_name:(Some "fixture-operator"));
-  Auth.save_auth_config config.base_path
-    { Masc_domain.default_auth_config with enabled = true; require_token = true };
-  Fun.protect ~finally:(fun () -> Auth.disable_auth config.base_path) (fun () ->
+  (
     let path = manifest dir "dos-export" in
     let original = In_channel.with_open_bin path In_channel.input_all in
     write path (original ^ "\n[world.tools]\nexport = [\"masc_dos_pass\", \"masc_dos_step\"]\n");

@@ -128,11 +128,11 @@ let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence (credential : sse_cre
           in
           multi_account_binding_active ~binding:credential.binding
           &&
-          (match Auth.with_credential_transaction config.base_path (fun transaction ->
+          (match Play_participation.with_lock ~base_path:config.base_path (fun lock ->
              let participation =
                match credential.role with
                | Masc_domain.Admin | Masc_domain.Player ->
-                 Play_participation.read_for_seat ~transaction ~base_path:config.base_path ~name
+                 Play_participation.read_for_seat ~lock ~base_path:config.base_path ~name
                | Masc_domain.Worker -> Ok Play_participation.Connected
              in
              apply_participation participation) with

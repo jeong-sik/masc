@@ -43,9 +43,9 @@ val hand_to : Workspace.config -> (string list, string) result
     then nobody can say who sits at the machine. The play page lists these
     names and [masc_dos_pass] accepts only them. *)
 
-val hand_to_in_transaction :
-  transaction:Auth.credential_transaction -> Workspace.config ->
+val hand_to_under_lock :
+  lock:Play_participation.lock -> Workspace.config ->
   (string list, string) result
-(** The same participant projection as {!hand_to}, without a second
-    admission. [transaction] must belong to [config]'s workspace. The caller
-    keeps it through the actual controller handoff. *)
+(** The same participant projection as {!hand_to}, under a lock the caller
+    already holds for [config]'s workspace. The caller keeps it through the
+    actual controller handoff. *)

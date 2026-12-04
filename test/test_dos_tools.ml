@@ -1326,10 +1326,10 @@ let test_a_removed_keeper_lets_its_controller_go () =
     with_holder ~base_path Not_a_keeper "cao-cao" (fun () ->
       boot ~agent:"cao-cao" ~base_path "hello.com";
       let departure =
-        match Auth.with_credential_transaction base_path (fun transaction ->
-          Keeper_machine_controller_authority.holder_left ~transaction ~config "cao-cao") with
+        match Masc.Play_participation.with_lock ~base_path (fun lock ->
+          Keeper_machine_controller_authority.holder_left ~lock ~config "cao-cao") with
         | Ok departure -> departure
-        | Error error -> fail (Masc_domain.masc_error_to_string error)
+        | Error error -> fail error
       in
       check bool "the next move sees that a removed Keeper left" true
         (departure = Some Machine_controller_contract.No_credential);
@@ -1375,10 +1375,10 @@ let test_a_holder_departs_with_its_account () =
       let config = Workspace.default_config base_path in
       enforce_auth base_path;
       let departure name =
-        match Auth.with_credential_transaction base_path (fun transaction ->
-          Keeper_machine_controller_authority.holder_left ~transaction ~config name) with
+        match Masc.Play_participation.with_lock ~base_path (fun lock ->
+          Keeper_machine_controller_authority.holder_left ~lock ~config name) with
         | Ok departure -> departure
-        | Error error -> fail (Masc_domain.masc_error_to_string error)
+        | Error error -> fail error
       in
       let reason = function
         | None -> "still here"
@@ -1417,14 +1417,14 @@ let test_a_holder_departs_with_its_account () =
         (reason (departure "ghost"));
       check string "expiry with unreadable auth config does not release the holder" "still here"
         (reason (departure "minsu"));
-      (match Auth.with_credential_transaction base_path (fun transaction ->
-         Keeper_machine_controller_authority.pass_refusal ~transaction ~config
+      (match Masc.Play_participation.with_lock ~base_path (fun lock ->
+         Keeper_machine_controller_authority.pass_refusal ~lock ~config
            ~target:(Ok (Some admin))) with
        | Ok (Some (Keeper_machine_controller_authority.Seats_unknown _)) -> ()
        | Ok (Some (Keeper_machine_controller_authority.Refused message)) ->
            failf "an unreadable auth config is not the caller's fault: %s" message
        | Ok None -> fail "handoff admission ignored unreadable auth"
-       | Error error -> fail (Masc_domain.masc_error_to_string error))))
+       | Error error -> fail error)))
 ;;
 
 (* A seat listing that fails is not an empty list: nobody can say who sits at
@@ -1439,14 +1439,14 @@ let test_a_pass_is_refused_when_the_seats_do_not_list () =
       Fs_compat.mkdir_p
         (Filename.concat (Filename.concat (Filename.concat base_path ".masc") "play")
            "participation-minsu.state");
-      match Auth.with_credential_transaction base_path (fun transaction ->
-        Keeper_machine_controller_authority.pass_refusal ~transaction
+      match Masc.Play_participation.with_lock ~base_path (fun lock ->
+        Keeper_machine_controller_authority.pass_refusal ~lock
           ~config:(Workspace.default_config base_path) ~target:(Ok (Some "minsu"))) with
       | Ok (Some (Keeper_machine_controller_authority.Seats_unknown _)) -> ()
       | Ok (Some (Keeper_machine_controller_authority.Refused message)) ->
           failf "a listing that failed is not the caller's fault: %s" message
       | Ok None -> fail "handoff admission ignored an unreadable seat"
-      | Error error -> fail (Masc_domain.masc_error_to_string error)))
+      | Error error -> fail error))
 ;;
 
 let keeper_pass ~base_path who target =

@@ -19,7 +19,7 @@ let release_retired ~config ~keeper_name ~by =
 
 type participation_error = Not_a_seat | Participation_unavailable of string
 
-let commit_seat_participation ~config ~who ~role ~events ~transaction participation =
+let commit_seat_participation ~config ~who ~role ~events ~lock participation =
   let unavailable detail = Participation_unavailable detail in
   let open Result.Syntax in
   (* Only a seat has a play session. A Worker is an agent's MCP client, and
@@ -28,9 +28,9 @@ let commit_seat_participation ~config ~who ~role ~events ~transaction participat
     | Masc_domain.Worker -> Error Not_a_seat
     | Masc_domain.Admin | Masc_domain.Player -> Ok () in
   (* Do not overwrite an unreadable state with an apparently fresh session. *)
-  let* _ = Play_participation.read_for_seat ~transaction ~base_path:config.Workspace.base_path ~name:who
+  let* _ = Play_participation.read_for_seat ~lock ~base_path:config.Workspace.base_path ~name:who
     |> Result.map_error unavailable in
-  let* () = Play_participation.write_for_seat ~transaction ~base_path:config.base_path ~name:who participation
+  let* () = Play_participation.write_for_seat ~lock ~base_path:config.base_path ~name:who participation
     |> Result.map_error unavailable in
   match participation with
   | Connected -> Ok ()
@@ -53,9 +53,9 @@ let commit_seat_participation ~config ~who ~role ~events ~transaction participat
 let set_participation_for_seat ~config ~who ~role participation =
   let unavailable detail = Participation_unavailable detail in
   let events = Machine_addon_host.dos_event_batch ~author:who in
-  let result = Auth.with_credential_transaction config.Workspace.base_path (fun transaction ->
-    commit_seat_participation ~config ~who ~role ~events ~transaction participation)
-    |> Result.map_error (fun error -> unavailable (Masc_domain.masc_error_to_string error))
+  let result = Play_participation.with_lock ~base_path:config.Workspace.base_path (fun lock ->
+    commit_seat_participation ~config ~who ~role ~events ~lock participation)
+    |> Result.map_error unavailable
     |> Result.join in
   Machine_addon_events.drain ();
   result

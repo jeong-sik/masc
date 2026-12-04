@@ -31,6 +31,13 @@
 - The TUI verification summary on the Work tab and the Inbox banner counts
   reviews that stopped before a decision was committed, beside the approved,
   rejected and pending counts (#57187).
+- The Dashboard has a Files tab per Keeper (`/keepers/:name/files`): its
+  tree, the open file as rich code, the file's outline beside it, and on a
+  picked line the names to ask the Keeper's language server about
+  (definition, hover, references). A stopped sandbox says so with a retry
+  instead of an empty tree; the outline and the questions need an operator
+  session (#57170).
+- In dashboard chat, a message line that is one bare URL now shows a link preview card (site name, title, description, image) fetched through the server's link-previews endpoint; inline and markdown links are unchanged, and a failed fetch leaves the plain link (#57211).
 
 ### Changed
 
@@ -88,6 +95,7 @@
   file finder) and `/api/v1/workspace/search` answer from the Keeper's
   sandbox instead of 501, with the same shapes and bounds as for a host tree
   and secret names left out (#57173).
+- The approval-merge sweep no longer counts an APPROVED review from the pull request's opener, a commit author, or a commit committer as an independent approval; only an unrelated account's approval on the current head merges a pull request (#57214).
 
 ### Internal
 

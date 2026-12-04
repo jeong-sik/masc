@@ -2704,12 +2704,12 @@ let apply_http_reply ~now (m : Model.t) reply =
                    { x with board_hearths = settle_failed_read x.board_hearths })))
             ~source:Health.Source_client_http ~ko:"서브보드 목록 조회"
             ~en:"Board hearths fetch" err)
-  | Msg.Reply_board_comment { post_id; result } ->
-      Update_board_mutation.comment ~now ~post_id result m
+  | Msg.Reply_board_comment { post_id; modal_submission_id; result } ->
+      Update_board_mutation.comment ~now ~post_id ~modal_submission_id result m
   | Msg.Reply_board_vote { post_id; result } ->
       Update_board_mutation.vote ~now ~post_id result m
-  | Msg.Reply_board_delete { post_id; result } ->
-      Update_board_mutation.delete_post ~now ~post_id result m
+  | Msg.Reply_board_delete { post_id; modal_submission_id; result } ->
+      Update_board_mutation.delete_post ~now ~post_id ~modal_submission_id result m
   | Msg.Reply_wiki_index (Ok idx) ->
       let next =
         {

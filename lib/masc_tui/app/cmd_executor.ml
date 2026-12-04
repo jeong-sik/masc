@@ -3489,9 +3489,9 @@ let execute_post t ~epoch req =
         | Cmd.Post_board_create { modal_submission_id; _ } ->
             let result = post_ack t ~path ~body in
             Some (Msg.Reply_board_create { modal_submission_id; result })
-        | Cmd.Post_board_comment { post_id; _ } ->
+        | Cmd.Post_board_comment { post_id; modal_submission_id; _ } ->
             let result = post_ack t ~path ~body in
-            Some (Msg.Reply_board_comment { post_id; result })
+            Some (Msg.Reply_board_comment { post_id; modal_submission_id; result })
         | Cmd.Post_board_vote { post_id; _ } ->
             let result = post_ack t ~path ~body in
             Some (Msg.Reply_board_vote { post_id; result })
@@ -3691,9 +3691,9 @@ let execute_post t ~epoch req =
                    for_modal = None;
                    result;
                  })
-        | Cmd.Post_board_delete { post_id } ->
+        | Cmd.Post_board_delete { post_id; modal_submission_id } ->
             let result = post_ack t ~path ~body in
-            Some (Msg.Reply_board_delete { post_id; result })
+            Some (Msg.Reply_board_delete { post_id; modal_submission_id; result })
         | Cmd.Post_keeper_lifecycle
             { keeper; op; req_seq; modal_submission_id; _ } ->
             let result =

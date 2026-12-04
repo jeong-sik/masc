@@ -371,6 +371,7 @@ type post_request =
       attachment_ids : string list;
     }
   | Post_board_comment of {
+      modal_submission_id : int;
       post_id : string;
       content : string;
       parent_id : string option;
@@ -469,7 +470,7 @@ type post_request =
       post_id : string;
       pinned : bool;
     }
-  | Post_board_delete of { post_id : string }
+  | Post_board_delete of { post_id : string; modal_submission_id : int }
   | Post_keeper_lifecycle of {
       keeper : string;
       op : Wire_fleet.keeper_lifecycle_op;
@@ -1329,7 +1330,7 @@ let post_request_body = function
       `Assoc [ ("name", `String keeper); target_field ]
   | Post_board_create { title; body; hearth; attachment_ids; modal_submission_id = _ } ->
       Wire_knowledge.encode_board_create ~title ~body ?hearth ~attachment_ids ()
-  | Post_board_comment { post_id; content; parent_id } ->
+  | Post_board_comment { post_id; content; parent_id; modal_submission_id = _ } ->
       Wire_knowledge.encode_board_comment ~post_id ~content ?parent_id ()
   | Post_board_vote { post_id; direction } ->
       Wire_knowledge.encode_board_vote ~post_id ~direction
@@ -1429,7 +1430,7 @@ let post_request_body = function
         ~tool_name:"masc_goal_upsert" ~arguments
   | Post_board_pin { post_id; pinned } ->
       Wire_knowledge.encode_board_pin ~post_id ~pinned
-  | Post_board_delete { post_id } ->
+  | Post_board_delete { post_id; modal_submission_id = _ } ->
       Wire_knowledge.encode_board_delete ~post_id
   | Post_keeper_lifecycle
       {

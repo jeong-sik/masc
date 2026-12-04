@@ -5636,13 +5636,14 @@ let submit_inline_modal ~now (m : Model.t) =
                     ] ))
           | Nav.Board_comment { post_id; parent_id } ->
               let content = Model.modal_field_value ~key:"content" modal in
-              ( mark_submitting m
+              let modal_submission_id, submitting = Model.modal_mark_submitting_with_id modal m in
+              ( submitting
               , [
                   Cmd.Http_post
                     {
                       epoch = m.epoch;
                       req =
-                        Cmd.Post_board_comment { post_id; content; parent_id };
+                        Cmd.Post_board_comment { post_id; content; parent_id; modal_submission_id };
                     };
                 ] )
           | Nav.Repo_add_form ->
@@ -6525,12 +6526,13 @@ let submit_inline_modal ~now (m : Model.t) =
                      "Type 'delete' or exact post ID '%s' to confirm deletion"
                      post_id)
               else
-                ( mark_submitting m
+                let modal_submission_id, submitting = Model.modal_mark_submitting_with_id modal m in
+                ( submitting
                 , [
                     Cmd.Http_post
                       {
                         epoch = m.epoch;
-                        req = Cmd.Post_board_delete { post_id };
+                        req = Cmd.Post_board_delete { post_id; modal_submission_id };
                       };
                   ] )
           | Nav.Keeper_lifecycle_form { keeper } -> (

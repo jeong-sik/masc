@@ -9,8 +9,9 @@
     acquired non-blocking after it; if another process holds it, we yield
     and retry.
 
-    Distributed backend paths (Some key in workspace_utils_ops.ml) are not
-    affected — this only replaces the local filesystem lock path. *)
+    A keyed workspace lease (Some key in workspace_utils_ops.ml) takes layer 1
+    only, through {!with_mutex_canonical_until}, and then polls its lease in
+    place of the flock. *)
 
 module SMap = Set_util.StringMap
 
@@ -343,6 +344,12 @@ let with_mutex_canonical canonical f =
   Common.protect ~module_name:"file_lock_eio" ~finally_label:"release_entry"
     ~finally:(fun () -> release_entry key)
     (fun () -> Cross_context_mutex.with_lock lock f)
+
+let with_mutex_canonical_until canonical ~stop_waiting f =
+  let key, lock = get_entry_canonical canonical in
+  Common.protect ~module_name:"file_lock_eio" ~finally_label:"release_entry"
+    ~finally:(fun () -> release_entry key)
+    (fun () -> Cross_context_mutex.with_lock_until lock ~stop_waiting f)
 
 (** Run [f] while holding only the cross-context per-path mutex.
     Use this for in-memory backends that need single-process fiber

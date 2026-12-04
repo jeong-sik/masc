@@ -79,6 +79,15 @@ val lock_file_path : string -> string
     have no filesystem artifact to flock. *)
 val with_mutex : string -> (unit -> 'a) -> 'a
 
+(** [with_mutex_canonical_until key ~stop_waiting f] is {!with_mutex} for an
+    Eio fiber that already holds the entry's key and waits no longer than
+    [stop_waiting] takes to return. [key] names the entry as given and is not
+    resolved as a path. [None] means the wait ended first and [f] did not run.
+    A keyed workspace lease waits here, under the name of its backend root and
+    key, before it polls the lease. *)
+val with_mutex_canonical_until :
+  string -> stop_waiting:(unit -> unit) -> (unit -> 'a) -> 'a option
+
 val try_with_mutex : string -> (unit -> 'a) -> 'a option
 (** One cooperative mutex admission attempt. [None] means the body did not run;
     after admission the body runs with cancellation deferred through release. *)

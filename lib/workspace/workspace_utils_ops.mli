@@ -154,9 +154,13 @@ val read_agent :
 
 (** {1 Locking} *)
 
-(** Acquire a distributed lock via the backend, retrying with
-    full-jitter backoff. Raises [Invalid_argument] when the
-    50-attempt budget is exhausted; bumps the
+(** Acquire a distributed lock via the backend.
+
+    An Eio fiber that holds no workspace lease and is given a clock first
+    waits, without polling, behind the fibers of this process that are ahead
+    of it on the same key, for no longer than a lease lasts. The lease itself
+    is then acquired with full-jitter retries. Raises [Invalid_argument] when
+    the 50-attempt budget is exhausted; bumps the
     [Workspace_hooks.distributed_lock_acquire_failed_fn] counter. *)
 val with_distributed_lock :
   ?clock:_ Eio.Time.clock ->

@@ -197,29 +197,6 @@ let test_only_an_admin_token_reads () =
     ]
 ;;
 
-(* Multi-account RBAC ignores legacy auth_config.json toggles so an unprotected
-   legacy config never serves personal rows to anonymous or non-session callers. *)
-let test_an_unprotected_workspace_reads_nothing () =
-  with_fixture @@ fun ~base_path ~router ~fx ~admin:_ ~worker ->
-  List.iter
-    (fun (label, config) ->
-       Auth.save_auth_config base_path config;
-       List.iter
-         (fun (who, headers, expected) ->
-            let status, raw = get ~router ~headers personal_path in
-            check int (label ^ ": " ^ who) expected status;
-            check bool (label ^ ": " ^ who ^ " carries no claim") false
-              (contains ~needle:personal_claim raw))
-         [ "anonymous", [], 401
-         ; "worker PAT", worker, 403
-         ; "admin PAT", Masc_test_rbac_fixture.pat_headers fx.admin_pat, 403
-         ])
-    [ "auth disabled", { Masc_domain.default_auth_config with enabled = false }
-    ; ( "token not required"
-      , { Masc_domain.default_auth_config with enabled = true; require_token = false } )
-    ]
-;;
-
 let test_another_workspace_is_refused () =
   with_fixture @@ fun ~base_path:_ ~router ~fx:_ ~admin ~worker:_ ->
   let status, raw =
@@ -1095,8 +1072,6 @@ let () =
         ; test_case "re-added fact after folding" `Quick test_folded_retraction_on_facts_route
         ; test_case "exact searched turns and private query" `Quick test_searches_join_the_turn_that_returned_each_fact
         ; test_case "only an admin token reads" `Quick test_only_an_admin_token_reads
-        ; test_case "an unprotected workspace reads nothing" `Quick
-            test_an_unprotected_workspace_reads_nothing
         ; test_case "another workspace is refused" `Quick
             test_another_workspace_is_refused
         ; test_case "a row carries account, destination and evidence" `Quick

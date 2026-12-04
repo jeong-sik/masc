@@ -842,7 +842,6 @@ let test_stdio_ping_is_answered_during_a_long_tool_call () =
   let base_path = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base_path) (fun () ->
     let state = Mcp_eio.For_testing.create_state ~base_path () in
-    Auth.disable_auth base_path;
     let modern = stdio_modern_params () in
     let release, resolve_release = Eio.Promise.create () in
     let entered, resolve_entered = Eio.Promise.create () in
@@ -876,7 +875,6 @@ let test_stdio_cancellation_stops_a_running_tool_call () =
   let base_path = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base_path) (fun () ->
     let state = Mcp_eio.For_testing.create_state ~base_path () in
-    Auth.disable_auth base_path;
     let modern = stdio_modern_params () in
     let release, _ = Eio.Promise.create () in
     let entered, resolve_entered = Eio.Promise.create () in
@@ -959,7 +957,6 @@ let test_stdio_eof_drains_committed_response () =
   let base_path = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base_path) (fun () ->
     let state = Mcp_eio.For_testing.create_state ~base_path () in
-    Auth.disable_auth base_path;
     let was_ready = Eio_guard.is_ready () in
     Fun.protect ~finally:(fun () -> if was_ready then Eio_guard.enable () else Eio_guard.disable ()) (fun () ->
       Eio_guard.enable ();
@@ -1061,7 +1058,6 @@ let test_stdio_write_failure_never_appends_another_frame () =
   let base_path = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base_path) (fun () ->
     let state = Mcp_eio.For_testing.create_state ~base_path () in
-    Auth.disable_auth base_path;
     let was_ready = Eio_guard.is_ready () in
     Eio_guard.enable ();
     Fun.protect ~finally:(fun () -> if not was_ready then Eio_guard.disable ()) (fun () ->
@@ -1158,7 +1154,6 @@ let test_stdio_parent_cancel_drains_external_subscription_send () =
   let base_path = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base_path) (fun () ->
     let state = Mcp_eio.For_testing.create_state ~base_path () in
-    Auth.disable_auth base_path;
     let was_ready = Eio_guard.is_ready () in
     Fun.protect ~finally:(fun () -> if was_ready then Eio_guard.enable () else Eio_guard.disable ()) (fun () ->
       Eio_guard.enable ();
@@ -1257,7 +1252,6 @@ let test_stdio_prior_failure_precedes_drain_cancellation () =
   let base_path = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base_path) (fun () ->
     let state = Mcp_eio.For_testing.create_state ~base_path () in
-    Auth.disable_auth base_path;
     let was_ready = Eio_guard.is_ready () in
     Eio_guard.enable ();
     Fun.protect ~finally:(fun () -> if not was_ready then Eio_guard.disable ()) (fun () ->
@@ -1323,7 +1317,6 @@ let test_stdio_eof_reports_external_send_failure () =
   let base_path = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base_path) (fun () ->
     let state = Mcp_eio.For_testing.create_state ~base_path () in
-    Auth.disable_auth base_path;
     let was_ready = Eio_guard.is_ready () in
     Eio_guard.enable ();
     Fun.protect ~finally:(fun () -> if not was_ready then Eio_guard.disable ()) (fun () ->
@@ -1479,7 +1472,6 @@ let test_stdio_legacy_ping_and_modern_removal () =
   let base_path = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base_path) (fun () ->
     let state = Mcp_eio.For_testing.create_state ~base_path () in
-    Auth.disable_auth base_path;
     let initialize = `Assoc
       [ "protocolVersion", `String "2025-11-25"; "capabilities", `Assoc []
       ; "clientInfo", `Assoc [ "name", `String "test"; "version", `String "1" ] ] in
@@ -1524,7 +1516,6 @@ let test_stdio_rejects_unissued_modern_continuations () =
   let base_path = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base_path) (fun () ->
     let state = Mcp_eio.For_testing.create_state ~base_path () in
-    Auth.disable_auth base_path;
     let params field name continuation =
       match stdio_modern_params () with
       | `Assoc fields -> `Assoc ((field, `String name) :: continuation :: fields)
@@ -2235,7 +2226,6 @@ let test_handle_request_tools_call_transition_claim_guidance () =
   Eio.Switch.run @@ fun sw ->
   let base_path = temp_dir () in
   let state = Mcp_eio.For_testing.create_state ~base_path () in
-  Auth.disable_auth base_path;
   let sid = "mcp-transition-claim-guidance" in
   let init_result =
     Mcp_eio.execute_tool_eio ~sw ~clock
@@ -2295,7 +2285,6 @@ let test_handle_request_tools_call_transition_claim_requires_action () =
   Eio.Switch.run @@ fun sw ->
   let base_path = temp_dir () in
   let state = Mcp_eio.For_testing.create_state ~base_path () in
-  Auth.disable_auth base_path;
   let sid = "mcp-deprecated-claim-alias" in
   let init_result =
     Mcp_eio.execute_tool_eio ~sw ~clock

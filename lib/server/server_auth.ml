@@ -1,7 +1,5 @@
 
-open Masc_domain
 open Server_utils
-open Result.Syntax
 
 let trim_opt = Env_config_core.trim_opt
 
@@ -59,18 +57,6 @@ let request_carries_auth_credential request =
   match request_auth_credential_from_request request with
   | Absent_credential -> false
   | Parsed_credential _ | Malformed_credential _ -> true
-
-let malformed_request_credential_error () =
-  Masc_domain.Auth
-    (Masc_domain.Auth_error.Unauthorized
-       { reason = Missing_token
-       ; message =
-           "Request credential header did not contain a bearer or internal token."
-       })
-
-let reject_malformed_request_credential = function
-  | Malformed_credential _ -> Error (malformed_request_credential_error ())
-  | Absent_credential | Parsed_credential _ -> Ok ()
 
 let mcp_stream_kind request =
   match Option.map (fun raw -> String.lowercase_ascii (String.trim raw))
@@ -136,24 +122,6 @@ let agent_from_request request =
   first_some [ hdr "x-gate-agent"; hdr "x-masc-agent"; hdr "x-masc-agent-name"; qp "agent"; qp "agent_name" ]
   |> Option.map Uri.pct_decode
 
-let internal_keeper_agent_from_request request =
-  match Httpun.Headers.get request.Httpun.Request.headers "x-masc-keeper-name" with
-  | None -> None
-  | Some raw ->
-      (* The header carries the keeper_name itself — no wrapper
-         spelling to strip or re-mint. *)
-      let normalized =
-        raw |> Uri.pct_decode |> String.trim |> String.lowercase_ascii
-      in
-      if normalized = "" then None else Some normalized
-
-(* The agent a bearer names, and what answered for it: the internal Keeper
-   token with its header, or the credential that holds the token. *)
-let identify_bearer ~base_path request ~token :
-    (string * Auth.resolved_bearer, Masc_domain.masc_error) result =
-  Auth.identify_bearer base_path ~token
-    ~internal_keeper_agent:(internal_keeper_agent_from_request request)
-
 let request_actor_hint request =
   match agent_from_request request with
   | Some raw ->
@@ -173,132 +141,26 @@ let sanitize_dashboard_actor_name raw =
     value;
   Buffer.contents buf
 
-(* Consolidates the two prior [silent:dashboard_actor_fallback] warn sites
-   (Ok None / Error err arms in [dashboard_actor_for_request]) onto a single
-   helper. The message rendering and otel_metric_store labels are owned by
-   [Auth_error_kind] so the contract is round-tripped through a typed
-   record rather than two parallel inline format strings.
-
-   Log dedup: a stale dashboard token triggers this path on *every* HTTP
-   request the browser makes.  Without a cooldown, 140+ identical WARN
-   lines/day accumulate for the same token hash prefix.  The Otel_metric_store
-   counter is always incremented (metrics remain accurate); the log line
-   is emitted at most once per [warn_cooldown_sec] per token prefix. *)
-let warn_cooldown_sec = 300.0
-
-(* Ceiling on distinct token-hash prefixes retained for log dedup. The prefix
-   is derived from client bearer tokens (16^8 keyspace), so without a cap the
-   table grows with every rotated/invalid token over process lifetime. The
-   cooldown gates log frequency per prefix, not table size. *)
-let stale_token_warn_log_max_entries = 1024
-
-let stale_token_warn_log : (string, float) Hashtbl.t = Hashtbl.create 16
-let stale_token_warn_mu = Stdlib.Mutex.create ()
-
-let record_dashboard_actor_fallback
-    (fb : Auth_error_kind.dashboard_actor_fallback) =
-  let now = Time_compat.now () in
-  let should_log =
-    Stdlib.Mutex.protect stale_token_warn_mu (fun () ->
-      match Hashtbl.find_opt stale_token_warn_log fb.token_hash_prefix with
-      | Some last_ts ->
-        if now -. last_ts >= warn_cooldown_sec then begin
-          Hashtbl.replace stale_token_warn_log fb.token_hash_prefix now;
-          true
-        end else false
-      | None ->
-        if not (Hashtbl.mem stale_token_warn_log fb.token_hash_prefix) then
-          Server_utils.evict_oldest_if_full
-            ~max_entries:stale_token_warn_log_max_entries ~age_of:Fun.id
-            stale_token_warn_log;
-        Hashtbl.replace stale_token_warn_log fb.token_hash_prefix now;
-        true)
-  in
-  if should_log then
-    Log.Auth.warn "%s"
-      (Auth_error_kind.dashboard_actor_fallback_log_message fb);
-  Otel_metric_store.inc_counter
-    Otel_metric_store.metric_silent_dashboard_actor_fallback
-    ~labels:(Auth_error_kind.dashboard_actor_fallback_metric_labels fb)
-    ()
-
-(* Exposed for testing: current size of the dedup table, used to assert the
-   bound holds under churn. *)
-let stale_token_warn_log_entry_count () =
-  Stdlib.Mutex.protect stale_token_warn_mu (fun () ->
-    Hashtbl.length stale_token_warn_log)
-
 type dashboard_actor_resolution =
   | Authenticated_actor of string
   | Anonymous_actor_hint of string option
-  | Rejected_credential of Auth_error_kind.dashboard_actor_fallback_outcome
 
-let dashboard_token_hash_prefix_length = 8
-
-let dashboard_token_hash_prefix raw_credential =
-  String.sub
-    (Auth.sha256_hash raw_credential)
-    0
-    dashboard_token_hash_prefix_length
-
-type dashboard_actor_bearer_resolution =
-  | Authenticated_actor_bearer of string * Auth.resolved_bearer
-  | Anonymous_actor_hint_bearer of string option
-  | Rejected_credential_bearer of Auth_error_kind.dashboard_actor_fallback_outcome
-
-let dashboard_actor_bearer_resolution_for_request ~base_path request =
-  match request_auth_credential_from_request request with
-  | Parsed_credential token -> (
-      match identify_bearer ~base_path request ~token with
-      | Ok (agent_name, resolved) -> Authenticated_actor_bearer (agent_name, resolved)
-      | Error err ->
-          let token_hash_prefix = dashboard_token_hash_prefix token in
-          let fb : Auth_error_kind.dashboard_actor_fallback =
-            { outcome =
-                Auth_error_kind.Outcome_error
-                  { err
-                  ; err_kind = Auth_error_kind.classify err
-                  ; actor_hint = request_actor_hint request
-                  }
-            ; token_hash_prefix
-            }
-          in
-          record_dashboard_actor_fallback fb;
-          Rejected_credential_bearer fb.outcome)
-  | Malformed_credential raw_credential ->
-      let err = malformed_request_credential_error () in
-      let outcome =
-        Auth_error_kind.Outcome_error
-          { err
-          ; err_kind = Auth_error_kind.classify err
-          ; actor_hint = request_actor_hint request
-          }
-      in
-      record_dashboard_actor_fallback
-        { outcome
-        ; token_hash_prefix = dashboard_token_hash_prefix raw_credential
-        };
-      Rejected_credential_bearer outcome
-  | Absent_credential -> Anonymous_actor_hint_bearer (request_actor_hint request)
-
-let dashboard_actor_resolution_for_request ~base_path request =
+(* Every caller runs behind the gate. A request that carries a credential is
+   admitted, with its caller in the context, or refused before the handler
+   runs. A request without a caller carried no credential. *)
+let dashboard_actor_resolution_for_request request =
   match Server_auth_context.current () with
   | Some { Server_auth_context.caller; _ } ->
     Authenticated_actor (Server_auth_context.actor_of_principal caller.Auth_gate.principal)
-  | None ->
-    (match dashboard_actor_bearer_resolution_for_request ~base_path request with
-     | Authenticated_actor_bearer (agent_name, _) -> Authenticated_actor agent_name
-     | Anonymous_actor_hint_bearer hint -> Anonymous_actor_hint hint
-     | Rejected_credential_bearer outcome -> Rejected_credential outcome)
+  | None -> Anonymous_actor_hint (request_actor_hint request)
 
-let dashboard_actor_for_request ~base_path request =
-  match dashboard_actor_resolution_for_request ~base_path request with
+let dashboard_actor_for_request request =
+  match dashboard_actor_resolution_for_request request with
   | Authenticated_actor actor -> Some actor
   | Anonymous_actor_hint actor_hint -> actor_hint
-  | Rejected_credential _ -> None
 
-let sanitized_dashboard_actor_for_request ~base_path request =
-  match dashboard_actor_for_request ~base_path request with
+let sanitized_dashboard_actor_for_request request =
+  match dashboard_actor_for_request request with
   | Some raw ->
       let sanitized = sanitize_dashboard_actor_name raw in
       if String.equal sanitized "" then None else Some sanitized
@@ -713,147 +575,33 @@ let check_agent_rate_limit ~quota request reqd =
         Error ()
       end
 
-type request_error =
-  | Bad_request_detail of string
-  | Credential_store_unreadable
+type request_error = Bad_request_detail of string
 
 type request_credential_standing =
   | Operator_credential
   | Agent_credential
   | Player_credential
   | No_credential
-  | Unreadable_credential
 
-let request_credential_standing ~base_path request =
+let request_credential_standing () =
   match Server_auth_context.current () with
   | Some { Server_auth_context.caller; _ } ->
     (match Server_auth_context.effective_tool_role caller with
      | Masc_domain.Admin -> Operator_credential
      | Masc_domain.Worker -> Agent_credential
      | Masc_domain.Player -> Player_credential)
-  | None ->
-    (match token_of_request_auth_credential (request_auth_credential_from_request request) with
-     | None -> No_credential
-     | Some token when Auth.verify_internal_keeper_token base_path ~token -> (
-         match internal_keeper_agent_from_request request with
-         | Some _ -> Agent_credential
-         | None -> No_credential)
-     | Some token -> (
-         match Auth.find_credential_by_token base_path ~token with
-         | Ok { Masc_domain.role = Masc_domain.Admin; _ } -> Operator_credential
-         | Ok { Masc_domain.role = Masc_domain.Worker; _ } -> Agent_credential
-         | Ok { Masc_domain.role = Masc_domain.Player; _ } -> Player_credential
-         (* A read failure is not an absent credential: the bearer may be
-            the operator's, and answering [No_credential] demoted it to an
-            unnamed caller. Only a store that failed to answer (I/O failure
-            or lock contention) is [Unreadable_credential]; a token the
-            store positively refused, and any other error, is
-            [No_credential]. Every constructor is named: no catch-all may
-            silently adopt a future error. *)
-         | Error
-             (Masc_domain.System
-                (Masc_domain.System_error.IoError _
-                | Masc_domain.System_error.LockContention _
-                | Masc_domain.System_error.StorageUnavailable _)) ->
-             Unreadable_credential
-         | Error
-             (Masc_domain.System
-                (Masc_domain.System_error.NotInitialized
-                | Masc_domain.System_error.ValidationError _
-                | Masc_domain.System_error.StructuredValidation _)
-             | Masc_domain.Task _
-             | Masc_domain.Agent _
-             | Masc_domain.Auth _) -> No_credential))
+  | None -> No_credential
 
-let authorize_token_bound_permission_request ~base_path ~permission request :
-    (string, Masc_domain.masc_error) result =
-  let auth_cfg = Auth.load_auth_config base_path in
-  if not auth_cfg.enabled then
-    Error
-      (Masc_domain.Auth
-         (Masc_domain.Auth_error.Unauthorized
-            { reason = Missing_token
-            ; message = "HTTP mutation requires workspace auth enabled with require_token=true."
-            }))
-  else if not auth_cfg.require_token then
-    Error
-      (Masc_domain.Auth
-         (Masc_domain.Auth_error.Unauthorized
-            { reason = Missing_token
-            ; message = "HTTP mutation requires bearer token auth (require_token=true)."
-            }))
-  else
-    match auth_token_from_request request with
-    | None ->
-        Error
-          (Masc_domain.Auth
-             (Masc_domain.Auth_error.Unauthorized
-                { reason = Missing_token
-                ; message =
-                    "Authentication required. Use 'Authorization: Bearer <token>' header."
-                }))
-    | Some token ->
-        let* cred = Auth.find_credential_by_token base_path ~token in
-        if Masc_domain.has_permission cred.role permission then
-          Ok cred.agent_name
-        else
-          Error
-            (Masc_domain.Auth
-               (Masc_domain.Auth_error.Forbidden
-                  { agent = cred.agent_name
-                  ; action = Masc_domain.show_permission permission
-                  }))
-
-let board_access_for_request ~base_path request =
+let board_access_for_request () =
   match Server_auth_context.current () with
   | Some { Server_auth_context.caller; state } ->
-    Ok
-      ( Server_auth_context.board_reader_of ~state caller
-      , Some (Server_auth_context.actor_of_principal caller.Auth_gate.principal) )
-  | None ->
-  let credential = request_auth_credential_from_request request in
-  let* () = reject_malformed_request_credential credential in
-  let named = Masc_board_handlers.Board_access.named in
-  match token_of_request_auth_credential credential with
-  | None ->
-      Ok (Masc_board_handlers.Board_access.Anonymous, None)
-  | Some token when Auth.verify_internal_keeper_token base_path ~token ->
-      (match internal_keeper_agent_from_request request with
-       | Some name -> Ok (named name, Some name)
-       | None ->
-           Error
-             (Masc_domain.Auth
-                (Masc_domain.Auth_error.Unauthorized
-                   { reason = Missing_token
-                   ; message = "Internal Keeper requests require a verified Keeper identity."
-                   })))
-  | Some token ->
-      let* credential = Auth.find_credential_by_token base_path ~token in
-      if Masc_domain.has_permission credential.role Masc_domain.CanReadState then
-        let reader =
-          match credential.role with
-          | Masc_domain.Admin ->
-            (* An Admin credential used to read every Keeper's Direct posts as
-               [Operator]. It is one person's credential, so it reads what is
-               addressed to that person and nothing else (design D1). *)
-            Masc_board_handlers.Board_access.Workspace_member
-              { actor_id = credential.agent_name; owned_keeper_ids = [] }
-          | Masc_domain.Worker | Masc_domain.Player ->
-            named credential.agent_name
-        in
-        Ok (reader, Some credential.agent_name)
-      else
-        Error
-          (Masc_domain.Auth
-             (Masc_domain.Auth_error.Forbidden
-                { agent = credential.agent_name
-                ; action = Masc_domain.show_permission Masc_domain.CanReadState
-                }))
+    ( Server_auth_context.board_reader_of ~state caller
+    , Some (Server_auth_context.actor_of_principal caller.Auth_gate.principal) )
+  | None -> (Masc_board_handlers.Board_access.Anonymous, None)
 
-let with_board_access ~base_path request reqd handler =
-  match board_access_for_request ~base_path request with
-  | Ok (reader, actor) -> handler reader actor
-  | Error error -> respond_auth_error request reqd error
+let with_board_access handler =
+  let reader, actor = board_access_for_request () in
+  handler reader actor
 
 let is_dashboard_bootstrap_path path =
   String.starts_with ~prefix:"/api/v1/dashboard/" path

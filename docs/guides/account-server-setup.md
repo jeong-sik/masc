@@ -133,9 +133,8 @@ what the provider's own pages state. Where a label differs, follow the page.
 2. Open the Clients page, click "Create client" and choose the web application
    type.
 3. Under "Authorized redirect URIs" add `https://<host>/auth/oidc/callback`.
-   Google takes https for every address except localhost, compares the value
-   exactly (scheme, case and a trailing `/`), and can need from five minutes to
-   a few hours to apply a change.
+   Google compares the value exactly (scheme, case and a trailing `/`) and can
+   need from five minutes to a few hours to apply a change.
 4. Google shows the full client secret only once, when the client is created.
    Later only its last four characters show. If you lose it, rotate the secret.
 

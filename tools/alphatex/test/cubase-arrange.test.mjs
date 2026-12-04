@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { barGrid, clockText, eventSpan, layoutRows, notesAt, visibleNoteRuns } from '../studio-web/cubase-arrange.mjs'
+import { barGrid, clockText, eventSpan, layoutRows, notesAt, partWindow, shownSpans, visibleNoteRuns } from '../studio-web/cubase-arrange.mjs'
 
 const tempo120 = { points: [{ tick: 0, seconds: 0, bpm: 120, ramp: false }], rehearsalBpm: 120 }
 const clip = { name: 'Take', file: 'take.wav', folder: '/Audio/', secondsPerSample: 1 / 48000 }
@@ -115,6 +115,24 @@ test('keeps a dense part\'s runs to its pixels', () => {
   let rects = 0
   for (let copy = 0; copy < 1000; copy++) visibleNoteRuns(at.byPitch, copy, copy + 1, () => rects++)
   assert.equal(rects, 48 * 1000)
+})
+
+test('places a copy\'s note window on the canvas, a pixel at least', () => {
+  // A part from tick 960 whose window starts 480 ticks into it, at half a
+  // pixel per tick, scrolled 100 pixels.
+  assert.deepEqual(partWindow({ offset: 480, length: 960 }, 960 - 480, 0.5, 100), { shift: 140, first: 240, last: 720 })
+  // Narrower than a pixel: one pixel.
+  assert.deepEqual(partWindow({ offset: 0, length: 1 }, 0, 0.001, 0), { shift: 0, first: 0, last: 1 })
+})
+
+test('gives each pixel column to the last box drawn over it', () => {
+  const spans = shownSpans([{ a: 0, b: 10 }, { a: 5, b: 15 }, { a: 8, b: 9 }, { a: -4, b: 2 }, { a: 18, b: 30 }], 20)
+  assert.deepEqual(spans, [[2, 5], [5, 8, 9, 15], [8, 9], [0, 2], [18, 20]])
+  // A thousand boxes stacked on the whole row: the top one shows on every
+  // column, the rest on none, so what they hold is drawn once.
+  const stacked = shownSpans(Array.from({ length: 1000 }, () => ({ a: 0, b: 1280 })), 1280)
+  assert.deepEqual(stacked.at(-1), [0, 1280])
+  assert.ok(stacked.slice(0, -1).every(s => s.length === 0))
 })
 
 test('prints clock time to the millisecond', () => {

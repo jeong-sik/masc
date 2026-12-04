@@ -116,6 +116,36 @@ for (const width of [4, 8]) {
     assert.deepEqual(rest.map(e => [e.start, e.notes]), [[23040, null], [30720, null]])
     assert.equal(result.timelineComplete, false)
   })
+
+  test('refuses a part inside the bytes of a refused part' + bits, () => {
+    // Bytes the reader skips hold a part `wide` that holds a part `narrow`
+    // and an audio part. After `first` is read, `wide` is made to run on into
+    // it, so it is refused, and what it held may not be read on its own.
+    let wide, narrow, audio, first
+    const result = song(width, w => {
+      w.a.put(uint(1))
+      w.track('MInstrumentTrackEvent', 'Keys', [
+        () => w.a.object('MBlob', () => {
+          wide = w.a.object('MMidiPart', () => {
+            narrow = w.midiPart('Narrow', [() => w.note(0, 72, 90, 240)])
+            audio = w.a.object('MAudioPart', () => { w.a.put(string('Inside')); w.domain(); w.a.put(uint(0)) })
+          })
+        }),
+        () => w.a.object('MMidiPartEvent', () => {
+          w.place(0, 7680)
+          first = w.midiPart('First', [() => w.note(0, 60, 100, 480)])
+          const into = BigInt(first + width + 4 - (wide + width))
+          if (width === 8) w.a.bytes.writeBigUInt64BE(into, wide)
+          else w.a.bytes.writeUInt32BE(Number(into), wide)
+        }),
+        () => w.a.object('MMidiPartEvent', () => { w.place(7680, 7680); w.a.ref(wide) }),
+        () => w.a.object('MMidiPartEvent', () => { w.place(15360, 7680); w.a.ref(narrow) }),
+        () => w.a.object('MAudioPartEvent', () => { w.place(23040, 7680); w.a.ref(audio) }),
+      ])
+    })
+    assert.deepEqual(result.tracks[0].events.map(e => [e.start, e.notes?.map(n => n.pitch)]), [[0, [60]]])
+    assert.equal(result.timelineComplete, false)
+  })
 }
 
 test('names pitches as Cubase does and finds their range', () => {

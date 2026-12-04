@@ -10,7 +10,8 @@
      - [`Project]            — no keeper / empty / whitespace-only
      - [`Playground name]    — keeper meta exists and dir is on disk
      - [`PlaygroundMissing]  — keeper meta exists but dir is missing
-     - [`KeeperUnknown]      — no keeper meta for the given name *)
+     - [`KeeperUnknown]      — no keeper meta for the given name
+     - [`Sandbox name]       — the Keeper's tree is in its sandbox (#57136) *)
 
 module W = Server_routes_http_routes_workspace
 module P = Masc.Otel_metric_store
@@ -22,7 +23,9 @@ let playground_root = "/playgrounds/<keeper>"
 let no_lookup _ = None
 let always_missing _ = false
 
-let lookup_for known name = if name = known then Some playground_root else None
+let lookup_for known name = if name = known then Some (W.Host_tree playground_root) else None
+let lookup_sandbox_for known name =
+  if name = known then Some (W.Sandbox_tree playground_root) else None
 let lookup_repo_for known name = if name = known then Some repository_root else None
 let exists_only path expected = path = expected
 
@@ -42,7 +45,7 @@ let test_no_param () =
   let (base, src) =
     W.classify_keeper_query
       ~project_base:project
-      ~lookup_playground:no_lookup
+      ~lookup_keeper_tree:no_lookup
       ~exists_dir:always_missing
       None
   in
@@ -55,7 +58,7 @@ let test_empty_param () =
   let (base, src) =
     W.classify_keeper_query
       ~project_base:project
-      ~lookup_playground:no_lookup
+      ~lookup_keeper_tree:no_lookup
       ~exists_dir:always_missing
       (Some "")
   in
@@ -68,7 +71,7 @@ let test_whitespace_param () =
   let (base, src) =
     W.classify_keeper_query
       ~project_base:project
-      ~lookup_playground:no_lookup
+      ~lookup_keeper_tree:no_lookup
       ~exists_dir:always_missing
       (Some "   ")
   in
@@ -81,7 +84,7 @@ let test_keeper_unknown () =
   let (base, src) =
     W.classify_keeper_query
       ~project_base:project
-      ~lookup_playground:no_lookup
+      ~lookup_keeper_tree:no_lookup
       ~exists_dir:always_missing
       (Some "ghost")
   in
@@ -95,7 +98,7 @@ let test_playground_resolved () =
   let (base, src) =
     W.classify_keeper_query
       ~project_base:project
-      ~lookup_playground:(lookup_for "alpha")
+      ~lookup_keeper_tree:(lookup_for "alpha")
       ~exists_dir:(exists_only playground_root)
       (Some "alpha")
   in
@@ -109,7 +112,7 @@ let test_playground_missing () =
   let (base, src) =
     W.classify_keeper_query
       ~project_base:project
-      ~lookup_playground:(lookup_for "alpha")
+      ~lookup_keeper_tree:(lookup_for "alpha")
       ~exists_dir:always_missing  (* meta exists but dir is gone *)
       (Some "alpha")
   in
@@ -123,7 +126,7 @@ let test_keeper_name_trimmed () =
   let (base, src) =
     W.classify_keeper_query
       ~project_base:project
-      ~lookup_playground:(lookup_for "alpha")
+      ~lookup_keeper_tree:(lookup_for "alpha")
       ~exists_dir:(exists_only playground_root)
       (Some "  alpha  ")
   in
@@ -140,7 +143,7 @@ let test_repository_param_takes_precedence () =
     W.classify_workspace_query
       ~project_base:project
       ~lookup_repository:(lookup_repo_for "masc")
-      ~lookup_playground:(lookup_for "alpha")
+      ~lookup_keeper_tree:(lookup_for "alpha")
       ~exists_dir:(exists_only repository_root)
       ~repo_param:(Some "masc")
       ~keeper_param:(Some "alpha")
@@ -156,7 +159,7 @@ let test_repository_param_trimmed () =
     W.classify_workspace_query
       ~project_base:project
       ~lookup_repository:(lookup_repo_for "masc")
-      ~lookup_playground:no_lookup
+      ~lookup_keeper_tree:no_lookup
       ~exists_dir:(exists_only repository_root)
       ~repo_param:(Some "  masc  ")
       ~keeper_param:None
@@ -172,7 +175,7 @@ let test_repository_missing_falls_back_to_project () =
     W.classify_workspace_query
       ~project_base:project
       ~lookup_repository:(lookup_repo_for "masc")
-      ~lookup_playground:no_lookup
+      ~lookup_keeper_tree:no_lookup
       ~exists_dir:always_missing
       ~repo_param:(Some "masc")
       ~keeper_param:None
@@ -188,7 +191,7 @@ let test_repository_unknown_falls_back_to_project () =
     W.classify_workspace_query
       ~project_base:project
       ~lookup_repository:no_lookup
-      ~lookup_playground:no_lookup
+      ~lookup_keeper_tree:no_lookup
       ~exists_dir:always_missing
       ~repo_param:(Some "ghost")
       ~keeper_param:None
@@ -204,7 +207,7 @@ let test_workspace_blank_repo_param_uses_keeper () =
     W.classify_workspace_query
       ~project_base:project
       ~lookup_repository:(lookup_repo_for "masc")
-      ~lookup_playground:(lookup_for "alpha")
+      ~lookup_keeper_tree:(lookup_for "alpha")
       ~exists_dir:(exists_only playground_root)
       ~repo_param:(Some "  ")
       ~keeper_param:(Some "alpha")
@@ -666,6 +669,208 @@ let test_blame_group_adjacent () =
     "lines 1-2 fold into one range; 3 and 4 stay separate" 3
     (List.length grouped)
 
+(* ─── a Keeper whose tree is in its sandbox (#57136) ──────────── *)
+
+module D = Masc.Keeper_sandbox_tree_read
+
+let test_sandbox_resolved () =
+  let (base, src) =
+    W.classify_keeper_query
+      ~project_base:project
+      ~lookup_keeper_tree:(lookup_sandbox_for "alpha")
+      ~exists_dir:always_missing  (* the host playground holds none of the tree *)
+      (Some "alpha")
+  in
+  Alcotest.(check string) "base is the playground's host spelling" playground_root base;
+  match src with
+  | `Sandbox name -> Alcotest.(check string) "carries the name" "alpha" name
+  | _ -> Alcotest.fail "expected `Sandbox"
+
+let test_header_sandbox () =
+  let v = header_value (W.source_header (`Sandbox "alpha")) in
+  Alcotest.(check string) "sandbox encoding" "sandbox:alpha" v
+
+let string_field name node =
+  match json_field name node with
+  | Some (`String s) -> s
+  | _ -> Alcotest.fail ("a tree node has a string " ^ name)
+
+let test_sandbox_nodes_hide_and_order () =
+  let entry name kind = { D.name; kind } in
+  let listing =
+    { D.entered = [ "src" ]
+    ; entries =
+        [ entry "zeta.ml" D.Other; entry ".git" D.Directory; entry "lib" D.Directory
+        ; entry ".env" D.Other; entry "node_modules" D.Directory; entry "alpha.md" D.Other
+        ; entry "bin" D.Directory; entry "credentials.json" D.Other ]
+    ; truncated = false }
+  in
+  let nodes =
+    W.For_testing_sandbox.nodes_of_listing
+      ~base:"/pg/k" ~depth:1 ~max_nodes:10 ~dir:"/pg/k/src" listing
+  in
+  Alcotest.(check (list string)) "hidden names dropped, directories first"
+    [ "src/bin"; "src/lib"; "src/alpha.md"; "src/zeta.ml" ]
+    (List.map (string_field "path") nodes);
+  Alcotest.(check (list bool)) "only directories expand" [ true; true; false; false ]
+    (List.map (fun node -> json_field "hasChildren" node = Some (`Bool true)) nodes);
+  Alcotest.(check (list string)) "parent is the listed directory"
+    [ "src"; "src"; "src"; "src" ]
+    (List.map (string_field "parent") nodes);
+  let slashed =
+    W.For_testing_sandbox.nodes_of_listing
+      ~base:"/pg/k" ~depth:1 ~max_nodes:1 ~dir:"/pg/k/src/" listing
+  in
+  Alcotest.(check (list (pair string string))) "a trailing slash leaves path and parent as the host's"
+    [ ("src/bin", "src") ]
+    (List.map (fun node -> string_field "path" node, string_field "parent" node) slashed);
+  let top =
+    W.For_testing_sandbox.nodes_of_listing ~base:"/pg/k" ~depth:0 ~max_nodes:2 ~dir:"/pg/k" listing
+  in
+  Alcotest.(check (list string)) "max_nodes keeps the first in order, at the top level"
+    [ "bin"; "lib" ] (List.map (string_field "path") top);
+  Alcotest.(check (list string)) "a top-level node has no parent" [ ""; "" ]
+    (List.map (string_field "parent") top)
+
+let test_sandbox_place_shown () =
+  let shown = W.For_testing_sandbox.sandbox_place_shown in
+  Alcotest.(check bool) "an ordinary place" true (shown [ "src"; "lib" ]);
+  Alcotest.(check bool) "the root itself" true (shown []);
+  Alcotest.(check bool) "a link into .git" false (shown [ ".git"; "config" ]);
+  Alcotest.(check bool) "a link to .env" false (shown [ "app"; ".env" ]);
+  Alcotest.(check bool) "a link into .ssh" false (shown [ ".ssh" ])
+
+let test_components_under () =
+  let under = D.components_under in
+  Alcotest.(check (option (list string))) "below" (Some [ "a"; "b" ]) (under ~root:"/r" "/r/a/b");
+  Alcotest.(check (option (list string))) "the root" (Some []) (under ~root:"/r" "/r");
+  Alcotest.(check (option (list string))) "a sibling sharing the prefix" None (under ~root:"/r" "/rx/a");
+  Alcotest.(check (option (list string))) "the / root" (Some [ "r"; "a" ]) (under ~root:"/" "/r/a");
+  Alcotest.(check (option (list string))) "a relative path" None (under ~root:"/" "r/a")
+
+(* The scripts run here as the sandbox runs them: sh with the root, the path
+   and the bound as positional arguments. *)
+let run_script argv =
+  let ic = Unix.open_process_args_in "sh" (Array.of_list argv) in
+  let output = In_channel.input_all ic in
+  match Unix.close_process_in ic with
+  | Unix.WEXITED code -> code, output
+  | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> Alcotest.fail "the script was stopped"
+
+let run_listing ~root ~dir ~max_bytes = run_script (D.list_argv ~root ~dir ~max_bytes)
+
+let with_listing_fixture f =
+  with_temp_dir "sandbox-root" (fun root ->
+    with_temp_dir "sandbox-outside" (fun outside ->
+      let root = Unix.realpath root in
+      let outside = Unix.realpath outside in
+      let links = List.map (Filename.concat root) [ "escape"; "linkdir"; "keys"; "gitconf" ] in
+      List.iter (fun dir -> Unix.mkdir (Filename.concat root dir) 0o700) [ "sub"; ".ssh"; ".git" ];
+      List.iter (fun file -> touch (Filename.concat root file))
+        [ "a.txt"; ".hidden"; "new\nline"; "sub/x.ml"; ".ssh/id"; ".git/config" ];
+      Unix.symlink outside (Filename.concat root "escape");
+      Unix.symlink "sub" (Filename.concat root "linkdir");
+      Unix.symlink ".ssh" (Filename.concat root "keys");
+      Unix.symlink ".git/config" (Filename.concat root "gitconf");
+      (* [remove_tree] follows links: they go first. *)
+      Fun.protect
+        ~finally:(fun () -> List.iter Unix.unlink links)
+        (fun () -> f ~root)))
+
+let listing_of ~root output =
+  match D.parse_listing ~root ~max_bytes:4096 output with
+  | Ok listing -> listing
+  | Error detail -> Alcotest.fail detail
+
+let kinds (listing : D.listing) =
+  List.map
+    (fun (entry : D.entry) -> entry.name, (match entry.kind with D.Directory -> "d" | D.Other -> "o"))
+    listing.entries
+
+let refused ~root dir expected =
+  let code, _ = run_listing ~root ~dir ~max_bytes:4096 in
+  Alcotest.(check (option string)) dir
+    (Some (D.list_refusal_to_string expected))
+    (Option.map D.list_refusal_to_string (D.list_refusal_of_exit code))
+
+let test_listing_reads_one_level () =
+  with_listing_fixture (fun ~root ->
+    let code, output = run_listing ~root ~dir:root ~max_bytes:4096 in
+    Alcotest.(check int) "exit" 0 code;
+    let listing = listing_of ~root output in
+    Alcotest.(check (list string)) "the root itself was entered" [] listing.entered;
+    Alcotest.(check (list (pair string string))) "directories first, bytes order, links as other"
+      [ (".git", "d"); (".ssh", "d"); ("sub", "d")
+      ; (".hidden", "o"); ("a.txt", "o"); ("escape", "o"); ("gitconf", "o"); ("keys", "o")
+      ; ("linkdir", "o"); ("new\nline", "o") ]
+      (kinds listing);
+    let code, output = run_listing ~root ~dir:(Filename.concat root "linkdir") ~max_bytes:4096 in
+    Alcotest.(check int) "a link that stays inside is entered" 0 code;
+    let listing = listing_of ~root output in
+    Alcotest.(check (list string)) "and names the directory it reached" [ "sub" ] listing.entered;
+    Alcotest.(check (list (pair string string))) "and lists it" [ ("x.ml", "o") ] (kinds listing);
+    let code, output = run_listing ~root ~dir:(Filename.concat root "keys") ~max_bytes:4096 in
+    Alcotest.(check int) "a link to a secret directory is entered" 0 code;
+    let listing = listing_of ~root output in
+    Alcotest.(check (list string)) "and names it, for the caller to refuse" [ ".ssh" ] listing.entered;
+    Alcotest.(check bool) "which the routes refuse" false
+      (W.For_testing_sandbox.sandbox_place_shown listing.entered))
+
+let test_listing_refusals () =
+  with_listing_fixture (fun ~root ->
+    refused ~root (Filename.concat root "escape") D.Outside_root;
+    refused ~root (Filename.concat root "missing") D.Directory_missing;
+    refused ~root (Filename.concat root "a.txt") D.Not_a_directory;
+    refused ~root:(root ^ "/") root D.Root_moved;
+    refused ~root:(root ^ "/.") root D.Root_moved)
+
+let test_listing_bound_truncates () =
+  with_listing_fixture (fun ~root ->
+    let max_bytes = 12 in
+    let code, output = run_listing ~root ~dir:root ~max_bytes in
+    Alcotest.(check int) "exit" 0 code;
+    match D.parse_listing ~root ~max_bytes output with
+    | Ok listing ->
+      Alcotest.(check bool) "truncated" true listing.truncated;
+      Alcotest.(check (list (pair string string))) "the cut record is dropped, directories kept first"
+        [ (".git", "d") ] (kinds listing)
+    | Error detail -> Alcotest.fail detail)
+
+let test_listing_parse_rejects_malformed () =
+  let rejects label output =
+    match D.parse_listing ~root:"/r" ~max_bytes:4096 output with
+    | Ok _ -> Alcotest.fail (label ^ " must not parse")
+    | Error _ -> ()
+  in
+  rejects "no place" "";
+  rejects "a place outside the root" "/elsewhere\000o a\000";
+  rejects "unknown kind" "/r\000x name\000";
+  rejects "missing space" "/r\000oname\000";
+  rejects "a cut record in a short output" "/r\000o a.txt\000o b"
+
+(* The file read reuses the confined open prelude, which reads the opened
+   descriptor through /proc: Linux only. *)
+let test_read_prefix_names_the_opened_file () =
+  if not (Sys.file_exists "/proc/self/fd/0") then Alcotest.skip ()
+  else
+    with_listing_fixture (fun ~root ->
+      let read path max_bytes = run_script (D.read_prefix_argv ~root ~path ~max_bytes) in
+      let opened path =
+        match read path 4096 with
+        | 0, output ->
+          (match D.parse_opened ~root output with
+           | Ok opened -> opened
+           | Error detail -> Alcotest.fail detail)
+        | code, _ -> Alcotest.fail (Printf.sprintf "%s exited %d" path code)
+      in
+      Alcotest.(check (list string)) "a file names itself" [ "sub"; "x.ml" ]
+        (opened (Filename.concat root "sub/x.ml")).opened;
+      let through_link = opened (Filename.concat root "gitconf") in
+      Alcotest.(check (list string)) "a link names what it reached" [ ".git"; "config" ]
+        through_link.opened;
+      Alcotest.(check bool) "which the routes refuse" false
+        (W.For_testing_sandbox.sandbox_place_shown through_link.opened))
+
 let () =
   Alcotest.run "workspace_routes_keeper"
     [ ( "classify_keeper_query"
@@ -766,5 +971,20 @@ let () =
         ; Alcotest.test_case "rejects semicolon" `Quick test_valid_ref_rejects_semicolon
         ; Alcotest.test_case "rejects newline"   `Quick test_valid_ref_rejects_newline
         ; Alcotest.test_case "rejects oversize"  `Quick test_valid_ref_rejects_oversize
+        ] )
+    ; ( "sandbox_tree"
+      , [ Alcotest.test_case "keeper resolves to its sandbox" `Quick test_sandbox_resolved
+        ; Alcotest.test_case "sandbox header" `Quick test_header_sandbox
+        ; Alcotest.test_case "nodes hide and order like the host tree" `Quick
+            test_sandbox_nodes_hide_and_order
+        ; Alcotest.test_case "a place naming a secret is not shown" `Quick test_sandbox_place_shown
+        ; Alcotest.test_case "components under the root" `Quick test_components_under
+        ; Alcotest.test_case "listing reads one level" `Quick test_listing_reads_one_level
+        ; Alcotest.test_case "listing refusals" `Quick test_listing_refusals
+        ; Alcotest.test_case "listing bound truncates" `Quick test_listing_bound_truncates
+        ; Alcotest.test_case "parse rejects malformed output" `Quick
+            test_listing_parse_rejects_malformed
+        ; Alcotest.test_case "file read names the opened file" `Quick
+            test_read_prefix_names_the_opened_file
         ] )
     ]

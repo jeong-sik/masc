@@ -48,18 +48,38 @@ let workspace_or_default ?(warn_on_failure = true) ~site ~path ~default f =
    workspace base directory plus a source tag.
 
    Without a keeper name (or with an empty / whitespace-only one) the
-   project root is used. With a name, [lookup_playground] returns the
-   keeper's private workspace root if the keeper meta is known, and
-   [exists_dir] validates that the playground directory is actually
-   on disk. Failures fall back to the project root so the IDE always
-   renders something and never depends on disk state to draw a tree.
+   project root is used. With a name, [lookup_keeper_tree] says where the
+   keeper's tree is if the keeper meta is known. A host tree is used when
+   [exists_dir] finds its playground directory on disk; a sandbox tree is
+   read in the sandbox whatever the host directory holds. Failures fall
+   back to the project root so the IDE always renders something and never
+   depends on disk state to draw a tree.
 
    This split keeps the side-effecting wiring (state -> config,
    Keeper_meta_store.read_meta, Sys.file_exists / Sys.is_directory) at the
    route boundary while the dispatch logic stays unit-testable. *)
+(* Where a Keeper's tree is. A Docker Keeper's playground is the tree the
+   sandbox mounts. A microVM or remote_ssh Keeper keeps its tree on its
+   endpoint, and the host playground holds none of it, so a read of the host
+   directory would answer about nothing (#57136). Its host spelling stays the
+   base that request paths are checked against and mapped from. *)
+type keeper_tree =
+  | Host_tree of string
+  | Sandbox_tree of string
+
+type source =
+  [ `Project
+  | `Repository of string
+  | `RepositoryMissing of string
+  | `RepositoryUnknown of string
+  | `Playground of string
+  | `PlaygroundMissing of string
+  | `KeeperUnknown of string
+  | `Sandbox of string ]
+
 let classify_keeper_query
     ~project_base
-    ~lookup_playground
+    ~lookup_keeper_tree
     ~exists_dir
     keeper_param =
   match keeper_param with
@@ -68,16 +88,17 @@ let classify_keeper_query
     let trimmed = String.trim keeper_name in
     if trimmed = "" then (project_base, `Project)
     else
-      match lookup_playground trimmed with
-      | Some playground when exists_dir playground ->
+      match lookup_keeper_tree trimmed with
+      | Some (Host_tree playground) when exists_dir playground ->
         (playground, `Playground trimmed)
-      | Some _ -> (project_base, `PlaygroundMissing trimmed)
+      | Some (Host_tree _) -> (project_base, `PlaygroundMissing trimmed)
+      | Some (Sandbox_tree host_root) -> (host_root, `Sandbox trimmed)
       | None -> (project_base, `KeeperUnknown trimmed)
 
 let classify_workspace_query
     ~project_base
     ~lookup_repository
-    ~lookup_playground
+    ~lookup_keeper_tree
     ~exists_dir
     ~repo_param
     ~keeper_param =
@@ -94,7 +115,7 @@ let classify_workspace_query
   | _ ->
     classify_keeper_query
       ~project_base
-      ~lookup_playground
+      ~lookup_keeper_tree
       ~exists_dir
       keeper_param
 
@@ -106,16 +127,21 @@ let resolve_workspace_base ~state ~uri =
     | Ok repo -> Some (Repo_store.local_path ~base_path:project_base repo)
     | Error _ -> None
   in
-  let lookup_playground name =
+  let lookup_keeper_tree name =
     match Keeper_meta_store.read_effective_meta config name with
-    | Ok (Some m) -> Some (Keeper_sandbox.host_root_abs_of_meta ~config m)
+    | Ok (Some m) ->
+      let host_root = Keeper_sandbox.host_root_abs_of_meta ~config m in
+      Some
+        (match Keeper_types_profile_sandbox.tree_location_of_profile m.sandbox_profile with
+         | Keeper_types_profile_sandbox.Shared_mount -> Host_tree host_root
+         | Keeper_types_profile_sandbox.Endpoint_owned -> Sandbox_tree host_root)
     | Ok (None) | Error _ -> None
   in
   let exists_dir = Fs_compat.is_directory in
   classify_workspace_query
     ~project_base
     ~lookup_repository
-    ~lookup_playground
+    ~lookup_keeper_tree
     ~exists_dir
     ~repo_param:(Uri.get_query_param uri "repo_id")
     ~keeper_param:(Uri.get_query_param uri "keeper")
@@ -163,6 +189,7 @@ let source_to_string = function
   | `Playground name -> "playground:" ^ name
   | `PlaygroundMissing name -> "playground_missing:" ^ name
   | `KeeperUnknown name -> "keeper_unknown:" ^ name
+  | `Sandbox name -> "sandbox:" ^ name
 
 (* Encode the workspace source tag as a single header value so the
    frontend can render hints ("Playground 없음 — 프로젝트로 fallback")
@@ -689,6 +716,17 @@ let file_tree_node ~diff_by_path ~path ~label ~depth ~parent ~has_children =
 (* One directory's entries, alphabetical with directories first, minus the
    components the tree never shows. Directories lead so that a level's budget
    reaches subdirectories before a wide directory's leaf files consume it. *)
+let tree_entry_shown name =
+  not (name = "." || name = ".." || component_is_confidential name
+       || List.mem name tree_noise_dirs)
+
+(* Names with whether each is a directory, alphabetical with directories
+   first. A host directory and a sandbox listing are ordered alike. *)
+let directories_first entries =
+  let sorted = List.sort (fun (a, _) (b, _) -> String.compare a b) entries in
+  let dirs, files = List.partition snd sorted in
+  dirs @ files
+
 let tree_entries dir =
   let raw_entries =
     workspace_or_default
@@ -697,24 +735,18 @@ let tree_entries dir =
       ~default:[]
       (fun () -> Sys.readdir dir |> Array.to_list)
   in
-  let keep name =
-    not (name = "." || name = ".." || component_is_confidential name
-         || List.mem name tree_noise_dirs)
-  in
-  let sorted = List.sort String.compare (List.filter keep raw_entries) in
-  let dirs, files =
-    List.partition
-      (fun name ->
-         let full = Filename.concat dir name in
-         workspace_or_default
-           ~warn_on_failure:false
-           ~site:"tree_is_directory_partition"
-           ~path:full
-           ~default:false
-           (fun () -> Sys.is_directory full))
-      sorted
-  in
-  dirs @ files
+  List.filter tree_entry_shown raw_entries
+  |> List.map (fun name ->
+    let full = Filename.concat dir name in
+    ( name
+    , workspace_or_default
+        ~warn_on_failure:false
+        ~site:"tree_is_directory_partition"
+        ~path:full
+        ~default:false
+        (fun () -> Sys.is_directory full) ))
+  |> directories_first
+  |> List.map fst
 ;;
 
 (* Breadth-first, deliberately.
@@ -779,6 +811,143 @@ let scan_dir_bounded ?diff_by_path ~base ~depth ~max_depth ~remaining acc dir =
 
 let scan_dir ?diff_by_path ~base ~depth ~max_depth ~max_nodes acc dir =
   fst (scan_dir_bounded ?diff_by_path ~base ~depth ~max_depth ~remaining:max_nodes acc dir)
+
+(* --- A Keeper's tree in its sandbox (#57136) --- *)
+
+(* The listing's byte bound: the widest answer a children request may ask
+   for, each entry a kind byte, a space, a name of at most 255 bytes and its
+   NUL. Names the tree hides still count against it. *)
+let sandbox_listing_max_bytes = max_tree_node_limit * (255 + 3)
+
+let sandbox_read_timeout_sec () =
+  Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Env_config_sandbox.Shell_timeout.Read ()
+
+(* A sandbox read that failed answers a fixed sentence. Its reason can name
+   the guest, the endpoint or a path there, so it goes to the server log
+   only, as a host read failure's does (#48500). *)
+let respond_sandbox_unreadable ~site ~path request reqd detail =
+  record_workspace_route_failure ~warn_on_failure:true ~site ~path
+    (sanitize_log_value ~max_bytes:read_failure_log_max_bytes detail);
+  json_response ~status:`Service_unavailable request reqd
+    (json_error "The Keeper's sandbox could not be read")
+
+(* A route that reads only a host tree says so for a Keeper whose tree is in
+   its sandbox, instead of answering about the empty host playground. *)
+let refuse_sandbox_tree ~source name request reqd =
+  json_response_with_source ~status:`Not_implemented ~source request reqd
+    (Server_refusal.json
+       ~code:Server_refusal.Code.(Workspace Workspace_tree_in_sandbox)
+       ~fields:[ "ok", `Bool false ]
+       (Printf.sprintf
+          "Keeper %s keeps its tree in its sandbox, and this view reads only a tree on this host"
+          name))
+
+let sandbox_keeper ~state name =
+  let config = Mcp_server.workspace_config state in
+  match Keeper_meta_store.read_effective_meta config name with
+  | Ok (Some meta) -> Some (config, meta)
+  | Ok None | Error _ -> None
+
+(* A place a sandbox read reached is shown only where its name would be:
+   the host refuses a path whose resolved components name a secret, and a
+   symlink in a sandbox tree must not reach one either. *)
+let sandbox_place_shown components = not (List.exists component_is_confidential components)
+
+(* A sandbox listing of [dir] as tree nodes at [depth]: the names the tree
+   hides dropped, directories first, at most [max_nodes]. Each node's parent
+   is its own path's directory, as on the host. *)
+let nodes_of_listing ~base ~depth ~max_nodes ~dir (listing : Keeper_sandbox_tree_read.listing) =
+  listing.entries
+  |> List.filter (fun (entry : Keeper_sandbox_tree_read.entry) -> tree_entry_shown entry.name)
+  |> List.map (fun (entry : Keeper_sandbox_tree_read.entry) ->
+    ( entry.name
+    , match entry.kind with
+      | Keeper_sandbox_tree_read.Directory -> true
+      | Keeper_sandbox_tree_read.Other -> false ))
+  |> directories_first
+  |> List.filteri (fun index _ -> index < max_nodes)
+  |> List.map (fun (name, is_dir) ->
+    let rel = rel_under base (Filename.concat dir name) in
+    let parent = if depth = 0 then "" else Filename.dirname rel in
+    file_tree_node ~diff_by_path:None ~path:rel ~label:name ~depth ~parent ~has_children:is_dir)
+
+(* One level of [dir] (a host spelling under [base]) as tree nodes at
+   [depth], read in the Keeper's sandbox. A path that is missing or not a
+   directory has no children, as on the host. A root that no longer
+   resolves to itself is the configuration's fault, not the request's: it
+   is logged with the other failures. *)
+let sandbox_children ~config ~meta ~base ~depth ~max_nodes dir =
+  let module R = Keeper_sandbox_tree_read in
+  match
+    R.list ~config ~meta ~host_path:dir
+      ~max_bytes:sandbox_listing_max_bytes ~timeout_sec:(sandbox_read_timeout_sec ()) ()
+  with
+  | Error (R.Refused (R.Directory_missing | R.Not_a_directory)) -> Ok []
+  | Error (R.Refused R.Outside_root) -> Error `Invalid_path
+  | Error (R.Refused ((R.Enter_failed | R.Unresolved | R.Root_moved) as refusal)) ->
+    Error (`Unreadable (R.list_refusal_to_string refusal))
+  | Error (R.Unreadable detail) -> Error (`Unreadable detail)
+  | Ok listing when not (sandbox_place_shown listing.entered) -> Error `Invalid_path
+  | Ok listing -> Ok (nodes_of_listing ~base ~depth ~max_nodes ~dir listing)
+
+(* The tree and the children of a sandbox Keeper: one level read now, not
+   cached, so a level the guest could not serve is not kept as empty. *)
+let respond_sandbox_level ~state ~name ~base ~source ~depth ~max_nodes ~dir request reqd =
+  match sandbox_keeper ~state name with
+  | None ->
+    json_response ~status:`Not_found request reqd
+      (json_error "The selected workspace is unavailable")
+  | Some (config, meta) ->
+    (match sandbox_children ~config ~meta ~base ~depth ~max_nodes dir with
+     | Ok nodes ->
+       Http.Response.json_value ~status:`OK
+         ~extra_headers:(("X-Workspace-Base-Path", sanitize_header_value base)
+                         :: source_header source)
+         ~request (`List nodes) reqd
+     | Error `Invalid_path ->
+       json_response ~status:`Bad_request request reqd (json_error "Invalid path")
+     | Error (`Unreadable detail) ->
+       respond_sandbox_unreadable ~site:"sandbox_children" ~path:dir request reqd detail)
+
+(* A file of a sandbox Keeper, read where its tree is. One byte past the
+   limit is read so a file at the limit is told from a larger one. The file
+   the open reached is checked as the host checks a resolved path. *)
+let respond_sandbox_file ~state ~name ~base ~source file request reqd =
+  let module R = Keeper_sandbox_tree_read in
+  let module B = Keeper_sandbox_read_backend in
+  match sandbox_keeper ~state name with
+  | None ->
+    json_response ~status:`Not_found request reqd
+      (json_error "The selected workspace is unavailable")
+  | Some (config, meta) ->
+    let unreadable detail =
+      respond_sandbox_unreadable ~site:"sandbox_file" ~path:file.lexical_path request reqd detail
+    in
+    (match
+       R.read_prefix ~config ~meta ~host_path:file.lexical_path
+         ~max_bytes:(workspace_file_read_max_bytes + 1)
+         ~timeout_sec:(sandbox_read_timeout_sec ()) ()
+     with
+     | Ok opened when not (sandbox_place_shown opened.opened) ->
+       json_response ~status:`Bad_request request reqd (json_error "Invalid path")
+     | Ok opened when String.length opened.content > workspace_file_read_max_bytes ->
+       json_response ~status:`Payload_too_large request reqd (json_error "File too large")
+     | Ok opened ->
+       let revision = workspace_file_revision ~base file opened.content in
+       json_response_with_source ~status:`OK ~source request reqd
+         (`Assoc [ ("ok", `Bool true); ("content", `String opened.content)
+                 ; ("revision", `String revision) ])
+     | Error (R.Refused (B.Path_missing | B.Not_a_regular_file)) ->
+       json_response ~status:`Not_found request reqd (json_error "File not found")
+     | Error (R.Refused B.Outside_root) ->
+       json_response ~status:`Bad_request request reqd (json_error "Invalid path")
+     | Error (R.Refused ((B.Open_failed | B.Opened_file_unresolved | B.Root_moved) as refusal)) ->
+       unreadable
+         (B.read_error_to_string
+            (B.read_error_of_refusal
+               ~profile_label:(Keeper_types_profile.sandbox_profile_to_string meta.sandbox_profile)
+               ~visible_path:file.lexical_path refusal))
+     | Error (R.Unreadable detail) -> unreadable detail)
 
 (* --- Git helpers --- *)
 
@@ -1339,6 +1508,11 @@ module For_testing_log = struct
   let git_log_row_of_line = git_log_row_of_line
 end
 
+module For_testing_sandbox = struct
+  let nodes_of_listing = nodes_of_listing
+  let sandbox_place_shown = sandbox_place_shown
+end
+
 module For_testing_diff = struct
   let valid_commit_hash = valid_commit_hash
 
@@ -1356,6 +1530,14 @@ let handle_workspace_tree_get
     (reqd : Http_reqd.t) =
   let uri = Uri.of_string request.target in
   let base, source = resolve_workspace_base ~state ~uri in
+  match source with
+  | `Sandbox name ->
+    (* The top level only: every directory below is a [children] request
+       away, and each level read in the sandbox is one command there. *)
+    let max_nodes = tree_node_limit_of_query (Uri.get_query_param uri "limit") in
+    respond_sandbox_level ~state ~name ~base ~source ~depth:0 ~max_nodes ~dir:base request reqd
+  | (`Project | `Repository _ | `RepositoryMissing _ | `RepositoryUnknown _
+    | `Playground _ | `PlaygroundMissing _ | `KeeperUnknown _) as source ->
   let depth =
     match Uri.get_query_param uri "depth" with
     | Some d ->
@@ -1414,6 +1596,7 @@ let handle_workspace_files_get
   | `PlaygroundMissing _ | `KeeperUnknown _ ->
       json_response ~status:`Not_found request reqd
         (json_error "The selected workspace is unavailable")
+  | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
   | `Project | `Repository _ | `Playground _ ->
       match Uri.get_query_param uri "path" with
       | None ->
@@ -1456,6 +1639,7 @@ let handle_git_branches_get
   | `PlaygroundMissing _ | `KeeperUnknown _ ->
       json_response ~status:`Not_found request reqd
         (json_error "The selected workspace is unavailable")
+  | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
   | `Project | `Repository _ | `Playground _ ->
       match Uri.get_query_param uri "path" with
       | None ->
@@ -1494,6 +1678,7 @@ let handle_git_worktrees_get
   | `PlaygroundMissing _ | `KeeperUnknown _ ->
       json_response ~status:`Not_found request reqd
         (json_error "The selected workspace is unavailable")
+  | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
   | `Project | `Repository _ | `Playground _ ->
       match Uri.get_query_param uri "path" with
       | None ->
@@ -1536,6 +1721,7 @@ let handle_workspace_search_get
   | `PlaygroundMissing _ | `KeeperUnknown _ ->
       json_response ~status:`Not_found request reqd
         (json_error "The selected workspace is unavailable")
+  | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
   | `Project | `Repository _ | `Playground _ ->
       let ignore_case =
         match Uri.get_query_param uri "ignore_case" with
@@ -1612,7 +1798,7 @@ let handle_git_status_get
              ; ("repository_id", `String id)
              ])
     | `RepositoryMissing _ | `RepositoryUnknown _
-    | `Playground _ | `PlaygroundMissing _ | `KeeperUnknown _ ->
+    | `Playground _ | `PlaygroundMissing _ | `KeeperUnknown _ | `Sandbox _ ->
         None
   in
   match scope with
@@ -1652,7 +1838,7 @@ let handle_workspace_children_get
   | `PlaygroundMissing _ | `KeeperUnknown _ ->
     json_response ~status:`Not_found request reqd
       (json_error "The selected workspace is unavailable")
-  | `Project | `Repository _ | `Playground _ ->
+  | (`Project | `Repository _ | `Playground _ | `Sandbox _) as source ->
   match Uri.get_query_param uri "path" with
   | None ->
     json_response ~status:`Bad_request request reqd
@@ -1680,6 +1866,11 @@ let handle_workspace_children_get
          |> List.filter (fun s -> not (String.equal s ""))
          |> List.length
        in
+       match source with
+       | `Sandbox name ->
+         respond_sandbox_level ~state ~name ~base ~source ~depth:child_depth ~max_nodes
+           ~dir:file.lexical_path request reqd
+       | (`Project | `Repository _ | `Playground _) as source ->
        let cache_key =
          Printf.sprintf "workspace:children:%s:%s:%d:%d"
            base file.lexical_path child_depth max_nodes
@@ -1719,7 +1910,7 @@ let handle_workspace_file_get
   | `PlaygroundMissing _ | `KeeperUnknown _ ->
     json_response ~status:`Not_found request reqd
       (json_error "The selected workspace is unavailable")
-  | `Project | `Repository _ | `Playground _ ->
+  | (`Project | `Repository _ | `Playground _ | `Sandbox _) as source ->
   match Uri.get_query_param uri "path" with
   | None -> json_response ~status:`Bad_request request reqd (json_error "Missing path parameter")
   | Some p ->
@@ -1730,6 +1921,9 @@ let handle_workspace_file_get
           a caller probe which paths are secret or exist. *)
        json_response ~status:`Bad_request request reqd (json_error "Invalid path")
      | Ok file ->
+       match source with
+       | `Sandbox name -> respond_sandbox_file ~state ~name ~base ~source file request reqd
+       | (`Project | `Repository _ | `Playground _) as source ->
        (match load_workspace_file_content file with
         | Ok content ->
           let revision = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
@@ -1785,6 +1979,11 @@ let handle_workspace_file_post
               match source with
               | `RepositoryMissing _ | `RepositoryUnknown _ | `PlaygroundMissing _ | `KeeperUnknown _ ->
                 refuse `Not_found Server_refusal.Code.(Workspace Workspace_unavailable) "The selected workspace is unavailable"
+              | `Sandbox name ->
+                (* Writing the host playground would put the file where the
+                   Keeper never reads it. *)
+                refuse `Not_implemented Server_refusal.Code.(Workspace Workspace_tree_in_sandbox)
+                  (Printf.sprintf "Keeper %s keeps its tree in its sandbox; ask the Keeper to change the file" name)
               | `Project | `Repository _ | `Playground _ ->
                 (match save_workspace_file
                   ~publication_recovery:(Mcp_server.publication_recovery_availability_provider state)
@@ -1840,6 +2039,7 @@ let handle_git_blame_get
   | `PlaygroundMissing _ | `KeeperUnknown _ ->
     json_response ~status:`Not_found request reqd
       (json_error "The selected workspace is unavailable")
+  | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
   | `Project | `Repository _ | `Playground _ ->
   let file_path =
     match Uri.get_query_param uri "path" with
@@ -1894,6 +2094,7 @@ let handle_git_log_get
   | `PlaygroundMissing _ | `KeeperUnknown _ ->
     json_response ~status:`Not_found request reqd
       (json_error "The selected workspace is unavailable")
+  | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
   | `Project | `Repository _ | `Playground _ ->
   let limit =
     match
@@ -1962,6 +2163,7 @@ let handle_git_diff_get
   | `PlaygroundMissing _ | `KeeperUnknown _ ->
     json_response ~status:`Not_found request reqd
       (json_error "The selected workspace is unavailable")
+  | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
   | `Project | `Repository _ | `Playground _ ->
   let file_path =
     match Uri.get_query_param uri "path" with

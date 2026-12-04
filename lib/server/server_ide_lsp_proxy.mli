@@ -32,13 +32,7 @@ module For_testing : sig
       reason, never a silent fallback to the project root. *)
   val anchor_authority_of_source :
     scope:Server_ide_scope.ide_scope option ->
-    [ `Project
-    | `Repository of string
-    | `RepositoryMissing of string
-    | `RepositoryUnknown of string
-    | `Playground of string
-    | `PlaygroundMissing of string
-    | `KeeperUnknown of string ] ->
+    Server_routes_http_routes_workspace.source ->
     (anchor_authority, Server_ide_scope.ide_error) result
 
   (** The document root after [initialize] with these params. A declared

@@ -26,6 +26,7 @@ module Code : sig
     | Workspace_file_save_unavailable
     | Workspace_file_save_uncertain
     | Workspace_file_save_failed
+    | Workspace_tree_in_sandbox
 
   type artifact =
     | Invalid_artifact_request

@@ -31,6 +31,7 @@ import {
   uncheckedHitlStatusLabel,
   type HitlSourceState,
 } from './shell-state'
+import { VerificationMeta } from './verification-meta'
 
 interface ShellQueueSummary {
   readonly keepers: number | null
@@ -515,7 +516,7 @@ export function QueueContextOverlayBody(): VNode {
                           <strong>${v.title}</strong>
                           <span class="mono ap-muted">${v.taskId}</span>
                         </div>
-                        ${v.worker && html`<div class="ap-qpeek-card-meta mono">by=${v.worker}</div>`}
+                        <${VerificationMeta} item=${v} />
                       </li>
                     `)}
                   </ul>

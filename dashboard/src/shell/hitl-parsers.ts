@@ -11,6 +11,9 @@ import {
   decodeKeeperAsksWire,
   decodeToolApprovalsWire,
 } from '../api/hitl-decoders'
+import { earliestFirst } from '../lib/earliest-first'
+import { readInstantMs } from '../lib/format-time'
+import { decodeReviewObservation } from '../lib/review-observation'
 import { decodeVerificationCoverage } from '../lib/verification-coverage'
 import type {
   PendingApprovalItem,
@@ -129,8 +132,11 @@ export function parsePendingVerificationsPayload(
       taskId,
       title: asNonEmptyString(row.task_title) ?? asNonEmptyString(row.title) ?? taskId,
       worker: asNonEmptyString(row.submitted_by) ?? asNonEmptyString(row.worker) ?? asNonEmptyString(row.producer),
+      waitingSinceMs: readInstantMs(typeof row.created_at === 'string' ? row.created_at : null),
+      review: decodeReviewObservation(row.review_observation),
       workspaceId,
     })
   }
-  return items
+  // Longest wait first: the overlay shows the head of this list.
+  return earliestFirst(items, (item) => item.waitingSinceMs)
 }

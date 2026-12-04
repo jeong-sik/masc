@@ -41,7 +41,7 @@ Use `enabled:false` to revoke. The private action `project_keepers` takes a proj
 
 In the Dashboard, drag across bars on the guitar track in **Arrangement**. With the track timeline focused, the arrow keys move by a bar and Shift+Arrow extends the selection. Right-click the selection or press Enter to open **Keeper에게 구간 편곡 요청**. Enter the invited Keeper’s name and the musical direction. The selected part, the exact tick range and the saved revision travel with the request.
 
-When the proposal arrives, **원곡 구간 듣기** loops the original selection and **베이스와 듣기** loops it with the proposed part. **곡에 적용** saves a new part and refreshes the open editor. **요청 버리기** discards the proposal. Reopening the panel restores the project’s requests. If delivery was interrupted, **Keeper에게 다시 전달** reuses the original chat operation. If the song has since been edited, select the range on its current revision and send a new request.
+When the proposal arrives, **원곡 구간 듣기** loops the original selection and **제안 포함 듣기** loops it with the proposed part. **곡에 적용** saves a new part and refreshes the open editor. **요청 버리기** discards the proposal. Reopening the panel restores the project’s requests. If delivery was interrupted, **Keeper에게 다시 전달** reuses the original chat operation. If the song has since been edited, select the range on its current revision and send a new request.
 
 For example, ask the invited Keeper, “기타 트랙 첫 마디를 읽고 점8분음표를 써서 새 베이스 파트를 만들어줘.” It can use the following tools:
 

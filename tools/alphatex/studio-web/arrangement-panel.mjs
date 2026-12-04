@@ -22,7 +22,7 @@ export function arrangementPanel(panel, port, studio) {
   const states = { requested: '응답 대기', proposed: '제안 도착', applying: '적용 확인 중', applied: '적용됨', discarded: '버림' }
   let song, part, selection, dirty, editorBusy, working = false
   let record = null, next = null, retryRequest, timer, session = 0, reading
-  let listening = null, deliveryState
+  let listening = null, playbackVersion = 0, deliveryState
   const options = new Map()
   const ids = row => ({ project_id: row.project_id, request_id: row.request_id })
   function status(text) { el.status.textContent = text }
@@ -91,9 +91,13 @@ export function arrangementPanel(panel, port, studio) {
     option.textContent = row.keeper + ' · ' + states[row.state] + ' · ' + row.instruction
   }
   function show(row) {
+    if (listening && (!row || row.request_id !== record?.request_id || row.project_id !== record?.project_id ||
+        row.expected_revision !== song?.revision || row.state !== 'proposed')) studio.stopAudition()
     record = row
-    menu(row)
-    el.history.value = row.request_id
+    if (row) {
+      menu(row)
+      el.history.value = row.request_id
+    }
     controls()
   }
   // Only watch the selected outstanding request while its panel is on screen.
@@ -110,8 +114,10 @@ export function arrangementPanel(panel, port, studio) {
     reading = read
     const project_id = song.id, epoch = session
     const live = () => current(epoch) && !read.signal.aborted
+    let detailRead = false
     try {
       let request_id = el.history.value
+      const selectedOption = options.get(request_id)
       if (!detailOnly) {
         const page = await port.action('list_arrangements', { project_id, offset: append ? next : 0 }, read.signal)
         if (!live()) return
@@ -121,12 +127,19 @@ export function arrangementPanel(panel, port, studio) {
         }
         page.items.forEach(menu)
         next = page.next_offset
-        if (!options.has(request_id)) request_id = el.history.options[0]?.value
+        if (selectedOption && !options.has(request_id)) {
+          // A fresh first page may omit the selected request from a later page.
+          options.set(request_id, selectedOption)
+          el.history.append(selectedOption)
+        }
+        if (!request_id) request_id = el.history.options[0]?.value
+        if (request_id) el.history.value = request_id
       }
       if (request_id) {
         const row = await port.action('get_arrangement', { project_id, request_id }, read.signal)
         if (!live()) return
         show(row)
+        detailRead = true
         if (row.state === 'requested' && port.delivery) {
           const state = await port.delivery(row, read.signal)
           if (!live()) return
@@ -140,13 +153,13 @@ export function arrangementPanel(panel, port, studio) {
           deliveryState = { id: request_id, state }
           controls()
         }
-      } else {
-        record = null
-        controls()
-      }
+      } else show(null)
       watch()
     } catch (error) {
-      if (live()) status(error.message)
+      if (live()) {
+        if (!detailRead) show(null)
+        status(error.message)
+      }
     }
   }
   async function work(fn) {
@@ -195,7 +208,7 @@ export function arrangementPanel(panel, port, studio) {
       }
     })
   }
-  el.history.onchange = () => { studio.stopAudition(); record = null; controls(); void load(false, true) }
+  el.history.onchange = () => { show(null); void load(false, true) }
   el.refresh.onclick = () => void load()
   el.more.onclick = () => void load(true)
   for (const [key, proposed] of [['original', false], ['take', true]]) {
@@ -203,11 +216,13 @@ export function arrangementPanel(panel, port, studio) {
       const row = record, epoch = session
       status('')
       const playback = studio.audition(row, proposed)
+      const version = ++playbackVersion
+      const selected = () => version === playbackVersion && current(epoch) && record?.request_id === row.request_id
       listening = key
       controls()
       void playback.then(playing => {
-        if (playing && current(epoch) && record?.request_id === row.request_id) { listening = key; controls() }
-      }).catch(e => { if (current(epoch) && record?.request_id === row.request_id) { listening = null; controls(); status(e.message) } })
+        if (playing && selected()) { listening = key; controls() }
+      }).catch(e => { if (selected()) { listening = null; controls(); status(e.message) } })
     }
   }
   el.stop.onclick = studio.stopAudition
@@ -248,10 +263,11 @@ export function arrangementPanel(panel, port, studio) {
       selection = nextRange
       dirty = unsaved
       editorBusy = busy
+      if (listening && (dirty || record?.expected_revision !== song?.revision)) studio.stopAudition()
       panel.hidden = !nextSong
       controls()
     },
-    listening(mode) { listening = mode; controls() },
+    listening(mode) { ++playbackVersion; listening = mode; controls() },
     open() { panel.open = true; instruction.focus() },
     close() { clear(); document.removeEventListener('visibilitychange', visible) },
   }

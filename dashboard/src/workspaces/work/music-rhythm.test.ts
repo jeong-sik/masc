@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 // @ts-expect-error The Music Studio add-on ships as browser ES modules.
 import { mountStudio } from '../../../../tools/alphatex/studio-web/studio.mjs'
+// @ts-expect-error The panel is shipped in the same browser add-on.
+import { arrangementPanel } from '../../../../tools/alphatex/studio-web/arrangement-panel.mjs'
 
 const source = {
   id: 'riff', title: 'Riff', revision: 'r1', kind: 'midi', ppq: 480, ticks: 1920,
@@ -481,4 +483,60 @@ it.each(['requested', 'proposed'])('rereads the take when the Keeper turn ends d
     expect(detail.textContent).not.toContain('제안 없이')
   }
   expect(delivery).toHaveBeenCalled()
+})
+
+it('keeps an auditioned later-page request selected across refresh and stops audio on settlement or a failed exact read', async () => {
+  const panel = document.createElement('details')
+  document.body.append(panel)
+  const select = () => panel.querySelector('select')!
+  const button = (key: string) => panel.querySelector<HTMLButtonElement>('[data-k=' + key + ']')!
+  let state = 'proposed', failRead = false
+  const row = (id: string) => ({ project_id: source.id, expected_revision: source.revision, request_id: id,
+    part_id: 'track', keeper: 'music-sensei', start_tick: 0, end_tick: 1920, instruction: id, state })
+  const action = vi.fn(async (kind: string, args: { offset?: number, request_id?: string }) => {
+    if (kind === 'list_arrangements') return { items: [row(args.offset ? 'older' : 'recent')], next_offset: args.offset ? null : 1 }
+    if (failRead) throw new Error('읽기 실패')
+    return row(args.request_id!)
+  })
+  let finish!: (playing: boolean) => void
+  const audition = () => new Promise<boolean>(resolve => { finish = resolve })
+  const stopAudition = vi.fn(() => view.listening(null))
+  const view = arrangementPanel(panel, { action }, { active: () => true, stopAudition, rangeLabel: () => '1마디', audition })
+  close = () => view.close()
+  view.update(source, source.tracks[0], { firstBar: 1, lastBar: 1 }, false, false)
+  panel.open = true
+  panel.dispatchEvent(new Event('toggle'))
+  await vi.waitFor(() => expect(select().value).toBe('recent'))
+  button('more').click()
+  await vi.waitFor(() => expect(select().options.length).toBe(2))
+  select().value = 'older'
+  select().dispatchEvent(new Event('change'))
+  await vi.waitFor(() => expect(button('detail').textContent).toContain('older'))
+  button('take').click()
+  stopAudition.mockClear()
+  action.mockClear()
+  button('refresh').click()
+  await vi.waitFor(() => expect(action).toHaveBeenCalledWith('get_arrangement', { project_id: source.id, request_id: 'older' }, expect.anything()))
+  expect(select().value).toBe('older')
+  expect(button('take').getAttribute('aria-pressed')).toBe('true')
+  expect(stopAudition).not.toHaveBeenCalled()
+
+  state = 'discarded'
+  button('refresh').click()
+  await vi.waitFor(() => expect(button('detail').textContent).toContain('버림'))
+  expect(stopAudition).toHaveBeenCalledOnce()
+  finish(true)
+  await Promise.resolve()
+  expect(button('take').getAttribute('aria-pressed')).toBe('false')
+
+  state = 'proposed'
+  button('refresh').click()
+  await vi.waitFor(() => expect(button('detail').textContent).toContain('제안 도착'))
+  button('original').click()
+  failRead = true
+  button('refresh').click()
+  await vi.waitFor(() => expect(button('status').textContent).toBe('읽기 실패'))
+  expect(stopAudition).toHaveBeenCalledTimes(2)
+  expect(button('review').hidden).toBe(true)
+  expect(select().value).toBe('older')
 })

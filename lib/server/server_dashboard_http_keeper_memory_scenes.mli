@@ -1,7 +1,8 @@
 (** The selected Keeper's chapel or eclipse, painted from its current ordinary
     memories by its authorized image runtime. An unpinned request observes
     the server clock; a moment query pins that millisecond across calls.
-    Each read revalidates the memory, wardrobe, and generator. *)
+    An empty memory returns an empty scene. With memories, every read and
+    generation requires an eligible image generator for this Keeper. *)
 type target
 val route : string -> target option
 val keeper : target -> string

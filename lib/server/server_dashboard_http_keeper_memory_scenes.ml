@@ -65,7 +65,7 @@ type source =
   ; source_revision : string
   ; claim : string
   ; equipment : Keeper_portrait_look.equipment
-  ; generator : string list option
+  ; generator : string list
   }
 
 (* Memory and runtime configuration use atomic replacements; the Candle ledger
@@ -94,12 +94,14 @@ let prepare_person_config ~base_path ~keeper (authz : Authz_state.t) =
 
 let generator_identity ~person_config ~keeper (authz : Authz_state.t) =
   match Authz_keeper_state.engine_owner authz.keepers keeper with
-  | None -> Ok None
-  | Some Operator -> Ok (Renderer.operator_image_identity ())
+  | None -> Error (Shared.Scene_generator_unavailable `Operator)
+  | Some Operator -> Renderer.operator_image_identity ()
+    |> Option.to_result ~none:(Shared.Scene_generator_unavailable `Operator)
   | Some (Person (owner, keeper_id)) ->
     let* config = person_config () in
-    Ok (Option.bind config (fun config ->
-      Server_setup_account_login.person_image_identity ~config ~state:authz ~owner ~keeper_id))
+    Option.bind config (fun config ->
+      Server_setup_account_login.person_image_identity ~config ~state:authz ~owner ~keeper_id)
+    |> Option.to_result ~none:(Shared.Scene_generator_unavailable `Person)
 
 let current ?(read_equipment = Candle_equipment.read_persisted ~now:Time_compat.now)
     ?(read_memories = Current.read_for_keepers_dir) ~config ~reauthorize ~moment target =
@@ -120,11 +122,14 @@ let current ?(read_equipment = Candle_equipment.read_persisted ~now:Time_compat.
     | Some snapshot -> use authz snapshot
   in
   with_memories @@ fun authz _ ->
+    let* person_config = prepare_person_config ~base_path ~keeper:target.keeper authz in
+    let* _, authz = admit () in
+    let* _ = generator_identity ~person_config ~keeper:target.keeper authz in
     let* equipment_unchanged = guard_file ~unavailable:Shared.Scene_equipment_unavailable
       (Candle_ledger.path ~base_path) in
     let* equipment = read_equipment ~base_path ~keeper:target.keeper
       |> Result.map_error (fun _ -> Shared.Scene_equipment_unavailable) in
-    let* person_config = prepare_person_config ~base_path ~keeper:target.keeper authz in
+    let* _ = admit () in
     with_memories @@ fun authz snapshot ->
       let* () = equipment_unchanged () in
       let* generator = generator_identity ~person_config ~keeper:target.keeper authz in
@@ -134,7 +139,7 @@ let current ?(read_equipment = Candle_equipment.read_persisted ~now:Time_compat.
       let scene_claims = strings claims in
       let canonical = `List [`String "keeper-memory-scenes/v1"; `String target.keeper;
         `String (Scene.to_string target.scene); scene_claims; Keeper_portrait_equipment.to_json equipment;
-        Option.fold ~none:`Null ~some:strings generator] in
+        strings generator] in
       let digest json = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string json))) in
       let source_revision = digest canonical in
       let revision = digest (`List [`String "keeper-memory-moment/v1"; `String source_revision;
@@ -216,7 +221,7 @@ let handle_post ?(now = Time_compat.now) ?render ~reauthorize state reqd target 
           with_store reqd ~base_path:config.base_path target revision (fun store version_id ->
             let configured ~authority ~base_path ~keeper ~reserve_dispatch ~read_claim () =
               let check_inputs id equipment =
-                if source.generator = Some id && equipment = source.equipment then Ok ()
+                if source.generator = id && equipment = source.equipment then Ok ()
                 else Error Shared.Scene_changed in
               Renderer.render_postcard ~scene:target.scene ~check_inputs ?net:state.Mcp_server.net
                 ?clock:state.clock ~authority ~base_path ~keeper ~reserve_dispatch ~read_claim () in
@@ -224,7 +229,7 @@ let handle_post ?(now = Time_compat.now) ?render ~reauthorize state reqd target 
             let completed = function
               | Ok _ -> descriptor ~now ~moment reqd "ready" source
               | Error e -> Shared.store_error reqd e in
-            Shared.generate ~render:(Option.value render ~default:configured) ~reauthorize
+            Shared.generate ~kind:`Scene ~render:(Option.value render ~default:configured) ~reauthorize
               ~base_path:config.base_path ~keeper:target.keeper ~source_id:revision
               ~current ~completed reqd store version_id))
       | Ok _ -> Shared.error reqd `Bad_request "invalid_revision"

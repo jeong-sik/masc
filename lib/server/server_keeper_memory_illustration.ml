@@ -27,6 +27,7 @@ type claim_refusal =
   | Current_memory_refused of Renderer.postcard_memory_error
   | Scene_changed
   | Scene_equipment_unavailable
+  | Scene_generator_unavailable of [ `Operator | `Person ]
 
 type reauthorize = unit ->
   (Auth_gate.authenticated * Authz_state.t, Auth.keeper_access_refusal) result
@@ -120,9 +121,14 @@ let with_authorized reqd reauthorize use =
   | Error reason -> Auth.respond_keeper_access_refusal reqd reason
   | Ok (caller, state) -> use caller state
 
+let generator_unavailable reqd = function
+  | `Operator -> error reqd `Service_unavailable "generator_unavailable"
+  | `Person -> error reqd `Service_unavailable "personal_generator_unavailable"
+
 let source_error reqd = function
   | Keeper_access_refused reason -> Auth.respond_keeper_access_refusal reqd reason
   | Current_memory_refused reason -> memory_error reqd reason
+  | Scene_generator_unavailable owner -> generator_unavailable reqd owner
   | Scene_changed -> error reqd `Conflict "scene_changed"
   | Scene_equipment_unavailable -> error reqd `Service_unavailable "equipment_unavailable"
 
@@ -131,7 +137,7 @@ let with_source reqd current use =
   | Error reason -> source_error reqd reason
   | Ok value -> use value
 
-let generate ~render ~reauthorize ~base_path ~keeper ~source_id ~current ~completed reqd store version_id =
+let generate ~kind ~render ~reauthorize ~base_path ~keeper ~source_id ~current ~completed reqd store version_id =
   let reservation = ref None in
   let reserve_dispatch () =
     match Store.reserve store ~version_id with
@@ -165,19 +171,26 @@ let generate ~render ~reauthorize ~base_path ~keeper ~source_id ~current ~comple
   in
   let read_claim = checked_fact in
   let with_checked_fact use = with_source reqd checked_fact (fun _ -> use ()) in
+  let unavailable_before_dispatch owner =
+    match kind with
+    | `Postcard -> release_then (fun () -> generator_unavailable reqd owner)
+    | `Scene ->
+      let released = release_before_dispatch () in
+      with_checked_fact (fun () ->
+        match released with
+        | Error reason -> store_error reqd reason
+        | Ok () -> error reqd `Service_unavailable "generator_temporarily_unavailable")
+  in
   let draw caller authz =
     match
       render_for_owner ~render ~base_path ~keeper ~reserve_dispatch ~read_claim
         caller authz
     with
     | Error Not_permitted -> error reqd `Forbidden "generation_not_permitted"
-    | Error Personal_generator_unavailable ->
-      release_then (fun () -> error reqd `Service_unavailable "personal_generator_unavailable")
+    | Error Personal_generator_unavailable -> unavailable_before_dispatch `Person
     | Error Provider_account_busy -> error reqd `Conflict "provider_account_busy"
-    | Error (Render_failed Renderer.Generator_unavailable) ->
-      release_then (fun () -> error reqd `Service_unavailable "generator_unavailable")
-    | Error (Render_failed Renderer.Provider_not_dispatched) ->
-      release_then (fun () -> error reqd `Service_unavailable "generator_unavailable")
+    | Error (Render_failed (Renderer.Generator_unavailable | Renderer.Provider_not_dispatched)) ->
+      unavailable_before_dispatch `Operator
     | Error (Render_failed Renderer.Equipment_unavailable) -> error reqd `Service_unavailable "equipment_unavailable"
     | Error (Render_failed Renderer.Generation_failed) -> outcome_unknown reqd
     | Error (Render_failed Renderer.Invalid_image) -> error reqd `Bad_gateway "invalid_generated_image"
@@ -185,7 +198,7 @@ let generate ~render ~reauthorize ~base_path ~keeper ~source_id ~current ~comple
       ignore (release_before_dispatch () : (unit, Store.error) result);
       source_error reqd reason
     | Error (Render_failed (Renderer.Memory_read_refused
-                       ((Current_memory_refused _ | Scene_changed | Scene_equipment_unavailable) as reason))) ->
+                       ((Current_memory_refused _ | Scene_changed | Scene_equipment_unavailable | Scene_generator_unavailable _) as reason))) ->
       release_then (fun () -> source_error reqd reason)
     | Error (Render_failed (Renderer.Dispatch_refused Renderer.Edition_already_completed)) ->
       let gallery = Store.list store in

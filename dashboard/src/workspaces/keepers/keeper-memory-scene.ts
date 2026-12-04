@@ -25,7 +25,7 @@ const decodeScene = Schema.decodeUnknownSync(Schema.Union(
 type View =
   | { kind: 'loading' | 'empty' | 'drawing' | 'unknown' }
   | { kind: 'ready'; painting: Painting }
-  | { kind: 'error'; message: string }
+  | { kind: 'unavailable' | 'error'; message: string }
 
 function failure(error: ApiError): View {
   const reason = error.code ?? error.message
@@ -35,7 +35,9 @@ function failure(error: ApiError): View {
   switch (reason) {
     case 'generator_unavailable':
     case 'personal_generator_unavailable':
-      return { kind: 'error', message: '이 Keeper가 사용할 수 있는 이미지 생성 모델이 없습니다.' }
+      return { kind: 'unavailable', message: '이 Keeper가 사용할 수 있는 이미지 생성 모델이 없습니다.' }
+    case 'generator_temporarily_unavailable':
+      return { kind: 'error', message: '이미지 생성 모델이 잠시 요청을 받을 수 없습니다.' }
     case 'provider_account_busy':
       return { kind: 'error', message: '이미지 생성 계정이 사용 중입니다.' }
     case 'invalid_generated_image':
@@ -100,7 +102,7 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
     let rolloverAt = Infinity
     let currentRevision: string | null = null
     let painting: Painting | null = null
-    let attempted: string | null = null
+    let attempt: { revision: string; state: 'posted' | 'uncertain' } | null = null
     // The last error, unknown or empty view a settled result showed. Hiding the
     // tab replaces it with loading; a same-edition miss on return shows it again.
     let settledView: View | null = null
@@ -114,12 +116,22 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
     function showPainting(frame: Frame) {
       painting = frame
       settledView = null
+      if (attempt?.state === 'uncertain') attempt = { ...attempt, state: 'posted' }
       recoveringRetiredMoment = false
       waitingForPainting = loadedRevision !== frame.revision
       setView({ kind: 'ready', painting })
       if (!waitingForPainting) paintingSettled()
     }
     function clearPainting(view: View) {
+      if (view.kind === 'empty' || view.kind === 'unavailable') {
+        pendingRead?.abort()
+        pendingRead = null
+        clearTimeout(checkTimer)
+        clearTimeout(rolloverTimer)
+        rolloverAt = Infinity
+        moment = currentRevision = attempt = null
+        recoveringRetiredMoment = reanchoringAtBoundary = false
+      }
       painting = null
       loadedRevision = null
       settledView = view.kind === 'loading' ? null : view
@@ -155,7 +167,7 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
       void refresh(true)
     }
     async function draw(frame: Frame) {
-      attempted = frame.revision
+      attempt = { revision: frame.revision, state: 'posted' }
       const controller = new AbortController()
       pendingDraw = controller
       displayDrawing()
@@ -164,24 +176,29 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
       })
       if (!current() || controller.signal.aborted || currentRevision !== frame.revision) return
       pendingDraw = null
+      if (result.ok && result.value.state === 'ready' && result.value.revision === frame.revision
+        && result.value.moment === frame.moment && result.value.source_revision === frame.source_revision) {
+        if (!document.hidden) showPainting(result.value)
+        return
+      }
+      if (result.ok || result.error.kind === 'network' || result.error.kind === 'timeout'
+        || result.error.kind === 'decode') {
+        // A lost body or a receipt for a different frame leaves this draw unconfirmed.
+        attempt = { revision: frame.revision, state: 'uncertain' }
+        void refresh()
+        return
+      }
       // A hidden tab keeps the attempt: the pinned read on return settles the
       // outcome, and a same-edition miss then waits for the viewer's Retry.
       if (document.hidden) return
-      if (result.ok && result.value.state === 'ready' && result.value.revision === frame.revision
-        && result.value.moment === frame.moment && result.value.source_revision === frame.source_revision) {
-        showPainting(result.value)
-      } else if (result.ok) {
-        clearPainting({ kind: 'error', message: '요청한 기억 장면의 판본을 확인할 수 없습니다.' })
-      } else {
-        const reason = result.error.code ?? result.error.message
-        if (reason === 'scene_moment_retired') recoverRetiredMoment()
-        else if (reason === 'scene_changed') {
-          clearPainting({ kind: 'loading' })
-          void refresh()
-        } else if (reason === 'generation_in_progress') later()
-        else if (reason === 'generation_outcome_unknown') clearPainting({ kind: 'unknown' })
-        else clearPainting(failure(result.error))
-      }
+      const reason = result.error.code ?? result.error.message
+      if (reason === 'scene_moment_retired') recoverRetiredMoment()
+      else if (reason === 'scene_changed') {
+        clearPainting({ kind: 'loading' })
+        void refresh()
+      } else if (reason === 'generation_in_progress') later()
+      else if (reason === 'generation_outcome_unknown') clearPainting({ kind: 'unknown' })
+      else clearPainting(failure(result.error))
     }
     async function refresh(newMoment = false) {
       if (!current() || document.hidden) return
@@ -214,9 +231,6 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
       if (metadata.state === 'empty') {
         pendingDraw?.abort()
         pendingDraw = null
-        clearTimeout(rolloverTimer)
-        rolloverAt = Infinity
-        moment = currentRevision = attempted = null
         clearPainting({ kind: 'empty' })
         return
       }
@@ -246,7 +260,7 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
         pendingDraw = null
         currentRevision = metadata.revision
         failedImage.current = null
-        attempted = null
+        attempt = null
       }
       switch (metadata.state) {
         case 'ready':
@@ -257,7 +271,8 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
           }
           break
         case 'missing':
-          if (attempted !== metadata.revision) void draw(metadata)
+          if (attempt?.revision !== metadata.revision) void draw(metadata)
+          else if (attempt.state === 'uncertain') clearPainting({ kind: 'unknown' })
           else if (!pendingDraw && waitingForPainting) {
             clearPainting({ kind: 'error', message: '현재 시점의 그림을 확인할 수 없습니다.' })
           } else if (!pendingDraw && settledView !== null) setView(settledView)
@@ -274,7 +289,7 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
         clearTimeout(rolloverTimer)
         pendingRead?.abort()
         setView({ kind: 'loading' })
-      } else if (performance.now() >= rolloverAt && !pendingDraw) {
+      } else if (performance.now() >= rolloverAt && !pendingDraw && attempt?.state !== 'uncertain') {
         void refresh(true)
       } else {
         scheduleRollover()
@@ -283,7 +298,7 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
     }
     retry.current = () => {
       failedImage.current = null
-      attempted = null
+      if (attempt?.state !== 'uncertain') attempt = null
       if (recoveringRetiredMoment) moment = null
       recoveringRetiredMoment = false
       reanchoringAtBoundary = false
@@ -334,9 +349,10 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
     case 'loading': return html`<p role="status">현재 기억을 확인하는 중…</p>`
     case 'drawing': return html`<p role="status">Keeper의 기억으로 ${label} 장면을 그리는 중…</p>`
     case 'empty': return html`<p role="status">장면에 담을 기억이 아직 없습니다.</p>`
+    case 'unavailable':
     case 'unknown':
     case 'error':
-      return html`<div class="kp-lifecycle-bar"><span role="alert">${view.kind === 'error'
+      return html`<div class="kp-lifecycle-bar"><span role="alert">${'message' in view
         ? view.message : '이미 요청한 그림의 생성 결과를 아직 확인할 수 없습니다.'}</span>
         <button class="btn-ghost" type="button" onClick=${() => retry.current()}>다시 확인</button></div>`
   }

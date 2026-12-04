@@ -607,12 +607,17 @@ let person_image_identity ~config ~(state : Authz_state.t) ~owner ~keeper_id =
   if not (Authz_types.User_id.equal owner runtime.owner && Authz_types.User_id.equal owner account.owner)
   then None
   else
-    let provider_id = Authz_types.Provider_account_id.to_string runtime.provider_account_id in
-    let id = Authz_types.Runtime_id.to_string runtime_id in
-    let* binding = Runtime_account_runtime.binding_of config ~template:(account_template account)
-        ~provider_id ~binding:(Runtime id) |> Result.to_option in
-    let* model = Runtime_schema.model_of_id config binding.model_id in
-    Some [id; provider_id; model.api_name]
+    match account.kind with
+    | Login _ -> None
+    | Key { integration_id; generation = _ } ->
+      let template = Authz_types.Integration_id.to_string integration_id in
+      let* provider = Runtime_schema.provider_of_id config template in
+      if not (Runtime_account_runtime.http_provider_takes_key provider) then None
+      else
+        let* assigned = Runtime_account_runtime.of_person_template config ~template
+            ~provider_account_id:runtime.provider_account_id ~integration_id ~account_home:None
+            ~binding:(Runtime (Authz_types.Runtime_id.to_string runtime_id)) |> Result.to_option in
+        Option.map Keeper_generate_image.target_identity (Keeper_generate_image.private_image_target assigned)
 
 (* The account of the call and the runtime of [binding] on its home (or with
    no CLI home for HTTP provider key accounts). The record that linked the

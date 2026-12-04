@@ -960,32 +960,36 @@ type postcard_authority =
 (* Only the supplied data reaches HTTP image providers. Official clients can
    read the host or start operator-scoped tools under their own authority. *)
 let private_postcard_target = function
-  | Runtime_agent.Runtime_images_endpoint _
-  | Runtime_agent.Derived_sibling_images_endpoint _
-  | Runtime_agent.Derived_sibling_in_turn _ -> true
-  | Runtime_agent.Runtime_in_turn { runtime; _ } ->
+  | Runtime_agent.Derived_sibling_images_endpoint _ | Runtime_agent.Derived_sibling_in_turn _ -> false
+  | Runtime_agent.Runtime_images_endpoint { runtime; _ } | Runtime_agent.Runtime_in_turn { runtime; _ } ->
     match runtime.Runtime_instance.execution with
     | Runtime_execution.Agent_core _ -> true
     | Runtime_execution.Acp _ | Runtime_execution.Claude_code _
     | Runtime_execution.Codex_app_server _ | Runtime_execution.Antigravity_cli _ -> false
 
-let configured_postcard_targets () =
+let private_image_target (runtime : Runtime_instance.t) =
+  Runtime_agent.image_generator_candidates_of ~runtimes:[runtime]
+    ~media:Runtime_schema.empty_media_overrides ~requested_runtime_id:runtime.id ()
+  |> List.find_opt private_postcard_target
+
+let configured_operator_image_target () =
   let runtimes, media = Runtime.runtimes_and_media () in
-  let targets = Runtime_agent.image_generator_candidates_of ~runtimes ~media () in
   match media.Runtime_schema.image_generator with
-  | None -> targets
   | Some id ->
-    List.filter (fun t -> String.equal id (Runtime_agent.image_generator_target_label t)) targets
+    let assigned = List.find_opt (fun (r : Runtime_instance.t) -> String.equal r.id id) runtimes in
+    Option.bind assigned private_image_target
+  | None ->
+    let capable = List.filter (fun runtime -> Runtime_agent.runtime_supports_image_output ~runtime) runtimes in
+    Runtime_agent.image_generator_candidates_of ~runtimes:capable ~media () |> List.find_opt private_postcard_target
 
 let postcard_target ~keeper ~candidates = function
   | Operator ->
-    let targets = match candidates with
-      | Some targets -> targets
-      | None -> configured_postcard_targets ()
+    let target = match candidates with
+      | Some targets -> List.find_opt private_postcard_target targets
+      | None -> configured_operator_image_target ()
     in
-    List.find_opt private_postcard_target targets |> Option.map (fun target ->
-      (* Authorize the binding whose credential will be unsealed. A derived
-         model label is a dispatch destination, not a registered account. *)
+    Option.map (fun target ->
+      (* Authorize the binding whose credential will be unsealed. *)
       let runtime = match target with
         | Runtime_agent.Runtime_images_endpoint {runtime; _}
         | Runtime_agent.Runtime_in_turn {runtime; _} -> runtime
@@ -993,7 +997,7 @@ let postcard_target ~keeper ~candidates = function
         | Runtime_agent.Derived_sibling_in_turn {source_runtime; _} -> source_runtime
       in
       let runtime_id = runtime.Runtime_instance.id in
-      Runtime_account_access.Operator_keeper_turn { keeper_name = keeper; runtime_id }, target)
+      Runtime_account_access.Operator_keeper_turn { keeper_name = keeper; runtime_id }, target) target
   | Personal ((Runtime_account_access.Keeper_turn binding as account), runtime)
     when String.equal binding.runtime_id runtime.Runtime_instance.id ->
     (match Runtime_account_access.person_keeper_of_engine_name keeper with
@@ -1002,14 +1006,7 @@ let postcard_target ~keeper ~candidates = function
             Authz_types.Keeper_id.equal keeper_id binding.keeper_id ->
        (* Only direct image output on the assigned personal HTTP runtime.
           An image sibling or host fallback would spend on another binding. *)
-       Runtime_agent.image_generator_candidates_of ~runtimes:[runtime]
-         ~media:Runtime_schema.empty_media_overrides ~requested_runtime_id:runtime.id ()
-       |> List.find_map (function
-           | (Runtime_agent.Runtime_images_endpoint _ | Runtime_agent.Runtime_in_turn _) as target
-             when private_postcard_target target -> Some (account, target)
-           | Runtime_agent.Runtime_images_endpoint _ | Runtime_agent.Runtime_in_turn _
-           | Runtime_agent.Derived_sibling_images_endpoint _
-           | Runtime_agent.Derived_sibling_in_turn _ -> None)
+       Option.map (fun target -> account, target) (private_image_target runtime)
      | Ok _ | Error _ -> None)
   | Personal ((Runtime_account_access.Keeper_turn _ | Runtime_account_access.Own_account _
               | Runtime_account_access.Operator_call | Runtime_account_access.Operator_keeper_turn _), _) ->
@@ -1026,7 +1023,7 @@ let target_identity target =
     [source_runtime.id; provider_id; model_id]
 
 let operator_image_identity () =
-  configured_postcard_targets () |> List.find_opt private_postcard_target |> Option.map target_identity
+  Option.map target_identity (configured_operator_image_target ())
 
 let render_postcard ?scene ?check_inputs ?candidates ?generate_endpoint ?complete_in_turn ?net ?clock
     ~base_path ~keeper ~authority ~reserve_dispatch ~read_claim () =

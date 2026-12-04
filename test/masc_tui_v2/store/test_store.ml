@@ -11649,6 +11649,20 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   let second_request = Option.get (read_scene reads) in
   Alcotest.(check bool) "an observer notification rechecks the pinned visit" true
     (second_request.generation > manifest.generation && second_request.moment = pinned.moment);
+  List.iter (fun code ->
+    let reason = Msg.Http_error {status = 503; body = Yojson.Safe.to_string (`Assoc ["error", `String code]); api_error = None} in
+    let unavailable, cmds = reply refreshed (Msg.Reply_memory_scene (second_request, Error reason)) in
+    let later = Clock.Mono.after_ms t1 1200 in
+    let _, ticks = Update.step ~now:later unavailable (Msg.Tick {wall_unix = 0.}) in
+    Alcotest.(check bool) "an unavailable generator drops the raster and suspends timed captures" true
+      (shows unavailable = None && not (posts cmds) && read_scene ticks = None);
+    let resumed, reads = Update.step ~now:later unavailable (Msg.Sse_event {epoch = unavailable.epoch;
+      event = Sse_observer_delivery {cursor = None; decoded = Event Runtime_config_changed}}) in
+    let available = Option.get (read_scene reads) in
+    let _, writes = reply resumed (Msg.Reply_memory_scene (available, Ok (Wire_wardrobe.Scene_missing edition))) in
+    Alcotest.(check bool) "restoring the painter captures a new visit before dispatch" true
+      (available.moment = None && posts writes))
+    ["generator_unavailable"; "personal_generator_unavailable"];
   let _, assigned = Update.step ~now:t1 visible (Msg.Sse_event {epoch = visible.epoch;
     event = Sse_observer_delivery {cursor = None; decoded = Event (Keeper_roster_changed (Some keeper))}}) in
   Alcotest.(check bool) "Keeper assignment changes revalidate the painter" true (Option.is_some (read_scene assigned));
@@ -11657,6 +11671,16 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
     (shows again = shows visible &&
      not (List.exists (function Cmd.Http_get {req = Cmd.Get_memory_scene_image _; _} -> true | _ -> false) (Cmd.flatten same_reads)));
   let next = {edition with revision = String.make 64 'b'; moment_ms = edition.moment_ms + 1000} in
+  let transient = Msg.Http_error {status = 503; body = {|{"error":"generator_temporarily_unavailable"}|}; api_error = None} in
+  let waiting, immediate = reply painting (Msg.Reply_memory_scene (pinned, Error transient)) in
+  let _, before_due = Update.step ~now:(Clock.Mono.after_ms t1 999) waiting (Msg.Tick {wall_unix = 0.}) in
+  let retrying, at_due = Update.step ~now:(Clock.Mono.after_ms t1 1000) waiting (Msg.Tick {wall_unix = 0.}) in
+  let new_visit = Option.get (read_scene at_due) in
+  let _, retry = reply retrying (Msg.Reply_memory_scene (new_visit, Ok (Wire_wardrobe.Scene_missing next))) in
+  Alcotest.(check bool) "a pre-dispatch refusal keeps the next scheduled capture and sends its new revision" true
+    (not (posts immediate) && read_scene before_due = None && new_visit.moment = None
+     && List.exists (function Cmd.Http_post {req = Cmd.Post_memory_scene (held, rev); _} ->
+          held.moment = Some next.moment_ms && rev = next.revision | _ -> false) (Cmd.flatten retry));
   let _, early = Update.step ~now:(Clock.Mono.after_ms t1 999) again (Msg.Tick {wall_unix = 0.}) in
   Alcotest.(check bool) "display ticks do not ask the painter before the next server boundary" true (read_scene early = None);
   let roll, at_boundary = Update.step ~now:(Clock.Mono.after_ms t1 1000) again (Msg.Tick {wall_unix = 0.}) in

@@ -1120,6 +1120,8 @@ In **Keepers → Memory**, choose a current fact or open a Discord personal memo
 
 Use **Keep this edition** to choose the image that opens with the memory. Redrawing adds another edition. In the TUI personal-memory list, select a row and press `o` to open its gallery in your browser. The browser session needs access to that Keeper’s private memory.
 
+In the Dashboard or TUI wardrobe, open **Chapel** or **Eclipse** to see a scene drawn from that Keeper’s own current ordinary memories. Each visit asks the image model to choose a remembered detail and interpret it at the local time. Keeping the scene open brings a new painting each quarter hour. The wardrobe shows an empty state until the Keeper has a memory to illustrate. It shows a model availability message if that Keeper has no configured runtime capable of generating images.
+
 ## Inspect images directly
 
 Read an image block already attached to the model-visible message directly.

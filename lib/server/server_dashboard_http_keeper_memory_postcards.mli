@@ -13,6 +13,7 @@ type claim_refusal = Server_keeper_memory_illustration.claim_refusal =
   | Current_memory_refused of Keeper_generate_image.postcard_memory_error
   | Scene_changed
   | Scene_equipment_unavailable
+  | Scene_generator_unavailable of [ `Operator | `Person ]
 type renderer = Server_keeper_memory_illustration.renderer
 
 val handle_post :

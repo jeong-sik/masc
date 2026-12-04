@@ -457,25 +457,64 @@ let test_the_terminal_client_reads_and_retracts () =
 let test_memory_scenes () =
   let module Scenes = Server_dashboard_http_keeper_memory_scenes in
   with_fixture @@ fun ~base_path ~router ~fx ~admin ~worker ->
+  Eio.Switch.run @@ fun sw ->
+  let previous_runtime = Runtime.For_testing.snapshot () in
+  let previous_startup = Runtime_startup_state.get () in
+  Fun.protect ~finally:(fun () ->
+    Runtime.For_testing.restore previous_runtime;
+    Runtime_startup_state.set previous_startup) @@ fun () ->
+  let install_model ~image_output api_name =
+    let config_path = Filename.concat base_path "scene-runtime.toml" in
+    Fs_compat.save_file config_path (Printf.sprintf {|
+[runtime]
+default = "fixture.scene"
+[providers.fixture]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1/v1"
+[models.scene]
+api-name = %S
+max-context = 32000
+[models.scene.capabilities]
+supports-image-input = true
+supports-image-output = %b
+[fixture.scene]
+|} api_name image_output);
+    Runtime.init_default ~config_path |> require_ok Fun.id
+  in
+  let configure ~image_output =
+    install_model ~image_output (if image_output then "gpt-image-1" else "fixture-vision-reader")
+  in
   let state = Option.get (Server_auth.For_testing.snapshot_server_state ()) in
-  let path = "/api/v1/keepers/" ^ keeper_name ^ "/memory-scenes/chapel" in
-  let target = Option.get (Scenes.route path) in
+  let room keeper = "/api/v1/keepers/" ^ keeper ^ "/memory-scenes/chapel" in
+  let path = room keeper_name in
   let pin path moment = Printf.sprintf "%s?moment=%d" path moment in
   let field json key = Yojson.Safe.Util.(json |> member key |> to_string) in
   let number json key = Yojson.Safe.Util.(json |> member key |> to_int) in
   let midnight = fst (Unix.mktime { (Unix.localtime 0.) with tm_year = 124; tm_mon = 0;
     tm_mday = 3; tm_hour = 0; tm_min = 0; tm_sec = 0 }) in
   let clock = ref (midnight -. 0.25) in
-  let fresh () =
+  let fresh ?(name = keeper_name) () =
+    let path = room name in
+    let target = Option.get (Scenes.route path) in
     let request = Httpun.Request.create ~headers:(Httpun.Headers.of_list admin) `GET path in
     let reauthorize () = Server_auth_gate_wrappers.decide_keeper_subpath
-      ~scope:Server_auth_context.Private_read ~keeper:keeper_name request in
+      ~scope:Server_auth_context.Private_read ~keeper:name request in
     let status, raw = exchange ~handler:(fun raw -> Scenes.handle_get ~now:(fun () -> !clock)
         ~reauthorize state (Http_reqd.of_httpun raw) target)
         ("GET " ^ path ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n\r\n") in
     check int "fresh server-clock scene" 200 status;
     json_body raw
   in
+  let unavailable expected (status, raw) =
+    check int "no generating runtime" 503 status;
+    check string "image generation is unavailable" expected (field (json_body raw) "error")
+  in
+  let body revision = Yojson.Safe.to_string (`Assoc ["revision", `String revision]) in
+  let mutate = request ~router ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx) in
+  configure ~image_output:false;
+  unavailable "generator_unavailable" (get ~router ~headers:admin path);
+  unavailable "generator_unavailable" (mutate ~body:(body (String.make 64 '0')) "POST" path);
+  configure ~image_output:true;
   let initial = fresh () in
   let first_moment = number initial "moment" in
   let revision = field initial "revision" in
@@ -511,7 +550,6 @@ let test_memory_scenes () =
      "?moment=1&moment=2"; "?moment=999999999999999"];
   check string "reading does not draw" "missing" (field initial "state");
   check int "other user cannot read metadata" 403 (fst (get ~router ~headers:worker path));
-  let mutate = request ~router ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx) in
   check int "malformed revision" 400 (fst (mutate ~body:{|{"revision":"bad"}|} "POST" path));
   let foreign = `Assoc ["revision", `String revision; "expected_workspace",
     `Assoc ["base_path", `String "/other"; "masc_root", `String "/other/.masc"]] in
@@ -523,35 +561,71 @@ let test_memory_scenes () =
   let status, empty = get ~router ~headers:(Masc_test_rbac_fixture.worker_headers fx) personal in
   check int "owner can see their empty room" 200 status;
   check string "no ordinary memories" "empty" (field (json_body empty) "state");
+  let remember name claim =
+    let config = Mcp_server.workspace_config state in
+    Masc_test_deps.ensure_memory_writer ~sw ~config name;
+    let writers = Option.get (Keeper_memory_writers.find ~base_path) in
+    match Librarian_writers.write writers name ~by:Librarian_effects.Keeper ~trace:"scene"
+        (Remember { claim; category = Types.Preference; basis = Types.Observed Types.Transcript }) with
+    | Written _ -> ()
+    | _ -> fail "expected a new ordinary memory"
+  in
+  remember "person-sanctuary" "the shell in my window";
+  unavailable "personal_generator_unavailable" (get ~router ~headers:(Masc_test_rbac_fixture.worker_headers fx) personal);
+  unavailable "personal_generator_unavailable"
+    (request ~router ~headers:(Masc_test_rbac_fixture.worker_headers ~unsafe:true fx) ~body:(body revision) "POST" personal);
   let calls = ref 0 in
   let png = Base64.decode_exn
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" in
   let captured_visits = ref [] in
-  let draw ?(moment = first_moment) ?(ambiguous = false) revision during =
-    let render ~authority:_ ~base_path:_ ~keeper:_ ~reserve_dispatch ~read_claim () =
+  let other_keeper = "observatory-keeper" in
+  let other_claim = "I polished the obsidian lens in the observatory." in
+  Masc_test_rbac_fixture.register_operator_keeper fx other_keeper;
+  remember other_keeper other_claim;
+  let draw ?(name = keeper_name) ?(moment = first_moment) ?(ambiguous = false) ?before_send_failure revision during =
+    let target = Option.get (Scenes.route (room name)) in
+    let render ~authority:_ ~base_path:_ ~keeper ~reserve_dispatch ~read_claim () =
       match reserve_dispatch () with
       | Error reason -> Error (Keeper_generate_image.Dispatch_refused reason)
       | Ok () ->
-        match read_claim () with
-        | Error reason -> Error (Keeper_generate_image.Memory_read_refused reason)
+        let claim = match before_send_failure with
+          | Some reason -> during (); Error reason
+          | None -> Result.map_error (fun e -> Keeper_generate_image.Memory_read_refused e) (read_claim ()) in
+        match claim with
+        | Error reason -> Error reason
         | Ok claim ->
-          check bool "ordinary remembered detail is sent" true (contains ~needle:ordinary_claim claim);
+          check string "render for the requested Keeper" name keeper;
+          let brief = Yojson.Safe.from_string claim in
+          let memories = Yojson.Safe.Util.(brief |> member "memories" |> to_list |> List.map to_string) in
+          let own, other =
+            if String.equal name other_keeper then other_claim, ordinary_claim else ordinary_claim, other_claim in
+          check bool "the Keeper's own remembered detail is sent" true (List.mem own memories);
+          check bool "the other Keeper's memory is excluded" false (List.mem other memories);
           check bool "personal conversation claim excluded" false (contains ~needle:personal_claim claim);
-          captured_visits := field (Yojson.Safe.from_string claim) "local_time" :: !captured_visits;
+          captured_visits := field brief "local_time" :: !captured_visits;
           incr calls;
           during ();
           if ambiguous then Error Keeper_generate_image.Generation_failed else Ok ("image/png", png)
     in
     let headers = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
-    let path = pin path moment in
+    let path = pin (room name) moment in
     let request = Httpun.Request.create ~headers:(Httpun.Headers.of_list headers) `POST path in
     let reauthorize () = Server_auth_gate_wrappers.decide_keeper_subpath
-      ~scope:Server_auth_context.Private_mutate ~keeper:keeper_name request in
-    let body = Yojson.Safe.to_string (`Assoc ["revision", `String revision]) in
-    exchange ~handler:(fun raw -> Scenes.handle_post ~now:(fun () -> !clock) ~render ~reauthorize state (Http_reqd.of_httpun raw) target body)
+      ~scope:Server_auth_context.Private_mutate ~keeper:name request in
+    let payload = body revision in
+    exchange ~handler:(fun raw -> Scenes.handle_post ~now:(fun () -> !clock) ~render ~reauthorize state (Http_reqd.of_httpun raw) target payload)
       ("POST " ^ path ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nContent-Length: 0\r\n\r\n")
   in
   clock := midnight -. 0.25;
+  List.iter (fun refusal ->
+    unavailable "generator_temporarily_unavailable" (draw ~before_send_failure:refusal revision Fun.id);
+    check string "a definite failure before sending releases the edition" "missing" (field (metadata ()) "state"))
+    [Keeper_generate_image.Generator_unavailable; Provider_not_dispatched];
+  unavailable "generator_unavailable"
+    (draw ~before_send_failure:Keeper_generate_image.Generator_unavailable revision
+       (fun () -> configure ~image_output:false));
+  configure ~image_output:true;
+  check int "no provider dispatch while temporarily unavailable" 0 !calls;
   let status, raw = draw revision (fun () ->
     clock := midnight +. 1.;
     check string "another view sees the active draw" "in_progress" (field (metadata ()) "state");
@@ -580,6 +654,11 @@ let test_memory_scenes () =
   check int "published image" 200 status;
   check bool "private raster bypasses shared caches" true (contains ~needle:"cache-control: no-store" (String.lowercase_ascii raw));
   check string "original model pixels" png (body_text raw);
+  configure ~image_output:false;
+  unavailable "generator_unavailable" (get ~router ~headers:admin (image revision));
+  unavailable "generator_unavailable" (draw revision Fun.id);
+  check int "removing image output cannot redispatch the renderer" 2 !calls;
+  configure ~image_output:true;
   check int "other user cannot read the pixels" 403 (fst (get ~router ~headers:worker (image revision)));
   let image_path = image revision in
   let target = Option.get (Scenes.route (Uri.path (Uri.of_string image_path))) in
@@ -621,40 +700,46 @@ let test_memory_scenes () =
   check bool "the crown was committed" true
     (Keeper_portrait_item.in_slot equipped (Keeper_portrait_item.slot crown) = Some crown);
   record [Candle_event.Equipped { keeper = keeper_name; slot = Keeper_portrait_item.slot crown; choice = Default }];
-  let equipment_reads = ref 0 in
-  let read_equipment ~base_path ~keeper =
-    let equipment = Candle_equipment.read_persisted ~now:Time_compat.now ~base_path ~keeper in
-    incr equipment_reads;
-    (* The first read locates the edition. Pause the last check, after the
-       private bytes have been loaded but before the response can use them. *)
-    if !equipment_reads <> 2 then equipment else
-      let withdrawn, signal = Eio.Promise.create () in
-      fst (Eio.Fiber.pair
-        (fun () -> Eio.Promise.await withdrawn; equipment)
-        (fun () ->
-          let request : Tui_wire.retraction_request =
-            { keeper; plan_id = "retract-during-scene-equipment"
-            ; memory_id = Types.memory_id_of_claim ordinary_claim
-            ; reason = Option.get (Tui_wire.reason_of_input "withdrawn during equipment read") } in
-          (match post_retraction ~state ~actor:(Masc_test_rbac_fixture.admin_actor fx) request with
-           | Tui_wire.Retracted _ -> ()
-           | _ -> fail "fixture memory was not withdrawn");
-          Eio.Promise.resolve signal ()))
+  let status, raw = during_final_memory (fun () ->
+    install_model ~image_output:true "fixture-second-painter") in
+  check int "replacing the painter during the last memory read blocks the loaded raster" 409 status;
+  check string "the old painter is refused" "scene_changed" (field (json_body raw) "error");
+  configure ~image_output:true;
+  let image_during change =
+    let equipment_reads = ref 0 in
+    let read_equipment ~base_path ~keeper =
+      let equipment = Candle_equipment.read_persisted ~now:Time_compat.now ~base_path ~keeper in
+      incr equipment_reads;
+      (* The first read locates the edition. Pause the last check, after the
+         private bytes have been loaded but before the response can use them. *)
+      if !equipment_reads <> 2 then equipment else
+        let changed, signal = Eio.Promise.create () in
+        fst (Eio.Fiber.pair
+          (fun () -> Eio.Promise.await changed; equipment)
+          (fun () -> change (); Eio.Promise.resolve signal ()))
+    in
+    exchange ~handler:(fun raw ->
+      Scenes.handle_get ~read_equipment ~reauthorize state (Http_reqd.of_httpun raw) target)
+      ("GET " ^ image_path ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n\r\n")
   in
-  let status, raw = exchange ~handler:(fun raw ->
-    Scenes.handle_get ~read_equipment ~reauthorize state (Http_reqd.of_httpun raw) target)
-      ("GET " ^ image_path ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n\r\n") in
+  unavailable "generator_unavailable" (image_during (fun () -> configure ~image_output:false));
+  configure ~image_output:true;
+  let status, raw = image_during (fun () -> install_model ~image_output:true "fixture-second-painter") in
+  check int "replacing the generator during the final equipment read blocks the loaded raster" 409 status;
+  check string "the image belongs to the previous generator" "scene_changed" (field (json_body raw) "error");
+  configure ~image_output:true;
+  let status, raw = image_during (fun () ->
+    let request : Tui_wire.retraction_request =
+      { keeper = keeper_name; plan_id = "retract-during-scene-equipment"
+      ; memory_id = Types.memory_id_of_claim ordinary_claim
+      ; reason = Option.get (Tui_wire.reason_of_input "withdrawn during equipment read") } in
+    match post_retraction ~state ~actor:(Masc_test_rbac_fixture.admin_actor fx) request with
+    | Tui_wire.Retracted _ -> ()
+    | _ -> fail "fixture memory was not withdrawn") in
   check int "withdrawal during the final equipment read blocks the loaded raster" 409 status;
   check string "the withdrawn image has no current source" "scene_changed" (field (json_body raw) "error");
-  let remember claim =
-    let writers = Option.get (Keeper_memory_writers.find ~base_path) in
-    match Librarian_writers.write writers keeper_name ~by:Librarian_effects.Keeper ~trace:"scene"
-        (Remember { claim; category = Types.Preference; basis = Types.Observed Types.Transcript }) with
-    | Written _ -> ()
-    | _ -> fail "expected a new ordinary memory"
-  in
-  remember ordinary_claim;
-  remember "a brass bell in the courtyard";
+  remember keeper_name ordinary_claim;
+  remember keeper_name "a brass bell in the courtyard";
   let changed = metadata () in
   check string "new memory needs a new painting" "missing" (field changed "state");
   let second = field changed "revision" in
@@ -662,14 +747,24 @@ let test_memory_scenes () =
   check int "withdrawn edition inaccessible" 409 (fst (get ~router ~headers:admin (image revision)));
   check int "no dispatch for stale edition" 409 (fst (draw revision Fun.id));
   check int "memory changes before publication" 409
-    (fst (draw second (fun () -> remember "a copper star appears in the bell")));
+    (fst (draw second (fun () -> remember keeper_name "a copper star appears in the bell")));
   check int "no stale art served" 409 (fst (get ~router ~headers:admin (image second)));
   check int "two moments and changed memories dispatched" 3 !calls;
   let third = field (metadata ()) "revision" in
   check int "a lost provider result is uncertain" 409 (fst (draw ~ambiguous:true third Fun.id));
   check string "disconnected request stays uncertain" "outcome_unknown" (field (metadata ()) "state");
   check int "another client cannot repeat a paid dispatch" 409 (fst (draw third Fun.id));
-  check int "uncertain call dispatched once" 4 !calls
+  check int "uncertain call dispatched once" 4 !calls;
+  let other_frame = fresh ~name:other_keeper () in
+  check int "another Keeper paints only its own memories" 200
+    (fst (draw ~name:other_keeper ~moment:(number other_frame "moment") (field other_frame "revision") Fun.id));
+  clock := !clock +. 1.;
+  let last = fresh () in
+  let moment = number last "moment" and revision = field last "revision" in
+  unavailable "generator_unavailable" (draw ~moment revision (fun () -> configure ~image_output:false));
+  configure ~image_output:true;
+  check string "a provider result returned after removal stays unpublished" "outcome_unknown"
+    (get ~router ~headers:admin (pin path moment) |> snd |> json_body |> fun info -> field info "state")
 ;;
 
 let test_memory_postcards () =

@@ -10,6 +10,7 @@ type claim_refusal = Shared.claim_refusal =
   | Current_memory_refused of Keeper_generate_image.postcard_memory_error
   | Scene_changed
   | Scene_equipment_unavailable
+  | Scene_generator_unavailable of [ `Operator | `Person ]
 type renderer = Shared.renderer
 
 type view = Gallery | Selected | Image of string
@@ -105,6 +106,6 @@ let handle_post ?render ~reauthorize state reqd target body =
             current_fact ~keepers_dir target
             |> Result.map (fun (fact : Types.fact) -> fact.claim)
             |> Result.map_error (fun reason -> Current_memory_refused reason) in
-          generate ~render ~reauthorize ~base_path:config.base_path ~keeper:target.keeper
+          generate ~kind:`Postcard ~render ~reauthorize ~base_path:config.base_path ~keeper:target.keeper
             ~source_id:target.memory_id ~current ~completed:(inventory reqd) reqd store version_id))
     | Ok _ -> error reqd `Bad_request "invalid_version_id"

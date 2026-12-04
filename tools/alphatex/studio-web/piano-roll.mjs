@@ -82,7 +82,7 @@ function movedPointer(x, y, endX, endY) {
 }
 
 export function observeStudioGestures(host, unsupported) {
-  const trackRows = '.ms-track-row, [data-el=cprTracks][data-has-tracks] li'
+  const trackRows = '.ms-track-row, .ms-cpr-heads li'
   let start
   function down(event) {
     if (event.button !== 0 || !event.target?.closest?.(trackRows) || event.target.closest('button[aria-pressed], canvas[data-range]')) return
@@ -98,7 +98,7 @@ export function observeStudioGestures(host, unsupported) {
     if (start?.id === event.pointerId) start = null
   }
   function menu(event) {
-    if (!event.defaultPrevented && event.target?.closest?.(trackRows + ', [data-el=roll], [data-el=score]')) unsupported('context_menu')
+    if (!event.defaultPrevented && event.target?.closest?.(trackRows + ', [data-el=roll], [data-el=score], .ms-cpr-lanes')) unsupported('context_menu')
   }
   // Listen at the window on release so a drag may end outside the row.
   // Changing pointer capture would redirect existing select/seek clicks.

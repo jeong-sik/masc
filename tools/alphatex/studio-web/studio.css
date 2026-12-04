@@ -133,11 +133,31 @@
 .ms-bar-highlight {position:absolute;pointer-events:none;border-left:2px solid var(--brass-1);background:var(--brass-soft)}
 .ms-cpr {padding:clamp(1rem,3vw,3rem);display:grid;align-content:start;gap:1rem}
 .ms-cpr header {display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
-.ms-cpr-body {display:grid;grid-template-columns:1fr 1fr;gap:1rem}
-.ms-cpr-body section {border:1px solid var(--line-1);background:var(--bg-1);padding:1rem;border-radius:3px}
-.ms-cpr-body ul {list-style:inside;padding:0;margin:.5rem 0;color:var(--fg-3)}
-.ms-cpr-body [data-el=cprTracks] li {padding-inline-start:calc(var(--depth,0) * 1.25rem)}
-.ms-cpr-body [data-el=cprTracks] small {margin-inline-start:.5em;color:var(--brass-1)}
+.ms-cpr-view {display:grid;gap:6px;min-width:0}
+.ms-cpr-bar {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.ms-cpr-bar dl {display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;font-size:12px}
+.ms-cpr-bar dt {color:var(--fg-3)}
+.ms-cpr-bar dd {margin:0 0 0 5px;color:var(--fg-1);font-variant-numeric:tabular-nums}
+.ms-cpr-bar dl > dt {display:inline}
+.ms-cpr-bar dl > dd {display:inline}
+.ms-cpr-arrange {display:grid;grid-template-columns:var(--track-width) minmax(0,1fr);grid-template-rows:28px minmax(0,1fr);
+  height:clamp(18rem,62dvh,46rem);border:1px solid var(--line-1);border-radius:3px;overflow:hidden;background:var(--bg-0)}
+.ms-cpr-corner {background:var(--bg-1);border-right:1px solid var(--line-1);border-bottom:1px solid var(--line-1)}
+.ms-cpr-arrange > canvas {border-bottom:1px solid var(--line-1);width:100%;height:28px}
+.ms-cpr-heads {list-style:none;margin:0;padding:0;overflow:hidden;border-right:1px solid var(--line-1);background:var(--bg-1);will-change:transform}
+.ms-cpr-heads li {box-sizing:border-box;display:flex;align-items:center;gap:6px;min-width:0;border-bottom:1px solid var(--line-1);
+  padding-inline:calc(8px + var(--depth,0) * 14px) 8px;border-inline-start:3px solid var(--track-color);font-size:12px}
+.ms-cpr-heads li span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ms-cpr-heads li small {margin-inline-start:auto;color:var(--fg-3);font-size:10px;white-space:nowrap}
+.ms-cpr-heads li:is([data-kind=Folder],[data-kind=Tempo],[data-kind="Time signature"],[data-kind=Marker]) {border-inline-start-color:transparent;color:var(--fg-2)}
+.ms-cpr-lanes {position:relative;overflow:auto;outline-offset:-2px;overscroll-behavior:contain}
+.ms-cpr-lanes > canvas {position:absolute;top:0;left:0;pointer-events:none}
+.ms-cpr-audio {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ms-cpr-audio output {font-size:12px;color:var(--fg-2);font-variant-numeric:tabular-nums}
+.ms-cpr-readout {display:block;min-height:1.4em;font-size:12px;color:var(--fg-2);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ms-cpr-coverage {color:var(--brass-1);font-size:12px}
+.ms-cpr-sections summary {font-size:12px}
+.ms-cpr-sections ul {list-style:inside;padding:0;margin:.5rem 0;color:var(--fg-3);font-size:12px}
 .ms-cpr .ms-primary {justify-self:start}
 @media(max-width:780px){
   .music-studio {--track-width:145px}
@@ -162,7 +182,6 @@
   .ms-track-number {display:none}
   .ms-arr-title {padding-left:5px}
   .ms-inspector {gap:4px}
-  .ms-cpr-body {grid-template-columns:1fr}
 }
 /* The left navigation takes a large share of a small laptop display. Size
    the editing controls against the workbench, independent of the outer rail. */

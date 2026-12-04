@@ -404,6 +404,17 @@ press **o** in the inspector to open that same file in the registered Cubase
 application. CPR inspection is read-only. An unfamiliar arrangement layout
 can produce a partial track list.
 
+In the browser the project opens as an arrangement: a ruler in bars under the
+project's time signatures, the tempo curve, markers, and every audio event,
+audio part and MIDI part at its place. Pointing at an event shows its bar
+position, clock time and, for audio, its file and length. Chord track events
+are not read yet; a project with a chord track says so under the arrangement.
+Choose **프로젝트 폴더에서 파형 읽기** and pick the project folder to draw the
+waveforms. Each clip's file is found by name, preferring the folder Cubase
+stored; the files are read in the browser and are not uploaded. Uncompressed
+WAV, RF64/BW64 and AIFF/AIFC files are read. A file at another sample rate
+than its clip is reported and not drawn.
+
 To edit the notes from a Cubase project, use **File → Export → DAWproject**
 in Cubase editions with that export, or export a Standard MIDI File. Open the
 result in Studio. Supported beat-based MIDI clips open in the piano roll with

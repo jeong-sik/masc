@@ -48,6 +48,24 @@ let test_catalog_selection_boundary () =
   let candidates = Yojson.Safe.Util.member "candidates" catalog |> Yojson.Safe.Util.to_list in
   List.iter (fun row -> check bool "catalog does not advertise executed guests" true
     (Yojson.Safe.Util.member "guest_verification" row = `String "not_run")) candidates
+let test_catalog_probes_only_the_requested_backend () =
+  let responses = [
+    ["uname"; "-s"], Ok "Darwin\n";
+    ["uname"; "-m"], Ok "arm64\n";
+    ["sw_vers"; "-productVersion"], Ok "26.0\n";
+  ] @ apple_ready in
+  let run argv =
+    match List.assoc_opt argv responses with
+    | Some response -> response
+    | None -> failf "unrelated readiness command: %s" (String.concat " " argv)
+  in
+  let open Yojson.Safe.Util in
+  let catalog = S.inspect ~run ~base_path:None ~backend:(Some S.Apple_container) in
+  let candidates = catalog |> member "candidates" |> to_list in
+  check (list (pair string string)) "only the requested Apple Container is ready"
+    ["apple_container", "service_ready"]
+    (List.map (fun row -> row |> member "id" |> to_string, row |> member "state" |> to_string)
+       candidates)
 let test_hardening () =
   check bool "required rootless absent" true
     (match (probe ~rootless:true linux (docker []) S.Docker).state with
@@ -150,7 +168,7 @@ let with_workspace f =
    unreadable one and from a declaration that cannot be selected. *)
 let test_declaration_reasons () =
   with_workspace (fun ~base_path ~path ->
-    let inspect base_path = S.inspect ~run:(run_fixture []) ~base_path in
+    let inspect base_path = S.inspect ~run:(run_fixture []) ~base_path ~backend:None in
     let check_unconfigured label json =
       check bool (label ^ " has no selection") true
         (Yojson.Safe.Util.member "configured_selection" json = `Null);
@@ -378,6 +396,7 @@ let () = run "sandbox readiness" ["selection",[
     test_apple_service_without_builder_questions;
   test_case "detect supported macOS hosts" `Quick test_macos_host_detection;
   test_case "catalog selection boundary" `Quick test_catalog_selection_boundary;
+  test_case "catalog probes only the requested backend" `Quick test_catalog_probes_only_the_requested_backend;
   test_case "hardening requirements" `Quick test_hardening;
   test_case "OS recommendation and configured preference" `Quick test_recommendation;
   test_case "a builder without a default kernel" `Quick test_an_apple_builder_without_a_default_kernel_is_not_ready;

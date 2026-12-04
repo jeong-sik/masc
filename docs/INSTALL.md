@@ -357,6 +357,7 @@ answers, but every image build fails. Setup checks this and offers two choices:
 masc setup                     # reopen connection and sandbox selection
 masc doctor                    # read-only preparation report
 masc sandbox-catalog           # inspect host sandbox choices as JSON
+masc sandbox-catalog --backend apple_container  # inspect only Apple Container
 masc runtime-client-path --client claude-code   # where an official client runs from, as JSON
 ```
 

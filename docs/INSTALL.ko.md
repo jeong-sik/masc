@@ -332,6 +332,7 @@ Apple Container는 이미지를 따로 띄운 VM 안에서 빌드합니다. 이 
 masc setup                     # 연결·샌드박스 선택 다시 열기
 masc doctor                    # 읽기 전용 준비 상태 보고
 masc sandbox-catalog           # 호스트 샌드박스 선택지를 JSON으로 확인
+masc sandbox-catalog --backend apple_container  # Apple Container만 확인
 masc runtime-client-path --client claude-code   # 공식 클라이언트를 어디서 실행할지 JSON으로 확인
 ```
 

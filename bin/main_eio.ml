@@ -3273,15 +3273,21 @@ let runtime_client_path_cmd =
     Term.(const (fun client command -> Masc_cli_client_path.run ~client ~command) $ client $ command)
 
 let sandbox_catalog_cmd =
-  let inspect requested =
+  let module Readiness = Masc.Sandbox_readiness in
+  let backend =
+    let choices = List.map (fun backend -> Readiness.backend_id backend, backend) Readiness.all in
+    Arg.(value & opt (some (enum choices)) None
+      & info ["backend"] ~docv:"BACKEND" ~doc:"Inspect only this sandbox backend.")
+  in
+  let inspect requested backend =
     (* The setup journey reads this catalog for the workspace doctor offered;
        both answer in Workspace_root's order. *)
     let base_path = selected_base_path requested in
     print_endline (Yojson.Safe.to_string
-      (Masc.Sandbox_readiness.inspect ~run:Masc.Sandbox_readiness.system_runner ~base_path));
+      (Readiness.inspect ~run:Readiness.system_runner ~base_path ~backend));
     0 in
   Cmd.v (Cmd.info "sandbox-catalog" ~doc:"Inspect sandbox choices and host prerequisites without changing settings.")
-    Term.(const inspect $ run_base_path)
+    Term.(const inspect $ run_base_path $ backend)
 
 let dashboard_cmd =
   let doc = "Open this computer's dashboard in a browser, signed in as the local operator." in

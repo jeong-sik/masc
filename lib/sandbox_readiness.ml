@@ -304,16 +304,17 @@ let read_declaration ~unnamed_backend ~base_path =
   | exception Sys_error detail -> unreadable detail
 let declaration = read_declaration ~unnamed_backend:Refuse_unnamed
 let boot_declaration = read_declaration ~unnamed_backend:Resolve_like_boot
-let inspect ~run ~base_path =
+let inspect ~run ~base_path ~backend =
   let host = detect_host ~run in
   let declared = match base_path with
     | Some base_path -> declaration ~base_path
     | None -> Ok None in
   let configured_selection = match declared with
     | Ok selection -> selection | Error _ -> None in
+  let backends = match backend with None -> all | Some backend -> [backend] in
   let entries = List.map (probe ~host ~run
     ~require_rootless:(Env_config_sandbox.Hardening.require_rootless ())
-    ~require_userns:(Env_config_sandbox.Hardening.require_userns ())) all in
+    ~require_userns:(Env_config_sandbox.Hardening.require_userns ())) backends in
   let configured = Option.map (fun (selection : selection) -> selection.backend) configured_selection in
   match catalog_json ~host ~configured entries with
   | `Assoc fields -> `Assoc (("configured_selection", (match configured_selection with

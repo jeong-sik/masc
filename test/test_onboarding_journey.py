@@ -2714,6 +2714,8 @@ class EgoRoute(unittest.TestCase):
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0], SETUP_ARGV)
         self.assertEqual(run.call_args.kwargs['env']['MASC_HTTP_PORT'], '19003')
+        self.assertEqual(shlex.split(confirmed[0].command),
+                         ['MASC_HTTP_PORT=19003', 'masc'] + SETUP_ARGV[1:])
 
 class HostGithubLoginProbe(unittest.TestCase):
     """What `gh auth status --json hosts` says, read into a login worth offering."""
@@ -2727,7 +2729,8 @@ class HostGithubLoginProbe(unittest.TestCase):
     def test_an_active_account_github_accepts_is_offered_with_where_its_token_lives(self):
         login, run, printed = self.probe(gh_status(gh_account('octo', source='keyring', scopes='repo, workflow')))
         self.assertEqual((login.login, login.source, login.scopes), ('octo', 'keyring', 'repo, workflow'))
-        self.assertEqual(run.call_args.args[0], ['gh', 'auth', 'status', '--hostname', 'github.com', '--json', 'hosts'])
+        self.assertEqual(run.call_args.args[0],
+                         ['gh', 'auth', 'status', '--active', '--hostname', 'github.com', '--json', 'hosts'])
         # A gh that hangs on the network must not hold the wizard.
         self.assertEqual(run.call_args.kwargs['timeout'], SETUP.GH_PROBE_TIMEOUT_SECONDS)
         self.assertEqual(printed, '')
@@ -3096,7 +3099,7 @@ class ImpToolsAgainstTheBinary(unittest.TestCase):
             tools.mkdir()
             (tools / 'gh').write_text(
                 "#!/bin/sh\ncase \"$*\" in\n"
-                "  'auth status --hostname github.com --json hosts') echo '" + status + "';;\n"
+                "  'auth status --active --hostname github.com --json hosts') echo '" + status + "';;\n"
                 "  'auth token --hostname github.com --user octo') echo '" + token + "';;\n"
                 "  *) echo \"unexpected: $*\" >&2; exit 2;;\nesac\n")
             (tools / 'gh').chmod(0o755)
@@ -3615,11 +3618,13 @@ class QuickSetup(unittest.TestCase):
         catalog.assert_not_called()
 
     def test_the_plan_goes_to_apple_container_wherever_the_host_supports_it(self):
-        catalog = sandbox_catalog_of(sandbox_row('apple_container', 'missing_prerequisite'),
-                                     sandbox_row('docker', 'service_ready'))
+        catalog = sandbox_catalog_of(sandbox_row('apple_container', 'missing_prerequisite'))
         with patch.object(SETUP, 'official_client_path', return_value='/bin/claude'), \
-                patch.object(SETUP, 'sandbox_catalog', return_value=catalog):
+                patch.object(SETUP.subprocess, 'run', return_value=completed(json.dumps(catalog))) as run:
             plan = SETUP.quick_plan('masc', '/workspace')
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0],
+                         ['masc', 'sandbox-catalog', '--base-path', '/workspace', '--backend', 'apple_container'])
         self.assertEqual(plan, dict(model='claude-sonnet-5-5', sandbox='apple_container', sandbox_ready=False))
 
     def test_elsewhere_the_plan_takes_a_running_docker_or_leaves_the_sandbox_to_step_4(self):
@@ -3627,8 +3632,11 @@ class QuickSetup(unittest.TestCase):
         for docker, expected in ((sandbox_row('docker', 'service_ready'), 'docker'),
                                  (sandbox_row('docker', 'probe_failed'), None)):
             with patch.object(SETUP, 'official_client_path', return_value='/bin/claude'), \
-                    patch.object(SETUP, 'sandbox_catalog', return_value=sandbox_catalog_of(unsupported, docker)):
+                    patch.object(SETUP, 'sandbox_catalog', side_effect=[
+                        sandbox_catalog_of(unsupported), sandbox_catalog_of(docker)]) as catalog:
                 self.assertEqual(SETUP.quick_plan('masc', '/workspace')['sandbox'], expected)
+            self.assertEqual([call.kwargs['backend'] for call in catalog.call_args_list],
+                             ['apple_container', 'docker'])
 
     def test_an_unreadable_sandbox_catalog_offers_no_plan(self):
         with patch.object(SETUP, 'official_client_path', return_value='/bin/claude'), \
@@ -3728,12 +3736,15 @@ class QuickSetup(unittest.TestCase):
                              (['rid'], [dict(model='claude-sonnet-5')], {'rid': 'Claude Code / claude-sonnet-5'}))
 
     def quick_sandbox(self, catalogs, actions, which, outcome='commands_completed_recheck_required'):
-        with patch.object(SETUP, 'sandbox_catalog', side_effect=catalogs), \
+        with patch.object(SETUP, 'sandbox_catalog', side_effect=catalogs) as catalog, \
                 patch.object(SETUP, 'prerequisite_catalog', side_effect=actions), \
                 patch.object(SETUP.shutil, 'which', side_effect=which), \
                 patch.object(SETUP, 'execute_prerequisite', return_value=outcome) as execute, \
                 contextlib.redirect_stderr(io.StringIO()):
             arguments = SETUP.quick_sandbox('/bin/masc', '/workspace', 'apple_container')
+        self.assertTrue(catalog.call_args_list)
+        for call in catalog.call_args_list:
+            self.assertEqual(call.kwargs, {'backend': 'apple_container'})
         return arguments, [call.args[2] for call in execute.call_args_list]
 
     def test_a_fresh_mac_gets_apple_container_installed_started_and_building_without_rosetta(self):

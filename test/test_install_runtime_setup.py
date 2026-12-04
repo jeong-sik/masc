@@ -112,6 +112,25 @@ class RuntimeSpecWindowFloor(unittest.TestCase):
 
 
 class PresentationPrerequisites(unittest.TestCase):
+    def test_refresh_checks_the_same_selected_document_tools_again(self):
+        present = presentation_readiness(renderer='started')
+        pdf = present['pdf_tools']
+        missing_pdf = dict(pdf, status='unavailable',
+                           checks=[dict(row, status='missing') for row in pdf['checks']])
+        for dependency, missing, ready, workspace_args in (
+            ('pdf-tools', missing_pdf, pdf, []),
+            ('presentation-tools', presentation_readiness(), present, ['--base-path', '/tmp/workspace']),
+        ):
+            with self.subTest(dependency=dependency):
+                replies = [subprocess.CompletedProcess([], 0, json.dumps(dict(
+                    schema='masc.prerequisite_actions.v1', actions=[], dependency_readiness=readiness)))
+                    for readiness in (missing, ready)]
+                with patch.object(SETUP.subprocess, 'run', side_effect=replies) as run, \
+                        patch.object(SETUP, 'pick', return_value=[0]), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertTrue(SETUP.prerequisite_menu('masc', dependency, base_path='/tmp/workspace'))
+                command = ['masc', 'prerequisite-actions', dependency] + workspace_args
+                self.assertEqual([call.args[0] for call in run.call_args_list], [command, command])
+
     def test_partial_install_stays_unavailable_and_uses_selected_workspace(self):
         readiness = presentation_readiness()
         catalog = dict(schema='masc.prerequisite_actions.v1', dependency_readiness=readiness,

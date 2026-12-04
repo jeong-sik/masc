@@ -68,8 +68,10 @@ val boot_declaration : base_path:string -> (selection option, configuration_erro
     with none, it is invalid for the reason boot refuses with. For reporting
     what boots, not for setup, which makes the operator name the backend. *)
 val configuration_error_json : configuration_error -> Yojson.Safe.t
-val inspect : run:runner -> base_path:string option -> Yojson.Safe.t
+val inspect : run:runner -> base_path:string option -> backend:backend option -> Yojson.Safe.t
 (** Observe the declared sandbox and host services without changing either.
+    [backend = None] inspects every choice. [Some backend] probes that backend
+    and returns its candidate while still reporting the workspace declaration.
     With no workspace or no imp declaration, both [configured_selection] and
     [configuration_error] are null. An existing declaration that cannot be
     read or selected is returned under [configuration_error] as

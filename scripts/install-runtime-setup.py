@@ -1253,45 +1253,48 @@ def prerequisite_menu(binary, dependency, base_path=None, port=8945):
     if dependency == 'presentation-tools' and base_path is None:
         raise SetupError('Presentation setup requires the selected workspace')
     workspace_args = ['--base-path', str(base_path)] if dependency == 'presentation-tools' else []
-    catalog = prerequisite_catalog(binary, dependency, workspace_args)
-    actions = catalog['actions']
-    if dependency == 'pdf-tools':
-        pdf = decode_pdf_tools_readiness(catalog.get('dependency_readiness'))
-        if pdf.available:
-            print('PDF inspection tools are available. Original PDF inspection runs when a document is read.', file=sys.stderr)
-        else:
-            print('PDF inspection is unavailable. Install the tools below, then refresh detection.', file=sys.stderr)
-        for row in pdf.checks:
-            print(terminal_text(row.command) + ': ' + terminal_text(row.status), file=sys.stderr)
-        if pdf.available:
+    while True:
+        catalog = prerequisite_catalog(binary, dependency, workspace_args)
+        actions = catalog['actions']
+        if dependency == 'pdf-tools':
+            pdf = decode_pdf_tools_readiness(catalog.get('dependency_readiness'))
+            if pdf.available:
+                print('PDF inspection tools are available. Original PDF inspection runs when a document is read.', file=sys.stderr)
+            else:
+                print('PDF inspection is unavailable. Install the tools below, then refresh detection.', file=sys.stderr)
+            for row in pdf.checks:
+                print(terminal_text(row.command) + ': ' + terminal_text(row.status), file=sys.stderr)
+            if pdf.available:
+                return True
+            if not actions:
+                print('No automatic installation action is available on this host. Install Poppler through your operating system, then refresh detection.', file=sys.stderr)
+        if dependency == 'presentation-tools':
+            presentation = decode_presentation_tools_readiness(catalog.get('dependency_readiness'), base_path)
+            show_presentation_readiness(presentation)
+            if presentation.available:
+                return True
+            if not actions:
+                print('No automatic presentation installation action is available on this host.', file=sys.stderr)
+        if dependency == 'docker' and base_path is not None:
+            account_actions = docker_account_actions(binary)
+            for row in account_actions:
+                print(terminal_text(row['detail']), file=sys.stderr)
+            actions = account_actions + actions
+        labels = [row['label'] + (' · administrator permission' if row['requires_admin'] else '') for row in actions]
+        choice = pick('Install or start the selected prerequisite', labels + ['Refresh detection', 'Back to setup choices'])[0]
+        if choice == len(actions) + 1:
+            return False
+        if choice == len(actions):
+            if dependency in ('pdf-tools', 'presentation-tools'):
+                continue
             return True
-        if not actions:
-            print('No automatic installation action is available on this host. Install Poppler through your operating system, then refresh detection.', file=sys.stderr)
-    if dependency == 'presentation-tools':
-        presentation = decode_presentation_tools_readiness(catalog.get('dependency_readiness'), base_path)
-        show_presentation_readiness(presentation)
-        if presentation.available:
-            return True
-        if not actions:
-            print('No automatic presentation installation action is available on this host.', file=sys.stderr)
-    if dependency == 'docker' and base_path is not None:
-        account_actions = docker_account_actions(binary)
-        for row in account_actions:
-            print(terminal_text(row['detail']), file=sys.stderr)
-        actions = account_actions + actions
-    labels = [row['label'] + (' · administrator permission' if row['requires_admin'] else '') for row in actions]
-    choice = pick('Install or start the selected prerequisite', labels + ['Refresh detection', 'Back to setup choices'])[0]
-    if choice == len(actions) + 1:
-        return False
-    if choice == len(actions):
+        selected = actions[choice]
+        print(terminal_text(selected['detail']), file=sys.stderr)
+        print('Source: ' + terminal_text(selected['source_url']), file=sys.stderr)
+        if selected.get('account_action'):
+            return docker_account_action(binary, base_path, port, selected['id'])
+        execute_prerequisite(binary, dependency, selected['id'], workspace_args, base_path)
         return True
-    selected = actions[choice]
-    print(terminal_text(selected['detail']), file=sys.stderr)
-    print('Source: ' + terminal_text(selected['source_url']), file=sys.stderr)
-    if selected.get('account_action'):
-        return docker_account_action(binary, base_path, port, selected['id'])
-    execute_prerequisite(binary, dependency, selected['id'], workspace_args, base_path)
-    return True
 
 
 def execute_prerequisite(binary, dependency, action_id, workspace_args=(), base_path=None):
@@ -2356,8 +2359,11 @@ SANDBOX_NAMES = {'docker': 'Docker', 'apple_container': 'Apple Container', 'nerd
                  'microsandbox': 'microsandbox', 'remote_ssh': 'Remote SSH'}
 
 
-def sandbox_catalog(binary, base_path):
-    response = subprocess.run([str(binary), 'sandbox-catalog', '--base-path', str(base_path)],
+def sandbox_catalog(binary, base_path, *, backend=None):
+    argv = [str(binary), 'sandbox-catalog', '--base-path', str(base_path)]
+    if backend is not None:
+        argv.extend(['--backend', backend])
+    response = subprocess.run(argv,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                               env=workspace_child_env())
     try:
@@ -2619,19 +2625,19 @@ def quick_plan(binary, base_path):
     try:
         if not official_client_path(binary, 'claude_code', 'claude'):
             return None
-        catalog = sandbox_catalog(binary, base_path)
+        for backend in ('apple_container', 'docker'):
+            catalog = sandbox_catalog(binary, base_path, backend=backend)
+            row = next((row for row in catalog.get('candidates', [])
+                        if isinstance(row, dict) and row.get('id') == backend), None)
+            if row is None:
+                continue
+            state = row.get('state')
+            ready = state == 'service_ready'
+            if ready or (backend == 'apple_container' and state != 'unsupported_host'):
+                return dict(model=QUICK_MODEL, sandbox=backend, sandbox_ready=ready)
     except (SetupError, OSError):
         return None
-    rows = {row.get('id'): row for row in catalog.get('candidates', []) if isinstance(row, dict)}
-    apple, docker = rows.get('apple_container'), rows.get('docker')
-    if apple is not None and apple.get('state') != 'unsupported_host':
-        sandbox = 'apple_container'
-    elif docker is not None and docker.get('state') == 'service_ready':
-        sandbox = 'docker'
-    else:
-        sandbox = None
-    apple_ready = apple is not None and apple.get('state') == 'service_ready'
-    return dict(model=QUICK_MODEL, sandbox=sandbox, sandbox_ready=sandbox == 'docker' or apple_ready)
+    return dict(model=QUICK_MODEL, sandbox=None, sandbox_ready=False)
 
 
 def quick_plan_text(plan, base_path):
@@ -2657,7 +2663,7 @@ def quick_sandbox(binary, base_path, backend):
     """
     ran = set()
     while True:
-        catalog = sandbox_catalog(binary, base_path)
+        catalog = sandbox_catalog(binary, base_path, backend=backend)
         row = next((row for row in catalog['candidates'] if row['id'] == backend), None)
         if row is None:
             return None
@@ -2752,7 +2758,7 @@ def token_argv(login):
     return argv
 
 
-def browser_lane_command(base, modes):
+def browser_lane_command(base, modes, port=None):
     """The `masc browser-lane-setup` line for [modes].
 
     The command orders the routes itself, whatever order it is given. [modes]
@@ -2760,7 +2766,8 @@ def browser_lane_command(base, modes):
     the same each time. With no mode the command writes nothing and prints
     what is set up.
     """
-    words = ['masc', 'browser-lane-setup'] + ['--mode ' + mode for mode in modes]
+    words = ['MASC_HTTP_PORT=' + str(port)] if port is not None else []
+    words += ['masc', 'browser-lane-setup'] + ['--mode ' + mode for mode in modes]
     return ' '.join(words + ['--base-path', shlex.quote(str(base))])
 
 
@@ -2795,13 +2802,13 @@ def github_command(base, login):
     return '{} | masc keeper-github set-token {}'.format(' '.join(shlex.quote(word) for word in token_argv(login)), options)
 
 
-def ego_row(base):
+def ego_row(base, port=None):
     notice = ('\nThe ego lite route has MASC open a task space of its own in your ego lite. imp sees '
               'only the tabs in that space, and clicks and types only on the pages it opened there. Those pages '
               'share the cookies of your ego lite profile, so imp reads and acts as you on the sites you are '
               'logged in to.')
     return ToolRow(EGO_TOOL, 'Your ego lite, in a task space of its own for imp · uses your ego lite logins',
-                   browser_lane_command(base, (EGO_TOOL,)), checked=False, notice=notice)
+                   browser_lane_command(base, (EGO_TOOL,), port), checked=False, notice=notice)
 
 
 def host_github_login():
@@ -2815,7 +2822,7 @@ def host_github_login():
     if shutil.which('gh') is None:
         return None
     try:
-        result = subprocess.run(['gh', 'auth', 'status', '--hostname', GITHUB_HOST, '--json', 'hosts'],
+        result = subprocess.run(['gh', 'auth', 'status', '--active', '--hostname', GITHUB_HOST, '--json', 'hosts'],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                 timeout=GH_PROBE_TIMEOUT_SECONDS)
         hosts = json.loads(result.stdout)['hosts']
@@ -2961,7 +2968,7 @@ def searxng_row(base, port=None):
 
 
 def imp_tool_rows(base, port=None):
-    rows = [ego_row(base), github_row(base), web_search_row(base, port)]
+    rows = [ego_row(base, port), github_row(base), web_search_row(base, port)]
     zai = zai_row(base, port)
     if zai is not None:
         rows.append(zai)
@@ -2971,7 +2978,7 @@ def imp_tool_rows(base, port=None):
 
 def prepare_browser_lane(binary, base, modes, port=None):
     """Let the native command read the workspace and connect its selected browser."""
-    command = browser_lane_command(base, modes)
+    command = browser_lane_command(base, modes, port)
     argv = [str(binary), 'browser-lane-setup']
     for mode in modes:
         argv += ['--mode', mode]
@@ -3255,7 +3262,8 @@ def select_imp_tools(binary, base, port=None):
             prepare_browser_lane(binary, base, modes, port)
         except (SetupError, OSError, subprocess.SubprocessError) as error:
             print(terminal_text(str(error)) + "\nimp's browser was not set up. Run "
-                  + browser_lane_command(base, modes) + ' once the problem is resolved.', file=sys.stderr)
+                  + terminal_text(browser_lane_command(base, modes, port)) + ' once the problem is resolved.',
+                  file=sys.stderr)
     return confirmed
 
 

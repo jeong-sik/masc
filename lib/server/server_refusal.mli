@@ -79,15 +79,10 @@ module Code : sig
     | Keepers_unreadable
     | Not_saved
     | Credentials_unreadable
-    | Invalid_credential_expiry
     | No_such_invite
     | Release_failed
-    | Not_an_invite
     | Not_deleted
-    | Credential_unreadable
-    | Credential_identity_mismatch
     | Machine_unavailable
-    | Credential_changed
     | Not_a_seat
     | Participation_unavailable
     | No_machine

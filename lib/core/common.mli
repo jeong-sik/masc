@@ -123,6 +123,7 @@ type keeper_runtime_store =
   | Keeper_execution_receipts
   | Keeper_turn_records
   | Keeper_provider_inputs
+  | Keeper_provider_input_message_rows
   | Keeper_prompt_captures
   | Keeper_memory_recall_artifacts
   | Keeper_reaction_ledger

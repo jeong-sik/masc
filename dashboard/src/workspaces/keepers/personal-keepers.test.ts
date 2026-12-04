@@ -113,20 +113,27 @@ describe('Multi-Account Personal Keepers wire decoders and validators', () => {
     expect(() => decodePersonalKeepersList({})).toThrow()
     expect(() => decodePersonalKeepersList({ keepers: 'oops' })).toThrow()
     expect(() => decodePersonalKeepersList({ keepers: [null] })).toThrow()
-    expect(() => decodePersonalKeepersList({ keepers: [{ keeper_id: 'alpha' }] })).toThrow()
-    expect(() => decodePersonalKeepersList({ keepers: [{ keeper_id: '', runtime_id: null }] })).toThrow()
-    expect(() => decodePersonalKeepersList({ keepers: [{ keeper_id: 'alpha', runtime_id: 42 }] })).toThrow()
+    expect(() => decodePersonalKeepersList({ keepers: [{ keeper_id: 'alpha', engine_name: 'kp-alpha' }] })).toThrow()
+    expect(() => decodePersonalKeepersList({ keepers: [{ keeper_id: '', engine_name: 'kp-', runtime_id: null }] })).toThrow()
+    expect(() => decodePersonalKeepersList({ keepers: [{ keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: 42 }] })).toThrow()
     expect(() => decodePersonalKeepersList({
       keepers: [
-        { keeper_id: 'dup', runtime_id: null },
-        { keeper_id: 'dup', runtime_id: 'rt-1' },
+        { keeper_id: 'dup', engine_name: 'kp-dup-1', runtime_id: null },
+        { keeper_id: 'dup', engine_name: 'kp-dup-2', runtime_id: 'rt-1' },
+      ],
+    })).toThrow()
+    expect(() => decodePersonalKeepersList({ keepers: [{ keeper_id: 'alpha', runtime_id: null }] })).toThrow()
+    expect(() => decodePersonalKeepersList({
+      keepers: [
+        { keeper_id: 'alpha', engine_name: 'kp-same', runtime_id: null },
+        { keeper_id: 'beta', engine_name: 'kp-same', runtime_id: null },
       ],
     })).toThrow()
     expect(decodePersonalKeepersList({
-      keepers: [{ keeper_id: 'alpha', runtime_id: null }, { keeper_id: 'beta', runtime_id: 'rt-1' }],
+      keepers: [{ keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: null }, { keeper_id: 'beta', engine_name: 'kp-beta', runtime_id: 'rt-1' }],
     })).toEqual([
-      { keeper_id: 'alpha', runtime_id: null },
-      { keeper_id: 'beta', runtime_id: 'rt-1' },
+      { keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: null },
+      { keeper_id: 'beta', engine_name: 'kp-beta', runtime_id: 'rt-1' },
     ])
 
     // 2. GET /api/v1/auth/provider-accounts
@@ -370,8 +377,8 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
   it('supports full MA Worker personal keeper lifecycle: list, create, assign, read/switch/start/turn/delete conversations with zero SU /api/v1/keepers/* 404 calls', async () => {
     authSession.value = makeMaSession('worker')
     const seenRequests: { method: string; url: string; body: string | null }[] = []
-    let keepersState: { keeper_id: string; runtime_id: string | null }[] = [
-      { keeper_id: 'alpha', runtime_id: 'rt-claude-sonnet' },
+    let keepersState: { keeper_id: string; engine_name: string; runtime_id: string | null }[] = [
+      { keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: 'rt-claude-sonnet' },
     ]
     let conversationsState: {
       conversation_id: string
@@ -421,7 +428,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       }
       if (method === 'POST' && url === '/api/v1/auth/keepers') {
         const parsed = JSON.parse(body ?? '{}') as { keeper_id: string }
-        keepersState = [...keepersState, { keeper_id: parsed.keeper_id, runtime_id: null }]
+        keepersState = [...keepersState, { keeper_id: parsed.keeper_id, engine_name: `kp-${parsed.keeper_id}`, runtime_id: null }]
         return jsonResponse({ keeper_id: parsed.keeper_id, record: 'made' })
       }
       if (method === 'POST' && url === '/api/v1/auth/keepers/assign') {
@@ -609,7 +616,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       const url = String(input)
       seenUrls.push(url)
       if (url === '/api/v1/auth/keepers') {
-        return jsonResponse({ keepers: [{ keeper_id: 'admin-keeper', runtime_id: 'rt-claude-sonnet' }] })
+        return jsonResponse({ keepers: [{ keeper_id: 'admin-keeper', engine_name: 'kp-admin-keeper', runtime_id: 'rt-claude-sonnet' }] })
       }
       if (url === '/api/v1/auth/provider-accounts') {
         return jsonResponse(SAMPLE_PROVIDER_ACCOUNTS)
@@ -673,7 +680,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       }
       if (method === 'GET' && url === '/api/v1/auth/keepers') {
         keeperListCalls += 1
-        return jsonResponse({ keepers: [{ keeper_id: 'alice-keeper', runtime_id: 'rt-claude-sonnet' }] })
+        return jsonResponse({ keepers: [{ keeper_id: 'alice-keeper', engine_name: 'kp-alice-keeper', runtime_id: 'rt-claude-sonnet' }] })
       }
       if (method === 'GET' && url === '/api/v1/auth/provider-accounts') {
         return jsonResponse(SAMPLE_PROVIDER_ACCOUNTS)
@@ -719,7 +726,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       sseController.enqueue(encoder.encode(
         `data: ${JSON.stringify({
           type: 'keeper_turn_preview_changed',
-          name: 'kp-engine-1',
+          name: 'kp-alice-keeper',
           observation: { preview: { status_text: 'Thinking on patch', activity: 'streaming', text_tail: 'Checking diff…' } },
         })}\n\n`,
       ))
@@ -733,7 +740,17 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     expect(keeperListCalls).toBe(listCallsBeforePreview)
 
     // Verify observer frame decoder ignores unrelated non-keeper frames cleanly
-    expect(decodePersonalKeeperObserverFrame({ id: '1', event: 'message', data: { type: 'heartbeat' }, raw: '' })).toBeNull()
+    const own = new Map([['kp-alice-keeper', 'alice-keeper']])
+    expect(decodePersonalKeeperObserverFrame({ id: '1', event: 'message', data: { type: 'heartbeat' }, raw: '' }, own)).toBeNull()
+    // A Keeper event names its Keeper by engine name; only the person's own Keepers decode.
+    const frameOf = (data: Record<string, unknown>) => ({ id: '2', event: 'message', data, raw: '' })
+    expect(decodePersonalKeeperObserverFrame(
+      frameOf({ type: 'keeper_chat_appended', name: 'code-reviewer-father' }), own,
+    )).toBeNull()
+    expect(decodePersonalKeeperObserverFrame(frameOf({ type: 'keeper_chat_appended' }), own)).toBeNull()
+    expect(decodePersonalKeeperObserverFrame(
+      frameOf({ type: 'keeper_chat_appended', name: 'kp-alice-keeper' }), own,
+    )?.keeperId).toBe('alice-keeper')
 
     // Start a slow turn, then simulate sign-out + sessionEpoch bump -> aborts in-flight turn & purges Alice's state
     fireEvent.input(view.getByLabelText('개인 Keeper 메시지 입력'), { target: { value: 'In-flight turn before logout' } })
@@ -761,6 +778,147 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     await streamPromise.catch(() => {})
   })
 
+  it('rereads the shown Keeper only for its own events on an Admin stream, without hiding the empty chat', async () => {
+    // An Admin's GET /api/v1/auth/events also carries the operator Keepers they
+    // may read. Before the fix every Keeper frame reread the shown chat: 30
+    // frames of another Keeper made 7 rereads and hid the empty chat 7 times.
+    authSession.value = makeMaSession('admin')
+    resetRouterForTests('/keepers/test1/chat?scope=personal')
+    const reads: string[] = []
+    let keeperListCalls = 0
+    const encoder = new TextEncoder()
+    let sseController!: ReadableStreamDefaultController<Uint8Array>
+    const sseStream = new ReadableStream<Uint8Array>({ start(controller) { sseController = controller } })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/auth/events') return new Response(sseStream, { status: 200, headers: observerHeaders })
+      if (url === '/api/v1/auth/keepers') {
+        keeperListCalls += 1
+        return jsonResponse({
+          keepers: [
+            { keeper_id: 'test1', engine_name: 'kp-test1', runtime_id: null },
+            { keeper_id: 'test2', engine_name: 'kp-test2', runtime_id: null },
+          ],
+        })
+      }
+      if (url === '/api/v1/auth/provider-accounts') return jsonResponse({ provider_accounts: [], runtimes: [] })
+      if (url.startsWith('/api/v1/auth/keepers/conversation?')) {
+        reads.push(url)
+        // Hold the read so a loading state would stay on screen across tasks.
+        await new Promise((resolve) => setTimeout(resolve, 80))
+        const keeperId = new URLSearchParams(url.split('?')[1] ?? '').get('keeper_id')
+        return jsonResponse({ keeper_id: keeperId, current_conversation_id: null, conversations: [], conversation_id: null, turns: [] })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    }))
+
+    const streamPromise = startObserverStream({ autoReconnect: false })
+    const view = render(html`<${KeepersWorkspace} subroute="" entityId="test1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    await waitFor(() => {
+      expect(view.getByTestId('ma-conversation-empty')).toBeTruthy()
+    })
+    // The stream's first connection resyncs the list and the chat once, 450 ms later.
+    await waitFor(() => {
+      expect(keeperListCalls).toBe(2)
+      expect(reads.length).toBe(2)
+    }, { timeout: 2000 })
+    const readsBefore = reads.length
+    const listCallsBefore = keeperListCalls
+    let emptyChatHidden = 0
+    const watcher = new MutationObserver(() => {
+      if (view.queryByTestId('ma-conversation-empty') === null) emptyChatHidden += 1
+    })
+    watcher.observe(view.container, { childList: true, subtree: true })
+    const push = (payload: Record<string, unknown>) => {
+      act(() => {
+        sseController.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`))
+      })
+    }
+
+    for (let seq = 0; seq < 30; seq += 1) {
+      push({ type: 'keeper_chat_operation_event', name: 'code-reviewer-father', operation_id: 'op-1', seq, frame_index: 0 })
+    }
+    push({ type: 'keeper_lifecycle', name: 'code-reviewer-father', state: 'running' })
+    push({ type: 'keeper_chat_appended', name: 'kp-test2' })
+    push({
+      type: 'keeper_turn_preview_changed',
+      name: 'kp-test1',
+      observation: { preview: { status_text: 'Own preview', text_tail: 'own tail' } },
+    })
+    await waitFor(() => {
+      expect(view.getByTestId('ma-keeper-observer-signal').textContent).toContain('Own preview')
+    })
+    // Past the 450 ms debounce a reread would have started.
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    expect(reads.length).toBe(readsBefore)
+    expect(keeperListCalls).toBe(listCallsBefore)
+    expect(view.getByTestId('ma-keeper-observer-signal').textContent).not.toContain('code-reviewer-father')
+
+    // The shown Keeper's own row rereads its chat once, and the chat stays on screen.
+    push({ type: 'keeper_chat_appended', name: 'kp-test1' })
+    await waitFor(() => {
+      expect(reads.length).toBe(readsBefore + 1)
+    }, { timeout: 2000 })
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(reads.slice(readsBefore)).toEqual(['/api/v1/auth/keepers/conversation?keeper_id=test1'])
+    expect(view.getByTestId('ma-conversation-empty')).toBeTruthy()
+    watcher.disconnect()
+    expect(emptyChatHidden).toBe(0)
+
+    try { sseController.close() } catch { /* stream closed */ }
+    await streamPromise.catch(() => {})
+  })
+
+  it('keeps the turns on screen when a reread after an event fails', async () => {
+    authSession.value = makeMaSession('worker')
+    resetRouterForTests('/keepers/test1/chat?scope=personal')
+    let conversationReads = 0
+    let sseController!: ReadableStreamDefaultController<Uint8Array>
+    const sseStream = new ReadableStream<Uint8Array>({ start(controller) { sseController = controller } })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/auth/events') return new Response(sseStream, { status: 200, headers: observerHeaders })
+      if (url === '/api/v1/auth/keepers') {
+        return jsonResponse({ keepers: [{ keeper_id: 'test1', engine_name: 'kp-test1', runtime_id: null }] })
+      }
+      if (url === '/api/v1/auth/provider-accounts') return jsonResponse({ provider_accounts: [], runtimes: [] })
+      if (url.startsWith('/api/v1/auth/keepers/conversation?')) {
+        conversationReads += 1
+        if (conversationReads > 1) return jsonResponse({ error: 'Conversation temporarily unavailable.' }, 503)
+        return jsonResponse({
+          keeper_id: 'test1',
+          current_conversation_id: 'c-1',
+          conversations: [{ conversation_id: 'c-1', provider_account_id: 'pa-1', started_at_ms: 1_700_000_000_000 }],
+          conversation_id: 'c-1',
+          turns: [{
+            message: 'hello',
+            asked_at_ms: 1_700_000_001_000,
+            outcome: 'answered',
+            text: 'Shown answer',
+            model: 'claude-sonnet-4-6',
+            answered_at_ms: 1_700_000_002_000,
+          }],
+        })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    }))
+
+    const streamPromise = startObserverStream({ autoReconnect: false })
+    const view = render(html`<${KeepersWorkspace} subroute="" entityId="test1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    await waitFor(() => {
+      expect(view.container.textContent).toContain('Shown answer')
+    })
+    // The stream's first connection rereads the chat, and that read fails.
+    await waitFor(() => {
+      expect(view.getByTestId('ma-conversation-error')).toBeTruthy()
+    }, { timeout: 2000 })
+    expect(conversationReads).toBe(2)
+    expect(view.container.textContent).toContain('Shown answer')
+
+    try { sseController.close() } catch { /* stream closed */ }
+    await streamPromise.catch(() => {})
+  })
+
   it('sends the displayed conversation and keeps the draft when another tab starts one', async () => {
     authSession.value = makeMaSession('worker')
     let current = 'conv-first'
@@ -771,7 +929,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/v1/auth/keepers') {
-        return jsonResponse({ keepers: [{ keeper_id: 'alpha', runtime_id: 'rt-claude-sonnet' }] })
+        return jsonResponse({ keepers: [{ keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: 'rt-claude-sonnet' }] })
       }
       if (url === '/api/v1/auth/provider-accounts') return jsonResponse(SAMPLE_PROVIDER_ACCOUNTS)
       if (url === '/api/v1/auth/keepers/conversation?keeper_id=alpha') {
@@ -845,8 +1003,8 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       if (method === 'GET' && url === '/api/v1/auth/keepers') {
         return jsonResponse({
           keepers: currentAccount === 'acct-bob'
-            ? [{ keeper_id: 'bob-keeper', runtime_id: null }]
-            : [{ keeper_id: 'alice-ephemeral', runtime_id: 'rt-claude-sonnet' }],
+            ? [{ keeper_id: 'bob-keeper', engine_name: 'kp-bob-keeper', runtime_id: null }]
+            : [{ keeper_id: 'alice-ephemeral', engine_name: 'kp-alice-ephemeral', runtime_id: 'rt-claude-sonnet' }],
         })
       }
       if (method === 'GET' && url === '/api/v1/auth/provider-accounts') {
@@ -928,7 +1086,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       const method = (init?.method ?? 'GET').toUpperCase()
 
       if (method === 'GET' && url === '/api/v1/auth/keepers') {
-        return jsonResponse({ keepers: [{ keeper_id: 'alpha', runtime_id: 'rt-claude-sonnet' }] })
+        return jsonResponse({ keepers: [{ keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: 'rt-claude-sonnet' }] })
       }
       if (method === 'GET' && url === '/api/v1/auth/provider-accounts') {
         return jsonResponse(SAMPLE_PROVIDER_ACCOUNTS)
@@ -1043,8 +1201,8 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       if (url === '/api/v1/auth/keepers') {
         return jsonResponse({
           keepers: [
-            { keeper_id: 'alpha', runtime_id: 'rt-claude-sonnet' },
-            { keeper_id: 'beta', runtime_id: 'rt-claude-sonnet' },
+            { keeper_id: 'alpha', engine_name: 'kp-alpha', runtime_id: 'rt-claude-sonnet' },
+            { keeper_id: 'beta', engine_name: 'kp-beta', runtime_id: 'rt-claude-sonnet' },
           ],
         })
       }
@@ -1144,7 +1302,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
       if (method === 'GET' && url === '/api/v1/auth/keepers') {
-        return jsonResponse({ keepers: [{ keeper_id: 'stale-rt-keeper', runtime_id: 'rt-removed-99' }] })
+        return jsonResponse({ keepers: [{ keeper_id: 'stale-rt-keeper', engine_name: 'kp-stale-rt-keeper', runtime_id: 'rt-removed-99' }] })
       }
       if (method === 'GET' && url === '/api/v1/auth/provider-accounts') {
         return jsonResponse(SAMPLE_PROVIDER_ACCOUNTS)

@@ -96,6 +96,9 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   const [conversationRefreshTick, setConversationRefreshTick] = useState(0)
 
   const mountedRef = useRef(true)
+  // Read by the observer subscription, which outlives a render.
+  const keeperIdOfEngineRef = useRef<ReadonlyMap<string, string>>(new Map())
+  const activeKeeperIdRef = useRef<string | null>(null)
   const listAbortRef = useRef<AbortController | null>(null)
   const providerAbortRef = useRef<AbortController | null>(null)
   const assignAbortRef = useRef<AbortController | null>(null)
@@ -205,11 +208,15 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
 
     const unsubFrames = subscribeObserverFrames((frame) => {
       if (disposed || !isSignedInAccountMember(authSession.peek())) return
-      const decoded = decodePersonalKeeperObserverFrame(frame)
+      // An Admin's stream also carries the Keepers they operate: only the
+      // person's own Keepers decode, and only the shown one rereads its chat.
+      const decoded = decodePersonalKeeperObserverFrame(frame, keeperIdOfEngineRef.current)
       if (!decoded) return
-      setObserverSignal(decoded)
-      if (decoded.refreshKeepers || decoded.refreshConversation) {
-        schedule(decoded.refreshKeepers, decoded.refreshConversation)
+      const shown = decoded.keeperId === activeKeeperIdRef.current
+      if (shown) setObserverSignal(decoded)
+      const refreshConversation = decoded.refreshConversation && shown
+      if (decoded.refreshKeepers || refreshConversation) {
+        schedule(decoded.refreshKeepers, refreshConversation)
       }
     })
     const unsubResync = subscribeObserverResync(() => schedule(true, true))
@@ -256,6 +263,12 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
     }
     return keepers[0] ?? null
   }, [keepers, props.entityId, localSelectedId])
+
+  keeperIdOfEngineRef.current = useMemo(
+    () => new Map(keepers.map((k) => [k.engine_name, k.keeper_id])),
+    [keepers],
+  )
+  activeKeeperIdRef.current = activeKeeper?.keeper_id ?? null
 
   useEffect(() => {
     setSelectedRuntimeDraft(activeKeeper?.runtime_id ?? '')
@@ -625,7 +638,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                     key=${`ma-chat:${activeKeeper.keeper_id}`}
                     keeper=${activeKeeper}
                     assignedRuntime=${assignedRuntime}
-                    observerSignal=${observerSignal}
+                    observerSignal=${observerSignal?.keeperId === activeKeeper.keeper_id ? observerSignal : null}
                     externalRefreshTick=${conversationRefreshTick}
                     onNavigate=${props.onNavigate}
                   />

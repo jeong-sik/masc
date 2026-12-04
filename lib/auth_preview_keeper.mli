@@ -42,9 +42,11 @@ val conversation_entry_prefix : string
     both, the error is the sentence that says why; a route answers it 400. *)
 val keeper_id_of : string -> (Authz_types.Keeper_id.t, string) result
 
-(** A 200 JSON [{"keepers": [{"keeper_id":...,"runtime_id":...}]}]: the
-    Keepers the person owns, each with the Runtime of its latest assignment
-    or [null]. *)
+(** A 200 JSON
+    [{"keepers": [{"keeper_id":...,"engine_name":...,"runtime_id":...}]}]:
+    the Keepers the person owns, each with its {!Authz_types.Engine_name},
+    the [name] its events carry on the observer stream, and the Runtime of
+    its latest assignment or [null]. *)
 val list : Authz_state.t -> Authz_types.User_id.t -> Login_routes.answer
 
 (** The body is [{"keeper_id": <name>}], a name of the Keeper grammar

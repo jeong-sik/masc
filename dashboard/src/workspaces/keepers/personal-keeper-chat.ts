@@ -106,15 +106,23 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
     }
   }, [])
 
-  const loadConversation = useCallback(async (targetConversationId: string | null) => {
+  // `refresh` rereads the conversation on screen after an event: the turns
+  // stay shown and the composer stays usable while it is read, and a failed
+  // read shows its error above the turns it leaves on screen.
+  const loadConversation = useCallback(async (
+    targetConversationId: string | null,
+    mode: 'show' | 'refresh' = 'show',
+  ) => {
     if (!isSignedInAccountMember(authSession.peek())) return
     readAbortRef.current?.abort('superseded')
     const ctrl = new AbortController()
     readAbortRef.current = ctrl
     const targetKeeper = keeper.keeper_id
     const startEpoch = currentSessionEpoch()
-    setLoading(true)
-    setLoadError(null)
+    if (mode === 'show') {
+      setLoading(true)
+      setLoadError(null)
+    }
     const res = await fetchPersonalConversationApi(targetKeeper, targetConversationId, ctrl.signal)
     if (
       !mountedRef.current
@@ -128,7 +136,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
     setLoading(false)
     if (!res.ok) {
       if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
-      setConversation(null)
+      if (mode === 'show') setConversation(null)
       setLoadError(formatPersonalKeeperError(res.error, 'read'))
       return
     }
@@ -162,7 +170,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
     if (externalRefreshTick === lastHandledTickRef.current) return
     lastHandledTickRef.current = externalRefreshTick
     if (sendingRef.current) return
-    void loadConversation(selectedConversationIdRef.current)
+    void loadConversation(selectedConversationIdRef.current, 'refresh')
   }, [externalRefreshTick, loadConversation])
 
   const busy = sendingMessage !== null || startingConv || deletingId !== null
@@ -429,7 +437,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
           >
             <span class="kp-pill" data-tone="brass">LIVE /auth/events</span>
             <span class="kp-roster-sub">
-              ${observerSignal.eventType}${observerSignal.keeper ? ` · ${observerSignal.keeper}` : ''} · ${observerSignal.summary}
+              ${observerSignal.eventType} · ${observerSignal.keeperId} · ${observerSignal.summary}
             </span>
             ${observerSignal.textTail && html`
               <span class="kp-live-turn-tail">${observerSignal.textTail}</span>

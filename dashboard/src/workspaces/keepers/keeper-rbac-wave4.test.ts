@@ -259,7 +259,7 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
         const url = String(input)
         calledUrls.push(url)
         if (url === '/api/v1/auth/keepers') {
-          return jsonResponse({ keepers: [{ keeper_id: 'k-alpha', runtime_id: null }] })
+          return jsonResponse({ keepers: [{ keeper_id: 'k-alpha', engine_name: 'kp-k-alpha', runtime_id: null }] })
         }
         if (url === '/api/v1/auth/provider-accounts') {
           return jsonResponse({ provider_accounts: [], runtimes: [] })

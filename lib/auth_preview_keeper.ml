@@ -109,6 +109,7 @@ let list state user_id =
              (fun (keeper_id, (keeper : Ks.keeper)) ->
                `Assoc
                  [ "keeper_id", `String (Authz_types.Keeper_id.to_string keeper_id)
+                 ; "engine_name", `String (Authz_types.Engine_name.to_string keeper.Ks.engine_name)
                  ; ( "runtime_id"
                    , match keeper.Ks.runtime with
                      | None -> `Null

@@ -325,8 +325,25 @@ async function reportRejectedCredential(
 type CredentialedRequestInit = RequestInit & { reportCredentialRefusal?: boolean }
 
 const CSRF_HEADER = 'x-masc-csrf-token'
-// The server asks for the token on every method except these two (`http_server_eio.ml` safe_read).
+// The server asks for the token on every method except these two (`method_of` in
+// `lib/server/server_auth_gate_wrappers.ml`).
 const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD'])
+
+// Any origin does as the base: a path that resolves to another host against it
+// leaves the page's own origin as well.
+const PROBE_ORIGIN = 'http://same-origin.invalid'
+
+/**
+ * The URL parser decides where a request goes, not the first characters of the path:
+ * `/\host/x`, and `/` followed by a tab or newline and `/host/x`, all resolve to another host.
+ */
+function staysOnThisOrigin(path: string): boolean {
+  try {
+    return new URL(path, PROBE_ORIGIN).origin === PROBE_ORIGIN
+  } catch {
+    return false
+  }
+}
 
 /**
  * A signed-in browser sends its session cookie with every same-origin request, and the server
@@ -335,7 +352,7 @@ const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD'])
  */
 function withSessionCsrf(path: string, init: RequestInit): RequestInit {
   if (READ_METHODS.has((init.method ?? 'GET').toUpperCase())) return init
-  if (!path.startsWith('/') || path.startsWith('//')) return init // never leave this origin with the token
+  if (!staysOnThisOrigin(path)) return init // the token never leaves this origin
   const token = getActiveCsrfToken()
   if (token === null) return init
   const headers = new Headers(init.headers)

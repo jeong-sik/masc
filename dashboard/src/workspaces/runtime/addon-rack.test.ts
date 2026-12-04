@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decodeWiring, rackOf, type Rack, type RackModule } from './addon-rack'
+import { decodeWiring, effectsOf, rackOf, type Rack, type RackModule } from './addon-rack'
 import type { LaneAddonApplication, LaneAddonDeclaration, LaneAddonInstanceRow, LaneAddonsPayload } from './types'
 
 const dir = '/w/.masc/config/lane-addons'
@@ -24,6 +24,9 @@ interface WorkerShape {
   readonly records?: readonly Record<string, unknown>[]
   readonly packageId?: string
   readonly phase?: LaneAddonInstanceRow['phase']
+  readonly refreshPolicy?: string
+  readonly exactOutputs?: Record<string, unknown>
+  readonly exportedTools?: readonly string[]
 }
 
 /** A worker record with the fields a 0.83 server sends for every instance. */
@@ -43,8 +46,9 @@ function worker(shape: WorkerShape): LaneAddonInstanceRow {
     binding: { sources: shape.sources ?? [], ...(shape.records === undefined ? {} : { records: shape.records }) },
     visibility: { kind: 'shared' },
     package: {
-      outputs: { screen: { lanes: ['dos/screen'] } }, exported_tools: ['tool_a'], contributions: ['observe'],
-      refresh_policy: 'every_hint',
+      outputs: { screen: { lanes: ['dos/screen'] } }, exported_tools: shape.exportedTools ?? ['tool_a'], contributions: ['observe'],
+      refresh_policy: shape.refreshPolicy ?? 'every_hint',
+      ...(shape.exactOutputs === undefined ? {} : { exact_outputs: shape.exactOutputs }),
     },
   }
 }
@@ -237,5 +241,47 @@ describe('decodeWiring', () => {
       instanceId: 'i', declarationId: 'x', run: 'x', sources: [{ source_id: 's', kind: 'telepathy' }],
     }))
     expect(wiring.ok).toBe(false)
+  })
+})
+
+describe('effectsOf', () => {
+  const file = { source_id: 'snap', kind: 'snapshot_file', path: '/tmp/s.json' }
+  const effectsFor = (shape: Omit<WorkerShape, 'instanceId' | 'declarationId' | 'run'>, others: readonly LaneAddonInstanceRow[] = []) => {
+    const rack = rackOf(payload(
+      [declaration('m', { instance_id: 'i-m' }), ...others.map((other) => declaration(other.addon_id, { instance_id: other.instance_id }))],
+      [worker({ instanceId: 'i-m', declarationId: 'm', run: 'r1', exportedTools: [], ...shape }), ...others],
+    ), [])
+    return effectsOf(find(rack, 'm'), rack)
+  }
+
+  it('runs a worker again on every hint unless the package compares inputs that can be compared', () => {
+    expect(effectsFor({ sources: [file] })).toEqual([
+      { kind: 'runs_on', trigger: 'keeper_tool', sourceId: 'snap', installationId: null },
+      { kind: 'equal_input', runs: true },
+    ])
+    const equalInput = (shape: Parameters<typeof effectsFor>[0]) =>
+      effectsFor(shape).flatMap((effect) => effect.kind === 'equal_input' ? [effect.runs] : [])
+    expect(equalInput({ sources: [file, laneOutput('up', 'screen')], refreshPolicy: 'source_changes' })).toEqual([false])
+    // A machine capture has no stable fingerprint, so the policy cannot skip it.
+    expect(equalInput({ sources: [file, { source_id: 'dos', kind: 'dos_capture' }], refreshPolicy: 'source_changes' })).toEqual([true])
+    // Nothing is captured again without a source.
+    expect(equalInput({ sources: [], refreshPolicy: 'source_changes' })).toEqual([])
+  })
+
+  it('says records can reach a model only when the package asks for a model answer', () => {
+    const records = [{ source_id: 'board', kind: 'board', visibilities: ['internal'] }]
+    expect(effectsFor({ records })).toEqual([{ kind: 'records_read', mayReachModel: false }])
+    expect(effectsFor({ records, exactOutputs: { grade: {} } })).toEqual([
+      { kind: 'records_read', mayReachModel: true },
+      { kind: 'model_asked', outputs: ['grade'] },
+    ])
+  })
+
+  it('wakes the running readers of its run and no reader the server refuses', () => {
+    const reader = (id: string, run: string) => worker({ instanceId: `i-${id}`, declarationId: id, run, sources: [laneOutput('m', 'screen')] })
+    expect(effectsFor({ exportedTools: ['t1', 't2'] }, [reader('near', 'r1'), reader('far', 'r2')])).toEqual([
+      { kind: 'tools_offered', count: 2 },
+      { kind: 'wakes', moduleIds: ['near'] },
+    ])
   })
 })

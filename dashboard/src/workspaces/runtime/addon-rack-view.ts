@@ -5,7 +5,7 @@
 
 import { html } from 'htm/preact'
 import { DECLARATION_STATE_LABEL } from './addon-configuration'
-import type { Rack, RackCable, RackContribution, RackLamp, RackModule, RackRecordKind, RackSourceKind, RackWiring } from './addon-rack'
+import { effectsOf, type Rack, type RackCable, type RackContribution, type RackEffect, type RackLamp, type RackModule, type RackRecordKind, type RackSourceKind, type RackTrigger, type RackWiring } from './addon-rack'
 import type { LaneAddonConfiguration } from './types'
 
 type JoinState = Extract<RackCable, { kind: 'lane_output' }>['state']
@@ -25,6 +25,33 @@ const JOIN_LABEL: Readonly<Record<JoinState, string>> = {
 }
 const REFRESH_LABEL: Readonly<Record<RackWiring['refreshPolicy'], string>> = { every_hint: '신호가 올 때마다', source_changes: '소스가 바뀐 때만' }
 const VISIBILITY_LABEL: Readonly<Record<RackWiring['visibility'], string>> = { shared: '모두', operator: '운영자만', keeper: 'Keeper 하나만' }
+
+const TRIGGER_LABEL: Readonly<Record<Exclude<RackTrigger, 'producer_output'>, string>> = {
+  keeper_tool: 'Keeper 도구가 끝나거나 Machine·Browser 가 바뀔 때마다',
+  msx_change: 'MSX 조작이 끝날 때마다',
+  dos_change: 'DOS 조작이 끝날 때마다',
+  browser_change: 'Browser 조작이 끝날 때마다',
+  fusion_change: '그 Fusion 실행이 바뀔 때마다',
+}
+
+function effectLine(effect: RackEffect) {
+  switch (effect.kind) {
+    case 'runs_on':
+      return effect.trigger === 'producer_output'
+        ? html`<span class="mono">${effect.installationId}</span> 가 새 관측을 남기면 깨어나 다시 읽음`
+        : html`${TRIGGER_LABEL[effect.trigger]} <span class="mono">${effect.sourceId}</span> 를 다시 읽음`
+    case 'equal_input':
+      return effect.runs ? '받은 내용이 지난번과 같아도 worker 가 돎' : '받은 내용이 지난번과 같으면 worker 를 돌리지 않음'
+    case 'records_read':
+      return effect.mayReachModel ? '운영자 권한으로 기록을 읽음 · 읽은 글이 이 모듈이 묻는 모델로 갈 수 있음' : '운영자 권한으로 기록을 읽음'
+    case 'model_asked':
+      return html`모델에 답을 청함 <span class="mono">${effect.outputs.join(' ')}</span>`
+    case 'tools_offered':
+      return `Keeper 의 도구 찾기에 이름 ${effect.count}개가 나옴`
+    case 'wakes':
+      return html`새 관측을 남길 때마다 <span class="mono">${effect.moduleIds.join(' ')}</span> 를 깨움`
+  }
+}
 
 function fileName(path: string): string {
   const slash = path.lastIndexOf('/')
@@ -123,6 +150,7 @@ export function AddonModuleFacts({ module, rack }: { readonly module: RackModule
       ? [cable.toModuleId]
       : [])
   const worker = module.instance
+  const effects = effectsOf(module, rack)
   return html`
     <section class="wka-card rack-facts" aria-label=${`${module.title} 모듈`} data-testid="addon-module-facts" data-lamp=${module.lamp}>
       <div class="wka-h">
@@ -175,6 +203,12 @@ export function AddonModuleFacts({ module, rack }: { readonly module: RackModule
         `}
         ${module.pastRecords > 0 && html`<dt>지난 기록</dt><dd>${module.pastRecords}건</dd>`}
       </dl>
+      ${effects.length > 0 && html`
+        <div class="rack-effects" data-testid="addon-module-effects">
+          <h4>이으면 생기는 일</h4>
+          <ul>${effects.map((effect, idx) => html`<li key=${idx} data-effect=${effect.kind}>${effectLine(effect)}</li>`)}</ul>
+        </div>
+      `}
     </section>
   `
 }

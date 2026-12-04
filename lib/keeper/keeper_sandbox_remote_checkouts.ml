@@ -14,10 +14,7 @@ let target_ref_stale_after_s = 900
    The slow runs are Keepers at the 32-checkout cap on a cold cache. 40 s
    keeps the slowest run of this probe with room. The runner's own wall limit
    adds the connect (10 s on every endpoint configured today) and 4 s grace:
-   54 s. A microvm request first admits the guest, up to
-   [guest_state_timeout_sec] (5 s): 59 s, inside the dashboard's 60 s request
-   timeout (DEFAULT_MCP_TIMEOUT_MS) that waits on this probe. The absence
-   check runs only after a failed probe. *)
+   54 s. *)
 let probe_budget_sec = 40.0
 
 (* How long one checkout's git reads may take together. The longest checkout

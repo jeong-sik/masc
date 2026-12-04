@@ -143,8 +143,6 @@ import {
 export {
   DEFAULT_GET_TIMEOUT_MS,
   DEFAULT_POST_TIMEOUT_MS,
-  DEFAULT_MCP_TIMEOUT_MS,
-  NAMESPACE_TRUTH_GET_TIMEOUT_MS,
 } from '../config/constants'
 
 /** [runtime_sync] on a refused config POST: the lane restart failed, or the

@@ -40,6 +40,11 @@
 - Keeper memory writes can require the file digest observed when a claim was formed. A changed file leaves current memory and pending invalidations intact. (#57077).
 - A Keeper lane no longer runs a second turn for a Board post or comment its queue already took. The write hook and the lane's cursor read both queue Board events, and queue admission only held back the second copy while the first row was still pending. The cursor read now asks an in-memory record of the events the queue accepted before it queues one, and the record is dropped when the cursor reaches the event. A Board row an operator cancelled or transferred is no longer queued again by the cursor read (#57097).
 - Dashboard Goals now show committed changes to linked Tasks on the first refresh after the server announces the change. (#57098)
+- With `--provider`, installation checks the selected model connection and skips sandbox discovery. Dry-run and the non-interactive connectivity opt-out skip that connection check. (#57114)
+- Setup checks document tools and existing GitHub credentials on request, and connects ego lite through the browser configured for the workspace. Quick setup lists optional tools without running their checks. (#57115)
+- Quick setup probes Apple Container by itself where supported and consults Docker when it is a candidate. Preparation rechecks the chosen backend. (#57115)
+- Automatic provider selection reuses a successful subscription login or public local health check. Providers that need an API key still get an authenticated check when available. (#57129)
+- Setup loads the local voice list after the operator opts in, and saves voice settings using the selected workspace and port. (#57130)
 
 ### Performance
 

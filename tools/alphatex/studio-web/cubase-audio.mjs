@@ -11,11 +11,25 @@ export const blockFrames = 128
 const levelFactor = 4
 const sliceBytes = 4 << 20
 
-// Every header read checks that the file holds the bytes it asks for.
-async function bytesAt(file, start, length) {
-  const view = new DataView(await file.slice(start, start + length).arrayBuffer())
-  if (view.byteLength < length) refuse('Audio file ended early')
-  return view
+// Header reads go through one window of the file, so walking many small
+// chunks costs one read per window rather than one per chunk. Every read
+// checks that the file holds the bytes it asks for.
+const headerWindow = 64 << 10
+// Real files carry a handful of chunks; a header of thousands is refused.
+const maxChunks = 4096
+function headerReader(file, signal) {
+  let start = 0, view = new DataView(new ArrayBuffer(0)), chunks = 0
+  const bytesAt = async (pos, length) => {
+    if (pos < start || pos + length > start + view.byteLength) {
+      signal?.throwIfAborted()
+      start = pos
+      view = new DataView(await file.slice(pos, pos + Math.max(length, headerWindow)).arrayBuffer())
+    }
+    if (pos + length > start + view.byteLength) refuse('Audio file ended early')
+    return new DataView(view.buffer, pos - start, length)
+  }
+  const chunk = () => { if (++chunks > maxChunks) refuse('Too many audio file chunks') }
+  return { bytesAt, chunk }
 }
 const fourcc = (view, at) => String.fromCharCode(view.getUint8(at), view.getUint8(at + 1), view.getUint8(at + 2), view.getUint8(at + 3))
 
@@ -38,19 +52,20 @@ function format(encoding, { channels, rate, bits, littleEndian, dataStart, dataB
 
 // WAV, RF64 and BW64: little-endian chunks after a 12-byte header. RF64 keeps
 // sizes over 4 GiB in its ds64 chunk and writes 0xffffffff in their place.
-async function waveFormat(file) {
+async function waveFormat(file, { bytesAt, chunk }) {
   let pos = 12, fmt = null, large = null
   while (pos + 8 <= file.size) {
-    const head = await bytesAt(file, pos, 8)
+    chunk()
+    const head = await bytesAt(pos, 8)
     const id = fourcc(head, 0)
     let size = head.getUint32(4, true)
     if (id === 'ds64') {
       if (size < 24) refuse('Short RF64 size chunk')
-      const ds = await bytesAt(file, pos + 8, 24)
+      const ds = await bytesAt(pos + 8, 24)
       large = Number(ds.getBigUint64(8, true))
     } else if (id === 'fmt ') {
       if (size < 16) refuse('Short WAV format chunk')
-      const f = await bytesAt(file, pos + 8, Math.min(size, 40))
+      const f = await bytesAt(pos + 8, Math.min(size, 40))
       let tag = f.getUint16(0, true)
       // WAVE_FORMAT_EXTENSIBLE names the real format in its sub-format GUID.
       if (tag === 0xfffe && size >= 26) tag = f.getUint16(24, true)
@@ -70,21 +85,22 @@ async function waveFormat(file) {
 
 // AIFF and AIFC: big-endian chunks. AIFC names its encoding; 'sowt' is
 // little-endian integer PCM.
-async function aiffFormat(file, compressed) {
+async function aiffFormat(file, compressed, { bytesAt, chunk }) {
   let pos = 12, comm = null
   while (pos + 8 <= file.size) {
-    const head = await bytesAt(file, pos, 8)
+    chunk()
+    const head = await bytesAt(pos, 8)
     const id = fourcc(head, 0), size = head.getUint32(4)
     if (id === 'COMM') {
       if (size < 18) refuse('Short AIFF format chunk')
-      const c = await bytesAt(file, pos + 8, Math.min(size, 22))
+      const c = await bytesAt(pos + 8, Math.min(size, 22))
       const code = compressed && size >= 22 ? fourcc(c, 18) : 'NONE'
       const encoding = { NONE: ['int', false], twos: ['int', false], sowt: ['int', true], fl32: ['float', false], FL32: ['float', false], fl64: ['float', false], FL64: ['float', false] }[code]
       if (!encoding) refuse('Compressed AIFF is not supported')
       comm = { channels: c.getInt16(0), bits: c.getInt16(6), rate: extended(c, 8), encoding }
     } else if (id === 'SSND') {
       if (!comm) refuse('AIFF sound before its format')
-      const offset = (await bytesAt(file, pos + 8, 4)).getUint32(0)
+      const offset = (await bytesAt(pos + 8, 4)).getUint32(0)
       const dataStart = pos + 16 + offset
       const [encoding, littleEndian] = comm.encoding
       return format(encoding, { ...comm, littleEndian, dataStart, dataBytes: Math.min(size - 8 - offset, file.size - dataStart) })
@@ -94,12 +110,13 @@ async function aiffFormat(file, compressed) {
   refuse('AIFF without sound')
 }
 
-export async function audioFormat(file) {
+export async function audioFormat(file, { signal } = {}) {
   if (file.size < 12) refuse('Not an audio file')
-  const view = await bytesAt(file, 0, 12)
+  const reader = headerReader(file, signal)
+  const view = await reader.bytesAt(0, 12)
   const riff = fourcc(view, 0), form = fourcc(view, 8)
-  if (['RIFF', 'RF64', 'BW64'].includes(riff) && form === 'WAVE') return waveFormat(file)
-  if (riff === 'FORM' && (form === 'AIFF' || form === 'AIFC')) return aiffFormat(file, form === 'AIFC')
+  if (['RIFF', 'RF64', 'BW64'].includes(riff) && form === 'WAVE') return waveFormat(file, reader)
+  if (riff === 'FORM' && (form === 'AIFF' || form === 'AIFC')) return aiffFormat(file, form === 'AIFC', reader)
   refuse('Not a WAV or AIFF file')
 }
 
@@ -107,7 +124,7 @@ export async function audioFormat(file) {
 // value across channels on a -1..1 scale. Coarser levels join four blocks
 // each, so a zoomed-out view reads a few values per pixel.
 export async function filePeaks(file, { signal } = {}) {
-  const f = await audioFormat(file)
+  const f = await audioFormat(file, { signal })
   const blocks = Math.ceil(f.frames / blockFrames)
   const min = new Float32Array(blocks).fill(Infinity), max = new Float32Array(blocks).fill(-Infinity)
   // Whole blocks per slice, so a block never spans two slices.
@@ -184,29 +201,54 @@ function sampleReader(kind, le) {
   }
 }
 
-// The lowest and highest sample between two frames, from the coarsest level
-// that still gives a few blocks for the span. Returns null outside the file.
+// The lowest and highest sample between two frames. Whole blocks of the
+// coarsest level that fits cover the middle; each edge falls back to finer
+// levels, so audio outside the span shows only within one finest block.
+// Returns null outside the file.
 export function peakBetween(peaks, from, to) {
   if (to <= 0 || from >= peaks.frames || !(to > from)) return null
   from = Math.max(0, from)
   to = Math.min(peaks.frames, to)
-  let level = peaks.levels[0]
-  for (const next of peaks.levels) if ((to - from) / next.frames >= 2) level = next
   let low = Infinity, high = -Infinity
-  for (let i = Math.floor(from / level.frames); i < Math.ceil(to / level.frames); i++) {
-    if (level.min[i] < low) low = level.min[i]
-    if (level.max[i] > high) high = level.max[i]
+  const take = (level, first, last) => {
+    for (let i = first; i < last; i++) {
+      if (level.min[i] < low) low = level.min[i]
+      if (level.max[i] > high) high = level.max[i]
+    }
   }
+  const span = (index, a, b) => {
+    if (b <= a) return
+    const level = peaks.levels[index]
+    if (index === 0) return take(level, Math.floor(a / level.frames), Math.ceil(b / level.frames))
+    const first = Math.ceil(a / level.frames), last = Math.floor(b / level.frames)
+    if (last <= first) return span(index - 1, a, b)
+    take(level, first, last)
+    span(index - 1, a, first * level.frames)
+    span(index - 1, last * level.frames, b)
+  }
+  let top = 0
+  while (top + 1 < peaks.levels.length && peaks.levels[top + 1].frames <= to - from) top++
+  span(top, from, to)
   return low <= high ? { low, high } : null
 }
 
-// Finds a clip's file among the files the user picked. The name must match;
-// among files of that name the one whose folders end like the folder Cubase
-// stored wins. Two equally good matches are not guessed between. Names are
-// compared in one Unicode form, as macOS may hand back Hangul decomposed.
+// The picked files by name, in one Unicode form: macOS may hand back Hangul
+// decomposed while Cubase stored it composed. Built once per pick.
 const same = text => text.normalize('NFC')
-export function matchClipFile(clip, files) {
-  const named = files.filter(f => same(f.name) === same(clip.file))
+export function indexFiles(files) {
+  const byName = new Map()
+  for (const file of files) {
+    const name = same(file.name)
+    byName.set(name, [...(byName.get(name) ?? []), file])
+  }
+  return byName
+}
+
+// Finds a clip's file in an index of the picked files. The name must match;
+// among files of that name the one whose folders end like the folder Cubase
+// stored wins. Two equally good matches are not guessed between.
+export function matchClipFile(clip, index) {
+  const named = index.get(same(clip.file)) ?? []
   if (named.length <= 1) return named[0] ?? null
   const stored = same(clip.folder).split(/[/\\]/).filter(Boolean).reverse()
   const score = f => {

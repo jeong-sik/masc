@@ -3,7 +3,9 @@
 
     Extracted from keeper_types.ml to reduce file size.
     Depends on Keeper_config and, for the metrics ledger's write
-    announcement, Workspace_dataset_event (no Keeper_types dependency). *)
+    announcement, Workspace_dataset_event (no Keeper_types dependency). The
+    [Keeper_costs] announcement goes through an observer the server
+    installs, so the server can drop its cached cost answers first. *)
 
 include Keeper_config
 
@@ -50,6 +52,14 @@ let keeper_metrics_storage config name =
 let keeper_metrics_store config name : Dated_jsonl.t =
   Keeper_metrics_storage.read_store (keeper_metrics_storage config name)
 
+(* The observer is called after every appended row the cost window counts,
+   with the workspace the ledger belongs to, under no lock of this module. *)
+let cost_row_written_observer : (base_path:string -> unit) Atomic.t =
+  Atomic.make (fun ~base_path:_ -> ())
+
+let install_cost_row_written_observer observer =
+  Atomic.set cost_row_written_observer observer
+
 let append_keeper_metrics (config : Workspace.config) name json =
   Fun.protect ~finally:(fun () ->
     Dashboard_observation_commit.written ~base_path:config.base_path ~scope:`Workspace `Telemetry)
@@ -60,7 +70,7 @@ let append_keeper_metrics (config : Workspace.config) name json =
   match Keeper_metrics_record.kind_of_json json with
   | Some Keeper_metrics_record.Heartbeat -> ()
   | Some Keeper_metrics_record.Turn | None ->
-    Workspace_dataset_event.announce Workspace_dataset_event.Keeper_costs
+    (Atomic.get cost_row_written_observer) ~base_path:config.base_path
 
 let keeper_metrics_dir config name =
   Dated_jsonl.base_dir (keeper_metrics_store config name)

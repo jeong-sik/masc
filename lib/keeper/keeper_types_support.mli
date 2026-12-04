@@ -19,8 +19,17 @@ val append_keeper_metrics : Workspace.config -> string -> Yojson.Safe.t -> unit
     [keeper_metrics_store], with [metrics.store_max_bytes] captured at open.
     After the row is written it announces
     [Workspace_dataset_event.Keeper_metrics] for that keeper to the
-    workspace's observers, and [Workspace_dataset_event.Keeper_costs] too
-    unless the row is a heartbeat. *)
+    workspace's observers, and calls the observer of
+    {!install_cost_row_written_observer} unless the row is a heartbeat. The
+    server's observer announces [Workspace_dataset_event.Keeper_costs]. *)
+
+val install_cost_row_written_observer : (base_path:string -> unit) -> unit
+(** Install the function called after each appended row the cost window
+    counts (a turn, or a row of a kind it cannot read; not a heartbeat), with
+    the [base_path] of the workspace the ledger belongs to. The default does
+    nothing. The observer must not yield and must not raise, as for
+    {!Workspace_dataset_event.announce}: the writer calls it right after the
+    append. *)
 
 (** Canonical base directory of {!keeper_metrics_store}. *)
 val keeper_metrics_dir : Workspace.config -> string -> string

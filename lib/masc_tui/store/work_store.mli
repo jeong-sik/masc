@@ -315,8 +315,35 @@ val task_matches_status : task_status_filter -> Wire_work.task -> bool
 (** Whether a task row belongs under a status chip. [filtered_tasks] and the
     chip counts both use it, so a chip shows as many rows as it says. *)
 
+val task_state_since_unix : Wire_work.task -> float option
+(** The instant the Task's status carries, in Unix seconds: when it was
+    claimed, started, submitted, completed or cancelled. [None] when the row
+    names no instant, one that is not RFC 3339, or one at or before the epoch,
+    for which the age cell draws nothing.
+
+    Two statuses carry an instant earlier than the Task's last change. Todo
+    carries none and reads as the creation, also after a release has put the
+    Task back. A Task sent back by a rejection is InProgress with the instant
+    its work first began: when it was started, or when it was claimed if it
+    was submitted without a start. *)
+
+val tasks_ordered_by_time_in_state : t -> bool
+(** Whether [task_status_filter] is one of the two chips that list work in
+    flight, [Status_active] and [Status_awaiting_verification]. Those chips
+    order their rows by [task_state_since_unix], and the Tasks table shows
+    that time as a column under them. *)
+
 val filtered_tasks : t -> Wire_work.task list
-(** Tasks in [task_status_filter] whose title or id contains [filter_query]. *)
+(** Tasks in [task_status_filter] whose title or id contains [filter_query].
+
+    When [tasks_ordered_by_time_in_state], the Task longest in its state is
+    first, and a Task with no instant comes after those, in the place it had.
+    The other chips keep the backlog's order. [selected_task] reads the same
+    order, so the row under the cursor is the Task an action is sent for.
+
+    A Tasks reply moves rows. On the Tasks tab [apply_planning] and
+    [apply_planning_tasks] keep the cursor on the Task it was on while that
+    Task is listed, and leave the index alone when it is not. *)
 val verifications_list : t -> Wire_work.verification_request list
 val verification_read_allows_verdict : t -> (unit, Say.t) result
 (** The current awaiting join must confirm the request from the primary backlog. *)

@@ -849,6 +849,50 @@ let task_is_awaiting_verification = function
   | Wire_work.Cancelled _ ->
       false
 
+(* The instant a Task's status carries. Two statuses carry one earlier than
+   the Task's last change: Todo carries none and reads as the creation, also
+   after a release has put the Task back, and a Task sent back by a rejection
+   is InProgress with the instant it was first started. *)
+let task_state_since (tk : Wire_work.task) =
+  match tk.status with
+  | Wire_work.Todo -> tk.created_at
+  | Wire_work.Claimed { claimed_at; assignee = _ } -> Some claimed_at
+  | Wire_work.InProgress { started_at; assignee = _ } -> Some started_at
+  | Wire_work.AwaitingVerification
+      { submitted_at; assignee = _; started_at = _; verification_id = _ } ->
+      Some submitted_at
+  | Wire_work.Done { completed_at; assignee = _; notes = _ } -> Some completed_at
+  | Wire_work.Cancelled { cancelled_at; cancelled_by = _; reason = _ } ->
+      Some cancelled_at
+
+(* An instant at or before the epoch is no instant here: the age cell draws
+   none for it ([Format_val.format_age_short]), and the order has to agree
+   with the cell. *)
+let task_state_since_unix tk =
+  match task_state_since tk with
+  | None -> None
+  | Some raw -> (
+      match Wire_common.parse_rfc3339_unix raw with
+      | Ok since when since > 0.0 -> Some since
+      | Ok _ | Error _ -> None)
+
+(* Earliest instant first, so the Task longest in its state is the first row.
+   A Task with no instant comes after those, in the place it had: how long it
+   has been there is unknown, not short. [List.stable_sort] keeps two Tasks
+   with the same instant in the order they had. *)
+let longest_in_state_first tasks =
+  let timed, untimed =
+    List.partition_map
+      (fun tk ->
+        match task_state_since_unix tk with
+        | Some since -> Either.Left (since, tk)
+        | None -> Either.Right tk)
+      tasks
+  in
+  List.map snd
+    (List.stable_sort (fun (a, _) (b, _) -> Float.compare a b) timed)
+  @ untimed
+
 let goal_matches_phase filter (g : Wire_work.goal) =
   match filter with
   | Goal_filter_all -> true
@@ -1037,10 +1081,22 @@ let task_filter t =
         task_matches_status status task
         && (String.equal q "" || contains_ci ~needle:q task.title || contains_ci ~needle:q task.id))
 
-let filtered_tasks t =
+let matching_tasks t =
   match task_filter t with
   | None -> tasks t
   | Some matches -> List.filter matches (tasks t)
+
+(* The two chips that list work in flight (someone holds it, or it waits for
+   a verdict) read longest first, so the one most likely stuck is the first
+   row. The others keep the backlog's order. *)
+let tasks_ordered_by_time_in_state t =
+  match t.task_status_filter with
+  | Status_active | Status_awaiting_verification -> true
+  | Status_all | Status_todo | Status_unlinked | Status_done -> false
+
+let filtered_tasks t =
+  let rows = matching_tasks t in
+  if tasks_ordered_by_time_in_state t then longest_in_state_first rows else rows
 
 let filtered_verifications t =
   let q = String.trim t.filter_query in
@@ -1206,6 +1262,47 @@ let preserve_pipeline_selection previous next =
         | Some selected_index -> { next with selected_index }
         | None -> { next with selected_index = -1; detail_scroll_offset = 0 }
 
+let selected_task t =
+  if t.selected_index < 0 then None
+  else if tasks_ordered_by_time_in_state t then
+    (* The row under the cursor is a row of [filtered_tasks], in its order. *)
+    List.nth_opt (filtered_tasks t) t.selected_index
+  else match task_filter t with
+    | None -> List.nth_opt (tasks t) t.selected_index
+    | Some matches ->
+        let rec nth index = function
+          | [] -> None
+          | task :: rest when matches task ->
+              if index = 0 then Some task else nth (index - 1) rest
+          | _ :: rest -> nth index rest
+        in
+        nth t.selected_index (tasks t)
+
+(* A Tasks reply can move rows: a Task that changes state takes a new place
+   under the two chips ordered by time in state, and under every chip a row
+   added or removed above the cursor shifts the rest. The cursor is an index,
+   and an action is sent for the Task at it, so on the Tasks tab the cursor
+   follows the Task it was on. A Task that is no longer listed leaves the index
+   where it was. Two rows can carry one id; a cursor already on a row with the
+   Task's id stays there. *)
+let preserve_task_selection previous next =
+  if not (Nav.equal_work_tab previous.active_tab Nav.Work_tasks) then next
+  else
+    match selected_task previous with
+    | None -> next
+    | Some task -> (
+        let same (candidate : Wire_work.task) = String.equal candidate.id task.id in
+        match selected_task next with
+        | Some at_cursor when same at_cursor -> next
+        | Some _ | None -> (
+            match List.find_index same (filtered_tasks next) with
+            | None -> next
+            | Some selected_index ->
+                let scroll_offset =
+                  adjust_scroll ~scroll:next.scroll_offset selected_index
+                in
+                { next with selected_index; scroll_offset }))
+
 let apply_planning_goals ~observed_at goals t =
   preserve_pipeline_selection t
     {
@@ -1235,32 +1332,20 @@ let await_planning_tasks ~(read : Observed.read) t =
   { t with planning = Observed.extend next t.planning }
 
 let apply_planning_tasks ~observed_at planning t =
-  preserve_pipeline_selection t
-    {
-      t with
-      planning =
-        Observed.settle (Observed.answer ~observed_at planning) t.planning;
-    }
+  {
+    t with
+    planning = Observed.settle (Observed.answer ~observed_at planning) t.planning;
+  }
+  |> preserve_pipeline_selection t
+  |> preserve_task_selection t
 
 let apply_planning ~observed_at (planning : Wire_work.planning_snapshot) t =
-  preserve_pipeline_selection t
-    { t with
-      planning_goals =
-        Observed.settle (Observed.answer ~observed_at planning.goals) t.planning_goals;
-      planning = Observed.settle (Observed.answer ~observed_at planning) t.planning }
-
-let selected_task t =
-  if t.selected_index < 0 then None
-  else match task_filter t with
-    | None -> List.nth_opt (tasks t) t.selected_index
-    | Some matches ->
-        let rec nth index = function
-          | [] -> None
-          | task :: rest when matches task ->
-              if index = 0 then Some task else nth (index - 1) rest
-          | _ :: rest -> nth index rest
-        in
-        nth t.selected_index (tasks t)
+  { t with
+    planning_goals =
+      Observed.settle (Observed.answer ~observed_at planning.goals) t.planning_goals;
+    planning = Observed.settle (Observed.answer ~observed_at planning) t.planning }
+  |> preserve_pipeline_selection t
+  |> preserve_task_selection t
 
 let selected_verification t =
   let vs = filtered_verifications t in
@@ -1357,7 +1442,7 @@ let move_selection ?(pane_index = 0) ?(has_linked_card = true) ?viewport_rows
         in
         { t with detail_scroll_offset }
       else
-        let len = List.length (filtered_tasks t) in
+        let len = List.length (matching_tasks t) in
         let selected_index = clamp_index len (t.selected_index + delta) in
         let scroll_offset =
           adjust_scroll ?viewport_rows ~scroll:t.scroll_offset selected_index

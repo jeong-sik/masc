@@ -4,6 +4,10 @@ open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
 
+(* Cells of the longest value [Format_val.format_age_short] prints for a wait
+   under a thousand days: "100d23h". *)
+let age_col_width = 7
+
 (* --- Shared Stepper & Rejection Diff Helpers --- *)
 
 let stage_index_of_goal_phase = function
@@ -2636,10 +2640,34 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
             ~lang:model.lang model.work.planning
             ~empty_msg:(Say.make ~ko:"해당 작업 없음" ~en:"No matching tasks")
         else
+          (* The time since the instant the Task's status carries
+             ([Work_store.task_state_since_unix]), under the chips that order
+             their rows by it. The column is as wide as the longest value the
+             formatter prints below a thousand days ("100d23h"), so a value is
+             whole or the column is not drawn. Under the other chips the table
+             keeps the columns it had. *)
+          let by_time_in_state =
+            Work_store.tasks_ordered_by_time_in_state model.work
+          in
+          let age_cols : Table.column list =
+            if by_time_in_state then
+              [
+                {
+                  id = "age";
+                  header = Say.make ~ko:"경과" ~en:"Age";
+                  priority = 1;
+                  min_width = age_col_width;
+                  max_width = Some age_col_width;
+                  weight = 1;
+                  align = Table.Right;
+                };
+              ]
+            else []
+          in
           let cols : Table.column list =
             [
               {
-                id = "st";
+                Table.id = "st";
                 header = Say.make ~ko:"상태" ~en:"Status";
                 priority = 0;
                 min_width = 10;
@@ -2647,8 +2675,11 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                 weight = 2;
                 align = Table.Left;
               };
+            ]
+            @ age_cols
+            @ [
               {
-                id = "title";
+                Table.id = "title";
                 header = Say.make ~ko:"작업" ~en:"Task";
                 priority = 0;
                 min_width = 16;
@@ -2657,7 +2688,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                 align = Table.Left;
               };
               {
-                id = "who";
+                Table.id = "who";
                 header = Say.make ~ko:"담당" ~en:"Assignee";
                 priority = 1;
                 min_width = 10;
@@ -2666,7 +2697,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                 align = Table.Left;
               };
               {
-                id = "goal";
+                Table.id = "goal";
                 header = Say.make ~ko:"목표" ~en:"Goal";
                 priority = 2;
                 min_width = 8;
@@ -2700,21 +2731,34 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
               | Wire_work.Linked gid -> Table.text_cell ~fg:ok_fg gid
               | Wire_work.Unlinked -> unlinked_cell
             in
+            let age_cells =
+              if by_time_in_state then
+                let age =
+                  match Work_store.task_state_since_unix tk with
+                  | Some since ->
+                      Format_val.format_age_short
+                        ~now_unix:model.freshness.last_wall_unix since
+                  | None -> absent_glyph
+                in
+                [ ("age", Table.text_cell ~fg:sec_fg age) ]
+              else []
+            in
             {
               Table.id = tk.id;
               cells =
-                [
-                  ( "st"
-                  , Table.Badge
-                      {
-                        glyph = Some g;
-                        text = Say.resolve model.lang lbl;
-                        tone = tok;
-                      } );
-                  ("title", Table.text_cell (tk.id ^ " " ^ tk.title));
-                  ("who", Table.text_cell ~fg:sec_fg who);
-                  ("goal", goal_cell);
-                ];
+                ( "st"
+                , Table.Badge
+                    {
+                      glyph = Some g;
+                      text = Say.resolve model.lang lbl;
+                      tone = tok;
+                    } )
+                :: age_cells
+                @ [
+                    ("title", Table.text_cell (tk.id ^ " " ^ tk.title));
+                    ("who", Table.text_cell ~fg:sec_fg who);
+                    ("goal", goal_cell);
+                  ];
             }
           in
           let table = Table.draw_virtual grid ~rect:t_inner ~theme

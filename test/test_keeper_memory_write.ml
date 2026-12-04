@@ -3273,6 +3273,139 @@ let test_search_uses_snapshot_when_ranking_cache_is_unavailable () =
     Alcotest.(check (list (list string))) "restored cache returns the same ranks" expected (check scope)) baseline
 ;;
 
+let test_failed_memory_ranking_reports_partial_results () =
+  with_temp_dir @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "partial-ranking" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let ordinary = fact "west deployment" and accented = fact "coffee at CAFÉ" in
+  let retired = fact "west legacy plan" and removed = fact "west discarded plan" in
+  replace_current_facts ~keepers_dir ~keeper_id:meta.name [ordinary; accented; retired; removed];
+  let id = Masc.Keeper_memory_os_types.memory_id in
+  supersede_tool ~config ~meta ~old:(id retired) "use the new plan";
+  let retracted = retract_tool ~config ~meta
+      ~args:(make_retract_args ~memory_id:(id removed) ~reason:"discarded") in
+  Alcotest.(check bool) "fact entered dropped history" true
+    (Yojson.Safe.Util.member "ok" (Yojson.Safe.from_string retracted.raw_output) = `Bool true);
+  let search source query = Runtime.keeper_memory_search_json ~config ~meta ~ctx_work:(empty_ctx ())
+      ~args:(`Assoc ["source", `String source; "query", `String query])
+      |> Yojson.Safe.from_string in
+  let partial response =
+    Alcotest.(check bool) "the lookup exposes its incomplete ranking" true
+      (Yojson.Safe.Util.member "ranking_unavailable" response = `Bool true);
+    Alcotest.(check bool) "partial coverage cannot certify absence" true
+      (Yojson.Safe.Util.member "no_match" response = `Null) in
+  (* SQLite FTS5 rejects a quoted expression containing NUL. Another token
+     of the same legal JSON string still names a stored fact. *)
+  List.iter (fun (scope, expected) ->
+    let found = search scope "west x\000y" in
+    partial found;
+    Alcotest.(check (list string)) ("scan " ^ scope) expected (match_texts found);
+    let unseen = search scope "café x\000y" in
+    partial unseen;
+    Alcotest.(check (list string)) "partial scan cannot recover the accented case fold" [] (match_texts unseen))
+    ["current", [ordinary.claim]; "absorbed", [retired.claim]; "dropped", [removed.claim];
+     "all", [ordinary.claim; retired.claim; removed.claim]];
+  List.iter (fun (scope, expected) ->
+    let response = search scope "west" in
+    Alcotest.(check (list string)) ("healthy " ^ scope) [expected] (match_texts response);
+    Alcotest.(check bool) "a healthy left store supplies complete coverage" true
+      (Yojson.Safe.Util.member "ranking_unavailable" response = `Null))
+    ["absorbed", retired.claim; "dropped", removed.claim];
+  let healthy = search "current" "café absent" in
+  Alcotest.(check (list string)) "indexed search supplies its Unicode match" [accented.claim] (match_texts healthy);
+  Alcotest.(check bool) "a later healthy query has complete coverage" true
+    (Yojson.Safe.Util.member "ranking_unavailable" healthy = `Null)
+;;
+
+let test_partial_ranking_current_cursor () =
+  with_temp_dir @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "partial-ranking-cursor" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  replace_current_facts ~keepers_dir ~keeper_id:meta.name
+    (List.map fact ["west alpha"; "west beta"; "unrelated"]);
+  let search query ?cursor limit =
+    Runtime.keeper_memory_search_json ~config ~meta ~ctx_work:(empty_ctx ())
+      ~args:(`Assoc (["source", `String "current"; "query", `String query;
+                      "limit", `Int limit] @ Option.to_list (Option.map (fun c -> "cursor", c) cursor)))
+    |> Yojson.Safe.from_string in
+  let partial = search "west x\000y" in
+  let whole = partial 10 and first = partial 1 in
+  let second = partial ~cursor:(json_field "next_cursor" first) 1 in
+  List.iter (fun page ->
+    Alcotest.(check bool) "both pages identify partial ranking" true
+      (Yojson.Safe.Util.member "ranking_unavailable" page = `Bool true);
+    Alcotest.(check int) "one item per page" 1 (int_field "match_count" page))
+    [first; second];
+  Alcotest.(check (list string)) "cursor keeps every partial match in order"
+    (match_texts whole) (match_texts first @ match_texts second);
+  Alcotest.(check bool) "no cursor after the final partial match" true
+    (Yojson.Safe.Util.member "next_cursor" second = `Null);
+  (* Construct a cursor from the documented former page payload. The fixtures
+     keep its query, ordered matches and persisted corpus fixed while changing
+     only whether the previous read had complete ranking. *)
+  let corpus = Masc.Snapshot_protocol.revision_of_json ~namespace:"keeper-current-memory-corpus"
+      (`Assoc ["ordinary", `List (List.map Masc.Keeper_memory_os_types.fact_to_json
+                            (current_facts ~keepers_dir ~keeper_id:meta.name));
+               "source", `Null; "unverified_paths", `List []]) in
+  let cursor query response ~incomplete =
+    let fields = ["corpus", `String corpus; "keeper", `String meta.name;
+                  "workspace", `String config.base_path; "query", `String query;
+                  "matches", json_field "matches" response] in
+    let revision = Masc.Snapshot_protocol.revision_of_json ~namespace:"keeper-current-memory-search-page"
+        (`Assoc (if incomplete then fields @ ["ranking_unavailable", `Bool true] else fields)) in
+    `String (Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet
+       (Yojson.Safe.to_string (`Assoc ["revision", `String revision; "offset", `Int 1]))) in
+  let check_transition query ~incomplete =
+    let answer = search query 10 in
+    let continuing = search query ~cursor:(cursor query answer ~incomplete) 1 in
+    Alcotest.(check (list string)) "same coverage resumes at the next match"
+      (List.drop 1 (match_texts answer)) (match_texts continuing);
+    let changed = search query ~cursor:(cursor query answer ~incomplete:(not incomplete)) 1 in
+    Alcotest.(check string) "a change in ranking coverage alone rejects the old page"
+      "stale_memory_search_cursor" (string_field "error_kind" changed) in
+  check_transition "west" ~incomplete:false;
+  check_transition "west x\000y" ~incomplete:true
+;;
+
+let test_only_dropped_ranking_failure_keeps_all_partial () =
+  with_temp_dir @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "partial-dropped-only" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let removed = fact "CAFÉ" in
+  replace_current_facts ~keepers_dir ~keeper_id:meta.name [removed];
+  let id = Masc.Keeper_memory_os_types.memory_id removed in
+  let retracted = retract_tool ~config ~meta
+      ~args:(make_retract_args ~memory_id:id ~reason:"discarded") in
+  Alcotest.(check bool) "only the dropped store holds the fact" true
+    (Yojson.Safe.Util.member "ok" (Yojson.Safe.from_string retracted.raw_output) = `Bool true);
+  let search scope = Runtime.keeper_memory_search_json ~config ~meta ~ctx_work:(empty_ctx ())
+      ~args:(`Assoc ["source", `String scope; "query", `String "café x\000y"])
+      |> Yojson.Safe.from_string in
+  List.iter (fun scope ->
+    let response = search scope in
+    Alcotest.(check bool) "empty peer store has complete coverage" true
+      (Yojson.Safe.Util.member "no_match" response = `Bool true))
+    ["current"; "absorbed"];
+  Alcotest.(check bool) "dropped store could not rank" true
+    (Yojson.Safe.Util.member "ranking_unavailable" (search "dropped") = `Bool true);
+  let partial_reads () =
+    Masc.Otel_metric_store.snapshot_named "masc_keeper_memory_search_total"
+    |> List.fold_left (fun count (m : Masc.Otel_metric_store.metric) ->
+      if List.assoc_opt "source" m.labels = Some "all"
+         && List.assoc_opt "outcome" m.labels = Some "no_match_partial_read"
+      then count +. m.value else count) 0. in
+  let before = partial_reads () in
+  let response = search "all" in
+  Alcotest.(check (list string)) "no conclusive match in the combined answer" [] (match_texts response);
+  Alcotest.(check bool) "the failing store prevents a definitive negative" true
+    (Yojson.Safe.Util.member "ranking_unavailable" response = `Bool true
+     && Yojson.Safe.Util.member "no_match" response = `Null);
+  Alcotest.(check (float 0.)) "the observation records a partial miss" (before +. 1.) (partial_reads ())
+;;
+
 let test_unreadable_source_path_is_the_callers_to_fix () =
   with_temp_dir
   @@ fun base_path ->
@@ -4302,6 +4435,10 @@ let () =
             (test_history_search_reports_read_errors ~malformed:false)
         ; tool_case "search ranks supplied facts when its derived cache cannot open" `Quick
             test_search_uses_snapshot_when_ranking_cache_is_unavailable
+        ; tool_case "unavailable ranking preserves partial matches without declaring absence" `Quick
+            test_failed_memory_ranking_reports_partial_results
+        ; tool_case "partial current ranking pages all its matches" `Quick test_partial_ranking_current_cursor
+        ; tool_case "one unavailable left rank keeps all partial" `Quick test_only_dropped_ranking_failure_keeps_all_partial
         ; tool_case "short acronym search keeps Korean suffixes and excludes word interiors" `Quick
             test_short_acronym_search_does_not_select_word_interiors
         ; tool_case

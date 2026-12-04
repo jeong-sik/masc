@@ -4,7 +4,7 @@ open Keeper_tool_shared_runtime
 open Keeper_context_runtime
 module StringSet = Set_util.StringSet
 module StringMap = Set_util.StringMap
-module IntMap = Map.Make (Int)
+module Query_match = Keeper_memory_search_match
 
 
 (* Issue #8484: Variant SSOT for memory search scope. Adding a new
@@ -108,7 +108,7 @@ let durable_search_error_detail = function
   | Source_revalidate_failed detail
   | Memory_log_read_failed detail -> detail
   | Cursor_invalid -> "Pass the next_cursor returned by the previous current-memory page."
-  | Cursor_stale _ -> "Current memory or query changed. Restart the search without cursor."
+  | Cursor_stale _ -> "The memory, query, or ranking coverage changed. Restart the search without cursor."
   | Cursor_scope_unsupported -> "Pagination is available only for source=current."
 ;;
 
@@ -124,92 +124,16 @@ let read_current_facts ~keepers_dir ~keeper_id =
 
 let fact_match_lookup_text (matched : fact_match) = matched.claim
 
-(* Set by the first ranking failure {!answering} logs. *)
-let ranking_failure_logged = Atomic.make false
+type current_answer =
+  { facts : Keeper_memory_os_types.fact list
+  ; matches : fact_match list
+  ; total : int
+  ; coverage : Query_match.coverage
+  ; verification : Keeper_memory_search_verification.t
+  ; corpus_revision : unit -> string
+  }
 
-(* Which of [items], given in store order, answer [query], in two tiers.
-   First the ones whose claim holds the whole query as one run of text, in
-   store order, so what an exact phrase finds is never displaced by the
-   broader tier. Then the ones holding any whitespace-separated term of it,
-   as the trigram index ({!Keeper_memory_search_index}) finds them, together
-   with the ones holding every query term. Short ASCII terms require word
-   boundaries; longer and UTF-8 terms use substring matching. That tier is ordered by the index's
-   BM25 score, best first; an item the index did not rank follows the ranked
-   ones in store order. Choosing among many exact matches is the recall
-   judgment's work, not a lexical score's. When the index cannot be built, the
-   second tier keeps store order, the same query matching still answers, and
-   the log says so once per process: a host whose SQLite lacks the trigram
-   tokenizer (older than 3.34) fails every search the same way. *)
-let answering_with_rank ?file_path_of ~rank_fn ~claim_of ~query items =
-  if String.equal query ""
-  then items, []
-  else (
-    let names_file item matches_name =
-      match file_path_of with
-      | None -> false
-      | Some path_of ->
-        (match path_of item with
-         | None -> false
-         | Some path -> matches_name path || matches_name (Filename.basename path))
-    in
-    let is_whole_name = String.equal query in
-    let whole_query, rest =
-      List.partition
-        (fun (_, item) ->
-           String_util.contains_query_term_ci (claim_of item) query
-           || names_file item is_whole_name)
-        (List.mapi (fun position item -> position, item) items)
-    in
-    match rest with
-    | [] -> items, []
-    | _ :: _ ->
-      let scores =
-        match rank_fn () with
-        | Ok ranked ->
-          List.fold_left
-            (fun acc (position, score) -> IntMap.add position score acc)
-            IntMap.empty ranked
-        | Error error ->
-          if Atomic.compare_and_set ranking_failure_logged false true
-          then
-            Log.Keeper.warn
-              "keeper_memory_search answers in store order; the ranking index failed \
-               (logged once per process): %s"
-              (Keeper_memory_search_index.error_to_string error);
-          IntMap.empty
-      in
-      let locator_terms =
-        match file_path_of with
-        | None -> StringSet.empty
-        | Some _ -> StringSet.of_list (String_util.query_tokens query)
-      in
-      let is_locator_term name = StringSet.mem name locator_terms in
-      let score (position, _) = IntMap.find_opt position scores in
-      let best_first a b =
-        match score a, score b with
-        | Some x, Some y -> Float.compare x y
-        | Some _, None -> -1
-        | None, Some _ -> 1
-        | None, None -> 0
-      in
-      let ordered tier = List.stable_sort best_first tier |> List.map snd in
-      ( List.map snd whole_query
-      , ordered
-          (List.filter
-             (fun ((_, item) as entry) ->
-                Option.is_some (score entry)
-                || names_file item is_locator_term
-                || String_util.contains_all_query_terms_ci (claim_of item) query)
-             rest) ))
-;;
-
-let answering ?file_path_of ~claim_of ~query items =
-  answering_with_rank ?file_path_of
-    ~rank_fn:(fun () -> Keeper_memory_search_index.rank ~query (List.map claim_of items))
-    ~claim_of ~query items
-;;
-
-(* The keeper's current facts that answer the query ({!answering}): ordinary
+(* The keeper's current facts that answer the query ({!Query_match.select}): ordinary
    then source-bound facts holding the whole query, then ordinary then
    source-bound facts holding its fragments. *)
 let search_durable_facts
@@ -219,37 +143,39 @@ let search_durable_facts
       ~(facts : Keeper_memory_os_types.fact list)
       ~(query : string)
       ~(limit : int option)
-  : (fact_match list * int * Keeper_memory_search_verification.t * (unit -> string),
-     durable_search_error) result
+  : (current_answer, durable_search_error) result
   =
   let selected_sources =
     match Keeper_memory_source_current.read_for_keepers_dir
         ~keepers_dir ~keeper_id:meta.name with
     | Error detail -> Error (Source_revalidate_failed detail)
-    | Ok None -> Ok ([], [])
-    | Ok (Some snapshot) ->
-      Ok (answering
+    | Ok snapshot ->
+      let facts = match snapshot with
+        | None -> []
+        | Some (snapshot : Keeper_memory_source_current.t) -> snapshot.facts in
+      Ok (Query_match.search
           ~file_path_of:(fun (fact : Keeper_memory_source_current.fact) -> Some fact.source.path)
           ~claim_of:(fun (fact : Keeper_memory_source_current.fact) -> fact.claim)
-          ~query snapshot.facts) in
-  match Result.bind selected_sources (fun (whole, fragments) ->
+          ~query facts) in
+  match Result.bind selected_sources (fun selected ->
     let sources = List.map (fun (fact : Keeper_memory_source_current.fact) -> fact.source)
-        (whole @ fragments) in
-    Result.map (fun projection -> projection, whole, fragments)
+        (Query_match.items selected) in
+    Result.map (fun projection -> projection, selected)
       (Result.map_error (fun detail -> Source_revalidate_failed detail)
         (Keeper_memory_source_current.revalidate
           ~scope:(Keeper_memory_source_current.Selected_sources sources)
           ~config ~meta ~keepers_dir ~now:(Time_compat.now ()) ())))
   with
   | Error _ as error -> error
-  | Ok (source_projection, source_whole, source_fragments) ->
+  | Ok (source_projection, source_selection) ->
+  let source_whole = source_selection.whole and source_fragments = source_selection.fragments in
   (* A retained claim is not a verified search result. Recall exposes only
      deferred source identities until this read boundary can validate bytes. *)
   let unverified_paths = StringSet.of_list source_projection.unverified_paths in
   let total_candidates = List.length facts + List.length source_projection.facts in
-  let ordinary_whole, ordinary_fragments =
-    answering_with_rank
-      ~rank_fn:(fun () ->
+  let ordinary =
+    Query_match.select
+      ~rank:(fun () ->
         Keeper_memory_search_index.rank_persistent_for_facts
           ~keepers_dir ~keeper_id:meta.name ~query facts)
       ~query
@@ -307,18 +233,22 @@ let search_durable_facts
         if StringSet.mem memory_id seen then seen, kept
         else StringSet.add memory_id seen, matched :: kept) (StringSet.empty, []) matches in
     List.rev reversed in
+  let matches = deduplicate_targets
+      (List.map ordinary_match ordinary.whole @ List.map source_match source_whole
+       @ List.map ordinary_match ordinary.fragments @ List.map source_match source_fragments) in
   Ok
-    ( (let matches = deduplicate_targets (List.map ordinary_match ordinary_whole
-           @ List.map source_match source_whole
-           @ List.map ordinary_match ordinary_fragments
-           @ List.map source_match source_fragments) in
-       match limit with None -> matches | Some limit -> take limit matches)
-    , total_candidates
-    , { Keeper_memory_search_verification.deferred = deferred_sources; invalidated = source_projection.invalidated_sources }
+    { facts
+    ; matches = (match limit with None -> matches | Some limit -> take limit matches)
+    ; total = total_candidates
+    ; coverage = Query_match.combine ordinary.coverage source_selection.coverage
+    ; verification =
+        { Keeper_memory_search_verification.deferred = deferred_sources
+        ; invalidated = source_projection.invalidated_sources
+        }
     (* Only paged current search needs a corpus revision. Capture this read's
        immutable values; combined all-store search never serializes or hashes
        the corpus merely to discard its revision. *)
-    , (fun () -> Snapshot_protocol.revision_of_json ~namespace:"keeper-current-memory-corpus"
+    ; corpus_revision = (fun () -> Snapshot_protocol.revision_of_json ~namespace:"keeper-current-memory-corpus"
         (`Assoc
            [ "ordinary", `List (List.map Keeper_memory_os_types.fact_to_json facts)
            ; "source", (match source_projection.snapshot with
@@ -326,17 +256,13 @@ let search_durable_facts
                | Some snapshot -> Keeper_memory_source_current.to_json snapshot)
            ; "unverified_paths", `List (List.map (fun path -> `String path)
                source_projection.unverified_paths)
-           ])) )
+           ])) }
 ;;
 
 let search_current ~config ~keepers_dir ~(meta : keeper_meta) ~query ~limit =
   match read_current_facts ~keepers_dir ~keeper_id:meta.name with
   | Error _ as error -> error
-  | Ok facts ->
-    Result.map
-      (fun (matches, total, deferred, corpus_revision) ->
-         facts, matches, total, deferred, corpus_revision)
-      (search_durable_facts ~config ~keepers_dir ~meta ~facts ~query ~limit)
+  | Ok facts -> search_durable_facts ~config ~keepers_dir ~meta ~facts ~query ~limit
 ;;
 
 (* [first_seen] and [last_seen] are absolute UTC ISO 8601, the form of the
@@ -422,22 +348,23 @@ let dropped_claim (dropped : Keeper_memory_left.dropped) =
 ;;
 
 (* The absorbed facts that answer the query the way current facts do
-   ({!answering}). [answered_by] names the current facts that answer this
+   ({!Query_match.select}). [answered_by] names the current facts that answer this
    search themselves. An absorbed fact that went into one of them says the
    same thing again, so it is left out before [limit] is taken: the facts
    that went into one answering claim do not take the places of facts that
    went somewhere else. *)
 let answering_absorbed ~answered_by ~query ~limit absorbed =
-  let whole_query, fragments = answering ~claim_of:absorbed_claim ~query absorbed in
-  whole_query @ fragments
-  |> List.filter (fun (absorbed : Keeper_memory_left.absorbed) ->
-    not (StringSet.mem absorbed.into answered_by))
-  |> take limit
+  let selection = Query_match.search ~claim_of:absorbed_claim ~query absorbed in
+  let rows =
+    Query_match.items selection
+    |> List.filter (fun (absorbed : Keeper_memory_left.absorbed) -> not (StringSet.mem absorbed.into answered_by))
+    |> take limit in
+  rows, selection.coverage
 ;;
 
 let answering_dropped ~query ~limit dropped =
-  let whole_query, fragments = answering ~claim_of:dropped_claim ~query dropped in
-  take limit (whole_query @ fragments)
+  let selection = Query_match.search ~claim_of:dropped_claim ~query dropped in
+  take limit (Query_match.items selection), selection.coverage
 ;;
 
 let left_guidance =
@@ -666,6 +593,22 @@ let current_cursor_of_json = function
   | _ -> Error Cursor_invalid
 ;;
 
+let ranking_coverage_fields = function
+  | Query_match.Complete -> []
+  | Query_match.Index_unavailable -> ["ranking_unavailable", `Bool true]
+;;
+
+let current_page_revision ~corpus ~keeper ~workspace ~query ~matches ~coverage =
+  Snapshot_protocol.revision_of_json ~namespace:"keeper-current-memory-search-page"
+    (`Assoc
+       ([ "corpus", `String corpus
+        ; "keeper", `String keeper
+        ; "workspace", `String workspace
+        ; "query", `String query
+        ; "matches", `List matches
+        ] @ ranking_coverage_fields coverage))
+;;
+
 let current_page_offset ~revision ~count ~verification = function
   | None -> Ok 0
   | Some (previous, offset) ->
@@ -727,17 +670,23 @@ let keeper_memory_search_with_outcome
         ~base_path:config.Workspace.base_path
     in
     let source_label = memory_search_source_to_string source in
-    let durable_json ~fact_jsons ~fact_total ~total_matches ~extra_matches ~read_errors ~read_error_fields =
-      `Assoc
-        ([ "query", `String query
-         ; "source", `String source_label
-         ; "total_candidates", `Int fact_total
-         ; "match_count", `Int total_matches
-         ; "matches", `List (fact_jsons @ extra_matches)
-         ]
-         @ (if total_matches = 0 && not read_errors then [ "no_match", `Bool true ] else [])
-         @ read_error_fields
-         @ memory_writer_fields ~config ~keeper_name:meta.name)
+    let durable_answer ~fact_jsons ~fact_total ~coverage ~read_errors ~read_error_fields
+        ~matched_memory_ids ~retained_artifacts =
+      let match_count = List.length fact_jsons in
+      let read_errors = read_errors || coverage = Query_match.Index_unavailable in
+      let output =
+        `Assoc
+          ([ "query", `String query
+           ; "source", `String source_label
+           ; "total_candidates", `Int fact_total
+           ; "match_count", `Int match_count
+           ; "matches", `List fact_jsons
+           ]
+           @ (if match_count = 0 && not read_errors then ["no_match", `Bool true] else [])
+           @ ranking_coverage_fields coverage
+           @ read_error_fields @ memory_writer_fields ~config ~keeper_name:meta.name) in
+      Ok { output; match_count; durable_candidates = Some fact_total; read_errors; matched_memory_ids
+         ; retained_artifacts }
     in
     (* A commit log line that does not decode is left out of the results, and
        both the model and the operator are told: what it removed is not known,
@@ -779,16 +728,12 @@ let keeper_memory_search_with_outcome
     let current_stores cursor =
       match search_current ~config ~keepers_dir ~meta ~query ~limit:None with
       | Error _ as error -> error
-      | Ok (_facts, matches, fact_total, verification, corpus_revision) ->
+      | Ok { matches; total = fact_total; verification; coverage; corpus_revision; _ } ->
         (* Rank the complete current answer before slicing. The per-page bound
            must not discard the facts later pages need. *)
-        let revision = Snapshot_protocol.revision_of_json
-            ~namespace:"keeper-current-memory-search-page"
-            (`Assoc [ "corpus", `String (corpus_revision ())
-                    ; "keeper", `String meta.name
-                    ; "workspace", `String config.base_path
-                    ; "query", `String query
-                    ; "matches", `List (List.map fact_match_to_json matches) ]) in
+        let revision = current_page_revision ~corpus:(corpus_revision ()) ~keeper:meta.name
+            ~workspace:config.base_path ~query ~matches:(List.map fact_match_to_json matches)
+            ~coverage in
         (match current_page_offset ~revision ~count:(List.length matches) ~verification cursor with
          | Error _ as error -> error
          | Ok offset ->
@@ -801,30 +746,16 @@ let keeper_memory_search_with_outcome
                   [ "next_cursor", `String (current_page_cursor ~revision ~offset:next_offset) ]
                 else []) in
            let source_fields, retained_artifacts = verification_fields verification in
-           Ok
-             { output =
-                 durable_json
-                   ~fact_jsons:(List.map fact_match_to_json fact_matches)
-                   ~fact_total
-                   ~total_matches:(List.length fact_matches)
-                   ~extra_matches:[]
-                   ~read_errors:(verification.deferred <> [])
-                   ~read_error_fields:(page_fields @ source_fields)
-             ; match_count = List.length fact_matches
-             ; durable_candidates = Some fact_total
-             ; retained_artifacts
-             ; read_errors = verification.deferred <> []
-             ; matched_memory_ids =
-                 List.filter_map
-                   (fun (matched : fact_match) ->
-                      match matched.identity with
-                      | Ordinary_memory_id { memory_id; _ } -> Some memory_id
-                      | File_source _ -> None)
-                   fact_matches
-             })
+           let matched_memory_ids = List.filter_map (fun (matched : fact_match) ->
+             match matched.identity with
+             | Ordinary_memory_id { memory_id; _ } -> Some memory_id
+             | File_source _ -> None) fact_matches in
+           durable_answer ~fact_jsons:(List.map fact_match_to_json fact_matches)
+             ~fact_total ~coverage ~read_errors:(verification.deferred <> [])
+             ~read_error_fields:(page_fields @ source_fields) ~matched_memory_ids ~retained_artifacts)
     in
     (* Source=all combines current facts, absorbed/dropped rows, and history. The match
-       tier before the store order ({!answering}): a weaker current fact does
+       tier before the store order ({!Query_match.select}): a weaker current fact does
        not take a slot from an absorbed row holding the whole query. The
        explicit all scope is the only combined view. The default current scope
        never silently widens into absorbed history. Only ordinary current facts are
@@ -832,7 +763,7 @@ let keeper_memory_search_with_outcome
     let all_stores () =
       match search_current ~config ~keepers_dir ~meta ~query ~limit:(Some limit) with
       | Error _ as error -> error
-      | Ok (facts, fact_matches, fact_total, verification, _corpus_revision) ->
+      | Ok { facts; matches = fact_matches; total = fact_total; verification; coverage = current_coverage; _ } ->
         (
            (* An absorbed fact names the claim that now says it. When that
               claim answers this search too, the absorbed fact says the same
@@ -859,13 +790,12 @@ let keeper_memory_search_with_outcome
              | Ok left -> Some left, None
              | Error error -> None, Some error
            in
-           let absorbed, dropped =
-             match left with
-             | None -> [], []
+           let absorbed, dropped, left_coverage = match left with
+             | None -> [], [], Query_match.Complete
              | Some (left : Keeper_memory_left.t) ->
-               ( answering_absorbed ~answered_by:answering_claims ~query ~limit left.absorbed
-               , answering_dropped ~query ~limit left.dropped )
-           in
+               let absorbed, absorbed_coverage = answering_absorbed ~answered_by:answering_claims ~query ~limit left.absorbed in
+               let dropped, dropped_coverage = answering_dropped ~query ~limit left.dropped in
+               absorbed, dropped, Query_match.combine absorbed_coverage dropped_coverage in
            let left_total =
              match left with
              | None -> 0
@@ -878,11 +808,12 @@ let keeper_memory_search_with_outcome
              @ List.map (fun match_ -> All_dropped match_) dropped
              @ List.map (fun message -> All_history message) history.matches
            in
-           let whole_query, fragments =
-             answering ~file_path_of:all_search_match_file_path
+           let selection =
+             Query_match.search ~file_path_of:all_search_match_file_path
                ~claim_of:all_search_match_text ~query candidates
            in
-           let selected = take limit (whole_query @ fragments) in
+           let selected = take limit (Query_match.items selection) in
+           let coverage = Query_match.combine current_coverage (Query_match.combine left_coverage selection.coverage) in
            let source_fields, retained_artifacts = verification_fields verification in
            let read_errors =
              verification.deferred <> []
@@ -890,25 +821,13 @@ let keeper_memory_search_with_outcome
              || (match left with Some { unreadable; _ } -> unreadable > 0 | None -> false)
              || unavailable <> None
            in
-           Ok
-             { output =
-                 durable_json
-                   ~fact_jsons:(List.map all_search_match_to_json selected)
-                   ~fact_total:(fact_total + left_total)
-                   ~total_matches:(List.length selected)
-                   ~extra_matches:[]
-                   ~read_errors
-                   ~read_error_fields:
-                     ([ "left_guidance", `String left_guidance ]
-                      @ left_fields ~left ~unavailable
-                      @ history_read_error_fields history
-                      @ source_fields)
-             ; match_count = List.length selected
-             ; durable_candidates = Some (fact_total + left_total)
-             ; read_errors
-             ; retained_artifacts
-             ; matched_memory_ids = List.filter_map ordinary_memory_id_of_all_match selected
-             })
+           durable_answer ~fact_jsons:(List.map all_search_match_to_json selected)
+             ~fact_total:(fact_total + left_total) ~coverage ~read_errors
+             ~read_error_fields:(["left_guidance", `String left_guidance]
+               @ left_fields ~left ~unavailable @ history_read_error_fields history
+               @ source_fields)
+             ~matched_memory_ids:(List.filter_map ordinary_memory_id_of_all_match selected)
+             ~retained_artifacts)
     in
     (* source=absorbed and source=dropped. No Retrieved event: a fact that
        left is not a current memory, and the events sidecar is about current
@@ -921,25 +840,11 @@ let keeper_memory_search_with_outcome
         (match read_left ~keepers_dir ~keeper_id:meta.name ~current with
          | Error _ as error -> error
          | Ok left ->
-           let fact_jsons, total = page left in
-           let read_errors = left.Keeper_memory_left.unreadable > 0 in
-           Ok
-             { output =
-                 durable_json
-                   ~fact_jsons
-                   ~fact_total:total
-                   ~total_matches:(List.length fact_jsons)
-                   ~extra_matches:[]
-                   ~read_errors
-                   ~read_error_fields:
-                     ([ "left_guidance", `String left_guidance ]
-                      @ left_fields ~left:(Some left) ~unavailable:None)
-             ; match_count = List.length fact_jsons
-             ; durable_candidates = Some total
-             ; read_errors
-             ; matched_memory_ids = []
-             ; retained_artifacts = []
-             })
+           let fact_jsons, total, coverage = page left in
+           durable_answer ~fact_jsons ~fact_total:total ~coverage
+             ~read_errors:(left.Keeper_memory_left.unreadable > 0)
+             ~read_error_fields:(["left_guidance", `String left_guidance] @ left_fields ~left:(Some left) ~unavailable:None)
+             ~matched_memory_ids:[] ~retained_artifacts:[])
     in
     let result =
       match source, Safe_ops.safe_member "cursor" args with
@@ -971,14 +876,12 @@ let keeper_memory_search_with_outcome
       | All -> all_stores ()
       | Dropped ->
         left_answer (fun (left : Keeper_memory_left.t) ->
-          ( List.map Keeper_memory_left.dropped_to_json
-              (answering_dropped ~query ~limit left.dropped)
-          , List.length left.dropped ))
+          let rows, coverage = answering_dropped ~query ~limit left.dropped in
+          List.map Keeper_memory_left.dropped_to_json rows, List.length left.dropped, coverage)
       | Absorbed ->
         left_answer (fun (left : Keeper_memory_left.t) ->
-          ( List.map Keeper_memory_left.absorbed_to_json
-              (answering_absorbed ~answered_by:StringSet.empty ~query ~limit left.absorbed)
-          , List.length left.absorbed ))
+          let rows, coverage = answering_absorbed ~answered_by:StringSet.empty ~query ~limit left.absorbed in
+          List.map Keeper_memory_left.absorbed_to_json rows, List.length left.absorbed, coverage)
       | Current ->
         (match current_cursor_of_json (Safe_ops.safe_member "cursor" args) with
          | Error _ as error -> error

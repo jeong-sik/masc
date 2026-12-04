@@ -6,7 +6,8 @@ ASCII word boundaries (Korean suffixes remain searchable); other terms \
 retain substring matching. \
 Facts: whole-query matches first in store order, then \
 claims holding any whitespace-separated term (3+ characters match inside \
-words) by BM25. History needs a non-empty query, matched whole or by every \
+words) by BM25. If ranking_unavailable=true, results come from a partial text scan in store order. \
+An empty partial search is inconclusive. History needs a non-empty query, matched whole or by every \
 term, newest first. The default reads only current facts; source='all' \
 adds absorbed originals, dropped history and conversation history. A file claim also matches its \
 exact, case-sensitive path or basename as the full query or one query term. Source-bound files are revalidated \
@@ -17,8 +18,8 @@ with invalidated_sources_artifact for the full receipt. source_verification.stat
 were withheld because their sources could not be verified; it is not proof \
 of no relevant memory. total_candidates counts stored claims, not verified results. \
 Current results are paged: when truncated=true, pass next_cursor as cursor \
-with the same query and source=current to read the rest. A changed current \
-corpus or query rejects the cursor; restart without it. Historical scopes \
+with the same query and source=current to read the rest. A change to the current corpus, query, \
+or ranking coverage rejects the cursor; restart without it. Historical scopes \
 do not accept cursors. Fact results name their store and \
 original basis. Ordinary current facts include exact memory_id, category, \
 origin and last_seen (latest re-observation, UTC ISO 8601). Use that ID to supersede an \
@@ -63,5 +64,5 @@ name = "cursor"
 type = "string"
 description = """
 Opaque next_cursor from a truncated source=current response. Continue with \
-the same query. If current memory changed, restart without cursor. \
+the same query. If current memory or ranking coverage changes, restart without cursor. \
 Historical scopes do not accept cursors."""

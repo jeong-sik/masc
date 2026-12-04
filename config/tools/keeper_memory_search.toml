@@ -11,7 +11,9 @@ term, newest first. The default reads only current facts; source='all' \
 adds absorbed originals, dropped history and conversation history. A file claim also matches its \
 exact, case-sensitive path or basename as the full query or one query term. Source-bound files are revalidated \
 only for query-matching candidates; unrelated claims remain stored and \
-unverified. source_verification.status='incomplete' means matching claims \
+unverified. source_verification.invalidated_sources records files removed by this lookup with their \
+previous_sha256 and reason. If invalidated_sources_total exceeds limit, use keeper_artifact_read \
+with invalidated_sources_artifact for the full receipt. source_verification.status='incomplete' means matching claims \
 were withheld because their sources could not be verified; it is not proof \
 of no relevant memory. total_candidates counts stored claims, not verified results. \
 Current results are paged: when truncated=true, pass next_cursor as cursor \

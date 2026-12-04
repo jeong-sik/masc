@@ -38,6 +38,11 @@ type invalidation =
   ; reason : invalidation_reason
   }
 
+type observed_invalidation =
+  { invalidation : invalidation
+  ; previous_sha256 : string
+  }
+
 type t =
   { revision : int
   ; updated_at : float
@@ -50,6 +55,7 @@ type projection =
   { snapshot : t option
   ; facts : fact list
   ; invalidations : invalidation list
+  ; invalidated_sources : observed_invalidation list
   ; unverified_paths : string list
   }
 
@@ -212,12 +218,17 @@ let fact_of_json = function
   | _ -> Error "fact is not a JSON object"
 ;;
 
-let invalidation_to_json invalidation =
-  `Assoc
-    [ "source_path", `String invalidation.source_path
-    ; "invalidated_at", `Float invalidation.invalidated_at
-    ; "reason", `String (invalidation_reason_to_string invalidation.reason)
-    ]
+let invalidation_fields invalidation =
+  [ "source_path", `String invalidation.source_path
+  ; "invalidated_at", `Float invalidation.invalidated_at
+  ; "reason", `String (invalidation_reason_to_string invalidation.reason)
+  ]
+;;
+
+let invalidation_to_json invalidation = `Assoc (invalidation_fields invalidation)
+
+let observed_invalidation_to_json observed =
+  `Assoc (("previous_sha256", `String observed.previous_sha256) :: invalidation_fields observed.invalidation)
 ;;
 
 let invalidation_of_json = function
@@ -695,9 +706,15 @@ type revalidation_step =
   { asking : revalidation_asking
   ; kept_rev : fact list
   ; unverified_rev : string list
-  ; invalidated_rev : invalidation list
+  ; invalidated_rev : observed_invalidation list
   ; deferred_paths : Path_set.t
   }
+
+let invalidate step (fact : fact) ~now reason =
+  let invalidation = { source_path = fact.source.path; invalidated_at = now; reason } in
+  { step with invalidated_rev =
+      { invalidation; previous_sha256 = fact.source.sha256 } :: step.invalidated_rev }
+;;
 
 let keep_unverified step fact =
   { step with
@@ -716,7 +733,7 @@ let revalidate ?(scope = All_sources) ?clock ~config ~meta ~keepers_dir ~now () 
   if not (finite_nonnegative now)
   then Error "source-bound memory timestamp must be finite and non-negative"
   else
-    let+ snapshot, unverified_paths =
+    let+ snapshot, (unverified_paths, invalidated_sources) =
       with_commit_notification
         ~keepers_dir ~keeper_id:meta.Keeper_meta_contract.name (fun on_commit ->
       update_locked ~store_error:Fun.id
@@ -734,7 +751,7 @@ let revalidate ?(scope = All_sources) ?clock ~config ~meta ~keepers_dir ~now () 
               ; invalidations = []
               }
             , false
-            , [] )
+            , ([], []) )
         | Some previous ->
           let step =
             List.fold_left
@@ -753,14 +770,7 @@ let revalidate ?(scope = All_sources) ?clock ~config ~meta ~keepers_dir ~now () 
                         "source-bound memory invalidated keeper=%s source=%S reason=source_changed"
                         meta.Keeper_meta_contract.name
                         fact.source.path;
-                      { step with
-                        invalidated_rev =
-                          { source_path = fact.source.path
-                          ; invalidated_at = now
-                          ; reason = Source_changed
-                          }
-                          :: step.invalidated_rev
-                      }
+                      invalidate step fact ~now Source_changed
                     (* Not being able to read is not an answer. A file that
                        could not be read this time, or an endpoint that did
                        not answer, keeps the fact as it was last verified;
@@ -783,14 +793,7 @@ let revalidate ?(scope = All_sources) ?clock ~config ~meta ~keepers_dir ~now () 
                         meta.Keeper_meta_contract.name
                         fact.source.path
                         (source_read_failure_to_string failure);
-                      { step with
-                        invalidated_rev =
-                          { source_path = fact.source.path
-                          ; invalidated_at = now
-                          ; reason = Source_unavailable
-                          }
-                          :: step.invalidated_rev
-                      }))
+                      invalidate step fact ~now Source_unavailable))
               { asking = Asking; kept_rev = []; unverified_rev = []; invalidated_rev = [];
                 deferred_paths = Path_set.empty }
               previous.facts
@@ -813,13 +816,14 @@ let revalidate ?(scope = All_sources) ?clock ~config ~meta ~keepers_dir ~now () 
           let facts = List.rev step.kept_rev in
           let newly_invalidated = List.rev step.invalidated_rev in
           if newly_invalidated = []
-          then Ok (previous, false, unverified)
+          then Ok (previous, false, (unverified, []))
           else
+            let pending = List.map (fun event -> event.invalidation) newly_invalidated in
             let invalidated_paths =
               List.fold_left
                 (fun paths invalidation -> Path_set.add invalidation.source_path paths)
                 Path_set.empty
-                newly_invalidated
+                pending
             in
             let retained_invalidations =
               List.filter
@@ -832,17 +836,18 @@ let revalidate ?(scope = All_sources) ?clock ~config ~meta ~keepers_dir ~now () 
                 ; updated_at = now
                 ; trace_id = trace_id meta
                 ; facts
-                ; invalidations = retained_invalidations @ newly_invalidated
+                ; invalidations = retained_invalidations @ pending
                 }
               , true
-              , unverified )))
+              , (unverified, newly_invalidated) )))
     in
     if snapshot.facts = [] && snapshot.invalidations = []
-    then { snapshot = None; facts = []; invalidations = []; unverified_paths = [] }
+    then { snapshot = None; facts = []; invalidations = []; invalidated_sources = []; unverified_paths = [] }
     else
       { snapshot = Some snapshot
       ; facts = snapshot.facts
       ; invalidations = snapshot.invalidations
+      ; invalidated_sources
       ; unverified_paths
       }
 ;;

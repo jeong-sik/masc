@@ -1160,6 +1160,73 @@ let test_source_locator_finds_claim_and_revalidates_only_named_files () =
     [first] (List.map (fun (row : Source.invalidation) -> row.source_path) snapshot.invalidations)
 ;;
 
+let test_search_retains_only_this_lookup_invalidations () =
+  with_temp_dir @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "file-invalidation-receipts" in
+  let root = Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta in
+  let on_disk path = Filename.concat root path in
+  let changed = "a/service.toml" and missing = "b/service.toml" in
+  let current = "c/service.toml" and unrelated = "ignored.toml" in
+  let bind path claim =
+    Fs_compat.mkdir_p (Filename.dirname (on_disk path));
+    Fs_compat.save_file (on_disk path) ("initial bytes of " ^ path);
+    let result = write_tool ~config ~meta
+        ~args:(make_source_args ~title:"" ~content:claim ~source_path:path) in
+    string_field "source_sha256" (Yojson.Safe.from_string result.raw_output) in
+  let changed_sha = bind changed "Obsolete west." in
+  let missing_sha = bind missing "Obsolete east." in
+  let _ = bind current "Current north." in
+  let _ = bind unrelated "Separate claim." in
+  let search scope query =
+    Runtime.keeper_memory_search_with_outcome ~config ~meta
+      ~ctx_work:(Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"")
+      ~args:(`Assoc ["source", `String scope; "query", `String query; "limit", `Int 1]) () in
+  let rows receipt =
+    json_field "invalidated_sources" receipt |> Yojson.Safe.Util.to_list in
+  let row_signature row =
+    string_field "source_path" row,
+    (string_field "reason" row, string_field "previous_sha256" row) in
+  Fs_compat.save_file (on_disk unrelated) "replaced first";
+  let previous = search "current" unrelated in
+  let single = Yojson.Safe.from_string previous.raw_output |> json_field "source_verification" in
+  Alcotest.(check (list string)) "one removal fits inline" [unrelated]
+    (List.map (string_field "source_path") (rows single));
+  Alcotest.(check int) "inline receipt needs no blob" 0 (List.length previous.retained_artifacts);
+  Fs_compat.save_file (on_disk changed) "changed bytes";
+  Unix.unlink (on_disk missing);
+  let execution = search "all" "service.toml region" in
+  let response = Yojson.Safe.from_string execution.raw_output in
+  Alcotest.(check (list string)) "only the surviving claim is a match" ["Current north."]
+    (match_texts response);
+  let receipt = json_field "source_verification" response in
+  Alcotest.(check string) "both sources gave definitive outcomes" "complete"
+    (string_field "status" receipt);
+  Alcotest.(check int) "only this lookup's removals count" 2
+    (int_field "invalidated_sources_total" receipt);
+  let expected = [changed, ("source_changed", changed_sha); missing, ("source_unavailable", missing_sha)] in
+  let signature = Alcotest.(list (pair string (pair string string))) in
+  Alcotest.check signature "inline page follows the requested limit" (List.take 1 expected)
+    (List.map row_signature (rows receipt));
+  let reference = match Tool_output.normalized_artifact_ref_of_json
+      (json_field "invalidated_sources_artifact" receipt) with
+    | Tool_output.Decoded_normalized_artifact_ref ref -> ref
+    | _ -> Alcotest.fail "missing normalized invalidation artifact" in
+  Alcotest.(check (list string)) "execution retains the advertised receipt" [reference.sha256]
+    (List.map (fun (ref : Tool_output.artifact_ref) -> ref.sha256) execution.retained_artifacts);
+  let bytes = match Tool_blob_store.fetch (Tool_blob_store.create ~base_path) ~sha256:reference.sha256 with
+    | Ok (Some bytes) -> bytes
+    | Ok None -> Alcotest.fail "invalidation receipt could not be retrieved"
+    | Error error -> Alcotest.fail (Tool_blob_store.fetch_error_to_string error) in
+  Alcotest.check signature "full receipt binds both prior versions and their reason" expected
+    (Yojson.Safe.from_string bytes |> Yojson.Safe.Util.to_list |> List.map row_signature);
+  Alcotest.(check bool) "removed claim text stays out of output and artifacts" false
+    (contains ~needle:"Obsolete" (bytes ^ execution.raw_output));
+  let repeated = search "current" "service.toml region" in
+  Alcotest.(check bool) "pending old invalidations do not replay as fresh search evidence" true
+    (Yojson.Safe.Util.member "source_verification" (Yojson.Safe.from_string repeated.raw_output) = `Null)
+;;
+
 let test_selected_source_rebound_digest_stays_unverified () =
   let module Source = Masc.Keeper_memory_source_current in
   with_temp_dir @@ fun base_path ->
@@ -1888,9 +1955,8 @@ let test_one_unreadable_source_does_not_stop_the_pass () =
             ~ctx_work:(Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"")
             ~args:(`Assoc ["query", `String "no matching astronomy"; "limit", `Int 10])
             |> Yojson.Safe.from_string in
-        (* source_verification is written only when some selected source was
-           deferred (keeper_tool_memory_runtime.ml, [] -> []); a complete
-           lookup omits the key, and json_field fails on an absent key. *)
+        (* An unrelated query has neither a deferred source nor a newly
+           invalidated one. No verification metadata is needed. *)
         Alcotest.(check bool) "unselected unreadable sources do not make a lookup incomplete" true
           ((match unrelated with
             | `Assoc fields -> not (List.mem_assoc "source_verification" fields)
@@ -3295,8 +3361,12 @@ let test_current_search_pages_all_matching_memory () =
   Alcotest.(check string) "source invalidation makes the old page cursor stale"
     "stale_memory_search_cursor"
     (string_field "error_kind" (Yojson.Safe.from_string refused.raw_output));
-  Alcotest.(check bool) "post-revalidation refusal does not claim proven no effects" true
-    (refused.failure_effect_disposition = Tool_result.Effect_outcome_unknown)
+  Alcotest.(check bool) "stale cursor reports the committed source removal" true
+    (refused.failure_effect_disposition = Tool_result.Proven_post_effect);
+  let verification = Yojson.Safe.from_string refused.raw_output |> json_field "source_verification" in
+  let changes = json_field "invalidated_sources" verification |> Yojson.Safe.Util.to_list in
+  Alcotest.(check (list string)) "refused page retains the path removed by its own read"
+    ["decision-00.txt"] (List.map (string_field "source_path") changes)
 ;;
 
 let test_search_records_a_retrieval_per_ordinary_match () =
@@ -4129,6 +4199,8 @@ let () =
             test_source_write_checks_observed_bytes_before_commit
         ; tool_case "exact source locators find only their verified file claims" `Quick
             test_source_locator_finds_claim_and_revalidates_only_named_files
+        ; tool_case "search retains only this lookup's source invalidations" `Quick
+            test_search_retains_only_this_lookup_invalidations
         ; tool_case "selected source replacement is not verified by an old query" `Quick
             test_selected_source_rebound_digest_stays_unverified
         ; tool_case

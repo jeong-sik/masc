@@ -5,6 +5,7 @@
 ### Added
 
 - A Keeper’s image model paints each chapel or eclipse visit from its memories, outfit, and the local date and time. Retrying that moment reuses its generation receipt. (#56949)
+- Music Studio can send selected bars to a project's Keeper for a bass arrangement. Loop the original and proposed parts in the Dashboard, then apply or discard the take. (#57125)
 
 ### Changed
 
@@ -13,6 +14,7 @@
 ### Fixed
 
 - A Keeper’s chapel and eclipse draw on that Keeper’s current memories only when an eligible image-generation model is configured. The wardrobe clears the scene when the model is removed and can resume when one is connected. (#56971)
+- A public base URL whose host ends with a dot (`http://127.0.0.1.`, `https://example.com.`) is accepted as an http origin. The check parsed the value a second time as a URI, which read the trailing dot as a path (#57160).
 
 ### Internal
 

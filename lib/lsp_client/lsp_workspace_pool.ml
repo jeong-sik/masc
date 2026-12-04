@@ -268,7 +268,10 @@ let initialize_params ~workspace_root proc =
     ; "rootPath", `String workspace_root
     ; "processId", process_id_of proc
     ; "capabilities", `Assoc ["textDocument",`Assoc ["publishDiagnostics",`Assoc
-        ["versionSupport",`Bool true]]]
+        ["versionSupport",`Bool true]
+        (* An outline read as the tree the server knows, not a flat list
+           whose nesting only survives in container names. *)
+      ; "documentSymbol",`Assoc ["hierarchicalDocumentSymbolSupport",`Bool true]]]
     ]
 ;;
 

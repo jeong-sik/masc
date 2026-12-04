@@ -84,7 +84,9 @@ type symbol =
   { name : string
   ; kind : Symbol_kind.t
   ; detail : string option  (** A type or signature, where the server gives one. *)
-  ; line : int  (** The name's line, where a reader jumps to. *)
+  ; line : int
+      (** Where a reader jumps to: the name's line in a tree answer, the
+          declaration's first line in a flat one. *)
   ; character : int
   ; end_line : int  (** The last line of the whole symbol, body included. *)
   ; children : symbol list  (** Empty in a flat answer. *)

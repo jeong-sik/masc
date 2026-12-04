@@ -270,8 +270,11 @@ let initialize_params ~workspace_root proc =
     ; "capabilities", `Assoc ["textDocument",`Assoc ["publishDiagnostics",`Assoc
         ["versionSupport",`Bool true]
         (* An outline read as the tree the server knows, not a flat list
-           whose nesting only survives in container names. *)
-      ; "documentSymbol",`Assoc ["hierarchicalDocumentSymbolSupport",`Bool true]]]
+           whose nesting only survives in container names. Every kind is
+           named: a client that names none is held to kinds 1-18, and a
+           server then sends a struct as a class. *)
+      ; "documentSymbol",`Assoc ["hierarchicalDocumentSymbolSupport",`Bool true
+          ; "symbolKind",`Assoc ["valueSet",`List (List.init 26 (fun i -> `Int (i + 1)))]]]]
     ]
 ;;
 

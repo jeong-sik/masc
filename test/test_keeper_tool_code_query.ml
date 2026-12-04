@@ -72,11 +72,13 @@ let test_a_keeper_sees_the_tool_without_asking () =
 
 let test_the_definition_offers_four_questions () =
   let schema = Tools.code_query_schema in
-  let json = Yojson.Safe.to_string schema.Masc_domain.input_schema in
-  List.iter
-    (fun question ->
-       Alcotest.(check bool) ("the schema names " ^ question) true (mentions ~needle:question json))
+  let open Yojson.Safe.Util in
+  Alcotest.(check (list string))
+    "the question enum"
     [ "definition"; "hover"; "references"; "symbols" ]
+    (schema.Masc_domain.input_schema
+     |> member "properties" |> member "question" |> member "enum" |> to_list
+     |> List.map to_string)
 ;;
 
 (* A Docker sandbox has no stdio session, and the server does not run on the
@@ -144,7 +146,7 @@ let () =
             `Quick
             test_a_keeper_sees_the_tool_without_asking
         ; Alcotest.test_case
-            "three questions are offered"
+            "four questions are offered"
             `Quick
             test_the_definition_offers_four_questions
         ] )

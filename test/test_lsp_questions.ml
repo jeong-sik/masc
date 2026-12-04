@@ -235,10 +235,21 @@ let test_unknown_kind_keeps_its_code () =
 ;;
 
 let test_symbol_kind_codes_round_trip () =
-  for code = 1 to 26 do
-    check int (Printf.sprintf "kind %d" code) code
-      (Lsp_questions.Symbol_kind.code (Lsp_questions.Symbol_kind.of_code code))
-  done
+  let names =
+    List.init 26 (fun index ->
+      let code = index + 1 in
+      let kind = Lsp_questions.Symbol_kind.of_code code in
+      check int (Printf.sprintf "kind %d" code) code (Lsp_questions.Symbol_kind.code kind);
+      check bool (Printf.sprintf "kind %d is named" code) true
+        (match kind with Lsp_questions.Symbol_kind.Other _ -> false | _ -> true);
+      Lsp_questions.Symbol_kind.to_string kind)
+  in
+  check int "26 distinct names" 26 (List.length (List.sort_uniq String.compare names));
+  check (list string) "the names a client reads"
+    [ "file"; "function"; "struct"; "enum_member"; "type_parameter" ]
+    (List.map
+       (fun number -> Lsp_questions.Symbol_kind.(to_string (of_code number)))
+       [ 1; 12; 23; 22; 26 ])
 ;;
 
 (* One unreadable symbol fails the outline instead of leaving a hole. *)

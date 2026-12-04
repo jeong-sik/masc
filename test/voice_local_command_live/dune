@@ -8,5 +8,6 @@
   astring
   unix
   masc
+  masc.runtime
   masc.voice_config
   masc.voice_bridge_core))

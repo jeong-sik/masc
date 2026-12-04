@@ -10,13 +10,13 @@ include Voice_bridge_core
 
 open Result.Syntax
 
-let transcribe_via_http_stt endpoint ~audio_file ~model =
-  let* api_key = Voice_endpoint_key.resolve endpoint in
+let transcribe_via_http_stt endpoint ~account_request ~audio_file ~model =
+  let* api_key = Voice_endpoint_key.resolve ~account_request endpoint in
   Voice_bridge_transport.transcribe_via_http_stt endpoint ~api_key ~audio_file ~model
 ;;
 let transcribe_via_command = Voice_bridge_transport.transcribe_via_command
-let list_voices_via_http endpoint =
-  let* api_key = Voice_endpoint_key.resolve endpoint in
+let list_voices_via_http ~account_request endpoint =
+  let* api_key = Voice_endpoint_key.resolve ~account_request endpoint in
   Voice_bridge_transport.list_voices_via_http endpoint ~api_key
 ;;
 let list_voices_via_command = Voice_bridge_transport.list_voices_via_command
@@ -152,7 +152,7 @@ let prepare_transcription () =
 let transcription_identity prepared = prepared.identity
 ;;
 
-let transcribe_prepared prepared ~audio_file ?language_code () =
+let transcribe_prepared prepared ~account_request ~audio_file ?language_code () =
     let rec try_endpoints attempted = function
       | [] -> Error (Endpoints_failed (List.rev attempted))
       | { endpoint; model } :: rest ->
@@ -189,7 +189,7 @@ let transcribe_prepared prepared ~audio_file ?language_code () =
                 (transcribe_via_command endpoint ~audio_file ~model))
           | Over_http ->
             with_model (fun model ->
-              match transcribe_via_http_stt endpoint ~audio_file ~model with
+              match transcribe_via_http_stt endpoint ~account_request ~audio_file ~model with
               | Ok json ->
                 Result.map
                   (fun text -> text, Json_util.get_string json "language_code")
@@ -218,10 +218,12 @@ let transcribe_prepared prepared ~audio_file ?language_code () =
     try_endpoints [] prepared.endpoints
 ;;
 
-let transcribe_audio ~audio_file ?language_code () =
+let transcribe_audio ~account_request ~audio_file ?language_code () =
   let result =
     let* prepared = prepare_transcription () in
-    let* transcript = transcribe_prepared prepared ~audio_file ?language_code () in
+    let* transcript =
+      transcribe_prepared prepared ~account_request ~audio_file ?language_code ()
+    in
     Ok (`Assoc
       [ "status", `String (capture_status_to_string Transcribed)
       ; "text", `String transcript.text
@@ -319,8 +321,8 @@ let catalogue_voices_of_json json =
   | _ -> Error "the endpoint answered with something other than an object"
 ;;
 
-let list_voices_via_http_endpoint endpoint =
-  match list_voices_via_http endpoint with
+let list_voices_via_http_endpoint ~account_request endpoint =
+  match list_voices_via_http ~account_request endpoint with
   | Error message -> Error message
   | Ok json -> catalogue_voices_of_json json
 ;;
@@ -334,10 +336,11 @@ let list_voices_via_http_endpoint endpoint =
    Saying it matters most for say, which does not fail on a voice it does not
    have: it speaks in the system voice instead, so a name typed from memory is
    wrong silently. *)
-let list_voices (endpoint : Voice_config.endpoint) =
+let list_voices ~account_request (endpoint : Voice_config.endpoint) =
   let adapter = Voice_runtime_overlay.adapter_for_endpoint endpoint in
   match adapter.transport with
-  | Voice_runtime_overlay.Elevenlabs_direct -> list_voices_via_http_endpoint endpoint
+  | Voice_runtime_overlay.Elevenlabs_direct ->
+    list_voices_via_http_endpoint ~account_request endpoint
   | Voice_runtime_overlay.Macos_say | Voice_runtime_overlay.Espeak_ng ->
     list_voices_via_command_endpoint endpoint
   | Voice_runtime_overlay.Openai_compat ->
@@ -358,7 +361,7 @@ let list_voices (endpoint : Voice_config.endpoint) =
          endpoint.Voice_config.id)
 ;;
 
-let probe_stt ~audio_file () =
+let probe_stt ~account_request ~audio_file () =
   match Voice_config.load_detailed () with
   | Error error -> Error (Voice_config.load_error_to_string error)
   | Ok config ->
@@ -407,7 +410,9 @@ let probe_stt ~audio_file () =
                   | (Over_http | By_command), None ->
                     Refused "this endpoint has no model and [voice.stt] names none"
                   | Over_http, Some model ->
-                    (match transcribe_via_http_stt endpoint ~audio_file ~model with
+                    (match
+                       transcribe_via_http_stt endpoint ~account_request ~audio_file ~model
+                     with
                      | Ok json ->
                        (match transcript_of_stt_json json with
                         | Ok transcript -> heard transcript

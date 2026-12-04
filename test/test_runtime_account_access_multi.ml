@@ -1000,16 +1000,24 @@ let test_multi_account () =
             ; model = None
             }
           in
-          let voices, spoken =
+          let person_turn = turn alice () in
+          let voices, spoken, person_tool_key, operator_tool_key =
             with_env "MASC_TEST_D4D_VOICE_KEY" "voice-key" (fun () ->
-              ( Masc.Voice_probe.list_voices_via_http voice_endpoint
+              ( Masc.Voice_probe.list_voices_via_http ~account_request:person_turn voice_endpoint
               , Masc.Voice_speak.speak_via_http_tts_to_file
                   voice_endpoint
+                  ~account_request:person_turn
                   ~agent_id:"reader"
                   ~message:"hello"
                   ~voice:"voice"
                   ~model:"model"
-                  ~output_file:(Filename.concat root "voice.mp3") ))
+                  ~output_file:(Filename.concat root "voice.mp3")
+              , Masc.Voice_endpoint_key.resolve
+                  ~account_request:(Access.keeper_tool_request ~keeper_name:alice.keeper)
+                  voice_endpoint
+              , Masc.Voice_endpoint_key.resolve
+                  ~account_request:(Access.keeper_tool_request ~keeper_name:op_keeper_name)
+                  voice_endpoint ))
           in
           let voice_refusal = Access.refusal_to_string (Access.Host_account Access.Voice_endpoint) in
           (match voices with
@@ -1018,6 +1026,22 @@ let test_multi_account () =
           (match spoken with
            | Error message -> Alcotest.(check string) "speech is refused" voice_refusal message
            | Ok (_ : int) -> Alcotest.fail "speech was synthesized");
+          (* A tool of a person's Keeper asks as its turn and is refused before
+             the key is read. *)
+          (match person_tool_key with
+           | Error message ->
+             Alcotest.(check string)
+               "a person's Keeper tool is refused the voice key"
+               (Access.refusal_to_string (Access.No_operator_keeper alice.keeper))
+               message
+           | Ok (_ : string) -> Alcotest.fail "a person's Keeper tool read the voice key");
+          (* A tool of a registered Operator Keeper reads the key of the host
+             (#57146). *)
+          (match operator_tool_key with
+           | Ok key ->
+             Alcotest.(check string) "an Operator Keeper tool reads the voice key" "voice-key" key
+           | Error message ->
+             Alcotest.failf "an Operator Keeper tool was refused the voice key: %s" message);
           Alcotest.(check int) "the endpoint saw no connection" 0 (Atomic.get connections));
         (* Native tools (#55931): Person Keeper always refuses Native_read/Native_full
            with Native_tools_reach_other_homes; Operator Keeper refuses with

@@ -2392,7 +2392,10 @@ let run_named
         (fun (readers : Keeper_media_reading.source_readers) -> readers.observe) media_readers)
       ~media_store
       ~keeper_name
-      ~resolve:(Keeper_media_reading.production_readers ~base_path)
+      ~resolve:
+        (Keeper_media_reading.production_readers
+           ~base_path
+           ~account_request:(Runtime_account_access.keeper_tool_request ~keeper_name))
       ()
   in
   let read_retained_media = Keeper_turn_media.retained_media_reader

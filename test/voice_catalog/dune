@@ -6,5 +6,5 @@
 (test
  (name test_voice_catalog)
  (libraries alcotest yojson masc masc.server masc.config masc.voice_config
-  masc.voice_runtime_overlay masc.voice_bridge_core masc_test_host_access
+  masc.voice_runtime_overlay masc.voice_bridge_core masc_test_host_access masc.runtime
   eio_main unix uri))

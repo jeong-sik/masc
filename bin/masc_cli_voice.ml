@@ -41,6 +41,10 @@ let voice_verify_cmd_exit message audio agent as_json () =
      MCP HTTP client a turn uses, and that client needs a switch, a clock and
      a connection pool. The HTTP and command kinds run a process and do not
      depend on it. *)
+  (* A command the operator runs: it asks as the operator. A process that
+     published no access, or a base path set up for accounts, still refuses
+     the key of the host (plan D2-4). *)
+  let account_request = Runtime_account_access.Operator_call in
   let tts, stt =
     Eio_main.run (fun env ->
       Eio.Switch.run (fun sw ->
@@ -51,12 +55,14 @@ let voice_verify_cmd_exit message audio agent as_json () =
         Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
           let tts =
             match agent with
-            | Some agent_id -> Masc.Voice_bridge.probe_tts ~agent_id ~message ()
-            | None -> Masc.Voice_bridge.probe_tts ~message ()
+            | Some agent_id ->
+              Masc.Voice_bridge.probe_tts ~account_request ~agent_id ~message ()
+            | None -> Masc.Voice_bridge.probe_tts ~account_request ~message ()
           in
           let stt =
             Option.map
-              (fun audio_file -> audio_file, Masc.Voice_bridge.probe_stt ~audio_file ())
+              (fun audio_file ->
+                audio_file, Masc.Voice_bridge.probe_stt ~account_request ~audio_file ())
               audio
           in
           tts, stt)))
@@ -189,6 +195,7 @@ let voice_local_endpoint ~id ~kind =
 let voice_local_voices_exit () =
   match
     Masc.Voice_bridge.list_voices
+      ~account_request:Runtime_account_access.Operator_call
       (voice_local_endpoint ~id:"macos-say" ~kind:Voice_config.Macos_say)
   with
   | Error message ->

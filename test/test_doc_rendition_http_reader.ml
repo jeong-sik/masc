@@ -757,7 +757,11 @@ let test_keeper_builtin_document_text_reader () =
       Reading.projector
         ~media_store
         ~keeper_name
-        ~resolve:(Reading.production_readers_with_runner ~document_runner:runner ~base_path)
+        ~resolve:
+          (Reading.production_readers_with_runner
+             ~document_runner:runner
+             ~base_path
+             ~account_request:Runtime_account_access.Operator_call)
         ()
     in
     (* PDF stays builtin.pdf_text *)

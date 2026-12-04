@@ -424,6 +424,15 @@ val host_access_for : request -> (host_account, host_refusal) result
     host-tool, test-operator, or trusted multi-account process. *)
 val authorize_host_for : request -> host_client -> (host_account, refusal) result
 
+(** The request a Keeper's turn makes for a host client outside its Runtime
+    (a tool it calls, an attachment it reads): the turn of the Keeper the
+    engine runs as [keeper_name], on no Runtime. Such a call holds no personal
+    access token of a person, so every Keeper's turn asks this way, and
+    {!authorize_host_for} shares the accounts of the host only with a Keeper
+    the log registers as [Operator]. A person's Keeper is refused with
+    {!No_operator_keeper}. *)
+val keeper_tool_request : keeper_name:string -> request
+
 (** Request-blind host-client authorization. Succeeds in a host-tool or
     test-operator process; fails closed with {!Host_account} in a
     multi-account process so context-free callers cannot spend operator host

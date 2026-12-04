@@ -4,4 +4,4 @@
 
 (test
  (name test_voice_capture_without_sox)
- (libraries alcotest eio eio_main unix masc masc.masc_process))
+ (libraries alcotest eio eio_main unix masc masc.masc_process masc.runtime))

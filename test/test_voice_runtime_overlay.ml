@@ -1,6 +1,9 @@
 open Alcotest
 module Voice = Voice_runtime_overlay
 
+(* The test process publishes test-operator access, and the operator asks. *)
+let account_request = Runtime_account_access.Operator_call
+
 let with_env name value f =
   let previous = Sys.getenv_opt name in
   (match value with
@@ -599,7 +602,7 @@ let failover_config_json =
 let test_transcribe_invalid_config_surfaces_load_failure () =
   with_voice_config_file broken_config_json (fun () ->
     match
-      Masc.Voice_bridge.transcribe_audio ~audio_file:"/tmp/masc-voice-noaudio.wav" ()
+      Masc.Voice_bridge.transcribe_audio ~account_request ~audio_file:"/tmp/masc-voice-noaudio.wav" ()
     with
     | Ok _ -> fail "expected typed config failure, got Ok"
     | Error msg ->
@@ -623,7 +626,7 @@ let test_transcribe_invalid_config_surfaces_load_failure () =
 let test_transcribe_unconfigured_is_explicitly_disabled () =
   remove_voice_config_file ();
   match
-    Masc.Voice_bridge.transcribe_audio ~audio_file:"/tmp/masc-voice-noaudio.wav" ()
+    Masc.Voice_bridge.transcribe_audio ~account_request ~audio_file:"/tmp/masc-voice-noaudio.wav" ()
   with
   | Ok _ -> fail "expected explicit disabled error, got Ok"
   | Error msg ->
@@ -638,7 +641,7 @@ let test_transcribe_endpoint_failover_surfaces_each_attempt () =
   with_voice_config_file failover_config_json (fun () ->
     with_env "MASC_VOICE_TEST_UNSET_KEY" None (fun () ->
       match
-        Masc.Voice_bridge.transcribe_audio ~audio_file:"/tmp/masc-voice-noaudio.wav" ()
+        Masc.Voice_bridge.transcribe_audio ~account_request ~audio_file:"/tmp/masc-voice-noaudio.wav" ()
       with
       | Ok _ -> fail "expected aggregate endpoint failure, got Ok"
       | Error msg ->
@@ -698,7 +701,7 @@ let test_stt_chain_fails_over_after_an_endpoint_error () =
   stt_chain_fixture ~first:"exit 3" ~second:"printf second-heard"
     (fun ~audio ~first_marker ~second_marker ~first_cmd:_ ~second_cmd:_ ->
       Eio_main.run @@ fun _env ->
-      match Masc.Voice_bridge.transcribe_audio ~audio_file:audio () with
+      match Masc.Voice_bridge.transcribe_audio ~account_request ~audio_file:audio () with
       | Error msg -> failf "the second endpoint must answer: %s" msg
       | Ok json ->
         check bool "the first endpoint ran" true (Sys.file_exists first_marker);
@@ -714,7 +717,7 @@ let prepare_stt_exn () =
 ;;
 
 let transcribe_prepared_exn prepared ~audio =
-  match Masc.Voice_bridge.transcribe_prepared prepared ~audio_file:audio () with
+  match Masc.Voice_bridge.transcribe_prepared prepared ~account_request ~audio_file:audio () with
   | Ok transcript -> transcript
   | Error error -> fail (Masc.Voice_bridge.transcription_error_to_string error)
 ;;
@@ -770,7 +773,7 @@ let test_prepared_stt_preserves_empty_and_language_results () =
       check string "successful empty command output stays empty" "" transcript.text;
       check (option string) "no reported language remains absent" None transcript.language_code;
       let legacy ?language_code () =
-        match Masc.Voice_bridge.transcribe_audio ~audio_file:audio ?language_code () with
+        match Masc.Voice_bridge.transcribe_audio ~account_request ~audio_file:audio ?language_code () with
         | Ok json -> json
         | Error message -> fail message in
       let json = legacy () in
@@ -795,6 +798,7 @@ let test_agent_speak_invalid_config_surfaces_load_failure () =
          ~sw
          ~clock
          ~net
+         ~account_request
          ~agent_id:"voice-config-test"
          ~message:"invalid config must surface"
          ()
@@ -831,6 +835,7 @@ let test_agent_speak_unconfigured_is_explicitly_disabled () =
       ~sw
       ~clock
       ~net
+      ~account_request
       ~agent_id:"voice-config-test"
       ~message:"unconfigured voice is explicitly disabled"
       ()
@@ -858,6 +863,7 @@ let test_agent_speak_endpoint_failover_surfaces_each_attempt () =
           ~sw
           ~clock
           ~net
+          ~account_request
           ~agent_id:"voice-config-test"
           ~message:"failover attempts stay visible"
           ()

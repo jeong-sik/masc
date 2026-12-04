@@ -86,6 +86,7 @@ let capture_error ~audio_device =
     (fun () ->
        match
          Masc.Voice_bridge.record_and_transcribe
+           ~account_request:Runtime_account_access.Operator_call
            ~agent_id:"tester"
            ?audio_device
            ~timeout_sec:2.0
@@ -140,7 +141,11 @@ let test_a_capture_without_sox_says_what_to_install () =
   @@ fun empty_path ->
   let answer =
     with_path empty_path (fun () ->
-      Masc.Voice_bridge.record_and_transcribe ~agent_id:"tester" ~timeout_sec:2.0 ())
+      Masc.Voice_bridge.record_and_transcribe
+        ~account_request:Runtime_account_access.Operator_call
+        ~agent_id:"tester"
+        ~timeout_sec:2.0
+        ())
   in
   match answer with
   | Ok _ -> Alcotest.fail "a capture with no recorder on PATH must not succeed"

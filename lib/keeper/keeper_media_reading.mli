@@ -40,14 +40,22 @@ type resolution_failure =
 type resolver =
   kind:kind -> media_type:string -> (reader, resolution_failure) result
 
-val production_readers : base_path:string -> resolver
+val production_readers
+  :  base_path:string
+  -> account_request:Runtime_account_access.request
+  -> resolver
 (** Resolves the current built-in STT, PDF ([builtin.pdf_text]), or 8-format
     Office/HWP document ([builtin.document_text]) reader. STT and
     [builtin.document_text] capture their declaration/renderer identity before
-    cache lookup and execute that same snapshot. *)
+    cache lookup and execute that same snapshot. STT sends a key of the host
+    only when [account_request] is shared the accounts of the host
+    ({!Voice_bridge.transcribe_prepared}). *)
 
 val production_readers_with_runner :
-  document_runner:Document_renderer.runner -> base_path:string -> resolver
+  document_runner:Document_renderer.runner ->
+  base_path:string ->
+  account_request:Runtime_account_access.request ->
+  resolver
 (** Like {!production_readers}, using an explicit {!Document_renderer.runner}
     for deterministic verification. *)
 

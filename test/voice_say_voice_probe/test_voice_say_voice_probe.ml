@@ -133,7 +133,13 @@ let probe ?agent_id ~lists () =
     ~mono_clock:(Eio.Stdenv.mono_clock env)
     ~sw
     (fun () ->
-      match Voice_bridge.probe_tts ?agent_id ~message:"목소리 확인입니다." () with
+      match
+        Voice_bridge.probe_tts
+          ~account_request:Runtime_account_access.Operator_call
+          ?agent_id
+          ~message:"목소리 확인입니다."
+          ()
+      with
       | Error reason -> Alcotest.failf "the probe did not run: %s" reason
       | Ok [ attempt ] -> attempt.Voice_bridge.outcome
       | Ok attempts -> Alcotest.failf "expected one endpoint, got %d" (List.length attempts))

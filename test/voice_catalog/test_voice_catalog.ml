@@ -237,7 +237,7 @@ printf '%s\n' 'Command Voice  ko_KR  # hello'
       Eio_main.run (fun _ -> f ~read))
 
 let listed_id endpoint =
-  match Voice.list_voices endpoint with
+  match Voice.list_voices ~account_request:Runtime_account_access.Operator_call endpoint with
   | Ok [ voice ] -> voice.Voice.voice_id
   | Ok _ -> Alcotest.fail "expected exactly one voice"
   | Error message -> Alcotest.fail message
@@ -295,7 +295,10 @@ let test_catalogue_requests_dispatch_every_endpoint_kind () =
           | Error error ->
             Alcotest.fail (Server_voice_setup_actions.error_message error)
         in
-        match expected, Voice.list_voices endpoint with
+        match
+          ( expected
+          , Voice.list_voices ~account_request:Runtime_account_access.Operator_call endpoint )
+        with
         | Some id, Ok [ voice ] ->
           Alcotest.(check string) kind id voice.Voice.voice_id
         | None, Error _ -> ()

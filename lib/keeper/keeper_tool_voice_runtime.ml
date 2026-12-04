@@ -153,6 +153,8 @@ let handle_speak_with_outcome
             ~sw
             ~clock
             ~net
+            ~account_request:
+              (Runtime_account_access.keeper_tool_request ~keeper_name:meta.name)
             ~agent_id:meta.name
             ~message
             ?provider
@@ -265,6 +267,7 @@ let handle_listen_with_outcome ~(meta : keeper_meta) ~(args : Yojson.Safe.t) ()
   let language_code = Safe_ops.json_string_opt "language_code" args in
   match
     Voice_bridge.record_and_transcribe
+      ~account_request:(Runtime_account_access.keeper_tool_request ~keeper_name:meta.name)
       ~agent_id:meta.name
       ?timeout_sec
       ?language_code

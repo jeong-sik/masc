@@ -246,6 +246,7 @@
   masc.egress_proxy_net
   masc.toml_line_editor
   masc.auth
+  masc.sse_about
   masc.fd_accountant
   masc.model_inference_metrics
   masc.types_boundary

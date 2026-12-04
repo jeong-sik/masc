@@ -34,8 +34,12 @@ type broadcast_target =
       those and shows each event to the callers the event's own rules admit,
       so an event a hub session must not see goes here. *)
 
+module About = Sse_about
+
+(** A broadcast names what it is about; a delivery to one session does not,
+    because its sender chose the reader already. *)
 type delivery_audience =
-  | Broadcast_audience of broadcast_target
+  | Broadcast_audience of { target : broadcast_target; about : About.t }
   | Session_audience of string
 
 type delivery =
@@ -51,7 +55,15 @@ type delivery =
     reparsing [frame]. *)
 
 type delivery_stream
-(** A registered client's queue, observed whenever a delivery is taken. *)
+(** A registered client's queue, observed whenever a delivery is taken.
+
+    It holds the session's reader function. A reader function answers whether
+    the session may read a [Keeper] or [Operators] event; the hub never asks
+    it about [Workspace]. It must not block or raise: the hub calls it in the
+    fiber that takes for the session ({!take_delivery}), in the fiber that
+    replays ({!replay_after_for_session}), and in the publisher's fiber before
+    an external subscriber's callback ({!subscribe_external}), never under the
+    fan-out lock (RFC keeper-events-reach-their-readers D2). *)
 
 (** Why a client left the registry. Its [on_disconnect] receives the reason
     and closes only the connection that registered it, so a successor that
@@ -118,11 +130,16 @@ val fresh_client_id : unit -> int
 
 val register :
   ?kind:session_kind -> on_disconnect:(removal -> unit) -> ?observer_instance_id:string ->
+  may_read:(About.t -> bool) ->
   credential:Masc_domain.agent_credential -> string -> last_event_id:int ->
   (int * delivery_stream, registration_error) result
 (** [register ~credential session_id ~last_event_id] checks that the MCP
     session exists, has not expired and belongs to [credential] before
     admitting the client. [credential] is the one the gate admitted.
+
+    [may_read] is the session's reader function ({!delivery_stream}). The
+    session still receives every delivery its target reaches; it reads a
+    [Keeper] or [Operators] one only if [may_read] admits it.
 
     [last_event_id] is the client's delivery floor. One above {!current_id}
     was handed out by an earlier process, since ids only grow within one, and
@@ -145,6 +162,7 @@ val register :
 
 val register_with_client :
   ?kind:session_kind -> on_disconnect:(removal -> unit) -> ?observer_instance_id:string ->
+  may_read:(About.t -> bool) ->
   credential:Masc_domain.agent_credential -> string -> last_event_id:int ->
   (client * client option, registration_error) result
 (** As {!register}, but returns the exact committed client and the replaced
@@ -157,6 +175,7 @@ type 'admission_error standalone_observer_error =
 
 val register_standalone_observer_with_client :
   on_disconnect:(removal -> unit) -> observer_instance_id:string ->
+  may_read:(About.t -> bool) ->
   admit:(Masc_domain.agent_credential -> (unit, 'admission_error) result) ->
   credential:Masc_domain.agent_credential -> string -> last_event_id:int ->
   (client * client option, 'admission_error standalone_observer_error) result
@@ -174,6 +193,7 @@ val register_standalone_observer_with_client :
 
 val register_session_with_client :
   ?kind:session_kind -> on_disconnect:(removal -> unit) -> ?observer_instance_id:string ->
+  may_read:(About.t -> bool) ->
   admit:(Masc_domain.agent_credential -> (unit, 'admission_error) result) ->
   credential:Masc_domain.agent_credential -> string -> last_event_id:int ->
   (client * client option, 'admission_error standalone_observer_error) result
@@ -228,10 +248,13 @@ val current_id : unit -> int
 
 (** {1 Broadcast} *)
 
-val broadcast : Yojson.Safe.t -> unit
-val broadcast_to : broadcast_target -> Yojson.Safe.t -> unit
+val broadcast : ?about:About.t -> Yojson.Safe.t -> unit
+val broadcast_to : ?about:About.t -> broadcast_target -> Yojson.Safe.t -> unit
+(** [about] is [Workspace] when omitted. Layer 2 of the native stack for RFC
+    keeper-events-reach-their-readers makes it required on every broadcast
+    function; the stack merges whole. *)
 
-val broadcast_to_sse_observers : Yojson.Safe.t -> unit
+val broadcast_to_sse_observers : ?about:About.t -> Yojson.Safe.t -> unit
 (** Send to the observer sessions only, without external subscribers. It does
     not suspend: the fan-out holds a [Stdlib.Mutex], checks each session's
     queue capacity before adding to it, and disconnects a full session instead
@@ -239,7 +262,7 @@ val broadcast_to_sse_observers : Yojson.Safe.t -> unit
     ({!subscribe_publication_inputs}) still see the event. *)
 
 val broadcast_to_with_commit
-  : broadcast_target -> on_committed:(unit -> unit) -> Yojson.Safe.t -> unit
+  : ?about:About.t -> broadcast_target -> on_committed:(unit -> unit) -> Yojson.Safe.t -> unit
 (** The non-yielding callback runs once the replay buffer and live queues have
     accepted the delivery and failed sessions have been unregistered. A later
     diagnostic or external-subscriber exception does not undo that receipt.
@@ -247,19 +270,24 @@ val broadcast_to_with_commit
     is rejected because presence is not replayable. *)
 
 val broadcast_encoded_to_with_receipts :
-  broadcast_target -> on_fanout:(int -> unit) -> on_committed:(int -> unit) ->
+  ?about:About.t -> broadcast_target -> on_fanout:(int -> unit) -> on_committed:(int -> unit) ->
   Sse_wire.encoded_json -> unit
 (** Send pre-encoded replayable data. [on_fanout] runs after replay insertion
     and queue attempts, before failed sessions are unregistered. [on_committed]
     has the stronger receipt documented by {!broadcast_to_with_commit}. Both
     callbacks receive the event ID and must not yield. *)
 
-val broadcast_presence : Yojson.Safe.t -> unit
+val broadcast_presence : ?about:About.t -> Yojson.Safe.t -> unit
 (** Deliver an ephemeral presence event to the presence sessions. It is not
     replay-buffered and does not reach external subscribers. *)
 val send_to : string -> Yojson.Safe.t -> unit
 val take_delivery : delivery_stream -> delivery
+(** The next delivery this session may read. A [Keeper] or [Operators]
+    delivery its reader function refuses is dropped and the next one taken. *)
+
 val take_delivery_nonblocking : delivery_stream -> delivery option
+(** As {!take_delivery}, without suspending: [None] once no readable delivery
+    is queued. *)
 val pop : string -> string option
 val try_pop : string -> string option
 
@@ -274,6 +302,9 @@ type external_event = {
           wants the data reads this; recovering it by parsing [ext_frame] costs
           one [Yojson.Safe.from_string] per broadcast per transport. *)
   ext_event_id : int;
+  ext_about : About.t;
+      (** What the event is about. An external subscriber gets it only if its
+          reader function admits it; a publication input gets every topic. *)
 }
 
 val subscribe_publication_inputs :
@@ -287,6 +318,10 @@ val subscribe_publication_inputs :
     queue, replay log or transport registration. Presence-only publications
     never call it. Subscribe before the initial authoritative read.
 
+    A publication input is a consumer inside the server and holds no reader
+    function: it receives every topic, and judges an event for a person or
+    re-emits it under its own topic.
+
     Callbacks must not block or yield. Their exceptions, cancellation
     included, are logged without replacing the original publication outcome;
     the caller's next suspension still sees its own cancellation. The returned
@@ -295,6 +330,7 @@ val subscribe_publication_inputs :
 val subscribe_external :
   ?observer_instance_id:string ->
   id:string
+  -> may_read:(About.t -> bool)
   -> callback:(external_event -> unit)
   -> ?is_alive:(unit -> bool)
   -> unit
@@ -302,7 +338,9 @@ val subscribe_external :
 (** An [Instance_observers] event reaches only a subscriber with the matching
     Observer instance; subscribers must derive that instance from their
     admitted workspace. [Account_observers] reaches none. Every other target
-    reaches every subscriber. *)
+    reaches every subscriber. A [Keeper] or [Operators] event reaches a
+    subscriber only if [may_read] admits it; it is asked in the publisher's
+    fiber, which may run outside Eio, so it must not block. *)
 val unsubscribe_external : string -> unit
 val external_subscriber_count : unit -> int
 val external_subscriber_count_with_prefix : string -> int
@@ -323,6 +361,7 @@ type replay = { deliveries : delivery list; continuity : replay_continuity }
 val replay_after_for_session :
   ?observer_instance_id:string ->
   ?client_id:int ->
+  may_read:(About.t -> bool) ->
   session_id:string -> kind:session_kind -> int -> replay
 (** Replay-buffer lookup for one exact session, read from one snapshot.
     Targeted deliveries are visible only to their named agent-stream session;
@@ -332,7 +371,10 @@ val replay_after_for_session :
     Private Add-on deliveries require the exact [client_id] returned by
     {!register}, still registered under this session and [kind]. An absent or
     stale id, or a session replaced by different credentials, receives only
-    unrestricted/shared events. *)
+    unrestricted/shared events.
+
+    A [Keeper] or [Operators] delivery is replayed only if [may_read], the
+    session's reader function, admits it. *)
 
 val replay_after_for_account_observer : observer_instance_id:string -> int -> replay
 (** Replay-buffer lookup for the account observer stream, read from one

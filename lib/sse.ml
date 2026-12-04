@@ -71,8 +71,12 @@ type broadcast_target =
       (** No session: only the publication inputs and the account observer
           replay *)
 
+module About = Sse_about
+
+(* A broadcast names what it is about; a delivery to one session does not. The
+   sender of that one chose its reader already. *)
 type delivery_audience =
-  | Broadcast_audience of broadcast_target
+  | Broadcast_audience of { target : broadcast_target; about : About.t }
   | Session_audience of string
 
 type delivery =
@@ -113,6 +117,10 @@ type delivery_stream = {
   session_id : string;
   client_id : int;
   queue : delivery Eio.Stream.t;
+  may_read : About.t -> bool;
+      (** The session's reader function. Every session takes the deliveries
+          its target reaches, as before; this decides which of the [Keeper]
+          and [Operators] ones it reads. *)
 }
 
 type removal =
@@ -194,15 +202,35 @@ let observe_queue ?(publish = true) (stream : delivery_stream) =
     | None | Some _ -> { next_state = state; result = false }) in
   if publish && current then sync_transport_snapshot ()
 
-let take_delivery stream =
+(* A [Workspace] topic needs no reader: the target already chose the sessions.
+   A [Keeper] or [Operators] topic asks the reader function, which the hub never
+   calls for [Workspace] (RFC keeper-events-reach-their-readers D2). *)
+let about_readable ~may_read = function
+  | About.Workspace -> true
+  | (About.Keeper _ | About.Operators) as about -> may_read about
+
+let delivery_readable ~may_read (delivery : delivery) =
+  match delivery.audience with
+  | Session_audience (_ : string) -> true
+  | Broadcast_audience { about; target = _ } -> about_readable ~may_read about
+
+(* The reader function runs here, in the fiber that takes for this session, and
+   never under [delivery_fanout_mutex]: one slow judgment must not hold up the
+   fan-out to every other session. A delivery the session may not read still
+   took a place in its queue, as every delivery did before topics. *)
+let rec take_delivery stream =
   let delivery = Eio.Stream.take stream.queue in
   observe_queue stream;
-  delivery
+  if delivery_readable ~may_read:stream.may_read delivery then delivery
+  else take_delivery stream
 
-let take_delivery_nonblocking stream =
+let rec take_delivery_nonblocking stream =
   match Eio.Stream.take_nonblocking stream.queue with
   | None -> None
-  | Some delivery -> observe_queue stream; Some delivery
+  | Some delivery ->
+    observe_queue stream;
+    if delivery_readable ~may_read:stream.may_read delivery then Some delivery
+    else take_delivery_nonblocking stream
 
 let mark_seen (client : client) =
   Atomic.set client.last_seen_at (Time_compat.now ())
@@ -347,7 +375,7 @@ let event_matches_session ?identity ~observer_instance_id ~session_id ~kind even
   match event.audience with
   | Session_audience target_session_id ->
     kind = Agent_stream && String.equal target_session_id session_id
-  | Broadcast_audience target ->
+  | Broadcast_audience { target; about = _ } ->
     (* [frame] is [format_event_yojson] of [payload], so reading the JSON back
        out of the frame's data lines reproduces [payload] - and this runs for
        every buffered event against every replaying session. On 2026-09-07 that
@@ -386,7 +414,8 @@ let replay_after last_id ~keep =
   in
   { deliveries; continuity }
 
-let replay_after_for_session ?observer_instance_id ?client_id ~session_id ~kind last_id =
+let replay_after_for_session ?observer_instance_id ?client_id ~may_read ~session_id ~kind
+    last_id =
   let identity = match client_id with
     | Some client_id ->
         (match SMap.find_opt session_id (Atomic.get clients).entries with
@@ -394,8 +423,9 @@ let replay_after_for_session ?observer_instance_id ?client_id ~session_id ~kind 
              Some (client.agent_name, client.role)
          | Some _ | None -> None)
     | None -> None in
-  replay_after last_id
-    ~keep:(event_matches_session ?identity ~observer_instance_id ~session_id ~kind)
+  replay_after last_id ~keep:(fun event ->
+    event_matches_session ?identity ~observer_instance_id ~session_id ~kind event
+    && delivery_readable ~may_read event)
 
 (* What a publication input of [observer_instance_id] received live: an
    Observer's broadcasts and [Account_observers], read without an identity. *)
@@ -403,7 +433,7 @@ let replay_after_for_account_observer ~observer_instance_id last_id =
   replay_after last_id ~keep:(fun event ->
     match event.audience with
     | Session_audience _ -> false
-    | Broadcast_audience target ->
+    | Broadcast_audience { target; about = _ } ->
       (match target with
        | Account_observers -> true
        | All | Observers | Instance_observers _ | Presence_only ->
@@ -511,7 +541,7 @@ let validate_registration ~(credential : Masc_domain.agent_credential) session_i
         Error (Session_owner_mismatch { session_agent; token_agent = credential.agent_name })
       | Some _ | None -> Ok credential
 
-let register_validated_client ~kind ~on_disconnect ?observer_instance_id
+let register_validated_client ~kind ~on_disconnect ?observer_instance_id ~may_read
     (credential : Masc_domain.agent_credential) session_id ~last_event_id =
   let client_id = fresh_client_id () in
   (* Ids only grow within one process, so a cursor above the last id handed
@@ -521,7 +551,7 @@ let register_validated_client ~kind ~on_disconnect ?observer_instance_id
   let floor = if last_event_id > current_id () then 0 else last_event_id in
   let last_event_id = Atomic.make floor in
   let event_stream =
-    { session_id; client_id; queue = Eio.Stream.create stream_capacity }
+    { session_id; client_id; queue = Eio.Stream.create stream_capacity; may_read }
   in
   let base_client = {
     id = client_id;
@@ -611,45 +641,45 @@ let register_validated_client ~kind ~on_disconnect ?observer_instance_id
     Ok (client, previous)
 
 let register_with_client ?(kind = Agent_stream) ~on_disconnect ?observer_instance_id
-    ~credential session_id ~last_event_id =
+    ~may_read ~credential session_id ~last_event_id =
   match validate_registration ~credential session_id with
   | Error error -> Error error
   | Ok credential ->
-    register_validated_client ~kind ~on_disconnect ?observer_instance_id
+    register_validated_client ~kind ~on_disconnect ?observer_instance_id ~may_read
       credential session_id ~last_event_id
 
 type 'admission_error standalone_observer_error =
   | Credential_refused of registration_error
   | Admission_refused of 'admission_error
 
-let register_admitted_client ~kind ~on_disconnect ?observer_instance_id
+let register_admitted_client ~kind ~on_disconnect ?observer_instance_id ~may_read
     ~admit session_id ~last_event_id = function
   | Error error -> Error (Credential_refused error)
   | Ok credential ->
     match admit credential with
     | Error error -> Error (Admission_refused error)
     | Ok () ->
-      register_validated_client ~kind ~on_disconnect ?observer_instance_id
+      register_validated_client ~kind ~on_disconnect ?observer_instance_id ~may_read
         credential session_id ~last_event_id
       |> Result.map_error (fun error -> Credential_refused error)
 
 let register_standalone_observer_with_client ~on_disconnect ~observer_instance_id
-    ~admit ~credential session_id ~last_event_id =
+    ~may_read ~admit ~credential session_id ~last_event_id =
   Ok credential
   |> register_admitted_client ~kind:Observer ~on_disconnect ~observer_instance_id
-       ~admit session_id ~last_event_id
+       ~may_read ~admit session_id ~last_event_id
 
 let register_session_with_client ?(kind = Agent_stream) ~on_disconnect ?observer_instance_id
-    ~admit ~credential session_id ~last_event_id =
+    ~may_read ~admit ~credential session_id ~last_event_id =
   validate_registration ~credential session_id
   |> register_admitted_client ~kind ~on_disconnect ?observer_instance_id
-       ~admit session_id ~last_event_id
+       ~may_read ~admit session_id ~last_event_id
 
 (** Register a new SSE client.
     Returns (client_id, event_stream). *)
-let register ?kind ~on_disconnect ?observer_instance_id
+let register ?kind ~on_disconnect ?observer_instance_id ~may_read
     ~credential session_id ~last_event_id =
-  match register_with_client ?kind ~on_disconnect ?observer_instance_id
+  match register_with_client ?kind ~on_disconnect ?observer_instance_id ~may_read
     ~credential session_id ~last_event_id with
   | Error _ as error -> error
   | Ok (client, _) -> Ok (client.id, client.event_stream)
@@ -759,6 +789,10 @@ type external_event = {
           wants the data reads this; parsing [ext_frame] back would cost one
           [Yojson.Safe.from_string] per broadcast. *)
   ext_event_id : int;
+  ext_about : About.t;
+      (** What the event is about. An external subscriber reads it only if its
+          reader function admits it; a publication input receives every topic
+          and judges or re-emits it itself. *)
 }
 
 type external_subscriber = {
@@ -768,6 +802,9 @@ type external_subscriber = {
   is_alive: unit -> bool;
   (** Returns false if the subscriber should be removed.
       Called before each broadcast delivery. *)
+  may_read: About.t -> bool;
+  (** The subscriber's reader function, asked before [callback] for a
+      [Keeper] or [Operators] event. *)
 }
 
 type external_subscriber_registry_state = {
@@ -798,8 +835,9 @@ let current_external_subscriber_count_with_prefix prefix =
     [is_alive] is called before each delivery; returning [false] triggers
     automatic unsubscription, preventing resource leaks when the consumer
     disconnects without an explicit [unsubscribe_external] call. *)
-let subscribe_external ?observer_instance_id ~id ~callback ?(is_alive = fun () -> true) () =
-  let subscriber = { sub_id = id; observer_instance_id; callback; is_alive } in
+let subscribe_external ?observer_instance_id ~id ~may_read ~callback
+    ?(is_alive = fun () -> true) () =
+  let subscriber = { sub_id = id; observer_instance_id; callback; is_alive; may_read } in
   let replaced, count =
     Lockfree_atomic.update_with_commit external_subscribers (fun state ->
       let replaced = SMap.mem id state.subscribers in
@@ -879,27 +917,37 @@ let remove_external_subscribers dead_subs =
 (** Fan out an event to all external subscribers.
     Dead subscribers (where [is_alive] returns [false]) are automatically
     removed during iteration, preventing resource leaks. *)
-let external_matches_target target (subscriber : external_subscriber) =
+let instance_matches_target target ~observer_instance_id =
   match target with
   | Instance_observers instance_id ->
-      Option.exists (String.equal instance_id) subscriber.observer_instance_id
+      Option.exists (String.equal instance_id) observer_instance_id
   | All | Observers | Presence_only -> true
   | Account_observers -> false
 
+let external_matches_target target (subscriber : external_subscriber) =
+  instance_matches_target target ~observer_instance_id:subscriber.observer_instance_id
+
+(* A server-internal consumer: it receives every topic and judges or re-emits
+   each event itself (RFC keeper-events-reach-their-readers D2), so it holds no
+   reader function. *)
+type publication_input = {
+  input_observer_instance_id : string option;
+  input_callback : external_event -> unit;
+}
+
 (* The account observer stream reads publication inputs and judges each event
    for its own caller, so [Account_observers] reaches the inputs alone. *)
-let publication_input_matches_target target subscriber =
+let publication_input_matches_target target (input : publication_input) =
   match target with
   | Account_observers -> true
   | All | Observers | Instance_observers _ | Presence_only ->
-    external_matches_target target subscriber
+    instance_matches_target target ~observer_instance_id:input.input_observer_instance_id
 
-let publication_inputs : external_subscriber list Atomic.t = Atomic.make []
+let publication_inputs : publication_input list Atomic.t = Atomic.make []
 
 let subscribe_publication_inputs ?observer_instance_id callback =
   let subscription =
-    { sub_id = "runtime-publication-input"; observer_instance_id; callback
-    ; is_alive = (fun () -> true) } in
+    { input_observer_instance_id = observer_instance_id; input_callback = callback } in
   Lockfree_atomic.update publication_inputs (fun current -> subscription :: current);
   fun () -> Lockfree_atomic.update publication_inputs
     (List.filter (fun current -> current != subscription))
@@ -913,7 +961,7 @@ let notify_publication_inputs ~target event =
     List.iter (fun subscription ->
       if publication_input_matches_target target subscription
          && visibility_permitted None visibility then
-        match subscription.callback event with
+        match subscription.input_callback event with
         | () -> ()
         | exception exn ->
           (match Log.Server.warn "runtime publication input failed: %s"
@@ -951,6 +999,7 @@ let notify_external_subscribers ~target event =
           then dead := sub :: !dead
           else if external_matches_target target sub
                   && visibility_permitted None visibility
+                  && about_readable ~may_read:sub.may_read event.ext_about
           then sub.callback event
         with
         | Eio.Cancel.Cancelled _ as exn ->
@@ -1070,7 +1119,8 @@ type broadcast_payload =
   | Value of Yojson.Safe.t
   | Encoded of Sse_wire.encoded_json
 
-let broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_committed target payload =
+let broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_committed ~about
+    target payload =
   let t0 = Time_compat.now () in
   let json =
     match payload with
@@ -1106,7 +1156,7 @@ let broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_commit
     ; frame
     ; payload = json
     ; emitted_at = t0
-    ; audience = Broadcast_audience target
+    ; audience = Broadcast_audience { target; about }
     }
   in
   if buffer then
@@ -1173,7 +1223,7 @@ let broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_commit
   Option.iter (fun notify -> notify delivery.event_id) on_committed;
   notify_publication_inputs ~target
     { ext_frame = delivery.frame; ext_payload = delivery.payload
-    ; ext_event_id = delivery.event_id };
+    ; ext_event_id = delivery.event_id; ext_about = about };
   (* Record broadcast duration for transport observability *)
   let elapsed = Time_compat.now () -. t0 in
   Transport_metrics.observe_broadcast_duration ~target:target_label elapsed;
@@ -1185,45 +1235,54 @@ let broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_commit
       { ext_frame = delivery.frame
       ; ext_payload = delivery.payload
       ; ext_event_id = delivery.event_id
+      ; ext_about = about
       }
 
+(* WORKAROUND: [about] defaults to [Workspace] in layer 1 of the native stack
+   for RFC keeper-events-reach-their-readers, so every producer keeps
+   compiling and behaving as before. Root fix: layer 2 of the same stack makes
+   [about] required and has every producer choose it; the stack merges whole,
+   so main never carries this default. *)
 let broadcast_impl ?(buffer = true) ?(notify_external = true)
-    ?(event_type = "message") ?on_fanout ?on_committed target payload =
+    ?(event_type = "message") ?on_fanout ?on_committed ?(about = About.Workspace) target
+    payload =
   if broadcast_is_unobservable target ~buffer ~notify_external
   then Transport_metrics.inc_sse_broadcast_skipped_no_observer ()
-  else broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_committed target payload
+  else
+    broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_committed ~about
+      target payload
 
 (** Publish to the [All] target. *)
-let broadcast json = broadcast_impl All (Value json)
+let broadcast ?about json = broadcast_impl ?about All (Value json)
 
 (** Broadcast event to sessions matching [target].
     - [All]: same recipients as [broadcast]
     - [Observers]: dashboard / read-only viewers only *)
-let broadcast_to target json = broadcast_impl target (Value json)
+let broadcast_to ?about target json = broadcast_impl ?about target (Value json)
 
-let broadcast_to_sse_observers json =
-  broadcast_impl ~notify_external:false Observers (Value json)
+let broadcast_to_sse_observers ?about json =
+  broadcast_impl ?about ~notify_external:false Observers (Value json)
 
-let broadcast_to_with_commit target ~on_committed json =
+let broadcast_to_with_commit ?about target ~on_committed json =
   match target with
   | Presence_only ->
       invalid_arg "broadcast_to_with_commit: presence is not replayed"
   | All | Observers | Instance_observers _ | Account_observers ->
-      broadcast_impl ~on_committed:(fun _ -> on_committed ()) target (Value json)
+      broadcast_impl ?about ~on_committed:(fun _ -> on_committed ()) target (Value json)
 
-let broadcast_encoded_to_with_receipts target ~on_fanout ~on_committed encoded =
+let broadcast_encoded_to_with_receipts ?about target ~on_fanout ~on_committed encoded =
   match target with
   | Presence_only ->
       invalid_arg "broadcast_encoded_to_with_receipts: presence is not replayed"
   | All | Observers | Instance_observers _ | Account_observers ->
-      broadcast_impl ~on_fanout ~on_committed target (Encoded encoded)
+      broadcast_impl ?about ~on_fanout ~on_committed target (Encoded encoded)
 
 (** Broadcast an ephemeral presence/awareness event. Presence events are live
     only: they are not replay-buffered and do not fan out through generic
     external subscribers. Durable consumers continue to receive the caller's
     normal [broadcast] / [broadcast_to] emission. *)
-let broadcast_presence json =
-  broadcast_impl ~buffer:false ~notify_external:false ~event_type:"presence"
+let broadcast_presence ?about json =
+  broadcast_impl ?about ~buffer:false ~notify_external:false ~event_type:"presence"
     Presence_only (Value json)
 
 (** Send a JSON-RPC message to a specific session.

@@ -67,14 +67,15 @@ let matches_form form ~post_id = function
   | Nav.Addon_invoke_action _
   | Nav.Setup_login_input_form _ -> false
 
-let settle_form form ~post_id result (m : Model.t) =
+let settle_form form ~post_id ~modal_submission_id result (m : Model.t) =
   match m.inline_modal with
-  | Some modal when modal.submitting && matches_form form ~post_id modal.kind -> (
+  | Some modal when modal.submitting && Int.equal modal.submission_id modal_submission_id
+                    && matches_form form ~post_id modal.kind -> (
       match result with
       | Ok () ->
           let nav =
             match m.nav.overlay with
-            | Some (Nav.Inline_action kind) when matches_form form ~post_id kind -> (
+            | Some (Nav.Inline_action kind) when Nav.equal_inline_action_kind modal.kind kind -> (
                 match form with
                 | Comment -> { m.nav with overlay = None }
                 | Delete -> { m.nav with overlay = m.nav.return_overlay; return_overlay = None })
@@ -112,8 +113,8 @@ let failed ~now ~context err m =
   in
   Model.with_toast ~now ~level:Model.Toast_error (Msg.http_error_summary err) next, cmds
 
-let comment ~now ~post_id result m =
-  let m = settle_form Comment ~post_id result m in
+let comment ~now ~post_id ~modal_submission_id result m =
+  let m = settle_form Comment ~post_id ~modal_submission_id result m in
   match result with
   | Ok () ->
       let next = Model.with_toast ~now ~level:Model.Toast_success
@@ -130,7 +131,7 @@ let vote ~now ~post_id result m =
       next, refresh_feed next :: thread
   | Error err -> failed ~now ~context:(Say.make ~ko:"보드 투표" ~en:"Board vote") err m
 
-let delete_post ~now ~post_id result (m : Model.t) =
+let delete_post ~now ~post_id ~modal_submission_id result (m : Model.t) =
   match result with
   | Ok () ->
       let nav, knowledge =
@@ -146,11 +147,11 @@ let delete_post ~now ~post_id result (m : Model.t) =
         else knowledge
       in
       let next =
-        settle_form Delete ~post_id result { m with nav; knowledge }
+        settle_form Delete ~post_id ~modal_submission_id result { m with nav; knowledge }
         |> Model.with_toast ~now ~level:Model.Toast_success
              (Say.make ~ko:"게시글이 삭제되었습니다" ~en:"Board post deleted")
       in
       next, [refresh_feed next]
   | Error err ->
-      settle_form Delete ~post_id result m
+      settle_form Delete ~post_id ~modal_submission_id result m
       |> failed ~now ~context:(Say.make ~ko:"게시글 삭제" ~en:"Delete board post") err

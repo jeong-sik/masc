@@ -388,6 +388,7 @@ type post_request =
       attachment_ids : string list;
     }
   | Post_board_comment of {
+      modal_submission_id : int;
       post_id : string;
       content : string;
       parent_id : string option;
@@ -486,7 +487,7 @@ type post_request =
       post_id : string;
       pinned : bool;
     }
-  | Post_board_delete of { post_id : string }
+  | Post_board_delete of { post_id : string; modal_submission_id : int }
   | Post_keeper_lifecycle of {
       keeper : string;
       op : Wire_fleet.keeper_lifecycle_op;

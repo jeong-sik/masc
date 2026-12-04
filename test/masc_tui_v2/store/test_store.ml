@@ -17378,6 +17378,45 @@ let test_ux_batch4_knowledge_runtime_infra () =
   Alcotest.(check (option string)) "Live roster refresh clears ghost selected_collapsed_company"
     None fl_refreshed.selected_collapsed_company
 
+let board_form_reply commands result =
+  match Cmd.flatten commands with
+  | [Cmd.Http_post { req = Cmd.Post_board_comment { post_id; modal_submission_id; _ }; _ }] ->
+      Msg.Reply_board_comment { post_id; modal_submission_id; result }
+  | [Cmd.Http_post { req = Cmd.Post_board_delete { post_id; modal_submission_id }; _ }] ->
+      Msg.Reply_board_delete { post_id; modal_submission_id; result }
+  | _ -> Alcotest.fail "expected one Board form POST"
+
+let check_replaced_board_form ~now ~kind ~input (first : Model.t) first_commands =
+  let step m msg = Update.step ~now m msg in
+  let dismissed, _ = step first (Msg.Key_event (key Keymap.Input.Escape)) in
+  Alcotest.(check bool) "the first submitted form can be dismissed" true
+    (Option.is_none dismissed.inline_modal);
+  let opened, _ = Update_nav.open_inline_modal dismissed kind in
+  let filled, _ = step opened (Msg.Paste_text input) in
+  let replacement, replacement_commands = step filled (Msg.Key_event (key Keymap.Input.Enter)) in
+  let deliver model commands result =
+    fst (step model (Msg.Http_reply { epoch = first.epoch; reply = board_form_reply commands result }))
+  in
+  let error = Msg.Transport (Health.Other_io "delayed Board reply") in
+  List.iter (fun first_result ->
+    let next = deliver replacement first_commands first_result in
+    Alcotest.(check bool) "an earlier reply keeps the replacement form and its input" true
+      (match next.inline_modal, next.nav.overlay with
+       | Some modal, Some (Nav.Inline_action visible) ->
+           modal.submitting && Option.is_none modal.error
+           && Nav.equal_inline_action_kind visible kind
+           && String.equal (Model.modal_active_field_value modal) input
+       | _ -> false);
+    let failed = deliver next replacement_commands (Error error) in
+    Alcotest.(check bool) "the replacement's own failure unlocks it for retry" true
+      (match failed.inline_modal with
+       | Some modal -> not modal.submitting && modal.error = Some (Msg.http_error_detail error)
+       | None -> false);
+    let succeeded = deliver next replacement_commands (Ok ()) in
+    Alcotest.(check bool) "the replacement's own success closes it" true
+      (Option.is_none succeeded.inline_modal && Option.is_none succeeded.nav.overlay))
+    [Ok (); Error error]
+
 let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
   let t0 = Clock.Mono.of_ns 50_000_000_000L in
   let key k =
@@ -17839,13 +17878,16 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
     (match m_sub_other_modal.inline_modal with
      | Some modal -> modal.submitting
      | None -> false);
+  check_replaced_board_form ~now:t0
+    ~kind:(Nav.Board_comment { post_id = "p-10"; parent_id = Some "other-parent" })
+    ~input:"replacement comment" m_sub_other_modal cmds_sub1;
   (* Matching Reply_board_comment closes Board_comment cleanly *)
   let m_comment_closed, _ =
     Update.step ~now:t0 m_sub_other_modal
       (Msg.Http_reply
          {
            epoch = m_sub_other_modal.epoch;
-           reply = Msg.Reply_board_comment { post_id = "p-10"; result = Ok () };
+           reply = board_form_reply cmds_sub1 (Ok ());
          })
   in
   Alcotest.(check bool)
@@ -22612,7 +22654,7 @@ let test_work_and_board_crud_requests_and_guards () =
     (Cmd.post_request_path pin_req);
   Alcotest.(check string) "board pin JSON" {|{"post_id":"p-1","pinned":true}|}
     (Yojson.Safe.to_string (Cmd.post_request_body pin_req));
-  let del_req = Cmd.Post_board_delete { post_id = "p-1" } in
+  let del_req = Cmd.Post_board_delete { post_id = "p-1"; modal_submission_id = 7 } in
   Alcotest.(check string) "board delete path" "/api/v1/dashboard/board/delete"
     (Cmd.post_request_path del_req);
   Alcotest.(check string) "board delete JSON" {|{"post_id":"p-1"}|}
@@ -23012,16 +23054,19 @@ let test_work_and_board_crud_requests_and_guards () =
   Alcotest.(check bool) "confirmed delete emits Post_board_delete" true
     (List.exists
        (function
-         | Cmd.Http_post { req = Cmd.Post_board_delete { post_id = "post-42" }; _ } ->
+         | Cmd.Http_post { req = Cmd.Post_board_delete { post_id = "post-42"; _ }; _ } ->
              true
          | _ -> false)
        (Cmd.flatten bdel_cmds));
+  check_replaced_board_form ~now:t1
+    ~kind:(Nav.Board_delete_post { post_id = "post-42"; title = sample_post.title })
+    ~input:"delete" m_bdel_submitting bdel_cmds;
   let m_bdeleted, bdeleted_cmds =
     Update.step ~now:t1 m_bdel_submitting
       (Msg.Http_reply
          {
            epoch = m_bdel_submitting.epoch;
-           reply = Msg.Reply_board_delete { post_id = "post-42"; result = Ok () };
+           reply = board_form_reply bdel_cmds (Ok ());
          })
   in
   Alcotest.(check bool) "Reply_board_delete Ok closes modal and unzooms Board" true
@@ -28861,7 +28906,7 @@ let test_uncached_knowledge_jumps () =
       (Msg.Http_reply
          {
            epoch = zoomed_absent.epoch;
-           reply = Msg.Reply_board_delete { post_id = "post-far"; result = Ok () };
+           reply = Msg.Reply_board_delete { post_id = "post-far"; modal_submission_id = 1; result = Ok () };
          })
   in
   Alcotest.(check bool) "Reply_board_delete unzooms and clears the deleted uncached target" true

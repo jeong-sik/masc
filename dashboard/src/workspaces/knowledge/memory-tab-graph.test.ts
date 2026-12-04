@@ -784,6 +784,66 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(requests).not.toHaveBeenCalled()
   })
 
+  it('keeps the dated replacement selected while switching map endpoints and returning to its record', async () => {
+    stubWorldFlowCanvas()
+    const now = 1_796_200_000
+    const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: now }
+    const recordedAt = '2026-12-02T03:04:05Z'
+    let priorIsPublic = true
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
+      if (url.pathname === '/api/v1/memory/world') {
+        return jsonResponse({ ...envelope, data: {
+          source: 'world_memory_db', ledger_state: 'available',
+          claims: [
+            { claim_id: 'wf-after', claim: 'Verified finding' },
+            ...(priorIsPublic ? [{ claim_id: 'wf-before', claim: 'Original assumption' }] : []),
+          ].map((claim) => ({ ...claim, category: 'fact', stage: 'canonical' })),
+          edges: priorIsPublic ? [{ from_fact_id: 'wf-after', to_fact_id: 'wf-before', kind: 'supersedes', created_seq: 48 }] : [],
+          active_conflicts: [],
+        } })
+      }
+      if (url.pathname === '/api/v1/memory/diff') {
+        return jsonResponse({ ...envelope, data: {
+          range: { window: url.searchParams.get('window') },
+          revisions: [{ rev: 48, fact_id: 'wf-after', op: 'edge_added', recorded_at: recordedAt }],
+        } })
+      }
+      return jsonResponse({ error: 'unexpected memory request' }, 404)
+    })
+    globalThis.fetch = fetchMock
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const world = within(container)
+    fireEvent.click(await world.findByRole('button', { name: '현재 기억을 지도에서 보기' }))
+    const route = await world.findByRole('region', { name: '선택한 대체 관계' })
+    const prior = within(route).getByRole('button', { name: '이전 기억 Original assumption' })
+    const successor = within(route).getByRole('button', { name: '대체한 기억 Verified finding' })
+    await vi.waitFor(() => expect(document.activeElement).toBe(route))
+    expect(route.querySelector('time')?.dateTime).toBe('2026-12-02T03:04:05.000Z')
+    expect(successor.getAttribute('aria-pressed')).toBe('true')
+    prior.focus()
+    fireEvent.click(prior)
+    await vi.waitFor(() => expect(prior.getAttribute('aria-pressed')).toBe('true'))
+    expect(document.activeElement).toBe(prior)
+    expect(within(route).getByLabelText('리비전 48')).toBeDefined()
+    fireEvent.click(within(route).getByRole('button', { name: '연대기에서 기록 보기' }))
+    const record = await world.findByRole('region', { name: '선택한 관계 기록' })
+    expect(record.querySelector('time')?.dateTime).toBe(route.querySelector('time')?.dateTime)
+    expect(within(record).getByLabelText('리비전 48')).toBeDefined()
+    expect(document.activeElement).toBe(record)
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes('from_rev='))).toBe(false)
+
+    fireEvent.click(within(record).getByRole('button', { name: '현재 기억을 지도에서 보기' }))
+    const reopened = await world.findByRole('region', { name: '선택한 대체 관계' })
+    await vi.waitFor(() => expect(document.activeElement).toBe(reopened))
+    priorIsPublic = false
+    container.querySelector<HTMLButtonElement>('.wm-provenance .refresh-btn')!.click()
+    await vi.waitFor(() => {
+      expect(world.queryByRole('region', { name: '선택한 대체 관계' })).toBeNull()
+      expect(document.activeElement).toBe(world.getByRole('tab', { name: '관계도' }))
+    })
+  })
+
   it('recovers a selected relation from dated history and follows current public visibility during refresh', async () => {
     stubWorldFlowCanvas()
     const claims = [

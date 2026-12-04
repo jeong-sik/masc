@@ -1581,7 +1581,12 @@ let draw_world_stories ~grid ~(rect : Rect.t) ~theme ~lang ~bg ~(k : Knowledge_s
        notice (say lang ~ko:"보존된 변경 기록 기준" ~en:"Retained change records")
    | Some _ | None -> ());
   let stories = Knowledge_store.world_stories k in
-  if stories = [] then notice (say lang ~ko:"표시할 공유 기억이 없습니다." ~en:"No shared memories to display.")
+  if stories = [] then
+    notice (match k.world_order with
+      | Knowledge_store.World_changes ->
+          say lang ~ko:"조회한 기록에 수정·지지 변화·철회가 없습니다." ~en:"No revisions, support changes or retractions in the records read."
+      | World_recent | World_contributors ->
+          say lang ~ko:"표시할 공유 기억이 없습니다." ~en:"No shared memories to display.")
   else
     let avail = bottom - !y in
     let row_h = if avail >= 4 then 2 else 1 in
@@ -1596,12 +1601,7 @@ let draw_world_stories ~grid ~(rect : Rect.t) ~theme ~lang ~bg ~(k : Knowledge_s
       let br = Color.of_rgb row_bg in
       if chosen then paint_selected_row ~grid ~clip:rect
         ~row_rect:(Rect.make ~x:rect.x ~y:!y ~w:rect.w ~h:row_h) ~theme ();
-      let kind = match story.latest with
-        | Knowledge_store.World_current _ -> say lang ~ko:"현재 공유" ~en:"Currently shared"
-        | World_added _ -> say lang ~ko:"추가" ~en:"Added"
-        | World_updated _ -> say lang ~ko:"수정" ~en:"Updated"
-        | World_retracted _ -> say lang ~ko:"철회" ~en:"Retracted"
-        | Keeper_added _ | Keeper_updated _ | Keeper_retracted _ | Keeper_invalidated _ -> "" in
+      let kind = Knowledge_store.world_change_label ~lang story.latest in
       ignore (put_clipped ~grid ~clip:rect ~x:(rect.x + 2) ~y:!y ~max_w:(rect.w - 2)
         ~style:(if chosen then Typography.anchor ~bg:br theme else Typography.primary ~bg:br theme)
         (sanitize_single_line (kind ^ " · " ^ story.claim)));

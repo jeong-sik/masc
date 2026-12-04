@@ -565,6 +565,7 @@ val move_memory_activity :
 val move_memory_facts :
   keeper:string -> ?viewport_rows:int -> delta:int -> t -> t
 val move_memory_diff_cursor : delta:int -> t -> t
+val world_change_label : lang:Say.lang -> memory_diff_item -> string
 val world_stories : t -> world_story list
 val cycle_world_order : t -> t
 val cycle_world_chart : t -> t

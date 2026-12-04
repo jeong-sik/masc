@@ -1765,6 +1765,29 @@ let wrap_lines ~max_width text =
 
 let reading_say (lang : Say.lang) ~ko ~en = Say.resolve lang (Say.make ~ko ~en)
 
+type world_support_change = Support_gained | Support_lost
+
+let world_support_change item =
+  let payload = match item with
+    | World_added e -> e.payload
+    | World_updated e -> e.after
+    | World_current _ | World_retracted _ | Keeper_added _ | Keeper_updated _
+    | Keeper_retracted _ | Keeper_invalidated _ -> `Null in
+  match Wire_common.optional_nonblank_string payload "kind" with
+  | Ok (Some "claim_joined") -> Some Support_gained
+  | Ok (Some "claim_shrank") -> Some Support_lost
+  | Ok (Some _ | None) | Error _ -> None
+
+let world_change_label ~lang item =
+  match world_support_change item, item with
+  | Some Support_gained, _ -> reading_say lang ~ko:"지지 추가" ~en:"Support gained"
+  | Some Support_lost, _ -> reading_say lang ~ko:"지지 감소" ~en:"Support reduced"
+  | None, World_current _ -> reading_say lang ~ko:"현재 공유" ~en:"Currently shared"
+  | None, World_added _ -> reading_say lang ~ko:"추가" ~en:"Added"
+  | None, World_updated _ -> reading_say lang ~ko:"수정" ~en:"Updated"
+  | None, World_retracted _ -> reading_say lang ~ko:"철회" ~en:"Retracted"
+  | None, (Keeper_added _ | Keeper_updated _ | Keeper_retracted _ | Keeper_invalidated _) -> ""
+
 let reading_sanitize_single_line = Text_util.sanitize_single_line
 
 let memory_change_time ~rev ~at =
@@ -2109,7 +2132,7 @@ let project_memory_reading_lines ~theme ~width ~lang ~now_unix entry =
       | World_added e ->
           let tone = Theme.Status_ok in
           push_wrapped ~rail:tone ~tone:(Reading_status { tone; bold = true })
-            (Printf.sprintf "+ %s  ·  #%d [%s]" scope_s e.seq e.fact_id);
+            (Printf.sprintf "%s · %s  ·  #%d [%s]" (world_change_label ~lang item) scope_s e.seq e.fact_id);
           push_kv (reading_say lang ~ko:"시각" ~en:"Recorded at") e.recorded_at;
           push_blank ();
           Option.iter (push_kv (reading_say lang ~ko:"기록 작성자" ~en:"Recorded by")) e.author_keeper;
@@ -2137,7 +2160,7 @@ let project_memory_reading_lines ~theme ~width ~lang ~now_unix entry =
       | World_updated u ->
           push_wrapped ~rail:Theme.Status_active
             ~tone:(Reading_status { tone = Theme.Status_active; bold = true })
-            (Printf.sprintf "~ %s  ·  #%d [%s]" scope_s u.seq u.fact_id);
+            (Printf.sprintf "%s · %s  ·  #%d [%s]" (world_change_label ~lang item) scope_s u.seq u.fact_id);
           push_kv (reading_say lang ~ko:"시각" ~en:"Recorded at") u.recorded_at;
           push_blank ();
           Option.iter (push_kv (reading_say lang ~ko:"기록 작성자" ~en:"Recorded by")) u.author_keeper;
@@ -3428,7 +3451,10 @@ let world_stories t =
       | None | Some _ ->
           Some {current_claim = None; latest = item; seq = Some seq; claim; recorded_at = Some recorded_at; changes; authors}) map in
   let change to_item map (e : Wire_knowledge.world_change_entry) =
-    record map (to_item e) e.claim_id e.fact_id e.seq e.recorded_at e.claim_text e.summary e.author_keeper in
+    let item = to_item e in
+    match t.world_order, item with
+    | World_changes, World_added _ when Option.is_none (world_support_change item) -> map
+    | _ -> record map item e.claim_id e.fact_id e.seq e.recorded_at e.claim_text e.summary e.author_keeper in
   let changes = match Observed.to_option (memory_diff_for ~keeper:None ~window:t.memory_diff_window t) with
     | Some {scope = Wire_knowledge.Scope_world; body = Wire_knowledge.World_diff {added; updated; retracted; _}; _} ->
         let map = List.fold_left (change (fun e -> World_added e)) String_map.empty added in
@@ -3454,6 +3480,7 @@ let world_stories t =
     let shown = match t.world_order, story.current_claim with
       | World_contributors, Some c -> Some {story with claim = c.claim; latest = World_current c}
       | World_contributors, None -> None
+      | World_changes, _ when story.changes = 0 -> None
       | (World_recent | World_changes), _ -> Some story in
     Option.bind shown (fun s ->
       let names = participants s @ String_set.elements s.authors in

@@ -9372,8 +9372,22 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     s.claim, s.changes, Knowledge_store.String_set.cardinal s.authors) (Knowledge_store.world_stories state) in
   Alcotest.(check (list (triple string int int))) "world timeline groups each memory across public change kinds"
     ["newer",1,1; "withdrawn",2,2] (world_claims world);
-  Alcotest.(check (list (triple string int int))) "changing memories retain their latest event"
-    ["withdrawn",2,2; "newer",1,1] (world_claims (Knowledge_store.cycle_world_order world));
+  Alcotest.(check (list (triple string int int))) "a new claim alone does not rank among revisions"
+    ["withdrawn",1,1] (world_claims (Knowledge_store.cycle_world_order world));
+  let support kind = `Assoc ["kind", `String kind] in
+  let joined = {(change 6 "X" "alpha" "Supported claim") with payload = support "claim_joined"} in
+  let shrank : Wire_knowledge.world_updated_entry =
+    {seq = 7; fact_id = "legacy-X"; claim_id = Some "X"; author_keeper = Some "beta"; summary = "Fewer supporters";
+     recorded_at = "2026-12-04T12:00:00Z"; before_text = None; claim_text = Some "Supported claim";
+     before = `Null; after = support "claim_shrank"} in
+  let support_diff = match published.body with
+    | World_diff d -> {published with body = World_diff {d with
+        added = joined :: (change 8 "new" "alpha" "Joined claim") :: d.added; updated = [shrank]}}
+    | Keeper_diff _ -> Alcotest.fail "expected world history" in
+  let supported = Knowledge_store.set_memory_diff ~keeper:None ~window:Window_24h
+    (Observed.known ~observed_at:t0 support_diff) world |> Knowledge_store.cycle_world_order in
+  Alcotest.(check (list (triple string int int))) "support gain and loss rank the same claim from recorded evidence"
+    ["Supported claim",2,2; "withdrawn",1,1] (world_claims supported);
   let current id supporters : Wire_knowledge.world_claim = {claim_id = id; claim = "current " ^ id; stage = "canonical";
     supporting_keepers = supporters; support_count = List.length supporters; has_source_bound = false;
     category = None; scope = None} in

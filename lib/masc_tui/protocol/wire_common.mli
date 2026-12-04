@@ -132,8 +132,6 @@ type server_gc_stats = {
   minor_collections : int option;
 }
 
-type identity_api = Host_shell | Account_whoami
-
 type server_health = {
   ok : bool;
   live : bool option;
@@ -144,7 +142,6 @@ type server_health = {
   binary_commit : string option;
   uptime_display : string option;
   uptime_sec : float option;
-  identity_api : identity_api;
   auth_methods : Rbac.auth_methods;
   scope : health_scope;
   gc : server_gc_stats option;
@@ -153,11 +150,10 @@ type server_health = {
 
 val health_path : string
 val decode_server_health : Yojson.Safe.t -> (server_health, string) result
-(** Decode [GET /health] in public or authenticated full form. The host
-    response omits [account_mode]. [Single_user] and null also select the
-    host shell probe. [Multi_account] selects account whoami. The mode names
-    are case-insensitive and accept surrounding whitespace. Other modes and
-    malformed [auth_methods] payloads are rejected. Workspace paths and
+(** Decode [GET /health] in public or authenticated full form. [account_mode]
+    must be [Multi_account], in any case and with surrounding whitespace; a
+    missing mode, any other mode and malformed [auth_methods] payloads are
+    rejected. Workspace paths and
     instance IDs come from the server response. *)
 
 (** {1 Server Identity Probes} *)
@@ -173,10 +169,6 @@ val decode_auth_whoami : Yojson.Safe.t -> (auth_whoami, string) result
 (** Strictly decode [GET /api/v1/auth/whoami]. Rejects missing fields, unknown
     roles, unknown principal kinds, and unknown credential binding kinds. *)
 
-val host_identity_path : string
-val decode_host_identity : Yojson.Safe.t -> (auth_whoami option, string) result
-(** Read [auth] from the host's dashboard shell. An absent or refused identity
-    yields [None]. *)
 
 (** {1 Structured API Error Envelope} *)
 

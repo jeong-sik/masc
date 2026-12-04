@@ -6,7 +6,7 @@
     {!Types}.  Adds:
 
     - {!agent_role} (Worker / Admin / Player) + serialisers.
-    - {!agent_credential} record + JSON round-trip.
+    - {!agent_credential} record.
     - {!auth_config} record + JSON round-trip + default value.
     - {!permission} variant + role->permissions table.
     - Rate-limit role multipliers ({!multiplier_for_role},
@@ -78,43 +78,16 @@ val agent_role_of_yojson : Yojson.Safe.t -> (agent_role, string) result
 
 (** {1 Agent credential} *)
 
-module Credential_expiry : sig
-  type t = private No_expiry | At of float
-  type error = Invalid_timestamp of string
-
-  val parse : string option -> (t, error) result
-  (** [None] means no expiry. A present value must be RFC3339; offsets are
-      normalized and fractional seconds truncated before float conversion. *)
-
-  val normalize : string option -> (string option, error) result
-  (** The same parsed instant as canonical UTC whole seconds. Invalid input
-      returns [Error], never a non-expiring credential. *)
-
-  val is_expired : now:float -> t -> bool
-  (** Expired only when [floor now] exceeds the expiry second. The credential
-      remains live throughout that whole second. *)
-end
-
 type agent_credential = {
   id : Ids.Credential_id.t option;  [@default None]
   agent_id : Ids.Agent_id.t option;  [@default None]
   agent_name : string;
-  token : string;  (** SHA-256 hash of the secret. *)
+  token : string;  (** The id of the binding the gate admitted. *)
   role : agent_role;
   created_at : string;  (** ISO 8601 timestamp. *)
   expires_at : string option;  [@default None]
 }
-(** Token-based authentication record. *)
-
-val agent_credential_to_yojson : agent_credential -> Yojson.Safe.t
-(** Emits the current credential schema. [role] is the sole role authority. *)
-
-val agent_credential_of_yojson :
-  Yojson.Safe.t -> (agent_credential, string) result
-(** Requires the exact current credential object. Unknown, duplicate, missing,
-    or mistyped fields are rejected; the optional fields [id], [agent_id] and
-    [expires_at] may be absent or null. [role] is the sole role authority.
-    A present [expires_at] must parse and is normalized to UTC whole seconds. *)
+(** The credential [Auth_gate] names for an admitted caller. *)
 
 (** {1 Auth configuration} *)
 

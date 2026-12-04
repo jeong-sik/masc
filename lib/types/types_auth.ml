@@ -60,121 +60,16 @@ let agent_role_of_yojson = function
             (List.map (Printf.sprintf "%S") valid_agent_role_strings))
          (Json_util.kind_name other))
 
-module Credential_expiry = struct
-  type t = No_expiry | At of float
-  type error = Invalid_timestamp of string
-
-  let parse = function
-    | None -> Ok No_expiry
-    | Some stamp ->
-      (match Time_codec.parse_rfc3339_whole_seconds stamp with
-       | Ok seconds -> Ok (At seconds)
-       | Error Time_codec.Invalid_rfc3339 -> Error (Invalid_timestamp stamp))
-
-  let normalize expires_at =
-    Result.map
-      (function No_expiry -> None | At seconds -> Some (Time_codec.rfc3339_of_unix seconds))
-      (parse expires_at)
-
-  let is_expired ~now = function
-    | No_expiry -> false
-    | At seconds -> Float.floor now > seconds
-end
-
-(** Agent credential - used for token-based auth *)
+(** The credential [Auth_gate] names for an admitted caller. *)
 type agent_credential = {
   id: Credential_id.t option; [@default None]
   agent_id: Agent_id.t option; [@default None]
   agent_name: string;
-  token: string;        (* SHA256 hash of secret *)
+  token: string;        (* the id of the binding the gate admitted *)
   role: agent_role;
   created_at: string;
   expires_at: string option; [@default None]
 }
-
-let agent_credential_to_yojson (c : agent_credential) =
-  `Assoc [
-    ("id", match c.id with Some id -> `String (Credential_id.to_string id) | None -> `Null);
-    ("agent_id", match c.agent_id with Some aid -> `String (Agent_id.to_string aid) | None -> `Null);
-    ("agent_name", `String c.agent_name);
-    ("token", `String c.token);
-    ("role", `String (agent_role_to_string c.role));
-    ("created_at", `String c.created_at);
-    ("expires_at", Json_util.string_opt_to_json c.expires_at);
-  ]
-
-let agent_credential_field_names =
-  [ "id"; "agent_id"; "agent_name"; "token"; "role"; "created_at"; "expires_at" ]
-
-let validate_agent_credential_fields = function
-  | `Assoc fields ->
-    let rec loop seen = function
-      | [] -> Ok fields
-      | (name, _) :: rest ->
-        if not (List.mem name agent_credential_field_names)
-        then Error (Printf.sprintf "agent_credential_of_yojson: unknown field %S" name)
-        else if List.mem name seen
-        then Error (Printf.sprintf "agent_credential_of_yojson: duplicate field %S" name)
-        else loop (name :: seen) rest
-    in
-    loop [] fields
-  | other ->
-    Error
-      (Printf.sprintf
-         "agent_credential_of_yojson: expected JSON object, got %s"
-         (Json_util.kind_name other))
-
-let require_credential_string fields name =
-  match List.assoc_opt name fields with
-  | Some (`String value) -> Ok value
-  | Some value ->
-    Error
-      (Printf.sprintf
-         "agent_credential_of_yojson: field %S must be a string, got %s"
-         name
-         (Json_util.kind_name value))
-  | None ->
-    Error
-      (Printf.sprintf "agent_credential_of_yojson: missing required field %S" name)
-
-let require_credential_optional_string fields name =
-  match List.assoc_opt name fields with
-  | Some `Null -> Ok None
-  | Some (`String value) -> Ok (Some value)
-  | Some value ->
-    Error
-      (Printf.sprintf
-         "agent_credential_of_yojson: field %S must be a string or null, got %s"
-         name
-         (Json_util.kind_name value))
-  | None -> Ok None
-
-let agent_credential_of_yojson json =
-  let open Result.Syntax in
-  let* fields = validate_agent_credential_fields json in
-  let* id = require_credential_optional_string fields "id" in
-  let* agent_id = require_credential_optional_string fields "agent_id" in
-  let* agent_name = require_credential_string fields "agent_name" in
-  let* token = require_credential_string fields "token" in
-  let* role_name = require_credential_string fields "role" in
-  let* role = agent_role_of_string role_name in
-  let* created_at = require_credential_string fields "created_at" in
-  let* expires_at = require_credential_optional_string fields "expires_at" in
-  let* expires_at =
-    Credential_expiry.normalize expires_at
-    |> Result.map_error (fun (Credential_expiry.Invalid_timestamp stamp) ->
-      Printf.sprintf "agent_credential_of_yojson: invalid RFC3339 expires_at %S" stamp)
-  in
-  Ok
-    {
-      id = Option.map Credential_id.of_string id;
-      agent_id = Option.map Agent_id.of_string agent_id;
-      agent_name;
-      token;
-      role;
-      created_at;
-      expires_at;
-    }
 
 type account_mode =
   | Multi_account

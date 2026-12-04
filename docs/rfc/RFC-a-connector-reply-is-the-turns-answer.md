@@ -111,21 +111,28 @@ val final : t -> Keeper_chat_blocks.connector_projection option
 - `Run_finished`:
   - `Connector_text r`·`Connector_status`: 그 글 + 도구 목록으로 초안을 고치거나 새로 보낸다. 지금의 nonce 재시도 규칙은 그대로 둔다.
   - `Connector_no_visible_reply`, 또는 `final` 이 `None`: 초안이 있으면 지운다. POST 가 id 없이 실패한 초안은 그대로 둔다. nonce 창이 지난 뒤 다시 물으면 지우려고 새 메시지를 만들게 된다.
-- `Tool_call_start`·`Native_tool_start` 로 서술이 빠질 때는 편집 간격을 기다리지 않고 바로 고친다. 도구가 도는 동안 서술이 남지 않게 한다.
+- `Tool_call_start`·`Native_tool_start` 로 서술이 빠질 때, Discord 가 서술을 보여 주고 있으면 그 편집은 건너뛰지 않는다. 편집 간격의 남은 시간을 기다린 뒤 고친다. 도구가 도는 동안 서술이 남지 않게 하고, 편집 한도(5초에 5번)도 넘지 않는다. 화면에 안 올라간 서술은 고칠 것이 없어 다른 편집처럼 간격을 따른다.
+- 끝 편집, 초안 지우기, 오류 글은 429 를 한 번 기다린다(`Discord_rest_client.with_rate_limit_wait`). 마지막 기회라 실패하면 미리보기가 채널에 남는다.
 - `Event_error`: 초안이 있으면 초안을 오류 글로 바꾸고, 없으면 지금처럼 새로 보낸다.
 - 나누기: 답 글만 2000자 한도로 자른다. 도구 목록은 자르지 않고, 마지막 조각에 안 들어가면 따로 한 메시지로 보낸다. 도구 목록은 최대 8행이라 한 메시지에 들어간다.
 - `Discord_rest_client.delete_message` 를 더한다(`DELETE /channels/{channel.id}/messages/{message.id}`).
 
 ### 4.3 Slack
 
-같은 모듈을 쓴다. 끝 규칙은 Discord 와 같다. 초안 지우기(`delete_stream`)와 blocks 처리는 이미 있다.
+같은 모듈을 쓴다. 끝 규칙과 서술 빼기는 Discord 와 같다. 편집 간격은 3초이고, 간격 안의 편집은 남은 시간을 기다린다.
+
+- 결과는 `Reply_details` 로만 정한다. 게시 영수증(`External_effect_completed`)을 보고 먼저 지우지 않는다. 영수증은 checkpoint 턴에도 붙어서, 그것만 보면 상태가 사라진다.
+- 답 없이 끝난 턴의 링크·이미지·오디오 blocks 는 따로 나간다. Discord 가 도착할 때 보내는 것과 맞춘다. `Terminal_effect_settled` 턴은 효과가 답을 냈으므로 blocks 도 내지 않는다.
+- 상태는 block 하나로 나가고, 글 자리에 도구 목록이 온다.
 
 ### 4.4 Keeper 가 듣는 규칙
 
 `Gate_keeper_backend.contextualize_message` 가 커넥터 턴의 블록에 `[Reply delivery]` 단락을 붙인다.
 문장은 `config/prompts/keeper.md` 에 둔다. 금지문 없이 사실만 쓴다.
 
-> Your final response's text — after your last tool call — is posted as your reply to this message. Text written before or between tool calls is not posted. keeper_surface_post posts somewhere else or with blocks or attachments; when it succeeds, your final text is not posted. Ending with no text sends no reply.
+> Your reply to this message is the text of your final response, the one written after your last tool call. Text written before or between tool calls may show while it streams, then leaves the channel. When keeper_surface_post succeeds, that post ends the turn and no reply text follows. A turn that pauses to wait for a later event leaves at most a status line, not reply text. A final response with neither text nor media is recorded as a failed reply.
+
+마지막 문장은 직접 답 경로의 `direct_reply_terminal_error` 다. 글도 미디어도 없으면 서버가 실패로 기록하고 채널에는 오류 글이 간다.
 
 Telegram·iMessage 는 이미 이렇게 동작하므로 네 커넥터 모두에 붙인다.
 

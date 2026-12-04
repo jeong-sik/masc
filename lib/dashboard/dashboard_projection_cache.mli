@@ -67,6 +67,7 @@ type operator_snapshot_fn = {
     ?include_keepers:bool ->
     ?include_summary_fields:bool ->
     ?lightweight_summary:bool ->
+    audience:Dashboard_projection_read.audience ->
     'a Tool_operator.context ->
     snapshot_read;
 }
@@ -89,9 +90,12 @@ val operator_snapshot_observation :
   ?include_keepers:bool ->
   ?include_summary_fields:bool ->
   ?lightweight_summary:bool ->
+  audience:Dashboard_projection_read.audience ->
   'a Tool_operator.context -> Dashboard_projection_read.observation
 (** Always requests Current and requires [Observed]. The returned rows,
-    read completeness and semantic deadline belong to that same read. *)
+    read completeness and semantic deadline belong to that same read.
+    [audience] is who reads the result; it decides which Keeper rows carry
+    private fields. *)
 
 module For_test : sig
   val with_current_keeper_observations :

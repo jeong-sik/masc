@@ -371,6 +371,7 @@ type operator_snapshot_fn = {
     ?include_keepers:bool ->
     ?include_summary_fields:bool ->
     ?lightweight_summary:bool ->
+    audience:Dashboard_projection_read.audience ->
     'a Tool_operator.context ->
     snapshot_read;
 }
@@ -382,14 +383,15 @@ type digest_observation = Dashboard_projection_read.observation = {
 }
 
 let operator_snapshot_json_ref : operator_snapshot_fn ref =
-  ref { snapshot = (fun ?read_policy:_ ?actor:_ ?view:_ ?include_messages:_ ?include_keepers:_ ?include_summary_fields:_ ?lightweight_summary:_ _ctx ->
+  ref { snapshot = (fun ?read_policy:_ ?actor:_ ?view:_ ?include_messages:_ ?include_keepers:_ ?include_summary_fields:_ ?lightweight_summary:_ ~audience:_ _ctx ->
     Cached_json `Null) }
 
 let register_operator_snapshot_json fn =
   operator_snapshot_json_ref := fn
 
-let operator_snapshot_observation ?actor ?view ?include_messages ?include_keepers ?include_summary_fields ?lightweight_summary ctx =
+let operator_snapshot_observation ?actor ?view ?include_messages ?include_keepers ?include_summary_fields ?lightweight_summary ~audience ctx =
   match (!operator_snapshot_json_ref).snapshot ~read_policy:Dashboard_projection_read.Current
-      ?actor ?view ?include_messages ?include_keepers ?include_summary_fields ?lightweight_summary ctx with
+      ?actor ?view ?include_messages ?include_keepers ?include_summary_fields ?lightweight_summary
+      ~audience ctx with
   | Observed observation -> observation
   | Cached_json _ -> invalid_arg "Current Operator Snapshot reader returned cached bytes"

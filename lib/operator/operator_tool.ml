@@ -257,7 +257,11 @@ let dispatch (ctx : 'a context) ~name ~args : Tool_result.result option =
       Some
         (json_ok ~tool_name:name ~start_time:start
            (Operator_control.snapshot_json ?actor ?view ~include_messages
-              ~include_keepers control_ctx))
+              ~include_keepers
+              (* A read-state tool: any [CanReadState] holder calls it, and
+                 [actor] is an argument, not the caller. So no Keeper row
+                 carries private fields here. *)
+              ~audience:Dashboard_projection_read.Every_reader control_ctx))
   | Some `Digest ->
       let actor = get_string_opt args "actor" in
       let target_type = get_string_opt args "target_type" in

@@ -192,10 +192,10 @@ let test_actual_completed_read_survives_continuous_original_inputs () =
     let calls = Atomic.make 0 in
     Dashboard_projection_cache.register_operator_snapshot_json {snapshot =
       (fun ?read_policy ?actor ?view ?include_messages ?include_keepers
-          ?include_summary_fields ?lightweight_summary ctx ->
+          ?include_summary_fields ?lightweight_summary ~audience ctx ->
         let call = Atomic.fetch_and_add calls 1 + 1 in
         let result = Operator_control.snapshot_read ?read_policy ?actor ?view ?include_messages
-            ?include_keepers ?include_summary_fields ?lightweight_summary ctx in
+            ?include_keepers ?include_summary_fields ?lightweight_summary ~audience ctx in
         if call = 1 then (Eio.Promise.resolve signal_held (); Eio.Promise.await release);
         result)};
     let owner = Owner.owner_for_scope ~state scope in
@@ -231,10 +231,10 @@ let test_actual_default_request_wins_held_source_and_is_published () =
     let calls = Atomic.make 0 in
     Dashboard_projection_cache.register_operator_snapshot_json {snapshot =
       (fun ?read_policy ?actor ?view ?include_messages ?include_keepers
-          ?include_summary_fields ?lightweight_summary ctx ->
+          ?include_summary_fields ?lightweight_summary ~audience ctx ->
         let call = Atomic.fetch_and_add calls 1 + 1 in
         let result = Operator_control.snapshot_read ?read_policy ?actor ?view ?include_messages
-            ?include_keepers ?include_summary_fields ?lightweight_summary ctx in
+            ?include_keepers ?include_summary_fields ?lightweight_summary ~audience ctx in
         if call = 1 then (Eio.Promise.resolve signal_held (); Eio.Promise.await release);
         result)};
     let owner = Owner.owner_for_scope ~state scope in
@@ -350,10 +350,10 @@ let test_actual_no_result_failure_does_not_repeat_cold_reads () =
     let calls = Atomic.make 0 in
     Dashboard_projection_cache.register_operator_snapshot_json {snapshot =
       (fun ?read_policy ?actor ?view ?include_messages ?include_keepers
-          ?include_summary_fields ?lightweight_summary ctx ->
+          ?include_summary_fields ?lightweight_summary ~audience ctx ->
         ignore (Atomic.fetch_and_add calls 1);
         Operator_control.snapshot_read ?read_policy ?actor ?view ?include_messages
-          ?include_keepers ?include_summary_fields ?lightweight_summary ctx)};
+          ?include_keepers ?include_summary_fields ?lightweight_summary ~audience ctx)};
     let path = Operator_pending_confirm.pending_confirms_path scope.config in
     Fs_compat.mkdir_p (Filename.dirname path);
     (match Fs_compat.save_file_atomic path "{" with Ok () -> () | Error detail -> fail detail);
@@ -547,7 +547,22 @@ let test_operator_view_carries_private_fields_only_for_an_operator_keeper () =
           check bool (Printf.sprintf "%s: no part of the view carries %s" label work) false
             (String_util.contains_substring (Yojson.Safe.to_string payload) work))
           [ "person-work"; "unregistered-work" ])
-        [ "the Admin route's read", admin_read; "the published summary", published ]))
+        [ "the Admin route's read", admin_read; "the default /api/v1/operator read", published ];
+      (* Every [CanReadState] holder reads the execution view, so its Keeper
+         rows carry no private fields, the Operator Keeper's included. *)
+      let execution = Server_dashboard_http_execution_surfaces.dashboard_execution_http_json
+          ~state ~sw ~clock (Httpun.Request.create `GET "/api/v1/dashboard/execution") in
+      let execution_operator_row =
+        match Yojson.Safe.Util.(execution |> member "keepers" |> to_list)
+          |> List.find_opt (fun row -> Yojson.Safe.Util.member "name" row = `String operator_keeper) with
+        | Some (`Assoc fields) -> fields
+        | Some _ | None -> failf "the execution view has no row for %s" operator_keeper in
+      List.iter (fun field ->
+        check bool (Printf.sprintf "the execution view's Operator Keeper row leaves out %s" field)
+          false (List.mem_assoc field execution_operator_row))
+        private_field_names;
+      check bool "no part of the execution view carries what the Operator Keeper did" false
+        (String_util.contains_substring (Yojson.Safe.to_string execution) "operator-work")))
 
 let () = Alcotest.run "operator_snapshot_feature_flow" ["production", [
   test_case "cold HTTP and original input reach exact semantic expiry" `Quick
@@ -564,5 +579,5 @@ let () = Alcotest.run "operator_snapshot_feature_flow" ["production", [
     test_actual_no_result_failure_does_not_repeat_cold_reads;
   test_case "actual context-tail failure repairs through failure-only retry" `Quick
     test_actual_context_tail_failure_retries_after_quiet_raw_repair;
-  test_case "the operator view carries private fields only for an Operator Keeper" `Quick
+  test_case "only the operator view carries private fields, for an Operator Keeper" `Quick
     test_operator_view_carries_private_fields_only_for_an_operator_keeper]]

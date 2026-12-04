@@ -8,12 +8,14 @@
     Keeper. That is the Keeper's [Private_read] rule
     ([Server_auth_context.keeper_access_scope]). Every Admin session reads the
     same operator view rows, so a row carries them only for a registered
-    Operator Keeper. *)
+    Operator Keeper. A view any [CanReadState] holder reads carries them for
+    no Keeper. *)
 
 type t =
   | Shown
   | Withheld
 
-val of_engine_name : string -> t
-(** Reads {!Runtime_account_access.engine_keeper_admission} for the Keeper's
-    engine name. Only [Registered_operator_keeper] is [Shown]. *)
+val of_engine_name : Dashboard_projection_read.audience -> string -> t
+(** [Every_reader] is [Withheld] for every Keeper. [Admin_sessions] reads
+    {!Runtime_account_access.engine_keeper_admission} for the Keeper's engine
+    name; only [Registered_operator_keeper] is [Shown]. *)

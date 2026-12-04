@@ -135,6 +135,7 @@ type keeper_row_outcome =
 let keepers_json
       ~profile_snapshot
       ~read_policy
+      ~audience
       ~keeper_names
       ?(include_recent_activity = false)
       ?(lightweight = false)
@@ -410,7 +411,7 @@ let keepers_json
                        row leaves them out rather than empty: an empty tool
                        list would say the Keeper called no tool. *)
                     let private_fields, private_completeness =
-                      match Operator_view_private_fields.of_engine_name meta.name with
+                      match Operator_view_private_fields.of_engine_name audience meta.name with
                       | Operator_view_private_fields.Withheld ->
                         [], Dashboard_projection_read.Complete
                       | Shown ->
@@ -612,12 +613,20 @@ let snapshot_read
       ?(include_keepers = true)
       ?(include_summary_fields = true)
       ?(lightweight_summary = false)
+      ~audience
       (ctx : 'a context)
   : Dashboard_projection_cache.snapshot_read
   =
+  (* The audience decides which rows carry a Keeper's private fields, so a
+     body built for Admin sessions is never served to every reader. *)
+  let audience_segment =
+    match audience with
+    | Dashboard_projection_read.Admin_sessions -> "admin_sessions"
+    | Every_reader -> "every_reader"
+  in
   let cache_key =
     Printf.sprintf
-      "%s|%s|%s|%s|%b|%b|%b|%b"
+      "%s|%s|%s|%s|%b|%b|%b|%b|%s"
       ctx.config.base_path
       (namespace_scope_cache_segment ctx.config)
       (Option.value ~default:"" actor)
@@ -626,6 +635,7 @@ let snapshot_read
       include_keepers
       include_summary_fields
       lightweight_summary
+      audience_segment
   in
   let compute_snapshot () =
     let t0 = Time_compat.now () in
@@ -759,6 +769,7 @@ let snapshot_read
                   keepers_json
                     ~profile_snapshot
                     ~read_policy
+                    ~audience
                     ~keeper_names:keeper_names_listing
                     ~lightweight:lightweight_summary
                     ~include_recent_activity:(not lightweight_summary)
@@ -844,9 +855,9 @@ let snapshot_read
 ;;
 
 let snapshot_json ?read_policy ?actor ?view ?include_messages ?include_keepers
-    ?include_summary_fields ?lightweight_summary ctx =
+    ?include_summary_fields ?lightweight_summary ~audience ctx =
   match snapshot_read ?read_policy ?actor ?view ?include_messages ?include_keepers
-      ?include_summary_fields ?lightweight_summary ctx with
+      ?include_summary_fields ?lightweight_summary ~audience ctx with
   | Dashboard_projection_cache.Cached_json json -> json
   | Observed observation -> observation.json
 ;;

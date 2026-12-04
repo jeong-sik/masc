@@ -6,9 +6,15 @@
 
 open Types
 
-type request_artifact = Yojson.Safe.t Request_artifact_internal.t
+type request_payload =
+  { json : Yojson.Safe.t
+  ; message_rows : Request_wire_observer.message_rows option
+  }
 
-let request_json = Request_artifact_internal.payload
+type request_artifact = request_payload Request_artifact_internal.t
+
+let request_json artifact = (Request_artifact_internal.payload artifact).json
+let request_message_rows artifact = (Request_artifact_internal.payload artifact).message_rows
 let request_payload artifact = Yojson.Safe.to_string (request_json artifact)
 let request_output_token_receipt = Request_artifact_internal.output_token_receipt
 
@@ -864,16 +870,10 @@ let retained_prefix_reasoning_indices ~config ~tools messages =
     |> Result.map_error (fun error -> Reasoning_history_projection.Invalid_control_lowering error) in
   Ok (Option.map
          (fun (verdict : Reasoning_history_projection.prefix_verdict) ->
-            let removed = Message_indices.of_list projection.removed_empty_assistant_indices in
             let dropped = Message_indices.of_list
                 (List.map (fun (drop : Reasoning_history_projection.prefix_drop) ->
                    drop.message_index) verdict.prefix_drops) in
-            let original_indices =
-              List.mapi (fun index _ -> index) messages
-              |> List.filter (fun index ->
-                   not (Message_indices.mem index removed))
-              |> Array.of_list
-            in
+            let original_indices = Array.of_list projection.source_indices in
             List.mapi
               (fun index ((message : Types.message), sources) ->
                  if Types.content_has_reasoning_artifact message.content
@@ -883,6 +883,27 @@ let retained_prefix_reasoning_indices ~config ~tools messages =
               merged
             |> List.concat)
          verdict)
+;;
+
+let wire_message_rows ~input_message_count ~projected_sources ~merged
+    ~prefix_verdict ~lowered_sources =
+  let projected_sources = Array.of_list projected_sources in
+  let removed =
+    match prefix_verdict with
+    | None -> Message_indices.empty
+    | Some (verdict : Reasoning_history_projection.prefix_verdict) ->
+      Message_indices.of_list verdict.removed_empty_assistant_indices
+  in
+  let surviving_groups =
+    List.filteri (fun index _ -> not (Message_indices.mem index removed)) merged
+    |> Array.of_list
+  in
+  let source_indices_by_wire_row =
+    List.map (fun index ->
+      let _, sources = surviving_groups.(index) in
+      List.map (Array.get projected_sources) sources) lowered_sources
+  in
+  { Request_wire_observer.input_message_count; source_indices_by_wire_row }
 ;;
 
 let build_request_payload
@@ -935,7 +956,8 @@ let build_request_payload
   (match validate_thinking_controls thinking_mode config with
    | Ok () -> ()
    | Error reason -> invalid_arg ("Backend_anthropic.build_request: " ^ reason));
-  let projected_messages =
+  let input_message_count = List.length messages in
+  let projection =
     match project_history ~tools_present:(tools <> []) config messages with
     | Error error ->
       invalid_arg
@@ -949,11 +971,11 @@ let build_request_payload
            | Completion { stream; _ } -> stream
            | Count_tokens -> false)
         projection;
-      projection.messages
+      projection
   in
   let policy = control_policy config in
   let merged, prefix_verdict =
-    merged_prefix_history ~policy ~tools config projected_messages
+    merged_prefix_history ~policy ~tools config projection.messages
   in
   (* Prefix binding runs on the merged list the wire serializes: only the
      Anthropic kind verifies here. Its thinking toggle always resolves
@@ -979,9 +1001,8 @@ let build_request_payload
      repeats identically on every retry and stops the lane (#49549) — and the
      validation below still fails on real corruption, like a context row that
      is not representable as system text. *)
-  let lowered =
-    (Message_origin_lowering.drop_expired_turn_scoped_contexts policy messages).messages
-  in
+  let { Message_origin_lowering.messages = lowered; source_indices = lowered_sources } =
+    Message_origin_lowering.drop_expired_turn_scoped_contexts policy messages in
   observe_spent_context_lowered ~stage:"post_fold"
     ~before:(List.length messages) ~after:(List.length lowered);
   let messages = lowered in
@@ -989,7 +1010,6 @@ let build_request_payload
    | Ok () -> ()
    | Error error ->
      invalid_arg ("Backend_anthropic.build_request: " ^ Message_origin_lowering.error_to_string error));
-  let messages = lowered in
   (match config.kind, caps.supports_assistant_prefill, List.rev messages with
    | Provider_config.Anthropic, false, { role = Assistant; _ } :: _ ->
      invalid_arg
@@ -1310,7 +1330,15 @@ let build_request_payload
         ("tool_choice", tc) :: body)
       else body
   in
-  `Assoc body
+  let message_rows =
+    match request_mode, config.kind with
+    | Completion _, Provider_config.Anthropic ->
+      Some (wire_message_rows ~input_message_count
+        ~projected_sources:projection.source_indices ~merged ~prefix_verdict ~lowered_sources)
+    | Count_tokens, _
+    | Completion _, (Kimi | OpenAI_compat | Ollama | Gemini | Glm) -> None
+  in
+  { json = `Assoc body; message_rows }
 ;;
 
 let build_request_artifact_from_receipt
@@ -1402,7 +1430,7 @@ let build_count_tokens_request ~config ~messages ?tools () =
       ~messages
       ?tools
       ()
-    |> Yojson.Safe.to_string
+    |> fun payload -> Yojson.Safe.to_string payload.json
   | Provider_config.OpenAI_compat
   | Provider_config.Ollama
   | Provider_config.Gemini

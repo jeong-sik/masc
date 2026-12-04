@@ -54,6 +54,7 @@ let wire : Wire.observation =
   ; stream = true
   ; body_bytes = 8192
   ; body_sha256 = String.make 64 'a'
+  ; message_rows = None
   }
 ;;
 
@@ -67,7 +68,8 @@ let tool =
     (fun _ -> Ok { Agent_core.Types.content = "ok"; content_blocks = None; _meta = None })
 ;;
 
-let capture_for ?reply_request_node_id ?(messages = [ message ]) config keeper absolute_turn =
+let capture_for ?reply_request_node_id ?(messages = [ message ]) ?(wire = wire)
+      config keeper absolute_turn =
   Snapshot.write_best_effort
     ~config
     ~keeper
@@ -122,8 +124,14 @@ let blob_path store sha256 =
    JSON rather than through the observation's own encoder. *)
 let test_manifest_wire_is_public_json () =
   with_workspace (fun config ->
-    write config 7;
+    let wire =
+      { wire with message_rows =
+        Some { input_message_count = 1; source_indices_by_wire_row = [ [ 0 ] ] } }
+    in
+    ignore (capture_for ~wire config keeper 7);
     let manifest = read config 7 in
+    check bool "snapshot still has the existing on-disk wire shape" true
+      (Option.is_none manifest.mf_snapshot.wire.message_rows);
     match Snapshot.manifest_to_json manifest with
     | `Assoc fields ->
       (match List.assoc_opt "wire" fields with

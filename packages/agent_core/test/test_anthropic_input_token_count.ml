@@ -720,6 +720,95 @@ let check_pre_dispatch_serialization ~label ~body observations =
   | observations -> failf "%s observer called %d times" label (List.length observations)
 ;;
 
+let test_serialized_message_rows ~stream () =
+  let observations = ref [] in
+  let request_wire_observer observation =
+    observations := observation :: !observations;
+    Ok ()
+  in
+  let context origin text = { (msg User [ Text text ]) with origin } in
+  let repeated = msg User [ Text "repeated user text" ] in
+  let inputs config =
+    let source =
+      match Reasoning_dialect.reasoning_source_for_provider_config config with
+      | Ok source -> source
+      | Error detail -> fail detail
+    in
+    let with_unbound_reasoning content =
+      let reasoning = Thinking { signature = Some "fixture-signature"; content = "plan" } in
+      let message = msg Assistant (reasoning :: content) in
+      { message with metadata = Reasoning_source.metadata source }
+    in
+    [ repeated
+    ; context Historical_system_context "spent context"
+    ; repeated
+    ; context Historical_system_context "context before discarded assistant"
+    ; with_unbound_reasoning []
+    ; msg User [ Text "next user text" ]
+    ; context System_context "placed context"
+    ; with_unbound_reasoning
+        [ ToolUse { id = "tool-1"; name = "inspect"; input = `Assoc [] } ]
+    ; msg Tool
+        [ ToolResult
+            { tool_use_id = "tool-1"; content = "tool result"; outcome = Tool_succeeded
+            ; json = None; content_blocks = None } ]
+    ; context Tool_result_followup "tool follow-up"
+    ; { (msg User []) with origin = Tool_result_followup }
+    ; msg User [ Text "latest user text" ]
+    ; msg Assistant []
+    ]
+  in
+  let outcome, completion_body =
+    with_admitted_http_mock ~stream
+    @@ fun ~sw ~net ~base_url ->
+    let model_capabilities_override =
+      { Capabilities.anthropic_capabilities with
+        reasoning_replay_override = Force_turn_scoped_system_context_preserve_always }
+    in
+    let config = config ~model_capabilities_override base_url in
+    let serialized =
+      match Complete.prepare_request ~config ~messages:(inputs config) ~tools:[ tool ] ()
+            |> Complete.admit_request_body ~stream with
+      | Ok serialized -> serialized
+      | Error _ -> fail "could not serialize the fixture"
+    in
+    if stream
+    then Complete.complete_stream_serialized ~sw ~net serialized
+           ~request_wire_observer ~on_event:(fun _ -> ()) ()
+    else Complete.complete_serialized ~sw ~net serialized ~request_wire_observer ()
+  in
+  (match outcome.Completion_outcome.result with
+   | Ok _ -> ()
+   | Error _ -> fail "the mock did not return a completion");
+  let body = match completion_body with
+    | Some body -> body
+    | None -> fail "serialized request never reached the server"
+  in
+  check_pre_dispatch_serialization ~label:"wire occurrence" ~body !observations;
+  let open Yojson.Safe.Util in
+  let rows = Yojson.Safe.from_string body |> member "messages" |> to_list in
+  check int "serialized row count" 7 (List.length rows);
+  check bool "identical messages occupy separate rows" true
+    (List.nth rows 0 = List.nth rows 1);
+  check string "context was lowered to provider system role" "system"
+    (List.nth rows 3 |> member "role" |> to_string);
+  let block_types index =
+    List.nth rows index |> member "content" |> to_list
+    |> List.map (fun block -> member "type" block |> to_string)
+  in
+  check (list string) "discarding reasoning keeps the rest of the row"
+    [ "tool_use" ] (block_types 4);
+  check (list string) "tool result and follow-up share one row"
+    [ "tool_result"; "text" ] (block_types 5);
+  match !observations with
+  | [ { Request_wire_observer.message_rows = Some receipt; _ } ] ->
+    check int "all input occurrences" 13 receipt.input_message_count;
+    check (list (list int)) "serialized row ancestry"
+      [ [ 0 ]; [ 2 ]; [ 5 ]; [ 6 ]; [ 7 ]; [ 8; 9 ]; [ 11 ] ]
+      receipt.source_indices_by_wire_row
+  | _ -> fail "missing occurrence metadata for the dispatched body"
+;;
+
 let thinking_catalog anthropic_thinking_control =
   let contents =
     Printf.sprintf
@@ -2977,6 +3066,10 @@ let () =
             "stream route sends the first narrower request that fits"
             `Quick
             (test_the_first_request_that_fits_is_the_one_sent ~stream:true)
+        ; test_case "sync serialization ties occurrence positions to its posted body"
+            `Quick (test_serialized_message_rows ~stream:false)
+        ; test_case "stream serialization ties occurrence positions to its posted body"
+            `Quick (test_serialized_message_rows ~stream:true)
         ; test_case
             "a narrower step without a request passes the refusal on"
             `Quick

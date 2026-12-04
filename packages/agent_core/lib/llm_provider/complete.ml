@@ -71,14 +71,7 @@ let inspect_serialized_request
   =
   Result.bind (validate_all config) (fun () ->
     Result.map
-      (fun (serialized : Complete_common.serialized_http_request) ->
-         Request_wire_observer.observation
-           ~capture_id:None
-           ~provider:(Provider_registry.provider_name_of_config config)
-           ~model:config.model_id
-           ~http_codec:(Provider_http_codec.fingerprint_tag serialized.http_codec)
-           ~stream
-           ~body:serialized.body)
+      (serialization_observation ~capture_id:None ~config ~stream)
       (serialize_final_http_request_unadmitted ~stream ~config ~messages ~tools))
 ;;
 

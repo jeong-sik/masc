@@ -138,6 +138,7 @@ type serialized_http_request = private
   ; body_sha256 : string
     (** Hex SHA-256 of [body], taken once when the record is built. *)
   ; output_token_receipt : Types.output_token_receipt
+  ; message_rows : Request_wire_observer.message_rows option
   }
 
 (** The request body alone, with no digest and no artifact: for a caller

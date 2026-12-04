@@ -2,6 +2,12 @@
 
 type phase = Pre_dispatch_serialization [@@deriving yojson, show]
 
+type message_rows =
+  { input_message_count : int
+  ; source_indices_by_wire_row : int list list
+  }
+[@@deriving yojson, show]
+
 type observation =
   { phase : phase
   ; capture_id : string option
@@ -11,6 +17,7 @@ type observation =
   ; stream : bool
   ; body_bytes : int
   ; body_sha256 : string
+  ; message_rows : message_rows option [@default None] [@opaque]
   }
 [@@deriving yojson, show]
 
@@ -42,6 +49,7 @@ let observation ~capture_id ~provider ~model ~http_codec ~stream ~body =
   ; stream
   ; body_bytes = String.length body
   ; body_sha256 = body_sha256 body
+  ; message_rows = None
   }
 ;;
 

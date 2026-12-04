@@ -5991,8 +5991,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           runtime_profile: 'local',
           captured_at: 1_800_000_175,
           wire: {
-            phase: 'Pre_dispatch_serialization', capture_id: 'capture', provider: 'ollama',
-            model: turnRef === 'trace#2' ? 'qwen3:8b' : 'unbound-old-model',
+            phase: 'Pre_dispatch_serialization', capture_id: 'capture', provider: exactManifest ? 'anthropic' : 'ollama',
+            model: exactManifest ? 'claude-fixture' : 'unbound-old-model',
             http_codec: 'chat', stream: false, body_bytes: requestBodyBytes, body_sha256: requestBodySha256,
           },
           parts: [part, automaticContextPart, otherUserPart],
@@ -6001,6 +6001,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
             : {}),
           ...(replyEvidence && turnRef === 'trace#2' ? {
             reply_request: { node_id: 'provider-request-3' },
+            ...(exactManifest ? { wire_message_rows: [[0, 1]] } : {}),
             automatic_memory_digest: {
               part_index: 1,
               snapshot_revision: 23,
@@ -6087,7 +6088,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     fireEvent.click(latest!)
     const confirmed = await chat.findByTestId('keeper-reply-evidence-confirmed')
-    expect(confirmed.textContent).toContain('qwen3:8b')
+    expect(confirmed.textContent).toContain('claude-fixture')
     const observedRequest = within(confirmed).getByRole('region', { name: '이 답변을 생성한 요청' })
     expect(within(observedRequest).getByText('기록 시각').querySelector('time')?.dateTime)
       .toBe(new Date(1_800_000_175 * 1000).toISOString())
@@ -6114,6 +6115,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(readParts).toEqual([])
     expect(readFormationOrigins).toEqual([])
     expect(within(confirmed).queryByRole('list', { name: '저장된 입력 순서' })).toBeNull()
+    expect(within(confirmed).getByText('공급자 요청 메시지')).toBeTruthy()
+    expect(within(confirmed).queryByRole('list', { name: '실제 요청 메시지 순서' })).toBeNull()
     const inputOverview = within(confirmed).getByRole('list', { name: '입력 유형별 바로 열기' })
     expect(within(inputOverview).getAllByRole('button').map((button) => button.getAttribute('aria-label')))
       .toEqual(['도구 결과 1개 · 입력 01 열기', '자동 기억 포함 1개 · 입력 02 형성 보기', '사용자 역할 메시지 1개 · 입력 03 열기'])
@@ -6142,6 +6145,16 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(userDetails?.open).toBe(false)
     expect(within(automaticDetails!).queryByRole('button', { name: '근거 대화' })).toBeNull()
     expect(within(automaticDetails!).queryByRole('button', { name: '형성 기록' })).toBeNull()
+    fireEvent.click(within(automaticDetails!).getByRole('button', { name: '요청 메시지 01에서 보기' }))
+    const wireOrder = await within(confirmed).findByRole('list', { name: '실제 요청 메시지 순서' })
+    const wireRow = within(wireOrder).getByRole('listitem', { name: '요청 메시지 01' })
+    expect(document.activeElement).toBe(wireRow)
+    expect(within(wireRow).getByText('보관 입력 2개가 합쳐짐')).toBeTruthy()
+    expect(within(confirmed).getByText('보관 메시지 1개는 요청 메시지에서 생략됐습니다.')).toBeTruthy()
+    expect(within(wireRow).getByRole('button', { name: '입력 01 · 도구 결과' })).toBeTruthy()
+    fireEvent.click(within(wireRow).getByRole('button', { name: '입력 02 · 자동 기억' }))
+    await waitFor(() => expect(document.activeElement).toBe(automaticDetails?.querySelector('summary')))
+    expect(readParts).toEqual([{ replyId: 'new', turnRef: 'trace#2', index: 1 }])
     fireEvent.click(within(automaticDetails!).getByRole('button', { name: '자동 기억 형성 보기' }))
     await waitFor(() => expect(document.activeElement).toBe(automaticFormation))
     expect(readFormationOrigins).toEqual(['automatic_digest'])

@@ -229,9 +229,10 @@ export function KeeperCapturedAutomaticMemory({ snapshot, replyId, onOpenSourceT
   `
 }
 
-function RecordedModelInputs({ snapshot, replyId, onOpenSourceTurn, jump, onOpenMemory }: RecordedReplyProps & {
+function RecordedModelInputs({ snapshot, replyId, onOpenSourceTurn, jump, onOpenMemory, onOpenInput }: RecordedReplyProps & {
   readonly jump: { readonly index: number } | null
   readonly onOpenMemory: (index: number) => void
+  readonly onOpenInput: (index: number) => void
 }) {
   const container = useRef<HTMLDetailsElement>(null)
   const reached = useRef<typeof jump>(null)
@@ -258,7 +259,7 @@ function RecordedModelInputs({ snapshot, replyId, onOpenSourceTurn, jump, onOpen
     }}>
       <summary>보관 입력 원문</summary>
       ${open && html`<${KeeperProviderInputParts} snapshot=${snapshot} replyId=${replyId} showReplyEvidence=${true} focusedIndex=${jump?.index}
-        onOpenSourceTurn=${onOpenSourceTurn} onOpenMemory=${onOpenMemory} />`}
+        onOpenSourceTurn=${onOpenSourceTurn} onOpenMemory=${onOpenMemory} onOpenInput=${onOpenInput} />`}
     </details>
   `
 }
@@ -312,7 +313,7 @@ function RecordedReplyPath({ snapshot, replyId, onOpenSourceTurn }: RecordedRepl
         `}
         <li class="kp-reply-evidence-stop" data-stop="inputs">
           <${RecordedModelInputs} snapshot=${snapshot} replyId=${replyId} onOpenSourceTurn=${onOpenSourceTurn}
-            jump=${selection?.kind === 'input' ? selection : null} onOpenMemory=${openMemory} />
+            jump=${selection?.kind === 'input' ? selection : null} onOpenMemory=${openMemory} onOpenInput=${openInput} />
         </li>
       </ol>
     </section>

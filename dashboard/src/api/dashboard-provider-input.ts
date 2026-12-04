@@ -62,6 +62,9 @@ export type ProviderInputSnapshot = {
   capturedAt: number
   wire: ProviderInputWire
   parts: ProviderInputPart[]
+  // Exact reply manifests can name which archived messages contributed to each
+  // serialized messages[] row. System prompts and tool schemas are separate.
+  readonly wireMessageRows?: readonly (readonly number[])[]
   // The server supplies this when the captured request produced the turn's reply.
   replyRequest: { nodeId: string } | null
   // Null means the capture did not prove which automatic memories were used.
@@ -262,11 +265,35 @@ function samePart(left: ProviderInputPart, right: ProviderInputPart): boolean {
   }
 }
 
+function decodeWireMessageRows(raw: unknown, parts: readonly ProviderInputPart[]): readonly (readonly number[])[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const messageCount = parts.filter((part) => part.kind === 'message').length
+  const rows: number[][] = []
+  let previousIndex: number | undefined
+  for (const row of raw) {
+    if (!Array.isArray(row) || row.length === 0) return undefined
+    const indexes: number[] = []
+    for (const value of row) {
+      const index = nonNegativeInteger(value)
+      if (index === null || index >= messageCount || (previousIndex !== undefined && index <= previousIndex)) return undefined
+      indexes.push(index)
+      previousIndex = index
+    }
+    rows.push(indexes)
+  }
+  return rows
+}
+
 export function decodeProviderInputSnapshot(raw: unknown): ProviderInputSnapshot | null {
+  return decodeProviderInputManifest(raw, false)
+}
+
+function decodeProviderInputManifest(raw: unknown, exactReply: boolean): ProviderInputSnapshot | null {
   if (!isRecord(raw)) return null
   const hasReplyRequest = Object.hasOwn(raw, 'reply_request')
   const hasAutomaticMemoryDigest = Object.hasOwn(raw, 'automatic_memory_digest')
   const hasAutomaticWorldRecall = Object.hasOwn(raw, 'automatic_world_recall')
+  const hasWireMessageRows = exactReply && Object.hasOwn(raw, 'wire_message_rows')
   if (!hasExactKeys(raw, [
     'dashboard_surface',
     'schema',
@@ -281,6 +308,7 @@ export function decodeProviderInputSnapshot(raw: unknown): ProviderInputSnapshot
     ...(hasReplyRequest ? ['reply_request'] : []),
     ...(hasAutomaticMemoryDigest ? ['automatic_memory_digest'] : []),
     ...(hasAutomaticWorldRecall ? ['automatic_world_recall'] : []),
+    ...(hasWireMessageRows ? ['wire_message_rows'] : []),
   ])) return null
   const request = raw.reply_request
   const nodeId = isRecord(request) && hasExactKeys(request, ['node_id']) ? nonEmptyString(request.node_id) : null
@@ -313,6 +341,7 @@ export function decodeProviderInputSnapshot(raw: unknown): ProviderInputSnapshot
       && (nodeId === null || automaticWorldRecall === null))
     || (automaticWorldRecall !== null && automaticWorldRecall.partIndex === automaticMemoryDigest?.partIndex)
   ) return null
+  const wireMessageRows = hasWireMessageRows ? decodeWireMessageRows(raw.wire_message_rows, parts) : undefined
   return {
     keeper,
     traceId,
@@ -322,6 +351,7 @@ export function decodeProviderInputSnapshot(raw: unknown): ProviderInputSnapshot
     capturedAt,
     wire,
     parts,
+    ...(wireMessageRows === undefined ? {} : { wireMessageRows }),
     replyRequest: nodeId === null ? null : { nodeId },
     automaticMemoryDigest,
     automaticWorldRecall,
@@ -381,7 +411,7 @@ export function decodeKeeperReplyEvidence(raw: unknown, keeper: string, replyId:
   switch (raw.status) {
     case 'captured': {
       if (turnRef === null || !hasExactKeys(raw, [...keys, 'manifest'])) return null
-      const snapshot = decodeProviderInputSnapshot(raw.manifest)
+      const snapshot = decodeProviderInputManifest(raw.manifest, true)
       return snapshot?.keeper === keeper && snapshot.turnRef === turnRef && snapshot.replyRequest !== null
         ? { status: 'captured', turnRef, snapshot } : null
     }

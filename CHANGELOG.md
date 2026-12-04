@@ -1,5 +1,39 @@
 ## [Unreleased]
 
+## [0.83.30] - 2026-12-04
+
+### Upgrade notes
+
+- `runtime.toml` no longer accepts `[web_search] bing_url`. 0.83.28 removed the Bing provider and ignored the address it left in workspace files. From this release the key is refused as an unknown Keeper setting, so a server whose file holds it does not start. Remove the line before upgrading (#57131).
+
+### Added
+
+- The Linux app's GTK window connects with a Worker token, lists Keepers,
+  shows a Keeper's history and sends messages; a message sent before the app
+  closed stays on disk and resumes on the next start (#56877).
+- Keeper records which native model call generated a visible reply so an operator can inspect the associated input snapshot (#56987).
+- Keeper chat can show the recorded model inputs and memory search results associated with a completed reply (#56988).
+- A person's Keeper turn now tells the owner's other screens about it. Each turn row sends `keeper_chat_appended`, and while the answer streams the turn sends `person_keeper_turn_changed` with its `activity` and the last 240 bytes of the answer, at most once every 0.25 seconds. Both reach only the owner, on `/api/v1/auth/events` (#57119).
+
+### Changed
+
+- Keeper memory search skips SQLite ranking when all claims already match the full query. (#57087).
+- Keeper memory search reports which file versions the lookup invalidated and retains larger receipts as readable artifacts. (#57089).
+- The coding evaluation verifies changed file memory against the admitted Keeper search and the seeded version. (#57090).
+- The TUI handles Board comment, vote and deletion replies in a dedicated module, with one definition of which feed and thread to refresh. (#57126)
+- `masc restart` reads the workspace's `runtime.toml` with the new build before it asks the running server to stop. When the file holds a Keeper setting this build refuses, such as a key a release stopped reading, restart names the file and the key and leaves the server running. Before, restart stopped the server first, and the replacement exited at boot. A runtime or Skill table the build refuses is not judged here: boot still starts the server in setup mode or without those Skills, as before (#57131).
+
+### Fixed
+
+- Keeper memory search finds and verifies file-backed claims by their path or filename, including in combined search. (#57088).
+- An Admin's personal Keeper screen no longer flickers or shows another Keeper's streaming. The screen reads only the events of the Keeper it shows, by the `engine_name` that `GET /api/v1/auth/keepers` and `masc_my_keepers` now return for each Keeper. A reread after an event no longer blanks the chat, and a failed one shows its error above the turns it leaves on screen (#57117).
+- After reopening and submitting a comment or deletion form on the same Board post, a delayed reply from the previous submission no longer closes the new form or replaces its error. (#57127)
+
+### Internal
+
+- The SSE hub has an `Account_observers` target. Its events reach the account observer stream (`/api/v1/auth/events`) through publication inputs and its replay, and no hub session (#57118).
+- Recorded the Board event memo in the Keeper reaction and queue RFC, replaced two line-range references that earlier removals had moved with function and type names, and noted which snapshot rows `Dashboard_projection_cache` overlays. (#57134)
+
 ## [0.83.29] - 2026-12-04
 
 ### Added

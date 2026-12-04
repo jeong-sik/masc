@@ -45,6 +45,11 @@ val render : ?max_rows:int -> t -> string option
     and the reply is the part the reader asked for. Argument text is redacted
     through {!Observability_redact.redact_text} before it is rendered. *)
 
+val fenced : ?max_rows:int -> t -> string option
+(** {!render} inside a code fence, or [None] when the turn called no tools.
+    A connector that splits a long reply keeps this block whole, so no
+    message starts inside the fence. *)
+
 val append_to : ?max_rows:int -> t -> text:string -> string
 (** [text] with the trail appended as a fenced block — the fence is the same
     syntax on every connector this serves, and it holds the rows' alignment.

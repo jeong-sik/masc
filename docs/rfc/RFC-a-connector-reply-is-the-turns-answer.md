@@ -64,11 +64,11 @@ Keeper 는 「답은 `keeper_surface_post` 로 보내고, 글은 운영자에게
 
 ## 3. 계약
 
-1. 채널에 남는 답은 그 턴의 `Reply_details` 가 정한다.
-   - `Visible_reply` 이고 글이 있으면 그 `reply` 가 남는다. 판정은 `Keeper_chat_run_signal.visible_text` 를 그대로 쓴다.
+1. 채널에 남는 답은 그 턴의 `Reply_details` 가 정한다. 판정은 `Keeper_chat_blocks.connector_projection` 을 그대로 쓴다. direct reply 경로(`Keeper_tool_surface_ops.direct_reply_projection`)도 같은 함수를 쓴다.
+   - `Visible_reply` 이고 글이 있으면 그 `reply` 가 남는다.
    - `No_visible_reply`·`Terminal_effect_settled` 이면 답이 남지 않는다.
-   - `Reply_details` 없이 run 이 끝나면(취소) 답이 남지 않는다.
-   - `Continuation_checkpoint`·`Awaiting_gate_approval` 은 지금처럼 상태 글을 보낸다.
+   - `Continuation_checkpoint`·`Awaiting_gate_approval` 은 상태 글이 남는다. Discord 는 지금까지 checkpoint 에서 쌓인 글을 보냈는데, 이제 상태 글을 보낸다.
+   - `Reply_details` 없이 run 이 끝나면 서버가 직접 쓴 글(`Unobserved_scope None`)만 남는다. 이런 글은 재조정이 필요한 끝의 안내뿐이다(`server_routes_http_keeper_stream.ml` 의 `Stream_reconciliation_required`). 그 밖에(취소) 답이 남지 않는다.
 2. 진행 중 미리보기는 지금 열린 provider 응답의 글이다.
    - 새 provider 응답의 글이 오면 미리보기를 그 글로 바꾼다.
    - `Tool_call_start`·`Native_tool_start` 가 오면 미리보기 글을 비운다. 그 응답은 도구 호출로 이어졌다.
@@ -93,21 +93,25 @@ type preview =
   | Nothing_open
   | Writing of { response : Keeper_chat_events.text_response; text : string }
 
-type final = Reply of string | No_reply
+type t = { preview : preview; settled : Keeper_chat_blocks.connector_projection option }
+
+val final : t -> Keeper_chat_blocks.connector_projection option
 ```
 
 - `Text_delta`(response ownership 을 통과한 것): 같은 `response` 면 글을 덧붙이고, 다르면 새 `Writing` 으로 바꾼다.
 - `Tool_call_start`·`Native_tool_start`: `Nothing_open`.
-- `Run_started`·`Agent_core_runtime_attempt_started`: 처음 상태.
-- `Reply_details`: `visible_text` 가 `Some r` 면 `Reply r`, 아니면 `No_reply`.
+- `Agent_core_runtime_attempt_started`: `Nothing_open`. 정해진 답은 그대로 둔다. `Run_started` 는 처음 상태다.
+- `Reply_details`: `settled` 에 `connector_projection` 결과를 둔다.
+- `final`: `settled` 가 있으면 그것이다. 없으면 열린 `Unobserved_scope None` 글만 답이고, 나머지는 `None` 이다.
 
 ### 4.2 Discord
 
 - 초안 메시지는 미리보기 글이 처음 보일 때 만든다. 글 없이 도구만 쓴 턴은 지금처럼 아무것도 안 보낸다.
 - 초안 내용은 미리보기 글과 지금까지의 도구 목록이다. 서술이 빠져도 메시지가 비지 않는다.
 - `Run_finished`:
-  - `Reply r`: `r` + 도구 목록으로 초안을 고치거나 새로 보낸다. 지금의 nonce 재시도 규칙은 그대로 둔다.
-  - `No_reply`, 또는 `Reply_details` 가 없음: 초안이 있으면 지운다.
+  - `Connector_text r`·`Connector_status`: 그 글 + 도구 목록으로 초안을 고치거나 새로 보낸다. 지금의 nonce 재시도 규칙은 그대로 둔다.
+  - `Connector_no_visible_reply`, 또는 `final` 이 `None`: 초안이 있으면 지운다. POST 가 id 없이 실패한 초안은 그대로 둔다. nonce 창이 지난 뒤 다시 물으면 지우려고 새 메시지를 만들게 된다.
+- `Tool_call_start`·`Native_tool_start` 로 서술이 빠질 때는 편집 간격을 기다리지 않고 바로 고친다. 도구가 도는 동안 서술이 남지 않게 한다.
 - `Event_error`: 초안이 있으면 초안을 오류 글로 바꾸고, 없으면 지금처럼 새로 보낸다.
 - 나누기: 답 글만 2000자 한도로 자른다. 도구 목록은 자르지 않고, 마지막 조각에 안 들어가면 따로 한 메시지로 보낸다. 도구 목록은 최대 8행이라 한 메시지에 들어간다.
 - `Discord_rest_client.delete_message` 를 더한다(`DELETE /channels/{channel.id}/messages/{message.id}`).
@@ -166,3 +170,4 @@ OpenClaw 는 블록 스트리밍이 꺼진 채널에서 "마지막 도구 호출
 
 - 모델이 같은 조회를 되풀이하는 일은 이 RFC 밖이다(`RFC-a-turn-closes-at-a-typed-end`).
 - TUI 의 끊긴 답 행(`lib/masc_tui/store/cut_reply.mli`)은 운영자 화면이라 지금처럼 글을 모두 보인다. 주석만 고친다.
+- `Native_tool_start` 는 도구 목록에 행을 더하지 않는다. 목록이 비어 있으면 Discord 는 빈 본문을 받지 않으므로, 서술은 다음 응답이나 `Run_finished` 까지 초안에 남는다. native 도구도 목록에 보이게 할지는 따로 정한다.

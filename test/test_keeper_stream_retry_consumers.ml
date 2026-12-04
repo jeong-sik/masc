@@ -97,6 +97,7 @@ let test_discord failure () =
       ~post_message:(fun ~reply_to_message_id:_ ~nonce:_ ~content ->
         incr posts; delivered := Some content; Ok "reply-message")
       ~edit_message:(fun ~message_id:_ ~content -> delivered := Some content; Ok ())
+      ~delete_message:(fun ~message_id:_ -> fail "the answered reply is not deleted")
       ~send_message:(fun ~reply_to_message_id:_ ~content:_ -> incr diagnostics; Ok ())
       ~send_embed:(fun ~reply_to_message_id:_ _ -> Ok ())
       ~on_send_result:(fun result ->

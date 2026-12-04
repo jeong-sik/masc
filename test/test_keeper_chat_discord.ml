@@ -7,6 +7,7 @@ let contains haystack needle =
 
 let run_adapter ?show_activity ?now ?fresh_nonce ?reply_to_message_id
     ?(note_target = fun _ -> ()) ?(send_embed = fun ~reply_to_message_id:_ _ -> Ok ())
+    ?(delete_message = fun ~message_id -> failf "unexpected delete of %s" message_id)
     events ~post_message
     ~edit_message ~send_message =
   Eio_main.run
@@ -16,7 +17,8 @@ let run_adapter ?show_activity ?now ?fresh_nonce ?reply_to_message_id
   (* The turn closes its bus when it returns; the adapter reads to that close. *)
   Masc.Keeper_chat_events.close stream;
   let outcomes = ref [] in
-  D.adapter_loop ?reply_to_message_id ~events:stream ~edit_message ~send_embed
+  D.adapter_loop ?reply_to_message_id ~events:stream ~edit_message ~delete_message
+    ~send_embed
     ~post_message:(fun ~reply_to_message_id ~nonce ~content ->
       note_target reply_to_message_id;
       post_message ~nonce ~content)
@@ -60,31 +62,65 @@ let test_streaming_single_word_waits_for_final_send () =
   let content = D.streaming_patch_content "hello" in
   check string "no stable segment yet" "" content
 
+let trail_of name = Some ("```\n\xe2\x94\x94 " ^ name ^ "\n```")
+
 let test_final_split_preserves_overflow () =
   let input = String.concat "" (List.init 420 (fun _ -> "word ")) in
-  let head, overflow = D.final_head_and_overflow input in
-  check int "head capped at Discord limit" 2000 (String.length head);
-  match overflow with
-  | None -> fail "expected overflow"
-  | Some overflow ->
-      check int "overflow preserves tail"
-        (String.length input - 2000)
+  match D.final_messages ~text:input ~trail:None with
+  | [ head; overflow ] ->
+      check int "head capped at Discord limit" 2000 (String.length head);
+      check int "overflow preserves tail" (String.length input - 2000)
         (String.length overflow);
       check string "reconstructed final text" input (head ^ overflow)
+  | messages -> failf "expected two messages, got %d" (List.length messages)
 
 let test_final_split_redacts_before_chunking () =
   let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz" in
-  let head, overflow =
-    D.final_head_and_overflow ("prefix " ^ secret ^ " suffix")
-  in
   let full =
-    match overflow with
-    | None -> head
-    | Some overflow -> head ^ overflow
+    String.concat ""
+      (D.final_messages ~text:("prefix " ^ secret ^ " suffix") ~trail:None)
   in
-  check bool "redaction marker present" true
-    (contains full "[REDACTED]");
+  check bool "redaction marker present" true (contains full "[REDACTED]");
   check bool "raw secret removed" false (contains full secret)
+
+(* #57193: the overflow split ran through the trail's fence, so the next
+   message began with half a row and a closing fence. Only the text is split;
+   the trail block is whole in the last message, or alone after it. *)
+let test_final_split_keeps_the_trail_whole () =
+  let trail = trail_of "Read" in
+  let block = Option.get trail in
+  let whole_trail_in messages =
+    List.exists (fun message -> contains message block) messages
+  in
+  let fences message =
+    List.length (String.split_on_char '`' message) - 1
+  in
+  List.iter
+    (fun text_len ->
+      let text = String.make text_len 'x' in
+      let messages = D.final_messages ~text ~trail in
+      check bool (Printf.sprintf "%d: the trail block is whole" text_len) true
+        (whole_trail_in messages);
+      List.iter
+        (fun message ->
+          check bool (Printf.sprintf "%d: within the limit" text_len) true
+            (String_util.utf8_length message <= 2000);
+          check bool (Printf.sprintf "%d: fences come in pairs" text_len) true
+            (fences message mod 6 = 0))
+        messages)
+    [ 10; 1990; 1999; 2000; 2001; 3990; 4100 ]
+
+let test_live_draft_shortens_text_for_the_trail () =
+  let trail = trail_of "Read" in
+  let block = Option.get trail in
+  let content =
+    D.live_content ~preview:(String.make 2100 'x' ^ " ") ~trail
+  in
+  check bool "the draft fits Discord" true (String_util.utf8_length content <= 2000);
+  check bool "the draft ends with the whole trail" true
+    (String.ends_with ~suffix:("\n" ^ block) content);
+  check string "a draft without text shows the trail" block
+    (D.live_content ~preview:"" ~trail)
 
 let test_public_voice_audio_url_uses_base_url () =
   let url =
@@ -257,6 +293,14 @@ let test_runtime_attempt_discards_unfinished_text_and_keeps_tool_trail () =
       check bool "prior tool evidence is retained" true (contains content "Read")
   | posts -> failf "expected one final POST, got %d" (List.length posts)
 
+let reply_details ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) reply =
+  Masc.Keeper_chat_events.Reply_details
+    { reply
+    ; turn_outcome
+    ; turn_ref = Ids.Turn_ref.make ~trace_id:"discord-reply" ~absolute_turn:1
+    ; terminal_stream_scope = None
+    }
+
 let test_streamed_response_owner_survives_retry () =
   let edits = ref [] in
   let response generation scope =
@@ -271,6 +315,7 @@ let test_streamed_response_owner_survives_retry () =
           {runtime_id=Some "next-runtime";attempt_index=Some 1}
       ; Masc.Keeper_chat_events.Text_delta {text="late ";response=response 1 2}
       ; Masc.Keeper_chat_events.Text_delta {text="fresh";response=response 2 0}
+      ; reply_details "fresh"
       ; Masc.Keeper_chat_events.Run_finished {run_id="run-owner"}
       ]
       ~post_message:(fun ~nonce:_ ~content:_ -> Ok "stream-message")
@@ -337,6 +382,7 @@ let test_publisher_is_not_wedged_behind_the_settled_adapter () =
     ~events:stream
     ~post_message:(fun ~reply_to_message_id:_ ~nonce:_ ~content:_ -> Ok "stream-message")
     ~edit_message:(fun ~message_id:_ ~content:_ -> Ok ())
+    ~delete_message:(fun ~message_id:_ -> fail "the answered draft stays")
     ~send_message:(fun ~reply_to_message_id:_ ~content:_ -> Ok ())
     ~send_embed:(fun ~reply_to_message_id:_ _ -> Ok ())
     ~on_send_result:(fun result -> outcomes := result :: !outcomes) ();
@@ -518,7 +564,10 @@ let test_private_errors_never_reach_channel () =
   check (option string) "internal diagnostic remains intact"
     (Some diagnostic) protocol_error.reason
 
-let test_external_effect_status_replaces_assistant_preface () =
+(* The server sends a status outcome as Reply_details, then a Status_block
+   of the same kind. The status is written over the draft that held the
+   streamed preface. *)
+let check_status_outcome_replaces_the_preface ~turn_outcome kind =
   let posts = ref [] in
   let edits = ref [] in
   let outcomes =
@@ -526,8 +575,9 @@ let test_external_effect_status_replaces_assistant_preface () =
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-status"; thread_id = "thread-status" }
       ; Masc.Keeper_chat_events.Text_delta {text="assistant preface that must not survive"; response=Unobserved_scope (None)}
-      ; Masc.Keeper_chat_events.Status_block
-          { kind = Masc.Keeper_chat_blocks.Awaiting_gate_approval }
+      ; reply_details ~turn_outcome "assistant preface that must not survive"
+      ; Masc.Keeper_chat_events.Status_block { kind }
+      ; Masc.Keeper_chat_events.Text_message_end
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-status" }
       ]
       ~post_message:(fun ~nonce:_ ~content ->
@@ -544,8 +594,13 @@ let test_external_effect_status_replaces_assistant_preface () =
   check_single_ok "typed status terminal result" outcomes;
   check int "streaming preface is posted once" 1 (List.length !posts);
   check (list string) "typed status is the terminal message"
-    [ "승인 대기: 외부 작업을 실행하기 전에 확인이 필요합니다." ]
+    [ Masc.Keeper_chat_blocks.status_kind_connector_text kind ]
     (List.rev !edits)
+
+let test_external_effect_status_replaces_assistant_preface () =
+  check_status_outcome_replaces_the_preface
+    ~turn_outcome:Masc.Keeper_turn_outcome.Awaiting_gate_approval
+    Masc.Keeper_chat_blocks.Awaiting_gate_approval
 
 let test_tool_activity_uses_native_surface_without_messages () =
   let activity_refreshes = ref 0 in
@@ -635,35 +690,10 @@ let test_failed_stream_edit_rearms_the_throttle () =
     [ "a b "; "a b c d "; "a b c d " ]
     (List.rev !edits)
 
-(* A mid-turn checkpoint status is a block alongside the reply, not a
-   replacement for it: replacing acc_text made the already-posted channel
-   message visibly shrink at the next edit. *)
-let test_checkpoint_status_keeps_the_accumulated_stream_text () =
-  let edits = ref [] in
-  let outcomes =
-    run_adapter
-      ~post_message:(fun ~nonce:_ ~content:_ -> Ok "discord-message-ckpt")
-      ~edit_message:(fun ~message_id:_ ~content ->
-        edits := content :: !edits;
-        Ok ())
-      ~send_message:(fun ~content:_ ->
-        fail "the accepted streaming message is edited, not replaced")
-      [ Masc.Keeper_chat_events.Run_started
-          { run_id = "run-ckpt"; thread_id = "thread-ckpt" }
-      ; Masc.Keeper_chat_events.Text_delta {text="hello "; response=Unobserved_scope (None)}
-      ; Masc.Keeper_chat_events.Status_block
-          { kind = Masc.Keeper_chat_blocks.Continuation_checkpoint }
-      ; Masc.Keeper_chat_events.Text_delta {text="world "; response=Unobserved_scope (None)}
-      ; Masc.Keeper_chat_events.Run_finished { run_id = "run-ckpt" }
-      ]
-  in
-  check_single_ok "checkpointed reply settles" outcomes;
-  match List.rev !edits with
-  | [ content ] ->
-      check bool "pre-checkpoint text survives" true (contains content "hello");
-      check bool "post-checkpoint text is delivered" true
-        (contains content "world")
-  | _ -> fail "a checkpointed reply must receive one terminal edit"
+let test_checkpoint_outcome_delivers_its_status () =
+  check_status_outcome_replaces_the_preface
+    ~turn_outcome:Masc.Keeper_turn_outcome.Continuation_checkpoint
+    Masc.Keeper_chat_blocks.Continuation_checkpoint
 
 (* A failed streaming POST may still have landed server-side. The final
    delivery used to post the reply as a new message, so a landed POST showed
@@ -818,111 +848,177 @@ let test_answered_retry_writes_its_text_over_the_returned_message () =
       failf "a bus closed without a terminal settles once with an error, got %d"
         (List.length outcomes)
 
-(* #29494: a tool loop answers in several provider messages inside one run.
-   These are the events the stream bridge publishes for them: each message is
-   its own stream scope, the way the tool loop opens one provider call after
-   another. *)
-let provider_messages texts =
-  let module Bridge = Masc.Keeper_chat_agent_core_stream_bridge in
-  let message stream_scope text =
-    let open Agent_core.Types in
-    [ MessageStart
-        { id = Printf.sprintf "provider-message-%d" stream_scope
-        ; model = "model"
-        ; usage = None
-        }
-    ; ContentBlockStart
-        { index = 0; content_type = "text"; tool_id = None; tool_name = None }
-    ; ContentBlockDelta { index = 0; delta = TextDelta text }
-    ; ContentBlockStop { index = 0 }
-    ; MessageDelta { stop_reason = Some EndTurn; usage = None }
-    ; MessageStop
-    ]
-  in
-  let translate stream_scope (state, published) event =
-    let translated =
-      Bridge.translate ~redact_text:Fun.id
-        ~base_dir:(Filename.get_temp_dir_name ()) ~stream_scope state event
-    in
-    (translated.bridge_state, published @ translated.chat_events)
-  in
-  let _, events =
-    List.fold_left
-      (fun (state, events) (stream_scope, text) ->
-        List.fold_left (translate stream_scope) (state, events)
-          (message stream_scope text))
-      (Bridge.empty_state (), [])
-      (List.mapi (fun stream_scope text -> (stream_scope, text)) texts)
-  in
-  events
+(* #57193: the channel keeps the turn's answer. These runs use the tags the
+   stream bridge gives one runtime attempt: each provider response is its own
+   scope, and a tool call starts inside the response that asked for it. *)
+let said scope text =
+  Masc.Keeper_chat_events.Text_delta
+    { text
+    ; response =
+        Masc.Keeper_chat_events.Observed_response
+          { response_generation = 1; response_scope = scope }
+    }
 
-let paragraph_run_started =
-  Masc.Keeper_chat_events.Run_started
-    { run_id = "run-paragraphs"; thread_id = "thread-paragraphs" }
+let tool_occurrence scope : Masc.Keeper_chat_events.tool_stream_occurrence =
+  { stream_scope = scope; provider_message_id = None; block_index = 1 }
 
-(* The one reply message the channel holds after the run, and every message
-   sent on its own. *)
-let deliver_run events =
-  let held = ref None in
-  let sent = ref [] in
+let tool_started scope name =
+  Masc.Keeper_chat_events.Tool_call_start
+    { occurrence = tool_occurrence scope
+    ; tool_call_id = Some (name ^ "-call")
+    ; tool_call_name = name
+    }
+
+let tool_ended scope name =
+  Masc.Keeper_chat_events.Tool_call_end
+    { occurrence = tool_occurrence scope; tool_call_id = Some (name ^ "-call") }
+
+let run_finished = Masc.Keeper_chat_events.Run_finished { run_id = "run-answer" }
+
+type discord_call =
+  | Posted of string
+  | Edited of string
+  | Deleted of string
+  | Sent of string
+
+let discord_call_to_string = function
+  | Posted content -> "post: " ^ content
+  | Edited content -> "edit: " ^ content
+  | Deleted message_id -> "delete: " ^ message_id
+  | Sent content -> "send: " ^ content
+
+(* Every Discord call of one run, in order. Each [now] is ten seconds after
+   the last, so edit pacing never hides a draft change. *)
+let discord_calls_of_run events =
+  let calls = ref [] in
+  let note call = calls := call :: !calls in
+  let clock = ref 0. in
   let outcomes =
-    run_adapter ~now:(fun () -> 0.)
-      (paragraph_run_started :: events)
+    run_adapter
+      ~now:(fun () ->
+        clock := !clock +. 10.;
+        !clock)
+      (Masc.Keeper_chat_events.Run_started
+         { run_id = "run-answer"; thread_id = "thread-answer" }
+       :: events)
       ~post_message:(fun ~nonce:_ ~content ->
-        held := Some content;
-        Ok "paragraph-reply")
-      ~edit_message:(fun ~message_id:_ ~content ->
-        held := Some content;
+        note (Posted content);
+        Ok "draft")
+      ~edit_message:(fun ~message_id ~content ->
+        check string "the draft is the edited message" "draft" message_id;
+        note (Edited content);
+        Ok ())
+      ~delete_message:(fun ~message_id ->
+        note (Deleted message_id);
         Ok ())
       ~send_message:(fun ~content ->
-        sent := content :: !sent;
+        note (Sent content);
         Ok ())
   in
   check_single_ok "the run settles once" outcomes;
-  (!held, List.rev !sent)
+  List.rev_map discord_call_to_string !calls
 
-let reply_of_provider_messages texts =
+let read_trail = Option.get (trail_of "Read")
+
+let test_narration_leaves_when_its_tool_call_starts () =
+  check (list string) "only the answer and its trail remain"
+    [ "post: Let me read the file first. "
+    ; "edit: " ^ read_trail
+    ; "edit: The answer is 42. \n" ^ read_trail
+    ; "edit: The answer is 42.\n" ^ read_trail
+    ]
+    (discord_calls_of_run
+       [ said 0 "Let me read the file first. "
+       ; tool_started 0 "Read"
+       ; tool_ended 0 "Read"
+       ; said 1 "The answer is 42. "
+       ; reply_details "The answer is 42."
+       ; Masc.Keeper_chat_events.Text_message_end
+       ; run_finished
+       ])
+
+let test_a_new_response_replaces_the_preview () =
+  check (list string) "the preview shows the newest response"
+    [ "post: first response "; "edit: second response "
+    ; "edit: second response" ]
+    (discord_calls_of_run
+       [ said 0 "first response "; said 1 "second response "
+       ; reply_details "second response"; run_finished ])
+
+(* The case in #57193: a preface streamed, then keeper_surface_post delivered
+   the answer, and the preface stayed with the trail under it. *)
+let test_a_settled_external_effect_deletes_the_draft () =
+  check (list string) "the preface is deleted, not edited back"
+    [ "post: I'll post it in the thread. "
+    ; "edit: " ^ Option.get (trail_of "keeper_surface_post")
+    ; "delete: draft"
+    ]
+    (discord_calls_of_run
+       [ said 0 "I'll post it in the thread. "
+       ; tool_started 0 "keeper_surface_post"
+       ; tool_ended 0 "keeper_surface_post"
+       ; reply_details
+           ~turn_outcome:Masc.Keeper_turn_outcome.Terminal_effect_settled ""
+       ; Masc.Keeper_chat_events.External_effect_completed
+           { target =
+               Masc.Keeper_surface_post.Delivered_to_discord
+                 { channel_id = "channel-effect" }
+           }
+       ; Masc.Keeper_chat_events.Text_message_end
+       ; run_finished
+       ])
+
+let test_no_visible_reply_deletes_the_draft () =
+  check (list string) "a silent turn leaves nothing"
+    [ "post: thinking out loud "; "delete: draft" ]
+    (discord_calls_of_run
+       [ said 0 "thinking out loud "
+       ; reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""
+       ; run_finished
+       ])
+
+let test_a_run_without_reply_details_deletes_the_draft () =
+  check (list string) "a cancelled run leaves no draft"
+    [ "post: half an answer "; "delete: draft" ]
+    (discord_calls_of_run [ said 0 "half an answer "; run_finished ])
+
+let test_a_tool_only_turn_calls_discord_never () =
+  check (list string) "no text, no message" []
+    (discord_calls_of_run
+       [ tool_started 0 "Read"
+       ; tool_ended 0 "Read"
+       ; reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""
+       ; run_finished
+       ])
+
+let test_a_long_answer_splits_only_its_text () =
+  let answer = String.make 2500 'x' in
   match
-    deliver_run
-      (provider_messages texts
-       @ [ Masc.Keeper_chat_events.Text_message_end
-         ; Masc.Keeper_chat_events.Run_finished { run_id = "run-paragraphs" }
-         ])
+    discord_calls_of_run
+      [ said 0 "Reading. "
+      ; tool_started 0 "Read"
+      ; tool_ended 0 "Read"
+      ; reply_details answer
+      ; run_finished
+      ]
   with
-  | Some content, [] | None, [ content ] -> content
-  | held, sent ->
-      failf "expected one reply message, got %d streamed and %d sent"
-        (Option.fold ~none:0 ~some:(fun _ -> 1) held)
-        (List.length sent)
+  | [ _post; _trail_edit; head; rest ] ->
+      check string "the draft holds the first 2000 characters"
+        ("edit: " ^ String.make 2000 'x') head;
+      check string "the rest carries the whole trail"
+        ("send: " ^ String.make 500 'x' ^ "\n" ^ read_trail) rest
+  | calls ->
+      failf "expected post, trail edit, head edit and one send, got:\n%s"
+        (String.concat "\n" calls)
 
-let test_provider_messages_become_paragraphs () =
-  check string "each provider message is its own paragraph"
-    "상수역이네.\n\n상수역이네. 노선을 볼게.\n\n2호선이야."
-    (reply_of_provider_messages
-       [ "상수역이네."; "상수역이네. 노선을 볼게."; "2호선이야." ])
-
-let test_empty_provider_messages_add_no_break () =
-  check string "messages without visible text add no break" "a\n\nb"
-    (reply_of_provider_messages [ ""; "a"; ""; "\n"; "b"; "" ]);
-  check string "a message's own trailing newline counts toward the break"
-    "a\n\nb"
-    (reply_of_provider_messages [ "a\n"; "b" ]);
-  check string "a message that already ends in a blank line gets no more"
-    "a\n\nb"
-    (reply_of_provider_messages [ "a\n\n"; "b" ])
-
-let test_error_after_provider_messages_goes_out_alone () =
-  let held, sent =
-    deliver_run
-      (provider_messages [ "first step"; "second step" ]
-       @ [ Masc.Keeper_chat_events.Text_message_end
-         ; Masc.Keeper_chat_events.Event_error { message = "Prompt is too long" }
-         ])
-  in
-  check (option string) "the reply holds only the provider messages"
-    (Some "first step\n\nsecond step") held;
-  check (list string) "the error is a message of its own"
-    [ "Keeper error: The Keeper turn failed." ] sent
+let test_an_error_replaces_the_draft () =
+  check (list string) "the draft becomes the error notice"
+    [ "post: first step "; "edit: Keeper error: The Keeper turn failed." ]
+    (discord_calls_of_run
+       [ said 0 "first step "
+       ; Masc.Keeper_chat_events.Text_message_end
+       ; Masc.Keeper_chat_events.Event_error { message = "Prompt is too long" }
+       ])
 
 let () =
   run "keeper_chat_discord"
@@ -939,6 +1035,10 @@ let () =
             test_final_split_preserves_overflow
         ; test_case "redacts before chunking" `Quick
             test_final_split_redacts_before_chunking
+        ; test_case "keeps the trail whole" `Quick
+            test_final_split_keeps_the_trail_whole
+        ; test_case "a live draft shortens text for the trail" `Quick
+            test_live_draft_shortens_text_for_the_trail
         ; test_case "callback once for fallback POST" `Quick
             test_terminal_callback_once_for_fallback_post
         ; test_case "runtime retry drops stale text and keeps tool evidence" `Quick
@@ -963,8 +1063,8 @@ let () =
             test_tool_activity_uses_native_surface_without_messages
         ; test_case "failed stream edit re-arms the throttle" `Quick
             test_failed_stream_edit_rearms_the_throttle
-        ; test_case "checkpoint status keeps accumulated text" `Quick
-            test_checkpoint_status_keeps_the_accumulated_stream_text
+        ; test_case "checkpoint outcome delivers its status" `Quick
+            test_checkpoint_outcome_delivers_its_status
         ; test_case "unanswered POST is asked again with the reply nonce" `Quick
             test_unanswered_post_is_asked_again_with_the_reply_nonce
         ; test_case "one-shot POST keeps the reply target" `Quick
@@ -982,13 +1082,23 @@ let () =
         ; test_case "a bus closed without a terminal settles once" `Quick
             test_adapter_settles_when_the_bus_closes_without_a_terminal
         ] )
-    ; ( "provider-message-paragraphs"
-      , [ test_case "each provider message is a paragraph" `Quick
-            test_provider_messages_become_paragraphs
-        ; test_case "empty messages add no break" `Quick
-            test_empty_provider_messages_add_no_break
-        ; test_case "an error goes out on its own" `Quick
-            test_error_after_provider_messages_goes_out_alone
+    ; ( "turn-answer"
+      , [ test_case "narration leaves when its tool call starts" `Quick
+            test_narration_leaves_when_its_tool_call_starts
+        ; test_case "a new response replaces the preview" `Quick
+            test_a_new_response_replaces_the_preview
+        ; test_case "a settled external effect deletes the draft" `Quick
+            test_a_settled_external_effect_deletes_the_draft
+        ; test_case "no visible reply deletes the draft" `Quick
+            test_no_visible_reply_deletes_the_draft
+        ; test_case "a run without reply details deletes the draft" `Quick
+            test_a_run_without_reply_details_deletes_the_draft
+        ; test_case "a tool-only turn calls Discord never" `Quick
+            test_a_tool_only_turn_calls_discord_never
+        ; test_case "a long answer splits only its text" `Quick
+            test_a_long_answer_splits_only_its_text
+        ; test_case "an error replaces the draft" `Quick
+            test_an_error_replaces_the_draft
         ] )
     ; ( "rich-blocks"
       , [ test_case "audio URL uses base URL" `Quick

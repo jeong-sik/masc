@@ -1,21 +1,22 @@
 (** Keeper_chat_discord — Discord delivery adapter for keeper chat events.
 
-    Streaming mode: the first stable text segment POST creates the Discord
-    message. Subsequent deltas PATCH the message at most once per
-    [min_edit_interval_s] (Discord rate limit: 5 edits / 5 s).
-    [Text_message_end] and [Run_finished] force a final PATCH so the
-    user always sees the complete text. Streaming PATCH/POST content
-    holds back the current trailing non-whitespace segment until a
-    delimiter arrives, so partial secret-like tokens are not published
+    The channel keeps the turn's answer and nothing else
+    (docs/rfc/RFC-a-connector-reply-is-the-turns-answer.md). While the run is
+    live, one draft message shows the open provider response as it streams,
+    with the tool trail under it ({!Keeper_chat_reply_draft},
+    {!Keeper_chat_tool_trail}). When that response turns into a tool call its
+    text leaves the draft. At [Run_finished] the draft becomes the answer
+    Reply_details names, or is deleted when the turn left no answer here.
+    Edits are paced at [min_edit_interval_s] (Discord rate limit: 5 edits /
+    5 s). Draft content holds back the current trailing non-whitespace segment
+    until a delimiter arrives, so partial secret-like tokens are not published
     before the redactor can see the complete token.
 
     While the run is active, the production adapter refreshes Discord's
-    native typing indicator. Tool lifecycle events refresh that indicator
-    but never create standalone tool messages: {!Keeper_chat_tool_trail}
-    collects them into one fenced block appended to the final reply instead.
-    That block carries each call's name and the one argument it acted on -- a
-    path, a command, a search pattern -- which a channel with readers beyond
-    the keeper's operator should be bound with in mind.
+    native typing indicator. Tool lifecycle events never create standalone
+    tool messages. The trail carries each call's name and the one argument it
+    acted on -- a path, a command, a search pattern -- which a channel with
+    readers beyond the keeper's operator should be bound with in mind.
 
     @since 2.145.0 *)
 
@@ -34,52 +35,43 @@ val adapter_loop :
   unit ->
   unit
 (** [adapter_loop ~token ~channel_id ~events ?base_url ?on_send_result ()]
-    subscribes to the
-    event stream and delivers text to Discord in real time:
-    - [Text_delta] (first stable segment): POST creates the message,
-      stores its id.
-    - [Text_delta] (subsequent): PATCH edits the message content, at most
-      once per [min_edit_interval_s]. Text from each provider message starts
-      its own paragraph ({!Keeper_chat_reply_text}).
-    - [Text_message_end]: force PATCH if content changed since last edit.
-    - [Run_finished]: force final PATCH with complete text.
-      Standalone links, images, code, and Mermaid blocks in the final text
-      are also projected into Discord embeds using the shared server
-      chat-block parser.
-    - [Event_error]: sends error text as a new message.
-    - [Link_block], [Image_block], [Audio_block]: send rich block embeds
-    - [Status_block]: replace the terminal assistant text with typed status UI
-      or messages.
-    - [Tool_call_start], [Tool_call_args], [Tool_call_args_snapshot],
-      [Tool_call_end]: no message of their own; activity stays on Discord's
-      native typing surface and the calls are appended to the final reply as
-      one {!Keeper_chat_tool_trail} block. [Tool_context_block] is not
-      projected at all.
+    subscribes to the event stream for one run and delivers its reply:
+    - [Text_delta]: extends or replaces the preview. The first preview text
+      a reader can see creates the draft with a POST; later changes PATCH it.
+    - [Tool_call_start], [Native_tool_start]: the open response's text leaves
+      the draft at once. Tool argument events update the trail rows.
+    - [Reply_details]: settles what the run delivers, through
+      {!Keeper_chat_blocks.connector_projection}.
+    - [Run_finished]: an answer or a status is written over the draft (or
+      posted when there is none) with the trail appended. Only the text is
+      split at Discord's limit; the trail block stays whole in one message.
+      Standalone links, images, code and Mermaid blocks in the answer become
+      embeds. With no answer the draft is deleted.
+    - [Event_error]: the draft becomes the error notice, or one is posted.
+    - [Link_block], [Image_block], [Audio_block]: rich block embeds.
 
     [base_url] is used to build public voice-audio URLs; when omitted the
     configured {!Env_config_core.masc_http_base_url} is used.
 
-    Falls back to a single POST if no deltas arrive before [Run_finished].
-
     [reply_to_message_id] binds text, retries, overflow, rich blocks and
     error notices to the original message in the routed channel or thread.
 
-    The streaming POST, its one retry, and the final POST that follows an
+    The draft POST, its one retry, and the final POST that follows an
     unanswered one carry the reply's one {!Discord_rest_client.nonce} with
     [enforce_nonce]. Discord checks a nonce only "in the past few minutes"
     and documents no exact length. Inside that window a failed request that
     landed is returned to the next request instead of being posted again,
     and the adapter PATCHes the returned message with the text it meant to
     send. A request past the window, such as a retry or final POST after a
-    long tool call, creates a second message. A turn that ends with an
-    external effect delivered, or with no text, sends nothing more and leaves
-    a landed partial message as it is.
+    long tool call, creates a second message. A turn with no answer whose
+    draft POST failed without an id leaves a landed draft as it is: asking
+    again past the window would create a message only to delete it.
 
     [on_send_result] is invoked once at terminal delivery. The primary reply
-    must deliver its final text or error, including any overflow. When
-    [reply_to_message_id] is present, [Run_finished] also includes the results
-    of typed rich blocks. Final text previews are sent after settlement.
-    The callback defaults to a no-op.
+    must deliver its final text or error, including any overflow, or delete
+    its draft. When [reply_to_message_id] is present, [Run_finished] also
+    includes the results of typed rich blocks. Final text previews are sent
+    after settlement. The callback defaults to a no-op.
 
     The loop exits after one turn; the caller must restart it for
     subsequent turns. *)
@@ -89,9 +81,14 @@ module For_testing : sig
   (** Redacted, Discord-sized content suitable for streaming POST/PATCH.
       The current trailing non-whitespace segment is withheld. *)
 
-  val final_head_and_overflow : string -> string * string option
-  (** Redacted final content split into the first Discord message body and
-      optional overflow for follow-up chunked delivery. *)
+  val live_content : preview:string -> trail:string option -> string
+  (** Redacted draft body: the stable part of [preview] with the fenced
+      [trail] under it, cut to Discord's limit by shortening the text only. *)
+
+  val final_messages : text:string -> trail:string option -> string list
+  (** Redacted final bodies in order. Only [text] is split at Discord's
+      limit; the fenced [trail] joins the last piece when it fits and is a
+      message of its own otherwise. *)
 
   val public_voice_audio_url : ?base_url:string -> string -> string
   (** [public_voice_audio_url ?base_url token] returns the public URL for
@@ -111,6 +108,7 @@ module For_testing : sig
       (reply_to_message_id:string option ->
        nonce:Discord_rest_client.nonce -> content:string -> (string, error) result) ->
     edit_message:(message_id:string -> content:string -> (unit, error) result) ->
+    delete_message:(message_id:string -> (unit, error) result) ->
     send_message:(reply_to_message_id:string option -> content:string -> (unit, error) result) ->
     send_embed:(reply_to_message_id:string option -> Discord_rest_client.embed -> (unit, error) result) ->
     ?show_activity:(unit -> (unit, error) result) ->

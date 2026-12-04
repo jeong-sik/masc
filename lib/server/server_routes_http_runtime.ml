@@ -148,60 +148,6 @@ let health_stat_regular_opt path =
 let health_stat_is_settled ~now st =
   now -. st.hf_mtime >= 0.05 && now -. st.hf_ctime >= 0.05
 
-let internal_token_hash_cache_mu = Stdlib.Mutex.create ()
-let internal_token_hash_cache : (string, health_file_stat * string option) Hashtbl.t =
-  Hashtbl.create 4
-let internal_token_hash_cache_max = 64
-let last_token_sha256 : (string * string) option Atomic.t = Atomic.make None
-
-let cached_sha256_hash raw_token =
-  match Atomic.get last_token_sha256 with
-  | Some (cached_raw, cached_digest) when String.equal cached_raw raw_token ->
-    cached_digest
-  | Some _ | None ->
-    let digest = Auth.sha256_hash raw_token in
-    Atomic.set last_token_sha256 (Some (raw_token, digest));
-    digest
-
-let internal_keeper_token_hash_opt ~base_path =
-  let hash_file = Auth.internal_keeper_token_hash_file base_path in
-  let now = Time_compat.now () in
-  match health_stat_regular_opt hash_file with
-  | None -> None
-  | Some st when health_stat_is_settled ~now st ->
-    (match
-       Stdlib.Mutex.protect internal_token_hash_cache_mu (fun () ->
-         match Hashtbl.find_opt internal_token_hash_cache hash_file with
-         | Some (cached_st, value) when equal_health_file_stat cached_st st -> Some value
-         | Some _ | None -> None)
-     with
-     | Some value -> value
-     | None ->
-       (try
-          let hash =
-            In_channel.with_open_bin hash_file In_channel.input_all |> String.trim
-          in
-          let value = if String.equal hash "" then None else Some hash in
-          (match health_stat_regular_opt hash_file with
-           | Some after
-             when equal_health_file_stat st after
-                  && health_stat_is_settled ~now:(Time_compat.now ()) after ->
-             Stdlib.Mutex.protect internal_token_hash_cache_mu (fun () ->
-               if Hashtbl.length internal_token_hash_cache >= internal_token_hash_cache_max
-                  && not (Hashtbl.mem internal_token_hash_cache hash_file)
-               then Hashtbl.clear internal_token_hash_cache;
-               Hashtbl.replace internal_token_hash_cache hash_file (after, value))
-           | Some _ | None -> ());
-          value
-        with Sys_error _ -> None))
-  | Some _ ->
-    (try
-       let hash =
-         In_channel.with_open_bin hash_file In_channel.input_all |> String.trim
-       in
-       if String.equal hash "" then None else Some hash
-     with Sys_error _ -> None)
-
 type cached_dashboard_surface_status = {
   ds_env_key : string option * string option * string option;
   ds_index_path : string;
@@ -325,73 +271,6 @@ let cached_dashboard_surface_status_json () =
          dashboard_surface_status_cache := None));
     json
 
-let internal_mcp_auth_json ~base_path =
-  let env_key = Auth.internal_keeper_token_env_key in
-  let env_token =
-    match Sys.getenv_opt env_key with
-    | Some raw ->
-      let trimmed = String.trim raw in
-      if String.equal trimmed "" then None else Some trimmed
-    | None -> None
-  in
-  let env_token_present = Option.is_some env_token in
-  let token_hash = internal_keeper_token_hash_opt ~base_path in
-  let token_hash_file_present = Option.is_some token_hash in
-  let token_matches_hash token =
-    match token, token_hash with
-    | Some raw_token, Some hash -> String.equal hash (cached_sha256_hash raw_token)
-    | _ -> false
-  in
-  let env_token_verifies = token_matches_hash env_token in
-  let source, ready, missing =
-    if Runtime_account_access.is_multi_account () then
-      let in_memory_token = Auth.internal_keeper_token () in
-      let in_memory_token_present = Option.is_some in_memory_token in
-      let in_memory_token_verifies = token_matches_hash in_memory_token in
-      let ready =
-        in_memory_token_present && token_hash_file_present && in_memory_token_verifies
-      in
-      let missing =
-        [ (not in_memory_token_present, "in_memory_token")
-        ; (not token_hash_file_present, "token_hash_file")
-        ; ( in_memory_token_present
-            && token_hash_file_present
-            && not in_memory_token_verifies
-          , "token_hash_mismatch" )
-        ]
-        |> List.filter_map (fun (missing, name) -> if missing then Some name else None)
-      in
-      ("in_memory_and_auth_hash", ready, missing)
-    else
-      let ready = env_token_present && token_hash_file_present && env_token_verifies in
-      let missing =
-        [ (not env_token_present, "env_token")
-        ; (not token_hash_file_present, "token_hash_file")
-        ; ( env_token_present && token_hash_file_present && not env_token_verifies
-          , "token_hash_mismatch" )
-        ]
-        |> List.filter_map (fun (missing, name) -> if missing then Some name else None)
-      in
-      ("running_process_env_and_auth_hash", ready, missing)
-  in
-  let status = if ready then "ok" else "degraded" in
-  let operator_next_action =
-    if ready then "none" else "sync_internal_keeper_token_and_restart_runtime"
-  in
-  `Assoc
-    [ "schema", `String "masc.internal_mcp_auth.v1"
-    ; "status", `String status
-    ; "source", `String source
-    ; "env_key", `String env_key
-    ; "env_token_present", `Bool env_token_present
-    ; "token_hash_file_present", `Bool token_hash_file_present
-    ; "env_token_verifies", `Bool env_token_verifies
-    ; "keeper_internal_runtime_mcp_ready", `Bool ready
-    ; "missing", `List (List.map (fun name -> `String name) missing)
-    ; "operator_action_required", `Bool (not ready)
-    ; "operator_next_action", `String operator_next_action
-    ]
-
 let otel_health_json () =
   let enabled = Otel_config.enabled () in
   let degraded = Otel_spans.is_exporter_degraded () in
@@ -476,9 +355,6 @@ let make_health_probe_fields ?timing ?(listener = default_listener) ?full_health
       ("http_listener", Transport_metrics.http_listener_json ());
       ("https_listener", Https_listener_metrics.json ());
       ("paths", Server_base_path_diagnostics.to_yojson path_diagnostics);
-      ( "internal_mcp_auth"
-      , measure_health_phase timing Server_timing.Health_internal_auth (fun () ->
-          internal_mcp_auth_json ~base_path:path_diagnostics.effective_base_path) );
       ("otel", otel_health_json ());
       ("uptime", `String (health_uptime_string uptime_secs));
       ("sse_clients", `Int (Sse.client_count ()));
@@ -783,8 +659,6 @@ let make_health_fields ?(listener = default_listener) ?section_timings_ref
     ("http_listener", Transport_metrics.http_listener_json ());
     ("https_listener", Https_listener_metrics.json ());
     ("paths", Server_base_path_diagnostics.to_yojson path_diagnostics);
-    ( "internal_mcp_auth"
-    , internal_mcp_auth_json ~base_path:path_diagnostics.effective_base_path );
     ("otel", otel_health_json ());
     ( "runtime_truth"
     , runtime_truth_json ~build ~path_diagnostics ~keeper_fibers

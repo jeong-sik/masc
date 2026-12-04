@@ -372,11 +372,11 @@ let with_loaded_machine ~prefix ~role f =
         { Masc_domain.default_auth_config with enabled = true; require_token = true };
       let post ~headers target body = dispatch ~state ~target ~headers ~body () in
       let holder_left () =
-        match Auth.with_credential_transaction base_path (fun transaction ->
-          Masc.Keeper_machine_controller_authority.holder_left ~transaction
+        match Masc.Play_participation.with_lock ~base_path (fun lock ->
+          Masc.Keeper_machine_controller_authority.holder_left ~lock
             ~config:(Masc.Mcp_server.workspace_config state) "minsu") with
         | Ok departure -> departure
-        | Error error -> fail (Masc_domain.masc_error_to_string error)
+        | Error error -> fail error
       in
       let dir = Filename.temp_dir "dos-expiry-machine-" "" in
       Fun.protect

@@ -12,7 +12,7 @@ related: ["a-persons-keeper-runs-on-the-engine"]
 
 # RFC keeper-events-reach-their-readers: Keeper 사건은 그 Keeper 를 읽을 수 있는 사람에게만 간다
 
-- 상태: **초안.** 코드는 아직 없다. 운영자가 정할 것이 §6 에 넷 있다.
+- 상태: **초안.** 코드는 아직 없다. 운영자가 정할 것은 모두 정했다(§6, D5).
 - 운영자가 12-04 대시보드에서 겪은 일에서 나왔다. Admin 으로 사람 Keeper 채팅을 열자 화면이 계속 깜빡였다. 실시간 줄에는 다른 Keeper 의 스트리밍이 흘렀다. 운영자는 이것을 「RBAC 구현 미비」로 봤다.
 - 화면 쪽 고침은 따로 냈다(#57117~#57119). 대시보드가 남의 Keeper 사건을 걸러 내고, 사람 Keeper 미리보기 턴이 진행 사건을 주인에게만 보낸다. 이 RFC 는 서버가 Keeper 사건을 누구에게 보내는지를 다룬다.
 - 코드 좌표는 `origin/main` `e6fbe171ded` 에서 읽었다. §1 은 코드로만 읽었다. 결론을 모르는 검토자 둘이 차례로 §1 을 반박해 봤고, 틀린 곳은 고쳤다. 실측은 §8 에서 한다.
@@ -364,20 +364,19 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 - 운영 보기(TUI 와 `/api/v1/operator`): 사람 Keeper 행에서 답 앞부분과 도구 이름이 빠진다(D5).
 - 사건 JSON 꼴은 그대로다.
 
-## 6. 운영자가 정할 것
+## 6. 운영자가 정한 것
 
-누가 받는지는 권한표와 Keeper 읽기 규칙이 정한다(D2). 운영 보기를 누가 받는지와 Admin PAT 가 무엇을 받는지는 권한표가 이미 답한다. `Operators` 는 `CanAdmin` 을 가진 자격만 받고, PAT 는 `CanAdmin` 을 가질 수 없다. 운영 보기의 사람 Keeper 행은 운영자가 정했다(D5). 남은 것은 권한표가 아직 답하지 않는 넷이다.
+누가 받는지는 권한표와 Keeper 읽기 규칙이 정한다(D2). 운영 보기를 누가 받는지와 Admin PAT 가 무엇을 받는지는 권한표가 답한다. `Operators` 는 `CanAdmin` 을 가진 자격만 받고, PAT 는 `CanAdmin` 을 가질 수 없다. 권한표가 답하지 않는 다섯은 운영자가 2026-12-04 에 정했다. 운영 보기의 사람 Keeper 행은 D5 이고, 나머지 넷은 아래와 같다.
 
-1. **사람 Keeper 의 상태 사건을 어느 범위로 볼까.** 상태 사건은 행·단계·composite·heartbeat·턴 시간·대기열 7종이다(`keeper_row_changed`, `keeper_composite_changed`, `keeper_phase_changed`, `keeper_heartbeat`, `keeper_turn_changed`, `keeper_turn_succeeded`, `keeper_waiting_inventory_changed`).
-   - 추천: `Private_read` 로 본다. 주인만 받는다. 지금 규칙(§1.7)과 같다.
+1. **사람 Keeper 의 상태 사건은 주인만 받는다(`Private_read`).** 상태 사건은 행·단계·composite·heartbeat·턴 시간·대기열 7종이다(`keeper_row_changed`, `keeper_composite_changed`, `keeper_phase_changed`, `keeper_heartbeat`, `keeper_turn_changed`, `keeper_turn_succeeded`, `keeper_waiting_inventory_changed`).
+   - 지금 규칙(§1.7)과 같다.
    - 운영자가 사람 Keeper 를 찾아 멈춰야 할 때가 오면 상태 사건만 `Sandbox_or_stop` 범위로 옮긴다. 그러면 주인과 Admin 이 받는다.
-2. **브리지가 지금 버리는 16종과 `agent_core:*` 를 주인에게 보낼까.**
-   - 추천: 보낸다. 규칙이 하나가 된다. 대시보드가 새 이름을 받아도 괜찮은지는 층 3 에서 확인한다(D4).
-3. **승인 사건을 누구에게 보낼까.** 지금 허브는 모두에게, 브리지는 Admin 에게만 보낸다.
-   - 추천: 그 Keeper 를 읽는 사람에게 보낸다(`Private_read`). 운영자 Keeper 의 승인은 Admin 세션이, 사람 Keeper 의 승인은 주인이 받는다.
+2. **브리지는 지금 버리는 16종과 `agent_core:*` 도 주인에게 보낸다.**
+   - 거르는 규칙이 주제 하나가 된다. 대시보드가 새 이름을 받아도 괜찮은지는 층 3 에서 확인한다(D4).
+3. **승인 사건은 그 Keeper 를 읽는 사람에게 보낸다(`Private_read`).** 지금 허브는 모두에게, 브리지는 Admin 에게만 보낸다.
+   - 운영자 Keeper 의 승인은 Admin 세션이, 사람 Keeper 의 승인은 주인이 받는다.
    - Admin 이 사람 Keeper 의 승인도 봐야 하면 `Sandbox_or_stop` 범위를 쓴다.
-4. **play 사건 길에서 Player 는 어느 Keeper 의 변화를 받을까.** 지금은 모든 Keeper 의 단계·composite 변화를 이름과 함께 넘긴다.
-   - 추천: 그 토큰이 놀 수 있는 기계의 자리를 쥔 Keeper 만 넘긴다.
+4. **play 사건 길은 그 토큰이 놀 수 있는 기계의 자리를 쥔 Keeper 의 변화만 넘긴다.** 지금은 모든 Keeper 의 단계·composite 변화를 이름과 함께 넘긴다.
 
 ## 7. 하지 않는 것
 

@@ -977,8 +977,11 @@ let test_music_studio_routes () =
     Yojson.Safe.from_string response.body in
   let open Yojson.Safe.Util in
   check bool "uninstalled" false (caps () |> member "installed" |> to_bool);
+  (* A request that changes something with a session cookie carries the
+     session's CSRF token; without it the request is refused before the route. *)
+  let admin_post = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
   check int "missing companion refuses command" 503
-    (dispatch ~method_:"POST" ~headers:admin router command).status;
+    (dispatch ~method_:"POST" ~headers:admin_post router command).status;
   let revision = String.make 64 'a' in
   let dir = Filename.concat base_path revision in
   let web = Filename.concat dir "studio-web" in

@@ -926,14 +926,17 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const now = 1_796_200_000
     const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: now }
     const recordedAt = '2026-12-02T03:04:05Z'
+    let priorIsPublic = true
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
       if (url.pathname === '/api/v1/memory/world') {
         return jsonResponse({ ...envelope, data: {
           source: 'world_memory_db', ledger_state: 'available',
-          claims: [{ claim_id: 'wf-before', claim: 'Original assumption' }, { claim_id: 'wf-after', claim: 'Verified finding' }]
-            .map((claim) => ({ ...claim, category: 'fact', stage: 'canonical' })),
-          edges: [{ from_fact_id: 'wf-after', to_fact_id: 'wf-before', kind: 'supersedes', created_seq: 48 }],
+          claims: [
+            { claim_id: 'wf-after', claim: 'Verified finding' },
+            ...(priorIsPublic ? [{ claim_id: 'wf-before', claim: 'Original assumption' }] : []),
+          ].map((claim) => ({ ...claim, category: 'fact', stage: 'canonical' })),
+          edges: priorIsPublic ? [{ from_fact_id: 'wf-after', to_fact_id: 'wf-before', kind: 'supersedes', created_seq: 48 }] : [],
           active_conflicts: [],
         } })
       }
@@ -966,6 +969,16 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(within(record).getByLabelText('리비전 48')).toBeDefined()
     expect(document.activeElement).toBe(record)
     expect(fetchMock.mock.calls.some(([input]) => String(input).includes('from_rev='))).toBe(false)
+
+    fireEvent.click(within(record).getByRole('button', { name: '현재 기억을 지도에서 보기' }))
+    const reopened = await world.findByRole('region', { name: '선택한 대체 관계' })
+    await vi.waitFor(() => expect(document.activeElement).toBe(reopened))
+    priorIsPublic = false
+    container.querySelector<HTMLButtonElement>('.wm-provenance .refresh-btn')!.click()
+    await vi.waitFor(() => {
+      expect(world.queryByRole('region', { name: '선택한 대체 관계' })).toBeNull()
+      expect(document.activeElement).toBe(world.getByRole('tab', { name: '관계도' }))
+    })
   })
 
   it('recovers a selected relation from dated history and follows current public visibility during refresh', async () => {

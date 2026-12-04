@@ -996,7 +996,7 @@ let postcard_target ~keeper ~candidates = function
         | Runtime_agent.Derived_sibling_images_endpoint {source_runtime; _}
         | Runtime_agent.Derived_sibling_in_turn {source_runtime; _} -> source_runtime
       in
-      let runtime_id = runtime.Runtime_instance.id in
+      let runtime_id = Some runtime.Runtime_instance.id in
       Runtime_account_access.Operator_keeper_turn { keeper_name = keeper; runtime_id }, target) target
   | Personal ((Runtime_account_access.Keeper_turn binding as account), runtime)
     when String.equal binding.runtime_id runtime.Runtime_instance.id ->

@@ -1930,7 +1930,7 @@ let test_55931_rbac_fixture_coexistence () =
     (* Host client & native-tool isolation between Operator and Person Keepers. *)
     let op_req =
       Runtime_account_access.Operator_keeper_turn
-        { keeper_name = "op-fleet"; runtime_id = "host.model" }
+        { keeper_name = "op-fleet"; runtime_id = Some "host.model" }
     in
     let worker_keeper_id =
       match Authz_types.Keeper_id.of_string "keeper-worker" with

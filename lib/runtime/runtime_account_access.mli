@@ -197,7 +197,10 @@ type request =
       (** A turn of a person's Keeper, which the log records. *)
   | Operator_keeper_turn of
       { keeper_name : string  (** The name of its TOML. *)
-      ; runtime_id : string  (** The Runtime of the runtime table that runs the turn. *)
+      ; runtime_id : string option
+            (** The Runtime of the runtime table that runs the turn, or
+                [None] for a tool of the turn, which asks for a host client
+                and runs on no Runtime. *)
       }
       (** A turn of a Keeper of the operator, which a TOML of the
           installation names and a lane of the server runs. It is no Keeper

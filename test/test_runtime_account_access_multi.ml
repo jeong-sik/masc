@@ -611,7 +611,7 @@ let test_multi_account () =
         refused
           "a Keeper of the operator"
           (Access.Operator_keeper_turn
-             { keeper_name = alice.keeper; runtime_id = Runtime_id.to_string alice.runtime })
+             { keeper_name = alice.keeper; runtime_id = Some (Runtime_id.to_string alice.runtime) })
           alice_account
           (function
             | Access.No_operator_keeper name -> String.equal name alice.keeper
@@ -653,7 +653,7 @@ let test_multi_account () =
          | Error err -> Alcotest.fail (Authz_keeper.error_detail err));
         let op_turn =
           Access.Operator_keeper_turn
-            { keeper_name = op_keeper_name; runtime_id = "operator.first" }
+            { keeper_name = op_keeper_name; runtime_id = Some "operator.first" }
         in
         let op_home = Filename.concat root "operator-claude-home" in
         Fs_compat.mkdir_p op_home;
@@ -670,7 +670,7 @@ let test_multi_account () =
         refused
           "registered Operator Keeper on Person runtime"
           (Access.Operator_keeper_turn
-             { keeper_name = op_keeper_name; runtime_id = Runtime_id.to_string alice.runtime })
+             { keeper_name = op_keeper_name; runtime_id = Some (Runtime_id.to_string alice.runtime) })
           op_account
           (function
             | Access.Operator_cannot_use_person_runtime id -> Runtime_id.equal id alice.runtime
@@ -700,7 +700,7 @@ let test_multi_account () =
             (match
                Access.authorize_host_for
                  (Access.Operator_keeper_turn
-                    { keeper_name = alice.keeper; runtime_id = "operator.first" })
+                    { keeper_name = alice.keeper; runtime_id = Some "operator.first" })
                  client
              with
              | Error (Access.No_operator_keeper name) when String.equal name alice.keeper -> ()
@@ -746,7 +746,7 @@ let test_multi_account () =
           ; "Person Own_account", own alice ()
           ; ( "unregistered Operator Keeper"
             , Access.Operator_keeper_turn
-                { keeper_name = alice.keeper; runtime_id = "operator.first" } )
+                { keeper_name = alice.keeper; runtime_id = Some "operator.first" } )
           ];
         List.iter
           (fun (label, req) ->
@@ -1766,7 +1766,7 @@ default = "claude_code.sonnet"
         refused_sealed
           "person seal refuses Operator_keeper_turn"
           (Access.Operator_keeper_turn
-             { keeper_name = alice.keeper; runtime_id = Runtime_id.to_string grace_key.runtime })
+             { keeper_name = alice.keeper; runtime_id = Some (Runtime_id.to_string grace_key.runtime) })
           sealed_grace_person
           (function
             | Access.No_operator_keeper name -> String.equal name alice.keeper
@@ -1885,7 +1885,7 @@ default = "claude_code.sonnet"
            Alcotest.fail "authorize_api allowed Person_api");
         refuse_api
           "Operator_keeper_turn refuses Person_api"
-          (Access.Operator_keeper_turn { keeper_name = "k-op"; runtime_id = Runtime_id.to_string frank_key.runtime })
+          (Access.Operator_keeper_turn { keeper_name = "k-op"; runtime_id = Some (Runtime_id.to_string frank_key.runtime) })
           person_sealed
           (function
             | Access.No_operator_keeper name -> String.equal name "k-op"

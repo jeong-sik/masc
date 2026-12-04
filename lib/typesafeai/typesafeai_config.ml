@@ -113,7 +113,7 @@ let gate_destinations ~keeper_id ~switched_on ~off =
       lane_destinations_with
         (Runtime_account_access.host_access_for
            (Runtime_account_access.Operator_keeper_turn
-              { keeper_name = keeper_id; runtime_id = "" }))
+              { keeper_name = keeper_id; runtime_id = None }))
     | Runtime_account_access.Active_person_keeper _
     | Runtime_account_access.Owner_disabled _
     | Runtime_account_access.Unregistered_keeper

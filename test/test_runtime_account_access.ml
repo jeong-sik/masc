@@ -20,7 +20,7 @@ let rec remove_tree path =
 
 let requests =
   [ ( "Keeper turn"
-    , Access.Operator_keeper_turn { keeper_name = "keeper-1"; runtime_id = "runtime-1" } )
+    , Access.Operator_keeper_turn { keeper_name = "keeper-1"; runtime_id = Some "runtime-1" } )
   ; "operator call", Access.Operator_call
   ]
 ;;
@@ -131,7 +131,7 @@ let test_published_once () =
              Alcotest.failf "operator call was refused: %s" (Access.refusal_to_string refusal));
           (match
              Access.authorize
-               (Access.Operator_keeper_turn { keeper_name = "keeper-1"; runtime_id = "runtime-1" })
+               (Access.Operator_keeper_turn { keeper_name = "keeper-1"; runtime_id = Some "runtime-1" })
                sealed
            with
            | Error (Access.No_operator_keeper "keeper-1") -> ()

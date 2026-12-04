@@ -253,7 +253,7 @@ let account_request walk_owner ~runtime_id =
   | Fleet_keeper_turn { keeper_name } ->
     (* A lane runs the Keepers that the TOMLs of the installation name: the
        operator's, not a person's of the authorization log. *)
-    Runtime_account_access.Operator_keeper_turn { keeper_name; runtime_id }
+    Runtime_account_access.Operator_keeper_turn { keeper_name; runtime_id = Some runtime_id }
   | Person_keeper_turn { owner; keeper_id; channel; stored_scope; pat; engine_name = _ } ->
     Runtime_account_access.Keeper_turn
       { owner; keeper_id; channel; stored_scope; pat; runtime_id }

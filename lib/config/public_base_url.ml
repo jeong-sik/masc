@@ -110,13 +110,9 @@ let is_http_origin base =
   match authority_opt with
   | None -> false
   | Some authority ->
+    (* Everything after the scheme must be the authority. Its characters
+       leave no room for userinfo ('@'), a path ('/'), a query ('?') or a
+       fragment ('#'), so no second parse is needed. A URI parser would read
+       the trailing dot of "http://127.0.0.1." as a path. *)
     String.for_all (fun c -> c > ' ' && c < '\127') base
     && is_valid_authority authority
-    &&
-    let uri = Uri.of_string base in
-    Option.is_none (Uri.userinfo uri)
-    && (match Uri.host uri with Some host -> host <> "" | None -> false)
-    && (match Uri.port uri with None -> true | Some port -> port >= 1 && port <= 65_535)
-    && String.equal (Uri.path uri) ""
-    && Uri.query uri = []
-    && Option.is_none (Uri.fragment uri)

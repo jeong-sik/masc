@@ -42,6 +42,13 @@ class DiagnosticsTest(unittest.TestCase):
                 self.assertNotIn(private, reply.stderr)
                 self.assertFalse(self.root.exists())
 
+    def test_accepts_each_partial_cpr_open_reason_from_both_surfaces(self):
+        for surface in ("dashboard", "tui"):
+            for reason in ("partial_tracks", "partial_timeline"):
+                fields = {"surface": surface, "event": "cpr_open", "outcome": "partial", "reason": reason}
+                with self.subTest(fields=fields):
+                    self.assertEqual(diagnostics.validate(fields), (surface, "cpr_open", "partial", reason))
+
     def test_retains_latest_events_with_stable_sequences_under_concurrent_writes(self):
         self.store.record(CPR_ERROR)
         old = self.store.rows()

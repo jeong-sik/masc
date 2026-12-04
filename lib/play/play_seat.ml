@@ -133,7 +133,7 @@ let next_seat_expiry () =
     Option.map (fun expires_at_ms -> Float.of_int expires_at_ms /. 1000.0) (Option.join next))
 ;;
 
-let participants_in_transaction ~transaction ~base_path ~keepers =
+let participants_under_lock ~lock ~base_path ~keepers =
   let open Result.Syntax in
   let* seats =
     with_account_state seats_in
@@ -143,7 +143,7 @@ let participants_in_transaction ~transaction ~base_path ~keepers =
   let rec collect connected departed = function
     | [] -> Ok (connected, departed)
     | name :: rest ->
-      let* participation = Play_participation.read_for_seat ~transaction ~base_path ~name in
+      let* participation = Play_participation.read_for_seat ~lock ~base_path ~name in
       (match participation with
        | Play_participation.Connected -> collect (name :: connected) departed rest
        | Play_participation.Departed -> collect connected (name :: departed) rest)
@@ -154,9 +154,8 @@ let participants_in_transaction ~transaction ~base_path ~keepers =
 ;;
 
 let participants ~base_path ~keepers =
-  Auth.with_credential_transaction base_path (fun transaction ->
-    participants_in_transaction ~transaction ~base_path ~keepers)
-  |> Result.map_error Masc_domain.masc_error_to_string
+  Play_participation.with_lock ~base_path (fun lock ->
+    participants_under_lock ~lock ~base_path ~keepers)
   |> Result.join
 ;;
 
@@ -165,7 +164,7 @@ let hand_to config =
     participants ~base_path:config.Workspace.base_path ~keepers)
 ;;
 
-let hand_to_in_transaction ~transaction config =
+let hand_to_under_lock ~lock config =
   Result.bind (keeper_names config) (fun keepers ->
-    participants_in_transaction ~transaction ~base_path:config.Workspace.base_path ~keepers)
+    participants_under_lock ~lock ~base_path:config.Workspace.base_path ~keepers)
 ;;

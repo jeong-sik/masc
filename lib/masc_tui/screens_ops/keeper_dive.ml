@@ -2919,8 +2919,14 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
         | Ok (`Book book) ->
             Keeper_shop_receipt.draw grid ~rect ~theme ~lang:model.lang book
         | Ok (`Wardrobe (Observed.Value { data; freshness; _ }, request_available)) ->
-            Keeper_wardrobe.draw ~name ~theme ~lang:model.lang ~preview:model.work.preview_item
-              ~portrait_style:model.work.portrait_style ~scene:model.work.wardrobe_scene ~freshness ~request_available grid ~rect data
+            Keeper_wardrobe.draw ~time:(if Chat_transcript.reduce_motion model then None
+                else Some model.freshness.last_wall_unix) ~name ~theme ~lang:model.lang ~preview:model.work.preview_item
+              ~portrait_style:model.work.portrait_style ~scene:model.work.wardrobe_scene
+              ~memory_scene:(Option.bind model.work.memory_scene (fun (request, state) ->
+                if String.equal request.target.keeper name
+                   && Model.wardrobe_target ~keeper:name model = Some request.target
+                   && model.work.wardrobe_scene = Some request.scene
+                then Some state else None)) ~freshness ~request_available grid ~rect data
         | Ok (`Wardrobe (((Observed.Loading _ | Observed.Absent | Observed.Unreported
               | Observed.Failed _) as obs), _)) ->
             let h = min 2 rect.h in

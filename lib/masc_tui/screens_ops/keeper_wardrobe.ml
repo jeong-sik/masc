@@ -11,31 +11,62 @@ module Scene = Keeper_portrait_scene
 (* Downsampling the full thumbnail lets its flame and ink highlights share a
    terminal cell. Resize and balance refresh reuse the same styled outfit. *)
 let last_portrait = Domain.DLS.new_key (fun () -> None)
-let image ~name ~style ~scene equipment =
-  let key = name, style, scene, equipment in
+let image ~name ~style equipment =
+  let key = name, style, equipment in
   match Domain.DLS.get last_portrait with
   | Some (held, pixels) when held = key -> pixels
   | Some _ | None ->
-      let pixels : Png_decode.rgba_image = match scene with
-        | None ->
-            let size = match Draw.size_of_int 48 with
-              | Some size -> size
-              | None -> invalid_arg "Keeper wardrobe thumbnail outside portrait size range" in
-            let portrait = Draw.render ~style (Keeper_portrait_look.body_of_name name) equipment size in
-            { width = portrait.edge; height = portrait.edge; rgba = Bytes.of_string portrait.rgba }
-        | Some scene ->
-            (* 128x72 samples a typical split pane before fitting the scene
-               to its half-block cells; resizing can reuse the same pixels. *)
-            let size = match Scene.size_of_width 128 with
-              | Some size -> size
-              | None -> invalid_arg "Keeper wardrobe scene thumbnail outside scene size range" in
-            let backdrop = Scene.render scene ~style ~name equipment size in
-            { width = backdrop.width; height = backdrop.height; rgba = Bytes.of_string backdrop.rgba }
-      in
+      let body = Keeper_portrait_look.body_of_name name in
+      let size = match Draw.size_of_int 48 with
+        | Some size -> size
+        | None -> invalid_arg "Keeper wardrobe thumbnail outside portrait size range" in
+      let portrait = Draw.render ~style body equipment size in
+      let pixels : Png_decode.rgba_image =
+        { width = portrait.edge; height = portrait.edge; rgba = Bytes.of_string portrait.rgba } in
       Domain.DLS.set last_portrait (Some (key, pixels));
       pixels
 
-let draw ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~scene ~freshness ~request_available grid ~(rect : Rect.t) account_read =
+(* Paint the light into the visible half-block samples so the model's raster
+   stays intact for downloads, other frames and reduced-motion displays. *)
+let light_scene room ~time ~moment grid (rect : Rect.t) (pixels : Png_decode.rgba_image) =
+  let cols, rows = Halfblock.fit_cells ~image_pixels:(pixels.width, pixels.height)
+      ~columns:rect.w ~rows:rect.h in
+  let left = rect.x + (rect.w - cols) / 2 and top = rect.y + (rect.h - rows) / 2 in
+  let seed = float_of_int (moment mod 1000) /. 1000. *. 2. *. Float.pi in
+  let wave period = (Float.rem time period /. period) *. 2. *. Float.pi +. seed in
+  let candle = 0.5 +. 0.33 *. sin (wave 4.7) +. 0.17 *. sin (wave 2.9) in
+  let drift = sin (wave 17.) and corona = 0.62 +. 0.23 *. sin (wave 11.) in
+  let shade x y color =
+    match color with
+    | Color.Default | Ansi16 _ | Ansi256 _ -> color
+    | Rgb rgb ->
+        let level, red, green, blue = match room with
+          | Scene.Chapel ->
+              let dx = x -. (0.5 +. 0.28 *. drift) and dy = y -. 0.80 in
+              let pool = Float.max 0. (1. -. 2.8 *. dx *. dx -. 1.65 *. dy *. dy) in
+              pool *. candle, 25., 12., 3.
+          | Eclipse ->
+              let distance = x +. 0.43 *. y -. (0.72 +. 0.42 *. drift) in
+              let veil = Float.max 0. (1. -. 3.8 *. distance *. distance) in
+              veil *. corona, -12., 5., 22. in
+        let mix value change =
+          let available = if change < 0. then value else 255 - value in
+          value + int_of_float (Float.round (change *. level *. float_of_int available /. 255.)) in
+        Color.rgb ~r:(mix (Color.red rgb) red) ~g:(mix (Color.green rgb) green)
+          ~b:(mix (Color.blue rgb) blue)
+  in
+  for row = max 0 top to min (Cell_grid.rows grid - 1) (top + rows - 1) do
+    let y = float_of_int (row - top) /. float_of_int rows in
+    for col = max 0 left to min (Cell_grid.cols grid - 1) (left + cols - 1) do
+      let x = (float_of_int (col - left) +. 0.5) /. float_of_int cols in
+      let cell = Cell_grid.get grid ~x:col ~y:row in
+      let half = 0.5 /. float_of_int rows in
+      let style = {cell.style with fg = shade x y cell.style.fg; bg = shade x (y +. half) cell.style.bg} in
+      Cell_grid.set_cell grid ~x:col ~y:row {cell with style}
+    done
+  done
+
+let draw ~time ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~scene ~memory_scene ~freshness ~request_available grid ~(rect : Rect.t) account_read =
   if Rect.is_empty rect then 0 else begin
     let bg = Color.of_rgb theme.surface_1 in
     let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
@@ -67,7 +98,7 @@ let draw ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~scene ~freshne
       let h = Rect.bottom rect - !y - reserve in
       if h > 1 then begin
         Halfblock.draw_rgba grid ~bg_rgb:theme.surface_1 ~rect:{ rect with y = !y; h }
-          (image ~name ~style ~scene equipment);
+          (image ~name ~style equipment);
         y := !y + h
       end
     in
@@ -85,7 +116,45 @@ let draw ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~scene ~freshne
     Card.draw_hairline ~pad_x:0 ~bg ~label:(say ~ko:"캔들 · 옷장   ☠  % 영수증" ~en:"Candle wardrobe   ☠  % Receipts")
       grid ~rect ~y:!y ~theme;
     incr y;
-    (match account_read with
+    (match scene with
+     | Some room ->
+         let open Masc_tui_store.Work_store in
+         let caption = match memory_scene with
+           | Some {shown = Some _; phase = Loading_scene (Drawing _) | Other_painter _; _} ->
+               scene_hint ^ say ~ko:" · 다음 순간 그리는 중…" ~en:" · Painting the next moment…"
+           | Some {shown = Some _; phase = Retryable_scene; _} ->
+               scene_hint ^ say ~ko:" · r 다시 그리기" ~en:" · r Retry painting"
+           | Some {shown = Some _; phase = Uncertain_scene; _} ->
+               scene_hint ^ say ~ko:" · 새 그림 확인 중" ~en:" · New painting unconfirmed"
+           | Some {shown = None; _}
+           | Some {phase = Loading_scene (Checking | Rechecking _ | Fetching_image _)
+                          | Painted_scene | Empty_scene | Scene_error _; _}
+           | None -> scene_hint in
+         line normal caption;
+         (match memory_scene with
+          | Some {shown = Some frame; _} ->
+              let h = Rect.bottom rect - !y - 1 in
+              if h > 1 then begin
+                let area = {rect with y = !y; h} in
+                Halfblock.draw_rgba grid ~bg_rgb:theme.surface_1 ~rect:area frame.pixels;
+                Option.iter (fun time -> light_scene room ~time ~moment:frame.edition.moment_ms
+                  grid area frame.pixels) time;
+                y := !y + h
+              end
+          | Some {phase = Loading_scene (Drawing _) | Other_painter _; _} ->
+              line muted (say ~ko:"현재 기억으로 그리는 중…" ~en:"Painting the current memories…")
+          | Some {phase = Empty_scene; _} ->
+              line muted (say ~ko:"아직 그릴 기억이 없습니다." ~en:"No memories to paint yet.")
+          | Some {phase = Retryable_scene; _} ->
+              line muted (say ~ko:"그림이 아직 없습니다. r 다시 그리기" ~en:"No painting yet. Press r to retry.")
+          | Some {phase = Uncertain_scene; _} ->
+              line muted (say ~ko:"그림 생성 결과 미확인" ~en:"Painting outcome unconfirmed")
+          | Some {phase = Scene_error reason; _} -> line muted (Say.resolve lang reason)
+          | Some {phase = Loading_scene (Checking | Rechecking _ | Fetching_image _) | Painted_scene; _} | None ->
+              line muted (say ~ko:"기억 풍경 불러오는 중…" ~en:"Loading the memory scene…"));
+         line muted (say ~ko:"w 다음 장면   S·<> 옷장" ~en:"w Next scene   S/<> Wardrobe")
+     | None ->
+      match account_read with
         | Wire_wardrobe.Off portrait ->
             draw_closed_shop (say ~ko:"Candle 꺼짐" ~en:"Candle is off") portrait
         | Wire_wardrobe.Disabled (reason, portrait) ->

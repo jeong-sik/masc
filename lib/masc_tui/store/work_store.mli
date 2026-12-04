@@ -73,6 +73,37 @@ type receipt_book = {
   next_before_seq : int option;
 }
 
+type scene_frame = {
+  edition : Wire_wardrobe.scene_edition;
+  pixels : Masc_tui_term.Png_decode.rgba_image;
+}
+
+type scene_loading = Checking | Rechecking of string | Drawing of string | Fetching_image of Wire_wardrobe.scene_edition
+type scene_attempt =
+  | Submitted of string
+  | Competing of string
+  | Refused of { revision : string; reason : Say.t }
+      (** The server refused this edition before dispatch. A passive reread
+          that finds it missing shows [reason] again; only an explicit retry
+          clears it. *)
+
+type scene_phase =
+  | Loading_scene of scene_loading
+  | Empty_scene
+  | Other_painter of string * Clock.Mono.t
+  | Uncertain_scene
+  | Retryable_scene
+  | Scene_error of Say.t
+  | Painted_scene
+
+type scene_result = {
+  phase : scene_phase;
+  attempt : scene_attempt option;
+  shown : scene_frame option;
+  refresh_at : Clock.Mono.t option;
+  rebased_after_eviction : bool;
+}
+
 type t = {
   active_tab : Nav.work_tab;
   inbox_subview : inbox_subview;
@@ -114,6 +145,8 @@ type t = {
   wardrobe_generation : int;
   preview_item : Keeper_portrait_item.t option;
   portrait_style : Keeper_portrait_style.t option;
+  scene_generation : int;
+  memory_scene : (Wire_wardrobe.scene_request * scene_result) option;
   wardrobe_scene : Keeper_portrait_scene.t option;
   candle_ledger : Wire_work.candle_ledger Observed.t;
   selected_index : int;

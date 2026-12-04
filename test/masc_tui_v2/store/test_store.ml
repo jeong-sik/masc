@@ -187,6 +187,7 @@ let has_get_health cmds =
               | Cmd.Get_tool_approvals
               | Cmd.Get_gate_pending
               | Cmd.Get_shop_receipts _
+              | Cmd.Get_memory_scene _ | Cmd.Get_memory_scene_image _
               | Cmd.Get_keeper_items _
               | Cmd.Get_candle_ledger _
               | Cmd.Get_board_feed _
@@ -2419,6 +2420,7 @@ let test_verifier_regressions () =
         | Cmd.Post_goal_confirmation _
         | Cmd.Post_verification_verdict _
         | Cmd.Post_memory_act _
+        | Cmd.Post_memory_scene _
         | Cmd.Post_keeper_personal_memory_retraction _
         | Cmd.Post_fusion_launch _
         | Cmd.Post_runtime_assignment _
@@ -11551,9 +11553,160 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
      && eclipse.work.wardrobe = gothic.work.wardrobe);
   Alcotest.(check bool) "changing scene sends no transaction" false
     (List.exists (function Cmd.Http_post _ -> true | _ -> false) (Cmd.flatten commands));
-  Alcotest.(check bool) "changing the style and try-on preserves the scene" true
-    ((style chapel).work.wardrobe_scene = Some Keeper_portrait_scene.Chapel
-     && (fst (step chapel)).work.wardrobe_scene = Some Keeper_portrait_scene.Chapel);
+  Alcotest.(check bool) "styling or trying an item returns to its native portrait" true
+    ((style chapel).work.wardrobe_scene = None && (fst (step chapel)).work.wardrobe_scene = None);
+  let manifest = Cmd.flatten commands |> List.find_map (function
+    | Cmd.Http_get {req = Cmd.Get_memory_scene request; _} -> Some request
+    | _ -> None) |> Option.get in
+  let revision = String.make 64 'a' in
+  let edition : Wire_wardrobe.scene_edition = {
+    revision; source_revision = String.make 64 'c'; moment_ms = 1_796_380_199_000; refresh_after_ms = 1_000 } in
+  let pinned = {manifest with moment = Some edition.moment_ms} in
+  let scene_query path field = Uri.get_query_param (Uri.of_string path) field in
+  let moment_paths =
+    [ Cmd.get_request_path (Cmd.Get_memory_scene pinned);
+      Cmd.post_request_path (Cmd.Post_memory_scene (pinned, revision));
+      Cmd.get_request_path (Cmd.Get_memory_scene_image (pinned, revision)) ] in
+  Alcotest.(check bool) "capture, rendering and thumbnail URLs carry the proper moment and workspace" true
+    (scene_query (Cmd.get_request_path (Cmd.Get_memory_scene manifest)) "moment" = None
+     && List.for_all (fun path ->
+       scene_query path "moment" = Some (string_of_int edition.moment_ms)
+       && scene_query path "expected_workspace" = Some target.workspace) moment_paths);
+  let reply current r = Update.step ~now:t1 current (Msg.Http_reply { epoch = current.epoch; reply = r }) in
+  let painting, writes = reply chapel (Msg.Reply_memory_scene (manifest, Ok (Wire_wardrobe.Scene_missing edition))) in
+  Alcotest.(check bool) "scene opening captures a fresh moment, generation pins the returned one" true
+    (manifest.moment = None && List.exists (function Cmd.Http_post {req = Cmd.Post_memory_scene (held, rev); _} ->
+       held = pinned && rev = revision && held.target = target | _ -> false) (Cmd.flatten writes));
+  let pixels = Masc_tui_term.Png_decode.{width = 1; height = 1; rgba = Bytes.of_string "\050\051\052\255"} in
+  let fetching, pending = reply painting (Msg.Reply_memory_scene (pinned, Ok (Wire_wardrobe.Scene_ready edition))) in
+  Alcotest.(check bool) "only the pinned current image is fetched" true
+    (List.exists (function Cmd.Http_get {req = Cmd.Get_memory_scene_image (held, rev); _} ->
+       held = pinned && rev = revision | _ -> false) (Cmd.flatten pending));
+  let visible, _ = reply fetching (Msg.Reply_memory_scene_image (pinned, revision, Ok pixels)) in
+  let shows m = Option.bind m.Model.work.memory_scene (fun (_, state) -> state.shown) in
+  Alcotest.(check bool) "decoded server pixels reach the selected wardrobe" true
+    (shows visible = Some Work_store.{edition; pixels});
+  let refreshed, reads = Update.step ~now:t1 visible (Msg.Sse_event {epoch = visible.epoch;
+    event = Sse_observer_delivery {cursor = None; decoded = Event (Dataset_changed (Dataset_memory_health (Some keeper)))}}) in
+  let read_scene cmds = List.find_map (function Cmd.Http_get {req = Cmd.Get_memory_scene r; _} -> Some r
+      | _ -> None) (Cmd.flatten cmds) in
+  let expired = {edition with refresh_after_ms = 0} in
+  let stale m req = reply m (Msg.Reply_memory_scene (req, Ok (Wire_wardrobe.Scene_missing expired))) in
+  let recaptured, recapture_cmd = stale chapel manifest in
+  let current = Option.get (read_scene recapture_cmd) in
+  let _, repeated_expiry = stale recaptured current in
+  let posts cmds = List.exists (function Cmd.Http_post {req = Cmd.Post_memory_scene _; _} -> true
+    | _ -> false) (Cmd.flatten cmds) in
+  let recheck model msg =
+    let model, reads = Update.step ~now:t1 model msg in
+    let held = Option.get (read_scene reads) in
+    Alcotest.(check bool) "recheck preserves the selected moment" true (held.moment = pinned.moment);
+    reply model (Msg.Reply_memory_scene (held, Ok (Wire_wardrobe.Scene_missing edition))) in
+  let competing = Msg.Http_error {status=409; body={|{"error":"generation_in_progress"}|}; api_error=None} in
+  let after err =
+    let model, _ = reply painting (Msg.Reply_memory_scene (pinned, Error err)) in
+    let now = Option.get (Memory_scene_view.deadline model) in
+    let poll, reads = Memory_scene_view.tick ~now model in
+    reply poll (Msg.Reply_memory_scene (Option.get (read_scene reads), Ok (Wire_wardrobe.Scene_missing edition))) in
+  let retryable, poll_cmds = after competing in
+  let passive = Msg.Sse_event {epoch=painting.epoch; event=Sse_observer_delivery
+    {cursor=None; decoded=Event (Dataset_changed (Dataset_memory_health (Some keeper)))}} in
+  let still_retryable, passive_cmds = recheck retryable passive in
+  let retry_key = Msg.Key_event (char_key "r") in
+  let busy = Msg.Http_error {status=409; body={|{"error":"provider_account_busy"}|}; api_error=None} in
+  let refused, immediate = reply painting (Msg.Reply_memory_scene (pinned, Error busy)) in
+  let _, resubmitted = recheck refused retry_key in
+  Alcotest.(check bool) "a busy account refused before dispatch can retry the same edition" true
+    (not (posts immediate) && List.filter_map (function
+       | Cmd.Http_post {req = Cmd.Post_memory_scene (held, rev); _} -> Some (held.moment, rev)
+       | _ -> None) (Cmd.flatten resubmitted) = [pinned.moment, revision]);
+  (* #56950: a passive reread after the busy refusal finds the edition
+     missing; it shows the refusal again and waits for the explicit retry. *)
+  let busy_reread, busy_passive_cmds = recheck refused passive in
+  let _, busy_retried = recheck busy_reread retry_key in
+  Alcotest.(check bool) "a busy refusal waits through a passive reread for one explicit retry" true
+    (not (posts busy_passive_cmds)
+     && (match busy_reread.work.memory_scene with
+         | Some (_, {phase = Work_store.Scene_error _; _}) -> true
+         | Some _ | None -> false)
+     && List.filter_map (function
+          | Cmd.Http_post {req = Cmd.Post_memory_scene (held, rev); _} -> Some (held.moment, rev)
+          | _ -> None) (Cmd.flatten busy_retried) = [pinned.moment, revision]);
+  let _, manual = recheck still_retryable retry_key in
+  let pinned_posts = List.filter_map (function
+    | Cmd.Http_post {req=Cmd.Post_memory_scene (held, rev); _} -> Some (held.moment, rev)
+    | _ -> None) (Cmd.flatten manual) in
+  Alcotest.(check bool) "missing after a competing draw waits through passive reads for one explicit retry" true
+    (not (posts poll_cmds) && not (posts passive_cmds) && pinned_posts = [pinned.moment, revision]);
+  let uncertain, _ = after (Msg.Transport (Health.Other_io "lost reply")) in
+  let uncertain, unattended = recheck uncertain passive in
+  let _, manual_check = recheck uncertain retry_key in
+  Alcotest.(check bool) "a lost draw reply only rechecks the receipt, including when requested" true
+    (not (posts unattended) && not (posts manual_check));
+  Alcotest.(check bool) "expired fresh capture retries once without ever generating the old quarter" true
+    (current.moment = None && current.generation > manifest.generation && not (posts recapture_cmd)
+     && read_scene repeated_expiry = None && not (posts repeated_expiry));
+  let second_request = Option.get (read_scene reads) in
+  Alcotest.(check bool) "an observer notification rechecks the pinned visit" true
+    (second_request.generation > manifest.generation && second_request.moment = pinned.moment);
+  let _, assigned = Update.step ~now:t1 visible (Msg.Sse_event {epoch = visible.epoch;
+    event = Sse_observer_delivery {cursor = None; decoded = Event (Keeper_roster_changed (Some keeper))}}) in
+  Alcotest.(check bool) "Keeper assignment changes revalidate the painter" true (Option.is_some (read_scene assigned));
+  let again, same_reads = reply refreshed (Msg.Reply_memory_scene (second_request, Ok (Wire_wardrobe.Scene_ready edition))) in
+  Alcotest.(check bool) "unchanged revision reuses authorized decoded pixels" true
+    (shows again = shows visible &&
+     not (List.exists (function Cmd.Http_get {req = Cmd.Get_memory_scene_image _; _} -> true | _ -> false) (Cmd.flatten same_reads)));
+  let next = {edition with revision = String.make 64 'b'; moment_ms = edition.moment_ms + 1000} in
+  let _, early = Update.step ~now:(Clock.Mono.after_ms t1 999) again (Msg.Tick {wall_unix = 0.}) in
+  Alcotest.(check bool) "display ticks do not ask the painter before the next server boundary" true (read_scene early = None);
+  let roll, at_boundary = Update.step ~now:(Clock.Mono.after_ms t1 1000) again (Msg.Tick {wall_unix = 0.}) in
+  let capture = Option.get (read_scene at_boundary) in
+  let rolling, new_draws = reply roll (Msg.Reply_memory_scene (capture, Ok (Wire_wardrobe.Scene_missing next))) in
+  Alcotest.(check bool) "quarter hour captures a fresh moment while the approved painting remains on view" true
+    (capture.moment = None && shows rolling = shows visible && List.exists (function
+       | Cmd.Http_post {req = Cmd.Post_memory_scene (held, rev); _} -> held.moment = Some next.moment_ms && rev = next.revision
+       | _ -> false) (Cmd.flatten new_draws));
+  let focus m now sequence =
+    let module Input = Masc_tui_term.Input_decoder in
+    match Input.feed_string (Input.create ()) sequence with
+    | [Input.Focus_in] -> Update.step ~now m (Msg.Terminal_focus true)
+    | [Input.Focus_out] -> Update.step ~now m (Msg.Terminal_focus false)
+    | _ -> Alcotest.fail "expected a terminal focus report" in
+  let background, _ = focus again t1 "\x1b[O" in
+  let hidden, hidden_tick = Update.step ~now:(Clock.Mono.after_ms t1 1001) background (Msg.Tick {wall_unix = 0.}) in
+  let hidden_open, _ = focus chapel t1 "\x1b[O" in
+  let _, hidden_reply = reply hidden_open (Msg.Reply_memory_scene (manifest, Ok (Wire_wardrobe.Scene_missing edition))) in
+  let _, hidden_event = Update.step ~now:t1 hidden (Msg.Sse_event {epoch = hidden.epoch;
+    event = Sse_observer_delivery {cursor = None; decoded = Event (Dataset_changed (Dataset_memory_health (Some keeper)))}}) in
+  let _, quick_return = focus background (Clock.Mono.after_ms t1 100) "\x1b[I" in
+  let back, late_return = focus hidden (Clock.Mono.after_ms t1 1002) "\x1b[I" in
+  Alcotest.(check bool) "background terminal preserves the room but emits no metadata or model requests across a quarter" true
+    (hidden.work.wardrobe_scene = again.work.wardrobe_scene && shows hidden = None
+     && Memory_scene_view.deadline hidden = None && not (Memory_scene_view.has_visible_painting hidden)
+     && List.for_all (fun cmds -> read_scene cmds = None && not (posts cmds)) [hidden_tick; hidden_reply; hidden_event]);
+  Alcotest.(check bool) "returning before rollover rechecks the pin; after rollover captures a fresh moment" true
+    ((Option.get (read_scene quick_return)).moment = pinned.moment && back.work.wardrobe_scene = again.work.wardrobe_scene
+     && (Option.get (read_scene late_return)).moment = None);
+  let away_drawing, _ = focus painting t1 "\x1b[O" in
+  let returned, resume_cmd = focus away_drawing (Clock.Mono.after_ms t1 1002) "\x1b[I" in
+  let pending_pin = Option.get (read_scene resume_cmd) in
+  let _, ambiguous = stale returned pending_pin in
+  let old_response, _ = reply returned (Msg.Reply_memory_scene (pinned, Ok (Wire_wardrobe.Scene_ready edition))) in
+  Alcotest.(check bool) "foreground rechecks an outstanding paid pin across rollover and ignores its old reply" true
+    (pending_pin.moment = pinned.moment && pending_pin.generation > pinned.generation
+     && not (posts resume_cmd) && not (posts ambiguous) && old_response.work.memory_scene = returned.work.memory_scene);
+  let changed_edition = {edition with source_revision = String.make 64 'd'; revision = next.revision} in
+  let changed, _ = reply refreshed (Msg.Reply_memory_scene (second_request, Ok (Wire_wardrobe.Scene_missing changed_edition))) in
+  Alcotest.(check bool) "a different memory source drops previous pixels immediately" true (shows changed = None);
+  let retired = Msg.Http_error {status=410; body={|{"error":"scene_moment_retired"}|}; api_error=None} in
+  let lost, lost_cmds = reply fetching (Msg.Reply_memory_scene_image (pinned, revision, Error retired)) in
+  let recovery = Option.get (read_scene lost_cmds) in
+  Alcotest.(check bool) "eviction releases the old pin and asks for the current visit" true
+    (recovery.moment = None && shows lost = None);
+  let delayed, _ = reply refreshed (Msg.Reply_memory_scene_image (pinned, revision, Ok pixels)) in
+  Alcotest.(check bool) "late artwork cannot replace a new revision or another Keeper" true
+    (delayed.work.memory_scene = refreshed.work.memory_scene &&
+     (fst (reply eclipse (Msg.Reply_memory_scene_image (pinned, revision, Ok pixels)))).work.memory_scene = eclipse.work.memory_scene);
   Alcotest.(check bool) "another workspace cannot change the current scene" true
     ((Work_store.cycle_wardrobe_scene { target with workspace = "/other" } chapel.work).wardrobe_scene
      = chapel.work.wardrobe_scene);

@@ -80,6 +80,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_schedule_history _
   | Cmd.Get_candle_ledger _
   | Cmd.Get_shop_receipts _
+  | Cmd.Get_memory_scene _ | Cmd.Get_memory_scene_image _
   | Cmd.Get_keeper_items _
   | Cmd.Get_wiki_index _
   | Cmd.Get_wiki_page _
@@ -188,6 +189,7 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
       Rbac.Workspace_read
   | Cmd.Post_schedule_create _ -> Rbac.Host_workspace_write
   (* Worker + Admin workspace mutations *)
+  | Cmd.Post_memory_scene _
   | Cmd.Post_goal_transition _
   | Cmd.Post_goal_upsert _
   | Cmd.Post_task_create _

@@ -49,6 +49,8 @@ type get_request =
   | Get_tool_approvals
   | Get_gate_pending
   | Get_shop_receipts of { target : Wire_wardrobe.target; generation : int; before_seq : int option }
+  | Get_memory_scene of Wire_wardrobe.scene_request
+  | Get_memory_scene_image of Wire_wardrobe.scene_request * string
   | Get_keeper_items of { target : Wire_wardrobe.target; generation : int }
   | Get_candle_ledger of { limit : int option }
   | Get_board_feed of {
@@ -449,6 +451,7 @@ type post_request =
     }
   | Post_oauth_disconnect of { keeper : string; provider : string }
   | Post_board_recovery of Board_quarantine.inventory_item
+  | Post_memory_scene of Wire_wardrobe.scene_request * string
   | Post_keeper_personal_memory_retraction of
       Wire_personal_memory.retraction_request
   | Post_github_token of {

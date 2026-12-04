@@ -13,6 +13,8 @@ import { formatObserved } from '../../core/resource-cache'
 import { EQUIPMENT_IDS, PORTRAIT_ITEM_LABELS, PORTRAIT_SLOTS, isPortraitSlot, type KeeperEquipment, type KeeperPortraitStyle, type KeeperScene } from '../../lib/keeper-portrait'
 import { canFetchPortraitForSession, useAuthenticatedPortrait } from '../../lib/portrait-cache'
 import { currentRoute } from '../../routes/router'
+import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
+import { KeeperMemoryScene } from './keeper-memory-scene'
 import { KeeperGiftWindows } from './keeper-gift-windows'
 import { kSigil } from '../../components/keeper-badge'
 import { ShopkeeperPortrait } from './shopkeeper-receipts'
@@ -57,16 +59,19 @@ const SLOT_NAMES: Record<PortraitSlot, string> = {
 
 export function KeeperPortraitCandleTab(props: KeeperPortraitCandleTabProps) {
   const { keeper } = props
-  return html`<${Wardrobe} key=${JSON.stringify([sessionEpoch.value, keeper.name])} keeper=${keeper} onOpenChatDraft=${props.onOpenChatDraft} />`
+  return html`<${Wardrobe} key=${JSON.stringify([sessionEpoch.value, keeper.name, keeperOwnershipKey(keeper.ownership),
+    canAccessKeeperPrivateContent(keeper.ownership, authSession.value)])} keeper=${keeper} onOpenChatDraft=${props.onOpenChatDraft} />`
 }
 
 function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps, 'keeper' | 'onOpenChatDraft'>) {
   const [catalogFilter, setCatalogFilter] = useState<PortraitSlot | 'owned' | 'affordable' | ''>('')
   const canReadItems = canAccessMemberWorkspace(authSession.value)
+  const canSeeScenes = canAccessKeeperPrivateContent(keeper.ownership, authSession.value)
   const [ledger, setLedger] = useState<KeeperCandleLedgerData | null>(null)
   const [items, setItems] = useState<KeeperItemsData | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [scene, setScene] = useState<KeeperScene | null>(null)
+  const [sceneRefresh, setSceneRefresh] = useState(0)
   const [portraitStyle, setPortraitStyle] = useState<KeeperPortraitStyle | null>(null)
   const [previewItemId, setPreviewItemId] = useState<KeeperEquipment[PortraitSlot] | null>(null)
   const [loading, setLoading] = useState(true)
@@ -168,11 +173,11 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
     if (preview.price_milli === null || BigInt(preview.price_milli) > BigInt(wallet.balance_milli)) return null
     return `${preview.id} 장신구를 최대 ${preview.price_milli} milli-Candle에 구매하고 착용해 줘.`
   }
-  const requestText = loading ? null : chatRequest()
+  const requestText = loading || scene ? null : chatRequest()
   const canPreview = equipped !== null && canFetchPortraitForSession(authSession.value)
-  const portraitUrl = buildPortraitPreviewUrl(keeper.name, scene ? 960 : 256, previewItemId, equipped, portraitStyle, scene)
+  const portraitUrl = buildPortraitPreviewUrl(keeper.name, 256, previewItemId, equipped, portraitStyle)
   const imageLabel = `${keeper.name} · ${SCENE_OPTIONS.find(option => option.scene === scene)!.label}`
-  const authenticatedPortraitSrc = useAuthenticatedPortrait(equipped === null ? null : portraitUrl)
+  const authenticatedPortraitSrc = useAuthenticatedPortrait(scene || equipped === null ? null : portraitUrl)
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
 
   const eventColumns = useMemo<readonly DataTableColumn<CandleLedgerEventRow>[]>(() => [
@@ -194,7 +199,7 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
     <div class="kp-scroll-pane" data-keeper-tab="portrait-candle">
       <div class="kp-card-head">
         <h3>Portrait & Candle · ${keeper.name}</h3>
-        <${RefreshButton} reading=${loading} onRefresh=${() => loadAll()} />
+        <${RefreshButton} reading=${loading} onRefresh=${() => { setSceneRefresh(value => value + 1); return loadAll() }} />
       </div>
 
       <div class="kp-notice" data-tone="info" role="note">
@@ -203,12 +208,13 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
 
       <div class="kp-grid-2 kp-wardrobe-grid" data-landscape=${scene !== null}>
         <section class="kp-portrait-stage" aria-label="Keeper 미리보기">
-            ${canPreview && html`
+            ${canSeeScenes && html`
               <fieldset class="kp-portrait-styles kp-scene-selector">
-                <legend>배경 보기</legend>
+                <legend>초상화와 기억 풍경</legend>
                 <div class="kp-modes">
                   ${SCENE_OPTIONS.map(option => html`
                     <button key=${option.label} type="button" class="kp-mode-btn"
+                      title=${option.scene ? `현재 기억과 착용한 장비로 ${option.label} 장면 그리기` : undefined}
                       aria-pressed=${scene === option.scene} onClick=${() => setScene(option.scene)}>
                       ${option.label}
                     </button>
@@ -216,7 +222,11 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
                 </div>
               </fieldset>
             `}
-            ${authenticatedPortraitSrc !== null && failedSrc !== authenticatedPortraitSrc
+            ${scene && canSeeScenes
+              ? html`<${KeeperMemoryScene} key=${scene} keeper=${keeper.name} scene=${scene}
+                  readKey=${JSON.stringify([keeper.candle_account_revision, keeper.runtime_id, sceneRefresh])}
+                  label=${SCENE_OPTIONS.find(option => option.scene === scene)!.label} />`
+              : authenticatedPortraitSrc !== null && failedSrc !== authenticatedPortraitSrc
               ? html`
                   <img
                     class="kp-portrait-preview"
@@ -236,7 +246,7 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
                     ${kSigil(keeper.name)}
                   </div>
                 `}
-            ${canPreview && html`
+            ${!scene && canPreview && html`
               <fieldset class="kp-portrait-styles">
                 <legend>화풍 미리보기</legend>
                 <div class="kp-modes">
@@ -256,19 +266,13 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
               <span class="kp-pill">
                 누적 감쇠 ${decayedDisplay} C
               </span>
-              ${previewItemId !== null && html`
+              ${!scene && previewItemId !== null && html`
                 <span class="kp-pill" data-tone="info">미리보기 · ${PORTRAIT_ITEM_LABELS[previewItemId]}</span>
                 <button type="button" class="btn-ghost" onClick=${() => setPreviewItemId(null)}>
                   미리보기 초기화
                 </button>
               `}
             </div>
-            ${scene && authenticatedPortraitSrc && authenticatedPortraitSrc !== failedSrc && html`
-              <a class="kp-scene-download" href=${authenticatedPortraitSrc}
-                download=${`${keeper.name}-${scene}-${portraitStyle ?? 'auto'}${previewItemId ? '-' + previewItemId : ''}.png`}>
-                장면 PNG 저장
-              </a>
-            `}
         </section>
         <section class="kp-card kp-wardrobe-outfit" aria-label="착용 장신구">
 
@@ -390,7 +394,7 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
                         </div>
                         <button type="button" class="btn-ghost" aria-label=${`${PORTRAIT_ITEM_LABELS[cat.id]} 미리보기`}
                           aria-pressed=${previewItemId === cat.id}
-                          onClick=${() => setPreviewItemId(previewItemId === cat.id ? null : cat.id)}>
+                          onClick=${() => { setScene(null); setPreviewItemId(previewItemId === cat.id ? null : cat.id) }}>
                           미리보기
                         </button>
                       </div>

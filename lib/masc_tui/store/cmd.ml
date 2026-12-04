@@ -43,6 +43,8 @@ type get_request =
   | Get_tool_approvals
   | Get_gate_pending
   | Get_shop_receipts of { target : Wire_wardrobe.target; generation : int; before_seq : int option }
+  | Get_memory_scene of Wire_wardrobe.scene_request
+  | Get_memory_scene_image of Wire_wardrobe.scene_request * string
   | Get_keeper_items of { target : Wire_wardrobe.target; generation : int }
   | Get_candle_ledger of { limit : int option }
   | Get_board_feed of {
@@ -433,6 +435,7 @@ type post_request =
     }
   | Post_oauth_disconnect of { keeper : string; provider : string }
   | Post_board_recovery of Board_quarantine.inventory_item
+  | Post_memory_scene of Wire_wardrobe.scene_request * string
   | Post_keeper_personal_memory_retraction of
       Wire_personal_memory.retraction_request
   | Post_github_token of {
@@ -818,6 +821,8 @@ let get_request_path = function
   | Get_tool_approvals -> Wire_work.keeper_tool_approvals_path
   | Get_gate_pending -> Wire_work.gate_path
   | Get_shop_receipts { target; before_seq; _ } -> Wire_wardrobe.receipts_path ?before_seq target
+  | Get_memory_scene request -> Wire_wardrobe.scene_path request
+  | Get_memory_scene_image (request, revision) -> Wire_wardrobe.scene_image_path request revision
   | Get_keeper_items { target; _ } -> Wire_wardrobe.path target
   | Get_candle_ledger { limit } -> Wire_work.candle_ledger_path ?limit ()
   | Get_board_feed { sort_by; hearth; signal_only; limit; offset } ->
@@ -1075,6 +1080,7 @@ let post_request_path = function
   | Post_board_recovery item ->
       Wire_knowledge.board_quarantines_path ~keeper:item.keeper_name ^ "/" ^
       Wire_common.percent_encode item.partition_id ^ "/recovery"
+  | Post_memory_scene (request, _) -> Wire_wardrobe.scene_path request
   | Post_keeper_personal_memory_retraction request ->
       Wire_personal_memory.retraction_path ~keeper:request.keeper
   | Post_github_token { keeper; _ } ->
@@ -1225,6 +1231,7 @@ let mcp_tool_name_of_post_request = function
   | Post_oauth_identity_switch _
   | Post_oauth_disconnect _
   | Post_board_recovery _
+  | Post_memory_scene _
   | Post_keeper_personal_memory_retraction _
   | Post_github_token _
   | Post_task_link_goal _
@@ -1397,6 +1404,8 @@ let post_request_body = function
       Wire_keeper_context.encode_oauth_switch_body ~provider ~enabled
   | Post_oauth_disconnect { keeper; provider } ->
       Wire_keeper_context.encode_oauth_disconnect_body ~keeper ~provider
+  | Post_memory_scene (request, revision) ->
+      `Assoc ["revision", `String revision; "expected_workspace", `String request.target.workspace]
   | Post_keeper_personal_memory_retraction request ->
       Wire_personal_memory.retraction_body request
   | Post_board_recovery item ->
@@ -1683,6 +1692,7 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_planning
   | Get_verifications _
   | Get_shop_receipts _
+  | Get_memory_scene _ | Get_memory_scene_image _
   | Get_keeper_items _
   | Get_candle_ledger _
   | Get_board_feed _
@@ -1867,6 +1877,7 @@ let timeout_sec_for_post : post_request -> float = function
   | Post_fusion_launch _
   | Post_config_patch _
   | Post_memory_act _
+  | Post_memory_scene _
   | Post_keeper_personal_memory_retraction _
   | Post_oauth_identity_refresh _
   | Post_oauth_login _

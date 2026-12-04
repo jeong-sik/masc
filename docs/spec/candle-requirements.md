@@ -200,12 +200,12 @@ Dashboard의 **Portrait & Candle**에서 상점 주인의 초상화를 누르면
 | keeper_candle_gift | to + (amount_milli와 reason 또는 item); item에는 reason 불가 | 송수신자·이전 내역·양쪽 잔액. 두 이전 종류를 한 요청에 섞지 않음 |
 | GET /api/v1/keepers/{name}/items | 선택적 expected_workspace, CanReadState | ready/off/disabled 계정 또는 오류. ready는 account_revision/balance_milli/equipment/owned_items/catalog |
 | GET /api/v1/keepers/{name}/portrait.png | 정사각 초상화 size(16–512, 기본 160). scene=chapel 또는 eclipse는 16:9 전경이며 size는 너비(64–960, 기본 960). style(classic/gothic/gore, 생략하면 Keeper 이름으로 결정), preview, expected_equipment와 서버 read 정책 | PNG/ETag/304 또는 refusal. Item API와 파라미터·fallback 계약이 다름 |
-| GET /api/v1/keepers/{name}/memory-scenes/{chapel 또는 eclipse} | Keeper 비공개 읽기 권한. 일반 기억·착용 장비·이미지 런타임에서 현재 판본을 조회 | empty, missing, in_progress, ready 또는 outcome_unknown. 그림 생성 호출은 POST에서 수행 |
-| POST /api/v1/keepers/{name}/memory-scenes/{chapel 또는 eclipse} | 직전에 조회한 revision, 해당 Keeper의 이미지 생성 권한 | 해당 판본의 모델 그림을 한 번 요청. 기억이나 모델이 바뀐 판본은 409로 거절 |
-| GET /api/v1/keepers/{name}/memory-scenes/{scene}/{revision}/image | 현재 판본과 비공개 읽기 권한을 다시 확인. TUI는 `format=png&max_px=320` 사용 | 대시보드와 TUI에 같은 그림 제공 |
+| GET /api/v1/keepers/{name}/memory-scenes/{chapel 또는 eclipse} | Keeper 비공개 읽기 권한. 최초 방문은 서버 현지 시각으로 시점을 정한다. 이후 `?moment=<Unix ms>`로 같은 방문을 조회 | empty, missing, in_progress, ready 또는 outcome_unknown. 그림 생성 호출은 POST에서 수행 |
+| POST /api/v1/keepers/{name}/memory-scenes/{chapel 또는 eclipse} | 직전에 받은 moment와 revision, 해당 Keeper의 이미지 생성 권한 | 해당 판본의 모델 그림을 한 번 요청. 기억이나 모델이 바뀐 판본은 409로 거절 |
+| GET /api/v1/keepers/{name}/memory-scenes/{scene}/{revision}/image | 조회한 moment에 대해 현재 기억과 비공개 읽기 권한을 다시 확인. TUI는 `format=png&max_px=320`도 전달 | 대시보드와 TUI에 같은 그림 제공 |
 | masc-candle-grant | --keeper, --amount-milli, --reason, 선택적 --base DIR | 로컬 grant와 stdout 영수증. 다른 CLI의 --base-path가 아닌 --base 사용 |
 
-예배당과 일식 전경은 공개 Keeper 이름과 장면 종류로 구도와 빛깔을 정한다. 같은 Keeper의 전경은 옷을 갈아입히거나 화풍을 바꿔도 같은 장소를 보여 준다. 대시보드와 TUI는 같은 렌더러를 사용한다.
+옷장에서 예배당이나 일식을 열 때마다 이미지 모델에 해당 방문의 현지 날짜·시각, Keeper의 일반 기억과 실제 착용 장비를 전달한다. 장면을 보는 동안 빛과 그림자가 움직이고, 매시 00·15·30·45분에 새 시점의 그림을 요청한다. 같은 방문의 재시도는 생성 요청을 중복하지 않는다. 기억이나 접근 권한이 달라지면 이전 그림을 내리고, 일반 기억이 비어 있으면 빈 상태를 표시한다. 장면 캐시에서 밀려난 그림은 HTTP 410으로 응답하고, 생성 기록은 보존한다. 기존 `portrait.png?scene=…` 주소는 이름 기반 장비 미리보기용이다.
 
 `masc-candle-grant`는 `bin/dune`의 별도 public executable이다. 현재 기본 binary installer의
 동반 실행 파일 목록에는 없으므로 일반 binary 설치만으로 명령이 생긴다고 가정하지 않는다.

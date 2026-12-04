@@ -9,6 +9,23 @@ type receipt = {
 
 type receipt_page = { rows : receipt list; next_before_seq : int option }
 
+type scene_request = {
+  target : target;
+  scene : Keeper_portrait_scene.t;
+  generation : int;
+  moment : int option;
+}
+
+type scene_edition = {
+  revision : string;
+  source_revision : string;
+  moment_ms : int;
+  refresh_after_ms : int;
+}
+
+type scene_status = Scene_empty | Scene_missing of scene_edition | Scene_ready of scene_edition
+  | Scene_working of scene_edition | Scene_unknown of scene_edition
+
 type entry = { item : Keeper_portrait_item.t; price_milli : int option }
 type account = {
   balance_milli : int;
@@ -28,6 +45,46 @@ let ( let* ) = Result.bind
 let path target =
   "/api/v1/keepers/" ^ percent_encode target.keeper ^ "/items?expected_workspace="
   ^ percent_encode target.workspace
+
+let scene_base request =
+  "/api/v1/keepers/" ^ percent_encode request.target.keeper ^ "/memory-scenes/"
+  ^ Keeper_portrait_scene.to_string request.scene
+
+let scene_query request =
+  let workspace = "expected_workspace=" ^ percent_encode request.target.workspace in
+  match request.moment with
+  | None -> workspace
+  | Some ms -> workspace ^ "&moment=" ^ string_of_int ms
+
+let scene_path request =
+  scene_base request ^ "?" ^ scene_query request
+
+let scene_image_path request revision =
+  scene_base request ^ "/" ^ percent_encode revision ^ "/image?format=png&max_px=320&" ^ scene_query request
+
+let decode_scene json =
+  let* state = required_string_field json "state" in
+  let digest field =
+    let* value = required_string_field json field in
+    if String.length value = 64 && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) value
+    then Ok value else Error ("invalid scene " ^ field)
+  in
+  let edition constructor =
+    let* revision = digest "revision" in
+    let* source_revision = digest "source_revision" in
+    let* moment_ms = required_int_field json "moment" in
+    let* refresh_after_ms = required_int_field json "refresh_after_ms" in
+    if moment_ms < 0 || refresh_after_ms < 0 || refresh_after_ms > 15 * 60 * 1000
+    then Error "invalid scene moment"
+    else Ok (constructor { revision; source_revision; moment_ms; refresh_after_ms })
+  in
+  match state with
+  | "empty" -> Ok Scene_empty
+  | "missing" -> edition (fun r -> Scene_missing r)
+  | "ready" -> edition (fun r -> Scene_ready r)
+  | "in_progress" -> edition (fun r -> Scene_working r)
+  | "outcome_unknown" -> edition (fun r -> Scene_unknown r)
+  | _ -> Error "unknown memory scene state"
 
 let gift_windows_dashboard_path ~keeper =
   "/dashboard#/keepers/" ^ percent_encode keeper ^ "/portrait-candle?gift-windows=1"

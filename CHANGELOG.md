@@ -68,6 +68,7 @@
 - Remove the `Dashboard_utils` values nothing reads since the briefing surface was removed in #57042 (the health level wrappers, `status_rank`, and five small helpers), together with `Types_core.agent_status_rank` and `all_agent_statuses`, which only fed that ranker. The two tests that asserted only those values go with them, and comments that named the removed functions are corrected (#57072).
 - Remove `Dashboard_projection_cache.get_or_compute_snapshot_json` and `get_or_compute_digest_json`, which only tests called, with their TTL constants and key helpers. `invalidate_snapshot_json` no longer drops the `snapshot:`, `digest:` and `operator_snapshot:` cache prefixes, which nothing fills now; it still advances the publication generation and calls the registered observer. Tests that counted cache recomputation to observe an invalidation compare the generation before and after the mutation instead (#57084).
 - Removed the keeper-observation projection arms for two snapshot keys that no code produces (`keeper_briefs`, `operator_targets`), and the type comment that named one of them as a source. (#57105)
+- Removed two operator digest helpers that nothing calls (`operator_severity_of_string_opt`, `severity_rank_of_string`) and stopped exporting two functions used only inside their own modules (`is_workspace_target_type`, `mentions_of_message`). (#57121)
 
 ## [0.83.28] - 2026-12-03
 

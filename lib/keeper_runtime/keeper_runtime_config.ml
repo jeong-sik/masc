@@ -371,12 +371,6 @@ let turn_timeout_issue doc =
     Some (validation_issue ~key:budget_key ~kind:Out_of_range ~severity:Error detail)
 ;;
 
-let is_retired_shipped_setting key value =
-  (* Older shipped runtime.toml files include this now-unused address. *)
-  String.equal key "web_search.bing_url"
-  && type_matches Keeper_runtime_setting_registry.String value
-;;
-
 let validate_doc doc =
   let schema_version, schema_issues = schema_version_of_doc doc in
   let forward_schema = schema_version > current_schema_version in
@@ -391,7 +385,6 @@ let validate_doc doc =
              (match validate_setting_value key row value with
               | Some issue -> issue :: issues
               | None -> issues)
-           | None when is_retired_shipped_setting key value -> issues
            | None ->
              validation_issue
                ~key

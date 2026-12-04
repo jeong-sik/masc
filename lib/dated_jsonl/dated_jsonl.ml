@@ -703,7 +703,7 @@ let rec substring_has_content s index stop =
    [suffix] holds the pieces of one row that crosses a read boundary, in
    file order. The row's start determines its offset even when its end was
    read in an earlier chunk. *)
-let load_tail_rows_from_channel input ~max_lines =
+let load_tail_rows_from_channel ?length input ~max_lines =
   if max_lines <= 0
   then []
   else
@@ -739,7 +739,7 @@ let load_tail_rows_from_channel input ~max_lines =
       in
       scan (String.length chunk) suffix remaining rows
     in
-    let length = in_channel_length input in
+    let length = match length with Some size -> size | None -> in_channel_length input in
     if length = 0 then [] else read_before length [] max_lines []
 ;;
 
@@ -792,8 +792,8 @@ let load_tail_lines path ~max_lines =
   map_tail_rows path ~max_lines ~f:(fun row -> row.line)
 ;;
 
-let tail_rows_of_input_result ~path input ~max_lines =
-  match load_tail_rows_from_channel input ~max_lines with
+let tail_rows_of_input_result ?length ~path input ~max_lines =
+  match load_tail_rows_from_channel ?length input ~max_lines with
   | rows -> Ok rows
   | exception Sys_error detail ->
     Error (Io_error { operation = Read_file; path; detail })
@@ -2428,7 +2428,7 @@ let fold_captured_entries_result channel ~path ~from ~until ~init ~f =
   | Ok () -> drive init from from (Buffer.create 256)
 ;;
 
-let read_captured_file_entries path ~captured ~from ~require_complete_rows ~init ~f =
+let with_captured_input_result path ~captured f =
   let open Result.Syntax in
   Fs_compat.Input.with_open_result ~path ~open_input:open_regular_input_result (fun channel ->
     let* opened =
@@ -2439,13 +2439,25 @@ let read_captured_file_entries path ~captured ~from ~require_complete_rows ~init
     in
     if not (Fs_compat.jsonl_append_only_successor captured opened)
     then Error (appended_read_changed path)
-    else
-      let* value, boundary, _ =
-        fold_captured_entries_result channel ~path ~from ~until:captured.Unix.st_size ~init ~f
-      in
-      if require_complete_rows && boundary <> captured.Unix.st_size then
-        Error (Io_error { operation = Read_file; path; detail = "incomplete trailing JSONL row" })
-      else Ok (value, boundary))
+    else f channel)
+;;
+
+let read_captured_file_entries path ~captured ~from ~require_complete_rows ~init ~f =
+  let open Result.Syntax in
+  with_captured_input_result path ~captured (fun channel ->
+    let* value, boundary, _ =
+      fold_captured_entries_result channel ~path ~from ~until:captured.Unix.st_size ~init ~f
+    in
+    if require_complete_rows && boundary <> captured.Unix.st_size then
+      Error (Io_error { operation = Read_file; path; detail = "incomplete trailing JSONL row" })
+    else Ok (value, boundary))
+;;
+
+let confirm_file_snapshot path ~captured value =
+  let open Result.Syntax in
+  let* after = inspect_path_result path in
+  if Fs_compat.jsonl_append_only_successor captured after then Ok value
+  else Error (appended_read_changed path)
 ;;
 
 let fold_file_snapshot_entries_result path ~captured ~init ~f =
@@ -2453,9 +2465,25 @@ let fold_file_snapshot_entries_result path ~captured ~init ~f =
   let* value, _ =
     read_captured_file_entries path ~captured ~from:0 ~require_complete_rows:true ~init ~f
   in
-  let* after = inspect_path_result path in
-  if Fs_compat.jsonl_append_only_successor captured after then Ok value
-  else Error (appended_read_changed path)
+  confirm_file_snapshot path ~captured value
+;;
+
+let read_file_snapshot_tail_result path ~captured ~max_lines =
+  let open Result.Syntax in
+  let* rows = with_captured_input_result path ~captured (fun channel ->
+    let length = captured.Unix.st_size in
+    if length = 0 then Ok []
+    else
+      let* last =
+        try seek_in channel (length - 1); Ok (input_char channel) with
+        | Sys_error detail -> Error (Io_error { operation = Read_file; path; detail })
+        | End_of_file -> Error (appended_read_changed path)
+      in
+      if last <> '\n' then
+        Error (Io_error { operation = Read_file; path; detail = "incomplete trailing JSONL row" })
+      else tail_rows_of_input_result ~length ~path channel ~max_lines)
+  in
+  confirm_file_snapshot path ~captured rows
 ;;
 
 let fold_snapshot_entries_result t ~snapshot_files ~require_complete_rows ~cursor ~init ~f =

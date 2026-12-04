@@ -1,0 +1,6 @@
+(include_subdirs no)
+
+(library
+ (name keeper_log_history)
+ (public_name masc.keeper_log_history)
+ (libraries unix masc.dated_jsonl masc.fs_compat masc.keeper_contract))

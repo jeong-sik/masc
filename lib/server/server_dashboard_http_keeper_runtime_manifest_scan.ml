@@ -33,6 +33,8 @@ type runtime_manifest_scan =
   ; context_injected_count : int
   ; latest_context_injected_row : Keeper_runtime_manifest.t option
   ; dag_edges : (string * string) list
+  ; start_row : Keeper_runtime_manifest.t option
+  ; window : (Keeper_log_history.extent, string) result
   ; scanned_lines : int
   ; scan_line_limit : int
   ; scan_scope : string
@@ -79,6 +81,8 @@ let make_runtime_manifest_scan ~path ~limit ~scan_line_limit ~scan_scope =
   ; context_injected_count = 0
   ; latest_context_injected_row = None
   ; dag_edges = []
+  ; start_row = None
+  ; window = Ok Keeper_log_history.All_rows
   ; scanned_lines = 0
   ; scan_line_limit
   ; scan_scope
@@ -163,9 +167,23 @@ let runtime_manifest_scan_diagnostics_schema =
   "keeper.runtime_manifest_scan_diagnostics.v1"
 ;;
 
+let all_retained_rows_read scan =
+  match scan.window with Ok Keeper_log_history.All_rows -> true | Ok Earlier_rows | Error _ -> false
+;;
+
+let manifest_total_rows_exact scan =
+  all_retained_rows_read scan && scan.invalid_json_row_count = 0
+  && scan.invalid_manifest_row_count = 0 && scan.unsupported_event_count = 0
+;;
+
 let runtime_manifest_scan_diagnostics_json scan =
   `Assoc
     [ "schema", `String runtime_manifest_scan_diagnostics_schema
+    ; "window", `String (match scan.window with
+        | Ok Keeper_log_history.All_rows -> "all_retained_rows"
+        | Ok Earlier_rows -> "earlier_rows_omitted"
+        | Error _ -> "unavailable")
+    ; "storage_error", (match scan.window with Ok _ -> `Null | Error detail -> `String detail)
     ; "unsupported_event_count", `Int scan.unsupported_event_count
     ; ( "unsupported_event_counts"
       , `List (sorted_count_rows scan.unsupported_event_counts Fun.id) )
@@ -313,7 +331,8 @@ let update_runtime_manifest_scan scan (row : Keeper_runtime_manifest.t) =
       | None -> scan
     in
     scan
-  | Keeper_runtime_manifest_types.Turn_started | Keeper_runtime_manifest_types.Phase_gate_decided
+  | Keeper_runtime_manifest_types.Turn_started -> { scan with start_row = Some row }
+  | Keeper_runtime_manifest_types.Phase_gate_decided
   | Keeper_runtime_manifest_types.Runtime_routed
   | Keeper_runtime_manifest_types.Runtime_execution_built
   | Keeper_runtime_manifest_types.Runtime_completed | Keeper_runtime_manifest_types.Runtime_failed
@@ -334,8 +353,11 @@ let read_runtime_manifest_scan ~config ~keeper_name ~trace_id ?turn_id ~limit ()
       ~scan_line_limit
       ~scan_scope:"tail"
   in
-  Dated_jsonl.load_tail_lines path ~max_lines:scan_line_limit
-  |> List.fold_left
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    match Keeper_log_history.read_tail ~current_path:path ~max_lines:scan_line_limit with
+    | Error detail -> { scan with window = Error detail }
+    | Ok { lines; extent } ->
+      List.fold_left
        (fun scan line ->
           let scan = { scan with scanned_lines = scan.scanned_lines + 1 } in
           try
@@ -353,4 +375,4 @@ let read_runtime_manifest_scan ~config ~keeper_name ~trace_id ?turn_id ~limit ()
           with
           | Yojson.Json_error msg | Yojson.Safe.Util.Type_error (msg, _) ->
             record_manifest_scan_diagnostic scan (Invalid_json_row msg))
-       scan
+       { scan with window = Ok extent } lines)

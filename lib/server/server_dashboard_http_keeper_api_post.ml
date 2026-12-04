@@ -496,12 +496,16 @@ let keeper_runtime_trace_json (config : Workspace.config) (name : string)
             ?keeper_turn_id:selected_turn_id
             manifest_scan
         in
+        let rows_exact = Server_dashboard_http_keeper_runtime_manifest_scan.manifest_total_rows_exact manifest_scan in
         let health, stale_reason =
-          if manifest_scan.total_rows = 0 then ("empty", Some "no_manifest_rows")
-          else if not selected_terminal_event_present then
-            ("incomplete", Some "missing_turn_finished")
-          else if receipts = [] then ("partial", Some "no_matching_receipt_rows")
-          else ("ok", None)
+          match manifest_scan.window with
+          | Error _ -> ("partial", Some "manifest_read_failed")
+          | Ok _ when not rows_exact && not selected_terminal_event_present ->
+            ("partial", Some "manifest_scan_incomplete")
+          | Ok _ when manifest_scan.total_rows = 0 -> ("empty", Some "no_manifest_rows")
+          | Ok _ when not selected_terminal_event_present -> ("incomplete", Some "missing_turn_finished")
+          | Ok _ when receipts = [] -> ("partial", Some "no_matching_receipt_rows")
+          | Ok _ -> ("ok", None)
         in
         ( `OK,
           `Assoc
@@ -513,7 +517,7 @@ let keeper_runtime_trace_json (config : Workspace.config) (name : string)
               ("manifest_path", `String manifest_scan.path);
               ("manifest_path_present", `Bool (Fs_compat.file_exists manifest_scan.path));
               ( "manifest_total_rows_exact",
-                `Bool (manifest_scan.scanned_lines < manifest_scan.scan_line_limit) );
+                `Bool rows_exact );
               ( "manifest_scan_diagnostics"
               , runtime_manifest_scan_diagnostics_json manifest_scan );
               ("manifest_returned_rows", `Int (List.length manifest_rows));

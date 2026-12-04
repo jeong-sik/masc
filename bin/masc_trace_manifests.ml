@@ -3,47 +3,6 @@ type matches =
   ; complete : bool
   }
 
-(* A rotation can rename several files during one scan. Observe identities on both
-   sides so an old ".1" and the same file under ".2" never both reach the output. *)
-let inventory dir =
-  let open Result.Syntax in
-  let seen = Hashtbl.create 16 in
-  let rec inspect acc = function
-    | [] -> Ok (List.rev acc)
-    | (segment : Keeper_log_rotation.segment) :: rest ->
-      let path = Filename.concat dir segment.filename in
-      let stats = Unix.lstat path in
-      let identity = stats.Unix.st_dev, stats.Unix.st_ino in
-      if stats.Unix.st_kind <> Unix.S_REG then Error (path ^ " is not a regular file")
-      else if Hashtbl.mem seen identity then Error (path ^ " repeats a manifest file identity")
-      else begin
-        Hashtbl.add seen identity ();
-        inspect ((segment, stats) :: acc) rest
-      end
-  in
-  try
-    let* names =
-      match (Unix.lstat dir).Unix.st_kind with
-      | Unix.S_DIR -> Ok (Array.to_list (Sys.readdir dir))
-      | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
-        Error (dir ^ " is not a directory")
-      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
-    in
-    names
-    |> List.filter_map Keeper_log_rotation.jsonl_segment
-    |> List.sort Keeper_log_rotation.compare_oldest_first
-    |> inspect []
-  with
-  | Unix.Unix_error (error, operation, path) ->
-    Error (Printf.sprintf "%s %s: %s" operation path (Unix.error_message error))
-  | Sys_error detail -> Error detail
-
-let same_segment ((segment : Keeper_log_rotation.segment), before)
-                 ((other : Keeper_log_rotation.segment), after) =
-  String.equal segment.filename other.filename
-  && Fs_compat.jsonl_append_only_successor before after
-  && (Option.is_none segment.backup || before.Unix.st_size = after.Unix.st_size)
-
 let read ~dir ~matches ~warn =
   let open Result.Syntax in
   let read_segment history ((segment : Keeper_log_rotation.segment), captured) =
@@ -69,9 +28,6 @@ let read ~dir ~matches ~warn =
       let* history = read_segment history segment in
       scan history rest
   in
-  let* before = inventory dir in
-  let* history = scan { rows = []; complete = true } before in
-  let* after = inventory dir in
-  if List.equal same_segment before after
-  then Ok { history with rows = List.rev history.rows }
-  else Error (dir ^ " changed during the manifest scan")
+  Keeper_log_history.with_snapshot ~dir (fun files ->
+    let* history = scan { rows = []; complete = true } files in
+    Ok { history with rows = List.rev history.rows })

@@ -154,6 +154,7 @@
   masc.telemetry_unified
   masc.discovery_cache
   masc.keeper_contract
+  masc.keeper_log_history
   masc.keeper_efficiency
   masc.config_dir_resolver
   masc.skill_snapshot

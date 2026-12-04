@@ -23,16 +23,14 @@ let select_sources ~keeper_name ~trace_id ~turn_id (scan : Scan.runtime_manifest
   | None -> Error Exact_turn_required
   | Some turn when turn <= 0 -> Error Exact_turn_required
   | Some turn ->
-    let starts = Scan.queue_to_list scan.returned_rows
-      |> List.filter (fun (row : Manifest.t) -> row.event = Manifest.Turn_started) in
     let count = Scan.runtime_manifest_scan_event_count scan Manifest.Turn_started in
-    if count > 1 || List.length starts > 1 then Error Ambiguous_turn_start
-    else if scan.scanned_lines >= scan.scan_line_limit
+    if count > 1 then Error Ambiguous_turn_start
+    else if not (Scan.all_retained_rows_read scan)
          || scan.invalid_manifest_row_count > 0 || scan.invalid_json_row_count > 0
          || scan.unsupported_event_unattributed_count > 0
     then Error Incomplete_manifest
-    else match starts with
-      | [row] when count = 1 && String.equal row.keeper_name keeper_name
+    else match scan.start_row with
+      | Some (row : Manifest.t) when count = 1 && String.equal row.keeper_name keeper_name
                    && String.equal row.trace_id trace_id && row.keeper_turn_id = Some turn ->
         (match row.decision with
          | `Assoc fields ->
@@ -44,8 +42,8 @@ let select_sources ~keeper_name ~trace_id ~turn_id (scan : Scan.runtime_manifest
             | [] -> Error Intake_not_recorded
             | _ :: _ -> Error Invalid_intake_sources)
          | _ -> Error Intake_not_recorded)
-      | [] when count = 0 -> Error Missing_turn_start
-      | [] | _ :: _ -> Error Incomplete_manifest
+      | None when count = 0 -> Error Missing_turn_start
+      | None | Some _ -> Error Incomplete_manifest
 
 let project ~config ~keeper_name ~trace_id ~turn_id scan =
   match select_sources ~keeper_name ~trace_id ~turn_id scan with

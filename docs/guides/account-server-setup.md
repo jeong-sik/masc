@@ -114,8 +114,8 @@ what the provider's own pages state. Where a label differs, follow the page.
 2. Fill in "Application name" and "Homepage URL". The homepage is the https
    address people open.
 3. In "Authorization callback URL" enter `https://<host>/auth/github/callback`.
-   An OAuth App takes up to 10 callback URLs, so one app can serve more than one
-   address.
+   An OAuth App takes up to 10 callback URLs, so one app can serve several
+   servers.
 4. Click "Register application".
 5. Take the Client ID and the client secret from the app's configuration page
    ([Authenticating to the REST API with an OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authenticating-to-the-rest-api-with-an-oauth-app)).
@@ -129,16 +129,20 @@ what the provider's own pages state. Where a label differs, follow the page.
    user support email and developer contact information. The app's user type
    says who can use it: External is available to any Google Account once the
    publishing status is "In production", and Internal limits it to the members
-   of your Google Cloud organization.
+   of your Google Cloud organization. For people outside your organization
+   choose External. A sign-in-only app does not have to be published first (see
+   below).
 2. Open the Clients page, click "Create client" and choose the web application
    type.
-3. Under "Authorized redirect URIs" add `https://<host>/auth/oidc/callback`.
-   Google compares the value exactly (scheme, case and a trailing `/`) and can
-   need from five minutes to a few hours to apply a change.
-4. Google shows the full client secret only once, when the client is created.
-   Later only its last four characters show. If you lose it, rotate the secret.
+3. Under "Authorized redirect URIs" add `https://<host>/auth/oidc/callback`,
+   and write the same string in `redirect_uri` in step 1. Google compares the
+   value exactly (scheme, case and a trailing `/`) and can need from five minutes
+   to a few hours to apply a change.
+4. Copy the client ID and the client secret. Google shows the full secret only
+   once, when the client is created; later only its last four characters show.
+   If you lose it, rotate the secret.
 
-MASC asks Google for the `openid` scope only. While the publishing status of the
+The sign-in asks Google for the `openid` scope only. While the publishing status of the
 app is "Testing", Google states that an app which asks only for the sign-in
 scopes (`openid`, `email`, `profile`) needs no test users and its authorizations
 do not expire after seven days.

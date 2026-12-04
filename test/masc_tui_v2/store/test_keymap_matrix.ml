@@ -3596,7 +3596,6 @@ let test_journeys_tab_multipane_dives_safety () =
       binary_commit = Some "abc1234";
       uptime_display = Some "10s";
       uptime_sec = Some 10.0;
-      identity_api = Wire_common.Account_whoami;
       scope = Wire_common.Public_health;
       gc = None;
       active_keepers = Some 1;
@@ -4781,33 +4780,35 @@ let test_pillar2_scroll_bounds_all_surfaces () =
             });
     }
   in
-  let host_health =
+  let viewer_health =
     match
       Wire_common.decode_server_health
-        (`Assoc [ ("version", `String "0.9"); ("ready", `Bool true) ])
+        (`Assoc
+          [ ("version", `String "0.9"); ("ready", `Bool true);
+            ("account_mode", `String "Multi_account") ])
     with
     | Ok health -> health
     | Error reason -> Alcotest.fail reason
   in
-  let host_identity ~role ~effective_admin : Wire_common.auth_whoami =
+  let viewer_identity ~role : Wire_common.auth_whoami =
     {
-      principal = { kind = Host_agent; id = "viewer-host" };
+      principal = { kind = Human; id = "viewer" };
       role;
-      binding = { kind = Host (Host_required_bearer { effective_admin }); id = "viewer-host" };
+      binding = { kind = Session; id = "viewer-session" };
     }
   in
   let m_ab_base =
-    let admin = host_identity ~role:Rbac.Admin ~effective_admin:true in
+    let admin = viewer_identity ~role:Rbac.Admin in
     {
       base with
-      server_identity = { base.server_identity with health = Some host_health };
+      server_identity = { base.server_identity with health = Some viewer_health };
       auth_session =
         Rbac.Signed_in
           {
             principal = admin.principal;
             role = admin.role;
             binding = admin.binding;
-            auth_methods = host_health.auth_methods;
+            auth_methods = viewer_health.auth_methods;
           };
       nav =
         {
@@ -4834,7 +4835,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
                  (function
                    | Subscriptions.Stream_machine subscription ->
                        subscription.source = source
-                   | (Subscriptions.Stream_observer | Subscriptions.Stream_host_observer
+                   | (Subscriptions.Stream_observer
                      | Subscriptions.Stream_fleet
                      | Subscriptions.Stream_model_metrics | Subscriptions.Stream_tool_metrics_series
                      | Subscriptions.Stream_logs _) -> false)
@@ -4897,7 +4898,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
          })
   in
   let sent_auth_probe =
-    has_cmd (function Cmd.Http_get { req = Cmd.Get_host_identity; _ } -> true | _ -> false)
+    has_cmd (function Cmd.Http_get { req = Cmd.Get_auth_whoami; _ } -> true | _ -> false)
   in
   List.iter
     (fun status ->
@@ -4928,7 +4929,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
            epoch = latest.epoch;
            reply =
              Msg.Reply_auth_whoami
-               (Ok (host_identity ~role:Rbac.Worker ~effective_admin:false));
+               (Ok (viewer_identity ~role:Rbac.Worker));
          })
   in
   Alcotest.(check bool) "a new auth epoch closes the previous machine subscription"
@@ -4940,7 +4941,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
             | Cmd.Sync_streams { epoch; streams } ->
                 Epoch.equal epoch after_demotion.epoch
                 && Subscriptions.equal_plan streams
-                     [ Subscriptions.Stream_host_observer; Subscriptions.Stream_fleet ]
+                     [ Subscriptions.Stream_observer; Subscriptions.Stream_fleet ]
             | _ -> false)
           demotion_cmds);
   let closed, unsubscribe = step latest (mk_key Keymap.Input.Escape) in
@@ -4951,7 +4952,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
           (function
             | Cmd.Sync_streams { streams; _ } ->
                 Subscriptions.equal_plan
-                  [Subscriptions.Stream_host_observer; Subscriptions.Stream_fleet] streams
+                  [Subscriptions.Stream_observer; Subscriptions.Stream_fleet] streams
             | _ -> false)
           unsubscribe);
   let reopened, _ = step closed (mk_key Keymap.Input.Enter) in
@@ -9929,21 +9930,6 @@ let test_p1_shortcut_and_classifier_regressions () =
         | _ -> false)
       (Cmd.flatten cmds)
   in
-  let host_admin =
-    Rbac.Signed_in
-      {
-        principal = { kind = Rbac.Host_agent; id = "host-admin" };
-        role = Rbac.Admin;
-        binding =
-          {
-            kind = Rbac.Host (Rbac.Host_required_bearer { effective_admin = true });
-            id = "host-bearer";
-          };
-        auth_methods = Rbac.default_auth_methods;
-      }
-  in
-  Alcotest.(check bool) "Ctrl+E opens the Runtime editor for a host Admin" true
-    (opens_runtime_editor { runtime with auth_session = host_admin });
   Alcotest.(check bool) "Ctrl+E opens the Runtime editor for an account Admin" true
     (opens_runtime_editor runtime);
   Alcotest.(check bool) "Ctrl+E denies Runtime editing for an account Admin PAT" false
@@ -9957,8 +9943,6 @@ let test_p1_shortcut_and_classifier_regressions () =
     Rbac_policy.can_run_keymap_action_in_model model Keymap.Open_external_editor
   in
   let editor_discovery_overlays = [ Nav.Palette; Nav.Help ] in
-  Alcotest.(check bool) "Runtime editor is available in Palette and Help for a host Admin" true
-    (List.for_all (can_show_runtime_editor host_admin) editor_discovery_overlays);
   Alcotest.(check bool) "Runtime editor is available in Palette and Help for an account Admin" true
     (List.for_all (can_show_runtime_editor runtime.auth_session) editor_discovery_overlays);
   Alcotest.(check bool) "Runtime editor is hidden from an account Worker in Palette and Help" false

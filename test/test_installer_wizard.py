@@ -24,11 +24,7 @@ PROVIDER_PING_URLS=(https://one.invalid/health https://two.invalid/health)
 PROVIDER_DEFAULT_RUNTIME_IDS=(one.model two.model)
 PROVIDER_KINDS=(provider provider)
 PROVIDER_COMMANDS=("" "")
-PROVIDER_AVAIL=(cloud cloud)
-DEFAULT_PROVIDER_INDEX=0
 load_provider_catalog() { :; }
-compute_provider_availability() { :; }
-report_sandbox_backends() { :; }
 update_runtime_default() { printf 'selected=%s\\n' "$2"; }
 DRY_RUN=1
 BASE_PATH=/fixture
@@ -409,6 +405,27 @@ maybe_run_wizard "''' + directory + '"\n')
         self.assertIn('skipping first-time setup wizard', result.stdout)
         self.assertNotIn('selected=', result.stdout)
 
+    def test_an_explicit_provider_only_uses_its_post_selection_probe(self):
+        fixture = '''
+PROVIDER_ENDPOINTS=(http://127.0.0.1:11 http://127.0.0.1:12)
+exec 3>&1
+curl() { printf 'probe=%s\\n' "${!#}" >&3; printf 200; }
+docker() { printf 'docker=%s\\n' "$*" >&3; }
+WIZARD_PROVIDER=two
+'''
+        for dry_run, no_ping, expected in (
+            (1, 0, []), (0, 1, []), (0, 0, ['probe=https://two.invalid/health']),
+        ):
+            with self.subTest(dry_run=dry_run, no_ping=no_ping):
+                result, _ = run_shell(fixture + f'DRY_RUN={dry_run}\nMASC_INSTALL_NO_PING={no_ping}\n'
+                                      'run_wizard "$BASE_PATH"\n')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('selected=two.model', result.stdout)
+                self.assertEqual(
+                    [line for line in result.stdout.splitlines() if line.startswith(('probe=', 'docker='))],
+                    expected,
+                )
+
     def test_subscription_cli_without_login_is_not_connectivity_success(self):
         result, _ = run_shell('''
 PROVIDER_KINDS=(subscription subscription)
@@ -457,7 +474,6 @@ curl() {
 }
 '''
         for command, expected in (
-            ('probe_local_reachable 0', ''),
             ('provider_availability_label 0', 'reachable'),
             ('ping_provider 0 ""', ''),
             ('PROVIDER_KEYS=(FIXTURE_KEY)\nping_provider 0 fixture', ''),

@@ -120,7 +120,6 @@ PROVIDER_COMMANDS=()
 # preference below do not each re-run the (subprocess) probes.
 PROVIDER_AVAIL=()
 PROVIDER_INDEX_RESULT=""
-DEFAULT_PROVIDER_INDEX=0
 CATALOG_FILE=""
 PARTIAL_FILES=()
 COMPANION_ARGS=()
@@ -175,7 +174,6 @@ load_provider_catalog() {
   PROVIDER_KINDS=()
   PROVIDER_COMMANDS=()
   PROVIDER_AVAIL=()
-  DEFAULT_PROVIDER_INDEX=0
 
   local kind id name key endpoint ping_url runtime_id command default_provider_id="" missing_default_runtime_id=""
   [ -z "$CATALOG_FILE" ] || rm -f "$CATALOG_FILE"
@@ -249,8 +247,7 @@ load_provider_catalog() {
     if [ "$DRY_RUN" -eq 1 ]; then
       die "runtime.toml default runtime id is not present in provider bindings: $missing_default_runtime_id"
     fi
-    warn "configured default runtime '$missing_default_runtime_id' is not in the runtime catalog; the wizard will set a new default"
-    DEFAULT_PROVIDER_INDEX=0
+    warn "configured default runtime '$missing_default_runtime_id' is not in the runtime catalog; choose a runtime to replace it"
   fi
 
   for idx in "${!PROVIDER_IDS[@]}"; do
@@ -266,25 +263,17 @@ load_provider_catalog() {
     fi
   done
 
-  if [ -n "$default_provider_id" ]; then
-    if idx=$(provider_index_by_id "$default_provider_id"); then
-      DEFAULT_PROVIDER_INDEX="$idx"
-    elif [ "$DRY_RUN" -eq 1 ]; then
+  if [ -n "$default_provider_id" ] && ! provider_index_by_id "$default_provider_id" >/dev/null; then
+    if [ "$DRY_RUN" -eq 1 ]; then
       # --dry-run does not write, so it cannot repair a stale [runtime].default
       # (see the [dry-run] guard in the runtime-default writer). Surface the
       # broken default as an error rather than pretend the wizard proceeded.
       die "provider wizard catalog default-provider is not present in provider entries: $default_provider_id"
     else
       # The seeded [runtime].default names a provider with no catalog entry
-      # (renamed/removed provider, or a hand-edited runtime.toml). Repairing
-      # that stale default is exactly what the wizard exists to do, so warn and
-      # fall back to the first catalog provider as the menu default instead of
-      # aborting — otherwise the broken config is unrepairable by the tool meant
-      # to fix it. An explicit --provider still overrides this downstream, and
-      # the wizard rewrites [runtime].default to the selected provider before
-      # finishing.
-      warn "configured default provider '$default_provider_id' is not in the runtime catalog; the wizard will set a new default"
-      DEFAULT_PROVIDER_INDEX=0
+      # (renamed/removed provider, or a hand-edited runtime.toml). Let setup
+      # replace the stale default with a selected provider.
+      warn "configured default provider '$default_provider_id' is not in the runtime catalog; choose a provider to replace it"
     fi
   fi
 }
@@ -317,16 +306,6 @@ endpoint_is_local() {
     | *://\[::1\]:* | *://\[::1\]/* | *://\[::1\]) return 0 ;;
     *) return 1 ;;
   esac
-}
-
-# Best-effort, unauthenticated liveness probe of a local server's healthcheck.
-# Exit 0 means the server answered. A closed loopback port refuses at
-# once, so this does not wait out the timeout for servers that are simply down.
-# Each healthcheck is one target, so curl's URL globbing is disabled.
-probe_local_reachable() {
-  local idx="$1"
-  curl --globoff -fsS --max-time "$MASC_INSTALL_LOCAL_PROBE_TIMEOUT_S" \
-    "${PROVIDER_PING_URLS[$idx]}" >/dev/null 2>&1
 }
 
 # One word describing whether this entry is ready to use right now:
@@ -383,11 +362,7 @@ provider_availability_label() {
 }
 
 # The "detect" half of detect-then-skip: before choosing, print what is ready.
-# Runs on every wizard invocation (including --dry-run and --provider), so the
-# operator sees which local servers are up and which subscriptions are signed
-# in before anything is written.
-# Probe every source once and cache the label, so the report and the default
-# preference share one pass instead of each spawning the probes again.
+# Automatic selection shares one observation pass with its report.
 compute_provider_availability() {
   PROVIDER_AVAIL=()
   local i
@@ -425,24 +400,6 @@ report_provider_availability() {
   done
 }
 
-# Pre-select a source that actually works. If the configured default is already
-# green, keep it; otherwise move the menu default to the first green source, so a
-# fresh install does not open on a dead default the operator then has to change.
-# This only moves which entry the menu pre-selects -- an explicit --provider
-# still wins, and the operator can still pick any listed source.
-prefer_available_default() {
-  provider_is_green "$DEFAULT_PROVIDER_INDEX" && return 0
-  local i
-  for i in "${!PROVIDER_IDS[@]}"; do
-    if provider_is_green "$i"; then
-      [ "$i" -eq "$DEFAULT_PROVIDER_INDEX" ] || \
-        log "default source ${PROVIDER_NAMES[$DEFAULT_PROVIDER_INDEX]} is not ready; pre-selecting ${PROVIDER_NAMES[$i]}"
-      DEFAULT_PROVIDER_INDEX="$i"
-      return 0
-    fi
-  done
-}
-
 # Prints the index of the one ready ("green") source, or nothing when zero or
 # more than one are ready. "Exactly one" is the only unambiguous choice, so it is
 # the only case the wizard makes for the operator without a terminal or a
@@ -456,90 +413,6 @@ single_green_index() {
     fi
   done
   printf '%s' "$found"
-}
-
-# The second axis: where a keeper's tools execute. Unlike the model source, the
-# sandbox has no install-time global default to write -- it is per-keeper, in
-# .masc/config/keepers/<name>.toml, and a --team preset carries its own choice.
-# So this only reports which backends the host can offer, and points at where
-# the choice is actually made. The three real backends are docker, microvm
-# (Apple's `container` CLI on macOS), and remote_ssh.
-report_sandbox_backends() {
-  log "detected execution sandboxes (set per keeper, not here):"
-
-  if command -v docker >/dev/null 2>&1; then
-    # docker info fails fast when the daemon socket is absent, so this does not
-    # hang when Docker is installed but not running.
-    if docker info >/dev/null 2>&1; then
-      log "  - docker: available"
-    else
-      log "  - docker: installed, daemon not responding"
-    fi
-  else
-    log "  - docker: not installed"
-  fi
-
-  if [ -e /System/Library/CoreServices/SystemVersion.plist ]; then
-    if command -v container >/dev/null 2>&1; then
-      log "  - microvm (apple container): available"
-    else
-      log "  - microvm (apple container): not installed"
-    fi
-  else
-    log "  - microvm (apple container): macOS only"
-  fi
-
-  # remote_ssh is transport-only; its endpoints live in runtime.toml, so host
-  # detection is not meaningful -- point at where they are declared instead.
-  log "  - remote_ssh: declare endpoints in runtime.toml [exec.ssh.endpoints]"
-  log "  choose one per keeper via sandbox_profile in .masc/config/keepers/<name>.toml,"
-  log "  or --team <preset> (add --sandbox docker|microvm|remote_ssh to set the team's)"
-}
-
-prompt_provider() {
-  if ! is_tty; then
-    echo "$DEFAULT_PROVIDER_INDEX"
-    return
-  fi
-  local idx
-  while true; do
-    echo >&2
-    echo "? Choose your default provider:" >&2
-    local i
-    for i in "${!PROVIDER_IDS[@]}"; do
-      local marker=""
-      [ "$i" -eq "$DEFAULT_PROVIDER_INDEX" ] && marker=" (default)"
-      printf >&2 '  %d) %s%s' "$((i + 1))" "${PROVIDER_NAMES[$i]}" "$marker"
-      if [ "${PROVIDER_KINDS[$i]}" = "subscription" ]; then
-        printf >&2 ' - uses %s login' "$(basename "${PROVIDER_COMMANDS[$i]:-its CLI}")"
-      elif [ -n "${PROVIDER_KEYS[$i]}" ]; then
-        printf >&2 ' - needs %s' "${PROVIDER_KEYS[$i]}"
-      fi
-      printf >&2 ' [%s; id: %s]\n' "${PROVIDER_AVAIL[$i]}" "${PROVIDER_IDS[$i]}"
-    done
-    printf >&2 '> '
-    local choice
-    if ! read_terminal_line choice; then
-      warn "input closed; provider selection cancelled"
-      return 1
-    fi
-    if [ -z "$choice" ]; then
-      echo "$DEFAULT_PROVIDER_INDEX"
-      return
-    fi
-    if ! [[ "$choice" =~ ^[0-9]+$ ]]; then
-      warn "please enter a number"
-      continue
-    fi
-    # Match displayed choices, without evaluating unbounded input as arithmetic.
-    for idx in "${!PROVIDER_IDS[@]}"; do
-      if [ "$choice" = "$((idx + 1))" ]; then
-        echo "$idx"
-        return
-      fi
-    done
-    warn "invalid choice"
-  done
 }
 
 # The key the server will use, read from this shell's environment. The installer
@@ -729,28 +602,21 @@ finish_setup_journey() {
 
 run_wizard() {
   local base_path="$1"
-  local provider_idx key source
+  local provider_idx key
   if [ -z "$WIZARD_PROVIDER" ] && is_tty; then
     RUN_SETUP_JOURNEY=1
     return
   fi
   load_provider_catalog "$base_path"
-  compute_provider_availability
-  report_provider_availability
-  report_sandbox_backends
-
   if [ -n "$WIZARD_PROVIDER" ]; then
     provider_idx=$(provider_index_by_id "$WIZARD_PROVIDER") \
       || die "unknown provider: $WIZARD_PROVIDER"
-  elif is_tty; then
-    # A terminal is here to choose, so move the menu default onto a source that
-    # is actually ready and let the operator confirm or change it.
-    prefer_available_default
-    provider_idx=$(prompt_provider) || die "provider selection cancelled"
   else
     # No terminal and no --provider. Make the choice only when it is not a
     # choice at all -- exactly one ready source; otherwise leave it to the
     # operator rather than guess between several or seed a dead default.
+    compute_provider_availability
+    report_provider_availability
     local green_idx
     green_idx="$(single_green_index)"
     if [ -n "$green_idx" ]; then
@@ -763,16 +629,6 @@ run_wizard() {
       log "set [runtime].default in .masc/config/runtime.toml to finish setup"
       return 0
     fi
-  fi
-
-  # A local server that is not up will not answer once the default is set, so
-  # say so plainly rather than leave the operator to discover it at first run.
-  # The choice still stands: the server may just need to be started afterwards.
-  if [ "${PROVIDER_KINDS[$provider_idx]}" = "provider" ] \
-    && endpoint_is_local "${PROVIDER_ENDPOINTS[$provider_idx]}" \
-    && [ -n "${PROVIDER_PING_URLS[$provider_idx]}" ] \
-    && ! probe_local_reachable "$provider_idx"; then
-    warn "$(provider_name "$provider_idx") is not ready at ${PROVIDER_ENDPOINTS[$provider_idx]}; check its server and authentication before using masc"
   fi
 
   key=$(wizard_env_key "$provider_idx")
@@ -887,7 +743,6 @@ maybe_run_wizard() {
   run_wizard "$base_path"
 }
 
-# Prompts use stderr; stdout is captured by $(prompt_provider).
 is_tty() { [ -t 2 ] && { [ -t 0 ] || ( : </dev/tty ) 2>/dev/null; }; }
 
 read_terminal_line() {

@@ -770,13 +770,16 @@ let branch_list_of_for_each_ref ~max_entries output =
     in
     take [] 0 records
 
+let branches_for_each_ref_args =
+  [ "for-each-ref"; "--sort=-committerdate"
+  ; "--format=%(HEAD)%00%(refname:lstrip=2)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:unix)%00%(contents:subject)"
+  ; "refs/heads/"
+  ]
+
 let branches_at ?(timeout_sec = inspection_timeout_sec) ~local_path ~max_entries () =
   match
     run_git_raw ~cwd:local_path ~env:read_only_git_env ~timeout_sec
-      [ "--no-optional-locks"; "for-each-ref"; "--sort=-committerdate"
-      ; "--format=%(HEAD)%00%(refname:lstrip=2)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:unix)%00%(contents:subject)"
-      ; "refs/heads/"
-      ]
+      ("--no-optional-locks" :: branches_for_each_ref_args)
   with
   | Stdlib.Error msg -> Stdlib.Error msg
   | Stdlib.Ok output -> branch_list_of_for_each_ref ~max_entries output
@@ -932,10 +935,12 @@ let worktree_list_of_porcelain ~max_entries output =
     in
     take [] 0 records
 
+let worktree_list_args = [ "worktree"; "list"; "--porcelain"; "-z" ]
+
 let worktrees_at ?(timeout_sec = inspection_timeout_sec) ~local_path ~max_entries () =
   match
     run_git_raw ~cwd:local_path ~env:read_only_git_env ~timeout_sec
-      [ "--no-optional-locks"; "worktree"; "list"; "--porcelain"; "-z" ]
+      ("--no-optional-locks" :: worktree_list_args)
   with
   | Stdlib.Error msg -> Stdlib.Error msg
   | Stdlib.Ok output -> worktree_list_of_porcelain ~max_entries output

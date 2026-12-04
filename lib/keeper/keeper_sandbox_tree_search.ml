@@ -1,5 +1,5 @@
-(* A Keeper's checkout listed and searched on the endpoint that holds it
-   (#57136). The shape follows Keeper_sandbox_tree_read: the root, the
+(* A Keeper's checkout listed, searched and asked read-only Git questions
+   on the endpoint that holds it (#57136). The shape follows Keeper_sandbox_tree_read: the root, the
    directory and every operand are positional arguments of [sh], never
    spliced into a script, refusals are exit codes the script chooses, and
    output is NUL-framed.
@@ -31,6 +31,7 @@ type refusal =
   | Git_failed
   | Repository_unreadable
   | Check_failed
+  | File_missing
 
 let exit_of_refusal = function
   | Directory_missing -> 3
@@ -44,6 +45,7 @@ let exit_of_refusal = function
   | Git_failed -> 11
   | Repository_unreadable -> 12
   | Check_failed -> 13
+  | File_missing -> 14
 ;;
 
 let refusals =
@@ -58,6 +60,7 @@ let refusals =
   ; Git_failed
   ; Repository_unreadable
   ; Check_failed
+  ; File_missing
   ]
 ;;
 
@@ -75,6 +78,7 @@ let refusal_to_string = function
   | Git_failed -> "git exited with an error"
   | Repository_unreadable -> "the checkout's .git is a link, or neither a directory nor a readable gitfile"
   | Check_failed -> "checking the files git named failed"
+  | File_missing -> "no file there"
 ;;
 
 let exit_with refusal = "exit " ^ string_of_int (exit_of_refusal refusal)
@@ -436,7 +440,88 @@ let search
     ~max_bytes
 ;;
 
+(* --- One read-only Git question --- *)
+
+type pathspec =
+  | No_path
+  | File of { name : string; must_exist : bool }
+
+type git_answer = { git_checkout : string list; git_directory : string list; git_output : string }
+
+(* [$3] the bound, [$4] [none] or [file], [$5] a file name in the
+   directory, [$6] 1 when that file must exist; Git's own arguments follow.
+   After the checkout the directory's physical path goes out too, so a
+   caller sees where a link on the way led. A file's pathspec is its path
+   below the checkout, read literally. *)
+let git_script =
+  String.concat
+    "\n"
+    [ checkout_prelude
+    ; {|printf '%s\0' "$d"|}
+    ; {|b=$3; mode=$4; f=$5; must=$6; shift 6|}
+    ; {|if [ "$mode" = file ]; then|}
+    ; {|  if [ "$must" = 1 ] && [ ! -e "$d/$f" ] && [ ! -L "$d/$f" ]; then |}
+      ^ exit_with File_missing
+      ^ {|; fi|}
+    ; {|  case "$d" in "$c") ps=$f;; *) case "$c" in /) ps=${d#/}/$f;; *) ps=${d#"$c"/}/$f;; esac;; esac|}
+    ; {|  set -- "$@" -- "$ps"|}
+    ; {|fi|}
+    ; "exec 4>&1"
+    ; {|st=$( { { { git --no-pager --literal-pathspecs -c core.fsmonitor=false "$@" 3>&- 4>&- 5>&-; echo "g$?" >&3; } 2>&1 1>&5 5>&- | { n=$(wc -c); echo "e${n##* }" >&3; }; } 5>&1 | head -c "$b" >&4; } 3>&1 )|}
+    ; read_statuses
+    ; git_ran
+    ]
+;;
+
+let git_argv ~root ~dir ~pathspec ~max_bytes args =
+  let mode, name, must =
+    match pathspec with
+    | No_path -> "none", "", "0"
+    | File { name; must_exist } -> "file", name, if must_exist then "1" else "0"
+  in
+  [ "sh"; "-c"; git_script; "sh"; root; dir; string_of_int (max 0 max_bytes); mode; name; must ]
+  @ args
+;;
+
+(* As [bounded_answer], with the directory's path between the checkout's
+   and Git's output, so the bound is measured on Git's output alone. *)
+let git_with ~(run : run) ~root ~dir ~pathspec ~max_bytes args =
+  let* code, output = run (git_argv ~root ~dir ~pathspec ~max_bytes args) in
+  let ran = code = 0 || code = exit_of_refusal Git_failed in
+  let named =
+    let* place, rest = split_place output in
+    let* directory, body = split_place rest in
+    Ok (place, directory, body)
+  in
+  match named with
+  | Ok (_, _, body) when ran && String.length body >= max_bytes ->
+    Error
+      (Keeper_sandbox_tree_read.Unreadable
+         (Printf.sprintf "git's output reached its bound of %d bytes" max_bytes))
+  | (Ok _ | Error _) when code <> 0 -> refused code
+  | Error detail -> Error (Keeper_sandbox_tree_read.Unreadable detail)
+  | Ok (place, directory, body) ->
+    (let* git_checkout = place_under ~root place in
+     let* git_directory = place_under ~root directory in
+     Ok { git_checkout; git_directory; git_output = body })
+    |> unreadable
+;;
+
+let git
+      ~config
+      ~(meta : Keeper_meta_contract.keeper_meta)
+      ~host_path
+      ~pathspec
+      ~max_bytes
+      ~timeout_sec
+      args
+  =
+  let* { Keeper_sandbox_read_backend.path; root } = confined ~config ~meta ~host_path in
+  git_with ~run:(lane_run ~config ~meta ~timeout_sec) ~root ~dir:path ~pathspec ~max_bytes args
+;;
+
 module For_testing = struct
   let files_with = files_with
   let search_with = search_with
+  let git_with = git_with
 end

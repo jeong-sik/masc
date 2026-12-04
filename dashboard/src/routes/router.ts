@@ -74,6 +74,7 @@ export const KEEPER_ENTITY_TABS = [
   'memory',
   'portrait-candle',
   'work-sandbox',
+  'files',
   'config',
   'prompt',
 ] as const
@@ -85,6 +86,7 @@ export const KEEPER_ENTITY_TAB_LABELS: Readonly<Record<KeeperEntityTab, string>>
   memory: 'Memory',
   'portrait-candle': 'Portrait & Candle',
   'work-sandbox': 'Work & Sandbox',
+  files: 'Files',
   config: 'Config',
   prompt: 'Prompt',
 })

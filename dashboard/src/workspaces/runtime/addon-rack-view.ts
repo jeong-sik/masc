@@ -152,6 +152,7 @@ export function AddonModuleFacts({ module, rack }: { readonly module: RackModule
             ${` · ${module.live ? '도는 중' : '지난 기록'} · ${worker.phase.kind} · seq ${worker.observation_seq} · ${worker.rows_count}행`}
           </dd>
         `}
+        ${module.workerHidden && html`<dt>worker</dt><dd>도는 중 · 이 세션은 기록을 읽지 못함</dd>`}
         ${module.wiring !== null && !module.wiring.ok && html`
           <dt>연결</dt><dd class="rack-reason">읽지 못함 · ${module.wiring.error}</dd>
         `}

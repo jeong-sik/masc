@@ -699,7 +699,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                   </div>
                 `}
 
-                ${(activeTab === 'memory' || activeTab === 'portrait-candle' || activeTab === 'work-sandbox' || activeTab === 'prompt') && html`
+                ${(activeTab === 'memory' || activeTab === 'portrait-candle' || activeTab === 'work-sandbox' || activeTab === 'files' || activeTab === 'prompt') && html`
                   <${OperatorFleetTabNotice}
                     keeperId=${activeKeeper.keeper_id}
                     tab=${activeTab}
@@ -733,7 +733,7 @@ interface OperatorFleetTabDetails {
   readonly secondary: { readonly label: string; readonly path: string } | null
 }
 
-function operatorFleetTabDetails(tab: 'memory' | 'portrait-candle' | 'work-sandbox' | 'prompt', keeperId: string): OperatorFleetTabDetails {
+function operatorFleetTabDetails(tab: 'memory' | 'portrait-candle' | 'work-sandbox' | 'files' | 'prompt', keeperId: string): OperatorFleetTabDetails {
   switch (tab) {
     case 'memory':
       return {
@@ -756,6 +756,13 @@ function operatorFleetTabDetails(tab: 'memory' | 'portrait-candle' | 'work-sandb
           'Operator Fleet 운영자 노트·도구 통계·샌드박스 세부 제어는 Operator Fleet에서 제공합니다. 워크스페이스 작업은 Work → Tasks에서 확인할 수 있습니다.',
         secondary: { label: 'Work → Tasks →', path: '/work/tasks' },
       }
+    case 'files':
+      return {
+        title: `Files · ${keeperId}`,
+        description:
+          'Keeper 작업 폴더 탐색(/api/v1/workspace/children·file)과 언어 서버 질문(/api/v1/lsp/question)은 Operator Fleet Keeper 대상이며 Operator Fleet에서 볼 수 있습니다.',
+        secondary: null,
+      }
     case 'prompt':
       return {
         title: `Prompt · ${keeperId}`,
@@ -768,7 +775,7 @@ function operatorFleetTabDetails(tab: 'memory' | 'portrait-candle' | 'work-sandb
 
 function OperatorFleetTabNotice(props: {
   readonly keeperId: string
-  readonly tab: 'memory' | 'portrait-candle' | 'work-sandbox' | 'prompt'
+  readonly tab: 'memory' | 'portrait-candle' | 'work-sandbox' | 'files' | 'prompt'
   readonly onBackToChat: () => void
   readonly onNavigate: (path: string) => void
   readonly onSwitchToOperatorFleet?: () => void

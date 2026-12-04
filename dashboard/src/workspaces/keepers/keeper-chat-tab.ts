@@ -3090,6 +3090,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const workedAt = lastWorked ? new Date(lastWorked.atUnix * 1000) : null
 
   const renderToolPreSection = (
+    section: 'args' | 'result',
     label: string,
     text: string,
     preKey: string,
@@ -3227,7 +3228,11 @@ function KeeperChatView(props: KeeperChatTabProps) {
                 />
               `
             : sourceView !== null
-              ? html`<${KeeperSourcePayload} keeper=${keeper.name} payload=${sourceView} />`
+              ? html`<${KeeperSourcePayload}
+                  keeper=${keeper.name}
+                  payload=${sourceView}
+                  offerOutline=${section === 'result'}
+                />`
               : raw}
       ${showPager && html`
         <div class="kp-tool-result-pager" data-testid="tool-result-pager">
@@ -3492,8 +3497,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
                 >
                   <summary class="kp-sub-summary">원본 입출력 (JSON)</summary>
                   <div class="kp-block-content">
-                    ${displayArgs && renderToolPreSection('입력 (Args)', displayArgs, `${cardKey}:args`)}
-                    ${displayResult && renderToolPreSection('결과 (Result)', displayResult, `${cardKey}:result`, {
+                    ${displayArgs && renderToolPreSection('args', '입력 (Args)', displayArgs, `${cardKey}:args`)}
+                    ${displayResult && renderToolPreSection('result', '결과 (Result)', displayResult, `${cardKey}:result`, {
                       cachedRes,
                       executionId: tb.executionId,
                     })}
@@ -3553,8 +3558,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
           <span class="kp-block-preview">${previewText}</span>
         </summary>
         <div class="kp-block-content">
-          ${displayArgs && renderToolPreSection('입력 (Args)', displayArgs, `${cardKey}:args`)}
-          ${displayResult && renderToolPreSection('결과 (Result)', displayResult, `${cardKey}:result`, {
+          ${displayArgs && renderToolPreSection('args', '입력 (Args)', displayArgs, `${cardKey}:args`)}
+          ${displayResult && renderToolPreSection('result', '결과 (Result)', displayResult, `${cardKey}:result`, {
             cachedRes,
             executionId: tb.executionId,
           })}

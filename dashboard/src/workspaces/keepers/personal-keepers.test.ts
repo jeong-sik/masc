@@ -624,7 +624,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       throw new Error(`Unexpected SU fetch in MA SU-only tab: ${url}`)
     }))
 
-    for (const tab of ['memory', 'portrait-candle', 'work-sandbox', 'config', 'prompt'] as const) {
+    for (const tab of ['memory', 'portrait-candle', 'work-sandbox', 'files', 'config', 'prompt'] as const) {
       seenUrls.length = 0
       const view = render(
         html`<${KeepersWorkspace} subroute="detail" entityId="admin-keeper" entityTab=${tab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
@@ -637,7 +637,9 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
         u.startsWith('/api/v1/keepers')
         || u.startsWith('/api/v1/config/schema')
         || u.startsWith('/api/v1/infra/sandboxes')
-        || u.startsWith('/api/v1/candle/ledger'),
+        || u.startsWith('/api/v1/candle/ledger')
+        || u.startsWith('/api/v1/workspace')
+        || u.startsWith('/api/v1/lsp'),
       )).toBe(false)
       view.unmount()
     }

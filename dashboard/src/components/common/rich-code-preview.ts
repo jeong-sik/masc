@@ -498,6 +498,7 @@ export function HighlightedCodeBlock({
   rawLang,
   firstLine = 1,
   highlightLine = null,
+  fold = true,
 }: {
   readonly source: string
   readonly rawLang: string
@@ -505,11 +506,13 @@ export function HighlightedCodeBlock({
   /** A file line to show and mark, numbered as the gutter numbers rows. A
    *  block whose rows carry no number has no line to find. */
   readonly highlightLine?: number | null
+  /** Fold a long block. A whole file opened to be read is not folded. */
+  readonly fold?: boolean
 }) {
   const normalized = useMemo(() => source.replace(/\r\n/g, '\n'), [source])
   const plainLines = useMemo(() => normalized.split('\n'), [normalized])
   const bytes = useMemo(() => codeEncoder.encode(source).length, [source])
-  const foldable = plainLines.length > CODE_FOLD_LINES || bytes > CODE_FOLD_BYTES
+  const foldable = fold && (plainLines.length > CODE_FOLD_LINES || bytes > CODE_FOLD_BYTES)
   const [expanded, setExpanded] = useState(false)
   const targetRow =
     highlightLine !== null && firstLine !== null

@@ -5,8 +5,9 @@
  *   `{ ok, data }`): the Keeper's language server, run in its sandbox, names
  *   the file's symbols with their kinds and lines.
  *
- * Asked only when the reader opens the outline: each question starts a
- * language server in the Keeper's sandbox.
+ * Asked only when the reader opens the outline, here or with the Files tab's
+ * button: each question starts a language server in the Keeper's sandbox
+ * and holds its endpoint while it runs.
  */
 
 import { html } from 'htm/preact'
@@ -161,7 +162,7 @@ export function outlineFailureText(error: ApiError): string {
   return error.message
 }
 
-function OutlinePanel(props: {
+export function OutlinePanel(props: {
   readonly observed: Observed<readonly OutlineSymbol[]>
   readonly picked: number | null
   readonly canJump: boolean
@@ -213,19 +214,23 @@ function OutlinePanel(props: {
 }
 
 /**
- * A Keeper's file text with its outline. The outline is offered for a file's
- * text, to a session the route admits; an edit or another session sees the
- * text as before. A pick marks the line in the text when the preview
- * numbers its rows.
+ * A Keeper's file text with its outline. The outline is offered for a Read
+ * result's text, to a session the route admits; a Write input, an edit or
+ * another session sees the text as before. The outline is the file as it is
+ * now, which a preview read earlier may not be: the panel says so. A pick
+ * marks the line in the text when the preview numbers its rows.
  */
 export function KeeperSourcePayload(props: {
   readonly keeper: string
   readonly payload: DecodedSourcePayload
+  /** A tool result's text; a tool's input (Write) carries text that was
+   *  not read from the file. */
+  readonly offerOutline: boolean
 }) {
   const { source } = props.payload
   const [open, setOpen] = useState(false)
   const [picked, setPicked] = useState<number | null>(null)
-  const offered = source.kind === 'file_text' && canAccessAdmin(authSession.value)
+  const offered = props.offerOutline && source.kind === 'file_text' && canAccessAdmin(authSession.value)
   const toggle = () => {
     if (!open) void loadOutline(props.keeper, source.path, 'mount')
     setOpen(!open)
@@ -253,6 +258,7 @@ export function KeeperSourcePayload(props: {
         ${view}
         ${open && html`
           <aside class="kp-outline" aria-label="파일 개요">
+            <p class="kp-outline-note" data-testid="code-outline-now">지금 파일의 개요예요. 미리보기는 그때 읽은 내용이라 줄이 다를 수 있어요.</p>
             <${OutlinePanel}
               observed=${resourceCache.observe<readonly OutlineSymbol[]>(outlineKey(props.keeper, source.path)).value}
               picked=${picked}

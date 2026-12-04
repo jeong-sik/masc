@@ -6,8 +6,8 @@
  *   32px portrait + fixed kSigil, status dot, runtime, Ctx % pill, `+ Create Keeper`)
  * - Right Active Keeper Detail:
  *   - 48px `portrait.png` Hero with Candle Brass 14% halo + lifecycle controls
- *   - 5 Entity Tabs: `Chat` (+ Opt-In Right Debug Companion `⌘.`), `Memory`,
- *     `Portrait & Candle`, `Work & Sandbox`, `Config`.
+ *   - Entity Tabs: `Chat` (+ Opt-In Right Debug Companion `⌘.`), `Memory`,
+ *     `Portrait & Candle`, `Work & Sandbox`, `Files`, `Config`, `Prompt`.
  */
 
 import { html } from 'htm/preact'
@@ -79,6 +79,9 @@ const keeperWorkSandboxTab = createPreloadableLazy<{
   readonly onNavigate: WorkspaceViewProps['onNavigate']
   readonly onInspect: WorkspaceViewProps['onInspect']
 }>(async () => (await import('./keeper-work-sandbox-tab')).KeeperWorkSandboxTab)
+const keeperFilesTab = createPreloadableLazy<{
+  readonly keeperName: string
+}>(async () => (await import('./keeper-files-tab')).KeeperFilesTab)
 const keeperConfigTab = createPreloadableLazy<{
   readonly keeperName: string
   readonly ownership?: KeeperOwnership
@@ -97,6 +100,8 @@ export function preloadKeeperEntityTab(tab: KeeperEntityTab | string): Promise<v
       return keeperPortraitCandleTab.preload()
     case 'work-sandbox':
       return keeperWorkSandboxTab.preload()
+    case 'files':
+      return keeperFilesTab.preload()
     case 'config':
       return keeperConfigTab.preload()
     case 'prompt':
@@ -636,6 +641,12 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                         ownership=${activeKeeper.ownership}
                         onNavigate=${props.onNavigate}
                         onInspect=${props.onInspect}
+                      />
+                    `}
+                    ${activeTab === 'files' && html`
+                      <${keeperFilesTab.Component}
+                        key=${`files:${epoch}:${activeKeeper.name}`}
+                        keeperName=${activeKeeper.name}
                       />
                     `}
                     ${activeTab === 'config' && html`

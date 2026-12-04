@@ -1,9 +1,13 @@
 (** Restart-scoped listener resource settings. The server reads them from
-    runtime.toml once at boot. *)
-val default_max_concurrent_streams : int
-val default_max_pending_bytes : int
-val default_initial_window_size : int
-(** The h2 library's per-stream window, 2^27 octets. *)
+    runtime.toml once at boot. A key the workspace's runtime.toml does not hold
+    is read from the runtime.toml of this masc build
+    ({!Shipped_runtime_toml}); a build whose file lacks it raises
+    {!Env_config_core.Config_error}. *)
+
+val max_concurrent_streams_toml_key : string
+val max_pending_bytes_toml_key : string
+val initial_window_size_toml_key : string
+(** The [transport] keys the three settings are read from. *)
 
 val max_settings_value : int
 (** The largest value a stream limit or window setting carries. *)

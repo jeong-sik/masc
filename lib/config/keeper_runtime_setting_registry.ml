@@ -179,6 +179,26 @@ let shipped_setting
     ~consumers ~category description
 ;;
 
+(* As [shipped_setting], for a [Toml_only] row: the process environment does
+   not feed it, so the workspace's runtime.toml and then this build's decide
+   the value. *)
+let shipped_file_setting
+    ?range
+    ?meaning
+    ?reload_class
+    ~effective
+    ~env_name
+    ~toml_key
+    ~value_kind
+    ~consumers
+    ~category
+    description
+  =
+  row ?range ?meaning ?reload_class ~effective ~env_name
+    ~exposure:(Toml_only toml_key) ~value_kind ~default:(Shipped toml_key)
+    ~consumers ~category description
+;;
+
 let default_display row =
   match row.default with
   | Shown text -> text
@@ -725,33 +745,30 @@ let all =
       ~consumers:[ "Keeper peer artifact export" ]
       ~category:Media
       "Maximum bytes a Keeper may hand to a peer as one exported artifact"
-  ; setting
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ~max:0x7fffffff ())
       ~effective:(Reader (fun () -> display_int (H2_response_limits.max_concurrent_streams ())))
       ~env_name:"MASC_H2_MAX_CONCURRENT_STREAMS"
-      ~exposure:(Toml_only "transport.h2_max_concurrent_streams")
+      ~toml_key:H2_response_limits.max_concurrent_streams_toml_key
       ~value_kind:Integer
-      ~default:(display_int H2_response_limits.default_max_concurrent_streams)
       ~consumers:["Server_bootstrap_http H2 and Auto listeners"]
       ~category:Transport
       "Maximum peer request streams per H2 connection"
-  ; setting
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ~max:max_int ())
       ~effective:(Reader (fun () -> display_int (H2_response_limits.max_pending_bytes ())))
       ~env_name:"MASC_H2_MAX_PENDING_RESPONSE_BYTES"
-      ~exposure:(Toml_only "transport.h2_max_pending_response_bytes")
+      ~toml_key:H2_response_limits.max_pending_bytes_toml_key
       ~value_kind:Integer
-      ~default:(display_int H2_response_limits.default_max_pending_bytes)
       ~consumers:["Http_h2_response_ledger listener payload admission"]
       ~category:Transport
       "Maximum retained application response payload bytes across one listener"
-  ; setting
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ~max:H2_response_limits.max_settings_value ())
       ~effective:(Reader (fun () -> display_int (H2_response_limits.initial_window_size ())))
       ~env_name:"MASC_H2_INITIAL_WINDOW_SIZE"
-      ~exposure:(Toml_only "transport.h2_initial_window_size")
+      ~toml_key:H2_response_limits.initial_window_size_toml_key
       ~value_kind:Integer
-      ~default:(display_int H2_response_limits.default_initial_window_size)
       ~consumers:["Server_bootstrap_http H2, Auto and HTTPS listeners"]
       ~category:Transport
       "Flow-control window each H2 stream starts with, in bytes"

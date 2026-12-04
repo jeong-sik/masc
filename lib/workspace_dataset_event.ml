@@ -24,10 +24,7 @@ type dataset =
   | Harness_verdicts
   | Goals
   | Runtime_config
-  | Connectors
   | Keeper_oauth_attempts of { keeper : string }
-  | Skill_activations of { keeper : string }
-  | Skill_catalog
   | Clients
   | Account_emails
   | Provider_usage
@@ -56,10 +53,7 @@ module Kind = struct
     | Harness_verdicts
     | Goals
     | Runtime_config
-    | Connectors
     | Keeper_oauth_attempts
-    | Skill_activations
-    | Skill_catalog
     | Clients
     | Account_emails
     | Provider_usage
@@ -88,10 +82,7 @@ module Kind = struct
     | Harness_verdicts -> "harness_verdicts"
     | Goals -> "goals"
     | Runtime_config -> "runtime_config"
-    | Connectors -> "connectors"
     | Keeper_oauth_attempts -> "keeper_oauth_attempts"
-    | Skill_activations -> "skill_activations"
-    | Skill_catalog -> "skill_catalog"
     | Clients -> "clients"
     | Account_emails -> "account_emails"
     | Provider_usage -> "provider_usage"
@@ -124,10 +115,7 @@ let kind = function
   | Harness_verdicts -> Kind.Harness_verdicts
   | Goals -> Kind.Goals
   | Runtime_config -> Kind.Runtime_config
-  | Connectors -> Kind.Connectors
   | Keeper_oauth_attempts _ -> Kind.Keeper_oauth_attempts
-  | Skill_activations _ -> Kind.Skill_activations
-  | Skill_catalog -> Kind.Skill_catalog
   | Clients -> Kind.Clients
   | Account_emails -> Kind.Account_emails
   | Provider_usage -> Kind.Provider_usage
@@ -254,8 +242,8 @@ let browser_observation_of_fields fields =
   Ok { scope; revision }
 
 let keeper_field = function
-  | Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests | Harness_verdicts | Goals | Runtime_config | Connectors
-  | Skill_catalog | Clients | Account_emails | Provider_usage | Provider_standing | Keeper_costs
+  | Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests | Harness_verdicts | Goals | Runtime_config
+  | Clients | Account_emails | Provider_usage | Provider_standing | Keeper_costs
   | Runtime_probe | Runtime_metrics | Lanes | World_memory | Play_seats -> []
   | Machine_live { machine } | Play_room { machine } ->
       [ "machine", `String (Machine_lane.to_wire machine) ]
@@ -263,7 +251,7 @@ let keeper_field = function
   | Browser_observation { scope; revision } ->
       browser_scope_fields scope @ [ "revision", `String revision ]
   | Memory_health { keeper }
-  | Keeper_metrics { keeper } | Keeper_oauth_attempts { keeper } | Skill_activations { keeper } ->
+  | Keeper_metrics { keeper } | Keeper_oauth_attempts { keeper } ->
     [ "keeper", `String keeper ]
   | Dashboard_observation payload ->
       Sse_event.dashboard_observation_changed_payload_to_json payload
@@ -302,12 +290,8 @@ let of_fields fields =
      | Some Kind.Harness_verdicts -> Ok Harness_verdicts
      | Some Kind.Goals -> Ok Goals
      | Some Kind.Runtime_config -> Ok Runtime_config
-     | Some Kind.Connectors -> Ok Connectors
      | Some Kind.Keeper_oauth_attempts ->
        Result.map (fun keeper -> Keeper_oauth_attempts { keeper }) (keeper_of_fields name fields)
-     | Some Kind.Skill_activations ->
-       Result.map (fun keeper -> Skill_activations { keeper }) (keeper_of_fields name fields)
-     | Some Kind.Skill_catalog -> Ok Skill_catalog
      | Some Kind.Clients -> Ok Clients
      | Some Kind.Account_emails -> Ok Account_emails
      | Some Kind.Provider_usage -> Ok Provider_usage

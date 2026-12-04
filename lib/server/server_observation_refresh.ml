@@ -10,13 +10,13 @@ let affects_trust = function
   | Keeper_tool_call _ | Keeper_approval_audit _ -> true
   | Telemetry_gap { source = Some Execution_receipt; _ } -> true
   | Store (Runtime_config | Tools) -> true
-  | Dataset (Runtime_config | Connectors | Runtime_probe | Provider_standing
+  | Dataset (Runtime_config | Runtime_probe | Provider_standing
       | Runtime_metrics) -> true
   | Keeper { change =
       (Turn_preview | Chat | Native_tasks | Child_content | Memory_journal | Async_requests | Asks); _ }
   | Store (Schedule | Pending_confirms | Goals | Skill_catalog | Lane_addon_exports)
   | Dataset (Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests | Harness_verdicts | Goals
-      | Keeper_metrics _ | Skill_activations _ | Skill_catalog | Clients
+      | Keeper_metrics _ | Clients
       | Account_emails | Provider_usage | Keeper_costs
       | Lanes | Machine_live _ | Play_room _ | Lane_addons _
       | Browser_observation _ | Keeper_oauth_attempts _ | Memory_health _
@@ -35,13 +35,13 @@ let affects_execution input =
   | Every_keeper_row | Execution_invalidated | Board | Board_attention _ | Chat_operation _
   | Keeper {change = (Turn_preview | Chat | Native_tasks | Child_content | Asks); _}
   | Store (Schedule | Pending_confirms | Goals | Skill_catalog | Lane_addon_exports)
-  | Dataset (Clients | Goals | Skill_catalog | Keeper_metrics _
-      | Skill_activations _ | Keeper_costs | Verification_requests) -> true
+  | Dataset (Clients | Goals | Keeper_metrics _
+      | Keeper_costs | Verification_requests) -> true
   | Keeper {change = (Phase _ | Composite | Row | Turn | Tool_approval_waits
       | Tool_approval_mode | Event_queue | Waiting_inventory _); _}
   | Gate _ | Connector _ | Keeper_tool_call _ | Keeper_approval_audit _
   | Store (Runtime_config | Tools)
-  | Dataset (Runtime_config | Connectors | Runtime_probe | Provider_standing | Runtime_metrics)
+  | Dataset (Runtime_config | Runtime_probe | Provider_standing | Runtime_metrics)
   | Telemetry_gap {source = Some Execution_receipt; _} -> true
   | Keeper {change = (Memory_journal | Async_requests); _}
   | Dataset (Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Harness_verdicts | Account_emails | Provider_usage

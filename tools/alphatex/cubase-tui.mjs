@@ -27,7 +27,7 @@ export async function viewCubaseProject(path, { projectRoot, signal, embedded = 
   let finish
   const done = new Promise(resolve => { finish = resolve })
   const body = [
-    ...info.tracks.map((track, index) => [[String(index + 1).padStart(2) + '  ', [muted]], [track.name || track.kind, [bold]], [track.name ? '   ' + track.kind : '', [accent]]]),
+    ...info.tracks.map((track, index) => [[String(index + 1).padStart(2) + '  ' + '  '.repeat(track.depth), [muted]], [track.name || track.kind, [bold]], [track.name ? '   ' + track.kind : '', [accent]]]),
     ...info.sections.map(section => '· ' + section),
   ]
   function draw() {

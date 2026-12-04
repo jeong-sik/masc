@@ -1137,14 +1137,22 @@ export function mountStudio(host, bridge) {
         }),
       )
     }
-    list(
-      ui.cprTracks,
-      doc.tracks.length
-        ? doc.tracks.map((t) =>
-            t.name && t.kind && t.name !== t.kind ? t.name + ' · ' + t.kind : t.name || t.kind,
-          )
-        : ['확인된 트랙 없음'],
-    )
+    // Folder contents sit one step further in, as in the Cubase track list.
+    function track(t) {
+      const li = document.createElement('li')
+      li.style.setProperty('--depth', t.depth)
+      const name = document.createElement('span')
+      name.textContent = t.name || t.kind
+      li.append(name)
+      if (t.name && t.name !== t.kind) {
+        const kind = document.createElement('small')
+        kind.textContent = t.kind
+        li.append(kind)
+      }
+      return li
+    }
+    if (doc.tracks.length) ui.cprTracks.replaceChildren(...doc.tracks.map(track))
+    else list(ui.cprTracks, ['확인된 트랙 없음'])
     list(ui.cprSections, doc.sections.length ? doc.sections : ['확인된 섹션 없음'])
     ui.cprTracks.toggleAttribute('data-has-tracks', doc.tracks.length > 0)
     ui.cprCoverage.hidden = doc.trackListComplete

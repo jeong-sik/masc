@@ -81,9 +81,8 @@ let read_and_written_back member () =
            ; redirect_uri = "https://masc.example/auth/callback"
            ; client_secret_env = "MASC_CLIENT_SECRET"
            });
-    (* [save_auth_config] writes the record back, so a rewrite such as
-       [masc auth enable] keeps the client. *)
-    (match decode (D.auth_config_to_yojson { cfg with D.require_token = false }) with
+    (* The encoder writes the client back as it was read. *)
+    (match decode (D.auth_config_to_yojson cfg) with
      | Error message -> Alcotest.fail message
      | Ok back -> Alcotest.(check bool) "kept by a rewrite" true (member.read back = member.read cfg))
 ;;

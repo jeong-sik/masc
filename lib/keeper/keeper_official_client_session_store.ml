@@ -304,8 +304,7 @@ let tool_surface_sha256 ?account_home ?account_revision ~native_posture tools =
   |> Agent_core_sha256.to_hex
 ;;
 
-(* Shared with [Types_auth.is_sha256_hex] and the capability heads rather
-   than decided again here. *)
+(* Shared with the capability heads rather than decided again here. *)
 let valid_sha256 = String_util.is_lowercase_sha256_hex
 ;;
 

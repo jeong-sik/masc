@@ -91,15 +91,13 @@ type agent_credential = {
 
 (** {1 Auth configuration} *)
 
-(** The account model an installation runs in.
-    Every workspace runs in [Multi_account] mode; {!Authz_boot_mode} compares
-    any [account_mode] field in [config.json] with the authorization log and
-    external store before a server boots. *)
+(** The account model an installation runs in, as health answers report it.
+    Every workspace runs in [Multi_account] mode. *)
 type account_mode =
   | Multi_account
 [@@deriving show]
 
-(** The spelling on disk: ["Multi_account"]. *)
+(** The spelling in health answers: ["Multi_account"]. *)
 val account_mode_label : account_mode -> string
 
 (** Exactly the JSON string ["Multi_account"]. Any other value, [null],
@@ -109,9 +107,8 @@ val account_mode_of_json : Yojson.Safe.t -> account_mode option
 (** A client that a multi-account installation registered at a login provider
     (plans C2a-5 and C2b-3). Only the multi-account login reads it.
 
-    The secret is not in the file. [save_auth_config] rewrites the file and
-    backups copy it, so [client_secret_env] names the environment variable
-    that holds the secret. *)
+    The secret is not in the file: backups copy it, so [client_secret_env]
+    names the environment variable that holds the secret. *)
 type login_client = {
   client_id : string;
   redirect_uri : string;  (** Where the provider sends the browser back. *)
@@ -122,13 +119,6 @@ type login_client = {
 [@@deriving show]
 
 type auth_config = {
-  enabled : bool;
-  workspace_secret_hash : string option;  [@default None]
-  require_token : bool;  [@default true]
-  token_expiry_hours : int;  [@default 24]
-  account_mode : account_mode option;  [@default None]
-      (** [None] when the file has no [account_mode] member. The encoder writes
-          the member only for [Some], so a file without it stays without it. *)
   google : login_client option;  [@default None]
       (** The Google client. [None] when the file has no [google] member, which the encoder also
           writes only for [Some]. A member is an object with exactly the three
@@ -138,25 +128,20 @@ type auth_config = {
           [github]. *)
 }
 [@@deriving show]
+(** [config.json]: the login clients of the installation, and nothing else. *)
 
 val min_token_expiry_hours : int
 val max_token_expiry_hours : int
-(** The window a bearer credential may be issued for, in hours: an hour at the
-    shortest, a year at the longest. Shared by the config decoder and by callers
-    that name their own window instead of taking the config's, so the two cannot
-    disagree about what the credential store will accept. *)
+(** The window a Play invite credential may be issued for, in hours: an hour
+    at the shortest, a year at the longest. *)
 
 val default_auth_config : auth_config
-(** [enabled = true; workspace_secret_hash = None; require_token = true;
-       token_expiry_hours = 24; account_mode = None; google = None;
-       github = None]. Decoding accepts a workspace hash only as 64
-    lowercase hexadecimal characters and an expiry only in [1..8760]. *)
+(** [google = None; github = None]: the file is absent. *)
 
 val auth_config_to_yojson : auth_config -> Yojson.Safe.t
 val auth_config_of_yojson : Yojson.Safe.t -> (auth_config, string) result
-(** Decodes the exact auth configuration object. Missing optional fields use
-    {!default_auth_config}; present invalid, unknown, or duplicate fields are
-    rejected. *)
+(** Decodes the exact auth configuration object. A missing member is [None];
+    a present invalid, unknown or duplicate member is rejected. *)
 
 (** {1 Permission matrix} *)
 

@@ -48,14 +48,18 @@ import {
   OPERATOR_ACCOUNTS_ADMIN_ONLY,
 } from '../runtime/operator-accounts-read'
 import {
+  ATTENTION_PREVIEW_ROWS,
+  AttentionClock,
+  attentionRowsHidden,
+  attentionRowsShown,
+} from './pulse-attention-clock'
+import {
   buildAttentionQueue,
   buildCompanyFleetGroups,
   buildPulseKpis,
   buildTeamHandoffPulse,
-  formatApprovalExpiry,
   formatCompactCount,
   formatMilliCandle,
-  formatRelativeAge,
   isKeeperActive,
   isKeeperFailing,
   isKeeperPathResting,
@@ -237,6 +241,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   }
   const [observedAtSec, setObservedAtSec] = useState<number>(() => Math.floor(Date.now() / 1000))
   const [openSparklines, setOpenSparklines] = useState<ReadonlySet<string | null | undefined>>(() => new Set())
+  const [attentionExpanded, setAttentionExpanded] = useState(false)
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -316,9 +321,8 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
         approvals: bundle.approvals.kind === 'value' ? bundle.approvals.data : [],
         asks: bundle.asks.kind === 'value' ? bundle.asks.data : [],
         keepers: keepersList,
-        nowSec,
       }),
-    [bundle.approvals, bundle.asks, keepersList, nowSec],
+    [bundle.approvals, bundle.asks, keepersList],
   )
 
   const fleetGroups = useMemo(
@@ -799,7 +803,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                       : html`<div class="pulse-empty">도구 승인·Keeper 질문·Keeper 오류 없음. Goal 완료 확인과 채널 Gate는 포함하지 않습니다.</div>`)
                 : html`
                   <div class="pulse-attn-list">
-                    ${attentionItems.slice(0, 10).map((item) => html`
+                    ${attentionRowsShown(attentionItems, attentionExpanded).map((item) => html`
                       <div key=${item.id} class="pulse-attn-row" data-sev=${item.severity}>
                         <div class="pulse-attn-main">
                           <span class="pulse-attn-title" title=${item.title}>
@@ -808,12 +812,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                           <span class="pulse-attn-detail" title=${`${item.keeper} · ${item.detail}`}>${item.keeper} · ${item.detail}</span>
                         </div>
                         <div class="pulse-attn-actions">
-                          <span class="pulse-pill">${formatRelativeAge(item.ageSec)}</span>
-                          ${item.expiresInSec !== null && html`
-                            <span class="pulse-pill" data-tone=${item.expiresInSec > 0 ? 'warn' : 'bad'}>
-                              ${formatApprovalExpiry(item.expiresInSec)}
-                            </span>
-                          `}
+                          <${AttentionClock} item=${item} />
                           <button
                             type="button"
                             class="btn-ghost"
@@ -850,6 +849,19 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                       </div>
                     `)}
                   </div>
+                  ${attentionRowsHidden(attentionItems.length) > 0 && html`
+                    <button
+                      type="button"
+                      class="btn-ghost"
+                      data-testid="pulse-attn-more"
+                      aria-expanded=${attentionExpanded}
+                      onClick=${() => setAttentionExpanded((open) => !open)}
+                    >
+                      ${attentionExpanded
+                        ? `급한 ${ATTENTION_PREVIEW_ROWS}건만 보기`
+                        : `외 ${attentionRowsHidden(attentionItems.length)}건 모두 보기`}
+                    </button>
+                  `}
                 `}
           </section>
 

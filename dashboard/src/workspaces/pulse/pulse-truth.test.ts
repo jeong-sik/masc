@@ -231,10 +231,10 @@ describe('tool approvals', () => {
       approvals: [{ approval_id: 'ap', keeper: 'k', tool_call_id: 'tc', tool: 'bash', question: 'Run?', because: 'writes outside sandbox', asked_at: NOW - 30, timeout_sec: 300 }],
       asks: [],
       keepers: [],
-      nowSec: NOW,
     })
     expect(item!.detail).toContain('writes outside sandbox')
-    expect(item!.expiresInSec).toBe(270)
+    expect(item!.sinceSec).toBe(NOW - 30)
+    expect(item!.expiresAtSec).toBe(NOW + 270)
     expect(formatApprovalExpiry(-5)).toBe('만료 시각 지남')
   })
 
@@ -243,9 +243,8 @@ describe('tool approvals', () => {
       approvals: [{ approval_id: 'ap', keeper: 'k', tool_call_id: 'tc', tool: 'bash', question: 'Run?', because: null, asked_at: NOW - 30, timeout_sec: null }],
       asks: [],
       keepers: [],
-      nowSec: NOW,
     })
-    expect(item!.expiresInSec).toBeNull()
+    expect(item!.expiresAtSec).toBeNull()
     expect(item!.detail).toBe('Run?')
   })
 })

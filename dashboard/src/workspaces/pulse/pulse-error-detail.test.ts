@@ -53,7 +53,7 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
     }
     const keepers = decodePulseKeepers(gate)
     expect(keepers[0]?.runtime_lane_failures).toHaveLength(1)
-    expect(buildAttentionQueue({ approvals: [], asks: [], keepers, nowSec: 1_700_000_100 })).toEqual([])
+    expect(buildAttentionQueue({ approvals: [], asks: [], keepers })).toEqual([])
     const roster = decodeKeeperRoster(gate)
     expect(roster[0]?.runtime_lane_failures).toHaveLength(1)
     expect(needsRosterAttention(roster[0]!)).toBe(false)
@@ -141,8 +141,7 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
     expect(cancelled.runtime_blocker_summary).toBe('Current turn was cancelled by explicit operator request.')
 
     // buildAttentionQueue must surface both via typed presence (no prose heuristic)
-    const now = 1_700_000_100
-    const queue = buildAttentionQueue({ approvals: [], asks: [], keepers: rows, nowSec: now })
+    const queue = buildAttentionQueue({ approvals: [], asks: [], keepers: rows })
     const names = queue.map((q) => q.keeper)
     expect(names).toContain('e-masc-the-leader')
     expect(names).toContain('code-reviewer-father')

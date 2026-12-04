@@ -282,9 +282,11 @@ export interface PulseAttentionItem {
   readonly keeper: string
   readonly title: string
   readonly detail: string
-  readonly ageSec: number | null
-  /** Seconds until the wait times out (negative once past); `null` when unknown. */
-  readonly expiresInSec: number | null
+  /** When the row began to wait or to fail, in unix seconds; `null` when unknown.
+   *  The instant and not an age: an age is true only at the moment it is computed. */
+  readonly sinceSec: number | null
+  /** When the wait times out, in unix seconds; `null` when unknown. */
+  readonly expiresAtSec: number | null
   readonly route: string
   readonly raw: unknown
 }

@@ -17,6 +17,7 @@ type browser_observation = { scope : browser_scope; revision : string }
 type dataset =
   | Repositories
   | Candle_ledger
+  | Candle_shop_receipts
   | Backlog
   | Verification_requests
   | Keeper_metrics of { keeper : string }
@@ -48,6 +49,7 @@ module Kind = struct
   type t =
     | Repositories
     | Candle_ledger
+    | Candle_shop_receipts
     | Backlog
     | Verification_requests
     | Keeper_metrics
@@ -79,6 +81,7 @@ module Kind = struct
   let to_wire = function
     | Repositories -> "repositories"
     | Candle_ledger -> "candle_ledger"
+    | Candle_shop_receipts -> "candle_shop_receipts"
     | Backlog -> "backlog"
     | Verification_requests -> "verification_requests"
     | Keeper_metrics -> "keeper_metrics"
@@ -114,6 +117,7 @@ end
 let kind = function
   | Repositories -> Kind.Repositories
   | Candle_ledger -> Kind.Candle_ledger
+  | Candle_shop_receipts -> Kind.Candle_shop_receipts
   | Backlog -> Kind.Backlog
   | Verification_requests -> Kind.Verification_requests
   | Keeper_metrics _ -> Kind.Keeper_metrics
@@ -250,7 +254,7 @@ let browser_observation_of_fields fields =
   Ok { scope; revision }
 
 let keeper_field = function
-  | Repositories | Candle_ledger | Backlog | Verification_requests | Harness_verdicts | Goals | Runtime_config | Connectors
+  | Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests | Harness_verdicts | Goals | Runtime_config | Connectors
   | Skill_catalog | Clients | Account_emails | Provider_usage | Provider_standing | Keeper_costs
   | Runtime_probe | Runtime_metrics | Lanes | World_memory | Play_seats -> []
   | Machine_live { machine } | Play_room { machine } ->
@@ -290,6 +294,7 @@ let of_fields fields =
      | None -> Error (event_type ^ " names an unknown dataset " ^ name)
      | Some Kind.Repositories -> Ok Repositories
      | Some Kind.Candle_ledger -> Ok Candle_ledger
+     | Some Kind.Candle_shop_receipts -> Ok Candle_shop_receipts
      | Some Kind.Backlog -> Ok Backlog
      | Some Kind.Verification_requests -> Ok Verification_requests
      | Some Kind.Keeper_metrics ->

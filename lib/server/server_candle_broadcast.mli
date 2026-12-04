@@ -9,3 +9,6 @@
 val announce : Candle_event.t list -> unit
 
 val install : unit -> unit
+
+val start_shop_receipts : sw:Eio.Switch.t -> base_path:string -> unit
+(** Publish a buyer-free dataset change when receipt pages or their availability change. *)

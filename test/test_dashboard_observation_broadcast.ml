@@ -27,7 +27,7 @@ let observation (event : Sse.external_event) =
   | `Assoc fields ->
       (match Workspace_dataset_event.of_fields fields with
        | Ok (Dashboard_observation payload) -> Some payload
-       | Ok (Repositories | Candle_ledger | Backlog | Verification_requests | Harness_verdicts | Goals
+       | Ok (Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests | Harness_verdicts | Goals
            | Runtime_config | Connectors | Keeper_metrics _ | Skill_activations _
            | Skill_catalog | Clients | Account_emails | Provider_usage | Provider_standing
            | Keeper_costs | Runtime_probe | Runtime_metrics | Lanes

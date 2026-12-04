@@ -52,6 +52,27 @@ val recover_at_start : base_path:string -> (view, read_error) result
     append that never finished, is cut back to the last full row and the cut is
     fsynced, so appends can follow. *)
 
+(** An incremental read position for a derived ledger view. Its position
+    covers validated rows and can include the opening bytes of the next row. *)
+type reader
+
+val reader : reader
+
+type read_chunk =
+  | More of reader * (int * Candle_event.t) list
+  | At_tip of reader * (int * Candle_event.t) list
+  | Source_changed
+
+val reader_matches_file : base_path:string -> reader -> (bool, read_error) result
+(** Check the append-only source identity and length against this reader.
+    No ledger bytes are read and the writer lock is not acquired. Only
+    {!read_chunk} can validate and publish additional rows. *)
+
+val read_chunk : base_path:string -> reader -> (read_chunk, read_error) result
+(** Validate a bounded committed byte chunk in file order and return complete
+    rows with their 1-based ledger position. Replacement requires starting
+    from {!reader}; a rejected row fails the projection. *)
+
 type 'error update_error =
   | Read_failed of read_error
   | Refused of 'error  (** The caller's [decide] returned [Error]. Nothing was written. *)

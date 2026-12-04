@@ -960,6 +960,99 @@ let file_state file =
 (* The presence check looks at the file system entry only. A GET leaves the
    metadata file as it was, and a file that does not even decode still counts
    as a Keeper rather than being repaired or quarantined. *)
+let test_shop_receipt_history () =
+  let module E = Candle_event in
+  with_router (fun ~config ~fx router ->
+    let base_path = config.Workspace.base_path in
+    let other = "receipt-shopper" in
+    Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+      ~keeper_id:"shopper" ~engine_name:other;
+    let crown = Option.get (Keeper_portrait_item.of_id "crown") in
+    let lantern = Option.get (Keeper_portrait_item.of_id "lantern") in
+    let at = require_ok Fun.id (Candle_time.of_rfc3339 "2026-10-01T12:00:00Z") in
+    let purchase keeper item amount_milli =
+      E.Purchased { keeper; item; amount_milli; equipped = true } in
+    let append bodies =
+      let events = List.map (fun body -> { E.at; body }) bodies in
+      require_ok (Candle_ledger.update_error_to_string Fun.id)
+        (Candle_ledger.update ~base_path (fun _ -> Ok (events, ()))) in
+    let receipt_path name = "/api/v1/keepers/" ^ name ^ "/shop-receipts" in
+    let operator = Masc_test_rbac_fixture.admin_headers fx in
+    let person = Masc_test_rbac_fixture.worker_headers fx in
+    let receipt_page ?before headers name =
+      let query =
+        match before with
+        | None -> receipt_path name
+        | Some seq -> receipt_path name ^ "?before_seq=" ^ string_of_int seq
+      in
+      let response = Candle_shop_receipts.For_testing.with_refreshed ~base_path
+          (fun () -> get ~router ~headers query) in
+      check int "authorized historical read" 200 response.status;
+      check string "private receipt cache policy" "no-store" (header response "cache-control");
+      let open Yojson.Safe.Util in
+      let payload = Yojson.Safe.from_string response.body in
+      check string "buyer" name (payload |> member "keeper" |> to_string);
+      payload in
+    let receipts headers name =
+      Yojson.Safe.Util.(receipt_page headers name |> member "receipts" |> to_list) in
+    let cold = get ~router ~headers:operator (receipt_path keeper) in
+    check int "cold projection is unavailable" 503 cold.status;
+    check string "cold cannot look like an empty history" "candle_receipts_rebuilding"
+      Yojson.Safe.Util.(Yojson.Safe.from_string cold.body |> member "error" |> to_string);
+    check bool "no ledger means no purchases" true (receipts operator keeper = []);
+    Candle_shop_receipts.For_testing.with_refreshed ~base_path (fun () ->
+      append ([ E.Half_life_set Candle_decay.Off
+              ; E.Granted { keeper; amount_milli = 100; reason = "receipt fixture" }
+              ; purchase keeper crown 10
+              ; E.Gifted_item { from_keeper = keeper; to_keeper = other; item = crown }
+              ; purchase keeper crown 7
+              ; E.Equipped { keeper; slot = Keeper_portrait_item.Head; choice = E.Item crown }
+              ; purchase other lantern 0 ]
+              @ List.init 501 (fun _ -> E.Half_life_set Candle_decay.Off));
+      (* A writer may have committed without this reader's append observer. *)
+      let stale = get ~router ~headers:operator (receipt_path keeper) in
+      check int "new ledger rows make the old empty projection stale" 503 stale.status;
+      check string "a stale projection signals catch-up" "candle_receipts_rebuilding"
+        Yojson.Safe.Util.(Yojson.Safe.from_string stale.body |> member "error" |> to_string));
+    let row seq item amount =
+      `Assoc ["seq", `Int seq; "at", Candle_time.to_yojson at; "item", `String item;
+               "amount_milli", `String amount] in
+    check bool "same-second repurchase keeps each debit beyond the recent history window" true
+      (receipts operator keeper = [ row 5 "crown" "7"; row 3 "crown" "10" ]);
+    check bool "free purchase is a receipt; receiving a gift is not" true
+      (receipts person other = [ row 7 "lantern" "0" ]);
+    check int "operator cannot read private person's purchases" 403
+      (get ~router ~headers:operator (receipt_path other)).status;
+    check int "person cannot read operator's purchases" 403
+      (get ~router ~headers:person (receipt_path keeper)).status;
+    check int "precondition rejects another workspace" 409
+      (get ~router ~headers:operator
+         (receipt_path keeper ^ "?expected_base_path=/elsewhere&expected_masc_root=/elsewhere/.masc")).status;
+    append
+      (List.init 45 (fun i ->
+         [ E.Gifted_item { from_keeper = keeper; to_keeper = "gift-" ^ string_of_int i; item = crown }
+         ; purchase keeper crown 0 ])
+       |> List.concat);
+    let open Yojson.Safe.Util in
+    let purchase_rows page = page |> member "receipts" |> to_list in
+    let seq row = row |> member "seq" |> to_int in
+    let first = receipt_page operator keeper in
+    let cursor = first |> member "next_before_seq" |> to_int in
+    let second = receipt_page ~before:cursor operator keeper in
+    check int "first page is bounded" 40 (List.length (purchase_rows first));
+    check (list int) "the exclusive cursor returns the seven older purchases"
+      [518; 516; 514; 512; 510; 5; 3] (List.map seq (purchase_rows second));
+    check bool "last page has no cursor" true (second |> member "next_before_seq" = `Null);
+    check int "invalid cursor is refused before a ledger read" 400
+      (get ~router ~headers:operator (receipt_path keeper ^ "?before_seq=0")).status;
+    check int "ambiguous continuation is refused" 400
+      (get ~router ~headers:operator (receipt_path keeper ^ "?before_seq=9&before_seq=7")).status;
+    append [ purchase keeper crown 1 ];
+    check int "impossible duplicate ownership is not a receipt" 503
+      (Candle_shop_receipts.For_testing.with_refreshed ~base_path
+         (fun () -> get ~router ~headers:operator (receipt_path keeper))).status)
+;;
+
 let test_router_leaves_keeper_metadata_untouched () =
   with_router (fun ~config ~fx router ->
     let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
@@ -1220,6 +1313,20 @@ beanie = %d
       (dashboard_portrait () = Keeper_portrait_equipment.Ready starting);
     ignore (require_ok Candle_shop.error_to_string
       (Candle_shop.purchase ~now:(fun () -> 1790640000.) ~base_path ~keeper:owner ~item));
+    let receipts_path = "/api/v1/keepers/" ^ keeper ^ "/shop-receipts" in
+    let fetch_receipts () =
+      Candle_shop_receipts.For_testing.with_refreshed ~base_path
+        (fun () -> get ~router ~headers:operator receipts_path)
+    in
+    let first_receipts = fetch_receipts () in
+    check int "bought receipt available" 200 first_receipts.status;
+    check bool "exactly one charge in confirmed history" true
+      (Yojson.Safe.Util.(Yojson.Safe.from_string first_receipts.body |> member "receipts" |> to_list)
+       |> List.length = 1);
+    check bool "a repeated purchase is refused" true
+      (Result.is_error (Candle_shop.purchase ~now:(fun () -> 1790640000.) ~base_path ~keeper:owner ~item));
+    check string "failed retry leaves receipt bytes unchanged" first_receipts.body
+      (fetch_receipts ()).body;
     check string "purchase alone does not equip" before.body (get ~router ~headers:reader (path ~size:"160" keeper)).body;
     (let purchased_json = item_account (get ~router ~headers:operator (item_path keeper)) in
      let open Yojson.Safe.Util in
@@ -1395,6 +1502,7 @@ let () =
           test_gate_fresh_roster_bypasses_cache_with_auth_and_workspace
       ; test_case "joined gift window receipts and access" `Quick test_gift_windows
       ; test_case "strict auth needs a read token" `Quick test_router_strict_auth_needs_a_read_token
+      ; test_case "historical shop receipts remain scoped to committed purchases" `Quick test_shop_receipt_history
       ; test_case "GET leaves keeper metadata untouched" `Quick test_router_leaves_keeper_metadata_untouched
       ; test_case "directives bind full workspace before effects" `Quick test_directives_bind_full_workspace_before_effects ]
     (* The shared-ledger fixture case runs once under "router-ledger-export"; do not duplicate it here. *)

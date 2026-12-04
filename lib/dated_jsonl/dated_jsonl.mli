@@ -308,6 +308,11 @@ val find_latest_entry_result :
     match. Malformed rows are delivered to the callback. Missing stores return
     [Ok None]; layout and I/O failures remain explicit. *)
 
+val find_latest_entry_on_day_result :
+  t -> ts:float -> (recent_entry -> 'a option) -> ('a option, read_error) result
+(** Read the unrotated day file used by {!append_at}, checking the store and
+    month directories before opening the file. *)
+
 (** {1 Facts kept in memory}
 
     A fact is one value read from a store's files that this module also keeps

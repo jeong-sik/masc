@@ -64,15 +64,15 @@ let selected_native ~browser client ~account_home =
     let* () = directory ~private_:false (Unix.realpath account_home) in
     Ok { login = Native {client; account_home}; browser })
 
-let login_of ~runtime_root ~account_id ~client ~existing =
+let login_of ~account_request ~runtime_root ~account_id ~client ~existing =
   match client with
   | Codex -> native_home ~runtime_root ~account_id ~client:Codex_home existing
   | Claude -> native_home ~runtime_root ~account_id ~client:Claude_home existing
   | Antigravity ->
-    (* The login home holds a copy of a credential of the
-       host, and a multi-account process shares no account of its host (plan D3b). *)
+    (* The login home holds a copy of a credential of the host, which the
+       access shares only with the operator (plan D3b). *)
     let* host =
-      Runtime_account_access.authorize_host Runtime_account_access.Antigravity
+      Runtime_account_access.authorize_host_for account_request Runtime_account_access.Antigravity
       |> Result.map_error Runtime_account_access.refusal_to_string
     in
     let* home, timeout_s = match existing with
@@ -93,7 +93,7 @@ let login_of ~runtime_root ~account_id ~client ~existing =
   | Mistral_vibe ->
     let driver = Runtime_acp_client.Mistral_vibe in
     let* host =
-      Runtime_account_access.authorize_host (Runtime_account_access.Acp_client driver)
+      Runtime_account_access.authorize_host_for account_request (Runtime_account_access.Acp_client driver)
       |> Result.map_error Runtime_account_access.refusal_to_string
     in
     (match existing with
@@ -103,7 +103,7 @@ let login_of ~runtime_root ~account_id ~client ~existing =
   | Kimi_code ->
     let driver = Runtime_acp_client.Kimi_code in
     let* host =
-      Runtime_account_access.authorize_host (Runtime_account_access.Acp_client driver)
+      Runtime_account_access.authorize_host_for account_request (Runtime_account_access.Acp_client driver)
       |> Result.map_error Runtime_account_access.refusal_to_string
     in
     (match existing with
@@ -113,7 +113,7 @@ let login_of ~runtime_root ~account_id ~client ~existing =
   | Antigravity_acp ->
     let driver = Runtime_acp_client.Antigravity in
     let* host =
-      Runtime_account_access.authorize_host (Runtime_account_access.Acp_client driver)
+      Runtime_account_access.authorize_host_for account_request (Runtime_account_access.Acp_client driver)
       |> Result.map_error Runtime_account_access.refusal_to_string
     in
     (match existing with
@@ -121,9 +121,9 @@ let login_of ~runtime_root ~account_id ~client ~existing =
      | Some (Runtime_setup_accounts.Native_home _ | Runtime_setup_accounts.Antigravity_account _) ->
        Error "The selected account belongs to another client transport.")
 
-let prepare ~browser ~runtime_root ~account_id ~client ~existing =
+let prepare ~account_request ~browser ~runtime_root ~account_id ~client ~existing =
   Result.map (fun login -> { login; browser })
-    (login_of ~runtime_root ~account_id ~client ~existing)
+    (login_of ~account_request ~runtime_root ~account_id ~client ~existing)
 
 let home_dir t = match t.login with
   | Native {account_home; _} -> account_home

@@ -19,7 +19,9 @@ let host ~base_path =
       ~config_dir:(Env_config_core.masc_config_dir_opt ())
     |> Result.map_error (fun (first, rest) -> String.concat "; " (first :: rest))
   in
-  Runtime_account_access.authorize_host Runtime_account_access.Antigravity
+  Runtime_account_access.authorize_host_for
+    Runtime_account_access.Operator_call
+    Runtime_account_access.Antigravity
   |> Result.map_error Runtime_account_access.refusal_to_string
 
 let sign_in ~cli_path home =

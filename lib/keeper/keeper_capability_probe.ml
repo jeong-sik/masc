@@ -655,10 +655,14 @@ let probe_antigravity_invocation ~sw ~net ~secure_random ~mgr ~clock ~fs ~base_p
              (* The probe runs in the HOME's own empty folder. [base_path] would
                 make every Keeper's account files under [.masc] its workspace,
                 which agy reads without a rule. *)
-             (* The probe starts the client on a
-                credential of the host, which a multi-account process shares
-                with no person (plan D3b). *)
-             (match Runtime_account_access.authorize_host Runtime_account_access.Antigravity with
+             (* The probe starts the client on a credential of the host. It is
+                a call of the operator, as the other probes of this module
+                are. *)
+             (match
+                Runtime_account_access.authorize_host_for
+                  Runtime_account_access.Operator_call
+                  Runtime_account_access.Antigravity
+              with
               | Error refusal ->
                 Error (Account_not_authorized (Runtime_account_access.refusal_to_string refusal))
               | Ok host ->

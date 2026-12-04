@@ -340,13 +340,14 @@ let home_of ~base_path (who : someone) =
 (* The home a login of the person makes for a new account: the runtime root
    under their namespace, as the connect route makes it, and the home under it
    from the spelling of the layout ({!Runtime_setup_login_client.prepare}). *)
-let login_home ~base_path ~namespace ~account_id ~client =
+let login_home ~account_request ~base_path ~namespace ~account_id ~client =
   let runtime_root = Layout.person_runtime_root ~base_path ~namespace in
   let private_dir path = try Unix.mkdir path 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> () in
   private_dir (Filename.dirname runtime_root);
   private_dir runtime_root;
   match
-    Runtime_setup_login_client.prepare ~browser:Runtime_setup_login_client.host_browser
+    Runtime_setup_login_client.prepare ~account_request
+      ~browser:Runtime_setup_login_client.host_browser
       ~runtime_root ~account_id ~client ~existing:None
   with
   | Ok (_ : Runtime_setup_login_client.t) -> ()
@@ -409,7 +410,10 @@ let runtime_on zone ~name ~user_id ~account ~model =
 let join zone ~base_path ~name ~hex ~integration ~client ~model =
   let user_id, namespace = admit zone ~name ~hex in
   let account = get (Provider_account_id.of_string (String.make 64 hex)) in
-  login_home ~base_path ~namespace ~account_id:(Provider_account_id.to_string account) ~client;
+  login_home
+    ~account_request:
+      (Runtime_account_access.Own_account { user_id; provider_account_id = account })
+    ~base_path ~namespace ~account_id:(Provider_account_id.to_string account) ~client;
   (match
      Authz_provider_account.link
        zone

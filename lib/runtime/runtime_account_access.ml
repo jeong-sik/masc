@@ -866,15 +866,6 @@ type host_refusal =
   | Host_unpublished
   | Host_not_shared
 
-(* Request-blind fallback: fails closed in Multi_account so context-free
-   callers cannot spend operator host credentials on behalf of a person. *)
-let host_access () =
-  match Atomic.get state with
-  | Unpublished -> Error Host_unpublished
-  | Published (Host_tool _) | Test_operator _ -> Ok Shared_by_host
-  | Published (Multi_account { zone = _; base_path = _; now = _ }) -> Error Host_not_shared
-;;
-
 let host_access_for request =
   match Atomic.get state with
   | Unpublished -> Error Host_unpublished
@@ -934,9 +925,10 @@ let authorize_host_for request client =
 
 let keeper_tool_request ~keeper_name = Operator_keeper_turn { keeper_name; runtime_id = None }
 
-(* Request-blind fallback: fails closed in Multi_account so context-free tool
-   callers cannot spend operator host credentials on behalf of a person. *)
-let authorize_host client =
+(* A resource every caller of the process shares tells no caller apart, so
+   only a process with one caller shares it: a multi-account process cannot
+   say whose call spends it. *)
+let authorize_host_for_every_caller client =
   match Atomic.get state with
   | Unpublished -> Error Not_published
   | Published (Host_tool _) | Test_operator _ -> Ok Shared_by_host

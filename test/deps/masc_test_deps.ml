@@ -104,10 +104,10 @@ let authorized_account account =
   | Ok authorized -> authorized
   | Error refusal -> failwith (Runtime_account_access.refusal_to_string refusal)
 
-(** A start of a host client, by the single-user access the executable
-    published when it started. *)
+(** A start of a host client for an operator call, by the single-user access
+    the executable published when it started. *)
 let host_account client =
-  match Runtime_account_access.authorize_host client with
+  match Runtime_account_access.authorize_host_for Runtime_account_access.Operator_call client with
   | Ok host -> host
   | Error refusal -> failwith (Runtime_account_access.refusal_to_string refusal)
 

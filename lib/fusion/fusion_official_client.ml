@@ -512,10 +512,10 @@ let remove_antigravity_panel_root root =
       (Printexc.to_string exn))
 ;;
 
-(* A host client starts on an account of the host, whoever asks for the
-   panelist: only a single-user process shares it (plan D3b). *)
+(* A panelist is a call of the operator, so its host client starts where the
+   access shares the accounts of the host with the operator (plan D2-5). *)
 let authorize_host client =
-  Runtime_account_access.authorize_host client
+  Runtime_account_access.authorize_host_for Runtime_account_access.Operator_call client
   |> Result.map_error (fun refusal ->
     Setup_failure (Runtime_account_access.refusal_to_string refusal))
 ;;
@@ -809,9 +809,8 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~imag
   | Runtime_execution.Antigravity_cli _ when not (List.is_empty images) ->
     Error (Setup_failure "Antigravity transport does not support image input")
   | Runtime_execution.Antigravity_cli execution ->
-    (* A panelist starts the client on a credential of
-       the host, which a multi-account process shares with no person (plan
-       D3b). A refusal starts no process. *)
+    (* A panelist starts the client on a credential of the host. A refusal
+       starts no process. *)
     let* host = authorize_host Runtime_account_access.Antigravity in
     let config =
       antigravity_config ~base_dir ~turn_timeout_s:runtime.model.turn_timeout_s
@@ -865,9 +864,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~imag
       |> Result.map_error (fun detail -> Acp_failure (Runtime_acp_client.Invalid_config detail))
     in
     let* (_host : Runtime_account_access.host_account) =
-      Runtime_account_access.authorize_host (Runtime_account_access.Acp_client execution.driver)
-      |> Result.map_error (fun refusal ->
-        Setup_failure (Runtime_account_access.refusal_to_string refusal))
+      authorize_host (Runtime_account_access.Acp_client execution.driver)
     in
     let profile = Runtime_acp_client.profile_of_driver execution.driver in
     let effective_effort =

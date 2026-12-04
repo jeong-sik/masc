@@ -80,9 +80,8 @@ let lane_destinations_with access =
        | first :: rest -> Ok (first, rest)))
 ;;
 
-let lane_destinations () = lane_destinations_with (Runtime_account_access.host_access ())
-
-let is_enabled () = Result.is_ok (lane_destinations ())
+let lane_destinations ~account_request =
+  lane_destinations_with (Runtime_account_access.host_access_for account_request)
 
 (* One exclusion for all reviews: they reach the same destinations, so a
    keeper whose content must not leave is excluded whichever gate asks. *)
@@ -110,10 +109,8 @@ let gate_destinations ~keeper_id ~switched_on ~off =
   else (
     match Runtime_account_access.engine_keeper_admission keeper_id with
     | Runtime_account_access.Registered_operator_keeper ->
-      lane_destinations_with
-        (Runtime_account_access.host_access_for
-           (Runtime_account_access.Operator_keeper_turn
-              { keeper_name = keeper_id; runtime_id = None }))
+      lane_destinations
+        ~account_request:(Runtime_account_access.keeper_tool_request ~keeper_name:keeper_id)
     | Runtime_account_access.Active_person_keeper _
     | Runtime_account_access.Owner_disabled _
     | Runtime_account_access.Unregistered_keeper
@@ -141,7 +138,6 @@ let skill_applicability_destinations ~keeper_id =
     ~off:Skill_applicability_disabled
 ;;
 
-let is_board_attention_enabled () = is_enabled () && (policy ()).Runtime_schema.board_attention
 let workspace_memory_selection_destinations ~keeper_id =
   gate_destinations ~keeper_id
     ~switched_on:(policy ()).Runtime_schema.workspace_memory_selection_enabled
@@ -163,7 +159,8 @@ let readiness () =
   if not (policy ()).Runtime_schema.board_attention
   then Off
   else (
-    match lane_destinations () with
+    (* The readiness is the operator's projection of the lane. *)
+    match lane_destinations ~account_request:Runtime_account_access.Operator_call with
     | Error (Lane_disabled | Access_unpublished | Host_account_not_shared | No_armed_destination) ->
       Off
     | Error

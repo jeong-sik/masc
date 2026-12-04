@@ -1277,7 +1277,8 @@ let exact_output_resolver_catalog ~exact_output_lane_decls runtimes =
          ; catalog_description = " from full replacement " ^ path
          ; catalog_exact_slots = exact_slots
          })
-      (Runtime_account_access.authorize_host Runtime_account_access.Replacement_catalog)
+      (Runtime_account_access.authorize_host_for_every_caller
+         Runtime_account_access.Replacement_catalog)
   | Runtime_binding_targets ->
     Result.map
       (fun targets ->

@@ -113,8 +113,9 @@ let section_json ~configured ~outcomes =
       ]
 ;;
 
+(* The health section is the operator's view of the lane. *)
 let configured_destinations () =
-  Typesafeai_config.lane_destinations ()
+  Typesafeai_config.lane_destinations ~account_request:Runtime_account_access.Operator_call
   |> Result.map (fun (first, rest) -> Client.identify first, List.map Client.identify rest)
 ;;
 

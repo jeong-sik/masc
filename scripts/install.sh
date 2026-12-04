@@ -602,7 +602,7 @@ finish_setup_journey() {
 
 run_wizard() {
   local base_path="$1"
-  local provider_idx key
+  local provider_idx key observed=""
   if [ -z "$WIZARD_PROVIDER" ] && is_tty; then
     RUN_SETUP_JOURNEY=1
     return
@@ -621,6 +621,7 @@ run_wizard() {
     green_idx="$(single_green_index)"
     if [ -n "$green_idx" ]; then
       provider_idx="$green_idx"
+      observed="${PROVIDER_AVAIL[$provider_idx]}"
       log "no terminal and no --provider; using the only ready source: ${PROVIDER_NAMES[$provider_idx]}"
     elif [ "$WIZARD" = "1" ]; then
       die "no terminal, no --provider, and not exactly one ready source; pass --provider or --no-wizard"
@@ -651,16 +652,15 @@ run_wizard() {
   fi
 
   if ! is_tty; then
-    # No terminal to prompt, so run the same connectivity check the interactive
-    # path offers below -- but report-only. A first-run install must not fail on
-    # an unreachable provider; it only surfaces the result so the operator learns
-    # it here rather than at the first turn. This is the connectivity signal the
-    # zero-config auto-select and any scripted --provider install
-    # otherwise never got: the interactive path pinged, the non-TTY path returned
-    # blind. A cloud provider is the case this most helps -- its "green" is only
-    # "key is present", never "key works", so a wrong key used to surface only at
-    # the first turn. Opt out with MASC_INSTALL_NO_PING=1 (air-gapped installs).
+    # A connectivity check failure is report-only on scripted installs.
     if [ "${MASC_INSTALL_NO_PING:-0}" = "1" ]; then
+      return 0
+    fi
+    # Automatic selection already checked the CLI login or the public URL.
+    # An authenticated check still needs to send the selected provider's key.
+    if [ "$observed" = "installed, signed in" ] ||
+       { [ "$observed" = "reachable" ] && [ -z "$key_var" ]; }; then
+      log "provider connectivity: ok"
       return 0
     fi
     if ! provider_ping_possible "$provider_idx" "$key"; then

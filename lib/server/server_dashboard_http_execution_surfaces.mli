@@ -132,6 +132,11 @@ module For_testing : sig
   (** The production after-cache completion subscription. Fixture callbacks
       follow the same non-I/O contract and may resolve a promise only. *)
 
+  val broadcast_cached_surface : event_type:string -> Yojson.Safe.t -> unit
+  (** Publishes [json] as an [event_type] event to every Observer session
+      through the serializer the execution and transport health surfaces use:
+      the same unchanged-payload skip, commit tracking and retry. *)
+
   val execution_publication_generation : owner:owner -> unit -> int
 
   val publish_execution_success_if_current :
@@ -406,7 +411,3 @@ val patch_keeper_row :
     not a boolean, and for its runtime row when [keepalive_running] is [true],
     [event] sets no status of its own, and the row's current status is missing
     or not a control-plane status. *)
-
-val broadcast_operator_digest : Yojson.Safe.t -> unit
-(** Publish a digest through the shared snapshot serializer. The source-driven
-    Digest worker publishes directly to its captured workspace/instance. *)

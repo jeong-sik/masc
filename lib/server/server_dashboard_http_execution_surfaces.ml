@@ -133,9 +133,6 @@ let execution_actor_for_request request =
   Server_auth.sanitized_dashboard_actor_for_request request
 ;;
 
-let broadcast_operator_digest json =
-  broadcast_cached_surface ~encoding:Encode_inline ~event_type:"operator_digest" json
-
 let create_execution_cache () : cached_surface =
   Server_dashboard_http_cache.create_cached_surface
     (`Assoc [ "status", `String "initializing";
@@ -1767,6 +1764,8 @@ module For_testing = struct
     | Shell_installed
   type nonrec execution_attempt = execution_attempt
   let subscribe_completion = subscribe_execution_completion
+  let broadcast_cached_surface ~event_type json =
+    broadcast_cached_surface ~encoding:Encode_inline ~event_type json
   let record_publication ?(prepare = Http_response_payload.prepare) ~owner body =
     Option.bind (select_execution_publication_source ~owner) (fun source ->
       record_execution_publication ~owner ~source ~body ~prepare)

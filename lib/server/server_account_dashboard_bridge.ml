@@ -163,13 +163,7 @@ let observer_event_visible_to ~state caller ~about payload =
        | Some
            ( "workspace_dataset_changed"
            | "tui_v2_dataset_changed"
-           | "workspace_message_delivery_changed"
-           | "task_update"
-           | "agent_joined"
-           | "agent_left"
-           | "oas_heartbeat"
-           | "heartbeat"
-           | "connected" ) -> true
+           | "workspace_message_delivery_changed" ) -> true
        | Some _ | None -> false))
 ;;
 
@@ -272,13 +266,11 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                   | Ok auth -> Some auth
                   | Error (_ : Login_routes.answer) -> None)
            in
-           (* The stream's reader function: the request judged again for this
-              frame, then the rule the hub sessions use. *)
-           let may_read about =
-             match active_auth () with
-             | None -> false
-             | Some auth -> Server_keeper_event_readers.reads ~state:auth.state auth.caller about
-           in
+           (* The replay is read with the request judged once, here. A request
+              that cannot be judged ends the stream, as the live pump does,
+              rather than skip the topic events it could not judge while the
+              cursor passes them. *)
+           let replay_auth = active_auth () in
            let queue = Server_sse_pump.Queue.create ~max_queued_events:Sse.stream_capacity in
            (* Subscribe BEFORE replay lookup so no event committed between replay
               capture and live pump startup can be lost; overlap is deduplicated
@@ -291,14 +283,20 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
            let response, replay_opt =
              try
                let replay =
-                 Option.map
-                   (fun last_event_id ->
-                     let replay =
-                       Sse.replay_after_for_account_observer
-                         ~observer_instance_id ~may_read last_event_id
-                     in
-                     last_event_id, replay)
-                   cursor
+                 match replay_auth with
+                 | None -> None
+                 | Some auth ->
+                   Option.map
+                     (fun last_event_id ->
+                       let replay =
+                         Sse.replay_after_for_account_observer
+                           ~observer_instance_id
+                           ~may_read:
+                             (Server_keeper_event_readers.reads ~state:auth.state auth.caller)
+                           last_event_id
+                       in
+                       last_event_id, replay)
+                     cursor
                in
                let headers =
                  Httpun.Headers.of_list
@@ -392,35 +390,38 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                  flush deliveries
            in
            let produce () =
-             if send_frame (Server_mcp_transport_http_headers.sse_prime_event ()) && send_replay ()
-             then (
-               let (_ : Server_sse_pump.ending) =
-                 Server_sse_pump.run
-                   ~source:(Server_sse_pump.Queue.source queue)
-                   ~step:(fun (ev : Sse.external_event) ->
-                     if Hashtbl.mem seen_replay_ids ev.Sse.ext_event_id
-                     then (
-                       Hashtbl.remove seen_replay_ids ev.Sse.ext_event_id;
-                       Server_sse_pump.Skip)
-                     else (
-                       match active_auth () with
-                       | None -> Server_sse_pump.Stop
-                       | Some auth ->
-                         (match
-                            project_observer_event
-                              ~state:auth.state
-                              auth.caller
-                              ~about:ev.Sse.ext_about
-                              ~event_id:ev.Sse.ext_event_id
-                              ~frame:ev.Sse.ext_frame
-                              ~payload:ev.Sse.ext_payload
-                          with
-                          | Some projected_frame -> Server_sse_pump.Send projected_frame
-                          | None -> Server_sse_pump.Skip)))
-                   ~closed:(fun () -> Server_sse_response.await_closed response)
-                   ~send
-               in
-               ())
+             match replay_auth with
+             | None -> ()
+             | Some (_ : authorized) ->
+               if send_frame (Server_mcp_transport_http_headers.sse_prime_event ()) && send_replay ()
+               then (
+                 let (_ : Server_sse_pump.ending) =
+                   Server_sse_pump.run
+                     ~source:(Server_sse_pump.Queue.source queue)
+                     ~step:(fun (ev : Sse.external_event) ->
+                       if Hashtbl.mem seen_replay_ids ev.Sse.ext_event_id
+                       then (
+                         Hashtbl.remove seen_replay_ids ev.Sse.ext_event_id;
+                         Server_sse_pump.Skip)
+                       else (
+                         match active_auth () with
+                         | None -> Server_sse_pump.Stop
+                         | Some auth ->
+                           (match
+                              project_observer_event
+                                ~state:auth.state
+                                auth.caller
+                                ~about:ev.Sse.ext_about
+                                ~event_id:ev.Sse.ext_event_id
+                                ~frame:ev.Sse.ext_frame
+                                ~payload:ev.Sse.ext_payload
+                            with
+                            | Some projected_frame -> Server_sse_pump.Send projected_frame
+                            | None -> Server_sse_pump.Skip)))
+                     ~closed:(fun () -> Server_sse_response.await_closed response)
+                     ~send
+                 in
+                 ())
            in
            Server_sse_response.serve ~sw ~release:unsubscribe response (fun () ->
              Eio.Fiber.first (fun () -> Server_observer_scope.await_stream_replaced owner)

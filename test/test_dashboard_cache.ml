@@ -9,6 +9,14 @@ let execution_test_owner = Server_dashboard_http_execution_surfaces.For_testing.
 
 module Dashboard_projection_cache = Dashboard_projection_cache
 
+(* The cached-surface serializer the execution and transport health surfaces
+   share, under an event type no production surface sends. *)
+let surface_event_type = "dashboard_cache_test_surface"
+
+let broadcast_surface payload =
+  Server_dashboard_http_execution_surfaces.For_testing.broadcast_cached_surface
+    ~event_type:surface_event_type payload
+
 let check_json msg expected actual =
   Alcotest.(check string) msg
     (Yojson.Safe.to_string expected)
@@ -21,7 +29,7 @@ let test_failed_broadcast_does_not_suppress_retry () =
   let deliveries () =
     Sse.get_events_after_for_test before
     |> List.filter (fun (delivery : Sse.delivery) ->
-      Json_util.assoc_member_opt "type" delivery.payload = Some (`String "operator_digest")
+      Json_util.assoc_member_opt "type" delivery.payload = Some (`String surface_event_type)
       && Json_util.assoc_member_opt "payload" delivery.payload = Some payload)
   in
   Fun.protect ~finally:(fun () -> Atomic.set Sse.buffer_commit_test_hook original_hook)
@@ -29,17 +37,17 @@ let test_failed_broadcast_does_not_suppress_retry () =
       Atomic.set Sse.buffer_commit_test_hook (Some (fun () -> failwith "injected replay failure"));
       let failed =
         try
-          Server_dashboard_http_execution_surfaces.broadcast_operator_digest payload;
+          broadcast_surface payload;
           false
         with Failure detail when String.equal detail "injected replay failure" -> true
            | exn -> raise exn
       in
       Alcotest.(check bool) "the replay commit failed" true failed;
       Atomic.set Sse.buffer_commit_test_hook None;
-      Server_dashboard_http_execution_surfaces.broadcast_operator_digest payload;
+      broadcast_surface payload;
       Alcotest.(check int) "the same payload is committed by the retry" 1
         (List.length (deliveries ()));
-      Server_dashboard_http_execution_surfaces.broadcast_operator_digest payload;
+      broadcast_surface payload;
       Alcotest.(check int) "a committed unchanged payload is still deduplicated" 1
         (List.length (deliveries ())))
 
@@ -53,17 +61,18 @@ let test_reentrant_broadcast_tracks_commit_order () =
   Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber ~callback:(fun event ->
     if Json_util.assoc_member_opt "payload" event.Sse.ext_payload = Some first
        && Atomic.compare_and_set reentered false true then
-      Server_dashboard_http_execution_surfaces.broadcast_operator_digest second) ();
+      broadcast_surface second) ();
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external subscriber) (fun () ->
-    Server_dashboard_http_execution_surfaces.broadcast_operator_digest first;
-    Server_dashboard_http_execution_surfaces.broadcast_operator_digest first;
+    broadcast_surface first;
+    broadcast_surface first;
     let payloads =
       Sse.get_events_after_for_test before
       |> List.filter_map (fun (delivery : Sse.delivery) ->
         match Json_util.assoc_member_opt "type" delivery.payload,
               Json_util.assoc_member_opt "payload" delivery.payload with
-        | Some (`String "operator_digest"), Some payload
-          when payload = first || payload = second -> Some (Yojson.Safe.to_string payload)
+        | Some (`String event_type), Some payload
+          when String.equal event_type surface_event_type
+               && (payload = first || payload = second) -> Some (Yojson.Safe.to_string payload)
         | _ -> None)
     in
     Alcotest.(check (list string)) "a reentrant newer event is not overwritten"
@@ -79,10 +88,10 @@ let test_reentrant_unchanged_broadcast_is_deduplicated () =
     if Json_util.assoc_member_opt "payload" event.Sse.ext_payload = Some payload then begin
       incr calls;
       if !calls < 4 then
-        Server_dashboard_http_execution_surfaces.broadcast_operator_digest payload
+        broadcast_surface payload
     end) ();
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external subscriber) (fun () ->
-    Server_dashboard_http_execution_surfaces.broadcast_operator_digest payload;
+    broadcast_surface payload;
     let count =
       Sse.get_events_after_for_test before
       |> List.filter (fun (delivery : Sse.delivery) ->
@@ -113,7 +122,7 @@ let test_concurrent_failed_broadcast_can_be_retried () =
     end));
   let first = Domain.spawn (fun () ->
     try
-      Server_dashboard_http_execution_surfaces.broadcast_operator_digest payload;
+      broadcast_surface payload;
       Error "first publication unexpectedly succeeded"
     with
     | Failure detail when String.equal detail "injected concurrent replay failure" -> Ok ()
@@ -131,7 +140,7 @@ let test_concurrent_failed_broadcast_can_be_retried () =
       let joined = ref false in
       let domain = Domain.spawn (fun () ->
         under_gate (fun () -> second_started := true; Stdlib.Condition.broadcast changed);
-        try Server_dashboard_http_execution_surfaces.broadcast_operator_digest payload; Ok ()
+        try broadcast_surface payload; Ok ()
         with exn -> Error (Printexc.to_string exn))
       in
       second := Some (domain, joined);
@@ -188,15 +197,15 @@ let test_disconnect_reentry_preserves_latest_commit ~env () =
       Alcotest.(check bool) "the probe queue eventually overflowed" false
         (Sse.exists probe_session);
       let capacity = !sent - 1 in
-      Server_dashboard_http_execution_surfaces.broadcast_operator_digest first;
+      broadcast_surface first;
       let disconnected = ref false in
       register ~on_disconnect:(fun _ ->
         disconnected := true;
-        Server_dashboard_http_execution_surfaces.broadcast_operator_digest first) session;
+        broadcast_surface first) session;
       for _ = 1 to capacity do Sse.broadcast_to ~about:Sse.About.Workspace Observers filler done;
       let before = Sse.current_id () in
-      Server_dashboard_http_execution_surfaces.broadcast_operator_digest second;
-      Server_dashboard_http_execution_surfaces.broadcast_operator_digest first;
+      broadcast_surface second;
+      broadcast_surface first;
       let payloads =
         Sse.get_events_after_for_test before
         |> List.filter_map (fun (delivery : Sse.delivery) ->

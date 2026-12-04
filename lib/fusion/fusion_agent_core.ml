@@ -269,8 +269,13 @@ let agent_core_tool_of_descriptor (d : Keeper_tool_descriptor.t) : (Agent_core.T
     match d.Keeper_tool_descriptor.internal_name with
     | "masc_web_search" ->
       (* The descriptor offers [includeContent]; the other two entry points
-         honour it through the same enrichment, so a panelist does too. *)
-      Tool_misc_web_enrichment.handle ~tool_name:d.internal_name ~start_time args
+         honour it through the same enrichment, so a panelist does too.
+         A panelist does not carry who started its run, and the owner of
+         a Keeper may start one on that Keeper. It names no request, so a
+         multi-account process sends none of the keys of its host. *)
+      Tool_misc_web_enrichment.handle
+        ~host:(Runtime_account_access.authorize_host Runtime_account_access.Web_search)
+        ~tool_name:d.internal_name ~start_time args
     | "masc_web_fetch" ->
       Tool_misc_web_fetch.handle ~tool_name:d.internal_name ~start_time args
     | _ ->

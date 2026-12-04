@@ -440,6 +440,7 @@ let test_a_search_without_its_provider_address_names_the_key () =
   with_env "TAVILY_API_KEY" (Some "fixture-key") @@ fun () ->
   match
     Tool_misc_web_search.addon_search_runner
+      ~access:Lane_addon_sources.Operator_configuration
       ~query:"an address the runtime file does not name" ~limit:None
   with
   | Ok _ -> fail "tavily answered without its address"
@@ -455,6 +456,7 @@ let test_a_search_that_names_searxng_without_its_address_names_the_key () =
   @@ fun () ->
   match
     Tool_misc_web_search.addon_search_runner
+      ~access:Lane_addon_sources.Operator_configuration
       ~query:"an instance the runtime file does not name" ~limit:None
   with
   | Ok _ -> fail "searxng answered without its address"

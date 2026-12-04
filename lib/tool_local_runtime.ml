@@ -274,7 +274,9 @@ let handle_systemone_decide (ctx : Core.context) args : Core.tool_result =
           ; questions
           }
         in
-        match Tool_local_runtime_systemone.decide ~timeout_sec request backend with
+        match
+          Tool_local_runtime_systemone.decide ~caller:ctx.caller ~timeout_sec request backend
+        with
         | Ok result -> ok_response ~tool_name ~start_time [ ("result", result) ]
         | Error message ->
             err_response ~tool_name ~start_time

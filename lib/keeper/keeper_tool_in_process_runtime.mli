@@ -405,11 +405,14 @@ val handle_masc_fusion_with_outcome
     resolves the server root switch + net from {!Eio_context} (same reason as
     fusion: the upload must not be tied to the keeper turn) and the API key
     from the [DEEPSEEK_API_KEY] environment. The key is an account of the
-    host, so a process whose access refuses it ({!Runtime_account_access}
-    [Files_api], plan D4b) fails before it reads the key. Every failure is an
-    explicit typed failure. *)
+    host, so a call whose [account_request] the access refuses
+    ({!Runtime_account_access.authorize_host_for} [Files_api], plan D4b)
+    fails before it reads the key: a registered Operator Keeper's turn reads
+    it, a person's Keeper's does not. Every failure is an explicit typed
+    failure. *)
 val handle_masc_file_with_outcome
-  :  name:string
+  :  account_request:Runtime_account_access.request
+  -> name:string
   -> args:Yojson.Safe.t
   -> unit
   -> Keeper_tool_execution.t

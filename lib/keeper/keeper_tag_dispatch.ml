@@ -83,6 +83,7 @@ let dispatch
       Tool_local_runtime.dispatch
         ({ Tool_local_runtime_core.config
          ; agent_name
+         ; caller = Lane_addon_sources.Keeper keeper_name
          ; authorize_external_effect = None
          }
          : Tool_local_runtime_core.context)

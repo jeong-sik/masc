@@ -317,9 +317,9 @@ let enrich_web_search_payload ?base_path ~content_max_chars ~content_timeout hit
        | _ -> data)
   | _ -> data
 
-let handle ?base_path ~tool_name ~start_time args =
+let handle ?base_path ~host ~tool_name ~start_time args =
   if not (get_bool args "includeContent" false) then
-    Tool_misc_web_search.handle ~tool_name ~start_time args
+    Tool_misc_web_search.handle ~host ~tool_name ~start_time args
   else
     let content_max_chars =
       get_int args "contentMaxChars" web_search_content_default_max_chars
@@ -329,5 +329,5 @@ let handle ?base_path ~tool_name ~start_time args =
       get_int args "contentTimeout" Tool_misc_web_fetch.default_timeout_sec
       |> clamp_int ~min:1 ~max:60
     in
-    Tool_misc_web_search.handle_with_rows ~tool_name ~start_time args
+    Tool_misc_web_search.handle_with_rows ~host ~tool_name ~start_time args
       ~on_rows:(enrich_web_search_payload ?base_path ~content_max_chars ~content_timeout)

@@ -813,9 +813,19 @@ let fetch_provider ~host ~query ~limit provider =
       keyed (fun host -> fetch_zai ~host ~timeout_sec ~query ~limit)
       |> Result.map (fun response -> Hits response)
 
-let cache_key ~query ~limit =
+(* An answer asked with the keys of the host is not an answer for a caller
+   refused them, nor the other way round: the keyed providers of the plan
+   answered for one and failed for the other. A refused answer keeps its
+   refusal among the provider errors, and a refusal can name the caller's
+   Keeper, so each refusal has its own entries. *)
+let cache_key ~host ~query ~limit =
+  let keys_of_host =
+    match (host : (Runtime_account_access.host_account, Runtime_account_access.refusal) result) with
+    | Ok (_ : Runtime_account_access.host_account) -> "host-keys"
+    | Error refusal -> "refused:" ^ Runtime_account_access.refusal_to_string refusal
+  in
   String.concat "|"
-    [ query; Int.to_string limit; String.concat "," (provider_plan ()) ]
+    [ query; Int.to_string limit; String.concat "," (provider_plan ()); keys_of_host ]
 
 (* One answered search, shaped once for both callers. [data] is the tool
    envelope [handle] returns. The Lane Add-on port reads the other fields, so
@@ -976,13 +986,12 @@ let search_chain ~fetch providers =
   in
   loop None [] providers
 
-(* A multi-account process sends nothing with the keys of its host (plan
-   D4d). It still asks a provider without a key; a provider with one fails in
-   the chain with the refusal, so a served answer lists it in its errors.
-   When no provider of the order can answer there, the search ends with the
-   refusal, not with the chain's failures. *)
-let search_impl ~query ~limit =
-  let host = Runtime_account_access.authorize_host Runtime_account_access.Web_search in
+(* A caller the access refuses the keys of the host sends nothing with them
+   (plan D4d). It still asks a provider without a key; a provider with one
+   fails in the chain with the refusal, so a served answer lists it in its
+   errors. When no provider of the order can answer then, the search ends with
+   the refusal, not with the chain's failures. *)
+let search_impl ~host ~query ~limit =
   let providers = provider_order () in
   let keyless provider =
     match Web_search_provider.admission provider with
@@ -1009,7 +1018,7 @@ let with_search_impl_for_test impl f =
     ~finally:(fun () -> Atomic.set search_impl_cell previous)
     f
 
-let simulated_search_impl ~outcomes ~query:_ ~limit =
+let simulated_search_impl ~outcomes ~host:_ ~query:_ ~limit =
   search_chain outcomes ~fetch:(fun (provider_name, outcome) ->
     let hits_payload rows =
       Hits
@@ -1107,26 +1116,26 @@ let served_data ~on_rows answer =
   | Hits response -> on_rows response.hits answer.data
   | Grounded _ -> answer.data
 
-let handle_with_rows ~on_rows ~tool_name ~start_time args : Tool_result.result =
+let handle_with_rows ~host ~on_rows ~tool_name ~start_time args : Tool_result.result =
   let query = get_string args "query" "" in
   match validate_query query with
   | Error message -> workflow_err ~tool_name ~start_time message
   | Ok query ->
       let limit = max 1 (min 10 (get_int args "limit" 5)) in
       let now = Unix.gettimeofday () in
-      let key = cache_key ~query ~limit in
+      let key = cache_key ~host ~query ~limit in
       match cache_lookup key now with
       | Some cached -> data_ok ~tool_name ~start_time (served_data ~on_rows cached)
       | None ->
-        (match (current_search_impl ()) ~query ~limit with
+        (match (current_search_impl ()) ~host ~query ~limit with
          | Ok response ->
            let answer = answer_of ~query response in
            cache_store key answer now;
            data_ok ~tool_name ~start_time (served_data ~on_rows answer)
          | Error failure -> failure_result ~tool_name ~start_time failure)
 
-let handle ~tool_name ~start_time args =
-  handle_with_rows ~on_rows:(fun _rows data -> data) ~tool_name ~start_time args
+let handle ~host ~tool_name ~start_time args =
+  handle_with_rows ~host ~on_rows:(fun _rows data -> data) ~tool_name ~start_time args
 
 (* Lane Add-on web-search port (task-2527 E11): the secret-free projection of
    the same chain the tool dispatches. Validation, cache identity/window and
@@ -1134,13 +1143,14 @@ let handle ~tool_name ~start_time args =
    parity — and the envelope carries the serving provider's own typed result
    data, its name and the per-provider errors the chain kept. No credential,
    key or cache key crosses into the envelope. *)
-let addon_search_runner ~query ~limit =
+let addon_search_runner ~access ~query ~limit =
   match validate_query query with
   | Error message -> Error message
   | Ok query ->
     let limit = max 1 (min 10 (match limit with Some limit -> limit | None -> 5)) in
     let now = Unix.gettimeofday () in
-    let key = cache_key ~query ~limit in
+    let host = Lane_addon_sources.host_account_for access Runtime_account_access.Web_search in
+    let key = cache_key ~host ~query ~limit in
     let envelope answer =
       { Lane_addon_search_result.serving_provider = Some answer.serving_provider;
         provider_errors =
@@ -1151,7 +1161,7 @@ let addon_search_runner ~query ~limit =
     match cache_lookup key now with
     | Some cached -> Ok (envelope cached)
     | None ->
-        (match (current_search_impl ()) ~query ~limit with
+        (match (current_search_impl ()) ~host ~query ~limit with
          | Ok response ->
              let answer = answer_of ~query response in
              cache_store key answer now;

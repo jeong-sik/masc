@@ -608,7 +608,7 @@ let cloud_headers (_ : Runtime_account_access.host_account) =
   | Some _ | None -> Error ("cloud backend needs " ^ cloud_key_env ^ " in the environment")
 ;;
 
-let decide ~timeout_sec (request : request) (backend : backend) :
+let decide ~caller ~timeout_sec (request : request) (backend : backend) :
     (Yojson.Safe.t, string) result =
   let* () = validate_request request in
   let headers =
@@ -616,7 +616,7 @@ let decide ~timeout_sec (request : request) (backend : backend) :
     | Local -> Ok []
     | Cloud ->
         let* host =
-          Runtime_account_access.authorize_host Runtime_account_access.Systemone_cloud
+          Lane_addon_sources.host_account_for caller Runtime_account_access.Systemone_cloud
           |> Result.map_error Runtime_account_access.refusal_to_string
         in
         cloud_headers host

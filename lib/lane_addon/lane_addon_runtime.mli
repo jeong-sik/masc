@@ -22,11 +22,14 @@ val register_exact_runner : authorize_request:Lane_addon_exact.execution_authori
     cancels its current exact call independently of worker cleanup; a pending
     provider outcome is not replayed and no later request is dispatched. *)
 val register_web_search_runner :
-  (query:string -> limit:int option -> (Lane_addon_search_result.result, string) result) -> unit
+  (access:Lane_addon_sources.access -> query:string -> limit:int option ->
+   (Lane_addon_search_result.result, string) result) -> unit
 (** Server-owned secret-free web-search runner for packages' [web_search]
     requests, registered before configuration maintenance. The runner wraps
     the host tool's provider chain — credentials, cache identity and rate
     limit stay host-side; the envelope the port carries has no secret.
+    [access] is the installation's source, which decides whether the keys
+    of the host are sent.
     Without it a declared installation's web-search request ends its cycle
     with [no_web_search_runner]. *)
 val authorize_captured_exact_dispatch : store:Lane_addon_store.t -> declaration_id:string ->

@@ -826,30 +826,40 @@ let test_multi_account () =
           (* Outside the table (plan D4b). Request-blind host-key callers stay
              closed in Multi_account so no Person Keeper turn can reach host
              credentials through them. *)
-          (* The Files API of masc_file_* is called with DEEPSEEK_API_KEY. The
-             request-blind tool handler stays refused before reading the key. *)
-          let files =
-            with_env "DEEPSEEK_API_KEY" "" (fun () ->
-              Eio_context.with_test_env
-                ~net:env#net
-                ~clock:env#clock
-                ~mono_clock:env#mono_clock
-                ~sw
-                (fun () ->
-                  Masc.Keeper_tool_in_process_runtime.handle_masc_file_with_outcome
-                    ~name:"masc_file_list"
-                    ~args:(`Assoc [])
-                    ()))
+          (* The Files API of masc_file_* is called with DEEPSEEK_API_KEY. A
+             person's Keeper is refused before the key is read; a registered
+             Operator Keeper reads it, and an empty key ends the call before
+             any request. *)
+          let files_error ~keeper_name =
+            let files =
+              with_env "DEEPSEEK_API_KEY" "" (fun () ->
+                Eio_context.with_test_env
+                  ~net:env#net
+                  ~clock:env#clock
+                  ~mono_clock:env#mono_clock
+                  ~sw
+                  (fun () ->
+                    Masc.Keeper_tool_in_process_runtime.handle_masc_file_with_outcome
+                      ~account_request:(Access.keeper_tool_request ~keeper_name)
+                      ~name:"masc_file_list"
+                      ~args:(`Assoc [])
+                      ()))
+            in
+            match Yojson.Safe.from_string files.Masc.Keeper_tool_execution.raw_output with
+            | `Assoc fields ->
+              (match List.assoc_opt "error" fields with
+               | Some (`String error) -> Some error
+               | Some _ | None -> None)
+            | _ -> Alcotest.fail "the Files API answered no JSON object"
           in
-          (match Yojson.Safe.from_string files.Masc.Keeper_tool_execution.raw_output with
-           | `Assoc fields ->
-             Alcotest.(check (option string))
-               "the Files API is refused for the account"
-               (Some (Access.refusal_to_string (Access.Host_account Access.Files_api)))
-               (match List.assoc_opt "error" fields with
-                | Some (`String error) -> Some error
-                | Some _ | None -> None)
-           | _ -> Alcotest.fail "the Files API answered no JSON object");
+          Alcotest.(check (option string))
+            "the Files API is refused to a person's Keeper"
+            (Some (Access.refusal_to_string (Access.No_operator_keeper alice.keeper)))
+            (files_error ~keeper_name:alice.keeper);
+          Alcotest.(check (option string))
+            "the Files API reads the key for an Operator Keeper"
+            (Some "masc_file requires the DEEPSEEK_API_KEY environment variable")
+            (files_error ~keeper_name:op_keeper_name);
           (* A full replacement catalog carries its own providers and their
              credentials, so its request-blind registry build stays refused. *)
           let replacement =
@@ -924,27 +934,48 @@ let test_multi_account () =
                (Masc.Typesafeai_config.unavailable_reason_to_string reason));
           (* MASC tools that send with a key of the host (plan D4d). Web
              search (direct handle, keeper enrichment path, and Lane Add-on
-             runner) refuses host-key providers before any network request;
-             SystemOne cloud and Voice endpoints do the same. *)
+             runner) refuses host-key providers to a person before any network
+             request; SystemOne cloud and Voice endpoints do the same. *)
+          let person_keeper = Masc.Lane_addon_sources.Keeper alice.keeper in
           let web_search, keeper_web_search, addon_search =
             with_env "MASC_WEB_SEARCH_PROVIDER_ORDER" "brave" (fun () ->
               with_env "BRAVE_SEARCH_API_KEY" "brave-key" (fun () ->
                 ( Masc.Tool_misc_web_search.handle
+                    ~host:(Access.authorize_host_for (turn alice ()) Access.Web_search)
                     ~tool_name:"masc_web_search"
                     ~start_time:(Tool_timing.start ())
                     (`Assoc [ "query", `String "multi-account" ])
                 , Masc.Tool_misc_web_enrichment.handle
                     ~base_path
+                    ~host:(Masc.Lane_addon_sources.host_account_for person_keeper Access.Web_search)
                     ~tool_name:"masc_web_search"
                     ~start_time:(Tool_timing.start ())
                     (`Assoc [ "query", `String "person-keeper-web-search" ])
                 , Masc.Tool_misc_web_search.addon_search_runner
+                    ~access:person_keeper
                     ~query:"multi-account"
                     ~limit:None )))
           in
+          (* Tavily, whose address no runtime.toml of the repository names:
+             the Operator Keeper's search fails on it before any request. *)
+          let operator_web_search =
+            with_env "MASC_WEB_SEARCH_PROVIDER_ORDER" "tavily" (fun () ->
+              with_env "TAVILY_API_KEY" "tavily-key" (fun () ->
+                Masc.Tool_misc_web_search.handle
+                  ~host:
+                    (Masc.Lane_addon_sources.host_account_for
+                       (Masc.Lane_addon_sources.Keeper op_keeper_name)
+                       Access.Web_search)
+                  ~tool_name:"masc_web_search"
+                  ~start_time:(Tool_timing.start ())
+                  (`Assoc [ "query", `String "operator-keeper-web-search" ])))
+          in
           let web_refusal = Access.refusal_to_string (Access.Host_account Access.Web_search) in
+          let keeper_web_refusal =
+            Access.refusal_to_string (Access.No_operator_keeper alice.keeper)
+          in
           List.iter
-            (fun (label, result) ->
+            (fun (label, refusal, result) ->
               Alcotest.(check bool)
                 (label ^ " is refused as a policy")
                 true
@@ -952,39 +983,77 @@ let test_multi_account () =
               Alcotest.(check bool)
                 (label ^ " names the refusal")
                 true
-                (String.starts_with ~prefix:web_refusal (Tool_result.message result)))
-            [ "web search", web_search; "keeper masc_web_search", keeper_web_search ];
+                (String.starts_with ~prefix:refusal (Tool_result.message result)))
+            [ "a person's web search", web_refusal, web_search
+            ; "a person Keeper's masc_web_search", keeper_web_refusal, keeper_web_search
+            ];
           (match addon_search with
            | Error message ->
              Alcotest.(check bool)
-               "the Lane Add-on web search names the refusal"
+               "the Lane Add-on web search of a person's Keeper names the refusal"
                true
-               (String.starts_with ~prefix:web_refusal message)
+               (String.starts_with ~prefix:keeper_web_refusal message)
            | Ok _ -> Alcotest.fail "the Lane Add-on web search was answered");
+          (* The Operator Keeper is sent the key: Tavily fails in the chain on
+             its unset address, not on the account. *)
+          Alcotest.(check bool)
+            "an Operator Keeper's web search is not refused as a policy"
+            false
+            (Tool_result.failure_class operator_web_search = Some Tool_result.Policy_rejection);
+          Alcotest.(check bool)
+            "an Operator Keeper's web search reaches the keyed provider"
+            true
+            (String.starts_with
+               ~prefix:"all web search providers failed: tavily: config:"
+               (Tool_result.message operator_web_search));
           let module Systemone = Masc.Tool_local_runtime_systemone in
-          (match
-             with_env Systemone.cloud_key_env "cloud-key" (fun () ->
-               Systemone.decide
-                 ~timeout_sec:5
-                 { Systemone.model = "clef:cloud"
-                 ; state = "a multi-account process"
-                 ; questions =
-                     [ ( "risk"
-                       , Systemone.Noul
-                           { instructions = "Is it risky?"
-                           ; true_description = None
-                           ; false_description = None
-                           } )
-                     ]
-                 }
-                 Systemone.Cloud)
-           with
+          let systemone_cloud caller =
+            with_env Systemone.cloud_key_env "cloud-key" (fun () ->
+              Systemone.decide
+                ~caller
+                ~timeout_sec:5
+                { Systemone.model = "clef:cloud"
+                ; state = "a multi-account process"
+                ; questions =
+                    [ ( "risk"
+                      , Systemone.Noul
+                          { instructions = "Is it risky?"
+                          ; true_description = None
+                          ; false_description = None
+                          } )
+                    ]
+                }
+                Systemone.Cloud)
+          in
+          let systemone_refusal = Access.refusal_to_string (Access.Host_account Access.Systemone_cloud) in
+          List.iter
+            (fun (label, caller, expected) ->
+              match systemone_cloud caller with
+              | Error message -> Alcotest.(check string) label expected message
+              | Ok (_ : Yojson.Safe.t) -> Alcotest.failf "%s: SystemOne answered" label)
+            [ ( "the cloud backend of SystemOne is refused to an unknown caller"
+              , Masc.Lane_addon_sources.Unauthenticated
+              , systemone_refusal )
+            ; ( "the cloud backend of SystemOne is refused to a person's Keeper"
+              , person_keeper
+              , keeper_web_refusal )
+            ];
+          (* The Operator Keeper passes the account check and reads the key;
+             no address of the cloud backend is declared here, so it stops
+             before any request. *)
+          (match systemone_cloud (Masc.Lane_addon_sources.Keeper op_keeper_name) with
            | Error message ->
-             Alcotest.(check string)
-               "the cloud backend of SystemOne is refused"
-               (Access.refusal_to_string (Access.Host_account Access.Systemone_cloud))
-               message
-           | Ok (_ : Yojson.Safe.t) -> Alcotest.fail "the cloud backend of SystemOne answered");
+             Alcotest.(check bool)
+               "the cloud backend of SystemOne stops at its address for an Operator Keeper"
+               true
+               (String.equal
+                  message
+                  "no runtime configuration is loaded, so no Ollama address is known"
+                || String.starts_with
+                     ~prefix:"runtime.toml declares no [providers.ollama_cloud]"
+                     message)
+           | Ok (_ : Yojson.Safe.t) ->
+             Alcotest.fail "the cloud backend of SystemOne answered without an address");
           let voice_endpoint =
             { Voice_config.id = "voice-d4d"
             ; kind = Voice_config.Elevenlabs_direct

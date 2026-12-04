@@ -169,6 +169,7 @@ let test_dispatch_rejects_invalid_timeout_before_authorization () =
     {
       config = Masc.Workspace.default_config "/tmp";
       agent_name = "probe-timeout-test";
+      caller = Masc.Lane_addon_sources.Operator_configuration;
       authorize_external_effect = Some authorize_external_effect;
     }
   in
@@ -233,6 +234,7 @@ let test_dispatch_rejects_bounded_knobs_before_authorization () =
     {
       config = Masc.Workspace.default_config "/tmp";
       agent_name = "probe-bounds-test";
+      caller = Masc.Lane_addon_sources.Operator_configuration;
       authorize_external_effect = Some authorize_external_effect;
     }
   in
@@ -286,6 +288,7 @@ let test_dispatch_forwards_well_formed_arguments_to_authorization () =
     {
       config = Masc.Workspace.default_config "/tmp";
       agent_name = "probe-well-formed-test";
+      caller = Masc.Lane_addon_sources.Operator_configuration;
       authorize_external_effect = Some authorize_external_effect;
     }
   in
@@ -651,6 +654,7 @@ let test_runtime_verify_requests_external_effect_authorization () =
   let context : Masc.Tool_local_runtime_core.context =
     { config = Masc.Workspace.default_config "/tmp"
     ; agent_name = "runtime-verify-effect-test"
+    ; caller = Masc.Lane_addon_sources.Operator_configuration
     ; authorize_external_effect = Some authorize_external_effect
     }
   in
@@ -683,6 +687,7 @@ let test_dispatch_rejects_unreadable_verify_expectations_before_authorization ()
     {
       config = Masc.Workspace.default_config "/tmp";
       agent_name = "verify-expectation-test";
+      caller = Masc.Lane_addon_sources.Operator_configuration;
       authorize_external_effect = Some authorize_external_effect;
     }
   in
@@ -723,6 +728,7 @@ let test_dispatch_forwards_well_formed_verify_arguments_to_authorization () =
     {
       config = Masc.Workspace.default_config "/tmp";
       agent_name = "verify-well-formed-test";
+      caller = Masc.Lane_addon_sources.Operator_configuration;
       authorize_external_effect = Some authorize_external_effect;
     }
   in
@@ -815,6 +821,7 @@ let test_dispatch_rejects_disallowed_server_url_before_authorization () =
   let context : Masc.Tool_local_runtime_core.context =
     { config = Masc.Workspace.default_config "/tmp"
     ; agent_name = "probe-ssrf-test"
+    ; caller = Masc.Lane_addon_sources.Operator_configuration
     ; authorize_external_effect = Some authorize_external_effect
     }
   in

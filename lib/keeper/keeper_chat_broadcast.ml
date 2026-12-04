@@ -31,12 +31,6 @@ let audio_clip_to_json (clip : Keeper_chat_types.audio_clip) =
 
 let chat_appended ~target ~keeper_name ?connector ?server_name ?channel_name ?audio () =
   try
-    (* Field is named [connector], not [source]: the dashboard SSE
-       vocabulary already reserves [source] for the journal origin
-       (JournalSource), and the chat JSONL's own [source] column is a
-       different boundary. [audio] is a separate boundary: only
-       present when the row carries a synthesized clip, and the dashboard
-       decodes it into a typed record at the SSE edge. *)
     let sanitize_opt = function
       | None -> None
       | Some raw -> Keeper_connector_names.sanitize_display_name raw

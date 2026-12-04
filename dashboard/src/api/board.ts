@@ -2,11 +2,12 @@
 import { isRecord, asNullableString, asString, asNumber, asInt } from '../components/common/normalize'
 import { normalizePendingConfirmation } from '../pending-confirm'
 import { normalizeKeeperApprovalOrigin, normalizeKeeperApprovalContinuationChannel } from '../lib/keeper-approval-origin'
+import { decodeApprovalQueuePhase } from '../lib/gate-approval-labels'
 import type {
     BoardAttachment, BoardAttachmentDecode, BoardAttachmentKind,
     KeeperApprovalQueueItem, KeeperExactAttemptState,
     KeeperExactAttemptStatus, KeeperExactAttemptQuarantineCause,
-    KeeperSummaryAttemptDisposition, ApprovalQueuePhase,
+    KeeperSummaryAttemptDisposition,
   GateJudgment, HitlContextSummary, HitlSummaryStatus,
 } from '../types'
 
@@ -234,11 +235,7 @@ export function normalizeKeeperSummaryAttemptDisposition(
   }
 }
 
-export function decodeApprovalQueuePhase(raw: unknown): ApprovalQueuePhase | null {
-  return raw === 'queued' || raw === 'judging' || raw === 'human_required' || raw === 'blocked'
-    ? raw
-    : null
-}
+export { decodeApprovalQueuePhase }
 
 export function normalizeKeeperApprovalQueueItem(raw: unknown): KeeperApprovalQueueItem | null {
   if (!isRecord(raw)) return null

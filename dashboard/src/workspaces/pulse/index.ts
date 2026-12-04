@@ -5,7 +5,8 @@ import { keeperGroupLabel } from '../../lib/keeper-group'
  * - 4-KPI Hero Strip (`Active Keepers`, `Tasks Done/24h & Verify`, `Turns/24h`,
  *   `Spend/24h ($0 Sub / $0 Exhausted / ? Unreported)`), zero orphan 7th card,
  *   zero empty `0.000 Candle` box.
- * - Attention Queue Card (pending Approvals / Keeper Asks / Failed Keepers).
+ * - Attention Queue Card (pending Approvals / Keeper Asks / Channel Gate /
+ *   Goal confirmations / awaiting verifications / Failed Keepers).
  * - Company Fleet 24h Sparklines (`uPlot` synced to global `timeWindow` + 28–36px portrait avatars).
  * - Lightweight Multi-Keeper Team Handoff & Succession Strip (zero Cytoscape).
  * - Active Goals + World Memory / Candle Pulse Digest linking into `/work/*` and `/knowledge/*`.
@@ -54,6 +55,20 @@ import {
   attentionRowsShown,
 } from './pulse-attention-clock'
 import {
+  buildWaitingDecisionRows,
+  waitingDecisionSourceNotes,
+  waitingElsewhereNote,
+} from './pulse-waiting-decisions'
+import {
+  effectiveHitlSourceStatus,
+  hitlLoading,
+  pendingGateApprovals,
+  pendingGoalConfirmations,
+  pendingVerifications,
+  refreshPendingHitl,
+} from '../../shell/shell-state'
+import {
+  attentionDetailLine,
   buildAttentionQueue,
   buildCompanyFleetGroups,
   buildPulseKpis,
@@ -64,6 +79,7 @@ import {
   isKeeperFailing,
   isKeeperPathResting,
   observeKeeperContextPct,
+  orderAttentionRows,
 } from './pulse-model'
 import type {
   PulseAttentionItem,
@@ -260,6 +276,16 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     markViewSynced()
   }, [])
 
+  // The button reads everything the screen shows. The shell's queues are
+  // otherwise read on the shell's own events, so one whose read failed would
+  // stay failed here until such an event came.
+  const refreshAll = useCallback(async () => {
+    await Promise.all([
+      refresh('manual'),
+      refreshPendingHitl(undefined, { sources: ['gate', 'planning', 'verification'] }),
+    ])
+  }, [refresh])
+
   useEffect(() => {
     void refresh('mount')
   }, [win, epoch, refresh])
@@ -315,14 +341,42 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const keepersList: readonly PulseKeeperRow[] = bundle.keepers.kind === 'value' ? bundle.keepers.data : []
   const knownKeeperSet = useMemo(() => new Set(keepersList.map((k) => k.name)), [keepersList])
 
+  // The shell reads these three for the quick peek and the Inbox; the queue
+  // lists them beside its own sources. Only the refresh button asks the shell
+  // to read them again.
+  const waitingGates = pendingGateApprovals.value
+  const waitingGoalConfirmations = pendingGoalConfirmations.value
+  const waitingVerifications = pendingVerifications.value
+  const waitingDecisionNotes = waitingDecisionSourceNotes({
+    status: effectiveHitlSourceStatus.value,
+    reading: hitlLoading.value,
+    held: {
+      gate: waitingGates.length,
+      planning: waitingGoalConfirmations.length,
+      verification: waitingVerifications.length,
+    },
+  })
+
+  const attentionElsewhere = useMemo(
+    () => waitingElsewhereNote({ gates: waitingGates, verifications: waitingVerifications }),
+    [waitingGates, waitingVerifications],
+  )
+
   const attentionItems = useMemo<readonly PulseAttentionItem[]>(
     () =>
-      buildAttentionQueue({
-        approvals: bundle.approvals.kind === 'value' ? bundle.approvals.data : [],
-        asks: bundle.asks.kind === 'value' ? bundle.asks.data : [],
-        keepers: keepersList,
-      }),
-    [bundle.approvals, bundle.asks, keepersList],
+      orderAttentionRows([
+        ...buildAttentionQueue({
+          approvals: bundle.approvals.kind === 'value' ? bundle.approvals.data : [],
+          asks: bundle.asks.kind === 'value' ? bundle.asks.data : [],
+          keepers: keepersList,
+        }),
+        ...buildWaitingDecisionRows({
+          gates: waitingGates,
+          goalConfirmations: waitingGoalConfirmations,
+          verifications: waitingVerifications,
+        }),
+      ]),
+    [bundle.approvals, bundle.asks, keepersList, waitingGates, waitingGoalConfirmations, waitingVerifications],
   )
 
   const fleetGroups = useMemo(
@@ -372,6 +426,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   } else if (bundle.keepers.kind === 'value' && bundle.keepers.refreshError) {
     attentionErrors.push(`Keeper 상태 갱신 실패: ${bundle.keepers.refreshError.message}`)
   }
+  attentionErrors.push(...waitingDecisionNotes.errors)
   const attentionUnchecked: string[] = []
   if (bundle.approvals.kind === 'absent' || bundle.approvals.kind === 'unreported') {
     attentionUnchecked.push('도구 승인 (미확인)')
@@ -382,8 +437,10 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   if (bundle.keepers.kind === 'absent' || bundle.keepers.kind === 'unreported') {
     attentionUnchecked.push('Keeper 상태 (미확인)')
   }
+  attentionUnchecked.push(...waitingDecisionNotes.unchecked)
   const attentionLoading =
     bundle.approvals.kind === 'loading' || bundle.asks.kind === 'loading' || bundle.keepers.kind === 'loading'
+    || waitingDecisionNotes.loading
   const attentionStale = late.approvals || late.asks || late.keepers
   const attentionPillTone: 'bad' | 'warn' | 'info' | 'ok' =
     attentionErrors.length > 0
@@ -479,7 +536,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
         <h1>Fleet Pulse</h1>
         <div class="pulse-header-meta">
           <${OperatorBroadcast} />
-          <${RefreshButton} onRefresh=${() => refresh('manual')} />
+          <${RefreshButton} onRefresh=${refreshAll} />
         </div>
       </header>
 
@@ -793,14 +850,17 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                 미확인 소스: ${attentionUnchecked.join(' · ')}
               </div>
             `}
+            ${attentionElsewhere !== null && html`
+              <div class="pulse-empty" role="note" data-attention-elsewhere="true">${attentionElsewhere}</div>
+            `}
             ${attentionLoading && attentionItems.length === 0
               ? html`<div class="pulse-empty">대기열 불러오는 중…</div>`
               : attentionItems.length === 0
                 ? (attentionErrors.length > 0
                     ? html`<div class="pulse-empty">일부 소스 조회 실패로 대기열을 확정할 수 없습니다</div>`
                     : attentionUnchecked.length > 0
-                      ? html`<div class="pulse-empty">도구 승인·Keeper 질문·Keeper 오류에서 확인된 대기 항목은 없습니다. 미확인 소스가 있어 이 범위의 대기열이 비었는지는 확인할 수 없습니다. Goal 완료 확인과 채널 Gate는 포함하지 않습니다.</div>`
-                      : html`<div class="pulse-empty">도구 승인·Keeper 질문·Keeper 오류 없음. Goal 완료 확인과 채널 Gate는 포함하지 않습니다.</div>`)
+                      ? html`<div class="pulse-empty">확인된 대기 항목은 없습니다. 미확인 소스가 있어 대기열이 비었는지는 확인할 수 없습니다.</div>`
+                      : html`<div class="pulse-empty" data-testid="pulse-attn-empty">도구 승인·Keeper 질문·사람 판단을 기다리는 Channel Gate·Goal 확인·멈춘 검증·Keeper 오류 없음.</div>`)
                 : html`
                   <div class="pulse-attn-list">
                     ${attentionRowsShown(attentionItems, attentionExpanded).map((item) => html`
@@ -809,7 +869,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                           <span class="pulse-attn-title" title=${item.title}>
                             ${item.severity === 'critical' ? '⚠ ' : ''}${item.title}
                           </span>
-                          <span class="pulse-attn-detail" title=${`${item.keeper} · ${item.detail}`}>${item.keeper} · ${item.detail}</span>
+                          <span class="pulse-attn-detail" title=${attentionDetailLine(item)}>${attentionDetailLine(item)}</span>
                         </div>
                         <div class="pulse-attn-actions">
                           <${AttentionClock} item=${item} />
@@ -821,7 +881,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                               if (item.kind === 'keeper_failure' && isPulseKeeperRow(row)) {
                                 props.onInspect({
                                   title: item.title,
-                                  subtitle: item.keeper,
+                                  subtitle: item.keeper ?? undefined,
                                   kind: item.kind,
                                   data: row,
                                   render: () => renderPulseKeeperErrorDetail(row),
@@ -829,7 +889,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                               } else {
                                 props.onInspect({
                                   title: item.title,
-                                  subtitle: item.keeper,
+                                  subtitle: item.keeper ?? undefined,
                                   kind: item.kind,
                                   data: row,
                                 })

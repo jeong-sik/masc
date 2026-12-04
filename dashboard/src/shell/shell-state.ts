@@ -689,6 +689,10 @@ export interface PendingGateItem {
   readonly toolName: string
   readonly phase: string
   readonly waitingSec: number | null
+  /** Unix seconds when the row began to wait, from the row's own `requested_at`.
+   *  `waitingSec` is the server's count at the moment it built the payload;
+   *  this is the instant a clock can count from. */
+  readonly requestedAt: number | null
   readonly workspaceId: string
 }
 
@@ -1031,14 +1035,7 @@ export async function refreshPendingHitl(
           }
           clearHitlIncident('gate')
           setHitlSourceState('gate', { kind: 'ok' })
-          pendingGateApprovals.value = decoded.rows.map((row) => ({
-            id: row.id,
-            keeper: row.keeper,
-            toolName: row.toolName,
-            phase: row.phase ?? 'unknown',
-            waitingSec: row.waitingSec,
-            workspaceId,
-          }))
+          pendingGateApprovals.value = parsersRes.parsers.gateItemsOfRows(decoded.rows, workspaceId)
         } else if (
           !gateRes.ok
           && gateRes.error.kind !== 'epoch_stale'

@@ -3,6 +3,15 @@
 
 import type { ApprovalQueuePhase, GateDecisionSource, GateJudgeLane } from '../types/gate'
 
+/** The row's phase as one of the four the server names, or null for any
+ *  other value. It is here, beside the wording, so a screen that only words a
+ *  row does not load the queue decoders to read its phase. */
+export function decodeApprovalQueuePhase(raw: unknown): ApprovalQueuePhase | null {
+  return raw === 'queued' || raw === 'judging' || raw === 'human_required' || raw === 'blocked'
+    ? raw
+    : null
+}
+
 export type ApprovalPhaseView = {
   key: ApprovalQueuePhase
   label: string

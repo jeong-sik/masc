@@ -598,6 +598,13 @@ val iter_all_entries_result :
     {!read_recent_result} applies; storage failures are returned explicitly.
     Missing stores are empty. *)
 
+val iter_all_entries_with_path_result :
+  t -> (path:string -> recent_entry -> unit) -> (unit, read_error) result
+(** Stream the captured size of each file in chronological order. A changed
+    inventory, duplicate file identity, replaced file or incomplete final line is an error. Rows
+    may already have reached [f] on error; discard those results. A concurrently
+    appended complete row past the captured size belongs to the next scan. *)
+
 val iter_range_entries_result :
   t ->
   since:string ->

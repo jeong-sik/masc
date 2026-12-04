@@ -1,0 +1,4 @@
+(rule
+ (alias runtest)
+ (deps test_trace.py)
+ (action (run python3 %{dep:test_trace.py} %{exe:../../bin/masc_trace.exe})))

@@ -55,10 +55,6 @@ let decision_string_field json key =
 
 let masc_root ~base_path = Config_dir_resolver.masc_root ~base_path
 
-let receipts_dir ~base_path ~keeper =
-  List.fold_left Filename.concat (masc_root ~base_path)
-    [ "keepers"; keeper; "execution-receipts" ]
-
 let runtime_manifests_dir ~base_path ~keeper =
   List.fold_left Filename.concat (masc_root ~base_path)
     [ "keepers"; keeper; "runtime-manifests" ]
@@ -66,66 +62,63 @@ let runtime_manifests_dir ~base_path ~keeper =
 let logs_dir ~base_path =
   Filename.concat (masc_root ~base_path) Common.logs_dirname
 
-let tool_calls_dir ~base_path =
-  List.fold_left Filename.concat (masc_root ~base_path) [ "tool_calls" ]
+(* Delay output until the directory walk succeeds. A broken row can coexist
+   with useful matches, but it cannot establish that the requested turn is absent. *)
+let dump_dated location ~matches ~print_row ~empty_message =
+  let rows = ref [] in
+  let complete = ref true in
+  let warn path detail =
+    complete := false;
+    Printf.eprintf "[masc-trace] incomplete evidence in %s: %s\n" path detail
+  in
+  let visit ~path = function
+    | Dated_jsonl.Parsed (`Assoc _ as json) ->
+      if matches json then rows := (path, json) :: !rows
+    | Dated_jsonl.Parsed _ -> warn path "expected a JSON object"
+    | Dated_jsonl.Malformed_json { path; line_number; detail } ->
+      let location =
+        match line_number with
+        | None -> path
+        | Some line -> Printf.sprintf "%s:%d" path line
+      in
+      warn location detail
+  in
+  match Dated_jsonl.iter_all_entries_with_path_result
+          (Dated_jsonl.open_store location) visit with
+  | Error error ->
+    Printf.eprintf "[masc-trace] incomplete evidence: %s\n"
+      (Dated_jsonl.read_error_to_string error);
+    false
+  | Ok () ->
+    List.iter (fun (path, json) -> print_row ~path json) (List.rev !rows);
+    if !rows = [] && !complete then prerr_endline empty_message;
+    !complete
 
-(** Naive substring check — avoids pulling in [Str] for one call. *)
+let nested_string_field json outer inner =
+  match Yojson.Safe.Util.member outer json with
+  | `Assoc _ as object_ -> string_field object_ inner
+  | _ -> None
+
 let dump_receipts ~base_path ~keeper ~turn_id =
-  let dir = receipts_dir ~base_path ~keeper in
-  if not (Sys.file_exists dir) then begin
-    Printf.eprintf "[masc-trace] no receipts dir: %s\n" dir;
-    ()
-  end
-  else
-    let files =
-      Sys.readdir dir
-      |> Array.to_list
-      |> List.filter (fun f -> Filename.check_suffix f ".jsonl")
-      |> List.sort String.compare
+  let module Store = Dated_jsonl.Store in
+  let location = Store.keeper (Store.root_of_base_path ~base_path) ~keeper
+      Store.Keeper.Execution_receipts in
+  let matches json =
+    string_field json "keeper_name" = Some keeper
+    && int_field json "turn_count" = Some turn_id
+  in
+  let print_row ~path json =
+    let file =
+      Filename.concat (Filename.basename (Filename.dirname path)) (Filename.basename path)
     in
-    let matches =
-      List.concat_map
-        (fun f ->
-          let path = Filename.concat dir f in
-          read_lines path
-          |> List.filter_map (fun line ->
-                 try
-                   let json = Yojson.Safe.from_string line in
-                   if int_field json "turn_count" = Some turn_id then
-                     Some (f, json)
-                   else None
-                 with exn ->
-                   Printf.eprintf
-                     "[masc-trace] warning: skipping malformed line in %s: %s\n"
-                     f (Printexc.to_string exn);
-                   None))
-        files
-    in
-    if matches = [] then
-      Printf.eprintf
-        "[masc-trace] no receipt found for keeper=%s turn_id=%d\n"
-        keeper turn_id
-    else
-      List.iter
-        (fun (f, json) ->
-          let outcome =
-            Option.value (string_field json "outcome") ~default:"-"
-          in
-          let reason =
-            Option.value
-              (string_field json "terminal_reason_code")
-              ~default:"-"
-          in
-          let runtime =
-            Option.value (string_field json "runtime_id") ~default:"-"
-          in
-          let ended =
-            Option.value (string_field json "ended_at") ~default:"-"
-          in
-          Printf.printf
-            "%s [receipt %s] runtime=%s outcome=%s reason=%s\n"
-            ended f runtime outcome reason)
-        matches
+    let field name = Option.value (string_field json name) ~default:"-" in
+    let runtime = Option.value (nested_string_field json "runtime" "name") ~default:"-" in
+    Printf.printf "%s [receipt %s] runtime=%s outcome=%s reason=%s\n"
+      (field "ended_at") file runtime (field "outcome") (field "terminal_reason_code")
+  in
+  dump_dated location ~matches ~print_row
+    ~empty_message:(Printf.sprintf "[masc-trace] no receipt found for keeper=%s turn_id=%d"
+                      keeper turn_id)
 
 (** Scan [.masc/keepers/<keeper>/runtime-manifests/<trace_id>.jsonl]
     for manifest rows matching [keeper_turn_id].  This is the causal
@@ -345,102 +338,56 @@ let dump_fsm_transitions ~base_path ~keeper ~turn_id =
       [ts] (epoch float)
     - nested [runtime_contract.keeper_turn_id] (int option) *)
 let dump_tool_calls ~base_path ~keeper ~turn_id =
-  let root = tool_calls_dir ~base_path in
-  if not (Sys.file_exists root) then ()
-  else
-    (* tool_calls/YYYY-MM/DD.jsonl — recurse one level. *)
-    let month_dirs =
-      Sys.readdir root
-      |> Array.to_list
-      |> List.filter (fun d ->
-             Sys.is_directory (Filename.concat root d))
-      |> List.sort String.compare
+  let module Store = Dated_jsonl.Store in
+  let location = Store.at (Store.root_of_base_path ~base_path) Store.Root.Tool_calls in
+  let matches json =
+    string_field json "keeper" = Some keeper
+    && match Yojson.Safe.Util.member "runtime_contract" json with
+       | `Assoc _ as contract -> int_field contract "keeper_turn_id" = Some turn_id
+       | _ -> false
+  in
+  let print_row ~path:_ json =
+    let tool =
+      Option.value (string_field json "tool") ~default:"-"
     in
-    let files =
-      List.concat_map
-        (fun mdir ->
-          let mpath = Filename.concat root mdir in
-          Sys.readdir mpath
-          |> Array.to_list
-          |> List.filter (fun f -> Filename.check_suffix f ".jsonl")
-          |> List.sort String.compare
-          |> List.map (fun f -> Filename.concat mpath f))
-        month_dirs
+    let outcome =
+      match Tool_result.recorded_call_outcome json with
+      | Tool_result.Recorded_succeeded -> "ok"
+      | Tool_result.Recorded_failed -> "fail"
+      | Tool_result.Recorded_deferred -> "deferred"
+      | Tool_result.Recorded_unsettled -> "-"
+      | Tool_result.Recorded_malformed -> "malformed"
     in
-    let runtime_contract_int_field json key =
-      match Yojson.Safe.Util.member "runtime_contract" json with
-      | `Assoc _ as rc -> int_field rc key
-      | _ -> None
+    let duration_ms =
+      match Yojson.Safe.Util.member "duration_ms" json with
+      | `Float f -> Printf.sprintf "%.0f" f
+      | `Int n -> string_of_int n
+      | _ -> "-"
     in
-    let matches =
-      List.concat_map
-        (fun path ->
-          read_lines path
-          |> List.filter_map (fun line ->
-                 try
-                   let json = Yojson.Safe.from_string line in
-                   let keeper_match =
-                     string_field json "keeper" = Some keeper
-                   in
-                   let turn_match =
-                     runtime_contract_int_field json
-                       "keeper_turn_id"
-                     = Some turn_id
-                   in
-                   if keeper_match && turn_match then Some json
-                   else None
-                 with exn ->
-                   Printf.eprintf
-                     "[masc-trace] warning: skipping malformed line in %s: %s\n"
-                     (Filename.basename path)
-                       (Printexc.to_string exn);
-                   None))
-        files
+    let ts =
+      match Yojson.Safe.Util.member "ts" json with
+      | `Float f -> Printf.sprintf "%.3f" f
+      | `Int n -> string_of_int n
+      | _ -> "-"
     in
-    if matches = [] then
-      Printf.eprintf
-        "[masc-trace] no tool_calls for keeper=%s turn_id=%d\n"
-        keeper turn_id
-    else
-      List.iter
-        (fun json ->
-          let tool =
-            Option.value (string_field json "tool") ~default:"-"
-          in
-          let outcome =
-            match Tool_result.recorded_call_outcome json with
-            | Tool_result.Recorded_succeeded -> "ok"
-            | Tool_result.Recorded_failed -> "fail"
-            | Tool_result.Recorded_deferred -> "deferred"
-            | Tool_result.Recorded_unsettled -> "-"
-            | Tool_result.Recorded_malformed -> "malformed"
-          in
-          let duration_ms =
-            match Yojson.Safe.Util.member "duration_ms" json with
-            | `Float f -> Printf.sprintf "%.0f" f
-            | `Int n -> string_of_int n
-            | _ -> "-"
-          in
-          let ts =
-            match Yojson.Safe.Util.member "ts" json with
-            | `Float f -> Printf.sprintf "%.3f" f
-            | `Int n -> string_of_int n
-            | _ -> "-"
-          in
-          Printf.printf
-            "%s [tool %s] %s duration_ms=%s\n"
-            ts tool outcome duration_ms)
-        matches
+    Printf.printf
+      "%s [tool %s] %s duration_ms=%s\n"
+      ts tool outcome duration_ms
+  in
+  dump_dated location ~matches ~print_row
+    ~empty_message:(Printf.sprintf "[masc-trace] no tool_calls for keeper=%s turn_id=%d"
+                      keeper turn_id)
 
 let () =
   match Array.to_list Sys.argv with
   | _ :: base_path :: keeper :: turn_id_str :: _ -> (
       match int_of_string_opt turn_id_str with
       | Some turn_id ->
-          dump_receipts ~base_path ~keeper ~turn_id;
+          let receipts_complete = dump_receipts ~base_path ~keeper ~turn_id in
           dump_runtime_manifests ~base_path ~keeper ~turn_id;
           dump_fsm_transitions ~base_path ~keeper ~turn_id;
-          dump_tool_calls ~base_path ~keeper ~turn_id
+          let tools_complete = dump_tool_calls ~base_path ~keeper ~turn_id in
+          if not (receipts_complete && tools_complete) then exit 1
       | None ->
           prerr_endline "turn_id must be an integer";
           usage_and_exit ())

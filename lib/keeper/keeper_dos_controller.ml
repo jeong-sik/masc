@@ -17,13 +17,13 @@ let release_retired ~config ~keeper_name ~by =
       | Lane_addon_runtime.Host_refusal (Lane_addon_call_context.Rejected message | Unavailable message | Activity_disabled message | Activity_unobserved message)) -> Error message
 ;;
 
-type participation_error = Credential_changed | Not_a_seat | Participation_unavailable of string
+type participation_error = Not_a_seat | Participation_unavailable of string
 
 let commit_seat_participation ~config ~who ~role ~events ~transaction participation =
   let unavailable detail = Participation_unavailable detail in
   let open Result.Syntax in
-  (* Only a seat has a play session. A Worker departure would release its
-     Keeper's controller while Play_participation.current never reads it. *)
+  (* Only a seat has a play session. A Worker is an agent's MCP client, and
+     its departure would release its Keeper's controller. *)
   let* () = match role with
     | Masc_domain.Worker -> Error Not_a_seat
     | Masc_domain.Admin | Masc_domain.Player -> Ok () in
@@ -48,30 +48,6 @@ let commit_seat_participation ~config ~who ~role ~events ~transaction participat
      | Error (Lane_addon_runtime.Unavailable message | Lane_addon_runtime.Outcome_unknown message
          | Lane_addon_runtime.Host_refusal (Lane_addon_call_context.Rejected message | Unavailable message
            | Activity_disabled message | Activity_unobserved message)) -> Error (unavailable message))
-;;
-
-let set_participation ~config ~who ~token participation =
-  let unavailable detail = Participation_unavailable detail in
-  let events = Machine_addon_host.dos_event_batch ~author:who in
-  let result = Auth.with_credential_transaction config.Workspace.base_path (fun transaction ->
-    let open Result.Syntax in
-    let* current = Auth.current_credential_in_transaction transaction who
-      |> Result.map_error (fun error -> unavailable (Masc_domain.masc_error_to_string error)) in
-    let* credential = match current with
-      | Some credential when String.equal credential.Masc_domain.token
-          Agent_core_sha256.(digest_string token |> to_hex)
-          && Masc_domain.has_permission credential.role Masc_domain.CanPlayMachine ->
-        (match Play_invite.expired ~now:(Time_compat.now ()) credential with
-         | Ok false -> Ok credential
-         | Ok true | Error _ -> Error Credential_changed)
-      | Some _ | None -> Error Credential_changed in
-    commit_seat_participation ~config ~who ~role:credential.role ~events ~transaction participation)
-    |> Result.map_error (fun error -> unavailable (Masc_domain.masc_error_to_string error))
-    |> Result.join in
-  (* Board publication runs after the credential admission, like every other
-     controller effect. *)
-  Machine_addon_events.drain ();
-  result
 ;;
 
 let set_participation_for_seat ~config ~who ~role participation =

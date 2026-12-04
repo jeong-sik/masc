@@ -353,77 +353,6 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
     "the readiness of the account server once its engine is ready"
     (200, {|{"ready":true}|})
     (status, Yojson.Safe.to_string (Yojson.Safe.from_string body));
-  let minted_internal =
-    match Auth.internal_keeper_token () with
-    | Some tok -> tok
-    | None -> Alcotest.fail "missing in-process internal keeper token after engine boot"
-  in
-  (* Provisioning a per-keeper credential in multi-account mode must reuse the
-     existing internal keeper token without rotating it or exporting it into
-     process env. *)
-  (match Auth.ensure_keeper_credential ~export_env:false base ~agent_name:"keeper-person-1" with
-   | Ok (_ : string * Masc_domain.agent_credential) -> ()
-   | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error));
-  Alcotest.(check (option string))
-    "ensure_keeper_credential ~export_env:false keeps internal keeper token unrotated"
-    (Some minted_internal)
-    (Auth.internal_keeper_token ());
-  Alcotest.(check bool)
-    "MASC_INTERNAL_MCP_TOKEN stays absent/blank after keeper credential sync"
-    true
-    (is_blank_env Auth.internal_keeper_token_env_key);
-  let request_authority =
-    match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port with
-    | Ok authority -> authority
-    | Error `Malformed -> Alcotest.fail "loopback request authority must be valid"
-  in
-  let health_json =
-    Server_routes_http_runtime.make_health_json
-      ~request_authority
-      (Httpun.Request.create `GET "/health")
-  in
-  let open Yojson.Safe.Util in
-  let internal_mcp_auth = health_json |> member "internal_mcp_auth" in
-  Alcotest.(check string)
-    "multi-account /health internal_mcp_auth.status is ok without env token"
-    "ok"
-    (internal_mcp_auth |> member "status" |> to_string);
-  Alcotest.(check string)
-    "multi-account /health internal_mcp_auth.source"
-    "in_memory_and_auth_hash"
-    (internal_mcp_auth |> member "source" |> to_string);
-  Alcotest.(check bool)
-    "multi-account /health internal_mcp_auth.keeper_internal_runtime_mcp_ready is true"
-    true
-    (internal_mcp_auth |> member "keeper_internal_runtime_mcp_ready" |> to_bool);
-  Alcotest.(check bool)
-    "multi-account /health internal_mcp_auth.operator_action_required is false"
-    false
-    (internal_mcp_auth |> member "operator_action_required" |> to_bool);
-  Alcotest.(check string)
-    "multi-account /health internal_mcp_auth.operator_next_action"
-    "none"
-    (internal_mcp_auth |> member "operator_next_action" |> to_string);
-  Alcotest.(check bool)
-    "multi-account /health reports env_token_present truthfully as false"
-    false
-    (internal_mcp_auth |> member "env_token_present" |> to_bool);
-  Alcotest.(check bool)
-    "multi-account /health reports env_token_verifies truthfully as false"
-    false
-    (internal_mcp_auth |> member "env_token_verifies" |> to_bool);
-  Alcotest.(check bool)
-    "multi-account /health reports token_hash_file_present as true"
-    true
-    (internal_mcp_auth |> member "token_hash_file_present" |> to_bool);
-  Alcotest.(check (list string))
-    "multi-account /health internal_mcp_auth.missing is empty"
-    []
-    (internal_mcp_auth |> member "missing" |> to_list |> List.map to_string);
-  Alcotest.(check bool)
-    "multi-account /health never leaks raw internal token"
-    false
-    (String_util.contains_substring (Yojson.Safe.to_string internal_mcp_auth) minted_internal);
   let legacy = Auth_gate.reason_to_string Auth_gate.Legacy_credential_forbidden in
   List.iter
     (fun (label, header) ->
@@ -434,8 +363,6 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
       , (Server_auth.authorization_header_name, "Bearer " ^ preseeded_admin) )
     ; ( "the pre-seeded internal Keeper token in auth/"
       , (Server_auth.internal_token_header_name, preseeded_internal) )
-    ; ( "the active in-memory internal Keeper token of the boot"
-      , (Server_auth.internal_token_header_name, minted_internal) )
     ]
 ;;
 

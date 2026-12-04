@@ -1523,44 +1523,6 @@ let serve_page _request reqd =
       @ Csp_nonce.html_headers ~policy:(csp_header nonce))
     (page ~nonce) reqd
 
-(* Seat state comes from the same attached worker that accepts player input.
-   The worker is asked before the Play seat lock is taken: the call can take
-   seconds, and holding the lock across it made every participation change
-   and handoff wait behind each guest's seat poll. *)
-type seat_observation =
-  | Seat_no_machine
-  | Seat_machine of { controller : string option; saves_name : string option }
-
-let nullable_string = function
-  | `Null -> Ok None
-  | `String value -> Ok (Some value)
-  | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ -> Error ()
-
-(* The seat reads the DOS worker's last completed observation, whose row
-   carries the controller and the loaded program's saves name. Asking the
-   worker instead waited behind its other calls, such as a long press, on
-   every poll of every guest, and a pending seat read disables moves (#46416).
-   A call that may change the controller is followed by a new observation,
-   so the seat trails the worker by that one observation. *)
-let seat_observation ~config =
-  match Lane_addon_runtime.observation_for_export ~config
-      ~access:Lane_addon_sources.Unauthenticated ~name:"masc_dos_screen" with
-  | Error refusal -> Error (Lane_addon_runtime.export_refusal_message refusal)
-  | Ok None -> Error "No attached shared Add-on provides masc_dos_screen"
-  | Ok (Some snapshot) ->
-      let loaded = List.filter_map (fun (row : Lane_addon_types.row) ->
-        Option.map (fun loaded -> loaded, row.fields) (List.assoc_opt "machine_loaded" row.fields))
-        snapshot.output.rows in
-      (match loaded with
-       | [`Bool false, _] -> Ok Seat_no_machine
-       | [`Bool true, fields] ->
-           (match Option.map nullable_string (List.assoc_opt "controller" fields),
-                  Option.map nullable_string (List.assoc_opt "saves_name" fields) with
-            | Some (Ok controller), Some (Ok saves_name) -> Ok (Seat_machine { controller; saves_name })
-            | (None | Some (Error ())), _ | _, (None | Some (Error ())) ->
-                Error "DOS worker observation has invalid seat information")
-       | [] | [(`Null | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _), _] | _ :: _ :: _ ->
-           Error "DOS worker observation has no seat information")
 
 let nullable_json = function None -> `Null | Some value -> `String value
 
@@ -1569,10 +1531,10 @@ let nullable_json = function None -> `Null | Some value -> `String value
    lock but releases nothing; the next actual move rechecks departure
    through its own host admission. *)
 let controller_json ~lock ~config = function
-  | Seat_no_machine ->
+  | Server_play_seat_observation.Seat_no_machine ->
       [ "machine", `Bool false; "controller", `Null
       ; "controller_recoverable", `Bool false; "saves_name", `Null ]
-  | Seat_machine { controller; saves_name } ->
+  | Server_play_seat_observation.Seat_machine { controller; saves_name } ->
       let recoverable = match controller with
         | None -> false
         | Some holder ->
@@ -1594,7 +1556,7 @@ let bearer_required () =
    participation; it has its own route, read when a page opens and when a
    player opens the handoff selector. *)
 let seat_response ~config ~name =
-  match seat_observation ~config with
+  match Server_play_seat_observation.read ~config with
   | Error detail -> refuse Server_refusal.Code.(Play Machine_unavailable) detail
   | Ok observation ->
     (match Server_auth_context.current () with

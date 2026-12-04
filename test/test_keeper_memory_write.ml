@@ -116,6 +116,8 @@ let tool_case name speed body =
   Alcotest.test_case name speed (Masc_test_deps.Memory_tool_case.run body)
 ;;
 
+let empty_ctx () = Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:""
+
 let write_tool ~config ~(meta : Masc.Keeper_meta_contract.keeper_meta) ~args =
   Masc_test_deps.Memory_tool_case.writer ~config meta.name;
   Runtime.keeper_memory_write_with_outcome ~config ~meta ~args
@@ -1107,6 +1109,55 @@ let test_search_revalidates_query_sources_only () =
   ignore (search "astronomy" 5);
   Alcotest.(check bool) "later relevant lookup invalidates the unrelated changed source" true
     (List.exists (fun (i : Source.invalidation) -> i.source_path = "unrelated.txt") (read ()).invalidations)
+;;
+
+let test_source_locator_finds_claim_and_revalidates_only_named_files () =
+  let module Source = Masc.Keeper_memory_source_current in
+  with_temp_dir @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "locator-recall" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let root = Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta in
+  let first = "west/service.toml" and second = "east/service.toml" in
+  let nearby = "old/service.toml.bak" and spaced = "docs/Release Notes.txt" in
+  let set path bytes = Fs_compat.save_file (Filename.concat root path) bytes in
+  let bind path claim =
+    Fs_compat.mkdir_p (Filename.dirname (Filename.concat root path));
+    set path "original";
+    let result = write_tool ~config ~meta
+        ~args:(make_source_args ~title:"" ~content:claim ~source_path:path) in
+    Alcotest.(check bool) "file claim was written" true
+      (json_field "ok" (Yojson.Safe.from_string result.raw_output) = `Bool true) in
+  bind first "배포 리전은 서쪽이다.";
+  bind second "다른 서비스의 설정이다.";
+  bind nearby "An archived claim.";
+  bind spaced "Reviewed.";
+  set nearby "changed";
+  let search ?(limit=10) scope query =
+    Runtime.keeper_memory_search_json ~config ~meta ~ctx_work:(empty_ctx ())
+      ~args:(`Assoc ["query", `String query; "source", `String scope; "limit", `Int limit])
+    |> Yojson.Safe.from_string |> json_field "matches" |> Yojson.Safe.Util.to_list
+    |> List.map (string_field "source_path") in
+  List.iter (fun scope ->
+    Alcotest.(check (list string)) "full path distinguishes files of the same name"
+      [first] (search scope first);
+    Alcotest.(check (list string)) "basename inside a multi-term query"
+      [first;second] (search scope "service.toml region");
+    Alcotest.(check (list string)) "whole filename can contain spaces"
+      [spaced] (search scope "Release Notes.txt");
+    Alcotest.(check (list string)) "an interior path component does not name a file"
+      [] (search scope "old");
+    Alcotest.(check (list string)) "case belongs to the file identity"
+      [] (search scope "SERVICE.TOML"))
+    ["current"; "all"];
+  set first "changed";
+  Alcotest.(check (list string)) "stale first file cannot crowd out verified second file"
+    [second] (search ~limit:1 "all" "service.toml");
+  let snapshot = match Source.read_for_keepers_dir ~keepers_dir ~keeper_id:meta.name with
+    | Ok (Some snapshot) -> snapshot | Ok None -> Alcotest.fail "missing source snapshot"
+    | Error detail -> Alcotest.fail detail in
+  Alcotest.(check (list string)) "directory and filename prefixes did not select the backup"
+    [first] (List.map (fun (row : Source.invalidation) -> row.source_path) snapshot.invalidations)
 ;;
 
 let test_selected_source_rebound_digest_stays_unverified () =
@@ -2539,8 +2590,6 @@ let check_failure_class label expected execution =
     (Some (Tool_result.tool_failure_class_to_string expected))
     (Option.map Tool_result.tool_failure_class_to_string (failure_class_of execution))
 ;;
-
-let empty_ctx () = Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:""
 
 (* A Keeper's write that supersedes [old] with [claim]. The commit log keeps
    the fact that left and names the claim that took its place, which is what
@@ -4078,6 +4127,8 @@ let () =
             test_search_preserves_file_identity_when_contents_match
         ; tool_case "file claim is conditional on the observed whole-file digest" `Quick
             test_source_write_checks_observed_bytes_before_commit
+        ; tool_case "exact source locators find only their verified file claims" `Quick
+            test_source_locator_finds_claim_and_revalidates_only_named_files
         ; tool_case "selected source replacement is not verified by an old query" `Quick
             test_selected_source_rebound_digest_stays_unverified
         ; tool_case

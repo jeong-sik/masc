@@ -36,7 +36,12 @@ val keeper_memory_search_with_outcome
   -> args:Yojson.Safe.t
   -> unit
   -> Keeper_tool_execution.t
-(** [source=current] returns bounded pages. Pass [next_cursor] with the same
+(** A file-bound claim in [current] or [all] can also be found by its full
+    stored path or basename, compared with exact case. The whole query may
+    name the file, or one whitespace-delimited term may name it. Lookup uses
+    the stored locator; the file's bytes are revalidated before returning a match.
+
+    [source=current] returns bounded pages. Pass [next_cursor] with the same
     query to continue; the cursor binds the Keeper, workspace and current corpus
     and answer ordering. A changed corpus/query is refused as stale. Historical
     scopes do not accept cursors. A verified file-bound match in either current

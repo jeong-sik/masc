@@ -24,9 +24,10 @@ describe('lib/review-observation', () => {
     expect(decodeReviewObservation({ state: '  ' })).toEqual({ kind: 'absent' })
   })
 
-  it('reads the states that carry no cause', () => {
-    for (const state of ['unobserved', 'running', 'approved', 'rejected', 'superseded'] as const) {
-      expect(decodeReviewObservation({ state, detail: 'ignored', actor: 'a' })).toEqual({ kind: state })
+  it('reads each state the server names, with what the server wrote on it', () => {
+    for (const state of ['unobserved', 'running', 'execution_pending', 'approved', 'rejected', 'superseded'] as const) {
+      expect(decodeReviewObservation({ state, detail: ' why ', actor: 'a' })).toEqual({ kind: state, detail: 'why' })
+      expect(decodeReviewObservation({ state, detail: '', actor: '' })).toEqual({ kind: state, detail: null })
     }
   })
 
@@ -44,15 +45,18 @@ describe('lib/review-observation', () => {
   })
 
   it('keeps a state this build does not know as sent', () => {
-    expect(decodeReviewObservation({ state: 'escalated' })).toEqual({ kind: 'unrecognized', state: 'escalated' })
-    expect(reviewObservationLabel({ kind: 'unrecognized', state: 'escalated' })).toBe('escalated')
+    expect(decodeReviewObservation({ state: 'escalated', detail: 'to a person' }))
+      .toEqual({ kind: 'unrecognized', state: 'escalated', detail: 'to a person' })
+    expect(reviewObservationLabel({ kind: 'unrecognized', state: 'escalated', detail: null })).toBe('escalated')
   })
 
   it('says nothing for an absent observation and names the others', () => {
     expect(reviewObservationLabel({ kind: 'absent' })).toBeNull()
-    expect(reviewObservationLabel({ kind: 'running' })).toBe('검토 중')
-    expect(reviewObservationLabel({ kind: 'unobserved' })).toBe('검토 기록 없음')
-    expect(reviewObservationLabel({ kind: 'superseded' })).toBe('다른 판정이 먼저 닫음')
+    expect(reviewObservationLabel({ kind: 'running', detail: null })).toBe('검토 중')
+    expect(reviewObservationLabel({ kind: 'unobserved', detail: null })).toBe('검토 기록 없음')
+    expect(reviewObservationLabel({ kind: 'approved', detail: 'meets the contract' })).toBe('승인됨')
+    expect(reviewObservationLabel({ kind: 'rejected', detail: 'no regression test' })).toBe('반려됨')
+    expect(reviewObservationLabel({ kind: 'superseded', detail: null })).toBe('다른 판정이 먼저 닫음')
   })
 
   it('names each stop by what happened, with one label per cause', () => {
@@ -67,21 +71,19 @@ describe('lib/review-observation', () => {
     ])
   })
 
-  it('gives the server detail only for a pending run and a stopped review', () => {
-    const withDetail: readonly ReviewObservation[] = [
+  it('gives the server detail of every observed state and none for an absent one', () => {
+    const observed: readonly ReviewObservation[] = [
+      { kind: 'unobserved', detail: 'why' },
+      { kind: 'running', detail: 'why' },
       { kind: 'execution_pending', detail: 'why' },
+      { kind: 'approved', detail: 'why' },
+      { kind: 'rejected', detail: 'why' },
+      { kind: 'superseded', detail: 'why' },
       { kind: 'stopped', cause: 'failed', detail: 'why' },
+      { kind: 'unrecognized', state: 'escalated', detail: 'why' },
     ]
-    for (const observation of withDetail) expect(reviewObservationDetail(observation)).toBe('why')
-    const without: readonly ReviewObservation[] = [
-      { kind: 'absent' },
-      { kind: 'unobserved' },
-      { kind: 'running' },
-      { kind: 'approved' },
-      { kind: 'rejected' },
-      { kind: 'superseded' },
-      { kind: 'unrecognized', state: 'escalated' },
-    ]
-    for (const observation of without) expect(reviewObservationDetail(observation)).toBeNull()
+    for (const observation of observed) expect(reviewObservationDetail(observation)).toBe('why')
+    expect(reviewObservationDetail({ kind: 'rejected', detail: null })).toBeNull()
+    expect(reviewObservationDetail({ kind: 'absent' })).toBeNull()
   })
 })

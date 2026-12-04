@@ -65,7 +65,7 @@ describe('shell verification rows', () => {
   it('says who submitted, how long it has waited and the review, in that order', () => {
     expect(
       verificationMetaParts(
-        { worker: 'sample-keeper', waitingSinceMs: NOW_MS - 47 * MINUTE_MS, review: { kind: 'running' } },
+        { worker: 'sample-keeper', waitingSinceMs: NOW_MS - 47 * MINUTE_MS, review: { kind: 'running', detail: null } },
         NOW_MS,
       ),
     ).toEqual(['by=sample-keeper', '47분째 대기', '검토 중'])

@@ -3,9 +3,12 @@
 // A row of `/api/v1/verification/requests` carries `review_observation`:
 // `{ state, detail, actor }`. `state` is the server's own closed list
 // (`review_observation` in lib/dashboard/dashboard_verification.ml, one name
-// per `Verification_run_registry.outcome`). The browser kept it as free text
-// or dropped it, so a request whose review had stopped read the same as one
-// being reviewed.
+// per `Verification_run_registry.outcome`). Every screen that shows a review
+// reads it here, so one request is named the same way wherever it appears.
+//
+// `detail` is the server's own text on the state: the reason of a verdict,
+// why a review stopped, the authority that closed a superseded one. It is
+// null where the server wrote none.
 //
 // The observation describes the review, not the Task. Whether the server will
 // review the request again is not in this row, so a label repeats what the
@@ -34,17 +37,17 @@ export type ReviewObservation =
   /** The row carried no observation. */
   | { readonly kind: 'absent' }
   /** The server holds no review run for this request. */
-  | { readonly kind: 'unobserved' }
-  | { readonly kind: 'running' }
+  | { readonly kind: 'unobserved'; readonly detail: string | null }
+  | { readonly kind: 'running'; readonly detail: string | null }
   /** The reviewer's run has not returned its result; the server watches that same run. */
   | { readonly kind: 'execution_pending'; readonly detail: string | null }
-  | { readonly kind: 'approved' }
-  | { readonly kind: 'rejected' }
+  | { readonly kind: 'approved'; readonly detail: string | null }
+  | { readonly kind: 'rejected'; readonly detail: string | null }
   /** Another authority closed the Task before this review's verdict arrived. */
-  | { readonly kind: 'superseded' }
+  | { readonly kind: 'superseded'; readonly detail: string | null }
   | { readonly kind: 'stopped'; readonly cause: ReviewStopCause; readonly detail: string | null }
   /** A state this build does not know. Kept as sent, not folded into a known one. */
-  | { readonly kind: 'unrecognized'; readonly state: string }
+  | { readonly kind: 'unrecognized'; readonly state: string; readonly detail: string | null }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -58,24 +61,24 @@ export function decodeReviewObservation(raw: unknown): ReviewObservation {
   if (!isRecord(raw)) return { kind: 'absent' }
   const state = nonEmpty(raw.state)
   if (state === null) return { kind: 'absent' }
+  const detail = nonEmpty(raw.detail)
   switch (state) {
     case 'unobserved':
     case 'running':
+    case 'execution_pending':
     case 'approved':
     case 'rejected':
     case 'superseded':
-      return { kind: state }
-    case 'execution_pending':
-      return { kind: 'execution_pending', detail: nonEmpty(raw.detail) }
+      return { kind: state, detail }
     case 'unavailable':
     case 'not_reviewed':
     case 'commit_failed':
     case 'execution_repair_required':
     case 'failed':
     case 'cancelled':
-      return { kind: 'stopped', cause: state, detail: nonEmpty(raw.detail) }
+      return { kind: 'stopped', cause: state, detail }
     default:
-      return { kind: 'unrecognized', state }
+      return { kind: 'unrecognized', state, detail }
   }
 }
 
@@ -120,19 +123,7 @@ export function reviewObservationLabel(observation: ReviewObservation): string |
   }
 }
 
-/** The server's own words on why the review is where it is, when the row carries them. */
+/** The server's own words on the state, when the row carries them. */
 export function reviewObservationDetail(observation: ReviewObservation): string | null {
-  switch (observation.kind) {
-    case 'execution_pending':
-    case 'stopped':
-      return observation.detail
-    case 'absent':
-    case 'unobserved':
-    case 'running':
-    case 'approved':
-    case 'rejected':
-    case 'superseded':
-    case 'unrecognized':
-      return null
-  }
+  return observation.kind === 'absent' ? null : observation.detail
 }

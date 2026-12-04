@@ -75,10 +75,12 @@ val read :
   keeper_root:string ->
   path:string ->
   language:Lsp_process_manager.language ->
-  question:Lsp_questions.question ->
+  question:Lsp_questions.question option ->
   program:string ->
   (t, error) result
-(** [keeper_root] and [path] are the endpoint's. [program] is the server
+(** [keeper_root] and [path] are the endpoint's. [question] is the question
+    asked at a position, [None] for the file's outline; only references
+    looks for the reference index. [program] is the server
     argv's first word, looked up as the shim looks it up: as named when it
     holds a slash (from the project root when relative), else in the
     payload's [PATH], the empty environment the session runs in. The runner

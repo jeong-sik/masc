@@ -1,6 +1,6 @@
 name = "keeper_code_query"
 description = """
-Ask the language server about a symbol: definition, type/docs, or references.
+Ask the language server about a symbol: definition, type/docs, or references. Or ask for a file's outline: its symbols with their kinds and lines.
 
 Grep finds text; this tool answers about the symbol that text names. Give it the file and the line the symbol appears on, found with Grep. Answers reflect the compiler index."""
 additional_properties = false
@@ -8,9 +8,9 @@ additional_properties = false
 [[params]]
 name = "question"
 type = "string"
-enum = ["definition", "hover", "references"]
+enum = ["definition", "hover", "references", "symbols"]
 required = true
-description = "Query type: definition for where defined, hover for type and docs, references for usages across project."
+description = "Query type: definition for where defined, hover for type and docs, references for usages across project, symbols for the file's outline (takes only path)."
 
 [[params]]
 name = "path"
@@ -22,14 +22,12 @@ description = "File path within the keeper workspace to query."
 [[params]]
 name = "line"
 type = "integer"
-required = true
-description = "1-based line number where the symbol appears."
+description = "1-based line number where the symbol appears. Required for definition, hover and references."
 
 [[params]]
 name = "symbol"
 type = "string"
-required = true
-description = "Literal symbol name on that line (e.g. function or variable name)."
+description = "Literal symbol name on that line (e.g. function or variable name). Required for definition, hover and references."
 
 [[params]]
 name = "occurrence"

@@ -58,9 +58,7 @@ let ask
       ~language
       ~workspace_root
       ~document
-      ~line
-      ~character
-      ~question
+      ~request
       ~on_dispatch
   =
   let _command, argv = servers language in
@@ -79,7 +77,7 @@ let ask
       match
         Lsp_workspace_pool.with_borrowed ~clock ~language ~workspace_root
           ~to_server:output ~from_server:input (fun pool ->
-          Lsp_questions.ask pool ~language ~workspace_root ~document ~line ~character ~question)
+          Lsp_questions.ask pool ~language ~workspace_root ~document ~request)
       with
       | Ok answered -> answered
       | Error pool_error -> Error (Lsp_questions.Server pool_error)

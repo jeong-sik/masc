@@ -54,9 +54,7 @@ val ask :
   language:Lsp_process_manager.language ->
   workspace_root:string ->
   document:Lsp_questions.document ->
-  line:int ->
-  character:int ->
-  question:Lsp_questions.question ->
+  request:Lsp_questions.request ->
   on_dispatch:(unit -> (unit, 'e) result) ->
   (Lsp_questions.answer, 'e failure) result
 (** [timeout_sec] is the session budget. The server's argv is [servers

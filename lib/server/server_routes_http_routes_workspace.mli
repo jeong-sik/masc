@@ -10,9 +10,10 @@ type keeper_tree =
   | Sandbox_tree of string
 
 (** How a request's workspace was resolved. [`Sandbox name] is a Keeper
-    whose tree is in its sandbox: the tree, children and file routes read it
-    there, git status answers as for a playground (404), the other routes
-    that read only a host tree answer 501, and a save is refused. *)
+    whose tree is in its sandbox: the tree, children, file, files and search
+    routes read it there, git status answers as for a playground (404), the
+    Git routes that read only a host checkout answer 501, and a save is
+    refused. *)
 type source =
   [ `Project
   | `Repository of string
@@ -381,6 +382,34 @@ module For_testing_sandbox : sig
   (** Whether a place a sandbox read reached, as components under the
       Keeper's root, may be shown: none of them names a secret. *)
   val sandbox_place_shown : string list -> bool
+end
+
+module For_testing_sandbox_git : sig
+  (** White-box helper for the file finder and the search of a Keeper whose
+      tree is in its sandbox. Not part of the stable/public workspace API. *)
+
+  (** [sandbox_vetted ?max_bytes ~base ~checkout file] is the base-relative
+      path the file route takes for a file Git named in the checkout at
+      [checkout] (components under the Keeper's root), or [None] where the
+      host would refuse it: a spelling the file reader reads as another file,
+      a confidential component in the name or the place it resolves to, a
+      place outside the tree, or a size past [max_bytes]. *)
+  val sandbox_vetted :
+    ?max_bytes:int ->
+    base:string ->
+    checkout:string list ->
+    Keeper_sandbox_tree_search.regular_file ->
+    string option
+
+  (** The finder's answer from a sandbox listing: every file vetted, paths
+      relative to [base]. [Error] when the checkout itself names a secret. *)
+  val catalog_answer :
+    base:string -> Keeper_sandbox_tree_search.catalog -> (workspace_file_catalog, string) result
+
+  (** The search's answer from a sandbox search: a row is kept only where its
+      file was checked and vets. *)
+  val search_answer :
+    base:string -> Keeper_sandbox_tree_search.found -> (workspace_search, string) result
 end
 
 module For_testing_blame : sig

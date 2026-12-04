@@ -300,12 +300,22 @@ type grep_result = {
           the per-file cap of 20 rows, where git stops reading it. *)
 }
 
+(** The most rows [git grep -m] reads from one file, so one generated file
+    cannot fill an answer by itself. A search that runs git elsewhere (a
+    Keeper's sandbox) passes the same cap. *)
+val grep_max_matches_per_file : int
+
 val grep_result_of_z_output :
   max_matches:int -> string -> (grep_result, string) result
 (** Pure reader for [git grep -n -z] output ([path NUL line NUL text LF] per
     row; a path may contain a newline). Keeps the first [max_matches] rows.
     A malformed row is an [Error _] identifying its byte offset without
     including its contents. *)
+
+val join_grep_results : max_matches:int -> grep_result -> grep_result -> grep_result
+(** The tracked run's and the untracked run's rows as one answer: one copy of
+    each path and line, in path then line order, at most [max_matches], and
+    truncated when either run was or the join passed [max_matches]. *)
 
 val grep_at :
   ?timeout_sec:float ->

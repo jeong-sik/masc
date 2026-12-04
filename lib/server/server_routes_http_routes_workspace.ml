@@ -1365,6 +1365,151 @@ let workspace_search ~base ~path ~query ~ignore_case =
     | (Unix.Unix_error _ | Sys_error _ | Invalid_argument _) as ex ->
         Error (Search_failed (Printexc.to_string ex))
 
+(* --- The file finder and the search in a Keeper's sandbox (#57136) --- *)
+
+(* Why a sandbox catalog or search answered nothing. The host routes' own
+   error types are not widened: what differs is where the reading failed. *)
+type sandbox_read_failure =
+  | Sandbox_invalid_path
+  | Sandbox_directory_unavailable
+  | Sandbox_repository_unavailable
+  | Sandbox_no_git
+  | Sandbox_keeper_unavailable
+  | Sandbox_unreadable of string
+
+(* The catalog's byte bound: a hundred thousand files of a long path each.
+   A list cut short would read as a complete one, so reaching it fails. *)
+let sandbox_catalog_max_bytes = 16 * 1024 * 1024
+
+(* Git grep's rows per scope; past this the search fails, as the host's
+   does when its capture limit drops rows. *)
+let sandbox_search_max_bytes = 8 * 1024 * 1024
+
+let sandbox_failure_of_error = function
+  | Keeper_sandbox_tree_read.Refused refusal ->
+    let module S = Keeper_sandbox_tree_search in
+    (match refusal with
+     | S.Directory_missing | S.Not_a_directory -> Sandbox_directory_unavailable
+     | S.No_repository -> Sandbox_repository_unavailable
+     | S.Outside_root -> Sandbox_invalid_path
+     | S.Git_missing -> Sandbox_no_git
+     | ( S.Enter_failed | S.Unresolved | S.Root_moved | S.Git_failed | S.Repository_unreadable
+       | S.Check_failed ) as refusal ->
+       Sandbox_unreadable (S.refusal_to_string refusal))
+  | Keeper_sandbox_tree_read.Unreadable detail -> Sandbox_unreadable detail
+
+(* A file Git named in a sandbox checkout, as the base-relative path the file
+   route takes, or [None] where the host would refuse it: a spelling the file
+   reader reads as another file, a confidential component in the name or in
+   the place it resolves to, a place outside the tree, or a file past
+   [max_bytes]. *)
+let sandbox_vetted ?max_bytes ~base ~checkout (file : Keeper_sandbox_tree_search.regular_file) =
+  let rel = String.concat "/" (checkout @ String.split_on_char '/' file.path) in
+  match resolve_workspace_file base rel with
+  | Error _ -> None
+  | Ok resolved when not (String.equal resolved.lexical_path (Filename.concat base rel)) -> None
+  | Ok _ ->
+    (match file.physical, max_bytes with
+     | Some physical, Some limit when sandbox_place_shown physical && file.size <= limit -> Some rel
+     | Some physical, None when sandbox_place_shown physical -> Some rel
+     | (Some _ | None), (Some _ | None) -> None)
+
+let sandbox_keeper_read ~state ~name f =
+  match sandbox_keeper ~state name with
+  | None -> Error Sandbox_keeper_unavailable
+  | Some (config, meta) -> f ~config ~meta
+
+(* The finder's answer from what the sandbox listed: every file vetted. *)
+let sandbox_catalog_answer ~base (catalog : Keeper_sandbox_tree_search.catalog) =
+  if not (sandbox_place_shown catalog.checkout) then Error Sandbox_invalid_path
+  else
+    Ok
+      { catalog_root = String.concat "/" catalog.checkout
+      ; catalog_paths =
+          List.filter_map (sandbox_vetted ~base ~checkout:catalog.checkout) catalog.files
+          |> List.sort_uniq String.compare
+      }
+
+let sandbox_file_catalog ~state ~name ~base ~path =
+  match resolve_workspace_file base path with
+  | Error _ -> Error Sandbox_invalid_path
+  | Ok directory ->
+    sandbox_keeper_read ~state ~name (fun ~config ~meta ->
+      match
+        Keeper_sandbox_tree_search.files ~config ~meta ~host_path:directory.lexical_path
+          ~max_bytes:sandbox_catalog_max_bytes ~timeout_sec:(sandbox_read_timeout_sec ()) ()
+      with
+      | Error error -> Error (sandbox_failure_of_error error)
+      | Ok catalog -> sandbox_catalog_answer ~base catalog)
+
+(* The search's answer from what the sandbox found: a row is kept only where
+   its file was checked and vets. *)
+let sandbox_search_answer ~base (found : Keeper_sandbox_tree_search.found) =
+  if not (sandbox_place_shown found.checkout) then Error Sandbox_invalid_path
+  else
+    let by_path = Hashtbl.create 64 in
+    List.iter
+      (fun (file : Keeper_sandbox_tree_search.regular_file) -> Hashtbl.replace by_path file.path file)
+      found.files;
+    let readable =
+      List.filter_map
+        (fun (row : Repo_git.grep_match) ->
+          match Hashtbl.find_opt by_path row.gm_path with
+          | None -> None
+          | Some file ->
+            Option.map
+              (fun relative ->
+                { sm_path = relative
+                ; sm_line = row.gm_line
+                ; sm_text = utf8_lossy_prefix ~max_bytes:search_line_max_bytes row.gm_text
+                })
+              (sandbox_vetted ~max_bytes:workspace_file_read_max_bytes ~base
+                 ~checkout:found.checkout file))
+        found.result.gr_matches
+    in
+    Ok
+      { search_root = String.concat "/" found.checkout
+      ; search_matches = take_first search_result_matches readable
+      ; search_truncated =
+          found.result.gr_truncated || List.length readable > search_result_matches
+      }
+
+let sandbox_search ~state ~name ~base ~path ~query ~ignore_case =
+  match resolve_workspace_file base path with
+  | Error _ -> Error Sandbox_invalid_path
+  | Ok directory ->
+    sandbox_keeper_read ~state ~name (fun ~config ~meta ->
+      match
+        Keeper_sandbox_tree_search.search ~config ~meta ~host_path:directory.lexical_path
+          ~pattern:query ~ignore_case ~max_matches:search_scan_matches
+          ~max_bytes:sandbox_search_max_bytes ~timeout_sec:(sandbox_read_timeout_sec ()) ()
+      with
+      | Error error -> Error (sandbox_failure_of_error error)
+      | Ok found -> sandbox_search_answer ~base found)
+
+let respond_sandbox_failure ~site ~path ~repository_message request reqd = function
+  | Sandbox_invalid_path -> json_response ~status:`Bad_request request reqd (json_error "Invalid path")
+  | Sandbox_directory_unavailable ->
+    json_response ~status:`Not_found request reqd (json_error "The selected directory is unavailable")
+  | Sandbox_repository_unavailable ->
+    json_response ~status:`Not_found request reqd (json_error repository_message)
+  | Sandbox_no_git ->
+    json_response ~status:`Service_unavailable request reqd
+      (json_error "The Keeper's sandbox has no git to read its checkout with")
+  | Sandbox_keeper_unavailable ->
+    json_response ~status:`Not_found request reqd (json_error "The selected workspace is unavailable")
+  | Sandbox_unreadable detail -> respond_sandbox_unreadable ~site ~path request reqd detail
+
+module For_testing_sandbox_git = struct
+  let sandbox_vetted = sandbox_vetted
+
+  let catalog_answer ~base catalog =
+    Result.map_error (fun _ -> "refused") (sandbox_catalog_answer ~base catalog)
+
+  let search_answer ~base found =
+    Result.map_error (fun _ -> "refused") (sandbox_search_answer ~base found)
+end
+
 module For_testing = struct
   let sanitize_log_value = sanitize_log_value
   let observe_workspace_route_failure = observe_workspace_route_failure
@@ -1617,26 +1762,36 @@ let handle_workspace_files_get
   | `PlaygroundMissing _ | `KeeperUnknown _ ->
       json_response ~status:`Not_found request reqd
         (json_error "The selected workspace is unavailable")
-  | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
   | `Playground _ -> refuse_keeper_git ~source request reqd
-  | `Project | `Repository _ ->
+  | (`Project | `Repository _ | `Sandbox _) as source ->
       match Uri.get_query_param uri "path" with
       | None ->
           json_response ~status:`Bad_request request reqd
             (json_error "Missing path parameter")
       | Some path ->
+          let catalog_json (catalog : workspace_file_catalog) =
+            `Assoc
+              [ ("root", `String catalog.catalog_root)
+              ; ("files", `List (List.map (fun path -> `String path) catalog.catalog_paths))
+              ]
+          in
+          match source with
+          | `Sandbox name ->
+              (match sandbox_file_catalog ~state ~name ~base ~path with
+               | Ok catalog ->
+                   json_response_with_source ~status:`OK ~source request reqd (catalog_json catalog)
+               | Error failure ->
+                   respond_sandbox_failure ~site:"sandbox_files" ~path
+                     ~repository_message:"Open a Git repository directory to find files" request reqd
+                     failure)
+          | (`Project | `Repository _) as source ->
           let result =
             Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
               workspace_file_catalog ~base ~path)
           in
           match result with
           | Ok catalog ->
-              json_response_with_source ~status:`OK ~source request reqd
-                (`Assoc
-                   [ ("root", `String catalog.catalog_root)
-                   ; ("files", `List (List.map (fun path -> `String path)
-                                      catalog.catalog_paths))
-                   ])
+              json_response_with_source ~status:`OK ~source request reqd (catalog_json catalog)
           | Error error ->
               let refuse status message =
                 json_response ~status request reqd (json_error message)
@@ -1745,9 +1900,8 @@ let handle_workspace_search_get
   | `PlaygroundMissing _ | `KeeperUnknown _ ->
       json_response ~status:`Not_found request reqd
         (json_error "The selected workspace is unavailable")
-  | `Sandbox name -> refuse_sandbox_tree ~source name request reqd
   | `Playground _ -> refuse_keeper_git ~source request reqd
-  | `Project | `Repository _ ->
+  | (`Project | `Repository _ | `Sandbox _) as source ->
       let ignore_case =
         match Uri.get_query_param uri "ignore_case" with
         | None | Some "0" -> Ok false
@@ -1766,46 +1920,60 @@ let handle_workspace_search_get
        | _, _, Error message ->
            json_response ~status:`Bad_request request reqd (json_error message)
        | Some path, Some query, Ok ignore_case ->
+           let search_json (found : workspace_search) =
+             (`Assoc
+              [ ("root", `String found.search_root)
+              ; ("query", `String query)
+              ; ("ignore_case", `Bool ignore_case)
+              ; ( "matches"
+                , `List
+                    (List.map
+                       (fun (m : workspace_search_match) ->
+                         `Assoc
+                           [ ("path", `String m.sm_path)
+                           ; ("line", `Int m.sm_line)
+                           ; ("text", `String m.sm_text)
+                           ])
+                       found.search_matches) )
+              ; ("truncated", `Bool found.search_truncated)
+              ])
+           in
+           let invalid_query () =
+             json_response ~status:`Bad_request request reqd
+               (json_error
+                  (Printf.sprintf
+                     "q must be %d to %d bytes of valid UTF-8 without line breaks or control characters"
+                     search_query_min_bytes search_query_max_bytes))
+           in
+           (match source with
+            | `Sandbox _ when not (search_query_is_valid query) -> invalid_query ()
+            | `Sandbox name ->
+                (match sandbox_search ~state ~name ~base ~path ~query ~ignore_case with
+                 | Ok found -> json_response_with_source ~status:`OK ~source request reqd (search_json found)
+                 | Error failure ->
+                     respond_sandbox_failure ~site:"sandbox_search" ~path
+                       ~repository_message:"Open a Git repository directory to search" request reqd failure)
+            | (`Project | `Repository _) as source ->
            let result =
              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                workspace_search ~base ~path ~query ~ignore_case)
            in
            (match result with
             | Ok found ->
-                json_response_with_source ~status:`OK ~source request reqd
-                  (`Assoc
-                     [ ("root", `String found.search_root)
-                     ; ("query", `String query)
-                     ; ("ignore_case", `Bool ignore_case)
-                     ; ( "matches"
-                       , `List
-                           (List.map
-                              (fun (m : workspace_search_match) ->
-                                `Assoc
-                                  [ ("path", `String m.sm_path)
-                                  ; ("line", `Int m.sm_line)
-                                  ; ("text", `String m.sm_text)
-                                  ])
-                              found.search_matches) )
-                     ; ("truncated", `Bool found.search_truncated)
-                     ])
+                json_response_with_source ~status:`OK ~source request reqd (search_json found)
             | Error error ->
                 let refuse status message =
                   json_response ~status request reqd (json_error message)
                 in
                 (match error with
-                 | Search_invalid_query ->
-                     refuse `Bad_request
-                       (Printf.sprintf
-                          "q must be %d to %d bytes of valid UTF-8 without line breaks or control characters"
-                          search_query_min_bytes search_query_max_bytes)
+                 | Search_invalid_query -> invalid_query ()
                  | Search_invalid_path -> refuse `Bad_request "Invalid path"
                  | Search_directory_unavailable ->
                      refuse `Not_found "The selected directory is unavailable"
                  | Search_repository_unavailable ->
                      refuse `Not_found "Open a Git repository directory to search"
                  | Search_failed detail ->
-                     respond_read_failed ~site:"workspace_search" ~path request reqd detail)))
+                     respond_read_failed ~site:"workspace_search" ~path request reqd detail))))
 
 let handle_git_status_get
     (state : Server_route.state)

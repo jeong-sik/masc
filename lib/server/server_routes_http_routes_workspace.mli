@@ -11,8 +11,8 @@ type keeper_tree =
 
 (** How a request's workspace was resolved. [`Sandbox name] is a Keeper
     whose tree is in its sandbox: the tree, children and file routes read it
-    there, the routes that read only a host tree answer 501, and a save is
-    refused. *)
+    there, git status answers as for a playground (404), the other routes
+    that read only a host tree answer 501, and a save is refused. *)
 type source =
   [ `Project
   | `Repository of string
@@ -358,8 +358,12 @@ module For_testing_sandbox : sig
     depth:int ->
     max_nodes:int ->
     dir:string ->
-    Keeper_sandbox_directory.listing ->
+    Keeper_sandbox_tree_read.listing ->
     Yojson.Safe.t list
+
+  (** Whether a place a sandbox read reached, as components under the
+      Keeper's root, may be shown: none of them names a secret. *)
+  val sandbox_place_shown : string list -> bool
 end
 
 module For_testing_blame : sig

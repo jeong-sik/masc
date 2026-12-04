@@ -848,43 +848,46 @@ let sandbox_keeper ~state name =
   | Ok (Some meta) -> Some (config, meta)
   | Ok None | Error _ -> None
 
+(* A place a sandbox read reached is shown only where its name would be:
+   the host refuses a path whose resolved components name a secret, and a
+   symlink in a sandbox tree must not reach one either. *)
+let sandbox_place_shown components = not (List.exists component_is_confidential components)
+
 (* A sandbox listing of [dir] as tree nodes at [depth]: the names the tree
-   hides dropped, directories first, at most [max_nodes]. *)
-let nodes_of_listing ~base ~depth ~max_nodes ~dir (listing : Keeper_sandbox_directory.listing) =
-  let parent = if depth = 0 then "" else rel_under base dir in
+   hides dropped, directories first, at most [max_nodes]. Each node's parent
+   is its own path's directory, as on the host. *)
+let nodes_of_listing ~base ~depth ~max_nodes ~dir (listing : Keeper_sandbox_tree_read.listing) =
   listing.entries
-  |> List.filter (fun (entry : Keeper_sandbox_directory.entry) -> tree_entry_shown entry.name)
-  |> List.map (fun (entry : Keeper_sandbox_directory.entry) ->
+  |> List.filter (fun (entry : Keeper_sandbox_tree_read.entry) -> tree_entry_shown entry.name)
+  |> List.map (fun (entry : Keeper_sandbox_tree_read.entry) ->
     ( entry.name
     , match entry.kind with
-      | Keeper_sandbox_directory.Directory -> true
-      | Keeper_sandbox_directory.Other -> false ))
+      | Keeper_sandbox_tree_read.Directory -> true
+      | Keeper_sandbox_tree_read.Other -> false ))
   |> directories_first
   |> List.filteri (fun index _ -> index < max_nodes)
   |> List.map (fun (name, is_dir) ->
-    file_tree_node ~diff_by_path:None
-      ~path:(rel_under base (Filename.concat dir name))
-      ~label:name ~depth ~parent ~has_children:is_dir)
+    let rel = rel_under base (Filename.concat dir name) in
+    let parent = if depth = 0 then "" else Filename.dirname rel in
+    file_tree_node ~diff_by_path:None ~path:rel ~label:name ~depth ~parent ~has_children:is_dir)
 
 (* One level of [dir] (a host spelling under [base]) as tree nodes at
    [depth], read in the Keeper's sandbox. A path that is missing or not a
-   directory has no children, as on the host. *)
+   directory has no children, as on the host. A root that no longer
+   resolves to itself is the configuration's fault, not the request's: it
+   is logged with the other failures. *)
 let sandbox_children ~config ~meta ~base ~depth ~max_nodes dir =
+  let module R = Keeper_sandbox_tree_read in
   match
-    Keeper_sandbox_directory.list ~config ~meta ~host_path:dir
+    R.list ~config ~meta ~host_path:dir
       ~max_bytes:sandbox_listing_max_bytes ~timeout_sec:(sandbox_read_timeout_sec ()) ()
   with
-  | Error (Keeper_sandbox_directory.Refused
-             (Keeper_sandbox_directory.Directory_missing | Keeper_sandbox_directory.Not_a_directory)) ->
-    Ok []
-  | Error (Keeper_sandbox_directory.Refused
-             (Keeper_sandbox_directory.Outside_root | Keeper_sandbox_directory.Root_moved)) ->
-    Error `Invalid_path
-  | Error (Keeper_sandbox_directory.Refused
-             (Keeper_sandbox_directory.Enter_failed | Keeper_sandbox_directory.Unresolved)
-           as error)
-  | Error (Keeper_sandbox_directory.Unreadable _ as error) ->
-    Error (`Unreadable (Keeper_sandbox_directory.error_to_string error))
+  | Error (R.Refused (R.Directory_missing | R.Not_a_directory)) -> Ok []
+  | Error (R.Refused R.Outside_root) -> Error `Invalid_path
+  | Error (R.Refused ((R.Enter_failed | R.Unresolved | R.Root_moved) as refusal)) ->
+    Error (`Unreadable (R.list_refusal_to_string refusal))
+  | Error (R.Unreadable detail) -> Error (`Unreadable detail)
+  | Ok listing when not (sandbox_place_shown listing.entered) -> Error `Invalid_path
   | Ok listing -> Ok (nodes_of_listing ~base ~depth ~max_nodes ~dir listing)
 
 (* The tree and the children of a sandbox Keeper: one level read now, not
@@ -907,30 +910,44 @@ let respond_sandbox_level ~state ~name ~base ~source ~depth ~max_nodes ~dir requ
        respond_sandbox_unreadable ~site:"sandbox_children" ~path:dir request reqd detail)
 
 (* A file of a sandbox Keeper, read where its tree is. One byte past the
-   limit is read so a file at the limit is told from a larger one. *)
+   limit is read so a file at the limit is told from a larger one. The file
+   the open reached is checked as the host checks a resolved path. *)
 let respond_sandbox_file ~state ~name ~base ~source file request reqd =
+  let module R = Keeper_sandbox_tree_read in
+  let module B = Keeper_sandbox_read_backend in
   match sandbox_keeper ~state name with
   | None ->
     json_response ~status:`Not_found request reqd
       (json_error "The selected workspace is unavailable")
   | Some (config, meta) ->
+    let unreadable detail =
+      respond_sandbox_unreadable ~site:"sandbox_file" ~path:file.lexical_path request reqd detail
+    in
     (match
-       Keeper_sandbox_read_backend.read_raw_prefix ~config ~meta ~host_path:file.lexical_path
+       R.read_prefix ~config ~meta ~host_path:file.lexical_path
          ~max_bytes:(workspace_file_read_max_bytes + 1)
          ~timeout_sec:(sandbox_read_timeout_sec ()) ()
      with
-     | Ok content when String.length content > workspace_file_read_max_bytes ->
-       json_response ~status:`Payload_too_large request reqd (json_error "File too large")
-     | Ok content ->
-       let revision = workspace_file_revision ~base file content in
-       json_response_with_source ~status:`OK ~source request reqd
-         (`Assoc [ ("ok", `Bool true); ("content", `String content); ("revision", `String revision) ])
-     | Error (Keeper_sandbox_read_backend.Missing_file _ | Keeper_sandbox_read_backend.Not_a_file _) ->
-       json_response ~status:`Not_found request reqd (json_error "File not found")
-     | Error (Keeper_sandbox_read_backend.Read_refused _) ->
+     | Ok opened when not (sandbox_place_shown opened.opened) ->
        json_response ~status:`Bad_request request reqd (json_error "Invalid path")
-     | Error (Keeper_sandbox_read_backend.Read_failed detail) ->
-       respond_sandbox_unreadable ~site:"sandbox_file" ~path:file.lexical_path request reqd detail)
+     | Ok opened when String.length opened.content > workspace_file_read_max_bytes ->
+       json_response ~status:`Payload_too_large request reqd (json_error "File too large")
+     | Ok opened ->
+       let revision = workspace_file_revision ~base file opened.content in
+       json_response_with_source ~status:`OK ~source request reqd
+         (`Assoc [ ("ok", `Bool true); ("content", `String opened.content)
+                 ; ("revision", `String revision) ])
+     | Error (R.Refused (B.Path_missing | B.Not_a_regular_file)) ->
+       json_response ~status:`Not_found request reqd (json_error "File not found")
+     | Error (R.Refused B.Outside_root) ->
+       json_response ~status:`Bad_request request reqd (json_error "Invalid path")
+     | Error (R.Refused ((B.Open_failed | B.Opened_file_unresolved | B.Root_moved) as refusal)) ->
+       unreadable
+         (B.read_error_to_string
+            (B.read_error_of_refusal
+               ~profile_label:(Keeper_types_profile.sandbox_profile_to_string meta.sandbox_profile)
+               ~visible_path:file.lexical_path refusal))
+     | Error (R.Unreadable detail) -> unreadable detail)
 
 (* --- Git helpers --- *)
 
@@ -1493,6 +1510,7 @@ end
 
 module For_testing_sandbox = struct
   let nodes_of_listing = nodes_of_listing
+  let sandbox_place_shown = sandbox_place_shown
 end
 
 module For_testing_diff = struct

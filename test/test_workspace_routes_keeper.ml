@@ -671,7 +671,7 @@ let test_blame_group_adjacent () =
 
 (* ─── a Keeper whose tree is in its sandbox (#57136) ──────────── *)
 
-module D = Masc.Keeper_sandbox_directory
+module D = Masc.Keeper_sandbox_tree_read
 
 let test_sandbox_resolved () =
   let (base, src) =
@@ -698,7 +698,8 @@ let string_field name node =
 let test_sandbox_nodes_hide_and_order () =
   let entry name kind = { D.name; kind } in
   let listing =
-    { D.entries =
+    { D.entered = [ "src" ]
+    ; entries =
         [ entry "zeta.ml" D.Other; entry ".git" D.Directory; entry "lib" D.Directory
         ; entry ".env" D.Other; entry "node_modules" D.Directory; entry "alpha.md" D.Other
         ; entry "bin" D.Directory; entry "credentials.json" D.Other ]
@@ -716,6 +717,13 @@ let test_sandbox_nodes_hide_and_order () =
   Alcotest.(check (list string)) "parent is the listed directory"
     [ "src"; "src"; "src"; "src" ]
     (List.map (string_field "parent") nodes);
+  let slashed =
+    W.For_testing_sandbox.nodes_of_listing
+      ~base:"/pg/k" ~depth:1 ~max_nodes:1 ~dir:"/pg/k/src/" listing
+  in
+  Alcotest.(check (list (pair string string))) "a trailing slash leaves path and parent as the host's"
+    [ ("src/bin", "src") ]
+    (List.map (fun node -> string_field "path" node, string_field "parent" node) slashed);
   let top =
     W.For_testing_sandbox.nodes_of_listing ~base:"/pg/k" ~depth:0 ~max_nodes:2 ~dir:"/pg/k" listing
   in
@@ -724,66 +732,96 @@ let test_sandbox_nodes_hide_and_order () =
   Alcotest.(check (list string)) "a top-level node has no parent" [ ""; "" ]
     (List.map (string_field "parent") top)
 
-(* The listing script runs here as the sandbox runs it: sh with the root,
-   the directory and the bound as positional arguments. *)
-let run_listing ~root ~dir ~max_bytes =
-  let ic = Unix.open_process_args_in "sh" (Array.of_list (D.argv ~root ~dir ~max_bytes)) in
+let test_sandbox_place_shown () =
+  let shown = W.For_testing_sandbox.sandbox_place_shown in
+  Alcotest.(check bool) "an ordinary place" true (shown [ "src"; "lib" ]);
+  Alcotest.(check bool) "the root itself" true (shown []);
+  Alcotest.(check bool) "a link into .git" false (shown [ ".git"; "config" ]);
+  Alcotest.(check bool) "a link to .env" false (shown [ "app"; ".env" ]);
+  Alcotest.(check bool) "a link into .ssh" false (shown [ ".ssh" ])
+
+let test_components_under () =
+  let under = D.components_under in
+  Alcotest.(check (option (list string))) "below" (Some [ "a"; "b" ]) (under ~root:"/r" "/r/a/b");
+  Alcotest.(check (option (list string))) "the root" (Some []) (under ~root:"/r" "/r");
+  Alcotest.(check (option (list string))) "a sibling sharing the prefix" None (under ~root:"/r" "/rx/a");
+  Alcotest.(check (option (list string))) "the / root" (Some [ "r"; "a" ]) (under ~root:"/" "/r/a");
+  Alcotest.(check (option (list string))) "a relative path" None (under ~root:"/" "r/a")
+
+(* The scripts run here as the sandbox runs them: sh with the root, the path
+   and the bound as positional arguments. *)
+let run_script argv =
+  let ic = Unix.open_process_args_in "sh" (Array.of_list argv) in
   let output = In_channel.input_all ic in
   match Unix.close_process_in ic with
   | Unix.WEXITED code -> code, output
-  | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> Alcotest.fail "the listing was stopped"
+  | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> Alcotest.fail "the script was stopped"
+
+let run_listing ~root ~dir ~max_bytes = run_script (D.list_argv ~root ~dir ~max_bytes)
 
 let with_listing_fixture f =
   with_temp_dir "sandbox-root" (fun root ->
     with_temp_dir "sandbox-outside" (fun outside ->
       let root = Unix.realpath root in
       let outside = Unix.realpath outside in
-      let escape = Filename.concat root "escape" in
-      let linkdir = Filename.concat root "linkdir" in
-      Unix.mkdir (Filename.concat root "sub") 0o700;
-      touch (Filename.concat root "a.txt");
-      touch (Filename.concat root ".hidden");
-      touch (Filename.concat root "new\nline");
-      Unix.symlink outside escape;
-      Unix.symlink "sub" linkdir;
+      let links = List.map (Filename.concat root) [ "escape"; "linkdir"; "keys"; "gitconf" ] in
+      List.iter (fun dir -> Unix.mkdir (Filename.concat root dir) 0o700) [ "sub"; ".ssh"; ".git" ];
+      List.iter (fun file -> touch (Filename.concat root file))
+        [ "a.txt"; ".hidden"; "new\nline"; "sub/x.ml"; ".ssh/id"; ".git/config" ];
+      Unix.symlink outside (Filename.concat root "escape");
+      Unix.symlink "sub" (Filename.concat root "linkdir");
+      Unix.symlink ".ssh" (Filename.concat root "keys");
+      Unix.symlink ".git/config" (Filename.concat root "gitconf");
       (* [remove_tree] follows links: they go first. *)
       Fun.protect
-        ~finally:(fun () -> List.iter Unix.unlink [ escape; linkdir ])
+        ~finally:(fun () -> List.iter Unix.unlink links)
         (fun () -> f ~root)))
 
-let listed output =
-  match D.parse ~max_bytes:4096 output with
-  | Ok listing ->
-    List.map
-      (fun (entry : D.entry) ->
-        entry.name, (match entry.kind with D.Directory -> "d" | D.Other -> "o"))
-      listing.entries
-    |> List.sort compare
+let listing_of ~root output =
+  match D.parse_listing ~root ~max_bytes:4096 output with
+  | Ok listing -> listing
   | Error detail -> Alcotest.fail detail
+
+let kinds (listing : D.listing) =
+  List.map
+    (fun (entry : D.entry) -> entry.name, (match entry.kind with D.Directory -> "d" | D.Other -> "o"))
+    listing.entries
 
 let refused ~root dir expected =
   let code, _ = run_listing ~root ~dir ~max_bytes:4096 in
   Alcotest.(check (option string)) dir
-    (Some (D.refusal_to_string expected))
-    (Option.map D.refusal_to_string (D.refusal_of_exit code))
+    (Some (D.list_refusal_to_string expected))
+    (Option.map D.list_refusal_to_string (D.list_refusal_of_exit code))
 
 let test_listing_reads_one_level () =
   with_listing_fixture (fun ~root ->
     let code, output = run_listing ~root ~dir:root ~max_bytes:4096 in
     Alcotest.(check int) "exit" 0 code;
-    Alcotest.(check (list (pair string string))) "every name, links as other"
-      [ (".hidden", "o"); ("a.txt", "o"); ("escape", "o"); ("linkdir", "o")
-      ; ("new\nline", "o"); ("sub", "d") ]
-      (listed output);
+    let listing = listing_of ~root output in
+    Alcotest.(check (list string)) "the root itself was entered" [] listing.entered;
+    Alcotest.(check (list (pair string string))) "directories first, bytes order, links as other"
+      [ (".git", "d"); (".ssh", "d"); ("sub", "d")
+      ; (".hidden", "o"); ("a.txt", "o"); ("escape", "o"); ("gitconf", "o"); ("keys", "o")
+      ; ("linkdir", "o"); ("new\nline", "o") ]
+      (kinds listing);
     let code, output = run_listing ~root ~dir:(Filename.concat root "linkdir") ~max_bytes:4096 in
     Alcotest.(check int) "a link that stays inside is entered" 0 code;
-    Alcotest.(check (list (pair string string))) "and lists its target" [] (listed output))
+    let listing = listing_of ~root output in
+    Alcotest.(check (list string)) "and names the directory it reached" [ "sub" ] listing.entered;
+    Alcotest.(check (list (pair string string))) "and lists it" [ ("x.ml", "o") ] (kinds listing);
+    let code, output = run_listing ~root ~dir:(Filename.concat root "keys") ~max_bytes:4096 in
+    Alcotest.(check int) "a link to a secret directory is entered" 0 code;
+    let listing = listing_of ~root output in
+    Alcotest.(check (list string)) "and names it, for the caller to refuse" [ ".ssh" ] listing.entered;
+    Alcotest.(check bool) "which the routes refuse" false
+      (W.For_testing_sandbox.sandbox_place_shown listing.entered))
 
 let test_listing_refusals () =
   with_listing_fixture (fun ~root ->
     refused ~root (Filename.concat root "escape") D.Outside_root;
     refused ~root (Filename.concat root "missing") D.Directory_missing;
     refused ~root (Filename.concat root "a.txt") D.Not_a_directory;
+    refused ~root:(root ^ "/") root D.Root_moved;
     refused ~root:(root ^ "/.") root D.Root_moved)
 
 let test_listing_bound_truncates () =
@@ -791,22 +829,47 @@ let test_listing_bound_truncates () =
     let max_bytes = 12 in
     let code, output = run_listing ~root ~dir:root ~max_bytes in
     Alcotest.(check int) "exit" 0 code;
-    Alcotest.(check int) "output stops at the bound" max_bytes (String.length output);
-    match D.parse ~max_bytes output with
+    match D.parse_listing ~root ~max_bytes output with
     | Ok listing ->
       Alcotest.(check bool) "truncated" true listing.truncated;
-      Alcotest.(check bool) "the cut record is dropped" true (List.length listing.entries < 6)
+      Alcotest.(check (list (pair string string))) "the cut record is dropped, directories kept first"
+        [ (".git", "d") ] (kinds listing)
     | Error detail -> Alcotest.fail detail)
 
 let test_listing_parse_rejects_malformed () =
   let rejects label output =
-    match D.parse ~max_bytes:4096 output with
+    match D.parse_listing ~root:"/r" ~max_bytes:4096 output with
     | Ok _ -> Alcotest.fail (label ^ " must not parse")
     | Error _ -> ()
   in
-  rejects "unknown kind" "x name\000";
-  rejects "missing space" "oname\000";
-  rejects "a cut record in a short output" "o a.txt\000o b"
+  rejects "no place" "";
+  rejects "a place outside the root" "/elsewhere\000o a\000";
+  rejects "unknown kind" "/r\000x name\000";
+  rejects "missing space" "/r\000oname\000";
+  rejects "a cut record in a short output" "/r\000o a.txt\000o b"
+
+(* The file read reuses the confined open prelude, which reads the opened
+   descriptor through /proc: Linux only. *)
+let test_read_prefix_names_the_opened_file () =
+  if not (Sys.file_exists "/proc/self/fd/0") then Alcotest.skip ()
+  else
+    with_listing_fixture (fun ~root ->
+      let read path max_bytes = run_script (D.read_prefix_argv ~root ~path ~max_bytes) in
+      let opened path =
+        match read path 4096 with
+        | 0, output ->
+          (match D.parse_opened ~root output with
+           | Ok opened -> opened
+           | Error detail -> Alcotest.fail detail)
+        | code, _ -> Alcotest.fail (Printf.sprintf "%s exited %d" path code)
+      in
+      Alcotest.(check (list string)) "a file names itself" [ "sub"; "x.ml" ]
+        (opened (Filename.concat root "sub/x.ml")).opened;
+      let through_link = opened (Filename.concat root "gitconf") in
+      Alcotest.(check (list string)) "a link names what it reached" [ ".git"; "config" ]
+        through_link.opened;
+      Alcotest.(check bool) "which the routes refuse" false
+        (W.For_testing_sandbox.sandbox_place_shown through_link.opened))
 
 let () =
   Alcotest.run "workspace_routes_keeper"
@@ -914,10 +977,14 @@ let () =
         ; Alcotest.test_case "sandbox header" `Quick test_header_sandbox
         ; Alcotest.test_case "nodes hide and order like the host tree" `Quick
             test_sandbox_nodes_hide_and_order
+        ; Alcotest.test_case "a place naming a secret is not shown" `Quick test_sandbox_place_shown
+        ; Alcotest.test_case "components under the root" `Quick test_components_under
         ; Alcotest.test_case "listing reads one level" `Quick test_listing_reads_one_level
         ; Alcotest.test_case "listing refusals" `Quick test_listing_refusals
         ; Alcotest.test_case "listing bound truncates" `Quick test_listing_bound_truncates
         ; Alcotest.test_case "parse rejects malformed output" `Quick
             test_listing_parse_rejects_malformed
+        ; Alcotest.test_case "file read names the opened file" `Quick
+            test_read_prefix_names_the_opened_file
         ] )
     ]

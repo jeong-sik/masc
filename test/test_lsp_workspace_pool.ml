@@ -433,11 +433,11 @@ let reference_query pool root path =
   | Error reason -> fail reason
   | Ok document ->
     Lsp_questions.ask pool ~language:Lsp_process_manager.Python ~workspace_root:root
-      ~document ~line:1 ~character:6 ~question:Lsp_questions.References
+      ~document ~request:(Lsp_questions.At { question = References; line = 1; character = 6 })
 ;;
 let reference_answer promise = match Eio.Promise.await promise with
   | Ok (Ok (Lsp_questions.Locations locations)) -> locations
-  | Ok (Ok (Hover_text _)) -> fail "expected references"
+  | Ok (Ok (Hover_text _ | Symbols _)) -> fail "expected references"
   | Ok (Error error) -> failf "%a" Lsp_questions.pp_error error
   | Error exn -> raise exn
 ;;

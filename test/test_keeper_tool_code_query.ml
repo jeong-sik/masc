@@ -70,13 +70,13 @@ let test_a_keeper_sees_the_tool_without_asking () =
       (TD.declared_loading descriptor = Tool_definition_toml.Always_loaded)
 ;;
 
-let test_the_definition_offers_three_questions () =
+let test_the_definition_offers_four_questions () =
   let schema = Tools.code_query_schema in
   let json = Yojson.Safe.to_string schema.Masc_domain.input_schema in
   List.iter
     (fun question ->
        Alcotest.(check bool) ("the schema names " ^ question) true (mentions ~needle:question json))
-    [ "definition"; "hover"; "references" ]
+    [ "definition"; "hover"; "references"; "symbols" ]
 ;;
 
 (* A Docker sandbox has no stdio session, and the server does not run on the
@@ -146,7 +146,7 @@ let () =
         ; Alcotest.test_case
             "three questions are offered"
             `Quick
-            test_the_definition_offers_three_questions
+            test_the_definition_offers_four_questions
         ] )
     ; ( "dispatch"
       , [ Alcotest.test_case

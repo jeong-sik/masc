@@ -138,6 +138,12 @@ while True:
         uri = "file://" + target if target else msg["params"]["textDocument"]["uri"]
         send(dict(id=msg["id"], result=dict(uri=uri, range=dict(
             start=dict(line=2, character=4), end=dict(line=2, character=7)))))
+    elif method == "textDocument/documentSymbol":
+        send(dict(id=msg["id"], result=[dict(
+            name="run", kind=12, detail="() -> str",
+            range=dict(start=dict(line=2, character=0), end=dict(line=3, character=22)),
+            selectionRange=dict(start=dict(line=2, character=4), end=dict(line=2, character=7)),
+            children=[])]))
     elif "id" in msg:
         send(dict(id=msg["id"], result=None))
 |}
@@ -234,6 +240,38 @@ let test_three_spellings_reach_one_file () =
      | inputs -> failf "%s: the Gate was asked %d times" spelling (List.length inputs));
     assert_server_gone spelling fixture)
     [ "relative", "a.py"; "endpoint", a_py; "host", Filename.concat fixture.host_root "a.py" ]
+
+(* The outline is asked with the path alone: no line or name to place, the
+   Gate shown the call as given, and the answer's lines counted from 1 as
+   the other answers count them. *)
+let test_the_outline_is_asked_with_the_path_alone () =
+  with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
+  python_project fixture;
+  let shown, authorize = gate ~allow:true in
+  let args = `Assoc [ "question", `String "symbols"; "path", `String "a.py" ] in
+  let answer = answer_of (ask fixture clock ~authorize args) in
+  check string "the question is named" "\"symbols\"" (Yojson.Safe.to_string (member "question" answer));
+  check string "the server's outline, lines from 1"
+    (Yojson.Safe.to_string
+       (`List
+         [ `Assoc
+             [ "name", `String "run"; "kind", `String "function"; "kind_code", `Int 12
+             ; "detail", `String "() -> str"; "line", `Int 3; "character", `Int 5
+             ; "end_line", `Int 4; "children", `List [] ] ]))
+    (Yojson.Safe.to_string (member "symbols" answer));
+  (match !shown with
+   | [ input ] ->
+     check bool "the stored call reads back for the replay" true
+       (Code_query.call_of_gate_input input = Ok args)
+   | inputs -> failf "the Gate was asked %d times" (List.length inputs));
+  assert_server_gone "outline" fixture;
+  let _, authorize = gate ~allow:true in
+  let execution =
+    ask fixture clock ~authorize
+      (`Assoc [ "question", `String "definition"; "path", `String "a.py" ])
+  in
+  check bool "a question at a position still needs its line" true
+    (failure_class execution <> None && contains ~sub:"line is required" execution.raw_output)
 
 (* A server may name a file through a link. The endpoint resolves every
    name once, after the session, and the file it leads to decides the side,
@@ -711,6 +749,8 @@ let () =
     Alcotest.run ~argv:[| program |] "keeper code query in sandbox"
       [ "path", [ test_case "relative, endpoint and host spellings reach one file" `Quick
                     test_three_spellings_reach_one_file
+                ; test_case "the outline is asked with the path alone" `Quick
+                    test_the_outline_is_asked_with_the_path_alone
                 ; test_case "an answer is placed inside or outside the tree" `Quick
                     test_an_answer_is_placed_inside_or_outside ]
       ; "gate", [ test_case "a Manual Gate parks, and its grant admits only what was approved" `Quick

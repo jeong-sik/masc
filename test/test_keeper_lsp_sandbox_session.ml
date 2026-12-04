@@ -210,7 +210,7 @@ let ask ?(timeout_sec = 15.0) fixture clock ~mode ~question =
   Session.ask ~endpoint:fixture.endpoint ~timeout_sec ~clock
     ~servers:(fun _language -> "python3", ["python3"; "-c"; server; mode])
     ~language:Lsp_process_manager.Python ~workspace_root:fixture.root ~document
-    ~line:2 ~character:4 ~question ~on_dispatch:(fun () -> Ok ())
+    ~request:(Lsp_questions.At { question; line = 2; character = 4 }) ~on_dispatch:(fun () -> Ok ())
 
 let assert_server_gone fixture =
   let pid = int_of_string (load (payload_pid fixture)) in

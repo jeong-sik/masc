@@ -915,3 +915,76 @@ describe('ArtifactsTab links that name a revision', () => {
     resetRouterForTests('/knowledge/artifacts')
   })
 })
+
+describe('ArtifactsTab external sharing', () => {
+  it('turns sharing on for the newest revision while an older one is open', async () => {
+    const artId = `artifact-${'7'.repeat(32)}`
+    const revision = (number: number, sha256: string) => ({
+      ...makeArtifactSummary(artId, 'Report', 'markdown'),
+      revision: number, body: { _blob: { sha256, bytes: 512 } },
+    })
+    const older = revision(1, 'a'.repeat(64))
+    const newest = revision(2, 'b'.repeat(64))
+    const document = (selected: typeof older) => ({
+      artifact: { ...selected, url: `/dashboard/#/knowledge/artifacts/${artId}` },
+      content: `revision ${selected.revision}`, revisions: [newest, older], shared: false, share_version: 0,
+    })
+    const posts: Record<string, unknown>[] = []
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/published-artifacts')) return jsonResponse({ artifacts: [newest], diagnostics: [] })
+      if (url.endsWith(`/api/v1/published-artifacts/${artId}?revision=1`)) return jsonResponse(document(older))
+      if (url.includes(`/api/v1/published-artifacts/${artId}?expected_base_path=`)) {
+        return new Response(JSON.stringify(document(newest)), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'x-masc-workspace-read': 'matched-v1' },
+        })
+      }
+      if (url.includes('/health?full=1')) {
+        return jsonResponse({ paths: { effective_base_path: '/ws', effective_masc_root: '/ws/.masc' } })
+      }
+      if (url.endsWith('/api/v1/published-artifact-shares')) {
+        posts.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+        return jsonResponse({ error: 'stop here' }, 503)
+      }
+      return new Response(null, { status: 404 })
+    }))
+    resetRouterForTests(`/knowledge/artifacts/${artId}?revision=1`)
+
+    const view = render(html`
+      <${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+    fireEvent.click(await waitFor(() => view.getByTestId('artifact-share-toggle')))
+
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0]).toMatchObject({
+      shared: true, expected_artifact_revision: 2, expected_artifact_sha256: 'b'.repeat(64),
+    })
+  })
+
+  it('offers a Worker no sharing toggle', async () => {
+    const artId = `artifact-${'8'.repeat(32)}`
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/published-artifacts')) {
+        return jsonResponse({ artifacts: [makeArtifactSummary(artId, 'Report', 'markdown')], diagnostics: [] })
+      }
+      if (url.endsWith(`/api/v1/published-artifacts/${artId}`)) {
+        return jsonResponse({
+          artifact: makeArtifactSummary(artId, 'Report', 'markdown'), content: 'shared body', revisions: [],
+          shared: true, share_version: 1,
+        })
+      }
+      return new Response(null, { status: 404 })
+    }))
+    authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-member', displayName: 'member' })
+    // The route outlives a render, and the test above left `?revision=1` on it.
+    resetRouterForTests(`/knowledge/artifacts/${artId}`)
+
+    const view = render(html`
+      <${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+    await waitFor(() => expect(view.queryByTestId('artifact-share-badge')).not.toBeNull())
+    expect(view.queryByTestId('artifact-share-toggle')).toBeNull()
+  })
+})

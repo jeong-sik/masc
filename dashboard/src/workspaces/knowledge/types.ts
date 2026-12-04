@@ -633,6 +633,17 @@ export interface PublishedArtifactItem {
   readonly goalId: string | null
 }
 
+/** External sharing as the server answered it. `version` is the precondition of the next change. */
+export interface ArtifactShareSnapshot {
+  readonly shared: boolean
+  readonly version: number
+}
+
+export interface ArtifactRevisionRef {
+  readonly revision: number
+  readonly sha256: string
+}
+
 export interface ArtifactDocumentData {
   readonly artifact: PublishedArtifactItem
   readonly content: string
@@ -642,6 +653,8 @@ export interface ArtifactDocumentData {
     readonly createdAt: string
     readonly sha256: string
   }[]
+  /** `null` when the answer did not say. */
+  readonly share: ArtifactShareSnapshot | null
 }
 
 export function decodePublishedArtifactItem(raw: unknown): PublishedArtifactItem | null {

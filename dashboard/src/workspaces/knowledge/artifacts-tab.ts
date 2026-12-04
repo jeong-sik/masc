@@ -59,6 +59,7 @@ import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import { pushShellToast } from '../../shell/shell-state'
+import { ArtifactShareControl } from './artifact-share'
 import { DocumentTabs, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
 import { ArtifactDraftEditor, type DraftDirtyBlockMap } from './unified-doc-editor'
 import {
@@ -69,6 +70,7 @@ import {
   formatBytes,
   isRecord,
   type ArtifactDocumentData,
+  type ArtifactRevisionRef,
   type PublishedArtifactItem,
   type WorkspaceViewProps,
 } from './types'
@@ -167,6 +169,15 @@ function toPublishedArtifactItemFromImport(artifact: PublishedArtifactSummary): 
     taskId: artifact.task_id,
     goalId: artifact.goal_id,
   }
+}
+
+/** The newest revision this page has read, or `null` when it holds no body hash for it. */
+function latestShownRevision(doc: ArtifactDocumentData): ArtifactRevisionRef | null {
+  const latest = doc.revisions.reduce<ArtifactRevisionRef>(
+    (found, item) => (item.revision > found.revision ? item : found),
+    doc.artifact,
+  )
+  return latest.sha256 ? { revision: latest.revision, sha256: latest.sha256 } : null
 }
 
 export function ArtifactsTab(props: WorkspaceViewProps) {
@@ -363,7 +374,11 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       }
     }
     if (signal?.aborted) return
-    setDoc({ artifact, content, revisions })
+    const shareVersion = asSafeInt(res.value.share_version)
+    const share = typeof res.value.shared === 'boolean' && shareVersion !== null
+      ? { shared: res.value.shared, version: shareVersion }
+      : null
+    setDoc({ artifact, content, revisions, share })
   }, [])
 
   useEffect(() => {
@@ -965,6 +980,16 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                 `}
               </div>
               <div class="kn-actions">
+                ${doc.share && html`
+                  <${ArtifactShareControl}
+                    key=${`${doc.artifact.id}:${doc.share.version}:${doc.share.shared}`}
+                    artifactId=${doc.artifact.id}
+                    latestShown=${latestShownRevision(doc)}
+                    initial=${doc.share}
+                    canManage=${canManageArtifacts}
+                    onNewerRevision=${() => void loadDocument(doc.artifact.id, selectedRevision)}
+                  />
+                `}
                 ${canManageArtifacts && activeCheckState && activeCheckState.kind === 'known' && html`
                   <button
                     type="button"

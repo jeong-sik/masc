@@ -48,7 +48,6 @@
   masc.auth
   masc.http_client
   masc_cli_keeper_create
-  runtime_toml_judgment
    masc.agent_core.digest
   masc.cli_editor
   masc.crypto_rng
@@ -263,23 +262,6 @@
   eio
   eio_main))
 
-;; The runtime.toml judgment the deployment helper prints and [masc restart]
-;; asks for before it stops a running server.
-(library
- (name runtime_toml_judgment)
- (wrapped false)
- (modules runtime_toml_judgment)
- (libraries
-  masc
-  masc.server
-  masc.runtime
-  masc.keeper_runtime
-  masc.fusion_core
-  masc.skill_config
-  masc.config
-  masc.config_dir_resolver
-  unix))
-
 ;; Deployment preflight helper.  The shell gate delegates runtime lease
 ;; ownership and schedule signal decoding to the same OCaml authorities used
 ;; by the server instead of reimplementing either contract in shell.
@@ -294,6 +276,7 @@
   masc.server
   masc.host_config
   masc.keeper_runtime
+  masc.runtime
   masc.config
   masc.masc_schedule
   masc.masc_tool_blob_store
@@ -303,7 +286,7 @@
   masc.masc_types
   masc.masc_core
   masc.config_dir_resolver
-  runtime_toml_judgment
+  masc.skill_config
   cmdliner
   mtime.clock.os
   unix

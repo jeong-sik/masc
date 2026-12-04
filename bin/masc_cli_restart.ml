@@ -19,7 +19,7 @@ type refusal =
   | Server_without_answer of { pid : int }
   | Owner_unverifiable of string
   | Replacement_stores_refused of Store_boot.refusal list
-  | Replacement_runtime_config_refused of Runtime_toml_judgment.refusal
+  | Replacement_runtime_toml_refused of Keeper_runtime_config.load_failure
   | Stop_refused of { pid : int; error : Upgrade.error }
   | Log_unopenable of { path : string; reason : string }
   | Spawn_failed of string
@@ -144,10 +144,10 @@ let refusal_message ~run_dir ~base_path ~port = function
     "Restart left the running server in place because the replacement cannot read its stores.\n"
     ^ Store_boot.refusal_to_string failures
     ^ "\nSee the changelog's Fresh state required entry for the affected store."
-  | Replacement_runtime_config_refused refusal ->
-    "Restart left the running server in place because this build refuses the runtime.toml \
-     the replacement would read, as an install would.\n"
-    ^ Runtime_toml_judgment.refusal_to_string refusal
+  | Replacement_runtime_toml_refused failure ->
+    "Restart left the running server in place because the replacement would refuse to \
+     start on the workspace's runtime.toml:\n"
+    ^ Keeper_runtime_config.load_failure_to_string failure
     ^ "\nEdit the file and run restart again. The changelog's Upgrade notes name the keys \
        a release stops reading."
   | Stop_refused { pid = (_ : int); error = Upgrade.Not_confirmed { listener; departure } } ->
@@ -278,14 +278,15 @@ let check_replacement_stores ~base_path =
   |> Result.map_error (fun refusals -> Replacement_stores_refused refusals)
 
 (* The replacement is spawned with this process's environment and BasePath, so
-   the file judged here is the one it reads. Removing a key from the build is a
-   hard cut, and a workspace file written by an older build may still hold it:
-   boot would then refuse to start after the running server had already
-   stopped. *)
-let check_replacement_runtime_config ~base_path =
-  Runtime_toml_judgment.judge ~base_path ~allow_empty_workspace:false
-  |> Result.map (fun (_ : Runtime_toml_judgment.acceptance) -> ())
-  |> Result.map_error (fun refusal -> Replacement_runtime_config_refused refusal)
+   the file judged here is the one its boot loads, and boot stops on the same
+   refusal ([Server_runtime_bootstrap.apply_runtime_toml]). Removing a key from
+   the build is a hard cut, and a workspace file written by an older build may
+   still hold it. What boot only degrades on, a runtime or Skill table it
+   refuses, still starts a server whose settings can fix it, so it is not
+   judged here. *)
+let check_replacement_runtime_toml ~base_path =
+  Keeper_runtime_config.judge_file ~base_path
+  |> Result.map_error (fun failure -> Replacement_runtime_toml_refused failure)
 
 let replace ~clock ~run_dir ~base_path ~port ~host ~log_path =
   let open Result.Syntax in
@@ -299,7 +300,7 @@ let replace ~clock ~run_dir ~base_path ~port ~host ~log_path =
       Ok []
     | This_workspace { version; pid } ->
       let* () = check_replacement_stores ~base_path in
-      let* () = check_replacement_runtime_config ~base_path in
+      let* () = check_replacement_runtime_toml ~base_path in
       let* () =
         Upgrade.stop_account_server ~run_dir ~base_path ~port ~expected_pid:pid ()
         |> Result.map_error (fun error -> Stop_refused { pid; error })

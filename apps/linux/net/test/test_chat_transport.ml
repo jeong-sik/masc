@@ -10,94 +10,12 @@ let fixture name =
     (Filename.concat "../../../fixtures/keeper_chat/agui_responses" name)
     In_channel.input_all
 
-type request = {
-  line : string;
-  headers : (string * string) list;
-  body : string;
-}
+open Http_test_server
 
-let read_request flow =
-  let reader = Eio.Buf_read.of_flow flow ~max_size:1_000_000 in
-  let line = Eio.Buf_read.line reader in
-  let rec headers acc =
-    match Eio.Buf_read.line reader with
-    | "" -> List.rev acc
-    | header -> (
-      match String.index_opt header ':' with
-      | Some colon ->
-        let name = String.lowercase_ascii (String.sub header 0 colon) in
-        let value = String.trim (String.sub header (colon + 1) (String.length header - colon - 1)) in
-        headers ((name, value) :: acc)
-      | None -> headers acc)
-  in
-  let headers = headers [] in
-  let length = Option.fold ~none:0 ~some:int_of_string (List.assoc_opt "content-length" headers) in
-  { line; headers; body = Eio.Buf_read.take length reader }
-
-let event_stream_head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n"
-
-let answer status ?(content_type = "application/json") body =
-  Printf.sprintf "HTTP/1.1 %s\r\ncontent-type: %s\r\ncontent-length: %d\r\nconnection: close\r\n\r\n%s"
-    status content_type (String.length body) body
-
-(* What the server does on one connection after reading the request. *)
-type answer =
-  | Close of string  (** Write these bytes and close. *)
-  | Hold of string  (** Write these bytes and wait for the client to close. *)
-
-(* Reads until the client closes its side. *)
-let wait_for_client_close flow =
-  let buffer = Cstruct.create 4096 in
-  let rec loop () =
-    match Eio.Flow.single_read flow buffer with
-    | _ -> loop ()
-    | exception End_of_file -> ()
-  in
-  loop ()
-
-(* Serves [answers] in order, one per connection, and records each request
-   and how many held connections the client closed. A connection past the
-   script fails the test at once, instead of leaving the client to wait for
-   its idle limit. *)
-let with_server ?timeouts answers test =
-  Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
-  let socket =
-    Eio.Net.listen ~sw ~backlog:8 ~reuse_addr:true (Eio.Stdenv.net env)
-      (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
-  in
-  let port =
-    match Eio.Net.listening_addr socket with
-    | `Tcp (_, port) -> port
-    | `Unix _ -> Alcotest.fail "not a TCP socket"
-  in
-  let requests = ref [] in
-  let closed_by_client = ref 0 in
-  Eio.Fiber.fork_daemon ~sw (fun () ->
-      List.iter
-        (fun answer ->
-          Eio.Net.accept_fork ~sw socket ~on_error:raise (fun flow _ ->
-              requests := !requests @ [ read_request flow ];
-              match answer with
-              | Close bytes -> Eio.Flow.copy_string bytes flow
-              | Hold bytes ->
-                Eio.Flow.copy_string bytes flow;
-                wait_for_client_close flow;
-                incr closed_by_client))
-        answers;
-      let rec unscripted () =
-        Eio.Net.accept_fork ~sw socket ~on_error:raise (fun flow _ ->
-            Alcotest.failf "a connection past the script: %s" (read_request flow).line);
-        unscripted ()
-      in
-      unscripted ());
-  let server : Masc_desktop_net.Chat_transport.server =
-    { base_uri = Uri.of_string (Printf.sprintf "http://127.0.0.1:%d/base/" port); token = "worker-token" }
-  in
-  test
-    (Masc_desktop_net.Chat_transport.make ?timeouts (env :> Eio_unix.Stdenv.base) server)
-    (fun () -> !requests)
-    (fun () -> !closed_by_client)
+(* The shared server, with this file's transport. *)
+let with_server ?timeouts script test =
+  Http_test_server.with_server script (fun env server requests closed_by_client ->
+      test (Masc_desktop_net.Chat_transport.make ?timeouts env server) requests closed_by_client)
 
 let record ?(accepted = false) () : C.record =
   { keeper = "imp"; request_id = "op-1"; body = {|{"message":"hi"}|}; accepted }
@@ -213,6 +131,35 @@ let lookup_unknown () =
   | [ request ] -> Alcotest.(check string) "path" "GET /base/api/v1/keepers/imp/chat/operations/op-1 HTTP/1.1" request.line
   | requests -> Alcotest.failf "%d requests" (List.length requests)
 
+(* A session's lookup is a read and its POST a change: both carry the
+   cookie and masc's origin, and only the POST the CSRF token, which masc
+   wants on a change made with a session cookie (403 without it). *)
+let a_session_run () =
+  Http_test_server.with_server [ Close (answer "200 OK" "{}"); Close (event_stream_head ^ fixture "one_turn.sse") ]
+  @@ fun env server requests _ ->
+  let server = Masc_desktop_net.Http_exchange.{ server with credential = Session { cookie = "c-1"; csrf = "x-1" } } in
+  let events = run (Masc_desktop_net.Chat_transport.make env server) (C.restore (record ~accepted:true ())) in
+  Alcotest.(check bool) "finished" true (ended_with C.Finished events);
+  let origin =
+    match Uri.port server.Masc_desktop_net.Http_exchange.base_uri with
+    | Some port -> Printf.sprintf "http://127.0.0.1:%d" port
+    | None -> Alcotest.fail "the test server names no port"
+  in
+  let header name (request : request) = List.assoc_opt name request.headers in
+  match requests () with
+  | [ lookup; post ] ->
+    Alcotest.(check string) "the lookup" "GET /base/api/v1/keepers/imp/chat/operations/op-1 HTTP/1.1" lookup.line;
+    Alcotest.(check string) "the POST" "POST /base/api/v1/keepers/chat/stream HTTP/1.1" post.line;
+    List.iter
+      (fun (request : request) ->
+        Alcotest.(check (option string)) "the cookie" (Some "__Host-masc_session=c-1") (header "cookie" request);
+        Alcotest.(check (option string)) "the origin" (Some origin) (header "origin" request);
+        Alcotest.(check (option string)) "no bearer" None (header "authorization" request))
+      [ lookup; post ];
+    Alcotest.(check (option string)) "no CSRF on the lookup" None (header "x-masc-csrf-token" lookup);
+    Alcotest.(check (option string)) "CSRF on the POST" (Some "x-1") (header "x-masc-csrf-token" post)
+  | requests -> Alcotest.failf "%d requests" (List.length requests)
+
 let quick = { Masc_desktop_net.Chat_transport.idle_s = 0.3; read_s = 0.3 }
 
 (* The stream stops sending without closing: after [idle_s] the client
@@ -238,21 +185,10 @@ let a_quiet_lookup () =
   Alcotest.(check int) "the client closed the quiet lookup" 1 (closed_by_client ());
   Alcotest.(check (list interruption)) "says why" [ C.Went_quiet ] (interruptions events)
 
-(* An address where nothing listens: a port the system gave out and took
-   back. *)
-let closed_port env =
-  Eio.Switch.run @@ fun sw ->
-  let socket =
-    Eio.Net.listen ~sw ~backlog:1 ~reuse_addr:true (Eio.Stdenv.net env) (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
-  in
-  match Eio.Net.listening_addr socket with
-  | `Tcp (_, port) -> port
-  | `Unix _ -> Alcotest.fail "not a TCP socket"
-
 let connection_refused () =
-  Eio_main.run @@ fun env ->
+  Eio_posix.run @@ fun env ->
   let server : Masc_desktop_net.Chat_transport.server =
-    { base_uri = Uri.of_string (Printf.sprintf "http://127.0.0.1:%d/" (closed_port env)); token = "t" }
+    { base_uri = Uri.of_string (Printf.sprintf "http://127.0.0.1:%d/" (closed_port env)); credential = Bearer "t" }
   in
   let transport = Masc_desktop_net.Chat_transport.make (env :> Eio_unix.Stdenv.base) server in
   (match transport.with_post ~body:"{}" (fun pull -> pull ()) with
@@ -322,10 +258,10 @@ let segments_on_the_wire () =
 
 let target_keeps_the_base () =
   let server : Masc_desktop_net.Chat_transport.server =
-    { base_uri = Uri.of_string "http://127.0.0.1:1/a%20b/?q=1"; token = "t" }
+    { base_uri = Uri.of_string "http://127.0.0.1:1/a%20b/?q=1"; credential = Bearer "t" }
   in
   Alcotest.(check string) "base kept encoded, query dropped" "/a%20b/api/x%3Ay"
-    (Masc_desktop_net.Chat_transport.target server [ "api"; "x:y" ])
+    (Masc_desktop_net.Http_exchange.target server [ "api"; "x:y" ])
 
 let () =
   Alcotest.run "chat_transport"
@@ -333,6 +269,7 @@ let () =
       ( "http",
         [
           Alcotest.test_case "a whole response" `Quick a_whole_response;
+          Alcotest.test_case "a session run" `Quick a_session_run;
           Alcotest.test_case "a cut and a resume" `Quick a_cut_and_a_resume;
           Alcotest.test_case "refused token" `Quick refused_token;
           Alcotest.test_case "not an event stream" `Quick not_an_event_stream;

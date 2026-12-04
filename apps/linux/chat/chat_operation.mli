@@ -58,6 +58,15 @@ type shown = {
 
 val nothing_shown : shown
 
+(** How to proceed with an operation when its running app signs in again. *)
+type after_sign_in =
+  | First_post_refused
+      (** The first POST received HTTP 401 before admission and can be sent
+          with the same request ID after the workspace session is renewed. *)
+  | Replay_after_lookup of shown
+      (** The server may have received an earlier POST. Check the recorded
+          operation before resuming from the frames already shown. *)
+
 (** How an operation ended. The app deletes the record and shows this on the
     message. *)
 type ending =
@@ -132,7 +141,7 @@ type command =
   | Look_up of { after_ms : int }  (** GET the operation by its request_id after the delay. *)
   | Show of Keeper_chat_wire_t.frame
   | Reload_history
-  | Sign_in
+  | Sign_in of after_sign_in
   | End of ending
       (** Delete the record and show how the operation ended. The open POST
           closes, or the one waiting for its delay is dropped: nothing comes
@@ -156,12 +165,10 @@ val submit : record -> t * command list
 (** A new message: the first POST, without since_seq. The app saves the
     record before it runs the POST. *)
 
-val restore : ?shown:shown -> record -> t * command list
-(** The app starts again with a record from disk, or after sign-in. Whether
-    to send again depends on whether the server knows the operation.
-    [shown] is what the screen the operation goes on to has shown of it:
-    nothing after the app started again, what the sign-in handed back when
-    the same screen stayed up. *)
+val restore : ?after_sign_in:after_sign_in -> record -> t * command list
+(** A record restored from disk starts with a lookup. The running window
+    may also have the result of its previous attempt and the frames it
+    showed before signing in again. *)
 
 val resume_seq : t -> int
 (** since_seq for a resume: the seq of the largest position shown. The

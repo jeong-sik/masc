@@ -1,0 +1,10 @@
+; The Linux app without GTK (RFC-native-keeper-chat-clients D6): each
+; chat's screen state as a value, the mailboxes between the GTK domain and
+; the Eio one, and the Eio worker. The GTK window draws what these hold.
+
+(library
+ (name masc_desktop_session)
+ (package masc-desktop)
+ (flags
+  (:standard -w +4 -w +33))
+ (libraries masc_desktop_chat masc_desktop_net masc_desktop_store eio eio.unix mtime mtime.clock unix uri))

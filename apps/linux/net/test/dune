@@ -1,9 +1,11 @@
-; Chat_transport against a local HTTP server that answers with scripted
-; bytes: the server's recorded responses, cut ones, and error answers.
+; Chat_transport, the reads and the local operator's sign-in against a
+; local HTTP server that answers with scripted bytes: the server's recorded
+; responses, cut ones, and error answers.
 
-(test
- (name test_chat_transport)
+(tests
+ (names test_chat_transport test_server_reads test_local_login)
  (package masc-desktop)
  (deps
+  ../../../fixtures/keeper_chat/api_wire.json
   (glob_files ../../../fixtures/keeper_chat/agui_responses/*.sse))
- (libraries masc_desktop_net masc_desktop_chat eio eio.unix eio_main cstruct uri alcotest))
+ (libraries masc_desktop_net masc_desktop_chat eio eio.unix eio_posix cstruct unix uri yojson atdgen-runtime alcotest))

@@ -1,0 +1,16 @@
+(* connection.json, the app's one settings file: the server's address and
+   the credential the app signs in with (RFC-native-keeper-chat-clients
+   D3). The credential is written as ["workspace", "/path"] or
+   ["token", "..."]. The file is read with -j-strict-fields, so a key the
+   app does not write makes it unreadable. Settings checks the values
+   after reading. *)
+
+type credential = [
+  | Workspace <json name="workspace"> of string
+  | Token <json name="token"> of string
+] <ocaml repr="classic">
+
+type connection = {
+  server : string;
+  credential : credential;
+}

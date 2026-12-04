@@ -1,10 +1,11 @@
-(** chat/stream and the operation lookup against one masc server with a
-    Worker bearer (RFC-native-keeper-chat-clients D3), as an
-    [Operation_runner.transport]. A port of the Swift client's ChatServer. *)
+(** chat/stream and the operation lookup against one masc server with the
+    server's credential (RFC-native-keeper-chat-clients D3), as an
+    [Operation_runner.transport]. A port of the Swift client's ChatServer.
+    The POST is a [Change]: a session sends its CSRF token with it. *)
 
-type server = {
+type server = Http_exchange.server = {
   base_uri : Uri.t;  (** The server's address, base path included. *)
-  token : string;  (** The Worker bearer. *)
+  credential : Http_exchange.credential;
 }
 
 val stream_path : string list
@@ -12,11 +13,6 @@ val stream_path : string list
 
 val lookup_path : keeper:string -> request_id:string -> string list
 (** [api/v1/keepers/:k/chat/operations/:id], by segment. *)
-
-val target : server -> string list -> string
-(** The request target: the server's base path, then each segment with
-    every byte outside RFC 3986's unreserved set percent-encoded, so a
-    Keeper or operation id with [/], [?], [:] or [%] stays one segment. *)
 
 type timeouts = {
   idle_s : float;
@@ -40,7 +36,8 @@ val make :
     as [Disconnected Stream_ended]), with [Disconnected] when it broke or
     stayed quiet past [idle_s], or after one [Malformed_event]. An answer
     that is not an event stream, or a connection that failed, gives one
-    input. Redirects are not followed: a 3xx is [Refused], so the bearer
-    goes only to the address the user gave. An exception raised while a
+    input. Redirects are not followed: a 3xx is [Refused], so the bearer,
+    the session cookie and its CSRF token go only to the address the user
+    gave. An exception raised while a
     connection closes reaches the caller; the record stays saved, and
     restoring it looks the operation up. *)

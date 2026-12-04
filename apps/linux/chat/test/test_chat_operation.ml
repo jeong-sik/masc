@@ -24,7 +24,8 @@ let pp_command ppf = function
   | Look_up { after_ms } -> Format.fprintf ppf "Look_up(after=%d)" after_ms
   | Show frame -> Format.fprintf ppf "Show %s" (Keeper_chat_wire_j.string_of_frame frame)
   | Reload_history -> Format.pp_print_string ppf "Reload_history"
-  | Sign_in -> Format.pp_print_string ppf "Sign_in"
+  | Sign_in First_post_refused -> Format.pp_print_string ppf "Sign_in: first POST refused"
+  | Sign_in (Replay_after_lookup _) -> Format.pp_print_string ppf "Sign_in: look up the operation"
   | End ending -> Format.fprintf ppf "End %a" pp_ending ending
 
 let command = Alcotest.testable pp_command ( = )
@@ -54,7 +55,7 @@ let shown commands =
   List.filter_map
     (function
       | C.Show frame -> Some frame
-      | Post _ | Look_up _ | Reload_history | Sign_in | End _ -> None)
+      | Post _ | Look_up _ | Reload_history | Sign_in _ | End _ -> None)
     commands
 
 let frame_of (received : Received_frame.t) = received.frame
@@ -219,9 +220,10 @@ let screen_through_sign_in () =
   let response = frames_of "one_turn.sse" in
   let before, head = feed (fst (C.submit (new_record ()))) (take 6 response) in
   let before, sign_in = C.handle before Unauthorized in
-  check_commands "sign in" [ Sign_in ] sign_in;
+  let after_sign_in = C.Replay_after_lookup before.shown in
+  check_commands "sign in" [ Sign_in after_sign_in ] sign_in;
   let since = max_seq (take 6 response) in
-  let operation, _ = C.restore ~shown:before.shown before.record in
+  let operation, _ = C.restore ~after_sign_in before.record in
   let operation, post = C.handle operation (Looked_up Known) in
   check_commands "resumes where it was" [ Post { since_seq = Some since; after_ms = 0 } ] post;
   let _, rest = feed operation (replay response ~since) in
@@ -341,7 +343,7 @@ let resume_refused_again_and_again () =
           List.filter
             (function
               | C.Look_up _ -> true
-              | Post _ | Show _ | Reload_history | Sign_in | End _ -> false)
+              | Post _ | Show _ | Reload_history | Sign_in _ | End _ -> false)
             sent
         in
         let operation, _ = C.handle operation (Looked_up Known) in
@@ -361,14 +363,21 @@ let http_refusals () =
 
 (* Row 8: a refused token goes to sign-in and keeps the record. *)
 let refused_token () =
-  let record = new_record ~accepted:true () in
+  let record = new_record () in
   let operation, _ = C.submit record in
   let operation, sent = C.handle operation Unauthorized in
-  check_commands "sign in" [ Sign_in ] sent;
+  check_commands "sign in after the first POST got 401" [ Sign_in First_post_refused ] sent;
   Alcotest.check ended "signed out" Signed_out operation.phase;
   Alcotest.(check bool) "record kept" true (operation.record = record);
-  let lookup, _ = C.restore (new_record ()) in
-  check_commands "lookup refused token" [ Sign_in ] (snd (C.handle lookup (Looked_up Token_refused)))
+  let renewed, post = C.restore ~after_sign_in:First_post_refused operation.record in
+  check_commands "resubmits through the renewed session" [ Post { since_seq = None; after_ms = 0 } ] post;
+  Alcotest.(check bool) "uses the same saved operation" true (renewed.record = record);
+  let shared_lookup = C.Replay_after_lookup C.nothing_shown in
+  let maybe_sent, _ = C.handle (fst (C.submit record)) (Disconnected Stream_ended) in
+  check_commands "401 on a retry after a lost connection requires a lookup"
+    [ Sign_in shared_lookup ] (snd (C.handle maybe_sent Unauthorized));
+  let lookup, _ = C.restore record in
+  check_commands "lookup refused token" [ Sign_in shared_lookup ] (snd (C.handle lookup (Looked_up Token_refused)))
 
 let other_operation () =
   let operation, _ = C.submit (new_record ()) in

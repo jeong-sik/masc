@@ -1,0 +1,34 @@
+; The Linux app's own files (RFC-native-keeper-chat-clients D6): the record
+; of each message not ended yet (D3), and the server address and the
+; credential. Paths are Eio paths, so the tests use a temporary folder.
+
+(library
+ (name masc_desktop_store)
+ (package masc-desktop)
+ (flags
+  (:standard -w +4 -w +33))
+ (libraries masc_desktop_chat eio eio.unix unix uri yojson atdgen-runtime))
+
+(rule
+ (targets stored_record_t.ml stored_record_t.mli)
+ (deps stored_record.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets stored_record_j.ml stored_record_j.mli)
+ (deps stored_record.atd)
+ (action
+  (run atdgen -j %{deps})))
+
+(rule
+ (targets connection_t.ml connection_t.mli)
+ (deps connection.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets connection_j.ml connection_j.mli)
+ (deps connection.atd)
+ (action
+  (run atdgen -j -j-strict-fields %{deps})))

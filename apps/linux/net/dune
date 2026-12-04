@@ -1,8 +1,33 @@
-; The Linux app's network side: chat/stream and the operation lookup over
-; HTTP with piaf, the client the TUI streams chat with
-; (lib/masc_http_client). It hands masc_desktop_chat's runner a transport.
+; The Linux app's network side over HTTP with piaf, the client the TUI
+; streams chat with (lib/masc_http_client): chat/stream and the operation
+; lookup as masc_desktop_chat's runner transport, the Keeper list and
+; history pages the screen reads, and the local operator's sign-in.
 
 (library
  (name masc_desktop_net)
  (package masc-desktop)
- (libraries masc_desktop_chat eio eio.unix piaf uri))
+ (libraries masc_desktop_chat eio eio.unix piaf uri unix yojson atdgen-runtime))
+
+(rule
+ (targets whoami_t.ml whoami_t.mli)
+ (deps whoami.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets whoami_j.ml whoami_j.mli)
+ (deps whoami.atd)
+ (action
+  (run atdgen -j %{deps})))
+
+(rule
+ (targets sign_in_t.ml sign_in_t.mli)
+ (deps sign_in.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets sign_in_j.ml sign_in_j.mli)
+ (deps sign_in.atd)
+ (action
+  (run atdgen -j %{deps})))

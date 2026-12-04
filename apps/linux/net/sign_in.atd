@@ -1,0 +1,18 @@
+(* POST /api/v1/auth/local-login, the local operator's sign-in
+   (lib/auth/login_routes.ml local_login). The request carries the key of
+   <workspace>/.masc/auth/local-operator.key. The answer carries the
+   session's CSRF token; the cookie itself comes in Set-Cookie. A refusal
+   carries one sentence (json_refused). The answer's user_id and
+   expires_at_ms are left unread. *)
+
+type local_login_request = {
+  key : string;
+}
+
+type local_login_answer = {
+  csrf_token : string;
+}
+
+type refusal = {
+  error : string;
+}

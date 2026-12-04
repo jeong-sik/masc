@@ -1,0 +1,11 @@
+; The D6 bridge check (RFC-native-keeper-chat-clients stage 5): the app's
+; Mailbox carries frames from an Eio worker domain to the GTK main loop.
+; Run by hand under Xvfb, since it needs a display; not a test stanza, so
+; opam's with-test build does not need one. Builds only with
+; MASC_DESKTOP=on, as the app does.
+
+(executable
+ (name bridge_check)
+ (enabled_if
+  (= %{env:MASC_DESKTOP=off} on))
+ (libraries lablgtk3 masc_desktop_session masc_desktop_chat atdgen-runtime eio eio_posix unix))

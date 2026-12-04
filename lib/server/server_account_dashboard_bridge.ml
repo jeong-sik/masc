@@ -79,15 +79,6 @@ let non_empty_string_field name = function
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 ;;
 
-let event_keeper_name_of payload =
-  match non_empty_string_field "name" payload with
-  | Some _ as found -> found
-  | None ->
-    (match non_empty_string_field "keeper" payload with
-     | Some _ as found -> found
-     | None -> non_empty_string_field "keeper_name" payload)
-;;
-
 let lane_addons_visibility_permitted ~state caller payload =
   match payload with
   | `Assoc fields ->
@@ -152,62 +143,40 @@ let opaque_board_changed_payload =
     ]
 ;;
 
-let observer_event_visible_to ~state caller payload =
+(* The topic decides an event about one Keeper or about the operator view,
+   by the rule the hub sessions use (RFC keeper-events-reach-their-readers D4).
+   A workspace event still passes only by its name: one the list does not
+   name stays out. *)
+let observer_event_visible_to ~state caller ~about payload =
   if is_board_notification payload
   then is_opaque_board_changed payload
   else (
-    let keeper_private () =
-      match event_keeper_name_of payload with
-      | Some keeper -> can_read_keeper_private ~state caller ~keeper
-      | None -> false
-    in
-    match non_empty_string_field "type" payload with
-    | Some event_type
-      when String.equal event_type Server_preview_keeper_turn_progress.changed_event ->
-      keeper_private ()
-    | Some
-        ( "keeper_chat_operation_event"
-        | "keeper_chat_appended"
-        | "keeper_turn_preview_changed"
-        | "keeper_tool_call"
-        | "keeper_tool_approval_waits_changed"
-        | "keeper_lifecycle"
-        | "keeper_compaction"
-        | "keeper_handoff"
-        | "keeper_guardrail" ) -> keeper_private ()
-    | Some
-        ( "operator_snapshot"
-        | "operator_digest"
-        | "operator_action_required"
-        | "approval:pending"
-        | "approval:resolved"
-        | "approval:expired"
-        | "runtime_param_changed"
-        | "agent_core:relay_dropped" ) -> is_admin caller
-    | Some "workspace_dataset_changed"
-      when Option.equal String.equal (non_empty_string_field "dataset" payload) (Some "lane_addons")
-      -> lane_addons_visibility_permitted ~state caller payload
-    | Some
-        ( "workspace_dataset_changed"
-        | "tui_v2_dataset_changed"
-        | "workspace_message_delivery_changed"
-        | "task_update"
-        | "agent_joined"
-        | "agent_left"
-        | "broadcast"
-        | "oas_heartbeat"
-        | "fusion_run_status"
-        | "verification_run_status"
-        | "goal_verification_run_status"
-        | "heartbeat"
-        | "connected" ) -> true
-    | Some _ | None -> false)
+    match about with
+    | Sse.About.Keeper _ | Sse.About.Operators ->
+      Server_keeper_event_readers.reads ~state caller about
+    | Sse.About.Workspace ->
+      (match non_empty_string_field "type" payload with
+       | Some "workspace_dataset_changed"
+         when Option.equal String.equal (non_empty_string_field "dataset" payload)
+                (Some "lane_addons") ->
+         lane_addons_visibility_permitted ~state caller payload
+       | Some
+           ( "workspace_dataset_changed"
+           | "tui_v2_dataset_changed"
+           | "workspace_message_delivery_changed"
+           | "task_update"
+           | "agent_joined"
+           | "agent_left"
+           | "oas_heartbeat"
+           | "heartbeat"
+           | "connected" ) -> true
+       | Some _ | None -> false))
 ;;
 
-let project_observer_event ~state caller ~event_id ~frame ~payload =
+let project_observer_event ~state caller ~about ~event_id ~frame ~payload =
   if is_board_notification payload
   then Some (Sse.format_event_yojson ~id:event_id opaque_board_changed_payload)
-  else if observer_event_visible_to ~state caller payload
+  else if observer_event_visible_to ~state caller ~about payload
   then Some frame
   else None
 ;;
@@ -303,6 +272,13 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                   | Ok auth -> Some auth
                   | Error (_ : Login_routes.answer) -> None)
            in
+           (* The stream's reader function: the request judged again for this
+              frame, then the rule the hub sessions use. *)
+           let may_read about =
+             match active_auth () with
+             | None -> false
+             | Some auth -> Server_keeper_event_readers.reads ~state:auth.state auth.caller about
+           in
            let queue = Server_sse_pump.Queue.create ~max_queued_events:Sse.stream_capacity in
            (* Subscribe BEFORE replay lookup so no event committed between replay
               capture and live pump startup can be lost; overlap is deduplicated
@@ -318,7 +294,8 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                  Option.map
                    (fun last_event_id ->
                      let replay =
-                       Sse.replay_after_for_account_observer ~observer_instance_id last_event_id
+                       Sse.replay_after_for_account_observer
+                         ~observer_instance_id ~may_read last_event_id
                      in
                      last_event_id, replay)
                    cursor
@@ -393,13 +370,17 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                  let rec flush = function
                    | [] -> true
                    | (delivery : Sse.delivery) :: rest ->
-                     (match active_auth () with
-                      | None -> false
-                      | Some auth ->
+                     (match active_auth (), delivery.Sse.audience with
+                      | None, (Sse.Broadcast_audience _ | Sse.Session_audience _) -> false
+                      (* The replay keeps broadcasts alone; a delivery to one
+                         session has no topic to judge, so it is not shown. *)
+                      | Some (_ : authorized), Sse.Session_audience (_ : string) -> flush rest
+                      | Some auth, Sse.Broadcast_audience { about; target = _ } ->
                         (match
                            project_observer_event
                              ~state:auth.state
                              auth.caller
+                             ~about
                              ~event_id:delivery.Sse.event_id
                              ~frame:delivery.Sse.frame
                              ~payload:delivery.Sse.payload
@@ -429,6 +410,7 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                             project_observer_event
                               ~state:auth.state
                               auth.caller
+                              ~about:ev.Sse.ext_about
                               ~event_id:ev.Sse.ext_event_id
                               ~frame:ev.Sse.ext_frame
                               ~payload:ev.Sse.ext_payload

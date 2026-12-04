@@ -6,9 +6,9 @@
     A full queue disconnects its own client.
 
     [All] delivers to Observers and, for JSON-RPC payloads, Agent_stream
-    clients. [Presence_only] serves live presence. [Account_observers] reaches
-    no session, only the readers inside the server. Workspace instance and
-    payload visibility restrict delivery to matching observers and identities.
+    clients. [Presence_only] serves live presence. Workspace instance and
+    payload visibility restrict delivery to matching observers and identities,
+    and a session's reader function to the topics it may read.
 
     Signal handler safety: registry operations avoid [Eio.Mutex] and rely on
     immutable snapshots plus CAS, so readers can inspect counts without
@@ -67,9 +67,6 @@ type broadcast_target =
   | Instance_observers of string
       (** Only [Observer] sessions registered for this workspace instance *)
   | Presence_only (** Only [Presence] sessions; never replay-buffered *)
-  | Account_observers
-      (** No session: only the publication inputs and the account observer
-          replay *)
 
 module About = Sse_about
 
@@ -332,7 +329,6 @@ let session_kind_matches_target target ~observer_instance_id ~jsonrpc_payload ki
   | Instance_observers instance_id ->
       kind = Observer && Option.exists (String.equal instance_id) observer_instance_id
   | Presence_only -> kind = Presence
-  | Account_observers -> false
 
 type event_visibility =
   | Unrestricted
@@ -427,20 +423,19 @@ let replay_after_for_session ?observer_instance_id ?client_id ~may_read ~session
     event_matches_session ?identity ~observer_instance_id ~session_id ~kind event
     && delivery_readable ~may_read event)
 
-(* What a publication input of [observer_instance_id] received live: an
-   Observer's broadcasts and [Account_observers], read without an identity. *)
-let replay_after_for_account_observer ~observer_instance_id last_id =
+(* What a publication input of [observer_instance_id] received live, an
+   Observer's broadcasts read without an identity, kept only where the account
+   observer's reader function admits the topic. *)
+let replay_after_for_account_observer ~observer_instance_id ~may_read last_id =
   replay_after last_id ~keep:(fun event ->
     match event.audience with
     | Session_audience _ -> false
-    | Broadcast_audience { target; about = _ } ->
-      (match target with
-       | Account_observers -> true
-       | All | Observers | Instance_observers _ | Presence_only ->
-         session_kind_matches_target target
-           ~observer_instance_id:(Some observer_instance_id)
-           ~jsonrpc_payload:false Observer)
-      && visibility_permitted None (event_visibility event.payload))
+    | Broadcast_audience { target; about } ->
+      session_kind_matches_target target
+        ~observer_instance_id:(Some observer_instance_id)
+        ~jsonrpc_payload:false Observer
+      && visibility_permitted None (event_visibility event.payload)
+      && about_readable ~may_read about)
 
 type replay_handoff = IntSet.t ref
 
@@ -922,7 +917,6 @@ let instance_matches_target target ~observer_instance_id =
   | Instance_observers instance_id ->
       Option.exists (String.equal instance_id) observer_instance_id
   | All | Observers | Presence_only -> true
-  | Account_observers -> false
 
 let external_matches_target target (subscriber : external_subscriber) =
   instance_matches_target target ~observer_instance_id:subscriber.observer_instance_id
@@ -935,13 +929,8 @@ type publication_input = {
   input_callback : external_event -> unit;
 }
 
-(* The account observer stream reads publication inputs and judges each event
-   for its own caller, so [Account_observers] reaches the inputs alone. *)
 let publication_input_matches_target target (input : publication_input) =
-  match target with
-  | Account_observers -> true
-  | All | Observers | Instance_observers _ | Presence_only ->
-    instance_matches_target target ~observer_instance_id:input.input_observer_instance_id
+  instance_matches_target target ~observer_instance_id:input.input_observer_instance_id
 
 let publication_inputs : publication_input list Atomic.t = Atomic.make []
 
@@ -956,7 +945,7 @@ let subscribe_publication_inputs ?observer_instance_id callback =
 let notify_publication_inputs ~target event =
   match target with
   | Presence_only -> ()
-  | All | Observers | Instance_observers _ | Account_observers ->
+  | All | Observers | Instance_observers _ ->
     let visibility = event_visibility event.ext_payload in
     List.iter (fun subscription ->
       if publication_input_matches_target target subscription
@@ -1109,9 +1098,6 @@ let broadcast_is_unobservable target ~buffer ~notify_external =
      over the payload, so the check would no longer be the O(1) it has to be on
      this path. *)
   | All | Observers | Instance_observers _ -> false
-  (* No session receives it, but this check does not count its publication
-     inputs, so it is never skipped. *)
-  | Account_observers -> false
 
 (* What a broadcast carries: a value to encode in the frame, or a value encoded
    already, whose text the frame is written from. *)
@@ -1135,7 +1121,6 @@ let broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_commit
     | All -> "all"
     | Observers | Instance_observers _ -> "observers"
     | Presence_only -> "presence"
-    | Account_observers -> "account_observers"
   in
   let delivery, failed =
     Stdlib.Mutex.protect delivery_fanout_mutex (fun () ->
@@ -1263,14 +1248,14 @@ let broadcast_to_with_commit ~about target ~on_committed json =
   match target with
   | Presence_only ->
       invalid_arg "broadcast_to_with_commit: presence is not replayed"
-  | All | Observers | Instance_observers _ | Account_observers ->
+  | All | Observers | Instance_observers _ ->
       broadcast_impl ~about ~on_committed:(fun _ -> on_committed ()) target (Value json)
 
 let broadcast_encoded_to_with_receipts ~about target ~on_fanout ~on_committed encoded =
   match target with
   | Presence_only ->
       invalid_arg "broadcast_encoded_to_with_receipts: presence is not replayed"
-  | All | Observers | Instance_observers _ | Account_observers ->
+  | All | Observers | Instance_observers _ ->
       broadcast_impl ~about ~on_fanout ~on_committed target (Encoded encoded)
 
 (** Broadcast an ephemeral presence/awareness event. Presence events are live

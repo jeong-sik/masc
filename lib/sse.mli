@@ -27,12 +27,6 @@ type broadcast_target =
       instance from the source's admitted workspace before an operation;
       reading it later does not identify that operation's owner. *)
   | Presence_only
-  | Account_observers
-  (** No registered session, of any kind, and no external subscriber: only
-      the publication inputs ({!subscribe_publication_inputs}) and
-      {!replay_after_for_account_observer}. The account observer stream reads
-      those and shows each event to the callers the event's own rules admit,
-      so an event a hub session must not see goes here. *)
 
 module About = Sse_about
 
@@ -311,8 +305,7 @@ val subscribe_publication_inputs :
   ?observer_instance_id:string ->
   (external_event -> unit) -> (unit -> unit)
 (** Observe committed observer publications inside the server, including
-    [broadcast_to_sse_observers] which bypasses external transports, and
-    [Account_observers], which reaches no external subscriber.
+    [broadcast_to_sse_observers] which bypasses external transports.
     This is a synchronous after-publication hook, with the same instance and
     visibility selection as external subscribers otherwise. It adds no
     queue, replay log or transport registration. Presence-only publications
@@ -337,8 +330,8 @@ val subscribe_external :
   -> unit
 (** An [Instance_observers] event reaches only a subscriber with the matching
     Observer instance; subscribers must derive that instance from their
-    admitted workspace. [Account_observers] reaches none. Every other target
-    reaches every subscriber. A [Keeper] or [Operators] event reaches a
+    admitted workspace. Every other target reaches every subscriber. A
+    [Keeper] or [Operators] event reaches a
     subscriber only if [may_read] admits it; it is asked in the publisher's
     fiber, which may run outside Eio, so it must not block. *)
 val unsubscribe_external : string -> unit
@@ -376,11 +369,13 @@ val replay_after_for_session :
     A [Keeper] or [Operators] delivery is replayed only if [may_read], the
     session's reader function, admits it. *)
 
-val replay_after_for_account_observer : observer_instance_id:string -> int -> replay
+val replay_after_for_account_observer :
+  observer_instance_id:string -> may_read:(About.t -> bool) -> int -> replay
 (** Replay-buffer lookup for the account observer stream, read from one
     snapshot: what its publication input of [observer_instance_id] received
-    live: an Observer's broadcasts and the [Account_observers] events, read
-    without an identity, so only unrestricted/shared ones. *)
+    live, an Observer's broadcasts read without an identity, so only
+    unrestricted/shared ones. A [Keeper] or [Operators] delivery is kept only
+    if [may_read], the stream's reader function, admits it. *)
 
 type replay_handoff
 

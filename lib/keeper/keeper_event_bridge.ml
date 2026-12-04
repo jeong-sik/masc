@@ -591,9 +591,9 @@ let broadcast_drop_marker
       ; "attempts", `Int attempts
       ]
   in
-  (* RFC keeper-events-reach-their-readers §1.3: a relay drop is not about one
-     Keeper. *)
-  try Sse.broadcast_to ~about:Sse_about.Workspace All marker with
+  (* A relay drop is an operator signal: the account observer stream has shown
+     it to Admin sessions alone (RFC keeper-events-reach-their-readers D4). *)
+  try Sse.broadcast_to ~about:Sse_about.Operators All marker with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->
     (* P2 silent-failure fix: previously only logged.  The drop

@@ -85,18 +85,18 @@ val can_read_keeper_sandbox
   -> bool
 
 (** Per-principal SSE visibility predicate for {!observer_events_path}.
-    Private Keeper chat/AG-UI/turn-preview events, and the progress of a
-    person's Keeper turn ({!Server_preview_keeper_turn_progress}), are
-    restricted strictly to the Keeper's owner (or active [Admin] session for
-    [Operator] Keepers) in [state]; operator-only events require an active
-    [Admin] session;
-    [lane_addons] visibility fields are enforced fail-closed; raw
-    [notifications/board] payloads (anything richer than opaque
-    [board_changed]) return [false] fail-closed so [Direct] titles and previews
-    can never pass verbatim. *)
+    An event [about] one Keeper or the operator view passes by
+    {!Server_keeper_event_readers.reads}, the rule the hub sessions use: a
+    Keeper's events reach that Keeper's readers in [state], operator view
+    events an active [Admin] session. A [Workspace] event passes only when its
+    [type] is on the list of workspace events the stream shows; [lane_addons]
+    visibility fields are enforced fail-closed; raw [notifications/board]
+    payloads (anything richer than opaque [board_changed]) return [false]
+    fail-closed so [Direct] titles and previews can never pass verbatim. *)
 val observer_event_visible_to
   :  state:Authz_state.t
   -> Auth_gate.authenticated
+  -> about:Sse.About.t
   -> Yojson.Safe.t
   -> bool
 
@@ -109,6 +109,7 @@ val observer_event_visible_to
 val project_observer_event
   :  state:Authz_state.t
   -> Auth_gate.authenticated
+  -> about:Sse.About.t
   -> event_id:int
   -> frame:string
   -> payload:Yojson.Safe.t

@@ -25,7 +25,7 @@ let send t (activity : Keeper_turn_preview.activity) ~elapsed =
   Option.iter
     (fun about ->
       Sse.broadcast_to ~about
-        Sse.Account_observers
+        Sse.Observers
         (`Assoc
             [ "type", `String changed_event
             ; "name", `String t.engine_name

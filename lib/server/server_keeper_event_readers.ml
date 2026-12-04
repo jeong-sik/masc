@@ -22,27 +22,27 @@ let judged_now judge =
      | Ok trusted -> judge trusted (now_ms ()))
 ;;
 
-let may_read { request } = function
+let reads ~state caller = function
   | Sse.About.Workspace -> true
   | Sse.About.Keeper engine_name ->
+    Server_auth_context.can_read_keeper_private
+      ~state
+      caller
+      ~keeper:(Authz_types.Engine_name.to_string engine_name)
+  (* [CanAdmin] is held by an Admin session alone: no PAT holds it. *)
+  | Sse.About.Operators -> Server_auth_context.is_admin_session caller
+;;
+
+let may_read { request } = function
+  | Sse.About.Workspace -> true
+  | (Sse.About.Keeper _ | Sse.About.Operators) as about ->
     (* A REST private read passes [Read_auth] before the Keeper rule; a stream
        admitted under [CanPlayMachine] must not skip that step. *)
     judged_now (fun trusted now_ms ->
       match authenticated_on ~trusted ~now_ms Route_access.Read_auth request with
       | None -> false
       | Some caller ->
-        Server_auth_context.can_read_keeper_private
-          ~state:(trusted :> Authz_zone.snapshot).Authz_zone.state
-          caller
-          ~keeper:(Authz_types.Engine_name.to_string engine_name))
-  | Sse.About.Operators ->
-    judged_now (fun trusted now_ms ->
-      Option.is_some
-        (authenticated_on
-           ~trusted
-           ~now_ms
-           (Route_access.Permission Masc_domain.CanAdmin)
-           request))
+        reads ~state:(trusted :> Authz_zone.snapshot).Authz_zone.state caller about)
 ;;
 
 let admission_key : admission Eio.Fiber.key = Eio.Fiber.create_key ()

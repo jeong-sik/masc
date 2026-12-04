@@ -1636,7 +1636,9 @@ let add_routes ~sw ~clock router =
                 respond_json_value_with_cors ~status:`Bad_request request reqd
                   (`Assoc [ "ok", `Bool false; "error", `String msg ])
               | Ok (change, effect_fields) ->
-                Sse.broadcast ~about:Sse_about.Workspace
+                (* Who changed which runtime parameter: the account observer
+                   stream has shown it to Admin sessions alone. *)
+                Sse.broadcast ~about:Sse_about.Operators
                   (`Assoc
                      ([ "type", `String "runtime_param_changed"
                       ; "param_key", `String param_key
@@ -1690,7 +1692,9 @@ let add_routes ~sw ~clock router =
                 respond_json_value_with_cors ~status:`Bad_request request reqd
                   (`Assoc [ "ok", `Bool false; "error", `String msg ])
               | Ok (change, effect_fields) ->
-                Sse.broadcast ~about:Sse_about.Workspace
+                (* Who changed which runtime parameter: the account observer
+                   stream has shown it to Admin sessions alone. *)
+                Sse.broadcast ~about:Sse_about.Operators
                   (`Assoc
                      ([ "type", `String "runtime_param_changed"
                       ; "param_key", `String param_key

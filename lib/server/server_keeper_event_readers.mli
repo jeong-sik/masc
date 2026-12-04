@@ -12,15 +12,28 @@ type admission
 
 val admission : Auth_gate.request -> admission
 
+val reads : state:Authz_state.t -> Auth_gate.authenticated -> Sse.About.t -> bool
+(** The topic rule for a caller already judged under [Route_access.Read_auth]
+    against [state].
+    - [Keeper k]: the caller may read [k] privately
+      ({!Server_auth_context.can_read_keeper_private}).
+    - [Operators]: the caller is an Admin session
+      ({!Server_auth_context.is_admin_session}), the only credential that
+      holds [CanAdmin].
+    - [Workspace]: true.
+
+    {!may_read} judges a stream's request again and asks this. The account
+    observer bridge judges its own request on every frame and asks it
+    directly, so the hub sessions and the bridge share one rule. *)
+
 val may_read : admission -> Sse.About.t -> bool
-(** - [Keeper k]: the request, judged again under [Route_access.Read_auth],
-      is an authenticated caller who may read [k] privately
-      ({!Server_auth_context.can_read_keeper_private}). That is how a REST
-      private read of [k] is judged, whatever route access the stream itself
-      was admitted under: a play token or a PAT without [Read_state] passes a
-      [CanPlayMachine] route and still reads no Keeper.
-    - [Operators]: the request, judged again, holds [CanAdmin].
-    - [Workspace]: true. The hub never asks about it.
+(** [Keeper k] and [Operators]: the request, judged again under
+    [Route_access.Read_auth] against the zone as it is now, is an
+    authenticated caller that {!reads} the topic. That is how a REST private
+    read is judged, whatever route access the stream itself was admitted
+    under: a play token or a PAT without [Read_state] passes a
+    [CanPlayMachine] route and still reads no Keeper. [Workspace]: true; the
+    hub never asks about it.
 
     An unpublished or uncertain zone, a refusal and an anonymous answer are
     all false. It reads the published zone, an atomic value, so it does not

@@ -427,6 +427,7 @@ val apply_harness_health :
   observed_at:Clock.Mono.t -> Wire_work.harness_health -> t -> t
 val start_harness_read : read:Observed.read -> t -> t
 val fail_harness_read : Observed.failure -> t -> t
+val invalidate_harness : t -> t
 val detach_harness : t -> t
 val filtered_harness_verdicts : t -> Wire_work.harness_verdict_row list
 val selected_harness_verdict : t -> Wire_work.harness_verdict_row option

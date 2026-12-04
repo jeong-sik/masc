@@ -526,6 +526,7 @@ val apply_tool_result :
 val mark_stale_all : t -> t
 val mark_keeper_context_stale : keeper:string -> t -> t
 val mark_keeper_tool_calls_stale : keeper:string -> t -> t
+val mark_metrics_stale : ?keeper:string -> t -> t
 
 val flow_request_current : keeper:string -> turn_ref:string -> generation:int -> t -> bool
 val move_flow_page : keeper:string -> older:bool -> t -> t

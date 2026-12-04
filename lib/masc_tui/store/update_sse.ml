@@ -71,6 +71,24 @@ let is_viewing_keeper_tool_calls ~keeper (m : Model.t) =
         Keeper_context_store.equal_trace_section ks.trace_section
           Keeper_context_store.Trace_tool_calls
 
+(* The same rule as the tool calls section above: the read is sent only with
+   no overlay or inspector in front. The personal Keepers mode is left out
+   because its view plan reads no dive tab. *)
+let is_viewing_keeper_metrics ~keeper (m : Model.t) =
+  if Option.is_some m.nav.overlay then false
+  else
+    match Model.active_inspector m with
+    | Some _ -> false
+    | None ->
+        Nav.equal_workspace m.nav.workspace Nav.Keepers
+        && (not (Model.is_personal_keepers_mode m))
+        && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_trace
+        && Option.equal String.equal (Model.selected_keeper_name m) (Some keeper)
+        &&
+        let ks = Keeper_context_store.get_keeper ~keeper m.keeper_context in
+        Keeper_context_store.equal_trace_section ks.trace_section
+          Keeper_context_store.Trace_metrics_logs
+
 let is_viewing_keeper_chat ~keeper (m : Model.t) =
   match Model.active_inspector m with
   | None ->
@@ -533,6 +551,193 @@ let reread_lane_addons (m : Model.t) =
   in
   ({ m with runtime }, cmds)
 
+(* The repository list and every repository detail turn stale: the notice
+   names no repository, and a sync rewrites the catalog row a detail repeats.
+   The list is read when the Repos tab is shown; the reply then plans the
+   selected repository's detail. *)
+let reread_repositories (m : Model.t) =
+  let infra =
+    {
+      m.infra with
+      repositories = Observed.invalidate m.infra.repositories;
+      repository_details =
+        Infra_store.String_map.map Observed.invalidate
+          m.infra.repository_details;
+    }
+  in
+  let cmds =
+    if
+      Nav.equal_workspace m.nav.workspace Nav.Infra
+      && Nav.equal_infra_tab infra.active_tab Nav.Infra_repos_changes
+    then [ get_cmd m.epoch Cmd.Get_repositories ]
+    else []
+  in
+  ({ m with infra }, cmds)
+
+let reread_harness_verdicts (m : Model.t) =
+  let work = Work_store.invalidate_harness m.work in
+  let cmds =
+    if
+      Nav.equal_workspace m.nav.workspace Nav.Work
+      && Nav.equal_work_tab work.active_tab Nav.Work_harness
+    then [ get_cmd m.epoch Cmd.Get_harness_health ]
+    else []
+  in
+  ({ m with work }, cmds)
+
+let reread_clients (m : Model.t) =
+  let runtime =
+    { m.runtime with mcp_clients = Observed.invalidate m.runtime.mcp_clients }
+  in
+  let cmds =
+    if
+      Nav.equal_workspace m.nav.workspace Nav.Runtime
+      && Nav.equal_runtime_tab runtime.active_tab Nav.Runtime_connectors
+    then [ get_cmd m.epoch Cmd.Get_mcp_clients ]
+    else []
+  in
+  ({ m with runtime }, cmds)
+
+(* The setup inventory is the only slot that holds account emails. It is read
+   by the Account overlay, the Keepers list outside the personal mode, and the
+   Quotas and Failover lanes tabs. *)
+let reread_account_emails (m : Model.t) =
+  let runtime =
+    {
+      m.runtime with
+      setup_inventory = Observed.invalidate m.runtime.setup_inventory;
+    }
+  in
+  let shown_by_overlay =
+    match m.nav.overlay with
+    | Some Nav.Account -> true
+    | Some
+        ( Nav.Palette
+        | Nav.Settings _
+        | Nav.Incidents
+        | Nav.Queue_context _
+        | Nav.Inline_action _
+        | Nav.Ask_answer
+        | Nav.Help
+        | Nav.System_gate _ )
+    | None ->
+        false
+  in
+  let shown_by_workspace =
+    match m.nav.workspace with
+    | Nav.Keepers -> not (Model.is_personal_keepers_mode m)
+    | Nav.Runtime -> (
+        match runtime.active_tab with
+        | Nav.Runtime_quotas_credits | Nav.Runtime_failover_lanes -> true
+        | Nav.Runtime_efficiency_spend
+        | Nav.Runtime_fusion
+        | Nav.Runtime_tools_usage
+        | Nav.Runtime_connectors
+        | Nav.Runtime_addons_browser ->
+            false)
+    | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Infra -> false
+  in
+  let cmds =
+    if shown_by_overlay || shown_by_workspace then
+      [ get_cmd m.epoch Cmd.Get_setup_inventory ]
+    else []
+  in
+  ({ m with runtime }, cmds)
+
+(* The notice names the operator Lane inventory alone, so [standalone_lanes]
+   is left as it is. The read is sent under the view plan's own condition: a
+   server that answered 404 or refused the session is not asked again here. *)
+let reread_lanes (m : Model.t) =
+  let runtime =
+    {
+      m.runtime with
+      lanes_inventory = Observed.invalidate m.runtime.lanes_inventory;
+    }
+  in
+  let cmds =
+    if
+      Nav.equal_workspace m.nav.workspace Nav.Runtime
+      && Nav.equal_runtime_tab runtime.active_tab Nav.Runtime_failover_lanes
+      && not
+           (runtime.lanes_inventory_absent
+           || runtime.lanes_inventory_auth_denied)
+    then [ get_cmd m.epoch Cmd.Get_lanes_inventory ]
+    else []
+  in
+  ({ m with runtime }, cmds)
+
+(* The costs are read where the view plan reads them: Pulse, the Keepers list
+   outside the personal mode, the Quotas and Efficiency tabs, and the context
+   drawer when it has a target Keeper. On any other view the slot only turns
+   stale. *)
+let reread_keeper_costs (m : Model.t) =
+  let runtime =
+    { m.runtime with keeper_costs = Observed.invalidate m.runtime.keeper_costs }
+  in
+  let shown_by_overlay =
+    match m.nav.overlay with
+    | Some (Nav.Queue_context Nav.Drawer_context) ->
+        Option.is_some (Model.target_keeper m)
+    | Some
+        ( Nav.Queue_context (Nav.Drawer_queue | Nav.Drawer_schedules)
+        | Nav.Palette
+        | Nav.Account
+        | Nav.Settings _
+        | Nav.Incidents
+        | Nav.Inline_action _
+        | Nav.Ask_answer
+        | Nav.Help
+        | Nav.System_gate _ )
+    | None ->
+        false
+  in
+  let shown_by_workspace =
+    match m.nav.workspace with
+    | Nav.Pulse -> true
+    | Nav.Keepers -> not (Model.is_personal_keepers_mode m)
+    | Nav.Runtime -> (
+        match runtime.active_tab with
+        | Nav.Runtime_quotas_credits | Nav.Runtime_efficiency_spend -> true
+        | Nav.Runtime_failover_lanes
+        | Nav.Runtime_fusion
+        | Nav.Runtime_tools_usage
+        | Nav.Runtime_connectors
+        | Nav.Runtime_addons_browser ->
+            false)
+    | Nav.Work | Nav.Knowledge | Nav.Infra -> false
+  in
+  let cmds =
+    if shown_by_overlay || shown_by_workspace then
+      [
+        get_cmd m.epoch
+          (Cmd.Get_keeper_costs
+             { window_minutes = View_fetches.keeper_costs_window_minutes });
+      ]
+    else []
+  in
+  ({ m with runtime }, cmds)
+
+(* The named Keeper's metrics turn stale; with no Keeper named, every Keeper's
+   do. The selected Keeper's metrics are read when its Trace metrics section is
+   shown. *)
+let reread_keeper_metrics ?keeper (m : Model.t) =
+  let keeper_context =
+    Keeper_context_store.mark_metrics_stale ?keeper m.keeper_context
+  in
+  let next = { m with keeper_context } in
+  let keeper_to_read =
+    match keeper with
+    | Some named -> Some named
+    | None -> Model.selected_keeper_name next
+  in
+  let cmds =
+    match keeper_to_read with
+    | Some name when is_viewing_keeper_metrics ~keeper:name next ->
+        [ get_cmd m.epoch (Cmd.Get_keeper_metrics { keeper = name }) ]
+    | Some _ | None -> []
+  in
+  (next, cmds)
+
 (* Every name a [workspace_dataset_changed] frame can carry. The names that
    start no read here are listed one by one, so a name added to
    [Sse_event.Types.workspace_dataset_named] stops the build here. *)
@@ -552,18 +757,20 @@ let apply_dataset_notice (m : Model.t)
   | `Candle_shop_receipts -> reread_candle_shop_receipts m
   | `Lane_addons | `Browser_observation -> reread_lane_addons m
   | `Keeper_oauth_attempts -> (m, read_oauth_attempts ?keeper m)
-  | `Repositories
-  | `Keeper_metrics
-  | `Harness_verdicts
-  | `Clients
-  | `Account_emails
-  | `Keeper_costs
-  | `Runtime_metrics
-  | `Lanes
-  | `Machine_live
-  | `Play_seats
-  | `Play_room ->
-      (m, [])
+  | `Repositories -> reread_repositories m
+  | `Harness_verdicts -> reread_harness_verdicts m
+  | `Clients -> reread_clients m
+  | `Account_emails -> reread_account_emails m
+  | `Lanes -> reread_lanes m
+  | `Keeper_costs -> reread_keeper_costs m
+  | `Keeper_metrics -> reread_keeper_metrics ?keeper m
+  (* [runtime_metrics] starts nothing here: the server derives a
+     model_metrics and a telemetry observation from every such notice, and
+     [apply_observation_changed] turns the slot stale on either.
+     [machine_live] says a machine has a new frame, and the machine view
+     takes its frames from its own stream. The two Play notices name data
+     this client draws on no screen. *)
+  | `Runtime_metrics | `Machine_live | `Play_seats | `Play_room -> (m, [])
 
 let apply_tui_dataset (m : Model.t) = function
   | Wire_observer.Tui_infra_sandboxes -> apply_sandbox_invalidation m

@@ -793,6 +793,521 @@ let test_work_entry_shares_the_current_planning_read () =
   check "a final Goals refusal holds even with no Tasks" 0
     (View_fetches.fetches_for_current_view { tasks with work = unavailable })
 
+(* Dataset notices for slots the TUI draws: harness verdicts, MCP clients,
+   account emails, lanes, repositories, Keeper costs and Keeper metrics. Each
+   notice turns the named slots stale, and a slot whose screen is shown is
+   also read. *)
+let notice ?keeper dataset m =
+  deliver_notice (Wire_observer.Dataset_changed { dataset; keeper }) m
+
+let get_count pred cmds =
+  List.length
+    (List.filter
+       (function Cmd.Http_get { req; _ } -> pred req | _ -> false)
+       (Cmd.flatten cmds))
+
+let is_harness_health = function Cmd.Get_harness_health -> true | _ -> false
+let is_mcp_clients = function Cmd.Get_mcp_clients -> true | _ -> false
+let is_setup_inventory = function Cmd.Get_setup_inventory -> true | _ -> false
+let is_lanes_inventory = function Cmd.Get_lanes_inventory -> true | _ -> false
+let is_standalone_lanes = function Cmd.Get_standalone_lanes -> true | _ -> false
+let is_repositories = function Cmd.Get_repositories -> true | _ -> false
+let is_repository_pulls = function Cmd.Get_repository_pulls -> true | _ -> false
+let is_repository_detail = function
+  | Cmd.Get_repository_detail _ -> true
+  | _ -> false
+let is_keeper_costs = function Cmd.Get_keeper_costs _ -> true | _ -> false
+
+let is_keeper_metrics_of name = function
+  | Cmd.Get_keeper_metrics { keeper } -> String.equal keeper name
+  | _ -> false
+
+let is_keeper_metrics = function Cmd.Get_keeper_metrics _ -> true | _ -> false
+
+let fresh data = Observed.known ~observed_at:t0 data
+
+let with_work_tab tab (m : Model.t) = { m with work = Work_store.set_tab tab m.work }
+
+let with_runtime_tab tab (m : Model.t) =
+  { m with runtime = { m.runtime with active_tab = tab } }
+
+let with_infra_tab tab (m : Model.t) =
+  { m with infra = { m.infra with active_tab = tab } }
+
+let empty_harness_health : Wire_work.harness_health =
+  {
+    generated_at = 0.0;
+    scope_note = "";
+    evaluator_status = "";
+    fallback_ratio = 0.0;
+    last_signal_at = None;
+    calibration =
+      {
+        total_verdicts = 0;
+        approve_count = 0;
+        reject_count = 0;
+        labeled_count = 0;
+        false_positive_count = 0;
+        false_negative_count = 0;
+        agreement_rate = 0.0;
+        fallback_count = 0;
+        distinct_runtime_count = 0;
+        verdicts_with_generator_runtime = 0;
+        distinct_runtime_rate = None;
+        recent_fallback_reasons = [];
+        unreadable_record_count = 0;
+      };
+    recent_verdicts = [];
+    unreadable_verdicts_count = 0;
+  }
+
+let on_harness_tab (m : Model.t) =
+  let m = with_work_tab Nav.Work_harness m in
+  {
+    m with
+    work =
+      {
+        m.work with
+        harness_health = fresh empty_harness_health;
+        harness_read = fresh ();
+      };
+  }
+
+let test_harness_verdicts_notice_rereads_the_open_tab () =
+  let next, cmds = notice `Harness_verdicts (on_harness_tab (on_workspace Nav.Work)) in
+  Alcotest.(check int) "the Harness tab reads the health once" 1
+    (get_count is_harness_health cmds);
+  Alcotest.(check bool) "the read marker is stale" true
+    (Observed.is_stale next.work.harness_read);
+  Alcotest.(check bool) "the drawn health is stale" true
+    (Observed.is_stale next.work.harness_health)
+
+let test_harness_verdicts_notice_on_another_tab_waits () =
+  let m = with_work_tab Nav.Work_tasks (on_workspace Nav.Work) in
+  let m = { m with work = { m.work with harness_read = fresh () } } in
+  let next, cmds = notice `Harness_verdicts m in
+  Alcotest.(check int) "another Work tab reads nothing" 0
+    (get_count is_harness_health cmds);
+  Alcotest.(check bool) "the read marker is stale" true
+    (Observed.is_stale next.work.harness_read);
+  let opened = with_work_tab Nav.Work_harness next in
+  Alcotest.(check bool) "opening the Harness tab reads the health" true
+    (get_count is_harness_health (View_fetches.fetches_for_current_view opened) > 0)
+
+let test_harness_verdicts_notice_during_a_read () =
+  let base = on_workspace Nav.Work in
+  let read = Cmd.read_of_get ~epoch:base.epoch ~now:t0 Cmd.Get_harness_health in
+  let m = with_work_tab Nav.Work_harness base in
+  let m =
+    { m with work = { m.work with harness_read = Observed.reserve read Observed.unreported } }
+  in
+  Alcotest.(check int) "the plan does not start a second read" 0
+    (get_count is_harness_health (View_fetches.fetches_for_current_view m));
+  let pending, cmds = notice `Harness_verdicts m in
+  Alcotest.(check int) "the notice asks for one more read" 1
+    (get_count is_harness_health cmds);
+  let settled, _ =
+    receive pending (Msg.Reply_harness_health (Ok empty_harness_health))
+  in
+  Alcotest.(check bool) "the answer that predates the notice stays stale" true
+    (Observed.is_stale settled.work.harness_read)
+
+let on_connectors_tab (m : Model.t) =
+  let m = with_runtime_tab Nav.Runtime_connectors m in
+  { m with runtime = { m.runtime with mcp_clients = fresh [] } }
+
+let test_clients_notice_rereads_the_open_tab () =
+  let next, cmds = notice `Clients (on_connectors_tab (on_workspace Nav.Runtime)) in
+  Alcotest.(check int) "the Connectors tab reads the clients once" 1
+    (get_count is_mcp_clients cmds);
+  Alcotest.(check bool) "the clients are stale" true
+    (Observed.is_stale next.runtime.mcp_clients)
+
+let test_clients_notice_on_another_tab_waits () =
+  let m = with_runtime_tab Nav.Runtime_quotas_credits (on_workspace Nav.Runtime) in
+  let m = { m with runtime = { m.runtime with mcp_clients = fresh [] } } in
+  let next, cmds = notice `Clients m in
+  Alcotest.(check int) "another Runtime tab reads nothing" 0
+    (get_count is_mcp_clients cmds);
+  Alcotest.(check bool) "the clients are stale" true
+    (Observed.is_stale next.runtime.mcp_clients);
+  let opened = with_runtime_tab Nav.Runtime_connectors next in
+  Alcotest.(check bool) "opening the Connectors tab reads the clients" true
+    (get_count is_mcp_clients (View_fetches.fetches_for_current_view opened) > 0)
+
+let empty_setup_inventory : Wire_runtime.setup_inventory =
+  { default_runtime_id = None; integrations = []; account_emails = [] }
+
+let with_fresh_setup_inventory (m : Model.t) =
+  { m with runtime = { m.runtime with setup_inventory = fresh empty_setup_inventory } }
+
+let test_account_emails_notice_reads_where_they_are_drawn () =
+  let account_overlay =
+    let m = on_workspace Nav.Pulse in
+    { m with nav = { m.nav with overlay = Some Nav.Account } }
+  in
+  List.iter
+    (fun (label, m) ->
+      let next, cmds = notice `Account_emails (with_fresh_setup_inventory m) in
+      Alcotest.(check int) (label ^ " reads the setup inventory once") 1
+        (get_count is_setup_inventory cmds);
+      Alcotest.(check bool) (label ^ " leaves runtime/resolved alone") false
+        (reads_runtime_resolved cmds);
+      Alcotest.(check bool) (label ^ " marks the inventory stale") true
+        (Observed.is_stale next.runtime.setup_inventory))
+    [
+      ("the Account overlay", account_overlay);
+      ("Keepers", on_workspace Nav.Keepers);
+      ( "Quotas",
+        with_runtime_tab Nav.Runtime_quotas_credits (on_workspace Nav.Runtime) );
+      ( "Failover lanes",
+        with_runtime_tab Nav.Runtime_failover_lanes (on_workspace Nav.Runtime) );
+    ]
+
+let test_account_emails_notice_elsewhere_only_marks_stale () =
+  let personal =
+    let m = on_workspace Nav.Keepers in
+    { m with fleet = { m.fleet with fleet_mode = Nav.Fleet_personal } }
+  in
+  List.iter
+    (fun (label, m) ->
+      let next, cmds = notice `Account_emails (with_fresh_setup_inventory m) in
+      Alcotest.(check int) (label ^ " reads nothing") 0
+        (get_count is_setup_inventory cmds);
+      Alcotest.(check bool) (label ^ " marks the inventory stale") true
+        (Observed.is_stale next.runtime.setup_inventory))
+    [
+      ( "Connectors",
+        with_runtime_tab Nav.Runtime_connectors (on_workspace Nav.Runtime) );
+      ("personal Keepers", personal);
+      ( "a worker session on Quotas",
+        with_runtime_tab Nav.Runtime_quotas_credits
+          (on_workspace ~auth_session:Rbac.worker_session Nav.Runtime) );
+    ]
+
+let empty_lane_inventory : Wire_runtime.lane_inventory_snapshot =
+  {
+    observed_at = 0.0;
+    directory = "";
+    complete = true;
+    owner_present = true;
+    rows = [];
+    issues = [];
+  }
+
+let empty_standalone_lanes : Wire_runtime.standalone_lanes_snapshot =
+  { generated_at = ""; observed_at_unix = 0.0; lanes = [] }
+
+let on_failover_lanes (m : Model.t) =
+  let m = with_runtime_tab Nav.Runtime_failover_lanes m in
+  {
+    m with
+    runtime =
+      {
+        m.runtime with
+        lanes_inventory = fresh empty_lane_inventory;
+        standalone_lanes = fresh empty_standalone_lanes;
+      };
+  }
+
+let test_lanes_notice_rereads_the_inventory_only () =
+  let m = on_failover_lanes (on_workspace Nav.Runtime) in
+  let next, cmds = notice `Lanes m in
+  Alcotest.(check int) "the Failover lanes tab reads the inventory once" 1
+    (get_count is_lanes_inventory cmds);
+  Alcotest.(check int) "the standalone lanes are not read" 0
+    (get_count is_standalone_lanes cmds);
+  Alcotest.(check bool) "the inventory is stale" true
+    (Observed.is_stale next.runtime.lanes_inventory);
+  Alcotest.(check bool) "the standalone lanes stay fresh" false
+    (Observed.is_stale next.runtime.standalone_lanes)
+
+(* The view plan asks neither a server that answered 404 nor one that refused
+   the session, and the notice sends its read under the same condition. *)
+let test_lanes_notice_asks_no_server_that_answered_no () =
+  let shown = on_failover_lanes (on_workspace Nav.Runtime) in
+  List.iter
+    (fun (label, (m : Model.t)) ->
+      let next, cmds = notice `Lanes m in
+      Alcotest.(check int) (label ^ " reads nothing") 0
+        (get_count is_lanes_inventory cmds);
+      Alcotest.(check bool) (label ^ " keeps the absent flag") true
+        (Bool.equal next.runtime.lanes_inventory_absent
+           m.runtime.lanes_inventory_absent);
+      Alcotest.(check bool) (label ^ " keeps the refusal") true
+        (Bool.equal next.runtime.lanes_inventory_auth_denied
+           m.runtime.lanes_inventory_auth_denied))
+    [
+      ( "a 404",
+        {
+          shown with
+          runtime =
+            {
+              shown.runtime with
+              lanes_inventory = Observed.absent;
+              lanes_inventory_absent = true;
+            };
+        } );
+      ( "a refusal",
+        {
+          shown with
+          runtime =
+            {
+              shown.runtime with
+              lanes_inventory = Observed.absent;
+              lanes_inventory_auth_denied = true;
+            };
+        } );
+    ]
+
+let test_lanes_notice_on_another_tab_waits () =
+  let m = on_failover_lanes (on_workspace Nav.Runtime) in
+  let m = with_runtime_tab Nav.Runtime_connectors m in
+  let next, cmds = notice `Lanes m in
+  Alcotest.(check int) "another Runtime tab reads nothing" 0
+    (get_count is_lanes_inventory cmds);
+  Alcotest.(check bool) "the inventory is stale" true
+    (Observed.is_stale next.runtime.lanes_inventory)
+
+let repository_detail : Wire_infra.repository_observation =
+  { repo_id = "repo-1"; git_status = None; sync_currency = None }
+
+let empty_repository_pulls : Wire_infra.repository_pulls_snapshot =
+  { reader_state = ""; reader_detail = None; repositories_error = None; entries = [] }
+
+let on_repositories_tab (m : Model.t) =
+  let m = with_infra_tab Nav.Infra_repos_changes m in
+  {
+    m with
+    infra =
+      {
+        m.infra with
+        repositories = fresh [];
+        repository_pulls = fresh empty_repository_pulls;
+        repository_details =
+          Infra_store.String_map.singleton "repo-1" (fresh repository_detail);
+      };
+  }
+
+let detail_is_stale (m : Model.t) =
+  match Infra_store.String_map.find_opt "repo-1" m.infra.repository_details with
+  | Some slot -> Observed.is_stale slot
+  | None -> false
+
+let test_repositories_notice_rereads_the_list_only () =
+  let m = on_repositories_tab (on_workspace Nav.Infra) in
+  let next, cmds = notice `Repositories m in
+  Alcotest.(check int) "the Repos tab reads the list once" 1
+    (get_count is_repositories cmds);
+  Alcotest.(check int) "no pull read" 0 (get_count is_repository_pulls cmds);
+  Alcotest.(check int) "no detail read before the list returns" 0
+    (get_count is_repository_detail cmds);
+  Alcotest.(check bool) "the list is stale" true
+    (Observed.is_stale next.infra.repositories);
+  Alcotest.(check bool) "the detail is stale" true (detail_is_stale next);
+  Alcotest.(check bool) "the pulls stay fresh" false
+    (Observed.is_stale next.infra.repository_pulls)
+
+let test_repositories_notice_on_another_tab_waits () =
+  let m = on_repositories_tab (on_workspace Nav.Infra) in
+  let m = with_infra_tab Nav.Infra_sandboxes m in
+  let next, cmds = notice `Repositories m in
+  Alcotest.(check int) "another Infra tab reads nothing" 0
+    (get_count is_repositories cmds);
+  Alcotest.(check bool) "the list is stale" true
+    (Observed.is_stale next.infra.repositories);
+  Alcotest.(check bool) "the detail is stale" true (detail_is_stale next)
+
+let empty_keeper_costs : Wire_runtime.keeper_costs_window =
+  { generated_at_unix = 0.0; window_minutes = 1440; rows = [] }
+
+let with_fresh_keeper_costs (m : Model.t) =
+  { m with runtime = { m.runtime with keeper_costs = fresh empty_keeper_costs } }
+
+let test_keeper_costs_notice_reads_where_they_are_drawn () =
+  let personal_keepers =
+    let m = on_workspace Nav.Keepers in
+    { m with fleet = { m.fleet with fleet_mode = Nav.Fleet_personal } }
+  in
+  List.iter
+    (fun (label, expected, m) ->
+      let next, cmds = notice `Keeper_costs (with_fresh_keeper_costs m) in
+      Alcotest.(check int) (label ^ " sends the costs read") expected
+        (get_count is_keeper_costs cmds);
+      Alcotest.(check bool) (label ^ " marks the costs stale") true
+        (Observed.is_stale next.runtime.keeper_costs))
+    [
+      ("Pulse", 1, on_workspace Nav.Pulse);
+      ("Keepers", 1, on_workspace Nav.Keepers);
+      ( "Quotas",
+        1,
+        with_runtime_tab Nav.Runtime_quotas_credits (on_workspace Nav.Runtime) );
+      ( "Efficiency and spend",
+        1,
+        with_runtime_tab Nav.Runtime_efficiency_spend (on_workspace Nav.Runtime) );
+      ( "Connectors",
+        0,
+        with_runtime_tab Nav.Runtime_connectors (on_workspace Nav.Runtime) );
+      ("Work", 0, on_workspace Nav.Work);
+      ("personal Keepers", 0, personal_keepers);
+    ]
+
+let test_keeper_costs_notice_leaves_a_hidden_slot_for_the_plan () =
+  let next, _ = notice `Keeper_costs (with_fresh_keeper_costs (on_workspace Nav.Work)) in
+  let pulse = { next with nav = { next.nav with workspace = Nav.Pulse } } in
+  Alcotest.(check bool) "the Pulse plan reads the stale costs" true
+    (get_count is_keeper_costs (View_fetches.fetches_for_current_view pulse) > 0)
+
+let keeper_metrics_snapshot keeper : Wire_keeper_context.keeper_metrics_snapshot =
+  {
+    keeper;
+    sample_points = 0;
+    turn_points = 0;
+    heartbeat_points = 0;
+    proactive_points = 0;
+    tool_call_count = 0;
+    scanned_rows = 0;
+    skipped_rows = 0;
+    top_tools = [];
+    series = [];
+  }
+
+(* Two rostered Keepers with fresh metrics; alpha is selected on its Trace
+   tab. The roster is read first because the selected name counts only when
+   the roster holds it. *)
+let on_keeper_trace ?(section = Keeper_context_store.Trace_metrics_logs) () =
+  let m = on_workspace Nav.Keepers in
+  let roster =
+    roster_response t0
+      (roster_body ~total:2 [ keeper_record "alpha" "r"; keeper_record "beta" "r" ])
+  in
+  let m, _ = receive m roster in
+  let fleet =
+    m.fleet |> Fleet_store.select_keeper "alpha"
+    |> Fleet_store.set_keeper_dive_tab Nav.Keeper_trace
+  in
+  let keeper_context =
+    Keeper_context_store.set_trace_section ~keeper:"alpha" section
+      m.keeper_context
+  in
+  let keeper_context =
+    List.fold_left
+      (fun kc keeper ->
+        Keeper_context_store.apply_metrics ~observed_at:t0 ~keeper
+          (keeper_metrics_snapshot keeper) kc)
+      keeper_context [ "alpha"; "beta" ]
+  in
+  { m with fleet; keeper_context }
+
+let metrics_stale keeper (m : Model.t) =
+  Observed.is_stale (Keeper_context_store.get_keeper ~keeper m.keeper_context).metrics
+
+let test_keeper_metrics_notice_rereads_the_shown_keeper () =
+  let m = on_keeper_trace () in
+  Alcotest.(check (option string)) "alpha is the selected Keeper" (Some "alpha")
+    (Model.selected_keeper_name m);
+  let next, cmds = notice ~keeper:"alpha" `Keeper_metrics m in
+  Alcotest.(check int) "the shown metrics are read once" 1
+    (get_count (is_keeper_metrics_of "alpha") cmds);
+  Alcotest.(check bool) "alpha's metrics are stale" true (metrics_stale "alpha" next)
+
+let test_keeper_metrics_notice_for_another_keeper_waits () =
+  let next, cmds = notice ~keeper:"beta" `Keeper_metrics (on_keeper_trace ()) in
+  Alcotest.(check int) "nothing is read for the unselected Keeper" 0
+    (get_count is_keeper_metrics cmds);
+  Alcotest.(check bool) "beta's metrics are stale" true (metrics_stale "beta" next);
+  Alcotest.(check bool) "alpha's metrics stay fresh" false (metrics_stale "alpha" next)
+
+let test_keeper_metrics_notice_for_an_unknown_keeper_adds_nothing () =
+  let next, cmds = notice ~keeper:"ghost" `Keeper_metrics (on_keeper_trace ()) in
+  Alcotest.(check int) "nothing is read" 0 (get_count is_keeper_metrics cmds);
+  Alcotest.(check bool) "no entry is made for the name" false
+    (Keeper_context_store.String_map.mem "ghost" next.keeper_context.by_keeper);
+  Alcotest.(check bool) "alpha's metrics stay fresh" false (metrics_stale "alpha" next);
+  Alcotest.(check bool) "beta's metrics stay fresh" false (metrics_stale "beta" next)
+
+let test_keeper_metrics_notice_with_another_section_shown_waits () =
+  let m = on_keeper_trace ~section:Keeper_context_store.Trace_tool_calls () in
+  let next, cmds = notice ~keeper:"alpha" `Keeper_metrics m in
+  Alcotest.(check int) "the hidden metrics are not read" 0
+    (get_count is_keeper_metrics cmds);
+  Alcotest.(check bool) "alpha's metrics are stale" true (metrics_stale "alpha" next)
+
+(* The context drawer's plan reads the costs for its target Keeper, on any
+   workspace. *)
+let test_keeper_costs_notice_reads_under_the_context_drawer () =
+  let drawer (m : Model.t) =
+    {
+      m with
+      nav =
+        {
+          m.nav with
+          workspace = Nav.Work;
+          overlay = Some (Nav.Queue_context Nav.Drawer_context);
+        };
+    }
+  in
+  let with_target = drawer (with_fresh_keeper_costs (on_keeper_trace ())) in
+  Alcotest.(check bool) "the drawer has a target Keeper" true
+    (Option.is_some (Model.target_keeper with_target));
+  let _, cmds = notice `Keeper_costs with_target in
+  Alcotest.(check int) "the drawer reads the costs once" 1
+    (get_count is_keeper_costs cmds);
+  let without_target = drawer (with_fresh_keeper_costs (on_workspace Nav.Work)) in
+  Alcotest.(check bool) "the drawer has no target Keeper" true
+    (Option.is_none (Model.target_keeper without_target));
+  let _, cmds = notice `Keeper_costs without_target in
+  Alcotest.(check int) "a drawer with no target reads nothing" 0
+    (get_count is_keeper_costs cmds)
+
+let ready_runtime_metrics : Wire_runtime.runtime_metrics_snapshot =
+  {
+    state = Wire_runtime.Runtime_metrics_ready;
+    observed_at_unix = None;
+    window_minutes = 1440;
+    attributed_entries = 0;
+    unattributed_entries = 0;
+    runtimes = [];
+    hourly_buckets = [];
+    fleet_cache_hit_pct = Observed.unreported;
+    fleet_cost_usd = Observed.unreported;
+    fleet_input_tokens = 0;
+    fleet_output_tokens = 0;
+    fleet_cache_read_tokens = 0;
+    fleet_cache_creation_tokens = 0;
+    fleet_tool_calls = 0;
+  }
+
+(* The [runtime_metrics] notice starts nothing in [apply_dataset_notice]
+   because the server sends these two observations with it. Each of them has
+   to turn the slot stale. *)
+let test_observations_sent_with_runtime_metrics_outdate_the_slot () =
+  List.iter
+    (fun (name, topic) ->
+      let m = on_workspace Nav.Pulse in
+      let m =
+        { m with runtime = { m.runtime with runtime_metrics = fresh ready_runtime_metrics } }
+      in
+      let next, _ = observe topic m in
+      Alcotest.(check bool)
+        (name ^ " turns the runtime metrics stale")
+        true
+        (Observed.is_stale next.runtime.runtime_metrics))
+    [ ("model_metrics", `Model_metrics); ("telemetry", `Telemetry) ]
+
+let test_notices_that_start_no_read_here () =
+  List.iter
+    (fun ws ->
+      List.iter
+        (fun dataset ->
+          let _, cmds = notice dataset (on_workspace ws) in
+          Alcotest.(check int)
+            ("no read on " ^ workspace_name ws)
+            0
+            (get_count (fun _ -> true) cmds))
+        [ `Runtime_metrics; `Machine_live; `Play_seats; `Play_room ])
+    Nav.all_workspaces
+
 let () =
   Alcotest.run "notice_reads"
     [
@@ -846,6 +1361,49 @@ let () =
       ( "Work planning",
         [ Alcotest.test_case "entry reuses only the current Goals and Tasks read" `Quick
             test_work_entry_shares_the_current_planning_read ] );
+      ( "dataset notices for slots the TUI reads",
+        [ Alcotest.test_case "harness verdicts re-read the open Harness tab" `Quick
+            test_harness_verdicts_notice_rereads_the_open_tab;
+          Alcotest.test_case "harness verdicts on another tab wait for the tab" `Quick
+            test_harness_verdicts_notice_on_another_tab_waits;
+          Alcotest.test_case "harness verdicts during a read leave the answer stale" `Quick
+            test_harness_verdicts_notice_during_a_read;
+          Alcotest.test_case "clients re-read the open Connectors tab" `Quick
+            test_clients_notice_rereads_the_open_tab;
+          Alcotest.test_case "clients on another tab wait for the tab" `Quick
+            test_clients_notice_on_another_tab_waits;
+          Alcotest.test_case "account emails re-read where they are drawn" `Quick
+            test_account_emails_notice_reads_where_they_are_drawn;
+          Alcotest.test_case "account emails elsewhere only mark stale" `Quick
+            test_account_emails_notice_elsewhere_only_marks_stale;
+          Alcotest.test_case "lanes re-read the inventory and not the standalone lanes" `Quick
+            test_lanes_notice_rereads_the_inventory_only;
+          Alcotest.test_case "lanes ask no server that answered 404 or refused" `Quick
+            test_lanes_notice_asks_no_server_that_answered_no;
+          Alcotest.test_case "lanes on another tab wait for the tab" `Quick
+            test_lanes_notice_on_another_tab_waits;
+          Alcotest.test_case "repositories re-read the list and stale every detail" `Quick
+            test_repositories_notice_rereads_the_list_only;
+          Alcotest.test_case "repositories on another tab wait for the tab" `Quick
+            test_repositories_notice_on_another_tab_waits;
+          Alcotest.test_case "Keeper costs re-read where they are drawn" `Quick
+            test_keeper_costs_notice_reads_where_they_are_drawn;
+          Alcotest.test_case "Keeper costs on a hidden view wait for the plan" `Quick
+            test_keeper_costs_notice_leaves_a_hidden_slot_for_the_plan;
+          Alcotest.test_case "Keeper costs re-read under the context drawer" `Quick
+            test_keeper_costs_notice_reads_under_the_context_drawer;
+          Alcotest.test_case "Keeper metrics re-read the shown Keeper" `Quick
+            test_keeper_metrics_notice_rereads_the_shown_keeper;
+          Alcotest.test_case "Keeper metrics of another Keeper wait" `Quick
+            test_keeper_metrics_notice_for_another_keeper_waits;
+          Alcotest.test_case "Keeper metrics of an unknown Keeper add no entry" `Quick
+            test_keeper_metrics_notice_for_an_unknown_keeper_adds_nothing;
+          Alcotest.test_case "Keeper metrics with another section shown wait" `Quick
+            test_keeper_metrics_notice_with_another_section_shown_waits;
+          Alcotest.test_case "the observations sent with runtime_metrics outdate the slot"
+            `Quick test_observations_sent_with_runtime_metrics_outdate_the_slot;
+          Alcotest.test_case "notices that start no read here" `Quick
+            test_notices_that_start_no_read_here ] );
       ( "schedule queue notices",
         [ Alcotest.test_case "invalidate a hidden schedule page" `Quick
             test_queue_notice_invalidates_hidden_schedule_page;

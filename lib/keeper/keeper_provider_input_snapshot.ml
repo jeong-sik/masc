@@ -1113,9 +1113,8 @@ let read_reply_manifest ~config ~keeper ~turn_ref ~id =
 let read_reply_message_rows ~config manifest =
   let snapshot = manifest.mf_snapshot in
   Option.bind snapshot.reply_capture_id (fun capture ->
-    let location =
-      Keeper_types_support.keeper_store_location config snapshot.keeper
-        Dated_jsonl.Store.Keeper.Provider_input_message_rows
+    let store =
+      Keeper_types_support.keeper_provider_input_message_rows_store config snapshot.keeper
     in
     let capture_json = Keeper_reply_capture.id_to_json capture in
     let find = function
@@ -1134,12 +1133,10 @@ let read_reply_message_rows ~config manifest =
         Some rows
       | Dated_jsonl.Parsed _ | Dated_jsonl.Malformed_json _ -> None
     in
-    match Dated_jsonl.Store.dated_path location ~ts:snapshot.captured_at with
-    | exception (Invalid_argument _ | Unix.Unix_error _) -> None
-    | dated ->
-      (match Dated_jsonl.find_latest_entry_in_file_result dated.path find with
-       | Ok (Some rows) -> rows
-       | Ok None | Error _ -> None))
+    match Dated_jsonl.find_latest_entry_on_day_result store ~ts:snapshot.captured_at find with
+    | Ok (Some rows) -> rows
+    | Ok None | Error _ -> None
+    | exception (Invalid_argument _ | Unix.Unix_error _ | Stack_overflow) -> None)
 ;;
 
 (* Only a part this row lists is read. The blob store is shared by the whole

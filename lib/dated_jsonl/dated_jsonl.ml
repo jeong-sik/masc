@@ -1672,6 +1672,20 @@ let find_latest_entry_result t f =
   Result.map (Option.map fst) (find_latest_entry_with_its_file_result t f)
 ;;
 
+let find_latest_entry_on_day_result t ~ts f =
+  let open Result.Syntax in
+  let dated = Store.dated_path t.location ~ts in
+  let* root = inspect_directory_result ~missing_is_empty:true dated.base_dir in
+  match root with
+  | Directory_missing -> Ok None
+  | Directory_present _ ->
+    let month_path = Filename.concat dated.base_dir dated.month_dir in
+    let* month = inspect_directory_result ~missing_is_empty:true month_path in
+    (match month with
+     | Directory_missing -> Ok None
+     | Directory_present _ -> find_latest_entry_in_file_result dated.path f)
+;;
+
 let read_recent_lines ?(offset=0) t n =
   if n <= 0 then []
   else begin

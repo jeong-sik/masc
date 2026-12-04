@@ -1,5 +1,5 @@
 import { html } from 'htm/preact'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { ProviderInputMessageOrigin, ProviderInputPart, ProviderInputSnapshot, ReplyProviderInputPart } from '../../api/dashboard-provider-input'
 import { fetchKeeperProviderInputPartApi, fetchKeeperReplyEvidencePartApi } from './keepers-api'
 import { KeeperInputPartContent } from './keeper-input-part-content'
@@ -72,22 +72,16 @@ export type WireMessageRow = {
   readonly parts: readonly Extract<ProviderInputPart, { kind: 'message' }>[]
 }
 
-export function recordedWireMessageRows({ parts, wireMessageRows }: ProviderInputSnapshot): readonly WireMessageRow[] | undefined {
+export function recordedWireMessages({ parts, wireMessageRows }: ProviderInputSnapshot) {
   if (wireMessageRows === undefined) return undefined
   const messages = parts.filter((part) => part.kind === 'message')
-  return wireMessageRows.map((indexes, rowIndex) => ({
-    number: rowIndex + 1,
-    parts: indexes.map((index) => messages[index]!),
-  }))
-}
-
-function wireRowsByPart(rows: readonly WireMessageRow[] | undefined): ReadonlyMap<number, WireMessageRow> | undefined {
-  if (rows === undefined) return undefined
   const byPart = new Map<number, WireMessageRow>()
-  for (const row of rows) {
+  const rows = wireMessageRows.map((indexes, rowIndex): WireMessageRow => {
+    const row = { number: rowIndex + 1, parts: indexes.map((index) => messages[index]!) }
     for (const part of row.parts) byPart.set(part.index, row)
-  }
-  return byPart
+    return row
+  })
+  return { rows, byPart, omitted: messages.length - byPart.size }
 }
 
 function WireMessagePlacement({ row, index, onOpenInput, onOpenRow }: {
@@ -128,7 +122,7 @@ function WireMessagePlacement({ row, index, onOpenInput, onOpenRow }: {
 
 export function KeeperProviderInputParts({
   snapshot, showReplyEvidence = false, replyId, onOpenSourceTurn, onOpenMemory, onOpenInput,
-  focusedIndex, wireMessageRows, onOpenWireRow,
+  focusedIndex, wireRows, onOpenWireRow,
 }: {
   readonly snapshot: ProviderInputSnapshot
   readonly showReplyEvidence?: boolean
@@ -137,7 +131,7 @@ export function KeeperProviderInputParts({
   readonly onOpenMemory?: (index: number) => void
   readonly onOpenInput?: (index: number) => void
   readonly focusedIndex?: number
-  readonly wireMessageRows?: readonly WireMessageRow[]
+  readonly wireRows?: ReadonlyMap<number, WireMessageRow>
   readonly onOpenWireRow?: (rowNumber: number, partIndex: number) => void
 }) {
   const inFlight = useRef(new Map<number, AbortController>())
@@ -149,7 +143,6 @@ export function KeeperProviderInputParts({
     : undefined
   const automaticMemory = capturedReply ? snapshot.automaticMemoryDigest : null
   const automaticWorld = capturedReply ? snapshot.automaticWorldRecall : null
-  const wireRows = useMemo(() => replyId === undefined ? undefined : wireRowsByPart(wireMessageRows), [replyId, wireMessageRows])
   useEffect(() => () => {
     for (const controller of inFlight.current.values()) controller.abort()
   }, [])
@@ -186,6 +179,7 @@ export function KeeperProviderInputParts({
         const state = texts.get(part.index)
         const includesAutomaticMemory = automaticMemory?.partIndex === part.index
         const includesAutomaticWorld = automaticWorld?.partIndex === part.index
+        const messageOmitted = wireRows !== undefined && !wireRows.has(part.index)
         const openReply = openPartIndices.has(part.index) ? capturedReply : undefined
         const readPart = () => void loadPart(part)
         return html`
@@ -229,7 +223,7 @@ export function KeeperProviderInputParts({
                 <${WireMessagePlacement} row=${wireRows === undefined ? undefined : wireRows.get(part.index) ?? null}
                   index=${part.index} onOpenInput=${onOpenInput} onOpenRow=${onOpenWireRow} />
               `}
-              ${openReply && (includesAutomaticWorld || includesAutomaticMemory) && onOpenMemory && html`
+              ${openReply && !messageOmitted && (includesAutomaticWorld || includesAutomaticMemory) && onOpenMemory && html`
                 <button type="button" class="kp-reply-evidence-position" onClick=${() => onOpenMemory(part.index)}>
                   <span aria-hidden="true">↖</span>
                   ${includesAutomaticWorld ? '답변 당시 월드 메모리 보기' : '자동 기억 형성 보기'}

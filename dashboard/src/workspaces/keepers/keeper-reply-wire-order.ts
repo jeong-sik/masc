@@ -1,5 +1,5 @@
 import { html } from 'htm/preact'
-import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import { providerInputPartLabel, type WireMessageRow } from './keeper-provider-input-parts'
 
@@ -10,16 +10,17 @@ export interface WireMessageTarget {
   readonly index?: number
 }
 
-function WireArchiveInputs({ row, snapshot, selectedIndex, onOpenInput }: {
+function WireArchiveInputs({ row, snapshot, target, selectedIndex, onOpenInput }: {
   readonly row: WireMessageRow
   readonly snapshot: ProviderInputSnapshot
+  readonly target?: WireMessageTarget
   readonly selectedIndex?: number
   readonly onOpenInput: (index: number) => void
 }) {
   const selectedOffset = row.parts.findIndex((part) => part.index === selectedIndex)
   const selectedStart = selectedOffset < 0 ? 0 : Math.floor(selectedOffset / PAGE_SIZE) * PAGE_SIZE
-  const [position, setPosition] = useState({ selectedStart, offset: selectedStart })
-  const offset = position.selectedStart === selectedStart ? position.offset : selectedStart
+  const [position, setPosition] = useState({ target, selectedStart, offset: selectedStart })
+  const offset = position.target === target && position.selectedStart === selectedStart ? position.offset : selectedStart
   return html`
     <ul class="kp-wire-inputs" aria-label="이 메시지의 보관 입력" role="list">
       ${row.parts.slice(offset, offset + PAGE_SIZE).map((part) => {
@@ -37,32 +38,32 @@ function WireArchiveInputs({ row, snapshot, selectedIndex, onOpenInput }: {
     ${row.parts.length > PAGE_SIZE && html`
       <div class="kp-wire-input-pages" role="group" aria-label="이 메시지의 보관 입력 범위">
         <button type="button" class="btn-ghost" disabled=${offset === 0}
-          onClick=${() => setPosition({ selectedStart, offset: offset - PAGE_SIZE })}>이전 입력</button>
+          onClick=${() => setPosition({ target, selectedStart, offset: offset - PAGE_SIZE })}>이전 입력</button>
         <span class="tnum">${offset + 1}–${Math.min(offset + PAGE_SIZE, row.parts.length)} / ${row.parts.length}</span>
         <button type="button" class="btn-ghost" disabled=${offset + PAGE_SIZE >= row.parts.length}
-          onClick=${() => setPosition({ selectedStart, offset: offset + PAGE_SIZE })}>다음 입력</button>
+          onClick=${() => setPosition({ target, selectedStart, offset: offset + PAGE_SIZE })}>다음 입력</button>
       </div>
     `}
   `
 }
 
-export function KeeperReplyWireOrder({ rows, snapshot, target, selectedIndex, onOpenInput, onOpenRow }: {
+export function KeeperReplyWireOrder({ rows, snapshot, omitted, target, selectedIndex, onOpenInput, onOpenRow }: {
   readonly rows: readonly WireMessageRow[]
   readonly snapshot: ProviderInputSnapshot
+  readonly omitted: number
   readonly target?: WireMessageTarget
   readonly selectedIndex?: number
   readonly onOpenInput: (index: number) => void
   readonly onOpenRow: (rowNumber: number) => void
 }) {
   const details = useRef<HTMLDetailsElement>(null)
+  const summary = useRef<HTMLElement>(null)
   const rowField = useRef<HTMLInputElement>(null)
   const reached = useRef<WireMessageTarget | null>(null)
   const [open, setOpen] = useState(false)
   const [page, setPage] = useState(0)
   const pages = Math.ceil(rows.length / PAGE_SIZE)
   const start = page * PAGE_SIZE
-  const omitted = useMemo(() => snapshot.parts.filter((part) => part.kind === 'message').length
-    - rows.reduce((count, row) => count + row.parts.length, 0), [snapshot, rows])
   useLayoutEffect(() => {
     if (!target || !details.current) return
     details.current.open = true
@@ -79,8 +80,12 @@ export function KeeperReplyWireOrder({ rows, snapshot, target, selectedIndex, on
   }, [target, open, page])
   return html`
     <details class="kp-wire-order" ref=${details}
-      onToggle=${(event: Event) => setOpen((event.currentTarget as HTMLDetailsElement).open)}>
-      <summary>
+      onToggle=${(event: Event) => {
+        const expanded = (event.currentTarget as HTMLDetailsElement).open
+        setOpen(expanded)
+        if (expanded && !target) summary.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' })
+      }}>
+      <summary ref=${summary}>
         <span>공급자 요청 메시지</span>
         <span class="tnum">${rows.length.toLocaleString('ko-KR')}개</span>
       </summary>
@@ -106,7 +111,8 @@ export function KeeperReplyWireOrder({ rows, snapshot, target, selectedIndex, on
                   <span class="kp-wire-ordinal tnum" aria-hidden="true">${String(row.number).padStart(2, '0')}</span>
                   <div class="kp-wire-order-source">
                     ${row.parts.length > 1 && html`<p>보관 입력 ${row.parts.length.toLocaleString('ko-KR')}개가 합쳐짐</p>`}
-                    <${WireArchiveInputs} row=${row} snapshot=${snapshot} selectedIndex=${selectedIndex} onOpenInput=${onOpenInput} />
+                    <${WireArchiveInputs} row=${row} snapshot=${snapshot} target=${target?.rowNumber === row.number ? target : undefined}
+                      selectedIndex=${selectedIndex} onOpenInput=${onOpenInput} />
                   </div>
                 </li>
               `)}

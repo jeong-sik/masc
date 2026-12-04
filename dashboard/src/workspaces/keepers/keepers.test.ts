@@ -5954,6 +5954,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const readFormationOrigins: (string | null)[] = []
     const readFormationReplyIds: (string | null)[] = []
     const exactTurnReads: string[] = []
+    let omitAutomaticMemory = false
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost')
       const reply = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } })
@@ -6001,7 +6002,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
             : {}),
           ...(replyEvidence && turnRef === 'trace#2' ? {
             reply_request: { node_id: 'provider-request-3' },
-            ...(exactManifest ? { wire_message_rows: [[0, 1]] } : {}),
+            ...(exactManifest ? { wire_message_rows: [omitAutomaticMemory ? [0] : [0, 1]] } : {}),
             automatic_memory_digest: {
               part_index: 1,
               snapshot_revision: 23,
@@ -6187,6 +6188,19 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(chat.container.textContent).toContain('Prompt Cache (4-Segment) · #1')
     })
     chat.unmount()
+
+    omitAutomaticMemory = true
+    const omittedChat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    fireEvent.click((await omittedChat.findAllByTestId('chat-reply-evidence')).at(-1)!)
+    const omitted = within(await omittedChat.findByTestId('keeper-reply-evidence-confirmed'))
+    expect(omitted.queryByRole('region', { name: '모델 입력에 포함된 기억' })).toBeNull()
+    const archivedAutomatic = omitted.getByRole('button', { name: '요청 메시지에서 제외된 자동 기억 1개 · 입력 02 열기' })
+    fireEvent.click(archivedAutomatic)
+    const omittedPart = (await omitted.findAllByTestId('keeper-prompt-part'))[1]!
+    await within(omittedPart).findByText('요청 메시지에 포함되지 않음')
+    expect(within(omittedPart).queryByRole('button', { name: '자동 기억 형성 보기' })).toBeNull()
+    await within(omittedPart).findByText(automaticContext)
+    omittedChat.unmount()
     const readBeforeWorker = [...observedTurns]
 
     authSession.value = makeSignedInSession({ role: 'worker' })

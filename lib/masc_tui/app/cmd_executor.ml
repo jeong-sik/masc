@@ -30,7 +30,7 @@ let equal_bus_key a b =
       false
 
 let stream_kind_tag = function
-  | Subscriptions.Stream_observer | Subscriptions.Stream_host_observer -> 0
+  | Subscriptions.Stream_observer -> 0
   | Subscriptions.Stream_fleet -> 1
   | Subscriptions.Stream_model_metrics -> 2
   | Subscriptions.Stream_tool_metrics_series -> 3
@@ -57,7 +57,6 @@ let create_bus ?stream_capacity ?on_wake () =
 let local_operator_session_filename = "local-operator.session"
 let local_operator_key_filename = "local-operator.key"
 let local_operator_pat_filename = "local-operator.pat"
-let host_admin_token_filename = "admin.token"
 
 let local_operator_session_path ~base_path =
   Filename.concat
@@ -258,7 +257,6 @@ let chat_stream_header_timeout_sec = 45.0
 
 let stream_spec_of_id = function
   | Subscriptions.Stream_observer -> Sse_hub.Stream_spec.default_observer
-  | Subscriptions.Stream_host_observer -> Sse_hub.Stream_spec.host_observer
   | Subscriptions.Stream_fleet -> Sse_hub.Stream_spec.default_fleet
   | Subscriptions.Stream_model_metrics -> Sse_hub.Stream_spec.model_metrics
   | Subscriptions.Stream_tool_metrics_series ->
@@ -269,7 +267,6 @@ let stream_spec_of_id = function
 
 let stream_id_of_kind = function
   | Sse_hub.Stream_spec.Observer -> Subscriptions.Stream_observer
-  | Sse_hub.Stream_spec.Host_observer -> Subscriptions.Stream_host_observer
   | Sse_hub.Stream_spec.Fleet -> Subscriptions.Stream_fleet
   | Sse_hub.Stream_spec.Model_metrics -> Subscriptions.Stream_model_metrics
   | Sse_hub.Stream_spec.Tool_metrics_series ->
@@ -408,7 +405,6 @@ type runtime_editor_draft = {
 
 type identity_discovery =
   | Awaiting_health
-  | Host_identity of Http_client.credential
   | Account_identity of Rbac.auth_methods
 
 type pending_editor =
@@ -538,7 +534,7 @@ let decode_hub_event_msgs ~epoch ~observed_at ev =
              separate freshness slot may be drained before that stale raster. *)
           [ receipt;
             machine_publication_message ~epoch subscription Wire_machine_stream.Unavailable ]
-      | Sse_hub.Stream_spec.Observer | Sse_hub.Stream_spec.Host_observer
+      | Sse_hub.Stream_spec.Observer
       | Sse_hub.Stream_spec.Fleet
       | Sse_hub.Stream_spec.Model_metrics | Sse_hub.Stream_spec.Tool_metrics_series
       | Sse_hub.Stream_spec.Logs _ | Sse_hub.Stream_spec.Machine _ ->
@@ -627,7 +623,7 @@ let decode_hub_event_msgs ~epoch ~observed_at ev =
           | Error reason ->
               machine_publication_message ~epoch subscription Wire_machine_stream.Unavailable
               :: skipped_stream_frame ~epoch ("machine stream: " ^ reason))
-      | Sse_hub.Stream_spec.Observer | Sse_hub.Stream_spec.Host_observer
+      | Sse_hub.Stream_spec.Observer
       | Sse_hub.Stream_spec.Fleet -> [])
 
 let worker_decode_threshold_bytes = 4096
@@ -716,10 +712,6 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
   let mcp_tools_list_in_flight = Atomic.make false in
   let skill_read_in_flight = Atomic.make None in
   let sse_hub = Sse_hub.create ~io ~clock ~endpoint:initial_ep in
-  Sse_hub.update_endpoint
-    ~host_endpoint:(
-      Http_client.with_credential initial_ep Http_client.No_credential)
-    sse_hub initial_ep;
   let backend =
     match voice_backend with
     | Some b -> b
@@ -799,34 +791,11 @@ let account_endpoint t =
   Stdlib.Mutex.protect t.endpoint_mu (fun () ->
       with_account_credential_locked t (current_endpoint t))
 
-let host_endpoint t =
-  Stdlib.Mutex.protect t.endpoint_mu (fun () ->
-      match t.identity_discovery with
-      | Host_identity _ -> Some (current_endpoint t)
-      | Awaiting_health | Account_identity _ -> None)
-
 let publish_endpoints_locked t ep =
-  let account_observer_endpoint = with_account_credential_locked t ep in
-  let endpoint =
-    match t.identity_discovery with
-    | Awaiting_health | Account_identity _ -> account_observer_endpoint
-    | Host_identity host ->
-        (match t.account_credential with
-         | Credential_discovered_local _ -> Http_client.with_credential ep host
-         | Credential_explicit (Http_client.Session_cookie _) ->
-             Http_client.with_credential ep Http_client.No_credential
-         | Credential_explicit (Http_client.Bearer_token _ | Http_client.No_credential) ->
-             account_observer_endpoint)
-  in
-  let host_stream_endpoint =
-    match t.identity_discovery with
-    | Host_identity _ -> endpoint
-    | Awaiting_health | Account_identity _ -> Http_client.with_credential ep Http_client.No_credential
-  in
+  let endpoint = with_account_credential_locked t ep in
   if endpoint <> current_endpoint t then t.planning_task_cache <- None;
   Atomic.set t.endpoint endpoint;
-  Sse_hub.update_endpoint ~account_observer_endpoint ~host_endpoint:host_stream_endpoint
-    t.sse_hub endpoint
+  Sse_hub.update_endpoint t.sse_hub endpoint
 
 let apply_identity_discovery t ~epoch discovery =
   Stdlib.Mutex.protect t.endpoint_mu (fun () ->
@@ -871,14 +840,6 @@ let refresh_discovered_credential t =
             t.account_credential <- fresh;
             publish_endpoints_locked t (current_endpoint t))
 
-let discover_host_credential t =
-  if discovers_local_credentials t then
-    Eio_unix.run_in_systhread (fun () ->
-        read_local_auth_file ~base_path:t.cli.base_path
-          ~filename:host_admin_token_filename
-        |> credential_of_bearer_opt)
-  else Http_client.No_credential
-
 let with_local_account_credential t fn =
   Stdlib.Mutex.protect t.endpoint_mu (fun () ->
       match t.account_credential with
@@ -886,7 +847,7 @@ let with_local_account_credential t fn =
       | Credential_discovered_local _ ->
           (match t.identity_discovery with
            | Account_identity { local_operator = true; _ } -> fn ()
-           | Awaiting_health | Host_identity _ | Account_identity { local_operator = false; _ } ->
+           | Awaiting_health | Account_identity { local_operator = false; _ } ->
                Error "local-login is unavailable on this server"))
 
 let refresh_local_session_via_login t =
@@ -1331,7 +1292,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
       in
       Some base, snapshot_key
   | Cmd.Get_health
-  | Cmd.Get_host_identity
   | Cmd.Get_auth_whoami
   | Cmd.Get_auth_provider_accounts
   | Cmd.Get_auth_integrations
@@ -1535,31 +1495,9 @@ let rec execute_get t ~epoch req =
                   | Ok _ | Error _ -> ());
                   r)
             in
-            let host_credential, result =
-              match initial with
-              | Ok { identity_api = Wire_common.Host_shell; scope; _ } ->
-                  let credential = discover_host_credential t in
-                  let result =
-                    match scope, credential with
-                    | Wire_common.Public_health, Http_client.Bearer_token _ ->
-                        (* Only an authenticated host probe provides the
-                           workspace guard for subsequent requests. *)
-                        (match fetch_health (Http_client.with_credential ep credential) with
-                        | Error err when http_credential_rejected err -> initial
-                        | (Ok _ | Error _) as response -> response)
-                    | Wire_common.Full_health _, _
-                    | Wire_common.Public_health,
-                      (Http_client.No_credential | Http_client.Session_cookie _) ->
-                        initial
-                  in
-                  (credential, result)
-              | Ok { identity_api = Wire_common.Account_whoami; _ } | Error _ ->
-                  (Http_client.No_credential, initial)
-            in
+            let result = initial in
             (match result with
-            | Ok { identity_api = Wire_common.Host_shell; _ } ->
-                ignore (apply_identity_discovery t ~epoch (Host_identity host_credential) : bool)
-            | Ok { identity_api = Wire_common.Account_whoami; auth_methods; _ } ->
+            | Ok { auth_methods; _ } ->
                 if apply_identity_discovery t ~epoch (Account_identity auth_methods)
                    && (!auth_rejected || not (Http_client.has_credential ep))
                 then
@@ -1568,26 +1506,6 @@ let rec execute_get t ~epoch req =
                       : (Http_client.credential, string) result)
             | Error _ -> ());
             Msg.Server_health_result { epoch; result }
-        | Cmd.Get_host_identity ->
-            let missing_identity =
-              Error
-                (Msg.startup_probe_error
-                   (Msg.Http_error
-                      { status = 401; body = "Host identity is absent"; api_error = None }))
-            in
-            let result =
-              match host_endpoint t with
-              | None -> missing_identity
-              | Some ep -> (
-                  match
-                    fetch_startup_probe ~timeout_sec t ep ~path
-                      ~decode:Wire_common.decode_host_identity
-                  with
-                  | Ok (Some identity) -> Ok identity
-                  | Ok None -> missing_identity
-                  | Error _ as err -> err)
-            in
-            Msg.Http_reply { epoch; reply = Msg.Reply_auth_whoami result }
         | Cmd.Get_auth_whoami ->
             let whoami () =
               fetch_startup_probe ~timeout_sec t (account_endpoint t)

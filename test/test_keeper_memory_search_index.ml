@@ -170,14 +170,18 @@ let test_short_queries_and_pooled_close () =
   check_hits "mixed trigram + short term query matches both" "schema db" [ 2; 0 ];
   let excluded =
     Index.rank_many_excluding_owners
-      ~queries:[ "writer", "db"; "writer", "가" ]
+      ~queries:
+        [ "writer", "db"; "writer", "가"; "writer", "schema db"; "reviewer", "schema db" ]
       ~texts
       ~max_results:2
     |> ok
     |> fst
     |> List.map (List.map fst)
   in
-  Alcotest.(check (list (list int))) "short queries honor owner filter" [ [ 2 ]; [ 1 ] ] excluded;
+  Alcotest.(check (list (list int)))
+    "short and mixed queries honor owner filter"
+    [ [ 2 ]; [ 1 ]; [ 2 ]; [ 2; 0 ] ]
+    excluded;
   (* Short ASCII word boundaries (#53772): do not match word interiors such as
      "astronomy" for "no", "source"/"SRC" for "RC", or "city" for "CI", while
      preserving Korean suffixes ("RC는", "CI가") and punctuation ("RC-12"). *)

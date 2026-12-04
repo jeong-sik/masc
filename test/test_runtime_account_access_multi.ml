@@ -677,13 +677,13 @@ let test_multi_account () =
             | _ -> false);
         List.iter
           (fun client ->
-            (match Access.authorize_host_for_every_caller client with
+            (match Access.authorize_host_without_request client with
              | Ok (_ : Access.host_account) ->
-               Alcotest.fail "a host client every caller shares was allowed in Multi_account"
+               Alcotest.fail "a host client asked with no request was allowed in Multi_account"
              | Error (Access.Host_account refused_client) when refused_client = client -> ()
              | Error refusal ->
                Alcotest.failf
-                 "a host client every caller shares was refused for another reason: %s"
+                 "a host client asked with no request was refused for another reason: %s"
                  (Access.refusal_to_string refusal));
             List.iter
               (fun (label, req) ->

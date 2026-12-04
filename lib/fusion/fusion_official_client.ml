@@ -512,10 +512,12 @@ let remove_antigravity_panel_root root =
       (Printexc.to_string exn))
 ;;
 
-(* A panelist is a call of the operator, so its host client starts where the
-   access shares the accounts of the host with the operator (plan D2-5). *)
+(* A host client starts on an account of the host, whoever asks for the
+   panelist: only a single-user process shares it (plan D3b). A run of this
+   client does not carry who started it, and the owner of a Keeper may start
+   a fusion run on that Keeper, so it names no request. *)
 let authorize_host client =
-  Runtime_account_access.authorize_host_for Runtime_account_access.Operator_call client
+  Runtime_account_access.authorize_host_without_request client
   |> Result.map_error (fun refusal ->
     Setup_failure (Runtime_account_access.refusal_to_string refusal))
 ;;
@@ -809,8 +811,9 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~imag
   | Runtime_execution.Antigravity_cli _ when not (List.is_empty images) ->
     Error (Setup_failure "Antigravity transport does not support image input")
   | Runtime_execution.Antigravity_cli execution ->
-    (* A panelist starts the client on a credential of the host. A refusal
-       starts no process. *)
+    (* A panelist starts the client on a credential of
+       the host, which a multi-account process shares with no person (plan
+       D3b). A refusal starts no process. *)
     let* host = authorize_host Runtime_account_access.Antigravity in
     let config =
       antigravity_config ~base_dir ~turn_timeout_s:runtime.model.turn_timeout_s

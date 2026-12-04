@@ -925,10 +925,10 @@ let authorize_host_for request client =
 
 let keeper_tool_request ~keeper_name = Operator_keeper_turn { keeper_name; runtime_id = None }
 
-(* A resource every caller of the process shares tells no caller apart, so
-   only a process with one caller shares it: a multi-account process cannot
-   say whose call spends it. *)
-let authorize_host_for_every_caller client =
+(* A call that names no request cannot be told apart from a person's, so
+   only a process with one caller shares the host with it: a multi-account
+   process cannot say whose call spends it. *)
+let authorize_host_without_request client =
   match Atomic.get state with
   | Unpublished -> Error Not_published
   | Published (Host_tool _) | Test_operator _ -> Ok Shared_by_host

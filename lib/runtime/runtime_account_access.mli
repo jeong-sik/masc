@@ -109,7 +109,7 @@ type host_client =
           ElevenLabs (plan D4d). An endpoint that names none needs no key. *)
 
 (** A start of a host client that the published access allows. Only
-    {!authorize_host_for} and {!authorize_host_for_every_caller} make one. *)
+    {!authorize_host_for} and {!authorize_host_without_request} make one. *)
 type host_account
 
 (** The access of a process. *)
@@ -426,13 +426,15 @@ val authorize_host_for : request -> host_client -> (host_account, refusal) resul
     {!No_operator_keeper}. *)
 val keeper_tool_request : keeper_name:string -> request
 
-(** Authorizes a host client that every caller of the process shares at
-    once, such as the full replacement catalog the exact-output registry is
-    built from: no request names whose call spends it. Succeeds in a
-    host-tool or test-operator process; a multi-account process refuses it
-    with {!Host_account}. A caller that knows who asks uses
-    {!authorize_host_for}. *)
-val authorize_host_for_every_caller : host_client -> (host_account, refusal) result
+(** Authorizes a host client for a call that names no request. Two kinds
+    remain: the full replacement catalog the exact-output registry is built
+    from, which every caller of the process shares at once, and an official
+    client run that does not carry who started it (a fusion panelist and its
+    web search, an image read, an exact lane slot). Succeeds in a host-tool or
+    test-operator process; a multi-account process refuses it with
+    {!Host_account}, because it cannot tell the operator from a person. A
+    caller that knows who asks uses {!authorize_host_for}. *)
+val authorize_host_without_request : host_client -> (host_account, refusal) result
 
 (** {1 API providers}
 

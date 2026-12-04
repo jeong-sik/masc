@@ -274,7 +274,9 @@ let agent_core_tool_of_descriptor (d : Keeper_tool_descriptor.t) : (Agent_core.T
          a Keeper may start one on that Keeper. It names no request, so a
          multi-account process sends none of the keys of its host. *)
       Tool_misc_web_enrichment.handle
-        ~host:(Runtime_account_access.authorize_host Runtime_account_access.Web_search)
+        ~host:
+          (Runtime_account_access.authorize_host_without_request
+             Runtime_account_access.Web_search)
         ~tool_name:d.internal_name ~start_time args
     | "masc_web_fetch" ->
       Tool_misc_web_fetch.handle ~tool_name:d.internal_name ~start_time args

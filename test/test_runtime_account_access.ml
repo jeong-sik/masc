@@ -79,7 +79,7 @@ let test_published_once () =
           requests;
         List.iter
           (fun (label, client) ->
-            match Access.authorize_host_for_every_caller client with
+            match Access.authorize_host_without_request client with
             | Error Access.Not_published -> ()
             | Error refusal ->
               Alcotest.failf
@@ -143,7 +143,7 @@ let test_published_once () =
                (Access.refusal_to_string refusal));
           List.iter
             (fun (label, client) ->
-              match Access.authorize_host_for_every_caller client with
+              match Access.authorize_host_without_request client with
               | Ok (_ : Access.host_account) -> ()
               | Error refusal ->
                 Alcotest.failf "%s was refused: %s" label (Access.refusal_to_string refusal))
